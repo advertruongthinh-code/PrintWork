@@ -1,0 +1,18 @@
+# Project-local MCP registrations. Commands resolve the repo from script location.
+[mcp_servers.serena]
+command = "scripts/tooling/project-pwsh.cmd"
+args = ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "scripts/tooling/mcp/serena.ps1"]
+startup_timeout_sec = 120
+tool_timeout_sec = 120
+
+[mcp_servers.graphify]
+command = "scripts/tooling/project-pwsh.cmd"
+args = ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "scripts/tooling/mcp/graphify.ps1"]
+startup_timeout_sec = 120
+tool_timeout_sec = 120
+
+[mcp_servers.chrome-devtools]
+command = "scripts/tooling/project-pwsh.cmd"
+args = ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "scripts/tooling/mcp/chrome-devtools.ps1"]
+startup_timeout_sec = 120
+tool_timeout_sec = 120

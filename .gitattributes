@@ -1,0 +1,23 @@
+* text=auto
+*.ps1 text eol=crlf
+*.psm1 text eol=crlf
+*.cmd text eol=crlf
+*.json text eol=lf
+*.toml text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.md text eol=lf
+*.js text eol=lf
+*.mjs text eol=lf
+*.py text eol=lf
+*.sh text eol=lf
+*.lock text eol=lf
+*.txt text eol=lf
+LICENSE text eol=lf
+.gitignore text eol=lf
+.gitattributes text eol=lf
+.graphifyignore text eol=lf
+
+# Keep pinned upstream source byte-for-byte without making its formatting
+# exceptions fail PrintWork's pre-commit whitespace gate.
+.agents/skills/impeccable/** whitespace=-trailing-space,-blank-at-eof

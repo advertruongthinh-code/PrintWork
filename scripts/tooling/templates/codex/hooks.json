@@ -1,0 +1,96 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "startup|resume|clear|compact",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "powershell -NoProfile -ExecutionPolicy Bypass -File \"scripts/tooling/hook-dispatcher.ps1\" -Event SessionStart",
+            "commandWindows": "powershell -NoProfile -ExecutionPolicy Bypass -File \"scripts/tooling/hook-dispatcher.ps1\" -Event SessionStart",
+            "timeout": 45,
+            "statusMessage": "Checking PrintWork tooling context"
+          }
+        ]
+      }
+    ],
+    "SubagentStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "powershell -NoProfile -ExecutionPolicy Bypass -File \"scripts/tooling/hook-dispatcher.ps1\" -Event SubagentStart",
+            "commandWindows": "powershell -NoProfile -ExecutionPolicy Bypass -File \"scripts/tooling/hook-dispatcher.ps1\" -Event SubagentStart",
+            "timeout": 10,
+            "statusMessage": "Loading PrintWork subagent rules"
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "powershell -NoProfile -ExecutionPolicy Bypass -File \"scripts/tooling/hook-dispatcher.ps1\" -Event UserPromptSubmit",
+            "commandWindows": "powershell -NoProfile -ExecutionPolicy Bypass -File \"scripts/tooling/hook-dispatcher.ps1\" -Event UserPromptSubmit",
+            "timeout": 10,
+            "statusMessage": "Tracking Ponytail mode"
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "powershell -NoProfile -ExecutionPolicy Bypass -File \"scripts/tooling/hook-dispatcher.ps1\" -Event PreToolUse",
+            "commandWindows": "powershell -NoProfile -ExecutionPolicy Bypass -File \"scripts/tooling/hook-dispatcher.ps1\" -Event PreToolUse",
+            "timeout": 40,
+            "statusMessage": "Checking Serena and Graphify freshness"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "powershell -NoProfile -ExecutionPolicy Bypass -File \"scripts/tooling/hook-dispatcher.ps1\" -Event PostToolUse",
+            "commandWindows": "powershell -NoProfile -ExecutionPolicy Bypass -File \"scripts/tooling/hook-dispatcher.ps1\" -Event PostToolUse",
+            "timeout": 25,
+            "statusMessage": "Updating code knowledge and checking UI changes"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "powershell -NoProfile -ExecutionPolicy Bypass -File \"scripts/tooling/hook-dispatcher.ps1\" -Event Stop",
+            "commandWindows": "powershell -NoProfile -ExecutionPolicy Bypass -File \"scripts/tooling/hook-dispatcher.ps1\" -Event Stop",
+            "timeout": 50,
+            "statusMessage": "Flushing PrintWork tooling state"
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "powershell -NoProfile -ExecutionPolicy Bypass -File \"scripts/tooling/hook-dispatcher.ps1\" -Event SessionEnd",
+            "commandWindows": "powershell -NoProfile -ExecutionPolicy Bypass -File \"scripts/tooling/hook-dispatcher.ps1\" -Event SessionEnd",
+            "timeout": 15,
+            "statusMessage": "Cleaning PrintWork tooling session"
+          }
+        ]
+      }
+    ]
+  }
+}

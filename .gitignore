@@ -1,0 +1,48 @@
+# Generated tooling runtimes, caches, state and vendored snapshots
+.tooling/
+node_modules/
+.pnpm-store/
+
+# Serena machine-local state
+.serena/project.local.yml
+.serena/language-state.json
+.serena/restart-required.json
+.serena/cache/
+.serena/logs/
+.serena/memories/
+
+# Graphify is rebuilt locally by bootstrap and freshness hooks
+graphify-out/
+
+# Test and build output
+.playwright/
+playwright-report/
+blob-report/
+test-results/
+coverage/
+dist/
+build/
+
+# Local secrets and credentials
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Editors and operating-system metadata
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# General transient files
+*.log
+*.tmp
+*.bak
+*.pid
+__pycache__/
+*.py[cod]

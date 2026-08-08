@@ -1,0 +1,9 @@
+.git/
+.tooling/
+.tooling-staging/
+.serena/
+graphify-out/
+node_modules/
+playwright-report/
+test-results/
+docs/_templates/
