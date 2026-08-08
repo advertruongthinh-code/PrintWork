@@ -1,15 +1,24 @@
 # PrintWork agent instructions
 
-This repository is in the tooling-first phase. Do not create application code, a product PRD, or a full v1 plan until the owner restarts Codex and explicitly begins `interview-me`, then `idea-refine`, then `spec-driven-development`.
+## Agent operating model
 
-When implementation begins, use this precedence:
+### Context loading
 
-1. `using-agent-skills` selects the workflow and acceptance process.
-2. Serena and Graphify establish codebase context before broad raw reads.
-3. Ponytail Ultra finds the smallest correct implementation only after the requirement and acceptance examples are understood.
-4. Tests, security, accessibility, data-loss prevention, explicit user requirements, and persona review are never simplified away.
-5. The global ADHD rules shape presentation only; they do not choose architecture.
+Before planning or implementation, read `docs/STATE.md`. Use `using-agent-skills` to select the workflow, then use Serena and Graphify to establish codebase context before broad raw reads.
 
-Use living specs, thin vertical slices, and NOW/NEXT/LATER. Update `docs/memory/CURRENT.md` and `docs/memory/DECISIONS.md` after each accepted slice. Do not use a waterfall phase gate or pre-plan all of v1.
+### Delivery and quality
+
+Work from understood requirements and acceptance examples, using living specs and thin vertical slices rather than waterfall phase gates or a full upfront v1 plan. Ponytail Ultra may minimize implementation complexity, but never explicit requirements, tests, security, accessibility, data-loss prevention, or required persona review. Global ADHD rules control presentation only, not architecture.
+
+### Documentation ownership
+
+During product development, update `docs/STATE.md`, the relevant living spec under `docs/specs/`, and any durable evidence under `docs/reports/` after each accepted slice. Record each accepted product or architecture decision in its own ADR under `docs/decisions/` and update `docs/decisions/index.md`; never embed decision logs in living specs. Notion owns drafts, Kanban state, priorities, and blockers; Git owns accepted engineering knowledge.
+
+## Language policy
+
+1. Write all source code in English, including identifiers, comments, docstrings, test names, developer-facing logs, code examples, and pseudocode.
+2. Write specs and all development-related documentation in English. This includes ADRs, plans, operational documentation, and `docs/STATE.md`. Reports are the explicit exception defined below.
+3. Write reports in Vietnamese, but keep established technical terms in English. Every report must include a separate `## Chú giải thuật ngữ` section that explains the English technical terms used in that report.
+4. Write the PrintWork user interface in Vietnamese. This includes visible labels, instructions, validation messages, notifications, empty states, and accessibility text. Keep internal code identifiers in English; when an English spec quotes required UI copy, quote the Vietnamese text exactly.
 
 Tooling is Windows-first. Resolve the repository root from the current script location; never add machine-specific absolute paths to tracked files. Do not register Ponytail MCP while Ponytail lifecycle hooks are enabled. `simplify-ignore` and hosted WebFetch cache compatibility scripts remain disabled unless the owner opts in.

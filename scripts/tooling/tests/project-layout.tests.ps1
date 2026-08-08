@@ -11,7 +11,14 @@ $expected = @(
     'scripts\tooling\requirements\graphify.in'
     'scripts\tooling\requirements\graphify.lock'
     'scripts\tooling\config\playwright.config.js'
-    'docs\tooling\INSTALL-REPORT.md'
+    'docs\index.md'
+    'docs\STATE.md'
+    'docs\specs\_template.md'
+    'docs\decisions\index.md'
+    'docs\decisions\_template.md'
+    'docs\reports\index.md'
+    'docs\reports\_template.md'
+    'docs\operations\tooling.md'
 )
 foreach ($relativePath in $expected) {
     if (-not (Test-Path -LiteralPath (Join-Path $root $relativePath))) {
@@ -41,9 +48,20 @@ foreach ($reference in @(
     'scripts\tooling\requirements\serena.lock'
     'scripts\tooling\requirements\graphify.in'
     'scripts\tooling\requirements\graphify.lock'
-    'docs\tooling\INSTALL-REPORT.md'
+    '.tooling\reports\INSTALL-REPORT.md'
 )) {
     if ($bootstrap -notmatch [regex]::Escape($reference)) { throw "Bootstrap does not use grouped path: $reference" }
+}
+
+foreach ($legacyDoc in @(
+    'docs\README.md'
+    'docs\memory\CURRENT.md'
+    'docs\memory\DECISIONS.md'
+    'docs\tooling\INSTALL-REPORT.md'
+)) {
+    if (Test-Path -LiteralPath (Join-Path $root $legacyDoc)) {
+        throw "Legacy documentation path still exists: $legacyDoc"
+    }
 }
 
 $verify = Get-Content -Raw -LiteralPath (Join-Path $root 'scripts\tooling\verify.ps1')

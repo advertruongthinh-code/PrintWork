@@ -16,6 +16,7 @@ $fastSyncCalls = ([regex]::Matches($hookText, "sync-serena-languages\.ps1'\) @\(
 if ($syncCalls -ne $fastSyncCalls) { throw 'Lifecycle hooks must detect languages without launching the long Serena health-check.' }
 if ($hookText -match 'Remove-Item[^\r\n]+restart-required') { throw 'A lifecycle hook must not clear the Serena reload gate without a verified health-check.' }
 if ($mcpText -match "throw 'Serena language configuration changed") { throw 'The MCP wrapper must start so remediation tools remain available while symbolic calls are hook-gated.' }
+if ($mcpText -notmatch '--open-web-dashboard\s+false') { throw 'The Serena MCP wrapper must not open the web dashboard automatically.' }
 if ($syncText -notmatch 'reload is not verified') { throw 'A failed or timed-out health-check must recreate the Serena reload gate.' }
 $hostShim = Join-Path $root 'scripts\tooling\project-pwsh.cmd'
 if (-not (Test-Path -LiteralPath $hostShim)) { throw 'Portable PowerShell host shim is missing.' }

@@ -453,7 +453,7 @@ function Write-InstallReport {
 
 Run `powershell -ExecutionPolicy Bypass -File .\scripts\tooling\verify.ps1` for detailed evidence.
 "@
-    Write-Utf8NoBomAtomic -Path (Join-Path $root 'docs\tooling\INSTALL-REPORT.md') -Content ($report.TrimEnd() + "`n")
+    Write-Utf8NoBomAtomic -Path (Join-Path $root '.tooling\reports\INSTALL-REPORT.md') -Content ($report.TrimEnd() + "`n")
 }
 
 try {

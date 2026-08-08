@@ -9,5 +9,5 @@ $env:Path = "$nodeDir;$uvDir;$pwshDir;$env:Path"
 $env:SERENA_HOME = Join-Path $root '.tooling\state\serena-home'
 if (-not (Test-Path -LiteralPath $serena)) { throw 'Serena is not installed. Run scripts/tooling/bootstrap.ps1.' }
 Set-Location $root
-& $serena start-mcp-server --project-from-cwd --context=codex
+& $serena start-mcp-server --project-from-cwd --context=codex --open-web-dashboard false
 exit $LASTEXITCODE
