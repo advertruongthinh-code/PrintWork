@@ -1,0 +1,12 @@
+diff --git a/plugins/sol-advisor/mcp/server.ts b/plugins/sol-advisor/mcp/server.ts
+--- a/plugins/sol-advisor/mcp/server.ts
++++ b/plugins/sol-advisor/mcp/server.ts
+@@ -36,7 +36,7 @@ function dataDir(): string {
+   let cursor=resolve(sep); for(const part of relative(resolve(sep),lexical).split(sep).filter(Boolean)){cursor=join(cursor,part);if(existsSync(cursor)&&lstatSync(cursor).isSymbolicLink())throw new Error(`PLUGIN_DATA has symlink ancestor: ${cursor}`);}
+   if (!existsSync(lexical) || !lstatSync(lexical).isDirectory() || lstatSync(lexical).isSymbolicLink()) throw new Error("PLUGIN_DATA must be an existing non-symlink directory");
+   const actual=realpathSync(lexical), st=statSync(actual), pinned=pinnedDataDir;
+-  if((st.mode&0o077)!==0)throw new Error("PLUGIN_DATA must be private (no group/world permission bits)");
++  if(process.platform!=="win32"&&(st.mode&0o077)!==0)throw new Error("PLUGIN_DATA must be private (no group/world permission bits)");
+   if(pinned&&(pinned.lexical!==lexical||pinned.real!==actual||pinned.dev!==st.dev||pinned.ino!==st.ino))throw new Error("PLUGIN_DATA identity changed during this server process");
+   if(!pinned)pinnedDataDir={lexical,real:actual,dev:st.dev,ino:st.ino}; return actual;
+ }

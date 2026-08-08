@@ -11,6 +11,8 @@ $expected = @(
     'scripts\tooling\requirements\graphify.in'
     'scripts\tooling\requirements\graphify.lock'
     'scripts\tooling\config\playwright.config.js'
+    'scripts\tooling\patches\sol-advisor-windows.patch'
+    'scripts\tooling\tests\sol-advisor-windows-smoke.ts'
     'docs\index.md'
     'docs\STATE.md'
     'docs\specs\_template.md'

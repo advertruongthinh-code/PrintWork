@@ -216,6 +216,7 @@ try {
         'PostToolUse' {
             $lower = $toolName.ToLowerInvariant()
             if ($lower -match '(edit|write|apply_patch)') {
+                [void](Invoke-PowerShellHook (Join-Path $PSScriptRoot 'update-graphify.ps1') @('-MarkDirty','-DirtyReason',"PostToolUse:$toolName") 10)
                 [void](Invoke-PowerShellHook (Join-Path $PSScriptRoot 'sync-serena-languages.ps1') @('-Quiet','-SkipHealthCheck') 15)
                 Start-GraphifyRefresh
             }

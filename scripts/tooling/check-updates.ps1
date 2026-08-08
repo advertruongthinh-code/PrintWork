@@ -34,3 +34,5 @@ foreach ($name in @('serena-agent','graphifyy')) {
     $locked = $lock.python.$name
     Write-Host ("PyPI {0}: locked={1}; latest={2}" -f $name,$locked,$latest.info.version)
 }
+$bunLatest = Invoke-RestMethod -Headers $headers -Uri 'https://api.github.com/repos/oven-sh/bun/releases/latest'
+Write-Host ("Bun: locked={0}; latest={1}" -f $lock.runtimes.bun.version,([string]$bunLatest.tag_name).TrimStart('bun-v'))

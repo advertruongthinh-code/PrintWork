@@ -13,7 +13,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\tooling\bootstrap.ps1 -Scope 
 powershell -ExecutionPolicy Bypass -File .\scripts\tooling\verify.ps1
 ```
 
-Sau đó restart Codex, mở project, trust project và kiểm tra `/hooks`. Hook trust được lưu riêng trên từng máy nên không đi theo Git.
+Sau đó restart Codex, mở project, trust project và kiểm tra `/hooks`. Hook trust được lưu riêng trên từng máy nên không đi theo Git. Chạy `$sol-advisor:setup` một lần và chọn Codex project scope trước khi dùng Sol Advisor.
 
 ## Nội dung repository
 

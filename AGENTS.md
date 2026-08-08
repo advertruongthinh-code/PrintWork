@@ -4,7 +4,7 @@
 
 ### Context loading
 
-Before planning or implementation, read `docs/STATE.md`. Use `using-agent-skills` to select the workflow, then use Serena and Graphify to establish codebase context before broad raw reads.
+Before planning or implementation, read `docs/STATE.md`. Use `using-agent-skills` to select the workflow, then use Serena and Graphify to establish codebase context before broad raw reads. For Graphify CLI `query`, `path`, or `explain`, call `scripts/tooling/invoke-graphify.ps1` instead of the Graphify executable directly; it refreshes a stale structural graph once or blocks the query if refresh fails.
 
 ### Delivery and quality
 
@@ -13,6 +13,10 @@ Work from understood requirements and acceptance examples, using living specs an
 ### Documentation ownership
 
 During product development, update `docs/STATE.md`, the relevant living spec under `docs/specs/`, and any durable evidence under `docs/reports/` after each accepted slice. Record each accepted product or architecture decision in its own ADR under `docs/decisions/` and update `docs/decisions/index.md`; never embed decision logs in living specs. Notion owns drafts, Kanban state, priorities, and blockers; Git owns accepted engineering knowledge.
+
+### Work coordination
+
+Notion is the mutable planning layer; Git is the engineering source of truth. Select the current Notion card from NOW, then read `docs/STATE.md` and its linked accepted Git documents. Use `using-agent-skills` to select the engineering workflow and acceptance process. Use Sol Advisor only when explicitly requested for a bounded, understood slice; it does not select the workflow, redefine requirements, or replace required persona review. Sol Advisor setup must use Codex project scope only; never create or use Sol Advisor adapters under `~/.codex/agents/`. Use its native lane by default; the Luna task lane requires explicit authorization in the current user request. After verification, update canonical Git documents and evidence before updating the Notion card, and mark work Done only from verified repository evidence. Never keep accepted specs, ADRs, reports, or implementation evidence only in Notion.
 
 ## Language policy
 

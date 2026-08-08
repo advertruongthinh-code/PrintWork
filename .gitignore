@@ -46,3 +46,6 @@ Desktop.ini
 *.pid
 __pycache__/
 *.py[cod]
+
+# Sol Advisor adapters are generated per machine/account after explicit setup
+.codex/agents/sol-advisor-*.toml

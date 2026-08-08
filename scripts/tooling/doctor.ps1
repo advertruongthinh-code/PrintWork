@@ -19,11 +19,19 @@ if (Test-Path -LiteralPath $tools.Node) {
     $nodeVersion = (& $tools.Node --version).TrimStart('v')
     Add-Check 'node-version' ($nodeVersion -eq [string]$lock.runtimes.node.version) "actual=$nodeVersion expected=$($lock.runtimes.node.version)"
 }
+Add-Check 'bun-runtime' (Test-Path -LiteralPath $tools.Bun) $tools.Bun
+if (Test-Path -LiteralPath $tools.Bun) {
+    $bunVersion = (& $tools.Bun --version).Trim()
+    Add-Check 'bun-version' ($bunVersion -eq [string]$lock.runtimes.bun.version) "actual=$bunVersion expected=$($lock.runtimes.bun.version)"
+}
 Add-Check 'uv-runtime' (Test-Path -LiteralPath $tools.Uv) $tools.Uv
 Add-Check 'powershell-runtime' (Test-Path -LiteralPath $tools.Pwsh) $tools.Pwsh
 Add-Check 'serena-runtime' (Test-Path -LiteralPath $tools.Serena) $tools.Serena
 Add-Check 'graphify-runtime' (Test-Path -LiteralPath $tools.Graphify) $tools.Graphify
 Add-Check 'pnpm-runtime' (Test-Path -LiteralPath $tools.Pnpm) $tools.Pnpm
+$solServer = Join-Path $root '.tooling\vendor\sol-advisor\plugins\sol-advisor\mcp\server.ts'
+$solWindowsPatch = if(Test-Path -LiteralPath $solServer){(Get-Content -Raw -LiteralPath $solServer) -match 'process\.platform!=="win32"&&\(st\.mode&0o077\)'}else{$false}
+Add-Check 'sol-advisor-windows-patch' $solWindowsPatch 'POSIX mode guard is bypassed only on win32; remaining path guards stay intact.'
 
 $allAgentSkills = @(
     'api-and-interface-design','browser-testing-with-devtools','ci-cd-and-automation','code-review-and-quality',
@@ -113,6 +121,9 @@ if (-not $Quick) {
         $shim = Join-Path $env:USERPROFILE '.codex\bin\node.cmd'
         $shimVersion = if(Test-Path $shim){(& $shim --version).TrimStart('v')}else{''}
         Add-Check 'global-node-shim' ($shimVersion -eq [string]$lock.runtimes.node.version) "actual=$shimVersion"
+        $bunShim = Join-Path $env:USERPROFILE '.codex\bin\bun.cmd'
+        $bunShimVersion = if(Test-Path $bunShim){(& $bunShim --version).Trim()}else{''}
+        Add-Check 'global-bun-shim' ($bunShimVersion -eq [string]$lock.runtimes.bun.version) "actual=$bunShimVersion"
         $previousPreference = $ErrorActionPreference
         try {
             $ErrorActionPreference = 'Continue'
@@ -121,6 +132,11 @@ if (-not $Quick) {
         } finally { $ErrorActionPreference = $previousPreference }
         Add-Check 'codex-plugin-list' ($pluginExitCode -eq 0) "exitCode=$pluginExitCode"
         Add-Check 'ponytail-global-plugin' ($pluginList -match '(?m)^ponytail@ponytail\s+installed, enabled') 'ponytail@ponytail installed and enabled.'
+        Add-Check 'sol-advisor-plugin' ($pluginList -match '(?m)^sol-advisor@sol-advisor\s+installed, enabled') 'sol-advisor@sol-advisor installed and enabled.'
+        $userSolAdapters = @(Get-ChildItem -LiteralPath (Join-Path $env:USERPROFILE '.codex\agents') -Filter 'sol-advisor-*.toml' -File -ErrorAction SilentlyContinue)
+        Add-Check 'sol-advisor-no-user-adapters' ($userSolAdapters.Count -eq 0) $(if($userSolAdapters){'unexpected user adapters=' + ($userSolAdapters.Name -join ',')}else{'project scope preserved'})
+        $projectSolAdapters = @(Get-ChildItem -LiteralPath (Join-Path $root '.codex\agents') -Filter 'sol-advisor-*.toml' -File -ErrorAction SilentlyContinue)
+        Add-Check 'sol-advisor-project-setup' ($projectSolAdapters.Count -gt 0) $(if($projectSolAdapters){"$($projectSolAdapters.Count) project adapters"}else{'pending first-use setup after Codex restart'}) $false
     }
 }
 

@@ -8,6 +8,11 @@ $manifestPath = Join-Path $env:USERPROFILE '.codex\managed\printwork-tooling.jso
 if (-not (Test-Path -LiteralPath $manifestPath)) { Write-Host 'No PrintWork-managed global installation found.'; exit 0 }
 $managed = Get-Content -Raw -LiteralPath $manifestPath | ConvertFrom-Json
 
+if (($managed.PSObject.Properties.Name -contains 'solAdvisorPlugin') -and $PSCmdlet.ShouldProcess($managed.solAdvisorPlugin,'Remove managed Codex plugin')) {
+    & codex plugin remove sol-advisor 2>$null | Out-Host
+    & codex plugin marketplace remove $managed.solAdvisorMarketplace 2>$null | Out-Host
+}
+
 if ($PSCmdlet.ShouldProcess('ponytail@ponytail','Remove managed Codex plugin')) {
     & codex plugin remove ponytail 2>$null | Out-Host
     & codex plugin marketplace remove $managed.ponytailMarketplace 2>$null | Out-Host
@@ -64,7 +69,17 @@ if ($managed.nodeShim -and $PSCmdlet.ShouldProcess($managed.nodeShim,'Restore or
     }
 }
 
-foreach ($path in @($managed.nodeRoot,$managed.ponytailMarketplaceRoot)) {
+if (($managed.PSObject.Properties.Name -contains 'bunShim') -and $managed.bunShim -and $PSCmdlet.ShouldProcess($managed.bunShim,'Restore or remove managed Bun shim')) {
+    if (($managed.PSObject.Properties.Name -contains 'bunShimBackup') -and $managed.bunShimBackup -and (Test-Path -LiteralPath $managed.bunShimBackup)) {
+        Copy-Item -Force -LiteralPath $managed.bunShimBackup -Destination $managed.bunShim
+    } elseif (Test-Path -LiteralPath $managed.bunShim) {
+        Remove-Item -Force -LiteralPath $managed.bunShim
+    }
+}
+
+$managedPaths = @($managed.nodeRoot,$managed.ponytailMarketplaceRoot)
+if ($managed.PSObject.Properties.Name -contains 'bunRoot') { $managedPaths += $managed.bunRoot }
+foreach ($path in $managedPaths) {
     if ($path -and $PSCmdlet.ShouldProcess($path,'Remove managed path')) {
         if (Test-Path -LiteralPath $path) {
             $item = Get-Item -LiteralPath $path

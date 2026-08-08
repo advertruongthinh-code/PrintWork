@@ -5,6 +5,8 @@ param(
     [switch]$CheckOnly,
     [switch]$ManualSemanticPass,
     [switch]$Background,
+    [switch]$MarkDirty,
+    [string]$DirtyReason = 'manual',
     [int]$LockTimeoutSeconds = 30
 )
 
@@ -16,6 +18,7 @@ $tools = Get-ProjectToolPaths
 $stateDir = Ensure-Directory (Join-Path $root '.tooling\state\graphify')
 $statePath = Join-Path $stateDir 'freshness.json'
 $lockPath = Join-Path $stateDir 'update.lock'
+$dirtyPath = Join-Path $stateDir 'dirty.json'
 $graphPath = Join-Path $root 'graphify-out\graph.json'
 $backgroundSuspendPath = Join-Path $stateDir 'background-suspend.json'
 
@@ -54,6 +57,41 @@ function Test-BackgroundRefreshSuspended {
     return $false
 }
 
+function Write-GraphifyDirtyMarker {
+    param(
+        [Parameter(Mandatory)][string]$Reason,
+        [object]$Corpus
+    )
+
+    $record = [ordered]@{
+        markedAt = [DateTime]::UtcNow.ToString('o')
+        reason = $Reason
+    }
+    if ($Corpus) {
+        $record.codeFingerprint = $Corpus.codeFingerprint
+        $record.semanticFingerprint = $Corpus.semanticFingerprint
+    }
+    Write-Utf8NoBomAtomic -Path $dirtyPath -Content (($record | ConvertTo-Json -Depth 10) + "`n")
+}
+
+function Clear-GraphifyDirtyMarker {
+    Remove-Item -LiteralPath $dirtyPath -Force -ErrorAction SilentlyContinue
+}
+
+function Get-GraphifyCorpusState {
+    $corpusScript = Join-Path $root 'scripts\tooling\graphify-corpus-state.py'
+    $raw = & $tools.GraphifyPython $corpusScript --root $root
+    if ($LASTEXITCODE -ne 0) { throw 'Could not compute Graphify corpus fingerprints.' }
+    return ($raw | ConvertFrom-Json)
+}
+
+if ($MarkDirty) {
+    $dirtyCorpus = Get-GraphifyCorpusState
+    Write-GraphifyDirtyMarker -Reason $DirtyReason -Corpus $dirtyCorpus
+    [pscustomobject]@{ dirtyMarker = $true; codeFingerprint = $dirtyCorpus.codeFingerprint }
+    exit 0
+}
+
 if ($Background -and (Test-BackgroundRefreshSuspended)) { exit 0 }
 
 $stream = $null
@@ -64,12 +102,10 @@ while (-not $stream -and [DateTime]::UtcNow -lt $deadline) {
 }
 if (-not $stream) { throw "Timed out waiting for Graphify update lock: $lockPath" }
 
+$current = $null
 try {
     if ($Background -and (Test-BackgroundRefreshSuspended)) { exit 0 }
-    $corpusScript = Join-Path $root 'scripts\tooling\graphify-corpus-state.py'
-    $raw = & $tools.GraphifyPython $corpusScript --root $root
-    if ($LASTEXITCODE -ne 0) { throw 'Could not compute Graphify corpus fingerprints.' }
-    $current = $raw | ConvertFrom-Json
+    $current = Get-GraphifyCorpusState
     $previous = $null
     if (Test-Path -LiteralPath $statePath) {
         try { $previous = Get-Content -Raw -LiteralPath $statePath | ConvertFrom-Json } catch { $previous = $null }
@@ -84,10 +120,12 @@ try {
     }
     if ([int]$current.semanticFiles -eq 0) { $semanticStatus = 'not-built' }
 
-    $codeFresh = $previous -and $previous.codeFingerprint -eq $current.codeFingerprint -and (Test-Path -LiteralPath $graphPath)
+    $hasDirtyMarker = Test-Path -LiteralPath $dirtyPath
+    $codeFresh = $previous -and $previous.codeFingerprint -eq $current.codeFingerprint -and (Test-Path -LiteralPath $graphPath) -and -not $hasDirtyMarker
     if ($CheckOnly) {
         [pscustomobject]@{
             codeFresh = [bool]$codeFresh
+            dirtyMarker = [bool]$hasDirtyMarker
             semanticStatus = $semanticStatus
             codeFingerprint = $current.codeFingerprint
             semanticFingerprint = $current.semanticFingerprint
@@ -116,9 +154,11 @@ try {
         }
     } finally { Pop-Location }
 
-    $rawAfter = & $tools.GraphifyPython $corpusScript --root $root
-    if ($LASTEXITCODE -ne 0) { throw 'Could not verify Graphify corpus after update.' }
-    $after = $rawAfter | ConvertFrom-Json
+    $after = Get-GraphifyCorpusState
+    if ($after.codeFingerprint -ne $current.codeFingerprint) {
+        Write-GraphifyDirtyMarker -Reason 'changed-during-update' -Corpus $after
+        throw 'Graphify sources changed during refresh; query is blocked until the next refresh succeeds.'
+    }
     $state = [ordered]@{
         updatedAt = [DateTime]::UtcNow.ToString('o')
         codeFingerprint = $after.codeFingerprint
@@ -131,7 +171,13 @@ try {
     }
     Write-Utf8NoBomAtomic -Path $statePath -Content (($state | ConvertTo-Json -Depth 10) + "`n")
     if (-not (Test-Path -LiteralPath $graphPath)) { throw 'Graphify completed without graphify-out/graph.json.' }
+    Clear-GraphifyDirtyMarker
     [pscustomobject]@{ codeFresh=$true; semanticStatus=$semanticStatus; graph=$graphPath }
+} catch {
+    if ($current) {
+        try { Write-GraphifyDirtyMarker -Reason 'refresh-failed' -Corpus $current } catch {}
+    }
+    throw
 } finally {
     if ($stream) { $stream.Dispose() }
 }

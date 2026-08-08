@@ -104,6 +104,7 @@ function Get-ProjectToolPaths {
     [pscustomobject]@{
         Root = $root
         Node = Join-Path $root '.tooling\runtime\node\node.exe'
+        Bun = Join-Path $root '.tooling\runtime\bun\bun.exe'
         Npm = Join-Path $root '.tooling\runtime\node\node_modules\npm\bin\npm-cli.js'
         Pnpm = Join-Path $root '.tooling\runtime\pnpm\pnpm.cmd'
         Uv = Join-Path $root '.tooling\runtime\uv\uv.exe'

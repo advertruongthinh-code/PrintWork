@@ -41,6 +41,11 @@ try { & (Join-Path $PSScriptRoot 'tests\project-layout.tests.ps1') }
 catch { Write-Warning $_; $layoutPass = $false }
 Assert-Step $layoutPass 'Project root contains only conventional entry files'
 
+$graphifyBoundaryPass = $true
+try { & (Join-Path $PSScriptRoot 'tests\graphify-query-boundary.tests.ps1') }
+catch { Write-Warning $_; $graphifyBoundaryPass = $false }
+Assert-Step $graphifyBoundaryPass 'Graphify CLI and MCP query boundaries repair or block stale graphs'
+
 $env:PLAYWRIGHT_BROWSERS_PATH = Join-Path $root '.tooling\runtime\playwright-browsers'
 $playwrightRoot = Join-Path $root 'node_modules\playwright'
 $playwrightPackage = Get-Content -Raw -LiteralPath (Join-Path $playwrightRoot 'package.json') | ConvertFrom-Json

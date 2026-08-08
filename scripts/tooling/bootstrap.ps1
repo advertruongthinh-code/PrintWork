@@ -399,6 +399,14 @@ function Install-ManagedGlobals {
         ponytailMarketplaceRoot=$marketRoot
         ponytailPlugin='ponytail@ponytail'
     }
+    foreach ($propertyName in @(
+        'bunVersion','bunRoot','bunShim','bunShimBackup',
+        'solAdvisorMarketplace','solAdvisorMarketplaceRoot','solAdvisorPlugin','solAdvisorCommit'
+    )) {
+        if ($existingManifest -and ($existingManifest.PSObject.Properties.Name -contains $propertyName)) {
+            $manifest[$propertyName] = $existingManifest.$propertyName
+        }
+    }
     Write-Utf8NoBomAtomic -Path $managedPath -Content (($manifest | ConvertTo-Json -Depth 20) + "`n")
 }
 
@@ -430,6 +438,7 @@ function Write-InstallReport {
 - Scope: $Scope
 - Git: initialized; no commit created by bootstrap
 - Node.js: $($lock.runtimes.node.version), SHA-256 verified
+- Bun: $($lock.runtimes.bun.version), SHA-256 verified; required by Sol Advisor MCP
 - uv: $($lock.runtimes.uv.version), SHA-256 verified
 - PowerShell: $($lock.runtimes.powershell.version) portable, SHA-256 verified
 - Python/Serena: $($lock.runtimes.pythonSerena) / serena-agent $($lock.python.'serena-agent')
@@ -448,6 +457,7 @@ function Write-InstallReport {
 - Graphify profile: watch
 - Global ADHD: $(if($globalManaged){'installed, always-on marker managed'}else{'not managed by PrintWork'})
 - Global Ponytail: $(if($globalManaged){'ponytail@ponytail installed from pinned local snapshot; defaultMode ultra'}else{'not managed by PrintWork'})
+- Sol Advisor: $(if($globalManaged){'plugin installed from pinned project snapshot; adapters restricted to project scope'}else{'run install-sol-advisor.ps1 to register the project plugin'})
 - User PATH marker: $(if($userPathHasManagedEntry){'~/.codex/bin (exactly once)'}else{'not installed'})
 - Ponytail MCP: dependencies installed and tests passed in project$(if($globalManaged){' and global'}else{''}); registration absent
 
@@ -490,6 +500,8 @@ try {
     if ($Scope -eq 'UserAndProject') {
         Write-Host 'PrintWork tooling bootstrap: managed user scope' -ForegroundColor Cyan
         Install-ManagedGlobals
+        & (Join-Path $PSScriptRoot 'install-sol-advisor.ps1')
+        if ($LASTEXITCODE -ne 0) { throw 'Sol Advisor installation failed.' }
     }
     Write-InstallReport
     Write-Host 'Bootstrap completed. Run scripts/tooling/verify.ps1, then restart Codex.' -ForegroundColor Green
