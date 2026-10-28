@@ -7,8 +7,8 @@ Tooling dùng chung ở user-global, repo chỉ giữ cấu hình mỏng.
 | Thành phần | Vị trí | Version |
 | --- | --- | --- |
 | Wrapper MCP | `C:\Users\halal\.codex\tooling\bin\mcp.ps1` | dùng chung |
-| Graphify Cloud | `mcp__graphify__*` qua `mcp-remote` | hosted |
-| Graphify Local | `mcp__graphify-local__*`, wrapper tham số `graphify` | 0.9.97 |
+| Graphify Cloud | `mcp__graphify-cloud__*` qua `mcp-remote` | hosted |
+| Graphify Local | `mcp__graphify__*`, wrapper tham số `graphify` | 0.9.97 |
 | Serena | wrapper tham số `serena` | 2.1.0 |
 | chrome-devtools | wrapper tham số `chrome-devtools` | 1.12.0 |
 | Kho skill | `C:\Users\halal\.agents\skills` | 65 skill |
@@ -30,7 +30,8 @@ pwsh -File scripts/tooling/sync-serena-languages.ps1 -Apply
 
 - Cloud là nguồn chính cho graph-modeled; index theo push, không thấy uncommitted.
 - Local là fallback; chạy `graphify update` trước query, không dựa vào `fingerprint.txt`.
-- DSH sau restart có `mcp__graphify__*` (cloud) và `mcp__graphify-local__*` (local). Trước restart chỉ có cloud.
+- DSH sau restart có `mcp__graphify__*` (local) và `mcp__graphify-cloud__*` (cloud). Codex và Claude dùng `graphify` local, `graphify-cloud` cloud. Trước restart DSH chỉ có local cũ.
+- Codex đã có `graphify`, `graphify-cloud`, `serena`, `chrome-devtools`; cloud dùng OAuth.
 - Chi tiết fallback và routing ở [agent-playbook](agent-playbook.md).
 
 ## EGM

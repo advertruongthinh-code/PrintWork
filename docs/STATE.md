@@ -19,8 +19,9 @@
 - Quyết định owner đã chốt trong phiên: ba trạng thái ở cấp lệnh; SQLite thay PostgreSQL; server chạy trong container trên NAS; đăng nhập bằng tài khoản domain trên NAS; file trong `SanXuat` bị worker dọn định kỳ hai tuần một lần; đường dẫn file lưu tương đối.
 - Quyết định còn mở trước khi viết design: không còn. D4, D7, D8, D18 đã chốt trong phiên.
 - Agent stack: graphify 0.9.97, serena 2.1.0, chrome-devtools 1.12.0, wrapper `C:\Users\halal\.codex\tooling\bin\mcp.ps1`, kho skill `C:\Users\halal\.agents\skills`.
-- Playbook: [agent-playbook](operations/agent-playbook.md); Cloud primary, local fallback; DSH có `graphify` cloud và `graphify-local`, chờ restart.
-- Cloud: PrintWork index `013d564`, local HEAD mới hơn; cloud stale, local fallback. TruongThinhWebsite ready 1.888 node.
+- Playbook: [agent-playbook](operations/agent-playbook.md); Cloud primary, local fallback; DSH có `graphify` (local) và `graphify-cloud`, chờ restart.
+- Cloud: PrintWork index `ff94c08`, 56 node; local 315 node/414 edge tại `ff94c08`; TruongThinhWebsite ready 1.888 node.
+- Codex CLI: `graphify` local và `graphify-cloud` gọi được; skill 74. Claude 48 theo handoff.
 - Tooling đã kiểm: cloud 27 tool, local Graphify 10 tool, Serena 23 tool, chrome 32 tool, skill 65 (7 EGM).
 - Gate: `pwsh -File scripts/tooling/verify.ps1` exit 0.
 - Luật plan: từ 2026-10-28 thay ngưỡng 200 dòng bằng năm câu hỏi và ba mức, chi tiết ở [workflow](rules/workflow.md). Owner đã chốt.

@@ -92,14 +92,21 @@ Cloud có 27 tool; local có 10; Serena 23 active; chrome-devtools 32. Tên tool
 
 | Thành phần | Cách kiểm | Hiện tại |
 | --- | --- | --- |
-| Cloud MCP | `list_workspaces`, `list_repositories`, `graph_stats` | 27 tool; 2 repo; PrintWork 61 node |
-| Local MCP | `graphify_mcp_smoke.py --launcher mcp.ps1` | 10 tool |
+| Cloud MCP | `list_workspaces`, `list_repositories`, `graph_stats` | 27 tool; Codex `graphify-cloud` gọi được; DSH chờ restart |
+| Local MCP | `graphify_mcp_smoke.py --launcher mcp.ps1` | 10 tool; Codex `graphify` gọi được |
 | Serena | `get_current_config`, doctor handshake | 23 tool active |
 | Chrome | `list_pages` | 32 tool; trang `about:blank` |
-| Skill | đếm `SKILL.md` top-level | 65; 7 EGM; 9 bundle |
+| Skill | đếm `SKILL.md` top-level | 65 top-level; Codex 74; Claude 48 theo handoff |
 | Gate | `pwsh -File scripts/tooling/verify.ps1` | exit 0 |
 
-DSH native có cả cloud và local sau khi restart. Trước restart, phiên chỉ thấy cloud; local dùng CLI hoặc MCP client tạm. Nếu một thành phần không trả lời, báo lỗi; không giả định.
+Tên tool theo client:
+
+| Client | Cloud | Local |
+| --- | --- | --- |
+| DSH | `mcp__graphify-cloud__*` | `mcp__graphify__*` |
+| Codex, Claude | `graphify-cloud/<tool>` | `graphify/<tool>` |
+
+Khi hai server cùng có tool như `graph_stats`, gọi kèm tên server; không để model tự chọn. DSH native sau restart; trước restart local cũ, cloud qua MCP client tạm. Nếu một thành phần không trả lời, báo lỗi; không giả định.
 
 ## 8. Chi phí và dữ liệu
 
