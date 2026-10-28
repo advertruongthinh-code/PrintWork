@@ -4,7 +4,7 @@ Index design artifact của PrintWork. Mỗi design đã duyệt thêm một dò
 
 | Design | Trạng thái | Ngày | Nguồn | Ghi chú |
 | --- | --- | --- | --- | --- |
-| [lenh-san-xuat-va-m2.md](lenh-san-xuat-va-m2.md) | draft | 2026-10-28 | `.dev/egm/concepts_brief.md` | Chờ `egm-review` và owner duyệt |
+| [lenh-san-xuat-va-m2-ly-thuyet.md](lenh-san-xuat-va-m2-ly-thuyet.md) | draft | 2026-10-28 | `.dev/egm/concepts_brief.md` | Chờ `egm-review` và owner duyệt |
 
 ## Quy ước
 
