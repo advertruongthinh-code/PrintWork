@@ -1,6 +1,6 @@
 # PrintWork
 
-PrintWork là hệ thống tạo lệnh sản xuất và thống kê m² lý thuyết cho hoạt động in. Điều phối viên tạo và phát hành lệnh; nhân viên in mở file tại xưởng và cập nhật trạng thái; quản lý sản xuất giám sát qua dashboard.
+PrintWork là hệ thống tạo lệnh sản xuất và thống kê m² lý thuyết cho hoạt động in. Điều phối viên tạo và phát hành lệnh; nhân viên in xem lệnh, mở đường dẫn file và cập nhật trạng thái lệnh; quản lý sản xuất giám sát qua dashboard.
 
 Trạng thái: domain đã chốt, chưa có application code và chưa có design đã duyệt. Xem [domain](docs/domain.md) và [STATE](docs/STATE.md).
 

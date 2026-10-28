@@ -1,8 +1,9 @@
 # Trạng thái hiện tại
 
 - Cập nhật: 2026-10-28.
-- Giai đoạn: domain đã chốt; EGM brainstorm cho task P0 đã chạy xong, brief chờ owner duyệt trước khi viết design.
-- Domain: hệ thống lệnh sản xuất và thống kê m² lý thuyết cho hoạt động in. Chi tiết ở [domain](domain.md).
+- Giai đoạn: domain đã chốt và vừa cập nhật tám chỗ sau phiên EGM; brief P0 đã chốt, bước tiếp theo là viết design.
+- Domain: hệ thống lệnh sản xuất và thống kê m² lý thuyết cho hoạt động in. Chi tiết ở [domain](domain.md). Bản cập nhật 2026-10-28 chuyển trạng thái sang cấp lệnh, dùng SQLite, lưu đường dẫn file tương đối, bỏ extracted dimension, và thêm mục giao lệnh với ba mốc.
+- Rà lại: vòng Goldfish thứ hai gồm bốn lens, chạy trên chính D7, D8, D18. Sáu lỗi tìm ra đã sửa trong domain: Draft và Published chưa định nghĩa; append-only xung đột với cắt dữ liệu archive; D7 chưa vào domain; D18 chưa vào domain; file SQLite nằm trong shared folder bị ShareSync; sửa nội dung sau phát hành không có revision. Ba việc còn lại chuyển sang design: hình dạng bảng giao, nội dung ack, luật tranh chấp ghi của SQLite.
 - Application code: chưa bắt đầu. Chưa có design nào được duyệt.
 - Ràng buộc: không viết code trước khi có design được owner duyệt.
 - Design: [SITEMAP](designs/SITEMAP.md) hiện trống.
@@ -15,11 +16,11 @@
   - Máy xưởng chạy Windows 7. Qt 5.15 hỗ trợ Win7, Qt 6 không. Tailscale không dùng được trên Win7.
   - Cấu trúc `SanXuat` trên NAS khớp dạng `<nhóm>\<ngày D.M.YYYY>\<tên file>`, nhưng cấp một trộn tên máy in với tên máy cắt và nhóm công việc, nên không suy được đường dẫn từ field machine.
 - Quyết định owner đã chốt trong phiên: ba trạng thái ở cấp lệnh; SQLite thay PostgreSQL; server chạy trong container trên NAS; đăng nhập bằng tài khoản domain trên NAS; file trong `SanXuat` bị worker dọn định kỳ hai tuần một lần; đường dẫn file lưu tương đối.
-- Quyết định còn mở trước khi viết design: D4 biên nhận thay bằng heartbeat, D7 hiển thị cố định mm và bốn số lẻ, D8 sửa domain tám chỗ, D18 nguồn gán role từ nhóm domain.
+- Quyết định còn mở trước khi viết design: không còn. D4, D7, D8, D18 đã chốt trong phiên.
 - Agent stack: graphify 0.9.97, serena 2.1.0, chrome-devtools 1.12.0, wrapper `C:\Users\halal\.codex\tooling\bin\mcp.ps1`, kho skill `C:\Users\halal\.agents\skills`.
 - Gate: `pwsh -File scripts/tooling/verify.ps1` exit 0.
-- Quyết định còn mở của domain: thay đổi sau phát hành, trạng thái hoặc note tại Workshop, phạm vi dashboard, Archive Viewer, cập nhật phiên bản, FQDN và TLS.
-- Next action: owner trả lời bốn quyết định còn mở, rồi sửa `docs/domain.md` theo D8 và chạy `egm-draft`.
+- Quyết định còn mở của domain: note tại Workshop, phạm vi dashboard, Archive Viewer, cập nhật phiên bản, cơ chế sao lưu và phục hồi, FQDN cho hostname riêng của PrintWork.
+- Next action: chạy `egm-draft` với đầu vào là brief P0 đã chốt.
 
 ## Chú giải thuật ngữ
 
