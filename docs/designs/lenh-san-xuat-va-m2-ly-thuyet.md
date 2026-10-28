@@ -108,6 +108,12 @@ Giải pháp đề xuất là một bản ghi lệnh dùng chung, có component,
 *   Đo handshake TLS từ đúng máy Windows 7; nếu thiếu CA thì bundle ISRG Root X1 vào client.
 *   Chứng minh bind GSSAPI và đọc được DN; nếu fail thì dừng trước khi viết code.
 
+### Trạng thái chứng minh (29/10/2026)
+
+- Đã biết: RAM khả dụng 1 898 MiB, volume còn 899 GB, Container Manager chưa cài; LDAP quảng bá GSSAPI và NTLM; chứng chỉ wildcard phủ `printwork.nas-adver-tt-hq.synology.me`, hạn 14/01/2027; nginx có map upgrade; chrony lệch NTP dưới 1 ms; Telnet đang lắng nghe cổng 23 và iptables IPv4 đang ACCEPT.
+- Chưa chứng minh: chạy container; export keytab; bind GSSAPI; nâng cấp WebSocket qua reverse proxy; hai shared folder riêng đã loại ShareSync; memory limit; danh sách OU; đích backup ngoài NAS.
+- Vì thế Lô 1 phải chạy các phép đo này trước khi viết code, và mỗi phép đo có điều kiện dừng riêng.
+
 ### Xác thực và phân quyền
 
 1.  Client gửi `POST /api/login` với username và password qua TLS.
@@ -122,6 +128,7 @@ Ràng buộc bổ sung:
 *   Cần một service account chỉ đọc directory và keytab cho `ldap/NAS.adver-tt.local`; nếu không tạo được keytab thì dùng TGT của chính user để bind.
 *   Nếu bind GSSAPI không chạy, phương án dự phòng là NTLM qua SMB session setup tới NAS.
 *   Server chạy trên NAS nên dùng chung đồng hồ với KDC; đồng hồ máy Windows 7 không tham gia vào xác thực vì client chỉ gửi mật khẩu qua TLS.
+*   Tính đến 29/10/2026, RootDSE quảng bá GSSAPI và NTLM nhưng chưa có lần bind thành công nào, và keytab chưa export được. Đây là điều kiện dừng của Lô 1.
 
 Ánh xạ OU mặc định: `Administration Dept.` là `manager`, `Office Dept.` là `coordinator`, `Production Dept.` là `operator`; OU khác bị từ chối.
 
@@ -208,7 +215,7 @@ Khóa ngoại từ `components`, `commands`, `status_events`, `order_events`, `d
 *   Reverse proxy DSM: `printwork.nas-adver-tt-hq.synology.me` → `http://127.0.0.1:8080`, bật WebSocket, dùng chứng chỉ wildcard hiện có.
 *   Container restart policy `unless-stopped`; health check gọi `/healthz`.
 *   Container chỉ bind `127.0.0.1:8080`, không bind ra ngoài.
-*   Nhắc gia hạn chứng chỉ trước 30 ngày; chứng chỉ hiện hết hạn 14/01/2027. Nếu handshake từ Windows 7 thất bại, bundle ISRG Root X1 vào client.
+*   Nhắc gia hạn chứng chỉ trước 30 ngày; chứng chỉ hiện hết hạn 14/01/2027 và wildcard đã phủ `printwork.nas-adver-tt-hq.synology.me`. Nếu handshake từ Windows 7 thất bại, bundle ISRG Root X1 vào client.
 *   Backup chép thêm một bản ra ngoài NAS; RPO 24 giờ, RTO 4 giờ.
 
 ### Sao lưu và quan sát
@@ -260,7 +267,7 @@ Khóa ngoại từ `components`, `commands`, `status_events`, `order_events`, `d
 ### Alternative G: PostgreSQL thay SQLite
 
 *   **Pros**: ràng buộc mạnh, nhiều writer, công cụ quen thuộc.
-*   **Cons**: NAS chưa cài, thêm service trong container, tốn RAM trong 2,1 GB còn trống.
+*   **Cons**: NAS chưa cài, thêm service trong container, tốn RAM trong 1,9 GB còn trống.
 *   **Reason for Rejection**: vài người dùng, một writer, dữ liệu nhỏ; backup chỉ là một file.
 
 ### Alternative H: Server C++ với Drogon
@@ -272,7 +279,7 @@ Khóa ngoại từ `components`, `commands`, `status_events`, `order_events`, `d
 ### Alternative I: Server Python với FastAPI
 
 *   **Pros**: viết nhanh nhất; `gssapi` và `python-ldap` trưởng thành.
-*   **Cons**: hai implementation m²; dấu chân RAM lớn hơn trên NAS còn 2,1 GB; phụ thuộc native build.
+*   **Cons**: hai implementation m²; dấu chân RAM lớn hơn trên NAS còn 1,9 GB; phụ thuộc native build.
 *   **Reason for Rejection**: RAM là ràng buộc thật, và lợi thế tốc độ viết không bù được việc nuôi hai implementation.
 
 ### Alternative J: Server Go

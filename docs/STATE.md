@@ -1,7 +1,7 @@
 # Trạng thái hiện tại
 
-- Cập nhật: 2026-10-28.
-- Giai đoạn: domain đã chốt; design P0 đã có draft, bước tiếp theo là review rồi owner duyệt.
+- Cập nhật: 2026-10-29.
+- Giai đoạn: design P0 đang rà. `egm-review` đã xong Stage 5, 6, 7 và vòng rà lại Stage 7; còn 1 blocker và 17 major chưa sửa. Lô 1 hạ tầng bước 1 đến 4 đã được owner duyệt và giao cho ChatGPT chạy.
 - Domain: hệ thống lệnh sản xuất và thống kê m² lý thuyết cho hoạt động in. Chi tiết ở [domain](domain.md). Bản cập nhật 2026-10-28 chuyển trạng thái sang cấp lệnh, dùng SQLite, lưu đường dẫn file tương đối, bỏ extracted dimension, và thêm mục giao lệnh với ba mốc.
 - Rà lại: vòng Goldfish thứ hai gồm bốn lens, chạy trên chính D7, D8, D18. Sáu lỗi tìm ra đã sửa trong domain: Draft và Published chưa định nghĩa; append-only xung đột với cắt dữ liệu archive; D7 chưa vào domain; D18 chưa vào domain; file SQLite nằm trong shared folder bị ShareSync; sửa nội dung sau phát hành không có revision. Ba việc còn lại chuyển sang design: hình dạng bảng giao, nội dung ack, luật tranh chấp ghi của SQLite.
 - Application code: chưa bắt đầu. Chưa có design nào được duyệt.
@@ -10,7 +10,7 @@
 - Queue: task P0 "Design đầu tiên: lệnh sản xuất và m² lý thuyết", trạng thái doing, agent DSH.
 - EGM: lần chạy đầu trên DSH đã kiểm chứng cả ba điểm cần đo. Tạo được subagent, đọc được file persona trong `C:\Users\halal\.agents\vendor\elephant-goldfish-model\agents`, ghi đúng `.dev/egm`. Sáu reviewer Goldfish chạy song song, tổng hợp trực tiếp thay vì qua synthesizer vì DSH chưa xác nhận được khả năng lồng subagent. Artifact trong `.dev/egm`: `concepts_brief.md` là brief chính, kèm `working_hypothesis.md`, `hosting_options.md`, `nas_probe.sh`. Thư mục này đã ignore, không commit.
 - Phát hiện kỹ thuật đã đo trong phiên:
-  - NAS DS923+ chạy DSM 7.3.2, 4 lõi, RAM 3,9 GB còn trống khoảng 2,1 GB, volume còn 899 GB. Không có Docker, Container Manager, PostgreSQL, Web Station hay MariaDB. Muốn chạy server trên NAS phải cài Container Manager.
+  - NAS DS923+ chạy DSM 7.3.2, 4 lõi, RAM khả dụng 1 898 MiB, volume còn 899 GB. Không có Docker, Container Manager, PostgreSQL, Web Station hay MariaDB. Muốn chạy server trên NAS phải cài Container Manager.
   - Synology Directory Server từ chối LDAP simple bind với lỗi "Strong authentication is required". Kerberos 88 và 464 mở. Xác thực phải đi qua Kerberos.
   - Chứng chỉ Let's Encrypt cho `*.nas-adver-tt-hq.synology.me` hợp lệ tới 14/01/2027. 443 mở. Các cổng 88, 389, 445 và 2244 cũng đang mở ra internet.
   - Máy xưởng chạy Windows 7. Qt 5.15 hỗ trợ Win7, Qt 6 không. Tailscale không dùng được trên Win7.
@@ -18,6 +18,9 @@
   - Shell DSH trên `E:\PrintWork` lỗi `SetNamedSecurityInfoW ... grantWrite`; đã cấp quyền thư mục cho tài khoản hiện tại, `pwsh` chạy lại được. Báo cáo ở `.dev/acl-report`, đã ignore.
 - Quyết định owner đã chốt trong phiên: ba trạng thái ở cấp lệnh; SQLite thay PostgreSQL; server chạy trong container trên NAS; đăng nhập bằng tài khoản domain trên NAS; file trong `SanXuat` bị worker dọn định kỳ hai tuần một lần; đường dẫn file lưu tương đối.
 - Quyết định còn mở trước khi viết design: không còn. D4, D7, D8, D18 đã chốt trong phiên.
+- Quyết định thêm khi rà design: mm là đơn vị chuẩn trong database; kích thước tách từ tên file xuất in hoặc nhập tay; điều phối viên phải nêu lý do khi nhập tay, quản lý sản xuất được miễn và hệ thống ghi tên; nhân viên in được cả ba chuyển đổi trạng thái.
+- Rà design: báo cáo trong `.dev/egm`: `zoom_out_report.md`, `comprehension_report.md`, `critic_report.md`, `goldfish_review_report.md`, `nas-infrastructure-report-2026-10-29.md`, `lo-1-runbook.md`. Vòng 1 đã sửa 26 đề xuất; vòng 2 còn 1 blocker xác thực và 17 major.
+- Lô 1: owner duyệt bước 1 đến 4 gồm cài Container Manager, tạo hai shared folder, service account cộng keytab để thử GSSAPI, và rule reverse proxy WebSocket. ChatGPT đang chạy theo `lo-1-runbook.md`.
 - Agent stack: graphify 0.9.97, serena 2.1.0, chrome-devtools 1.12.0, wrapper `C:\Users\halal\.codex\tooling\bin\mcp.ps1`, kho skill `C:\Users\halal\.agents\skills`.
 - Playbook: [agent-playbook](operations/agent-playbook.md); Cloud first, local fallback khi cloud lỗi hoặc owner chỉ định local; DSH có `graphify` local và `graphify-cloud`.
 - DSH cloud: chạy qua protocol proxy 2025-06-18; `list_workspaces`, `list_repositories`, `graph_stats` gọi được. Cloud index `912fa77`, 57 node tại lần kiểm; local cho code mới hơn.
@@ -30,7 +33,7 @@
 - Gate: `pwsh -File scripts/tooling/verify.ps1` exit 0.
 - Luật plan: từ 2026-10-28 thay ngưỡng 200 dòng bằng năm câu hỏi và ba mức, chi tiết ở [workflow](rules/workflow.md). Owner đã chốt.
 - Quyết định còn mở của domain: note tại Workshop, phạm vi dashboard, Archive Viewer, cập nhật phiên bản, cơ chế sao lưu và phục hồi, FQDN cho hostname riêng của PrintWork.
-- Next action: chạy `egm-review` trên `docs/designs/lenh-san-xuat-va-m2-ly-thuyet.md`, rồi owner duyệt để design chuyển sang approved.
+- Next action: nhận kết quả Lô 1 từ ChatGPT, sửa blocker xác thực và các major vòng 2, rồi chạy Stage 8 của `egm-review`.
 
 ## Chú giải thuật ngữ
 
