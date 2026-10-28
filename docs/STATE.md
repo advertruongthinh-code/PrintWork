@@ -1,21 +1,31 @@
 # Trạng thái hiện tại
 
 - Cập nhật: 2026-10-28.
-- Giai đoạn: domain đã chốt, chuyển sang bước design.
+- Giai đoạn: domain đã chốt; EGM brainstorm cho task P0 đã chạy xong, brief chờ owner duyệt trước khi viết design.
 - Domain: hệ thống lệnh sản xuất và thống kê m² lý thuyết cho hoạt động in. Chi tiết ở [domain](domain.md).
 - Application code: chưa bắt đầu. Chưa có design nào được duyệt.
 - Ràng buộc: không viết code trước khi có design được owner duyệt.
 - Design: [SITEMAP](designs/SITEMAP.md) hiện trống.
-- Queue: project PrintWork trên Notion, [chi tiết](operations/notion.md). Task P0 đang mở là "Design đầu tiên: lệnh sản xuất và m² lý thuyết".
-- EGM: đã cài cho Claude, Codex, DSH. Chưa chạy lần nào; ba điểm cần đo là tạo subagent, đọc file persona, ghi đúng `.dev/egm`.
-- Agent stack: graphify 0.9.97, serena 2.1.0, chrome-devtools 1.12.0, wrapper `C:\Users\halal\.codex\tooling\bin\mcp.ps1`, kho skill `C:\Users\halal\.agents\skills` 65 skill.
+- Queue: task P0 "Design đầu tiên: lệnh sản xuất và m² lý thuyết", trạng thái doing, agent DSH.
+- EGM: lần chạy đầu trên DSH đã kiểm chứng cả ba điểm cần đo. Tạo được subagent, đọc được file persona trong `C:\Users\halal\.agents\vendor\elephant-goldfish-model\agents`, ghi đúng `.dev/egm`. Sáu reviewer Goldfish chạy song song, tổng hợp trực tiếp thay vì qua synthesizer vì DSH chưa xác nhận được khả năng lồng subagent. Artifact trong `.dev/egm`: `concepts_brief.md` là brief chính, kèm `working_hypothesis.md`, `hosting_options.md`, `nas_probe.sh`. Thư mục này đã ignore, không commit.
+- Phát hiện kỹ thuật đã đo trong phiên:
+  - NAS DS923+ chạy DSM 7.3.2, 4 lõi, RAM 3,9 GB còn trống khoảng 2,1 GB, volume còn 899 GB. Không có Docker, Container Manager, PostgreSQL, Web Station hay MariaDB. Muốn chạy server trên NAS phải cài Container Manager.
+  - Synology Directory Server từ chối LDAP simple bind với lỗi "Strong authentication is required". Kerberos 88 và 464 mở. Xác thực phải đi qua Kerberos.
+  - Chứng chỉ Let's Encrypt cho `*.nas-adver-tt-hq.synology.me` hợp lệ tới 14/01/2027. 443 mở. Các cổng 88, 389, 445 và 2244 cũng đang mở ra internet.
+  - Máy xưởng chạy Windows 7. Qt 5.15 hỗ trợ Win7, Qt 6 không. Tailscale không dùng được trên Win7.
+  - Cấu trúc `SanXuat` trên NAS khớp dạng `<nhóm>\<ngày D.M.YYYY>\<tên file>`, nhưng cấp một trộn tên máy in với tên máy cắt và nhóm công việc, nên không suy được đường dẫn từ field machine.
+- Quyết định owner đã chốt trong phiên: ba trạng thái ở cấp lệnh; SQLite thay PostgreSQL; server chạy trong container trên NAS; đăng nhập bằng tài khoản domain trên NAS; file trong `SanXuat` bị worker dọn định kỳ hai tuần một lần; đường dẫn file lưu tương đối.
+- Quyết định còn mở trước khi viết design: D4 biên nhận thay bằng heartbeat, D7 hiển thị cố định mm và bốn số lẻ, D8 sửa domain tám chỗ, D18 nguồn gán role từ nhóm domain.
+- Agent stack: graphify 0.9.97, serena 2.1.0, chrome-devtools 1.12.0, wrapper `C:\Users\halal\.codex\tooling\bin\mcp.ps1`, kho skill `C:\Users\halal\.agents\skills`.
 - Gate: `pwsh -File scripts/tooling/verify.ps1` exit 0.
-- Quyết định còn mở: thay đổi sau phát hành, trạng thái hoặc note tại Workshop, phạm vi dashboard, Archive Viewer, cập nhật phiên bản, FQDN và TLS.
-- Next action: chạy `egm-brainstorm` trong phiên mới cho task P0, rồi `egm-draft` và `egm-review` trước khi viết code.
+- Quyết định còn mở của domain: thay đổi sau phát hành, trạng thái hoặc note tại Workshop, phạm vi dashboard, Archive Viewer, cập nhật phiên bản, FQDN và TLS.
+- Next action: owner trả lời bốn quyết định còn mở, rồi sửa `docs/domain.md` theo D8 và chạy `egm-draft`.
 
 ## Chú giải thuật ngữ
 
+- **brief**: bản tổng hợp concept sau khi qua Goldfish, đầu vào của `egm-draft`.
 - **design**: tài liệu thiết kế được owner duyệt trước khi code.
 - **domain**: miền sản phẩm và quy tắc nghiệp vụ.
 - **gate**: bước kiểm chứng bắt buộc.
+- **Goldfish**: reviewer chạy trong context sạch của EGM.
 - **queue**: hàng đợi công việc trên Notion.
