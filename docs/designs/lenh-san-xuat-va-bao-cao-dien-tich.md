@@ -99,7 +99,7 @@ SQLite        KDC 88        LDAP 389 (GSSAPI)
 
 *   Một bộ cài duy nhất `PrintWork Client` bằng Qt 5.15 Widgets; cùng REST và WebSocket, cùng màn hình đăng nhập.
 *   Sau đăng nhập, server trả role; client chọn shell theo role, không cho chọn tay. `manager` và `coordinator` vào shell văn phòng, `operator` vào shell xưởng.
-*   **Shell văn phòng:** tạo và phát hành lệnh, xem lịch sử, chốt báo cáo, export, Settings cho quản lý.
+*   **Shell văn phòng:** tạo và phát hành lệnh, xem lịch sử, chốt báo cáo, export, đóng sổ và mở gói, Settings cho quản lý.
 *   **Shell xưởng:** danh sách lệnh, chi tiết, mở đường dẫn, đổi trạng thái.
 *   **Chạy ẩn:** đóng cửa sổ thì thu xuống khay, giữ WebSocket; menu khay có mở cửa sổ, trạng thái, kiểm tra cập nhật, thoát.
 *   **Thông báo:** bật tắt theo máy; bật thì balloon khi lệnh mới hoặc đổi trạng thái.
@@ -140,6 +140,7 @@ SQLite, WAL, mọi thời điểm lưu số nguyên milli-giây UTC.
 *   `sessions(token_hash, username, role, role_checked_at, expires_at)`
 *   `reason_catalog(id, kind, code, label, sort_order, active)` với `kind` là `status` hoặc `delete`
 *   `report_periods(id, period, finalized_at, finalized_by, row_count, total_m2, payload_json)`
+*   `archive_packages(id, path, period_from, period_to, row_count, checksum, created_by, created_at)`
 *   `settings(key, value, updated_at, updated_by)`
 *   `schema_migrations(version, applied_at)`
 
@@ -182,7 +183,7 @@ Khóa ngoại sang `orders(id)` có `ON DELETE CASCADE`; mỗi kết nối mở 
 ### Command
 
 *   Mọi thay đổi nghiệp vụ đi qua `POST /api/commands` với `command_id`, `type`, `expected_status`, `payload`.
-*   Type: `create_order`, `update_order`, `publish_order`, `change_status`, `delete_order`, `update_settings`.
+*   Type: `create_order`, `update_order`, `publish_order`, `change_status`, `delete_order`, `pack_archive`, `update_settings`.
 *   Phát hành, đổi trạng thái, xóa, chốt báo cáo đều idempotent theo `command_id`; retry trả kết quả cũ.
 *   Ngoại lệ hạ tầng ghi ngoài command: login và tra OU ghi `sessions`, export ghi `audit.log`, migration ghi schema.
 *   Một luồng ghi duy nhất; SQLite mở với `busy_timeout` 5 giây, `journal_mode=WAL`, `foreign_keys=ON`.
@@ -236,6 +237,16 @@ Khóa ngoại sang `orders(id)` có `ON DELETE CASCADE`; mỗi kết nối mở 
 *   Cột: nhân viên, số lệnh, tổng diện tích, tổng số lượng.
 *   Export CSV UTF-8 có BOM và XLSX; tên file `printwork-report-YYYY-MM.csv` và `.xlsx`.
 *   Sửa trong 15 ngày: mọi trường, kèm lý do; báo cáo đã chốt không đổi; lệnh lệch được đánh dấu kèm lý do, người sửa, thời điểm.
+
+### Đóng sổ
+
+*   Quản lý và điều phối viên chọn khoảng tháng A đến B và bấm đóng sổ.
+*   Lệnh vào gói theo tháng báo cáo nếu đã báo cáo; lệnh chưa từng báo cáo thì theo tháng tạo.
+*   Gói là ZIP chứa `archive.sqlite`, `manifest.json` và checksum SHA-256; tên `printwork-YYYY-MM_YYYY-MM.zip`, lưu trong `Setup/PrintWork/archive/`.
+*   Trình tự: tạo gói ở thư mục tạm, kiểm row count và checksum, rồi xóa các dòng đã đóng gói khỏi database chính trong một transaction; lỗi ở bước nào thì không xóa.
+*   Mỗi lần đóng sổ ghi `archive_packages` và `audit.log`.
+*   Shell văn phòng mở gói để xem read-only: danh sách lệnh, chi tiết, sự kiện; không sửa, không xóa, không đóng gói lại.
+*   Gói không chứa file in, keytab hay ảnh.
 
 ---
 
@@ -455,12 +466,25 @@ Khóa ngoại sang `orders(id)` có `ON DELETE CASCADE`; mỗi kết nối mở 
 
 *   **Proposed Changes**: Runbook cài, backup, phục hồi, xoay keytab.
 
+#### 36. `server/src/archive.rs` (Create)
+
+*   **Proposed Changes**: Chọn lệnh theo tháng báo cáo hoặc tháng tạo, tạo ZIP với `archive.sqlite` và manifest, tính checksum, xóa dòng đã đóng gói sau khi kiểm.
+
+#### 37. `apps/client/src/ArchiveWindow.h`, `.cpp` (Create)
+
+*   **Proposed Changes**: Chọn khoảng tháng, bấm đóng sổ, mở gói read-only để xem lệnh và sự kiện; chỉ shell văn phòng.
+
+#### 38. `server/tests/archive.rs` (Create)
+
+*   **Proposed Changes**: Test round trip: tạo gói, mở lại, so số dòng và tổng diện tích với trước khi đóng; xóa dòng chỉ sau khi gói hợp lệ.
+
 ### Verification Plan
 
 *   **Build**: `cargo build --workspace`, `cmake --build build`, build lại trong Dockerfile.
 *   **Unit**: máy trạng thái bốn giá trị; chặn xóa lệnh đã báo cáo quá 15 ngày; khóa sửa sau 15 ngày; seed reason.
 *   **Report**: chốt tháng, export CSV/XLSX khớp ảnh chụp; sửa sau chốt không đổi báo cáo nhưng có đánh dấu lệch.
 *   **Delete**: xóa lệnh báo cảnh báo khi đã vào báo cáo; quá 15 ngày bị chặn; chỉ office xóa được; audit ghi đủ.
+*   **Đóng sổ**: gói đúng khoảng tháng, checksum khớp, dòng bị xóa khỏi database chính; mở gói xem được read-only; lỗi giữa đường thì không mất dòng.
 *   **Auth**: đăng nhập `In01`, OU lạ bị từ chối, LDAP lỗi trả 503.
 *   **Delivery**: hai máy, mất mạng, đẩy bù, ba mốc.
 *   **Backup**: dump, marker, phục hồi, đăng nhập lại.

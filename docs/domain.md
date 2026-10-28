@@ -45,6 +45,15 @@ Role được kiểm lại ở mỗi command, không chỉ lúc đăng nhập, v
 - Lệnh Đã báo cáo quá 15 ngày thì không xóa được.
 - Mỗi lần xóa ghi `audit.log` gồm người xóa, mã lệnh, trạng thái và thời điểm.
 
+## Đóng sổ
+
+- Quản lý và điều phối viên chọn khoảng tháng A đến B và đóng gói dữ liệu ra khỏi database chính.
+- Lệnh vào gói theo tháng báo cáo nếu đã báo cáo; lệnh chưa từng báo cáo thì theo tháng tạo.
+- Gói là ZIP chứa `archive.sqlite`, `manifest.json` và checksum SHA-256, lưu trong `Setup/PrintWork/archive/`.
+- Chỉ xóa dòng khỏi database chính sau khi gói được tạo và kiểm row count, checksum; lỗi giữa đường thì không xóa.
+- Shell văn phòng mở gói để xem read-only: danh sách lệnh, chi tiết, sự kiện. Không sửa, không xóa.
+- Gói không chứa file in, keytab hay ảnh.
+
 ## Báo cáo tháng
 
 - Quản lý hoặc điều phối viên chọn tháng và bấm chốt. Server tạo ảnh chụp, chuyển các lệnh Done của tháng sang Đã báo cáo và ghi `report_periods`.
@@ -119,6 +128,7 @@ Không còn. Các câu về trường sửa trong 15 ngày, xóa hẳn, `min_ver
 - **bản ghi lệnh**: một dòng trong `orders`, gồm file, diện tích, số lượng và trạng thái.
 - **bản giao**: một lần đẩy lệnh đã phát hành tới máy của nhân viên in.
 - **chốt báo cáo**: tạo ảnh chụp tháng và chuyển lệnh Done sang Đã báo cáo.
+- **đóng sổ**: gói dữ liệu một khoảng tháng ra khỏi database chính, mở lại để xem read-only.
 - **Đã báo cáo**: trạng thái của lệnh đã nằm trong báo cáo tháng đã chốt.
 - **xóa hẳn**: xóa lệnh và event khỏi database; ảnh chụp báo cáo đã chốt vẫn còn.
 - **mốc giao**: một trong ba dấu đã gửi, đã nhận, đã xem.
