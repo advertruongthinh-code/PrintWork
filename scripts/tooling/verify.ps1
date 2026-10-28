@@ -8,6 +8,7 @@ $tests = @(
   "project-layout.tests.ps1",
   "graphify-policy.tests.ps1",
   "serena-lifecycle.tests.ps1",
+  "graphify-protocol-proxy.tests.ps1",
   "verify-runner.tests.ps1"
 )
 

@@ -30,7 +30,7 @@ Không dùng `grep` trước Graphify cho câu hỏi mà graph đã mô hình. K
 | Code chưa commit, dữ liệu nhạy cảm | Local hoặc Serena; không cloud |
 | Owner chỉ định local | Bỏ cloud, dùng local |
 | Owner chỉ định cloud | Thử cloud; lỗi thì báo, không tự fallback |
-| Cloud tool call lỗi `resultType` | Local trong DSH; cloud qua Codex |
+| Cloud tool call lỗi `resultType` hoặc proxy lỗi | Local trong DSH; kiểm log proxy |
 | Local update/guard fail | Dừng, báo lỗi; không đoán |
 | Cả cloud và local fail | Báo nguyên văn lỗi; không dùng snapshot cũ như fact |
 
@@ -107,7 +107,7 @@ Cloud có 27 tool; local có 10; Serena 23 active; chrome-devtools 32. Tên tool
 
 | Thành phần | Cách kiểm | Hiện tại |
 | --- | --- | --- |
-| Cloud MCP | `list_workspaces`, `list_repositories`, `graph_stats` | 27 tool; Codex `graphify-cloud` gọi được; DSH connected nhưng tool call lỗi `missing required resultType` |
+| Cloud MCP | `list_workspaces`, `list_repositories`, `graph_stats` | 27 tool; Codex và DSH gọi được; DSH qua protocol proxy 2025-06-18 |
 | Local MCP | `graphify_mcp_smoke.py --launcher mcp.ps1` | 10 tool; Codex `graphify` gọi được |
 | Serena | `get_current_config`, doctor handshake | 23 tool active |
 | Chrome | `list_pages` | 32 tool; trang `about:blank` |
@@ -121,7 +121,7 @@ Tên tool theo client:
 | DSH | `mcp__graphify-cloud__*` | `mcp__graphify__*` |
 | Codex, Claude | `graphify-cloud/<tool>` | `graphify/<tool>` |
 
-Khi hai server cùng có tool như `graph_stats`, gọi kèm tên server; không để model tự chọn. DSH cloud đã load nhưng tool call lỗi protocol 2026-07-28 (`missing required resultType`); dùng local trong DSH và cloud qua Codex cho tới khi lỗi được sửa. Không claim cloud tool chạy được nếu call fail.
+Khi hai server cùng có tool như `graph_stats`, gọi kèm tên server; không để model tự chọn. DSH cloud chạy qua `graphify_protocol_proxy.py` (handshake 2025-06-18); nếu proxy lỗi, fallback local và đọc `.tooling/logs/graphify-protocol-proxy.log`. Không claim tool chạy được nếu call fail.
 
 ## 8. Chi phí và dữ liệu
 

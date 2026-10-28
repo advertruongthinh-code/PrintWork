@@ -24,12 +24,12 @@ Repo đã push; trạng thái thật ở `docs/STATE.md`. Backup trước nuke v
 | Agent Skills | `addyosmani/agent-skills`, 25/25; 4 persona | hash khớp upstream |
 | EGM | 7/7 skill, plugin Codex `egm@egm` 0.1.0 | `codex plugin list` |
 | Wrapper MCP | `C:\Users\halal\.codex\tooling\bin\mcp.ps1`, tham số `serena`, `graphify`, `chrome-devtools` | file tồn tại |
-| Graphify Local | 0.9.97, 10 tool | `graph_stats` trả 315 node, 414 edge, commit `ff94c08` |
-| Graphify Cloud | 27 tool, OAuth | `graph_stats` trả 56 node, commit `ff94c08` |
+| Graphify Local | 0.9.97, 10 tool | `graph_stats` trả 320 node, 418 edge, commit `912fa77` |
+| Graphify Cloud | 27 tool, OAuth | `graph_stats` trả 57 node, commit `912fa77` |
 | Serena | 2.1.0, 23 tool | `get_current_config`, doctor handshake |
 | chrome-devtools | 1.12.0, 32 tool | `list_pages` |
 | Codex | 4 MCP dùng chung, 75 skill | `codex mcp list`, đếm thư mục |
-| DSH | 2 Graphify MCP, 66 skill, chờ restart | `cordis.patch.yml`, đếm skill |
+| DSH | 2 Graphify MCP, 66 skill, cloud qua protocol proxy | `cordis.patch.yml`, đếm skill |
 
 Tên gọi thống nhất: `graphify` là local, `graphify-cloud` là cloud. Không đặt cloud tên `graphify` nữa.
 
@@ -116,11 +116,11 @@ Khi hai server cùng có `graph_stats`, gọi rõ server: `graphify-cloud/graph_
 Codex đã kiểm chứng:
 
 - `codex mcp list`: `graphify` local, `graphify-cloud` OAuth, `serena`, `chrome-devtools`.
-- `codex exec` gọi `graphify/graph_stats`: 315 node, 414 edge, commit `ff94c08`.
-- `codex exec` gọi `graphify-cloud/graph_stats`: 56 node, commit `ff94c08`.
+- `codex exec` gọi `graphify/graph_stats`: 315 node, 414 edge, commit `ff94c08` (test cũ).
+- `codex exec` gọi `graphify-cloud/graph_stats`: 56 node, commit `ff94c08` (test cũ).
 - Skill: Codex thấy 75; gọi `caveman` và liệt kê `caveman`, `ponytail`, `graphify`, `impeccable`, `code-review-and-quality`.
 
-DSH đang dùng profile `desktop` (không phải `web`). `graphify` local chạy; `graphify-cloud` đã connected nhưng tool call lỗi `missing required resultType` (protocol 2026-07-28). Dùng local trong DSH; cloud qua Codex cho tới khi lỗi được sửa.
+DSH đang dùng profile `desktop` (không phải `web`). `graphify` local chạy; `graphify-cloud` chạy qua `scripts/tooling/graphify_protocol_proxy.py` (handshake 2025-06-18), tool call đã kiểm. Cloud index `912fa77`, 57 node; local cho code mới hơn.
 
 ## Playbook tóm tắt
 

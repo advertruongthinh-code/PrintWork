@@ -13,7 +13,8 @@ $required = @(
   "scripts\tooling\doctor.ps1",
   "scripts\tooling\verify.ps1",
   "scripts\tooling\graphify_mcp_smoke.py",
-  "scripts\tooling\graphify-cloud-mcp.ps1"
+  "scripts\tooling\graphify-cloud-mcp.ps1",
+  "scripts\tooling\graphify_protocol_proxy.py"
 )
 
 foreach ($relative in $required) {
