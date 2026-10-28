@@ -111,25 +111,26 @@ Giải pháp đề xuất là một bản ghi lệnh dùng chung, có component,
 ### Trạng thái chứng minh (29/10/2026)
 
 - Đã biết: Container Manager 24.0.2 đã cài, Docker server 24.0.2 chạy được, `hello-world` thành công, RAM khả dụng sau khi bật 1 933 MiB, container chạy được với `--memory=256m`; volume còn 899 GB; LDAP quảng bá GSSAPI và NTLM; chứng chỉ wildcard phủ `printwork.nas-adver-tt-hq.synology.me`, hạn 14/01/2027; nginx có map upgrade; chrony lệch NTP dưới 1 ms; Telnet đang lắng nghe cổng 23 và iptables IPv4 đang ACCEPT.
-- Đã chứng minh thêm: export keytab quyền 600 và `kinit` bằng keytab chạy được. Chưa chứng minh bind GSSAPI: `ldapsearch` trên NAS báo `no worthy mechs found`, là thiếu module SASL ở client; đang thử lại từ trong container.
-- Chưa chứng minh: bind GSSAPI; nâng cấp WebSocket qua reverse proxy; `Setup/PrintWork` đã loại ShareSync; danh sách OU; đích backup ngoài NAS.
+- Đã chứng minh thêm: export keytab quyền 600, `kinit` bằng keytab, và bind GSSAPI đọc được DN của `In01` (SASL SSF 256, LDAP result 0) từ container Debian có `libsasl2-modules-gssapi-mit`.
+- Chưa chứng minh: nâng cấp WebSocket qua reverse proxy; `Setup/PrintWork` đã loại ShareSync; danh sách OU đầy đủ; đích backup ngoài NAS.
 - Vì thế Lô 1 phải chạy các phép đo này trước khi viết code, và mỗi phép đo có điều kiện dừng riêng.
 
 ### Xác thực và phân quyền
 
 1.  Client gửi `POST /api/login` với username và password qua TLS.
-2.  Server gửi AS-REQ tới KDC bằng mật khẩu người dùng, nhận TGT. Không lưu mật khẩu.
-3.  Server dùng TGT để bind GSSAPI vào LDAP, tìm chính user đó theo `sAMAccountName`, lấy `distinguishedName`.
+2.  Server gửi AS-REQ tới KDC bằng mật khẩu người dùng để xác thực, giữ TGT trong bộ nhớ. Không lưu mật khẩu.
+3.  Server bind LDAP bằng GSSAPI với service account `printwork-svc` và keytab của nó, tìm user theo `sAMAccountName`, lấy `distinguishedName`.
 4.  Server lấy OU đầu tiên trong DN và ánh xạ sang role theo cấu hình. Không khớp OU nào thì từ chối, không có role mặc định.
 5.  Server cấp session token ngẫu nhiên, lưu hash trong bảng `sessions` kèm role và hạn. Client dùng token cho REST và WebSocket.
 6.  Mỗi command kiểm lại quyền theo role trong session và theo trạng thái hiện tại của lệnh.
 
 Ràng buộc bổ sung:
 
-*   Cần một service account chỉ đọc directory và keytab cho `ldap/NAS.adver-tt.local`; nếu không tạo được keytab thì dùng TGT của chính user để bind.
-*   Nếu bind GSSAPI không chạy, phương án dự phòng là NTLM qua SMB session setup tới NAS.
+*   Keytab của `printwork-svc` lưu tại `/config/printwork.keytab`, quyền `600`, mount read-only vào container; xoay khóa định kỳ.
+*   Đã chứng minh ngày 29/10/2026: bind GSSAPI bằng keytab của `printwork-svc` đọc được DN `CN=Nguyễn Quang Thoại,OU=Production Dept.,OU=BENTRE,DC=adver-tt,DC=local`, SASL SSF 256, LDAP result 0.
+*   `ldapsearch` trên chính NAS thiếu module SASL GSSAPI nên không dùng được; server dùng thư viện trong container, và image phải có `libsasl2-modules-gssapi-mit` cùng `krb5` nếu cần chẩn đoán.
+*   NTLM qua SMB xác thực được mật khẩu nhưng không đọc được DN, nên chỉ là dự phòng cho bước xác thực, không thay thế bước đọc OU.
 *   Server chạy trên NAS nên dùng chung đồng hồ với KDC; đồng hồ máy Windows 7 không tham gia vào xác thực vì client chỉ gửi mật khẩu qua TLS.
-*   Tính đến 29/10/2026, RootDSE quảng bá GSSAPI và NTLM nhưng chưa có lần bind thành công nào, và keytab chưa export được. Đây là điều kiện dừng của Lô 1.
 
 Ánh xạ OU mặc định: `Administration Dept.` là `manager`, `Office Dept.` là `coordinator`, `Production Dept.` là `operator`; OU khác bị từ chối.
 
@@ -325,7 +326,7 @@ Khóa ngoại từ `components`, `commands`, `status_events`, `order_events`, `d
 ### Risks and Success Metrics
 
 *   **Container chưa có.** Rủi ro: RAM không đủ cho docker daemon cộng server. Giảm thiểu: đo trước khi viết code, dừng nếu còn dưới 800 MB. Đạt: container chạy ổn định 7 ngày.
-*   **Kerberos chưa đo.** Rủi ro: không đọc được directory. Giảm thiểu: spike bind GSSAPI trước. Đạt: đăng nhập được bằng tài khoản `In01`.
+*   **Kerberos chưa đo.** Rủi ro: không đọc được directory. Giảm thiểu: spike bind GSSAPI trước. Đạt: đăng nhập được bằng tài khoản `In01`. Trạng thái 29/10: bind GSSAPI bằng keytab đã đạt; còn phải chứng minh AS-REQ bằng mật khẩu người dùng trên chính server.
 *   **TLS từ Windows 7.** Rủi ro: handshake thất bại. Giảm thiểu: đo trước, bundle CA nếu cần. Đạt: kết nối WSS từ đúng máy xưởng.
 *   **Payload chết sau 14 ngày.** Rủi ro: đường dẫn cũ không mở được. Giảm thiểu: hiện tuổi đường dẫn và cảnh báo. Đạt: giao diện không báo lỗi khi file mất.
 *   **SQLite một writer.** Rủi ro: nghẽn khi nhiều người đổi trạng thái. Giảm thiểu: một luồng ghi, `busy_timeout`, trả 409 tường minh. Đạt: 50 command đồng thời không mất dữ liệu.
