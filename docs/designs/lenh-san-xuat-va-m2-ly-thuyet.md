@@ -102,6 +102,13 @@ Giải pháp đề xuất là một bản ghi lệnh dùng chung, có component,
               /data         (NAS)         (NAS)
 ```
 
+### Client
+
+*   Hai app Qt 5.15 Widgets riêng, cùng thư viện dùng chung, cùng REST và WebSocket, cùng màn hình đăng nhập và cùng cách hiển thị m².
+*   **PrintWork Office** chạy ở văn phòng: tạo và sửa lệnh, nhập hoặc tách kích thước, xem m² khi nhập, phát hành, xem lịch sử trạng thái và ba mốc giao, báo cáo tháng và export CSV, XLSX, màn hình Settings cho quản lý.
+*   **PrintWork Workshop** chạy ở xưởng: nhận danh sách lệnh, mở chi tiết, mở đường dẫn file, đổi trạng thái, gửi ack đã nhận và đã xem. Không có tạo lệnh, báo cáo hay Settings.
+*   Quyền do server quyết theo OU; giao diện chỉ ẩn nút, gọi thẳng API vẫn bị từ chối.
+
 ### Prerequisites (spike bước 0)
 
 *   Container Manager 24.0.2 đã cài và Docker server 24.0.2 chạy được. Ngưỡng RAM để chạy: khả dụng tối thiểu 800 MiB sau khi bật container; đo được 1 933 MiB, nên ngưỡng này đã đạt. Container chạy được với `--memory=256m`.
