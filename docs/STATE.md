@@ -34,7 +34,7 @@
 - Luật plan: từ 2026-10-28 thay ngưỡng 200 dòng bằng năm câu hỏi và ba mức, chi tiết ở [workflow](rules/workflow.md). Owner đã chốt.
 - Quyết định còn mở của domain: note tại Workshop, phạm vi dashboard, Archive Viewer, cập nhật phiên bản, cơ chế sao lưu và phục hồi, FQDN cho hostname riêng của PrintWork.
 - Bàn giao: ChatGPT tiếp quản luồng EGM còn dở và khảo sát NAS theo `.dev/egm/handoff-to-chatgpt-2026-10-29.md`.
-- Next action: ChatGPT chạy nốt bước 1 của Lô 1, rồi bước 2 đến 4; sau đó sửa 1 blocker và 17 major của vòng rà lại Stage 7 rồi chạy Stage 8.
+- Next action: chốt năm câu mở trong `.dev/egm/concepts_brief.md`, rồi chạy `egm-review` trên design viết lại `docs/designs/lenh-san-xuat-va-bao-cao-dien-tich.md`.
 
 ## Chú giải thuật ngữ
 
