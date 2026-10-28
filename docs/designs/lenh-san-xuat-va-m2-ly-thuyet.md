@@ -185,7 +185,7 @@ Khóa ngoại từ `components`, `commands`, `status_events`, `order_events`, `d
 *   Hai chiều trong một component bắt buộc cùng đơn vị; server từ chối nếu lệch.
 *   Quy đổi khi nhập: mm giữ nguyên, cm nhân 10, m nhân 1 000. Kết quả không phải số nguyên mm bị từ chối tại field, không tự làm tròn.
 *   Dimension lấy từ hai nguồn: tách từ tên file xuất in theo mẫu trong ngoặc, ví dụ `(560x 222cm)`, hoặc do người dùng nhập. Người dùng sửa được giá trị tách ra trước khi phát hành.
-*   `dimension_source` là `extracted` hoặc `manual`. Khi phải nhập tay, giao diện hiện cảnh báo và cho nhập `dimension_reason`; lý do không bắt buộc. Cảnh báo không chặn phát hành.
+*   `dimension_source` là `extracted` hoặc `manual`. Khi phải nhập tay, giao diện hiện cảnh báo và bắt buộc nhập `dimension_reason` với điều phối viên; quản lý sản xuất được bỏ qua và hệ thống ghi `Quản lý sản xuất sửa - <display_name>`. Lý do lưu trong `order_events`. Cảnh báo không chặn phát hành.
 *   Gọi `S = Σ(width_mm × length_mm × quantity)`, tính bằng `i128`, đơn vị mm². m² = `S / 1 000 000`, cm² = `S / 100`, mm² = `S`.
 *   Người dùng chọn đơn vị diện tích mm², cm² hoặc m², độc lập với đơn vị nhập. Số chữ số thập phân chọn từ 0 đến 6, mặc định 4. Làm tròn nửa lên đúng một lần trên tổng `S`, tại bước hiển thị hoặc export.
 *   Server là nguồn sự thật của con số. Client tính preview cùng công thức để hiện ngay khi nhập; khi hai bên lệch, client hiện giá trị của server và ghi cảnh báo.
@@ -550,7 +550,7 @@ P0 là task design hiện tại, P1 là task sửa nội dung sau phát hành; L
 #### 41. `apps/office/src/ComponentTable.h`, `.cpp` (Create)
 
 *   **Type / Scope**: Qt widget.
-*   **Proposed Changes**: Bảng component, tự tách kích thước từ tên file và cho sửa, chọn đơn vị nhập, hiện m², highlight lỗi tại field; khi nhập tay thì hiện cảnh báo và ô lý do tùy chọn.
+*   **Proposed Changes**: Bảng component, tự tách kích thước từ tên file và cho sửa, chọn đơn vị nhập, hiện m², highlight lỗi tại field; khi nhập tay thì hiện cảnh báo và ô lý do bắt buộc với điều phối viên, ẩn với quản lý sản xuất.
 
 #### 42. `apps/office/src/ApiClient.h`, `.cpp` (Create)
 
@@ -634,7 +634,7 @@ P0 là task design hiện tại, P1 là task sửa nội dung sau phát hành; L
 *   **Static Analysis & Linting**: `cargo clippy -- -D warnings`; Qt build với `-Wall -Wextra`.
 *   **Test Coverage Requirement**: mọi nhánh xử lý lỗi của command, ack và đường dẫn phải có test; không đặt con số phần trăm khi chưa có hạ tầng đo.
 *   **E2E/Integration**: test dựng SQLite tạm, chạy trọn luồng tạo lệnh, phát hành, đẩy, ack, đổi trạng thái, đọc lại; cộng phép đo tay trên hai máy thật.
-*   **Dimension parsing**: test tách kích thước từ tên file với các mẫu thật trong `SanXuat`; ca không tách được phải rơi về nhập tay, hiện cảnh báo và cho nhập lý do tùy chọn; lý do trống vẫn phát hành được.
+*   **Dimension parsing**: test tách kích thước từ tên file với các mẫu thật trong `SanXuat`; ca không tách được phải rơi về nhập tay; thiếu lý do với điều phối viên thì chặn lưu component, với quản lý sản xuất thì cho qua và tự ghi tên.
 *   **Publish gate**: test chặn phát hành khi thiếu kích thước, thiếu số lượng hoặc thiếu đường dẫn; m² phải được tính lại sau mỗi lần sửa.
 *   **Restart proof**: chạy luồng, dừng container, khởi động lại, đọc lịch sử và revision, phải khớp.
 *   **Backup and restore**: chạy backup, xóa DB tạm, phục hồi, đếm bản ghi trước và sau phải bằng nhau.
