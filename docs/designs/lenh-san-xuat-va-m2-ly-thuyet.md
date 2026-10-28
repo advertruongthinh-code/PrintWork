@@ -33,6 +33,7 @@ Giải pháp đề xuất là một bản ghi lệnh dùng chung, có component,
 *   **Lệnh tới được máy xưởng.** Máy xưởng đang mở app nhận lệnh dưới 5 giây; máy offline thì lệnh nằm trong hàng đợi và được gửi bù khi nối lại, không mất.
 *   **Ba mốc giao nhìn thấy được.** Văn phòng phân biệt được đã gửi, đã nhận, và đã xem, trong đó "đã xem" là khi nhân viên in mở chi tiết lệnh.
 *   **Trạng thái chạy ngược về.** Nhân viên in đổi trạng thái lệnh, văn phòng thấy trạng thái mới và lịch sử thay đổi, kể cả sau khi server khởi động lại.
+*   **Báo cáo tháng cho lương.** Cuối tháng, điều phối viên hoặc quản lý xuất bảng diện tích in theo từng nhân viên trong tháng, dạng CSV UTF-8 và XLSX để LibreOffice mở được, làm căn cứ tính lương.
 *   **Chạy được ở điều kiện thật.** Từ máy Windows 7 ở xưởng, qua internet, đăng nhập bằng tài khoản domain.
 
 ## Non-Goals
@@ -42,7 +43,7 @@ Giải pháp đề xuất là một bản ghi lệnh dùng chung, có component,
 *   Không kiểm tra đường dẫn có tồn tại hay không, ở bất kỳ bước nào.
 *   Không có trạng thái riêng cho từng component.
 *   Không sửa nội dung lệnh sau phát hành ở slice 1; việc này thuộc task P1.
-*   Không làm dashboard, báo cáo, export ở slice 1.
+*   Không làm dashboard và biểu đồ. Báo cáo tháng dạng bảng và export nằm trong slice 1, không mở rộng thành dashboard.
 *   Không làm archive, ArchiveCatalog, Archive Viewer.
 *   Không làm chat, bình luận, thông báo ra ngoài app.
 *   Không làm hàng đợi offline dài hạn; chỉ cần command idempotent và hàng đợi gửi bù của server.
@@ -134,7 +135,7 @@ Ràng buộc bổ sung:
 
 SQLite, một file, WAL. Mọi thời điểm ghi bằng số nguyên milli-giây UTC.
 
-*   `orders(id, code, customer, assignee_username, received_at, published_at, revision, status, completed_at, cancelled_at, updated_seq, created_at)`
+*   `orders(id, code, customer, assignee_username, assignee_display_name, received_at, published_at, revision, status, completed_at, cancelled_at, updated_seq, created_at)`
 *   `components(id, order_id, machine, material, width_mm, length_mm, dimension_unit, dimension_source, dimension_reason, quantity, post_print, file_rel_path, path_created_at, delivery_at)`
 *   `commands(id, command_id UNIQUE, order_id, order_code, type, payload_json, actor, applied_at, result)`; `order_id` thành null sau khi lệnh bị xóa, `order_code` giữ bản sao mã lệnh.
 *   `status_events(id, order_id, revision, from_status, to_status, expected_status, reason, reason_source, actor, actor_display_name, occurred_at, source, command_id UNIQUE)`
@@ -142,6 +143,7 @@ SQLite, một file, WAL. Mọi thời điểm ghi bằng số nguyên milli-giâ
 *   `delivery_events(id, order_id, revision, device_id, delivery_seq, milestone, occurred_at, last_sent_at, command_id)`
 *   `devices(id, username, name, last_seen_at, last_acked_seq)`
 *   `sessions(token_hash, username, role, role_checked_at, expires_at)`
+*   `settings(key, value, updated_at, updated_by)`
 *   `schema_migrations(version, applied_at)`
 
 `delivery_events` duy nhất theo `(order_id, revision, device_id, milestone)` và không đặt unique trên `command_id`: một lần phát hành ghi nhiều dòng `sent`, cùng command nhưng khác thiết bị. Ack mang `command_id` riêng nên retry ack vẫn bị chặn bởi khóa bốn cột.
@@ -228,7 +230,8 @@ Khóa ngoại từ `components`, `status_events`, `order_events`, `delivery_even
 *   Container restart policy `unless-stopped`; health check gọi `/healthz`.
 *   Container chỉ bind `127.0.0.1:8080`, không bind ra ngoài.
 *   Nhắc gia hạn chứng chỉ trước 30 ngày; chứng chỉ hiện hết hạn 14/01/2027 và wildcard đã phủ `printwork.nas-adver-tt-hq.synology.me`. Nếu handshake từ Windows 7 thất bại, bundle ISRG Root X1 vào client.
-*   Backup chép thêm một bản ra ngoài NAS bằng Hyper Backup tới đích ngoài (NAS thứ hai hoặc ổ USB), chạy hằng ngày; RPO 24 giờ, RTO 4 giờ. Bản ngoài chỉ gồm thư mục `/backup` (database dump, `printwork.toml`, `audit.log`), không gồm file in và không gồm image. Đích cụ thể là việc của Lô 1.
+*   Hyper Backup trên NAS sao lưu thư mục `/backup` lên Google Drive, chạy hằng ngày; RPO 24 giờ, RTO 4 giờ. Bản ngoài chỉ gồm database dump, `printwork.toml` và `audit.log`, không gồm file in và không gồm image.
+*   Lịch backup database do quản lý đặt trong mục Settings của PrintWork; mặc định 02:00 hằng ngày, giữ 14 bản.
 
 ### Sao lưu và quan sát
 
@@ -237,6 +240,16 @@ Khóa ngoại từ `components`, `status_events`, `order_events`, `delivery_even
 *   Quy trình phục hồi phải được chạy thử và ghi kết quả trước khi coi database là nơi lưu thật: dừng container, thay file, khởi động, kiểm `schema_migrations` và đếm `status_events`.
 *   Log có cấu trúc qua `tracing`, mỗi request có `request_id`, mỗi command có `command_id`.
 *   `/healthz` trả trạng thái DB và số kết nối WebSocket. Đếm publish bị chặn, login lỗi, ack trùng, ack revision cũ, lỗi ghi SQLite.
+
+### Báo cáo tháng và export
+
+*   Nguồn số liệu: các lệnh có `status = done` và `completed_at` nằm trong tháng đang chọn.
+*   Diện tích: tổng `S` của toàn bộ component thuộc lệnh, quy đổi m² và làm tròn 4 chữ số thập phân một lần trên tổng.
+*   Nhóm theo `assignee_username`; tên hiển thị lấy từ `assignee_display_name` đã lưu trên lệnh, nên báo cáo không phụ thuộc directory còn sống hay không.
+*   Quyền: coordinator và manager xem và export; operator không có quyền.
+*   Định dạng: CSV UTF-8 có BOM và XLSX, cả hai mở được bằng LibreOffice. Tên file `printwork-report-YYYY-MM.csv` và `printwork-report-YYYY-MM.xlsx`.
+*   Cột: nhân viên, số lệnh, số component, tổng m². Không có cột tiền lương; PrintWork chỉ xuất số liệu, không tính lương.
+*   Báo cáo tính lại từ dữ liệu gốc mỗi lần mở, không lưu bảng tổng hợp riêng.
 
 ## Alternatives Considered
 
@@ -644,6 +657,36 @@ Khóa ngoại từ `components`, `status_events`, `order_events`, `delivery_even
 *   **Type / Scope**: Documentation.
 *   **Proposed Changes**: Ghi bước chuyển sang code và các phép đo còn thiếu.
 
+#### 57. `server/src/reports.rs` (Create)
+
+*   **Type / Scope**: Module.
+*   **Proposed Changes**: Tổng hợp lệnh `done` theo tháng và theo `assignee_username`; tính tổng m² bằng cùng hàm với màn hình lệnh; trả cấu trúc cho API và export.
+
+#### 58. `server/src/export.rs` (Create)
+
+*   **Type / Scope**: Module.
+*   **Proposed Changes**: Ghi CSV UTF-8 có BOM và XLSX từ cùng một cấu trúc báo cáo; tên file theo tháng; không chứa cột lương.
+
+#### 59. `server/src/routes/reports.rs` (Create)
+
+*   **Type / Scope**: Route.
+*   **Proposed Changes**: `GET /api/reports/monthly?month=YYYY-MM` trả JSON; `GET /api/reports/monthly.csv` và `.xlsx` trả file. Chỉ coordinator và manager.
+
+#### 60. `server/src/settings.rs` (Create)
+
+*   **Type / Scope**: Module.
+*   **Proposed Changes**: Đọc và ghi bảng `settings`; khóa `backup_schedule` dạng cron đơn giản, `backup_retention_days`; chỉ manager sửa.
+
+#### 61. `server/src/routes/settings.rs` (Create)
+
+*   **Type / Scope**: Route.
+*   **Proposed Changes**: `GET /api/settings` cho mọi role đã đăng nhập; `PUT /api/settings` chỉ manager; trả 409 nếu giá trị không hợp lệ.
+
+#### 62. `office/src/report_window.cpp` và `office/src/settings_window.cpp` (Create)
+
+*   **Type / Scope**: UI.
+*   **Proposed Changes**: Màn hình báo cáo tháng có chọn tháng và nút export CSV, XLSX; màn hình Settings cho manager đặt giờ backup và số bản giữ.
+
 ### Verification Plan
 
 *   **Compilation/Build**: `cargo build --workspace` và `cmake --build build`; build lại trong Dockerfile.
@@ -655,6 +698,7 @@ Khóa ngoại từ `components`, `status_events`, `order_events`, `delivery_even
 *   **Publish gate**: test chặn phát hành khi thiếu kích thước, thiếu số lượng hoặc thiếu đường dẫn; m² phải được tính lại sau mỗi lần sửa.
 *   **Restart proof**: chạy luồng, dừng container, khởi động lại, đọc lịch sử và revision, phải khớp.
 *   **Backup and restore**: chạy backup, xóa DB tạm, phục hồi, đếm bản ghi trước và sau phải bằng nhau.
+*   **Báo cáo tháng**: seed lệnh `done` ở hai tháng và hai nhân viên; CSV và XLSX phải khớp tổng m² tính tay, và tháng rỗng vẫn trả file có header.
 
 ## Chú giải thuật ngữ
 
