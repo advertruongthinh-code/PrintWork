@@ -33,7 +33,8 @@
 - Gate: `pwsh -File scripts/tooling/verify.ps1` exit 0.
 - Luật plan: từ 2026-10-28 thay ngưỡng 200 dòng bằng năm câu hỏi và ba mức, chi tiết ở [workflow](rules/workflow.md). Owner đã chốt.
 - Quyết định còn mở của domain: note tại Workshop, phạm vi dashboard, Archive Viewer, cập nhật phiên bản, cơ chế sao lưu và phục hồi, FQDN cho hostname riêng của PrintWork.
-- Next action: nhận kết quả Lô 1 từ ChatGPT, sửa blocker xác thực và các major vòng 2, rồi chạy Stage 8 của `egm-review`.
+- Bàn giao: ChatGPT tiếp quản luồng EGM còn dở và khảo sát NAS theo `.dev/egm/handoff-to-chatgpt-2026-10-29.md`.
+- Next action: ChatGPT chạy nốt bước 1 của Lô 1, rồi bước 2 đến 4; sau đó sửa 1 blocker và 17 major của vòng rà lại Stage 7 rồi chạy Stage 8.
 
 ## Chú giải thuật ngữ
 
