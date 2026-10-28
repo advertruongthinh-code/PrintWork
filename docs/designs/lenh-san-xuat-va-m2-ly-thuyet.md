@@ -118,7 +118,7 @@ Giải pháp đề xuất là một bản ghi lệnh dùng chung, có component,
 3.  Server bind LDAP bằng GSSAPI với service account `printwork-svc` và keytab của nó, tìm user theo `sAMAccountName`, lấy `distinguishedName`.
 4.  Server lấy OU đầu tiên trong DN và ánh xạ sang role theo cấu hình. Không khớp OU nào thì từ chối, không có role mặc định.
 5.  Server cấp session token ngẫu nhiên, lưu hash trong bảng `sessions` kèm role và hạn. Client dùng token cho REST và WebSocket.
-6.  Mỗi command kiểm quyền theo role trong session, và tra lại OU trong directory nếu cache quá 60 giây; user bị chuyển OU mất quyền trong vòng một phút.
+6.  Mỗi command tra lại OU của user khi `role_checked_at` cũ hơn 60 giây, rồi cập nhật `sessions.role`. Directory là nguồn sự thật: role mới không khớp OU nào thì từ chối, LDAP lỗi khi tra lại thì từ chối command với 503 và không dùng role cũ. Route đọc và WebSocket dùng role đã kiểm trong 60 giây gần nhất.
 
 Ràng buộc bổ sung:
 
@@ -134,17 +134,19 @@ Ràng buộc bổ sung:
 
 SQLite, một file, WAL. Mọi thời điểm ghi bằng số nguyên milli-giây UTC.
 
-*   `orders(id, code, customer, assignee_username, received_at, published_at, revision, status, completed_at, cancelled_at, created_at)`
+*   `orders(id, code, customer, assignee_username, received_at, published_at, revision, status, completed_at, cancelled_at, updated_seq, created_at)`
 *   `components(id, order_id, machine, material, width_mm, length_mm, dimension_unit, dimension_source, dimension_reason, quantity, post_print, file_rel_path, path_created_at, delivery_at)`
-*   `commands(id, command_id UNIQUE, order_id, type, payload_json, actor, applied_at, result)`; `order_id` thành null sau khi lệnh bị xóa.
+*   `commands(id, command_id UNIQUE, order_id, order_code, type, payload_json, actor, applied_at, result)`; `order_id` thành null sau khi lệnh bị xóa, `order_code` giữ bản sao mã lệnh.
 *   `status_events(id, order_id, revision, from_status, to_status, expected_status, reason, reason_source, actor, actor_display_name, occurred_at, source, command_id UNIQUE)`
 *   `order_events(id, order_id, revision, before_json, after_json, reason, actor, occurred_at, command_id UNIQUE)`
-*   `delivery_events(id, order_id, revision, device_id, delivery_seq, milestone, occurred_at, last_sent_at, command_id UNIQUE)`
+*   `delivery_events(id, order_id, revision, device_id, delivery_seq, milestone, occurred_at, last_sent_at, command_id)`
 *   `devices(id, username, name, last_seen_at, last_acked_seq)`
-*   `sessions(token_hash, username, role, expires_at)`
+*   `sessions(token_hash, username, role, role_checked_at, expires_at)`
 *   `schema_migrations(version, applied_at)`
 
-Khóa ngoại từ `components`, `status_events`, `order_events`, `delivery_events` sang `orders(id)` có `ON DELETE CASCADE`. `commands` không cascade: `commands.order_id` tham chiếu `orders(id)` với `ON DELETE SET NULL`, nên xóa lệnh vẫn giữ dấu vết command. mm là đơn vị chuẩn trong database: `width_mm` và `length_mm` là số nguyên mm, nên 560 mm lưu là `560` và 56,5 cm cũng lưu là `565`. Giá trị lẻ hơn 1 mm bị từ chối tại field. Không có cột m²; m² suy ra khi đọc.
+`delivery_events` duy nhất theo `(order_id, revision, device_id, milestone)` và không đặt unique trên `command_id`: một lần phát hành ghi nhiều dòng `sent`, cùng command nhưng khác thiết bị. Ack mang `command_id` riêng nên retry ack vẫn bị chặn bởi khóa bốn cột.
+
+Khóa ngoại từ `components`, `status_events`, `order_events`, `delivery_events` sang `orders(id)` có `ON DELETE CASCADE`. `commands` không cascade: `commands.order_id` tham chiếu `orders(id)` với `ON DELETE SET NULL`, nên xóa lệnh vẫn giữ dấu vết command. SQLite mặc định tắt kiểm khóa ngoại, nên mỗi kết nối phải mở với `PRAGMA foreign_keys = ON`; thiếu bước này thì CASCADE và SET NULL không chạy. mm là đơn vị chuẩn trong database: `width_mm` và `length_mm` là số nguyên mm, nên 560 mm lưu là `560` và 56,5 cm cũng lưu là `565`. Giá trị lẻ hơn 1 mm bị từ chối tại field. Không có cột m²; m² suy ra khi đọc.
 
 ### Trạng thái lệnh
 
@@ -160,6 +162,7 @@ Khóa ngoại từ `components`, `status_events`, `order_events`, `delivery_even
 | `cancelled` | `not_started` | operator, coordinator, manager | Bắt buộc, trừ manager |
 | `cancelled` | `done` | không ai | Bị cấm, phải qua `not_started` |
 
+*   Chỉ chuyển sang `done` khi `published_at` khác null; lệnh chưa phát hành bị từ chối với 409, nên không tồn tại `done` cộng Draft.
 *   Manager không nhập reason; hệ thống ghi `Quản lý sản xuất sửa - <display_name>`.
 *   `completed_at` ghi khi vào `done`, `cancelled_at` ghi khi vào `cancelled`; cả hai xóa khi quay lại `not_started`.
 *   Mỗi lần chuyển ghi một `status_events`; `expected_status` được kiểm trước khi ghi và lưu lại trong event.
@@ -169,7 +172,7 @@ Khóa ngoại từ `components`, `status_events`, `order_events`, `delivery_even
 *   Mọi thay đổi nghiệp vụ đi qua `POST /api/commands` với `command_id`, `type`, `expected_revision`, `expected_status`, `payload`.
 *   Ngoại lệ hạ tầng được phép ghi ngoài `/api/commands`: đăng nhập ghi `sessions`, xóa lệnh ghi `audit.log`, và migration ghi schema khi khởi động. Các route còn lại chỉ đọc.
 *   `commands` quyết định idempotency: mỗi `command_id` một dòng. Các bảng event cũng có `command_id` với unique index riêng để một command không sinh hai event cùng loại, nhưng tra cứu trùng dựa vào `commands`.
-*   Một luồng ghi duy nhất trong tiến trình nhận command qua kênh nội bộ. SQLite mở với `busy_timeout` 5 giây và `journal_mode=WAL`.
+*   Một luồng ghi duy nhất trong tiến trình nhận command qua kênh nội bộ. Mỗi kết nối SQLite mở với `busy_timeout` 5 giây, `journal_mode=WAL` và `foreign_keys=ON`.
 *   Command không khớp `expected_revision` hoặc `expected_status` bị từ chối với mã 409 kèm trạng thái và revision hiện tại.
 *   Chỉ xóa được khi `status = cancelled`, hoặc khi `status = not_started` và `published_at` null. Lệnh `done` và lệnh đã phát hành nhưng chưa hủy không xóa được trong slice 1; archive là việc của giai đoạn sau.
 *   Xóa lệnh xóa cascade component và toàn bộ event của lệnh đó. Dòng `commands` được giữ lại làm dấu vết.
@@ -193,7 +196,7 @@ Khóa ngoại từ `components`, `status_events`, `order_events`, `delivery_even
 *   `status` là message server đẩy tới mọi client office đang mở khi trạng thái lệnh đổi; office cũng tải lịch sử qua `GET /api/orders/{id}/events`.
 *   Ping mỗi 25 giây; client coi như mất kết nối khi quá một chu kỳ ping không có phản hồi và nối lại với backoff. Đo ngày 29/10: proxy cắt kết nối rỗng sau đúng 60 giây, còn ping 25 giây giữ kết nối sống qua 100 giây.
 *   Nối lại dùng cùng token còn hạn; token hết hạn thì về màn hình đăng nhập.
-*   Nếu proxy không nâng cấp được WebSocket, client chuyển sang long-poll `GET /api/orders?updated_after=<seq>` mỗi 5 giây. Đo ngày 29/10 xác nhận WebSocket chạy, nên long-poll chỉ là đường dự phòng.
+*   Nếu proxy không nâng cấp được WebSocket, client chuyển sang long-poll `GET /api/orders?updated_after=<seq>` mỗi 5 giây, dùng `orders.updated_seq`. Mỗi lần poll trả về lệnh kèm event trạng thái, và server ghi `sent` cho thiết bị gọi. Không có socket thì `delivered` và `seen` vẫn ghi qua ack như thường. Đo ngày 29/10 xác nhận WebSocket chạy, nên long-poll chỉ là đường dự phòng.
 
 ### Đơn vị và m² lý thuyết
 
@@ -220,7 +223,7 @@ Khóa ngoại từ `components`, `status_events`, `order_events`, `delivery_even
 
 *   File TOML trong container: `listen`, `db_path`, `backup_dir`, `realm`, `kdc`, `base_dn`, `ou_role_map`, `allowed_extensions`, `session_ttl_minutes`, `ws_ping_seconds`, `log_level`.
 *   Image hai tầng: build bằng `rust:slim`; runtime `debian:bookworm-slim` cộng `libkrb5`, `libsasl2`, `libsasl2-modules-gssapi-mit`, `ca-certificates`. Gói `krb5-user` chỉ cần khi chẩn đoán tay.
-*   Container Manager trên DS923+, dùng `Setup/PrintWork` với ba thư mục con `data`, `backup`, `config`, mount thành `/data`, `/backup`, `/config` trong container; `Setup` phải bị loại khỏi ShareSync và quyền trên `PrintWork` phải siết. Container chạy với `--memory=512m` và health check mỗi phút.
+*   Container Manager trên DS923+, dùng `Setup/PrintWork` với ba thư mục con `data`, `backup`, `config`, mount thành `/data`, `/backup`, `/config` trong container; `Setup` phải bị loại khỏi ShareSync và quyền trên `PrintWork` phải siết. Container chạy với `--memory=512m` và health check mỗi phút; đã chứng minh chạy được với 256m, còn mức 512m sẽ đo lại khi có server.
 *   Reverse proxy DSM: `printwork.nas-adver-tt-hq.synology.me` → `http://127.0.0.1:8080`, bật WebSocket, dùng chứng chỉ wildcard hiện có.
 *   Container restart policy `unless-stopped`; health check gọi `/healthz`.
 *   Container chỉ bind `127.0.0.1:8080`, không bind ra ngoài.
