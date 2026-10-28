@@ -109,6 +109,8 @@ Giải pháp đề xuất là một bản ghi lệnh dùng chung, có component,
 *   Image mục tiêu dưới 150 MB.
 *   Đo handshake TLS từ đúng máy Windows 7; nếu thiếu CA thì bundle ISRG Root X1 vào client. Đây là phép đo còn thiếu.
 *   Bind GSSAPI đã chứng minh: keytab quyền 600, `kinit` bằng keytab, đọc đúng DN của `In01` với SASL SSF 256 và LDAP result 0.
+*   Đăng nhập thật còn phải đo: AS-REQ bằng mật khẩu người dùng từ Rust, rồi bind GSSAPI đọc DN. Đây là phép đo còn thiếu của Lô 1.
+*   Keytab production phải tạo lại sau khi thử, lưu quyền 600, mount read-only, và có lịch xoay khóa 6 tháng: dừng container, export keytab mới, thay file, khởi động lại.
 *   WebSocket đã chứng minh qua reverse proxy: echo 457 ms, idle timeout 60 giây, ping 25 giây giữ kết nối qua 100 giây.
 *   Môi trường: volume còn 899 GB; chứng chỉ wildcard phủ `printwork.nas-adver-tt-hq.synology.me`, hạn 14/01/2027; chrony lệch NTP dưới 1 ms; Telnet còn lắng nghe cổng 23.
 
@@ -172,6 +174,7 @@ Khóa ngoại từ `components`, `status_events`, `order_events`, `delivery_even
 ### Command, chống trùng và xóa
 
 *   Mọi thay đổi nghiệp vụ đi qua `POST /api/commands` với `command_id`, `type`, `expected_revision`, `expected_status`, `payload`.
+*   Các route ghi đều là command với `type` cụ thể: `create_order`, `update_component`, `publish_order`, `change_status`, `delete_order`. Route thân thiện như `POST /api/orders` hay `POST /api/orders/{id}/publish` chỉ đặt tên cho cùng command, không có đường ghi riêng.
 *   Ngoại lệ hạ tầng được phép ghi ngoài `/api/commands`: đăng nhập ghi `sessions`, xóa lệnh ghi `audit.log`, và migration ghi schema khi khởi động. Các route còn lại chỉ đọc.
 *   `commands` quyết định idempotency: mỗi `command_id` một dòng. Các bảng event cũng có `command_id` với unique index riêng để một command không sinh hai event cùng loại, nhưng tra cứu trùng dựa vào `commands`.
 *   Một luồng ghi duy nhất trong tiến trình nhận command qua kênh nội bộ. Mỗi kết nối SQLite mở với `busy_timeout` 5 giây, `journal_mode=WAL` và `foreign_keys=ON`.
@@ -183,6 +186,7 @@ Khóa ngoại từ `components`, `status_events`, `order_events`, `delivery_even
 ### Giao lệnh
 
 *   Trong slice 1, `revision` chỉ đi từ 0 lên 1 khi phát hành. Việc tăng revision do sửa nội dung là thiết kế dành cho P1, chưa triển khai.
+*   Slice 1 không bao giờ tăng `revision` quá 1. Bảng giao dùng `revision` chỉ để chống trùng, không phải để chuẩn bị cho tính năng chưa làm.
 *   Server cấp `delivery_seq` tăng dần cho từng thiết bị và ghi `sent` khi gói đã vào socket; `delivered` ghi khi nhận ack tự động; `seen` ghi khi nhận ack mở chi tiết.
 *   Mỗi mốc là một dòng `delivery_events`, duy nhất theo `(order_id, revision, device_id, milestone)`; trạng thái hiện tại là mốc mới nhất theo `delivery_seq`.
 *   Đẩy lại không tạo dòng thứ hai: `sent` ghi lần đầu, các lần đẩy lại cập nhật `last_sent_at`, nên `delivery_seq` không bao giờ lùi.
@@ -209,7 +213,8 @@ Khóa ngoại từ `components`, `status_events`, `order_events`, `delivery_even
 *   `dimension_source` là `extracted` hoặc `manual`. Khi phải nhập tay, giao diện hiện cảnh báo và bắt buộc nhập `dimension_reason` với điều phối viên; quản lý sản xuất được bỏ qua và hệ thống ghi `Quản lý sản xuất sửa - <display_name>`. Lý do lưu ở cột `dimension_reason` của `components`, không ghi sang bảng khác. Cảnh báo không chặn phát hành.
 *   Gọi `S = Σ(width_mm × length_mm × quantity)`, tính bằng `i128`, đơn vị mm². m² = `S / 1 000 000`, cm² = `S / 100`, mm² = `S`.
 *   Người dùng chọn đơn vị diện tích mm², cm² hoặc m², độc lập với đơn vị nhập. Số chữ số thập phân chọn từ 0 đến 6, mặc định 4. Làm tròn nửa lên đúng một lần trên tổng `S`, tại bước hiển thị hoặc export.
-*   Server là nguồn sự thật của con số. Client tính preview cùng công thức để hiện ngay khi nhập; khi hai bên lệch, client hiện giá trị của server và ghi cảnh báo.
+*   Server là nguồn sự thật của con số. Client tính preview cùng công thức để hiện ngay khi nhập; khi hai bên lệch, client hiện giá trị của server và ghi cảnh báo; lệch lặp lại là lỗi phải sửa, không phải trạng thái bình thường.
+*   Hai implementation là lựa chọn có chủ đích: `m2-core` cho server, `apps/office/src/m2.cpp` cho client, cùng đọc `contracts/m2_vectors.json`. CI chạy cả hai trên cùng bộ vector và lệch là build fail. Preview đo trên máy xưởng, mục tiêu dưới 50 ms cho 20 component.
 *   Ví dụ 560 × 222 mm, quantity 3: `S = 372 960` mm², m² `0,3730`, cm² `3 729,6000`, mm² `372 960,0000`.
 *   Test vector vàng là một file JSON dùng chung cho Rust và C++, mỗi dòng gồm đơn vị nhập, giá trị nhập, đơn vị diện tích, số chữ số và kết quả mong đợi, có cả ca nhiều component và ca làm tròn đúng biên nửa.
 
@@ -232,6 +237,9 @@ Khóa ngoại từ `components`, `status_events`, `order_events`, `delivery_even
 *   Nhắc gia hạn chứng chỉ trước 30 ngày; chứng chỉ hiện hết hạn 14/01/2027 và wildcard đã phủ `printwork.nas-adver-tt-hq.synology.me`. Nếu handshake từ Windows 7 thất bại, bundle ISRG Root X1 vào client.
 *   Hyper Backup trên NAS sao lưu thư mục `/backup` lên Google Drive, chạy hằng ngày; RPO 24 giờ, RTO 4 giờ. Bản ngoài chỉ gồm database dump, `printwork.toml` và `audit.log`, không gồm file in và không gồm image.
 *   Lịch backup database do quản lý đặt trong mục Settings của PrintWork; mặc định 02:00 hằng ngày, giữ 14 bản.
+*   NAS là điểm chết duy nhất: reboot, nâng DSM, restart container hoặc chứng chỉ hết hạn đều làm PrintWork ngừng. Trong các cửa sổ đó, quy trình Zalo cộng Drive vẫn dùng được; thông báo trước và không hứa uptime.
+*   Log container giới hạn 10 MB nhân 3 bản; `audit.log` giữ 90 ngày. Health check mỗi phút, báo qua DSM notification khi ba lần liên tiếp thất bại.
+*   Phát hành client: gói ZIP gồm exe và thư viện Qt, kèm shortcut trong Startup. Client kiểm phiên bản qua `GET /api/version` và hiện thông báo khi bản đang chạy cũ hơn.
 
 ### Sao lưu và quan sát
 
@@ -691,6 +699,7 @@ Khóa ngoại từ `components`, `status_events`, `order_events`, `delivery_even
 
 *   **Compilation/Build**: `cargo build --workspace` và `cmake --build build`; build lại trong Dockerfile.
 *   **Unit Tests**: `cargo test --workspace` và `ctest` cho hai app Qt.
+*   **m² hai implementation**: cùng bộ `contracts/m2_vectors.json`; `cargo test -p m2-core` và QtTest của office phải cho cùng kết quả, lệch một dòng là fail. Đo preview trên máy xưởng, mục tiêu dưới 50 ms cho 20 component.
 *   **Static Analysis & Linting**: `cargo clippy -- -D warnings`; Qt build với `-Wall -Wextra`.
 *   **Test Coverage Requirement**: mọi nhánh xử lý lỗi của command, ack và đường dẫn phải có test; không đặt con số phần trăm khi chưa có hạ tầng đo.
 *   **E2E/Integration**: test dựng SQLite tạm, chạy trọn luồng tạo lệnh, phát hành, đẩy, ack, đổi trạng thái, đọc lại; cộng phép đo tay trên hai máy thật.
