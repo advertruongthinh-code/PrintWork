@@ -19,6 +19,8 @@
 - Quyết định owner đã chốt trong phiên: ba trạng thái ở cấp lệnh; SQLite thay PostgreSQL; server chạy trong container trên NAS; đăng nhập bằng tài khoản domain trên NAS; file trong `SanXuat` bị worker dọn định kỳ hai tuần một lần; đường dẫn file lưu tương đối.
 - Quyết định còn mở trước khi viết design: không còn. D4, D7, D8, D18 đã chốt trong phiên.
 - Agent stack: graphify 0.9.97, serena 2.1.0, chrome-devtools 1.12.0, wrapper `C:\Users\halal\.codex\tooling\bin\mcp.ps1`, kho skill `C:\Users\halal\.agents\skills`.
+- Playbook: [agent-playbook](operations/agent-playbook.md); Cloud primary, local fallback; DSH có `graphify` cloud và `graphify-local`, chờ restart.
+- Tooling đã kiểm: cloud 27 tool, local Graphify 10 tool, Serena 23 tool, chrome 32 tool, skill 65 (7 EGM).
 - Gate: `pwsh -File scripts/tooling/verify.ps1` exit 0.
 - Luật plan: từ 2026-10-28 thay ngưỡng 200 dòng bằng năm câu hỏi và ba mức, chi tiết ở [workflow](rules/workflow.md). Owner đã chốt.
 - Quyết định còn mở của domain: note tại Workshop, phạm vi dashboard, Archive Viewer, cập nhật phiên bản, cơ chế sao lưu và phục hồi, FQDN cho hostname riêng của PrintWork.
@@ -27,8 +29,12 @@
 ## Chú giải thuật ngữ
 
 - **brief**: bản tổng hợp concept sau khi qua Goldfish, đầu vào của `egm-draft`.
+- **cloud**: Graphify Cloud MCP, graph index trên snapshot GitHub.
 - **design**: tài liệu thiết kế được owner duyệt trước khi code.
 - **domain**: miền sản phẩm và quy tắc nghiệp vụ.
+- **fallback**: chuyển sang local khi cloud lỗi, lệch hoặc thiếu.
 - **gate**: bước kiểm chứng bắt buộc.
 - **Goldfish**: reviewer chạy trong context sạch của EGM.
+- **local**: Graphify OSS chạy trên working tree.
+- **playbook**: bảng chọn nguồn, tool và skill cho agent.
 - **queue**: hàng đợi công việc trên Notion.

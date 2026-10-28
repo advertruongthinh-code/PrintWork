@@ -7,7 +7,8 @@ Tooling dùng chung ở user-global, repo chỉ giữ cấu hình mỏng.
 | Thành phần | Vị trí | Version |
 | --- | --- | --- |
 | Wrapper MCP | `C:\Users\halal\.codex\tooling\bin\mcp.ps1` | dùng chung |
-| Graphify | wrapper tham số `graphify` | 0.9.97 |
+| Graphify Cloud | `mcp__graphify__*` qua `mcp-remote` | hosted |
+| Graphify Local | `mcp__graphify-local__*`, wrapper tham số `graphify` | 0.9.97 |
 | Serena | wrapper tham số `serena` | 2.1.0 |
 | chrome-devtools | wrapper tham số `chrome-devtools` | 1.12.0 |
 | Kho skill | `C:\Users\halal\.agents\skills` | 65 skill |
@@ -21,9 +22,16 @@ Tooling dùng chung ở user-global, repo chỉ giữ cấu hình mỏng.
 pwsh -File scripts/tooling/bootstrap.ps1        # kiểm tra global stack, cài Git hooks, sync Serena
 pwsh -File scripts/tooling/verify.ps1           # gate bắt buộc, phải exit 0
 pwsh -File scripts/tooling/doctor.ps1 -Mcp      # health check kèm handshake MCP
-& .\scripts\tooling\invoke-graphify.ps1 query "câu hỏi"   # truy vấn structural graph
+& .\scripts\tooling\invoke-graphify.ps1 query "câu hỏi"   # local graph; tự update
 pwsh -File scripts/tooling/sync-serena-languages.ps1 -Apply
 ~~~
+
+## Hai nguồn Graphify
+
+- Cloud là nguồn chính cho graph-modeled; index theo push, không thấy uncommitted.
+- Local là fallback; chạy `graphify update` trước query, không dựa vào `fingerprint.txt`.
+- DSH sau restart có `mcp__graphify__*` (cloud) và `mcp__graphify-local__*` (local). Trước restart chỉ có cloud.
+- Chi tiết fallback và routing ở [agent-playbook](agent-playbook.md).
 
 ## EGM
 
@@ -49,7 +57,8 @@ Ba điểm phải kiểm chứng trước khi tin EGM ở DSH: tạo được su
 
 - Không cài thêm runtime hay MCP theo project. Sửa file global phải hỏi owner.
 - `.serena/`, `.tooling/`, `graphify-out/`, `node_modules/` là generated, không commit.
-- Git hooks do Graphify quản, không phải Codex lifecycle hooks.
+- Git hooks do Graphify quản, chỉ giữ local graph; hook không cập nhật cloud.
+- Local fallback phải chạy `graphify update` trước query; cloud không có local guard.
 - Semantic extraction của Graphify chỉ chạy khi owner yêu cầu rõ.
 
 ## Rollback
@@ -58,7 +67,10 @@ Bản backup trước nuke ở `E:\PrintWork-backup\printwork-pre-nuke-20261028.
 
 ## Chú giải thuật ngữ
 
+- **cloud**: Graphify Cloud MCP, graph index trên snapshot GitHub.
+- **fallback**: chuyển sang local khi cloud lỗi, lệch hoặc thiếu.
 - **gate**: bước kiểm chứng bắt buộc.
 - **generated state**: dữ liệu sinh ra từ tool, tạo lại được.
+- **local**: Graphify OSS chạy trên working tree.
 - **MCP**: giao thức nối agent với công cụ ngoài.
 - **structural graph**: đồ thị quan hệ cấu trúc của code và tài liệu.

@@ -92,17 +92,23 @@ Không cài thêm MCP hay runtime cho project. Sửa file global phải hỏi ow
 
 ## Dùng tool nào
 
-1. Câu hỏi cấu trúc, quan hệ file, blast radius: Graphify trước.
-2. Symbol, reference, refactor: Serena.
-3. UI thật trong Chrome: chrome-devtools.
-4. Vài file đã biết đường dẫn: đọc trực tiếp.
+1. Cloud Graphify: câu hỏi graph-modeled về symbol, call, dependency, test, blast radius, purpose hoặc docs. Kiểm `graph_stats.freshness.commit` trước khi tin.
+2. Local Graphify: fallback khi cloud lỗi, hết quota, index lệch, thiếu tool hoặc câu hỏi chạm code chưa commit. Chạy `graphify update` trước.
+3. Serena: chốt symbol, reference, diagnostics và edit sau khi Graphify chỉ ra file.
+4. Chrome: UI thật.
+5. Grep/read: literal, comment, file không index, hoặc file đã định vị.
+
+Chi tiết và bảng fallback ở [agent-playbook](../operations/agent-playbook.md).
 
 ## Chú giải thuật ngữ
 
 - **blast radius**: phạm vi thành phần có thể bị ảnh hưởng.
+- **cloud**: Graphify Cloud MCP, graph index trên snapshot GitHub.
 - **design**: tài liệu thiết kế được owner duyệt.
 - **điểm dừng**: điều kiện buộc dừng và báo owner thay vì làm tiếp.
+- **fallback**: chuyển sang local khi cloud lỗi, lệch hoặc thiếu.
 - **LOC**: số dòng đổi (added + removed), chỉ là tín hiệu effort.
+- **local**: Graphify OSS chạy trên working tree.
 - **MCP**: giao thức nối agent với công cụ ngoài.
 - **mức plan**: cấp 0, 1, 2 theo hậu quả và bất định; mức càng cao càng cần kiểm soát.
 - **plan**: danh sách bước và điều kiện đạt cho một việc có hậu quả hoặc bất định, không chỉ việc lớn.
@@ -110,4 +116,5 @@ Không cài thêm MCP hay runtime cho project. Sửa file global phải hỏi ow
 - **queue**: hàng đợi công việc; hiện chưa có.
 - **rollback**: cách đưa trạng thái về trước thay đổi, phải chạy thử trước khi cần.
 - **spike**: thử nghiệm có thời hạn để trả lời một câu hỏi; kết quả là hiểu biết, không phải code sản phẩm.
+- **source**: nguồn của một kết luận, kèm commit hoặc trạng thái dirty.
 - **vùng nhạy cảm**: khu vực thay đổi mặc định cần Mức 2.

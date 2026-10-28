@@ -48,6 +48,15 @@ Phải hỏi trước:
 3. Đọc phần liên quan trong [docs/domain.md](docs/domain.md) trước khi bàn nghiệp vụ. Việc đến từ queue thì đọc task tương ứng trong project PrintWork trên Notion; Notion không truy cập được thì chỉ làm việc owner giao trực tiếp.
 4. Chỉ nạp thêm file liên quan trực tiếp.
 
+## Khảo sát codebase
+
+- Graphify Cloud là nguồn chính; Local OSS là fallback; Serena chốt symbol, reference, diagnostics.
+- Dùng Graphify trước grep hoặc đọc file cho định nghĩa symbol, call, dependency, test, blast radius. Grep/read chỉ cho literal, comment, file không index, hoặc file đã định vị.
+- Trước cloud: so `graph_stats.freshness.commit` với HEAD. Lệch hoặc `not_started`: cloud là snapshot cũ; dùng local cho code hiện tại.
+- Trước local: chạy `graphify update`; không dựa vào fingerprint.
+- Fallback khi cloud lỗi, hết quota, thiếu tool, index lệch, hoặc dữ liệu nhạy cảm. Ghi nguồn và commit.
+- Cloud gửi code ra ngoài máy; chỉ dùng cho repo owner cho phép.
+
 ## Khi nào một việc xong
 
 Plan theo [workflow](docs/rules/workflow.md): Mức 1 và Mức 2 cần owner duyệt trước; Mức 0 chỉ cần một dòng task và commit.
@@ -67,6 +76,13 @@ Gate đạt khi exit 0. Không sửa test để né lỗi; nếu hợp đồng �
 3. Task Notion cập nhật trạng thái, evidence và next action.
 4. Handoff ngắn: đã làm, đang dở, chặn ở đâu.
 
+## Skill style
+
+- Ponytail mức ultra: bật khi vào code, sau design approved.
+- Caveman: chỉ khi owner yêu cầu.
+- i-have-adhd: chỉ cho phản hồi với owner; không dùng trong tài liệu, code, prompt subagent.
+- Không nạp tất cả skill; xem [playbook](docs/operations/agent-playbook.md).
+
 ## Ngôn ngữ
 
 - Code, identifier, comment, test name, log: English.
@@ -75,9 +91,14 @@ Gate đạt khi exit 0. Không sửa test để né lỗi; nếu hợp đồng �
 
 ## Chú giải thuật ngữ
 
+- **cloud**: Graphify Cloud MCP, graph index trên snapshot GitHub.
 - **design**: tài liệu thiết kế được owner duyệt trước khi code.
+- **fallback**: chuyển sang local khi cloud lỗi, lệch hoặc thiếu.
 - **gate**: bước kiểm chứng bắt buộc.
 - **handoff**: đoạn bàn giao để agent khác tiếp việc.
+- **local**: Graphify OSS chạy trên working tree.
 - **mức plan**: cấp 0, 1, 2 theo [workflow](docs/rules/workflow.md); mức càng cao càng cần kiểm soát.
 - **plan**: danh sách bước và điều kiện đạt cho một việc có hậu quả hoặc bất định, không chỉ việc lớn.
+- **playbook**: bảng chọn nguồn, tool và skill cho agent.
+- **source**: nguồn của một kết luận, kèm commit hoặc trạng thái dirty.
 - **vết**: dấu để truy lại việc đã làm, thường là commit.
