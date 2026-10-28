@@ -1,45 +1,51 @@
 ---
 id: ADR-0000
-title: <decision title>
+title: <tên quyết định>
 status: proposed
 date: YYYY-MM-DD
-scope: <system or module>
+scope: <system hoặc module>
 tags: []
 supersedes: []
 related_specs: []
 related_reports: []
 ---
 
-# ADR-0000: <decision title>
+# ADR-0000: <tên quyết định>
 
 ## Context
 
-<Problem, constraints and forces that make a decision necessary.>
+<Vấn đề, ràng buộc và lực tác động khiến quyết định trở nên cần thiết.>
 
 ## Decision
 
-<One clear statement of the chosen direction.>
+<Một phát biểu rõ ràng về hướng được chọn.>
 
-## Alternatives considered
+## Alternative đã cân nhắc
 
-| Alternative | Benefit | Reason rejected |
+| Alternative | Lợi ích | Lý do không chọn |
 | --- | --- | --- |
-| <option> | <benefit> | <trade-off> |
+| <lựa chọn> | <lợi ích> | <trade-off> |
 
-## Consequences
+## Hệ quả
 
-### Positive
+### Tích cực
 
-- <Expected benefit.>
+- <Lợi ích mong đợi.>
 
-### Negative or accepted cost
+### Chi phí hoặc hạn chế chấp nhận
 
-- <Cost, limitation or new responsibility.>
+- <Chi phí, giới hạn hoặc trách nhiệm mới.>
 
 ## Evidence
 
-- <Official source, experiment, report or verification result.>
+- <Nguồn chính thức, experiment, report hoặc kết quả verification.>
 
 ## Follow-up
 
-- <Action needed to apply or verify the decision.>
+- <Hành động cần thiết để áp dụng hoặc kiểm chứng decision.>
+
+## Chú giải thuật ngữ
+
+- **Architecture Decision Record (ADR)**: hồ sơ riêng cho một quyết định kiến trúc.
+- **trade-off**: lợi ích đạt được đổi lấy một chi phí hoặc hạn chế.
+- **supersedes**: ADR mới thay thế ADR cũ.

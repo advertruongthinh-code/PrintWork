@@ -1,28 +1,52 @@
-# PrintWork agent instructions
+# Hướng dẫn tác nhân PrintWork
 
-## Agent operating model
+## Sứ mệnh và ranh giới
 
-### Context loading
+PrintWork tạo plugin và ứng dụng cho workflow thiết kế và sản xuất đồ gỗ nội thất dạng tấm: từ SketchUp, Blender, 3ds Max và AI; qua CAD/CAM; đến CNC, BOM và báo giá.
 
-Before planning or implementation, read `docs/STATE.md`. Use `using-agent-skills` to select the workflow, then use Serena and Graphify to establish codebase context before broad raw reads. For Graphify CLI `query`, `path`, or `explain`, call `scripts/tooling/invoke-graphify.ps1` instead of the Graphify executable directly; it refreshes a stale structural graph once or blocks the query if refresh fails.
+- Chưa viết application code, PRD sản phẩm hoặc kế hoạch v1 đầy đủ trước khi discovery xác nhận intent.
+- Không mang rule sản phẩm của repository khác vào PrintWork.
+- Không thêm runtime, skill, MCP hoặc persona theo project; Agent Skills và reusable tooling dùng user-global scope.
+- Không dùng Codex lifecycle hooks. Graphify Git hooks là hook Git chính thức, không phải lifecycle hook.
 
-### Delivery and quality
+## Bắt đầu
 
-Work from understood requirements and acceptance examples, using living specs and thin vertical slices rather than waterfall phase gates or a full upfront v1 plan. Ponytail Ultra may minimize implementation complexity, but never explicit requirements, tests, security, accessibility, data-loss prevention, or required persona review. Global ADHD rules control presentation only, not architecture.
+1. Mọi role dùng **i-have-adhd**, **caveman** ở chế độ **full** và **ponytail** ở chế độ **ultra**. Safety và clarity luôn thắng nén prose.
+2. Đọc hết **docs/STATE.md**, rồi đọc [Core rule](docs/operations/agent-rules/core.md). STATE là snapshot ngắn, không thay accepted evidence hoặc [biên bản intent local](docs/discovery/intent.md). Toàn bộ công việc lưu local.
+3. Chọn module theo trigger bên dưới. Link là rule bắt buộc khi trigger khớp.
+4. Sau đó chỉ nạp spec, source, test và một pattern liên quan trực tiếp. Đọc evidence; không đoán.
 
-### Documentation ownership
+## Rule module
 
-During product development, update `docs/STATE.md`, the relevant living spec under `docs/specs/`, and any durable evidence under `docs/reports/` after each accepted slice. Record each accepted product or architecture decision in its own ADR under `docs/decisions/` and update `docs/decisions/index.md`; never embed decision logs in living specs. Notion owns drafts, Kanban state, priorities, and blockers; Git owns accepted engineering knowledge.
+| Trigger | Phải đọc |
+| --- | --- |
+| Mọi task | [Core](docs/operations/agent-rules/core.md) |
+| Discovery, plan hoặc work item | [Knowledge và discovery local](docs/operations/agent-rules/knowledge.md) |
+| Codebase, tooling, Graphify, Serena hoặc UI | [Workflow và tool](docs/operations/agent-rules/workflow-tools.md) |
+| Change, QA, release hoặc handoff | [Evidence, QA và handoff](docs/operations/agent-rules/evidence-qa-handoff.md) |
+| Setup, repair hoặc cần command | [Scripts map](docs/operations/agent-rules/scripts.md) |
 
-### Work coordination
+## Scripts map
 
-Notion is the mutable planning layer; Git is the engineering source of truth. Select the current Notion card from NOW, then read `docs/STATE.md` and its linked accepted Git documents. Use `using-agent-skills` to select the engineering workflow and acceptance process. Use Sol Advisor only when explicitly requested for a bounded, understood slice; it does not select the workflow, redefine requirements, or replace required persona review. Sol Advisor setup must use Codex project scope only; never create or use Sol Advisor adapters under `~/.codex/agents/`. Use its native lane by default; the Luna task lane requires explicit authorization in the current user request. After verification, update canonical Git documents and evidence before updating the Notion card, and mark work Done only from verified repository evidence. Never keep accepted specs, ADRs, reports, or implementation evidence only in Notion.
+Automation sở hữu Graphify structural refresh và Serena startup sync. Normal task không chạy lại mechanics sau mỗi edit; chỉ dùng fallback trong [Scripts map](docs/operations/agent-rules/scripts.md) khi tool báo lỗi, bị blocked hoặc owner yêu cầu rõ.
 
-## Language policy
+| Nhu cầu | Entrypoint |
+| --- | --- |
+| Graphify query | `& ".\scripts\tooling\invoke-graphify.ps1" query "specific question"` |
+| Full verification | `pwsh -File scripts/tooling/verify.ps1` |
+| Setup, repair hoặc script khác | [Scripts map đầy đủ](docs/operations/agent-rules/scripts.md) |
 
-1. Write all source code in English, including identifiers, comments, docstrings, test names, developer-facing logs, code examples, and pseudocode.
-2. Write specs and all development-related documentation in English. This includes ADRs, plans, operational documentation, and `docs/STATE.md`. Reports are the explicit exception defined below.
-3. Write reports in Vietnamese, but keep established technical terms in English. Every report must include a separate `## Chú giải thuật ngữ` section that explains the English technical terms used in that report.
-4. Write the PrintWork user interface in Vietnamese. This includes visible labels, instructions, validation messages, notifications, empty states, and accessibility text. Keep internal code identifiers in English; when an English spec quotes required UI copy, quote the Vietnamese text exactly.
+## Chính sách ngôn ngữ
 
-Tooling is Windows-first. Resolve the repository root from the current script location; never add machine-specific absolute paths to tracked files. Do not register Ponytail MCP while Ponytail lifecycle hooks are enabled. `simplify-ignore` and hosted WebFetch cache compatibility scripts remain disabled unless the owner opts in.
+1. Source code, identifier, comment, docstring, test name, developer-facing log, code example và pseudocode viết bằng English.
+2. Toàn bộ tài liệu Markdown viết bằng tiếng Việt; giữ thuật ngữ English khi cần và kết thúc mỗi file bằng phần Chú giải thuật ngữ.
+3. UI PrintWork viết bằng tiếng Việt, gồm label, validation, notification, empty state và accessibility text.
+4. Tuyệt đối không dùng emoji trong response, source, test, log, tài liệu, commit, issue hoặc card; dùng chữ thuần thay thế.
+
+## Chú giải thuật ngữ
+
+- **acceptance evidence**: bằng chứng đo được cho tiêu chí chấp nhận.
+- **blast radius**: phạm vi thành phần có thể bị ảnh hưởng bởi thay đổi.
+- **rule module**: file rule theo chủ đề, bắt buộc đọc khi trigger khớp.
+- **structural graph**: đồ thị quan hệ cấu trúc của code và tài liệu.
+- **thin slice**: lát cắt nhỏ chạy xuyên suốt nhưng tạo giá trị kiểm chứng được.

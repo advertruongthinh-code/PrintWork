@@ -1,0 +1,41 @@
+{
+  "schema": 1,
+  "resolved_at": "2026-10-28",
+  "policy": "PrintWork reuses the user-global agent stack. Project files are portable policy, wrappers, tests and runbooks only; update checks notify and never install.",
+  "scope": {
+    "global": [
+      "serena",
+      "graphify",
+      "chrome-devtools-mcp",
+      "i-have-adhd",
+      "caveman",
+      "ponytail",
+      "impeccable"
+    ],
+    "project": [
+      "graphify-git-hooks",
+      "graphify-watcher",
+      "serena-language-policy"
+    ]
+  },
+  "python": {
+    "serena-agent": "2.1.0",
+    "graphifyy": "0.9.97"
+  },
+  "node": {
+    "chrome-devtools-mcp": "1.12.0",
+    "impeccable": "4.8.0"
+  },
+  "pinned_tags": {
+    "oraios/serena": "v2.1.0",
+    "Graphify-Labs/graphify": "v0.9.97",
+    "ChromeDevTools/chrome-devtools-mcp": "v1.12.0",
+    "pbakaus/impeccable": "v4.8.0"
+  },
+  "repository_urls": {
+    "oraios/serena": "https://github.com/oraios/serena.git",
+    "Graphify-Labs/graphify": "https://github.com/Graphify-Labs/graphify.git",
+    "ChromeDevTools/chrome-devtools-mcp": "https://github.com/ChromeDevTools/chrome-devtools-mcp.git",
+    "pbakaus/impeccable": "https://github.com/pbakaus/impeccable.git"
+  }
+}

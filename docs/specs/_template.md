@@ -1,135 +1,134 @@
 ---
 id: PW-S000
-title: <slice title>
+title: <tên slice>
 status: draft
 updated: YYYY-MM-DD
-notion: <card URL or none>
 related_decisions: []
 related_reports: []
 ---
 
-# PW-S000: <slice title>
+# PW-S000: <tên slice>
 
-## 1. Problem and outcome
+## 1. Vấn đề và kết quả
 
-### Problem
+### Vấn đề
 
-<What is wrong or missing today?>
+<Hiện đang thiếu hoặc sai điều gì?>
 
-### Users and context
+### Người dùng và ngữ cảnh
 
-<Who experiences the problem, where and under which operating conditions?>
+<Ai gặp vấn đề, ở đâu và trong điều kiện vận hành nào?>
 
-### Desired outcome
+### Kết quả mong muốn
 
-<Observable user or business result, not an implementation task.>
+<Kết quả quan sát được cho user hoặc business, không phải implementation task.>
 
-### Success measures
+### Thước đo thành công
 
-| Measure | Current | Target | Evidence source |
+| Thước đo | Hiện tại | Mục tiêu | Nguồn evidence |
 | --- | --- | --- | --- |
-| <measure> | <baseline> | <testable target> | <report/test> |
+| <thước đo> | <baseline> | <mục tiêu test được> | <report/test> |
 
-### Goals and non-goals
+### Mục tiêu và ngoài phạm vi
 
-| In scope | Out of scope |
+| Trong phạm vi | Ngoài phạm vi |
 | --- | --- |
-| <goal> | <explicit non-goal> |
+| <mục tiêu> | <không-mục-tiêu rõ ràng> |
 
-## 2. Constraints and boundaries
+## 2. Ràng buộc và boundary
 
-### Assumptions
+### Giả định
 
-1. <Assumption that must be validated.>
+1. <Giả định phải được kiểm chứng.>
 
-### Dependencies
+### Dependency
 
-| Dependency | Why needed | Failure behavior |
+| Dependency | Lý do cần | Hành vi khi lỗi |
 | --- | --- | --- |
-| <system/module> | <reason> | <fallback> |
+| <system/module> | <lý do> | <fallback> |
 
-### Operating boundaries
+### Ranh giới vận hành
 
-- Always: <required invariant>
-- Ask first: <change needing owner approval>
-- Never: <prohibited or unsafe behavior>
+- Luôn luôn: <invariant bắt buộc>
+- Hỏi trước: <thay đổi cần owner approval>
+- Không bao giờ: <hành vi bị cấm hoặc không an toàn>
 
-### Open questions
+### Câu hỏi mở
 
-| Question | Owner | Resolution condition |
+| Câu hỏi | Owner | Điều kiện giải quyết |
 | --- | --- | --- |
-| <question> | <owner> | <evidence needed> |
+| <câu hỏi> | <owner> | <evidence cần có> |
 
-## 3. User workflow and behavior
+## 3. Workflow và hành vi người dùng
 
-### Primary workflow
+### Workflow chính
 
-```mermaid
+~~~mermaid
 flowchart LR
-    A[Trigger] --> B[Validate input]
-    B --> C{Valid?}
-    C -->|Yes| D[Perform behavior]
-    C -->|No| E[Return recoverable error]
-```
+    A[Điểm kích hoạt] --> B[Kiểm tra input]
+    B --> C{Hợp lệ?}
+    C -->|Có| D[Thực hiện hành vi]
+    C -->|Không| E[Trả lỗi có thể khôi phục]
+~~~
 
-### Acceptance examples
+### Ví dụ chấp nhận
 
-#### Example 1: <behavior>
+#### Ví dụ 1: <hành vi>
 
-```gherkin
-Given <context>
-When <action>
-Then <observable result>
-And <important invariant>
-```
+~~~gherkin
+Given <ngữ cảnh>
+When <hành động>
+Then <kết quả quan sát được>
+And <invariant quan trọng>
+~~~
 
-### Edge and failure cases
+### Edge case và failure case
 
-| Case | Expected behavior | Recovery |
+| Trường hợp | Hành vi mong đợi | Cách khôi phục |
 | --- | --- | --- |
-| <edge case> | <observable result> | <user/system action> |
+| <edge case> | <kết quả quan sát được> | <hành động user/system> |
 
 ### State model
 
-```mermaid
+~~~mermaid
 stateDiagram-v2
-    [*] --> Initial
-    Initial --> Processing: accepted input
-    Processing --> Completed: success
-    Processing --> Failed: error
-    Failed --> Processing: retry
-```
+    [*] --> Khởi_tạo
+    Khởi_tạo --> Đang_xử_lý: input được chấp nhận
+    Đang_xử_lý --> Hoàn_thành: thành công
+    Đang_xử_lý --> Thất_bại: lỗi
+    Thất_bại --> Đang_xử_lý: thử lại
+~~~
 
-## 4. System design
+## 4. Thiết kế hệ thống
 
-### Context and components
+### Context và component
 
-```mermaid
+~~~mermaid
 flowchart TB
-    User[User or external system] --> Boundary[PrintWork boundary]
-    Boundary --> Component[Responsible component]
+    User[User hoặc external system] --> Boundary[PrintWork boundary]
+    Boundary --> Component[Component chịu trách nhiệm]
     Component --> Store[(Data store)]
-```
+~~~
 
 ### Interaction sequence
 
-```mermaid
+~~~mermaid
 sequenceDiagram
     autonumber
     actor User
     participant UI
     participant Service
     participant Store
-    User->>UI: Perform action
-    UI->>Service: Submit validated command
-    Service->>Store: Persist change
-    Store-->>Service: Confirm result
-    Service-->>UI: Return observable outcome
-```
+    User->>UI: Thực hiện hành động
+    UI->>Service: Gửi command đã validation
+    Service->>Store: Persist thay đổi
+    Store-->>Service: Xác nhận kết quả
+    Service-->>UI: Trả outcome quan sát được
+~~~
 
 ### Data model
 
-```mermaid
+~~~mermaid
 erDiagram
     ENTITY_A ||--o{ ENTITY_B : contains
     ENTITY_A {
@@ -139,27 +138,27 @@ erDiagram
         string id
         string entity_a_id
     }
-```
+~~~
 
-### Interfaces and contracts
+### Interface và contract
 
-| Interface | Input | Output | Errors | Idempotency |
+| Interface | Input | Output | Error | Idempotency |
 | --- | --- | --- | --- | --- |
 | <API/event/file> | <contract> | <contract> | <error contract> | <rule> |
 
-### Project structure impact
+### Ảnh hưởng cấu trúc project
 
-```text
+~~~text
 <path>/
 ├── <new-or-changed-file>
 └── <test-file>
-```
+~~~
 
-## 5. Implementation guidance
+## 5. Hướng dẫn implementation
 
 ### Pseudocode
 
-```text
+~~~text
 function handle(input):
     validate input
     if invalid:
@@ -169,85 +168,92 @@ function handle(input):
     persist result idempotently
     emit observable evidence
     return result
-```
+~~~
 
-### Contract example
+### Ví dụ contract
 
-```json
+~~~json
 {
   "example": "Normative input or output contract"
 }
-```
+~~~
 
-### Illustrative code
+### Code minh họa
 
-```typescript
+~~~typescript
 // Illustrative only. Link to the real implementation after it exists.
 export function example(input: Input): Result {
   return validate(input);
 }
-```
+~~~
 
-Implementation samples must be labelled `Normative` or `Illustrative`. Prefer links or included source snippets once real code exists so examples cannot silently diverge.
+Sample implementation phải ghi nhãn **Normative** hoặc **Illustrative**. Khi code thật đã tồn tại, ưu tiên link hoặc source snippet để ví dụ không âm thầm lệch khỏi implementation.
 
-## 6. Quality attributes
+## 6. Quality attribute
 
-| Concern | Requirement | Verification |
+| Mối quan tâm | Requirement | Verification |
 | --- | --- | --- |
-| Security | <input, authorization, secret or threat requirement> | <test/review> |
-| Accessibility | <WCAG or interaction requirement> | <automated/manual check> |
-| Performance | <measurable budget> | <benchmark> |
-| Reliability | <retry, idempotency, consistency rule> | <failure test> |
+| Security | <requirement về input, authorization, secret hoặc threat> | <test/review> |
+| Accessibility | <WCAG hoặc interaction requirement> | <automated/manual check> |
+| Performance | <budget đo được> | <benchmark> |
+| Reliability | <quy tắc retry, idempotency, consistency> | <failure test> |
 | Data safety | <backup, retention, loss-prevention rule> | <recovery test> |
-| Observability | <logs, metrics, audit event> | <runtime evidence> |
+| Observability | <log, metric, audit event> | <runtime evidence> |
 
-## 7. Verification plan
+## 7. Kế hoạch verification
 
-| Level | Scenario | Command or method | Expected evidence |
+| Cấp | Scenario | Command hoặc phương pháp | Evidence mong đợi |
 | --- | --- | --- | --- |
-| Unit | <logic> | `<command>` | <result> |
-| Integration | <boundary> | `<command>` | <result> |
-| End-to-end | <user workflow> | `<command/manual flow>` | <result> |
+| Unit | <logic> | <command> | <result> |
+| Integration | <boundary> | <command> | <result> |
+| End-to-end | <user workflow> | <command/manual flow> | <result> |
 
 ### Acceptance evidence
 
-Link durable evidence under `docs/reports/`; do not paste raw logs into this spec.
+Liên kết evidence bền vững dưới **docs/reports/**; không dán raw log vào spec này.
 
 ## 8. Delivery
 
 ### Thin vertical slice
 
-<Smallest end-to-end behavior that produces user-visible evidence.>
+<Hành vi end-to-end nhỏ nhất tạo ra evidence nhìn thấy được.>
 
-### Migration and compatibility
+### Migration và compatibility
 
-<Existing data, configuration or behavior that must remain compatible.>
+<Data, configuration hoặc behavior hiện có phải giữ tương thích.>
 
-### Rollout and rollback
+### Rollout và rollback
 
-| Action | Trigger | Verification |
+| Hành động | Trigger | Verification |
 | --- | --- | --- |
-| Rollout | <condition> | <health signal> |
-| Rollback | <failure threshold> | <restored behavior> |
+| Rollout | <điều kiện> | <health signal> |
+| Rollback | <ngưỡng lỗi> | <hành vi đã phục hồi> |
 
-### Known limitations
+### Known limitation
 
-1. <Deliberately deferred behavior.>
+1. <Hành vi cố ý để lại sau.>
 
-## 9. References and history
+## 9. Tham chiếu và lịch sử
 
-### Related ADRs
+### ADR liên quan
 
-- `../decisions/ADR-0000-<slug>.md`
+- **../decisions/ADR-0000-<slug>.md**
 
-The spec links decisions but never contains a decision log. Every recorded decision has its own ADR file.
+Spec chỉ liên kết quyết định, không chứa decision log. Mỗi decision đã ghi nhận có ADR riêng.
 
-### Related reports
+### Report liên quan
 
-- `../reports/<path>.md`
+- **../reports/<path>.md**
 
-### Change history
+### Lịch sử thay đổi
 
-| Date | Change | Reason |
+| Ngày | Thay đổi | Lý do |
 | --- | --- | --- |
-| YYYY-MM-DD | Initial draft | <reason> |
+| YYYY-MM-DD | Bản nháp đầu tiên | <lý do> |
+
+## Chú giải thuật ngữ
+
+- **contract**: cam kết về input, output và error ở một boundary.
+- **idempotency**: lặp lại cùng thao tác không tạo kết quả sai khác ngoài ý muốn.
+- **Normative**: nội dung mang tính bắt buộc.
+- **Illustrative**: nội dung chỉ minh họa, không phải implementation chuẩn.

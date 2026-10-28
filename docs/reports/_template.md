@@ -1,31 +1,37 @@
 ---
-title: <report title>
+title: <tên report>
 date: YYYY-MM-DD
 category: verification | research | security | incident
 related_specs: []
 related_decisions: []
 ---
 
-# <Report title>
+# <Tên report>
 
-## Purpose
+## Mục đích
 
-<Question or claim this report verifies.>
+<Câu hỏi hoặc claim mà report kiểm chứng.>
 
-## Method
+## Phương pháp
 
-<Commands, fixtures, sources and relevant environment.>
+<Command, fixture, source và environment liên quan.>
 
-## Findings
+## Phát hiện
 
-| Finding | Evidence | Confidence |
+| Phát hiện | Evidence | Độ tin cậy |
 | --- | --- | --- |
-| <finding> | <result or source> | high / medium / low |
+| <phát hiện> | <result hoặc source> | cao / trung bình / thấp |
 
-## Conclusion
+## Kết luận
 
-<What is now known and what remains unknown.>
+<Điều hiện đã biết và điều còn chưa biết.>
 
 ## Follow-up
 
-- <Bounded next action or none.>
+- <Next action có phạm vi rõ hoặc none.>
+
+## Chú giải thuật ngữ
+
+- **claim**: phát biểu cần được kiểm chứng.
+- **fixture**: dữ liệu hoặc cấu hình phục vụ test.
+- **verification**: kiểm chứng có thể tái lập.

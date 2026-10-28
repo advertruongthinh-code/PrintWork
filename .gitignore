@@ -1,4 +1,4 @@
-# Generated tooling runtimes, caches, state and vendored snapshots
+# Generated tooling state, logs and caches
 .tooling/
 node_modules/
 .pnpm-store/
@@ -11,7 +11,7 @@ node_modules/
 .serena/logs/
 .serena/memories/
 
-# Graphify is rebuilt locally by bootstrap and freshness hooks
+# Graphify output is regenerated locally. Semantic extraction is opt-in.
 graphify-out/
 
 # Test and build output
@@ -34,7 +34,8 @@ build/
 
 # Editors and operating-system metadata
 .idea/
-.vscode/
+.vscode/*
+!.vscode/tasks.json
 .DS_Store
 Thumbs.db
 Desktop.ini
@@ -46,6 +47,3 @@ Desktop.ini
 *.pid
 __pycache__/
 *.py[cod]
-
-# Sol Advisor adapters are generated per machine/account after explicit setup
-.codex/agents/sol-advisor-*.toml
