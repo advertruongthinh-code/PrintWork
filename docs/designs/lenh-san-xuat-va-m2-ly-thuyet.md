@@ -50,7 +50,7 @@ Giải pháp đề xuất là một bản ghi lệnh dùng chung, có component,
 
 ## Open Questions
 
-*   **Keepalive WebSocket qua reverse proxy của Synology:** đo thời gian idle trước khi proxy cắt để chốt chu kỳ ping. Đây là phép đo trong Lô 1, không phải quyết định thiết kế.
+*   **Đích sao lưu ngoài NAS:** chưa xác định được đích và cách chép tự động. Đây là việc của Lô 1, không phải quyết định thiết kế.
 
 ## Critical User Journeys (CUJs)
 
@@ -112,7 +112,8 @@ Giải pháp đề xuất là một bản ghi lệnh dùng chung, có component,
 
 - Đã biết: Container Manager 24.0.2 đã cài, Docker server 24.0.2 chạy được, `hello-world` thành công, RAM khả dụng sau khi bật 1 933 MiB, container chạy được với `--memory=256m`; volume còn 899 GB; LDAP quảng bá GSSAPI và NTLM; chứng chỉ wildcard phủ `printwork.nas-adver-tt-hq.synology.me`, hạn 14/01/2027; nginx có map upgrade; chrony lệch NTP dưới 1 ms; Telnet đang lắng nghe cổng 23 và iptables IPv4 đang ACCEPT.
 - Đã chứng minh thêm: export keytab quyền 600, `kinit` bằng keytab, và bind GSSAPI đọc được DN của `In01` (SASL SSF 256, LDAP result 0) từ container Debian có `libsasl2-modules-gssapi-mit`.
-- Chưa chứng minh: nâng cấp WebSocket qua reverse proxy; `Setup/PrintWork` đã loại ShareSync; danh sách OU đầy đủ; đích backup ngoài NAS.
+- Đã chứng minh WebSocket ngày 29/10: rule reverse proxy nâng cấp được WebSocket, echo trả về trong 457 ms; idle timeout của proxy là 60 giây; ping mỗi 25 giây giữ kết nối sống qua 100 giây.
+- Chưa chứng minh: `Setup/PrintWork` đã loại ShareSync; danh sách OU đầy đủ; đích backup ngoài NAS.
 - Vì thế Lô 1 phải chạy các phép đo này trước khi viết code, và mỗi phép đo có điều kiện dừng riêng.
 
 ### Xác thực và phân quyền
@@ -185,7 +186,7 @@ Khóa ngoại từ `components`, `commands`, `status_events`, `order_events`, `d
 *   Server gửi `hello` kèm `last_delivery_seq`; client gửi `resume` kèm `last_acked_seq`.
 *   Message: `order`, `status`, `ack`, `ping`, `pong`, `error`.
 *   `status` là message server đẩy tới mọi client office đang mở khi trạng thái lệnh đổi; office cũng tải lịch sử qua `GET /api/orders/{id}/events`.
-*   Ping mỗi 25 giây; quá 60 giây không có pong thì client coi như mất kết nối và nối lại với backoff. Chu kỳ ping phải nhỏ hơn idle timeout của proxy, đo trong Lô 1.
+*   Ping mỗi 25 giây; client coi như mất kết nối khi quá một chu kỳ ping không có phản hồi và nối lại với backoff. Đo ngày 29/10: proxy cắt kết nối rỗng sau đúng 60 giây, còn ping 25 giây giữ kết nối sống qua 100 giây.
 *   Nối lại dùng cùng token còn hạn; token hết hạn thì về màn hình đăng nhập.
 
 ### Đơn vị và m² lý thuyết
