@@ -27,11 +27,12 @@ Trạng thái: `todo`, `doing`, `blocked`, `done`.
 
 Quy tắc:
 
-1. Việc dưới 200 dòng viết tay: một dòng task, không cần plan.
-2. Việc từ 200 dòng: task phải chứa plan gồm bước và điều kiện đạt, hoặc link tới design.
-3. `done` chỉ khi có Evidence trỏ tới commit hoặc file trong repo.
-4. `doing` phải có Agent và Next action.
-5. Agent không tự đổi trạng thái design hay phạm vi; chỉ cập nhật task.
+1. Task ghi `Plan level` (0, 1, 2) và `Trigger` (các câu hỏi trả lời yes) theo [workflow](../rules/workflow.md).
+2. Mức 1 và Mức 2 phải có plan trong task và owner duyệt trước khi chuyển `doing`; Mức 0 chỉ cần một dòng task.
+3. Design đã duyệt không thay plan: việc chạm vùng nhạy cảm vẫn cần plan Mức 2, chỉ cần delta so với design.
+4. `done` chỉ khi có Evidence trỏ tới commit hoặc file trong repo.
+5. `doing` phải có Agent và Next action.
+6. Agent không tự đổi trạng thái design hay phạm vi; chỉ cập nhật task.
 
 ## Một chiều
 
@@ -49,3 +50,5 @@ Khi Notion không truy cập được, agent dừng nhận việc từ queue và
 - **task**: một dòng trong database Tasks của project.
 - **evidence**: bằng chứng tái lập được, thường là commit hoặc file.
 - **một chiều**: nội dung chỉ đi từ Notion sang Git khi đã được duyệt, không chép ngược.
+- **Plan level**: mức plan 0, 1, 2 theo [workflow](../rules/workflow.md).
+- **Trigger**: câu hỏi trong năm câu hỏi phân mức được trả lời yes.

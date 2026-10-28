@@ -50,7 +50,7 @@ Phải hỏi trước:
 
 ## Khi nào một việc xong
 
-Việc từ 200 dòng viết tay trở lên phải có plan được owner duyệt trước khi làm. Dưới 200 dòng không cần plan nhưng vẫn phải có vết.
+Plan theo [workflow](docs/rules/workflow.md): Mức 1 và Mức 2 cần owner duyệt trước; Mức 0 chỉ cần một dòng task và commit.
 
 Điều kiện xong do skill `using-agent-skills` quyết, cộng gate của repo:
 
@@ -78,5 +78,6 @@ Gate đạt khi exit 0. Không sửa test để né lỗi; nếu hợp đồng �
 - **design**: tài liệu thiết kế được owner duyệt trước khi code.
 - **gate**: bước kiểm chứng bắt buộc.
 - **handoff**: đoạn bàn giao để agent khác tiếp việc.
-- **plan**: danh sách bước và điều kiện đạt cho một việc lớn.
+- **mức plan**: cấp 0, 1, 2 theo [workflow](docs/rules/workflow.md); mức càng cao càng cần kiểm soát.
+- **plan**: danh sách bước và điều kiện đạt cho một việc có hậu quả hoặc bất định, không chỉ việc lớn.
 - **vết**: dấu để truy lại việc đã làm, thường là commit.

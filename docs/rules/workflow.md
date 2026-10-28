@@ -3,9 +3,37 @@
 ## Queue và plan
 
 - Queue nằm ở project PrintWork trên Notion, chi tiết trong [notion.md](../operations/notion.md). Agent nhận việc từ đó; khi Notion không truy cập được thì dừng queue, chỉ làm việc owner giao trực tiếp.
-- Việc dưới 200 dòng viết tay: một dòng task là đủ, không cần plan.
-- Việc từ 200 dòng: task phải chứa plan được owner duyệt trước khi làm, gồm mục tiêu, phạm vi và ngoài phạm vi, các bước có điều kiện đạt, checkpoint, rủi ro.
-- Việc trên 1000 dòng, đổi schema, hoặc không revert được: plan đầy đủ, có estimate và chia lô.
+
+### Năm câu hỏi phân mức
+
+Trả lời trước khi nhận việc; ghi câu trả lời yes vào task.
+
+1. Sai thì mất gì: dữ liệu, tiền, quyền truy cập, niềm tin?
+2. Revert được trong 5 phút không, bằng lệnh nào?
+3. Có đổi hợp đồng không: schema, REST/WS, đường dẫn file, config, queue?
+4. Có điều chưa biết buộc phải thử: Qt 5.15 trên Win7, Kerberos, Docker trên NAS?
+5. Có cần nhiều phiên hoặc nhiều agent, hay owner quyết định giữa đường không?
+
+Không câu nào yes: Mức 0. Có yes: ghi câu yes vào task rồi phân mức.
+
+### Ba mức
+
+| Mức | Điều kiện | Artifact | Duyệt |
+| --- | --- | --- | --- |
+| 0 | cả năm câu không; revert được; gate kiểm được; không quá nửa phiên | một dòng task và commit | không |
+| 1 | câu 4 hoặc 5 yes, hậu quả thấp; hoặc ước quá nửa phiên; hoặc trên 200 dòng đổi | plan ngắn 3-6 dòng trong task | owner duyệt trước |
+| 2 | câu 1 yes hoặc câu 2 no; từ hai câu yes; hoặc chạm vùng nhạy cảm | plan đầy đủ trong task | owner duyệt trước |
+
+LOC chỉ là tín hiệu effort để chọn Mức 0 hoặc 1; không dùng để chọn Mức 2.
+
+Design là trục riêng: chạm schema, hợp đồng, migration, hệ thống mới thì design EGM approved trước, rồi plan Mức 2. Nếu design đã có bước và rollback, plan chỉ cần delta.
+
+Vùng nhạy cảm mặc định Mức 2: auth, schema/migration, giao lệnh, publish hoặc sửa lệnh đã phát hành, backup/restore, cấu hình triển khai. LOC không hạ được mức này; chỉ owner hạ được.
+
+Plan ngắn gồm mục tiêu, 3-6 bước, cách kiểm, rollback nếu có. Plan đầy đủ thêm trong và ngoài scope, checkpoint sau mỗi lô, rủi ro, estimate, rollback đã chạy thử, điểm dừng.
+
+Replan khi: scope lớn hơn 20-30%, hợp đồng đổi, assumption sai, estimate vượt 1.5 lần, có dependency mới.
+
 - Agent không tự đổi trạng thái plan sang approved.
 
 ## Design theo EGM
@@ -73,6 +101,13 @@ Không cài thêm MCP hay runtime cho project. Sửa file global phải hỏi ow
 
 - **blast radius**: phạm vi thành phần có thể bị ảnh hưởng.
 - **design**: tài liệu thiết kế được owner duyệt.
+- **điểm dừng**: điều kiện buộc dừng và báo owner thay vì làm tiếp.
+- **LOC**: số dòng đổi (added + removed), chỉ là tín hiệu effort.
 - **MCP**: giao thức nối agent với công cụ ngoài.
-- **plan**: danh sách bước và điều kiện đạt cho một việc lớn.
+- **mức plan**: cấp 0, 1, 2 theo hậu quả và bất định; mức càng cao càng cần kiểm soát.
+- **plan**: danh sách bước và điều kiện đạt cho một việc có hậu quả hoặc bất định, không chỉ việc lớn.
+- **plan ngắn**: plan 3-6 dòng cho Mức 1.
 - **queue**: hàng đợi công việc; hiện chưa có.
+- **rollback**: cách đưa trạng thái về trước thay đổi, phải chạy thử trước khi cần.
+- **spike**: thử nghiệm có thời hạn để trả lời một câu hỏi; kết quả là hiểu biết, không phải code sản phẩm.
+- **vùng nhạy cảm**: khu vực thay đổi mặc định cần Mức 2.
