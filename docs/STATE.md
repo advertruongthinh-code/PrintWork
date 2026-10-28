@@ -6,7 +6,7 @@
 - Rà lại: vòng Goldfish thứ hai gồm bốn lens, chạy trên chính D7, D8, D18. Sáu lỗi tìm ra đã sửa trong domain: Draft và Published chưa định nghĩa; append-only xung đột với cắt dữ liệu archive; D7 chưa vào domain; D18 chưa vào domain; file SQLite nằm trong shared folder bị ShareSync; sửa nội dung sau phát hành không có revision. Ba việc còn lại chuyển sang design: hình dạng bảng giao, nội dung ack, luật tranh chấp ghi của SQLite.
 - Application code: chưa bắt đầu. Chưa có design nào được duyệt.
 - Ràng buộc: không viết code trước khi có design được owner duyệt.
-- Design: [SITEMAP](designs/SITEMAP.md) có một design ở trạng thái draft: [lệnh sản xuất và báo cáo diện tích in](designs/lenh-san-xuat-va-bao-cao-dien-tich.md). Chưa duyệt, chưa code. Bản 2026-10-29 viết lại theo brainstorm: mỗi lệnh một file, diện tích gõ tay, bốn trạng thái gồm Đã báo cáo, lưu trữ thay xóa, báo cáo tháng CSV/XLSX, một bộ cài client có khay và cập nhật, backup lên Google Drive.
+- Design: [SITEMAP](designs/SITEMAP.md) có một design ở trạng thái draft: [lệnh sản xuất và báo cáo diện tích in](designs/lenh-san-xuat-va-bao-cao-dien-tich.md). Chưa duyệt, chưa code. Bản 2026-10-29 viết lại theo brainstorm: mỗi lệnh một file, diện tích gõ tay, bốn trạng thái gồm Đã báo cáo, xóa trực tiếp có cảnh báo, báo cáo tháng CSV/XLSX, một bộ cài client có khay và cập nhật, backup bằng script DSM đẩy lên Google Drive.
 - Queue: task P0 "Design đầu tiên: lệnh sản xuất và m² lý thuyết", trạng thái doing, agent DSH.
 - EGM: lần chạy đầu trên DSH đã kiểm chứng cả ba điểm cần đo. Tạo được subagent, đọc được file persona trong `C:\Users\halal\.agents\vendor\elephant-goldfish-model\agents`, ghi đúng `.dev/egm`. Sáu reviewer Goldfish chạy song song, tổng hợp trực tiếp thay vì qua synthesizer vì DSH chưa xác nhận được khả năng lồng subagent. Artifact trong `.dev/egm`: `concepts_brief.md` là brief chính, kèm `working_hypothesis.md`, `hosting_options.md`, `nas_probe.sh`. Thư mục này đã ignore, không commit.
 - Phát hiện kỹ thuật đã đo trong phiên:
@@ -34,7 +34,7 @@
 - Luật plan: từ 2026-10-28 thay ngưỡng 200 dòng bằng năm câu hỏi và ba mức, chi tiết ở [workflow](rules/workflow.md). Owner đã chốt.
 - Quyết định còn mở của domain: note tại Workshop, phạm vi dashboard, Archive Viewer, cập nhật phiên bản, cơ chế sao lưu và phục hồi, FQDN cho hostname riêng của PrintWork.
 - Bàn giao: ChatGPT tiếp quản luồng EGM còn dở và khảo sát NAS theo `.dev/egm/handoff-to-chatgpt-2026-10-29.md`.
-- Next action: chốt năm câu mở trong `.dev/egm/concepts_brief.md`, rồi chạy `egm-review` trên design viết lại `docs/designs/lenh-san-xuat-va-bao-cao-dien-tich.md`.
+- Next action: chạy `egm-review` trên design viết lại `docs/designs/lenh-san-xuat-va-bao-cao-dien-tich.md`.
 
 ## Chú giải thuật ngữ
 

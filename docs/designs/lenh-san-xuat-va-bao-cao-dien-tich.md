@@ -44,11 +44,7 @@ Zalo gửi được nội dung xuống xưởng. Cái thiếu là bản ghi có 
 
 ## Open Questions
 
-*   **Sửa trong 15 ngày:** được sửa trường nào, ai được sửa, và báo cáo đánh dấu lệch bằng cách nào.
-*   **Lưu trữ:** có màn hình xem lưu trữ riêng không, xóa hẳn có cần lý do.
-*   **Cập nhật client:** ai đặt `min_version`, gói cập nhật có chữ ký hoặc hash không.
-*   **Backup:** script DSM chạy sau marker, hay bỏ phần đặt giờ trong app.
-*   **Múi giờ:** biên tháng theo giờ Việt Nam, lưu UTC.
+*   Không còn; các quyết định đã chốt trong phiên brainstorm ngày 29/10.
 
 ## Critical User Journeys (CUJs)
 
@@ -76,11 +72,11 @@ Zalo gửi được nội dung xuống xưởng. Cái thiếu là bản ghi có 
 *   **When**: người có quyền sửa diện tích, số lượng hoặc người phụ trách, kèm lý do.
 *   **Then**: báo cáo đã chốt không đổi; báo cáo đánh dấu lệnh lệch, ghi lý do và người sửa; quá 15 ngày thì không sửa được.
 
-### CUJ 5: Lưu trữ lệnh
+### CUJ 5: Xóa lệnh
 
-*   **Given**: lệnh Đã hủy hoặc lệnh Done của tháng hiện tại.
-*   **When**: người dùng bấm lưu trữ.
-*   **Then**: lệnh rời danh sách đang làm và khỏi thống kê; dữ liệu còn nguyên; chỉ quản lý xóa hẳn được.
+*   **Given**: người dùng ở shell văn phòng, lệnh chưa quá 15 ngày kể từ khi vào báo cáo.
+*   **When**: người dùng bấm xóa; nếu lệnh đã nằm trong báo cáo thì có cảnh báo xác nhận.
+*   **Then**: lệnh và event bị xóa hẳn; ảnh chụp báo cáo đã chốt vẫn còn nguyên.
 
 ---
 
@@ -104,7 +100,7 @@ SQLite        KDC 88        LDAP 389 (GSSAPI)
 *   Một bộ cài duy nhất `PrintWork Client` bằng Qt 5.15 Widgets; cùng REST và WebSocket, cùng màn hình đăng nhập.
 *   Sau đăng nhập, server trả role; client chọn shell theo role, không cho chọn tay. `manager` và `coordinator` vào shell văn phòng, `operator` vào shell xưởng.
 *   **Shell văn phòng:** tạo và phát hành lệnh, xem lịch sử, chốt báo cáo, export, Settings cho quản lý.
-*   **Shell xưởng:** danh sách lệnh, chi tiết, mở đường dẫn, đổi trạng thái, lưu trữ.
+*   **Shell xưởng:** danh sách lệnh, chi tiết, mở đường dẫn, đổi trạng thái.
 *   **Chạy ẩn:** đóng cửa sổ thì thu xuống khay, giữ WebSocket; menu khay có mở cửa sổ, trạng thái, kiểm tra cập nhật, thoát.
 *   **Thông báo:** bật tắt theo máy; bật thì balloon khi lệnh mới hoặc đổi trạng thái.
 *   **Cập nhật:** kiểm tra khi khởi động và theo nút; gọi `GET /api/version`; thấp hơn `min_version` thì chặn đăng nhập.
@@ -136,13 +132,13 @@ Keytab lưu `/config/printwork.keytab`, quyền 600, mount read-only, xoay 6 th�
 
 SQLite, WAL, mọi thời điểm lưu số nguyên milli-giây UTC.
 
-*   `orders(id, code, customer, assignee_username, assignee_display_name, received_at, published_at, status, area_m2, quantity, file_rel_path, path_created_at, reported_at, report_period, archived_at, archived_by, created_at)`
+*   `orders(id, code, customer, assignee_username, assignee_display_name, received_at, published_at, status, area_m2, quantity, file_rel_path, path_created_at, reported_at, report_period, created_at)`
 *   `status_events(id, order_id, from_status, to_status, expected_status, reason, reason_source, actor, occurred_at, command_id UNIQUE)`
 *   `order_events(id, order_id, before_json, after_json, reason, actor, occurred_at, command_id UNIQUE)`
 *   `delivery_events(id, order_id, device_id, delivery_seq, milestone, occurred_at, last_sent_at, command_id)`
 *   `devices(id, username, name, last_seen_at, last_acked_seq)`
 *   `sessions(token_hash, username, role, role_checked_at, expires_at)`
-*   `reason_catalog(id, kind, code, label, sort_order, active)` với `kind` là `status` hoặc `archive`
+*   `reason_catalog(id, kind, code, label, sort_order, active)` với `kind` là `status` hoặc `delete`
 *   `report_periods(id, period, finalized_at, finalized_by, row_count, total_m2, payload_json)`
 *   `settings(key, value, updated_at, updated_by)`
 *   `schema_migrations(version, applied_at)`
@@ -164,19 +160,21 @@ Khóa ngoại sang `orders(id)` có `ON DELETE CASCADE`; mỗi kết nối mở 
 | `done` | `reported` | coordinator, manager, khi chốt báo cáo | Hệ thống ghi |
 | `reported` | không đổi | không ai | Khóa sau 15 ngày |
 
-*   `cancelled` là trạng thái cuối; chỉ lưu trữ được.
-*   `reported` không quay lại `done`; trong 15 ngày đầu chỉ sửa được diện tích, số lượng, người phụ trách, kèm lý do, và ghi vào `order_events`.
+*   `cancelled` là trạng thái cuối; chỉ xóa được.
+*   `reported` không quay lại `done`; trong 15 ngày đầu sửa được mọi trường kèm lý do, ghi vào `order_events`; báo cáo đã chốt không đổi.
 *   Manager không nhập reason; hệ thống ghi `Quản lý sản xuất - <display_name>`.
 
-### Lưu trữ và xóa
+### Xóa lệnh
 
-*   Người dùng bấm **Lưu trữ** thay cho xóa; lệnh rời danh sách đang làm và khỏi thống kê, dữ liệu còn nguyên.
-*   Chặn lưu trữ lệnh `done` của tháng đã qua; chỉ lưu trữ được lệnh `cancelled` hoặc lệnh của tháng hiện tại.
-*   Chỉ manager xóa hẳn khỏi lưu trữ, phải nhập lý do; xóa hẳn cascade event và ghi `audit.log`.
+*   Không có lưu trữ; xóa là xóa hẳn, cascade event và dữ liệu liên quan.
+*   Người dùng shell văn phòng, gồm manager và coordinator, đều xóa được; operator không có quyền.
+*   Lệnh đã nằm trong báo cáo: hiện cảnh báo xác nhận trước khi xóa.
+*   Lệnh `reported` quá 15 ngày thì không xóa được.
+*   Xóa ghi `audit.log` gồm actor, mã lệnh, trạng thái và thời điểm.
 
 ### Lý do
 
-*   Hai danh mục: `status` cho đổi trạng thái, `archive` cho lưu trữ và xóa hẳn.
+*   Hai danh mục: `status` cho đổi trạng thái, `delete` cho xóa.
 *   Có seed mặc định nhà máy; manager thêm, sửa, ẩn, đổi thứ tự, khôi phục mặc định.
 *   Một widget dùng chung: combo, mục "Khác" ở cuối, chọn thì hiện ô nhập tay.
 *   Event lưu cả `code` và nhãn tại thời điểm dùng, để sửa danh mục sau không làm đổi lịch sử.
@@ -184,8 +182,8 @@ Khóa ngoại sang `orders(id)` có `ON DELETE CASCADE`; mỗi kết nối mở 
 ### Command
 
 *   Mọi thay đổi nghiệp vụ đi qua `POST /api/commands` với `command_id`, `type`, `expected_status`, `payload`.
-*   Type: `create_order`, `update_order`, `publish_order`, `change_status`, `archive_order`, `delete_archived`, `update_settings`.
-*   Phát hành, đổi trạng thái, lưu trữ, chốt báo cáo đều idempotent theo `command_id`; retry trả kết quả cũ.
+*   Type: `create_order`, `update_order`, `publish_order`, `change_status`, `delete_order`, `update_settings`.
+*   Phát hành, đổi trạng thái, xóa, chốt báo cáo đều idempotent theo `command_id`; retry trả kết quả cũ.
 *   Ngoại lệ hạ tầng ghi ngoài command: login và tra OU ghi `sessions`, export ghi `audit.log`, migration ghi schema.
 *   Một luồng ghi duy nhất; SQLite mở với `busy_timeout` 5 giây, `journal_mode=WAL`, `foreign_keys=ON`.
 *   Sai `expected_status` trả 409 kèm trạng thái hiện tại.
@@ -224,20 +222,20 @@ Khóa ngoại sang `orders(id)` có `ON DELETE CASCADE`; mỗi kết nối mở 
 
 ### Sao lưu
 
-*   Job trong server chạy theo giờ manager đặt trong Settings, ghi `/backup/printwork-YYYYMMDD.db`, giữ 14 bản.
-*   Dump xong ghi marker `/backup/last_dump.ok`.
-*   Hyper Backup trên NAS sao lưu `/backup` lên Google Drive sau khi thấy marker; thiếu marker thì cảnh báo.
+*   Không có job backup trong app và không có màn hình đặt lịch.
+*   DSM Task Scheduler chạy script hằng ngày: `sqlite3` mở database và dùng `.backup` ghi ra `/volume1/Setup/PrintWork/backup/printwork-YYYYMMDD.db`, giữ 14 bản.
+*   Hyper Backup sao lưu thư mục `/backup` lên Google Drive sau khi script xong.
 *   Bản ngoài gồm database dump, `printwork.toml`, `audit.log`; không gồm file in, image hay keytab.
 *   Phục hồi phải tạo lại keytab và đăng nhập thử.
 
 ### Báo cáo tháng
 
-*   Chốt báo cáo: quản lý hoặc điều phối viên chọn tháng, bấm chốt; server ghi `report_periods` với ảnh chụp JSON và chuyển các lệnh Done của tháng sang `reported`.
+*   Chốt báo cáo: quản lý hoặc điều phối viên chọn tháng, bấm chốt; server ghi `report_periods` với ảnh chụp JSON và chuyển các lệnh Done của tháng sang `reported`. Biên tháng tính theo giờ Việt Nam; timestamp lưu UTC.
 *   Nguồn: lệnh `reported` có `report_period` bằng tháng đó.
 *   Nhóm theo `assignee_username`; tên lấy từ `assignee_display_name`.
 *   Cột: nhân viên, số lệnh, tổng diện tích, tổng số lượng.
 *   Export CSV UTF-8 có BOM và XLSX; tên file `printwork-report-YYYY-MM.csv` và `.xlsx`.
-*   Sửa trong 15 ngày: báo cáo đã chốt không đổi; lệnh lệch được đánh dấu kèm lý do, người sửa, thời điểm.
+*   Sửa trong 15 ngày: mọi trường, kèm lý do; báo cáo đã chốt không đổi; lệnh lệch được đánh dấu kèm lý do, người sửa, thời điểm.
 
 ---
 
@@ -265,7 +263,7 @@ Khóa ngoại sang `orders(id)` có `ON DELETE CASCADE`; mỗi kết nối mở 
 
 *   **Pros**: sửa được hủy nhầm.
 *   **Cons**: làm số liệu tháng đổi sau khi đã trả.
-*   **Reason for Rejection**: owner chọn trạng thái cuối; bù bằng lưu trữ.
+*   **Reason for Rejection**: owner chọn trạng thái cuối; lệnh vẫn xóa được ở shell văn phòng.
 
 ### Alternative E: Báo cáo đọc trạng thái sống
 
@@ -284,7 +282,7 @@ Khóa ngoại sang `orders(id)` có `ON DELETE CASCADE`; mỗi kết nối mở 
 ## Non-Functional Requirements
 
 *   **Máy xưởng yếu.** 6 GB RAM, còn chạy RIP. Không nhúng Chromium; Qt Widgets; nạp theo trang; dưới 150 MB RAM khi mở danh sách.
-*   **An toàn dữ liệu lương.** Báo cáo đã chốt không đổi; sửa muộn ghi nhận lệch; lưu trữ không xóa dữ liệu.
+*   **An toàn dữ liệu lương.** Báo cáo đã chốt không đổi; sửa muộn ghi nhận lệch; xóa có cảnh báo và audit.
 *   **Bảo mật.** Token lưu hash; không lưu mật khẩu; giới hạn đăng nhập sai.
 *   **Rollout.** Thay image và restart; migration khi khởi động; backup trước khi nâng.
 
@@ -308,7 +306,7 @@ Khóa ngoại sang `orders(id)` có `ON DELETE CASCADE`; mỗi kết nối mở 
 ### Future Improvements
 
 *   **Dashboard và biểu đồ.**
-*   **Archive Viewer** cho lưu trữ.
+*   **Lịch sử xóa** cho quản lý đối soát.
 *   **Sửa nội dung sau phát hành** nếu cần.
 
 ---
@@ -323,7 +321,7 @@ Khóa ngoại sang `orders(id)` có `ON DELETE CASCADE`; mỗi kết nối mở 
 
 #### 2. `server/src/main.rs` (Create)
 
-*   **Proposed Changes**: Đọc TOML, mở DB với WAL và foreign_keys, chạy migration, dựng router, chạy job backup.
+*   **Proposed Changes**: Đọc TOML, mở DB với WAL và foreign_keys, chạy migration, dựng router.
 
 #### 3. `server/src/db.rs` (Create)
 
@@ -343,7 +341,7 @@ Khóa ngoại sang `orders(id)` có `ON DELETE CASCADE`; mỗi kết nối mở 
 
 #### 7. `server/src/orders.rs` (Create)
 
-*   **Proposed Changes**: Tạo, sửa, phát hành, đổi trạng thái, lưu trữ, xóa hẳn; chặn lưu trữ lệnh Done tháng cũ.
+*   **Proposed Changes**: Tạo, sửa, phát hành, đổi trạng thái, xóa lệnh; chặn xóa lệnh đã báo cáo quá 15 ngày.
 
 #### 8. `server/src/status.rs` (Create)
 
@@ -373,9 +371,9 @@ Khóa ngoại sang `orders(id)` có `ON DELETE CASCADE`; mỗi kết nối mở 
 
 *   **Proposed Changes**: Đọc ghi `settings`, giờ dump, số bản giữ; chỉ manager.
 
-#### 15. `server/src/backup.rs` (Create)
+#### 15. `scripts/backup/printwork-dump.sh` (Create)
 
-*   **Proposed Changes**: Dump theo giờ, ghi marker, giữ 14 bản, dọn bản cũ.
+*   **Proposed Changes**: Mở database bằng `sqlite3` và chạy `.backup` ra file theo ngày, giữ 14 bản; chạy bằng DSM Task Scheduler, không cần app.
 
 #### 16. `server/src/routes/*.rs` (Create)
 
@@ -411,7 +409,7 @@ Khóa ngoại sang `orders(id)` có `ON DELETE CASCADE`; mỗi kết nối mở 
 
 #### 24. `apps/client/src/WorkshopShell.h`, `.cpp` (Create)
 
-*   **Proposed Changes**: Danh sách, chi tiết, đổi trạng thái, lưu trữ.
+*   **Proposed Changes**: Danh sách, chi tiết, đổi trạng thái.
 
 #### 25. `apps/client/src/OrderForm.h`, `.cpp` (Create)
 
@@ -423,7 +421,7 @@ Khóa ngoại sang `orders(id)` có `ON DELETE CASCADE`; mỗi kết nối mở 
 
 #### 27. `apps/client/src/SettingsWindow.h`, `.cpp` (Create)
 
-*   **Proposed Changes**: Giờ dump, số bản giữ; chỉ manager.
+*   **Proposed Changes**: Danh mục lý do: thêm, sửa, ẩn, đổi thứ tự, khôi phục mặc định; chỉ manager.
 
 #### 28. `apps/client/src/ReasonInput.h`, `.cpp` (Create)
 
@@ -460,9 +458,9 @@ Khóa ngoại sang `orders(id)` có `ON DELETE CASCADE`; mỗi kết nối mở 
 ### Verification Plan
 
 *   **Build**: `cargo build --workspace`, `cmake --build build`, build lại trong Dockerfile.
-*   **Unit**: máy trạng thái bốn giá trị; chặn lưu trữ lệnh Done tháng cũ; khóa 15 ngày; seed reason.
+*   **Unit**: máy trạng thái bốn giá trị; chặn xóa lệnh đã báo cáo quá 15 ngày; khóa sửa sau 15 ngày; seed reason.
 *   **Report**: chốt tháng, export CSV/XLSX khớp ảnh chụp; sửa sau chốt không đổi báo cáo nhưng có đánh dấu lệch.
-*   **Archive**: lưu trữ ẩn khỏi thống kê, dữ liệu còn; chỉ manager xóa hẳn.
+*   **Delete**: xóa lệnh báo cảnh báo khi đã vào báo cáo; quá 15 ngày bị chặn; chỉ office xóa được; audit ghi đủ.
 *   **Auth**: đăng nhập `In01`, OU lạ bị từ chối, LDAP lỗi trả 503.
 *   **Delivery**: hai máy, mất mạng, đẩy bù, ba mốc.
 *   **Backup**: dump, marker, phục hồi, đăng nhập lại.
@@ -475,6 +473,6 @@ Khóa ngoại sang `orders(id)` có `ON DELETE CASCADE`; mỗi kết nối mở 
 *   **bản ghi lệnh**: một dòng trong `orders`, gồm file, diện tích, số lượng và trạng thái.
 *   **chốt báo cáo**: hành động tạo ảnh chụp tháng và chuyển lệnh Done sang Đã báo cáo.
 *   **Đã báo cáo**: trạng thái của lệnh đã nằm trong một báo cáo tháng đã chốt.
-*   **lưu trữ**: ẩn lệnh khỏi danh sách và thống kê mà không xóa dữ liệu.
+*   **xóa hẳn**: xóa lệnh và event khỏi database; ảnh chụp báo cáo vẫn còn.
 *   **mốc giao**: một trong ba dấu đã gửi, đã nhận, đã xem.
 *   **reason catalog**: danh mục lý do do quản lý sửa, có seed mặc định.

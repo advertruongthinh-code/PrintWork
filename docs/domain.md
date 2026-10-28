@@ -1,14 +1,14 @@
 # Domain PrintWork
 
-PrintWork là hệ thống ghi lệnh sản xuất in và tổng hợp diện tích in theo nhân viên để tính lương. Domain chốt ngày 2026-10-28, cập nhật ngày 2026-10-29 sau phiên brainstorm: mỗi lệnh một file, diện tích nhập tay, bốn trạng thái, lưu trữ thay xóa, báo cáo tháng có mốc chốt.
+PrintWork là hệ thống ghi lệnh sản xuất in và tổng hợp diện tích in theo nhân viên để tính lương. Domain chốt ngày 2026-10-28, cập nhật ngày 2026-10-29 sau phiên brainstorm: mỗi lệnh một file, diện tích nhập tay, bốn trạng thái, xóa trực tiếp, báo cáo tháng có mốc chốt.
 
 ## Người dùng và quyền
 
 | Vai trò | Việc chính |
 | --- | --- |
-| Điều phối viên | Tạo, phát hành, sửa lệnh; đổi trạng thái; chốt báo cáo; lưu trữ |
-| Quản lý sản xuất | Sửa và đổi trạng thái, được bỏ qua nhập lý do; chốt báo cáo; xóa hẳn khỏi lưu trữ |
-| Nhân viên in | Xem lệnh ở xưởng, mở đường dẫn file, đổi trạng thái, lưu trữ |
+| Điều phối viên | Tạo, phát hành, sửa lệnh; đổi trạng thái; chốt báo cáo; xóa lệnh |
+| Quản lý sản xuất | Sửa và đổi trạng thái, được bỏ qua nhập lý do; chốt báo cáo; xóa lệnh |
+| Nhân viên in | Xem lệnh ở xưởng, mở đường dẫn file, đổi trạng thái |
 
 Xác thực bằng tài khoản domain trên NAS qua Kerberos. Role lấy từ OU: `Administration Dept.` là quản lý sản xuất, `Office Dept.` là điều phối viên, `Production Dept.` là nhân viên in. OU khác bị từ chối, không có role mặc định.
 
@@ -32,17 +32,18 @@ Role được kiểm lại ở mỗi command, không chỉ lúc đăng nhập, v
 - Bốn trạng thái: Chưa hoàn thành, Done, Đã hủy, Đã báo cáo.
 - Chưa hoàn thành sang Done không cần lý do.
 - Done về Chưa hoàn thành, sang Đã hủy cần lý do, trừ quản lý sản xuất.
-- Đã hủy là trạng thái cuối; không chuyển đi đâu được, chỉ lưu trữ.
+- Đã hủy là trạng thái cuối; không chuyển đi đâu được, chỉ xóa.
 - Done chuyển sang Đã báo cáo khi quản lý hoặc điều phối viên chốt báo cáo tháng.
-- Đã báo cáo là trạng thái cuối. Trong 15 ngày đầu kể từ lúc chốt, được sửa diện tích, số lượng và người phụ trách kèm lý do; quá 15 ngày thì khóa hoàn toàn.
+- Đã báo cáo là trạng thái cuối. Trong 15 ngày đầu kể từ lúc chốt, sửa được mọi trường kèm lý do; quá 15 ngày thì khóa hoàn toàn.
 - Sửa sau khi chốt không làm đổi báo cáo đã xuất; báo cáo đánh dấu lệnh lệch kèm lý do, người sửa và thời điểm.
 
-## Lưu trữ và xóa
+## Xóa lệnh
 
-- Người dùng lưu trữ lệnh thay vì xóa. Lưu trữ ẩn lệnh khỏi danh sách đang làm và khỏi thống kê; dữ liệu và lịch sử còn nguyên.
-- Chặn lưu trữ lệnh Done của tháng đã qua; chỉ lưu trữ được lệnh Đã hủy hoặc lệnh của tháng hiện tại.
-- Chỉ quản lý sản xuất xóa hẳn khỏi lưu trữ, phải nhập lý do; thao tác ghi `audit.log`.
-- Lưu trữ không phải xóa; không có đường nào khác làm mất lệnh.
+- Không có lưu trữ. Xóa là xóa hẳn lệnh và event; ảnh chụp báo cáo đã chốt vẫn còn.
+- Người dùng shell văn phòng, gồm quản lý và điều phối viên, đều xóa được; nhân viên in không có quyền.
+- Lệnh đã nằm trong báo cáo thì hiện cảnh báo xác nhận trước khi xóa.
+- Lệnh Đã báo cáo quá 15 ngày thì không xóa được.
+- Mỗi lần xóa ghi `audit.log` gồm người xóa, mã lệnh, trạng thái và thời điểm.
 
 ## Báo cáo tháng
 
@@ -54,7 +55,7 @@ Role được kiểm lại ở mỗi command, không chỉ lúc đăng nhập, v
 
 ## Lý do
 
-- Hai danh mục: lý do đổi trạng thái và lý do lưu trữ, xóa hẳn.
+- Hai danh mục: lý do đổi trạng thái và lý do xóa.
 - PrintWork có seed mặc định nhà máy; quản lý sản xuất thêm, sửa, ẩn, đổi thứ tự và khôi phục mặc định.
 - Một widget dùng chung: combo, mục "Khác" ở cuối, chọn thì hiện ô nhập tay.
 - Event lưu cả mã và nhãn tại thời điểm dùng, để sửa danh mục sau không làm đổi lịch sử.
@@ -84,7 +85,7 @@ Role được kiểm lại ở mỗi command, không chỉ lúc đăng nhập, v
 | Client | HTTPS và WebSocket qua DDNS; mở file theo gốc cấu hình trên máy |
 
 - Database SQLite nằm trong `Setup/PrintWork/data`, loại khỏi ShareSync; WAL và SHM không để công cụ đồng bộ chạm vào.
-- Backup ghi vào `Setup/PrintWork/backup`; Hyper Backup đẩy lên Google Drive sau khi có marker dump thành công.
+- Script DSM chạy `sqlite3 .backup` ra `Setup/PrintWork/backup` hằng ngày, giữ 14 bản; Hyper Backup chép thư mục này lên Google Drive. Không có job backup trong app.
 - Bản ngoài không chứa keytab; phục hồi phải tạo lại keytab và đăng nhập thử.
 
 ## Ứng dụng desktop
@@ -93,7 +94,7 @@ Một bộ cài duy nhất, C++ với Qt 5.15 Widgets, không nhúng Chromium. Q
 
 - Sau đăng nhập, client chọn shell theo role: quản lý và điều phối viên vào shell văn phòng, nhân viên in vào shell xưởng.
 - Shell văn phòng: tạo và phát hành lệnh, xem lịch sử, chốt báo cáo, export, Settings.
-- Shell xưởng: danh sách lệnh, chi tiết, mở đường dẫn, đổi trạng thái, lưu trữ.
+- Shell xưởng: danh sách lệnh, chi tiết, mở đường dẫn, đổi trạng thái.
 - Chạy ẩn dưới khay, giữ WebSocket; bật tắt thông báo theo máy; kiểm tra cập nhật qua `GET /api/version`.
 - Một phiên bản chạy tại một thời điểm; mở lần hai thì đưa cửa sổ cũ lên.
 
@@ -111,11 +112,7 @@ Một bộ cài duy nhất, C++ với Qt 5.15 Widgets, không nhúng Chromium. Q
 
 ## Quyết định còn mở
 
-1. Trường được sửa trong 15 ngày và cách đánh dấu lệch trên báo cáo.
-2. Màn hình xem lưu trữ và lý do khi xóa hẳn.
-3. Ai đặt `min_version` và gói cập nhật có chữ ký hay hash.
-4. Script DSM chạy sau marker hay bỏ phần đặt giờ trong app.
-5. Múi giờ biên tháng: tính theo giờ Việt Nam, lưu UTC.
+Không còn. Các câu về trường sửa trong 15 ngày, xóa hẳn, `min_version`, script backup và múi giờ đã chốt ngày 29/10.
 
 ## Chú giải thuật ngữ
 
@@ -123,6 +120,6 @@ Một bộ cài duy nhất, C++ với Qt 5.15 Widgets, không nhúng Chromium. Q
 - **bản giao**: một lần đẩy lệnh đã phát hành tới máy của nhân viên in.
 - **chốt báo cáo**: tạo ảnh chụp tháng và chuyển lệnh Done sang Đã báo cáo.
 - **Đã báo cáo**: trạng thái của lệnh đã nằm trong báo cáo tháng đã chốt.
-- **lưu trữ**: ẩn lệnh khỏi danh sách và thống kê mà không xóa dữ liệu.
+- **xóa hẳn**: xóa lệnh và event khỏi database; ảnh chụp báo cáo đã chốt vẫn còn.
 - **mốc giao**: một trong ba dấu đã gửi, đã nhận, đã xem.
 - **reason catalog**: danh mục lý do do quản lý sửa, có seed mặc định.
