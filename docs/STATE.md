@@ -1,7 +1,7 @@
 # Trạng thái hiện tại
 
 - Cập nhật: 2026-10-28.
-- Giai đoạn: domain đã chốt và vừa cập nhật tám chỗ sau phiên EGM; brief P0 đã chốt, bước tiếp theo là viết design.
+- Giai đoạn: domain đã chốt; design P0 đã có draft, bước tiếp theo là review rồi owner duyệt.
 - Domain: hệ thống lệnh sản xuất và thống kê m² lý thuyết cho hoạt động in. Chi tiết ở [domain](domain.md). Bản cập nhật 2026-10-28 chuyển trạng thái sang cấp lệnh, dùng SQLite, lưu đường dẫn file tương đối, bỏ extracted dimension, và thêm mục giao lệnh với ba mốc.
 - Rà lại: vòng Goldfish thứ hai gồm bốn lens, chạy trên chính D7, D8, D18. Sáu lỗi tìm ra đã sửa trong domain: Draft và Published chưa định nghĩa; append-only xung đột với cắt dữ liệu archive; D7 chưa vào domain; D18 chưa vào domain; file SQLite nằm trong shared folder bị ShareSync; sửa nội dung sau phát hành không có revision. Ba việc còn lại chuyển sang design: hình dạng bảng giao, nội dung ack, luật tranh chấp ghi của SQLite.
 - Application code: chưa bắt đầu. Chưa có design nào được duyệt.
@@ -15,12 +15,14 @@
   - Chứng chỉ Let's Encrypt cho `*.nas-adver-tt-hq.synology.me` hợp lệ tới 14/01/2027. 443 mở. Các cổng 88, 389, 445 và 2244 cũng đang mở ra internet.
   - Máy xưởng chạy Windows 7. Qt 5.15 hỗ trợ Win7, Qt 6 không. Tailscale không dùng được trên Win7.
   - Cấu trúc `SanXuat` trên NAS khớp dạng `<nhóm>\<ngày D.M.YYYY>\<tên file>`, nhưng cấp một trộn tên máy in với tên máy cắt và nhóm công việc, nên không suy được đường dẫn từ field machine.
+  - Shell DSH trên `E:\PrintWork` lỗi `SetNamedSecurityInfoW ... grantWrite`; đã cấp quyền thư mục cho tài khoản hiện tại, `pwsh` chạy lại được. Báo cáo ở `.dev/acl-report`, đã ignore.
 - Quyết định owner đã chốt trong phiên: ba trạng thái ở cấp lệnh; SQLite thay PostgreSQL; server chạy trong container trên NAS; đăng nhập bằng tài khoản domain trên NAS; file trong `SanXuat` bị worker dọn định kỳ hai tuần một lần; đường dẫn file lưu tương đối.
 - Quyết định còn mở trước khi viết design: không còn. D4, D7, D8, D18 đã chốt trong phiên.
 - Agent stack: graphify 0.9.97, serena 2.1.0, chrome-devtools 1.12.0, wrapper `C:\Users\halal\.codex\tooling\bin\mcp.ps1`, kho skill `C:\Users\halal\.agents\skills`.
 - Gate: `pwsh -File scripts/tooling/verify.ps1` exit 0.
+- Luật plan: từ 2026-10-28 thay ngưỡng 200 dòng bằng năm câu hỏi và ba mức, chi tiết ở [workflow](rules/workflow.md). Owner đã chốt.
 - Quyết định còn mở của domain: note tại Workshop, phạm vi dashboard, Archive Viewer, cập nhật phiên bản, cơ chế sao lưu và phục hồi, FQDN cho hostname riêng của PrintWork.
-- Next action: chạy `egm-review` trên `docs/designs/lenh-san-xuat-va-m2.md`, rồi owner duyệt để design chuyển sang approved.
+- Next action: chạy `egm-review` trên `docs/designs/lenh-san-xuat-va-m2-ly-thuyet.md`, rồi owner duyệt để design chuyển sang approved.
 
 ## Chú giải thuật ngữ
 
