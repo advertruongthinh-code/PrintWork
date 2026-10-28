@@ -17,9 +17,9 @@ Mọi report nằm trực tiếp trong **docs/reports/**, không chia folder the
 
 | Report | Vai trò |
 | --- | --- |
-| [discovery-local-handoff.md](discovery-local-handoff.md) | Bàn giao intent và chuyển toàn bộ công việc sang local ngày 2026-10-28 |
-| [global-agent-stack-migration.md](global-agent-stack-migration.md) | Evidence lịch sử cho migration global agent stack |
-| [tooling-installation.md](tooling-installation.md) | Historical evidence của cài đặt project-local ban đầu |
+| [_template.md](_template.md) | Mẫu report mới |
+
+Báo cáo cũ đã chuyển khỏi đây: nội dung lịch sử nằm trong Git history và bản backup `E:\PrintWork-backup\printwork-pre-nuke-20261028.tar.gz`.
 
 ## Chú giải thuật ngữ
 

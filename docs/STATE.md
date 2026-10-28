@@ -1,22 +1,21 @@
 # Trạng thái hiện tại
 
 - Cập nhật: 2026-10-28.
-- Giai đoạn: product discovery đang mở; phiên này bàn giao intent, không kết thúc discovery.
-- Application code: chưa bắt đầu; chưa có product spec hoặc ADR sản phẩm được chấp nhận.
-- Công việc hiện tại: [Biên bản intent và bàn giao](discovery/intent.md) là nguồn discovery local; nội dung Notion đã xuất về [docs/notion-export](notion-export/index.md).
-- Ràng buộc: không tạo application code, product PRD hoặc kế hoạch v1 đầy đủ trước khi owner xác nhận intent.
-- Điểm dừng: snapshot 2026-08-11 ghi Office flow và multi-file component đã chốt; chi tiết chưa có bản local. Revision sau phát hành chưa quyết định.
-- Mâu thuẫn chưa chốt: AGENTS.md mô tả sản phẩm cho đồ gỗ nội thất dạng tấm; card discovery xuất từ Notion mô tả hệ thống lệnh sản xuất cho in ấn. Cần owner xác nhận trước khi viết spec.
-- Lưu trữ: toàn bộ discovery, draft, task, trạng thái và evidence lưu local trong repository. Object PrintWork trên Notion đã archive ngày 2026-10-28 sau khi xuất.
-- Spec chuẩn: **docs/specs/**; ADR chuẩn: **docs/decisions/**; report: **docs/reports/**.
-- Git: nhiều thay đổi chưa commit có trước phiên này; file local không tự động là accepted Git history.
-- Evidence bàn giao: [Report chuyển sang local](reports/discovery-local-handoff.md).
-- Blocker: thiếu chi tiết brief cũ để tái dựng đầy đủ; không chặn bàn giao hoặc hỏi tiếp owner.
-- Tooling chia sẻ: graphify, serena và chrome-devtools đã mount ở Codex và DSH; skill dùng chung một kho `~/.agents/skills`, Codex và Claude nhận qua junction.
-- Next action: owner chốt domain sản phẩm; sau đó chạy pha 1 của plan nuke (đóng băng, backup).
+- Giai đoạn: discovery đang mở; blocker là chưa chốt domain sản phẩm.
+- Application code: chưa bắt đầu. Chưa có spec, PRD hay ADR sản phẩm.
+- Ràng buộc: không viết spec, PRD hay code trước khi owner chốt domain.
+- Domain chưa chốt: AGENTS.md nói đồ gỗ nội thất dạng tấm; [card discovery](archive/notion-export/05-discovery-card.md) nói hệ thống lệnh sản xuất cho in ấn.
+- Công việc: xem [backlog](work/backlog.md). Ưu tiên hiện tại là PW-001 chốt domain.
+- Agent stack dùng chung: graphify 0.9.97, serena 2.1.0, chrome-devtools 1.12.0, wrapper `C:\Users\halal\.codex\tooling\bin\mcp.ps1`, kho skill `C:\Users\halal\.agents\skills`. DSH và Codex đã kiểm chứng; Claude chờ quota.
+- Notion: toàn bộ object PrintWork đã archive ngày 2026-10-28; bản xuất ở [archive/notion-export](archive/notion-export/index.md). Không nối lại khi chưa có workspace riêng.
+- Đóng băng: commit `7b89a29`, tag `pre-nuke-2026-10-28` đã push. Backup ở `E:\PrintWork-backup\printwork-pre-nuke-20261028.tar.gz`.
+- Gate: `pwsh -File scripts/tooling/verify.ps1` exit 0 sau khi cập nhật ba file kiểm chứng.
+- Blocker: domain chưa chốt; thư mục rỗng `E:\PrintWork\ref` đang bị tiến trình giữ.
+- Next action: owner trả lời PW-001, in ấn hay đồ gỗ.
 
 ## Chú giải thuật ngữ
 
-- **snapshot**: bản tóm tắt trạng thái tại một thời điểm.
-- **intent**: mục tiêu owner muốn đạt được, chưa phải thiết kế giải pháp.
-- **accepted Git history**: nội dung đã được chấp nhận và lưu trong lịch sử Git.
+- **agent stack**: bộ tool và skill dùng chung cho Claude, Codex và DSH.
+- **domain**: miền sản phẩm cụ thể của PrintWork.
+- **gate**: bước kiểm chứng bắt buộc trước khi báo hoàn thành.
+- **snapshot**: ảnh trạng thái ngắn tại một thời điểm.

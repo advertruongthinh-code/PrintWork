@@ -1,25 +1,33 @@
 # Tài liệu PrintWork
 
-Thư mục này là nguồn chuẩn được version-control cho kiến thức engineering đã được chấp nhận. Xem [STATE.md](STATE.md) để biết phase, constraint và next action.
+Repo này giữ tri thức đã chấp nhận, rule vận hành và evidence. Công cụ và skill dùng chung nằm ở user-global, không nằm trong repo.
+
+Bắt đầu ở [STATE.md](STATE.md), rồi đọc [rule core](rules/core.md).
 
 ## Cấu trúc
 
 | Đường dẫn | Mục đích |
 | --- | --- |
-| **STATE.md** | Trạng thái ngắn, bám branch, giúp khôi phục phiên làm việc tiếp theo |
-| **discovery/intent.md** | Biên bản intent, câu hỏi mở và hướng dẫn bàn giao giữa các agent |
-| **notion-export/** | Bản xuất nội dung PrintWork từ Notion, lưu ngày 2026-10-28 trước khi archive |
-| **specs/** | Living specification đã được chấp nhận cho thin slice |
-| **decisions/** | Một Architecture Decision Record cho mỗi quyết định và một index |
-| **reports/** | Tóm tắt research, verification, security hoặc incident có giá trị bền vững |
-| **operations/** | Hướng dẫn vận hành developer và tooling ổn định |
+| **STATE.md** | Snapshot ngắn: giai đoạn, ràng buộc, blocker, next action |
+| **rules/** | Luật cho agent: core, workflow, quality |
+| **work/backlog.md** | Nguồn công việc local, một dòng một việc |
+| **discovery/** | Biên bản intent và câu hỏi còn mở |
+| **specs/** | Spec đã được owner duyệt |
+| **decisions/** | ADR cho quyết định kiến trúc |
+| **reports/** | Báo cáo kiểm chứng, research, incident |
+| **operations/** | Vận hành tooling và bàn giao giữa các agent |
+| **archive/** | Bản xuất Notion và tài liệu lịch sử, không phải nguồn chuẩn |
 
-Toàn bộ interview, draft, trạng thái công việc, ưu tiên và blocker lưu local theo yêu cầu owner ngày 2026-10-28. Phân biệt bản nháp discovery với spec đã xác nhận.
+## Quy ước
 
-Dùng VS Code Markdown Preview để đọc các file này. Hiện không cần documentation server.
+- Markdown viết tiếng Việt, kết thúc bằng Chú giải thuật ngữ.
+- Không emoji.
+- Nội dung đã duyệt thuộc Git; không chép sang Notion.
+- Trạng thái Notion của PrintWork đã archive; xem `archive/notion-export/`.
 
 ## Chú giải thuật ngữ
 
-- **Architecture Decision Record (ADR)**: tài liệu ghi một quyết định kiến trúc độc lập.
-- **living specification**: spec được cập nhật cùng thay đổi đã chấp nhận.
-- **source of truth**: nơi có thẩm quyền cuối cùng cho một loại thông tin.
+- **ADR**: Architecture Decision Record, tài liệu ghi một quyết định kiến trúc.
+- **archive**: nơi giữ tài liệu lịch sử, không dùng làm nguồn chuẩn.
+- **backlog**: danh sách việc đang mở.
+- **snapshot**: ảnh trạng thái ngắn tại một thời điểm.
