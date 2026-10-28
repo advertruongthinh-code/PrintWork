@@ -19,13 +19,25 @@ Card theo chuẩn `using-agent-skills`: mục tiêu, phạm vi và ngoài phạm
 
 ## Design theo EGM
 
-- Việc cần quyết định thiết kế trước khi code phải qua gm-draft rồi gm-review. Owner duyệt design trước khi code.
-- Design đã duyệt nằm ở docs/designs/<feature>.md, card Notion link tới file đó.
+Vòng lặp chuẩn:
+
+1. `egm-brainstorm`: làm rõ concept, sinh `concepts_brief.md`.
+2. `egm-draft`: viết design theo từng mục vào `design_draft.md`, duyệt từng mục.
+3. `egm-review`: rà bằng subagent context sạch, sinh các báo cáo review.
+4. Owner duyệt. Agent không tự chuyển design sang approved.
+5. Lưu bản đã duyệt vào `docs/designs/<feature>.md` và thêm dòng vào SITEMAP `docs/designs/SITEMAP.md`.
+6. Chỉ sau bước 5 mới code.
+
+Quy tắc:
+
+- Design đã duyệt nằm ở `docs/designs/`, card Notion link tới tệp đó.
+- `design_draft.md`, `concepts_brief.md` và các `*_report.md` là tạm, đã ignore, không commit.
 - EGM cần subagent context sạch. Client không tạo được subagent thì dừng và báo owner, không rà trong cùng context.
 - Không tạo template design riêng; EGM giữ template.
-- gm-bootstrap chỉ dùng khi cần tạo hoặc cập nhật tài liệu cho codebase đã có.
-
-## Bàn giao giữa các agent
+- `egm-drift-report` chạy khi code và design có nguy cơ lệch, hoặc khi owner yêu cầu.
+- `egm-bootstrap` chỉ dùng khi cần tạo hoặc cập nhật tài liệu cho codebase đã có.
+- Không tạo skill context riêng cho project; `AGENTS.md`, `STATE.md` và `SITEMAP.md` đã là context.
+| Define | interview-me, idea-refine | card Notion, hoặc bản nháp trong docs/designs/ |
 
 - Không agent nào là agent chính. Ba client luân phiên theo phiên owner mở.
 - Không gọi agent hệ khác: không `codex exec`, không spawn Claude, không tự mở subagent khác hệ. Chỉ owner yêu cầu thì mới làm.
@@ -37,7 +49,7 @@ Chỉ giữ các bước có artifact trong repo này. Bước không sinh artif
 
 | Phase | Skill | Artifact |
 | --- | --- | --- |
-| Define | interview-me, idea-refine | docs/discovery/intent.md |
+| Define | interview-me, idea-refine | card Notion, hoặc bản nháp trong docs/designs/ |
 | Define | egm-draft, egm-review | docs/designs/<feature>.md |
 | Plan | planning-and-task-breakdown | card Notion, không lưu bản sao trong repo |
 | Build | incremental-implementation, test-driven-development | source và test |
