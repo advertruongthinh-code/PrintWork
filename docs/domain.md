@@ -18,10 +18,14 @@ Role được kiểm lại ở mỗi command, không chỉ lúc đăng nhập, v
 
 ## Lệnh sản xuất
 
-- Mỗi lệnh có khách hàng, đúng một nhân viên phụ trách, ngày nhận, đúng một file xuất in, một diện tích và một số lượng.
-- Diện tích do người dùng gõ, đơn vị m², lưu bốn chữ số thập phân. Không suy từ file, không tách từ tên file, không đọc metadata.
-- Số lượng là số nguyên dương, giữ để tham khảo và in lại.
-- Không có component; mỗi lệnh một file. Không có công thức m² và không có đơn vị mm, cm.
+- Mỗi lệnh có khách hàng, đúng một nhân viên phụ trách, ngày nhận, đúng một file xuất in, chiều dài, chiều rộng, số lượng, máy in, vật liệu và các post-process.
+- Người dùng nhập chiều dài và chiều rộng trước; số lượng, máy in, vật liệu chỉ mở sau khi hai trường này hợp lệ.
+- Database lưu chiều dài và chiều rộng bằng mm; diện tích lưu bằng m², tính bằng `dài × rộng × số lượng / 1 000 000`, làm tròn 4 chữ số.
+- Mỗi lệnh lưu hai đơn vị hiển thị riêng: một cho dài rộng (mm, cm, m) và một cho diện tích (mm², cm², m²).
+- Máy in có chiều rộng tối đa; chiều dài không giới hạn vì dùng cuộn. Điều kiện vừa khổ là `min(dài, rộng) <= chiều rộng tối đa`, vì file xoay được.
+- Máy in và vật liệu lọc lẫn nhau: chọn máy in thì chỉ hiện vật liệu máy đó in được; chọn vật liệu trước thì chỉ hiện máy in phù hợp khổ và in được vật liệu đó. Đổi kích thước làm máy in không còn vừa khổ thì báo lỗi tại field.
+- Post-process là danh mục riêng, một lệnh chọn được nhiều mục.
+- Không có component; mỗi lệnh một file. Không tách kích thước từ tên file, không đọc metadata.
 - PrintWork không mở, không tải, không kiểm tra file. Đường dẫn lưu tương đối so với gốc `SanXuat` do từng máy cấu hình.
 - Server kiểm hình dạng đường dẫn: tương đối, không chứa `..`, đúng ba đoạn, đuôi file thuộc allowlist.
 - Phát hành bị chặn khi thiếu đường dẫn, diện tích hoặc số lượng; lỗi hiện tại field.

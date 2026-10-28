@@ -8,7 +8,7 @@
 
 ## Overview
 
-PrintWork ghi mỗi lệnh in thành một bản ghi dùng chung giữa văn phòng và xưởng. Mỗi lệnh có đúng một file xuất in; diện tích in do người dùng gõ, số lượng bản in là một trường riêng. Cuối tháng, quản lý hoặc điều phối viên chốt báo cáo; các lệnh đã Done chuyển sang Đã báo cáo, và báo cáo đã xuất không đổi nữa.
+PrintWork ghi mỗi lệnh in thành một bản ghi dùng chung giữa văn phòng và xưởng. Mỗi lệnh có đúng một file xuất in; diện tích tính từ chiều dài, chiều rộng và số lượng; máy in, vật liệu và post-process chọn từ danh mục. Cuối tháng, quản lý hoặc điều phối viên chốt báo cáo; các lệnh đã Done chuyển sang Đã báo cáo, và báo cáo đã xuất không đổi nữa.
 
 ## The Problem
 
@@ -36,7 +36,7 @@ Zalo gửi được nội dung xuống xưởng. Cái thiếu là bản ghi có 
 *   Không đọc metadata hay dung lượng file in.
 *   Không kiểm tra đường dẫn có tồn tại; không mở, không tải file.
 *   Không có component; một lệnh một file.
-*   Không có công thức m², đơn vị mm/cm/m, tách kích thước từ tên file.
+*   Không tách kích thước từ tên file; người dùng nhập chiều dài và chiều rộng.
 *   Không tính hư hao, không mô hình tốc độ máy in.
 *   Không mở lại lệnh Đã hủy.
 *   Không có dashboard hay biểu đồ.
@@ -51,8 +51,8 @@ Zalo gửi được nội dung xuống xưởng. Cái thiếu là bản ghi có 
 ### CUJ 1: Điều phối viên tạo và phát hành lệnh
 
 *   **Given**: đăng nhập bằng tài khoản `Office Dept.`, server chạy.
-*   **When**: tạo lệnh với khách hàng, nhân viên phụ trách, ngày nhận, đường dẫn file, diện tích và số lượng, rồi phát hành.
-*   **Then**: lệnh có mã, trạng thái Chưa hoàn thành, được đẩy tới máy của nhân viên phụ trách; thiếu trường bắt buộc thì chặn tại field.
+*   **When**: nhập chiều dài và chiều rộng trước, rồi chọn máy in, vật liệu, số lượng và post-process, đường dẫn file; phát hành.
+*   **Then**: diện tích tính từ dài, rộng, số lượng; lệnh có mã, trạng thái Chưa hoàn thành, được đẩy tới máy của nhân viên phụ trách; thiếu trường bắt buộc hoặc máy in không vừa khổ thì chặn tại field.
 
 ### CUJ 2: Nhân viên in nhận và đổi trạng thái
 
@@ -132,7 +132,12 @@ Keytab lưu `/config/printwork.keytab`, quyền 600, mount read-only, xoay 6 th�
 
 SQLite, WAL, mọi thời điểm lưu số nguyên milli-giây UTC.
 
-*   `orders(id, code, customer, assignee_username, assignee_display_name, received_at, published_at, status, area_m2, quantity, file_rel_path, path_created_at, reported_at, report_period, created_at)`
+*   `orders(id, code, customer, assignee_username, assignee_display_name, received_at, published_at, status, length_mm, width_mm, quantity, area_m2, printer_id, material_id, file_rel_path, path_created_at, dim_unit, area_unit, reported_at, report_period, created_at)`
+*   `printers(id, code, name, max_width_mm, active)`
+*   `materials(id, code, name, active)`
+*   `printer_materials(printer_id, material_id)`
+*   `post_process(id, code, name, active)`
+*   `order_post_process(order_id, post_process_id)`
 *   `status_events(id, order_id, from_status, to_status, expected_status, reason, reason_source, actor, occurred_at, command_id UNIQUE)`
 *   `order_events(id, order_id, before_json, after_json, reason, actor, occurred_at, command_id UNIQUE)`
 *   `delivery_events(id, order_id, device_id, delivery_seq, milestone, occurred_at, last_sent_at, command_id)`
@@ -201,12 +206,17 @@ Khóa ngoại sang `orders(id)` có `ON DELETE CASCADE`; mỗi kết nối mở 
 *   Ping 25 giây; quá một chu kỳ không phản hồi thì nối lại với backoff.
 *   Fallback long-poll `GET /api/orders?updated_after=<seq>` mỗi 5 giây nếu proxy không nâng cấp được.
 
-### Diện tích và số lượng
+### Kích thước, diện tích và danh mục
 
-*   Diện tích do người dùng gõ cho lệnh, đơn vị m², bốn chữ số thập phân; không suy từ file, không tách từ tên file.
-*   Số lượng là số nguyên dương, giữ để tham khảo và in lại.
-*   Server kiểm kiểu, khoảng hợp lệ và lưu; client chỉ hiển thị.
-*   Báo cáo dùng đúng con số đã lưu tại thời điểm chốt.
+*   Người dùng nhập chiều dài và chiều rộng trước; các trường số lượng, máy in, vật liệu chỉ mở sau khi hai trường này hợp lệ.
+*   Database lưu `length_mm` và `width_mm` là số nguyên mm; diện tích lưu `area_m2` kiểu số thập phân, tính bằng `dài × rộng × số lượng / 1 000 000`, làm tròn 4 chữ số.
+*   Mỗi lệnh lưu hai đơn vị hiển thị: `dim_unit` cho dài rộng (mm, cm, m) và `area_unit` cho diện tích (mm², cm², m²); client đổi đơn vị hiển thị theo lệnh, server vẫn lưu mm và m².
+*   Máy in có `max_width_mm`; chiều dài không giới hạn vì dùng cuộn.
+*   Điều kiện vừa khổ: `min(dài, rộng) <= max_width_mm` của máy in, vì file xoay được.
+*   Máy in và vật liệu lọc lẫn nhau: chọn máy in thì danh sách vật liệu chỉ còn vật liệu máy đó in được; chọn vật liệu trước thì danh sách máy in chỉ còn máy phù hợp khổ và in được vật liệu đó.
+*   Đổi kích thước tự do; nếu máy in đang chọn không còn vừa khổ thì báo lỗi tại field và bắt chọn lại.
+*   Post-process là danh mục riêng, một lệnh chọn được nhiều mục.
+*   Phát hành cần dài, rộng, số lượng, máy in, vật liệu và đường dẫn; post-process không bắt buộc.
 
 ### Đường dẫn file
 
@@ -424,7 +434,7 @@ Khóa ngoại sang `orders(id)` có `ON DELETE CASCADE`; mỗi kết nối mở 
 
 #### 25. `apps/client/src/OrderForm.h`, `.cpp` (Create)
 
-*   **Proposed Changes**: Khách hàng, người phụ trách, ngày, đường dẫn, diện tích, số lượng.
+*   **Proposed Changes**: Khách hàng, người phụ trách, ngày, chiều dài, chiều rộng, số lượng, máy in, vật liệu, post-process, đường dẫn; mở dần trường sau khi có dài và rộng; lọc máy in và vật liệu theo khổ và theo nhau.
 
 #### 26. `apps/client/src/ReportWindow.h`, `.cpp` (Create)
 
@@ -432,7 +442,7 @@ Khóa ngoại sang `orders(id)` có `ON DELETE CASCADE`; mỗi kết nối mở 
 
 #### 27. `apps/client/src/SettingsWindow.h`, `.cpp` (Create)
 
-*   **Proposed Changes**: Danh mục lý do: thêm, sửa, ẩn, đổi thứ tự, khôi phục mặc định; chỉ manager.
+*   **Proposed Changes**: Danh mục lý do, máy in, vật liệu và post-process: thêm, sửa, ẩn, đổi thứ tự, khôi phục mặc định; chỉ manager.
 
 #### 28. `apps/client/src/ReasonInput.h`, `.cpp` (Create)
 
@@ -478,10 +488,15 @@ Khóa ngoại sang `orders(id)` có `ON DELETE CASCADE`; mỗi kết nối mở 
 
 *   **Proposed Changes**: Test round trip: tạo gói, mở lại, so số dòng và tổng diện tích với trước khi đóng; xóa dòng chỉ sau khi gói hợp lệ.
 
+#### 39. `server/src/catalog.rs` (Create)
+
+*   **Proposed Changes**: Đọc và ghi máy in, vật liệu, quan hệ máy in–vật liệu, post-process; lọc theo khổ và theo nhau.
+
 ### Verification Plan
 
 *   **Build**: `cargo build --workspace`, `cmake --build build`, build lại trong Dockerfile.
 *   **Unit**: máy trạng thái bốn giá trị; chặn xóa lệnh đã báo cáo quá 15 ngày; khóa sửa sau 15 ngày; seed reason.
+*   **Kích thước**: `min(dài, rộng)` vượt khổ máy in thì báo lỗi; lọc vật liệu theo máy in và ngược lại; diện tích khớp công thức.
 *   **Report**: chốt tháng, export CSV/XLSX khớp ảnh chụp; sửa sau chốt không đổi báo cáo nhưng có đánh dấu lệch.
 *   **Delete**: xóa lệnh báo cảnh báo khi đã vào báo cáo; quá 15 ngày bị chặn; chỉ office xóa được; audit ghi đủ.
 *   **Đóng sổ**: gói đúng khoảng tháng, checksum khớp, dòng bị xóa khỏi database chính; mở gói xem được read-only; lỗi giữa đường thì không mất dòng.
