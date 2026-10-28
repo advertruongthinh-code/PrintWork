@@ -23,6 +23,23 @@ Card theo chuẩn `using-agent-skills`: mục tiêu, phạm vi và ngoài phạm
 - Không gọi agent hệ khác: không `codex exec`, không spawn Claude, không tự mở subagent khác hệ. Chỉ owner yêu cầu thì mới làm.
 - Phối hợp qua file trong repo và qua owner. Mỗi phiên để lại: STATE, commit, card, handoff ngắn.
 
+## Vòng đời theo using-agent-skills
+
+Chỉ giữ các bước có artifact trong repo này. Bước không sinh artifact thì không ghi.
+
+| Phase | Skill | Artifact |
+| --- | --- | --- |
+| Define | interview-me, idea-refine | docs/discovery/intent.md |
+| Define | spec-driven-development | docs/specs/SPEC-<id>.md |
+| Plan | planning-and-task-breakdown | card Notion, không lưu bản sao trong repo |
+| Build | incremental-implementation, test-driven-development | source và test |
+| Verify | test-driven-development, browser-testing-with-devtools | output gate, report khi cần giữ |
+| Review | code-review-and-quality, code-simplification, security-and-hardening | ghi chú trong commit hoặc PR |
+| Ship | git-workflow-and-versioning, documentation-and-adrs | commit, docs/decisions/ |
+| Ops | debugging-and-error-recovery | docs/reports/ khi lỗi đáng ghi |
+
+Ngoài các bước trên, không thêm thư mục mới. Muốn thêm thì phải có artifact thật.
+
 ## Agent stack dùng chung
 
 | Thành phần | Cách dùng | Version |

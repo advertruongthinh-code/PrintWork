@@ -91,7 +91,7 @@ Không trỏ thẳng vào `serena.exe`. Không tự viết lệnh khởi động
 3. Không sửa `C:\Users\halal\.dsh\profiles\desktop\cordis.patch.yml` hoặc bản của profile web.
 4. Không xóa hay ghi đè thư mục trong `~/.agents/skills`; đó là kho chuẩn.
 5. Không cài lại skill bằng cách copy từ repo khác.
-6. Không kết nối lại Notion cho PrintWork; nội dung đã xuất về `docs/archive/notion-export/`.
+6. Không kết nối lại Notion cho PrintWork; nội dung đã xuất về `E:\PrintWork-backup\notion-export-20261028`.
 7. Không chạy `dsh plugin` hoặc tạo workspace Notion mới.
 
 ## Rollback
@@ -106,7 +106,7 @@ Không trỏ thẳng vào `serena.exe`. Không tự viết lệnh khởi động
 
 ## Ghi chú về Notion
 
-Toàn bộ object PrintWork trên Notion đã archive ngày 2026-10-28: project row, Plans, Tasks, workspace page và card discovery. Bản xuất nằm trong `docs/archive/notion-export/`, gồm 5 tệp và index. Không dùng Notion làm nguồn chuẩn nữa cho tới khi owner tạo workspace riêng.
+Toàn bộ object PrintWork trên Notion đã archive ngày 2026-10-28: project row, Plans, Tasks, workspace page và card discovery. Bản xuất nằm trong `E:\PrintWork-backup\notion-export-20261028`, gồm 5 tệp và index. Không dùng Notion làm nguồn chuẩn nữa cho tới khi owner tạo workspace riêng.
 
 ## Chú giải thuật ngữ
 

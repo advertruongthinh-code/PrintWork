@@ -7,7 +7,7 @@ Luật nền cho mọi phiên. Quyền hạn chi tiết ở [AGENTS.md](../../AG
 | Nguồn | Nội dung |
 | --- | --- |
 | README, AGENTS.md | đồ gỗ nội thất dạng tấm |
-| [card discovery](../archive/notion-export/05-discovery-card.md) | hệ thống lệnh sản xuất cho in ấn, m² lý thuyết, archive, dashboard |
+| card discovery tại `E:\PrintWork-backup\notion-export-20261028\05-discovery-card.md` | hệ thống lệnh sản xuất cho in ấn, m² lý thuyết, archive, dashboard |
 
 Không tự chọn một bên. Không viết spec, PRD, code hay ADR sản phẩm cho tới khi owner xác nhận.
 

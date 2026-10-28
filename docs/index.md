@@ -16,14 +16,14 @@ Bắt đầu ở [STATE.md](STATE.md), rồi đọc [rule core](rules/core.md).
 | **decisions/** | ADR cho quyết định kiến trúc |
 | **reports/** | Báo cáo kiểm chứng, research, incident |
 | **operations/** | Vận hành tooling và bàn giao giữa các agent |
-| **archive/** | Bản xuất Notion và tài liệu lịch sử, không phải nguồn chuẩn |
+
 
 ## Quy ước
 
 - Markdown viết tiếng Việt, kết thúc bằng Chú giải thuật ngữ.
 - Không emoji.
 - Nội dung đã duyệt thuộc Git; không chép sang Notion.
-- Trạng thái Notion của PrintWork đã archive; xem `archive/notion-export/`.
+- Bản xuất Notion nằm ngoài repo, tại `E:\PrintWork-backup\notion-export-20261028`, owner duyệt tay.
 
 ## Chú giải thuật ngữ
 
