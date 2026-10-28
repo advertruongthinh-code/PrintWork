@@ -103,7 +103,7 @@ Giải pháp đề xuất là một bản ghi lệnh dùng chung, có component,
 ### Prerequisites (spike bước 0)
 
 *   Cài Container Manager trên DS923+ và đo RAM trống sau khi bật; dừng nếu còn dưới 800 MB.
-*   Tạo hai shared folder cho `/data` và `/backup`, loại cả hai khỏi ShareSync.
+*   Tạo một shared folder `PrintWork` trên NAS, loại khỏi ShareSync.
 *   Image mục tiêu dưới 150 MB.
 *   Đo handshake TLS từ đúng máy Windows 7; nếu thiếu CA thì bundle ISRG Root X1 vào client.
 *   Chứng minh bind GSSAPI và đọc được DN; nếu fail thì dừng trước khi viết code.
@@ -111,7 +111,7 @@ Giải pháp đề xuất là một bản ghi lệnh dùng chung, có component,
 ### Trạng thái chứng minh (29/10/2026)
 
 - Đã biết: RAM khả dụng 1 898 MiB, volume còn 899 GB, Container Manager chưa cài; LDAP quảng bá GSSAPI và NTLM; chứng chỉ wildcard phủ `printwork.nas-adver-tt-hq.synology.me`, hạn 14/01/2027; nginx có map upgrade; chrony lệch NTP dưới 1 ms; Telnet đang lắng nghe cổng 23 và iptables IPv4 đang ACCEPT.
-- Chưa chứng minh: chạy container; export keytab; bind GSSAPI; nâng cấp WebSocket qua reverse proxy; hai shared folder riêng đã loại ShareSync; memory limit; danh sách OU; đích backup ngoài NAS.
+- Chưa chứng minh: chạy container; export keytab; bind GSSAPI; nâng cấp WebSocket qua reverse proxy; shared folder `PrintWork` đã loại ShareSync; memory limit; danh sách OU; đích backup ngoài NAS.
 - Vì thế Lô 1 phải chạy các phép đo này trước khi viết code, và mỗi phép đo có điều kiện dừng riêng.
 
 ### Xác thực và phân quyền
@@ -211,7 +211,7 @@ Khóa ngoại từ `components`, `commands`, `status_events`, `order_events`, `d
 
 *   File TOML trong container: `listen`, `db_path`, `backup_dir`, `realm`, `kdc`, `base_dn`, `ou_role_map`, `allowed_extensions`, `session_ttl_minutes`, `ws_ping_seconds`, `log_level`.
 *   Image hai tầng: build bằng `rust:slim`, runtime `debian:bookworm-slim` cộng `libkrb5`, `libsasl2`, `ca-certificates`.
-*   Container Manager trên DS923+, volume `/data` và `/backup` trỏ vào hai shared folder riêng, cả hai bị loại khỏi ShareSync.
+*   Container Manager trên DS923+, dùng một shared folder `PrintWork` với hai thư mục con `data` và `backup`, mount thành `/data` và `/backup` trong container; folder này bị loại khỏi ShareSync.
 *   Reverse proxy DSM: `printwork.nas-adver-tt-hq.synology.me` → `http://127.0.0.1:8080`, bật WebSocket, dùng chứng chỉ wildcard hiện có.
 *   Container restart policy `unless-stopped`; health check gọi `/healthz`.
 *   Container chỉ bind `127.0.0.1:8080`, không bind ra ngoài.
