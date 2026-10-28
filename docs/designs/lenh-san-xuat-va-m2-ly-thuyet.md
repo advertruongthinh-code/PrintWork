@@ -103,7 +103,7 @@ Giải pháp đề xuất là một bản ghi lệnh dùng chung, có component,
 ### Prerequisites (spike bước 0)
 
 *   Container Manager 24.0.2 đã cài; đo RAM sau khi bật được 1 933 MiB, trên ngưỡng 800 MB, nên điều kiện về RAM đã đạt.
-*   Tạo một shared folder `PrintWork` trên NAS, loại khỏi ShareSync.
+*   Tạo `Setup/PrintWork` với hai thư mục con `data` và `backup`; bảo đảm `Setup` không nằm trong ShareSync.
 *   Image mục tiêu dưới 150 MB.
 *   Đo handshake TLS từ đúng máy Windows 7; nếu thiếu CA thì bundle ISRG Root X1 vào client.
 *   Chứng minh bind GSSAPI và đọc được DN; nếu fail thì dừng trước khi viết code.
@@ -112,7 +112,7 @@ Giải pháp đề xuất là một bản ghi lệnh dùng chung, có component,
 
 - Đã biết: Container Manager 24.0.2 đã cài, Docker server 24.0.2 chạy được, `hello-world` thành công, RAM khả dụng sau khi bật 1 933 MiB, container chạy được với `--memory=256m`; volume còn 899 GB; LDAP quảng bá GSSAPI và NTLM; chứng chỉ wildcard phủ `printwork.nas-adver-tt-hq.synology.me`, hạn 14/01/2027; nginx có map upgrade; chrony lệch NTP dưới 1 ms; Telnet đang lắng nghe cổng 23 và iptables IPv4 đang ACCEPT.
 - Đã chứng minh thêm: export keytab quyền 600 và `kinit` bằng keytab chạy được. Chưa chứng minh bind GSSAPI: `ldapsearch` trên NAS báo `no worthy mechs found`, là thiếu module SASL ở client; đang thử lại từ trong container.
-- Chưa chứng minh: bind GSSAPI; nâng cấp WebSocket qua reverse proxy; shared folder `PrintWork` đã loại ShareSync; danh sách OU; đích backup ngoài NAS.
+- Chưa chứng minh: bind GSSAPI; nâng cấp WebSocket qua reverse proxy; `Setup/PrintWork` đã loại ShareSync; danh sách OU; đích backup ngoài NAS.
 - Vì thế Lô 1 phải chạy các phép đo này trước khi viết code, và mỗi phép đo có điều kiện dừng riêng.
 
 ### Xác thực và phân quyền
@@ -212,7 +212,7 @@ Khóa ngoại từ `components`, `commands`, `status_events`, `order_events`, `d
 
 *   File TOML trong container: `listen`, `db_path`, `backup_dir`, `realm`, `kdc`, `base_dn`, `ou_role_map`, `allowed_extensions`, `session_ttl_minutes`, `ws_ping_seconds`, `log_level`.
 *   Image hai tầng: build bằng `rust:slim`, runtime `debian:bookworm-slim` cộng `libkrb5`, `libsasl2`, `ca-certificates`.
-*   Container Manager trên DS923+, dùng một shared folder `PrintWork` với hai thư mục con `data` và `backup`, mount thành `/data` và `/backup` trong container; folder này bị loại khỏi ShareSync.
+*   Container Manager trên DS923+, dùng `Setup/PrintWork` với hai thư mục con `data` và `backup`, mount thành `/data` và `/backup` trong container; `Setup` phải bị loại khỏi ShareSync và quyền trên `PrintWork` phải siết.
 *   Reverse proxy DSM: `printwork.nas-adver-tt-hq.synology.me` → `http://127.0.0.1:8080`, bật WebSocket, dùng chứng chỉ wildcard hiện có.
 *   Container restart policy `unless-stopped`; health check gọi `/healthz`.
 *   Container chỉ bind `127.0.0.1:8080`, không bind ra ngoài.
