@@ -10,7 +10,7 @@
 
 PrintWork ghi lệnh in thành một bản ghi dùng chung giữa văn phòng và xưởng, kèm m² lý thuyết tính từ kích thước và số lượng. Bản ghi này thay cho chuỗi Zalo cộng trí nhớ của người nhận, vốn không để lại dấu vết nào.
 
-Phạm vi slice 1 là một đường chạy thật giữa hai máy: văn phòng tạo lệnh có nhiều component với kích thước và số lượng thật, thấy m² ngay khi nhập, phát hành khi mọi component đã gắn đường dẫn file. Lệnh tới máy xưởng qua internet, nhân viên in mở chi tiết lệnh, đổi trạng thái lệnh, và văn phòng thấy trạng thái mới cùng lịch sử còn nguyên sau khi khởi động lại server.
+Phạm vi slice 1 là một đường chạy thật giữa hai máy: văn phòng tạo lệnh có nhiều component với kích thước và số lượng thật, thấy m² ngay khi nhập, phát hành khi mọi component đã có kích thước, số lượng và đường dẫn file. Lệnh tới máy xưởng qua internet, nhân viên in mở chi tiết lệnh, đổi trạng thái lệnh, và văn phòng thấy trạng thái mới cùng lịch sử còn nguyên sau khi khởi động lại server.
 
 ## The Problem
 
@@ -21,22 +21,25 @@ Hôm nay chưa có phần mềm nào quản lý lệnh in. Điều phối viên 
 *   Không ai biết lệnh nào xong. Trạng thái nằm trong đầu nhân viên in.
 *   File nằm rải trong `SanXuat` theo nhóm và ngày, có worker dọn định kỳ hai tuần một lần, nên đường dẫn cũ sẽ chết.
 
-Điểm quan trọng: Zalo đã gửi được nội dung lệnh xuống xưởng. Cái thiếu không phải kênh truyền mà là bản ghi.
+Zalo đã gửi được nội dung lệnh xuống xưởng. Cái thiếu không phải kênh truyền mà là bản ghi.
+
+Giải pháp đề xuất là một bản ghi lệnh dùng chung, có component, kích thước, số lượng và m² lý thuyết, thay cho tin nhắn.
 
 ## Goals
 
 *   **Bản ghi lệnh có địa chỉ.** Mỗi lệnh có mã, khách hàng, nhân viên phụ trách, ngày nhận, và 1..N component. Mở lại sau nhiều tháng vẫn đọc được.
-*   **m² đúng, không mơ hồ, đổi được đơn vị.** Một công thức duy nhất, tính trên số nguyên, không dùng số thực, làm tròn đúng một lần khi hiển thị. Dimension nhập bằng mm, cm hoặc m, và cả hai chiều trong một component phải cùng một đơn vị. Diện tích hiển thị bằng mm², cm² hoặc m², độc lập với đơn vị nhập.
-*   **Phát hành có điều kiện.** Lệnh không phát hành được khi còn component thiếu đường dẫn hợp lệ, và lỗi hiện đúng tại field.
-*   **Lệnh tới được máy xưởng.** Máy xưởng đang mở app nhận lệnh trong vài giây; máy offline thì lệnh nằm trong hàng đợi và được gửi bù khi nối lại, không mất.
+*   **m² đúng, không mơ hồ, đổi được đơn vị.** Một công thức duy nhất, tính trên số nguyên, không dùng số thực, làm tròn đúng một lần khi hiển thị. mm là đơn vị chuẩn lưu trong database. Dimension nhập hoặc tách bằng mm, cm hoặc m, và cả hai chiều trong một component phải cùng một đơn vị. Diện tích hiển thị bằng mm², cm² hoặc m², độc lập với đơn vị nhập. Server là nguồn sự thật của con số; client chỉ tính preview.
+*   **Phát hành có điều kiện.** Lệnh không phát hành được khi còn component thiếu kích thước, số lượng hoặc đường dẫn; m² được tính lại trước khi phát hành, và lỗi hiện đúng tại field. PrintWork không kiểm tra đường dẫn có tồn tại hay không.
+*   **Lệnh tới được máy xưởng.** Máy xưởng đang mở app nhận lệnh dưới 5 giây; máy offline thì lệnh nằm trong hàng đợi và được gửi bù khi nối lại, không mất.
 *   **Ba mốc giao nhìn thấy được.** Văn phòng phân biệt được đã gửi, đã nhận, và đã xem, trong đó "đã xem" là khi nhân viên in mở chi tiết lệnh.
 *   **Trạng thái chạy ngược về.** Nhân viên in đổi trạng thái lệnh, văn phòng thấy trạng thái mới và lịch sử thay đổi, kể cả sau khi server khởi động lại.
 *   **Chạy được ở điều kiện thật.** Từ máy Windows 7 ở xưởng, qua internet, đăng nhập bằng tài khoản domain.
 
 ## Non-Goals
 
-*   Không đọc metadata từ file, không có extracted dimension. Kích thước do người dùng nhập.
+*   Không đọc metadata từ file. Kích thước tách từ tên file xuất in, hoặc do người dùng nhập.
 *   Không mở, không tải, không kiểm tra file in. Chỉ giữ đường dẫn tương đối.
+*   Không kiểm tra đường dẫn có tồn tại hay không, ở bất kỳ bước nào.
 *   Không có trạng thái riêng cho từng component.
 *   Không sửa nội dung lệnh sau phát hành ở slice 1; việc này thuộc task P1.
 *   Không làm dashboard, báo cáo, export ở slice 1.
@@ -48,7 +51,6 @@ Hôm nay chưa có phần mềm nào quản lý lệnh in. Điều phối viên 
 ## Open Questions
 
 *   **Keepalive WebSocket qua reverse proxy của Synology:** đo thời gian idle trước khi proxy cắt để chốt chu kỳ ping. Đây là phép đo trong Lô 1, không phải quyết định thiết kế.
-*   **Thời gian giữ bản sao lưu:** đang đặt 14 ngày. Cần owner chốt con số thật vì nó phụ thuộc dung lượng NAS còn 899 GB và yêu cầu tra cứu của kế toán.
 
 ## Critical User Journeys (CUJs)
 
@@ -56,7 +58,7 @@ Hôm nay chưa có phần mềm nào quản lý lệnh in. Điều phối viên 
 
 *   **Given**: user thuộc `OU=Office Dept.` đăng nhập được, server chạy, chứng chỉ của hostname hợp lệ.
 *   **When**: tạo lệnh, thêm hai file, nhập dimension và quantity khác nhau, bấm phát hành.
-*   **Then**: m² hiện đúng công thức đã chốt; lệnh có `published_at` và revision 1; máy xưởng nhận lệnh trong vài giây.
+*   **Then**: m² hiện đúng công thức đã chốt; lệnh có `published_at` và revision 1; máy xưởng nhận lệnh dưới 5 giây.
 
 ### CUJ 2: Nhân viên in nhận và đổi trạng thái
 
@@ -98,6 +100,14 @@ Hôm nay chưa có phần mềm nào quản lý lệnh in. Điều phối viên 
               /data         (NAS)         (NAS)
 ```
 
+### Prerequisites (spike bước 0)
+
+*   Cài Container Manager trên DS923+ và đo RAM trống sau khi bật; dừng nếu còn dưới 800 MB.
+*   Tạo hai shared folder cho `/data` và `/backup`, loại cả hai khỏi ShareSync.
+*   Image mục tiêu dưới 150 MB.
+*   Đo handshake TLS từ đúng máy Windows 7; nếu thiếu CA thì bundle ISRG Root X1 vào client.
+*   Chứng minh bind GSSAPI và đọc được DN; nếu fail thì dừng trước khi viết code.
+
 ### Xác thực và phân quyền
 
 1.  Client gửi `POST /api/login` với username và password qua TLS.
@@ -107,66 +117,86 @@ Hôm nay chưa có phần mềm nào quản lý lệnh in. Điều phối viên 
 5.  Server cấp session token ngẫu nhiên, lưu hash trong bảng `sessions` kèm role và hạn. Client dùng token cho REST và WebSocket.
 6.  Mỗi command kiểm lại quyền theo role trong session và theo trạng thái hiện tại của lệnh.
 
+Ràng buộc bổ sung:
+
+*   Cần một service account chỉ đọc directory và keytab cho `ldap/NAS.adver-tt.local`; nếu không tạo được keytab thì dùng TGT của chính user để bind.
+*   Nếu bind GSSAPI không chạy, phương án dự phòng là NTLM qua SMB session setup tới NAS.
+*   Server chạy trên NAS nên dùng chung đồng hồ với KDC; đồng hồ máy Windows 7 không tham gia vào xác thực vì client chỉ gửi mật khẩu qua TLS.
+
 Ánh xạ OU mặc định: `Administration Dept.` là `manager`, `Office Dept.` là `coordinator`, `Production Dept.` là `operator`; OU khác bị từ chối.
 
 ### Mô hình dữ liệu
 
 SQLite, một file, WAL. Mọi thời điểm ghi bằng số nguyên milli-giây UTC.
 
-*   `orders(id, code, customer, assignee_username, received_at, published_at, revision, status, completed_at, created_at)`
-*   `components(id, order_id, machine, material, width_cmm, length_cmm, dimension_unit, quantity, post_print, file_rel_path, delivery_at)`
+*   `orders(id, code, customer, assignee_username, received_at, published_at, revision, status, completed_at, cancelled_at, created_at)`
+*   `components(id, order_id, machine, material, width_mm, length_mm, dimension_unit, quantity, post_print, file_rel_path, path_created_at, delivery_at)`
+*   `commands(id, command_id UNIQUE, type, payload_json, actor, applied_at, result)`
 *   `status_events(id, order_id, revision, from_status, to_status, reason, reason_source, actor, actor_display_name, occurred_at, source, command_id UNIQUE)`
 *   `order_events(id, order_id, revision, before_json, after_json, reason, actor, occurred_at, command_id UNIQUE)`
-*   `delivery_events(id, order_id, revision, device_id, milestone, occurred_at, command_id UNIQUE)`
-*   `devices(id, username, name, last_seen_at)`
+*   `delivery_events(id, order_id, revision, device_id, delivery_seq, milestone, occurred_at, command_id UNIQUE)`
+*   `devices(id, username, name, last_seen_at, last_acked_seq)`
 *   `sessions(token_hash, username, role, expires_at)`
 *   `schema_migrations(version, applied_at)`
 
-Khóa ngoại từ `components`, `status_events`, `order_events`, `delivery_events` sang `orders(id)` có `ON DELETE CASCADE`. `width_cmm` và `length_cmm` là số nguyên đơn vị 0,01 mm: 560 mm lưu là `56000`. Không có cột m²; m² suy ra khi đọc.
+Khóa ngoại từ `components`, `commands`, `status_events`, `order_events`, `delivery_events` sang `orders(id)` có `ON DELETE CASCADE`, trừ `commands` được giữ lại làm dấu vết. mm là đơn vị chuẩn trong database: `width_mm` và `length_mm` là số nguyên mm, nên 560 mm lưu là `560` và 56,5 cm cũng lưu là `565`. Giá trị lẻ hơn 1 mm bị từ chối tại field. Không có cột m²; m² suy ra khi đọc.
+
+### Trạng thái lệnh
+
+*   Cột `status` chỉ nhận ba giá trị: `not_started`, `done`, `cancelled`.
+*   Draft và Published không phải trạng thái. Chúng là mốc `published_at` null hay khác null.
+*   Chuyển trạng thái: `not_started` sang `done` không cần reason; `done` về `not_started` cần reason theo role; sang `cancelled` cần reason, trừ manager; `cancelled` về `not_started` cần reason.
+*   `completed_at` ghi khi vào `done`, `cancelled_at` ghi khi vào `cancelled`; cả hai xóa khi quay lại `not_started`.
+*   Mỗi lần chuyển ghi một `status_events` với `expected_status` kiểm trước khi ghi.
 
 ### Command, chống trùng và xóa
 
 *   Mọi thay đổi đi qua `POST /api/commands` với `command_id`, `type`, `expected_revision`, `expected_status`, `payload`.
-*   `command_id` có unique index; ghi bằng `INSERT ... ON CONFLICT DO NOTHING`, đọc lại bản ghi cũ nếu trùng.
+*   Bảng `commands` là nơi duy nhất giữ `command_id` với unique index. Command và event được ghi trong cùng một transaction, nên retry cùng `command_id` trả lại kết quả cũ và không sinh event thứ hai.
+*   Các route khác chỉ đọc. Không route nào ghi thẳng vào database ngoài `/api/commands`.
 *   Một luồng ghi duy nhất trong tiến trình nhận command qua kênh nội bộ. SQLite mở với `busy_timeout` 5 giây và `journal_mode=WAL`.
 *   Command không khớp `expected_revision` hoặc `expected_status` bị từ chối với mã 409 kèm trạng thái và revision hiện tại.
-*   Chỉ lệnh ở Draft hoặc Đã hủy được xóa. Lệnh Published hoặc Done phải hủy trước; lệnh Done muốn xóa thì phải qua archive.
-*   Xóa lệnh xóa cascade component và toàn bộ event của lệnh đó. Đây là ngoại lệ duy nhất của append-only.
-*   Mỗi lần xóa ghi log ngoài database gồm actor, `order_id`, trạng thái lúc xóa, số component và tổng m².
+*   Chỉ lệnh ở `not_started` chưa phát hành, hoặc `cancelled`, được xóa. Lệnh Published hoặc Done không xóa được trong slice 1; archive là việc của giai đoạn sau.
+*   Xóa lệnh xóa cascade component và toàn bộ event của lệnh đó. Dòng `commands` được giữ lại làm dấu vết.
+*   Mỗi lần xóa ghi thêm một dòng vào `/data/audit.log` gồm actor, `order_id`, trạng thái lúc xóa, số component và tổng m², giữ 90 ngày.
 
 ### Giao lệnh
 
-*   Mỗi lần phát hành hoặc sửa nội dung sau phát hành tăng `revision` và ghi một `order_events`.
-*   Server đẩy lệnh tới từng `device` của nhân viên phụ trách qua WebSocket. Mốc `sent` ghi khi gói đã vào socket; `delivered` ghi khi nhận ack tự động; `seen` ghi khi nhận ack mở chi tiết.
-*   Mỗi mốc là một dòng `delivery_events`. Trạng thái hiện tại là mốc mới nhất theo `occurred_at` và thứ tự tự tăng.
-*   Chỉ ghi event khi mốc đổi. Ack lặp bị chặn bởi unique index trên `command_id`. Không ghi event cho ping hay heartbeat.
-*   Hàng đợi không có bảng riêng: khi client nối, server tìm lệnh có `revision` lớn hơn revision lớn nhất đã gửi cho thiết bị đó và đẩy bù theo thứ tự tăng dần.
-*   Ack mang `command_id`, `order_id`, `revision`, `milestone`. Ack có revision cũ hơn bị bỏ qua và ghi log.
+*   Trong slice 1, `revision` chỉ đi từ 0 lên 1 khi phát hành. Việc tăng revision do sửa nội dung là thiết kế dành cho P1, chưa triển khai.
+*   Server cấp `delivery_seq` tăng dần cho từng thiết bị và ghi `sent` khi gói đã vào socket; `delivered` ghi khi nhận ack tự động; `seen` ghi khi nhận ack mở chi tiết.
+*   Mỗi mốc là một dòng `delivery_events`, duy nhất theo `(order_id, revision, device_id, milestone)`; trạng thái hiện tại là mốc mới nhất theo `delivery_seq`.
+*   `sent` chỉ là dấu thử. Khi client nối lại, server đẩy lại mọi lệnh có revision hiện tại chưa có `delivered`, nên ghi `sent` rồi mất socket không làm mất lệnh.
+*   Client gửi `resume` kèm `last_acked_seq`; server đẩy bù từ số đó.
+*   Ack mang `command_id`, `order_id`, `revision`, `milestone`. Ack trùng bị chặn bởi unique index; ack có revision cũ hơn bị bỏ qua và ghi log.
 
 ### Kênh WebSocket
 
 *   Client nối `wss://<host>/ws` với token trong header `Authorization`.
-*   Server gửi `hello` kèm số thứ tự hiện tại; client gửi `resume` với số thứ tự cuối cùng đã xử lý.
-*   Message: `order`, `ack`, `ping`, `pong`, `error`.
-*   Ping mỗi 25 giây; quá 60 giây không có pong thì client coi như mất kết nối và nối lại với backoff.
+*   Server gửi `hello` kèm `last_delivery_seq`; client gửi `resume` kèm `last_acked_seq`.
+*   Message: `order`, `status`, `ack`, `ping`, `pong`, `error`.
+*   `status` là message server đẩy tới mọi client office đang mở khi trạng thái lệnh đổi; office cũng tải lịch sử qua `GET /api/orders/{id}/events`.
+*   Ping mỗi 25 giây; quá 60 giây không có pong thì client coi như mất kết nối và nối lại với backoff. Chu kỳ ping phải nhỏ hơn idle timeout của proxy, đo trong Lô 1.
 *   Nối lại dùng cùng token còn hạn; token hết hạn thì về màn hình đăng nhập.
 
 ### Đơn vị và m² lý thuyết
 
-*   Canonical là centi-mm: `width_cmm` và `length_cmm` là số nguyên 0,01 mm, `quantity` là số nguyên. Mỗi component lưu `dimension_unit` để mở lại hiện đúng đơn vị đã nhập.
+*   mm là đơn vị chuẩn trong database: `width_mm` và `length_mm` là số nguyên mm, `quantity` là số nguyên. Mỗi component lưu `dimension_unit` để mở lại hiện đúng đơn vị đã nhập.
 *   Hai chiều trong một component bắt buộc cùng đơn vị; server từ chối nếu lệch.
-*   Quy đổi khi nhập: mm nhân 100, cm nhân 1.000, m nhân 100.000. Số lẻ vượt 0,01 mm bị từ chối tại field, không tự làm tròn.
-*   Gọi `S = Σ(width_cmm × length_cmm × quantity)` trên các component được chọn, tính bằng `i128`, đơn vị `10^-10 m²`. m² = `S / 10^10`, cm² = `S / 10^6`, mm² = `S / 10^4`.
-*   Người dùng chọn đơn vị diện tích mm², cm² hoặc m², độc lập với đơn vị nhập. Số chữ số thập phân chọn từ 0 đến 6, mặc định 4. Làm tròn nửa lên đúng một lần trên tổng `S`.
-*   Ví dụ 560 × 222 mm, quantity 3: `S = 3.7296e9`, m² `0.3730`, cm² `3729.6000`, mm² `372960.0000`.
-*   Test vector vàng là một file JSON dùng chung cho Rust và C++, mỗi dòng gồm đơn vị nhập, giá trị nhập, đơn vị diện tích, số chữ số và kết quả mong đợi.
+*   Quy đổi khi nhập: mm giữ nguyên, cm nhân 10, m nhân 1 000. Kết quả không phải số nguyên mm bị từ chối tại field, không tự làm tròn.
+*   Dimension lấy từ hai nguồn: tách từ tên file xuất in theo mẫu trong ngoặc, ví dụ `(560x 222cm)`, hoặc do người dùng nhập. Người dùng sửa được giá trị tách ra trước khi phát hành.
+*   Gọi `S = Σ(width_mm × length_mm × quantity)`, tính bằng `i128`, đơn vị mm². m² = `S / 1 000 000`, cm² = `S / 100`, mm² = `S`.
+*   Người dùng chọn đơn vị diện tích mm², cm² hoặc m², độc lập với đơn vị nhập. Số chữ số thập phân chọn từ 0 đến 6, mặc định 4. Làm tròn nửa lên đúng một lần trên tổng `S`, tại bước hiển thị hoặc export.
+*   Server là nguồn sự thật của con số. Client tính preview cùng công thức để hiện ngay khi nhập; khi hai bên lệch, client hiện giá trị của server và ghi cảnh báo.
+*   Ví dụ 560 × 222 mm, quantity 3: `S = 372 960` mm², m² `0,3730`, cm² `3 729,6000`, mm² `372 960,0000`.
+*   Test vector vàng là một file JSON dùng chung cho Rust và C++, mỗi dòng gồm đơn vị nhập, giá trị nhập, đơn vị diện tích, số chữ số và kết quả mong đợi, có cả ca nhiều component và ca làm tròn đúng biên nửa.
 
 ### Đường dẫn file
 
 *   Client lưu gốc cấu hình riêng theo máy. Server không biết gốc, chỉ nhận đường dẫn tương đối.
+*   Client bảo đảm file được chọn nằm dưới gốc cấu hình. Server không biết gốc nên chỉ kiểm hình dạng tương đối và chặn `..`; đây là cách diễn giải rule "nằm dưới gốc" của domain.
 *   Server kiểm lúc lưu: đúng ba đoạn `<nhóm>\<ngày>\<file>`, không chứa `..`, ngày khớp `^\d{1,2}\.\d{1,2}\.\d{4}$`, đuôi file thuộc allowlist.
-*   Allowlist đọc từ file cấu hình lúc khởi động, mặc định `tif, tiff, png, jpg, jpeg`. Đổi danh sách cần restart container.
-*   Server không kiểm tra file tồn tại, không mở file, không tải file.
+*   Allowlist đọc từ file cấu hình lúc khởi động, mặc định `tif, tiff, png, jpg, jpeg`; muốn nhận PDF hoặc SVG phải thêm vào cấu hình và restart container.
+*   PrintWork không kiểm tra đường dẫn có tồn tại hay không, không mở file, không tải file. Component lưu `path_created_at` để giao diện hiện tuổi đường dẫn và cảnh báo khi lệnh cũ hơn 14 ngày.
 
 ### Cấu hình và triển khai
 
@@ -175,11 +205,15 @@ Khóa ngoại từ `components`, `status_events`, `order_events`, `delivery_even
 *   Container Manager trên DS923+, volume `/data` và `/backup` trỏ vào hai shared folder riêng, cả hai bị loại khỏi ShareSync.
 *   Reverse proxy DSM: `printwork.nas-adver-tt-hq.synology.me` → `http://127.0.0.1:8080`, bật WebSocket, dùng chứng chỉ wildcard hiện có.
 *   Container restart policy `unless-stopped`; health check gọi `/healthz`.
+*   Container chỉ bind `127.0.0.1:8080`, không bind ra ngoài.
+*   Nhắc gia hạn chứng chỉ trước 30 ngày; chứng chỉ hiện hết hạn 14/01/2027. Nếu handshake từ Windows 7 thất bại, bundle ISRG Root X1 vào client.
+*   Backup chép thêm một bản ra ngoài NAS; RPO 24 giờ, RTO 4 giờ.
 
 ### Sao lưu và quan sát
 
-*   Job hằng ngày sao lưu bằng backup API của `rusqlite` sang `/backup/printwork-YYYYMMDD.db`, giữ 14 bản.
-*   Quy trình phục hồi đã chạy thử: dừng container, thay file, khởi động, kiểm `schema_migrations` và đếm `status_events`.
+*   Sao lưu gồm database `printwork.db` (qua backup API của `rusqlite`), file cấu hình `printwork.toml` và `audit.log`. Không sao lưu file in vì file in nằm ngoài PrintWork.
+*   Job chạy mỗi ngày một lần trong tiến trình server, ghi `/backup/printwork-YYYYMMDD.db`, giữ 14 bản.
+*   Quy trình phục hồi phải được chạy thử và ghi kết quả trước khi coi database là nơi lưu thật: dừng container, thay file, khởi động, kiểm `schema_migrations` và đếm `status_events`.
 *   Log có cấu trúc qua `tracing`, mỗi request có `request_id`, mỗi command có `command_id`.
 *   `/healthz` trả trạng thái DB và số kết nối WebSocket. Đếm publish bị chặn, login lỗi, ack trùng, ack revision cũ, lỗi ghi SQLite.
 
@@ -189,7 +223,7 @@ Khóa ngoại từ `components`, `status_events`, `order_events`, `delivery_even
 
 *   **Pros**: không phải build gì, không phải vận hành gì, file đã có đường tới xưởng, offline tự nhiên.
 *   **Cons**: tin nhắn không phải bản ghi; không biết lệnh nào xong; m² trong trang tính không gắn được với lệnh; không có publish gate và không có lịch sử.
-*   **Reason for Rejection**: đây là phương án mạnh nhất và vẫn là đường lùi. Nó chỉ thua đúng bốn điểm mà slice 1 nhắm tới.
+*   **Reason for Rejection**: nó thua bốn điểm mà slice 1 nhắm tới: không có bản ghi, không có trạng thái lệnh, m² trong trang tính không gắn được với lệnh, và không có lịch sử. Đây vẫn là đường lùi nếu design không chứng minh được bốn điểm đó.
 
 ### Alternative B: Kênh chat rỗng chạy trước, gắn lệnh sau
 
@@ -273,10 +307,19 @@ Khóa ngoại từ `components`, `status_events`, `order_events`, `delivery_even
 
 ## Non-Functional Requirements
 
-*   **Máy xưởng yếu.** Máy ở xưởng có 6 GB RAM và còn phải gánh phần mềm RIP. PrintWork Workshop phải nhẹ: không nhúng Chromium hay bất kỳ nhân trình duyệt nào, không nạp sẵn toàn bộ lệnh và component. Ngân sách đề xuất để đo, không phải cam kết: dưới 150 MB RAM khi đang mở danh sách lệnh.
+*   **Máy xưởng yếu.** Máy ở xưởng có 6 GB RAM và còn phải gánh phần mềm RIP. PrintWork Workshop phải nhẹ: không nhúng Chromium hay bất kỳ nhân trình duyệt nào, dùng Qt Widgets, không WebEngine, không CEF, không Electron; nạp lệnh theo trang để giữ RAM thấp. Ngân sách để đo: dưới 150 MB RAM khi mở danh sách lệnh.
 *   **Server gánh phần nặng.** Tính m², kiểm đường dẫn, lọc và sắp xếp dữ liệu nằm ở server. Client chỉ hiển thị và gửi command.
-*   **Không nhân trình duyệt ở bất kỳ đâu.** Cả hai app dùng Qt Widgets; không Qt WebEngine, không CEF, không Electron.
 *   **Bảo mật.** Token lưu dạng hash; không lưu mật khẩu; endpoint đăng nhập công khai phải có giới hạn số lần thử và log.
+*   **Rollout và rollback.** Phát hành bằng cách thay image và restart container; rollback bằng image trước đó. Migration chạy khi khởi động, và phải có bản backup trước mỗi lần nâng version.
+
+### Risks and Success Metrics
+
+*   **Container chưa có.** Rủi ro: RAM không đủ cho docker daemon cộng server. Giảm thiểu: đo trước khi viết code, dừng nếu còn dưới 800 MB. Đạt: container chạy ổn định 7 ngày.
+*   **Kerberos chưa đo.** Rủi ro: không đọc được directory. Giảm thiểu: spike bind GSSAPI trước. Đạt: đăng nhập được bằng tài khoản `In01`.
+*   **TLS từ Windows 7.** Rủi ro: handshake thất bại. Giảm thiểu: đo trước, bundle CA nếu cần. Đạt: kết nối WSS từ đúng máy xưởng.
+*   **Payload chết sau 14 ngày.** Rủi ro: đường dẫn cũ không mở được. Giảm thiểu: hiện tuổi đường dẫn và cảnh báo. Đạt: giao diện không báo lỗi khi file mất.
+*   **SQLite một writer.** Rủi ro: nghẽn khi nhiều người đổi trạng thái. Giảm thiểu: một luồng ghi, `busy_timeout`, trả 409 tường minh. Đạt: 50 command đồng thời không mất dữ liệu.
+*   **Chứng chỉ hết hạn giữa đường.** Rủi ro: mất kết nối toàn bộ. Giảm thiểu: nhắc trước 30 ngày. Đạt: gia hạn xong không phải đổi cấu hình client.
 
 --------------------------------------------------------------------------------
 
@@ -288,13 +331,13 @@ Khóa ngoại từ `components`, `status_events`, `order_events`, `delivery_even
 *   Tài liệu Synology Directory Server về xác thực Kerberos và NTLM.
 *   Tài liệu Qt 5.15 về `QWebSocket` và nền tảng Windows 7.
 
+P0 là task design hiện tại, P1 là task sửa nội dung sau phát hành; Lô 1 là giai đoạn dựng hạ tầng trước khi viết code.
+
 ### Future Improvements
 
-*   **Sửa nội dung sau phát hành:** hiện ngoài slice 1, thuộc task P1.
 *   **Dashboard và export:** dùng cùng một quy tắc làm tròn đã chốt.
-*   **Archive và Archive Viewer:** đã có rule đánh dấu `archived_batch_id`.
+*   **Archive và Archive Viewer:** đánh dấu `archived_batch_id` thay vì xóa.
 *   **Đóng port ở mạng văn phòng:** cần đường thay thế tương thích Windows 7.
-*   **Chọn đơn vị ở mọi màn hình:** slice 1 mới có ở màn hình lệnh.
 
 --------------------------------------------------------------------------------
 
@@ -325,17 +368,17 @@ Khóa ngoại từ `components`, `status_events`, `order_events`, `delivery_even
 #### 5. `m2-core/Cargo.toml` (Create)
 
 *   **Type / Scope**: Rust library.
-*   **Proposed Changes**: Khai báo crate tính m² từ centi-mm, không phụ thuộc axum.
+*   **Proposed Changes**: Khai báo crate tính m² từ số nguyên mm, không phụ thuộc axum.
 
 #### 6. `m2-core/src/lib.rs` (Create)
 
 *   **Type / Scope**: Rust library.
-*   **Proposed Changes**: Hàm quy đổi đơn vị, hàm tính `S`, hàm làm tròn nửa lên theo số chữ số.
+*   **Proposed Changes**: Hàm quy đổi đơn vị về mm, hàm tính `S` trên số nguyên mm, hàm làm tròn nửa lên theo số chữ số.
 
 #### 7. `contracts/m2_vectors.json` (Create)
 
 *   **Type / Scope**: Test fixture dùng chung.
-*   **Proposed Changes**: Mỗi dòng gồm đơn vị nhập, giá trị nhập, đơn vị diện tích, số chữ số và kết quả mong đợi.
+*   **Proposed Changes**: Mỗi dòng gồm đơn vị nhập, giá trị nhập, đơn vị diện tích, số chữ số, danh sách component và kết quả mong đợi; có ca nhiều component và ca làm tròn đúng biên nửa.
 
 #### 8. `m2-core/tests/vectors.rs` (Create)
 
@@ -385,7 +428,7 @@ Khóa ngoại từ `components`, `status_events`, `order_events`, `delivery_even
 #### 17. `server/src/db/migrations/0001_init.sql` (Create)
 
 *   **Type / Scope**: SQL migration.
-*   **Proposed Changes**: Tạo toàn bộ bảng, unique index trên `command_id`, khóa ngoại cascade, index cho truy vấn revision.
+*   **Proposed Changes**: Tạo toàn bộ bảng, gồm `commands`, `cancelled_at`, `width_mm`, `path_created_at`, `delivery_seq`; unique index trên `command_id` và trên `(order_id, revision, device_id, milestone)`; khóa ngoại cascade; index cho truy vấn revision.
 
 #### 18. `server/src/auth/mod.rs` (Create)
 
@@ -420,7 +463,7 @@ Khóa ngoại từ `components`, `status_events`, `order_events`, `delivery_even
 #### 24. `server/src/routes/components.rs` (Create)
 
 *   **Type / Scope**: Rust HTTP route.
-*   **Proposed Changes**: Thêm, sửa component trước khi phát hành; kiểm đường dẫn và đơn vị.
+*   **Proposed Changes**: Thêm, sửa component trước khi phát hành; tách kích thước từ tên file nếu có, cho người dùng ghi đè; kiểm đơn vị và số nguyên mm.
 
 #### 25. `server/src/routes/commands.rs` (Create)
 
@@ -445,7 +488,7 @@ Khóa ngoại từ `components`, `status_events`, `order_events`, `delivery_even
 #### 29. `server/src/paths.rs` (Create)
 
 *   **Type / Scope**: Rust module.
-*   **Proposed Changes**: Kiểm đường dẫn tương đối: ba đoạn, không `..`, ngày `D.M.YYYY`, đuôi trong allowlist.
+*   **Proposed Changes**: Kiểm đường dẫn tương đối: ba đoạn, không `..`, ngày `D.M.YYYY`, đuôi trong allowlist; tách dimension từ tên file theo mẫu trong ngoặc, ví dụ `(560x 222cm)`.
 
 #### 30. `server/src/observability.rs` (Create)
 
@@ -505,7 +548,7 @@ Khóa ngoại từ `components`, `status_events`, `order_events`, `delivery_even
 #### 41. `apps/office/src/ComponentTable.h`, `.cpp` (Create)
 
 *   **Type / Scope**: Qt widget.
-*   **Proposed Changes**: Bảng component, chọn đơn vị nhập, hiện m², highlight lỗi tại field.
+*   **Proposed Changes**: Bảng component, tự tách kích thước từ tên file và cho sửa, chọn đơn vị nhập, hiện m², highlight lỗi tại field.
 
 #### 42. `apps/office/src/ApiClient.h`, `.cpp` (Create)
 
@@ -589,6 +632,8 @@ Khóa ngoại từ `components`, `status_events`, `order_events`, `delivery_even
 *   **Static Analysis & Linting**: `cargo clippy -- -D warnings`; Qt build với `-Wall -Wextra`.
 *   **Test Coverage Requirement**: mọi nhánh xử lý lỗi của command, ack và đường dẫn phải có test; không đặt con số phần trăm khi chưa có hạ tầng đo.
 *   **E2E/Integration**: test dựng SQLite tạm, chạy trọn luồng tạo lệnh, phát hành, đẩy, ack, đổi trạng thái, đọc lại; cộng phép đo tay trên hai máy thật.
+*   **Dimension parsing**: test tách kích thước từ tên file với các mẫu thật trong `SanXuat`; ca không tách được phải rơi về nhập tay.
+*   **Publish gate**: test chặn phát hành khi thiếu kích thước, thiếu số lượng hoặc thiếu đường dẫn; m² phải được tính lại sau mỗi lần sửa.
 *   **Restart proof**: chạy luồng, dừng container, khởi động lại, đọc lịch sử và revision, phải khớp.
 *   **Backup and restore**: chạy backup, xóa DB tạm, phục hồi, đếm bản ghi trước và sau phải bằng nhau.
 

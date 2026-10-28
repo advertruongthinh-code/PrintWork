@@ -22,8 +22,8 @@ Role lấy từ OU chứa tài khoản: `Administration Dept.` là quản lý s�
 - ProductionOrder giữ khách hàng, đúng một nhân viên in chịu trách nhiệm, ngày hoặc giờ nhận chung. Mỗi lệnh có 1..N file output.
 - Mỗi file (OrderComponent) bắt buộc gắn một đường dẫn tới file, một machine, một material; lưu dimension, quantity, post-print, ngày giờ giao. Component không có trạng thái riêng.
 - PrintWork không mở, không tải và không kiểm tra file. Đường dẫn lưu tương đối so với gốc do từng máy cấu hình, dạng `<nhóm thư mục>\<ngày xuất file>\<tên file>`. Gốc thực tế khác nhau giữa máy văn phòng và máy xưởng.
-- Server kiểm đường dẫn lúc lưu: phải nằm dưới gốc, không chứa `..`, đúng hai cấp cộng tên file, và đuôi file thuộc danh sách định dạng cho phép.
-- Trước khi phát hành, chỉ cần một component thiếu đường dẫn hợp lệ là toàn bộ order bị chặn phát hành và vẫn ở Draft.
+- Client bảo đảm file được chọn nằm dưới gốc cấu hình. Server không biết gốc nên chỉ kiểm hình dạng tương đối, không chứa `..`, đúng hai cấp cộng tên file, và đuôi file thuộc danh sách định dạng cho phép.
+- Trước khi phát hành, chỉ cần một component thiếu dimension, quantity hoặc đường dẫn là toàn bộ order bị chặn phát hành và vẫn ở Draft. m² được tính lại trước khi phát hành.
 - Component chỉ được xóa trước khi phát hành. Sau phát hành, component chỉ được sửa hoặc thay đường dẫn, không xóa.
 - Trạng thái thuộc cấp order: Chưa hoàn thành, Done, Đã hủy. Không suy ra từ component.
 - Thao tác ở cấp order là một lần đổi trạng thái của chính order.
@@ -41,8 +41,9 @@ Draft và Published không phải trạng thái thứ tư. Chúng là một mố
 ## Kích thước và m² lý thuyết
 
 - Trục X là chiều rộng, trục Y là chiều dài.
-- Dimension do người dùng nhập, đơn vị mm. PrintWork không đọc metadata từ file, nên không có extracted dimension và không có so sánh extracted với declared.
-- Dimension và quantity lưu bằng số nguyên: mm theo đơn vị 0,01 mm, quantity là số nguyên đơn vị. Không dùng kiểu số thực ở bất kỳ bước nào.
+- Dimension lấy từ tên file xuất in hoặc do người dùng nhập, đơn vị mm, cm hoặc m. PrintWork không đọc metadata từ file.
+- mm là đơn vị chuẩn trong database; dimension lưu bằng số nguyên mm và giá trị lẻ hơn 1 mm bị từ chối.
+- Dimension và quantity lưu bằng số nguyên; quantity là số nguyên đơn vị. Không dùng kiểu số thực ở bất kỳ bước nào.
 - m² lý thuyết không lưu thành nguồn sự thật; nó được suy ra từ dimension và quantity mỗi khi cần. Tổng m² luôn cộng trên số nguyên rồi mới làm tròn.
 - Làm tròn đúng một lần, tại ranh giới hiển thị hoặc export, theo luật nửa lên. Không làm tròn ở bước trung gian.
 - Người dùng chọn đơn vị nhập cho dimension trong ba đơn vị mm, cm và m; cả hai chiều trong một component phải cùng một đơn vị. Đơn vị diện tích hiển thị chọn riêng trong mm², cm² hoặc m². Số chữ số thập phân chọn được từ 0 đến 6, mặc định 4.
