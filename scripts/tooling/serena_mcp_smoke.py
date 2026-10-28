@@ -17,7 +17,9 @@ async def run(launcher: Path) -> None:
         async with ClientSession(read, write) as session:
             result = await session.initialize()
             tools = await session.list_tools()
-            print(f"initialized {result.serverInfo.name}; tools={len(tools.tools)}")
+            info = getattr(result, "server_info", None) or getattr(result, "serverInfo", None)
+            name = getattr(info, "name", "unknown")
+            print(f"initialized {name}; tools={len(tools.tools)}")
 
 
 def main() -> int:

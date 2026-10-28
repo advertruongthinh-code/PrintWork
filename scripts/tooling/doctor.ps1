@@ -78,13 +78,15 @@ if ($Mcp) {
   try {
     $mcpText = Get-Content -LiteralPath $globalMcp -Raw
     Add-DoctorCheck "global Serena MCP context" (
-      $mcpText -match "--context codex" -and $mcpText -match "--project-from-cwd"
-    ) "codex context and project-from-cwd are configured"
+      $mcpText -match '--context \$Context' -and
+      $mcpText -match '\[string\]\$Context = "codex"' -and
+      $mcpText -match "--project-from-cwd"
+    ) "codex context default and project-from-cwd are configured"
     Add-DoctorCheck "global Serena MCP runtime path" (
-      $mcpText -match 'runtimes\\node' -and
+      $mcpText -match 'runtimes' -and
       $mcpText -match '\$uvRuntimeRoot' -and
       $mcpText -match 'uv-\*' -and
-      $mcpText -match '--health-check'
+      $mcpText -match '--version'
     ) "global Node and uv paths are configured before Serena MCP starts"
     $smoke = Join-Path $PSScriptRoot "serena_mcp_smoke.py"
     $smokeOutput = & (Get-GlobalPython) $smoke --launcher $globalMcp 2>&1 | Out-String

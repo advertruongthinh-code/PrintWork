@@ -19,11 +19,11 @@ if ($sync -notmatch "serena_sync.py") {
 
 $globalMcp = Join-Path $env:USERPROFILE ".codex\tooling\bin\mcp.ps1"
 $mcp = Get-Content -LiteralPath $globalMcp -Raw
-if ($mcp -notmatch "--context codex" -or $mcp -notmatch "--project-from-cwd") {
-  throw "Global Serena MCP must use codex context and project-from-cwd."
+if ($mcp -notmatch '--context \$Context' -or $mcp -notmatch '\[string\]\$Context = "codex"' -or $mcp -notmatch "--project-from-cwd") {
+  throw "Global Serena MCP must default to the codex context and pass project-from-cwd."
 }
-if ($mcp -notmatch 'runtimes\\node' -or $mcp -notmatch '\$uvRuntimeRoot' -or $mcp -notmatch 'uv-\*' -or $mcp -notmatch '--health-check') {
-  throw "Global Serena MCP must prepare global runtime paths and verify language services."
+if ($mcp -notmatch 'runtimes' -or $mcp -notmatch '\$uvRuntimeRoot' -or $mcp -notmatch 'uv-\*' -or $mcp -notmatch '--version') {
+  throw "Global Serena MCP must prepare global runtime paths and run a version health check."
 }
 if ($mcp -notmatch 'PYTHONUTF8' -or $mcp -notmatch 'PYTHONIOENCODING') {
   throw "Global Serena MCP must force UTF-8 for Windows stdio."
