@@ -42,6 +42,7 @@ Draft và Published không phải trạng thái thứ tư. Chúng là một mố
 
 - Trục X là chiều rộng, trục Y là chiều dài.
 - Dimension lấy từ tên file xuất in hoặc do người dùng nhập, đơn vị mm, cm hoặc m. PrintWork không đọc metadata từ file.
+- Khi kích thước phải nhập tay, hệ thống hiện cảnh báo và cho nhập lý do; lý do không bắt buộc và không chặn phát hành. Nguồn kích thước được lưu là tách tự động hay nhập tay.
 - mm là đơn vị chuẩn trong database; dimension lưu bằng số nguyên mm và giá trị lẻ hơn 1 mm bị từ chối.
 - Dimension và quantity lưu bằng số nguyên; quantity là số nguyên đơn vị. Không dùng kiểu số thực ở bất kỳ bước nào.
 - m² lý thuyết không lưu thành nguồn sự thật; nó được suy ra từ dimension và quantity mỗi khi cần. Tổng m² luôn cộng trên số nguyên rồi mới làm tròn.
