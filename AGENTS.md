@@ -45,7 +45,7 @@ Phải hỏi trước:
 
 1. Đọc hết [docs/STATE.md](docs/STATE.md).
 2. Đọc [core](docs/rules/core.md); đọc [workflow](docs/rules/workflow.md) nếu động tới plan, design, EGM, MCP, skill; đọc [quality](docs/rules/quality.md) nếu sửa file, verify, commit.
-3. Đọc phần liên quan trong [docs/domain.md](docs/domain.md) trước khi bàn nghiệp vụ.
+3. Đọc phần liên quan trong [docs/domain.md](docs/domain.md) trước khi bàn nghiệp vụ. Việc đến từ queue thì đọc task tương ứng trong project PrintWork trên Notion; Notion không truy cập được thì chỉ làm việc owner giao trực tiếp.
 4. Chỉ nạp thêm file liên quan trực tiếp.
 
 ## Khi nào một việc xong
@@ -64,7 +64,8 @@ Gate đạt khi exit 0. Không sửa test để né lỗi; nếu hợp đồng �
 
 1. `docs/STATE.md` phản ánh trạng thái thật.
 2. Commit đã push.
-3. Handoff ngắn trong câu trả lời hoặc trong design: đã làm, đang dở, chặn ở đâu.
+3. Task Notion cập nhật trạng thái, evidence và next action.
+4. Handoff ngắn: đã làm, đang dở, chặn ở đâu.
 
 ## Ngôn ngữ
 

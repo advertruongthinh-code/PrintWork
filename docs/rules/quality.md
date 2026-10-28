@@ -27,7 +27,7 @@ pwsh -File scripts/tooling/verify.ps1
 
 1. `docs/STATE.md` phản ánh trạng thái thật.
 2. Commit đã push.
-3. Trạng thái việc cập nhật ở nơi owner đang theo dõi.
+3. Task tương ứng trong project PrintWork cập nhật trạng thái, evidence và next action.
 4. Đoạn handoff ngắn: đã làm, đang dở, chặn ở đâu.
 
 Báo cáo trong `docs/reports/` chỉ khi có quyết định hoặc kiểm chứng đáng giữ lâu.

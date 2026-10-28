@@ -2,9 +2,9 @@
 
 ## Queue và plan
 
-- Hệ thống queue chưa tồn tại. Hiện agent chỉ nhận việc owner giao trực tiếp trong phiên.
-- Việc dưới 200 dòng viết tay: không cần plan, nhưng phải có vết là commit.
-- Việc từ 200 dòng: phải có plan được owner duyệt trước khi làm, gồm mục tiêu, phạm vi và ngoài phạm vi, các bước có điều kiện đạt, checkpoint, rủi ro.
+- Queue nằm ở project PrintWork trên Notion, chi tiết trong [notion.md](../operations/notion.md). Agent nhận việc từ đó; khi Notion không truy cập được thì dừng queue, chỉ làm việc owner giao trực tiếp.
+- Việc dưới 200 dòng viết tay: một dòng task là đủ, không cần plan.
+- Việc từ 200 dòng: task phải chứa plan được owner duyệt trước khi làm, gồm mục tiêu, phạm vi và ngoài phạm vi, các bước có điều kiện đạt, checkpoint, rủi ro.
 - Việc trên 1000 dòng, đổi schema, hoặc không revert được: plan đầy đủ, có estimate và chia lô.
 - Agent không tự đổi trạng thái plan sang approved.
 
@@ -37,7 +37,7 @@ Chỉ giữ các bước có artifact trong repo này.
 | --- | --- | --- |
 | Define | interview-me, idea-refine | bản nháp trong `.dev/egm` |
 | Define | egm-draft, egm-review | docs/designs/<feature>.md |
-| Plan | planning-and-task-breakdown | plan do owner duyệt, lưu cùng design hoặc trong `.dev/egm` |
+| Plan | planning-and-task-breakdown | plan trong task Notion của project |
 | Build | incremental-implementation, test-driven-development | source và test |
 | Verify | test-driven-development, browser-testing-with-devtools | output gate, report khi cần giữ |
 | Review | code-review-and-quality, code-simplification, security-and-hardening | ghi chú trong commit hoặc PR |

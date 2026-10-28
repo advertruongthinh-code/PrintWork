@@ -30,6 +30,7 @@ pwsh -File scripts/tooling/verify.ps1
 | [docs/rules/](docs/rules/core.md) | Luật vận hành cho agent |
 | [docs/designs/SITEMAP.md](docs/designs/SITEMAP.md) | Chỉ mục design đã duyệt |
 | [docs/operations/tooling.md](docs/operations/tooling.md) | Tooling, EGM, lệnh vận hành |
+| [docs/operations/notion.md](docs/operations/notion.md) | Project PrintWork trên Notion, quy tắc queue |
 | [docs/operations/claude-handoff.md](docs/operations/claude-handoff.md) | Bàn giao cấu hình MCP và skill cho Claude |
 
 ## Chú giải thuật ngữ

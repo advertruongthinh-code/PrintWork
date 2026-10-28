@@ -6,7 +6,7 @@
 - Application code: chưa bắt đầu. Chưa có design nào được duyệt.
 - Ràng buộc: không viết code trước khi có design được owner duyệt.
 - Design: [SITEMAP](designs/SITEMAP.md) hiện trống.
-- Queue: chưa có hệ thống queue; việc đến trực tiếp từ owner.
+- Queue: project PrintWork trên Notion, [chi tiết](operations/notion.md).
 - EGM: đã cài cho Claude, Codex, DSH. Chưa chạy lần nào.
 - Agent stack: graphify 0.9.97, serena 2.1.0, chrome-devtools 1.12.0, wrapper `C:\Users\halal\.codex\tooling\bin\mcp.ps1`, kho skill `C:\Users\halal\.agents\skills` 65 skill.
 - Gate: `pwsh -File scripts/tooling/verify.ps1` exit 0.
