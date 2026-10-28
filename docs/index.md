@@ -11,10 +11,11 @@ Bắt đầu ở [STATE.md](STATE.md), rồi đọc [rule core](rules/core.md).
 | **STATE.md** | Snapshot ngắn: giai đoạn, ràng buộc, blocker, next action |
 | **rules/** | Luật cho agent: core, workflow, quality |
 | **work/log.md** | Nhật ký phiên, chỉ dùng khi Notion không truy cập được |
+| **discovery/** | Biên bản intent và câu hỏi còn mở |
 | **specs/** | Spec đã được owner duyệt |
 | **decisions/** | ADR cho quyết định kiến trúc |
 | **reports/** | Báo cáo kiểm chứng, research, incident |
-| **operations/** | Bàn giao cấu hình giữa các agent |
+| **operations/** | Vận hành tooling và bàn giao giữa các agent |
 
 
 ## Quy ước

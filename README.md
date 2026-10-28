@@ -27,8 +27,8 @@ pwsh -File scripts/tooling/verify.ps1
 | --- | --- |
 | [docs/STATE.md](docs/STATE.md) | Snapshot trạng thái, blocker, next action |
 | [docs/rules/](docs/rules/core.md) | Luật vận hành cho agent |
-
-
+| [docs/discovery/intent.md](docs/discovery/intent.md) | Biên bản intent và câu hỏi mở |
+| [docs/operations/tooling.md](docs/operations/tooling.md) | Runbook tooling |
 | [docs/operations/claude-handoff.md](docs/operations/claude-handoff.md) | Bàn giao cấu hình MCP và skill cho Claude |
 
 
