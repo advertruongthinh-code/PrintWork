@@ -114,6 +114,7 @@ Hai ứng dụng portable, C++ với Qt 5.15 Widgets, không nhúng Chromium. Qt
 - Bốn date basis, mỗi basis map đúng một field, không fallback; field null vào bucket riêng: ngày nhận lệnh, ngày phát lệnh (`published_at`), ngày giao file, ngày hoàn thành lệnh (`completed_at`).
 - Bỏ basis "ngày hoàn thành file" vì component không còn trạng thái riêng nên không có mốc đó.
 - Export XLSX hoặc CSV một dòng mỗi component, dùng cùng quy tắc làm tròn một lần như màn hình.
+- Báo cáo tháng nhóm theo nhân viên phụ trách, nguồn là `status_events` lần vào Done, export CSV và XLSX; dùng làm số liệu tính lương nhưng PrintWork không tính lương.
 
 ## Ngoài scope
 
@@ -121,7 +122,7 @@ Hai ứng dụng portable, C++ với Qt 5.15 Widgets, không nhúng Chromium. Qt
 - m² thực tế, hư hao, waste attribution.
 - RIP, PRN/TPF lineage, log ingestion từ PrintExp hoặc PMS, machine-side audit.
 - AI, RAG, gợi ý merge/split, raster placement.
-- Payroll, chấm công, anti-fraud, evidence chain.
+- Payroll, chấm công, tính lương, anti-fraud, evidence chain. Export số liệu tháng cho lương nằm trong phạm vi, phần tính lương thì không.
 - Timeline, queue, chen đơn, scheduler, nhiều nhân viên cho một job.
 - Theo dõi thao tác RIP thủ công; nhân viên in vẫn tự merge file ngoài hệ thống.
 
@@ -129,7 +130,7 @@ Hai ứng dụng portable, C++ với Qt 5.15 Widgets, không nhúng Chromium. Qt
 
 1. Giá trị mặc định của danh sách đuôi file cho phép, hiện là TIF, TIFF, PNG, JPG, và ai được đổi danh sách đó.
 2. Thời gian giữ bản sao lưu dữ liệu vận hành.
-3. Phạm vi dashboard và báo cáo.
+3. Phạm vi dashboard; báo cáo tháng đã chốt dùng cho tính lương.
 4. Archive Viewer.
 5. Cập nhật phiên bản ứng dụng.
 6. FQDN và chứng chỉ cho hostname riêng của PrintWork, nếu tách khỏi hostname DSM.

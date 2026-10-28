@@ -51,7 +51,7 @@ Giải pháp đề xuất là một bản ghi lệnh dùng chung, có component,
 
 ## Open Questions
 
-*   **Đích sao lưu ngoài NAS:** chưa xác định được đích và cách chép tự động. Đây là việc của Lô 1, không phải quyết định thiết kế.
+*   **Tài khoản Google Drive đích:** chưa xác định tài khoản và quyền của Hyper Backup. Đây là việc của Lô 1, không phải quyết định thiết kế.
 *   **Danh sách OU đầy đủ:** mới xác nhận OU của `In01`; cần đọc đủ ba OU và một tài khoản mỗi OU trước khi map role.
 
 ## Critical User Journeys (CUJs)
@@ -109,7 +109,7 @@ Giải pháp đề xuất là một bản ghi lệnh dùng chung, có component,
 *   Image mục tiêu dưới 150 MB.
 *   Đo handshake TLS từ đúng máy Windows 7; nếu thiếu CA thì bundle ISRG Root X1 vào client. Đây là phép đo còn thiếu.
 *   Bind GSSAPI đã chứng minh: keytab quyền 600, `kinit` bằng keytab, đọc đúng DN của `In01` với SASL SSF 256 và LDAP result 0.
-*   Đăng nhập thật còn phải đo: AS-REQ bằng mật khẩu người dùng từ Rust, rồi bind GSSAPI đọc DN. Đây là phép đo còn thiếu của Lô 1.
+*   Đăng nhập thật còn phải đo: bật lại `printwork-svc`, AS-REQ bằng mật khẩu người dùng từ Rust, rồi bind GSSAPI đọc DN. Đây là phép đo còn thiếu của Lô 1.
 *   Keytab production phải tạo lại sau khi thử, lưu quyền 600, mount read-only, và có lịch xoay khóa 6 tháng: dừng container, export keytab mới, thay file, khởi động lại.
 *   WebSocket đã chứng minh qua reverse proxy: echo 457 ms, idle timeout 60 giây, ping 25 giây giữ kết nối qua 100 giây.
 *   Môi trường: volume còn 899 GB; chứng chỉ wildcard phủ `printwork.nas-adver-tt-hq.synology.me`, hạn 14/01/2027; chrony lệch NTP dưới 1 ms; Telnet còn lắng nghe cổng 23.
@@ -175,7 +175,7 @@ Khóa ngoại từ `components`, `status_events`, `order_events`, `delivery_even
 
 *   Mọi thay đổi nghiệp vụ đi qua `POST /api/commands` với `command_id`, `type`, `expected_revision`, `expected_status`, `payload`.
 *   Các route ghi đều là command với `type` cụ thể: `create_order`, `update_component`, `publish_order`, `change_status`, `delete_order`. Route thân thiện như `POST /api/orders` hay `POST /api/orders/{id}/publish` chỉ đặt tên cho cùng command, không có đường ghi riêng.
-*   Ngoại lệ hạ tầng được phép ghi ngoài `/api/commands`: đăng nhập ghi `sessions`, xóa lệnh ghi `audit.log`, và migration ghi schema khi khởi động. Các route còn lại chỉ đọc.
+*   Ngoại lệ hạ tầng được phép ghi ngoài `/api/commands`: đăng nhập và tra lại OU ghi `sessions`, xóa lệnh ghi `audit.log`, và migration ghi schema khi khởi động. Các route còn lại chỉ đọc.
 *   `commands` quyết định idempotency: mỗi `command_id` một dòng. Các bảng event cũng có `command_id` với unique index riêng để một command không sinh hai event cùng loại, nhưng tra cứu trùng dựa vào `commands`.
 *   Một luồng ghi duy nhất trong tiến trình nhận command qua kênh nội bộ. Mỗi kết nối SQLite mở với `busy_timeout` 5 giây, `journal_mode=WAL` và `foreign_keys=ON`.
 *   Command không khớp `expected_revision` hoặc `expected_status` bị từ chối với mã 409 kèm trạng thái và revision hiện tại.
@@ -235,29 +235,30 @@ Khóa ngoại từ `components`, `status_events`, `order_events`, `delivery_even
 *   Container restart policy `unless-stopped`; health check gọi `/healthz`.
 *   Container chỉ bind `127.0.0.1:8080`, không bind ra ngoài.
 *   Nhắc gia hạn chứng chỉ trước 30 ngày; chứng chỉ hiện hết hạn 14/01/2027 và wildcard đã phủ `printwork.nas-adver-tt-hq.synology.me`. Nếu handshake từ Windows 7 thất bại, bundle ISRG Root X1 vào client.
-*   Hyper Backup trên NAS sao lưu thư mục `/backup` lên Google Drive, chạy hằng ngày; RPO 24 giờ, RTO 4 giờ. Bản ngoài chỉ gồm database dump, `printwork.toml` và `audit.log`, không gồm file in và không gồm image.
-*   Lịch backup database do quản lý đặt trong mục Settings của PrintWork; mặc định 02:00 hằng ngày, giữ 14 bản.
+*   Hyper Backup trên NAS sao lưu thư mục `/backup` lên Google Drive, chạy hằng ngày sau khi dump xong; RPO 24 giờ chỉ giữ khi dump thành công, nếu thiếu bản dump của ngày thì Hyper Backup bỏ qua và cảnh báo. Bản ngoài chỉ gồm database dump, `printwork.toml` và `audit.log`, không gồm file in, không gồm image và không gồm keytab.
+*   Lịch backup database do quản lý đặt trong mục Settings của PrintWork; mặc định dump 02:00, Hyper Backup 02:30, giữ 14 bản.
 *   NAS là điểm chết duy nhất: reboot, nâng DSM, restart container hoặc chứng chỉ hết hạn đều làm PrintWork ngừng. Trong các cửa sổ đó, quy trình Zalo cộng Drive vẫn dùng được; thông báo trước và không hứa uptime.
-*   Log container giới hạn 10 MB nhân 3 bản; `audit.log` giữ 90 ngày. Health check mỗi phút, báo qua DSM notification khi ba lần liên tiếp thất bại.
-*   Phát hành client: gói ZIP gồm exe và thư viện Qt, kèm shortcut trong Startup. Client kiểm phiên bản qua `GET /api/version` và hiện thông báo khi bản đang chạy cũ hơn.
+*   Log container giới hạn 10 MB nhân 3 bản; `audit.log` giữ 90 ngày. Health check mỗi phút, báo qua DSM notification khi ba lần liên tiếp thất bại; thêm một probe từ máy văn phòng gọi `/healthz` mỗi 5 phút, vì health check trên chính NAS không phát hiện NAS chết.
+*   Phát hành client: gói ZIP gồm exe và thư viện Qt, kèm shortcut trong Startup. Client kiểm phiên bản qua `GET /api/version`; nếu bản đang chạy thấp hơn `min_version` thì chặn đăng nhập và hiện link tải bản mới.
 
 ### Sao lưu và quan sát
 
 *   Sao lưu gồm database `printwork.db` (qua backup API của `rusqlite`), file cấu hình `printwork.toml` và `audit.log`. Không sao lưu file in vì file in nằm ngoài PrintWork.
 *   Job chạy mỗi ngày một lần trong tiến trình server, ghi `/backup/printwork-YYYYMMDD.db`, giữ 14 bản.
-*   Quy trình phục hồi phải được chạy thử và ghi kết quả trước khi coi database là nơi lưu thật: dừng container, thay file, khởi động, kiểm `schema_migrations` và đếm `status_events`.
+*   Quy trình phục hồi phải được chạy thử và ghi kết quả trước khi coi database là nơi lưu thật: dừng container, thay file, tạo lại keytab cho `printwork-svc` vì bản ngoài không chứa keytab, khởi động, kiểm `schema_migrations`, đếm `status_events` và đăng nhập thử bằng `In01`.
 *   Log có cấu trúc qua `tracing`, mỗi request có `request_id`, mỗi command có `command_id`.
 *   `/healthz` trả trạng thái DB và số kết nối WebSocket. Đếm publish bị chặn, login lỗi, ack trùng, ack revision cũ, lỗi ghi SQLite.
 
 ### Báo cáo tháng và export
 
-*   Nguồn số liệu: các lệnh có `status = done` và `completed_at` nằm trong tháng đang chọn.
-*   Diện tích: tổng `S` của toàn bộ component thuộc lệnh, quy đổi m² và làm tròn 4 chữ số thập phân một lần trên tổng.
+*   Nguồn số liệu: `status_events`, không dùng `status` hiện tại. Một lệnh được tính vào tháng M nếu có sự kiện `to_status = done` với `occurred_at` trong M; mỗi lệnh một dòng, kể cả khi sau đó bị đảo trạng thái hoặc hủy.
+*   Diện tích: tổng `S` của toàn bộ component thuộc lệnh tại thời điểm export, quy đổi m² và làm tròn 4 chữ số thập phân một lần trên tổng.
 *   Nhóm theo `assignee_username`; tên hiển thị lấy từ `assignee_display_name` đã lưu trên lệnh, nên báo cáo không phụ thuộc directory còn sống hay không.
 *   Quyền: coordinator và manager xem và export; operator không có quyền.
 *   Định dạng: CSV UTF-8 có BOM và XLSX, cả hai mở được bằng LibreOffice. Tên file `printwork-report-YYYY-MM.csv` và `printwork-report-YYYY-MM.xlsx`.
-*   Cột: nhân viên, số lệnh, số component, tổng m². Không có cột tiền lương; PrintWork chỉ xuất số liệu, không tính lương.
-*   Báo cáo tính lại từ dữ liệu gốc mỗi lần mở, không lưu bảng tổng hợp riêng.
+*   Cột: nhân viên, số lệnh, số component, tổng m².
+*   Mỗi lần export ghi `audit.log` gồm tháng, actor, số dòng và tổng m²; mở lại báo cáo tính từ event nên số liệu lịch sử không đổi khi trạng thái hiện tại đổi.
+*   Đây là export số liệu, không phải tính lương. Domain ghi báo cáo tháng nằm trong phạm vi; phần tính lương vẫn ngoài.
 
 ## Alternatives Considered
 
@@ -678,7 +679,7 @@ Khóa ngoại từ `components`, `status_events`, `order_events`, `delivery_even
 #### 59. `server/src/routes/reports.rs` (Create)
 
 *   **Type / Scope**: Route.
-*   **Proposed Changes**: `GET /api/reports/monthly?month=YYYY-MM` trả JSON; `GET /api/reports/monthly.csv` và `.xlsx` trả file. Chỉ coordinator và manager.
+*   **Proposed Changes**: `GET /api/reports/monthly?month=YYYY-MM` trả JSON; `GET /api/reports/monthly.csv?month=YYYY-MM` và `.xlsx?month=YYYY-MM` trả file. Chỉ coordinator và manager.
 
 #### 60. `server/src/settings.rs` (Create)
 
@@ -688,12 +689,17 @@ Khóa ngoại từ `components`, `status_events`, `order_events`, `delivery_even
 #### 61. `server/src/routes/settings.rs` (Create)
 
 *   **Type / Scope**: Route.
-*   **Proposed Changes**: `GET /api/settings` cho mọi role đã đăng nhập; `PUT /api/settings` chỉ manager; trả 409 nếu giá trị không hợp lệ.
+*   **Proposed Changes**: `GET /api/settings` cho mọi role đã đăng nhập. Ghi cài đặt đi qua command `update_settings` tại `/api/commands` và ghi `audit.log`, chỉ manager; trả 422 khi giá trị không hợp lệ.
 
 #### 62. `office/src/report_window.cpp` và `office/src/settings_window.cpp` (Create)
 
 *   **Type / Scope**: UI.
 *   **Proposed Changes**: Màn hình báo cáo tháng có chọn tháng và nút export CSV, XLSX; màn hình Settings cho manager đặt giờ backup và số bản giữ.
+
+#### 63. `server/src/routes/version.rs` (Create)
+
+*   **Type / Scope**: Route.
+*   **Proposed Changes**: `GET /api/version` trả `version` và `min_version`; client chặn đăng nhập khi bản đang chạy thấp hơn `min_version`.
 
 ### Verification Plan
 
