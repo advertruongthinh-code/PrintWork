@@ -157,15 +157,16 @@ SQLite, WAL, mọi thời điểm lưu số nguyên milli-giây UTC.
 *   `sessions(token_hash, username, role, role_checked_at, expires_at)`
 *   `reason_catalog(id, kind, code, label, sort_order, active)` với `kind` là `status` hoặc `delete`
 *   `report_periods(id, period UNIQUE, finalized_at, finalized_by, row_count, total_m2, payload_json)`
-*   `report_lines(report_period_id, order_id, code, assignee_username, assignee_display_name, area_m2, quantity, done_at)`
-*   `report_deviations(report_period_id, order_id, field, old_value, new_value, reason_label, actor, occurred_at)`
-*   `archive_packages(id, path, period_from, period_to, row_count, checksum, created_by, created_at)`
+*   `report_lines(report_period_id, order_id, code, assignee_username, assignee_display_name, area_m2, quantity, done_at)`; `order_id` chỉ là giá trị tham chiếu, không đặt khóa ngoại.
+*   `report_deviations(report_period_id, order_id, field, old_value, new_value, reason_label, actor, occurred_at)`; cũng không đặt khóa ngoại.
+*   `archive_packages(id, path, period_from, period_to, row_count, checksum, created_by, created_at)` với `UNIQUE(period_from, period_to)`.
+*   `commands(id, command_id UNIQUE, type, order_id, payload_json, actor, applied_at, result)`
 *   `settings(key, value, updated_at, updated_by)`
 *   `schema_migrations(version, applied_at)`
 
 `delivery_events` duy nhất theo `(order_id, device_id, milestone)`, không unique trên `command_id` vì một lần phát hành ghi nhiều dòng `sent` cho nhiều máy.
 
-Khóa ngoại sang `orders(id)` có `ON DELETE CASCADE`; mỗi kết nối mở với `PRAGMA foreign_keys = ON`.
+Khóa ngoại sang `orders(id)` có `ON DELETE CASCADE`, trừ `report_lines` và `report_deviations`: hai bảng này giữ ảnh chụp nên không đặt khóa ngoại, xóa lệnh không làm mất số liệu báo cáo. Mỗi kết nối mở với `PRAGMA foreign_keys = ON`.
 
 `area_m2` là số thập phân 6 chữ số, lớn hơn 0 và không quá 100 000; đủ để hiển thị mm². `quantity` là số nguyên dương. Công thức tính trên số nguyên mm² rồi mới đổi ra m² và làm tròn một lần.
 
@@ -181,6 +182,8 @@ Khóa ngoại sang `orders(id)` có `ON DELETE CASCADE`; mỗi kết nối mở 
 
 *   `cancelled` và `reported` là trạng thái cuối; không có dòng chuyển tiếp ra khỏi hai trạng thái này.
 *   `reported` trong 15 ngày đầu chỉ sửa trường, không đổi trạng thái; quá 15 ngày khóa sửa và khóa xóa.
+*   `done_at` ghi lần đầu khi vào `done`; quay lại `not_started` thì giữ nguyên, lần vào `done` sau ghi đè bằng thời điểm mới nhất. Báo cáo lấy tháng theo `done_at` mới nhất tính đến lúc chốt.
+*   Khi chốt, server ghi `reported_at` và `report_period` cho từng lệnh; `reported_at` là mốc neo cửa sổ 15 ngày.
 *   Manager không nhập reason; hệ thống ghi `Quản lý sản xuất - <display_name>`.
 
 ### Xóa lệnh
@@ -210,7 +213,7 @@ Khóa ngoại sang `orders(id)` có `ON DELETE CASCADE`; mỗi kết nối mở 
 ### Giao lệnh
 
 *   Server cấp `delivery_seq` tăng dần cho từng thiết bị, duy nhất theo `(device_id, delivery_seq)`; ghi `sent` khi gói vào socket, `delivered` khi có ack tự động, `seen` khi ack mở chi tiết.
-*   Client đăng ký thiết bị một lần khi đăng nhập lần đầu, nhận `device_id`; mất đăng ký thì đăng ký lại và nhận lại từ đầu.
+*   Client đăng ký thiết bị một lần khi đăng nhập lần đầu, nhận `device_id`; mất đăng ký thì đăng ký lại và nhận lại từ đầu. Đăng ký và ack ghi thẳng, không qua bảng `commands`, vì mỗi lần là một sự kiện thiết bị riêng.
 *   Đẩy lại không tạo dòng mới: `sent` ghi lần đầu, lần sau chỉ cập nhật `last_sent_at`.
 *   Client gửi `resume` kèm `last_acked_seq`; server đẩy bù.
 
@@ -223,7 +226,7 @@ Khóa ngoại sang `orders(id)` có `ON DELETE CASCADE`; mỗi kết nối mở 
 ### Kích thước, diện tích và danh mục
 
 *   Người dùng nhập chiều dài và chiều rộng trước; các trường số lượng, máy in, vật liệu chỉ mở sau khi hai trường này hợp lệ.
-*   Database lưu `length_mm` và `width_mm` là số nguyên mm; diện tích lưu `area_m2` kiểu số thập phân, tính bằng `dài × rộng × số lượng / 1 000 000`, làm tròn 4 chữ số.
+*   Database lưu `length_mm` và `width_mm` là số nguyên mm; diện tích lưu `area_m2` kiểu số thập phân 6 chữ số, tính từ tổng mm² rồi làm tròn một lần. Tổng diện tích của báo cáo cộng trên số nguyên mm² trước khi làm tròn.
 *   Mỗi lệnh lưu hai đơn vị hiển thị: `dim_unit` cho dài rộng (mm, cm, m) và `area_unit` cho diện tích (mm², cm², m²); client đổi đơn vị hiển thị theo lệnh, server vẫn lưu mm và m².
 *   Máy in có `max_width_mm`; chiều dài không giới hạn vì dùng cuộn.
 *   Điều kiện vừa khổ: `min(dài, rộng) <= max_width_mm` của máy in, vì file xoay được.
@@ -265,8 +268,9 @@ Khóa ngoại sang `orders(id)` có `ON DELETE CASCADE`; mỗi kết nối mở 
 ### Đóng sổ
 
 *   Quản lý và điều phối viên chọn khoảng tháng A đến B và bấm đóng sổ.
-*   Lệnh vào gói theo tháng báo cáo nếu đã báo cáo; lệnh chưa từng báo cáo thì theo tháng tạo.
+*   Lệnh vào gói theo tháng báo cáo nếu đã báo cáo; lệnh chưa từng báo cáo thì theo tháng tạo. Chỉ đóng gói lệnh ở trạng thái `done`, `cancelled` hoặc `reported`; lệnh `not_started` còn sản xuất thì để lại.
 *   Không đóng gói lệnh `reported` còn trong 15 ngày, vì lệnh đó vẫn sửa hoặc xóa được.
+*   Mỗi khoảng tháng chỉ đóng gói một lần; khoảng đã có trong `archive_packages` thì từ chối, không ghi đè.
 *   Gói là ZIP chứa `archive.sqlite`, `manifest.json` và checksum SHA-256; tên `printwork-YYYY-MM_YYYY-MM.zip`, lưu trong `Setup/PrintWork/backup/archive/` để Hyper Backup phủ tới.
 *   Trình tự: tạo gói ở thư mục tạm, kiểm row count và checksum, rồi xóa các dòng đã đóng gói khỏi database chính trong một transaction; lỗi ở bước nào thì không xóa.
 *   Mỗi lần đóng sổ ghi `archive_packages` và `audit.log`.
