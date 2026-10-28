@@ -228,7 +228,7 @@ Khóa ngoại từ `components`, `status_events`, `order_events`, `delivery_even
 *   Container restart policy `unless-stopped`; health check gọi `/healthz`.
 *   Container chỉ bind `127.0.0.1:8080`, không bind ra ngoài.
 *   Nhắc gia hạn chứng chỉ trước 30 ngày; chứng chỉ hiện hết hạn 14/01/2027 và wildcard đã phủ `printwork.nas-adver-tt-hq.synology.me`. Nếu handshake từ Windows 7 thất bại, bundle ISRG Root X1 vào client.
-*   Backup chép thêm một bản ra ngoài NAS bằng Hyper Backup tới đích ngoài (NAS thứ hai hoặc ổ USB), chạy hằng ngày; RPO 24 giờ, RTO 4 giờ. Đích cụ thể là việc của Lô 1.
+*   Backup chép thêm một bản ra ngoài NAS bằng Hyper Backup tới đích ngoài (NAS thứ hai hoặc ổ USB), chạy hằng ngày; RPO 24 giờ, RTO 4 giờ. Bản ngoài chỉ gồm thư mục `/backup` (database dump, `printwork.toml`, `audit.log`), không gồm file in và không gồm image. Đích cụ thể là việc của Lô 1.
 
 ### Sao lưu và quan sát
 
