@@ -17,6 +17,14 @@
 
 Card theo chuẩn `using-agent-skills`: mục tiêu, phạm vi và ngoài phạm vi, các bước có điều kiện đạt, checkpoint, rủi ro. Trạng thái card do owner duyệt, agent không tự đổi từ draft sang approved.
 
+## Design theo EGM
+
+- Việc cần quyết định thiết kế trước khi code phải qua gm-draft rồi gm-review. Owner duyệt design trước khi code.
+- Design đã duyệt nằm ở docs/designs/<feature>.md, card Notion link tới file đó.
+- EGM cần subagent context sạch. Client không tạo được subagent thì dừng và báo owner, không rà trong cùng context.
+- Không tạo template design riêng; EGM giữ template.
+- gm-bootstrap chỉ dùng khi cần tạo hoặc cập nhật tài liệu cho codebase đã có.
+
 ## Bàn giao giữa các agent
 
 - Không agent nào là agent chính. Ba client luân phiên theo phiên owner mở.
@@ -30,7 +38,7 @@ Chỉ giữ các bước có artifact trong repo này. Bước không sinh artif
 | Phase | Skill | Artifact |
 | --- | --- | --- |
 | Define | interview-me, idea-refine | docs/discovery/intent.md |
-| Define | spec-driven-development | docs/specs/SPEC-<id>.md |
+| Define | egm-draft, egm-review | docs/designs/<feature>.md |
 | Plan | planning-and-task-breakdown | card Notion, không lưu bản sao trong repo |
 | Build | incremental-implementation, test-driven-development | source và test |
 | Verify | test-driven-development, browser-testing-with-devtools | output gate, report khi cần giữ |

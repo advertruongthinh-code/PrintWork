@@ -1,49 +1,58 @@
 # Vận hành tooling
 
-| Thao tác | Lệnh hoặc đường dẫn |
-| --- | --- |
-| Bootstrap portable tooling | **scripts/tooling/bootstrap.ps1** |
-| Health check + global MCP | **scripts/tooling/doctor.ps1 -Mcp** |
-| Full verification | **scripts/tooling/verify.ps1** |
-| Check upstream notify-only | **scripts/tooling/check-updates.ps1 -Online** |
-| Đồng bộ Serena language | **scripts/tooling/sync-serena-languages.ps1 -Apply** |
-| Graphify query/path/explain | **scripts/tooling/invoke-graphify.ps1** |
-| Cài hoặc xem Graphify Git hooks | **scripts/tooling/graphify-git-hooks.ps1 -Action install** hoặc **-Action status** |
-| Chạy Graphify watcher | **scripts/tooling/watch-graphify.ps1** |
-| VS Code background watch | task **Tooling: Watch** trong **.vscode/tasks.json** |
+Tooling dùng chung ở user-global, repo chỉ giữ cấu hình mỏng.
 
-## Quy tắc vận hành
+## Thành phần
 
-- Bootstrap kiểm tra global dependency, cài Git hooks và sync Serena; nó không cài fallback project-local.
-- Gọi Graphify CLI qua wrapper để wrapper refresh structural graph một lần khi stale và chặn query nếu refresh thất bại.
-- Không có script semantic extraction. Semantic work chỉ bắt đầu sau yêu cầu rõ của owner và phải dùng **gpt-5.6-luna** / effort **max**.
-- Check-updates chỉ ghi kết quả notify-only vào **.tooling/state/**; không tự nâng cấp dependency.
-- **.tooling/**, **.serena/** và Graphify output là state theo máy hoặc generated state, không commit.
-- Hook Git, watcher, wrapper và launcher sở hữu normal mechanics. Không chạy lặp lại hook hoặc watcher sau mỗi edit; chỉ dùng fallback khi tool báo lỗi, bị blocked hoặc owner yêu cầu rõ.
-- VS Code task **Tooling: Watch** là entrypoint background chuẩn cho Graphify watcher và Serena language sync.
+| Thành phần | Vị trí | Version |
+| --- | --- | --- |
+| Wrapper MCP | `C:\Users\halal\.codex\tooling\bin\mcp.ps1` | dùng chung |
+| Graphify | wrapper tham số `graphify` | 0.9.97 |
+| Serena | wrapper tham số `serena` | 2.1.0 |
+| chrome-devtools | wrapper tham số `chrome-devtools` | 1.12.0 |
+| Kho skill | `C:\Users\halal\.agents\skills` | 65 skill |
+| EGM | `C:\Users\halal\.agents\vendor\elephant-goldfish-model`, plugin ở Claude và Codex | 0.1.0 |
+| Python tooling | `C:\Users\halal\.codex\tooling\python` | dùng chung |
+| Node tooling | `C:\Users\halal\.codex\tooling\node` | dùng chung |
+
+## Lệnh trong repo
+
+~~~powershell
+pwsh -File scripts/tooling/bootstrap.ps1        # kiểm tra global stack, cài Git hooks, sync Serena
+pwsh -File scripts/tooling/verify.ps1           # gate bắt buộc, phải exit 0
+pwsh -File scripts/tooling/doctor.ps1 -Mcp      # health check kèm handshake MCP
+& .\scripts\tooling\invoke-graphify.ps1 query "câu hỏi"   # truy vấn structural graph
+pwsh -File scripts/tooling/sync-serena-languages.ps1 -Apply
+~~~
+
+## EGM
+
+Cài ở ba nơi:
+
+| Client | Cách | Đường dẫn |
+| --- | --- | --- |
+| Claude | plugin marketplace + plugin | `claude plugin install egm@egm` |
+| Codex | plugin marketplace + plugin | `codex plugin add egm@egm` |
+| DSH | skill junction từ vendor clone | `~\.agents\skills\egm-*` |
+
+Lệnh dùng: `egm-brainstorm`, `egm-draft`, `egm-review`, `egm-resolve`, `egm-bootstrap`, `egm-drift-report`, `egm-review-loop`.
+
+Đầu ra nằm ở `docs/designs/`. EGM cần subagent context sạch; nếu client không tạo được subagent thì dừng, không rà giả.
+
+## Quy tắc
+
+- Không cài thêm runtime hay MCP theo project. Sửa file global phải hỏi owner.
+- `.serena/`, `.tooling/`, `graphify-out/`, `node_modules/` là generated, không commit.
+- Git hooks do Graphify quản, không phải Codex lifecycle hooks.
+- Semantic extraction của Graphify chỉ chạy khi owner yêu cầu rõ.
 
 ## Rollback
 
-Backup timestamp được tạo trước khi retire legacy stack. Khi rollback, đóng watcher/MCP local trước, đọc report migration, rồi chỉ khôi phục đúng thành phần cần thiết từ backup; không copy lại toàn bộ legacy stack một cách mù quáng.
-
-## Tương thích
-
-- Skill, MCP, runtime và persona dùng user-global stack; repository không giữ mirror project-local.
-- `using-agent-skills` định tuyến workflow; Codex chọn solo, native worker hoặc reviewer. Main agent giữ requirement, architecture, diff inspection, verification và final acceptance; persona không gọi persona.
-- **.codex/config.toml** chỉ ghi inheritance note. Không có **.codex/hooks.json**, **.codex/agents/** hoặc MCP path theo project.
-- Graphify dùng Git hooks và watcher chính thức; chúng không phải Codex lifecycle hooks.
-- Graphify structural update tự động qua wrapper/hook/watcher. Document, PDF và media semantic vẫn được theo dõi ở trạng thái pending và chỉ được extract khi owner yêu cầu rõ.
-- Serena tự đồng bộ languages từ extension thực tế; không cần hard-code một danh sách theo machine.
-- Playwright và Wrangler không được giữ vì PrintWork chưa có browser test hoặc Cloudflare workload. Chỉ thêm lại khi application code chứng minh nhu cầu.
-
-
-- **inheritance**: project nhận cấu hình từ phạm vi user-global.
-- **MCP**: Model Context Protocol, giao thức kết nối công cụ cho model.
-- **pending semantic**: tệp có thể extract ngữ nghĩa nhưng chưa được phép xử lý.
-- **Agent Skills**: workflow instruction dùng chung được cài trực tiếp ở user scope.
+Bản backup trước nuke ở `E:\PrintWork-backup\printwork-pre-nuke-20261028.tar.gz`. File global đã sửa có bản `.bak-20261028` cạnh file gốc.
 
 ## Chú giải thuật ngữ
 
-- **generated state**: dữ liệu sinh ra từ công cụ và có thể tạo lại.
-- **notify-only**: chỉ thông báo thay đổi, không tự thực hiện update.
-- **stale**: dữ liệu không còn khớp fingerprint hiện tại.
+- **gate**: bước kiểm chứng bắt buộc.
+- **generated state**: dữ liệu sinh ra từ tool, tạo lại được.
+- **MCP**: giao thức nối agent với công cụ ngoài.
+- **structural graph**: đồ thị quan hệ cấu trúc của code và tài liệu.

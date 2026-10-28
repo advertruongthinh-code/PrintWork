@@ -12,7 +12,7 @@ Bắt đầu ở [STATE.md](STATE.md), rồi đọc [rule core](rules/core.md).
 | **rules/** | Luật cho agent: core, workflow, quality |
 | **work/log.md** | Nhật ký phiên, chỉ dùng khi Notion không truy cập được |
 | **discovery/** | Biên bản intent và câu hỏi còn mở |
-| **specs/** | Spec đã được owner duyệt |
+| **designs/** | Design doc đã duyệt, định dạng do EGM quyết |
 | **decisions/** | ADR cho quyết định kiến trúc |
 | **reports/** | Báo cáo kiểm chứng, research, incident |
 | **operations/** | Vận hành tooling và bàn giao giữa các agent |
