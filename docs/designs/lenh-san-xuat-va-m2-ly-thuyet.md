@@ -108,6 +108,10 @@ SQLite        KDC 88        LDAP 389 (GSSAPI)
 *   **Shell văn phòng:** tạo và sửa lệnh, nhập hoặc tách kích thước, xem m² khi nhập, phát hành, xem lịch sử trạng thái và ba mốc giao, báo cáo tháng và export CSV, XLSX, màn hình Settings cho quản lý.
 *   **Shell xưởng:** nhận danh sách lệnh, mở chi tiết, mở đường dẫn file, đổi trạng thái, gửi ack đã nhận và đã xem. Không hiện tạo lệnh, báo cáo hay Settings.
 *   Quyền do server quyết theo OU; giao diện chỉ ẩn nút, gọi thẳng API vẫn bị từ chối.
+*   **Chạy ẩn:** đóng cửa sổ thì app thu xuống khay hệ thống, không thoát; menu khay có mở cửa sổ, trạng thái kết nối, kiểm tra cập nhật, thoát hẳn. Chạy ẩn vẫn giữ WebSocket để nhận lệnh trong 5 giây.
+*   **Thông báo:** bật tắt được trong Preferences của từng máy; khi bật, lệnh mới và lệnh đổi trạng thái hiện balloon qua `QSystemTrayIcon`; khi tắt, chỉ cập nhật danh sách, không hiện balloon.
+*   **Kiểm tra cập nhật:** tự kiểm tra khi khởi động và theo nút trong menu khay; gọi `GET /api/version`, so với phiên bản đang chạy. Bản mới hơn thì hiện hộp thoại kèm link tải; thấp hơn `min_version` thì chặn đăng nhập.
+*   **Preferences từng máy:** chạy ẩn khi đóng cửa sổ, bật thông báo, tự kiểm tra cập nhật, đơn vị diện tích mặc định; lưu bằng `QSettings`, không đồng bộ lên server.
 
 ### Prerequisites (spike bước 0)
 
@@ -641,7 +645,7 @@ Khóa ngoại từ `components`, `status_events`, `order_events`, `delivery_even
 #### 50. `apps/client/src/Settings.h`, `.cpp` (Create)
 
 *   **Type / Scope**: Qt settings.
-*   **Proposed Changes**: Base URL, gốc đường dẫn file, đơn vị diện tích mặc định, số chữ số.
+*   **Proposed Changes**: Đọc và ghi `QSettings` cục bộ: base URL, gốc đường dẫn file, đơn vị diện tích mặc định, số chữ số, chạy ẩn, bật thông báo, tự kiểm tra cập nhật.
 
 #### 51. `container/Dockerfile` (Create)
 
@@ -708,12 +712,25 @@ Khóa ngoại từ `components`, `status_events`, `order_events`, `delivery_even
 *   **Type / Scope**: Route.
 *   **Proposed Changes**: `GET /api/version` trả `version` và `min_version`; client chặn đăng nhập khi bản đang chạy thấp hơn `min_version`.
 
+#### 64. `apps/client/src/TrayController.h`, `.cpp` (Create)
+
+*   **Type / Scope**: Qt widget.
+*   **Proposed Changes**: `QSystemTrayIcon`, menu mở cửa sổ, trạng thái kết nối, kiểm tra cập nhật, thoát; thu xuống khay khi đóng cửa sổ nếu người dùng bật; balloon cho lệnh mới và đổi trạng thái khi thông báo được bật.
+
+#### 65. `apps/client/src/PreferencesDialog.h`, `.cpp` (Create)
+
+*   **Type / Scope**: Qt widget.
+*   **Proposed Changes**: Bật tắt chạy ẩn, thông báo, tự kiểm tra cập nhật, đơn vị diện tích mặc định; mọi role dùng được; lưu bằng `QSettings`.
+
 ### Verification Plan
 
 *   **Compilation/Build**: `cargo build --workspace` và `cmake --build build`; build lại trong Dockerfile.
 *   **Unit Tests**: `cargo test --workspace` và `ctest` cho hai app Qt.
 *   **m² hai implementation**: cùng bộ `contracts/m2_vectors.json`; `cargo test -p m2-core` và QtTest của office phải cho cùng kết quả, lệch một dòng là fail. Đo preview trên máy xưởng, mục tiêu dưới 50 ms cho 20 component.
 *   **Điều hướng theo role**: đăng nhập bằng tài khoản ba OU; manager và coordinator phải vào shell văn phòng, operator vào shell xưởng, role lạ bị từ chối; operator gọi API tạo lệnh phải nhận 403.
+*   **Khay hệ thống**: đóng cửa sổ thì app vẫn chạy và WebSocket còn mở, lệnh mới vẫn tới; menu khay mở lại cửa sổ và thoát hẳn.
+*   **Thông báo**: bật thì có balloon khi lệnh mới hoặc đổi trạng thái; tắt thì không có balloon nhưng danh sách vẫn cập nhật.
+*   **Cập nhật phiên bản**: server trả bản mới hơn thì hiện hộp thoại kèm link; bản thấp hơn `min_version` thì chặn đăng nhập.
 *   **Static Analysis & Linting**: `cargo clippy -- -D warnings`; Qt build với `-Wall -Wextra`.
 *   **Test Coverage Requirement**: mọi nhánh xử lý lỗi của command, ack và đường dẫn phải có test; không đặt con số phần trăm khi chưa có hạ tầng đo.
 *   **E2E/Integration**: test dựng SQLite tạm, chạy trọn luồng tạo lệnh, phát hành, đẩy, ack, đổi trạng thái, đọc lại; cộng phép đo tay trên hai máy thật.
