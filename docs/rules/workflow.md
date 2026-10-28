@@ -31,7 +31,7 @@ Vòng lặp chuẩn:
 Quy tắc:
 
 - Design đã duyệt nằm ở `docs/designs/`, card Notion link tới tệp đó.
-- `design_draft.md`, `concepts_brief.md` và các `*_report.md` là tạm, đã ignore, không commit.
+- Brief, draft và báo cáo review ghi vào `.dev/egm` theo dòng cấu hình trong `AGENTS.md`; thư mục này đã ignore, không commit.
 - EGM cần subagent context sạch. Client không tạo được subagent thì dừng và báo owner, không rà trong cùng context.
 - Không tạo template design riêng; EGM giữ template.
 - `egm-drift-report` chạy khi code và design có nguy cơ lệch, hoặc khi owner yêu cầu.

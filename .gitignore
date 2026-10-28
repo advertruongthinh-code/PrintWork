@@ -58,3 +58,6 @@ intermediate_zoom_out_report.md
 implementation_readiness_report.md
 consolidated_review_report.md
 goldfish_review_report.md
+
+# EGM artifact directory (configured in AGENTS.md)
+.dev/

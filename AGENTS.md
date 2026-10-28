@@ -2,6 +2,10 @@
 
 Đây là hợp đồng vận hành, không phải giới thiệu sản phẩm. Giới thiệu và quick start nằm ở [README](README.md).
 
+EGM artifact directory: .dev/egm
+
+Dòng trên là cấu hình mà skill EGM đọc để ghi brief, draft và báo cáo review vào `.dev/egm` thay vì thư mục gốc. Thư mục này đã ignore.
+
 ## Thứ tự ưu tiên khi mâu thuẫn
 
 1. Lệnh trực tiếp của owner trong phiên.

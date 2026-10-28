@@ -27,17 +27,23 @@ pwsh -File scripts/tooling/sync-serena-languages.ps1 -Apply
 
 ## EGM
 
-Cài ở ba nơi:
+Cài ở ba nơi. Bắt buộc cài nguyên plugin, không copy riêng `skills/`, vì skill đọc `agents/` và `resources/document_standards/` lúc chạy.
 
-| Client | Cách | Đường dẫn |
+| Client | Cách | Trạng thái hỗ trợ |
 | --- | --- | --- |
-| Claude | plugin marketplace + plugin | `claude plugin install egm@egm` |
-| Codex | plugin marketplace + plugin | `codex plugin add egm@egm` |
-| DSH | skill junction từ vendor clone | `~\.agents\skills\egm-*` |
+| Claude | `claude plugin marketplace add google/elephant-goldfish-model` rồi `claude plugin install egm@egm` | upstream xác nhận qua test end-to-end |
+| Codex | `codex plugin marketplace add ...` rồi `codex plugin add egm@egm` | upstream xác nhận, nhưng không có persona đặt tên; skill phải spawn subagent tổng quát và bảo nó đọc file persona |
+| DSH | junction 7 thư mục `egm-*` từ `~\.agents\vendor\elephant-goldfish-model` vào `~\.agents\skills` | ngoài danh sách hỗ trợ, chưa kiểm chứng end-to-end |
+
+Đường dẫn artifact: dòng `EGM artifact directory: .dev/egm` trong `AGENTS.md`. Brief, draft và báo cáo review ghi vào đó, đã ignore.
+
+Delegation: Goldfish cần context sạch. Ở Claude là Agent tool; ở Codex là spawn/wait native; ở DSH là tool subagent. Không có subagent thì dừng, không rà trong cùng context.
 
 Lệnh dùng: `egm-brainstorm`, `egm-draft`, `egm-review`, `egm-resolve`, `egm-bootstrap`, `egm-drift-report`, `egm-review-loop`.
 
-Đầu ra nằm ở `docs/designs/`. EGM cần subagent context sạch; nếu client không tạo được subagent thì dừng, không rà giả.
+Đầu ra đã duyệt nằm ở `docs/designs/`, ghi vào SITEMAP.
+
+Ba điểm phải kiểm chứng trước khi tin EGM ở DSH: tạo được subagent, đọc được file persona, và ghi đúng artifact directory.
 
 ## Quy tắc
 
