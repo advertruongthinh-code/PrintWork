@@ -8,7 +8,7 @@
 
 ## Overview
 
-PrintWork ghi mỗi lệnh in thành một bản ghi dùng chung giữa văn phòng và xưởng. Mỗi lệnh có đúng một file xuất in; diện tích tính từ chiều dài, chiều rộng và số lượng; máy in, vật liệu và post-process chọn từ danh mục. Cuối tháng, quản lý hoặc điều phối viên chốt báo cáo; các lệnh đã Done chuyển sang Đã báo cáo, và báo cáo đã xuất không đổi nữa.
+PrintWork ghi mỗi lệnh in thành một bản ghi dùng chung giữa văn phòng và xưởng. Mỗi lệnh có đúng một file xuất in; diện tích tính từ chiều dài, chiều rộng và số lượng; máy in, vật liệu và post-process chọn từ danh mục. Cuối tháng, quản lý hoặc điều phối viên chốt báo cáo; các lệnh đã Done chuyển sang Đã báo cáo, và báo cáo đã chốt không đổi nữa.
 
 ## The Problem
 
@@ -64,17 +64,17 @@ Zalo gửi được nội dung xuống xưởng. Cái thiếu là bản ghi có 
 
 *   **Given**: tháng đã có lệnh Done.
 *   **When**: quản lý hoặc điều phối viên chọn tháng và bấm chốt.
-*   **Then**: các lệnh Done của tháng chuyển sang Đã báo cáo; báo cáo lưu ảnh chụp theo nhân viên; export CSV và XLSX khớp ảnh chụp.
+*   **Then**: các lệnh Done của tháng chuyển sang Đã báo cáo; server lưu ảnh chụp từng lệnh trong `report_lines`; báo cáo nhóm theo nhân viên; export CSV và XLSX khớp ảnh chụp.
 
 ### CUJ 4: Sửa lệnh sau khi đã báo cáo
 
 *   **Given**: lệnh đã Đã báo cáo trong vòng 15 ngày.
-*   **When**: người có quyền sửa diện tích, số lượng hoặc người phụ trách, kèm lý do.
+*   **When**: người có quyền sửa bất kỳ trường nào của lệnh, kèm lý do.
 *   **Then**: báo cáo đã chốt không đổi; báo cáo đánh dấu lệnh lệch, ghi lý do và người sửa; quá 15 ngày thì không sửa được.
 
 ### CUJ 5: Xóa lệnh
 
-*   **Given**: người dùng ở shell văn phòng, lệnh chưa quá 15 ngày kể từ khi vào báo cáo.
+*   **Given**: người dùng ở shell văn phòng; nếu lệnh đã `reported` thì chưa quá 15 ngày kể từ `reported_at`.
 *   **When**: người dùng bấm xóa; nếu lệnh đã nằm trong báo cáo thì có cảnh báo xác nhận.
 *   **Then**: lệnh và event bị xóa hẳn; ảnh chụp báo cáo đã chốt vẫn còn nguyên.
 
@@ -115,7 +115,7 @@ SQLite        KDC 88        LDAP 389 (GSSAPI)
 *   **Shell xưởng:** danh sách lệnh, chi tiết, mở đường dẫn, đổi trạng thái.
 *   **Chạy ẩn:** đóng cửa sổ thì thu xuống khay, giữ WebSocket; menu khay có mở cửa sổ, trạng thái, kiểm tra cập nhật, thoát.
 *   **Thông báo:** bật tắt theo máy; bật thì balloon khi lệnh mới hoặc đổi trạng thái.
-*   **Cập nhật:** kiểm tra khi khởi động và theo nút; gọi `GET /api/version`; thấp hơn `min_version` thì chặn đăng nhập.
+*   **Cập nhật:** kiểm tra khi khởi động và theo nút; gọi `GET /api/version`; thấp hơn `min_version` thì chặn đăng nhập; trước khi chạy gói mới phải đối chiếu SHA-256 với giá trị server công bố.
 *   **Một phiên bản chạy:** single-instance, mở lần hai thì đưa cửa sổ cũ lên.
 *   Quyền do server quyết theo OU; giao diện chỉ ẩn nút.
 
@@ -213,7 +213,7 @@ Khóa ngoại sang `orders(id)` có `ON DELETE CASCADE`, trừ `report_lines` v�
 ### Giao lệnh
 
 *   Server cấp `delivery_seq` tăng dần cho từng thiết bị, duy nhất theo `(device_id, delivery_seq)`; ghi `sent` khi gói vào socket, `delivered` khi có ack tự động, `seen` khi ack mở chi tiết.
-*   Client đăng ký thiết bị một lần khi đăng nhập lần đầu, nhận `device_id`; mất đăng ký thì đăng ký lại và nhận lại từ đầu. Đăng ký và ack ghi thẳng, không qua bảng `commands`, vì mỗi lần là một sự kiện thiết bị riêng.
+*   Client đăng ký thiết bị một lần khi đăng nhập lần đầu, nhận `device_id`; đăng ký lại giữ nguyên `device_id` cũ nên `resume` vẫn dùng được. Đăng ký và ack ghi thẳng, không qua bảng `commands`, vì mỗi lần là một sự kiện thiết bị riêng.
 *   Đẩy lại không tạo dòng mới: `sent` ghi lần đầu, lần sau chỉ cập nhật `last_sent_at`.
 *   Client gửi `resume` kèm `last_acked_seq`; server đẩy bù.
 
@@ -412,7 +412,7 @@ Khóa ngoại sang `orders(id)` có `ON DELETE CASCADE`, trừ `report_lines` v�
 
 #### 14. `server/src/settings.rs` (Create)
 
-*   **Proposed Changes**: Đọc ghi các khóa cấu hình còn lại như allowlist, session TTL; không có khóa lịch backup; chỉ manager.
+*   **Proposed Changes**: Chỉ đọc ghi danh mục máy in, vật liệu, post-process, lý do và các khóa cấu hình nghiệp vụ; allowlist và TTL đọc từ TOML lúc khởi động; chỉ manager.
 
 #### 15. `scripts/backup/printwork-dump.sh` (Create)
 
@@ -541,3 +541,4 @@ Khóa ngoại sang `orders(id)` có `ON DELETE CASCADE`, trừ `report_lines` v�
 *   **xóa hẳn**: xóa lệnh và event khỏi database; ảnh chụp báo cáo vẫn còn.
 *   **mốc giao**: một trong ba dấu đã gửi, đã nhận, đã xem.
 *   **reason catalog**: danh mục lý do do quản lý sửa, có seed mặc định.
+*   **Lô 1**: giai đoạn dựng hạ tầng trên NAS trước khi viết code.
