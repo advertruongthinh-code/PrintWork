@@ -11,7 +11,7 @@ Index design artifact của PrintWork. Mỗi design đã duyệt thêm một dò
 - Tên tệp: `<feature>.md`, kebab-case.
 - Trạng thái: `draft`, `reviewed`, `approved`, `implemented`, `superseded`.
 - Design đã duyệt mới được ghi vào đây; `design_draft.md` và các báo cáo review là tạm, không commit.
-- Nội dung mỗi dòng: link tệp, trạng thái, ngày duyệt, nguồn brainstorm hoặc card Notion.
+- Nội dung mỗi dòng: link tệp, trạng thái, ngày duyệt, nguồn brainstorm.
 
 ## Chú giải thuật ngữ
 

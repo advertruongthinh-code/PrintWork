@@ -1,17 +1,17 @@
 # Hướng dẫn tác nhân PrintWork
 
-Đây là hợp đồng vận hành, không phải giới thiệu sản phẩm. Giới thiệu và quick start nằm ở [README](README.md).
+Hợp đồng vận hành. Giới thiệu sản phẩm ở [README](README.md), domain và quy tắc nghiệp vụ ở [docs/domain.md](docs/domain.md).
 
 EGM artifact directory: .dev/egm
 
-Dòng trên là cấu hình mà skill EGM đọc để ghi brief, draft và báo cáo review vào `.dev/egm` thay vì thư mục gốc. Thư mục này đã ignore.
+Dòng trên là cấu hình skill EGM đọc để ghi brief, draft và báo cáo review vào `.dev/egm`. Thư mục này đã ignore.
 
 ## Thứ tự ưu tiên khi mâu thuẫn
 
 1. Lệnh trực tiếp của owner trong phiên.
 2. File này.
 3. Ba rule trong `docs/rules/`.
-4. Tài liệu khác trong repo.
+4. `docs/domain.md` và tài liệu khác trong repo.
 5. Suy luận của agent, luôn thấp nhất và phải nói rõ là suy luận.
 
 ## Quyền tự quyết
@@ -36,21 +36,21 @@ Phải hỏi trước:
 1. Không gửi dữ liệu project ra ngoài máy.
 2. Không đọc hay chép credential, token, khóa API.
 3. Không sửa lịch sử Git đã push.
-4. Không gọi agent hệ khác thay owner: không `codex exec`, không spawn Claude, không tự mở subagent khác hệ.
-5. Không viết spec, PRD hay application code khi domain chưa chốt.
+4. Không gọi agent hệ khác thay owner.
+5. Không viết application code trước khi có design được owner duyệt.
 6. Không sửa project khác trên cùng máy.
 7. Không emoji trong mọi nội dung.
 
 ## Bắt đầu một phiên
 
 1. Đọc hết [docs/STATE.md](docs/STATE.md).
-2. Đọc [core](docs/rules/core.md); đọc [workflow](docs/rules/workflow.md) nếu động tới plan, backlog, MCP, skill; đọc [quality](docs/rules/quality.md) nếu sửa file, verify, commit.
-3. Nếu việc đến từ queue: đọc card Notion tương ứng. Notion không truy cập được thì dừng queue, chỉ làm việc owner giao trực tiếp.
+2. Đọc [core](docs/rules/core.md); đọc [workflow](docs/rules/workflow.md) nếu động tới plan, design, EGM, MCP, skill; đọc [quality](docs/rules/quality.md) nếu sửa file, verify, commit.
+3. Đọc phần liên quan trong [docs/domain.md](docs/domain.md) trước khi bàn nghiệp vụ.
 4. Chỉ nạp thêm file liên quan trực tiếp.
 
 ## Khi nào một việc xong
 
-Việc từ 200 dòng viết tay trở lên phải có card Notion; card là plan chi tiết. Dưới 200 dòng không cần card nhưng vẫn phải có vết.
+Việc từ 200 dòng viết tay trở lên phải có plan được owner duyệt trước khi làm. Dưới 200 dòng không cần plan nhưng vẫn phải có vết.
 
 Điều kiện xong do skill `using-agent-skills` quyết, cộng gate của repo:
 
@@ -64,8 +64,7 @@ Gate đạt khi exit 0. Không sửa test để né lỗi; nếu hợp đồng �
 
 1. `docs/STATE.md` phản ánh trạng thái thật.
 2. Commit đã push.
-3. Card Notion cập nhật trạng thái và next action.
-4. Đoạn handoff ngắn trong card: đã làm, đang dở, chặn ở đâu.
+3. Handoff ngắn trong câu trả lời hoặc trong design: đã làm, đang dở, chặn ở đâu.
 
 ## Ngôn ngữ
 
@@ -75,8 +74,8 @@ Gate đạt khi exit 0. Không sửa test để né lỗi; nếu hợp đồng �
 
 ## Chú giải thuật ngữ
 
-- **card**: một dòng công việc trên Notion, chứa plan và trạng thái.
+- **design**: tài liệu thiết kế được owner duyệt trước khi code.
 - **gate**: bước kiểm chứng bắt buộc.
 - **handoff**: đoạn bàn giao để agent khác tiếp việc.
-- **SSoT**: nguồn chuẩn duy nhất cho một loại dữ liệu.
-- **vết**: dấu để truy lại việc đã làm, thường là card hoặc commit.
+- **plan**: danh sách bước và điều kiện đạt cho một việc lớn.
+- **vết**: dấu để truy lại việc đã làm, thường là commit.

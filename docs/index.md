@@ -10,8 +10,7 @@ Bắt đầu ở [STATE.md](STATE.md), rồi đọc [rule core](rules/core.md).
 | --- | --- |
 | **STATE.md** | Snapshot ngắn: giai đoạn, ràng buộc, blocker, next action |
 | **rules/** | Luật cho agent: core, workflow, quality |
-| **work/log.md** | Nhật ký phiên, chỉ dùng khi Notion không truy cập được |
-| **discovery/** | Biên bản intent và câu hỏi còn mở |
+| **domain.md** | Domain, quy tắc nghiệp vụ, hạ tầng, quyết định còn mở |
 | **designs/** | Design doc đã duyệt, định dạng do EGM quyết |
 | **decisions/** | ADR cho quyết định kiến trúc |
 | **reports/** | Báo cáo kiểm chứng, research, incident |
@@ -22,8 +21,8 @@ Bắt đầu ở [STATE.md](STATE.md), rồi đọc [rule core](rules/core.md).
 
 - Markdown viết tiếng Việt, kết thúc bằng Chú giải thuật ngữ.
 - Không emoji.
-- Nội dung đã duyệt thuộc Git; không chép sang Notion.
-- Bản xuất Notion nằm ngoài repo, tại `E:\PrintWork-backup\notion-export-20261028`, owner duyệt tay.
+- Nội dung đã duyệt thuộc Git.
+- Không lưu bản sao dữ liệu ngoài repo trong tài liệu.
 
 ## Chú giải thuật ngữ
 
