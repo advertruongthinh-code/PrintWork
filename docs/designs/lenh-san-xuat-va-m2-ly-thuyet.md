@@ -89,24 +89,24 @@ Giải pháp đề xuất là một bản ghi lệnh dùng chung, có component,
 ## Technical Plan (Architecture)
 
 ```text
-[PrintWork Office]  Qt 5.15 Widgets          [PrintWork Workshop]  Qt 5.15 Widgets
-        |  HTTPS (REST)  + WSS                      |  HTTPS + WSS
-        +---------------------+   +-------------------+
-                              v   v
-              DSM reverse proxy (443, chứng chỉ wildcard)
-                              |
-                              v
-              Container: printwork-server (Rust, axum)
-                  |            |             |
-              SQLite        KDC 88        LDAP 389 (GSSAPI)
-              /data         (NAS)         (NAS)
+[PrintWork Client]  Qt 5.15 Widgets, một bộ cài
+        |  HTTPS (REST)  + WSS
+        v
+DSM reverse proxy (443, chứng chỉ wildcard)
+        |
+        v
+Container: printwork-server (Rust, axum)
+    |            |             |
+SQLite        KDC 88        LDAP 389 (GSSAPI)
+/data         (NAS)         (NAS)
 ```
 
 ### Client
 
-*   Hai app Qt 5.15 Widgets riêng, cùng thư viện dùng chung, cùng REST và WebSocket, cùng màn hình đăng nhập và cùng cách hiển thị m².
-*   **PrintWork Office** chạy ở văn phòng: tạo và sửa lệnh, nhập hoặc tách kích thước, xem m² khi nhập, phát hành, xem lịch sử trạng thái và ba mốc giao, báo cáo tháng và export CSV, XLSX, màn hình Settings cho quản lý.
-*   **PrintWork Workshop** chạy ở xưởng: nhận danh sách lệnh, mở chi tiết, mở đường dẫn file, đổi trạng thái, gửi ack đã nhận và đã xem. Không có tạo lệnh, báo cáo hay Settings.
+*   Một bộ cài duy nhất `PrintWork Client` bằng Qt 5.15 Widgets, cùng REST và WebSocket, cùng màn hình đăng nhập, cùng cách hiển thị m².
+*   Sau đăng nhập, server trả role; client chọn shell theo role, không cho người dùng chọn tay. `manager` và `coordinator` vào shell văn phòng, `operator` vào shell xưởng.
+*   **Shell văn phòng:** tạo và sửa lệnh, nhập hoặc tách kích thước, xem m² khi nhập, phát hành, xem lịch sử trạng thái và ba mốc giao, báo cáo tháng và export CSV, XLSX, màn hình Settings cho quản lý.
+*   **Shell xưởng:** nhận danh sách lệnh, mở chi tiết, mở đường dẫn file, đổi trạng thái, gửi ack đã nhận và đã xem. Không hiện tạo lệnh, báo cáo hay Settings.
 *   Quyền do server quyết theo OU; giao diện chỉ ẩn nút, gọi thẳng API vẫn bị từ chối.
 
 ### Prerequisites (spike bước 0)
@@ -221,7 +221,7 @@ Khóa ngoại từ `components`, `status_events`, `order_events`, `delivery_even
 *   Gọi `S = Σ(width_mm × length_mm × quantity)`, tính bằng `i128`, đơn vị mm². m² = `S / 1 000 000`, cm² = `S / 100`, mm² = `S`.
 *   Người dùng chọn đơn vị diện tích mm², cm² hoặc m², độc lập với đơn vị nhập. Số chữ số thập phân chọn từ 0 đến 6, mặc định 4. Làm tròn nửa lên đúng một lần trên tổng `S`, tại bước hiển thị hoặc export.
 *   Server là nguồn sự thật của con số. Client tính preview cùng công thức để hiện ngay khi nhập; khi hai bên lệch, client hiện giá trị của server và ghi cảnh báo; lệch lặp lại là lỗi phải sửa, không phải trạng thái bình thường.
-*   Hai implementation là lựa chọn có chủ đích: `m2-core` cho server, `apps/office/src/m2.cpp` cho client, cùng đọc `contracts/m2_vectors.json`. CI chạy cả hai trên cùng bộ vector và lệch là build fail. Preview đo trên máy xưởng, mục tiêu dưới 50 ms cho 20 component.
+*   Hai implementation là lựa chọn có chủ đích: `m2-core` cho server, `apps/client/src/m2.cpp` cho client, cùng đọc `contracts/m2_vectors.json`. CI chạy cả hai trên cùng bộ vector và lệch là build fail. Preview đo trên máy xưởng, mục tiêu dưới 50 ms cho 20 component.
 *   Ví dụ 560 × 222 mm, quantity 3: `S = 372 960` mm², m² `0,3730`, cm² `3 729,6000`, mm² `372 960,0000`.
 *   Test vector vàng là một file JSON dùng chung cho Rust và C++, mỗi dòng gồm đơn vị nhập, giá trị nhập, đơn vị diện tích, số chữ số và kết quả mong đợi, có cả ca nhiều component và ca làm tròn đúng biên nửa.
 
@@ -357,7 +357,7 @@ Khóa ngoại từ `components`, `status_events`, `order_events`, `delivery_even
 
 ## Non-Functional Requirements
 
-*   **Máy xưởng yếu.** Máy ở xưởng có 6 GB RAM và còn phải gánh phần mềm RIP. PrintWork Workshop phải nhẹ: không nhúng Chromium hay bất kỳ nhân trình duyệt nào, dùng Qt Widgets, không WebEngine, không CEF, không Electron; nạp lệnh theo trang để giữ RAM thấp. Ngân sách để đo: dưới 150 MB RAM khi mở danh sách lệnh.
+*   **Máy xưởng yếu.** Máy ở xưởng có 6 GB RAM và còn phải gánh phần mềm RIP. PrintWork Client phải nhẹ: không nhúng Chromium hay bất kỳ nhân trình duyệt nào, dùng Qt Widgets, không WebEngine, không CEF, không Electron; nạp lệnh theo trang để giữ RAM thấp. Ngân sách để đo: dưới 150 MB RAM khi mở danh sách lệnh, kể cả khi bộ cài có cả shell văn phòng.
 *   **Server gánh phần nặng.** Tính m², kiểm đường dẫn, lọc và sắp xếp dữ liệu nằm ở server. Client hiển thị, gửi command, và tính preview m² theo cùng công thức; server vẫn là nguồn sự thật.
 *   **Bảo mật.** Token lưu dạng hash; không lưu mật khẩu; endpoint đăng nhập công khai phải có giới hạn số lần thử và log.
 *   **Rollout và rollback.** Phát hành bằng cách thay image và restart container; rollback bằng image trước đó. Migration chạy khi khởi động, và phải có bản backup trước mỗi lần nâng version.
@@ -433,12 +433,12 @@ Khóa ngoại từ `components`, `status_events`, `order_events`, `delivery_even
 *   **Type / Scope**: Rust test.
 *   **Proposed Changes**: Đọc file JSON và so khớp toàn bộ vector.
 
-#### 9. `apps/office/src/m2.h`, `apps/office/src/m2.cpp` (Create)
+#### 9. `apps/client/src/m2.h`, `apps/client/src/m2.cpp` (Create)
 
 *   **Type / Scope**: C++ Qt module.
 *   **Proposed Changes**: Cài đặt C++ của cùng công thức, đọc cùng file vector.
 
-#### 10. `apps/office/tests/test_m2.cpp` (Create)
+#### 10. `apps/client/tests/test_m2.cpp` (Create)
 
 *   **Type / Scope**: QtTest.
 *   **Proposed Changes**: So khớp toàn bộ vector; lệch một dòng là chặn merge.
@@ -573,75 +573,75 @@ Khóa ngoại từ `components`, `status_events`, `order_events`, `delivery_even
 *   **Type / Scope**: Rust integration test.
 *   **Proposed Changes**: Chặn `..`, sai số đoạn, ngày sai định dạng, đuôi ngoài allowlist.
 
-#### 37. `apps/office/CMakeLists.txt` (Create)
+#### 37. `apps/client/CMakeLists.txt` (Create)
 
 *   **Type / Scope**: Qt build.
-*   **Proposed Changes**: Qt 5.15 Widgets, Network; liên kết `contracts/m2_vectors.json` vào test.
+*   **Proposed Changes**: Một binary duy nhất; Qt 5.15 Widgets, Network, WebSockets; build tối ưu cho Windows 7; liên kết `contracts/m2_vectors.json` vào test.
 
-#### 38. `apps/office/src/main.cpp` (Create)
+#### 38. `apps/client/src/main.cpp` (Create)
 
 *   **Type / Scope**: Qt application.
-*   **Proposed Changes**: Khởi động app, đọc settings, mở màn hình đăng nhập.
+*   **Proposed Changes**: Khởi động app, đọc settings cục bộ, kiểm `GET /api/version`, mở màn hình đăng nhập.
 
-#### 39. `apps/office/src/MainWindow.h`, `.cpp` (Create)
+#### 39. `apps/client/src/LoginWindow.h`, `.cpp` (Create)
 
 *   **Type / Scope**: Qt widget.
-*   **Proposed Changes**: Một trang liên tục cho tạo và phát hành lệnh.
+*   **Proposed Changes**: Đăng nhập, nhận role và token, chuyển cho MainWindow.
 
-#### 40. `apps/office/src/OrderEditor.h`, `.cpp` (Create)
+#### 40. `apps/client/src/MainWindow.h`, `.cpp` (Create)
+
+*   **Type / Scope**: Qt widget.
+*   **Proposed Changes**: Router theo role: manager và coordinator mở OfficeShell, operator mở WorkshopShell; hiện tên người dùng và phiên bản.
+
+#### 41. `apps/client/src/OfficeShell.h`, `.cpp` (Create)
+
+*   **Type / Scope**: Qt widget.
+*   **Proposed Changes**: Bố cục văn phòng: danh sách lệnh, OrderEditor, ComponentTable, ReportWindow, SettingsWindow; ẩn thành phần theo quyền.
+
+#### 42. `apps/client/src/WorkshopShell.h`, `.cpp` (Create)
+
+*   **Type / Scope**: Qt widget.
+*   **Proposed Changes**: Bố cục xưởng: danh sách lệnh chưa Done, OrderDetail, nút mở đường dẫn, nút đổi trạng thái, nạp theo trang.
+
+#### 43. `apps/client/src/OrderEditor.h`, `.cpp` (Create)
 
 *   **Type / Scope**: Qt widget.
 *   **Proposed Changes**: Nhập khách hàng, người phụ trách, ngày nhận; quản lý danh sách component.
 
-#### 41. `apps/office/src/ComponentTable.h`, `.cpp` (Create)
+#### 44. `apps/client/src/ComponentTable.h`, `.cpp` (Create)
 
 *   **Type / Scope**: Qt widget.
 *   **Proposed Changes**: Bảng component, tự tách kích thước từ tên file và cho sửa, chọn đơn vị nhập, hiện m², highlight lỗi tại field; khi nhập tay thì hiện cảnh báo và ô lý do bắt buộc với điều phối viên, ẩn với quản lý sản xuất.
 
-#### 42. `apps/office/src/ApiClient.h`, `.cpp` (Create)
+#### 45. `apps/client/src/OrderDetail.h`, `.cpp` (Create)
+
+*   **Type / Scope**: Qt widget.
+*   **Proposed Changes**: Chi tiết lệnh, danh sách component, nút mở đường dẫn lưu trữ, nút đổi trạng thái, lịch sử.
+
+#### 46. `apps/client/src/ReportWindow.h`, `.cpp` (Create)
+
+*   **Type / Scope**: Qt widget.
+*   **Proposed Changes**: Chọn tháng, xem tổng theo nhân viên, export CSV và XLSX; chỉ hiện với coordinator và manager.
+
+#### 47. `apps/client/src/SettingsWindow.h`, `.cpp` (Create)
+
+*   **Type / Scope**: Qt widget.
+*   **Proposed Changes**: Giờ dump và số bản giữ; chỉ manager sửa, ghi qua command `update_settings`.
+
+#### 48. `apps/client/src/ApiClient.h`, `.cpp` (Create)
 
 *   **Type / Scope**: Qt network.
-*   **Proposed Changes**: Gọi REST, gắn token, ánh xạ 409 thành thông báo trạng thái đã đổi.
+*   **Proposed Changes**: REST dùng chung, gắn token, gửi command kèm `command_id` và trạng thái mong đợi, ánh xạ 409 và 422 thành thông báo.
 
-#### 43. `apps/office/src/Settings.h`, `.cpp` (Create)
+#### 49. `apps/client/src/WsClient.h`, `.cpp` (Create)
+
+*   **Type / Scope**: Qt WebSocket.
+*   **Proposed Changes**: `QWebSocket`, ping pong 25 giây, backoff, xử lý `resume`, ack tự động và ack khi mở chi tiết.
+
+#### 50. `apps/client/src/Settings.h`, `.cpp` (Create)
 
 *   **Type / Scope**: Qt settings.
 *   **Proposed Changes**: Base URL, gốc đường dẫn file, đơn vị diện tích mặc định, số chữ số.
-
-#### 44. `apps/workshop/CMakeLists.txt` (Create)
-
-*   **Type / Scope**: Qt build.
-*   **Proposed Changes**: Qt 5.15 Widgets, Network, WebSockets; build tối ưu cho Windows 7.
-
-#### 45. `apps/workshop/src/main.cpp` (Create)
-
-*   **Type / Scope**: Qt application.
-*   **Proposed Changes**: Khởi động app, kiểm base URL đã cấu hình chưa, mở đăng nhập.
-
-#### 46. `apps/workshop/src/OrderList.h`, `.cpp` (Create)
-
-*   **Type / Scope**: Qt widget.
-*   **Proposed Changes**: Danh sách lệnh chưa Done, sắp theo hạn giao, nạp theo trang để giữ RAM thấp.
-
-#### 47. `apps/workshop/src/OrderDetail.h`, `.cpp` (Create)
-
-*   **Type / Scope**: Qt widget.
-*   **Proposed Changes**: Chi tiết lệnh, danh sách component, nút mở đường dẫn lưu trữ, nút đổi trạng thái.
-
-#### 48. `apps/workshop/src/ApiClient.h`, `.cpp` (Create)
-
-*   **Type / Scope**: Qt network.
-*   **Proposed Changes**: Gọi REST, gửi command kèm `command_id` và trạng thái mong đợi.
-
-#### 49. `apps/workshop/src/WsClient.h`, `.cpp` (Create)
-
-*   **Type / Scope**: Qt WebSocket.
-*   **Proposed Changes**: `QWebSocket`, ping pong, backoff, xử lý `resume`, ack tự động và ack khi mở chi tiết.
-
-#### 50. `apps/workshop/src/Settings.h`, `.cpp` (Create)
-
-*   **Type / Scope**: Qt settings.
-*   **Proposed Changes**: Base URL và gốc đường dẫn file theo máy.
 
 #### 51. `container/Dockerfile` (Create)
 
@@ -676,7 +676,7 @@ Khóa ngoại từ `components`, `status_events`, `order_events`, `delivery_even
 #### 57. `server/src/reports.rs` (Create)
 
 *   **Type / Scope**: Module.
-*   **Proposed Changes**: Tổng hợp lệnh `done` theo tháng và theo `assignee_username`; tính tổng m² bằng cùng hàm với màn hình lệnh; trả cấu trúc cho API và export.
+*   **Proposed Changes**: Tổng hợp từ `status_events` lần vào `done` trong tháng, nhóm theo `assignee_username`; tính tổng m² bằng cùng hàm với màn hình lệnh; trả cấu trúc cho API và export.
 
 #### 58. `server/src/export.rs` (Create)
 
@@ -698,10 +698,10 @@ Khóa ngoại từ `components`, `status_events`, `order_events`, `delivery_even
 *   **Type / Scope**: Route.
 *   **Proposed Changes**: `GET /api/settings` cho mọi role đã đăng nhập. Ghi cài đặt đi qua command `update_settings` tại `/api/commands` và ghi `audit.log`, chỉ manager; trả 422 khi giá trị không hợp lệ.
 
-#### 62. `office/src/report_window.cpp` và `office/src/settings_window.cpp` (Create)
+#### 62. `apps/client/tests/test_shell_routing.cpp` (Create)
 
-*   **Type / Scope**: UI.
-*   **Proposed Changes**: Màn hình báo cáo tháng có chọn tháng và nút export CSV, XLSX; màn hình Settings cho manager đặt giờ backup và số bản giữ.
+*   **Type / Scope**: QtTest.
+*   **Proposed Changes**: Kiểm router theo role: manager và coordinator mở shell văn phòng, operator mở shell xưởng; role lạ bị từ chối.
 
 #### 63. `server/src/routes/version.rs` (Create)
 
@@ -713,6 +713,7 @@ Khóa ngoại từ `components`, `status_events`, `order_events`, `delivery_even
 *   **Compilation/Build**: `cargo build --workspace` và `cmake --build build`; build lại trong Dockerfile.
 *   **Unit Tests**: `cargo test --workspace` và `ctest` cho hai app Qt.
 *   **m² hai implementation**: cùng bộ `contracts/m2_vectors.json`; `cargo test -p m2-core` và QtTest của office phải cho cùng kết quả, lệch một dòng là fail. Đo preview trên máy xưởng, mục tiêu dưới 50 ms cho 20 component.
+*   **Điều hướng theo role**: đăng nhập bằng tài khoản ba OU; manager và coordinator phải vào shell văn phòng, operator vào shell xưởng, role lạ bị từ chối; operator gọi API tạo lệnh phải nhận 403.
 *   **Static Analysis & Linting**: `cargo clippy -- -D warnings`; Qt build với `-Wall -Wextra`.
 *   **Test Coverage Requirement**: mọi nhánh xử lý lỗi của command, ack và đường dẫn phải có test; không đặt con số phần trăm khi chưa có hạ tầng đo.
 *   **E2E/Integration**: test dựng SQLite tạm, chạy trọn luồng tạo lệnh, phát hành, đẩy, ack, đổi trạng thái, đọc lại; cộng phép đo tay trên hai máy thật.
