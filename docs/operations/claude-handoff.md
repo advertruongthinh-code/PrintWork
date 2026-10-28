@@ -1,93 +1,112 @@
 ---
-title: Bàn giao cấu hình MCP và skill cho Claude
+title: Bàn giao cấu hình MCP và skill dùng chung cho Claude
 date: 2026-10-28
 status: active
 ---
 
-# Bàn giao cấu hình MCP và skill cho Claude
+# Bàn giao cấu hình MCP và skill dùng chung cho Claude
 
-File này để dán vào Claude khi quota được mở lại. Mục đích: Claude vào đúng trạng thái chung, không tự sửa cấu hình dùng chung, không phá project khác.
+Dán nguyên file này vào Claude sau khi quota được mở lại. Mục đích: Claude vào đúng trạng thái dùng chung với Codex và DSH, không sửa cấu hình gốc, không phá project khác.
 
 ## Bối cảnh
 
-Ngày 2026-10-28, agent DSH chuẩn hóa agent stack dùng chung cho ba client: Claude, Codex và DSH. Claude đang hết quota nên chưa chạy phần của mình. Codex đã xong. DSH chờ mount bridge.
+PrintWork đang trong giai đoạn discovery và chuẩn hóa tooling, chưa có application code. Ngày 2026-10-28, agent DSH đã dựng agent stack dùng chung cho ba client: Claude, Codex, DSH. Codex và DSH đã kiểm chứng chạy được. Claude chưa chạy vì hết quota.
 
-## Trạng thái chung đã xong
+Trước khi bắt đầu, biết ba mốc sau:
 
-| Thành phần | Trạng thái | Bằng chứng |
+- Repo đã đóng băng: commit `b2248c5`, tag `pre-nuke-2026-10-28`, đã push lên origin.
+- Backup toàn bộ repo trước nuke: `E:\PrintWork-backup\printwork-pre-nuke-20261028.tar.gz`, 187,9 MB, có `.git`.
+- Dữ liệu tham chiếu 1,89 GB đã chuyển khỏi repo sang `E:\PrintWork-data\ref`.
+
+## Trạng thái chung đã kiểm chứng
+
+| Thành phần | Giá trị | Bằng chứng |
 | --- | --- | --- |
-| Kho skill chuẩn | `C:\Users\halal\.agents\skills`, 59 skill có `SKILL.md` | đếm thư mục |
-| Codex thấy skill | 75 thư mục, gồm 59 junction mới | `C:\Users\halal\.codex\skills` |
-| `i-have-adhd` | bỏ `disable-model-invocation`, đã gọi được ở DSH | catalog phiên DSH có skill này |
-| Graphify MCP ở Codex | enabled | `codex mcp list` |
-| Serena MCP ở Codex | enabled, khởi động được | `serena` 1.7.0, project root `E:\PrintWork` |
-| chrome-devtools MCP ở Codex | enabled | `codex mcp list` |
-| Wrapper chung | `C:\Users\halal\.codex\tooling\bin\mcp.ps1` đã thêm runtime path, UTF-8, kiểm tra phiên bản Serena | backup tại `mcp.ps1.bak-20261028` |
-| Codex config | append 2 mục MCP | backup tại `config.toml.bak-20261028` |
+| Kho skill chuẩn | `C:\Users\halal\.agents\skills`, 58 thư mục có `SKILL.md` | đếm thư mục |
+| Wrapper MCP dùng chung | `C:\Users\halal\.codex\tooling\bin\mcp.ps1`, tham số `serena`, `graphify`, `chrome-devtools` | file tồn tại, `verify` của repo dùng nó |
+| Graphify | 0.9.97, MCP 10 tool | `graph_stats` trả 251 node, 320 edge, 24 community, commit khớp HEAD |
+| Serena | 2.1.0, 23 tool | `find_symbol`, `replace_symbol_body`, `search_for_pattern` |
+| chrome-devtools-mcp | 1.12.0, 32 tool | `list_pages`, `take_snapshot`, `performance_start_trace` |
+| Impeccable | 4.8.0 | gói skill trong cùng kho chuẩn |
+| Codex | thấy 3 MCP, 74 skill | `codex mcp list`, đếm thư mục |
+| DSH | thấy 3 MCP, 58 skill | tool `mcp__graphify__*`, `mcp__serena__*`, `mcp__chrome-devtools__*` |
+
+Ghép nối skill: `~/.agents/skills` là nguồn duy nhất. Codex nhận qua junction trong `~/.codex/skills`. Claude nhận qua junction trong `~/.claude/skills`.
 
 ## Claude cần làm
 
 ### Bước 1, kiểm tra skill
 
-Chạy:
-
 ```powershell
-Get-ChildItem "$env:USERPROFILE\.claude\skills" -Directory | Measure-Object
+Get-ChildItem "$env:USERPROFILE\.claude\skills" -Directory |
+  Where-Object { Test-Path (Join-Path $_.FullName 'SKILL.md') } |
+  Measure-Object
 ```
 
-Kỳ vọng: 24 thư mục, trong đó `agent-skills`, `caveman`, `i-have-adhd`, `impeccable`, `ponytail` là junction về `C:\Users\halal\.claude\agent-tools\src`.
+Kỳ vọng: khoảng 48, gồm `agent-skills`, `caveman`, `i-have-adhd`, `impeccable`, `ponytail`, `graphify`. Mục nào là junction thì đúng; mục nào là bản copy thì thay bằng junction.
 
-Nếu thiếu, tạo junction thay vì copy:
+Tạo junction còn thiếu, ví dụ:
 
 ```powershell
-New-Item -ItemType Junction -Path "$env:USERPROFILE\.claude\skills\i-have-adhd" -Target "$env:USERPROFILE\.agents\skills\i-have-adhd"
+$src = "$env:USERPROFILE\.agents\skills"
+$dst = "$env:USERPROFILE\.claude\skills"
+foreach ($n in 'agent-skills','caveman','i-have-adhd','impeccable','ponytail','graphify') {
+  $target = Join-Path $dst $n
+  if (-not (Test-Path $target)) {
+    New-Item -ItemType Junction -Path $target -Target (Join-Path $src $n) | Out-Null
+  }
+}
 ```
 
-Làm tương tự cho `caveman`, `ponytail`, `impeccable`, `graphify`, `agent-skills`.
+Không copy nội dung skill vào `~/.claude/skills`. Copy sẽ trôi so với kho chuẩn.
 
 ### Bước 2, kiểm tra MCP
-
-Chạy:
 
 ```powershell
 claude mcp list
 ```
 
-Kỳ vọng thấy `graphify` ở trạng thái Connected. Nếu thiếu `serena` hoặc `chrome-devtools`, thêm bằng lệnh sau, dùng đúng wrapper chung:
+Kỳ vọng: `graphify` ở trạng thái Connected. Nếu thiếu `serena` hoặc `chrome-devtools`, thêm bằng wrapper chung, scope user:
 
 ```powershell
 claude mcp add --scope user serena -- pwsh -NoProfile -ExecutionPolicy Bypass -File "C:\Users\halal\.codex\tooling\bin\mcp.ps1" serena
 claude mcp add --scope user chrome-devtools -- pwsh -NoProfile -ExecutionPolicy Bypass -File "C:\Users\halal\.codex\tooling\bin\mcp.ps1" chrome-devtools
 ```
 
-Không dùng lệnh khởi động riêng, không trỏ thẳng vào `serena.exe`.
+Không trỏ thẳng vào `serena.exe`. Không tự viết lệnh khởi động mới, vì wrapper đã lo PATH, UTF-8, preflight và tìm runtime Node.
 
-### Bước 3, Notion
+### Bước 3, xác nhận và báo lại
 
-Claude đã có connector `claude.ai Notion` ở tầng tài khoản. Không cấu hình lại. Notion của PrintWork sẽ chuyển sang workspace riêng; khi có, dùng connector đó và chỉ đọc.
+| Kiểm tra | Lệnh | Đạt khi |
+| --- | --- | --- |
+| Ba MCP | `claude mcp list` | graphify Connected; serena và chrome-devtools có mặt |
+| Skill | đếm thư mục có `SKILL.md` trong `~/.claude/skills` | từ 48 trở lên, không có bản copy trùng |
+| Không phá project khác | mở project Trường Thịnh Website, chạy verify của project đó | kết quả như trước 2026-10-28 |
+| Repo PrintWork | `git -C E:\PrintWork status -sb` | sạch, nhánh `main` khớp origin |
 
 ## Việc Claude không được làm
 
 1. Không sửa `C:\Users\halal\.codex\tooling\bin\mcp.ps1`. File này dùng chung cho mọi project.
 2. Không sửa `C:\Users\halal\.codex\config.toml`.
-3. Không xóa hoặc ghi đè junction trong `~/.claude/skills`.
-4. Không xóa skill trong `~/.agents/skills`. Đó là kho chuẩn của cả ba client.
-5. Không tạo lại integration Notion, không đổi token.
-6. Không chạy `dsh plugin` hoặc sửa profile DSH.
-
-## Kiểm chứng sau khi Claude xong
-
-| Kiểm tra | Lệnh | Đạt khi |
-| --- | --- | --- |
-| Skill | đếm thư mục `~/.claude/skills` | ít nhất 24, có 5 junction đúng đích |
-| MCP | `claude mcp list` | graphify Connected, serena và chrome-devtools có mặt |
-| Không phá project khác | mở Trường Thịnh Website, chạy verify của project đó | kết quả như trước 2026-10-28 |
+3. Không sửa `C:\Users\halal\.dsh\profiles\desktop\cordis.patch.yml` hoặc bản của profile web.
+4. Không xóa hay ghi đè thư mục trong `~/.agents/skills`; đó là kho chuẩn.
+5. Không cài lại skill bằng cách copy từ repo khác.
+6. Không kết nối lại Notion cho PrintWork; nội dung đã xuất về `docs/notion-export/`.
+7. Không chạy `dsh plugin` hoặc tạo workspace Notion mới.
 
 ## Rollback
 
-- Xóa junction sai bằng `Remove-Item` trên junction, không dùng `-Recurse` vào đích.
-- Gỡ MCP vừa thêm bằng `claude mcp remove <name>`.
-- Khôi phục wrapper và config từ file `.bak-20261028` nếu cần.
+| Việc | Cách |
+| --- | --- |
+| Gỡ MCP vừa thêm | `claude mcp remove serena` hoặc `claude mcp remove chrome-devtools` |
+| Junction sai | `Remove-Item <junction>` không kèm `-Recurse`, để không xóa đích |
+| Wrapper hỏng | khôi phục `mcp.ps1.bak-20261028` cùng thư mục |
+| Codex config hỏng | khôi phục `config.toml.bak-20261028` |
+| DSH patch hỏng | khôi phục `cordis.patch.yml.bak-20261028` trong profile tương ứng |
+
+## Ghi chú về Notion
+
+Toàn bộ object PrintWork trên Notion đã archive ngày 2026-10-28: project row, Plans, Tasks, workspace page và card discovery. Bản xuất nằm trong `docs/notion-export/`, gồm 5 tệp và index. Không dùng Notion làm nguồn chuẩn nữa cho tới khi owner tạo workspace riêng.
 
 ## Chú giải thuật ngữ
 
