@@ -92,8 +92,8 @@ Không cài thêm MCP hay runtime cho project. Sửa file global phải hỏi ow
 
 ## Dùng tool nào
 
-1. Cloud Graphify: câu hỏi graph-modeled về symbol, call, dependency, test, blast radius, purpose hoặc docs. Kiểm `graph_stats.freshness.commit` trước khi tin.
-2. Local Graphify: fallback khi cloud lỗi, hết quota, index lệch, thiếu tool hoặc câu hỏi chạm code chưa commit. Chạy `graphify update` trước.
+1. Cloud Graphify trước: câu hỏi graph-modeled về symbol, call, dependency, test, blast radius, purpose hoặc docs. Kiểm `graph_stats.freshness.commit` trước khi tin.
+2. Local Graphify: fallback khi cloud lỗi, hết quota, index lệch, thiếu tool, câu hỏi chạm code chưa commit, hoặc owner chỉ định local. Chạy `graphify update` trước. Owner chỉ định cloud thì thử cloud, lỗi thì báo, không tự fallback.
 3. Serena: chốt symbol, reference, diagnostics và edit sau khi Graphify chỉ ra file.
 4. Chrome: UI thật.
 5. Grep/read: literal, comment, file không index, hoặc file đã định vị.

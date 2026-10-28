@@ -19,7 +19,7 @@
 - Quyết định owner đã chốt trong phiên: ba trạng thái ở cấp lệnh; SQLite thay PostgreSQL; server chạy trong container trên NAS; đăng nhập bằng tài khoản domain trên NAS; file trong `SanXuat` bị worker dọn định kỳ hai tuần một lần; đường dẫn file lưu tương đối.
 - Quyết định còn mở trước khi viết design: không còn. D4, D7, D8, D18 đã chốt trong phiên.
 - Agent stack: graphify 0.9.97, serena 2.1.0, chrome-devtools 1.12.0, wrapper `C:\Users\halal\.codex\tooling\bin\mcp.ps1`, kho skill `C:\Users\halal\.agents\skills`.
-- Playbook: [agent-playbook](operations/agent-playbook.md); Cloud primary ở Codex/Claude, local fallback; DSH có `graphify` local và `graphify-cloud`.
+- Playbook: [agent-playbook](operations/agent-playbook.md); Cloud first, local fallback khi cloud lỗi hoặc owner chỉ định local; DSH có `graphify` local và `graphify-cloud`.
 - DSH cloud: process connected, `list_mcp_resources` OK; tool call lỗi `missing required resultType` (protocol 2026-07-28), nên chưa dùng được. Codex cloud chạy được.
 - Cloud: PrintWork index `ff94c08`, 56 node tại lần kiểm; local 315 node/414 edge tại `ff94c08`; TruongThinhWebsite ready 1.888 node.
 - Codex CLI: `graphify` local và `graphify-cloud` gọi được; skill 75. Claude 48 theo handoff.

@@ -50,11 +50,11 @@ Phải hỏi trước:
 
 ## Khảo sát codebase
 
-- Graphify Cloud là nguồn chính; Local OSS là fallback; Serena chốt symbol, reference, diagnostics.
+- Cloud Graphify là nguồn đầu tiên; Local OSS là fallback khi cloud lỗi, hết quota, thiếu tool, index lệch, dữ liệu nhạy cảm, hoặc owner chỉ định local. Owner chỉ định cloud thì không tự fallback; báo lỗi.
 - Dùng Graphify trước grep hoặc đọc file cho định nghĩa symbol, call, dependency, test, blast radius. Grep/read chỉ cho literal, comment, file không index, hoặc file đã định vị.
 - Trước cloud: so `graph_stats.freshness.commit` với HEAD. Lệch hoặc `not_started`: cloud là snapshot cũ; dùng local cho code hiện tại.
 - Trước local: chạy `graphify update`; không dựa vào fingerprint.
-- Fallback khi cloud lỗi, hết quota, thiếu tool, index lệch, hoặc dữ liệu nhạy cảm. Ghi nguồn và commit.
+- Thử cloud một lần mỗi survey; lỗi thì dùng local cho phần còn lại, trừ khi owner yêu cầu thử lại. Ghi nguồn, commit và lý do fallback.
 - Cloud gửi code ra ngoài máy; chỉ dùng cho repo owner cho phép.
 
 ## Khi nào một việc xong

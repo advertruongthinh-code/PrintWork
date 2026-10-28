@@ -128,7 +128,7 @@ DSH đang dùng profile `desktop` (không phải `web`). `graphify` local chạy
 2. Graphify trước grep cho symbol, call, dependency, test, blast radius.
 3. Serena chốt declaration, reference, diagnostics, edit.
 4. Grep/read chỉ cho literal, comment, file không index, hoặc file đã định vị.
-5. Cloud lỗi/lệch → local `graphify update` → local MCP/CLI → Serena; ghi nguồn và lý do fallback.
+5. Cloud lỗi/lệch → local `graphify update` → local MCP/CLI → Serena; ghi nguồn và lý do fallback. Owner chỉ định local thì bỏ cloud; owner chỉ định cloud thì không tự fallback, báo lỗi.
 
 Cloud gửi code ra ngoài máy; chỉ dùng cho repo owner đã cho phép. Dữ liệu nhạy cảm ở local.
 

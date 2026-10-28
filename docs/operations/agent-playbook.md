@@ -4,12 +4,12 @@ Cách chọn nguồn, tool và skill cho PrintWork. Rule ngắn ở [AGENTS](../
 
 ## 1. Thứ tự nguồn
 
-1. Graphify Cloud là nguồn chính cho câu hỏi đã có trong graph index: định nghĩa symbol, call, dependency, test, blast radius, purpose và docs.
-2. Graphify Local OSS là fallback khi cloud lỗi, hết quota, index lệch HEAD, thiếu tool, hoặc câu hỏi chạm code chưa commit.
+1. Graphify Cloud là nguồn đầu tiên cho câu hỏi đã có trong graph index: định nghĩa symbol, call, dependency, test, blast radius, purpose và docs.
+2. Graphify Local OSS là fallback khi cloud lỗi, hết quota, index lệch HEAD, thiếu tool, câu hỏi chạm code chưa commit, hoặc owner chỉ định local. Owner chỉ định cloud thì thử cloud; lỗi thì báo, không tự fallback.
 3. Serena chốt symbol, reference, diagnostics và edit trên working tree.
 4. `grep` hoặc đọc file chỉ cho literal string, comment, file không được index, hoặc file đã được Graphify/Serena chỉ ra.
 
-Không dùng `grep` trước Graphify cho câu hỏi mà graph đã mô hình. Không dùng cloud cho code chưa commit.
+Không dùng `grep` trước Graphify cho câu hỏi mà graph đã mô hình. Không dùng cloud cho code chưa commit. Thử cloud một lần mỗi survey; lỗi thì local cho phần còn lại, trừ khi owner yêu cầu thử lại.
 
 ## 2. Ba nguồn
 
@@ -28,6 +28,9 @@ Không dùng `grep` trước Graphify cho câu hỏi mà graph đã mô hình. K
 | `graph_stats.freshness.commit` khác HEAD | Cloud là snapshot cũ; local cho code hiện tại |
 | Tool cloud không có | Dùng local tương ứng, hoặc Serena |
 | Code chưa commit, dữ liệu nhạy cảm | Local hoặc Serena; không cloud |
+| Owner chỉ định local | Bỏ cloud, dùng local |
+| Owner chỉ định cloud | Thử cloud; lỗi thì báo, không tự fallback |
+| Cloud tool call lỗi `resultType` | Local trong DSH; cloud qua Codex |
 | Local update/guard fail | Dừng, báo lỗi; không đoán |
 | Cả cloud và local fail | Báo nguyên văn lỗi; không dùng snapshot cũ như fact |
 
