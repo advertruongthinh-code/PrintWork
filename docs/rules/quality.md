@@ -1,43 +1,46 @@
 # Quality rule
 
-## Evidence trước khi báo xong
+## Khi nào xong
 
-- Mỗi claim phải có bằng chứng: lệnh đã chạy, output, đường dẫn file, hoặc test.
-- Không nói "đã xong" khi chưa chạy gate.
-- Khi lệnh fail, ghi nguyên dòng lỗi quyết định, không tóm tắt mơ hồ.
-
-## Gate bắt buộc
-
-Chạy trước khi báo hoàn thành:
+Điều kiện xong do skill `using-agent-skills` quyết, cộng gate của repo:
 
 ```powershell
 pwsh -File scripts/tooling/verify.ps1
 ```
 
-Điều kiện đạt: exit 0. Nếu fail, nêu tên check fail và lỗi gốc, không sửa test để che lỗi.
+Đạt khi exit 0. Không sửa test để né lỗi. Nếu hợp đồng kiểm chứng đổi thì ghi rõ là đổi hợp đồng và cập nhật test tương ứng.
 
-Nếu chính sách dự án đổi, sửa test cho khớp hợp đồng mới thì phải nói rõ đó là thay đổi hợp đồng, không phải né lỗi.
+## Evidence
 
-## Git
+- Mỗi claim cần bằng chứng: lệnh đã chạy, output, đường dẫn file hoặc test.
+- Khi lệnh fail, trích dòng lỗi quyết định, không tóm tắt mơ hồ.
+- Không nhận đã kiểm chứng khi mới đọc code.
 
-- Commit nhỏ, thông điệp Conventional Commits, tiếng English.
-- Trước thao tác phá hủy: commit, tag, push, rồi mới xóa.
-- Không sửa lịch sử Git đã push của project khác.
-- Không stage thay đổi ngoài phạm vi task.
+## Commit
 
-## Handoff
+- Commit nhỏ, Conventional Commits, tiếng English.
+- Trước thao tác phá hủy: commit, tag, push rồi mới xóa.
+- Không sửa lịch sử Git đã push.
+- Không stage thay đổi ngoài phạm vi việc.
 
-Handoff gồm: file đã đổi, hành vi quan sát được, lệnh đã chạy, kết quả, blocker, việc owner cần quyết, và một next action dưới 2 phút.
+## Handoff cuối phiên
+
+1. `docs/STATE.md` phản ánh trạng thái thật.
+2. Commit đã push.
+3. Card Notion cập nhật trạng thái và next action.
+4. Đoạn handoff ngắn trong card: đã làm, đang dở, chặn ở đâu.
+
+Báo cáo trong `docs/reports/` chỉ khi có quyết định hoặc kiểm chứng đáng giữ lâu.
 
 ## Báo lỗi trung thực
 
-- Lỗi do môi trường và lỗi do thay đổi của mình phải phân biệt rõ.
-- Không nhận là đã kiểm chứng khi mới chỉ đọc code.
-- Không giấu phần chưa làm. Ghi rõ phần bỏ dở và lý do.
+- Phân biệt lỗi môi trường với lỗi do thay đổi của mình.
+- Không giấu phần chưa làm; ghi rõ phần bỏ dở và lý do.
+- Không bịa kết quả chạy thử.
 
 ## Chú giải thuật ngữ
 
-- **gate**: bước kiểm chứng bắt buộc trước khi báo hoàn thành.
-- **handoff**: bàn giao trạng thái, evidence và việc còn lại.
-- **Conventional Commits**: quy ước đặt thông điệp commit theo loại thay đổi.
+- **gate**: bước kiểm chứng bắt buộc trước khi báo xong.
+- **handoff**: đoạn bàn giao để agent khác tiếp việc.
 - **evidence**: bằng chứng tái lập được.
+- **Conventional Commits**: quy ước đặt thông điệp commit theo loại thay đổi.

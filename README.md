@@ -1,53 +1,40 @@
 # PrintWork
 
-PrintWork là workspace tooling-first cho plugin và ứng dụng hỗ trợ thiết kế, triển khai kỹ thuật và sản xuất đồ gỗ nội thất dạng tấm. Hiện chưa có application code hoặc product spec đã chấp nhận.
+PrintWork xây plugin và ứng dụng cho workflow sản xuất đồ gỗ nội thất dạng tấm: từ SketchUp, Blender, 3ds Max và AI; qua CAD/CAM; đến CNC, BOM và báo giá.
 
-## Chạy trên máy Windows mới
+Trạng thái hiện tại: chưa có application code, spec hay PRD. Domain sản phẩm đang xung đột giữa hai nguồn: mô tả đồ gỗ ở trên và một card discovery cũ mô tả hệ thống lệnh sản xuất cho in ấn. Owner chưa chốt, xem [STATE](docs/STATE.md).
 
-Máy cần Git, Codex và user-global agent stack đã được quản lý. Repository không tự cài skill, MCP hoặc runtime.
+## Bắt đầu
 
-~~~powershell
-git clone <github-repository-url> PrintWork
+Máy cần Git và agent stack đã cấu hình ở user-global: wrapper MCP `C:\Users\halal\.codex\tooling\bin\mcp.ps1`, kho skill `C:\Users\halal\.agents\skills`. Repo không tự cài skill, MCP hay runtime.
+
+```powershell
+git clone https://github.com/advertruongthinh-code/PrintWork.git PrintWork
 cd PrintWork
-powershell -ExecutionPolicy Bypass -File .\scripts\tooling\bootstrap.ps1
-powershell -ExecutionPolicy Bypass -File .\scripts\tooling\verify.ps1
-~~~
+pwsh -File scripts/tooling/bootstrap.ps1
+pwsh -File scripts/tooling/verify.ps1
+```
 
-Bootstrap chỉ kiểm tra global stack, cài Graphify Git hooks chính thức và đồng bộ Serena language theo extension thực tế. Nếu global dependency thiếu, nó dừng với lỗi rõ ràng thay vì cài bản project-local.
+`verify.ps1` phải exit 0 trước khi báo hoàn thành bất kỳ việc gì.
 
-## Terminal runbook
+## Dành cho agent
 
-~~~powershell
-# Kiểm tra toàn bộ portable tooling và global MCP
-powershell -ExecutionPolicy Bypass -File .\scripts\tooling\doctor.ps1 -Mcp
+Đọc [AGENTS.md](AGENTS.md) trước khi làm. Ba file rule: [core](docs/rules/core.md), [workflow](docs/rules/workflow.md), [quality](docs/rules/quality.md).
 
-# Đồng bộ Serena sau khi thay đổi loại file trong project
-powershell -ExecutionPolicy Bypass -File .\scripts\tooling\sync-serena-languages.ps1 -Apply
+## Tài liệu
 
-# Truy vấn structural graph; không tạo semantic index
-powershell -ExecutionPolicy Bypass -File .\scripts\tooling\invoke-graphify.ps1 query "tooling architecture"
-
-# Kiểm tra upstream theo chế độ notify-only
-powershell -ExecutionPolicy Bypass -File .\scripts\tooling\check-updates.ps1 -Online
-~~~
-
-Trong VS Code, dùng task **Tooling Watch** để chạy Graphify watcher và Serena language watcher. Watcher chỉ chạy structural update; semantic extraction luôn cần yêu cầu rõ của owner.
-
-## Tài liệu local
-
-- [Trạng thái repository](docs/STATE.md)
-- [Runbook tooling](docs/operations/tooling.md)
-- [Biên bản intent và bàn giao discovery](docs/discovery/intent.md)
-
-Toàn bộ discovery, draft, công việc, ưu tiên, blocker và evidence lưu local. Bản nháp chưa xác nhận không phải spec đã chấp nhận.
-
-## Bắt đầu discovery
-
-Đọc [biên bản intent](docs/discovery/intent.md). Khi owner tiếp tục interview, dùng **interview-me**, hỏi từng câu và ghi câu trả lời local. Chỉ tạo product spec sau khi owner xác nhận intent và thin slice đầu tiên.
+| Tài liệu | Nội dung |
+| --- | --- |
+| [docs/STATE.md](docs/STATE.md) | Snapshot trạng thái, blocker, next action |
+| [docs/rules/](docs/rules/core.md) | Luật vận hành cho agent |
+| [docs/discovery/intent.md](docs/discovery/intent.md) | Biên bản intent và câu hỏi mở |
+| [docs/operations/tooling.md](docs/operations/tooling.md) | Runbook tooling |
+| [docs/operations/claude-handoff.md](docs/operations/claude-handoff.md) | Bàn giao cấu hình MCP và skill cho Claude |
+| [docs/archive/notion-export/index.md](docs/archive/notion-export/index.md) | Bản xuất Notion cũ, chỉ để truy |
 
 ## Chú giải thuật ngữ
 
-- **agent stack**: tập công cụ và quy ước tác nhân dùng chung.
-- **evidence**: bằng chứng có thể kiểm chứng lại.
-- **semantic extraction**: trích xuất ngữ nghĩa bằng model; không phải structural update.
-- **watcher**: tiến trình theo dõi thay đổi để kích hoạt cập nhật.
+- **agent stack**: bộ tool và skill dùng chung cho Claude, Codex và DSH.
+- **domain**: miền sản phẩm cụ thể của PrintWork.
+- **gate**: bước kiểm chứng bắt buộc trước khi báo hoàn thành.
+- **SSoT**: single source of truth, nguồn chuẩn duy nhất cho một loại dữ liệu.

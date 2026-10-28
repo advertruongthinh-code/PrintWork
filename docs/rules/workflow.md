@@ -1,43 +1,51 @@
 # Workflow rule
 
+## Notion là SSoT cho công việc
+
+- Backlog, ưu tiên, trạng thái, card và plan đều nằm trên Notion.
+- Notion không truy cập được, hoặc chưa có workspace: dừng việc queue. Chỉ làm việc owner giao trực tiếp trong phiên.
+- Không tự tạo workspace, không tự đổi schema dùng chung, không chép nội dung đã duyệt từ Git sang Notion.
+- Nội dung đã duyệt: spec, ADR, rule, evidence thuộc Git.
+
+## Ngưỡng plan
+
+| Quy mô viết tay | Bắt buộc |
+| --- | --- |
+| Dưới 200 dòng | Không cần card; vẫn phải có vết: commit, dòng trong card liên quan hoặc mục nhật ký |
+| Từ 200 dòng | Phải có card Notion; card chính là plan chi tiết |
+| Trên 1000 dòng, hoặc đổi schema, hoặc không revert được | Card đầy đủ: bối cảnh, estimate, chia lô, checkpoint, rủi ro, sổ quyết định |
+
+Card theo chuẩn `using-agent-skills`: mục tiêu, phạm vi và ngoài phạm vi, các bước có điều kiện đạt, checkpoint, rủi ro. Trạng thái card do owner duyệt, agent không tự đổi từ draft sang approved.
+
+## Bàn giao giữa các agent
+
+- Không agent nào là agent chính. Ba client luân phiên theo phiên owner mở.
+- Không gọi agent hệ khác: không `codex exec`, không spawn Claude, không tự mở subagent khác hệ. Chỉ owner yêu cầu thì mới làm.
+- Phối hợp qua file trong repo và qua owner. Mỗi phiên để lại: STATE, commit, card, handoff ngắn.
+
 ## Agent stack dùng chung
 
-Ba client dùng cùng một bộ tool, cấu hình ở user-global scope, không nằm trong repo:
-
-| Thành phần | Đường dẫn hoặc cách dùng | Version |
+| Thành phần | Cách dùng | Version |
 | --- | --- | --- |
-| Wrapper MCP | `C:\Users\halal\.codex\tooling\bin\mcp.ps1`, tham số `graphify`, `serena`, `chrome-devtools` | file dùng chung |
-| Graphify | MCP tool `mcp__graphify__*` ở DSH, `graphify` ở Codex và Claude | 0.9.97 |
-| Serena | MCP tool `mcp__serena__*` | 2.1.0 |
-| chrome-devtools | MCP tool `mcp__chrome-devtools__*` | 1.12.0 |
-| Kho skill chuẩn | `C:\Users\halal\.agents\skills` | 58 skill |
-| Claude, Codex | nhận skill qua junction tới kho chuẩn | — |
+| Wrapper MCP | `C:\Users\halal\.codex\tooling\bin\mcp.ps1` với `graphify`, `serena`, `chrome-devtools` | dùng chung |
+| Graphify | `mcp__graphify__*` ở DSH, `graphify` ở Codex và Claude | 0.9.97 |
+| Serena | `mcp__serena__*` | 2.1.0 |
+| chrome-devtools | `mcp__chrome-devtools__*` | 1.12.0 |
+| Kho skill | `C:\Users\halal\.agents\skills` | 58 skill |
 
-Không cài thêm runtime hay MCP riêng cho project. Không sửa file global khi chưa có lệnh rõ của owner.
+Không cài thêm MCP hay runtime cho project. Sửa file global phải hỏi owner.
 
-## Khi nào dùng tool nào
+## Dùng tool nào
 
-1. Câu hỏi về cấu trúc, quan hệ file, blast radius: gọi Graphify trước.
-2. Cần đúng symbol, reference, refactor: dùng Serena.
-3. Cần kiểm tra UI thật trong Chrome: dùng chrome-devtools.
-4. Việc chỉ đọc vài file đã biết đường dẫn: đọc trực tiếp, không gọi MCP.
-
-## Plan và work item
-
-- Việc dưới 200 dòng viết tay: một dòng trong [docs/work/backlog.md](../work/backlog.md), không tạo plan.
-- Việc 200 đến 1000 dòng: plan ngắn, gồm mục tiêu, các bước có điều kiện đạt, checkpoint.
-- Việc trên 1000 dòng, hoặc đổi schema, hoặc không revert được: plan đầy đủ, gồm bối cảnh, estimate, chia lô, rủi ro, sổ quyết định.
-- Plan có thể nằm ở Notion khi owner mở workspace riêng, nhưng bản đã duyệt phải có trong repo.
-- Agent không tự đổi trạng thái plan từ draft sang approved. Chỉ owner.
-
-## Notion
-
-Toàn bộ object PrintWork trên Notion đã archive ngày 2026-10-28. Bản xuất nằm ở [docs/archive/notion-export](../archive/notion-export/index.md). Không nối lại Notion nếu owner chưa tạo workspace riêng và cấp token mới.
+1. Câu hỏi cấu trúc, quan hệ file, blast radius: Graphify trước.
+2. Symbol, reference, refactor: Serena.
+3. UI thật trong Chrome: chrome-devtools.
+4. Vài file đã biết đường dẫn: đọc trực tiếp.
 
 ## Chú giải thuật ngữ
 
-- **blast radius**: phạm vi thành phần có thể bị ảnh hưởng bởi thay đổi.
-- **junction**: liên kết thư mục trên Windows, không copy nội dung.
+- **blast radius**: phạm vi thành phần có thể bị ảnh hưởng.
+- **card**: dòng công việc trên Notion, chứa plan và trạng thái.
 - **MCP**: giao thức nối agent với công cụ ngoài.
-- **plan**: tài liệu mô tả các bước và điều kiện đạt cho một việc lớn.
-- **work item**: một dòng công việc có trạng thái và next action.
+- **SSoT**: nguồn chuẩn duy nhất cho một loại dữ liệu.
+- **vết**: dấu để truy lại việc đã làm.

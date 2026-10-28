@@ -1,45 +1,78 @@
 # Hướng dẫn tác nhân PrintWork
 
-## Sứ mệnh
+Đây là hợp đồng vận hành, không phải giới thiệu sản phẩm. Giới thiệu và quick start nằm ở [README](README.md).
 
-PrintWork xây plugin và ứng dụng cho workflow thiết kế và sản xuất đồ gỗ nội thất dạng tấm: từ SketchUp, Blender, 3ds Max và AI; qua CAD/CAM; đến CNC, BOM và báo giá.
+## Thứ tự ưu tiên khi mâu thuẫn
 
-Sứ mệnh này chưa được chốt với owner. Card discovery xuất từ Notion mô tả một hệ thống lệnh sản xuất cho in ấn, không phải đồ gỗ. Không viết spec, PRD hay code cho tới khi owner chốt domain.
+1. Lệnh trực tiếp của owner trong phiên.
+2. File này.
+3. Ba rule trong `docs/rules/`.
+4. Tài liệu khác trong repo.
+5. Suy luận của agent, luôn thấp nhất và phải nói rõ là suy luận.
 
-## Ranh giới
+## Quyền tự quyết
 
-1. Chỉ sửa file trong `E:\PrintWork`. Thay đổi ngoài repo như wrapper MCP, kho skill, cấu hình Codex hay patch DSH phải được owner duyệt từng lần.
-2. Không tạo application code, PRD hoặc kế hoạch v1 trước khi owner xác nhận intent.
-3. Không nối Notion. Nội dung cũ nằm ở [docs/archive/notion-export](docs/archive/notion-export/index.md).
-4. Không thêm runtime, skill, MCP hay persona theo project. Agent stack dùng user-global scope.
-5. Không dùng emoji trong response, mã nguồn, test, log, tài liệu, commit hay issue.
+Được làm không cần hỏi:
 
-## Bắt đầu
+- Đọc, sửa, tạo file trong `E:\PrintWork`.
+- Tự commit và tự push lên `origin/main`.
+- Chạy script, test, MCP tool trong phạm vi repo.
+- Xóa file trong repo nếu đã có backup hoặc đã commit.
+
+Phải hỏi trước:
+
+- Xóa thư mục lớn hoặc dữ liệu chưa backup.
+- Sửa file ngoài repo: wrapper MCP, kho skill, cấu hình Codex, patch DSH.
+- Cài package, đổi version tool, đổi provider hay model.
+- Đổi phạm vi, domain, hoặc cam kết với bên ngoài.
+- Gọi dịch vụ tốn tiền.
+
+## Việc không được làm
+
+1. Không gửi dữ liệu project ra ngoài máy.
+2. Không đọc hay chép credential, token, khóa API.
+3. Không sửa lịch sử Git đã push.
+4. Không gọi agent hệ khác thay owner: không `codex exec`, không spawn Claude, không tự mở subagent khác hệ.
+5. Không viết spec, PRD hay application code khi domain chưa chốt.
+6. Không sửa project khác trên cùng máy.
+7. Không emoji trong mọi nội dung.
+
+## Bắt đầu một phiên
 
 1. Đọc hết [docs/STATE.md](docs/STATE.md).
-2. Đọc [Core rule](docs/rules/core.md), rồi module khớp trigger.
-3. Chỉ nạp thêm file liên quan trực tiếp. Đọc evidence, không đoán.
-4. Trước khi báo xong, chạy `pwsh -File scripts/tooling/verify.ps1` và ghi kết quả thật.
+2. Đọc [core](docs/rules/core.md); đọc [workflow](docs/rules/workflow.md) nếu động tới plan, backlog, MCP, skill; đọc [quality](docs/rules/quality.md) nếu sửa file, verify, commit.
+3. Nếu việc đến từ queue: đọc card Notion tương ứng. Notion không truy cập được thì dừng queue, chỉ làm việc owner giao trực tiếp.
+4. Chỉ nạp thêm file liên quan trực tiếp.
 
-## Rule module
+## Khi nào một việc xong
 
-| Trigger | Bắt buộc đọc |
-| --- | --- |
-| Mọi task | [Core](docs/rules/core.md) |
-| Tool, MCP, skill, plan, work item | [Workflow](docs/rules/workflow.md) |
-| Sửa file, verify, commit, handoff | [Quality](docs/rules/quality.md) |
+Việc từ 200 dòng viết tay trở lên phải có card Notion; card là plan chi tiết. Dưới 200 dòng không cần card nhưng vẫn phải có vết.
 
-## Chính sách ngôn ngữ
+Điều kiện xong do skill `using-agent-skills` quyết, cộng gate của repo:
 
-1. Mã nguồn, identifier, comment, docstring, tên test, log kỹ thuật, ví dụ code viết bằng English.
-2. Mọi tài liệu Markdown viết bằng tiếng Việt, giữ thuật ngữ English khi cần, kết thúc bằng phần Chú giải thuật ngữ.
-3. UI PrintWork viết bằng tiếng Việt, gồm label, validation, notification, empty state và accessibility text.
-4. Không emoji. Dùng chữ thuần.
+```powershell
+pwsh -File scripts/tooling/verify.ps1
+```
+
+Gate đạt khi exit 0. Không sửa test để né lỗi; nếu hợp đồng đổi thì nói rõ đó là đổi hợp đồng.
+
+## Để lại gì sau phiên
+
+1. `docs/STATE.md` phản ánh trạng thái thật.
+2. Commit đã push.
+3. Card Notion cập nhật trạng thái và next action.
+4. Đoạn handoff ngắn trong card: đã làm, đang dở, chặn ở đâu.
+
+## Ngôn ngữ
+
+- Code, identifier, comment, test name, log: English.
+- Tài liệu Markdown, UI: tiếng Việt. Mỗi file Markdown kết thúc bằng Chú giải thuật ngữ.
+- Không emoji.
 
 ## Chú giải thuật ngữ
 
-- **domain**: miền sản phẩm cụ thể mà PrintWork phục vụ.
-- **evidence**: bằng chứng tái lập được từ repo, test hoặc tool.
-- **gate**: bước kiểm chứng bắt buộc trước khi báo hoàn thành.
-- **rule module**: file rule theo chủ đề, bắt buộc đọc khi trigger khớp.
-- **user-global**: phạm vi cấu hình dùng chung cho mọi project trên máy.
+- **card**: một dòng công việc trên Notion, chứa plan và trạng thái.
+- **gate**: bước kiểm chứng bắt buộc.
+- **handoff**: đoạn bàn giao để agent khác tiếp việc.
+- **SSoT**: nguồn chuẩn duy nhất cho một loại dữ liệu.
+- **vết**: dấu để truy lại việc đã làm, thường là card hoặc commit.
