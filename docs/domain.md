@@ -1,6 +1,6 @@
 # Domain PrintWork
 
-PrintWork là hệ thống tạo lệnh sản xuất và thống kê m² lý thuyết cho hoạt động in. Đây là domain đã chốt ngày 2026-10-28, thay cho mô tả đồ gỗ nội thất trước đó.
+PrintWork là hệ thống tạo lệnh sản xuất và thống kê m² lý thuyết cho hoạt động in. Domain đã chốt ngày 2026-10-28.
 
 ## Người dùng và quyền
 
