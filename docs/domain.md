@@ -12,7 +12,7 @@ PrintWork là hệ thống tạo lệnh sản xuất và thống kê m² lý thu
 
 Xác thực bằng tài khoản domain trên NAS qua Kerberos. Simple bind bị từ chối nên không có đường tài khoản local.
 
-Role lấy từ nhóm trong domain. Ánh xạ nhóm sang role là cấu hình, không phải code. Luật bắt buộc: không khớp nhóm nào thì từ chối, không có role mặc định; role được kiểm lại ở mỗi command chứ không chỉ lúc đăng nhập, vì command trong hàng đợi có thể tới sau khi quyền đã đổi. Tên nhóm, thứ tự ưu tiên khi một người thuộc nhiều nhóm, và hành vi khi directory không trả lời là quyết định còn mở phải chốt trước khi code.
+Role lấy từ OU chứa tài khoản: `Administration Dept.` là quản lý sản xuất, `Office Dept.` là điều phối viên, `Production Dept.` là nhân viên in. `Design Dept.` và mọi OU khác không có quyền vào PrintWork. Ánh xạ OU sang role là cấu hình, không phải code. Luật bắt buộc: không khớp OU nào thì từ chối, không có role mặc định; role được kiểm lại ở mỗi command chứ không chỉ lúc đăng nhập, vì command trong hàng đợi có thể tới sau khi quyền đã đổi.
 
 Điều phối viên và nhân viên in phải nhập reason khi rời Done, khi chuyển sang hoặc rời Đã hủy. Quản lý sản xuất không phải nhập; hệ thống ghi `Quản lý sản xuất sửa - <display_name>`. `display_name` lấy từ directory tại đúng thời điểm tạo event và không bao giờ cập nhật lại; directory đổi tên thì event cũ vẫn giữ tên cũ.
 
@@ -45,7 +45,7 @@ Draft và Published không phải trạng thái thứ tư. Chúng là một mố
 - Dimension và quantity lưu bằng số nguyên: mm theo đơn vị 0,01 mm, quantity là số nguyên đơn vị. Không dùng kiểu số thực ở bất kỳ bước nào.
 - m² lý thuyết không lưu thành nguồn sự thật; nó được suy ra từ dimension và quantity mỗi khi cần. Tổng m² luôn cộng trên số nguyên rồi mới làm tròn.
 - Làm tròn đúng một lần, tại ranh giới hiển thị hoặc export, theo luật nửa lên. Không làm tròn ở bước trung gian.
-- Slice 1 hiển thị cố định mm và bốn chữ số thập phân cho m². Phần chọn đơn vị và số chữ số là quyết định còn mở của domain, chưa mở ở slice 1.
+- Người dùng chọn đơn vị nhập cho dimension trong ba đơn vị mm, cm và m; cả hai chiều trong một component phải cùng một đơn vị. Đơn vị diện tích hiển thị chọn riêng trong mm², cm² hoặc m². Số chữ số thập phân chọn được từ 0 đến 6, mặc định 4.
 
 ## Trạng thái và lịch sử
 
@@ -55,7 +55,8 @@ Draft và Published không phải trạng thái thứ tư. Chúng là một mố
 - Trục trặc hoặc tạm dừng chỉ ghi note, không tạo thêm trạng thái.
 - Mọi thay đổi tạo event append-only. StatusChangeEvent gồm order, revision, trạng thái cũ và mới, reason có thể trống, reason_source `USER` hoặc `SYSTEM_MANAGER_OVERRIDE`, người đổi, ngày giờ tới phút, nguồn và command ID. Retry cùng command ID không tạo event trùng.
 - OrderChangeEvent lưu dữ liệu trước và sau, actor, thời gian, reason khi sửa nội dung sau phát hành, và revision mới. Quản lý bỏ qua reason nhưng actor, diff và history không bỏ qua.
-- Event không bao giờ bị sửa và không bao giờ bị xóa cứng. Khi archive cắt dữ liệu, dòng được đánh dấu bằng `archived_batch_id` và bị loại khỏi báo cáo; không có lệnh DELETE trên bảng event. Đây là cách duy nhất để vừa giữ append-only vừa cắt được dữ liệu.
+- Event không bao giờ bị sửa. Event chỉ bị xóa khi lệnh sản xuất chứa nó bị xóa, theo cascade. Archive đánh dấu `archived_batch_id` để loại khỏi báo cáo mà không xóa.
+- Chỉ lệnh ở Draft hoặc Đã hủy được xóa. Lệnh Published hoặc Done phải hủy trước; lệnh Done muốn xóa thì phải qua archive. Xóa lệnh xóa cascade component và toàn bộ event của lệnh đó, và ghi log ngoài database gồm actor, order, trạng thái lúc xóa, số component và tổng m².
 - Một order chỉ có một người ghi tại một thời điểm. Mọi command mang trạng thái mong đợi và số thứ tự; command không khớp trạng thái hiện tại bị từ chối kèm trạng thái hiện tại để client quyết định.
 
 ## Giao lệnh tới máy xưởng
@@ -124,13 +125,12 @@ Hai ứng dụng portable, C++ với Qt 5.15 Widgets, không nhúng Chromium. Qt
 
 ## Quyết định còn mở
 
-1. Danh sách đuôi file cho phép. Hiện là TIF, TIFF, PNG, JPG; xưởng có CatCNC và CatLaser nên nhiều khả năng cần cả định dạng vector như SVG hoặc DXF.
-2. Tên nhóm trong domain, thứ tự ưu tiên khi một người thuộc nhiều nhóm, và hành vi khi directory không trả lời.
-3. Chọn display unit và số chữ số thập phân, mở lại sau slice 1.
-4. Phạm vi dashboard và báo cáo.
-5. Archive Viewer.
-6. Cập nhật phiên bản ứng dụng.
-7. FQDN và chứng chỉ cho hostname riêng của PrintWork, nếu tách khỏi hostname DSM.
+1. Giá trị mặc định của danh sách đuôi file cho phép, hiện là TIF, TIFF, PNG, JPG, và ai được đổi danh sách đó.
+2. Thời gian giữ bản sao lưu dữ liệu vận hành.
+3. Phạm vi dashboard và báo cáo.
+4. Archive Viewer.
+5. Cập nhật phiên bản ứng dụng.
+6. FQDN và chứng chỉ cho hostname riêng của PrintWork, nếu tách khỏi hostname DSM.
 
 ## Chú giải thuật ngữ
 

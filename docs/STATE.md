@@ -6,7 +6,7 @@
 - Rà lại: vòng Goldfish thứ hai gồm bốn lens, chạy trên chính D7, D8, D18. Sáu lỗi tìm ra đã sửa trong domain: Draft và Published chưa định nghĩa; append-only xung đột với cắt dữ liệu archive; D7 chưa vào domain; D18 chưa vào domain; file SQLite nằm trong shared folder bị ShareSync; sửa nội dung sau phát hành không có revision. Ba việc còn lại chuyển sang design: hình dạng bảng giao, nội dung ack, luật tranh chấp ghi của SQLite.
 - Application code: chưa bắt đầu. Chưa có design nào được duyệt.
 - Ràng buộc: không viết code trước khi có design được owner duyệt.
-- Design: [SITEMAP](designs/SITEMAP.md) hiện trống.
+- Design: [SITEMAP](designs/SITEMAP.md) có một design ở trạng thái draft: [lệnh sản xuất và m² lý thuyết](designs/lenh-san-xuat-va-m2.md). Chưa duyệt, chưa code.
 - Queue: task P0 "Design đầu tiên: lệnh sản xuất và m² lý thuyết", trạng thái doing, agent DSH.
 - EGM: lần chạy đầu trên DSH đã kiểm chứng cả ba điểm cần đo. Tạo được subagent, đọc được file persona trong `C:\Users\halal\.agents\vendor\elephant-goldfish-model\agents`, ghi đúng `.dev/egm`. Sáu reviewer Goldfish chạy song song, tổng hợp trực tiếp thay vì qua synthesizer vì DSH chưa xác nhận được khả năng lồng subagent. Artifact trong `.dev/egm`: `concepts_brief.md` là brief chính, kèm `working_hypothesis.md`, `hosting_options.md`, `nas_probe.sh`. Thư mục này đã ignore, không commit.
 - Phát hiện kỹ thuật đã đo trong phiên:
@@ -20,7 +20,7 @@
 - Agent stack: graphify 0.9.97, serena 2.1.0, chrome-devtools 1.12.0, wrapper `C:\Users\halal\.codex\tooling\bin\mcp.ps1`, kho skill `C:\Users\halal\.agents\skills`.
 - Gate: `pwsh -File scripts/tooling/verify.ps1` exit 0.
 - Quyết định còn mở của domain: note tại Workshop, phạm vi dashboard, Archive Viewer, cập nhật phiên bản, cơ chế sao lưu và phục hồi, FQDN cho hostname riêng của PrintWork.
-- Next action: chạy `egm-draft` với đầu vào là brief P0 đã chốt.
+- Next action: chạy `egm-review` trên `docs/designs/lenh-san-xuat-va-m2.md`, rồi owner duyệt để design chuyển sang approved.
 
 ## Chú giải thuật ngữ
 
