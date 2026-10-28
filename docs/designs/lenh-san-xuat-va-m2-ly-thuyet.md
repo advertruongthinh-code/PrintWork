@@ -82,7 +82,7 @@ Giải pháp đề xuất là một bản ghi lệnh dùng chung, có component,
 
 *   **Given**: lệnh đã phát hành từ lâu, file trong `SanXuat` đã bị worker dọn.
 *   **When**: mở lệnh.
-*   **Then**: app vẫn hiện lệnh, component, dimension và m²; đường dẫn được ghi là đường dẫn lưu trữ; không có lỗi và không có kiểm tra file.
+*   **Then**: app vẫn hiện lệnh, component, dimension và m²; đường dẫn cũ vẫn hiển thị, không báo lỗi và không kiểm tra file.
 
 ## Technical Plan (Architecture)
 
@@ -123,7 +123,7 @@ Giải pháp đề xuất là một bản ghi lệnh dùng chung, có component,
 3.  Server bind LDAP bằng GSSAPI với service account `printwork-svc` và keytab của nó, tìm user theo `sAMAccountName`, lấy `distinguishedName`.
 4.  Server lấy OU đầu tiên trong DN và ánh xạ sang role theo cấu hình. Không khớp OU nào thì từ chối, không có role mặc định.
 5.  Server cấp session token ngẫu nhiên, lưu hash trong bảng `sessions` kèm role và hạn. Client dùng token cho REST và WebSocket.
-6.  Mỗi command kiểm lại quyền theo role trong session và theo trạng thái hiện tại của lệnh.
+6.  Mỗi command kiểm quyền theo role trong session, và tra lại OU trong directory nếu cache quá 60 giây; user bị chuyển OU mất quyền trong vòng một phút.
 
 Ràng buộc bổ sung:
 
@@ -141,33 +141,42 @@ SQLite, một file, WAL. Mọi thời điểm ghi bằng số nguyên milli-giâ
 
 *   `orders(id, code, customer, assignee_username, received_at, published_at, revision, status, completed_at, cancelled_at, created_at)`
 *   `components(id, order_id, machine, material, width_mm, length_mm, dimension_unit, dimension_source, dimension_reason, quantity, post_print, file_rel_path, path_created_at, delivery_at)`
-*   `commands(id, command_id UNIQUE, type, payload_json, actor, applied_at, result)`
-*   `status_events(id, order_id, revision, from_status, to_status, reason, reason_source, actor, actor_display_name, occurred_at, source, command_id UNIQUE)`
+*   `commands(id, command_id UNIQUE, order_id, type, payload_json, actor, applied_at, result)`; `order_id` thành null sau khi lệnh bị xóa.
+*   `status_events(id, order_id, revision, from_status, to_status, expected_status, reason, reason_source, actor, actor_display_name, occurred_at, source, command_id UNIQUE)`
 *   `order_events(id, order_id, revision, before_json, after_json, reason, actor, occurred_at, command_id UNIQUE)`
-*   `delivery_events(id, order_id, revision, device_id, delivery_seq, milestone, occurred_at, command_id UNIQUE)`
+*   `delivery_events(id, order_id, revision, device_id, delivery_seq, milestone, occurred_at, last_sent_at, command_id UNIQUE)`
 *   `devices(id, username, name, last_seen_at, last_acked_seq)`
 *   `sessions(token_hash, username, role, expires_at)`
 *   `schema_migrations(version, applied_at)`
 
-Khóa ngoại từ `components`, `commands`, `status_events`, `order_events`, `delivery_events` sang `orders(id)` có `ON DELETE CASCADE`, trừ `commands` được giữ lại làm dấu vết. mm là đơn vị chuẩn trong database: `width_mm` và `length_mm` là số nguyên mm, nên 560 mm lưu là `560` và 56,5 cm cũng lưu là `565`. Giá trị lẻ hơn 1 mm bị từ chối tại field. Không có cột m²; m² suy ra khi đọc.
+Khóa ngoại từ `components`, `status_events`, `order_events`, `delivery_events` sang `orders(id)` có `ON DELETE CASCADE`. `commands` không cascade: `commands.order_id` tham chiếu `orders(id)` với `ON DELETE SET NULL`, nên xóa lệnh vẫn giữ dấu vết command. mm là đơn vị chuẩn trong database: `width_mm` và `length_mm` là số nguyên mm, nên 560 mm lưu là `560` và 56,5 cm cũng lưu là `565`. Giá trị lẻ hơn 1 mm bị từ chối tại field. Không có cột m²; m² suy ra khi đọc.
 
 ### Trạng thái lệnh
 
 *   Cột `status` chỉ nhận ba giá trị: `not_started`, `done`, `cancelled`.
 *   Draft và Published không phải trạng thái. Chúng là mốc `published_at` null hay khác null.
-*   Chuyển trạng thái: `not_started` sang `done` không cần reason; `done` về `not_started` cần reason theo role; sang `cancelled` cần reason, trừ manager; `cancelled` về `not_started` cần reason.
-*   Role được chuyển: `operator` (Production Dept.) được cả ba chuyển đổi và phải nhập reason khi rời `done`, khi sang hoặc rời `cancelled`; `coordinator` (Office Dept.) được cả ba với cùng quy tắc reason; `manager` (Administration Dept.) được cả ba và không phải nhập reason. OU khác không có quyền.
+
+| Từ | Sang | Ai được làm | Reason |
+| --- | --- | --- | --- |
+| `not_started` | `done` | operator, coordinator, manager | Không bắt buộc |
+| `done` | `not_started` | operator, coordinator, manager | Bắt buộc, trừ manager |
+| `not_started` | `cancelled` | operator, coordinator, manager | Bắt buộc, trừ manager |
+| `done` | `cancelled` | operator, coordinator, manager | Bắt buộc, trừ manager |
+| `cancelled` | `not_started` | operator, coordinator, manager | Bắt buộc, trừ manager |
+| `cancelled` | `done` | không ai | Bị cấm, phải qua `not_started` |
+
+*   Manager không nhập reason; hệ thống ghi `Quản lý sản xuất sửa - <display_name>`.
 *   `completed_at` ghi khi vào `done`, `cancelled_at` ghi khi vào `cancelled`; cả hai xóa khi quay lại `not_started`.
-*   Mỗi lần chuyển ghi một `status_events` với `expected_status` kiểm trước khi ghi.
+*   Mỗi lần chuyển ghi một `status_events`; `expected_status` được kiểm trước khi ghi và lưu lại trong event.
 
 ### Command, chống trùng và xóa
 
-*   Mọi thay đổi đi qua `POST /api/commands` với `command_id`, `type`, `expected_revision`, `expected_status`, `payload`.
-*   Bảng `commands` là nơi duy nhất giữ `command_id` với unique index. Command và event được ghi trong cùng một transaction, nên retry cùng `command_id` trả lại kết quả cũ và không sinh event thứ hai.
-*   Các route khác chỉ đọc. Không route nào ghi thẳng vào database ngoài `/api/commands`.
+*   Mọi thay đổi nghiệp vụ đi qua `POST /api/commands` với `command_id`, `type`, `expected_revision`, `expected_status`, `payload`.
+*   Ngoại lệ hạ tầng được phép ghi ngoài `/api/commands`: đăng nhập ghi `sessions`, xóa lệnh ghi `audit.log`, và migration ghi schema khi khởi động. Các route còn lại chỉ đọc.
+*   `commands` quyết định idempotency: mỗi `command_id` một dòng. Các bảng event cũng có `command_id` với unique index riêng để một command không sinh hai event cùng loại, nhưng tra cứu trùng dựa vào `commands`.
 *   Một luồng ghi duy nhất trong tiến trình nhận command qua kênh nội bộ. SQLite mở với `busy_timeout` 5 giây và `journal_mode=WAL`.
 *   Command không khớp `expected_revision` hoặc `expected_status` bị từ chối với mã 409 kèm trạng thái và revision hiện tại.
-*   Chỉ lệnh ở `not_started` chưa phát hành, hoặc `cancelled`, được xóa. Lệnh Published hoặc Done không xóa được trong slice 1; archive là việc của giai đoạn sau.
+*   Chỉ xóa được khi `status = cancelled`, hoặc khi `status = not_started` và `published_at` null. Lệnh `done` và lệnh đã phát hành nhưng chưa hủy không xóa được trong slice 1; archive là việc của giai đoạn sau.
 *   Xóa lệnh xóa cascade component và toàn bộ event của lệnh đó. Dòng `commands` được giữ lại làm dấu vết.
 *   Mỗi lần xóa ghi thêm một dòng vào `/data/audit.log` gồm actor, `order_id`, trạng thái lúc xóa, số component và tổng m², giữ 90 ngày.
 
@@ -176,6 +185,7 @@ Khóa ngoại từ `components`, `commands`, `status_events`, `order_events`, `d
 *   Trong slice 1, `revision` chỉ đi từ 0 lên 1 khi phát hành. Việc tăng revision do sửa nội dung là thiết kế dành cho P1, chưa triển khai.
 *   Server cấp `delivery_seq` tăng dần cho từng thiết bị và ghi `sent` khi gói đã vào socket; `delivered` ghi khi nhận ack tự động; `seen` ghi khi nhận ack mở chi tiết.
 *   Mỗi mốc là một dòng `delivery_events`, duy nhất theo `(order_id, revision, device_id, milestone)`; trạng thái hiện tại là mốc mới nhất theo `delivery_seq`.
+*   Đẩy lại không tạo dòng thứ hai: `sent` ghi lần đầu, các lần đẩy lại cập nhật `last_sent_at`, nên `delivery_seq` không bao giờ lùi.
 *   `sent` chỉ là dấu thử. Khi client nối lại, server đẩy lại mọi lệnh có revision hiện tại chưa có `delivered`, nên ghi `sent` rồi mất socket không làm mất lệnh.
 *   Client gửi `resume` kèm `last_acked_seq`; server đẩy bù từ số đó.
 *   Ack mang `command_id`, `order_id`, `revision`, `milestone`. Ack trùng bị chặn bởi unique index; ack có revision cũ hơn bị bỏ qua và ghi log.
@@ -188,6 +198,7 @@ Khóa ngoại từ `components`, `commands`, `status_events`, `order_events`, `d
 *   `status` là message server đẩy tới mọi client office đang mở khi trạng thái lệnh đổi; office cũng tải lịch sử qua `GET /api/orders/{id}/events`.
 *   Ping mỗi 25 giây; client coi như mất kết nối khi quá một chu kỳ ping không có phản hồi và nối lại với backoff. Đo ngày 29/10: proxy cắt kết nối rỗng sau đúng 60 giây, còn ping 25 giây giữ kết nối sống qua 100 giây.
 *   Nối lại dùng cùng token còn hạn; token hết hạn thì về màn hình đăng nhập.
+*   Nếu proxy không nâng cấp được WebSocket, client chuyển sang long-poll `GET /api/orders?updated_after=<seq>` mỗi 5 giây. Đo ngày 29/10 xác nhận WebSocket chạy, nên long-poll chỉ là đường dự phòng.
 
 ### Đơn vị và m² lý thuyết
 
@@ -195,7 +206,7 @@ Khóa ngoại từ `components`, `commands`, `status_events`, `order_events`, `d
 *   Hai chiều trong một component bắt buộc cùng đơn vị; server từ chối nếu lệch.
 *   Quy đổi khi nhập: mm giữ nguyên, cm nhân 10, m nhân 1 000. Kết quả không phải số nguyên mm bị từ chối tại field, không tự làm tròn.
 *   Dimension lấy từ hai nguồn: tách từ tên file xuất in theo mẫu trong ngoặc, ví dụ `(560x 222cm)`, hoặc do người dùng nhập. Người dùng sửa được giá trị tách ra trước khi phát hành.
-*   `dimension_source` là `extracted` hoặc `manual`. Khi phải nhập tay, giao diện hiện cảnh báo và bắt buộc nhập `dimension_reason` với điều phối viên; quản lý sản xuất được bỏ qua và hệ thống ghi `Quản lý sản xuất sửa - <display_name>`. Lý do lưu trong `order_events`. Cảnh báo không chặn phát hành.
+*   `dimension_source` là `extracted` hoặc `manual`. Khi phải nhập tay, giao diện hiện cảnh báo và bắt buộc nhập `dimension_reason` với điều phối viên; quản lý sản xuất được bỏ qua và hệ thống ghi `Quản lý sản xuất sửa - <display_name>`. Lý do lưu ở cột `dimension_reason` của `components`, không ghi sang bảng khác. Cảnh báo không chặn phát hành.
 *   Gọi `S = Σ(width_mm × length_mm × quantity)`, tính bằng `i128`, đơn vị mm². m² = `S / 1 000 000`, cm² = `S / 100`, mm² = `S`.
 *   Người dùng chọn đơn vị diện tích mm², cm² hoặc m², độc lập với đơn vị nhập. Số chữ số thập phân chọn từ 0 đến 6, mặc định 4. Làm tròn nửa lên đúng một lần trên tổng `S`, tại bước hiển thị hoặc export.
 *   Server là nguồn sự thật của con số. Client tính preview cùng công thức để hiện ngay khi nhập; khi hai bên lệch, client hiện giá trị của server và ghi cảnh báo.
@@ -214,12 +225,12 @@ Khóa ngoại từ `components`, `commands`, `status_events`, `order_events`, `d
 
 *   File TOML trong container: `listen`, `db_path`, `backup_dir`, `realm`, `kdc`, `base_dn`, `ou_role_map`, `allowed_extensions`, `session_ttl_minutes`, `ws_ping_seconds`, `log_level`.
 *   Image hai tầng: build bằng `rust:slim`, runtime `debian:bookworm-slim` cộng `libkrb5`, `libsasl2`, `ca-certificates`.
-*   Container Manager trên DS923+, dùng `Setup/PrintWork` với hai thư mục con `data` và `backup`, mount thành `/data` và `/backup` trong container; `Setup` phải bị loại khỏi ShareSync và quyền trên `PrintWork` phải siết.
+*   Container Manager trên DS923+, dùng `Setup/PrintWork` với hai thư mục con `data` và `backup`, mount thành `/data` và `/backup` trong container; `Setup` phải bị loại khỏi ShareSync và quyền trên `PrintWork` phải siết. Container chạy với `--memory=512m` và health check mỗi phút.
 *   Reverse proxy DSM: `printwork.nas-adver-tt-hq.synology.me` → `http://127.0.0.1:8080`, bật WebSocket, dùng chứng chỉ wildcard hiện có.
 *   Container restart policy `unless-stopped`; health check gọi `/healthz`.
 *   Container chỉ bind `127.0.0.1:8080`, không bind ra ngoài.
 *   Nhắc gia hạn chứng chỉ trước 30 ngày; chứng chỉ hiện hết hạn 14/01/2027 và wildcard đã phủ `printwork.nas-adver-tt-hq.synology.me`. Nếu handshake từ Windows 7 thất bại, bundle ISRG Root X1 vào client.
-*   Backup chép thêm một bản ra ngoài NAS; RPO 24 giờ, RTO 4 giờ.
+*   Backup chép thêm một bản ra ngoài NAS bằng Hyper Backup tới đích ngoài (NAS thứ hai hoặc ổ USB), chạy hằng ngày; RPO 24 giờ, RTO 4 giờ. Đích cụ thể là việc của Lô 1.
 
 ### Sao lưu và quan sát
 
@@ -317,21 +328,21 @@ Khóa ngoại từ `components`, `commands`, `status_events`, `order_events`, `d
 
 --------------------------------------------------------------------------------
 
+## Risks and Success Metrics
+
+*   **Container và RAM.** Cổng kiểm và điều kiện dừng ở `### Prerequisites`; đo ngày 29/10 còn 1 933 MiB. Đạt: container chạy 7 ngày liên tục, 0 lần restart ngoài ý muốn, health check trả 200 mỗi phút.
+*   **Kerberos.** Cổng kiểm ở `### Prerequisites`; bind GSSAPI đã đạt ngày 29/10. Đạt: đăng nhập bằng `In01` trên server thật, AS-REQ bằng mật khẩu chạy trong Rust.
+*   **TLS từ Windows 7.** Giảm thiểu: đo trước, bundle CA nếu cần. Đạt: kết nối WSS từ đúng máy xưởng, không cần cài CA thủ công.
+*   **Payload chết sau 14 ngày.** Giảm thiểu: hiện tuổi đường dẫn và cảnh báo. Đạt: giao diện hiện đường dẫn cũ, không báo lỗi khi file mất.
+*   **SQLite một writer.** Giảm thiểu: một luồng ghi, `busy_timeout`, trả 409 tường minh. Đạt: 50 command đồng thời không mất dữ liệu, p99 dưới 300 ms.
+*   **Chứng chỉ hết hạn giữa đường.** Giảm thiểu: nhắc trước 30 ngày. Đạt: gia hạn xong không phải đổi cấu hình client.
+
 ## Non-Functional Requirements
 
 *   **Máy xưởng yếu.** Máy ở xưởng có 6 GB RAM và còn phải gánh phần mềm RIP. PrintWork Workshop phải nhẹ: không nhúng Chromium hay bất kỳ nhân trình duyệt nào, dùng Qt Widgets, không WebEngine, không CEF, không Electron; nạp lệnh theo trang để giữ RAM thấp. Ngân sách để đo: dưới 150 MB RAM khi mở danh sách lệnh.
-*   **Server gánh phần nặng.** Tính m², kiểm đường dẫn, lọc và sắp xếp dữ liệu nằm ở server. Client chỉ hiển thị và gửi command.
+*   **Server gánh phần nặng.** Tính m², kiểm đường dẫn, lọc và sắp xếp dữ liệu nằm ở server. Client hiển thị, gửi command, và tính preview m² theo cùng công thức; server vẫn là nguồn sự thật.
 *   **Bảo mật.** Token lưu dạng hash; không lưu mật khẩu; endpoint đăng nhập công khai phải có giới hạn số lần thử và log.
 *   **Rollout và rollback.** Phát hành bằng cách thay image và restart container; rollback bằng image trước đó. Migration chạy khi khởi động, và phải có bản backup trước mỗi lần nâng version.
-
-### Risks and Success Metrics
-
-*   **Container chưa có.** Rủi ro: RAM không đủ cho docker daemon cộng server. Giảm thiểu: đo trước khi viết code, dừng nếu còn dưới 800 MB. Đạt: container chạy ổn định 7 ngày.
-*   **Kerberos chưa đo.** Rủi ro: không đọc được directory. Giảm thiểu: spike bind GSSAPI trước. Đạt: đăng nhập được bằng tài khoản `In01`. Trạng thái 29/10: bind GSSAPI bằng keytab đã đạt; còn phải chứng minh AS-REQ bằng mật khẩu người dùng trên chính server.
-*   **TLS từ Windows 7.** Rủi ro: handshake thất bại. Giảm thiểu: đo trước, bundle CA nếu cần. Đạt: kết nối WSS từ đúng máy xưởng.
-*   **Payload chết sau 14 ngày.** Rủi ro: đường dẫn cũ không mở được. Giảm thiểu: hiện tuổi đường dẫn và cảnh báo. Đạt: giao diện không báo lỗi khi file mất.
-*   **SQLite một writer.** Rủi ro: nghẽn khi nhiều người đổi trạng thái. Giảm thiểu: một luồng ghi, `busy_timeout`, trả 409 tường minh. Đạt: 50 command đồng thời không mất dữ liệu.
-*   **Chứng chỉ hết hạn giữa đường.** Rủi ro: mất kết nối toàn bộ. Giảm thiểu: nhắc trước 30 ngày. Đạt: gia hạn xong không phải đổi cấu hình client.
 
 --------------------------------------------------------------------------------
 
