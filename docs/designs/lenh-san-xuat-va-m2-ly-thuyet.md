@@ -146,6 +146,7 @@ Khóa ngoại từ `components`, `commands`, `status_events`, `order_events`, `d
 *   Cột `status` chỉ nhận ba giá trị: `not_started`, `done`, `cancelled`.
 *   Draft và Published không phải trạng thái. Chúng là mốc `published_at` null hay khác null.
 *   Chuyển trạng thái: `not_started` sang `done` không cần reason; `done` về `not_started` cần reason theo role; sang `cancelled` cần reason, trừ manager; `cancelled` về `not_started` cần reason.
+*   Role được chuyển: `operator` (Production Dept.) được cả ba chuyển đổi và phải nhập reason khi rời `done`, khi sang hoặc rời `cancelled`; `coordinator` (Office Dept.) được cả ba với cùng quy tắc reason; `manager` (Administration Dept.) được cả ba và không phải nhập reason. OU khác không có quyền.
 *   `completed_at` ghi khi vào `done`, `cancelled_at` ghi khi vào `cancelled`; cả hai xóa khi quay lại `not_started`.
 *   Mỗi lần chuyển ghi một `status_events` với `expected_status` kiểm trước khi ghi.
 
