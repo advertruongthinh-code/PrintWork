@@ -55,7 +55,7 @@ Gặp lệch: Serena thắng về vị trí symbol; Graphify thắng về quan h
 
 ## 5. Skill routing
 
-Kho hiện có 65 skill top-level: 24 lõi, 22 style, 12 chuyên biệt, 7 EGM; thêm 9 file trong bundle `synced/`. Mọi skill thuộc một nhóm dưới đây; không nạp tất cả.
+Kho hiện có 66 skill top-level: 25 lõi, 22 style, 12 chuyên biệt, 7 EGM; thêm 9 file trong bundle `synced/`. Mọi skill thuộc một nhóm dưới đây; không nạp tất cả.
 
 | Nhóm | Skill | Trigger |
 | --- | --- | --- |
@@ -74,13 +74,13 @@ Luật: tối đa 1 meta + 1 việc + 1 review; repo thắng skill; EGM do owner
 
 | Pack | Đã cài | Dùng |
 | --- | --- | --- |
-| addyosmani/agent-skills | 24/25, thiếu `ci-cd-and-automation`; `using-agent-skills` có addendum tiếng Việt | Define, plan, build, verify, review, ship |
+| addyosmani/agent-skills | 25/25; `using-agent-skills` upstream; 4 persona | Define, plan, build, verify, review, ship |
 | google/elephant-goldfish-model | 7/7; Codex plugin 0.1.0; DSH junction; Claude theo handoff | Design: brainstorm, draft, review |
 
 - Design: `interview-me` hoặc `idea-refine` nạp brief, rồi EGM. Không dùng `spec-driven-development` cho cùng design.
 - Code: `incremental-implementation`, `test-driven-development`; EGM review không thay code review.
 - Cap 1 meta + 1 phase + 1 review; EGM chạy theo chuỗi.
-- `ci-cd-and-automation` chưa cài; chỉ cài khi có CI. Khi update pack, giữ addendum của `using-agent-skills`.
+- `ci-cd-and-automation` đã cài; chỉ dùng khi có CI. Persona ở `~/.agents/personas/addyosmani`.
 
 ## 6. MCP routing
 
@@ -108,7 +108,7 @@ Cloud có 27 tool; local có 10; Serena 23 active; chrome-devtools 32. Tên tool
 | Local MCP | `graphify_mcp_smoke.py --launcher mcp.ps1` | 10 tool; Codex `graphify` gọi được |
 | Serena | `get_current_config`, doctor handshake | 23 tool active |
 | Chrome | `list_pages` | 32 tool; trang `about:blank` |
-| Skill | đếm `SKILL.md` top-level | 65 top-level; Codex 74; Claude 48 theo handoff |
+| Skill | đếm `SKILL.md` top-level | 66 top-level; Codex 75; Claude 48; 4 persona |
 | Gate | `pwsh -File scripts/tooling/verify.ps1` | exit 0 |
 
 Tên tool theo client:

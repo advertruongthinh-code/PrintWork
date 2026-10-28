@@ -20,14 +20,16 @@ Repo đã push; trạng thái thật ở `docs/STATE.md`. Backup trước nuke v
 
 | Thành phần | Giá trị | Bằng chứng |
 | --- | --- | --- |
-| Kho skill chuẩn | `C:\Users\halal\.agents\skills`, 65 top-level (58 base + 7 EGM), 9 bundle `synced/` | đếm `SKILL.md` |
+| Kho skill chuẩn | `C:\Users\halal\.agents\skills`, 66 top-level (59 base + 7 EGM), 9 bundle `synced/` | đếm `SKILL.md` |
+| Agent Skills | `addyosmani/agent-skills`, 25/25; 4 persona | hash khớp upstream |
+| EGM | 7/7 skill, plugin Codex `egm@egm` 0.1.0 | `codex plugin list` |
 | Wrapper MCP | `C:\Users\halal\.codex\tooling\bin\mcp.ps1`, tham số `serena`, `graphify`, `chrome-devtools` | file tồn tại |
 | Graphify Local | 0.9.97, 10 tool | `graph_stats` trả 315 node, 414 edge, commit `ff94c08` |
 | Graphify Cloud | 27 tool, OAuth | `graph_stats` trả 56 node, commit `ff94c08` |
 | Serena | 2.1.0, 23 tool | `get_current_config`, doctor handshake |
 | chrome-devtools | 1.12.0, 32 tool | `list_pages` |
-| Codex | 4 MCP dùng chung, 74 skill | `codex mcp list`, đếm thư mục |
-| DSH | 2 Graphify MCP, 65 skill, chờ restart | `cordis.patch.yml`, đếm skill |
+| Codex | 4 MCP dùng chung, 75 skill | `codex mcp list`, đếm thư mục |
+| DSH | 2 Graphify MCP, 66 skill, chờ restart | `cordis.patch.yml`, đếm skill |
 
 Tên gọi thống nhất: `graphify` là local, `graphify-cloud` là cloud. Không đặt cloud tên `graphify` nữa.
 
@@ -48,11 +50,9 @@ Get-ChildItem -LiteralPath $src -Directory |
   }
 ```
 
-Kỳ vọng: 58 junction base. EGM 7 skill do plugin quản, không junction; nếu plugin hiện trong `~/.claude/skills` thì tổng 65.
+Kỳ vọng: 59 junction base. EGM 7 skill do plugin quản, không junction; nếu plugin hiện trong `~/.claude/skills` thì tổng 66.
 
-Pack `addyosmani/agent-skills` hiện 24/25; thiếu `ci-cd-and-automation`. `using-agent-skills` có addendum tiếng Việt; không ghi đè khi update pack.
-
-Pack `addyosmani/agent-skills` hiện 24/25; thiếu `ci-cd-and-automation`. `using-agent-skills` có addendum tiếng Việt; không ghi đè khi update pack.
+Pack `addyosmani/agent-skills` 25/25; `using-agent-skills` theo upstream; 4 persona ở `~/.agents/personas/addyosmani`.
 
 Không copy nội dung skill vào `~/.claude/skills`. Copy sẽ trôi so với kho chuẩn.
 
@@ -64,7 +64,7 @@ Get-ChildItem "$env:USERPROFILE\.claude\skills" -Directory |
   Measure-Object
 ```
 
-Đạt khi từ 58 trở lên, không có bản copy trùng. Các skill lõi phải có: `using-agent-skills`, `caveman`, `i-have-adhd`, `impeccable`, `ponytail`, `graphify`, `egm-*`.
+Đạt khi từ 59 trở lên, không có bản copy trùng. Các skill lõi phải có: `using-agent-skills`, `caveman`, `i-have-adhd`, `impeccable`, `ponytail`, `graphify`, `egm-*`.
 
 ### Bước 2, kiểm tra MCP local
 
@@ -106,7 +106,7 @@ Khi hai server cùng có `graph_stats`, gọi rõ server: `graphify-cloud/graph_
 | Kiểm tra | Lệnh | Đạt khi |
 | --- | --- | --- |
 | Bốn MCP | `claude mcp list` | graphify Connected; graphify-cloud Connected/Needs auth; serena và chrome có mặt |
-| Skill | đếm `SKILL.md` trong `~/.claude/skills` | từ 58 base trở lên, không copy trùng |
+| Skill | đếm `SKILL.md` trong `~/.claude/skills` | từ 59 base trở lên, không copy trùng |
 | Playbook | đọc `docs/operations/agent-playbook.md` | hiểu cloud primary, local fallback, Serena |
 | Không phá project khác | mở project Trường Thịnh Website, chạy verify | như trước 2026-10-28 |
 | Repo PrintWork | `git -C E:\PrintWork status -sb` | sạch, `main` khớp origin |
@@ -118,7 +118,7 @@ Codex đã kiểm chứng:
 - `codex mcp list`: `graphify` local, `graphify-cloud` OAuth, `serena`, `chrome-devtools`.
 - `codex exec` gọi `graphify/graph_stats`: 315 node, 414 edge, commit `ff94c08`.
 - `codex exec` gọi `graphify-cloud/graph_stats`: 56 node, commit `ff94c08`.
-- Skill: Codex thấy 74; gọi `caveman` và liệt kê `caveman`, `ponytail`, `graphify`, `impeccable`, `code-review-and-quality`.
+- Skill: Codex thấy 75; gọi `caveman` và liệt kê `caveman`, `ponytail`, `graphify`, `impeccable`, `code-review-and-quality`.
 
 DSH đã có `graphify` local và `graphify-cloud`; chưa restart. Sau restart, tool native là `mcp__graphify__*` local và `mcp__graphify-cloud__*` cloud.
 

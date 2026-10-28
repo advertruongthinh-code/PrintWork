@@ -21,9 +21,9 @@
 - Agent stack: graphify 0.9.97, serena 2.1.0, chrome-devtools 1.12.0, wrapper `C:\Users\halal\.codex\tooling\bin\mcp.ps1`, kho skill `C:\Users\halal\.agents\skills`.
 - Playbook: [agent-playbook](operations/agent-playbook.md); Cloud primary, local fallback; DSH có `graphify` (local) và `graphify-cloud`, chờ restart.
 - Cloud: PrintWork index `ff94c08`, 56 node; local 315 node/414 edge tại `ff94c08`; TruongThinhWebsite ready 1.888 node.
-- Codex CLI: `graphify` local và `graphify-cloud` gọi được; skill 74. Claude 48 theo handoff.
-- Skill packs: agent-skills 24/25 (thiếu ci-cd), EGM 7/7; using-agent-skills có addendum Việt.
-- Tooling đã kiểm: cloud 27 tool, local Graphify 10 tool, Serena 23 tool, chrome 32 tool, skill 65 (7 EGM).
+- Codex CLI: `graphify` local và `graphify-cloud` gọi được; skill 75. Claude 48 theo handoff.
+- Skill packs: agent-skills 25/25, using-agent-skills upstream, 4 persona; EGM 7/7.
+- Tooling đã kiểm: cloud 27 tool, local Graphify 10 tool, Serena 23 tool, chrome 32 tool, skill 66 (7 EGM).
 - Gate: `pwsh -File scripts/tooling/verify.ps1` exit 0.
 - Luật plan: từ 2026-10-28 thay ngưỡng 200 dòng bằng năm câu hỏi và ba mức, chi tiết ở [workflow](rules/workflow.md). Owner đã chốt.
 - Quyết định còn mở của domain: note tại Workshop, phạm vi dashboard, Archive Viewer, cập nhật phiên bản, cơ chế sao lưu và phục hồi, FQDN cho hostname riêng của PrintWork.
