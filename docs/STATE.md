@@ -20,7 +20,7 @@
 - Quyết định còn mở trước khi viết design: không còn. D4, D7, D8, D18 đã chốt trong phiên.
 - Quyết định thêm khi rà design: mm là đơn vị chuẩn trong database; kích thước tách từ tên file xuất in hoặc nhập tay; điều phối viên phải nêu lý do khi nhập tay, quản lý sản xuất được miễn và hệ thống ghi tên; nhân viên in được cả ba chuyển đổi trạng thái.
 - Rà design: báo cáo trong `.dev/egm`: `zoom_out_report.md`, `comprehension_report.md`, `critic_report.md`, `goldfish_review_report.md`, `nas-infrastructure-report-2026-10-29.md`, `lo-1-runbook.md`. Vòng 1 đã sửa 26 đề xuất; vòng 2 còn 1 blocker xác thực và 17 major.
-- Lô 1: owner duyệt bước 1 đến 4 gồm cài Container Manager, tạo hai shared folder, service account cộng keytab để thử GSSAPI, và rule reverse proxy WebSocket. ChatGPT đang chạy theo `lo-1-runbook.md`.
+- Lô 1: owner duyệt bước 1 đến 4. Bước 1 đạt ngày 29/10: Docker server 24.0.2, `hello-world` thành công, RAM khả dụng 1 933 MiB, container chạy với `--memory=256m`. Bước 3 đang chờ owner tạo user `printwork-svc` trong DSM; bước 2 dùng một shared folder `PrintWork`; bước 4 chưa chạy.
 - Agent stack: graphify 0.9.97, serena 2.1.0, chrome-devtools 1.12.0, wrapper `C:\Users\halal\.codex\tooling\bin\mcp.ps1`, kho skill `C:\Users\halal\.agents\skills`.
 - Playbook: [agent-playbook](operations/agent-playbook.md); Cloud first, local fallback khi cloud lỗi hoặc owner chỉ định local; DSH có `graphify` local và `graphify-cloud`.
 - DSH cloud: chạy qua protocol proxy 2025-06-18; `list_workspaces`, `list_repositories`, `graph_stats` gọi được. Cloud index `912fa77`, 57 node tại lần kiểm; local cho code mới hơn.

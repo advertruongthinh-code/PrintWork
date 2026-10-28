@@ -102,7 +102,7 @@ Giải pháp đề xuất là một bản ghi lệnh dùng chung, có component,
 
 ### Prerequisites (spike bước 0)
 
-*   Cài Container Manager trên DS923+ và đo RAM trống sau khi bật; dừng nếu còn dưới 800 MB.
+*   Container Manager 24.0.2 đã cài; đo RAM sau khi bật được 1 933 MiB, trên ngưỡng 800 MB, nên điều kiện về RAM đã đạt.
 *   Tạo một shared folder `PrintWork` trên NAS, loại khỏi ShareSync.
 *   Image mục tiêu dưới 150 MB.
 *   Đo handshake TLS từ đúng máy Windows 7; nếu thiếu CA thì bundle ISRG Root X1 vào client.
@@ -110,8 +110,8 @@ Giải pháp đề xuất là một bản ghi lệnh dùng chung, có component,
 
 ### Trạng thái chứng minh (29/10/2026)
 
-- Đã biết: RAM khả dụng 1 898 MiB, volume còn 899 GB, Container Manager chưa cài; LDAP quảng bá GSSAPI và NTLM; chứng chỉ wildcard phủ `printwork.nas-adver-tt-hq.synology.me`, hạn 14/01/2027; nginx có map upgrade; chrony lệch NTP dưới 1 ms; Telnet đang lắng nghe cổng 23 và iptables IPv4 đang ACCEPT.
-- Chưa chứng minh: chạy container; export keytab; bind GSSAPI; nâng cấp WebSocket qua reverse proxy; shared folder `PrintWork` đã loại ShareSync; memory limit; danh sách OU; đích backup ngoài NAS.
+- Đã biết: Container Manager 24.0.2 đã cài, Docker server 24.0.2 chạy được, `hello-world` thành công, RAM khả dụng sau khi bật 1 933 MiB, container chạy được với `--memory=256m`; volume còn 899 GB; LDAP quảng bá GSSAPI và NTLM; chứng chỉ wildcard phủ `printwork.nas-adver-tt-hq.synology.me`, hạn 14/01/2027; nginx có map upgrade; chrony lệch NTP dưới 1 ms; Telnet đang lắng nghe cổng 23 và iptables IPv4 đang ACCEPT.
+- Chưa chứng minh: export keytab; bind GSSAPI; nâng cấp WebSocket qua reverse proxy; shared folder `PrintWork` đã loại ShareSync; danh sách OU; đích backup ngoài NAS.
 - Vì thế Lô 1 phải chạy các phép đo này trước khi viết code, và mỗi phép đo có điều kiện dừng riêng.
 
 ### Xác thực và phân quyền
