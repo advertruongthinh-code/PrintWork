@@ -120,7 +120,7 @@ Codex đã kiểm chứng:
 - `codex exec` gọi `graphify-cloud/graph_stats`: 56 node, commit `ff94c08`.
 - Skill: Codex thấy 75; gọi `caveman` và liệt kê `caveman`, `ponytail`, `graphify`, `impeccable`, `code-review-and-quality`.
 
-DSH đã có `graphify` local và `graphify-cloud`; chưa restart. Sau restart, tool native là `mcp__graphify__*` local và `mcp__graphify-cloud__*` cloud.
+DSH đang dùng profile `desktop` (không phải `web`). `graphify` local chạy; `graphify-cloud` đã connected nhưng tool call lỗi `missing required resultType` (protocol 2026-07-28). Dùng local trong DSH; cloud qua Codex cho tới khi lỗi được sửa.
 
 ## Playbook tóm tắt
 

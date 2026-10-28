@@ -15,8 +15,8 @@ Không dùng `grep` trước Graphify cho câu hỏi mà graph đã mô hình. K
 
 | Nguồn | Thấy gì | Freshness | Dùng cho |
 | --- | --- | --- | --- |
-| Cloud MCP | Snapshot GitHub, 27 tool, 61 node với PrintWork | Index theo push; Free 10 build/repo/ngày; không thấy uncommitted | Purpose, docs, repo-wide, memory, impact, test |
-| Local MCP/CLI | Working tree, 10 tool MCP + CLI, 296 node | `graphify update`; hook local; không tự cập nhật cloud | Code chưa commit, graph đầy đủ hơn, PR dashboard |
+| Cloud MCP | Snapshot GitHub, 27 tool | Index theo push; Free 10 build/repo/ngày; không thấy uncommitted | Purpose, docs, repo-wide, memory, impact, test |
+| Local MCP/CLI | Working tree, 10 tool MCP + CLI, graph đầy đủ hơn | `graphify update`; hook local; không tự cập nhật cloud | Code chưa commit, graph đầy đủ hơn, PR dashboard |
 | Serena | LSP trên working tree, 23 tool active | LSP hiện tại; diagnostics | Symbol, reference, rename, edit |
 
 ## 3. Fallback
@@ -104,7 +104,7 @@ Cloud có 27 tool; local có 10; Serena 23 active; chrome-devtools 32. Tên tool
 
 | Thành phần | Cách kiểm | Hiện tại |
 | --- | --- | --- |
-| Cloud MCP | `list_workspaces`, `list_repositories`, `graph_stats` | 27 tool; Codex `graphify-cloud` gọi được; DSH chờ restart |
+| Cloud MCP | `list_workspaces`, `list_repositories`, `graph_stats` | 27 tool; Codex `graphify-cloud` gọi được; DSH connected nhưng tool call lỗi `missing required resultType` |
 | Local MCP | `graphify_mcp_smoke.py --launcher mcp.ps1` | 10 tool; Codex `graphify` gọi được |
 | Serena | `get_current_config`, doctor handshake | 23 tool active |
 | Chrome | `list_pages` | 32 tool; trang `about:blank` |
@@ -118,7 +118,7 @@ Tên tool theo client:
 | DSH | `mcp__graphify-cloud__*` | `mcp__graphify__*` |
 | Codex, Claude | `graphify-cloud/<tool>` | `graphify/<tool>` |
 
-Khi hai server cùng có tool như `graph_stats`, gọi kèm tên server; không để model tự chọn. DSH native sau restart; trước restart local cũ, cloud qua MCP client tạm. Nếu một thành phần không trả lời, báo lỗi; không giả định.
+Khi hai server cùng có tool như `graph_stats`, gọi kèm tên server; không để model tự chọn. DSH cloud đã load nhưng tool call lỗi protocol 2026-07-28 (`missing required resultType`); dùng local trong DSH và cloud qua Codex cho tới khi lỗi được sửa. Không claim cloud tool chạy được nếu call fail.
 
 ## 8. Chi phí và dữ liệu
 
