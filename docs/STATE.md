@@ -22,6 +22,7 @@
 - Playbook: [agent-playbook](operations/agent-playbook.md); Cloud primary, local fallback; DSH có `graphify` (local) và `graphify-cloud`, chờ restart.
 - Cloud: PrintWork index `ff94c08`, 56 node; local 315 node/414 edge tại `ff94c08`; TruongThinhWebsite ready 1.888 node.
 - Codex CLI: `graphify` local và `graphify-cloud` gọi được; skill 74. Claude 48 theo handoff.
+- Skill packs: agent-skills 24/25 (thiếu ci-cd), EGM 7/7; using-agent-skills có addendum Việt.
 - Tooling đã kiểm: cloud 27 tool, local Graphify 10 tool, Serena 23 tool, chrome 32 tool, skill 65 (7 EGM).
 - Gate: `pwsh -File scripts/tooling/verify.ps1` exit 0.
 - Luật plan: từ 2026-10-28 thay ngưỡng 200 dòng bằng năm câu hỏi và ba mức, chi tiết ở [workflow](rules/workflow.md). Owner đã chốt.

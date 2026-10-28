@@ -55,7 +55,7 @@ Gặp lệch: Serena thắng về vị trí symbol; Graphify thắng về quan h
 
 ## 5. Skill routing
 
-Kho hiện có 65 skill top-level: 22 lõi, 22 style, 14 chuyên biệt, 7 EGM; thêm 9 file trong bundle `synced/`. Mọi skill thuộc một nhóm dưới đây; không nạp tất cả.
+Kho hiện có 65 skill top-level: 24 lõi, 22 style, 12 chuyên biệt, 7 EGM; thêm 9 file trong bundle `synced/`. Mọi skill thuộc một nhóm dưới đây; không nạp tất cả.
 
 | Nhóm | Skill | Trigger |
 | --- | --- | --- |
@@ -69,6 +69,18 @@ Kho hiện có 65 skill top-level: 22 lõi, 22 style, 14 chuyên biệt, 7 EGM; 
 | Chuyên biệt, nghỉ | `graphify`, `cavecrew`, `lean-build`, `safe-refactor`, `surgical-patch`, `kie-*`, `office`, `impeccable`, 9 bundle `synced/` | Dùng đúng việc; mặc định nghỉ |
 
 Luật: tối đa 1 meta + 1 việc + 1 review; repo thắng skill; EGM do owner bật; không nạp style mặc định ngoài phạm vi trên.
+
+### 5.1 Hai pack skill
+
+| Pack | Đã cài | Dùng |
+| --- | --- | --- |
+| addyosmani/agent-skills | 24/25, thiếu `ci-cd-and-automation`; `using-agent-skills` có addendum tiếng Việt | Define, plan, build, verify, review, ship |
+| google/elephant-goldfish-model | 7/7; Codex plugin 0.1.0; DSH junction; Claude theo handoff | Design: brainstorm, draft, review |
+
+- Design: `interview-me` hoặc `idea-refine` nạp brief, rồi EGM. Không dùng `spec-driven-development` cho cùng design.
+- Code: `incremental-implementation`, `test-driven-development`; EGM review không thay code review.
+- Cap 1 meta + 1 phase + 1 review; EGM chạy theo chuỗi.
+- `ci-cd-and-automation` chưa cài; chỉ cài khi có CI. Khi update pack, giữ addendum của `using-agent-skills`.
 
 ## 6. MCP routing
 

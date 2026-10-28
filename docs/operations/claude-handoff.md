@@ -50,6 +50,10 @@ Get-ChildItem -LiteralPath $src -Directory |
 
 Kỳ vọng: 58 junction base. EGM 7 skill do plugin quản, không junction; nếu plugin hiện trong `~/.claude/skills` thì tổng 65.
 
+Pack `addyosmani/agent-skills` hiện 24/25; thiếu `ci-cd-and-automation`. `using-agent-skills` có addendum tiếng Việt; không ghi đè khi update pack.
+
+Pack `addyosmani/agent-skills` hiện 24/25; thiếu `ci-cd-and-automation`. `using-agent-skills` có addendum tiếng Việt; không ghi đè khi update pack.
+
 Không copy nội dung skill vào `~/.claude/skills`. Copy sẽ trôi so với kho chuẩn.
 
 Kiểm tra:

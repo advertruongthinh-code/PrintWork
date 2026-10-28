@@ -12,7 +12,8 @@ Tooling dùng chung ở user-global, repo chỉ giữ cấu hình mỏng.
 | Serena | wrapper tham số `serena` | 2.1.0 |
 | chrome-devtools | wrapper tham số `chrome-devtools` | 1.12.0 |
 | Kho skill | `C:\Users\halal\.agents\skills` | 65 skill |
-| EGM | `C:\Users\halal\.agents\vendor\elephant-goldfish-model`, plugin ở Claude và Codex | 0.1.0 |
+| Agent Skills | `addyosmani/agent-skills` trong kho skill | 24/25, thiếu `ci-cd-and-automation` |
+| EGM | `C:\Users\halal\.agents\vendor\elephant-goldfish-model`, plugin ở Claude và Codex | 0.1.0, 7 skill |
 | Python tooling | `C:\Users\halal\.codex\tooling\python` | dùng chung |
 | Node tooling | `C:\Users\halal\.codex\tooling\node` | dùng chung |
 
