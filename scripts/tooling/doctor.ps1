@@ -98,6 +98,15 @@ if ($Mcp) {
     Add-DoctorCheck "global Serena MCP handshake" $false $_.Exception.Message
   }
 
+  try {
+    $graphifySmoke = Join-Path $PSScriptRoot "graphify_mcp_smoke.py"
+    $graphifySmokeOutput = & (Get-GlobalPython) $graphifySmoke --launcher $globalMcp 2>&1 | Out-String
+    $graphifySmokeExit = $LASTEXITCODE
+    Add-DoctorCheck "global Graphify MCP handshake" ($graphifySmokeExit -eq 0) $graphifySmokeOutput.Trim()
+  } catch {
+    Add-DoctorCheck "global Graphify MCP handshake" $false $_.Exception.Message
+  }
+
   Set-GitSafeDirectory -Root $root
   Push-Location -LiteralPath $root
   try {
@@ -106,11 +115,14 @@ if ($Mcp) {
   } finally {
     Pop-Location
   }
-  Add-DoctorCheck "Graphify Git hooks" (
-    $hookExit -eq 0 -and
-    $hookOutput -match "post-commit: installed" -and
-    $hookOutput -match "post-checkout: installed"
-  ) $hookOutput.Trim()
+  $hookNames = @("post-commit", "post-checkout", "post-merge", "post-rewrite")
+  $hooksOk = $hookExit -eq 0 -and $hookOutput -notmatch "out of date"
+  foreach ($name in $hookNames) {
+    if ($hookOutput -notmatch "$($name): installed") {
+      $hooksOk = $false
+    }
+  }
+  Add-DoctorCheck "Graphify Git hooks" $hooksOk $hookOutput.Trim()
 }
 
 if ($script:failures -gt 0) {

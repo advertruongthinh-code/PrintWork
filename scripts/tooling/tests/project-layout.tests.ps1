@@ -11,7 +11,8 @@ $required = @(
   ".vscode\tasks.json",
   "scripts\tooling\bootstrap.ps1",
   "scripts\tooling\doctor.ps1",
-  "scripts\tooling\verify.ps1"
+  "scripts\tooling\verify.ps1",
+  "scripts\tooling\graphify_mcp_smoke.py"
 )
 
 foreach ($relative in $required) {
