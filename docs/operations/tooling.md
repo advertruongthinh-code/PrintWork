@@ -32,6 +32,7 @@ pwsh -File scripts/tooling/sync-serena-languages.ps1 -Apply
 - Cloud là nguồn chính cho graph-modeled; index theo push, không thấy uncommitted.
 - Local là fallback; chạy `graphify update` trước query, không dựa vào `fingerprint.txt`.
 - DSH sau restart có `mcp__graphify__*` (local) và `mcp__graphify-cloud__*` (cloud). Codex và Claude dùng `graphify` local, `graphify-cloud` cloud. Trước restart DSH chỉ có local cũ.
+- DSH cloud chạy qua `scripts/tooling/graphify-cloud-mcp.ps1`; log ở `.tooling/logs/graphify-cloud-mcp.log`.
 - Codex đã có `graphify`, `graphify-cloud`, `serena`, `chrome-devtools`; cloud dùng OAuth.
 - Chi tiết fallback và routing ở [agent-playbook](agent-playbook.md).
 
