@@ -21,7 +21,8 @@
 - Agent stack: graphify 0.9.97, serena 2.1.0, chrome-devtools 1.12.0, wrapper `C:\Users\halal\.codex\tooling\bin\mcp.ps1`, kho skill `C:\Users\halal\.agents\skills`.
 - Playbook: [agent-playbook](operations/agent-playbook.md); Cloud first, local fallback khi cloud lỗi hoặc owner chỉ định local; DSH có `graphify` local và `graphify-cloud`.
 - DSH cloud: chạy qua protocol proxy 2025-06-18; `list_workspaces`, `list_repositories`, `graph_stats` gọi được. Cloud index `912fa77`, 57 node tại lần kiểm; local cho code mới hơn.
-- Local Graphify: 320 node/418 edge tại `912fa77`; chạy `graphify update` trước query.
+- Cloud query domain docs: `query_graph` trả `grounded=false`, top 0.33 dưới floor 0.35 tại `912fa77`; local có docs.
+- Local Graphify: 337 node/464 edge tại `691d24f`; chạy `graphify update` trước query.
 - Cloud: PrintWork index `912fa77`, 57 node; TruongThinhWebsite ready 1.888 node.
 - Codex CLI: `graphify` local và `graphify-cloud` gọi được; skill 75. Claude 48 theo handoff.
 - Skill packs: agent-skills 25/25, using-agent-skills upstream, 4 persona; EGM 7/7.

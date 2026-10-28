@@ -24,7 +24,7 @@ Repo đã push; trạng thái thật ở `docs/STATE.md`. Backup trước nuke v
 | Agent Skills | `addyosmani/agent-skills`, 25/25; 4 persona | hash khớp upstream |
 | EGM | 7/7 skill, plugin Codex `egm@egm` 0.1.0 | `codex plugin list` |
 | Wrapper MCP | `C:\Users\halal\.codex\tooling\bin\mcp.ps1`, tham số `serena`, `graphify`, `chrome-devtools` | file tồn tại |
-| Graphify Local | 0.9.97, 10 tool | `graph_stats` trả 320 node, 418 edge, commit `912fa77` |
+| Graphify Local | 0.9.97, 10 tool | `graph_stats` trả 337 node, 464 edge, commit `691d24f` |
 | Graphify Cloud | 27 tool, OAuth | `graph_stats` trả 57 node, commit `912fa77` |
 | Serena | 2.1.0, 23 tool | `get_current_config`, doctor handshake |
 | chrome-devtools | 1.12.0, 32 tool | `list_pages` |

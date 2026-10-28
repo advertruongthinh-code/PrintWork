@@ -25,6 +25,7 @@ Không dùng `grep` trước Graphify cho câu hỏi mà graph đã mô hình. K
 | --- | --- |
 | Cloud 401, timeout, 5xx, 429 | Fallback local; ghi lý do |
 | Cloud hết quota hoặc repo `not_started` | Fallback local |
+| Cloud trả `grounded=false` hoặc không có node liên quan | Fallback local; ghi lý do |
 | `graph_stats.freshness.commit` khác HEAD | Cloud là snapshot cũ; local cho code hiện tại |
 | Tool cloud không có | Dùng local tương ứng, hoặc Serena |
 | Code chưa commit, dữ liệu nhạy cảm | Local hoặc Serena; không cloud |
