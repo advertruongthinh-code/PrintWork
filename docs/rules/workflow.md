@@ -29,7 +29,7 @@ Chỉ giữ các bước có artifact trong repo này. Bước không sinh artif
 
 | Phase | Skill | Artifact |
 | --- | --- | --- |
-| Define | interview-me, idea-refine | docs/discovery/intent.md |
+| Define | interview-me, idea-refine | card Notion, hoặc bản nháp trong docs/specs/ |
 | Define | spec-driven-development | docs/specs/SPEC-<id>.md |
 | Plan | planning-and-task-breakdown | card Notion, không lưu bản sao trong repo |
 | Build | incremental-implementation, test-driven-development | source và test |
