@@ -8,7 +8,7 @@
 
 ## Overview
 
-PrintWork ghi lệnh in thành một bản ghi dùng chung giữa văn phòng và xưởng, kèm m² lý thuyết tính từ kích thước và số lượng. Bản ghi này thay cho chuỗi Zalo cộng trí nhớ của người nhận, vốn không để lại dấu vết nào.
+PrintWork ghi lệnh in thành một bản ghi dùng chung giữa văn phòng và xưởng, kèm m² lý thuyết tính từ kích thước và số lượng. Bản ghi này thay cho chuỗi Zalo cộng trí nhớ của người nhận, vốn không để lại bản ghi có cấu trúc nào.
 
 Phạm vi slice 1 là một đường chạy thật giữa hai máy: văn phòng tạo lệnh có nhiều component với kích thước và số lượng thật, thấy m² ngay khi nhập, phát hành khi mọi component đã có kích thước, số lượng và đường dẫn file. Lệnh tới máy xưởng qua internet, nhân viên in mở chi tiết lệnh, đổi trạng thái lệnh, và văn phòng thấy trạng thái mới cùng lịch sử còn nguyên sau khi khởi động lại server.
 
@@ -51,6 +51,7 @@ Giải pháp đề xuất là một bản ghi lệnh dùng chung, có component,
 ## Open Questions
 
 *   **Đích sao lưu ngoài NAS:** chưa xác định được đích và cách chép tự động. Đây là việc của Lô 1, không phải quyết định thiết kế.
+*   **Danh sách OU đầy đủ:** mới xác nhận OU của `In01`; cần đọc đủ ba OU và một tài khoản mỗi OU trước khi map role.
 
 ## Critical User Journeys (CUJs)
 
@@ -102,19 +103,13 @@ Giải pháp đề xuất là một bản ghi lệnh dùng chung, có component,
 
 ### Prerequisites (spike bước 0)
 
-*   Container Manager 24.0.2 đã cài; đo RAM sau khi bật được 1 933 MiB, trên ngưỡng 800 MB, nên điều kiện về RAM đã đạt.
-*   Tạo `Setup/PrintWork` với hai thư mục con `data` và `backup`; bảo đảm `Setup` không nằm trong ShareSync.
+*   Container Manager 24.0.2 đã cài và Docker server 24.0.2 chạy được. Ngưỡng RAM để chạy: khả dụng tối thiểu 800 MiB sau khi bật container; đo được 1 933 MiB, nên ngưỡng này đã đạt. Container chạy được với `--memory=256m`.
+*   `Setup/PrintWork` có `data`, `backup`, `config`; `Setup` chưa bật Team Folder. Quyền trên `PrintWork` phải siết trước khi chạy thật.
 *   Image mục tiêu dưới 150 MB.
-*   Đo handshake TLS từ đúng máy Windows 7; nếu thiếu CA thì bundle ISRG Root X1 vào client.
-*   Chứng minh bind GSSAPI và đọc được DN; nếu fail thì dừng trước khi viết code.
-
-### Trạng thái chứng minh (29/10/2026)
-
-- Đã biết: Container Manager 24.0.2 đã cài, Docker server 24.0.2 chạy được, `hello-world` thành công, RAM khả dụng sau khi bật 1 933 MiB, container chạy được với `--memory=256m`; volume còn 899 GB; LDAP quảng bá GSSAPI và NTLM; chứng chỉ wildcard phủ `printwork.nas-adver-tt-hq.synology.me`, hạn 14/01/2027; nginx có map upgrade; chrony lệch NTP dưới 1 ms; Telnet đang lắng nghe cổng 23 và iptables IPv4 đang ACCEPT.
-- Đã chứng minh thêm: export keytab quyền 600, `kinit` bằng keytab, và bind GSSAPI đọc được DN của `In01` (SASL SSF 256, LDAP result 0) từ container Debian có `libsasl2-modules-gssapi-mit`.
-- Đã chứng minh WebSocket ngày 29/10: rule reverse proxy nâng cấp được WebSocket, echo trả về trong 457 ms; idle timeout của proxy là 60 giây; ping mỗi 25 giây giữ kết nối sống qua 100 giây.
-- Chưa chứng minh: `Setup/PrintWork` đã loại ShareSync; danh sách OU đầy đủ; đích backup ngoài NAS.
-- Vì thế Lô 1 phải chạy các phép đo này trước khi viết code, và mỗi phép đo có điều kiện dừng riêng.
+*   Đo handshake TLS từ đúng máy Windows 7; nếu thiếu CA thì bundle ISRG Root X1 vào client. Đây là phép đo còn thiếu.
+*   Bind GSSAPI đã chứng minh: keytab quyền 600, `kinit` bằng keytab, đọc đúng DN của `In01` với SASL SSF 256 và LDAP result 0.
+*   WebSocket đã chứng minh qua reverse proxy: echo 457 ms, idle timeout 60 giây, ping 25 giây giữ kết nối qua 100 giây.
+*   Môi trường: volume còn 899 GB; chứng chỉ wildcard phủ `printwork.nas-adver-tt-hq.synology.me`, hạn 14/01/2027; chrony lệch NTP dưới 1 ms; Telnet còn lắng nghe cổng 23.
 
 ### Xác thực và phân quyền
 
@@ -205,7 +200,7 @@ Khóa ngoại từ `components`, `status_events`, `order_events`, `delivery_even
 *   mm là đơn vị chuẩn trong database: `width_mm` và `length_mm` là số nguyên mm, `quantity` là số nguyên. Mỗi component lưu `dimension_unit` để mở lại hiện đúng đơn vị đã nhập.
 *   Hai chiều trong một component bắt buộc cùng đơn vị; server từ chối nếu lệch.
 *   Quy đổi khi nhập: mm giữ nguyên, cm nhân 10, m nhân 1 000. Kết quả không phải số nguyên mm bị từ chối tại field, không tự làm tròn.
-*   Dimension lấy từ hai nguồn: tách từ tên file xuất in theo mẫu trong ngoặc, ví dụ `(560x 222cm)`, hoặc do người dùng nhập. Người dùng sửa được giá trị tách ra trước khi phát hành.
+*   Dimension lấy từ hai nguồn: tách từ tên file xuất in theo mẫu trong ngoặc, ví dụ `(560x222mm)` hoặc `(56x22,2cm)`, hoặc do người dùng nhập. Người dùng sửa được giá trị tách ra trước khi phát hành.
 *   `dimension_source` là `extracted` hoặc `manual`. Khi phải nhập tay, giao diện hiện cảnh báo và bắt buộc nhập `dimension_reason` với điều phối viên; quản lý sản xuất được bỏ qua và hệ thống ghi `Quản lý sản xuất sửa - <display_name>`. Lý do lưu ở cột `dimension_reason` của `components`, không ghi sang bảng khác. Cảnh báo không chặn phát hành.
 *   Gọi `S = Σ(width_mm × length_mm × quantity)`, tính bằng `i128`, đơn vị mm². m² = `S / 1 000 000`, cm² = `S / 100`, mm² = `S`.
 *   Người dùng chọn đơn vị diện tích mm², cm² hoặc m², độc lập với đơn vị nhập. Số chữ số thập phân chọn từ 0 đến 6, mặc định 4. Làm tròn nửa lên đúng một lần trên tổng `S`, tại bước hiển thị hoặc export.
@@ -224,8 +219,8 @@ Khóa ngoại từ `components`, `status_events`, `order_events`, `delivery_even
 ### Cấu hình và triển khai
 
 *   File TOML trong container: `listen`, `db_path`, `backup_dir`, `realm`, `kdc`, `base_dn`, `ou_role_map`, `allowed_extensions`, `session_ttl_minutes`, `ws_ping_seconds`, `log_level`.
-*   Image hai tầng: build bằng `rust:slim`, runtime `debian:bookworm-slim` cộng `libkrb5`, `libsasl2`, `ca-certificates`.
-*   Container Manager trên DS923+, dùng `Setup/PrintWork` với hai thư mục con `data` và `backup`, mount thành `/data` và `/backup` trong container; `Setup` phải bị loại khỏi ShareSync và quyền trên `PrintWork` phải siết. Container chạy với `--memory=512m` và health check mỗi phút.
+*   Image hai tầng: build bằng `rust:slim`; runtime `debian:bookworm-slim` cộng `libkrb5`, `libsasl2`, `libsasl2-modules-gssapi-mit`, `ca-certificates`. Gói `krb5-user` chỉ cần khi chẩn đoán tay.
+*   Container Manager trên DS923+, dùng `Setup/PrintWork` với ba thư mục con `data`, `backup`, `config`, mount thành `/data`, `/backup`, `/config` trong container; `Setup` phải bị loại khỏi ShareSync và quyền trên `PrintWork` phải siết. Container chạy với `--memory=512m` và health check mỗi phút.
 *   Reverse proxy DSM: `printwork.nas-adver-tt-hq.synology.me` → `http://127.0.0.1:8080`, bật WebSocket, dùng chứng chỉ wildcard hiện có.
 *   Container restart policy `unless-stopped`; health check gọi `/healthz`.
 *   Container chỉ bind `127.0.0.1:8080`, không bind ra ngoài.
@@ -328,21 +323,21 @@ Khóa ngoại từ `components`, `status_events`, `order_events`, `delivery_even
 
 --------------------------------------------------------------------------------
 
-## Risks and Success Metrics
-
-*   **Container và RAM.** Cổng kiểm và điều kiện dừng ở `### Prerequisites`; đo ngày 29/10 còn 1 933 MiB. Đạt: container chạy 7 ngày liên tục, 0 lần restart ngoài ý muốn, health check trả 200 mỗi phút.
-*   **Kerberos.** Cổng kiểm ở `### Prerequisites`; bind GSSAPI đã đạt ngày 29/10. Đạt: đăng nhập bằng `In01` trên server thật, AS-REQ bằng mật khẩu chạy trong Rust.
-*   **TLS từ Windows 7.** Giảm thiểu: đo trước, bundle CA nếu cần. Đạt: kết nối WSS từ đúng máy xưởng, không cần cài CA thủ công.
-*   **Payload chết sau 14 ngày.** Giảm thiểu: hiện tuổi đường dẫn và cảnh báo. Đạt: giao diện hiện đường dẫn cũ, không báo lỗi khi file mất.
-*   **SQLite một writer.** Giảm thiểu: một luồng ghi, `busy_timeout`, trả 409 tường minh. Đạt: 50 command đồng thời không mất dữ liệu, p99 dưới 300 ms.
-*   **Chứng chỉ hết hạn giữa đường.** Giảm thiểu: nhắc trước 30 ngày. Đạt: gia hạn xong không phải đổi cấu hình client.
-
 ## Non-Functional Requirements
 
 *   **Máy xưởng yếu.** Máy ở xưởng có 6 GB RAM và còn phải gánh phần mềm RIP. PrintWork Workshop phải nhẹ: không nhúng Chromium hay bất kỳ nhân trình duyệt nào, dùng Qt Widgets, không WebEngine, không CEF, không Electron; nạp lệnh theo trang để giữ RAM thấp. Ngân sách để đo: dưới 150 MB RAM khi mở danh sách lệnh.
 *   **Server gánh phần nặng.** Tính m², kiểm đường dẫn, lọc và sắp xếp dữ liệu nằm ở server. Client hiển thị, gửi command, và tính preview m² theo cùng công thức; server vẫn là nguồn sự thật.
 *   **Bảo mật.** Token lưu dạng hash; không lưu mật khẩu; endpoint đăng nhập công khai phải có giới hạn số lần thử và log.
 *   **Rollout và rollback.** Phát hành bằng cách thay image và restart container; rollback bằng image trước đó. Migration chạy khi khởi động, và phải có bản backup trước mỗi lần nâng version.
+
+### Risks and Success Metrics
+
+*   **Container và RAM.** Ngưỡng và trạng thái ở [Prerequisites](#prerequisites-spike-bước-0). Đạt: container chạy 7 ngày liên tục, 0 lần restart ngoài ý muốn, health check trả 200 mỗi phút.
+*   **Kerberos.** Trạng thái ở [Prerequisites](#prerequisites-spike-bước-0). Đạt: đăng nhập bằng `In01` trên server thật, AS-REQ bằng mật khẩu chạy trong Rust.
+*   **TLS từ Windows 7.** Giảm thiểu: đo trước, bundle CA nếu cần. Đạt: kết nối WSS từ đúng máy xưởng, không cần cài CA thủ công.
+*   **Payload chết sau 14 ngày.** Giảm thiểu: hiện tuổi đường dẫn và cảnh báo. Đạt: giao diện hiện đường dẫn cũ, không báo lỗi khi file mất.
+*   **SQLite một writer.** Giảm thiểu: một luồng ghi, `busy_timeout`, trả 409 tường minh. Đạt: 50 command đồng thời không mất dữ liệu, p99 dưới 300 ms.
+*   **Chứng chỉ hết hạn giữa đường.** Giảm thiểu: nhắc trước 30 ngày. Đạt: gia hạn xong không phải đổi cấu hình client.
 
 --------------------------------------------------------------------------------
 
@@ -353,8 +348,6 @@ Khóa ngoại từ `components`, `status_events`, `order_events`, `delivery_even
 *   `docs/STATE.md` — trạng thái phiên và các phép đo đã làm.
 *   Tài liệu Synology Directory Server về xác thực Kerberos và NTLM.
 *   Tài liệu Qt 5.15 về `QWebSocket` và nền tảng Windows 7.
-
-P0 là task design hiện tại, P1 là task sửa nội dung sau phát hành; Lô 1 là giai đoạn dựng hạ tầng trước khi viết code.
 
 ### Future Improvements
 
@@ -665,7 +658,10 @@ P0 là task design hiện tại, P1 là task sửa nội dung sau phát hành; L
 *   **bản giao**: một lần snapshot lệnh đã phát hành được đẩy tới máy của nhân viên in.
 *   **command ID**: mã của một lệnh gửi lên server, dùng để retry không sinh bản ghi trùng.
 *   **component**: một file output trong lệnh, gắn machine, material và dimension.
+*   **Lô 1**: giai đoạn dựng hạ tầng trên NAS trước khi viết code.
 *   **m² lý thuyết**: diện tích từ dimension chuẩn hóa nhân số lượng, không phải m² tiêu thụ thực tế.
+*   **P0**: task design hiện tại.
+*   **P1**: task sửa nội dung sau phát hành.
 *   **publish gate**: điều kiện chặn phát hành khi còn component chưa gắn đường dẫn.
 *   **revision**: số nguyên tăng mỗi lần phát hành hoặc sửa nội dung sau phát hành.
 
