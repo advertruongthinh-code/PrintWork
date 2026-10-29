@@ -9,6 +9,8 @@ audit_path = "/data/audit.log"
 realm = "NAS.LOCAL"
 kdc = ["nas.nas-local.local"]
 base_dn = "DC=nas,DC=local"
+ldap_url = "ldap://nas.adver-tt.local:389"
+sasl_host = "nas.adver-tt.local"
 allowed_extensions = [".pdf", ".tif"]
 session_ttl_minutes = 480
 ws_ping_seconds = 25

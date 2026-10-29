@@ -147,6 +147,7 @@ SQLite        KDC 88        AD LDAP 389 (GSSAPI)
 4.  Server lấy OU đầu tiên trong DN, ánh xạ role; OU lạ bị từ chối.
 5.  Server cấp token ngẫu nhiên, lưu hash trong `sessions` kèm role, `role_checked_at`, hạn.
 6.  Mỗi command tra lại OU ở mỗi command, không cache; directory là nguồn sự thật, LDAP lỗi thì trả 503.
+7.  `POST /api/login` nhận `username` và `password`, trả `token`, `username`, `display_name`, `role`, `expires_in_seconds`. Sai mật khẩu, user lạ hoặc OU lạ đều trả 401 `invalid_credentials`; tài khoản bị chặn trả 423 `account_locked`; directory lỗi trả 503 `directory_unavailable`.
 
 Ánh xạ OU: `Administration Dept.` là `manager`, `Office Dept.` là `coordinator`, `Production Dept.` là `operator`.
 

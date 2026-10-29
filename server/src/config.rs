@@ -47,6 +47,8 @@ pub struct Config {
     pub realm: String,
     pub kdc: Vec<String>,
     pub base_dn: String,
+    pub ldap_url: String,
+    pub sasl_host: String,
     pub ou_role_map: BTreeMap<String, Role>,
     pub allowed_extensions: Vec<String>,
     pub session_ttl_minutes: u32,
@@ -124,6 +126,18 @@ impl Config {
             return Err(ConfigError::Value {
                 field: "ou_role_map",
                 reason: "needs at least one OU",
+            });
+        }
+        if self.ldap_url.trim().is_empty() {
+            return Err(ConfigError::Value {
+                field: "ldap_url",
+                reason: "must not be empty",
+            });
+        }
+        if self.sasl_host.trim().is_empty() {
+            return Err(ConfigError::Value {
+                field: "sasl_host",
+                reason: "must not be empty; it is the host inside ldap@<host>",
             });
         }
         Ok(())

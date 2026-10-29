@@ -1,6 +1,8 @@
 pub mod auth;
 pub mod config;
 pub mod db;
+pub mod http;
+pub mod login;
 pub mod numbering;
 pub mod role;
 pub mod session;
