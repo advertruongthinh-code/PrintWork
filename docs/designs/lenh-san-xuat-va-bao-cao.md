@@ -194,7 +194,7 @@ SQLite, WAL, mọi thời điểm lưu số nguyên milli-giây UTC.
 
 *   `cancelled` là trạng thái cuối; không có đường ra, không sửa được, chỉ xóa được.
 *   Nhãn hiển thị cố định: `not_started` là Chưa hoàn thành, `done` là Hoàn thành, `cancelled` là Đã hủy. Nháp là `not_started` chưa có `published_at`, không phải trạng thái riêng.
-*   Lệnh nháp do nhân viên văn phòng tạo thì hệ thống điền chính người đó vào người phụ trách và không sửa được.
+*   Lệnh nháp do nhân viên văn phòng tạo thì hệ thống điền chính người đó vào người phụ trách và không sửa được. Người thực hiện ở xưởng do văn phòng chọn ngay trong nháp và sửa được đến khi phát hành.
 *   Version bắt đầu từ lúc phát hành; sửa ở nháp không tạo version.
 *   `done_at` ghi lần đầu khi vào `done`; quay lại `not_started` thì giữ nguyên, lần vào `done` sau giữ nguyên `done_at` đầu tiên; báo cáo và đóng sổ dùng mốc này.
 *   Manager không nhập reason; hệ thống ghi `Quản lý sản xuất - <display_name>`.
@@ -278,7 +278,7 @@ SQLite, WAL, mọi thời điểm lưu số nguyên milli-giây UTC.
 
 ### Báo cáo tháng
 
-*   Báo cáo và xuất số liệu có hai chế độ xem: **lịch sử** hiện mọi version của lệnh kèm lý do và người sửa; **hiện tại** chỉ hiện dữ liệu mới nhất.
+*   Báo cáo và xuất số liệu có hai chế độ xem: **lịch sử** đọc `order_versions` của từng lệnh kèm lý do và người sửa; **hiện tại** chỉ hiện dữ liệu mới nhất từ `report_lines`.
 *   Xuất số liệu thủ công: chọn ngày A đến B, chụp lệnh `done` trong khoảng, không đổi trạng thái; cũng có hai chế độ xem.
 *   Export đọc bản mới nhất hoặc bản được chọn; tên file tự động `printwork-report-YYYY-MM-vN.csv`, thủ công `printwork-report-YYYYMMDD-YYYYMMDD.csv`.
 *   Cột: nhân viên, số lệnh, tổng diện tích, tổng số lượng.
@@ -567,6 +567,7 @@ SQLite, WAL, mọi thời điểm lưu số nguyên milli-giây UTC.
 *   **xuất số liệu thủ công**: bản `manual` theo khoảng ngày, chỉ đọc, không đổi trạng thái lệnh.
 *   **reason catalog**: danh mục lý do do quản lý sửa, có seed mặc định.
 *   **Lô 1**: giai đoạn dựng hạ tầng trên NAS trước khi viết code.
+
 
 
 
