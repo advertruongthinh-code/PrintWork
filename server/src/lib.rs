@@ -9,6 +9,7 @@ pub mod numbering;
 pub mod orders;
 pub mod reports;
 pub mod role;
+pub mod scheduler;
 pub mod session;
 pub mod ws;
 

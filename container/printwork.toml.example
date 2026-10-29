@@ -15,6 +15,7 @@ login_lockout_attempts = 5
 min_version = "0.1.0"
 timezone = "Asia/Ho_Chi_Minh"
 log_level = "info"
+report_day = 1
 
 [ou_role_map]
 "Administration Dept." = "manager"

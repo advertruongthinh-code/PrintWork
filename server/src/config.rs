@@ -57,6 +57,12 @@ pub struct Config {
     pub min_version: String,
     pub timezone: String,
     pub log_level: String,
+    #[serde(default = "default_report_day")]
+    pub report_day: u32,
+}
+
+fn default_report_day() -> u32 {
+    1
 }
 
 #[derive(Debug, thiserror::Error)]

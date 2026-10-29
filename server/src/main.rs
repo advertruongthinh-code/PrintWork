@@ -36,6 +36,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
 
     let listener = tokio::net::TcpListener::bind(&config.listen).await?;
+    printwork_server::scheduler::spawn(state.clone(), config.report_day);
     println!("printwork-server listening on {}", config.listen);
     axum::serve(listener, router(state)).await?;
     Ok(())

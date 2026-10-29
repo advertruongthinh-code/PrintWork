@@ -49,7 +49,9 @@
 - Bước 3 xong phần lõi ngày 29/10: phát hành kiểm đủ trường, khổ máy in và quan hệ máy in–vật liệu; sáu chuyển trạng thái đúng ma trận với điều kiện lý do; sửa sau phát hành tạo `order_versions`; xóa chỉ với Đã hủy, kiểm lý do trong catalog và ghi `audit.log` kèm tombstone; `POST /api/commands` idempotent theo `command_id`, kiểm `expected_status`/`expected_published`. 52 test đạt.
 - Bước 4 phần lõi xong ngày 29/10: đăng ký thiết bị, phát hành tạo một dòng `queued` cho mỗi thiết bị của người thực hiện, đánh dấu `sent` khi đẩy, ack `delivered`/`seen`, resume đọc `delivery_events` và `change_log` lọc theo role; WebSocket `/ws` có hello, resume, ack, ping và đẩy sự kiện trực tiếp cho cả hai shell. 55 test đạt. Chưa chạy thử WebSocket trong container.
 - Bước 6 phần máy chủ xong ngày 29/10: `reports::finalize` chụp lệnh done theo tháng giờ Việt Nam, tạo bản 1 rồi bản sửa, `report_lines` giữ mã và năm; export CSV UTF-8 BOM, dấu `;`, số thập phân dấu phẩy. Route `POST /api/reports/finalize` và `GET /api/reports/{id}/export.csv`. 62 test đạt. Chưa có lịch tự chạy.
-- Next action: deploy image mới, thử finalize và export qua HTTPS; kiểm toolchain Qt cho bước 5.
+- Scheduler báo cáo xong ngày 29/10: chạy mỗi giờ, sau `report_day` của tháng thì chốt tháng trước nếu chưa có báo cáo, actor `system`; chạy bù sau downtime. 63 test đạt.
+- Bước 5 bị chặn: máy không có Qt, `qmake`, `qt-cmake` hay CMake; không thể build client Qt 5.15. Ghi nhận blocker, chưa có mã client.
+- Next action: thử cài Qt 5.15 qua aqtinstall; nếu không được thì giữ bước 5 là blocker và hoàn tất phần còn lại.
 
 ## Chú giải thuật ngữ
 
