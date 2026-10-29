@@ -170,7 +170,7 @@ SQLite, WAL, mọi thời điểm lưu số nguyên milli-giây UTC.
 *   `reason_catalog(id, kind, code, label, sort_order, active)` với `kind` là `status`, `delete` hoặc `revision`
 *   `order_versions(order_id, version, snapshot_json, reason_code, reason_label, actor, created_at)`
 *   `reports(id, type, period, version, range_from, range_to, created_at, created_by, anchor_at, row_count, total_m2)`; `type` là `auto`, `auto_revision` hoặc `manual`; `UNIQUE(period, version)` cho hai loại tự động, xuất số liệu thủ công không có `period`.
-*   `report_lines(report_id, order_id, code, assignee_username, assignee_display_name, area_mm2, area_m2, quantity, done_at)`; `area_mm2` là số nguyên dùng để cộng tổng, `area_m2` chỉ để hiển thị; `order_id` chỉ là giá trị tham chiếu, không đặt khóa ngoại.
+*   `report_lines(report_id, order_id, code, performer_username, performer_display_name, area_mm2, area_m2, quantity, done_at)`; `area_mm2` là số nguyên dùng để cộng tổng, `area_m2` chỉ để hiển thị; `order_id` chỉ là giá trị tham chiếu, không đặt khóa ngoại.
 *   `archive_packages(id, path, period_from, period_to, row_count, checksum, created_by, created_at)` với `UNIQUE(period_from, period_to)`.
 *   `commands(id, command_id UNIQUE, type, order_id, payload_json, actor, applied_at, result)`
 *   `settings(key, value, updated_at, updated_by)`
@@ -194,7 +194,7 @@ SQLite, WAL, mọi thời điểm lưu số nguyên milli-giây UTC.
 
 *   `cancelled` là trạng thái cuối; không có đường ra, không sửa được, chỉ xóa được.
 *   Nhãn hiển thị cố định: `not_started` là Chưa hoàn thành, `done` là Hoàn thành, `cancelled` là Đã hủy. Nháp là `not_started` chưa có `published_at`, không phải trạng thái riêng.
-*   Lệnh nháp do nhân viên văn phòng tạo thì hệ thống điền chính người đó vào người phụ trách và không sửa được. Người thực hiện ở xưởng do văn phòng chọn ngay trong nháp và sửa được đến khi phát hành.
+*   Lệnh nháp do nhân viên văn phòng tạo thì hệ thống điền chính người đó vào người phụ trách và không sửa được. Người thực hiện ở xưởng do văn phòng chọn ngay trong nháp; sau phát hành vẫn sửa được như mọi trường khác, kèm lý do.
 *   Version bắt đầu từ lúc phát hành; sửa ở nháp không tạo version.
 *   `done_at` ghi lần đầu khi vào `done`; quay lại `not_started` thì giữ nguyên, lần vào `done` sau giữ nguyên `done_at` đầu tiên; báo cáo và đóng sổ dùng mốc này.
 *   Manager không nhập reason; hệ thống ghi `Quản lý sản xuất - <display_name>`.
@@ -482,7 +482,7 @@ SQLite, WAL, mọi thời điểm lưu số nguyên milli-giây UTC.
 
 #### 27. `apps/client/src/SettingsWindow.h`, `.cpp` (Create)
 
-*   **Proposed Changes**: Đặt lịch báo cáo tháng, chạy tay, xem các phiên bản, quản lý danh mục lý do, máy in, vật liệu, post-process; lịch và danh mục cho office, riêng danh mục chỉ manager.
+*   **Proposed Changes**: Đặt lịch báo cáo tháng, chạy tay, xem các phiên bản, quản lý danh mục lý do, máy in, vật liệu, post-process; lịch cho office; danh mục chỉ manager.
 
 #### 28. `apps/client/src/ReasonInput.h`, `.cpp` (Create)
 
@@ -567,6 +567,7 @@ SQLite, WAL, mọi thời điểm lưu số nguyên milli-giây UTC.
 *   **xuất số liệu thủ công**: bản `manual` theo khoảng ngày, chỉ đọc, không đổi trạng thái lệnh.
 *   **reason catalog**: danh mục lý do do quản lý sửa, có seed mặc định.
 *   **Lô 1**: giai đoạn dựng hạ tầng trên NAS trước khi viết code.
+
 
 
 
