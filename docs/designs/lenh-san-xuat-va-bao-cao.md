@@ -152,7 +152,7 @@ SQLite        KDC 88        AD LDAP 389 (GSSAPI)
 
 Điều phối viên chỉ thấy lệnh mình tạo (`assignee_username`); quản lý sản xuất thấy mọi lệnh; nhân viên in chỉ thấy lệnh được giao (`performer_username`). Một hàm `visible_orders(role, username)` dùng chung cho danh sách, chi tiết, báo cáo, export và fan-out; archive chỉ quản lý sản xuất đóng và xem, nên không lọc theo người.
 
-Keytab lưu `/config/printwork.keytab`, quyền 600, mount read-only, xoay 6 tháng.
+Keytab lưu `/config/printwork.keytab`, quyền 600, mount read-only, xoay 6 tháng. Container chạy `kinit -k -t /config/printwork.keytab printwork-svc@ADVER-TT.LOCAL` khi khởi động; client LDAP nhận hostname và tự dựng tên `ldap@<host>`, không truyền cả chuỗi `ldap@...` vào tham số. Tài khoản máy `NAS$` có thêm SPN `ldap/10.0.0.10` và `ldap/100.100.99.123` để client canonicalize về IP vẫn xin được ticket.
 
 ### Mô hình dữ liệu
 
@@ -413,6 +413,10 @@ SQLite, WAL, mọi thời điểm lưu số nguyên milli-giây UTC.
 #### 3b. `server/src/numbering.rs` (Create)
 
 *   **Proposed Changes**: Cấp số theo năm trong `BEGIN IMMEDIATE`, dựng `order_year`/`order_seq`, kiểm trần 999 999 999, chuẩn hóa input tìm kiếm và tính cận trên prefix; hàm tính năm theo +07:00.
+
+#### 3c. `server/src/krb5.rs`, `server/src/ad.rs`, `server/build.rs`, `server/src/krb5_shim.c` (Create)
+
+*   **Proposed Changes**: Kiểm mật khẩu bằng libkrb5 qua shim C, chỉ build trên Linux; bind AD qua LDAP v3 + GSSAPI bằng keytab, tìm user theo `sAMAccountName`, trả DN và display name; đổi các lỗi credential thành `InvalidCredentials`, lỗi hạ tầng thành `DirectoryUnavailable`.
 
 #### 4. `server/src/auth.rs` (Create)
 

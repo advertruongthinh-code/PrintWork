@@ -4,3 +4,8 @@ pub mod db;
 pub mod numbering;
 pub mod role;
 pub mod session;
+
+#[cfg(target_os = "linux")]
+pub mod ad;
+#[cfg(target_os = "linux")]
+pub mod krb5;

@@ -42,7 +42,8 @@
 - Còn mở sau review: hợp đồng route search, `change_log` kind và retention cho bước 4, bảng route đầy đủ, khối lượng và tiêu chí sản phẩm, RTO một NAS, cảnh báo hạn chứng chỉ.
 - `printwork-svc` đã bật lại ngày 29/10 bằng `samba-tool user enable`, đặt mật khẩu ngẫu nhiên không ghi lại. Keytab xuất bằng `samba-tool domain exportkeytab` ra `/volume1/Setup/PrintWork/config/printwork.keytab`, quyền `600`, chủ `root:root`; `kinit -k` chạy được và bind GSSAPI đọc đúng DN của `In01`. Tài khoản chỉ thuộc `Domain Users`, chưa cần quyền ghi directory.
 - Directory là AD domain do Synology Directory Server dựng: domain `adver-tt.local`, DC `NAS.adver-tt.local`, single domain with OUs. Truy vấn qua LDAP v3 cổng 389 với GSSAPI, không simple bind. Realm `ADVER-TT.LOCAL`, base DN `DC=adver-tt,DC=local`, user dưới `OU=BENTRE`. AS-REQ từ Rust đạt với `In01`; bind GSSAPI đạt khi đặt `SASL_NOCANON on`. LDAPS 636 đóng, StartTLS hỏng. Báo cáo ở `.dev/egm/asreq-spike-2026-10-29.md` và `.dev/egm/ldap-gssapi-spike-2026-10-29.md`.
-- Next action: viết adapter Kerberos và AD/LDAP trong crate server, chỉ build trên Linux, dùng keytab `printwork-svc`, cùng route login.
+- Adapter Linux đã viết ngày 29/10: `krb5.rs` kiểm mật khẩu qua shim C gọi `krb5_get_init_creds_password` (dùng `krb5_free_cred_contents` cho struct trên stack, không dùng `krb5_free_creds`); `ad.rs` bind AD qua `ldap3` + GSSAPI, tìm theo `sAMAccountName`, trả DN và display name. Chạy trong container với keytab: `LOGIN_OK user=In01 display=Nguyễn Quang Thoại role=Operator token_len=64`. `ldap3` nhận hostname, tự thêm `ldap@`. Đã thêm SPN `ldap/10.0.0.10` và `ldap/100.100.99.123` cho `NAS$`.
+- Next action: viết route `POST /api/login` trên axum, trả token và role, rồi dựng container server thật.
 
 ## Chú giải thuật ngữ
 
