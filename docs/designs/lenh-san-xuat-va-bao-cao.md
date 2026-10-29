@@ -8,6 +8,7 @@
 
 ## Overview
 
+PrintWork ghi mỗi lệnh in thành một bản ghi dùng chung giữa văn phòng và xưởng: một file, chiều dài, chiều rộng, số lượng, máy in, vật liệu, post-process và một con số diện tích tính từ đó. Lệnh đi qua ba trạng thái, sửa sau phát hành lưu version cũ, và cuối tháng văn phòng lập báo cáo hoặc xuất số liệu theo hai chế độ xem.
 
 ## The Problem
 
@@ -56,7 +57,7 @@ Zalo gửi được nội dung xuống xưởng. Cái thiếu là bản ghi có 
 ### CUJ 2: Nhân viên in nhận và đổi trạng thái
 
 *   **Given**: máy xưởng đang mở app, đã đăng nhập.
-*   **When**: lệnh mới tới; nhân viên mở chi tiết rồi bấm Hoàn thành hoặc Hủy kèm lý do.
+*   **When**: lệnh mới tới; nhân viên mở chi tiết rồi bấm Hoàn thành.
 *   **Then**: văn phòng thấy trạng thái mới trong 5 giây; lịch sử ghi người đổi, thời điểm, lý do.
 
 ### CUJ 3: Chốt báo cáo tháng
@@ -400,9 +401,11 @@ SQLite, WAL, mọi thời điểm lưu số nguyên milli-giây UTC.
 
 #### 7. `server/src/orders.rs` (Create)
 
+*   **Proposed Changes**: Tạo, sửa, phát hành, đổi trạng thái, ghi `order_versions`, lọc theo `performer_username`.
 
 #### 8. `server/src/status.rs` (Create)
 
+*   **Proposed Changes**: Máy trạng thái ba giá trị, ma trận sáu chuyển, điều kiện lý do theo role.
 
 #### 9. `server/src/delivery.rs` (Create)
 
@@ -412,7 +415,9 @@ SQLite, WAL, mọi thời điểm lưu số nguyên milli-giây UTC.
 
 *   **Proposed Changes**: WebSocket, hello, resume, ping, long-poll fallback.
 
-#### 11. `server/src/exports.rs` (Create)
+#### 11. `server/src/reports.rs` (Create)
+
+*   **Proposed Changes**: Ảnh chụp tháng, bản sửa, hai chế độ xem lịch sử và hiện tại.
 
 
 #### 12. `server/src/export.rs` (Create)
@@ -562,6 +567,7 @@ SQLite, WAL, mọi thời điểm lưu số nguyên milli-giây UTC.
 *   **xuất số liệu thủ công**: bản `manual` theo khoảng ngày, chỉ đọc, không đổi trạng thái lệnh.
 *   **reason catalog**: danh mục lý do do quản lý sửa, có seed mặc định.
 *   **Lô 1**: giai đoạn dựng hạ tầng trên NAS trước khi viết code.
+
 
 
 
