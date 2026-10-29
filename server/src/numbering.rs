@@ -102,8 +102,7 @@ pub fn prefix_upper(prefix: &str) -> Option<String> {
 }
 
 /// Howard Hinnant's civil-from-days, days counted from 1970-01-01.
-fn civil_year_from_days(days: i64) -> i64 {
-    let z = days + 719_468;
+fn civil_year_from_days(days: i64) -> i64 {    let z = days + 719_468;
     let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
     let day_of_era = z - era * 146_097;
     let year_of_era =
@@ -117,6 +116,65 @@ fn civil_year_from_days(days: i64) -> i64 {
         month_prime - 9
     };
     if month <= 2 { year + 1 } else { year }
+}
+
+/// First and last instant of a `YYYY-MM` period in Vietnam time, as a half-open
+/// range in UTC milliseconds.
+pub fn vn_month_range(period: &str) -> Option<(i64, i64)> {
+    let (year, month) = period.split_once('-')?;
+    let year: i64 = year.parse().ok()?;
+    let month: i64 = month.parse().ok()?;
+    if !(1..=12).contains(&month) {
+        return None;
+    }
+    let start_days = days_from_civil(year, month, 1);
+    let (next_year, next_month) = if month == 12 {
+        (year + 1, 1)
+    } else {
+        (year, month + 1)
+    };
+    let end_days = days_from_civil(next_year, next_month, 1);
+    Some((
+        start_days * 86_400_000 - VN_OFFSET_MS,
+        end_days * 86_400_000 - VN_OFFSET_MS,
+    ))
+}
+
+fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
+    let year = if month <= 2 { year - 1 } else { year };
+    let era = if year >= 0 { year } else { year - 399 } / 400;
+    let year_of_era = year - era * 400;
+    let month_prime = if month > 2 { month - 3 } else { month + 9 };
+    let day_of_year = (153 * month_prime + 2) / 5 + day - 1;
+    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+    era * 146_097 + day_of_era - 719_468
+}
+
+#[cfg(test)]
+mod month_tests {
+    use super::vn_month_range;
+
+    #[test]
+    fn a_month_starts_at_vietnam_midnight() {
+        let (start, end) = vn_month_range("2026-10").expect("period");
+        assert_eq!(end - start, 31 * 86_400_000);
+        // 2026-10-01T00:00+07:00 == 2026-09-30T17:00Z
+        // 2026-10-01T00:00+07:00 == 2026-09-30T17:00Z
+        assert_eq!(start, 1_790_787_600_000);
+    }
+
+    #[test]
+    fn december_rolls_into_the_next_year() {
+        let (start, end) = vn_month_range("2026-12").expect("period");
+        assert_eq!(end - start, 31 * 86_400_000);
+    }
+
+    #[test]
+    fn a_bad_period_is_rejected() {
+        assert!(vn_month_range("2026-13").is_none());
+        assert!(vn_month_range("2026").is_none());
+        assert!(vn_month_range("abc").is_none());
+    }
 }
 
 #[cfg(test)]

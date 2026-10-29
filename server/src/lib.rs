@@ -7,6 +7,7 @@ pub mod http;
 pub mod login;
 pub mod numbering;
 pub mod orders;
+pub mod reports;
 pub mod role;
 pub mod session;
 pub mod ws;

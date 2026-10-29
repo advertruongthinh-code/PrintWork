@@ -48,7 +48,8 @@
 - Deploy 29/10: container `printwork` chạy trên NAS với `--network host --memory=512m`, mount `/volume1/Setup/PrintWork/config` vào `/config` (read-only) và `data` vào `/data`; reverse proxy có sẵn từ Lô 1 trỏ `printwork.nas-adver-tt-hq.synology.me:443` về `localhost:8080`. Kiểm từ ngoài: `healthz=200`, login đúng `200` kèm token, sai mật khẩu `401`. Image hiện tag `printwork-server:test`, cần đặt tag phiên bản trước khi dùng thật.
 - Bước 3 xong phần lõi ngày 29/10: phát hành kiểm đủ trường, khổ máy in và quan hệ máy in–vật liệu; sáu chuyển trạng thái đúng ma trận với điều kiện lý do; sửa sau phát hành tạo `order_versions`; xóa chỉ với Đã hủy, kiểm lý do trong catalog và ghi `audit.log` kèm tombstone; `POST /api/commands` idempotent theo `command_id`, kiểm `expected_status`/`expected_published`. 52 test đạt.
 - Bước 4 phần lõi xong ngày 29/10: đăng ký thiết bị, phát hành tạo một dòng `queued` cho mỗi thiết bị của người thực hiện, đánh dấu `sent` khi đẩy, ack `delivered`/`seen`, resume đọc `delivery_events` và `change_log` lọc theo role; WebSocket `/ws` có hello, resume, ack, ping và đẩy sự kiện trực tiếp cho cả hai shell. 55 test đạt. Chưa chạy thử WebSocket trong container.
-- Next action: build lại image, deploy, thử handshake `/ws` và một vòng publish → nhận → ack; sau đó bước 6 báo cáo.
+- Bước 6 phần máy chủ xong ngày 29/10: `reports::finalize` chụp lệnh done theo tháng giờ Việt Nam, tạo bản 1 rồi bản sửa, `report_lines` giữ mã và năm; export CSV UTF-8 BOM, dấu `;`, số thập phân dấu phẩy. Route `POST /api/reports/finalize` và `GET /api/reports/{id}/export.csv`. 62 test đạt. Chưa có lịch tự chạy.
+- Next action: deploy image mới, thử finalize và export qua HTTPS; kiểm toolchain Qt cho bước 5.
 
 ## Chú giải thuật ngữ
 

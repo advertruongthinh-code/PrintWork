@@ -104,6 +104,8 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/api/orders", get(list_orders).post(create_order))
         .route("/api/devices", post(register_device))
         .route("/api/commands", post(run_command))
+        .route("/api/reports/finalize", post(finalize_report))
+        .route("/api/reports/{id}/export.csv", get(export_report))
         .route("/ws", get(crate::ws::handler))
         .with_state(state)
 }
@@ -240,6 +242,131 @@ async fn create_order(
         )
             .into_response(),
     }
+}
+
+#[derive(Deserialize)]
+pub struct FinalizeRequest {
+    pub period: String,
+}
+
+#[derive(Serialize)]
+pub struct FinalizeResponse {
+    pub id: i64,
+    pub version: i64,
+}
+
+async fn finalize_report(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(request): Json<FinalizeRequest>,
+) -> impl IntoResponse {
+    let worker = state.clone();
+    let authorization = bearer(&headers);
+    let result = tokio::task::spawn_blocking(move || -> Result<crate::reports::Report, AuthOrReport> {
+        let mut conn = worker
+            .db
+            .lock()
+            .map_err(|_| AuthOrReport::Auth(AuthError::DirectoryUnavailable("lock".to_string())))?;
+        let now = db::now_ms();
+        let user = auth::current_user(&conn, authorization.as_deref(), now)?;
+        let report = crate::reports::finalize(&mut conn, &user, &request.period, now)?;
+        Ok(report)
+    })
+    .await;
+
+    match result {
+        Ok(Ok(report)) => (
+            StatusCode::CREATED,
+            Json(FinalizeResponse {
+                id: report.id,
+                version: report.version,
+            }),
+        )
+            .into_response(),
+        Ok(Err(AuthOrReport::Auth(error))) => {
+            let (status, code) = status_for(&error);
+            (status, Json(ErrorResponse { error: code })).into_response()
+        }
+        Ok(Err(AuthOrReport::Report(error))) => {
+            let (status, code) = status_for_report(&error);
+            (status, Json(ErrorResponse { error: code })).into_response()
+        }
+        Err(_) => internal_error(),
+    }
+}
+
+async fn export_report(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    axum::extract::Path(id): axum::extract::Path<i64>,
+) -> impl IntoResponse {
+    let worker = state.clone();
+    let authorization = bearer(&headers);
+    let result = tokio::task::spawn_blocking(move || -> Result<String, AuthOrReport> {
+        let conn = worker
+            .db
+            .lock()
+            .map_err(|_| AuthOrReport::Auth(AuthError::DirectoryUnavailable("lock".to_string())))?;
+        let now = db::now_ms();
+        let _user = auth::current_user(&conn, authorization.as_deref(), now)?;
+        Ok(crate::reports::export_csv(&conn, id)?)
+    })
+    .await;
+
+    match result {
+        Ok(Ok(csv)) => (
+            StatusCode::OK,
+            [(axum::http::header::CONTENT_TYPE, "text/csv; charset=utf-8")],
+            csv,
+        )
+            .into_response(),
+        Ok(Err(AuthOrReport::Auth(error))) => {
+            let (status, code) = status_for(&error);
+            (status, Json(ErrorResponse { error: code })).into_response()
+        }
+        Ok(Err(AuthOrReport::Report(error))) => {
+            let (status, code) = status_for_report(&error);
+            (status, Json(ErrorResponse { error: code })).into_response()
+        }
+        Err(_) => internal_error(),
+    }
+}
+
+enum AuthOrReport {
+    Auth(AuthError),
+    Report(crate::reports::ReportError),
+}
+
+impl From<AuthError> for AuthOrReport {
+    fn from(error: AuthError) -> Self {
+        Self::Auth(error)
+    }
+}
+
+impl From<crate::reports::ReportError> for AuthOrReport {
+    fn from(error: crate::reports::ReportError) -> Self {
+        Self::Report(error)
+    }
+}
+
+fn status_for_report(error: &crate::reports::ReportError) -> (StatusCode, &'static str) {
+    use crate::reports::ReportError;
+    match error {
+        ReportError::Forbidden => (StatusCode::FORBIDDEN, "forbidden"),
+        ReportError::Invalid(message) => (StatusCode::UNPROCESSABLE_ENTITY, message),
+        ReportError::NotFound => (StatusCode::NOT_FOUND, "report_not_found"),
+        ReportError::Sqlite(_) => (StatusCode::INTERNAL_SERVER_ERROR, "internal_error"),
+    }
+}
+
+fn internal_error() -> axum::response::Response {
+    (
+        StatusCode::INTERNAL_SERVER_ERROR,
+        Json(ErrorResponse {
+            error: "internal_error",
+        }),
+    )
+        .into_response()
 }
 
 async fn register_device(
