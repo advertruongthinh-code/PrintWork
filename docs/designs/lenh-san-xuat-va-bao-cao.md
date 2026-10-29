@@ -187,7 +187,7 @@ SQLite, WAL, mọi thời điểm lưu số nguyên milli-giây UTC.
 | --- | --- | --- | --- |
 | `not_started` nháp | `cancelled` | nhân viên văn phòng | Không bắt buộc |
 | `not_started` đã phát hành | `done` | nhân viên in | Không bắt buộc |
-| `not_started` đã phát hành | `done` | role khác | Bắt buộc, trừ manager |
+| `not_started` đã phát hành | `done` | coordinator hoặc manager | Bắt buộc, trừ manager |
 | `done` | `not_started` | nhân viên văn phòng | Bắt buộc, trừ manager |
 | `not_started` đã phát hành | `cancelled` | nhân viên văn phòng | Bắt buộc, trừ manager |
 | `done` | `cancelled` | nhân viên văn phòng | Bắt buộc, trừ manager |
@@ -252,7 +252,7 @@ SQLite, WAL, mọi thời điểm lưu số nguyên milli-giây UTC.
 *   Máy in và vật liệu lọc lẫn nhau: chọn máy in thì danh sách vật liệu chỉ còn vật liệu máy đó in được; chọn vật liệu trước thì danh sách máy in chỉ còn máy phù hợp khổ và in được vật liệu đó.
 *   Đổi kích thước tự do; nếu máy in đang chọn không còn vừa khổ thì báo lỗi tại field và bắt chọn lại.
 *   Post-process là danh mục riêng, một lệnh chọn được nhiều mục.
-*   Phát hành cần khách hàng, người phụ trách, ngày nhận, dài, rộng, số lượng, máy in, vật liệu và đường dẫn; post-process không bắt buộc.
+*   Phát hành cần khách hàng, người phụ trách, người thực hiện, ngày nhận, dài, rộng, số lượng, máy in, vật liệu và đường dẫn; post-process không bắt buộc.
 
 ### Đường dẫn file
 
@@ -537,7 +537,7 @@ SQLite, WAL, mọi thời điểm lưu số nguyên milli-giây UTC.
 
 ### Verification Plan
 
-*   **Publish gate**: thiếu khách hàng, người phụ trách, ngày nhận, dài, rộng, số lượng, máy in, vật liệu hoặc đường dẫn thì chặn tại field.
+*   **Publish gate**: thiếu khách hàng, người phụ trách, người thực hiện, ngày nhận, dài, rộng, số lượng, máy in, vật liệu hoặc đường dẫn thì chặn tại field.
 *   **Đóng sổ trùng**: khoảng đã có bị từ chối; khoảng còn lệnh chưa đủ điều kiện bị từ chối cả khoảng.
 *   **Build**: `cargo build --workspace`, `cmake --build build`, build lại trong Dockerfile.
 *   **Kích thước**: `min(dài, rộng)` vượt khổ máy in thì báo lỗi; lọc vật liệu theo máy in và ngược lại; diện tích khớp công thức.
@@ -566,6 +566,7 @@ SQLite, WAL, mọi thời điểm lưu số nguyên milli-giây UTC.
 *   **xuất số liệu thủ công**: bản `manual` theo khoảng ngày, chỉ đọc, không đổi trạng thái lệnh.
 *   **reason catalog**: danh mục lý do do quản lý sửa, có seed mặc định.
 *   **Lô 1**: giai đoạn dựng hạ tầng trên NAS trước khi viết code.
+
 
 
 
