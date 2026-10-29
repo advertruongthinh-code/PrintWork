@@ -90,6 +90,12 @@ Zalo gửi được nội dung xuống xưởng. Cái thiếu là bản ghi có 
 *   **When**: chọn tháng A đến B, bấm đóng sổ.
 *   **Then**: tạo gói ZIP có checksum, kiểm xong mới xóa dòng khỏi database chính; mở gói xem read-only.
 
+### CUJ 8: Quản lý danh mục
+
+*   **Given**: quản lý sản xuất mở shell văn phòng.
+*   **When**: thêm máy in với khổ rộng tối đa, gán vật liệu cho máy, thêm post-process hoặc lý do.
+*   **Then**: danh mục mới hiện ngay trong form tạo lệnh; máy in và vật liệu lọc đúng; lý do cũ trong event giữ nguyên nhãn.
+
 ---
 
 ## Technical Plan (Architecture)
@@ -111,7 +117,7 @@ SQLite        KDC 88        LDAP 389 (GSSAPI)
 
 *   Một bộ cài duy nhất `PrintWork Client` bằng Qt 5.15 Widgets; cùng REST và WebSocket, cùng màn hình đăng nhập.
 *   Sau đăng nhập, server trả role; client chọn shell theo role, không cho chọn tay. `manager` và `coordinator` vào shell văn phòng, `operator` vào shell xưởng.
-*   **Shell văn phòng:** tạo và phát hành lệnh, đổi trạng thái, xóa lệnh, xem lịch sử, chốt báo cáo, export, đóng sổ và mở gói, Settings cho quản lý.
+*   **Shell văn phòng:** tạo và phát hành lệnh, đổi trạng thái, xóa lệnh, xem lịch sử, chốt báo cáo, export, đóng sổ và mở gói, quản lý danh mục cho quản lý.
 *   **Shell xưởng:** danh sách lệnh, chi tiết, mở đường dẫn, đổi trạng thái.
 *   **Chạy ẩn:** đóng cửa sổ thì thu xuống khay, giữ WebSocket; menu khay có mở cửa sổ, trạng thái, kiểm tra cập nhật, thoát.
 *   **Thông báo:** bật tắt theo máy; bật thì balloon khi lệnh mới hoặc đổi trạng thái.
@@ -144,13 +150,13 @@ Keytab lưu `/config/printwork.keytab`, quyền 600, mount read-only, xoay 6 th�
 
 SQLite, WAL, mọi thời điểm lưu số nguyên milli-giây UTC.
 
-*   `orders(id, code, customer, assignee_username, assignee_display_name, received_at, published_at, done_at, status, length_mm, width_mm, quantity, area_m2, printer_id, material_id, file_rel_path, path_created_at, dim_unit, area_unit, reported_at, report_period, created_at)`
-*   `printers(id, code, name, max_width_mm, active)`
-*   `materials(id, code, name, active)`
+*   `orders(id, code, customer, assignee_username, assignee_display_name, received_at, published_at, done_at, status, length_mm, width_mm, quantity, area_m2, printer_id, material_id, file_rel_path, path_created_at, dim_unit, area_unit, reported_at, report_period, updated_seq, created_at)`; `updated_seq` tăng theo bộ đếm toàn cục mỗi khi lệnh đổi, dùng cho long-poll.
+*   `printers(id, code, name, max_width_mm, sort_order, active)`
+*   `materials(id, code, name, sort_order, active)`
 *   `printer_materials(printer_id, material_id)`
-*   `post_process(id, code, name, active)`
+*   `post_process(id, code, name, sort_order, active)`
 *   `order_post_process(order_id, post_process_id)`
-*   `status_events(id, order_id, from_status, to_status, expected_status, reason_code, reason_label, reason_source, actor, occurred_at, command_id UNIQUE)`
+*   `status_events(id, order_id, from_status, to_status, expected_status, reason_code, reason_label, reason_source, actor, occurred_at, command_id)` với `UNIQUE(order_id, command_id)`
 *   `order_events(id, order_id, before_json, after_json, reason_code, reason_label, actor, occurred_at, command_id UNIQUE)`
 *   `delivery_events(id, order_id, device_id, delivery_seq, milestone, occurred_at, last_sent_at, command_id)`
 *   `devices(id, username, name, last_seen_at, last_acked_seq)`
@@ -166,7 +172,7 @@ SQLite, WAL, mọi thời điểm lưu số nguyên milli-giây UTC.
 
 `delivery_events` duy nhất theo `(order_id, device_id, milestone)`, không unique trên `command_id` vì một lần phát hành ghi nhiều dòng `sent` cho nhiều máy.
 
-Khóa ngoại sang `orders(id)` có `ON DELETE CASCADE`, trừ `report_lines` và `report_deviations`: hai bảng này giữ ảnh chụp nên không đặt khóa ngoại, xóa lệnh không làm mất số liệu báo cáo. Mỗi kết nối mở với `PRAGMA foreign_keys = ON`.
+Khóa ngoại sang `orders(id)` có `ON DELETE CASCADE`, trừ `report_lines`, `report_deviations` và `commands`: ba bảng này giữ ảnh chụp và idempotency nên không đặt khóa ngoại cascade; `commands.order_id` chỉ là giá trị tham chiếu.
 
 `area_m2` là số thập phân 6 chữ số, lớn hơn 0 và không quá 100 000; đủ để hiển thị mm². `quantity` là số nguyên dương. Công thức tính trên số nguyên mm² rồi mới đổi ra m² và làm tròn một lần.
 
@@ -181,7 +187,8 @@ Khóa ngoại sang `orders(id)` có `ON DELETE CASCADE`, trừ `report_lines` v�
 | `done` | `reported` | coordinator, manager, khi chốt báo cáo | Hệ thống ghi |
 
 *   `cancelled` và `reported` là trạng thái cuối; không có dòng chuyển tiếp ra khỏi hai trạng thái này.
-*   `reported` trong 15 ngày đầu chỉ sửa trường, không đổi trạng thái; quá 15 ngày khóa sửa và khóa xóa.
+*   Nhãn hiển thị cố định: `not_started` là Chưa hoàn thành, `done` là Hoàn thành, `cancelled` là Đã hủy, `reported` là Đã báo cáo.
+*   `reported` trong 15 ngày đầu sửa được các trường nội dung, trừ `done_at`, `reported_at`, `report_period`, `code`; quá 15 ngày khóa sửa và khóa xóa.
 *   `done_at` ghi lần đầu khi vào `done`; quay lại `not_started` thì giữ nguyên, lần vào `done` sau ghi đè bằng thời điểm mới nhất. Báo cáo lấy tháng theo `done_at` mới nhất tính đến lúc chốt.
 *   Khi chốt, server ghi `reported_at` và `report_period` cho từng lệnh; `reported_at` là mốc neo cửa sổ 15 ngày.
 *   Manager không nhập reason; hệ thống ghi `Quản lý sản xuất - <display_name>`.
@@ -212,8 +219,9 @@ Khóa ngoại sang `orders(id)` có `ON DELETE CASCADE`, trừ `report_lines` v�
 
 ### Giao lệnh
 
-*   Server cấp `delivery_seq` tăng dần cho từng thiết bị, duy nhất theo `(device_id, delivery_seq)`; ghi `sent` khi gói vào socket, `delivered` khi có ack tự động, `seen` khi ack mở chi tiết.
-*   Client đăng ký thiết bị một lần khi đăng nhập lần đầu, nhận `device_id`; đăng ký lại giữ nguyên `device_id` cũ nên `resume` vẫn dùng được. Đăng ký và ack ghi thẳng, không qua bảng `commands`, vì mỗi lần là một sự kiện thiết bị riêng.
+*   Khi phát hành, server cấp `delivery_seq` và tạo một dòng `queued` cho mọi thiết bị đang hoạt động của nhân viên phụ trách; gói vào socket thì chuyển `queued` sang `sent`, nhận ack thì ghi `delivered`, mở chi tiết thì ghi `seen`.
+*   Máy offline vẫn có dòng `queued`, nên `resume` biết phải đẩy đơn nào; `sent` chỉ ghi khi gói thật sự vào socket.
+*   Đổi người phụ trách sau phát hành: tạo dòng `queued` cho máy người mới và đánh dấu bản cũ là `superseded`, để máy cũ không hiện lệnh nữa.
 *   Đẩy lại không tạo dòng mới: `sent` ghi lần đầu, lần sau chỉ cập nhật `last_sent_at`.
 *   Client gửi `resume` kèm `last_acked_seq`; server đẩy bù.
 
@@ -243,7 +251,7 @@ Khóa ngoại sang `orders(id)` có `ON DELETE CASCADE`, trừ `report_lines` v�
 
 ### Cấu hình và triển khai
 
-*   TOML: `listen`, `db_path`, `backup_dir`, `realm`, `kdc`, `base_dn`, `ou_role_map`, `allowed_extensions`, `session_ttl_minutes`, `ws_ping_seconds`, `log_level`.
+*   TOML: `listen`, `db_path`, `backup_dir`, `archive_dir`, `audit_path`, `realm`, `kdc`, `base_dn`, `ou_role_map`, `allowed_extensions`, `session_ttl_minutes`, `ws_ping_seconds`, `login_lockout_attempts`, `min_version`, `log_level`.
 *   Container chạy `--memory=512m`, health check mỗi phút, restart `unless-stopped`, chỉ bind `127.0.0.1:8080`.
 *   Reverse proxy `printwork.nas-adver-tt-hq.synology.me` → `127.0.0.1:8080`, bật WebSocket, chứng chỉ wildcard hết hạn 14/01/2027.
 *   Log container 10 MB nhân 3 bản; `audit.log` 90 ngày; probe ngoài từ máy văn phòng mỗi 5 phút.
@@ -262,16 +270,16 @@ Khóa ngoại sang `orders(id)` có `ON DELETE CASCADE`, trừ `report_lines` v�
 *   Chốt báo cáo: quản lý hoặc điều phối viên chọn tháng; server lấy các lệnh `done` có `done_at` trong tháng theo giờ Việt Nam, ghi ảnh chụp từng lệnh vào `report_lines`, ghi `report_periods.period` duy nhất, rồi chuyển các lệnh đó sang `reported`. Tháng đã chốt không chốt lại được.
 *   Export đọc `report_lines`, không đọc `orders`; nhóm theo nhân viên, tên lấy từ ảnh chụp.
 *   Cột: nhân viên, số lệnh, tổng diện tích, tổng số lượng.
-*   CSV dùng dấu phẩy, số thập phân dấu phẩy theo locale Việt Nam, có BOM; XLSX lưu số thật. Tên file `printwork-report-YYYY-MM.csv` và `.xlsx`.
+*   CSV dùng dấu chấm phẩy phân cách, số thập phân dấu phẩy, quote theo RFC 4180, có BOM; XLSX lưu số thật. Tên file `printwork-report-YYYY-MM.csv` và `.xlsx`.
 *   Sửa trong 15 ngày: mọi trường, kèm lý do; ghi một dòng `report_deviations` mỗi trường đổi; báo cáo đã chốt không đổi.
 
 ### Đóng sổ
 
 *   Quản lý và điều phối viên chọn khoảng tháng A đến B và bấm đóng sổ.
-*   Lệnh vào gói theo tháng báo cáo nếu đã báo cáo; lệnh chưa từng báo cáo thì theo tháng tạo. Chỉ đóng gói lệnh ở trạng thái `done`, `cancelled` hoặc `reported`; lệnh `not_started` còn sản xuất thì để lại.
+*   Lệnh vào gói theo tháng báo cáo nếu đã báo cáo; lệnh `cancelled` chưa từng báo cáo thì theo tháng tạo. Lệnh `done` chỉ đóng gói khi đã `reported`, để không mất diện tích khỏi báo cáo lương.
 *   Không đóng gói lệnh `reported` còn trong 15 ngày, vì lệnh đó vẫn sửa hoặc xóa được.
-*   Mỗi khoảng tháng chỉ đóng gói một lần; khoảng đã có trong `archive_packages` thì từ chối, không ghi đè.
-*   Gói là ZIP chứa `archive.sqlite`, `manifest.json` và checksum SHA-256; tên `printwork-YYYY-MM_YYYY-MM.zip`, lưu trong `Setup/PrintWork/backup/archive/` để Hyper Backup phủ tới.
+*   Mỗi khoảng tháng chỉ đóng gói một lần và phải trọn vẹn: nếu trong khoảng còn lệnh chưa đủ điều kiện thì từ chối cả khoảng, không tạo gói thiếu kỳ.
+*   Gói là ZIP chứa `archive.sqlite`, `manifest.json` và checksum SHA-256 của `archive.sqlite`; checksum lưu trong manifest và cột `checksum`. Tên `printwork-YYYY-MM_YYYY-MM.zip`, lưu trong `Setup/PrintWork/backup/archive/` để Hyper Backup phủ tới.
 *   Trình tự: tạo gói ở thư mục tạm, kiểm row count và checksum, rồi xóa các dòng đã đóng gói khỏi database chính trong một transaction; lỗi ở bước nào thì không xóa.
 *   Mỗi lần đóng sổ ghi `archive_packages` và `audit.log`.
 *   Shell văn phòng mở gói để xem read-only: danh sách lệnh, chi tiết, sự kiện; không sửa, không xóa, không đóng gói lại.
@@ -410,13 +418,13 @@ Khóa ngoại sang `orders(id)` có `ON DELETE CASCADE`, trừ `report_lines` v�
 
 *   **Proposed Changes**: Đọc và ghi `reason_catalog`, seed mặc định, ẩn thay vì xóa.
 
-#### 14. `server/src/settings.rs` (Create)
+#### 14. `server/src/config.rs` (Create)
 
-*   **Proposed Changes**: Chỉ đọc ghi danh mục máy in, vật liệu, post-process, lý do và các khóa cấu hình nghiệp vụ; allowlist và TTL đọc từ TOML lúc khởi động; chỉ manager.
+*   **Proposed Changes**: Đọc TOML lúc khởi động và cung cấp getter; không ghi cấu hình lúc chạy, không có màn hình Settings cho cấu hình.
 
 #### 15. `scripts/backup/printwork-dump.sh` (Create)
 
-*   **Proposed Changes**: Mở database bằng `sqlite3` và chạy `.backup` ra file theo ngày, giữ 14 bản; chạy bằng DSM Task Scheduler, không cần app.
+*   **Proposed Changes**: Mở database bằng `sqlite3` và chạy `.backup` ra file theo ngày, copy `printwork.toml` và `audit.log` vào cùng thư mục, giữ 14 bản; chạy bằng DSM Task Scheduler.
 
 #### 16. `server/src/routes/*.rs` (Create)
 
@@ -516,6 +524,8 @@ Khóa ngoại sang `orders(id)` có `ON DELETE CASCADE`, trừ `report_lines` v�
 
 ### Verification Plan
 
+*   **Publish gate**: thiếu khách hàng, người phụ trách, ngày nhận, dài, rộng, số lượng, máy in, vật liệu hoặc đường dẫn thì chặn tại field.
+*   **Đóng sổ trùng**: khoảng đã có bị từ chối; khoảng còn lệnh chưa đủ điều kiện bị từ chối cả khoảng.
 *   **Build**: `cargo build --workspace`, `cmake --build build`, build lại trong Dockerfile.
 *   **Unit**: máy trạng thái bốn giá trị; chặn xóa lệnh đã báo cáo quá 15 ngày; khóa sửa sau 15 ngày; seed reason.
 *   **Kích thước**: `min(dài, rộng)` vượt khổ máy in thì báo lỗi; lọc vật liệu theo máy in và ngược lại; diện tích khớp công thức.
