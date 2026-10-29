@@ -45,6 +45,30 @@ pub trait DirectoryLookup {
     fn lookup(&self, username: &str) -> Result<Option<DirectoryUser>, AuthError>;
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CurrentUser {
+    pub username: String,
+    pub role: Role,
+}
+
+/// Reads `Authorization: Bearer <token>` and resolves the session. Every
+/// protected route calls this before touching business data.
+pub fn current_user(
+    conn: &Connection,
+    authorization: Option<&str>,
+    now_ms: i64,
+) -> Result<CurrentUser, AuthError> {
+    let header = authorization.ok_or(AuthError::InvalidCredentials)?;
+    let token = header
+        .strip_prefix("Bearer ")
+        .ok_or(AuthError::InvalidCredentials)?;
+    let session = crate::session::lookup(conn, token, now_ms)?.ok_or(AuthError::InvalidCredentials)?;
+    Ok(CurrentUser {
+        username: session.username,
+        role: session.role,
+    })
+}
+
 struct Attempt {
     failures: u32,
     last_failure_ms: i64,

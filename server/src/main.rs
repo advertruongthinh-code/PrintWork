@@ -29,6 +29,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         db: Mutex::new(conn),
         login,
         ttl_ms,
+        allowed_extensions: config.allowed_extensions.clone(),
     });
 
     let listener = tokio::net::TcpListener::bind(&config.listen).await?;

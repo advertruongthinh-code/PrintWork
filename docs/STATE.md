@@ -46,7 +46,8 @@
 - Route login xong ngày 29/10: axum phục vụ `/healthz` và `POST /api/login`, gọi adapter trong `spawn_blocking`, trả token và role; sai mật khẩu 401, khóa 423, directory lỗi 503. Chạy trong container với keytab: `healthz=200`, `login_status=200` kèm token và `role=operator`, `wrong_status=401`.
 - Container thật đã dựng và chạy thử ngày 29/10: `container/Dockerfile` hai tầng, entrypoint `kinit -k` rồi start server, renew 6 giờ, healthcheck `/healthz`. Image `printwork-server:test` chạy `--network host` trên NAS trả `healthz=200` và login `200` với token, role `operator`.
 - Deploy 29/10: container `printwork` chạy trên NAS với `--network host --memory=512m`, mount `/volume1/Setup/PrintWork/config` vào `/config` (read-only) và `data` vào `/data`; reverse proxy có sẵn từ Lô 1 trỏ `printwork.nas-adver-tt-hq.synology.me:443` về `localhost:8080`. Kiểm từ ngoài: `healthz=200`, login đúng `200` kèm token, sai mật khẩu `401`. Image hiện tag `printwork-server:test`, cần đặt tag phiên bản trước khi dùng thật.
-- Next action: bước 3 (lệnh và trạng thái), bắt đầu bằng session middleware cho route bảo vệ; hoặc viết runbook triển khai trước.
+- Bước 3 phần đầu xong ngày 29/10: `orders` tạo nháp có mã, tính diện tích, kiểm đường dẫn ba đoạn và đuôi; `auth::current_user` đọc Bearer token; route `POST /api/orders` và `GET /api/orders?q=` lọc theo role và tìm tiền tố. 44 test đạt. Chưa làm phát hành, ma trận trạng thái, version, xóa và command idempotency.
+- Next action: làm tiếp bước 3: phát hành, sáu chuyển trạng thái, `order_versions`, xóa kèm lý do, command envelope.
 
 ## Chú giải thuật ngữ
 
