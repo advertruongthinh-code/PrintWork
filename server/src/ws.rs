@@ -64,16 +64,29 @@ async fn session(
     let (mut tx, mut rx) = socket.split();
     let mut events = state.hub.subscribe();
 
+    // Only trust a device id that belongs to the authenticated user; otherwise
+    // another account could ask for that device's pending orders or ack them.
+    let device_id = match query.device_id {
+        Some(id) => {
+            let conn = state.db.lock().expect("lock database");
+            match delivery::device_owned_by(&conn, id, &user.username) {
+                Ok(true) => Some(id),
+                _ => None,
+            }
+        }
+        None => None,
+    };
+
     let hello = json!({
         "type": "hello",
-        "device_id": query.device_id,
+        "device_id": device_id,
         "change_epoch": 1,
     });
     if tx.send(Message::Text(hello.to_string().into())).await.is_err() {
         return;
     }
 
-    if let Some(device_id) = query.device_id {
+    if let Some(device_id) = device_id {
         send_pending(&state, &mut tx, device_id).await;
     }
     if let Some(seq) = query.last_change_seq {
@@ -84,7 +97,7 @@ async fn session(
         tokio::select! {
             incoming = rx.next() => {
                 match incoming {
-                    Some(Ok(Message::Text(text))) => handle_client(&state, &mut tx, &user, query.device_id, &text).await,
+                    Some(Ok(Message::Text(text))) => handle_client(&state, &mut tx, &user, device_id, &text).await,
                     Some(Ok(Message::Ping(payload))) => { let _ = tx.send(Message::Pong(payload)).await; }
                     Some(Ok(Message::Close(_))) | None => break,
                     Some(Err(_)) => break,
@@ -93,7 +106,7 @@ async fn session(
             }
             event = events.recv() => {
                 if let Ok(event) = event {
-                    send_event(&state, &mut tx, &user, query.device_id, &event).await;
+                    send_event(&state, &mut tx, &user, device_id, &event).await;
                 }
             }
         }

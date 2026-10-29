@@ -26,6 +26,21 @@ pub fn register_device(
     Ok(conn.last_insert_rowid())
 }
 
+/// True when the device belongs to `username`. The socket only replays pending
+/// rows and accepts acks for devices the authenticated user owns.
+pub fn device_owned_by(
+    conn: &Connection,
+    device_id: i64,
+    username: &str,
+) -> Result<bool, OrderError> {
+    let owned: i64 = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM devices WHERE id = ?1 AND username = ?2)",
+        params![device_id, username],
+        |row| row.get(0),
+    )?;
+    Ok(owned != 0)
+}
+
 /// Called inside the publish transaction: every device of the performer gets a
 /// `queued` row, one sequence per device.
 pub fn queue_on_publish(

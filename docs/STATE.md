@@ -56,6 +56,7 @@
 - WS E2E 29/10: publish khi offline (`PW-2026-000007`) được đẩy bù khi kết nối lại; publish khi online (`PW-2026-000008`) tới ngay trên socket; client Python nhận `hello`, `order`, gửi đổi trạng thái. Ack `delivered`/`seen` mới kiểm ở mức đơn vị.
 - Client GUI 29/10: lỗi "no Qt platform plugin" do `QT_QPA_PLATFORM` bị đặt thành một dấu cách; app bỏ qua biến rỗng, cửa sổ mở đúng `PrintWork - Đăng nhập`, RAM 30,3 MB khi ở màn đăng nhập.
 - Kiểm lại sau khi ngắt Tailscale 29/10: HTTPS public `healthz=200`, login quản lý được, 8 lệnh, báo cáo `2026-10` version 2, CSV `In 01;3;1,420000;4`; SSH qua `nas-adver-tt-hq.synology.me:2244`; container healthy; WS đẩy bù 7 lệnh và nhận lệnh live; client Qt selftest đăng nhập được. Client cần `libssl-1_1-x64.dll` và `libcrypto-1_1-x64.dll` bản 1.1.1w cạnh exe vì Qt 5.15 dùng OpenSSL, không dùng Schannel; bản 1.1.0l có sẵn trên máy không nạp được.
+- Vá bảo mật WS 29/10: `delivery::device_owned_by` chặn `device_id` của người khác trước khi replay pending và trước khi nhận ack; `send_pending` không còn đọc id chưa xác thực. Thêm test `a_device_belongs_only_to_its_owner`. Contract server/src và drift report cập nhật theo.
 - Next action: đóng gói client kèm OpenSSL 1.1.1w và Qt DLL; lô 1 không còn việc bắt buộc.
 
 ## Chú giải thuật ngữ

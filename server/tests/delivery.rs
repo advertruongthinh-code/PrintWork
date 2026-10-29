@@ -144,6 +144,18 @@ fn three_milestones_move_forward_and_update_the_device_counter() {
 }
 
 #[test]
+fn a_device_belongs_only_to_its_owner() {
+    let (conn, _dir) = database();
+    let mine = delivery::register_device(&conn, "In01", "May 1", NOW).expect("mine");
+    let other = delivery::register_device(&conn, "In02", "May 2", NOW).expect("other");
+
+    assert!(delivery::device_owned_by(&conn, mine, "In01").expect("owned"));
+    assert!(!delivery::device_owned_by(&conn, mine, "In02").expect("not owned"));
+    assert!(!delivery::device_owned_by(&conn, other, "In01").expect("not owned"));
+    assert!(!delivery::device_owned_by(&conn, 999, "In01").expect("missing device"));
+}
+
+#[test]
 fn change_log_resume_filters_by_role() {
     let (mut conn, _dir) = database();
     add_catalog(&conn);
