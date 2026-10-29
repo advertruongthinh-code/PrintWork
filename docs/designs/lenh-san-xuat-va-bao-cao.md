@@ -8,7 +8,6 @@
 
 ## Overview
 
-PrintWork ghi mỗi lệnh in thành một bản ghi dùng chung giữa văn phòng và xưởng. Mỗi lệnh có đúng một file xuất in; diện tích tính từ chiều dài, chiều rộng và số lượng; máy in, vật liệu và post-process chọn từ danh mục. Cuối tháng, quản lý hoặc điều phối viên chốt báo cáo; các lệnh đã Done chuyển sang Đã báo cáo, và báo cáo đã chốt không đổi nữa.
 
 ## The Problem
 
@@ -64,19 +63,19 @@ Zalo gửi được nội dung xuống xưởng. Cái thiếu là bản ghi có 
 
 *   **Given**: tháng đã có lệnh Done, lịch báo cáo do văn phòng đặt trong client settings.
 *   **When**: đến lịch, server tự chạy; nếu lịch lỗi hoặc máy tắt, người văn phòng bấm chạy tay.
-*   **Then**: server tạo phiên bản 1 đúng lịch, các lệnh Done của tháng chuyển sang Đã báo cáo, ảnh chụp lưu trong `report_lines`; xuất số liệu nhóm theo nhân viên; export CSV và XLSX khớp phiên bản mới nhất.
+*   **Then**: server lưu ảnh chụp các lệnh Done của tháng, không đổi trạng thái lệnh; báo cáo có thể được sửa bằng bản mới, bản cũ giữ nguyên.
 
-### CUJ 4: Sửa lệnh sau khi đã báo cáo
+### CUJ 4: Sửa lệnh đã phát hành
 
-*   **Given**: lệnh đã báo cáo trong vòng 15 ngày.
-*   **When**: người có quyền sửa các trường nội dung — khách hàng, người phụ trách, ngày nhận, dài, rộng, số lượng, máy in, vật liệu, post-process, đường dẫn — kèm lý do.
-*   **Then**: báo cáo đã chốt không đổi; báo cáo đánh dấu lệnh lệch, ghi lý do và người sửa; quá 15 ngày thì không sửa được.
+*   **Given**: lệnh đã phát hành, ở trạng thái Chưa hoàn thành hoặc Hoàn thành.
+*   **When**: người văn phòng sửa trường nội dung, kèm lý do, trừ quản lý.
+*   **Then**: hệ thống lưu một version cũ trước khi ghi đè; báo cáo đã chốt không đổi.
 
 ### CUJ 5: Xóa lệnh
 
-*   **Given**: người dùng ở shell văn phòng; nếu lệnh đã `reported` thì báo cáo tháng đó chưa quá 15 ngày kể từ `anchor_at`.
-*   **When**: người dùng bấm xóa; nếu lệnh đã nằm trong báo cáo thì có cảnh báo xác nhận.
-*   **Then**: lệnh và event bị xóa hẳn; ảnh chụp báo cáo đã chốt vẫn còn nguyên.
+*   **Given**: lệnh đang ở trạng thái Đã hủy, người dùng shell văn phòng.
+*   **When**: người dùng bấm xóa và nhập lý do.
+*   **Then**: lệnh và event bị xóa hẳn; ảnh chụp báo cáo vẫn còn nguyên.
 
 ### CUJ 6: Ba mốc giao
 
@@ -171,7 +170,6 @@ SQLite, WAL, mọi thời điểm lưu số nguyên milli-giây UTC.
 *   `order_versions(order_id, version, snapshot_json, reason_code, reason_label, actor, created_at)`
 *   `reports(id, type, period, version, range_from, range_to, created_at, created_by, anchor_at, row_count, total_m2)`; `type` là `auto`, `auto_revision` hoặc `manual`; `UNIQUE(period, version)` cho hai loại tự động, xuất số liệu thủ công không có `period`.
 *   `report_lines(report_id, order_id, code, assignee_username, assignee_display_name, area_mm2, area_m2, quantity, done_at)`; `area_mm2` là số nguyên dùng để cộng tổng, `area_m2` chỉ để hiển thị; `order_id` chỉ là giá trị tham chiếu, không đặt khóa ngoại.
-*   `report_deviations(report_id, order_id, change_type, field, old_value, new_value, reason_label, actor, occurred_at)`; `change_type` là `updated` hoặc `deleted`; không đặt khóa ngoại.
 *   `archive_packages(id, path, period_from, period_to, row_count, checksum, created_by, created_at)` với `UNIQUE(period_from, period_to)`.
 *   `commands(id, command_id UNIQUE, type, order_id, payload_json, actor, applied_at, result)`
 *   `settings(key, value, updated_at, updated_by)`
@@ -179,7 +177,6 @@ SQLite, WAL, mọi thời điểm lưu số nguyên milli-giây UTC.
 
 `delivery_events` duy nhất theo `(order_id, device_id, delivery_seq)`, không unique trên `command_id` vì một lần phát hành ghi nhiều dòng `sent` cho nhiều máy.
 
-Khóa ngoại sang `orders(id)` có `ON DELETE CASCADE`, trừ `report_lines`, `report_deviations` và `commands`: ba bảng này giữ ảnh chụp và idempotency nên không đặt khóa ngoại cascade; `commands.order_id` chỉ là giá trị tham chiếu.
 
 `area_m2` là số thập phân 6 chữ số, lớn hơn 0 và không quá 100 000; đủ để hiển thị mm². `quantity` là số nguyên dương. Công thức tính trên số nguyên mm² rồi mới đổi ra m² và làm tròn một lần.
 
@@ -225,7 +222,6 @@ Khóa ngoại sang `orders(id)` có `ON DELETE CASCADE`, trừ `report_lines`, `
 ### Command
 
 *   Mọi thay đổi nghiệp vụ đi qua `POST /api/commands` với `command_id`, `type`, `expected_status`, `payload`.
-*   Type: `create_order`, `update_order`, `publish_order`, `change_status`, `delete_order`, `finalize_report`, `revise_report`, `create_manual_export`, `pack_archive`, `create_printer`, `update_printer`, `create_material`, `update_material`, `create_post_process`, `update_post_process`, `create_reason`, `update_reason`, `update_settings`.
 *   Phát hành, đổi trạng thái, xóa, chốt báo cáo đều idempotent theo `command_id`; retry trả kết quả cũ.
 *   Ngoại lệ hạ tầng ghi ngoài command: login và tra OU ghi `sessions`, ack và đăng ký thiết bị ghi thẳng `delivery_events` và `devices`, export ghi `audit.log`, migration ghi schema. Báo cáo tự chạy dùng `finalize_report` với actor `system`; bản bấm tay dùng actor là người bấm.
 *   Một luồng ghi duy nhất; SQLite mở với `busy_timeout` 5 giây, `journal_mode=WAL`, `foreign_keys=ON`.
@@ -281,8 +277,6 @@ Khóa ngoại sang `orders(id)` có `ON DELETE CASCADE`, trừ `report_lines`, `
 
 ### Báo cáo tháng
 
-*   Báo cáo tháng là ảnh chụp các lệnh `done` theo `done_at` trong tháng; không đổi trạng thái lệnh và không có mốc 15 ngày.
-*   Người văn phòng đặt lịch trong client settings; server chạy `finalize_report` với actor `system`, tạo bản 1. Người văn phòng chạy tay hoặc tạo bản sửa bằng `revise_report` bất kỳ lúc nào; mỗi bản có ngày giờ lập và người lập, bản cũ giữ nguyên.
 *   Báo cáo và xuất số liệu có hai chế độ xem: **lịch sử** hiện mọi version của lệnh kèm lý do và người sửa; **hiện tại** chỉ hiện dữ liệu mới nhất.
 *   Xuất số liệu thủ công: chọn ngày A đến B, chụp lệnh `done` trong khoảng, không đổi trạng thái; cũng có hai chế độ xem.
 *   Export đọc bản mới nhất hoặc bản được chọn; tên file tự động `printwork-report-YYYY-MM-vN.csv`, thủ công `printwork-report-YYYYMMDD-YYYYMMDD.csv`.
@@ -294,10 +288,8 @@ Khóa ngoại sang `orders(id)` có `ON DELETE CASCADE`, trừ `report_lines`, `
 *   Quản lý và điều phối viên chọn khoảng tháng A đến B và bấm đóng sổ.
 *   Lệnh `done` vào gói theo tháng `done_at`; lệnh `cancelled` theo tháng tạo.
 *   Chỉ đóng gói tháng đã kết thúc; tháng thiếu báo cáo thì tạo báo cáo bù trước khi đóng.
-*   Không đóng gói lệnh `reported` còn trong 15 ngày, vì lệnh đó vẫn sửa hoặc xóa được.
 *   Mỗi khoảng tháng chỉ đóng gói một lần, phải trọn vẹn và không chồng lấn với khoảng đã đóng: nếu trong khoảng còn lệnh chưa đủ điều kiện hoặc giao với gói cũ thì từ chối cả khoảng.
 *   Gói là ZIP chứa `archive.sqlite`, `manifest.json` và checksum SHA-256 của `archive.sqlite`; checksum lưu trong manifest và cột `checksum`. Tên `printwork-YYYY-MM_YYYY-MM.zip`, lưu trong `Setup/PrintWork/backup/archive/` để Hyper Backup phủ tới.
-*   Trước khi đóng sổ, server kiểm toàn bộ khoảng: mọi tháng phải đã kết thúc, đã có báo cáo và báo cáo đã hết cửa sổ 15 ngày. Chỉ khi mọi điều kiện đạt, server tạo báo cáo bù cho tháng thiếu (actor `system`, `anchor_at` là ngày cuối tháng) và đóng gói trong cùng một transaction; lỗi thì rollback cả hai.
 *   Mỗi lần đóng sổ ghi `archive_packages` và `audit.log`.
 *   Shell văn phòng xem gói qua route `GET /api/archive/{id}/orders`: server đọc `archive.sqlite` trong gói và trả JSON; client không mở file cục bộ, không cần QtSql.
 *   Gói không chứa file in, keytab hay ảnh.
@@ -353,7 +345,6 @@ Khóa ngoại sang `orders(id)` có `ON DELETE CASCADE`, trừ `report_lines`, `
 
 ### Risks and Success Metrics
 
-*   **Rủi ro xóa và đóng sổ.** Xóa hoặc đóng gói làm mất dữ liệu khỏi database chính. Giảm thiểu: cảnh báo khi lệnh Đã báo cáo, chặn sau 15 ngày, đóng gói chỉ xóa sau khi checksum khớp, gói nằm trong vùng Hyper Backup.
 *   **Khóa tài khoản AD.** Đăng nhập sai liên tục có thể khóa tài khoản. Giảm thiểu: đếm và chặn theo ngưỡng, không tự retry.
 *   **Toàn vẹn bản cập nhật.** Client tải gói từ hostname; không có chữ ký thì có thể chạy mã lạ. Giảm thiểu: phát hành kèm SHA-256, dev đặt `min_version`.
 *   **Kerberos phía client.** Chưa đo AS-REQ từ Rust. Đạt: đăng nhập bằng `In01` trên server thật.
@@ -409,11 +400,9 @@ Khóa ngoại sang `orders(id)` có `ON DELETE CASCADE`, trừ `report_lines`, `
 
 #### 7. `server/src/orders.rs` (Create)
 
-*   **Proposed Changes**: Tạo, sửa, phát hành, đổi trạng thái, xóa lệnh; chặn xóa lệnh Đã báo cáo quá 15 ngày.
 
 #### 8. `server/src/status.rs` (Create)
 
-*   **Proposed Changes**: Máy trạng thái bốn giá trị, bảng chuyển, khóa 15 ngày sau báo cáo.
 
 #### 9. `server/src/delivery.rs` (Create)
 
@@ -425,7 +414,6 @@ Khóa ngoại sang `orders(id)` có `ON DELETE CASCADE`, trừ `report_lines`, `
 
 #### 11. `server/src/exports.rs` (Create)
 
-*   **Proposed Changes**: Chốt tháng, ảnh chụp JSON, chuyển lệnh sang `reported`, tổng hợp theo nhân viên.
 
 #### 12. `server/src/export.rs` (Create)
 
@@ -548,13 +536,8 @@ Khóa ngoại sang `orders(id)` có `ON DELETE CASCADE`, trừ `report_lines`, `
 *   **Publish gate**: thiếu khách hàng, người phụ trách, ngày nhận, dài, rộng, số lượng, máy in, vật liệu hoặc đường dẫn thì chặn tại field.
 *   **Đóng sổ trùng**: khoảng đã có bị từ chối; khoảng còn lệnh chưa đủ điều kiện bị từ chối cả khoảng.
 *   **Build**: `cargo build --workspace`, `cmake --build build`, build lại trong Dockerfile.
-*   **Unit**: máy trạng thái bốn giá trị; chặn xóa lệnh Đã báo cáo quá 15 ngày; khóa sửa sau 15 ngày; seed reason.
 *   **Kích thước**: `min(dài, rộng)` vượt khổ máy in thì báo lỗi; lọc vật liệu theo máy in và ngược lại; diện tích khớp công thức.
 *   **Scheduler**: chạy đúng giờ Việt Nam, chạy bù sau downtime, báo cáo bù có `anchor_at` bằng ngày cuối tháng; đóng gói bị từ chối đến khi cửa sổ đóng.
-*   **Manual export**: khoảng ngày A đến B chụp đúng lệnh `done`, ghi loại `manual`, không đổi trạng thái lệnh, không tạo mốc 15 ngày.
-*   **Export**: chốt tháng theo `done_at` giờ Việt Nam; export đọc `report_lines` của bản mới nhất; sửa sau chốt ghi `report_deviations`.
-*   **Delete**: xóa lệnh báo cảnh báo khi đã vào báo cáo; quá 15 ngày bị chặn; chỉ office xóa được; audit ghi đủ.
-*   **Đóng sổ**: gói đúng khoảng tháng, checksum khớp, dòng bị xóa khỏi database chính; lệnh `reported` còn trong 15 ngày không bị đóng gói; mở gói xem được read-only; lỗi giữa đường thì không mất dòng.
 *   **Command**: retry cùng `command_id` không sinh hai event; `expected_status` lệch trả 409.
 *   **Path**: đường dẫn tuyệt đối, chứa `..`, đúng ba đoạn hoặc đuôi ngoài allowlist bị từ chối.
 *   **Catalog**: máy in, vật liệu, post-process, lý do thêm sửa ẩn được; seed mặc định; event giữ nhãn cũ.
@@ -569,11 +552,8 @@ Khóa ngoại sang `orders(id)` có `ON DELETE CASCADE`, trừ `report_lines`, `
 ## Chú giải thuật ngữ
 
 *   **bản ghi lệnh**: một dòng trong `orders`, gồm file, diện tích, số lượng và trạng thái.
-*   **chốt báo cáo**: hành động tạo ảnh chụp tháng và chuyển lệnh Done sang Đã báo cáo.
-*   **Đã báo cáo**: trạng thái của lệnh đã nằm trong một báo cáo tháng đã chốt.
 *   **xóa hẳn**: xóa lệnh và event khỏi database; ảnh chụp báo cáo vẫn còn.
 *   **mốc giao**: một trong ba dấu đã gửi, đã nhận, đã xem.
-*   **báo cáo tháng**: bản `auto` hoặc bản sửa `auto_revision` của một tháng; chuyển lệnh sang `reported` và có mốc 15 ngày.
 *   **xuất số liệu thủ công**: bản `manual` theo khoảng ngày, chỉ đọc, không đổi trạng thái lệnh.
 *   **reason catalog**: danh mục lý do do quản lý sửa, có seed mặc định.
 *   **Lô 1**: giai đoạn dựng hạ tầng trên NAS trước khi viết code.

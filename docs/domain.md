@@ -33,47 +33,47 @@ Role được kiểm lại ở mỗi command, không chỉ lúc đăng nhập, v
 
 ## Trạng thái
 
-- Bốn trạng thái: Chưa hoàn thành, Done, Đã hủy, Đã báo cáo.
-- Chưa hoàn thành sang Done không cần lý do.
-- Done về Chưa hoàn thành, sang Đã hủy cần lý do, trừ quản lý sản xuất.
-- Đã hủy là trạng thái cuối; không chuyển đi đâu được, chỉ xóa.
-- Done chuyển sang Đã báo cáo khi quản lý hoặc điều phối viên chốt báo cáo tháng.
-- Đã báo cáo là trạng thái cuối. Trong 15 ngày đầu kể từ lúc chốt, sửa được các trường nội dung kèm lý do, trừ mốc thời gian và mã; quá 15 ngày thì khóa hoàn toàn.
-- Sửa sau khi chốt không làm đổi xuất số liệu đã xuất; báo cáo đánh dấu lệnh lệch kèm lý do, người sửa và thời điểm.
+- Ba trạng thái: Chưa hoàn thành, Hoàn thành, Đã hủy. Nháp là Chưa hoàn thành nhưng chưa có `published_at`, không phải trạng thái riêng.
+- Lệnh nháp do nhân viên văn phòng tạo thì hệ thống điền chính người đó vào người phụ trách và không sửa được.
+- Nháp sang Đã hủy: nhân viên văn phòng, không cần lý do.
+- Chưa hoàn thành đã phát hành sang Hoàn thành: nhân viên in không cần lý do; role khác cần lý do, trừ quản lý.
+- Hoàn thành về Chưa hoàn thành: nhân viên văn phòng, bắt buộc lý do, trừ quản lý.
+- Chưa hoàn thành hoặc Hoàn thành sang Đã hủy: nhân viên văn phòng, bắt buộc lý do, trừ quản lý.
+- Đã hủy là dead end: không chuyển đi đâu, không sửa, chỉ xóa.
+
+## Sửa lệnh và version
+
+- Nháp: sửa mọi trường trừ người phụ trách; không bắt lý do, không tạo version.
+- Từ lúc phát hành: sửa mọi trường, bắt buộc lý do, trừ quản lý; hệ thống lưu `order_versions` trước khi ghi đè.
+- Đã hủy: không sửa.
 
 ## Xóa lệnh
 
-- Không có lưu trữ. Xóa là xóa hẳn lệnh và event; ảnh chụp báo cáo đã chốt vẫn còn.
-- Người dùng shell văn phòng, gồm quản lý và điều phối viên, đều xóa được; nhân viên in không có quyền.
-- Lệnh đã nằm trong xuất số liệu thì hiện cảnh báo xác nhận trước khi xóa.
-- Lệnh Đã báo cáo quá 15 ngày thì không xóa được.
-- Mỗi lần xóa ghi `audit.log` gồm người xóa, mã lệnh, trạng thái và thời điểm.
+- Chỉ lệnh Đã hủy mới xóa được. Xóa là xóa hẳn lệnh và event; ảnh chụp báo cáo vẫn còn.
+- Nhân viên văn phòng xóa được; nhân viên in không có quyền.
+- Xóa bắt buộc lý do; mỗi lần xóa ghi `audit.log` gồm người xóa, mã lệnh, lý do và thời điểm.
 
 ## Đóng sổ
 
 - Quản lý và điều phối viên chọn khoảng tháng A đến B và đóng gói dữ liệu ra khỏi database chính.
-- Lệnh vào gói theo tháng xuất số liệu nếu Đã báo cáo; lệnh chưa từng xuất số liệu thì theo tháng tạo.
 - Gói là ZIP chứa `archive.sqlite`, `manifest.json` và checksum SHA-256 của `archive.sqlite`, lưu trong `Setup/PrintWork/backup/archive/`.
 - Chỉ xóa dòng khỏi database chính sau khi gói được tạo và kiểm row count, checksum; lỗi giữa đường thì không xóa.
 - Shell văn phòng mở gói để xem read-only: danh sách lệnh, chi tiết, sự kiện. Không sửa, không xóa.
 - Gói không chứa file in, keytab hay ảnh.
 
-## báo cáo tháng
+## Báo cáo tháng
 
-- Người dùng văn phòng đặt lịch báo cáo tháng trong client settings; server tự chạy theo lịch và tạo phiên bản 1.
-- Ngày lập bản đầu là mốc 15 ngày, không gia hạn khi có bản mới.
-- Trong 15 ngày, nếu lệnh trong xuất số liệu sai lệch thì tạo phiên bản mới, giữ nguyên bản cũ, không hủy bản nào. Mỗi bản có ngày giờ lập và người lập.
-- Quá 15 ngày thì không tạo bản mới, không sửa và không xóa lệnh.
-- Mọi xuất số liệu ghi ngày giờ tạo, người tạo và loại: `auto`, `auto_revision` kèm số phiên bản, hoặc `manual`.
-- xuất số liệu thủ công chọn khoảng ngày A đến B, chỉ xuất số liệu, không đổi trạng thái lệnh và không có mốc 15 ngày.
-- xuất số liệu nhóm theo nhân viên phụ trách; cột gồm nhân viên, số lệnh, tổng diện tích, tổng số lượng.
+- Báo cáo tháng là ảnh chụp các lệnh Hoàn thành theo `done_at`; không đổi trạng thái lệnh.
+- Người dùng văn phòng đặt lịch trong client settings; server tự chạy và tạo bản 1; có thể tạo bản sửa, bản cũ giữ nguyên.
+- Mọi báo cáo và xuất số liệu ghi ngày giờ tạo, người tạo và loại: `auto`, `auto_revision`, hoặc `manual`.
+- Có hai chế độ xem: lịch sử gồm mọi version của lệnh kèm lý do và người sửa; hiện tại chỉ dữ liệu mới nhất.
+- Xuất số liệu thủ công chọn khoảng ngày A đến B, không đổi trạng thái, cũng có hai chế độ xem.
 - Định dạng CSV UTF-8 có BOM và XLSX, mở được bằng LibreOffice.
-- Sửa lệnh trong 15 ngày ghi nhận lệch ở bản mới; bản cũ giữ nguyên.
 - PrintWork xuất số liệu, không tính lương. Lương do quản lý tính dựa trên nhiều nguồn.
 
 ## Lý do
 
-- Hai danh mục: lý do đổi trạng thái và lý do xóa.
+- Ba danh mục: lý do đổi trạng thái, lý do sửa lệnh, lý do xóa.
 - PrintWork có seed mặc định nhà máy; quản lý sản xuất thêm, sửa, ẩn, đổi thứ tự và khôi phục mặc định.
 - Một widget dùng chung: combo, mục "Khác" ở cuối, chọn thì hiện ô nhập tay.
 - Event lưu cả mã và nhãn tại thời điểm dùng, để sửa danh mục sau không làm đổi lịch sử.
@@ -91,7 +91,6 @@ Role được kiểm lại ở mỗi command, không chỉ lúc đăng nhập, v
 
 - Trước phát hành: điều phối viên sửa tự do, không bắt lý do.
 - Sau phát hành, trước báo cáo: sửa nội dung kèm lý do; quản lý sản xuất được hệ thống ghi lý do.
-- Sau báo cáo: trong 15 ngày sửa được các trường nội dung kèm lý do, trừ `code`, `done_at`, `reported_at`, `report_period`; quá 15 ngày khóa.
 - File in bị dọn định kỳ nên đường dẫn có thể chết. Đó là bình thường, không phải lý do xóa lệnh.
 
 ## Hạ tầng
@@ -130,7 +129,6 @@ Một bộ cài duy nhất, C++ với Qt 5.15 Widgets, không nhúng Chromium. Q
 
 ## Quyết định còn mở
 
-Không còn. Các câu về trường sửa trong 15 ngày, xóa hẳn, `min_version`, script backup và múi giờ đã chốt ngày 29/10.
 
 ## Chú giải thuật ngữ
 
@@ -138,7 +136,6 @@ Không còn. Các câu về trường sửa trong 15 ngày, xóa hẳn, `min_ver
 - **bản giao**: một lần đẩy lệnh đã phát hành tới máy của nhân viên in.
 - **phiên bản báo cáo**: mỗi lần lập hoặc cập nhật báo cáo tháng tạo một bản mới, bản cũ giữ nguyên.
 - **đóng sổ**: gói dữ liệu một khoảng tháng ra khỏi database chính, mở lại để xem read-only.
-- **Đã báo cáo**: trạng thái của lệnh đã nằm trong báo cáo tháng đã chốt.
 - **xóa hẳn**: xóa lệnh và event khỏi database; ảnh chụp báo cáo đã chốt vẫn còn.
 - **mốc giao**: một trong ba dấu đã gửi, đã nhận, đã xem.
 - **reason catalog**: danh mục lý do do quản lý sửa, có seed mặc định.
