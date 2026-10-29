@@ -235,6 +235,7 @@ SQLite, WAL, mọi thời điểm lưu số nguyên milli-giây UTC.
 *   Đổi người thực hiện sau phát hành: tạo dòng `queued` cho máy người mới và đánh dấu bản cũ là `superseded`, để máy cũ không hiện lệnh nữa.
 *   Đẩy lại không tạo dòng mới: `sent` ghi lần đầu, lần sau chỉ cập nhật `last_sent_at`.
 *   `last_acked_seq` là `delivery_seq` lớn nhất client đã ack cho thiết bị đó; `updated_seq` là bộ đếm toàn cục cho long-poll, hai bộ đếm độc lập. Client gửi `resume` kèm `last_acked_seq`; server đẩy bù.
+*   Message WebSocket gồm `hello`, `order`, `deleted`, `status`, `ack`, `ping`, `pong`, `error`; khi lệnh bị xóa hoặc đóng gói, server phát `deleted` kèm mã lệnh để client bỏ khỏi danh sách.
 
 ### Kênh WebSocket
 
@@ -293,7 +294,9 @@ SQLite, WAL, mọi thời điểm lưu số nguyên milli-giây UTC.
 *   Gói là ZIP chứa `archive.sqlite`, `manifest.json` và checksum SHA-256 của `archive.sqlite`; checksum lưu trong manifest và cột `checksum`. Tên `printwork-YYYY-MM_YYYY-MM.zip`, lưu trong `Setup/PrintWork/backup/archive/` để Hyper Backup phủ tới.
 *   Mỗi lần đóng sổ ghi `archive_packages` và `audit.log`.
 *   Shell văn phòng xem gói qua route `GET /api/archive/{id}/orders`: server đọc `archive.sqlite` trong gói và trả JSON; client không mở file cục bộ, không cần QtSql.
-*   Gói chứa cả `order_versions` của các lệnh trong khoảng; chế độ lịch sử đọc từ gói khi lệnh không còn trong database chính, nên báo cáo đã chốt vẫn giữ lịch sử.
+*   `archive.sqlite` chứa đúng các bảng của lệnh trong khoảng: `orders`, `status_events`, `order_events`, `order_versions`, `delivery_events`.
+*   `manifest.json` ghi phiên bản app và schema, khoảng tháng, số dòng từng bảng và SHA-256 của `archive.sqlite`.
+*   Sau khi kiểm, xóa khỏi database chính theo đúng thứ tự: `delivery_events`, `status_events`, `order_events`, `order_versions`, rồi `orders`.
 *   Route xem gói: `GET /api/archive/{id}/orders` và `GET /api/archive/{id}/orders/{order_id}` để lấy chi tiết và sự kiện read-only.
 *   Gói không chứa file in, keytab hay ảnh.
 
@@ -568,6 +571,7 @@ SQLite, WAL, mọi thời điểm lưu số nguyên milli-giây UTC.
 *   **xuất số liệu thủ công**: bản `manual` theo khoảng ngày, chỉ đọc, không đổi trạng thái lệnh.
 *   **reason catalog**: danh mục lý do do quản lý sửa, có seed mặc định.
 *   **Lô 1**: giai đoạn dựng hạ tầng trên NAS trước khi viết code.
+
 
 
 
