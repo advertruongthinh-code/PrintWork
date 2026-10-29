@@ -5,7 +5,7 @@ Index design artifact của PrintWork. Mỗi design đã duyệt thêm một dò
 | Design | Trạng thái | Ngày | Nguồn | Ghi chú |
 | --- | --- | --- | --- | --- |
 | [lenh-san-xuat-va-bao-cao.md](lenh-san-xuat-va-bao-cao.md) | approved | 2026-10-29 | `.dev/egm/concepts_brief_order_number.md` | Addendum 29/10: mã `PW-YYYY-NNNNNN` cấp lúc tạo nháp, bảng đếm theo năm, `change_log`, bỏ polling, kênh office |
-| [lenh-san-xuat-va-bao-cao-addendum-dashboard.md](lenh-san-xuat-va-bao-cao-addendum-dashboard.md) | draft | 2026-10-29 | `.dev/egm/concepts_brief_client_dashboard.md` | Sửa Non-Goals và NFR cho dashboard tổng quan; thêm `GET /api/dashboard`; chờ owner duyệt |
+| [lenh-san-xuat-va-bao-cao-addendum-dashboard.md](lenh-san-xuat-va-bao-cao-addendum-dashboard.md) | draft | 2026-10-29 | `.dev/egm/concepts_brief_client_dashboard.md` | Sửa Non-Goals và NFR cho dashboard tổng quan; thêm `GET /api/dashboard`; hợp đồng test cho vòng lặp agent; chờ owner duyệt |
 
 ## Quy ước
 
