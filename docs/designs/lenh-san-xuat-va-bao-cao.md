@@ -23,7 +23,7 @@ Zalo gửi được nội dung xuống xưởng. Cái thiếu là bản ghi có 
 
 ## Goals
 
-*   **Bản ghi lệnh có địa chỉ.** Mỗi lệnh có mã, khách hàng, nhân viên phụ trách, ngày nhận, một file, diện tích, số lượng, và lịch sử trạng thái. Mở lại sau nhiều tháng vẫn đọc được.
+*   **Bản ghi lệnh có địa chỉ.** Mỗi lệnh có mã, khách hàng, người thực hiện, ngày nhận, một file, diện tích, số lượng, và lịch sử trạng thái. Mở lại sau nhiều tháng vẫn đọc được.
 *   **Phát hành có điều kiện.** Không phát hành khi thiếu đường dẫn, chiều dài, chiều rộng hoặc số lượng.
 *   **Lệnh tới máy xưởng.** Máy đang mở app nhận lệnh dưới 5 giây; máy offline nhận bù khi nối lại.
 *   **Ba mốc giao nhìn thấy được:** đã gửi, đã nhận, đã xem.
@@ -568,6 +568,7 @@ SQLite, WAL, mọi thời điểm lưu số nguyên milli-giây UTC.
 *   **xuất số liệu thủ công**: bản `manual` theo khoảng ngày, chỉ đọc, không đổi trạng thái lệnh.
 *   **reason catalog**: danh mục lý do do quản lý sửa, có seed mặc định.
 *   **Lô 1**: giai đoạn dựng hạ tầng trên NAS trước khi viết code.
+
 
 
 
