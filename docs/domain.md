@@ -1,13 +1,13 @@
 # Domain PrintWork
 
-PrintWork là hệ thống ghi lệnh sản xuất in và tổng hợp diện tích in theo nhân viên để tính lương. Domain chốt ngày 2026-10-28, cập nhật ngày 2026-10-29 sau phiên brainstorm: mỗi lệnh một file, diện tích nhập tay, bốn trạng thái, xóa trực tiếp, báo cáo tháng có mốc chốt.
+PrintWork là hệ thống ghi lệnh sản xuất in và tổng hợp diện tích in theo nhân viên để tính lương. Domain chốt ngày 2026-10-28, cập nhật ngày 2026-10-29 sau phiên brainstorm: mỗi lệnh một file, diện tích nhập tay, bốn trạng thái, xóa trực tiếp, xuất số liệu tháng có mốc chốt.
 
 ## Người dùng và quyền
 
 | Vai trò | Việc chính |
 | --- | --- |
-| Điều phối viên | Tạo, phát hành, sửa lệnh; đổi trạng thái; chốt báo cáo; xóa lệnh |
-| Quản lý sản xuất | Sửa và đổi trạng thái, được bỏ qua nhập lý do; chốt báo cáo; xóa lệnh |
+| Điều phối viên | Tạo, phát hành, sửa lệnh; đổi trạng thái; chốt xuất số liệu; xóa lệnh |
+| Quản lý sản xuất | Sửa và đổi trạng thái, được bỏ qua nhập lý do; chốt xuất số liệu; xóa lệnh |
 | Nhân viên in | Xem lệnh ở xưởng, mở đường dẫn file, đổi trạng thái |
 
 Xác thực bằng tài khoản domain trên NAS qua Kerberos. Role lấy từ OU: `Administration Dept.` là quản lý sản xuất, `Office Dept.` là điều phối viên, `Production Dept.` là nhân viên in. OU khác bị từ chối, không có role mặc định.
@@ -33,40 +33,40 @@ Role được kiểm lại ở mỗi command, không chỉ lúc đăng nhập, v
 
 ## Trạng thái
 
-- Bốn trạng thái: Chưa hoàn thành, Done, Đã hủy, Đã báo cáo.
+- Bốn trạng thái: Chưa hoàn thành, Done, Đã hủy, Đã xuất số liệu.
 - Chưa hoàn thành sang Done không cần lý do.
 - Done về Chưa hoàn thành, sang Đã hủy cần lý do, trừ quản lý sản xuất.
 - Đã hủy là trạng thái cuối; không chuyển đi đâu được, chỉ xóa.
-- Done chuyển sang Đã báo cáo khi quản lý hoặc điều phối viên chốt báo cáo tháng.
-- Đã báo cáo là trạng thái cuối. Trong 15 ngày đầu kể từ lúc chốt, sửa được mọi trường kèm lý do; quá 15 ngày thì khóa hoàn toàn.
-- Sửa sau khi chốt không làm đổi báo cáo đã xuất; báo cáo đánh dấu lệnh lệch kèm lý do, người sửa và thời điểm.
+- Done chuyển sang Đã xuất số liệu khi quản lý hoặc điều phối viên chốt xuất số liệu tháng.
+- Đã xuất số liệu là trạng thái cuối. Trong 15 ngày đầu kể từ lúc chốt, sửa được mọi trường kèm lý do; quá 15 ngày thì khóa hoàn toàn.
+- Sửa sau khi chốt không làm đổi xuất số liệu đã xuất; xuất số liệu đánh dấu lệnh lệch kèm lý do, người sửa và thời điểm.
 
 ## Xóa lệnh
 
-- Không có lưu trữ. Xóa là xóa hẳn lệnh và event; ảnh chụp báo cáo đã chốt vẫn còn.
+- Không có lưu trữ. Xóa là xóa hẳn lệnh và event; ảnh chụp xuất số liệu đã chốt vẫn còn.
 - Người dùng shell văn phòng, gồm quản lý và điều phối viên, đều xóa được; nhân viên in không có quyền.
-- Lệnh đã nằm trong báo cáo thì hiện cảnh báo xác nhận trước khi xóa.
-- Lệnh Đã báo cáo quá 15 ngày thì không xóa được.
+- Lệnh đã nằm trong xuất số liệu thì hiện cảnh báo xác nhận trước khi xóa.
+- Lệnh Đã xuất số liệu quá 15 ngày thì không xóa được.
 - Mỗi lần xóa ghi `audit.log` gồm người xóa, mã lệnh, trạng thái và thời điểm.
 
 ## Đóng sổ
 
 - Quản lý và điều phối viên chọn khoảng tháng A đến B và đóng gói dữ liệu ra khỏi database chính.
-- Lệnh vào gói theo tháng báo cáo nếu đã báo cáo; lệnh chưa từng báo cáo thì theo tháng tạo.
+- Lệnh vào gói theo tháng xuất số liệu nếu đã xuất số liệu; lệnh chưa từng xuất số liệu thì theo tháng tạo.
 - Gói là ZIP chứa `archive.sqlite`, `manifest.json` và checksum SHA-256 của `archive.sqlite`, lưu trong `Setup/PrintWork/backup/archive/`.
 - Chỉ xóa dòng khỏi database chính sau khi gói được tạo và kiểm row count, checksum; lỗi giữa đường thì không xóa.
 - Shell văn phòng mở gói để xem read-only: danh sách lệnh, chi tiết, sự kiện. Không sửa, không xóa.
 - Gói không chứa file in, keytab hay ảnh.
 
-## Báo cáo tháng
+## xuất số liệu tháng
 
-- Người dùng văn phòng đặt lịch báo cáo tháng trong client settings; server tự chạy theo lịch và tạo phiên bản 1.
+- Người dùng văn phòng đặt lịch xuất số liệu tháng trong client settings; server tự chạy theo lịch và tạo phiên bản 1.
 - Ngày lập bản đầu là mốc 15 ngày, không gia hạn khi có bản mới.
-- Trong 15 ngày, nếu lệnh trong báo cáo sai lệch thì tạo phiên bản mới, giữ nguyên bản cũ, không hủy bản nào. Mỗi bản có ngày giờ lập và người lập.
+- Trong 15 ngày, nếu lệnh trong xuất số liệu sai lệch thì tạo phiên bản mới, giữ nguyên bản cũ, không hủy bản nào. Mỗi bản có ngày giờ lập và người lập.
 - Quá 15 ngày thì không tạo bản mới, không sửa và không xóa lệnh.
-- Mọi báo cáo ghi ngày giờ tạo, người tạo và loại: `auto`, `auto_revision` kèm số phiên bản, hoặc `manual`.
-- Báo cáo thủ công chọn khoảng ngày A đến B, chỉ xuất số liệu, không đổi trạng thái lệnh và không có mốc 15 ngày.
-- Báo cáo nhóm theo nhân viên phụ trách; cột gồm nhân viên, số lệnh, tổng diện tích, tổng số lượng.
+- Mọi xuất số liệu ghi ngày giờ tạo, người tạo và loại: `auto`, `auto_revision` kèm số phiên bản, hoặc `manual`.
+- xuất số liệu thủ công chọn khoảng ngày A đến B, chỉ xuất số liệu, không đổi trạng thái lệnh và không có mốc 15 ngày.
+- xuất số liệu nhóm theo nhân viên phụ trách; cột gồm nhân viên, số lệnh, tổng diện tích, tổng số lượng.
 - Định dạng CSV UTF-8 có BOM và XLSX, mở được bằng LibreOffice.
 - Sửa lệnh trong 15 ngày ghi nhận lệch ở bản mới; bản cũ giữ nguyên.
 - PrintWork xuất số liệu, không tính lương. Lương do quản lý tính dựa trên nhiều nguồn.
@@ -90,8 +90,8 @@ Role được kiểm lại ở mỗi command, không chỉ lúc đăng nhập, v
 ## Sửa lệnh
 
 - Trước phát hành: điều phối viên sửa tự do, không bắt lý do.
-- Sau phát hành, trước báo cáo: sửa nội dung kèm lý do; quản lý sản xuất được hệ thống ghi lý do.
-- Sau báo cáo: trong 15 ngày chỉ sửa diện tích, số lượng, người phụ trách, kèm lý do; quá 15 ngày khóa.
+- Sau phát hành, trước xuất số liệu: sửa nội dung kèm lý do; quản lý sản xuất được hệ thống ghi lý do.
+- Sau xuất số liệu: trong 15 ngày chỉ sửa diện tích, số lượng, người phụ trách, kèm lý do; quá 15 ngày khóa.
 - File in bị dọn định kỳ nên đường dẫn có thể chết. Đó là bình thường, không phải lý do xóa lệnh.
 
 ## Hạ tầng
@@ -111,7 +111,7 @@ Role được kiểm lại ở mỗi command, không chỉ lúc đăng nhập, v
 Một bộ cài duy nhất, C++ với Qt 5.15 Widgets, không nhúng Chromium. Qt 5.15 là bản cuối còn hỗ trợ Windows 7.
 
 - Sau đăng nhập, client chọn shell theo role: quản lý và điều phối viên vào shell văn phòng, nhân viên in vào shell xưởng.
-- Shell văn phòng: tạo và phát hành lệnh, xem lịch sử, chốt báo cáo, export, Settings.
+- Shell văn phòng: tạo và phát hành lệnh, xem lịch sử, chốt xuất số liệu, export, Settings.
 - Shell xưởng: danh sách lệnh, chi tiết, mở đường dẫn, đổi trạng thái.
 - Chạy ẩn dưới khay, giữ WebSocket; bật tắt thông báo theo máy; kiểm tra cập nhật qua `GET /api/version`.
 - Một phiên bản chạy tại một thời điểm; mở lần hai thì đưa cửa sổ cũ lên.
@@ -136,9 +136,10 @@ Không còn. Các câu về trường sửa trong 15 ngày, xóa hẳn, `min_ver
 
 - **bản ghi lệnh**: một dòng trong `orders`, gồm file, diện tích, số lượng và trạng thái.
 - **bản giao**: một lần đẩy lệnh đã phát hành tới máy của nhân viên in.
-- **phiên bản báo cáo**: mỗi lần lập hoặc cập nhật báo cáo tháng tạo một bản mới, bản cũ giữ nguyên.
+- **phiên bản xuất số liệu**: mỗi lần lập hoặc cập nhật xuất số liệu tháng tạo một bản mới, bản cũ giữ nguyên.
 - **đóng sổ**: gói dữ liệu một khoảng tháng ra khỏi database chính, mở lại để xem read-only.
-- **Đã báo cáo**: trạng thái của lệnh đã nằm trong báo cáo tháng đã chốt.
-- **xóa hẳn**: xóa lệnh và event khỏi database; ảnh chụp báo cáo đã chốt vẫn còn.
+- **Đã xuất số liệu**: trạng thái của lệnh đã nằm trong xuất số liệu tháng đã chốt.
+- **xóa hẳn**: xóa lệnh và event khỏi database; ảnh chụp xuất số liệu đã chốt vẫn còn.
 - **mốc giao**: một trong ba dấu đã gửi, đã nhận, đã xem.
 - **reason catalog**: danh mục lý do do quản lý sửa, có seed mặc định.
+
