@@ -1,0 +1,22 @@
+listen = "127.0.0.1:8080"
+db_path = "/data/printwork.db"
+backup_dir = "/data/backup"
+archive_dir = "/data/backup/archive"
+audit_path = "/data/audit.log"
+realm = "ADVER-TT.LOCAL"
+kdc = ["nas.adver-tt.local"]
+base_dn = "DC=adver-tt,DC=local"
+ldap_url = "ldap://nas.adver-tt.local:389"
+sasl_host = "nas.adver-tt.local"
+allowed_extensions = [".pdf", ".tif"]
+session_ttl_minutes = 480
+ws_ping_seconds = 25
+login_lockout_attempts = 5
+min_version = "0.1.0"
+timezone = "Asia/Ho_Chi_Minh"
+log_level = "info"
+
+[ou_role_map]
+"Administration Dept." = "manager"
+"Office Dept." = "coordinator"
+"Production Dept." = "operator"

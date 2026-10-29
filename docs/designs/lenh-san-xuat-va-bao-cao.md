@@ -273,6 +273,8 @@ SQLite, WAL, mọi thời điểm lưu số nguyên milli-giây UTC.
 *   TOML: `listen`, `db_path`, `backup_dir`, `archive_dir`, `audit_path`, `realm`, `kdc`, `base_dn`, `ou_role_map`, `allowed_extensions`, `session_ttl_minutes`, `ws_ping_seconds`, `login_lockout_attempts`, `min_version`, `timezone`, `log_level`.
 *   `timezone` cố định `Asia/Ho_Chi_Minh` (+07:00, không DST); năm của mã tính bằng offset này, thời điểm vẫn lưu UTC milli-giây.
 *   Container chạy `--memory=512m`, health check mỗi phút, restart `unless-stopped`, chỉ bind `127.0.0.1:8080`.
+*   Image `container/Dockerfile` hai tầng: tầng build cài `libkrb5-dev`, `clang`, đặt `LIBGSSAPI_IMPL=mit` và `LIBCLANG_PATH=/usr/lib/llvm-19/lib`; tầng chạy là `debian:trixie-slim` có `krb5-user`, `libsasl2-modules-gssapi-mit`, `curl`, `tzdata`.
+*   Entrypoint nhận `PRINTWORK_REALM`, `PRINTWORK_PRINCIPAL`, `PRINTWORK_KEYTAB`, `PRINTWORK_CONFIG`; chạy `kinit -k` trước khi start server, renew mỗi 6 giờ. Vì server bind `127.0.0.1`, container phải chạy `--network host` để reverse proxy trên NAS gọi tới.
 *   Reverse proxy `printwork.nas-adver-tt-hq.synology.me` → `127.0.0.1:8080`, bật WebSocket, chứng chỉ wildcard hết hạn 14/01/2027.
 *   Log container 10 MB nhân 3 bản; `audit.log` 90 ngày; probe ngoài từ máy văn phòng mỗi 5 phút.
 
