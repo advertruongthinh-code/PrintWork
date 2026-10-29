@@ -7,6 +7,7 @@ publish = false
 [dependencies]
 rusqlite = { version = "0.41.1", features = ["bundled"] }
 serde = { version = "1.0.229", features = ["derive"] }
+sha2 = "0.11.1"
 thiserror = "2.0.21"
 toml = "1.1.8"
 

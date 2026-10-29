@@ -35,16 +35,31 @@ fn table_names(conn: &Connection) -> Vec<String> {
     rows.map(|row| row.expect("table name")).collect()
 }
 
+fn insert_draft(conn: &Connection, year: i64, seq: i64) -> rusqlite::Result<usize> {
+    conn.execute(
+        "INSERT INTO orders (assignee_username, assignee_display_name, status,
+            order_year, order_seq, order_code, created_at)
+         VALUES ('In01', 'In 01', 'not_started', ?1, ?2, ?3, 1)",
+        rusqlite::params![
+            year,
+            seq,
+            printwork_server::numbering::format_code(year, seq)
+        ],
+    )
+}
+
 #[test]
 fn migration_creates_every_table_from_the_design() {
     let (conn, _dir) = migrated_database();
     let expected = [
         "archive_packages",
+        "change_log",
         "commands",
         "delivery_events",
         "devices",
         "materials",
         "order_events",
+        "order_number_counters",
         "order_post_process",
         "order_versions",
         "orders",
@@ -135,11 +150,35 @@ fn migrating_twice_is_a_no_op() {
 }
 
 #[test]
+fn migrations_record_the_version_and_a_sha256_checksum() {
+    let (conn, _dir) = migrated_database();
+    let (version, checksum): (String, String) = conn
+        .query_row(
+            "SELECT version, checksum FROM schema_migrations",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .expect("migration row");
+    assert_eq!(version, "0001_init");
+    assert_eq!(checksum.len(), 64, "sha256 hex must be 64 characters");
+}
+
+#[test]
+fn an_edited_migration_is_refused() {
+    let (mut conn, _dir) = migrated_database();
+    conn.execute("UPDATE schema_migrations SET checksum = 'tampered'", [])
+        .expect("tamper checksum");
+    let error = db::migrate(&mut conn).expect_err("checksum mismatch must fail");
+    assert!(error.to_string().contains("edited"));
+}
+
+#[test]
 fn foreign_keys_reject_an_unknown_printer() {
     let (conn, _dir) = migrated_database();
     let result = conn.execute(
-        "INSERT INTO orders (assignee_username, assignee_display_name, status, printer_id, updated_seq, created_at)
-         VALUES ('In01', 'In 01', 'not_started', 999, 1, 1)",
+        "INSERT INTO orders (assignee_username, assignee_display_name, status,
+            printer_id, order_year, order_seq, order_code, created_at)
+         VALUES ('In01', 'In 01', 'not_started', 999, 2026, 1, 'PW-2026-000001', 1)",
         [],
     );
     assert!(result.is_err(), "unknown printer id should be rejected");
@@ -149,8 +188,9 @@ fn foreign_keys_reject_an_unknown_printer() {
 fn status_check_rejects_an_unknown_value() {
     let (conn, _dir) = migrated_database();
     let result = conn.execute(
-        "INSERT INTO orders (assignee_username, assignee_display_name, status, updated_seq, created_at)
-         VALUES ('In01', 'In 01', 'draft', 1, 1)",
+        "INSERT INTO orders (assignee_username, assignee_display_name, status,
+            order_year, order_seq, order_code, created_at)
+         VALUES ('In01', 'In 01', 'draft', 2026, 1, 'PW-2026-000001', 1)",
         [],
     );
     assert!(result.is_err(), "status outside the three values should fail");
@@ -161,62 +201,38 @@ fn a_draft_requires_the_creator_but_not_the_content() {
     let (conn, _dir) = migrated_database();
 
     let missing_creator = conn.execute(
-        "INSERT INTO orders (status, updated_seq, created_at) VALUES ('not_started', 1, 1)",
+        "INSERT INTO orders (status, order_year, order_seq, order_code, created_at)
+         VALUES ('not_started', 2026, 1, 'PW-2026-000001', 1)",
         [],
     );
     assert!(missing_creator.is_err(), "an order without a creator is invalid");
 
-    let draft = conn.execute(
-        "INSERT INTO orders (assignee_username, assignee_display_name, status, updated_seq, created_at)
-         VALUES ('In01', 'In 01', 'not_started', 2, 2)",
-        [],
-    );
-    assert!(draft.is_ok(), "a draft with only the creator should be valid");
+    insert_draft(&conn, 2026, 2).expect("a draft with only the creator should be valid");
 }
 
 #[test]
-fn order_numbers_are_never_reused() {
+fn order_codes_are_unique() {
     let (conn, _dir) = migrated_database();
-    let insert = "INSERT INTO orders (assignee_username, assignee_display_name, status, updated_seq, created_at)
-                  VALUES ('In01', 'In 01', 'not_started', ?1, ?1)";
-    conn.execute(insert, [1]).expect("first order");
-    conn.execute(insert, [2]).expect("second order");
+    insert_draft(&conn, 2026, 1).expect("first order");
+    let duplicate = insert_draft(&conn, 2026, 1);
+    assert!(duplicate.is_err(), "the same code must not be stored twice");
+}
+
+#[test]
+fn order_ids_are_never_reused() {
+    let (conn, _dir) = migrated_database();
+    insert_draft(&conn, 2026, 1).expect("first order");
+    insert_draft(&conn, 2026, 2).expect("second order");
     conn.execute("DELETE FROM orders WHERE id = 2", [])
         .expect("delete the second order");
-    conn.execute(insert, [3]).expect("third order");
+    insert_draft(&conn, 2026, 3).expect("third order");
 
     let ids: Vec<i64> = {
         let mut stmt = conn
             .prepare("SELECT id FROM orders ORDER BY id")
             .expect("prepare id query");
-        let rows = stmt
-            .query_map([], |row| row.get(0))
-            .expect("query ids");
+        let rows = stmt.query_map([], |row| row.get(0)).expect("query ids");
         rows.map(|row| row.expect("id")).collect()
     };
     assert_eq!(ids, vec![1, 3], "a deleted order number must not come back");
-}
-
-#[test]
-fn orders_have_no_text_code_column() {
-    let (conn, _dir) = migrated_database();
-    let mut stmt = conn
-        .prepare("SELECT name FROM pragma_table_info('orders')")
-        .expect("prepare column query");
-    let columns: Vec<String> = stmt
-        .query_map([], |row| row.get(0))
-        .expect("query columns")
-        .map(|row| row.expect("column name"))
-        .collect();
-    assert!(!columns.iter().any(|name| name == "code"), "code column still present");
-    assert!(columns.iter().any(|name| name == "id"), "id column missing");
-}
-
-#[test]
-fn migrations_record_the_applied_version() {
-    let (conn, _dir) = migrated_database();
-    let version: String = conn
-        .query_row("SELECT version FROM schema_migrations", [], |row| row.get(0))
-        .expect("migration row");
-    assert_eq!(version, "0001_init");
 }

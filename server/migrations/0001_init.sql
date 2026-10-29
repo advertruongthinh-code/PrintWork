@@ -1,7 +1,8 @@
 -- PrintWork schema, first migration.
 -- Timestamps are integer milliseconds since the Unix epoch, UTC.
--- Draft orders may be incomplete: every publish-required column stays nullable
--- and the publish gate is enforced by the server, not by the schema.
+-- Draft orders may be incomplete: publish-required columns stay nullable and
+-- the publish gate is enforced by the server. The only required content column
+-- is the assignee, filled from the session and never sent by the client.
 
 CREATE TABLE printers (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -34,6 +35,8 @@ CREATE TABLE post_process (
     active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1))
 );
 
+-- order_code is a plain column written by the server at insert time, not a
+-- generated column: changing the display format later must stay cheap.
 CREATE TABLE orders (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     customer TEXT,
@@ -59,13 +62,17 @@ CREATE TABLE orders (
         CHECK (dim_unit IN ('mm', 'cm', 'm')),
     area_unit TEXT NOT NULL DEFAULT 'm2'
         CHECK (area_unit IN ('mm2', 'cm2', 'm2')),
-    updated_seq INTEGER NOT NULL,
-    created_at INTEGER NOT NULL
+    order_year INTEGER NOT NULL,
+    order_seq INTEGER NOT NULL CHECK (order_seq BETWEEN 1 AND 999999999),
+    order_code TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    UNIQUE (order_year, order_seq)
 );
 
+CREATE UNIQUE INDEX idx_orders_code ON orders (order_code);
+CREATE INDEX idx_orders_assignee ON orders (assignee_username, status);
 CREATE INDEX idx_orders_performer ON orders (performer_username, status);
 CREATE INDEX idx_orders_status_done ON orders (status, done_at);
-CREATE INDEX idx_orders_updated_seq ON orders (updated_seq);
 CREATE INDEX idx_orders_created_at ON orders (created_at);
 
 CREATE TABLE order_post_process (
@@ -176,10 +183,14 @@ CREATE TABLE reports (
     UNIQUE (period, version)
 );
 
+-- report_lines snapshots the code and the year so a closed report can be
+-- printed again after the order row is gone.
 CREATE TABLE report_lines (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     report_id INTEGER NOT NULL REFERENCES reports (id) ON DELETE CASCADE,
     order_id INTEGER NOT NULL,
+    order_code TEXT NOT NULL,
+    order_year INTEGER NOT NULL,
     performer_username TEXT,
     performer_display_name TEXT,
     area_mm2 INTEGER NOT NULL CHECK (area_mm2 >= 0),
@@ -189,6 +200,7 @@ CREATE TABLE report_lines (
 );
 
 CREATE INDEX idx_report_lines_report ON report_lines (report_id);
+CREATE INDEX idx_report_lines_order ON report_lines (order_id);
 
 CREATE TABLE archive_packages (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -197,6 +209,8 @@ CREATE TABLE archive_packages (
     period_to TEXT NOT NULL,
     row_count INTEGER NOT NULL,
     checksum TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending'
+        CHECK (status IN ('pending', 'done', 'cancelled')),
     created_by TEXT NOT NULL,
     created_at INTEGER NOT NULL,
     UNIQUE (period_from, period_to)
@@ -219,6 +233,28 @@ CREATE TABLE settings (
     updated_at INTEGER NOT NULL,
     updated_by TEXT NOT NULL
 );
+
+-- One row per year. The sequence is allocated inside BEGIN IMMEDIATE and is
+-- never reused, so a deleted order leaves a permanent gap.
+CREATE TABLE order_number_counters (
+    order_year INTEGER PRIMARY KEY,
+    last_seq INTEGER NOT NULL CHECK (last_seq BETWEEN 1 AND 999999999)
+);
+
+-- Append-only resume source. Rows survive order deletion so an offline client
+-- learns that the order is gone.
+CREATE TABLE change_log (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind TEXT NOT NULL CHECK (kind IN
+        ('draft_created', 'published', 'status_changed', 'edited', 'deleted', 'archived')),
+    order_id INTEGER NOT NULL,
+    order_code TEXT NOT NULL,
+    assignee_username TEXT,
+    performer_username TEXT,
+    occurred_at INTEGER NOT NULL
+);
+
+CREATE INDEX idx_change_log_order ON change_log (order_id);
 
 -- Factory defaults for the three reason catalogs. Managers can edit, hide or
 -- reorder them later; events keep the label they were written with.

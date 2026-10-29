@@ -39,6 +39,15 @@ Chạy được một đường thật giữa văn phòng và xưởng: tạo l�
 - Migration `0001_init.sql` gồm bảng theo design, seed lý do mặc định.
 - Đạt: `cargo test` chạy, migration tạo đủ bảng, seed đúng.
 
+### Bước 1b. Schema mã lệnh, bảng đếm, change_log
+
+- Sửa `0001_init.sql` tại chỗ vì chưa có database thật: thêm `order_year`, `order_seq`, `order_code` TEXT, `UNIQUE(order_year, order_seq)`, unique index `order_code`, bảng `order_number_counters`, bảng `change_log`, ảnh chụp mã trong `report_lines`; bỏ `updated_seq` khỏi `orders` và index của nó.
+- Runner migration thêm cột `checksum`, kiểm SHA-256 khi khởi động và từ chối chạy khi lệch.
+- Module cấp số: `allocate(tx, now_ms)` trong `BEGIN IMMEDIATE`, `%06d` tới 9 chữ số, trần 999 999 999 trả lỗi; năm tính theo +07:00 với đồng hồ tiêm được.
+- Seed lý do chỉ nằm trong `0001`, dùng `INSERT OR IGNORE`.
+- Sửa các test đang khẳng định bảng `orders` không có cột `code`; thêm test ranh giới năm, không tái sử dụng số, trần, prefix search và checksum.
+- Đạt: `cargo test --workspace` xanh; tạo lệnh nháp có mã `PW-<năm>-000001`; xóa lệnh số cao nhất rồi tạo lệnh mới không cấp lại số.
+
 ### Bước 2. Auth và phiên
 
 - AS-REQ, bind GSSAPI, map OU sang role, session token.
@@ -51,7 +60,7 @@ Chạy được một đường thật giữa văn phòng và xưởng: tạo l�
 
 ### Bước 4. Giao lệnh
 
-- Dòng `queued` khi phát hành, WebSocket đẩy, ack ba mốc, resume và long-poll.
+- Dòng `queued` khi phát hành, WebSocket đẩy, ack ba mốc, resume bằng `change_log`.
 - Đạt: máy offline nhận bù; đổi người thực hiện giao lại; `deleted` bỏ lệnh khỏi danh sách.
 
 ### Bước 5. Client Qt
@@ -71,6 +80,9 @@ Chạy được một đường thật giữa văn phòng và xưởng: tạo l�
 - Phân quyền: operator không tạo lệnh; xưởng chỉ thấy lệnh của mình.
 - Giao lệnh: ba mốc, mất mạng, đẩy bù, `deleted`.
 - Báo cáo: chốt tháng, bản sửa, export CSV.
+- Cấp số: ranh giới năm, không tái sử dụng sau xóa, trần 999 999 999, retry cùng `command_id` không đốt số.
+- Tìm kiếm: `PW-202` khớp nhiều năm, chữ thường và thiếu dấu gạch, input rỗng không lỗi.
+- Resume: xóa lệnh khi client offline, mở lại nhận dòng xóa từ `change_log`.
 
 ## Gate
 

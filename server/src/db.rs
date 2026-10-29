@@ -1,9 +1,11 @@
-//! SQLite access: connection settings and the embedded migration runner.
+//! SQLite access: connection settings, the embedded migration runner and the
+//! checksum that stops a silently edited migration from being skipped.
 
 use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, params};
+use sha2::{Digest, Sha256};
 
 /// One embedded migration. The file ships inside the binary so a container
 /// upgrade never needs a mounted migrations directory.
@@ -27,6 +29,8 @@ pub enum DbError {
         #[source]
         source: std::io::Error,
     },
+    #[error("migration {version} was edited after it was applied; refusing to start")]
+    ChecksumMismatch { version: &'static str },
 }
 
 /// Open a database connection with the pragmas the design requires:
@@ -46,31 +50,54 @@ pub fn open(path: &Path) -> Result<Connection, DbError> {
 }
 
 /// Apply every migration that is not recorded yet, each in its own transaction.
+/// A recorded migration whose text changed is a hard error: the database was
+/// built from a different schema than the binary carries.
 pub fn migrate(conn: &mut Connection) -> Result<(), DbError> {
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS schema_migrations (
             version TEXT PRIMARY KEY,
+            checksum TEXT NOT NULL,
             applied_at INTEGER NOT NULL
         )",
     )?;
     for migration in MIGRATIONS {
-        let applied: bool = conn.query_row(
-            "SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version = ?1)",
-            [migration.version],
-            |row| row.get(0),
-        )?;
-        if applied {
-            continue;
+        let checksum = checksum_of(migration.sql);
+        let applied: Option<String> = conn
+            .query_row(
+                "SELECT checksum FROM schema_migrations WHERE version = ?1",
+                [migration.version],
+                |row| row.get(0),
+            )
+            .optional()?;
+        match applied {
+            Some(stored) if stored == checksum => continue,
+            Some(_) => {
+                return Err(DbError::ChecksumMismatch {
+                    version: migration.version,
+                });
+            }
+            None => {}
         }
         let tx = conn.transaction()?;
         tx.execute_batch(migration.sql)?;
         tx.execute(
-            "INSERT INTO schema_migrations (version, applied_at) VALUES (?1, ?2)",
-            params![migration.version, now_ms()],
+            "INSERT INTO schema_migrations (version, checksum, applied_at) VALUES (?1, ?2, ?3)",
+            params![migration.version, checksum, now_ms()],
         )?;
         tx.commit()?;
     }
     Ok(())
+}
+
+/// Hex SHA-256 of a migration file, stored beside the applied version.
+pub fn checksum_of(sql: &str) -> String {
+    let digest = Sha256::digest(sql.as_bytes());
+    let mut hex = String::with_capacity(digest.len() * 2);
+    for byte in digest {
+        use std::fmt::Write;
+        let _ = write!(hex, "{byte:02x}");
+    }
+    hex
 }
 
 /// Milliseconds since the Unix epoch, UTC. Every timestamp column uses this.

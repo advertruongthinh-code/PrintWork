@@ -86,7 +86,7 @@ Zalo gửi được nội dung xuống xưởng. Cái thiếu là bản ghi có 
 
 ### CUJ 7: Đóng sổ theo khoảng tháng
 
-*   **Given**: quản lý hoặc điều phối viên ở shell văn phòng.
+*   **Given**: quản lý sản xuất ở shell văn phòng.
 *   **When**: chọn tháng A đến B, bấm đóng sổ.
 *   **Then**: tạo gói ZIP có checksum, kiểm xong mới xóa dòng khỏi database chính; mở gói xem read-only.
 
@@ -150,7 +150,7 @@ SQLite        KDC 88        LDAP 389 (GSSAPI)
 
 Ánh xạ OU: `Administration Dept.` là `manager`, `Office Dept.` là `coordinator`, `Production Dept.` là `operator`.
 
-Điều phối viên chỉ thấy lệnh mình tạo (`assignee_username`); quản lý sản xuất thấy mọi lệnh; nhân viên in chỉ thấy lệnh được giao (`performer_username`). Một hàm `visible_orders(role, username)` dùng chung cho danh sách, chi tiết, báo cáo, export, archive và fan-out.
+Điều phối viên chỉ thấy lệnh mình tạo (`assignee_username`); quản lý sản xuất thấy mọi lệnh; nhân viên in chỉ thấy lệnh được giao (`performer_username`). Một hàm `visible_orders(role, username)` dùng chung cho danh sách, chi tiết, báo cáo, export và fan-out; archive chỉ quản lý sản xuất đóng và xem, nên không lọc theo người.
 
 Keytab lưu `/config/printwork.keytab`, quyền 600, mount read-only, xoay 6 tháng.
 
@@ -158,8 +158,8 @@ Keytab lưu `/config/printwork.keytab`, quyền 600, mount read-only, xoay 6 th�
 
 SQLite, WAL, mọi thời điểm lưu số nguyên milli-giây UTC.
 
-*   `orders(id, customer, assignee_username, assignee_display_name, performer_username, performer_display_name, received_at, published_at, done_at, status, length_mm, width_mm, quantity, area_mm2, area_m2, printer_id, material_id, file_rel_path, path_created_at, dim_unit, area_unit, order_year, order_seq, order_code, created_at)`; `id` là khóa chính `INTEGER PRIMARY KEY AUTOINCREMENT`; `order_code` là generated column sinh từ `order_year` và `order_seq`, dạng `PW-YYYY-NNNNNN`; `UNIQUE(order_year, order_seq)` và unique index trên `order_code`.
-*   Lệnh nháp bắt buộc có `assignee_username` và `assignee_display_name`; server lấy từ phiên đăng nhập, không nhận từ payload client. Các cột nội dung khác được NULL cho tới khi phát hành.
+*   `orders(id, customer, assignee_username, assignee_display_name, performer_username, performer_display_name, received_at, published_at, done_at, status, length_mm, width_mm, quantity, area_mm2, area_m2, printer_id, material_id, file_rel_path, path_created_at, dim_unit, area_unit, order_year, order_seq, order_code, created_at)`; `id` là khóa chính `INTEGER PRIMARY KEY AUTOINCREMENT`; `order_code` là cột `TEXT` thường do server ghi lúc tạo, dạng `PW-YYYY-NNNNNN`, không phải generated column, để đổi format sau này chỉ cần update và sửa hàm dựng; `UNIQUE(order_year, order_seq)` và unique index trên `order_code`.
+*   Người tạo và người phụ trách là một trường `assignee_username`; server lấy từ phiên đăng nhập, không nhận từ payload client. Đổi người phụ trách sau phát hành chuyển luôn quyền xem sang người mới; hệ thống không giữ cột `created_by` riêng. Các cột nội dung khác được NULL cho tới khi phát hành.
 *   `printers(id, code, name, max_width_mm, sort_order, active)`
 *   `materials(id, code, name, sort_order, active)`
 *   `printer_materials(printer_id, material_id)`
@@ -174,12 +174,12 @@ SQLite, WAL, mọi thời điểm lưu số nguyên milli-giây UTC.
 *   `order_versions(order_id, version, snapshot_json, reason_code, reason_label, actor, created_at)`
 *   `reports(id, type, period, version, range_from, range_to, created_at, created_by, anchor_at, row_count, total_m2)`; `type` là `auto`, `auto_revision` hoặc `manual`; `UNIQUE(period, version)` cho hai loại tự động, xuất số liệu thủ công không có `period`.
 *   `report_lines(report_id, order_id, order_code, order_year, performer_username, performer_display_name, area_mm2, area_m2, quantity, done_at)`; `order_code` và `order_year` là ảnh chụp lúc chốt để in lại được mã sau khi lệnh bị xóa; `area_mm2` là số nguyên dùng để cộng tổng, `area_m2` chỉ để hiển thị; `order_id` là giá trị tham chiếu, không đặt khóa ngoại.
-*   `archive_packages(id, path, period_from, period_to, row_count, checksum, created_by, created_at)` với `UNIQUE(period_from, period_to)`.
+*   `archive_packages(id, path, period_from, period_to, row_count, checksum, status, created_by, created_at)` với `UNIQUE(period_from, period_to)`; `status` là `pending`, `done` hoặc `cancelled`.
 *   `commands(id, command_id UNIQUE, type, order_id, payload_json, actor, applied_at, result)`
 *   `settings(key, value, updated_at, updated_by)`
 *   `schema_migrations(version, checksum, applied_at)`; runner kiểm checksum của migration đã áp, lệch thì từ chối khởi động.
 *   `order_number_counters(order_year INTEGER PRIMARY KEY, last_seq INTEGER NOT NULL)`; cấp số bằng `INSERT ... ON CONFLICT(order_year) DO UPDATE SET last_seq = last_seq + 1 RETURNING last_seq` trong `BEGIN IMMEDIATE`, cùng transaction với insert lệnh và dòng `commands`.
-*   `change_log(seq INTEGER PRIMARY KEY AUTOINCREMENT, kind, order_id, order_code, assignee_username, performer_username, occurred_at)`; append-only, ghi trong cùng transaction với mọi thay đổi, kể cả xóa và đóng gói; dùng cho resume và cho lệnh đã bị xóa.
+*   `change_log(seq INTEGER PRIMARY KEY AUTOINCREMENT, kind, order_id, order_code, assignee_username, performer_username, occurred_at)`; append-only, ghi trong cùng transaction với mọi thay đổi, kể cả xóa và đóng gói; dùng cho resume và cho lệnh đã bị xóa. `kind` là `draft_created`, `published`, `status_changed`, `edited`, `deleted`, `archived`.
 
 `delivery_events` duy nhất theo `(order_id, device_id, delivery_seq)`, không unique trên `command_id` vì một lần phát hành ghi nhiều dòng `sent` cho nhiều máy.
 
@@ -201,7 +201,7 @@ SQLite, WAL, mọi thời điểm lưu số nguyên milli-giây UTC.
 *   Nhãn hiển thị cố định: `not_started` là Chưa hoàn thành, `done` là Hoàn thành, `cancelled` là Đã hủy. Nháp là `not_started` chưa có `published_at`, không phải trạng thái riêng.
 *   Lệnh nháp do nhân viên văn phòng tạo thì hệ thống điền chính người đó vào người phụ trách và không sửa được. Người thực hiện ở xưởng do văn phòng chọn ngay trong nháp; sau phát hành vẫn sửa được như mọi trường khác, kèm lý do.
 *   Version bắt đầu từ lúc phát hành; sửa ở nháp không tạo version.
-*   `done_at` ghi lần đầu khi vào `done`; quay lại `not_started` thì giữ nguyên, rời `done` thì xóa `done_at`; lần vào `done` sau ghi mốc mới, báo cáo và đóng sổ dùng mốc này.
+*   `done_at` ghi khi vào `done` và xóa khi rời `done`; lần vào `done` sau ghi mốc mới. Báo cáo và đóng sổ dùng `done_at` hiện tại; lệnh đã nằm trong báo cáo chốt mà vào lại `done` thì báo cáo mới ghi nhận là lệch.
 *   Manager không nhập reason; hệ thống ghi `Quản lý sản xuất - <display_name>`.
 
 ### Sửa lệnh và version
@@ -240,7 +240,7 @@ SQLite, WAL, mọi thời điểm lưu số nguyên milli-giây UTC.
 *   Đổi người thực hiện sau phát hành: tạo dòng `queued` cho máy người mới và đánh dấu bản cũ là `superseded`, để máy cũ không hiện lệnh nữa.
 *   Đẩy lại không tạo dòng mới: `sent` ghi lần đầu, lần sau chỉ cập nhật `last_sent_at`.
 *   `delivery_seq` cấp theo thiết bị, tăng một chiều; `last_acked_seq` là `delivery_seq` lớn nhất client đã ack cho thiết bị đó. Client gửi `resume` kèm `last_acked_seq`; server đẩy bù các bản ghi còn `queued`, hoặc `sent` quá 30 giây chưa `delivered`.
-*   Message WebSocket: `hello` gồm `device_id`, `last_delivery_seq`, `last_change_seq`; `order` gồm `order_id`, `order_code`, `payload`, `delivery_seq`, `seq`; `change` gồm `seq`, `kind`, `order_id`, `order_code` cho kênh văn phòng; `deleted` gồm `order_id`, `order_code`, `seq`; `status` gồm `order_id`, `status`, `actor`, `occurred_at`, `seq`; `ack` gồm `device_id`, `command_id`, `order_id`, `delivery_seq`, `state`; `ping` và `pong` không có payload. Khi lệnh bị xóa hoặc đóng gói, server phát `deleted` để client bỏ khỏi danh sách.
+*   Message WebSocket: `hello` do server gửi, gồm `device_id`, `change_epoch`; `resume` do client gửi, gồm `device_id`, `last_acked_seq`, `last_change_seq`; `order` gồm `order_id`, `order_code`, `payload`, `delivery_seq`, `seq`; `change` gồm `seq`, `kind`, `order_id`, `order_code` cho kênh văn phòng; `deleted` gồm `order_id`, `order_code`, `seq`; `status` gồm `order_id`, `status`, `actor`, `occurred_at`, `seq`; `ack` gồm `device_id`, `command_id`, `order_id`, `delivery_seq`, `state`; `ping` và `pong` không có payload. Khi lệnh bị xóa hoặc đóng gói, server phát `deleted` để client bỏ khỏi danh sách.
 
 ### Kênh WebSocket
 
@@ -303,14 +303,15 @@ SQLite, WAL, mọi thời điểm lưu số nguyên milli-giây UTC.
 
 ### Đóng sổ
 
-*   Quản lý và điều phối viên chọn khoảng tháng A đến B và bấm đóng sổ.
+*   Chỉ quản lý sản xuất chọn khoảng tháng A đến B và bấm đóng sổ.
 *   Lệnh `done` vào gói theo tháng `done_at`; lệnh `cancelled` theo tháng tạo.
 *   Đóng sổ tự do theo khoảng tháng, nhưng không được chạm tháng hiện tại: khoảng phải kết thúc trước ngày đầu tháng hiện tại. Ví dụ đang ở tháng 10 thì đóng được đến 30/09 và lùi về trước.
+*   Chỉ xét lệnh đã phát hành; nháp chưa phát hành không chặn đóng sổ.
 *   Mỗi khoảng tháng chỉ đóng gói một lần, phải trọn vẹn và không chồng lấn với khoảng đã đóng: nếu trong khoảng còn lệnh không ở trạng thái Đã hoàn thành hoặc Đã hủy hoặc giao với gói cũ thì từ chối cả khoảng.
 *   Gói là ZIP chứa `archive.sqlite`, `manifest.json` và checksum SHA-256 của `archive.sqlite`; checksum lưu trong manifest và cột `checksum`. Tên `printwork-YYYY-MM_YYYY-MM.zip`, lưu trong `Setup/PrintWork/backup/archive/` để Hyper Backup phủ tới.
 *   Mỗi lần đóng sổ ghi `archive_packages` và `audit.log`.
 *   Shell văn phòng xem gói qua route `GET /api/archive/{id}/orders`: server đọc `archive.sqlite` trong gói và trả JSON; client không mở file cục bộ, không cần QtSql.
-*   `archive.sqlite` chứa đúng các bảng của lệnh trong khoảng: `orders`, `status_events`, `order_events`, `order_versions`, `delivery_events`, `order_post_process`.
+*   `archive.sqlite` chứa đúng các bảng của lệnh trong khoảng: `orders`, `status_events`, `order_events`, `order_versions`, `delivery_events`, `order_post_process`, và ảnh chụp ba bảng danh mục `printers`, `materials`, `post_process` để mở lại vẫn đọc được tên.
 *   `manifest.json` ghi phiên bản app và schema, khoảng tháng, số dòng từng bảng và SHA-256 của `archive.sqlite`.
 *   Gói ghi trạng thái `pending` trước khi xóa dòng, chuyển `done` sau khi xóa xong; khởi động thấy `pending` thì kiểm file rồi tiếp tục hoặc hủy.
 *   Sau khi kiểm, xóa khỏi database chính theo đúng thứ tự: `delivery_events`, `status_events`, `order_events`, `order_versions`, rồi `orders`.
@@ -397,15 +398,15 @@ SQLite, WAL, mọi thời điểm lưu số nguyên milli-giây UTC.
 
 ### Target Files to Create/Modify
 
-#### 1. `server/Cargo.toml` (Create)
+#### 1. `server/Cargo.toml` (Đã có, sửa)
 
-*   **Proposed Changes**: axum, tokio, rusqlite bundled, ldap3 gssapi, libgssapi, serde, tracing, toml, csv, rust_xlsxwriter.
+*   **Proposed Changes**: axum (feature `ws`), tokio, rusqlite bundled, ldap3 gssapi, libgssapi, serde, serde_json, sha2, rand, zip, tracing, tracing-subscriber, toml, csv, rust_xlsxwriter; đang có `thiserror` và dev-dep `tempfile`.
 
-#### 2. `server/src/main.rs` (Create)
+#### 2. `server/src/main.rs` (Đã có, sửa)
 
 *   **Proposed Changes**: Đọc TOML, mở DB với WAL và foreign_keys, chạy migration, dựng router.
 
-#### 3. `server/src/db.rs` (Create)
+#### 3. `server/src/db.rs` (Đã có, sửa)
 
 *   **Proposed Changes**: Pool một writer, `busy_timeout`, migration runner có checksum, seed reason catalog và settings mặc định.
 
@@ -454,7 +455,7 @@ SQLite, WAL, mọi thời điểm lưu số nguyên milli-giây UTC.
 
 *   **Proposed Changes**: Đọc và ghi `reason_catalog`, seed mặc định, ẩn thay vì xóa.
 
-#### 14. `server/src/config.rs` (Create)
+#### 14. `server/src/config.rs` (Đã có, sửa)
 
 *   **Proposed Changes**: Đọc TOML lúc khởi động và cung cấp getter; không ghi cấu hình lúc chạy; lịch báo cáo lưu bảng `settings`, sửa qua `update_settings` bởi người văn phòng.
 
@@ -466,7 +467,7 @@ SQLite, WAL, mọi thời điểm lưu số nguyên milli-giây UTC.
 
 *   **Proposed Changes**: `login`, `orders`, `commands`, `exports`, `export`, `archive`, `catalogs`, `settings`, `version`, `ws`, `healthz`.
 
-#### 17. `server/migrations/0001_init.sql` (Create)
+#### 17. `server/migrations/0001_init.sql` (Đã có, sửa; đóng băng sau lần deploy thật đầu tiên)
 
 *   **Proposed Changes**: Toàn bộ bảng, index, seed.
 
@@ -569,7 +570,7 @@ SQLite, WAL, mọi thời điểm lưu số nguyên milli-giây UTC.
 *   **Build**: `cargo build --workspace`, `cmake --build build`, build lại trong Dockerfile.
 *   **Kích thước**: `min(dài, rộng)` vượt khổ máy in thì báo lỗi; lọc vật liệu theo máy in và ngược lại; diện tích khớp công thức.
 *   **Scheduler**: chạy đúng giờ Việt Nam, chạy bù sau downtime, báo cáo bù có `anchor_at` bằng ngày cuối tháng.
-*   **Command**: retry cùng `command_id` không sinh hai event; `expected_status` lệch trả 409.
+*   **Command**: retry cùng `command_id` không sinh hai event; `expected_status` lệch trả 422 kèm trạng thái hiện tại.
 *   **Path**: đường dẫn tuyệt đối, chứa `..`, sai số đoạn (khác ba đoạn) hoặc đuôi ngoài allowlist bị từ chối.
 *   **Mã lệnh**: ranh giới năm 23:59:59 và 00:00:00 giờ Việt Nam; số đầu năm là 000001; xóa lệnh số cao nhất rồi tạo lệnh mới không cấp lại; retry cùng `command_id` không đốt thêm số; `PW-202` khớp nhiều năm; chặn 999 999 999 trả 422.
 *   **Resume**: client offline trong lúc lệnh bị xóa, mở lại nhận dòng xóa từ `change_log`; tập nhận qua WebSocket bằng đúng tập `GET /api/orders` cho cả ba role.
@@ -587,6 +588,25 @@ SQLite, WAL, mọi thời điểm lưu số nguyên milli-giây UTC.
 *   **Client**: khay, thông báo tắt, cập nhật, single-instance.
 
 ---
+
+## Disposition sau review 29/10
+
+| Finding | Trạng thái | Nơi xử lý |
+| --- | --- | --- |
+| Schema, design, plan lệch nhau | Đã sửa | Mô hình dữ liệu, Detailed Implementation Plan, plan lô 1 bước 1b |
+| Quyền xem "lệnh tôi tạo" | Đã chốt | `assignee` là người tạo và người phụ trách, không có `created_by`; đổi người phụ trách chuyển quyền xem |
+| Ai đóng sổ | Đã chốt | Chỉ quản lý sản xuất đóng và xem archive |
+| 409 và 422 | Đã sửa | Command và Verification Plan |
+| `hello` và `resume` | Đã sửa | Kênh WebSocket |
+| `change_log` kind, epoch, retention | Đã sửa một phần | Mô hình dữ liệu và Kênh WebSocket; retention chốt khi làm bước 4 |
+| Archive thiếu danh mục, thiếu trạng thái | Đã sửa | Đóng sổ và `archive_packages` |
+| `done_at` | Đã sửa | Trạng thái |
+| Nháp khóa đóng sổ | Đã sửa | Đóng sổ chỉ xét lệnh đã phát hành |
+| Checksum migration | Đã sửa thiết kế | `schema_migrations`; code ở bước 1b |
+| Phụ thuộc và route | Đã sửa một phần | Detailed Implementation Plan; route bảng đầy đủ khi làm bước 3 |
+| Khối lượng, tiêu chí sản phẩm, cutover | Chưa sửa | Cần owner cung cấp số liệu |
+| Một NAS, RTO, hạn chứng chỉ | Chưa sửa | Cần owner quyết mức chấp nhận |
+| Format đóng băng | Đã chốt | `order_code` là cột TEXT thường, đổi format chỉ update dữ liệu và hàm dựng |
 
 ## Chú giải thuật ngữ
 
