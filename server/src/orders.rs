@@ -310,7 +310,7 @@ pub fn validate_path(path: &str, allowed_extensions: &[String]) -> Result<(), Or
     Ok(())
 }
 
-fn visible(user: &CurrentUser, order: &Order) -> Result<(), OrderError> {
+pub fn can_see(user: &CurrentUser, order: &Order) -> Result<(), OrderError> {
     match user.role {
         Role::Manager => Ok(()),
         Role::Coordinator if order.assignee_username == user.username => Ok(()),
@@ -354,7 +354,7 @@ pub fn publish(
     if user.role == Role::Operator {
         return Err(OrderError::Forbidden);
     }
-    visible(user, &order)?;
+    can_see(user, &order)?;
     if order.published_at.is_some() {
         return Err(OrderError::Rule("order already published"));
     }
@@ -420,6 +420,7 @@ pub fn publish(
             now_ms
         ],
     )?;
+    crate::delivery::queue_on_publish(&tx, &order, now_ms)?;
     let _ = command_id;
     tx.commit()?;
     get(conn, order_id)?.ok_or(OrderError::NotFound)
@@ -436,7 +437,7 @@ pub fn change_status(
     now_ms: i64,
 ) -> Result<Order, OrderError> {
     let order = get(conn, order_id)?.ok_or(OrderError::NotFound)?;
-    visible(user, &order)?;
+    can_see(user, &order)?;
     let from = order.status.as_str();
     let published = order.published_at.is_some();
     let office = matches!(user.role, Role::Coordinator | Role::Manager);
@@ -507,7 +508,7 @@ pub fn update_fields(
     now_ms: i64,
 ) -> Result<Order, OrderError> {
     let order = get(conn, order_id)?.ok_or(OrderError::NotFound)?;
-    visible(user, &order)?;
+    can_see(user, &order)?;
     if order.status == "cancelled" {
         return Err(OrderError::Rule("a cancelled order cannot be edited"));
     }
@@ -608,7 +609,7 @@ pub fn delete(
     if user.role == Role::Operator {
         return Err(OrderError::Forbidden);
     }
-    visible(user, &order)?;
+    can_see(user, &order)?;
     if order.status != "cancelled" {
         return Err(OrderError::Rule("only a cancelled order can be deleted"));
     }

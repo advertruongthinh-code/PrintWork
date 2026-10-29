@@ -24,6 +24,7 @@ pub struct AppState {
     pub ttl_ms: i64,
     pub allowed_extensions: Vec<String>,
     pub audit_path: std::path::PathBuf,
+    pub hub: crate::ws::Hub,
 }
 
 #[derive(Deserialize)]
@@ -69,6 +70,16 @@ pub struct ListParams {
     pub offset: Option<i64>,
 }
 
+#[derive(Deserialize)]
+pub struct DeviceRequest {
+    pub name: String,
+}
+
+#[derive(Serialize)]
+pub struct DeviceResponse {
+    pub device_id: i64,
+}
+
 enum ApiError {
     Auth(AuthError),
     Order(OrderError),
@@ -91,7 +102,9 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/healthz", get(healthz))
         .route("/api/login", post(login))
         .route("/api/orders", get(list_orders).post(create_order))
+        .route("/api/devices", post(register_device))
         .route("/api/commands", post(run_command))
+        .route("/ws", get(crate::ws::handler))
         .with_state(state)
 }
 
@@ -229,6 +242,45 @@ async fn create_order(
     }
 }
 
+async fn register_device(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(request): Json<DeviceRequest>,
+) -> impl IntoResponse {
+    let worker = state.clone();
+    let authorization = bearer(&headers);
+    let result = tokio::task::spawn_blocking(move || -> Result<i64, ApiError> {
+        let conn = worker
+            .db
+            .lock()
+            .map_err(|_| ApiError::Auth(AuthError::DirectoryUnavailable("lock".to_string())))?;
+        let now = db::now_ms();
+        let user = auth::current_user(&conn, authorization.as_deref(), now)?;
+        let device_id = crate::delivery::register_device(&conn, &user.username, &request.name, now)?;
+        Ok(device_id)
+    })
+    .await;
+
+    match result {
+        Ok(Ok(device_id)) => (StatusCode::CREATED, Json(DeviceResponse { device_id })).into_response(),
+        Ok(Err(ApiError::Auth(error))) => {
+            let (status, code) = status_for(&error);
+            (status, Json(ErrorResponse { error: code })).into_response()
+        }
+        Ok(Err(ApiError::Order(error))) => {
+            let (status, code) = status_for_order(&error);
+            (status, Json(ErrorResponse { error: code })).into_response()
+        }
+        Err(_) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(ErrorResponse {
+                error: "internal_error",
+            }),
+        )
+            .into_response(),
+    }
+}
+
 async fn run_command(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -236,6 +288,8 @@ async fn run_command(
 ) -> impl IntoResponse {
     let worker = state.clone();
     let authorization = bearer(&headers);
+    let event_kind = envelope.kind.clone();
+    let event_order = envelope.payload.get("order_id").and_then(|value| value.as_i64());
     let result = tokio::task::spawn_blocking(move || -> Result<serde_json::Value, ApiError> {
         let mut conn = worker
             .db
@@ -254,7 +308,15 @@ async fn run_command(
     .await;
 
     match result {
-        Ok(Ok(value)) => (StatusCode::OK, Json(value)).into_response(),
+        Ok(Ok(value)) => {
+            if let Some(order_id) = event_order {
+                let _ = state.hub.send(crate::ws::Event {
+                    order_id,
+                    kind: event_kind,
+                });
+            }
+            (StatusCode::OK, Json(value)).into_response()
+        }
         Ok(Err(ApiError::Auth(error))) => {
             let (status, code) = status_for(&error);
             (status, Json(ErrorResponse { error: code })).into_response()

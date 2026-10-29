@@ -47,7 +47,8 @@
 - Container thật đã dựng và chạy thử ngày 29/10: `container/Dockerfile` hai tầng, entrypoint `kinit -k` rồi start server, renew 6 giờ, healthcheck `/healthz`. Image `printwork-server:test` chạy `--network host` trên NAS trả `healthz=200` và login `200` với token, role `operator`.
 - Deploy 29/10: container `printwork` chạy trên NAS với `--network host --memory=512m`, mount `/volume1/Setup/PrintWork/config` vào `/config` (read-only) và `data` vào `/data`; reverse proxy có sẵn từ Lô 1 trỏ `printwork.nas-adver-tt-hq.synology.me:443` về `localhost:8080`. Kiểm từ ngoài: `healthz=200`, login đúng `200` kèm token, sai mật khẩu `401`. Image hiện tag `printwork-server:test`, cần đặt tag phiên bản trước khi dùng thật.
 - Bước 3 xong phần lõi ngày 29/10: phát hành kiểm đủ trường, khổ máy in và quan hệ máy in–vật liệu; sáu chuyển trạng thái đúng ma trận với điều kiện lý do; sửa sau phát hành tạo `order_versions`; xóa chỉ với Đã hủy, kiểm lý do trong catalog và ghi `audit.log` kèm tombstone; `POST /api/commands` idempotent theo `command_id`, kiểm `expected_status`/`expected_published`. 52 test đạt.
-- Next action: bước 4, giao lệnh qua WebSocket và `change_log` resume; sau đó bước 6 báo cáo, bước 5 client Qt nếu có toolchain.
+- Bước 4 phần lõi xong ngày 29/10: đăng ký thiết bị, phát hành tạo một dòng `queued` cho mỗi thiết bị của người thực hiện, đánh dấu `sent` khi đẩy, ack `delivered`/`seen`, resume đọc `delivery_events` và `change_log` lọc theo role; WebSocket `/ws` có hello, resume, ack, ping và đẩy sự kiện trực tiếp cho cả hai shell. 55 test đạt. Chưa chạy thử WebSocket trong container.
+- Next action: build lại image, deploy, thử handshake `/ws` và một vòng publish → nhận → ack; sau đó bước 6 báo cáo.
 
 ## Chú giải thuật ngữ
 

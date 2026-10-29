@@ -25,12 +25,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let login: Arc<dyn LoginService> = Arc::new(UnavailableLogin);
 
     let ttl_ms = i64::from(config.session_ttl_minutes) * 60_000;
+    let (hub, _hub_keepalive) = tokio::sync::broadcast::channel(256);
     let state = Arc::new(AppState {
         db: Mutex::new(conn),
         login,
         ttl_ms,
         allowed_extensions: config.allowed_extensions.clone(),
         audit_path: config.audit_path.clone(),
+        hub,
     });
 
     let listener = tokio::net::TcpListener::bind(&config.listen).await?;
