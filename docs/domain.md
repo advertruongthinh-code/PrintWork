@@ -20,7 +20,7 @@ Role được kiểm lại ở mỗi command, không chỉ lúc đăng nhập, v
 
 - Mỗi lệnh có khách hàng, đúng một nhân viên phụ trách, ngày nhận, đúng một file xuất in, chiều dài, chiều rộng, số lượng, máy in, vật liệu và các post-process.
 - Người dùng nhập chiều dài và chiều rộng trước; số lượng, máy in, vật liệu chỉ mở sau khi hai trường này hợp lệ.
-- Database lưu chiều dài và chiều rộng bằng mm; diện tích lưu bằng m², tính bằng `dài × rộng × số lượng / 1 000 000`, làm tròn 4 chữ số.
+- Database lưu chiều dài và chiều rộng bằng mm; diện tích lưu bằng m², tính bằng `dài × rộng × số lượng / 1 000 000`, làm tròn 6 chữ số.
 - Mỗi lệnh lưu hai đơn vị hiển thị riêng: một cho dài rộng (mm, cm, m) và một cho diện tích (mm², cm², m²).
 - Máy in có chiều rộng tối đa; chiều dài không giới hạn vì dùng cuộn. Điều kiện vừa khổ là `min(dài, rộng) <= chiều rộng tối đa`, vì file xoay được.
 - Máy in và vật liệu lọc lẫn nhau: chọn máy in thì chỉ hiện vật liệu máy đó in được; chọn vật liệu trước thì chỉ hiện máy in phù hợp khổ và in được vật liệu đó. Đổi kích thước làm máy in không còn vừa khổ thì báo lỗi tại field.
@@ -28,7 +28,7 @@ Role được kiểm lại ở mỗi command, không chỉ lúc đăng nhập, v
 - Không có component; mỗi lệnh một file. Không tách kích thước từ tên file, không đọc metadata.
 - PrintWork không mở, không tải, không kiểm tra file. Đường dẫn lưu tương đối so với gốc `SanXuat` do từng máy cấu hình.
 - Server kiểm hình dạng đường dẫn: tương đối, không chứa `..`, đúng ba đoạn, đuôi file thuộc allowlist.
-- Phát hành bị chặn khi thiếu đường dẫn, diện tích hoặc số lượng; lỗi hiện tại field.
+- Phát hành bị chặn khi thiếu đường dẫn, chiều dài, chiều rộng hoặc số lượng; lỗi hiện tại field.
 - Phát hành ghi `published_at`; không có revision, mỗi lệnh chỉ phát hành một lần.
 
 ## Trạng thái
@@ -38,7 +38,7 @@ Role được kiểm lại ở mỗi command, không chỉ lúc đăng nhập, v
 - Done về Chưa hoàn thành, sang Đã hủy cần lý do, trừ quản lý sản xuất.
 - Đã hủy là trạng thái cuối; không chuyển đi đâu được, chỉ xóa.
 - Done chuyển sang Đã báo cáo khi quản lý hoặc điều phối viên chốt báo cáo tháng.
-- Đã báo cáo là trạng thái cuối. Trong 15 ngày đầu kể từ lúc chốt, sửa được mọi trường kèm lý do; quá 15 ngày thì khóa hoàn toàn.
+- Đã báo cáo là trạng thái cuối. Trong 15 ngày đầu kể từ lúc chốt, sửa được các trường nội dung kèm lý do, trừ mốc thời gian và mã; quá 15 ngày thì khóa hoàn toàn.
 - Sửa sau khi chốt không làm đổi xuất số liệu đã xuất; báo cáo đánh dấu lệnh lệch kèm lý do, người sửa và thời điểm.
 
 ## Xóa lệnh
@@ -90,8 +90,8 @@ Role được kiểm lại ở mỗi command, không chỉ lúc đăng nhập, v
 ## Sửa lệnh
 
 - Trước phát hành: điều phối viên sửa tự do, không bắt lý do.
-- Sau phát hành, trước xuất số liệu: sửa nội dung kèm lý do; quản lý sản xuất được hệ thống ghi lý do.
-- Sau xuất số liệu: trong 15 ngày chỉ sửa diện tích, số lượng, người phụ trách, kèm lý do; quá 15 ngày khóa.
+- Sau phát hành, trước báo cáo: sửa nội dung kèm lý do; quản lý sản xuất được hệ thống ghi lý do.
+- Sau báo cáo: trong 15 ngày sửa được các trường nội dung kèm lý do, trừ `code`, `done_at`, `reported_at`, `report_period`; quá 15 ngày khóa.
 - File in bị dọn định kỳ nên đường dẫn có thể chết. Đó là bình thường, không phải lý do xóa lệnh.
 
 ## Hạ tầng
@@ -142,6 +142,10 @@ Không còn. Các câu về trường sửa trong 15 ngày, xóa hẳn, `min_ver
 - **xóa hẳn**: xóa lệnh và event khỏi database; ảnh chụp báo cáo đã chốt vẫn còn.
 - **mốc giao**: một trong ba dấu đã gửi, đã nhận, đã xem.
 - **reason catalog**: danh mục lý do do quản lý sửa, có seed mặc định.
+
+
+
+
 
 
 
