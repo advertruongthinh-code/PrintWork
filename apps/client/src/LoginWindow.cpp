@@ -82,6 +82,10 @@ void LoginWindow::finished(QNetworkReply *reply)
     button_->setEnabled(true);
     if (!result.ok) {
         status_->setText(result.error);
+        emit loginFailed(QStringLiteral("status=%1 err=%2 body=%3")
+                             .arg(status)
+                             .arg(reply->errorString())
+                             .arg(QString::fromUtf8(body.left(200))));
         return;
     }
     status_->setText(QStringLiteral("Xin chào %1").arg(result.displayName));

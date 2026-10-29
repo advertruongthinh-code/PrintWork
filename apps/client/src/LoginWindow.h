@@ -22,6 +22,7 @@ public:
 
 signals:
     void loggedIn(const QString &token, const QString &role, const QString &displayName);
+    void loginFailed(const QString &error);
 
 private slots:
     void submit();

@@ -3,7 +3,20 @@
 
 #include <QApplication>
 #include <QByteArray>
+#include <QFile>
 #include <QTimer>
+
+namespace {
+
+void logLine(const QString &text)
+{
+    QFile file(QStringLiteral("selftest.log"));
+    if (file.open(QIODevice::WriteOnly | QIODevice::Append)) {
+        file.write((text + QStringLiteral("\n")).toUtf8());
+    }
+}
+
+} // namespace
 
 int main(int argc, char *argv[])
 {
@@ -27,14 +40,26 @@ int main(int argc, char *argv[])
                          window->show();
                          login.hide();
                          if (selftest) {
+                             logLine(QStringLiteral("login ok role=%1").arg(role));
                              QTimer::singleShot(1'500, &app, [&app]() { app.exit(0); });
                          }
                      });
 
+    QObject::connect(&login, &LoginWindow::loginFailed, [&app, selftest](const QString &error) {
+        if (selftest) {
+            logLine(QStringLiteral("login failed: %1").arg(error));
+            QTimer::singleShot(0, &app, [&app]() { app.exit(3); });
+        }
+    });
+
     if (selftest) {
-        login.setCredentials(qEnvironmentVariable("PRINTWORK_USER"),
-                             qEnvironmentVariable("PRINTWORK_PASS"));
-        QTimer::singleShot(20'000, &app, [&app]() { app.exit(2); });
+        logLine(QStringLiteral("selftest start user=%1").arg(qEnvironmentVariable("PRINTWORK_USER")));
+        login.setCredentials(qEnvironmentVariable("PRINTWORK_USER").trimmed(),
+                             qEnvironmentVariable("PRINTWORK_PASS").trimmed());
+        QTimer::singleShot(20'000, &app, [&app]() {
+            logLine(QStringLiteral("timeout"));
+            app.exit(2);
+        });
         QMetaObject::invokeMethod(&login, "submit", Qt::QueuedConnection);
     }
 
