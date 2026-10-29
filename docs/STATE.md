@@ -50,8 +50,8 @@
 - Bước 4 phần lõi xong ngày 29/10: đăng ký thiết bị, phát hành tạo một dòng `queued` cho mỗi thiết bị của người thực hiện, đánh dấu `sent` khi đẩy, ack `delivered`/`seen`, resume đọc `delivery_events` và `change_log` lọc theo role; WebSocket `/ws` có hello, resume, ack, ping và đẩy sự kiện trực tiếp cho cả hai shell. 55 test đạt. Chưa chạy thử WebSocket trong container.
 - Bước 6 phần máy chủ xong ngày 29/10: `reports::finalize` chụp lệnh done theo tháng giờ Việt Nam, tạo bản 1 rồi bản sửa, `report_lines` giữ mã và năm; export CSV UTF-8 BOM, dấu `;`, số thập phân dấu phẩy. Route `POST /api/reports/finalize` và `GET /api/reports/{id}/export.csv`. 62 test đạt. Chưa có lịch tự chạy.
 - Scheduler báo cáo xong ngày 29/10: chạy mỗi giờ, sau `report_day` của tháng thì chốt tháng trước nếu chưa có báo cáo, actor `system`; chạy bù sau downtime. 63 test đạt.
-- Bước 5 bị chặn: máy không có Qt, `qmake`, `qt-cmake` hay CMake; không thể build client Qt 5.15. Ghi nhận blocker, chưa có mã client.
-- Next action: thử cài Qt 5.15 qua aqtinstall; nếu không được thì giữ bước 5 là blocker và hoàn tất phần còn lại.
+- Bước 5 mở khoá ngày 29/10: cài Qt 5.15.2 `win64_msvc2019_64` bằng aqtinstall vào `C:\Qt\5.15.2\msvc2019_64`, CMake 4.4.4 bằng winget. Client `apps/client` build bằng MSVC 2022, có `api` parse login, `LoginWindow`, `MainWindow` router theo role; test QtTest đạt; chạy `--selftest` với `QT_QPA_PLATFORM=offscreen` đăng nhập thật qua HTTPS và thoát 0. Chưa có form tạo lệnh, danh sách và chi tiết.
+- Next action: thêm danh sách lệnh và form tạo/phát hành ở shell văn phòng, danh sách và đổi trạng thái ở shell xưởng.
 
 ## Chú giải thuật ngữ
 
