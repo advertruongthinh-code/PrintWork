@@ -294,10 +294,10 @@ SQLite, WAL, mọi thời điểm lưu số nguyên milli-giây UTC.
 *   Gói là ZIP chứa `archive.sqlite`, `manifest.json` và checksum SHA-256 của `archive.sqlite`; checksum lưu trong manifest và cột `checksum`. Tên `printwork-YYYY-MM_YYYY-MM.zip`, lưu trong `Setup/PrintWork/backup/archive/` để Hyper Backup phủ tới.
 *   Mỗi lần đóng sổ ghi `archive_packages` và `audit.log`.
 *   Shell văn phòng xem gói qua route `GET /api/archive/{id}/orders`: server đọc `archive.sqlite` trong gói và trả JSON; client không mở file cục bộ, không cần QtSql.
-*   `archive.sqlite` chứa đúng các bảng của lệnh trong khoảng: `orders`, `status_events`, `order_events`, `order_versions`, `delivery_events`.
+*   `archive.sqlite` chứa đúng các bảng của lệnh trong khoảng: `orders`, `status_events`, `order_events`, `order_versions`, `delivery_events`, `order_post_process`.
 *   `manifest.json` ghi phiên bản app và schema, khoảng tháng, số dòng từng bảng và SHA-256 của `archive.sqlite`.
 *   Sau khi kiểm, xóa khỏi database chính theo đúng thứ tự: `delivery_events`, `status_events`, `order_events`, `order_versions`, rồi `orders`.
-*   Route đăng ký thiết bị: `POST /api/devices` trả `device_id`. Route xem gói: `GET /api/archive/{id}/orders` và `GET /api/archive/{id}/orders/{order_id}` để lấy chi tiết và sự kiện read-only.
+*   Route đăng ký thiết bị: `POST /api/devices` trả `device_id`. Route tạo bản báo cáo mới: `POST /api/reports/{id}/revisions` gọi `revise_report`. Route xem gói: `GET /api/archive/{id}/orders` và `GET /api/archive/{id}/orders/{order_id}` để lấy chi tiết và sự kiện read-only.
 *   Xuất số liệu và chế độ lịch sử trên khoảng đã đóng đọc từ `archive.sqlite` của gói tương ứng.
 *   Gói không chứa file in, keytab hay ảnh.
 
@@ -549,7 +549,7 @@ SQLite, WAL, mọi thời điểm lưu số nguyên milli-giây UTC.
 *   **Kích thước**: `min(dài, rộng)` vượt khổ máy in thì báo lỗi; lọc vật liệu theo máy in và ngược lại; diện tích khớp công thức.
 *   **Scheduler**: chạy đúng giờ Việt Nam, chạy bù sau downtime, báo cáo bù có `anchor_at` bằng ngày cuối tháng.
 *   **Command**: retry cùng `command_id` không sinh hai event; `expected_status` lệch trả 409.
-*   **Path**: đường dẫn tuyệt đối, chứa `..`, đúng ba đoạn hoặc đuôi ngoài allowlist bị từ chối.
+*   **Path**: đường dẫn tuyệt đối, chứa `..`, sai số đoạn (khác ba đoạn) hoặc đuôi ngoài allowlist bị từ chối.
 *   **Catalog**: máy in, vật liệu, post-process, lý do thêm sửa ẩn được; seed mặc định; event giữ nhãn cũ.
 *   **Chuyển trạng thái**: sáu ca đúng ma trận; nháp hủy không cần lý do; nhân viên in đánh Hoàn thành không cần lý do; văn phòng trả lại và hủy cần lý do, trừ quản lý; Đã hủy không có đường ra.
 *   **Version**: sửa ở nháp không tạo version; sửa sau phát hành tạo một dòng `order_versions` với ảnh chụp cũ, lý do và người sửa.
@@ -572,6 +572,7 @@ SQLite, WAL, mọi thời điểm lưu số nguyên milli-giây UTC.
 *   **xuất số liệu thủ công**: bản `manual` theo khoảng ngày, chỉ đọc, không đổi trạng thái lệnh.
 *   **reason catalog**: danh mục lý do do quản lý sửa, có seed mặc định.
 *   **Lô 1**: giai đoạn dựng hạ tầng trên NAS trước khi viết code.
+
 
 
 
