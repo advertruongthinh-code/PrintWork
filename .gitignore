@@ -62,3 +62,6 @@ goldfish_review_report.md
 
 # EGM artifact directory (configured in AGENTS.md)
 .dev/
+
+# Standalone desktop tools; outside the PrintWork product and Git lifecycle.
+/scripts/provider-switch/

@@ -1,7 +1,6 @@
 # Trạng thái hiện tại
 
 - Cập nhật: 2026-10-29.
-- Công cụ chuyển provider desktop: đã tạo tám file cài/khôi phục DeepSeek và KIE trong `scripts/provider-switch/`, dùng chung engine Python và catalog DeepSeek. Owner cho phép xử lý API key riêng trong phiên này và yêu cầu không sao lưu. Bốn kiểm thử ngoại tuyến và cú pháp tám file PowerShell đạt; `scripts/tooling/verify.ps1` exit 0. Chưa đổi cấu hình thật hoặc xác minh kết nối ứng dụng/API. Khôi phục về đăng nhập chính thức, không phục hồi chính xác thiết lập cũ. Xem [hướng dẫn](../scripts/provider-switch/README.md).
 - Giai đoạn: design P0 đã duyệt; lô code 1 đang chạy, bước 1 xong. Infrastructure gate của lô còn mục 1 (AS-REQ từ Rust), 3 (script backup) và 4 (keytab production); mục 2 owner đã bỏ qua ngày 29/10.
 - Domain: hệ thống lệnh sản xuất và thống kê m² lý thuyết cho hoạt động in. Chi tiết ở [domain](domain.md). Bản cập nhật 2026-10-28 chuyển trạng thái sang cấp lệnh, dùng SQLite, lưu đường dẫn file tương đối, bỏ extracted dimension, và thêm mục giao lệnh với ba mốc.
 - Rà lại: vòng Goldfish thứ hai gồm bốn lens, chạy trên chính D7, D8, D18. Sáu lỗi tìm ra đã sửa trong domain: Draft và Published chưa định nghĩa; append-only xung đột với cắt dữ liệu archive; D7 chưa vào domain; D18 chưa vào domain; file SQLite nằm trong shared folder bị ShareSync; sửa nội dung sau phát hành không có revision. Ba việc còn lại chuyển sang design: hình dạng bảng giao, nội dung ack, luật tranh chấp ghi của SQLite.
