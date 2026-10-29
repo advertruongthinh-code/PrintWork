@@ -162,9 +162,9 @@ SQLite, WAL, mọi thời điểm lưu số nguyên milli-giây UTC.
 *   `devices(id, username, name, last_seen_at, last_acked_seq)`
 *   `sessions(token_hash, username, role, role_checked_at, expires_at)`
 *   `reason_catalog(id, kind, code, label, sort_order, active)` với `kind` là `status` hoặc `delete`
-*   `report_versions(id, period, version, created_at, created_by, anchor_at, row_count, total_m2)` với `UNIQUE(period, version)`
-*   `report_lines(report_version_id, order_id, code, assignee_username, assignee_display_name, area_m2, quantity, done_at)`; `order_id` chỉ là giá trị tham chiếu, không đặt khóa ngoại.
-*   `report_deviations(report_version_id, order_id, field, old_value, new_value, reason_label, actor, occurred_at)`; cũng không đặt khóa ngoại.
+*   `reports(id, type, period, version, range_from, range_to, created_at, created_by, anchor_at, row_count, total_m2)`; `type` là `auto`, `auto_revision` hoặc `manual`; `UNIQUE(period, version)` cho hai loại tự động, báo cáo thủ công không có `period`.
+*   `report_lines(report_id, order_id, code, assignee_username, assignee_display_name, area_m2, quantity, done_at)`; `order_id` chỉ là giá trị tham chiếu, không đặt khóa ngoại.
+*   `report_deviations(report_id, order_id, field, old_value, new_value, reason_label, actor, occurred_at)`; cũng không đặt khóa ngoại.
 *   `archive_packages(id, path, period_from, period_to, row_count, checksum, created_by, created_at)` với `UNIQUE(period_from, period_to)`.
 *   `commands(id, command_id UNIQUE, type, order_id, payload_json, actor, applied_at, result)`
 *   `settings(key, value, updated_at, updated_by)`
@@ -211,7 +211,7 @@ Khóa ngoại sang `orders(id)` có `ON DELETE CASCADE`, trừ `report_lines`, `
 ### Command
 
 *   Mọi thay đổi nghiệp vụ đi qua `POST /api/commands` với `command_id`, `type`, `expected_status`, `payload`.
-*   Type: `create_order`, `update_order`, `publish_order`, `change_status`, `delete_order`, `finalize_report`, `pack_archive`, `create_printer`, `update_printer`, `create_material`, `update_material`, `create_post_process`, `update_post_process`, `create_reason`, `update_reason`, `update_settings`.
+*   Type: `create_order`, `update_order`, `publish_order`, `change_status`, `delete_order`, `finalize_report`, `create_manual_report`, `pack_archive`, `create_printer`, `update_printer`, `create_material`, `update_material`, `create_post_process`, `update_post_process`, `create_reason`, `update_reason`, `update_settings`.
 *   Phát hành, đổi trạng thái, xóa, chốt báo cáo đều idempotent theo `command_id`; retry trả kết quả cũ.
 *   Ngoại lệ hạ tầng ghi ngoài command: login và tra OU ghi `sessions`, export ghi `audit.log`, migration ghi schema.
 *   Một luồng ghi duy nhất; SQLite mở với `busy_timeout` 5 giây, `journal_mode=WAL`, `foreign_keys=ON`.
@@ -271,9 +271,11 @@ Khóa ngoại sang `orders(id)` có `ON DELETE CASCADE`, trừ `report_lines`, `
 *   Ngày lập bản đầu là mốc cửa sổ 15 ngày; cửa sổ không gia hạn khi có bản mới.
 *   Trong 15 ngày, nếu lệnh trong báo cáo sai lệch thì tạo phiên bản mới: chụp lại toàn bộ tháng với số phiên bản tăng, giữ nguyên các bản cũ, không hủy bản nào. Mỗi bản có ngày giờ lập và người lập.
 *   Quá 15 ngày thì không tạo bản mới, không sửa lệnh, không xóa lệnh.
-*   Export đọc bản mới nhất; xem được các bản cũ.
+*   Mọi báo cáo hiển thị ngày giờ tạo, người tạo và loại: `auto`, `auto_revision` kèm số phiên bản, hoặc `manual`.
+*   Báo cáo thủ công: người văn phòng chọn khoảng ngày A đến B, chụp các lệnh `done` có `done_at` trong khoảng; chỉ xuất số liệu, không chuyển trạng thái, không có mốc 15 ngày.
+*   Export đọc bản mới nhất của báo cáo tự động, hoặc bản thủ công được chọn; xem được các bản cũ. Tên file tự động `printwork-report-YYYY-MM-vN.csv`, thủ công `printwork-report-YYYYMMDD-YYYYMMDD.csv`.
 *   Cột: nhân viên, số lệnh, tổng diện tích, tổng số lượng.
-*   CSV dùng dấu chấm phẩy phân cách, số thập phân dấu phẩy, quote theo RFC 4180, có BOM; XLSX lưu số thật. Tên file `printwork-report-YYYY-MM-vN.csv` và `.xlsx`.
+*   CSV dùng dấu chấm phẩy phân cách, số thập phân dấu phẩy, quote theo RFC 4180, có BOM; XLSX lưu số thật.
 *   Sửa lệnh trong 15 ngày ghi `report_deviations` của bản mới; bản cũ giữ nguyên.
 
 ### Đóng sổ
@@ -287,6 +289,12 @@ Khóa ngoại sang `orders(id)` có `ON DELETE CASCADE`, trừ `report_lines`, `
 *   Mỗi lần đóng sổ ghi `archive_packages` và `audit.log`.
 *   Shell văn phòng mở gói để xem read-only: danh sách lệnh, chi tiết, sự kiện; không sửa, không xóa, không đóng gói lại.
 *   Gói không chứa file in, keytab hay ảnh.
+
+### CUJ 9: Báo cáo thủ công
+
+*   **Given**: người dùng văn phòng muốn xem số liệu một khoảng bất kỳ.
+*   **When**: chọn ngày A đến ngày B và tạo báo cáo thủ công.
+*   **Then**: báo cáo ghi loại `manual`, ngày giờ tạo, người tạo; chỉ xuất số liệu, không đổi trạng thái lệnh.
 
 ---
 
@@ -533,6 +541,7 @@ Khóa ngoại sang `orders(id)` có `ON DELETE CASCADE`, trừ `report_lines`, `
 *   **Unit**: máy trạng thái bốn giá trị; chặn xóa lệnh đã báo cáo quá 15 ngày; khóa sửa sau 15 ngày; seed reason.
 *   **Kích thước**: `min(dài, rộng)` vượt khổ máy in thì báo lỗi; lọc vật liệu theo máy in và ngược lại; diện tích khớp công thức.
 *   **Report versions**: bản 1 tự chạy theo lịch; trong 15 ngày tạo được bản 2, 3; bản cũ giữ nguyên; quá 15 ngày bị chặn; `anchor_at` lấy từ bản 1.
+*   **Manual report**: khoảng ngày A đến B chụp đúng lệnh `done`, ghi loại `manual`, không đổi trạng thái lệnh, không tạo mốc 15 ngày.
 *   **Report**: chốt tháng theo `done_at` giờ Việt Nam; export đọc `report_lines` của bản mới nhất; sửa sau chốt ghi `report_deviations`.
 *   **Delete**: xóa lệnh báo cảnh báo khi đã vào báo cáo; quá 15 ngày bị chặn; chỉ office xóa được; audit ghi đủ.
 *   **Đóng sổ**: gói đúng khoảng tháng, checksum khớp, dòng bị xóa khỏi database chính; lệnh `reported` còn trong 15 ngày không bị đóng gói; mở gói xem được read-only; lỗi giữa đường thì không mất dòng.

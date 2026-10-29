@@ -64,6 +64,8 @@ Role được kiểm lại ở mỗi command, không chỉ lúc đăng nhập, v
 - Ngày lập bản đầu là mốc 15 ngày, không gia hạn khi có bản mới.
 - Trong 15 ngày, nếu lệnh trong báo cáo sai lệch thì tạo phiên bản mới, giữ nguyên bản cũ, không hủy bản nào. Mỗi bản có ngày giờ lập và người lập.
 - Quá 15 ngày thì không tạo bản mới, không sửa và không xóa lệnh.
+- Mọi báo cáo ghi ngày giờ tạo, người tạo và loại: `auto`, `auto_revision` kèm số phiên bản, hoặc `manual`.
+- Báo cáo thủ công chọn khoảng ngày A đến B, chỉ xuất số liệu, không đổi trạng thái lệnh và không có mốc 15 ngày.
 - Báo cáo nhóm theo nhân viên phụ trách; cột gồm nhân viên, số lệnh, tổng diện tích, tổng số lượng.
 - Định dạng CSV UTF-8 có BOM và XLSX, mở được bằng LibreOffice.
 - Sửa lệnh trong 15 ngày ghi nhận lệch ở bản mới; bản cũ giữ nguyên.
