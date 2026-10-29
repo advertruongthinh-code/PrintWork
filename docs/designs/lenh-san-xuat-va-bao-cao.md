@@ -156,7 +156,7 @@ Keytab lưu `/config/printwork.keytab`, quyền 600, mount read-only, xoay 6 th�
 
 SQLite, WAL, mọi thời điểm lưu số nguyên milli-giây UTC.
 
-*   `orders(id, code UNIQUE, customer, assignee_username, assignee_display_name, performer_username, performer_display_name, received_at, published_at, done_at, status, length_mm, width_mm, quantity, area_m2, printer_id, material_id, file_rel_path, path_created_at, dim_unit, area_unit, updated_seq, created_at)`; `code` sinh theo mẫu `PW-YYYYMMDD-NNN`, không sửa được; `updated_seq` tăng toàn cục mỗi khi lệnh đổi, dùng cho long-poll.
+*   `orders(id, code UNIQUE, customer, assignee_username, assignee_display_name, performer_username, performer_display_name, received_at, published_at, done_at, status, length_mm, width_mm, quantity, area_mm2, area_m2, printer_id, material_id, file_rel_path, path_created_at, dim_unit, area_unit, updated_seq, created_at)`; `code` sinh theo mẫu `PW-YYYYMMDD-NNN`, không sửa được; `updated_seq` tăng toàn cục mỗi khi lệnh đổi, dùng cho long-poll.
 *   `printers(id, code, name, max_width_mm, sort_order, active)`
 *   `materials(id, code, name, sort_order, active)`
 *   `printer_materials(printer_id, material_id)`
@@ -196,7 +196,7 @@ SQLite, WAL, mọi thời điểm lưu số nguyên milli-giây UTC.
 *   Nhãn hiển thị cố định: `not_started` là Chưa hoàn thành, `done` là Hoàn thành, `cancelled` là Đã hủy. Nháp là `not_started` chưa có `published_at`, không phải trạng thái riêng.
 *   Lệnh nháp do nhân viên văn phòng tạo thì hệ thống điền chính người đó vào người phụ trách và không sửa được.
 *   Version bắt đầu từ lúc phát hành; sửa ở nháp không tạo version.
-*   `done_at` ghi lần đầu khi vào `done`; quay lại `not_started` thì giữ nguyên, lần vào `done` sau ghi đè bằng thời điểm mới nhất.
+*   `done_at` ghi lần đầu khi vào `done`; quay lại `not_started` thì giữ nguyên, lần vào `done` sau giữ nguyên `done_at` đầu tiên; báo cáo và đóng sổ dùng mốc này.
 *   Manager không nhập reason; hệ thống ghi `Quản lý sản xuất - <display_name>`.
 
 ### Sửa lệnh và version
@@ -222,7 +222,7 @@ SQLite, WAL, mọi thời điểm lưu số nguyên milli-giây UTC.
 
 ### Command
 
-*   Mọi thay đổi nghiệp vụ đi qua `POST /api/commands` với `command_id`, `type`, `expected_status`, `payload`.
+*   Mọi thay đổi nghiệp vụ đi qua `POST /api/commands` với `command_id`, `type`, `expected_status`, `expected_published`, `payload`.
 *   Phát hành, đổi trạng thái, xóa, chốt báo cáo đều idempotent theo `command_id`; retry trả kết quả cũ.
 *   Ngoại lệ hạ tầng ghi ngoài command: login và tra OU ghi `sessions`, ack và đăng ký thiết bị ghi thẳng `delivery_events` và `devices`, export ghi `audit.log`, migration ghi schema. Báo cáo tự chạy dùng `finalize_report` với actor `system`; bản bấm tay dùng actor là người bấm.
 *   Một luồng ghi duy nhất; SQLite mở với `busy_timeout` 5 giây, `journal_mode=WAL`, `foreign_keys=ON`.
@@ -567,6 +567,7 @@ SQLite, WAL, mọi thời điểm lưu số nguyên milli-giây UTC.
 *   **xuất số liệu thủ công**: bản `manual` theo khoảng ngày, chỉ đọc, không đổi trạng thái lệnh.
 *   **reason catalog**: danh mục lý do do quản lý sửa, có seed mặc định.
 *   **Lô 1**: giai đoạn dựng hạ tầng trên NAS trước khi viết code.
+
 
 
 
