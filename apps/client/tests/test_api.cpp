@@ -31,6 +31,15 @@ private slots:
         QCOMPARE(shellForRole(QStringLiteral("operator")), QStringLiteral("workshop"));
         QVERIFY(shellForRole(QStringLiteral("guest")).isEmpty());
     }
+
+    /// Guards the MSVC /utf-8 flag: without it the literal is decoded with the
+    /// system code page and the UI shows mojibake.
+    void vietnamese_literals_are_utf8()
+    {
+        const QString literal = QStringLiteral("Đăng nhập");
+        const QString expected = QString::fromUtf8("\xC4\x90\xC4\x83ng nh\xE1\xBA\xADp");
+        QCOMPARE(literal, expected);
+    }
 };
 
 QTEST_MAIN(TestApi)
