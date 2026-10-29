@@ -13,6 +13,7 @@ use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 
 use crate::auth::{self, AuthError};
+use crate::commands::{self, Envelope};
 use crate::db;
 use crate::login::LoginService;
 use crate::orders::{self, DraftInput, ListQuery, Order, OrderError};
@@ -22,6 +23,7 @@ pub struct AppState {
     pub login: Arc<dyn LoginService>,
     pub ttl_ms: i64,
     pub allowed_extensions: Vec<String>,
+    pub audit_path: std::path::PathBuf,
 }
 
 #[derive(Deserialize)]
@@ -89,6 +91,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/healthz", get(healthz))
         .route("/api/login", post(login))
         .route("/api/orders", get(list_orders).post(create_order))
+        .route("/api/commands", post(run_command))
         .with_state(state)
 }
 
@@ -113,6 +116,7 @@ fn status_for_order(error: &OrderError) -> (StatusCode, &'static str) {
     match error {
         OrderError::Forbidden => (StatusCode::FORBIDDEN, "forbidden"),
         OrderError::Invalid(message) => (StatusCode::UNPROCESSABLE_ENTITY, message),
+        OrderError::Rule(message) => (StatusCode::UNPROCESSABLE_ENTITY, message),
         OrderError::NotFound => (StatusCode::NOT_FOUND, "order_not_found"),
         OrderError::Exhausted => (StatusCode::UNPROCESSABLE_ENTITY, "order_number_exhausted"),
         OrderError::Sqlite(_) => (StatusCode::INTERNAL_SERVER_ERROR, "internal_error"),
@@ -207,6 +211,50 @@ async fn create_order(
 
     match result {
         Ok(Ok(order)) => (StatusCode::CREATED, Json(order)).into_response(),
+        Ok(Err(ApiError::Auth(error))) => {
+            let (status, code) = status_for(&error);
+            (status, Json(ErrorResponse { error: code })).into_response()
+        }
+        Ok(Err(ApiError::Order(error))) => {
+            let (status, code) = status_for_order(&error);
+            (status, Json(ErrorResponse { error: code })).into_response()
+        }
+        Err(_) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(ErrorResponse {
+                error: "internal_error",
+            }),
+        )
+            .into_response(),
+    }
+}
+
+async fn run_command(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(envelope): Json<Envelope>,
+) -> impl IntoResponse {
+    let worker = state.clone();
+    let authorization = bearer(&headers);
+    let result = tokio::task::spawn_blocking(move || -> Result<serde_json::Value, ApiError> {
+        let mut conn = worker
+            .db
+            .lock()
+            .map_err(|_| ApiError::Auth(AuthError::DirectoryUnavailable("lock".to_string())))?;
+        let now = db::now_ms();
+        let user = auth::current_user(&conn, authorization.as_deref(), now)?;
+        let context = commands::Context {
+            user: &user,
+            allowed_extensions: &worker.allowed_extensions,
+            audit_path: Some(worker.audit_path.as_path()),
+            now_ms: now,
+        };
+        Ok(commands::run(&mut conn, &context, &envelope)?)
+    })
+    .await;
+
+    match result {
+        Ok(Ok(value)) => (StatusCode::OK, Json(value)).into_response(),
         Ok(Err(ApiError::Auth(error))) => {
             let (status, code) = status_for(&error);
             (status, Json(ErrorResponse { error: code })).into_response()

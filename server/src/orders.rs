@@ -42,10 +42,18 @@ pub enum OrderError {
     Forbidden,
     #[error("{0}")]
     Invalid(&'static str),
+    #[error("{0}")]
+    Rule(&'static str),
     #[error("order not found")]
     NotFound,
     #[error("order number space exhausted")]
     Exhausted,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Reason {
+    pub code: Option<String>,
+    pub label: Option<String>,
 }
 
 #[derive(Debug, Default)]
@@ -298,6 +306,349 @@ pub fn validate_path(path: &str, allowed_extensions: &[String]) -> Result<(), Or
             .any(|allowed| allowed.trim_start_matches('.').eq_ignore_ascii_case(&extension))
     {
         return Err(OrderError::Invalid("file extension is not allowed"));
+    }
+    Ok(())
+}
+
+fn visible(user: &CurrentUser, order: &Order) -> Result<(), OrderError> {
+    match user.role {
+        Role::Manager => Ok(()),
+        Role::Coordinator if order.assignee_username == user.username => Ok(()),
+        Role::Operator if order.performer_username.as_deref() == Some(user.username.as_str()) => {
+            Ok(())
+        }
+        _ => Err(OrderError::Forbidden),
+    }
+}
+
+fn reason_fields(
+    user: &CurrentUser,
+    reason: &Reason,
+    required: bool,
+) -> Result<(Option<String>, Option<String>), OrderError> {
+    if user.role == Role::Manager {
+        return Ok((
+            Some("manager".to_string()),
+            Some(format!("Quản lý sản xuất - {}", user.username)),
+        ));
+    }
+    match (&reason.code, &reason.label) {
+        (Some(code), Some(label)) if !code.is_empty() && !label.is_empty() => {
+            Ok((Some(code.clone()), Some(label.clone())))
+        }
+        _ if required => Err(OrderError::Rule("a reason is required")),
+        _ => Ok((None, None)),
+    }
+}
+
+/// Publishing is allowed only from an unpublished draft that carries every
+/// field the design calls mandatory, fits the printer and matches the material.
+pub fn publish(
+    conn: &mut Connection,
+    user: &CurrentUser,
+    order_id: i64,
+    command_id: &str,
+    now_ms: i64,
+) -> Result<Order, OrderError> {
+    let order = get(conn, order_id)?.ok_or(OrderError::NotFound)?;
+    if user.role == Role::Operator {
+        return Err(OrderError::Forbidden);
+    }
+    visible(user, &order)?;
+    if order.published_at.is_some() {
+        return Err(OrderError::Rule("order already published"));
+    }
+    if order.status != "not_started" {
+        return Err(OrderError::Rule("only a draft can be published"));
+    }
+
+    let _customer = order.customer.as_deref().ok_or(OrderError::Invalid("customer is required"))?;
+    let _performer = order
+        .performer_username
+        .as_deref()
+        .ok_or(OrderError::Invalid("performer is required"))?;
+    let _received = order
+        .received_at
+        .ok_or(OrderError::Invalid("received date is required"))?;
+    let length = order.length_mm.ok_or(OrderError::Invalid("length is required"))?;
+    let width = order.width_mm.ok_or(OrderError::Invalid("width is required"))?;
+    let _quantity = order.quantity.ok_or(OrderError::Invalid("quantity is required"))?;
+    let printer_id = order
+        .printer_id
+        .ok_or(OrderError::Invalid("printer is required"))?;
+    let material_id = order
+        .material_id
+        .ok_or(OrderError::Invalid("material is required"))?;
+    let _path = order
+        .file_rel_path
+        .as_deref()
+        .ok_or(OrderError::Invalid("file path is required"))?;
+
+    let max_width: Option<i64> = conn
+        .query_row(
+            "SELECT max_width_mm FROM printers WHERE id = ?1 AND active = 1",
+            [printer_id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let max_width = max_width.ok_or(OrderError::Invalid("printer is not active"))?;
+    if length.min(width) > max_width {
+        return Err(OrderError::Invalid("order does not fit the printer"));
+    }
+    let compatible: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM printer_materials WHERE printer_id = ?1 AND material_id = ?2)",
+        [printer_id, material_id],
+        |row| row.get(0),
+    )?;
+    if !compatible {
+        return Err(OrderError::Invalid("material is not allowed for this printer"));
+    }
+
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    tx.execute(
+        "UPDATE orders SET published_at = ?1 WHERE id = ?2",
+        params![now_ms, order_id],
+    )?;
+    tx.execute(
+        "INSERT INTO change_log (kind, order_id, order_code, assignee_username, performer_username, occurred_at)
+         VALUES ('published', ?1, ?2, ?3, ?4, ?5)",
+        params![
+            order_id,
+            order.code,
+            order.assignee_username,
+            order.performer_username,
+            now_ms
+        ],
+    )?;
+    let _ = command_id;
+    tx.commit()?;
+    get(conn, order_id)?.ok_or(OrderError::NotFound)
+}
+
+/// The six allowed transitions, with the reason rules from the design.
+pub fn change_status(
+    conn: &mut Connection,
+    user: &CurrentUser,
+    order_id: i64,
+    to_status: &str,
+    reason: &Reason,
+    command_id: &str,
+    now_ms: i64,
+) -> Result<Order, OrderError> {
+    let order = get(conn, order_id)?.ok_or(OrderError::NotFound)?;
+    visible(user, &order)?;
+    let from = order.status.as_str();
+    let published = order.published_at.is_some();
+    let office = matches!(user.role, Role::Coordinator | Role::Manager);
+
+    let (reason_code, reason_label) = match (from, published, to_status) {
+        ("not_started", false, "cancelled") if office => reason_fields(user, reason, false)?,
+        ("not_started", true, "done") => {
+            if user.role == Role::Operator {
+                reason_fields(user, reason, false)?
+            } else if office {
+                reason_fields(user, reason, true)?
+            } else {
+                return Err(OrderError::Forbidden);
+            }
+        }
+        ("done", _, "not_started") if office => reason_fields(user, reason, true)?,
+        ("not_started", true, "cancelled") if office => reason_fields(user, reason, true)?,
+        ("done", _, "cancelled") if office => reason_fields(user, reason, true)?,
+        _ => return Err(OrderError::Rule("transition not allowed")),
+    };
+
+    let done_at = if to_status == "done" { Some(now_ms) } else { None };
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    tx.execute(
+        "UPDATE orders SET status = ?1, done_at = ?2 WHERE id = ?3",
+        params![to_status, done_at, order_id],
+    )?;
+    tx.execute(
+        "INSERT INTO status_events (order_id, from_status, to_status, expected_status,
+            reason_code, reason_label, reason_source, actor, occurred_at, command_id)
+         VALUES (?1, ?2, ?3, ?2, ?4, ?5, 'CATALOG', ?6, ?7, ?8)",
+        params![
+            order_id,
+            from,
+            to_status,
+            reason_code,
+            reason_label,
+            user.username,
+            now_ms,
+            command_id
+        ],
+    )?;
+    tx.execute(
+        "INSERT INTO change_log (kind, order_id, order_code, assignee_username, performer_username, occurred_at)
+         VALUES ('status_changed', ?1, ?2, ?3, ?4, ?5)",
+        params![
+            order_id,
+            order.code,
+            order.assignee_username,
+            order.performer_username,
+            now_ms
+        ],
+    )?;
+    tx.commit()?;
+    get(conn, order_id)?.ok_or(OrderError::NotFound)
+}
+
+/// Edits replace the fields that are present. A draft edit needs no reason and
+/// creates no version; an edit after publication stores a snapshot first.
+pub fn update_fields(
+    conn: &mut Connection,
+    user: &CurrentUser,
+    order_id: i64,
+    input: DraftInput,
+    reason: &Reason,
+    command_id: &str,
+    allowed_extensions: &[String],
+    now_ms: i64,
+) -> Result<Order, OrderError> {
+    let order = get(conn, order_id)?.ok_or(OrderError::NotFound)?;
+    visible(user, &order)?;
+    if order.status == "cancelled" {
+        return Err(OrderError::Rule("a cancelled order cannot be edited"));
+    }
+    validate_draft(&input, allowed_extensions)?;
+
+    let published = order.published_at.is_some();
+    let (reason_code, reason_label) = if published {
+        reason_fields(user, reason, true)?
+    } else {
+        (None, None)
+    };
+
+    let customer = input.customer.or_else(|| order.customer.clone());
+    let performer_username = input
+        .performer_username
+        .or_else(|| order.performer_username.clone());
+    let performer_display_name = input
+        .performer_display_name
+        .or_else(|| order.performer_display_name.clone());
+    let received_at = input.received_at.or(order.received_at);
+    let length_mm = input.length_mm.or(order.length_mm);
+    let width_mm = input.width_mm.or(order.width_mm);
+    let quantity = input.quantity.or(order.quantity);
+    let area = area_of(length_mm, width_mm, quantity);
+    let printer_id = input.printer_id.or(order.printer_id);
+    let material_id = input.material_id.or(order.material_id);
+    let file_rel_path = input.file_rel_path.or_else(|| order.file_rel_path.clone());
+    let dim_unit = input.dim_unit.unwrap_or_else(|| order.dim_unit.clone());
+    let area_unit = input.area_unit.unwrap_or_else(|| order.area_unit.clone());
+
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    if published {
+        let version: i64 = tx.query_row(
+            "SELECT COALESCE(MAX(version), 0) + 1 FROM order_versions WHERE order_id = ?1",
+            [order_id],
+            |row| row.get(0),
+        )?;
+        let snapshot = serde_json::to_string(&order).unwrap_or_default();
+        tx.execute(
+            "INSERT INTO order_versions (order_id, version, snapshot_json, reason_code, reason_label, actor, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![order_id, version, snapshot, reason_code, reason_label, user.username, now_ms],
+        )?;
+    }
+    tx.execute(
+        "UPDATE orders SET customer = ?1, performer_username = ?2, performer_display_name = ?3,
+            received_at = ?4, length_mm = ?5, width_mm = ?6, quantity = ?7,
+            area_mm2 = ?8, area_m2 = ?9, printer_id = ?10, material_id = ?11,
+            file_rel_path = ?12, dim_unit = ?13, area_unit = ?14
+         WHERE id = ?15",
+        params![
+            customer,
+            performer_username,
+            performer_display_name,
+            received_at,
+            length_mm,
+            width_mm,
+            quantity,
+            area.0,
+            area.1,
+            printer_id,
+            material_id,
+            file_rel_path,
+            dim_unit,
+            area_unit,
+            order_id
+        ],
+    )?;
+    tx.execute(
+        "INSERT INTO change_log (kind, order_id, order_code, assignee_username, performer_username, occurred_at)
+         VALUES ('edited', ?1, ?2, ?3, ?4, ?5)",
+        params![
+            order_id,
+            order.code,
+            order.assignee_username,
+            performer_username,
+            now_ms
+        ],
+    )?;
+    let _ = command_id;
+    tx.commit()?;
+    get(conn, order_id)?.ok_or(OrderError::NotFound)
+}
+
+/// Only a cancelled order can be deleted; the delete reason must exist in the
+/// deletion catalog, and the change log keeps a tombstone for resume.
+pub fn delete(
+    conn: &mut Connection,
+    user: &CurrentUser,
+    order_id: i64,
+    reason_code: &str,
+    reason_label: &str,
+    command_id: &str,
+    audit_path: Option<&std::path::Path>,
+    now_ms: i64,
+) -> Result<(), OrderError> {
+    let order = get(conn, order_id)?.ok_or(OrderError::NotFound)?;
+    if user.role == Role::Operator {
+        return Err(OrderError::Forbidden);
+    }
+    visible(user, &order)?;
+    if order.status != "cancelled" {
+        return Err(OrderError::Rule("only a cancelled order can be deleted"));
+    }
+    let known: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM reason_catalog WHERE kind = 'delete' AND code = ?1 AND active = 1)",
+        [reason_code],
+        |row| row.get(0),
+    )?;
+    if !known {
+        return Err(OrderError::Invalid("delete reason is not in the catalog"));
+    }
+
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    tx.execute(
+        "INSERT INTO change_log (kind, order_id, order_code, assignee_username, performer_username, occurred_at)
+         VALUES ('deleted', ?1, ?2, ?3, ?4, ?5)",
+        params![
+            order_id,
+            order.code,
+            order.assignee_username,
+            order.performer_username,
+            now_ms
+        ],
+    )?;
+    tx.execute("DELETE FROM orders WHERE id = ?1", [order_id])?;
+    tx.commit()?;
+
+    if let Some(path) = audit_path {
+        use std::io::Write;
+        if let Ok(mut file) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+        {
+            let _ = writeln!(
+                file,
+                "{} delete order={} code={} actor={} reason={} command={}",
+                now_ms, order_id, order.code, user.username, reason_label, command_id
+            );
+        }
     }
     Ok(())
 }

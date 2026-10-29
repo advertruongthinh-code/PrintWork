@@ -30,6 +30,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         login,
         ttl_ms,
         allowed_extensions: config.allowed_extensions.clone(),
+        audit_path: config.audit_path.clone(),
     });
 
     let listener = tokio::net::TcpListener::bind(&config.listen).await?;

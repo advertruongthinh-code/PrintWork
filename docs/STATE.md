@@ -46,8 +46,8 @@
 - Route login xong ngày 29/10: axum phục vụ `/healthz` và `POST /api/login`, gọi adapter trong `spawn_blocking`, trả token và role; sai mật khẩu 401, khóa 423, directory lỗi 503. Chạy trong container với keytab: `healthz=200`, `login_status=200` kèm token và `role=operator`, `wrong_status=401`.
 - Container thật đã dựng và chạy thử ngày 29/10: `container/Dockerfile` hai tầng, entrypoint `kinit -k` rồi start server, renew 6 giờ, healthcheck `/healthz`. Image `printwork-server:test` chạy `--network host` trên NAS trả `healthz=200` và login `200` với token, role `operator`.
 - Deploy 29/10: container `printwork` chạy trên NAS với `--network host --memory=512m`, mount `/volume1/Setup/PrintWork/config` vào `/config` (read-only) và `data` vào `/data`; reverse proxy có sẵn từ Lô 1 trỏ `printwork.nas-adver-tt-hq.synology.me:443` về `localhost:8080`. Kiểm từ ngoài: `healthz=200`, login đúng `200` kèm token, sai mật khẩu `401`. Image hiện tag `printwork-server:test`, cần đặt tag phiên bản trước khi dùng thật.
-- Bước 3 phần đầu xong ngày 29/10: `orders` tạo nháp có mã, tính diện tích, kiểm đường dẫn ba đoạn và đuôi; `auth::current_user` đọc Bearer token; route `POST /api/orders` và `GET /api/orders?q=` lọc theo role và tìm tiền tố. 44 test đạt. Chưa làm phát hành, ma trận trạng thái, version, xóa và command idempotency.
-- Next action: làm tiếp bước 3: phát hành, sáu chuyển trạng thái, `order_versions`, xóa kèm lý do, command envelope.
+- Bước 3 xong phần lõi ngày 29/10: phát hành kiểm đủ trường, khổ máy in và quan hệ máy in–vật liệu; sáu chuyển trạng thái đúng ma trận với điều kiện lý do; sửa sau phát hành tạo `order_versions`; xóa chỉ với Đã hủy, kiểm lý do trong catalog và ghi `audit.log` kèm tombstone; `POST /api/commands` idempotent theo `command_id`, kiểm `expected_status`/`expected_published`. 52 test đạt.
+- Next action: bước 4, giao lệnh qua WebSocket và `change_log` resume; sau đó bước 6 báo cáo, bước 5 client Qt nếu có toolchain.
 
 ## Chú giải thuật ngữ
 
