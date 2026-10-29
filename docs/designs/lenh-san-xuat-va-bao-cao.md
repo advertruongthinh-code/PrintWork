@@ -156,7 +156,8 @@ Keytab lưu `/config/printwork.keytab`, quyền 600, mount read-only, xoay 6 th�
 
 SQLite, WAL, mọi thời điểm lưu số nguyên milli-giây UTC.
 
-*   `orders(id, code UNIQUE, customer, assignee_username, assignee_display_name, performer_username, performer_display_name, received_at, published_at, done_at, status, length_mm, width_mm, quantity, area_mm2, area_m2, printer_id, material_id, file_rel_path, path_created_at, dim_unit, area_unit, updated_seq, created_at)`; `code` sinh theo mẫu `PW-YYYYMMDD-NNN`, không sửa được; `updated_seq` tăng toàn cục mỗi khi lệnh đổi, dùng cho long-poll.
+*   `orders(id, customer, assignee_username, assignee_display_name, performer_username, performer_display_name, received_at, published_at, done_at, status, length_mm, width_mm, quantity, area_mm2, area_m2, printer_id, material_id, file_rel_path, path_created_at, dim_unit, area_unit, updated_seq, created_at)`; `id` là mã lệnh, khóa chính `INTEGER PRIMARY KEY AUTOINCREMENT`, số nhảy và không tái sử dụng sau khi xóa; client tự định dạng khi hiển thị, server không lưu chuỗi mã; `updated_seq` tăng toàn cục mỗi khi lệnh đổi, dùng cho long-poll.
+*   Lệnh nháp bắt buộc có `assignee_username` và `assignee_display_name`; server lấy từ phiên đăng nhập, không nhận từ payload client. Các cột nội dung khác được NULL cho tới khi phát hành.
 *   `printers(id, code, name, max_width_mm, sort_order, active)`
 *   `materials(id, code, name, sort_order, active)`
 *   `printer_materials(printer_id, material_id)`
@@ -170,7 +171,7 @@ SQLite, WAL, mọi thời điểm lưu số nguyên milli-giây UTC.
 *   `reason_catalog(id, kind, code, label, sort_order, active)` với `kind` là `status`, `delete` hoặc `revision`
 *   `order_versions(order_id, version, snapshot_json, reason_code, reason_label, actor, created_at)`
 *   `reports(id, type, period, version, range_from, range_to, created_at, created_by, anchor_at, row_count, total_m2)`; `type` là `auto`, `auto_revision` hoặc `manual`; `UNIQUE(period, version)` cho hai loại tự động, xuất số liệu thủ công không có `period`.
-*   `report_lines(report_id, order_id, code, performer_username, performer_display_name, area_mm2, area_m2, quantity, done_at)`; `area_mm2` là số nguyên dùng để cộng tổng, `area_m2` chỉ để hiển thị; `order_id` chỉ là giá trị tham chiếu, không đặt khóa ngoại.
+*   `report_lines(report_id, order_id, performer_username, performer_display_name, area_mm2, area_m2, quantity, done_at)`; `area_mm2` là số nguyên dùng để cộng tổng, `area_m2` chỉ để hiển thị; `order_id` là mã lệnh và chỉ là giá trị tham chiếu, không đặt khóa ngoại.
 *   `archive_packages(id, path, period_from, period_to, row_count, checksum, created_by, created_at)` với `UNIQUE(period_from, period_to)`.
 *   `commands(id, command_id UNIQUE, type, order_id, payload_json, actor, applied_at, result)`
 *   `settings(key, value, updated_at, updated_by)`
@@ -235,7 +236,7 @@ SQLite, WAL, mọi thời điểm lưu số nguyên milli-giây UTC.
 *   Đổi người thực hiện sau phát hành: tạo dòng `queued` cho máy người mới và đánh dấu bản cũ là `superseded`, để máy cũ không hiện lệnh nữa.
 *   Đẩy lại không tạo dòng mới: `sent` ghi lần đầu, lần sau chỉ cập nhật `last_sent_at`.
 *   `last_acked_seq` là `delivery_seq` lớn nhất client đã ack cho thiết bị đó; `updated_seq` là bộ đếm toàn cục cho long-poll, hai bộ đếm độc lập. Client gửi `resume` kèm `last_acked_seq`; server đẩy bù.
-*   Message WebSocket: `hello` gồm `device_id`, `last_delivery_seq`; `order` gồm `order_id`, `code`, `payload`, `delivery_seq`; `deleted` gồm `order_id`, `code`; `status` gồm `order_id`, `status`, `actor`, `occurred_at`; `ack` gồm `device_id`, `command_id`, `order_id`, `delivery_seq`, `state`; `ping` và `pong` không có payload. Khi lệnh bị xóa hoặc đóng gói, server phát `deleted` để client bỏ khỏi danh sách.
+*   Message WebSocket: `hello` gồm `device_id`, `last_delivery_seq`; `order` gồm `order_id`, `payload`, `delivery_seq`; `deleted` gồm `order_id`; `status` gồm `order_id`, `status`, `actor`, `occurred_at`; `ack` gồm `device_id`, `command_id`, `order_id`, `delivery_seq`, `state`; `ping` và `pong` không có payload. Khi lệnh bị xóa hoặc đóng gói, server phát `deleted` để client bỏ khỏi danh sách.
 
 ### Kênh WebSocket
 

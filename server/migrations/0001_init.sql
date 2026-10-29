@@ -36,10 +36,9 @@ CREATE TABLE post_process (
 
 CREATE TABLE orders (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    code TEXT NOT NULL UNIQUE,
     customer TEXT,
-    assignee_username TEXT,
-    assignee_display_name TEXT,
+    assignee_username TEXT NOT NULL,
+    assignee_display_name TEXT NOT NULL,
     performer_username TEXT,
     performer_display_name TEXT,
     received_at INTEGER,
@@ -181,7 +180,6 @@ CREATE TABLE report_lines (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     report_id INTEGER NOT NULL REFERENCES reports (id) ON DELETE CASCADE,
     order_id INTEGER NOT NULL,
-    code TEXT NOT NULL,
     performer_username TEXT,
     performer_display_name TEXT,
     area_mm2 INTEGER NOT NULL CHECK (area_mm2 >= 0),

@@ -4,7 +4,7 @@ Index design artifact của PrintWork. Mỗi design đã duyệt thêm một dò
 
 | Design | Trạng thái | Ngày | Nguồn | Ghi chú |
 | --- | --- | --- | --- | --- |
-| [lenh-san-xuat-va-bao-cao.md](lenh-san-xuat-va-bao-cao.md) | approved | 2026-10-29 | `.dev/egm/concepts_brief.md` | Viết lại theo cụm thay đổi sau Stage 8; chờ review |
+| [lenh-san-xuat-va-bao-cao.md](lenh-san-xuat-va-bao-cao.md) | approved | 2026-10-29 | `.dev/egm/concepts_brief.md` | Viết lại theo cụm thay đổi sau Stage 8; addendum 29/10: mã lệnh là `orders.id` AUTOINCREMENT, bỏ cột `code`, người tạo gộp vào `assignee` |
 
 ## Quy ước
 

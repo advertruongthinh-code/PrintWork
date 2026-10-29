@@ -4,7 +4,7 @@
 - Giai đoạn: design P0 đã duyệt; lô code 1 đang chạy, bước 1 xong. Infrastructure gate của lô còn mục 1 (AS-REQ từ Rust), 3 (script backup) và 4 (keytab production); mục 2 owner đã bỏ qua ngày 29/10.
 - Domain: hệ thống lệnh sản xuất và thống kê m² lý thuyết cho hoạt động in. Chi tiết ở [domain](domain.md). Bản cập nhật 2026-10-28 chuyển trạng thái sang cấp lệnh, dùng SQLite, lưu đường dẫn file tương đối, bỏ extracted dimension, và thêm mục giao lệnh với ba mốc.
 - Rà lại: vòng Goldfish thứ hai gồm bốn lens, chạy trên chính D7, D8, D18. Sáu lỗi tìm ra đã sửa trong domain: Draft và Published chưa định nghĩa; append-only xung đột với cắt dữ liệu archive; D7 chưa vào domain; D18 chưa vào domain; file SQLite nằm trong shared folder bị ShareSync; sửa nội dung sau phát hành không có revision. Ba việc còn lại chuyển sang design: hình dạng bảng giao, nội dung ack, luật tranh chấp ghi của SQLite.
-- Application code: đã bắt đầu. Lô code 1 bước 1 xong ngày 29/10: workspace Rust ở `server/`, module `config` đọc TOML, `db` mở SQLite với WAL, `foreign_keys=ON`, `busy_timeout` 5 giây, migration `0001_init` tạo 19 bảng và seed 12 lý do; `cargo test --workspace` đạt 12 test. Bước 2 đến 6 chưa làm.
+- Application code: đã bắt đầu. Lô code 1 bước 1 xong ngày 29/10: workspace Rust ở `server/`, module `config` đọc TOML, `db` mở SQLite với WAL, `foreign_keys=ON`, `busy_timeout` 5 giây, migration `0001_init` tạo 19 bảng và seed 12 lý do; `cargo test --workspace` đạt 15 test. Bước 2 đến 6 chưa làm.
 - Ràng buộc: không viết code trước khi có design được owner duyệt.
 - Design: [SITEMAP](designs/SITEMAP.md) có một design ở trạng thái draft: [lệnh sản xuất và báo cáo diện tích in](designs/lenh-san-xuat-va-bao-cao.md). Chưa duyệt, chưa code. Bản 2026-10-29 viết lại theo brainstorm: mỗi lệnh một file, diện tích gõ tay, bốn trạng thái gồm Đã báo cáo, xóa trực tiếp có cảnh báo, báo cáo tháng CSV/XLSX, một bộ cài client có khay và cập nhật, backup bằng script DSM đẩy lên Google Drive.
 - Queue: task P0 "Design đầu tiên: lệnh sản xuất và m² lý thuyết", trạng thái doing, agent DSH.
@@ -36,7 +36,8 @@
 - Bàn giao: ChatGPT tiếp quản luồng EGM còn dở và khảo sát NAS theo `.dev/egm/handoff-to-chatgpt-2026-10-29.md`.
 - Design đã qua 3 vòng loop lần một và 4 vòng loop lần hai, chấp nhận ở giới hạn 5 vòng; owner đã duyệt, SITEMAP chuyển `approved`.
 - Môi trường build ngày 29/10: Rust 1.99.1 cài bằng winget, toolchain `stable-x86_64-pc-windows-msvc`. MSVC 14.44 và 14.51 trả `D8050` khi biên dịch `sqlite3.c` với `/Z7`; xử lý bằng `[profile.dev] debug = 0`. Thư mục temp hệ thống từ chối tạo thư mục từ tiến trình test, nên test dùng `target/test-data`.
-- Chỗ design chưa chốt, agent tự chọn ở bước 1, cần owner xác nhận: cột nội dung của `orders` để NULL cho lệnh nháp và publish kiểm ở server; nhãn seed lý do do agent đặt; `updated_seq` sẽ tính `max+1` lúc ghi vì design không có bảng đếm toàn cục.
+- Quyết định owner chốt 29/10 cho lô code 1: mã lệnh là `orders.id` khóa chính AUTOINCREMENT, số nhảy, không tái sử dụng, client tự định dạng hiển thị; bỏ cột `code` text khỏi `orders` và `report_lines`; người tạo gộp vào `assignee`, server lấy từ phiên đăng nhập và bắt buộc, các cột nội dung khác của nháp được NULL; seed lý do giữ như bản 29/10. Design đã cập nhật theo các quyết định này.
+- Còn mở cho bước 4: `updated_seq` dùng bảng `counters` hay tính `max+1`; chưa có code nào phụ thuộc.
 - Next action: bước 2 của lô code 1, auth và phiên, bắt đầu bằng phép đo AS-REQ từ Rust (gate hạ tầng mục 1).
 
 ## Chú giải thuật ngữ

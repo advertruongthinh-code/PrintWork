@@ -138,8 +138,8 @@ fn migrating_twice_is_a_no_op() {
 fn foreign_keys_reject_an_unknown_printer() {
     let (conn, _dir) = migrated_database();
     let result = conn.execute(
-        "INSERT INTO orders (code, status, printer_id, updated_seq, created_at)
-         VALUES ('PW-20261029-001', 'not_started', 999, 1, 1)",
+        "INSERT INTO orders (assignee_username, assignee_display_name, status, printer_id, updated_seq, created_at)
+         VALUES ('In01', 'In 01', 'not_started', 999, 1, 1)",
         [],
     );
     assert!(result.is_err(), "unknown printer id should be rejected");
@@ -149,11 +149,67 @@ fn foreign_keys_reject_an_unknown_printer() {
 fn status_check_rejects_an_unknown_value() {
     let (conn, _dir) = migrated_database();
     let result = conn.execute(
-        "INSERT INTO orders (code, status, updated_seq, created_at)
-         VALUES ('PW-20261029-002', 'draft', 1, 1)",
+        "INSERT INTO orders (assignee_username, assignee_display_name, status, updated_seq, created_at)
+         VALUES ('In01', 'In 01', 'draft', 1, 1)",
         [],
     );
     assert!(result.is_err(), "status outside the three values should fail");
+}
+
+#[test]
+fn a_draft_requires_the_creator_but_not_the_content() {
+    let (conn, _dir) = migrated_database();
+
+    let missing_creator = conn.execute(
+        "INSERT INTO orders (status, updated_seq, created_at) VALUES ('not_started', 1, 1)",
+        [],
+    );
+    assert!(missing_creator.is_err(), "an order without a creator is invalid");
+
+    let draft = conn.execute(
+        "INSERT INTO orders (assignee_username, assignee_display_name, status, updated_seq, created_at)
+         VALUES ('In01', 'In 01', 'not_started', 2, 2)",
+        [],
+    );
+    assert!(draft.is_ok(), "a draft with only the creator should be valid");
+}
+
+#[test]
+fn order_numbers_are_never_reused() {
+    let (conn, _dir) = migrated_database();
+    let insert = "INSERT INTO orders (assignee_username, assignee_display_name, status, updated_seq, created_at)
+                  VALUES ('In01', 'In 01', 'not_started', ?1, ?1)";
+    conn.execute(insert, [1]).expect("first order");
+    conn.execute(insert, [2]).expect("second order");
+    conn.execute("DELETE FROM orders WHERE id = 2", [])
+        .expect("delete the second order");
+    conn.execute(insert, [3]).expect("third order");
+
+    let ids: Vec<i64> = {
+        let mut stmt = conn
+            .prepare("SELECT id FROM orders ORDER BY id")
+            .expect("prepare id query");
+        let rows = stmt
+            .query_map([], |row| row.get(0))
+            .expect("query ids");
+        rows.map(|row| row.expect("id")).collect()
+    };
+    assert_eq!(ids, vec![1, 3], "a deleted order number must not come back");
+}
+
+#[test]
+fn orders_have_no_text_code_column() {
+    let (conn, _dir) = migrated_database();
+    let mut stmt = conn
+        .prepare("SELECT name FROM pragma_table_info('orders')")
+        .expect("prepare column query");
+    let columns: Vec<String> = stmt
+        .query_map([], |row| row.get(0))
+        .expect("query columns")
+        .map(|row| row.expect("column name"))
+        .collect();
+    assert!(!columns.iter().any(|name| name == "code"), "code column still present");
+    assert!(columns.iter().any(|name| name == "id"), "id column missing");
 }
 
 #[test]
