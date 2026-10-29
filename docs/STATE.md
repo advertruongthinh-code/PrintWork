@@ -52,7 +52,10 @@
 - Scheduler báo cáo xong ngày 29/10: chạy mỗi giờ, sau `report_day` của tháng thì chốt tháng trước nếu chưa có báo cáo, actor `system`; chạy bù sau downtime. 63 test đạt.
 - Bước 5 mở khoá ngày 29/10: cài Qt 5.15.2 `win64_msvc2019_64` bằng aqtinstall vào `C:\Qt\5.15.2\msvc2019_64`, CMake 4.4.4 bằng winget. Client `apps/client` build bằng MSVC 2022, có `api` parse login, `LoginWindow`, `MainWindow` router theo role; test QtTest đạt; chạy `--selftest` với `QT_QPA_PLATFORM=offscreen` đăng nhập thật qua HTTPS và thoát 0. Chưa có form tạo lệnh, danh sách và chi tiết.
 - Client có thêm danh sách lệnh cho cả hai shell, nút Tải lại, ô chọn dòng; shell văn phòng có dialog tạo nháp và nút Phát hành, shell xưởng có nút Hoàn thành gửi `change_status`. Bảng hiển thị mã, khách hàng, người thực hiện, nhãn trạng thái tiếng Việt. Test QtTest thêm case parse danh sách; selftest offscreen đăng nhập, tải danh sách và thoát 0.
-- Next action: seed catalog máy in/vật liệu trên database thật, chạy một vòng tạo → phát hành qua client/API, rồi chốt bước 5.
+- E2E máy chủ 29/10: tạo `PW-2026-000001`, phát hành, thiết bị `In01` đăng ký, chuyển Hoàn thành; báo cáo `2026-10` ra CSV `In 01;1;1,000000;2`. Lệnh thứ hai tạo dòng giao `queued` cho thiết bị 1.
+- WS E2E 29/10: publish khi offline (`PW-2026-000007`) được đẩy bù khi kết nối lại; publish khi online (`PW-2026-000008`) tới ngay trên socket; client Python nhận `hello`, `order`, gửi đổi trạng thái. Ack `delivered`/`seen` mới kiểm ở mức đơn vị.
+- Client GUI 29/10: lỗi "no Qt platform plugin" do `QT_QPA_PLATFORM` bị đặt thành một dấu cách; app bỏ qua biến rỗng, cửa sổ mở đúng `PrintWork - Đăng nhập`, RAM 30,3 MB khi ở màn đăng nhập.
+- Next action: lô 1 không còn việc bắt buộc; còn nợ ngoài phạm vi hoặc để sau: chi tiết lệnh trong client, API quản lý danh mục, khay/thông báo/cập nhật, XLSX, đóng sổ và archive.
 
 ## Chú giải thuật ngữ
 
