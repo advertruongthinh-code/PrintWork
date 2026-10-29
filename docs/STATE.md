@@ -36,9 +36,9 @@
 - Bàn giao: ChatGPT tiếp quản luồng EGM còn dở và khảo sát NAS theo `.dev/egm/handoff-to-chatgpt-2026-10-29.md`.
 - Design đã qua 3 vòng loop lần một và 4 vòng loop lần hai, chấp nhận ở giới hạn 5 vòng; owner đã duyệt, SITEMAP chuyển `approved`.
 - Môi trường build ngày 29/10: Rust 1.99.1 cài bằng winget, toolchain `stable-x86_64-pc-windows-msvc`. MSVC 14.44 và 14.51 trả `D8050` khi biên dịch `sqlite3.c` với `/Z7`; xử lý bằng `[profile.dev] debug = 0`. Thư mục temp hệ thống từ chối tạo thư mục từ tiến trình test, nên test dùng `target/test-data`.
-- Quyết định owner chốt 29/10 cho lô code 1: mã lệnh là `orders.id` khóa chính AUTOINCREMENT, số nhảy, không tái sử dụng, client tự định dạng hiển thị; bỏ cột `code` text khỏi `orders` và `report_lines`; người tạo gộp vào `assignee`, server lấy từ phiên đăng nhập và bắt buộc, các cột nội dung khác của nháp được NULL; seed lý do giữ như bản 29/10. Design đã cập nhật theo các quyết định này.
-- Còn mở cho bước 4: `updated_seq` dùng bảng `counters` hay tính `max+1`; chưa có code nào phụ thuộc.
-- Next action: bước 2 của lô code 1, auth và phiên, bắt đầu bằng phép đo AS-REQ từ Rust (gate hạ tầng mục 1).
+- Quyết định owner chốt 29/10 cho lô code 1: mã lệnh `PW-YYYY-NNNNNN` cấp lúc tạo nháp, năm đóng băng lúc cấp, số reset mỗi 1/1 theo giờ Việt Nam, tối thiểu 6 chữ số và tối đa 9; khóa chính vẫn là `orders.id` số nguyên, `order_code` là generated column có index để tìm tiền tố; khóa ngoại giữ số nguyên. Người tạo gộp vào `assignee`, server lấy từ phiên và bắt buộc; các cột nội dung khác của nháp được NULL. Bỏ hẳn polling và long-poll, chỉ WebSocket, resume bằng `change_log`; kênh `office:<username>` và `office:all` lọc theo `visible_orders`; điều phối viên chỉ thấy lệnh mình tạo. Design đã cập nhật theo các quyết định này.
+- Brainstorm 29/10: sáu Goldfish chạy trên giả thuyết mã lệnh, brief ở `.dev/egm/concepts_brief_order_number.md`. Ba lỗi nặng được sửa trong design: `updated_seq` không có nguồn bền (thay bằng `change_log`), xóa hẳn làm client offline giữ lệnh ma (resume đọc cả dòng xóa), báo cáo không in lại được mã (chụp `order_code` và `order_year` trong `report_lines`).
+- Next action: chạy `egm-review` trên design đã cập nhật, rồi làm bước 1b (schema mã lệnh, bảng đếm, `change_log`) trước bước 2 auth.
 
 ## Chú giải thuật ngữ
 
