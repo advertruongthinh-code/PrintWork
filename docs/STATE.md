@@ -34,7 +34,7 @@
 - Luật plan: từ 2026-10-28 thay ngưỡng 200 dòng bằng năm câu hỏi và ba mức, chi tiết ở [workflow](rules/workflow.md). Owner đã chốt.
 - Quyết định còn mở của domain: note tại Workshop, phạm vi dashboard, Archive Viewer, cập nhật phiên bản, cơ chế sao lưu và phục hồi, FQDN cho hostname riêng của PrintWork.
 - Bàn giao: ChatGPT tiếp quản luồng EGM còn dở và khảo sát NAS theo `.dev/egm/handoff-to-chatgpt-2026-10-29.md`.
-- Next action: chạy `egm-review` trên design viết lại `docs/designs/lenh-san-xuat-va-bao-cao.md`.
+- Design đã qua 3 vòng loop lần một và 4 vòng loop lần hai, chấp nhận ở giới hạn 5 vòng; SITEMAP chuyển `reviewed`. Còn chờ owner duyệt để chuyển `approved`.
 
 ## Chú giải thuật ngữ
 
@@ -48,5 +48,6 @@
 - **local**: Graphify OSS chạy trên working tree.
 - **playbook**: bảng chọn nguồn, tool và skill cho agent.
 - **queue**: hàng đợi công việc trên Notion.
+
 
 
