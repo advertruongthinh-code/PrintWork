@@ -537,10 +537,15 @@ SQLite, WAL, mọi thời điểm lưu số nguyên milli-giây UTC.
 *   **Đóng sổ trùng**: khoảng đã có bị từ chối; khoảng còn lệnh chưa đủ điều kiện bị từ chối cả khoảng.
 *   **Build**: `cargo build --workspace`, `cmake --build build`, build lại trong Dockerfile.
 *   **Kích thước**: `min(dài, rộng)` vượt khổ máy in thì báo lỗi; lọc vật liệu theo máy in và ngược lại; diện tích khớp công thức.
-*   **Scheduler**: chạy đúng giờ Việt Nam, chạy bù sau downtime, báo cáo bù có `anchor_at` bằng ngày cuối tháng; đóng gói bị từ chối đến khi cửa sổ đóng.
+*   **Scheduler**: chạy đúng giờ Việt Nam, chạy bù sau downtime, báo cáo bù có `anchor_at` bằng ngày cuối tháng.
 *   **Command**: retry cùng `command_id` không sinh hai event; `expected_status` lệch trả 409.
 *   **Path**: đường dẫn tuyệt đối, chứa `..`, đúng ba đoạn hoặc đuôi ngoài allowlist bị từ chối.
 *   **Catalog**: máy in, vật liệu, post-process, lý do thêm sửa ẩn được; seed mặc định; event giữ nhãn cũ.
+*   **Chuyển trạng thái**: sáu ca đúng ma trận; nháp hủy không cần lý do; nhân viên in đánh Hoàn thành không cần lý do; văn phòng trả lại và hủy cần lý do, trừ quản lý; Đã hủy không có đường ra.
+*   **Version**: sửa ở nháp không tạo version; sửa sau phát hành tạo một dòng `order_versions` với ảnh chụp cũ, lý do và người sửa.
+*   **Xóa**: chỉ lệnh Đã hủy xóa được; lệnh ở trạng thái khác trả lỗi; audit có lý do.
+*   **Hai chế độ xem**: báo cáo và xuất thủ công hiện đủ version kèm lý do ở chế độ lịch sử, chỉ dữ liệu mới nhất ở chế độ hiện tại.
+*   **Tầm nhìn xưởng**: nhân viên in chỉ nhận danh sách có `performer_username` của mình; gọi API lệnh người khác trả 403.
 *   **Auth**: đăng nhập `In01`, OU lạ bị từ chối, LDAP lỗi trả 503, sai nhiều lần bị chặn.
 *   **Delivery**: hai máy, mất mạng, đẩy bù, ba mốc; long-poll trả lệnh mới trong 10 giây.
 *   **Latency**: đo lệnh tới máy đang mở trong 5 giây, ghi kết quả vào Lô 1.
