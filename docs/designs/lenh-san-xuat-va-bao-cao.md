@@ -156,7 +156,7 @@ Keytab lưu `/config/printwork.keytab`, quyền 600, mount read-only, xoay 6 th�
 
 SQLite, WAL, mọi thời điểm lưu số nguyên milli-giây UTC.
 
-*   `orders(id, code, customer, assignee_username, assignee_display_name, received_at, published_at, done_at, status, length_mm, width_mm, quantity, area_m2, printer_id, material_id, file_rel_path, path_created_at, dim_unit, area_unit, reported_at, report_period, updated_seq, created_at)`; `updated_seq` tăng theo bộ đếm toàn cục mỗi khi lệnh đổi, dùng cho long-poll.
+*   `orders(id, code UNIQUE, customer, assignee_username, assignee_display_name, received_at, published_at, done_at, status, length_mm, width_mm, quantity, area_m2, printer_id, material_id, file_rel_path, path_created_at, dim_unit, area_unit, reported_at, report_period, updated_seq, created_at)`; `code` sinh theo mẫu `PW-YYYYMMDD-NNN`, không sửa được; `updated_seq` tăng toàn cục mỗi khi lệnh đổi, dùng cho long-poll.
 *   `printers(id, code, name, max_width_mm, sort_order, active)`
 *   `materials(id, code, name, sort_order, active)`
 *   `printer_materials(printer_id, material_id)`
@@ -164,12 +164,12 @@ SQLite, WAL, mọi thời điểm lưu số nguyên milli-giây UTC.
 *   `order_post_process(order_id, post_process_id)`
 *   `status_events(id, order_id, from_status, to_status, expected_status, reason_code, reason_label, reason_source, actor, occurred_at, command_id)` với `UNIQUE(order_id, command_id)`
 *   `order_events(id, order_id, before_json, after_json, reason_code, reason_label, actor, occurred_at, command_id UNIQUE)`
-*   `delivery_events(id, order_id, device_id, delivery_seq, milestone, state, occurred_at, last_sent_at, command_id)`; `state` là `queued`, `sent`, `delivered`, `seen` hoặc `superseded`
+*   `delivery_events(id, order_id, device_id, delivery_seq, state, occurred_at, last_sent_at, command_id)`; `state` là `queued`, `sent`, `delivered`, `seen` hoặc `superseded`
 *   `devices(id, username, name, last_seen_at, last_acked_seq)`
 *   `sessions(token_hash, username, role, role_checked_at, expires_at)`
 *   `reason_catalog(id, kind, code, label, sort_order, active)` với `kind` là `status`, `delete` hoặc `revision`
 *   `reports(id, type, period, version, range_from, range_to, created_at, created_by, anchor_at, row_count, total_m2)`; `type` là `auto`, `auto_revision` hoặc `manual`; `UNIQUE(period, version)` cho hai loại tự động, xuất số liệu thủ công không có `period`.
-*   `report_lines(report_id, order_id, code, assignee_username, assignee_display_name, area_m2, quantity, done_at)`; `order_id` chỉ là giá trị tham chiếu, không đặt khóa ngoại.
+*   `report_lines(report_id, order_id, code, assignee_username, assignee_display_name, area_mm2, area_m2, quantity, done_at)`; `area_mm2` là số nguyên dùng để cộng tổng, `area_m2` chỉ để hiển thị; `order_id` chỉ là giá trị tham chiếu, không đặt khóa ngoại.
 *   `report_deviations(report_id, order_id, change_type, field, old_value, new_value, reason_label, actor, occurred_at)`; `change_type` là `updated` hoặc `deleted`; không đặt khóa ngoại.
 *   `archive_packages(id, path, period_from, period_to, row_count, checksum, created_by, created_at)` với `UNIQUE(period_from, period_to)`.
 *   `commands(id, command_id UNIQUE, type, order_id, payload_json, actor, applied_at, result)`
@@ -190,7 +190,8 @@ Khóa ngoại sang `orders(id)` có `ON DELETE CASCADE`, trừ `report_lines`, `
 | `done` | `not_started` | cả ba role | Bắt buộc, trừ manager |
 | `not_started` | `cancelled` | cả ba role | Bắt buộc, trừ manager |
 | `done` | `cancelled` | cả ba role | Bắt buộc, trừ manager |
-| `done` | `reported` | coordinator, manager, khi chốt báo cáo | Hệ thống ghi |
+| `done` | `reported` | coordinator, manager bấm tay | Hệ thống ghi |
+| `done` | `reported` | `system` khi báo cáo tự chạy | Hệ thống ghi |
 
 *   `cancelled` và `reported` là trạng thái cuối; không có dòng chuyển tiếp ra khỏi hai trạng thái này.
 *   Nhãn hiển thị cố định: `not_started` là Chưa hoàn thành, `done` là Hoàn thành, `cancelled` là Đã hủy, `reported` là Đã báo cáo.
@@ -282,7 +283,7 @@ Khóa ngoại sang `orders(id)` có `ON DELETE CASCADE`, trừ `report_lines`, `
 *   Export đọc bản mới nhất của kỳ tự động, hoặc bản thủ công được chọn; xem được các bản cũ. Tên file tự động `printwork-report-YYYY-MM-vN.csv`, thủ công `printwork-report-YYYYMMDD-YYYYMMDD.csv`.
 *   Cột: nhân viên, số lệnh, tổng diện tích, tổng số lượng.
 *   CSV dùng dấu chấm phẩy phân cách, số thập phân dấu phẩy, quote theo RFC 4180, có BOM; XLSX lưu số thật.
-*   Sửa lệnh `reported` trong cửa sổ: `update_order` tự tạo bản sửa trong cùng transaction và ghi `report_deviations`; ngoài cửa sổ bị từ chối.
+*   Sửa lệnh `reported` trong cửa sổ: `update_order` chỉ sửa lệnh và đánh dấu lệch chờ; báo cáo không đổi cho đến khi người văn phòng gửi `revise_report` để tạo bản mới gồm các thay đổi đó.
 *   Sửa lệnh trong 15 ngày ghi `report_deviations` của bản mới; bản cũ giữ nguyên.
 
 ### Đóng sổ
@@ -293,7 +294,7 @@ Khóa ngoại sang `orders(id)` có `ON DELETE CASCADE`, trừ `report_lines`, `
 *   Không đóng gói lệnh `reported` còn trong 15 ngày, vì lệnh đó vẫn sửa hoặc xóa được.
 *   Mỗi khoảng tháng chỉ đóng gói một lần, phải trọn vẹn và không chồng lấn với khoảng đã đóng: nếu trong khoảng còn lệnh chưa đủ điều kiện hoặc giao với gói cũ thì từ chối cả khoảng.
 *   Gói là ZIP chứa `archive.sqlite`, `manifest.json` và checksum SHA-256 của `archive.sqlite`; checksum lưu trong manifest và cột `checksum`. Tên `printwork-YYYY-MM_YYYY-MM.zip`, lưu trong `Setup/PrintWork/backup/archive/` để Hyper Backup phủ tới.
-*   Trước khi đóng sổ, mỗi tháng trong khoảng phải có báo cáo; tháng thiếu thì server tạo báo cáo bù bằng `finalize_report` với actor `system`, đặt `anchor_at` bằng ngày cuối tháng đó. Cửa sổ 15 ngày tính từ mốc này, nên chỉ đóng gói được sau khi cửa sổ đóng.
+*   Trước khi đóng sổ, server kiểm toàn bộ khoảng: mọi tháng phải đã kết thúc, đã có báo cáo và báo cáo đã hết cửa sổ 15 ngày. Chỉ khi mọi điều kiện đạt, server tạo báo cáo bù cho tháng thiếu (actor `system`, `anchor_at` là ngày cuối tháng) và đóng gói trong cùng một transaction; lỗi thì rollback cả hai.
 *   Mỗi lần đóng sổ ghi `archive_packages` và `audit.log`.
 *   Shell văn phòng xem gói qua route `GET /api/archive/{id}/orders`: server đọc `archive.sqlite` trong gói và trả JSON; client không mở file cục bộ, không cần QtSql.
 *   Gói không chứa file in, keytab hay ảnh.
@@ -546,7 +547,7 @@ Khóa ngoại sang `orders(id)` có `ON DELETE CASCADE`, trừ `report_lines`, `
 *   **Build**: `cargo build --workspace`, `cmake --build build`, build lại trong Dockerfile.
 *   **Unit**: máy trạng thái bốn giá trị; chặn xóa lệnh Đã báo cáo quá 15 ngày; khóa sửa sau 15 ngày; seed reason.
 *   **Kích thước**: `min(dài, rộng)` vượt khổ máy in thì báo lỗi; lọc vật liệu theo máy in và ngược lại; diện tích khớp công thức.
-*   **Scheduler**: chạy đúng giờ Việt Nam, chạy bù sau downtime, báo cáo bù có `anchor_at` bằng ngày cuối tháng và đóng gói được ngay.
+*   **Scheduler**: chạy đúng giờ Việt Nam, chạy bù sau downtime, báo cáo bù có `anchor_at` bằng ngày cuối tháng; đóng gói bị từ chối đến khi cửa sổ đóng.
 *   **Manual export**: khoảng ngày A đến B chụp đúng lệnh `done`, ghi loại `manual`, không đổi trạng thái lệnh, không tạo mốc 15 ngày.
 *   **Export**: chốt tháng theo `done_at` giờ Việt Nam; export đọc `report_lines` của bản mới nhất; sửa sau chốt ghi `report_deviations`.
 *   **Delete**: xóa lệnh báo cảnh báo khi đã vào báo cáo; quá 15 ngày bị chặn; chỉ office xóa được; audit ghi đủ.
@@ -573,6 +574,8 @@ Khóa ngoại sang `orders(id)` có `ON DELETE CASCADE`, trừ `report_lines`, `
 *   **xuất số liệu thủ công**: bản `manual` theo khoảng ngày, chỉ đọc, không đổi trạng thái lệnh.
 *   **reason catalog**: danh mục lý do do quản lý sửa, có seed mặc định.
 *   **Lô 1**: giai đoạn dựng hạ tầng trên NAS trước khi viết code.
+
+
 
 
 
