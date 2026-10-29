@@ -196,7 +196,7 @@ SQLite, WAL, mọi thời điểm lưu số nguyên milli-giây UTC.
 *   Nhãn hiển thị cố định: `not_started` là Chưa hoàn thành, `done` là Hoàn thành, `cancelled` là Đã hủy. Nháp là `not_started` chưa có `published_at`, không phải trạng thái riêng.
 *   Lệnh nháp do nhân viên văn phòng tạo thì hệ thống điền chính người đó vào người phụ trách và không sửa được. Người thực hiện ở xưởng do văn phòng chọn ngay trong nháp; sau phát hành vẫn sửa được như mọi trường khác, kèm lý do.
 *   Version bắt đầu từ lúc phát hành; sửa ở nháp không tạo version.
-*   `done_at` ghi lần đầu khi vào `done`; quay lại `not_started` thì giữ nguyên, lần vào `done` sau giữ nguyên `done_at` đầu tiên; báo cáo và đóng sổ dùng mốc này.
+*   `done_at` ghi lần đầu khi vào `done`; quay lại `not_started` thì giữ nguyên, rời `done` thì xóa `done_at`; lần vào `done` sau ghi mốc mới, báo cáo và đóng sổ dùng mốc này.
 *   Manager không nhập reason; hệ thống ghi `Quản lý sản xuất - <display_name>`.
 
 ### Sửa lệnh và version
@@ -217,7 +217,7 @@ SQLite, WAL, mọi thời điểm lưu số nguyên milli-giây UTC.
 
 *   Ba danh mục: `status` cho đổi trạng thái, `delete` cho xóa, `revision` cho sửa sau báo cáo.
 *   Có seed mặc định nhà máy; manager thêm, sửa, ẩn, đổi thứ tự, khôi phục mặc định.
-*   Một widget dùng chung: combo, mục "Khác" ở cuối, chọn thì hiện ô nhập tay.
+*   Một widget dùng chung: combo, mục "Khác" ở cuối, chọn thì hiện ô nhập tay; lý do tự nhập lưu `reason_code` là `other`, `reason_source` là `USER`, nhãn là chữ người dùng gõ.
 *   Event lưu cả `code` và nhãn tại thời điểm dùng, để sửa danh mục sau không làm đổi lịch sử.
 
 ### Command
@@ -226,7 +226,7 @@ SQLite, WAL, mọi thời điểm lưu số nguyên milli-giây UTC.
 *   Phát hành, đổi trạng thái, xóa, chốt báo cáo đều idempotent theo `command_id`; retry trả kết quả cũ.
 *   Ngoại lệ hạ tầng ghi ngoài command: login và tra OU ghi `sessions`, ack và đăng ký thiết bị ghi thẳng `delivery_events` và `devices`, export ghi `audit.log`, migration ghi schema. Báo cáo tự chạy dùng `finalize_report` với actor `system`; bản bấm tay dùng actor là người bấm.
 *   Một luồng ghi duy nhất; SQLite mở với `busy_timeout` 5 giây, `journal_mode=WAL`, `foreign_keys=ON`.
-*   Sai `expected_status` trả 409 kèm trạng thái hiện tại.
+*   Sai `expected_status` hoặc `expected_published` trả 422 kèm trạng thái hiện tại; 409 chỉ dành cho xung đột ghi đồng thời.
 
 ### Giao lệnh
 
@@ -290,7 +290,7 @@ SQLite, WAL, mọi thời điểm lưu số nguyên milli-giây UTC.
 *   Quản lý và điều phối viên chọn khoảng tháng A đến B và bấm đóng sổ.
 *   Lệnh `done` vào gói theo tháng `done_at`; lệnh `cancelled` theo tháng tạo.
 *   Đóng sổ tự do theo khoảng tháng, nhưng không được chạm tháng hiện tại: khoảng phải kết thúc trước ngày đầu tháng hiện tại. Ví dụ đang ở tháng 10 thì đóng được đến 30/09 và lùi về trước.
-*   Mỗi khoảng tháng chỉ đóng gói một lần, phải trọn vẹn và không chồng lấn với khoảng đã đóng: nếu trong khoảng còn lệnh chưa đủ điều kiện hoặc giao với gói cũ thì từ chối cả khoảng.
+*   Mỗi khoảng tháng chỉ đóng gói một lần, phải trọn vẹn và không chồng lấn với khoảng đã đóng: nếu trong khoảng còn lệnh không ở trạng thái Đã hoàn thành hoặc Đã hủy hoặc giao với gói cũ thì từ chối cả khoảng.
 *   Gói là ZIP chứa `archive.sqlite`, `manifest.json` và checksum SHA-256 của `archive.sqlite`; checksum lưu trong manifest và cột `checksum`. Tên `printwork-YYYY-MM_YYYY-MM.zip`, lưu trong `Setup/PrintWork/backup/archive/` để Hyper Backup phủ tới.
 *   Mỗi lần đóng sổ ghi `archive_packages` và `audit.log`.
 *   Shell văn phòng xem gói qua route `GET /api/archive/{id}/orders`: server đọc `archive.sqlite` trong gói và trả JSON; client không mở file cục bộ, không cần QtSql.
@@ -543,7 +543,7 @@ SQLite, WAL, mọi thời điểm lưu số nguyên milli-giây UTC.
 ### Verification Plan
 
 *   **Publish gate**: thiếu khách hàng, người phụ trách, người thực hiện, ngày nhận, dài, rộng, số lượng, máy in, vật liệu hoặc đường dẫn thì chặn tại field.
-*   **Đóng sổ trùng**: khoảng đã có bị từ chối; khoảng còn lệnh chưa đủ điều kiện bị từ chối cả khoảng.
+*   **Đóng sổ trùng**: khoảng đã có bị từ chối; khoảng còn lệnh không ở trạng thái Đã hoàn thành hoặc Đã hủy bị từ chối cả khoảng.
 *   **Build**: `cargo build --workspace`, `cmake --build build`, build lại trong Dockerfile.
 *   **Kích thước**: `min(dài, rộng)` vượt khổ máy in thì báo lỗi; lọc vật liệu theo máy in và ngược lại; diện tích khớp công thức.
 *   **Scheduler**: chạy đúng giờ Việt Nam, chạy bù sau downtime, báo cáo bù có `anchor_at` bằng ngày cuối tháng.
@@ -571,6 +571,7 @@ SQLite, WAL, mọi thời điểm lưu số nguyên milli-giây UTC.
 *   **xuất số liệu thủ công**: bản `manual` theo khoảng ngày, chỉ đọc, không đổi trạng thái lệnh.
 *   **reason catalog**: danh mục lý do do quản lý sửa, có seed mặc định.
 *   **Lô 1**: giai đoạn dựng hạ tầng trên NAS trước khi viết code.
+
 
 
 
