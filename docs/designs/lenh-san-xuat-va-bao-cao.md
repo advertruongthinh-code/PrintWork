@@ -146,7 +146,7 @@ SQLite        KDC 88        LDAP 389 (GSSAPI)
 3.  Server bind LDAP bằng GSSAPI với `printwork-svc` và keytab, tìm user theo `sAMAccountName`, lấy DN.
 4.  Server lấy OU đầu tiên trong DN, ánh xạ role; OU lạ bị từ chối.
 5.  Server cấp token ngẫu nhiên, lưu hash trong `sessions` kèm role, `role_checked_at`, hạn.
-6.  Mỗi command tra lại OU nếu cache quá 60 giây; directory là nguồn sự thật, LDAP lỗi thì trả 503.
+6.  Mỗi command tra lại OU ở mỗi command, không cache; directory là nguồn sự thật, LDAP lỗi thì trả 503.
 
 Ánh xạ OU: `Administration Dept.` là `manager`, `Office Dept.` là `coordinator`, `Production Dept.` là `operator`.
 
@@ -235,7 +235,7 @@ SQLite, WAL, mọi thời điểm lưu số nguyên milli-giây UTC.
 *   Đổi người thực hiện sau phát hành: tạo dòng `queued` cho máy người mới và đánh dấu bản cũ là `superseded`, để máy cũ không hiện lệnh nữa.
 *   Đẩy lại không tạo dòng mới: `sent` ghi lần đầu, lần sau chỉ cập nhật `last_sent_at`.
 *   `last_acked_seq` là `delivery_seq` lớn nhất client đã ack cho thiết bị đó; `updated_seq` là bộ đếm toàn cục cho long-poll, hai bộ đếm độc lập. Client gửi `resume` kèm `last_acked_seq`; server đẩy bù.
-*   Message WebSocket: `hello` gồm `last_delivery_seq`; `order` gồm `order_id`, `code`, `payload`, `delivery_seq`; `deleted` gồm `order_id`, `code`; `status` gồm `order_id`, `status`, `actor`, `occurred_at`; `ack` gồm `command_id`, `order_id`, `delivery_seq`, `state`; `ping` và `pong` không có payload. Khi lệnh bị xóa hoặc đóng gói, server phát `deleted` để client bỏ khỏi danh sách.
+*   Message WebSocket: `hello` gồm `device_id`, `last_delivery_seq`; `order` gồm `order_id`, `code`, `payload`, `delivery_seq`; `deleted` gồm `order_id`, `code`; `status` gồm `order_id`, `status`, `actor`, `occurred_at`; `ack` gồm `device_id`, `command_id`, `order_id`, `delivery_seq`, `state`; `ping` và `pong` không có payload. Khi lệnh bị xóa hoặc đóng gói, server phát `deleted` để client bỏ khỏi danh sách.
 
 ### Kênh WebSocket
 
@@ -297,7 +297,8 @@ SQLite, WAL, mọi thời điểm lưu số nguyên milli-giây UTC.
 *   `archive.sqlite` chứa đúng các bảng của lệnh trong khoảng: `orders`, `status_events`, `order_events`, `order_versions`, `delivery_events`.
 *   `manifest.json` ghi phiên bản app và schema, khoảng tháng, số dòng từng bảng và SHA-256 của `archive.sqlite`.
 *   Sau khi kiểm, xóa khỏi database chính theo đúng thứ tự: `delivery_events`, `status_events`, `order_events`, `order_versions`, rồi `orders`.
-*   Route xem gói: `GET /api/archive/{id}/orders` và `GET /api/archive/{id}/orders/{order_id}` để lấy chi tiết và sự kiện read-only.
+*   Route đăng ký thiết bị: `POST /api/devices` trả `device_id`. Route xem gói: `GET /api/archive/{id}/orders` và `GET /api/archive/{id}/orders/{order_id}` để lấy chi tiết và sự kiện read-only.
+*   Xuất số liệu và chế độ lịch sử trên khoảng đã đóng đọc từ `archive.sqlite` của gói tương ứng.
 *   Gói không chứa file in, keytab hay ảnh.
 
 ---
@@ -571,6 +572,7 @@ SQLite, WAL, mọi thời điểm lưu số nguyên milli-giây UTC.
 *   **xuất số liệu thủ công**: bản `manual` theo khoảng ngày, chỉ đọc, không đổi trạng thái lệnh.
 *   **reason catalog**: danh mục lý do do quản lý sửa, có seed mặc định.
 *   **Lô 1**: giai đoạn dựng hạ tầng trên NAS trước khi viết code.
+
 
 
 
