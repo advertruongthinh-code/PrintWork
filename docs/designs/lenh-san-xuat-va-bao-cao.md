@@ -278,7 +278,7 @@ SQLite, WAL, mọi thời điểm lưu số nguyên milli-giây UTC.
 
 ### Báo cáo tháng
 
-*   Báo cáo và xuất số liệu có hai chế độ xem: **lịch sử** đọc `order_versions` của từng lệnh kèm lý do và người sửa; **hiện tại** chỉ hiện dữ liệu mới nhất từ `report_lines`.
+*   Báo cáo và xuất số liệu có hai chế độ xem: **lịch sử** đọc `order_versions` của từng lệnh kèm lý do và người sửa; **hiện tại** chỉ hiện dữ liệu mới nhất từ `report_lines`. Chế độ lịch sử xuất một dòng mỗi thay đổi: mã lệnh, version, thời điểm, người sửa, lý do, trường, giá trị cũ, giá trị mới.
 *   Xuất số liệu thủ công: chọn ngày A đến B, chụp lệnh `done` trong khoảng, không đổi trạng thái; cũng có hai chế độ xem.
 *   Export đọc bản mới nhất hoặc bản được chọn; tên file tự động `printwork-report-YYYY-MM-vN.csv`, thủ công `printwork-report-YYYYMMDD-YYYYMMDD.csv`.
 *   Cột: nhân viên, số lệnh, tổng diện tích, tổng số lượng.
@@ -566,6 +566,7 @@ SQLite, WAL, mọi thời điểm lưu số nguyên milli-giây UTC.
 *   **xuất số liệu thủ công**: bản `manual` theo khoảng ngày, chỉ đọc, không đổi trạng thái lệnh.
 *   **reason catalog**: danh mục lý do do quản lý sửa, có seed mặc định.
 *   **Lô 1**: giai đoạn dựng hạ tầng trên NAS trước khi viết code.
+
 
 
 
