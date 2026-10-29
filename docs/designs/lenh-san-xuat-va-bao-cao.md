@@ -156,7 +156,7 @@ Keytab lưu `/config/printwork.keytab`, quyền 600, mount read-only, xoay 6 th�
 
 SQLite, WAL, mọi thời điểm lưu số nguyên milli-giây UTC.
 
-*   `orders(id, code UNIQUE, customer, assignee_username, assignee_display_name, received_at, published_at, done_at, status, length_mm, width_mm, quantity, area_m2, printer_id, material_id, file_rel_path, path_created_at, dim_unit, area_unit, reported_at, report_period, updated_seq, created_at)`; `code` sinh theo mẫu `PW-YYYYMMDD-NNN`, không sửa được; `updated_seq` tăng toàn cục mỗi khi lệnh đổi, dùng cho long-poll.
+*   `orders(id, code UNIQUE, customer, assignee_username, assignee_display_name, performer_username, performer_display_name, received_at, published_at, done_at, status, length_mm, width_mm, quantity, area_m2, printer_id, material_id, file_rel_path, path_created_at, dim_unit, area_unit, updated_seq, created_at)`; `code` sinh theo mẫu `PW-YYYYMMDD-NNN`, không sửa được; `updated_seq` tăng toàn cục mỗi khi lệnh đổi, dùng cho long-poll.
 *   `printers(id, code, name, max_width_mm, sort_order, active)`
 *   `materials(id, code, name, sort_order, active)`
 *   `printer_materials(printer_id, material_id)`
@@ -168,6 +168,7 @@ SQLite, WAL, mọi thời điểm lưu số nguyên milli-giây UTC.
 *   `devices(id, username, name, last_seen_at, last_acked_seq)`
 *   `sessions(token_hash, username, role, role_checked_at, expires_at)`
 *   `reason_catalog(id, kind, code, label, sort_order, active)` với `kind` là `status`, `delete` hoặc `revision`
+*   `order_versions(order_id, version, snapshot_json, reason_code, reason_label, actor, created_at)`
 *   `reports(id, type, period, version, range_from, range_to, created_at, created_by, anchor_at, row_count, total_m2)`; `type` là `auto`, `auto_revision` hoặc `manual`; `UNIQUE(period, version)` cho hai loại tự động, xuất số liệu thủ công không có `period`.
 *   `report_lines(report_id, order_id, code, assignee_username, assignee_display_name, area_mm2, area_m2, quantity, done_at)`; `area_mm2` là số nguyên dùng để cộng tổng, `area_m2` chỉ để hiển thị; `order_id` chỉ là giá trị tham chiếu, không đặt khóa ngoại.
 *   `report_deviations(report_id, order_id, change_type, field, old_value, new_value, reason_label, actor, occurred_at)`; `change_type` là `updated` hoặc `deleted`; không đặt khóa ngoại.
@@ -186,27 +187,33 @@ Khóa ngoại sang `orders(id)` có `ON DELETE CASCADE`, trừ `report_lines`, `
 
 | Từ | Sang | Ai được làm | Reason |
 | --- | --- | --- | --- |
-| `not_started` | `done` | cả ba role | Không bắt buộc |
-| `done` | `not_started` | cả ba role | Bắt buộc, trừ manager |
-| `not_started` | `cancelled` | cả ba role | Bắt buộc, trừ manager |
-| `done` | `cancelled` | cả ba role | Bắt buộc, trừ manager |
-| `done` | `reported` | coordinator, manager bấm tay | Hệ thống ghi |
-| `done` | `reported` | `system` khi báo cáo tự chạy | Hệ thống ghi |
+| `not_started` nháp | `cancelled` | nhân viên văn phòng | Không bắt buộc |
+| `not_started` đã phát hành | `done` | nhân viên in | Không bắt buộc |
+| `not_started` đã phát hành | `done` | role khác | Bắt buộc, trừ manager |
+| `done` | `not_started` | nhân viên văn phòng | Bắt buộc, trừ manager |
+| `not_started` đã phát hành | `cancelled` | nhân viên văn phòng | Bắt buộc, trừ manager |
+| `done` | `cancelled` | nhân viên văn phòng | Bắt buộc, trừ manager |
 
-*   `cancelled` và `reported` là trạng thái cuối; không có dòng chuyển tiếp ra khỏi hai trạng thái này.
-*   Nhãn hiển thị cố định: `not_started` là Chưa hoàn thành, `done` là Hoàn thành, `cancelled` là Đã hủy, `reported` là Đã báo cáo.
-*   `reported` trong 15 ngày đầu sửa được các trường nội dung, trừ `done_at`, `reported_at`, `report_period`, `code`; quá 15 ngày khóa sửa và khóa xóa.
-*   `done_at` ghi lần đầu khi vào `done`; quay lại `not_started` thì giữ nguyên, lần vào `done` sau ghi đè bằng thời điểm mới nhất. xuất số liệu lấy tháng theo `done_at` mới nhất tính đến lúc chốt.
-*   Khi chốt, server ghi `reported_at` và `report_period` cho từng lệnh; `reported_at` chỉ là dấu lệnh đã vào một bản báo cáo, cửa sổ 15 ngày tính theo `anchor_at` của báo cáo.
+*   `cancelled` là trạng thái cuối; không có đường ra, không sửa được, chỉ xóa được.
+*   Nhãn hiển thị cố định: `not_started` là Chưa hoàn thành, `done` là Hoàn thành, `cancelled` là Đã hủy. Nháp là `not_started` chưa có `published_at`, không phải trạng thái riêng.
+*   Lệnh nháp do nhân viên văn phòng tạo thì hệ thống điền chính người đó vào người phụ trách và không sửa được.
+*   Version bắt đầu từ lúc phát hành; sửa ở nháp không tạo version.
+*   `done_at` ghi lần đầu khi vào `done`; quay lại `not_started` thì giữ nguyên, lần vào `done` sau ghi đè bằng thời điểm mới nhất.
 *   Manager không nhập reason; hệ thống ghi `Quản lý sản xuất - <display_name>`.
+
+### Sửa lệnh và version
+
+*   Nháp: sửa mọi trường trừ người phụ trách; không bắt lý do, không tạo version.
+*   Đã phát hành, gồm `not_started` và `done`: sửa được mọi trường, bắt buộc lý do, trừ manager; trước khi ghi đè phải lưu một dòng `order_versions` chứa ảnh chụp cũ.
+*   `cancelled`: không sửa.
+*   Bảng `order_versions(order_id, version, snapshot_json, reason_code, reason_label, actor, created_at)`; version tăng dần từ 1 khi phát hành.
 
 ### Xóa lệnh
 
-*   Không có lưu trữ; xóa là xóa hẳn, cascade event và dữ liệu liên quan.
-*   Người dùng shell văn phòng, gồm manager và coordinator, đều xóa được; operator không có quyền.
-*   Lệnh đã nằm trong báo cáo: hiện cảnh báo xác nhận trước khi xóa.
-*   Lệnh `reported` quá 15 ngày thì không xóa được.
-*   Xóa bắt buộc `reason_code` từ danh mục `delete`; lý do ghi vào `audit.log` cùng actor, mã lệnh, trạng thái và thời điểm.
+*   Chỉ lệnh `cancelled` mới xóa được; mọi trạng thái khác không có nút xóa.
+*   Nhân viên văn phòng xóa được; nhân viên in không có quyền.
+*   Xóa là xóa hẳn, cascade event và dữ liệu liên quan; ảnh chụp báo cáo vẫn còn.
+*   Xóa bắt buộc `reason_code` từ danh mục `delete`; lý do ghi vào `audit.log` cùng actor, mã lệnh và thời điểm.
 
 ### Lý do
 
@@ -274,23 +281,19 @@ Khóa ngoại sang `orders(id)` có `ON DELETE CASCADE`, trừ `report_lines`, `
 
 ### Báo cáo tháng
 
-*   Người dùng văn phòng đặt lịch báo cáo tháng trong client settings, lưu ở bảng `settings`; server tự chạy theo lịch bằng `finalize_report` với actor `system`, tạo phiên bản 1 và ghi `anchor_at`.
-*   Ngày lập bản đầu, ghi ở `anchor_at`, là mốc duy nhất cho cửa sổ 15 ngày của cả tháng; `reported_at` của từng lệnh chỉ là dấu lần đầu lệnh vào một bản báo cáo, không dùng để tính cửa sổ.
-*   Trong 15 ngày, nếu lệnh trong báo cáo sai lệch, người văn phòng gửi command `revise_report`, idempotent theo `command_id`: server chụp lại toàn bộ tháng với số phiên bản tăng, giữ nguyên bản cũ, không hủy bản nào. Mỗi bản có ngày giờ lập và người lập.
-*   Quá 15 ngày thì không tạo bản mới, không sửa lệnh, không xóa lệnh.
-*   Mọi báo cáo và xuất số liệu hiển thị ngày giờ tạo, người tạo và loại: `auto`, `auto_revision` kèm số phiên bản, hoặc `manual`.
-*   Xuất số liệu thủ công: người văn phòng chọn khoảng ngày A đến B, chụp các lệnh `done` có `done_at` trong khoảng; chỉ xuất số liệu, không chuyển trạng thái, không có mốc 15 ngày.
-*   Export đọc bản mới nhất của kỳ tự động, hoặc bản thủ công được chọn; xem được các bản cũ. Tên file tự động `printwork-report-YYYY-MM-vN.csv`, thủ công `printwork-report-YYYYMMDD-YYYYMMDD.csv`.
+*   Báo cáo tháng là ảnh chụp các lệnh `done` theo `done_at` trong tháng; không đổi trạng thái lệnh và không có mốc 15 ngày.
+*   Người văn phòng đặt lịch trong client settings; server chạy `finalize_report` với actor `system`, tạo bản 1. Người văn phòng chạy tay hoặc tạo bản sửa bằng `revise_report` bất kỳ lúc nào; mỗi bản có ngày giờ lập và người lập, bản cũ giữ nguyên.
+*   Báo cáo và xuất số liệu có hai chế độ xem: **lịch sử** hiện mọi version của lệnh kèm lý do và người sửa; **hiện tại** chỉ hiện dữ liệu mới nhất.
+*   Xuất số liệu thủ công: chọn ngày A đến B, chụp lệnh `done` trong khoảng, không đổi trạng thái; cũng có hai chế độ xem.
+*   Export đọc bản mới nhất hoặc bản được chọn; tên file tự động `printwork-report-YYYY-MM-vN.csv`, thủ công `printwork-report-YYYYMMDD-YYYYMMDD.csv`.
 *   Cột: nhân viên, số lệnh, tổng diện tích, tổng số lượng.
 *   CSV dùng dấu chấm phẩy phân cách, số thập phân dấu phẩy, quote theo RFC 4180, có BOM; XLSX lưu số thật.
-*   Sửa lệnh `reported` trong cửa sổ: `update_order` chỉ sửa lệnh và đánh dấu lệch chờ; báo cáo không đổi cho đến khi người văn phòng gửi `revise_report` để tạo bản mới gồm các thay đổi đó.
-*   Sửa lệnh trong 15 ngày ghi `report_deviations` của bản mới; bản cũ giữ nguyên.
 
 ### Đóng sổ
 
 *   Quản lý và điều phối viên chọn khoảng tháng A đến B và bấm đóng sổ.
-*   Lệnh vào gói theo tháng báo cáo nếu đã báo cáo; lệnh `cancelled` chưa từng báo cáo thì theo tháng tạo. Lệnh `done` chỉ đóng gói khi đã `reported`, để không mất diện tích khỏi xuất số liệu lương.
-*   Chỉ đóng gói tháng đã kết thúc và báo cáo của tháng đã hết cửa sổ 15 ngày; tháng chưa kết thúc hoặc còn cửa sổ thì bị từ chối.
+*   Lệnh `done` vào gói theo tháng `done_at`; lệnh `cancelled` theo tháng tạo.
+*   Chỉ đóng gói tháng đã kết thúc; tháng thiếu báo cáo thì tạo báo cáo bù trước khi đóng.
 *   Không đóng gói lệnh `reported` còn trong 15 ngày, vì lệnh đó vẫn sửa hoặc xóa được.
 *   Mỗi khoảng tháng chỉ đóng gói một lần, phải trọn vẹn và không chồng lấn với khoảng đã đóng: nếu trong khoảng còn lệnh chưa đủ điều kiện hoặc giao với gói cũ thì từ chối cả khoảng.
 *   Gói là ZIP chứa `archive.sqlite`, `manifest.json` và checksum SHA-256 của `archive.sqlite`; checksum lưu trong manifest và cột `checksum`. Tên `printwork-YYYY-MM_YYYY-MM.zip`, lưu trong `Setup/PrintWork/backup/archive/` để Hyper Backup phủ tới.
@@ -574,6 +577,8 @@ Khóa ngoại sang `orders(id)` có `ON DELETE CASCADE`, trừ `report_lines`, `
 *   **xuất số liệu thủ công**: bản `manual` theo khoảng ngày, chỉ đọc, không đổi trạng thái lệnh.
 *   **reason catalog**: danh mục lý do do quản lý sửa, có seed mặc định.
 *   **Lô 1**: giai đoạn dựng hạ tầng trên NAS trước khi viết code.
+
+
 
 
 
