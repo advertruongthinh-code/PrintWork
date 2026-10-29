@@ -25,7 +25,7 @@ Chạy được một đường thật giữa văn phòng và xưởng: tạo l�
 ## Cổng hạ tầng trước khi code
 
 1. AS-REQ bằng mật khẩu người dùng từ Rust, bind GSSAPI đọc đúng DN của `In01`.
-2. TLS từ đúng máy Windows 7 tới hostname PrintWork.
+2. TLS từ đúng máy Windows 7 tới hostname PrintWork. Owner bỏ qua phép đo này ngày 29/10; rủi ro được chấp nhận, nếu handshake lỗi thì bundle ISRG Root X1 vào client.
 3. Script `sqlite3 .backup` chạy trên DSM, phục hồi được một bản và đăng nhập lại.
 4. Tạo lại `printwork-svc` và keytab production, quyền 600, mount read-only.
 
@@ -81,3 +81,4 @@ Chạy được một đường thật giữa văn phòng và xưởng: tạo l�
 - **lô code**: một đợt triển khai có phạm vi và điều kiện đạt riêng.
 - **plan Mức 2**: plan cần owner duyệt trước khi thực hiện.
 - **version**: ảnh chụp lệnh trước khi sửa sau phát hành.
+
