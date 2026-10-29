@@ -12,14 +12,15 @@ int main(int argc, char *argv[])
     LoginWindow login;
 
     QObject::connect(&login, &LoginWindow::loggedIn,
-                     [&login, &app, selftest](const QString &, const QString &role,
+                     [&login, &app, selftest](const QString &token, const QString &role,
                                               const QString &displayName) {
-                         auto *window = new MainWindow(role, displayName);
+                         auto *window =
+                             new MainWindow(login.serverUrl(), token, role, displayName);
                          window->setAttribute(Qt::WA_DeleteOnClose);
                          window->show();
                          login.hide();
                          if (selftest) {
-                             QTimer::singleShot(0, &app, [&app]() { app.exit(0); });
+                             QTimer::singleShot(1'500, &app, [&app]() { app.exit(0); });
                          }
                      });
 

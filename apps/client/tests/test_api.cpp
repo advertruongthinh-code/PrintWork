@@ -40,6 +40,18 @@ private slots:
         const QString expected = QString::fromUtf8("\xC4\x90\xC4\x83ng nh\xE1\xBA\xADp");
         QCOMPARE(literal, expected);
     }
+
+    void orders_are_parsed_for_the_table()
+    {
+        const QByteArray body = R"([{"id":7,"code":"PW-2026-000007","customer":"Khach A",
+            "performer_display_name":"In 01","status":"not_started"}])";
+        const QVector<OrderRow> rows = parseOrders(body);
+        QCOMPARE(rows.size(), 1);
+        QCOMPARE(rows.at(0).id, qint64(7));
+        QCOMPARE(rows.at(0).code, QStringLiteral("PW-2026-000007"));
+        QCOMPARE(statusLabel(rows.at(0).status), QStringLiteral("Chưa hoàn thành"));
+        QCOMPARE(statusLabel(QStringLiteral("done")), QStringLiteral("Hoàn thành"));
+    }
 };
 
 QTEST_MAIN(TestApi)

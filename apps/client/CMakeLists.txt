@@ -20,6 +20,8 @@ target_link_libraries(printwork_core PUBLIC Qt5::Core)
 add_executable(printwork-client WIN32
     src/main.cpp
     src/LoginWindow.cpp
+    src/ApiClient.cpp
+    src/CreateOrderDialog.cpp
     src/MainWindow.cpp
 )
 target_link_libraries(printwork-client PRIVATE printwork_core Qt5::Widgets Qt5::Network)

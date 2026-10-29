@@ -48,6 +48,11 @@ void LoginWindow::setCredentials(const QString &user, const QString &password)
     password_->setText(password);
 }
 
+QString LoginWindow::serverUrl() const
+{
+    return server_->text().trimmed();
+}
+
 void LoginWindow::submit()
 {
     if (user_->text().isEmpty() || password_->text().isEmpty()) {

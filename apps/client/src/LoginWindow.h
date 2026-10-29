@@ -18,6 +18,8 @@ public:
     /// Used by the offscreen smoke test; the normal UI types these in.
     void setCredentials(const QString &user, const QString &password);
 
+    QString serverUrl() const;
+
 signals:
     void loggedIn(const QString &token, const QString &role, const QString &displayName);
 

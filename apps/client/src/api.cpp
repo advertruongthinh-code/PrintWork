@@ -1,7 +1,9 @@
 #include "api.h"
 
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QJsonValue>
 
 LoginResult parseLoginResponse(const QByteArray &body, int httpStatus)
 {
@@ -36,4 +38,35 @@ QString shellForRole(const QString &role)
         return QStringLiteral("workshop");
     }
     return QString();
+}
+
+QVector<OrderRow> parseOrders(const QByteArray &body)
+{
+    QVector<OrderRow> rows;
+    const QJsonDocument document = QJsonDocument::fromJson(body);
+    if (!document.isArray()) {
+        return rows;
+    }
+    for (const QJsonValue &value : document.array()) {
+        const QJsonObject object = value.toObject();
+        OrderRow row;
+        row.id = static_cast<qint64>(object.value(QStringLiteral("id")).toDouble());
+        row.code = object.value(QStringLiteral("code")).toString();
+        row.customer = object.value(QStringLiteral("customer")).toString();
+        row.performer = object.value(QStringLiteral("performer_display_name")).toString();
+        row.status = object.value(QStringLiteral("status")).toString();
+        rows.append(row);
+    }
+    return rows;
+}
+
+QString statusLabel(const QString &status)
+{
+    if (status == QLatin1String("done")) {
+        return QStringLiteral("Hoàn thành");
+    }
+    if (status == QLatin1String("cancelled")) {
+        return QStringLiteral("Đã hủy");
+    }
+    return QStringLiteral("Chưa hoàn thành");
 }
