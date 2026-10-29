@@ -142,7 +142,7 @@ SQLite        KDC 88        LDAP 389 (GSSAPI)
 ### Xác thực và phân quyền
 
 1.  Client gửi `POST /api/login` với username và password qua TLS.
-2.  Server gửi AS-REQ tới KDC bằng mật khẩu người dùng để xác thực, giữ TGT trong bộ nhớ. Server đếm số lần sai theo tài khoản và chặn sau ngưỡng cấu hình, không tự retry, để không làm khóa tài khoản AD.
+2.  Server gửi AS-REQ tới KDC bằng mật khẩu người dùng để xác thực, giữ TGT trong bộ nhớ. Đường đã đo là `krb5_get_init_creds_password` của libkrb5; `libgssapi` chỉ dùng cho bind LDAP, không tự gửi AS-REQ bằng mật khẩu. Server đếm số lần sai theo tài khoản và chặn sau ngưỡng cấu hình, không tự retry, để không làm khóa tài khoản AD.
 3.  Server bind LDAP bằng GSSAPI với `printwork-svc` và keytab, tìm user theo `sAMAccountName`, lấy DN.
 4.  Server lấy OU đầu tiên trong DN, ánh xạ role; OU lạ bị từ chối.
 5.  Server cấp token ngẫu nhiên, lưu hash trong `sessions` kèm role, `role_checked_at`, hạn.

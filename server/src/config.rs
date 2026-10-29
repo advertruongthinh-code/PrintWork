@@ -15,6 +15,25 @@ pub enum Role {
     Operator,
 }
 
+impl Role {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Role::Manager => "manager",
+            Role::Coordinator => "coordinator",
+            Role::Operator => "operator",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "manager" => Some(Role::Manager),
+            "coordinator" => Some(Role::Coordinator),
+            "operator" => Some(Role::Operator),
+            _ => None,
+        }
+    }
+}
+
 /// Everything the server needs to start. The file is read once; the server
 /// never writes configuration at runtime.
 #[derive(Debug, Clone, Deserialize)]
