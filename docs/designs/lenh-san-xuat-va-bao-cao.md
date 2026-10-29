@@ -52,7 +52,7 @@ Zalo gửi được nội dung xuống xưởng. Cái thiếu là bản ghi có 
 
 *   **Given**: đăng nhập bằng tài khoản `Office Dept.`, server chạy.
 *   **When**: nhập chiều dài và chiều rộng trước, rồi chọn máy in, vật liệu, số lượng và post-process, đường dẫn file; phát hành.
-*   **Then**: diện tích tính từ dài, rộng, số lượng; lệnh có mã, trạng thái Chưa hoàn thành, được đẩy tới máy của nhân viên phụ trách; thiếu trường bắt buộc hoặc máy in không vừa khổ thì chặn tại field.
+*   **Then**: diện tích tính từ dài, rộng, số lượng; lệnh có mã, trạng thái Chưa hoàn thành, được đẩy tới máy của người thực hiện; thiếu trường bắt buộc hoặc máy in không vừa khổ thì chặn tại field.
 
 ### CUJ 2: Nhân viên in nhận và đổi trạng thái
 
@@ -230,9 +230,9 @@ SQLite, WAL, mọi thời điểm lưu số nguyên milli-giây UTC.
 
 ### Giao lệnh
 
-*   Khi phát hành, server cấp `delivery_seq` và tạo một dòng `queued` cho mọi thiết bị đang hoạt động của nhân viên phụ trách; gói vào socket thì chuyển `queued` sang `sent`, nhận ack thì ghi `delivered`, mở chi tiết thì ghi `seen`.
+*   Khi phát hành, server cấp `delivery_seq` và tạo một dòng `queued` cho mọi thiết bị đang hoạt động của người thực hiện; gói vào socket thì chuyển `queued` sang `sent`, nhận ack thì ghi `delivered`, mở chi tiết thì ghi `seen`.
 *   Máy offline vẫn có dòng `queued`, nên `resume` biết phải đẩy đơn nào; `sent` chỉ ghi khi gói thật sự vào socket.
-*   Đổi người phụ trách sau phát hành: tạo dòng `queued` cho máy người mới và đánh dấu bản cũ là `superseded`, để máy cũ không hiện lệnh nữa.
+*   Đổi người thực hiện sau phát hành: tạo dòng `queued` cho máy người mới và đánh dấu bản cũ là `superseded`, để máy cũ không hiện lệnh nữa.
 *   Đẩy lại không tạo dòng mới: `sent` ghi lần đầu, lần sau chỉ cập nhật `last_sent_at`.
 *   Client gửi `resume` kèm `last_acked_seq`; server đẩy bù.
 
@@ -566,6 +566,7 @@ SQLite, WAL, mọi thời điểm lưu số nguyên milli-giây UTC.
 *   **xuất số liệu thủ công**: bản `manual` theo khoảng ngày, chỉ đọc, không đổi trạng thái lệnh.
 *   **reason catalog**: danh mục lý do do quản lý sửa, có seed mặc định.
 *   **Lô 1**: giai đoạn dựng hạ tầng trên NAS trước khi viết code.
+
 
 
 
