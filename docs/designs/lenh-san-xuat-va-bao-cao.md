@@ -235,7 +235,7 @@ SQLite, WAL, mọi thời điểm lưu số nguyên milli-giây UTC.
 *   Đổi người thực hiện sau phát hành: tạo dòng `queued` cho máy người mới và đánh dấu bản cũ là `superseded`, để máy cũ không hiện lệnh nữa.
 *   Đẩy lại không tạo dòng mới: `sent` ghi lần đầu, lần sau chỉ cập nhật `last_sent_at`.
 *   `last_acked_seq` là `delivery_seq` lớn nhất client đã ack cho thiết bị đó; `updated_seq` là bộ đếm toàn cục cho long-poll, hai bộ đếm độc lập. Client gửi `resume` kèm `last_acked_seq`; server đẩy bù.
-*   Message WebSocket gồm `hello`, `order`, `deleted`, `status`, `ack`, `ping`, `pong`, `error`; khi lệnh bị xóa hoặc đóng gói, server phát `deleted` kèm mã lệnh để client bỏ khỏi danh sách.
+*   Message WebSocket: `hello` gồm `last_delivery_seq`; `order` gồm `order_id`, `code`, `payload`, `delivery_seq`; `deleted` gồm `order_id`, `code`; `status` gồm `order_id`, `status`, `actor`, `occurred_at`; `ack` gồm `command_id`, `order_id`, `delivery_seq`, `state`; `ping` và `pong` không có payload. Khi lệnh bị xóa hoặc đóng gói, server phát `deleted` để client bỏ khỏi danh sách.
 
 ### Kênh WebSocket
 
@@ -571,6 +571,7 @@ SQLite, WAL, mọi thời điểm lưu số nguyên milli-giây UTC.
 *   **xuất số liệu thủ công**: bản `manual` theo khoảng ngày, chỉ đọc, không đổi trạng thái lệnh.
 *   **reason catalog**: danh mục lý do do quản lý sửa, có seed mặc định.
 *   **Lô 1**: giai đoạn dựng hạ tầng trên NAS trước khi viết code.
+
 
 
 
