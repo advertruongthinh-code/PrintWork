@@ -4,7 +4,7 @@ Index design artifact của PrintWork. Mỗi design đã duyệt thêm một dò
 
 | Design | Trạng thái | Ngày | Nguồn | Ghi chú |
 | --- | --- | --- | --- | --- |
-| [lenh-san-xuat-va-bao-cao.md](lenh-san-xuat-va-bao-cao.md) | reviewed | 2026-10-29 | `.dev/egm/concepts_brief.md` | Viết lại theo cụm thay đổi sau Stage 8; chờ review |
+| [lenh-san-xuat-va-bao-cao.md](lenh-san-xuat-va-bao-cao.md) | approved | 2026-10-29 | `.dev/egm/concepts_brief.md` | Viết lại theo cụm thay đổi sau Stage 8; chờ review |
 
 ## Quy ước
 
@@ -18,6 +18,7 @@ Index design artifact của PrintWork. Mỗi design đã duyệt thêm một dò
 - **design artifact**: tài liệu thiết kế đã duyệt, sống trong `docs/designs/`.
 - **SITEMAP**: chỉ mục design của EGM.
 - **superseded**: design đã bị design mới thay thế.
+
 
 
 
