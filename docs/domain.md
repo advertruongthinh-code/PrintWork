@@ -53,17 +53,20 @@ Role được kiểm lại ở mỗi command, không chỉ lúc đăng nhập, v
 
 - Quản lý và điều phối viên chọn khoảng tháng A đến B và đóng gói dữ liệu ra khỏi database chính.
 - Lệnh vào gói theo tháng báo cáo nếu đã báo cáo; lệnh chưa từng báo cáo thì theo tháng tạo.
-- Gói là ZIP chứa `archive.sqlite`, `manifest.json` và checksum SHA-256, lưu trong `Setup/PrintWork/archive/`.
+- Gói là ZIP chứa `archive.sqlite`, `manifest.json` và checksum SHA-256 của `archive.sqlite`, lưu trong `Setup/PrintWork/backup/archive/`.
 - Chỉ xóa dòng khỏi database chính sau khi gói được tạo và kiểm row count, checksum; lỗi giữa đường thì không xóa.
 - Shell văn phòng mở gói để xem read-only: danh sách lệnh, chi tiết, sự kiện. Không sửa, không xóa.
 - Gói không chứa file in, keytab hay ảnh.
 
 ## Báo cáo tháng
 
-- Quản lý hoặc điều phối viên chọn tháng và bấm chốt. Server tạo ảnh chụp, chuyển các lệnh Done của tháng sang Đã báo cáo và ghi `report_periods`.
+- Người dùng văn phòng đặt lịch báo cáo tháng trong client settings; server tự chạy theo lịch và tạo phiên bản 1.
+- Ngày lập bản đầu là mốc 15 ngày, không gia hạn khi có bản mới.
+- Trong 15 ngày, nếu lệnh trong báo cáo sai lệch thì tạo phiên bản mới, giữ nguyên bản cũ, không hủy bản nào. Mỗi bản có ngày giờ lập và người lập.
+- Quá 15 ngày thì không tạo bản mới, không sửa và không xóa lệnh.
 - Báo cáo nhóm theo nhân viên phụ trách; cột gồm nhân viên, số lệnh, tổng diện tích, tổng số lượng.
 - Định dạng CSV UTF-8 có BOM và XLSX, mở được bằng LibreOffice.
-- Báo cáo đã chốt không đổi. Mọi sửa sau chốt chỉ ghi nhận lệch, không sửa lại số đã xuất.
+- Sửa lệnh trong 15 ngày ghi nhận lệch ở bản mới; bản cũ giữ nguyên.
 - PrintWork xuất số liệu, không tính lương. Lương do quản lý tính dựa trên nhiều nguồn.
 
 ## Lý do
@@ -131,7 +134,7 @@ Không còn. Các câu về trường sửa trong 15 ngày, xóa hẳn, `min_ver
 
 - **bản ghi lệnh**: một dòng trong `orders`, gồm file, diện tích, số lượng và trạng thái.
 - **bản giao**: một lần đẩy lệnh đã phát hành tới máy của nhân viên in.
-- **chốt báo cáo**: tạo ảnh chụp tháng và chuyển lệnh Done sang Đã báo cáo.
+- **phiên bản báo cáo**: mỗi lần lập hoặc cập nhật báo cáo tháng tạo một bản mới, bản cũ giữ nguyên.
 - **đóng sổ**: gói dữ liệu một khoảng tháng ra khỏi database chính, mở lại để xem read-only.
 - **Đã báo cáo**: trạng thái của lệnh đã nằm trong báo cáo tháng đã chốt.
 - **xóa hẳn**: xóa lệnh và event khỏi database; ảnh chụp báo cáo đã chốt vẫn còn.

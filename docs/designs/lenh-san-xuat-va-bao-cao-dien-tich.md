@@ -62,9 +62,9 @@ Zalo gửi được nội dung xuống xưởng. Cái thiếu là bản ghi có 
 
 ### CUJ 3: Chốt báo cáo tháng
 
-*   **Given**: tháng đã có lệnh Done.
-*   **When**: quản lý hoặc điều phối viên chọn tháng và bấm chốt.
-*   **Then**: các lệnh Done của tháng chuyển sang Đã báo cáo; server lưu ảnh chụp từng lệnh trong `report_lines`; báo cáo nhóm theo nhân viên; export CSV và XLSX khớp ảnh chụp.
+*   **Given**: tháng đã có lệnh Done, lịch báo cáo do văn phòng đặt trong client settings.
+*   **When**: đến lịch, server tự chạy; nếu lịch lỗi hoặc máy tắt, người văn phòng bấm chạy tay.
+*   **Then**: server tạo phiên bản 1 đúng lịch, các lệnh Done của tháng chuyển sang Đã báo cáo, ảnh chụp lưu trong `report_lines`; báo cáo nhóm theo nhân viên; export CSV và XLSX khớp phiên bản mới nhất.
 
 ### CUJ 4: Sửa lệnh sau khi đã báo cáo
 
@@ -117,7 +117,7 @@ SQLite        KDC 88        LDAP 389 (GSSAPI)
 
 *   Một bộ cài duy nhất `PrintWork Client` bằng Qt 5.15 Widgets; cùng REST và WebSocket, cùng màn hình đăng nhập.
 *   Sau đăng nhập, server trả role; client chọn shell theo role, không cho chọn tay. `manager` và `coordinator` vào shell văn phòng, `operator` vào shell xưởng.
-*   **Shell văn phòng:** tạo và phát hành lệnh, đổi trạng thái, xóa lệnh, xem lịch sử, chốt báo cáo, export, đóng sổ và mở gói, quản lý danh mục cho quản lý.
+*   **Shell văn phòng:** tạo và phát hành lệnh, đổi trạng thái, xóa lệnh, xem lịch sử, xem báo cáo và các phiên bản, export, đóng sổ và mở gói, Settings để đặt lịch báo cáo và quản lý danh mục.
 *   **Shell xưởng:** danh sách lệnh, chi tiết, mở đường dẫn, đổi trạng thái.
 *   **Chạy ẩn:** đóng cửa sổ thì thu xuống khay, giữ WebSocket; menu khay có mở cửa sổ, trạng thái, kiểm tra cập nhật, thoát.
 *   **Thông báo:** bật tắt theo máy; bật thì balloon khi lệnh mới hoặc đổi trạng thái.
@@ -162,9 +162,9 @@ SQLite, WAL, mọi thời điểm lưu số nguyên milli-giây UTC.
 *   `devices(id, username, name, last_seen_at, last_acked_seq)`
 *   `sessions(token_hash, username, role, role_checked_at, expires_at)`
 *   `reason_catalog(id, kind, code, label, sort_order, active)` với `kind` là `status` hoặc `delete`
-*   `report_periods(id, period UNIQUE, finalized_at, finalized_by, row_count, total_m2, payload_json)`
-*   `report_lines(report_period_id, order_id, code, assignee_username, assignee_display_name, area_m2, quantity, done_at)`; `order_id` chỉ là giá trị tham chiếu, không đặt khóa ngoại.
-*   `report_deviations(report_period_id, order_id, field, old_value, new_value, reason_label, actor, occurred_at)`; cũng không đặt khóa ngoại.
+*   `report_versions(id, period, version, created_at, created_by, anchor_at, row_count, total_m2)` với `UNIQUE(period, version)`
+*   `report_lines(report_version_id, order_id, code, assignee_username, assignee_display_name, area_m2, quantity, done_at)`; `order_id` chỉ là giá trị tham chiếu, không đặt khóa ngoại.
+*   `report_deviations(report_version_id, order_id, field, old_value, new_value, reason_label, actor, occurred_at)`; cũng không đặt khóa ngoại.
 *   `archive_packages(id, path, period_from, period_to, row_count, checksum, created_by, created_at)` với `UNIQUE(period_from, period_to)`.
 *   `commands(id, command_id UNIQUE, type, order_id, payload_json, actor, applied_at, result)`
 *   `settings(key, value, updated_at, updated_by)`
@@ -267,11 +267,14 @@ Khóa ngoại sang `orders(id)` có `ON DELETE CASCADE`, trừ `report_lines`, `
 
 ### Báo cáo tháng
 
-*   Chốt báo cáo: quản lý hoặc điều phối viên chọn tháng; server lấy các lệnh `done` có `done_at` trong tháng theo giờ Việt Nam, ghi ảnh chụp từng lệnh vào `report_lines`, ghi `report_periods.period` duy nhất, rồi chuyển các lệnh đó sang `reported`. Tháng đã chốt không chốt lại được.
-*   Export đọc `report_lines`, không đọc `orders`; nhóm theo nhân viên, tên lấy từ ảnh chụp.
+*   Người dùng văn phòng đặt lịch báo cáo tháng trong client settings, lưu ở bảng `settings`; server tự chạy theo lịch, tạo phiên bản 1 và ghi `anchor_at`.
+*   Ngày lập bản đầu là mốc cửa sổ 15 ngày; cửa sổ không gia hạn khi có bản mới.
+*   Trong 15 ngày, nếu lệnh trong báo cáo sai lệch thì tạo phiên bản mới: chụp lại toàn bộ tháng với số phiên bản tăng, giữ nguyên các bản cũ, không hủy bản nào. Mỗi bản có ngày giờ lập và người lập.
+*   Quá 15 ngày thì không tạo bản mới, không sửa lệnh, không xóa lệnh.
+*   Export đọc bản mới nhất; xem được các bản cũ.
 *   Cột: nhân viên, số lệnh, tổng diện tích, tổng số lượng.
-*   CSV dùng dấu chấm phẩy phân cách, số thập phân dấu phẩy, quote theo RFC 4180, có BOM; XLSX lưu số thật. Tên file `printwork-report-YYYY-MM.csv` và `.xlsx`.
-*   Sửa trong 15 ngày: mọi trường, kèm lý do; ghi một dòng `report_deviations` mỗi trường đổi; báo cáo đã chốt không đổi.
+*   CSV dùng dấu chấm phẩy phân cách, số thập phân dấu phẩy, quote theo RFC 4180, có BOM; XLSX lưu số thật. Tên file `printwork-report-YYYY-MM-vN.csv` và `.xlsx`.
+*   Sửa lệnh trong 15 ngày ghi `report_deviations` của bản mới; bản cũ giữ nguyên.
 
 ### Đóng sổ
 
@@ -420,7 +423,7 @@ Khóa ngoại sang `orders(id)` có `ON DELETE CASCADE`, trừ `report_lines`, `
 
 #### 14. `server/src/config.rs` (Create)
 
-*   **Proposed Changes**: Đọc TOML lúc khởi động và cung cấp getter; không ghi cấu hình lúc chạy, không có màn hình Settings cho cấu hình.
+*   **Proposed Changes**: Đọc TOML lúc khởi động và cung cấp getter; không ghi cấu hình lúc chạy; lịch báo cáo lưu bảng `settings`, sửa qua `update_settings` bởi người văn phòng.
 
 #### 15. `scripts/backup/printwork-dump.sh` (Create)
 
@@ -472,7 +475,7 @@ Khóa ngoại sang `orders(id)` có `ON DELETE CASCADE`, trừ `report_lines`, `
 
 #### 27. `apps/client/src/SettingsWindow.h`, `.cpp` (Create)
 
-*   **Proposed Changes**: Danh mục lý do, máy in, vật liệu và post-process: thêm, sửa, ẩn, đổi thứ tự, khôi phục mặc định; chỉ manager.
+*   **Proposed Changes**: Đặt lịch báo cáo tháng, chạy tay, xem các phiên bản, quản lý danh mục lý do, máy in, vật liệu, post-process; lịch và danh mục cho office, riêng danh mục chỉ manager.
 
 #### 28. `apps/client/src/ReasonInput.h`, `.cpp` (Create)
 
@@ -529,7 +532,8 @@ Khóa ngoại sang `orders(id)` có `ON DELETE CASCADE`, trừ `report_lines`, `
 *   **Build**: `cargo build --workspace`, `cmake --build build`, build lại trong Dockerfile.
 *   **Unit**: máy trạng thái bốn giá trị; chặn xóa lệnh đã báo cáo quá 15 ngày; khóa sửa sau 15 ngày; seed reason.
 *   **Kích thước**: `min(dài, rộng)` vượt khổ máy in thì báo lỗi; lọc vật liệu theo máy in và ngược lại; diện tích khớp công thức.
-*   **Report**: chốt tháng theo `done_at` giờ Việt Nam; `period` trùng bị chặn; export đọc `report_lines`; sửa sau chốt không đổi báo cáo nhưng ghi `report_deviations`.
+*   **Report versions**: bản 1 tự chạy theo lịch; trong 15 ngày tạo được bản 2, 3; bản cũ giữ nguyên; quá 15 ngày bị chặn; `anchor_at` lấy từ bản 1.
+*   **Report**: chốt tháng theo `done_at` giờ Việt Nam; export đọc `report_lines` của bản mới nhất; sửa sau chốt ghi `report_deviations`.
 *   **Delete**: xóa lệnh báo cảnh báo khi đã vào báo cáo; quá 15 ngày bị chặn; chỉ office xóa được; audit ghi đủ.
 *   **Đóng sổ**: gói đúng khoảng tháng, checksum khớp, dòng bị xóa khỏi database chính; lệnh `reported` còn trong 15 ngày không bị đóng gói; mở gói xem được read-only; lỗi giữa đường thì không mất dòng.
 *   **Command**: retry cùng `command_id` không sinh hai event; `expected_status` lệch trả 409.
