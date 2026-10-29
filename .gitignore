@@ -15,6 +15,7 @@ node_modules/
 graphify-out/
 
 # Test and build output
+target/
 .playwright/
 playwright-report/
 blob-report/
