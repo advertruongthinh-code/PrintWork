@@ -115,7 +115,7 @@ DSM reverse proxy (443, chứng chỉ wildcard)
         v
 Container: printwork-server (Rust, axum)
     |            |             |
-SQLite        KDC 88        LDAP 389 (GSSAPI)
+SQLite        KDC 88        AD LDAP 389 (GSSAPI)
 /data         (NAS)         (NAS)
 ```
 
@@ -143,7 +143,7 @@ SQLite        KDC 88        LDAP 389 (GSSAPI)
 
 1.  Client gửi `POST /api/login` với username và password qua TLS.
 2.  Server gửi AS-REQ tới KDC bằng mật khẩu người dùng để xác thực, giữ TGT trong bộ nhớ. Đường đã đo là `krb5_get_init_creds_password` của libkrb5; `libgssapi` chỉ dùng cho bind LDAP, không tự gửi AS-REQ bằng mật khẩu. Server đếm số lần sai theo tài khoản và chặn sau ngưỡng cấu hình, không tự retry, để không làm khóa tài khoản AD.
-3.  Server bind LDAP bằng GSSAPI. Giai đoạn đầu dùng TGT của chính người dùng vì `printwork-svc` đã tắt; khi tạo lại keytab thì đổi sang bind dịch vụ với `printwork-svc`. Client LDAP phải tắt canonicalization của SASL (`SASL_NOCANON on` với OpenLDAP), nếu không nó xin ticket cho `ldap/<IP>` thay vì `ldap/nas.adver-tt.local` và bind thất bại.
+3.  Server bind AD qua giao thức LDAP v3 bằng GSSAPI. Giai đoạn đầu dùng TGT của chính người dùng vì `printwork-svc` đã tắt; khi tạo lại keytab thì đổi sang bind dịch vụ với `printwork-svc`. Client LDAP phải tắt canonicalization của SASL (`SASL_NOCANON on` với OpenLDAP), nếu không nó xin ticket cho `ldap/<IP>` thay vì `ldap/nas.adver-tt.local` và bind thất bại. Tìm user theo `sAMAccountName`, không dùng `uid` hay `cn`.
 4.  Server lấy OU đầu tiên trong DN, ánh xạ role; OU lạ bị từ chối.
 5.  Server cấp token ngẫu nhiên, lưu hash trong `sessions` kèm role, `role_checked_at`, hạn.
 6.  Mỗi command tra lại OU ở mỗi command, không cache; directory là nguồn sự thật, LDAP lỗi thì trả 503.
