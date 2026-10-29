@@ -288,7 +288,7 @@ SQLite, WAL, mọi thời điểm lưu số nguyên milli-giây UTC.
 
 *   Quản lý và điều phối viên chọn khoảng tháng A đến B và bấm đóng sổ.
 *   Lệnh `done` vào gói theo tháng `done_at`; lệnh `cancelled` theo tháng tạo.
-*   Chỉ đóng gói tháng đã kết thúc; tháng thiếu báo cáo thì tạo báo cáo bù trước khi đóng.
+*   Đóng sổ tự do theo khoảng tháng, nhưng không được chạm tháng hiện tại: khoảng phải kết thúc trước ngày đầu tháng hiện tại. Ví dụ đang ở tháng 10 thì đóng được đến 30/09 và lùi về trước.
 *   Mỗi khoảng tháng chỉ đóng gói một lần, phải trọn vẹn và không chồng lấn với khoảng đã đóng: nếu trong khoảng còn lệnh chưa đủ điều kiện hoặc giao với gói cũ thì từ chối cả khoảng.
 *   Gói là ZIP chứa `archive.sqlite`, `manifest.json` và checksum SHA-256 của `archive.sqlite`; checksum lưu trong manifest và cột `checksum`. Tên `printwork-YYYY-MM_YYYY-MM.zip`, lưu trong `Setup/PrintWork/backup/archive/` để Hyper Backup phủ tới.
 *   Mỗi lần đóng sổ ghi `archive_packages` và `audit.log`.
@@ -367,7 +367,6 @@ SQLite, WAL, mọi thời điểm lưu số nguyên milli-giây UTC.
 
 *   **Dashboard và biểu đồ.**
 *   **Lịch sử xóa** cho quản lý đối soát.
-*   **Sửa nội dung sau phát hành** nếu cần.
 
 ---
 
@@ -567,6 +566,7 @@ SQLite, WAL, mọi thời điểm lưu số nguyên milli-giây UTC.
 *   **xuất số liệu thủ công**: bản `manual` theo khoảng ngày, chỉ đọc, không đổi trạng thái lệnh.
 *   **reason catalog**: danh mục lý do do quản lý sửa, có seed mặc định.
 *   **Lô 1**: giai đoạn dựng hạ tầng trên NAS trước khi viết code.
+
 
 
 
