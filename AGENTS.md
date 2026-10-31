@@ -50,12 +50,12 @@ Phải hỏi trước:
 
 ## Khảo sát codebase
 
-- Cloud Graphify là nguồn đầu tiên; Local OSS là fallback khi cloud lỗi, hết quota, thiếu tool, index lệch, dữ liệu nhạy cảm, hoặc owner chỉ định local. Owner chỉ định cloud thì không tự fallback; báo lỗi.
-- Dùng Graphify trước grep hoặc đọc file cho định nghĩa symbol, call, dependency, test, blast radius. Grep/read chỉ cho literal, comment, file không index, hoặc file đã định vị.
-- Trước cloud: so `graph_stats.freshness.commit` với HEAD. Lệch hoặc `not_started`: cloud là snapshot cũ; dùng local cho code hiện tại.
-- Trước local: chạy `graphify update`; không dựa vào fingerprint.
-- Thử cloud một lần mỗi survey; lỗi thì dùng local cho phần còn lại, trừ khi owner yêu cầu thử lại. Ghi nguồn, commit và lý do fallback.
-- Cloud gửi code ra ngoài máy; chỉ dùng cho repo owner cho phép.
+- Graphify local là nguồn duy nhất cho khảo sát cấu trúc codebase: symbol, call, dependency, test và blast radius. Không kết nối hoặc cài lại Graphify Cloud.
+- Trước query: chạy `pwsh -File scripts/tooling/invoke-graphify.ps1 query "<câu hỏi>"` hoặc `graphify update`; log của wrapper phải xác nhận graph cấu trúc mới.
+- Sau Graphify, dùng Serena để chốt symbol, reference, diagnostics và edit trên working tree.
+- Grep/read chỉ cho literal, comment, file không index, hoặc file đã được Graphify/Serena chỉ ra.
+- Graphify lỗi hoặc graph không cập nhật được thì dừng survey và báo lỗi; không dùng snapshot cũ như fact.
+- Không gửi dữ liệu project ra ngoài máy.
 
 ## Khi nào một việc xong
 
@@ -91,9 +91,7 @@ Gate đạt khi exit 0. Không sửa test để né lỗi; nếu hợp đồng �
 
 ## Chú giải thuật ngữ
 
-- **cloud**: Graphify Cloud MCP, graph index trên snapshot GitHub.
 - **design**: tài liệu thiết kế được owner duyệt trước khi code.
-- **fallback**: chuyển sang local khi cloud lỗi, lệch hoặc thiếu.
 - **gate**: bước kiểm chứng bắt buộc.
 - **handoff**: đoạn bàn giao để agent khác tiếp việc.
 - **local**: Graphify OSS chạy trên working tree.
@@ -101,4 +99,5 @@ Gate đạt khi exit 0. Không sửa test để né lỗi; nếu hợp đồng �
 - **plan**: danh sách bước và điều kiện đạt cho một việc có hậu quả hoặc bất định, không chỉ việc lớn.
 - **playbook**: bảng chọn nguồn, tool và skill cho agent.
 - **source**: nguồn của một kết luận, kèm commit hoặc trạng thái dirty.
+- **watcher**: tiến trình nền cập nhật graph khi file thay đổi.
 - **vết**: dấu để truy lại việc đã làm, thường là commit.

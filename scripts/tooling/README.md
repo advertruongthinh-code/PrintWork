@@ -2,7 +2,7 @@
 
 ## Overview
 
-`scripts/tooling` là bộ script vận hành repository PrintWork: cài hook và đồng bộ ngôn ngữ Serena (`bootstrap.ps1`), kiểm tra môi trường (`doctor.ps1`), chạy gate (`verify.ps1`), theo dõi Graphify (cập nhật cấu trúc, độ mới, watcher, hook, MCP Cloud) và đồng bộ danh sách language server của Serena. Script chạy bằng PowerShell 7 và Python toàn cục; không có application code sản phẩm trong thư mục này.
+`scripts/tooling` là bộ script vận hành repository PrintWork: cài hook và đồng bộ ngôn ngữ Serena (`bootstrap.ps1`), kiểm tra môi trường (`doctor.ps1`), chạy gate (`verify.ps1`), theo dõi Graphify local (cập nhật cấu trúc, độ mới, watcher và hook) và đồng bộ danh sách language server của Serena. Script chạy bằng PowerShell 7 và Python toàn cục; không có application code sản phẩm trong thư mục này.
 
 ## Interface
 
@@ -19,7 +19,7 @@ Các script PowerShell:
 | `watch-graphify.ps1` | Không tham số | Chạy `graphify watch` trên project root |
 | `graphify-git-hooks.ps1` | `-Action install\|status\|uninstall` | Gọi `graphify hook <action>` trong project root |
 | `graphify-freshness.ps1` | `Get-GraphifyStatePath`, `Get-GraphifyStructuralFingerprint`, `Get-StoredGraphifyFingerprint`, `Set-StoredGraphifyFingerprint`, `Test-GraphifyStructuralUpdateRequired`, `Invoke-GraphifyStructuralUpdate`, `Get-GraphifySemanticStatus` | Tính fingerprint, quyết định cập nhật, ghi log và đọc trạng thái semantic |
-| `graphify-cloud-mcp.ps1` | `-Log` | Khởi chạy `mcp-remote` tới Graphify Cloud qua Node, fallback `npx mcp-remote@0.15.2` |
+| `graphify-cloud-mcp.ps1` | `-Log` | Mã chẩn đoán lịch sử cho Graphify Cloud; không đăng ký và không gọi |
 | `sync-serena-languages.ps1` | `-Check`, `-Apply`, `-Watch`, `-SkipHealthCheck` | Chuyển tham số sang `serena_sync.py` |
 
 Các script Python:
@@ -30,7 +30,7 @@ Các script Python:
 | `graphify-semantic-status.py` | `main` | Gọi `graphify.detect.detect_incremental` với `kind="semantic"` và in JSON các file chờ xử lý |
 | `graphify_mcp_smoke.py` | `main`, `run` | Khởi tạo MCP Graphify qua `mcp.ps1 graphify`, yêu cầu tool `graph_stats` |
 | `serena_mcp_smoke.py` | `main`, `run` | Khởi tạo MCP Serena qua `mcp.ps1 serena` và in tên server, số tool |
-| `graphify_protocol_proxy.py` | `Proxy`, `main` | Proxy stdio MCP ghim giao thức `2025-06-18`, chuyển tiếp tool call tới `mcp-remote` |
+| `graphify_protocol_proxy.py` | `Proxy`, `main` | Proxy stdio lịch sử ghim MCP `2025-06-18`; không dùng trong routing hiện tại |
 
 Dữ liệu và thư mục phụ:
 
@@ -59,7 +59,7 @@ Dữ liệu và thư mục phụ:
 - Chạy tiến trình con: `graphify update`, `graphify watch`, `graphify hook`, `serena project health-check`, Python toàn cục và `node`.
 - Đặt biến môi trường tiến trình `SERENA_HOME`, `SERENA_EXE`, `PYTHONUTF8`, `PATH` và các biến `GIT_CONFIG_*` cho `safe.directory`.
 - `check-updates.ps1 -Online` gọi `git ls-remote <url> HEAD` cho từng repository trong `tooling-versions.json`.
-- `graphify-cloud-mcp.ps1` và proxy mở kết nối Graphify Cloud qua `mcp-remote`, ghi log vào `E:\PrintWork\.tooling\logs\`.
+- `graphify-cloud-mcp.ps1` và proxy là mã lịch sử; routing hiện tại không khởi chạy chúng.
 - `Push-Location`/`Pop-Location` đổi thư mục hiện tại trong phạm vi script; `doctor.ps1` và `invoke-graphify.ps1` chạy lệnh trong project root.
 
 ## Verification

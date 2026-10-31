@@ -4,62 +4,64 @@ Cách chọn nguồn, tool và skill cho PrintWork. Rule ngắn ở [AGENTS](../
 
 ## 1. Thứ tự nguồn
 
-1. Graphify Cloud là nguồn đầu tiên cho câu hỏi đã có trong graph index: định nghĩa symbol, call, dependency, test, blast radius, purpose và docs.
-2. Graphify Local OSS là fallback khi cloud lỗi, hết quota, index lệch HEAD, thiếu tool, câu hỏi chạm code chưa commit, hoặc owner chỉ định local. Owner chỉ định cloud thì thử cloud; lỗi thì báo, không tự fallback.
-3. Serena chốt symbol, reference, diagnostics và edit trên working tree.
-4. `grep` hoặc đọc file chỉ cho literal string, comment, file không được index, hoặc file đã được Graphify/Serena chỉ ra.
+1. Graphify local cho câu hỏi graph-modeled: định nghĩa symbol, call, dependency, test, blast radius, purpose và docs.
+2. Serena để chốt symbol, reference, diagnostics và edit trên working tree.
+3. `rg` hoặc đọc file chỉ cho literal string, comment, file không được index, hoặc file đã được Graphify/Serena chỉ ra.
 
-Không dùng `grep` trước Graphify cho câu hỏi mà graph đã mô hình. Không dùng cloud cho code chưa commit. Thử cloud một lần mỗi survey; lỗi thì local cho phần còn lại, trừ khi owner yêu cầu thử lại.
+Graphify Cloud đã bị gỡ khỏi Codex và Claude. Không kết nối, gọi hoặc cài lại. Không dùng `rg` trước Graphify cho câu hỏi mà local graph đã mô hình.
 
-## 2. Ba nguồn
+Trước mỗi survey Graphify:
+
+```powershell
+pwsh -File scripts/tooling/invoke-graphify.ps1 query "<câu hỏi>"
+```
+
+Wrapper cập nhật graph cấu trúc, báo số file chờ semantic rồi mới query. Structural update lỗi hoặc trả `fresh = false` thì dừng và báo lỗi; không dùng graph cũ như fact.
+
+## 2. Nguồn cục bộ
 
 | Nguồn | Thấy gì | Freshness | Dùng cho |
 | --- | --- | --- | --- |
-| Cloud MCP | Snapshot GitHub, 27 tool | Index theo push; Free 10 build/repo/ngày; không thấy uncommitted | Purpose, docs, repo-wide, memory, impact, test |
-| Local MCP/CLI | Working tree, 10 tool MCP + CLI, graph đầy đủ hơn | `graphify update`; hook local; không tự cập nhật cloud | Code chưa commit, graph đầy đủ hơn, PR dashboard |
+| Graphify local | Working tree, 10 MCP tool và CLI | Wrapper `graphify update`; watcher ẩn theo từng repo | Purpose, docs, symbol, call, dependency, test, blast radius |
 | Serena | LSP trên working tree, 23 tool active | LSP hiện tại; diagnostics | Symbol, reference, rename, edit |
+| chrome-devtools | Chromium thật, 32 tool | Runtime hiện tại | UI, console, network, performance |
 
-## 3. Fallback
+Wrapper `C:\Users\halal\.codex\tooling\bin\mcp.ps1` bật watcher Graphify ẩn khi MCP local khởi động. Watcher dùng cho repo có `graphify-out/` hoặc `.graphifyignore`, ghi PID vào `graphify-out/.watch.pid`, chạy đến khi tắt máy. MCP nạp lại `graph.json`, thường trễ khoảng 30 giây sau khi lưu. Trước query vẫn chạy update qua wrapper để chốt freshness.
+
+## 3. Khi một nguồn lỗi
 
 | Trigger | Hành động |
 | --- | --- |
-| Cloud 401, timeout, 5xx, 429 | Fallback local; ghi lý do |
-| Cloud hết quota hoặc repo `not_started` | Fallback local |
-| Cloud trả `grounded=false` hoặc không có node liên quan | Fallback local; ghi lý do |
-| `graph_stats.freshness.commit` khác HEAD | Cloud là snapshot cũ; local cho code hiện tại |
-| Tool cloud không có | Dùng local tương ứng, hoặc Serena |
-| Code chưa commit, dữ liệu nhạy cảm | Local hoặc Serena; không cloud |
-| Owner chỉ định local | Bỏ cloud, dùng local |
-| Owner chỉ định cloud | Thử cloud; lỗi thì báo, không tự fallback |
-| Cloud tool call lỗi `resultType` hoặc proxy lỗi | Local trong DSH; kiểm log proxy |
-| Local update/guard fail | Dừng, báo lỗi; không đoán |
-| Cả cloud và local fail | Báo nguyên văn lỗi; không dùng snapshot cũ như fact |
+| Graphify update hoặc guard lỗi | Dừng, báo nguyên văn lỗi; không chuyển sang graph cũ |
+| Graphify không có node liên quan | Dùng Serena hoặc `rg`, ghi rõ graph không định vị được |
+| Serena diagnostics lỗi | Đọc log và source liên quan; không đoán symbol |
+| Claude Serena không có `get_current_config` | Dùng `find_symbol` để kiểm handshake và context |
+| chrome-devtools không mở được | Đọc log tại `C:\Users\halal\.codex\tooling\logs\chrome-devtools-mcp.log` |
+| Cả Graphify và Serena lỗi | Dừng survey, báo lỗi; không dựng kết luận từ snapshot |
 
-Trước local: chạy `graphify update E:\PrintWork`, không dựa vào `fingerprint.txt`. Hook local 4/4 chỉ giữ local graph; hook không cập nhật cloud.
+## 4. Graphify trước, Serena chốt
 
-## 4. Graphify trước grep, Serena chốt
-
-Graphify mô hình call, dependency và test. Dùng trước khi grep hoặc đọc file cho:
+Graphify mô hình call, dependency và test. Dùng trước khi `rg` hoặc đọc file cho:
 
 - Tìm nơi định nghĩa symbol, function hoặc class.
 - Hiểu một hành vi được xử lý ở đâu.
-- Tìm caller, callee.
+- Tìm caller và callee.
 - Đo blast radius và test liên quan.
-- Xem dependency/dependent của một file.
+- Xem dependency hoặc dependent của một file.
 
 Sau khi Graphify trả ứng viên:
 
-1. Kiểm cloud: `graph_stats.freshness.commit` với HEAD.
-2. Graphify Cloud: `graphify_find`, `search`, `query_graph`.
-3. Serena: `find_symbol`, `get_symbols_overview`, `find_referencing_symbols`, `get_diagnostics_for_file`.
-4. Sửa bằng Serena hoặc edit; chạy test/gate.
-5. Nếu cloud lệch hoặc lỗi: local Graphify, rồi Serena; ghi nguồn.
+1. Local Graphify: `query`, `path`, `explain`, `get_node`, `get_neighbors`.
+2. Serena: `find_symbol`, `get_symbols_overview`, `find_referencing_symbols`, `get_diagnostics_for_file`.
+3. Sửa bằng Serena hoặc edit.
+4. Chạy test và gate.
+5. Ghi nguồn local, trạng thái dirty và giới hạn của graph.
 
 Gặp lệch: Serena thắng về vị trí symbol; Graphify thắng về quan hệ; đọc source nếu vẫn lệch. Không dùng degree làm proof.
 
 ## 5. Skill routing
 
-Kho hiện có 66 skill top-level: 25 lõi, 22 style, 12 chuyên biệt, 7 EGM; thêm 9 file trong bundle `synced/`. Mọi skill thuộc một nhóm dưới đây; không nạp tất cả.
+Kho hiện có 66 skill top-level: 59 base và 7 EGM. Ngoài ra có 9 file trong bundle `synced/`; đây không phải skill top-level. Mọi skill thuộc một nhóm dưới đây; không nạp tất cả.
 
 | Nhóm | Skill | Trigger |
 | --- | --- | --- |
@@ -69,7 +71,7 @@ Kho hiện có 66 skill top-level: 25 lõi, 22 style, 12 chuyên biệt, 7 EGM; 
 | Verify, debug | `verify-and-stop`, `browser-testing-with-devtools`, `debugging-and-error-recovery`, `investigate-first` | Gate, UI thật, lỗi chưa rõ |
 | Review | `code-review-and-quality`, `code-simplification`, `security-and-hardening`, `performance-optimization`, `constraint-driven-development` | Trước merge, chạm auth/input/hiệu năng |
 | Ship, ops | `git-workflow-and-versioning`, `documentation-and-adrs`, `migration`, `deprecation-and-migration`, `shipping-and-launch`, `observability-and-instrumentation` | Commit, ADR, schema, deploy |
-| Style | `ponytail` ultra, `caveman`/`ultracave`, `i-have-adhd`, các biến thể `ponytail-*`, `caveman-*` | Code: ponytail ultra; caveman chỉ khi owner yêu cầu; ADHD chỉ khi nói chuyện với owner |
+| Style | `ponytail` ultra, `caveman`, `i-have-adhd`, các biến thể `ponytail-*`, `caveman-*` | Code: ponytail ultra; caveman chỉ khi owner yêu cầu; ADHD chỉ khi nói chuyện với owner |
 | Chuyên biệt, nghỉ | `graphify`, `cavecrew`, `lean-build`, `safe-refactor`, `surgical-patch`, `kie-*`, `office`, `impeccable`, 9 bundle `synced/` | Dùng đúng việc; mặc định nghỉ |
 
 Luật: tối đa 1 meta + 1 việc + 1 review; repo thắng skill; EGM do owner bật; không nạp style mặc định ngoài phạm vi trên.
@@ -78,75 +80,82 @@ Luật: tối đa 1 meta + 1 việc + 1 review; repo thắng skill; EGM do owner
 
 | Pack | Đã cài | Dùng |
 | --- | --- | --- |
-| addyosmani/agent-skills | 25/25; `using-agent-skills` upstream; 4 persona | Define, plan, build, verify, review, ship |
-| google/elephant-goldfish-model | 7/7; Codex plugin 0.1.0; DSH junction; Claude plugin `egm@egm` 0.1.0 | Design: brainstorm, draft, review |
+| addyosmani/agent-skills | 25/25; `using-agent-skills` upstream; 4 persona; commit ghim `aeac41d` | Define, plan, build, verify, review, ship |
+| google/elephant-goldfish-model | 7/7; Codex plugin 0.1.0; Claude plugin `egm@egm` 0.1.0 | Design: brainstorm, draft, review |
 
 - Design: `interview-me` hoặc `idea-refine` nạp brief, rồi EGM. Không dùng `spec-driven-development` cho cùng design.
 - Code: `incremental-implementation`, `test-driven-development`; EGM review không thay code review.
 - Cap 1 meta + 1 phase + 1 review; EGM chạy theo chuỗi.
 - `ci-cd-and-automation` đã cài; chỉ dùng khi có CI. Persona ở `~/.agents/personas/addyosmani`.
+- Impeccable 4.8.0, engine 0.1.18. Với thay đổi UI thấy được, chạy `impeccable detect`.
 
 ## 6. MCP routing
 
-Cloud có 27 tool; local có 10; Serena 23 active; chrome-devtools 32. Tên tool lấy từ server tại runtime.
+Local có 10 Graphify tool; Serena có 23 active; chrome-devtools có 32. Tên tool lấy từ server tại runtime.
 
-| Việc | Cloud | Local | Serena hoặc chrome |
+| Việc | Graphify local | Serena hoặc chrome |
+| --- | --- | --- |
+| Purpose, docs | `query_graph`, đọc docs | `find_symbol` nếu là code |
+| Định nghĩa symbol | `get_node`, `query_graph` | `find_symbol` |
+| Cách hoạt động | `query_graph` | `get_symbols_overview` |
+| Caller, callee | `get_neighbors`, `query_graph` | `find_referencing_symbols` |
+| Impact, test | `graphify affected` qua CLI | `find_referencing_symbols` |
+| File dependency | `query_graph`, `explain` | `get_symbols_overview` |
+| Reference | Không có tương đương | `find_referencing_symbols` |
+| UI thật | Không | chrome-devtools |
+| Literal, comment | Không | `rg` hoặc read |
+
+Tên server theo client:
+
+| Client | Local Graphify | Serena | chrome-devtools |
 | --- | --- | --- | --- |
-| Purpose, docs | `search`, `fetch`, `query_graph` | `query_graph`, đọc docs | `find_symbol` nếu là code |
-| Định nghĩa symbol | `graphify_find`, `search`, `graphify_node` | `get_node`, `query_graph` | `find_symbol` |
-| Cách hoạt động | `query_graph` | `query_graph` | `get_symbols_overview` |
-| Caller, callee | `graphify_callers`, `graphify_callees` | `get_neighbors`, `query_graph` | `find_referencing_symbols` |
-| Impact, test | `graphify_impact`, `impact_and_risk`, `graphify_tests_for` | `graphify affected` qua CLI | `find_referencing_symbols` |
-| File dependency | `graphify_file_neighbors`, `graphify_imports_exports` | `query_graph`, `explain` | `get_symbols_overview` |
-| Reference | `graphify_references` | Không có tương đương | `find_referencing_symbols` |
-| Memory | `recall`, `remember`, `memories_about` | Không có | Không |
-| PR, community | Không có PR; `graph_stats` | `list_prs`, `get_pr_impact`, `triage_prs`, `get_community`, `god_nodes` | Không |
-| UI thật | Không | Không | chrome-devtools |
-| Literal, comment | Không | Không | `grep`, `read` |
+| DSH | `mcp__graphify__*` | `mcp__serena__*` | `mcp__chrome-devtools__*` |
+| Codex | `graphify/<tool>` | `serena/<tool>` | `chrome-devtools/<tool>` |
+| Claude | `graphify/<tool>` | `serena/<tool>` | `chrome-devtools/<tool>` |
+
+Codex dùng wrapper và có watcher local. Claude đăng ký `chrome-devtools` trực tiếp bằng Node với `--headless`, `--isolated` và log riêng để không cướp focus. Không claim tool chạy được nếu call fail.
 
 ## 7. Capability check
 
 | Thành phần | Cách kiểm | Hiện tại |
 | --- | --- | --- |
-| Cloud MCP | `list_workspaces`, `list_repositories`, `graph_stats` | 27 tool; Codex và DSH gọi được; DSH qua protocol proxy 2025-06-18 |
-| Local MCP | `graphify_mcp_smoke.py --launcher mcp.ps1` | 10 tool; Codex `graphify` gọi được |
-| Serena | `get_current_config`, doctor handshake | 23 tool active |
+| Local Graphify | `graphify_mcp_smoke.py --launcher mcp.ps1` | 10 tool; Codex và Claude gọi được |
+| Serena | `find_symbol`, doctor handshake | 23 tool active; Claude dùng context `claude-code` |
 | Chrome | `list_pages` | 32 tool; trang `about:blank` |
-| Skill | đếm `SKILL.md` top-level | 66 top-level; Codex 75; Claude 48, chỉ 32/59 base nạp được (kiểm 31/10); 4 persona |
+| Skill base | đếm `SKILL.md` top-level | 59/59; Codex và Claude đều dùng được |
+| EGM | plugin và skill count | 0.1.0; 7/7 trên PC, môi trường cloud không cài |
 | Gate | `pwsh -File scripts/tooling/verify.ps1` | exit 0 |
 
-Tên tool theo client:
+Wrapper tự nạp `graphify-out/graph.json` sau watcher update. Local graph hiện có hơn 1.000 node và có thể cũ hơn file đang sửa cho tới lần update kế tiếp. Semantics là opt-in; pending semantic không chặn structural query.
 
-| Client | Cloud | Local |
-| --- | --- | --- |
-| DSH | `mcp__graphify-cloud__*` | `mcp__graphify__*` |
-| Codex, Claude | `graphify-cloud/<tool>` | `graphify/<tool>` |
+## 8. Dữ liệu và công cụ đã bỏ
 
-Khi hai server cùng có tool như `graph_stats`, gọi kèm tên server; không để model tự chọn. DSH cloud chạy qua `graphify_protocol_proxy.py` (handshake 2025-06-18); nếu proxy lỗi, fallback local và đọc `.tooling/logs/graphify-protocol-proxy.log`. Không claim tool chạy được nếu call fail.
-
-## 8. Chi phí và dữ liệu
-
-- Cloud Free: $0; 3 repo, 25.000 node/repo, 10 push build/repo/ngày, 15 PR review/tháng, 1 verification/ngày.
-- Local OSS: $0; không giới hạn repo/node; tốn CPU và thời gian bảo trì.
-- Pro $10/tháng trả năm chỉ khi vượt 10 push/ngày, quá 3 repo, hoặc cần deep docs.
-- Cloud gửi code ra ngoài máy; chỉ dùng cho repo owner đã cho phép. Dữ liệu nhạy cảm ở local.
-- WIP dùng local; chỉ push khi sẵn sàng để cloud build, tránh đốt 10 build/ngày.
+- Graphify local miễn phí và không gửi dữ liệu project ra ngoài máy.
+- Semantic extraction chỉ chạy khi owner yêu cầu rõ.
+- Graphify Cloud đã bị gỡ khỏi `~/.claude.json` và `~/.codex/config.toml`; backup cấu hình Codex là `config.toml.bak-20261031`. Không cài lại.
+- Caveman chỉ còn skill. Không cài CLI `@caveman-ai/cli`, MCP `caveman`, `caveman-browse` hoặc `cavemem`.
+- `caveman-learn` không dùng được phần `caveman mem`.
+- Không gỡ khối watcher Graphify trong wrapper nếu owner chưa yêu cầu.
 
 ## 9. Evidence
 
 Mỗi kết luận ghi nguồn:
 
-- `source=cloud commit=013d564`
-- `source=local dirty=true`
+- `source=graphify-local dirty=true`
 - `source=serena`
-- `source=cloud fallback=local reason=stale`
+- `source=chrome`
+- `source=graphify-local reason=no-node`
 
-Handoff cuối phiên ghi tool đã dùng, nguồn, commit, gate và phần chưa làm.
+Handoff cuối phiên ghi tool đã dùng, freshness, commit, gate và phần chưa làm.
 
 ## Chú giải thuật ngữ
 
-- **cloud**: Graphify Cloud MCP, graph index trên snapshot GitHub.
-- **fallback**: chuyển sang local khi cloud lỗi, lệch hoặc thiếu.
+- **blast radius**: phạm vi thành phần có thể bị ảnh hưởng.
+- **freshness**: mức khớp giữa graph và working tree tại thời điểm query.
+- **gate**: bước kiểm chứng bắt buộc.
 - **local**: Graphify OSS chạy trên working tree.
+- **MCP**: giao thức nối agent với công cụ ngoài.
 - **playbook**: bảng chọn nguồn, tool và skill cho agent.
-- **source**: nguồn của một kết luận, kèm commit hoặc trạng thái dirty.
+- **semantic extraction**: bước Graphify xử lý tài liệu, paper và ảnh bằng mô hình; mặc định tắt.
+- **source**: nguồn của một kết luận, kèm trạng thái working tree.
+- **watcher**: tiến trình nền cập nhật graph khi file thay đổi.

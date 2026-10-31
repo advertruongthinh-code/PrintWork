@@ -1,6 +1,8 @@
 {
   "schema": 1,
   "priority": [
+    "rust",
+    "cpp",
     "typescript",
     "python",
     "powershell",
@@ -13,6 +15,15 @@
     "bash"
   ],
   "extensions": {
+    ".rs": "rust",
+    ".c": "cpp",
+    ".cc": "cpp",
+    ".cpp": "cpp",
+    ".cxx": "cpp",
+    ".h": "cpp",
+    ".hh": "cpp",
+    ".hpp": "cpp",
+    ".hxx": "cpp",
     ".ps1": "powershell",
     ".psm1": "powershell",
     ".psd1": "powershell",

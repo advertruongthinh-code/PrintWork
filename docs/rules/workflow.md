@@ -86,27 +86,25 @@ Chỉ giữ các bước có artifact trong repo này.
 | Graphify | `mcp__graphify__*` ở DSH, `graphify` ở Codex và Claude | 0.9.97 |
 | Serena | `mcp__serena__*` | 2.1.0 |
 | chrome-devtools | `mcp__chrome-devtools__*` | 1.12.0 |
-| Kho skill | `C:\Users\halal\.agents\skills` | 65 skill |
+| Impeccable | skill và engine dùng chung | 4.8.0; engine 0.1.18 |
+| Kho skill | `C:\Users\halal\.agents\skills` | 59 base, 7 EGM |
 
 Không cài thêm MCP hay runtime cho project. Sửa file global phải hỏi owner.
 
 ## Dùng tool nào
 
-1. Cloud Graphify trước: câu hỏi graph-modeled về symbol, call, dependency, test, blast radius, purpose hoặc docs. Kiểm `graph_stats.freshness.commit` trước khi tin.
-2. Local Graphify: fallback khi cloud lỗi, hết quota, index lệch, thiếu tool, câu hỏi chạm code chưa commit, hoặc owner chỉ định local. Chạy `graphify update` trước. Owner chỉ định cloud thì thử cloud, lỗi thì báo, không tự fallback.
-3. Serena: chốt symbol, reference, diagnostics và edit sau khi Graphify chỉ ra file.
-4. Chrome: UI thật.
-5. Grep/read: literal, comment, file không index, hoặc file đã định vị.
+1. Local Graphify: câu hỏi graph-modeled về symbol, call, dependency, test, blast radius, purpose hoặc docs. Chạy `graphify update` trước query; không dùng Graphify Cloud.
+2. Serena: chốt symbol, reference, diagnostics và edit sau khi Graphify chỉ ra file.
+3. Chrome: UI thật.
+4. Grep/read: literal, comment, file không index, hoặc file đã định vị.
 
-Chi tiết và bảng fallback ở [agent-playbook](../operations/agent-playbook.md).
+Chi tiết ở [agent-playbook](../operations/agent-playbook.md).
 
 ## Chú giải thuật ngữ
 
 - **blast radius**: phạm vi thành phần có thể bị ảnh hưởng.
-- **cloud**: Graphify Cloud MCP, graph index trên snapshot GitHub.
 - **design**: tài liệu thiết kế được owner duyệt.
 - **điểm dừng**: điều kiện buộc dừng và báo owner thay vì làm tiếp.
-- **fallback**: chuyển sang local khi cloud lỗi, lệch hoặc thiếu.
 - **LOC**: số dòng đổi (added + removed), chỉ là tín hiệu effort.
 - **local**: Graphify OSS chạy trên working tree.
 - **MCP**: giao thức nối agent với công cụ ngoài.

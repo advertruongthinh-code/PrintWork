@@ -7,11 +7,23 @@ $project = Get-Content -LiteralPath (Join-Path $root ".serena\project.yml") -Raw
 $sync = Get-Content -LiteralPath (Join-Path $root "scripts\tooling\sync-serena-languages.ps1") -Raw
 $doctor = Get-Content -LiteralPath (Join-Path $root "scripts\tooling\doctor.ps1") -Raw
 
-if ($map.extensions.".ps1" -ne "powershell" -or $map.extensions.".md" -ne "markdown") {
-  throw "Serena language map lacks required source and documentation languages."
+if (
+  $map.extensions.".rs" -ne "rust" -or
+  $map.extensions.".cpp" -ne "cpp" -or
+  $map.extensions.".h" -ne "cpp" -or
+  $map.extensions.".ps1" -ne "powershell" -or
+  $map.extensions.".md" -ne "markdown"
+) {
+  throw "Serena language map lacks required application or documentation languages."
 }
 if ($project -notmatch "(?m)^(languages|language_servers):") {
   throw "Serena project configuration has no synchronized language field."
+}
+if ($project -notmatch "(?m)^- rust$" -or $project -notmatch "(?m)^- cpp$") {
+  throw "Serena project configuration is missing Rust or C++."
+}
+if ($map.priority -notcontains "rust" -or $map.priority -notcontains "cpp") {
+  throw "Serena language priority is missing Rust or C++."
 }
 if ($sync -notmatch "serena_sync.py") {
   throw "Serena lifecycle wrapper is missing."
