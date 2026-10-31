@@ -79,7 +79,7 @@ Luật: tối đa 1 meta + 1 việc + 1 review; repo thắng skill; EGM do owner
 | Pack | Đã cài | Dùng |
 | --- | --- | --- |
 | addyosmani/agent-skills | 25/25; `using-agent-skills` upstream; 4 persona | Define, plan, build, verify, review, ship |
-| google/elephant-goldfish-model | 7/7; Codex plugin 0.1.0; DSH junction; Claude theo handoff | Design: brainstorm, draft, review |
+| google/elephant-goldfish-model | 7/7; Codex plugin 0.1.0; DSH junction; Claude plugin `egm@egm` 0.1.0 | Design: brainstorm, draft, review |
 
 - Design: `interview-me` hoặc `idea-refine` nạp brief, rồi EGM. Không dùng `spec-driven-development` cho cùng design.
 - Code: `incremental-implementation`, `test-driven-development`; EGM review không thay code review.
@@ -112,7 +112,7 @@ Cloud có 27 tool; local có 10; Serena 23 active; chrome-devtools 32. Tên tool
 | Local MCP | `graphify_mcp_smoke.py --launcher mcp.ps1` | 10 tool; Codex `graphify` gọi được |
 | Serena | `get_current_config`, doctor handshake | 23 tool active |
 | Chrome | `list_pages` | 32 tool; trang `about:blank` |
-| Skill | đếm `SKILL.md` top-level | 66 top-level; Codex 75; Claude 48; 4 persona |
+| Skill | đếm `SKILL.md` top-level | 66 top-level; Codex 75; Claude 48, chỉ 32/59 base nạp được (kiểm 31/10); 4 persona |
 | Gate | `pwsh -File scripts/tooling/verify.ps1` | exit 0 |
 
 Tên tool theo client:

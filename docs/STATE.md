@@ -28,7 +28,7 @@
 - Cloud query domain docs: `query_graph` trả `grounded=false`, top 0.33 dưới floor 0.35 tại `912fa77`; local có docs.
 - Local Graphify: 337 node/464 edge tại `691d24f`; chạy `graphify update` trước query.
 - Cloud: PrintWork index `912fa77`, 57 node; TruongThinhWebsite ready 1.888 node.
-- Codex CLI: `graphify` local và `graphify-cloud` gọi được; skill 75. Claude 48 theo handoff.
+- Codex CLI: `graphify` local và `graphify-cloud` gọi được; skill 75. Claude Code 2.1.304 kiểm 31/10 có `graphify` local; chưa có `serena`, `chrome-devtools`, `graphify-cloud`; 48 skill top-level nhưng chỉ 32/59 base nạp được; EGM qua plugin `egm@egm` 0.1.0. Chi tiết ở [handoff](operations/claude-handoff.md).
 - Skill packs: agent-skills 25/25, using-agent-skills upstream, 4 persona; EGM 7/7.
 - Tooling đã kiểm: cloud 27 tool, local Graphify 10 tool, Serena 23 tool, chrome 32 tool, skill 66 (7 EGM).
 - Gate: `pwsh -File scripts/tooling/verify.ps1` exit 0.
