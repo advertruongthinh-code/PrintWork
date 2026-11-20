@@ -1,48 +1,24 @@
-# PrintWork Blueprint
+# PrintWork
 
-## System Overview
+Hệ thống quản lý lệnh sản xuất và thống kê m² lý thuyết cho hoạt động in. Điều phối viên tạo và phát hành lệnh; nhân viên in xem lệnh, mở đường dẫn file và cập nhật trạng thái; quản lý sản xuất giám sát và chốt báo cáo tháng.
 
-PrintWork là hệ thống tạo lệnh sản xuất và thống kê m² lý thuyết cho hoạt động in. Điều phối viên tạo và phát hành lệnh; nhân viên in xem lệnh, mở đường dẫn file và cập nhật trạng thái; quản lý sản xuất giám sát và chốt báo cáo tháng.
+## Trạng thái repository
 
-Hệ thống gồm bốn miền code tách biệt: server Rust/axum chạy trong container trên NAS, client Qt 5.15 cho Windows, artifact triển khai container, và tooling vận hành. Server giữ toàn bộ trạng thái trong SQLite, xác thực bằng AD/Kerberos, đẩy sự kiện qua WebSocket; client chỉ giữ token trong bộ nhớ.
+- Phiên bản code đầu tiên (v0) đã được lưu trữ cố định tại Git tag `v0-legacy-2026-11-21` để chuẩn bị làm lại từ đầu trên nền các đặc tả (living specs) đã chốt.
+- Repository GitHub này chỉ lưu: mã nguồn ứng dụng, hướng dẫn cài đặt/chạy, các living specs đã duyệt và bộ quy tắc/gate kiểm chứng. Backlog, quyết định nội bộ và trao đổi nhóm được quản lý trên Notion.
 
-Trạng thái: design đã duyệt, lô code 1 đã có server và client chạy được (đang dọn hạ tầng triển khai thử trên NAS để chuẩn bị triển khai sạch). Xem [domain](docs/domain.md) và [STATE](docs/STATE.md).
+## Tài liệu chuẩn (Living Specs)
 
-## Subdirectories & System Boundaries
+| Tài liệu | Nội dung |
+| --- | --- |
+| [docs/domain.md](docs/domain.md) | Nghiệp vụ, quy tắc m², phân quyền và ràng buộc hạ tầng |
+| [docs/designs/SITEMAP.md](docs/designs/SITEMAP.md) | Chỉ mục các tài liệu thiết kế đã duyệt |
+| [docs/designs/lenh-san-xuat-va-bao-cao.md](docs/designs/lenh-san-xuat-va-bao-cao.md) | Thiết kế hệ thống lệnh sản xuất và báo cáo diện tích in (đã duyệt) |
+| [AGENTS.md](AGENTS.md) | Quy tắc vận hành và bản đồ SSoT cho AI agent |
 
-- **apps**: [./apps/README.md](./apps/README.md) — client Qt 5.15; một binary, đăng nhập HTTPS, router theo role, danh sách lệnh, tạo/phát hành ở văn phòng, hoàn thành ở xưởng.
-- **container**: [./container/README.md](./container/README.md) — Dockerfile hai stage và entrypoint lấy vé Kerberos bằng keytab trước khi chạy server.
-- **scripts**: [./scripts/README.md](./scripts/README.md) — gate kiểm chứng `tooling/verify.ps1` và thư mục `provider-switch` độc lập ngoài Git.
-- **server**: [./server/README.md](./server/README.md) — crate Rust `printwork-server`: HTTP/WS, SQLite, lệnh sản xuất, giao lệnh, báo cáo tháng.
+## Bắt đầu và kiểm chứng
 
-`docs/` chỉ chứa tài liệu, không có contract code; vào từ [STATE](docs/STATE.md), [domain](docs/domain.md) và [SITEMAP design](docs/designs/SITEMAP.md).
-
-## Global Invariants
-
-- Gate của repo là `pwsh -File scripts/tooling/verify.ps1`; chỉ báo xong khi exit 0.
-- Không viết application code trước khi design được owner duyệt; design nằm trong `docs/designs/`.
-- Mọi thay đổi trạng thái và nội dung lệnh đi qua `POST /api/commands` với `command_id`; retry cùng `command_id` trả kết quả cũ. Tạo nháp (`POST /api/orders`) và chốt báo cáo (`POST /api/reports/finalize`) là route riêng, không idempotent theo `command_id`.
-- Mã lệnh `PW-YYYY-NNNNNN` cấp lúc tạo nháp, một dãy mỗi năm, không tái sử dụng; khóa chính vẫn là số nguyên.
-- Timestamp lưu mili giây UTC; năm cấp số và kỳ báo cáo tính theo giờ Việt Nam +07:00.
-- SQLite mở WAL, `foreign_keys=ON`, `busy_timeout` 5 giây, một writer tuần tự; migration có checksum và không được sửa sau khi áp dụng.
-- Phân quyền theo OU đầu tiên trong DN: manager thấy mọi lệnh, coordinator theo `assignee_username`, operator theo `performer_username`.
-- Adapter AD và Kerberos chỉ build trên Linux; ngoài Linux đăng nhập trả 503.
-- Client Qt 5.15 cần OpenSSL 1.1.1 và các DLL Qt cạnh file chạy; cờ MSVC `/utf-8` là bắt buộc để giữ chữ Việt.
-
-## Global Side Effects
-
-- Server tạo và ghi SQLite cùng WAL tại `db_path`, ghi `audit_path` mỗi lần xóa lệnh, mở TCP theo `listen`, và chạy task nền mỗi giờ để chốt báo cáo tháng.
-- Đăng nhập gửi AS-REQ tới KDC và bind LDAP bằng GSSAPI, tức lưu lượng mạng tới NAS.
-- Container ghi `/etc/krb5.conf` mỗi lần start và giữ credential cache trong bộ nhớ container.
-- Client gọi `POST /api/login`, `GET /api/orders`, `POST /api/orders`, `POST /api/commands`; token chỉ nằm trong bộ nhớ.
-
-## System Verification
-
-- Server: `cargo test --workspace` từ gốc repo.
-- Client: `cmake --build build/client --config Release` rồi `ctest --test-dir build/client -C Release` với Qt bin trên PATH.
-- Gate đầy đủ: `pwsh -File scripts/tooling/verify.ps1`.
-
-## Bắt đầu
+Yêu cầu tối thiểu: Git và PowerShell 7 (`pwsh`).
 
 ```powershell
 git clone https://github.com/advertruongthinh-code/PrintWork.git PrintWork
@@ -50,26 +26,16 @@ cd PrintWork
 pwsh -File scripts/tooling/verify.ps1
 ```
 
-`verify.ps1` phải exit 0 trước khi báo hoàn thành bất kỳ việc gì.
+Gate kiểm chứng đạt khi `verify.ps1` trả về `exit 0`.
 
-## Dành cho agent
+## Quy ước ngôn ngữ trên GitHub
 
-Đọc [AGENTS.md](AGENTS.md) trước khi làm. Ba rule: [core](docs/rules/core.md), [workflow](docs/rules/workflow.md), [quality](docs/rules/quality.md).
-
-## Tài liệu
-
-| Tài liệu | Nội dung |
-| --- | --- |
-| [docs/STATE.md](docs/STATE.md) | Snapshot trạng thái, blocker, next action |
-| [docs/domain.md](docs/domain.md) | Domain, quy tắc nghiệp vụ, hạ tầng, quyết định còn mở |
-| [docs/rules/](docs/rules/core.md) | Luật vận hành cho agent |
-| [docs/designs/SITEMAP.md](docs/designs/SITEMAP.md) | Chỉ mục design đã duyệt |
-| [docs/operations/notion.md](docs/operations/notion.md) | Project PrintWork trên Notion, quy tắc queue |
-| [docs/operations/plan-lo-1-code.md](docs/operations/plan-lo-1-code.md) | Plan Mức 2 lô code 1 |
+- Toàn bộ mã nguồn (kể cả comment, tên hàm/biến, test, log) và commit message viết bằng tiếng Anh.
+- Toàn bộ tài liệu Markdown (`.md`) và giao diện người dùng viết bằng tiếng Việt, không dùng emoji.
 
 ## Chú giải thuật ngữ
 
-- **contract**: file README mô tả interface, invariant và side effect của một thư mục.
-- **domain**: miền sản phẩm và quy tắc nghiệp vụ của PrintWork.
 - **gate**: bước kiểm chứng bắt buộc trước khi báo hoàn thành.
-- **m² lý thuyết**: diện tích từ kích thước chuẩn hóa nhân số lượng.
+- **living specs**: đặc tả đã duyệt và luôn được cập nhật đồng bộ với mã nguồn.
+- **m² lý thuyết**: diện tích tính từ kích thước chuẩn hóa nhân với số lượng.
+- **SSoT**: nguồn chân lý duy nhất cho từng loại thông tin trong dự án.

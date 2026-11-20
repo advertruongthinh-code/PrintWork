@@ -6,7 +6,7 @@ $ErrorActionPreference = "Stop"
 
 $root = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot "..\..")).Path
 
-# Verify SQL migrations stay LF so schema checksums match Linux container builds.
+# 1. Verify SQL migrations stay LF so schema checksums match Linux container builds.
 $migrationsDir = Join-Path $root "server\migrations"
 if (Test-Path -LiteralPath $migrationsDir) {
   $sqlFiles = Get-ChildItem -LiteralPath $migrationsDir -Filter "*.sql" -File
@@ -21,21 +21,32 @@ if (Test-Path -LiteralPath $migrationsDir) {
   }
 }
 
-# Preserve flat layout under docs/reports.
-$reportsRoot = Join-Path $root "docs\reports"
-if (Test-Path -LiteralPath $reportsRoot) {
-  $nestedDirs = @(Get-ChildItem -LiteralPath $reportsRoot -Directory -Recurse)
-  if ($nestedDirs.Count -gt 0) {
-    $rels = $nestedDirs | ForEach-Object { [System.IO.Path]::GetRelativePath($root, $_.FullName) }
-    throw "Reports must be direct children of docs/reports: $($rels -join ', ')"
-  }
-}
-
+# 2. Enforce GitHub SSoT boundary: no internal backlog/notes/secrets tracked in Git.
 Push-Location -LiteralPath $root
 try {
-  & cargo test --workspace
-  if ($LASTEXITCODE -ne 0) {
-    throw "cargo test --workspace failed with exit code $LASTEXITCODE."
+  $tracked = @(git ls-files)
+  $forbiddenPatterns = @(
+    '^docs/STATE\.md$',
+    '^docs/decisions/',
+    '^docs/reports/',
+    '^docs/operations/',
+    '(^|/)\.env(\.|$)',
+    '\.keytab$'
+  )
+  foreach ($file in $tracked) {
+    foreach ($pat in $forbiddenPatterns) {
+      if ($file -match $pat) {
+        throw "Forbidden non-SSoT or secret file is tracked in Git: $file"
+      }
+    }
+  }
+
+  # 3. Run Rust workspace tests when Cargo.toml exists.
+  if (Test-Path -LiteralPath (Join-Path $root "Cargo.toml")) {
+    & cargo test --workspace
+    if ($LASTEXITCODE -ne 0) {
+      throw "cargo test --workspace failed with exit code $LASTEXITCODE."
+    }
   }
 } finally {
   Pop-Location

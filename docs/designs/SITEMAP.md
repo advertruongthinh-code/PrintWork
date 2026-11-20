@@ -1,25 +1,19 @@
 # SITEMAP
 
-Index design artifact của PrintWork. Mỗi design đã duyệt thêm một dòng. EGM dùng file này để tìm tài liệu thay vì quét cả thư mục.
+Chỉ mục các tài liệu thiết kế đã duyệt (living specs) của PrintWork trên GitHub. Các bản nháp chưa duyệt được lưu trên Notion hoặc cục bộ trong `.dev/`, chỉ đưa vào đây sau khi owner duyệt.
 
-| Design | Trạng thái | Ngày | Nguồn | Ghi chú |
-| --- | --- | --- | --- | --- |
-| [lenh-san-xuat-va-bao-cao.md](lenh-san-xuat-va-bao-cao.md) | approved | 2026-10-29 | `.dev/egm/concepts_brief_order_number.md` | Addendum 29/10: mã `PW-YYYY-NNNNNN` cấp lúc tạo nháp, bảng đếm theo năm, `change_log`, bỏ polling, kênh office |
-| [lenh-san-xuat-va-bao-cao-addendum-dashboard.md](lenh-san-xuat-va-bao-cao-addendum-dashboard.md) | draft | 2026-10-29 | `.dev/egm/concepts_brief_client_dashboard.md` | Dashboard thay bảng; bố cục dock `QDockWidget` kiểu dockview; tự cập nhật qua WebSocket; lọc ngày tạo; m² toàn xưởng cho văn phòng; hợp đồng test cho vòng lặp agent; chờ owner duyệt |
+| Design | Trạng thái | Ngày duyệt | Ghi chú |
+| --- | --- | --- | --- |
+| [lenh-san-xuat-va-bao-cao.md](lenh-san-xuat-va-bao-cao.md) | approved | 2026-10-29 | Đặc tả lõi: mã lệnh `PW-YYYY-NNNNNN`, SQLite, AD/Kerberos, WebSocket `change_log`, báo cáo tháng |
 
 ## Quy ước
 
-- Tên tệp: `<feature>.md`, kebab-case.
-- Trạng thái: `draft`, `reviewed`, `approved`, `implemented`, `superseded`.
-- Design được ghi vào đây khi owner đồng ý lưu; cột Trạng thái ghi rõ `draft`, `reviewed`, `approved`.
-- Nội dung mỗi dòng: link tệp, trạng thái, ngày duyệt, nguồn brainstorm.
+- Tên tệp: `<feature>.md`, dạng kebab-case.
+- Chỉ lưu tài liệu ở trạng thái `approved`, `implemented` hoặc `superseded` trên GitHub.
+- Khi code thay đổi hành vi hoặc hợp đồng, cập nhật đồng bộ tài liệu thiết kế tương ứng.
 
 ## Chú giải thuật ngữ
 
-- **design artifact**: tài liệu thiết kế đã duyệt, sống trong `docs/designs/`.
-- **SITEMAP**: chỉ mục design của EGM.
-- **superseded**: design đã bị design mới thay thế.
-
-
-
-
+- **living specs**: tài liệu thiết kế đã duyệt, luôn cập nhật khớp với code thật.
+- **SITEMAP**: bảng chỉ mục các tài liệu thiết kế trong `docs/designs/`.
+- **superseded**: tài liệu thiết kế đã bị bản mới hơn thay thế.
