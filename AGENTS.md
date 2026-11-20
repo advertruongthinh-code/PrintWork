@@ -47,6 +47,14 @@ Phải hỏi trước:
 - Khảo sát trực tiếp trên working tree bằng công cụ đọc/tìm kiếm file và kiểm chứng lại qua compiler hoặc bộ test (`cargo test`, `cmake`/`ctest`).
 - Không trình bày suy đoán từ tên file hoặc trí nhớ như fact.
 
+## Điều phối EGM và addyosmani/agent-skills (cho chủ dự án non-tech)
+
+- **Giao tiếp thân thiện non-tech:** giải thích tác động theo ngôn ngữ vận hành xưởng và văn phòng; khi cần owner chốt quyết định thì hỏi từng câu ngắn (ưu tiên trắc nghiệm) kèm một lựa chọn đề xuất `(Recommended)` và lý do ngắn; tóm tắt rủi ro, không đổ raw log hay tường thuật ngữ kỹ thuật.
+- **Chặng 1 — Thiết kế (tính năng mới, đổi nghiệp vụ, hoặc chạm vùng nhạy cảm):** Dùng bộ **EGM** (`/egm:egm-brainstorm` -> `/egm:egm-draft` -> `/egm:egm-review`) kết hợp cách hỏi từng câu một của `interview-me` / `/grill-me`. Vì 7/8 skill EGM có cờ `disable-model-invocation: true` không tự kích hoạt, agent phải dừng trước khi viết code và chủ động nhắc owner gọi đúng lệnh EGM tương ứng, rồi tóm tắt kết quả phản biện Goldfish thành rủi ro nghiệp vụ để owner duyệt. Không dùng `spec-driven-development`.
+- **Chặng 2 — Thi công, test & sửa lỗi (việc nhỏ đi thẳng vào đây, không kéo EGM):** Dùng nhóm lõi **Addy Osmani** tự kích hoạt (`planning-and-task-breakdown`, `incremental-implementation`, `test-driven-development`, `debugging-and-error-recovery`, `doubt-driven-development`) kết hợp `ponytail` mức `ultra`. Không dùng `egm-lite` cho việc nhỏ.
+- **Chặng 3 — Nghiệm thu & phát hành:** Dùng **Addy Osmani** (`code-review-and-quality`, `security-and-hardening` cùng 3 persona `code-reviewer`, `security-auditor`, `test-engineer`) để rà chất lượng và bảo mật code; dùng **EGM** (`/egm:egm-drift-report`) khi cần đối chiếu code với bản thiết kế đã duyệt.
+- **Bỏ qua trong PrintWork (app desktop Qt 5.15):** `spec-driven-development`, `frontend-ui-engineering`, `accessibility-engineering`, `browser-testing-with-devtools`, `web-performance-auditor`, `accessibility-auditor`.
+
 ## Khi nào một việc xong
 
 Plan theo [workflow](docs/rules/workflow.md): Mức 1 cần owner duyệt trước; Mức 0 làm thẳng và commit.
@@ -65,6 +73,12 @@ Gate đạt khi exit 0. Không sửa test để né lỗi; nếu hợp đồng �
 2. Commit đã push.
 3. Task Notion cập nhật trạng thái, evidence và next action (nếu đang dùng queue Notion).
 4. Handoff ngắn: đã làm, đang dở, chặn ở đâu.
+
+## Phong cách mặc định
+
+- **`ponytail` mức `ultra`:** luôn bật mặc định cho mọi tác vụ viết, sửa, refactor hoặc review code — chọn giải pháp tối giản nhất đáp ứng đủ yêu cầu, tránh over-engineering và code thừa.
+- **`i-have-adhd`:** luôn bật mặc định khi giao tiếp với owner — đưa trạng thái hoặc next action lên đầu, đánh số bước ngắn gọn kèm điều kiện đạt, bỏ lan man, kết thúc bằng một hành động dưới 2 phút. Không áp dụng phong cách này vào source code, commit message, tài liệu kỹ thuật hoặc prompt subagent.
+- **`caveman*`:** giữ sẵn trong Antigravity để dùng khi owner gọi hoặc yêu cầu nén ngắn tối đa.
 
 ## Ngôn ngữ
 

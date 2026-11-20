@@ -20,11 +20,12 @@
   - Đã thu hồi khóa SSH công khai `sysadmin@nas-adver-tt-hq` khỏi `~/.ssh/authorized_keys` của `sysadmin`.
   - Không đụng vào `/etc/krb5.conf`, `/volume1/SanXuat`, phần còn lại của `/volume1/Setup`, các SPN chuẩn của `NAS$`, hay các tài khoản AD khác.
 - Tooling & gate hiện tại:
-  - Đã gỡ cấu hình `.codex/`, `.serena/`, `.graphifyignore`, `.vscode/tasks.json`, `tooling-versions.json`, các doc/script cũ của Graphify, Serena, `bootstrap.ps1`, `doctor.ps1`, `claude-handoff.md`, `agent-playbook.md`, `tooling.md`, cùng Git hooks và watcher nền Graphify trong phạm vi repo.
+  - Đã gỡ cấu hình `.codex/`, `.serena/`, `.graphifyignore`, `.vscode/tasks.json`, `tooling-versions.json`, các doc/script cũ của Graphify, Serena, `bootstrap.ps1`, `doctor.ps1`, `claude-handoff.md`, `agent-playbook.md`, `tooling.md`, cùng Git hooks và watcher nền Graphify trong phạm vi repo; đã dọn `synced/` và các skill thừa trong kho `~/.agents/skills`.
+  - Đã cài 4 plugin vào Google Antigravity (`egm`, `agent-skills`, `ponytail`, `i-have-adhd`), đăng ký 16 skill `caveman*` qua `~/.gemini/config/skills.json`, bật mặc định `ponytail ultra` + `i-have-adhd` và luật điều phối 3 chặng EGM + Addy Osmani cho owner non-tech trong `AGENTS.md`.
   - Gate repo hiện tại: `pwsh -File scripts/tooling/verify.ps1` (kiểm tra LF của `server/migrations/*.sql`, cấu trúc phẳng `docs/reports/`, và chạy `cargo test --workspace`).
-  - Môi trường build Windows ghi nhận từ 29/10: Rust `stable-x86_64-pc-windows-msvc` dùng `[profile.dev] debug = 0` tránh lỗi MSVC `D8050` khi biên dịch `sqlite3.c`; test dùng `target/test-data`.
+  - Môi trường build Windows: Rust đã nâng lên `1.100.0` (`rustup 1.29.3`), CMake `4.4.4`, giữ nguyên Qt `5.15.2` + OpenSSL `1.1.1w` cho Windows 7; `[profile.dev] debug = 0` tránh lỗi `D8050` của MSVC với `sqlite3.c`. Lưu ý blocker môi trường tồn đọng: nhãn `Mandatory Label\Low Mandatory Level` và `Everyone:(CI)(DENY)(DC)` trên `E:\PrintWork` khiến tiến trình con (`zerocopy` `build.rs` và Qt `ctest` `test_api`) gặp `0xc0000142` cho tới khi owner chạy lệnh `icacls` quyền Admin để nâng integrity về Medium.
 - Quyết định còn mở: note tại Workshop, Archive Viewer, cơ chế cập nhật phiên bản client, script sao lưu Google Drive, duyệt addendum dashboard, tag phiên bản khi triển khai lại lên NAS.
-- Next action: owner đổi hoặc vô hiệu hóa mật khẩu tạm của tài khoản `sysadmin` trên NAS DS923+ (và xóa cặp khóa tạm `.dev/egm/nas_sysadmin_ed25519*` nếu không cần giữ), sau đó chọn việc tiếp theo: (1) bổ sung rule và tool mới tối ưu cho Google Antigravity, (2) duyệt [addendum dashboard](designs/lenh-san-xuat-va-bao-cao-addendum-dashboard.md), hoặc (3) đóng gói client lô 1 kèm Qt 5.15.2 và OpenSSL 1.1.1w DLL.
+- Next action: mở phiên Antigravity mới để nạp đầy đủ 4 plugin + `skills.json`, chạy 2 lệnh `icacls` quyền Admin gỡ `Low Mandatory Level` trên `E:\PrintWork`, đổi/tắt mật khẩu tạm của `sysadmin` trên NAS DS923+, rồi chọn việc tiếp theo: (1) bổ sung `verify.ps1` cho cả Qt `ctest` và hook bảo vệ repo, (2) duyệt [addendum dashboard](designs/lenh-san-xuat-va-bao-cao-addendum-dashboard.md), hoặc (3) đóng gói client lô 1.
 
 ## Chú giải thuật ngữ
 
