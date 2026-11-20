@@ -11,10 +11,8 @@ Quy tắc: đọc phần domain liên quan trước khi bàn hoặc viết desig
 ## Ranh giới
 
 1. Chỉ sửa trong `E:\PrintWork`. Việc ngoài repo cần owner duyệt từng lần.
-2. Không thêm runtime, skill, MCP hay persona theo project.
-3. Không gọi agent hệ khác thay owner.
-4. Không gửi dữ liệu project ra ngoài máy.
-5. Không viết application code trước khi có design được owner duyệt.
+2. Không đọc, in, commit hoặc gửi ra ngoài credential, token, khóa API, `.env`, `*.keytab`, database thật hoặc dữ liệu khách hàng thật.
+3. Không viết application code trước khi có design được owner duyệt.
 
 ## STATE
 

@@ -1,6 +1,6 @@
 # Tài liệu PrintWork
 
-Repo này giữ tri thức đã chấp nhận, rule vận hành và evidence. Công cụ và skill dùng chung nằm ở user-global, không nằm trong repo.
+Repo này giữ tri thức đã chấp nhận, rule vận hành và evidence.
 
 Bắt đầu ở [STATE.md](STATE.md), rồi đọc [rule core](rules/core.md).
 
@@ -11,11 +11,10 @@ Bắt đầu ở [STATE.md](STATE.md), rồi đọc [rule core](rules/core.md).
 | **STATE.md** | Snapshot ngắn: giai đoạn, ràng buộc, blocker, next action |
 | **rules/** | Luật cho agent: core, workflow, quality |
 | **domain.md** | Domain, quy tắc nghiệp vụ, hạ tầng, quyết định còn mở |
-| **designs/** | Design doc đã duyệt, định dạng do EGM quyết |
+| **designs/** | Design doc đã duyệt |
 | **decisions/** | ADR cho quyết định kiến trúc |
 | **reports/** | Báo cáo kiểm chứng, research, incident |
-| **operations/** | Vận hành tooling và bàn giao giữa các agent |
-
+| **operations/** | Quy tắc queue Notion và kế hoạch triển khai |
 
 ## Quy ước
 

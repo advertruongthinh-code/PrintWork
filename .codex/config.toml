@@ -1,6 +1,0 @@
-# PrintWork inherits the user-global Codex agent stack.
-#
-# Global configuration owns Serena, Graphify, Chrome DevTools, skills and runtimes.
-# Keep this file free of project-local MCP servers and
-# Codex lifecycle hooks. Portable project policy lives in AGENTS.md and
-# scripts/tooling/.

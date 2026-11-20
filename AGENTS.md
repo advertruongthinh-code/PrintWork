@@ -1,10 +1,6 @@
 # Hướng dẫn tác nhân PrintWork
 
-Hợp đồng vận hành. Giới thiệu sản phẩm ở [README](README.md), domain và quy tắc nghiệp vụ ở [docs/domain.md](docs/domain.md).
-
-EGM artifact directory: .dev/egm
-
-Dòng trên là cấu hình skill EGM đọc để ghi brief, draft và báo cáo review vào `.dev/egm`. Thư mục này đã ignore.
+Hợp đồng vận hành cho Google Antigravity trên `E:\PrintWork`. Giới thiệu sản phẩm ở [README](README.md), domain và quy tắc nghiệp vụ ở [docs/domain.md](docs/domain.md). Thư mục `.dev/` đã gitignore dùng cho nháp tạm hoặc ghi chú phiên nếu cần.
 
 ## Thứ tự ưu tiên khi mâu thuẫn
 
@@ -20,48 +16,42 @@ Dòng trên là cấu hình skill EGM đọc để ghi brief, draft và báo cá
 
 - Đọc, sửa, tạo file trong `E:\PrintWork`.
 - Tự commit và tự push lên `origin/main`.
-- Chạy script, test, MCP tool trong phạm vi repo.
+- Chạy script, test trong phạm vi repo.
 - Xóa file trong repo nếu đã có backup hoặc đã commit.
 
 Phải hỏi trước:
 
 - Xóa thư mục lớn hoặc dữ liệu chưa backup.
-- Sửa file ngoài repo: wrapper MCP, kho skill, cấu hình Codex, patch DSH.
+- Sửa file ngoài repo `E:\PrintWork`.
 - Cài package, đổi version tool, đổi provider hay model.
 - Đổi phạm vi, domain, hoặc cam kết với bên ngoài.
 - Gọi dịch vụ tốn tiền.
 
 ## Việc không được làm
 
-1. Không gửi dữ liệu project ra ngoài máy.
-2. Không đọc hay chép credential, token, khóa API.
-3. Không sửa lịch sử Git đã push.
-4. Không gọi agent hệ khác thay owner.
-5. Không viết application code trước khi có design được owner duyệt.
-6. Không sửa project khác trên cùng máy.
-7. Không emoji trong mọi nội dung.
+1. Không đọc, in, commit hoặc gửi ra ngoài credential, token, khóa API, `.env`, `*.keytab`, database thật hoặc dữ liệu khách hàng thật.
+2. Không sửa lịch sử Git đã push.
+3. Không viết application code trước khi có design được owner duyệt.
+4. Không sửa project khác trên cùng máy.
+5. Không emoji trong mọi nội dung.
 
 ## Bắt đầu một phiên
 
 1. Đọc hết [docs/STATE.md](docs/STATE.md).
-2. Đọc [core](docs/rules/core.md); đọc [workflow](docs/rules/workflow.md) nếu động tới plan, design, EGM, MCP, skill; đọc [quality](docs/rules/quality.md) nếu sửa file, verify, commit.
+2. Đọc [core](docs/rules/core.md); đọc [workflow](docs/rules/workflow.md) nếu động tới plan hoặc design; đọc [quality](docs/rules/quality.md) nếu sửa file, verify, commit.
 3. Đọc phần liên quan trong [docs/domain.md](docs/domain.md) trước khi bàn nghiệp vụ. Việc đến từ queue thì đọc task tương ứng trong project PrintWork trên Notion; Notion không truy cập được thì chỉ làm việc owner giao trực tiếp.
 4. Chỉ nạp thêm file liên quan trực tiếp.
 
 ## Khảo sát codebase
 
-- Graphify local là nguồn duy nhất cho khảo sát cấu trúc codebase: symbol, call, dependency, test và blast radius. Không kết nối hoặc cài lại Graphify Cloud.
-- Trước query: chạy `pwsh -File scripts/tooling/invoke-graphify.ps1 query "<câu hỏi>"` hoặc `graphify update`; log của wrapper phải xác nhận graph cấu trúc mới.
-- Sau Graphify, dùng Serena để chốt symbol, reference, diagnostics và edit trên working tree.
-- Grep/read chỉ cho literal, comment, file không index, hoặc file đã được Graphify/Serena chỉ ra.
-- Graphify lỗi hoặc graph không cập nhật được thì dừng survey và báo lỗi; không dùng snapshot cũ như fact.
-- Không gửi dữ liệu project ra ngoài máy.
+- Khảo sát trực tiếp trên working tree bằng công cụ đọc/tìm kiếm file và kiểm chứng lại qua compiler hoặc bộ test (`cargo test`, `cmake`/`ctest`).
+- Không trình bày suy đoán từ tên file hoặc trí nhớ như fact.
 
 ## Khi nào một việc xong
 
-Plan theo [workflow](docs/rules/workflow.md): Mức 1 và Mức 2 cần owner duyệt trước; Mức 0 chỉ cần một dòng task và commit.
+Plan theo [workflow](docs/rules/workflow.md): Mức 1 cần owner duyệt trước; Mức 0 làm thẳng và commit.
 
-Điều kiện xong do skill `using-agent-skills` quyết, cộng gate của repo:
+Gate bắt buộc của repo:
 
 ```powershell
 pwsh -File scripts/tooling/verify.ps1
@@ -73,15 +63,8 @@ Gate đạt khi exit 0. Không sửa test để né lỗi; nếu hợp đồng �
 
 1. `docs/STATE.md` phản ánh trạng thái thật.
 2. Commit đã push.
-3. Task Notion cập nhật trạng thái, evidence và next action.
+3. Task Notion cập nhật trạng thái, evidence và next action (nếu đang dùng queue Notion).
 4. Handoff ngắn: đã làm, đang dở, chặn ở đâu.
-
-## Skill style
-
-- Ponytail mức ultra: bật khi vào code, sau design approved.
-- Caveman: chỉ khi owner yêu cầu.
-- i-have-adhd: chỉ cho phản hồi với owner; không dùng trong tài liệu, code, prompt subagent.
-- Không nạp tất cả skill; xem [playbook](docs/operations/agent-playbook.md).
 
 ## Ngôn ngữ
 
@@ -93,11 +76,8 @@ Gate đạt khi exit 0. Không sửa test để né lỗi; nếu hợp đồng �
 
 - **design**: tài liệu thiết kế được owner duyệt trước khi code.
 - **gate**: bước kiểm chứng bắt buộc.
-- **handoff**: đoạn bàn giao để agent khác tiếp việc.
-- **local**: Graphify OSS chạy trên working tree.
-- **mức plan**: cấp 0, 1, 2 theo [workflow](docs/rules/workflow.md); mức càng cao càng cần kiểm soát.
-- **plan**: danh sách bước và điều kiện đạt cho một việc có hậu quả hoặc bất định, không chỉ việc lớn.
-- **playbook**: bảng chọn nguồn, tool và skill cho agent.
+- **handoff**: đoạn bàn giao để phiên sau tiếp việc.
+- **mức plan**: cấp 0 hoặc 1 theo [workflow](docs/rules/workflow.md); chạm vùng nhạy cảm hoặc đổi hợp đồng cần owner duyệt trước.
+- **plan**: danh sách bước và điều kiện đạt cho một việc có hậu quả hoặc bất định.
 - **source**: nguồn của một kết luận, kèm commit hoặc trạng thái dirty.
-- **watcher**: tiến trình nền cập nhật graph khi file thay đổi.
 - **vết**: dấu để truy lại việc đã làm, thường là commit.

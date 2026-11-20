@@ -2,7 +2,7 @@
 
 ## Khi nào xong
 
-Điều kiện xong do skill `using-agent-skills` quyết, cộng gate của repo:
+Điều kiện xong của mọi thay đổi là đạt gate của repo:
 
 ```powershell
 pwsh -File scripts/tooling/verify.ps1
@@ -27,7 +27,7 @@ pwsh -File scripts/tooling/verify.ps1
 
 1. `docs/STATE.md` phản ánh trạng thái thật.
 2. Commit đã push.
-3. Task tương ứng trong project PrintWork cập nhật trạng thái, evidence và next action.
+3. Task tương ứng trong project PrintWork cập nhật trạng thái, evidence và next action (nếu đang dùng queue Notion).
 4. Đoạn handoff ngắn: đã làm, đang dở, chặn ở đâu.
 
 Báo cáo trong `docs/reports/` chỉ khi có quyết định hoặc kiểm chứng đáng giữ lâu.
@@ -40,7 +40,7 @@ Báo cáo trong `docs/reports/` chỉ khi có quyết định hoặc kiểm ch�
 
 ## Chú giải thuật ngữ
 
-- **gate**: bước kiểm chứng bắt buộc trước khi báo xong.
-- **handoff**: đoạn bàn giao để agent khác tiếp việc.
-- **evidence**: bằng chứng tái lập được.
 - **Conventional Commits**: quy ước đặt thông điệp commit theo loại thay đổi.
+- **evidence**: bằng chứng tái lập được.
+- **gate**: bước kiểm chứng bắt buộc trước khi báo xong.
+- **handoff**: đoạn bàn giao để phiên sau tiếp việc.
