@@ -7,8 +7,10 @@ Tài liệu quy tắc hợp nhất duy nhất cho Google Antigravity trên `E:\P
 - **Sản phẩm:** PrintWork quản lý lệnh sản xuất và thống kê m² lý thuyết cho hoạt động in (3 vai trò phân theo OU đầu tiên trong AD DN: Quản lý sản xuất, Điều phối viên, Nhân viên in).
 - **Môi trường bắt buộc:**
   - **Client:** chạy trên **Windows 11, Windows 10 và Windows 7 (x64)** bằng một bộ cài duy nhất; hỗ trợ High-DPI trên Win 10/11; lưu cấu hình/log ở `%LOCALAPPDATA%\PrintWork` (không ghi vào `Program Files`); không yêu cầu Tailscale ở máy xưởng; có tính năng **kiểm tra cập nhật phiên bản mới** qua `GET /api/version` (kiểm `SHA-256`, hỗ trợ nhắc mềm và bắt buộc cập nhật khi dưới `min_supported_version`, không ép khởi động lại máy đang in).
-  - **Server:** triển khai trên **NAS Synology DS923+ (DSM 7.3)**, xác thực qua Active Directory / Kerberos (`ADVER-TT.LOCAL`, LDAP GSSAPI cổng 389, không simple bind).
-- **Tech stack:** đang rà soát lại cho bản làm lại từ đầu; các quy tắc đặc thù về ngôn ngữ, framework, compiler/linter sẽ bổ sung vào đây ngay sau khi chốt tech stack mới.
+  - **Server:** triển khai bằng Docker trên **NAS Synology DS923+ (DSM 7.3)** tại văn phòng, xác thực qua Active Directory / Kerberos (`ADVER-TT.LOCAL`, LDAP GSSAPI cổng 389, không simple bind). Xưởng ở mạng LAN khác dùng **NAS DS918+** (đồng bộ `SanXuat` từ DS923+ qua `rsync` trên Tailscale, phục vụ SMB tại `192.168.1.10`).
+- **Tech stack (đã chốt):**
+  - **Server:** **Rust (`axum` + SQLite WAL)**. Cưỡng chế bằng máy: `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, cấm `unwrap()`/`expect()` trong production code, dùng newtype cho đơn vị đo/quyền (`Mm`, `AreaMm2`, `ActorScope`).
+  - **Client:** **C# WPF (`.NET Framework 4.8`, SDK-style `.csproj`)** chạy nhẹ dưới khay hệ thống trên Win 11/10/7 x64, ép TLS 1.2 (Schannel). Cưỡng chế bằng máy: `TreatWarningsAsErrors`, bật `Nullable`, Roslyn analyzers và `dotnet test` (xUnit).
 
 ## 2. Bản đồ SSoT và quy trình Notion (nhóm nhiều người)
 

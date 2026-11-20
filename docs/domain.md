@@ -26,7 +26,7 @@ Role được kiểm lại ở mỗi command, không chỉ lúc đăng nhập, v
 - Máy in và vật liệu lọc lẫn nhau: chọn máy in thì chỉ hiện vật liệu máy đó in được; chọn vật liệu trước thì chỉ hiện máy in phù hợp khổ và in được vật liệu đó. Đổi kích thước làm máy in không còn vừa khổ thì báo lỗi tại field.
 - Post-process là danh mục riêng, một lệnh chọn được nhiều mục.
 - Không có component; mỗi lệnh một file. Không tách kích thước từ tên file, không đọc metadata.
-- PrintWork không mở, không tải, không kiểm tra file. Đường dẫn lưu tương đối so với gốc `SanXuat` do từng máy cấu hình.
+- PrintWork không đọc nội dung hay metadata bên trong file (pixel, độ phân giải, dung lượng), nhưng theo dõi sự tồn tại của file trên thư mục `SanXuat` do từng máy cấu hình và tiếp nhận file từ Dropzone. Đường dẫn lưu tương đối so với gốc `SanXuat` (Văn phòng: `\\10.0.0.10\SanXuat`; Xưởng: `\\192.168.1.10\SanXuat`).
 - Server kiểm hình dạng đường dẫn: tương đối, không chứa `..`, đúng ba đoạn, đuôi file thuộc allowlist.
 - Phát hành bị chặn khi thiếu đường dẫn, chiều dài, chiều rộng hoặc số lượng; lỗi hiện tại field.
 - Phát hành ghi `published_at`; không có revision, mỗi lệnh chỉ phát hành một lần.
@@ -86,6 +86,13 @@ Role được kiểm lại ở mỗi command, không chỉ lúc đăng nhập, v
 - Đã nhận không phải bằng chứng người đã thấy; giao diện phải ghi rõ đây là trạng thái máy.
 - Kênh đẩy là WebSocket, có fallback long-poll. Ping 25 giây để phân biệt máy offline với kết nối bị cắt.
 - Máy offline thì bản giao nằm trong hàng đợi phía server và gửi bù khi nối lại; mỗi ack idempotent theo command ID.
+- **Theo dõi đồng bộ file tại xưởng (Observer):** Client máy xưởng cấu hình đường dẫn thư mục máy in trên NAS xưởng (ví dụ `\\192.168.1.10\SanXuat\Taimes`) và dùng Observer (`FileSystemWatcher` kết hợp kiểm tra dự phòng định kỳ/khi có lệnh, bỏ qua file tạm `rsync`) để biết file in từ DS923+ đã đồng bộ về DS918+ hay chưa, hiển thị trạng thái `Chờ đồng bộ về DS918+` hoặc `File đã sẵn sàng`.
+
+## Tiếp nhận file thiết kế (Dropzone)
+
+- Nhân viên thiết kế không có vai trò đăng nhập trong PrintWork và không có quyền ghi trực tiếp vào `SanXuat`, nhằm tách hoàn toàn khỏi khâu điều phối lệnh sản xuất.
+- Thiết kế chỉ thả file xuất in vào thư mục **Dropzone** phân quyền SMB theo máy in trên DS923+.
+- PrintWork Server trên DS923+ theo dõi Dropzone (chờ file ghi xong, bỏ qua file tạm): tự tạo thư mục ngày `YYYY-MM-DD` trong `SanXuat\<Tên máy in>\` nếu chưa có, di chuyển file vào đúng thư mục ngày và tự tạo một lệnh nháp chờ bổ sung kèm thông báo cho Điều phối viên kiểm tra, điền thông tin đơn và phát hành.
 
 ## Sửa lệnh
 
@@ -97,9 +104,9 @@ Role được kiểm lại ở mỗi command, không chỉ lúc đăng nhập, v
 
 | Thành phần | Vai trò |
 | --- | --- |
-| PrintWork Server trên DS923+ | Container, SQLite, xác thực qua Synology Directory Server |
-| DS918+ tại xưởng | Tương lai: đồng bộ `SanXuat`; không chạy PrintWork, không giữ database |
-| Client | HTTPS và WebSocket qua DDNS; mở file theo gốc cấu hình trên máy |
+| PrintWork Server trên DS923+ | Docker container (Rust `axum` + SQLite WAL), xác thực qua Synology Directory Server, quản lý Dropzone |
+| DS918+ tại xưởng | Đang vận hành: gia nhập domain DS923+ qua Tailscale, đồng bộ `SanXuat` từ DS923+ qua `rsync`, phục vụ máy xưởng qua SMB (`192.168.1.10`); không chạy PrintWork, không giữ database |
+| Client | C# WPF (`.NET Framework 4.8`) qua HTTPS/WebSocket tới server DS923+; mở và theo dõi file qua SMB trên LAN cục bộ |
 
 - Database SQLite nằm trong `Setup/PrintWork/data`, loại khỏi ShareSync; WAL và SHM không để công cụ đồng bộ chạm vào.
 - Script DSM chạy `sqlite3 .backup` ra `Setup/PrintWork/backup` hằng ngày, giữ 14 bản; Hyper Backup chép thư mục này lên Google Drive. Không có job backup trong app.
