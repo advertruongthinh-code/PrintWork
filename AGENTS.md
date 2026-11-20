@@ -2,91 +2,69 @@
 
 Tài liệu quy tắc hợp nhất duy nhất cho Google Antigravity trên `E:\PrintWork`. Giới thiệu và hướng dẫn chạy ở [README.md](README.md), nghiệp vụ ở [docs/domain.md](docs/domain.md), danh mục thiết kế đã duyệt ở [docs/designs/SITEMAP.md](docs/designs/SITEMAP.md).
 
-## 1. Bối cảnh sản phẩm và ràng buộc kỹ thuật
+## 1. Bối cảnh sản phẩm và môi trường vận hành
 
 - **Sản phẩm:** PrintWork quản lý lệnh sản xuất và thống kê m² lý thuyết cho hoạt động in (3 vai trò phân theo OU đầu tiên trong AD DN: Quản lý sản xuất, Điều phối viên, Nhân viên in).
-- **Ràng buộc hạ tầng bắt buộc:**
-  - Máy xưởng chạy **Windows 7**: client phải tương thích Win7 (dùng Qt 5.15.2 + OpenSSL 1.1.1w, không dùng Qt 6, không dùng OpenSSL 3, không dùng Tailscale ở máy xưởng).
-  - Server triển khai trên **NAS Synology DS923+ (DSM 7.3)**, xác thực qua Active Directory / Kerberos (`ADVER-TT.LOCAL`, LDAP GSSAPI cổng 389, không simple bind), cơ sở dữ liệu SQLite (WAL, `foreign_keys=ON`, migration kiểm SHA-256 với kết thúc dòng `LF`).
+- **Môi trường bắt buộc:**
+  - **Client:** chạy trên **Windows 11, Windows 10 và Windows 7 (x64)** bằng một bộ cài duy nhất; hỗ trợ High-DPI trên Win 10/11; lưu cấu hình/log ở `%LOCALAPPDATA%\PrintWork` (không ghi vào `Program Files`); không yêu cầu Tailscale ở máy xưởng; có tính năng **kiểm tra cập nhật phiên bản mới** qua `GET /api/version` (kiểm `SHA-256`, hỗ trợ nhắc mềm và bắt buộc cập nhật khi dưới `min_supported_version`, không ép khởi động lại máy đang in).
+  - **Server:** triển khai trên **NAS Synology DS923+ (DSM 7.3)**, xác thực qua Active Directory / Kerberos (`ADVER-TT.LOCAL`, LDAP GSSAPI cổng 389, không simple bind).
+- **Tech stack:** đang rà soát lại cho bản làm lại từ đầu; các quy tắc đặc thù về ngôn ngữ, framework, compiler/linter sẽ bổ sung vào đây ngay sau khi chốt tech stack mới.
 
-## 2. Bản đồ SSoT (GitHub — Notion — Local)
-
-Dự án có nhiều người tham gia nên tách bạch rõ nguồn chân lý:
+## 2. Bản đồ SSoT và quy trình Notion (nhóm nhiều người)
 
 | Nơi lưu | Vai trò SSoT | Nội dung được phép lưu |
 | --- | --- | --- |
-| **GitHub** (`E:\PrintWork`) | SSoT sản phẩm | Code ứng dụng, script build/verify, hướng dẫn cài đặt/giới thiệu/chạy (`README.md`), **living specs đã duyệt** (`docs/domain.md`, `docs/designs/*`), và `AGENTS.md` |
-| **Notion** (nhóm làm việc) | SSoT vận hành & thảo luận | Backlog/task, quyết định nội bộ (ADR), bản nháp chưa duyệt, trạng thái phiên, nhật ký trao đổi với owner và triển khai. Project PrintWork: `40733284-9a0e-8178-b71c-e62c49504ec4`, Tasks DB: `40733284-9a0e-8142-a87f-f9523097f451` |
+| **GitHub** (`E:\PrintWork`) | SSoT sản phẩm | Code ứng dụng, script build/verify, hướng dẫn cài đặt/giới thiệu/chạy (`README.md`), **living specs đã duyệt** (`docs/domain.md`, `docs/designs/*`), `.agents/hooks.json`, và `AGENTS.md` |
+| **Notion** (nhóm làm việc) | SSoT vận hành & thảo luận | Backlog/task, quyết định nội bộ (ADR), bản nháp chưa duyệt, trạng thái phiên, trao đổi với owner, nhật ký triển khai. Project PrintWork: `40733284-9a0e-8178-b71c-e62c49504ec4`, Tasks DB: `40733284-9a0e-8142-a87f-f9523097f451` |
 | **Local `.dev/`** (gitignore) | Nháp tạm cục bộ | File nháp EGM, ghi chú tạm, không bao giờ đẩy lên GitHub |
 
-- Tuyệt đối **không đẩy lên GitHub** backlog, quyết định nội bộ, bản nháp thiết kế chưa duyệt, nhật ký trò chuyện hay file trạng thái phiên.
-- Liên kết một chiều: Notion trỏ link về commit/spec trên GitHub, không chép ngược nội dung thảo luận từ Notion lên GitHub. Khi Notion không truy cập được thì dừng lấy việc từ queue và chỉ làm việc owner giao trực tiếp.
+- Tuyệt đối không đẩy backlog, quyết định nội bộ, bản nháp chưa duyệt, nhật ký trò chuyện hay file trạng thái phiên lên GitHub.
+- Chống giẫm chân nhau trong nhóm: trước khi làm, gán `Assignee` và chuyển task sang `doing` trên Notion; hai người không sửa cùng một vùng nhạy cảm cùng lúc.
+- Liên kết một chiều: Notion trỏ link về commit/tag/spec trên GitHub; khi Notion không truy cập được thì dừng lấy việc từ queue và chỉ làm việc owner giao trực tiếp.
 
-## 3. Thứ tự ưu tiên, quyền hạn và ranh giới
+## 3. Kim tự tháp Niềm tin và tiến hóa Rule (Living Rules)
+
+- **Ưu tiên cưỡng chế bằng máy:** Compiler/type/linter/test/hook > Kiểm chứng chạy thật (Runtime Verification) > Văn bản (`AGENTS.md`).
+- **Mọi lỗi lặp lại phải thành check tự động:** Mỗi khi AI mắc một lỗi có thể tái diễn, không chỉ nhắc lại bằng chữ — phải thêm test, lint rule, check trong `verify.ps1`, hoặc hook để chặn lỗi đó vĩnh viễn.
+- **Bằng chứng chạy thật cho chủ dự án non-tech:** Thay đổi giao diện hoặc luồng nghiệp vụ phải kèm verification artifact (kết quả test + ảnh chụp màn hình hoặc smoke test E2E) để owner kiểm chứng nhanh.
+- **Rule là tài liệu sống:** Rule được phép cập nhật khi PrintWork phát triển hoặc đổi tech stack (cần owner duyệt, ghi lý do trên Notion). Khi một quy tắc văn xuôi đã được cưỡng chế bằng check tự động thì rút gọn phần văn xuôi để `AGENTS.md` luôn ngắn gọn.
+
+## 4. Quyền hạn, ranh giới và vùng nhạy cảm
 
 **Thứ tự ưu tiên khi mâu thuẫn:** Lệnh trực tiếp của owner trong phiên > File này > `docs/domain.md` và living specs đã duyệt > suy luận của agent (phải nói rõ là suy luận).
 
-**Được làm không cần hỏi:**
-- Đọc, sửa, tạo file trong `E:\PrintWork` theo đúng phạm vi SSoT.
-- Chạy script, build và test trong phạm vi repo.
-- Tự commit và push gọn lên `origin/main` sau khi đạt gate.
+- **Tự làm:** Đọc/sửa/tạo file trong `E:\PrintWork` đúng phạm vi SSoT; chạy build/test/verify; commit và push gọn lên `origin/main` sau khi đạt gate.
+- **Phải hỏi owner trước:** Xóa thư mục lớn hoặc dữ liệu chưa backup/tag; sửa file ngoài `E:\PrintWork`; cài package hoặc đổi version tool/provider/model; đổi phạm vi nghiệp vụ hoặc quy tắc; gọi dịch vụ tốn tiền.
+- **Cấm tuyệt đối:**
+  1. Không đọc, in, commit hoặc gửi ra ngoài credential, token, khóa API, `.env`, `*.keytab`, database thật hoặc dữ liệu khách hàng thật.
+  2. Không sửa lịch sử Git đã push; không tạo PR lẻ tẻ (làm gọn trên `main`, chỉ mở PR khi owner yêu cầu cho đợt lớn).
+  3. Không viết application code trước khi có design được owner duyệt.
+  4. Không dùng emoji trong mọi nội dung.
+- **Hai mức plan:**
+  - **Mức 0 (việc nhỏ):** Dễ revert trong 5 phút, không đổi hợp đồng, không chạm vùng nhạy cảm -> làm thẳng, chạy gate, commit.
+  - **Mức 1 (việc lớn / đổi hợp đồng / vùng nhạy cảm):** Đổi schema, API/WS, cấu hình hoặc chạm **vùng nhạy cảm** (`auth` AD/Kerberos, `schema/migration`, giao lệnh/WebSocket, publish/sửa lệnh đã phát hành, cơ chế update, backup/restore, cấu hình deploy NAS) -> lập plan rõ phạm vi, rủi ro, rollback và chờ owner duyệt trước.
 
-**Phải hỏi owner trước:**
-- Xóa thư mục lớn hoặc dữ liệu chưa backup/tag.
-- Sửa file ngoài repo `E:\PrintWork`.
-- Cài package, đổi version tool, đổi provider hay model.
-- Đổi phạm vi sản phẩm, nghiệp vụ, hoặc cam kết với bên ngoài.
-- Gọi dịch vụ tốn tiền.
+## 5. Điều phối EGM và `addyosmani/agent-skills` (cho chủ dự án non-tech)
 
-**Cấm tuyệt đối:**
-1. Không đọc, in, commit hoặc gửi ra ngoài credential, token, khóa API, `.env`, `*.keytab`, database thật hoặc dữ liệu khách hàng thật.
-2. Không sửa lịch sử Git đã push.
-3. Không tạo PR lẻ tẻ; làm và đẩy gọn trên `main` (chỉ mở PR khi owner yêu cầu cho đợt lớn).
-4. Không viết application code trước khi có design được owner duyệt.
-5. Không sửa project khác trên cùng máy.
-6. Không dùng emoji trong mọi nội dung.
+- **Giao tiếp:** Giải thích tác động theo ngôn ngữ vận hành xưởng và văn phòng; khi cần owner quyết định thì hỏi từng câu ngắn (ưu tiên trắc nghiệm) kèm 1 lựa chọn `(Recommended)` và lý do ngắn; tóm tắt rủi ro, không đổ raw log.
+- **Chặng 1 — Thiết kế (tính năng mới, đổi nghiệp vụ, vùng nhạy cảm):** Dùng **EGM** (`/egm:egm-brainstorm` -> `/egm:egm-draft` -> `/egm:egm-review`) kết hợp hỏi từng câu kiểu `/grill-me`. Vì 7/8 skill EGM không tự kích hoạt, agent phải dừng trước khi code và nhắc owner gọi đúng lệnh EGM, rồi tóm tắt phản biện Goldfish thành rủi ro nghiệp vụ để owner duyệt. Chỉ lưu bản đã duyệt vào `docs/designs/` và cập nhật `SITEMAP.md`. Không dùng `spec-driven-development`.
+- **Chặng 2 — Thi công, test & sửa lỗi (việc nhỏ đi thẳng vào đây):** Dùng bộ **Addy Osmani** tự kích hoạt kết hợp `ponytail` mức `ultra`. Không dùng `egm-lite` cho việc nhỏ.
+- **Chặng 3 — Nghiệm thu & phát hành:** Dùng **Addy Osmani** (review code, bảo mật, test) và **EGM** (`/egm:egm-drift-report`) để đối chiếu code với living specs đã duyệt.
+- **Skill tạm bỏ qua (cập nhật lại nếu tech stack đổi sang web):** `spec-driven-development`, `frontend-ui-engineering`, `accessibility-engineering`, `browser-testing-with-devtools`, `web-performance-auditor`, `accessibility-auditor`.
 
-## 4. Quy trình làm việc và điều phối skill (cho chủ dự án non-tech)
+## 6. Đánh số phiên bản (SemVer), CI/CD và Gate
 
-**Đầu phiên:** Đọc phần liên quan trong [docs/domain.md](docs/domain.md) và [docs/designs/SITEMAP.md](docs/designs/SITEMAP.md); kiểm tra task trên Notion (nếu truy cập được) và `git status`. Khảo sát code trực tiếp trên working tree và kiểm chứng lại bằng compiler/test.
+- **SemVer `vX.Y.Z`:** `MAJOR` cho thay đổi phá tương thích (bắt buộc nâng `min_supported_version`); `MINOR` cho tính năng mới tương thích ngược; `PATCH` cho sửa lỗi/vá bảo mật; `vX.Y.Z-rc.N` cho bản thử nghiệm (không đẩy lên kênh xưởng). Giữ 1 nguồn phiên bản duy nhất (`VERSION` ở gốc repo) đồng bộ Git tag, server image (`printwork-server:X.Y.Z`, cấm `:latest`/`:test` ở production), bộ cài client và `GET /api/version`.
+- **CI/CD (không tạo PR lẻ tẻ):**
+  - **CI trên mọi push lên `main`:** Chạy cùng bộ kiểm chứng tự động của `verify.ps1` (SSoT, không emoji, LF migration, build/lint/test). Nếu `main` đỏ CI, ưu tiên số 1 là sửa xanh hoặc revert trước khi làm tính năng mới.
+  - **CD/Release khi gắn tag `vX.Y.Z`:** Build và gắn version cho server + bộ cài Windows (Win 7/10/11), tạo checksum `SHA-256` và GitHub Release kèm changelog tiếng Việt phục vụ check update.
+- **Gate cục bộ bắt buộc trước khi báo xong hoặc commit:**
+  ```powershell
+  pwsh -File scripts/tooling/verify.ps1
+  ```
+  Đạt khi `exit 0`. Không sửa test để né lỗi; khi đổi hợp đồng phải cập nhật đồng bộ living specs (`docs/domain.md`, `docs/designs/*`). Trước thao tác phá hủy phải commit, tag và push trước.
 
-**Hai mức plan:**
-- **Mức 0 (việc nhỏ):** Thay đổi nhỏ, dễ revert trong 5 phút, không đổi hợp đồng, không chạm vùng nhạy cảm -> làm thẳng, chạy gate, commit.
-- **Mức 1 (việc lớn / đổi hợp đồng / vùng nhạy cảm):** Đổi schema, API/WS, đường dẫn file, config hoặc chạm **vùng nhạy cảm** (`auth` AD/Kerberos, `schema/migration`, giao lệnh/WebSocket, publish hoặc sửa lệnh đã phát hành, backup/restore, cấu hình deploy NAS) -> lập plan rõ phạm vi, bước làm, rủi ro, rollback và chờ owner duyệt trước. Agent không tự chuyển design/plan sang `approved`.
+## 7. Ngôn ngữ và phong cách mặc định
 
-**Điều phối 3 chặng EGM + `addyosmani/agent-skills`:**
-- **Giao tiếp thân thiện non-tech:** Giải thích tác động theo ngôn ngữ vận hành xưởng và văn phòng; khi cần owner quyết định thì hỏi từng câu ngắn (ưu tiên trắc nghiệm) kèm 1 lựa chọn đề xuất `(Recommended)` và lý do ngắn; tóm tắt rủi ro, không đổ raw log hay tường thuật ngữ kỹ thuật.
-- **Chặng 1 — Thiết kế (tính năng mới, đổi nghiệp vụ, hoặc vùng nhạy cảm):** Dùng **EGM** (`/egm:egm-brainstorm` -> `/egm:egm-draft` -> `/egm:egm-review`) kết hợp cách hỏi từng câu của `interview-me` / `/grill-me`. Vì 7/8 skill EGM có cờ `disable-model-invocation: true`, agent phải dừng trước khi code và chủ động nhắc owner gọi lệnh EGM tương ứng, rồi tóm tắt kết quả phản biện Goldfish thành rủi ro nghiệp vụ để owner duyệt. Chỉ lưu bản đã duyệt vào `docs/designs/` và cập nhật `SITEMAP.md`. Không dùng `spec-driven-development`.
-- **Chặng 2 — Thi công, test & sửa lỗi (việc nhỏ đi thẳng vào đây, không kéo EGM):** Dùng nhóm lõi **Addy Osmani** tự kích hoạt (`planning-and-task-breakdown`, `incremental-implementation`, `test-driven-development`, `debugging-and-error-recovery`, `doubt-driven-development`) kết hợp `ponytail` mức `ultra`. Không dùng `egm-lite` cho việc nhỏ.
-- **Chặng 3 — Nghiệm thu & phát hành:** Dùng **Addy Osmani** (`code-review-and-quality`, `security-and-hardening` cùng 3 persona `code-reviewer`, `security-auditor`, `test-engineer`) để rà code và bảo mật; dùng **EGM** (`/egm:egm-drift-report`) để đối chiếu code với living specs đã duyệt.
-- **Bỏ qua trong PrintWork (app desktop Qt 5.15):** `spec-driven-development`, `frontend-ui-engineering`, `accessibility-engineering`, `browser-testing-with-devtools`, `web-performance-auditor`, `accessibility-auditor`.
-
-## 5. Lệnh kiểm chứng và tiêu chuẩn chất lượng
-
-Gate bắt buộc trước khi báo xong hoặc commit:
-
-```powershell
-pwsh -File scripts/tooling/verify.ps1
-```
-
-- Gate đạt khi `exit 0`. Khi có mã nguồn, chạy thêm bộ test tương ứng (`cargo test --workspace`, build + `ctest` cho client) và tích hợp vào `verify.ps1`.
-- Mỗi claim cần bằng chứng thật (lệnh, output, đường dẫn file). Không sửa test để né lỗi; nếu đổi hợp đồng thì cập nhật đồng bộ living specs (`docs/domain.md`, `docs/designs/*`) và nêu rõ.
-- Commit nhỏ, rõ ràng, theo **Conventional Commits** bằng tiếng Anh. Trước thao tác phá hủy phải commit, tag và push trước khi xóa.
-- Cuối phiên cập nhật trạng thái/evidence/next action trên Notion (nếu truy cập được) và gửi handoff ngắn: đã làm, đang dở, chặn ở đâu.
-
-## 6. Ngôn ngữ và phong cách mặc định
-
-- **File trên GitHub:**
-  - Toàn bộ code (kể cả comment, identifier, tên test, log) và commit message: **tiếng Anh**.
-  - Toàn bộ file `.md`: **tiếng Việt**, không emoji.
-- **Phong cách mặc định:**
-  - **`ponytail` mức `ultra`:** Luôn bật mặc định cho mọi tác vụ viết, sửa, refactor hoặc review code — chọn giải pháp tối giản nhất đáp ứng đủ yêu cầu, tránh over-engineering.
-  - **`i-have-adhd`:** Luôn bật mặc định khi giao tiếp với owner — đưa trạng thái hoặc next action lên đầu, đánh số bước ngắn gọn kèm điều kiện đạt (tối đa 5 bước), bỏ lan man, kết thúc bằng 1 hành động dưới 2 phút. Không áp dụng vào source code, commit message, tài liệu kỹ thuật hoặc prompt subagent.
-  - **`caveman*`:** Giữ sẵn để dùng khi owner gọi hoặc yêu cầu nén ngắn tối đa.
-
-## Chú giải thuật ngữ
-
-- **living specs**: tài liệu nghiệp vụ và thiết kế đã duyệt trên GitHub, luôn được cập nhật khớp với code thật.
-- **gate**: bước kiểm chứng bắt buộc trước khi báo hoàn thành.
-- **SSoT**: Single Source of Truth, nguồn chân lý duy nhất cho từng loại thông tin.
-- **vùng nhạy cảm**: khu vực thay đổi có rủi ro cao, bắt buộc lập plan và owner duyệt trước khi thực thi.
+- **Trên GitHub:** Toàn bộ code (kể cả comment, identifier, tên test, log) và commit message (**Conventional Commits**) bằng **tiếng Anh**; toàn bộ file `.md` bằng **tiếng Việt**, không emoji (chỉ cần Chú giải thuật ngữ ở các file spec/domain dài).
+- **Phong cách mặc định:** Luôn bật **`ponytail` mức `ultra`** khi làm code và **`i-have-adhd`** khi giao tiếp với owner (đưa trạng thái/next action lên đầu, tối đa 5 bước kèm điều kiện đạt, kết thúc bằng 1 hành động dưới 2 phút; không áp dụng vào code, commit, tài liệu kỹ thuật hoặc prompt subagent). Giữ sẵn **`caveman*`** khi owner gọi.

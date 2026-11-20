@@ -21,17 +21,20 @@ if (Test-Path -LiteralPath $migrationsDir) {
   }
 }
 
-# 2. Enforce GitHub SSoT boundary: no internal backlog/notes/secrets tracked in Git.
 Push-Location -LiteralPath $root
 try {
   $tracked = @(git ls-files)
+
+  # 2. Enforce GitHub SSoT boundary: no internal backlog/notes/secrets tracked in Git.
   $forbiddenPatterns = @(
     '^docs/STATE\.md$',
     '^docs/decisions/',
     '^docs/reports/',
     '^docs/operations/',
     '(^|/)\.env(\.|$)',
-    '\.keytab$'
+    '\.keytab$',
+    '\.pem$',
+    '\.key$'
   )
   foreach ($file in $tracked) {
     foreach ($pat in $forbiddenPatterns) {
@@ -41,7 +44,32 @@ try {
     }
   }
 
-  # 3. Run Rust workspace tests when Cargo.toml exists.
+  # 3. Block emoji characters in tracked text files (deterministic enforcement).
+  $textExtensions = @('.md', '.ps1', '.json', '.toml', '.yml', '.yaml', '.rs', '.c', '.h', '.cpp', '.hpp', '.txt', '.sh', '.sql', '.js', '.ts', '.tsx', '.py', '.go', '.cs')
+  $emojiRegex = [regex]'[\uD83C-\uDBFF][\uDC00-\uDFFF]|[\u2600-\u26FF\u2700-\u27BF]'
+  foreach ($file in $tracked) {
+    $ext = [System.IO.Path]::GetExtension($file).ToLowerInvariant()
+    if ($ext -notin $textExtensions) { continue }
+    $full = Join-Path $root $file
+    if (-not (Test-Path -LiteralPath $full -PathType Leaf)) { continue }
+    $lines = [System.IO.File]::ReadAllLines($full)
+    for ($ln = 0; $ln -lt $lines.Length; $ln++) {
+      if ($emojiRegex.IsMatch($lines[$ln])) {
+        throw "Emoji or forbidden symbol found at ${file}:$($ln + 1)"
+      }
+    }
+  }
+
+  # 4. Validate root VERSION file follows SemVer when present.
+  $versionFile = Join-Path $root "VERSION"
+  if (Test-Path -LiteralPath $versionFile) {
+    $ver = ([System.IO.File]::ReadAllText($versionFile)).Trim()
+    if ($ver -notmatch '^\d+\.\d+\.\d+(-rc\.\d+)?$') {
+      throw "Invalid SemVer in VERSION file: '$ver'"
+    }
+  }
+
+  # 5. Run Rust workspace tests when Cargo.toml exists.
   if (Test-Path -LiteralPath (Join-Path $root "Cargo.toml")) {
     & cargo test --workspace
     if ($LASTEXITCODE -ne 0) {

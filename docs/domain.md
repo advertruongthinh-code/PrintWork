@@ -107,12 +107,13 @@ Role được kiểm lại ở mỗi command, không chỉ lúc đăng nhập, v
 
 ## Ứng dụng desktop
 
-Một bộ cài duy nhất, C++ với Qt 5.15 Widgets, không nhúng Chromium. Qt 5.15 là bản cuối còn hỗ trợ Windows 7.
+Một bộ cài duy nhất chạy trên **Windows 11, Windows 10 và Windows 7 (x64)** (tương thích ngược Windows 7 SP1 cho máy xưởng; hỗ trợ High-DPI cho màn hình văn phòng Win 10/11; lưu cấu hình và log tại `%LOCALAPPDATA%\PrintWork`, không ghi vào `Program Files`; tech stack cụ thể được chốt trong tài liệu thiết kế).
 
 - Sau đăng nhập, client chọn shell theo role: quản lý và điều phối viên vào shell văn phòng, nhân viên in vào shell xưởng.
 - Shell văn phòng: tạo và phát hành lệnh, xem lịch sử, chốt báo cáo, export, Settings.
 - Shell xưởng: danh sách lệnh, chi tiết, mở đường dẫn, đổi trạng thái.
-- Chạy ẩn dưới khay, giữ WebSocket; bật tắt thông báo theo máy; kiểm tra cập nhật qua `GET /api/version`.
+- Chạy ẩn dưới khay, giữ WebSocket; bật tắt thông báo theo máy.
+- **Kiểm tra cập nhật phiên bản mới:** client gọi `GET /api/version` khi khởi động, định kỳ và khi người dùng bấm kiểm tra trong Settings; server trả `latest_version`, `min_supported_version`, `download_url`, `sha256`, `release_notes`. Dưới `min_supported_version` thì bắt buộc cập nhật (khóa thao tác ghi); còn lại chỉ nhắc mềm để không gián đoạn in ấn. Luôn kiểm khớp `SHA-256` trước khi mở bộ cài mới và không ép khởi động lại máy xưởng đang chạy RIP.
 - Một phiên bản chạy tại một thời điểm; mở lần hai thì đưa cửa sổ cũ lên.
 
 ## Ngoài scope

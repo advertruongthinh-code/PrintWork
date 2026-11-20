@@ -1,25 +1,19 @@
 # Tooling
 
-## Tổng quan
+`scripts/tooling` chứa gate kiểm chứng của repository PrintWork ([verify.ps1](./verify.ps1)). Script chạy bằng PowerShell 7 và không chứa mã nguồn sản phẩm.
 
-`scripts/tooling` chứa gate kiểm chứng của repository PrintWork ([verify.ps1](./verify.ps1)). Script chạy bằng PowerShell 7 và không chứa mã nguồn ứng dụng sản phẩm.
+## Kiểm tra hiện có trong `verify.ps1`
 
-## Giao diện
+1. Giữ kết thúc dòng `LF` cho mọi file `server/migrations/*.sql` (khi có thư mục migration).
+2. Chặn file ngoài SSoT (`docs/STATE.md`, `docs/decisions/`, `docs/reports/`, `docs/operations/`) và file nhạy cảm (`.env`, `*.keytab`, `*.pem`, `*.key`) lọt vào Git.
+3. Chặn ký tự emoji trong toàn bộ file text đang được Git theo dõi.
+4. Kiểm tra chuẩn SemVer (`X.Y.Z` hoặc `X.Y.Z-rc.N`) cho file `VERSION` ở gốc repo (khi có).
+5. Tự động chạy bộ test dự án khi có mã nguồn (sẽ mở rộng theo tech stack mới sau khi chốt).
 
-| File | Điểm vào | Vai trò |
-| --- | --- | --- |
-| [verify.ps1](./verify.ps1) | Không tham số | Kiểm tra chuẩn `LF` trên `server/migrations/*.sql` (nếu có), chặn file ngoài SSoT hoặc secret lọt vào Git, và chạy `cargo test --workspace` khi có `Cargo.toml` |
-
-## Kiểm chứng
+## Cách chạy
 
 ```powershell
 pwsh -File scripts/tooling/verify.ps1
 ```
 
 Gate đạt khi trả về `exit 0`.
-
-## Chú giải thuật ngữ
-
-- **gate**: bước kiểm chứng bắt buộc trước khi báo hoàn thành.
-- **LF**: ký tự xuống dòng Unix (`\n`), bắt buộc cho file SQL migration.
-- **SSoT**: nguồn chân lý duy nhất, giới hạn loại file được phép đẩy lên GitHub.
