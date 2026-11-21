@@ -23,9 +23,9 @@ if (Test-Path -LiteralPath $migrationsDir) {
 
 Push-Location -LiteralPath $root
 try {
-  $tracked = @(git ls-files)
+  $repoFiles = @(git ls-files --cached --others --exclude-standard)
 
-  # 2. Enforce GitHub SSoT boundary: no internal backlog/notes/secrets tracked in Git.
+  # 2. Enforce GitHub SSoT boundary: no internal backlog/notes/secrets in repo.
   $forbiddenPatterns = @(
     '^docs/STATE\.md$',
     '^docs/decisions/',
@@ -36,18 +36,18 @@ try {
     '\.pem$',
     '\.key$'
   )
-  foreach ($file in $tracked) {
+  foreach ($file in $repoFiles) {
     foreach ($pat in $forbiddenPatterns) {
       if ($file -match $pat) {
-        throw "Forbidden non-SSoT or secret file is tracked in Git: $file"
+        throw "Forbidden non-SSoT or secret file is present in repo: $file"
       }
     }
   }
 
-  # 3. Block emoji characters in tracked text files (deterministic enforcement).
-  $textExtensions = @('.md', '.ps1', '.json', '.toml', '.yml', '.yaml', '.rs', '.c', '.h', '.cpp', '.hpp', '.txt', '.sh', '.sql', '.js', '.ts', '.tsx', '.py', '.go', '.cs')
+  # 3. Block emoji characters in repo text files (deterministic enforcement).
+  $textExtensions = @('.md', '.ps1', '.json', '.toml', '.yml', '.yaml', '.rs', '.c', '.h', '.cpp', '.hpp', '.txt', '.sh', '.sql', '.js', '.ts', '.tsx', '.py', '.go', '.cs', '.xaml')
   $emojiRegex = [regex]'[\uD83C-\uDBFF][\uDC00-\uDFFF]|[\u2600-\u26FF\u2700-\u27BF]'
-  foreach ($file in $tracked) {
+  foreach ($file in $repoFiles) {
     $ext = [System.IO.Path]::GetExtension($file).ToLowerInvariant()
     if ($ext -notin $textExtensions) { continue }
     $full = Join-Path $root $file
@@ -60,7 +60,25 @@ try {
     }
   }
 
-  # 4. Validate root VERSION file follows SemVer when present.
+  # 4. Block Vietnamese diacritics in source code; keep Vietnamese UI strings in .resx files.
+  # shortcut: checks Vietnamese diacritics only (not unaccented Vietnamese), add spellcheck if unaccented Vietnamese ever slips in
+  $codeExtensions = @('.rs', '.cs', '.xaml', '.ps1', '.sql', '.sh', '.py', '.js', '.ts', '.tsx', '.go', '.c', '.h', '.cpp', '.hpp')
+  $vietnameseRegex = [regex]'[\u00C0-\u00C3\u00C8-\u00CA\u00CC-\u00CD\u00D2-\u00D5\u00D9-\u00DA\u00DD\u00E0-\u00E3\u00E8-\u00EA\u00EC-\u00ED\u00F2-\u00F5\u00F9-\u00FA\u00FD\u0102-\u0103\u0110-\u0111\u0128-\u0129\u0168-\u0169\u01A0-\u01A1\u01AF-\u01B0\u1EA0-\u1EF9\u0300-\u0303\u0306\u0309\u031B\u0323]'
+  foreach ($file in $repoFiles) {
+    if ($file -match '\.Designer\.cs$') { continue }
+    $ext = [System.IO.Path]::GetExtension($file).ToLowerInvariant()
+    if ($ext -notin $codeExtensions) { continue }
+    $full = Join-Path $root $file
+    if (-not (Test-Path -LiteralPath $full -PathType Leaf)) { continue }
+    $lines = [System.IO.File]::ReadAllLines($full)
+    for ($ln = 0; $ln -lt $lines.Length; $ln++) {
+      if ($vietnameseRegex.IsMatch($lines[$ln])) {
+        throw "Vietnamese diacritics found in code at ${file}:$($ln + 1) (move UI strings to .resx and write code/comments/logs in English)"
+      }
+    }
+  }
+
+  # 5. Validate root VERSION file follows SemVer when present.
   $versionFile = Join-Path $root "VERSION"
   if (Test-Path -LiteralPath $versionFile) {
     $ver = ([System.IO.File]::ReadAllText($versionFile)).Trim()
@@ -69,11 +87,59 @@ try {
     }
   }
 
-  # 5. Run Rust workspace tests when Cargo.toml exists.
+  # 6. Run Rust fmt, clippy (including production unwrap/expect ban), and tests when Cargo.toml exists.
   if (Test-Path -LiteralPath (Join-Path $root "Cargo.toml")) {
+    & cargo fmt --all -- --check
+    if ($LASTEXITCODE -ne 0) {
+      throw "cargo fmt --all -- --check failed with exit code $LASTEXITCODE."
+    }
+
+    & cargo clippy --workspace --all-targets -- -D warnings
+    if ($LASTEXITCODE -ne 0) {
+      throw "cargo clippy --all-targets failed with exit code $LASTEXITCODE."
+    }
+
+    & cargo clippy --workspace --lib --bins -- -D warnings -D clippy::unwrap_used -D clippy::expect_used
+    if ($LASTEXITCODE -ne 0) {
+      throw "cargo clippy production unwrap/expect check failed with exit code $LASTEXITCODE."
+    }
+
     & cargo test --workspace
     if ($LASTEXITCODE -ne 0) {
       throw "cargo test --workspace failed with exit code $LASTEXITCODE."
+    }
+  }
+
+  # 7. Run C# Release build (warnings as errors) and tests when .sln or .csproj exists.
+  $slnFiles = @($repoFiles | Where-Object { $_ -match '\.sln$' })
+  $csprojFiles = @($repoFiles | Where-Object { $_ -match '\.csproj$' })
+  if ($slnFiles.Count -gt 0) {
+    foreach ($sln in $slnFiles) {
+      $slnPath = Join-Path $root $sln
+      & dotnet build $slnPath --configuration Release -p:TreatWarningsAsErrors=true -p:EnforceCodeStyleInBuild=true
+      if ($LASTEXITCODE -ne 0) {
+        throw "dotnet build failed for $sln with exit code $LASTEXITCODE."
+      }
+
+      & dotnet test $slnPath --configuration Release --no-build
+      if ($LASTEXITCODE -ne 0) {
+        throw "dotnet test failed for $sln with exit code $LASTEXITCODE."
+      }
+    }
+  } elseif ($csprojFiles.Count -gt 0) {
+    foreach ($proj in $csprojFiles) {
+      $projPath = Join-Path $root $proj
+      & dotnet build $projPath --configuration Release -p:TreatWarningsAsErrors=true -p:EnforceCodeStyleInBuild=true
+      if ($LASTEXITCODE -ne 0) {
+        throw "dotnet build failed for $proj with exit code $LASTEXITCODE."
+      }
+
+      if ([System.IO.File]::ReadAllText($projPath) -match 'Microsoft\.NET\.Test\.Sdk|xunit') {
+        & dotnet test $projPath --configuration Release --no-build
+        if ($LASTEXITCODE -ne 0) {
+          throw "dotnet test failed for $proj with exit code $LASTEXITCODE."
+        }
+      }
     }
   }
 } finally {

@@ -58,7 +58,7 @@ Tài liệu quy tắc hợp nhất duy nhất cho Google Antigravity trên `E:\P
 
 - **SemVer `vX.Y.Z`:** `MAJOR` cho thay đổi phá tương thích (bắt buộc nâng `min_supported_version`); `MINOR` cho tính năng mới tương thích ngược; `PATCH` cho sửa lỗi/vá bảo mật; `vX.Y.Z-rc.N` cho bản thử nghiệm (không đẩy lên kênh xưởng). Giữ 1 nguồn phiên bản duy nhất (`VERSION` ở gốc repo) đồng bộ Git tag, server image (`printwork-server:X.Y.Z`, cấm `:latest`/`:test` ở production), bộ cài client và `GET /api/version`.
 - **CI/CD (không tạo PR lẻ tẻ):**
-  - **CI trên mọi push lên `main`:** Chạy cùng bộ kiểm chứng tự động của `verify.ps1` (SSoT, không emoji, LF migration, build/lint/test). Nếu `main` đỏ CI, ưu tiên số 1 là sửa xanh hoặc revert trước khi làm tính năng mới.
+  - **CI trên mọi push lên `main`:** Chạy cùng bộ kiểm chứng tự động của `verify.ps1` (SSoT, không emoji, tiếng Anh trong code, LF migration, build/lint/test). Nếu `main` đỏ CI, ưu tiên số 1 là sửa xanh hoặc revert trước khi làm tính năng mới.
   - **CD/Release khi gắn tag `vX.Y.Z`:** Build và gắn version cho server + bộ cài Windows (Win 7/10/11), tạo checksum `SHA-256` và GitHub Release kèm changelog tiếng Việt phục vụ check update.
 - **Gate cục bộ bắt buộc trước khi báo xong hoặc commit:**
   ```powershell
@@ -68,5 +68,5 @@ Tài liệu quy tắc hợp nhất duy nhất cho Google Antigravity trên `E:\P
 
 ## 7. Ngôn ngữ và phong cách mặc định
 
-- **Trên GitHub:** Toàn bộ code (kể cả comment, identifier, tên test, log) và commit message (**Conventional Commits**) bằng **tiếng Anh**; toàn bộ file `.md` bằng **tiếng Việt**, không emoji (chỉ cần Chú giải thuật ngữ ở các file spec/domain dài).
+- **Trên GitHub:** Toàn bộ code (kể cả comment, identifier, tên test, log, `.xaml`) và commit message (**Conventional Commits**) bằng **tiếng Anh**; chuỗi hiển thị giao diện tiếng Việt tách riêng vào file resource (`.resx`); toàn bộ file `.md` bằng **tiếng Việt**, không emoji (chỉ cần Chú giải thuật ngữ ở các file spec/domain dài).
 - **Phong cách mặc định:** Luôn bật **`ponytail` mức `ultra`** khi làm code và **`i-have-adhd`** khi giao tiếp với owner (đưa trạng thái/next action lên đầu, tối đa 5 bước kèm điều kiện đạt, kết thúc bằng 1 hành động dưới 2 phút; không áp dụng vào code, commit, tài liệu kỹ thuật hoặc prompt subagent). Giữ sẵn **`caveman*`** khi owner gọi.
