@@ -1,0 +1,17 @@
+[workspace]
+members = ["server"]
+resolver = "3"
+
+[workspace.package]
+edition = "2024"
+version = "1.0.0-rc.1"
+publish = false
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+
+# MSVC 14.4x fails with D8050 while emitting debug records for the bundled
+# sqlite3.c amalgamation, so development builds compile C without /Z7.
+[profile.dev]
+debug = 0
