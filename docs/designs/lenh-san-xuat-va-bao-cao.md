@@ -1,7 +1,7 @@
 # Lệnh sản xuất và báo cáo diện tích in
 
 * **Author:** DSH agent, owner quyết định nghiệp vụ.
-* **Status:** Approved ngày 29/10/2026, kèm addendum cùng ngày cho mã lệnh và kênh đẩy sự kiện.
+* **Status:** Superseded ngày 22/11/2026 — thay thế bởi [printwork-v1-rebuild.md](printwork-v1-rebuild.md) (bản v0 lưu trữ tại tag `v0-legacy-2026-11-21`).
 * **Date:** 2026-10-29.
 
 ---

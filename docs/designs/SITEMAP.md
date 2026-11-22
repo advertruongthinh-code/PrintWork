@@ -4,7 +4,8 @@ Chỉ mục các tài liệu thiết kế đã duyệt (living specs) của Prin
 
 | Design | Trạng thái | Ngày duyệt | Ghi chú |
 | --- | --- | --- | --- |
-| [lenh-san-xuat-va-bao-cao.md](lenh-san-xuat-va-bao-cao.md) | approved | 2026-10-29 | Đặc tả lõi: mã lệnh `PW-YYYY-NNNNNN`, SQLite, AD/Kerberos, WebSocket `change_log`, báo cáo tháng |
+| [lenh-san-xuat-va-bao-cao.md](lenh-san-xuat-va-bao-cao.md) | superseded | 2026-10-29 | Bản v0 lưu trữ tại tag `v0-legacy-2026-11-21`; thay thế bởi `printwork-v1-rebuild.md` |
+| [printwork-v1-rebuild.md](printwork-v1-rebuild.md) | approved | 2026-11-22 | Đặc tả PrintWork v1.0: lệnh 1-1, `Dropzone` -> `SanXuat/<YYYY-MM-DD>/` + `#recycle`, Dual-NAS trên RAM, Rust `axum` + WPF `.NET 4.8` |
 
 ## Quy ước
 
