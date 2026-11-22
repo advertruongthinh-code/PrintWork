@@ -1,0 +1,17 @@
+<Application x:Class="PrintWork.Desktop.App"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:views="clr-namespace:PrintWork.Desktop.Views"
+             ShutdownMode="OnExplicitShutdown">
+    <Application.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="/PrintWork.Desktop;component/Themes/Light.xaml" />
+                <ResourceDictionary Source="/PrintWork.Desktop;component/Themes/BaseStyles.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+            <BooleanToVisibilityConverter x:Key="BoolToVis" />
+            <views:InverseBoolConverter x:Key="InvBool" />
+            <views:InverseBoolToVisibilityConverter x:Key="InvBoolToVis" />
+        </ResourceDictionary>
+    </Application.Resources>
+</Application>

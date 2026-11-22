@@ -1,0 +1,43 @@
+<Window x:Class="PrintWork.Desktop.Views.SettingsDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:res="clr-namespace:PrintWork.Desktop.Resources"
+        Title="{res:Loc Key=Settings_Title}"
+        Icon="/PrintWork.Desktop;component/Assets/printwork.ico"
+        Width="480"
+        SizeToContent="Height"
+        WindowStartupLocation="CenterOwner"
+        ResizeMode="NoResize">
+    <StackPanel Margin="20">
+        <TextBlock Text="{res:Loc Key=Login_ServerUrl}" Margin="0,0,0,4" />
+        <TextBox x:Name="ServerUrlBox" Margin="0,0,0,10" />
+
+        <TextBlock Text="{res:Loc Key=Login_DeviceKey}" Margin="0,0,0,4" />
+        <TextBox x:Name="DeviceKeyBox" Margin="0,0,0,10" />
+
+        <TextBlock Text="{res:Loc Key=Login_DeviceId}" Margin="0,0,0,4" />
+        <TextBox x:Name="DeviceIdBox" Margin="0,0,0,10" />
+
+        <TextBlock Text="{res:Loc Key=Settings_WorkshopUnc}" Margin="0,0,0,4" />
+        <TextBox x:Name="WorkshopUncBox" Margin="0,0,0,10" />
+
+        <TextBlock Text="{res:Loc Key=Settings_EventsTransport}" Margin="0,0,0,4" />
+        <ComboBox x:Name="TransportCombo" DisplayMemberPath="Label" SelectedValuePath="Code" Margin="0,0,0,10" />
+
+        <TextBlock Text="{res:Loc Key=Settings_Theme}" Margin="0,0,0,4" />
+        <ComboBox x:Name="ThemeCombo" DisplayMemberPath="Label" SelectedValuePath="Code" Margin="0,0,0,10" />
+
+        <CheckBox x:Name="SoftwareRenderCheck" Content="{res:Loc Key=Settings_SoftwareRender}" Margin="0,0,0,4" />
+        <TextBlock Text="{res:Loc Key=Settings_RestartNote}" Foreground="{DynamicResource InkMutedBrush}" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,12" />
+
+        <TextBlock x:Name="UpdateCheckStatus" Foreground="{DynamicResource StampAccentBrush}" TextWrapping="Wrap" Margin="0,0,0,10" />
+
+        <DockPanel>
+            <Button DockPanel.Dock="Left" Content="{res:Loc Key=Btn_CheckUpdate}" Click="OnCheckUpdateClick" />
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                <Button Content="{res:Loc Key=Btn_Cancel}" IsCancel="True" Margin="0,0,8,0" />
+                <Button Content="{res:Loc Key=Btn_Save}" Style="{StaticResource PrimaryButton}" IsDefault="True" Click="OnSaveClick" />
+            </StackPanel>
+        </DockPanel>
+    </StackPanel>
+</Window>

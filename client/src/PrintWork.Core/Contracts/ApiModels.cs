@@ -1,0 +1,1167 @@
+using System;
+using System.Collections.Generic;
+using System.Reflection;
+using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
+
+namespace PrintWork.Core.Contracts
+{
+    public static class ServerCodes
+    {
+        public static readonly IReadOnlyList<string> ErrorCodes = new[]
+        {
+            "validation_failed",
+            "file_too_long_or_invalid",
+            "device_key_required",
+            "device_key_invalid",
+            "ad_invalid_credentials",
+            "session_expired",
+            "session_revoked",
+            "ad_ou_forbidden",
+            "forbidden_role",
+            "order_not_found",
+            "catalog_item_not_found",
+            "revision_conflict",
+            "file_version_conflict",
+            "roll_width_exceeded",
+            "material_incompatible",
+            "printer_change_forbidden_after_publish",
+            "order_immutable_in_status",
+            "file_writing_in_progress",
+            "file_already_attached",
+            "file_missing_for_operation",
+            "ad_account_locked",
+            "client_upgrade_required",
+            "auth_rate_limited",
+            "internal_error",
+            "ad_unavailable",
+            "manifest_unavailable",
+        };
+
+        public static readonly IReadOnlyList<string> RoleCodes = new[]
+        {
+            "manager",
+            "coordinator",
+            "operator",
+        };
+
+        public static readonly IReadOnlyList<string> NasStates = new[]
+        {
+            "in_dropzone",
+            "syncing",
+            "ready",
+            "cleaned_or_missing",
+            "probe_unavailable",
+        };
+
+        public static readonly IReadOnlyList<string> ReasonCodes = new[]
+        {
+            "manager_override",
+            "customer_file_updated",
+            "print_defect_reprint",
+            "printer_maintenance_switch",
+            "printer_load_balance",
+            "customer_cancelled",
+            "duplicate_order",
+            "data_entry_correction",
+            "late_completion_cover",
+            "custom",
+        };
+
+        public static readonly IReadOnlyList<string> SelectableReasonCodes = new[]
+        {
+            "customer_file_updated",
+            "print_defect_reprint",
+            "printer_maintenance_switch",
+            "printer_load_balance",
+            "customer_cancelled",
+            "duplicate_order",
+            "data_entry_correction",
+            "late_completion_cover",
+            "custom",
+        };
+
+        public static readonly IReadOnlyList<string> OrderStatuses = new[]
+        {
+            "pending",
+            "done",
+            "cancelled",
+        };
+
+        public static readonly IReadOnlyList<string> EventTypes = new[]
+        {
+            "draft_created",
+            "draft_duplicated",
+            "published",
+            "file_replaced",
+            "printer_changed",
+            "edited",
+            "completed",
+            "reopened",
+            "cancelled",
+            "soft_deleted",
+        };
+
+        public static readonly IReadOnlyList<string> DropzoneFileStates = new[]
+        {
+            "ready",
+            "writing",
+            "attached",
+            "stale_gt_7d",
+        };
+
+        public static readonly IReadOnlyList<string> AlertKinds = new[]
+        {
+            "file_replaced",
+            "printer_changed",
+            "order_cancelled",
+            "order_reopened",
+        };
+
+        public static readonly IReadOnlyList<string> DimUnits = new[] { "mm", "cm", "m" };
+        public static readonly IReadOnlyList<string> AreaUnits = new[] { "mm2", "cm2", "m2" };
+    }
+
+    public sealed class PrintWorkSemVer : IComparable<PrintWorkSemVer>, IEquatable<PrintWorkSemVer>
+    {
+        private static readonly Regex SemVerRegex = new(
+            @"^(\d+)\.(\d+)\.(\d+)(?:-rc\.(\d+))?$",
+            RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+        private PrintWorkSemVer(int major, int minor, int patch, int? rcNum, string raw)
+        {
+            Major = major;
+            Minor = minor;
+            Patch = patch;
+            RcNum = rcNum;
+            Raw = raw;
+        }
+
+        public int Major { get; }
+        public int Minor { get; }
+        public int Patch { get; }
+        public int? RcNum { get; }
+        public string Raw { get; }
+
+        public static bool TryParse(string? input, out PrintWorkSemVer? version)
+        {
+            version = null;
+            if (string.IsNullOrWhiteSpace(input))
+            {
+                return false;
+            }
+
+            string trimmed = input!.Trim();
+            Match m = SemVerRegex.Match(trimmed);
+            if (!m.Success)
+            {
+                return false;
+            }
+
+            if (!int.TryParse(m.Groups[1].Value, out int major) ||
+                !int.TryParse(m.Groups[2].Value, out int minor) ||
+                !int.TryParse(m.Groups[3].Value, out int patch))
+            {
+                return false;
+            }
+
+            int? rc = null;
+            if (m.Groups[4].Success)
+            {
+                if (!int.TryParse(m.Groups[4].Value, out int parsedRc) || parsedRc < 0)
+                {
+                    return false;
+                }
+                rc = parsedRc;
+            }
+
+            version = new PrintWorkSemVer(major, minor, patch, rc, trimmed);
+            return true;
+        }
+
+        public static PrintWorkSemVer Parse(string input)
+        {
+            if (!TryParse(input, out PrintWorkSemVer? version) || version is null)
+            {
+                throw new FormatException($"Invalid PrintWork SemVer: '{input}'");
+            }
+            return version;
+        }
+
+        public int CompareTo(PrintWorkSemVer? other)
+        {
+            if (other is null)
+            {
+                return 1;
+            }
+            int c = Major.CompareTo(other.Major);
+            if (c != 0)
+            {
+                return c;
+            }
+            c = Minor.CompareTo(other.Minor);
+            if (c != 0)
+            {
+                return c;
+            }
+            c = Patch.CompareTo(other.Patch);
+            if (c != 0)
+            {
+                return c;
+            }
+
+            if (RcNum.HasValue && !other.RcNum.HasValue)
+            {
+                return -1;
+            }
+            if (!RcNum.HasValue && other.RcNum.HasValue)
+            {
+                return 1;
+            }
+            if (RcNum.HasValue && other.RcNum.HasValue)
+            {
+                return RcNum.Value.CompareTo(other.RcNum.Value);
+            }
+            return 0;
+        }
+
+        public bool Equals(PrintWorkSemVer? other)
+        {
+            return other is not null && CompareTo(other) == 0;
+        }
+
+        public override bool Equals(object? obj)
+        {
+            return obj is PrintWorkSemVer other && Equals(other);
+        }
+
+        public override int GetHashCode()
+        {
+            unchecked
+            {
+                int hash = Major * 397 ^ Minor;
+                hash = hash * 397 ^ Patch;
+                hash = hash * 397 ^ (RcNum ?? -1);
+                return hash;
+            }
+        }
+
+        public override string ToString() => Raw;
+
+        public static bool operator <(PrintWorkSemVer left, PrintWorkSemVer right) => left.CompareTo(right) < 0;
+        public static bool operator >(PrintWorkSemVer left, PrintWorkSemVer right) => left.CompareTo(right) > 0;
+        public static bool operator <=(PrintWorkSemVer left, PrintWorkSemVer right) => left.CompareTo(right) <= 0;
+        public static bool operator >=(PrintWorkSemVer left, PrintWorkSemVer right) => left.CompareTo(right) >= 0;
+        public static bool operator ==(PrintWorkSemVer? left, PrintWorkSemVer? right) => Equals(left, right);
+        public static bool operator !=(PrintWorkSemVer? left, PrintWorkSemVer? right) => !Equals(left, right);
+    }
+
+    public static class AppVersionInfo
+    {
+        public static string GetCurrentVersion()
+        {
+            Assembly asm = typeof(AppVersionInfo).Assembly;
+            var attr = asm.GetCustomAttribute<AssemblyInformationalVersionAttribute>();
+            if (attr is not null && !string.IsNullOrWhiteSpace(attr.InformationalVersion))
+            {
+                int plusIdx = attr.InformationalVersion.IndexOf('+');
+                string raw = plusIdx >= 0
+                    ? attr.InformationalVersion.Substring(0, plusIdx)
+                    : attr.InformationalVersion;
+                if (PrintWorkSemVer.TryParse(raw, out PrintWorkSemVer? parsed) && parsed is not null)
+                {
+                    return parsed.Raw;
+                }
+            }
+            return "1.0.0-rc.1";
+        }
+    }
+
+    public sealed class ApiErrorResponse
+    {
+        [JsonPropertyName("error_code")]
+        public string ErrorCode { get; set; } = string.Empty;
+
+        [JsonPropertyName("message")]
+        public string Message { get; set; } = string.Empty;
+    }
+
+    public sealed class HealthResponse
+    {
+        [JsonPropertyName("status")]
+        public string Status { get; set; } = string.Empty;
+
+        [JsonPropertyName("db_ok")]
+        public bool DbOk { get; set; }
+
+        [JsonPropertyName("manifest_ok")]
+        public bool ManifestOk { get; set; }
+
+        [JsonPropertyName("manifest_error")]
+        public string? ManifestError { get; set; }
+
+        [JsonPropertyName("nas_probe_last_run_at")]
+        public long? NasProbeLastRunAt { get; set; }
+
+        [JsonPropertyName("server_version")]
+        public string ServerVersion { get; set; } = string.Empty;
+    }
+
+    public sealed class ReleaseManifestResponse
+    {
+        [JsonPropertyName("latest_version")]
+        public string LatestVersion { get; set; } = string.Empty;
+
+        [JsonPropertyName("min_supported_version")]
+        public string MinSupportedVersion { get; set; } = string.Empty;
+
+        [JsonPropertyName("filename")]
+        public string Filename { get; set; } = string.Empty;
+
+        [JsonPropertyName("download_url")]
+        public string DownloadUrl { get; set; } = string.Empty;
+
+        [JsonPropertyName("sha256")]
+        public string Sha256 { get; set; } = string.Empty;
+
+        [JsonPropertyName("signature")]
+        public string Signature { get; set; } = string.Empty;
+
+        [JsonPropertyName("release_notes")]
+        public string ReleaseNotes { get; set; } = string.Empty;
+    }
+
+    public sealed class LoginRequest
+    {
+        [JsonPropertyName("username")]
+        public string Username { get; set; } = string.Empty;
+
+        [JsonPropertyName("password")]
+        public string Password { get; set; } = string.Empty;
+    }
+
+    public sealed class ActorInfo
+    {
+        [JsonPropertyName("username")]
+        public string Username { get; set; } = string.Empty;
+
+        [JsonPropertyName("display_name")]
+        public string DisplayName { get; set; } = string.Empty;
+
+        [JsonPropertyName("role_code")]
+        public string RoleCode { get; set; } = string.Empty;
+    }
+
+    public sealed class LoginResponse
+    {
+        [JsonPropertyName("token")]
+        public string Token { get; set; } = string.Empty;
+
+        [JsonPropertyName("expires_at")]
+        public long ExpiresAt { get; set; }
+
+        [JsonPropertyName("actor")]
+        public ActorInfo Actor { get; set; } = new();
+    }
+
+    public sealed class MeResponse
+    {
+        [JsonPropertyName("session_id")]
+        public long SessionId { get; set; }
+
+        [JsonPropertyName("username")]
+        public string Username { get; set; } = string.Empty;
+
+        [JsonPropertyName("display_name")]
+        public string DisplayName { get; set; } = string.Empty;
+
+        [JsonPropertyName("role_code")]
+        public string RoleCode { get; set; } = string.Empty;
+
+        [JsonPropertyName("device_id")]
+        public string DeviceId { get; set; } = string.Empty;
+
+        [JsonPropertyName("expires_at")]
+        public long ExpiresAt { get; set; }
+    }
+
+    public sealed class DropzoneFileItem
+    {
+        [JsonPropertyName("rel_path")]
+        public string RelPath { get; set; } = string.Empty;
+
+        [JsonPropertyName("size_bytes")]
+        public ulong SizeBytes { get; set; }
+
+        [JsonPropertyName("modified_at")]
+        public long ModifiedAt { get; set; }
+
+        [JsonPropertyName("state")]
+        public string State { get; set; } = string.Empty;
+
+        [JsonPropertyName("attached_order_code")]
+        public string? AttachedOrderCode { get; set; }
+    }
+
+    public sealed class DropzoneFilesResponse
+    {
+        [JsonPropertyName("items")]
+        public List<DropzoneFileItem> Items { get; set; } = new();
+    }
+
+    public sealed class DualNasStatus
+    {
+        [JsonPropertyName("ds923")]
+        public string Ds923 { get; set; } = "probe_unavailable";
+
+        [JsonPropertyName("ds918")]
+        public string Ds918 { get; set; } = "probe_unavailable";
+
+        [JsonPropertyName("ds918_checked_at")]
+        public long? Ds918CheckedAt { get; set; }
+    }
+
+    public class OrderRecord
+    {
+        [JsonPropertyName("id")]
+        public long Id { get; set; }
+
+        [JsonPropertyName("code")]
+        public string Code { get; set; } = string.Empty;
+
+        [JsonPropertyName("customer_name")]
+        public string? CustomerName { get; set; }
+
+        [JsonPropertyName("assignee_username")]
+        public string AssigneeUsername { get; set; } = string.Empty;
+
+        [JsonPropertyName("assignee_display_name")]
+        public string AssigneeDisplayName { get; set; } = string.Empty;
+
+        [JsonPropertyName("performer_username")]
+        public string? PerformerUsername { get; set; }
+
+        [JsonPropertyName("performer_display_name")]
+        public string? PerformerDisplayName { get; set; }
+
+        [JsonPropertyName("received_date")]
+        public string? ReceivedDate { get; set; }
+
+        [JsonPropertyName("printer_id")]
+        public long? PrinterId { get; set; }
+
+        [JsonPropertyName("printer_code")]
+        public string? PrinterCode { get; set; }
+
+        [JsonPropertyName("printer_name")]
+        public string? PrinterName { get; set; }
+
+        [JsonPropertyName("material_id")]
+        public long? MaterialId { get; set; }
+
+        [JsonPropertyName("material_name")]
+        public string? MaterialName { get; set; }
+
+        [JsonPropertyName("width_mm")]
+        public long? WidthMm { get; set; }
+
+        [JsonPropertyName("height_mm")]
+        public long? HeightMm { get; set; }
+
+        [JsonPropertyName("quantity")]
+        public long? Quantity { get; set; }
+
+        [JsonPropertyName("area_mm2")]
+        public long? AreaMm2 { get; set; }
+
+        [JsonPropertyName("dim_unit")]
+        public string DimUnit { get; set; } = "mm";
+
+        [JsonPropertyName("area_unit")]
+        public string AreaUnit { get; set; } = "m2";
+
+        [JsonPropertyName("path_source_type")]
+        public string? PathSourceType { get; set; }
+
+        [JsonPropertyName("dropzone_rel_path")]
+        public string? DropzoneRelPath { get; set; }
+
+        [JsonPropertyName("pending_dropzone_cleanup_path")]
+        public string? PendingDropzoneCleanupPath { get; set; }
+
+        [JsonPropertyName("file_rel_path")]
+        public string? FileRelPath { get; set; }
+
+        [JsonPropertyName("file_version")]
+        public int FileVersion { get; set; }
+
+        [JsonPropertyName("published_at")]
+        public long? PublishedAt { get; set; }
+
+        [JsonPropertyName("file_published_at")]
+        public long? FilePublishedAt { get; set; }
+
+        [JsonPropertyName("status")]
+        public string Status { get; set; } = "pending";
+
+        [JsonPropertyName("seen_at")]
+        public long? SeenAt { get; set; }
+
+        [JsonPropertyName("done_at")]
+        public long? DoneAt { get; set; }
+
+        [JsonPropertyName("deleted_at")]
+        public long? DeletedAt { get; set; }
+
+        [JsonPropertyName("notes")]
+        public string? Notes { get; set; }
+
+        [JsonPropertyName("revision")]
+        public long Revision { get; set; }
+
+        [JsonPropertyName("created_at")]
+        public long CreatedAt { get; set; }
+
+        [JsonPropertyName("updated_at")]
+        public long UpdatedAt { get; set; }
+    }
+
+    public sealed class OrderListItemResponse : OrderRecord
+    {
+        [JsonPropertyName("nas_status")]
+        public DualNasStatus NasStatus { get; set; } = new();
+    }
+
+    public sealed class OrderListResponse
+    {
+        [JsonPropertyName("items")]
+        public List<OrderListItemResponse> Items { get; set; } = new();
+
+        [JsonPropertyName("next_cursor")]
+        public string? NextCursor { get; set; }
+    }
+
+    public sealed class OrderFileVersionRecord
+    {
+        [JsonPropertyName("id")]
+        public long Id { get; set; }
+
+        [JsonPropertyName("order_id")]
+        public long OrderId { get; set; }
+
+        [JsonPropertyName("version_no")]
+        public int VersionNo { get; set; }
+
+        [JsonPropertyName("path_source_type")]
+        public string PathSourceType { get; set; } = string.Empty;
+
+        [JsonPropertyName("file_name")]
+        public string FileName { get; set; } = string.Empty;
+
+        [JsonPropertyName("file_rel_path")]
+        public string FileRelPath { get; set; } = string.Empty;
+
+        [JsonPropertyName("published_at")]
+        public long PublishedAt { get; set; }
+
+        [JsonPropertyName("published_by_display_name")]
+        public string PublishedByDisplayName { get; set; } = string.Empty;
+    }
+
+    public sealed class OrderEventRecord
+    {
+        [JsonPropertyName("id")]
+        public long Id { get; set; }
+
+        [JsonPropertyName("order_id")]
+        public long OrderId { get; set; }
+
+        [JsonPropertyName("event_type")]
+        public string EventType { get; set; } = string.Empty;
+
+        [JsonPropertyName("actor_username")]
+        public string ActorUsername { get; set; } = string.Empty;
+
+        [JsonPropertyName("actor_display_name")]
+        public string ActorDisplayName { get; set; } = string.Empty;
+
+        [JsonPropertyName("reason_code")]
+        public string? ReasonCode { get; set; }
+
+        [JsonPropertyName("reason_text")]
+        public string? ReasonText { get; set; }
+
+        [JsonPropertyName("before_json")]
+        public string? BeforeJson { get; set; }
+
+        [JsonPropertyName("after_json")]
+        public string? AfterJson { get; set; }
+
+        [JsonPropertyName("created_at")]
+        public long CreatedAt { get; set; }
+    }
+
+    public sealed class OrderDetailResponse
+    {
+        [JsonPropertyName("order")]
+        public OrderRecord Order { get; set; } = new();
+
+        [JsonPropertyName("post_process_ids")]
+        public List<long> PostProcessIds { get; set; } = new();
+
+        [JsonPropertyName("file_versions")]
+        public List<OrderFileVersionRecord> FileVersions { get; set; } = new();
+
+        [JsonPropertyName("events")]
+        public List<OrderEventRecord> Events { get; set; } = new();
+
+        [JsonPropertyName("nas_status")]
+        public DualNasStatus NasStatus { get; set; } = new();
+    }
+
+    public class DraftInput
+    {
+        [JsonPropertyName("customer_name")]
+        public string? CustomerName { get; set; }
+
+        [JsonPropertyName("performer_username")]
+        public string? PerformerUsername { get; set; }
+
+        [JsonPropertyName("performer_display_name")]
+        public string? PerformerDisplayName { get; set; }
+
+        [JsonPropertyName("received_date")]
+        public string? ReceivedDate { get; set; }
+
+        [JsonPropertyName("printer_id")]
+        public long? PrinterId { get; set; }
+
+        [JsonPropertyName("material_id")]
+        public long? MaterialId { get; set; }
+
+        [JsonPropertyName("width_mm")]
+        public long? WidthMm { get; set; }
+
+        [JsonPropertyName("height_mm")]
+        public long? HeightMm { get; set; }
+
+        [JsonPropertyName("quantity")]
+        public long? Quantity { get; set; }
+
+        [JsonPropertyName("dim_unit")]
+        public string? DimUnit { get; set; }
+
+        [JsonPropertyName("area_unit")]
+        public string? AreaUnit { get; set; }
+
+        [JsonPropertyName("notes")]
+        public string? Notes { get; set; }
+
+        [JsonPropertyName("post_process_ids")]
+        public List<long>? PostProcessIds { get; set; }
+    }
+
+    public sealed class BatchDraftRequest
+    {
+        [JsonPropertyName("dropzone_rel_paths")]
+        public List<string> DropzoneRelPaths { get; set; } = new();
+
+        [JsonPropertyName("common")]
+        public DraftInput Common { get; set; } = new();
+    }
+
+    public sealed class BatchDraftResponse
+    {
+        [JsonPropertyName("items")]
+        public List<OrderDetailResponse> Items { get; set; } = new();
+    }
+
+    public sealed class CreateManualOrderRequest : DraftInput
+    {
+        [JsonPropertyName("file_rel_path")]
+        public string? FileRelPath { get; set; }
+    }
+
+    public sealed class OrderPatchRequest
+    {
+        [JsonPropertyName("expected_revision")]
+        public long ExpectedRevision { get; set; }
+
+        [JsonPropertyName("customer_name")]
+        public string? CustomerName { get; set; }
+
+        [JsonPropertyName("performer_username")]
+        public string? PerformerUsername { get; set; }
+
+        [JsonPropertyName("performer_display_name")]
+        public string? PerformerDisplayName { get; set; }
+
+        [JsonPropertyName("received_date")]
+        public string? ReceivedDate { get; set; }
+
+        [JsonPropertyName("printer_id")]
+        public long? PrinterId { get; set; }
+
+        [JsonPropertyName("material_id")]
+        public long? MaterialId { get; set; }
+
+        [JsonPropertyName("width_mm")]
+        public long? WidthMm { get; set; }
+
+        [JsonPropertyName("height_mm")]
+        public long? HeightMm { get; set; }
+
+        [JsonPropertyName("quantity")]
+        public long? Quantity { get; set; }
+
+        [JsonPropertyName("dim_unit")]
+        public string? DimUnit { get; set; }
+
+        [JsonPropertyName("area_unit")]
+        public string? AreaUnit { get; set; }
+
+        [JsonPropertyName("manual_file_rel_path")]
+        public string? ManualFileRelPath { get; set; }
+
+        [JsonPropertyName("notes")]
+        public string? Notes { get; set; }
+
+        [JsonPropertyName("post_process_ids")]
+        public List<long>? PostProcessIds { get; set; }
+
+        [JsonPropertyName("reason_code")]
+        public string? ReasonCode { get; set; }
+
+        [JsonPropertyName("reason_text")]
+        public string? ReasonText { get; set; }
+    }
+
+    public sealed class PublishRequest
+    {
+        [JsonPropertyName("expected_revision")]
+        public long ExpectedRevision { get; set; }
+    }
+
+    public sealed class ReplaceFileRequest
+    {
+        [JsonPropertyName("expected_revision")]
+        public long ExpectedRevision { get; set; }
+
+        [JsonPropertyName("dropzone_rel_path")]
+        public string DropzoneRelPath { get; set; } = string.Empty;
+
+        [JsonPropertyName("reason_code")]
+        public string? ReasonCode { get; set; }
+
+        [JsonPropertyName("reason_text")]
+        public string? ReasonText { get; set; }
+    }
+
+    public sealed class ChangePrinterRequest
+    {
+        [JsonPropertyName("expected_revision")]
+        public long ExpectedRevision { get; set; }
+
+        [JsonPropertyName("printer_id")]
+        public long PrinterId { get; set; }
+
+        [JsonPropertyName("reason_code")]
+        public string? ReasonCode { get; set; }
+
+        [JsonPropertyName("reason_text")]
+        public string? ReasonText { get; set; }
+    }
+
+    public sealed class SeenRequest
+    {
+        [JsonPropertyName("expected_file_version")]
+        public int ExpectedFileVersion { get; set; }
+    }
+
+    public sealed class SeenResult
+    {
+        [JsonPropertyName("order_id")]
+        public long OrderId { get; set; }
+
+        [JsonPropertyName("file_version")]
+        public int FileVersion { get; set; }
+
+        [JsonPropertyName("seen_at")]
+        public long? SeenAt { get; set; }
+
+        [JsonPropertyName("revision")]
+        public long Revision { get; set; }
+
+        [JsonPropertyName("ignored_stale")]
+        public bool IgnoredStale { get; set; }
+    }
+
+    public sealed class RevisionReasonRequest
+    {
+        [JsonPropertyName("expected_revision")]
+        public long ExpectedRevision { get; set; }
+
+        [JsonPropertyName("reason_code")]
+        public string? ReasonCode { get; set; }
+
+        [JsonPropertyName("reason_text")]
+        public string? ReasonText { get; set; }
+    }
+
+    public sealed class OrderListQuery
+    {
+        [JsonPropertyName("limit")]
+        public long? Limit { get; set; }
+
+        [JsonPropertyName("cursor")]
+        public string? Cursor { get; set; }
+
+        [JsonPropertyName("scope")]
+        public string? Scope { get; set; }
+
+        [JsonPropertyName("month")]
+        public string? Month { get; set; }
+
+        [JsonPropertyName("status")]
+        public string? Status { get; set; }
+
+        [JsonPropertyName("printer_id")]
+        public long? PrinterId { get; set; }
+
+        [JsonPropertyName("assignee")]
+        public string? Assignee { get; set; }
+
+        [JsonPropertyName("performer")]
+        public string? Performer { get; set; }
+
+        [JsonPropertyName("q")]
+        public string? Q { get; set; }
+    }
+
+    public sealed class MonthlyReportRecord
+    {
+        [JsonPropertyName("id")]
+        public long Id { get; set; }
+
+        [JsonPropertyName("year_month")]
+        public string YearMonth { get; set; } = string.Empty;
+
+        [JsonPropertyName("revision_no")]
+        public long RevisionNo { get; set; }
+
+        [JsonPropertyName("created_by_username")]
+        public string CreatedByUsername { get; set; } = string.Empty;
+
+        [JsonPropertyName("created_by_display_name")]
+        public string CreatedByDisplayName { get; set; } = string.Empty;
+
+        [JsonPropertyName("total_orders")]
+        public long TotalOrders { get; set; }
+
+        [JsonPropertyName("total_area_mm2")]
+        public long TotalAreaMm2 { get; set; }
+
+        [JsonPropertyName("has_post_finalize_changes")]
+        public bool HasPostFinalizeChanges { get; set; }
+
+        [JsonPropertyName("created_at")]
+        public long CreatedAt { get; set; }
+    }
+
+    public sealed class ReportSnapshotItem
+    {
+        [JsonPropertyName("order_id")]
+        public long OrderId { get; set; }
+
+        [JsonPropertyName("order_code")]
+        public string OrderCode { get; set; } = string.Empty;
+
+        [JsonPropertyName("customer_name")]
+        public string CustomerName { get; set; } = string.Empty;
+
+        [JsonPropertyName("assignee_username")]
+        public string AssigneeUsername { get; set; } = string.Empty;
+
+        [JsonPropertyName("assignee_display_name")]
+        public string AssigneeDisplayName { get; set; } = string.Empty;
+
+        [JsonPropertyName("performer_username")]
+        public string PerformerUsername { get; set; } = string.Empty;
+
+        [JsonPropertyName("performer_display_name")]
+        public string PerformerDisplayName { get; set; } = string.Empty;
+
+        [JsonPropertyName("printer_code")]
+        public string PrinterCode { get; set; } = string.Empty;
+
+        [JsonPropertyName("printer_name")]
+        public string PrinterName { get; set; } = string.Empty;
+
+        [JsonPropertyName("material_name")]
+        public string MaterialName { get; set; } = string.Empty;
+
+        [JsonPropertyName("width_mm")]
+        public long WidthMm { get; set; }
+
+        [JsonPropertyName("height_mm")]
+        public long HeightMm { get; set; }
+
+        [JsonPropertyName("quantity")]
+        public long Quantity { get; set; }
+
+        [JsonPropertyName("area_mm2")]
+        public long AreaMm2 { get; set; }
+
+        [JsonPropertyName("done_at")]
+        public long DoneAt { get; set; }
+    }
+
+    public sealed class MonthlyReportsView
+    {
+        [JsonPropertyName("year_month")]
+        public string YearMonth { get; set; } = string.Empty;
+
+        [JsonPropertyName("reports")]
+        public List<MonthlyReportRecord> Reports { get; set; } = new();
+
+        [JsonPropertyName("live_total_orders")]
+        public long LiveTotalOrders { get; set; }
+
+        [JsonPropertyName("live_total_area_mm2")]
+        public long LiveTotalAreaMm2 { get; set; }
+
+        [JsonPropertyName("live_items")]
+        public List<ReportSnapshotItem> LiveItems { get; set; } = new();
+    }
+
+    public sealed class MonthlyReportDetail
+    {
+        [JsonPropertyName("report")]
+        public MonthlyReportRecord Report { get; set; } = new();
+
+        [JsonPropertyName("items")]
+        public List<ReportSnapshotItem> Items { get; set; } = new();
+    }
+
+    public sealed class ExportLabels
+    {
+        [JsonPropertyName("sheet_summary")]
+        public string SheetSummary { get; set; } = string.Empty;
+
+        [JsonPropertyName("sheet_details")]
+        public string SheetDetails { get; set; } = string.Empty;
+
+        [JsonPropertyName("col_operator")]
+        public string ColOperator { get; set; } = string.Empty;
+
+        [JsonPropertyName("col_completed_orders")]
+        public string ColCompletedOrders { get; set; } = string.Empty;
+
+        [JsonPropertyName("col_total_area_m2")]
+        public string ColTotalAreaM2 { get; set; } = string.Empty;
+
+        [JsonPropertyName("col_order_code")]
+        public string ColOrderCode { get; set; } = string.Empty;
+
+        [JsonPropertyName("col_customer")]
+        public string ColCustomer { get; set; } = string.Empty;
+
+        [JsonPropertyName("col_coordinator")]
+        public string ColCoordinator { get; set; } = string.Empty;
+
+        [JsonPropertyName("col_printer")]
+        public string ColPrinter { get; set; } = string.Empty;
+
+        [JsonPropertyName("col_material")]
+        public string ColMaterial { get; set; } = string.Empty;
+
+        [JsonPropertyName("col_width_mm")]
+        public string ColWidthMm { get; set; } = string.Empty;
+
+        [JsonPropertyName("col_height_mm")]
+        public string ColHeightMm { get; set; } = string.Empty;
+
+        [JsonPropertyName("col_quantity")]
+        public string ColQuantity { get; set; } = string.Empty;
+
+        [JsonPropertyName("col_area_m2")]
+        public string ColAreaM2 { get; set; } = string.Empty;
+
+        [JsonPropertyName("col_file_version")]
+        public string ColFileVersion { get; set; } = string.Empty;
+
+        [JsonPropertyName("col_received_date")]
+        public string ColReceivedDate { get; set; } = string.Empty;
+
+        [JsonPropertyName("col_completed_at")]
+        public string ColCompletedAt { get; set; } = string.Empty;
+
+        [JsonPropertyName("col_notes")]
+        public string ColNotes { get; set; } = string.Empty;
+    }
+
+    public sealed class ExportXlsxRequest
+    {
+        [JsonPropertyName("filters")]
+        public OrderListQuery Filters { get; set; } = new();
+
+        [JsonPropertyName("labels")]
+        public ExportLabels Labels { get; set; } = new();
+    }
+
+    public sealed class PrinterRecord
+    {
+        [JsonPropertyName("id")]
+        public long Id { get; set; }
+
+        [JsonPropertyName("code")]
+        public string Code { get; set; } = string.Empty;
+
+        [JsonPropertyName("name")]
+        public string Name { get; set; } = string.Empty;
+
+        [JsonPropertyName("max_width_mm")]
+        public long MaxWidthMm { get; set; }
+
+        [JsonPropertyName("active")]
+        public bool Active { get; set; }
+
+        [JsonPropertyName("sort_order")]
+        public long SortOrder { get; set; }
+
+        [JsonPropertyName("created_at")]
+        public long CreatedAt { get; set; }
+    }
+
+    public sealed class SimpleCatalogRecord
+    {
+        [JsonPropertyName("id")]
+        public long Id { get; set; }
+
+        [JsonPropertyName("name")]
+        public string Name { get; set; } = string.Empty;
+
+        [JsonPropertyName("active")]
+        public bool Active { get; set; }
+
+        [JsonPropertyName("sort_order")]
+        public long SortOrder { get; set; }
+
+        [JsonPropertyName("created_at")]
+        public long CreatedAt { get; set; }
+    }
+
+    public sealed class CatalogListResponse<T>
+    {
+        [JsonPropertyName("items")]
+        public List<T> Items { get; set; } = new();
+    }
+
+    public sealed class CreateCatalogPayload
+    {
+        [JsonPropertyName("code")]
+        public string? Code { get; set; }
+
+        [JsonPropertyName("name")]
+        public string Name { get; set; } = string.Empty;
+
+        [JsonPropertyName("max_width_mm")]
+        public uint? MaxWidthMm { get; set; }
+
+        [JsonPropertyName("sort_order")]
+        public long SortOrder { get; set; }
+    }
+
+    public sealed class UpdateCatalogPayload
+    {
+        [JsonPropertyName("name")]
+        public string? Name { get; set; }
+
+        [JsonPropertyName("max_width_mm")]
+        public uint? MaxWidthMm { get; set; }
+
+        [JsonPropertyName("active")]
+        public bool? Active { get; set; }
+
+        [JsonPropertyName("sort_order")]
+        public long? SortOrder { get; set; }
+    }
+
+    public sealed class PrinterMaterialsPayload
+    {
+        [JsonPropertyName("material_ids")]
+        public List<long> MaterialIds { get; set; } = new();
+    }
+
+    public sealed class AdminSettingsPayload
+    {
+        [JsonPropertyName("file_retention_days")]
+        public long FileRetentionDays { get; set; }
+    }
+
+    public sealed class SessionRecord
+    {
+        [JsonPropertyName("id")]
+        public long Id { get; set; }
+
+        [JsonPropertyName("username")]
+        public string Username { get; set; } = string.Empty;
+
+        [JsonPropertyName("display_name")]
+        public string DisplayName { get; set; } = string.Empty;
+
+        [JsonPropertyName("role_code")]
+        public string RoleCode { get; set; } = string.Empty;
+
+        [JsonPropertyName("device_id")]
+        public string DeviceId { get; set; } = string.Empty;
+
+        [JsonPropertyName("created_at")]
+        public long CreatedAt { get; set; }
+
+        [JsonPropertyName("expires_at")]
+        public long ExpiresAt { get; set; }
+
+        [JsonPropertyName("revoked_at")]
+        public long? RevokedAt { get; set; }
+
+        [JsonPropertyName("revoked_by")]
+        public string? RevokedBy { get; set; }
+    }
+
+    public sealed class SessionsListResponse
+    {
+        [JsonPropertyName("items")]
+        public List<SessionRecord> Items { get; set; } = new();
+    }
+
+    public sealed class RevokeAllResponse
+    {
+        [JsonPropertyName("revoked_count")]
+        public int RevokedCount { get; set; }
+    }
+
+    public sealed class ServerEventMessage
+    {
+        [JsonPropertyName("type")]
+        public string Type { get; set; } = string.Empty;
+
+        [JsonPropertyName("order_id")]
+        public long? OrderId { get; set; }
+
+        [JsonPropertyName("target_username")]
+        public string? TargetUsername { get; set; }
+
+        [JsonPropertyName("old_performer_username")]
+        public string? OldPerformerUsername { get; set; }
+
+        [JsonPropertyName("session_id")]
+        public long? SessionId { get; set; }
+
+        [JsonPropertyName("file_version")]
+        public int? FileVersion { get; set; }
+
+        [JsonPropertyName("alert_kind")]
+        public string? AlertKind { get; set; }
+    }
+}

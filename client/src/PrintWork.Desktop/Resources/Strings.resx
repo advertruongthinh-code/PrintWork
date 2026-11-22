@@ -1,0 +1,304 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype">
+    <value>text/microsoft-resx</value>
+  </resheader>
+  <resheader name="version">
+    <value>2.0</value>
+  </resheader>
+  <resheader name="reader">
+    <value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <resheader name="writer">
+    <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+
+  <data name="App_Title" xml:space="preserve"><value>PrintWork - Quản lý Lệnh Sản xuất</value></data>
+  <data name="App_Subtitle" xml:space="preserve"><value>Quản lý lệnh in và thống kê m2 lý thuyết</value></data>
+
+  <data name="Login_Title" xml:space="preserve"><value>Đăng nhập PrintWork</value></data>
+  <data name="Login_ServerUrl" xml:space="preserve"><value>Địa chỉ máy chủ</value></data>
+  <data name="Login_DeviceKey" xml:space="preserve"><value>Khóa thiết bị</value></data>
+  <data name="Login_DeviceId" xml:space="preserve"><value>Mã thiết bị (tùy chọn)</value></data>
+  <data name="Login_Username" xml:space="preserve"><value>Tài khoản AD</value></data>
+  <data name="Login_Password" xml:space="preserve"><value>Mật khẩu</value></data>
+  <data name="Login_Submit" xml:space="preserve"><value>Đăng nhập</value></data>
+  <data name="Login_ConnectionSetup" xml:space="preserve"><value>Thiết lập kết nối và khóa thiết bị</value></data>
+  <data name="Login_SoftUpdateBanner" xml:space="preserve"><value>Đã có phiên bản mới ({0}). Bạn nên cập nhật khi thuận tiện.</value></data>
+  <data name="Login_UpdateNow" xml:space="preserve"><value>Cập nhật ngay</value></data>
+  <data name="Login_SettingsBtn" xml:space="preserve"><value>Cài đặt</value></data>
+  <data name="Login_RequiredInputs" xml:space="preserve"><value>Vui lòng nhập đủ tài khoản, mật khẩu và khóa thiết bị.</value></data>
+
+  <data name="Status_draft" xml:space="preserve"><value>Nháp</value></data>
+  <data name="Status_pending" xml:space="preserve"><value>Chờ in</value></data>
+  <data name="Status_done" xml:space="preserve"><value>Hoàn thành</value></data>
+  <data name="Status_cancelled" xml:space="preserve"><value>Đã hủy</value></data>
+
+  <data name="Role_manager" xml:space="preserve"><value>Quản lý sản xuất</value></data>
+  <data name="Role_coordinator" xml:space="preserve"><value>Điều phối viên</value></data>
+  <data name="Role_operator" xml:space="preserve"><value>Nhân viên in</value></data>
+
+  <data name="Nas_in_dropzone" xml:space="preserve"><value>Còn ở Dropzone</value></data>
+  <data name="Nas_syncing" xml:space="preserve"><value>Chờ đồng bộ</value></data>
+  <data name="Nas_ready" xml:space="preserve"><value>Sẵn sàng</value></data>
+  <data name="Nas_cleaned_or_missing" xml:space="preserve"><value>Đã dọn / Không thấy</value></data>
+  <data name="Nas_probe_unavailable" xml:space="preserve"><value>Không kiểm tra được</value></data>
+
+  <data name="Reason_manager_override" xml:space="preserve"><value>Quản lý phê duyệt trực tiếp</value></data>
+  <data name="Reason_customer_file_updated" xml:space="preserve"><value>Khách gửi lại tệp sửa</value></data>
+  <data name="Reason_print_defect_reprint" xml:space="preserve"><value>In lỗi cần in lại</value></data>
+  <data name="Reason_printer_maintenance_switch" xml:space="preserve"><value>Máy in bảo trì / chuyển máy</value></data>
+  <data name="Reason_printer_load_balance" xml:space="preserve"><value>Điều phối giảm tải máy in</value></data>
+  <data name="Reason_customer_cancelled" xml:space="preserve"><value>Khách hàng hủy đơn</value></data>
+  <data name="Reason_duplicate_order" xml:space="preserve"><value>Trùng lệnh</value></data>
+  <data name="Reason_data_entry_correction" xml:space="preserve"><value>Sửa sai sót nhập liệu</value></data>
+  <data name="Reason_late_completion_cover" xml:space="preserve"><value>Hoàn thành hộ cuối ca</value></data>
+  <data name="Reason_custom" xml:space="preserve"><value>Lý do khác</value></data>
+
+  <data name="Event_draft_created" xml:space="preserve"><value>Tạo nháp</value></data>
+  <data name="Event_draft_duplicated" xml:space="preserve"><value>Nhân bản nháp</value></data>
+  <data name="Event_published" xml:space="preserve"><value>Phát hành</value></data>
+  <data name="Event_file_replaced" xml:space="preserve"><value>Thay tệp</value></data>
+  <data name="Event_printer_changed" xml:space="preserve"><value>Đổi máy in</value></data>
+  <data name="Event_edited" xml:space="preserve"><value>Chỉnh sửa</value></data>
+  <data name="Event_completed" xml:space="preserve"><value>Hoàn thành</value></data>
+  <data name="Event_reopened" xml:space="preserve"><value>Mở lại</value></data>
+  <data name="Event_cancelled" xml:space="preserve"><value>Hủy lệnh</value></data>
+  <data name="Event_soft_deleted" xml:space="preserve"><value>Xóa mềm</value></data>
+
+  <data name="Dropzone_ready" xml:space="preserve"><value>Sẵn sàng</value></data>
+  <data name="Dropzone_writing" xml:space="preserve"><value>Đang ghi...</value></data>
+  <data name="Dropzone_attached" xml:space="preserve"><value>Đã gắn nháp</value></data>
+  <data name="Dropzone_stale_gt_7d" xml:space="preserve"><value>Tồn quá 7 ngày</value></data>
+
+  <data name="Alert_file_replaced" xml:space="preserve"><value>Đã thay tệp mới cho lệnh</value></data>
+  <data name="Alert_printer_changed" xml:space="preserve"><value>Lệnh vừa được đổi máy in</value></data>
+  <data name="Alert_order_cancelled" xml:space="preserve"><value>Lệnh đã bị hủy</value></data>
+  <data name="Alert_order_reopened" xml:space="preserve"><value>Lệnh đã được mở lại</value></data>
+
+  <data name="Err_validation_failed" xml:space="preserve"><value>Dữ liệu nhập chưa hợp lệ.</value></data>
+  <data name="Err_file_too_long_or_invalid" xml:space="preserve"><value>Đường dẫn hoặc tên tệp không hợp lệ hoặc vượt giới hạn ký tự Windows.</value></data>
+  <data name="Err_device_key_required" xml:space="preserve"><value>Thiếu khóa thiết bị trên máy trạm.</value></data>
+  <data name="Err_device_key_invalid" xml:space="preserve"><value>Khóa thiết bị không hợp lệ.</value></data>
+  <data name="Err_ad_invalid_credentials" xml:space="preserve"><value>Sai tên đăng nhập hoặc mật khẩu Active Directory.</value></data>
+  <data name="Err_session_expired" xml:space="preserve"><value>Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.</value></data>
+  <data name="Err_session_revoked" xml:space="preserve"><value>Phiên đăng nhập đã bị Quản lý thu hồi.</value></data>
+  <data name="Err_ad_ou_forbidden" xml:space="preserve"><value>Tài khoản không thuộc OU được phép truy cập PrintWork.</value></data>
+  <data name="Err_forbidden_role" xml:space="preserve"><value>Vai trò hiện tại không có quyền thực hiện thao tác này.</value></data>
+  <data name="Err_order_not_found" xml:space="preserve"><value>Không tìm thấy lệnh sản xuất.</value></data>
+  <data name="Err_catalog_item_not_found" xml:space="preserve"><value>Không tìm thấy mục danh mục hoặc phiên yêu cầu.</value></data>
+  <data name="Err_revision_conflict" xml:space="preserve"><value>Lệnh vừa được người khác cập nhật. Vui lòng làm mới rồi thử lại.</value></data>
+  <data name="Err_file_version_conflict" xml:space="preserve"><value>Phiên bản tệp đã thay đổi trên máy chủ.</value></data>
+  <data name="Err_roll_width_exceeded" xml:space="preserve"><value>Khổ in vượt quá chiều rộng cuộn tối đa của máy in.</value></data>
+  <data name="Err_material_incompatible" xml:space="preserve"><value>Vật liệu này không tương thích với máy in đã chọn.</value></data>
+  <data name="Err_printer_change_forbidden_after_publish" xml:space="preserve"><value>Lệnh đã phát hành phải dùng thao tác Đổi máy in riêng.</value></data>
+  <data name="Err_order_immutable_in_status" xml:space="preserve"><value>Không thể thực hiện thao tác ở trạng thái hiện tại của lệnh.</value></data>
+  <data name="Err_file_writing_in_progress" xml:space="preserve"><value>Tệp trong Dropzone đang được Thiết kế ghi dở. Vui lòng đợi vài giây.</value></data>
+  <data name="Err_file_already_attached" xml:space="preserve"><value>Tệp Dropzone này đã được gắn vào một lệnh nháp khác.</value></data>
+  <data name="Err_file_missing_for_operation" xml:space="preserve"><value>Tệp hiện hành không còn trên DS923+. Hãy thay tệp mới trước.</value></data>
+  <data name="Err_ad_account_locked" xml:space="preserve"><value>Tài khoản AD đang bị khóa. Liên hệ quản trị hệ thống.</value></data>
+  <data name="Err_client_upgrade_required" xml:space="preserve"><value>Phiên bản ứng dụng đã cũ. Bắt buộc cập nhật để tiếp tục.</value></data>
+  <data name="Err_auth_rate_limited" xml:space="preserve"><value>Nhập sai quá nhiều lần. Tạm khóa đăng nhập 15 phút để bảo vệ tài khoản.</value></data>
+  <data name="Err_internal_error" xml:space="preserve"><value>Lỗi nội bộ máy chủ. Vui lòng thử lại hoặc báo quản trị viên.</value></data>
+  <data name="Err_ad_unavailable" xml:space="preserve"><value>Không kết nối được máy chủ xác thực Active Directory.</value></data>
+  <data name="Err_manifest_unavailable" xml:space="preserve"><value>Chưa đọc được thông tin phiên bản từ máy chủ.</value></data>
+
+  <data name="Tab_Orders" xml:space="preserve"><value>Lệnh sản xuất</value></data>
+  <data name="Tab_Reports" xml:space="preserve"><value>Báo cáo tháng &amp; Xuất Excel</value></data>
+  <data name="Tab_Admin" xml:space="preserve"><value>Quản trị danh mục &amp; Phiên</value></data>
+
+  <data name="Panel_DropzoneTitle" xml:space="preserve"><value>Hộp nhận tệp Dropzone</value></data>
+  <data name="Panel_FiltersTitle" xml:space="preserve"><value>Bộ lọc lệnh</value></data>
+  <data name="Panel_DetailTitle" xml:space="preserve"><value>Chi tiết lệnh</value></data>
+  <data name="Panel_ToggleDropzone" xml:space="preserve"><value>Ngăn Dropzone</value></data>
+  <data name="Panel_ToggleFilters" xml:space="preserve"><value>Bộ lọc</value></data>
+  <data name="Panel_ToggleDetail" xml:space="preserve"><value>Chi tiết lệnh</value></data>
+
+  <data name="Btn_Refresh" xml:space="preserve"><value>Làm mới</value></data>
+  <data name="Btn_CreateBatchDraft" xml:space="preserve"><value>Tạo lệnh nháp từ tệp đã chọn</value></data>
+  <data name="Btn_NewManualOrder" xml:space="preserve"><value>Tạo lệnh thủ công</value></data>
+  <data name="Btn_SaveOrder" xml:space="preserve"><value>Lưu thay đổi</value></data>
+  <data name="Btn_Publish" xml:space="preserve"><value>Phát hành</value></data>
+  <data name="Btn_Duplicate" xml:space="preserve"><value>Nhân bản</value></data>
+  <data name="Btn_ReplaceFile" xml:space="preserve"><value>Thay tệp</value></data>
+  <data name="Btn_ChangePrinter" xml:space="preserve"><value>Đổi máy in</value></data>
+  <data name="Btn_Complete" xml:space="preserve"><value>Hoàn thành</value></data>
+  <data name="Btn_CompleteOnBehalf" xml:space="preserve"><value>Hoàn thành hộ</value></data>
+  <data name="Btn_Reopen" xml:space="preserve"><value>Mở lại</value></data>
+  <data name="Btn_CancelOrder" xml:space="preserve"><value>Hủy lệnh</value></data>
+  <data name="Btn_SoftDelete" xml:space="preserve"><value>Xóa mềm</value></data>
+  <data name="Btn_OpenFile" xml:space="preserve"><value>Mở tệp</value></data>
+  <data name="Btn_LoadMore" xml:space="preserve"><value>Tải thêm</value></data>
+  <data name="Btn_FinalizeMonth" xml:space="preserve"><value>Chốt báo cáo tháng</value></data>
+  <data name="Btn_ExportMonthXlsx" xml:space="preserve"><value>Xuất Excel bản chốt</value></data>
+  <data name="Btn_ExportFilteredXlsx" xml:space="preserve"><value>Xuất Excel bộ lọc hiện tại</value></data>
+  <data name="Btn_Settings" xml:space="preserve"><value>Cài đặt</value></data>
+  <data name="Btn_Logout" xml:space="preserve"><value>Đăng xuất</value></data>
+  <data name="Btn_Close" xml:space="preserve"><value>Đóng</value></data>
+  <data name="Btn_Save" xml:space="preserve"><value>Lưu</value></data>
+  <data name="Btn_Cancel" xml:space="preserve"><value>Hủy</value></data>
+  <data name="Btn_Confirm" xml:space="preserve"><value>Xác nhận</value></data>
+  <data name="Btn_DownloadAndUpdate" xml:space="preserve"><value>Tải xuống và cập nhật</value></data>
+  <data name="Btn_CheckUpdate" xml:space="preserve"><value>Kiểm tra cập nhật</value></data>
+
+  <data name="Filter_ScopeMine" xml:space="preserve"><value>Chỉ lệnh của tôi</value></data>
+  <data name="Filter_ScopeAll" xml:space="preserve"><value>Tất cả văn phòng</value></data>
+  <data name="Filter_Month" xml:space="preserve"><value>Tháng (YYYY-MM)</value></data>
+  <data name="Filter_Status" xml:space="preserve"><value>Trạng thái</value></data>
+  <data name="Filter_AllStatuses" xml:space="preserve"><value>Tất cả trạng thái</value></data>
+  <data name="Filter_Printer" xml:space="preserve"><value>Máy in</value></data>
+  <data name="Filter_AllPrinters" xml:space="preserve"><value>Tất cả máy in</value></data>
+  <data name="Filter_Assignee" xml:space="preserve"><value>Điều phối viên (username)</value></data>
+  <data name="Filter_Performer" xml:space="preserve"><value>Nhân viên in (username)</value></data>
+  <data name="Filter_Search" xml:space="preserve"><value>Tìm mã, khách, tên tệp</value></data>
+  <data name="Filter_Clear" xml:space="preserve"><value>Xóa lọc</value></data>
+
+  <data name="Col_Code" xml:space="preserve"><value>Mã lệnh</value></data>
+  <data name="Col_Customer" xml:space="preserve"><value>Khách hàng</value></data>
+  <data name="Col_Assignee" xml:space="preserve"><value>Điều phối</value></data>
+  <data name="Col_Performer" xml:space="preserve"><value>Thợ in</value></data>
+  <data name="Col_Printer" xml:space="preserve"><value>Máy in</value></data>
+  <data name="Col_Material" xml:space="preserve"><value>Vật liệu</value></data>
+  <data name="Col_Dimensions" xml:space="preserve"><value>Kích thước</value></data>
+  <data name="Col_Quantity" xml:space="preserve"><value>SL</value></data>
+  <data name="Col_AreaM2" xml:space="preserve"><value>Diện tích (m²)</value></data>
+  <data name="Col_FileVersion" xml:space="preserve"><value>Phiên bản</value></data>
+  <data name="Col_Status" xml:space="preserve"><value>Trạng thái</value></data>
+  <data name="Col_Ds923" xml:space="preserve"><value>DS923+ (VP)</value></data>
+  <data name="Col_Ds918" xml:space="preserve"><value>DS918+ (Xưởng)</value></data>
+  <data name="Col_SeenAt" xml:space="preserve"><value>Đã xem</value></data>
+  <data name="Col_UpdatedAt" xml:space="preserve"><value>Cập nhật</value></data>
+  <data name="Col_FileName" xml:space="preserve"><value>Tên tệp</value></data>
+  <data name="Col_SizeBytes" xml:space="preserve"><value>Dung lượng</value></data>
+  <data name="Col_ModifiedAt" xml:space="preserve"><value>Sửa gần nhất</value></data>
+  <data name="Col_AttachedOrder" xml:space="preserve"><value>Lệnh gắn</value></data>
+
+  <data name="Detail_OrderCode" xml:space="preserve"><value>Mã lệnh</value></data>
+  <data name="Detail_Customer" xml:space="preserve"><value>Khách hàng</value></data>
+  <data name="Detail_Assignee" xml:space="preserve"><value>Điều phối viên</value></data>
+  <data name="Detail_PerformerUsername" xml:space="preserve"><value>Tài khoản thợ in (AD)</value></data>
+  <data name="Detail_PerformerDisplay" xml:space="preserve"><value>Tên hiển thị thợ in</value></data>
+  <data name="Detail_ReceivedDate" xml:space="preserve"><value>Ngày nhận (YYYY-MM-DD)</value></data>
+  <data name="Detail_Printer" xml:space="preserve"><value>Máy in</value></data>
+  <data name="Detail_Material" xml:space="preserve"><value>Vật liệu</value></data>
+  <data name="Detail_Width" xml:space="preserve"><value>Rộng</value></data>
+  <data name="Detail_Height" xml:space="preserve"><value>Dài</value></data>
+  <data name="Detail_DimUnit" xml:space="preserve"><value>Đơn vị</value></data>
+  <data name="Detail_Quantity" xml:space="preserve"><value>Số lượng</value></data>
+  <data name="Detail_AreaPreview" xml:space="preserve"><value>Diện tích tính toán</value></data>
+  <data name="Detail_Notes" xml:space="preserve"><value>Ghi chú</value></data>
+  <data name="Detail_PostProcesses" xml:space="preserve"><value>Gia công sau in</value></data>
+  <data name="Detail_ManualPath" xml:space="preserve"><value>Đường dẫn thủ công trong SanXuat</value></data>
+  <data name="Detail_FileVersionBadge" xml:space="preserve"><value>Phiên bản tệp</value></data>
+  <data name="Detail_FilePublishedAt" xml:space="preserve"><value>Phát hành bản hiện hành</value></data>
+  <data name="Detail_NasStatus" xml:space="preserve"><value>Trạng thái Dual-NAS</value></data>
+  <data name="Detail_LocalSmbStatus" xml:space="preserve"><value>Kiểm tra SMB xưởng (192.168.1.10)</value></data>
+  <data name="Detail_VersionsHistory" xml:space="preserve"><value>Lịch sử phiên bản tệp</value></data>
+  <data name="Detail_EventsHistory" xml:space="preserve"><value>Nhật ký thay đổi</value></data>
+
+  <data name="Smb_StatusIdle" xml:space="preserve"><value>Chưa kiểm tra</value></data>
+  <data name="Smb_StatusChecking" xml:space="preserve"><value>Đang kiểm tra tệp trên NAS xưởng...</value></data>
+  <data name="Smb_StatusExists" xml:space="preserve"><value>Có sẵn trên NAS xưởng (192.168.1.10)</value></data>
+  <data name="Smb_StatusMissing" xml:space="preserve"><value>Chưa thấy tệp trên NAS xưởng</value></data>
+  <data name="Smb_StatusTimedOut" xml:space="preserve"><value>Quá thời gian kiểm tra mạng LAN xưởng</value></data>
+  <data name="Smb_StatusInvalidPath" xml:space="preserve"><value>Đường dẫn SMB không hợp lệ</value></data>
+  <data name="Smb_StatusDropzone" xml:space="preserve"><value>Lệnh nháp chưa phát hành sang SanXuat</value></data>
+
+  <data name="Report_YearMonth" xml:space="preserve"><value>Kỳ báo cáo (YYYY-MM)</value></data>
+  <data name="Report_LiveTotalOrders" xml:space="preserve"><value>Số lệnh hoàn thành hiện tại</value></data>
+  <data name="Report_LiveTotalArea" xml:space="preserve"><value>Tổng diện tích (m²)</value></data>
+  <data name="Report_PostFinalizeAlert" xml:space="preserve"><value>Cảnh báo: Có thay đổi phát sinh sau khi chốt báo cáo tháng này. Hãy chốt bản mới để cập nhật.</value></data>
+  <data name="Report_SnapshotsList" xml:space="preserve"><value>Lịch sử các lần chốt báo cáo</value></data>
+  <data name="Report_Revision" xml:space="preserve"><value>Lần chốt</value></data>
+  <data name="Report_CreatedBy" xml:space="preserve"><value>Người chốt</value></data>
+  <data name="Report_CreatedAt" xml:space="preserve"><value>Thời điểm chốt</value></data>
+  <data name="Report_DivergenceFlag" xml:space="preserve"><value>Có sai lệch sau chốt</value></data>
+
+  <data name="Admin_Printers" xml:space="preserve"><value>Danh mục máy in</value></data>
+  <data name="Admin_Materials" xml:space="preserve"><value>Danh mục vật liệu</value></data>
+  <data name="Admin_PostProcesses" xml:space="preserve"><value>Gia công sau in</value></data>
+  <data name="Admin_Compatibility" xml:space="preserve"><value>Ma trận tương thích Máy in - Vật liệu</value></data>
+  <data name="Admin_RetentionDays" xml:space="preserve"><value>Số ngày giữ tệp trước khi đưa vào #recycle (0 = tắt)</value></data>
+  <data name="Admin_Sessions" xml:space="preserve"><value>Quản lý phiên đăng nhập</value></data>
+  <data name="Admin_RevokeSession" xml:space="preserve"><value>Thu hồi phiên</value></data>
+  <data name="Admin_RevokeAllSessions" xml:space="preserve"><value>Thu hồi toàn bộ phiên</value></data>
+  <data name="Admin_PrinterCode" xml:space="preserve"><value>Mã máy in (ASCII)</value></data>
+  <data name="Admin_PrinterName" xml:space="preserve"><value>Tên hiển thị</value></data>
+  <data name="Admin_PrinterMaxWidth" xml:space="preserve"><value>Khổ tối đa (mm)</value></data>
+  <data name="Admin_SortOrder" xml:space="preserve"><value>Thứ tự</value></data>
+  <data name="Admin_Active" xml:space="preserve"><value>Đang bật</value></data>
+  <data name="Admin_ItemName" xml:space="preserve"><value>Tên mục</value></data>
+  <data name="Admin_AddItem" xml:space="preserve"><value>Thêm mới</value></data>
+  <data name="Admin_UpdateItem" xml:space="preserve"><value>Bật / Tắt</value></data>
+  <data name="Admin_SaveMatrix" xml:space="preserve"><value>Lưu ma trận tương thích</value></data>
+  <data name="Admin_SaveSettings" xml:space="preserve"><value>Lưu cài đặt</value></data>
+  <data name="Admin_AccessDenied" xml:space="preserve"><value>Chỉ Quản lý sản xuất mới có quyền thay đổi cấu hình quản trị.</value></data>
+
+  <data name="Dialog_ReasonTitle" xml:space="preserve"><value>Nhập lý do thao tác</value></data>
+  <data name="Dialog_ReasonCode" xml:space="preserve"><value>Lý do chuẩn</value></data>
+  <data name="Dialog_ReasonText" xml:space="preserve"><value>Ghi chú chi tiết</value></data>
+  <data name="Dialog_ReasonRequired" xml:space="preserve"><value>Vui lòng chọn lý do hoặc nhập ghi chú khi chọn Lý do khác.</value></data>
+  <data name="Dialog_ManualOrderTitle" xml:space="preserve"><value>Tạo lệnh nháp thủ công</value></data>
+  <data name="Dialog_ReplaceFileTitle" xml:space="preserve"><value>Thay tệp in sang phiên bản mới</value></data>
+  <data name="Dialog_SelectReadyFile" xml:space="preserve"><value>Chọn tệp sẵn sàng từ Dropzone</value></data>
+  <data name="Dialog_ChangePrinterTitle" xml:space="preserve"><value>Đổi máy in sau phát hành</value></data>
+  <data name="Dialog_SelectPrinter" xml:space="preserve"><value>Máy in mới</value></data>
+
+  <data name="Settings_Title" xml:space="preserve"><value>Cài đặt máy trạm PrintWork</value></data>
+  <data name="Settings_WorkshopUnc" xml:space="preserve"><value>Đường dẫn SMB NAS xưởng</value></data>
+  <data name="Settings_EventsTransport" xml:space="preserve"><value>Kênh đẩy thời gian thực</value></data>
+  <data name="Settings_Theme" xml:space="preserve"><value>Chế độ màu giao diện</value></data>
+  <data name="Settings_SoftwareRender" xml:space="preserve"><value>Kết xuất đồ họa phần mềm (cho GPU Win 7 cũ)</value></data>
+  <data name="Settings_RestartNote" xml:space="preserve"><value>Thay đổi kết xuất phần mềm áp dụng từ lần khởi động lại ứng dụng kế tiếp.</value></data>
+
+  <data name="Theme_Light" xml:space="preserve"><value>Sáng (Tem phiếu / Hóa đơn)</value></data>
+  <data name="Theme_Dark" xml:space="preserve"><value>Tối</value></data>
+  <data name="Theme_Auto" xml:space="preserve"><value>Tự động theo Windows</value></data>
+
+  <data name="Update_GateTitle" xml:space="preserve"><value>Cập nhật PrintWork bắt buộc</value></data>
+  <data name="Update_GateMessage" xml:space="preserve"><value>Phiên bản hiện tại thấp hơn ngưỡng hỗ trợ tối thiểu của máy chủ. Vui lòng cập nhật để tiếp tục làm việc.</value></data>
+  <data name="Update_CurrentVersion" xml:space="preserve"><value>Phiên bản hiện tại</value></data>
+  <data name="Update_LatestVersion" xml:space="preserve"><value>Phiên bản mới nhất</value></data>
+  <data name="Update_MinVersion" xml:space="preserve"><value>Phiên bản tối thiểu</value></data>
+  <data name="Update_ReleaseNotes" xml:space="preserve"><value>Nội dung cập nhật</value></data>
+  <data name="Update_Downloading" xml:space="preserve"><value>Đang tải bộ cài từ DS923+...</value></data>
+  <data name="Update_Verifying" xml:space="preserve"><value>Đang kiểm tra SHA-256 và chữ ký RSA-SHA256...</value></data>
+  <data name="Update_Launching" xml:space="preserve"><value>Đang khởi chạy cài đặt tự động...</value></data>
+  <data name="Update_DowngradeBlocked" xml:space="preserve"><value>Từ chối cài đặt vì phiên bản tải về không cao hơn phiên bản hiện tại.</value></data>
+  <data name="Update_IntegrityFailed" xml:space="preserve"><value>Kiểm tra chữ ký số hoặc mã băm SHA-256 của gói cập nhật thất bại.</value></data>
+
+  <data name="Tray_Open" xml:space="preserve"><value>Mở PrintWork</value></data>
+  <data name="Tray_Settings" xml:space="preserve"><value>Cài đặt</value></data>
+  <data name="Tray_Exit" xml:space="preserve"><value>Thoát hoàn toàn</value></data>
+  <data name="Tray_UrgentTitle" xml:space="preserve"><value>Thông báo sản xuất PrintWork</value></data>
+  <data name="Tray_SessionRevoked" xml:space="preserve"><value>Phiên làm việc của bạn đã bị thu hồi hoặc hết hạn.</value></data>
+  <data name="Conn_LiveSse" xml:space="preserve"><value>Trực tuyến (SSE)</value></data>
+  <data name="Conn_LiveWs" xml:space="preserve"><value>Trực tuyến (WebSocket)</value></data>
+  <data name="Conn_FallbackPoll" xml:space="preserve"><value>Dự phòng (15s)</value></data>
+  <data name="Conn_Connecting" xml:space="preserve"><value>Đang kết nối...</value></data>
+
+  <data name="Excel_SheetSummary" xml:space="preserve"><value>Tổng hợp theo thợ in</value></data>
+  <data name="Excel_SheetDetails" xml:space="preserve"><value>Chi tiết lệnh</value></data>
+  <data name="Excel_ColOperator" xml:space="preserve"><value>Nhân viên in</value></data>
+  <data name="Excel_ColCompletedOrders" xml:space="preserve"><value>Số lệnh hoàn thành</value></data>
+  <data name="Excel_ColTotalAreaM2" xml:space="preserve"><value>Tổng diện tích (m²)</value></data>
+  <data name="Excel_ColOrderCode" xml:space="preserve"><value>Mã lệnh</value></data>
+  <data name="Excel_ColCustomer" xml:space="preserve"><value>Khách hàng</value></data>
+  <data name="Excel_ColCoordinator" xml:space="preserve"><value>Điều phối viên</value></data>
+  <data name="Excel_ColPrinter" xml:space="preserve"><value>Máy in</value></data>
+  <data name="Excel_ColMaterial" xml:space="preserve"><value>Vật liệu</value></data>
+  <data name="Excel_ColWidthMm" xml:space="preserve"><value>Rộng (mm)</value></data>
+  <data name="Excel_ColHeightMm" xml:space="preserve"><value>Dài (mm)</value></data>
+  <data name="Excel_ColQuantity" xml:space="preserve"><value>Số lượng</value></data>
+  <data name="Excel_ColAreaM2" xml:space="preserve"><value>Diện tích (m²)</value></data>
+  <data name="Excel_ColFileVersion" xml:space="preserve"><value>Phiên bản</value></data>
+  <data name="Excel_ColReceivedDate" xml:space="preserve"><value>Ngày nhận</value></data>
+  <data name="Excel_ColCompletedAt" xml:space="preserve"><value>Ngày hoàn thành</value></data>
+  <data name="Excel_ColNotes" xml:space="preserve"><value>Ghi chú</value></data>
+
+  <data name="Msg_Saved" xml:space="preserve"><value>Đã lưu thành công.</value></data>
+  <data name="Msg_Published" xml:space="preserve"><value>Đã phát hành lệnh sang SanXuat.</value></data>
+  <data name="Msg_Completed" xml:space="preserve"><value>Đã ghi nhận hoàn thành lệnh.</value></data>
+  <data name="Msg_ExportSuccess" xml:space="preserve"><value>Đã xuất tệp Excel thành công.</value></data>
+  <data name="Msg_InvalidNumber" xml:space="preserve"><value>Giá trị số nhập chưa đúng định dạng hoặc vượt giới hạn.</value></data>
+</root>
