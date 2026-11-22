@@ -121,6 +121,32 @@ try {
         throw "Invalid SemVer in VERSION file: '$ver'"
       }
     }
+
+    # 6. Verify .agents/hooks.json -File targets resolve relative to the .agents directory.
+    $hooksJsonPath = Join-Path $root ".agents\hooks.json"
+    if (Test-Path -LiteralPath $hooksJsonPath -PathType Leaf) {
+      $hooksDir = Split-Path -Parent $hooksJsonPath
+      $hooksCfg = Get-Content -LiteralPath $hooksJsonPath -Raw | ConvertFrom-Json
+      foreach ($hookProp in $hooksCfg.PSObject.Properties) {
+        $hookObj = $hookProp.Value
+        foreach ($evName in @('SessionStart', 'PreToolUse', 'PostToolUse', 'PreInvocation', 'PostInvocation', 'Stop')) {
+          if (-not $hookObj.PSObject.Properties[$evName]) { continue }
+          foreach ($entry in @($hookObj.$evName)) {
+            $handlers = if ($entry.PSObject.Properties['hooks']) { @($entry.hooks) } else { @($entry) }
+            foreach ($h in $handlers) {
+              if (-not $h.PSObject.Properties['command']) { continue }
+              if ([string]$h.command -match '(?:^|\s)-File\s+("([^"]+)"|(\S+))') {
+                $targetPath = if ($Matches[2]) { $Matches[2] } else { $Matches[3] }
+                $resolvedHook = Join-Path $hooksDir $targetPath
+                if (-not (Test-Path -LiteralPath $resolvedHook -PathType Leaf)) {
+                  throw "Hook command script path does not exist relative to .agents/: '$targetPath' in .agents/hooks.json"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
   }
 
   # 6. Run Rust fmt, clippy (including production unwrap/expect ban), and tests when Cargo.toml exists.

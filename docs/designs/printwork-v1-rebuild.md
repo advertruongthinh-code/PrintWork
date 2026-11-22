@@ -417,7 +417,7 @@ Toàn bộ API dùng JSON UTF-8, gắn bearer token sau đăng nhập và sử d
 ### Thứ tự triển khai (5 giai đoạn, chia nhỏ chặng kiểm chứng)
 
 1. **Giai đoạn 0 — Thí nghiệm thực địa (7 Phase 0 Spikes, cổng chặn bắt buộc trước khi viết mã ứng dụng Giai đoạn 2–3):** Hoàn tất 7 thí nghiệm `Spike 0.1–0.7` trên hạ tầng thật gồm `DS923+`, `DS918+` và một máy tính RIP Windows 7 SP1 (chạy song song trên các thiết bị độc lập). Lưu toàn bộ kết quả đo đạc trên Notion (không đẩy lên GitHub).
-2. **Giai đoạn 1 — Khóa nền tảng repo và cổng kiểm chứng tự động:** Tạo tệp `VERSION`, sửa đường dẫn `.agents/hooks.json`, mở rộng `scripts/tooling/verify.ps1` (miễn `\.env\.example$`, thêm `-Scope`, chuẩn hóa danh sách đuôi tệp), và thiết lập `.github/workflows/ci.yml` (2 job Linux/Windows) cùng `.github/workflows/release.yml`. Gate đạt: `pwsh -File scripts/tooling/verify.ps1 -Scope Repo` thoát `0`.
+2. **Giai đoạn 1 — Khóa nền tảng repo và cổng kiểm chứng tự động:** Tạo tệp `VERSION`, giữ chuẩn đường dẫn tương đối `.agents/` trong `.agents/hooks.json`, mở rộng `scripts/tooling/verify.ps1` (miễn `\.env\.example$`, thêm `-Scope`, chuẩn hóa danh sách đuôi tệp, kiểm tra đường dẫn hook), và thiết lập `.github/workflows/ci.yml` (2 job Linux/Windows) cùng `.github/workflows/release.yml`. Gate đạt: `pwsh -File scripts/tooling/verify.ps1 -Scope Repo` thoát `0`.
 3. **Giai đoạn 2 — Máy chủ Rust (`server/`) & Đóng gói Docker (`deploy/`):**
    * **Giai đoạn 2a (Lõi dữ liệu & miền):** Dựng Cargo workspace cấm `unwrap()`/`expect()`, migration `0001_initial_schema.sql` (`13` bảng `SQLite WAL`, `PRAGMA user_version`), `domain.rs` (kiểu đo, `build_safe_rel_path`), `error.rs`, `db.rs` và bộ unit test miền. Gate: `cargo fmt`, `cargo clippy`, `cargo test --workspace` và `verify.ps1` xanh.
    * **Giai đoạn 2b (Xác thực, tệp `#recycle`, API, SSE & báo cáo):** Dựng `config.rs`, `auth.rs` (RAM rate-limit, `X-Real-IP` loopback, `DEVICE_KEYS_FILE` tĩnh, bọc FFI `#[cfg(target_os = "linux")]` + stub kiểm thử Windows), `files.rs` (bọc syscall Linux + SMB2 nội bộ `#[cfg(target_os = "linux")]`, `Mutex<()>`, ngưỡng `5s` `(st_blocks, mtime)`, `.pw_tmp_<uuid>` + `FICLONE` + `SMB2 rename/del`, dọn tệp `XuatFile` sang `SanXuat/#recycle` theo `file_retention_days`), `nas_probe.rs`, `events.rs`, `reports.rs` (`POST` XLSX streaming `/data/tmp`), bộ route `routes/*` và `integration_api.rs`. Gate: `cargo test --workspace` + `verify.ps1` xanh.
@@ -498,16 +498,16 @@ Toàn bộ API dùng JSON UTF-8, gắn bearer token sau đăng nhập và sử d
 * **Loại / Phạm vi:** Tệp phiên bản chuẩn gốc repo.
 * **Thay đổi & Lý do:** Lưu duy nhất chuỗi SemVer (`1.0.0-rc.1` khi thử nghiệm, nâng `1.0.0` khi phát hành) để đồng bộ giữa Git tag, Docker image `printwork-server:X.Y.Z`, `release-manifest.json` và bộ cài Windows.
 
-##### 2. `.agents/hooks.json` (`Modify`)
+##### 2. `.agents/hooks.json` (`Keep & Validate`)
 * **Loại / Phạm vi:** Cấu hình hook bảo vệ lệnh shell.
-* **Thay đổi & Lý do:** Sửa đường dẫn ở dòng 9 từ `./hooks/pre-tool-guard.ps1` thành `.agents/hooks/pre-tool-guard.ps1` để lệnh bảo vệ tìm đúng script khi chạy từ thư mục gốc `E:\PrintWork`.
+* **Thay đổi & Lý do:** Antigravity chạy lệnh trong `hooks.json` với thư mục làm việc là `.agents/` (thư mục chứa `hooks.json`), nên giữ nguyên đường dẫn `./hooks/pre-tool-guard.ps1` ở dòng 9 và bổ sung kiểm tra tự động trong `scripts/tooling/verify.ps1` để bảo đảm mọi tệp `-File` trong `.agents/hooks.json` đều tồn tại tương đối theo `.agents/`.
 
 ##### 3. `scripts/tooling/verify.ps1` (`Modify`)
 * **Loại / Phạm vi:** Gate kiểm chứng tự động cục bộ và CI (Lớp 1 Kim tự tháp Niềm tin).
 * **Thay đổi & Lý do:** Giữ nguyên kiểm tra LF cho `server/migrations/*.sql`, SemVer `VERSION`, SSoT và `cargo`/`dotnet`, đồng thời bổ sung chính xác:
   1. Miễn trừ `\.env\.example$` khỏi `$forbiddenPatterns` để cho phép lưu `deploy/.env.example`.
   2. Thêm tham số `-Scope All | Repo | Server | Client` (mặc định `All`) để tách luồng kiểm tra trên CI Linux vs Windows; khi chạy cục bộ trên Windows, khối Rust gọi `cargo fmt`, `clippy` và `cargo test --workspace` trên tầng logic/hợp đồng (nhánh syscall Linux bọc sau `#[cfg(target_os = "linux")]`).
-  3. Tách rạch ròi hai danh sách phần mở rộng: giữ nguyên 15 đuôi `$codeExtensions` hiện hữu (`.rs`, `.cs`, `.xaml`, `.ps1`, `.sql`, `.sh`, `.py`, v.v.) và mở rộng chặn dấu tiếng Việt sang `.toml`, `.yml`, `.yaml`, `.iss`, `.csproj`, `.sln`, `.props`, `.config`, `.manifest` và tên tệp `Dockerfile` qua `[System.IO.Path]::GetFileName` (chỉ miễn dấu tiếng Việt cho `.resx`, `.Designer.cs`, `.md`); đồng thời bổ sung `.iss`, `.csproj`, `.sln`, `.props`, `.config`, `.manifest`, `Dockerfile` vào `$textExtensions` quét emoji (kiểm mọi tệp trong danh sách mở rộng này, **không miễn `.md`**).
+  3. Tách rạch ròi hai danh sách phần mở rộng: giữ nguyên 15 đuôi `$codeExtensions` hiện hữu (`.rs`, `.cs`, `.xaml`, `.ps1`, `.sql`, `.sh`, `.py`, v.v.) và mở rộng chặn dấu tiếng Việt sang `.toml`, `.yml`, `.yaml`, `.iss`, `.csproj`, `.sln`, `.props`, `.config`, `.manifest` và tên tệp `Dockerfile` qua `[System.IO.Path]::GetFileName` (chỉ miễn dấu tiếng Việt cho `.resx`, `.Designer.cs`, `.md`); đồng thời bổ sung `.iss`, `.csproj`, `.sln`, `.props`, `.config`, `.manifest`, `Dockerfile` vào `$textExtensions` quét emoji (kiểm mọi tệp trong danh sách mở rộng này, **không miễn `.md`**); kiểm tra mọi đường dẫn `-File` trong `.agents/hooks.json` hợp lệ tính từ thư mục `.agents/`.
 
 ##### 4. `docs/designs/printwork-v1-rebuild.md` (`Create`)
 * **Loại / Phạm vi:** Living spec chính thức của PrintWork v1.0 trên GitHub.
