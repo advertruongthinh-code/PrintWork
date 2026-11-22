@@ -1,0 +1,208 @@
+//! Health, version manifest, update streaming, authentication, and event stream routes.
+
+use axum::Json;
+use axum::body::Body;
+use axum::extract::ws::WebSocketUpgrade;
+use axum::extract::{Extension, FromRequestParts, Path, State};
+use axum::http::{HeaderMap, Request, StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use serde::{Deserialize, Serialize};
+use tokio_util::io::ReaderStream;
+
+use crate::auth::{extract_client_ip, generate_session_token, sha256_hex};
+use crate::config::{is_safe_installer_filename, read_release_manifest};
+use crate::domain::RoleCode;
+use crate::error::{AppError, ErrorCode};
+use crate::events::events_response;
+use crate::routes::{AppState, AuthSession, ClientPeerAddr, VerifiedDeviceId};
+
+#[derive(Debug, Serialize)]
+pub struct HealthResponse {
+    pub status: &'static str,
+    pub db_ok: bool,
+    pub manifest_ok: bool,
+    pub manifest_error: Option<String>,
+    pub nas_probe_last_run_at: Option<i64>,
+    pub server_version: String,
+}
+
+pub async fn health(State(state): State<AppState>) -> Json<HealthResponse> {
+    let db_ok = state.db.health_check().is_ok();
+    let (manifest_ok, manifest_error) = match read_release_manifest(&state.updates_dir) {
+        Ok(_) => (true, None),
+        Err(e) => (false, Some(e.message)),
+    };
+    let status = if db_ok && manifest_ok {
+        "ok"
+    } else {
+        "degraded"
+    };
+    Json(HealthResponse {
+        status,
+        db_ok,
+        manifest_ok,
+        manifest_error,
+        nas_probe_last_run_at: state.nas_probe.last_run_at(),
+        server_version: state.server_version,
+    })
+}
+
+pub async fn version(State(state): State<AppState>) -> Result<Response, AppError> {
+    let manifest = read_release_manifest(&state.updates_dir)?;
+    Ok(Json(manifest).into_response())
+}
+
+pub async fn download_update(
+    State(state): State<AppState>,
+    Path(filename): Path<String>,
+) -> Result<Response, AppError> {
+    if !is_safe_installer_filename(&filename) {
+        return Err(AppError::validation("invalid update filename"));
+    }
+    let full_path = state.updates_dir.join(&filename);
+    let meta = tokio::fs::metadata(&full_path).await.map_err(|_| {
+        AppError::new(
+            ErrorCode::CatalogItemNotFound,
+            "requested update package not found",
+        )
+    })?;
+    if !meta.is_file() {
+        return Err(AppError::new(
+            ErrorCode::CatalogItemNotFound,
+            "requested update package not found",
+        ));
+    }
+    let file = tokio::fs::File::open(&full_path)
+        .await
+        .map_err(|e| AppError::internal(format!("failed to open update file: {e}")))?;
+    let stream = ReaderStream::new(file);
+    Ok((
+        [
+            (header::CONTENT_TYPE, "application/octet-stream".to_string()),
+            (header::CONTENT_LENGTH, meta.len().to_string()),
+            (
+                header::CONTENT_DISPOSITION,
+                format!("attachment; filename=\"{filename}\""),
+            ),
+        ],
+        Body::from_stream(stream),
+    )
+        .into_response())
+}
+
+#[derive(Debug, Deserialize)]
+pub struct LoginRequest {
+    pub username: String,
+    pub password: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ActorInfo {
+    pub username: String,
+    pub display_name: String,
+    pub role_code: RoleCode,
+}
+
+#[derive(Debug, Serialize)]
+pub struct LoginResponse {
+    pub token: String,
+    pub expires_at: i64,
+    pub actor: ActorInfo,
+}
+
+pub async fn login(
+    State(state): State<AppState>,
+    Extension(VerifiedDeviceId(device_id)): Extension<VerifiedDeviceId>,
+    Extension(ClientPeerAddr(peer_addr)): Extension<ClientPeerAddr>,
+    headers: HeaderMap,
+    Json(body): Json<LoginRequest>,
+) -> Result<Json<LoginResponse>, AppError> {
+    let username = body.username.trim();
+    if username.is_empty()
+        || body.password.is_empty()
+        || username.contains('\0')
+        || username.chars().any(char::is_whitespace)
+    {
+        return Err(AppError::validation("username and password are required"));
+    }
+
+    let client_ip = extract_client_ip(peer_addr, &headers);
+    state.rate_limiter.check_not_locked(&client_ip, username)?;
+
+    let ad_user = match state.ad_auth.authenticate(username, &body.password).await {
+        Ok(user) => user,
+        Err(err) => {
+            if matches!(
+                err.code,
+                ErrorCode::AdInvalidCredentials
+                    | ErrorCode::AdOuForbidden
+                    | ErrorCode::AdAccountLocked
+            ) {
+                let _ = state.rate_limiter.record_failure(&client_ip, username);
+            }
+            return Err(err);
+        }
+    };
+
+    state.rate_limiter.clear(&client_ip, username);
+    let raw_token = generate_session_token()?;
+    let token_hash = sha256_hex(raw_token.as_bytes());
+    let session = state.db.create_session(
+        &token_hash,
+        &ad_user.username,
+        &ad_user.display_name,
+        ad_user.role_code,
+        &device_id,
+    )?;
+
+    Ok(Json(LoginResponse {
+        token: raw_token,
+        expires_at: session.expires_at,
+        actor: ActorInfo {
+            username: session.username,
+            display_name: session.display_name,
+            role_code: session.role_code,
+        },
+    }))
+}
+
+pub async fn logout(
+    State(state): State<AppState>,
+    auth: AuthSession,
+) -> Result<StatusCode, AppError> {
+    state.db.revoke_session(auth.id, &auth.username)?;
+    Ok(StatusCode::OK)
+}
+
+#[derive(Debug, Serialize)]
+pub struct MeResponse {
+    pub session_id: i64,
+    pub username: String,
+    pub display_name: String,
+    pub role_code: RoleCode,
+    pub device_id: String,
+    pub expires_at: i64,
+}
+
+pub async fn me(auth: AuthSession) -> Json<MeResponse> {
+    Json(MeResponse {
+        session_id: auth.id,
+        username: auth.username,
+        display_name: auth.display_name,
+        role_code: auth.role_code,
+        device_id: auth.device_id,
+        expires_at: auth.expires_at,
+    })
+}
+
+pub async fn events(
+    State(state): State<AppState>,
+    auth: AuthSession,
+    req: Request<Body>,
+) -> Response {
+    let (mut parts, _) = req.into_parts();
+    let ws = WebSocketUpgrade::from_request_parts(&mut parts, &state)
+        .await
+        .ok();
+    events_response(&state.events, auth.id, auth.scope, ws)
+}

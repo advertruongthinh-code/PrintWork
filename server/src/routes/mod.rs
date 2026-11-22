@@ -1,0 +1,269 @@
+//! HTTP router, AppState, device-key/version-gate middleware, and bearer session extractor.
+
+pub mod catalogs;
+pub mod orders;
+pub mod system;
+
+use std::collections::HashMap;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use axum::Router;
+use axum::body::Body;
+use axum::extract::{ConnectInfo, FromRequestParts, State};
+use axum::http::request::Parts;
+use axum::http::{Request, header};
+use axum::middleware::{self, Next};
+use axum::response::Response;
+use axum::routing::{get, post};
+
+use crate::auth::{AdAuthenticator, LoginRateLimiter, sha256_hex, verify_device_key};
+use crate::config::{EventsTransport, read_release_manifest};
+use crate::db::Db;
+use crate::domain::{ActorScope, RoleCode, SemVer, now_ms};
+use crate::error::{AppError, ErrorCode};
+use crate::events::EventHub;
+use crate::files::FileService;
+use crate::nas_probe::NasProbeState;
+
+#[derive(Clone)]
+pub struct AppState {
+    pub db: Db,
+    pub files: Arc<FileService>,
+    pub nas_probe: Arc<NasProbeState>,
+    pub events: EventHub,
+    pub ad_auth: Arc<dyn AdAuthenticator>,
+    pub rate_limiter: Arc<LoginRateLimiter>,
+    pub device_keys: Arc<HashMap<String, String>>,
+    pub updates_dir: PathBuf,
+    pub tmp_dir: PathBuf,
+    pub fallback_min_supported_version: String,
+    pub server_version: String,
+    pub events_transport: EventsTransport,
+}
+
+#[derive(Debug, Clone)]
+pub struct VerifiedDeviceId(pub String);
+
+#[derive(Debug, Clone, Copy)]
+pub struct ClientPeerAddr(pub SocketAddr);
+
+#[derive(Debug, Clone)]
+pub struct AuthSession {
+    pub id: i64,
+    pub username: String,
+    pub display_name: String,
+    pub role_code: RoleCode,
+    pub device_id: String,
+    pub expires_at: i64,
+    pub scope: ActorScope,
+}
+
+impl AuthSession {
+    pub fn require_office(&self) -> Result<(), AppError> {
+        if !self.scope.is_office() {
+            return Err(AppError::new(
+                ErrorCode::ForbiddenRole,
+                "office role required",
+            ));
+        }
+        Ok(())
+    }
+
+    pub fn require_manager(&self) -> Result<(), AppError> {
+        if !self.scope.is_manager() {
+            return Err(AppError::new(
+                ErrorCode::ForbiddenRole,
+                "manager role required",
+            ));
+        }
+        Ok(())
+    }
+}
+
+impl FromRequestParts<AppState> for AuthSession {
+    type Rejection = AppError;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        let auth_header = parts
+            .headers
+            .get(header::AUTHORIZATION)
+            .and_then(|v| v.to_str().ok())
+            .ok_or_else(|| AppError::new(ErrorCode::SessionExpired, "missing authorization"))?;
+
+        let raw_token = auth_header
+            .strip_prefix("Bearer ")
+            .or_else(|| auth_header.strip_prefix("bearer "))
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| AppError::new(ErrorCode::SessionExpired, "invalid bearer token"))?;
+
+        let token_hash = sha256_hex(raw_token.as_bytes());
+        let record = state
+            .db
+            .get_session_by_token_hash(&token_hash)?
+            .ok_or_else(|| AppError::new(ErrorCode::SessionExpired, "session not found"))?;
+
+        if record.revoked_at.is_some() {
+            return Err(AppError::new(
+                ErrorCode::SessionRevoked,
+                "session has been revoked",
+            ));
+        }
+        if now_ms() >= record.expires_at {
+            return Err(AppError::new(
+                ErrorCode::SessionExpired,
+                "session has expired",
+            ));
+        }
+
+        let scope = ActorScope::from_role_and_username(record.role_code, record.username.clone());
+        Ok(Self {
+            id: record.id,
+            username: record.username,
+            display_name: record.display_name,
+            role_code: record.role_code,
+            device_id: record.device_id,
+            expires_at: record.expires_at,
+            scope,
+        })
+    }
+}
+
+pub fn build_router(state: AppState) -> Router {
+    let api = Router::new()
+        .route("/api/health", get(system::health))
+        .route("/api/version", get(system::version))
+        .route("/api/updates/{filename}", get(system::download_update))
+        .route("/api/events", get(system::events))
+        .route("/api/auth/login", post(system::login))
+        .route("/api/auth/logout", post(system::logout))
+        .route("/api/auth/me", get(system::me))
+        .route("/api/dropzone/files", get(orders::list_dropzone_files))
+        .route(
+            "/api/orders",
+            get(orders::list_orders).post(orders::create_manual_order),
+        )
+        .route("/api/orders/batch-draft", post(orders::create_batch_draft))
+        .route(
+            "/api/orders/{id}",
+            get(orders::get_order).patch(orders::patch_order),
+        )
+        .route("/api/orders/{id}/duplicate", post(orders::duplicate_order))
+        .route("/api/orders/{id}/publish", post(orders::publish_order))
+        .route("/api/orders/{id}/replace-file", post(orders::replace_file))
+        .route(
+            "/api/orders/{id}/change-printer",
+            post(orders::change_printer),
+        )
+        .route("/api/orders/{id}/seen", post(orders::mark_seen))
+        .route("/api/orders/{id}/complete", post(orders::complete_order))
+        .route("/api/orders/{id}/reopen", post(orders::reopen_order))
+        .route("/api/orders/{id}/cancel", post(orders::cancel_order))
+        .route("/api/orders/{id}/soft-delete", post(orders::soft_delete))
+        .route("/api/reports/monthly", get(orders::get_monthly_reports))
+        .route(
+            "/api/reports/monthly/{year_month}/finalize",
+            post(orders::finalize_monthly_report),
+        )
+        .route(
+            "/api/reports/monthly/{id}/xlsx",
+            post(orders::export_monthly_xlsx),
+        )
+        .route("/api/exports/xlsx", post(orders::export_filtered_xlsx))
+        .route(
+            "/api/catalogs/printers/{id}/materials",
+            get(catalogs::get_printer_materials).put(catalogs::put_printer_materials),
+        )
+        .route(
+            "/api/catalogs/{kind}",
+            get(catalogs::list_catalog).post(catalogs::create_catalog_item),
+        )
+        .route(
+            "/api/catalogs/{kind}/{id}",
+            axum::routing::patch(catalogs::update_catalog_item),
+        )
+        .route(
+            "/api/admin/settings",
+            get(catalogs::get_settings).put(catalogs::put_settings),
+        )
+        .route("/api/admin/sessions", get(catalogs::list_sessions))
+        .route(
+            "/api/admin/sessions/revoke-all",
+            post(catalogs::revoke_all_sessions),
+        )
+        .route(
+            "/api/admin/sessions/{id}/revoke",
+            post(catalogs::revoke_session),
+        );
+
+    api.layer(middleware::from_fn_with_state(
+        state.clone(),
+        version_gate_middleware,
+    ))
+    .layer(middleware::from_fn_with_state(
+        state.clone(),
+        device_key_middleware,
+    ))
+    .with_state(state)
+}
+
+async fn device_key_middleware(
+    State(state): State<AppState>,
+    mut req: Request<Body>,
+    next: Next,
+) -> Result<Response, AppError> {
+    let peer_addr = req
+        .extensions()
+        .get::<ConnectInfo<SocketAddr>>()
+        .map(|c| c.0)
+        .unwrap_or_else(|| SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0));
+    req.extensions_mut().insert(ClientPeerAddr(peer_addr));
+
+    let path = req.uri().path();
+    if path == "/api/health" || path == "/api/version" {
+        return Ok(next.run(req).await);
+    }
+    let device_id = verify_device_key(req.headers(), &state.device_keys)?;
+    req.extensions_mut().insert(VerifiedDeviceId(device_id));
+    Ok(next.run(req).await)
+}
+
+async fn version_gate_middleware(
+    State(state): State<AppState>,
+    req: Request<Body>,
+    next: Next,
+) -> Result<Response, AppError> {
+    let path = req.uri().path();
+    if path == "/api/health" || path == "/api/version" || path.starts_with("/api/updates/") {
+        return Ok(next.run(req).await);
+    }
+
+    if let Ok(manifest) = read_release_manifest(&state.updates_dir)
+        && let Ok(min_ver) = SemVer::parse(&manifest.min_supported_version)
+    {
+        let client_raw = req
+            .headers()
+            .get("X-PrintWork-Client-Version")
+            .and_then(|v| v.to_str().ok())
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let ok = client_raw
+            .and_then(|s| SemVer::parse(s).ok())
+            .is_some_and(|v| v >= min_ver);
+        if !ok {
+            return Err(AppError::new(
+                ErrorCode::ClientUpgradeRequired,
+                format!(
+                    "client version must be at least {}",
+                    manifest.min_supported_version
+                ),
+            ));
+        }
+    }
+    Ok(next.run(req).await)
+}

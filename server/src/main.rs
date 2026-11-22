@@ -1,5 +1,240 @@
 //! PrintWork v1.0 server binary entrypoint.
 
-fn main() {
-    println!("printwork-server stage 2a placeholder");
+use std::collections::BTreeMap;
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::time::Duration;
+
+use tokio::net::TcpListener;
+use tracing_subscriber::EnvFilter;
+
+use printwork_server::auth::{AdAuthenticator, LoginRateLimiter};
+use printwork_server::config::{
+    AppConfig, load_device_keys, load_secret_file, read_release_manifest,
+};
+use printwork_server::db::Db;
+use printwork_server::domain::now_ms;
+use printwork_server::events::EventHub;
+use printwork_server::files::{
+    FileBackend, FileService, run_old_version_recycle_pass, run_pending_dropzone_cleanup,
+    run_retention_recycle_pass,
+};
+use printwork_server::nas_probe::{NasProbeState, WorkshopProbeClient};
+use printwork_server::routes::{AppState, build_router};
+
+#[tokio::main]
+async fn main() {
+    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
+    tracing_subscriber::fmt().with_env_filter(filter).init();
+
+    if let Err(err) = run().await {
+        tracing::error!(error = %err, "printwork-server exited with error");
+        std::process::exit(1);
+    }
+}
+
+async fn run() -> Result<(), Box<dyn std::error::Error>> {
+    let cfg = AppConfig::from_env()?;
+    let tmp_dir = cfg.data_dir.join("tmp");
+    std::fs::create_dir_all(&tmp_dir)?;
+
+    let db = Db::open(&cfg.data_dir.join("printwork.db"))?;
+    if let Err(err) = read_release_manifest(&cfg.updates_dir) {
+        tracing::warn!(error = %err, "release manifest invalid or missing; server starting in degraded mode");
+    }
+
+    let synced_years = db.sync_order_sequences_from_disk(&cfg.sanxuat_dir)?;
+    tracing::info!(synced_years, "synchronized order sequences from SanXuat");
+
+    let device_keys = Arc::new(load_device_keys(&cfg.device_keys_file)?);
+    let _ds923_pass = load_secret_file(&cfg.ds923_smb_secret_file)?;
+    let _probe_pass = load_secret_file(&cfg.workshop_probe_secret_file)?;
+
+    #[cfg(target_os = "linux")]
+    let (file_backend, probe_client, ad_auth): (
+        Arc<dyn FileBackend>,
+        Arc<dyn WorkshopProbeClient>,
+        Arc<dyn AdAuthenticator>,
+    ) = {
+        use printwork_server::auth::Krb5LdapAuthenticator;
+        use printwork_server::files::SmbFicloneBackend;
+        use printwork_server::nas_probe::SmbWorkshopProbeClient;
+
+        let backend = Arc::new(SmbFicloneBackend::new(
+            cfg.dropzone_dir.clone(),
+            cfg.sanxuat_dir.clone(),
+            tmp_dir.clone(),
+            cfg.ds923_smb_host.clone(),
+            cfg.ds923_smb_username.clone(),
+            _ds923_pass,
+        ));
+        let probe = Arc::new(SmbWorkshopProbeClient::new(
+            cfg.workshop_tailscale_probe_target.clone(),
+            cfg.workshop_probe_username.clone(),
+            _probe_pass,
+            tmp_dir.clone(),
+            Duration::from_millis(cfg.nas_probe_timeout_ms),
+        ));
+        let ad = Arc::new(Krb5LdapAuthenticator::new(
+            cfg.ad_realm.clone(),
+            cfg.ad_ldap_url.clone(),
+            cfg.ad_base_dn.clone(),
+        )?);
+        (backend, probe, ad)
+    };
+
+    #[cfg(not(target_os = "linux"))]
+    let (file_backend, probe_client, ad_auth): (
+        Arc<dyn FileBackend>,
+        Arc<dyn WorkshopProbeClient>,
+        Arc<dyn AdAuthenticator>,
+    ) = {
+        use printwork_server::auth::StubAdAuthenticator;
+        use printwork_server::files::LocalTestFileBackend;
+        use printwork_server::nas_probe::LocalWorkshopProbeClient;
+
+        let backend = Arc::new(LocalTestFileBackend::new(
+            cfg.dropzone_dir.clone(),
+            cfg.sanxuat_dir.clone(),
+        ));
+        let probe = Arc::new(LocalWorkshopProbeClient::new(cfg.sanxuat_dir.clone()));
+        let ad = Arc::new(StubAdAuthenticator);
+        (backend, probe, ad)
+    };
+
+    let files = Arc::new(FileService::new(
+        file_backend,
+        cfg.dropzone_dir.clone(),
+        cfg.dropzone_stable_secs,
+    ));
+
+    let cleaned_dz = run_pending_dropzone_cleanup(&db, &files).await?;
+    let cleaned_tmp = files
+        .backend
+        .cleanup_stale_tmp_files(Duration::from_secs(3600))?;
+    tracing::info!(cleaned_dz, cleaned_tmp, "startup cleanup completed");
+
+    let nas_probe = Arc::new(NasProbeState::new());
+    let events = EventHub::new();
+
+    spawn_background_tasks(
+        db.clone(),
+        files.clone(),
+        nas_probe.clone(),
+        probe_client,
+        cfg.nas_probe_interval_secs,
+        cfg.v_cleanup_buffer_secs,
+    );
+
+    let state = AppState {
+        db,
+        files,
+        nas_probe,
+        events,
+        ad_auth,
+        rate_limiter: Arc::new(LoginRateLimiter::new()),
+        device_keys,
+        updates_dir: cfg.updates_dir,
+        tmp_dir,
+        fallback_min_supported_version: cfg.min_supported_version,
+        server_version: cfg.server_version,
+        events_transport: cfg.events_transport,
+    };
+
+    let router = build_router(state);
+    let listener = TcpListener::bind(cfg.public_listen_addr).await?;
+    tracing::info!(addr = %cfg.public_listen_addr, "printwork-server listening");
+
+    axum::serve(
+        listener,
+        router.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .with_graceful_shutdown(shutdown_signal())
+    .await?;
+    Ok(())
+}
+
+fn spawn_background_tasks(
+    db: Db,
+    files: Arc<FileService>,
+    nas_probe: Arc<NasProbeState>,
+    probe_client: Arc<dyn WorkshopProbeClient>,
+    probe_interval_secs: u64,
+    v_cleanup_buffer_secs: u64,
+) {
+    let files_dz = files.clone();
+    let db_dz = db.clone();
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(Duration::from_secs(1));
+        loop {
+            tick.tick().await;
+            let attached = db_dz
+                .list_attached_dropzone_map()
+                .unwrap_or_else(|_| BTreeMap::new());
+            if let Err(err) = files_dz.scan_dropzone(&attached) {
+                tracing::debug!(error = %err, "dropzone scan error");
+            }
+        }
+    });
+
+    let db_probe = db.clone();
+    let files_probe = files.clone();
+    let probe_state = nas_probe.clone();
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(Duration::from_secs(probe_interval_secs.max(5)));
+        loop {
+            tick.tick().await;
+            if let Err(err) = probe_state
+                .run_probe_once(&db_probe, &files_probe, probe_client.as_ref())
+                .await
+            {
+                tracing::warn!(error = %err, "dual-nas probe pass failed");
+            }
+            if let Err(err) = run_old_version_recycle_pass(
+                &db_probe,
+                &files_probe,
+                &probe_state,
+                v_cleanup_buffer_secs,
+            )
+            .await
+            {
+                tracing::warn!(error = %err, "old-version recycle pass failed");
+            }
+        }
+    });
+
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(Duration::from_secs(3600));
+        loop {
+            tick.tick().await;
+            if let Err(err) = run_retention_recycle_pass(&db, &files).await {
+                tracing::warn!(error = %err, "retention recycle pass failed");
+            }
+            let cutoff = now_ms().saturating_sub(30 * 24 * 3600 * 1000);
+            if let Err(err) = db.purge_expired_sessions(cutoff) {
+                tracing::warn!(error = %err, "session purge failed");
+            }
+        }
+    });
+}
+
+async fn shutdown_signal() {
+    let ctrl_c = async {
+        let _ = tokio::signal::ctrl_c().await;
+    };
+    #[cfg(unix)]
+    let terminate = async {
+        if let Ok(mut sig) =
+            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+        {
+            sig.recv().await;
+        }
+    };
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+
+    tokio::select! {
+        _ = ctrl_c => {},
+        _ = terminate => {},
+    }
 }

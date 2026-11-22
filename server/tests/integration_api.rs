@@ -1,0 +1,1506 @@
+//! End-to-end API integration tests and server-side ASCII contract checks.
+
+use std::collections::{HashMap, HashSet};
+use std::future::Future;
+use std::io::Read;
+use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::pin::Pin;
+use std::sync::{Arc, Mutex};
+
+use axum::Router;
+use axum::body::Body;
+use axum::extract::ConnectInfo;
+use axum::http::{Request, StatusCode, header};
+use http_body_util::BodyExt;
+use serde_json::{Value, json};
+use tempfile::TempDir;
+use tower::ServiceExt;
+
+use printwork_server::auth::{AdAuthenticator, AdUser, LoginRateLimiter, sha256_hex};
+use printwork_server::config::EventsTransport;
+use printwork_server::db::Db;
+use printwork_server::domain::{
+    NasState, RoleCode, now_ms, vn_date_from_ms, vn_year_month_from_ms,
+};
+use printwork_server::error::ErrorCode;
+use printwork_server::events::{EventHub, ServerEventType, should_deliver};
+use printwork_server::files::{
+    FileService, LocalTestFileBackend, run_old_version_recycle_pass, run_pending_dropzone_cleanup,
+    run_retention_recycle_pass,
+};
+use printwork_server::nas_probe::{NasProbeState, ProbeDirFuture, WorkshopProbeClient};
+use printwork_server::routes::{AppState, build_router};
+
+fn must<T, E: std::fmt::Display>(res: Result<T, E>, ctx: &str) -> T {
+    match res {
+        Ok(v) => v,
+        Err(e) => panic!("{ctx}: {e}"),
+    }
+}
+
+fn must_some<T>(opt: Option<T>, ctx: &str) -> T {
+    match opt {
+        Some(v) => v,
+        None => panic!("missing expected value: {ctx}"),
+    }
+}
+
+struct MockAdAuth {
+    users: HashMap<String, (String, String, RoleCode)>,
+}
+
+impl MockAdAuth {
+    fn default_users() -> Self {
+        Self {
+            users: HashMap::from([
+                (
+                    "boss".to_string(),
+                    (
+                        "secret".to_string(),
+                        "Boss Manager".to_string(),
+                        RoleCode::Manager,
+                    ),
+                ),
+                (
+                    "coord1".to_string(),
+                    (
+                        "secret".to_string(),
+                        "Coord One".to_string(),
+                        RoleCode::Coordinator,
+                    ),
+                ),
+                (
+                    "coord2".to_string(),
+                    (
+                        "secret".to_string(),
+                        "Coord Two".to_string(),
+                        RoleCode::Coordinator,
+                    ),
+                ),
+                (
+                    "in01".to_string(),
+                    (
+                        "secret".to_string(),
+                        "In 01".to_string(),
+                        RoleCode::Operator,
+                    ),
+                ),
+                (
+                    "in02".to_string(),
+                    (
+                        "secret".to_string(),
+                        "In 02".to_string(),
+                        RoleCode::Operator,
+                    ),
+                ),
+            ]),
+        }
+    }
+}
+
+impl AdAuthenticator for MockAdAuth {
+    fn authenticate<'a>(
+        &'a self,
+        username: &'a str,
+        password: &'a str,
+    ) -> Pin<Box<dyn Future<Output = Result<AdUser, printwork_server::error::AppError>> + Send + 'a>>
+    {
+        let u = username.to_string();
+        let p = password.to_string();
+        Box::pin(async move {
+            let Some((expected_pw, display_name, role)) = self.users.get(&u) else {
+                return Err(printwork_server::error::AppError::new(
+                    ErrorCode::AdInvalidCredentials,
+                    "unknown user",
+                ));
+            };
+            if expected_pw != &p {
+                return Err(printwork_server::error::AppError::new(
+                    ErrorCode::AdInvalidCredentials,
+                    "wrong password",
+                ));
+            }
+            Ok(AdUser {
+                username: u,
+                display_name: display_name.clone(),
+                role_code: *role,
+            })
+        })
+    }
+}
+
+struct MockWorkshopProbe {
+    dirs: Mutex<HashMap<String, HashSet<String>>>,
+    unavailable: Mutex<bool>,
+}
+
+impl MockWorkshopProbe {
+    fn new() -> Self {
+        Self {
+            dirs: Mutex::new(HashMap::new()),
+            unavailable: Mutex::new(false),
+        }
+    }
+
+    fn add_file(&self, rel_path: &str) {
+        let (dir, name) = rel_path.rsplit_once('/').unwrap_or(("", rel_path));
+        if let Ok(mut guard) = self.dirs.lock() {
+            guard
+                .entry(dir.to_string())
+                .or_default()
+                .insert(name.to_string());
+        }
+    }
+}
+
+impl WorkshopProbeClient for MockWorkshopProbe {
+    fn list_directory<'a>(&'a self, rel_dir: &'a str) -> ProbeDirFuture<'a> {
+        let dir = rel_dir.to_string();
+        Box::pin(async move {
+            let is_down = self.unavailable.lock().map(|g| *g).unwrap_or(false);
+            if is_down {
+                return Err("tailscale unreachable".to_string());
+            }
+            let guard = self.dirs.lock().map_err(|_| "lock poisoned".to_string())?;
+            Ok(guard.get(&dir).cloned())
+        })
+    }
+}
+
+struct TestHarness {
+    _root: TempDir,
+    dropzone_dir: PathBuf,
+    sanxuat_dir: PathBuf,
+    updates_dir: PathBuf,
+    tmp_dir: PathBuf,
+    db: Db,
+    backend: Arc<LocalTestFileBackend>,
+    files: Arc<FileService>,
+    nas_probe: Arc<NasProbeState>,
+    workshop_probe: Arc<MockWorkshopProbe>,
+    events: EventHub,
+    router: Router,
+    device_key: String,
+}
+
+struct CallOpts<'a> {
+    token: Option<&'a str>,
+    client_version: Option<&'a str>,
+    device_key: Option<&'a str>,
+    peer_ip: Option<&'a str>,
+    x_real_ip: Option<&'a str>,
+}
+
+impl<'a> CallOpts<'a> {
+    fn standard(token: Option<&'a str>, device_key: &'a str) -> Self {
+        Self {
+            token,
+            client_version: Some("1.0.0"),
+            device_key: Some(device_key),
+            peer_ip: Some("127.0.0.1"),
+            x_real_ip: None,
+        }
+    }
+}
+
+impl TestHarness {
+    fn new(stable_secs: u64) -> Self {
+        let root = must(tempfile::tempdir(), "tempdir");
+        let dropzone_dir = root.path().join("XuatFile");
+        let sanxuat_dir = root.path().join("SanXuat");
+        let updates_dir = root.path().join("updates");
+        let tmp_dir = root.path().join("data_tmp");
+        must(std::fs::create_dir_all(&dropzone_dir), "mkdir dropzone");
+        must(std::fs::create_dir_all(&sanxuat_dir), "mkdir sanxuat");
+        must(std::fs::create_dir_all(&updates_dir), "mkdir updates");
+        must(std::fs::create_dir_all(&tmp_dir), "mkdir tmp");
+
+        let db = must(Db::open(&root.path().join("printwork.db")), "db open");
+        let backend = Arc::new(LocalTestFileBackend::new(
+            dropzone_dir.clone(),
+            sanxuat_dir.clone(),
+        ));
+        let files = Arc::new(FileService::new(
+            backend.clone(),
+            dropzone_dir.clone(),
+            stable_secs,
+        ));
+        let nas_probe = Arc::new(NasProbeState::new());
+        let workshop_probe = Arc::new(MockWorkshopProbe::new());
+        let events = EventHub::new();
+        let device_key = "dev-key-raw-1".to_string();
+        let device_keys = Arc::new(HashMap::from([(
+            "pc-office-1".to_string(),
+            sha256_hex(device_key.as_bytes()),
+        )]));
+
+        let state = AppState {
+            db: db.clone(),
+            files: files.clone(),
+            nas_probe: nas_probe.clone(),
+            events: events.clone(),
+            ad_auth: Arc::new(MockAdAuth::default_users()),
+            rate_limiter: Arc::new(LoginRateLimiter::new()),
+            device_keys,
+            updates_dir: updates_dir.clone(),
+            tmp_dir: tmp_dir.clone(),
+            fallback_min_supported_version: "1.0.0-rc.1".to_string(),
+            server_version: "1.0.0-rc.1".to_string(),
+            events_transport: EventsTransport::Sse,
+        };
+        let router = build_router(state);
+
+        Self {
+            _root: root,
+            dropzone_dir,
+            sanxuat_dir,
+            updates_dir,
+            tmp_dir,
+            db,
+            backend,
+            files,
+            nas_probe,
+            workshop_probe,
+            events,
+            router,
+            device_key,
+        }
+    }
+
+    fn seed_catalogs(&self) -> (i64, i64, i64, i64) {
+        let p1 = must(self.db.create_printer("TAIMES", "Taimes C8", 3200, 1), "p1");
+        let p2 = must(self.db.create_printer("WIT", "WitColor", 1600, 2), "p2");
+        let m1 = must(self.db.create_material("Hiflex 3.2m", 1), "m1");
+        let m2 = must(self.db.create_material("PP Backlit", 2), "m2");
+        must(self.db.set_printer_materials(p1.id, &[m1.id, m2.id]), "pm1");
+        must(self.db.set_printer_materials(p2.id, &[m2.id]), "pm2");
+        (p1.id, p2.id, m1.id, m2.id)
+    }
+
+    async fn call_raw(
+        &self,
+        method: &str,
+        uri: &str,
+        body: Option<Value>,
+        opts: CallOpts<'_>,
+    ) -> (StatusCode, Vec<u8>) {
+        let mut builder = Request::builder().method(method).uri(uri);
+        if let Some(dk) = opts.device_key {
+            builder = builder.header("X-PrintWork-Device-Key", dk);
+        }
+        if let Some(ver) = opts.client_version {
+            builder = builder.header("X-PrintWork-Client-Version", ver);
+        }
+        if let Some(tok) = opts.token {
+            builder = builder.header(header::AUTHORIZATION, format!("Bearer {tok}"));
+        }
+        if let Some(xrip) = opts.x_real_ip {
+            builder = builder.header("X-Real-IP", xrip);
+        }
+        let req_body = if let Some(json_val) = body {
+            builder = builder.header(header::CONTENT_TYPE, "application/json");
+            Body::from(json_val.to_string())
+        } else {
+            Body::empty()
+        };
+        let mut req = must(builder.body(req_body), "build request");
+        if let Some(ip_str) = opts.peer_ip {
+            let addr: SocketAddr = must(format!("{ip_str}:50000").parse(), "parse peer addr");
+            req.extensions_mut().insert(ConnectInfo(addr));
+        }
+
+        let resp = must(self.router.clone().oneshot(req).await, "oneshot router");
+        let status = resp.status();
+        let bytes = must(resp.into_body().collect().await, "collect body")
+            .to_bytes()
+            .to_vec();
+        (status, bytes)
+    }
+
+    async fn call_json(
+        &self,
+        method: &str,
+        uri: &str,
+        token: Option<&str>,
+        body: Option<Value>,
+    ) -> (StatusCode, Value) {
+        let (status, bytes) = self
+            .call_raw(
+                method,
+                uri,
+                body,
+                CallOpts::standard(token, &self.device_key),
+            )
+            .await;
+        let val = if bytes.is_empty() {
+            Value::Null
+        } else {
+            must(serde_json::from_slice(&bytes), "parse json response")
+        };
+        (status, val)
+    }
+
+    async fn login(&self, username: &str) -> String {
+        let (status, val) = self
+            .call_json(
+                "POST",
+                "/api/auth/login",
+                None,
+                Some(json!({ "username": username, "password": "secret" })),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "login failed for {username}: {val}");
+        must_some(val["token"].as_str(), "login token").to_string()
+    }
+}
+
+#[tokio::test]
+async fn cuj1_dropzone_batch_draft_publish_and_conflict() {
+    let h = TestHarness::new(0);
+    let (p1, _p2, m1, _m2) = h.seed_catalogs();
+    let coord = h.login("coord1").await;
+
+    must(
+        std::fs::create_dir_all(h.dropzone_dir.join("@eaDir")),
+        "mkdir",
+    );
+    must(
+        std::fs::write(h.dropzone_dir.join("@eaDir/skip.tif"), b"x"),
+        "write",
+    );
+    must(
+        std::fs::write(h.dropzone_dir.join(".tmp_hidden.tif"), b"x"),
+        "write",
+    );
+    must(
+        std::fs::write(h.dropzone_dir.join("banner1.tif"), b"img1"),
+        "write",
+    );
+    must(
+        std::fs::write(h.dropzone_dir.join("banner2.tif"), b"img2"),
+        "write",
+    );
+
+    let (st, dz) = h
+        .call_json("GET", "/api/dropzone/files", Some(&coord), None)
+        .await;
+    assert_eq!(st, StatusCode::OK);
+    let items = must_some(dz["items"].as_array(), "dz items");
+    assert_eq!(items.len(), 2);
+
+    // Wait-state check: harness with stable_secs = 5 returns writing and blocks batch-draft.
+    let h_wait = TestHarness::new(5);
+    let coord_wait = h_wait.login("coord1").await;
+    must(
+        std::fs::write(h_wait.dropzone_dir.join("writing.tif"), b"partial"),
+        "write",
+    );
+    let (st_w, err_w) = h_wait
+        .call_json(
+            "POST",
+            "/api/orders/batch-draft",
+            Some(&coord_wait),
+            Some(json!({ "dropzone_rel_paths": ["writing.tif"], "common": {} })),
+        )
+        .await;
+    assert_eq!(st_w, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(err_w["error_code"], "file_writing_in_progress");
+
+    // Batch draft creation in ready state
+    let (st_b, batch) = h
+        .call_json(
+            "POST",
+            "/api/orders/batch-draft",
+            Some(&coord),
+            Some(json!({
+                "dropzone_rel_paths": ["banner1.tif", "banner2.tif"],
+                "common": {
+                    "customer_name": "Alpha Co",
+                    "performer_username": "in01",
+                    "received_date": "2026-11-22",
+                    "printer_id": p1,
+                    "material_id": m1,
+                    "width_mm": 1500,
+                    "height_mm": 3000,
+                    "quantity": 2
+                }
+            })),
+        )
+        .await;
+    assert_eq!(st_b, StatusCode::CREATED);
+    let created = must_some(batch["items"].as_array(), "created batch items");
+    assert_eq!(created.len(), 2);
+    // Dropzone files stay untouched while still in draft
+    assert!(h.dropzone_dir.join("banner1.tif").is_file());
+    assert!(h.dropzone_dir.join("banner2.tif").is_file());
+
+    let id1 = must_some(created[0]["order"]["id"].as_i64(), "id1");
+    let rev1 = must_some(created[0]["order"]["revision"].as_i64(), "rev1");
+
+    // Publish order 1 -> moves to SanXuat and deletes Dropzone source
+    let (st_p, pub1) = h
+        .call_json(
+            "POST",
+            &format!("/api/orders/{id1}/publish"),
+            Some(&coord),
+            Some(json!({ "expected_revision": rev1 })),
+        )
+        .await;
+    assert_eq!(st_p, StatusCode::OK);
+    assert_eq!(pub1["order"]["file_version"], 1);
+    let rel1 = must_some(pub1["order"]["file_rel_path"].as_str(), "rel1");
+    assert!(h.sanxuat_dir.join(rel1).is_file());
+    assert!(!h.dropzone_dir.join("banner1.tif").exists());
+
+    // Stale expected_revision triggers 409 conflict
+    let (st_c, err_c) = h
+        .call_json(
+            "POST",
+            &format!("/api/orders/{id1}/publish"),
+            Some(&coord),
+            Some(json!({ "expected_revision": rev1 })),
+        )
+        .await;
+    assert_eq!(st_c, StatusCode::CONFLICT);
+    assert_eq!(err_c["error_code"], "revision_conflict");
+
+    // Probe transitions Syncing -> Ready
+    must(
+        h.nas_probe
+            .run_probe_once(&h.db, &h.files, h.workshop_probe.as_ref())
+            .await,
+        "probe syncing",
+    );
+    let (_, det_sync) = h
+        .call_json("GET", &format!("/api/orders/{id1}"), Some(&coord), None)
+        .await;
+    assert_eq!(det_sync["nas_status"]["ds923"], "ready");
+    assert_eq!(det_sync["nas_status"]["ds918"], "syncing");
+
+    h.workshop_probe.add_file(rel1);
+    must(
+        h.nas_probe
+            .run_probe_once(&h.db, &h.files, h.workshop_probe.as_ref())
+            .await,
+        "probe ready",
+    );
+    let (_, det_ready) = h
+        .call_json("GET", &format!("/api/orders/{id1}"), Some(&coord), None)
+        .await;
+    assert_eq!(det_ready["nas_status"]["ds918"], "ready");
+}
+
+#[tokio::test]
+async fn cuj2_operator_isolation_stale_seen_and_role_completion_rules() {
+    let h = TestHarness::new(0);
+    let (p1, _p2, m1, _m2) = h.seed_catalogs();
+    let coord = h.login("coord1").await;
+    let in01 = h.login("in01").await;
+    let in02 = h.login("in02").await;
+    let boss = h.login("boss").await;
+
+    must(std::fs::write(h.dropzone_dir.join("v1.tif"), b"v1"), "w");
+    must(std::fs::write(h.dropzone_dir.join("v2.tif"), b"v2"), "w");
+
+    let (_, draft) = h
+        .call_json(
+            "POST",
+            "/api/orders/batch-draft",
+            Some(&coord),
+            Some(json!({
+                "dropzone_rel_paths": ["v1.tif"],
+                "common": {
+                    "customer_name": "Beta",
+                    "performer_username": "in01",
+                    "received_date": "2026-11-22",
+                    "printer_id": p1,
+                    "material_id": m1,
+                    "width_mm": 1000,
+                    "height_mm": 1000,
+                    "quantity": 1
+                }
+            })),
+        )
+        .await;
+    let oid = must_some(draft["items"][0]["order"]["id"].as_i64(), "oid");
+    let rev = must_some(draft["items"][0]["order"]["revision"].as_i64(), "rev");
+
+    // Operator cannot see drafts in list or detail
+    let (_, op_list) = h.call_json("GET", "/api/orders", Some(&in01), None).await;
+    assert_eq!(must_some(op_list["items"].as_array(), "items").len(), 0);
+    let (st_draft_op, _) = h
+        .call_json("GET", &format!("/api/orders/{oid}"), Some(&in01), None)
+        .await;
+    assert_eq!(st_draft_op, StatusCode::FORBIDDEN);
+
+    // Publish
+    let (_, pub_res) = h
+        .call_json(
+            "POST",
+            &format!("/api/orders/{oid}/publish"),
+            Some(&coord),
+            Some(json!({ "expected_revision": rev })),
+        )
+        .await;
+    let rev_pub = must_some(pub_res["order"]["revision"].as_i64(), "rev_pub");
+
+    // Other operator (in02) cannot access in01's published order
+    let (st_other, _) = h
+        .call_json("GET", &format!("/api/orders/{oid}"), Some(&in02), None)
+        .await;
+    assert_eq!(st_other, StatusCode::FORBIDDEN);
+    let (_, op2_list) = h.call_json("GET", "/api/orders", Some(&in02), None).await;
+    assert_eq!(must_some(op2_list["items"].as_array(), "items").len(), 0);
+
+    // Replace file -> V2
+    let (st_rep, rep_res) = h
+        .call_json(
+            "POST",
+            &format!("/api/orders/{oid}/replace-file"),
+            Some(&coord),
+            Some(json!({
+                "expected_revision": rev_pub,
+                "dropzone_rel_path": "v2.tif",
+                "reason_code": "customer_file_updated"
+            })),
+        )
+        .await;
+    assert_eq!(st_rep, StatusCode::OK);
+    assert!(!h.dropzone_dir.join("v2.tif").exists());
+    let rev_v2 = must_some(rep_res["order"]["revision"].as_i64(), "rev_v2");
+
+    // Stale seen with expected_file_version = 1 returns 200 without bumping revision
+    let (st_seen, seen_res) = h
+        .call_json(
+            "POST",
+            &format!("/api/orders/{oid}/seen"),
+            Some(&in01),
+            Some(json!({ "expected_file_version": 1 })),
+        )
+        .await;
+    assert_eq!(st_seen, StatusCode::OK);
+    assert_eq!(seen_res["ignored_stale"], true);
+    assert_eq!(seen_res["revision"], rev_v2);
+
+    // Operator completes in 1 click using rev_v2 (no reason needed, no 409)
+    let (st_comp, comp_res) = h
+        .call_json(
+            "POST",
+            &format!("/api/orders/{oid}/complete"),
+            Some(&in01),
+            Some(json!({ "expected_revision": rev_v2 })),
+        )
+        .await;
+    assert_eq!(st_comp, StatusCode::OK);
+    assert_eq!(comp_res["order"]["status"], "done");
+    let rev_done = must_some(comp_res["order"]["revision"].as_i64(), "rev_done");
+
+    // Manager can reopen without explicit reason (stores manager_override)
+    let (st_reopen, reopen_res) = h
+        .call_json(
+            "POST",
+            &format!("/api/orders/{oid}/reopen"),
+            Some(&boss),
+            Some(json!({ "expected_revision": rev_done })),
+        )
+        .await;
+    assert_eq!(st_reopen, StatusCode::OK);
+    let rev_reopen = must_some(reopen_res["order"]["revision"].as_i64(), "rev_reopen");
+    let events = must_some(reopen_res["events"].as_array(), "events");
+    let last_ev = must_some(events.last(), "last ev");
+    assert_eq!(last_ev["reason_code"], "manager_override");
+
+    // Coordinator completing on behalf MUST provide a reason
+    let (st_no_reason, _) = h
+        .call_json(
+            "POST",
+            &format!("/api/orders/{oid}/complete"),
+            Some(&coord),
+            Some(json!({ "expected_revision": rev_reopen })),
+        )
+        .await;
+    assert_eq!(st_no_reason, StatusCode::BAD_REQUEST);
+
+    let (st_ok_reason, _) = h
+        .call_json(
+            "POST",
+            &format!("/api/orders/{oid}/complete"),
+            Some(&coord),
+            Some(json!({
+                "expected_revision": rev_reopen,
+                "reason_code": "late_completion_cover"
+            })),
+        )
+        .await;
+    assert_eq!(st_ok_reason, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn cuj3_guards_manual_preservation_and_vn_recycle() {
+    let h = TestHarness::new(0);
+    let (p1, p2, m1, m2) = h.seed_catalogs();
+    let coord = h.login("coord1").await;
+
+    // AreaMm2 overflow guard
+    let (st_ovf, err_ovf) = h
+        .call_json(
+            "POST",
+            "/api/orders",
+            Some(&coord),
+            Some(json!({
+                "width_mm": 100000,
+                "height_mm": 1000000,
+                "quantity": 100000000
+            })),
+        )
+        .await;
+    assert_eq!(st_ovf, StatusCode::BAD_REQUEST);
+    assert_eq!(err_ovf["error_code"], "validation_failed");
+
+    // Create manual order on SanXuat with rotated dimensions fitting p2 (1600mm): 3200 x 1500
+    must(
+        std::fs::create_dir_all(h.sanxuat_dir.join("2026/1.11.2026")),
+        "mkdir manual",
+    );
+    must(
+        std::fs::write(h.sanxuat_dir.join("2026/1.11.2026/legacy.tif"), b"manual"),
+        "write manual",
+    );
+
+    let (st_man, man_draft) = h
+        .call_json(
+            "POST",
+            "/api/orders",
+            Some(&coord),
+            Some(json!({
+                "customer_name": "Manual Cust",
+                "performer_username": "in01",
+                "received_date": "2026-11-22",
+                "printer_id": p2,
+                "material_id": m2,
+                "width_mm": 3200,
+                "height_mm": 1500,
+                "quantity": 1,
+                "file_rel_path": "2026/1.11.2026/legacy.tif"
+            })),
+        )
+        .await;
+    assert_eq!(st_man, StatusCode::CREATED);
+    let oid = must_some(man_draft["order"]["id"].as_i64(), "oid");
+    let rev0 = must_some(man_draft["order"]["revision"].as_i64(), "rev0");
+
+    // Publish manual V1
+    let (st_pub, pub_res) = h
+        .call_json(
+            "POST",
+            &format!("/api/orders/{oid}/publish"),
+            Some(&coord),
+            Some(json!({ "expected_revision": rev0 })),
+        )
+        .await;
+    assert_eq!(st_pub, StatusCode::OK);
+    let rev1 = must_some(pub_res["order"]["revision"].as_i64(), "rev1");
+    assert_eq!(
+        pub_res["order"]["file_rel_path"],
+        "2026/1.11.2026/legacy.tif"
+    );
+
+    // PATCH changing printer_id after publish is forbidden (422)
+    let (st_patch_p, err_patch_p) = h
+        .call_json(
+            "PATCH",
+            &format!("/api/orders/{oid}"),
+            Some(&coord),
+            Some(json!({
+                "expected_revision": rev1,
+                "printer_id": p1,
+                "reason_code": "data_entry_correction"
+            })),
+        )
+        .await;
+    assert_eq!(st_patch_p, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        err_patch_p["error_code"],
+        "printer_change_forbidden_after_publish"
+    );
+
+    // Replace V1 (manual) -> V2 (dropzone) -> V3 (dropzone)
+    must(std::fs::write(h.dropzone_dir.join("dz_v2.tif"), b"v2"), "w");
+    must(std::fs::write(h.dropzone_dir.join("dz_v3.tif"), b"v3"), "w");
+    let (_, r2) = h
+        .call_json(
+            "POST",
+            &format!("/api/orders/{oid}/replace-file"),
+            Some(&coord),
+            Some(json!({
+                "expected_revision": rev1,
+                "dropzone_rel_path": "dz_v2.tif",
+                "reason_code": "customer_file_updated"
+            })),
+        )
+        .await;
+    let rev2 = must_some(r2["order"]["revision"].as_i64(), "rev2");
+    let v2_rel = must_some(r2["order"]["file_rel_path"].as_str(), "v2_rel").to_string();
+
+    let (_, r3) = h
+        .call_json(
+            "POST",
+            &format!("/api/orders/{oid}/replace-file"),
+            Some(&coord),
+            Some(json!({
+                "expected_revision": rev2,
+                "dropzone_rel_path": "dz_v3.tif",
+                "reason_code": "print_defect_reprint"
+            })),
+        )
+        .await;
+    let rev3 = must_some(r3["order"]["revision"].as_i64(), "rev3");
+    let v3_rel = must_some(r3["order"]["file_rel_path"].as_str(), "v3_rel").to_string();
+
+    // Sync V3 to workshop probe and run old version recycle pass (buffer = 0s)
+    h.workshop_probe.add_file(&v3_rel);
+    must(
+        h.nas_probe
+            .run_probe_once(&h.db, &h.files, h.workshop_probe.as_ref())
+            .await,
+        "probe",
+    );
+    let recycled = must(
+        run_old_version_recycle_pass(&h.db, &h.files, &h.nas_probe, 0).await,
+        "old version recycle",
+    );
+    assert_eq!(recycled, 1);
+    // V2 (dropzone) moved to #recycle, V1 (manual) and V3 (active) preserved!
+    assert!(!h.sanxuat_dir.join(&v2_rel).exists());
+    assert!(h.backend.recycled().contains(&v2_rel));
+    assert!(h.sanxuat_dir.join("2026/1.11.2026/legacy.tif").is_file());
+    assert!(h.sanxuat_dir.join(&v3_rel).is_file());
+
+    // Change printer to p1 keeps file_rel_path unchanged, resets seen_at; incompatible material rejected
+    let (st_cp_ok, cp_ok) = h
+        .call_json(
+            "POST",
+            &format!("/api/orders/{oid}/change-printer"),
+            Some(&coord),
+            Some(json!({
+                "expected_revision": rev3,
+                "printer_id": p1,
+                "reason_code": "printer_load_balance"
+            })),
+        )
+        .await;
+    assert_eq!(st_cp_ok, StatusCode::OK);
+    assert_eq!(cp_ok["order"]["file_rel_path"], v3_rel);
+    let rev4 = must_some(cp_ok["order"]["revision"].as_i64(), "rev4");
+
+    // Switch material to m1 (only compatible with p1), then try changing printer back to p2 -> 422
+    let (_, ed) = h
+        .call_json(
+            "PATCH",
+            &format!("/api/orders/{oid}"),
+            Some(&coord),
+            Some(json!({
+                "expected_revision": rev4,
+                "material_id": m1,
+                "reason_code": "data_entry_correction"
+            })),
+        )
+        .await;
+    let rev5 = must_some(ed["order"]["revision"].as_i64(), "rev5");
+    let (st_incompat, err_incompat) = h
+        .call_json(
+            "POST",
+            &format!("/api/orders/{oid}/change-printer"),
+            Some(&coord),
+            Some(json!({
+                "expected_revision": rev5,
+                "printer_id": p2,
+                "reason_code": "printer_maintenance_switch"
+            })),
+        )
+        .await;
+    assert_eq!(st_incompat, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(err_incompat["error_code"], "material_incompatible");
+
+    // Cancel order moves V3 to #recycle and locks PATCH / change-printer (422)
+    let (st_can, can_res) = h
+        .call_json(
+            "POST",
+            &format!("/api/orders/{oid}/cancel"),
+            Some(&coord),
+            Some(json!({
+                "expected_revision": rev5,
+                "reason_code": "customer_cancelled"
+            })),
+        )
+        .await;
+    assert_eq!(st_can, StatusCode::OK);
+    let rev6 = must_some(can_res["order"]["revision"].as_i64(), "rev6");
+    assert!(!h.sanxuat_dir.join(&v3_rel).exists());
+    assert!(h.sanxuat_dir.join("2026/1.11.2026/legacy.tif").is_file());
+
+    let (st_locked_patch, err_lp) = h
+        .call_json(
+            "PATCH",
+            &format!("/api/orders/{oid}"),
+            Some(&coord),
+            Some(json!({ "expected_revision": rev6, "notes": "no", "reason_code": "custom", "reason_text": "test" })),
+        )
+        .await;
+    assert_eq!(st_locked_patch, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(err_lp["error_code"], "order_immutable_in_status");
+
+    let (st_locked_cp, err_lcp) = h
+        .call_json(
+            "POST",
+            &format!("/api/orders/{oid}/change-printer"),
+            Some(&coord),
+            Some(json!({ "expected_revision": rev6, "printer_id": p1, "reason_code": "printer_load_balance" })),
+        )
+        .await;
+    assert_eq!(st_locked_cp, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(err_lcp["error_code"], "order_immutable_in_status");
+
+    // Duplicate copies print specs into new draft without carrying over file path
+    let (st_dup, dup_res) = h
+        .call_json(
+            "POST",
+            &format!("/api/orders/{oid}/duplicate"),
+            Some(&coord),
+            None,
+        )
+        .await;
+    assert_eq!(st_dup, StatusCode::CREATED);
+    assert!(dup_res["order"]["path_source_type"].is_null());
+    assert!(dup_res["order"]["file_rel_path"].is_null());
+    assert_eq!(dup_res["order"]["file_version"], 0);
+    assert_eq!(dup_res["order"]["width_mm"], 3200);
+    let dup_id = must_some(dup_res["order"]["id"].as_i64(), "dup_id");
+    let dup_rev = must_some(dup_res["order"]["revision"].as_i64(), "dup_rev");
+
+    // Cannot replace-file or change-printer on a draft (file_version == 0)
+    let (st_rf_draft, _) = h
+        .call_json(
+            "POST",
+            &format!("/api/orders/{dup_id}/replace-file"),
+            Some(&coord),
+            Some(json!({ "expected_revision": dup_rev, "dropzone_rel_path": "dz_v2.tif", "reason_code": "customer_file_updated" })),
+        )
+        .await;
+    assert_eq!(st_rf_draft, StatusCode::UNPROCESSABLE_ENTITY);
+    let (st_cp_draft, _) = h
+        .call_json(
+            "POST",
+            &format!("/api/orders/{dup_id}/change-printer"),
+            Some(&coord),
+            Some(json!({ "expected_revision": dup_rev, "printer_id": p1, "reason_code": "printer_load_balance" })),
+        )
+        .await;
+    assert_eq!(st_cp_draft, StatusCode::UNPROCESSABLE_ENTITY);
+
+    // Catalog GET/POST/PATCH permissions (operator read-only, manager write)
+    let boss = h.login("boss").await;
+    let in01 = h.login("in01").await;
+    let (st_cat_get, _) = h
+        .call_json("GET", "/api/catalogs/printers", Some(&in01), None)
+        .await;
+    assert_eq!(st_cat_get, StatusCode::OK);
+    let (st_cat_op_post, _) = h
+        .call_json(
+            "POST",
+            "/api/catalogs/post-processes",
+            Some(&in01),
+            Some(json!({ "name": "Grommet" })),
+        )
+        .await;
+    assert_eq!(st_cat_op_post, StatusCode::FORBIDDEN);
+    let (st_cat_mgr_post, pp_created) = h
+        .call_json(
+            "POST",
+            "/api/catalogs/post-processes",
+            Some(&boss),
+            Some(json!({ "name": "Grommet", "sort_order": 5 })),
+        )
+        .await;
+    assert_eq!(st_cat_mgr_post, StatusCode::CREATED);
+    let pp_id = must_some(pp_created["id"].as_i64(), "pp_id");
+    let (st_cat_patch, _) = h
+        .call_json(
+            "PATCH",
+            &format!("/api/catalogs/post-processes/{pp_id}"),
+            Some(&boss),
+            Some(json!({ "active": false })),
+        )
+        .await;
+    assert_eq!(st_cat_patch, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn cuj4_reports_post_finalize_flags_and_xlsx_formula_protection() {
+    let h = TestHarness::new(0);
+    let (p1, _p2, m1, _m2) = h.seed_catalogs();
+    let coord1 = h.login("coord1").await;
+    let coord2 = h.login("coord2").await;
+
+    must(std::fs::write(h.dropzone_dir.join("r1.tif"), b"r1"), "w");
+    must(std::fs::write(h.dropzone_dir.join("r2.tif"), b"r2"), "w");
+    let (_, batch) = h
+        .call_json(
+            "POST",
+            "/api/orders/batch-draft",
+            Some(&coord1),
+            Some(json!({
+                "dropzone_rel_paths": ["r1.tif", "r2.tif"],
+                "common": {
+                    "customer_name": "=CMD|'/C calc'!A0",
+                    "performer_username": "in01",
+                    "received_date": "2026-11-22",
+                    "printer_id": p1,
+                    "material_id": m1,
+                    "width_mm": 2000,
+                    "height_mm": 3000,
+                    "quantity": 1
+                }
+            })),
+        )
+        .await;
+    let o1 = must_some(batch["items"][0]["order"]["id"].as_i64(), "o1");
+    let r1 = must_some(batch["items"][0]["order"]["revision"].as_i64(), "r1");
+    let o2 = must_some(batch["items"][1]["order"]["id"].as_i64(), "o2");
+    let r2 = must_some(batch["items"][1]["order"]["revision"].as_i64(), "r2");
+
+    // Cross-coordinator publish & complete order 1
+    let (_, p1_res) = h
+        .call_json(
+            "POST",
+            &format!("/api/orders/{o1}/publish"),
+            Some(&coord2),
+            Some(json!({ "expected_revision": r1 })),
+        )
+        .await;
+    let r1_pub = must_some(p1_res["order"]["revision"].as_i64(), "r1_pub");
+    let (_, c1_res) = h
+        .call_json(
+            "POST",
+            &format!("/api/orders/{o1}/complete"),
+            Some(&coord2),
+            Some(json!({ "expected_revision": r1_pub, "reason_code": "late_completion_cover" })),
+        )
+        .await;
+    let r1_done = must_some(c1_res["order"]["revision"].as_i64(), "r1_done");
+    let done_at = must_some(c1_res["order"]["done_at"].as_i64(), "done_at");
+    let ym = vn_year_month_from_ms(done_at);
+
+    // Finalize rev 1
+    let (st_fin, fin1) = h
+        .call_json(
+            "POST",
+            &format!("/api/reports/monthly/{ym}/finalize"),
+            Some(&coord1),
+            None,
+        )
+        .await;
+    assert_eq!(st_fin, StatusCode::CREATED);
+    let rep1_id = must_some(fin1["report"]["id"].as_i64(), "rep1_id");
+    assert_eq!(fin1["report"]["has_post_finalize_changes"], false);
+
+    // Export XLSX & inspect zip + temp cleanup
+    let (st_x, xlsx_bytes) = h
+        .call_raw(
+            "POST",
+            &format!("/api/reports/monthly/{rep1_id}/xlsx"),
+            Some(json!({ "labels": { "sheet_summary": "TongHop", "sheet_details": "ChiTiet" } })),
+            CallOpts::standard(Some(&coord1), &h.device_key),
+        )
+        .await;
+    assert_eq!(st_x, StatusCode::OK);
+    assert!(!xlsx_bytes.is_empty());
+    let mut archive = must(
+        zip::ZipArchive::new(std::io::Cursor::new(xlsx_bytes)),
+        "open xlsx zip",
+    );
+    let mut xml_all = String::new();
+    for i in 0..archive.len() {
+        let mut f = must(archive.by_index(i), "zip entry");
+        if f.name().ends_with(".xml") {
+            let _ = f.read_to_string(&mut xml_all);
+        }
+    }
+    assert!(xml_all.contains("TongHop"));
+    assert!(xml_all.contains("ChiTiet"));
+    assert!(xml_all.contains("'=CMD"));
+    // Verify temp directory is empty after stream finished
+    let leftover = must(std::fs::read_dir(&h.tmp_dir), "read tmp_dir").count();
+    assert_eq!(leftover, 0);
+
+    // Reopen o1 -> flips has_post_finalize_changes = true on rev 1
+    let (_, re1) = h
+        .call_json(
+            "POST",
+            &format!("/api/orders/{o1}/reopen"),
+            Some(&coord1),
+            Some(json!({ "expected_revision": r1_done, "reason_code": "data_entry_correction" })),
+        )
+        .await;
+    let r1_re = must_some(re1["order"]["revision"].as_i64(), "r1_re");
+    let (_, mv) = h
+        .call_json(
+            "GET",
+            &format!("/api/reports/monthly?year_month={ym}"),
+            Some(&coord1),
+            None,
+        )
+        .await;
+    assert_eq!(mv["reports"][0]["has_post_finalize_changes"], true);
+
+    // Re-complete o1 & finalize rev 2 -> starts clean at false, then test cancel + soft_delete + late complete
+    let (_, c1b) = h
+        .call_json(
+            "POST",
+            &format!("/api/orders/{o1}/complete"),
+            Some(&coord1),
+            Some(json!({ "expected_revision": r1_re, "reason_code": "late_completion_cover" })),
+        )
+        .await;
+    let r1_done2 = must_some(c1b["order"]["revision"].as_i64(), "r1_done2");
+
+    let (_, fin2) = h
+        .call_json(
+            "POST",
+            &format!("/api/reports/monthly/{ym}/finalize"),
+            Some(&coord1),
+            None,
+        )
+        .await;
+    assert_eq!(fin2["report"]["revision_no"], 2);
+    assert_eq!(fin2["report"]["has_post_finalize_changes"], false);
+
+    // Cancel o1 -> flips rev 2
+    let (_, can1) = h
+        .call_json(
+            "POST",
+            &format!("/api/orders/{o1}/cancel"),
+            Some(&coord1),
+            Some(json!({ "expected_revision": r1_done2, "reason_code": "customer_cancelled" })),
+        )
+        .await;
+    let r1_can = must_some(can1["order"]["revision"].as_i64(), "r1_can");
+    let (_, mv2) = h
+        .call_json(
+            "GET",
+            &format!("/api/reports/monthly?year_month={ym}"),
+            Some(&coord1),
+            None,
+        )
+        .await;
+    assert_eq!(mv2["reports"][0]["has_post_finalize_changes"], true);
+
+    // Finalize rev 3, then soft-delete o1 (which was in rev 1/2 snapshots; let's finalize o2 and soft-delete o1 too)
+    let (_, p2_res) = h
+        .call_json(
+            "POST",
+            &format!("/api/orders/{o2}/publish"),
+            Some(&coord1),
+            Some(json!({ "expected_revision": r2 })),
+        )
+        .await;
+    let r2_pub = must_some(p2_res["order"]["revision"].as_i64(), "r2_pub");
+    let (_, fin3) = h
+        .call_json(
+            "POST",
+            &format!("/api/reports/monthly/{ym}/finalize"),
+            Some(&coord1),
+            None,
+        )
+        .await;
+    assert_eq!(fin3["report"]["revision_no"], 3);
+    assert_eq!(fin3["report"]["has_post_finalize_changes"], false);
+
+    // Late complete of o2 flips rev 3
+    let (_, _) = h
+        .call_json(
+            "POST",
+            &format!("/api/orders/{o2}/complete"),
+            Some(&coord1),
+            Some(json!({ "expected_revision": r2_pub, "reason_code": "late_completion_cover" })),
+        )
+        .await;
+    let (_, mv3) = h
+        .call_json(
+            "GET",
+            &format!("/api/reports/monthly?year_month={ym}"),
+            Some(&coord1),
+            None,
+        )
+        .await;
+    assert_eq!(mv3["reports"][0]["has_post_finalize_changes"], true);
+
+    // Soft-delete o1 flips reports containing o1
+    let (st_sd, _) = h
+        .call_json(
+            "POST",
+            &format!("/api/orders/{o1}/soft-delete"),
+            Some(&coord1),
+            Some(json!({ "expected_revision": r1_can, "reason_code": "duplicate_order" })),
+        )
+        .await;
+    assert_eq!(st_sd, StatusCode::OK);
+
+    // Filtered ad-hoc XLSX export with ASCII fallback labels cleans up temp dir
+    let (st_exp, exp_bytes) = h
+        .call_raw(
+            "POST",
+            "/api/exports/xlsx",
+            Some(json!({ "filters": { "month": ym } })),
+            CallOpts::standard(Some(&coord1), &h.device_key),
+        )
+        .await;
+    assert_eq!(st_exp, StatusCode::OK);
+    assert!(!exp_bytes.is_empty());
+    assert_eq!(
+        must(std::fs::read_dir(&h.tmp_dir), "read tmp_dir").count(),
+        0
+    );
+}
+
+#[tokio::test]
+async fn cuj5_version_gate_426_rate_limit_and_session_revocation() {
+    let h = TestHarness::new(0);
+
+    // Missing manifest -> /api/health degraded, /api/version 503, 426 paused
+    let (st_h, h_val) = h.call_json("GET", "/api/health", None, None).await;
+    assert_eq!(st_h, StatusCode::OK);
+    assert_eq!(h_val["status"], "degraded");
+    assert_eq!(h_val["manifest_ok"], false);
+    let (st_v, v_err) = h.call_json("GET", "/api/version", None, None).await;
+    assert_eq!(st_v, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(v_err["error_code"], "manifest_unavailable");
+
+    // Write valid manifest + dummy installer file
+    let exe_name = "PrintWork-Setup-1.0.0-x64.exe";
+    must(
+        std::fs::write(h.updates_dir.join(exe_name), b"MZ_EXE_PAYLOAD"),
+        "write exe",
+    );
+    must(
+        std::fs::write(
+            h.updates_dir.join("release-manifest.json"),
+            json!({
+                "latest_version": "1.0.0",
+                "min_supported_version": "1.0.0",
+                "filename": exe_name,
+                "sha256": "b".repeat(64),
+                "signature": "SIG==",
+                "release_notes": "Upgrade required"
+            })
+            .to_string(),
+        ),
+        "write manifest",
+    );
+
+    // Missing device key fails on protected paths, allowed on /api/health & /api/version
+    let (st_no_dk, no_dk_bytes) = h
+        .call_raw(
+            "POST",
+            "/api/auth/login",
+            Some(json!({ "username": "boss", "password": "secret" })),
+            CallOpts {
+                token: None,
+                client_version: Some("1.0.0"),
+                device_key: None,
+                peer_ip: Some("127.0.0.1"),
+                x_real_ip: None,
+            },
+        )
+        .await;
+    assert_eq!(st_no_dk, StatusCode::UNAUTHORIZED);
+    let no_dk_val: Value = must(serde_json::from_slice(&no_dk_bytes), "parse");
+    assert_eq!(no_dk_val["error_code"], "device_key_required");
+
+    // Old client blocked with 426 on login, EXCEPT /api/updates/{filename} is exempt!
+    let (st_426, b_426) = h
+        .call_raw(
+            "POST",
+            "/api/auth/login",
+            Some(json!({ "username": "boss", "password": "secret" })),
+            CallOpts {
+                token: None,
+                client_version: Some("0.9.9"),
+                device_key: Some(&h.device_key),
+                peer_ip: Some("127.0.0.1"),
+                x_real_ip: None,
+            },
+        )
+        .await;
+    assert_eq!(st_426, StatusCode::UPGRADE_REQUIRED);
+    let v_426: Value = must(serde_json::from_slice(&b_426), "parse");
+    assert_eq!(v_426["error_code"], "client_upgrade_required");
+
+    let (st_dl, dl_bytes) = h
+        .call_raw(
+            "GET",
+            &format!("/api/updates/{exe_name}"),
+            None,
+            CallOpts {
+                token: None,
+                client_version: Some("0.9.9"),
+                device_key: Some(&h.device_key),
+                peer_ip: Some("127.0.0.1"),
+                x_real_ip: None,
+            },
+        )
+        .await;
+    assert_eq!(st_dl, StatusCode::OK);
+    assert_eq!(dl_bytes, b"MZ_EXE_PAYLOAD");
+
+    // Rate limit via trusted loopback X-Real-IP
+    for _ in 0..5 {
+        let (st_bad, _) = h
+            .call_raw(
+                "POST",
+                "/api/auth/login",
+                Some(json!({ "username": "coord1", "password": "wrong" })),
+                CallOpts {
+                    token: None,
+                    client_version: Some("1.0.0"),
+                    device_key: Some(&h.device_key),
+                    peer_ip: Some("127.0.0.1"),
+                    x_real_ip: Some("10.20.30.40"),
+                },
+            )
+            .await;
+        assert_eq!(st_bad, StatusCode::UNAUTHORIZED);
+    }
+    let (st_rl, rl_bytes) = h
+        .call_raw(
+            "POST",
+            "/api/auth/login",
+            Some(json!({ "username": "coord1", "password": "secret" })),
+            CallOpts {
+                token: None,
+                client_version: Some("1.0.0"),
+                device_key: Some(&h.device_key),
+                peer_ip: Some("127.0.0.1"),
+                x_real_ip: Some("10.20.30.40"),
+            },
+        )
+        .await;
+    assert_eq!(st_rl, StatusCode::TOO_MANY_REQUESTS);
+    let rl_val: Value = must(serde_json::from_slice(&rl_bytes), "parse");
+    assert_eq!(rl_val["error_code"], "auth_rate_limited");
+
+    // Spoofed X-Real-IP from non-loopback peer is ignored (uses 198.51.100.9 instead of locked 10.20.30.40)
+    let (st_nonloop, _) = h
+        .call_raw(
+            "POST",
+            "/api/auth/login",
+            Some(json!({ "username": "coord1", "password": "secret" })),
+            CallOpts {
+                token: None,
+                client_version: Some("1.0.0"),
+                device_key: Some(&h.device_key),
+                peer_ip: Some("198.51.100.9"),
+                x_real_ip: Some("10.20.30.40"),
+            },
+        )
+        .await;
+    assert_eq!(st_nonloop, StatusCode::OK);
+
+    // Session revocation (single and revoke-all)
+    let boss = h.login("boss").await;
+    let in01 = h.login("in01").await;
+    let coord2 = h.login("coord2").await;
+
+    let (_, sess_list) = h
+        .call_json("GET", "/api/admin/sessions", Some(&boss), None)
+        .await;
+    let items = must_some(sess_list["items"].as_array(), "sessions");
+    let in01_sid = must_some(
+        items
+            .iter()
+            .find(|s| s["username"] == "in01")
+            .and_then(|s| s["id"].as_i64()),
+        "in01 session id",
+    );
+
+    let (st_rev1, _) = h
+        .call_json(
+            "POST",
+            &format!("/api/admin/sessions/{in01_sid}/revoke"),
+            Some(&boss),
+            None,
+        )
+        .await;
+    assert_eq!(st_rev1, StatusCode::OK);
+    let (st_rev_use, rev_err) = h.call_json("GET", "/api/auth/me", Some(&in01), None).await;
+    assert_eq!(st_rev_use, StatusCode::UNAUTHORIZED);
+    assert_eq!(rev_err["error_code"], "session_revoked");
+
+    let (st_rall, _) = h
+        .call_json("POST", "/api/admin/sessions/revoke-all", Some(&boss), None)
+        .await;
+    assert_eq!(st_rall, StatusCode::OK);
+    let (st_c2, c2_err) = h
+        .call_json("GET", "/api/auth/me", Some(&coord2), None)
+        .await;
+    assert_eq!(st_c2, StatusCode::UNAUTHORIZED);
+    assert_eq!(c2_err["error_code"], "session_revoked");
+}
+
+#[tokio::test]
+async fn retention_cleanup_startup_dropzone_recovery_and_patch_reassignment_events() {
+    let h = TestHarness::new(0);
+    let (p1, _p2, m1, _m2) = h.seed_catalogs();
+    let boss = h.login("boss").await;
+    let coord = h.login("coord1").await;
+
+    // 1. Reassignment event filtering via PATCH performer_username
+    let mut rx = h.events.subscribe();
+    must(std::fs::write(h.dropzone_dir.join("ev.tif"), b"ev"), "w");
+    let (_, draft) = h
+        .call_json(
+            "POST",
+            "/api/orders/batch-draft",
+            Some(&coord),
+            Some(json!({
+                "dropzone_rel_paths": ["ev.tif"],
+                "common": {
+                    "customer_name": "EventCo",
+                    "performer_username": "in01",
+                    "received_date": "2026-11-22",
+                    "printer_id": p1,
+                    "material_id": m1,
+                    "width_mm": 1000,
+                    "height_mm": 1000,
+                    "quantity": 1
+                }
+            })),
+        )
+        .await;
+    let oid = must_some(draft["items"][0]["order"]["id"].as_i64(), "oid");
+    let rev = must_some(draft["items"][0]["order"]["revision"].as_i64(), "rev");
+    let (_, pub_o) = h
+        .call_json(
+            "POST",
+            &format!("/api/orders/{oid}/publish"),
+            Some(&coord),
+            Some(json!({ "expected_revision": rev })),
+        )
+        .await;
+    let rev_p = must_some(pub_o["order"]["revision"].as_i64(), "rev_p");
+
+    // Clear prior events
+    while rx.try_recv().is_ok() {}
+
+    let (st_re, _) = h
+        .call_json(
+            "PATCH",
+            &format!("/api/orders/{oid}"),
+            Some(&coord),
+            Some(json!({
+                "expected_revision": rev_p,
+                "performer_username": "in02",
+                "reason_code": "printer_load_balance"
+            })),
+        )
+        .await;
+    assert_eq!(st_re, StatusCode::OK);
+    let ev = must(rx.try_recv(), "expected OrdersChanged event");
+    assert_eq!(ev.event_type, ServerEventType::OrdersChanged);
+    assert!(should_deliver(
+        &ev,
+        1,
+        &printwork_server::domain::ActorScope::Operator("in01".to_string())
+    ));
+    assert!(should_deliver(
+        &ev,
+        2,
+        &printwork_server::domain::ActorScope::Operator("in02".to_string())
+    ));
+
+    // 2. Pending dropzone cleanup recovery
+    must(
+        std::fs::write(h.dropzone_dir.join("orphan.tif"), b"orphan"),
+        "w",
+    );
+    let conn = rusqlite::Connection::open(h._root.path().join("printwork.db"));
+    let conn = must(conn, "open raw db");
+    must(
+        conn.execute(
+            "UPDATE orders SET pending_dropzone_cleanup_path = 'orphan.tif' WHERE id = ?1",
+            rusqlite::params![oid],
+        ),
+        "set pending cleanup",
+    );
+    let cleaned = must(
+        run_pending_dropzone_cleanup(&h.db, &h.files).await,
+        "run pending cleanup",
+    );
+    assert_eq!(cleaned, 1);
+    assert!(!h.dropzone_dir.join("orphan.tif").exists());
+
+    // 3. file_retention_days = 0 skips cleanup; file_retention_days = 1 recycles old done dropzone orders
+    let (st_set0, _) = h
+        .call_json(
+            "PUT",
+            "/api/admin/settings",
+            Some(&boss),
+            Some(json!({ "file_retention_days": 0 })),
+        )
+        .await;
+    assert_eq!(st_set0, StatusCode::OK);
+
+    // Complete order and backdate done_at by 5 days
+    let (_, det_now) = h
+        .call_json("GET", &format!("/api/orders/{oid}"), Some(&coord), None)
+        .await;
+    let rev_cur = must_some(det_now["order"]["revision"].as_i64(), "rev_cur");
+    let rel_active =
+        must_some(det_now["order"]["file_rel_path"].as_str(), "rel_active").to_string();
+    let (_, _) = h
+        .call_json(
+            "POST",
+            &format!("/api/orders/{oid}/complete"),
+            Some(&boss),
+            Some(json!({ "expected_revision": rev_cur })),
+        )
+        .await;
+    let old_ts = now_ms() - 5 * 86_400_000;
+    must(
+        conn.execute(
+            "UPDATE orders SET done_at = ?1, updated_at = ?1 WHERE id = ?2",
+            rusqlite::params![old_ts, oid],
+        ),
+        "backdate done_at",
+    );
+
+    assert_eq!(
+        must(
+            run_retention_recycle_pass(&h.db, &h.files).await,
+            "retention=0"
+        ),
+        0
+    );
+    assert!(h.sanxuat_dir.join(&rel_active).is_file());
+
+    let (st_set1, _) = h
+        .call_json(
+            "PUT",
+            "/api/admin/settings",
+            Some(&boss),
+            Some(json!({ "file_retention_days": 1 })),
+        )
+        .await;
+    assert_eq!(st_set1, StatusCode::OK);
+    assert_eq!(
+        must(
+            run_retention_recycle_pass(&h.db, &h.files).await,
+            "retention=1"
+        ),
+        1
+    );
+    assert!(!h.sanxuat_dir.join(&rel_active).exists());
+    assert_eq!(vn_date_from_ms(now_ms()).len(), 10);
+    assert_eq!(NasState::Ready.as_str(), "ready");
+}

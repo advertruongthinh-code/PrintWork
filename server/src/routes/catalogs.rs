@@ -1,0 +1,258 @@
+//! Admin catalogs, printer-material matrix, retention settings, and session revocation routes.
+
+use axum::Json;
+use axum::extract::{Path, State};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use serde::{Deserialize, Serialize};
+
+use crate::db::SessionRecord;
+use crate::error::{AppError, ErrorCode};
+use crate::events::{ServerEvent, ServerEventType};
+use crate::routes::{AppState, AuthSession};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CatalogKind {
+    Printers,
+    Materials,
+    PostProcesses,
+}
+
+impl CatalogKind {
+    fn parse(raw: &str) -> Result<Self, AppError> {
+        match raw {
+            "printers" => Ok(Self::Printers),
+            "materials" => Ok(Self::Materials),
+            "post-processes" => Ok(Self::PostProcesses),
+            _ => Err(AppError::new(
+                ErrorCode::CatalogItemNotFound,
+                format!("unknown catalog kind: {raw}"),
+            )),
+        }
+    }
+}
+
+pub async fn list_catalog(
+    State(state): State<AppState>,
+    _auth: AuthSession,
+    Path(kind): Path<String>,
+) -> Result<Response, AppError> {
+    match CatalogKind::parse(&kind)? {
+        CatalogKind::Printers => {
+            let items = state.db.list_printers()?;
+            Ok(Json(serde_json::json!({ "items": items })).into_response())
+        }
+        CatalogKind::Materials => {
+            let items = state.db.list_materials()?;
+            Ok(Json(serde_json::json!({ "items": items })).into_response())
+        }
+        CatalogKind::PostProcesses => {
+            let items = state.db.list_post_processes()?;
+            Ok(Json(serde_json::json!({ "items": items })).into_response())
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CreateCatalogPayload {
+    pub code: Option<String>,
+    pub name: String,
+    pub max_width_mm: Option<u32>,
+    #[serde(default)]
+    pub sort_order: i64,
+}
+
+pub async fn create_catalog_item(
+    State(state): State<AppState>,
+    auth: AuthSession,
+    Path(kind): Path<String>,
+    Json(body): Json<CreateCatalogPayload>,
+) -> Result<Response, AppError> {
+    auth.require_manager()?;
+    match CatalogKind::parse(&kind)? {
+        CatalogKind::Printers => {
+            let code = body
+                .code
+                .as_deref()
+                .ok_or_else(|| AppError::validation("printer code is required"))?;
+            let max_w = body
+                .max_width_mm
+                .ok_or_else(|| AppError::validation("max_width_mm is required"))?;
+            let item = state
+                .db
+                .create_printer(code, &body.name, max_w, body.sort_order)?;
+            Ok((StatusCode::CREATED, Json(item)).into_response())
+        }
+        CatalogKind::Materials => {
+            let item = state.db.create_material(&body.name, body.sort_order)?;
+            Ok((StatusCode::CREATED, Json(item)).into_response())
+        }
+        CatalogKind::PostProcesses => {
+            let item = state.db.create_post_process(&body.name, body.sort_order)?;
+            Ok((StatusCode::CREATED, Json(item)).into_response())
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UpdateCatalogPayload {
+    pub name: Option<String>,
+    pub max_width_mm: Option<u32>,
+    pub active: Option<bool>,
+    pub sort_order: Option<i64>,
+}
+
+pub async fn update_catalog_item(
+    State(state): State<AppState>,
+    auth: AuthSession,
+    Path((kind, id)): Path<(String, i64)>,
+    Json(body): Json<UpdateCatalogPayload>,
+) -> Result<Response, AppError> {
+    auth.require_manager()?;
+    match CatalogKind::parse(&kind)? {
+        CatalogKind::Printers => {
+            let item = state.db.update_printer(
+                id,
+                body.name.as_deref(),
+                body.max_width_mm,
+                body.active,
+                body.sort_order,
+            )?;
+            Ok(Json(item).into_response())
+        }
+        CatalogKind::Materials => {
+            let item =
+                state
+                    .db
+                    .update_material(id, body.name.as_deref(), body.active, body.sort_order)?;
+            Ok(Json(item).into_response())
+        }
+        CatalogKind::PostProcesses => {
+            let item = state.db.update_post_process(
+                id,
+                body.name.as_deref(),
+                body.active,
+                body.sort_order,
+            )?;
+            Ok(Json(item).into_response())
+        }
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct PrinterMaterialsPayload {
+    pub material_ids: Vec<i64>,
+}
+
+pub async fn get_printer_materials(
+    State(state): State<AppState>,
+    _auth: AuthSession,
+    Path(printer_id): Path<i64>,
+) -> Result<Json<PrinterMaterialsPayload>, AppError> {
+    let material_ids = state.db.get_printer_materials(printer_id)?;
+    Ok(Json(PrinterMaterialsPayload { material_ids }))
+}
+
+pub async fn put_printer_materials(
+    State(state): State<AppState>,
+    auth: AuthSession,
+    Path(printer_id): Path<i64>,
+    Json(body): Json<PrinterMaterialsPayload>,
+) -> Result<Json<PrinterMaterialsPayload>, AppError> {
+    auth.require_manager()?;
+    let material_ids = state
+        .db
+        .set_printer_materials(printer_id, &body.material_ids)?;
+    Ok(Json(PrinterMaterialsPayload { material_ids }))
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct AdminSettingsPayload {
+    pub file_retention_days: i64,
+}
+
+pub async fn get_settings(
+    State(state): State<AppState>,
+    auth: AuthSession,
+) -> Result<Json<AdminSettingsPayload>, AppError> {
+    auth.require_manager()?;
+    let file_retention_days = state.db.get_file_retention_days()?;
+    Ok(Json(AdminSettingsPayload {
+        file_retention_days,
+    }))
+}
+
+pub async fn put_settings(
+    State(state): State<AppState>,
+    auth: AuthSession,
+    Json(body): Json<AdminSettingsPayload>,
+) -> Result<Json<AdminSettingsPayload>, AppError> {
+    auth.require_manager()?;
+    let file_retention_days = state
+        .db
+        .set_file_retention_days(body.file_retention_days, &auth.username)?;
+    Ok(Json(AdminSettingsPayload {
+        file_retention_days,
+    }))
+}
+
+#[derive(Debug, Serialize)]
+pub struct SessionsListResponse {
+    pub items: Vec<SessionRecord>,
+}
+
+pub async fn list_sessions(
+    State(state): State<AppState>,
+    auth: AuthSession,
+) -> Result<Json<SessionsListResponse>, AppError> {
+    auth.require_manager()?;
+    let items = state.db.list_sessions()?;
+    Ok(Json(SessionsListResponse { items }))
+}
+
+pub async fn revoke_session(
+    State(state): State<AppState>,
+    auth: AuthSession,
+    Path(session_id): Path<i64>,
+) -> Result<StatusCode, AppError> {
+    auth.require_manager()?;
+    if !state.db.revoke_session(session_id, &auth.username)? {
+        return Err(AppError::new(
+            ErrorCode::CatalogItemNotFound,
+            "session not found",
+        ));
+    }
+    state.events.publish(ServerEvent {
+        event_type: ServerEventType::SessionRevoked,
+        order_id: None,
+        target_username: None,
+        old_performer_username: None,
+        session_id: Some(session_id),
+        file_version: None,
+        alert_kind: None,
+    });
+    Ok(StatusCode::OK)
+}
+
+#[derive(Debug, Serialize)]
+pub struct RevokeAllResponse {
+    pub revoked_count: usize,
+}
+
+pub async fn revoke_all_sessions(
+    State(state): State<AppState>,
+    auth: AuthSession,
+) -> Result<Json<RevokeAllResponse>, AppError> {
+    auth.require_manager()?;
+    let revoked_count = state.db.revoke_all_sessions(&auth.username)?;
+    state.events.publish(ServerEvent {
+        event_type: ServerEventType::SessionRevoked,
+        order_id: None,
+        target_username: None,
+        old_performer_username: None,
+        session_id: None,
+        file_version: None,
+        alert_kind: None,
+    });
+    Ok(Json(RevokeAllResponse { revoked_count }))
+}
