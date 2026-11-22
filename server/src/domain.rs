@@ -682,7 +682,9 @@ pub fn build_safe_rel_path(
 
     let prefix = format!("{date_vn}/{order_code}_v{version_no}_");
     let suffix = format!(".{ext}");
-    let fixed_utf16 = prefix.encode_utf16().count() + suffix.encode_utf16().count();
+    let sanxuat_prefix_utf16 = "SanXuat/".encode_utf16().count();
+    let fixed_utf16 =
+        sanxuat_prefix_utf16 + prefix.encode_utf16().count() + suffix.encode_utf16().count();
     let budget = MAX_PRINTWORK_REL_PATH_UTF16
         .checked_sub(fixed_utf16)
         .filter(|&b| b >= 1)
@@ -706,7 +708,7 @@ pub fn build_safe_rel_path(
     }
 
     let rel = format!("{prefix}{clipped_stem}{suffix}");
-    if rel.encode_utf16().count() > MAX_PRINTWORK_REL_PATH_UTF16 {
+    if sanxuat_prefix_utf16 + rel.encode_utf16().count() > MAX_PRINTWORK_REL_PATH_UTF16 {
         return Err(AppError::new(
             ErrorCode::FileTooLongOrInvalid,
             "generated path exceeds 160 UTF-16 code units",
@@ -974,7 +976,9 @@ mod tests {
         let Ok(clipped) = build_safe_rel_path("2026-11-22", "PW-2026-000002", 2, &long_stem) else {
             panic!("long filename failed");
         };
-        assert!(clipped.encode_utf16().count() <= MAX_PRINTWORK_REL_PATH_UTF16);
+        assert!(
+            format!("SanXuat/{clipped}").encode_utf16().count() <= MAX_PRINTWORK_REL_PATH_UTF16
+        );
         assert!(clipped.starts_with("2026-11-22/PW-2026-000002_v2_"));
         assert!(clipped.ends_with(".tiff"));
     }

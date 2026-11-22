@@ -68,6 +68,16 @@ pub struct SmbFicloneBackend {
 }
 
 #[cfg(target_os = "linux")]
+struct TempAuthFileGuard(PathBuf);
+
+#[cfg(target_os = "linux")]
+impl Drop for TempAuthFileGuard {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
+#[cfg(target_os = "linux")]
 impl SmbFicloneBackend {
     pub fn new(
         dropzone_dir: PathBuf,
@@ -95,6 +105,7 @@ impl SmbFicloneBackend {
             "username={}\npassword={}\n",
             self.smb_username, self.smb_password
         );
+        let _auth_guard = TempAuthFileGuard(auth_path.clone());
         {
             use std::os::unix::fs::OpenOptionsExt;
             let mut file = fs::OpenOptions::new()
@@ -104,10 +115,8 @@ impl SmbFicloneBackend {
                 .open(&auth_path)
                 .map_err(|e| AppError::internal(format!("failed to write smb auth file: {e}")))?;
             use std::io::Write;
-            file.write_all(auth_content.as_bytes()).map_err(|e| {
-                let _ = fs::remove_file(&auth_path);
-                AppError::internal(format!("failed to flush smb auth file: {e}"))
-            })?;
+            file.write_all(auth_content.as_bytes())
+                .map_err(|e| AppError::internal(format!("failed to flush smb auth file: {e}")))?;
         }
         let unc = format!("//{}/{}", self.smb_host, share);
         let output = tokio::process::Command::new("smbclient")
@@ -120,11 +129,10 @@ impl SmbFicloneBackend {
             .arg(&auth_path)
             .arg("-c")
             .arg(command)
+            .kill_on_drop(true)
             .output()
-            .await;
-        let _ = fs::remove_file(&auth_path);
-        let output =
-            output.map_err(|e| AppError::internal(format!("failed to invoke smbclient: {e}")))?;
+            .await
+            .map_err(|e| AppError::internal(format!("failed to invoke smbclient: {e}")))?;
         let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
         let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
         if !output.status.success() {
@@ -145,7 +153,7 @@ impl FileBackend for SmbFicloneBackend {
         sanxuat_rel: &'a str,
     ) -> Pin<Box<dyn Future<Output = Result<(), AppError>> + Send + 'a>> {
         Box::pin(async move {
-            const FICLONE: libc::c_ulong = 0x4004_9409;
+            const FICLONE: libc::Ioctl = 0x4004_9409;
 
             let src_path = safe_join(&self.dropzone_dir, dropzone_rel)?;
             let dst_path = safe_join(&self.sanxuat_dir, sanxuat_rel)?;
@@ -200,17 +208,14 @@ impl FileBackend for SmbFicloneBackend {
             .map_err(|e| AppError::internal(format!("ficlone task failed: {e}")))??;
 
             let rel_parent = sanxuat_rel.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
-            let tmp_rel_smb = if rel_parent.is_empty() {
+            let tmp_rel_raw = if rel_parent.is_empty() {
                 tmp_name
             } else {
-                format!("{}\\{}", rel_parent.replace('/', "\\"), tmp_name)
+                format!("{rel_parent}/{tmp_name}")
             };
-            let dst_rel_smb = sanxuat_rel.replace('/', "\\");
-            let cmd = format!(
-                "rename \"{}\" \"{}\"",
-                escape_smb_quoted(&tmp_rel_smb),
-                escape_smb_quoted(&dst_rel_smb)
-            );
+            let tmp_rel_smb = validate_smb_quoted_path(&tmp_rel_raw)?;
+            let dst_rel_smb = validate_smb_quoted_path(sanxuat_rel)?;
+            let cmd = format!("rename \"{tmp_rel_smb}\" \"{dst_rel_smb}\"");
             if let Err(err) = self.run_smbclient("SanXuat", &cmd).await {
                 let _ = fs::remove_file(&tmp_path);
                 return Err(err);
@@ -228,8 +233,8 @@ impl FileBackend for SmbFicloneBackend {
             if !local.exists() {
                 return Ok(());
             }
-            let smb_rel = dropzone_rel.replace('/', "\\");
-            let cmd = format!("del \"{}\"", escape_smb_quoted(&smb_rel));
+            let smb_rel = validate_smb_quoted_path(dropzone_rel)?;
+            let cmd = format!("del \"{smb_rel}\"");
             self.run_smbclient("XuatFile", &cmd).await?;
             Ok(())
         })
@@ -247,8 +252,8 @@ impl FileBackend for SmbFicloneBackend {
             if !local.exists() {
                 return Ok(());
             }
-            let smb_rel = sanxuat_rel.replace('/', "\\");
-            let cmd = format!("del \"{}\"", escape_smb_quoted(&smb_rel));
+            let smb_rel = validate_smb_quoted_path(sanxuat_rel)?;
+            let cmd = format!("del \"{smb_rel}\"");
             self.run_smbclient("SanXuat", &cmd).await?;
             Ok(())
         })
@@ -574,8 +579,17 @@ pub fn is_printwork_dated_path(rel: &str) -> bool {
 }
 
 #[cfg(target_os = "linux")]
-fn escape_smb_quoted(raw: &str) -> String {
-    raw.replace('\\', "\\\\").replace('"', "\\\"")
+fn validate_smb_quoted_path(raw: &str) -> Result<String, AppError> {
+    if raw
+        .chars()
+        .any(|c| (c as u32) < 0x20 || matches!(c, '"' | ';'))
+    {
+        return Err(AppError::new(
+            ErrorCode::FileTooLongOrInvalid,
+            "path contains characters forbidden in smbclient command",
+        ));
+    }
+    Ok(raw.replace('/', "\\"))
 }
 
 fn safe_join(root: &Path, rel: &str) -> Result<PathBuf, AppError> {

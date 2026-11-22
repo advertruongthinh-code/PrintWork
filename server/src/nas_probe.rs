@@ -70,12 +70,30 @@ impl SmbWorkshopProbeClient {
 }
 
 #[cfg(target_os = "linux")]
+struct TempProbeAuthGuard(PathBuf);
+
+#[cfg(target_os = "linux")]
+impl Drop for TempProbeAuthGuard {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+#[cfg(target_os = "linux")]
 impl WorkshopProbeClient for SmbWorkshopProbeClient {
     fn list_directory<'a>(&'a self, rel_dir: &'a str) -> ProbeDirFuture<'a> {
         Box::pin(async move {
+            if rel_dir
+                .chars()
+                .any(|c| (c as u32) < 0x20 || matches!(c, '"' | ';'))
+            {
+                return Err("invalid smb directory path".to_string());
+            }
+
             let auth_path = self
                 .tmp_dir
                 .join(format!(".pw_probe_{}.auth", uuid::Uuid::new_v4().simple()));
+            let _auth_guard = TempProbeAuthGuard(auth_path.clone());
             {
                 use std::io::Write;
                 use std::os::unix::fs::OpenOptionsExt;
@@ -86,13 +104,11 @@ impl WorkshopProbeClient for SmbWorkshopProbeClient {
                     .open(&auth_path)
                     .map_err(|e| format!("probe auth file write failed: {e}"))?;
                 let content = format!("username={}\npassword={}\n", self.username, self.password);
-                file.write_all(content.as_bytes()).map_err(|e| {
-                    let _ = std::fs::remove_file(&auth_path);
-                    format!("probe auth flush failed: {e}")
-                })?;
+                file.write_all(content.as_bytes())
+                    .map_err(|e| format!("probe auth flush failed: {e}"))?;
             }
 
-            let smb_dir = rel_dir.replace('/', "\\").replace('"', "\\\"");
+            let smb_dir = rel_dir.replace('/', "\\");
             let cmd_str = if smb_dir.is_empty() {
                 "ls".to_string()
             } else {
@@ -109,10 +125,10 @@ impl WorkshopProbeClient for SmbWorkshopProbeClient {
                 .arg("-A")
                 .arg(&auth_path)
                 .arg("-c")
-                .arg(&cmd_str);
+                .arg(&cmd_str)
+                .kill_on_drop(true);
 
             let res = tokio::time::timeout(self.timeout, command.output()).await;
-            let _ = std::fs::remove_file(&auth_path);
 
             let output = match res {
                 Ok(Ok(out)) => out,
