@@ -6,7 +6,7 @@ on:
       - "v*"
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   validate-and-server:
@@ -14,67 +14,173 @@ jobs:
     outputs:
       version: ${{ steps.ver.outputs.version }}
       is_prerelease: ${{ steps.ver.outputs.is_prerelease }}
-      has_server_image: ${{ steps.build_server.outputs.has_server_image }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
 
-      - name: Validate tag matches VERSION
+      - name: Validate tag, VERSION, and required release artifacts
         id: ver
         shell: bash
+        env:
+          TAG_NAME: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          tag="${GITHUB_REF_NAME}"
-          if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]]; then
-            echo "Invalid SemVer tag: $tag" >&2
+          if [[ ! "$TAG_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]]; then
+            echo "Invalid SemVer tag: $TAG_NAME" >&2
             exit 1
           fi
           ver="$(tr -d '\r\n' < VERSION)"
-          if [ "$tag" != "v$ver" ]; then
-            echo "Tag '$tag' does not match VERSION 'v$ver'" >&2
+          if [ "$TAG_NAME" != "v$ver" ]; then
+            echo "Tag '$TAG_NAME' does not match VERSION 'v$ver'" >&2
             exit 1
           fi
+
           is_pre="false"
           if [[ "$ver" == *"-rc."* ]]; then
             is_pre="true"
           fi
-          echo "version=$ver" >> "$GITHUB_OUTPUT"
-          echo "is_prerelease=$is_pre" >> "$GITHUB_OUTPUT"
+
+          for req in \
+            Cargo.toml \
+            Cargo.lock \
+            deploy/Dockerfile \
+            client/PrintWork.sln \
+            installer/printwork-per-user.iss \
+            client/src/PrintWork.Core/Services/TrustedUpdateKeys.cs \
+            .github/release-checklist.md; do
+            if [ ! -f "$req" ]; then
+              echo "::error::Missing required release artifact file: $req"
+              exit 1
+            fi
+          done
+
+          if [ "$is_pre" = "false" ]; then
+            tag_msg="$(git tag -l --format='%(contents)' "$TAG_NAME" | tr -d '[:space:]')"
+            if [ -z "$tag_msg" ]; then
+              echo "::error::Stable release tag '$TAG_NAME' must be an annotated tag with non-empty release notes."
+              exit 1
+            fi
+          fi
+
+          {
+            echo "version=$ver"
+            echo "is_prerelease=$is_pre"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Scan repository for secrets (gitleaks)
+        shell: bash
+        env:
+          GITLEAKS_VERSION: "8.30.1"
+          GITLEAKS_SHA256: "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
+        run: |
+          set -euo pipefail
+          archive="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          url="https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/${archive}"
+          curl -fsSL "$url" -o "${RUNNER_TEMP}/${archive}"
+          echo "${GITLEAKS_SHA256}  ${RUNNER_TEMP}/${archive}" | sha256sum --check -
+          mkdir -p "${RUNNER_TEMP}/bin"
+          tar -xzf "${RUNNER_TEMP}/${archive}" -C "${RUNNER_TEMP}/bin" gitleaks
+          "${RUNNER_TEMP}/bin/gitleaks" dir . --no-banner --redact
 
       - name: Install Linux dependencies for Rust server
         shell: bash
         run: |
-          if [ -f Cargo.toml ]; then
-            sudo apt-get update
-            sudo apt-get install -y libkrb5-dev clang libclang-dev pkg-config libsasl2-dev
-          fi
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y libkrb5-dev clang libclang-dev pkg-config libsasl2-dev
 
       - name: Verify repository and server checks
         shell: pwsh
         run: pwsh -File scripts/tooling/verify.ps1 -Scope Repo,Server
 
-      - name: Build and archive server Docker image
-        id: build_server
+      - name: Cache cargo-audit binary
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.cargo/bin/cargo-audit
+          key: cargo-audit-${{ runner.os }}
+
+      - name: Audit Rust dependencies (cargo audit)
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v cargo-audit >/dev/null 2>&1; then
+            cargo install --locked cargo-audit
+          fi
+          cargo audit
+
+      - name: Build, smoke test, and archive server Docker image
         shell: bash
         env:
           APP_VERSION: ${{ steps.ver.outputs.version }}
         run: |
           set -euo pipefail
-          if [ -f deploy/Dockerfile ]; then
-            mkdir -p dist
-            docker build -f deploy/Dockerfile -t "printwork-server:${APP_VERSION}" .
-            archive="dist/printwork-server-${APP_VERSION}.tar.gz"
-            docker save "printwork-server:${APP_VERSION}" | gzip > "$archive"
-            (cd dist && sha256sum "printwork-server-${APP_VERSION}.tar.gz" > "printwork-server-${APP_VERSION}.tar.gz.sha256")
-            echo "has_server_image=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "deploy/Dockerfile not present yet; skipping server image build."
-            echo "has_server_image=false" >> "$GITHUB_OUTPUT"
+          docker build -f deploy/Dockerfile -t "printwork-server:${APP_VERSION}" .
+
+          smoke_dir="${RUNNER_TEMP}/pw-release-smoke"
+          mkdir -p "${smoke_dir}/data" "${smoke_dir}/dropzone" "${smoke_dir}/sanxuat" "${smoke_dir}/updates" "${smoke_dir}/secrets" "${smoke_dir}/config"
+          chmod -R a+rX "${smoke_dir}"
+          chmod 0777 "${smoke_dir}/data" "${smoke_dir}/dropzone" "${smoke_dir}/sanxuat"
+
+          printf '{}\n' > "${smoke_dir}/secrets/device-keys.json"
+          printf 'release-smoke-placeholder\n' > "${smoke_dir}/secrets/ds923_smb_secret"
+          printf 'release-smoke-placeholder\n' > "${smoke_dir}/secrets/workshop_probe_secret"
+          cp VERSION "${smoke_dir}/config/VERSION"
+
+          container_name="pw-release-smoke"
+          trap 'docker rm -f "$container_name" >/dev/null 2>&1 || true' EXIT
+
+          docker run -d --name "$container_name" \
+            -p 127.0.0.1:18080:8080 \
+            -v "${smoke_dir}/data:/data" \
+            -v "${smoke_dir}/dropzone:/mnt/volume1/XuatFile" \
+            -v "${smoke_dir}/sanxuat:/mnt/volume1/SanXuat" \
+            -v "${smoke_dir}/updates:/updates:ro" \
+            -v "${smoke_dir}/secrets:/secrets:ro" \
+            -v "${smoke_dir}/config/VERSION:/app/VERSION:ro" \
+            -e PUBLIC_LISTEN_ADDR=0.0.0.0:8080 \
+            -e DATA_DIR=/data \
+            -e DROPZONE_DIR=/mnt/volume1/XuatFile \
+            -e SANXUAT_DIR=/mnt/volume1/SanXuat \
+            -e UPDATES_DIR=/updates \
+            -e DS923_SMB_HOST=127.0.0.1 \
+            -e DS923_SMB_USERNAME=printwork-svc \
+            -e DS923_SMB_SECRET_FILE=/secrets/ds923_smb_secret \
+            -e WORKSHOP_TAILSCALE_PROBE_TARGET=127.0.0.1 \
+            -e WORKSHOP_PROBE_USERNAME=printwork-probe \
+            -e WORKSHOP_PROBE_SECRET_FILE=/secrets/workshop_probe_secret \
+            -e DEVICE_KEYS_FILE=/secrets/device-keys.json \
+            -e AD_REALM=ADVER-TT.LOCAL \
+            -e AD_LDAP_URL=ldap://127.0.0.1:389 \
+            -e AD_BASE_DN=DC=adver-tt,DC=local \
+            -e MIN_SUPPORTED_VERSION="$APP_VERSION" \
+            -e VERSION_FILE=/app/VERSION \
+            "printwork-server:${APP_VERSION}"
+
+          healthy=false
+          for _ in $(seq 1 15); do
+            if curl -fsS http://127.0.0.1:18080/api/health; then
+              echo ""
+              healthy=true
+              break
+            fi
+            sleep 1
+          done
+          if [ "$healthy" != "true" ]; then
+            echo "Release Docker image failed /api/health smoke test." >&2
+            docker logs "$container_name" >&2 || true
+            exit 1
           fi
 
+          mkdir -p dist
+          archive="dist/printwork-server-${APP_VERSION}.tar.gz"
+          docker save "printwork-server:${APP_VERSION}" | gzip > "$archive"
+          (cd dist && sha256sum "printwork-server-${APP_VERSION}.tar.gz" > "printwork-server-${APP_VERSION}.tar.gz.sha256")
+
       - name: Upload server release artifact
-        if: steps.build_server.outputs.has_server_image == 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: server-artifact
           path: dist/printwork-server-*
@@ -83,18 +189,48 @@ jobs:
   build-windows-installer:
     runs-on: windows-latest
     needs: validate-and-server
-    outputs:
-      has_client_installer: ${{ steps.build_pkg.outputs.has_client_installer }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Cache NuGet packages
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.nuget/packages
+          key: nuget-win-${{ hashFiles('**/*.csproj', '**/packages.lock.json') }}
+          restore-keys: |
+            nuget-win-
 
       - name: Verify repository and client checks
         shell: pwsh
         run: pwsh -File scripts/tooling/verify.ps1 -Scope Repo,Client
 
-      - name: Build installer and sign release manifest
-        id: build_pkg
+      - name: Audit NuGet dependencies
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $jsonText = (& dotnet list client/PrintWork.sln package --vulnerable --include-transitive --format json) -join "`n"
+          if ($LASTEXITCODE -ne 0) { throw "dotnet list package --vulnerable failed ($LASTEXITCODE)" }
+
+          $report = $jsonText | ConvertFrom-Json
+          $found = New-Object System.Collections.Generic.List[string]
+          foreach ($proj in @($report.projects)) {
+            foreach ($fw in @($proj.frameworks)) {
+              foreach ($pkg in @($fw.topLevelPackages) + @($fw.transitivePackages)) {
+                if ($null -ne $pkg -and $pkg.PSObject.Properties['vulnerabilities'] -and @($pkg.vulnerabilities).Count -gt 0) {
+                  $found.Add("$($proj.path): $($pkg.id) $($pkg.resolvedVersion)")
+                }
+              }
+            }
+          }
+          if ($found.Count -gt 0) {
+            throw ("Vulnerable NuGet packages detected:`n" + ($found -join "`n"))
+          }
+
+      - name: Build installer, sign manifest, and verify RSA-SHA256 round-trip
         shell: pwsh
         env:
           APP_VERSION: ${{ needs.validate-and-server.outputs.version }}
@@ -102,14 +238,41 @@ jobs:
           PRINTWORK_SIGNING_PRIVATE_KEY: ${{ secrets.PRINTWORK_SIGNING_PRIVATE_KEY }}
         run: |
           $ErrorActionPreference = 'Stop'
-          if (-not ((Test-Path -LiteralPath 'client/PrintWork.sln') -and (Test-Path -LiteralPath 'installer/printwork-per-user.iss'))) {
-            Write-Output 'Client solution or Inno Setup script not present yet; skipping Windows installer build.'
-            Add-Content -Path $env:GITHUB_OUTPUT -Value 'has_client_installer=false'
-            exit 0
+
+          function Parse-PrintWorkSemVer([string]$raw) {
+            if ($raw -notmatch '^(\d+)\.(\d+)\.(\d+)(?:-rc\.(\d+))?$') {
+              throw "Invalid SemVer value: '$raw'"
+            }
+            return [pscustomobject]@{
+              Major = [int]$Matches[1]
+              Minor = [int]$Matches[2]
+              Patch = [int]$Matches[3]
+              IsRc  = [bool]$Matches[4]
+              RcNum = if ($Matches[4]) { [int]$Matches[4] } else { [int]::MaxValue }
+            }
+          }
+
+          function Compare-PrintWorkSemVer([string]$a, [string]$b) {
+            $va = Parse-PrintWorkSemVer $a
+            $vb = Parse-PrintWorkSemVer $b
+            foreach ($pair in @(
+              @($va.Major, $vb.Major),
+              @($va.Minor, $vb.Minor),
+              @($va.Patch, $vb.Patch)
+            )) {
+              if ($pair[0] -ne $pair[1]) { return [Math]::Sign($pair[0] - $pair[1]) }
+            }
+            if ($va.IsRc -ne $vb.IsRc) {
+              return $(if ($va.IsRc) { -1 } else { 1 })
+            }
+            return [Math]::Sign($va.RcNum - $vb.RcNum)
           }
 
           $ver = $env:APP_VERSION.Trim()
           $minVer = if ([string]::IsNullOrWhiteSpace($env:MIN_SUPPORTED_VER)) { $ver } else { $env:MIN_SUPPORTED_VER.Trim() }
+          if ((Compare-PrintWorkSemVer $minVer $ver) -gt 0) {
+            throw "min_supported_version ($minVer) cannot be greater than latest_version ($ver)."
+          }
           if ([string]::IsNullOrWhiteSpace($env:PRINTWORK_SIGNING_PRIVATE_KEY)) {
             throw 'Missing repository secret PRINTWORK_SIGNING_PRIVATE_KEY.'
           }
@@ -135,7 +298,7 @@ jobs:
 
           $exeName = "PrintWork-Setup-$ver-x64.exe"
           $exePath = Join-Path 'dist' $exeName
-          if (-not (Test-Path -LiteralPath $exePath)) {
+          if (-not (Test-Path -LiteralPath $exePath -PathType Leaf)) {
             throw "Expected installer output not found: $exePath"
           }
 
@@ -145,14 +308,46 @@ jobs:
           $keyPath = Join-Path $env:RUNNER_TEMP 'pw_release_signing.pem'
           $payloadPath = Join-Path $env:RUNNER_TEMP 'pw_manifest_payload.txt'
           $sigBinPath = Join-Path $env:RUNNER_TEMP 'pw_manifest_sig.bin'
+          $pubPemPath = Join-Path $env:RUNNER_TEMP 'pw_client_pub.pem'
           try {
-            [System.IO.File]::WriteAllText($keyPath, $env:PRINTWORK_SIGNING_PRIVATE_KEY, [System.Text.UTF8Encoding]::new($false))
-            [System.IO.File]::WriteAllText($payloadPath, "${ver}:${sha256}", [System.Text.UTF8Encoding]::new($false))
+            $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+            [System.IO.File]::WriteAllText($keyPath, $env:PRINTWORK_SIGNING_PRIVATE_KEY, $utf8NoBom)
+            $payloadString = "${ver}:${sha256}"
+            [System.IO.File]::WriteAllText($payloadPath, $payloadString, $utf8NoBom)
+
             & openssl dgst -sha256 -sign $keyPath -out $sigBinPath $payloadPath
             if ($LASTEXITCODE -ne 0) { throw "openssl signing failed ($LASTEXITCODE)" }
-            $sigB64 = [Convert]::ToBase64String([System.IO.File]::ReadAllBytes($sigBinPath))
+
+            $sigBytes = [System.IO.File]::ReadAllBytes($sigBinPath)
+            $sigB64 = [Convert]::ToBase64String($sigBytes)
+
+            # Self-verify RSA-SHA256 signature against the public key pinned in TrustedUpdateKeys.cs.
+            $trustedSource = [System.IO.File]::ReadAllText('client/src/PrintWork.Core/Services/TrustedUpdateKeys.cs')
+            $payloadBytes = $utf8NoBom.GetBytes($payloadString)
+            if ($trustedSource -match '(?s)<RSAKeyValue>.*?</RSAKeyValue>') {
+              $rsaXml = $Matches[0]
+              $rsa = [System.Security.Cryptography.RSACryptoServiceProvider]::new()
+              try {
+                $rsa.FromXmlString($rsaXml)
+                $verified = $rsa.VerifyData($payloadBytes, [System.Security.Cryptography.CryptoConfig]::MapNameToOID('SHA256'), $sigBytes)
+                if (-not $verified) {
+                  throw 'RSA-SHA256 self-verification failed against XML public key in TrustedUpdateKeys.cs.'
+                }
+              } finally {
+                $rsa.Dispose()
+              }
+            } elseif ($trustedSource -match '(?s)-----BEGIN PUBLIC KEY-----.*?-----END PUBLIC KEY-----') {
+              $pemText = ($Matches[0] -replace '"\s*\+\s*"', '' -replace '\r?\n', "`n")
+              [System.IO.File]::WriteAllText($pubPemPath, "$pemText`n", $utf8NoBom)
+              & openssl dgst -sha256 -verify $pubPemPath -signature $sigBinPath $payloadPath
+              if ($LASTEXITCODE -ne 0) {
+                throw 'RSA-SHA256 self-verification failed against PEM public key in TrustedUpdateKeys.cs.'
+              }
+            } else {
+              throw 'Could not extract pinned RSA public key from client/src/PrintWork.Core/Services/TrustedUpdateKeys.cs.'
+            }
           } finally {
-            foreach ($tmp in @($keyPath, $payloadPath, $sigBinPath)) {
+            foreach ($tmp in @($keyPath, $payloadPath, $sigBinPath, $pubPemPath)) {
               if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Force }
             }
           }
@@ -171,12 +366,18 @@ jobs:
             release_notes = $tagMsg.Trim()
           }
           $manifestJson = $manifest | ConvertTo-Json -Depth 4
-          [System.IO.File]::WriteAllText((Join-Path 'dist' 'release-manifest.json'), "$manifestJson`n", [System.Text.UTF8Encoding]::new($false))
-          Add-Content -Path $env:GITHUB_OUTPUT -Value 'has_client_installer=true'
+          $manifestPath = Join-Path 'dist' 'release-manifest.json'
+          [System.IO.File]::WriteAllText($manifestPath, "$manifestJson`n", [System.Text.UTF8Encoding]::new($false))
+
+          $parsed = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
+          foreach ($field in @('latest_version', 'min_supported_version', 'filename', 'sha256', 'signature', 'release_notes')) {
+            if ([string]::IsNullOrWhiteSpace([string]$parsed.$field)) {
+              throw "Manifest missing required field: $field"
+            }
+          }
 
       - name: Upload Windows installer artifact
-        if: steps.build_pkg.outputs.has_client_installer == 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: client-artifact
           path: |
@@ -188,48 +389,91 @@ jobs:
   publish-release:
     runs-on: ubuntu-latest
     needs: [validate-and-server, build-windows-installer]
+    permissions:
+      contents: write
     steps:
-      - name: Download built artifacts
-        uses: actions/download-artifact@v4
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          path: release-assets
-          merge-multiple: true
-        continue-on-error: true
+          fetch-depth: 0
+          persist-credentials: false
 
-      - name: Create GitHub Release
+      - name: Download server release artifact
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: server-artifact
+          path: release-assets
+
+      - name: Download client release artifact
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: client-artifact
+          path: release-assets
+
+      - name: Verify artifacts and publish GitHub Release
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          TAG_NAME: ${{ github.ref_name }}
           APP_VERSION: ${{ needs.validate-and-server.outputs.version }}
           IS_PRERELEASE: ${{ needs.validate-and-server.outputs.is_prerelease }}
-          HAS_SERVER: ${{ needs.validate-and-server.outputs.has_server_image }}
-          HAS_CLIENT: ${{ needs.build-windows-installer.outputs.has_client_installer }}
         run: |
           set -euo pipefail
-          notes_file="/tmp/release-notes.md"
-          printf '%s\n' \
-            "# PrintWork v${APP_VERSION}" \
-            "" \
-            "## Deployment Checklist (DS923+)" \
-            "1. Copy \`PrintWork-Setup-${APP_VERSION}-x64.exe\` and \`release-manifest.json\` to \`/volume1/Setup/PrintWork/updates/\` on DS923+ (verified against sha256 and RSA-SHA256 signature)." \
-            "2. Load \`printwork-server-${APP_VERSION}.tar.gz\` in DSM Container Manager and pin \`APP_VERSION=${APP_VERSION}\` (never reuse a floating tag in production)." \
-            "3. Verify \`/api/health\` and \`/api/version\` before announcing update availability." \
-            > "$notes_file"
 
-          args=(release create "${GITHUB_REF_NAME}" --title "PrintWork v${APP_VERSION}" --notes-file "$notes_file")
+          expected_assets=(
+            "release-assets/printwork-server-${APP_VERSION}.tar.gz"
+            "release-assets/printwork-server-${APP_VERSION}.tar.gz.sha256"
+            "release-assets/PrintWork-Setup-${APP_VERSION}-x64.exe"
+            "release-assets/PrintWork-Setup-${APP_VERSION}-x64.exe.sha256"
+            "release-assets/release-manifest.json"
+          )
+          for asset in "${expected_assets[@]}"; do
+            if [ ! -f "$asset" ]; then
+              echo "::error::Missing expected release asset: $asset"
+              exit 1
+            fi
+          done
+
+          tag_msg="$(git tag -l --format='%(contents)' "$TAG_NAME")"
+          export TAG_MSG="$tag_msg"
+          notes_file="${RUNNER_TEMP}/release-notes.md"
+          python3 - "$notes_file" <<'PY'
+          import os
+          import re
+          import sys
+
+          notes_path = sys.argv[1]
+          ver = os.environ["APP_VERSION"]
+          is_pre = os.environ["IS_PRERELEASE"] == "true"
+          tag_msg = os.environ.get("TAG_MSG", "").strip()
+
+          with open(".github/release-checklist.md", "r", encoding="utf-8") as f:
+              checklist = f.read()
+
+          if is_pre:
+              checklist = re.sub(r"<!--\s*PRERELEASE_ONLY_(?:START|END)\s*-->\n?", "", checklist)
+          else:
+              checklist = re.sub(
+                  r"<!--\s*PRERELEASE_ONLY_START\s*-->.*?<!--\s*PRERELEASE_ONLY_END\s*-->\n?",
+                  "",
+                  checklist,
+                  flags=re.DOTALL,
+              )
+
+          checklist = checklist.replace("{{VERSION}}", ver).strip()
+          parts = [f"# PrintWork v{ver}"]
+          if tag_msg:
+              parts.append(tag_msg)
+          parts.append(checklist)
+
+          with open(notes_path, "w", encoding="utf-8", newline="\n") as f:
+              f.write("\n\n".join(parts) + "\n")
+          PY
+
+          args=(release create "$TAG_NAME" --title "PrintWork v${APP_VERSION}" --notes-file "$notes_file")
           if [ "$IS_PRERELEASE" = "true" ]; then
             args+=(--prerelease)
           fi
 
-          shopt -s nullglob
-          assets=(release-assets/*)
-          if [ ${#assets[@]} -gt 0 ]; then
-            gh "${args[@]}" "${assets[@]}"
-          else
-            if [ "$HAS_SERVER" = "true" ] || [ "$HAS_CLIENT" = "true" ]; then
-              echo "Expected release artifacts were not downloaded." >&2
-              exit 1
-            fi
-            gh "${args[@]}"
-          fi
+          gh "${args[@]}" "${expected_assets[@]}"
