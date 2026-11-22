@@ -16,7 +16,7 @@ Tài liệu quy tắc hợp nhất duy nhất cho Google Antigravity trên `E:\P
 
 | Nơi lưu | Vai trò SSoT | Nội dung được phép lưu |
 | --- | --- | --- |
-| **GitHub** (`E:\PrintWork`) | SSoT sản phẩm | Code ứng dụng, script build/verify, hướng dẫn cài đặt/giới thiệu/chạy (`README.md`), **living specs đã duyệt** (`docs/domain.md`, `docs/designs/*`), `.agents/hooks.json`, và `AGENTS.md` |
+| **GitHub** (`E:\PrintWork`) | SSoT sản phẩm | Code ứng dụng, script build/verify, hướng dẫn cài đặt/giới thiệu/chạy (`README.md`), **living specs đã duyệt** (`docs/domain.md`, `docs/designs/*`), `.agents/hooks.json`, `.serena/project.yml`, `.graphifyignore`, và `AGENTS.md` |
 | **Notion** (nhóm làm việc) | SSoT vận hành & thảo luận | Backlog/task, quyết định nội bộ (ADR), bản nháp chưa duyệt, trạng thái phiên, trao đổi với owner, nhật ký triển khai. Project PrintWork: `40733284-9a0e-8178-b71c-e62c49504ec4`, Tasks DB: `40733284-9a0e-8142-a87f-f9523097f451` |
 | **Local `.dev/`** (gitignore) | Nháp tạm cục bộ | File nháp EGM, ghi chú tạm, không bao giờ đẩy lên GitHub |
 
@@ -53,6 +53,18 @@ Tài liệu quy tắc hợp nhất duy nhất cho Google Antigravity trên `E:\P
 - **Chặng 2 — Thi công, test & sửa lỗi (việc nhỏ đi thẳng vào đây):** Dùng bộ **Addy Osmani** tự kích hoạt kết hợp `ponytail` mức `ultra`. Không dùng `egm-lite` cho việc nhỏ.
 - **Chặng 3 — Nghiệm thu & phát hành:** Dùng **Addy Osmani** (review code, bảo mật, test) và **EGM** (`/egm:egm-drift-report`) để đối chiếu code với living specs đã duyệt.
 - **Skill tạm bỏ qua (cập nhật lại nếu tech stack đổi sang web):** `spec-driven-development`, `frontend-ui-engineering`, `accessibility-engineering`, `browser-testing-with-devtools`, `web-performance-auditor`, `accessibility-auditor`.
+
+### Khảo sát và sửa mã nguồn (Graphify & Serena)
+
+- **Khi chạy cục bộ / Remote Control (có MCP):** Áp dụng tối đa trong pha code:
+  - Dùng **Graphify** (MCP `graphify` hoặc skill `graphify`) trước khi đọc rộng để nắm kiến trúc, phụ thuộc liên tệp và blast radius (`graphify-out/graph.json`).
+  - Dùng **Serena** (MCP `serena`) để tra tổng quan symbol, tìm tham chiếu và sửa/refactor theo symbol trên mã Rust (`server/`) và sau này là C# (`client/`), hạn chế đọc tràn toàn bộ tệp lớn khi chỉ cần một symbol.
+  - Chỉ dùng công cụ đọc/tìm tệp thường cho chuỗi literal, tài liệu `.md`/`.resx`/`.sql`/cấu hình, hoặc tệp đã khoanh vùng.
+- **Chính sách semantic & checkpoint pha code C#:**
+  - Chỉ chạy **Graphify semantic extraction** (trích xuất tài liệu `.md` tốn token) khi owner yêu cầu rõ; cập nhật cấu trúc AST chạy bình thường qua `graphify` / watcher nền.
+  - **Checkpoint trước pha code C# Client:** Khi bắt đầu khởi tạo `client/PrintWork.sln` (`.NET Framework 4.8`), agent phải chủ động nhắc owner rà soát và cấu hình kỹ lại `.serena/project.yml` (thêm language server `csharp`, cập nhật `ls_workspace_folders`/`ignored_paths`, chạy index lại) và `.graphifyignore` trước khi triển khai code rộng.
+- **Fallback cho Remote Agents (Cloud) & khi lỗi MCP:** Khi chạy trong phiên không có MCP cục bộ (như Antigravity Remote Agents trên Cloud) hoặc khi MCP lỗi/chưa sẵn sàng, ghi chú ngắn lý do rồi chuyển êm sang công cụ đọc/tìm/sửa chuẩn của Antigravity và kiểm chứng bằng `verify.ps1`, không chặn oan luồng làm việc.
+- **Ranh giới SSoT:** Chỉ lưu `.serena/project.yml` và `.graphifyignore` trên GitHub; giữ nguyên `.gitignore` cho `graphify-out/` và trạng thái cục bộ `.serena/*`. Không đẩy đường dẫn máy cá nhân lên repo, không dùng Graphify Cloud.
 
 ## 6. Đánh số phiên bản (SemVer), CI/CD và Gate
 
