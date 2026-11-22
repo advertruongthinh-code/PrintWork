@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "pwsh -NoProfile -ExecutionPolicy Bypass -File ./hooks/pre-tool-guard.ps1",
+            "command": "pwsh -NoProfile -ExecutionPolicy Bypass -File .agents/hooks/pre-tool-guard.ps1",
             "timeout": 10
           }
         ]

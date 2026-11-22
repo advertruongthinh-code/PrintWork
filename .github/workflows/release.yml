@@ -1,0 +1,235 @@
+name: PrintWork Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  validate-and-server:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+      is_prerelease: ${{ steps.ver.outputs.is_prerelease }}
+      has_server_image: ${{ steps.build_server.outputs.has_server_image }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate tag matches VERSION
+        id: ver
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME}"
+          if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]]; then
+            echo "Invalid SemVer tag: $tag" >&2
+            exit 1
+          fi
+          ver="$(tr -d '\r\n' < VERSION)"
+          if [ "$tag" != "v$ver" ]; then
+            echo "Tag '$tag' does not match VERSION 'v$ver'" >&2
+            exit 1
+          fi
+          is_pre="false"
+          if [[ "$ver" == *"-rc."* ]]; then
+            is_pre="true"
+          fi
+          echo "version=$ver" >> "$GITHUB_OUTPUT"
+          echo "is_prerelease=$is_pre" >> "$GITHUB_OUTPUT"
+
+      - name: Install Linux dependencies for Rust server
+        shell: bash
+        run: |
+          if [ -f Cargo.toml ]; then
+            sudo apt-get update
+            sudo apt-get install -y libkrb5-dev clang libclang-dev pkg-config libsasl2-dev
+          fi
+
+      - name: Verify repository and server checks
+        shell: pwsh
+        run: pwsh -File scripts/tooling/verify.ps1 -Scope Repo,Server
+
+      - name: Build and archive server Docker image
+        id: build_server
+        shell: bash
+        env:
+          APP_VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          set -euo pipefail
+          if [ -f deploy/Dockerfile ]; then
+            mkdir -p dist
+            docker build -f deploy/Dockerfile -t "printwork-server:${APP_VERSION}" .
+            archive="dist/printwork-server-${APP_VERSION}.tar.gz"
+            docker save "printwork-server:${APP_VERSION}" | gzip > "$archive"
+            (cd dist && sha256sum "printwork-server-${APP_VERSION}.tar.gz" > "printwork-server-${APP_VERSION}.tar.gz.sha256")
+            echo "has_server_image=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "deploy/Dockerfile not present yet; skipping server image build."
+            echo "has_server_image=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Upload server release artifact
+        if: steps.build_server.outputs.has_server_image == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: server-artifact
+          path: dist/printwork-server-*
+          if-no-files-found: error
+
+  build-windows-installer:
+    runs-on: windows-latest
+    needs: validate-and-server
+    outputs:
+      has_client_installer: ${{ steps.build_pkg.outputs.has_client_installer }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify repository and client checks
+        shell: pwsh
+        run: pwsh -File scripts/tooling/verify.ps1 -Scope Repo,Client
+
+      - name: Build installer and sign release manifest
+        id: build_pkg
+        shell: pwsh
+        env:
+          APP_VERSION: ${{ needs.validate-and-server.outputs.version }}
+          MIN_SUPPORTED_VER: ${{ vars.PRINTWORK_MIN_SUPPORTED_VERSION }}
+          PRINTWORK_SIGNING_PRIVATE_KEY: ${{ secrets.PRINTWORK_SIGNING_PRIVATE_KEY }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not ((Test-Path -LiteralPath 'client/PrintWork.sln') -and (Test-Path -LiteralPath 'installer/printwork-per-user.iss'))) {
+            Write-Output 'Client solution or Inno Setup script not present yet; skipping Windows installer build.'
+            Add-Content -Path $env:GITHUB_OUTPUT -Value 'has_client_installer=false'
+            exit 0
+          }
+
+          $ver = $env:APP_VERSION.Trim()
+          $minVer = if ([string]::IsNullOrWhiteSpace($env:MIN_SUPPORTED_VER)) { $ver } else { $env:MIN_SUPPORTED_VER.Trim() }
+          if ([string]::IsNullOrWhiteSpace($env:PRINTWORK_SIGNING_PRIVATE_KEY)) {
+            throw 'Missing repository secret PRINTWORK_SIGNING_PRIVATE_KEY.'
+          }
+
+          & dotnet build client/PrintWork.sln --configuration Release -p:Platform=x64 -p:TreatWarningsAsErrors=true -p:EnforceCodeStyleInBuild=true
+          if ($LASTEXITCODE -ne 0) { throw "dotnet build x64 Release failed ($LASTEXITCODE)" }
+
+          $iscc = Get-Command iscc -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source
+          if (-not $iscc) {
+            $defaultIscc = 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
+            if (Test-Path -LiteralPath $defaultIscc) {
+              $iscc = $defaultIscc
+            } else {
+              & choco install innosetup -y --no-progress
+              if ($LASTEXITCODE -ne 0) { throw 'Failed to install Inno Setup via choco.' }
+              $iscc = $defaultIscc
+            }
+          }
+
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          & $iscc "/DAppVersion=$ver" '/Odist' 'installer/printwork-per-user.iss'
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE" }
+
+          $exeName = "PrintWork-Setup-$ver-x64.exe"
+          $exePath = Join-Path 'dist' $exeName
+          if (-not (Test-Path -LiteralPath $exePath)) {
+            throw "Expected installer output not found: $exePath"
+          }
+
+          $sha256 = (Get-FileHash -LiteralPath $exePath -Algorithm SHA256).Hash.ToLowerInvariant()
+          [System.IO.File]::WriteAllText((Join-Path 'dist' "$exeName.sha256"), "$sha256  $exeName`n", [System.Text.UTF8Encoding]::new($false))
+
+          $keyPath = Join-Path $env:RUNNER_TEMP 'pw_release_signing.pem'
+          $payloadPath = Join-Path $env:RUNNER_TEMP 'pw_manifest_payload.txt'
+          $sigBinPath = Join-Path $env:RUNNER_TEMP 'pw_manifest_sig.bin'
+          try {
+            [System.IO.File]::WriteAllText($keyPath, $env:PRINTWORK_SIGNING_PRIVATE_KEY, [System.Text.UTF8Encoding]::new($false))
+            [System.IO.File]::WriteAllText($payloadPath, "${ver}:${sha256}", [System.Text.UTF8Encoding]::new($false))
+            & openssl dgst -sha256 -sign $keyPath -out $sigBinPath $payloadPath
+            if ($LASTEXITCODE -ne 0) { throw "openssl signing failed ($LASTEXITCODE)" }
+            $sigB64 = [Convert]::ToBase64String([System.IO.File]::ReadAllBytes($sigBinPath))
+          } finally {
+            foreach ($tmp in @($keyPath, $payloadPath, $sigBinPath)) {
+              if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Force }
+            }
+          }
+
+          $tagMsg = (& git tag -l --format='%(contents)' "v$ver") -join "`n"
+          if ([string]::IsNullOrWhiteSpace($tagMsg)) {
+            $tagMsg = "Release PrintWork $ver"
+          }
+
+          $manifest = [ordered]@{
+            latest_version = $ver
+            min_supported_version = $minVer
+            filename = $exeName
+            sha256 = $sha256
+            signature = $sigB64
+            release_notes = $tagMsg.Trim()
+          }
+          $manifestJson = $manifest | ConvertTo-Json -Depth 4
+          [System.IO.File]::WriteAllText((Join-Path 'dist' 'release-manifest.json'), "$manifestJson`n", [System.Text.UTF8Encoding]::new($false))
+          Add-Content -Path $env:GITHUB_OUTPUT -Value 'has_client_installer=true'
+
+      - name: Upload Windows installer artifact
+        if: steps.build_pkg.outputs.has_client_installer == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: client-artifact
+          path: |
+            dist/PrintWork-Setup-*.exe
+            dist/PrintWork-Setup-*.exe.sha256
+            dist/release-manifest.json
+          if-no-files-found: error
+
+  publish-release:
+    runs-on: ubuntu-latest
+    needs: [validate-and-server, build-windows-installer]
+    steps:
+      - name: Download built artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+        continue-on-error: true
+
+      - name: Create GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          APP_VERSION: ${{ needs.validate-and-server.outputs.version }}
+          IS_PRERELEASE: ${{ needs.validate-and-server.outputs.is_prerelease }}
+          HAS_SERVER: ${{ needs.validate-and-server.outputs.has_server_image }}
+          HAS_CLIENT: ${{ needs.build-windows-installer.outputs.has_client_installer }}
+        run: |
+          set -euo pipefail
+          notes_file="/tmp/release-notes.md"
+          printf '%s\n' \
+            "# PrintWork v${APP_VERSION}" \
+            "" \
+            "## Deployment Checklist (DS923+)" \
+            "1. Copy \`PrintWork-Setup-${APP_VERSION}-x64.exe\` and \`release-manifest.json\` to \`/volume1/Setup/PrintWork/updates/\` on DS923+ (verified against sha256 and RSA-SHA256 signature)." \
+            "2. Load \`printwork-server-${APP_VERSION}.tar.gz\` in DSM Container Manager and pin \`APP_VERSION=${APP_VERSION}\` (never reuse a floating tag in production)." \
+            "3. Verify \`/api/health\` and \`/api/version\` before announcing update availability." \
+            > "$notes_file"
+
+          args=(release create "${GITHUB_REF_NAME}" --title "PrintWork v${APP_VERSION}" --notes-file "$notes_file")
+          if [ "$IS_PRERELEASE" = "true" ]; then
+            args+=(--prerelease)
+          fi
+
+          shopt -s nullglob
+          assets=(release-assets/*)
+          if [ ${#assets[@]} -gt 0 ]; then
+            gh "${args[@]}" "${assets[@]}"
+          else
+            if [ "$HAS_SERVER" = "true" ] || [ "$HAS_CLIENT" = "true" ]; then
+              echo "Expected release artifacts were not downloaded." >&2
+              exit 1
+            fi
+            gh "${args[@]}"
+          fi

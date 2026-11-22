@@ -13,7 +13,9 @@ Hệ thống quản lý lệnh sản xuất và thống kê m² lý thuyết cho
 | --- | --- |
 | [docs/domain.md](docs/domain.md) | Nghiệp vụ, quy tắc m², phân quyền và ràng buộc hạ tầng |
 | [docs/designs/SITEMAP.md](docs/designs/SITEMAP.md) | Chỉ mục các tài liệu thiết kế đã duyệt |
-| [docs/designs/lenh-san-xuat-va-bao-cao.md](docs/designs/lenh-san-xuat-va-bao-cao.md) | Thiết kế hệ thống lệnh sản xuất và báo cáo diện tích in (đã duyệt) |
+| [docs/designs/printwork-v1-rebuild.md](docs/designs/printwork-v1-rebuild.md) | Thiết kế tổng thể PrintWork v1.0 (`approved`) |
+| [docs/designs/lenh-san-xuat-va-bao-cao.md](docs/designs/lenh-san-xuat-va-bao-cao.md) | Đặc tả kiến trúc v0 lưu trữ (`superseded` bởi bản v1.0) |
+| [VERSION](VERSION) | Nguồn phiên bản SemVer duy nhất cho server, bộ cài và manifest |
 | [AGENTS.md](AGENTS.md) | Quy tắc vận hành và bản đồ SSoT cho AI agent |
 
 ## Bắt đầu và kiểm chứng
@@ -26,7 +28,7 @@ cd PrintWork
 pwsh -File scripts/tooling/verify.ps1
 ```
 
-Gate kiểm chứng đạt khi `verify.ps1` trả về `exit 0`.
+Có thể truyền tham số `-Scope` (`All`, `Repo`, `Server`, `Client`) để chạy riêng từng phần trên CI Linux hoặc Windows. Gate kiểm chứng đạt khi `verify.ps1` trả về `exit 0`.
 
 ## Quy ước ngôn ngữ trên GitHub
 

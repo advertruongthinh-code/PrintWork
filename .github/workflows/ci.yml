@@ -1,0 +1,46 @@
+name: PrintWork CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  server-and-repo:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Linux dependencies for Rust server
+        shell: bash
+        run: |
+          if [ -f Cargo.toml ]; then
+            sudo apt-get update
+            sudo apt-get install -y libkrb5-dev clang libclang-dev pkg-config libsasl2-dev
+          fi
+
+      - name: Verify repository and server checks
+        shell: pwsh
+        run: pwsh -File scripts/tooling/verify.ps1 -Scope Repo,Server
+
+  client-and-repo:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify repository and client checks
+        shell: pwsh
+        run: pwsh -File scripts/tooling/verify.ps1 -Scope Repo,Client
