@@ -17,6 +17,12 @@ graphify-out/
 
 # Test and build output
 target/
+**/bin/
+**/obj/
+packages/
+TestResults/
+.vs/
+*.user
 .playwright/
 playwright-report/
 blob-report/

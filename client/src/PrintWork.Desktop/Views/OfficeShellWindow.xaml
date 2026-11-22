@@ -1,0 +1,602 @@
+<Window x:Class="PrintWork.Desktop.Views.OfficeShellWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:iconPacks="http://metro.mahapps.com/winfx/xaml/iconpacks"
+        xmlns:coreContracts="clr-namespace:PrintWork.Core.Contracts;assembly=PrintWork.Core"
+        xmlns:res="clr-namespace:PrintWork.Desktop.Resources"
+        Title="{res:Loc Key=App_Title}"
+        Icon="/PrintWork.Desktop;component/Assets/printwork.ico"
+        Width="1400"
+        Height="860"
+        MinWidth="960"
+        MinHeight="620"
+        WindowStartupLocation="CenterScreen">
+    <DockPanel>
+        <!-- Top Header Bar -->
+        <Border DockPanel.Dock="Top"
+                Background="{DynamicResource StubSurfaceBrush}"
+                BorderBrush="{DynamicResource RuleBorderBrush}"
+                BorderThickness="0,0,0,1"
+                Padding="12,8">
+            <DockPanel>
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                    <Border Background="{DynamicResource ReceiptSurfaceBrush}"
+                            BorderBrush="{DynamicResource RuleBorderBrush}"
+                            BorderThickness="1"
+                            Padding="8,4"
+                            Margin="0,0,8,0">
+                        <TextBlock Text="{Binding ConnectionBadgeText}" VerticalAlignment="Center" />
+                    </Border>
+                    <Button Click="OnRefreshClick" Margin="0,0,8,0">
+                        <StackPanel Orientation="Horizontal">
+                            <iconPacks:PackIconLucide Kind="RefreshCw" Width="14" Height="14" Margin="0,0,6,0" VerticalAlignment="Center" />
+                            <TextBlock Text="{res:Loc Key=Btn_Refresh}" />
+                        </StackPanel>
+                    </Button>
+                    <Button Content="{res:Loc Key=Btn_Settings}" Click="OnSettingsClick" Margin="0,0,8,0" />
+                    <Button Content="{res:Loc Key=Btn_Logout}" Click="OnLogoutClick" />
+                </StackPanel>
+
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock Text="PrintWork" FontSize="18" FontWeight="Bold" Foreground="{DynamicResource StampAccentBrush}" Margin="0,0,12,0" />
+                    <TextBlock Text="{Binding CurrentActor.DisplayName}" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,6,0" />
+                    <TextBlock Text="(" Foreground="{DynamicResource InkMutedBrush}" VerticalAlignment="Center" />
+                    <TextBlock Text="{Binding RoleLabel}" Foreground="{DynamicResource InkMutedBrush}" VerticalAlignment="Center" />
+                    <TextBlock Text=")" Foreground="{DynamicResource InkMutedBrush}" VerticalAlignment="Center" />
+                </StackPanel>
+            </DockPanel>
+        </Border>
+
+        <!-- Bottom Status Bar -->
+        <Border DockPanel.Dock="Bottom"
+                Background="{DynamicResource StubSurfaceBrush}"
+                BorderBrush="{DynamicResource RuleBorderBrush}"
+                BorderThickness="0,1,0,0"
+                Padding="12,6">
+            <DockPanel>
+                <TextBlock x:Name="VersionText" DockPanel.Dock="Right" Foreground="{DynamicResource InkMutedBrush}" />
+                <TextBlock Text="{Binding StatusMessage}" Foreground="{DynamicResource StampAccentBrush}" />
+            </DockPanel>
+        </Border>
+
+        <TabControl Margin="8">
+            <!-- Tab 1: Production Orders -->
+            <TabItem Header="{res:Loc Key=Tab_Orders}">
+                <DockPanel Margin="6">
+                    <!-- Sub-Toolbar & Panel Toggles -->
+                    <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+                        <ToggleButton IsChecked="{Binding IsDropzoneOpen}" Content="{res:Loc Key=Panel_ToggleDropzone}" Padding="10,5" Margin="0,0,6,4" />
+                        <ToggleButton IsChecked="{Binding IsFiltersOpen}" Content="{res:Loc Key=Panel_ToggleFilters}" Padding="10,5" Margin="0,0,6,4" />
+                        <ToggleButton IsChecked="{Binding IsDetailOpen}" Content="{res:Loc Key=Panel_ToggleDetail}" Padding="10,5" Margin="0,0,14,4" />
+                        <Button Content="{res:Loc Key=Btn_NewManualOrder}" Style="{StaticResource PrimaryButton}" Click="OnNewManualOrderClick" Margin="0,0,6,4" />
+                        <Button Content="{res:Loc Key=Btn_ExportFilteredXlsx}" Click="OnExportFilteredXlsxClick" Margin="0,0,6,4" />
+                    </WrapPanel>
+
+                    <!-- Collapsible Filters Panel -->
+                    <GroupBox DockPanel.Dock="Top"
+                              Header="{res:Loc Key=Panel_FiltersTitle}"
+                              Visibility="{Binding IsFiltersOpen, Converter={StaticResource BoolToVis}}"
+                              Margin="0,0,0,8">
+                        <WrapPanel>
+                            <CheckBox IsChecked="{Binding ScopeMineOnly}"
+                                      Content="{res:Loc Key=Filter_ScopeMine}"
+                                      VerticalAlignment="Center"
+                                      Margin="0,0,12,4" />
+                            <StackPanel Orientation="Horizontal" Margin="0,0,10,4">
+                                <TextBlock Text="{res:Loc Key=Filter_Month}" VerticalAlignment="Center" Margin="0,0,4,0" />
+                                <TextBox Text="{Binding FilterMonth, UpdateSourceTrigger=PropertyChanged}" Width="84" />
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal" Margin="0,0,10,4">
+                                <TextBlock Text="{res:Loc Key=Filter_Status}" VerticalAlignment="Center" Margin="0,0,4,0" />
+                                <ComboBox ItemsSource="{Binding StatusChoices}"
+                                          SelectedValue="{Binding FilterStatus}"
+                                          DisplayMemberPath="Label"
+                                          SelectedValuePath="Code"
+                                          Width="135" />
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal" Margin="0,0,10,4">
+                                <TextBlock Text="{res:Loc Key=Filter_Printer}" VerticalAlignment="Center" Margin="0,0,4,0" />
+                                <ComboBox ItemsSource="{Binding Printers}"
+                                          SelectedValue="{Binding FilterPrinterId}"
+                                          DisplayMemberPath="Name"
+                                          SelectedValuePath="Id"
+                                          Width="140" />
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal" Margin="0,0,10,4">
+                                <TextBlock Text="{res:Loc Key=Filter_Performer}" VerticalAlignment="Center" Margin="0,0,4,0" />
+                                <TextBox Text="{Binding FilterPerformer, UpdateSourceTrigger=PropertyChanged}" Width="105" />
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal" Margin="0,0,10,4">
+                                <TextBlock Text="{res:Loc Key=Filter_Search}" VerticalAlignment="Center" Margin="0,0,4,0" />
+                                <TextBox Text="{Binding FilterQuery, UpdateSourceTrigger=PropertyChanged}" Width="160" />
+                            </StackPanel>
+                            <Button Content="{res:Loc Key=Btn_Refresh}" Style="{StaticResource PrimaryButton}" Click="OnApplyFiltersClick" Margin="0,0,6,4" />
+                            <Button Content="{res:Loc Key=Filter_Clear}" Click="OnClearFiltersClick" Margin="0,0,0,4" />
+                        </WrapPanel>
+                    </GroupBox>
+
+                    <!-- Resizable 3-Pane Split Layout -->
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition x:Name="DropzoneColumn" Width="260" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" MinWidth="420" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition x:Name="DetailColumn" Width="380" />
+                        </Grid.ColumnDefinitions>
+
+                        <!-- Left Drawer: Dropzone -->
+                        <Border x:Name="DropzoneDrawer"
+                                Grid.Column="0"
+                                Background="{DynamicResource ReceiptSurfaceBrush}"
+                                BorderBrush="{DynamicResource RuleBorderBrush}"
+                                BorderThickness="1"
+                                Padding="8">
+                            <DockPanel>
+                                <TextBlock DockPanel.Dock="Top"
+                                           Text="{res:Loc Key=Panel_DropzoneTitle}"
+                                           FontWeight="Bold"
+                                           Margin="0,0,0,8" />
+                                <Button DockPanel.Dock="Bottom"
+                                        Content="{res:Loc Key=Btn_CreateBatchDraft}"
+                                        Style="{StaticResource PrimaryButton}"
+                                        Click="OnCreateBatchDraftClick"
+                                        Margin="0,8,0,0" />
+                                <DataGrid ItemsSource="{Binding DropzoneFiles}" IsReadOnly="False">
+                                    <DataGrid.Columns>
+                                        <DataGridCheckBoxColumn Binding="{Binding IsSelected, UpdateSourceTrigger=PropertyChanged}" Width="30" />
+                                        <DataGridTextColumn Header="{res:Loc Key=Col_FileName}" Binding="{Binding RelPath}" IsReadOnly="True" Width="135" />
+                                        <DataGridTextColumn Header="{res:Loc Key=Col_Status}" Binding="{Binding StateText}" IsReadOnly="True" Width="85" />
+                                        <DataGridTextColumn Header="{res:Loc Key=Col_SizeBytes}" Binding="{Binding SizeText}" IsReadOnly="True" Width="70" />
+                                        <DataGridTextColumn Header="{res:Loc Key=Col_AttachedOrder}" Binding="{Binding AttachedOrderCode}" IsReadOnly="True" Width="110" />
+                                    </DataGrid.Columns>
+                                </DataGrid>
+                            </DockPanel>
+                        </Border>
+
+                        <GridSplitter x:Name="DropzoneSplitter"
+                                      Grid.Column="1"
+                                      Width="5"
+                                      HorizontalAlignment="Center"
+                                      VerticalAlignment="Stretch"
+                                      DragCompleted="OnDropzoneSplitterDragCompleted" />
+
+                        <!-- Center Main Frame: Orders Grid (fixed MinWidth=420, always visible) -->
+                        <DockPanel Grid.Column="2">
+                            <Button DockPanel.Dock="Bottom"
+                                    Content="{res:Loc Key=Btn_LoadMore}"
+                                    Visibility="{Binding HasMoreOrders, Converter={StaticResource BoolToVis}}"
+                                    Click="OnLoadMoreClick"
+                                    Margin="0,6,0,0" />
+                            <DataGrid x:Name="OfficeOrdersGrid"
+                                      ItemsSource="{Binding Orders}"
+                                      SelectedItem="{Binding SelectedOrder, Mode=TwoWay}"
+                                      RowStyle="{StaticResource AlertOrderRowStyle}"
+                                      IsReadOnly="True"
+                                      SelectionMode="Single"
+                                      SelectionChanged="OnOrderSelectionChanged">
+                                <DataGrid.Columns>
+                                    <DataGridTextColumn Header="{res:Loc Key=Col_Code}" Binding="{Binding Code}" Width="125" />
+                                    <DataGridTextColumn Header="{res:Loc Key=Col_FileVersion}" Binding="{Binding FileVersionBadge}" Width="75" />
+                                    <DataGridTextColumn Header="{res:Loc Key=Col_Status}" Binding="{Binding StatusText}" Width="90" />
+                                    <DataGridTextColumn Header="{res:Loc Key=Col_Customer}" Binding="{Binding CustomerName}" Width="140" />
+                                    <DataGridTextColumn Header="{res:Loc Key=Col_Performer}" Binding="{Binding PerformerDisplay}" Width="110" />
+                                    <DataGridTextColumn Header="{res:Loc Key=Col_Printer}" Binding="{Binding PrinterDisplay}" Width="105" />
+                                    <DataGridTextColumn Header="{res:Loc Key=Col_Material}" Binding="{Binding MaterialDisplay}" Width="105" />
+                                    <DataGridTextColumn Header="{res:Loc Key=Col_AreaM2}" Binding="{Binding AreaM2Text}" Width="90" />
+                                    <DataGridTextColumn Header="{res:Loc Key=Col_Ds923}" Binding="{Binding Ds923Text}" Width="110" />
+                                    <DataGridTextColumn Header="{res:Loc Key=Col_Ds918}" Binding="{Binding Ds918Text}" Width="115" />
+                                    <DataGridTextColumn Header="{res:Loc Key=Col_SeenAt}" Binding="{Binding SeenAtText}" Width="110" />
+                                    <DataGridTextColumn Header="{res:Loc Key=Col_Assignee}" Binding="{Binding AssigneeDisplay}" Width="105" />
+                                </DataGrid.Columns>
+                            </DataGrid>
+                        </DockPanel>
+
+                        <GridSplitter x:Name="DetailSplitter"
+                                      Grid.Column="3"
+                                      Width="5"
+                                      HorizontalAlignment="Center"
+                                      VerticalAlignment="Stretch"
+                                      DragCompleted="OnDetailSplitterDragCompleted" />
+
+                        <!-- Right Drawer: Order Detail -->
+                        <Border x:Name="DetailDrawer"
+                                Grid.Column="4"
+                                Background="{DynamicResource ReceiptSurfaceBrush}"
+                                BorderBrush="{DynamicResource RuleBorderBrush}"
+                                BorderThickness="1"
+                                Padding="10">
+                            <ScrollViewer VerticalScrollBarVisibility="Auto">
+                                <StackPanel DataContext="{Binding Detail}">
+                                    <DockPanel Margin="0,0,0,6">
+                                        <Border DockPanel.Dock="Right" Background="{DynamicResource StampAccentBrush}" Padding="8,2">
+                                            <TextBlock Text="{Binding FileVersionBadgeText}" Foreground="{DynamicResource InverseInkBrush}" FontWeight="Bold" />
+                                        </Border>
+                                        <TextBlock Text="{Binding OrderCode}" FontSize="16" FontWeight="Bold" />
+                                    </DockPanel>
+                                    <TextBlock Text="{Binding NasStatusSummaryText}" TextWrapping="Wrap" Foreground="{DynamicResource InkMutedBrush}" Margin="0,0,0,4" />
+                                    <TextBlock Text="{Binding CurrentFilePathDisplay}" TextWrapping="Wrap" Foreground="{DynamicResource InkMutedBrush}" FontSize="11" Margin="0,0,0,8" />
+
+                                    <TextBlock Text="{res:Loc Key=Detail_Customer}" Margin="0,0,0,2" />
+                                    <TextBox Text="{Binding CustomerName, UpdateSourceTrigger=PropertyChanged}" IsEnabled="{Binding IsOfficeEditable}" Margin="0,0,0,6" />
+
+                                    <Grid Margin="0,0,0,6">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="8" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0">
+                                            <TextBlock Text="{res:Loc Key=Detail_PerformerUsername}" Margin="0,0,0,2" />
+                                            <TextBox Text="{Binding PerformerUsername, UpdateSourceTrigger=PropertyChanged}" IsEnabled="{Binding IsOfficeEditable}" />
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="2">
+                                            <TextBlock Text="{res:Loc Key=Detail_PerformerDisplay}" Margin="0,0,0,2" />
+                                            <TextBox Text="{Binding PerformerDisplayName, UpdateSourceTrigger=PropertyChanged}" IsEnabled="{Binding IsOfficeEditable}" />
+                                        </StackPanel>
+                                    </Grid>
+
+                                    <Grid Margin="0,0,0,6">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="8" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0">
+                                            <TextBlock Text="{res:Loc Key=Detail_ReceivedDate}" Margin="0,0,0,2" />
+                                            <TextBox Text="{Binding ReceivedDate, UpdateSourceTrigger=PropertyChanged}" IsEnabled="{Binding IsOfficeEditable}" />
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="2">
+                                            <TextBlock Text="{res:Loc Key=Detail_Printer}" Margin="0,0,0,2" />
+                                            <ComboBox ItemsSource="{Binding RelativeSource={RelativeSource AncestorType=Window}, Path=DataContext.Printers}"
+                                                      SelectedValue="{Binding SelectedPrinterId}"
+                                                      DisplayMemberPath="Name"
+                                                      SelectedValuePath="Id"
+                                                      IsEnabled="{Binding IsPrinterEditable}" />
+                                        </StackPanel>
+                                    </Grid>
+
+                                    <TextBlock Text="{res:Loc Key=Detail_Material}" Margin="0,0,0,2" />
+                                    <ComboBox ItemsSource="{Binding CompatibleMaterials}"
+                                              SelectedValue="{Binding SelectedMaterialId}"
+                                              DisplayMemberPath="Name"
+                                              SelectedValuePath="Id"
+                                              IsEnabled="{Binding IsOfficeEditable}"
+                                              Margin="0,0,0,6" />
+
+                                    <Grid Margin="0,0,0,6">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="6" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="6" />
+                                            <ColumnDefinition Width="68" />
+                                            <ColumnDefinition Width="6" />
+                                            <ColumnDefinition Width="64" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0">
+                                            <TextBlock Text="{res:Loc Key=Detail_Width}" Margin="0,0,0,2" />
+                                            <TextBox Text="{Binding WidthInput, UpdateSourceTrigger=PropertyChanged}" IsEnabled="{Binding IsOfficeEditable}" />
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="2">
+                                            <TextBlock Text="{res:Loc Key=Detail_Height}" Margin="0,0,0,2" />
+                                            <TextBox Text="{Binding HeightInput, UpdateSourceTrigger=PropertyChanged}" IsEnabled="{Binding IsOfficeEditable}" />
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="4">
+                                            <TextBlock Text="{res:Loc Key=Detail_DimUnit}" Margin="0,0,0,2" />
+                                            <ComboBox ItemsSource="{x:Static coreContracts:ServerCodes.DimUnits}"
+                                                      SelectedItem="{Binding DimUnit}"
+                                                      IsEnabled="{Binding IsOfficeEditable}" />
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="6">
+                                            <TextBlock Text="{res:Loc Key=Detail_Quantity}" Margin="0,0,0,2" />
+                                            <TextBox Text="{Binding QuantityInput, UpdateSourceTrigger=PropertyChanged}" IsEnabled="{Binding IsOfficeEditable}" />
+                                        </StackPanel>
+                                    </Grid>
+
+                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                                        <TextBlock Text="{res:Loc Key=Detail_AreaPreview}" Margin="0,0,6,0" />
+                                        <TextBlock Text="{Binding AreaPreviewText}" FontWeight="Bold" Foreground="{DynamicResource StampAccentBrush}" />
+                                    </StackPanel>
+
+                                    <StackPanel Visibility="{Binding IsManualPathEditable, Converter={StaticResource BoolToVis}}" Margin="0,0,0,6">
+                                        <TextBlock Text="{res:Loc Key=Detail_ManualPath}" Margin="0,0,0,2" />
+                                        <TextBox Text="{Binding ManualFileRelPath, UpdateSourceTrigger=PropertyChanged}" />
+                                    </StackPanel>
+
+                                    <TextBlock Text="{res:Loc Key=Detail_PostProcesses}" Margin="0,0,0,4" />
+                                    <ItemsControl ItemsSource="{Binding PostProcessSelections}" Margin="0,0,0,6">
+                                        <ItemsControl.ItemsPanel>
+                                            <ItemsPanelTemplate>
+                                                <WrapPanel />
+                                            </ItemsPanelTemplate>
+                                        </ItemsControl.ItemsPanel>
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <CheckBox Content="{Binding Name}"
+                                                          IsChecked="{Binding IsSelected}"
+                                                          IsEnabled="{Binding RelativeSource={RelativeSource AncestorType=Window}, Path=DataContext.Detail.IsOfficeEditable}"
+                                                          Margin="0,0,10,4" />
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+
+                                    <TextBlock Text="{res:Loc Key=Detail_Notes}" Margin="0,0,0,2" />
+                                    <TextBox Text="{Binding Notes, UpdateSourceTrigger=PropertyChanged}"
+                                             IsEnabled="{Binding IsOfficeEditable}"
+                                             Height="48"
+                                             TextWrapping="Wrap"
+                                             Margin="0,0,0,8" />
+
+                                    <WrapPanel Margin="0,0,0,10">
+                                        <Button Content="{res:Loc Key=Btn_SaveOrder}" Style="{StaticResource PrimaryButton}" IsEnabled="{Binding CanSavePatch}" Click="OnSaveOrderClick" Margin="0,0,6,6" />
+                                        <Button Content="{res:Loc Key=Btn_Publish}" Style="{StaticResource SuccessButton}" IsEnabled="{Binding CanPublish}" Click="OnPublishOrderClick" Margin="0,0,6,6" />
+                                        <Button Content="{res:Loc Key=Btn_Duplicate}" IsEnabled="{Binding CanDuplicate}" Click="OnDuplicateOrderClick" Margin="0,0,6,6" />
+                                        <Button Content="{res:Loc Key=Btn_ReplaceFile}" IsEnabled="{Binding CanReplaceFile}" Click="OnReplaceFileClick" Margin="0,0,6,6" />
+                                        <Button Content="{res:Loc Key=Btn_ChangePrinter}" IsEnabled="{Binding CanChangePrinter}" Click="OnChangePrinterClick" Margin="0,0,6,6" />
+                                        <Button Content="{res:Loc Key=Btn_CompleteOnBehalf}" IsEnabled="{Binding CanComplete}" Click="OnCompleteOnBehalfClick" Margin="0,0,6,6" />
+                                        <Button Content="{res:Loc Key=Btn_Reopen}" IsEnabled="{Binding CanReopen}" Click="OnReopenOrderClick" Margin="0,0,6,6" />
+                                        <Button Content="{res:Loc Key=Btn_CancelOrder}" Style="{StaticResource DangerButton}" IsEnabled="{Binding CanCancel}" Click="OnCancelOrderClick" Margin="0,0,6,6" />
+                                        <Button Content="{res:Loc Key=Btn_SoftDelete}" Style="{StaticResource DangerButton}" IsEnabled="{Binding CanSoftDelete}" Click="OnSoftDeleteOrderClick" Margin="0,0,6,6" />
+                                    </WrapPanel>
+
+                                    <TextBlock Text="{res:Loc Key=Detail_VersionsHistory}" FontWeight="SemiBold" Margin="0,0,0,4" />
+                                    <ItemsControl ItemsSource="{Binding FileVersions}" Margin="0,0,0,8">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <TextBlock FontSize="11" TextWrapping="Wrap">
+                                                    <Run Text="{Binding VersionLabel, Mode=OneWay}" FontWeight="SemiBold" />
+                                                    <Run Text=" - " />
+                                                    <Run Text="{Binding FileName, Mode=OneWay}" />
+                                                    <Run Text=" (" />
+                                                    <Run Text="{Binding PublishedAtText, Mode=OneWay}" />
+                                                    <Run Text=")" />
+                                                </TextBlock>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+
+                                    <TextBlock Text="{res:Loc Key=Detail_EventsHistory}" FontWeight="SemiBold" Margin="0,0,0,4" />
+                                    <ItemsControl ItemsSource="{Binding Events}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <TextBlock FontSize="11" TextWrapping="Wrap" Margin="0,0,0,3">
+                                                    <Run Text="{Binding TimestampText, Mode=OneWay}" />
+                                                    <Run Text=" | " />
+                                                    <Run Text="{Binding EventLabel, Mode=OneWay}" FontWeight="SemiBold" />
+                                                    <Run Text=" | " />
+                                                    <Run Text="{Binding ActorDisplay, Mode=OneWay}" />
+                                                    <Run Text=" | " />
+                                                    <Run Text="{Binding ReasonDisplay, Mode=OneWay}" />
+                                                </TextBlock>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </StackPanel>
+                            </ScrollViewer>
+                        </Border>
+                    </Grid>
+                </DockPanel>
+            </TabItem>
+
+            <!-- Tab 2: Monthly Reports & Excel Export -->
+            <TabItem Header="{res:Loc Key=Tab_Reports}">
+                <DockPanel Margin="10">
+                    <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,10">
+                        <TextBlock Text="{res:Loc Key=Report_YearMonth}" VerticalAlignment="Center" Margin="0,0,6,0" />
+                        <TextBox Text="{Binding ReportYearMonth, UpdateSourceTrigger=PropertyChanged}" Width="100" Margin="0,0,8,0" />
+                        <Button Content="{res:Loc Key=Btn_Refresh}" Click="OnRefreshReportsClick" Margin="0,0,8,0" />
+                        <Button Content="{res:Loc Key=Btn_FinalizeMonth}" Style="{StaticResource PrimaryButton}" Click="OnFinalizeReportClick" Margin="0,0,8,0" />
+                        <Button Content="{res:Loc Key=Btn_ExportMonthXlsx}" Style="{StaticResource SuccessButton}" Click="OnExportSelectedReportXlsxClick" />
+                    </StackPanel>
+
+                    <Border DockPanel.Dock="Top"
+                            Visibility="{Binding HasAnyPostFinalizeDivergence, Converter={StaticResource BoolToVis}}"
+                            Background="{DynamicResource AlertRowBgBrush}"
+                            BorderBrush="{DynamicResource StampAlertBrush}"
+                            BorderThickness="1"
+                            Padding="10"
+                            Margin="0,0,0,10">
+                        <TextBlock Text="{res:Loc Key=Report_PostFinalizeAlert}" Foreground="{DynamicResource StampAlertBrush}" FontWeight="SemiBold" />
+                    </Border>
+
+                    <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,10">
+                        <TextBlock Text="{res:Loc Key=Report_LiveTotalOrders}" Margin="0,0,6,0" />
+                        <TextBlock Text="{Binding LiveTotalOrders}" FontWeight="Bold" Margin="0,0,24,0" />
+                        <TextBlock Text="{res:Loc Key=Report_LiveTotalArea}" Margin="0,0,6,0" />
+                        <TextBlock Text="{Binding LiveTotalAreaM2Text}" FontWeight="Bold" Foreground="{DynamicResource StampAccentBrush}" />
+                    </StackPanel>
+
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="180" />
+                            <RowDefinition Height="10" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+                        <DataGrid Grid.Row="0"
+                                  ItemsSource="{Binding MonthlyReports}"
+                                  SelectedItem="{Binding SelectedReport, Mode=TwoWay}"
+                                  IsReadOnly="True"
+                                  SelectionMode="Single">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="{res:Loc Key=Report_Revision}" Binding="{Binding RevisionText}" Width="90" />
+                                <DataGridTextColumn Header="{res:Loc Key=Report_CreatedBy}" Binding="{Binding CreatedByDisplay}" Width="160" />
+                                <DataGridTextColumn Header="{res:Loc Key=Report_LiveTotalOrders}" Binding="{Binding TotalOrders}" Width="140" />
+                                <DataGridTextColumn Header="{res:Loc Key=Report_LiveTotalArea}" Binding="{Binding TotalAreaM2Text}" Width="140" />
+                                <DataGridTextColumn Header="{res:Loc Key=Report_CreatedAt}" Binding="{Binding CreatedAtText}" Width="150" />
+                                <DataGridTextColumn Header="{res:Loc Key=Report_DivergenceFlag}" Binding="{Binding DivergenceText}" Width="200" />
+                            </DataGrid.Columns>
+                        </DataGrid>
+
+                        <DataGrid Grid.Row="2" ItemsSource="{Binding LiveReportItems}" IsReadOnly="True">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="{res:Loc Key=Col_Code}" Binding="{Binding OrderCode}" Width="125" />
+                                <DataGridTextColumn Header="{res:Loc Key=Col_Customer}" Binding="{Binding CustomerName}" Width="150" />
+                                <DataGridTextColumn Header="{res:Loc Key=Col_Performer}" Binding="{Binding PerformerDisplay}" Width="120" />
+                                <DataGridTextColumn Header="{res:Loc Key=Col_Printer}" Binding="{Binding PrinterName}" Width="120" />
+                                <DataGridTextColumn Header="{res:Loc Key=Col_Material}" Binding="{Binding MaterialName}" Width="120" />
+                                <DataGridTextColumn Header="{res:Loc Key=Col_Dimensions}" Binding="{Binding DimensionsText}" Width="120" />
+                                <DataGridTextColumn Header="{res:Loc Key=Col_Quantity}" Binding="{Binding Quantity}" Width="60" />
+                                <DataGridTextColumn Header="{res:Loc Key=Col_AreaM2}" Binding="{Binding AreaM2Text}" Width="100" />
+                                <DataGridTextColumn Header="{res:Loc Key=Excel_ColCompletedAt}" Binding="{Binding DoneAtText}" Width="140" />
+                            </DataGrid.Columns>
+                        </DataGrid>
+                    </Grid>
+                </DockPanel>
+            </TabItem>
+
+            <!-- Tab 3: Admin Catalogs, Matrix, Settings & Session Revocation -->
+            <TabItem Header="{res:Loc Key=Tab_Admin}">
+                <ScrollViewer Margin="10" DataContext="{Binding Admin}">
+                    <StackPanel>
+                        <Border Visibility="{Binding IsManager, Converter={StaticResource InvBoolToVis}}"
+                                Background="{DynamicResource StubSurfaceBrush}"
+                                BorderBrush="{DynamicResource StampAlertBrush}"
+                                BorderThickness="1"
+                                Padding="10"
+                                Margin="0,0,0,10">
+                            <TextBlock Text="{res:Loc Key=Admin_AccessDenied}" Foreground="{DynamicResource StampAlertBrush}" FontWeight="SemiBold" />
+                        </Border>
+
+                        <StackPanel IsEnabled="{Binding IsManager}">
+                            <GroupBox Header="{res:Loc Key=Admin_Printers}" Margin="0,0,0,10">
+                                <StackPanel>
+                                    <WrapPanel Margin="0,0,0,8">
+                                        <TextBox Text="{Binding NewPrinterCode, UpdateSourceTrigger=PropertyChanged}" Width="110" Margin="0,0,6,0" ToolTip="{res:Loc Key=Admin_PrinterCode}" />
+                                        <TextBox Text="{Binding NewPrinterName, UpdateSourceTrigger=PropertyChanged}" Width="180" Margin="0,0,6,0" ToolTip="{res:Loc Key=Admin_PrinterName}" />
+                                        <TextBox Text="{Binding NewPrinterMaxWidth, UpdateSourceTrigger=PropertyChanged}" Width="90" Margin="0,0,6,0" ToolTip="{res:Loc Key=Admin_PrinterMaxWidth}" />
+                                        <Button Content="{res:Loc Key=Admin_AddItem}" Style="{StaticResource PrimaryButton}" Click="OnAddPrinterClick" />
+                                    </WrapPanel>
+                                    <DataGrid ItemsSource="{Binding Printers}" Height="140" IsReadOnly="True">
+                                        <DataGrid.Columns>
+                                            <DataGridTextColumn Header="{res:Loc Key=Admin_PrinterCode}" Binding="{Binding Code}" Width="120" />
+                                            <DataGridTextColumn Header="{res:Loc Key=Admin_PrinterName}" Binding="{Binding Name}" Width="180" />
+                                            <DataGridTextColumn Header="{res:Loc Key=Admin_PrinterMaxWidth}" Binding="{Binding MaxWidthMm}" Width="110" />
+                                            <DataGridCheckBoxColumn Header="{res:Loc Key=Admin_Active}" Binding="{Binding Active}" Width="80" />
+                                            <DataGridTemplateColumn Width="110">
+                                                <DataGridTemplateColumn.CellTemplate>
+                                                    <DataTemplate>
+                                                        <Button Content="{res:Loc Key=Admin_UpdateItem}" Click="OnTogglePrinterClick" />
+                                                    </DataTemplate>
+                                                </DataGridTemplateColumn.CellTemplate>
+                                            </DataGridTemplateColumn>
+                                        </DataGrid.Columns>
+                                    </DataGrid>
+                                </StackPanel>
+                            </GroupBox>
+
+                            <Grid Margin="0,0,0,10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="10" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <GroupBox Grid.Column="0" Header="{res:Loc Key=Admin_Materials}">
+                                    <StackPanel>
+                                        <WrapPanel Margin="0,0,0,8">
+                                            <TextBox Text="{Binding NewMaterialName, UpdateSourceTrigger=PropertyChanged}" Width="180" Margin="0,0,6,0" />
+                                            <Button Content="{res:Loc Key=Admin_AddItem}" Click="OnAddMaterialClick" />
+                                        </WrapPanel>
+                                        <DataGrid ItemsSource="{Binding Materials}" Height="130" IsReadOnly="True">
+                                            <DataGrid.Columns>
+                                                <DataGridTextColumn Header="{res:Loc Key=Admin_ItemName}" Binding="{Binding Name}" Width="180" />
+                                                <DataGridCheckBoxColumn Header="{res:Loc Key=Admin_Active}" Binding="{Binding Active}" Width="75" />
+                                                <DataGridTemplateColumn Width="100">
+                                                    <DataGridTemplateColumn.CellTemplate>
+                                                        <DataTemplate>
+                                                            <Button Content="{res:Loc Key=Admin_UpdateItem}" Click="OnToggleMaterialClick" />
+                                                        </DataTemplate>
+                                                    </DataGridTemplateColumn.CellTemplate>
+                                                </DataGridTemplateColumn>
+                                            </DataGrid.Columns>
+                                        </DataGrid>
+                                    </StackPanel>
+                                </GroupBox>
+                                <GroupBox Grid.Column="2" Header="{res:Loc Key=Admin_PostProcesses}">
+                                    <StackPanel>
+                                        <WrapPanel Margin="0,0,0,8">
+                                            <TextBox Text="{Binding NewPostProcessName, UpdateSourceTrigger=PropertyChanged}" Width="180" Margin="0,0,6,0" />
+                                            <Button Content="{res:Loc Key=Admin_AddItem}" Click="OnAddPostProcessClick" />
+                                        </WrapPanel>
+                                        <DataGrid ItemsSource="{Binding PostProcesses}" Height="130" IsReadOnly="True">
+                                            <DataGrid.Columns>
+                                                <DataGridTextColumn Header="{res:Loc Key=Admin_ItemName}" Binding="{Binding Name}" Width="180" />
+                                                <DataGridCheckBoxColumn Header="{res:Loc Key=Admin_Active}" Binding="{Binding Active}" Width="75" />
+                                                <DataGridTemplateColumn Width="100">
+                                                    <DataGridTemplateColumn.CellTemplate>
+                                                        <DataTemplate>
+                                                            <Button Content="{res:Loc Key=Admin_UpdateItem}" Click="OnTogglePostProcessClick" />
+                                                        </DataTemplate>
+                                                    </DataGridTemplateColumn.CellTemplate>
+                                                </DataGridTemplateColumn>
+                                            </DataGrid.Columns>
+                                        </DataGrid>
+                                    </StackPanel>
+                                </GroupBox>
+                            </Grid>
+
+                            <GroupBox Header="{res:Loc Key=Admin_Compatibility}" Margin="0,0,0,10">
+                                <StackPanel>
+                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                                        <ComboBox ItemsSource="{Binding Printers}"
+                                                  SelectedItem="{Binding SelectedCompatPrinter}"
+                                                  DisplayMemberPath="Name"
+                                                  Width="220"
+                                                  SelectionChanged="OnCompatPrinterChanged"
+                                                  Margin="0,0,8,0" />
+                                        <Button Content="{res:Loc Key=Admin_SaveMatrix}" Style="{StaticResource PrimaryButton}" Click="OnSaveCompatMatrixClick" />
+                                    </StackPanel>
+                                    <ItemsControl ItemsSource="{Binding CompatMaterialChoices}">
+                                        <ItemsControl.ItemsPanel>
+                                            <ItemsPanelTemplate>
+                                                <WrapPanel />
+                                            </ItemsPanelTemplate>
+                                        </ItemsControl.ItemsPanel>
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <CheckBox Content="{Binding Name}" IsChecked="{Binding IsSelected}" Margin="0,0,14,4" />
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </StackPanel>
+                            </GroupBox>
+
+                            <GroupBox Header="{res:Loc Key=Admin_RetentionDays}" Margin="0,0,0,10">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBox Text="{Binding FileRetentionDaysText, UpdateSourceTrigger=PropertyChanged}" Width="80" Margin="0,0,8,0" />
+                                    <Button Content="{res:Loc Key=Admin_SaveSettings}" Style="{StaticResource PrimaryButton}" Click="OnSaveRetentionClick" />
+                                </StackPanel>
+                            </GroupBox>
+
+                            <GroupBox Header="{res:Loc Key=Admin_Sessions}">
+                                <StackPanel>
+                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                                        <Button Content="{res:Loc Key=Btn_Refresh}" Click="OnRefreshAdminClick" Margin="0,0,8,0" />
+                                        <Button Content="{res:Loc Key=Admin_RevokeAllSessions}" Style="{StaticResource DangerButton}" Click="OnRevokeAllSessionsClick" />
+                                    </StackPanel>
+                                    <DataGrid ItemsSource="{Binding Sessions}" Height="180" IsReadOnly="True">
+                                        <DataGrid.Columns>
+                                            <DataGridTextColumn Header="{res:Loc Key=Login_Username}" Binding="{Binding Username}" Width="110" />
+                                            <DataGridTextColumn Header="{res:Loc Key=Col_Performer}" Binding="{Binding DisplayName}" Width="150" />
+                                            <DataGridTextColumn Header="{res:Loc Key=Col_Status}" Binding="{Binding RoleText}" Width="120" />
+                                            <DataGridTextColumn Header="{res:Loc Key=Login_DeviceId}" Binding="{Binding DeviceId}" Width="110" />
+                                            <DataGridTextColumn Header="{res:Loc Key=Report_CreatedAt}" Binding="{Binding CreatedAtText}" Width="125" />
+                                            <DataGridTextColumn Header="{res:Loc Key=Admin_RevokeSession}" Binding="{Binding RevokedInfoText}" Width="150" />
+                                            <DataGridTemplateColumn Width="120">
+                                                <DataGridTemplateColumn.CellTemplate>
+                                                    <DataTemplate>
+                                                        <Button Content="{res:Loc Key=Admin_RevokeSession}" IsEnabled="{Binding IsActive}" Click="OnRevokeSessionClick" />
+                                                    </DataTemplate>
+                                                </DataGridTemplateColumn.CellTemplate>
+                                            </DataGridTemplateColumn>
+                                        </DataGrid.Columns>
+                                    </DataGrid>
+                                </StackPanel>
+                            </GroupBox>
+                        </StackPanel>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+        </TabControl>
+    </DockPanel>
+</Window>

@@ -1,0 +1,25 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Color x:Key="PaperBg">#181A1F</Color>
+    <Color x:Key="ReceiptSurface">#22252C</Color>
+    <Color x:Key="StubSurface">#2A2E37</Color>
+    <Color x:Key="RuleBorder">#3D4350</Color>
+    <Color x:Key="InkPrimary">#F2EFE9</Color>
+    <Color x:Key="InkMuted">#B8B3A8</Color>
+    <Color x:Key="StampAccent">#6EA8DF</Color>
+    <Color x:Key="StampAlert">#E07A72</Color>
+    <Color x:Key="StampOk">#69B88F</Color>
+    <Color x:Key="AlertRowBg">#3B2324</Color>
+
+    <SolidColorBrush x:Key="PaperBgBrush" Color="{StaticResource PaperBg}" />
+    <SolidColorBrush x:Key="ReceiptSurfaceBrush" Color="{StaticResource ReceiptSurface}" />
+    <SolidColorBrush x:Key="StubSurfaceBrush" Color="{StaticResource StubSurface}" />
+    <SolidColorBrush x:Key="RuleBorderBrush" Color="{StaticResource RuleBorder}" />
+    <SolidColorBrush x:Key="InkPrimaryBrush" Color="{StaticResource InkPrimary}" />
+    <SolidColorBrush x:Key="InkMutedBrush" Color="{StaticResource InkMuted}" />
+    <SolidColorBrush x:Key="StampAccentBrush" Color="{StaticResource StampAccent}" />
+    <SolidColorBrush x:Key="StampAlertBrush" Color="{StaticResource StampAlert}" />
+    <SolidColorBrush x:Key="StampOkBrush" Color="{StaticResource StampOk}" />
+    <SolidColorBrush x:Key="AlertRowBgBrush" Color="{StaticResource AlertRowBg}" />
+    <SolidColorBrush x:Key="InverseInkBrush" Color="#181A1F" />
+</ResourceDictionary>
