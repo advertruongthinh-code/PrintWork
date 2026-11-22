@@ -1023,7 +1023,7 @@ async fn cuj4_reports_post_finalize_flags_and_xlsx_formula_protection() {
     let mut xml_all = String::new();
     for i in 0..archive.len() {
         let mut f = must(archive.by_index(i), "zip entry");
-        if f.name().ends_with(".xml") {
+        if must(f.name(), "zip entry name").ends_with(".xml") {
             let _ = f.read_to_string(&mut xml_all);
         }
     }
