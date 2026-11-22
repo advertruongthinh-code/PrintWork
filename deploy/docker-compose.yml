@@ -1,0 +1,19 @@
+services:
+  printwork-server:
+    container_name: printwork-server
+    image: printwork-server:${APP_VERSION:?APP_VERSION must be pinned}
+    user: "${PRINTWORK_UID:?PRINTWORK_UID must be set}:${PRINTWORK_GID:?PRINTWORK_GID must be set}"
+    restart: unless-stopped
+    mem_limit: 512m
+    network_mode: host
+    extra_hosts:
+      - "NAS.adver-tt.local:127.0.0.1"
+    env_file:
+      - .env
+    volumes:
+      - /volume1:/mnt/volume1
+      - /volume1/Setup/PrintWork/data:/data
+      - /volume1/Setup/PrintWork/backup:/backup
+      - /volume1/Setup/PrintWork/updates:/updates:ro
+      - /volume1/Setup/PrintWork/secrets:/secrets:ro
+      - /volume1/Setup/PrintWork/config/krb5.conf:/etc/krb5.conf:ro
