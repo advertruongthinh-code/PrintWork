@@ -35,11 +35,11 @@ Tài liệu quy tắc hợp nhất duy nhất cho Google Antigravity trên `E:\P
 
 **Thứ tự ưu tiên khi mâu thuẫn:** Lệnh trực tiếp của owner trong phiên > File này > `docs/domain.md` và living specs đã duyệt > suy luận của agent (phải nói rõ là suy luận).
 
-- **Tự làm:** Đọc/sửa/tạo file trong `E:\PrintWork` đúng phạm vi SSoT; chạy build/test/verify; commit và push gọn lên `origin/main` sau khi đạt gate.
+- **Tự làm:** Đọc/sửa/tạo file trong `E:\PrintWork` đúng phạm vi SSoT; chạy build/test/verify; tạo nhánh ngắn, commit, đẩy nhánh và mở Pull Request vào `main` (chỉ merge sau khi `CI Gate` xanh).
 - **Phải hỏi owner trước:** Xóa thư mục lớn hoặc dữ liệu chưa backup/tag; sửa file ngoài `E:\PrintWork`; cài package hoặc đổi version tool/provider/model; đổi phạm vi nghiệp vụ hoặc quy tắc; gọi dịch vụ tốn tiền.
 - **Cấm tuyệt đối:**
   1. Không đọc, in, commit hoặc gửi ra ngoài credential, token, khóa API, `.env`, `*.keytab`, database thật hoặc dữ liệu khách hàng thật.
-  2. Không sửa lịch sử Git đã push; không tạo PR lẻ tẻ (làm gọn trên `main`, chỉ mở PR khi owner yêu cầu cho đợt lớn).
+  2. Không sửa lịch sử Git đã push; không push thẳng lên `main` (mọi thay đổi vào `main` phải đi qua Pull Request đạt `CI Gate`).
   3. Không viết application code trước khi có design được owner duyệt.
   4. Không dùng emoji trong mọi nội dung.
 - **Hai mức plan:**
@@ -57,9 +57,10 @@ Tài liệu quy tắc hợp nhất duy nhất cho Google Antigravity trên `E:\P
 ## 6. Đánh số phiên bản (SemVer), CI/CD và Gate
 
 - **SemVer `vX.Y.Z`:** `MAJOR` cho thay đổi phá tương thích (bắt buộc nâng `min_supported_version`); `MINOR` cho tính năng mới tương thích ngược; `PATCH` cho sửa lỗi/vá bảo mật; `vX.Y.Z-rc.N` cho bản thử nghiệm (không đẩy lên kênh xưởng). Giữ 1 nguồn phiên bản duy nhất (`VERSION` ở gốc repo) đồng bộ Git tag, server image (`printwork-server:X.Y.Z`, cấm `:latest`/`:test` ở production), bộ cài client và `GET /api/version`.
-- **CI/CD (không tạo PR lẻ tẻ):**
-  - **CI trên mọi push lên `main`:** Chạy cùng bộ kiểm chứng tự động của `verify.ps1` (SSoT, không emoji, tiếng Anh trong code, LF migration, build/lint/test). Nếu `main` đỏ CI, ưu tiên số 1 là sửa xanh hoặc revert trước khi làm tính năng mới.
-  - **CD/Release khi gắn tag `vX.Y.Z`:** Build và gắn version cho server + bộ cài Windows (Win 7/10/11), tạo checksum `SHA-256` và GitHub Release kèm changelog tiếng Việt phục vụ check update.
+- **CI/CD (bắt buộc Pull Request vào `main`):**
+  - **CI trên mọi Pull Request và push lên `main` ([ci.yml](.github/workflows/ci.yml)):** Chạy `verify.ps1 -Scope Repo`, quét bí mật `gitleaks`, kiểm cú pháp `actionlint`, chạy theo vùng thay đổi (`verify.ps1 -Scope Server` trên Linux, smoke test Docker `/api/health`, `verify.ps1 -Scope Client` trên Windows, biên dịch thử bộ cài Inno Setup) và gộp vào 1 check bắt buộc **`CI Gate`**. Nếu `main` đỏ CI, ưu tiên số 1 là sửa xanh hoặc revert qua PR mới.
+  - **Quét bảo mật hàng tuần ([security-weekly.yml](.github/workflows/security-weekly.yml)):** Quét toàn lịch sử Git bằng `gitleaks`, `cargo audit` và kiểm tra lỗ hổng NuGet.
+  - **CD/Release khi gắn tag `vX.Y.Z` ([release.yml](.github/workflows/release.yml)):** Cấm bỏ qua ngầm; smoke test container `/api/health`; build và ký bộ cài Windows (`SHA-256` + `RSA-SHA256`) kèm tự đối chiếu chữ ký với khóa công khai trong client; xuất GitHub Release kèm checklist tiếng Việt triển khai lên `DS923+` (không tự động đẩy thẳng sang NAS).
 - **Gate cục bộ bắt buộc trước khi báo xong hoặc commit:**
   ```powershell
   pwsh -File scripts/tooling/verify.ps1

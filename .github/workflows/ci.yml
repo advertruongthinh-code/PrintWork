@@ -1,10 +1,10 @@
 name: PrintWork CI
 
 on:
-  push:
+  pull_request:
     branches:
       - main
-  pull_request:
+  push:
     branches:
       - main
   workflow_dispatch:
@@ -13,34 +13,383 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
-  server-and-repo:
+  repo-and-security:
     runs-on: ubuntu-latest
+    outputs:
+      run_server: ${{ steps.changes.outputs.run_server }}
+      run_docker: ${{ steps.changes.outputs.run_docker }}
+      run_client: ${{ steps.changes.outputs.run_client }}
+      run_installer: ${{ steps.changes.outputs.run_installer }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Detect changed areas and structural integrity
+        id: changes
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          CURRENT_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+
+          # Prevent silent skips if a directory exists without its build entry point.
+          if [ -d server ] && [ ! -f Cargo.toml ]; then
+            echo "::error::Directory 'server/' exists without root Cargo.toml."
+            exit 1
+          fi
+          if [ -d deploy ] && [ ! -f deploy/Dockerfile ]; then
+            echo "::error::Directory 'deploy/' exists without deploy/Dockerfile."
+            exit 1
+          fi
+          if [ -d client ] && [ ! -f client/PrintWork.sln ]; then
+            echo "::error::Directory 'client/' exists without client/PrintWork.sln."
+            exit 1
+          fi
+          if [ -d installer ] && [ ! -f installer/printwork-per-user.iss ]; then
+            echo "::error::Directory 'installer/' exists without installer/printwork-per-user.iss."
+            exit 1
+          fi
+
+          force_all=false
+          changed_files=""
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            force_all=true
+          elif [ "$EVENT_NAME" = "pull_request" ]; then
+            changed_files="$(git diff --name-only "${PR_BASE_SHA}...${PR_HEAD_SHA}")"
+          elif [ "$EVENT_NAME" = "push" ]; then
+            if [ -z "$PUSH_BEFORE" ] || [ "$PUSH_BEFORE" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "${PUSH_BEFORE}^{commit}" 2>/dev/null; then
+              force_all=true
+            else
+              changed_files="$(git diff --name-only "$PUSH_BEFORE" "$CURRENT_SHA")"
+            fi
+          fi
+
+          has_match() {
+            local pattern="$1"
+            printf '%s\n' "$changed_files" | grep -Eq "$pattern"
+          }
+
+          run_server=false
+          if [ -f Cargo.toml ]; then
+            if [ "$force_all" = true ] || has_match '^(Cargo\.toml|Cargo\.lock|server/|scripts/tooling/verify\.ps1|\.github/workflows/ci\.yml)'; then
+              run_server=true
+            fi
+          fi
+
+          run_docker=false
+          if [ -f deploy/Dockerfile ]; then
+            if [ "$force_all" = true ] || has_match '^(Cargo\.toml|Cargo\.lock|server/|deploy/|\.github/workflows/ci\.yml)'; then
+              run_docker=true
+            fi
+          fi
+
+          run_client=false
+          if [ -f client/PrintWork.sln ]; then
+            if [ "$force_all" = true ] || has_match '^(client/|scripts/tooling/verify\.ps1|\.github/workflows/ci\.yml)'; then
+              run_client=true
+            fi
+          fi
+
+          run_installer=false
+          if [ -f installer/printwork-per-user.iss ] && [ -f client/PrintWork.sln ]; then
+            if [ "$force_all" = true ] || has_match '^(client/|installer/|VERSION|\.github/workflows/ci\.yml)'; then
+              run_installer=true
+            fi
+          fi
+
+          {
+            echo "run_server=${run_server}"
+            echo "run_docker=${run_docker}"
+            echo "run_client=${run_client}"
+            echo "run_installer=${run_installer}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Verify repository conventions
+        shell: pwsh
+        run: pwsh -File scripts/tooling/verify.ps1 -Scope Repo
+
+      - name: Scan repository and commits for secrets (gitleaks)
+        shell: bash
+        env:
+          GITLEAKS_VERSION: "8.30.1"
+          GITLEAKS_SHA256: "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          CURRENT_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          archive="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          url="https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/${archive}"
+          curl -fsSL "$url" -o "${RUNNER_TEMP}/${archive}"
+          echo "${GITLEAKS_SHA256}  ${RUNNER_TEMP}/${archive}" | sha256sum --check -
+          mkdir -p "${RUNNER_TEMP}/bin"
+          tar -xzf "${RUNNER_TEMP}/${archive}" -C "${RUNNER_TEMP}/bin" gitleaks
+
+          "${RUNNER_TEMP}/bin/gitleaks" dir . --no-banner --redact
+
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            if [ "$PR_BASE_SHA" != "$PR_HEAD_SHA" ]; then
+              "${RUNNER_TEMP}/bin/gitleaks" git . --no-banner --redact --log-opts="${PR_BASE_SHA}..${PR_HEAD_SHA}"
+            fi
+          elif [ "$EVENT_NAME" = "push" ]; then
+            if [ -n "$PUSH_BEFORE" ] && [ "$PUSH_BEFORE" != "0000000000000000000000000000000000000000" ] && git cat-file -e "${PUSH_BEFORE}^{commit}" 2>/dev/null; then
+              if [ "$PUSH_BEFORE" != "$CURRENT_SHA" ]; then
+                "${RUNNER_TEMP}/bin/gitleaks" git . --no-banner --redact --log-opts="${PUSH_BEFORE}..${CURRENT_SHA}"
+              fi
+            else
+              "${RUNNER_TEMP}/bin/gitleaks" git . --no-banner --redact
+            fi
+          else
+            "${RUNNER_TEMP}/bin/gitleaks" git . --no-banner --redact
+          fi
+
+      - name: Lint GitHub Actions workflows (actionlint)
+        shell: bash
+        env:
+          ACTIONLINT_VERSION: "1.7.12"
+          ACTIONLINT_SHA256: "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8"
+        run: |
+          set -euo pipefail
+          archive="actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          url="https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/${archive}"
+          curl -fsSL "$url" -o "${RUNNER_TEMP}/${archive}"
+          echo "${ACTIONLINT_SHA256}  ${RUNNER_TEMP}/${archive}" | sha256sum --check -
+          mkdir -p "${RUNNER_TEMP}/bin"
+          tar -xzf "${RUNNER_TEMP}/${archive}" -C "${RUNNER_TEMP}/bin" actionlint
+          "${RUNNER_TEMP}/bin/actionlint" -color
+
+  server-linux:
+    runs-on: ubuntu-latest
+    needs: repo-and-security
+    if: needs.repo-and-security.outputs.run_server == 'true'
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Cache Cargo dependencies
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: cargo-linux-${{ hashFiles('Cargo.lock', 'Cargo.toml') }}
+          restore-keys: |
+            cargo-linux-
 
       - name: Install Linux dependencies for Rust server
         shell: bash
         run: |
-          if [ -f Cargo.toml ]; then
-            sudo apt-get update
-            sudo apt-get install -y libkrb5-dev clang libclang-dev pkg-config libsasl2-dev
-          fi
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y libkrb5-dev clang libclang-dev pkg-config libsasl2-dev
 
-      - name: Verify repository and server checks
+      - name: Verify Rust server checks
         shell: pwsh
-        run: pwsh -File scripts/tooling/verify.ps1 -Scope Repo,Server
+        run: pwsh -File scripts/tooling/verify.ps1 -Scope Server
 
-  client-and-repo:
-    runs-on: windows-latest
+  docker-smoke:
+    runs-on: ubuntu-latest
+    needs: repo-and-security
+    if: needs.repo-and-security.outputs.run_docker == 'true'
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
-      - name: Verify repository and client checks
+      - name: Build server Docker image and verify health endpoint
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker build -f deploy/Dockerfile -t printwork-server:ci-smoke .
+
+          smoke_dir="${RUNNER_TEMP}/pw-smoke"
+          mkdir -p "${smoke_dir}/data" "${smoke_dir}/dropzone" "${smoke_dir}/sanxuat" "${smoke_dir}/updates" "${smoke_dir}/secrets" "${smoke_dir}/config"
+          chmod -R a+rX "${smoke_dir}"
+          chmod 0777 "${smoke_dir}/data" "${smoke_dir}/dropzone" "${smoke_dir}/sanxuat"
+
+          printf '{}\n' > "${smoke_dir}/secrets/device-keys.json"
+          printf 'ci-smoke-placeholder\n' > "${smoke_dir}/secrets/ds923_smb_secret"
+          printf 'ci-smoke-placeholder\n' > "${smoke_dir}/secrets/workshop_probe_secret"
+          cp VERSION "${smoke_dir}/config/VERSION"
+          app_ver="$(tr -d '\r\n' < VERSION)"
+
+          container_name="pw-ci-smoke"
+          cleanup() {
+            docker rm -f "$container_name" >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+
+          docker run -d --name "$container_name" \
+            -p 127.0.0.1:18080:8080 \
+            -v "${smoke_dir}/data:/data" \
+            -v "${smoke_dir}/dropzone:/mnt/volume1/XuatFile" \
+            -v "${smoke_dir}/sanxuat:/mnt/volume1/SanXuat" \
+            -v "${smoke_dir}/updates:/updates:ro" \
+            -v "${smoke_dir}/secrets:/secrets:ro" \
+            -v "${smoke_dir}/config/VERSION:/app/VERSION:ro" \
+            -e PUBLIC_LISTEN_ADDR=0.0.0.0:8080 \
+            -e DATA_DIR=/data \
+            -e DROPZONE_DIR=/mnt/volume1/XuatFile \
+            -e SANXUAT_DIR=/mnt/volume1/SanXuat \
+            -e UPDATES_DIR=/updates \
+            -e DS923_SMB_HOST=127.0.0.1 \
+            -e DS923_SMB_USERNAME=printwork-svc \
+            -e DS923_SMB_SECRET_FILE=/secrets/ds923_smb_secret \
+            -e WORKSHOP_TAILSCALE_PROBE_TARGET=127.0.0.1 \
+            -e WORKSHOP_PROBE_USERNAME=printwork-probe \
+            -e WORKSHOP_PROBE_SECRET_FILE=/secrets/workshop_probe_secret \
+            -e DEVICE_KEYS_FILE=/secrets/device-keys.json \
+            -e AD_REALM=ADVER-TT.LOCAL \
+            -e AD_LDAP_URL=ldap://127.0.0.1:389 \
+            -e AD_BASE_DN=DC=adver-tt,DC=local \
+            -e MIN_SUPPORTED_VERSION="$app_ver" \
+            -e VERSION_FILE=/app/VERSION \
+            printwork-server:ci-smoke
+
+          for _ in $(seq 1 15); do
+            if curl -fsS http://127.0.0.1:18080/api/health; then
+              echo ""
+              exit 0
+            fi
+            sleep 1
+          done
+
+          echo "Container health check failed; container logs follow:" >&2
+          docker logs "$container_name" >&2 || true
+          exit 1
+
+  client-windows:
+    runs-on: windows-latest
+    needs: repo-and-security
+    if: needs.repo-and-security.outputs.run_client == 'true'
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Cache NuGet packages
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.nuget/packages
+          key: nuget-win-${{ hashFiles('**/*.csproj', '**/packages.lock.json') }}
+          restore-keys: |
+            nuget-win-
+
+      - name: Verify C# client checks
         shell: pwsh
-        run: pwsh -File scripts/tooling/verify.ps1 -Scope Repo,Client
+        run: pwsh -File scripts/tooling/verify.ps1 -Scope Client
+
+  installer-dryrun:
+    runs-on: windows-latest
+    needs: repo-and-security
+    if: needs.repo-and-security.outputs.run_installer == 'true'
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Cache NuGet packages
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.nuget/packages
+          key: nuget-win-${{ hashFiles('**/*.csproj', '**/packages.lock.json') }}
+          restore-keys: |
+            nuget-win-
+
+      - name: Compile x64 installer dry-run (unsigned)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ver = ([System.IO.File]::ReadAllText('VERSION')).Trim()
+
+          & dotnet build client/PrintWork.sln --configuration Release -p:Platform=x64 -p:TreatWarningsAsErrors=true -p:EnforceCodeStyleInBuild=true
+          if ($LASTEXITCODE -ne 0) { throw "dotnet build x64 Release failed ($LASTEXITCODE)" }
+
+          $iscc = Get-Command iscc -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source
+          if (-not $iscc) {
+            $defaultIscc = 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
+            if (Test-Path -LiteralPath $defaultIscc) {
+              $iscc = $defaultIscc
+            } else {
+              & choco install innosetup -y --no-progress
+              if ($LASTEXITCODE -ne 0) { throw 'Failed to install Inno Setup via choco.' }
+              $iscc = $defaultIscc
+            }
+          }
+
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          & $iscc "/DAppVersion=$ver" '/Odist' 'installer/printwork-per-user.iss'
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE" }
+
+          $exePath = Join-Path 'dist' "PrintWork-Setup-$ver-x64.exe"
+          if (-not (Test-Path -LiteralPath $exePath -PathType Leaf)) {
+            throw "Expected installer output not found: $exePath"
+          }
+          if ((Get-Item -LiteralPath $exePath).Length -le 0) {
+            throw "Installer output is empty: $exePath"
+          }
+          Write-Output "Dry-run installer verified: $exePath"
+
+  ci-gate:
+    name: CI Gate
+    runs-on: ubuntu-latest
+    if: always()
+    needs: [repo-and-security, server-linux, docker-smoke, client-windows, installer-dryrun]
+    env:
+      RES_REPO: ${{ needs.repo-and-security.result }}
+      RES_SERVER: ${{ needs.server-linux.result }}
+      RES_DOCKER: ${{ needs.docker-smoke.result }}
+      RES_CLIENT: ${{ needs.client-windows.result }}
+      RES_INSTALLER: ${{ needs.installer-dryrun.result }}
+    steps:
+      - name: Evaluate pipeline gate and write summary
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          {
+            echo "## PrintWork CI Gate"
+            echo ""
+            echo "| Job | Result |"
+            echo "| --- | --- |"
+            echo "| repo-and-security | ${RES_REPO} |"
+            echo "| server-linux | ${RES_SERVER} |"
+            echo "| docker-smoke | ${RES_DOCKER} |"
+            echo "| client-windows | ${RES_CLIENT} |"
+            echo "| installer-dryrun | ${RES_INSTALLER} |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          if [ "$RES_REPO" != "success" ]; then
+            echo "::error::repo-and-security failed with result '${RES_REPO}'."
+            exit 1
+          fi
+
+          for status in "$RES_SERVER" "$RES_DOCKER" "$RES_CLIENT" "$RES_INSTALLER"; do
+            if [ "$status" != "success" ] && [ "$status" != "skipped" ]; then
+              echo "::error::Downstream CI check failed with status '${status}'."
+              exit 1
+            fi
+          done
+
+          echo "CI Gate passed."
