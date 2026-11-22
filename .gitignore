@@ -4,6 +4,7 @@ node_modules/
 .pnpm-store/
 
 # Serena machine-local state
+.serena/.gitignore
 .serena/project.local.yml
 .serena/language-state.json
 .serena/restart-required.json

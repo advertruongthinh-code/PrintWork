@@ -1,0 +1,27 @@
+# Build, cache, and local tooling artifacts
+.git/
+.dev/
+.serena/
+.tooling/
+graphify-out/
+target/
+ref/
+scripts/provider-switch/
+**/bin/
+**/obj/
+packages/
+node_modules/
+dist/
+build/
+coverage/
+*.log
+
+# Secrets and runtime credentials
+.env
+.env.*
+*.keytab
+*.pem
+*.key
+
+# Superseded v0 design spec (avoid polluting v1.0 architecture queries)
+docs/designs/lenh-san-xuat-va-bao-cao.md
