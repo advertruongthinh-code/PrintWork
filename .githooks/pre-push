@@ -1,0 +1,10 @@
+#!/bin/sh
+# Block direct pushes to main; all changes must land through a Pull Request gated by CI Gate.
+protected="refs/heads/main"
+while read -r local_ref local_sha remote_ref remote_sha; do
+  if [ "$remote_ref" = "$protected" ]; then
+    echo "pre-push: direct push to main is blocked. Push a branch and open a Pull Request instead." >&2
+    exit 1
+  fi
+done
+exit 0

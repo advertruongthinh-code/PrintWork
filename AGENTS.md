@@ -61,6 +61,7 @@ Tài liệu quy tắc hợp nhất duy nhất cho Google Antigravity trên `E:\P
   - **CI trên mọi Pull Request và push lên `main` ([ci.yml](.github/workflows/ci.yml)):** Chạy `verify.ps1 -Scope Repo`, quét bí mật `gitleaks`, kiểm cú pháp `actionlint`, chạy theo vùng thay đổi (`verify.ps1 -Scope Server` trên Linux, smoke test Docker `/api/health`, `verify.ps1 -Scope Client` trên Windows, biên dịch thử bộ cài Inno Setup) và gộp vào 1 check bắt buộc **`CI Gate`**. Nếu `main` đỏ CI, ưu tiên số 1 là sửa xanh hoặc revert qua PR mới.
   - **Quét bảo mật hàng tuần ([security-weekly.yml](.github/workflows/security-weekly.yml)):** Quét toàn lịch sử Git bằng `gitleaks`, `cargo audit` và kiểm tra lỗ hổng NuGet.
   - **CD/Release khi gắn tag `vX.Y.Z` ([release.yml](.github/workflows/release.yml)):** Cấm bỏ qua ngầm; smoke test container `/api/health`; build và ký bộ cài Windows (`SHA-256` + `RSA-SHA256`) kèm tự đối chiếu chữ ký với khóa công khai trong client; xuất GitHub Release kèm checklist tiếng Việt triển khai lên `DS923+` (không tự động đẩy thẳng sang NAS).
+  - **Chốt chặn cục bộ cho kho Private Free:** Vì gói Private Free chưa có GitHub Ruleset, mọi máy làm việc bật hook phiên bản hóa `.githooks/pre-push` (chạy 1 lần: `git config core.hooksPath .githooks`) kết hợp `.agents/hooks/pre-tool-guard.ps1` (chặn đẩy thẳng `main`, `--no-verify` và sửa `core.hooksPath`); `verify.ps1` tự kiểm chứng cả hai.
 - **Gate cục bộ bắt buộc trước khi báo xong hoặc commit:**
   ```powershell
   pwsh -File scripts/tooling/verify.ps1
