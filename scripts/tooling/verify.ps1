@@ -147,9 +147,52 @@ try {
         }
       }
     }
+
+    # 7. Verify versioned .githooks/pre-push (LF) and self-test .agents/hooks/pre-tool-guard.ps1.
+    $prePushHook = Join-Path $root ".githooks\pre-push"
+    if (-not (Test-Path -LiteralPath $prePushHook -PathType Leaf)) {
+      throw "Missing versioned git hook: .githooks/pre-push"
+    }
+    $prePushBytes = [System.IO.File]::ReadAllBytes($prePushHook)
+    for ($i = 0; $i -lt ($prePushBytes.Length - 1); $i++) {
+      if ($prePushBytes[$i] -eq 13 -and $prePushBytes[$i + 1] -eq 10) {
+        throw "Git hook contains CRLF line endings: .githooks/pre-push"
+      }
+    }
+
+    $guardPath = Join-Path $root ".agents\hooks\pre-tool-guard.ps1"
+    if (-not (Test-Path -LiteralPath $guardPath -PathType Leaf)) {
+      throw "Missing agent safety guard script: .agents/hooks/pre-tool-guard.ps1"
+    }
+    $pwshExe = (Get-Process -Id $PID).Path
+    $guardArgs = @('-NoProfile')
+    if ($env:OS -eq 'Windows_NT') {
+      $guardArgs += @('-ExecutionPolicy', 'Bypass')
+    }
+    $guardArgs += @('-File', $guardPath)
+    $guardCases = @(
+      @{ Cmd = 'git push origin main'; Expected = 'deny' },
+      @{ Cmd = 'git push origin HEAD:main'; Expected = 'deny' },
+      @{ Cmd = 'git push -u origin refs/heads/main'; Expected = 'deny' },
+      @{ Cmd = 'git push --no-verify origin feature/x'; Expected = 'deny' },
+      @{ Cmd = 'git config core.hooksPath x'; Expected = 'deny' },
+      @{ Cmd = 'git push -u origin feature/x'; Expected = 'allow' },
+      @{ Cmd = 'git push -u origin chore/guard-protected-branch-push'; Expected = 'allow' }
+    )
+    foreach ($case in $guardCases) {
+      $payload = (@{ toolCall = @{ args = @{ CommandLine = $case.Cmd } } } | ConvertTo-Json -Compress)
+      $out = ($payload | & $pwshExe @guardArgs) | Out-String
+      if ($LASTEXITCODE -ne 0) {
+        throw "pre-tool-guard exited with $LASTEXITCODE for: $($case.Cmd)"
+      }
+      $actual = [string](($out | ConvertFrom-Json).decision)
+      if ($actual -ne $case.Expected) {
+        throw "pre-tool-guard self-test failed for: $($case.Cmd) (expected $($case.Expected), got $actual)"
+      }
+    }
   }
 
-  # 6. Run Rust fmt, clippy (including production unwrap/expect ban), and tests when Cargo.toml exists.
+  # 8. Run Rust fmt, clippy (including production unwrap/expect ban), and tests when Cargo.toml exists.
   if ($runServer -and (Test-Path -LiteralPath (Join-Path $root "Cargo.toml"))) {
     & cargo fmt --all -- --check
     if ($LASTEXITCODE -ne 0) {
@@ -172,7 +215,7 @@ try {
     }
   }
 
-  # 7. Run C# Release build (warnings as errors) and tests when .sln or .csproj exists.
+  # 9. Run C# Release build (warnings as errors) and tests when .sln or .csproj exists.
   if ($runClient) {
     $slnFiles = @($repoFiles | Where-Object { $_ -match '\.sln$' })
     $csprojFiles = @($repoFiles | Where-Object { $_ -match '\.csproj$' })

@@ -18,3 +18,4 @@ LICENSE text eol=lf
 .gitignore text eol=lf
 .gitattributes text eol=lf
 .graphifyignore text eol=lf
+.githooks/* text eol=lf

@@ -25,10 +25,11 @@ Yêu cầu tối thiểu: Git và PowerShell 7 (`pwsh`).
 ```powershell
 git clone https://github.com/advertruongthinh-code/PrintWork.git PrintWork
 cd PrintWork
+git config core.hooksPath .githooks
 pwsh -File scripts/tooling/verify.ps1
 ```
 
-Có thể truyền tham số `-Scope` (`All`, `Repo`, `Server`, `Client`) để chạy riêng từng phần trên CI Linux hoặc Windows. Gate kiểm chứng đạt khi `verify.ps1` trả về `exit 0`.
+Lệnh `git config core.hooksPath .githooks` kích hoạt hook `.githooks/pre-push` để chặn đẩy thẳng lên nhánh `main` từ máy làm việc (mọi thay đổi đi qua Pull Request). Có thể truyền tham số `-Scope` (`All`, `Repo`, `Server`, `Client`) để chạy riêng từng phần trên CI Linux hoặc Windows. Gate kiểm chứng đạt khi `verify.ps1` trả về `exit 0`.
 
 ## Quy ước ngôn ngữ trên GitHub
 
