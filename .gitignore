@@ -72,3 +72,6 @@ goldfish_review_report.md
 
 # Standalone desktop tools; outside the PrintWork product and Git lifecycle.
 /scripts/provider-switch/
+
+# Locally installed third-party project agent skills (keep .agents/hooks* tracked)
+.agents/skills/
