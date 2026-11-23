@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -35,9 +36,11 @@ namespace PrintWork.Core.Services
 
     public sealed class ClientConfig
     {
-        public const string DefaultServerBaseUrl = "https://printwork.nas-adver-tt-hq.synology.me";
+        public const string DefaultServerBaseUrl = "https://nas-hq.taila9d995.ts.net";
 
         public string ServerBaseUrl { get; set; } = DefaultServerBaseUrl;
+        public string PinnedCertHost { get; set; } = string.Empty;
+        public string PinnedCertSha256 { get; set; } = string.Empty;
         public string DeviceId { get; set; } = LocalConfigStore.SanitizeDeviceId(Environment.MachineName);
         public string WorkshopUncRoot { get; set; } = @"\\192.168.1.10\SanXuat";
         public string EventsTransport { get; set; } = "sse";
@@ -79,6 +82,8 @@ namespace PrintWork.Core.Services
             LogsDirectory = Path.Combine(BaseDirectory, "logs");
             ConfigPath = Path.Combine(BaseDirectory, "config.json");
             UiPrefsPath = Path.Combine(BaseDirectory, "ui_prefs.json");
+            LastOperatorSessionPath = Path.Combine(BaseDirectory, "last_operator_session.txt");
+            CatalogsCachePath = Path.Combine(BaseDirectory, "catalogs_cache.json");
         }
 
         public string BaseDirectory { get; }
@@ -86,6 +91,8 @@ namespace PrintWork.Core.Services
         public string LogsDirectory { get; }
         public string ConfigPath { get; }
         public string UiPrefsPath { get; }
+        public string LastOperatorSessionPath { get; }
+        public string CatalogsCachePath { get; }
 
         public ClientConfig LoadConfig()
         {
@@ -93,6 +100,16 @@ namespace PrintWork.Core.Services
             cfg.ServerBaseUrl = TryNormalizeBaseUrl(cfg.ServerBaseUrl, out string normalizedUrl)
                 ? normalizedUrl
                 : ClientConfig.DefaultServerBaseUrl;
+            if (TryNormalizeCertPin(cfg.PinnedCertHost, cfg.PinnedCertSha256, out string normHost, out string normSha))
+            {
+                cfg.PinnedCertHost = normHost;
+                cfg.PinnedCertSha256 = normSha;
+            }
+            else
+            {
+                cfg.PinnedCertHost = string.Empty;
+                cfg.PinnedCertSha256 = string.Empty;
+            }
             cfg.DeviceId = SanitizeDeviceId(string.IsNullOrWhiteSpace(cfg.DeviceId)
                 ? Environment.MachineName
                 : cfg.DeviceId);
@@ -117,7 +134,13 @@ namespace PrintWork.Core.Services
             {
                 throw new ArgumentException("ServerBaseUrl must use HTTPS or localhost HTTP.");
             }
+            if (!TryNormalizeCertPin(config.PinnedCertHost, config.PinnedCertSha256, out string normHost, out string normSha))
+            {
+                throw new ArgumentException("Pinned certificate host and SHA-256 must both be valid or both be empty.");
+            }
             config.ServerBaseUrl = normalizedUrl;
+            config.PinnedCertHost = normHost;
+            config.PinnedCertSha256 = normSha;
             config.DeviceId = SanitizeDeviceId(string.IsNullOrWhiteSpace(config.DeviceId)
                 ? Environment.MachineName
                 : config.DeviceId);
@@ -287,6 +310,266 @@ namespace PrintWork.Core.Services
             }
         }
 
+        private static readonly byte[] SessionEntropy = Encoding.UTF8.GetBytes("PrintWork.Session.v1");
+
+        public string GetSessionFilePath(string username)
+            => Path.Combine(BaseDirectory, $"session_{SanitizeUsernameKey(username)}.dpapi");
+
+        public string GetOrdersCachePath(string username)
+            => Path.Combine(BaseDirectory, $"orders_cache_{SanitizeUsernameKey(username)}.json");
+
+        public string GetOfflineOutboxPath(string username)
+            => Path.Combine(BaseDirectory, $"offline_outbox_{SanitizeUsernameKey(username)}.json");
+
+        public static string SanitizeUsernameKey(string? username)
+        {
+            if (string.IsNullOrWhiteSpace(username))
+            {
+                return "unknown";
+            }
+            var sb = new StringBuilder(64);
+            foreach (char ch in username!.Trim().ToLowerInvariant())
+            {
+                if (sb.Length >= 64)
+                {
+                    break;
+                }
+                if ((ch >= 'a' && ch <= 'z') ||
+                    (ch >= '0' && ch <= '9') ||
+                    ch == '.' || ch == '_' || ch == '-')
+                {
+                    sb.Append(ch);
+                }
+            }
+            return sb.Length > 0 ? sb.ToString() : "unknown";
+        }
+
+        public static bool TryNormalizeCertPin(
+            string? rawHost,
+            string? rawSha256,
+            out string normalizedHost,
+            out string normalizedSha256)
+        {
+            normalizedHost = string.Empty;
+            normalizedSha256 = string.Empty;
+
+            bool emptyHost = string.IsNullOrWhiteSpace(rawHost);
+            bool emptySha = string.IsNullOrWhiteSpace(rawSha256);
+            if (emptyHost && emptySha)
+            {
+                return true;
+            }
+            if (emptyHost || emptySha)
+            {
+                return false;
+            }
+
+            string hostCandidate = rawHost!.Trim();
+            if (hostCandidate.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+            {
+                hostCandidate = hostCandidate.Substring("https://".Length);
+            }
+            hostCandidate = hostCandidate.TrimEnd('/');
+            if (hostCandidate.Length == 0 || hostCandidate.IndexOf("://", StringComparison.Ordinal) >= 0)
+            {
+                return false;
+            }
+            foreach (char ch in hostCandidate)
+            {
+                if (char.IsWhiteSpace(ch) || ch == '\\')
+                {
+                    return false;
+                }
+            }
+
+            if (!Uri.TryCreate("https://" + hostCandidate, UriKind.Absolute, out Uri? parsedHost) ||
+                parsedHost is null ||
+                parsedHost.AbsolutePath != "/" ||
+                !string.IsNullOrEmpty(parsedHost.UserInfo) ||
+                !string.IsNullOrEmpty(parsedHost.Query) ||
+                !string.IsNullOrEmpty(parsedHost.Fragment) ||
+                string.IsNullOrWhiteSpace(parsedHost.Host) ||
+                Uri.CheckHostName(parsedHost.Host) == UriHostNameType.Unknown ||
+                parsedHost.Host.StartsWith(".", StringComparison.Ordinal) ||
+                parsedHost.Host.EndsWith(".", StringComparison.Ordinal))
+            {
+                return false;
+            }
+
+            string[] rawPins = rawSha256!.Trim().Split(',');
+            if (rawPins.Length < 1 || rawPins.Length > 2)
+            {
+                return false;
+            }
+
+            var cleanPins = new List<string>(rawPins.Length);
+            foreach (string rawPin in rawPins)
+            {
+                var sb = new StringBuilder(64);
+                foreach (char ch in rawPin)
+                {
+                    if (ch == ':' || char.IsWhiteSpace(ch))
+                    {
+                        continue;
+                    }
+                    char upper = char.ToUpperInvariant(ch);
+                    bool isHex = (upper >= '0' && upper <= '9') || (upper >= 'A' && upper <= 'F');
+                    if (!isHex)
+                    {
+                        return false;
+                    }
+                    sb.Append(upper);
+                }
+                if (sb.Length != 64)
+                {
+                    return false;
+                }
+                cleanPins.Add(sb.ToString());
+            }
+
+            normalizedHost = parsedHost.Authority.ToLowerInvariant();
+            normalizedSha256 = string.Join(",", cleanPins);
+            return true;
+        }
+
+        public void SavePersistedSession(PersistedSession session)
+        {
+            string userKey = SanitizeUsernameKey(session.Actor.Username);
+            byte[] plainBytes = JsonSerializer.SerializeToUtf8Bytes(session, JsonOptions);
+            byte[] protectedBytes = ProtectedData.Protect(plainBytes, SessionEntropy, DataProtectionScope.CurrentUser);
+            lock (_fileLock)
+            {
+                WriteBytesAtomicNoLock(GetSessionFilePath(userKey), protectedBytes);
+                if (string.Equals(session.Actor.RoleCode, "operator", StringComparison.Ordinal))
+                {
+                    WriteBytesAtomicNoLock(LastOperatorSessionPath, Encoding.UTF8.GetBytes(userKey));
+                }
+            }
+        }
+
+        public PersistedSession? LoadPersistedSession(string? username)
+        {
+            if (string.IsNullOrWhiteSpace(username))
+            {
+                return null;
+            }
+            string path = GetSessionFilePath(username!);
+            lock (_fileLock)
+            {
+                if (!File.Exists(path))
+                {
+                    return null;
+                }
+                try
+                {
+                    byte[] protectedBytes = File.ReadAllBytes(path);
+                    byte[] plainBytes = ProtectedData.Unprotect(protectedBytes, SessionEntropy, DataProtectionScope.CurrentUser);
+                    return JsonSerializer.Deserialize<PersistedSession>(plainBytes, JsonOptions);
+                }
+                catch
+                {
+                    return null;
+                }
+            }
+        }
+
+        public PersistedSession? LoadLastOperatorSession()
+        {
+            string? userKey;
+            lock (_fileLock)
+            {
+                if (!File.Exists(LastOperatorSessionPath))
+                {
+                    return null;
+                }
+                try
+                {
+                    userKey = File.ReadAllText(LastOperatorSessionPath, Encoding.UTF8).Trim();
+                }
+                catch
+                {
+                    return null;
+                }
+            }
+            if (string.IsNullOrWhiteSpace(userKey))
+            {
+                return null;
+            }
+            PersistedSession? session = LoadPersistedSession(userKey);
+            if (session is null ||
+                !string.Equals(session.Actor.RoleCode, "operator", StringComparison.Ordinal) ||
+                string.IsNullOrWhiteSpace(session.Token))
+            {
+                return null;
+            }
+            return session;
+        }
+
+        public void ClearPersistedSession(string? username = null)
+        {
+            lock (_fileLock)
+            {
+                string? lastUser = null;
+                if (File.Exists(LastOperatorSessionPath))
+                {
+                    try
+                    {
+                        lastUser = File.ReadAllText(LastOperatorSessionPath, Encoding.UTF8).Trim();
+                    }
+                    catch
+                    {
+                        lastUser = null;
+                    }
+                }
+
+                string? targetKey = !string.IsNullOrWhiteSpace(username)
+                    ? SanitizeUsernameKey(username)
+                    : lastUser;
+
+                if (!string.IsNullOrWhiteSpace(targetKey))
+                {
+                    TryDeleteFileNoLock(GetSessionFilePath(targetKey!));
+                    if (string.Equals(lastUser, targetKey, StringComparison.Ordinal))
+                    {
+                        TryDeleteFileNoLock(LastOperatorSessionPath);
+                    }
+                }
+                else if (string.IsNullOrWhiteSpace(username))
+                {
+                    TryDeleteFileNoLock(LastOperatorSessionPath);
+                }
+            }
+        }
+
+        public void SaveCatalogsCache(CatalogCacheSnapshot snapshot)
+            => WriteJson(CatalogsCachePath, snapshot);
+
+        public CatalogCacheSnapshot LoadCatalogsCache()
+        {
+            CatalogCacheSnapshot snap = LoadJsonOrDefault<CatalogCacheSnapshot>(CatalogsCachePath);
+            snap.Printers ??= new List<Contracts.PrinterRecord>();
+            snap.Materials ??= new List<Contracts.SimpleCatalogRecord>();
+            snap.PostProcesses ??= new List<Contracts.SimpleCatalogRecord>();
+            return snap;
+        }
+
+        public void SaveOrdersCache(string username, OrdersCacheSnapshot snapshot)
+            => WriteJson(GetOrdersCachePath(username), snapshot);
+
+        public OrdersCacheSnapshot LoadOrdersCache(string username)
+        {
+            OrdersCacheSnapshot snap = LoadJsonOrDefault<OrdersCacheSnapshot>(GetOrdersCachePath(username));
+            snap.Items ??= new List<Contracts.OrderListItemResponse>();
+            snap.CachedOrderDetails ??= new Dictionary<long, Contracts.OrderDetailResponse>();
+            return snap;
+        }
+
+        public void SaveOfflineOutbox(string username, List<OfflineOutboxItem> items)
+            => WriteJson(GetOfflineOutboxPath(username), items);
+
+        public List<OfflineOutboxItem> LoadOfflineOutbox(string username)
+            => LoadJsonOrDefault<List<OfflineOutboxItem>>(GetOfflineOutboxPath(username));
+
         private T LoadJsonOrDefault<T>(string path) where T : class, new()
         {
             lock (_fileLock)
@@ -311,15 +594,35 @@ namespace PrintWork.Core.Services
         {
             lock (_fileLock)
             {
-                Directory.CreateDirectory(BaseDirectory);
                 string json = JsonSerializer.Serialize(value, JsonOptions);
-                string tmpPath = $"{path}.tmp.{Guid.NewGuid():N}";
-                File.WriteAllText(tmpPath, json, new UTF8Encoding(false));
+                WriteBytesAtomicNoLock(path, Encoding.UTF8.GetBytes(json));
+            }
+        }
+
+        private void WriteBytesAtomicNoLock(string path, byte[] data)
+        {
+            Directory.CreateDirectory(BaseDirectory);
+            string tmpPath = $"{path}.tmp.{Guid.NewGuid():N}";
+            File.WriteAllBytes(tmpPath, data);
+            if (File.Exists(path))
+            {
+                File.Delete(path);
+            }
+            File.Move(tmpPath, path);
+        }
+
+        private static void TryDeleteFileNoLock(string path)
+        {
+            try
+            {
                 if (File.Exists(path))
                 {
                     File.Delete(path);
                 }
-                File.Move(tmpPath, path);
+            }
+            catch
+            {
+                // Best-effort session file deletion.
             }
         }
     }

@@ -6,10 +6,12 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using Hardcodet.Wpf.TaskbarNotification;
 using Microsoft.Win32;
 using PrintWork.Core.Contracts;
 using PrintWork.Core.Services;
 using PrintWork.Core.ViewModels;
+using PrintWork.Desktop.Resources;
 
 namespace PrintWork.Desktop.Views
 {
@@ -43,6 +45,7 @@ namespace PrintWork.Desktop.Views
             _gridPersistence = DataGridColumnPersistence.Attach(OfficeOrdersGrid, "office", configStore);
             ApplyPanelVisibility();
             _vm.PropertyChanged += OnViewModelPropertyChanged;
+            _vm.UrgentAlertArrived += OnUrgentAlertArrived;
 
             _events.ConnectionStateChanged += OnConnectionStateChanged;
             _events.EventReceived += OnServerEventReceived;
@@ -398,10 +401,22 @@ namespace PrintWork.Desktop.Views
             }
         }
 
+        private void OnUrgentAlertArrived(object? sender, string message)
+        {
+            Dispatcher.Invoke(() =>
+            {
+                _app.ShowTrayBalloon(
+                    DesktopLocalizationProvider.Instance.Get(LocalizationKeys.TrayUrgentTitle),
+                    message,
+                    BalloonIcon.Warning);
+            });
+        }
+
         private void OnWindowClosed(object? sender, EventArgs e)
         {
             _gridPersistence.Dispose();
             _vm.PropertyChanged -= OnViewModelPropertyChanged;
+            _vm.UrgentAlertArrived -= OnUrgentAlertArrived;
             _events.ConnectionStateChanged -= OnConnectionStateChanged;
             _events.EventReceived -= OnServerEventReceived;
             _events.FallbackPollRequested -= OnFallbackPollRequested;

@@ -3,7 +3,7 @@
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::io::Read;
-use std::net::SocketAddr;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
@@ -24,7 +24,7 @@ use printwork_server::domain::{
     NasState, RoleCode, now_ms, vn_date_from_ms, vn_year_month_from_ms,
 };
 use printwork_server::error::ErrorCode;
-use printwork_server::events::{EventHub, ServerEventType, should_deliver};
+use printwork_server::events::{AlertKind, EventHub, ServerEventType, should_deliver};
 use printwork_server::files::{
     FileService, LocalTestFileBackend, run_old_version_recycle_pass, run_pending_dropzone_cleanup,
     run_retention_recycle_pass,
@@ -245,6 +245,10 @@ impl TestHarness {
             fallback_min_supported_version: "1.0.0-rc.1".to_string(),
             server_version: "1.0.0-rc.1".to_string(),
             events_transport,
+            trusted_proxy_ips: Arc::new(vec![
+                IpAddr::V4(Ipv4Addr::LOCALHOST),
+                IpAddr::V4(Ipv4Addr::new(100, 111, 97, 82)),
+            ]),
         };
         let router = build_router(state);
 
@@ -1695,4 +1699,331 @@ async fn real_tcp_server_health_and_login_roundtrip() {
 
     server_task.abort();
     let _ = server_task.await;
+}
+
+#[tokio::test]
+async fn offline_complete_idempotency_and_a3_conflict_guards() {
+    let h = TestHarness::new(0);
+    let (p1, _p2, m1, _m2) = h.seed_catalogs();
+    let coord = h.login("coord1").await;
+    let boss = h.login("boss").await;
+    let in01 = h.login("in01").await;
+    let in02 = h.login("in02").await;
+
+    // Helper closure to create and publish a manual order assigned to in01
+    let mut orders: Vec<(i64, i64)> = Vec::new();
+    for idx in 1..=7 {
+        let (st, created) = h
+            .call_json(
+                "POST",
+                "/api/orders",
+                Some(&coord),
+                Some(json!({
+                    "customer_name": format!("Offline Cust {idx}"),
+                    "performer_username": "in01",
+                    "performer_display_name": "In 01",
+                    "received_date": "2026-11-23",
+                    "printer_id": p1,
+                    "material_id": m1,
+                    "width_mm": 1000,
+                    "height_mm": 2000,
+                    "quantity": 1,
+                    "file_rel_path": format!("2026/11.2026/off_{idx}.tif"),
+                })),
+            )
+            .await;
+        assert_eq!(st, StatusCode::CREATED);
+        let oid = must_some(created["order"]["id"].as_i64(), "oid");
+        let rev = must_some(created["order"]["revision"].as_i64(), "rev");
+        let (pst, pub_res) = h
+            .call_json(
+                "POST",
+                &format!("/api/orders/{oid}/publish"),
+                Some(&coord),
+                Some(json!({ "expected_revision": rev })),
+            )
+            .await;
+        assert_eq!(pst, StatusCode::OK);
+        let pub_rev = must_some(pub_res["order"]["revision"].as_i64(), "pub_rev");
+        orders.push((oid, pub_rev));
+    }
+
+    // 1. Clean offline complete + replay idempotency
+    let (oid1, rev1) = orders[0];
+    let (st1, done1) = h
+        .call_json(
+            "POST",
+            &format!("/api/orders/{oid1}/complete"),
+            Some(&in01),
+            Some(json!({
+                "expected_revision": rev1,
+                "client_op_id": "op-clean-1",
+                "expected_file_version": 1,
+                "client_completed_at_ms": 1_763_890_000_000_i64,
+            })),
+        )
+        .await;
+    assert_eq!(st1, StatusCode::OK);
+    assert_eq!(done1["order"]["status"], "done");
+    let ev_count_1 = must_some(done1["events"].as_array(), "events1").len();
+
+    let (st1_rep, done1_rep) = h
+        .call_json(
+            "POST",
+            &format!("/api/orders/{oid1}/complete"),
+            Some(&in01),
+            Some(json!({
+                "expected_revision": rev1,
+                "client_op_id": "op-clean-1",
+                "expected_file_version": 1,
+                "client_completed_at_ms": 1_763_890_000_000_i64,
+            })),
+        )
+        .await;
+    assert_eq!(st1_rep, StatusCode::OK);
+    assert_eq!(done1_rep["order"]["revision"], done1["order"]["revision"]);
+    assert_eq!(
+        must_some(done1_rep["events"].as_array(), "events1_rep").len(),
+        ev_count_1
+    );
+
+    // 2. Spec edit by Office while offline -> 409 offline_complete_conflict + idempotent conflict replay
+    let (oid2, rev2) = orders[1];
+    let (ep_st, _) = h
+        .call_json(
+            "PATCH",
+            &format!("/api/orders/{oid2}"),
+            Some(&coord),
+            Some(json!({
+                "expected_revision": rev2,
+                "quantity": 10,
+                "reason_code": "data_entry_correction",
+            })),
+        )
+        .await;
+    assert_eq!(ep_st, StatusCode::OK);
+    let (st2, err2) = h
+        .call_json(
+            "POST",
+            &format!("/api/orders/{oid2}/complete"),
+            Some(&in01),
+            Some(json!({
+                "expected_revision": rev2,
+                "client_op_id": "op-spec-drift-2",
+                "expected_file_version": 1,
+            })),
+        )
+        .await;
+    assert_eq!(st2, StatusCode::CONFLICT);
+    assert_eq!(err2["error_code"], "offline_complete_conflict");
+
+    let (_, det2) = h
+        .call_json("GET", &format!("/api/orders/{oid2}"), Some(&coord), None)
+        .await;
+    assert_eq!(det2["order"]["status"], "pending");
+    let conflict_evs: Vec<_> = must_some(det2["events"].as_array(), "det2_evs")
+        .iter()
+        .filter(|e| e["event_type"] == "offline_complete_conflict")
+        .collect();
+    assert_eq!(conflict_evs.len(), 1);
+
+    // Replaying same conflict client_op_id keeps single event and returns 409
+    let (st2_rep, err2_rep) = h
+        .call_json(
+            "POST",
+            &format!("/api/orders/{oid2}/complete"),
+            Some(&in01),
+            Some(json!({
+                "expected_revision": rev2,
+                "client_op_id": "op-spec-drift-2",
+                "expected_file_version": 1,
+            })),
+        )
+        .await;
+    assert_eq!(st2_rep, StatusCode::CONFLICT);
+    assert_eq!(err2_rep["error_code"], "offline_complete_conflict");
+    let (_, det2_after) = h
+        .call_json("GET", &format!("/api/orders/{oid2}"), Some(&coord), None)
+        .await;
+    let conflict_evs_after: Vec<_> = must_some(det2_after["events"].as_array(), "det2_after")
+        .iter()
+        .filter(|e| e["event_type"] == "offline_complete_conflict")
+        .collect();
+    assert_eq!(conflict_evs_after.len(), 1);
+
+    // 3. File replaced (V1 -> V2) -> 409 offline_complete_conflict
+    let (oid3, rev3) = orders[2];
+    must(
+        std::fs::write(h.dropzone_dir.join("new_v2.tif"), b"v2-bytes"),
+        "write dropzone v2",
+    );
+    let (rf_st, rf_res) = h
+        .call_json(
+            "POST",
+            &format!("/api/orders/{oid3}/replace-file"),
+            Some(&coord),
+            Some(json!({
+                "expected_revision": rev3,
+                "dropzone_rel_path": "new_v2.tif",
+                "reason_code": "customer_file_updated",
+            })),
+        )
+        .await;
+    assert_eq!(rf_st, StatusCode::OK);
+    let rf_rev = must_some(rf_res["order"]["revision"].as_i64(), "rf_rev");
+    let (st3, err3) = h
+        .call_json(
+            "POST",
+            &format!("/api/orders/{oid3}/complete"),
+            Some(&in01),
+            Some(json!({
+                "expected_revision": rf_rev,
+                "client_op_id": "op-v1-stale-3",
+                "expected_file_version": 1,
+            })),
+        )
+        .await;
+    assert_eq!(st3, StatusCode::CONFLICT);
+    assert_eq!(err3["error_code"], "offline_complete_conflict");
+
+    // 4. Cancelled while offline -> 409 offline_complete_conflict
+    let (oid4, rev4) = orders[3];
+    let (cn_st, _) = h
+        .call_json(
+            "POST",
+            &format!("/api/orders/{oid4}/cancel"),
+            Some(&boss),
+            Some(json!({ "expected_revision": rev4 })),
+        )
+        .await;
+    assert_eq!(cn_st, StatusCode::OK);
+    let (st4, err4) = h
+        .call_json(
+            "POST",
+            &format!("/api/orders/{oid4}/complete"),
+            Some(&in01),
+            Some(json!({
+                "expected_revision": rev4,
+                "client_op_id": "op-cancelled-4",
+                "expected_file_version": 1,
+            })),
+        )
+        .await;
+    assert_eq!(st4, StatusCode::CONFLICT);
+    assert_eq!(err4["error_code"], "offline_complete_conflict");
+
+    // 5. Soft-deleted while offline -> 409 offline_complete_conflict (NOT 404)
+    let (oid5, rev5) = orders[4];
+    let (c5_st, c5_res) = h
+        .call_json(
+            "POST",
+            &format!("/api/orders/{oid5}/cancel"),
+            Some(&boss),
+            Some(json!({ "expected_revision": rev5 })),
+        )
+        .await;
+    assert_eq!(c5_st, StatusCode::OK);
+    let rev5_c = must_some(c5_res["order"]["revision"].as_i64(), "rev5_c");
+    let (sd_st, _) = h
+        .call_json(
+            "POST",
+            &format!("/api/orders/{oid5}/soft-delete"),
+            Some(&boss),
+            Some(json!({ "expected_revision": rev5_c })),
+        )
+        .await;
+    assert_eq!(sd_st, StatusCode::OK);
+    let (st5, err5) = h
+        .call_json(
+            "POST",
+            &format!("/api/orders/{oid5}/complete"),
+            Some(&in01),
+            Some(json!({
+                "expected_revision": rev5,
+                "client_op_id": "op-deleted-5",
+                "expected_file_version": 1,
+            })),
+        )
+        .await;
+    assert_eq!(st5, StatusCode::CONFLICT);
+    assert_eq!(err5["error_code"], "offline_complete_conflict");
+
+    // 6. Reassigned operator (in01 -> in02) -> 409 + OrderUrgentAlert routed to Office, in02, and in01
+    let (oid6, rev6) = orders[5];
+    let (ra_st, _) = h
+        .call_json(
+            "PATCH",
+            &format!("/api/orders/{oid6}"),
+            Some(&coord),
+            Some(json!({
+                "expected_revision": rev6,
+                "performer_username": "in02",
+                "performer_display_name": "In 02",
+                "reason_code": "data_entry_correction",
+            })),
+        )
+        .await;
+    assert_eq!(ra_st, StatusCode::OK);
+    let mut ev_rx = h.events.subscribe();
+    let (st6, err6) = h
+        .call_json(
+            "POST",
+            &format!("/api/orders/{oid6}/complete"),
+            Some(&in01),
+            Some(json!({
+                "expected_revision": rev6,
+                "client_op_id": "op-reassigned-6",
+                "expected_file_version": 1,
+            })),
+        )
+        .await;
+    assert_eq!(st6, StatusCode::CONFLICT);
+    assert_eq!(err6["error_code"], "offline_complete_conflict");
+
+    let ev = must(ev_rx.try_recv(), "expected conflict alert event");
+    assert_eq!(ev.event_type, ServerEventType::OrderUrgentAlert);
+    assert_eq!(ev.alert_kind, Some(AlertKind::OfflineConflict));
+    assert_eq!(ev.order_id, Some(oid6));
+    assert!(printwork_server::events::should_deliver(
+        &ev,
+        1,
+        &printwork_server::domain::ActorScope::Coordinator("coord1".to_string())
+    ));
+    assert!(printwork_server::events::should_deliver(
+        &ev,
+        2,
+        &printwork_server::domain::ActorScope::Operator("in01".to_string())
+    ));
+    assert!(printwork_server::events::should_deliver(
+        &ev,
+        3,
+        &printwork_server::domain::ActorScope::Operator("in02".to_string())
+    ));
+    let _ = in02;
+
+    // 7. Already done by Boss at V1 -> idempotent 200 OK
+    let (oid7, rev7) = orders[6];
+    let (bd_st, _) = h
+        .call_json(
+            "POST",
+            &format!("/api/orders/{oid7}/complete"),
+            Some(&boss),
+            Some(json!({ "expected_revision": rev7 })),
+        )
+        .await;
+    assert_eq!(bd_st, StatusCode::OK);
+    let (st7, done7) = h
+        .call_json(
+            "POST",
+            &format!("/api/orders/{oid7}/complete"),
+            Some(&in01),
+            Some(json!({
+                "expected_revision": rev7,
+                "client_op_id": "op-already-done-7",
+                "expected_file_version": 1,
+            })),
+        )
+        .await;
+    assert_eq!(st7, StatusCode::OK);
+    assert_eq!(done7["order"]["status"], "done");
 }

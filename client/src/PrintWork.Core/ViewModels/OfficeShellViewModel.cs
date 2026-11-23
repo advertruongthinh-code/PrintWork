@@ -19,6 +19,7 @@ namespace PrintWork.Core.ViewModels
         private readonly ILocalizationProvider _loc;
 
         private readonly Dictionary<long, List<long>> _printerMatrix = new();
+        private readonly HashSet<long> _conflictAlertOrderIds = new();
         private ActorInfo _currentActor = new();
         private string? _nextCursor;
         private OrderRowItem? _selectedOrder;
@@ -90,6 +91,10 @@ namespace PrintWork.Core.ViewModels
             FilterPrinterChoices.Add(allPrinters);
             _selectedFilterPrinter = allPrinters;
         }
+
+        public event EventHandler<string>? UrgentAlertArrived;
+
+        public IReadOnlyCollection<long> ConflictAlertOrderIds => _conflictAlertOrderIds;
 
         public OrderDetailViewModel Detail { get; }
         public AdminCatalogViewModel Admin { get; }
@@ -412,7 +417,7 @@ namespace PrintWork.Core.ViewModels
 
             foreach (OrderListItemResponse item in page.Items)
             {
-                Orders.Add(new OrderRowItem(item, _loc, isAlertHighlighted: false));
+                Orders.Add(new OrderRowItem(item, _loc, isAlertHighlighted: _conflictAlertOrderIds.Contains(item.Id)));
             }
             _nextCursor = page.NextCursor;
             OnPropertyChanged(nameof(HasMoreOrders));
@@ -440,6 +445,7 @@ namespace PrintWork.Core.ViewModels
             {
                 StatusMessage = string.Empty;
                 OrderDetailResponse detail = await _apiClient.GetOrderDetailAsync(row.Id, ct);
+                _conflictAlertOrderIds.Remove(row.Id);
                 Detail.LoadDetail(detail);
             }
             catch (Exception ex)
@@ -916,6 +922,18 @@ namespace PrintWork.Core.ViewModels
             if (string.Equals(ev.Type, "orders_changed", StringComparison.Ordinal) ||
                 string.Equals(ev.Type, "order_urgent_alert", StringComparison.Ordinal))
             {
+                if (string.Equals(ev.Type, "order_urgent_alert", StringComparison.Ordinal) &&
+                    string.Equals(ev.AlertKind, "offline_conflict", StringComparison.Ordinal))
+                {
+                    if (ev.OrderId.HasValue)
+                    {
+                        _conflictAlertOrderIds.Add(ev.OrderId.Value);
+                    }
+                    string msg = _loc.Get(LocalizationKeys.AlertKindKey("offline_conflict"));
+                    StatusMessage = msg;
+                    UrgentAlertArrived?.Invoke(this, msg);
+                }
+
                 await LoadOrdersAsync(resetCursor: true, ct);
                 if (ev.OrderId.HasValue && Detail.OrderId == ev.OrderId.Value && !Detail.IsDirty)
                 {

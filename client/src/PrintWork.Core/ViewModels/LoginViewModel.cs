@@ -108,21 +108,34 @@ namespace PrintWork.Core.ViewModels
 
         public async Task CheckVersionOnStartupAsync(CancellationToken ct = default)
         {
-            UpdateEvaluationResult result = await _updateService.CheckForUpdatesAsync(ct);
-            _availableManifest = result.Manifest;
-            if (result.Status == UpdateEvaluationStatus.MandatoryUpdateRequired)
+            try
             {
-                MandatoryUpdateTriggered?.Invoke(this, result.Manifest);
+                UpdateEvaluationResult result = await _updateService.CheckForUpdatesAsync(ct);
+                _availableManifest = result.Manifest;
+                if (result.Status == UpdateEvaluationStatus.MandatoryUpdateRequired)
+                {
+                    MandatoryUpdateTriggered?.Invoke(this, result.Manifest);
+                }
+                else if (result.Status == UpdateEvaluationStatus.SoftUpdateAvailable && result.Manifest is not null)
+                {
+                    HasSoftUpdate = true;
+                    SoftUpdateText = _loc.Format(LocalizationKeys.LoginSoftUpdateBanner, result.Manifest.LatestVersion);
+                }
+                else
+                {
+                    HasSoftUpdate = false;
+                    SoftUpdateText = string.Empty;
+                }
             }
-            else if (result.Status == UpdateEvaluationStatus.SoftUpdateAvailable && result.Manifest is not null)
+            catch (Exception ex)
             {
-                HasSoftUpdate = true;
-                SoftUpdateText = _loc.Format(LocalizationKeys.LoginSoftUpdateBanner, result.Manifest.LatestVersion);
-            }
-            else
-            {
+                _configStore.LogWarning($"Startup version check failed: {ex.Message}");
                 HasSoftUpdate = false;
                 SoftUpdateText = string.Empty;
+                if (!ApiClient.IsTransientNetworkOrGatewayError(ex))
+                {
+                    ErrorMessage = ViewModelHelpers.TranslateException(ex, _loc, ServerBaseUrl);
+                }
             }
         }
 

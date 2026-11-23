@@ -69,7 +69,9 @@ namespace PrintWork.Core.Tests
             string desktopDir = FindDesktopProjectDir();
             Dictionary<string, string> resx = LoadStringsResx(desktopDir);
 
-            Assert.Equal(26, ServerCodes.ErrorCodes.Count);
+            Assert.Equal(27, ServerCodes.ErrorCodes.Count);
+            Assert.Equal(11, ServerCodes.EventTypes.Count);
+            Assert.Equal(5, ServerCodes.AlertKinds.Count);
             foreach (string err in ServerCodes.ErrorCodes)
             {
                 Assert.True(resx.ContainsKey(LocalizationKeys.ErrorKey(err)), $"Missing error translation: {err}");

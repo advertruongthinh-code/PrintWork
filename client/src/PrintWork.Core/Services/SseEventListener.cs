@@ -297,7 +297,7 @@ namespace PrintWork.Core.Services
         private async Task<(bool Connected, bool FallbackToWs)> RunSseAsync(CancellationToken ct)
         {
             using HttpClient sseClient = _customHandler is null
-                ? new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }, disposeHandler: true)
+                ? new HttpClient(CertificatePinValidator.CreatePinnedHandler(_configStore), disposeHandler: true)
                 {
                     Timeout = Timeout.InfiniteTimeSpan,
                 }
@@ -389,7 +389,10 @@ namespace PrintWork.Core.Services
             Stream transport = tcp.GetStream();
             if (useTls)
             {
-                var ssl = new SslStream(transport, leaveInnerStreamOpen: false);
+                var ssl = new SslStream(
+                    transport,
+                    leaveInnerStreamOpen: false,
+                    (_, cert, _, errors) => CertificatePinValidator.ValidateCertificate(baseUri.Authority, cfg, cert, errors));
                 await ssl.AuthenticateAsClientAsync(baseUri.Host, null, SslProtocols.Tls12, checkCertificateRevocation: false);
                 transport = ssl;
             }

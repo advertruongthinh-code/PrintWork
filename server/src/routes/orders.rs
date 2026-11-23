@@ -7,14 +7,15 @@ use axum::response::Response;
 use serde::{Deserialize, Serialize};
 
 use crate::db::{
-    ChangePrinterInput, DraftInput, MonthlyReportDetail, MonthlyReportsView, OrderDetailRecord,
-    OrderListQuery, OrderPatchInput, OrderRecord, SeenResult,
+    ChangePrinterInput, CompleteOrderOutcome, DraftInput, MonthlyReportDetail, MonthlyReportsView,
+    OfflineCompleteMeta, OrderDetailRecord, OrderListQuery, OrderPatchInput, OrderRecord,
+    SeenResult,
 };
 use crate::domain::{
     PathSourceType, ReasonCode, RelativeSanXuatPath, build_safe_rel_path, now_ms, vn_date_from_ms,
     vn_year_month_from_ms,
 };
-use crate::error::AppError;
+use crate::error::{AppError, ErrorCode};
 use crate::events::{AlertKind, ServerEvent, ServerEventType};
 use crate::files::DropzoneFileItem;
 use crate::nas_probe::DualNasStatus;
@@ -457,6 +458,12 @@ pub struct RevisionReasonRequest {
     pub expected_revision: i64,
     pub reason_code: Option<ReasonCode>,
     pub reason_text: Option<String>,
+    #[serde(default)]
+    pub client_op_id: Option<String>,
+    #[serde(default)]
+    pub expected_file_version: Option<i32>,
+    #[serde(default)]
+    pub client_completed_at_ms: Option<i64>,
 }
 
 pub async fn complete_order(
@@ -465,24 +472,60 @@ pub async fn complete_order(
     Path(id): Path<i64>,
     Json(body): Json<RevisionReasonRequest>,
 ) -> Result<Json<OrderDetailResponse>, AppError> {
-    let detail = state.db.complete_order(
+    let offline = match body.client_op_id {
+        Some(raw_op_id) => {
+            let expected_file_version = body.expected_file_version.ok_or_else(|| {
+                AppError::validation("expected_file_version is required when client_op_id is set")
+            })?;
+            Some(OfflineCompleteMeta {
+                client_op_id: raw_op_id,
+                expected_file_version,
+                client_completed_at_ms: body.client_completed_at_ms,
+            })
+        }
+        None => None,
+    };
+
+    match state.db.complete_order_with_offline(
         id,
         &auth.scope,
         &auth.display_name,
         body.expected_revision,
         body.reason_code,
         body.reason_text,
-    )?;
-    state.events.publish(ServerEvent {
-        event_type: ServerEventType::OrdersChanged,
-        order_id: Some(id),
-        target_username: detail.order.performer_username.clone(),
-        old_performer_username: None,
-        session_id: None,
-        file_version: Some(detail.order.file_version),
-        alert_kind: None,
-    });
-    Ok(Json(attach_nas_status(&state, detail)))
+        offline,
+    )? {
+        CompleteOrderOutcome::Completed(detail) => {
+            state.events.publish(ServerEvent {
+                event_type: ServerEventType::OrdersChanged,
+                order_id: Some(id),
+                target_username: detail.order.performer_username.clone(),
+                old_performer_username: None,
+                session_id: None,
+                file_version: Some(detail.order.file_version),
+                alert_kind: None,
+            });
+            Ok(Json(attach_nas_status(&state, *detail)))
+        }
+        CompleteOrderOutcome::OfflineConflict {
+            order_id,
+            current_performer,
+            submitting_operator,
+            current_file_version,
+            message,
+        } => {
+            state.events.publish(ServerEvent {
+                event_type: ServerEventType::OrderUrgentAlert,
+                order_id: Some(order_id),
+                target_username: current_performer,
+                old_performer_username: Some(submitting_operator),
+                session_id: None,
+                file_version: Some(current_file_version),
+                alert_kind: Some(AlertKind::OfflineConflict),
+            });
+            Err(AppError::new(ErrorCode::OfflineCompleteConflict, message))
+        }
+    }
 }
 
 pub async fn reopen_order(

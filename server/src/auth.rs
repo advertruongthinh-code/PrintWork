@@ -361,14 +361,36 @@ impl LoginRateLimiter {
     }
 }
 
-pub fn extract_client_ip(peer_addr: SocketAddr, headers: &HeaderMap) -> String {
-    if peer_addr.ip().is_loopback()
-        && let Some(val) = headers.get("X-Real-IP").and_then(|h| h.to_str().ok())
+pub fn extract_client_ip(
+    peer_addr: SocketAddr,
+    headers: &HeaderMap,
+    trusted_proxies: &[IpAddr],
+) -> String {
+    let peer_ip = peer_addr.ip();
+    if !trusted_proxies.contains(&peer_ip) {
+        return peer_ip.to_string();
+    }
+    // Peel X-Forwarded-For right-to-left across trusted proxies so external callers cannot spoof leftmost IPs.
+    if let Some(xff) = headers.get("X-Forwarded-For").and_then(|h| h.to_str().ok()) {
+        for part in xff.split(',').rev() {
+            let candidate = part.trim();
+            if candidate.is_empty() {
+                continue;
+            }
+            if let Ok(ip) = candidate.parse::<IpAddr>()
+                && !trusted_proxies.contains(&ip)
+            {
+                return ip.to_string();
+            }
+        }
+    }
+    if let Some(val) = headers.get("X-Real-IP").and_then(|h| h.to_str().ok())
         && let Ok(parsed) = val.trim().parse::<IpAddr>()
+        && !trusted_proxies.contains(&parsed)
     {
         return parsed.to_string();
     }
-    peer_addr.ip().to_string()
+    peer_ip.to_string()
 }
 
 pub fn extract_device_id(headers: &HeaderMap) -> String {
@@ -480,6 +502,10 @@ mod tests {
 
     #[test]
     fn x_real_ip_is_trusted_only_from_loopback() {
+        let trusted = [
+            IpAddr::from([127, 0, 0, 1]),
+            IpAddr::from([100, 111, 97, 82]),
+        ];
         let mut headers = HeaderMap::new();
         let Ok(hdr) = "203.0.113.42".parse() else {
             panic!("header parse failed");
@@ -489,12 +515,43 @@ mod tests {
         let Ok(loopback) = "127.0.0.1:41234".parse::<SocketAddr>() else {
             panic!("addr parse failed");
         };
-        assert_eq!(extract_client_ip(loopback, &headers), "203.0.113.42");
+        assert_eq!(
+            extract_client_ip(loopback, &headers, &trusted),
+            "203.0.113.42"
+        );
 
         let Ok(remote) = "198.51.100.7:41234".parse::<SocketAddr>() else {
             panic!("addr parse failed");
         };
-        assert_eq!(extract_client_ip(remote, &headers), "198.51.100.7");
+        assert_eq!(
+            extract_client_ip(remote, &headers, &trusted),
+            "198.51.100.7"
+        );
+
+        // Spoofed leftmost X-Forwarded-For entry must be ignored when Funnel appends true client IP.
+        let mut spoofed_headers = HeaderMap::new();
+        let Ok(xff_spoof) = "9.9.9.9, 203.0.113.5".parse() else {
+            panic!("xff header failed");
+        };
+        spoofed_headers.insert("X-Forwarded-For", xff_spoof);
+        assert_eq!(
+            extract_client_ip(loopback, &spoofed_headers, &trusted),
+            "203.0.113.5"
+        );
+
+        // Workshop LAN PC behind DS918+ Tailscale proxy resolves to LAN IP.
+        let Ok(ds918_peer) = "100.111.97.82:51000".parse::<SocketAddr>() else {
+            panic!("ds918 addr parse failed");
+        };
+        let mut workshop_headers = HeaderMap::new();
+        let Ok(xff_ws) = "192.168.1.55, 100.111.97.82".parse() else {
+            panic!("xff ws failed");
+        };
+        workshop_headers.insert("X-Forwarded-For", xff_ws);
+        assert_eq!(
+            extract_client_ip(ds918_peer, &workshop_headers, &trusted),
+            "192.168.1.55"
+        );
     }
 
     #[test]

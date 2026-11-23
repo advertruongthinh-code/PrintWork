@@ -404,6 +404,18 @@ Toàn bộ API dùng JSON UTF-8, gắn bearer token sau đăng nhập và sử d
 
 --------------------------------------------------------------------------------
 
+## Phụ lục kiến trúc 2 NAS, Tailscale Funnel và Chịu đứt mạng WAN (duyệt 2026-11-23)
+
+* **Tuyến 1 — Văn phòng và Ngoài công ty (0 mở port router):** `printwork-server` lắng nghe trên `PUBLIC_LISTEN_ADDR=127.0.0.1:8080`, công bố qua **Tailscale Funnel** (`https://nas-hq.taila9d995.ts.net`, không NAT router).
+* **Tuyến 2 — Máy RIP Xưởng (`Win 7 SP1` / `Win 10`, không Tailscale, DNS mặc định router):** Kết nối LAN tới `DS918+` qua 1 rule DSM Reverse Proxy (`https://192.168.1.10:8443` bật WebSocket và timeout `3600s`, chứng chỉ RSA-2048 tương thích Win 7 TLS 1.2) trỏ thẳng sang `TAILSCALE_LISTEN_ADDR=100.100.99.123:8080` trên `DS923+` qua đường hầm P2P WireGuard của Tailscale (không vòng qua Internet công cộng). Client gắn ghim theo đúng host:port (`PinnedCertHost`, `PinnedCertSha256` SHA-256 DER toàn chứng chỉ tương thích `.NET 4.8`) cho cả REST lẫn SSE/WebSocket; lỗi chứng chỉ/TLS chặn cứng, không rơi xuống chế độ Offline.
+* **Lọc proxy chống giả mạo IP (`TRUSTED_PROXY_IPS`):** Máy chủ chỉ tin cậy `X-Forwarded-For` từ các proxy khai báo (`127.0.0.1,::1,100.111.97.82`), bóc từ phải sang trái để lấy đúng IP máy khách thật cho bộ giới hạn tần suất đăng nhập `20 lần/IP`.
+* **Chịu đứt mạng WAN tại xưởng và chống xung đột A3:**
+  * Máy xưởng lưu phiên ca theo từng tài khoản qua DPAPI (`session_<user>.dpapi`, không lưu mật khẩu AD), bản đệm danh mục (`catalogs_cache.json`), bản đệm lệnh (`orders_cache_<user>.json`), và hàng đợi đồng bộ (`offline_outbox_<user>.json`). Gặp lỗi mạng hoặc HTTP `502`/`503`/`504` từ proxy `DS918+`, ứng dụng vẫn mở Shell Xưởng ở Chế độ Offline, cho xem lệnh, bấm `Mở tệp` SMB trên `\\192.168.1.10\SanXuat`, và xếp hàng `Hoàn thành` gắn `client_op_id` duy nhất.
+  * Schema `0001_initial_schema.sql` bổ sung trạng thái sự kiện `'offline_complete_conflict'` và cột `client_op_id` (unique partial index) ngay trong `order_events` để bảo đảm idempotent, giữ nguyên 13 bảng. Khi đồng bộ về `POST /api/orders/:id/complete`, máy chủ yêu cầu khớp đủ cả `expected_revision` lẫn `expected_file_version`, đúng thợ in và chưa hủy/xóa mềm; luôn dùng đồng hồ máy chủ làm `done_at`. Mọi sai lệch (đổi kích thước, số lượng, vật liệu, máy in, thay `V2`, hủy, xóa mềm hoặc đổi thợ) đều bị chặn ở mức `HTTP 409 offline_complete_conflict`, ghi nhận sự kiện đối chiếu và phát cảnh báo đỏ `OrderUrgentAlert` (`offline_conflict`) xuống cả Văn phòng và Xưởng.
+* **Thí nghiệm thực địa bổ sung (`Spike 0.8`):** Kiểm chứng ngắt WAN thực tế 60 giây trên máy RIP `Win 7 SP1` nối `https://192.168.1.10:8443` và `\\192.168.1.10\SanXuat` (đọc SMB offline, bật lại app vào Offline Mode, đồng bộ bù `200 OK` và test ca xung đột `409` bật cảnh báo đỏ) trước khi xưởng vận hành chính thức.
+
+--------------------------------------------------------------------------------
+
 ## Cải tiến dự kiến cho các phiên bản sau
 
 * **Thiết kế lại giao diện hiển thị (v1.x):** Thực hiện thiết kế lại giao diện tại tầng `PrintWork.Desktop` (`Themes/*.xaml` và XAML Views) mà không đụng tới máy chủ Rust hay `PrintWork.Core`.

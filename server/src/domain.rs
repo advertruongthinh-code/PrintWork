@@ -444,10 +444,11 @@ pub enum EventType {
     Reopened,
     Cancelled,
     SoftDeleted,
+    OfflineCompleteConflict,
 }
 
 impl EventType {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::DraftCreated,
         Self::DraftDuplicated,
         Self::Published,
@@ -458,6 +459,7 @@ impl EventType {
         Self::Reopened,
         Self::Cancelled,
         Self::SoftDeleted,
+        Self::OfflineCompleteConflict,
     ];
 
     pub const fn as_str(self) -> &'static str {
@@ -472,6 +474,7 @@ impl EventType {
             Self::Reopened => "reopened",
             Self::Cancelled => "cancelled",
             Self::SoftDeleted => "soft_deleted",
+            Self::OfflineCompleteConflict => "offline_complete_conflict",
         }
     }
 }

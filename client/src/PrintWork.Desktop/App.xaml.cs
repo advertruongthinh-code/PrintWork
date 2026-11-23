@@ -28,6 +28,7 @@ namespace PrintWork.Desktop
         private Mutex? _singleInstanceMutex;
         private TaskbarIcon? _trayIcon;
         private Window? _activeWindow;
+        private string? _currentUsername;
         private bool _isExitingForUpdate;
         private bool _isTransitioningWindow;
 
@@ -99,7 +100,7 @@ namespace PrintWork.Desktop
             InitializeTrayIcon();
 
             bool startMinimized = e.Args.Any(a => string.Equals(a, "--minimized", StringComparison.OrdinalIgnoreCase));
-            ShowLoginWindow(startMinimized);
+            TryRestoreOperatorSessionOnStartup(startMinimized);
         }
 
         protected override void OnExit(ExitEventArgs e)
@@ -218,6 +219,103 @@ namespace PrintWork.Desktop
             _activeWindow.Activate();
         }
 
+        private async void TryRestoreOperatorSessionOnStartup(bool startMinimized)
+        {
+            if (_apiClient is null || _configStore is null || _updateService is null)
+            {
+                return;
+            }
+
+            PersistedSession? saved = _configStore.LoadLastOperatorSession();
+            ClientConfig cfg = _configStore.LoadConfig();
+            if (saved is null ||
+                !string.Equals(saved.Actor.RoleCode, "operator", StringComparison.Ordinal) ||
+                string.IsNullOrWhiteSpace(saved.Token) ||
+                !string.Equals(saved.ServerBaseUrl, cfg.ServerBaseUrl, StringComparison.OrdinalIgnoreCase))
+            {
+                ShowLoginWindow(startMinimized);
+                return;
+            }
+
+            try
+            {
+                UpdateEvaluationResult versionCheck = await _updateService.CheckForUpdatesAsync();
+                if (versionCheck.Status == UpdateEvaluationStatus.MandatoryUpdateRequired)
+                {
+                    OpenUpdateGate(versionCheck.Manifest);
+                    return;
+                }
+            }
+            catch (Exception ex) when (ApiClient.IsTransientNetworkOrGatewayError(ex))
+            {
+                _configStore.LogWarning($"Startup version check transient error: {ex.Message}");
+            }
+            catch (Exception ex)
+            {
+                _configStore.LogError($"Startup version check blocked session restore: {ex}");
+                ShowLoginWindow(startMinimized);
+                return;
+            }
+
+            _apiClient.SetBearerToken(saved.Token);
+            try
+            {
+                MeResponse me = await _apiClient.GetMeAsync();
+                var actor = new ActorInfo
+                {
+                    Username = me.Username,
+                    DisplayName = me.DisplayName,
+                    RoleCode = me.RoleCode,
+                };
+                if (string.Equals(actor.RoleCode, "operator", StringComparison.Ordinal))
+                {
+                    _configStore.SavePersistedSession(new PersistedSession
+                    {
+                        Token = saved.Token,
+                        ExpiresAt = me.ExpiresAt,
+                        ServerBaseUrl = cfg.ServerBaseUrl,
+                        Actor = actor,
+                    });
+                }
+                else
+                {
+                    _configStore.ClearPersistedSession(saved.Actor.Username);
+                }
+                OpenShellForActor(actor, startMinimized);
+            }
+            catch (ApiException ex) when ((int)ex.StatusCode == 426)
+            {
+                OpenUpdateGate(null);
+            }
+            catch (ApiException ex) when ((int)ex.StatusCode == 401)
+            {
+                _configStore.ClearPersistedSession(saved.Actor.Username);
+                _apiClient.SetBearerToken(null);
+                ShowLoginWindow(startMinimized);
+            }
+            catch (Exception ex) when (ApiClient.IsTransientNetworkOrGatewayError(ex))
+            {
+                long nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                if (nowMs < saved.ExpiresAt)
+                {
+                    _configStore.LogWarning($"Restoring operator '{saved.Actor.Username}' in offline mode: {ex.Message}");
+                    OpenShellForActor(saved.Actor, startMinimized);
+                }
+                else
+                {
+                    _configStore.ClearPersistedSession(saved.Actor.Username);
+                    _apiClient.SetBearerToken(null);
+                    ShowLoginWindow(startMinimized);
+                }
+            }
+            catch (Exception ex)
+            {
+                _configStore.LogError($"Startup session restore blocked: {ex}");
+                _apiClient.SetBearerToken(null);
+                ShowLoginWindow(startMinimized);
+            }
+        }
+
         private void ShowLoginWindow(bool startMinimized)
         {
             if (_apiClient is null || _configStore is null || _updateService is null)
@@ -226,7 +324,21 @@ namespace PrintWork.Desktop
             }
 
             var vm = new LoginViewModel(_apiClient, _configStore, _updateService, DesktopLocalizationProvider.Instance);
-            vm.LoginSucceeded += (_, loginResp) => OpenShellForActor(loginResp.Actor);
+            vm.LoginSucceeded += (_, loginResp) =>
+            {
+                if (string.Equals(loginResp.Actor.RoleCode, "operator", StringComparison.Ordinal))
+                {
+                    ClientConfig currentCfg = _configStore.LoadConfig();
+                    _configStore.SavePersistedSession(new PersistedSession
+                    {
+                        Token = loginResp.Token,
+                        ExpiresAt = loginResp.ExpiresAt,
+                        ServerBaseUrl = currentCfg.ServerBaseUrl,
+                        Actor = loginResp.Actor,
+                    });
+                }
+                OpenShellForActor(loginResp.Actor, startMinimized: false);
+            };
             vm.MandatoryUpdateTriggered += (_, manifest) => OpenUpdateGate(manifest);
 
             var win = new LoginWindow(vm, this);
@@ -234,13 +346,14 @@ namespace PrintWork.Desktop
             _ = vm.CheckVersionOnStartupAsync();
         }
 
-        private async void OpenShellForActor(ActorInfo actor)
+        private async void OpenShellForActor(ActorInfo actor, bool startMinimized = false)
         {
             if (_apiClient is null || _configStore is null || _smbProbe is null || _eventListener is null)
             {
                 return;
             }
 
+            _currentUsername = actor.Username;
             ILocalizationProvider loc = DesktopLocalizationProvider.Instance;
             try
             {
@@ -248,7 +361,7 @@ namespace PrintWork.Desktop
                 {
                     var vm = new WorkshopShellViewModel(_apiClient, _configStore, _smbProbe, loc);
                     var win = new WorkshopShellWindow(vm, _apiClient, _configStore, _eventListener, this, LogoutToLogin);
-                    SwapActiveWindow(win, showWindow: true);
+                    SwapActiveWindow(win, showWindow: !startMinimized);
                     _eventListener.Start();
                     await vm.InitializeAsync(actor);
                 }
@@ -256,7 +369,7 @@ namespace PrintWork.Desktop
                 {
                     var vm = new OfficeShellViewModel(_apiClient, _configStore, _smbProbe, loc);
                     var win = new OfficeShellWindow(vm, _apiClient, _configStore, _eventListener, this, LogoutToLogin);
-                    SwapActiveWindow(win, showWindow: true);
+                    SwapActiveWindow(win, showWindow: !startMinimized);
                     _eventListener.Start();
                     await vm.InitializeAsync(actor);
                 }
@@ -300,6 +413,8 @@ namespace PrintWork.Desktop
                     _apiClient.SetBearerToken(null);
                 }
             }
+            _configStore?.ClearPersistedSession(_currentUsername);
+            _currentUsername = null;
             ShowLoginWindow(startMinimized: false);
         }
 
@@ -314,6 +429,8 @@ namespace PrintWork.Desktop
                 await _eventListener.StopAsync();
             }
             _apiClient?.SetBearerToken(null);
+            _configStore?.ClearPersistedSession(_currentUsername);
+            _currentUsername = null;
             ILocalizationProvider loc = DesktopLocalizationProvider.Instance;
             ShowTrayBalloon(loc.Get(LocalizationKeys.TrayUrgentTitle), loc.Get(LocalizationKeys.TraySessionRevoked), BalloonIcon.Warning);
             ShowLoginWindow(startMinimized: false);

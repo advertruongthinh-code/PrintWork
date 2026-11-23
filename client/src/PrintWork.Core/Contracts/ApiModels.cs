@@ -23,6 +23,7 @@ namespace PrintWork.Core.Contracts
             "catalog_item_not_found",
             "revision_conflict",
             "file_version_conflict",
+            "offline_complete_conflict",
             "roll_width_exceeded",
             "material_incompatible",
             "printer_change_forbidden_after_publish",
@@ -97,6 +98,7 @@ namespace PrintWork.Core.Contracts
             "printer_changed",
             "edited",
             "completed",
+            "offline_complete_conflict",
             "reopened",
             "cancelled",
             "soft_deleted",
@@ -116,6 +118,7 @@ namespace PrintWork.Core.Contracts
             "printer_changed",
             "order_cancelled",
             "order_reopened",
+            "offline_conflict",
         };
 
         public static readonly IReadOnlyList<string> DimUnits = new[] { "mm", "cm", "m" };
@@ -806,6 +809,15 @@ namespace PrintWork.Core.Contracts
 
         [JsonPropertyName("reason_text")]
         public string? ReasonText { get; set; }
+
+        [JsonPropertyName("client_op_id")]
+        public string? ClientOpId { get; set; }
+
+        [JsonPropertyName("expected_file_version")]
+        public int? ExpectedFileVersion { get; set; }
+
+        [JsonPropertyName("client_completed_at_ms")]
+        public long? ClientCompletedAtMs { get; set; }
     }
 
     public sealed class OrderListQuery

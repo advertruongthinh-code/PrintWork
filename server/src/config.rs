@@ -1,8 +1,9 @@
 //! Environment configuration and update manifest parsing.
 
 use std::env;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
+use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 
@@ -18,6 +19,8 @@ pub enum EventsTransport {
 #[derive(Debug, Clone)]
 pub struct AppConfig {
     pub public_listen_addr: SocketAddr,
+    pub tailscale_listen_addr: Option<SocketAddr>,
+    pub trusted_proxy_ips: Vec<IpAddr>,
     pub data_dir: PathBuf,
     pub dropzone_dir: PathBuf,
     pub sanxuat_dir: PathBuf,
@@ -47,6 +50,23 @@ impl AppConfig {
         let public_listen_addr: SocketAddr = listen_raw.parse().map_err(|e| {
             AppError::validation(format!("invalid PUBLIC_LISTEN_ADDR '{listen_raw}': {e}"))
         })?;
+        let tailscale_listen_addr = match env::var("TAILSCALE_LISTEN_ADDR") {
+            Ok(raw) if !raw.trim().is_empty() => {
+                let trimmed = raw.trim();
+                let addr: SocketAddr = trimmed.parse().map_err(|e| {
+                    AppError::validation(format!("invalid TAILSCALE_LISTEN_ADDR '{trimmed}': {e}"))
+                })?;
+                if addr.ip().is_unspecified() {
+                    return Err(AppError::validation(
+                        "TAILSCALE_LISTEN_ADDR cannot bind unspecified address",
+                    ));
+                }
+                Some(addr)
+            }
+            _ => None,
+        };
+        let trusted_proxy_raw = env_or_default("TRUSTED_PROXY_IPS", "127.0.0.1,::1");
+        let trusted_proxy_ips = parse_trusted_proxy_ips(&trusted_proxy_raw)?;
 
         let data_dir = PathBuf::from(require_env("DATA_DIR")?);
         let dropzone_dir = PathBuf::from(require_env("DROPZONE_DIR")?);
@@ -83,6 +103,8 @@ impl AppConfig {
 
         Ok(Self {
             public_listen_addr,
+            tailscale_listen_addr,
+            trusted_proxy_ips,
             data_dir,
             dropzone_dir,
             sanxuat_dir,
@@ -255,6 +277,24 @@ fn parse_u64_env(name: &str, default: u64) -> Result<u64, AppError> {
             .map_err(|e| AppError::validation(format!("invalid integer in {name}: {e}"))),
         _ => Ok(default),
     }
+}
+
+pub fn parse_trusted_proxy_ips(raw: &str) -> Result<Vec<IpAddr>, AppError> {
+    let mut out = Vec::new();
+    for token in raw.split(',') {
+        let trimmed = token.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let ip = IpAddr::from_str(trimmed).map_err(|e| {
+            AppError::validation(format!("invalid TRUSTED_PROXY_IPS entry '{trimmed}': {e}"))
+        })?;
+        out.push(ip);
+    }
+    if out.is_empty() {
+        return Err(AppError::validation("TRUSTED_PROXY_IPS cannot be empty"));
+    }
+    Ok(out)
 }
 
 #[cfg(test)]

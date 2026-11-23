@@ -27,12 +27,14 @@
   <data name="Login_UpdateNow" xml:space="preserve"><value>Cập nhật ngay</value></data>
   <data name="Login_SettingsBtn" xml:space="preserve"><value>Cài đặt</value></data>
   <data name="Login_RequiredInputs" xml:space="preserve"><value>Vui lòng nhập đầy đủ tài khoản và mật khẩu.</value></data>
-  <data name="Login_InvalidServerUrl" xml:space="preserve"><value>Địa chỉ máy chủ không hợp lệ. Chỉ cần nhập tên miền (ví dụ: printwork.nas-adver-tt-hq.synology.me) hoặc địa chỉ HTTPS.</value></data>
+  <data name="Login_InvalidServerUrl" xml:space="preserve"><value>Địa chỉ máy chủ không hợp lệ. Chỉ cần nhập tên miền (ví dụ: nas-hq.taila9d995.ts.net hoặc 192.168.1.10:8443) hoặc địa chỉ HTTPS.</value></data>
 
   <data name="Status_draft" xml:space="preserve"><value>Nháp</value></data>
   <data name="Status_pending" xml:space="preserve"><value>Chờ in</value></data>
   <data name="Status_done" xml:space="preserve"><value>Hoàn thành</value></data>
   <data name="Status_cancelled" xml:space="preserve"><value>Đã hủy</value></data>
+  <data name="Status_pending_sync" xml:space="preserve"><value>Chờ đồng bộ</value></data>
+  <data name="Status_offline_conflict" xml:space="preserve"><value>Xung đột offline</value></data>
 
   <data name="Role_manager" xml:space="preserve"><value>Quản lý sản xuất</value></data>
   <data name="Role_coordinator" xml:space="preserve"><value>Điều phối viên</value></data>
@@ -62,6 +64,7 @@
   <data name="Event_printer_changed" xml:space="preserve"><value>Đổi máy in</value></data>
   <data name="Event_edited" xml:space="preserve"><value>Chỉnh sửa</value></data>
   <data name="Event_completed" xml:space="preserve"><value>Hoàn thành</value></data>
+  <data name="Event_offline_complete_conflict" xml:space="preserve"><value>Xung đột đồng bộ offline</value></data>
   <data name="Event_reopened" xml:space="preserve"><value>Mở lại</value></data>
   <data name="Event_cancelled" xml:space="preserve"><value>Hủy lệnh</value></data>
   <data name="Event_soft_deleted" xml:space="preserve"><value>Xóa mềm</value></data>
@@ -75,6 +78,7 @@
   <data name="Alert_printer_changed" xml:space="preserve"><value>Lệnh vừa được đổi máy in</value></data>
   <data name="Alert_order_cancelled" xml:space="preserve"><value>Lệnh đã bị hủy</value></data>
   <data name="Alert_order_reopened" xml:space="preserve"><value>Lệnh đã được mở lại</value></data>
+  <data name="Alert_offline_conflict" xml:space="preserve"><value>Cảnh báo: Thao tác hoàn thành offline xung đột với thay đổi mới từ Văn phòng. Cần kiểm tra lại.</value></data>
 
   <data name="Err_validation_failed" xml:space="preserve"><value>Dữ liệu nhập chưa hợp lệ.</value></data>
   <data name="Err_file_too_long_or_invalid" xml:space="preserve"><value>Đường dẫn hoặc tên tệp không hợp lệ hoặc vượt giới hạn ký tự Windows.</value></data>
@@ -89,6 +93,7 @@
   <data name="Err_catalog_item_not_found" xml:space="preserve"><value>Không tìm thấy mục danh mục hoặc phiên yêu cầu.</value></data>
   <data name="Err_revision_conflict" xml:space="preserve"><value>Lệnh vừa được người khác cập nhật. Vui lòng làm mới rồi thử lại.</value></data>
   <data name="Err_file_version_conflict" xml:space="preserve"><value>Phiên bản tệp đã thay đổi trên máy chủ.</value></data>
+  <data name="Err_offline_complete_conflict" xml:space="preserve"><value>Xung đột đồng bộ offline: lệnh đã được Văn phòng thay đổi, đổi thợ, thay tệp hoặc hủy/xóa.</value></data>
   <data name="Err_roll_width_exceeded" xml:space="preserve"><value>Khổ in vượt quá chiều rộng cuộn tối đa của máy in.</value></data>
   <data name="Err_material_incompatible" xml:space="preserve"><value>Vật liệu này không tương thích với máy in đã chọn.</value></data>
   <data name="Err_printer_change_forbidden_after_publish" xml:space="preserve"><value>Lệnh đã phát hành phải dùng thao tác Đổi máy in riêng.</value></data>
@@ -138,6 +143,7 @@
   <data name="Btn_Save" xml:space="preserve"><value>Lưu</value></data>
   <data name="Btn_Cancel" xml:space="preserve"><value>Hủy</value></data>
   <data name="Btn_Confirm" xml:space="preserve"><value>Xác nhận</value></data>
+  <data name="Btn_DismissConflict" xml:space="preserve"><value>Xác nhận đã kiểm tra</value></data>
   <data name="Btn_DownloadAndUpdate" xml:space="preserve"><value>Tải xuống và cập nhật</value></data>
   <data name="Btn_CheckUpdate" xml:space="preserve"><value>Kiểm tra cập nhật</value></data>
 
@@ -252,6 +258,9 @@
   <data name="Settings_Theme" xml:space="preserve"><value>Chế độ màu giao diện</value></data>
   <data name="Settings_SoftwareRender" xml:space="preserve"><value>Kết xuất đồ họa phần mềm (cho GPU Win 7 cũ)</value></data>
   <data name="Settings_RestartNote" xml:space="preserve"><value>Thay đổi kết xuất phần mềm áp dụng từ lần khởi động lại ứng dụng kế tiếp.</value></data>
+  <data name="Settings_PinnedCertHost" xml:space="preserve"><value>Ghim chứng chỉ theo máy chủ (ví dụ: 192.168.1.10:8443)</value></data>
+  <data name="Settings_PinnedCertSha256" xml:space="preserve"><value>Mã băm SHA-256 chứng chỉ (64 ký tự hex, tùy chọn)</value></data>
+  <data name="Settings_InvalidPin" xml:space="preserve"><value>Cấu hình ghim chứng chỉ không hợp lệ. Cần nhập đủ cả máy chủ (host:port) và mã SHA-256 (64 ký tự hex), hoặc để trống cả hai.</value></data>
 
   <data name="Theme_Light" xml:space="preserve"><value>Sáng (Tem phiếu / Hóa đơn)</value></data>
   <data name="Theme_Dark" xml:space="preserve"><value>Tối</value></data>
@@ -278,6 +287,10 @@
   <data name="Conn_LiveWs" xml:space="preserve"><value>Trực tuyến (WebSocket)</value></data>
   <data name="Conn_FallbackPoll" xml:space="preserve"><value>Dự phòng (15s)</value></data>
   <data name="Conn_Connecting" xml:space="preserve"><value>Đang kết nối...</value></data>
+  <data name="Conn_OfflineWorkshop" xml:space="preserve"><value>Xưởng Offline (Đọc đệm + SMB)</value></data>
+  <data name="Offline_BannerTitle" xml:space="preserve"><value>Chế độ Xưởng Offline (đứt kết nối WAN tới DS923+): đang đọc danh sách đệm và tệp SMB nội bộ tại 192.168.1.10.</value></data>
+  <data name="Offline_BannerPendingSync" xml:space="preserve"><value>Chờ đồng bộ hoàn thành: {0} lệnh | Xung đột cần kiểm tra: {1} lệnh</value></data>
+  <data name="Offline_ConflictBanner" xml:space="preserve"><value>Có {0} lệnh hoàn thành lúc offline bị xung đột với Văn phòng. Hãy kiểm tra và xác nhận lại.</value></data>
 
   <data name="Excel_SheetSummary" xml:space="preserve"><value>Tổng hợp theo thợ in</value></data>
   <data name="Excel_SheetDetails" xml:space="preserve"><value>Chi tiết lệnh</value></data>
@@ -303,6 +316,10 @@
   <data name="Msg_Completed" xml:space="preserve"><value>Đã ghi nhận hoàn thành lệnh.</value></data>
   <data name="Msg_ExportSuccess" xml:space="preserve"><value>Đã xuất tệp Excel thành công.</value></data>
   <data name="Msg_InvalidNumber" xml:space="preserve"><value>Giá trị số nhập chưa đúng định dạng hoặc vượt giới hạn.</value></data>
+  <data name="Msg_OfflineCompleteQueued" xml:space="preserve"><value>Đã ghi nhận hoàn thành tạm vào hàng đợi offline; sẽ tự đồng bộ khi có mạng lại.</value></data>
+  <data name="Msg_OfflineSynced" xml:space="preserve"><value>Đã đồng bộ bù {0} lệnh hoàn thành lúc offline.</value></data>
+  <data name="Msg_OfflineConflictDetected" xml:space="preserve"><value>Phát hiện {0} lệnh xung đột khi đồng bộ offline. Vui lòng đối chiếu với Văn phòng.</value></data>
+  <data name="Msg_LogoutPendingOutboxConfirm" xml:space="preserve"><value>Còn lệnh hoàn thành offline chưa đồng bộ lên máy chủ. Bạn có chắc muốn đăng xuất ngay không?</value></data>
 
   <data name="Net_Unreachable" xml:space="preserve"><value>Không kết nối được tới máy chủ ({0}). Kiểm tra máy chủ đã bật và đúng địa chỉ.</value></data>
   <data name="Net_DnsFailed" xml:space="preserve"><value>Không tìm thấy tên miền máy chủ ({0}). Kiểm tra lại địa chỉ hoặc kết nối mạng.</value></data>

@@ -21,6 +21,26 @@ use crate::error::{AppError, ErrorCode};
 const INITIAL_SCHEMA_SQL: &str = include_str!("../migrations/0001_initial_schema.sql");
 const DEFAULT_RETENTION_DAYS: i64 = 14;
 const THIRTY_DAYS_MS: i64 = 30 * 24 * 3600 * 1000;
+const MAX_CLIENT_OP_ID_LEN: usize = 64;
+
+#[derive(Debug, Clone)]
+pub struct OfflineCompleteMeta {
+    pub client_op_id: String,
+    pub expected_file_version: i32,
+    pub client_completed_at_ms: Option<i64>,
+}
+
+#[derive(Debug, Clone)]
+pub enum CompleteOrderOutcome {
+    Completed(Box<OrderDetailRecord>),
+    OfflineConflict {
+        order_id: i64,
+        current_performer: Option<String>,
+        submitting_operator: String,
+        current_file_version: i32,
+        message: String,
+    },
+}
 
 #[derive(Clone)]
 pub struct Db {
@@ -1491,6 +1511,7 @@ impl Db {
         })
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn complete_order(
         &self,
         order_id: i64,
@@ -1500,50 +1521,273 @@ impl Db {
         reason_code: Option<ReasonCode>,
         reason_text: Option<String>,
     ) -> Result<OrderDetailRecord, AppError> {
+        match self.complete_order_with_offline(
+            order_id,
+            actor,
+            actor_display_name,
+            expected_revision,
+            reason_code,
+            reason_text,
+            None,
+        )? {
+            CompleteOrderOutcome::Completed(detail) => Ok(*detail),
+            CompleteOrderOutcome::OfflineConflict { message, .. } => {
+                Err(AppError::new(ErrorCode::OfflineCompleteConflict, message))
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn complete_order_with_offline(
+        &self,
+        order_id: i64,
+        actor: &ActorScope,
+        actor_display_name: &str,
+        expected_revision: i64,
+        reason_code: Option<ReasonCode>,
+        reason_text: Option<String>,
+        offline: Option<OfflineCompleteMeta>,
+    ) -> Result<CompleteOrderOutcome, AppError> {
+        let validated_op = match offline {
+            Some(meta) => Some((validate_client_op_id(&meta.client_op_id)?, meta)),
+            None => None,
+        };
+
         let mut conn = self.lock()?;
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let cur = load_order_row(&tx, order_id)?;
-        if let ActorScope::Operator(username) = actor
-            && (cur.published_at.is_none()
-                || cur.performer_username.as_deref() != Some(username.as_str()))
-        {
+
+        if let Some((ref op_id, ref meta)) = validated_op {
+            let existing: Option<(String, i64, String)> = tx
+                .query_row(
+                    "SELECT event_type, order_id, actor_username FROM order_events WHERE client_op_id = ?1 LIMIT 1",
+                    params![op_id],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )
+                .optional()?;
+            if let Some((ev_type, ev_order_id, ev_actor)) = existing {
+                if ev_order_id != order_id {
+                    return Err(AppError::validation(
+                        "client_op_id belongs to a different order",
+                    ));
+                }
+                if !actor.is_office() && ev_actor != actor.username() {
+                    return Err(AppError::new(
+                        ErrorCode::ForbiddenRole,
+                        "client_op_id belongs to another operator",
+                    ));
+                }
+                if ev_type == EventType::Completed.as_str() {
+                    tx.commit()?;
+                    drop(conn);
+                    return match self.get_order_detail(order_id, actor) {
+                        Ok(detail) => Ok(CompleteOrderOutcome::Completed(Box::new(detail))),
+                        Err(err)
+                            if matches!(
+                                err.code,
+                                ErrorCode::ForbiddenRole | ErrorCode::OrderNotFound
+                            ) =>
+                        {
+                            Ok(CompleteOrderOutcome::OfflineConflict {
+                                order_id,
+                                current_performer: None,
+                                submitting_operator: actor.username().to_string(),
+                                current_file_version: meta.expected_file_version,
+                                message: "order is no longer accessible after offline completion"
+                                    .to_string(),
+                            })
+                        }
+                        Err(err) => Err(err),
+                    };
+                }
+                if ev_type == EventType::OfflineCompleteConflict.as_str() {
+                    return Err(AppError::new(
+                        ErrorCode::OfflineCompleteConflict,
+                        "offline completion already recorded as conflict",
+                    ));
+                }
+            }
+        }
+
+        let Some((op_id, meta)) = validated_op else {
+            let cur = load_order_row(&tx, order_id)?;
+            if let ActorScope::Operator(username) = actor
+                && (cur.published_at.is_none()
+                    || cur.performer_username.as_deref() != Some(username.as_str()))
+            {
+                return Err(AppError::new(
+                    ErrorCode::ForbiddenRole,
+                    "operator cannot complete unassigned or draft order",
+                ));
+            }
+            check_revision(cur.revision, expected_revision)?;
+            if cur.status != OrderStatus::Pending || cur.published_at.is_none() {
+                return Err(AppError::new(
+                    ErrorCode::OrderImmutableInStatus,
+                    "only published pending orders can be completed",
+                ));
+            }
+            let required = matches!(actor, ActorScope::Coordinator(_));
+            let (rc, rt) = validate_reason(actor.role_code(), required, reason_code, reason_text)?;
+            let now = now_ms();
+            tx.execute(
+                "UPDATE orders SET status = 'done', done_at = ?1, revision = revision + 1, updated_at = ?1
+                 WHERE id = ?2",
+                params![now, order_id],
+            )?;
+            insert_event_with_op(
+                &tx,
+                order_id,
+                EventType::Completed,
+                actor.username(),
+                actor_display_name,
+                rc,
+                rt.as_deref(),
+                Some(r#"{"status":"pending"}"#),
+                Some(&serde_json::json!({"status": "done", "done_at": now}).to_string()),
+                now,
+                None,
+            )?;
+            let ym = vn_year_month_from_ms(now);
+            flag_post_finalize_changes(&tx, &ym, order_id)?;
+            tx.commit()?;
+            drop(conn);
+            return Ok(CompleteOrderOutcome::Completed(Box::new(
+                self.get_order_detail(order_id, actor)?,
+            )));
+        };
+
+        let cur = load_order_row_including_deleted(&tx, order_id)?;
+        if !actor.is_office() && cur.published_at.is_none() {
             return Err(AppError::new(
                 ErrorCode::ForbiddenRole,
                 "operator cannot complete unassigned or draft order",
             ));
         }
-        check_revision(cur.revision, expected_revision)?;
-        if cur.status != OrderStatus::Pending || cur.published_at.is_none() {
-            return Err(AppError::new(
-                ErrorCode::OrderImmutableInStatus,
-                "only published pending orders can be completed",
-            ));
+
+        let performer_matches = match actor {
+            ActorScope::Operator(username) => {
+                cur.performer_username.as_deref() == Some(username.as_str())
+            }
+            ActorScope::Manager(_) | ActorScope::Coordinator(_) => true,
+        };
+
+        if cur.deleted_at.is_none()
+            && cur.published_at.is_some()
+            && cur.status == OrderStatus::Done
+            && cur.file_version == meta.expected_file_version
+            && performer_matches
+        {
+            let now = now_ms();
+            let idemp_after = serde_json::json!({
+                "status": "done",
+                "done_at": cur.done_at,
+                "idempotent_already_done": true,
+                "client_op_id": op_id,
+                "client_completed_at_ms": meta.client_completed_at_ms,
+            })
+            .to_string();
+            insert_event_with_op(
+                &tx,
+                order_id,
+                EventType::Completed,
+                actor.username(),
+                actor_display_name,
+                None,
+                None,
+                None,
+                Some(&idemp_after),
+                now,
+                Some(&op_id),
+            )?;
+            tx.commit()?;
+            drop(conn);
+            return Ok(CompleteOrderOutcome::Completed(Box::new(
+                self.get_order_detail(order_id, actor)?,
+            )));
         }
-        let required = matches!(actor, ActorScope::Coordinator(_));
-        let (rc, rt) = validate_reason(actor.role_code(), required, reason_code, reason_text)?;
+
+        let clean = cur.deleted_at.is_none()
+            && cur.published_at.is_some()
+            && cur.status == OrderStatus::Pending
+            && cur.file_version == meta.expected_file_version
+            && cur.revision == expected_revision
+            && performer_matches;
+
         let now = now_ms();
-        tx.execute(
-            "UPDATE orders SET status = 'done', done_at = ?1, revision = revision + 1, updated_at = ?1
-             WHERE id = ?2",
-            params![now, order_id],
-        )?;
-        insert_event(
+        if clean {
+            let required = matches!(actor, ActorScope::Coordinator(_));
+            let (rc, rt) = validate_reason(actor.role_code(), required, reason_code, reason_text)?;
+            tx.execute(
+                "UPDATE orders SET status = 'done', done_at = ?1, revision = revision + 1, updated_at = ?1
+                 WHERE id = ?2",
+                params![now, order_id],
+            )?;
+            let month_boundary_drift = meta
+                .client_completed_at_ms
+                .is_some_and(|c| vn_year_month_from_ms(c) != vn_year_month_from_ms(now));
+            let after_payload = serde_json::json!({
+                "status": "done",
+                "done_at": now,
+                "client_op_id": op_id,
+                "client_completed_at_ms": meta.client_completed_at_ms,
+                "month_boundary_drift": month_boundary_drift,
+            })
+            .to_string();
+            insert_event_with_op(
+                &tx,
+                order_id,
+                EventType::Completed,
+                actor.username(),
+                actor_display_name,
+                rc,
+                rt.as_deref(),
+                Some(r#"{"status":"pending"}"#),
+                Some(&after_payload),
+                now,
+                Some(&op_id),
+            )?;
+            let ym = vn_year_month_from_ms(now);
+            flag_post_finalize_changes(&tx, &ym, order_id)?;
+            tx.commit()?;
+            drop(conn);
+            return Ok(CompleteOrderOutcome::Completed(Box::new(
+                self.get_order_detail(order_id, actor)?,
+            )));
+        }
+
+        let conflict_after = serde_json::json!({
+            "client_op_id": op_id,
+            "expected_revision": expected_revision,
+            "current_revision": cur.revision,
+            "expected_file_version": meta.expected_file_version,
+            "current_file_version": cur.file_version,
+            "current_status": cur.status.as_str(),
+            "deleted": cur.deleted_at.is_some(),
+            "current_performer": cur.performer_username,
+            "client_completed_at_ms": meta.client_completed_at_ms,
+        })
+        .to_string();
+        insert_event_with_op(
             &tx,
             order_id,
-            EventType::Completed,
+            EventType::OfflineCompleteConflict,
             actor.username(),
             actor_display_name,
-            rc,
-            rt.as_deref(),
-            Some(r#"{"status":"pending"}"#),
-            Some(&serde_json::json!({"status": "done", "done_at": now}).to_string()),
+            None,
+            None,
+            None,
+            Some(&conflict_after),
             now,
+            Some(&op_id),
         )?;
-        let ym = vn_year_month_from_ms(now);
-        flag_post_finalize_changes(&tx, &ym, order_id)?;
         tx.commit()?;
-        drop(conn);
-        self.get_order_detail(order_id, actor)
+        Ok(CompleteOrderOutcome::OfflineConflict {
+            order_id,
+            current_performer: cur.performer_username,
+            submitting_operator: actor.username().to_string(),
+            current_file_version: cur.file_version,
+            message: "offline completion conflicted with newer office update".to_string(),
+        })
     }
 
     pub fn reopen_order(
@@ -2769,6 +3013,19 @@ fn ensure_publish_fields_complete(
     }
 }
 
+fn validate_client_op_id(raw: &str) -> Result<String, AppError> {
+    let trimmed = raw.trim();
+    let valid = !trimmed.is_empty()
+        && trimmed.len() <= MAX_CLIENT_OP_ID_LEN
+        && trimmed
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'));
+    if !valid {
+        return Err(AppError::validation("invalid client_op_id"));
+    }
+    Ok(trimmed.to_string())
+}
+
 #[allow(clippy::too_many_arguments)]
 fn insert_event(
     tx: &Transaction<'_>,
@@ -2782,11 +3039,40 @@ fn insert_event(
     after_json: Option<&str>,
     created_at: i64,
 ) -> Result<(), AppError> {
+    insert_event_with_op(
+        tx,
+        order_id,
+        event_type,
+        actor_username,
+        actor_display_name,
+        reason_code,
+        reason_text,
+        before_json,
+        after_json,
+        created_at,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn insert_event_with_op(
+    tx: &Transaction<'_>,
+    order_id: i64,
+    event_type: EventType,
+    actor_username: &str,
+    actor_display_name: &str,
+    reason_code: Option<ReasonCode>,
+    reason_text: Option<&str>,
+    before_json: Option<&str>,
+    after_json: Option<&str>,
+    created_at: i64,
+    client_op_id: Option<&str>,
+) -> Result<(), AppError> {
     tx.execute(
         "INSERT INTO order_events (
             order_id, event_type, actor_username, actor_display_name,
-            reason_code, reason_text, before_json, after_json, created_at
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            reason_code, reason_text, before_json, after_json, client_op_id, created_at
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
         params![
             order_id,
             event_type.as_str(),
@@ -2796,6 +3082,7 @@ fn insert_event(
             reason_text,
             before_json,
             after_json,
+            client_op_id,
             created_at
         ],
     )?;
@@ -2850,25 +3137,44 @@ fn is_file_shared_in_tx(
 }
 
 fn load_order_row(conn: &Connection, order_id: i64) -> Result<OrderRecord, AppError> {
+    load_order_row_internal(conn, order_id, false)
+}
+
+fn load_order_row_including_deleted(
+    conn: &Connection,
+    order_id: i64,
+) -> Result<OrderRecord, AppError> {
+    load_order_row_internal(conn, order_id, true)
+}
+
+fn load_order_row_internal(
+    conn: &Connection,
+    order_id: i64,
+    include_deleted: bool,
+) -> Result<OrderRecord, AppError> {
+    let deleted_filter = if include_deleted {
+        ""
+    } else {
+        " AND o.deleted_at IS NULL"
+    };
+    let sql = format!(
+        "SELECT
+            o.id, o.code, o.customer_name, o.assignee_username, o.assignee_display_name,
+            o.performer_username, o.performer_display_name, o.received_date,
+            o.printer_id, p.code, p.name,
+            o.material_id, m.name,
+            o.width_mm, o.height_mm, o.quantity, o.area_mm2,
+            o.dim_unit, o.area_unit, o.path_source_type, o.dropzone_rel_path,
+            o.pending_dropzone_cleanup_path, o.file_rel_path, o.file_version,
+            o.published_at, o.file_published_at, o.status, o.seen_at, o.done_at,
+            o.deleted_at, o.notes, o.revision, o.created_at, o.updated_at
+         FROM orders o
+         LEFT JOIN printers p ON p.id = o.printer_id
+         LEFT JOIN materials m ON m.id = o.material_id
+         WHERE o.id = ?1{deleted_filter}"
+    );
     let row: Option<OrderRecord> = conn
-        .query_row(
-            "SELECT
-                o.id, o.code, o.customer_name, o.assignee_username, o.assignee_display_name,
-                o.performer_username, o.performer_display_name, o.received_date,
-                o.printer_id, p.code, p.name,
-                o.material_id, m.name,
-                o.width_mm, o.height_mm, o.quantity, o.area_mm2,
-                o.dim_unit, o.area_unit, o.path_source_type, o.dropzone_rel_path,
-                o.pending_dropzone_cleanup_path, o.file_rel_path, o.file_version,
-                o.published_at, o.file_published_at, o.status, o.seen_at, o.done_at,
-                o.deleted_at, o.notes, o.revision, o.created_at, o.updated_at
-             FROM orders o
-             LEFT JOIN printers p ON p.id = o.printer_id
-             LEFT JOIN materials m ON m.id = o.material_id
-             WHERE o.id = ?1 AND o.deleted_at IS NULL",
-            params![order_id],
-            map_order_row,
-        )
+        .query_row(&sql, params![order_id], map_order_row)
         .optional()?;
     row.ok_or_else(|| AppError::new(ErrorCode::OrderNotFound, "order not found"))
 }

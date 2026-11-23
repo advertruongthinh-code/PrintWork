@@ -12,7 +12,12 @@ namespace PrintWork.Core.ViewModels
 {
     public sealed class OrderRowItem
     {
-        public OrderRowItem(OrderListItemResponse src, ILocalizationProvider loc, bool isAlertHighlighted)
+        public OrderRowItem(
+            OrderListItemResponse src,
+            ILocalizationProvider loc,
+            bool isAlertHighlighted,
+            string? statusOverrideText = null,
+            bool isConflictHighlighted = false)
         {
             Source = src;
             Id = src.Id;
@@ -30,15 +35,19 @@ namespace PrintWork.Core.ViewModels
             FileVersionBadge = src.PublishedAt is null || src.FileVersion < 1
                 ? loc.Get(LocalizationKeys.StatusDraft)
                 : $"V{src.FileVersion}";
-            StatusText = src.PublishedAt is null
-                ? loc.Get(LocalizationKeys.StatusDraft)
-                : loc.Get(LocalizationKeys.OrderStatusKey(src.Status));
+            StatusText = !string.IsNullOrWhiteSpace(statusOverrideText)
+                ? statusOverrideText!
+                : (src.PublishedAt is null
+                    ? loc.Get(LocalizationKeys.StatusDraft)
+                    : loc.Get(LocalizationKeys.OrderStatusKey(src.Status)));
             Ds923Text = loc.Get(LocalizationKeys.NasStateKey(src.NasStatus.Ds923));
             Ds918Text = loc.Get(LocalizationKeys.NasStateKey(src.NasStatus.Ds918));
             SeenAtText = LocalizationKeys.FormatVietnamTime(src.SeenAt);
             UpdatedAtText = LocalizationKeys.FormatVietnamTime(src.UpdatedAt);
             FilePublishedAtText = LocalizationKeys.FormatVietnamTime(src.FilePublishedAt);
-            IsAlertHighlighted = isAlertHighlighted || (src.PublishedAt.HasValue && src.SeenAt is null && src.Status == "pending");
+            IsAlertHighlighted = isAlertHighlighted ||
+                isConflictHighlighted ||
+                (src.PublishedAt.HasValue && src.SeenAt is null && src.Status == "pending");
             Revision = src.Revision;
             FileVersion = src.FileVersion;
             FileRelPath = src.FileRelPath;
@@ -286,6 +295,19 @@ namespace PrintWork.Core.ViewModels
         {
             if (ex is Services.ApiException apiEx)
             {
+                if ((apiEx.StatusCode == HttpStatusCode.BadGateway ||
+                     apiEx.StatusCode == HttpStatusCode.ServiceUnavailable) &&
+                    string.Equals(apiEx.ErrorCode, "internal_error", StringComparison.Ordinal))
+                {
+                    string host = string.IsNullOrWhiteSpace(serverUrl) ? "-" : serverUrl!.Trim();
+                    return loc.Format(LocalizationKeys.NetUnreachable, host);
+                }
+                if (apiEx.StatusCode == HttpStatusCode.GatewayTimeout &&
+                    string.Equals(apiEx.ErrorCode, "internal_error", StringComparison.Ordinal))
+                {
+                    string host = string.IsNullOrWhiteSpace(serverUrl) ? "-" : serverUrl!.Trim();
+                    return loc.Format(LocalizationKeys.NetTimeout, host);
+                }
                 string localized = loc.Get(LocalizationKeys.ErrorKey(apiEx.ErrorCode));
                 return string.IsNullOrWhiteSpace(localized) ? apiEx.ServerMessage : localized;
             }

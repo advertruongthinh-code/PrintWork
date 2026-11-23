@@ -131,7 +131,7 @@ pub async fn login(
         return Err(AppError::validation("username and password are required"));
     }
 
-    let client_ip = extract_client_ip(peer_addr, &headers);
+    let client_ip = extract_client_ip(peer_addr, &headers, &state.trusted_proxy_ips);
     state.rate_limiter.check_not_locked(&client_ip, &username)?;
 
     let ad_user = match state.ad_auth.authenticate(&username, &body.password).await {

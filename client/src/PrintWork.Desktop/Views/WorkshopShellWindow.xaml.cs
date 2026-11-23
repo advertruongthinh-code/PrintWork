@@ -99,7 +99,21 @@ namespace PrintWork.Desktop.Views
 
         private void OnConnectionStateChanged(object? sender, LiveConnectionState state)
         {
-            Dispatcher.Invoke(() => _vm.SetConnectionState(state));
+            Dispatcher.BeginInvoke(new Action(async () =>
+            {
+                _vm.SetConnectionState(state);
+                if (state == LiveConnectionState.ConnectedSse || state == LiveConnectionState.ConnectedWs)
+                {
+                    try
+                    {
+                        await _vm.FlushOutboxAndRefreshAsync();
+                    }
+                    catch (Exception ex)
+                    {
+                        _configStore.LogWarning($"Workshop reconnect sync error: {ex.Message}");
+                    }
+                }
+            }));
         }
 
         private void OnServerEventReceived(object? sender, ServerEventMessage ev)
@@ -123,7 +137,7 @@ namespace PrintWork.Desktop.Views
             {
                 try
                 {
-                    await _vm.RefreshQueueAsync();
+                    await _vm.FlushOutboxAndRefreshAsync();
                 }
                 catch (Exception ex)
                 {
@@ -171,6 +185,20 @@ namespace PrintWork.Desktop.Views
 
         private async void OnLogoutClick(object sender, RoutedEventArgs e)
         {
+            if (_vm.HasPendingSyncForLogout)
+            {
+                ILocalizationProvider loc = DesktopLocalizationProvider.Instance;
+                MessageBoxResult confirm = MessageBox.Show(
+                    this,
+                    loc.Get(LocalizationKeys.MsgLogoutPendingOutboxConfirm),
+                    loc.Get(LocalizationKeys.TrayUrgentTitle),
+                    MessageBoxButton.YesNo,
+                    MessageBoxImage.Warning);
+                if (confirm != MessageBoxResult.Yes)
+                {
+                    return;
+                }
+            }
             await _onLogout();
         }
 

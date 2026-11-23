@@ -16,6 +16,12 @@
         <TextBlock Text="{res:Loc Key=Settings_WorkshopUnc}" Margin="0,0,0,4" />
         <TextBox x:Name="WorkshopUncBox" Margin="0,0,0,10" />
 
+        <TextBlock Text="{res:Loc Key=Settings_PinnedCertHost}" Margin="0,0,0,4" />
+        <TextBox x:Name="PinnedCertHostBox" Margin="0,0,0,10" />
+
+        <TextBlock Text="{res:Loc Key=Settings_PinnedCertSha256}" Margin="0,0,0,4" />
+        <TextBox x:Name="PinnedCertSha256Box" Margin="0,0,0,10" />
+
         <TextBlock Text="{res:Loc Key=Settings_EventsTransport}" Margin="0,0,0,4" />
         <ComboBox x:Name="TransportCombo" DisplayMemberPath="Label" SelectedValuePath="Code" Margin="0,0,0,10" />
 

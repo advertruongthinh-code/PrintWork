@@ -7,6 +7,8 @@
 
   <ItemGroup>
     <Reference Include="System.Net.Http" />
+    <Reference Include="System.Net.Http.WebRequest" />
+    <Reference Include="System.Security" />
   </ItemGroup>
 
   <ItemGroup>

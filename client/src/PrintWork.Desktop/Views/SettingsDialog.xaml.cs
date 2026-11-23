@@ -31,6 +31,8 @@ namespace PrintWork.Desktop.Views
 
             ServerUrlBox.Text = cfg.ServerBaseUrl;
             WorkshopUncBox.Text = cfg.WorkshopUncRoot;
+            PinnedCertHostBox.Text = cfg.PinnedCertHost;
+            PinnedCertSha256Box.Text = cfg.PinnedCertSha256;
             SoftwareRenderCheck.IsChecked = cfg.RenderSoftwareOnly;
 
             TransportCombo.ItemsSource = new List<LocalizedChoice>
@@ -60,8 +62,19 @@ namespace PrintWork.Desktop.Views
                 UpdateCheckStatus.Text = DesktopLocalizationProvider.Instance.Get(LocalizationKeys.LoginInvalidServerUrl);
                 return;
             }
+            if (!LocalConfigStore.TryNormalizeCertPin(
+                PinnedCertHostBox.Text,
+                PinnedCertSha256Box.Text,
+                out string normalizedPinHost,
+                out string normalizedPinSha))
+            {
+                UpdateCheckStatus.Text = DesktopLocalizationProvider.Instance.Get(LocalizationKeys.SettingsInvalidPin);
+                return;
+            }
             ClientConfig cfg = _configStore.LoadConfig();
             cfg.ServerBaseUrl = normalizedUrl;
+            cfg.PinnedCertHost = normalizedPinHost;
+            cfg.PinnedCertSha256 = normalizedPinSha;
             cfg.WorkshopUncRoot = WorkshopUncBox.Text.Trim();
             cfg.EventsTransport = (TransportCombo.SelectedValue as string) ?? "sse";
             cfg.RenderSoftwareOnly = SoftwareRenderCheck.IsChecked == true;
@@ -80,19 +93,26 @@ namespace PrintWork.Desktop.Views
         private async void OnCheckUpdateClick(object sender, RoutedEventArgs e)
         {
             ILocalizationProvider loc = DesktopLocalizationProvider.Instance;
-            UpdateEvaluationResult res = await _updateService.CheckForUpdatesAsync();
-            if (res.Status == UpdateEvaluationStatus.ManifestUnavailable || res.Manifest is null)
+            try
             {
-                UpdateCheckStatus.Text = loc.Get(LocalizationKeys.ErrorKey("manifest_unavailable"));
-                return;
+                UpdateEvaluationResult res = await _updateService.CheckForUpdatesAsync();
+                if (res.Status == UpdateEvaluationStatus.ManifestUnavailable || res.Manifest is null)
+                {
+                    UpdateCheckStatus.Text = loc.Get(LocalizationKeys.ErrorKey("manifest_unavailable"));
+                    return;
+                }
+                if (res.Status == UpdateEvaluationStatus.UpToDate)
+                {
+                    UpdateCheckStatus.Text = $"{loc.Get(LocalizationKeys.UpdateCurrentVersion)}: {res.CurrentVersion}";
+                    return;
+                }
+                Close();
+                _launchUpdateGate(res.Manifest);
             }
-            if (res.Status == UpdateEvaluationStatus.UpToDate)
+            catch (Exception ex)
             {
-                UpdateCheckStatus.Text = $"{loc.Get(LocalizationKeys.UpdateCurrentVersion)}: {res.CurrentVersion}";
-                return;
+                UpdateCheckStatus.Text = ViewModelHelpers.TranslateException(ex, loc, _configStore.LoadConfig().ServerBaseUrl);
             }
-            Close();
-            _launchUpdateGate(res.Manifest);
         }
     }
 }

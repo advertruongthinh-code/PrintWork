@@ -21,6 +21,7 @@ pub enum ErrorCode {
     CatalogItemNotFound,
     RevisionConflict,
     FileVersionConflict,
+    OfflineCompleteConflict,
     RollWidthExceeded,
     MaterialIncompatible,
     PrinterChangeForbiddenAfterPublish,
@@ -37,7 +38,7 @@ pub enum ErrorCode {
 }
 
 impl ErrorCode {
-    pub const ALL: [Self; 26] = [
+    pub const ALL: [Self; 27] = [
         Self::ValidationFailed,
         Self::FileTooLongOrInvalid,
         Self::DeviceKeyRequired,
@@ -51,6 +52,7 @@ impl ErrorCode {
         Self::CatalogItemNotFound,
         Self::RevisionConflict,
         Self::FileVersionConflict,
+        Self::OfflineCompleteConflict,
         Self::RollWidthExceeded,
         Self::MaterialIncompatible,
         Self::PrinterChangeForbiddenAfterPublish,
@@ -76,7 +78,9 @@ impl ErrorCode {
             | Self::SessionRevoked => StatusCode::UNAUTHORIZED,
             Self::AdOuForbidden | Self::ForbiddenRole => StatusCode::FORBIDDEN,
             Self::OrderNotFound | Self::CatalogItemNotFound => StatusCode::NOT_FOUND,
-            Self::RevisionConflict | Self::FileVersionConflict => StatusCode::CONFLICT,
+            Self::RevisionConflict | Self::FileVersionConflict | Self::OfflineCompleteConflict => {
+                StatusCode::CONFLICT
+            }
             Self::RollWidthExceeded
             | Self::MaterialIncompatible
             | Self::PrinterChangeForbiddenAfterPublish
@@ -107,6 +111,7 @@ impl ErrorCode {
             Self::CatalogItemNotFound => "catalog_item_not_found",
             Self::RevisionConflict => "revision_conflict",
             Self::FileVersionConflict => "file_version_conflict",
+            Self::OfflineCompleteConflict => "offline_complete_conflict",
             Self::RollWidthExceeded => "roll_width_exceeded",
             Self::MaterialIncompatible => "material_incompatible",
             Self::PrinterChangeForbiddenAfterPublish => "printer_change_forbidden_after_publish",

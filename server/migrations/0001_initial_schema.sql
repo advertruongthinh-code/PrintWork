@@ -128,7 +128,8 @@ CREATE TABLE IF NOT EXISTS order_events (
             'completed',
             'reopened',
             'cancelled',
-            'soft_deleted'
+            'soft_deleted',
+            'offline_complete_conflict'
         )
     ),
     actor_username TEXT NOT NULL,
@@ -137,6 +138,7 @@ CREATE TABLE IF NOT EXISTS order_events (
     reason_text TEXT NULL,
     before_json TEXT NULL,
     after_json TEXT NULL,
+    client_op_id TEXT NULL,
     created_at INTEGER NOT NULL
 );
 
@@ -181,6 +183,9 @@ CREATE INDEX IF NOT EXISTS idx_orders_file_rel_path
     ON orders (file_rel_path);
 CREATE INDEX IF NOT EXISTS idx_order_events_order
     ON order_events (order_id, created_at);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_order_events_client_op
+    ON order_events (client_op_id)
+    WHERE client_op_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_sessions_username
     ON sessions (username, revoked_at);
 CREATE INDEX IF NOT EXISTS idx_sessions_device

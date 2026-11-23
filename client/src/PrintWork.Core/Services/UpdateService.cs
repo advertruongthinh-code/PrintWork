@@ -92,8 +92,18 @@ namespace PrintWork.Core.Services
                 ReleaseManifestResponse manifest = await _apiClient.GetVersionAsync(ct);
                 return EvaluateManifest(_apiClient.ClientVersion, manifest);
             }
-            catch (ApiException)
+            catch (ApiException ex)
             {
+                _configStore.LogWarning($"Version check API error ({(int)ex.StatusCode}): {ex.ErrorCode}");
+                return new UpdateEvaluationResult
+                {
+                    Status = UpdateEvaluationStatus.ManifestUnavailable,
+                    CurrentVersion = _apiClient.ClientVersion,
+                };
+            }
+            catch (Exception ex) when (ApiClient.IsTransientNetworkOrGatewayError(ex))
+            {
+                _configStore.LogWarning($"Version check offline fallback: {ex.Message}");
                 return new UpdateEvaluationResult
                 {
                     Status = UpdateEvaluationStatus.ManifestUnavailable,

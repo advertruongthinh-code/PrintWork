@@ -39,6 +39,7 @@ pub struct AppState {
     pub fallback_min_supported_version: String,
     pub server_version: String,
     pub events_transport: EventsTransport,
+    pub trusted_proxy_ips: Arc<Vec<IpAddr>>,
 }
 
 #[derive(Debug, Clone)]

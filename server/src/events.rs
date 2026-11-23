@@ -28,6 +28,7 @@ pub enum AlertKind {
     PrinterChanged,
     OrderCancelled,
     OrderReopened,
+    OfflineConflict,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

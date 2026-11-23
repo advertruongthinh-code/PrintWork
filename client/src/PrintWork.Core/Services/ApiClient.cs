@@ -5,6 +5,8 @@ using System.IO;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
+using System.Net.Sockets;
+using System.Security.Authentication;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -61,7 +63,7 @@ namespace PrintWork.Core.Services
             _clientVersion = clientVersion;
             _ownsHttp = handler is null;
             _http = handler is null
-                ? new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }, disposeHandler: true)
+                ? new HttpClient(CertificatePinValidator.CreatePinnedHandler(_configStore), disposeHandler: true)
                 {
                     Timeout = TimeSpan.FromSeconds(30),
                 }
@@ -91,6 +93,49 @@ namespace PrintWork.Core.Services
             {
                 _http.Dispose();
             }
+        }
+
+        public static bool IsTransientNetworkOrGatewayError(Exception ex)
+        {
+            if (ex is ApiException apiEx)
+            {
+                return apiEx.StatusCode == HttpStatusCode.BadGateway ||
+                    apiEx.StatusCode == HttpStatusCode.ServiceUnavailable ||
+                    apiEx.StatusCode == HttpStatusCode.GatewayTimeout;
+            }
+
+            if (ex is OperationCanceledException oce && oce.CancellationToken.IsCancellationRequested)
+            {
+                return false;
+            }
+
+            bool sawNetworkOrTimeout = false;
+            for (Exception? cur = ex; cur is not null; cur = cur.InnerException)
+            {
+                if (cur is AuthenticationException)
+                {
+                    return false;
+                }
+                if (cur is WebException webEx)
+                {
+                    if (webEx.Status == WebExceptionStatus.TrustFailure ||
+                        webEx.Status == WebExceptionStatus.SecureChannelFailure)
+                    {
+                        return false;
+                    }
+                    sawNetworkOrTimeout = true;
+                }
+                else if (cur is HttpRequestException ||
+                    cur is SocketException ||
+                    cur is IOException ||
+                    cur is TaskCanceledException ||
+                    cur is TimeoutException)
+                {
+                    sawNetworkOrTimeout = true;
+                }
+            }
+
+            return sawNetworkOrTimeout;
         }
 
         public Task<HealthResponse> GetHealthAsync(CancellationToken ct = default)
@@ -246,6 +291,26 @@ namespace PrintWork.Core.Services
                     ExpectedRevision = expectedRevision,
                     ReasonCode = reasonCode,
                     ReasonText = reasonText,
+                },
+                includeAuth: true,
+                ct);
+
+        public Task<OrderDetailResponse> CompleteOrderOfflineAsync(
+            long orderId,
+            long expectedRevision,
+            string clientOpId,
+            int expectedFileVersion,
+            long clientCompletedAtMs,
+            CancellationToken ct = default)
+            => SendAsync<OrderDetailResponse>(
+                HttpMethod.Post,
+                $"/api/orders/{orderId}/complete",
+                new RevisionReasonRequest
+                {
+                    ExpectedRevision = expectedRevision,
+                    ClientOpId = clientOpId,
+                    ExpectedFileVersion = expectedFileVersion,
+                    ClientCompletedAtMs = clientCompletedAtMs,
                 },
                 includeAuth: true,
                 ct);

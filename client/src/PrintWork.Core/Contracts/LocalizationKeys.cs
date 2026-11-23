@@ -29,6 +29,8 @@ namespace PrintWork.Core.Contracts
         public const string LoginInvalidServerUrl = "Login_InvalidServerUrl";
 
         public const string StatusDraft = "Status_draft";
+        public const string StatusPendingSync = "Status_pending_sync";
+        public const string StatusOfflineConflict = "Status_offline_conflict";
 
         public const string TabOrders = "Tab_Orders";
         public const string TabReports = "Tab_Reports";
@@ -179,6 +181,9 @@ namespace PrintWork.Core.Contracts
         public const string SettingsTheme = "Settings_Theme";
         public const string SettingsSoftwareRender = "Settings_SoftwareRender";
         public const string SettingsRestartNote = "Settings_RestartNote";
+        public const string SettingsPinnedCertHost = "Settings_PinnedCertHost";
+        public const string SettingsPinnedCertSha256 = "Settings_PinnedCertSha256";
+        public const string SettingsInvalidPin = "Settings_InvalidPin";
 
         public const string ThemeLight = "Theme_Light";
         public const string ThemeDark = "Theme_Dark";
@@ -205,6 +210,11 @@ namespace PrintWork.Core.Contracts
         public const string ConnLiveWs = "Conn_LiveWs";
         public const string ConnFallbackPoll = "Conn_FallbackPoll";
         public const string ConnConnecting = "Conn_Connecting";
+        public const string ConnOfflineWorkshop = "Conn_OfflineWorkshop";
+        public const string OfflineBannerTitle = "Offline_BannerTitle";
+        public const string OfflineBannerPendingSync = "Offline_BannerPendingSync";
+        public const string OfflineConflictBanner = "Offline_ConflictBanner";
+        public const string BtnDismissConflict = "Btn_DismissConflict";
 
         public const string ExcelSheetSummary = "Excel_SheetSummary";
         public const string ExcelSheetDetails = "Excel_SheetDetails";
@@ -230,6 +240,10 @@ namespace PrintWork.Core.Contracts
         public const string MsgCompleted = "Msg_Completed";
         public const string MsgExportSuccess = "Msg_ExportSuccess";
         public const string MsgInvalidNumber = "Msg_InvalidNumber";
+        public const string MsgOfflineCompleteQueued = "Msg_OfflineCompleteQueued";
+        public const string MsgOfflineSynced = "Msg_OfflineSynced";
+        public const string MsgOfflineConflictDetected = "Msg_OfflineConflictDetected";
+        public const string MsgLogoutPendingOutboxConfirm = "Msg_LogoutPendingOutboxConfirm";
 
         public const string NetUnreachable = "Net_Unreachable";
         public const string NetDnsFailed = "Net_DnsFailed";

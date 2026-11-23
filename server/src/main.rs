@@ -141,19 +141,53 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         fallback_min_supported_version: cfg.min_supported_version,
         server_version: cfg.server_version,
         events_transport: cfg.events_transport,
+        trusted_proxy_ips: Arc::new(cfg.trusted_proxy_ips),
     };
 
     let router = build_router(state);
-    let listener = TcpListener::bind(cfg.public_listen_addr).await?;
-    tracing::info!(addr = %cfg.public_listen_addr, "printwork-server listening");
+    let pub_listener = TcpListener::bind(cfg.public_listen_addr).await?;
+    tracing::info!(addr = %cfg.public_listen_addr, "printwork-server public listener ready");
 
-    axum::serve(
-        listener,
-        router.into_make_service_with_connect_info::<SocketAddr>(),
-    )
-    .with_graceful_shutdown(shutdown_signal())
-    .await?;
+    let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
+    tokio::spawn(async move {
+        shutdown_signal().await;
+        let _ = shutdown_tx.send(true);
+    });
+
+    if let Some(ts_addr) = cfg.tailscale_listen_addr {
+        let ts_listener = TcpListener::bind(ts_addr).await?;
+        tracing::info!(addr = %ts_addr, "printwork-server Tailscale P2P listener ready");
+
+        let pub_fut = axum::serve(
+            pub_listener,
+            router
+                .clone()
+                .into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .with_graceful_shutdown(wait_for_shutdown(shutdown_rx.clone()));
+
+        let ts_fut = axum::serve(
+            ts_listener,
+            router.into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .with_graceful_shutdown(wait_for_shutdown(shutdown_rx));
+
+        tokio::try_join!(pub_fut, ts_fut)?;
+    } else {
+        axum::serve(
+            pub_listener,
+            router.into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .with_graceful_shutdown(wait_for_shutdown(shutdown_rx))
+        .await?;
+    }
     Ok(())
+}
+
+async fn wait_for_shutdown(mut rx: tokio::sync::watch::Receiver<bool>) {
+    if !*rx.borrow() {
+        let _ = rx.changed().await;
+    }
 }
 
 fn spawn_background_tasks(

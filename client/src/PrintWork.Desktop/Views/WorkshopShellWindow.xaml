@@ -51,6 +51,27 @@
             </DockPanel>
         </Border>
 
+        <!-- Offline / Outbox Status Banner -->
+        <Border DockPanel.Dock="Top"
+                Visibility="{Binding ShowOfflineOrOutboxBanner, Converter={StaticResource BoolToVis}}"
+                Background="{DynamicResource AlertRowBgBrush}"
+                BorderBrush="{DynamicResource StampAlertBrush}"
+                BorderThickness="0,0,0,1"
+                Padding="12,6">
+            <DockPanel LastChildFill="False">
+                <TextBlock DockPanel.Dock="Left"
+                           Text="{Binding OfflineBannerText}"
+                           Foreground="{DynamicResource InkPrimaryBrush}"
+                           FontWeight="SemiBold"
+                           VerticalAlignment="Center" />
+                <TextBlock DockPanel.Dock="Right"
+                           Text="{Binding OutboxSummaryText}"
+                           Foreground="{DynamicResource InkMutedBrush}"
+                           VerticalAlignment="Center"
+                           Margin="12,0,0,0" />
+            </DockPanel>
+        </Border>
+
         <!-- Bottom Status Bar -->
         <Border DockPanel.Dock="Bottom"
                 Background="{DynamicResource StubSurfaceBrush}"
@@ -83,6 +104,7 @@
                 <DataGrid.Columns>
                     <DataGridTextColumn Header="{res:Loc Key=Col_Code}" Binding="{Binding Code}" Width="125" />
                     <DataGridTextColumn Header="{res:Loc Key=Col_FileVersion}" Binding="{Binding FileVersionBadge}" Width="75" />
+                    <DataGridTextColumn Header="{res:Loc Key=Col_Status}" Binding="{Binding StatusText}" Width="135" />
                     <DataGridTextColumn Header="{res:Loc Key=Col_Customer}" Binding="{Binding CustomerName}" Width="150" />
                     <DataGridTextColumn Header="{res:Loc Key=Col_Printer}" Binding="{Binding PrinterDisplay}" Width="110" />
                     <DataGridTextColumn Header="{res:Loc Key=Col_Material}" Binding="{Binding MaterialDisplay}" Width="110" />
@@ -144,6 +166,16 @@
                                         IsEnabled="{Binding CanComplete}"
                                         Click="OnCompleteOneClick"
                                         Padding="12,8" />
+                                <TextBlock Text="{Binding RelativeSource={RelativeSource AncestorType=Window}, Path=DataContext.SelectedConflictMessage}"
+                                           Visibility="{Binding RelativeSource={RelativeSource AncestorType=Window}, Path=DataContext.CanDismissSelectedConflict, Converter={StaticResource BoolToVis}}"
+                                           Foreground="{DynamicResource StampAlertBrush}"
+                                           FontWeight="SemiBold"
+                                           TextWrapping="Wrap"
+                                           Margin="0,8,0,4" />
+                                <Button Content="{res:Loc Key=Btn_DismissConflict}"
+                                        Style="{StaticResource DangerButton}"
+                                        Visibility="{Binding RelativeSource={RelativeSource AncestorType=Window}, Path=DataContext.CanDismissSelectedConflict, Converter={StaticResource BoolToVis}}"
+                                        Command="{Binding RelativeSource={RelativeSource AncestorType=Window}, Path=DataContext.DismissConflictCommand}" />
                             </StackPanel>
                         </GroupBox>
 
