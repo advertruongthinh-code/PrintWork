@@ -175,22 +175,81 @@ namespace PrintWork.Core.Services
                 return true;
             }
 
-            string candidate = raw!.Trim().TrimEnd('/');
-            if (!Uri.TryCreate(candidate, UriKind.Absolute, out Uri? uri))
+            string trimmed = raw!.Trim();
+            foreach (char ch in trimmed)
+            {
+                if (char.IsWhiteSpace(ch) || ch == '\\')
+                {
+                    normalized = string.Empty;
+                    return false;
+                }
+            }
+
+            string candidate = trimmed.TrimEnd('/');
+            if (candidate.Length == 0)
             {
                 normalized = string.Empty;
                 return false;
             }
 
-            bool allowedScheme = string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)
-                || (string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) && uri.IsLoopback);
-            if (!allowedScheme)
+            // Detect explicit scheme before Uri.TryCreate so host:port is never misread as scheme:path.
+            bool hasScheme = candidate.IndexOf("://", StringComparison.Ordinal) >= 0;
+            Uri? uri;
+            if (hasScheme)
+            {
+                if (!Uri.TryCreate(candidate, UriKind.Absolute, out Uri? parsed) || parsed is null)
+                {
+                    normalized = string.Empty;
+                    return false;
+                }
+
+                bool allowedScheme = string.Equals(parsed.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)
+                    || (string.Equals(parsed.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) && parsed.IsLoopback);
+                if (!allowedScheme)
+                {
+                    normalized = string.Empty;
+                    return false;
+                }
+                uri = parsed;
+            }
+            else
+            {
+                if (candidate.StartsWith("/", StringComparison.Ordinal) ||
+                    !Uri.TryCreate("https://" + candidate, UriKind.Absolute, out Uri? httpsProbe) ||
+                    httpsProbe is null)
+                {
+                    normalized = string.Empty;
+                    return false;
+                }
+
+                if (httpsProbe.IsLoopback)
+                {
+                    if (!Uri.TryCreate("http://" + candidate, UriKind.Absolute, out Uri? httpLoopback) || httpLoopback is null)
+                    {
+                        normalized = string.Empty;
+                        return false;
+                    }
+                    uri = httpLoopback;
+                }
+                else
+                {
+                    uri = httpsProbe;
+                }
+            }
+
+            if (!string.IsNullOrEmpty(uri.UserInfo) ||
+                !string.IsNullOrEmpty(uri.Query) ||
+                !string.IsNullOrEmpty(uri.Fragment) ||
+                string.IsNullOrWhiteSpace(uri.Host) ||
+                Uri.CheckHostName(uri.Host) == UriHostNameType.Unknown ||
+                uri.Host.StartsWith(".", StringComparison.Ordinal) ||
+                uri.Host.EndsWith(".", StringComparison.Ordinal))
             {
                 normalized = string.Empty;
                 return false;
             }
 
-            normalized = candidate;
+            normalized = uri.GetLeftPart(UriPartial.Path).TrimEnd('/');
             return true;
         }
 

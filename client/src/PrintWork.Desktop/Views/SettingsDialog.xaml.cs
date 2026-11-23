@@ -57,7 +57,7 @@ namespace PrintWork.Desktop.Views
         {
             if (!LocalConfigStore.TryNormalizeBaseUrl(ServerUrlBox.Text, out string normalizedUrl))
             {
-                UpdateCheckStatus.Text = "Invalid HTTPS server URL.";
+                UpdateCheckStatus.Text = DesktopLocalizationProvider.Instance.Get(LocalizationKeys.LoginInvalidServerUrl);
                 return;
             }
             ClientConfig cfg = _configStore.LoadConfig();

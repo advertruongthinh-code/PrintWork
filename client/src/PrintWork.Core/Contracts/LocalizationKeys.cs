@@ -26,6 +26,7 @@ namespace PrintWork.Core.Contracts
         public const string LoginUpdateNow = "Login_UpdateNow";
         public const string LoginSettingsBtn = "Login_SettingsBtn";
         public const string LoginRequiredInputs = "Login_RequiredInputs";
+        public const string LoginInvalidServerUrl = "Login_InvalidServerUrl";
 
         public const string StatusDraft = "Status_draft";
 

@@ -5,6 +5,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using PrintWork.Core.Contracts;
 using PrintWork.Core.Services;
+using PrintWork.Core.ViewModels;
 using Xunit;
 
 namespace PrintWork.Core.Tests
@@ -42,6 +43,84 @@ namespace PrintWork.Core.Tests
             Assert.True(LocalConfigStore.TryNormalizeBaseUrl("http://127.0.0.1:8080/", out string localUrl));
             Assert.Equal("http://127.0.0.1:8080", localUrl);
             Assert.False(LocalConfigStore.TryNormalizeBaseUrl("http://printwork.example.local", out _));
+        }
+
+        [Fact]
+        public void TryNormalizeBaseUrl_Normalizes_Bare_Hostnames_And_Loopback_Safely()
+        {
+            Assert.True(LocalConfigStore.TryNormalizeBaseUrl("printwork.nas-adver-tt-hq.synology.me", out string synology));
+            Assert.Equal("https://printwork.nas-adver-tt-hq.synology.me", synology);
+
+            Assert.True(LocalConfigStore.TryNormalizeBaseUrl("printwork.nas-adver-tt-hq.synology.me:8443/", out string synologyPort));
+            Assert.Equal("https://printwork.nas-adver-tt-hq.synology.me:8443", synologyPort);
+
+            Assert.True(LocalConfigStore.TryNormalizeBaseUrl("  HTTPS://PrintWork.Nas-Adver-TT-HQ.Synology.Me/ ", out string mixedCase));
+            Assert.Equal("https://printwork.nas-adver-tt-hq.synology.me", mixedCase);
+
+            Assert.True(LocalConfigStore.TryNormalizeBaseUrl("127.0.0.1:18080", out string ipv4Loop));
+            Assert.Equal("http://127.0.0.1:18080", ipv4Loop);
+
+            Assert.True(LocalConfigStore.TryNormalizeBaseUrl("localhost:18080", out string hostLoop));
+            Assert.Equal("http://localhost:18080", hostLoop);
+
+            Assert.True(LocalConfigStore.TryNormalizeBaseUrl("[::1]:18080", out string ipv6Loop));
+            Assert.Equal("http://[::1]:18080", ipv6Loop);
+
+            Assert.True(LocalConfigStore.TryNormalizeBaseUrl("https://localhost:8443", out string httpsLoop));
+            Assert.Equal("https://localhost:8443", httpsLoop);
+
+            Assert.True(LocalConfigStore.TryNormalizeBaseUrl("192.168.1.50:8443", out string lanIp));
+            Assert.Equal("https://192.168.1.50:8443", lanIp);
+
+            string[] rejected =
+            {
+                "http://printwork.example.local",
+                "ftp://printwork.example.local",
+                "javascript:alert(1)",
+                "mailto:user@example.com",
+                "user:pass@printwork.local",
+                @"\\192.168.1.10\SanXuat",
+                "printwork.local?a=1",
+                "printwork.local#hash",
+                "not a url",
+                "/relative",
+            };
+            foreach (string bad in rejected)
+            {
+                Assert.False(LocalConfigStore.TryNormalizeBaseUrl(bad, out _), $"Expected rejection for: {bad}");
+            }
+        }
+
+        [Fact]
+        public async Task LoginViewModel_Saves_Normalized_Bare_Host_And_Reloads_External_Settings()
+        {
+            using var tmp = new TempDirScope();
+            var store = new LocalConfigStore(tmp.Path);
+            using var handler = new StubHttpHandler((_, _) =>
+                StubHttpHandler.JsonResponse(HttpStatusCode.OK, "{}"));
+            using var api = new ApiClient(store, "1.0.0-rc.1", handler);
+            var updateService = new UpdateService(api, store);
+            var loc = new TestLocalizationProvider();
+
+            var vm = new LoginViewModel(api, store, updateService, loc);
+            vm.ServerBaseUrl = "printwork.nas-adver-tt-hq.synology.me";
+            vm.SaveConnectionConfig();
+            Assert.Equal("https://printwork.nas-adver-tt-hq.synology.me", vm.ServerBaseUrl);
+            Assert.Equal("https://printwork.nas-adver-tt-hq.synology.me", store.LoadConfig().ServerBaseUrl);
+
+            // External SettingsDialog save updates persisted config; ReloadConnectionConfig syncs LoginViewModel.
+            var external = store.LoadConfig();
+            external.ServerBaseUrl = "127.0.0.1:18080";
+            store.SaveConfig(external);
+            vm.ReloadConnectionConfig();
+            Assert.Equal("http://127.0.0.1:18080", vm.ServerBaseUrl);
+
+            // Invalid URL triggers localized error key.
+            vm.ServerBaseUrl = "http://printwork.example.local";
+            vm.Username = "dieuphoi01";
+            LoginResponse? resp = await vm.LoginAsync("secret");
+            Assert.Null(resp);
+            Assert.Equal($"loc:{LocalizationKeys.LoginInvalidServerUrl}", vm.ErrorMessage);
         }
 
         [Fact]

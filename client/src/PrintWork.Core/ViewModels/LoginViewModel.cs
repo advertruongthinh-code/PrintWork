@@ -96,6 +96,13 @@ namespace PrintWork.Core.ViewModels
             ClientConfig cfg = _configStore.LoadConfig();
             cfg.ServerBaseUrl = ServerBaseUrl;
             _configStore.SaveConfig(cfg);
+            ServerBaseUrl = cfg.ServerBaseUrl;
+            ErrorMessage = string.Empty;
+        }
+
+        public void ReloadConnectionConfig()
+        {
+            ServerBaseUrl = _configStore.LoadConfig().ServerBaseUrl;
             ErrorMessage = string.Empty;
         }
 
@@ -137,9 +144,9 @@ namespace PrintWork.Core.ViewModels
             {
                 SaveConnectionConfig();
             }
-            catch (ArgumentException ex)
+            catch (ArgumentException)
             {
-                ErrorMessage = ex.Message;
+                ErrorMessage = _loc.Get(LocalizationKeys.LoginInvalidServerUrl);
                 return null;
             }
 

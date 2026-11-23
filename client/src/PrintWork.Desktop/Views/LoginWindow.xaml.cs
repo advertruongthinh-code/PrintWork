@@ -33,11 +33,13 @@ namespace PrintWork.Desktop.Views
         private void OnSettingsClick(object sender, RoutedEventArgs e)
         {
             _app.OpenSettingsModal(this);
+            _vm.ReloadConnectionConfig();
         }
 
         private void OnSoftUpdateClick(object sender, RoutedEventArgs e)
         {
             _app.OpenSettingsModal(this);
+            _vm.ReloadConnectionConfig();
         }
     }
 }

@@ -27,6 +27,7 @@
   <data name="Login_UpdateNow" xml:space="preserve"><value>Cập nhật ngay</value></data>
   <data name="Login_SettingsBtn" xml:space="preserve"><value>Cài đặt</value></data>
   <data name="Login_RequiredInputs" xml:space="preserve"><value>Vui lòng nhập đầy đủ tài khoản và mật khẩu.</value></data>
+  <data name="Login_InvalidServerUrl" xml:space="preserve"><value>Địa chỉ máy chủ không hợp lệ. Chỉ cần nhập tên miền (ví dụ: printwork.nas-adver-tt-hq.synology.me) hoặc địa chỉ HTTPS.</value></data>
 
   <data name="Status_draft" xml:space="preserve"><value>Nháp</value></data>
   <data name="Status_pending" xml:space="preserve"><value>Chờ in</value></data>
