@@ -204,11 +204,17 @@ fn spawn_background_tasks(
         let mut tick = tokio::time::interval(Duration::from_secs(1));
         loop {
             tick.tick().await;
+            let Ok(staged) = db_dz.list_dropzone_items() else {
+                continue;
+            };
+            if staged.is_empty() {
+                continue;
+            }
             let attached = db_dz
                 .list_attached_dropzone_map()
                 .unwrap_or_else(|_| BTreeMap::new());
-            if let Err(err) = files_dz.scan_dropzone(&attached) {
-                tracing::debug!(error = %err, "dropzone scan error");
+            if let Err(err) = files_dz.inspect_staged_dropzone(&staged, &attached) {
+                tracing::debug!(error = %err, "dropzone staged inspect error");
             }
         }
     });

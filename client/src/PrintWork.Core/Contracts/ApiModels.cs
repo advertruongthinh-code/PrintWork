@@ -110,6 +110,7 @@ namespace PrintWork.Core.Contracts
             "writing",
             "attached",
             "stale_gt_7d",
+            "missing",
         };
 
         public static readonly IReadOnlyList<string> AlertKinds = new[]
@@ -404,10 +405,64 @@ namespace PrintWork.Core.Contracts
 
         [JsonPropertyName("attached_order_code")]
         public string? AttachedOrderCode { get; set; }
+
+        [JsonPropertyName("added_at")]
+        public long AddedAt { get; set; }
+
+        [JsonPropertyName("added_by_display_name")]
+        public string AddedByDisplayName { get; set; } = string.Empty;
     }
 
     public sealed class DropzoneFilesResponse
     {
+        [JsonPropertyName("items")]
+        public List<DropzoneFileItem> Items { get; set; } = new();
+    }
+
+    public sealed class StageDropzoneFilesRequest
+    {
+        [JsonPropertyName("rel_paths")]
+        public List<string> RelPaths { get; set; } = new();
+    }
+
+    public sealed class DropzoneRejectedItem
+    {
+        [JsonPropertyName("rel_path")]
+        public string RelPath { get; set; } = string.Empty;
+
+        [JsonPropertyName("reason")]
+        public string Reason { get; set; } = string.Empty;
+    }
+
+    public sealed class StageDropzoneFilesResponse
+    {
+        [JsonPropertyName("added")]
+        public List<string> Added { get; set; } = new();
+
+        [JsonPropertyName("already_present")]
+        public List<string> AlreadyPresent { get; set; } = new();
+
+        [JsonPropertyName("rejected")]
+        public List<DropzoneRejectedItem> Rejected { get; set; } = new();
+
+        [JsonPropertyName("items")]
+        public List<DropzoneFileItem> Items { get; set; } = new();
+    }
+
+    public sealed class RemoveDropzoneFilesRequest
+    {
+        [JsonPropertyName("rel_paths")]
+        public List<string> RelPaths { get; set; } = new();
+    }
+
+    public sealed class RemoveDropzoneFilesResponse
+    {
+        [JsonPropertyName("removed")]
+        public List<string> Removed { get; set; } = new();
+
+        [JsonPropertyName("skipped_attached")]
+        public List<string> SkippedAttached { get; set; } = new();
+
         [JsonPropertyName("items")]
         public List<DropzoneFileItem> Items { get; set; } = new();
     }

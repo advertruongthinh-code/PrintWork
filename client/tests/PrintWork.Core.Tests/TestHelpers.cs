@@ -22,6 +22,7 @@ namespace PrintWork.Core.Tests
     internal sealed class StubHttpHandler : HttpMessageHandler
     {
         private readonly Func<HttpRequestMessage, string, HttpResponseMessage> _responder;
+        private readonly object _lock = new();
 
         public StubHttpHandler(Func<HttpRequestMessage, string, HttpResponseMessage> responder)
         {
@@ -39,14 +40,17 @@ namespace PrintWork.Core.Tests
             request.Headers.TryGetValues("X-PrintWork-Device-Id", out IEnumerable<string>? didVals);
             request.Headers.TryGetValues("X-PrintWork-Client-Version", out IEnumerable<string>? cvVals);
 
-            Requests.Add(new RecordedRequest
+            lock (_lock)
             {
-                Method = request.Method,
-                PathAndQuery = request.RequestUri?.PathAndQuery ?? string.Empty,
-                Body = body,
-                DeviceIdHeader = didVals is null ? null : string.Join(",", didVals),
-                ClientVersionHeader = cvVals is null ? null : string.Join(",", cvVals),
-            });
+                Requests.Add(new RecordedRequest
+                {
+                    Method = request.Method,
+                    PathAndQuery = request.RequestUri?.PathAndQuery ?? string.Empty,
+                    Body = body,
+                    DeviceIdHeader = didVals is null ? null : string.Join(",", didVals),
+                    ClientVersionHeader = cvVals is null ? null : string.Join(",", cvVals),
+                });
+            }
 
             return _responder(request, body);
         }

@@ -71,6 +71,7 @@ namespace PrintWork.Core.Tests
 
             Assert.Equal(27, ServerCodes.ErrorCodes.Count);
             Assert.Equal(11, ServerCodes.EventTypes.Count);
+            Assert.Equal(5, ServerCodes.DropzoneFileStates.Count);
             Assert.Equal(5, ServerCodes.AlertKinds.Count);
             foreach (string err in ServerCodes.ErrorCodes)
             {

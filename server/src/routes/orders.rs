@@ -1,10 +1,13 @@
 //! Dropzone, order lifecycle, monthly reports, and XLSX export routes.
 
+use std::collections::HashSet;
+
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::Response;
 use serde::{Deserialize, Serialize};
+use unicode_normalization::UnicodeNormalization;
 
 use crate::db::{
     ChangePrinterInput, CompleteOrderOutcome, DraftInput, MonthlyReportDetail, MonthlyReportsView,
@@ -22,9 +25,63 @@ use crate::nas_probe::DualNasStatus;
 use crate::reports::{ExportLabels, generate_xlsx_to_temp_file, stream_temp_xlsx_response};
 use crate::routes::{AppState, AuthSession};
 
+const MAX_DROPZONE_BATCH: usize = 100;
+
 #[derive(Debug, Serialize)]
 pub struct DropzoneFilesResponse {
     pub items: Vec<DropzoneFileItem>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct StageDropzoneFilesRequest {
+    pub rel_paths: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct DropzoneRejectedItem {
+    pub rel_path: String,
+    pub reason: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct StageDropzoneFilesResponse {
+    pub added: Vec<String>,
+    pub already_present: Vec<String>,
+    pub rejected: Vec<DropzoneRejectedItem>,
+    pub items: Vec<DropzoneFileItem>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RemoveDropzoneFilesRequest {
+    pub rel_paths: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct RemoveDropzoneFilesResponse {
+    pub removed: Vec<String>,
+    pub skipped_attached: Vec<String>,
+    pub items: Vec<DropzoneFileItem>,
+}
+
+fn inspect_current_dropzone(state: &AppState) -> Result<Vec<DropzoneFileItem>, AppError> {
+    let staged = state.db.list_dropzone_items()?;
+    if staged.is_empty() {
+        return Ok(Vec::new());
+    }
+    let attached = state.db.list_attached_dropzone_map()?;
+    state.files.inspect_staged_dropzone(&staged, &attached)
+}
+
+fn publish_office_dropzone_changed(state: &AppState) {
+    state.events.publish(ServerEvent {
+        event_type: ServerEventType::OrdersChanged,
+        order_id: None,
+        target_username: None,
+        old_performer_username: None,
+        session_id: None,
+        file_version: None,
+        alert_kind: None,
+    });
 }
 
 pub async fn list_dropzone_files(
@@ -32,9 +89,118 @@ pub async fn list_dropzone_files(
     auth: AuthSession,
 ) -> Result<Json<DropzoneFilesResponse>, AppError> {
     auth.require_office()?;
-    let attached = state.db.list_attached_dropzone_map()?;
-    let items = state.files.scan_dropzone(&attached)?;
+    let items = inspect_current_dropzone(&state)?;
     Ok(Json(DropzoneFilesResponse { items }))
+}
+
+pub async fn stage_dropzone_files(
+    State(state): State<AppState>,
+    auth: AuthSession,
+    Json(body): Json<StageDropzoneFilesRequest>,
+) -> Result<Json<StageDropzoneFilesResponse>, AppError> {
+    auth.require_office()?;
+    if body.rel_paths.is_empty() || body.rel_paths.len() > MAX_DROPZONE_BATCH {
+        return Err(AppError::validation(format!(
+            "rel_paths must contain 1..={MAX_DROPZONE_BATCH} entries"
+        )));
+    }
+
+    let mut seen_valid = HashSet::new();
+    let mut seen_invalid = HashSet::new();
+    let mut valid_paths = Vec::new();
+    let mut rejected = Vec::new();
+
+    for raw in &body.rel_paths {
+        let trimmed = raw.trim();
+        let parsed = match RelativeSanXuatPath::parse_dropzone(trimmed) {
+            Ok(p) => p,
+            Err(_) => {
+                if !trimmed.is_empty() && seen_invalid.insert(trimmed.to_string()) {
+                    rejected.push(DropzoneRejectedItem {
+                        rel_path: trimmed.to_string(),
+                        reason: "invalid_path".to_string(),
+                    });
+                }
+                continue;
+            }
+        };
+        let norm = parsed.as_str().to_string();
+        if !seen_valid.insert(norm.clone()) {
+            continue;
+        }
+        match state.files.verify_dropzone_file_exists(&norm) {
+            Ok(true) => valid_paths.push(norm),
+            Ok(false) => rejected.push(DropzoneRejectedItem {
+                rel_path: norm,
+                reason: "not_found".to_string(),
+            }),
+            Err(_) => rejected.push(DropzoneRejectedItem {
+                rel_path: norm,
+                reason: "invalid_path".to_string(),
+            }),
+        }
+    }
+
+    let (added, already_present) = if valid_paths.is_empty() {
+        (Vec::new(), Vec::new())
+    } else {
+        state
+            .db
+            .add_dropzone_items(&valid_paths, &auth.username, &auth.display_name)?
+    };
+    if !added.is_empty() {
+        publish_office_dropzone_changed(&state);
+    }
+    let items = inspect_current_dropzone(&state)?;
+    Ok(Json(StageDropzoneFilesResponse {
+        added,
+        already_present,
+        rejected,
+        items,
+    }))
+}
+
+pub async fn remove_dropzone_files(
+    State(state): State<AppState>,
+    auth: AuthSession,
+    Json(body): Json<RemoveDropzoneFilesRequest>,
+) -> Result<Json<RemoveDropzoneFilesResponse>, AppError> {
+    auth.require_office()?;
+    if body.rel_paths.is_empty() || body.rel_paths.len() > MAX_DROPZONE_BATCH {
+        return Err(AppError::validation(format!(
+            "rel_paths must contain 1..={MAX_DROPZONE_BATCH} entries"
+        )));
+    }
+
+    let mut seen = HashSet::new();
+    let mut normalized = Vec::new();
+    for raw in &body.rel_paths {
+        let norm: String = raw
+            .trim()
+            .nfc()
+            .collect::<String>()
+            .replace('\\', "/")
+            .trim_matches('/')
+            .to_string();
+        if !norm.is_empty() && seen.insert(norm.clone()) {
+            normalized.push(norm);
+        }
+    }
+
+    let (removed, skipped_attached) = if normalized.is_empty() {
+        (Vec::new(), Vec::new())
+    } else {
+        state.db.remove_dropzone_items(&normalized)?
+    };
+    if !removed.is_empty() {
+        publish_office_dropzone_changed(&state);
+    }
+    let items = inspect_current_dropzone(&state)?;
+    Ok(Json(RemoveDropzoneFilesResponse {
+        removed,
+        skipped_attached,
+        items,
+    }))
 }
 
 #[derive(Debug, Serialize)]
@@ -261,7 +427,7 @@ pub async fn publish_order(
                 .transfer_dropzone_to_sanxuat(&dz_rel, &target_rel)
                 .await?;
 
-            let detail = match state.db.commit_publish(
+            match state.db.commit_publish(
                 id,
                 body.expected_revision,
                 &auth.username,
@@ -278,18 +444,7 @@ pub async fn publish_order(
                         .await;
                     return Err(err);
                 }
-            };
-
-            if state
-                .files
-                .backend
-                .delete_dropzone_file(&dz_rel)
-                .await
-                .is_ok()
-            {
-                let _ = state.db.clear_pending_dropzone_cleanup(id);
             }
-            detail
         }
         Some(PathSourceType::Manual) => {
             let manual_rel = pre
@@ -378,16 +533,6 @@ pub async fn replace_file(
             return Err(err);
         }
     };
-
-    if state
-        .files
-        .backend
-        .delete_dropzone_file(parsed_dz.as_str())
-        .await
-        .is_ok()
-    {
-        let _ = state.db.clear_pending_dropzone_cleanup(id);
-    }
 
     state.events.publish(ServerEvent {
         event_type: ServerEventType::OrderUrgentAlert,

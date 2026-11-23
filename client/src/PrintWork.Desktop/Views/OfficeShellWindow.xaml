@@ -132,6 +132,10 @@
                         <!-- Left Drawer: Dropzone -->
                         <Border x:Name="DropzoneDrawer"
                                 Grid.Column="0"
+                                AllowDrop="True"
+                                PreviewDragOver="OnDropzoneDragOver"
+                                DragLeave="OnDropzoneDragLeave"
+                                Drop="OnDropzoneDrop"
                                 Background="{DynamicResource ReceiptSurfaceBrush}"
                                 BorderBrush="{DynamicResource RuleBorderBrush}"
                                 BorderThickness="1"
@@ -140,17 +144,45 @@
                                 <TextBlock DockPanel.Dock="Top"
                                            Text="{res:Loc Key=Panel_DropzoneTitle}"
                                            FontWeight="Bold"
-                                           Margin="0,0,0,8" />
-                                <Button DockPanel.Dock="Bottom"
-                                        Content="{res:Loc Key=Btn_CreateBatchDraft}"
-                                        Style="{StaticResource PrimaryButton}"
-                                        Click="OnCreateBatchDraftClick"
-                                        Margin="0,8,0,0" />
-                                <DataGrid ItemsSource="{Binding DropzoneFiles}" IsReadOnly="False">
+                                           Margin="0,0,0,6" />
+                                <Border x:Name="DropzoneDropTarget"
+                                        DockPanel.Dock="Top"
+                                        Background="{DynamicResource StubSurfaceBrush}"
+                                        BorderBrush="{DynamicResource StampAccentBrush}"
+                                        BorderThickness="1"
+                                        CornerRadius="4"
+                                        Padding="10,8"
+                                        Margin="0,0,0,8"
+                                        Cursor="Hand"
+                                        ToolTip="{res:Loc Key=Btn_DropzoneBrowse}"
+                                        MouseLeftButtonUp="OnDropzoneBrowseClick">
+                                    <StackPanel>
+                                        <Grid Margin="0,0,0,2">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <iconPacks:PackIconLucide Grid.Column="0" Kind="FolderUp" Width="16" Height="16" Foreground="{DynamicResource StampAccentBrush}" Margin="0,2,6,0" VerticalAlignment="Top" />
+                                            <TextBlock Grid.Column="1" Text="{res:Loc Key=Dropzone_DropHintTitle}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                        </Grid>
+                                        <TextBlock Text="{res:Loc Key=Dropzone_DropHintSubtitle}" Foreground="{DynamicResource InkMutedBrush}" FontSize="11" TextWrapping="Wrap" />
+                                    </StackPanel>
+                                </Border>
+                                <StackPanel DockPanel.Dock="Bottom" Margin="0,8,0,0">
+                                    <Button Content="{res:Loc Key=Btn_CreateBatchDraft}"
+                                            Style="{StaticResource PrimaryButton}"
+                                            Click="OnCreateBatchDraftClick" />
+                                    <Button Content="{res:Loc Key=Btn_DropzoneRemove}"
+                                            Click="OnRemoveDropzoneClick"
+                                            Margin="0,6,0,0" />
+                                </StackPanel>
+                                <DataGrid ItemsSource="{Binding DropzoneFiles}"
+                                          RowStyle="{StaticResource AlertOrderRowStyle}"
+                                          IsReadOnly="False">
                                     <DataGrid.Columns>
                                         <DataGridCheckBoxColumn Binding="{Binding IsSelected, UpdateSourceTrigger=PropertyChanged}" Width="30" />
                                         <DataGridTextColumn Header="{res:Loc Key=Col_FileName}" Binding="{Binding RelPath}" IsReadOnly="True" Width="135" />
-                                        <DataGridTextColumn Header="{res:Loc Key=Col_Status}" Binding="{Binding StateText}" IsReadOnly="True" Width="85" />
+                                        <DataGridTextColumn Header="{res:Loc Key=Col_Status}" Binding="{Binding StateText}" IsReadOnly="True" Width="105" />
                                         <DataGridTextColumn Header="{res:Loc Key=Col_SizeBytes}" Binding="{Binding SizeText}" IsReadOnly="True" Width="70" />
                                         <DataGridTextColumn Header="{res:Loc Key=Col_AttachedOrder}" Binding="{Binding AttachedOrderCode}" IsReadOnly="True" Width="110" />
                                     </DataGrid.Columns>

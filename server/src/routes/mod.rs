@@ -152,7 +152,14 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/auth/login", post(system::login))
         .route("/api/auth/logout", post(system::logout))
         .route("/api/auth/me", get(system::me))
-        .route("/api/dropzone/files", get(orders::list_dropzone_files))
+        .route(
+            "/api/dropzone/files",
+            get(orders::list_dropzone_files).post(orders::stage_dropzone_files),
+        )
+        .route(
+            "/api/dropzone/files/remove",
+            post(orders::remove_dropzone_files),
+        )
         .route(
             "/api/orders",
             get(orders::list_orders).post(orders::create_manual_order),

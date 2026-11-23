@@ -43,6 +43,7 @@ namespace PrintWork.Core.Services
         public string PinnedCertSha256 { get; set; } = string.Empty;
         public string DeviceId { get; set; } = LocalConfigStore.SanitizeDeviceId(Environment.MachineName);
         public string WorkshopUncRoot { get; set; } = @"\\192.168.1.10\SanXuat";
+        public string OfficeDropzoneUncRoot { get; set; } = @"\\10.0.0.10\XuatFile";
         public string EventsTransport { get; set; } = "sse";
         public bool RenderSoftwareOnly { get; set; }
     }
@@ -116,6 +117,10 @@ namespace PrintWork.Core.Services
             if (string.IsNullOrWhiteSpace(cfg.WorkshopUncRoot))
             {
                 cfg.WorkshopUncRoot = @"\\192.168.1.10\SanXuat";
+            }
+            if (string.IsNullOrWhiteSpace(cfg.OfficeDropzoneUncRoot))
+            {
+                cfg.OfficeDropzoneUncRoot = @"\\10.0.0.10\XuatFile";
             }
             if (!string.Equals(cfg.EventsTransport, "ws", StringComparison.OrdinalIgnoreCase))
             {

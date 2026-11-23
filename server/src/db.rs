@@ -19,9 +19,18 @@ use crate::domain::{
 use crate::error::{AppError, ErrorCode};
 
 const INITIAL_SCHEMA_SQL: &str = include_str!("../migrations/0001_initial_schema.sql");
+const DROPZONE_INBOX_MIGRATION_SQL: &str = include_str!("../migrations/0002_dropzone_inbox.sql");
 const DEFAULT_RETENTION_DAYS: i64 = 14;
 const THIRTY_DAYS_MS: i64 = 30 * 24 * 3600 * 1000;
 const MAX_CLIENT_OP_ID_LEN: usize = 64;
+
+#[derive(Debug, Clone)]
+pub struct StagedDropzoneItem {
+    pub rel_path: String,
+    pub added_by_username: String,
+    pub added_by_display_name: String,
+    pub added_at: i64,
+}
 
 #[derive(Debug, Clone)]
 pub struct OfflineCompleteMeta {
@@ -69,6 +78,9 @@ impl Db {
         let version: i64 = conn.query_row("PRAGMA user_version;", [], |row| row.get(0))?;
         if version < 1 {
             conn.execute_batch(INITIAL_SCHEMA_SQL)?;
+        }
+        if version < 2 {
+            conn.execute_batch(DROPZONE_INBOX_MIGRATION_SQL)?;
         }
         Ok(Self {
             conn: Arc::new(Mutex::new(conn)),
@@ -504,6 +516,90 @@ impl Db {
         Ok(map)
     }
 
+    pub fn list_dropzone_items(&self) -> Result<Vec<StagedDropzoneItem>, AppError> {
+        let conn = self.lock()?;
+        let mut stmt = conn.prepare(
+            "SELECT rel_path, added_by_username, added_by_display_name, added_at
+             FROM dropzone_items
+             ORDER BY added_at DESC, rel_path ASC",
+        )?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok(StagedDropzoneItem {
+                    rel_path: row.get(0)?,
+                    added_by_username: row.get(1)?,
+                    added_by_display_name: row.get(2)?,
+                    added_at: row.get(3)?,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
+    pub fn add_dropzone_items(
+        &self,
+        rel_paths: &[String],
+        actor_username: &str,
+        actor_display_name: &str,
+    ) -> Result<(Vec<String>, Vec<String>), AppError> {
+        let mut conn = self.lock()?;
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let now = now_ms();
+        let mut added = Vec::new();
+        let mut already_present = Vec::new();
+        for rel in rel_paths {
+            let changes = tx.execute(
+                "INSERT OR IGNORE INTO dropzone_items (rel_path, added_by_username, added_by_display_name, added_at)
+                 VALUES (?1, ?2, ?3, ?4)",
+                params![rel, actor_username, actor_display_name, now],
+            )?;
+            if changes == 1 {
+                added.push(rel.clone());
+            } else {
+                already_present.push(rel.clone());
+            }
+        }
+        tx.commit()?;
+        Ok((added, already_present))
+    }
+
+    pub fn remove_dropzone_items(
+        &self,
+        rel_paths: &[String],
+    ) -> Result<(Vec<String>, Vec<String>), AppError> {
+        let mut conn = self.lock()?;
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let mut removed = Vec::new();
+        let mut skipped_attached = Vec::new();
+        for rel in rel_paths {
+            let attached: Option<i64> = tx
+                .query_row(
+                    "SELECT id FROM orders
+                     WHERE dropzone_rel_path = ?1
+                       AND published_at IS NULL
+                       AND status = 'pending'
+                       AND deleted_at IS NULL
+                     LIMIT 1",
+                    params![rel],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            if attached.is_some() {
+                skipped_attached.push(rel.clone());
+                continue;
+            }
+            let changes = tx.execute(
+                "DELETE FROM dropzone_items WHERE rel_path = ?1",
+                params![rel],
+            )?;
+            if changes > 0 {
+                removed.push(rel.clone());
+            }
+        }
+        tx.commit()?;
+        Ok((removed, skipped_attached))
+    }
+
     pub fn create_batch_drafts(
         &self,
         actor_username: &str,
@@ -561,6 +657,11 @@ impl Db {
                 Some(dz_path.as_str()),
                 None,
                 now,
+            )?;
+            tx.execute(
+                "INSERT OR IGNORE INTO dropzone_items (rel_path, added_by_username, added_by_display_name, added_at)
+                 VALUES (?1, ?2, ?3, ?4)",
+                params![dz_path.as_str(), actor_username, actor_display_name, now],
             )?;
             let after_json = serde_json::json!({
                 "code": code,
@@ -1146,7 +1247,7 @@ impl Db {
         actor_username: &str,
         actor_display_name: &str,
         final_rel_path: &str,
-        pending_dropzone_cleanup: Option<&str>,
+        consumed_dropzone_rel_path: Option<&str>,
     ) -> Result<OrderDetailRecord, AppError> {
         let mut conn = self.lock()?;
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
@@ -1170,15 +1271,21 @@ impl Db {
             "UPDATE orders SET
                 file_rel_path = ?1,
                 dropzone_rel_path = NULL,
-                pending_dropzone_cleanup_path = ?2,
+                pending_dropzone_cleanup_path = NULL,
                 file_version = 1,
-                published_at = ?3,
-                file_published_at = ?3,
+                published_at = ?2,
+                file_published_at = ?2,
                 revision = revision + 1,
-                updated_at = ?3
-             WHERE id = ?4",
-            params![final_rel_path, pending_dropzone_cleanup, now, order_id],
+                updated_at = ?2
+             WHERE id = ?3",
+            params![final_rel_path, now, order_id],
         )?;
+        if let Some(dz_rel) = consumed_dropzone_rel_path {
+            tx.execute(
+                "DELETE FROM dropzone_items WHERE rel_path = ?1",
+                params![dz_rel],
+            )?;
+        }
         tx.execute(
             "INSERT INTO order_file_versions (
                 order_id, version_no, path_source_type, file_name, file_rel_path, published_at, published_by_display_name
@@ -1272,7 +1379,7 @@ impl Db {
         reason_code: Option<ReasonCode>,
         reason_text: Option<&str>,
         new_rel_path: &str,
-        pending_dropzone_cleanup: &str,
+        consumed_dropzone_rel_path: &str,
     ) -> Result<OrderDetailRecord, AppError> {
         let mut conn = self.lock()?;
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
@@ -1301,20 +1408,18 @@ impl Db {
             "UPDATE orders SET
                 path_source_type = 'dropzone',
                 file_rel_path = ?1,
-                pending_dropzone_cleanup_path = ?2,
-                file_version = ?3,
-                file_published_at = ?4,
+                pending_dropzone_cleanup_path = NULL,
+                file_version = ?2,
+                file_published_at = ?3,
                 seen_at = NULL,
                 revision = revision + 1,
-                updated_at = ?4
-             WHERE id = ?5",
-            params![
-                new_rel_path,
-                pending_dropzone_cleanup,
-                next_ver,
-                now,
-                order_id
-            ],
+                updated_at = ?3
+             WHERE id = ?4",
+            params![new_rel_path, next_ver, now, order_id],
+        )?;
+        tx.execute(
+            "DELETE FROM dropzone_items WHERE rel_path = ?1",
+            params![consumed_dropzone_rel_path],
         )?;
         tx.execute(
             "INSERT INTO order_file_versions (
@@ -3453,6 +3558,80 @@ mod tests {
             panic!("retention re-read failed");
         };
         assert_eq!(updated, 0);
+    }
+
+    #[test]
+    fn v1_to_v2_migration_backfills_active_drafts_and_dropzone_inbox_works() {
+        let Ok(raw) = Connection::open_in_memory() else {
+            panic!("raw open failed");
+        };
+        assert!(raw.execute_batch(INITIAL_SCHEMA_SQL).is_ok());
+        let v_before: i64 = raw
+            .query_row("PRAGMA user_version;", [], |row| row.get(0))
+            .unwrap_or(-1);
+        assert_eq!(v_before, 1);
+
+        assert!(
+            raw.execute(
+                "INSERT INTO orders (code, assignee_username, assignee_display_name, path_source_type, dropzone_rel_path, status, created_at, updated_at)
+                 VALUES ('PW-2026-000001', 'coord1', 'Coord One', 'dropzone', 'ThietKe01/banner.tif', 'pending', 1000, 1000)",
+                [],
+            )
+            .is_ok()
+        );
+        assert!(
+            raw.execute(
+                "INSERT INTO orders (code, assignee_username, assignee_display_name, path_source_type, pending_dropzone_cleanup_path, file_rel_path, file_version, published_at, status, created_at, updated_at)
+                 VALUES ('PW-2026-000002', 'coord1', 'Coord One', 'dropzone', 'old.tif', '2026-11-22/PW-2026-000002_v1_old.tif', 1, 1000, 'pending', 1000, 1000)",
+                [],
+            )
+            .is_ok()
+        );
+
+        let Ok(db) = Db::init_connection(raw) else {
+            panic!("init_connection failed");
+        };
+        {
+            let Ok(conn) = db.lock() else {
+                panic!("lock failed");
+            };
+            let v_after: i64 = conn
+                .query_row("PRAGMA user_version;", [], |row| row.get(0))
+                .unwrap_or(-1);
+            assert_eq!(v_after, 2);
+        }
+        assert_eq!(
+            db.list_pending_dropzone_cleanups()
+                .unwrap_or_default()
+                .len(),
+            0
+        );
+
+        let staged = db.list_dropzone_items().unwrap_or_default();
+        assert_eq!(staged.len(), 1);
+        assert_eq!(staged[0].rel_path, "ThietKe01/banner.tif");
+
+        let Ok((added, dup)) = db.add_dropzone_items(
+            &[
+                "ThietKe01/banner.tif".to_string(),
+                "ThietKe01/poster.tif".to_string(),
+            ],
+            "coord1",
+            "Coord One",
+        ) else {
+            panic!("add_dropzone_items failed");
+        };
+        assert_eq!(added, vec!["ThietKe01/poster.tif".to_string()]);
+        assert_eq!(dup, vec!["ThietKe01/banner.tif".to_string()]);
+
+        let Ok((removed, skipped)) = db.remove_dropzone_items(&[
+            "ThietKe01/banner.tif".to_string(),
+            "ThietKe01/poster.tif".to_string(),
+        ]) else {
+            panic!("remove_dropzone_items failed");
+        };
+        assert_eq!(skipped, vec!["ThietKe01/banner.tif".to_string()]);
+        assert_eq!(removed, vec!["ThietKe01/poster.tif".to_string()]);
     }
 
     #[test]

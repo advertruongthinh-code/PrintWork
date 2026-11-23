@@ -31,6 +31,7 @@ namespace PrintWork.Desktop.Views
 
             ServerUrlBox.Text = cfg.ServerBaseUrl;
             WorkshopUncBox.Text = cfg.WorkshopUncRoot;
+            OfficeDropzoneUncBox.Text = cfg.OfficeDropzoneUncRoot;
             PinnedCertHostBox.Text = cfg.PinnedCertHost;
             PinnedCertSha256Box.Text = cfg.PinnedCertSha256;
             SoftwareRenderCheck.IsChecked = cfg.RenderSoftwareOnly;
@@ -76,6 +77,7 @@ namespace PrintWork.Desktop.Views
             cfg.PinnedCertHost = normalizedPinHost;
             cfg.PinnedCertSha256 = normalizedPinSha;
             cfg.WorkshopUncRoot = WorkshopUncBox.Text.Trim();
+            cfg.OfficeDropzoneUncRoot = OfficeDropzoneUncBox.Text.Trim();
             cfg.EventsTransport = (TransportCombo.SelectedValue as string) ?? "sse";
             cfg.RenderSoftwareOnly = SoftwareRenderCheck.IsChecked == true;
             _configStore.SaveConfig(cfg);

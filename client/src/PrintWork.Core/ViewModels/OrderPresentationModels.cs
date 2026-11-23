@@ -101,16 +101,20 @@ namespace PrintWork.Core.ViewModels
             RelPath = src.RelPath;
             State = src.State;
             StateText = loc.Get(LocalizationKeys.DropzoneStateKey(src.State));
-            SizeText = FormatBytes(src.SizeBytes);
-            ModifiedAtText = LocalizationKeys.FormatVietnamTime(src.ModifiedAt);
+            IsMissing = string.Equals(src.State, "missing", StringComparison.Ordinal);
+            SizeText = IsMissing ? "-" : FormatBytes(src.SizeBytes);
+            ModifiedAtText = IsMissing ? "-" : LocalizationKeys.FormatVietnamTime(src.ModifiedAt);
             AttachedOrderCode = src.AttachedOrderCode ?? "-";
             IsSelectableForDraft = src.State == "ready" || src.State == "stale_gt_7d";
+            IsAlertHighlighted = IsMissing;
         }
 
         public DropzoneFileItem Source { get; }
         public string RelPath { get; }
         public string State { get; }
         public string StateText { get; }
+        public bool IsMissing { get; }
+        public bool IsAlertHighlighted { get; }
         public string SizeText { get; }
         public string ModifiedAtText { get; }
         public string AttachedOrderCode { get; }

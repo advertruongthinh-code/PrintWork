@@ -300,29 +300,50 @@ namespace PrintWork.Core.ViewModels
             _configStore.SaveUiPreferences(prefs);
         }
 
+        public void SetStatusMessage(string message)
+        {
+            StatusMessage = message;
+        }
+
         public async Task InitializeAsync(ActorInfo actor, CancellationToken ct = default)
         {
             SetActor(actor);
             await LoadCatalogsAsync(ct);
-            await RefreshAllOrdersTabAsync(ct);
-            await LoadMonthlyReportsAsync(ct);
             if (string.Equals(actor.RoleCode, "manager", StringComparison.Ordinal))
             {
-                await Admin.LoadAdminDataAsync(ct);
+                await Task.WhenAll(
+                    RefreshAllOrdersTabAsync(ct),
+                    LoadMonthlyReportsAsync(ct),
+                    Admin.LoadAdminDataAsync(ct));
+            }
+            else
+            {
+                await Task.WhenAll(
+                    RefreshAllOrdersTabAsync(ct),
+                    LoadMonthlyReportsAsync(ct));
             }
         }
 
         public async Task LoadCatalogsAsync(CancellationToken ct = default)
         {
-            List<PrinterRecord> printers = await _apiClient.ListPrintersAsync(ct);
-            List<SimpleCatalogRecord> materials = await _apiClient.ListMaterialsAsync(ct);
-            List<SimpleCatalogRecord> postProcesses = await _apiClient.ListPostProcessesAsync(ct);
+            Task<List<PrinterRecord>> printersTask = _apiClient.ListPrintersAsync(ct);
+            Task<List<SimpleCatalogRecord>> materialsTask = _apiClient.ListMaterialsAsync(ct);
+            Task<List<SimpleCatalogRecord>> postProcessesTask = _apiClient.ListPostProcessesAsync(ct);
+            await Task.WhenAll(printersTask, materialsTask, postProcessesTask);
+
+            List<PrinterRecord> printers = await printersTask;
+            List<SimpleCatalogRecord> materials = await materialsTask;
+            List<SimpleCatalogRecord> postProcesses = await postProcessesTask;
+
+            Task<KeyValuePair<long, List<long>>>[] matrixTasks = printers
+                .Select(async p => new KeyValuePair<long, List<long>>(p.Id, await _apiClient.GetPrinterMaterialsAsync(p.Id, ct)))
+                .ToArray();
+            KeyValuePair<long, List<long>>[] matrixPairs = await Task.WhenAll(matrixTasks);
 
             _printerMatrix.Clear();
-            foreach (PrinterRecord p in printers)
+            foreach (KeyValuePair<long, List<long>> pair in matrixPairs)
             {
-                List<long> matIds = await _apiClient.GetPrinterMaterialsAsync(p.Id, ct);
-                _printerMatrix[p.Id] = matIds;
+                _printerMatrix[pair.Key] = pair.Value;
             }
 
             Printers.Clear();
@@ -354,8 +375,9 @@ namespace PrintWork.Core.ViewModels
             IsBusy = true;
             try
             {
-                await LoadDropzoneAsync(ct);
-                await LoadOrdersAsync(resetCursor: true, ct);
+                await Task.WhenAll(
+                    LoadDropzoneAsync(ct),
+                    LoadOrdersAsync(resetCursor: true, ct));
             }
             catch (Exception ex)
             {
@@ -370,8 +392,115 @@ namespace PrintWork.Core.ViewModels
         public async Task LoadDropzoneAsync(CancellationToken ct = default)
         {
             DropzoneFilesResponse dz = await _apiClient.GetDropzoneFilesAsync(ct);
+            ApplyDropzoneItems(dz.Items);
+        }
+
+        public async Task<bool> StageDropzoneLocalPathsAsync(
+            IEnumerable<string> localOrUncPaths,
+            Func<string, string?>? mappedDriveResolver = null,
+            Func<string, bool>? isDirectoryCheck = null,
+            CancellationToken ct = default)
+        {
+            List<string> rawList = localOrUncPaths
+                .Where(p => !string.IsNullOrWhiteSpace(p))
+                .ToList();
+            if (rawList.Count == 0)
+            {
+                return false;
+            }
+
+            ClientConfig cfg = _configStore.LoadConfig();
+            IsBusy = true;
+            try
+            {
+                (List<string> validRelPaths, int localRejected) = await Task.Run(() =>
+                {
+                    var dedup = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    var resolved = new List<string>();
+                    int rejectedCount = 0;
+                    foreach (string raw in rawList)
+                    {
+                        if (DropzonePathResolver.TryResolve(
+                            raw,
+                            cfg.OfficeDropzoneUncRoot,
+                            out string relPath,
+                            out _,
+                            mappedDriveResolver,
+                            isDirectoryCheck))
+                        {
+                            if (dedup.Add(relPath))
+                            {
+                                resolved.Add(relPath);
+                            }
+                        }
+                        else
+                        {
+                            rejectedCount++;
+                        }
+                    }
+                    return (resolved, rejectedCount);
+                }, ct);
+
+                if (validRelPaths.Count == 0)
+                {
+                    StatusMessage = _loc.Format(LocalizationKeys.MsgDropzoneAllRejected, localRejected);
+                    return false;
+                }
+
+                StageDropzoneFilesResponse resp = await _apiClient.StageDropzoneFilesAsync(validRelPaths, ct);
+                ApplyDropzoneItems(resp.Items);
+                int totalRejected = localRejected + resp.Rejected.Count;
+                StatusMessage = _loc.Format(
+                    LocalizationKeys.MsgDropzoneStagedSummary,
+                    resp.Added.Count,
+                    resp.AlreadyPresent.Count,
+                    totalRejected);
+                return resp.Added.Count > 0 || resp.AlreadyPresent.Count > 0;
+            }
+            catch (Exception ex)
+            {
+                StatusMessage = ViewModelHelpers.TranslateException(ex, _loc);
+                return false;
+            }
+            finally
+            {
+                IsBusy = false;
+            }
+        }
+
+        public async Task<bool> RemoveDropzoneFilesAsync(IReadOnlyList<string> relPaths, CancellationToken ct = default)
+        {
+            if (relPaths.Count == 0)
+            {
+                StatusMessage = _loc.Get(LocalizationKeys.MsgDropzoneNothingSelected);
+                return false;
+            }
+            IsBusy = true;
+            try
+            {
+                RemoveDropzoneFilesResponse resp = await _apiClient.RemoveDropzoneFilesAsync(relPaths, ct);
+                ApplyDropzoneItems(resp.Items);
+                StatusMessage = _loc.Format(
+                    LocalizationKeys.MsgDropzoneRemovedSummary,
+                    resp.Removed.Count,
+                    resp.SkippedAttached.Count);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                StatusMessage = ViewModelHelpers.TranslateException(ex, _loc);
+                return false;
+            }
+            finally
+            {
+                IsBusy = false;
+            }
+        }
+
+        private void ApplyDropzoneItems(IEnumerable<DropzoneFileItem> items)
+        {
             DropzoneFiles.Clear();
-            foreach (DropzoneFileItem item in dz.Items)
+            foreach (DropzoneFileItem item in items)
             {
                 DropzoneFiles.Add(new DropzoneRowItem(item, _loc));
             }
@@ -934,7 +1063,9 @@ namespace PrintWork.Core.ViewModels
                     UrgentAlertArrived?.Invoke(this, msg);
                 }
 
-                await LoadOrdersAsync(resetCursor: true, ct);
+                await Task.WhenAll(
+                    LoadOrdersAsync(resetCursor: true, ct),
+                    LoadDropzoneAsync(ct));
                 if (ev.OrderId.HasValue && Detail.OrderId == ev.OrderId.Value && !Detail.IsDirty)
                 {
                     OrderDetailResponse refreshed = await _apiClient.GetOrderDetailAsync(ev.OrderId.Value, ct);

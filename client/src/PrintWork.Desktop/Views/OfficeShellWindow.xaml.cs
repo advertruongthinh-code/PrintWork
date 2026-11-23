@@ -1,11 +1,13 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Input;
 using Hardcodet.Wpf.TaskbarNotification;
 using Microsoft.Win32;
 using PrintWork.Core.Contracts;
@@ -197,13 +199,101 @@ namespace PrintWork.Desktop.Views
             await _vm.LoadOrdersAsync(resetCursor: false);
         }
 
+        private void OnDropzoneDragOver(object sender, DragEventArgs e)
+        {
+            if (e.Data.GetDataPresent(DataFormats.FileDrop))
+            {
+                e.Effects = DragDropEffects.Copy;
+                DropzoneDropTarget.BorderThickness = new Thickness(2);
+            }
+            else
+            {
+                e.Effects = DragDropEffects.None;
+            }
+            e.Handled = true;
+        }
+
+        private void OnDropzoneDragLeave(object sender, DragEventArgs e)
+        {
+            DropzoneDropTarget.BorderThickness = new Thickness(1);
+        }
+
+        private async void OnDropzoneDrop(object sender, DragEventArgs e)
+        {
+            DropzoneDropTarget.BorderThickness = new Thickness(1);
+            if (!e.Data.GetDataPresent(DataFormats.FileDrop))
+            {
+                return;
+            }
+            if (e.Data.GetData(DataFormats.FileDrop) is string[] files && files.Length > 0)
+            {
+                await _vm.StageDropzoneLocalPathsAsync(files, isDirectoryCheck: Directory.Exists);
+            }
+        }
+
+        private async void OnDropzoneBrowseClick(object sender, MouseButtonEventArgs e)
+        {
+            ILocalizationProvider loc = DesktopLocalizationProvider.Instance;
+            string dropzoneRoot = _configStore.LoadConfig().OfficeDropzoneUncRoot;
+            string? initialDir = null;
+            if (!string.IsNullOrWhiteSpace(dropzoneRoot))
+            {
+                Task<bool> probeTask = Task.Run(() => Directory.Exists(dropzoneRoot));
+                Task completed = await Task.WhenAny(probeTask, Task.Delay(400));
+                if (completed == probeTask && await probeTask)
+                {
+                    initialDir = dropzoneRoot;
+                }
+            }
+
+            var dlg = new OpenFileDialog
+            {
+                Multiselect = true,
+                CheckFileExists = true,
+                DereferenceLinks = true,
+                Filter = loc.Get(LocalizationKeys.DropzoneBrowseFilter),
+            };
+            if (!string.IsNullOrEmpty(initialDir))
+            {
+                dlg.InitialDirectory = initialDir;
+            }
+            if (dlg.ShowDialog(this) == true && dlg.FileNames.Length > 0)
+            {
+                await _vm.StageDropzoneLocalPathsAsync(dlg.FileNames, isDirectoryCheck: Directory.Exists);
+            }
+        }
+
         private async void OnCreateBatchDraftClick(object sender, RoutedEventArgs e)
         {
-            List<string> paths = _vm.DropzoneFiles
-                .Where(d => d.IsSelected && d.IsSelectableForDraft)
+            ILocalizationProvider loc = DesktopLocalizationProvider.Instance;
+            List<DropzoneRowItem> selectedRows = _vm.DropzoneFiles
+                .Where(d => d.IsSelected)
+                .ToList();
+            if (selectedRows.Count == 0)
+            {
+                _vm.SetStatusMessage(loc.Get(LocalizationKeys.MsgDropzoneNothingSelected));
+                return;
+            }
+
+            List<string> paths = selectedRows
+                .Where(d => d.IsSelectableForDraft)
                 .Select(d => d.RelPath)
                 .ToList();
+            if (paths.Count == 0)
+            {
+                _vm.SetStatusMessage(loc.Get(LocalizationKeys.MsgDropzoneNoSelectableFiles));
+                return;
+            }
             await _vm.CreateBatchDraftsFromDropzoneAsync(paths);
+        }
+
+        private async void OnRemoveDropzoneClick(object sender, RoutedEventArgs e)
+        {
+            List<string> paths = _vm.DropzoneFiles
+                .Where(d => d.IsSelected)
+                .Select(d => d.RelPath)
+                .ToList();
+            await _vm.RemoveDropzoneFilesAsync(paths);
         }
 
         private async void OnNewManualOrderClick(object sender, RoutedEventArgs e)

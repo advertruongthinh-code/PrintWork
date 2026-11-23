@@ -91,8 +91,9 @@ Role được kiểm lại ở mỗi command, không chỉ lúc đăng nhập, v
 ## Tiếp nhận file thiết kế (Dropzone)
 
 - Nhân viên thiết kế không có vai trò đăng nhập trong PrintWork và không có quyền ghi trực tiếp vào `SanXuat`, nhằm tách hoàn toàn khỏi khâu điều phối lệnh sản xuất.
-- Thiết kế chỉ thả file xuất in vào thư mục **Dropzone** phân quyền SMB theo máy in trên DS923+.
-- PrintWork Server trên DS923+ theo dõi Dropzone (chờ file ghi xong, bỏ qua file tạm): tự tạo thư mục ngày `YYYY-MM-DD` trong `SanXuat\<Tên máy in>\` nếu chưa có, di chuyển file vào đúng thư mục ngày và tự tạo một lệnh nháp chờ bổ sung kèm thông báo cho Điều phối viên kiểm tra, điền thông tin đơn và phát hành.
+- Thiết kế đặt file xuất in vào chia sẻ SMB `XuatFile` trên `DS923+` và tự quản lý, tự dọn dẹp thư mục này. PrintWork **không bao giờ xóa file gốc trong `XuatFile`**.
+- Quản lý và Điều phối viên duyệt trên SMB rồi **kéo thả nhiều file cùng lúc** vào ngăn Dropzone hoặc **nhấn để mở hộp thoại chọn nhiều file** từ `XuatFile` (hỗ trợ UNC lẫn ổ đĩa ánh xạ; chặn `#recycle`, `@eaDir` và file tạm).
+- Khay chờ Dropzone lưu danh sách dùng chung trên máy chủ và theo dõi tình trạng từng file (`Sẵn sàng`, `Đang ghi`, `Đã gắn nháp`, `Tồn quá 7 ngày`, `Không tìm thấy nữa`). Khi phát hành hoặc thay file, server `FICLONE` bản in vào `SanXuat/<YYYY-MM-DD>/` và gỡ mục khỏi khay chờ.
 
 ## Sửa lệnh
 

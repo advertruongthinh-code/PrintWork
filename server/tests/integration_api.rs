@@ -358,10 +358,18 @@ async fn cuj1_dropzone_batch_draft_publish_and_conflict() {
 
     must(
         std::fs::create_dir_all(h.dropzone_dir.join("@eaDir")),
-        "mkdir",
+        "mkdir @eaDir",
+    );
+    must(
+        std::fs::create_dir_all(h.dropzone_dir.join("#recycle")),
+        "mkdir #recycle",
     );
     must(
         std::fs::write(h.dropzone_dir.join("@eaDir/skip.tif"), b"x"),
+        "write",
+    );
+    must(
+        std::fs::write(h.dropzone_dir.join("#recycle/old.tif"), b"x"),
         "write",
     );
     must(
@@ -376,13 +384,59 @@ async fn cuj1_dropzone_batch_draft_publish_and_conflict() {
         std::fs::write(h.dropzone_dir.join("banner2.tif"), b"img2"),
         "write",
     );
+    must(
+        std::fs::write(h.dropzone_dir.join("gone.tif"), b"tmpgone"),
+        "write",
+    );
+
+    // Explicit staging tray starts empty even when disk files exist in XuatFile.
+    let (st_empty, dz_empty) = h
+        .call_json("GET", "/api/dropzone/files", Some(&coord), None)
+        .await;
+    assert_eq!(st_empty, StatusCode::OK);
+    assert_eq!(
+        must_some(dz_empty["items"].as_array(), "dz empty items").len(),
+        0
+    );
+
+    // Stage multi-file selection: rejects #recycle / nonexistent while adding valid files.
+    let (st_stage, staged_res) = h
+        .call_json(
+            "POST",
+            "/api/dropzone/files",
+            Some(&coord),
+            Some(json!({
+                "rel_paths": ["banner1.tif", "banner2.tif", "gone.tif", "#recycle/old.tif", "does_not_exist.tif"]
+            })),
+        )
+        .await;
+    assert_eq!(st_stage, StatusCode::OK);
+    assert_eq!(must_some(staged_res["added"].as_array(), "added").len(), 3);
+    let rejected = must_some(staged_res["rejected"].as_array(), "rejected");
+    assert_eq!(rejected.len(), 2);
 
     let (st, dz) = h
         .call_json("GET", "/api/dropzone/files", Some(&coord), None)
         .await;
     assert_eq!(st, StatusCode::OK);
     let items = must_some(dz["items"].as_array(), "dz items");
-    assert_eq!(items.len(), 2);
+    assert_eq!(items.len(), 3);
+
+    // Track missing state when Designer deletes a staged file on disk, then remove from tray.
+    must(
+        std::fs::remove_file(h.dropzone_dir.join("gone.tif")),
+        "remove gone",
+    );
+    let (_, dz_missing) = h
+        .call_json("GET", "/api/dropzone/files", Some(&coord), None)
+        .await;
+    let gone_row = must_some(
+        must_some(dz_missing["items"].as_array(), "items")
+            .iter()
+            .find(|i| i["rel_path"] == "gone.tif"),
+        "missing row",
+    );
+    assert_eq!(gone_row["state"], "missing");
 
     // Wait-state check: harness with stable_secs = 5 returns writing and blocks batch-draft.
     let h_wait = TestHarness::new(5);
@@ -430,10 +484,23 @@ async fn cuj1_dropzone_batch_draft_publish_and_conflict() {
     assert!(h.dropzone_dir.join("banner1.tif").is_file());
     assert!(h.dropzone_dir.join("banner2.tif").is_file());
 
+    // Remove tray test: unattached missing file removed, attached draft skipped.
+    let (st_rm, rm_res) = h
+        .call_json(
+            "POST",
+            "/api/dropzone/files/remove",
+            Some(&coord),
+            Some(json!({ "rel_paths": ["gone.tif", "banner1.tif"] })),
+        )
+        .await;
+    assert_eq!(st_rm, StatusCode::OK);
+    assert_eq!(rm_res["removed"], json!(["gone.tif"]));
+    assert_eq!(rm_res["skipped_attached"], json!(["banner1.tif"]));
+
     let id1 = must_some(created[0]["order"]["id"].as_i64(), "id1");
     let rev1 = must_some(created[0]["order"]["revision"].as_i64(), "rev1");
 
-    // Publish order 1 -> moves to SanXuat and deletes Dropzone source
+    // Publish order 1 -> clones to SanXuat, clears from Dropzone tray, preserves source in XuatFile (Decision 1A).
     let (st_p, pub1) = h
         .call_json(
             "POST",
@@ -446,7 +513,16 @@ async fn cuj1_dropzone_batch_draft_publish_and_conflict() {
     assert_eq!(pub1["order"]["file_version"], 1);
     let rel1 = must_some(pub1["order"]["file_rel_path"].as_str(), "rel1");
     assert!(h.sanxuat_dir.join(rel1).is_file());
-    assert!(!h.dropzone_dir.join("banner1.tif").exists());
+    assert!(h.dropzone_dir.join("banner1.tif").is_file());
+    let (_, dz_after_pub) = h
+        .call_json("GET", "/api/dropzone/files", Some(&coord), None)
+        .await;
+    let remaining: Vec<_> = must_some(dz_after_pub["items"].as_array(), "remaining")
+        .iter()
+        .filter_map(|i| i["rel_path"].as_str())
+        .collect();
+    assert!(!remaining.contains(&"banner1.tif"));
+    assert!(remaining.contains(&"banner2.tif"));
 
     // Stale expected_revision triggers 409 conflict
     let (st_c, err_c) = h
@@ -562,7 +638,7 @@ async fn cuj2_operator_isolation_stale_seen_and_role_completion_rules() {
         )
         .await;
     assert_eq!(st_rep, StatusCode::OK);
-    assert!(!h.dropzone_dir.join("v2.tif").exists());
+    assert!(h.dropzone_dir.join("v2.tif").is_file());
     let rev_v2 = must_some(rep_res["order"]["revision"].as_i64(), "rev_v2");
 
     // Stale seen with expected_file_version = 1 returns 200 without bumping revision
@@ -1557,7 +1633,7 @@ async fn retention_cleanup_startup_dropzone_recovery_and_patch_reassignment_even
         "run pending cleanup",
     );
     assert_eq!(cleaned, 1);
-    assert!(!h.dropzone_dir.join("orphan.tif").exists());
+    assert!(h.dropzone_dir.join("orphan.tif").is_file());
 
     // 3. file_retention_days = 0 skips cleanup; file_retention_days = 1 recycles old done dropzone orders
     let (st_set0, _) = h

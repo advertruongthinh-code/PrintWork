@@ -224,6 +224,22 @@ namespace PrintWork.Core.Services
         public Task<DropzoneFilesResponse> GetDropzoneFilesAsync(CancellationToken ct = default)
             => SendAsync<DropzoneFilesResponse>(HttpMethod.Get, "/api/dropzone/files", null, includeAuth: true, ct);
 
+        public Task<StageDropzoneFilesResponse> StageDropzoneFilesAsync(IReadOnlyList<string> relPaths, CancellationToken ct = default)
+            => SendAsync<StageDropzoneFilesResponse>(
+                HttpMethod.Post,
+                "/api/dropzone/files",
+                new StageDropzoneFilesRequest { RelPaths = new List<string>(relPaths) },
+                includeAuth: true,
+                ct);
+
+        public Task<RemoveDropzoneFilesResponse> RemoveDropzoneFilesAsync(IReadOnlyList<string> relPaths, CancellationToken ct = default)
+            => SendAsync<RemoveDropzoneFilesResponse>(
+                HttpMethod.Post,
+                "/api/dropzone/files/remove",
+                new RemoveDropzoneFilesRequest { RelPaths = new List<string>(relPaths) },
+                includeAuth: true,
+                ct);
+
         public Task<OrderListResponse> ListOrdersAsync(OrderListQuery query, CancellationToken ct = default)
         {
             string url = "/api/orders" + BuildOrderQueryString(query);

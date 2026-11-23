@@ -73,6 +73,10 @@
   <data name="Dropzone_writing" xml:space="preserve"><value>Đang ghi...</value></data>
   <data name="Dropzone_attached" xml:space="preserve"><value>Đã gắn nháp</value></data>
   <data name="Dropzone_stale_gt_7d" xml:space="preserve"><value>Tồn quá 7 ngày</value></data>
+  <data name="Dropzone_missing" xml:space="preserve"><value>Không tìm thấy nữa</value></data>
+  <data name="Dropzone_DropHintTitle" xml:space="preserve"><value>Kéo thả nhiều tệp từ XuatFile vào đây</value></data>
+  <data name="Dropzone_DropHintSubtitle" xml:space="preserve"><value>Hoặc nhấn để mở hộp thoại chọn nhiều tệp</value></data>
+  <data name="Dropzone_BrowseFilter" xml:space="preserve"><value>Tệp in hỗ trợ (*.tif;*.tiff;*.jpg;*.jpeg;*.png;*.pdf)|*.tif;*.tiff;*.jpg;*.jpeg;*.png;*.pdf</value></data>
 
   <data name="Alert_file_replaced" xml:space="preserve"><value>Đã thay tệp mới cho lệnh</value></data>
   <data name="Alert_printer_changed" xml:space="preserve"><value>Lệnh vừa được đổi máy in</value></data>
@@ -121,6 +125,8 @@
 
   <data name="Btn_Refresh" xml:space="preserve"><value>Làm mới</value></data>
   <data name="Btn_CreateBatchDraft" xml:space="preserve"><value>Tạo lệnh nháp từ tệp đã chọn</value></data>
+  <data name="Btn_DropzoneBrowse" xml:space="preserve"><value>Chọn tệp từ XuatFile</value></data>
+  <data name="Btn_DropzoneRemove" xml:space="preserve"><value>Gỡ tệp đã chọn khỏi khay</value></data>
   <data name="Btn_NewManualOrder" xml:space="preserve"><value>Tạo lệnh thủ công</value></data>
   <data name="Btn_SaveOrder" xml:space="preserve"><value>Lưu thay đổi</value></data>
   <data name="Btn_Publish" xml:space="preserve"><value>Phát hành</value></data>
@@ -254,6 +260,7 @@
 
   <data name="Settings_Title" xml:space="preserve"><value>Cài đặt máy trạm PrintWork</value></data>
   <data name="Settings_WorkshopUnc" xml:space="preserve"><value>Đường dẫn SMB NAS xưởng</value></data>
+  <data name="Settings_OfficeDropzoneUnc" xml:space="preserve"><value>Đường dẫn SMB XuatFile (Văn phòng)</value></data>
   <data name="Settings_EventsTransport" xml:space="preserve"><value>Kênh đẩy thời gian thực</value></data>
   <data name="Settings_Theme" xml:space="preserve"><value>Chế độ màu giao diện</value></data>
   <data name="Settings_SoftwareRender" xml:space="preserve"><value>Kết xuất đồ họa phần mềm (cho GPU Win 7 cũ)</value></data>
@@ -320,6 +327,11 @@
   <data name="Msg_OfflineSynced" xml:space="preserve"><value>Đã đồng bộ bù {0} lệnh hoàn thành lúc offline.</value></data>
   <data name="Msg_OfflineConflictDetected" xml:space="preserve"><value>Phát hiện {0} lệnh xung đột khi đồng bộ offline. Vui lòng đối chiếu với Văn phòng.</value></data>
   <data name="Msg_LogoutPendingOutboxConfirm" xml:space="preserve"><value>Còn lệnh hoàn thành offline chưa đồng bộ lên máy chủ. Bạn có chắc muốn đăng xuất ngay không?</value></data>
+  <data name="Msg_DropzoneStagedSummary" xml:space="preserve"><value>Dropzone: thêm {0} tệp, trùng {1}, bỏ qua {2} (ngoài XuatFile hoặc không hỗ trợ).</value></data>
+  <data name="Msg_DropzoneAllRejected" xml:space="preserve"><value>Không có tệp hợp lệ từ XuatFile được thêm ({0} mục bị từ chối: chỉ nhận tệp in trong XuatFile, bỏ qua #recycle/thư mục).</value></data>
+  <data name="Msg_DropzoneRemovedSummary" xml:space="preserve"><value>Đã gỡ {0} tệp khỏi khay Dropzone (bỏ qua {1} tệp đang gắn lệnh nháp).</value></data>
+  <data name="Msg_DropzoneNoSelectableFiles" xml:space="preserve"><value>Các tệp đang chọn hiện không ở trạng thái Sẵn sàng (đang ghi, đã gắn nháp hoặc không tìm thấy).</value></data>
+  <data name="Msg_DropzoneNothingSelected" xml:space="preserve"><value>Hãy tích chọn ít nhất một tệp trong khay Dropzone trước.</value></data>
 
   <data name="Net_Unreachable" xml:space="preserve"><value>Không kết nối được tới máy chủ ({0}). Kiểm tra máy chủ đã bật và đúng địa chỉ.</value></data>
   <data name="Net_DnsFailed" xml:space="preserve"><value>Không tìm thấy tên miền máy chủ ({0}). Kiểm tra lại địa chỉ hoặc kết nối mạng.</value></data>

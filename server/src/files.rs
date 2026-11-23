@@ -9,10 +9,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
-use unicode_normalization::UnicodeNormalization;
 
-use crate::db::Db;
-use crate::domain::{is_supported_print_filename, is_valid_yyyy_mm_dd, now_ms};
+use crate::db::{Db, StagedDropzoneItem};
+use crate::domain::{is_forbidden_system_segment, is_valid_yyyy_mm_dd, now_ms};
 use crate::error::{AppError, ErrorCode};
 
 const STALE_DROPZONE_MS: i64 = 7 * 24 * 3600 * 1000;
@@ -24,6 +23,7 @@ pub enum DropzoneFileState {
     Writing,
     Attached,
     StaleGt7d,
+    Missing,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -33,6 +33,8 @@ pub struct DropzoneFileItem {
     pub modified_at: i64,
     pub state: DropzoneFileState,
     pub attached_order_code: Option<String>,
+    pub added_at: i64,
+    pub added_by_display_name: String,
 }
 
 pub trait FileBackend: Send + Sync {
@@ -40,11 +42,6 @@ pub trait FileBackend: Send + Sync {
         &'a self,
         dropzone_rel: &'a str,
         sanxuat_rel: &'a str,
-    ) -> Pin<Box<dyn Future<Output = Result<(), AppError>> + Send + 'a>>;
-
-    fn delete_dropzone_file<'a>(
-        &'a self,
-        dropzone_rel: &'a str,
     ) -> Pin<Box<dyn Future<Output = Result<(), AppError>> + Send + 'a>>;
 
     fn move_sanxuat_to_recycle<'a>(
@@ -229,22 +226,6 @@ impl FileBackend for SmbFicloneBackend {
         })
     }
 
-    fn delete_dropzone_file<'a>(
-        &'a self,
-        dropzone_rel: &'a str,
-    ) -> Pin<Box<dyn Future<Output = Result<(), AppError>> + Send + 'a>> {
-        Box::pin(async move {
-            let local = safe_join(&self.dropzone_dir, dropzone_rel)?;
-            if !local.exists() {
-                return Ok(());
-            }
-            let smb_rel = validate_smb_quoted_path(dropzone_rel)?;
-            let cmd = format!("del \"{smb_rel}\"");
-            self.run_smbclient("XuatFile", &cmd).await?;
-            Ok(())
-        })
-    }
-
     fn move_sanxuat_to_recycle<'a>(
         &'a self,
         sanxuat_rel: &'a str,
@@ -324,20 +305,6 @@ impl FileBackend for LocalTestFileBackend {
         })
     }
 
-    fn delete_dropzone_file<'a>(
-        &'a self,
-        dropzone_rel: &'a str,
-    ) -> Pin<Box<dyn Future<Output = Result<(), AppError>> + Send + 'a>> {
-        Box::pin(async move {
-            let src = safe_join(&self.dropzone_dir, dropzone_rel)?;
-            if src.exists() {
-                fs::remove_file(&src)
-                    .map_err(|e| AppError::internal(format!("local delete failed: {e}")))?;
-            }
-            Ok(())
-        })
-    }
-
     fn move_sanxuat_to_recycle<'a>(
         &'a self,
         sanxuat_rel: &'a str,
@@ -380,6 +347,13 @@ impl FileBackend for LocalTestFileBackend {
 struct ObservedFile {
     fingerprint: (u64, i128),
     stable_since: Instant,
+    saw_mutation: bool,
+}
+
+enum StagedDiskStatus {
+    Missing,
+    Writing,
+    Ready { size_bytes: u64, modified_at: i64 },
 }
 
 pub struct DropzoneScanner {
@@ -397,15 +371,32 @@ impl DropzoneScanner {
         }
     }
 
-    pub fn scan(
+    pub fn verify_exists(&self, rel_path: &str) -> Result<bool, AppError> {
+        let path = safe_join(&self.dropzone_dir, rel_path)?;
+        let Ok(meta) = fs::symlink_metadata(&path) else {
+            return Ok(false);
+        };
+        if meta.file_type().is_symlink() || !meta.is_file() {
+            return Ok(false);
+        }
+        let fp = file_fingerprint(&meta);
+        let mut guard = self
+            .observed
+            .lock()
+            .map_err(|_| AppError::internal("dropzone scanner mutex poisoned"))?;
+        guard.entry(rel_path.to_string()).or_insert(ObservedFile {
+            fingerprint: fp,
+            stable_since: Instant::now(),
+            saw_mutation: false,
+        });
+        Ok(true)
+    }
+
+    pub fn inspect_staged(
         &self,
+        staged: &[StagedDropzoneItem],
         attached: &BTreeMap<String, String>,
     ) -> Result<Vec<DropzoneFileItem>, AppError> {
-        let mut disk_entries = Vec::new();
-        if self.dropzone_dir.is_dir() {
-            collect_dropzone_files(&self.dropzone_dir, &self.dropzone_dir, &mut disk_entries)?;
-        }
-
         let now = Instant::now();
         let now_epoch = now_ms();
         let mut guard = self
@@ -413,66 +404,142 @@ impl DropzoneScanner {
             .lock()
             .map_err(|_| AppError::internal("dropzone scanner mutex poisoned"))?;
 
-        let mut current_paths = std::collections::HashSet::with_capacity(disk_entries.len());
-        let mut out = Vec::with_capacity(disk_entries.len());
+        let mut active_paths = std::collections::HashSet::with_capacity(staged.len());
+        let mut out = Vec::with_capacity(staged.len());
 
-        for (rel_path, size_bytes, fp, modified_at) in disk_entries {
-            current_paths.insert(rel_path.clone());
-            let non_empty = fp.0 > 0 && size_bytes > 0;
-            let entry = guard.entry(rel_path.clone()).or_insert(ObservedFile {
-                fingerprint: fp,
-                stable_since: now,
-            });
-            if entry.fingerprint != fp || !non_empty {
-                entry.fingerprint = fp;
-                entry.stable_since = now;
-            }
-            let is_stable = non_empty
-                && now.duration_since(entry.stable_since) >= Duration::from_secs(self.stable_secs);
+        for item in staged {
+            active_paths.insert(item.rel_path.clone());
+            let attached_order_code = attached.get(&item.rel_path).cloned();
+            let disk = self.inspect_one(&mut guard, &item.rel_path, now, now_epoch);
 
-            let attached_order_code = attached.get(&rel_path).cloned();
-            let state = if !is_stable {
-                DropzoneFileState::Writing
-            } else if attached_order_code.is_some() {
-                DropzoneFileState::Attached
-            } else if now_epoch.saturating_sub(modified_at) > STALE_DROPZONE_MS {
-                DropzoneFileState::StaleGt7d
-            } else {
-                DropzoneFileState::Ready
+            let (size_bytes, modified_at, state) = match disk {
+                Ok(StagedDiskStatus::Missing) | Err(_) => {
+                    guard.remove(&item.rel_path);
+                    (0, 0, DropzoneFileState::Missing)
+                }
+                Ok(StagedDiskStatus::Writing) => {
+                    let meta_pair = self
+                        .read_regular_meta(&item.rel_path)
+                        .map(|m| {
+                            (
+                                m.len(),
+                                system_time_to_ms(m.modified().unwrap_or(UNIX_EPOCH)),
+                            )
+                        })
+                        .unwrap_or((0, 0));
+                    (meta_pair.0, meta_pair.1, DropzoneFileState::Writing)
+                }
+                Ok(StagedDiskStatus::Ready {
+                    size_bytes,
+                    modified_at,
+                }) => {
+                    let state = if attached_order_code.is_some() {
+                        DropzoneFileState::Attached
+                    } else if now_epoch.saturating_sub(modified_at) > STALE_DROPZONE_MS {
+                        DropzoneFileState::StaleGt7d
+                    } else {
+                        DropzoneFileState::Ready
+                    };
+                    (size_bytes, modified_at, state)
+                }
             };
 
             out.push(DropzoneFileItem {
-                rel_path,
+                rel_path: item.rel_path.clone(),
                 size_bytes,
                 modified_at,
                 state,
                 attached_order_code,
+                added_at: item.added_at,
+                added_by_display_name: item.added_by_display_name.clone(),
             });
         }
-        guard.retain(|k, _| current_paths.contains(k));
-        out.sort_by(|a, b| {
-            b.modified_at
-                .cmp(&a.modified_at)
-                .then_with(|| a.rel_path.cmp(&b.rel_path))
-        });
+        guard.retain(|k, _| active_paths.contains(k));
         Ok(out)
     }
 
     pub fn ensure_ready(&self, rel_path: &str) -> Result<(), AppError> {
-        let items = self.scan(&BTreeMap::new())?;
-        let Some(found) = items.into_iter().find(|f| f.rel_path == rel_path) else {
-            return Err(AppError::new(
+        let now = Instant::now();
+        let now_epoch = now_ms();
+        let mut guard = self
+            .observed
+            .lock()
+            .map_err(|_| AppError::internal("dropzone scanner mutex poisoned"))?;
+
+        match self.inspect_one(&mut guard, rel_path, now, now_epoch)? {
+            StagedDiskStatus::Missing => Err(AppError::new(
                 ErrorCode::FileMissingForOperation,
                 format!("dropzone file not found: {rel_path}"),
-            ));
-        };
-        if found.state == DropzoneFileState::Writing {
-            return Err(AppError::new(
+            )),
+            StagedDiskStatus::Writing => Err(AppError::new(
                 ErrorCode::FileWritingInProgress,
                 format!("dropzone file is still writing: {rel_path}"),
-            ));
+            )),
+            StagedDiskStatus::Ready { .. } => Ok(()),
         }
-        Ok(())
+    }
+
+    fn read_regular_meta(&self, rel_path: &str) -> Option<Metadata> {
+        let path = safe_join(&self.dropzone_dir, rel_path).ok()?;
+        let meta = fs::symlink_metadata(&path).ok()?;
+        if meta.file_type().is_symlink() || !meta.is_file() {
+            return None;
+        }
+        Some(meta)
+    }
+
+    fn inspect_one(
+        &self,
+        guard: &mut HashMap<String, ObservedFile>,
+        rel_path: &str,
+        now: Instant,
+        now_epoch: i64,
+    ) -> Result<StagedDiskStatus, AppError> {
+        let path = safe_join(&self.dropzone_dir, rel_path)?;
+        let Ok(meta) = fs::symlink_metadata(&path) else {
+            guard.remove(rel_path);
+            return Ok(StagedDiskStatus::Missing);
+        };
+        if meta.file_type().is_symlink() || !meta.is_file() {
+            guard.remove(rel_path);
+            return Ok(StagedDiskStatus::Missing);
+        }
+
+        let size_bytes = meta.len();
+        let fp = file_fingerprint(&meta);
+        let modified_at = system_time_to_ms(meta.modified().unwrap_or(UNIX_EPOCH));
+        let non_empty = fp.0 > 0 && size_bytes > 0;
+
+        let entry = guard.entry(rel_path.to_string()).or_insert(ObservedFile {
+            fingerprint: fp,
+            stable_since: now,
+            saw_mutation: false,
+        });
+        if entry.fingerprint != fp || !non_empty {
+            entry.fingerprint = fp;
+            entry.stable_since = now;
+            entry.saw_mutation = true;
+        }
+
+        let is_stable = if self.stable_secs == 0 {
+            non_empty
+        } else {
+            let elapsed_ok =
+                now.duration_since(entry.stable_since) >= Duration::from_secs(self.stable_secs);
+            let mtime_old_enough = !entry.saw_mutation
+                && now_epoch.saturating_sub(modified_at)
+                    >= (self.stable_secs as i64).saturating_mul(1000);
+            non_empty && (elapsed_ok || mtime_old_enough)
+        };
+
+        if !is_stable {
+            Ok(StagedDiskStatus::Writing)
+        } else {
+            Ok(StagedDiskStatus::Ready {
+                size_bytes,
+                modified_at,
+            })
+        }
     }
 }
 
@@ -491,11 +558,16 @@ impl FileService {
         }
     }
 
-    pub fn scan_dropzone(
+    pub fn verify_dropzone_file_exists(&self, rel_path: &str) -> Result<bool, AppError> {
+        self.scanner.verify_exists(rel_path)
+    }
+
+    pub fn inspect_staged_dropzone(
         &self,
+        staged: &[StagedDropzoneItem],
         attached: &BTreeMap<String, String>,
     ) -> Result<Vec<DropzoneFileItem>, AppError> {
-        self.scanner.scan(attached)
+        self.scanner.inspect_staged(staged, attached)
     }
 
     pub fn ensure_dropzone_ready(&self, rel_path: &str) -> Result<(), AppError> {
@@ -507,16 +579,18 @@ impl FileService {
     }
 }
 
-pub async fn run_pending_dropzone_cleanup(db: &Db, files: &FileService) -> Result<usize, AppError> {
+pub async fn run_pending_dropzone_cleanup(
+    db: &Db,
+    _files: &FileService,
+) -> Result<usize, AppError> {
+    // Dropzone v2 never deletes source files in XuatFile; clear any legacy DB cleanup flags only.
     let pending = db.list_pending_dropzone_cleanups()?;
-    let mut cleaned = 0;
-    for (order_id, dz_rel) in pending {
-        if files.backend.delete_dropzone_file(&dz_rel).await.is_ok() {
-            db.clear_pending_dropzone_cleanup(order_id)?;
-            cleaned += 1;
-        }
+    let mut cleared = 0;
+    for (order_id, _dz_rel) in pending {
+        db.clear_pending_dropzone_cleanup(order_id)?;
+        cleared += 1;
     }
-    Ok(cleaned)
+    Ok(cleared)
 }
 
 pub async fn run_old_version_recycle_pass(
@@ -647,65 +721,16 @@ fn ensure_canonical_child(root: &Path, target: &Path) -> Result<(), AppError> {
 fn safe_join(root: &Path, rel: &str) -> Result<PathBuf, AppError> {
     let mut path = root.to_path_buf();
     for seg in rel.split(['/', '\\']) {
-        if seg.is_empty() || seg == "." || seg == ".." {
+        if seg.is_empty() || seg == "." || seg == ".." || is_forbidden_system_segment(seg) {
             return Err(AppError::new(
                 ErrorCode::FileTooLongOrInvalid,
-                "invalid relative file path segment",
+                "invalid or forbidden relative file path segment",
             ));
         }
         path.push(seg);
     }
     ensure_canonical_child(root, &path)?;
     Ok(path)
-}
-
-type CollectedEntry = (String, u64, (u64, i128), i64);
-
-fn collect_dropzone_files(
-    root: &Path,
-    cur: &Path,
-    out: &mut Vec<CollectedEntry>,
-) -> Result<(), AppError> {
-    let entries = fs::read_dir(cur)
-        .map_err(|e| AppError::internal(format!("failed reading dropzone directory: {e}")))?;
-    for entry in entries.flatten() {
-        let name_os = entry.file_name();
-        let name_raw = name_os.to_string_lossy();
-        if should_ignore_dropzone_name(&name_raw) {
-            continue;
-        }
-        let path = entry.path();
-        let Ok(meta) = fs::symlink_metadata(&path) else {
-            continue;
-        };
-        if meta.file_type().is_symlink() {
-            continue;
-        }
-        if meta.is_dir() {
-            collect_dropzone_files(root, &path, out)?;
-            continue;
-        }
-        if !meta.is_file() || !is_supported_print_filename(&name_raw) {
-            continue;
-        }
-        let Ok(rel) = path.strip_prefix(root) else {
-            continue;
-        };
-        let rel_nfc: String = rel.to_string_lossy().replace('\\', "/").nfc().collect();
-        let modified_ms = system_time_to_ms(meta.modified().unwrap_or(UNIX_EPOCH));
-        let fp = file_fingerprint(&meta);
-        out.push((rel_nfc, meta.len(), fp, modified_ms));
-    }
-    Ok(())
-}
-
-fn should_ignore_dropzone_name(name: &str) -> bool {
-    let lower = name.to_ascii_lowercase();
-    name == "@eaDir"
-        || name.starts_with('.')
-        || name.starts_with("~$")
-        || lower.ends_with(".tmp")
-        || lower.ends_with(".part")
 }
 
 fn file_fingerprint(meta: &Metadata) -> (u64, i128) {
@@ -799,43 +824,68 @@ mod tests {
     use super::*;
 
     #[test]
-    fn dropzone_scanner_filters_temp_files_and_tracks_stability() {
+    fn staged_dropzone_inspector_tracks_ready_writing_attached_and_missing() {
         let Ok(dir) = tempfile::tempdir() else {
             panic!("tempdir failed");
         };
-        if std::fs::create_dir_all(dir.path().join("@eaDir")).is_err() {
-            panic!("mkdir failed");
-        }
-        if std::fs::write(dir.path().join("@eaDir/thumb.tif"), b"x").is_err()
-            || std::fs::write(dir.path().join(".hidden.tif"), b"x").is_err()
-            || std::fs::write(dir.path().join("draft.tmp"), b"x").is_err()
-            || std::fs::write(dir.path().join("notes.txt"), b"x").is_err()
-            || std::fs::write(dir.path().join("banner.tif"), b"hello").is_err()
-        {
+        if std::fs::write(dir.path().join("banner.tif"), b"hello").is_err() {
             panic!("write failed");
         }
+        let staged = vec![
+            StagedDropzoneItem {
+                rel_path: "banner.tif".to_string(),
+                added_by_username: "coord1".to_string(),
+                added_by_display_name: "Coord One".to_string(),
+                added_at: 200,
+            },
+            StagedDropzoneItem {
+                rel_path: "missing.tif".to_string(),
+                added_by_username: "coord1".to_string(),
+                added_by_display_name: "Coord One".to_string(),
+                added_at: 100,
+            },
+        ];
 
         let scanner = DropzoneScanner::new(dir.path().to_path_buf(), 5);
-        let Ok(first) = scanner.scan(&BTreeMap::new()) else {
-            panic!("scan failed");
+        assert_eq!(scanner.verify_exists("banner.tif").ok(), Some(true));
+        assert_eq!(scanner.verify_exists("missing.tif").ok(), Some(false));
+
+        let Ok(first) = scanner.inspect_staged(&staged, &BTreeMap::new()) else {
+            panic!("inspect_staged failed");
         };
-        assert_eq!(first.len(), 1);
+        assert_eq!(first.len(), 2);
         assert_eq!(first[0].rel_path, "banner.tif");
         assert_eq!(first[0].state, DropzoneFileState::Writing);
+        assert_eq!(first[1].rel_path, "missing.tif");
+        assert_eq!(first[1].state, DropzoneFileState::Missing);
+        assert!(scanner.ensure_ready("banner.tif").is_err());
+        assert!(scanner.ensure_ready("missing.tif").is_err());
 
         let instant_scanner = DropzoneScanner::new(dir.path().to_path_buf(), 0);
-        let Ok(ready) = instant_scanner.scan(&BTreeMap::new()) else {
-            panic!("instant scan failed");
+        assert!(instant_scanner.ensure_ready("banner.tif").is_ok());
+        let Ok(ready) = instant_scanner.inspect_staged(&staged, &BTreeMap::new()) else {
+            panic!("instant inspect failed");
         };
         assert_eq!(ready[0].state, DropzoneFileState::Ready);
+        assert_eq!(ready[1].state, DropzoneFileState::Missing);
 
         let attached = BTreeMap::from([("banner.tif".to_string(), "PW-2026-000001".to_string())]);
-        let Ok(marked) = instant_scanner.scan(&attached) else {
-            panic!("attached scan failed");
+        let Ok(marked) = instant_scanner.inspect_staged(&staged, &attached) else {
+            panic!("attached inspect failed");
         };
         assert_eq!(marked[0].state, DropzoneFileState::Attached);
         assert_eq!(
             marked[0].attached_order_code.as_deref(),
+            Some("PW-2026-000001")
+        );
+
+        let _ = std::fs::remove_file(dir.path().join("banner.tif"));
+        let Ok(after_delete) = instant_scanner.inspect_staged(&staged, &attached) else {
+            panic!("after_delete inspect failed");
+        };
+        assert_eq!(after_delete[0].state, DropzoneFileState::Missing);
+        assert_eq!(
+            after_delete[0].attached_order_code.as_deref(),
             Some("PW-2026-000001")
         );
     }

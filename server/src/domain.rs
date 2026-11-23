@@ -529,7 +529,7 @@ impl RelativeSanXuatPath {
     }
 
     pub fn parse_dropzone(raw: &str) -> Result<Self, AppError> {
-        let normalized = normalize_and_validate_rel_path(raw, 1, 6, true)?;
+        let normalized = normalize_and_validate_rel_path(raw, 1, 10, true)?;
         Ok(Self(normalized))
     }
 
@@ -595,6 +595,12 @@ fn normalize_and_validate_rel_path(
                 "invalid path segment",
             ));
         }
+        if is_forbidden_system_segment(seg) {
+            return Err(AppError::new(
+                ErrorCode::FileTooLongOrInvalid,
+                "forbidden system or temporary path segment",
+            ));
+        }
         if seg
             .chars()
             .any(|c| matches!(c, ':' | '*' | '?' | '"' | '<' | '>' | '|'))
@@ -622,6 +628,24 @@ fn normalize_and_validate_rel_path(
         }
     }
     Ok(segments.join("/"))
+}
+
+pub fn is_forbidden_system_segment(seg: &str) -> bool {
+    let lower = seg.to_ascii_lowercase();
+    seg.starts_with('.')
+        || lower.starts_with("~$")
+        || lower.starts_with("._")
+        || lower.ends_with(".tmp")
+        || lower.ends_with(".part")
+        || matches!(
+            lower.as_str(),
+            "#recycle"
+                | "@eadir"
+                | "$recycle.bin"
+                | "system volume information"
+                | "thumbs.db"
+                | "desktop.ini"
+        )
 }
 
 pub fn is_supported_print_filename(name: &str) -> bool {
@@ -966,6 +990,34 @@ mod tests {
         assert!(RelativeSanXuatPath::parse_manual("2026/../secret.tif").is_err());
         assert!(RelativeSanXuatPath::parse_manual("2026/sub/file.exe").is_err());
         assert!(RelativeSanXuatPath::parse_manual("2026/sub/bad*name.tif").is_err());
+        assert!(RelativeSanXuatPath::parse_manual("#recycle/sub/banner.tif").is_err());
+    }
+
+    #[test]
+    fn dropzone_relative_paths_reject_recycle_system_and_temp_segments() {
+        assert!(
+            RelativeSanXuatPath::parse_dropzone("ThietKe01/2026/11/KhachA/TAIMES/banner.tif")
+                .is_ok()
+        );
+        for bad in [
+            "#recycle/banner.tif",
+            "#RECYCLE/ThietKe01/banner.tif",
+            "@eaDir/thumb.tif",
+            "$RECYCLE.BIN/old.tif",
+            "System Volume Information/a.tif",
+            "ThietKe01/.DS_Store.tif",
+            "ThietKe01/._meta.tif",
+            "ThietKe01/~$draft.tif",
+            "ThietKe01/partial.tif.tmp",
+            "ThietKe01/partial.part",
+            "ThietKe01/Thumbs.db",
+            "ThietKe01/desktop.ini",
+        ] {
+            assert!(
+                RelativeSanXuatPath::parse_dropzone(bad).is_err(),
+                "expected forbidden dropzone path to be rejected: {bad}"
+            );
+        }
     }
 
     #[test]

@@ -42,9 +42,14 @@ namespace PrintWork.Core.Contracts
         public const string PanelToggleDropzone = "Panel_ToggleDropzone";
         public const string PanelToggleFilters = "Panel_ToggleFilters";
         public const string PanelToggleDetail = "Panel_ToggleDetail";
+        public const string DropzoneDropHintTitle = "Dropzone_DropHintTitle";
+        public const string DropzoneDropHintSubtitle = "Dropzone_DropHintSubtitle";
+        public const string DropzoneBrowseFilter = "Dropzone_BrowseFilter";
 
         public const string BtnRefresh = "Btn_Refresh";
         public const string BtnCreateBatchDraft = "Btn_CreateBatchDraft";
+        public const string BtnDropzoneBrowse = "Btn_DropzoneBrowse";
+        public const string BtnDropzoneRemove = "Btn_DropzoneRemove";
         public const string BtnNewManualOrder = "Btn_NewManualOrder";
         public const string BtnSaveOrder = "Btn_SaveOrder";
         public const string BtnPublish = "Btn_Publish";
@@ -177,6 +182,7 @@ namespace PrintWork.Core.Contracts
 
         public const string SettingsTitle = "Settings_Title";
         public const string SettingsWorkshopUnc = "Settings_WorkshopUnc";
+        public const string SettingsOfficeDropzoneUnc = "Settings_OfficeDropzoneUnc";
         public const string SettingsEventsTransport = "Settings_EventsTransport";
         public const string SettingsTheme = "Settings_Theme";
         public const string SettingsSoftwareRender = "Settings_SoftwareRender";
@@ -244,6 +250,11 @@ namespace PrintWork.Core.Contracts
         public const string MsgOfflineSynced = "Msg_OfflineSynced";
         public const string MsgOfflineConflictDetected = "Msg_OfflineConflictDetected";
         public const string MsgLogoutPendingOutboxConfirm = "Msg_LogoutPendingOutboxConfirm";
+        public const string MsgDropzoneStagedSummary = "Msg_DropzoneStagedSummary";
+        public const string MsgDropzoneAllRejected = "Msg_DropzoneAllRejected";
+        public const string MsgDropzoneRemovedSummary = "Msg_DropzoneRemovedSummary";
+        public const string MsgDropzoneNoSelectableFiles = "Msg_DropzoneNoSelectableFiles";
+        public const string MsgDropzoneNothingSelected = "Msg_DropzoneNothingSelected";
 
         public const string NetUnreachable = "Net_Unreachable";
         public const string NetDnsFailed = "Net_DnsFailed";
