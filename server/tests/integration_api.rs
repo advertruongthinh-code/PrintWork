@@ -1619,3 +1619,80 @@ async fn retention_cleanup_startup_dropzone_recovery_and_patch_reassignment_even
     assert_eq!(vn_date_from_ms(now_ms()).len(), 10);
     assert_eq!(NasState::Ready.as_str(), "ready");
 }
+
+#[tokio::test]
+async fn real_tcp_server_health_and_login_roundtrip() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let h = TestHarness::new(0);
+    let listener = must(
+        tokio::net::TcpListener::bind("127.0.0.1:0").await,
+        "bind tcp",
+    );
+    let addr = must(listener.local_addr(), "local_addr");
+    let router = h.router.clone();
+
+    let server_task = tokio::spawn(async move {
+        let _ = axum::serve(
+            listener,
+            router.into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .await;
+    });
+
+    let mut health_stream = must(tokio::net::TcpStream::connect(addr).await, "connect health");
+    must(
+        health_stream
+            .write_all(b"GET /api/health HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
+            .await,
+        "write health req",
+    );
+    let mut health_buf = Vec::new();
+    must(
+        health_stream.read_to_end(&mut health_buf).await,
+        "read health resp",
+    );
+    let health_resp = String::from_utf8_lossy(&health_buf);
+    assert!(
+        health_resp.starts_with("HTTP/1.1 200"),
+        "unexpected health response: {health_resp}"
+    );
+    assert!(
+        health_resp.contains("\"db_ok\":true")
+            && health_resp.contains("\"server_version\":\"1.0.0-rc.1\""),
+        "unexpected health JSON in response: {health_resp}"
+    );
+
+    let login_body = "{\"username\":\"in01\",\"password\":\"secret\"}";
+    let login_req = format!(
+        "POST /api/auth/login HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nX-PrintWork-Client-Version: 1.0.0\r\nX-PrintWork-Device-Id: pc-rip-01\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        login_body.len(),
+        login_body
+    );
+    let mut login_stream = must(tokio::net::TcpStream::connect(addr).await, "connect login");
+    must(
+        login_stream.write_all(login_req.as_bytes()).await,
+        "write login req",
+    );
+    let mut login_buf = Vec::new();
+    must(
+        login_stream.read_to_end(&mut login_buf).await,
+        "read login resp",
+    );
+    let login_resp = String::from_utf8_lossy(&login_buf);
+    assert!(
+        login_resp.starts_with("HTTP/1.1 200"),
+        "unexpected login response: {login_resp}"
+    );
+    assert!(
+        login_resp.contains("\"token\""),
+        "missing token in login response"
+    );
+    assert!(
+        login_resp.contains("\"role_code\":\"operator\""),
+        "missing operator role in login response: {login_resp}"
+    );
+
+    server_task.abort();
+    let _ = server_task.await;
+}

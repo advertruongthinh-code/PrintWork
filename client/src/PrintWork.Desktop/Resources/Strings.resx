@@ -303,4 +303,10 @@
   <data name="Msg_Completed" xml:space="preserve"><value>Đã ghi nhận hoàn thành lệnh.</value></data>
   <data name="Msg_ExportSuccess" xml:space="preserve"><value>Đã xuất tệp Excel thành công.</value></data>
   <data name="Msg_InvalidNumber" xml:space="preserve"><value>Giá trị số nhập chưa đúng định dạng hoặc vượt giới hạn.</value></data>
+
+  <data name="Net_Unreachable" xml:space="preserve"><value>Không kết nối được tới máy chủ ({0}). Kiểm tra máy chủ đã bật và đúng địa chỉ.</value></data>
+  <data name="Net_DnsFailed" xml:space="preserve"><value>Không tìm thấy tên miền máy chủ ({0}). Kiểm tra lại địa chỉ hoặc kết nối mạng.</value></data>
+  <data name="Net_Timeout" xml:space="preserve"><value>Kết nối tới máy chủ quá thời gian chờ ({0}). Kiểm tra mạng, tường lửa hoặc Reverse Proxy trên NAS.</value></data>
+  <data name="Net_TlsFailed" xml:space="preserve"><value>Lỗi chứng chỉ bảo mật HTTPS/TLS khi kết nối tới máy chủ ({0}).</value></data>
+  <data name="Net_Generic" xml:space="preserve"><value>Lỗi kết nối mạng tới máy chủ ({0}): {1}</value></data>
 </root>

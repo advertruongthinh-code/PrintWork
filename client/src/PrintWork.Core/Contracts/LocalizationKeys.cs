@@ -231,6 +231,12 @@ namespace PrintWork.Core.Contracts
         public const string MsgExportSuccess = "Msg_ExportSuccess";
         public const string MsgInvalidNumber = "Msg_InvalidNumber";
 
+        public const string NetUnreachable = "Net_Unreachable";
+        public const string NetDnsFailed = "Net_DnsFailed";
+        public const string NetTimeout = "Net_Timeout";
+        public const string NetTlsFailed = "Net_TlsFailed";
+        public const string NetGeneric = "Net_Generic";
+
         public static string ErrorKey(string errorCode) => "Err_" + errorCode;
         public static string RoleKey(string roleCode) => "Role_" + roleCode;
         public static string NasStateKey(string nasState) => "Nas_" + nasState;

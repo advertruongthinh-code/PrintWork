@@ -177,7 +177,8 @@ namespace PrintWork.Core.ViewModels
             }
             catch (Exception ex)
             {
-                ErrorMessage = ViewModelHelpers.TranslateException(ex, _loc);
+                _configStore.LogError($"Login failed for server '{ServerBaseUrl}': {ex}");
+                ErrorMessage = ViewModelHelpers.TranslateException(ex, _loc, ServerBaseUrl);
                 return null;
             }
             finally
