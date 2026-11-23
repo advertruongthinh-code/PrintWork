@@ -24,11 +24,16 @@ FROM debian:trixie-slim
 ARG PRINTWORK_UID=1026
 ARG PRINTWORK_GID=100
 
+ENV TZ=Asia/Ho_Chi_Minh
+
 RUN apt-get update \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
         libkrb5-3 krb5-user libsasl2-modules-gssapi-mit smbclient sqlite3 ca-certificates curl tzdata \
     && rm -rf /var/lib/apt/lists/* \
     && mkdir -p /etc/ldap /etc/printwork /data /backup /updates /secrets \
+    && chown -R ${PRINTWORK_UID}:${PRINTWORK_GID} /data /backup \
+    && chmod 750 /data \
+    && chmod 755 /etc/printwork /updates \
     && printf 'SASL_NOCANON on\n' >> /etc/ldap/ldap.conf
 
 COPY --from=build /src/target/release/printwork-server /usr/local/bin/printwork-server
@@ -39,6 +44,6 @@ USER ${PRINTWORK_UID}:${PRINTWORK_GID}
 
 EXPOSE 8080
 HEALTHCHECK --interval=60s --timeout=5s --start-period=30s \
-    CMD curl -fsS http://127.0.0.1:8080/api/health || exit 1
+    CMD curl -fsS --connect-timeout 2 http://127.0.0.1:8080/api/health || exit 1
 
 ENTRYPOINT ["/usr/local/bin/printwork-server"]

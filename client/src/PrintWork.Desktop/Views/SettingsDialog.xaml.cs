@@ -30,8 +30,6 @@ namespace PrintWork.Desktop.Views
             UiPreferences prefs = configStore.LoadUiPreferences();
 
             ServerUrlBox.Text = cfg.ServerBaseUrl;
-            DeviceKeyBox.Text = cfg.DeviceKey;
-            DeviceIdBox.Text = cfg.DeviceId;
             WorkshopUncBox.Text = cfg.WorkshopUncRoot;
             SoftwareRenderCheck.IsChecked = cfg.RenderSoftwareOnly;
 
@@ -57,10 +55,13 @@ namespace PrintWork.Desktop.Views
 
         private void OnSaveClick(object sender, RoutedEventArgs e)
         {
+            if (!LocalConfigStore.TryNormalizeBaseUrl(ServerUrlBox.Text, out string normalizedUrl))
+            {
+                UpdateCheckStatus.Text = "Invalid HTTPS server URL.";
+                return;
+            }
             ClientConfig cfg = _configStore.LoadConfig();
-            cfg.ServerBaseUrl = ServerUrlBox.Text;
-            cfg.DeviceKey = DeviceKeyBox.Text.Trim();
-            cfg.DeviceId = DeviceIdBox.Text.Trim();
+            cfg.ServerBaseUrl = normalizedUrl;
             cfg.WorkshopUncRoot = WorkshopUncBox.Text.Trim();
             cfg.EventsTransport = (TransportCombo.SelectedValue as string) ?? "sse";
             cfg.RenderSoftwareOnly = SoftwareRenderCheck.IsChecked == true;

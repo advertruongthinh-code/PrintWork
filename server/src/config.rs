@@ -1,6 +1,5 @@
-//! Environment configuration, static device key loading, and update manifest parsing.
+//! Environment configuration and update manifest parsing.
 
-use std::collections::HashMap;
 use std::env;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -29,7 +28,6 @@ pub struct AppConfig {
     pub workshop_tailscale_probe_target: String,
     pub workshop_probe_username: String,
     pub workshop_probe_secret_file: PathBuf,
-    pub device_keys_file: PathBuf,
     pub ad_realm: String,
     pub ad_ldap_url: String,
     pub ad_base_dn: String,
@@ -60,7 +58,6 @@ impl AppConfig {
         let workshop_tailscale_probe_target = require_env("WORKSHOP_TAILSCALE_PROBE_TARGET")?;
         let workshop_probe_username = env_or_default("WORKSHOP_PROBE_USERNAME", "printwork-probe");
         let workshop_probe_secret_file = PathBuf::from(require_env("WORKSHOP_PROBE_SECRET_FILE")?);
-        let device_keys_file = PathBuf::from(require_env("DEVICE_KEYS_FILE")?);
         let ad_realm = require_env("AD_REALM")?;
         let ad_ldap_url = require_env("AD_LDAP_URL")?;
         let ad_base_dn = require_env("AD_BASE_DN")?;
@@ -96,7 +93,6 @@ impl AppConfig {
             workshop_tailscale_probe_target,
             workshop_probe_username,
             workshop_probe_secret_file,
-            device_keys_file,
             ad_realm,
             ad_ldap_url,
             ad_base_dn,
@@ -110,25 +106,6 @@ impl AppConfig {
             events_transport,
         })
     }
-}
-
-pub fn load_device_keys(path: &Path) -> Result<HashMap<String, String>, AppError> {
-    let raw = std::fs::read_to_string(path)
-        .map_err(|e| AppError::internal(format!("failed to read DEVICE_KEYS_FILE: {e}")))?;
-    let parsed: HashMap<String, String> = serde_json::from_str(&raw)
-        .map_err(|e| AppError::validation(format!("invalid DEVICE_KEYS_FILE JSON: {e}")))?;
-    let mut normalized = HashMap::with_capacity(parsed.len());
-    for (device_id, hash) in parsed {
-        let id = device_id.trim().to_string();
-        let h = hash.trim().to_ascii_lowercase();
-        if id.is_empty() || !is_sha256_hex(&h) {
-            return Err(AppError::validation(
-                "DEVICE_KEYS_FILE entries must map non-empty device_id to 64-char sha256 hex",
-            ));
-        }
-        normalized.insert(id, h);
-    }
-    Ok(normalized)
 }
 
 pub fn load_secret_file(path: &Path) -> Result<String, AppError> {
@@ -240,6 +217,7 @@ pub fn is_safe_installer_filename(filename: &str) -> bool {
         && !filename.contains('/')
         && !filename.contains('\\')
         && !filename.contains("..")
+        && filename.to_ascii_lowercase().ends_with(".exe")
         && filename
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))

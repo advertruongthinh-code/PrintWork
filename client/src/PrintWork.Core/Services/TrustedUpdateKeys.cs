@@ -2,8 +2,8 @@ namespace PrintWork.Core.Services
 {
     public static class TrustedUpdateKeys
     {
-        // Replace with the 3072-bit RSA public key matching PRINTWORK_SIGNING_PRIVATE_KEY before tagging a release.
+        // Production 3072-bit RSA public key paired with GitHub secret PRINTWORK_SIGNING_PRIVATE_KEY.
         public const string RsaPublicKeyXml =
-            "<RSAKeyValue><Modulus>uwutIj/vWgGq7JSLo9C3+3bZds8dgH9vA7Xxq7GlhNHtsKy//plGaID4mBCnxRnDMHqPxB24n5nTjCIZNSgLdM8A9b1bZULBY1x7/z3o9KQXGWVbeu9AYsoaiMmH9SuhOrsLC/mj5pFrZntmM9JmSNyZ1Ef2dUELm67vG9Fz+N7k0SXZCaeFoQOJaxRJr/FICvxOPPIV4oqB3mc/CiJ1/LICf6Cv9Mmj03mkpwBgjnV+sK78uuM4oSPUTbaFfT1/dfMCdWWBt5Q8FKlLa0Iy4PvhgesOp0I2rWUFWXn/dMs0ateBFrrKZkplQVcLg2sSefNrFBd79Z26dK4HKj5NwPSj1FsOVkjCn2CgQ/i2qgixQkHaMcUcHRGtF30Fmw9HRmGXPE291mrorjbtKUOV9ZPf9UsWrk5lcLQ+Njqkc1Bugjc8cwq/8/McdjRF3vEtB6cbml95/NZVS0chBrWRDARU6qe5aYLI5ANB717OqlycsS2la9M0BC3J3xjjrXAF</Modulus><Exponent>AQAB</Exponent></RSAKeyValue>";
+            "<RSAKeyValue><Modulus>wruGpDEji//6AmKL0gnJwm1cnE8UVplVhGfry61UmwyA3BWer8maEjBZsYX6C0/17Uj4lGcaFUzb6J4VaTWMpkIXQKxwA3TuzbfNxn+kZSN0gA2ehLMnZB4DvAhorOajlObzH6672kzSuHKJrATspCihx2cP1hw61kBPp1Cr0ODupA/3OawJqSVTgBEwVOgWKFYD/gerE23PswSzRVyi2oeOO4PC5linXCrzfQpWjIMaFkF6ASulqZHPl3VjnifaAnw8ZxpSBRe7+WoMQIy/3y7GNgQfehu9nSHh0rhWXityP+GK0B7nR08HgR24DryuUU4SsTjbxgWZN9FeNkOmaouqhoK14FUPxDUx3xtToNMVMJs/g6/OtBUQtgRHjLBRsrNu/CZgS2RpqAyU6zp2KDmPiMFOttaTebKyGoGXz9L8E9av6Udn9QwI6YmcZUHxNjWGzKPT2Ke/fXPd3iMjxSbmmXxVZ6m/Ya2PNr1etQC3/Uu+4L0elzQ9sG9NdH4h</Modulus><Exponent>AQAB</Exponent></RSAKeyValue>";
     }
 }

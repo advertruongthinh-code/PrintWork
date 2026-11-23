@@ -26,10 +26,13 @@ namespace PrintWork.Core.Services
     public sealed class SseEventListener : IDisposable
     {
         public static readonly int[] BackoffDelaysSeconds = { 2, 5, 15, 30 };
+        private const int MaxWebSocketPayloadBytes = 1024 * 1024;
+        private static readonly TimeSpan WatchdogTimeout = TimeSpan.FromSeconds(65);
 
         private readonly LocalConfigStore _configStore;
         private readonly ApiClient _apiClient;
         private readonly HttpMessageHandler? _customHandler;
+        private readonly object _stateLock = new();
         private CancellationTokenSource? _cts;
         private Task? _runTask;
         private Task? _pollTask;
@@ -49,28 +52,43 @@ namespace PrintWork.Core.Services
 
         public void Start()
         {
-            if (_cts is not null)
+            lock (_stateLock)
             {
-                return;
+                if (_cts is not null)
+                {
+                    return;
+                }
+                _cts = new CancellationTokenSource();
+                CancellationToken token = _cts.Token;
+                _runTask = Task.Run(() => RunLoopAsync(token), token);
+                _pollTask = Task.Run(() => FallbackPollLoopAsync(token), token);
             }
-            _cts = new CancellationTokenSource();
-            CancellationToken token = _cts.Token;
-            _runTask = Task.Run(() => RunLoopAsync(token), token);
-            _pollTask = Task.Run(() => FallbackPollLoopAsync(token), token);
         }
 
         public async Task StopAsync()
         {
-            if (_cts is null)
+            CancellationTokenSource? cts;
+            Task? runTask;
+            Task? pollTask;
+            lock (_stateLock)
+            {
+                cts = _cts;
+                runTask = _runTask;
+                pollTask = _pollTask;
+                _cts = null;
+                _runTask = null;
+                _pollTask = null;
+            }
+            if (cts is null)
             {
                 return;
             }
-            _cts.Cancel();
+            cts.Cancel();
             try
             {
-                if (_runTask is not null)
+                if (runTask is not null)
                 {
-                    await _runTask;
+                    await runTask;
                 }
             }
             catch
@@ -79,25 +97,31 @@ namespace PrintWork.Core.Services
             }
             try
             {
-                if (_pollTask is not null)
+                if (pollTask is not null)
                 {
-                    await _pollTask;
+                    await pollTask;
                 }
             }
             catch
             {
                 // Ignore cancellation exceptions on stop.
             }
-            _cts.Dispose();
-            _cts = null;
+            cts.Dispose();
             SetState(LiveConnectionState.Disconnected);
         }
 
         public void Dispose()
         {
-            _cts?.Cancel();
-            _cts?.Dispose();
-            _cts = null;
+            CancellationTokenSource? cts;
+            lock (_stateLock)
+            {
+                cts = _cts;
+                _cts = null;
+                _runTask = null;
+                _pollTask = null;
+            }
+            cts?.Cancel();
+            cts?.Dispose();
         }
 
         public static ServerEventMessage? ParseSseLine(string line)
@@ -162,11 +186,16 @@ namespace PrintWork.Core.Services
                 {
                     rawLen = (rawLen << 8) | ext[i];
                 }
-                if (rawLen > 16 * 1024 * 1024)
+                if (rawLen > (ulong)MaxWebSocketPayloadBytes)
                 {
-                    throw new InvalidDataException("WebSocket frame exceeds limit");
+                    throw new InvalidDataException("WebSocket frame exceeds 1 MiB limit");
                 }
                 len = (long)rawLen;
+            }
+
+            if (len > MaxWebSocketPayloadBytes)
+            {
+                throw new InvalidDataException("WebSocket frame exceeds 1 MiB limit");
             }
 
             byte[]? maskKey = null;
@@ -249,6 +278,11 @@ namespace PrintWork.Core.Services
                 }
 
                 SetState(LiveConnectionState.Disconnected);
+                if (ct.IsCancellationRequested || string.IsNullOrWhiteSpace(_apiClient.BearerToken))
+                {
+                    break;
+                }
+
                 if (wasConnected)
                 {
                     attempt = 0;
@@ -263,7 +297,10 @@ namespace PrintWork.Core.Services
         private async Task<(bool Connected, bool FallbackToWs)> RunSseAsync(CancellationToken ct)
         {
             using HttpClient sseClient = _customHandler is null
-                ? new HttpClient { Timeout = Timeout.InfiniteTimeSpan }
+                ? new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }, disposeHandler: true)
+                {
+                    Timeout = Timeout.InfiniteTimeSpan,
+                }
                 : new HttpClient(_customHandler, disposeHandler: false) { Timeout = Timeout.InfiniteTimeSpan };
 
             using HttpRequestMessage req = _apiClient.CreateAuthorizedRequest(HttpMethod.Get, "/api/events");
@@ -275,6 +312,11 @@ namespace PrintWork.Core.Services
                 UpgradeRequired?.Invoke(this, "client_upgrade_required");
                 return (false, false);
             }
+            if (resp.StatusCode == HttpStatusCode.Unauthorized)
+            {
+                _apiClient.InvalidateSession("session_expired");
+                return (false, false);
+            }
             if (resp.StatusCode == HttpStatusCode.NotAcceptable || resp.StatusCode == HttpStatusCode.UpgradeRequired)
             {
                 return (false, true);
@@ -284,14 +326,20 @@ namespace PrintWork.Core.Services
             SetState(LiveConnectionState.ConnectedSse);
             using Stream stream = await resp.Content.ReadAsStreamAsync();
             using var reader = new StreamReader(stream, Encoding.UTF8);
+            using CancellationTokenRegistration cancelReg = ct.Register(() =>
+            {
+                try { resp.Dispose(); } catch { }
+            });
 
             while (!ct.IsCancellationRequested)
             {
                 Task<string?> readTask = reader.ReadLineAsync();
-                Task done = await Task.WhenAny(readTask, Task.Delay(Timeout.Infinite, ct));
+                Task watchdog = Task.Delay(WatchdogTimeout, ct);
+                Task done = await Task.WhenAny(readTask, watchdog);
                 if (done != readTask)
                 {
                     ct.ThrowIfCancellationRequested();
+                    throw new TimeoutException("SSE keepalive watchdog expired");
                 }
 
                 string? line = await readTask;
@@ -324,18 +372,33 @@ namespace PrintWork.Core.Services
             int port = baseUri.IsDefaultPort ? (useTls ? 443 : 80) : baseUri.Port;
 
             using var tcp = new TcpClient();
-            await tcp.ConnectAsync(baseUri.Host, port);
+            using CancellationTokenRegistration tcpReg = ct.Register(() =>
+            {
+                try { tcp.Close(); } catch { }
+            });
+
+            Task connectTask = tcp.ConnectAsync(baseUri.Host, port);
+            Task connectCompleted = await Task.WhenAny(connectTask, Task.Delay(TimeSpan.FromSeconds(15), ct));
+            if (connectCompleted != connectTask)
+            {
+                ct.ThrowIfCancellationRequested();
+                throw new TimeoutException("WebSocket TCP connect timed out");
+            }
+            await connectTask;
 
             Stream transport = tcp.GetStream();
-            SslStream? ssl = null;
             if (useTls)
             {
-                ssl = new SslStream(transport, leaveInnerStreamOpen: false);
+                var ssl = new SslStream(transport, leaveInnerStreamOpen: false);
                 await ssl.AuthenticateAsClientAsync(baseUri.Host, null, SslProtocols.Tls12, checkCertificateRevocation: false);
                 transport = ssl;
             }
 
             using (transport)
+            using (ct.Register(() =>
+            {
+                try { transport.Dispose(); } catch { }
+            }))
             {
                 byte[] keyBytes = new byte[16];
                 using (var rng = RandomNumberGenerator.Create())
@@ -352,10 +415,6 @@ namespace PrintWork.Core.Services
                 sb.Append($"Sec-WebSocket-Key: {wsKey}\r\n");
                 sb.Append("Sec-WebSocket-Version: 13\r\n");
                 sb.Append($"X-PrintWork-Client-Version: {_apiClient.ClientVersion}\r\n");
-                if (!string.IsNullOrWhiteSpace(cfg.DeviceKey))
-                {
-                    sb.Append($"X-PrintWork-Device-Key: {cfg.DeviceKey.Trim()}\r\n");
-                }
                 if (!string.IsNullOrWhiteSpace(cfg.DeviceId))
                 {
                     sb.Append($"X-PrintWork-Device-Id: {cfg.DeviceId.Trim()}\r\n");
@@ -376,6 +435,11 @@ namespace PrintWork.Core.Services
                     UpgradeRequired?.Invoke(this, "client_upgrade_required");
                     return false;
                 }
+                if (statusAndHeaders.StartsWith("HTTP/1.1 401", StringComparison.OrdinalIgnoreCase))
+                {
+                    _apiClient.InvalidateSession("session_expired");
+                    return false;
+                }
                 if (!statusAndHeaders.Contains(" 101 "))
                 {
                     throw new IOException("WebSocket handshake rejected: " + statusAndHeaders.Split('\r')[0]);
@@ -392,7 +456,16 @@ namespace PrintWork.Core.Services
 
                 while (!ct.IsCancellationRequested)
                 {
-                    (byte Opcode, bool Fin, byte[] Payload)? frame = await ReadWebSocketFrameAsync(transport, ct);
+                    Task<(byte Opcode, bool Fin, byte[] Payload)?> readTask = ReadWebSocketFrameAsync(transport, ct);
+                    Task watchdog = Task.Delay(WatchdogTimeout, ct);
+                    Task done = await Task.WhenAny(readTask, watchdog);
+                    if (done != readTask)
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        throw new TimeoutException("WebSocket keepalive watchdog expired");
+                    }
+
+                    (byte Opcode, bool Fin, byte[] Payload)? frame = await readTask;
                     if (!frame.HasValue)
                     {
                         break;
@@ -416,6 +489,10 @@ namespace PrintWork.Core.Services
 
                     if (opcode == 0x1 || opcode == 0x0)
                     {
+                        if (messageBuffer.Count + frame.Value.Payload.Length > MaxWebSocketPayloadBytes)
+                        {
+                            throw new InvalidDataException("WebSocket message exceeds 1 MiB limit");
+                        }
                         messageBuffer.AddRange(frame.Value.Payload);
                         if (frame.Value.Fin)
                         {

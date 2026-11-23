@@ -9,8 +9,10 @@ use axum::response::{IntoResponse, Response};
 use serde::{Deserialize, Serialize};
 use tokio_util::io::ReaderStream;
 
-use crate::auth::{extract_client_ip, generate_session_token, sha256_hex};
-use crate::config::{is_safe_installer_filename, read_release_manifest};
+use crate::auth::{
+    extract_client_ip, generate_session_token, sha256_hex, validate_sam_account_name,
+};
+use crate::config::{EventsTransport, is_safe_installer_filename, read_release_manifest};
 use crate::domain::RoleCode;
 use crate::error::{AppError, ErrorCode};
 use crate::events::events_response;
@@ -59,14 +61,21 @@ pub async fn download_update(
     if !is_safe_installer_filename(&filename) {
         return Err(AppError::validation("invalid update filename"));
     }
+    let manifest = read_release_manifest(&state.updates_dir)?;
+    if manifest.filename != filename {
+        return Err(AppError::new(
+            ErrorCode::CatalogItemNotFound,
+            "requested update package not found in active manifest",
+        ));
+    }
     let full_path = state.updates_dir.join(&filename);
-    let meta = tokio::fs::metadata(&full_path).await.map_err(|_| {
+    let meta = tokio::fs::symlink_metadata(&full_path).await.map_err(|_| {
         AppError::new(
             ErrorCode::CatalogItemNotFound,
             "requested update package not found",
         )
     })?;
-    if !meta.is_file() {
+    if meta.file_type().is_symlink() || !meta.is_file() {
         return Err(AppError::new(
             ErrorCode::CatalogItemNotFound,
             "requested update package not found",
@@ -117,19 +126,15 @@ pub async fn login(
     headers: HeaderMap,
     Json(body): Json<LoginRequest>,
 ) -> Result<Json<LoginResponse>, AppError> {
-    let username = body.username.trim();
-    if username.is_empty()
-        || body.password.is_empty()
-        || username.contains('\0')
-        || username.chars().any(char::is_whitespace)
-    {
+    let username = validate_sam_account_name(&body.username)?;
+    if body.password.is_empty() {
         return Err(AppError::validation("username and password are required"));
     }
 
     let client_ip = extract_client_ip(peer_addr, &headers);
-    state.rate_limiter.check_not_locked(&client_ip, username)?;
+    state.rate_limiter.check_not_locked(&client_ip, &username)?;
 
-    let ad_user = match state.ad_auth.authenticate(username, &body.password).await {
+    let ad_user = match state.ad_auth.authenticate(&username, &body.password).await {
         Ok(user) => user,
         Err(err) => {
             if matches!(
@@ -138,13 +143,13 @@ pub async fn login(
                     | ErrorCode::AdOuForbidden
                     | ErrorCode::AdAccountLocked
             ) {
-                let _ = state.rate_limiter.record_failure(&client_ip, username);
+                let _ = state.rate_limiter.record_failure(&client_ip, &username);
             }
             return Err(err);
         }
     };
 
-    state.rate_limiter.clear(&client_ip, username);
+    state.rate_limiter.clear(&client_ip, &username);
     let raw_token = generate_session_token()?;
     let token_hash = sha256_hex(raw_token.as_bytes());
     let session = state.db.create_session(
@@ -204,5 +209,8 @@ pub async fn events(
     let ws = WebSocketUpgrade::from_request_parts(&mut parts, &state)
         .await
         .ok();
-    events_response(&state.events, auth.id, auth.scope, ws)
+    if state.events_transport == EventsTransport::Ws && ws.is_none() {
+        return (StatusCode::NOT_ACCEPTABLE, "websocket upgrade required").into_response();
+    }
+    events_response(&state.events, auth.id, auth.scope, auth.expires_at, ws)
 }

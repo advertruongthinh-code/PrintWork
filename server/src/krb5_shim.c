@@ -71,15 +71,20 @@ int pw_krb5_acquire_memory_ccache(
         if (rc == 0) {
             rc = krb5_cc_store_cred(ctx, ccache, &creds);
         }
-        if (ccache != NULL) {
-            krb5_cc_close(ctx, ccache);
-            ccache = NULL;
-        }
         if (rc == 0) {
+            if (ccache != NULL) {
+                krb5_cc_close(ctx, ccache);
+                ccache = NULL;
+            }
             major = gss_krb5_ccache_name(&minor, ccache_name, NULL);
             if (GSS_ERROR(major)) {
                 if (errlen > 0) {
                     snprintf(err, errlen, "gss_krb5_ccache_name failed major=%u minor=%u", major, minor);
+                }
+                gss_krb5_ccache_name(&minor, NULL, NULL);
+                if (krb5_cc_resolve(ctx, ccache_name, &ccache) == 0 && ccache != NULL) {
+                    krb5_cc_destroy(ctx, ccache);
+                    ccache = NULL;
                 }
                 result = 3;
             } else {
@@ -92,6 +97,10 @@ int pw_krb5_acquire_memory_ccache(
             }
             if (message != NULL) {
                 krb5_free_error_message(ctx, message);
+            }
+            if (ccache != NULL) {
+                krb5_cc_destroy(ctx, ccache);
+                ccache = NULL;
             }
             result = 3;
         }

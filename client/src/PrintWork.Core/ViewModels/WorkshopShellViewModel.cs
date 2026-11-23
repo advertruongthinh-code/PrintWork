@@ -137,6 +137,7 @@ namespace PrintWork.Core.ViewModels
         public async Task RefreshQueueAsync(CancellationToken ct = default)
         {
             IsBusy = true;
+            StatusMessage = string.Empty;
             long? prevSelectedId = Detail.OrderId;
             try
             {
@@ -174,20 +175,30 @@ namespace PrintWork.Core.ViewModels
 
             try
             {
+                StatusMessage = string.Empty;
                 OrderDetailResponse detail = await _apiClient.GetOrderDetailAsync(row.Id, ct);
-                Detail.LoadDetail(detail);
-
-                if (detail.Order.Status == "pending" && detail.Order.FileVersion >= 1)
+                if (detail.Order.Status == "pending" &&
+                    detail.Order.FileVersion >= 1 &&
+                    detail.Order.SeenAt is null)
                 {
                     SeenResult seen = await _apiClient.MarkSeenAsync(detail.Order.Id, detail.Order.FileVersion, ct);
                     _urgentAlertOrderIds.Remove(detail.Order.Id);
                     if (seen.IgnoredStale)
                     {
-                        OrderDetailResponse latest = await _apiClient.GetOrderDetailAsync(row.Id, ct);
-                        Detail.LoadDetail(latest);
+                        detail = await _apiClient.GetOrderDetailAsync(row.Id, ct);
                     }
-                    await RefreshQueueAsync(ct);
+                    else
+                    {
+                        detail.Order.SeenAt = seen.SeenAt;
+                        detail.Order.Revision = seen.Revision;
+                    }
                 }
+                else
+                {
+                    _urgentAlertOrderIds.Remove(detail.Order.Id);
+                }
+
+                Detail.LoadDetail(detail);
 
                 if (!string.IsNullOrWhiteSpace(detail.Order.FileRelPath))
                 {
@@ -199,6 +210,12 @@ namespace PrintWork.Core.ViewModels
             {
                 StatusMessage = ViewModelHelpers.TranslateException(ex, _loc);
             }
+        }
+
+        public Task<bool> OpenSelectedFileAsync(CancellationToken ct = default)
+        {
+            string? path = Detail.CurrentDetail?.Order.FileRelPath;
+            return _smbProbe.OpenInExplorerAsync(path, ct);
         }
 
         public bool OpenSelectedFile()

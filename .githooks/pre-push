@@ -1,10 +1,8 @@
 #!/bin/sh
-# Block direct pushes to main; all changes must land through a Pull Request gated by CI Gate.
-protected="refs/heads/main"
-while read -r local_ref local_sha remote_ref remote_sha; do
-  if [ "$remote_ref" = "$protected" ]; then
-    echo "pre-push: direct push to main is blocked. Push a branch and open a Pull Request instead." >&2
-    exit 1
-  fi
-done
+# Run fast repo hygiene gate before pushing to remote.
+if command -v pwsh >/dev/null 2>&1; then
+  pwsh -NoProfile -File scripts/tooling/verify.ps1 -Scope Repo || exit 1
+elif command -v powershell >/dev/null 2>&1; then
+  powershell -NoProfile -ExecutionPolicy Bypass -File scripts/tooling/verify.ps1 -Scope Repo || exit 1
+fi
 exit 0

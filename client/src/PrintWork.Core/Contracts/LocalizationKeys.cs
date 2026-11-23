@@ -17,7 +17,6 @@ namespace PrintWork.Core.Contracts
 
         public const string LoginTitle = "Login_Title";
         public const string LoginServerUrl = "Login_ServerUrl";
-        public const string LoginDeviceKey = "Login_DeviceKey";
         public const string LoginDeviceId = "Login_DeviceId";
         public const string LoginUsername = "Login_Username";
         public const string LoginPassword = "Login_Password";
@@ -147,6 +146,8 @@ namespace PrintWork.Core.Contracts
         public const string AdminCompatibility = "Admin_Compatibility";
         public const string AdminRetentionDays = "Admin_RetentionDays";
         public const string AdminSessions = "Admin_Sessions";
+        public const string AdminSessionRole = "Admin_SessionRole";
+        public const string AdminSessionExpiresAt = "Admin_SessionExpiresAt";
         public const string AdminRevokeSession = "Admin_RevokeSession";
         public const string AdminRevokeAllSessions = "Admin_RevokeAllSessions";
         public const string AdminPrinterCode = "Admin_PrinterCode";

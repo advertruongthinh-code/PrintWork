@@ -80,7 +80,7 @@ Role được kiểm lại ở mỗi command, không chỉ lúc đăng nhập, v
 
 ## Giao lệnh tới máy xưởng
 
-- Mỗi nhân viên in gắn một hoặc nhiều máy đã đăng ký, mỗi máy có định danh riêng.
+- Mỗi máy client tự gửi định danh máy (`X-PrintWork-Device-Id`, lấy mặc định từ tên máy Windows) khi đăng nhập và đồng bộ; không yêu cầu nhân viên nhập khóa thiết bị hay mã thiết bị thủ công. Server bảo vệ tài khoản AD bằng giới hạn tần suất hai tầng trên RAM (`5` lần sai/tài khoản trong `15` phút và `20` lần sai/IP trong `15` phút).
 - Bản giao đi tới mọi máy đang hoạt động của nhân viên phụ trách.
 - Ba mốc: đã gửi, đã nhận, đã xem. Đã nhận là client xác nhận tự động; đã xem là khi nhân viên mở chi tiết.
 - Đã nhận không phải bằng chứng người đã thấy; giao diện phải ghi rõ đây là trạng thái máy.

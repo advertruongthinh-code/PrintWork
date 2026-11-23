@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 use tempfile::TempDir;
 use tower::ServiceExt;
 
-use printwork_server::auth::{AdAuthenticator, AdUser, LoginRateLimiter, sha256_hex};
+use printwork_server::auth::{AdAuthenticator, AdUser, LoginRateLimiter};
 use printwork_server::config::EventsTransport;
 use printwork_server::db::Db;
 use printwork_server::domain::{
@@ -181,23 +181,22 @@ struct TestHarness {
     workshop_probe: Arc<MockWorkshopProbe>,
     events: EventHub,
     router: Router,
-    device_key: String,
 }
 
 struct CallOpts<'a> {
     token: Option<&'a str>,
     client_version: Option<&'a str>,
-    device_key: Option<&'a str>,
+    device_id: Option<&'a str>,
     peer_ip: Option<&'a str>,
     x_real_ip: Option<&'a str>,
 }
 
 impl<'a> CallOpts<'a> {
-    fn standard(token: Option<&'a str>, device_key: &'a str) -> Self {
+    fn standard(token: Option<&'a str>) -> Self {
         Self {
             token,
             client_version: Some("1.0.0"),
-            device_key: Some(device_key),
+            device_id: Some("PC-TEST-01"),
             peer_ip: Some("127.0.0.1"),
             x_real_ip: None,
         }
@@ -206,6 +205,10 @@ impl<'a> CallOpts<'a> {
 
 impl TestHarness {
     fn new(stable_secs: u64) -> Self {
+        Self::with_transport(stable_secs, EventsTransport::Sse)
+    }
+
+    fn with_transport(stable_secs: u64, events_transport: EventsTransport) -> Self {
         let root = must(tempfile::tempdir(), "tempdir");
         let dropzone_dir = root.path().join("XuatFile");
         let sanxuat_dir = root.path().join("SanXuat");
@@ -229,11 +232,6 @@ impl TestHarness {
         let nas_probe = Arc::new(NasProbeState::new());
         let workshop_probe = Arc::new(MockWorkshopProbe::new());
         let events = EventHub::new();
-        let device_key = "dev-key-raw-1".to_string();
-        let device_keys = Arc::new(HashMap::from([(
-            "pc-office-1".to_string(),
-            sha256_hex(device_key.as_bytes()),
-        )]));
 
         let state = AppState {
             db: db.clone(),
@@ -242,12 +240,11 @@ impl TestHarness {
             events: events.clone(),
             ad_auth: Arc::new(MockAdAuth::default_users()),
             rate_limiter: Arc::new(LoginRateLimiter::new()),
-            device_keys,
             updates_dir: updates_dir.clone(),
             tmp_dir: tmp_dir.clone(),
             fallback_min_supported_version: "1.0.0-rc.1".to_string(),
             server_version: "1.0.0-rc.1".to_string(),
-            events_transport: EventsTransport::Sse,
+            events_transport,
         };
         let router = build_router(state);
 
@@ -264,7 +261,6 @@ impl TestHarness {
             workshop_probe,
             events,
             router,
-            device_key,
         }
     }
 
@@ -286,8 +282,8 @@ impl TestHarness {
         opts: CallOpts<'_>,
     ) -> (StatusCode, Vec<u8>) {
         let mut builder = Request::builder().method(method).uri(uri);
-        if let Some(dk) = opts.device_key {
-            builder = builder.header("X-PrintWork-Device-Key", dk);
+        if let Some(did) = opts.device_id {
+            builder = builder.header("X-PrintWork-Device-Id", did);
         }
         if let Some(ver) = opts.client_version {
             builder = builder.header("X-PrintWork-Client-Version", ver);
@@ -326,12 +322,7 @@ impl TestHarness {
         body: Option<Value>,
     ) -> (StatusCode, Value) {
         let (status, bytes) = self
-            .call_raw(
-                method,
-                uri,
-                body,
-                CallOpts::standard(token, &self.device_key),
-            )
+            .call_raw(method, uri, body, CallOpts::standard(token))
             .await;
         let val = if bytes.is_empty() {
             Value::Null
@@ -1011,7 +1002,7 @@ async fn cuj4_reports_post_finalize_flags_and_xlsx_formula_protection() {
             "POST",
             &format!("/api/reports/monthly/{rep1_id}/xlsx"),
             Some(json!({ "labels": { "sheet_summary": "TongHop", "sheet_details": "ChiTiet" } })),
-            CallOpts::standard(Some(&coord1), &h.device_key),
+            CallOpts::standard(Some(&coord1)),
         )
         .await;
     assert_eq!(st_x, StatusCode::OK);
@@ -1153,7 +1144,7 @@ async fn cuj4_reports_post_finalize_flags_and_xlsx_formula_protection() {
             "POST",
             "/api/exports/xlsx",
             Some(json!({ "filters": { "month": ym } })),
-            CallOpts::standard(Some(&coord1), &h.device_key),
+            CallOpts::standard(Some(&coord1)),
         )
         .await;
     assert_eq!(st_exp, StatusCode::OK);
@@ -1168,7 +1159,7 @@ async fn cuj4_reports_post_finalize_flags_and_xlsx_formula_protection() {
 async fn cuj5_version_gate_426_rate_limit_and_session_revocation() {
     let h = TestHarness::new(0);
 
-    // Missing manifest -> /api/health degraded, /api/version 503, 426 paused
+    // Missing manifest -> /api/health degraded, /api/version 503, and fallback min_supported_version still gates 426
     let (st_h, h_val) = h.call_json("GET", "/api/health", None, None).await;
     assert_eq!(st_h, StatusCode::OK);
     assert_eq!(h_val["status"], "degraded");
@@ -1177,11 +1168,114 @@ async fn cuj5_version_gate_426_rate_limit_and_session_revocation() {
     assert_eq!(st_v, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(v_err["error_code"], "manifest_unavailable");
 
+    let (st_fb426, _) = h
+        .call_raw(
+            "POST",
+            "/api/auth/login",
+            Some(json!({ "username": "boss", "password": "secret" })),
+            CallOpts {
+                token: None,
+                client_version: Some("0.9.9"),
+                device_id: Some("PC-TEST-01"),
+                peer_ip: Some("127.0.0.1"),
+                x_real_ip: None,
+            },
+        )
+        .await;
+    assert_eq!(st_fb426, StatusCode::UPGRADE_REQUIRED);
+
+    // Zero-Touch Device ID: omitting X-PrintWork-Device-Id works seamlessly without manual keys
+    let (st_no_did, no_did_bytes) = h
+        .call_raw(
+            "POST",
+            "/api/auth/login",
+            Some(json!({ "username": "boss", "password": "secret" })),
+            CallOpts {
+                token: None,
+                client_version: Some("1.0.0-rc.1"),
+                device_id: None,
+                peer_ip: Some("127.0.0.1"),
+                x_real_ip: None,
+            },
+        )
+        .await;
+    assert_eq!(st_no_did, StatusCode::OK);
+    let no_did_login: Value = must(serde_json::from_slice(&no_did_bytes), "parse");
+    assert!(no_did_login["token"].as_str().is_some());
+
+    // Bound Device ID: session created on PC-XUONG-01 rejects replay from PC-KHAC-02
+    let (st_bound, bound_bytes) = h
+        .call_raw(
+            "POST",
+            "/api/auth/login",
+            Some(json!({ "username": "in01", "password": "secret" })),
+            CallOpts {
+                token: None,
+                client_version: Some("1.0.0-rc.1"),
+                device_id: Some("PC-XUONG-01"),
+                peer_ip: Some("127.0.0.1"),
+                x_real_ip: None,
+            },
+        )
+        .await;
+    assert_eq!(st_bound, StatusCode::OK);
+    let bound_val: Value = must(serde_json::from_slice(&bound_bytes), "parse");
+    let bound_tok = must_some(bound_val["token"].as_str(), "bound tok");
+    let (st_same_dev, _) = h
+        .call_raw(
+            "GET",
+            "/api/auth/me",
+            None,
+            CallOpts {
+                token: Some(bound_tok),
+                client_version: Some("1.0.0-rc.1"),
+                device_id: Some("PC-XUONG-01"),
+                peer_ip: Some("127.0.0.1"),
+                x_real_ip: None,
+            },
+        )
+        .await;
+    assert_eq!(st_same_dev, StatusCode::OK);
+    let (st_other_dev, _) = h
+        .call_raw(
+            "GET",
+            "/api/auth/me",
+            None,
+            CallOpts {
+                token: Some(bound_tok),
+                client_version: Some("1.0.0-rc.1"),
+                device_id: Some("PC-KHAC-02"),
+                peer_ip: Some("127.0.0.1"),
+                x_real_ip: None,
+            },
+        )
+        .await;
+    assert_eq!(st_other_dev, StatusCode::UNAUTHORIZED);
+
+    // Invalid sAMAccountName rejected cleanly before KDC auth
+    let (st_bad_user, _) = h
+        .call_json(
+            "POST",
+            "/api/auth/login",
+            None,
+            Some(json!({ "username": "bad*user", "password": "secret" })),
+        )
+        .await;
+    assert_eq!(st_bad_user, StatusCode::BAD_REQUEST);
+
     // Write valid manifest + dummy installer file
     let exe_name = "PrintWork-Setup-1.0.0-x64.exe";
     must(
         std::fs::write(h.updates_dir.join(exe_name), b"MZ_EXE_PAYLOAD"),
         "write exe",
+    );
+    must(
+        std::fs::write(h.updates_dir.join("notes.txt"), b"BAD"),
+        "write txt",
+    );
+    must(
+        std::fs::write(h.updates_dir.join("other.exe"), b"OTHER"),
+        "write other exe",
     );
     must(
         std::fs::write(
@@ -1199,24 +1293,25 @@ async fn cuj5_version_gate_426_rate_limit_and_session_revocation() {
         "write manifest",
     );
 
-    // Missing device key fails on protected paths, allowed on /api/health & /api/version
-    let (st_no_dk, no_dk_bytes) = h
+    // Non-.exe or unlisted installer files rejected by /api/updates/
+    let (st_txt, _) = h
         .call_raw(
-            "POST",
-            "/api/auth/login",
-            Some(json!({ "username": "boss", "password": "secret" })),
-            CallOpts {
-                token: None,
-                client_version: Some("1.0.0"),
-                device_key: None,
-                peer_ip: Some("127.0.0.1"),
-                x_real_ip: None,
-            },
+            "GET",
+            "/api/updates/notes.txt",
+            None,
+            CallOpts::standard(None),
         )
         .await;
-    assert_eq!(st_no_dk, StatusCode::UNAUTHORIZED);
-    let no_dk_val: Value = must(serde_json::from_slice(&no_dk_bytes), "parse");
-    assert_eq!(no_dk_val["error_code"], "device_key_required");
+    assert_eq!(st_txt, StatusCode::BAD_REQUEST);
+    let (st_other, _) = h
+        .call_raw(
+            "GET",
+            "/api/updates/other.exe",
+            None,
+            CallOpts::standard(None),
+        )
+        .await;
+    assert_eq!(st_other, StatusCode::NOT_FOUND);
 
     // Old client blocked with 426 on login, EXCEPT /api/updates/{filename} is exempt!
     let (st_426, b_426) = h
@@ -1227,7 +1322,7 @@ async fn cuj5_version_gate_426_rate_limit_and_session_revocation() {
             CallOpts {
                 token: None,
                 client_version: Some("0.9.9"),
-                device_key: Some(&h.device_key),
+                device_id: Some("PC-TEST-01"),
                 peer_ip: Some("127.0.0.1"),
                 x_real_ip: None,
             },
@@ -1245,7 +1340,7 @@ async fn cuj5_version_gate_426_rate_limit_and_session_revocation() {
             CallOpts {
                 token: None,
                 client_version: Some("0.9.9"),
-                device_key: Some(&h.device_key),
+                device_id: Some("PC-TEST-01"),
                 peer_ip: Some("127.0.0.1"),
                 x_real_ip: None,
             },
@@ -1254,8 +1349,9 @@ async fn cuj5_version_gate_426_rate_limit_and_session_revocation() {
     assert_eq!(st_dl, StatusCode::OK);
     assert_eq!(dl_bytes, b"MZ_EXE_PAYLOAD");
 
-    // Rate limit via trusted loopback X-Real-IP
-    for _ in 0..5 {
+    // 2-tier rate limit: 5 failures for coord1 across distinct IPs locks coord1 globally
+    for i in 0..5 {
+        let spoof_ip = format!("10.20.30.{}", 10 + i);
         let (st_bad, _) = h
             .call_raw(
                 "POST",
@@ -1264,9 +1360,9 @@ async fn cuj5_version_gate_426_rate_limit_and_session_revocation() {
                 CallOpts {
                     token: None,
                     client_version: Some("1.0.0"),
-                    device_key: Some(&h.device_key),
+                    device_id: Some("PC-TEST-01"),
                     peer_ip: Some("127.0.0.1"),
-                    x_real_ip: Some("10.20.30.40"),
+                    x_real_ip: Some(&spoof_ip),
                 },
             )
             .await;
@@ -1280,9 +1376,9 @@ async fn cuj5_version_gate_426_rate_limit_and_session_revocation() {
             CallOpts {
                 token: None,
                 client_version: Some("1.0.0"),
-                device_key: Some(&h.device_key),
-                peer_ip: Some("127.0.0.1"),
-                x_real_ip: Some("10.20.30.40"),
+                device_id: Some("PC-TEST-01"),
+                peer_ip: Some("198.51.100.9"),
+                x_real_ip: None,
             },
         )
         .await;
@@ -1290,22 +1386,41 @@ async fn cuj5_version_gate_426_rate_limit_and_session_revocation() {
     let rl_val: Value = must(serde_json::from_slice(&rl_bytes), "parse");
     assert_eq!(rl_val["error_code"], "auth_rate_limited");
 
-    // Spoofed X-Real-IP from non-loopback peer is ignored (uses 198.51.100.9 instead of locked 10.20.30.40)
+    // Non-loopback peer still allowed for distinct non-locked account coord2 despite X-Real-IP
     let (st_nonloop, _) = h
         .call_raw(
             "POST",
             "/api/auth/login",
-            Some(json!({ "username": "coord1", "password": "secret" })),
+            Some(json!({ "username": "coord2", "password": "secret" })),
             CallOpts {
                 token: None,
                 client_version: Some("1.0.0"),
-                device_key: Some(&h.device_key),
+                device_id: Some("PC-TEST-01"),
                 peer_ip: Some("198.51.100.9"),
                 x_real_ip: Some("10.20.30.40"),
             },
         )
         .await;
     assert_eq!(st_nonloop, StatusCode::OK);
+
+    // EVENTS_TRANSPORT=ws returns 406 NotAcceptable on plain GET /api/events without WebSocket upgrade
+    let h_ws = TestHarness::with_transport(0, EventsTransport::Ws);
+    let ws_boss = h_ws.login("boss").await;
+    let (st_ws_plain, _) = h_ws
+        .call_raw(
+            "GET",
+            "/api/events",
+            None,
+            CallOpts {
+                token: Some(&ws_boss),
+                client_version: Some("1.0.0"),
+                device_id: Some("PC-TEST-01"),
+                peer_ip: Some("127.0.0.1"),
+                x_real_ip: None,
+            },
+        )
+        .await;
+    assert_eq!(st_ws_plain, StatusCode::NOT_ACCEPTABLE);
 
     // Session revocation (single and revoke-all)
     let boss = h.login("boss").await;

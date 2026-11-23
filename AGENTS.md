@@ -35,11 +35,11 @@ Tài liệu quy tắc hợp nhất duy nhất cho Google Antigravity trên `E:\P
 
 **Thứ tự ưu tiên khi mâu thuẫn:** Lệnh trực tiếp của owner trong phiên > File này > `docs/domain.md` và living specs đã duyệt > suy luận của agent (phải nói rõ là suy luận).
 
-- **Tự làm:** Đọc/sửa/tạo file trong `E:\PrintWork` đúng phạm vi SSoT; chạy build/test/verify; tạo nhánh ngắn, commit, đẩy nhánh và mở Pull Request vào `main` (PR thường được tự động squash-merge và xóa nhánh sau khi `CI Gate` xanh; dùng Draft PR hoặc nhãn `no-auto-merge` khi cần review tay trước khi gộp).
+- **Tự làm:** Đọc/sửa/tạo file trong `E:\PrintWork` đúng phạm vi SSoT; chạy build/test/verify và `ui-smoke.ps1`; commit theo mô hình **Trunk-Based** và đẩy trực tiếp lên `main` sau khi `verify.ps1` cục bộ đạt `exit 0` (chỉ tách nhánh ngắn khi thử nghiệm rủi ro cao cần cô lập).
 - **Phải hỏi owner trước:** Xóa thư mục lớn hoặc dữ liệu chưa backup/tag; sửa file ngoài `E:\PrintWork`; cài package hoặc đổi version tool/provider/model; đổi phạm vi nghiệp vụ hoặc quy tắc; gọi dịch vụ tốn tiền.
 - **Cấm tuyệt đối:**
   1. Không đọc, in, commit hoặc gửi ra ngoài credential, token, khóa API, `.env`, `*.keytab`, database thật hoặc dữ liệu khách hàng thật.
-  2. Không sửa lịch sử Git đã push; không push thẳng lên `main` (mọi thay đổi vào `main` phải đi qua Pull Request đạt `CI Gate`).
+  2. Không sửa lịch sử Git đã push (`--force`, `--force-with-lease`); không push lên `main` khi `verify.ps1` chưa chạy hoặc còn lỗi.
   3. Không viết application code trước khi có design được owner duyệt.
   4. Không dùng emoji trong mọi nội dung.
 - **Hai mức plan:**
@@ -52,6 +52,10 @@ Tài liệu quy tắc hợp nhất duy nhất cho Google Antigravity trên `E:\P
 - **Chặng 1 — Thiết kế (tính năng mới, đổi nghiệp vụ, vùng nhạy cảm):** Dùng **EGM** (`/egm:egm-brainstorm` -> `/egm:egm-draft` -> `/egm:egm-review`) kết hợp hỏi từng câu kiểu `/grill-me`. Vì 7/8 skill EGM không tự kích hoạt, agent phải dừng trước khi code và nhắc owner gọi đúng lệnh EGM, rồi tóm tắt phản biện Goldfish thành rủi ro nghiệp vụ để owner duyệt. Chỉ lưu bản đã duyệt vào `docs/designs/` và cập nhật `SITEMAP.md`. Không dùng `spec-driven-development`.
 - **Chặng 2 — Thi công, test & sửa lỗi (việc nhỏ đi thẳng vào đây):** Dùng bộ **Addy Osmani** tự kích hoạt kết hợp `ponytail` mức `ultra`. Không dùng `egm-lite` cho việc nhỏ.
 - **Chặng 3 — Nghiệm thu & phát hành:** Dùng **Addy Osmani** (review code, bảo mật, test) và **EGM** (`/egm:egm-drift-report`) để đối chiếu code với living specs đã duyệt.
+- **Pipeline tự động `/swarm` 4 tầng (ít can thiệp tay, lưu bằng chứng ở `.dev/runs/`):**
+  - **Tầng 0 (Machine Gate 0-token):** mọi kiểm tra lặp lại (`verify.ps1`: WCAG `>= 4.5:1`, XAML contrast/layout contracts, PS 2.0 check, `cargo fmt/clippy/test`, `dotnet build/test`) tự chạy bằng script không tốn token LLM.
+  - **Tầng 1 (`/swarm` Author + Verifier tách biệt ngữ cảnh):** Author sửa code theo phạm vi; Verifier độc lập chạy gate, bảo mật và **bắt buộc chạy `scripts/tooling/ui-smoke.ps1`** (xuất ảnh chụp thật Light/Dark). Nếu có lỗi, Verifier trả về Author tự sửa vòng kín.
+  - **Tầng 2 (Evidence Pack cho owner non-tech tại `.dev/runs/<timestamp>/`):** lưu log tóm tắt, ảnh chụp PNG màn hình thật và sơ đồ Mermaid kiến trúc/luồng dữ liệu (gitignored ở `.dev/`) để owner duyệt nhanh trong dưới 2 phút.
 - **Skill tạm bỏ qua (cập nhật lại nếu tech stack đổi sang web):** `spec-driven-development`, `frontend-ui-engineering`, `accessibility-engineering`, `browser-testing-with-devtools`, `web-performance-auditor`, `accessibility-auditor`.
 
 ### Khảo sát và sửa mã nguồn (Graphify & Serena)
@@ -69,11 +73,10 @@ Tài liệu quy tắc hợp nhất duy nhất cho Google Antigravity trên `E:\P
 ## 6. Đánh số phiên bản (SemVer), CI/CD và Gate
 
 - **SemVer `vX.Y.Z`:** `MAJOR` cho thay đổi phá tương thích (bắt buộc nâng `min_supported_version`); `MINOR` cho tính năng mới tương thích ngược; `PATCH` cho sửa lỗi/vá bảo mật; `vX.Y.Z-rc.N` cho bản thử nghiệm (không đẩy lên kênh xưởng). Giữ 1 nguồn phiên bản duy nhất (`VERSION` ở gốc repo) đồng bộ Git tag, server image (`printwork-server:X.Y.Z`, cấm `:latest`/`:test` ở production), bộ cài client và `GET /api/version`.
-- **CI/CD (bắt buộc Pull Request vào `main`):**
-  - **CI trên mọi Pull Request và push lên `main` ([ci.yml](.github/workflows/ci.yml)):** Chạy `verify.ps1 -Scope Repo`, quét bí mật `gitleaks`, kiểm cú pháp `actionlint`, chạy theo vùng thay đổi (`verify.ps1 -Scope Server` trên Linux, smoke test Docker `/api/health`, `verify.ps1 -Scope Client` trên Windows, biên dịch thử bộ cài Inno Setup) và gộp vào 1 check bắt buộc **`CI Gate`**. Khi `CI Gate` đạt trên Pull Request (không phải Draft và không gắn nhãn `no-auto-merge`), workflow tự động squash-merge vào `main` và xóa nhánh nguồn. Nếu `main` đỏ CI, ưu tiên số 1 là sửa xanh hoặc revert qua PR mới.
-  - **Quét bảo mật hàng tuần ([security-weekly.yml](.github/workflows/security-weekly.yml)):** Quét toàn lịch sử Git bằng `gitleaks`, `cargo audit` và kiểm tra lỗ hổng NuGet.
-  - **CD/Release khi gắn tag `vX.Y.Z` ([release.yml](.github/workflows/release.yml)):** Cấm bỏ qua ngầm; smoke test container `/api/health`; build và ký bộ cài Windows (`SHA-256` + `RSA-SHA256`) kèm tự đối chiếu chữ ký với khóa công khai trong client; xuất GitHub Release kèm checklist tiếng Việt triển khai lên `DS923+` (không tự động đẩy thẳng sang NAS).
-  - **Chốt chặn cục bộ cho kho Private Free:** Vì gói Private Free chưa có GitHub Ruleset, mọi máy làm việc bật hook phiên bản hóa `.githooks/pre-push` (chạy 1 lần: `git config core.hooksPath .githooks`) kết hợp `.agents/hooks/pre-tool-guard.ps1` (chặn đẩy thẳng `main`, `--no-verify` và sửa `core.hooksPath`); `verify.ps1` tự kiểm chứng cả hai.
+- **CI/CD (Trunk-Based + CI Linux & Release theo Tag):**
+  - **CI trên mọi push lên `main` và Pull Request ([ci.yml](.github/workflows/ci.yml)):** Chạy `verify.ps1 -Scope Repo`, quét bí mật `gitleaks`, kiểm cú pháp `actionlint`, kích hoạt theo vùng thay đổi các job Linux (`server-linux` chạy `verify.ps1 -Scope Server` và `docker-smoke` test `/api/health`), gộp vào check **`CI Gate`**. Client WPF Windows (`.NET Framework 4.8`) được kiểm chứng đầy đủ bằng `verify.ps1` + `ui-smoke.ps1` cục bộ trước khi push `main` và biên dịch/ký ở release tag để CI hằng ngày gọn nhẹ, không tốn thời gian/quota runner Windows.
+  - **CD/Release khi gắn tag `vX.Y.Z` ([release.yml](.github/workflows/release.yml)):** Cấm bỏ qua ngầm; smoke test container `/api/health`; build Docker server và bộ cài Windows `Inno Setup` x64; **tách riêng bước ký `RSA-SHA256` cô lập** (`PRINTWORK_SIGNING_PRIVATE_KEY` chỉ nạp vào step ký, không lọt vào bước build/test/ISCC) kèm tự đối chiếu chữ ký với khóa công khai ghim trong `TrustedUpdateKeys.cs`; xuất GitHub Release kèm checklist tiếng Việt triển khai lên `DS923+`.
+  - **Chốt chặn cục bộ:** Mọi máy làm việc bật hook phiên bản hóa `.githooks/pre-push` (chạy 1 lần: `git config core.hooksPath .githooks`) để tự chạy `verify.ps1 -Scope Repo` trước khi push, kết hợp `.agents/hooks/pre-tool-guard.ps1` (chặn `--force`, `--force-with-lease`, `git reset --hard`, `--no-verify`, đọc `.env`/`.keytab`, sửa `core.hooksPath`; cho phép `git push origin main` sau khi `verify.ps1` đạt xanh); `verify.ps1` tự kiểm chứng cả hai.
 - **Gate cục bộ bắt buộc trước khi báo xong hoặc commit:**
   ```powershell
   pwsh -File scripts/tooling/verify.ps1

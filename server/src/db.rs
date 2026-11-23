@@ -1462,6 +1462,7 @@ impl Db {
                 seen_at: cur.seen_at,
                 revision: cur.revision,
                 ignored_stale: true,
+                newly_marked: false,
             });
         }
         if cur.file_version < expected_file_version {
@@ -1471,8 +1472,9 @@ impl Db {
             ));
         }
         let now = now_ms();
+        let newly_marked = cur.seen_at.is_none();
         let next_seen = cur.seen_at.unwrap_or(now);
-        if cur.seen_at.is_none() {
+        if newly_marked {
             tx.execute(
                 "UPDATE orders SET seen_at = ?1 WHERE id = ?2",
                 params![next_seen, order_id],
@@ -1485,6 +1487,7 @@ impl Db {
             seen_at: Some(next_seen),
             revision: cur.revision,
             ignored_stale: false,
+            newly_marked,
         })
     }
 
@@ -1996,10 +1999,18 @@ impl Db {
         Ok(rows)
     }
 
-    pub fn query_export_rows(&self, query: &OrderListQuery) -> Result<Vec<ExportRow>, AppError> {
+    pub fn query_export_rows(
+        &self,
+        actor: &ActorScope,
+        query: &OrderListQuery,
+    ) -> Result<Vec<ExportRow>, AppError> {
         let conn = self.lock()?;
         let mut clauses: Vec<&str> = vec!["o.deleted_at IS NULL", "o.status = 'done'"];
         let mut args: Vec<Value> = Vec::new();
+        if let ActorScope::Operator(username) = actor {
+            clauses.push("o.performer_username = ?");
+            args.push(Value::Text(username.clone()));
+        }
         if let Some(month) = query.month.as_deref().filter(|s| !s.is_empty()) {
             let (start_ms, end_ms) = crate::domain::vn_month_bounds_ms(month)?;
             clauses.push("o.done_at >= ? AND o.done_at < ?");
@@ -2233,6 +2244,7 @@ pub struct SeenResult {
     pub seen_at: Option<i64>,
     pub revision: i64,
     pub ignored_stale: bool,
+    pub newly_marked: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -2582,7 +2594,9 @@ fn validate_draft_specs(conn: &Connection, input: &DraftInput) -> Result<Option<
     }
 
     if let (Some(max_w), Some(w), Some(h)) = (printer_max_w, width, height) {
-        let max_mm = Mm::printer_max_width(max_w as u32)?;
+        let max_u32 = u32::try_from(max_w)
+            .map_err(|_| AppError::validation("printer max_width_mm must be positive"))?;
+        let max_mm = Mm::printer_max_width(max_u32)?;
         check_roll_width(w, h, max_mm)?;
     }
 
@@ -3209,8 +3223,15 @@ mod tests {
             panic!("seen failed");
         };
         assert!(!seen.ignored_stale);
+        assert!(seen.newly_marked);
         assert!(seen.seen_at.is_some());
         assert_eq!(seen.revision, rev_after_pub);
+
+        let Ok(repeat_seen) = db.mark_seen(draft.order.id, &op, 1) else {
+            panic!("repeat seen failed");
+        };
+        assert!(!repeat_seen.ignored_stale);
+        assert!(!repeat_seen.newly_marked);
 
         let Ok(v2) = db.commit_replace_file(
             draft.order.id,
@@ -3228,6 +3249,7 @@ mod tests {
             panic!("stale seen should ignore silently");
         };
         assert!(stale_seen.ignored_stale);
+        assert!(!stale_seen.newly_marked);
         assert_eq!(stale_seen.revision, v2.order.revision);
     }
 

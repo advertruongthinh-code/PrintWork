@@ -438,7 +438,7 @@ pub async fn mark_seen(
     let result = state
         .db
         .mark_seen(id, &auth.scope, body.expected_file_version)?;
-    if !result.ignored_stale {
+    if result.newly_marked {
         state.events.publish(ServerEvent {
             event_type: ServerEventType::OrdersChanged,
             order_id: Some(id),
@@ -640,7 +640,7 @@ pub async fn export_filtered_xlsx(
 ) -> Result<Response, AppError> {
     auth.require_office()?;
     let req = body.map(|j| j.0).unwrap_or_default();
-    let rows = state.db.query_export_rows(&req.filters)?;
+    let rows = state.db.query_export_rows(&auth.scope, &req.filters)?;
     let guard = generate_xlsx_to_temp_file(&state.tmp_dir, &rows, &req.labels)?;
     stream_temp_xlsx_response(guard, "printwork-export.xlsx").await
 }

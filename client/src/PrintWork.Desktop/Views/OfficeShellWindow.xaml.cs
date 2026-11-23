@@ -16,9 +16,12 @@ namespace PrintWork.Desktop.Views
     public partial class OfficeShellWindow : Window
     {
         private readonly OfficeShellViewModel _vm;
+        private readonly LocalConfigStore _configStore;
         private readonly SseEventListener _events;
         private readonly App _app;
         private readonly Func<Task> _onLogout;
+        private readonly IDisposable _gridPersistence;
+        private bool _suppressSelectionChanged;
 
         public OfficeShellWindow(
             OfficeShellViewModel vm,
@@ -30,13 +33,14 @@ namespace PrintWork.Desktop.Views
         {
             InitializeComponent();
             _vm = vm;
+            _configStore = configStore;
             _events = events;
             _app = app;
             _onLogout = onLogout;
             DataContext = vm;
             VersionText.Text = $"v{apiClient.ClientVersion}";
 
-            DataGridColumnPersistence.Attach(OfficeOrdersGrid, "office", configStore);
+            _gridPersistence = DataGridColumnPersistence.Attach(OfficeOrdersGrid, "office", configStore);
             ApplyPanelVisibility();
             _vm.PropertyChanged += OnViewModelPropertyChanged;
 
@@ -114,12 +118,32 @@ namespace PrintWork.Desktop.Views
 
         private void OnServerEventReceived(object? sender, ServerEventMessage ev)
         {
-            Dispatcher.Invoke(async () => await _vm.HandleServerEventAsync(ev));
+            Dispatcher.BeginInvoke(new Action(async () =>
+            {
+                try
+                {
+                    await _vm.HandleServerEventAsync(ev);
+                }
+                catch (Exception ex)
+                {
+                    _configStore.LogWarning($"Office event refresh error: {ex.Message}");
+                }
+            }));
         }
 
         private void OnFallbackPollRequested(object? sender, EventArgs e)
         {
-            Dispatcher.Invoke(async () => await _vm.RefreshAllOrdersTabAsync());
+            Dispatcher.BeginInvoke(new Action(async () =>
+            {
+                try
+                {
+                    await _vm.RefreshAllOrdersTabAsync();
+                }
+                catch (Exception ex)
+                {
+                    _configStore.LogWarning($"Office fallback poll error: {ex.Message}");
+                }
+            }));
         }
 
         private async void OnRefreshClick(object sender, RoutedEventArgs e)
@@ -139,7 +163,19 @@ namespace PrintWork.Desktop.Views
 
         private async void OnOrderSelectionChanged(object sender, SelectionChangedEventArgs e)
         {
-            await _vm.SelectOrderAsync(OfficeOrdersGrid.SelectedItem as OrderRowItem);
+            if (_suppressSelectionChanged)
+            {
+                return;
+            }
+            _suppressSelectionChanged = true;
+            try
+            {
+                await _vm.SelectOrderAsync(OfficeOrdersGrid.SelectedItem as OrderRowItem);
+            }
+            finally
+            {
+                _suppressSelectionChanged = false;
+            }
         }
 
         private async void OnApplyFiltersClick(object sender, RoutedEventArgs e)
@@ -344,7 +380,7 @@ namespace PrintWork.Desktop.Views
 
         private async void OnCompatPrinterChanged(object sender, SelectionChangedEventArgs e)
         {
-            if (_vm.Admin.SelectedCompatPrinter is not null)
+            if (!_vm.Admin.IsLoadingAdminData && _vm.Admin.SelectedCompatPrinter is not null)
             {
                 await _vm.Admin.LoadPrinterMaterialsAsync(_vm.Admin.SelectedCompatPrinter.Id);
             }
@@ -364,6 +400,7 @@ namespace PrintWork.Desktop.Views
 
         private void OnWindowClosed(object? sender, EventArgs e)
         {
+            _gridPersistence.Dispose();
             _vm.PropertyChanged -= OnViewModelPropertyChanged;
             _events.ConnectionStateChanged -= OnConnectionStateChanged;
             _events.EventReceived -= OnServerEventReceived;

@@ -9,15 +9,13 @@ use tokio::net::TcpListener;
 use tracing_subscriber::EnvFilter;
 
 use printwork_server::auth::{AdAuthenticator, LoginRateLimiter};
-use printwork_server::config::{
-    AppConfig, load_device_keys, load_secret_file, read_release_manifest,
-};
+use printwork_server::config::{AppConfig, load_secret_file, read_release_manifest};
 use printwork_server::db::Db;
 use printwork_server::domain::now_ms;
 use printwork_server::events::EventHub;
 use printwork_server::files::{
-    FileBackend, FileService, run_old_version_recycle_pass, run_pending_dropzone_cleanup,
-    run_retention_recycle_pass,
+    FileBackend, FileService, cleanup_stale_data_tmp, run_old_version_recycle_pass,
+    run_pending_dropzone_cleanup, run_retention_recycle_pass,
 };
 use printwork_server::nas_probe::{NasProbeState, WorkshopProbeClient};
 use printwork_server::routes::{AppState, build_router};
@@ -37,6 +35,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let cfg = AppConfig::from_env()?;
     let tmp_dir = cfg.data_dir.join("tmp");
     std::fs::create_dir_all(&tmp_dir)?;
+    let cleaned_data_tmp = cleanup_stale_data_tmp(&tmp_dir, Duration::from_secs(0))?;
 
     let db = Db::open(&cfg.data_dir.join("printwork.db"))?;
     if let Err(err) = read_release_manifest(&cfg.updates_dir) {
@@ -46,7 +45,6 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let synced_years = db.sync_order_sequences_from_disk(&cfg.sanxuat_dir)?;
     tracing::info!(synced_years, "synchronized order sequences from SanXuat");
 
-    let device_keys = Arc::new(load_device_keys(&cfg.device_keys_file)?);
     let _ds923_pass = load_secret_file(&cfg.ds923_smb_secret_file)?;
     let _probe_pass = load_secret_file(&cfg.workshop_probe_secret_file)?;
 
@@ -112,7 +110,12 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let cleaned_tmp = files
         .backend
         .cleanup_stale_tmp_files(Duration::from_secs(3600))?;
-    tracing::info!(cleaned_dz, cleaned_tmp, "startup cleanup completed");
+    tracing::info!(
+        cleaned_dz,
+        cleaned_tmp,
+        cleaned_data_tmp,
+        "startup cleanup completed"
+    );
 
     let nas_probe = Arc::new(NasProbeState::new());
     let events = EventHub::new();
@@ -133,7 +136,6 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         events,
         ad_auth,
         rate_limiter: Arc::new(LoginRateLimiter::new()),
-        device_keys,
         updates_dir: cfg.updates_dir,
         tmp_dir,
         fallback_min_supported_version: cfg.min_supported_version,

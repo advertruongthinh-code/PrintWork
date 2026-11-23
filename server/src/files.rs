@@ -170,13 +170,18 @@ impl FileBackend for SmbFicloneBackend {
             let tmp_clone = tmp_path.clone();
 
             tokio::task::spawn_blocking(move || -> Result<(), AppError> {
+                use std::os::unix::fs::OpenOptionsExt;
                 use std::os::unix::io::AsRawFd;
-                let src_file = fs::File::open(&src_clone).map_err(|e| {
-                    AppError::new(
-                        ErrorCode::FileMissingForOperation,
-                        format!("cannot open dropzone source: {e}"),
-                    )
-                })?;
+                let src_file = fs::OpenOptions::new()
+                    .read(true)
+                    .custom_flags(libc::O_NOFOLLOW)
+                    .open(&src_clone)
+                    .map_err(|e| {
+                        AppError::new(
+                            ErrorCode::FileMissingForOperation,
+                            format!("cannot open dropzone source: {e}"),
+                        )
+                    })?;
                 let src_meta = src_file
                     .metadata()
                     .map_err(|e| AppError::internal(format!("cannot stat dropzone source: {e}")))?;
@@ -592,6 +597,53 @@ fn validate_smb_quoted_path(raw: &str) -> Result<String, AppError> {
     Ok(raw.replace('/', "\\"))
 }
 
+fn canonical_root_or_self(path: &Path) -> Result<PathBuf, AppError> {
+    let mut cur = path.to_path_buf();
+    let mut tail = Vec::new();
+    while !cur.exists() {
+        let Some(name) = cur.file_name().map(std::ffi::OsStr::to_os_string) else {
+            return Ok(path.to_path_buf());
+        };
+        tail.push(name);
+        if !cur.pop() {
+            return Ok(path.to_path_buf());
+        }
+    }
+    let meta = fs::symlink_metadata(&cur)
+        .map_err(|e| AppError::internal(format!("cannot inspect path root: {e}")))?;
+    if meta.file_type().is_symlink() {
+        return Err(AppError::new(
+            ErrorCode::FileTooLongOrInvalid,
+            "symlink not allowed in file path",
+        ));
+    }
+    let mut canon = cur
+        .canonicalize()
+        .map_err(|e| AppError::internal(format!("failed to canonicalize path: {e}")))?;
+    for seg in tail.into_iter().rev() {
+        canon.push(seg);
+    }
+    Ok(canon)
+}
+
+fn ensure_canonical_child(root: &Path, target: &Path) -> Result<(), AppError> {
+    let canon_root = canonical_root_or_self(root)?;
+    let canon_target = canonical_root_or_self(target)?;
+    if !canon_target.starts_with(&canon_root) {
+        return Err(AppError::new(
+            ErrorCode::FileTooLongOrInvalid,
+            "resolved path escapes allowed directory",
+        ));
+    }
+    if fs::symlink_metadata(target).is_ok_and(|m| m.file_type().is_symlink()) {
+        return Err(AppError::new(
+            ErrorCode::FileTooLongOrInvalid,
+            "symlink files are not allowed",
+        ));
+    }
+    Ok(())
+}
+
 fn safe_join(root: &Path, rel: &str) -> Result<PathBuf, AppError> {
     let mut path = root.to_path_buf();
     for seg in rel.split(['/', '\\']) {
@@ -603,6 +655,7 @@ fn safe_join(root: &Path, rel: &str) -> Result<PathBuf, AppError> {
         }
         path.push(seg);
     }
+    ensure_canonical_child(root, &path)?;
     Ok(path)
 }
 
@@ -679,11 +732,50 @@ fn system_time_to_ms(t: SystemTime) -> i64 {
         .unwrap_or(0)
 }
 
+pub fn cleanup_stale_data_tmp(tmp_dir: &Path, max_age: Duration) -> Result<usize, AppError> {
+    cleanup_files_in_dir(tmp_dir, None, max_age)
+}
+
+fn cleanup_files_in_dir(
+    dir: &Path,
+    prefix: Option<&str>,
+    max_age: Duration,
+) -> Result<usize, AppError> {
+    if !dir.is_dir() {
+        return Ok(0);
+    }
+    let now = SystemTime::now();
+    let mut removed = 0;
+    let Ok(files) = fs::read_dir(dir) else {
+        return Ok(0);
+    };
+    for f in files.flatten() {
+        let name = f.file_name();
+        let name_str = name.to_string_lossy();
+        if let Some(pfx) = prefix
+            && !name_str.starts_with(pfx)
+        {
+            continue;
+        }
+        let p = f.path();
+        if let Ok(meta) = fs::symlink_metadata(&p)
+            && !meta.file_type().is_symlink()
+            && meta.is_file()
+            && let Ok(modified) = meta.modified()
+            && let Ok(age) = now.duration_since(modified)
+            && age >= max_age
+            && fs::remove_file(&p).is_ok()
+        {
+            removed += 1;
+        }
+    }
+    Ok(removed)
+}
+
 fn cleanup_stale_pw_tmp_in_dir(sanxuat_dir: &Path, max_age: Duration) -> Result<usize, AppError> {
     if !sanxuat_dir.is_dir() {
         return Ok(0);
     }
-    let now = SystemTime::now();
     let mut removed = 0;
     let Ok(days) = fs::read_dir(sanxuat_dir) else {
         return Ok(0);
@@ -697,24 +789,7 @@ fn cleanup_stale_pw_tmp_in_dir(sanxuat_dir: &Path, max_age: Duration) -> Result<
         if !is_valid_yyyy_mm_dd(&day_name.to_string_lossy()) {
             continue;
         }
-        let Ok(files) = fs::read_dir(&day_path) else {
-            continue;
-        };
-        for f in files.flatten() {
-            let name = f.file_name();
-            if !name.to_string_lossy().starts_with(".pw_tmp_") {
-                continue;
-            }
-            let p = f.path();
-            if let Ok(meta) = fs::metadata(&p)
-                && let Ok(modified) = meta.modified()
-                && let Ok(age) = now.duration_since(modified)
-                && age >= max_age
-                && fs::remove_file(&p).is_ok()
-            {
-                removed += 1;
-            }
-        }
+        removed += cleanup_files_in_dir(&day_path, Some(".pw_tmp_"), max_age)?;
     }
     Ok(removed)
 }

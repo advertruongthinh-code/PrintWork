@@ -69,7 +69,10 @@ impl Default for ExportLabels {
 }
 
 pub fn sanitize_excel_text(raw: &str) -> Cow<'_, str> {
-    if raw.starts_with(['=', '+', '-', '@', '\t', '\r']) {
+    let trimmed = raw.trim_start();
+    if raw.starts_with(['=', '+', '-', '@', '\t', '\r', '\n'])
+        || trimmed.starts_with(['=', '+', '-', '@'])
+    {
         Cow::Owned(format!("'{raw}"))
     } else {
         Cow::Borrowed(raw)
@@ -77,16 +80,27 @@ pub fn sanitize_excel_text(raw: &str) -> Cow<'_, str> {
 }
 
 fn sanitize_sheet_name(raw: &str, fallback: &str) -> String {
-    let cleaned: String = raw
+    let stripped: String = raw
         .trim()
         .chars()
-        .filter(|c| !matches!(c, ':' | '\\' | '/' | '?' | '*' | '[' | ']'))
-        .take(31)
+        .filter(|c| !matches!(c, ':' | '\\' | '/' | '?' | '*' | '[' | ']') && !c.is_control())
         .collect();
-    if cleaned.is_empty() {
+    let trimmed = stripped.trim_matches('\'').trim();
+    let mut out = String::new();
+    let mut utf16_len = 0usize;
+    for ch in trimmed.chars() {
+        let len = ch.len_utf16();
+        if utf16_len + len > 31 {
+            break;
+        }
+        out.push(ch);
+        utf16_len += len;
+    }
+    let clean = out.trim_matches('\'').trim();
+    if clean.is_empty() || clean.eq_ignore_ascii_case("History") {
         fallback.to_string()
     } else {
-        cleaned
+        clean.to_string()
     }
 }
 
@@ -343,6 +357,13 @@ mod tests {
         assert_eq!(sanitize_excel_text("-2").as_ref(), "'-2");
         assert_eq!(sanitize_excel_text("@SUM(A1)").as_ref(), "'@SUM(A1)");
         assert_eq!(sanitize_excel_text("\tbad").as_ref(), "'\tbad");
+        assert_eq!(sanitize_excel_text("\nbad").as_ref(), "'\nbad");
+        assert_eq!(sanitize_excel_text("   =EVIL()").as_ref(), "'   =EVIL()");
+        assert_eq!(
+            sanitize_sheet_name("'Sheet:1/History*", "Summary"),
+            "Sheet1History"
+        );
+        assert_eq!(sanitize_sheet_name("History", "Summary"), "Summary");
         assert_eq!(
             sanitize_excel_text("Normal Customer").as_ref(),
             "Normal Customer"

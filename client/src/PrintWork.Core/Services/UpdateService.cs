@@ -26,6 +26,7 @@ namespace PrintWork.Core.Services
 
     public sealed class UpdateService
     {
+        private const int MinimumRsaKeySizeBits = 3072;
         private readonly ApiClient _apiClient;
         private readonly LocalConfigStore _configStore;
 
@@ -45,7 +46,8 @@ namespace PrintWork.Core.Services
                 !PrintWorkSemVer.TryParse(manifest.MinSupportedVersion, out PrintWorkSemVer? minSupported) ||
                 minSupported is null ||
                 !PrintWorkSemVer.TryParse(manifest.LatestVersion, out PrintWorkSemVer? latest) ||
-                latest is null)
+                latest is null ||
+                minSupported > latest)
             {
                 return new UpdateEvaluationResult
                 {
@@ -102,8 +104,17 @@ namespace PrintWork.Core.Services
 
         public static string ComputeFileSha256Hex(string filePath)
         {
-            using var sha = SHA256.Create();
             using var stream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read);
+            return ComputeStreamSha256Hex(stream);
+        }
+
+        private static string ComputeStreamSha256Hex(Stream stream)
+        {
+            if (stream.CanSeek)
+            {
+                stream.Position = 0;
+            }
+            using var sha = SHA256.Create();
             byte[] hash = sha.ComputeHash(stream);
             var sb = new StringBuilder(64);
             foreach (byte b in hash)
@@ -120,8 +131,27 @@ namespace PrintWork.Core.Services
             string base64Signature,
             string? publicKeyXmlOverride = null)
         {
-            if (!File.Exists(filePath) ||
-                string.IsNullOrWhiteSpace(expectedVersion) ||
+            if (!File.Exists(filePath))
+            {
+                return false;
+            }
+            using var stream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read);
+            return VerifyPackageStreamIntegrity(
+                stream,
+                expectedVersion,
+                expectedSha256,
+                base64Signature,
+                publicKeyXmlOverride);
+        }
+
+        private static bool VerifyPackageStreamIntegrity(
+            Stream stream,
+            string expectedVersion,
+            string expectedSha256,
+            string base64Signature,
+            string? publicKeyXmlOverride = null)
+        {
+            if (string.IsNullOrWhiteSpace(expectedVersion) ||
                 string.IsNullOrWhiteSpace(expectedSha256) ||
                 string.IsNullOrWhiteSpace(base64Signature))
             {
@@ -129,7 +159,7 @@ namespace PrintWork.Core.Services
             }
 
             string normalizedSha = expectedSha256.Trim().ToLowerInvariant();
-            string actualSha = ComputeFileSha256Hex(filePath);
+            string actualSha = ComputeStreamSha256Hex(stream);
             if (!string.Equals(actualSha, normalizedSha, StringComparison.Ordinal))
             {
                 return false;
@@ -151,8 +181,13 @@ namespace PrintWork.Core.Services
                 ? TrustedUpdateKeys.RsaPublicKeyXml
                 : publicKeyXmlOverride!;
 
-            using var rsa = new RSACryptoServiceProvider();
+            var csp = new CspParameters(24);
+            using var rsa = new RSACryptoServiceProvider(csp) { PersistKeyInCsp = false };
             rsa.FromXmlString(keyXml);
+            if (rsa.KeySize < MinimumRsaKeySizeBits)
+            {
+                return false;
+            }
             string? sha256Oid = CryptoConfig.MapNameToOID("SHA256");
             if (string.IsNullOrEmpty(sha256Oid))
             {
@@ -184,6 +219,12 @@ namespace PrintWork.Core.Services
                 return (false, LocalizationKeys.UpdateIntegrityFailed);
             }
 
+            string expectedUrl = $"/api/updates/{safeFileName}";
+            if (!string.Equals(manifest.DownloadUrl.Trim(), expectedUrl, StringComparison.Ordinal))
+            {
+                return (false, LocalizationKeys.UpdateIntegrityFailed);
+            }
+
             Directory.CreateDirectory(_configStore.UpdatesDirectory);
             string finalPath = Path.Combine(_configStore.UpdatesDirectory, safeFileName);
             string partPath = finalPath + ".part";
@@ -192,33 +233,56 @@ namespace PrintWork.Core.Services
                 File.Delete(partPath);
             }
 
-            await _apiClient.DownloadUpdateToFileAsync(manifest.DownloadUrl, partPath, progress, ct);
-            if (!VerifyPackageIntegrity(partPath, manifest.LatestVersion, manifest.Sha256, manifest.Signature))
+            try
             {
-                try
+                await _apiClient.DownloadUpdateToFileAsync(expectedUrl, partPath, progress, ct);
+                if (!VerifyPackageIntegrity(partPath, manifest.LatestVersion, manifest.Sha256, manifest.Signature))
                 {
-                    File.Delete(partPath);
+                    TryDeleteFile(partPath);
+                    return (false, LocalizationKeys.UpdateIntegrityFailed);
                 }
-                catch
+
+                if (File.Exists(finalPath))
                 {
-                    // Ignore cleanup error after failed verification.
+                    File.Delete(finalPath);
                 }
-                return (false, LocalizationKeys.UpdateIntegrityFailed);
-            }
+                File.Move(partPath, finalPath);
 
-            if (File.Exists(finalPath))
-            {
-                File.Delete(finalPath);
-            }
-            File.Move(partPath, finalPath);
+                // Keep a read-shared handle open across verification and launch to prevent swap TOCTOU.
+                using var pinnedStream = new FileStream(finalPath, FileMode.Open, FileAccess.Read, FileShare.Read);
+                if (!VerifyPackageStreamIntegrity(pinnedStream, manifest.LatestVersion, manifest.Sha256, manifest.Signature))
+                {
+                    return (false, LocalizationKeys.UpdateIntegrityFailed);
+                }
 
-            int pid = Process.GetCurrentProcess().Id;
-            Process.Start(new ProcessStartInfo(finalPath, $"/VERYSILENT /NORESTART /WAITPID={pid}")
+                int pid = Process.GetCurrentProcess().Id;
+                Process.Start(new ProcessStartInfo(finalPath, $"/VERYSILENT /NORESTART /WAITPID={pid}")
+                {
+                    UseShellExecute = false,
+                });
+                requestAppExit();
+                return (true, null);
+            }
+            catch
             {
-                UseShellExecute = false,
-            });
-            requestAppExit();
-            return (true, null);
+                TryDeleteFile(partPath);
+                throw;
+            }
+        }
+
+        private static void TryDeleteFile(string path)
+        {
+            try
+            {
+                if (File.Exists(path))
+                {
+                    File.Delete(path);
+                }
+            }
+            catch
+            {
+                // Ignore cleanup error after failed verification.
+            }
         }
     }
 }

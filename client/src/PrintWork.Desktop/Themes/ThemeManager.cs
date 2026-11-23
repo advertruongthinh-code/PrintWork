@@ -29,9 +29,17 @@ namespace PrintWork.Desktop.Themes
             };
 
             var nextDict = new ResourceDictionary { Source = useDark ? DarkUri : LightUri };
-            if (_activePalette is not null)
+            for (int i = app.Resources.MergedDictionaries.Count - 1; i >= 0; i--)
             {
-                app.Resources.MergedDictionaries.Remove(_activePalette);
+                ResourceDictionary existing = app.Resources.MergedDictionaries[i];
+                string? src = existing.Source?.OriginalString;
+                if (ReferenceEquals(existing, _activePalette) ||
+                    (!string.IsNullOrEmpty(src) &&
+                     (src!.EndsWith("Themes/Light.xaml", StringComparison.OrdinalIgnoreCase) ||
+                      src.EndsWith("Themes/Dark.xaml", StringComparison.OrdinalIgnoreCase))))
+                {
+                    app.Resources.MergedDictionaries.RemoveAt(i);
+                }
             }
             app.Resources.MergedDictionaries.Insert(0, nextDict);
             _activePalette = nextDict;

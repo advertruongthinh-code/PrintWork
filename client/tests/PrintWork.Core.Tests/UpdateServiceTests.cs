@@ -44,6 +44,17 @@ namespace PrintWork.Core.Tests
             Assert.Equal(UpdateEvaluationStatus.MandatoryUpdateRequired, UpdateService.EvaluateManifest("1.0.5", manifest).Status);
             Assert.Equal(UpdateEvaluationStatus.SoftUpdateAvailable, UpdateService.EvaluateManifest("1.1.0", manifest).Status);
             Assert.Equal(UpdateEvaluationStatus.UpToDate, UpdateService.EvaluateManifest("1.2.0", manifest).Status);
+
+            var brokenManifest = new ReleaseManifestResponse
+            {
+                LatestVersion = "1.1.0",
+                MinSupportedVersion = "1.2.0",
+                Filename = "PrintWork-Setup-1.1.0-x64.exe",
+                DownloadUrl = "/api/updates/PrintWork-Setup-1.1.0-x64.exe",
+                Sha256 = new string('a', 64),
+                Signature = "c2ln",
+            };
+            Assert.Equal(UpdateEvaluationStatus.ManifestUnavailable, UpdateService.EvaluateManifest("1.0.5", brokenManifest).Status);
         }
 
         [Fact]
@@ -54,7 +65,7 @@ namespace PrintWork.Core.Tests
             File.WriteAllBytes(pkgPath, Encoding.UTF8.GetBytes("installer-binary-payload-v1"));
             string sha = UpdateService.ComputeFileSha256Hex(pkgPath);
 
-            using var rsa = new RSACryptoServiceProvider(3072);
+            using var rsa = new RSACryptoServiceProvider(3072, new CspParameters(24)) { PersistKeyInCsp = false };
             string pubXml = rsa.ToXmlString(includePrivateParameters: false);
             byte[] sigBytes = rsa.SignData(
                 Encoding.UTF8.GetBytes($"1.0.0:{sha}"),
@@ -74,7 +85,7 @@ namespace PrintWork.Core.Tests
         [Fact]
         public void Pinned_TrustedUpdateKey_Is_Valid_3072Bit_RsaPublicKey()
         {
-            using var rsa = new RSACryptoServiceProvider();
+            using var rsa = new RSACryptoServiceProvider(new CspParameters(24)) { PersistKeyInCsp = false };
             rsa.FromXmlString(TrustedUpdateKeys.RsaPublicKeyXml);
             Assert.Equal(3072, rsa.KeySize);
             Assert.True(rsa.PublicOnly);

@@ -11,7 +11,7 @@ use futures_util::stream;
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
 
-use crate::domain::ActorScope;
+use crate::domain::{ActorScope, now_ms};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -87,32 +87,52 @@ pub fn events_response(
     hub: &EventHub,
     session_id: i64,
     scope: ActorScope,
+    expires_at: i64,
     ws: Option<WebSocketUpgrade>,
 ) -> Response {
     if let Some(upgrade) = ws {
         let hub_owned = hub.clone();
-        return upgrade.on_upgrade(move |socket| run_ws_loop(socket, hub_owned, session_id, scope));
+        return upgrade.on_upgrade(move |socket| {
+            run_ws_loop(socket, hub_owned, session_id, scope, expires_at)
+        });
     }
 
     let rx = hub.subscribe();
-    let event_stream = stream::unfold((rx, session_id, scope), |(mut rx, sid, sc)| async move {
-        loop {
-            match rx.recv().await {
-                Ok(ev) => {
-                    if should_deliver(&ev, sid, &sc)
-                        && let Ok(json) = serde_json::to_string(&ev)
-                    {
-                        return Some((
-                            Ok::<Event, Infallible>(Event::default().data(json)),
-                            (rx, sid, sc),
-                        ));
+    let event_stream = stream::unfold(
+        (rx, session_id, scope, expires_at, false),
+        |(mut rx, sid, sc, exp, revoked)| async move {
+            if revoked {
+                return None;
+            }
+            loop {
+                let remaining_ms = exp - now_ms();
+                if remaining_ms <= 0 {
+                    return None;
+                }
+                let wait = Duration::from_millis(remaining_ms as u64);
+                tokio::select! {
+                    _ = tokio::time::sleep(wait) => return None,
+                    recv = rx.recv() => {
+                        match recv {
+                            Ok(ev) => {
+                                if should_deliver(&ev, sid, &sc)
+                                    && let Ok(json) = serde_json::to_string(&ev)
+                                {
+                                    let next_revoked = ev.event_type == ServerEventType::SessionRevoked;
+                                    return Some((
+                                        Ok::<Event, Infallible>(Event::default().data(json)),
+                                        (rx, sid, sc, exp, next_revoked),
+                                    ));
+                                }
+                            }
+                            Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                            Err(broadcast::error::RecvError::Closed) => return None,
+                        }
                     }
                 }
-                Err(broadcast::error::RecvError::Lagged(_)) => continue,
-                Err(broadcast::error::RecvError::Closed) => return None,
             }
-        }
-    });
+        },
+    );
 
     let sse = Sse::new(event_stream).keep_alive(
         KeepAlive::new()
@@ -126,21 +146,39 @@ pub fn events_response(
     response
 }
 
-async fn run_ws_loop(mut socket: WebSocket, hub: EventHub, session_id: i64, scope: ActorScope) {
+async fn run_ws_loop(
+    mut socket: WebSocket,
+    hub: EventHub,
+    session_id: i64,
+    scope: ActorScope,
+    expires_at: i64,
+) {
     let mut rx = hub.subscribe();
     let mut ping_tick = tokio::time::interval(Duration::from_secs(25));
     ping_tick.tick().await;
+    let remaining_ms = (expires_at - now_ms()).max(0) as u64;
+    let expiry_sleep = tokio::time::sleep(Duration::from_millis(remaining_ms));
+    tokio::pin!(expiry_sleep);
 
     loop {
         tokio::select! {
+            _ = &mut expiry_sleep => {
+                let _ = socket.send(Message::Close(None)).await;
+                break;
+            }
             msg = rx.recv() => {
                 match msg {
                     Ok(ev) => {
                         if should_deliver(&ev, session_id, &scope)
                             && let Ok(json) = serde_json::to_string(&ev)
-                            && socket.send(Message::Text(json.into())).await.is_err()
                         {
-                            break;
+                            if socket.send(Message::Text(json.into())).await.is_err() {
+                                break;
+                            }
+                            if ev.event_type == ServerEventType::SessionRevoked {
+                                let _ = socket.send(Message::Close(None)).await;
+                                break;
+                            }
                         }
                     }
                     Err(broadcast::error::RecvError::Lagged(_)) => continue,

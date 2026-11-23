@@ -12,14 +12,13 @@ namespace PrintWork.Core.Tests
     public sealed class ApiClientVersionGateTests
     {
         [Fact]
-        public async Task ApiClient_Attaches_DeviceKey_And_ClientVersion_Headers()
+        public async Task ApiClient_Attaches_ZeroTouch_DeviceId_And_ClientVersion_Headers()
         {
             using var tmp = new TempDirScope();
             var store = new LocalConfigStore(tmp.Path);
             store.SaveConfig(new ClientConfig
             {
                 ServerBaseUrl = "https://printwork.example.local",
-                DeviceKey = "dev-secret-123",
                 DeviceId = "pc-rip-01",
             });
 
@@ -30,8 +29,19 @@ namespace PrintWork.Core.Tests
             await client.ListOrdersAsync(new OrderListQuery());
 
             Assert.Single(handler.Requests);
-            Assert.Equal("dev-secret-123", handler.Requests[0].DeviceKeyHeader);
+            Assert.Equal("pc-rip-01", handler.Requests[0].DeviceIdHeader);
             Assert.Equal("1.0.0-rc.1", handler.Requests[0].ClientVersionHeader);
+        }
+
+        [Fact]
+        public void LocalConfigStore_Sanitizes_DeviceId_And_Blocks_NonLoopback_PlainHttp()
+        {
+            using var tmp = new TempDirScope();
+            var store = new LocalConfigStore(tmp.Path);
+            Assert.False(string.IsNullOrWhiteSpace(store.LoadConfig().DeviceId));
+            Assert.True(LocalConfigStore.TryNormalizeBaseUrl("http://127.0.0.1:8080/", out string localUrl));
+            Assert.Equal("http://127.0.0.1:8080", localUrl);
+            Assert.False(LocalConfigStore.TryNormalizeBaseUrl("http://printwork.example.local", out _));
         }
 
         [Fact]

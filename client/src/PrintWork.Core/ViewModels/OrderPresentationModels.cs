@@ -1,5 +1,6 @@
 using System;
 using System.Globalization;
+using CommunityToolkit.Mvvm.ComponentModel;
 using PrintWork.Core.Contracts;
 
 namespace PrintWork.Core.ViewModels
@@ -71,7 +72,10 @@ namespace PrintWork.Core.ViewModels
             {
                 return "-";
             }
-            return $"{r.WidthMm.Value} x {r.HeightMm.Value} mm";
+            string unit = string.IsNullOrWhiteSpace(r.DimUnit) ? "mm" : r.DimUnit;
+            string w = ViewModelHelpers.FormatMmInUnit(r.WidthMm, unit);
+            string h = ViewModelHelpers.FormatMmInUnit(r.HeightMm, unit);
+            return $"{w} x {h} {unit}";
         }
     }
 
@@ -117,11 +121,18 @@ namespace PrintWork.Core.ViewModels
         }
     }
 
-    public sealed class SelectableIdItem
+    public sealed class SelectableIdItem : ObservableObject
     {
+        private bool _isSelected;
+
         public long Id { get; set; }
         public string Name { get; set; } = string.Empty;
-        public bool IsSelected { get; set; }
+
+        public bool IsSelected
+        {
+            get => _isSelected;
+            set => SetProperty(ref _isSelected, value);
+        }
     }
 
     public sealed class FileVersionDisplayItem
@@ -249,6 +260,18 @@ namespace PrintWork.Core.ViewModels
         }
 
         public string Code { get; }
+        public string Label { get; }
+    }
+
+    public sealed class PrinterFilterChoice
+    {
+        public PrinterFilterChoice(long? id, string label)
+        {
+            Id = id;
+            Label = label;
+        }
+
+        public long? Id { get; }
         public string Label { get; }
     }
 

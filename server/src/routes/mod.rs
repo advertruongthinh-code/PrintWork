@@ -1,10 +1,9 @@
-//! HTTP router, AppState, device-key/version-gate middleware, and bearer session extractor.
+//! HTTP router, AppState, request-context/version-gate middleware, and bearer session extractor.
 
 pub mod catalogs;
 pub mod orders;
 pub mod system;
 
-use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -18,7 +17,7 @@ use axum::middleware::{self, Next};
 use axum::response::Response;
 use axum::routing::{get, post};
 
-use crate::auth::{AdAuthenticator, LoginRateLimiter, sha256_hex, verify_device_key};
+use crate::auth::{AdAuthenticator, LoginRateLimiter, extract_device_id, sha256_hex};
 use crate::config::{EventsTransport, read_release_manifest};
 use crate::db::Db;
 use crate::domain::{ActorScope, RoleCode, SemVer, now_ms};
@@ -35,7 +34,6 @@ pub struct AppState {
     pub events: EventHub,
     pub ad_auth: Arc<dyn AdAuthenticator>,
     pub rate_limiter: Arc<LoginRateLimiter>,
-    pub device_keys: Arc<HashMap<String, String>>,
     pub updates_dir: PathBuf,
     pub tmp_dir: PathBuf,
     pub fallback_min_supported_version: String,
@@ -118,6 +116,16 @@ impl FromRequestParts<AppState> for AuthSession {
             return Err(AppError::new(
                 ErrorCode::SessionExpired,
                 "session has expired",
+            ));
+        }
+        if let Some(VerifiedDeviceId(req_dev)) = parts.extensions.get::<VerifiedDeviceId>()
+            && record.device_id != "unknown"
+            && req_dev != "unknown"
+            && record.device_id != *req_dev
+        {
+            return Err(AppError::new(
+                ErrorCode::SessionRevoked,
+                "session token is bound to another device",
             ));
         }
 
@@ -205,18 +213,11 @@ pub fn build_router(state: AppState) -> Router {
         state.clone(),
         version_gate_middleware,
     ))
-    .layer(middleware::from_fn_with_state(
-        state.clone(),
-        device_key_middleware,
-    ))
+    .layer(middleware::from_fn(request_context_middleware))
     .with_state(state)
 }
 
-async fn device_key_middleware(
-    State(state): State<AppState>,
-    mut req: Request<Body>,
-    next: Next,
-) -> Result<Response, AppError> {
+async fn request_context_middleware(mut req: Request<Body>, next: Next) -> Response {
     let peer_addr = req
         .extensions()
         .get::<ConnectInfo<SocketAddr>>()
@@ -224,13 +225,9 @@ async fn device_key_middleware(
         .unwrap_or_else(|| SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0));
     req.extensions_mut().insert(ClientPeerAddr(peer_addr));
 
-    let path = req.uri().path();
-    if path == "/api/health" || path == "/api/version" {
-        return Ok(next.run(req).await);
-    }
-    let device_id = verify_device_key(req.headers(), &state.device_keys)?;
+    let device_id = extract_device_id(req.headers());
     req.extensions_mut().insert(VerifiedDeviceId(device_id));
-    Ok(next.run(req).await)
+    next.run(req).await
 }
 
 async fn version_gate_middleware(
@@ -243,9 +240,16 @@ async fn version_gate_middleware(
         return Ok(next.run(req).await);
     }
 
-    if let Ok(manifest) = read_release_manifest(&state.updates_dir)
-        && let Ok(min_ver) = SemVer::parse(&manifest.min_supported_version)
-    {
+    let min_ver_opt = match read_release_manifest(&state.updates_dir) {
+        Ok(manifest) => SemVer::parse(&manifest.min_supported_version)
+            .ok()
+            .map(|v| (v, manifest.min_supported_version)),
+        Err(_) => SemVer::parse(&state.fallback_min_supported_version)
+            .ok()
+            .map(|v| (v, state.fallback_min_supported_version.clone())),
+    };
+
+    if let Some((min_ver, min_label)) = min_ver_opt {
         let client_raw = req
             .headers()
             .get("X-PrintWork-Client-Version")
@@ -258,10 +262,7 @@ async fn version_gate_middleware(
         if !ok {
             return Err(AppError::new(
                 ErrorCode::ClientUpgradeRequired,
-                format!(
-                    "client version must be at least {}",
-                    manifest.min_supported_version
-                ),
+                format!("client version must be at least {min_label}"),
             ));
         }
     }

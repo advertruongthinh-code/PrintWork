@@ -23,6 +23,7 @@ namespace PrintWork.Core.ViewModels
         private string? _nextCursor;
         private OrderRowItem? _selectedOrder;
         private MonthlyReportDisplayItem? _selectedReport;
+        private PrinterFilterChoice? _selectedFilterPrinter;
         private LiveConnectionState _connectionState = LiveConnectionState.Disconnected;
 
         private bool _isDropzoneOpen = true;
@@ -59,7 +60,17 @@ namespace PrintWork.Core.ViewModels
 
             Detail = new OrderDetailViewModel(loc);
             Admin = new AdminCatalogViewModel(apiClient, loc);
-            Admin.CatalogsUpdated += async (_, _) => await LoadCatalogsAsync();
+            Admin.CatalogsUpdated += async (_, _) =>
+            {
+                try
+                {
+                    await LoadCatalogsAsync();
+                }
+                catch (Exception ex)
+                {
+                    StatusMessage = ViewModelHelpers.TranslateException(ex, _loc);
+                }
+            };
 
             _reportYearMonth = DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(7)).ToString("yyyy-MM", CultureInfo.InvariantCulture);
 
@@ -75,6 +86,9 @@ namespace PrintWork.Core.ViewModels
             {
                 StatusChoices.Add(new LocalizedChoice(st, loc.Get(LocalizationKeys.OrderStatusKey(st))));
             }
+            var allPrinters = new PrinterFilterChoice(null, loc.Get(LocalizationKeys.FilterAllPrinters));
+            FilterPrinterChoices.Add(allPrinters);
+            _selectedFilterPrinter = allPrinters;
         }
 
         public OrderDetailViewModel Detail { get; }
@@ -86,6 +100,7 @@ namespace PrintWork.Core.ViewModels
         public ObservableCollection<SimpleCatalogRecord> Materials { get; } = new();
         public ObservableCollection<SimpleCatalogRecord> PostProcesses { get; } = new();
         public ObservableCollection<LocalizedChoice> StatusChoices { get; } = new();
+        public ObservableCollection<PrinterFilterChoice> FilterPrinterChoices { get; } = new();
         public ObservableCollection<MonthlyReportDisplayItem> MonthlyReports { get; } = new();
         public ObservableCollection<ReportSnapshotDisplayItem> LiveReportItems { get; } = new();
 
@@ -200,6 +215,18 @@ namespace PrintWork.Core.ViewModels
             set => SetProperty(ref _filterPrinterId, value);
         }
 
+        public PrinterFilterChoice? SelectedFilterPrinter
+        {
+            get => _selectedFilterPrinter;
+            set
+            {
+                if (SetProperty(ref _selectedFilterPrinter, value))
+                {
+                    FilterPrinterId = value?.Id;
+                }
+            }
+        }
+
         public string FilterAssignee
         {
             get => _filterAssignee;
@@ -294,10 +321,15 @@ namespace PrintWork.Core.ViewModels
             }
 
             Printers.Clear();
+            FilterPrinterChoices.Clear();
+            var allPrinters = new PrinterFilterChoice(null, _loc.Get(LocalizationKeys.FilterAllPrinters));
+            FilterPrinterChoices.Add(allPrinters);
             foreach (PrinterRecord p in printers)
             {
                 Printers.Add(p);
+                FilterPrinterChoices.Add(new PrinterFilterChoice(p.Id, p.Name));
             }
+            SelectedFilterPrinter = FilterPrinterChoices.FirstOrDefault(c => c.Id == FilterPrinterId) ?? allPrinters;
             Materials.Clear();
             foreach (SimpleCatalogRecord m in materials)
             {
@@ -362,6 +394,7 @@ namespace PrintWork.Core.ViewModels
             FilterMonth = string.Empty;
             FilterStatus = string.Empty;
             FilterPrinterId = null;
+            SelectedFilterPrinter = FilterPrinterChoices.FirstOrDefault();
             FilterAssignee = string.Empty;
             FilterPerformer = string.Empty;
             FilterQuery = string.Empty;
@@ -405,13 +438,9 @@ namespace PrintWork.Core.ViewModels
 
             try
             {
+                StatusMessage = string.Empty;
                 OrderDetailResponse detail = await _apiClient.GetOrderDetailAsync(row.Id, ct);
                 Detail.LoadDetail(detail);
-                if (detail.Order.PublishedAt.HasValue && !string.IsNullOrWhiteSpace(detail.Order.FileRelPath))
-                {
-                    LocalSmbCheckResult smb = await _smbProbe.CheckFileExistsAsync(detail.Order.FileRelPath, null, ct);
-                    Detail.SetLocalSmbResult(smb);
-                }
             }
             catch (Exception ex)
             {
@@ -799,10 +828,7 @@ namespace PrintWork.Core.ViewModels
                     }
                 }
                 HasAnyPostFinalizeDivergence = anyDiv;
-                if (MonthlyReports.Count > 0)
-                {
-                    SelectedReport = MonthlyReports[0];
-                }
+                SelectedReport = MonthlyReports.Count > 0 ? MonthlyReports[0] : null;
 
                 LiveReportItems.Clear();
                 foreach (ReportSnapshotItem item in view.LiveItems)
@@ -891,7 +917,7 @@ namespace PrintWork.Core.ViewModels
                 string.Equals(ev.Type, "order_urgent_alert", StringComparison.Ordinal))
             {
                 await LoadOrdersAsync(resetCursor: true, ct);
-                if (ev.OrderId.HasValue && Detail.OrderId == ev.OrderId.Value)
+                if (ev.OrderId.HasValue && Detail.OrderId == ev.OrderId.Value && !Detail.IsDirty)
                 {
                     OrderDetailResponse refreshed = await _apiClient.GetOrderDetailAsync(ev.OrderId.Value, ct);
                     Detail.LoadDetail(refreshed);

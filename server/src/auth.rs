@@ -1,4 +1,4 @@
-//! Kerberos/LDAP GSSAPI authentication, device key check, RAM rate limiter, and sessions.
+//! Kerberos/LDAP GSSAPI authentication, device ID extraction, RAM rate limiter, and sessions.
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -13,9 +13,12 @@ use sha2::{Digest, Sha256};
 use crate::domain::RoleCode;
 use crate::error::{AppError, ErrorCode};
 
-const MAX_FAILED_ATTEMPTS: u32 = 5;
+const MAX_USER_FAILED_ATTEMPTS: u32 = 5;
+const MAX_IP_FAILED_ATTEMPTS: u32 = 20;
 const ATTEMPT_WINDOW: Duration = Duration::from_secs(15 * 60);
 const LOCKOUT_DURATION: Duration = Duration::from_secs(15 * 60);
+const MAX_TRACKED_KEYS: usize = 10_000;
+const MAX_IDENTIFIER_LEN: usize = 64;
 
 #[derive(Debug, Clone)]
 pub struct AdUser {
@@ -251,7 +254,12 @@ impl AdAuthenticator for StubAdAuthenticator {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+enum RateKey {
+    User(String),
+    Ip(String),
+}
+
 struct AttemptBucket {
     failures: u32,
     window_start: Instant,
@@ -259,7 +267,7 @@ struct AttemptBucket {
 }
 
 pub struct LoginRateLimiter {
-    buckets: Mutex<HashMap<(String, String), AttemptBucket>>,
+    buckets: Mutex<HashMap<RateKey, AttemptBucket>>,
 }
 
 impl Default for LoginRateLimiter {
@@ -277,32 +285,59 @@ impl LoginRateLimiter {
 
     pub fn check_not_locked(&self, ip: &str, username: &str) -> Result<(), AppError> {
         let now = Instant::now();
-        let key = (ip.to_string(), username.to_ascii_lowercase());
+        let user_key = RateKey::User(username.to_ascii_lowercase());
+        let ip_key = RateKey::Ip(ip.to_string());
         let mut guard = self
             .buckets
             .lock()
             .map_err(|_| AppError::internal("rate limiter mutex poisoned"))?;
-        if let Some(bucket) = guard.get(&key)
-            && let Some(until) = bucket.locked_until
-        {
-            if now < until {
-                return Err(AppError::new(
-                    ErrorCode::AuthRateLimited,
-                    "too many failed login attempts",
-                ));
+
+        for key in [user_key, ip_key] {
+            if let Some(bucket) = guard.get(&key)
+                && let Some(until) = bucket.locked_until
+            {
+                if now < until {
+                    return Err(AppError::new(
+                        ErrorCode::AuthRateLimited,
+                        "too many failed login attempts",
+                    ));
+                }
+                guard.remove(&key);
             }
-            guard.remove(&key);
         }
         Ok(())
     }
 
     pub fn record_failure(&self, ip: &str, username: &str) -> Result<(), AppError> {
         let now = Instant::now();
-        let key = (ip.to_string(), username.to_ascii_lowercase());
+        let user_key = RateKey::User(username.to_ascii_lowercase());
+        let ip_key = RateKey::Ip(ip.to_string());
         let mut guard = self
             .buckets
             .lock()
             .map_err(|_| AppError::internal("rate limiter mutex poisoned"))?;
+
+        if guard.len() >= MAX_TRACKED_KEYS {
+            guard.retain(|_, b| match b.locked_until {
+                Some(until) => now < until,
+                None => now.duration_since(b.window_start) < ATTEMPT_WINDOW,
+            });
+        }
+
+        Self::record_bucket(&mut guard, user_key, MAX_USER_FAILED_ATTEMPTS, now);
+        Self::record_bucket(&mut guard, ip_key, MAX_IP_FAILED_ATTEMPTS, now);
+        Ok(())
+    }
+
+    fn record_bucket(
+        guard: &mut HashMap<RateKey, AttemptBucket>,
+        key: RateKey,
+        max_failures: u32,
+        now: Instant,
+    ) {
+        if !guard.contains_key(&key) && guard.len() >= MAX_TRACKED_KEYS {
+            return;
+        }
         let entry = guard.entry(key).or_insert(AttemptBucket {
             failures: 0,
             window_start: now,
@@ -314,15 +349,14 @@ impl LoginRateLimiter {
             entry.locked_until = None;
         }
         entry.failures += 1;
-        if entry.failures >= MAX_FAILED_ATTEMPTS {
+        if entry.failures >= max_failures {
             entry.locked_until = Some(now + LOCKOUT_DURATION);
         }
-        Ok(())
     }
 
-    pub fn clear(&self, ip: &str, username: &str) {
+    pub fn clear(&self, _ip: &str, username: &str) {
         if let Ok(mut guard) = self.buckets.lock() {
-            guard.remove(&(ip.to_string(), username.to_ascii_lowercase()));
+            guard.remove(&RateKey::User(username.to_ascii_lowercase()));
         }
     }
 }
@@ -337,43 +371,33 @@ pub fn extract_client_ip(peer_addr: SocketAddr, headers: &HeaderMap) -> String {
     peer_addr.ip().to_string()
 }
 
-pub fn verify_device_key(
-    headers: &HeaderMap,
-    device_keys: &HashMap<String, String>,
-) -> Result<String, AppError> {
-    let raw_key = headers
-        .get("X-PrintWork-Device-Key")
-        .and_then(|v| v.to_str().ok())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| AppError::new(ErrorCode::DeviceKeyRequired, "missing device key header"))?;
-
-    let incoming_hash = sha256_hex(raw_key.as_bytes());
-    let device_hint = headers
+pub fn extract_device_id(headers: &HeaderMap) -> String {
+    headers
         .get("X-PrintWork-Device-Id")
         .and_then(|v| v.to_str().ok())
         .map(str::trim)
-        .filter(|s| !s.is_empty());
+        .filter(|s| {
+            !s.is_empty()
+                && s.len() <= MAX_IDENTIFIER_LEN
+                && s.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+        })
+        .map(ToString::to_string)
+        .unwrap_or_else(|| "unknown".to_string())
+}
 
-    if let Some(hint) = device_hint {
-        if let Some(expected) = device_keys.get(hint)
-            && constant_time_eq_bytes(incoming_hash.as_bytes(), expected.as_bytes())
-        {
-            return Ok(hint.to_string());
-        }
-        return Err(AppError::new(
-            ErrorCode::DeviceKeyInvalid,
-            "invalid device key",
-        ));
+pub fn validate_sam_account_name(username: &str) -> Result<String, AppError> {
+    let trimmed = username.trim();
+    let valid = !trimmed.is_empty()
+        && trimmed.len() <= MAX_IDENTIFIER_LEN
+        && !trimmed.starts_with(['.', '-'])
+        && trimmed
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'));
+    if !valid {
+        return Err(AppError::validation("invalid AD username format"));
     }
-
-    let mut matched_id: Option<String> = None;
-    for (device_id, expected_hash) in device_keys {
-        if constant_time_eq_bytes(incoming_hash.as_bytes(), expected_hash.as_bytes()) {
-            matched_id = Some(device_id.clone());
-        }
-    }
-    matched_id.ok_or_else(|| AppError::new(ErrorCode::DeviceKeyInvalid, "invalid device key"))
+    Ok(trimmed.to_string())
 }
 
 pub fn generate_session_token() -> Result<String, AppError> {
@@ -417,36 +441,41 @@ pub fn escape_ldap_filter(value: &str) -> String {
     out
 }
 
-fn constant_time_eq_bytes(a: &[u8], b: &[u8]) -> bool {
-    if a.len() != b.len() {
-        return false;
-    }
-    let mut diff = 0_u8;
-    for (x, y) in a.iter().zip(b.iter()) {
-        diff |= x ^ y;
-    }
-    diff == 0
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn rate_limiter_locks_after_five_failures() {
+    fn rate_limiter_locks_user_globally_and_ip_after_threshold() {
         let limiter = LoginRateLimiter::new();
-        for _ in 0..5 {
-            assert!(limiter.check_not_locked("10.0.0.5", "In01").is_ok());
-            assert!(limiter.record_failure("10.0.0.5", "In01").is_ok());
+        for i in 0..5 {
+            let ip = format!("10.0.0.{}", i + 1);
+            assert!(limiter.check_not_locked(&ip, "In01").is_ok());
+            assert!(limiter.record_failure(&ip, "In01").is_ok());
         }
-        let Err(err) = limiter.check_not_locked("10.0.0.5", "in01") else {
-            panic!("expected rate limit error");
+        let Err(err) = limiter.check_not_locked("10.0.0.99", "in01") else {
+            panic!("expected global user rate limit error");
         };
         assert_eq!(err.code, ErrorCode::AuthRateLimited);
-        assert!(limiter.check_not_locked("10.0.0.5", "In02").is_ok());
+        assert!(limiter.check_not_locked("10.0.0.1", "In02").is_ok());
 
-        limiter.clear("10.0.0.5", "In01");
-        assert!(limiter.check_not_locked("10.0.0.5", "In01").is_ok());
+        limiter.clear("10.0.0.1", "In01");
+        assert!(limiter.check_not_locked("10.0.0.99", "In01").is_ok());
+
+        for i in 0..20 {
+            assert!(
+                limiter
+                    .record_failure("10.0.0.50", &format!("user{i}"))
+                    .is_ok()
+            );
+        }
+        assert_eq!(
+            limiter
+                .check_not_locked("10.0.0.50", "freshuser")
+                .err()
+                .map(|e| e.code),
+            Some(ErrorCode::AuthRateLimited)
+        );
     }
 
     #[test]
@@ -469,29 +498,26 @@ mod tests {
     }
 
     #[test]
-    fn device_key_verification_matches_sha256_hash() {
-        let keys = HashMap::from([("pc-01".to_string(), sha256_hex(b"secret-key-1"))]);
+    fn zero_touch_device_id_and_sam_account_validation() {
         let mut headers = HeaderMap::new();
-        assert_eq!(
-            verify_device_key(&headers, &keys).err().map(|e| e.code),
-            Some(ErrorCode::DeviceKeyRequired)
-        );
-        let Ok(bad) = "wrong".parse() else {
+        assert_eq!(extract_device_id(&headers), "unknown");
+
+        let Ok(good) = "PC-XUONG-01".parse() else {
             panic!("header parse failed");
         };
-        headers.insert("X-PrintWork-Device-Key", bad);
-        assert_eq!(
-            verify_device_key(&headers, &keys).err().map(|e| e.code),
-            Some(ErrorCode::DeviceKeyInvalid)
-        );
-        let Ok(good) = "secret-key-1".parse() else {
+        headers.insert("X-PrintWork-Device-Id", good);
+        assert_eq!(extract_device_id(&headers), "PC-XUONG-01");
+
+        let Ok(bad) = "bad/path\tname".parse() else {
             panic!("header parse failed");
         };
-        headers.insert("X-PrintWork-Device-Key", good);
-        assert_eq!(
-            verify_device_key(&headers, &keys).ok(),
-            Some("pc-01".to_string())
-        );
+        headers.insert("X-PrintWork-Device-Id", bad);
+        assert_eq!(extract_device_id(&headers), "unknown");
+
+        assert!(validate_sam_account_name("in.01_test-1").is_ok());
+        assert!(validate_sam_account_name(".bad").is_err());
+        assert!(validate_sam_account_name("-bad").is_err());
+        assert!(validate_sam_account_name("bad*user").is_err());
     }
 
     #[test]

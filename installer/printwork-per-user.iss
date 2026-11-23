@@ -46,7 +46,8 @@ Filename: "{app}\PrintWork.Desktop.exe"; Parameters: "--minimized"; Check: Wizar
 const
   SYNCHRONIZE_ACCESS = $00100000;
   WAIT_OBJECT_0 = $00000000;
-  MAX_WAIT_SLICES = 30;
+  WAIT_TIMEOUT = $00000102;
+  MAX_WAIT_SLICES = 10;
   WAIT_SLICE_MS = 500;
   APP_MUTEX_NAME = 'Local\PrintWorkDesktopSingleInstance';
 
@@ -63,6 +64,7 @@ var
   RawPid: Integer;
   WaitPid: DWORD;
   ProcHandle: THandle;
+  WaitRes: DWORD;
   Slice: Integer;
 begin
   PidStr := ExpandConstant('{param:WAITPID|0}');
@@ -75,9 +77,11 @@ begin
     begin
       try
         Slice := 0;
-        while (Slice < MAX_WAIT_SLICES) and (WaitForSingleObject(ProcHandle, WAIT_SLICE_MS) <> WAIT_OBJECT_0) do
+        WaitRes := WaitForSingleObject(ProcHandle, WAIT_SLICE_MS);
+        while (Slice < MAX_WAIT_SLICES) and (WaitRes = WAIT_TIMEOUT) do
         begin
           Slice := Slice + 1;
+          WaitRes := WaitForSingleObject(ProcHandle, WAIT_SLICE_MS);
         end;
       finally
         CloseHandle(ProcHandle);
@@ -86,7 +90,7 @@ begin
   end;
 
   Slice := 0;
-  while CheckForMutexes(APP_MUTEX_NAME) and (Slice < MAX_WAIT_SLICES) do
+  while CheckForMutexes(APP_MUTEX_NAME) and (Slice < 30) do
   begin
     Sleep(WAIT_SLICE_MS);
     Slice := Slice + 1;

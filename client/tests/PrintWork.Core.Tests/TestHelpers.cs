@@ -15,7 +15,7 @@ namespace PrintWork.Core.Tests
         public HttpMethod Method { get; set; } = HttpMethod.Get;
         public string PathAndQuery { get; set; } = string.Empty;
         public string Body { get; set; } = string.Empty;
-        public string? DeviceKeyHeader { get; set; }
+        public string? DeviceIdHeader { get; set; }
         public string? ClientVersionHeader { get; set; }
     }
 
@@ -36,7 +36,7 @@ namespace PrintWork.Core.Tests
                 ? string.Empty
                 : await request.Content.ReadAsStringAsync();
 
-            request.Headers.TryGetValues("X-PrintWork-Device-Key", out IEnumerable<string>? dkVals);
+            request.Headers.TryGetValues("X-PrintWork-Device-Id", out IEnumerable<string>? didVals);
             request.Headers.TryGetValues("X-PrintWork-Client-Version", out IEnumerable<string>? cvVals);
 
             Requests.Add(new RecordedRequest
@@ -44,7 +44,7 @@ namespace PrintWork.Core.Tests
                 Method = request.Method,
                 PathAndQuery = request.RequestUri?.PathAndQuery ?? string.Empty,
                 Body = body,
-                DeviceKeyHeader = dkVals is null ? null : string.Join(",", dkVals),
+                DeviceIdHeader = didVals is null ? null : string.Join(",", didVals),
                 ClientVersionHeader = cvVals is null ? null : string.Join(",", cvVals),
             });
 

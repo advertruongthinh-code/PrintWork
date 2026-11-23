@@ -35,9 +35,10 @@ namespace PrintWork.Core.Services
 
     public sealed class ClientConfig
     {
-        public string ServerBaseUrl { get; set; } = "https://printwork.nas-adver-tt-hq.synology.me";
-        public string DeviceKey { get; set; } = string.Empty;
-        public string DeviceId { get; set; } = string.Empty;
+        public const string DefaultServerBaseUrl = "https://printwork.nas-adver-tt-hq.synology.me";
+
+        public string ServerBaseUrl { get; set; } = DefaultServerBaseUrl;
+        public string DeviceId { get; set; } = LocalConfigStore.SanitizeDeviceId(Environment.MachineName);
         public string WorkshopUncRoot { get; set; } = @"\\192.168.1.10\SanXuat";
         public string EventsTransport { get; set; } = "sse";
         public bool RenderSoftwareOnly { get; set; }
@@ -63,6 +64,7 @@ namespace PrintWork.Core.Services
         };
 
         private readonly object _logLock = new();
+        private readonly object _fileLock = new();
         private readonly Version _osVersion;
 
         public LocalConfigStore(string? baseDirectory = null, Version? osVersion = null)
@@ -88,7 +90,12 @@ namespace PrintWork.Core.Services
         public ClientConfig LoadConfig()
         {
             ClientConfig cfg = LoadJsonOrDefault<ClientConfig>(ConfigPath);
-            cfg.ServerBaseUrl = NormalizeBaseUrl(cfg.ServerBaseUrl);
+            cfg.ServerBaseUrl = TryNormalizeBaseUrl(cfg.ServerBaseUrl, out string normalizedUrl)
+                ? normalizedUrl
+                : ClientConfig.DefaultServerBaseUrl;
+            cfg.DeviceId = SanitizeDeviceId(string.IsNullOrWhiteSpace(cfg.DeviceId)
+                ? Environment.MachineName
+                : cfg.DeviceId);
             if (string.IsNullOrWhiteSpace(cfg.WorkshopUncRoot))
             {
                 cfg.WorkshopUncRoot = @"\\192.168.1.10\SanXuat";
@@ -106,7 +113,14 @@ namespace PrintWork.Core.Services
 
         public void SaveConfig(ClientConfig config)
         {
-            config.ServerBaseUrl = NormalizeBaseUrl(config.ServerBaseUrl);
+            if (!TryNormalizeBaseUrl(config.ServerBaseUrl, out string normalizedUrl))
+            {
+                throw new ArgumentException("ServerBaseUrl must use HTTPS or localhost HTTP.");
+            }
+            config.ServerBaseUrl = normalizedUrl;
+            config.DeviceId = SanitizeDeviceId(string.IsNullOrWhiteSpace(config.DeviceId)
+                ? Environment.MachineName
+                : config.DeviceId);
             WriteJson(ConfigPath, config);
         }
 
@@ -114,14 +128,8 @@ namespace PrintWork.Core.Services
         {
             UiPreferences prefs = LoadJsonOrDefault<UiPreferences>(UiPrefsPath);
             prefs.ThemeMode = ThemePolicy.NormalizeThemeMode(prefs.ThemeMode, _osVersion);
-            if (prefs.DropzonePanelWidth < 160.0)
-            {
-                prefs.DropzonePanelWidth = 260.0;
-            }
-            if (prefs.DetailPanelWidth < 240.0)
-            {
-                prefs.DetailPanelWidth = 360.0;
-            }
+            prefs.DropzonePanelWidth = ClampWidth(prefs.DropzonePanelWidth, 160.0, 180.0, 600.0, 260.0);
+            prefs.DetailPanelWidth = ClampWidth(prefs.DetailPanelWidth, 240.0, 260.0, 800.0, 360.0);
             prefs.ColumnWidths ??= new Dictionary<string, double>();
             return prefs;
         }
@@ -129,12 +137,71 @@ namespace PrintWork.Core.Services
         public void SaveUiPreferences(UiPreferences prefs)
         {
             prefs.ThemeMode = ThemePolicy.NormalizeThemeMode(prefs.ThemeMode, _osVersion);
+            prefs.DropzonePanelWidth = ClampWidth(prefs.DropzonePanelWidth, 160.0, 180.0, 600.0, 260.0);
+            prefs.DetailPanelWidth = ClampWidth(prefs.DetailPanelWidth, 240.0, 260.0, 800.0, 360.0);
             WriteJson(UiPrefsPath, prefs);
         }
 
         public void LogInfo(string message) => WriteLog("INFO", message);
         public void LogWarning(string message) => WriteLog("WARN", message);
         public void LogError(string message) => WriteLog("ERROR", message);
+
+        public static string SanitizeDeviceId(string? raw)
+        {
+            string source = string.IsNullOrWhiteSpace(raw) ? Environment.MachineName : raw!.Trim();
+            var sb = new StringBuilder(64);
+            foreach (char ch in source)
+            {
+                if (sb.Length >= 64)
+                {
+                    break;
+                }
+                if ((ch >= 'A' && ch <= 'Z') ||
+                    (ch >= 'a' && ch <= 'z') ||
+                    (ch >= '0' && ch <= '9') ||
+                    ch == '.' || ch == '_' || ch == '-')
+                {
+                    sb.Append(ch);
+                }
+            }
+            return sb.Length > 0 ? sb.ToString() : "PC-UNKNOWN";
+        }
+
+        public static bool TryNormalizeBaseUrl(string? raw, out string normalized)
+        {
+            if (string.IsNullOrWhiteSpace(raw))
+            {
+                normalized = ClientConfig.DefaultServerBaseUrl;
+                return true;
+            }
+
+            string candidate = raw!.Trim().TrimEnd('/');
+            if (!Uri.TryCreate(candidate, UriKind.Absolute, out Uri? uri))
+            {
+                normalized = string.Empty;
+                return false;
+            }
+
+            bool allowedScheme = string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)
+                || (string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) && uri.IsLoopback);
+            if (!allowedScheme)
+            {
+                normalized = string.Empty;
+                return false;
+            }
+
+            normalized = candidate;
+            return true;
+        }
+
+        private static double ClampWidth(double value, double validMin, double clampMin, double clampMax, double fallback)
+        {
+            if (double.IsNaN(value) || double.IsInfinity(value) || value < validMin)
+            {
+                return fallback;
+            }
+            return Math.Min(Math.Max(value, clampMin), clampMax);
+        }
 
         private void WriteLog(string level, string message)
         {
@@ -161,36 +228,40 @@ namespace PrintWork.Core.Services
             }
         }
 
-        private static string NormalizeBaseUrl(string? raw)
+        private T LoadJsonOrDefault<T>(string path) where T : class, new()
         {
-            string val = string.IsNullOrWhiteSpace(raw)
-                ? "https://printwork.nas-adver-tt-hq.synology.me"
-                : raw!.Trim();
-            return val.TrimEnd('/');
-        }
-
-        private static T LoadJsonOrDefault<T>(string path) where T : class, new()
-        {
-            if (!File.Exists(path))
+            lock (_fileLock)
             {
-                return new T();
-            }
-            try
-            {
-                string raw = File.ReadAllText(path, Encoding.UTF8);
-                return JsonSerializer.Deserialize<T>(raw, JsonOptions) ?? new T();
-            }
-            catch
-            {
-                return new T();
+                if (!File.Exists(path))
+                {
+                    return new T();
+                }
+                try
+                {
+                    string raw = File.ReadAllText(path, Encoding.UTF8);
+                    return JsonSerializer.Deserialize<T>(raw, JsonOptions) ?? new T();
+                }
+                catch
+                {
+                    return new T();
+                }
             }
         }
 
         private void WriteJson<T>(string path, T value)
         {
-            Directory.CreateDirectory(BaseDirectory);
-            string json = JsonSerializer.Serialize(value, JsonOptions);
-            File.WriteAllText(path, json, new UTF8Encoding(false));
+            lock (_fileLock)
+            {
+                Directory.CreateDirectory(BaseDirectory);
+                string json = JsonSerializer.Serialize(value, JsonOptions);
+                string tmpPath = $"{path}.tmp.{Guid.NewGuid():N}";
+                File.WriteAllText(tmpPath, json, new UTF8Encoding(false));
+                if (File.Exists(path))
+                {
+                    File.Delete(path);
+                }
+                File.Move(tmpPath, path);
+            }
         }
     }
 }

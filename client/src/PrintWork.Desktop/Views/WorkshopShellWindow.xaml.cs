@@ -19,6 +19,8 @@ namespace PrintWork.Desktop.Views
         private readonly SseEventListener _events;
         private readonly App _app;
         private readonly Func<Task> _onLogout;
+        private readonly IDisposable _gridPersistence;
+        private bool _suppressSelectionChanged;
 
         public WorkshopShellWindow(
             WorkshopShellViewModel vm,
@@ -37,7 +39,7 @@ namespace PrintWork.Desktop.Views
             DataContext = vm;
             VersionText.Text = $"v{apiClient.ClientVersion}";
 
-            DataGridColumnPersistence.Attach(WorkshopOrdersGrid, "workshop", configStore);
+            _gridPersistence = DataGridColumnPersistence.Attach(WorkshopOrdersGrid, "workshop", configStore);
             ApplyDetailDrawerVisibility();
             _vm.PropertyChanged += OnViewModelPropertyChanged;
             _vm.UrgentAlertArrived += OnUrgentAlertArrived;
@@ -102,22 +104,54 @@ namespace PrintWork.Desktop.Views
 
         private void OnServerEventReceived(object? sender, ServerEventMessage ev)
         {
-            Dispatcher.Invoke(async () => await _vm.HandleServerEventAsync(ev));
+            Dispatcher.BeginInvoke(new Action(async () =>
+            {
+                try
+                {
+                    await _vm.HandleServerEventAsync(ev);
+                }
+                catch (Exception ex)
+                {
+                    _configStore.LogWarning($"Workshop event refresh error: {ex.Message}");
+                }
+            }));
         }
 
         private void OnFallbackPollRequested(object? sender, EventArgs e)
         {
-            Dispatcher.Invoke(async () => await _vm.RefreshQueueAsync());
+            Dispatcher.BeginInvoke(new Action(async () =>
+            {
+                try
+                {
+                    await _vm.RefreshQueueAsync();
+                }
+                catch (Exception ex)
+                {
+                    _configStore.LogWarning($"Workshop fallback poll error: {ex.Message}");
+                }
+            }));
         }
 
         private async void OnOrderSelectionChanged(object sender, SelectionChangedEventArgs e)
         {
-            await _vm.SelectOrderAndMarkSeenAsync(WorkshopOrdersGrid.SelectedItem as OrderRowItem);
+            if (_suppressSelectionChanged)
+            {
+                return;
+            }
+            _suppressSelectionChanged = true;
+            try
+            {
+                await _vm.SelectOrderAndMarkSeenAsync(WorkshopOrdersGrid.SelectedItem as OrderRowItem);
+            }
+            finally
+            {
+                _suppressSelectionChanged = false;
+            }
         }
 
-        private void OnOpenFileClick(object sender, RoutedEventArgs e)
+        private async void OnOpenFileClick(object sender, RoutedEventArgs e)
         {
-            _vm.OpenSelectedFile();
+            await _vm.OpenSelectedFileAsync();
         }
 
         private async void OnCompleteOneClick(object sender, RoutedEventArgs e)
@@ -142,6 +176,7 @@ namespace PrintWork.Desktop.Views
 
         private void OnWindowClosed(object? sender, EventArgs e)
         {
+            _gridPersistence.Dispose();
             _vm.PropertyChanged -= OnViewModelPropertyChanged;
             _vm.UrgentAlertArrived -= OnUrgentAlertArrived;
             _events.ConnectionStateChanged -= OnConnectionStateChanged;

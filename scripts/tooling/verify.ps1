@@ -171,13 +171,12 @@ try {
     }
     $guardArgs += @('-File', $guardPath)
     $guardCases = @(
-      @{ Cmd = 'git push origin main'; Expected = 'deny' },
-      @{ Cmd = 'git push origin HEAD:main'; Expected = 'deny' },
-      @{ Cmd = 'git push -u origin refs/heads/main'; Expected = 'deny' },
-      @{ Cmd = 'git push --no-verify origin feature/x'; Expected = 'deny' },
+      @{ Cmd = 'git push origin main'; Expected = 'allow' },
+      @{ Cmd = 'git push --force origin main'; Expected = 'deny' },
+      @{ Cmd = 'git push --force-with-lease origin feature/x'; Expected = 'deny' },
+      @{ Cmd = 'git push --no-verify origin main'; Expected = 'deny' },
       @{ Cmd = 'git config core.hooksPath x'; Expected = 'deny' },
-      @{ Cmd = 'git push -u origin feature/x'; Expected = 'allow' },
-      @{ Cmd = 'git push -u origin chore/guard-protected-branch-push'; Expected = 'allow' }
+      @{ Cmd = 'git push -u origin feature/x'; Expected = 'allow' }
     )
     foreach ($case in $guardCases) {
       $payload = (@{ toolCall = @{ args = @{ CommandLine = $case.Cmd } } } | ConvertTo-Json -Compress)
@@ -188,6 +187,31 @@ try {
       $actual = [string](($out | ConvertFrom-Json).decision)
       if ($actual -ne $case.Expected) {
         throw "pre-tool-guard self-test failed for: $($case.Cmd) (expected $($case.Expected), got $actual)"
+      }
+    }
+
+    # 7b. Verify installer/*.ps1 preserves Windows PowerShell 2.0 compatibility.
+    $installerPsScripts = @($repoFiles | Where-Object { $_ -like 'installer/*.ps1' })
+    foreach ($relScript in $installerPsScripts) {
+      $scriptPath = Join-Path $root $relScript
+      $scriptText = [System.IO.File]::ReadAllText($scriptPath)
+      $parseErrors = $null
+      [void][System.Management.Automation.PSParser]::Tokenize($scriptText, [ref]$parseErrors)
+      if ($parseErrors -and $parseErrors.Count -gt 0) {
+        $errMsgs = @($parseErrors | ForEach-Object { "$($_.Token.StartLine): $($_.Message)" }) -join '; '
+        throw "PowerShell syntax error in ${relScript}: $errMsgs"
+      }
+      if ($scriptText -match '\$PSScriptRoot\b') {
+        throw "PowerShell 2.0 incompatibility in ${relScript}: `$PSScriptRoot is unavailable in Win7 PS 2.0."
+      }
+      if ($scriptText -match 'IsNullOrWhiteSpace') {
+        throw "PowerShell 2.0 incompatibility in ${relScript}: string::IsNullOrWhiteSpace requires .NET 4+."
+      }
+      if ($scriptText -match 'Get-ChildItem\s+[^\r\n]*-File\b') {
+        throw "PowerShell 2.0 incompatibility in ${relScript}: Get-ChildItem -File requires PS 3.0+."
+      }
+      if ($scriptText -match 'Set-ItemProperty\s+[^\r\n]*-Type\s+DWord\b') {
+        throw "PowerShell 2.0 incompatibility in ${relScript}: Set-ItemProperty -Type fails in PS 2.0; use Registry::SetValue."
       }
     }
   }

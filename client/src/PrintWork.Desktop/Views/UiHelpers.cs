@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.Globalization;
 using System.Windows;
@@ -37,10 +38,13 @@ namespace PrintWork.Desktop.Views
 
     public static class DataGridColumnPersistence
     {
-        public static void Attach(DataGrid grid, string gridPrefix, LocalConfigStore store)
+        public static IDisposable Attach(DataGrid grid, string gridPrefix, LocalConfigStore store)
         {
             UiPreferences prefs = store.LoadUiPreferences();
-            var dpd = DependencyPropertyDescriptor.FromProperty(DataGridColumn.ActualWidthProperty, typeof(DataGridColumn));
+            DependencyPropertyDescriptor? dpd = DependencyPropertyDescriptor.FromProperty(
+                DataGridColumn.ActualWidthProperty,
+                typeof(DataGridColumn));
+            var handlers = new List<(DataGridColumn Column, EventHandler Handler)>();
 
             for (int i = 0; i < grid.Columns.Count; i++)
             {
@@ -53,16 +57,40 @@ namespace PrintWork.Desktop.Views
 
                 if (dpd is not null)
                 {
-                    dpd.AddValueChanged(col, (_, _) =>
+                    EventHandler handler = (_, _) =>
                     {
                         if (!grid.IsLoaded)
                         {
                             return;
                         }
                         SaveGridWidths(grid, gridPrefix, store);
-                    });
+                    };
+                    dpd.AddValueChanged(col, handler);
+                    handlers.Add((col, handler));
                 }
             }
+
+            void Cleanup()
+            {
+                if (dpd is null)
+                {
+                    return;
+                }
+                foreach ((DataGridColumn column, EventHandler handler) in handlers)
+                {
+                    dpd.RemoveValueChanged(column, handler);
+                }
+                handlers.Clear();
+            }
+
+            RoutedEventHandler? unloaded = null;
+            unloaded = (_, _) =>
+            {
+                grid.Unloaded -= unloaded;
+                Cleanup();
+            };
+            grid.Unloaded += unloaded;
+            return new SubscriptionToken(Cleanup);
         }
 
         public static void SaveGridWidths(DataGrid grid, string gridPrefix, LocalConfigStore store)
@@ -77,6 +105,20 @@ namespace PrintWork.Desktop.Views
                 }
             }
             store.SaveUiPreferences(prefs);
+        }
+
+        private sealed class SubscriptionToken : IDisposable
+        {
+            private Action? _dispose;
+
+            public SubscriptionToken(Action dispose) => _dispose = dispose;
+
+            public void Dispose()
+            {
+                Action? action = _dispose;
+                _dispose = null;
+                action?.Invoke();
+            }
         }
     }
 }

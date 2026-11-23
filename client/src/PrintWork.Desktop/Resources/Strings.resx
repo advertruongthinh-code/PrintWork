@@ -18,16 +18,15 @@
 
   <data name="Login_Title" xml:space="preserve"><value>Đăng nhập PrintWork</value></data>
   <data name="Login_ServerUrl" xml:space="preserve"><value>Địa chỉ máy chủ</value></data>
-  <data name="Login_DeviceKey" xml:space="preserve"><value>Khóa thiết bị</value></data>
-  <data name="Login_DeviceId" xml:space="preserve"><value>Mã thiết bị (tùy chọn)</value></data>
+  <data name="Login_DeviceId" xml:space="preserve"><value>Thiết bị</value></data>
   <data name="Login_Username" xml:space="preserve"><value>Tài khoản AD</value></data>
   <data name="Login_Password" xml:space="preserve"><value>Mật khẩu</value></data>
   <data name="Login_Submit" xml:space="preserve"><value>Đăng nhập</value></data>
-  <data name="Login_ConnectionSetup" xml:space="preserve"><value>Thiết lập kết nối và khóa thiết bị</value></data>
+  <data name="Login_ConnectionSetup" xml:space="preserve"><value>Thiết lập kết nối máy chủ</value></data>
   <data name="Login_SoftUpdateBanner" xml:space="preserve"><value>Đã có phiên bản mới ({0}). Bạn nên cập nhật khi thuận tiện.</value></data>
   <data name="Login_UpdateNow" xml:space="preserve"><value>Cập nhật ngay</value></data>
   <data name="Login_SettingsBtn" xml:space="preserve"><value>Cài đặt</value></data>
-  <data name="Login_RequiredInputs" xml:space="preserve"><value>Vui lòng nhập đủ tài khoản, mật khẩu và khóa thiết bị.</value></data>
+  <data name="Login_RequiredInputs" xml:space="preserve"><value>Vui lòng nhập đầy đủ tài khoản và mật khẩu.</value></data>
 
   <data name="Status_draft" xml:space="preserve"><value>Nháp</value></data>
   <data name="Status_pending" xml:space="preserve"><value>Chờ in</value></data>
@@ -220,6 +219,8 @@
   <data name="Admin_Compatibility" xml:space="preserve"><value>Ma trận tương thích Máy in - Vật liệu</value></data>
   <data name="Admin_RetentionDays" xml:space="preserve"><value>Số ngày giữ tệp trước khi đưa vào #recycle (0 = tắt)</value></data>
   <data name="Admin_Sessions" xml:space="preserve"><value>Quản lý phiên đăng nhập</value></data>
+  <data name="Admin_SessionRole" xml:space="preserve"><value>Vai trò</value></data>
+  <data name="Admin_SessionExpiresAt" xml:space="preserve"><value>Hết hạn</value></data>
   <data name="Admin_RevokeSession" xml:space="preserve"><value>Thu hồi phiên</value></data>
   <data name="Admin_RevokeAllSessions" xml:space="preserve"><value>Thu hồi toàn bộ phiên</value></data>
   <data name="Admin_PrinterCode" xml:space="preserve"><value>Mã máy in (ASCII)</value></data>

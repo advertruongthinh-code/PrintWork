@@ -57,6 +57,7 @@ namespace PrintWork.Core.ViewModels
         private string _newPostProcessName = string.Empty;
         private PrinterRecord? _selectedCompatPrinter;
         private string _fileRetentionDaysText = "14";
+        private bool _isLoadingAdminData;
 
         public AdminCatalogViewModel(ApiClient apiClient, ILocalizationProvider loc)
         {
@@ -65,6 +66,8 @@ namespace PrintWork.Core.ViewModels
         }
 
         public event EventHandler? CatalogsUpdated;
+
+        public bool IsLoadingAdminData => _isLoadingAdminData;
 
         public ObservableCollection<PrinterRecord> Printers { get; } = new();
         public ObservableCollection<SimpleCatalogRecord> Materials { get; } = new();
@@ -140,6 +143,7 @@ namespace PrintWork.Core.ViewModels
         public async Task LoadAdminDataAsync(CancellationToken ct = default)
         {
             IsBusy = true;
+            _isLoadingAdminData = true;
             StatusMessage = string.Empty;
             try
             {
@@ -193,6 +197,7 @@ namespace PrintWork.Core.ViewModels
             }
             finally
             {
+                _isLoadingAdminData = false;
                 IsBusy = false;
             }
         }

@@ -4,7 +4,13 @@ services:
     image: printwork-server:${APP_VERSION:?APP_VERSION must be pinned}
     user: "${PRINTWORK_UID:?PRINTWORK_UID must be set}:${PRINTWORK_GID:?PRINTWORK_GID must be set}"
     restart: unless-stopped
+    init: true
     mem_limit: 512m
+    pids_limit: 256
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     network_mode: host
     extra_hosts:
       - "NAS.adver-tt.local:127.0.0.1"

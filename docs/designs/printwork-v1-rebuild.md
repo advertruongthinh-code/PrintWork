@@ -533,15 +533,14 @@ Toàn bộ API dùng JSON UTF-8, gắn bearer token sau đăng nhập và sử d
 * **Loại / Phạm vi:** Hướng dẫn tổng quan và vận hành repository.
 * **Thay đổi & Lý do:** Bổ sung hướng dẫn build/test cho máy chủ Rust (`cargo`) và client WPF (`.NET Framework 4.8`), quy trình triển khai Docker + tạo `/volume1/Setup/PrintWork/config/krb5.conf` + `DEVICE_KEYS_FILE` + đồng bộ cặp `.exe` và `release-manifest.json` lên `/updates` của `DS923+`, hướng dẫn bật Hyper Backup mã hóa phía máy khách lên Google Drive, và cập nhật bảng liên kết living specs v1.0.
 
-##### 10. `.github/workflows/ci.yml` (`Create`) và `.github/workflows/security-weekly.yml` (`Create`)
-* **Loại / Phạm vi:** GitHub Actions Continuous Integration & quét bảo mật định kỳ.
+##### 10. `.github/workflows/ci.yml` (`Create`)
+* **Loại / Phạm vi:** GitHub Actions Continuous Integration gọn nhẹ theo luồng Trunk-Based.
 * **Thay đổi & Lý do:**
-  * `ci.yml` chạy trên mọi Pull Request và push vào `main`: job `repo-and-security` chạy `verify.ps1 -Scope Repo`, chặn bỏ qua ngầm cấu trúc thư mục, quét bí mật `gitleaks` và kiểm cú pháp workflow bằng `actionlint`; kích hoạt theo vùng thay đổi các job `server-linux` (`verify.ps1 -Scope Server`), `docker-smoke` (build `deploy/Dockerfile` và gọi `/api/health`), `client-windows` (`verify.ps1 -Scope Client`) và `installer-dryrun` (biên dịch thử Inno Setup x64 không ký); gộp vào check bắt buộc duy nhất **`CI Gate`** để khóa Ruleset nhánh `main`.
-  * `security-weekly.yml` chạy hằng tuần (03:00 thứ Hai giờ Việt Nam) và bấm tay: quét toàn lịch sử Git bằng `gitleaks`, kiểm lỗ hổng `cargo audit` và `dotnet list package --vulnerable`.
+  * `ci.yml` chạy trên mọi push lên `main` và Pull Request: job `repo-and-security` chạy `verify.ps1 -Scope Repo`, quét bí mật `gitleaks` và kiểm cú pháp workflow bằng `actionlint`; kích hoạt theo vùng thay đổi các job Linux `server-linux` (`verify.ps1 -Scope Server`) và `docker-smoke` (build `deploy/Dockerfile` và gọi `/api/health`); gộp vào check **`CI Gate`**. Client WPF Windows được kiểm bằng `verify.ps1` và `ui-smoke.ps1` cục bộ trước khi push `main`, và đóng gói/ký ở release tag.
 
 ##### 11. `.github/workflows/release.yml` (`Create`) và `.github/release-checklist.md` (`Create`)
 * **Loại / Phạm vi:** GitHub Actions Release Pipeline và mẫu checklist phát hành tiếng Việt.
-* **Thay đổi & Lý do:** Kích hoạt khi gắn Git tag `vX.Y.Z`: đối chiếu khớp `VERSION` và cấm bỏ qua ngầm mọi thành phần (`Cargo.toml`, `deploy/Dockerfile`, `client/PrintWork.sln`, `installer/printwork-per-user.iss`, `TrustedUpdateKeys.cs`); quét bí mật `gitleaks`, `cargo audit` và lỗ hổng NuGet; build Docker image `printwork-server:X.Y.Z` và smoke test `/api/health` trước khi đóng gói `.tar.gz`; biên dịch bộ cài Inno Setup x64, kiểm tra `min_supported_version <= latest_version`, tính `SHA-256`, ký `"{latest_version}:{sha256_lowercase}"` bằng `PRINTWORK_SIGNING_PRIVATE_KEY` rồi **tự đối chiếu chữ ký `RSA-SHA256` với khóa công khai ghim trong `TrustedUpdateKeys.cs`**; cuối cùng xuất `release-manifest.json` và GitHub Release kèm nội dung tiếng Việt từ `.github/release-checklist.md` để vận hành tự triển khai lên `DS923+`.
+* **Thay đổi & Lý do:** Kích hoạt khi gắn Git tag `vX.Y.Z`: đối chiếu khớp `VERSION` và cấm bỏ qua ngầm mọi thành phần (`Cargo.toml`, `deploy/Dockerfile`, `client/PrintWork.sln`, `installer/printwork-per-user.iss`, `TrustedUpdateKeys.cs`); quét bí mật `gitleaks`, `cargo audit` và lỗ hổng NuGet; build Docker image `printwork-server:X.Y.Z` và smoke test `/api/health` trước khi đóng gói `.tar.gz`; biên dịch bộ cài Inno Setup x64 ở bước sạch, sau đó chạy **bước ký cô lập** chỉ nạp `PRINTWORK_SIGNING_PRIVATE_KEY` để kiểm tra `min_supported_version <= latest_version`, tính `SHA-256`, ký `"{latest_version}:{sha256_lowercase}"` rồi **tự đối chiếu chữ ký `RSA-SHA256` với khóa công khai ghim trong `TrustedUpdateKeys.cs`**; cuối cùng xuất `release-manifest.json` và GitHub Release kèm nội dung tiếng Việt từ `.github/release-checklist.md` để vận hành tự triển khai lên `DS923+`.
 
 #### Nhóm B — Máy chủ Rust trên `DS923+` (`server/`)
 
@@ -578,7 +577,7 @@ Toàn bộ API dùng JSON UTF-8, gắn bearer token sau đăng nhập và sử d
 ##### 16. `server/src/config.rs` (`Create`)
 * **Loại / Phạm vi:** Nạp và kiểm chứng cấu hình môi trường.
 * **Thay đổi & Lý do:**
-  * Biến bắt buộc: `PUBLIC_LISTEN_ADDR` (mặc định `127.0.0.1:8080`), `DATA_DIR`, `DROPZONE_DIR` (`/mnt/volume1/XuatFile`), `SANXUAT_DIR` (`/mnt/volume1/SanXuat`), `UPDATES_DIR`, `DS923_SMB_HOST` (mặc định `127.0.0.1`), `DS923_SMB_USERNAME` (`printwork-svc`), `DS923_SMB_SECRET_FILE`, `WORKSHOP_TAILSCALE_PROBE_TARGET` (`100.111.97.82`), `WORKSHOP_PROBE_USERNAME` (`printwork-probe`), `WORKSHOP_PROBE_SECRET_FILE`, `DEVICE_KEYS_FILE`, `AD_REALM`, `AD_LDAP_URL` (`ldap://NAS.adver-tt.local:389`), `AD_BASE_DN`, `MIN_SUPPORTED_VERSION` (fallback khi chưa có manifest), `VERSION_FILE`.
+  * Biến bắt buộc: `PUBLIC_LISTEN_ADDR` (mặc định `127.0.0.1:8080`), `DATA_DIR`, `DROPZONE_DIR` (`/mnt/volume1/XuatFile`), `SANXUAT_DIR` (`/mnt/volume1/SanXuat`), `UPDATES_DIR`, `DS923_SMB_HOST` (mặc định `127.0.0.1`), `DS923_SMB_USERNAME` (`printwork-svc`), `DS923_SMB_SECRET_FILE`, `WORKSHOP_TAILSCALE_PROBE_TARGET` (`100.111.97.82`), `WORKSHOP_PROBE_USERNAME` (`printwork-probe`), `WORKSHOP_PROBE_SECRET_FILE`, `AD_REALM`, `AD_LDAP_URL` (`ldap://NAS.adver-tt.local:389`), `AD_BASE_DN`, `MIN_SUPPORTED_VERSION` (fallback khi chưa có manifest), `VERSION_FILE`.
   * Biến có giá trị mặc định: `DROPZONE_STABLE_SECS=5`, `V_CLEANUP_BUFFER_SECS=120`, `NAS_PROBE_INTERVAL_SECS=15`, `NAS_PROBE_TIMEOUT_MS=2000`, `EVENTS_TRANSPORT=sse`.
 
 ##### 17. `server/src/domain.rs` (`Create`)
@@ -596,8 +595,8 @@ Toàn bộ API dùng JSON UTF-8, gắn bearer token sau đăng nhập và sử d
 ##### 20. `server/src/auth.rs` (`Create`)
 * **Loại / Phạm vi:** Xác thực AD/Kerberos và bảo vệ cổng truy cập API.
 * **Thay đổi & Lý do:**
-  * Đọc tĩnh `DEVICE_KEYS_FILE` lúc khởi động (hash `SHA-256` kiểm `X-PrintWork-Device-Key` theo `device_id`); chỉ tin `X-Real-IP` từ TCP loopback `127.0.0.1`; bộ đếm giới hạn tần suất trên RAM `HashMap` (`5` lần sai/`15 phút` -> khóa `15 phút` theo `(ip, username)`).
-  * Thứ tự middleware: (1) kiểm `X-PrintWork-Device-Key` (miễn `/api/health`, `/api/version`) -> (2) cổng `HTTP 426` kiểm `X-PrintWork-Client-Version` đọc `min_supported_version` từ `/updates/release-manifest.json` (miễn `/api/health`, `/api/version`, `/api/updates/:filename`; tạm dừng chặn `426` nếu manifest đang thiếu/lỗi) -> (3) kiểm Bearer session.
+  * Mô hình Zero-Touch Device ID: client tự gửi header tùy chọn `X-PrintWork-Device-Id` (lấy tự động từ tên máy Windows, hợp lệ ASCII `[A-Za-z0-9._-]`, fallback `"unknown"`), không yêu cầu khóa thiết bị thủ công. Chỉ tin `X-Real-IP` từ TCP loopback `127.0.0.1`; giới hạn tần suất hai tầng trên RAM (tối đa `10_000` khóa): khóa toàn cục `5` lần sai/`15 phút` theo `username` (kiểm trước khi gọi KDC để chống khóa tài khoản AD) và `20` lần sai/`15 phút` theo IP.
+  * Thứ tự middleware: (1) cổng `HTTP 426` kiểm `X-PrintWork-Client-Version` đọc `min_supported_version` từ `/updates/release-manifest.json` hoặc fallback `VERSION_FILE`/`MIN_SUPPORTED_VERSION` khi manifest thiếu/lỗi (miễn `/api/health`, `/api/version`, `/api/updates/:filename`) -> (2) kiểm Bearer session, `expires_at` và khớp `device_id` khi khả dụng.
   * Cô lập FFI `krb5`/`LDAP GSSAPI` (`MEMORY:<uuid>`, RAII `krb5_cc_destroy`, reset thread-local `gss_krb5_ccache_name(NULL)`, `SASL_NOCANON on`, kết nối `AD_LDAP_URL=ldap://NAS.adver-tt.local:389`, `sAMAccountName`, RFC 4515 escape, trích **OU đầu tiên trong DN** dạng `CN=...,OU=<Role Dept.>,OU=BENTRE,DC=adver-tt,DC=local`) trong `tokio::task::spawn_blocking` sau trait + `#[cfg(target_os = "linux")]` (kèm mock/stub để chạy test trên Windows); ánh xạ rõ lỗi KDC (`423` / `401` / `503`); sinh token băm `SHA-256` (8h/12h), thu hồi 2 chế độ (`:id` hoặc `revoke-all`).
 
 ##### 21. `server/src/files.rs` (`Create`)
@@ -639,7 +638,7 @@ Toàn bộ API dùng JSON UTF-8, gắn bearer token sau đăng nhập và sử d
 
 ##### 29. `deploy/.env.example` (`Create`)
 * **Loại / Phạm vi:** Mẫu cấu hình triển khai (không chứa bí mật).
-* **Thay đổi & Lý do:** Liệt kê danh sách tên biến môi trường mẫu (`PUBLIC_LISTEN_ADDR`, `PRINTWORK_UID`, `PRINTWORK_GID`, `DROPZONE_DIR`, `SANXUAT_DIR`, `DROPZONE_STABLE_SECS`, `DS923_SMB_HOST`, `DS923_SMB_USERNAME`, `DS923_SMB_SECRET_FILE`, `WORKSHOP_TAILSCALE_PROBE_TARGET`, `WORKSHOP_PROBE_USERNAME`, `WORKSHOP_PROBE_SECRET_FILE`, `DEVICE_KEYS_FILE`, `AD_REALM`, `AD_LDAP_URL`, `AD_BASE_DN`, `V_CLEANUP_BUFFER_SECS`, `NAS_PROBE_INTERVAL_SECS`, `NAS_PROBE_TIMEOUT_MS`, `EVENTS_TRANSPORT`, `MIN_SUPPORTED_VERSION`) cho môi trường `DS923+`.
+* **Thay đổi & Lý do:** Liệt kê danh sách tên biến môi trường mẫu (`PUBLIC_LISTEN_ADDR`, `PRINTWORK_UID`, `PRINTWORK_GID`, `DROPZONE_DIR`, `SANXUAT_DIR`, `DROPZONE_STABLE_SECS`, `DS923_SMB_HOST`, `DS923_SMB_USERNAME`, `DS923_SMB_SECRET_FILE`, `WORKSHOP_TAILSCALE_PROBE_TARGET`, `WORKSHOP_PROBE_USERNAME`, `WORKSHOP_PROBE_SECRET_FILE`, `AD_REALM`, `AD_LDAP_URL`, `AD_BASE_DN`, `V_CLEANUP_BUFFER_SECS`, `NAS_PROBE_INTERVAL_SECS`, `NAS_PROBE_TIMEOUT_MS`, `EVENTS_TRANSPORT`, `MIN_SUPPORTED_VERSION`) cho môi trường `DS923+`.
 
 ##### 30. `deploy/scripts/backup-sqlite.sh` (`Create`)
 * **Loại / Phạm vi:** Script sao lưu hằng ngày qua DSM Task Scheduler.
@@ -673,7 +672,7 @@ Toàn bộ API dùng JSON UTF-8, gắn bearer token sau đăng nhập và sử d
 
 ##### 37. `client/src/PrintWork.Core/Services/ApiClient.cs` (`Create`)
 * **Loại / Phạm vi:** Lớp gọi REST API qua HTTPS.
-* **Thay đổi & Lý do:** Ép `ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12` qua Schannel, đặt `ServicePointManager.DefaultConnectionLimit >= 16`, gắn header `X-PrintWork-Device-Key` và `X-PrintWork-Client-Version`, xử lý tập trung `426`, `409`, `422`, `423`, `503`.
+* **Thay đổi & Lý do:** Ép `ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12` qua Schannel, đặt `ServicePointManager.DefaultConnectionLimit >= 16`, gắn header `X-PrintWork-Device-Id` (lấy tự động từ tên máy) và `X-PrintWork-Client-Version`, xử lý tập trung `426`, `409`, `422`, `423`, `503`.
 
 ##### 38. `client/src/PrintWork.Core/Services/SseEventListener.cs` (`Create`)
 * **Loại / Phạm vi:** Dịch vụ nhận tín hiệu thời gian thực phía máy trạm.

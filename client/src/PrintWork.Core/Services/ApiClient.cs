@@ -61,7 +61,10 @@ namespace PrintWork.Core.Services
             _clientVersion = clientVersion;
             _ownsHttp = handler is null;
             _http = handler is null
-                ? new HttpClient { Timeout = TimeSpan.FromSeconds(30) }
+                ? new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }, disposeHandler: true)
+                {
+                    Timeout = TimeSpan.FromSeconds(30),
+                }
                 : new HttpClient(handler, disposeHandler: false) { Timeout = TimeSpan.FromSeconds(30) };
         }
 
@@ -74,6 +77,12 @@ namespace PrintWork.Core.Services
         public void SetBearerToken(string? token)
         {
             _bearerToken = string.IsNullOrWhiteSpace(token) ? null : token!.Trim();
+        }
+
+        public void InvalidateSession(string errorCode)
+        {
+            _bearerToken = null;
+            SessionInvalidated?.Invoke(this, errorCode);
         }
 
         public void Dispose()
@@ -89,6 +98,8 @@ namespace PrintWork.Core.Services
 
         public Task<ReleaseManifestResponse> GetVersionAsync(CancellationToken ct = default)
             => SendAsync<ReleaseManifestResponse>(HttpMethod.Get, "/api/version", null, includeAuth: false, ct);
+
+        private const long MaxUpdateDownloadBytes = 100L * 1024 * 1024;
 
         public async Task DownloadUpdateToFileAsync(
             string downloadUrl,
@@ -106,6 +117,10 @@ namespace PrintWork.Core.Services
             }
 
             long? totalBytes = resp.Content.Headers.ContentLength;
+            if (totalBytes.HasValue && totalBytes.Value > MaxUpdateDownloadBytes)
+            {
+                throw new InvalidDataException("Update installer exceeds 100 MiB safety limit.");
+            }
             string? dir = Path.GetDirectoryName(destinationPath);
             if (!string.IsNullOrWhiteSpace(dir))
             {
@@ -119,8 +134,12 @@ namespace PrintWork.Core.Services
             int read;
             while ((read = await src.ReadAsync(buffer, 0, buffer.Length, ct)) > 0)
             {
-                await dst.WriteAsync(buffer, 0, read, ct);
                 copied += read;
+                if (copied > MaxUpdateDownloadBytes)
+                {
+                    throw new InvalidDataException("Update installer exceeds 100 MiB safety limit.");
+                }
+                await dst.WriteAsync(buffer, 0, read, ct);
                 if (totalBytes.HasValue && totalBytes.Value > 0)
                 {
                     progress?.Report((double)copied / totalBytes.Value);
@@ -403,10 +422,6 @@ namespace PrintWork.Core.Services
             var req = new HttpRequestMessage(method, fullUrl);
 
             req.Headers.TryAddWithoutValidation("X-PrintWork-Client-Version", _clientVersion);
-            if (!string.IsNullOrWhiteSpace(cfg.DeviceKey))
-            {
-                req.Headers.TryAddWithoutValidation("X-PrintWork-Device-Key", cfg.DeviceKey.Trim());
-            }
             if (!string.IsNullOrWhiteSpace(cfg.DeviceId))
             {
                 req.Headers.TryAddWithoutValidation("X-PrintWork-Device-Id", cfg.DeviceId.Trim());

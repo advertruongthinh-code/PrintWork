@@ -29,7 +29,7 @@ git config core.hooksPath .githooks
 pwsh -File scripts/tooling/verify.ps1
 ```
 
-Lệnh `git config core.hooksPath .githooks` kích hoạt hook `.githooks/pre-push` để chặn đẩy thẳng lên nhánh `main` từ máy làm việc (mọi thay đổi đi qua Pull Request). Có thể truyền tham số `-Scope` (`All`, `Repo`, `Server`, `Client`) để chạy riêng từng phần trên CI Linux hoặc Windows. Gate kiểm chứng đạt khi `verify.ps1` trả về `exit 0`.
+Lệnh `git config core.hooksPath .githooks` kích hoạt hook `.githooks/pre-push` chạy tự động `verify.ps1 -Scope Repo` trước khi push (theo luồng Trunk-Based đẩy trực tiếp lên `main` sau khi mọi kiểm chứng cục bộ đạt xanh). Có thể truyền tham số `-Scope` (`All`, `Repo`, `Server`, `Client`) để chạy riêng từng phần. Riêng kiểm chứng giao diện không cần bật server dùng lệnh `pwsh -File scripts/tooling/ui-smoke.ps1` để xuất ảnh chụp PNG vào `.dev/runs/latest/screenshots/`. Gate kiểm chứng đạt khi `verify.ps1` trả về `exit 0`.
 
 ## Quy ước ngôn ngữ trên GitHub
 

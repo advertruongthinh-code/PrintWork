@@ -13,14 +13,24 @@ namespace PrintWork.Core.Tests
     {
         public LocalSmbCheckResult NextResult { get; set; } = LocalSmbCheckResult.Exists;
         public string? LastOpenedRelPath { get; private set; }
+        public int ProbeCallCount { get; private set; }
 
         public Task<LocalSmbCheckResult> CheckFileExistsAsync(string? relPath, TimeSpan? timeout = null, CancellationToken ct = default)
-            => Task.FromResult(NextResult);
+        {
+            ProbeCallCount++;
+            return Task.FromResult(NextResult);
+        }
 
         public bool OpenInExplorer(string? relPath)
         {
             LastOpenedRelPath = relPath;
             return true;
+        }
+
+        public Task<bool> OpenInExplorerAsync(string? relPath, CancellationToken ct = default)
+        {
+            LastOpenedRelPath = relPath;
+            return Task.FromResult(true);
         }
 
         public string? BuildUncPath(string? relPath) => relPath;
@@ -154,7 +164,7 @@ namespace PrintWork.Core.Tests
                 }
                 if (path == "/api/orders/20/seen")
                 {
-                    return StubHttpHandler.JsonResponse(HttpStatusCode.OK, "{\"order_id\":20,\"file_version\":2,\"seen_at\":1700000001000,\"revision\":3,\"ignored_stale\":false}");
+                    return StubHttpHandler.JsonResponse(HttpStatusCode.OK, "{\"order_id\":20,\"file_version\":2,\"seen_at\":1700000001000,\"revision\":3,\"ignored_stale\":false,\"newly_marked\":true}");
                 }
                 if (path == "/api/orders")
                 {
@@ -218,6 +228,150 @@ namespace PrintWork.Core.Tests
             await admin.SaveRetentionDaysAsync();
             Assert.Single(handler.Requests);
             Assert.Equal("PUT", handler.Requests[0].Method.Method);
+        }
+
+        [Fact]
+        public async Task Office_SelectOrder_DoesNotProbeSmb_ProtectsDirtyEdits_And_DetailPreservesMaterialAndUnitConversion()
+        {
+            using var tmp = new TempDirScope();
+            var store = new LocalConfigStore(tmp.Path);
+            var loc = new TestLocalizationProvider();
+            var smb = new StubSmbProbe();
+
+            const string orderDetailJson = @"{
+              ""order"": {
+                ""id"": 42,
+                ""code"": ""PW-2026-000042"",
+                ""customer_name"": ""Delta Print"",
+                ""assignee_username"": ""coord1"",
+                ""assignee_display_name"": ""Coord One"",
+                ""performer_username"": ""in01"",
+                ""performer_display_name"": ""Op One"",
+                ""printer_id"": 1,
+                ""material_id"": 10,
+                ""width_mm"": 2000,
+                ""height_mm"": 3000,
+                ""quantity"": 2,
+                ""area_mm2"": 12000000,
+                ""dim_unit"": ""mm"",
+                ""area_unit"": ""m2"",
+                ""path_source_type"": ""dropzone"",
+                ""file_rel_path"": ""2026-11-22/PW-2026-000042_v1_banner.tif"",
+                ""file_version"": 1,
+                ""published_at"": 1700000000000,
+                ""status"": ""pending"",
+                ""revision"": 1,
+                ""created_at"": 1700000000000,
+                ""updated_at"": 1700000000000
+              },
+              ""post_process_ids"": [],
+              ""file_versions"": [],
+              ""events"": [],
+              ""nas_status"": { ""ds923"": ""ready"", ""ds918"": ""ready"" }
+            }";
+
+            using var handler = new StubHttpHandler((req, _) =>
+            {
+                string path = req.RequestUri!.AbsolutePath;
+                if (path == "/api/orders/42")
+                {
+                    return StubHttpHandler.JsonResponse(HttpStatusCode.OK, orderDetailJson);
+                }
+                if (path == "/api/reports/monthly")
+                {
+                    return StubHttpHandler.JsonResponse(HttpStatusCode.OK, "{\"year_month\":\"2026-11\",\"live_total_orders\":0,\"live_total_area_mm2\":0,\"reports\":[],\"live_items\":[]}");
+                }
+                return StubHttpHandler.JsonResponse(HttpStatusCode.OK, "{\"items\":[],\"next_cursor\":null}");
+            });
+
+            using var api = new ApiClient(store, "1.0.0", handler);
+            var vm = new OfficeShellViewModel(api, store, smb, loc);
+            vm.SetActor(new ActorInfo { Username = "coord1", DisplayName = "Coord", RoleCode = "coordinator" });
+            vm.Detail.UpdateCatalogs(
+                new[] { new PrinterRecord { Id = 1, Code = "P1", Name = "Taimes", MaxWidthMm = 3200, Active = true } },
+                new[]
+                {
+                    new SimpleCatalogRecord { Id = 10, Name = "Hiflex", Active = true },
+                    new SimpleCatalogRecord { Id = 11, Name = "Decal", Active = true },
+                },
+                Array.Empty<SimpleCatalogRecord>(),
+                new System.Collections.Generic.Dictionary<long, System.Collections.Generic.List<long>>
+                {
+                    [1] = new() { 10 },
+                });
+
+            var rowItem = new OrderRowItem(
+                System.Text.Json.JsonSerializer.Deserialize<OrderListItemResponse>(
+                    "{\"id\":42,\"code\":\"PW-2026-000042\",\"customer_name\":\"Delta Print\",\"assignee_username\":\"coord1\",\"assignee_display_name\":\"Coord One\",\"printer_id\":1,\"material_id\":10,\"width_mm\":2000,\"height_mm\":3000,\"quantity\":2,\"dim_unit\":\"mm\",\"status\":\"pending\",\"revision\":1,\"nas_status\":{\"ds923\":\"ready\",\"ds918\":\"ready\"}}",
+                    ApiClient.JsonOptions)!,
+                loc,
+                false);
+
+            await vm.SelectOrderAsync(rowItem);
+            Assert.Equal(0, smb.ProbeCallCount);
+            Assert.Equal(10L, vm.Detail.SelectedMaterialId);
+            Assert.Single(vm.Detail.CompatibleMaterials);
+            Assert.False(vm.Detail.IsDirty);
+
+            vm.Detail.DimUnit = "m";
+            Assert.Equal("2", vm.Detail.WidthInput);
+            Assert.Equal("3", vm.Detail.HeightInput);
+            Assert.True(vm.Detail.IsDirty);
+
+            // Server change event should not clobber dirty unsaved edits.
+            vm.Detail.CustomerName = "Edited Customer";
+            await vm.HandleServerEventAsync(new ServerEventMessage { Type = "orders_changed", OrderId = 42 });
+            Assert.Equal("Edited Customer", vm.Detail.CustomerName);
+
+            // Empty month clears SelectedReport instead of keeping stale selection.
+            vm.SelectedReport = new MonthlyReportDisplayItem(new MonthlyReportRecord { Id = 99, RevisionNo = 1 }, loc);
+            await vm.LoadMonthlyReportsAsync();
+            Assert.Null(vm.SelectedReport);
+        }
+
+        [Fact]
+        public void LoadDetail_Preserves_SelectedMaterialId_When_TwoWay_Binding_Resets_On_Clear()
+        {
+            var loc = new TestLocalizationProvider();
+            var detailVm = new OrderDetailViewModel(loc);
+            detailVm.UpdateCatalogs(
+                new[] { new PrinterRecord { Id = 1, Code = "P1", Name = "Taimes", MaxWidthMm = 3200, Active = true } },
+                new[] { new SimpleCatalogRecord { Id = 10, Name = "Hiflex 3.2m", Active = true } },
+                Array.Empty<SimpleCatalogRecord>(),
+                new System.Collections.Generic.Dictionary<long, System.Collections.Generic.List<long>>
+                {
+                    [1] = new() { 10 },
+                });
+
+            // Simulate WPF TwoWay Selector resetting SelectedValue to null on CollectionChanged.Reset.
+            detailVm.CompatibleMaterials.CollectionChanged += (_, _) =>
+            {
+                if (detailVm.CompatibleMaterials.Count == 0)
+                {
+                    detailVm.SelectedMaterialId = null;
+                }
+            };
+
+            detailVm.LoadDetail(new OrderDetailResponse
+            {
+                Order = new OrderRecord
+                {
+                    Id = 101,
+                    Code = "PW-2026-000101",
+                    CustomerName = "Acme",
+                    PrinterId = 1,
+                    MaterialId = 10,
+                    WidthMm = 1000,
+                    HeightMm = 2000,
+                    Quantity = 1,
+                    DimUnit = "mm",
+                    Status = "pending",
+                    Revision = 1,
+                },
+            });
+
+            Assert.Equal(10L, detailVm.SelectedMaterialId);
+            Assert.False(detailVm.IsDirty);
         }
     }
 }

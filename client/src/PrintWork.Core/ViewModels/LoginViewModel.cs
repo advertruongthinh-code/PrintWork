@@ -16,8 +16,6 @@ namespace PrintWork.Core.ViewModels
         private readonly ILocalizationProvider _loc;
 
         private string _serverBaseUrl = string.Empty;
-        private string _deviceKey = string.Empty;
-        private string _deviceId = string.Empty;
         private string _username = string.Empty;
         private string _errorMessage = string.Empty;
         private bool _isBusy;
@@ -39,9 +37,7 @@ namespace PrintWork.Core.ViewModels
 
             ClientConfig cfg = _configStore.LoadConfig();
             _serverBaseUrl = cfg.ServerBaseUrl;
-            _deviceKey = cfg.DeviceKey;
-            _deviceId = cfg.DeviceId;
-            _isConnectionExpanded = string.IsNullOrWhiteSpace(cfg.DeviceKey);
+            _isConnectionExpanded = false;
 
             SaveConnectionCommand = new RelayCommand(SaveConnectionConfig);
         }
@@ -55,18 +51,6 @@ namespace PrintWork.Core.ViewModels
         {
             get => _serverBaseUrl;
             set => SetProperty(ref _serverBaseUrl, value);
-        }
-
-        public string DeviceKey
-        {
-            get => _deviceKey;
-            set => SetProperty(ref _deviceKey, value);
-        }
-
-        public string DeviceId
-        {
-            get => _deviceId;
-            set => SetProperty(ref _deviceId, value);
         }
 
         public string Username
@@ -111,8 +95,6 @@ namespace PrintWork.Core.ViewModels
         {
             ClientConfig cfg = _configStore.LoadConfig();
             cfg.ServerBaseUrl = ServerBaseUrl;
-            cfg.DeviceKey = DeviceKey.Trim();
-            cfg.DeviceId = DeviceId.Trim();
             _configStore.SaveConfig(cfg);
             ErrorMessage = string.Empty;
         }
@@ -139,14 +121,28 @@ namespace PrintWork.Core.ViewModels
 
         public async Task<LoginResponse?> LoginAsync(string password, CancellationToken ct = default)
         {
+            if (IsBusy)
+            {
+                return null;
+            }
+
             ErrorMessage = string.Empty;
-            if (string.IsNullOrWhiteSpace(Username) || string.IsNullOrWhiteSpace(password) || string.IsNullOrWhiteSpace(DeviceKey))
+            if (string.IsNullOrWhiteSpace(Username) || string.IsNullOrWhiteSpace(password))
             {
                 ErrorMessage = _loc.Get(LocalizationKeys.LoginRequiredInputs);
                 return null;
             }
 
-            SaveConnectionConfig();
+            try
+            {
+                SaveConnectionConfig();
+            }
+            catch (ArgumentException ex)
+            {
+                ErrorMessage = ex.Message;
+                return null;
+            }
+
             IsBusy = true;
             try
             {

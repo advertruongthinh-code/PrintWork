@@ -3,6 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:iconPacks="http://metro.mahapps.com/winfx/xaml/iconpacks"
         xmlns:res="clr-namespace:PrintWork.Desktop.Resources"
+        Style="{StaticResource PrintWorkWindowStyle}"
         Title="{res:Loc Key=App_Title}"
         Icon="/PrintWork.Desktop;component/Assets/printwork.ico"
         Width="1180"

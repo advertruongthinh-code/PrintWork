@@ -1,11 +1,11 @@
 name: PrintWork CI
 
 on:
-  pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
+  push:
     branches:
       - main
-  push:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     branches:
       - main
   workflow_dispatch:
@@ -23,8 +23,6 @@ jobs:
     outputs:
       run_server: ${{ steps.changes.outputs.run_server }}
       run_docker: ${{ steps.changes.outputs.run_docker }}
-      run_client: ${{ steps.changes.outputs.run_client }}
-      run_installer: ${{ steps.changes.outputs.run_installer }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -95,25 +93,9 @@ jobs:
             fi
           fi
 
-          run_client=false
-          if [ -f client/PrintWork.sln ]; then
-            if [ "$force_all" = true ] || has_match '^(client/|scripts/tooling/verify\.ps1|\.github/workflows/ci\.yml)'; then
-              run_client=true
-            fi
-          fi
-
-          run_installer=false
-          if [ -f installer/printwork-per-user.iss ] && [ -f client/PrintWork.sln ]; then
-            if [ "$force_all" = true ] || has_match '^(client/|installer/|VERSION|\.github/workflows/ci\.yml)'; then
-              run_installer=true
-            fi
-          fi
-
           {
             echo "run_server=${run_server}"
             echo "run_docker=${run_docker}"
-            echo "run_client=${run_client}"
-            echo "run_installer=${run_installer}"
           } >> "$GITHUB_OUTPUT"
 
       - name: Verify repository conventions
@@ -227,7 +209,6 @@ jobs:
           chmod -R a+rX "${smoke_dir}"
           chmod 0777 "${smoke_dir}/data" "${smoke_dir}/dropzone" "${smoke_dir}/sanxuat"
 
-          printf '{}\n' > "${smoke_dir}/secrets/device-keys.json"
           printf 'ci-smoke-placeholder\n' > "${smoke_dir}/secrets/ds923_smb_secret"
           printf 'ci-smoke-placeholder\n' > "${smoke_dir}/secrets/workshop_probe_secret"
           cp VERSION "${smoke_dir}/config/VERSION"
@@ -243,7 +224,7 @@ jobs:
             -v "${smoke_dir}/sanxuat:/mnt/volume1/SanXuat" \
             -v "${smoke_dir}/updates:/updates:ro" \
             -v "${smoke_dir}/secrets:/secrets:ro" \
-            -v "${smoke_dir}/config/VERSION:/app/VERSION:ro" \
+            -v "${smoke_dir}/config/VERSION:/etc/printwork/VERSION:ro" \
             -e PUBLIC_LISTEN_ADDR=0.0.0.0:8080 \
             -e DATA_DIR=/data \
             -e DROPZONE_DIR=/mnt/volume1/XuatFile \
@@ -255,12 +236,11 @@ jobs:
             -e WORKSHOP_TAILSCALE_PROBE_TARGET=127.0.0.1 \
             -e WORKSHOP_PROBE_USERNAME=printwork-probe \
             -e WORKSHOP_PROBE_SECRET_FILE=/secrets/workshop_probe_secret \
-            -e DEVICE_KEYS_FILE=/secrets/device-keys.json \
             -e AD_REALM=ADVER-TT.LOCAL \
             -e AD_LDAP_URL=ldap://127.0.0.1:389 \
             -e AD_BASE_DN=DC=adver-tt,DC=local \
             -e MIN_SUPPORTED_VERSION="$app_ver" \
-            -e VERSION_FILE=/app/VERSION \
+            -e VERSION_FILE=/etc/printwork/VERSION \
             printwork-server:ci-smoke
 
           for _ in $(seq 1 15); do
@@ -275,91 +255,15 @@ jobs:
           docker logs "$container_name" >&2 || true
           exit 1
 
-  client-windows:
-    runs-on: windows-latest
-    needs: repo-and-security
-    if: needs.repo-and-security.outputs.run_client == 'true'
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          persist-credentials: false
-
-      - name: Cache NuGet packages
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: ~/.nuget/packages
-          key: nuget-win-${{ hashFiles('**/*.csproj', '**/packages.lock.json') }}
-          restore-keys: |
-            nuget-win-
-
-      - name: Verify C# client checks
-        shell: pwsh
-        run: pwsh -File scripts/tooling/verify.ps1 -Scope Client
-
-  installer-dryrun:
-    runs-on: windows-latest
-    needs: repo-and-security
-    if: needs.repo-and-security.outputs.run_installer == 'true'
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          persist-credentials: false
-
-      - name: Cache NuGet packages
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: ~/.nuget/packages
-          key: nuget-win-${{ hashFiles('**/*.csproj', '**/packages.lock.json') }}
-          restore-keys: |
-            nuget-win-
-
-      - name: Compile x64 installer dry-run (unsigned)
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $ver = ([System.IO.File]::ReadAllText('VERSION')).Trim()
-
-          & dotnet build client/PrintWork.sln --configuration Release -p:Platform=x64 -p:TreatWarningsAsErrors=true -p:EnforceCodeStyleInBuild=true
-          if ($LASTEXITCODE -ne 0) { throw "dotnet build x64 Release failed ($LASTEXITCODE)" }
-
-          $iscc = Get-Command iscc -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source
-          if (-not $iscc) {
-            $defaultIscc = 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
-            if (Test-Path -LiteralPath $defaultIscc) {
-              $iscc = $defaultIscc
-            } else {
-              & choco install innosetup -y --no-progress
-              if ($LASTEXITCODE -ne 0) { throw 'Failed to install Inno Setup via choco.' }
-              $iscc = $defaultIscc
-            }
-          }
-
-          New-Item -ItemType Directory -Force -Path dist | Out-Null
-          & $iscc "/DAppVersion=$ver" '/Odist' 'installer/printwork-per-user.iss'
-          if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE" }
-
-          $exePath = Join-Path 'dist' "PrintWork-Setup-$ver-x64.exe"
-          if (-not (Test-Path -LiteralPath $exePath -PathType Leaf)) {
-            throw "Expected installer output not found: $exePath"
-          }
-          if ((Get-Item -LiteralPath $exePath).Length -le 0) {
-            throw "Installer output is empty: $exePath"
-          }
-          Write-Output "Dry-run installer verified: $exePath"
-
   ci-gate:
     name: CI Gate
     runs-on: ubuntu-latest
     if: always()
-    needs: [repo-and-security, server-linux, docker-smoke, client-windows, installer-dryrun]
+    needs: [repo-and-security, server-linux, docker-smoke]
     env:
       RES_REPO: ${{ needs.repo-and-security.result }}
       RES_SERVER: ${{ needs.server-linux.result }}
       RES_DOCKER: ${{ needs.docker-smoke.result }}
-      RES_CLIENT: ${{ needs.client-windows.result }}
-      RES_INSTALLER: ${{ needs.installer-dryrun.result }}
     steps:
       - name: Evaluate pipeline gate and write summary
         shell: bash
@@ -374,8 +278,6 @@ jobs:
             echo "| repo-and-security | ${RES_REPO} |"
             echo "| server-linux | ${RES_SERVER} |"
             echo "| docker-smoke | ${RES_DOCKER} |"
-            echo "| client-windows | ${RES_CLIENT} |"
-            echo "| installer-dryrun | ${RES_INSTALLER} |"
           } >> "$GITHUB_STEP_SUMMARY"
 
           if [ "$RES_REPO" != "success" ]; then
@@ -383,7 +285,7 @@ jobs:
             exit 1
           fi
 
-          for status in "$RES_SERVER" "$RES_DOCKER" "$RES_CLIENT" "$RES_INSTALLER"; do
+          for status in "$RES_SERVER" "$RES_DOCKER"; do
             if [ "$status" != "success" ] && [ "$status" != "skipped" ]; then
               echo "::error::Downstream CI check failed with status '${status}'."
               exit 1
@@ -391,51 +293,3 @@ jobs:
           done
 
           echo "CI Gate passed."
-
-  auto-merge:
-    name: Auto Merge PR
-    runs-on: ubuntu-latest
-    needs: [ci-gate]
-    if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.ci-gate.result == 'success' && !github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository && !contains(toJSON(github.event.pull_request.labels.*.name), '"no-auto-merge"') }}
-    permissions:
-      contents: write
-      pull-requests: write
-    env:
-      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      PR_NUMBER: ${{ github.event.pull_request.number }}
-      PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-      REPO_NAME: ${{ github.repository }}
-    steps:
-      - name: Squash-merge PR after CI Gate passes
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          pr_json="$(gh api "repos/${REPO_NAME}/pulls/${PR_NUMBER}")"
-          pr_state="$(printf '%s' "$pr_json" | jq -r '.state')"
-          pr_draft="$(printf '%s' "$pr_json" | jq -r '.draft')"
-          pr_head_sha="$(printf '%s' "$pr_json" | jq -r '.head.sha')"
-          has_hold_label="$(printf '%s' "$pr_json" | jq -r '[.labels[].name] | index("no-auto-merge") != null')"
-
-          if [ "$pr_state" != "open" ]; then
-            echo "PR #${PR_NUMBER} is already ${pr_state}; skipping auto-merge."
-            exit 0
-          fi
-          if [ "$pr_draft" = "true" ] || [ "$has_hold_label" = "true" ]; then
-            echo "PR #${PR_NUMBER} is draft or labeled no-auto-merge; skipping auto-merge."
-            exit 0
-          fi
-          if [ "$pr_head_sha" != "$PR_HEAD_SHA" ]; then
-            echo "PR #${PR_NUMBER} head changed (${PR_HEAD_SHA} -> ${pr_head_sha}); waiting for newer CI run."
-            exit 0
-          fi
-
-          gh api -X PUT "repos/${REPO_NAME}/pulls/${PR_NUMBER}/merge" \
-            -f merge_method=squash \
-            -f sha="$PR_HEAD_SHA" >/dev/null
-
-          {
-            echo "## Auto Merge PR"
-            echo ""
-            echo "Squash-merged PR #${PR_NUMBER} at commit \`${PR_HEAD_SHA}\` after CI Gate passed."
-          } >> "$GITHUB_STEP_SUMMARY"

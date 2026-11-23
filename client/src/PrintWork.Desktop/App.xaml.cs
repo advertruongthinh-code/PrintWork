@@ -48,6 +48,18 @@ namespace PrintWork.Desktop
             Thread.CurrentThread.CurrentCulture = vi;
             Thread.CurrentThread.CurrentUICulture = vi;
 
+            int smokeIdx = Array.FindIndex(e.Args, a => string.Equals(a, "--ui-smoke", StringComparison.OrdinalIgnoreCase));
+            if (smokeIdx >= 0)
+            {
+                string outDir = (smokeIdx + 1 < e.Args.Length && !string.IsNullOrWhiteSpace(e.Args[smokeIdx + 1]))
+                    ? e.Args[smokeIdx + 1]
+                    : Path.Combine(AppContext.BaseDirectory, "ui-smoke-out");
+                int code = SmokeScreenshotRunner.Run(this, outDir);
+                Shutdown(code);
+                Environment.Exit(code);
+                return;
+            }
+
             _singleInstanceMutex = new Mutex(initiallyOwned: true, SingleInstanceMutexName, out bool createdNew);
             if (!createdNew)
             {
@@ -73,14 +85,14 @@ namespace PrintWork.Desktop
             _smbProbe = new LocalSmbProbe(_configStore);
             _eventListener = new SseEventListener(_configStore, _apiClient);
 
-            _apiClient.UpgradeRequired += (_, _) => Dispatcher.Invoke(() => OpenUpdateGate(null));
-            _eventListener.UpgradeRequired += (_, _) => Dispatcher.Invoke(() => OpenUpdateGate(null));
-            _apiClient.SessionInvalidated += (_, _) => Dispatcher.Invoke(HandleSessionInvalidated);
+            _apiClient.UpgradeRequired += (_, _) => Dispatcher.BeginInvoke(new Action(() => OpenUpdateGate(null)));
+            _eventListener.UpgradeRequired += (_, _) => Dispatcher.BeginInvoke(new Action(() => OpenUpdateGate(null)));
+            _apiClient.SessionInvalidated += (_, _) => Dispatcher.BeginInvoke(new Action(HandleSessionInvalidated));
             _eventListener.EventReceived += (_, ev) =>
             {
                 if (string.Equals(ev.Type, "session_revoked", StringComparison.Ordinal))
                 {
-                    Dispatcher.Invoke(HandleSessionInvalidated);
+                    Dispatcher.BeginInvoke(new Action(HandleSessionInvalidated));
                 }
             };
 
@@ -230,21 +242,28 @@ namespace PrintWork.Desktop
             }
 
             ILocalizationProvider loc = DesktopLocalizationProvider.Instance;
-            if (string.Equals(actor.RoleCode, "operator", StringComparison.Ordinal))
+            try
             {
-                var vm = new WorkshopShellViewModel(_apiClient, _configStore, _smbProbe, loc);
-                var win = new WorkshopShellWindow(vm, _apiClient, _configStore, _eventListener, this, LogoutToLogin);
-                SwapActiveWindow(win, showWindow: true);
-                _eventListener.Start();
-                await vm.InitializeAsync(actor);
+                if (string.Equals(actor.RoleCode, "operator", StringComparison.Ordinal))
+                {
+                    var vm = new WorkshopShellViewModel(_apiClient, _configStore, _smbProbe, loc);
+                    var win = new WorkshopShellWindow(vm, _apiClient, _configStore, _eventListener, this, LogoutToLogin);
+                    SwapActiveWindow(win, showWindow: true);
+                    _eventListener.Start();
+                    await vm.InitializeAsync(actor);
+                }
+                else
+                {
+                    var vm = new OfficeShellViewModel(_apiClient, _configStore, _smbProbe, loc);
+                    var win = new OfficeShellWindow(vm, _apiClient, _configStore, _eventListener, this, LogoutToLogin);
+                    SwapActiveWindow(win, showWindow: true);
+                    _eventListener.Start();
+                    await vm.InitializeAsync(actor);
+                }
             }
-            else
+            catch (Exception ex)
             {
-                var vm = new OfficeShellViewModel(_apiClient, _configStore, _smbProbe, loc);
-                var win = new OfficeShellWindow(vm, _apiClient, _configStore, _eventListener, this, LogoutToLogin);
-                SwapActiveWindow(win, showWindow: true);
-                _eventListener.Start();
-                await vm.InitializeAsync(actor);
+                _configStore.LogError($"Failed to open workspace shell: {ex.Message}");
             }
         }
 
