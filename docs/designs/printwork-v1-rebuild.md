@@ -59,9 +59,9 @@ Quy trình hiện tại qua Zalo và bản thiết kế v0 còn 5 điểm nghẽ
 
 * **Nhiều tệp hoặc nhiều nhân viên in trong một lệnh:** Không gom nhiều tệp vào cùng một mã lệnh. Khi một khách có N tệp, Điều phối viên tách thành N lệnh `1-1` từ `Dropzone` hoặc dùng thao tác `Nhân bản`.
 * **Các phân hệ đã cắt gọn từ v0:** Dời `Đóng sổ` nén lưu trữ lịch sử (`Archive ZIP`), bộ lập lịch tự chốt tháng, xuất CSV, WebSocket delta-replay và các bảng CRUD danh mục lý do ra khỏi v1.0.
-* **Thư viện giao diện phụ thuộc Win 10/11 và thiết kế lại giao diện v1.x:** Bản v1.0 không dùng engine docking ngoài, thư viện giao diện tăng tải bộ nhớ trên Windows 7 SP1, cơ chế xoay 3 vị trí hay `Lưới thẻ` tại xưởng. Đợt thiết kế lại giao diện thực hiện ở v1.x trên nền ranh giới MVVM/XAML đã chuẩn bị.
+* **Thư viện giao diện phụ thuộc Win 10/11 và engine docking ngoài:** Không dùng `BlurWindow`/Acrylic hay thư viện phụ thuộc Win 10/11 gây lỗi trên Windows 7 SP1, không dùng engine docking rời (`AvalonDock`) hay `Lưới thẻ` tại xưởng. Đợt đại tu UI/UX v1.x triển khai trên nền MVVM/XAML đã chuẩn bị với bộ `HandyControl` (bỏ `BlurWindow`), `gong-wpf-dragdrop`, `OxyPlot.Wpf` và `MahApps.Metro.IconPacks.Lucide`, giữ ngưỡng RAM máy trạm `< 150 MiB`.
 * **Tích hợp phần mềm RIP hoặc đọc nội dung tệp ảnh:** Không giải mã tệp đồ họa để đọc pixel, DPI hay khổ in bên trong tệp; không kết nối trực tiếp PrintExp hay PMS.
-* **Nghiệp vụ kế toán, nhân sự và lập lịch sản xuất:** Không tính lương/đơn giá, chấm công, hao hụt vật tư, tốc độ máy in, lập lịch/chèn hàng đợi tự động hay biểu đồ phân tích.
+* **Nghiệp vụ kế toán, nhân sự và lập lịch sản xuất:** Không tính lương/đơn giá, chấm công, hao hụt vật tư, tốc độ máy in hay lập lịch/chèn hàng đợi tự động; riêng tab Báo cáo tháng hiển thị thẻ KPI và 2 biểu đồ cột ngang tổng hợp phía client theo thợ in và máy in (không đổi hợp đồng API).
 * **Hạ tầng và vai trò ngoài biên đã chốt:** Không cài máy chủ hay SQLite lên `DS918+`; không bắt buộc cài Tailscale ở máy tính xưởng; không dựng Web GUI quản trị trên máy chủ; không thêm tài khoản đăng nhập cho Thiết kế; không hỗ trợ đa ngôn ngữ giao diện ngoài tiếng Việt.
 
 ## Câu hỏi mở cần xác nhận qua thí nghiệm thực địa
@@ -732,19 +732,20 @@ Toàn bộ API dùng JSON UTF-8, gắn bearer token sau đăng nhập và sử d
 * **Thay đổi & Lý do:** Ép `CultureInfo.DefaultThreadCurrentCulture` và `CultureInfo.DefaultThreadCurrentUICulture` sang `vi-VN` ngay đầu `OnStartup` (kèm `[assembly: NeutralResourcesLanguage("vi")]` để không lỗi trên Windows `en-US`), giới hạn một phiên bản chạy đồng thời bằng named mutex `Local\PrintWorkDesktopSingleInstance`, bật `RenderMode.SoftwareOnly` nếu cấu hình bật kết xuất phần mềm, khởi tạo `ThemeManager`, biểu tượng khay `NotifyIcon` dùng `printwork.ico`, và điều hướng sang màn hình chặn `HTTP 426`.
 
 ##### 47. `client/src/PrintWork.Desktop/Themes/` — `ThemeManager.cs`, `Light.xaml`, `Dark.xaml`, `BaseStyles.xaml` (`Create` — 4 tệp)
-* **Loại / Phạm vi:** Hệ thống giao diện `ResourceDictionary` thuần WPF tách rời.
-* **Thay đổi & Lý do:** Định nghĩa 3 chế độ màu (`Light`, `Dark`, `Auto` đọc Registry `AppsUseLightTheme` trên Win 10/11 và ẩn/chuyển về `Light` trên Win 7 SP1). `Light.xaml` định nghĩa bảng màu tem phiếu/hóa đơn đạt tương phản `>= 4.5:1`: `PaperBg` (`#F7F4EC`), `ReceiptSurface` (`#FFFDF8`), `StubSurface` (`#EFE9DC`), `RuleBorder` (`#D8D1C5`), `InkPrimary` (`#1E1D1A`), `InkMuted` (`#5C5850`), `StampAccent` (`#2E5A88`), `StampAlert` (`#9E3B33`), `StampOk` (`#2D6A4F`).
+* **Loại / Phạm vi:** Hệ thống giao diện `ResourceDictionary` WPF tách rời (đại tu v1.x theo phong cách Notion).
+* **Thay đổi & Lý do:** Định nghĩa 3 chế độ màu (`Light`, `Dark`, `Auto` đọc Registry `AppsUseLightTheme` trên Win 10/11 và ẩn/chuyển về `Light` trên Win 7 SP1). `Light.xaml` dùng bảng màu sáng trung tính hiện đại (`PaperBg` `#F7F8FA`, `ReceiptSurface` `#FFFFFF`, `StubSurface` `#F1F3F5`, `RuleBorder` `#DCE1E7`, `InkPrimary` `#111827`, `InkMuted` `#525C6A`, `StampAccent` `#1D5FA7`, `StampAlert` `#B92B27`, `StampOk` `#1E704B`) và `Dark.xaml` dùng Notion Charcoal (`#191919` / `#202020` / `#262626`) kèm các token chip trạng thái, tất cả đạt tương phản WCAG AA `>= 4.5:1`.
 
 ##### 48. `client/src/PrintWork.Desktop/Resources/Strings.resx` (`Create`)
 * **Loại / Phạm vi:** Tài nguyên gốc trung tính chứa 100% chuỗi giao diện tiếng Việt.
 * **Thay đổi & Lý do:** Tập trung toàn bộ nhãn nút (`Mở tệp`, `Thay tệp`, `Hộp nhận tệp Dropzone`...), tiêu đề cột, tên sheet/cột Excel (`Tổng hợp theo thợ in`, `Chi tiết lệnh`), tên vai trò, nhãn `nas_state`, `reason_code` (`manager_override` + `display_name`) và thông báo lỗi từ `error_code` vào `.resx` để mọi tệp code/XAML thuần ASCII và an toàn trên Windows bản tiếng Anh (`en-US`).
 
-##### 49. `client/src/PrintWork.Desktop/Views/` — `LoginWindow.xaml`, `OfficeShellWindow.xaml`, `WorkshopShellWindow.xaml`, `UpdateGateWindow.xaml`, `ManualOrderDialog.xaml`, `ReasonDialog.xaml`, `ReplaceFileDialog.xaml`, `ChangePrinterDialog.xaml`, `SettingsDialog.xaml` (`Create` — 9 cặp `.xaml`/`.xaml.cs`)
-* **Loại / Phạm vi:** Giao diện XAML thuần WPF cho từng vai trò, hộp thoại thao tác và cổng cập nhật.
+##### 49. `client/src/PrintWork.Desktop/Views/` — `LoginWindow.xaml`, `OfficeShellWindow.xaml`, `WorkshopShellWindow.xaml`, `UpdateGateWindow.xaml`, `ReasonDialog.xaml`, `ReplaceFileDialog.xaml`, `ChangePrinterDialog.xaml`, `SettingsDialog.xaml` (`Create` — các cửa sổ và hộp thoại + `ReportChartBuilder.cs`, `OfficeDragDropHandler.cs`)
+* **Loại / Phạm vi:** Giao diện XAML WPF cho từng vai trò, hộp thoại thao tác và cổng cập nhật.
 * **Thay đổi & Lý do:**
-  * `OfficeShellWindow.xaml` tổ chức `TabControl` gồm 3 tab (`OrdersTab` cho `Lệnh sản xuất`, `MonthlyReportsTab` cho `Báo cáo tháng & Xuất Excel`, `AdminAndSessionsTab` gắn `AdminCatalogViewModel` gồm danh mục, ma trận `printer_materials`, cài đặt `file_retention_days` và thu hồi phiên).
-  * `OrdersTab` và `WorkshopShellWindow.xaml` dùng chung `Grid` + `GridSplitter` + `DataGrid`: mọi cột `DataGrid` co giãn độ rộng, các ngăn phụ (`Dropzone`, `Bộ lọc`, `Chi tiết lệnh`) co giãn bằng `GridSplitter` và đóng mở bằng nút bấm (lưu `ui_prefs.json`), khung bảng lệnh chính luôn cố định (`MinWidth`), đánh dấu màu cảnh báo trên dòng lệnh mới/thay đổi.
-  * 5 hộp thoại modal (`ManualOrderDialog`, `ReasonDialog`, `ReplaceFileDialog`, `ChangePrinterDialog`, `SettingsDialog`) phục vụ tạo lệnh thủ công, nhập lý do, thay tệp, đổi máy in và cài đặt URL/`Device-Key`/chế độ màu/`RenderMode.SoftwareOnly`.
+  * `OfficeShellWindow.xaml` dùng thanh điều hướng trái kiểu Notion trên nền `TabControl` gồm 3 tab (`Lệnh sản xuất`, `Báo cáo tháng & Xuất Excel`, `Danh mục & Thống kê`), dải thẻ KPI, lọc cột kiểu Access qua `TableFilterController`, tìm nhanh `hc:SearchBar`, kéo thả file từ `Dropzone` sang bảng lệnh / chi tiết qua `gong-wpf-dragdrop`, ngăn lịch sử `hc:Drawer` và thanh nút ghim cố định ở đáy chi tiết lệnh.
+  * Tab `Báo cáo tháng & Xuất Excel` tích hợp 4 thẻ KPI và 2 biểu đồ cột ngang `OxyPlot.Wpf` (tổng hợp `m²` phía client theo thợ in và máy in từ danh sách lệnh tháng hiện tại, không thay đổi hợp đồng API).
+  * `WorkshopShellWindow.xaml` bổ sung 4 thẻ KPI ca làm việc, thanh tìm/lọc trạng thái nhanh, lọc cột kiểu Access và thanh nút ghim cố định cho `Mở tệp` và `Hoàn thành` 1 lần bấm.
+  * Dòng thêm mới trong bảng lệnh tạo nháp thủ công. Bốn hộp thoại (`ReasonDialog`, `ReplaceFileDialog`, `ChangePrinterDialog`, `SettingsDialog`) phục vụ nhập lý do, thay tệp, đổi máy in và cài đặt URL/chế độ màu/`RenderMode.SoftwareOnly`.
 
 ##### 50. `client/tests/PrintWork.Core.Tests/` — `PrintWork.Core.Tests.csproj`, `OrderViewModelTests.cs`, `UpdateServiceTests.cs`, `ApiClientVersionGateTests.cs`, `ThemePolicyTests.cs`, `LocalizationContractTests.cs` (`Create` — 6 tệp)
 * **Loại / Phạm vi:** Bộ kiểm thử đơn vị xUnit cho máy trạm (gồm Lớp 3 Kim tự tháp Niềm tin).

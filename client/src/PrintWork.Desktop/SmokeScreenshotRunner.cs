@@ -42,7 +42,6 @@ namespace PrintWork.Desktop
                 var loginVm = new LoginViewModel(api, store, updateSvc, loc)
                 {
                     Username = "dieuphoi01",
-                    IsConnectionExpanded = true,
                 };
                 CaptureWindow(new LoginWindow(loginVm, app), Path.Combine(outDir, "login-light.png"));
 
@@ -52,6 +51,7 @@ namespace PrintWork.Desktop
                 ThemeManager.ApplyTheme(ThemeMode.Light);
                 CaptureWindow(new SettingsDialog(store, updateSvc, _ => { }), Path.Combine(outDir, "settings-light.png"));
 
+                ThemeManager.ApplyTheme(ThemeMode.Light);
                 var officeVm = new OfficeShellViewModel(api, store, smb, loc);
                 WaitWithPump(officeVm.InitializeAsync(actorMgr));
                 if (officeVm.Orders.Count > 0)
@@ -59,29 +59,98 @@ namespace PrintWork.Desktop
                     WaitWithPump(officeVm.SelectOrderAsync(officeVm.Orders[0]));
                 }
 
-                var officeWin = new OfficeShellWindow(officeVm, api, store, events, app, () => Task.CompletedTask);
+                var officeWin = new OfficeShellWindow(officeVm, api, store, events, app, () => Task.CompletedTask)
+                {
+                    Width = 1280,
+                    Height = 984,
+                };
                 ShowOffscreen(officeWin);
                 PumpUi();
                 SaveWindowPng(officeWin, Path.Combine(outDir, "office-orders-light.png"));
 
-                TabControl? tabs = FindVisualChild<TabControl>(officeWin);
-                if (tabs is not null)
-                {
-                    tabs.SelectedIndex = 1;
-                    PumpUi();
-                    SaveWindowPng(officeWin, Path.Combine(outDir, "office-reports-light.png"));
+                TabControl tabs = FindVisualChildByName<TabControl>(officeWin, "OfficeMainTabs")
+                    ?? throw new InvalidOperationException("OfficeMainTabs control not found in OfficeShellWindow.");
+                tabs.SelectedIndex = 1;
+                PumpUi();
+                SaveWindowPng(officeWin, Path.Combine(outDir, "office-reports-light.png"));
 
-                    tabs.SelectedIndex = 2;
-                    PumpUi();
-                    SaveWindowPng(officeWin, Path.Combine(outDir, "office-admin-light.png"));
+                tabs.SelectedIndex = 2;
+                PumpUi();
+                SaveWindowPng(officeWin, Path.Combine(outDir, "office-admin-light.png"));
 
-                    tabs.SelectedIndex = 0;
-                }
+                WaitWithPump(officeVm.CrossStats.LoadStage1Async("2026-11"));
+                TabControl adminSubTabs = FindVisualChildByName<TabControl>(officeWin, "AdminSubTabs")
+                    ?? throw new InvalidOperationException("AdminSubTabs control not found in AdminWorkspaceView.");
+                adminSubTabs.SelectedIndex = 4;
+                PumpUi();
+                SaveWindowPng(officeWin, Path.Combine(outDir, "office-admin-crossstats-light.png"));
 
                 ThemeManager.ApplyTheme(ThemeMode.Dark);
                 PumpUi();
+                SaveWindowPng(officeWin, Path.Combine(outDir, "office-admin-crossstats-dark.png"));
+
+                tabs.SelectedIndex = 0;
+                PumpUi();
                 SaveWindowPng(officeWin, Path.Combine(outDir, "office-orders-dark.png"));
+
+                officeVm.IsDropzoneOpen = false;
+                officeVm.IsDetailOpen = false;
+                officeVm.NewOrderRow.Open();
+                officeVm.NewOrderRow.CustomerName = "Cong ty Minh Hoa";
+                officeVm.NewOrderRow.SelectedPrinterId = 1;
+                officeVm.NewOrderRow.SelectedMaterialId = 10;
+                officeVm.NewOrderRow.PerformerInput = "Tho In 01 (tho01)";
+                officeVm.ClientQuickSearchText = "Truong Thinh";
+                PumpUi();
+                SaveWindowPng(officeWin, Path.Combine(outDir, "office-orders-filtered-newrecord-dark.png"));
+
+                ThemeManager.ApplyTheme(ThemeMode.Light);
+                PumpUi();
+                SaveWindowPng(officeWin, Path.Combine(outDir, "office-orders-filtered-newrecord-light.png"));
+                officeVm.NewOrderRow.CancelAndCollapse();
+                officeVm.ClientQuickSearchText = string.Empty;
+                officeVm.IsDetailOpen = true;
                 officeWin.Close();
+
+                using (var coordHandler = new SmokeHttpHandler(isCoordinator: true))
+                using (var coordApi = new ApiClient(store, "1.0.0-rc.1", coordHandler))
+                using (var coordEvents = new SseEventListener(store, coordApi, coordHandler))
+                {
+                    var actorCoord = new ActorInfo { Username = "dieuphoi01", DisplayName = "Tran Thi Dieu Phoi", RoleCode = "coordinator" };
+                    var coordVm = new OfficeShellViewModel(coordApi, store, smb, loc);
+                    WaitWithPump(coordVm.InitializeAsync(actorCoord));
+                    var coordWin = new OfficeShellWindow(coordVm, coordApi, store, coordEvents, app, () => Task.CompletedTask)
+                    {
+                        Width = 1280,
+                        Height = 984,
+                    };
+                    ShowOffscreen(coordWin);
+                    TabControl coordTabs = FindVisualChildByName<TabControl>(coordWin, "OfficeMainTabs")
+                        ?? throw new InvalidOperationException("OfficeMainTabs control not found in Coordinator window.");
+                    coordTabs.SelectedIndex = 2;
+                    PumpUi();
+                    SaveWindowPng(coordWin, Path.Combine(outDir, "office-admin-coord-readonly-light.png"));
+
+                    ThemeManager.ApplyTheme(ThemeMode.Dark);
+                    PumpUi();
+                    SaveWindowPng(coordWin, Path.Combine(outDir, "office-admin-coord-readonly-dark.png"));
+
+                    TabControl coordSubTabs = FindVisualChildByName<TabControl>(coordWin, "AdminSubTabs")
+                        ?? throw new InvalidOperationException("AdminSubTabs control not found in Coordinator AdminWorkspaceView.");
+                    for (int subIdx = 1; subIdx <= 4; subIdx++)
+                    {
+                        coordSubTabs.SelectedIndex = subIdx;
+                        PumpUi();
+                    }
+                    coordWin.Close();
+
+                    if (coordHandler.ForbiddenAdminCount != 0)
+                    {
+                        throw new InvalidOperationException($"Coordinator triggered {coordHandler.ForbiddenAdminCount} admin API calls.");
+                    }
+                }
+                GC.Collect();
+                GC.WaitForPendingFinalizers();
 
                 ThemeManager.ApplyTheme(ThemeMode.Light);
                 var wsVm = new WorkshopShellViewModel(api, store, smb, loc);
@@ -99,6 +168,15 @@ namespace PrintWork.Desktop
                 ThemeManager.ApplyTheme(ThemeMode.Dark);
                 PumpUi();
                 SaveWindowPng(wsWin, Path.Combine(outDir, "workshop-dark.png"));
+
+                wsWin.Width = 1366;
+                wsWin.Height = 728;
+                PumpUi();
+                SaveWindowPng(wsWin, Path.Combine(outDir, "workshop-1366-dark.png"));
+
+                ThemeManager.ApplyTheme(ThemeMode.Light);
+                PumpUi();
+                SaveWindowPng(wsWin, Path.Combine(outDir, "workshop-1366-light.png"));
                 wsWin.Close();
                 return 0;
             }
@@ -206,17 +284,17 @@ namespace PrintWork.Desktop
             encoder.Save(fs);
         }
 
-        private static T? FindVisualChild<T>(DependencyObject parent) where T : DependencyObject
+        private static T? FindVisualChildByName<T>(DependencyObject parent, string name) where T : FrameworkElement
         {
             int count = VisualTreeHelper.GetChildrenCount(parent);
             for (int i = 0; i < count; i++)
             {
                 DependencyObject child = VisualTreeHelper.GetChild(parent, i);
-                if (child is T typed)
+                if (child is T typed && string.Equals(typed.Name, name, StringComparison.Ordinal))
                 {
                     return typed;
                 }
-                T? nested = FindVisualChild<T>(child);
+                T? nested = FindVisualChildByName<T>(child, name);
                 if (nested is not null)
                 {
                     return nested;
@@ -227,25 +305,58 @@ namespace PrintWork.Desktop
 
         private sealed class SmokeHttpHandler : HttpMessageHandler
         {
+            private const string Order102Json = "{\"id\":102,\"code\":\"PW-2026-000102\",\"customer_name\":\"Cua hang Hoa Mai\",\"assignee_username\":\"dieuphoi01\",\"assignee_display_name\":\"Dieu phoi 01\",\"performer_username\":\"tho01\",\"performer_display_name\":\"Tho In 01\",\"received_date\":\"2026-11-23\",\"printer_id\":2,\"printer_code\":\"WIT\",\"printer_name\":\"WitColor 1.6m\",\"material_id\":11,\"material_name\":\"Decal PP\",\"width_mm\":800,\"height_mm\":1800,\"quantity\":10,\"area_mm2\":14400000,\"dim_unit\":\"cm\",\"area_unit\":\"m2\",\"path_source_type\":\"dropzone\",\"file_rel_path\":\"2026-11-23/PW-2026-000102_v1_standee.tif\",\"file_version\":1,\"published_at\":1795300100000,\"file_published_at\":1795300100000,\"done_at\":1795300200000,\"status\":\"done\",\"seen_at\":1795300200000,\"revision\":3,\"created_at\":1795300100000,\"updated_at\":1795300200000,\"nas_status\":{\"ds923\":\"ready\",\"ds918\":\"syncing\"}}";
+            private const string Order105Json = "{\"id\":105,\"code\":\"PW-2026-000105\",\"customer_name\":\"Sieu thi Thanh Cong\",\"assignee_username\":\"dieuphoi01\",\"assignee_display_name\":\"Dieu phoi 01\",\"performer_username\":\"tho02\",\"performer_display_name\":\"Tho In 02\",\"received_date\":\"2026-11-23\",\"printer_id\":1,\"printer_code\":\"TAIMES\",\"printer_name\":\"Taimes C8 3.2m\",\"material_id\":10,\"material_name\":\"Hiflex 3.2m\",\"width_mm\":3000,\"height_mm\":4000,\"quantity\":3,\"area_mm2\":36000000,\"dim_unit\":\"m\",\"area_unit\":\"m2\",\"path_source_type\":\"dropzone\",\"file_rel_path\":\"2026-11-23/PW-2026-000105_v1_pano.tif\",\"file_version\":1,\"published_at\":1795300150000,\"file_published_at\":1795300150000,\"done_at\":1795300300000,\"status\":\"done\",\"seen_at\":1795300250000,\"revision\":2,\"created_at\":1795300150000,\"updated_at\":1795300300000,\"nas_status\":{\"ds923\":\"ready\",\"ds918\":\"ready\"}}";
+
+            private readonly bool _isCoordinator;
+
+            public SmokeHttpHandler(bool isCoordinator = false)
+            {
+                _isCoordinator = isCoordinator;
+            }
+
+            public int ForbiddenAdminCount { get; private set; }
+
             protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
             {
                 string path = request.RequestUri?.AbsolutePath ?? "/";
-                string json = path switch
+                string query = request.RequestUri?.Query ?? string.Empty;
+
+                if (_isCoordinator && path.StartsWith("/api/admin/", StringComparison.Ordinal))
                 {
-                    "/api/version" => "{\"latest_version\":\"1.0.0\",\"min_supported_version\":\"1.0.0-rc.1\",\"filename\":\"PrintWork-Setup-1.0.0-x64.exe\",\"download_url\":\"/api/updates/PrintWork-Setup-1.0.0-x64.exe\",\"sha256\":\"" + new string('a', 64) + "\",\"signature\":\"SIG\",\"release_notes\":\"Demo\"}",
-                    "/api/dropzone/files" => "{\"items\":[{\"rel_path\":\"Taimes/banner_tet_2026.tif\",\"size_bytes\":52428800,\"modified_at\":1795300000000,\"state\":\"ready\",\"attached_order_code\":null},{\"rel_path\":\"Wit/standee_khai_truong.tif\",\"size_bytes\":18874368,\"modified_at\":1795290000000,\"state\":\"stale_gt_7d\",\"attached_order_code\":null},{\"rel_path\":\"ThietKe01/deleted_by_designer.tif\",\"size_bytes\":0,\"modified_at\":0,\"state\":\"missing\",\"attached_order_code\":null}]}",
-                    "/api/catalogs/printers" => "{\"items\":[{\"id\":1,\"code\":\"TAIMES\",\"name\":\"Taimes C8 3.2m\",\"max_width_mm\":3200,\"active\":true,\"sort_order\":1},{\"id\":2,\"code\":\"WIT\",\"name\":\"WitColor 1.6m\",\"max_width_mm\":1600,\"active\":true,\"sort_order\":2}]}",
-                    "/api/catalogs/materials" => "{\"items\":[{\"id\":10,\"name\":\"Hiflex 3.2m\",\"active\":true,\"sort_order\":1},{\"id\":11,\"name\":\"Decal PP\",\"active\":true,\"sort_order\":2}]}",
-                    "/api/catalogs/post-processes" => "{\"items\":[{\"id\":20,\"name\":\"Can mang\",\"active\":true,\"sort_order\":1},{\"id\":21,\"name\":\"Dong khoen\",\"active\":true,\"sort_order\":2}]}",
-                    "/api/orders" => "{\"items\":[{\"id\":101,\"code\":\"PW-2026-000101\",\"customer_name\":\"Cong ty Truong Thinh\",\"assignee_username\":\"dieuphoi01\",\"assignee_display_name\":\"Dieu phoi 01\",\"performer_username\":\"tho01\",\"performer_display_name\":\"Tho In 01\",\"received_date\":\"2026-11-23\",\"printer_id\":1,\"printer_code\":\"TAIMES\",\"printer_name\":\"Taimes C8 3.2m\",\"material_id\":10,\"material_name\":\"Hiflex 3.2m\",\"width_mm\":3000,\"height_mm\":2000,\"quantity\":4,\"area_mm2\":24000000,\"dim_unit\":\"m\",\"area_unit\":\"m2\",\"path_source_type\":\"dropzone\",\"file_rel_path\":\"2026-11-23/PW-2026-000101_v1_banner.tif\",\"file_version\":1,\"published_at\":1795300000000,\"file_published_at\":1795300000000,\"status\":\"pending\",\"seen_at\":null,\"revision\":2,\"created_at\":1795300000000,\"updated_at\":1795300000000,\"nas_status\":{\"ds923\":\"ready\",\"ds918\":\"ready\"}},{\"id\":102,\"code\":\"PW-2026-000102\",\"customer_name\":\"Cua hang Hoa Mai\",\"assignee_username\":\"dieuphoi01\",\"assignee_display_name\":\"Dieu phoi 01\",\"performer_username\":\"tho01\",\"performer_display_name\":\"Tho In 01\",\"received_date\":\"2026-11-23\",\"printer_id\":2,\"printer_code\":\"WIT\",\"printer_name\":\"WitColor 1.6m\",\"material_id\":11,\"material_name\":\"Decal PP\",\"width_mm\":800,\"height_mm\":1800,\"quantity\":10,\"area_mm2\":14400000,\"dim_unit\":\"cm\",\"area_unit\":\"m2\",\"path_source_type\":\"dropzone\",\"file_rel_path\":\"2026-11-23/PW-2026-000102_v1_standee.tif\",\"file_version\":1,\"published_at\":1795300100000,\"file_published_at\":1795300100000,\"status\":\"done\",\"seen_at\":1795300200000,\"revision\":3,\"created_at\":1795300100000,\"updated_at\":1795300200000,\"nas_status\":{\"ds923\":\"ready\",\"ds918\":\"syncing\"}}],\"next_cursor\":null}",
-                    "/api/orders/101" => "{\"order\":{\"id\":101,\"code\":\"PW-2026-000101\",\"customer_name\":\"Cong ty Truong Thinh\",\"assignee_username\":\"dieuphoi01\",\"assignee_display_name\":\"Dieu phoi 01\",\"performer_username\":\"tho01\",\"performer_display_name\":\"Tho In 01\",\"received_date\":\"2026-11-23\",\"printer_id\":1,\"printer_code\":\"TAIMES\",\"printer_name\":\"Taimes C8 3.2m\",\"material_id\":10,\"material_name\":\"Hiflex 3.2m\",\"width_mm\":3000,\"height_mm\":2000,\"quantity\":4,\"area_mm2\":24000000,\"dim_unit\":\"m\",\"area_unit\":\"m2\",\"path_source_type\":\"dropzone\",\"file_rel_path\":\"2026-11-23/PW-2026-000101_v1_banner.tif\",\"file_version\":1,\"published_at\":1795300000000,\"file_published_at\":1795300000000,\"status\":\"pending\",\"seen_at\":null,\"revision\":2,\"created_at\":1795300000000,\"updated_at\":1795300000000},\"post_process_ids\":[20],\"file_versions\":[{\"version_no\":1,\"file_name\":\"banner_tet.tif\",\"file_rel_path\":\"2026-11-23/PW-2026-000101_v1_banner.tif\",\"published_at\":1795300000000,\"published_by_display_name\":\"Dieu phoi 01\"}],\"events\":[{\"event_type\":\"published\",\"actor_display_name\":\"Dieu phoi 01\",\"created_at\":1795300000000}],\"nas_status\":{\"ds923\":\"ready\",\"ds918\":\"ready\"}}",
-                    "/api/orders/101/seen" => "{\"order_id\":101,\"file_version\":1,\"seen_at\":1795300500000,\"revision\":2,\"ignored_stale\":false,\"newly_marked\":true}",
-                    "/api/reports/monthly" => "{\"year_month\":\"2026-11\",\"live_total_orders\":12,\"live_total_area_mm2\":148500000,\"reports\":[{\"id\":1,\"revision_no\":1,\"created_by_display_name\":\"Quan ly 01\",\"total_orders\":10,\"total_area_mm2\":120000000,\"created_at\":1795250000000,\"has_post_finalize_changes\":true}],\"live_items\":[{\"order_code\":\"PW-2026-000102\",\"customer_name\":\"Cua hang Hoa Mai\",\"performer_display_name\":\"Tho In 01\",\"printer_name\":\"WitColor 1.6m\",\"material_name\":\"Decal PP\",\"width_mm\":800,\"height_mm\":1800,\"quantity\":10,\"area_mm2\":14400000,\"done_at\":1795300200000}]}",
-                    "/api/admin/settings" => "{\"file_retention_days\":14}",
-                    "/api/admin/sessions" => "{\"items\":[{\"id\":1,\"username\":\"quanly01\",\"display_name\":\"Quan ly 01\",\"role_code\":\"manager\",\"device_id\":\"PC-QUANLY-01\",\"created_at\":1795300000000,\"expires_at\":1795343200000,\"revoked_at\":null,\"revoked_by\":null},{\"id\":2,\"username\":\"tho01\",\"display_name\":\"Tho In 01\",\"role_code\":\"operator\",\"device_id\":\"PC-XUONG-01\",\"created_at\":1795300000000,\"expires_at\":1795328800000,\"revoked_at\":null,\"revoked_by\":null}]}",
-                    _ when path.StartsWith("/api/catalogs/printers/", StringComparison.Ordinal) => "{\"material_ids\":[10,11]}",
-                    _ => "{}",
-                };
+                    ForbiddenAdminCount++;
+                    return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Forbidden)
+                    {
+                        Content = new StringContent("{\"error_code\":\"forbidden_role\",\"message\":\"forbidden\"}", Encoding.UTF8, "application/json"),
+                    });
+                }
+
+                string json;
+                if (path == "/api/orders" && query.IndexOf("status=done", StringComparison.Ordinal) >= 0)
+                {
+                    json = "{\"items\":[" + Order102Json + "," + Order105Json + "],\"next_cursor\":null}";
+                }
+                else
+                {
+                    json = path switch
+                    {
+                        "/api/version" => "{\"latest_version\":\"1.0.0\",\"min_supported_version\":\"1.0.0-rc.1\",\"filename\":\"PrintWork-Setup-1.0.0-x64.exe\",\"download_url\":\"/api/updates/PrintWork-Setup-1.0.0-x64.exe\",\"sha256\":\"" + new string('a', 64) + "\",\"signature\":\"SIG\",\"release_notes\":\"Demo\"}",
+                        "/api/dropzone/files" => "{\"items\":[{\"rel_path\":\"Taimes/banner_tet_2026.tif\",\"size_bytes\":52428800,\"modified_at\":1795300000000,\"state\":\"ready\",\"attached_order_code\":null},{\"rel_path\":\"Wit/standee_khai_truong.tif\",\"size_bytes\":18874368,\"modified_at\":1795290000000,\"state\":\"stale_gt_7d\",\"attached_order_code\":null},{\"rel_path\":\"ThietKe01/deleted_by_designer.tif\",\"size_bytes\":0,\"modified_at\":0,\"state\":\"missing\",\"attached_order_code\":null}]}",
+                        "/api/catalogs/printers" => "{\"items\":[{\"id\":1,\"code\":\"TAIMES\",\"name\":\"Taimes C8 3.2m\",\"max_width_mm\":3200,\"active\":true,\"sort_order\":1},{\"id\":2,\"code\":\"WIT\",\"name\":\"WitColor 1.6m\",\"max_width_mm\":1600,\"active\":true,\"sort_order\":2}]}",
+                        "/api/catalogs/materials" => "{\"items\":[{\"id\":10,\"name\":\"Hiflex 3.2m\",\"active\":true,\"sort_order\":1},{\"id\":11,\"name\":\"Decal PP\",\"active\":true,\"sort_order\":2}]}",
+                        "/api/catalogs/post-processes" => "{\"items\":[{\"id\":20,\"name\":\"Can mang\",\"active\":true,\"sort_order\":1},{\"id\":21,\"name\":\"Dong khoen\",\"active\":true,\"sort_order\":2}]}",
+                        "/api/orders" => "{\"items\":[{\"id\":101,\"code\":\"PW-2026-000101\",\"customer_name\":\"Cong ty Truong Thinh\",\"assignee_username\":\"dieuphoi01\",\"assignee_display_name\":\"Dieu phoi 01\",\"performer_username\":\"tho01\",\"performer_display_name\":\"Tho In 01\",\"received_date\":\"2026-11-23\",\"printer_id\":1,\"printer_code\":\"TAIMES\",\"printer_name\":\"Taimes C8 3.2m\",\"material_id\":10,\"material_name\":\"Hiflex 3.2m\",\"width_mm\":3000,\"height_mm\":2000,\"quantity\":4,\"area_mm2\":24000000,\"dim_unit\":\"m\",\"area_unit\":\"m2\",\"path_source_type\":\"dropzone\",\"file_rel_path\":\"2026-11-23/PW-2026-000101_v1_banner.tif\",\"file_version\":1,\"published_at\":1795300000000,\"file_published_at\":1795300000000,\"status\":\"pending\",\"seen_at\":null,\"revision\":2,\"created_at\":1795300000000,\"updated_at\":1795300000000,\"nas_status\":{\"ds923\":\"ready\",\"ds918\":\"ready\"}}," + Order102Json + ",{\"id\":103,\"code\":\"PW-2026-000103\",\"customer_name\":\"Noi that Minh Phat\",\"assignee_username\":\"dieuphoi02\",\"assignee_display_name\":\"Dieu phoi 02\",\"performer_username\":\"tho02\",\"performer_display_name\":\"Tho In 02\",\"received_date\":\"2026-11-23\",\"printer_id\":1,\"printer_code\":\"TAIMES\",\"printer_name\":\"Taimes C8 3.2m\",\"material_id\":10,\"material_name\":\"Hiflex 3.2m\",\"width_mm\":2500,\"height_mm\":4000,\"quantity\":3,\"area_mm2\":30000000,\"dim_unit\":\"m\",\"area_unit\":\"m2\",\"path_source_type\":\"dropzone\",\"file_rel_path\":\"2026-11-23/PW-2026-000103_v2_backdrop.tif\",\"file_version\":2,\"published_at\":1795300150000,\"file_published_at\":1795300150000,\"status\":\"pending\",\"seen_at\":1795300180000,\"revision\":4,\"created_at\":1795300150000,\"updated_at\":1795300180000,\"nas_status\":{\"ds923\":\"ready\",\"ds918\":\"ready\"}},{\"id\":104,\"code\":\"PW-2026-000104\",\"customer_name\":\"Nha hang Bien Xanh\",\"assignee_username\":\"dieuphoi01\",\"assignee_display_name\":\"Dieu phoi 01\",\"performer_username\":\"tho03\",\"performer_display_name\":\"Tho In 03\",\"received_date\":\"2026-11-23\",\"printer_id\":2,\"printer_code\":\"WIT\",\"printer_name\":\"WitColor 1.6m\",\"material_id\":11,\"material_name\":\"Decal PP\",\"width_mm\":1200,\"height_mm\":2000,\"quantity\":2,\"area_mm2\":4800000,\"dim_unit\":\"cm\",\"area_unit\":\"m2\",\"path_source_type\":\"dropzone\",\"file_rel_path\":null,\"file_version\":0,\"published_at\":null,\"file_published_at\":null,\"status\":\"pending\",\"seen_at\":null,\"revision\":1,\"created_at\":1795300200000,\"updated_at\":1795300200000,\"nas_status\":{\"ds923\":\"in_dropzone\",\"ds918\":\"in_dropzone\"}}," + Order105Json + "],\"next_cursor\":null}",
+                        "/api/orders/101" => "{\"order\":{\"id\":101,\"code\":\"PW-2026-000101\",\"customer_name\":\"Cong ty Truong Thinh\",\"assignee_username\":\"dieuphoi01\",\"assignee_display_name\":\"Dieu phoi 01\",\"performer_username\":\"tho01\",\"performer_display_name\":\"Tho In 01\",\"received_date\":\"2026-11-23\",\"printer_id\":1,\"printer_code\":\"TAIMES\",\"printer_name\":\"Taimes C8 3.2m\",\"material_id\":10,\"material_name\":\"Hiflex 3.2m\",\"width_mm\":3000,\"height_mm\":2000,\"quantity\":4,\"area_mm2\":24000000,\"dim_unit\":\"m\",\"area_unit\":\"m2\",\"path_source_type\":\"dropzone\",\"file_rel_path\":\"2026-11-23/PW-2026-000101_v1_banner.tif\",\"file_version\":1,\"published_at\":1795300000000,\"file_published_at\":1795300000000,\"status\":\"pending\",\"seen_at\":null,\"revision\":2,\"created_at\":1795300000000,\"updated_at\":1795300000000},\"post_process_ids\":[20],\"file_versions\":[{\"version_no\":1,\"file_name\":\"banner_tet.tif\",\"file_rel_path\":\"2026-11-23/PW-2026-000101_v1_banner.tif\",\"published_at\":1795300000000,\"published_by_display_name\":\"Dieu phoi 01\"}],\"events\":[{\"event_type\":\"published\",\"actor_display_name\":\"Dieu phoi 01\",\"created_at\":1795300000000}],\"nas_status\":{\"ds923\":\"ready\",\"ds918\":\"ready\"}}",
+                        "/api/orders/102" => "{\"order\":" + Order102Json + ",\"post_process_ids\":[20,21],\"file_versions\":[{\"version_no\":1,\"file_name\":\"standee.tif\",\"file_rel_path\":\"2026-11-23/PW-2026-000102_v1_standee.tif\",\"published_at\":1795300100000,\"published_by_display_name\":\"Dieu phoi 01\"}],\"events\":[],\"nas_status\":{\"ds923\":\"ready\",\"ds918\":\"syncing\"}}",
+                        "/api/orders/105" => "{\"order\":" + Order105Json + ",\"post_process_ids\":[20],\"file_versions\":[{\"version_no\":1,\"file_name\":\"pano.tif\",\"file_rel_path\":\"2026-11-23/PW-2026-000105_v1_pano.tif\",\"published_at\":1795300150000,\"published_by_display_name\":\"Dieu phoi 01\"}],\"events\":[],\"nas_status\":{\"ds923\":\"ready\",\"ds918\":\"ready\"}}",
+                        "/api/orders/101/seen" => "{\"order_id\":101,\"file_version\":1,\"seen_at\":1795300500000,\"revision\":2,\"ignored_stale\":false,\"newly_marked\":true}",
+                        "/api/reports/monthly" => "{\"year_month\":\"2026-11\",\"live_total_orders\":12,\"live_total_area_mm2\":148500000,\"reports\":[{\"id\":1,\"revision_no\":1,\"created_by_display_name\":\"Quan ly 01\",\"total_orders\":10,\"total_area_mm2\":120000000,\"created_at\":1795250000000,\"has_post_finalize_changes\":true}],\"live_items\":[{\"order_code\":\"PW-2026-000102\",\"customer_name\":\"Cua hang Hoa Mai\",\"performer_display_name\":\"Tho In 01\",\"printer_name\":\"WitColor 1.6m\",\"material_name\":\"Decal PP\",\"width_mm\":800,\"height_mm\":1800,\"quantity\":10,\"area_mm2\":14400000,\"done_at\":1795300200000},{\"order_code\":\"PW-2026-000095\",\"customer_name\":\"Sieuthi Thanh Cong\",\"performer_display_name\":\"Tho In 01\",\"printer_name\":\"Taimes C8 3.2m\",\"material_name\":\"Hiflex 3.2m\",\"width_mm\":3000,\"height_mm\":5000,\"quantity\":4,\"area_mm2\":60000000,\"done_at\":1795280200000},{\"order_code\":\"PW-2026-000096\",\"customer_name\":\"Phong kham An Tam\",\"performer_display_name\":\"Tho In 02\",\"printer_name\":\"Taimes C8 3.2m\",\"material_name\":\"Hiflex 3.2m\",\"width_mm\":2500,\"height_mm\":4000,\"quantity\":4,\"area_mm2\":40000000,\"done_at\":1795285200000},{\"order_code\":\"PW-2026-000097\",\"customer_name\":\"Showroom Oto Viet\",\"performer_display_name\":\"Tho In 03\",\"printer_name\":\"WitColor 1.6m\",\"material_name\":\"Decal PP\",\"width_mm\":1500,\"height_mm\":3000,\"quantity\":7,\"area_mm2\":34100000,\"done_at\":1795290200000}]}",
+                        "/api/admin/settings" => "{\"file_retention_days\":14}",
+                        "/api/admin/sessions" => "{\"items\":[{\"id\":1,\"username\":\"quanly01\",\"display_name\":\"Quan ly 01\",\"role_code\":\"manager\",\"device_id\":\"PC-QUANLY-01\",\"created_at\":1795300000000,\"expires_at\":1795343200000,\"revoked_at\":null,\"revoked_by\":null},{\"id\":2,\"username\":\"tho01\",\"display_name\":\"Tho In 01\",\"role_code\":\"operator\",\"device_id\":\"PC-XUONG-01\",\"created_at\":1795300000000,\"expires_at\":1795328800000,\"revoked_at\":null,\"revoked_by\":null}]}",
+                        _ when path.StartsWith("/api/catalogs/printers/", StringComparison.Ordinal) => "{\"material_ids\":[10,11]}",
+                        _ => "{}",
+                    };
+                }
 
                 return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
                 {

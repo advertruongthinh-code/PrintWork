@@ -1,6 +1,7 @@
 [CmdletBinding()]
 param(
-  [string[]]$Scope = @('All')
+  [string[]]$Scope = @('All'),
+  [switch]$SkipUiSmoke
 )
 
 Set-StrictMode -Version Latest
@@ -9,9 +10,9 @@ $ErrorActionPreference = "Stop"
 $allowedScopes = @('All', 'Repo', 'Server', 'Client')
 $normalizedScopes = @(
   $Scope |
-    ForEach-Object { $_ -split ',' } |
-    ForEach-Object { $_.Trim() } |
-    Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
+  ForEach-Object { $_ -split ',' } |
+  ForEach-Object { $_.Trim() } |
+  Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
 )
 if ($normalizedScopes.Count -eq 0) {
   $normalizedScopes = @('All')
@@ -27,6 +28,8 @@ $runServer = ($normalizedScopes -contains 'All') -or ($normalizedScopes -contain
 $runClient = ($normalizedScopes -contains 'All') -or ($normalizedScopes -contains 'Client')
 
 $root = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot "..\..")).Path
+$pwshExe = (Get-Process -Id $PID).Path
+. (Join-Path $PSScriptRoot "compute-fingerprints.ps1")
 
 if ($runRepo) {
   # 1. Verify SQL migrations stay LF so schema checksums match Linux container builds.
@@ -37,7 +40,7 @@ if ($runRepo) {
       $bytes = [System.IO.File]::ReadAllBytes($sql.FullName)
       for ($i = 0; $i -lt ($bytes.Length - 1); $i++) {
         if ($bytes[$i] -eq 13 -and $bytes[$i + 1] -eq 10) {
-          $rel = [System.IO.Path]::GetRelativePath($root, $sql.FullName)
+          $rel = Get-PrintWorkRelativePath -BaseDir $root -FullPath $sql.FullName
           throw "SQL migration contains CRLF line endings: $rel"
         }
       }
@@ -164,22 +167,40 @@ try {
     if (-not (Test-Path -LiteralPath $guardPath -PathType Leaf)) {
       throw "Missing agent safety guard script: .agents/hooks/pre-tool-guard.ps1"
     }
-    $pwshExe = (Get-Process -Id $PID).Path
     $guardArgs = @('-NoProfile')
     if ($env:OS -eq 'Windows_NT') {
       $guardArgs += @('-ExecutionPolicy', 'Bypass')
     }
     $guardArgs += @('-File', $guardPath)
     $guardCases = @(
-      @{ Cmd = 'git push origin main'; Expected = 'allow' },
-      @{ Cmd = 'git push --force origin main'; Expected = 'deny' },
-      @{ Cmd = 'git push --force-with-lease origin feature/x'; Expected = 'deny' },
-      @{ Cmd = 'git push --no-verify origin main'; Expected = 'deny' },
-      @{ Cmd = 'git config core.hooksPath x'; Expected = 'deny' },
-      @{ Cmd = 'git push -u origin feature/x'; Expected = 'allow' }
+      @{ Cmd = 'git push origin main'; Expected = 'allow'; SkipStamp = $true; VerifyFresh = $null; Scopes = $null; SkipUi = $null },
+      @{ Cmd = 'git push --force origin main'; Expected = 'deny'; SkipStamp = $true; VerifyFresh = $null; Scopes = $null; SkipUi = $null },
+      @{ Cmd = 'git -C . push --force origin main'; Expected = 'deny'; SkipStamp = $true; VerifyFresh = $null; Scopes = $null; SkipUi = $null },
+      @{ Cmd = 'git push --force-with-lease origin feature/x'; Expected = 'deny'; SkipStamp = $true; VerifyFresh = $null; Scopes = $null; SkipUi = $null },
+      @{ Cmd = 'git push --no-verify origin main'; Expected = 'deny'; SkipStamp = $true; VerifyFresh = $null; Scopes = $null; SkipUi = $null },
+      @{ Cmd = 'git config core.hooksPath x'; Expected = 'deny'; SkipStamp = $true; VerifyFresh = $null; Scopes = $null; SkipUi = $null },
+      @{ Cmd = 'Get-Content .env'; Expected = 'deny'; SkipStamp = $true; VerifyFresh = $null; Scopes = $null; SkipUi = $null },
+      @{ Cmd = 'Get-Content .env.example'; Expected = 'allow'; SkipStamp = $true; VerifyFresh = $null; Scopes = $null; SkipUi = $null },
+      @{ Cmd = 'git push -u origin feature/x'; Expected = 'allow'; SkipStamp = $true; VerifyFresh = $null; Scopes = $null; SkipUi = $null },
+      @{ Cmd = 'git -C . commit -m "chore: test"'; Expected = 'deny'; SkipStamp = $false; VerifyFresh = $false; Scopes = @('All'); SkipUi = $false },
+      @{ Cmd = 'git -C . commit -m "chore: test"'; Expected = 'deny'; SkipStamp = $false; VerifyFresh = $true; Scopes = @('Repo'); SkipUi = $false },
+      @{ Cmd = 'git -C . commit -m "chore: test"'; Expected = 'allow'; SkipStamp = $false; VerifyFresh = $true; Scopes = @('All'); SkipUi = $false }
     )
     foreach ($case in $guardCases) {
-      $payload = (@{ toolCall = @{ args = @{ CommandLine = $case.Cmd } } } | ConvertTo-Json -Compress)
+      $obj = @{
+        toolCall             = @{ args = @{ CommandLine = $case.Cmd } }
+        skipVerifyStampCheck = [bool]$case.SkipStamp
+      }
+      if ($null -ne $case.VerifyFresh) {
+        $obj['testVerifyFresh'] = [bool]$case.VerifyFresh
+      }
+      if ($null -ne $case.Scopes) {
+        $obj['testScopes'] = @($case.Scopes)
+      }
+      if ($null -ne $case.SkipUi) {
+        $obj['testSkipUiSmoke'] = [bool]$case.SkipUi
+      }
+      $payload = ($obj | ConvertTo-Json -Compress)
       $out = ($payload | & $pwshExe @guardArgs) | Out-String
       if ($LASTEXITCODE -ne 0) {
         throw "pre-tool-guard exited with $LASTEXITCODE for: $($case.Cmd)"
@@ -187,6 +208,233 @@ try {
       $actual = [string](($out | ConvertFrom-Json).decision)
       if ($actual -ne $case.Expected) {
         throw "pre-tool-guard self-test failed for: $($case.Cmd) (expected $($case.Expected), got $actual)"
+      }
+    }
+
+    $stopGatePath = Join-Path $root ".agents\hooks\stop-quality-gate.ps1"
+    if (-not (Test-Path -LiteralPath $stopGatePath -PathType Leaf)) {
+      throw "Missing agent stop quality gate script: .agents/hooks/stop-quality-gate.ps1"
+    }
+    $stopArgs = @('-NoProfile')
+    if ($env:OS -eq 'Windows_NT') {
+      $stopArgs += @('-ExecutionPolicy', 'Bypass')
+    }
+    $stopArgs += @('-File', $stopGatePath)
+    $stopCases = @(
+      @{
+        Name     = 'executionNum 3 breaks loop'
+        Payload  = @{
+          terminationReason  = 'NO_TOOL_CALL'
+          fullyIdle          = $true
+          continuationActive = $true
+          executionNum       = 3
+          testOverride       = @{
+            editedPaths            = @('client/src/PrintWork.Desktop/Views/LoginWindow.xaml')
+            verifyFresh            = $false
+            stampFresh             = $false
+            uiSkillLoaded          = $false
+            readPngAfterLastUiEdit = $false
+            invokedReview          = $false
+          }
+        }
+        Expected = 'allow'
+      },
+      @{
+        Name     = 'executionNum 1 still enforces missing gates'
+        Payload  = @{
+          terminationReason  = 'NO_TOOL_CALL'
+          fullyIdle          = $true
+          continuationActive = $true
+          executionNum       = 1
+          testOverride       = @{
+            editedPaths            = @('client/src/PrintWork.Core/A.cs')
+            verifyFresh            = $true
+            stampFresh             = $true
+            uiSkillLoaded          = $true
+            readPngAfterLastUiEdit = $true
+            invokedReview          = $false
+          }
+        }
+        Expected = 'continue'
+      },
+      @{
+        Name     = 'fullyIdle false allows waiting'
+        Payload  = @{
+          terminationReason  = 'NO_TOOL_CALL'
+          fullyIdle          = $false
+          continuationActive = $false
+          executionNum       = 1
+          testOverride       = @{
+            editedPaths            = @('client/src/PrintWork.Desktop/Views/LoginWindow.xaml')
+            verifyFresh            = $false
+            stampFresh             = $false
+            uiSkillLoaded          = $false
+            readPngAfterLastUiEdit = $false
+            invokedReview          = $false
+          }
+        }
+        Expected = 'allow'
+      },
+      @{
+        Name     = '1-file code edit without verify-stamp blocks stop'
+        Payload  = @{
+          terminationReason  = 'NO_TOOL_CALL'
+          fullyIdle          = $true
+          continuationActive = $false
+          executionNum       = 1
+          testOverride       = @{
+            editedPaths            = @('client/src/PrintWork.Core/A.cs')
+            verifyFresh            = $false
+            stampFresh             = $true
+            uiSkillLoaded          = $true
+            readPngAfterLastUiEdit = $true
+            invokedReview          = $true
+          }
+        }
+        Expected = 'continue'
+      },
+      @{
+        Name     = '1-file product edit without review blocks stop'
+        Payload  = @{
+          terminationReason  = 'NO_TOOL_CALL'
+          fullyIdle          = $true
+          continuationActive = $false
+          executionNum       = 1
+          testOverride       = @{
+            editedPaths            = @('client/src/PrintWork.Core/A.cs')
+            verifyFresh            = $true
+            stampFresh             = $true
+            uiSkillLoaded          = $true
+            readPngAfterLastUiEdit = $true
+            invokedReview          = $false
+          }
+        }
+        Expected = 'continue'
+      },
+      @{
+        Name     = 'desktop ui edit without uiSkillLoaded blocks stop'
+        Payload  = @{
+          terminationReason  = 'NO_TOOL_CALL'
+          fullyIdle          = $true
+          continuationActive = $false
+          executionNum       = 1
+          testOverride       = @{
+            editedPaths            = @('client/src/PrintWork.Desktop/Views/LoginWindow.xaml')
+            verifyFresh            = $true
+            stampFresh             = $true
+            uiSkillLoaded          = $false
+            readPngAfterLastUiEdit = $true
+            invokedReview          = $true
+          }
+        }
+        Expected = 'continue'
+      },
+      @{
+        Name     = 'desktop ui edit without png inspection blocks stop'
+        Payload  = @{
+          terminationReason  = 'NO_TOOL_CALL'
+          fullyIdle          = $true
+          continuationActive = $false
+          executionNum       = 1
+          testOverride       = @{
+            editedPaths            = @('client/src/PrintWork.Desktop/Views/LoginWindow.xaml')
+            verifyFresh            = $true
+            stampFresh             = $true
+            uiSkillLoaded          = $true
+            readPngAfterLastUiEdit = $false
+            invokedReview          = $true
+          }
+        }
+        Expected = 'continue'
+      },
+      @{
+        Name     = 'desktop ui + core edit with all gates satisfied allows stop'
+        Payload  = @{
+          terminationReason  = 'NO_TOOL_CALL'
+          fullyIdle          = $true
+          continuationActive = $false
+          executionNum       = 1
+          testOverride       = @{
+            editedPaths            = @('client/src/PrintWork.Desktop/Views/LoginWindow.xaml', 'client/src/PrintWork.Core/B.cs')
+            verifyFresh            = $true
+            stampFresh             = $true
+            uiSkillLoaded          = $true
+            readPngAfterLastUiEdit = $true
+            invokedReview          = $true
+          }
+        }
+        Expected = 'allow'
+      }
+    )
+    foreach ($case in $stopCases) {
+      $payload = ($case.Payload | ConvertTo-Json -Depth 6 -Compress)
+      $out = ($payload | & $pwshExe @stopArgs) | Out-String
+      if ($LASTEXITCODE -ne 0) {
+        throw "stop-quality-gate exited with $LASTEXITCODE for: $($case.Name)"
+      }
+      $actual = [string](($out | ConvertFrom-Json).decision)
+      if ($actual -ne $case.Expected) {
+        throw "stop-quality-gate self-test failed for: $($case.Name) (expected $($case.Expected), got $actual)"
+      }
+    }
+
+    # Self-test real JSONL transcript parsing (without relying on testOverride).
+    $tempTranscript = Join-Path ([System.IO.Path]::GetTempPath()) ("pw-stop-gate-" + [Guid]::NewGuid().ToString("N") + ".jsonl")
+    try {
+      $jsonlLines = @(
+        (@{ source = 'USER'; content = 'edit ui' } | ConvertTo-Json -Compress -Depth 6),
+        (@{
+          source     = 'MODEL'
+          tool_calls = @(
+            @{ name = 'read_file'; args = @{ Path = (Join-Path $root '.agents\skills\impeccable\SKILL.md') } },
+            @{ name = 'edit_file'; args = @{ Path = (Join-Path $root 'client\src\PrintWork.Desktop\Views\LoginWindow.xaml') } },
+            @{ name = 'invoke_subagent'; args = @{ TypeName = 'code-reviewer' } }
+          )
+        } | ConvertTo-Json -Compress -Depth 6)
+      )
+      [System.IO.File]::WriteAllLines($tempTranscript, $jsonlLines, (New-Object System.Text.UTF8Encoding($false)))
+
+      $txPayload1 = (@{
+        terminationReason    = 'NO_TOOL_CALL'
+        fullyIdle            = $true
+        executionNum         = 1
+        transcriptPath       = $tempTranscript
+        testBypassDiskStamps = $true
+      } | ConvertTo-Json -Compress)
+      $txOut1 = ($txPayload1 | & $pwshExe @stopArgs) | Out-String
+      if ($LASTEXITCODE -ne 0 -or ([string](($txOut1 | ConvertFrom-Json).decision) -ne 'continue')) {
+        throw "stop-quality-gate transcript self-test failed to block missing PNG inspection."
+      }
+
+      $pngReadLine = (@{
+        source     = 'MODEL'
+        tool_calls = @(
+          @{ name = 'read_file'; args = @{ Path = (Join-Path $root '.dev\runs\latest\screenshots\login-light.png') } }
+        )
+      } | ConvertTo-Json -Compress -Depth 6)
+      [System.IO.File]::AppendAllLines($tempTranscript, [string[]]@($pngReadLine), (New-Object System.Text.UTF8Encoding($false)))
+
+      $txOut2 = ($txPayload1 | & $pwshExe @stopArgs) | Out-String
+      if ($LASTEXITCODE -ne 0 -or ([string](($txOut2 | ConvertFrom-Json).decision) -ne 'allow')) {
+        throw "stop-quality-gate transcript self-test failed to allow after PNG inspection."
+      }
+
+      $postReviewEditLine = (@{
+        source     = 'MODEL'
+        tool_calls = @(
+          @{ name = 'edit_file'; args = @{ Path = (Join-Path $root 'client\src\PrintWork.Core\A.cs') } }
+        )
+      } | ConvertTo-Json -Compress -Depth 6)
+      [System.IO.File]::AppendAllLines($tempTranscript, [string[]]@($postReviewEditLine), (New-Object System.Text.UTF8Encoding($false)))
+
+      $txOut3 = ($txPayload1 | & $pwshExe @stopArgs) | Out-String
+      $txResp3 = $txOut3 | ConvertFrom-Json
+      if ($LASTEXITCODE -ne 0 -or ([string]$txResp3.decision -ne 'continue') -or ([string]$txResp3.reason -notmatch 'review')) {
+        throw "stop-quality-gate transcript self-test failed to re-require review after post-review edit."
+      }
+    } finally {
+      if (Test-Path -LiteralPath $tempTranscript -PathType Leaf) {
+        Remove-Item -LiteralPath $tempTranscript -Force -ErrorAction SilentlyContinue
       }
     }
 
@@ -256,7 +504,40 @@ try {
           throw "dotnet test failed for $sln with exit code $LASTEXITCODE."
         }
       }
-    } elseif ($csprojFiles.Count -gt 0) {
+
+      if ((-not $SkipUiSmoke) -and ($env:OS -eq 'Windows_NT') -and ($env:GITHUB_ACTIONS -ne 'true')) {
+        $uiSmokeScript = Join-Path $PSScriptRoot "ui-smoke.ps1"
+        if (Test-Path -LiteralPath $uiSmokeScript -PathType Leaf) {
+          & $pwshExe -NoProfile -File $uiSmokeScript -SkipBuild
+          if ($LASTEXITCODE -ne 0) {
+            throw "ui-smoke.ps1 failed with exit code $LASTEXITCODE."
+          }
+        }
+
+        $auditExe = Join-Path $root 'client/tests/PrintWork.InteractiveAudit/bin/Release/net48/PrintWork.InteractiveAudit.exe'
+        if (Test-Path -LiteralPath $auditExe -PathType Leaf) {
+          $runDir = Join-Path $root ('.dev/runs/' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
+          $auditDir = Join-Path $runDir 'interactive'
+          Write-Output "Client QA evidence: $runDir"
+          $audit = Start-Process -FilePath $auditExe -ArgumentList ('"' + $auditDir + '"') -WindowStyle Hidden -PassThru
+          try {
+            if (-not $audit.WaitForExit(60000)) {
+              try { $audit.Kill() } catch {}
+              throw 'Interactive WPF audit timed out after 60s.'
+            }
+            $report = Join-Path $auditDir 'audit-report.txt'
+            if ($audit.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $report -PathType Leaf)) {
+              throw "Interactive WPF audit failed ($($audit.ExitCode)). See $report"
+            }
+            Write-Output "PASS interactive WPF audit: $report"
+          }
+          finally {
+            $audit.Dispose()
+          }
+        }
+      }
+    }
+    elseif ($csprojFiles.Count -gt 0) {
       foreach ($proj in $csprojFiles) {
         $projPath = Join-Path $root $proj
         & dotnet build $projPath --configuration Release -p:TreatWarningsAsErrors=true -p:EnforceCodeStyleInBuild=true
@@ -273,9 +554,49 @@ try {
       }
     }
   }
-} finally {
+}
+finally {
   Pop-Location
 }
+
+$verifyStampPath = Join-Path $root ".dev\runs\latest\verify-stamp.json"
+$verifyStampDir = Split-Path -Parent $verifyStampPath
+if (-not (Test-Path -LiteralPath $verifyStampDir)) {
+  New-Item -ItemType Directory -Force -Path $verifyStampDir | Out-Null
+}
+$newVerifyFp = Get-PrintWorkVerifyFingerprint $root
+$newDesktopFp = Get-PrintWorkDesktopFingerprint $root
+$mergedScopes = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+foreach ($sc in $normalizedScopes) {
+  [void]$mergedScopes.Add($sc)
+}
+$effectiveSkipUiSmoke = [bool]$SkipUiSmoke
+if (Test-Path -LiteralPath $verifyStampPath -PathType Leaf) {
+  try {
+    $prevStamp = Get-Content -LiteralPath $verifyStampPath -Raw | ConvertFrom-Json
+    if (([string]$prevStamp.status -eq 'PASS') -and ([string]$prevStamp.verifyFingerprint -eq $newVerifyFp)) {
+      if ($prevStamp.PSObject.Properties['scopes']) {
+        foreach ($psc in @($prevStamp.scopes)) {
+          [void]$mergedScopes.Add([string]$psc)
+        }
+      }
+      if ($prevStamp.PSObject.Properties['skipUiSmoke'] -and (-not [bool]$prevStamp.skipUiSmoke)) {
+        $effectiveSkipUiSmoke = $false
+      }
+    }
+  } catch {
+    # Ignore unreadable prior stamp and write fresh stamp below.
+  }
+}
+$verifyStampJson = [PSCustomObject]@{
+  status             = "PASS"
+  timestampUtc       = [DateTime]::UtcNow.ToString("o")
+  scopes             = @($mergedScopes | Sort-Object)
+  skipUiSmoke        = $effectiveSkipUiSmoke
+  verifyFingerprint  = $newVerifyFp
+  desktopFingerprint = $newDesktopFp
+} | ConvertTo-Json -Depth 4
+[System.IO.File]::WriteAllText($verifyStampPath, $verifyStampJson, (New-Object System.Text.UTF8Encoding($false)))
 
 Write-Output "PASS verify"
 exit 0

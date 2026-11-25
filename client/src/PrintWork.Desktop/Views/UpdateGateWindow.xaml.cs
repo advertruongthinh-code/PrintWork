@@ -33,8 +33,15 @@ namespace PrintWork.Desktop.Views
         {
             if (_manifest is null)
             {
-                UpdateEvaluationResult check = await _updateService.CheckForUpdatesAsync();
-                _manifest = check.Manifest;
+                try
+                {
+                    UpdateEvaluationResult check = await _updateService.CheckForUpdatesAsync();
+                    _manifest = check.Manifest;
+                }
+                catch
+                {
+                    _manifest = null;
+                }
             }
             if (_manifest is null)
             {

@@ -1,37 +1,45 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.Collections.Specialized;
 using System.Globalization;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
 using PrintWork.Core.Contracts;
+using PrintWork.Core.Filtering;
 using PrintWork.Core.Services;
 
 namespace PrintWork.Core.ViewModels
 {
     public sealed class OfficeShellViewModel : ObservableObject
     {
+        public const int DefaultPageLimit = 200;
+
         private readonly ApiClient _apiClient;
         private readonly LocalConfigStore _configStore;
         private readonly ILocalSmbProbe _smbProbe;
         private readonly ILocalizationProvider _loc;
+        private readonly CatalogStore _catalogStore;
+        private readonly PostProcessIndexStore _postProcessIndexStore;
+        private readonly Func<DateTimeOffset> _clock;
 
-        private readonly Dictionary<long, List<long>> _printerMatrix = new();
         private readonly HashSet<long> _conflictAlertOrderIds = new();
         private ActorInfo _currentActor = new();
         private string? _nextCursor;
+        private OrderListQuery _appliedOrderFilters = new() { Scope = "all", Limit = DefaultPageLimit };
+        private int _filterRequestVersion;
         private OrderRowItem? _selectedOrder;
         private MonthlyReportDisplayItem? _selectedReport;
         private PrinterFilterChoice? _selectedFilterPrinter;
         private LiveConnectionState _connectionState = LiveConnectionState.Disconnected;
 
-        private bool _isDropzoneOpen = true;
-        private bool _isFiltersOpen = true;
+        private bool _isDropzoneOpen;
+        private bool _isFiltersOpen;
         private bool _isDetailOpen = true;
         private double _dropzoneWidth = 260.0;
-        private double _detailWidth = 360.0;
+        private double _detailWidth = 355.0;
         private bool _isBusy;
         private string _statusMessage = string.Empty;
 
@@ -42,6 +50,10 @@ namespace PrintWork.Core.ViewModels
         private string _filterAssignee = string.Empty;
         private string _filterPerformer = string.Empty;
         private string _filterQuery = string.Empty;
+        private string _clientQuickSearchText = string.Empty;
+        private string _quickStatusFilter = string.Empty;
+        private bool _hasPendingRemoteUpdates;
+        private string? _hiddenCreatedOrderCode;
 
         private string _reportYearMonth;
         private long _liveTotalOrders;
@@ -52,28 +64,37 @@ namespace PrintWork.Core.ViewModels
             ApiClient apiClient,
             LocalConfigStore configStore,
             ILocalSmbProbe smbProbe,
-            ILocalizationProvider loc)
+            ILocalizationProvider loc,
+            CatalogStore? catalogStore = null,
+            PostProcessIndexStore? postProcessIndexStore = null,
+            Func<DateTimeOffset>? clock = null)
         {
             _apiClient = apiClient;
             _configStore = configStore;
             _smbProbe = smbProbe;
             _loc = loc;
+            _catalogStore = catalogStore ?? new CatalogStore();
+            _postProcessIndexStore = postProcessIndexStore ?? new PostProcessIndexStore(configStore);
+            _clock = clock ?? (() => DateTimeOffset.UtcNow);
 
             Detail = new OrderDetailViewModel(loc);
-            Admin = new AdminCatalogViewModel(apiClient, loc);
-            Admin.CatalogsUpdated += async (_, _) =>
-            {
-                try
-                {
-                    await LoadCatalogsAsync();
-                }
-                catch (Exception ex)
-                {
-                    StatusMessage = ViewModelHelpers.TranslateException(ex, _loc);
-                }
-            };
+            Admin = new AdminCatalogViewModel(apiClient, loc, _catalogStore, _clock);
+            CrossStats = new CrossStatsViewModel(apiClient, _catalogStore, _postProcessIndexStore, configStore, loc, _clock);
+            NewOrderRow = new InlineNewOrderViewModel(_catalogStore, configStore, loc, _clock);
 
-            _reportYearMonth = DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(7)).ToString("yyyy-MM", CultureInfo.InvariantCulture);
+            OrdersFilterEngine = CreateOrdersFilterEngine(_loc, _clock);
+            LiveReportFilterEngine = CreateLiveReportFilterEngine(_clock);
+            MonthlyReportFilterEngine = CreateMonthlyReportFilterEngine(_clock);
+
+            OrdersFilterEngine.FiltersChanged += (_, _) => NotifyHiddenAlertState();
+            Orders.CollectionChanged += OnOrdersCollectionChanged;
+            LiveReportFilterEngine.FiltersChanged += (_, _) => NotifyFilteredLiveReportStats();
+            LiveReportItems.CollectionChanged += (_, _) => NotifyFilteredLiveReportStats();
+
+            _catalogStore.CatalogsChanged += (_, _) => SyncCatalogCollectionsFromStore();
+            Admin.CatalogsUpdated += (_, _) => SyncCatalogCollectionsFromStore();
+
+            _reportYearMonth = _clock().ToOffset(TimeSpan.FromHours(7)).ToString("yyyy-MM", CultureInfo.InvariantCulture);
 
             UiPreferences prefs = _configStore.LoadUiPreferences();
             _isDropzoneOpen = prefs.DropzonePanelOpen;
@@ -93,11 +114,19 @@ namespace PrintWork.Core.ViewModels
         }
 
         public event EventHandler<string>? UrgentAlertArrived;
+        public event EventHandler? MonthlyReportDataUpdated;
 
         public IReadOnlyCollection<long> ConflictAlertOrderIds => _conflictAlertOrderIds;
 
+        public CatalogStore CatalogStore => _catalogStore;
+        public PostProcessIndexStore PostProcessIndexStore => _postProcessIndexStore;
         public OrderDetailViewModel Detail { get; }
         public AdminCatalogViewModel Admin { get; }
+        public CrossStatsViewModel CrossStats { get; }
+        public InlineNewOrderViewModel NewOrderRow { get; }
+        public TableFilterEngine<OrderRowItem> OrdersFilterEngine { get; }
+        public TableFilterEngine<ReportSnapshotDisplayItem> LiveReportFilterEngine { get; }
+        public TableFilterEngine<MonthlyReportDisplayItem> MonthlyReportFilterEngine { get; }
 
         public ObservableCollection<DropzoneRowItem> DropzoneFiles { get; } = new();
         public ObservableCollection<OrderRowItem> Orders { get; } = new();
@@ -199,25 +228,49 @@ namespace PrintWork.Core.ViewModels
         public bool ScopeMineOnly
         {
             get => _scopeMineOnly;
-            set => SetProperty(ref _scopeMineOnly, value);
+            set
+            {
+                if (SetProperty(ref _scopeMineOnly, value))
+                {
+                    NotifyAdvancedFilterCount();
+                }
+            }
         }
 
         public string FilterMonth
         {
             get => _filterMonth;
-            set => SetProperty(ref _filterMonth, value);
+            set
+            {
+                if (SetProperty(ref _filterMonth, value))
+                {
+                    NotifyAdvancedFilterCount();
+                }
+            }
         }
 
         public string FilterStatus
         {
             get => _filterStatus;
-            set => SetProperty(ref _filterStatus, value);
+            set
+            {
+                if (SetProperty(ref _filterStatus, value))
+                {
+                    NotifyAdvancedFilterCount();
+                }
+            }
         }
 
         public long? FilterPrinterId
         {
             get => _filterPrinterId;
-            set => SetProperty(ref _filterPrinterId, value);
+            set
+            {
+                if (SetProperty(ref _filterPrinterId, value))
+                {
+                    NotifyAdvancedFilterCount();
+                }
+            }
         }
 
         public PrinterFilterChoice? SelectedFilterPrinter
@@ -235,19 +288,146 @@ namespace PrintWork.Core.ViewModels
         public string FilterAssignee
         {
             get => _filterAssignee;
-            set => SetProperty(ref _filterAssignee, value);
+            set
+            {
+                if (SetProperty(ref _filterAssignee, value))
+                {
+                    NotifyAdvancedFilterCount();
+                }
+            }
         }
 
         public string FilterPerformer
         {
             get => _filterPerformer;
-            set => SetProperty(ref _filterPerformer, value);
+            set
+            {
+                if (SetProperty(ref _filterPerformer, value))
+                {
+                    NotifyAdvancedFilterCount();
+                }
+            }
         }
 
         public string FilterQuery
         {
             get => _filterQuery;
             set => SetProperty(ref _filterQuery, value);
+        }
+
+        public string ClientQuickSearchText
+        {
+            get => _clientQuickSearchText;
+            set
+            {
+                string next = value ?? string.Empty;
+                if (SetProperty(ref _clientQuickSearchText, next))
+                {
+                    OrdersFilterEngine.QuickSearchText = next;
+                }
+            }
+        }
+
+        public string QuickStatusFilter
+        {
+            get => _quickStatusFilter;
+            set
+            {
+                string next = value ?? string.Empty;
+                if (SetProperty(ref _quickStatusFilter, next))
+                {
+                    OrdersFilterEngine.QuickStatusFilter = next;
+                }
+            }
+        }
+
+        public bool HasPendingRemoteUpdates
+        {
+            get => _hasPendingRemoteUpdates;
+            private set => SetProperty(ref _hasPendingRemoteUpdates, value);
+        }
+
+        public string? HiddenCreatedOrderCode
+        {
+            get => _hiddenCreatedOrderCode;
+            private set
+            {
+                if (SetProperty(ref _hiddenCreatedOrderCode, value))
+                {
+                    OnPropertyChanged(nameof(HasHiddenCreatedOrder));
+                    OnPropertyChanged(nameof(HiddenCreatedOrderBannerText));
+                }
+            }
+        }
+
+        public bool HasHiddenCreatedOrder => !string.IsNullOrWhiteSpace(_hiddenCreatedOrderCode);
+        public string HiddenCreatedOrderBannerText => HasHiddenCreatedOrder
+            ? _loc.Format(LocalizationKeys.NewRecordHiddenCreatedBanner, _hiddenCreatedOrderCode!)
+            : string.Empty;
+
+        public int HiddenAlertCount => Orders.Count(o => o.IsAlertHighlighted && !OrdersFilterEngine.Matches(o));
+        public bool HasHiddenAlerts => HiddenAlertCount > 0;
+        public string HiddenAlertBannerText => HasHiddenAlerts
+            ? _loc.Format(LocalizationKeys.HiddenAlertBannerFormat, HiddenAlertCount)
+            : string.Empty;
+
+        public int FilteredLiveReportCount => LiveReportItems.Count(LiveReportFilterEngine.Matches);
+
+        public string FilteredLiveReportAreaM2Text
+        {
+            get
+            {
+                long sumMm2 = 0;
+                foreach (ReportSnapshotDisplayItem item in LiveReportItems)
+                {
+                    if (LiveReportFilterEngine.Matches(item))
+                    {
+                        sumMm2 += item.AreaMm2;
+                    }
+                }
+                return (sumMm2 / 1_000_000m).ToString("0.00", CultureInfo.InvariantCulture);
+            }
+        }
+
+        public int ActiveAdvancedFilterCount
+        {
+            get
+            {
+                int count = 0;
+                if (ScopeMineOnly)
+                {
+                    count++;
+                }
+                if (!string.IsNullOrWhiteSpace(FilterMonth))
+                {
+                    count++;
+                }
+                if (!string.IsNullOrWhiteSpace(FilterStatus))
+                {
+                    count++;
+                }
+                if (FilterPrinterId.HasValue)
+                {
+                    count++;
+                }
+                if (!string.IsNullOrWhiteSpace(FilterAssignee))
+                {
+                    count++;
+                }
+                if (!string.IsNullOrWhiteSpace(FilterPerformer))
+                {
+                    count++;
+                }
+                return count;
+            }
+        }
+
+        public bool HasActiveAdvancedFilters => ActiveAdvancedFilterCount > 0;
+
+        private void NotifyAdvancedFilterCount()
+        {
+            OnPropertyChanged(nameof(ActiveAdvancedFilterCount));
+            OnPropertyChanged(nameof(HasActiveAdvancedFilters));
         }
 
         public string ReportYearMonth
@@ -272,6 +452,85 @@ namespace PrintWork.Core.ViewModels
         {
             get => _hasAnyPostFinalizeDivergence;
             private set => SetProperty(ref _hasAnyPostFinalizeDivergence, value);
+        }
+
+        public int KpiTotalOrders => Orders.Count;
+        public int KpiPendingOrders => Orders.Count(o => o.IsPending || o.IsDraft);
+        public int KpiAlertOrders => Orders.Count(o => o.IsAlertHighlighted);
+        public bool HasAlertOrders => KpiAlertOrders > 0;
+        public int KpiDoneOrders => Orders.Count(o => o.IsDone);
+
+        public string KpiTotalAreaM2Text
+        {
+            get
+            {
+                long sumMm2 = 0;
+                foreach (OrderRowItem row in Orders)
+                {
+                    sumMm2 += row.AreaMm2;
+                }
+                return (sumMm2 / 1_000_000.0).ToString("0.00", CultureInfo.InvariantCulture);
+            }
+        }
+
+        public bool HasDropzoneFiles => DropzoneFiles.Count > 0;
+        public int DropzoneReadyCount => DropzoneFiles.Count(d => d.IsSelectableForDraft);
+        public bool HasDropzoneReadyFiles => DropzoneReadyCount > 0;
+
+        public string KpiDropzoneReadySummary
+        {
+            get
+            {
+                return _loc.Format(LocalizationKeys.DropzoneReadyCountFormat, DropzoneReadyCount);
+            }
+        }
+
+        public bool HasLiveReportItems => LiveReportItems.Count > 0;
+
+        public string LatestReportSummaryText => MonthlyReports.Count > 0
+            ? $"{MonthlyReports[0].RevisionText} - {MonthlyReports[0].CreatedAtText}"
+            : _loc.Get(LocalizationKeys.KpiNoSnapshot);
+
+        public string DivergenceSummaryText => HasAnyPostFinalizeDivergence
+            ? _loc.Get(LocalizationKeys.KpiHasDivergence)
+            : _loc.Get(LocalizationKeys.KpiSyncedOk);
+
+        public string DivergenceTone => HasAnyPostFinalizeDivergence ? "conflict" : "done";
+
+        public IReadOnlyList<ChartBucket> BuildOperatorAreaStats()
+        {
+            return LiveReportItems
+                .GroupBy(i => string.IsNullOrWhiteSpace(i.PerformerDisplay) ? "-" : i.PerformerDisplay.Trim(), StringComparer.OrdinalIgnoreCase)
+                .Select(g => new ChartBucket(g.Key, g.Sum(x => x.AreaMm2) / 1_000_000.0, g.Count()))
+                .OrderByDescending(b => b.AreaM2)
+                .ToList();
+        }
+
+        public IReadOnlyList<ChartBucket> BuildPrinterAreaStats()
+        {
+            return LiveReportItems
+                .GroupBy(i => string.IsNullOrWhiteSpace(i.PrinterName) ? "-" : i.PrinterName.Trim(), StringComparer.OrdinalIgnoreCase)
+                .Select(g => new ChartBucket(g.Key, g.Sum(x => x.AreaMm2) / 1_000_000.0, g.Count()))
+                .OrderByDescending(b => b.AreaM2)
+                .ToList();
+        }
+
+        private void NotifyOrderKpis()
+        {
+            OnPropertyChanged(nameof(KpiTotalOrders));
+            OnPropertyChanged(nameof(KpiPendingOrders));
+            OnPropertyChanged(nameof(KpiAlertOrders));
+            OnPropertyChanged(nameof(HasAlertOrders));
+            OnPropertyChanged(nameof(KpiDoneOrders));
+            OnPropertyChanged(nameof(KpiTotalAreaM2Text));
+        }
+
+        private void NotifyDropzoneKpis()
+        {
+            OnPropertyChanged(nameof(HasDropzoneFiles));
+            OnPropertyChanged(nameof(DropzoneReadyCount));
+            OnPropertyChanged(nameof(HasDropzoneReadyFiles));
+            OnPropertyChanged(nameof(KpiDropzoneReadySummary));
         }
 
         public void SetActor(ActorInfo actor)
@@ -309,12 +568,13 @@ namespace PrintWork.Core.ViewModels
         {
             SetActor(actor);
             await LoadCatalogsAsync(ct);
+            Admin.SyncFromCatalogStore();
             if (string.Equals(actor.RoleCode, "manager", StringComparison.Ordinal))
             {
                 await Task.WhenAll(
                     RefreshAllOrdersTabAsync(ct),
                     LoadMonthlyReportsAsync(ct),
-                    Admin.LoadAdminDataAsync(ct));
+                    Admin.LoadManagerOnlyPanelsAsync(ct));
             }
             else
             {
@@ -326,48 +586,39 @@ namespace PrintWork.Core.ViewModels
 
         public async Task LoadCatalogsAsync(CancellationToken ct = default)
         {
-            Task<List<PrinterRecord>> printersTask = _apiClient.ListPrintersAsync(ct);
-            Task<List<SimpleCatalogRecord>> materialsTask = _apiClient.ListMaterialsAsync(ct);
-            Task<List<SimpleCatalogRecord>> postProcessesTask = _apiClient.ListPostProcessesAsync(ct);
-            await Task.WhenAll(printersTask, materialsTask, postProcessesTask);
+            await _catalogStore.RefreshAsync(_apiClient, ct);
+        }
 
-            List<PrinterRecord> printers = await printersTask;
-            List<SimpleCatalogRecord> materials = await materialsTask;
-            List<SimpleCatalogRecord> postProcesses = await postProcessesTask;
-
-            Task<KeyValuePair<long, List<long>>>[] matrixTasks = printers
-                .Select(async p => new KeyValuePair<long, List<long>>(p.Id, await _apiClient.GetPrinterMaterialsAsync(p.Id, ct)))
-                .ToArray();
-            KeyValuePair<long, List<long>>[] matrixPairs = await Task.WhenAll(matrixTasks);
-
-            _printerMatrix.Clear();
-            foreach (KeyValuePair<long, List<long>> pair in matrixPairs)
-            {
-                _printerMatrix[pair.Key] = pair.Value;
-            }
-
+        private void SyncCatalogCollectionsFromStore()
+        {
             Printers.Clear();
             FilterPrinterChoices.Clear();
             var allPrinters = new PrinterFilterChoice(null, _loc.Get(LocalizationKeys.FilterAllPrinters));
             FilterPrinterChoices.Add(allPrinters);
-            foreach (PrinterRecord p in printers)
+            foreach (PrinterRecord p in _catalogStore.Printers)
             {
                 Printers.Add(p);
                 FilterPrinterChoices.Add(new PrinterFilterChoice(p.Id, p.Name));
             }
             SelectedFilterPrinter = FilterPrinterChoices.FirstOrDefault(c => c.Id == FilterPrinterId) ?? allPrinters;
+
             Materials.Clear();
-            foreach (SimpleCatalogRecord m in materials)
+            foreach (SimpleCatalogRecord m in _catalogStore.Materials)
             {
                 Materials.Add(m);
             }
+
             PostProcesses.Clear();
-            foreach (SimpleCatalogRecord pp in postProcesses)
+            foreach (SimpleCatalogRecord pp in _catalogStore.PostProcesses)
             {
                 PostProcesses.Add(pp);
             }
 
-            Detail.UpdateCatalogs(printers, materials, postProcesses, _printerMatrix);
+            Detail.UpdateCatalogs(
+                _catalogStore.Printers,
+                _catalogStore.Materials,
+                _catalogStore.PostProcesses,
+                _catalogStore.ToMutablePrinterMaterialsDictionary());
         }
 
         public async Task RefreshAllOrdersTabAsync(CancellationToken ct = default)
@@ -504,14 +755,23 @@ namespace PrintWork.Core.ViewModels
             {
                 DropzoneFiles.Add(new DropzoneRowItem(item, _loc));
             }
+            NotifyDropzoneKpis();
         }
 
         public OrderListQuery BuildOrderFilterQuery(string? cursor = null)
-        {
-            return new OrderListQuery
+            => new()
             {
-                Limit = 50,
-                Cursor = cursor,
+                Limit = DefaultPageLimit, Cursor = cursor, Scope = _appliedOrderFilters.Scope,
+                Month = _appliedOrderFilters.Month, Status = _appliedOrderFilters.Status,
+                PrinterId = _appliedOrderFilters.PrinterId, Assignee = _appliedOrderFilters.Assignee,
+                Performer = _appliedOrderFilters.Performer, Q = _appliedOrderFilters.Q,
+            };
+
+        public Task ApplyServerFiltersAsync(CancellationToken ct = default)
+        {
+            var query = new OrderListQuery
+            {
+                Limit = DefaultPageLimit,
                 Scope = ScopeMineOnly ? "mine" : "all",
                 Month = string.IsNullOrWhiteSpace(FilterMonth) ? null : FilterMonth.Trim(),
                 Status = string.IsNullOrWhiteSpace(FilterStatus) ? null : FilterStatus.Trim(),
@@ -520,6 +780,8 @@ namespace PrintWork.Core.ViewModels
                 Performer = string.IsNullOrWhiteSpace(FilterPerformer) ? null : FilterPerformer.Trim(),
                 Q = string.IsNullOrWhiteSpace(FilterQuery) ? null : FilterQuery.Trim(),
             };
+            ++_filterRequestVersion;
+            return LoadOrderPageAsync(query, true, ct, applyFilters: true);
         }
 
         public void ClearFilters()
@@ -534,30 +796,86 @@ namespace PrintWork.Core.ViewModels
             FilterQuery = string.Empty;
         }
 
-        public async Task LoadOrdersAsync(bool resetCursor, CancellationToken ct = default)
+        public void ClearAllClientFilters()
         {
-            long? prevId = Detail.OrderId;
-            OrderListQuery query = BuildOrderFilterQuery(resetCursor ? null : _nextCursor);
-            OrderListResponse page = await _apiClient.ListOrdersAsync(query, ct);
-            if (resetCursor)
-            {
-                Orders.Clear();
-            }
+            ClientQuickSearchText = string.Empty;
+            QuickStatusFilter = string.Empty;
+            OrdersFilterEngine.ClearAllClientFilters();
+            HiddenCreatedOrderCode = null;
+        }
 
-            foreach (OrderListItemResponse item in page.Items)
-            {
-                Orders.Add(new OrderRowItem(item, _loc, isAlertHighlighted: _conflictAlertOrderIds.Contains(item.Id)));
-            }
-            _nextCursor = page.NextCursor;
-            OnPropertyChanged(nameof(HasMoreOrders));
+        public void RevealHiddenAlerts()
+        {
+            ClearAllClientFilters();
+            QuickStatusFilter = "alert";
 
-            if (prevId.HasValue)
+            OrderRowItem? firstAlert = Orders.FirstOrDefault(o => o.IsAlertHighlighted);
+            if (firstAlert is not null)
             {
-                OrderRowItem? match = Orders.FirstOrDefault(o => o.Id == prevId.Value);
+                SelectedOrder = firstAlert;
+            }
+        }
+
+        public void RevealCreatedOrder()
+        {
+            string? targetCode = HiddenCreatedOrderCode;
+            ClearAllClientFilters();
+            if (!string.IsNullOrWhiteSpace(targetCode))
+            {
+                OrderRowItem? match = Orders.FirstOrDefault(o => string.Equals(o.Code, targetCode, StringComparison.Ordinal));
                 if (match is not null)
                 {
                     SelectedOrder = match;
                 }
+            }
+        }
+
+        public Task LoadOrdersAsync(bool resetCursor, CancellationToken ct = default)
+            => LoadOrderPageAsync(BuildOrderFilterQuery(resetCursor ? null : _nextCursor), resetCursor, ct);
+
+        private async Task LoadOrderPageAsync(OrderListQuery query, bool resetCursor, CancellationToken ct, bool applyFilters = false)
+        {
+            long? prevId = Detail.OrderId ?? SelectedOrder?.Id;
+            OrderListQuery startedWith = _appliedOrderFilters;
+            int version = _filterRequestVersion;
+            try
+            {
+                OrderListResponse page = await _apiClient.ListOrdersAsync(query, ct);
+                if (version != _filterRequestVersion || !ReferenceEquals(startedWith, _appliedOrderFilters))
+                {
+                    return;
+                }
+                if (applyFilters)
+                {
+                    _appliedOrderFilters = query;
+                }
+                if (resetCursor)
+                {
+                    Orders.Clear();
+                    HasPendingRemoteUpdates = false;
+                }
+
+                foreach (OrderListItemResponse item in page.Items)
+                {
+                    Orders.Add(new OrderRowItem(item, _loc, isAlertHighlighted: _conflictAlertOrderIds.Contains(item.Id)));
+                }
+                _nextCursor = page.NextCursor;
+                OnPropertyChanged(nameof(HasMoreOrders));
+                NotifyOrderKpis();
+                NotifyHiddenAlertState();
+
+                if (prevId.HasValue)
+                {
+                    OrderRowItem? match = Orders.FirstOrDefault(o => o.Id == prevId.Value);
+                    if (match is not null)
+                    {
+                        SelectedOrder = match;
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                StatusMessage = ViewModelHelpers.TranslateException(ex, _loc, _configStore.LoadConfig().ServerBaseUrl);
             }
         }
 
@@ -575,12 +893,50 @@ namespace PrintWork.Core.ViewModels
                 StatusMessage = string.Empty;
                 OrderDetailResponse detail = await _apiClient.GetOrderDetailAsync(row.Id, ct);
                 _conflictAlertOrderIds.Remove(row.Id);
+                if (string.Equals(detail.Order.Status, "done", StringComparison.Ordinal))
+                {
+                    _postProcessIndexStore.SetPassiveEntry(
+                        detail.Order.Id,
+                        detail.Order.Revision,
+                        detail.Order.DoneAt,
+                        detail.PostProcessIds);
+                }
                 Detail.LoadDetail(detail);
             }
             catch (Exception ex)
             {
                 StatusMessage = ViewModelHelpers.TranslateException(ex, _loc);
             }
+        }
+
+        public async Task<OrderDetailResponse?> SubmitInlineNewOrderAsync(CancellationToken ct = default)
+        {
+            OrderDetailResponse? created = await NewOrderRow.SubmitAsync(async (req, token) =>
+            {
+                OrderDetailResponse res = await _apiClient.CreateManualOrderAsync(req, token);
+                return res;
+            }, ct);
+
+            if (created is not null)
+            {
+                await LoadOrdersAsync(resetCursor: true, ct);
+                OrderRowItem? createdRow = Orders.FirstOrDefault(o => o.Id == created.Order.Id);
+                if (createdRow is not null)
+                {
+                    SelectedOrder = createdRow;
+                    HiddenCreatedOrderCode = OrdersFilterEngine.Matches(createdRow) ? null : created.Order.Code;
+                }
+                Detail.LoadDetail(created);
+                IsDetailOpen = true;
+                StatusMessage = _loc.Get(LocalizationKeys.MsgSaved);
+            }
+            return created;
+        }
+
+        public Task RefreshPendingUpdatesAsync(CancellationToken ct = default)
+        {
+            HasPendingRemoteUpdates = false;
+            return RefreshAllOrdersTabAsync(ct);
         }
 
         public async Task<bool> CreateBatchDraftsFromDropzoneAsync(
@@ -970,6 +1326,11 @@ namespace PrintWork.Core.ViewModels
                 {
                     LiveReportItems.Add(new ReportSnapshotDisplayItem(item));
                 }
+                OnPropertyChanged(nameof(HasLiveReportItems));
+                OnPropertyChanged(nameof(LatestReportSummaryText));
+                OnPropertyChanged(nameof(DivergenceSummaryText));
+                OnPropertyChanged(nameof(DivergenceTone));
+                MonthlyReportDataUpdated?.Invoke(this, EventArgs.Empty);
             }
             catch (Exception ex)
             {
@@ -1046,6 +1407,140 @@ namespace PrintWork.Core.ViewModels
             }
         }
 
+        public void ExportFilteredOrdersToXlsx(string destinationPath, IEnumerable<OrderRowItem>? visibleRows = null)
+        {
+            List<OrderRowItem> exportRows = (visibleRows ?? Orders.Where(OrdersFilterEngine.Matches)).ToList();
+            decimal totalArea = 0m;
+            foreach (OrderRowItem row in exportRows)
+            {
+                totalArea += row.AreaM2 ?? 0m;
+            }
+
+            DateTimeOffset vnNow = _clock().ToOffset(FilterValueHelper.VietnamOffset);
+            var columns = new[]
+            {
+                new FilteredExportColumn(_loc.Get(LocalizationKeys.ColCode)),
+                new FilteredExportColumn(_loc.Get(LocalizationKeys.ColStatus)),
+                new FilteredExportColumn(_loc.Get(LocalizationKeys.ColFileVersion)),
+                new FilteredExportColumn(_loc.Get(LocalizationKeys.ColReceivedDate)),
+                new FilteredExportColumn(_loc.Get(LocalizationKeys.ColCustomer)),
+                new FilteredExportColumn(_loc.Get(LocalizationKeys.ColPrinter)),
+                new FilteredExportColumn(_loc.Get(LocalizationKeys.ColMaterial)),
+                new FilteredExportColumn(_loc.Get(LocalizationKeys.ColPerformer)),
+                new FilteredExportColumn(_loc.Get(LocalizationKeys.ColAreaM2), isNumeric: true),
+                new FilteredExportColumn(_loc.Get(LocalizationKeys.ColDs918)),
+                new FilteredExportColumn(_loc.Get(LocalizationKeys.ColDs923)),
+                new FilteredExportColumn(_loc.Get(LocalizationKeys.ColSeenAt)),
+                new FilteredExportColumn(_loc.Get(LocalizationKeys.ColAssignee)),
+            };
+
+            var rows = new List<IReadOnlyList<FilteredExportCell>>(exportRows.Count);
+            foreach (OrderRowItem r in exportRows)
+            {
+                rows.Add(new[]
+                {
+                    FilteredExportCell.Text(r.Code),
+                    FilteredExportCell.Text(r.StatusText),
+                    FilteredExportCell.Text(r.FileVersionBadge),
+                    FilteredExportCell.Text(r.ReceivedDateText),
+                    FilteredExportCell.Text(r.CustomerName),
+                    FilteredExportCell.Text(r.PrinterDisplay),
+                    FilteredExportCell.Text(r.MaterialDisplay),
+                    FilteredExportCell.Text(r.PerformerDisplay),
+                    FilteredExportCell.Number(r.AreaM2),
+                    FilteredExportCell.Text(r.Ds918Text),
+                    FilteredExportCell.Text(r.Ds923Text),
+                    FilteredExportCell.Text(r.SeenAtText),
+                    FilteredExportCell.Text(r.AssigneeDisplay),
+                });
+            }
+
+            string serverSummary = BuildServerFilterSummary();
+            IReadOnlyList<FilterChipSummary> chips = OrdersFilterEngine.BuildActiveChips(_loc);
+            string clientSummary = BuildClientFilterSummary(ClientQuickSearchText, QuickStatusFilter, chips);
+            string truncatedNote = HasMoreOrders ? _loc.Get(LocalizationKeys.ExportMetaHasMoreOrders) : "-";
+
+            var doc = new FilteredExportDocument
+            {
+                Columns = columns,
+                Rows = rows,
+                MetadataRows = new[]
+                {
+                    new KeyValuePair<string, string>(_loc.Get(LocalizationKeys.ExportMetaExportedBy), _currentActor.DisplayName),
+                    new KeyValuePair<string, string>(_loc.Get(LocalizationKeys.ExportMetaExportedAt), vnNow.ToString("dd/MM/yyyy HH:mm", CultureInfo.InvariantCulture)),
+                    new KeyValuePair<string, string>(_loc.Get(LocalizationKeys.ExportMetaSourceTable), _loc.Get(LocalizationKeys.TabOrders)),
+                    new KeyValuePair<string, string>(_loc.Get(LocalizationKeys.ExportMetaServerFilters), serverSummary),
+                    new KeyValuePair<string, string>(_loc.Get(LocalizationKeys.ExportMetaClientFilters), clientSummary),
+                    new KeyValuePair<string, string>(_loc.Get(LocalizationKeys.ExportMetaRowScope), $"{exportRows.Count} / {Orders.Count}"),
+                    new KeyValuePair<string, string>(_loc.Get(LocalizationKeys.ExportMetaTotalAreaM2), totalArea.ToString("0.00", CultureInfo.InvariantCulture)),
+                    new KeyValuePair<string, string>(_loc.Get(LocalizationKeys.ExportMetaTruncatedNote), truncatedNote),
+                },
+            };
+
+            ClientXlsxExporter.Export(doc, destinationPath);
+            StatusMessage = _loc.Get(LocalizationKeys.MsgExportSuccess);
+        }
+
+        public void ExportFilteredLiveReportToXlsx(string destinationPath, IEnumerable<ReportSnapshotDisplayItem>? visibleRows = null)
+        {
+            List<ReportSnapshotDisplayItem> exportRows = (visibleRows ?? LiveReportItems.Where(LiveReportFilterEngine.Matches)).ToList();
+            decimal totalArea = exportRows.Sum(r => r.AreaM2Decimal);
+            DateTimeOffset vnNow = _clock().ToOffset(FilterValueHelper.VietnamOffset);
+
+            var columns = new[]
+            {
+                new FilteredExportColumn(_loc.Get(LocalizationKeys.ColCode)),
+                new FilteredExportColumn(_loc.Get(LocalizationKeys.ColDoneAt)),
+                new FilteredExportColumn(_loc.Get(LocalizationKeys.ColPerformer)),
+                new FilteredExportColumn(_loc.Get(LocalizationKeys.ColPrinter)),
+                new FilteredExportColumn(_loc.Get(LocalizationKeys.ColCustomer)),
+                new FilteredExportColumn(_loc.Get(LocalizationKeys.ColMaterial)),
+                new FilteredExportColumn(_loc.Get(LocalizationKeys.ColDimensions)),
+                new FilteredExportColumn(_loc.Get(LocalizationKeys.ColQuantity), isNumeric: true),
+                new FilteredExportColumn(_loc.Get(LocalizationKeys.ColAreaM2), isNumeric: true),
+            };
+
+            var rows = new List<IReadOnlyList<FilteredExportCell>>(exportRows.Count);
+            foreach (ReportSnapshotDisplayItem r in exportRows)
+            {
+                rows.Add(new[]
+                {
+                    FilteredExportCell.Text(r.OrderCode),
+                    FilteredExportCell.Text(r.DoneAtText),
+                    FilteredExportCell.Text(r.PerformerDisplay),
+                    FilteredExportCell.Text(r.PrinterName),
+                    FilteredExportCell.Text(r.CustomerName),
+                    FilteredExportCell.Text(r.MaterialName),
+                    FilteredExportCell.Text(r.DimensionsText),
+                    FilteredExportCell.Number(r.Quantity, isInteger: true),
+                    FilteredExportCell.Number(r.AreaM2Decimal),
+                });
+            }
+
+            IReadOnlyList<FilterChipSummary> chips = LiveReportFilterEngine.BuildActiveChips(_loc);
+            string clientSummary = BuildClientFilterSummary(LiveReportFilterEngine.QuickSearchText, LiveReportFilterEngine.QuickStatusFilter, chips);
+
+            var doc = new FilteredExportDocument
+            {
+                Columns = columns,
+                Rows = rows,
+                MetadataRows = new[]
+                {
+                    new KeyValuePair<string, string>(_loc.Get(LocalizationKeys.ExportMetaExportedBy), _currentActor.DisplayName),
+                    new KeyValuePair<string, string>(_loc.Get(LocalizationKeys.ExportMetaExportedAt), vnNow.ToString("dd/MM/yyyy HH:mm", CultureInfo.InvariantCulture)),
+                    new KeyValuePair<string, string>(_loc.Get(LocalizationKeys.ExportMetaSourceTable), _loc.Get(LocalizationKeys.TabReports)),
+                    new KeyValuePair<string, string>(_loc.Get(LocalizationKeys.ExportMetaServerFilters), $"year_month={ReportYearMonth}"),
+                    new KeyValuePair<string, string>(_loc.Get(LocalizationKeys.ExportMetaClientFilters), clientSummary),
+                    new KeyValuePair<string, string>(_loc.Get(LocalizationKeys.ExportMetaRowScope), $"{exportRows.Count} / {LiveReportItems.Count}"),
+                    new KeyValuePair<string, string>(_loc.Get(LocalizationKeys.ExportMetaTotalAreaM2), totalArea.ToString("0.00", CultureInfo.InvariantCulture)),
+                    new KeyValuePair<string, string>(_loc.Get(LocalizationKeys.ExportMetaTruncatedNote), "-"),
+                },
+            };
+
+            ClientXlsxExporter.Export(doc, destinationPath);
+            StatusMessage = _loc.Get(LocalizationKeys.MsgExportSuccess);
+        }
+
         public async Task HandleServerEventAsync(ServerEventMessage ev, CancellationToken ct = default)
         {
             if (string.Equals(ev.Type, "orders_changed", StringComparison.Ordinal) ||
@@ -1063,15 +1558,250 @@ namespace PrintWork.Core.ViewModels
                     UrgentAlertArrived?.Invoke(this, msg);
                 }
 
-                await Task.WhenAll(
-                    LoadOrdersAsync(resetCursor: true, ct),
-                    LoadDropzoneAsync(ct));
+                if (Orders.Count > DefaultPageLimit)
+                {
+                    HasPendingRemoteUpdates = true;
+                    await LoadDropzoneAsync(ct);
+                }
+                else
+                {
+                    await Task.WhenAll(
+                        MergeFirstPageOrdersInPlaceAsync(ct),
+                        LoadDropzoneAsync(ct));
+                }
+
                 if (ev.OrderId.HasValue && Detail.OrderId == ev.OrderId.Value && !Detail.IsDirty)
                 {
                     OrderDetailResponse refreshed = await _apiClient.GetOrderDetailAsync(ev.OrderId.Value, ct);
                     Detail.LoadDetail(refreshed);
                 }
             }
+        }
+
+        private async Task MergeFirstPageOrdersInPlaceAsync(CancellationToken ct)
+        {
+            long? selectedId = SelectedOrder?.Id ?? Detail.OrderId;
+            OrderListQuery startedWith = _appliedOrderFilters;
+            OrderListQuery query = BuildOrderFilterQuery(cursor: null);
+            OrderListResponse page = await _apiClient.ListOrdersAsync(query, ct);
+            if (!ReferenceEquals(startedWith, _appliedOrderFilters))
+            {
+                return;
+            }
+
+            var incomingIds = new HashSet<long>(page.Items.Select(i => i.Id));
+            for (int i = Orders.Count - 1; i >= 0; i--)
+            {
+                if (!incomingIds.Contains(Orders[i].Id))
+                {
+                    Orders.RemoveAt(i);
+                }
+            }
+
+            for (int targetIdx = 0; targetIdx < page.Items.Count; targetIdx++)
+            {
+                OrderListItemResponse item = page.Items[targetIdx];
+                bool isAlert = _conflictAlertOrderIds.Contains(item.Id);
+                var updatedRow = new OrderRowItem(item, _loc, isAlertHighlighted: isAlert);
+
+                int currentIdx = -1;
+                for (int j = 0; j < Orders.Count; j++)
+                {
+                    if (Orders[j].Id == item.Id)
+                    {
+                        currentIdx = j;
+                        break;
+                    }
+                }
+
+                if (currentIdx >= 0)
+                {
+                    Orders[currentIdx] = updatedRow;
+                    if (currentIdx != targetIdx)
+                    {
+                        Orders.Move(currentIdx, targetIdx);
+                    }
+                }
+                else
+                {
+                    Orders.Insert(Math.Min(targetIdx, Orders.Count), updatedRow);
+                }
+            }
+
+            _nextCursor = page.NextCursor;
+            HasPendingRemoteUpdates = false;
+            OnPropertyChanged(nameof(HasMoreOrders));
+            NotifyOrderKpis();
+            NotifyHiddenAlertState();
+
+            if (selectedId.HasValue)
+            {
+                SelectedOrder = Orders.FirstOrDefault(o => o.Id == selectedId.Value);
+            }
+        }
+
+        private void OnOrdersCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+        {
+            NotifyHiddenAlertState();
+        }
+
+        private void NotifyHiddenAlertState()
+        {
+            OnPropertyChanged(nameof(HiddenAlertCount));
+            OnPropertyChanged(nameof(HasHiddenAlerts));
+            OnPropertyChanged(nameof(HiddenAlertBannerText));
+        }
+
+        private void NotifyFilteredLiveReportStats()
+        {
+            OnPropertyChanged(nameof(FilteredLiveReportCount));
+            OnPropertyChanged(nameof(FilteredLiveReportAreaM2Text));
+        }
+
+        private string BuildServerFilterSummary()
+        {
+            var parts = new List<string> { $"scope={_appliedOrderFilters.Scope}" };
+            if (!string.IsNullOrWhiteSpace(_appliedOrderFilters.Month))
+            {
+                parts.Add($"month={_appliedOrderFilters.Month}");
+            }
+            if (!string.IsNullOrWhiteSpace(_appliedOrderFilters.Status))
+            {
+                parts.Add($"status={_appliedOrderFilters.Status}");
+            }
+            if (_appliedOrderFilters.PrinterId.HasValue)
+            {
+                parts.Add($"printer_id={_appliedOrderFilters.PrinterId.Value}");
+            }
+            if (!string.IsNullOrWhiteSpace(_appliedOrderFilters.Assignee))
+            {
+                parts.Add($"assignee={_appliedOrderFilters.Assignee}");
+            }
+            if (!string.IsNullOrWhiteSpace(_appliedOrderFilters.Performer))
+            {
+                parts.Add($"performer={_appliedOrderFilters.Performer}");
+            }
+            if (!string.IsNullOrWhiteSpace(_appliedOrderFilters.Q))
+            {
+                parts.Add($"q={_appliedOrderFilters.Q}");
+            }
+            return string.Join(", ", parts);
+        }
+
+        private static string BuildClientFilterSummary(
+            string quickSearch,
+            string quickStatus,
+            IReadOnlyList<FilterChipSummary> chips)
+        {
+            var parts = new List<string>();
+            if (!string.IsNullOrWhiteSpace(quickSearch))
+            {
+                parts.Add($"search=\"{quickSearch.Trim()}\"");
+            }
+            if (!string.IsNullOrWhiteSpace(quickStatus))
+            {
+                parts.Add($"chip={quickStatus.Trim()}");
+            }
+            foreach (FilterChipSummary chip in chips)
+            {
+                parts.Add(chip.Label);
+            }
+            return parts.Count > 0 ? string.Join("; ", parts) : "-";
+        }
+
+        private static TableFilterEngine<OrderRowItem> CreateOrdersFilterEngine(
+            ILocalizationProvider loc,
+            Func<DateTimeOffset> clock)
+        {
+            var statusMap = new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["Draft"] = loc.Get(LocalizationKeys.StatusDraft),
+                ["Pending"] = loc.Get(LocalizationKeys.OrderStatusKey("pending")),
+                ["Done"] = loc.Get(LocalizationKeys.OrderStatusKey("done")),
+                ["Cancelled"] = loc.Get(LocalizationKeys.OrderStatusKey("cancelled")),
+                ["SyncingOffline"] = loc.Get(LocalizationKeys.StatusPendingSync),
+                ["Conflict"] = loc.Get(LocalizationKeys.StatusOfflineConflict),
+            };
+
+            var descriptors = new ColumnFilterDescriptor<OrderRowItem>[]
+            {
+                new("Code", LocalizationKeys.ColCode, FilterColumnDataType.Text, o => o.Code),
+                new("Status", LocalizationKeys.ColStatus, FilterColumnDataType.Enum, o => o.EffectiveStatus.ToString(), enumCodeToLabel: statusMap),
+                new("FileVersion", LocalizationKeys.ColFileVersion, FilterColumnDataType.Text, o => o.FileVersionBadge),
+                new("ReceivedDate", LocalizationKeys.ColReceivedDate, FilterColumnDataType.Date, o => o.ReceivedDate),
+                new("Customer", LocalizationKeys.ColCustomer, FilterColumnDataType.Text, o => o.CustomerName),
+                new("Printer", LocalizationKeys.ColPrinter, FilterColumnDataType.Text, o => o.PrinterDisplay),
+                new("Material", LocalizationKeys.ColMaterial, FilterColumnDataType.Text, o => o.MaterialDisplay),
+                new("Performer", LocalizationKeys.ColPerformer, FilterColumnDataType.Text, o => o.PerformerDisplay),
+                new("AreaM2", LocalizationKeys.ColAreaM2, FilterColumnDataType.Number, o => o.AreaM2),
+                new("Ds918", LocalizationKeys.ColDs918, FilterColumnDataType.Text, o => o.Ds918Text),
+                new("Ds923", LocalizationKeys.ColDs923, FilterColumnDataType.Text, o => o.Ds923Text),
+                new("SeenAt", LocalizationKeys.ColSeenAt, FilterColumnDataType.Date, o => o.SeenAtUtc),
+                new("Assignee", LocalizationKeys.ColAssignee, FilterColumnDataType.Text, o => o.AssigneeDisplay),
+            };
+
+            return new TableFilterEngine<OrderRowItem>(
+                descriptors,
+                o => new[]
+                {
+                    o.Code,
+                    o.CustomerName,
+                    o.PrinterDisplay,
+                    o.MaterialDisplay,
+                    o.PerformerDisplay,
+                    o.QuickSearchFilePath,
+                },
+                (row, chip) => chip switch
+                {
+                    "alert" => row.IsAlertHighlighted,
+                    "draft" => row.EffectiveStatus == EffectiveOrderStatus.Draft,
+                    "pending" => row.EffectiveStatus == EffectiveOrderStatus.Pending,
+                    "done" => row.EffectiveStatus == EffectiveOrderStatus.Done,
+                    "cancelled" => row.EffectiveStatus == EffectiveOrderStatus.Cancelled,
+                    _ => true,
+                },
+                clock);
+        }
+
+        private static TableFilterEngine<ReportSnapshotDisplayItem> CreateLiveReportFilterEngine(Func<DateTimeOffset> clock)
+        {
+            var descriptors = new ColumnFilterDescriptor<ReportSnapshotDisplayItem>[]
+            {
+                new("OrderCode", LocalizationKeys.ColCode, FilterColumnDataType.Text, r => r.OrderCode),
+                new("DoneAt", LocalizationKeys.ColDoneAt, FilterColumnDataType.Date, r => r.DoneAtMs),
+                new("Performer", LocalizationKeys.ColPerformer, FilterColumnDataType.Text, r => r.PerformerDisplay),
+                new("Printer", LocalizationKeys.ColPrinter, FilterColumnDataType.Text, r => r.PrinterName),
+                new("Customer", LocalizationKeys.ColCustomer, FilterColumnDataType.Text, r => r.CustomerName),
+                new("Material", LocalizationKeys.ColMaterial, FilterColumnDataType.Text, r => r.MaterialName),
+                new("Dimensions", LocalizationKeys.ColDimensions, FilterColumnDataType.Text, r => r.DimensionsText),
+                new("Quantity", LocalizationKeys.ColQuantity, FilterColumnDataType.Number, r => r.Quantity),
+                new("AreaM2", LocalizationKeys.ColAreaM2, FilterColumnDataType.Number, r => r.AreaM2Decimal),
+            };
+
+            return new TableFilterEngine<ReportSnapshotDisplayItem>(
+                descriptors,
+                r => new[] { r.OrderCode, r.PerformerDisplay, r.PrinterName, r.CustomerName, r.MaterialName },
+                quickStatusMatcher: null,
+                clock: clock);
+        }
+
+        private static TableFilterEngine<MonthlyReportDisplayItem> CreateMonthlyReportFilterEngine(Func<DateTimeOffset> clock)
+        {
+            var descriptors = new ColumnFilterDescriptor<MonthlyReportDisplayItem>[]
+            {
+                new("Revision", LocalizationKeys.ReportRevision, FilterColumnDataType.Number, r => r.RevisionNo),
+                new("CreatedAt", LocalizationKeys.ReportCreatedAt, FilterColumnDataType.Date, r => r.CreatedAtMs),
+                new("CreatedBy", LocalizationKeys.ReportCreatedBy, FilterColumnDataType.Text, r => r.CreatedByDisplay),
+                new("TotalOrders", LocalizationKeys.ColOrderCount, FilterColumnDataType.Number, r => r.TotalOrders),
+                new("TotalAreaM2", LocalizationKeys.ColAreaM2, FilterColumnDataType.Number, r => r.TotalAreaM2Decimal),
+                new("Divergence", LocalizationKeys.KpiReconciliation, FilterColumnDataType.Text, r => r.DivergenceText),
+            };
+
+            return new TableFilterEngine<MonthlyReportDisplayItem>(
+                descriptors,
+                r => new[] { r.RevisionText, r.CreatedByDisplay, r.DivergenceText },
+                quickStatusMatcher: null,
+                clock: clock);
         }
     }
 }

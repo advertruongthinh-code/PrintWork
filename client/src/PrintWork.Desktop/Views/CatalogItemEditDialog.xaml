@@ -1,0 +1,63 @@
+<Window x:Class="PrintWork.Desktop.Views.CatalogItemEditDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:res="clr-namespace:PrintWork.Desktop.Resources"
+        Style="{StaticResource PrintWorkWindowStyle}"
+        Title="{res:Loc Key=Admin_EditDialogTitle}"
+        Width="440"
+        SizeToContent="Height"
+        MinWidth="380"
+        ResizeMode="NoResize"
+        WindowStartupLocation="CenterOwner"
+        PreviewKeyDown="OnWindowPreviewKeyDown">
+    <Grid Margin="18">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <TextBlock Grid.Row="0"
+                   Text="{res:Loc Key=Admin_EditDialogTitle}"
+                   Style="{StaticResource SectionHeadingText}"
+                   Margin="0,0,0,12" />
+
+        <StackPanel x:Name="CodePanel" Grid.Row="1" Margin="0,0,0,10">
+            <TextBlock Text="{res:Loc Key=Admin_PrinterCode}" Style="{StaticResource FieldLabelText}" />
+            <TextBox x:Name="CodeBox" IsReadOnly="True" IsEnabled="False" />
+        </StackPanel>
+
+        <StackPanel Grid.Row="2" Margin="0,0,0,10">
+            <TextBlock x:Name="NameLabel" Text="{res:Loc Key=Admin_ItemName}" Style="{StaticResource FieldLabelText}" />
+            <TextBox x:Name="NameBox" />
+        </StackPanel>
+
+        <StackPanel x:Name="MaxWidthPanel" Grid.Row="3" Margin="0,0,0,10">
+            <TextBlock Text="{res:Loc Key=Admin_PrinterMaxWidth}" Style="{StaticResource FieldLabelText}" />
+            <TextBox x:Name="MaxWidthBox" />
+        </StackPanel>
+
+        <TextBlock x:Name="ErrorText"
+                   Grid.Row="4"
+                   Foreground="{DynamicResource StampAlertBrush}"
+                   FontSize="12"
+                   TextWrapping="Wrap"
+                   Margin="0,0,0,10"
+                   Visibility="Collapsed" />
+
+        <DockPanel Grid.Row="5" LastChildFill="False">
+            <Button DockPanel.Dock="Right"
+                    Style="{StaticResource PrimaryButton}"
+                    x:Name="SaveButton"
+                    Content="{res:Loc Key=Btn_Save}"
+                    Margin="8,0,0,0"
+                    Click="OnSaveClick" />
+            <Button DockPanel.Dock="Right"
+                    Content="{res:Loc Key=Btn_Cancel}"
+                    Click="OnCancelClick" />
+        </DockPanel>
+    </Grid>
+</Window>

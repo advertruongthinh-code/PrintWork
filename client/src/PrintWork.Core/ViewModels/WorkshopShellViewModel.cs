@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.Globalization;
 using System.Linq;
 using System.Net;
 using System.Threading;
@@ -8,6 +9,7 @@ using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using PrintWork.Core.Contracts;
+using PrintWork.Core.Filtering;
 using PrintWork.Core.Services;
 
 namespace PrintWork.Core.ViewModels
@@ -18,6 +20,7 @@ namespace PrintWork.Core.ViewModels
         private readonly LocalConfigStore _configStore;
         private readonly ILocalSmbProbe _smbProbe;
         private readonly ILocalizationProvider _loc;
+        private readonly Func<DateTimeOffset> _clock;
 
         private readonly HashSet<long> _urgentAlertOrderIds = new();
         private readonly Dictionary<long, List<long>> _printerMatrix = new();
@@ -32,6 +35,8 @@ namespace PrintWork.Core.ViewModels
         private bool _isBusy;
         private bool _isOfflineMode;
         private string _statusMessage = string.Empty;
+        private string _quickSearchText = string.Empty;
+        private string _quickStatusFilter = string.Empty;
         private int _outboxSyncRunning;
         private int _outboxResyncRequested;
 
@@ -39,14 +44,19 @@ namespace PrintWork.Core.ViewModels
             ApiClient apiClient,
             LocalConfigStore configStore,
             ILocalSmbProbe smbProbe,
-            ILocalizationProvider loc)
+            ILocalizationProvider loc,
+            Func<DateTimeOffset>? clock = null)
         {
             _apiClient = apiClient;
             _configStore = configStore;
             _smbProbe = smbProbe;
             _loc = loc;
+            _clock = clock ?? (() => DateTimeOffset.UtcNow);
 
             Detail = new OrderDetailViewModel(loc);
+            OrdersFilterEngine = CreateOrdersFilterEngine(loc, _clock);
+            OrdersFilterEngine.FiltersChanged += (_, _) => NotifyHiddenUrgentAlerts();
+
             UiPreferences prefs = _configStore.LoadUiPreferences();
             _isDetailOpen = prefs.DetailPanelOpen;
             _detailWidth = prefs.DetailPanelWidth;
@@ -57,6 +67,7 @@ namespace PrintWork.Core.ViewModels
 
         public IRelayCommand DismissConflictCommand { get; }
         public OrderDetailViewModel Detail { get; }
+        public TableFilterEngine<OrderRowItem> OrdersFilterEngine { get; }
         public ObservableCollection<OrderRowItem> Orders { get; } = new();
 
         public ActorInfo CurrentActor => _currentActor;
@@ -107,6 +118,69 @@ namespace PrintWork.Core.ViewModels
         {
             get => _statusMessage;
             private set => SetProperty(ref _statusMessage, value);
+        }
+
+        public string QuickSearchText
+        {
+            get => _quickSearchText;
+            set
+            {
+                string next = value ?? string.Empty;
+                if (SetProperty(ref _quickSearchText, next))
+                {
+                    OrdersFilterEngine.QuickSearchText = next;
+                }
+            }
+        }
+
+        public string QuickStatusFilter
+        {
+            get => _quickStatusFilter;
+            set
+            {
+                string next = value ?? string.Empty;
+                if (SetProperty(ref _quickStatusFilter, next))
+                {
+                    OrdersFilterEngine.QuickStatusFilter = next;
+                }
+            }
+        }
+
+        public int KpiPendingOrders => Orders.Count(o => o.IsPending);
+        public int KpiUrgentAlertOrders => Orders.Count(o => o.IsAlertHighlighted);
+        public int KpiDoneOrders => Orders.Count(o => o.IsDone);
+
+        public int HiddenUrgentAlertCount => Orders.Count(o => o.IsAlertHighlighted && !OrdersFilterEngine.Matches(o));
+        public bool HasHiddenUrgentAlerts => HiddenUrgentAlertCount > 0;
+        public string HiddenUrgentAlertBannerText => HasHiddenUrgentAlerts
+            ? _loc.Format(LocalizationKeys.HiddenAlertBannerFormat, HiddenUrgentAlertCount)
+            : string.Empty;
+
+        public void RevealHiddenUrgentAlerts()
+        {
+            OrdersFilterEngine.ClearAllClientFilters();
+            _quickSearchText = string.Empty;
+            OnPropertyChanged(nameof(QuickSearchText));
+            QuickStatusFilter = "alert";
+
+            OrderRowItem? firstUrgent = Orders.FirstOrDefault(o => o.IsAlertHighlighted);
+            if (firstUrgent is not null)
+            {
+                SelectedOrder = firstUrgent;
+            }
+        }
+
+        public string KpiTotalAreaM2Text
+        {
+            get
+            {
+                long sumMm2 = 0;
+                foreach (OrderRowItem row in Orders)
+                {
+                    sumMm2 += row.AreaMm2;
+                }
+                return (sumMm2 / 1_000_000.0).ToString("0.00", CultureInfo.InvariantCulture);
+            }
         }
 
         public string ConnectionBadgeText => IsOfflineMode
@@ -358,8 +432,15 @@ namespace PrintWork.Core.ViewModels
             string? fileRelPath = Detail.CurrentDetail?.Order.FileRelPath;
             if (!string.IsNullOrWhiteSpace(fileRelPath))
             {
-                LocalSmbCheckResult smb = await _smbProbe.CheckFileExistsAsync(fileRelPath, null, ct);
-                Detail.SetLocalSmbResult(smb);
+                try
+                {
+                    LocalSmbCheckResult smb = await _smbProbe.CheckFileExistsAsync(fileRelPath, null, ct);
+                    Detail.SetLocalSmbResult(smb);
+                }
+                catch (Exception ex)
+                {
+                    _configStore.LogError($"SMB probe failed for '{fileRelPath}': {ex.Message}");
+                }
             }
         }
 
@@ -663,6 +744,70 @@ namespace PrintWork.Core.ViewModels
             {
                 SelectedOrder = Orders.FirstOrDefault(o => o.Id == prevSelectedId.Value);
             }
+            OnPropertyChanged(nameof(KpiPendingOrders));
+            OnPropertyChanged(nameof(KpiUrgentAlertOrders));
+            OnPropertyChanged(nameof(KpiDoneOrders));
+            OnPropertyChanged(nameof(KpiTotalAreaM2Text));
+            NotifyHiddenUrgentAlerts();
+        }
+
+        private void NotifyHiddenUrgentAlerts()
+        {
+            OnPropertyChanged(nameof(HiddenUrgentAlertCount));
+            OnPropertyChanged(nameof(HasHiddenUrgentAlerts));
+            OnPropertyChanged(nameof(HiddenUrgentAlertBannerText));
+        }
+
+        private static TableFilterEngine<OrderRowItem> CreateOrdersFilterEngine(
+            ILocalizationProvider loc,
+            Func<DateTimeOffset> clock)
+        {
+            var statusMap = new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["Pending"] = loc.Get(LocalizationKeys.OrderStatusKey("pending")),
+                ["Done"] = loc.Get(LocalizationKeys.OrderStatusKey("done")),
+                ["Cancelled"] = loc.Get(LocalizationKeys.OrderStatusKey("cancelled")),
+                ["SyncingOffline"] = loc.Get(LocalizationKeys.StatusPendingSync),
+                ["Conflict"] = loc.Get(LocalizationKeys.StatusOfflineConflict),
+            };
+
+            var descriptors = new ColumnFilterDescriptor<OrderRowItem>[]
+            {
+                new("Code", LocalizationKeys.ColCode, FilterColumnDataType.Text, o => o.Code),
+                new("FileVersion", LocalizationKeys.ColFileVersion, FilterColumnDataType.Text, o => o.FileVersionBadge),
+                new("Ds918", LocalizationKeys.ColDs918, FilterColumnDataType.Text, o => o.Ds918Text),
+                new("Status", LocalizationKeys.ColStatus, FilterColumnDataType.Enum, o => o.EffectiveStatus.ToString(), enumCodeToLabel: statusMap),
+                new("Customer", LocalizationKeys.ColCustomer, FilterColumnDataType.Text, o => o.CustomerName),
+                new("Printer", LocalizationKeys.ColPrinter, FilterColumnDataType.Text, o => o.PrinterDisplay),
+                new("Material", LocalizationKeys.ColMaterial, FilterColumnDataType.Text, o => o.MaterialDisplay),
+                new("Dimensions", LocalizationKeys.ColDimensions, FilterColumnDataType.Text, o => o.DimensionsText),
+                new("Quantity", LocalizationKeys.ColQuantity, FilterColumnDataType.Number, o => o.QuantityValue),
+                new("AreaM2", LocalizationKeys.ColAreaM2, FilterColumnDataType.Number, o => o.AreaM2),
+                new("Ds923", LocalizationKeys.ColDs923, FilterColumnDataType.Text, o => o.Ds923Text),
+                new("SeenAt", LocalizationKeys.ColSeenAt, FilterColumnDataType.Date, o => o.SeenAtUtc),
+                new("UpdatedAt", LocalizationKeys.ColUpdatedAt, FilterColumnDataType.Date, o => o.UpdatedAtUtc),
+            };
+
+            return new TableFilterEngine<OrderRowItem>(
+                descriptors,
+                o => new[]
+                {
+                    o.Code,
+                    o.CustomerName,
+                    o.PrinterDisplay,
+                    o.MaterialDisplay,
+                    o.QuickSearchFilePath,
+                },
+                (row, chip) => chip switch
+                {
+                    "alert" => row.IsAlertHighlighted,
+                    "pending" => row.EffectiveStatus == EffectiveOrderStatus.Pending,
+                    "done" => row.EffectiveStatus == EffectiveOrderStatus.Done,
+                    "syncing" => row.EffectiveStatus == EffectiveOrderStatus.SyncingOffline,
+                    "conflict" => row.EffectiveStatus == EffectiveOrderStatus.Conflict,
+                    _ => true,
+                },
+                clock);
         }
 
         private void ReapplyOutboxOverlays()

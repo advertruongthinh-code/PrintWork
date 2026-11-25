@@ -1,0 +1,267 @@
+using System;
+using System.ComponentModel;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using PrintWork.Core.Contracts;
+using PrintWork.Core.ViewModels;
+using PrintWork.Desktop.Controls;
+using PrintWork.Desktop.Resources;
+
+namespace PrintWork.Desktop.Views.Admin
+{
+    public partial class AdminPrintersView : UserControl
+    {
+        private AdminCatalogViewModel? _vm;
+        private TableFilterController<PrinterRecord>? _filterController;
+        private IDisposable? _columnPersistence;
+        private bool _isHooked;
+        private bool _isDisposed;
+
+        public AdminPrintersView()
+        {
+            InitializeComponent();
+            Loaded += OnLoaded;
+            Unloaded += OnUnloaded;
+            DataContextChanged += OnDataContextChanged;
+        }
+
+        public void InitializePersistence(Core.Services.LocalConfigStore configStore)
+        {
+            _columnPersistence ??= DataGridColumnPersistence.Attach(PrintersGrid, "admin.printers", configStore, SyncActionsVisibility);
+        }
+
+        public void DisposeResources()
+        {
+            if (_isDisposed)
+            {
+                return;
+            }
+            _isDisposed = true;
+            Loaded -= OnLoaded;
+            Unloaded -= OnUnloaded;
+            DataContextChanged -= OnDataContextChanged;
+            Unhook();
+            _filterController?.Dispose();
+            _filterController = null;
+            _columnPersistence?.Dispose();
+            _columnPersistence = null;
+        }
+
+        private void OnLoaded(object sender, RoutedEventArgs e) => Hook();
+        private void OnUnloaded(object sender, RoutedEventArgs e) => Unhook();
+
+        private void OnDataContextChanged(object sender, DependencyPropertyChangedEventArgs e)
+        {
+            Unhook();
+            _filterController?.Dispose();
+            _filterController = null;
+            _vm = DataContext as AdminCatalogViewModel;
+            if (IsLoaded)
+            {
+                Hook();
+            }
+        }
+
+        private void Hook()
+        {
+            if (_isHooked || _isDisposed)
+            {
+                return;
+            }
+            _vm ??= DataContext as AdminCatalogViewModel;
+            if (_vm is null)
+            {
+                return;
+            }
+
+            _isHooked = true;
+            NewRowPresenter.DataContext = _vm.NewPrinterRow;
+            SyncActionsVisibility();
+            _vm.PropertyChanged += OnViewModelPropertyChanged;
+
+            _filterController ??= new TableFilterController<PrinterRecord>(
+                PrintersGrid,
+                _vm.PrintersFilterEngine,
+                DesktopLocalizationProvider.Instance,
+                OpenNewRecord);
+            _filterController.ViewFiltered += OnViewFiltered;
+            _filterController.RefreshView();
+
+            FilterStrip.ChipRemoveRequested += OnStripChipRemoveRequested;
+            FilterStrip.ClearAllRequested += OnStripClearAllRequested;
+        }
+
+        private void Unhook()
+        {
+            if (!_isHooked)
+            {
+                return;
+            }
+            _isHooked = false;
+            NewRowPresenter.DataContext = null;
+            if (_vm is not null)
+            {
+                _vm.PropertyChanged -= OnViewModelPropertyChanged;
+            }
+            if (_filterController is not null)
+            {
+                _filterController.ViewFiltered -= OnViewFiltered;
+            }
+            FilterStrip.ChipRemoveRequested -= OnStripChipRemoveRequested;
+            FilterStrip.ClearAllRequested -= OnStripClearAllRequested;
+        }
+
+        private void SyncActionsVisibility()
+        {
+            ActionsColumn.Visibility = _vm is not null && _vm.IsManager
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+        }
+
+        private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
+        {
+            if (e.PropertyName == nameof(AdminCatalogViewModel.IsManager))
+            {
+                SyncActionsVisibility();
+            }
+        }
+
+        private void OnViewFiltered(object? sender, EventArgs e)
+        {
+            if (_vm is null || _filterController is null)
+            {
+                return;
+            }
+            FilterStrip.UpdateState(
+                _vm.PrintersFilterEngine.BuildActiveChips(DesktopLocalizationProvider.Instance),
+                _filterController.VisibleRowCount,
+                _filterController.TotalRowCount,
+                hasMoreOrders: false,
+                _vm.PrintersFilterEngine.HasActiveFilters,
+                hiddenAlertCount: 0,
+                hiddenCreatedOrderCode: null);
+        }
+
+        private void OnStripChipRemoveRequested(object? sender, Core.Filtering.FilterChipSummary chip)
+            => _vm?.PrintersFilterEngine.ClearColumnFilter(chip.ColumnKey);
+
+        private void OnStripClearAllRequested(object? sender, EventArgs e)
+        {
+            SearchBox.Text = string.Empty;
+            _vm?.PrintersFilterEngine.ClearAllClientFilters();
+            ChipAll.IsChecked = true;
+            ChipOn.IsChecked = false;
+            ChipOff.IsChecked = false;
+        }
+
+        private void OnSearchTextChanged(object sender, TextChangedEventArgs e)
+        {
+            if (_vm is not null)
+            {
+                _vm.PrintersFilterEngine.QuickSearchText = SearchBox.Text;
+            }
+        }
+
+        private void OnStatusChipClick(object sender, RoutedEventArgs e)
+        {
+            string tag = (sender as FrameworkElement)?.Tag as string ?? string.Empty;
+            ChipAll.IsChecked = string.IsNullOrEmpty(tag);
+            ChipOn.IsChecked = string.Equals(tag, "active", StringComparison.Ordinal);
+            ChipOff.IsChecked = string.Equals(tag, "inactive", StringComparison.Ordinal);
+            if (_vm is not null)
+            {
+                _vm.PrintersFilterEngine.QuickStatusFilter = tag;
+            }
+        }
+
+        private void OnOpenNewRecordClick(object sender, RoutedEventArgs e) => OpenNewRecord();
+
+        private void OpenNewRecord()
+        {
+            if (_vm is null || !_vm.IsManager)
+            {
+                return;
+            }
+            _vm.NewPrinterRow.Open();
+            Dispatcher.BeginInvoke(new Action(() => NewCodeBox.Focus()));
+        }
+
+        private async void OnSubmitNewRowClick(object sender, RoutedEventArgs e)
+            => await SubmitNewRowAsync();
+
+        private void OnCancelNewRowClick(object sender, RoutedEventArgs e)
+            => _vm?.NewPrinterRow.CancelAndCollapse();
+
+        private async void OnNewRowPreviewKeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.Key == Key.Escape)
+            {
+                e.Handled = true;
+                _vm?.NewPrinterRow.CancelAndCollapse();
+            }
+            else if (e.Key == Key.Enter)
+            {
+                e.Handled = true;
+                await SubmitNewRowAsync();
+            }
+        }
+
+        private async System.Threading.Tasks.Task SubmitNewRowAsync()
+        {
+            if (_vm is null)
+            {
+                return;
+            }
+            await _vm.CreatePrinterInlineAsync();
+            if (_vm.NewPrinterRow.IsOpen)
+            {
+                switch (_vm.NewPrinterRow.InvalidFieldKey)
+                {
+                    case "Code":
+                        NewCodeBox.Focus();
+                        break;
+                    case "Name":
+                        NewNameBox.Focus();
+                        break;
+                    case "MaxWidthMm":
+                        NewMaxWidthBox.Focus();
+                        break;
+                }
+            }
+        }
+
+        private void OnEditPrinterClick(object sender, RoutedEventArgs e)
+        {
+            if (_vm is null || !_vm.IsManager || (sender as FrameworkElement)?.DataContext is not PrinterRecord printer)
+            {
+                return;
+            }
+            var model = new CatalogEditModel
+            {
+                CatalogKind = "printers",
+                Id = printer.Id,
+                Code = printer.Code,
+                Name = printer.Name,
+                MaxWidthMm = (uint)Math.Max(1L, printer.MaxWidthMm),
+                IsPrinter = true,
+            };
+            var dlg = new CatalogItemEditDialog(
+                model,
+                edited => _vm.UpdatePrinterAsync(edited.Id, edited.Name, edited.MaxWidthMm))
+            {
+                Owner = Window.GetWindow(this),
+            };
+            dlg.ShowDialog();
+        }
+
+        private async void OnTogglePrinterClick(object sender, RoutedEventArgs e)
+        {
+            if (_vm is not null && (sender as FrameworkElement)?.DataContext is PrinterRecord printer)
+            {
+                await _vm.TogglePrinterActiveAsync(printer);
+            }
+        }
+    }
+}
+

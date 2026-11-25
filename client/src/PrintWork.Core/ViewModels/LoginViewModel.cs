@@ -39,7 +39,17 @@ namespace PrintWork.Core.ViewModels
             _serverBaseUrl = cfg.ServerBaseUrl;
             _isConnectionExpanded = false;
 
-            SaveConnectionCommand = new RelayCommand(SaveConnectionConfig);
+            SaveConnectionCommand = new RelayCommand(() =>
+            {
+                try
+                {
+                    SaveConnectionConfig();
+                }
+                catch (ArgumentException)
+                {
+                    ErrorMessage = _loc.Get(LocalizationKeys.LoginInvalidServerUrl);
+                }
+            });
         }
 
         public event EventHandler<LoginResponse>? LoginSucceeded;

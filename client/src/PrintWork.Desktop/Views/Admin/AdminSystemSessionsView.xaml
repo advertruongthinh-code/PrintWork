@@ -1,0 +1,118 @@
+<UserControl x:Class="PrintWork.Desktop.Views.Admin.AdminSystemSessionsView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:iconPacks="http://metro.mahapps.com/winfx/xaml/iconpacks"
+             xmlns:hc="https://handyorg.github.io/handycontrol"
+             xmlns:controls="clr-namespace:PrintWork.Desktop.Controls"
+             xmlns:views="clr-namespace:PrintWork.Desktop.Views"
+             xmlns:res="clr-namespace:PrintWork.Desktop.Resources">
+    <DockPanel Margin="12,10">
+        <!-- File Retention Settings Card -->
+        <Border DockPanel.Dock="Top" Style="{StaticResource NotionCardBorder}" Padding="12,10" Margin="0,0,0,10">
+            <DockPanel>
+                <Button DockPanel.Dock="Right" Style="{StaticResource PrimaryButton}" Click="OnSaveRetentionClick">
+                    <StackPanel Orientation="Horizontal">
+                        <iconPacks:PackIconLucide Kind="Check" Width="13" Height="13" Margin="0,0,5,0" VerticalAlignment="Center" />
+                        <TextBlock Text="{res:Loc Key=Btn_SaveShort}" VerticalAlignment="Center" />
+                    </StackPanel>
+                </Button>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock Text="{res:Loc Key=Admin_RetentionDays}" Style="{StaticResource SectionHeadingText}" VerticalAlignment="Center" Margin="0,0,12,0" />
+                    <TextBox Text="{Binding FileRetentionDaysText, UpdateSourceTrigger=PropertyChanged}" Width="88" />
+                </StackPanel>
+            </DockPanel>
+        </Border>
+
+        <!-- Active Sessions Management Card -->
+        <Border Style="{StaticResource NotionCardBorder}" Padding="12,10">
+            <DockPanel>
+                <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+                    <Button DockPanel.Dock="Right"
+                            Style="{StaticResource DangerOutlineButton}"
+                            Padding="9,3"
+                            MinHeight="28"
+                            Click="OnRevokeAllSessionsClick">
+                        <StackPanel Orientation="Horizontal">
+                            <iconPacks:PackIconLucide Kind="Ban" Width="13" Height="13" Margin="0,0,5,0" VerticalAlignment="Center" />
+                            <TextBlock Text="{res:Loc Key=Admin_RevokeAllSessions}" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <TextBlock Text="{res:Loc Key=Admin_Sessions}" Style="{StaticResource SectionHeadingText}" VerticalAlignment="Center" Margin="0,0,12,0" />
+                        <hc:SearchBar x:Name="SearchBox"
+                                      Width="230"
+                                      hc:InfoElement.Placeholder="{res:Loc Key=Admin_SearchSessionsPlaceholder}"
+                                      TextChanged="OnSearchTextChanged" />
+                    </StackPanel>
+                </DockPanel>
+
+                <controls:ActiveFilterStrip x:Name="FilterStrip" DockPanel.Dock="Bottom" />
+
+                <DataGrid x:Name="SessionsGrid"
+                          ColumnHeaderStyle="{StaticResource AccessDataGridColumnHeaderStyle}"
+                          ItemsSource="{Binding Sessions}"
+                          IsReadOnly="True"
+                          SelectionMode="Single">
+                    <DataGrid.Columns>
+                        <DataGridTemplateColumn views:ColumnLayout.Key="Status"
+                                                Header="{res:Loc Key=Col_Status}"
+                                                SortMemberPath="StatusText"
+                                                ClipboardContentBinding="{Binding StatusText}"
+                                                Width="96">
+                            <DataGridTemplateColumn.CellTemplate>
+                                <DataTemplate>
+                                    <Border Style="{StaticResource ToneChipBorderStyle}" Tag="{Binding StatusTone}">
+                                        <TextBlock Text="{Binding StatusText}" Style="{StaticResource ToneChipTextStyle}" Tag="{Binding StatusTone}" />
+                                    </Border>
+                                </DataTemplate>
+                            </DataGridTemplateColumn.CellTemplate>
+                        </DataGridTemplateColumn>
+                        <DataGridTextColumn views:ColumnLayout.Key="Username"
+                                            Header="{res:Loc Key=Login_Username}"
+                                            Binding="{Binding Username}"
+                                            Width="132" />
+                        <DataGridTextColumn views:ColumnLayout.Key="DisplayName"
+                                            Header="{res:Loc Key=Admin_SessionDisplayName}"
+                                            Binding="{Binding DisplayName}"
+                                            Width="140" />
+                        <DataGridTextColumn views:ColumnLayout.Key="Role"
+                                            Header="{res:Loc Key=Admin_SessionRole}"
+                                            Binding="{Binding RoleText}"
+                                            Width="120" />
+                        <DataGridTextColumn views:ColumnLayout.Key="DeviceId"
+                                            Header="{res:Loc Key=Login_DeviceId}"
+                                            Binding="{Binding DeviceId}"
+                                            Width="120" />
+                        <DataGridTextColumn views:ColumnLayout.Key="CreatedAt"
+                                            Header="{res:Loc Key=Admin_SessionCreatedAt}"
+                                            Binding="{Binding CreatedAtText}"
+                                            Width="136" />
+                        <DataGridTextColumn views:ColumnLayout.Key="ExpiresAt"
+                                            Header="{res:Loc Key=Admin_SessionExpiresAt}"
+                                            Binding="{Binding ExpiresAtText}"
+                                            Width="128" />
+                        <DataGridTextColumn views:ColumnLayout.Key="RevokedInfo"
+                                            Header="{res:Loc Key=Col_RevokedInfo}"
+                                            Binding="{Binding RevokedInfoText}"
+                                            Width="*"
+                                            MinWidth="120" />
+                        <DataGridTemplateColumn views:ColumnLayout.Key="Action"
+                                                Width="112">
+                            <DataGridTemplateColumn.CellTemplate>
+                                <DataTemplate>
+                                    <Button Style="{StaticResource DangerOutlineButton}"
+                                            Content="{res:Loc Key=Admin_RevokeSession}"
+                                            Padding="8,2"
+                                            MinHeight="24"
+                                            FontSize="11.5"
+                                            IsEnabled="{Binding IsActive}"
+                                            Click="OnRevokeSessionClick" />
+                                </DataTemplate>
+                            </DataGridTemplateColumn.CellTemplate>
+                        </DataGridTemplateColumn>
+                    </DataGrid.Columns>
+                </DataGrid>
+            </DockPanel>
+        </Border>
+    </DockPanel>
+</UserControl>

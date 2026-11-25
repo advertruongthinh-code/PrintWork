@@ -12,6 +12,9 @@ namespace PrintWork.Desktop.Themes
 
         private static ResourceDictionary? _activePalette;
 
+        public static bool IsDarkActive { get; private set; }
+        public static event EventHandler? ThemeChanged;
+
         public static void ApplyTheme(ThemeMode requestedMode)
         {
             Application? app = Application.Current;
@@ -28,21 +31,26 @@ namespace PrintWork.Desktop.Themes
                 _ => false,
             };
 
-            var nextDict = new ResourceDictionary { Source = useDark ? DarkUri : LightUri };
-            for (int i = app.Resources.MergedDictionaries.Count - 1; i >= 0; i--)
+            var merged = app.Resources.MergedDictionaries;
+            for (int i = merged.Count - 1; i >= 0; i--)
             {
-                ResourceDictionary existing = app.Resources.MergedDictionaries[i];
+                ResourceDictionary existing = merged[i];
                 string? src = existing.Source?.OriginalString;
                 if (ReferenceEquals(existing, _activePalette) ||
                     (!string.IsNullOrEmpty(src) &&
                      (src!.EndsWith("Themes/Light.xaml", StringComparison.OrdinalIgnoreCase) ||
                       src.EndsWith("Themes/Dark.xaml", StringComparison.OrdinalIgnoreCase))))
                 {
-                    app.Resources.MergedDictionaries.RemoveAt(i);
+                    merged.RemoveAt(i);
                 }
             }
-            app.Resources.MergedDictionaries.Insert(0, nextDict);
-            _activePalette = nextDict;
+
+            var nextPalette = new ResourceDictionary { Source = useDark ? DarkUri : LightUri };
+            merged.Insert(0, nextPalette);
+            _activePalette = nextPalette;
+
+            IsDarkActive = useDark;
+            ThemeChanged?.Invoke(null, EventArgs.Empty);
         }
 
         private static bool IsWindowsDarkModeEnabled()
@@ -59,7 +67,7 @@ namespace PrintWork.Desktop.Themes
             }
             catch
             {
-                // Fallback to light invoice palette if registry key is unreadable.
+                // Fallback to light palette if registry key is unreadable.
             }
             return false;
         }

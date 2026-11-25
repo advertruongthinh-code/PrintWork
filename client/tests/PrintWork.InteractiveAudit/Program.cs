@@ -1,0 +1,1253 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.IO.Compression;
+using System.Linq;
+using System.Net;
+using System.Net.Http;
+using System.Text;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Automation.Peers;
+using System.Windows.Automation.Provider;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Data;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+using PrintWork.Core.Contracts;
+using PrintWork.Core.Filtering;
+using PrintWork.Core.Services;
+using PrintWork.Core.ViewModels;
+using PrintWork.Desktop;
+using PrintWork.Desktop.Controls;
+using PrintWork.Desktop.Resources;
+using PrintWork.Desktop.Themes;
+using PrintWork.Desktop.Views;
+using PrintWork.Desktop.Views.Admin;
+using PrintWork.Desktop.Views.Tabs;
+
+namespace InteractiveAudit
+{
+    internal static class Program
+    {
+        private static readonly List<string> Logs = new();
+        private static readonly List<string> Failures = new();
+        private static readonly List<string> BindingWarnings = new();
+        private static string _currentScope = "Startup";
+
+        [STAThread]
+        public static int Main(string[] args)
+        {
+            if (args.Length != 1)
+            {
+                Console.Error.WriteLine("Expected an audit output directory.");
+                return 2;
+            }
+            string outDir = Path.GetFullPath(args[0]);
+            Directory.CreateDirectory(outDir);
+            string tempRoot = Path.Combine(Path.GetTempPath(), "pw-interactive-audit-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tempRoot);
+
+            var traceListener = new BindingWarningListener();
+            PresentationTraceSources.Refresh();
+            PresentationTraceSources.DataBindingSource.Switch.Level = SourceLevels.Warning;
+            PresentationTraceSources.DataBindingSource.Listeners.Add(traceListener);
+
+            CultureInfo vi = CultureInfo.GetCultureInfo("vi-VN");
+            CultureInfo.DefaultThreadCurrentCulture = vi;
+            CultureInfo.DefaultThreadCurrentUICulture = vi;
+            Thread.CurrentThread.CurrentCulture = vi;
+            Thread.CurrentThread.CurrentUICulture = vi;
+
+            var app = new App();
+            app.InitializeComponent();
+            app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
+            SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
+
+            try
+            {
+                var store = new LocalConfigStore(tempRoot);
+                using var handler = new AuditHttpHandler();
+                using var api = new ApiClient(store, "1.0.0-rc.1", handler);
+                using var events = new SseEventListener(store, api, handler);
+                var updateSvc = new UpdateService(api, store);
+                var smb = new AuditSmbProbe();
+                ILocalizationProvider loc = DesktopLocalizationProvider.Instance;
+
+                RunFlow1Login(app, store, api, updateSvc, loc, outDir);
+                RunFlow2Settings(store, updateSvc, outDir);
+                RunFlow3OrdersAndFilters(app, store, api, events, smb, loc, outDir);
+                RunFlow4ReportsAndExcel(app, store, api, events, smb, loc, outDir);
+                RunFlow5AdminAndCoordinator(app, store, handler, api, events, smb, loc, outDir);
+                RunFlow6WorkshopHiddenAlertAndSearch(app, store, api, events, smb, loc, outDir);
+                _currentScope = "ColumnLayout";
+                ColumnLayoutAudit.Run(Path.Combine(tempRoot, "column-layout"), AssertTrue);
+
+                if (BindingWarnings.Count > 0)
+                {
+                    Failures.Add("WPF binding diagnostics were recorded during the interactive flows.");
+                }
+                WriteReport(Path.Combine(outDir, "audit-report.txt"));
+                return Failures.Count == 0 ? 0 : 1;
+            }
+            catch (Exception ex)
+            {
+                Failures.Add($"UNHANDLED EXCEPTION in {_currentScope}: {ex}");
+                WriteReport(Path.Combine(outDir, "audit-report.txt"));
+                return 1;
+            }
+            finally
+            {
+                PresentationTraceSources.DataBindingSource.Listeners.Remove(traceListener);
+                try
+                {
+                    app.Shutdown();
+                }
+                catch
+                {
+                    // Ignore shutdown races.
+                }
+                try
+                {
+                    if (Directory.Exists(tempRoot))
+                    {
+                        Directory.Delete(tempRoot, recursive: true);
+                    }
+                }
+                catch
+                {
+                    // Ignore temp cleanup.
+                }
+            }
+        }
+
+        private static void RunFlow1Login(
+            App app,
+            LocalConfigStore store,
+            ApiClient api,
+            UpdateService updateSvc,
+            ILocalizationProvider loc,
+            string outDir)
+        {
+            _currentScope = "Flow1.Login";
+            ThemeManager.ApplyTheme(ThemeMode.Light);
+            var loginVm = new LoginViewModel(api, store, updateSvc, loc)
+            {
+                Username = string.Empty,
+                ServerBaseUrl = "https://nas.local:8443",
+            };
+
+            bool loginSucceeded = false;
+            loginVm.LoginSucceeded += (_, _) => loginSucceeded = true;
+
+            var win = new LoginWindow(loginVm, app);
+            ShowOffscreen(win);
+            PumpUi();
+
+            TextBox? userBox = FindVisualChildren<TextBox>(win).FirstOrDefault();
+            AssertTrue(userBox is not null, "LoginWindow Username TextBox found");
+            if (userBox is not null)
+            {
+                userBox.Focus();
+                win.ApplyTemplate();
+                PumpUi();
+
+                TextBlock? watermark = FindVisualChildByName<TextBlock>(userBox, "WatermarkText");
+                AssertTrue(watermark is not null, "TextBox template WatermarkText found");
+                if (watermark is not null)
+                {
+                    AssertTrue(watermark.Visibility == Visibility.Visible, "WatermarkText is Visible when focused and empty");
+                    AssertTrue(watermark.Text == @"ADVER-TT\...", $"WatermarkText equals 'ADVER-TT\\...' (actual: '{watermark.Text}')");
+
+                    Rect caretRect = userBox.GetRectFromCharacterIndex(0);
+                    Point wmOrigin = watermark.TranslatePoint(new Point(0, 0), userBox);
+                    double wmTextLeft = wmOrigin.X + watermark.Padding.Left;
+                    double delta = Math.Abs(caretRect.Left - wmTextLeft);
+                    Logs.Add($"[METRIC] Login TextBox caretLeft={caretRect.Left:F2}px watermarkTextLeft={wmTextLeft:F2}px delta={delta:F2}px");
+                    AssertTrue(delta <= 4.0, $"Login TextBox caret vs placeholder left delta <= 4.0px (actual {delta:F2}px)");
+                }
+            }
+
+            SaveWindowPng(win, Path.Combine(outDir, "01-login-focused-empty-light.png"));
+            ThemeManager.ApplyTheme(ThemeMode.Dark);
+            PumpUi();
+            SaveWindowPng(win, Path.Combine(outDir, "02-login-focused-empty-dark.png"));
+
+            ThemeManager.ApplyTheme(ThemeMode.Light);
+            Expander? connExpander = FindVisualChildren<Expander>(win).FirstOrDefault();
+            AssertTrue(connExpander is not null, "LoginWindow connection Expander found");
+            if (connExpander is not null)
+            {
+                connExpander.IsExpanded = true;
+            }
+            loginVm.ServerBaseUrl = "invalid host !!";
+            PumpUi();
+
+            Button? loginBtn = FindVisualChildren<Button>(win)
+                .FirstOrDefault(b => (b.Content as string) == loc.Get(LocalizationKeys.LoginSubmit) || b.IsDefault);
+            AssertTrue(loginBtn is not null, "Login submit button found");
+            if (loginBtn is not null)
+            {
+                InvokeButton(loginBtn);
+                WaitMsWithPump(120);
+            }
+
+            TextBlock? errorBlock = FindVisualChildren<TextBlock>(win)
+                .FirstOrDefault(tb => !string.IsNullOrWhiteSpace(tb.Text) && tb.Text == loginVm.ErrorMessage);
+            AssertTrue(!string.IsNullOrWhiteSpace(loginVm.ErrorMessage) && errorBlock is not null && errorBlock.Visibility == Visibility.Visible,
+                "Invalid ServerBaseUrl triggers visible ErrorMessage");
+            SaveWindowPng(win, Path.Combine(outDir, "03-login-error-state.png"));
+
+            // Now valid login
+            loginVm.ServerBaseUrl = "https://nas.local:8443";
+            loginVm.Username = "quanly01";
+            PasswordBox? passBox = FindVisualChildByName<PasswordBox>(win, "PasswordInput");
+            AssertTrue(passBox is not null, "PasswordInput PasswordBox found");
+            if (passBox is not null)
+            {
+                passBox.Password = "secret";
+            }
+            if (loginBtn is not null)
+            {
+                InvokeButton(loginBtn);
+                WaitMsWithPump(200);
+            }
+            AssertTrue(loginSucceeded, "LoginSucceeded event fired with valid credentials and server URL");
+            CheckZeroSizedVisibleControls(win, "LoginWindow");
+            win.Close();
+        }
+
+        private static void RunFlow2Settings(LocalConfigStore store, UpdateService updateSvc, string outDir)
+        {
+            _currentScope = "Flow2.Settings";
+            ThemeManager.ApplyTheme(ThemeMode.Light);
+            var win = new SettingsDialog(store, updateSvc, _ => { });
+            ShowOffscreen(win);
+            PumpUi();
+            CheckZeroSizedVisibleControls(win, "SettingsDialog");
+            SaveWindowPng(win, Path.Combine(outDir, "04-settings-light.png"));
+            win.Close();
+        }
+
+        private static void RunFlow3OrdersAndFilters(
+            App app,
+            LocalConfigStore store,
+            ApiClient api,
+            SseEventListener events,
+            AuditSmbProbe smb,
+            ILocalizationProvider loc,
+            string outDir)
+        {
+            _currentScope = "Flow3.OfficeOrders";
+            ThemeManager.ApplyTheme(ThemeMode.Light);
+            var actorMgr = new ActorInfo { Username = "quanly01", DisplayName = "Nguyen Van Quan Ly", RoleCode = "manager" };
+            var vm = new OfficeShellViewModel(api, store, smb, loc);
+            WaitWithPump(vm.InitializeAsync(actorMgr));
+            if (vm.Orders.Count > 0)
+            {
+                WaitWithPump(vm.SelectOrderAsync(vm.Orders[0]));
+            }
+
+            var win = new OfficeShellWindow(vm, api, store, events, app, () => Task.CompletedTask);
+            ShowOffscreen(win);
+            PumpUi();
+            CheckZeroSizedVisibleControls(win, "OfficeShellWindow.Orders");
+            SaveWindowPng(win, Path.Combine(outDir, "05-office-orders-initial.png"));
+
+            var ordersView = FindVisualChild<OrdersWorkspaceView>(win);
+            AssertTrue(ordersView is not null, "OrdersWorkspaceView loaded inside OfficeShellWindow");
+            if (ordersView is null)
+            {
+                win.Close();
+                return;
+            }
+
+            int beforeCount = vm.Orders.Count;
+            Button? newOrderBtn = FindButtonByText(ordersView, loc.Get(LocalizationKeys.NewRecordAddBtn));
+            AssertTrue(newOrderBtn is not null, "NewRecord_AddBtn button found in OrdersWorkspaceView");
+            if (newOrderBtn is not null)
+            {
+                InvokeButton(newOrderBtn);
+                PumpUi();
+            }
+            AssertTrue(vm.NewOrderRow.IsOpen, "Inline NewOrderRow opened by clicking NewRecord_AddBtn");
+            QuickAddRowPresenter? newOrderPresenter = FindVisualChildByName<QuickAddRowPresenter>(ordersView, "NewOrderRowPresenter");
+            if (newOrderPresenter is not null)
+            {
+                CheckQuickAddOverflow(FindVisualChildByName<DataGrid>(ordersView, "OfficeOrdersGrid"), newOrderPresenter, "Flow3.NewOrderRow");
+                ComboBox? performerCombo = FindVisualChildren<ComboBox>(newOrderPresenter).FirstOrDefault(c => c.IsEditable);
+                TextBox? editableBox = performerCombo is not null ? FindVisualChildByName<TextBox>(performerCombo, "PART_EditableTextBox") : null;
+                AssertTrue(editableBox is not null && editableBox.IsVisible, "Editable Performer ComboBox has visible PART_EditableTextBox");
+            }
+
+            vm.NewOrderRow.CustomerName = "Cong ty Audit UI";
+            vm.NewOrderRow.SelectedPrinterId = 1;
+            vm.NewOrderRow.SelectedMaterialId = 10;
+            vm.NewOrderRow.PerformerInput = "tho01";
+            PumpUi();
+
+            Button? submitDraftBtn = FindButtonByText(ordersView, loc.Get(LocalizationKeys.NewRecordCreateDraftBtn));
+            AssertTrue(submitDraftBtn is not null, "NewRecord_CreateDraftBtn button found inside QuickAddRowPresenter");
+            if (submitDraftBtn is not null)
+            {
+                InvokeButton(submitDraftBtn);
+                WaitMsWithPump(200);
+            }
+            AssertTrue(vm.Orders.Count == beforeCount + 1, $"Orders count increased by 1 after inline create ({beforeCount} -> {vm.Orders.Count})");
+            AssertTrue(vm.SelectedOrder is not null && vm.SelectedOrder.CustomerName == "Cong ty Audit UI",
+                "Newly created inline order auto-selected in detail drawer");
+
+            // Now fill Width=2.5, Height=1.2, Qty=3 (2.5m x 1.2m x 3 = 9.00 m2) and save
+            WaitWithPump(vm.SelectOrderAsync(vm.Orders.First(o => o.CustomerName == "Cong ty Audit UI")));
+            PumpUi();
+            vm.Detail.WidthInput = "2.5";
+            vm.Detail.HeightInput = "1.2";
+            vm.Detail.QuantityInput = "3";
+            WaitWithPump(vm.SaveSelectedOrderPatchAsync(null, null));
+            AssertTrue(vm.SelectedOrder is not null && vm.SelectedOrder.AreaMm2 == 9_000_000L,
+                $"Saved order computes AreaMm2 == 9,000,000 (9.00 m2), actual={vm.SelectedOrder?.AreaMm2}");
+            SaveWindowPng(win, Path.Combine(outDir, "06-office-orders-after-quickadd.png"));
+
+            // Apply filter via DataGrid column header + ColumnFilterPopup
+            DataGrid? grid = FindVisualChildByName<DataGrid>(ordersView, "OfficeOrdersGrid");
+            AssertTrue(grid is not null, "OfficeOrdersGrid found");
+            if (grid is not null)
+            {
+                // Verify ColumnFilterHeader trigger button + popup load path
+                DataGridColumnHeader? customerHeader = FindVisualChildren<DataGridColumnHeader>(grid)
+                    .FirstOrDefault(h => h.Column is not null && ColumnLayout.GetKey(h.Column) == "Customer");
+                AssertTrue(customerHeader is not null, "Customer DataGridColumnHeader found with ColumnLayout.Key='Customer'");
+                if (customerHeader is not null)
+                {
+                    Button? filterBtn = FindVisualChildByName<Button>(customerHeader, "FilterTriggerBtn");
+                    AssertTrue(filterBtn is not null && filterBtn.Visibility == Visibility.Visible,
+                        "Column header FilterTriggerBtn is visible on filterable column");
+                    if (filterBtn is not null)
+                    {
+                        filterBtn.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, filterBtn));
+                        PumpUi();
+                    }
+                }
+
+                // Close any open popup before setting programmatic filter criterion via TableFilterController
+                Popup? openPopup = FindVisualChildren<Popup>(ordersView).FirstOrDefault(p => p.IsOpen);
+                if (openPopup is not null)
+                {
+                    var popupContent = openPopup.Child as ColumnFilterPopup;
+                    AssertTrue(popupContent is not null, "Clicking header FilterTriggerBtn opens ColumnFilterPopup");
+                    openPopup.IsOpen = false;
+                    PumpUi();
+                }
+
+                // Apply filter criterion directly through OrdersFilterEngine (same path ColumnFilterPopup.Apply calls)
+                vm.OrdersFilterEngine.SetColumnFilter(new ColumnFilterCriterion
+                {
+                    ColumnKey = "Customer",
+                    HasChecklistFilter = true,
+                    SelectedChecklistValues = new HashSet<string>(StringComparer.Ordinal)
+                    {
+                        VietnameseTextNormalizer.Normalize("Cong ty Audit UI"),
+                    },
+                });
+                CollectionViewSource.GetDefaultView(grid.ItemsSource)?.Refresh();
+                PumpUi();
+
+                int filteredCount = CollectionViewSource.GetDefaultView(grid.ItemsSource).Cast<object>().Count();
+                AssertTrue(filteredCount == 1, $"Filtered Orders view narrowed to 1 matching row (actual: {filteredCount})");
+
+                ActiveFilterStrip? strip = FindVisualChildByName<ActiveFilterStrip>(ordersView, "OrdersFilterStrip");
+                AssertTrue(strip is not null && strip.Visibility == Visibility.Visible, "OrdersFilterStrip is Visible when filter active");
+                SaveWindowPng(win, Path.Combine(outDir, "07-office-orders-filtered-chips.png"));
+
+                if (strip is not null)
+                {
+                    Button? clearAllBtn = FindVisualChildByName<Button>(strip, "ClearAllBtn");
+                    AssertTrue(clearAllBtn is not null, "ActiveFilterStrip ClearAllBtn found");
+                    if (clearAllBtn is not null)
+                    {
+                        InvokeButton(clearAllBtn);
+                        PumpUi();
+                    }
+                }
+                int restoredCount = CollectionViewSource.GetDefaultView(grid.ItemsSource).Cast<object>().Count();
+                AssertTrue(restoredCount == vm.Orders.Count, $"Clicking ClearAll restores all rows ({restoredCount} == {vm.Orders.Count})");
+            }
+
+            // Test AdvancedFilterDialog rendering
+            var advCols = new[]
+            {
+                new AdvancedFilterColumnMeta("Customer", loc.Get(LocalizationKeys.ColCustomer), FilterColumnDataType.Text),
+                new AdvancedFilterColumnMeta("AreaM2", loc.Get(LocalizationKeys.ColAreaM2), FilterColumnDataType.Number),
+                new AdvancedFilterColumnMeta("ReceivedDate", loc.Get(LocalizationKeys.ColReceivedDate), FilterColumnDataType.Date),
+            };
+            var advDialog = new AdvancedFilterDialog(advCols, vm.OrdersFilterEngine.AdvancedOrGroups, loc);
+            ShowOffscreen(advDialog);
+            PumpUi();
+            CheckZeroSizedVisibleControls(advDialog, "AdvancedFilterDialog");
+            SaveWindowPng(advDialog, Path.Combine(outDir, "08-advanced-filter-dialog.png"));
+            advDialog.Close();
+
+            // Drawers + Dark theme
+            vm.IsDropzoneOpen = true;
+            vm.IsFiltersOpen = true;
+            PumpUi();
+            SaveWindowPng(win, Path.Combine(outDir, "09-office-orders-drawers.png"));
+            vm.IsDropzoneOpen = false;
+            vm.IsFiltersOpen = false;
+
+            ThemeManager.ApplyTheme(ThemeMode.Dark);
+            PumpUi();
+            SaveWindowPng(win, Path.Combine(outDir, "10-office-orders-dark.png"));
+
+            win.Close();
+        }
+
+        private static void RunFlow4ReportsAndExcel(
+            App app,
+            LocalConfigStore store,
+            ApiClient api,
+            SseEventListener events,
+            AuditSmbProbe smb,
+            ILocalizationProvider loc,
+            string outDir)
+        {
+            _currentScope = "Flow4.Reports";
+            ThemeManager.ApplyTheme(ThemeMode.Light);
+            var actorMgr = new ActorInfo { Username = "quanly01", DisplayName = "Nguyen Van Quan Ly", RoleCode = "manager" };
+            var vm = new OfficeShellViewModel(api, store, smb, loc);
+            WaitWithPump(vm.InitializeAsync(actorMgr));
+
+            var win = new OfficeShellWindow(vm, api, store, events, app, () => Task.CompletedTask);
+            ShowOffscreen(win);
+            PumpUi();
+
+            TabControl? mainTabs = FindVisualChildByName<TabControl>(win, "OfficeMainTabs");
+            AssertTrue(mainTabs is not null, "OfficeMainTabs found");
+            if (mainTabs is not null)
+            {
+                mainTabs.SelectedIndex = 1;
+                WaitMsWithPump(150);
+            }
+
+            var reportsView = FindVisualChild<ReportsWorkspaceView>(win);
+            AssertTrue(reportsView is not null, "ReportsWorkspaceView loaded in Tab 1");
+            CheckZeroSizedVisibleControls(win, "OfficeShellWindow.Reports");
+            SaveWindowPng(win, Path.Combine(outDir, "11-office-reports-light.png"));
+
+            string xlsxPath = Path.Combine(Path.GetTempPath(), "pw-audit-export-" + Guid.NewGuid().ToString("N") + ".xlsx");
+            try
+            {
+                vm.ExportFilteredLiveReportToXlsx(xlsxPath, vm.LiveReportItems);
+                AssertTrue(File.Exists(xlsxPath) && new FileInfo(xlsxPath).Length > 1024,
+                    $"Filtered Excel export generated valid file > 1KB ({(File.Exists(xlsxPath) ? new FileInfo(xlsxPath).Length : 0)} bytes)");
+                using ZipArchive zip = ZipFile.OpenRead(xlsxPath);
+                AssertTrue(zip.GetEntry("xl/worksheets/sheet1.xml") is not null,
+                    "Exported .xlsx archive contains xl/worksheets/sheet1.xml");
+            }
+            finally
+            {
+                if (File.Exists(xlsxPath))
+                {
+                    File.Delete(xlsxPath);
+                }
+            }
+
+            win.Close();
+        }
+
+        private static void RunFlow5AdminAndCoordinator(
+            App app,
+            LocalConfigStore store,
+            AuditHttpHandler handlerForAdminAudit,
+            ApiClient api,
+            SseEventListener events,
+            AuditSmbProbe smb,
+            ILocalizationProvider loc,
+            string outDir)
+        {
+            _currentScope = "Flow5.Admin";
+            ThemeManager.ApplyTheme(ThemeMode.Light);
+            var actorMgr = new ActorInfo { Username = "quanly01", DisplayName = "Nguyen Van Quan Ly", RoleCode = "manager" };
+            var vm = new OfficeShellViewModel(api, store, smb, loc);
+            WaitWithPump(vm.InitializeAsync(actorMgr));
+
+            var win = new OfficeShellWindow(vm, api, store, events, app, () => Task.CompletedTask);
+            ShowOffscreen(win);
+            PumpUi();
+
+            TabControl? mainTabs = FindVisualChildByName<TabControl>(win, "OfficeMainTabs");
+            if (mainTabs is not null)
+            {
+                mainTabs.SelectedIndex = 2;
+                WaitMsWithPump(150);
+            }
+
+            var adminView = FindVisualChild<AdminWorkspaceView>(win);
+            AssertTrue(adminView is not null, "AdminWorkspaceView loaded in Tab 2");
+            TabControl? subTabs = adminView is not null ? FindVisualChildByName<TabControl>(adminView, "AdminSubTabs") : null;
+            AssertTrue(subTabs is not null, "AdminSubTabs found");
+
+            if (adminView is not null && subTabs is not null)
+            {
+                // Sub-tab 0: Printers + inline add + edit dialog
+                var printersView = FindVisualChildByName<AdminPrintersView>(adminView, "PrintersView");
+                int beforePrinters = vm.Admin.Printers.Count;
+                if (printersView is not null)
+                {
+                    Button? addBtn = FindButtonByText(printersView, loc.Get(LocalizationKeys.NewRecordAddBtn));
+                    AssertTrue(addBtn is not null, "AdminPrintersView AddBtn found");
+                    if (addBtn is not null)
+                    {
+                        InvokeButton(addBtn);
+                        PumpUi();
+                    }
+                    vm.Admin.NewPrinterRow.Code = "MIMAKI";
+                    vm.Admin.NewPrinterRow.Name = "Mimaki JV300";
+                    vm.Admin.NewPrinterRow.MaxWidthMmText = "1600";
+                    WaitWithPump(vm.Admin.CreatePrinterInlineAsync());
+                    AssertTrue(vm.Admin.Printers.Count == beforePrinters + 1,
+                        $"Printer inline create added MIMAKI ({beforePrinters} -> {vm.Admin.Printers.Count})");
+                    PumpUi();
+                }
+                CheckZeroSizedVisibleControls(win, "AdminSubTab.Printers");
+                SaveWindowPng(win, Path.Combine(outDir, "12-admin-printers.png"));
+
+                // CatalogItemEditDialog
+                var firstPrinter = vm.Admin.Printers.First();
+                var editDialog = new CatalogItemEditDialog(
+                    new CatalogEditModel
+                    {
+                        CatalogKind = "printers",
+                        Id = firstPrinter.Id,
+                        Code = firstPrinter.Code,
+                        Name = firstPrinter.Name,
+                        MaxWidthMm = (uint)firstPrinter.MaxWidthMm,
+                        IsPrinter = true,
+                    },
+                    m => vm.Admin.UpdatePrinterAsync(m.Id, m.Name, m.MaxWidthMm));
+                ShowOffscreen(editDialog);
+                PumpUi();
+                CheckZeroSizedVisibleControls(editDialog, "CatalogItemEditDialog");
+                SaveWindowPng(editDialog, Path.Combine(outDir, "13-catalog-edit-dialog.png"));
+                editDialog.Close();
+
+                subTabs.SelectedIndex = 1;
+                WaitMsWithPump(120);
+                CheckZeroSizedVisibleControls(win, "AdminSubTab.Materials");
+                SaveWindowPng(win, Path.Combine(outDir, "14-admin-materials.png"));
+
+                subTabs.SelectedIndex = 2;
+                WaitMsWithPump(120);
+                CheckZeroSizedVisibleControls(win, "AdminSubTab.PostProcesses");
+                SaveWindowPng(win, Path.Combine(outDir, "15-admin-postprocesses.png"));
+
+                subTabs.SelectedIndex = 3;
+                WaitMsWithPump(120);
+                CheckZeroSizedVisibleControls(win, "AdminSubTab.Compat");
+                SaveWindowPng(win, Path.Combine(outDir, "16-admin-compat-matrix.png"));
+
+                subTabs.SelectedIndex = 4;
+                WaitMsWithPump(120);
+                CheckZeroSizedVisibleControls(win, "AdminSubTab.CrossStats");
+                SaveWindowPng(win, Path.Combine(outDir, "17-admin-cross-stats.png"));
+
+                subTabs.SelectedIndex = 5;
+                WaitMsWithPump(120);
+                CheckZeroSizedVisibleControls(win, "AdminSubTab.SystemSessions");
+                SaveWindowPng(win, Path.Combine(outDir, "18-admin-system-sessions.png"));
+            }
+            win.Close();
+
+            // Coordinator read-only check
+            handlerForAdminAudit.ForbidAdminEndpoints = true;
+            try
+            {
+                var actorCoord = new ActorInfo { Username = "dieuphoi01", DisplayName = "Dieu phoi 01", RoleCode = "coordinator" };
+                var coordVm = new OfficeShellViewModel(api, store, smb, loc);
+                WaitWithPump(coordVm.InitializeAsync(actorCoord));
+                var coordWin = new OfficeShellWindow(coordVm, api, store, events, app, () => Task.CompletedTask);
+                ShowOffscreen(coordWin);
+                PumpUi();
+
+                TabControl? coordMainTabs = FindVisualChildByName<TabControl>(coordWin, "OfficeMainTabs");
+                if (coordMainTabs is not null)
+                {
+                    coordMainTabs.SelectedIndex = 2;
+                    WaitMsWithPump(150);
+                }
+                var coordAdminView = FindVisualChild<AdminWorkspaceView>(coordWin);
+                var coordPrintersView = coordAdminView is not null ? FindVisualChildByName<AdminPrintersView>(coordAdminView, "PrintersView") : null;
+                TabControl? coordSubTabs = coordAdminView is not null ? FindVisualChildByName<TabControl>(coordAdminView, "AdminSubTabs") : null;
+                if (coordSubTabs is not null)
+                {
+                    for (int idx = 0; idx <= 4; idx++)
+                    {
+                        coordSubTabs.SelectedIndex = idx;
+                        WaitMsWithPump(60);
+                    }
+                    if (coordSubTabs.Items.Count > 5 && coordSubTabs.Items[5] is TabItem sysTab)
+                    {
+                        AssertTrue(sysTab.Visibility != Visibility.Visible, "SystemSessions TabItem hidden for Coordinator role");
+                        coordSubTabs.SelectedIndex = 5;
+                        WaitMsWithPump(60);
+                        AssertTrue(coordSubTabs.SelectedIndex == 0, $"Coordinator selecting SystemSessions clamps back to 0 (actual={coordSubTabs.SelectedIndex})");
+                    }
+                }
+                if (coordPrintersView is not null)
+                {
+                    DataGrid? pGrid = FindVisualChildByName<DataGrid>(coordPrintersView, "PrintersGrid");
+                    AssertTrue(pGrid is not null && pGrid.IsEnabled, "Coordinator PrintersGrid remains enabled for scrolling/inspecting");
+                }
+                AssertTrue(handlerForAdminAudit.ForbiddenAdminHits == 0, $"Coordinator triggered 0 admin API requests across sub-tabs 0..4 (actual={handlerForAdminAudit.ForbiddenAdminHits})");
+                CheckZeroSizedVisibleControls(coordWin, "AdminCoordinator");
+                SaveWindowPng(coordWin, Path.Combine(outDir, "19-admin-coordinator-readonly.png"));
+                coordWin.Close();
+            }
+            finally
+            {
+                handlerForAdminAudit.ForbidAdminEndpoints = false;
+            }
+        }
+
+        private static void RunFlow6WorkshopHiddenAlertAndSearch(
+            App app,
+            LocalConfigStore store,
+            ApiClient api,
+            SseEventListener events,
+            AuditSmbProbe smb,
+            ILocalizationProvider loc,
+            string outDir)
+        {
+            _currentScope = "Flow6.Workshop";
+            ThemeManager.ApplyTheme(ThemeMode.Light);
+            var actorOp = new ActorInfo { Username = "tho01", DisplayName = "Le Van Tho In", RoleCode = "operator" };
+            var vm = new WorkshopShellViewModel(api, store, smb, loc);
+            WaitWithPump(vm.InitializeAsync(actorOp));
+
+            // Inject an unseen urgent alert condition on an order for banner testing
+            OrderRowItem? firstPending = vm.Orders.FirstOrDefault(o => o.Status == "pending");
+            AssertTrue(firstPending is not null, "Workshop has at least one pending order");
+            if (firstPending is not null)
+            {
+                WaitWithPump(vm.SelectOrderAndMarkSeenAsync(firstPending));
+                // Trigger urgent alert on another order (code PW-2026-000103) via HandleServerEventAsync
+                WaitWithPump(vm.HandleServerEventAsync(new ServerEventMessage
+                {
+                    Type = "file_replaced",
+                    OrderId = 103,
+                }));
+            }
+
+            var win = new WorkshopShellWindow(vm, api, store, events, app, () => Task.CompletedTask);
+            ShowOffscreen(win);
+            PumpUi();
+
+            // Apply filter via WorkshopQuickSearchBar hiding order 103
+            FrameworkElement? searchBar = FindVisualChildByName<FrameworkElement>(win, "WorkshopQuickSearchBar");
+            AssertTrue(searchBar is not null, "WorkshopQuickSearchBar found");
+            if (searchBar is TextBox sb)
+            {
+                sb.Focus();
+                PumpUi();
+                TextBlock? ph = FindVisualChildByName<TextBlock>(sb, "SearchPlaceholder");
+                if (ph is not null)
+                {
+                    Rect caret = sb.GetRectFromCharacterIndex(0);
+                    Point phOrigin = ph.TranslatePoint(new Point(0, 0), sb);
+                    double phLeft = phOrigin.X + ph.Padding.Left;
+                    double delta = Math.Abs(caret.Left - phLeft);
+                    Logs.Add($"[METRIC] Workshop SearchBar caretLeft={caret.Left:F2}px placeholderLeft={phLeft:F2}px delta={delta:F2}px");
+                    AssertTrue(delta <= 4.0, $"Workshop SearchBar caret vs placeholder delta <= 4.0px (actual {delta:F2}px)");
+                }
+            }
+
+            // Narrow by searching for PW-2026-000102 so urgent alert order 103 is hidden
+            vm.QuickSearchText = "000102";
+            PumpUi();
+
+            ActiveFilterStrip? strip = FindVisualChildByName<ActiveFilterStrip>(win, "WorkshopFilterStrip");
+            Border? hiddenBanner = strip is not null ? FindVisualChildByName<Border>(strip, "HiddenAlertBanner") : null;
+            AssertTrue(strip is not null && hiddenBanner is not null && strip.Visibility == Visibility.Visible && hiddenBanner.Visibility == Visibility.Visible,
+                $"HiddenAlertBanner becomes Visible when urgent alert order is hidden by filter (hiddenCount={vm.HiddenUrgentAlertCount}, stripVis={strip?.Visibility}, bannerVis={hiddenBanner?.Visibility})");
+            SaveWindowPng(win, Path.Combine(outDir, "20-workshop-hidden-alert-light.png"));
+
+            // Reveal hidden alerts via banner button
+            if (hiddenBanner is not null)
+            {
+                Button? revealBtn = FindVisualChildren<Button>(hiddenBanner).FirstOrDefault();
+                AssertTrue(revealBtn is not null, "Reveal button inside HiddenAlertBanner found");
+                if (revealBtn is not null)
+                {
+                    InvokeButton(revealBtn);
+                    PumpUi();
+                }
+            }
+            AssertTrue(hiddenBanner is null || hiddenBanner.Visibility != Visibility.Visible,
+                "Clicking Reveal hides HiddenAlertBanner and reveals urgent orders");
+
+            ThemeManager.ApplyTheme(ThemeMode.Dark);
+            PumpUi();
+            CheckZeroSizedVisibleControls(win, "WorkshopShellWindow.Dark");
+            SaveWindowPng(win, Path.Combine(outDir, "21-workshop-dark.png"));
+            win.Close();
+        }
+
+        private static void CheckZeroSizedVisibleControls(DependencyObject root, string contextName)
+        {
+            int zeroCount = 0;
+            foreach (FrameworkElement fe in FindVisualChildren<FrameworkElement>(root))
+            {
+                if (!fe.IsVisible)
+                {
+                    continue;
+                }
+                if ((fe is Button || fe is ToggleButton || fe is CheckBox || fe is TextBox || fe is ComboBox || fe is DataGrid) &&
+                    (fe.ActualWidth <= 0 || fe.ActualHeight <= 0))
+                {
+                    zeroCount++;
+                    Failures.Add($"[{_currentScope}/{contextName}] Zero-sized visible control: {fe.GetType().Name} Name='{fe.Name}' ({fe.ActualWidth}x{fe.ActualHeight})");
+                }
+            }
+            Logs.Add($"[GEOMETRY] {contextName}: zeroSizedVisibleControls={zeroCount}");
+
+            int checkedHeaders = 0;
+            int clippedHeaders = 0;
+            foreach (DataGridColumnHeader header in FindVisualChildren<DataGridColumnHeader>(root))
+            {
+                if (!header.IsVisible || header.ActualWidth <= 0)
+                {
+                    continue;
+                }
+                ContentPresenter? cp = FindVisualChild<ContentPresenter>(header);
+                TextBlock? tb = cp is not null ? FindVisualChild<TextBlock>(cp) : null;
+                if (cp is null || tb is null || !tb.IsVisible || string.IsNullOrWhiteSpace(tb.Text))
+                {
+                    continue;
+                }
+                double available = cp.ActualWidth > 0 ? cp.ActualWidth : tb.ActualWidth;
+                if (available <= 0)
+                {
+                    continue;
+                }
+                checkedHeaders++;
+                var ft = new FormattedText(
+                    tb.Text,
+                    CultureInfo.CurrentUICulture,
+                    tb.FlowDirection,
+                    new Typeface(tb.FontFamily, tb.FontStyle, tb.FontWeight, tb.FontStretch),
+                    tb.FontSize,
+                    Brushes.Black,
+                    VisualTreeHelper.GetDpi(tb).PixelsPerDip);
+                if (ft.WidthIncludingTrailingWhitespace > available + 1.5)
+                {
+                    clippedHeaders++;
+                    Failures.Add($"[{_currentScope}/{contextName}] Clipped DataGridColumnHeader text '{tb.Text}': natural={ft.WidthIncludingTrailingWhitespace:F1}px > available={available:F1}px (headerWidth={header.ActualWidth:F1}px)");
+                }
+            }
+            bool hasVisibleGrid = FindVisualChildren<DataGrid>(root).Any(g => g.IsVisible && g.ActualWidth > 0);
+            if (hasVisibleGrid && checkedHeaders == 0)
+            {
+                Failures.Add($"[{_currentScope}/{contextName}] Visible DataGrid found but checkedHeaders=0.");
+            }
+            Logs.Add($"[GEOMETRY] {contextName}: checkedHeaders={checkedHeaders}, clippedColumnHeaders={clippedHeaders}");
+
+            int untranslatedCount = 0;
+            var rawKeyRegex = new System.Text.RegularExpressions.Regex(
+                @"\b(Nas|Err|Status|Event|Role|Dropzone|Alert|Col|Btn|Admin|AdminSubTab|Filter|FilterOp|FilterErr|Report|Detail|CrossStats|NewRecord|HiddenAlert|ExportClient|SessionStatus|Kpi|Panel|Smb|Offline|Reason)_[a-zA-Z0-9_]{2,}\b",
+                System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+            foreach (TextBlock tb in FindVisualChildren<TextBlock>(root))
+            {
+                if (!tb.IsVisible || string.IsNullOrWhiteSpace(tb.Text))
+                {
+                    continue;
+                }
+                var m = rawKeyRegex.Match(tb.Text);
+                if (m.Success)
+                {
+                    untranslatedCount++;
+                    Failures.Add($"[{_currentScope}/{contextName}] Untranslated localization key visible: '{tb.Text}' (matched '{m.Value}')");
+                }
+            }
+            Logs.Add($"[GEOMETRY] {contextName}: untranslatedKeys={untranslatedCount}");
+        }
+
+        private static void CheckQuickAddOverflow(DataGrid? grid, QuickAddRowPresenter presenter, string contextName)
+        {
+            if (grid is null || !presenter.IsVisible)
+            {
+                return;
+            }
+            int overflowCount = 0;
+            foreach (UIElement child in presenter.Children)
+            {
+                string key = QuickAddRowPresenter.GetTargetColumnKey(child);
+                DataGridColumn? col = grid.Columns.FirstOrDefault(c => string.Equals(ColumnLayout.GetKey(c), key, StringComparison.Ordinal));
+                if (col is null || col.Visibility != Visibility.Visible)
+                {
+                    continue;
+                }
+                if (child.DesiredSize.Width > col.ActualWidth + 1.5)
+                {
+                    overflowCount++;
+                    Failures.Add($"[{_currentScope}/{contextName}] QuickAddRowPresenter child '{key}' desired={child.DesiredSize.Width:F1}px > column ActualWidth={col.ActualWidth:F1}px");
+                }
+            }
+            AssertTrue(overflowCount == 0, $"{contextName} has zero clipped QuickAddRowPresenter cells (overflows={overflowCount})");
+        }
+
+        private static void AssertTrue(bool condition, string description)
+        {
+            if (condition)
+            {
+                Logs.Add($"[PASS] ({_currentScope}) {description}");
+            }
+            else
+            {
+                Failures.Add($"[FAIL] ({_currentScope}) {description}");
+                Logs.Add($"[FAIL] ({_currentScope}) {description}");
+            }
+        }
+
+        private static void WriteReport(string path)
+        {
+            var sb = new StringBuilder();
+            sb.AppendLine("=== PrintWork Interactive WPF UI/UX & E2E Audit Report ===");
+            sb.AppendLine($"Failures: {Failures.Count}");
+            sb.AppendLine($"WPF DataBinding warnings: {BindingWarnings.Count}");
+            sb.AppendLine();
+            sb.AppendLine("--- Flow Assertions & Metrics ---");
+            foreach (string line in Logs)
+            {
+                sb.AppendLine(line);
+            }
+            if (Failures.Count > 0)
+            {
+                sb.AppendLine();
+                sb.AppendLine("--- Failure Details ---");
+                foreach (string fail in Failures)
+                {
+                    sb.AppendLine(fail);
+                }
+            }
+            if (BindingWarnings.Count > 0)
+            {
+                sb.AppendLine();
+                sb.AppendLine("--- Unique WPF DataBinding Warnings ---");
+                foreach (string warn in BindingWarnings.Distinct())
+                {
+                    sb.AppendLine(warn);
+                }
+            }
+            File.WriteAllText(path, sb.ToString(), Encoding.UTF8);
+            Console.WriteLine(sb.ToString());
+        }
+
+        private static void InvokeButton(Button button)
+        {
+            var peer = new ButtonAutomationPeer(button);
+            if (peer.GetPattern(PatternInterface.Invoke) is IInvokeProvider invokeProvider)
+            {
+                invokeProvider.Invoke();
+                return;
+            }
+            button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, button));
+        }
+
+        private static Button? FindButtonByText(DependencyObject root, string text)
+        {
+            foreach (Button btn in FindVisualChildren<Button>(root))
+            {
+                if (btn.Content is string s && string.Equals(s.Trim(), text.Trim(), StringComparison.Ordinal))
+                {
+                    return btn;
+                }
+                foreach (TextBlock tb in FindVisualChildren<TextBlock>(btn))
+                {
+                    if (string.Equals(tb.Text.Trim(), text.Trim(), StringComparison.Ordinal))
+                    {
+                        return btn;
+                    }
+                }
+            }
+            return null;
+        }
+
+        private static T? FindVisualChild<T>(DependencyObject parent) where T : DependencyObject
+            => FindVisualChildren<T>(parent).FirstOrDefault();
+
+        private static T? FindVisualChildByName<T>(DependencyObject parent, string name) where T : FrameworkElement
+            => FindVisualChildren<T>(parent).FirstOrDefault(el => string.Equals(el.Name, name, StringComparison.Ordinal));
+
+        private static IEnumerable<T> FindVisualChildren<T>(DependencyObject parent) where T : DependencyObject
+        {
+            int count = VisualTreeHelper.GetChildrenCount(parent);
+            for (int i = 0; i < count; i++)
+            {
+                DependencyObject child = VisualTreeHelper.GetChild(parent, i);
+                if (child is T typed)
+                {
+                    yield return typed;
+                }
+                foreach (T nested in FindVisualChildren<T>(child))
+                {
+                    yield return nested;
+                }
+            }
+        }
+
+        private static void ShowOffscreen(Window win)
+        {
+            win.WindowStartupLocation = WindowStartupLocation.Manual;
+            win.Left = -32000;
+            win.Top = -32000;
+            win.ShowInTaskbar = false;
+            win.ShowActivated = false;
+            win.Show();
+        }
+
+        private static void WaitWithPump(Task task)
+        {
+            if (task.IsCompleted)
+            {
+                task.GetAwaiter().GetResult();
+                return;
+            }
+            Dispatcher uiDispatcher = Dispatcher.CurrentDispatcher;
+            var frame = new DispatcherFrame();
+            task.ContinueWith(
+                _ => uiDispatcher.BeginInvoke(new Action(() => frame.Continue = false)),
+                TaskScheduler.Default);
+            Dispatcher.PushFrame(frame);
+            task.GetAwaiter().GetResult();
+        }
+
+        private static void WaitMsWithPump(int ms)
+        {
+            DateTime end = DateTime.UtcNow.AddMilliseconds(ms);
+            while (DateTime.UtcNow < end)
+            {
+                PumpUi();
+                Thread.Sleep(15);
+            }
+            PumpUi();
+        }
+
+        private static void PumpUi()
+        {
+            var frame = new DispatcherFrame();
+            Dispatcher.CurrentDispatcher.BeginInvoke(
+                DispatcherPriority.ContextIdle,
+                new DispatcherOperationCallback(_ =>
+                {
+                    frame.Continue = false;
+                    return null;
+                }),
+                null);
+            Dispatcher.PushFrame(frame);
+        }
+
+        private static void SaveWindowPng(Window win, string pngPath)
+        {
+            win.UpdateLayout();
+            var root = win.Content as FrameworkElement;
+            Thickness margin = root?.Margin ?? new Thickness(0);
+            double width = root is not null && root.ActualWidth > 0 ? root.ActualWidth : win.ActualWidth;
+            double height = root is not null && root.ActualHeight > 0 ? root.ActualHeight : win.ActualHeight;
+            int pxW = Math.Max(1, (int)Math.Ceiling(width + margin.Left + margin.Right));
+            int pxH = Math.Max(1, (int)Math.Ceiling(height + margin.Top + margin.Bottom));
+
+            var dv = new DrawingVisual();
+            using (DrawingContext dc = dv.RenderOpen())
+            {
+                Brush bg = win.Background ?? (win.TryFindResource("PaperBgBrush") as Brush) ?? Brushes.White;
+                dc.DrawRectangle(bg, null, new Rect(0, 0, pxW, pxH));
+                if (root != null)
+                {
+                    var brush = new VisualBrush(root)
+                    {
+                        Stretch = Stretch.None,
+                        AlignmentX = AlignmentX.Left,
+                        AlignmentY = AlignmentY.Top,
+                    };
+                    dc.DrawRectangle(brush, null, new Rect(margin.Left, margin.Top, width, height));
+                }
+            }
+            var rtb = new RenderTargetBitmap(pxW, pxH, 96, 96, PixelFormats.Pbgra32);
+            rtb.Render(dv);
+
+            var encoder = new PngBitmapEncoder();
+            encoder.Frames.Add(BitmapFrame.Create(rtb));
+            using var fs = new FileStream(pngPath, FileMode.Create, FileAccess.Write, FileShare.None);
+            encoder.Save(fs);
+        }
+
+        private sealed class BindingWarningListener : TraceListener
+        {
+            public override void Write(string? message)
+            {
+                if (!string.IsNullOrWhiteSpace(message))
+                {
+                    BindingWarnings.Add($"[{_currentScope}] {message!.Trim()}");
+                }
+            }
+
+            public override void WriteLine(string? message)
+            {
+                if (!string.IsNullOrWhiteSpace(message))
+                {
+                    BindingWarnings.Add($"[{_currentScope}] {message!.Trim()}");
+                }
+            }
+        }
+
+        private sealed class AuditHttpHandler : HttpMessageHandler
+        {
+            private long _nextOrderId = 200;
+            private long _nextPrinterId = 10;
+
+            public bool ForbidAdminEndpoints { get; set; }
+            public int ForbiddenAdminHits { get; private set; }
+
+            private readonly List<PrinterRecord> _printers = new()
+            {
+                new PrinterRecord { Id = 1, Code = "TAIMES", Name = "Taimes C8 3.2m", MaxWidthMm = 3200, Active = true, SortOrder = 1 },
+                new PrinterRecord { Id = 2, Code = "WIT", Name = "WitColor 1.6m", MaxWidthMm = 1600, Active = true, SortOrder = 2 },
+            };
+
+            private readonly List<SimpleCatalogRecord> _materials = new()
+            {
+                new SimpleCatalogRecord { Id = 10, Name = "Hiflex 3.2m", Active = true, SortOrder = 1 },
+                new SimpleCatalogRecord { Id = 11, Name = "Decal PP", Active = true, SortOrder = 2 },
+            };
+
+            private readonly List<SimpleCatalogRecord> _postProcesses = new()
+            {
+                new SimpleCatalogRecord { Id = 20, Name = "Can mang", Active = true, SortOrder = 1 },
+                new SimpleCatalogRecord { Id = 21, Name = "Dong khoen", Active = true, SortOrder = 2 },
+            };
+
+            private readonly List<OrderListItemResponse> _orders = new()
+            {
+                new OrderListItemResponse
+                {
+                    Id = 101, Code = "PW-2026-000101", CustomerName = "Cong ty Truong Thinh",
+                    AssigneeUsername = "dieuphoi01", AssigneeDisplayName = "Dieu phoi 01",
+                    PerformerUsername = "tho01", PerformerDisplayName = "Tho In 01",
+                    ReceivedDate = "2026-11-23", PrinterId = 1, PrinterCode = "TAIMES", PrinterName = "Taimes C8 3.2m",
+                    MaterialId = 10, MaterialName = "Hiflex 3.2m", WidthMm = 3000, HeightMm = 2000, Quantity = 4, AreaMm2 = 24_000_000,
+                    DimUnit = "m", AreaUnit = "m2", PathSourceType = "dropzone", FileRelPath = "2026-11-23/PW-2026-000101_v1_banner.tif",
+                    FileVersion = 1, PublishedAt = 1795300000000, FilePublishedAt = 1795300000000, Status = "pending", Revision = 2,
+                    NasStatus = new DualNasStatus { Ds923 = "ready", Ds918 = "ready" },
+                },
+                new OrderListItemResponse
+                {
+                    Id = 102, Code = "PW-2026-000102", CustomerName = "Cua hang Hoa Mai",
+                    AssigneeUsername = "dieuphoi01", AssigneeDisplayName = "Dieu phoi 01",
+                    PerformerUsername = "tho01", PerformerDisplayName = "Tho In 01",
+                    ReceivedDate = "2026-11-23", PrinterId = 2, PrinterCode = "WIT", PrinterName = "WitColor 1.6m",
+                    MaterialId = 11, MaterialName = "Decal PP", WidthMm = 800, HeightMm = 1800, Quantity = 10, AreaMm2 = 14_400_000,
+                    DimUnit = "cm", AreaUnit = "m2", PathSourceType = "dropzone", FileRelPath = "2026-11-23/PW-2026-000102_v1_standee.tif",
+                    FileVersion = 1, PublishedAt = 1795300100000, FilePublishedAt = 1795300100000, Status = "done", SeenAt = 1795300200000, Revision = 3,
+                    NasStatus = new DualNasStatus { Ds923 = "ready", Ds918 = "syncing" },
+                },
+                new OrderListItemResponse
+                {
+                    Id = 103, Code = "PW-2026-000103", CustomerName = "Noi that Minh Phat",
+                    AssigneeUsername = "dieuphoi02", AssigneeDisplayName = "Dieu phoi 02",
+                    PerformerUsername = "tho01", PerformerDisplayName = "Tho In 01",
+                    ReceivedDate = "2026-11-23", PrinterId = 1, PrinterCode = "TAIMES", PrinterName = "Taimes C8 3.2m",
+                    MaterialId = 10, MaterialName = "Hiflex 3.2m", WidthMm = 2500, HeightMm = 4000, Quantity = 3, AreaMm2 = 30_000_000,
+                    DimUnit = "m", AreaUnit = "m2", PathSourceType = "dropzone", FileRelPath = "2026-11-23/PW-2026-000103_v2_backdrop.tif",
+                    FileVersion = 2, PublishedAt = 1795300150000, FilePublishedAt = 1795300150000, Status = "pending", SeenAt = null, Revision = 4,
+                    NasStatus = new DualNasStatus { Ds923 = "ready", Ds918 = "ready" },
+                },
+            };
+
+            protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            {
+                string path = request.RequestUri?.AbsolutePath ?? "/";
+                string method = request.Method.Method;
+                string body = request.Content is not null ? await request.Content.ReadAsStringAsync() : string.Empty;
+
+                if (method == "POST" && path == "/api/auth/login")
+                {
+                    var loginResp = new LoginResponse
+                    {
+                        Token = "audit-token",
+                        ExpiresAt = DateTimeOffset.UtcNow.AddHours(8).ToUnixTimeMilliseconds(),
+                        Actor = new ActorInfo { Username = "quanly01", DisplayName = "Nguyen Van Quan Ly", RoleCode = "manager" },
+                    };
+                    return JsonOk(loginResp);
+                }
+
+                if (path == "/api/version")
+                {
+                    return JsonRaw("{\"latest_version\":\"1.0.0\",\"min_supported_version\":\"1.0.0-rc.1\",\"filename\":\"PrintWork-Setup-1.0.0-x64.exe\",\"download_url\":\"/api/updates/PrintWork-Setup-1.0.0-x64.exe\",\"sha256\":\"" + new string('a', 64) + "\",\"signature\":\"SIG\",\"release_notes\":\"Demo\"}");
+                }
+
+                if (path == "/api/catalogs/printers")
+                {
+                    if (method == "POST")
+                    {
+                        var doc = JsonDocument.Parse(body).RootElement;
+                        var p = new PrinterRecord
+                        {
+                            Id = _nextPrinterId++,
+                            Code = doc.GetProperty("code").GetString() ?? "NEW",
+                            Name = doc.GetProperty("name").GetString() ?? "New Printer",
+                            MaxWidthMm = doc.GetProperty("max_width_mm").GetUInt32(),
+                            Active = true,
+                            SortOrder = _printers.Count + 1,
+                        };
+                        _printers.Add(p);
+                        return JsonOk(p);
+                    }
+                    return JsonOk(new { items = _printers });
+                }
+
+                if (path.StartsWith("/api/catalogs/printers/", StringComparison.Ordinal) && path.EndsWith("/materials", StringComparison.Ordinal))
+                {
+                    return JsonRaw("{\"material_ids\":[10,11]}");
+                }
+
+                if (path == "/api/catalogs/materials")
+                {
+                    return JsonOk(new { items = _materials });
+                }
+
+                if (path == "/api/catalogs/post-processes")
+                {
+                    return JsonOk(new { items = _postProcesses });
+                }
+
+                if (path == "/api/dropzone/files")
+                {
+                    return JsonRaw("{\"items\":[{\"rel_path\":\"Taimes/banner_tet_2026.tif\",\"size_bytes\":52428800,\"modified_at\":1795300000000,\"state\":\"ready\",\"attached_order_code\":null}]}");
+                }
+
+                if (path == "/api/orders" && method == "GET")
+                {
+                    return JsonOk(new { items = _orders, next_cursor = (string?)null });
+                }
+
+                if ((path == "/api/orders/manual" || path == "/api/orders") && method == "POST")
+                {
+                    var doc = JsonDocument.Parse(body).RootElement;
+                    long id = _nextOrderId++;
+                    long printerId = doc.TryGetProperty("printer_id", out var pEl) && pEl.ValueKind == JsonValueKind.Number ? pEl.GetInt64() : 1;
+                    long materialId = doc.TryGetProperty("material_id", out var mEl) && mEl.ValueKind == JsonValueKind.Number ? mEl.GetInt64() : 10;
+                    var printer = _printers.FirstOrDefault(p => p.Id == printerId) ?? _printers[0];
+                    var mat = _materials.FirstOrDefault(m => m.Id == materialId) ?? _materials[0];
+                    var created = new OrderListItemResponse
+                    {
+                        Id = id,
+                        Code = $"PW-2026-{id:D6}",
+                        CustomerName = doc.TryGetProperty("customer_name", out var cEl) ? cEl.GetString() ?? "" : "",
+                        ReceivedDate = doc.TryGetProperty("received_date", out var dEl) ? dEl.GetString() ?? "2026-11-24" : "2026-11-24",
+                        PrinterId = printer.Id,
+                        PrinterCode = printer.Code,
+                        PrinterName = printer.Name,
+                        MaterialId = mat.Id,
+                        MaterialName = mat.Name,
+                        PerformerUsername = doc.TryGetProperty("performer_username", out var uEl) ? uEl.GetString() : null,
+                        PerformerDisplayName = "Tho In 01",
+                        AssigneeUsername = "quanly01",
+                        AssigneeDisplayName = "Nguyen Van Quan Ly",
+                        WidthMm = 1000,
+                        HeightMm = 1000,
+                        Quantity = 1,
+                        AreaMm2 = 1_000_000,
+                        DimUnit = "m",
+                        AreaUnit = "m2",
+                        Status = "pending",
+                        PublishedAt = null,
+                        Revision = 1,
+                        NasStatus = new DualNasStatus { Ds923 = "in_dropzone", Ds918 = "in_dropzone" },
+                    };
+                    _orders.Insert(0, created);
+                    return JsonOk(new OrderDetailResponse { Order = created, PostProcessIds = new List<long>(), FileVersions = new List<OrderFileVersionRecord>(), Events = new List<OrderEventRecord>(), NasStatus = created.NasStatus });
+                }
+
+                if (path.StartsWith("/api/orders/", StringComparison.Ordinal) && path.EndsWith("/seen", StringComparison.Ordinal))
+                {
+                    return JsonRaw("{\"order_id\":101,\"file_version\":1,\"seen_at\":1795300500000,\"revision\":2,\"ignored_stale\":false,\"newly_marked\":true}");
+                }
+
+                if (path.StartsWith("/api/orders/", StringComparison.Ordinal))
+                {
+                    string[] segs = path.Split(new[] { '/' }, StringSplitOptions.RemoveEmptyEntries);
+                    if (segs.Length >= 3 && long.TryParse(segs[2], out long oid))
+                    {
+                        OrderListItemResponse row = _orders.FirstOrDefault(o => o.Id == oid) ?? _orders[0];
+                        if (method == "PATCH" || method == "PUT")
+                        {
+                            var doc = JsonDocument.Parse(body).RootElement;
+                            if (doc.TryGetProperty("width_mm", out var w)) row.WidthMm = w.GetInt64();
+                            if (doc.TryGetProperty("height_mm", out var h)) row.HeightMm = h.GetInt64();
+                            if (doc.TryGetProperty("quantity", out var q)) row.Quantity = q.GetInt64();
+                            row.AreaMm2 = (row.WidthMm ?? 0) * (row.HeightMm ?? 0) * (row.Quantity ?? 0);
+                            row.Revision++;
+                        }
+                        return JsonOk(new OrderDetailResponse
+                        {
+                            Order = row,
+                            PostProcessIds = new List<long> { 20 },
+                            FileVersions = new List<OrderFileVersionRecord>(),
+                            Events = new List<OrderEventRecord> { new() { EventType = "created", ActorDisplayName = "Nguyen Van Quan Ly", CreatedAt = 1795300000000 } },
+                            NasStatus = row.NasStatus,
+                        });
+                    }
+                }
+
+                if (path == "/api/reports/monthly")
+                {
+                    return JsonRaw("{\"year_month\":\"2026-11\",\"live_total_orders\":12,\"live_total_area_mm2\":148500000,\"reports\":[{\"id\":1,\"revision_no\":1,\"created_by_display_name\":\"Quan ly 01\",\"total_orders\":10,\"total_area_mm2\":120000000,\"created_at\":1795250000000,\"has_post_finalize_changes\":true}],\"live_items\":[{\"order_code\":\"PW-2026-000102\",\"customer_name\":\"Cua hang Hoa Mai\",\"performer_display_name\":\"Tho In 01\",\"printer_name\":\"WitColor 1.6m\",\"material_name\":\"Decal PP\",\"width_mm\":800,\"height_mm\":1800,\"quantity\":10,\"area_mm2\":14400000,\"done_at\":1795300200000}]}");
+                }
+
+                if (ForbidAdminEndpoints && path.StartsWith("/api/admin/", StringComparison.Ordinal))
+                {
+                    ForbiddenAdminHits++;
+                    return new HttpResponseMessage(HttpStatusCode.Forbidden)
+                    {
+                        Content = new StringContent("{\"error_code\":\"forbidden_role\",\"message\":\"forbidden\"}", Encoding.UTF8, "application/json"),
+                    };
+                }
+
+                if (path == "/api/admin/settings")
+                {
+                    return JsonRaw("{\"file_retention_days\":14}");
+                }
+
+                if (path == "/api/admin/sessions")
+                {
+                    return JsonRaw("{\"items\":[{\"id\":1,\"username\":\"quanly01\",\"display_name\":\"Quan ly 01\",\"role_code\":\"manager\",\"device_id\":\"PC-QUANLY-01\",\"created_at\":1795300000000,\"expires_at\":1795343200000,\"revoked_at\":null,\"revoked_by\":null}]}");
+                }
+
+                return JsonRaw("{}");
+            }
+
+            private static HttpResponseMessage JsonOk(object payload)
+                => JsonRaw(JsonSerializer.Serialize(payload, ApiClient.JsonOptions));
+
+            private static HttpResponseMessage JsonRaw(string json) => new(HttpStatusCode.OK)
+            {
+                Content = new StringContent(json, Encoding.UTF8, "application/json"),
+            };
+        }
+
+        private sealed class AuditSmbProbe : ILocalSmbProbe
+        {
+            public Task<LocalSmbCheckResult> CheckFileExistsAsync(string? relPath, TimeSpan? timeout = null, CancellationToken ct = default)
+                => Task.FromResult(LocalSmbCheckResult.Exists);
+            public bool OpenInExplorer(string? relPath) => true;
+            public Task<bool> OpenInExplorerAsync(string? relPath, CancellationToken ct = default) => Task.FromResult(true);
+            public string? BuildUncPath(string? relPath) => @"\\192.168.1.10\SanXuat\" + (relPath ?? string.Empty);
+        }
+    }
+}

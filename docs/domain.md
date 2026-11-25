@@ -134,7 +134,7 @@ Một bộ cài duy nhất chạy trên **Windows 11, Windows 10 và Windows 7 (
 - AI, RAG, gợi ý merge, raster placement.
 - Tính lương, chấm công, anti-fraud.
 - Timeline, queue, chen đơn, scheduler.
-- Dashboard và biểu đồ.
+- Dashboard tổng hợp toàn hệ thống đa kỳ; tab Danh mục & Thống kê của Shell Văn phòng xếp hạng tổ hợp máy in, vật liệu và gia công từ các lệnh hoàn thành trong tháng đã tải theo [thiết kế client](designs/client-ux-upgrade.md). Tab Báo cáo tháng có thẻ KPI và 2 biểu đồ cột ngang tổng hợp phía client theo thợ in và máy in từ dữ liệu tháng đang mở (không thay đổi hợp đồng API).
 
 ## Quyết định còn mở
 

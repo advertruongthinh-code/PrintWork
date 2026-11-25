@@ -131,6 +131,34 @@ namespace PrintWork.Core.Tests
         }
 
         [Fact]
+        public void StringsResx_Has_No_Orphan_Keys_Outside_Contracts_And_Xaml()
+        {
+            string desktopDir = FindDesktopProjectDir();
+            Dictionary<string, string> resx = LoadStringsResx(desktopDir);
+
+            Assert.DoesNotContain("Btn_CreateOrder", resx.Keys);
+            Assert.DoesNotContain("Admin_AccessDenied", resx.Keys);
+            Assert.DoesNotContain("Dialog_ManualOrderTitle", resx.Keys);
+            Assert.DoesNotContain("Btn_NewManualOrder", resx.Keys);
+
+            var validKeys = new HashSet<string>(LocalizationKeys.GetAllKeys(), StringComparer.Ordinal);
+            var locRegex = new Regex(@"\{res:Loc\s+Key=([A-Za-z0-9_]+)\}", RegexOptions.CultureInvariant);
+            foreach (string file in Directory.GetFiles(desktopDir, "*.xaml", SearchOption.AllDirectories))
+            {
+                string content = File.ReadAllText(file);
+                foreach (Match match in locRegex.Matches(content))
+                {
+                    validKeys.Add(match.Groups[1].Value);
+                }
+            }
+
+            foreach (string resxKey in resx.Keys)
+            {
+                Assert.True(validKeys.Contains(resxKey), $"Orphan key in Strings.resx not referenced by LocalizationKeys or XAML: {resxKey}");
+            }
+        }
+
+        [Fact]
         public void Excel_Export_Labels_Build_From_StringsResx()
         {
             string desktopDir = FindDesktopProjectDir();

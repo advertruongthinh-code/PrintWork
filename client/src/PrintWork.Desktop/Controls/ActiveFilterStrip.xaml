@@ -1,0 +1,131 @@
+<UserControl x:Class="PrintWork.Desktop.Controls.ActiveFilterStrip"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:res="clr-namespace:PrintWork.Desktop.Resources"
+             Visibility="Collapsed">
+    <StackPanel>
+        <Border x:Name="FilterBarBorder"
+                MinHeight="28"
+                Background="{DynamicResource StubSurfaceBrush}"
+                BorderBrush="{DynamicResource BorderSubtleBrush}"
+                BorderThickness="1"
+                CornerRadius="6"
+                Padding="8,4"
+                Margin="0,4,0,0"
+                Visibility="Collapsed">
+            <DockPanel LastChildFill="True">
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock x:Name="RowScopeText"
+                               Foreground="{DynamicResource InkMutedBrush}"
+                               FontSize="12"
+                               VerticalAlignment="Center"
+                               Margin="8,0,6,0" />
+                    <Button x:Name="LoadMoreBtn"
+                            Style="{StaticResource GhostButton}"
+                            Content="{res:Loc Key=Btn_LoadMore}"
+                            Padding="8,2"
+                            MinHeight="24"
+                            FontSize="12"
+                            Visibility="Collapsed"
+                            Click="OnLoadMoreClick" />
+                </StackPanel>
+
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <ItemsControl x:Name="ChipsControl">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <WrapPanel Orientation="Horizontal" />
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Border Background="{DynamicResource FilterActiveBgBrush}"
+                                        BorderBrush="{DynamicResource StampAccentBrush}"
+                                        BorderThickness="1"
+                                        CornerRadius="12"
+                                        Padding="8,2,4,2"
+                                        Margin="0,1,6,1">
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding Label}"
+                                                   Foreground="{DynamicResource FilterActiveFgBrush}"
+                                                   FontSize="11.5"
+                                                   FontWeight="SemiBold"
+                                                   VerticalAlignment="Center" />
+                                        <Button Content="x"
+                                                Background="Transparent"
+                                                BorderThickness="0"
+                                                Foreground="{DynamicResource FilterActiveFgBrush}"
+                                                Padding="4,0"
+                                                MinHeight="18"
+                                                FontSize="11"
+                                                Cursor="Hand"
+                                                Click="OnRemoveChipClick"
+                                                Tag="{Binding}" />
+                                    </StackPanel>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+
+                    <Button x:Name="ClearAllBtn"
+                            Style="{StaticResource GhostButton}"
+                            Content="{res:Loc Key=Filter_ClearAll}"
+                            Padding="8,2"
+                            MinHeight="24"
+                            FontSize="12"
+                            Click="OnClearAllClick" />
+                </StackPanel>
+            </DockPanel>
+        </Border>
+
+        <Border x:Name="HiddenAlertBanner"
+                MinHeight="28"
+                Background="{DynamicResource HiddenAlertBannerBgBrush}"
+                BorderBrush="{DynamicResource HiddenAlertBannerBorderBrush}"
+                BorderThickness="1"
+                CornerRadius="6"
+                Padding="10,4"
+                Margin="0,4,0,0"
+                Visibility="Collapsed">
+            <DockPanel>
+                <Button DockPanel.Dock="Right"
+                        Style="{StaticResource DangerOutlineButton}"
+                        Content="{res:Loc Key=HiddenAlert_ViewNow}"
+                        Padding="10,2"
+                        MinHeight="24"
+                        FontSize="12"
+                        Click="OnRevealAlertsClick" />
+                <TextBlock x:Name="HiddenAlertText"
+                           Foreground="{DynamicResource HiddenAlertBannerFgBrush}"
+                           FontWeight="SemiBold"
+                           FontSize="12"
+                           VerticalAlignment="Center" />
+            </DockPanel>
+        </Border>
+
+        <Border x:Name="HiddenCreatedBanner"
+                MinHeight="28"
+                Background="{DynamicResource NewRecordRowBgBrush}"
+                BorderBrush="{DynamicResource NewRecordRowBorderBrush}"
+                BorderThickness="1"
+                CornerRadius="6"
+                Padding="10,4"
+                Margin="0,4,0,0"
+                Visibility="Collapsed">
+            <DockPanel>
+                <Button DockPanel.Dock="Right"
+                        Style="{StaticResource GhostButton}"
+                        Content="{res:Loc Key=NewRecord_RevealBtn}"
+                        Padding="10,2"
+                        MinHeight="24"
+                        FontSize="12"
+                        Click="OnRevealCreatedClick" />
+                <TextBlock x:Name="HiddenCreatedText"
+                           Foreground="{DynamicResource InkPrimaryBrush}"
+                           FontWeight="SemiBold"
+                           FontSize="12"
+                           VerticalAlignment="Center" />
+            </DockPanel>
+        </Border>
+    </StackPanel>
+</UserControl>

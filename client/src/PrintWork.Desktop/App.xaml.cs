@@ -71,6 +71,11 @@ namespace PrintWork.Desktop
             }
 
             _configStore = new LocalConfigStore();
+            DispatcherUnhandledException += (_, args) =>
+            {
+                _configStore?.LogError($"Unhandled UI exception: {args.Exception}");
+                args.Handled = true;
+            };
             ClientConfig cfg = _configStore.LoadConfig();
             if (cfg.RenderSoftwareOnly)
             {
@@ -362,16 +367,16 @@ namespace PrintWork.Desktop
                     var vm = new WorkshopShellViewModel(_apiClient, _configStore, _smbProbe, loc);
                     var win = new WorkshopShellWindow(vm, _apiClient, _configStore, _eventListener, this, LogoutToLogin);
                     SwapActiveWindow(win, showWindow: !startMinimized);
-                    _eventListener.Start();
                     await vm.InitializeAsync(actor);
+                    _eventListener.Start();
                 }
                 else
                 {
                     var vm = new OfficeShellViewModel(_apiClient, _configStore, _smbProbe, loc);
                     var win = new OfficeShellWindow(vm, _apiClient, _configStore, _eventListener, this, LogoutToLogin);
                     SwapActiveWindow(win, showWindow: !startMinimized);
-                    _eventListener.Start();
                     await vm.InitializeAsync(actor);
+                    _eventListener.Start();
                 }
             }
             catch (Exception ex)
@@ -424,16 +429,23 @@ namespace PrintWork.Desktop
             {
                 return;
             }
-            if (_eventListener is not null)
+            try
             {
-                await _eventListener.StopAsync();
+                if (_eventListener is not null)
+                {
+                    await _eventListener.StopAsync();
+                }
+                _apiClient?.SetBearerToken(null);
+                _configStore?.ClearPersistedSession(_currentUsername);
+                _currentUsername = null;
+                ILocalizationProvider loc = DesktopLocalizationProvider.Instance;
+                ShowTrayBalloon(loc.Get(LocalizationKeys.TrayUrgentTitle), loc.Get(LocalizationKeys.TraySessionRevoked), BalloonIcon.Warning);
+                ShowLoginWindow(startMinimized: false);
             }
-            _apiClient?.SetBearerToken(null);
-            _configStore?.ClearPersistedSession(_currentUsername);
-            _currentUsername = null;
-            ILocalizationProvider loc = DesktopLocalizationProvider.Instance;
-            ShowTrayBalloon(loc.Get(LocalizationKeys.TrayUrgentTitle), loc.Get(LocalizationKeys.TraySessionRevoked), BalloonIcon.Warning);
-            ShowLoginWindow(startMinimized: false);
+            catch (Exception ex)
+            {
+                _configStore?.LogError($"HandleSessionInvalidated failed: {ex.Message}");
+            }
         }
 
         private void SwapActiveWindow(Window next, bool showWindow)

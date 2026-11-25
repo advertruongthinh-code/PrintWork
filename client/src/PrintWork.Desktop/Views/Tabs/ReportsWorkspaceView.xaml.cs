@@ -1,0 +1,321 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using Microsoft.Win32;
+using PrintWork.Core.Contracts;
+using PrintWork.Core.Filtering;
+using PrintWork.Core.Services;
+using PrintWork.Core.ViewModels;
+using PrintWork.Desktop.Controls;
+using PrintWork.Desktop.Resources;
+using PrintWork.Desktop.Themes;
+
+namespace PrintWork.Desktop.Views.Tabs
+{
+    public partial class ReportsWorkspaceView : UserControl
+    {
+        private OfficeShellViewModel? _vm;
+        private LocalConfigStore? _configStore;
+        private TableFilterController<MonthlyReportDisplayItem>? _monthlyFilterController;
+        private TableFilterController<ReportSnapshotDisplayItem>? _liveFilterController;
+        private IDisposable? _monthlyPersistence;
+        private IDisposable? _livePersistence;
+        private bool _isHooked;
+        private bool _isDisposed;
+
+        public ReportsWorkspaceView()
+        {
+            InitializeComponent();
+            Loaded += OnLoaded;
+            Unloaded += OnUnloaded;
+            DataContextChanged += OnDataContextChanged;
+        }
+
+        public void InitializeServices(LocalConfigStore configStore)
+        {
+            _configStore = configStore;
+            EnsurePersistenceAttached();
+        }
+
+        public void DisposeResources()
+        {
+            if (_isDisposed)
+            {
+                return;
+            }
+            _isDisposed = true;
+            Loaded -= OnLoaded;
+            Unloaded -= OnUnloaded;
+            DataContextChanged -= OnDataContextChanged;
+            Unhook();
+            _monthlyFilterController?.Dispose();
+            _monthlyFilterController = null;
+            _liveFilterController?.Dispose();
+            _liveFilterController = null;
+            _monthlyPersistence?.Dispose();
+            _monthlyPersistence = null;
+            _livePersistence?.Dispose();
+            _livePersistence = null;
+        }
+
+        private void EnsurePersistenceAttached()
+        {
+            if (_configStore is null)
+            {
+                return;
+            }
+            _monthlyPersistence ??= DataGridColumnPersistence.Attach(MonthlyReportsGrid, "reports.monthly", _configStore);
+            _livePersistence ??= DataGridColumnPersistence.Attach(LiveReportGrid, "reports.live", _configStore);
+        }
+
+        private void OnLoaded(object sender, RoutedEventArgs e) => Hook();
+        private void OnUnloaded(object sender, RoutedEventArgs e) => Unhook();
+
+        private void OnDataContextChanged(object sender, DependencyPropertyChangedEventArgs e)
+        {
+            Unhook();
+            _monthlyFilterController?.Dispose();
+            _monthlyFilterController = null;
+            _liveFilterController?.Dispose();
+            _liveFilterController = null;
+            _vm = DataContext as OfficeShellViewModel;
+            if (IsLoaded)
+            {
+                Hook();
+            }
+        }
+
+        private void Hook()
+        {
+            if (_isHooked || _isDisposed)
+            {
+                return;
+            }
+            _vm ??= DataContext as OfficeShellViewModel;
+            if (_vm is null)
+            {
+                return;
+            }
+
+            EnsurePersistenceAttached();
+            _isHooked = true;
+            _vm.MonthlyReportDataUpdated += OnMonthlyReportDataUpdated;
+            ThemeManager.ThemeChanged += OnThemeChanged;
+
+            ILocalizationProvider loc = DesktopLocalizationProvider.Instance;
+            _monthlyFilterController ??= new TableFilterController<MonthlyReportDisplayItem>(
+                MonthlyReportsGrid,
+                _vm.MonthlyReportFilterEngine,
+                loc);
+            _monthlyFilterController.RefreshView();
+
+            _liveFilterController ??= new TableFilterController<ReportSnapshotDisplayItem>(
+                LiveReportGrid,
+                _vm.LiveReportFilterEngine,
+                loc);
+            _liveFilterController.ViewFiltered += OnLiveViewFiltered;
+            _liveFilterController.RefreshView();
+
+            LiveFilterStrip.ChipRemoveRequested += OnStripChipRemoveRequested;
+            LiveFilterStrip.ClearAllRequested += OnStripClearAllRequested;
+            RebuildCharts();
+            UpdateLiveFilterStrip();
+        }
+
+        private void Unhook()
+        {
+            if (!_isHooked)
+            {
+                return;
+            }
+            _isHooked = false;
+            if (_vm is not null)
+            {
+                _vm.MonthlyReportDataUpdated -= OnMonthlyReportDataUpdated;
+            }
+            ThemeManager.ThemeChanged -= OnThemeChanged;
+            if (_liveFilterController is not null)
+            {
+                _liveFilterController.ViewFiltered -= OnLiveViewFiltered;
+            }
+            LiveFilterStrip.ChipRemoveRequested -= OnStripChipRemoveRequested;
+            LiveFilterStrip.ClearAllRequested -= OnStripClearAllRequested;
+        }
+
+        private void OnMonthlyReportDataUpdated(object? sender, EventArgs e) => RebuildCharts();
+        private void OnThemeChanged(object? sender, EventArgs e) => RebuildCharts();
+
+        private void RebuildCharts()
+        {
+            if (_vm is null)
+            {
+                return;
+            }
+            ILocalizationProvider loc = DesktopLocalizationProvider.Instance;
+            OperatorAreaPlot.Model = ReportChartBuilder.BuildHorizontalBarModel(
+                loc.Get(LocalizationKeys.ReportChartByOperator),
+                _vm.BuildOperatorAreaStats(),
+                useAccentBarColor: true);
+            PrinterAreaPlot.Model = ReportChartBuilder.BuildHorizontalBarModel(
+                loc.Get(LocalizationKeys.ReportChartByPrinter),
+                _vm.BuildPrinterAreaStats(),
+                useAccentBarColor: false);
+        }
+
+        private void OnLiveViewFiltered(object? sender, EventArgs e) => UpdateLiveFilterStrip();
+
+        private void UpdateLiveFilterStrip()
+        {
+            if (_vm is null || _liveFilterController is null)
+            {
+                return;
+            }
+            LiveFilterStrip.UpdateState(
+                _vm.LiveReportFilterEngine.BuildActiveChips(DesktopLocalizationProvider.Instance),
+                _liveFilterController.VisibleRowCount,
+                _liveFilterController.TotalRowCount,
+                hasMoreOrders: false,
+                _vm.LiveReportFilterEngine.HasActiveFilters,
+                hiddenAlertCount: 0,
+                hiddenCreatedOrderCode: null);
+        }
+
+        private void OnStripChipRemoveRequested(object? sender, FilterChipSummary chip)
+        {
+            if (_vm is null)
+            {
+                return;
+            }
+            if (chip.IsAdvancedOrGroup)
+            {
+                _vm.LiveReportFilterEngine.RemoveAdvancedOrGroup(chip.OrGroupIndex);
+            }
+            else
+            {
+                _vm.LiveReportFilterEngine.ClearColumnFilter(chip.ColumnKey);
+            }
+        }
+
+        private void OnStripClearAllRequested(object? sender, EventArgs e)
+        {
+            LiveSearchBox.Text = string.Empty;
+            _vm?.LiveReportFilterEngine.ClearAllClientFilters();
+        }
+
+        private void OnLiveSearchTextChanged(object sender, TextChangedEventArgs e)
+        {
+            if (_vm is not null)
+            {
+                _vm.LiveReportFilterEngine.QuickSearchText = LiveSearchBox.Text;
+            }
+        }
+
+        private async void OnReportYearMonthKeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.Key == Key.Enter && _vm is not null)
+            {
+                try
+                {
+                    await _vm.LoadMonthlyReportsAsync();
+                }
+                catch (Exception ex)
+                {
+                    _configStore?.LogError("ReportsWorkspaceView OnReportYearMonthKeyDown failed: " + ex.Message);
+                }
+            }
+        }
+
+        private async void OnFinalizeReportClick(object sender, RoutedEventArgs e)
+        {
+            if (_vm is not null)
+            {
+                try
+                {
+                    await _vm.FinalizeMonthlyReportAsync();
+                }
+                catch (Exception ex)
+                {
+                    _configStore?.LogError("ReportsWorkspaceView OnFinalizeReportClick failed: " + ex.Message);
+                }
+            }
+        }
+
+        private async void OnExportSnapshotRowXlsxClick(object sender, RoutedEventArgs e)
+        {
+            if (_vm is null)
+            {
+                return;
+            }
+            MonthlyReportDisplayItem? target = (sender as FrameworkElement)?.DataContext as MonthlyReportDisplayItem ?? _vm.SelectedReport;
+            if (target is null)
+            {
+                return;
+            }
+            var dlg = new SaveFileDialog
+            {
+                Filter = "Excel Workbook (*.xlsx)|*.xlsx",
+                FileName = $"printwork-report-{_vm.ReportYearMonth}-r{target.Source.RevisionNo}.xlsx",
+            };
+            if (dlg.ShowDialog(Window.GetWindow(this)) == true)
+            {
+                try
+                {
+                    await _vm.ExportMonthlyXlsxAsync(target.Id, dlg.FileName);
+                }
+                catch (Exception ex)
+                {
+                    _configStore?.LogError("ReportsWorkspaceView OnExportSnapshotRowXlsxClick failed: " + ex.Message);
+                }
+            }
+        }
+
+        private void OnAdvancedFilterClick(object sender, RoutedEventArgs e)
+        {
+            if (_vm is null)
+            {
+                return;
+            }
+            ILocalizationProvider loc = DesktopLocalizationProvider.Instance;
+            List<AdvancedFilterColumnMeta> cols = _vm.LiveReportFilterEngine.Descriptors
+                .Where(d => d.IsFilterable)
+                .Select(d => new AdvancedFilterColumnMeta(d.ColumnKey, loc.Get(d.HeaderKey), d.DataType))
+                .ToList();
+            var dlg = new AdvancedFilterDialog(cols, _vm.LiveReportFilterEngine.AdvancedOrGroups, loc)
+            {
+                Owner = Window.GetWindow(this),
+            };
+            if (dlg.ShowDialog() == true)
+            {
+                _vm.LiveReportFilterEngine.SetAdvancedOrGroups(dlg.ResultGroups);
+            }
+        }
+
+        private void OnExportLiveReportXlsxClick(object sender, RoutedEventArgs e)
+        {
+            if (_vm is null)
+            {
+                return;
+            }
+            var dlg = new SaveFileDialog
+            {
+                Filter = "Excel Workbook (*.xlsx)|*.xlsx",
+                FileName = $"printwork-live-report-{_vm.ReportYearMonth}.xlsx",
+            };
+            if (dlg.ShowDialog(Window.GetWindow(this)) == true)
+            {
+                try
+                {
+                    List<ReportSnapshotDisplayItem> visible = LiveReportGrid.Items.OfType<ReportSnapshotDisplayItem>().ToList();
+                    _vm.ExportFilteredLiveReportToXlsx(dlg.FileName, visible);
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show(Window.GetWindow(this), ex.Message, DesktopLocalizationProvider.Instance.Get(LocalizationKeys.AppTitle), MessageBoxButton.OK, MessageBoxImage.Error);
+                }
+            }
+        }
+    }
+}

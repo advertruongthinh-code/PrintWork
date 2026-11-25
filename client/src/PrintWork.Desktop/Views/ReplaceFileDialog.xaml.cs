@@ -12,7 +12,7 @@ namespace PrintWork.Desktop.Views
     {
         private readonly bool _requireReason;
 
-        public ReplaceFileDialog(IEnumerable<DropzoneRowItem> dropzoneFiles, bool requireReason)
+        public ReplaceFileDialog(IEnumerable<DropzoneRowItem> dropzoneFiles, bool requireReason, string? preselectedRelPath = null)
         {
             InitializeComponent();
             _requireReason = requireReason;
@@ -20,7 +20,12 @@ namespace PrintWork.Desktop.Views
 
             List<DropzoneRowItem> ready = dropzoneFiles.Where(f => f.IsSelectableForDraft).ToList();
             FileCombo.ItemsSource = ready;
-            if (ready.Count > 0)
+            if (!string.IsNullOrWhiteSpace(preselectedRelPath))
+            {
+                int idx = ready.FindIndex(r => string.Equals(r.RelPath, preselectedRelPath, StringComparison.OrdinalIgnoreCase));
+                FileCombo.SelectedIndex = idx >= 0 ? idx : (ready.Count > 0 ? 0 : -1);
+            }
+            else if (ready.Count > 0)
             {
                 FileCombo.SelectedIndex = 0;
             }

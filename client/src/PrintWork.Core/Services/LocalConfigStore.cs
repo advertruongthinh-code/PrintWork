@@ -46,17 +46,54 @@ namespace PrintWork.Core.Services
         public string OfficeDropzoneUncRoot { get; set; } = @"\\10.0.0.10\XuatFile";
         public string EventsTransport { get; set; } = "sse";
         public bool RenderSoftwareOnly { get; set; }
+
+        public ClientConfig Clone()
+        {
+            return new ClientConfig
+            {
+                ServerBaseUrl = ServerBaseUrl,
+                PinnedCertHost = PinnedCertHost,
+                PinnedCertSha256 = PinnedCertSha256,
+                DeviceId = DeviceId,
+                WorkshopUncRoot = WorkshopUncRoot,
+                OfficeDropzoneUncRoot = OfficeDropzoneUncRoot,
+                EventsTransport = EventsTransport,
+                RenderSoftwareOnly = RenderSoftwareOnly,
+            };
+        }
     }
 
     public sealed class UiPreferences
     {
         public ThemeMode ThemeMode { get; set; } = ThemeMode.Light;
-        public bool DropzonePanelOpen { get; set; } = true;
+        public bool DropzonePanelOpen { get; set; }
         public double DropzonePanelWidth { get; set; } = 260.0;
-        public bool FiltersPanelOpen { get; set; } = true;
+        public bool FiltersPanelOpen { get; set; }
         public bool DetailPanelOpen { get; set; } = true;
-        public double DetailPanelWidth { get; set; } = 360.0;
+        public double DetailPanelWidth { get; set; } = 355.0;
         public Dictionary<string, double> ColumnWidths { get; set; } = new();
+        public int ColumnLayoutSchemaVersion { get; set; }
+        public Dictionary<string, ColumnLayoutEntry> ColumnLayouts { get; set; } = new();
+        public List<RecentPerformerEntry> RecentPerformers { get; set; } = new();
+    }
+
+    public sealed class ColumnLayoutEntry
+    {
+        public double Width { get; set; }
+        public int DisplayIndex { get; set; }
+        public bool IsVisible { get; set; } = true;
+    }
+
+    public sealed class RecentPerformerEntry
+    {
+        public string Username { get; set; } = string.Empty;
+        public string DisplayName { get; set; } = string.Empty;
+
+        [System.Text.Json.Serialization.JsonIgnore]
+        public string DisplayLabel =>
+            string.IsNullOrWhiteSpace(DisplayName) || string.Equals(DisplayName, Username, StringComparison.OrdinalIgnoreCase)
+                ? Username
+                : $"{DisplayName} ({Username})";
     }
 
     public sealed class LocalConfigStore
@@ -70,6 +107,7 @@ namespace PrintWork.Core.Services
         private readonly object _logLock = new();
         private readonly object _fileLock = new();
         private readonly Version _osVersion;
+        private ClientConfig? _cachedConfig;
 
         public LocalConfigStore(string? baseDirectory = null, Version? osVersion = null)
         {
@@ -85,6 +123,7 @@ namespace PrintWork.Core.Services
             UiPrefsPath = Path.Combine(BaseDirectory, "ui_prefs.json");
             LastOperatorSessionPath = Path.Combine(BaseDirectory, "last_operator_session.txt");
             CatalogsCachePath = Path.Combine(BaseDirectory, "catalogs_cache.json");
+            PostProcessIndexPath = Path.Combine(BaseDirectory, "post_process_index.json");
         }
 
         public string BaseDirectory { get; }
@@ -94,43 +133,47 @@ namespace PrintWork.Core.Services
         public string UiPrefsPath { get; }
         public string LastOperatorSessionPath { get; }
         public string CatalogsCachePath { get; }
+        public string PostProcessIndexPath { get; }
 
         public ClientConfig LoadConfig()
         {
-            ClientConfig cfg = LoadJsonOrDefault<ClientConfig>(ConfigPath);
-            cfg.ServerBaseUrl = TryNormalizeBaseUrl(cfg.ServerBaseUrl, out string normalizedUrl)
-                ? normalizedUrl
-                : ClientConfig.DefaultServerBaseUrl;
-            if (TryNormalizeCertPin(cfg.PinnedCertHost, cfg.PinnedCertSha256, out string normHost, out string normSha))
+            lock (_fileLock)
             {
-                cfg.PinnedCertHost = normHost;
-                cfg.PinnedCertSha256 = normSha;
+                if (_cachedConfig is null)
+                {
+                    ClientConfig cfg = LoadJsonOrDefault<ClientConfig>(ConfigPath);
+                    cfg.ServerBaseUrl = TryNormalizeBaseUrl(cfg.ServerBaseUrl, out string normalizedUrl)
+                        ? normalizedUrl
+                        : ClientConfig.DefaultServerBaseUrl;
+                    if (TryNormalizeCertPin(cfg.PinnedCertHost, cfg.PinnedCertSha256, out string normHost, out string normSha))
+                    {
+                        cfg.PinnedCertHost = normHost;
+                        cfg.PinnedCertSha256 = normSha;
+                    }
+                    else
+                    {
+                        cfg.PinnedCertHost = string.Empty;
+                        cfg.PinnedCertSha256 = string.Empty;
+                    }
+                    cfg.DeviceId = SanitizeDeviceId(string.IsNullOrWhiteSpace(cfg.DeviceId)
+                        ? Environment.MachineName
+                        : cfg.DeviceId);
+                    if (string.IsNullOrWhiteSpace(cfg.WorkshopUncRoot))
+                    {
+                        cfg.WorkshopUncRoot = @"\\192.168.1.10\SanXuat";
+                    }
+                    if (string.IsNullOrWhiteSpace(cfg.OfficeDropzoneUncRoot))
+                    {
+                        cfg.OfficeDropzoneUncRoot = @"\\10.0.0.10\XuatFile";
+                    }
+                    cfg.EventsTransport = string.Equals(cfg.EventsTransport, "ws", StringComparison.OrdinalIgnoreCase)
+                        ? "ws"
+                        : "sse";
+                    _cachedConfig = cfg;
+                }
+
+                return _cachedConfig.Clone();
             }
-            else
-            {
-                cfg.PinnedCertHost = string.Empty;
-                cfg.PinnedCertSha256 = string.Empty;
-            }
-            cfg.DeviceId = SanitizeDeviceId(string.IsNullOrWhiteSpace(cfg.DeviceId)
-                ? Environment.MachineName
-                : cfg.DeviceId);
-            if (string.IsNullOrWhiteSpace(cfg.WorkshopUncRoot))
-            {
-                cfg.WorkshopUncRoot = @"\\192.168.1.10\SanXuat";
-            }
-            if (string.IsNullOrWhiteSpace(cfg.OfficeDropzoneUncRoot))
-            {
-                cfg.OfficeDropzoneUncRoot = @"\\10.0.0.10\XuatFile";
-            }
-            if (!string.Equals(cfg.EventsTransport, "ws", StringComparison.OrdinalIgnoreCase))
-            {
-                cfg.EventsTransport = "sse";
-            }
-            else
-            {
-                cfg.EventsTransport = "ws";
-            }
-            return cfg;
         }
 
         public void SaveConfig(ClientConfig config)
@@ -149,7 +192,11 @@ namespace PrintWork.Core.Services
             config.DeviceId = SanitizeDeviceId(string.IsNullOrWhiteSpace(config.DeviceId)
                 ? Environment.MachineName
                 : config.DeviceId);
-            WriteJson(ConfigPath, config);
+            lock (_fileLock)
+            {
+                WriteJson(ConfigPath, config);
+                _cachedConfig = config.Clone();
+            }
         }
 
         public UiPreferences LoadUiPreferences()
@@ -159,6 +206,8 @@ namespace PrintWork.Core.Services
             prefs.DropzonePanelWidth = ClampWidth(prefs.DropzonePanelWidth, 160.0, 180.0, 600.0, 260.0);
             prefs.DetailPanelWidth = ClampWidth(prefs.DetailPanelWidth, 240.0, 260.0, 800.0, 360.0);
             prefs.ColumnWidths ??= new Dictionary<string, double>();
+            prefs.ColumnLayouts ??= new Dictionary<string, ColumnLayoutEntry>();
+            prefs.RecentPerformers ??= new List<RecentPerformerEntry>();
             return prefs;
         }
 
@@ -167,7 +216,62 @@ namespace PrintWork.Core.Services
             prefs.ThemeMode = ThemePolicy.NormalizeThemeMode(prefs.ThemeMode, _osVersion);
             prefs.DropzonePanelWidth = ClampWidth(prefs.DropzonePanelWidth, 160.0, 180.0, 600.0, 260.0);
             prefs.DetailPanelWidth = ClampWidth(prefs.DetailPanelWidth, 240.0, 260.0, 800.0, 360.0);
+            prefs.ColumnWidths ??= new Dictionary<string, double>();
+            prefs.ColumnLayouts ??= new Dictionary<string, ColumnLayoutEntry>();
+            prefs.RecentPerformers ??= new List<RecentPerformerEntry>();
+            if (prefs.RecentPerformers.Count > 30)
+            {
+                prefs.RecentPerformers = prefs.RecentPerformers.GetRange(0, 30);
+            }
             WriteJson(UiPrefsPath, prefs);
+        }
+
+        public void AddRecentPerformer(string username, string displayName)
+        {
+            string trimmedUser = (username ?? string.Empty).Trim();
+            if (trimmedUser.Length == 0)
+            {
+                return;
+            }
+            string trimmedDisplay = string.IsNullOrWhiteSpace(displayName) ? trimmedUser : displayName.Trim();
+
+            lock (_fileLock)
+            {
+                UiPreferences prefs = LoadUiPreferences();
+                prefs.RecentPerformers.RemoveAll(p =>
+                    string.Equals(p.Username, trimmedUser, StringComparison.OrdinalIgnoreCase));
+                prefs.RecentPerformers.Insert(0, new RecentPerformerEntry
+                {
+                    Username = trimmedUser,
+                    DisplayName = trimmedDisplay,
+                });
+                if (prefs.RecentPerformers.Count > 30)
+                {
+                    prefs.RecentPerformers.RemoveRange(30, prefs.RecentPerformers.Count - 30);
+                }
+                SaveUiPreferences(prefs);
+            }
+        }
+
+        public void WriteBytesAtomic(string path, byte[] data)
+        {
+            if (string.IsNullOrWhiteSpace(path))
+            {
+                throw new ArgumentException("Path is required.", nameof(path));
+            }
+            if (data is null)
+            {
+                throw new ArgumentNullException(nameof(data));
+            }
+            lock (_fileLock)
+            {
+                string? dir = Path.GetDirectoryName(path);
+                if (!string.IsNullOrWhiteSpace(dir))
+                {
+                    Directory.CreateDirectory(dir);
+                }
+                WriteBytesAtomicNoLock(path, data);
+            }
         }
 
         public void LogInfo(string message) => WriteLog("INFO", message);

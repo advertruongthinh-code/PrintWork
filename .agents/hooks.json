@@ -12,5 +12,14 @@
         ]
       }
     ]
+  },
+  "printwork-stop-quality-gate": {
+    "Stop": [
+      {
+        "type": "command",
+        "command": "pwsh -NoProfile -ExecutionPolicy Bypass -File ./hooks/stop-quality-gate.ps1",
+        "timeout": 15
+      }
+    ]
   }
 }

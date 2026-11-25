@@ -6,9 +6,12 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using Hardcodet.Wpf.TaskbarNotification;
 using PrintWork.Core.Contracts;
+using PrintWork.Core.Filtering;
 using PrintWork.Core.Services;
 using PrintWork.Core.ViewModels;
+using PrintWork.Desktop.Controls;
 using PrintWork.Desktop.Resources;
+using PrintWork.Desktop.Themes;
 
 namespace PrintWork.Desktop.Views
 {
@@ -20,7 +23,9 @@ namespace PrintWork.Desktop.Views
         private readonly App _app;
         private readonly Func<Task> _onLogout;
         private readonly IDisposable _gridPersistence;
+        private readonly TableFilterController<OrderRowItem> _filterController;
         private bool _suppressSelectionChanged;
+        private bool _isClosed;
 
         public WorkshopShellWindow(
             WorkshopShellViewModel vm,
@@ -39,7 +44,17 @@ namespace PrintWork.Desktop.Views
             DataContext = vm;
             VersionText.Text = $"v{apiClient.ClientVersion}";
 
-            _gridPersistence = DataGridColumnPersistence.Attach(WorkshopOrdersGrid, "workshop", configStore);
+            _gridPersistence = DataGridColumnPersistence.Attach(WorkshopOrdersGrid, "workshop.orders", configStore);
+            _filterController = new TableFilterController<OrderRowItem>(
+                WorkshopOrdersGrid,
+                _vm.OrdersFilterEngine,
+                DesktopLocalizationProvider.Instance);
+            _filterController.ViewFiltered += OnViewFiltered;
+
+            WorkshopFilterStrip.ChipRemoveRequested += OnStripChipRemoveRequested;
+            WorkshopFilterStrip.ClearAllRequested += OnStripClearAllRequested;
+            WorkshopFilterStrip.RevealAlertsRequested += OnStripRevealAlertsRequested;
+
             ApplyDetailDrawerVisibility();
             _vm.PropertyChanged += OnViewModelPropertyChanged;
             _vm.UrgentAlertArrived += OnUrgentAlertArrived;
@@ -48,7 +63,15 @@ namespace PrintWork.Desktop.Views
             _events.EventReceived += OnServerEventReceived;
             _events.FallbackPollRequested += OnFallbackPollRequested;
 
+            Loaded += OnWindowLoaded;
             Closed += OnWindowClosed;
+        }
+
+        private void OnWindowLoaded(object sender, RoutedEventArgs e)
+        {
+            WindowWorkAreaHelper.ClampToWorkArea(this);
+            _filterController.RefreshView();
+            UpdateFilterStrip();
         }
 
         private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -57,6 +80,66 @@ namespace PrintWork.Desktop.Views
             {
                 ApplyDetailDrawerVisibility();
             }
+            else if (e.PropertyName == nameof(WorkshopShellViewModel.QuickStatusFilter))
+            {
+                SyncQuickFilterChips();
+                UpdateFilterStrip();
+            }
+            else if (e.PropertyName == nameof(WorkshopShellViewModel.HiddenUrgentAlertCount))
+            {
+                UpdateFilterStrip();
+            }
+        }
+
+        private void OnViewFiltered(object? sender, EventArgs e) => UpdateFilterStrip();
+
+        private void UpdateFilterStrip()
+        {
+            WorkshopFilterStrip.UpdateState(
+                _vm.OrdersFilterEngine.BuildActiveChips(DesktopLocalizationProvider.Instance),
+                _filterController.VisibleRowCount,
+                _filterController.TotalRowCount,
+                hasMoreOrders: false,
+                _vm.OrdersFilterEngine.HasActiveFilters,
+                _vm.HiddenUrgentAlertCount,
+                hiddenCreatedOrderCode: null);
+        }
+
+        private void SyncQuickFilterChips()
+        {
+            string tag = _vm.QuickStatusFilter;
+            FilterAllToggle.IsChecked = string.IsNullOrEmpty(tag);
+            FilterPendingToggle.IsChecked = string.Equals(tag, "pending", StringComparison.Ordinal);
+            FilterAlertToggle.IsChecked = string.Equals(tag, "alert", StringComparison.Ordinal);
+            FilterDoneToggle.IsChecked = string.Equals(tag, "done", StringComparison.Ordinal);
+        }
+
+        private void OnStripChipRemoveRequested(object? sender, FilterChipSummary chip)
+            => _vm.OrdersFilterEngine.ClearColumnFilter(chip.ColumnKey);
+
+        private void OnStripClearAllRequested(object? sender, EventArgs e)
+        {
+            _vm.QuickSearchText = string.Empty;
+            _vm.QuickStatusFilter = string.Empty;
+            _vm.OrdersFilterEngine.ClearAllClientFilters();
+            SyncQuickFilterChips();
+        }
+
+        private void OnStripRevealAlertsRequested(object? sender, EventArgs e)
+        {
+            _vm.RevealHiddenUrgentAlerts();
+            SyncQuickFilterChips();
+            if (_vm.SelectedOrder is not null)
+            {
+                WorkshopOrdersGrid.ScrollIntoView(_vm.SelectedOrder);
+            }
+        }
+
+        private void OnQuickFilterChipClick(object sender, RoutedEventArgs e)
+        {
+            string tag = (sender as FrameworkElement)?.Tag as string ?? string.Empty;
+            _vm.QuickStatusFilter = tag;
+            SyncQuickFilterChips();
         }
 
         private void ApplyDetailDrawerVisibility()
@@ -88,19 +171,35 @@ namespace PrintWork.Desktop.Views
 
         private void OnUrgentAlertArrived(object? sender, string message)
         {
-            Dispatcher.Invoke(() =>
+            if (_isClosed)
             {
+                return;
+            }
+            _ = Dispatcher.BeginInvoke(new Action(() =>
+            {
+                if (_isClosed)
+                {
+                    return;
+                }
                 _app.ShowTrayBalloon(
                     DesktopLocalizationProvider.Instance.Get(LocalizationKeys.TrayUrgentTitle),
                     message,
                     BalloonIcon.Warning);
-            });
+            }));
         }
 
         private void OnConnectionStateChanged(object? sender, LiveConnectionState state)
         {
-            Dispatcher.BeginInvoke(new Action(async () =>
+            if (_isClosed)
             {
+                return;
+            }
+            _ = Dispatcher.BeginInvoke(new Action(async () =>
+            {
+                if (_isClosed)
+                {
+                    return;
+                }
                 _vm.SetConnectionState(state);
                 if (state == LiveConnectionState.ConnectedSse || state == LiveConnectionState.ConnectedWs)
                 {
@@ -118,8 +217,16 @@ namespace PrintWork.Desktop.Views
 
         private void OnServerEventReceived(object? sender, ServerEventMessage ev)
         {
-            Dispatcher.BeginInvoke(new Action(async () =>
+            if (_isClosed)
             {
+                return;
+            }
+            _ = Dispatcher.BeginInvoke(new Action(async () =>
+            {
+                if (_isClosed)
+                {
+                    return;
+                }
                 try
                 {
                     await _vm.HandleServerEventAsync(ev);
@@ -133,8 +240,16 @@ namespace PrintWork.Desktop.Views
 
         private void OnFallbackPollRequested(object? sender, EventArgs e)
         {
-            Dispatcher.BeginInvoke(new Action(async () =>
+            if (_isClosed)
             {
+                return;
+            }
+            _ = Dispatcher.BeginInvoke(new Action(async () =>
+            {
+                if (_isClosed)
+                {
+                    return;
+                }
                 try
                 {
                     await _vm.FlushOutboxAndRefreshAsync();
@@ -148,7 +263,16 @@ namespace PrintWork.Desktop.Views
 
         private async void OnOrderSelectionChanged(object sender, SelectionChangedEventArgs e)
         {
-            if (_suppressSelectionChanged)
+            if (_suppressSelectionChanged || _isClosed)
+            {
+                return;
+            }
+            if (WorkshopOrdersGrid.SelectedItem is null &&
+                e.AddedItems.Count == 0 &&
+                e.RemovedItems.Count > 0 &&
+                _vm.SelectedOrder is not null &&
+                e.RemovedItems[0] is OrderRowItem removed &&
+                !_vm.Orders.Contains(removed))
             {
                 return;
             }
@@ -156,6 +280,10 @@ namespace PrintWork.Desktop.Views
             try
             {
                 await _vm.SelectOrderAndMarkSeenAsync(WorkshopOrdersGrid.SelectedItem as OrderRowItem);
+            }
+            catch (Exception ex)
+            {
+                _configStore.LogWarning($"Workshop order selection error: {ex.Message}");
             }
             finally
             {
@@ -165,7 +293,14 @@ namespace PrintWork.Desktop.Views
 
         private async void OnOpenFileClick(object sender, RoutedEventArgs e)
         {
-            await _vm.OpenSelectedFileAsync();
+            try
+            {
+                await _vm.OpenSelectedFileAsync();
+            }
+            catch (Exception ex)
+            {
+                _configStore.LogWarning($"Open selected file error: {ex.Message}");
+            }
         }
 
         private async void OnCompleteOneClick(object sender, RoutedEventArgs e)
@@ -181,6 +316,15 @@ namespace PrintWork.Desktop.Views
         private void OnSettingsClick(object sender, RoutedEventArgs e)
         {
             _app.OpenSettingsModal(this);
+        }
+
+        private void OnToggleThemeClick(object sender, RoutedEventArgs e)
+        {
+            ThemeMode next = ThemeManager.IsDarkActive ? ThemeMode.Light : ThemeMode.Dark;
+            UiPreferences prefs = _configStore.LoadUiPreferences();
+            prefs.ThemeMode = next;
+            _configStore.SaveUiPreferences(prefs);
+            ThemeManager.ApplyTheme(next);
         }
 
         private async void OnLogoutClick(object sender, RoutedEventArgs e)
@@ -204,7 +348,15 @@ namespace PrintWork.Desktop.Views
 
         private void OnWindowClosed(object? sender, EventArgs e)
         {
+            _isClosed = true;
+            _filterController.ViewFiltered -= OnViewFiltered;
+            _filterController.Dispose();
+            WorkshopFilterStrip.ChipRemoveRequested -= OnStripChipRemoveRequested;
+            WorkshopFilterStrip.ClearAllRequested -= OnStripClearAllRequested;
+            WorkshopFilterStrip.RevealAlertsRequested -= OnStripRevealAlertsRequested;
             _gridPersistence.Dispose();
+            Loaded -= OnWindowLoaded;
+            Closed -= OnWindowClosed;
             _vm.PropertyChanged -= OnViewModelPropertyChanged;
             _vm.UrgentAlertArrived -= OnUrgentAlertArrived;
             _events.ConnectionStateChanged -= OnConnectionStateChanged;

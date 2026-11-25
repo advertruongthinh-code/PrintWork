@@ -1,16 +1,49 @@
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
-    <Color x:Key="PaperBg">#F7F4EC</Color>
-    <Color x:Key="ReceiptSurface">#FFFDF8</Color>
-    <Color x:Key="StubSurface">#EFE9DC</Color>
-    <Color x:Key="RuleBorder">#D8D1C5</Color>
-    <Color x:Key="InkPrimary">#1E1D1A</Color>
-    <Color x:Key="InkMuted">#5C5850</Color>
-    <Color x:Key="StampAccent">#2E5A88</Color>
-    <Color x:Key="StampAlert">#9E3B33</Color>
-    <Color x:Key="StampOk">#2D6A4F</Color>
-    <Color x:Key="AlertRowBg">#FBECEB</Color>
+    <!-- Core Cool Neutral Light Palette (Notion / Linear inspired) -->
+    <Color x:Key="PaperBg">#F7F8FA</Color>
+    <Color x:Key="ReceiptSurface">#FFFFFF</Color>
+    <Color x:Key="StubSurface">#F1F3F5</Color>
+    <Color x:Key="RuleBorder">#DCE1E7</Color>
+    <Color x:Key="InkPrimary">#111827</Color>
+    <Color x:Key="InkMuted">#525C6A</Color>
+    <Color x:Key="StampAccent">#1D5FA7</Color>
+    <Color x:Key="StampAlert">#B92B27</Color>
+    <Color x:Key="StampOk">#1E704B</Color>
+    <Color x:Key="StampWarn">#9A5B00</Color>
+    <Color x:Key="AlertRowBg">#FEF2F2</Color>
 
+    <!-- Extended Notion Semantic Surface & Chip Tokens -->
+    <Color x:Key="HoverSurface">#EEF1F5</Color>
+    <Color x:Key="SelectedRowBg">#EBF3FC</Color>
+    <Color x:Key="BorderSubtle">#E8ECF0</Color>
+    <Color x:Key="DropzoneBg">#F3F6FA</Color>
+    <Color x:Key="KpiSurface">#FFFFFF</Color>
+    <Color x:Key="ActivityBarBg">#ECEFF4</Color>
+    <Color x:Key="DisabledBg">#E5E7EB</Color>
+    <Color x:Key="DisabledFg">#6B7280</Color>
+
+    <Color x:Key="ChipDraftBg">#ECEFF3</Color>
+    <Color x:Key="ChipDraftFg">#3E4756</Color>
+    <Color x:Key="ChipPendingBg">#E3EFFC</Color>
+    <Color x:Key="ChipPendingFg">#164B8A</Color>
+    <Color x:Key="ChipSyncingBg">#FEF3DC</Color>
+    <Color x:Key="ChipSyncingFg">#7D4B06</Color>
+    <Color x:Key="ChipDoneBg">#E2F5EC</Color>
+    <Color x:Key="ChipDoneFg">#165B3C</Color>
+    <Color x:Key="ChipCancelBg">#FCE8E8</Color>
+    <Color x:Key="ChipCancelFg">#9B1C1C</Color>
+
+    <!-- Access Filtering, New Record & Hidden Alert Tokens -->
+    <Color x:Key="NewRecordRowBg">#EDF7F2</Color>
+    <Color x:Key="NewRecordRowBorder">#86CFA9</Color>
+    <Color x:Key="FilterActiveBg">#DCEBFB</Color>
+    <Color x:Key="FilterActiveFg">#164B8A</Color>
+    <Color x:Key="HiddenAlertBannerBg">#FDECEC</Color>
+    <Color x:Key="HiddenAlertBannerFg">#9B1C1C</Color>
+    <Color x:Key="HiddenAlertBannerBorder">#E5A5A5</Color>
+
+    <!-- Semantic Brushes -->
     <SolidColorBrush x:Key="PaperBgBrush" Color="{StaticResource PaperBg}" />
     <SolidColorBrush x:Key="ReceiptSurfaceBrush" Color="{StaticResource ReceiptSurface}" />
     <SolidColorBrush x:Key="StubSurfaceBrush" Color="{StaticResource StubSurface}" />
@@ -20,6 +53,36 @@
     <SolidColorBrush x:Key="StampAccentBrush" Color="{StaticResource StampAccent}" />
     <SolidColorBrush x:Key="StampAlertBrush" Color="{StaticResource StampAlert}" />
     <SolidColorBrush x:Key="StampOkBrush" Color="{StaticResource StampOk}" />
+    <SolidColorBrush x:Key="StampWarnBrush" Color="{StaticResource StampWarn}" />
     <SolidColorBrush x:Key="AlertRowBgBrush" Color="{StaticResource AlertRowBg}" />
     <SolidColorBrush x:Key="InverseInkBrush" Color="#FFFFFF" />
+    <SolidColorBrush x:Key="DarkMaskBrush" Color="#55000000" />
+
+    <SolidColorBrush x:Key="HoverSurfaceBrush" Color="{StaticResource HoverSurface}" />
+    <SolidColorBrush x:Key="SelectedRowBgBrush" Color="{StaticResource SelectedRowBg}" />
+    <SolidColorBrush x:Key="BorderSubtleBrush" Color="{StaticResource BorderSubtle}" />
+    <SolidColorBrush x:Key="DropzoneBgBrush" Color="{StaticResource DropzoneBg}" />
+    <SolidColorBrush x:Key="KpiSurfaceBrush" Color="{StaticResource KpiSurface}" />
+    <SolidColorBrush x:Key="ActivityBarBgBrush" Color="{StaticResource ActivityBarBg}" />
+    <SolidColorBrush x:Key="DisabledBgBrush" Color="{StaticResource DisabledBg}" />
+    <SolidColorBrush x:Key="DisabledFgBrush" Color="{StaticResource DisabledFg}" />
+
+    <SolidColorBrush x:Key="ChipDraftBgBrush" Color="{StaticResource ChipDraftBg}" />
+    <SolidColorBrush x:Key="ChipDraftFgBrush" Color="{StaticResource ChipDraftFg}" />
+    <SolidColorBrush x:Key="ChipPendingBgBrush" Color="{StaticResource ChipPendingBg}" />
+    <SolidColorBrush x:Key="ChipPendingFgBrush" Color="{StaticResource ChipPendingFg}" />
+    <SolidColorBrush x:Key="ChipSyncingBgBrush" Color="{StaticResource ChipSyncingBg}" />
+    <SolidColorBrush x:Key="ChipSyncingFgBrush" Color="{StaticResource ChipSyncingFg}" />
+    <SolidColorBrush x:Key="ChipDoneBgBrush" Color="{StaticResource ChipDoneBg}" />
+    <SolidColorBrush x:Key="ChipDoneFgBrush" Color="{StaticResource ChipDoneFg}" />
+    <SolidColorBrush x:Key="ChipCancelBgBrush" Color="{StaticResource ChipCancelBg}" />
+    <SolidColorBrush x:Key="ChipCancelFgBrush" Color="{StaticResource ChipCancelFg}" />
+
+    <SolidColorBrush x:Key="NewRecordRowBgBrush" Color="{StaticResource NewRecordRowBg}" />
+    <SolidColorBrush x:Key="NewRecordRowBorderBrush" Color="{StaticResource NewRecordRowBorder}" />
+    <SolidColorBrush x:Key="FilterActiveBgBrush" Color="{StaticResource FilterActiveBg}" />
+    <SolidColorBrush x:Key="FilterActiveFgBrush" Color="{StaticResource FilterActiveFg}" />
+    <SolidColorBrush x:Key="HiddenAlertBannerBgBrush" Color="{StaticResource HiddenAlertBannerBg}" />
+    <SolidColorBrush x:Key="HiddenAlertBannerFgBrush" Color="{StaticResource HiddenAlertBannerFg}" />
+    <SolidColorBrush x:Key="HiddenAlertBannerBorderBrush" Color="{StaticResource HiddenAlertBannerBorder}" />
 </ResourceDictionary>

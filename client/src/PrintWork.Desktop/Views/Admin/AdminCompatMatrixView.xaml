@@ -1,0 +1,143 @@
+<UserControl x:Class="PrintWork.Desktop.Views.Admin.AdminCompatMatrixView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:iconPacks="http://metro.mahapps.com/winfx/xaml/iconpacks"
+             xmlns:hc="https://handyorg.github.io/handycontrol"
+             xmlns:res="clr-namespace:PrintWork.Desktop.Resources">
+    <DockPanel Margin="12,10">
+        <!-- Top Header / Read-Only / Unsaved Changes Bar -->
+        <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                <Border Background="{DynamicResource FilterActiveBgBrush}"
+                        BorderBrush="{DynamicResource StampAccentBrush}"
+                        BorderThickness="1"
+                        CornerRadius="12"
+                        Padding="10,4"
+                        Margin="0,0,8,0"
+                        Visibility="{Binding IsCoordinatorReadOnly, Converter={StaticResource BoolToVis}}">
+                    <TextBlock Text="{res:Loc Key=Admin_ReadOnlyBadge}"
+                               Foreground="{DynamicResource FilterActiveFgBrush}"
+                               FontSize="11.5"
+                               FontWeight="SemiBold" />
+                </Border>
+                <CheckBox IsChecked="{Binding ShowInactiveCatalogItems}"
+                          Content="{res:Loc Key=Admin_ShowInactive}"
+                          VerticalAlignment="Center"
+                          Margin="0,0,12,0"
+                          Click="OnShowInactiveClick" />
+                <Button Style="{StaticResource PrimaryButton}"
+                        Visibility="{Binding IsManager, Converter={StaticResource BoolToVis}}"
+                        Click="OnSaveCompatClick">
+                    <StackPanel Orientation="Horizontal">
+                        <iconPacks:PackIconLucide Kind="Check" Width="13" Height="13" Margin="0,0,5,0" VerticalAlignment="Center" />
+                        <TextBlock Text="{res:Loc Key=Admin_SaveMatrix}" VerticalAlignment="Center" />
+                    </StackPanel>
+                </Button>
+            </StackPanel>
+
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <TextBlock Text="{res:Loc Key=Admin_Compatibility}" Style="{StaticResource SectionHeadingText}" VerticalAlignment="Center" Margin="0,0,12,0" />
+                <Border Background="{DynamicResource ChipSyncingBgBrush}"
+                        BorderBrush="{DynamicResource StampWarnBrush}"
+                        BorderThickness="1"
+                        CornerRadius="6"
+                        Padding="8,3"
+                        Visibility="{Binding HasUnsavedCompatChanges, Converter={StaticResource BoolToVis}}">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <TextBlock Text="{Binding UnsavedCompatBannerText}"
+                                   Foreground="{DynamicResource ChipSyncingFgBrush}"
+                                   FontWeight="SemiBold"
+                                   FontSize="12"
+                                   VerticalAlignment="Center"
+                                   Margin="0,0,8,0" />
+                        <Button Style="{StaticResource GhostButton}"
+                                Padding="6,1"
+                                MinHeight="22"
+                                FontSize="11.5"
+                                Content="{res:Loc Key=Admin_RevertCompat}"
+                                Command="{Binding RevertCompatChangesCommand}" />
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+        </DockPanel>
+
+        <!-- Two-Pane Printers -> Materials Matrix -->
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="320" MinWidth="220" />
+                <ColumnDefinition Width="12" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+
+            <Border Grid.Column="0" Style="{StaticResource NotionCardBorder}" Padding="10">
+                <DockPanel>
+                    <hc:SearchBar x:Name="PrinterSearchBox"
+                                  DockPanel.Dock="Top"
+                                  Margin="0,0,0,8"
+                                  hc:InfoElement.Placeholder="{res:Loc Key=Admin_SearchCatalogPlaceholder}"
+                                  TextChanged="OnPrinterSearchChanged" />
+                    <ListBox x:Name="PrintersListBox"
+                             ItemsSource="{Binding Printers}"
+                             SelectedItem="{Binding SelectedCompatPrinter, Mode=OneWay}"
+                             Background="Transparent"
+                             BorderThickness="0"
+                             SelectionChanged="OnPrinterSelectionChanged">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <DockPanel Margin="2,3">
+                                    <Border DockPanel.Dock="Right" CornerRadius="10" Padding="8,2" VerticalAlignment="Center" Margin="6,0,0,0">
+                                        <Border.Style>
+                                            <Style TargetType="Border">
+                                                <Setter Property="Background" Value="{DynamicResource ChipDraftBgBrush}" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding Active}" Value="True">
+                                                        <Setter Property="Background" Value="{DynamicResource ChipDoneBgBrush}" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Border.Style>
+                                        <Grid>
+                                            <TextBlock Text="{res:Loc Key=Admin_StateOn}" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource ChipDoneFgBrush}" Visibility="{Binding Active, Converter={StaticResource BoolToVis}}" />
+                                            <TextBlock Text="{res:Loc Key=Admin_StateOff}" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource ChipDraftFgBrush}" Visibility="{Binding Active, Converter={StaticResource InvBoolToVis}}" />
+                                        </Grid>
+                                    </Border>
+                                    <StackPanel>
+                                        <TextBlock Text="{Binding Name}" FontWeight="SemiBold" Foreground="{DynamicResource InkPrimaryBrush}" />
+                                        <TextBlock Text="{Binding Code}" FontSize="11.5" Foreground="{DynamicResource InkMutedBrush}" />
+                                    </StackPanel>
+                                </DockPanel>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                </DockPanel>
+            </Border>
+
+            <Border Grid.Column="2" Style="{StaticResource NotionCardBorder}" Padding="10">
+                <DockPanel>
+                    <hc:SearchBar x:Name="MaterialSearchBox"
+                                  DockPanel.Dock="Top"
+                                  Margin="0,0,0,8"
+                                  hc:InfoElement.Placeholder="{res:Loc Key=Filter_SearchValues}"
+                                  TextChanged="OnMaterialSearchChanged" />
+                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                        <ItemsControl x:Name="CompatMaterialsItems" ItemsSource="{Binding CompatMaterialChoices}">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <WrapPanel />
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <CheckBox Content="{Binding Name}"
+                                              IsChecked="{Binding IsSelected, Mode=TwoWay}"
+                                              IsEnabled="{Binding RelativeSource={RelativeSource AncestorType=UserControl}, Path=DataContext.IsManager}"
+                                              Margin="0,0,18,8" />
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </ScrollViewer>
+                </DockPanel>
+            </Border>
+        </Grid>
+    </DockPanel>
+</UserControl>

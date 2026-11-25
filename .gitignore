@@ -75,3 +75,13 @@ goldfish_review_report.md
 
 # Locally installed third-party project agent skills (keep .agents/hooks* tracked)
 .agents/skills/
+
+# Impeccable runtime/local artifacts (keep PRODUCT.md, DESIGN.md, .impeccable/config.json, design.json, surfaces/, critique/ignore.md tracked)
+.impeccable/config.local.json
+.impeccable/questions/
+.impeccable/mocks/
+.impeccable/review/
+.impeccable/critique/*
+!.impeccable/critique/ignore.md
+.impeccable/audit/*
+

@@ -84,6 +84,21 @@ namespace PrintWork.Core.Tests
         }
 
         [Fact]
+        public void ComboBoxItems_Keep_Their_Alignment_When_Detached_From_The_List()
+        {
+            var styles = XDocument.Load(Path.Combine(FindDesktopDir(), "Themes", "BaseStyles.xaml"));
+            XNamespace wpf = "http://schemas.microsoft.com/winfx/2006/xaml/presentation";
+            XElement style = Assert.Single(styles.Root!.Elements(wpf + "Style"),
+                element => (string?)element.Attribute("TargetType") == "ComboBoxItem");
+            foreach (var alignment in new[] { ("HorizontalContentAlignment", "Left"), ("VerticalContentAlignment", "Center") })
+            {
+                XElement setter = Assert.Single(style.Elements(wpf + "Setter"),
+                    element => (string?)element.Attribute("Property") == alignment.Item1);
+                Assert.Equal(alignment.Item2, (string?)setter.Attribute("Value"));
+            }
+        }
+
+        [Fact]
         public void Windows7_Disables_Auto_Theme_And_Coerces_To_Light()
         {
             var win7 = new Version(6, 1, 7601);
@@ -117,11 +132,11 @@ namespace PrintWork.Core.Tests
         }
 
         [Fact]
-        public void Light_Theme_Contains_All_Nine_Locked_Receipt_Palette_Colors()
+        public void Light_Theme_Contains_All_Nine_Locked_Cool_Palette_Colors()
         {
             string lightXamlPath = Path.Combine(FindDesktopDir(), "Themes", "Light.xaml");
             string xaml = File.ReadAllText(lightXamlPath);
-            foreach (string hex in new[] { "#F7F4EC", "#FFFDF8", "#EFE9DC", "#D8D1C5", "#1E1D1A", "#5C5850", "#2E5A88", "#9E3B33", "#2D6A4F" })
+            foreach (string hex in new[] { "#F7F8FA", "#FFFFFF", "#F1F3F5", "#DCE1E7", "#111827", "#525C6A", "#1D5FA7", "#B92B27", "#1E704B" })
             {
                 Assert.Contains(hex, xaml, StringComparison.OrdinalIgnoreCase);
             }
@@ -139,10 +154,16 @@ namespace PrintWork.Core.Tests
             Assert.True(ContrastRatio(colors["InkPrimary"], colors["ReceiptSurface"]) >= 4.5);
             Assert.True(ContrastRatio(colors["InkPrimary"], colors["StubSurface"]) >= 4.5);
             Assert.True(ContrastRatio(colors["InkPrimary"], colors["AlertRowBg"]) >= 4.5);
+            Assert.True(ContrastRatio(colors["InkPrimary"], colors["HoverSurface"]) >= 4.5);
+            Assert.True(ContrastRatio(colors["InkPrimary"], colors["SelectedRowBg"]) >= 4.5);
+            Assert.True(ContrastRatio(colors["InkPrimary"], colors["KpiSurface"]) >= 4.5);
+            Assert.True(ContrastRatio(colors["InkPrimary"], colors["DropzoneBg"]) >= 4.5);
 
             Assert.True(ContrastRatio(colors["InkMuted"], colors["PaperBg"]) >= 4.5);
             Assert.True(ContrastRatio(colors["InkMuted"], colors["ReceiptSurface"]) >= 4.5);
             Assert.True(ContrastRatio(colors["InkMuted"], colors["StubSurface"]) >= 4.5);
+            Assert.True(ContrastRatio(colors["InkMuted"], colors["KpiSurface"]) >= 4.5);
+            Assert.True(ContrastRatio(colors["InkMuted"], colors["DropzoneBg"]) >= 4.5);
 
             Assert.True(ContrastRatio(colors["InverseInkBrush"], colors["StampAccent"]) >= 4.5);
             Assert.True(ContrastRatio(colors["InverseInkBrush"], colors["StampOk"]) >= 4.5);
@@ -150,6 +171,24 @@ namespace PrintWork.Core.Tests
 
             Assert.True(ContrastRatio(colors["StampAccent"], colors["ReceiptSurface"]) >= 4.5);
             Assert.True(ContrastRatio(colors["StampAlert"], colors["ReceiptSurface"]) >= 4.5);
+            Assert.True(ContrastRatio(colors["StampOk"], colors["ReceiptSurface"]) >= 4.5);
+            Assert.True(ContrastRatio(colors["StampWarn"], colors["ReceiptSurface"]) >= 4.5);
+            Assert.True(ContrastRatio(colors["StampWarn"], colors["PaperBg"]) >= 4.5);
+            Assert.True(ContrastRatio(colors["InverseInkBrush"], colors["StampWarn"]) >= 4.5);
+            Assert.True(ContrastRatio(colors["InkPrimary"], colors["ActivityBarBg"]) >= 4.5);
+            Assert.True(ContrastRatio(colors["InkMuted"], colors["ActivityBarBg"]) >= 4.5);
+            Assert.True(ContrastRatio(colors["StampAccent"], colors["ActivityBarBg"]) >= 4.5);
+
+            Assert.True(ContrastRatio(colors["ChipDraftFg"], colors["ChipDraftBg"]) >= 4.5);
+            Assert.True(ContrastRatio(colors["ChipPendingFg"], colors["ChipPendingBg"]) >= 4.5);
+            Assert.True(ContrastRatio(colors["ChipSyncingFg"], colors["ChipSyncingBg"]) >= 4.5);
+            Assert.True(ContrastRatio(colors["ChipDoneFg"], colors["ChipDoneBg"]) >= 4.5);
+            Assert.True(ContrastRatio(colors["ChipCancelFg"], colors["ChipCancelBg"]) >= 4.5);
+
+            Assert.True(ContrastRatio(colors["InkPrimary"], colors["NewRecordRowBg"]) >= 4.5);
+            Assert.True(ContrastRatio(colors["InkMuted"], colors["NewRecordRowBg"]) >= 4.5);
+            Assert.True(ContrastRatio(colors["FilterActiveFg"], colors["FilterActiveBg"]) >= 4.5);
+            Assert.True(ContrastRatio(colors["HiddenAlertBannerFg"], colors["HiddenAlertBannerBg"]) >= 4.5);
         }
 
         [Fact]
@@ -166,21 +205,25 @@ namespace PrintWork.Core.Tests
             string viewsDir = Path.Combine(desktopDir, "Views");
             string[] expectedWindows =
             {
-                "LoginWindow.xaml",
-                "OfficeShellWindow.xaml",
-                "WorkshopShellWindow.xaml",
-                "SettingsDialog.xaml",
-                "UpdateGateWindow.xaml",
-                "ManualOrderDialog.xaml",
-                "ReasonDialog.xaml",
-                "ReplaceFileDialog.xaml",
-                "ChangePrinterDialog.xaml",
+                "Views/LoginWindow.xaml",
+                "Views/OfficeShellWindow.xaml",
+                "Views/WorkshopShellWindow.xaml",
+                "Views/SettingsDialog.xaml",
+                "Views/UpdateGateWindow.xaml",
+                "Views/CatalogItemEditDialog.xaml",
+                "Controls/AdvancedFilterDialog.xaml",
+                "Views/ReasonDialog.xaml",
+                "Views/ReplaceFileDialog.xaml",
+                "Views/ChangePrinterDialog.xaml",
             };
             foreach (string winFile in expectedWindows)
             {
-                string xaml = File.ReadAllText(Path.Combine(viewsDir, winFile));
+                string xaml = File.ReadAllText(Path.Combine(desktopDir, winFile));
                 Assert.Contains("Style=\"{StaticResource PrintWorkWindowStyle}\"", xaml, StringComparison.Ordinal);
             }
+
+            string desktopCsproj = File.ReadAllText(Path.Combine(desktopDir, "PrintWork.Desktop.csproj"));
+            Assert.DoesNotContain("DataGridExtensions", desktopCsproj, StringComparison.OrdinalIgnoreCase);
 
             string loginXaml = File.ReadAllText(Path.Combine(viewsDir, "LoginWindow.xaml"));
             string settingsXaml = File.ReadAllText(Path.Combine(viewsDir, "SettingsDialog.xaml"));
@@ -196,6 +239,61 @@ namespace PrintWork.Core.Tests
             string themeMgr = File.ReadAllText(Path.Combine(desktopDir, "Themes", "ThemeManager.cs"));
             Assert.Contains("Themes/Light.xaml", themeMgr, StringComparison.Ordinal);
             Assert.Contains("Themes/Dark.xaml", themeMgr, StringComparison.Ordinal);
+        }
+
+        [Fact]
+        public void Xaml_Input_Templates_Avoid_DoublePadding_And_Escaped_Placeholders()
+        {
+            string desktopDir = FindDesktopDir();
+            XDocument baseDoc = XDocument.Load(Path.Combine(desktopDir, "Themes", "BaseStyles.xaml"));
+            XNamespace xNs = "http://schemas.microsoft.com/winfx/2006/xaml";
+            foreach (XElement el in baseDoc.Descendants())
+            {
+                if (!string.Equals(el.Attribute(xNs + "Name")?.Value, "PART_ContentHost", StringComparison.Ordinal))
+                {
+                    continue;
+                }
+                string? margin = el.Attribute("Margin")?.Value;
+                Assert.False(
+                    string.Equals(margin, "{TemplateBinding Padding}", StringComparison.Ordinal),
+                    "PART_ContentHost must not bind Margin to Padding because WPF TextBoxView already applies Padding internally.");
+            }
+
+            foreach (string xamlFile in Directory.GetFiles(desktopDir, "*.xaml", SearchOption.AllDirectories))
+            {
+                string normalized = xamlFile.Replace('\\', '/');
+                if (normalized.Contains("/bin/") || normalized.Contains("/obj/"))
+                {
+                    continue;
+                }
+                XDocument doc = XDocument.Load(xamlFile);
+                foreach (XElement el in doc.Descendants())
+                {
+                    foreach (XAttribute attr in el.Attributes())
+                    {
+                        if (attr.Name.LocalName.EndsWith("Placeholder", StringComparison.Ordinal))
+                        {
+                            Assert.DoesNotContain(@"\\", attr.Value);
+                        }
+                    }
+
+                    if (el.Name.LocalName == "PackIconLucide")
+                    {
+                        string? kind = el.Attribute("Kind")?.Value;
+                        Assert.NotEqual("Filter", kind);
+                    }
+
+                    if (el.Name.LocalName == "DataGrid")
+                    {
+                        string? gridStyle = el.Attribute("Style")?.Value;
+                        if (string.Equals(gridStyle, "{StaticResource InlineCreateDataGridStyle}", StringComparison.Ordinal))
+                        {
+                            string? headerStyle = el.Attribute("ColumnHeaderStyle")?.Value;
+                            Assert.Equal("{StaticResource AccessDataGridColumnHeaderStyle}", headerStyle);
+                        }
+                    }
+                }
+            }
         }
     }
 }

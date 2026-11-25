@@ -50,7 +50,6 @@ namespace PrintWork.Core.Contracts
         public const string BtnCreateBatchDraft = "Btn_CreateBatchDraft";
         public const string BtnDropzoneBrowse = "Btn_DropzoneBrowse";
         public const string BtnDropzoneRemove = "Btn_DropzoneRemove";
-        public const string BtnNewManualOrder = "Btn_NewManualOrder";
         public const string BtnSaveOrder = "Btn_SaveOrder";
         public const string BtnPublish = "Btn_Publish";
         public const string BtnDuplicate = "Btn_Duplicate";
@@ -68,6 +67,14 @@ namespace PrintWork.Core.Contracts
         public const string BtnExportFilteredXlsx = "Btn_ExportFilteredXlsx";
         public const string BtnSettings = "Btn_Settings";
         public const string BtnLogout = "Btn_Logout";
+        public const string BtnToggleTheme = "Btn_ToggleTheme";
+        public const string BtnApplyFilter = "Btn_ApplyFilter";
+        public const string BtnNewOrderShort = "Btn_NewOrderShort";
+        public const string BtnCreateDraftShort = "Btn_CreateDraftShort";
+        public const string BtnSaveReason = "Btn_SaveReason";
+        public const string BtnFinalizeMonthShort = "Btn_FinalizeMonthShort";
+        public const string BtnExportExcelShort = "Btn_ExportExcelShort";
+        public const string BtnSaveShort = "Btn_SaveShort";
         public const string BtnClose = "Btn_Close";
         public const string BtnSave = "Btn_Save";
         public const string BtnCancel = "Btn_Cancel";
@@ -113,6 +120,7 @@ namespace PrintWork.Core.Contracts
         public const string DetailPerformerUsername = "Detail_PerformerUsername";
         public const string DetailPerformerDisplay = "Detail_PerformerDisplay";
         public const string DetailReceivedDate = "Detail_ReceivedDate";
+        public const string DetailReceivedDateShort = "Detail_ReceivedDateShort";
         public const string DetailPrinter = "Detail_Printer";
         public const string DetailMaterial = "Detail_Material";
         public const string DetailWidth = "Detail_Width";
@@ -168,13 +176,11 @@ namespace PrintWork.Core.Contracts
         public const string AdminUpdateItem = "Admin_UpdateItem";
         public const string AdminSaveMatrix = "Admin_SaveMatrix";
         public const string AdminSaveSettings = "Admin_SaveSettings";
-        public const string AdminAccessDenied = "Admin_AccessDenied";
 
         public const string DialogReasonTitle = "Dialog_ReasonTitle";
         public const string DialogReasonCode = "Dialog_ReasonCode";
         public const string DialogReasonText = "Dialog_ReasonText";
         public const string DialogReasonRequired = "Dialog_ReasonRequired";
-        public const string DialogManualOrderTitle = "Dialog_ManualOrderTitle";
         public const string DialogReplaceFileTitle = "Dialog_ReplaceFileTitle";
         public const string DialogSelectReadyFile = "Dialog_SelectReadyFile";
         public const string DialogChangePrinterTitle = "Dialog_ChangePrinterTitle";
@@ -194,6 +200,66 @@ namespace PrintWork.Core.Contracts
         public const string ThemeLight = "Theme_Light";
         public const string ThemeDark = "Theme_Dark";
         public const string ThemeAuto = "Theme_Auto";
+
+        public const string NavCollapse = "Nav_Collapse";
+        public const string NavExpand = "Nav_Expand";
+
+        public const string KpiTotalOrders = "Kpi_TotalOrders";
+        public const string KpiPendingOrders = "Kpi_PendingOrders";
+        public const string KpiAlertOrders = "Kpi_AlertOrders";
+        public const string KpiDoneOrders = "Kpi_DoneOrders";
+        public const string KpiTotalArea = "Kpi_TotalArea";
+        public const string KpiTotalOrdersShort = "Kpi_TotalOrdersShort";
+        public const string KpiPendingShort = "Kpi_PendingShort";
+        public const string KpiAlertShort = "Kpi_AlertShort";
+        public const string KpiTotalAreaShort = "Kpi_TotalAreaShort";
+        public const string KpiLatestReport = "Kpi_LatestReport";
+        public const string KpiReconciliation = "Kpi_Reconciliation";
+        public const string KpiNoSnapshot = "Kpi_NoSnapshot";
+        public const string KpiSyncedOk = "Kpi_SyncedOk";
+        public const string KpiHasDivergence = "Kpi_HasDivergence";
+
+        public const string FilterQuickSearchPlaceholder = "Filter_QuickSearchPlaceholder";
+        public const string FilterAdvanced = "Filter_Advanced";
+        public const string FilterAll = "Filter_All";
+        public const string FilterAlert = "Filter_Alert";
+        public const string FilterMonthShort = "Filter_MonthShort";
+        public const string FilterAssigneeShort = "Filter_AssigneeShort";
+        public const string FilterPerformerShort = "Filter_PerformerShort";
+        public const string FilterScopeMineShort = "Filter_ScopeMineShort";
+
+        public const string ReportPeriodShort = "Report_PeriodShort";
+        public const string AdminStatusCol = "Admin_StatusCol";
+        public const string AdminStateOn = "Admin_StateOn";
+        public const string AdminStateOff = "Admin_StateOff";
+        public const string SettingsAdvancedSection = "Settings_AdvancedSection";
+        public const string DropzoneShortTitle = "Dropzone_ShortTitle";
+        public const string DropzoneCompactHint = "Dropzone_CompactHint";
+
+        public const string DropzoneReadyCountFormat = "Dropzone_ReadyCountFormat";
+        public const string DropzoneDragToOrderHint = "Dropzone_DragToOrderHint";
+        public const string DropzoneEmpty = "Dropzone_Empty";
+
+        public const string DetailMoreActions = "Detail_MoreActions";
+        public const string DetailOpenHistoryDrawer = "Detail_OpenHistoryDrawer";
+        public const string DetailEmptyState = "Detail_EmptyState";
+
+        public const string ReportChartsTitle = "Report_ChartsTitle";
+        public const string ReportChartByOperator = "Report_ChartByOperator";
+        public const string ReportChartByPrinter = "Report_ChartByPrinter";
+        public const string ReportChartEmpty = "Report_ChartEmpty";
+
+        public const string AdminPrinterCodePlaceholder = "Admin_PrinterCodePlaceholder";
+        public const string AdminPrinterNamePlaceholder = "Admin_PrinterNamePlaceholder";
+        public const string AdminPrinterWidthPlaceholder = "Admin_PrinterWidthPlaceholder";
+        public const string AdminMaterialPlaceholder = "Admin_MaterialPlaceholder";
+        public const string AdminPostProcessPlaceholder = "Admin_PostProcessPlaceholder";
+        public const string AdminSearchCatalogPlaceholder = "Admin_SearchCatalogPlaceholder";
+        public const string AdminSearchSessionsPlaceholder = "Admin_SearchSessionsPlaceholder";
+        public const string AdminSessionDisplayName = "Admin_SessionDisplayName";
+        public const string AdminSessionCreatedAt = "Admin_SessionCreatedAt";
+        public const string AdminActionDeactivate = "Admin_ActionDeactivate";
+        public const string AdminActionActivate = "Admin_ActionActivate";
 
         public const string UpdateGateTitle = "Update_GateTitle";
         public const string UpdateGateMessage = "Update_GateMessage";
@@ -261,6 +327,136 @@ namespace PrintWork.Core.Contracts
         public const string NetTimeout = "Net_Timeout";
         public const string NetTlsFailed = "Net_TlsFailed";
         public const string NetGeneric = "Net_Generic";
+
+        public const string ColReceivedDate = "Col_ReceivedDate";
+        public const string ColActions = "Col_Actions";
+        public const string ColRank = "Col_Rank";
+        public const string ColPostProcesses = "Col_PostProcesses";
+        public const string ColOrderCount = "Col_OrderCount";
+        public const string ColSharePct = "Col_SharePct";
+        public const string ColDoneAt = "Col_DoneAt";
+        public const string ColRevokedInfo = "Col_RevokedInfo";
+
+        public const string FilterColumnTitle = "Filter_ColumnTitle";
+        public const string FilterExpressionPlaceholder = "Filter_ExpressionPlaceholder";
+        public const string FilterExpressionHint = "Filter_ExpressionHint";
+        public const string FilterSelectAll = "Filter_SelectAll";
+        public const string FilterBlankItem = "Filter_BlankItem";
+        public const string FilterSearchValues = "Filter_SearchValues";
+        public const string FilterApply = "Filter_Apply";
+        public const string FilterClearColumn = "Filter_ClearColumn";
+        public const string FilterClearAll = "Filter_ClearAll";
+        public const string FilterAdvancedTitle = "Filter_AdvancedTitle";
+        public const string FilterAddOrRow = "Filter_AddOrRow";
+        public const string FilterRemoveOrRow = "Filter_RemoveOrRow";
+        public const string FilterServerScopeSection = "Filter_ServerScopeSection";
+        public const string FilterLoadedTableSection = "Filter_LoadedTableSection";
+        public const string FilterServerSearchBtn = "Filter_ServerSearchBtn";
+        public const string FilterShowingRowsFormat = "Filter_ShowingRowsFormat";
+        public const string FilterResetDefaultColumns = "Filter_ResetDefaultColumns";
+        public const string FilterLogicAnd = "Filter_LogicAnd";
+        public const string FilterLogicOr = "Filter_LogicOr";
+        public const string FilterLogicNot = "Filter_LogicNot";
+
+        public const string FilterOpContains = "FilterOp_Contains";
+        public const string FilterOpNotContains = "FilterOp_NotContains";
+        public const string FilterOpEquals = "FilterOp_Equals";
+        public const string FilterOpNotEquals = "FilterOp_NotEquals";
+        public const string FilterOpStartsWith = "FilterOp_StartsWith";
+        public const string FilterOpEndsWith = "FilterOp_EndsWith";
+        public const string FilterOpWildcard = "FilterOp_Wildcard";
+        public const string FilterOpGreaterThan = "FilterOp_GreaterThan";
+        public const string FilterOpGreaterOrEqual = "FilterOp_GreaterOrEqual";
+        public const string FilterOpLessThan = "FilterOp_LessThan";
+        public const string FilterOpLessOrEqual = "FilterOp_LessOrEqual";
+        public const string FilterOpBetween = "FilterOp_Between";
+        public const string FilterOpOnDay = "FilterOp_OnDay";
+        public const string FilterOpNotOnDay = "FilterOp_NotOnDay";
+        public const string FilterOpAfter = "FilterOp_After";
+        public const string FilterOpOnOrAfter = "FilterOp_OnOrAfter";
+        public const string FilterOpBefore = "FilterOp_Before";
+        public const string FilterOpOnOrBefore = "FilterOp_OnOrBefore";
+        public const string FilterOpToday = "FilterOp_Today";
+        public const string FilterOpYesterday = "FilterOp_Yesterday";
+        public const string FilterOpLast7Days = "FilterOp_Last7Days";
+        public const string FilterOpThisMonth = "FilterOp_ThisMonth";
+        public const string FilterOpLastMonth = "FilterOp_LastMonth";
+        public const string FilterOpIsBlank = "FilterOp_IsBlank";
+        public const string FilterOpIsNotBlank = "FilterOp_IsNotBlank";
+
+        public const string FilterErrInvalidSyntax = "FilterErr_InvalidSyntax";
+        public const string FilterErrUnclosedQuote = "FilterErr_UnclosedQuote";
+        public const string FilterErrInvalidNumber = "FilterErr_InvalidNumber";
+        public const string FilterErrInvalidDate = "FilterErr_InvalidDate";
+        public const string FilterErrReversedRange = "FilterErr_ReversedRange";
+        public const string FilterErrUnsupportedOperator = "FilterErr_UnsupportedOperator";
+
+        public const string AdminSubTabPrinters = "AdminSubTab_Printers";
+        public const string AdminSubTabMaterials = "AdminSubTab_Materials";
+        public const string AdminSubTabPostProcesses = "AdminSubTab_PostProcesses";
+        public const string AdminSubTabCompat = "AdminSubTab_Compat";
+        public const string AdminSubTabCrossStats = "AdminSubTab_CrossStats";
+        public const string AdminSubTabSystem = "AdminSubTab_System";
+        public const string AdminReadOnlyBadge = "Admin_ReadOnlyBadge";
+        public const string AdminShowInactive = "Admin_ShowInactive";
+        public const string AdminEditItem = "Admin_EditItem";
+        public const string AdminEditDialogTitle = "Admin_EditDialogTitle";
+        public const string AdminUnsavedCompatBanner = "Admin_UnsavedCompatBanner";
+        public const string AdminRevertCompat = "Admin_RevertCompat";
+        public const string AdminUnsavedCompatConfirm = "Admin_UnsavedCompatConfirm";
+
+        public const string SessionStatusActive = "SessionStatus_Active";
+        public const string SessionStatusExpired = "SessionStatus_Expired";
+        public const string SessionStatusRevoked = "SessionStatus_Revoked";
+
+        public const string CrossStatsLoadBtn = "CrossStats_LoadBtn";
+        public const string CrossStatsAnalyzePostProcess = "CrossStats_AnalyzePostProcess";
+        public const string CrossStatsLoadMore = "CrossStats_LoadMore";
+        public const string CrossStatsRetryFailed = "CrossStats_RetryFailed";
+        public const string CrossStatsCancel = "CrossStats_Cancel";
+        public const string CrossStatsModeTop = "CrossStats_ModeTop";
+        public const string CrossStatsModeBottom = "CrossStats_ModeBottom";
+        public const string CrossStatsMetricOrders = "CrossStats_MetricOrders";
+        public const string CrossStatsMetricArea = "CrossStats_MetricArea";
+        public const string CrossStatsZeroUsageTitle = "CrossStats_ZeroUsageTitle";
+        public const string CrossStatsTruncatedWarning = "CrossStats_TruncatedWarning";
+        public const string CrossStatsZeroUsageLocked = "CrossStats_ZeroUsageLocked";
+        public const string CrossStatsStage2Progress = "CrossStats_Stage2Progress";
+        public const string CrossStatsInvalidMonth = "CrossStats_InvalidMonth";
+        public const string CrossStatsLabelIncompletePostProcess = "CrossStats_LabelIncompletePostProcess";
+        public const string CrossStatsLabelNoPostProcess = "CrossStats_LabelNoPostProcess";
+        public const string CrossStatsLabelUnassigned = "CrossStats_LabelUnassigned";
+        public const string CrossStatsExportTitle = "CrossStats_ExportTitle";
+
+        public const string NewRecordAddBtn = "NewRecord_AddBtn";
+        public const string NewRecordPlaceholder = "NewRecord_Placeholder";
+        public const string NewRecordCreateDraftBtn = "NewRecord_CreateDraftBtn";
+        public const string NewRecordCreateItemBtn = "NewRecord_CreateItemBtn";
+        public const string NewRecordCustomerRequired = "NewRecord_CustomerRequired";
+        public const string NewRecordCodeRequired = "NewRecord_CodeRequired";
+        public const string NewRecordNameRequired = "NewRecord_NameRequired";
+        public const string NewRecordMaxWidthInvalid = "NewRecord_MaxWidthInvalid";
+        public const string NewRecordReceivedDateInvalid = "NewRecord_ReceivedDateInvalid";
+        public const string NewRecordHiddenCreatedBanner = "NewRecord_HiddenCreatedBanner";
+        public const string NewRecordRevealBtn = "NewRecord_RevealBtn";
+
+        public const string ExportClientFilteredBtn = "ExportClient_FilteredBtn";
+        public const string ExportServerDoneBtn = "ExportClient_ServerDoneBtn";
+        public const string ExportServerConfirmWithFilter = "ExportClient_ServerConfirmWithFilter";
+        public const string ExportMetaExportedBy = "ExportClient_MetaExportedBy";
+        public const string ExportMetaExportedAt = "ExportClient_MetaExportedAt";
+        public const string ExportMetaSourceTable = "ExportClient_MetaSourceTable";
+        public const string ExportMetaServerFilters = "ExportClient_MetaServerFilters";
+        public const string ExportMetaClientFilters = "ExportClient_MetaClientFilters";
+        public const string ExportMetaRowScope = "ExportClient_MetaRowScope";
+        public const string ExportMetaTotalAreaM2 = "ExportClient_MetaTotalAreaM2";
+        public const string ExportMetaTruncatedNote = "ExportClient_MetaTruncatedNote";
+        public const string ExportMetaHasMoreOrders = "ExportClient_MetaHasMoreOrders";
+
+        public const string HiddenAlertBannerFormat = "HiddenAlert_BannerFormat";
+        public const string HiddenAlertViewNow = "HiddenAlert_ViewNow";
+        public const string SsePendingUpdatesBanner = "HiddenAlert_SsePendingUpdatesBanner";
+        public const string SsePendingUpdatesRefresh = "HiddenAlert_SsePendingUpdatesRefresh";
 
         public static string ErrorKey(string errorCode) => "Err_" + errorCode;
         public static string RoleKey(string roleCode) => "Role_" + roleCode;

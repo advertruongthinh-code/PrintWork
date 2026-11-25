@@ -29,7 +29,12 @@ git config core.hooksPath .githooks
 pwsh -File scripts/tooling/verify.ps1
 ```
 
-Lệnh `git config core.hooksPath .githooks` kích hoạt hook `.githooks/pre-push` chạy tự động `verify.ps1 -Scope Repo` trước khi push (theo luồng Trunk-Based đẩy trực tiếp lên `main` sau khi mọi kiểm chứng cục bộ đạt xanh). Có thể truyền tham số `-Scope` (`All`, `Repo`, `Server`, `Client`) để chạy riêng từng phần. Riêng kiểm chứng giao diện không cần bật server dùng lệnh `pwsh -File scripts/tooling/ui-smoke.ps1` để xuất ảnh chụp PNG vào `.dev/runs/latest/screenshots/`. Gate kiểm chứng đạt khi `verify.ps1` trả về `exit 0`.
+Sau mỗi đợt sửa client WPF, thực hiện các bước sau trên máy Windows:
+
+1. Chạy `pwsh -File scripts/tooling/verify.ps1 -Scope Repo,Client`. Gate build Release, chạy xUnit, chụp giao diện Sáng/Tối và thao tác trên cửa sổ WPF bằng dữ liệu mô phỏng. Lỗi kiểm thử, cảnh báo binding trong các luồng tương tác hoặc thiếu ảnh bắt buộc làm gate trả mã lỗi.
+2. Verifier độc lập dùng `impeccable` để đối chiếu ảnh với thiết kế đã duyệt. Mở ảnh ở thư mục được in sau dòng `Client QA evidence` và đọc `interactive/audit-report.txt`. Kiểm tra trực tiếp luồng vừa đổi nếu bộ kiểm thử chưa đi qua luồng đó.
+3. Dùng `code-review-and-quality` để review diff, đối chiếu phát hiện với test và ghi kết quả review code, audit UI cùng đường dẫn ảnh vào thư mục của lượt chạy. Trả lỗi về author và chạy lại gate trên bản sửa trước khi kết thúc đợt.
+4. Trước commit và push, chạy toàn bộ `pwsh -File scripts/tooling/verify.ps1`. Hook `.githooks/pre-push` chạy lại phần `Repo`. Có thể chạy riêng `pwsh -File scripts/tooling/ui-smoke.ps1` để chụp ảnh nhanh vào `.dev/runs/latest/screenshots/`.
 
 ## Quy ước ngôn ngữ trên GitHub
 

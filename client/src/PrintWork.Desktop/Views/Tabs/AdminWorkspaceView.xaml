@@ -1,0 +1,52 @@
+<UserControl x:Class="PrintWork.Desktop.Views.Tabs.AdminWorkspaceView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:admin="clr-namespace:PrintWork.Desktop.Views.Admin"
+             xmlns:res="clr-namespace:PrintWork.Desktop.Resources">
+    <DockPanel DataContext="{Binding Admin}">
+        <Border DockPanel.Dock="Top"
+                Background="{DynamicResource StubSurfaceBrush}"
+                BorderBrush="{DynamicResource BorderSubtleBrush}"
+                BorderThickness="0,0,0,1"
+                Padding="12,5">
+            <Border.Style>
+                <Style TargetType="Border">
+                    <Setter Property="Visibility" Value="Visible" />
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding StatusMessage}" Value="">
+                            <Setter Property="Visibility" Value="Collapsed" />
+                        </DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </Border.Style>
+            <TextBlock Text="{Binding StatusMessage}"
+                       Foreground="{DynamicResource StampAccentBrush}"
+                       FontWeight="SemiBold"
+                       TextWrapping="Wrap" />
+        </Border>
+
+        <TabControl x:Name="AdminSubTabs"
+                    Style="{StaticResource SubTabControlStyle}"
+                    SelectionChanged="OnSubTabSelectionChanged">
+            <TabItem Header="{res:Loc Key=AdminSubTab_Printers}">
+                <admin:AdminPrintersView x:Name="PrintersView" />
+            </TabItem>
+            <TabItem Header="{res:Loc Key=AdminSubTab_Materials}">
+                <admin:SimpleCatalogView x:Name="MaterialsView" CatalogKind="materials" />
+            </TabItem>
+            <TabItem Header="{res:Loc Key=AdminSubTab_PostProcesses}">
+                <admin:SimpleCatalogView x:Name="PostProcessesView" CatalogKind="post-processes" />
+            </TabItem>
+            <TabItem Header="{res:Loc Key=AdminSubTab_Compat}">
+                <admin:AdminCompatMatrixView x:Name="CompatMatrixView" />
+            </TabItem>
+            <TabItem Header="{res:Loc Key=AdminSubTab_CrossStats}">
+                <admin:AdminCrossStatsView x:Name="CrossStatsView" DataContext="{Binding RelativeSource={RelativeSource AncestorType=Window}, Path=DataContext.CrossStats}" />
+            </TabItem>
+            <TabItem Header="{res:Loc Key=AdminSubTab_System}"
+                     Visibility="{Binding IsManager, Converter={StaticResource BoolToVis}}">
+                <admin:AdminSystemSessionsView x:Name="SystemSessionsView" />
+            </TabItem>
+        </TabControl>
+    </DockPanel>
+</UserControl>

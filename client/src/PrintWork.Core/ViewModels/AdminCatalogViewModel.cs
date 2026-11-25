@@ -1,19 +1,22 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.ComponentModel;
 using System.Globalization;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
 using PrintWork.Core.Contracts;
+using PrintWork.Core.Filtering;
 using PrintWork.Core.Services;
 
 namespace PrintWork.Core.ViewModels
 {
     public sealed class SessionDisplayItem
     {
-        public SessionDisplayItem(SessionRecord src, ILocalizationProvider loc)
+        public SessionDisplayItem(SessionRecord src, ILocalizationProvider loc, long? nowEpochMs = null)
         {
             Source = src;
             Id = src.Id;
@@ -21,9 +24,32 @@ namespace PrintWork.Core.ViewModels
             DisplayName = src.DisplayName;
             RoleText = loc.Get(LocalizationKeys.RoleKey(src.RoleCode));
             DeviceId = src.DeviceId;
+            CreatedAtMs = src.CreatedAt;
+            ExpiresAtMs = src.ExpiresAt;
+            RevokedAtMs = src.RevokedAt;
             CreatedAtText = LocalizationKeys.FormatVietnamTime(src.CreatedAt);
             ExpiresAtText = LocalizationKeys.FormatVietnamTime(src.ExpiresAt);
-            IsActive = src.RevokedAt is null;
+
+            long effectiveNow = nowEpochMs ?? DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            if (src.RevokedAt.HasValue)
+            {
+                IsActive = false;
+                StatusTone = "cancelled";
+                StatusText = loc.Get(LocalizationKeys.SessionStatusRevoked);
+            }
+            else if (src.ExpiresAt <= effectiveNow)
+            {
+                IsActive = false;
+                StatusTone = "draft";
+                StatusText = loc.Get(LocalizationKeys.SessionStatusExpired);
+            }
+            else
+            {
+                IsActive = true;
+                StatusTone = "done";
+                StatusText = loc.Get(LocalizationKeys.SessionStatusActive);
+            }
+
             RevokedInfoText = src.RevokedAt.HasValue
                 ? $"{LocalizationKeys.FormatVietnamTime(src.RevokedAt)} ({src.RevokedBy ?? "-"})"
                 : "-";
@@ -35,9 +61,14 @@ namespace PrintWork.Core.ViewModels
         public string DisplayName { get; }
         public string RoleText { get; }
         public string DeviceId { get; }
+        public long CreatedAtMs { get; }
+        public long ExpiresAtMs { get; }
+        public long? RevokedAtMs { get; }
         public string CreatedAtText { get; }
         public string ExpiresAtText { get; }
         public bool IsActive { get; }
+        public string StatusText { get; }
+        public string StatusTone { get; }
         public string RevokedInfoText { get; }
     }
 
@@ -45,29 +76,61 @@ namespace PrintWork.Core.ViewModels
     {
         private readonly ApiClient _apiClient;
         private readonly ILocalizationProvider _loc;
+        private readonly CatalogStore _catalogStore;
+        private readonly Func<DateTimeOffset> _clock;
+        private readonly HashSet<long> _compatBaselineIds = new();
+        private long? _loadedCompatPrinterId;
+        private bool _savingCompat;
 
         private bool _isManager;
         private bool _isBusy;
         private string _statusMessage = string.Empty;
 
-        private string _newPrinterCode = string.Empty;
-        private string _newPrinterName = string.Empty;
-        private string _newPrinterMaxWidth = "3200";
-        private string _newMaterialName = string.Empty;
-        private string _newPostProcessName = string.Empty;
         private PrinterRecord? _selectedCompatPrinter;
         private string _fileRetentionDaysText = "14";
         private bool _isLoadingAdminData;
+        private bool _showInactiveCatalogItems;
+        private int _unsavedCompatChangeCount;
 
-        public AdminCatalogViewModel(ApiClient apiClient, ILocalizationProvider loc)
+        public AdminCatalogViewModel(
+            ApiClient apiClient,
+            ILocalizationProvider loc,
+            CatalogStore? catalogStore = null,
+            Func<DateTimeOffset>? clock = null)
         {
-            _apiClient = apiClient;
-            _loc = loc;
+            _apiClient = apiClient ?? throw new ArgumentNullException(nameof(apiClient));
+            _loc = loc ?? throw new ArgumentNullException(nameof(loc));
+            _catalogStore = catalogStore ?? new CatalogStore();
+            _clock = clock ?? (() => DateTimeOffset.UtcNow);
+
+            NewPrinterRow = new InlineNewPrinterViewModel(_catalogStore, _loc);
+            NewMaterialRow = new InlineNewSimpleCatalogViewModel("materials", _catalogStore, _loc);
+            NewPostProcessRow = new InlineNewSimpleCatalogViewModel("post-processes", _catalogStore, _loc);
+
+            PrintersFilterEngine = CreatePrintersFilterEngine(_loc, _clock);
+            MaterialsFilterEngine = CreateSimpleFilterEngine(_loc, _clock);
+            PostProcessesFilterEngine = CreateSimpleFilterEngine(_loc, _clock);
+            SessionsFilterEngine = CreateSessionsFilterEngine(_clock);
+
+            RevertCompatChangesCommand = new RelayCommand(RevertCompatChanges);
         }
 
         public event EventHandler? CatalogsUpdated;
 
+        public CatalogStore CatalogStore => _catalogStore;
         public bool IsLoadingAdminData => _isLoadingAdminData;
+        public bool IsCoordinatorReadOnly => !IsManager;
+
+        public InlineNewPrinterViewModel NewPrinterRow { get; }
+        public InlineNewSimpleCatalogViewModel NewMaterialRow { get; }
+        public InlineNewSimpleCatalogViewModel NewPostProcessRow { get; }
+
+        public TableFilterEngine<PrinterRecord> PrintersFilterEngine { get; }
+        public TableFilterEngine<SimpleCatalogRecord> MaterialsFilterEngine { get; }
+        public TableFilterEngine<SimpleCatalogRecord> PostProcessesFilterEngine { get; }
+        public TableFilterEngine<SessionDisplayItem> SessionsFilterEngine { get; }
+
+        public IRelayCommand RevertCompatChangesCommand { get; }
 
         public ObservableCollection<PrinterRecord> Printers { get; } = new();
         public ObservableCollection<SimpleCatalogRecord> Materials { get; } = new();
@@ -78,7 +141,13 @@ namespace PrintWork.Core.ViewModels
         public bool IsManager
         {
             get => _isManager;
-            private set => SetProperty(ref _isManager, value);
+            private set
+            {
+                if (SetProperty(ref _isManager, value))
+                {
+                    OnPropertyChanged(nameof(IsCoordinatorReadOnly));
+                }
+            }
         }
 
         public bool IsBusy
@@ -93,36 +162,6 @@ namespace PrintWork.Core.ViewModels
             private set => SetProperty(ref _statusMessage, value);
         }
 
-        public string NewPrinterCode
-        {
-            get => _newPrinterCode;
-            set => SetProperty(ref _newPrinterCode, value);
-        }
-
-        public string NewPrinterName
-        {
-            get => _newPrinterName;
-            set => SetProperty(ref _newPrinterName, value);
-        }
-
-        public string NewPrinterMaxWidth
-        {
-            get => _newPrinterMaxWidth;
-            set => SetProperty(ref _newPrinterMaxWidth, value);
-        }
-
-        public string NewMaterialName
-        {
-            get => _newMaterialName;
-            set => SetProperty(ref _newMaterialName, value);
-        }
-
-        public string NewPostProcessName
-        {
-            get => _newPostProcessName;
-            set => SetProperty(ref _newPostProcessName, value);
-        }
-
         public PrinterRecord? SelectedCompatPrinter
         {
             get => _selectedCompatPrinter;
@@ -135,10 +174,74 @@ namespace PrintWork.Core.ViewModels
             set => SetProperty(ref _fileRetentionDaysText, value);
         }
 
+        public bool ShowInactiveCatalogItems
+        {
+            get => _showInactiveCatalogItems;
+            set => SetProperty(ref _showInactiveCatalogItems, value);
+        }
+
+        public int UnsavedCompatChangeCount
+        {
+            get => _unsavedCompatChangeCount;
+            private set
+            {
+                if (SetProperty(ref _unsavedCompatChangeCount, value))
+                {
+                    OnPropertyChanged(nameof(HasUnsavedCompatChanges));
+                    OnPropertyChanged(nameof(UnsavedCompatBannerText));
+                }
+            }
+        }
+
+        public bool HasUnsavedCompatChanges => _unsavedCompatChangeCount > 0;
+
+        public string UnsavedCompatBannerText => _loc.Format(LocalizationKeys.AdminUnsavedCompatBanner, _unsavedCompatChangeCount);
+
         public void SetRole(string roleCode)
         {
             IsManager = string.Equals(roleCode, "manager", StringComparison.Ordinal);
         }
+
+        public void SyncFromCatalogStore()
+        {
+            long? prevCompatPrinterId = _selectedCompatPrinter?.Id;
+
+            Printers.Clear();
+            foreach (PrinterRecord p in _catalogStore.Printers)
+            {
+                Printers.Add(p);
+            }
+
+            Materials.Clear();
+            foreach (SimpleCatalogRecord m in _catalogStore.Materials)
+            {
+                Materials.Add(m);
+            }
+
+            PostProcesses.Clear();
+            foreach (SimpleCatalogRecord pp in _catalogStore.PostProcesses)
+            {
+                PostProcesses.Add(pp);
+            }
+
+            PrinterRecord? matchedPrinter = prevCompatPrinterId.HasValue
+                ? Printers.FirstOrDefault(p => p.Id == prevCompatPrinterId.Value)
+                : null;
+            SelectedCompatPrinter = matchedPrinter ?? Printers.FirstOrDefault();
+
+            if (SelectedCompatPrinter is not null &&
+                _catalogStore.PrinterMaterials.TryGetValue(SelectedCompatPrinter.Id, out IReadOnlyList<long>? ids))
+            {
+                PopulateCompatChoices(ids, preserveChanges: _loadedCompatPrinterId == SelectedCompatPrinter.Id);
+            }
+            else if (SelectedCompatPrinter is null)
+            {
+                PopulateCompatChoices(Array.Empty<long>());
+            }
+        }
+
+        public Task RefreshAllCatalogsAsync(CancellationToken ct = default)
+            => LoadAdminDataAsync(ct);
 
         public async Task LoadAdminDataAsync(CancellationToken ct = default)
         {
@@ -147,48 +250,22 @@ namespace PrintWork.Core.ViewModels
             StatusMessage = string.Empty;
             try
             {
-                List<PrinterRecord> printers = await _apiClient.ListPrintersAsync(ct);
-                List<SimpleCatalogRecord> materials = await _apiClient.ListMaterialsAsync(ct);
-                List<SimpleCatalogRecord> pps = await _apiClient.ListPostProcessesAsync(ct);
+                await _catalogStore.RefreshAsync(_apiClient, ct);
+                SyncFromCatalogStore();
 
-                Printers.Clear();
-                foreach (PrinterRecord p in printers)
-                {
-                    Printers.Add(p);
-                }
-
-                Materials.Clear();
-                foreach (SimpleCatalogRecord m in materials)
-                {
-                    Materials.Add(m);
-                }
-
-                PostProcesses.Clear();
-                foreach (SimpleCatalogRecord pp in pps)
-                {
-                    PostProcesses.Add(pp);
-                }
-
-                if (SelectedCompatPrinter is null && Printers.Count > 0)
-                {
-                    SelectedCompatPrinter = Printers[0];
-                }
-                if (SelectedCompatPrinter is not null)
+                if (SelectedCompatPrinter is not null &&
+                    !_catalogStore.PrinterMaterials.ContainsKey(SelectedCompatPrinter.Id))
                 {
                     await LoadPrinterMaterialsAsync(SelectedCompatPrinter.Id, ct);
                 }
 
                 if (IsManager)
                 {
-                    AdminSettingsPayload settings = await _apiClient.GetAdminSettingsAsync(ct);
-                    FileRetentionDaysText = settings.FileRetentionDays.ToString(CultureInfo.InvariantCulture);
-
-                    List<SessionRecord> sessions = await _apiClient.ListSessionsAsync(ct);
+                    await LoadManagerOnlyPanelsAsync(ct);
+                }
+                else
+                {
                     Sessions.Clear();
-                    foreach (SessionRecord s in sessions)
-                    {
-                        Sessions.Add(new SessionDisplayItem(s, _loc));
-                    }
                 }
             }
             catch (Exception ex)
@@ -202,38 +279,135 @@ namespace PrintWork.Core.ViewModels
             }
         }
 
-        public async Task AddPrinterAsync(CancellationToken ct = default)
+        public async Task LoadManagerOnlyPanelsAsync(CancellationToken ct = default)
         {
             if (!IsManager)
             {
                 return;
             }
-            if (!uint.TryParse(NewPrinterMaxWidth.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out uint maxW) || maxW == 0)
+
+            AdminSettingsPayload settings = await _apiClient.GetAdminSettingsAsync(ct);
+            FileRetentionDaysText = settings.FileRetentionDays.ToString(CultureInfo.InvariantCulture);
+
+            List<SessionRecord> sessions = await _apiClient.ListSessionsAsync(ct);
+            long nowMs = _clock().ToUnixTimeMilliseconds();
+            Sessions.Clear();
+            foreach (SessionRecord s in sessions)
             {
-                StatusMessage = _loc.Get(LocalizationKeys.MsgInvalidNumber);
-                return;
+                Sessions.Add(new SessionDisplayItem(s, _loc, nowMs));
+            }
+        }
+
+        public async Task<PrinterRecord?> CreatePrinterInlineAsync(CancellationToken ct = default)
+        {
+            if (!IsManager)
+            {
+                return null;
+            }
+            PrinterRecord? created = await NewPrinterRow.SubmitAsync(async (payload, token) =>
+            {
+                PrinterRecord res = await _apiClient.CreatePrinterAsync(payload, token);
+                _catalogStore.UpsertPrinter(res);
+                return res;
+            }, ct);
+
+            if (created is not null)
+            {
+                SyncFromCatalogStore();
+                CatalogsUpdated?.Invoke(this, EventArgs.Empty);
+                StatusMessage = _loc.Get(LocalizationKeys.MsgSaved);
+            }
+            return created;
+        }
+
+        public async Task<SimpleCatalogRecord?> CreateSimpleCatalogInlineAsync(string kind, CancellationToken ct = default)
+        {
+            if (!IsManager)
+            {
+                return null;
+            }
+            InlineNewSimpleCatalogViewModel vm = string.Equals(kind, "materials", StringComparison.Ordinal)
+                ? NewMaterialRow
+                : NewPostProcessRow;
+
+            SimpleCatalogRecord? created = await vm.SubmitAsync(async (payload, token) =>
+            {
+                SimpleCatalogRecord res = await _apiClient.CreateSimpleCatalogAsync(kind, payload, token);
+                _catalogStore.UpsertSimple(kind, res);
+                return res;
+            }, ct);
+
+            if (created is not null)
+            {
+                SyncFromCatalogStore();
+                CatalogsUpdated?.Invoke(this, EventArgs.Empty);
+                StatusMessage = _loc.Get(LocalizationKeys.MsgSaved);
+            }
+            return created;
+        }
+
+        public async Task<string?> UpdatePrinterAsync(long id, string name, uint maxWidthMm, CancellationToken ct = default)
+        {
+            if (!IsManager)
+            {
+                return null;
+            }
+            string trimmedName = (name ?? string.Empty).Trim();
+            if (trimmedName.Length == 0)
+            {
+                return _loc.Get(LocalizationKeys.NewRecordNameRequired);
+            }
+            if (maxWidthMm < 1 || maxWidthMm > 100_000)
+            {
+                return _loc.Get(LocalizationKeys.NewRecordMaxWidthInvalid);
             }
 
             try
             {
-                await _apiClient.CreatePrinterAsync(
-                    new CreateCatalogPayload
-                    {
-                        Code = NewPrinterCode.Trim(),
-                        Name = NewPrinterName.Trim(),
-                        MaxWidthMm = maxW,
-                        SortOrder = Printers.Count + 1,
-                    },
+                PrinterRecord updated = await _apiClient.UpdatePrinterAsync(
+                    id,
+                    new UpdateCatalogPayload { Name = trimmedName, MaxWidthMm = maxWidthMm },
                     ct);
-                NewPrinterCode = string.Empty;
-                NewPrinterName = string.Empty;
-                await LoadAdminDataAsync(ct);
+                _catalogStore.UpsertPrinter(updated);
+                SyncFromCatalogStore();
                 CatalogsUpdated?.Invoke(this, EventArgs.Empty);
                 StatusMessage = _loc.Get(LocalizationKeys.MsgSaved);
+                return null;
             }
             catch (Exception ex)
             {
-                StatusMessage = ViewModelHelpers.TranslateException(ex, _loc);
+                return ViewModelHelpers.TranslateException(ex, _loc);
+            }
+        }
+
+        public async Task<string?> UpdateSimpleCatalogAsync(string kind, long id, string name, CancellationToken ct = default)
+        {
+            if (!IsManager)
+            {
+                return null;
+            }
+            string trimmedName = (name ?? string.Empty).Trim();
+            if (trimmedName.Length == 0)
+            {
+                return _loc.Get(LocalizationKeys.NewRecordNameRequired);
+            }
+
+            try
+            {
+                SimpleCatalogRecord updated = await _apiClient.UpdateSimpleCatalogAsync(
+                    kind,
+                    id,
+                    new UpdateCatalogPayload { Name = trimmedName },
+                    ct);
+                _catalogStore.UpsertSimple(kind, updated);
+                SyncFromCatalogStore();
+                CatalogsUpdated?.Invoke(this, EventArgs.Empty);
+                StatusMessage = _loc.Get(LocalizationKeys.MsgSaved);
+                return null;
+            }
+            catch (Exception ex)
+            {
+                return ViewModelHelpers.TranslateException(ex, _loc);
             }
         }
 
@@ -245,39 +419,13 @@ namespace PrintWork.Core.ViewModels
             }
             try
             {
-                await _apiClient.UpdatePrinterAsync(
+                PrinterRecord updated = await _apiClient.UpdatePrinterAsync(
                     printer.Id,
                     new UpdateCatalogPayload { Active = !printer.Active },
                     ct);
-                await LoadAdminDataAsync(ct);
+                _catalogStore.UpsertPrinter(updated);
+                SyncFromCatalogStore();
                 CatalogsUpdated?.Invoke(this, EventArgs.Empty);
-            }
-            catch (Exception ex)
-            {
-                StatusMessage = ViewModelHelpers.TranslateException(ex, _loc);
-            }
-        }
-
-        public async Task AddMaterialAsync(CancellationToken ct = default)
-        {
-            if (!IsManager || string.IsNullOrWhiteSpace(NewMaterialName))
-            {
-                return;
-            }
-            try
-            {
-                await _apiClient.CreateSimpleCatalogAsync(
-                    "materials",
-                    new CreateCatalogPayload
-                    {
-                        Name = NewMaterialName.Trim(),
-                        SortOrder = Materials.Count + 1,
-                    },
-                    ct);
-                NewMaterialName = string.Empty;
-                await LoadAdminDataAsync(ct);
-                CatalogsUpdated?.Invoke(this, EventArgs.Empty);
-                StatusMessage = _loc.Get(LocalizationKeys.MsgSaved);
             }
             catch (Exception ex)
             {
@@ -293,40 +441,14 @@ namespace PrintWork.Core.ViewModels
             }
             try
             {
-                await _apiClient.UpdateSimpleCatalogAsync(
+                SimpleCatalogRecord updated = await _apiClient.UpdateSimpleCatalogAsync(
                     kind,
                     item.Id,
                     new UpdateCatalogPayload { Active = !item.Active },
                     ct);
-                await LoadAdminDataAsync(ct);
+                _catalogStore.UpsertSimple(kind, updated);
+                SyncFromCatalogStore();
                 CatalogsUpdated?.Invoke(this, EventArgs.Empty);
-            }
-            catch (Exception ex)
-            {
-                StatusMessage = ViewModelHelpers.TranslateException(ex, _loc);
-            }
-        }
-
-        public async Task AddPostProcessAsync(CancellationToken ct = default)
-        {
-            if (!IsManager || string.IsNullOrWhiteSpace(NewPostProcessName))
-            {
-                return;
-            }
-            try
-            {
-                await _apiClient.CreateSimpleCatalogAsync(
-                    "post-processes",
-                    new CreateCatalogPayload
-                    {
-                        Name = NewPostProcessName.Trim(),
-                        SortOrder = PostProcesses.Count + 1,
-                    },
-                    ct);
-                NewPostProcessName = string.Empty;
-                await LoadAdminDataAsync(ct);
-                CatalogsUpdated?.Invoke(this, EventArgs.Empty);
-                StatusMessage = _loc.Get(LocalizationKeys.MsgSaved);
             }
             catch (Exception ex)
             {
@@ -336,19 +458,23 @@ namespace PrintWork.Core.ViewModels
 
         public async Task LoadPrinterMaterialsAsync(long printerId, CancellationToken ct = default)
         {
+            if (SelectedCompatPrinter?.Id != printerId)
+            {
+                return;
+            }
             try
             {
-                List<long> ids = await _apiClient.GetPrinterMaterialsAsync(printerId, ct);
-                var selectedSet = new HashSet<long>(ids);
-                CompatMaterialChoices.Clear();
-                foreach (SimpleCatalogRecord mat in Materials)
+                if (_catalogStore.PrinterMaterials.TryGetValue(printerId, out IReadOnlyList<long>? cachedIds))
                 {
-                    CompatMaterialChoices.Add(new SelectableIdItem
-                    {
-                        Id = mat.Id,
-                        Name = mat.Name,
-                        IsSelected = selectedSet.Contains(mat.Id),
-                    });
+                    PopulateCompatChoices(cachedIds);
+                    return;
+                }
+
+                List<long> ids = await _apiClient.GetPrinterMaterialsAsync(printerId, ct);
+                _catalogStore.SetPrinterMaterials(printerId, ids);
+                if (SelectedCompatPrinter?.Id == printerId)
+                {
+                    PopulateCompatChoices(ids);
                 }
             }
             catch (Exception ex)
@@ -359,17 +485,26 @@ namespace PrintWork.Core.ViewModels
 
         public async Task SavePrinterMaterialsAsync(CancellationToken ct = default)
         {
-            if (!IsManager || SelectedCompatPrinter is null)
+            long? printerId = SelectedCompatPrinter?.Id;
+            if (!IsManager || !printerId.HasValue || _loadedCompatPrinterId != printerId || _savingCompat)
             {
                 return;
             }
+            _savingCompat = true;
             try
             {
                 List<long> selectedIds = CompatMaterialChoices
                     .Where(m => m.IsSelected)
                     .Select(m => m.Id)
                     .ToList();
-                await _apiClient.PutPrinterMaterialsAsync(SelectedCompatPrinter.Id, selectedIds, ct);
+                await _apiClient.PutPrinterMaterialsAsync(printerId.Value, selectedIds, ct);
+                _catalogStore.SetPrinterMaterials(printerId.Value, selectedIds);
+                if (SelectedCompatPrinter?.Id == printerId && _loadedCompatPrinterId == printerId)
+                {
+                    _compatBaselineIds.Clear();
+                    _compatBaselineIds.UnionWith(selectedIds);
+                    RecomputeUnsavedCompatCount();
+                }
                 CatalogsUpdated?.Invoke(this, EventArgs.Empty);
                 StatusMessage = _loc.Get(LocalizationKeys.MsgSaved);
             }
@@ -377,6 +512,19 @@ namespace PrintWork.Core.ViewModels
             {
                 StatusMessage = ViewModelHelpers.TranslateException(ex, _loc);
             }
+            finally
+            {
+                _savingCompat = false;
+            }
+        }
+
+        public void RevertCompatChanges()
+        {
+            foreach (SelectableIdItem choice in CompatMaterialChoices)
+            {
+                choice.IsSelected = _compatBaselineIds.Contains(choice.Id);
+            }
+            RecomputeUnsavedCompatCount();
         }
 
         public async Task SaveRetentionDaysAsync(CancellationToken ct = default)
@@ -414,7 +562,7 @@ namespace PrintWork.Core.ViewModels
             try
             {
                 await _apiClient.RevokeSessionAsync(sessionId, ct);
-                await LoadAdminDataAsync(ct);
+                await LoadManagerOnlyPanelsAsync(ct);
                 StatusMessage = _loc.Get(LocalizationKeys.MsgSaved);
             }
             catch (Exception ex)
@@ -432,13 +580,142 @@ namespace PrintWork.Core.ViewModels
             try
             {
                 await _apiClient.RevokeAllSessionsAsync(ct);
-                await LoadAdminDataAsync(ct);
+                await LoadManagerOnlyPanelsAsync(ct);
                 StatusMessage = _loc.Get(LocalizationKeys.MsgSaved);
             }
             catch (Exception ex)
             {
                 StatusMessage = ViewModelHelpers.TranslateException(ex, _loc);
             }
+        }
+
+        private void PopulateCompatChoices(IEnumerable<long> selectedIds, bool preserveChanges = false)
+        {
+            var pending = new Dictionary<long, bool>();
+            foreach (SelectableIdItem prev in CompatMaterialChoices)
+            {
+                if (preserveChanges && prev.IsSelected != _compatBaselineIds.Contains(prev.Id))
+                {
+                    pending[prev.Id] = prev.IsSelected;
+                }
+                prev.PropertyChanged -= OnCompatChoicePropertyChanged;
+            }
+            _loadedCompatPrinterId = SelectedCompatPrinter?.Id;
+            CompatMaterialChoices.Clear();
+
+            _compatBaselineIds.Clear();
+            foreach (long id in selectedIds)
+            {
+                _compatBaselineIds.Add(id);
+            }
+
+            foreach (SimpleCatalogRecord mat in Materials)
+            {
+                var item = new SelectableIdItem
+                {
+                    Id = mat.Id,
+                    Name = mat.Name,
+                    IsSelected = pending.TryGetValue(mat.Id, out bool selected) ? selected : _compatBaselineIds.Contains(mat.Id),
+                };
+                item.PropertyChanged += OnCompatChoicePropertyChanged;
+                CompatMaterialChoices.Add(item);
+            }
+            RecomputeUnsavedCompatCount();
+        }
+
+        private void OnCompatChoicePropertyChanged(object? sender, PropertyChangedEventArgs e)
+        {
+            if (string.Equals(e.PropertyName, nameof(SelectableIdItem.IsSelected), StringComparison.Ordinal))
+            {
+                RecomputeUnsavedCompatCount();
+            }
+        }
+
+        private void RecomputeUnsavedCompatCount()
+        {
+            int count = 0;
+            foreach (SelectableIdItem choice in CompatMaterialChoices)
+            {
+                if (choice.IsSelected != _compatBaselineIds.Contains(choice.Id))
+                {
+                    count++;
+                }
+            }
+            UnsavedCompatChangeCount = count;
+        }
+
+        private static TableFilterEngine<PrinterRecord> CreatePrintersFilterEngine(
+            ILocalizationProvider loc,
+            Func<DateTimeOffset> clock)
+        {
+            var statusMap = new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["True"] = loc.Get(LocalizationKeys.AdminStateOn),
+                ["False"] = loc.Get(LocalizationKeys.AdminStateOff),
+            };
+            var descriptors = new ColumnFilterDescriptor<PrinterRecord>[]
+            {
+                new("Code", LocalizationKeys.AdminPrinterCode, FilterColumnDataType.Text, p => p.Code),
+                new("Name", LocalizationKeys.AdminPrinterName, FilterColumnDataType.Text, p => p.Name),
+                new("MaxWidthMm", LocalizationKeys.AdminPrinterMaxWidth, FilterColumnDataType.Number, p => p.MaxWidthMm),
+                new("Status", LocalizationKeys.AdminStatusCol, FilterColumnDataType.Enum, p => p.Active ? "True" : "False", enumCodeToLabel: statusMap),
+            };
+            return new TableFilterEngine<PrinterRecord>(
+                descriptors,
+                p => new[] { p.Code, p.Name },
+                (p, chip) => chip switch
+                {
+                    "active" => p.Active,
+                    "inactive" => !p.Active,
+                    _ => true,
+                },
+                clock);
+        }
+
+        private static TableFilterEngine<SimpleCatalogRecord> CreateSimpleFilterEngine(
+            ILocalizationProvider loc,
+            Func<DateTimeOffset> clock)
+        {
+            var statusMap = new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["True"] = loc.Get(LocalizationKeys.AdminStateOn),
+                ["False"] = loc.Get(LocalizationKeys.AdminStateOff),
+            };
+            var descriptors = new ColumnFilterDescriptor<SimpleCatalogRecord>[]
+            {
+                new("Name", LocalizationKeys.AdminItemName, FilterColumnDataType.Text, m => m.Name),
+                new("Status", LocalizationKeys.AdminStatusCol, FilterColumnDataType.Enum, m => m.Active ? "True" : "False", enumCodeToLabel: statusMap),
+            };
+            return new TableFilterEngine<SimpleCatalogRecord>(
+                descriptors,
+                m => new[] { m.Name },
+                (m, chip) => chip switch
+                {
+                    "active" => m.Active,
+                    "inactive" => !m.Active,
+                    _ => true,
+                },
+                clock);
+        }
+
+        private static TableFilterEngine<SessionDisplayItem> CreateSessionsFilterEngine(Func<DateTimeOffset> clock)
+        {
+            var descriptors = new ColumnFilterDescriptor<SessionDisplayItem>[]
+            {
+                new("Status", LocalizationKeys.ColStatus, FilterColumnDataType.Text, s => s.StatusText),
+                new("Username", LocalizationKeys.LoginUsername, FilterColumnDataType.Text, s => s.Username),
+                new("DisplayName", LocalizationKeys.DetailPerformerDisplay, FilterColumnDataType.Text, s => s.DisplayName),
+                new("Role", LocalizationKeys.AdminSessionRole, FilterColumnDataType.Text, s => s.RoleText),
+                new("DeviceId", LocalizationKeys.LoginDeviceId, FilterColumnDataType.Text, s => s.DeviceId),
+                new("CreatedAt", LocalizationKeys.ColReceivedDate, FilterColumnDataType.Date, s => s.CreatedAtMs),
+                new("ExpiresAt", LocalizationKeys.AdminSessionExpiresAt, FilterColumnDataType.Date, s => s.ExpiresAtMs),
+                new("RevokedInfo", LocalizationKeys.ColRevokedInfo, FilterColumnDataType.Text, s => s.RevokedInfoText),
+            };
+            return new TableFilterEngine<SessionDisplayItem>(
+                descriptors,
+                s => new[] { s.Username, s.DisplayName, s.RoleText, s.DeviceId },
+                quickStatusMatcher: null,
+                clock: clock);
         }
     }
 }

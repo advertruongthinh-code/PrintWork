@@ -1,0 +1,767 @@
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.IO;
+using System.Linq;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
+using Microsoft.Win32;
+using PrintWork.Core.Contracts;
+using PrintWork.Core.Filtering;
+using PrintWork.Core.Services;
+using PrintWork.Core.ViewModels;
+using PrintWork.Desktop.Controls;
+using PrintWork.Desktop.Resources;
+using DragDrop = GongSolutions.Wpf.DragDrop.DragDrop;
+
+namespace PrintWork.Desktop.Views.Tabs
+{
+    public partial class OrdersWorkspaceView : UserControl
+    {
+        private OfficeShellViewModel? _vm;
+        private LocalConfigStore? _configStore;
+        private TableFilterController<OrderRowItem>? _filterController;
+        private IDisposable? _gridPersistence;
+        private OfficeDragDropHandler? _ordersDropHandler;
+        private OfficeDragDropHandler? _detailDropHandler;
+        private bool _isHooked;
+        private bool _isDisposed;
+        private bool _suppressSelectionChanged;
+
+        public OrdersWorkspaceView()
+        {
+            InitializeComponent();
+            Loaded += OnLoaded;
+            Unloaded += OnUnloaded;
+            DataContextChanged += OnDataContextChanged;
+        }
+
+        public void InitializeServices(LocalConfigStore configStore)
+        {
+            _configStore = configStore;
+            EnsureInitializedOnce();
+        }
+
+        public void DisposeResources()
+        {
+            if (_isDisposed)
+            {
+                return;
+            }
+            _isDisposed = true;
+            Loaded -= OnLoaded;
+            Unloaded -= OnUnloaded;
+            DataContextChanged -= OnDataContextChanged;
+            Unhook();
+            DragDrop.SetDropHandler(OfficeOrdersGrid, null);
+            DragDrop.SetDropHandler(DetailDrawer, null);
+            _ordersDropHandler = null;
+            _detailDropHandler = null;
+            _filterController?.Dispose();
+            _filterController = null;
+            _gridPersistence?.Dispose();
+            _gridPersistence = null;
+        }
+
+        private void EnsureInitializedOnce()
+        {
+            if (_vm is null || _configStore is null)
+            {
+                return;
+            }
+            _gridPersistence ??= DataGridColumnPersistence.Attach(OfficeOrdersGrid, "office.orders", _configStore);
+
+            _ordersDropHandler = new OfficeDragDropHandler(
+                OfficeDropMode.CreateDraftFromDropzone,
+                canReplaceFile: null,
+                onDropCreateDrafts: paths => _vm.CreateBatchDraftsFromDropzoneAsync(paths),
+                onDropReplaceFile: _ => Task.CompletedTask);
+            DragDrop.SetDropHandler(OfficeOrdersGrid, _ordersDropHandler);
+
+            _detailDropHandler = new OfficeDragDropHandler(
+                OfficeDropMode.ReplaceFileFromDropzone,
+                canReplaceFile: () => _vm.Detail.CanReplaceFile,
+                onDropCreateDrafts: _ => Task.CompletedTask,
+                onDropReplaceFile: relPath =>
+                {
+                    var dlg = new ReplaceFileDialog(_vm.DropzoneFiles, _vm.Detail.RequiresReasonForLifecycle, relPath)
+                    {
+                        Owner = Window.GetWindow(this),
+                    };
+                    if (dlg.ShowDialog() == true)
+                    {
+                        return _vm.ReplaceFileAsync(dlg.SelectedDropzoneRelPath, dlg.SelectedReasonCode, dlg.EnteredReasonText);
+                    }
+                    return Task.CompletedTask;
+                });
+            DragDrop.SetDropHandler(DetailDrawer, _detailDropHandler);
+        }
+
+        private void OnLoaded(object sender, RoutedEventArgs e) => Hook();
+        private void OnUnloaded(object sender, RoutedEventArgs e) => Unhook();
+
+        private void OnDataContextChanged(object sender, DependencyPropertyChangedEventArgs e)
+        {
+            Unhook();
+            _filterController?.Dispose();
+            _filterController = null;
+            _vm = DataContext as OfficeShellViewModel;
+            EnsureInitializedOnce();
+            if (IsLoaded)
+            {
+                Hook();
+            }
+        }
+
+        private void Hook()
+        {
+            if (_isHooked || _isDisposed)
+            {
+                return;
+            }
+            _vm ??= DataContext as OfficeShellViewModel;
+            if (_vm is null)
+            {
+                return;
+            }
+
+            EnsureInitializedOnce();
+            _isHooked = true;
+            NewOrderRowPresenter.DataContext = _vm.NewOrderRow;
+            _vm.PropertyChanged += OnVmPropertyChanged;
+            ApplyPanelVisibility();
+
+            _filterController ??= new TableFilterController<OrderRowItem>(
+                OfficeOrdersGrid,
+                _vm.OrdersFilterEngine,
+                DesktopLocalizationProvider.Instance,
+                OpenNewOrderRow);
+            _filterController.ViewFiltered += OnViewFiltered;
+            _filterController.RefreshView();
+
+            OrdersFilterStrip.ChipRemoveRequested += OnStripChipRemoveRequested;
+            OrdersFilterStrip.ClearAllRequested += OnStripClearAllRequested;
+            OrdersFilterStrip.LoadMoreRequested += OnStripLoadMoreRequested;
+            OrdersFilterStrip.RevealAlertsRequested += OnStripRevealAlertsRequested;
+            OrdersFilterStrip.RevealCreatedOrderRequested += OnStripRevealCreatedOrderRequested;
+            UpdateFilterStrip();
+        }
+
+        private void Unhook()
+        {
+            if (!_isHooked)
+            {
+                return;
+            }
+            _isHooked = false;
+            NewOrderRowPresenter.DataContext = null;
+            if (_vm is not null)
+            {
+                _vm.PropertyChanged -= OnVmPropertyChanged;
+            }
+            if (_filterController is not null)
+            {
+                _filterController.ViewFiltered -= OnViewFiltered;
+            }
+            OrdersFilterStrip.ChipRemoveRequested -= OnStripChipRemoveRequested;
+            OrdersFilterStrip.ClearAllRequested -= OnStripClearAllRequested;
+            OrdersFilterStrip.LoadMoreRequested -= OnStripLoadMoreRequested;
+            OrdersFilterStrip.RevealAlertsRequested -= OnStripRevealAlertsRequested;
+            OrdersFilterStrip.RevealCreatedOrderRequested -= OnStripRevealCreatedOrderRequested;
+        }
+
+        private void OnVmPropertyChanged(object? sender, PropertyChangedEventArgs e)
+        {
+            if (e.PropertyName == nameof(OfficeShellViewModel.IsDropzoneOpen) ||
+                e.PropertyName == nameof(OfficeShellViewModel.IsDetailOpen))
+            {
+                ApplyPanelVisibility();
+            }
+            else if (e.PropertyName == nameof(OfficeShellViewModel.QuickStatusFilter))
+            {
+                SyncQuickStatusToggles();
+                UpdateFilterStrip();
+            }
+            else if (e.PropertyName == nameof(OfficeShellViewModel.HiddenAlertCount) ||
+                     e.PropertyName == nameof(OfficeShellViewModel.HiddenCreatedOrderCode) ||
+                     e.PropertyName == nameof(OfficeShellViewModel.HasMoreOrders))
+            {
+                UpdateFilterStrip();
+            }
+        }
+
+        private void OnViewFiltered(object? sender, EventArgs e) => UpdateFilterStrip();
+
+        private void UpdateFilterStrip()
+        {
+            if (_vm is null || _filterController is null)
+            {
+                return;
+            }
+            OrdersFilterStrip.UpdateState(
+                _vm.OrdersFilterEngine.BuildActiveChips(DesktopLocalizationProvider.Instance),
+                _filterController.VisibleRowCount,
+                _filterController.TotalRowCount,
+                _vm.HasMoreOrders,
+                _vm.OrdersFilterEngine.HasActiveFilters,
+                _vm.HiddenAlertCount,
+                _vm.HiddenCreatedOrderCode);
+        }
+
+        private void SyncQuickStatusToggles()
+        {
+            if (_vm is null)
+            {
+                return;
+            }
+            string tag = _vm.QuickStatusFilter;
+            OfficeFilterAllToggle.IsChecked = string.IsNullOrEmpty(tag);
+            OfficeFilterDraftToggle.IsChecked = string.Equals(tag, "draft", StringComparison.Ordinal);
+            OfficeFilterPendingToggle.IsChecked = string.Equals(tag, "pending", StringComparison.Ordinal);
+            OfficeFilterAlertToggle.IsChecked = string.Equals(tag, "alert", StringComparison.Ordinal);
+            OfficeFilterDoneToggle.IsChecked = string.Equals(tag, "done", StringComparison.Ordinal);
+        }
+
+        private void ApplyPanelVisibility()
+        {
+            if (_vm is null)
+            {
+                return;
+            }
+            if (_vm.IsDropzoneOpen)
+            {
+                DropzoneColumn.Width = new GridLength(_vm.DropzoneWidth);
+                DropzoneColumn.MinWidth = 180;
+                DropzoneSplitter.Visibility = Visibility.Visible;
+                DropzoneDrawer.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                DropzoneColumn.MinWidth = 0;
+                DropzoneColumn.Width = new GridLength(0);
+                DropzoneSplitter.Visibility = Visibility.Collapsed;
+                DropzoneDrawer.Visibility = Visibility.Collapsed;
+            }
+
+            if (_vm.IsDetailOpen)
+            {
+                DetailColumn.Width = new GridLength(_vm.DetailWidth);
+                DetailColumn.MinWidth = 260;
+                DetailSplitter.Visibility = Visibility.Visible;
+                DetailDrawer.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                DetailColumn.MinWidth = 0;
+                DetailColumn.Width = new GridLength(0);
+                DetailSplitter.Visibility = Visibility.Collapsed;
+                DetailDrawer.Visibility = Visibility.Collapsed;
+            }
+        }
+
+        private void OnStripChipRemoveRequested(object? sender, FilterChipSummary chip)
+        {
+            if (_vm is null)
+            {
+                return;
+            }
+            if (chip.IsAdvancedOrGroup)
+            {
+                _vm.OrdersFilterEngine.RemoveAdvancedOrGroup(chip.OrGroupIndex);
+            }
+            else
+            {
+                _vm.OrdersFilterEngine.ClearColumnFilter(chip.ColumnKey);
+            }
+        }
+
+        private void OnStripClearAllRequested(object? sender, EventArgs e)
+            => _vm?.ClearAllClientFilters();
+
+        private async void OnStripLoadMoreRequested(object? sender, EventArgs e)
+        {
+            if (_vm is not null)
+            {
+                await _vm.LoadOrdersAsync(resetCursor: false);
+            }
+        }
+
+        private void OnStripRevealAlertsRequested(object? sender, EventArgs e)
+        {
+            _vm?.RevealHiddenAlerts();
+            if (_vm?.SelectedOrder is not null)
+            {
+                OfficeOrdersGrid.ScrollIntoView(_vm.SelectedOrder);
+            }
+        }
+
+        private void OnStripRevealCreatedOrderRequested(object? sender, EventArgs e)
+        {
+            _vm?.RevealCreatedOrder();
+            if (_vm?.SelectedOrder is not null)
+            {
+                OfficeOrdersGrid.ScrollIntoView(_vm.SelectedOrder);
+            }
+        }
+
+        private void OnOfficeQuickStatusClick(object sender, RoutedEventArgs e)
+        {
+            if (_vm is null)
+            {
+                return;
+            }
+            string tag = (sender as FrameworkElement)?.Tag as string ?? string.Empty;
+            _vm.QuickStatusFilter = tag;
+            SyncQuickStatusToggles();
+        }
+
+        private void OnAccessAdvancedFilterClick(object sender, RoutedEventArgs e)
+        {
+            if (_vm is null)
+            {
+                return;
+            }
+            ILocalizationProvider loc = DesktopLocalizationProvider.Instance;
+            List<AdvancedFilterColumnMeta> cols = _vm.OrdersFilterEngine.Descriptors
+                .Where(d => d.IsFilterable)
+                .Select(d => new AdvancedFilterColumnMeta(d.ColumnKey, loc.Get(d.HeaderKey), d.DataType))
+                .ToList();
+            var dlg = new AdvancedFilterDialog(cols, _vm.OrdersFilterEngine.AdvancedOrGroups, loc)
+            {
+                Owner = Window.GetWindow(this),
+            };
+            if (dlg.ShowDialog() == true)
+            {
+                _vm.OrdersFilterEngine.SetAdvancedOrGroups(dlg.ResultGroups);
+            }
+        }
+
+        private void OnExportClientFilteredXlsxClick(object sender, RoutedEventArgs e)
+        {
+            if (_vm is null)
+            {
+                return;
+            }
+            var dlg = new SaveFileDialog
+            {
+                Filter = "Excel Workbook (*.xlsx)|*.xlsx",
+                FileName = "printwork-orders-filtered.xlsx",
+            };
+            if (dlg.ShowDialog(Window.GetWindow(this)) == true)
+            {
+                try
+                {
+                    List<OrderRowItem> visible = OfficeOrdersGrid.Items.OfType<OrderRowItem>().ToList();
+                    _vm.ExportFilteredOrdersToXlsx(dlg.FileName, visible);
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show(Window.GetWindow(this), ex.Message, DesktopLocalizationProvider.Instance.Get(LocalizationKeys.AppTitle), MessageBoxButton.OK, MessageBoxImage.Error);
+                }
+            }
+        }
+
+        private async void OnExportServerDoneXlsxClick(object sender, RoutedEventArgs e)
+        {
+            if (_vm is null)
+            {
+                return;
+            }
+            ILocalizationProvider loc = DesktopLocalizationProvider.Instance;
+            if (_vm.OrdersFilterEngine.HasActiveFilters)
+            {
+                MessageBoxResult res = MessageBox.Show(
+                    Window.GetWindow(this),
+                    loc.Get(LocalizationKeys.ExportServerConfirmWithFilter),
+                    loc.Get(LocalizationKeys.ExportServerDoneBtn),
+                    MessageBoxButton.YesNo,
+                    MessageBoxImage.Question);
+                if (res != MessageBoxResult.Yes)
+                {
+                    return;
+                }
+            }
+            var dlg = new SaveFileDialog
+            {
+                Filter = "Excel Workbook (*.xlsx)|*.xlsx",
+                FileName = "printwork-orders-done-server.xlsx",
+            };
+            if (dlg.ShowDialog(Window.GetWindow(this)) == true)
+            {
+                await _vm.ExportFilteredXlsxAsync(dlg.FileName);
+            }
+        }
+
+        private void OnOpenNewRecordClick(object sender, RoutedEventArgs e) => OpenNewOrderRow();
+
+        private void OpenNewOrderRow()
+        {
+            if (_vm is null)
+            {
+                return;
+            }
+            if (ActualWidth > 0 && OfficeOrdersGrid.ActualWidth < 1080)
+            {
+                _vm.IsDropzoneOpen = false;
+                _vm.IsDetailOpen = false;
+            }
+            _vm.NewOrderRow.Open();
+            Dispatcher.BeginInvoke(new Action(() => NewCustomerBox.Focus()));
+        }
+
+        private async void OnSubmitNewOrderClick(object sender, RoutedEventArgs e)
+            => await SubmitNewOrderAsync();
+
+        private void OnCancelNewOrderClick(object sender, RoutedEventArgs e)
+            => _vm?.NewOrderRow.CancelAndCollapse();
+
+        private async void OnNewOrderRowPreviewKeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.Key == Key.Escape)
+            {
+                e.Handled = true;
+                _vm?.NewOrderRow.CancelAndCollapse();
+            }
+            else if (e.Key == Key.Enter)
+            {
+                e.Handled = true;
+                await SubmitNewOrderAsync();
+            }
+        }
+
+        private async Task SubmitNewOrderAsync()
+        {
+            if (_vm is null)
+            {
+                return;
+            }
+            OrderDetailResponse? created = await _vm.SubmitInlineNewOrderAsync();
+            if (created is not null)
+            {
+                _vm.IsDetailOpen = true;
+                _ = Dispatcher.BeginInvoke(
+                    System.Windows.Threading.DispatcherPriority.Input,
+                    new Action(() =>
+                    {
+                        WidthInputBox.Focus();
+                        WidthInputBox.SelectAll();
+                    }));
+            }
+            else if (_vm.NewOrderRow.IsOpen)
+            {
+                if (_vm.NewOrderRow.InvalidFieldKey == "ReceivedDate")
+                {
+                    NewReceivedDateBox.Focus();
+                }
+                else
+                {
+                    NewCustomerBox.Focus();
+                }
+            }
+        }
+
+        private async void OnServerFilterQueryKeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.Key == Key.Enter && _vm is not null)
+            {
+                await _vm.ApplyServerFiltersAsync();
+            }
+        }
+
+        private async void OnApplyServerFiltersClick(object sender, RoutedEventArgs e)
+        {
+            if (_vm is not null)
+            {
+                await _vm.ApplyServerFiltersAsync();
+            }
+        }
+
+        private async void OnClearServerFiltersClick(object sender, RoutedEventArgs e)
+        {
+            if (_vm is not null)
+            {
+                _vm.ClearFilters();
+                await _vm.ApplyServerFiltersAsync();
+            }
+        }
+
+        private async void OnRefreshPendingUpdatesClick(object sender, RoutedEventArgs e)
+        {
+            if (_vm is not null)
+            {
+                await _vm.RefreshPendingUpdatesAsync();
+            }
+        }
+
+        private async void OnOrderSelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (_suppressSelectionChanged || _vm is null)
+            {
+                return;
+            }
+            if (OfficeOrdersGrid.SelectedItem is null &&
+                e.AddedItems.Count == 0 &&
+                e.RemovedItems.Count > 0 &&
+                _vm.SelectedOrder is not null &&
+                e.RemovedItems[0] is OrderRowItem removed &&
+                !_vm.Orders.Contains(removed))
+            {
+                return;
+            }
+            _suppressSelectionChanged = true;
+            try
+            {
+                await _vm.SelectOrderAsync(OfficeOrdersGrid.SelectedItem as OrderRowItem);
+            }
+            finally
+            {
+                _suppressSelectionChanged = false;
+            }
+        }
+
+        private void OnCloseDropzoneClick(object sender, RoutedEventArgs e)
+        {
+            if (_vm is not null)
+            {
+                _vm.IsDropzoneOpen = false;
+            }
+        }
+
+        private void OnOpenHistoryDrawerClick(object sender, RoutedEventArgs e) => HistoryDrawer.IsOpen = true;
+        private void OnCloseHistoryDrawerClick(object sender, RoutedEventArgs e) => HistoryDrawer.IsOpen = false;
+
+        private void OnMoreActionsClick(object sender, RoutedEventArgs e)
+        {
+            if (_vm is not null && MoreActionsButton.ContextMenu is not null)
+            {
+                MoreActionsButton.ContextMenu.PlacementTarget = MoreActionsButton;
+                MoreActionsButton.ContextMenu.DataContext = _vm.Detail;
+                MoreActionsButton.ContextMenu.IsOpen = true;
+            }
+        }
+
+        private void OnDropzoneSplitterDragCompleted(object sender, DragCompletedEventArgs e)
+        {
+            if (_vm is not null && _vm.IsDropzoneOpen && DropzoneColumn.ActualWidth >= 180)
+            {
+                _vm.DropzoneWidth = DropzoneColumn.ActualWidth;
+                _vm.PersistUiPreferences();
+            }
+        }
+
+        private void OnDetailSplitterDragCompleted(object sender, DragCompletedEventArgs e)
+        {
+            if (_vm is not null && _vm.IsDetailOpen && DetailColumn.ActualWidth >= 260)
+            {
+                _vm.DetailWidth = DetailColumn.ActualWidth;
+                _vm.PersistUiPreferences();
+            }
+        }
+
+        private void OnDropzoneDragOver(object sender, DragEventArgs e)
+        {
+            if (e.Data.GetDataPresent(DataFormats.FileDrop))
+            {
+                e.Effects = DragDropEffects.Copy;
+                DropzoneDropTarget.BorderThickness = new Thickness(2);
+            }
+            else
+            {
+                e.Effects = DragDropEffects.None;
+            }
+            e.Handled = true;
+        }
+
+        private void OnDropzoneDragLeave(object sender, DragEventArgs e)
+            => DropzoneDropTarget.BorderThickness = new Thickness(1);
+
+        private async void OnDropzoneDrop(object sender, DragEventArgs e)
+        {
+            DropzoneDropTarget.BorderThickness = new Thickness(1);
+            if (_vm is not null && e.Data.GetDataPresent(DataFormats.FileDrop) &&
+                e.Data.GetData(DataFormats.FileDrop) is string[] files && files.Length > 0)
+            {
+                await _vm.StageDropzoneLocalPathsAsync(files, isDirectoryCheck: Directory.Exists);
+            }
+        }
+
+        private async void OnDropzoneBrowseClick(object sender, MouseButtonEventArgs e)
+        {
+            if (_vm is null || _configStore is null)
+            {
+                return;
+            }
+            ILocalizationProvider loc = DesktopLocalizationProvider.Instance;
+            string dropzoneRoot = _configStore.LoadConfig().OfficeDropzoneUncRoot;
+            string? initialDir = null;
+            if (!string.IsNullOrWhiteSpace(dropzoneRoot))
+            {
+                Task<bool> probeTask = Task.Run(() => Directory.Exists(dropzoneRoot));
+                Task completed = await Task.WhenAny(probeTask, Task.Delay(400));
+                if (completed == probeTask && await probeTask)
+                {
+                    initialDir = dropzoneRoot;
+                }
+            }
+
+            var dlg = new OpenFileDialog
+            {
+                Multiselect = true,
+                CheckFileExists = true,
+                DereferenceLinks = true,
+                Filter = loc.Get(LocalizationKeys.DropzoneBrowseFilter),
+            };
+            if (!string.IsNullOrEmpty(initialDir))
+            {
+                dlg.InitialDirectory = initialDir;
+            }
+            if (dlg.ShowDialog(Window.GetWindow(this)) == true && dlg.FileNames.Length > 0)
+            {
+                await _vm.StageDropzoneLocalPathsAsync(dlg.FileNames, isDirectoryCheck: Directory.Exists);
+            }
+        }
+
+        private async void OnCreateBatchDraftClick(object sender, RoutedEventArgs e)
+        {
+            if (_vm is null)
+            {
+                return;
+            }
+            ILocalizationProvider loc = DesktopLocalizationProvider.Instance;
+            List<DropzoneRowItem> selectedRows = _vm.DropzoneFiles.Where(d => d.IsSelected).ToList();
+            if (selectedRows.Count == 0)
+            {
+                _vm.SetStatusMessage(loc.Get(LocalizationKeys.MsgDropzoneNothingSelected));
+                return;
+            }
+            List<string> paths = selectedRows.Where(d => d.IsSelectableForDraft).Select(d => d.RelPath).ToList();
+            if (paths.Count == 0)
+            {
+                _vm.SetStatusMessage(loc.Get(LocalizationKeys.MsgDropzoneNoSelectableFiles));
+                return;
+            }
+            await _vm.CreateBatchDraftsFromDropzoneAsync(paths);
+        }
+
+        private async void OnRemoveDropzoneClick(object sender, RoutedEventArgs e)
+        {
+            if (_vm is not null)
+            {
+                List<string> paths = _vm.DropzoneFiles.Where(d => d.IsSelected).Select(d => d.RelPath).ToList();
+                await _vm.RemoveDropzoneFilesAsync(paths);
+            }
+        }
+
+        private bool PromptReasonIfNeeded(bool required, string defaultCode, out string? reasonCode, out string? reasonText)
+        {
+            reasonCode = null;
+            reasonText = null;
+            if (!required)
+            {
+                return true;
+            }
+            var dlg = new ReasonDialog(defaultCode) { Owner = Window.GetWindow(this) };
+            if (dlg.ShowDialog() != true)
+            {
+                return false;
+            }
+            reasonCode = dlg.SelectedReasonCode;
+            reasonText = dlg.EnteredReasonText;
+            return true;
+        }
+
+        private async void OnSaveOrderClick(object sender, RoutedEventArgs e)
+        {
+            if (_vm is not null && PromptReasonIfNeeded(_vm.Detail.RequiresReasonForPatch, "data_entry_correction", out string? rc, out string? rt))
+            {
+                await _vm.SaveSelectedOrderPatchAsync(rc, rt);
+            }
+        }
+
+        private async void OnPublishOrderClick(object sender, RoutedEventArgs e)
+        {
+            if (_vm is not null)
+            {
+                await _vm.PublishSelectedOrderAsync();
+            }
+        }
+
+        private async void OnDuplicateOrderClick(object sender, RoutedEventArgs e)
+        {
+            if (_vm is not null)
+            {
+                await _vm.DuplicateSelectedOrderAsync();
+            }
+        }
+
+        private async void OnReplaceFileClick(object sender, RoutedEventArgs e)
+        {
+            if (_vm is null)
+            {
+                return;
+            }
+            var dlg = new ReplaceFileDialog(_vm.DropzoneFiles, _vm.Detail.RequiresReasonForLifecycle) { Owner = Window.GetWindow(this) };
+            if (dlg.ShowDialog() == true)
+            {
+                await _vm.ReplaceFileAsync(dlg.SelectedDropzoneRelPath, dlg.SelectedReasonCode, dlg.EnteredReasonText);
+            }
+        }
+
+        private async void OnChangePrinterClick(object sender, RoutedEventArgs e)
+        {
+            if (_vm is null)
+            {
+                return;
+            }
+            var dlg = new ChangePrinterDialog(_vm.Printers, _vm.Detail.CurrentDetail?.Order.PrinterId, _vm.Detail.RequiresReasonForLifecycle)
+            {
+                Owner = Window.GetWindow(this),
+            };
+            if (dlg.ShowDialog() == true)
+            {
+                await _vm.ChangePrinterAsync(dlg.SelectedPrinterId, dlg.SelectedReasonCode, dlg.EnteredReasonText);
+            }
+        }
+
+        private async void OnCompleteOnBehalfClick(object sender, RoutedEventArgs e)
+        {
+            if (_vm is not null && PromptReasonIfNeeded(_vm.Detail.RequiresReasonForComplete, "late_completion_cover", out string? rc, out string? rt))
+            {
+                await _vm.CompleteSelectedOrderAsync(rc, rt);
+            }
+        }
+
+        private async void OnReopenOrderClick(object sender, RoutedEventArgs e)
+        {
+            if (_vm is not null && PromptReasonIfNeeded(_vm.Detail.RequiresReasonForLifecycle, "print_defect_reprint", out string? rc, out string? rt))
+            {
+                await _vm.ReopenSelectedOrderAsync(rc, rt);
+            }
+        }
+
+        private async void OnCancelOrderClick(object sender, RoutedEventArgs e)
+        {
+            if (_vm is null)
+            {
+                return;
+            }
+            bool require = _vm.Detail.IsPublished && _vm.Detail.RequiresReasonForLifecycle;
+            if (PromptReasonIfNeeded(require, "customer_cancelled", out string? rc, out string? rt))
+            {
+                await _vm.CancelSelectedOrderAsync(rc, rt);
+            }
+        }
+
+        private async void OnSoftDeleteOrderClick(object sender, RoutedEventArgs e)
+        {
+            if (_vm is not null && PromptReasonIfNeeded(_vm.Detail.RequiresReasonForLifecycle, "duplicate_order", out string? rc, out string? rt))
+            {
+                await _vm.SoftDeleteSelectedOrderAsync(rc, rt);
+            }
+        }
+    }
+}
+

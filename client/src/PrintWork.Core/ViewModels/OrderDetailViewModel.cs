@@ -37,11 +37,13 @@ namespace PrintWork.Core.ViewModels
         private string _notes = string.Empty;
         private string _manualFileRelPath = string.Empty;
         private string _localSmbStatusText = string.Empty;
+        private string _localSmbTone = "draft";
 
         public OrderDetailViewModel(ILocalizationProvider loc)
         {
             _loc = loc;
             _localSmbStatusText = loc.Get(LocalizationKeys.SmbStatusIdle);
+            _localSmbTone = "draft";
         }
 
         public ObservableCollection<SimpleCatalogRecord> CompatibleMaterials { get; } = new();
@@ -95,9 +97,40 @@ namespace PrintWork.Core.ViewModels
                 ? _loc.Get(LocalizationKeys.StatusDraft)
                 : _loc.Get(LocalizationKeys.OrderStatusKey(_detail.Order.Status)));
 
-        public string FileVersionBadgeText => _detail is null || _detail.Order.PublishedAt is null || _detail.Order.FileVersion < 1
-            ? _loc.Get(LocalizationKeys.StatusDraft)
-            : $"V{_detail.Order.FileVersion}";
+        public string StatusTone => _detail is null
+            ? "draft"
+            : (_detail.Order.PublishedAt is null ? "draft" : _detail.Order.Status);
+
+        public string Ds923Text => _detail is null
+            ? "-"
+            : _loc.Get(LocalizationKeys.NasStateKey(_detail.NasStatus.Ds923));
+
+        public string Ds918Text => _detail is null
+            ? "-"
+            : _loc.Get(LocalizationKeys.NasStateKey(_detail.NasStatus.Ds918));
+
+        public string Ds923Tone => _detail is null
+            ? "draft"
+            : OrderRowItem.MapNasTone(_detail.NasStatus.Ds923);
+
+        public string Ds918Tone => _detail is null
+            ? "draft"
+            : OrderRowItem.MapNasTone(_detail.NasStatus.Ds918);
+
+        public string LocalSmbTone
+        {
+            get => _localSmbTone;
+            private set => SetProperty(ref _localSmbTone, value);
+        }
+
+        public int FileVersionsCount => FileVersions.Count;
+        public int EventsCount => Events.Count;
+
+        public string FileVersionBadgeText => _detail is null
+            ? "-"
+            : (_detail.Order.PublishedAt is null || _detail.Order.FileVersion < 1
+                ? _loc.Get(LocalizationKeys.StatusDraft)
+                : $"V{_detail.Order.FileVersion}");
 
         public string FilePublishedAtText => _detail is null
             ? "-"
@@ -286,13 +319,13 @@ namespace PrintWork.Core.ViewModels
                     !long.TryParse(QuantityInput.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out long q) ||
                     q <= 0)
                 {
-                    return "0.00 m2";
+                    return "0.00 m\u00B2";
                 }
 
                 try
                 {
                     long areaMm2 = checked(w * h * q);
-                    return $"{(areaMm2 / 1_000_000.0).ToString("0.00", CultureInfo.InvariantCulture)} m2";
+                    return $"{(areaMm2 / 1_000_000.0).ToString("0.00", CultureInfo.InvariantCulture)} m\u00B2";
                 }
                 catch (OverflowException)
                 {
@@ -378,6 +411,7 @@ namespace PrintWork.Core.ViewModels
                     Notes = string.Empty;
                     ManualFileRelPath = string.Empty;
                     LocalSmbStatusText = _loc.Get(LocalizationKeys.SmbStatusIdle);
+                    LocalSmbTone = "draft";
                     FileVersions.Clear();
                     Events.Clear();
                     foreach (SelectableIdItem item in PostProcessSelections)
@@ -429,10 +463,12 @@ namespace PrintWork.Core.ViewModels
                     LocalSmbStatusText = o.PublishedAt is null
                         ? _loc.Get(LocalizationKeys.SmbStatusDropzone)
                         : _loc.Get(LocalizationKeys.SmbStatusChecking);
+                    LocalSmbTone = o.PublishedAt is null ? "draft" : "syncing";
                 }
                 else
                 {
                     LocalSmbStatusText = NasStatusSummaryText;
+                    LocalSmbTone = OrderRowItem.MapNasTone(detail.NasStatus.Ds918);
                 }
 
                 RaiseStateProperties();
@@ -452,6 +488,13 @@ namespace PrintWork.Core.ViewModels
                 LocalSmbCheckResult.Missing => _loc.Get(LocalizationKeys.SmbStatusMissing),
                 LocalSmbCheckResult.TimedOut => _loc.Get(LocalizationKeys.SmbStatusTimedOut),
                 _ => _loc.Get(LocalizationKeys.SmbStatusInvalidPath),
+            };
+            LocalSmbTone = result switch
+            {
+                LocalSmbCheckResult.Exists => "done",
+                LocalSmbCheckResult.Missing => "cancelled",
+                LocalSmbCheckResult.TimedOut => "syncing",
+                _ => "cancelled",
             };
         }
 
@@ -622,9 +665,16 @@ namespace PrintWork.Core.ViewModels
             OnPropertyChanged(nameof(RequiresReasonForComplete));
             OnPropertyChanged(nameof(RequiresReasonForLifecycle));
             OnPropertyChanged(nameof(StatusBadgeText));
+            OnPropertyChanged(nameof(StatusTone));
             OnPropertyChanged(nameof(FileVersionBadgeText));
             OnPropertyChanged(nameof(FilePublishedAtText));
             OnPropertyChanged(nameof(NasStatusSummaryText));
+            OnPropertyChanged(nameof(Ds923Text));
+            OnPropertyChanged(nameof(Ds918Text));
+            OnPropertyChanged(nameof(Ds923Tone));
+            OnPropertyChanged(nameof(Ds918Tone));
+            OnPropertyChanged(nameof(FileVersionsCount));
+            OnPropertyChanged(nameof(EventsCount));
             OnPropertyChanged(nameof(CurrentFilePathDisplay));
             OnPropertyChanged(nameof(AreaPreviewText));
         }
