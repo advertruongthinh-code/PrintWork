@@ -7,6 +7,7 @@ Chỉ mục các tài liệu thiết kế đã duyệt (living specs) của Prin
 | [lenh-san-xuat-va-bao-cao.md](lenh-san-xuat-va-bao-cao.md) | superseded | 2026-10-29 | Bản v0 lưu trữ tại tag `v0-legacy-2026-11-21`; thay thế bởi `printwork-v1-rebuild.md` |
 | [printwork-v1-rebuild.md](printwork-v1-rebuild.md) | approved | 2026-11-22 | Đặc tả PrintWork v1.0: lệnh 1-1, `Dropzone` -> `SanXuat/<YYYY-MM-DD>/` + `#recycle`, Dual-NAS trên RAM, Rust `axum` + WPF `.NET 4.8`; đã duyệt phụ lục 2 NAS + Tailscale Funnel + Chịu đứt WAN + tuyến LAN văn phòng DS923+ :8443 + Dropzone v2 kéo thả/chọn nhiều tệp (không xóa XuatFile) ngày 2026-11-23 |
 | [client-ux-upgrade.md](client-ux-upgrade.md) | approved | 2026-11-24 | Tác giả: `advertruongthinh-code` — Nâng cấp thuần client (`PrintWork.Core`, `PrintWork.Desktop`, `PrintWork.Core.Tests`): lọc kiểu Access, xuất `.xlsx` 2 sheet, Tab 3 6 mục con + Thống kê chéo 2 chặng, dòng `New Record` đồng nhất và sắp xếp cột v2 (đã duyệt sau Chặng 9 Vòng 2) |
+| [printwork-v1x-ux-overhaul.md](printwork-v1x-ux-overhaul.md) | approved | 2026-11-26 | Tác giả: `advertruongthinh-code` — Đặc tả v1.x về ghi nhớ phiên, dò tuyến tin cậy và kênh đẩy tự chuyển, ảnh xem trước, Bảng/Dropzone Văn phòng, Thẻ Xưởng, xóa cứng Nháp và thao tác hàng loạt. |
 
 ## Quy ước
 
