@@ -88,6 +88,7 @@ namespace PrintWork.Core.Contracts
         public const string BtnReopen = "Btn_Reopen";
         public const string BtnCancelOrder = "Btn_CancelOrder";
         public const string BtnSoftDelete = "Btn_SoftDelete";
+        public const string BtnDeleteDraft = "Btn_DeleteDraft";
         public const string BtnOpenFile = "Btn_OpenFile";
         public const string BtnLoadMore = "Btn_LoadMore";
         public const string BtnFinalizeMonth = "Btn_FinalizeMonth";
@@ -249,7 +250,6 @@ namespace PrintWork.Core.Contracts
         public const string KpiHasDivergence = "Kpi_HasDivergence";
 
         public const string FilterQuickSearchPlaceholder = "Filter_QuickSearchPlaceholder";
-        public const string FilterAdvanced = "Filter_Advanced";
         public const string FilterAll = "Filter_All";
         public const string FilterAlert = "Filter_Alert";
         public const string FilterMonthShort = "Filter_MonthShort";
@@ -346,6 +346,7 @@ namespace PrintWork.Core.Contracts
         public const string MsgOfflineSynced = "Msg_OfflineSynced";
         public const string MsgOfflineConflictDetected = "Msg_OfflineConflictDetected";
         public const string MsgLogoutPendingOutboxConfirm = "Msg_LogoutPendingOutboxConfirm";
+        public const string ConfirmDeleteDraft = "Confirm_DeleteDraft";
         public const string MsgDropzoneStagedSummary = "Msg_DropzoneStagedSummary";
         public const string MsgDropzoneAllRejected = "Msg_DropzoneAllRejected";
         public const string MsgDropzoneRemovedSummary = "Msg_DropzoneRemovedSummary";
@@ -376,17 +377,11 @@ namespace PrintWork.Core.Contracts
         public const string FilterApply = "Filter_Apply";
         public const string FilterClearColumn = "Filter_ClearColumn";
         public const string FilterClearAll = "Filter_ClearAll";
-        public const string FilterAdvancedTitle = "Filter_AdvancedTitle";
-        public const string FilterAddOrRow = "Filter_AddOrRow";
-        public const string FilterRemoveOrRow = "Filter_RemoveOrRow";
         public const string FilterServerScopeSection = "Filter_ServerScopeSection";
         public const string FilterLoadedTableSection = "Filter_LoadedTableSection";
         public const string FilterServerSearchBtn = "Filter_ServerSearchBtn";
         public const string FilterShowingRowsFormat = "Filter_ShowingRowsFormat";
         public const string FilterResetDefaultColumns = "Filter_ResetDefaultColumns";
-        public const string FilterLogicAnd = "Filter_LogicAnd";
-        public const string FilterLogicOr = "Filter_LogicOr";
-        public const string FilterLogicNot = "Filter_LogicNot";
 
         public const string FilterOpContains = "FilterOp_Contains";
         public const string FilterOpNotContains = "FilterOp_NotContains";
@@ -424,7 +419,6 @@ namespace PrintWork.Core.Contracts
         public const string AdminSubTabPrinters = "AdminSubTab_Printers";
         public const string AdminSubTabMaterials = "AdminSubTab_Materials";
         public const string AdminSubTabPostProcesses = "AdminSubTab_PostProcesses";
-        public const string AdminSubTabCompat = "AdminSubTab_Compat";
         public const string AdminSubTabCrossStats = "AdminSubTab_CrossStats";
         public const string AdminSubTabSystem = "AdminSubTab_System";
         public const string AdminReadOnlyBadge = "Admin_ReadOnlyBadge";
@@ -440,10 +434,7 @@ namespace PrintWork.Core.Contracts
         public const string SessionStatusRevoked = "SessionStatus_Revoked";
 
         public const string CrossStatsLoadBtn = "CrossStats_LoadBtn";
-        public const string CrossStatsAnalyzePostProcess = "CrossStats_AnalyzePostProcess";
         public const string CrossStatsLoadMore = "CrossStats_LoadMore";
-        public const string CrossStatsRetryFailed = "CrossStats_RetryFailed";
-        public const string CrossStatsCancel = "CrossStats_Cancel";
         public const string CrossStatsModeTop = "CrossStats_ModeTop";
         public const string CrossStatsModeBottom = "CrossStats_ModeBottom";
         public const string CrossStatsMetricOrders = "CrossStats_MetricOrders";
@@ -451,12 +442,14 @@ namespace PrintWork.Core.Contracts
         public const string CrossStatsZeroUsageTitle = "CrossStats_ZeroUsageTitle";
         public const string CrossStatsTruncatedWarning = "CrossStats_TruncatedWarning";
         public const string CrossStatsZeroUsageLocked = "CrossStats_ZeroUsageLocked";
-        public const string CrossStatsStage2Progress = "CrossStats_Stage2Progress";
         public const string CrossStatsInvalidMonth = "CrossStats_InvalidMonth";
-        public const string CrossStatsLabelIncompletePostProcess = "CrossStats_LabelIncompletePostProcess";
         public const string CrossStatsLabelNoPostProcess = "CrossStats_LabelNoPostProcess";
         public const string CrossStatsLabelUnassigned = "CrossStats_LabelUnassigned";
         public const string CrossStatsExportTitle = "CrossStats_ExportTitle";
+
+        public const string MonthPickerPrevYear = "MonthPicker_PrevYear";
+        public const string MonthPickerNextYear = "MonthPicker_NextYear";
+        public const string MonthPickerSelectMonth = "MonthPicker_SelectMonth";
 
         public const string NewRecordAddBtn = "NewRecord_AddBtn";
         public const string NewRecordPlaceholder = "NewRecord_Placeholder";

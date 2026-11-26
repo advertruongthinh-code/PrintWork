@@ -82,6 +82,7 @@ namespace PrintWork.Core.ViewModels
         public bool CanReopen => HasOrder && !_isOperator && IsDone;
         public bool CanCancel => HasOrder && !_isOperator && !IsCancelled;
         public bool CanSoftDelete => HasOrder && !_isOperator && IsCancelled;
+        public bool CanDeleteDraft => HasOrder && !_isOperator && IsDraft && IsPending && (_detail?.Order.FileVersion ?? 0) == 0;
         public bool CanOpenWorkshopFile => HasOrder && IsPublished && !string.IsNullOrWhiteSpace(_detail?.Order.FileRelPath);
 
         public bool RequiresReasonForPatch => IsPublished && !_isManager;
@@ -661,6 +662,7 @@ namespace PrintWork.Core.ViewModels
             OnPropertyChanged(nameof(CanReopen));
             OnPropertyChanged(nameof(CanCancel));
             OnPropertyChanged(nameof(CanSoftDelete));
+            OnPropertyChanged(nameof(CanDeleteDraft));
             OnPropertyChanged(nameof(CanOpenWorkshopFile));
             OnPropertyChanged(nameof(RequiresReasonForPatch));
             OnPropertyChanged(nameof(RequiresReasonForComplete));

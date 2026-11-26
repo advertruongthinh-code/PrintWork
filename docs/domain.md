@@ -49,9 +49,8 @@ Role được kiểm lại ở mỗi command, không chỉ lúc đăng nhập, v
 
 ## Xóa lệnh
 
-- Chỉ lệnh Đã hủy mới xóa được. Xóa là xóa hẳn lệnh và event; ảnh chụp báo cáo vẫn còn.
-- Nhân viên văn phòng xóa được; nhân viên in không có quyền.
-- Xóa bắt buộc lý do; mỗi lần xóa ghi `audit.log` gồm người xóa, mã lệnh, lý do và thời điểm.
+- Lệnh nháp chưa phát hành (`v0`, `file_version = 0`, `published_at IS NULL`): Quản lý sản xuất hoặc Điều phối viên có thể xóa trực tiếp (`DELETE /api/orders/{id}?expected_revision=N`) mà không cần lý do. Hệ thống xóa cứng khỏi `orders` (giải phóng tệp Dropzone đang gắn nếu có), giữ nguyên `order_sequences`, ghi nhật ký `deletion_audit_log` (ảnh chụp JSON chi tiết lệnh, `reason = NULL`) và phát sự kiện `order_deleted` chỉ tới Văn phòng.
+- Lệnh đã phát hành (`v1+`) hoặc Đã hủy sau phát hành: chỉ nhân viên văn phòng xóa được; nhân viên in không có quyền; xóa bắt buộc lý do và giữ lại ảnh chụp báo cáo tháng đã chốt.
 
 ## Đóng sổ
 

@@ -239,12 +239,24 @@ namespace InteractiveAudit
         {
             _currentScope = "Flow2.Settings";
             ThemeManager.ApplyTheme(ThemeMode.Light);
-            var win = new SettingsDialog(store, updateSvc, _ => { });
+            var win = new SettingsDialog(store, updateSvc, _ => { }, osVersionOverride: new Version(10, 0, 19045));
             ShowOffscreen(win);
             PumpUi();
+            RadioButton? lightBtn = FindVisualChildByName<RadioButton>(win, "ThemeLightBtn");
+            RadioButton? darkBtn = FindVisualChildByName<RadioButton>(win, "ThemeDarkBtn");
+            RadioButton? autoBtn = FindVisualChildByName<RadioButton>(win, "ThemeAutoBtn");
+            AssertTrue(lightBtn is not null && darkBtn is not null && autoBtn is not null, "SettingsDialog renders 3-button theme pill");
+            AssertTrue(autoBtn is not null && autoBtn.Visibility == Visibility.Visible && autoBtn.IsEnabled, "ThemeAutoBtn is visible and enabled on Windows 10/11");
             CheckZeroSizedVisibleControls(win, "SettingsDialog");
             SaveWindowPng(win, Path.Combine(outDir, "04-settings-light.png"));
             win.Close();
+
+            var win7 = new SettingsDialog(store, updateSvc, _ => { }, osVersionOverride: new Version(6, 1, 7601));
+            ShowOffscreen(win7);
+            PumpUi();
+            RadioButton? win7AutoBtn = FindVisualChildByName<RadioButton>(win7, "ThemeAutoBtn");
+            AssertTrue(win7AutoBtn is not null && win7AutoBtn.Visibility == Visibility.Collapsed && !win7AutoBtn.IsEnabled, "ThemeAutoBtn is collapsed and disabled on Windows 7");
+            win7.Close();
         }
 
         private static void RunFlow3OrdersAndFilters(
@@ -391,20 +403,6 @@ namespace InteractiveAudit
                 AssertTrue(restoredCount == vm.Orders.Count, $"Clicking ClearAll restores all rows ({restoredCount} == {vm.Orders.Count})");
             }
 
-            // Test AdvancedFilterDialog rendering
-            var advCols = new[]
-            {
-                new AdvancedFilterColumnMeta("Customer", loc.Get(LocalizationKeys.ColCustomer), FilterColumnDataType.Text),
-                new AdvancedFilterColumnMeta("AreaM2", loc.Get(LocalizationKeys.ColAreaM2), FilterColumnDataType.Number),
-                new AdvancedFilterColumnMeta("ReceivedDate", loc.Get(LocalizationKeys.ColReceivedDate), FilterColumnDataType.Date),
-            };
-            var advDialog = new AdvancedFilterDialog(advCols, vm.OrdersFilterEngine.AdvancedOrGroups, loc);
-            ShowOffscreen(advDialog);
-            PumpUi();
-            CheckZeroSizedVisibleControls(advDialog, "AdvancedFilterDialog");
-            SaveWindowPng(advDialog, Path.Combine(outDir, "08-advanced-filter-dialog.png"));
-            advDialog.Close();
-
             // Drawers + Dark theme
             vm.IsDropzoneOpen = true;
             vm.IsFiltersOpen = true;
@@ -549,8 +547,44 @@ namespace InteractiveAudit
                 SaveWindowPng(editDialog, Path.Combine(outDir, "13-catalog-edit-dialog.png"));
                 editDialog.Close();
 
+                if (vm.Admin.CompatMaterialChoices.Count > 0)
+                {
+                    var compatChoice = vm.Admin.CompatMaterialChoices[0];
+                    compatChoice.IsSelected = !compatChoice.IsSelected;
+                    PumpUi();
+                    AssertTrue(vm.Admin.HasUnsavedCompatChanges, "Toggling compat material sets HasUnsavedCompatChanges");
+
+                    adminView.ConfirmDiscardCompatChanges = (_, _) => false;
+                    subTabs.SelectedIndex = 1;
+                    WaitMsWithPump(80);
+                    AssertTrue(subTabs.SelectedIndex == 0 && vm.Admin.HasUnsavedCompatChanges, "AdminWorkspaceView keeps Printers tab when discard is declined");
+
+                    if (mainTabs is not null)
+                    {
+                        win.ConfirmDiscardCompatChanges = (_, _) => false;
+                        mainTabs.SelectedIndex = 0;
+                        WaitMsWithPump(80);
+                        AssertTrue(mainTabs.SelectedIndex == 2 && vm.Admin.HasUnsavedCompatChanges, "OfficeShellWindow keeps Admin tab when discard is declined");
+
+                        win.ConfirmDiscardCompatChanges = (_, _) => true;
+                        mainTabs.SelectedIndex = 0;
+                        WaitMsWithPump(80);
+                        AssertTrue(mainTabs.SelectedIndex == 0 && !vm.Admin.HasUnsavedCompatChanges, "OfficeShellWindow discards compat changes when confirmed");
+
+                        mainTabs.SelectedIndex = 2;
+                        WaitMsWithPump(120);
+                        compatChoice = vm.Admin.CompatMaterialChoices[0];
+                        compatChoice.IsSelected = !compatChoice.IsSelected;
+                        PumpUi();
+                        AssertTrue(vm.Admin.HasUnsavedCompatChanges, "Re-toggling compat material sets HasUnsavedCompatChanges");
+                    }
+
+                    adminView.ConfirmDiscardCompatChanges = (_, _) => true;
+                }
+
                 subTabs.SelectedIndex = 1;
                 WaitMsWithPump(120);
+                AssertTrue(!vm.Admin.HasUnsavedCompatChanges, "AdminWorkspaceView discards compat changes when confirmed");
                 CheckZeroSizedVisibleControls(win, "AdminSubTab.Materials");
                 SaveWindowPng(win, Path.Combine(outDir, "14-admin-materials.png"));
 
@@ -561,15 +595,10 @@ namespace InteractiveAudit
 
                 subTabs.SelectedIndex = 3;
                 WaitMsWithPump(120);
-                CheckZeroSizedVisibleControls(win, "AdminSubTab.Compat");
-                SaveWindowPng(win, Path.Combine(outDir, "16-admin-compat-matrix.png"));
-
-                subTabs.SelectedIndex = 4;
-                WaitMsWithPump(120);
                 CheckZeroSizedVisibleControls(win, "AdminSubTab.CrossStats");
                 SaveWindowPng(win, Path.Combine(outDir, "17-admin-cross-stats.png"));
 
-                subTabs.SelectedIndex = 5;
+                subTabs.SelectedIndex = 4;
                 WaitMsWithPump(120);
                 CheckZeroSizedVisibleControls(win, "AdminSubTab.SystemSessions");
                 SaveWindowPng(win, Path.Combine(outDir, "18-admin-system-sessions.png"));
@@ -598,15 +627,15 @@ namespace InteractiveAudit
                 TabControl? coordSubTabs = coordAdminView is not null ? FindVisualChildByName<TabControl>(coordAdminView, "AdminSubTabs") : null;
                 if (coordSubTabs is not null)
                 {
-                    for (int idx = 0; idx <= 4; idx++)
+                    for (int idx = 0; idx <= 3; idx++)
                     {
                         coordSubTabs.SelectedIndex = idx;
                         WaitMsWithPump(60);
                     }
-                    if (coordSubTabs.Items.Count > 5 && coordSubTabs.Items[5] is TabItem sysTab)
+                    if (coordSubTabs.Items.Count > 4 && coordSubTabs.Items[4] is TabItem sysTab)
                     {
                         AssertTrue(sysTab.Visibility != Visibility.Visible, "SystemSessions TabItem hidden for Coordinator role");
-                        coordSubTabs.SelectedIndex = 5;
+                        coordSubTabs.SelectedIndex = 4;
                         WaitMsWithPump(60);
                         AssertTrue(coordSubTabs.SelectedIndex == 0, $"Coordinator selecting SystemSessions clamps back to 0 (actual={coordSubTabs.SelectedIndex})");
                     }
@@ -616,7 +645,7 @@ namespace InteractiveAudit
                     DataGrid? pGrid = FindVisualChildByName<DataGrid>(coordPrintersView, "PrintersGrid");
                     AssertTrue(pGrid is not null && pGrid.IsEnabled, "Coordinator PrintersGrid remains enabled for scrolling/inspecting");
                 }
-                AssertTrue(handlerForAdminAudit.ForbiddenAdminHits == 0, $"Coordinator triggered 0 admin API requests across sub-tabs 0..4 (actual={handlerForAdminAudit.ForbiddenAdminHits})");
+                AssertTrue(handlerForAdminAudit.ForbiddenAdminHits == 0, $"Coordinator triggered 0 admin API requests across sub-tabs 0..3 (actual={handlerForAdminAudit.ForbiddenAdminHits})");
                 CheckZeroSizedVisibleControls(coordWin, "AdminCoordinator");
                 SaveWindowPng(coordWin, Path.Combine(outDir, "19-admin-coordinator-readonly.png"));
                 coordWin.Close();

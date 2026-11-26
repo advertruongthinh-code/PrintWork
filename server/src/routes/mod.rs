@@ -195,7 +195,9 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/orders/batch-draft", post(orders::create_batch_draft))
         .route(
             "/api/orders/{id}",
-            get(orders::get_order).patch(orders::patch_order),
+            get(orders::get_order)
+                .patch(orders::patch_order)
+                .delete(orders::delete_draft_order),
         )
         .route("/api/orders/{id}/duplicate", post(orders::duplicate_order))
         .route("/api/orders/{id}/publish", post(orders::publish_order))

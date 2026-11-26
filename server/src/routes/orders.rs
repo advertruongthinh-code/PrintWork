@@ -1,6 +1,6 @@
 //! Dropzone, order lifecycle, monthly reports, and XLSX export routes.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 use axum::Json;
 use axum::extract::{Path, Query, State};
@@ -757,6 +757,37 @@ pub async fn soft_delete(
     )?;
     state.events.publish(ServerEvent {
         event_type: ServerEventType::OrdersChanged,
+        order_id: Some(id),
+        target_username: None,
+        old_performer_username: None,
+        session_id: None,
+        file_version: None,
+        alert_kind: None,
+    });
+    Ok(StatusCode::OK)
+}
+
+pub async fn delete_draft_order(
+    State(state): State<AppState>,
+    auth: AuthSession,
+    Path(id): Path<i64>,
+    Query(params): Query<BTreeMap<String, String>>,
+) -> Result<StatusCode, AppError> {
+    auth.require_office()?;
+    let expected_revision = params
+        .get("expected_revision")
+        .and_then(|raw| raw.trim().parse::<i64>().ok())
+        .filter(|&rev| rev > 0)
+        .ok_or_else(|| {
+            AppError::validation(
+                "expected_revision query parameter is required and must be a positive integer",
+            )
+        })?;
+    state
+        .db
+        .delete_draft_order(id, &auth.scope, &auth.display_name, expected_revision)?;
+    state.events.publish(ServerEvent {
+        event_type: ServerEventType::OrderDeleted,
         order_id: Some(id),
         target_username: None,
         old_performer_username: None,

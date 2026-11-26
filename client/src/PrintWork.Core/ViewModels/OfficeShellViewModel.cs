@@ -22,7 +22,6 @@ namespace PrintWork.Core.ViewModels
         private readonly ILocalSmbProbe _smbProbe;
         private readonly ILocalizationProvider _loc;
         private readonly CatalogStore _catalogStore;
-        private readonly PostProcessIndexStore _postProcessIndexStore;
         private readonly Func<DateTimeOffset> _clock;
 
         private readonly HashSet<long> _conflictAlertOrderIds = new();
@@ -66,7 +65,6 @@ namespace PrintWork.Core.ViewModels
             ILocalSmbProbe smbProbe,
             ILocalizationProvider loc,
             CatalogStore? catalogStore = null,
-            PostProcessIndexStore? postProcessIndexStore = null,
             Func<DateTimeOffset>? clock = null)
         {
             _apiClient = apiClient;
@@ -74,12 +72,11 @@ namespace PrintWork.Core.ViewModels
             _smbProbe = smbProbe;
             _loc = loc;
             _catalogStore = catalogStore ?? new CatalogStore();
-            _postProcessIndexStore = postProcessIndexStore ?? new PostProcessIndexStore(configStore);
             _clock = clock ?? (() => DateTimeOffset.UtcNow);
 
             Detail = new OrderDetailViewModel(loc);
             Admin = new AdminCatalogViewModel(apiClient, loc, _catalogStore, _clock);
-            CrossStats = new CrossStatsViewModel(apiClient, _catalogStore, _postProcessIndexStore, configStore, loc, _clock);
+            CrossStats = new CrossStatsViewModel(apiClient, _catalogStore, configStore, loc, _clock);
             NewOrderRow = new InlineNewOrderViewModel(_catalogStore, configStore, loc, _clock);
 
             OrdersFilterEngine = CreateOrdersFilterEngine(_loc, _clock);
@@ -119,7 +116,6 @@ namespace PrintWork.Core.ViewModels
         public IReadOnlyCollection<long> ConflictAlertOrderIds => _conflictAlertOrderIds;
 
         public CatalogStore CatalogStore => _catalogStore;
-        public PostProcessIndexStore PostProcessIndexStore => _postProcessIndexStore;
         public OrderDetailViewModel Detail { get; }
         public AdminCatalogViewModel Admin { get; }
         public CrossStatsViewModel CrossStats { get; }
@@ -917,14 +913,6 @@ namespace PrintWork.Core.ViewModels
                 StatusMessage = string.Empty;
                 OrderDetailResponse detail = await _apiClient.GetOrderDetailAsync(row.Id, ct);
                 _conflictAlertOrderIds.Remove(row.Id);
-                if (string.Equals(detail.Order.Status, "done", StringComparison.Ordinal))
-                {
-                    _postProcessIndexStore.SetPassiveEntry(
-                        detail.Order.Id,
-                        detail.Order.Revision,
-                        detail.Order.DoneAt,
-                        detail.PostProcessIds);
-                }
                 Detail.LoadDetail(detail);
             }
             catch (Exception ex)
@@ -1324,6 +1312,36 @@ namespace PrintWork.Core.ViewModels
             }
         }
 
+        public async Task<bool> DeleteSelectedDraftOrderAsync(CancellationToken ct = default)
+        {
+            if (Detail.CurrentDetail is null)
+            {
+                return false;
+            }
+            IsBusy = true;
+            try
+            {
+                long id = Detail.CurrentDetail.Order.Id;
+                long rev = Detail.CurrentDetail.Order.Revision;
+                await _apiClient.DeleteDraftOrderAsync(id, rev, ct);
+                _conflictAlertOrderIds.Remove(id);
+                Detail.LoadDetail(null);
+                SelectedOrder = null;
+                await RefreshAllOrdersTabAsync(ct);
+                StatusMessage = _loc.Get(LocalizationKeys.MsgSaved);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                StatusMessage = ViewModelHelpers.TranslateException(ex, _loc);
+                return false;
+            }
+            finally
+            {
+                IsBusy = false;
+            }
+        }
+
         public async Task LoadMonthlyReportsAsync(CancellationToken ct = default)
         {
             try
@@ -1578,6 +1596,30 @@ namespace PrintWork.Core.ViewModels
                 {
                     StatusMessage = _loc.Get(LocalizationKeys.ConnCheckOrdersAfterGap);
                 }
+                return;
+            }
+            if (string.Equals(ev.Type, "order_deleted", StringComparison.Ordinal))
+            {
+                if (ev.OrderId.HasValue)
+                {
+                    long deletedId = ev.OrderId.Value;
+                    _conflictAlertOrderIds.Remove(deletedId);
+                    for (int i = Orders.Count - 1; i >= 0; i--)
+                    {
+                        if (Orders[i].Id == deletedId)
+                        {
+                            Orders.RemoveAt(i);
+                        }
+                    }
+                    if (Detail.OrderId == deletedId || SelectedOrder?.Id == deletedId)
+                    {
+                        Detail.LoadDetail(null);
+                        SelectedOrder = null;
+                    }
+                    NotifyOrderKpis();
+                    NotifyHiddenAlertState();
+                }
+                await LoadDropzoneAsync(ct);
                 return;
             }
             if (string.Equals(ev.Type, "orders_changed", StringComparison.Ordinal) ||

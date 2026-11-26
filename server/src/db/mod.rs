@@ -1,0 +1,532 @@
+//! SQLite WAL persistence layer for PrintWork.
+
+pub mod audit;
+pub mod catalogs;
+pub mod dropzone;
+pub mod orders;
+pub mod reports;
+pub mod sessions;
+
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::sync::{Arc, Mutex, MutexGuard};
+
+use rusqlite::{Connection, params};
+
+use crate::domain::is_valid_yyyy_mm_dd;
+use crate::error::{AppError, ErrorCode};
+
+pub use catalogs::{PrinterRecord, SimpleCatalogRecord};
+pub use dropzone::StagedDropzoneItem;
+pub use orders::{
+    CancelOrderResult, ChangePrinterInput, CompleteOrderOutcome, DraftInput, OfflineCompleteMeta,
+    OldVersionCandidate, OrderDetailRecord, OrderEventRecord, OrderFileVersionRecord,
+    OrderListPage, OrderListQuery, OrderPatchInput, OrderRecord, PatchOrderResult,
+    ProbeOrderTarget, SeenResult,
+};
+pub use reports::{
+    ExportRow, MonthlyReportDetail, MonthlyReportRecord, MonthlyReportsView, ReportSnapshotItem,
+};
+pub use sessions::SessionRecord;
+
+const INITIAL_SCHEMA_SQL: &str = include_str!("../../migrations/0001_initial_schema.sql");
+const DROPZONE_INBOX_MIGRATION_SQL: &str = include_str!("../../migrations/0002_dropzone_inbox.sql");
+const DELETION_AUDIT_LOG_MIGRATION_SQL: &str =
+    include_str!("../../migrations/0003_deletion_audit_log.sql");
+
+#[derive(Clone)]
+pub struct Db {
+    pub(crate) conn: Arc<Mutex<Connection>>,
+}
+
+impl Db {
+    pub fn open(path: &Path) -> Result<Self, AppError> {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| AppError::internal(format!("failed to create db directory: {e}")))?;
+        }
+        let conn = Connection::open(path)?;
+        Self::init_connection(conn)
+    }
+
+    pub fn open_in_memory() -> Result<Self, AppError> {
+        let conn = Connection::open_in_memory()?;
+        Self::init_connection(conn)
+    }
+
+    pub(crate) fn init_connection(conn: Connection) -> Result<Self, AppError> {
+        conn.execute_batch(
+            "PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;",
+        )?;
+        let version: i64 = conn.query_row("PRAGMA user_version;", [], |row| row.get(0))?;
+        if version < 1 {
+            conn.execute_batch(INITIAL_SCHEMA_SQL)?;
+        }
+        if version < 2 {
+            conn.execute_batch(DROPZONE_INBOX_MIGRATION_SQL)?;
+        }
+        if version < 3 {
+            conn.execute_batch(DELETION_AUDIT_LOG_MIGRATION_SQL)?;
+        }
+        Ok(Self {
+            conn: Arc::new(Mutex::new(conn)),
+        })
+    }
+
+    pub(crate) fn lock(&self) -> Result<MutexGuard<'_, Connection>, AppError> {
+        self.conn
+            .lock()
+            .map_err(|_| AppError::internal("database mutex poisoned"))
+    }
+
+    pub fn health_check(&self) -> Result<(), AppError> {
+        let conn = self.lock()?;
+        let ok: i64 = conn.query_row("SELECT 1", [], |row| row.get(0))?;
+        if ok != 1 {
+            return Err(AppError::internal(
+                "database health query returned unexpected value",
+            ));
+        }
+        Ok(())
+    }
+
+    pub fn sync_order_sequences_from_disk(&self, sanxuat_dir: &Path) -> Result<usize, AppError> {
+        let mut max_by_year: BTreeMap<i32, i64> = BTreeMap::new();
+        if sanxuat_dir.is_dir()
+            && let Ok(entries) = std::fs::read_dir(sanxuat_dir)
+        {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if !path.is_dir() {
+                    continue;
+                }
+                let dir_name = entry.file_name();
+                let dir_str = dir_name.to_string_lossy();
+                if !is_valid_yyyy_mm_dd(&dir_str) {
+                    continue;
+                }
+                if let Ok(files) = std::fs::read_dir(&path) {
+                    for f in files.flatten() {
+                        let name = f.file_name();
+                        if let Some((year, seq)) = parse_order_code_prefix(&name.to_string_lossy())
+                        {
+                            max_by_year
+                                .entry(year)
+                                .and_modify(|cur| *cur = (*cur).max(seq))
+                                .or_insert(seq);
+                        }
+                    }
+                }
+            }
+        }
+        if max_by_year.is_empty() {
+            return Ok(0);
+        }
+        let mut conn = self.lock()?;
+        let tx = conn.transaction()?;
+        let mut updated = 0;
+        for (year, seq) in max_by_year {
+            tx.execute(
+                "INSERT INTO order_sequences (year, last_seq) VALUES (?1, ?2)
+                 ON CONFLICT(year) DO UPDATE SET last_seq = MAX(last_seq, excluded.last_seq)",
+                params![year, seq],
+            )?;
+            updated += 1;
+        }
+        tx.commit()?;
+        Ok(updated)
+    }
+}
+
+pub(crate) fn parse_order_code_prefix(filename: &str) -> Option<(i32, i64)> {
+    let rest = filename.strip_prefix("PW-")?;
+    let (year_s, after_year) = rest.split_once('-')?;
+    if year_s.len() != 4 || after_year.len() < 6 {
+        return None;
+    }
+    let year: i32 = year_s.parse().ok()?;
+    let seq_part = after_year.split('_').next()?;
+    if seq_part.len() != 6 || !seq_part.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    let seq: i64 = seq_part.parse().ok()?;
+    Some((year, seq))
+}
+
+pub(crate) fn is_unique_violation(err: &rusqlite::Error) -> bool {
+    matches!(
+        err,
+        rusqlite::Error::SqliteFailure(f, _) if f.code == rusqlite::ErrorCode::ConstraintViolation
+    )
+}
+
+pub(crate) fn clean_opt_text(v: Option<String>) -> Option<String> {
+    v.map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+}
+
+pub(crate) fn check_revision(actual: i64, expected: i64) -> Result<(), AppError> {
+    if actual != expected {
+        return Err(AppError::new(
+            ErrorCode::RevisionConflict,
+            format!("expected revision {expected}, actual {actual}"),
+        ));
+    }
+    Ok(())
+}
+
+pub(crate) fn escape_like(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for ch in raw.chars() {
+        if matches!(ch, '\\' | '%' | '_') {
+            out.push('\\');
+        }
+        out.push(ch);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::{ActorScope, ReasonCode, now_ms, vn_year_from_ms, vn_year_month_from_ms};
+
+    pub(crate) fn seed_catalog(db: &Db) -> (i64, i64) {
+        let Ok(printer) = db.create_printer("TAIMES", "Taimes C8", 3200, 1) else {
+            panic!("failed to create printer");
+        };
+        let Ok(material) = db.create_material("Hiflex 3.2m", 1) else {
+            panic!("failed to create material");
+        };
+        if let Err(e) = db.set_printer_materials(printer.id, &[material.id]) {
+            panic!("failed to link printer material: {e}");
+        }
+        (printer.id, material.id)
+    }
+
+    #[test]
+    fn schema_migration_sets_user_version_and_default_retention() {
+        let Ok(db) = Db::open_in_memory() else {
+            panic!("db open failed");
+        };
+        let Ok(days) = db.get_file_retention_days() else {
+            panic!("retention read failed");
+        };
+        assert_eq!(days, 14);
+        assert!(db.set_file_retention_days(0, "admin").is_ok());
+        let Ok(updated) = db.get_file_retention_days() else {
+            panic!("retention re-read failed");
+        };
+        assert_eq!(updated, 0);
+    }
+
+    #[test]
+    fn v1_to_v2_migration_backfills_active_drafts_and_dropzone_inbox_works() {
+        let Ok(raw) = Connection::open_in_memory() else {
+            panic!("raw open failed");
+        };
+        assert!(raw.execute_batch(INITIAL_SCHEMA_SQL).is_ok());
+        let v_before: i64 = raw
+            .query_row("PRAGMA user_version;", [], |row| row.get(0))
+            .unwrap_or(-1);
+        assert_eq!(v_before, 1);
+
+        assert!(
+            raw.execute(
+                "INSERT INTO orders (code, assignee_username, assignee_display_name, path_source_type, dropzone_rel_path, status, created_at, updated_at)
+                 VALUES ('PW-2026-000001', 'coord1', 'Coord One', 'dropzone', 'ThietKe01/banner.tif', 'pending', 1000, 1000)",
+                [],
+            )
+            .is_ok()
+        );
+        assert!(
+            raw.execute(
+                "INSERT INTO orders (code, assignee_username, assignee_display_name, path_source_type, pending_dropzone_cleanup_path, file_rel_path, file_version, published_at, status, created_at, updated_at)
+                 VALUES ('PW-2026-000002', 'coord1', 'Coord One', 'dropzone', 'old.tif', '2026-11-22/PW-2026-000002_v1_old.tif', 1, 1000, 'pending', 1000, 1000)",
+                [],
+            )
+            .is_ok()
+        );
+
+        let Ok(db) = Db::init_connection(raw) else {
+            panic!("init_connection failed");
+        };
+        {
+            let Ok(conn) = db.lock() else {
+                panic!("lock failed");
+            };
+            let v_after: i64 = conn
+                .query_row("PRAGMA user_version;", [], |row| row.get(0))
+                .unwrap_or(-1);
+            assert_eq!(v_after, 3);
+        }
+        assert_eq!(
+            db.list_pending_dropzone_cleanups()
+                .unwrap_or_default()
+                .len(),
+            0
+        );
+
+        let staged = db.list_dropzone_items().unwrap_or_default();
+        assert_eq!(staged.len(), 1);
+        assert_eq!(staged[0].rel_path, "ThietKe01/banner.tif");
+
+        let Ok((added, dup)) = db.add_dropzone_items(
+            &[
+                "ThietKe01/banner.tif".to_string(),
+                "ThietKe01/poster.tif".to_string(),
+            ],
+            "coord1",
+            "Coord One",
+        ) else {
+            panic!("add_dropzone_items failed");
+        };
+        assert_eq!(added, vec!["ThietKe01/poster.tif".to_string()]);
+        assert_eq!(dup, vec!["ThietKe01/banner.tif".to_string()]);
+
+        let Ok((removed, skipped)) = db.remove_dropzone_items(&[
+            "ThietKe01/banner.tif".to_string(),
+            "ThietKe01/poster.tif".to_string(),
+        ]) else {
+            panic!("remove_dropzone_items failed");
+        };
+        assert_eq!(skipped, vec!["ThietKe01/banner.tif".to_string()]);
+        assert_eq!(removed, vec!["ThietKe01/poster.tif".to_string()]);
+    }
+
+    #[test]
+    fn sequence_sync_from_disk_advances_order_counter() {
+        let Ok(dir) = tempfile::tempdir() else {
+            panic!("tempdir failed");
+        };
+        let day_dir = dir.path().join("2026-11-22");
+        if std::fs::create_dir_all(&day_dir).is_err() {
+            panic!("mkdir failed");
+        }
+        if std::fs::write(day_dir.join("PW-2026-000042_v1_banner.tif"), b"x").is_err() {
+            panic!("write failed");
+        }
+        let Ok(db) = Db::open_in_memory() else {
+            panic!("db open failed");
+        };
+        let Ok(synced) = db.sync_order_sequences_from_disk(dir.path()) else {
+            panic!("sync failed");
+        };
+        assert_eq!(synced, 1);
+
+        let Ok(created) = db.create_manual_draft(
+            "coord1",
+            "Coord One",
+            &DraftInput::default(),
+            Some("2026-11-22/manual.tif"),
+        ) else {
+            panic!("create manual draft failed");
+        };
+        let year = vn_year_from_ms(now_ms());
+        if year == 2026 {
+            assert_eq!(created.order.code, "PW-2026-000043");
+        }
+    }
+
+    #[test]
+    fn seen_does_not_bump_revision_and_stale_seen_returns_ok() {
+        let Ok(db) = Db::open_in_memory() else {
+            panic!("db open failed");
+        };
+        let (pid, mid) = seed_catalog(&db);
+        let Ok(draft) = db.create_manual_draft(
+            "coord1",
+            "Coord One",
+            &DraftInput {
+                customer_name: Some("ACME".to_string()),
+                performer_username: Some("in01".to_string()),
+                received_date: Some("2026-11-22".to_string()),
+                printer_id: Some(pid),
+                material_id: Some(mid),
+                width_mm: Some(1000),
+                height_mm: Some(2000),
+                quantity: Some(2),
+                ..Default::default()
+            },
+            Some("2026/11/test.tif"),
+        ) else {
+            panic!("draft failed");
+        };
+        let Ok(pub_detail) = db.commit_publish(
+            draft.order.id,
+            draft.order.revision,
+            "coord1",
+            "Coord One",
+            "2026/11/test.tif",
+            None,
+        ) else {
+            panic!("publish failed");
+        };
+        let rev_after_pub = pub_detail.order.revision;
+        let op = ActorScope::Operator("in01".to_string());
+        let Ok(seen) = db.mark_seen(draft.order.id, &op, 1) else {
+            panic!("seen failed");
+        };
+        assert!(!seen.ignored_stale);
+        assert!(seen.newly_marked);
+        assert!(seen.seen_at.is_some());
+        assert_eq!(seen.revision, rev_after_pub);
+
+        let Ok(repeat_seen) = db.mark_seen(draft.order.id, &op, 1) else {
+            panic!("repeat seen failed");
+        };
+        assert!(!repeat_seen.ignored_stale);
+        assert!(!repeat_seen.newly_marked);
+
+        let Ok(v2) = db.commit_replace_file(
+            draft.order.id,
+            rev_after_pub,
+            "coord1",
+            "Coord One",
+            Some(ReasonCode::CustomerFileUpdated),
+            None,
+            "2026-11-22/PW-2026-000001_v2_new.tif",
+            "new.tif",
+        ) else {
+            panic!("replace failed");
+        };
+        let Ok(stale_seen) = db.mark_seen(draft.order.id, &op, 1) else {
+            panic!("stale seen should ignore silently");
+        };
+        assert!(stale_seen.ignored_stale);
+        assert!(!stale_seen.newly_marked);
+        assert_eq!(stale_seen.revision, v2.order.revision);
+    }
+
+    #[test]
+    fn monthly_finalize_and_post_finalize_change_flag_work() {
+        let Ok(db) = Db::open_in_memory() else {
+            panic!("db open failed");
+        };
+        let (pid, mid) = seed_catalog(&db);
+        let Ok(draft) = db.create_manual_draft(
+            "coord1",
+            "Coord One",
+            &DraftInput {
+                customer_name: Some("ACME".to_string()),
+                performer_username: Some("in01".to_string()),
+                received_date: Some("2026-11-22".to_string()),
+                printer_id: Some(pid),
+                material_id: Some(mid),
+                width_mm: Some(1000),
+                height_mm: Some(2000),
+                quantity: Some(1),
+                ..Default::default()
+            },
+            Some("2026/11/test.tif"),
+        ) else {
+            panic!("draft failed");
+        };
+        let Ok(pub_order) = db.commit_publish(
+            draft.order.id,
+            draft.order.revision,
+            "coord1",
+            "Coord One",
+            "2026/11/test.tif",
+            None,
+        ) else {
+            panic!("publish failed");
+        };
+        let op = ActorScope::Operator("in01".to_string());
+        let Ok(done_order) = db.complete_order(
+            pub_order.order.id,
+            &op,
+            "In 01",
+            pub_order.order.revision,
+            None,
+            None,
+        ) else {
+            panic!("complete failed");
+        };
+        let Some(done_at) = done_order.order.done_at else {
+            panic!("missing done_at");
+        };
+        let ym = vn_year_month_from_ms(done_at);
+        let Ok(snap) = db.finalize_monthly_report(&ym, "coord1", "Coord One") else {
+            panic!("finalize failed");
+        };
+        assert_eq!(snap.report.revision_no, 1);
+        assert_eq!(snap.report.total_orders, 1);
+        assert!(!snap.report.has_post_finalize_changes);
+
+        let coord = ActorScope::Coordinator("coord1".to_string());
+        if let Err(e) = db.reopen_order(
+            done_order.order.id,
+            &coord,
+            "Coord One",
+            done_order.order.revision,
+            Some(ReasonCode::DataEntryCorrection),
+            None,
+        ) {
+            panic!("reopen failed: {e}");
+        }
+        let Ok(view) = db.get_monthly_reports(&ym) else {
+            panic!("get monthly reports failed");
+        };
+        assert!(view.reports[0].has_post_finalize_changes);
+    }
+
+    #[test]
+    fn v2_to_v3_migration_and_delete_draft_rollback_work() {
+        let Ok(raw) = Connection::open_in_memory() else {
+            panic!("raw open failed");
+        };
+        assert!(raw.execute_batch(INITIAL_SCHEMA_SQL).is_ok());
+        assert!(raw.execute_batch(DROPZONE_INBOX_MIGRATION_SQL).is_ok());
+        let v_before: i64 = raw
+            .query_row("PRAGMA user_version;", [], |row| row.get(0))
+            .unwrap_or(-1);
+        assert_eq!(v_before, 2);
+
+        let Ok(db) = Db::init_connection(raw) else {
+            panic!("init_connection failed");
+        };
+        {
+            let Ok(conn) = db.lock() else {
+                panic!("lock failed");
+            };
+            let v_after: i64 = conn
+                .query_row("PRAGMA user_version;", [], |row| row.get(0))
+                .unwrap_or(-1);
+            assert_eq!(v_after, 3);
+        }
+
+        let Ok(draft) = db.create_manual_draft(
+            "coord1",
+            "Coord One",
+            &DraftInput {
+                customer_name: Some("Rollback Test".to_string()),
+                ..Default::default()
+            },
+            None,
+        ) else {
+            panic!("create draft failed");
+        };
+
+        // Install a failing trigger on orders DELETE to verify the audit insert rolls back atomically.
+        {
+            let Ok(conn) = db.lock() else {
+                panic!("lock failed");
+            };
+            assert!(
+                conn.execute_batch(
+                    "CREATE TRIGGER trg_fail_order_delete BEFORE DELETE ON orders
+                     BEGIN
+                         SELECT RAISE(ABORT, 'simulated delete failure');
+                     END;",
+                )
+                .is_ok()
+            );
+        }
+
+        let coord = ActorScope::Coordinator("coord1".to_string());
+        let err = db.delete_draft_order(draft.order.id, &coord, "Coord One", draft.order.revision);
+        assert!(err.is_err());
+        assert!(db.list_deletion_audit_logs().unwrap_or_default().is_empty());
+        assert!(db.get_order_detail(draft.order.id, &coord).is_ok());
+    }
+}

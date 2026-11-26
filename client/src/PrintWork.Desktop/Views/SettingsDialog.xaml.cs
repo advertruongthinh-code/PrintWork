@@ -24,7 +24,8 @@ namespace PrintWork.Desktop.Views
             ApiClient? api = null,
             LocalSmbProbe? smbProbe = null,
             bool rememberLogin = false,
-            bool hasSession = false)
+            bool hasSession = false,
+            Version? osVersionOverride = null)
         {
             InitializeComponent();
             _configStore = configStore;
@@ -64,17 +65,13 @@ namespace PrintWork.Desktop.Views
             };
             TransportCombo.SelectedValue = cfg.EventsTransport;
 
-            var themes = new List<LocalizedChoice>
-            {
-                new(ThemeMode.Light.ToString(), loc.Get(LocalizationKeys.ThemeLight)),
-                new(ThemeMode.Dark.ToString(), loc.Get(LocalizationKeys.ThemeDark)),
-            };
-            if (ThemePolicy.IsAutoThemeSupported(Environment.OSVersion.Version))
-            {
-                themes.Add(new LocalizedChoice(ThemeMode.Auto.ToString(), loc.Get(LocalizationKeys.ThemeAuto)));
-            }
-            ThemeCombo.ItemsSource = themes;
-            ThemeCombo.SelectedValue = prefs.ThemeMode.ToString();
+            bool autoSupported = ThemePolicy.IsAutoThemeSupported(osVersionOverride ?? Environment.OSVersion.Version);
+            ThemeAutoBtn.Visibility = autoSupported ? Visibility.Visible : Visibility.Collapsed;
+            ThemeAutoBtn.IsEnabled = autoSupported;
+            ThemeMode effectiveMode = ThemePolicy.NormalizeThemeMode(prefs.ThemeMode, osVersionOverride ?? Environment.OSVersion.Version);
+            ThemeLightBtn.IsChecked = effectiveMode == ThemeMode.Light;
+            ThemeDarkBtn.IsChecked = effectiveMode == ThemeMode.Dark;
+            ThemeAutoBtn.IsChecked = effectiveMode == ThemeMode.Auto && autoSupported;
         }
 
         public bool RememberLogin => RememberLoginCheck.IsChecked == true;
@@ -89,10 +86,10 @@ namespace PrintWork.Desktop.Views
             _configStore.SaveConfig(cfg);
 
             UiPreferences prefs = _configStore.LoadUiPreferences();
-            if (Enum.TryParse((ThemeCombo.SelectedValue as string) ?? nameof(ThemeMode.Light), out ThemeMode mode))
-            {
-                prefs.ThemeMode = mode;
-            }
+            ThemeMode mode = ThemeDarkBtn.IsChecked == true
+                ? ThemeMode.Dark
+                : (ThemeAutoBtn.IsChecked == true && ThemeAutoBtn.IsEnabled ? ThemeMode.Auto : ThemeMode.Light);
+            prefs.ThemeMode = mode;
             _configStore.SaveUiPreferences(prefs);
             ThemeManager.ApplyTheme(prefs.ThemeMode);
             DialogResult = true;

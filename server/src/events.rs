@@ -21,6 +21,7 @@ use crate::domain::{ActorScope, now_ms};
 #[serde(rename_all = "snake_case")]
 pub enum ServerEventType {
     OrdersChanged,
+    OrderDeleted,
     OrderUrgentAlert,
     SessionRevoked,
 }
@@ -104,6 +105,9 @@ impl Drop for ConnectionGuard {
 pub fn should_deliver(event: &ServerEvent, session_id: i64, scope: &ActorScope) -> bool {
     match event.event_type {
         ServerEventType::SessionRevoked => event.session_id == Some(session_id),
+        ServerEventType::OrderDeleted => {
+            matches!(scope, ActorScope::Manager(_) | ActorScope::Coordinator(_))
+        }
         ServerEventType::OrdersChanged | ServerEventType::OrderUrgentAlert => match scope {
             ActorScope::Manager(_) | ActorScope::Coordinator(_) => true,
             ActorScope::Operator(username) => {
@@ -356,6 +360,31 @@ mod tests {
             &unspecified_revoke,
             42,
             &ActorScope::Operator("in03".to_string())
+        ));
+
+        let deleted = ServerEvent {
+            event_type: ServerEventType::OrderDeleted,
+            order_id: Some(77),
+            target_username: None,
+            old_performer_username: None,
+            session_id: None,
+            file_version: None,
+            alert_kind: None,
+        };
+        assert!(should_deliver(
+            &deleted,
+            1,
+            &ActorScope::Manager("boss".to_string())
+        ));
+        assert!(should_deliver(
+            &deleted,
+            2,
+            &ActorScope::Coordinator("coord1".to_string())
+        ));
+        assert!(!should_deliver(
+            &deleted,
+            3,
+            &ActorScope::Operator("in01".to_string())
         ));
     }
 }

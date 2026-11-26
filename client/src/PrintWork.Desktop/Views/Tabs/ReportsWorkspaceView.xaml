@@ -11,9 +11,6 @@
         <!-- Period & Action Bar -->
         <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                <Button Content="{res:Loc Key=Filter_Advanced}"
-                        Click="OnAdvancedFilterClick"
-                        Margin="0,0,6,0" />
                 <Button Style="{StaticResource SuccessButton}"
                         Click="OnExportLiveReportXlsxClick"
                         Margin="0,0,6,0">
@@ -31,11 +28,9 @@
             </StackPanel>
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                 <TextBlock Text="{res:Loc Key=Report_PeriodShort}" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource InkMutedBrush}" VerticalAlignment="Center" Margin="0,0,8,0" />
-                <TextBox Text="{Binding ReportYearMonth, UpdateSourceTrigger=PropertyChanged}"
-                         hc:InfoElement.Placeholder="YYYY-MM"
-                         Width="102"
-                         Margin="0,0,8,0"
-                         KeyDown="OnReportYearMonthKeyDown" />
+                <controls:MonthPickerControl SelectedYearMonth="{Binding ReportYearMonth, Mode=TwoWay}"
+                                             Margin="0,0,8,0"
+                                             MonthChanged="OnReportMonthChanged" />
                 <hc:SearchBar x:Name="LiveSearchBox"
                               Width="210"
                               hc:InfoElement.Placeholder="{res:Loc Key=Filter_QuickSearchPlaceholder}"

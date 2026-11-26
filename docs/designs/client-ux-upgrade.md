@@ -79,14 +79,14 @@ Không còn câu hỏi mở nào; 3 bổ sung kiến trúc đã được tác gi
 
 ### 1. Ranh giới mô-đun, tách Shell Văn phòng và vòng đời sự kiện
 
-Toàn bộ nâng cấp nằm trong `PrintWork.Core`, `PrintWork.Desktop` và `PrintWork.Core.Tests`. `OfficeShellWindow.xaml/.cs` (hiện 1.592 dòng XAML / 670 dòng code-behind) được rút gọn thành khung vỏ mỏng (~150–200 dòng: thanh tiêu đề, Activity Bar `50px`, thanh trạng thái, cầu nối SSE/Update, Theme, kẹp `WorkArea`) host 3 `UserControl` trong `Views/Tabs/` (`OrdersWorkspaceView`, `ReportsWorkspaceView`, `AdminWorkspaceView`) và 5 `UserControl` mục con trong `Views/Admin/` (`AdminPrintersView`, `SimpleCatalogView` dùng chung cho `Vật liệu` + `Gia công`, `AdminCompatMatrixView`, `AdminCrossStatsView`, `AdminSystemSessionsView`), dùng chung 5 thành phần (8 tệp) trong `Controls/`.
+Toàn bộ nâng cấp nằm trong `PrintWork.Core`, `PrintWork.Desktop` và `PrintWork.Core.Tests`. `OfficeShellWindow.xaml/.cs` được rút gọn thành khung vỏ mỏng (~150–200 dòng: thanh tiêu đề, Activity Bar `50px`, thanh trạng thái, cầu nối SSE/Update, Theme, kẹp `WorkArea`) host 3 `UserControl` trong `Views/Tabs/` (`OrdersWorkspaceView`, `ReportsWorkspaceView`, `AdminWorkspaceView`) và 4 `UserControl` mục con trong `Views/Admin/` (`AdminPrintersView` gộp bảng Máy in và Tương thích vật liệu, `SimpleCatalogView` dùng chung cho `Vật liệu` + `Gia công`, `AdminCrossStatsView`, `AdminSystemSessionsView`), dùng chung các thành phần trong `Controls/` (`TableFilterController`, `ColumnFilterPopup`, `ActiveFilterStrip`, `QuickAddRowPresenter`, `MonthPickerControl`).
 
-* **Vòng đời `TabControl` WPF (`Loaded`/`Unloaded` đối xứng):** Vì `OfficeMainTabs` và `AdminWorkspaceView` phát `Unloaded` khi chuyển tab và phát lại `Loaded` trên cùng thực thể `UserControl` khi quay lại, `DataGridColumnPersistence`, `TableFilterController`, `QuickAddRowPresenter` và cả 8 `UserControl` bắt buộc cài đặt cặp đối xứng `Loaded` (gắn lại lũy đẳng với cờ chống gắn trùng) và `Unloaded` (tạm gỡ `ThemeManager.ThemeChanged`, `ScrollChanged`, `DependencyPropertyDescriptor`, `ICollectionView`). Giải phóng dứt điểm thực hiện ở `Window.Closed`.
+* **Vòng đời `TabControl` WPF (`Loaded`/`Unloaded` đối xứng):** Vì `OfficeMainTabs` và `AdminWorkspaceView` phát `Unloaded` khi chuyển tab và phát lại `Loaded` trên cùng thực thể `UserControl` khi quay lại, `DataGridColumnPersistence`, `TableFilterController`, `QuickAddRowPresenter` và các `UserControl` bắt buộc cài đặt cặp đối xứng `Loaded` (gắn lại lũy đẳng với cờ chống gắn trùng) và `Unloaded` (tạm gỡ `ThemeManager.ThemeChanged`, `ScrollChanged`, `DependencyPropertyDescriptor`, `ICollectionView`). Giải phóng dứt điểm thực hiện ở `Window.Closed`.
 
 ```mermaid
 flowchart LR
-    subgraph Server["DS923+ Server (Khong thay doi)"]
-        API_Orders["GET/POST /api/orders + GET /api/orders/{id}"]
+    subgraph Server["DS923+ Server"]
+        API_Orders["GET/POST/DELETE /api/orders + GET /api/orders/{id}"]
         API_Cat["GET/POST/PATCH /api/catalogs/* + matrix"]
         API_Admin["GET/PUT /api/admin/settings & sessions (Manager)"]
         API_Xlsx["POST /api/exports/xlsx (Server Done)"]
@@ -97,16 +97,15 @@ flowchart LR
         CatStore["CatalogStore"]
         FilterEng["TableFilterEngine + FilterExpressionParser"]
         XlsxExp["ClientXlsxExporter (ZipArchive + XmlWriter)"]
-        CrossVM["CrossStatsViewModel (2 chang + SemaphoreSlim 4)"]
-        PPIndex["PostProcessIndexStore (%LOCALAPPDATA% JSON)"]
+        CrossVM["CrossStatsViewModel (1 buoc qua OrderRecord.PostProcessIds)"]
         ConfigStore["LocalConfigStore (UiPreferences v2 + Cache ClientConfig)"]
     end
 
     subgraph Desktop["PrintWork.Desktop (WPF .NET 4.8)"]
         Shell["OfficeShellWindow & WorkshopShellWindow"]
         Tabs["Views/Tabs: Orders, Reports, AdminWorkspace"]
-        AdminViews["Views/Admin: Printers, SimpleCatalog, Compat, CrossStats, System"]
-        SharedCtrls["Controls: TableFilterController, ColumnFilterPopup, AdvancedFilterDialog, ActiveFilterStrip, QuickAddRowPresenter"]
+        AdminViews["Views/Admin: Printers+Compat, SimpleCatalog, CrossStats, System"]
+        SharedCtrls["Controls: TableFilterController, ColumnFilterPopup, ActiveFilterStrip, QuickAddRowPresenter, MonthPickerControl"]
         EditDlg["CatalogItemEditDialog"]
     end
 
@@ -122,7 +121,6 @@ flowchart LR
     FilterEng --> SharedCtrls
     XlsxExp --> Tabs
     XlsxExp --> AdminViews
-    CrossVM <--> PPIndex
     ConfigStore <--> Shell
     Shell --> Tabs
     Tabs --> AdminViews
@@ -146,14 +144,14 @@ flowchart LR
   * **Khoảng ngược `a..b`:** Với cả `Number` và `Date`, nếu `a > b` thì bộ phân tích trả về lỗi cú pháp nội tuyến (không tự hoán đổi và không âm thầm trả rỗng).
   * **Trạng thái (`Enum`):** `Equals`, `NotEquals`, `IsBlank`, `IsNotBlank`, khớp theo cả mã server lẫn nhãn bản địa hóa đã chuẩn hóa dấu.
   * **Quy tắc `null` & cú pháp biểu thức:** `IsBlank` khớp `null`/chuỗi trắng; `<, <=, >, >=, a..b, != X` trả `false` với `null`; từ khóa không phân biệt hoa/thường/dấu (lưu bảng từ khóa dùng escape `\uXXXX` trong `.cs`): `AND`/`VA`, `OR`/`HOAC`, `NOT`/`KHONG`, `BLANK`/`NULL`/`EMPTY`/`TRONG`, `NOT BLANK`/`KHONG TRONG`; ưu tiên `NOT > AND > OR`, hỗ trợ `"..."`, trả lỗi nội tuyến không ném ngoại lệ.
-* **Hợp nhất DNF, `QuickSearch` và giao diện 0px chiều cao tĩnh:**
-  `Match(row) = QuickSearch(row) AND QuickStatusChip(row) AND ColumnFiltersAnd(row) AND (AdvancedOrGroups.Count == 0 OR Any(group => All(rule in group)))`
+* **Hợp nhất điều kiện lọc, `QuickSearch` và giao diện 0px chiều cao tĩnh:**
+  `Match(row) = QuickSearch(row) AND QuickStatusChip(row) AND ColumnFiltersAnd(row)`
   * Trong `ColumnFilterPopup`: lựa chọn tick checklist ghép `AND` với biểu thức gõ nhanh (khi cùng bật); danh sách giá trị duy nhất lọc chéo theo các cột khác đang lọc (trừ chính cột đang mở).
   * `QuickSearch` phía client theo bảng: trên Tab 1, tách thuộc tính mới `ClientQuickSearchText` trên `OfficeShellViewModel` gắn vào `OfficeQuickSearchBar` để lọc ngay phía client trên `[Code, Customer, Printer, Material, Performer, Source.FileRelPath ?? Source.DropzoneRelPath]`, còn `FilterQuery` (`?q=...` gửi server) chỉ cập nhật khi bấm nút `"Tìm trên máy chủ"`; `Xóa tất cả` trên `ActiveFilterStrip` chỉ xóa bộ lọc client, giữ nguyên Phạm vi máy chủ. Các bảng khác: `WorkshopOrdersGrid` `[Code, Customer, Printer, Material, Source.FileRelPath ?? Source.DropzoneRelPath]`; `Printers` `[Code, Name]`; `Materials`/`PostProcesses` `[Name]`; `LiveReportItems` `[OrderCode, Performer, Printer, Customer, Material]`; `CrossStats` `[Printer, Material, PostProcesses]`; `Sessions` `[Username, DisplayName, Role, DeviceId]`.
-  * `BaseStyles.xaml` định nghĩa `ControlTemplate` 1 dòng (`34px`) cho `DataGridColumnHeader` (`[Tên cột | Mũi tên sắp xếp | Nút phễu PackIconLucide 14px]`), gắn qua attached property `ColumnFilterHeader.IsFilterable` / `ColumnFilterHeader.IsFilterActive` và routed event `ColumnFilterRequestedEvent` (khai báo trong `TableFilterController.cs`). Mỗi `DataGrid` giữ 1 thực thể `ColumnFilterPopup` khởi tạo lười (`PopupAnimation="None"`, viền phẳng `1px`, danh sách giá trị duy nhất `VirtualizingStackPanel`).
-  * `AdvancedFilterDialog` (*Filter by Form* chuẩn `PrintWorkWindowStyle`) mở trên 3 bảng Văn phòng (`OfficeOrdersGrid`, `LiveReportItems`, `CrossStats`); `OfficeOrdersGrid` tách rõ khối Phạm vi máy chủ (giữ nguyên 6 thuộc tính và `ActiveAdvancedFilterCount` cho `OrderViewModelTests`) với Lọc bảng đã tải.
+  * `BaseStyles.xaml` định nghĩa `ControlTemplate` 1 dòng (`34px`) cho `DataGridColumnHeader` (`[Tên cột | Mũi tên sắp xếp | Nút phễu PackIconLucide 14px]`), gắn qua attached property `ColumnFilterHeader.IsFilterable` / `ColumnFilterHeader.IsFilterActive` và routed event `ColumnFilterRequestedEvent` (khai báo trong `TableFilterController.cs`). Mỗi `DataGrid` giữ 1 thực thể `ColumnFilterPopup` khởi tạo lười (`PopupAnimation="None"`, viền phẳng `1px`, danh sách giá trị duy nhất `VirtualizingStackPanel`). Chuẩn hóa `ComboBox`, `ComboBoxItem`, `DatePicker`, `Calendar` (gồm `CalendarDayButton`/`CalendarButton`/`CalendarItem`) đạt tương phản `WCAG 2.2 AA >= 4.5:1` và `GridSplitter` `ShowsPreview="False"`.
+  * `OfficeOrdersGrid` tách rõ khối Phạm vi máy chủ (giữ nguyên 6 thuộc tính và `ActiveAdvancedFilterCount` cho `OrderViewModelTests`) với Lọc bảng đã tải.
   * `ActiveFilterStrip` (`28px`, ẩn khi không lọc) hiện chip điều kiện, `Xóa tất cả`, `"Đang hiện X / Y dòng đã tải"` + `"Tải thêm"` khi `HasMoreOrders == true`.
-* **Phân trang, đồng bộ SSE tại chỗ & khóa KPI:** Nâng `OrderListQuery.Limit` mặc định ở `OfficeShellViewModel` từ `50 -> 200` ([db.rs](../../server/src/db.rs#L825)). Khi nhận SSE `orders_changed`: nếu `Orders.Count <= 200`, cập nhật/chèn/xóa tại chỗ theo `Id`, giữ nguyên `SelectedOrder` (theo `Id`) và đồng bộ cờ `IsAlertHighlighted`; nếu `Orders.Count > 200`, bật `HasPendingRemoteUpdates = true` kèm `RefreshPendingUpdatesCommand` cho dải `"Có lệnh mới cập nhật — [Làm mới]"`. `KpiAlertOrders`, `KpiUrgentAlertOrders` và 4 thẻ KPI tháng Tab 2 + 2 biểu đồ `OxyPlot` luôn tính theo tập gốc; khi `HiddenAlertCount > 0`, hiện dải đỏ `"Có N lệnh cảnh báo đang bị ẩn bởi bộ lọc hiện tại — [Xem ngay]"` (bấm `[Xem ngay]` xóa `ClientQuickSearchText` + bộ lọc cột + lưới `HOẶC`, bật chip trạng thái `"alert"` và chọn/cuộn tới lệnh cảnh báo đầu tiên).
+* **Phân trang, đồng bộ SSE tại chỗ & khóa KPI:** Nâng `OrderListQuery.Limit` mặc định ở `OfficeShellViewModel` từ `50 -> 200`. Khi nhận SSE `orders_changed`: nếu `Orders.Count <= 200`, cập nhật/chèn/xóa tại chỗ theo `Id`, giữ nguyên `SelectedOrder` (theo `Id`) và đồng bộ cờ `IsAlertHighlighted`; nếu `Orders.Count > 200`, bật `HasPendingRemoteUpdates = true` kèm `RefreshPendingUpdatesCommand` cho dải `"Có lệnh mới cập nhật — [Làm mới]"`. Khi nhận `order_deleted` (chỉ Văn phòng), gỡ lệnh khỏi `Orders` tại chỗ. `KpiAlertOrders`, `KpiUrgentAlertOrders` và 4 thẻ KPI tháng Tab 2 + 2 biểu đồ `OxyPlot` luôn tính theo tập gốc; khi `HiddenAlertCount > 0`, hiện dải đỏ `"Có N lệnh cảnh báo đang bị ẩn bởi bộ lọc hiện tại — [Xem ngay]"` (bấm `[Xem ngay]` xóa `ClientQuickSearchText` + bộ lọc cột, bật chip trạng thái `"alert"` và chọn/cuộn tới lệnh cảnh báo đầu tiên).
 
 ### 3. Xuất Excel `.xlsx` 2 sheet phía client
 
@@ -161,51 +159,20 @@ flowchart LR
 1. **`DuLieuLoc`:** Tiêu đề in đậm ở hàng 1 theo đúng các cột hiển thị hiện tại của bảng nguồn (`OfficeOrdersGrid`, `LiveReportItems` hoặc `CrossStats`), từ hàng 2 ghi các dòng đang hiển thị theo đúng thứ tự sắp xếp hiện tại. Dùng `t="inlineStr"` cho chuỗi (không cần `sharedStrings.xml`), `xl/styles.xml` có đủ 2 `<fill>` bắt buộc (`none` và `gray125`) + `<numFmt>` cho `0.00` và số nguyên, bỏ qua ô `t="n"` khi giá trị số `null`, lọc ký tự điều khiển XML 1.0 (`0x00..0x08`, `0x0B`, `0x0C`, `0x0E..0x1F`) và chạy `SanitizeExcelText` chèn `'` trước `=`, `+`, `-`, `@`, `\t`, `\r`, `\n` (kể cả sau khoảng trắng đầu chuỗi) khớp [reports.rs](../../server/src/reports.rs#L71-L80).
 2. **`ThongTinBoLoc`:** Người xuất, thời điểm (UTC+7), bảng nguồn, tóm tắt bộ lọc server và bộ lọc Access, phạm vi dòng (`X / Y dòng đã tải`, ghi chú nếu `HasMoreOrders == true` hoặc mẫu Thống kê chéo chưa đủ), và tổng `m²`.
 
-Trên `OfficeOrdersGrid`, tách rõ nút **Xuất Excel bảng đang lọc (`.xlsx` client)** và **Xuất Excel báo cáo máy chủ (`POST /api/exports/xlsx` — lệnh `done`)**, kèm hộp xác nhận khi người dùng bấm Xuất báo cáo máy chủ trong lúc có bộ lọc Access bật.
+Trên `OfficeOrdersGrid`, tách rõ nút **Xuất Excel (`.xlsx` client)** và **Xuất báo cáo tổng hợp máy chủ (`POST /api/exports/xlsx`)**, kèm hộp xác nhận khi người dùng bấm Xuất báo cáo tổng hợp máy chủ trong lúc có bộ lọc Access bật.
 
-### 4. `CatalogStore` dùng chung, Tab 3 và Thống kê chéo 2 chặng
+### 4. `CatalogStore` dùng chung, Tab 3 và Thống kê chéo 1 bước
 
 * **`CatalogStore` & phân quyền Tab 3 (`AdminWorkspaceView`):**
   * `CatalogStore` công khai `IReadOnlyList<PrinterRecord> Printers`, `IReadOnlyList<SimpleCatalogRecord> Materials`, `IReadOnlyList<SimpleCatalogRecord> PostProcesses`, `IReadOnlyDictionary<long, IReadOnlyList<long>> PrinterMaterials`, `ToMutablePrinterMaterialsDictionary()` (trả `Dictionary<long, List<long>>` truyền cho `Detail.UpdateCatalogs`), `RefreshAsync`, `UpsertPrinter`, `UpsertSimple`, `SetPrinterMaterials` và sự kiện `CatalogsChanged`. `OfficeShellViewModel` sở hữu các thuộc tính `CrossStats`, `NewOrderRow`, `FilteredLiveReportCount`, `FilteredLiveReportAreaM2Text`, nạp `CatalogStore` 1 lần cho cả Quản lý và Điều phối viên; chỉ gọi `GET /api/admin/settings` và `GET /api/admin/sessions` khi `IsManager == true`.
-  * `AdminCatalogViewModel` đọc `PrinterMaterials` từ `CatalogStore`, ánh xạ lại `SelectedCompatPrinter` theo `Id` khi nạp lại danh sách, cung cấp `RefreshAllCatalogsAsync()`, sở hữu `NewPrinterRow`, `NewMaterialRow`, `NewPostProcessRow`, cùng thuộc tính theo dõi thay đổi ma trận `UnsavedCompatChangeCount`, `HasUnsavedCompatChanges`, `RevertCompatChangesCommand`, `ShowInactiveCatalogItems`. Khi Quản lý chọn đổi `SelectedCompatPrinter` trong lúc `HasUnsavedCompatChanges == true`, hộp thoại xác nhận thay đổi chưa lưu hiện lên và hoàn tác lại lựa chọn cũ qua cờ re-entrancy nếu bấm Hủy.
-  * Thanh tab dùng `SubTabControlStyle` (`Height="34"`, 1 hàng ngang có cuộn ngang khi `< 960px`) gồm 6 mục: `Máy in`, `Vật liệu`, `Gia công`, `Tương thích`, `Thống kê chéo`, `Hệ thống & Phiên`.
-  * Gỡ `<StackPanel IsEnabled="{Binding IsManager}">`; ẩn mục 6 qua `BoolToVis` kèm ép `SelectedIndex = 0` nếu `!IsManager`. Trên 5 mục đầu, Điều phối viên thấy huy hiệu `"Chỉ xem - Điều phối viên"`, ẩn `+ Thêm mới`/`PART_NewRecordRow`/`Sửa`/`Lưu ma trận`, giữ cuộn/lọc/sắp xếp/sao chép ở tương phản chữ/nền `WCAG 2.2 AA >= 4.5:1`.
+  * `AdminCatalogViewModel` đọc `PrinterMaterials` từ `CatalogStore`, ánh xạ lại `SelectedCompatPrinter` theo `Id` khi nạp lại danh sách, cung cấp `RefreshAllCatalogsAsync()`, sở hữu `NewPrinterRow`, `NewMaterialRow`, `NewPostProcessRow`, cùng thuộc tính theo dõi thay đổi tương thích `UnsavedCompatChangeCount`, `HasUnsavedCompatChanges`, `RevertCompatChangesCommand`, `ShowInactiveCatalogItems`. Khi Quản lý chọn đổi máy in đang chọn trong lúc `HasUnsavedCompatChanges == true`, hộp thoại xác nhận thay đổi chưa lưu hiện lên và hoàn tác lại lựa chọn cũ qua cờ re-entrancy nếu bấm Hủy.
+  * Thanh tab dùng `SubTabControlStyle` (`Height="34"`, 1 hàng ngang có cuộn ngang khi `< 960px`) gồm 5 mục: `Máy in & Tương thích`, `Vật liệu`, `Gia công`, `Thống kê chéo`, `Hệ thống & Phiên`.
+  * Gỡ `<StackPanel IsEnabled="{Binding IsManager}">`; ẩn mục `Hệ thống & Phiên` qua `BoolToVis` kèm ép `SelectedIndex = 0` nếu `!IsManager`. Trên 4 mục đầu, Điều phối viên thấy huy hiệu `"Chỉ xem - Điều phối viên"`, ẩn `+ Thêm mới`/`PART_NewRecordRow`/`Sửa`/`Lưu`, giữ cuộn/lọc/sắp xếp/sao chép ở tương phản chữ/nền `WCAG 2.2 AA >= 4.5:1`.
   * Quản lý có cột `Sửa` + `Bật/Tắt`; bấm `Sửa` mở `CatalogItemEditDialog(CatalogEditModel item, Func<CatalogEditModel, Task<string?>> onSaveAsync)` (khóa `Code`), ủy quyền gọi `PATCH` qua `AdminCatalogViewModel` (`ApiClient.UpdatePrinterAsync` / `UpdateSimpleCatalogAsync`), giữ nguyên giá trị nhập khi lỗi `400` và cập nhật `CatalogStore`.
   * Bảo vệ rời tab: `OfficeMainTabs` và `AdminWorkspaceView` dùng cờ `_suppressTabGuard` hoàn tác `SelectedIndex` khi `HasUnsavedCompatChanges == true` và người dùng chọn hủy chuyển; rời Tab 3 hoặc `Window.Closed` gọi `CrossStats.CancelBackgroundWork()`; nút Refresh trên thanh công cụ gọi `Admin.RefreshAllCatalogsAsync()` khi đang ở Tab 3 (trừ mục `Thống kê chéo` giữ nút tải riêng theo tháng).
-* **Thống kê chéo 2 chặng (`CrossStatsViewModel`) & bộ đệm cục bộ:**
-
-```mermaid
-sequenceDiagram
-    participant User as Quan ly / Dieu phoi
-    participant UI as AdminCrossStatsView
-    participant VM as CrossStatsViewModel
-    participant Cache as PostProcessIndexStore (Disk/RAM)
-    participant API as DS923+ Server (Single Mutex)
-
-    User->>UI: Chon thang YYYY-MM (^[0-9]{4}-(0[1-9]|1[0-2])$) & bam Tai thong ke
-    UI->>VM: LoadStage1Async(yearMonth)
-    loop Phan trang toi da 500 lenh (limit = Min(200, batchTarget - loaded.Count))
-        VM->>API: GET /api/orders?scope=all&status=done&month=YYYY-MM&limit=..
-        API-->>VM: OrderRecord[] (id, revision, printer_id, material_id, area_mm2, done_at)
-    end
-    VM-->>UI: Hien 2D May in x Vat lieu + danh muc 0 lenh (0 call chi tiet)
-
-    alt missing == 0 -> Cap nhat 3D tu cache | 1..50 -> Tu nap | missing > 50 -> Bam "Phan tich Gia cong"
-        VM->>Cache: Tra (order_id, revision, done_at)
-        Cache-->>VM: Cache hit + danh sach missingIds
-        loop SemaphoreSlim(4) + CancellationToken
-            VM->>API: GET /api/orders/{id}
-            API-->>VM: OrderDetailResponse
-            VM->>VM: Trich long[] post_process_ids, huy Events & FileVersions
-            VM->>Cache: Cap nhat micro-record (~48 byte) + Flush khi xong dot/huy
-        end
-        VM-->>UI: Cap nhat 3D + Failed bucket (neu co) + Log 1 dong
-    end
-```
-
-* **`LocalConfigStore` & `PostProcessIndexStore`:** `LocalConfigStore` công khai `public void WriteBytesAtomic(string path, byte[] data)` và `public string PostProcessIndexPath`; `LoadConfig()` cache `ClientConfig` trên RAM (hủy cache khi `SaveConfig` chạy) và trả bản sao mới (`Clone`) mỗi lần đọc để tránh sửa nhầm cache. `PostProcessIndexStore(LocalConfigStore configStore)` lưu `%LOCALAPPDATA%\PrintWork\post_process_index.json` chỉ gồm `{ OrderId, Revision, DoneAtMs, PostProcessIds[] }` (~48 byte/mục, LRU tối đa `25.000` mục ~1.2 MiB, phục hồi rỗng an toàn nếu tệp JSON hỏng), thu hoạch thụ động khi xem chi tiết lệnh `done` ở Tab 1 (`SetPassiveEntry` flush ngay) và flush xuống đĩa khi kết thúc batch Chặng 2 hoặc khi hủy.
-* **Quy tắc bảo vệ server & tổng hợp số liệu:** Không tự chạy lúc đăng nhập; hủy `CancellationTokenSource` cũ khi đổi tháng, chuyển tab hoặc đóng cửa sổ. Chặng 1 dùng `limit = Math.Min(200, batchTarget - loaded.Count)` (`200 + 200 + 100 = 500`, mỗi lần bấm `"Tải tiếp"` tăng `batchTarget` thêm `500`). Chặng 2 khóa `SemaphoreSlim(4)`, dùng lại `ApiClient.IsTransientNetworkOrGatewayError(ex)` để thử lại `1` lần với độ trễ ngẫu nhiên `300..700 ms` (`404` đưa thẳng vào `FailedOrderIds` không thử lại, `401`/`426` hủy cả lô).
-  * **Chuẩn hóa tổ hợp, xếp hạng & đồng hạng xác định:** Các gia công của một lệnh được loại trùng, sắp theo `(SortOrder, Id)` và nối bằng `", "` (rỗng nạp qua `ILocalizationProvider` nhãn `"(Không gia công)"`). Các nhãn `"(Chưa tải được gia công)"`, `"(Không gia công)"`, `"(Chưa gán)"` (khi `PrinterId`/`MaterialId` rỗng; `PostProcessId` lạ hiển thị `"#{id}"`) đều nạp từ `Strings.resx` qua `ILocalizationProvider` để đạt `verify.ps1`. Hàng `FailedOrderIds` tách riêng thành bucket `"(Chưa tải được gia công)"` (`IsIncompletePostProcess = true`) giữ bất biến `Sum(combo.AreaMm2) == SampleTotalAreaMm2` và **luôn ghim ở cuối bảng với `Rank = "-"`**; các tổ hợp hợp lệ dùng khóa sắp xếp `(PrimaryMetric, SecondaryMetric, StringComparer.OrdinalIgnoreCase trên Printer -> Material -> PostProcesses)` với số thứ hạng `Rank` tuần tự `1, 2, 3...`. `SharePct` tính theo chỉ tiêu xếp hạng đang chọn (`AreaMm2 / SampleTotalAreaMm2` hoặc `OrderCount / SampleTotalOrders`, trả `0m` nếu mẫu số `0`). `"Thấp nhất"` chỉ xếp hạng tổ hợp có `>= 1` lệnh; danh mục `0 lệnh` liệt kê mục đang bật (khóa khẳng định khi `truncated` hoặc `FailedCount > 0`). Ghi 1 dòng log tiếng Anh qua `LocalConfigStore.LogInfo`: `CrossStats month={0} total={1} cache_hits={2} fetched_ok={3} failed={4} truncated={5} cancelled={6} elapsed_ms={7}`.
+* **Thống kê chéo 1 bước (`CrossStatsViewModel`) dùng `OrderRecord.PostProcessIds`:**
+  * `GET /api/orders` nhúng sẵn `post_process_ids` cho mỗi `OrderRecord` qua 1 truy vấn lô trên máy chủ. `CrossStatsViewModel` tải theo tháng qua `MonthPickerControl` (`YYYY-MM`) với `limit = Math.Min(200, batchTarget - loaded.Count)` (`500` lệnh mỗi lượt `"Tải tiếp"`), tổng hợp đồng thời cả 2D Máy in x Vật liệu lẫn 3D Tổ hợp Gia công ngay trong 1 bước mà không cần gọi chi tiết từng lệnh hay giữ cache `PostProcessIndexStore`.
+  * **Chuẩn hóa tổ hợp, xếp hạng & đồng hạng xác định:** Các gia công của một lệnh được loại trùng, sắp theo `(SortOrder, Id)` và nối bằng `", "` (rỗng nạp qua `ILocalizationProvider` nhãn `"(Không gia công)"`). Nhãn `"(Chưa gán)"` (khi `PrinterId`/`MaterialId` rỗng; `PostProcessId` lạ hiển thị `"#{id}"`) nạp từ `Strings.resx` qua `ILocalizationProvider`. Các tổ hợp dùng khóa sắp xếp `(PrimaryMetric, SecondaryMetric, StringComparer.OrdinalIgnoreCase trên Printer -> Material -> PostProcesses)` với số thứ hạng `Rank` tuần tự `1, 2, 3...`. `SharePct` tính theo chỉ tiêu xếp hạng đang chọn (`AreaMm2 / SampleTotalAreaMm2` hoặc `OrderCount / SampleTotalOrders`, trả `0m` nếu mẫu số `0`). `"Thấp nhất"` chỉ xếp hạng tổ hợp có `>= 1` lệnh; danh mục `0 lệnh` liệt kê mục đang bật (khóa khẳng định khi `truncated`). Ghi 1 dòng log tiếng Anh qua `LocalConfigStore.LogInfo`: `CrossStats month={0} total={1} truncated={2} cancelled={3} elapsed_ms={4}`.
 
 ### 5. Dòng `New Record` đồng nhất và Sắp xếp cột v2
 

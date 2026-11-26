@@ -137,6 +137,7 @@
   <data name="Btn_Reopen" xml:space="preserve"><value>Mở lại</value></data>
   <data name="Btn_CancelOrder" xml:space="preserve"><value>Hủy lệnh</value></data>
   <data name="Btn_SoftDelete" xml:space="preserve"><value>Xóa mềm</value></data>
+  <data name="Btn_DeleteDraft" xml:space="preserve"><value>Xóa cứng Nháp</value></data>
   <data name="Btn_OpenFile" xml:space="preserve"><value>Mở tệp</value></data>
   <data name="Btn_LoadMore" xml:space="preserve"><value>Tải thêm</value></data>
   <data name="Btn_FinalizeMonth" xml:space="preserve"><value>Chốt báo cáo tháng</value></data>
@@ -275,7 +276,7 @@
   <data name="Settings_PinnedCertSha256" xml:space="preserve"><value>Mã băm SHA-256 chứng chỉ (64 ký tự hex, tùy chọn)</value></data>
   <data name="Settings_InvalidPin" xml:space="preserve"><value>Cấu hình ghim chứng chỉ không hợp lệ. Cần nhập đủ cả máy chủ (host:port) và mã SHA-256 (64 ký tự hex), hoặc để trống cả hai.</value></data>
 
-  <data name="Theme_Light" xml:space="preserve"><value>Sáng (Trung tính hiện đại)</value></data>
+  <data name="Theme_Light" xml:space="preserve"><value>Sáng</value></data>
   <data name="Theme_Dark" xml:space="preserve"><value>Tối</value></data>
   <data name="Theme_Auto" xml:space="preserve"><value>Tự động theo Windows</value></data>
 
@@ -298,7 +299,6 @@
   <data name="Kpi_HasDivergence" xml:space="preserve"><value>Có sai lệch</value></data>
 
   <data name="Filter_QuickSearchPlaceholder" xml:space="preserve"><value>Tìm mã, khách hàng, tệp...</value></data>
-  <data name="Filter_Advanced" xml:space="preserve"><value>Bộ lọc nâng cao</value></data>
   <data name="Filter_All" xml:space="preserve"><value>Tất cả</value></data>
   <data name="Filter_Alert" xml:space="preserve"><value>Cảnh báo</value></data>
   <data name="Filter_MonthShort" xml:space="preserve"><value>Tháng (YYYY-MM)</value></data>
@@ -393,6 +393,7 @@
   <data name="Msg_OfflineSynced" xml:space="preserve"><value>Đã đồng bộ bù {0} lệnh hoàn thành lúc offline.</value></data>
   <data name="Msg_OfflineConflictDetected" xml:space="preserve"><value>Phát hiện {0} lệnh xung đột khi đồng bộ offline. Vui lòng đối chiếu với Văn phòng.</value></data>
   <data name="Msg_LogoutPendingOutboxConfirm" xml:space="preserve"><value>Còn lệnh hoàn thành offline chưa đồng bộ lên máy chủ. Bạn có chắc muốn đăng xuất ngay không?</value></data>
+  <data name="Confirm_DeleteDraft" xml:space="preserve"><value>Xóa vĩnh viễn lệnh nháp {0}? Tệp Dropzone đính kèm (nếu có) sẽ được giải phóng và không thể hoàn tác.</value></data>
   <data name="Msg_DropzoneStagedSummary" xml:space="preserve"><value>Dropzone: thêm {0} tệp, trùng {1}, bỏ qua {2} (ngoài XuatFile hoặc không hỗ trợ).</value></data>
   <data name="Msg_DropzoneAllRejected" xml:space="preserve"><value>Không có tệp hợp lệ từ XuatFile được thêm ({0} mục bị từ chối: chỉ nhận tệp in trong XuatFile, bỏ qua #recycle/thư mục).</value></data>
   <data name="Msg_DropzoneRemovedSummary" xml:space="preserve"><value>Đã gỡ {0} tệp khỏi khay Dropzone (bỏ qua {1} tệp đang gắn lệnh nháp).</value></data>
@@ -423,17 +424,11 @@
   <data name="Filter_Apply" xml:space="preserve"><value>Áp dụng</value></data>
   <data name="Filter_ClearColumn" xml:space="preserve"><value>Xóa lọc cột</value></data>
   <data name="Filter_ClearAll" xml:space="preserve"><value>Xóa tất cả</value></data>
-  <data name="Filter_AdvancedTitle" xml:space="preserve"><value>Lọc nâng cao nhiều hàng (HOẶC)</value></data>
-  <data name="Filter_AddOrRow" xml:space="preserve"><value>+ Thêm hàng HOẶC</value></data>
-  <data name="Filter_RemoveOrRow" xml:space="preserve"><value>Xóa dòng</value></data>
   <data name="Filter_ServerScopeSection" xml:space="preserve"><value>Phạm vi máy chủ</value></data>
   <data name="Filter_LoadedTableSection" xml:space="preserve"><value>Lọc bảng đã tải</value></data>
   <data name="Filter_ServerSearchBtn" xml:space="preserve"><value>Tìm trên máy chủ</value></data>
   <data name="Filter_ShowingRowsFormat" xml:space="preserve"><value>Đang hiện {0} / {1} dòng đã tải</value></data>
   <data name="Filter_ResetDefaultColumns" xml:space="preserve"><value>Khôi phục cột mặc định</value></data>
-  <data name="Filter_LogicAnd" xml:space="preserve"><value>VÀ</value></data>
-  <data name="Filter_LogicOr" xml:space="preserve"><value>HOẶC</value></data>
-  <data name="Filter_LogicNot" xml:space="preserve"><value>KHÔNG</value></data>
 
   <data name="FilterOp_Contains" xml:space="preserve"><value>Chứa</value></data>
   <data name="FilterOp_NotContains" xml:space="preserve"><value>Không chứa</value></data>
@@ -468,10 +463,9 @@
   <data name="FilterErr_ReversedRange" xml:space="preserve"><value>Khoảng không hợp lệ: giá trị đầu lớn hơn giá trị cuối.</value></data>
   <data name="FilterErr_UnsupportedOperator" xml:space="preserve"><value>Toán tử không hỗ trợ cho kiểu cột này.</value></data>
 
-  <data name="AdminSubTab_Printers" xml:space="preserve"><value>Máy in</value></data>
+  <data name="AdminSubTab_Printers" xml:space="preserve"><value>Máy in &amp; Tương thích</value></data>
   <data name="AdminSubTab_Materials" xml:space="preserve"><value>Vật liệu</value></data>
   <data name="AdminSubTab_PostProcesses" xml:space="preserve"><value>Gia công</value></data>
-  <data name="AdminSubTab_Compat" xml:space="preserve"><value>Tương thích</value></data>
   <data name="AdminSubTab_CrossStats" xml:space="preserve"><value>Thống kê chéo</value></data>
   <data name="AdminSubTab_System" xml:space="preserve"><value>Hệ thống &amp; Phiên</value></data>
   <data name="Admin_ReadOnlyBadge" xml:space="preserve"><value>Chỉ xem - Điều phối viên</value></data>
@@ -487,23 +481,22 @@
   <data name="SessionStatus_Revoked" xml:space="preserve"><value>Đã thu hồi</value></data>
 
   <data name="CrossStats_LoadBtn" xml:space="preserve"><value>Tải thống kê</value></data>
-  <data name="CrossStats_AnalyzePostProcess" xml:space="preserve"><value>Phân tích Gia công</value></data>
   <data name="CrossStats_LoadMore" xml:space="preserve"><value>Tải tiếp (+500)</value></data>
-  <data name="CrossStats_RetryFailed" xml:space="preserve"><value>Thử lại lỗi</value></data>
-  <data name="CrossStats_Cancel" xml:space="preserve"><value>Hủy</value></data>
   <data name="CrossStats_ModeTop" xml:space="preserve"><value>Nhiều nhất</value></data>
   <data name="CrossStats_ModeBottom" xml:space="preserve"><value>Thấp nhất</value></data>
   <data name="CrossStats_MetricOrders" xml:space="preserve"><value>Số lệnh</value></data>
   <data name="CrossStats_MetricArea" xml:space="preserve"><value>Tổng m²</value></data>
   <data name="CrossStats_ZeroUsageTitle" xml:space="preserve"><value>Danh mục đang bật có 0 lệnh</value></data>
   <data name="CrossStats_TruncatedWarning" xml:space="preserve"><value>Đã tải {0} lệnh (mẫu chưa đầy đủ) — bấm Tải tiếp để xem đủ và xác nhận mục 0 lệnh.</value></data>
-  <data name="CrossStats_ZeroUsageLocked" xml:space="preserve"><value>Khóa khẳng định 0 lệnh do mẫu chưa đầy đủ hoặc còn lệnh lỗi gia công.</value></data>
-  <data name="CrossStats_Stage2Progress" xml:space="preserve"><value>Đang nạp gia công: {0}/{1}...</value></data>
+  <data name="CrossStats_ZeroUsageLocked" xml:space="preserve"><value>Khóa khẳng định 0 lệnh do mẫu chưa đầy đủ.</value></data>
   <data name="CrossStats_InvalidMonth" xml:space="preserve"><value>Tháng phải theo định dạng YYYY-MM.</value></data>
-  <data name="CrossStats_LabelIncompletePostProcess" xml:space="preserve"><value>(Chưa tải được gia công)</value></data>
   <data name="CrossStats_LabelNoPostProcess" xml:space="preserve"><value>(Không gia công)</value></data>
   <data name="CrossStats_LabelUnassigned" xml:space="preserve"><value>(Chưa gán)</value></data>
   <data name="CrossStats_ExportTitle" xml:space="preserve"><value>Thống kê chéo</value></data>
+
+  <data name="MonthPicker_PrevYear" xml:space="preserve"><value>Năm trước</value></data>
+  <data name="MonthPicker_NextYear" xml:space="preserve"><value>Năm sau</value></data>
+  <data name="MonthPicker_SelectMonth" xml:space="preserve"><value>Chọn tháng</value></data>
 
   <data name="NewRecord_AddBtn" xml:space="preserve"><value>Thêm mới</value></data>
   <data name="NewRecord_Placeholder" xml:space="preserve"><value>Thêm mới...</value></data>
@@ -518,7 +511,7 @@
   <data name="NewRecord_RevealBtn" xml:space="preserve"><value>Mở / Xóa lọc</value></data>
 
   <data name="ExportClient_FilteredBtn" xml:space="preserve"><value>Xuất Excel bảng đang lọc</value></data>
-  <data name="ExportClient_ServerDoneBtn" xml:space="preserve"><value>Xuất báo cáo máy chủ (Done)</value></data>
+  <data name="ExportClient_ServerDoneBtn" xml:space="preserve"><value>Xuất báo cáo tổng hợp máy chủ</value></data>
   <data name="ExportClient_ServerConfirmWithFilter" xml:space="preserve"><value>Báo cáo máy chủ chỉ xuất các lệnh đã hoàn thành theo phạm vi máy chủ và bỏ qua bộ lọc Access cục bộ. Tiếp tục?</value></data>
   <data name="ExportClient_MetaExportedBy" xml:space="preserve"><value>Người xuất</value></data>
   <data name="ExportClient_MetaExportedAt" xml:space="preserve"><value>Thời điểm xuất (UTC+7)</value></data>

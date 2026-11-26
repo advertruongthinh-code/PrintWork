@@ -268,14 +268,7 @@ namespace PrintWork.Desktop.Views.Tabs
             {
                 return;
             }
-            if (chip.IsAdvancedOrGroup)
-            {
-                _vm.OrdersFilterEngine.RemoveAdvancedOrGroup(chip.OrGroupIndex);
-            }
-            else
-            {
-                _vm.OrdersFilterEngine.ClearColumnFilter(chip.ColumnKey);
-            }
+            _vm.OrdersFilterEngine.ClearColumnFilter(chip.ColumnKey);
         }
 
         private void OnStripClearAllRequested(object? sender, EventArgs e)
@@ -316,27 +309,6 @@ namespace PrintWork.Desktop.Views.Tabs
             string tag = (sender as FrameworkElement)?.Tag as string ?? string.Empty;
             _vm.QuickStatusFilter = tag;
             SyncQuickStatusToggles();
-        }
-
-        private void OnAccessAdvancedFilterClick(object sender, RoutedEventArgs e)
-        {
-            if (_vm is null)
-            {
-                return;
-            }
-            ILocalizationProvider loc = DesktopLocalizationProvider.Instance;
-            List<AdvancedFilterColumnMeta> cols = _vm.OrdersFilterEngine.Descriptors
-                .Where(d => d.IsFilterable)
-                .Select(d => new AdvancedFilterColumnMeta(d.ColumnKey, loc.Get(d.HeaderKey), d.DataType))
-                .ToList();
-            var dlg = new AdvancedFilterDialog(cols, _vm.OrdersFilterEngine.AdvancedOrGroups, loc)
-            {
-                Owner = Window.GetWindow(this),
-            };
-            if (dlg.ShowDialog() == true)
-            {
-                _vm.OrdersFilterEngine.SetAdvancedOrGroups(dlg.ResultGroups);
-            }
         }
 
         private void OnExportClientFilteredXlsxClick(object sender, RoutedEventArgs e)
@@ -420,6 +392,10 @@ namespace PrintWork.Desktop.Views.Tabs
 
         private async void OnNewOrderRowPreviewKeyDown(object sender, KeyEventArgs e)
         {
+            if (QuickAddRowPresenter.IsInsideOpenDatePicker(e.OriginalSource as DependencyObject))
+            {
+                return;
+            }
             if (e.Key == Key.Escape)
             {
                 e.Handled = true;
@@ -760,6 +736,25 @@ namespace PrintWork.Desktop.Views.Tabs
             if (_vm is not null && PromptReasonIfNeeded(_vm.Detail.RequiresReasonForLifecycle, "duplicate_order", out string? rc, out string? rt))
             {
                 await _vm.SoftDeleteSelectedOrderAsync(rc, rt);
+            }
+        }
+
+        private async void OnDeleteDraftOrderClick(object sender, RoutedEventArgs e)
+        {
+            if (_vm is null || !_vm.Detail.CanDeleteDraft)
+            {
+                return;
+            }
+            ILocalizationProvider loc = DesktopLocalizationProvider.Instance;
+            MessageBoxResult res = MessageBox.Show(
+                Window.GetWindow(this),
+                loc.Format(LocalizationKeys.ConfirmDeleteDraft, _vm.Detail.OrderCode),
+                loc.Get(LocalizationKeys.BtnDeleteDraft),
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Warning);
+            if (res == MessageBoxResult.Yes)
+            {
+                await _vm.DeleteSelectedDraftOrderAsync();
             }
         }
     }

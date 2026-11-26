@@ -68,6 +68,21 @@ namespace PrintWork.Desktop.Controls
         public static void SetTargetColumnKey(DependencyObject obj, string value)
             => obj.SetValue(TargetColumnKeyProperty, value ?? string.Empty);
 
+        public static bool IsInsideOpenDatePicker(DependencyObject? source)
+        {
+            DatePicker? dp = source is not null ? FindAncestor<DatePicker>(source) : null;
+            return dp is not null && dp.IsDropDownOpen;
+        }
+
+        protected override void OnPreviewKeyDown(System.Windows.Input.KeyEventArgs e)
+        {
+            if (IsInsideOpenDatePicker(e.OriginalSource as DependencyObject))
+            {
+                return;
+            }
+            base.OnPreviewKeyDown(e);
+        }
+
         protected override Size MeasureOverride(Size availableSize)
         {
             Dictionary<string, DataGridColumn> colMap = BuildColumnMap();

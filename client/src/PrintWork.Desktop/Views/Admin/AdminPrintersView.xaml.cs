@@ -1,9 +1,12 @@
 using System;
 using System.ComponentModel;
+using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Data;
 using System.Windows.Input;
 using PrintWork.Core.Contracts;
+using PrintWork.Core.Filtering;
 using PrintWork.Core.ViewModels;
 using PrintWork.Desktop.Controls;
 using PrintWork.Desktop.Resources;
@@ -14,8 +17,10 @@ namespace PrintWork.Desktop.Views.Admin
     {
         private AdminCatalogViewModel? _vm;
         private TableFilterController<PrinterRecord>? _filterController;
+        private ICollectionView? _materialsView;
         private IDisposable? _columnPersistence;
         private bool _isHooked;
+        private bool _suppressPrinterGuard;
         private bool _isDisposed;
 
         public AdminPrintersView()
@@ -25,6 +30,8 @@ namespace PrintWork.Desktop.Views.Admin
             Unloaded += OnUnloaded;
             DataContextChanged += OnDataContextChanged;
         }
+
+        public Func<string, string, bool>? ConfirmDiscardCompatChanges { get; set; }
 
         public void InitializePersistence(Core.Services.LocalConfigStore configStore)
         {
@@ -88,6 +95,20 @@ namespace PrintWork.Desktop.Views.Admin
             _filterController.ViewFiltered += OnViewFiltered;
             _filterController.RefreshView();
 
+            _materialsView = CollectionViewSource.GetDefaultView(_vm.CompatMaterialChoices);
+            _materialsView.Filter = FilterCompatMaterial;
+            _materialsView.Refresh();
+
+            _suppressPrinterGuard = true;
+            try
+            {
+                PrintersGrid.SelectedItem = _vm.SelectedCompatPrinter ?? _vm.Printers.FirstOrDefault();
+            }
+            finally
+            {
+                _suppressPrinterGuard = false;
+            }
+
             FilterStrip.ChipRemoveRequested += OnStripChipRemoveRequested;
             FilterStrip.ClearAllRequested += OnStripClearAllRequested;
         }
@@ -108,6 +129,11 @@ namespace PrintWork.Desktop.Views.Admin
             {
                 _filterController.ViewFiltered -= OnViewFiltered;
             }
+            if (_materialsView is not null)
+            {
+                _materialsView.Filter = null;
+                _materialsView = null;
+            }
             FilterStrip.ChipRemoveRequested -= OnStripChipRemoveRequested;
             FilterStrip.ClearAllRequested -= OnStripClearAllRequested;
         }
@@ -124,6 +150,106 @@ namespace PrintWork.Desktop.Views.Admin
             if (e.PropertyName == nameof(AdminCatalogViewModel.IsManager))
             {
                 SyncActionsVisibility();
+            }
+            else if (e.PropertyName == nameof(AdminCatalogViewModel.ShowInactiveCatalogItems))
+            {
+                _materialsView?.Refresh();
+            }
+            else if (e.PropertyName == nameof(AdminCatalogViewModel.SelectedCompatPrinter))
+            {
+                _suppressPrinterGuard = true;
+                try
+                {
+                    PrintersGrid.SelectedItem = _vm?.SelectedCompatPrinter;
+                }
+                finally
+                {
+                    _suppressPrinterGuard = false;
+                }
+            }
+        }
+
+        private bool FilterCompatMaterial(object item)
+        {
+            if (item is not SelectableIdItem m || _vm is null)
+            {
+                return false;
+            }
+            if (!_vm.ShowInactiveCatalogItems)
+            {
+                SimpleCatalogRecord? raw = _vm.CatalogStore.FindMaterial(m.Id);
+                if (raw is not null && !raw.Active)
+                {
+                    return false;
+                }
+            }
+            string needle = VietnameseTextNormalizer.Normalize(MaterialSearchBox.Text.Trim());
+            if (needle.Length == 0)
+            {
+                return true;
+            }
+            return VietnameseTextNormalizer.Normalize(m.Name).IndexOf(needle, StringComparison.Ordinal) >= 0;
+        }
+
+        private void OnShowInactiveClick(object sender, RoutedEventArgs e)
+            => _materialsView?.Refresh();
+
+        private void OnMaterialSearchChanged(object sender, TextChangedEventArgs e)
+            => _materialsView?.Refresh();
+
+        private async void OnPrintersGridSelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (_suppressPrinterGuard || _vm is null || _vm.IsLoadingAdminData)
+            {
+                return;
+            }
+
+            if (PrintersGrid.SelectedItem is not PrinterRecord nextPrinter ||
+                ReferenceEquals(nextPrinter, _vm.SelectedCompatPrinter))
+            {
+                return;
+            }
+
+            if (_vm.HasUnsavedCompatChanges)
+            {
+                ILocalizationProvider loc = DesktopLocalizationProvider.Instance;
+                bool confirmed = ConfirmDiscardCompatChanges is not null
+                    ? ConfirmDiscardCompatChanges(loc.Get(LocalizationKeys.AdminUnsavedCompatConfirm), loc.Get(LocalizationKeys.AdminCompatibility))
+                    : MessageBox.Show(
+                        Window.GetWindow(this),
+                        loc.Get(LocalizationKeys.AdminUnsavedCompatConfirm),
+                        loc.Get(LocalizationKeys.AdminCompatibility),
+                        MessageBoxButton.YesNo,
+                        MessageBoxImage.Warning) == MessageBoxResult.Yes;
+
+                if (!confirmed)
+                {
+                    _suppressPrinterGuard = true;
+                    try
+                    {
+                        PrintersGrid.SelectedItem = _vm.SelectedCompatPrinter;
+                    }
+                    finally
+                    {
+                        _suppressPrinterGuard = false;
+                    }
+                    return;
+                }
+            }
+
+            _vm.SelectedCompatPrinter = nextPrinter;
+            await _vm.LoadPrinterMaterialsAsync(nextPrinter.Id);
+            _materialsView?.Refresh();
+        }
+
+        private void OnRevertCompatClick(object sender, RoutedEventArgs e)
+            => _vm?.RevertCompatChanges();
+
+        private async void OnSaveCompatClick(object sender, RoutedEventArgs e)
+        {
+            if (_vm is not null)
+            {
+                await _vm.SavePrinterMaterialsAsync();
             }
         }
 
@@ -143,7 +269,7 @@ namespace PrintWork.Desktop.Views.Admin
                 hiddenCreatedOrderCode: null);
         }
 
-        private void OnStripChipRemoveRequested(object? sender, Core.Filtering.FilterChipSummary chip)
+        private void OnStripChipRemoveRequested(object? sender, FilterChipSummary chip)
             => _vm?.PrintersFilterEngine.ClearColumnFilter(chip.ColumnKey);
 
         private void OnStripClearAllRequested(object? sender, EventArgs e)
@@ -264,4 +390,3 @@ namespace PrintWork.Desktop.Views.Admin
         }
     }
 }
-

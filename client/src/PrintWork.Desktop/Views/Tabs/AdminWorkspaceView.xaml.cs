@@ -1,3 +1,4 @@
+using System;
 using System.ComponentModel;
 using System.Windows;
 using System.Windows.Controls;
@@ -15,16 +16,20 @@ namespace PrintWork.Desktop.Views.Tabs
         private bool _suppressTabGuard;
         private bool _isDisposed;
         private int _lastSubTabIndex;
+        private TabItem? _lastSubTabItem;
 
         public AdminWorkspaceView()
         {
             InitializeComponent();
+            _lastSubTabItem = PrintersTab;
             Loaded += OnLoaded;
             Unloaded += OnUnloaded;
             DataContextChanged += OnDataContextChanged;
         }
 
-        public bool IsOnCrossStatsSubTab => AdminSubTabs.SelectedIndex == 4;
+        public Func<string, string, bool>? ConfirmDiscardCompatChanges { get; set; }
+
+        public bool IsOnCrossStatsSubTab => AdminSubTabs.SelectedIndex == 3;
 
         public void InitializeServices(LocalConfigStore configStore)
         {
@@ -49,7 +54,6 @@ namespace PrintWork.Desktop.Views.Tabs
             PrintersView.DisposeResources();
             MaterialsView.DisposeResources();
             PostProcessesView.DisposeResources();
-            CompatMatrixView.DisposeResources();
             CrossStatsView.DisposeResources();
             SystemSessionsView.DisposeResources();
         }
@@ -115,13 +119,14 @@ namespace PrintWork.Desktop.Views.Tabs
             {
                 return;
             }
-            if (!_shellVm.Admin.IsManager && AdminSubTabs.SelectedIndex == 5)
+            if (!_shellVm.Admin.IsManager && AdminSubTabs.SelectedIndex == 4)
             {
                 _suppressTabGuard = true;
                 try
                 {
                     AdminSubTabs.SelectedIndex = 0;
                     _lastSubTabIndex = 0;
+                    _lastSubTabItem = PrintersTab;
                 }
                 finally
                 {
@@ -138,13 +143,15 @@ namespace PrintWork.Desktop.Views.Tabs
             }
 
             int nextIdx = AdminSubTabs.SelectedIndex;
-            if (!_shellVm.Admin.IsManager && nextIdx == 5)
+            var nextItem = AdminSubTabs.SelectedItem as TabItem;
+            if (!_shellVm.Admin.IsManager && nextIdx == 4)
             {
                 _suppressTabGuard = true;
                 try
                 {
                     AdminSubTabs.SelectedIndex = 0;
                     _lastSubTabIndex = 0;
+                    _lastSubTabItem = PrintersTab;
                 }
                 finally
                 {
@@ -153,21 +160,26 @@ namespace PrintWork.Desktop.Views.Tabs
                 return;
             }
 
-            if (_lastSubTabIndex == 3 && nextIdx != 3 && _shellVm.Admin.HasUnsavedCompatChanges)
+            if (ReferenceEquals(_lastSubTabItem, PrintersTab) &&
+                !ReferenceEquals(nextItem, PrintersTab) &&
+                _shellVm.Admin.HasUnsavedCompatChanges)
             {
                 ILocalizationProvider loc = DesktopLocalizationProvider.Instance;
-                MessageBoxResult res = MessageBox.Show(
-                    Window.GetWindow(this),
-                    loc.Get(LocalizationKeys.AdminUnsavedCompatConfirm),
-                    loc.Get(LocalizationKeys.AdminCompatibility),
-                    MessageBoxButton.YesNo,
-                    MessageBoxImage.Warning);
-                if (res != MessageBoxResult.Yes)
+                bool confirmed = ConfirmDiscardCompatChanges is not null
+                    ? ConfirmDiscardCompatChanges(loc.Get(LocalizationKeys.AdminUnsavedCompatConfirm), loc.Get(LocalizationKeys.AdminCompatibility))
+                    : MessageBox.Show(
+                        Window.GetWindow(this),
+                        loc.Get(LocalizationKeys.AdminUnsavedCompatConfirm),
+                        loc.Get(LocalizationKeys.AdminCompatibility),
+                        MessageBoxButton.YesNo,
+                        MessageBoxImage.Warning) == MessageBoxResult.Yes;
+
+                if (!confirmed)
                 {
                     _suppressTabGuard = true;
                     try
                     {
-                        AdminSubTabs.SelectedIndex = 3;
+                        AdminSubTabs.SelectedItem = PrintersTab;
                     }
                     finally
                     {
@@ -178,13 +190,13 @@ namespace PrintWork.Desktop.Views.Tabs
                 _shellVm.Admin.RevertCompatChanges();
             }
 
-            if (_lastSubTabIndex == 4 && nextIdx != 4)
+            if (_lastSubTabIndex == 3 && nextIdx != 3)
             {
                 _shellVm.CrossStats.CancelBackgroundWork();
             }
 
             _lastSubTabIndex = nextIdx;
+            _lastSubTabItem = nextItem;
         }
     }
 }
-

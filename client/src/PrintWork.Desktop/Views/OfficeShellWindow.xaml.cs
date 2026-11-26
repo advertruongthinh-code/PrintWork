@@ -52,6 +52,8 @@ namespace PrintWork.Desktop.Views
             Closed += OnWindowClosed;
         }
 
+        public Func<string, string, bool>? ConfirmDiscardCompatChanges { get; set; }
+
         private void OnWindowLoaded(object sender, RoutedEventArgs e)
             => WindowWorkAreaHelper.ClampToWorkArea(this);
 
@@ -66,13 +68,16 @@ namespace PrintWork.Desktop.Views
             if (_lastTabIndex == 2 && nextIdx != 2 && _vm.Admin.HasUnsavedCompatChanges)
             {
                 ILocalizationProvider loc = DesktopLocalizationProvider.Instance;
-                MessageBoxResult res = MessageBox.Show(
-                    this,
-                    loc.Get(LocalizationKeys.AdminUnsavedCompatConfirm),
-                    loc.Get(LocalizationKeys.AdminCompatibility),
-                    MessageBoxButton.YesNo,
-                    MessageBoxImage.Warning);
-                if (res != MessageBoxResult.Yes)
+                bool confirmed = ConfirmDiscardCompatChanges is not null
+                    ? ConfirmDiscardCompatChanges(loc.Get(LocalizationKeys.AdminUnsavedCompatConfirm), loc.Get(LocalizationKeys.AdminCompatibility))
+                    : MessageBox.Show(
+                        this,
+                        loc.Get(LocalizationKeys.AdminUnsavedCompatConfirm),
+                        loc.Get(LocalizationKeys.AdminCompatibility),
+                        MessageBoxButton.YesNo,
+                        MessageBoxImage.Warning) == MessageBoxResult.Yes;
+
+                if (!confirmed)
                 {
                     _suppressTabGuard = true;
                     try

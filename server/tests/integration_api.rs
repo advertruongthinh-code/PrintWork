@@ -2259,3 +2259,263 @@ async fn offline_complete_idempotency_and_a3_conflict_guards() {
     assert_eq!(st7, StatusCode::OK);
     assert_eq!(done7["order"]["status"], "done");
 }
+
+#[tokio::test]
+async fn wave2_post_process_ids_embedded_and_delete_draft_v0() {
+    let h = TestHarness::new(0);
+    let boss = h.login("boss").await;
+    let coord = h.login("coord1").await;
+    let in01 = h.login("in01").await;
+
+    let printer = must(
+        h.db.create_printer("TAIMES", "Taimes C8", 3200, 1),
+        "create printer",
+    );
+    let material = must(h.db.create_material("Hiflex 3.2m", 1), "create material");
+    must(
+        h.db.set_printer_materials(printer.id, &[material.id]),
+        "link printer material",
+    );
+
+    let (st_pp1, pp1) = h
+        .call_json(
+            "POST",
+            "/api/catalogs/post-processes",
+            Some(&boss),
+            Some(json!({ "name": "Can mang mo", "sort_order": 20 })),
+        )
+        .await;
+    assert_eq!(st_pp1, StatusCode::CREATED);
+    let pp1_id = must_some(pp1["id"].as_i64(), "pp1_id");
+
+    let (st_pp2, pp2) = h
+        .call_json(
+            "POST",
+            "/api/catalogs/post-processes",
+            Some(&boss),
+            Some(json!({ "name": "Dong khoen", "sort_order": 5 })),
+        )
+        .await;
+    assert_eq!(st_pp2, StatusCode::CREATED);
+    let pp2_id = must_some(pp2["id"].as_i64(), "pp2_id");
+
+    // Stage a Dropzone file and create 1 attached draft + 1 empty-pp manual draft
+    let dz_rel = "ThietKe01/wave2-draft.tif";
+    let dz_file = h.dropzone_dir.join("ThietKe01").join("wave2-draft.tif");
+    if let Some(p) = dz_file.parent() {
+        must(std::fs::create_dir_all(p), "mkdir dz");
+    }
+    must(std::fs::write(&dz_file, b"tiff"), "write dz");
+
+    let (st_bd, bd_json) = h
+        .call_json(
+            "POST",
+            "/api/orders/batch-draft",
+            Some(&coord),
+            Some(json!({
+                "dropzone_rel_paths": [dz_rel],
+                "common": {
+                    "customer_name": "Wave 2 Draft",
+                    "printer_id": printer.id,
+                    "material_id": material.id,
+                    "post_process_ids": [pp1_id, pp2_id]
+                }
+            })),
+        )
+        .await;
+    assert_eq!(st_bd, StatusCode::CREATED);
+    let d1_id = must_some(bd_json["items"][0]["order"]["id"].as_i64(), "d1_id");
+    let d1_rev = must_some(bd_json["items"][0]["order"]["revision"].as_i64(), "d1_rev");
+    let d1_code = must_some(bd_json["items"][0]["order"]["code"].as_str(), "d1_code").to_string();
+
+    let (st_m, m_json) = h
+        .call_json(
+            "POST",
+            "/api/orders",
+            Some(&coord),
+            Some(json!({
+                "customer_name": "Manual No PP",
+                "printer_id": printer.id,
+                "material_id": material.id
+            })),
+        )
+        .await;
+    assert_eq!(st_m, StatusCode::CREATED);
+    let d2_id = must_some(m_json["order"]["id"].as_i64(), "d2_id");
+    let d2_rev = must_some(m_json["order"]["revision"].as_i64(), "d2_rev");
+
+    // Verify GET /api/orders embeds post_process_ids ordered by (sort_order ASC, id ASC)
+    let (st_list, list_json) = h.call_json("GET", "/api/orders", Some(&coord), None).await;
+    assert_eq!(st_list, StatusCode::OK);
+    let items = must_some(list_json["items"].as_array(), "items array");
+    let item1 = must_some(items.iter().find(|i| i["id"] == d1_id), "item1 in list");
+    assert_eq!(item1["post_process_ids"], json!([pp2_id, pp1_id]));
+    let item2 = must_some(items.iter().find(|i| i["id"] == d2_id), "item2 in list");
+    assert_eq!(item2["post_process_ids"], json!([]));
+
+    // Error branches for DELETE /api/orders/{id}?expected_revision=N
+    let (st_400a, _) = h
+        .call_json(
+            "DELETE",
+            &format!("/api/orders/{d1_id}"),
+            Some(&coord),
+            None,
+        )
+        .await;
+    assert_eq!(st_400a, StatusCode::BAD_REQUEST);
+
+    let (st_400b, _) = h
+        .call_json(
+            "DELETE",
+            &format!("/api/orders/{d1_id}?expected_revision=0"),
+            Some(&coord),
+            None,
+        )
+        .await;
+    assert_eq!(st_400b, StatusCode::BAD_REQUEST);
+
+    let (st_403, _) = h
+        .call_json(
+            "DELETE",
+            &format!("/api/orders/{d1_id}?expected_revision={d1_rev}"),
+            Some(&in01),
+            None,
+        )
+        .await;
+    assert_eq!(st_403, StatusCode::FORBIDDEN);
+
+    let (st_404, _) = h
+        .call_json(
+            "DELETE",
+            "/api/orders/999999?expected_revision=1",
+            Some(&coord),
+            None,
+        )
+        .await;
+    assert_eq!(st_404, StatusCode::NOT_FOUND);
+
+    let (st_409, _) = h
+        .call_json(
+            "DELETE",
+            &format!("/api/orders/{d1_id}?expected_revision=999"),
+            Some(&coord),
+            None,
+        )
+        .await;
+    assert_eq!(st_409, StatusCode::CONFLICT);
+
+    // Cancel d2 -> cancelled draft cannot be hard-deleted (422), and after soft-delete returns 404
+    let (st_c2, c2_json) = h
+        .call_json(
+            "POST",
+            &format!("/api/orders/{d2_id}/cancel"),
+            Some(&boss),
+            Some(json!({ "expected_revision": d2_rev })),
+        )
+        .await;
+    assert_eq!(st_c2, StatusCode::OK);
+    let d2_rev_c = must_some(c2_json["order"]["revision"].as_i64(), "d2_rev_c");
+    let (st_422, err_422) = h
+        .call_json(
+            "DELETE",
+            &format!("/api/orders/{d2_id}?expected_revision={d2_rev_c}"),
+            Some(&boss),
+            None,
+        )
+        .await;
+    assert_eq!(st_422, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(err_422["error_code"], "order_immutable_in_status");
+
+    let (st_sd2, _) = h
+        .call_json(
+            "POST",
+            &format!("/api/orders/{d2_id}/soft-delete"),
+            Some(&boss),
+            Some(json!({ "expected_revision": d2_rev_c })),
+        )
+        .await;
+    assert_eq!(st_sd2, StatusCode::OK);
+    let (st_404_sd, _) = h
+        .call_json(
+            "DELETE",
+            &format!("/api/orders/{d2_id}?expected_revision={}", d2_rev_c + 1),
+            Some(&boss),
+            None,
+        )
+        .await;
+    assert_eq!(st_404_sd, StatusCode::NOT_FOUND);
+
+    // Subscribe to events and hard-delete d1
+    let mut ev_rx = h.events.subscribe();
+    let (st_del, del_bytes) = h
+        .call_raw(
+            "DELETE",
+            &format!("/api/orders/{d1_id}?expected_revision={d1_rev}"),
+            None,
+            CallOpts::standard(Some(&coord)),
+        )
+        .await;
+    assert_eq!(st_del, StatusCode::OK);
+    assert!(del_bytes.is_empty());
+
+    // EventHub emits OrderDeleted to Office only
+    let ev = must(ev_rx.try_recv(), "expected OrderDeleted event");
+    assert_eq!(ev.event_type, ServerEventType::OrderDeleted);
+    assert_eq!(ev.order_id, Some(d1_id));
+    assert!(printwork_server::events::should_deliver(
+        &ev,
+        1,
+        &printwork_server::domain::ActorScope::Manager("boss".to_string())
+    ));
+    assert!(printwork_server::events::should_deliver(
+        &ev,
+        2,
+        &printwork_server::domain::ActorScope::Coordinator("coord1".to_string())
+    ));
+    assert!(!printwork_server::events::should_deliver(
+        &ev,
+        3,
+        &printwork_server::domain::ActorScope::Operator("in01".to_string())
+    ));
+
+    // Order is gone, Dropzone file is ready again, audit log has snapshot_json with reason = None
+    let (st_get_gone, _) = h
+        .call_json("GET", &format!("/api/orders/{d1_id}"), Some(&boss), None)
+        .await;
+    assert_eq!(st_get_gone, StatusCode::NOT_FOUND);
+
+    let (st_dz, dz_json) = h
+        .call_json("GET", "/api/dropzone/files", Some(&coord), None)
+        .await;
+    assert_eq!(st_dz, StatusCode::OK);
+    let dz_items = must_some(dz_json["items"].as_array(), "dz items");
+    let dz_entry = must_some(
+        dz_items.iter().find(|i| i["rel_path"] == dz_rel),
+        "dz entry restored",
+    );
+    assert_eq!(dz_entry["state"], "ready");
+
+    let audits = must(h.db.list_deletion_audit_logs(), "list_deletion_audit_logs");
+    assert_eq!(audits.len(), 1);
+    assert_eq!(audits[0].order_id, d1_id);
+    assert_eq!(audits[0].order_code, d1_code);
+    assert!(audits[0].reason.is_none());
+    let snap: printwork_server::db::OrderDetailRecord = must(
+        serde_json::from_str(&audits[0].snapshot_json),
+        "parse snapshot_json",
+    );
+    assert_eq!(snap.order.id, d1_id);
+    assert_eq!(snap.post_process_ids, vec![pp2_id, pp1_id]);
+
+    // order_sequences is preserved (next created order does NOT reuse d1_code)
+    let (st_next, next_json) = h
+        .call_json(
+            "POST",
+            "/api/orders",
+            Some(&coord),
+            Some(json!({ "customer_name": "After Hard Delete" })),
+        )
+        .await;
+    assert_eq!(st_next, StatusCode::CREATED);
+    assert_ne!(next_json["order"]["code"], d1_code);
+}

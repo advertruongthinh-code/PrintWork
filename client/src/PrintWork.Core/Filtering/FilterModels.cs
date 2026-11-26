@@ -83,19 +83,6 @@ namespace PrintWork.Core.Filtering
         public bool HasChecklistFilter { get; set; }
     }
 
-    public sealed class AdvancedFilterRule
-    {
-        public string ColumnKey { get; set; } = string.Empty;
-        public FilterOperator Operator { get; set; } = FilterOperator.Contains;
-        public string? Value1 { get; set; }
-        public string? Value2 { get; set; }
-    }
-
-    public sealed class AdvancedFilterOrGroup
-    {
-        public List<AdvancedFilterRule> Rules { get; set; } = new();
-    }
-
     public sealed class DistinctFilterValue
     {
         public DistinctFilterValue(string normalizedKey, string displayLabel, bool isBlank, int count)
@@ -114,20 +101,16 @@ namespace PrintWork.Core.Filtering
 
     public sealed class FilterChipSummary
     {
-        public FilterChipSummary(string chipId, string columnKey, string label, bool isAdvancedOrGroup = false, int orGroupIndex = -1)
+        public FilterChipSummary(string chipId, string columnKey, string label)
         {
             ChipId = chipId;
             ColumnKey = columnKey;
             Label = label;
-            IsAdvancedOrGroup = isAdvancedOrGroup;
-            OrGroupIndex = orGroupIndex;
         }
 
         public string ChipId { get; }
         public string ColumnKey { get; }
         public string Label { get; }
-        public bool IsAdvancedOrGroup { get; }
-        public int OrGroupIndex { get; }
     }
 
     public abstract class ParsedFilterNode

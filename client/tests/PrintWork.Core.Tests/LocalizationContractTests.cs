@@ -140,6 +140,16 @@ namespace PrintWork.Core.Tests
             Assert.DoesNotContain("Admin_AccessDenied", resx.Keys);
             Assert.DoesNotContain("Dialog_ManualOrderTitle", resx.Keys);
             Assert.DoesNotContain("Btn_NewManualOrder", resx.Keys);
+            foreach (string removedWave2Key in new[]
+            {
+                "Filter_Advanced", "Filter_AdvancedTitle", "Filter_AddOrRow", "Filter_RemoveOrRow",
+                "Filter_LogicAnd", "Filter_LogicOr", "Filter_LogicNot", "AdminSubTab_Compat",
+                "CrossStats_AnalyzePostProcess", "CrossStats_RetryFailed", "CrossStats_Stage2Progress",
+                "CrossStats_LabelIncompletePostProcess", "CrossStats_Cancel",
+            })
+            {
+                Assert.DoesNotContain(removedWave2Key, resx.Keys);
+            }
 
             var validKeys = new HashSet<string>(LocalizationKeys.GetAllKeys(), StringComparer.Ordinal);
             var locRegex = new Regex(@"\{res:Loc\s+Key=([A-Za-z0-9_]+)\}", RegexOptions.CultureInvariant);

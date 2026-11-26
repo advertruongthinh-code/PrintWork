@@ -91,7 +91,7 @@ namespace PrintWork.Desktop
                 WaitWithPump(officeVm.CrossStats.LoadStage1Async("2026-11"));
                 TabControl adminSubTabs = FindVisualChildByName<TabControl>(officeWin, "AdminSubTabs")
                     ?? throw new InvalidOperationException("AdminSubTabs control not found in AdminWorkspaceView.");
-                adminSubTabs.SelectedIndex = 4;
+                adminSubTabs.SelectedIndex = 3;
                 PumpUi();
                 SaveWindowPng(officeWin, Path.Combine(outDir, "office-admin-crossstats-light.png"));
 
@@ -147,7 +147,7 @@ namespace PrintWork.Desktop
 
                     TabControl coordSubTabs = FindVisualChildByName<TabControl>(coordWin, "AdminSubTabs")
                         ?? throw new InvalidOperationException("AdminSubTabs control not found in Coordinator AdminWorkspaceView.");
-                    for (int subIdx = 1; subIdx <= 4; subIdx++)
+                    for (int subIdx = 1; subIdx <= 3; subIdx++)
                     {
                         coordSubTabs.SelectedIndex = subIdx;
                         PumpUi();
@@ -315,8 +315,8 @@ namespace PrintWork.Desktop
 
         private sealed class SmokeHttpHandler : HttpMessageHandler
         {
-            private const string Order102Json = "{\"id\":102,\"code\":\"PW-2026-000102\",\"customer_name\":\"Cua hang Hoa Mai\",\"assignee_username\":\"dieuphoi01\",\"assignee_display_name\":\"Dieu phoi 01\",\"performer_username\":\"tho01\",\"performer_display_name\":\"Tho In 01\",\"received_date\":\"2026-11-23\",\"printer_id\":2,\"printer_code\":\"WIT\",\"printer_name\":\"WitColor 1.6m\",\"material_id\":11,\"material_name\":\"Decal PP\",\"width_mm\":800,\"height_mm\":1800,\"quantity\":10,\"area_mm2\":14400000,\"dim_unit\":\"cm\",\"area_unit\":\"m2\",\"path_source_type\":\"dropzone\",\"file_rel_path\":\"2026-11-23/PW-2026-000102_v1_standee.tif\",\"file_version\":1,\"published_at\":1795300100000,\"file_published_at\":1795300100000,\"done_at\":1795300200000,\"status\":\"done\",\"seen_at\":1795300200000,\"revision\":3,\"created_at\":1795300100000,\"updated_at\":1795300200000,\"nas_status\":{\"ds923\":\"ready\",\"ds918\":\"syncing\"}}";
-            private const string Order105Json = "{\"id\":105,\"code\":\"PW-2026-000105\",\"customer_name\":\"Sieu thi Thanh Cong\",\"assignee_username\":\"dieuphoi01\",\"assignee_display_name\":\"Dieu phoi 01\",\"performer_username\":\"tho02\",\"performer_display_name\":\"Tho In 02\",\"received_date\":\"2026-11-23\",\"printer_id\":1,\"printer_code\":\"TAIMES\",\"printer_name\":\"Taimes C8 3.2m\",\"material_id\":10,\"material_name\":\"Hiflex 3.2m\",\"width_mm\":3000,\"height_mm\":4000,\"quantity\":3,\"area_mm2\":36000000,\"dim_unit\":\"m\",\"area_unit\":\"m2\",\"path_source_type\":\"dropzone\",\"file_rel_path\":\"2026-11-23/PW-2026-000105_v1_pano.tif\",\"file_version\":1,\"published_at\":1795300150000,\"file_published_at\":1795300150000,\"done_at\":1795300300000,\"status\":\"done\",\"seen_at\":1795300250000,\"revision\":2,\"created_at\":1795300150000,\"updated_at\":1795300300000,\"nas_status\":{\"ds923\":\"ready\",\"ds918\":\"ready\"}}";
+            private const string Order102Json = "{\"id\":102,\"code\":\"PW-2026-000102\",\"customer_name\":\"Cua hang Hoa Mai\",\"assignee_username\":\"dieuphoi01\",\"assignee_display_name\":\"Dieu phoi 01\",\"performer_username\":\"tho01\",\"performer_display_name\":\"Tho In 01\",\"received_date\":\"2026-11-23\",\"printer_id\":2,\"printer_code\":\"WIT\",\"printer_name\":\"WitColor 1.6m\",\"material_id\":11,\"material_name\":\"Decal PP\",\"width_mm\":800,\"height_mm\":1800,\"quantity\":10,\"area_mm2\":14400000,\"dim_unit\":\"cm\",\"area_unit\":\"m2\",\"path_source_type\":\"dropzone\",\"file_rel_path\":\"2026-11-23/PW-2026-000102_v1_standee.tif\",\"file_version\":1,\"published_at\":1795300100000,\"file_published_at\":1795300100000,\"done_at\":1795300200000,\"status\":\"done\",\"seen_at\":1795300200000,\"post_process_ids\":[20,21],\"revision\":3,\"created_at\":1795300100000,\"updated_at\":1795300200000,\"nas_status\":{\"ds923\":\"ready\",\"ds918\":\"syncing\"}}";
+            private const string Order105Json = "{\"id\":105,\"code\":\"PW-2026-000105\",\"customer_name\":\"Sieu thi Thanh Cong\",\"assignee_username\":\"dieuphoi01\",\"assignee_display_name\":\"Dieu phoi 01\",\"performer_username\":\"tho02\",\"performer_display_name\":\"Tho In 02\",\"received_date\":\"2026-11-23\",\"printer_id\":1,\"printer_code\":\"TAIMES\",\"printer_name\":\"Taimes C8 3.2m\",\"material_id\":10,\"material_name\":\"Hiflex 3.2m\",\"width_mm\":3000,\"height_mm\":4000,\"quantity\":3,\"area_mm2\":36000000,\"dim_unit\":\"m\",\"area_unit\":\"m2\",\"path_source_type\":\"dropzone\",\"file_rel_path\":\"2026-11-23/PW-2026-000105_v1_pano.tif\",\"file_version\":1,\"published_at\":1795300150000,\"file_published_at\":1795300150000,\"done_at\":1795300300000,\"status\":\"done\",\"seen_at\":1795300250000,\"post_process_ids\":[20],\"revision\":2,\"created_at\":1795300150000,\"updated_at\":1795300300000,\"nas_status\":{\"ds923\":\"ready\",\"ds918\":\"ready\"}}";
 
             private readonly bool _isCoordinator;
 

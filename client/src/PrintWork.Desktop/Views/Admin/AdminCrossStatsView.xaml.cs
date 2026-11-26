@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Input;
 using Microsoft.Win32;
 using PrintWork.Core.Contracts;
 using PrintWork.Core.Filtering;
@@ -134,14 +133,7 @@ namespace PrintWork.Desktop.Views.Admin
             {
                 return;
             }
-            if (chip.IsAdvancedOrGroup)
-            {
-                _vm.FilterEngine.RemoveAdvancedOrGroup(chip.OrGroupIndex);
-            }
-            else
-            {
-                _vm.FilterEngine.ClearColumnFilter(chip.ColumnKey);
-            }
+            _vm.FilterEngine.ClearColumnFilter(chip.ColumnKey);
         }
 
         private void OnStripClearAllRequested(object? sender, EventArgs e)
@@ -158,19 +150,11 @@ namespace PrintWork.Desktop.Views.Admin
             }
         }
 
-        private async void OnMonthBoxKeyDown(object sender, KeyEventArgs e)
-        {
-            if (e.Key == Key.Enter && _vm is not null)
-            {
-                await _vm.LoadStage1Async();
-            }
-        }
-
-        private async void OnAnalyzePostProcessClick(object sender, RoutedEventArgs e)
+        private async void OnMonthChanged(object? sender, string yearMonth)
         {
             if (_vm is not null)
             {
-                await _vm.AnalyzePostProcessesAsync();
+                await _vm.LoadStage1Async(yearMonth);
             }
         }
 
@@ -179,17 +163,6 @@ namespace PrintWork.Desktop.Views.Admin
             if (_vm is not null)
             {
                 await _vm.LoadMoreStage1Async();
-            }
-        }
-
-        private void OnCancelStage2Click(object sender, RoutedEventArgs e)
-            => _vm?.CancelBackgroundWork();
-
-        private async void OnRetryFailedClick(object sender, RoutedEventArgs e)
-        {
-            if (_vm is not null)
-            {
-                await _vm.RetryFailedOrdersAsync();
             }
         }
 
@@ -222,27 +195,6 @@ namespace PrintWork.Desktop.Views.Admin
             if (_vm is not null)
             {
                 _vm.FilterEngine.QuickSearchText = SearchBox.Text;
-            }
-        }
-
-        private void OnAdvancedFilterClick(object sender, RoutedEventArgs e)
-        {
-            if (_vm is null)
-            {
-                return;
-            }
-            ILocalizationProvider loc = DesktopLocalizationProvider.Instance;
-            List<AdvancedFilterColumnMeta> cols = _vm.FilterEngine.Descriptors
-                .Where(d => d.IsFilterable)
-                .Select(d => new AdvancedFilterColumnMeta(d.ColumnKey, loc.Get(d.HeaderKey), d.DataType))
-                .ToList();
-            var dlg = new AdvancedFilterDialog(cols, _vm.FilterEngine.AdvancedOrGroups, loc)
-            {
-                Owner = Window.GetWindow(this),
-            };
-            if (dlg.ShowDialog() == true)
-            {
-                _vm.FilterEngine.SetAdvancedOrGroups(dlg.ResultGroups);
             }
         }
 

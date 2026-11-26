@@ -181,25 +181,6 @@ namespace PrintWork.Core.Tests
             engine.QuickSearchText = "dai nam";
             engine.QuickStatusFilter = "pending";
 
-            // Advanced OR group: AreaM2 < 5 OR AreaM2 >= 10
-            engine.SetAdvancedOrGroups(new[]
-            {
-                new AdvancedFilterOrGroup
-                {
-                    Rules = new List<AdvancedFilterRule>
-                    {
-                        new() { ColumnKey = "AreaM2", Operator = FilterOperator.LessThan, Value1 = "5" },
-                    },
-                },
-                new AdvancedFilterOrGroup
-                {
-                    Rules = new List<AdvancedFilterRule>
-                    {
-                        new() { ColumnKey = "AreaM2", Operator = FilterOperator.GreaterOrEqual, Value1 = "10" },
-                    },
-                },
-            });
-
             List<SampleRow> matched = rows.Where(engine.Matches).ToList();
             Assert.Single(matched);
             Assert.Equal("Cty \u0110\u1ea1i Nam", matched[0].Name);
@@ -250,25 +231,13 @@ namespace PrintWork.Core.Tests
                 ColumnKey = "OptionalTag",
                 QuickOperator = FilterOperator.IsBlank,
             });
-            engine.SetAdvancedOrGroups(new[]
-            {
-                new AdvancedFilterOrGroup
-                {
-                    Rules = new List<AdvancedFilterRule>
-                    {
-                        new() { ColumnKey = "ReceivedDate", Operator = FilterOperator.Last7Days },
-                    },
-                },
-            });
 
             IReadOnlyList<FilterChipSummary> chips = engine.BuildActiveChips(loc);
-            Assert.Equal(3, chips.Count);
+            Assert.Equal(2, chips.Count);
             Assert.DoesNotContain(chips, c => c.Label.IndexOf(": Today", StringComparison.Ordinal) >= 0);
             Assert.DoesNotContain(chips, c => c.Label.IndexOf(": IsBlank", StringComparison.Ordinal) >= 0);
-            Assert.DoesNotContain(chips, c => c.Label.IndexOf("[Last7Days]", StringComparison.Ordinal) >= 0);
             Assert.Contains(chips, c => c.Label.IndexOf(loc.Get(LocalizationKeys.FilterOpToday), StringComparison.Ordinal) >= 0);
             Assert.Contains(chips, c => c.Label.IndexOf(loc.Get(LocalizationKeys.FilterOpIsBlank), StringComparison.Ordinal) >= 0);
-            Assert.Contains(chips, c => c.Label.IndexOf(loc.Get(LocalizationKeys.FilterOpLast7Days), StringComparison.Ordinal) >= 0);
         }
     }
 }

@@ -13,7 +13,6 @@ namespace PrintWork.Core.Filtering
         private readonly Func<TRow, string, bool>? _quickStatusMatcher;
         private readonly Func<DateTimeOffset> _clock;
         private readonly Dictionary<string, ColumnFilterCriterion> _columnFilters = new(StringComparer.Ordinal);
-        private readonly List<AdvancedFilterOrGroup> _advancedOrGroups = new();
 
         private string _quickSearchText = string.Empty;
         private string _quickStatusFilter = string.Empty;
@@ -39,7 +38,6 @@ namespace PrintWork.Core.Filtering
 
         public IReadOnlyList<ColumnFilterDescriptor<TRow>> Descriptors => _orderedDescriptors;
         public IReadOnlyDictionary<string, ColumnFilterCriterion> ColumnFilters => _columnFilters;
-        public IReadOnlyList<AdvancedFilterOrGroup> AdvancedOrGroups => _advancedOrGroups;
 
         public string QuickSearchText
         {
@@ -72,8 +70,7 @@ namespace PrintWork.Core.Filtering
         public bool HasActiveFilters =>
             !string.IsNullOrWhiteSpace(_quickSearchText) ||
             !string.IsNullOrWhiteSpace(_quickStatusFilter) ||
-            _columnFilters.Count > 0 ||
-            _advancedOrGroups.Count > 0;
+            _columnFilters.Count > 0;
 
         public bool IsColumnFiltered(string columnKey)
             => !string.IsNullOrEmpty(columnKey) && _columnFilters.ContainsKey(columnKey);
@@ -113,38 +110,12 @@ namespace PrintWork.Core.Filtering
             }
         }
 
-        public void SetAdvancedOrGroups(IEnumerable<AdvancedFilterOrGroup> groups)
-        {
-            _advancedOrGroups.Clear();
-            if (groups is not null)
-            {
-                foreach (AdvancedFilterOrGroup g in groups)
-                {
-                    if (g is not null && g.Rules.Count > 0)
-                    {
-                        _advancedOrGroups.Add(g);
-                    }
-                }
-            }
-            FiltersChanged?.Invoke(this, EventArgs.Empty);
-        }
-
-        public void RemoveAdvancedOrGroup(int index)
-        {
-            if (index >= 0 && index < _advancedOrGroups.Count)
-            {
-                _advancedOrGroups.RemoveAt(index);
-                FiltersChanged?.Invoke(this, EventArgs.Empty);
-            }
-        }
-
         public void ClearAllClientFilters()
         {
             bool hadAny = HasActiveFilters;
             _quickSearchText = string.Empty;
             _quickStatusFilter = string.Empty;
             _columnFilters.Clear();
-            _advancedOrGroups.Clear();
             if (hadAny)
             {
                 FiltersChanged?.Invoke(this, EventArgs.Empty);
@@ -165,10 +136,6 @@ namespace PrintWork.Core.Filtering
             {
                 return false;
             }
-            if (!MatchesAdvancedOrGroups(row))
-            {
-                return false;
-            }
             return true;
         }
 
@@ -184,8 +151,7 @@ namespace PrintWork.Core.Filtering
             {
                 if (!MatchesQuickSearch(row) ||
                     !MatchesQuickStatus(row) ||
-                    !MatchesColumnFilters(row, excludedColumnKey: columnKey) ||
-                    !MatchesAdvancedOrGroups(row))
+                    !MatchesColumnFilters(row, excludedColumnKey: columnKey))
                 {
                     continue;
                 }
@@ -241,25 +207,6 @@ namespace PrintWork.Core.Filtering
                     detail = $"({selectedCount})";
                 }
                 chips.Add(new FilterChipSummary($"col:{desc.ColumnKey}", desc.ColumnKey, $"{colHeader}: {detail}"));
-            }
-
-            for (int i = 0; i < _advancedOrGroups.Count; i++)
-            {
-                AdvancedFilterOrGroup group = _advancedOrGroups[i];
-                var parts = new List<string>(group.Rules.Count);
-                foreach (AdvancedFilterRule rule in group.Rules)
-                {
-                    string colName = _descriptors.TryGetValue(rule.ColumnKey, out ColumnFilterDescriptor<TRow>? d)
-                        ? loc.Get(d.HeaderKey)
-                        : rule.ColumnKey;
-                    string opLabel = GetOperatorLabel(rule.Operator, loc);
-                    string valText = rule.Operator == FilterOperator.Between
-                        ? $"{rule.Value1}..{rule.Value2}"
-                        : (rule.Value1 ?? string.Empty);
-                    parts.Add(string.IsNullOrWhiteSpace(valText) ? $"{colName} [{opLabel}]" : $"{colName} {opLabel} {valText}");
-                }
-                string joined = string.Join(" " + loc.Get(LocalizationKeys.FilterLogicAnd) + " ", parts);
-                chips.Add(new FilterChipSummary($"or:{i}", string.Empty, $"{loc.Get(LocalizationKeys.FilterLogicOr)} #{i + 1}: {joined}", isAdvancedOrGroup: true, orGroupIndex: i));
             }
 
             return chips;
@@ -404,43 +351,6 @@ namespace PrintWork.Core.Filtering
                 }
             }
             return true;
-        }
-
-        private bool MatchesAdvancedOrGroups(TRow row)
-        {
-            if (_advancedOrGroups.Count == 0)
-            {
-                return true;
-            }
-
-            foreach (AdvancedFilterOrGroup group in _advancedOrGroups)
-            {
-                if (group.Rules.Count == 0)
-                {
-                    continue;
-                }
-                bool allInGroup = true;
-                foreach (AdvancedFilterRule rule in group.Rules)
-                {
-                    if (!_descriptors.TryGetValue(rule.ColumnKey, out ColumnFilterDescriptor<TRow>? desc))
-                    {
-                        allInGroup = false;
-                        break;
-                    }
-                    object? raw = desc.ValueSelector(row);
-                    if (!EvaluateOperator(desc.DataType, rule.Operator, raw, rule.Value1, rule.Value2, _clock, desc.EnumCodeToLabel))
-                    {
-                        allInGroup = false;
-                        break;
-                    }
-                }
-                if (allInGroup)
-                {
-                    return true;
-                }
-            }
-
-            return false;
         }
 
         private bool MatchesCriterion(ColumnFilterDescriptor<TRow> desc, ColumnFilterCriterion criterion, TRow row)

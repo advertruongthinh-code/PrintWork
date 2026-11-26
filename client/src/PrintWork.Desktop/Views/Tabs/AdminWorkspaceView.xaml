@@ -28,7 +28,7 @@
         <TabControl x:Name="AdminSubTabs"
                     Style="{StaticResource SubTabControlStyle}"
                     SelectionChanged="OnSubTabSelectionChanged">
-            <TabItem Header="{res:Loc Key=AdminSubTab_Printers}">
+            <TabItem x:Name="PrintersTab" Header="{res:Loc Key=AdminSubTab_Printers}">
                 <admin:AdminPrintersView x:Name="PrintersView" />
             </TabItem>
             <TabItem Header="{res:Loc Key=AdminSubTab_Materials}">
@@ -36,9 +36,6 @@
             </TabItem>
             <TabItem Header="{res:Loc Key=AdminSubTab_PostProcesses}">
                 <admin:SimpleCatalogView x:Name="PostProcessesView" CatalogKind="post-processes" />
-            </TabItem>
-            <TabItem Header="{res:Loc Key=AdminSubTab_Compat}">
-                <admin:AdminCompatMatrixView x:Name="CompatMatrixView" />
             </TabItem>
             <TabItem Header="{res:Loc Key=AdminSubTab_CrossStats}">
                 <admin:AdminCrossStatsView x:Name="CrossStatsView" DataContext="{Binding RelativeSource={RelativeSource AncestorType=Window}, Path=DataContext.CrossStats}" />

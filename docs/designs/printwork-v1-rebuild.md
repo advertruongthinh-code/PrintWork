@@ -610,9 +610,9 @@ Toàn bộ API dùng JSON UTF-8, gắn bearer token sau đăng nhập và sử d
 * **Loại / Phạm vi:** Chuẩn hóa phản hồi lỗi HTTP.
 * **Thay đổi & Lý do:** Ánh xạ đầy đủ tập đóng lỗi sang mã HTTP (`400`, `401`, `403`, `404`, `409`, `422`, `423`, `426`, `429`, `500`, `503`) kèm `error_code` thuần ASCII tiếng Anh (`0` chuỗi tiếng Việt).
 
-##### 19. `server/src/db.rs` (`Create`)
-* **Loại / Phạm vi:** Tầng truy cập dữ liệu SQLite WAL.
-* **Thay đổi & Lý do:** Thiết lập PRAGMA mỗi kết nối (`PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;`), đồng bộ `order_sequences` từ đĩa lúc khởi động, giao dịch `BEGIN IMMEDIATE` cấp mã `PW-YYYY-NNNNNN`, kiểm `expected_revision`, `seen` kiểm `expected_file_version` (không tăng `revision`, bỏ qua êm nếu `file_version` đã vượt), `duplicate`, `complete`/`reopen`/`cancel`/`soft-delete`, khóa `done`/`cancelled` với cả `PATCH` và `change-printer` (`422`), cấm đổi `printer_id` trong `PATCH` sau phát hành (`422`), chặn `replace-file`/`change-printer` khi `file_version = 0` (`422`), đọc/ghi `app_settings` (`file_retention_days`), ghi `order_events`, cập nhật `has_post_finalize_changes` theo `done_at` (`Asia/Ho_Chi_Minh`), và truy vấn phân trang `cursor`.
+##### 19. `server/src/db/` (`mod.rs`, `orders.rs`, `dropzone.rs`, `catalogs.rs`, `reports.rs`, `sessions.rs`, `audit.rs`) + `0003_deletion_audit_log.sql`
+* **Loại / Phạm vi:** Tầng truy cập dữ liệu SQLite WAL (đã tách 7 mô-đun con từ Đợt 2 v1.x) và migration `PRAGMA user_version = 3`.
+* **Thay đổi & Lý do:** Thiết lập PRAGMA mỗi kết nối (`PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;`), đồng bộ `order_sequences` từ đĩa lúc khởi động, giao dịch `BEGIN IMMEDIATE` cấp mã `PW-YYYY-NNNNNN`, nhúng `post_process_ids` trong `OrderRecord` qua 1 truy vấn lô, xóa cứng lệnh nháp `v0` (`delete_draft_order`) kèm ghi `deletion_audit_log` (`reason = NULL`, `snapshot_json`), kiểm `expected_revision`, `seen` kiểm `expected_file_version` (không tăng `revision`, bỏ qua êm nếu `file_version` đã vượt), `duplicate`, `complete`/`reopen`/`cancel`/`soft-delete`, khóa `done`/`cancelled` với cả `PATCH` và `change-printer` (`422`), cấm đổi `printer_id` trong `PATCH` sau phát hành (`422`), chặn `replace-file`/`change-printer` khi `file_version = 0` (`422`), đọc/ghi `app_settings` (`file_retention_days`), ghi `order_events`, cập nhật `has_post_finalize_changes` theo `done_at` (`Asia/Ho_Chi_Minh`), và truy vấn phân trang `cursor`.
 
 ##### 20. `server/src/auth.rs` (`Create`)
 * **Loại / Phạm vi:** Xác thực AD/Kerberos và bảo vệ cổng truy cập API.
@@ -642,7 +642,7 @@ Toàn bộ API dùng JSON UTF-8, gắn bearer token sau đăng nhập và sử d
 
 ##### 25. `server/src/routes/mod.rs`, `server/src/routes/orders.rs`, `server/src/routes/catalogs.rs`, `server/src/routes/system.rs` (`Create` — 4 tệp)
 * **Loại / Phạm vi:** Bộ định tuyến REST API (`axum`).
-* **Thay đổi & Lý do:** Lắp ghép middleware và một listener duy nhất (`mod.rs`); vòng đời lệnh gồm `GET /api/orders` (`cursor`), `duplicate`, `seen`, `soft-delete`, `Dropzone`, chốt báo cáo tháng và `POST` xuất `XLSX` (`orders.rs`); quản trị danh mục, ma trận `printer_materials`, cài đặt `GET/PUT /api/admin/settings` và thu hồi phiên 2 chế độ (`catalogs.rs`); `GET /api/health`, `GET /api/version`, `GET /api/updates/:filename` và luồng sự kiện (`system.rs`).
+* **Thay đổi & Lý do:** Lắp ghép middleware và một listener duy nhất (`mod.rs`); vòng đời lệnh gồm `GET /api/orders` (`cursor`), `DELETE /api/orders/{id}?expected_revision=N` (xóa cứng nháp `v0`, phát `order_deleted` chỉ tới Văn phòng), `duplicate`, `seen`, `soft-delete`, `Dropzone`, chốt báo cáo tháng và `POST` xuất `XLSX` (`orders.rs`); quản trị danh mục, ma trận `printer_materials`, cài đặt `GET/PUT /api/admin/settings` và thu hồi phiên 2 chế độ (`catalogs.rs`); `GET /api/health`, `GET /api/version`, `GET /api/updates/:filename` và luồng sự kiện (`system.rs`).
 
 ##### 26. `server/tests/integration_api.rs` (`Create`)
 * **Loại / Phạm vi:** Kiểm thử tích hợp End-to-End và hợp đồng ngôn ngữ tầng máy chủ (Lớp 2 Kim tự tháp Niềm tin).

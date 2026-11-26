@@ -22,9 +22,6 @@
                                FontSize="11.5"
                                FontWeight="SemiBold" />
                 </Border>
-                <Button Content="{res:Loc Key=Filter_Advanced}"
-                        Click="OnAdvancedFilterClick"
-                        Margin="0,0,6,0" />
                 <Button Style="{StaticResource SuccessButton}"
                         Click="OnExportXlsxClick">
                     <StackPanel Orientation="Horizontal">
@@ -41,12 +38,10 @@
                            Foreground="{DynamicResource InkMutedBrush}"
                            VerticalAlignment="Center"
                            Margin="0,0,6,0" />
-                <TextBox x:Name="MonthBox"
-                         Text="{Binding SelectedYearMonth, UpdateSourceTrigger=PropertyChanged}"
-                         hc:InfoElement.Placeholder="YYYY-MM"
-                         Width="96"
-                         Margin="0,0,6,0"
-                         KeyDown="OnMonthBoxKeyDown" />
+                <controls:MonthPickerControl x:Name="MonthPicker"
+                                             SelectedYearMonth="{Binding SelectedYearMonth, Mode=TwoWay}"
+                                             Margin="0,0,6,0"
+                                             MonthChanged="OnMonthChanged" />
                 <Button Style="{StaticResource PrimaryButton}"
                         Content="{res:Loc Key=CrossStats_LoadBtn}"
                         IsEnabled="{Binding IsStage1Loading, Converter={StaticResource InvBool}}"
@@ -88,7 +83,7 @@
             </WrapPanel>
         </DockPanel>
 
-        <!-- Stage 2 Trigger / Progress / Truncation Warning Strip -->
+        <!-- Truncation Warning Strip -->
         <StackPanel DockPanel.Dock="Top">
             <Border Background="{DynamicResource ChipSyncingBgBrush}"
                     BorderBrush="{DynamicResource StampWarnBrush}"
@@ -110,74 +105,6 @@
                                FontSize="12"
                                FontWeight="SemiBold"
                                VerticalAlignment="Center" />
-                </DockPanel>
-            </Border>
-
-            <Border Background="{DynamicResource FilterActiveBgBrush}"
-                    BorderBrush="{DynamicResource StampAccentBrush}"
-                    BorderThickness="1"
-                    CornerRadius="6"
-                    Padding="10,5"
-                    Margin="0,0,0,6"
-                    Visibility="{Binding NeedsManualStage2Trigger, Converter={StaticResource BoolToVis}}">
-                <DockPanel>
-                    <Button DockPanel.Dock="Right"
-                            Style="{StaticResource PrimaryButton}"
-                            Content="{res:Loc Key=CrossStats_AnalyzePostProcess}"
-                            Padding="10,3"
-                            MinHeight="24"
-                            IsEnabled="{Binding IsStage2Loading, Converter={StaticResource InvBool}}"
-                            Click="OnAnalyzePostProcessClick" />
-                    <TextBlock Foreground="{DynamicResource FilterActiveFgBrush}" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center">
-                        <Run Text="{res:Loc Key=CrossStats_AnalyzePostProcess}" />
-                        <Run Text=": " />
-                        <Run Text="{Binding PendingMissingPostProcessCount, Mode=OneWay}" />
-                    </TextBlock>
-                </DockPanel>
-            </Border>
-
-            <Border Background="{DynamicResource StubSurfaceBrush}"
-                    BorderBrush="{DynamicResource RuleBorderBrush}"
-                    BorderThickness="1"
-                    CornerRadius="6"
-                    Padding="10,5"
-                    Margin="0,0,0,6"
-                    Visibility="{Binding IsStage2Loading, Converter={StaticResource BoolToVis}}">
-                <DockPanel>
-                    <Button DockPanel.Dock="Right"
-                            Style="{StaticResource DangerOutlineButton}"
-                            Content="{res:Loc Key=CrossStats_Cancel}"
-                            Padding="8,2"
-                            MinHeight="24"
-                            Click="OnCancelStage2Click" />
-                    <TextBlock Text="{Binding Stage2ProgressText}"
-                               Foreground="{DynamicResource InkPrimaryBrush}"
-                               FontSize="12"
-                               FontWeight="SemiBold"
-                               VerticalAlignment="Center" />
-                </DockPanel>
-            </Border>
-
-            <Border Background="{DynamicResource HiddenAlertBannerBgBrush}"
-                    BorderBrush="{DynamicResource HiddenAlertBannerBorderBrush}"
-                    BorderThickness="1"
-                    CornerRadius="6"
-                    Padding="10,5"
-                    Margin="0,0,0,6"
-                    Visibility="{Binding HasFailedOrders, Converter={StaticResource BoolToVis}}">
-                <DockPanel>
-                    <Button DockPanel.Dock="Right"
-                            Style="{StaticResource DangerOutlineButton}"
-                            Content="{res:Loc Key=CrossStats_RetryFailed}"
-                            Padding="8,2"
-                            MinHeight="24"
-                            Click="OnRetryFailedClick" />
-                    <TextBlock Foreground="{DynamicResource HiddenAlertBannerFgBrush}" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center">
-                        <Run Text="{res:Loc Key=CrossStats_LabelIncompletePostProcess}" />
-                        <Run Text=" (" />
-                        <Run Text="{Binding FailedOrderCount, Mode=OneWay}" />
-                        <Run Text=")" />
-                    </TextBlock>
                 </DockPanel>
             </Border>
         </StackPanel>

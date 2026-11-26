@@ -490,6 +490,9 @@ namespace PrintWork.Core.Services
         public Task SoftDeleteOrderAsync(long orderId, RevisionReasonRequest request, CancellationToken ct = default)
             => SendNoBodyAsync(HttpMethod.Post, $"/api/orders/{orderId}/soft-delete", request, includeAuth: true, ct);
 
+        public Task DeleteDraftOrderAsync(long orderId, long expectedRevision, CancellationToken ct = default)
+            => SendNoBodyAsync(HttpMethod.Delete, $"/api/orders/{orderId}?expected_revision={expectedRevision}", null, includeAuth: true, ct);
+
         public Task<MonthlyReportsView> GetMonthlyReportsAsync(string? yearMonth = null, CancellationToken ct = default)
         {
             string url = string.IsNullOrWhiteSpace(yearMonth)

@@ -219,10 +219,6 @@
                                       Margin="0,0,5,0">
                             <iconPacks:PackIconLucide Kind="PanelRight" Width="15" Height="15" />
                         </ToggleButton>
-                        <Button Content="{res:Loc Key=Filter_Advanced}"
-                                Padding="9,4"
-                                Margin="0,0,5,0"
-                                Click="OnAccessAdvancedFilterClick" />
                         <Button Style="{StaticResource IconButton}"
                                 Background="{DynamicResource ReceiptSurfaceBrush}"
                                 BorderBrush="{DynamicResource RuleBorderBrush}"
@@ -645,11 +641,11 @@
                                         <iconPacks:PackIconLucide Kind="Plus" Width="12" Height="12" Foreground="{DynamicResource StampOkBrush}" Margin="0,0,5,0" VerticalAlignment="Center" />
                                         <TextBlock Text="{res:Loc Key=NewRecord_Placeholder}" FontSize="12" FontStyle="Italic" Foreground="{DynamicResource InkMutedBrush}" VerticalAlignment="Center" />
                                     </StackPanel>
-                                    <TextBox x:Name="NewReceivedDateBox"
-                                             controls:QuickAddRowPresenter.TargetColumnKey="ReceivedDate"
-                                             Text="{Binding ReceivedDateText, UpdateSourceTrigger=PropertyChanged}"
-                                             Margin="3,3"
-                                             MinHeight="28" />
+                                    <DatePicker x:Name="NewReceivedDateBox"
+                                                controls:QuickAddRowPresenter.TargetColumnKey="ReceivedDate"
+                                                SelectedDate="{Binding ReceivedDateText, Mode=TwoWay, Converter={StaticResource IsoDateStringConverter}, UpdateSourceTrigger=PropertyChanged}"
+                                                Margin="3,3"
+                                                MinHeight="28" />
                                     <TextBox x:Name="NewCustomerBox"
                                              controls:QuickAddRowPresenter.TargetColumnKey="Customer"
                                              Text="{Binding CustomerName, UpdateSourceTrigger=PropertyChanged}"
@@ -843,6 +839,7 @@
                                                         <MenuItem Header="{res:Loc Key=Btn_Reopen}" IsEnabled="{Binding CanReopen}" Click="OnReopenOrderClick" />
                                                         <Separator />
                                                         <MenuItem Header="{res:Loc Key=Btn_CancelOrder}" IsEnabled="{Binding CanCancel}" Foreground="{DynamicResource StampAlertBrush}" Click="OnCancelOrderClick" />
+                                                        <MenuItem Header="{res:Loc Key=Btn_DeleteDraft}" IsEnabled="{Binding CanDeleteDraft}" Foreground="{DynamicResource StampAlertBrush}" Click="OnDeleteDraftOrderClick" />
                                                         <MenuItem Header="{res:Loc Key=Btn_SoftDelete}" IsEnabled="{Binding CanSoftDelete}" Foreground="{DynamicResource StampAlertBrush}" Click="OnSoftDeleteOrderClick" />
                                                     </ContextMenu>
                                                 </Button.ContextMenu>

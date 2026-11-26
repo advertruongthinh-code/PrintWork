@@ -201,6 +201,10 @@ namespace PrintWork.Core.Tests
             Assert.Contains("<ControlTemplate TargetType=\"Button\">", baseStyles, StringComparison.Ordinal);
             Assert.Contains("<ControlTemplate TargetType=\"TabItem\">", baseStyles, StringComparison.Ordinal);
             Assert.Contains("<ControlTemplate TargetType=\"ComboBox\">", baseStyles, StringComparison.Ordinal);
+            Assert.Contains("<ControlTemplate TargetType=\"DatePicker\">", baseStyles, StringComparison.Ordinal);
+            Assert.Contains("<ControlTemplate TargetType=\"CalendarItem\">", baseStyles, StringComparison.Ordinal);
+            Assert.Contains("x:Key=\"ThemePillRadioButton\"", baseStyles, StringComparison.Ordinal);
+            Assert.Contains("<Setter Property=\"ShowsPreview\" Value=\"False\" />", baseStyles, StringComparison.Ordinal);
 
             string viewsDir = Path.Combine(desktopDir, "Views");
             string[] expectedWindows =
@@ -211,7 +215,6 @@ namespace PrintWork.Core.Tests
                 "Views/SettingsDialog.xaml",
                 "Views/UpdateGateWindow.xaml",
                 "Views/CatalogItemEditDialog.xaml",
-                "Controls/AdvancedFilterDialog.xaml",
                 "Views/ReasonDialog.xaml",
                 "Views/ReplaceFileDialog.xaml",
                 "Views/ChangePrinterDialog.xaml",

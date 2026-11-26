@@ -1,5 +1,6 @@
 using System;
 using System.Net;
+using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
 using PrintWork.Core.Contracts;
@@ -542,14 +543,13 @@ namespace PrintWork.Core.Tests
         }
 
         [Fact]
-        public async Task Office_ClientQuickSearch_SseMergeVsOver200_PassiveCache_CatalogStore_And_HiddenAlerts()
+        public async Task Office_ClientQuickSearch_SseMergeVsOver200_CatalogStore_And_HiddenAlerts()
         {
             using var tmp = new TempDirScope();
             var store = new LocalConfigStore(tmp.Path);
             var loc = new TestLocalizationProvider();
             var smb = new StubSmbProbe();
             var catStore = new CatalogStore();
-            var idxStore = new PostProcessIndexStore(store);
 
             int ordersGetCount = 0;
             using var handler = new StubHttpHandler((req, _) =>
@@ -592,7 +592,7 @@ namespace PrintWork.Core.Tests
             });
 
             using var api = new ApiClient(store, "1.0.0", handler);
-            var vm = new OfficeShellViewModel(api, store, smb, loc, catStore, idxStore);
+            var vm = new OfficeShellViewModel(api, store, smb, loc, catStore);
             await vm.InitializeAsync(new ActorInfo { Username = "coord1", DisplayName = "Coord", RoleCode = "coordinator" });
 
             // Coordinator initialize fires 0 requests to /api/admin/*
@@ -629,10 +629,9 @@ namespace PrintWork.Core.Tests
             Assert.Equal("first", vm.BuildOrderFilterQuery().Q);
             Assert.DoesNotContain(handler.Requests, r => r.PathAndQuery.Contains("unsubmitted"));
 
-            // Passive harvest when selecting a done order
+            // Selecting a done order populates Detail
             await vm.SelectOrderAsync(vm.Orders[1]);
-            Assert.True(idxStore.TryGet(2, 3, 1700000005000, out long[] cachedPps));
-            Assert.Equal(new[] { 100L }, cachedPps);
+            Assert.Equal(2L, vm.Detail.OrderId);
 
             // SSE orders_changed <= 200 merges in-place preserving selection on ID 2
             await vm.HandleServerEventAsync(new ServerEventMessage { Type = "orders_changed" });
@@ -803,6 +802,63 @@ namespace PrintWork.Core.Tests
             Assert.Equal("alert", ws.QuickStatusFilter);
             Assert.Equal(10L, ws.SelectedOrder?.Id);
             Assert.Equal(0, ws.HiddenUrgentAlertCount);
+        }
+
+        [Fact]
+        public async Task DeleteSelectedDraftOrder_And_OrderDeletedEvent_CloseDrawerAndRemoveRow()
+        {
+            using var tmp = new TempDirScope();
+            var store = new LocalConfigStore(tmp.Path);
+            var loc = new TestLocalizationProvider();
+            var smb = new StubSmbProbe();
+
+            string? deletedQuery = null;
+            bool draftPresent = true;
+            using var handler = new StubHttpHandler((req, _) =>
+            {
+                string path = req.RequestUri!.AbsolutePath;
+                if (req.Method == HttpMethod.Delete && path == "/api/orders/50")
+                {
+                    deletedQuery = req.RequestUri.Query;
+                    draftPresent = false;
+                    return new HttpResponseMessage(HttpStatusCode.OK);
+                }
+                if (path == "/api/orders/50")
+                {
+                    return StubHttpHandler.JsonResponse(HttpStatusCode.OK,
+                        "{\"order\":{\"id\":50,\"code\":\"PW-50\",\"status\":\"pending\",\"file_version\":0,\"published_at\":null,\"revision\":3},\"post_process_ids\":[],\"nas_status\":{}}");
+                }
+                if (path == "/api/orders")
+                {
+                    string items = draftPresent
+                        ? "{\"id\":50,\"code\":\"PW-50\",\"status\":\"pending\",\"file_version\":0,\"published_at\":null,\"revision\":3,\"nas_status\":{}}"
+                        : string.Empty;
+                    return StubHttpHandler.JsonResponse(HttpStatusCode.OK, $"{{\"items\":[{items}],\"next_cursor\":null}}");
+                }
+                return StubHttpHandler.JsonResponse(HttpStatusCode.OK, "{\"items\":[]}");
+            });
+
+            using var api = new ApiClient(store, "1.0.0", handler);
+            var vm = new OfficeShellViewModel(api, store, smb, loc);
+            await vm.InitializeAsync(new ActorInfo { Username = "coord1", DisplayName = "Coord", RoleCode = "coordinator" });
+            await vm.SelectOrderAsync(vm.Orders[0]);
+            Assert.True(vm.Detail.CanDeleteDraft);
+
+            // Remote order_deleted closes drawer even when dirty
+            vm.Detail.CustomerName = "Dirty edit";
+            Assert.True(vm.Detail.IsDirty);
+            await vm.HandleServerEventAsync(new ServerEventMessage { Type = "order_deleted", OrderId = 50 });
+            Assert.Empty(vm.Orders);
+            Assert.False(vm.Detail.HasOrder);
+
+            // Re-seed and test local DeleteSelectedDraftOrderAsync
+            draftPresent = true;
+            await vm.RefreshAllOrdersTabAsync();
+            await vm.SelectOrderAsync(vm.Orders[0]);
+            Assert.True(await vm.DeleteSelectedDraftOrderAsync());
+            Assert.Equal("?expected_revision=3", deletedQuery);
+            Assert.False(vm.Detail.HasOrder);
+            Assert.Empty(vm.Orders);
         }
     }
 }

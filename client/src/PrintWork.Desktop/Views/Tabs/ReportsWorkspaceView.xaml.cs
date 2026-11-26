@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Input;
 using Microsoft.Win32;
 using PrintWork.Core.Contracts;
 using PrintWork.Core.Filtering;
@@ -189,14 +188,7 @@ namespace PrintWork.Desktop.Views.Tabs
             {
                 return;
             }
-            if (chip.IsAdvancedOrGroup)
-            {
-                _vm.LiveReportFilterEngine.RemoveAdvancedOrGroup(chip.OrGroupIndex);
-            }
-            else
-            {
-                _vm.LiveReportFilterEngine.ClearColumnFilter(chip.ColumnKey);
-            }
+            _vm.LiveReportFilterEngine.ClearColumnFilter(chip.ColumnKey);
         }
 
         private void OnStripClearAllRequested(object? sender, EventArgs e)
@@ -213,9 +205,9 @@ namespace PrintWork.Desktop.Views.Tabs
             }
         }
 
-        private async void OnReportYearMonthKeyDown(object sender, KeyEventArgs e)
+        private async void OnReportMonthChanged(object? sender, string yearMonth)
         {
-            if (e.Key == Key.Enter && _vm is not null)
+            if (_vm is not null)
             {
                 try
                 {
@@ -223,7 +215,7 @@ namespace PrintWork.Desktop.Views.Tabs
                 }
                 catch (Exception ex)
                 {
-                    _configStore?.LogError("ReportsWorkspaceView OnReportYearMonthKeyDown failed: " + ex.Message);
+                    _configStore?.LogError("ReportsWorkspaceView OnReportMonthChanged failed: " + ex.Message);
                 }
             }
         }
@@ -269,27 +261,6 @@ namespace PrintWork.Desktop.Views.Tabs
                 {
                     _configStore?.LogError("ReportsWorkspaceView OnExportSnapshotRowXlsxClick failed: " + ex.Message);
                 }
-            }
-        }
-
-        private void OnAdvancedFilterClick(object sender, RoutedEventArgs e)
-        {
-            if (_vm is null)
-            {
-                return;
-            }
-            ILocalizationProvider loc = DesktopLocalizationProvider.Instance;
-            List<AdvancedFilterColumnMeta> cols = _vm.LiveReportFilterEngine.Descriptors
-                .Where(d => d.IsFilterable)
-                .Select(d => new AdvancedFilterColumnMeta(d.ColumnKey, loc.Get(d.HeaderKey), d.DataType))
-                .ToList();
-            var dlg = new AdvancedFilterDialog(cols, _vm.LiveReportFilterEngine.AdvancedOrGroups, loc)
-            {
-                Owner = Window.GetWindow(this),
-            };
-            if (dlg.ShowDialog() == true)
-            {
-                _vm.LiveReportFilterEngine.SetAdvancedOrGroups(dlg.ResultGroups);
             }
         }
 

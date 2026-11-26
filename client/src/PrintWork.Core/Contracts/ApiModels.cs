@@ -584,6 +584,9 @@ namespace PrintWork.Core.Contracts
         [JsonPropertyName("notes")]
         public string? Notes { get; set; }
 
+        [JsonPropertyName("post_process_ids")]
+        public List<long> PostProcessIds { get; set; } = new();
+
         [JsonPropertyName("revision")]
         public long Revision { get; set; }
 
