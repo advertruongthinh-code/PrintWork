@@ -1891,8 +1891,15 @@ async fn real_tcp_server_health_and_login_roundtrip() {
     let login: Value = must(serde_json::from_str(body), "login JSON");
     let token = must_some(login["token"].as_str(), "login token");
     let deployment = must_some(login["deployment_id"].as_str(), "login deployment");
+    let mut websocket_nonce = [0; 16];
+    must(
+        getrandom::fill(&mut websocket_nonce),
+        "generate websocket nonce",
+    );
+    let websocket_key =
+        base64::Engine::encode(&base64::engine::general_purpose::STANDARD, websocket_nonce);
     let ws_request = format!(
-        "GET /api/events HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\nAuthorization: Bearer {token}\r\nX-PrintWork-Device-Id: pc-rip-01\r\nX-PrintWork-Client-Version: 1.0.0\r\nX-PrintWork-Deployment-Id: {deployment}\r\n\r\n"
+        "GET /api/events HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Key: {websocket_key}\r\nSec-WebSocket-Version: 13\r\nAuthorization: Bearer {token}\r\nX-PrintWork-Device-Id: pc-rip-01\r\nX-PrintWork-Client-Version: 1.0.0\r\nX-PrintWork-Deployment-Id: {deployment}\r\n\r\n"
     );
     let stream = must(tokio::net::TcpStream::connect(addr).await, "connect WS");
     let mut ws = BufReader::new(stream);
