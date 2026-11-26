@@ -26,7 +26,7 @@ Role được kiểm lại ở mỗi command, không chỉ lúc đăng nhập, v
 - Máy in và vật liệu lọc lẫn nhau: chọn máy in thì chỉ hiện vật liệu máy đó in được; chọn vật liệu trước thì chỉ hiện máy in phù hợp khổ và in được vật liệu đó. Đổi kích thước làm máy in không còn vừa khổ thì báo lỗi tại field.
 - Post-process là danh mục riêng, một lệnh chọn được nhiều mục.
 - Không có component; mỗi lệnh một file. Không tách kích thước từ tên file, không đọc metadata.
-- PrintWork không đọc nội dung hay metadata bên trong file (pixel, độ phân giải, dung lượng), nhưng theo dõi sự tồn tại của file trên thư mục `SanXuat` do từng máy cấu hình và tiếp nhận file từ Dropzone. Đường dẫn lưu tương đối so với gốc `SanXuat` (Văn phòng: `\\10.0.0.10\SanXuat`; Xưởng: `\\192.168.1.10\SanXuat`).
+- PrintWork không đọc nội dung hay metadata bên trong file (pixel, độ phân giải, dung lượng) để điền thông số đơn, nhưng theo dõi sự tồn tại của file trên thư mục `SanXuat` do từng máy cấu hình và tiếp nhận file từ Dropzone (riêng ảnh xem trước JPEG `<= 320 px` do sidecar cô lập tạo theo mục [Ảnh xem trước (Đợt 3)](#ảnh-xem-trước-đợt-3) bên dưới). Đường dẫn lưu tương đối so với gốc `SanXuat` (Văn phòng: `\\10.0.0.10\SanXuat`; Xưởng: `\\192.168.1.10\SanXuat`).
 - Server kiểm hình dạng đường dẫn: tương đối, không chứa `..`, đúng ba đoạn, đuôi file thuộc allowlist.
 - Phát hành bị chặn khi thiếu đường dẫn, chiều dài, chiều rộng hoặc số lượng; lỗi hiện tại field.
 - Phát hành ghi `published_at`; không có revision, mỗi lệnh chỉ phát hành một lần.
@@ -93,6 +93,7 @@ Role được kiểm lại ở mỗi command, không chỉ lúc đăng nhập, v
 - Thiết kế đặt file xuất in vào chia sẻ SMB `XuatFile` trên `DS923+` và tự quản lý, tự dọn dẹp thư mục này. PrintWork **không bao giờ xóa file gốc trong `XuatFile`**.
 - Quản lý và Điều phối viên duyệt trên SMB rồi **kéo thả nhiều file cùng lúc** vào ngăn Dropzone hoặc **nhấn để mở hộp thoại chọn nhiều file** từ `XuatFile` (hỗ trợ UNC lẫn ổ đĩa ánh xạ; chặn `#recycle`, `@eaDir` và file tạm).
 - Khay chờ Dropzone lưu danh sách dùng chung trên máy chủ và theo dõi tình trạng từng file (`Sẵn sàng`, `Đang ghi`, `Đã gắn nháp`, `Tồn quá 7 ngày`, `Không tìm thấy nữa`). Khi phát hành hoặc thay file, server `FICLONE` bản in vào `SanXuat/<YYYY-MM-DD>/` và gỡ mục khỏi khay chờ.
+- Giao diện Dropzone hỗ trợ hai chế độ xem `Chi tiết` (`Details`) và `Nội dung` (`Content`), chọn nhiều kiểu Explorer (`Ctrl+A`, giữ vùng chọn khi chuột phải), xác nhận khi thao tác `> 5` tệp, chặn tạo nháp quá `100` tệp mỗi lượt và tự chia đoạn `<= 100` tệp khi gỡ khỏi khay chờ.
 
 ## Ảnh xem trước (Đợt 3)
 

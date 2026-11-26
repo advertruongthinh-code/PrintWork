@@ -1,0 +1,209 @@
+<UserControl x:Class="PrintWork.Desktop.Controls.DropzoneExplorerView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:iconPacks="http://metro.mahapps.com/winfx/xaml/iconpacks"
+             xmlns:dd="urn:gong-wpf-dragdrop"
+             xmlns:res="clr-namespace:PrintWork.Desktop.Resources">
+    <UserControl.Resources>
+        <Style x:Key="DropzoneRowContainerStyle" TargetType="ListViewItem">
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="Foreground" Value="{DynamicResource InkPrimaryBrush}" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Margin" Value="0,0,0,2" />
+            <Setter Property="ToolTip">
+                <Setter.Value>
+                    <TextBlock>
+                        <Run Text="{Binding RelPath, Mode=OneWay}" />
+                        <LineBreak />
+                        <Run Text="{Binding ModifiedAtText, Mode=OneWay}" />
+                    </TextBlock>
+                </Setter.Value>
+            </Setter>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding IsAlertHighlighted}" Value="True">
+                    <Setter Property="Background" Value="{DynamicResource AlertRowBgBrush}" />
+                    <Setter Property="BorderBrush" Value="{DynamicResource StampAlertBrush}" />
+                </DataTrigger>
+                <Trigger Property="IsSelected" Value="True">
+                    <Setter Property="Background" Value="{DynamicResource SelectedRowBgBrush}" />
+                    <Setter Property="BorderBrush" Value="{DynamicResource StampAccentBrush}" />
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+
+        <DataTemplate x:Key="ContentModeItemTemplate">
+            <Border Height="48"
+                    Background="{DynamicResource PaperBgBrush}"
+                    BorderBrush="{DynamicResource BorderSubtleBrush}"
+                    BorderThickness="1"
+                    CornerRadius="6"
+                    Padding="6,4">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="38" />
+                        <ColumnDefinition Width="8" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="6" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <Border Grid.Column="0"
+                            Width="36"
+                            Height="36"
+                            Background="{DynamicResource StubSurfaceBrush}"
+                            BorderBrush="{DynamicResource BorderSubtleBrush}"
+                            BorderThickness="1"
+                            CornerRadius="4"
+                            ClipToBounds="True"
+                            VerticalAlignment="Center">
+                        <Grid>
+                            <iconPacks:PackIconLucide Kind="Image"
+                                                      Width="14"
+                                                      Height="14"
+                                                      Foreground="{DynamicResource InkMutedBrush}"
+                                                      HorizontalAlignment="Center"
+                                                      VerticalAlignment="Center" />
+                            <Image Stretch="UniformToFill"
+                                   RenderOptions.BitmapScalingMode="HighQuality"
+                                   Loaded="OnRowThumbnailImageLoaded"
+                                   Unloaded="OnRowThumbnailImageUnloaded"
+                                   DataContextChanged="OnRowThumbnailImageDataContextChanged" />
+                        </Grid>
+                    </Border>
+
+                    <StackPanel Grid.Column="2" VerticalAlignment="Center">
+                        <TextBlock Text="{Binding FileNameOnly}"
+                                   Foreground="{DynamicResource InkPrimaryBrush}"
+                                   FontWeight="SemiBold"
+                                   FontSize="11.5"
+                                   TextTrimming="CharacterEllipsis" />
+                        <TextBlock FontSize="10.5"
+                                   Foreground="{DynamicResource InkMutedBrush}"
+                                   TextTrimming="CharacterEllipsis"
+                                   Typography.NumeralAlignment="Tabular"
+                                   Margin="0,2,0,0">
+                            <Run Text="{Binding SizeText, Mode=OneWay}" />
+                            <Run Text=" · " />
+                            <Run Text="{Binding ModifiedAtText, Mode=OneWay}" />
+                        </TextBlock>
+                    </StackPanel>
+
+                    <Border Grid.Column="4"
+                            Style="{StaticResource ToneChipBorderStyle}"
+                            Tag="{Binding StateTone}"
+                            VerticalAlignment="Center">
+                        <TextBlock Text="{Binding StateText}"
+                                   Style="{StaticResource ToneChipTextStyle}"
+                                   Tag="{Binding StateTone}" />
+                    </Border>
+                </Grid>
+            </Border>
+        </DataTemplate>
+
+        <DataTemplate x:Key="DetailsNameCellTemplate">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="20" />
+                    <ColumnDefinition Width="4" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <Grid Grid.Column="0" Width="18" Height="18" VerticalAlignment="Center">
+                    <iconPacks:PackIconLucide Kind="Image"
+                                              Width="12"
+                                              Height="12"
+                                              Foreground="{DynamicResource InkMutedBrush}"
+                                              HorizontalAlignment="Center"
+                                              VerticalAlignment="Center" />
+                    <Image Width="18"
+                           Height="18"
+                           Stretch="UniformToFill"
+                           Loaded="OnRowThumbnailImageLoaded"
+                           Unloaded="OnRowThumbnailImageUnloaded"
+                           DataContextChanged="OnRowThumbnailImageDataContextChanged" />
+                </Grid>
+                <TextBlock Grid.Column="2"
+                           Text="{Binding FileNameOnly}"
+                           FontSize="11.5"
+                           FontWeight="Medium"
+                           TextTrimming="CharacterEllipsis"
+                           VerticalAlignment="Center" />
+            </Grid>
+        </DataTemplate>
+    </UserControl.Resources>
+
+    <DockPanel>
+        <!-- View Mode Switcher (Details | Content) -->
+        <StackPanel DockPanel.Dock="Top"
+                    Orientation="Horizontal"
+                    HorizontalAlignment="Right"
+                    Margin="0,0,0,6">
+            <ToggleButton x:Name="DetailsModeBtn"
+                          Style="{StaticResource QuickChipToggle}"
+                          IsChecked="True"
+                          Click="OnDetailsModeClick"
+                          Padding="8,3"
+                          MinHeight="24"
+                          Margin="0,0,4,0"
+                          ToolTip="{res:Loc Key=Dropzone_ViewDetails}"
+                          AutomationProperties.Name="{res:Loc Key=Dropzone_ViewDetails}">
+                <StackPanel Orientation="Horizontal">
+                    <iconPacks:PackIconLucide Kind="List" Width="12" Height="12" Margin="0,0,4,0" VerticalAlignment="Center" />
+                    <TextBlock Text="{res:Loc Key=Dropzone_ViewDetails}" FontSize="11" VerticalAlignment="Center" />
+                </StackPanel>
+            </ToggleButton>
+            <ToggleButton x:Name="ContentModeBtn"
+                          Style="{StaticResource QuickChipToggle}"
+                          IsChecked="False"
+                          Click="OnContentModeClick"
+                          Padding="8,3"
+                          MinHeight="24"
+                          ToolTip="{res:Loc Key=Dropzone_ViewContent}"
+                          AutomationProperties.Name="{res:Loc Key=Dropzone_ViewContent}">
+                <StackPanel Orientation="Horizontal">
+                    <iconPacks:PackIconLucide Kind="LayoutList" Width="12" Height="12" Margin="0,0,4,0" VerticalAlignment="Center" />
+                    <TextBlock Text="{res:Loc Key=Dropzone_ViewContent}" FontSize="11" VerticalAlignment="Center" />
+                </StackPanel>
+            </ToggleButton>
+        </StackPanel>
+
+        <Grid>
+            <ListView x:Name="ExplorerListView"
+                      ItemsSource="{Binding DropzoneFiles}"
+                      ItemContainerStyle="{StaticResource DropzoneRowContainerStyle}"
+                      Foreground="{DynamicResource InkPrimaryBrush}"
+                      Background="Transparent"
+                      BorderThickness="0"
+                      SelectionMode="Extended"
+                      ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                      VirtualizingPanel.IsVirtualizing="True"
+                      VirtualizingPanel.VirtualizationMode="Recycling"
+                      dd:DragDrop.IsDragSource="True"
+                      dd:DragDrop.UseDefaultDragAdorner="True"
+                      SelectionChanged="OnExplorerSelectionChanged"
+                      PreviewKeyDown="OnExplorerPreviewKeyDown"
+                      PreviewMouseRightButtonDown="OnExplorerPreviewMouseRightButtonDown">
+                <ListView.ContextMenu>
+                    <ContextMenu x:Name="ExplorerContextMenu" Opened="OnContextMenuOpened">
+                        <MenuItem x:Name="CtxCreateDraftItem" Click="OnCtxCreateDraftClick" />
+                        <MenuItem x:Name="CtxRemoveItem"
+                                  Foreground="{DynamicResource StampAlertBrush}"
+                                  Click="OnCtxRemoveClick" />
+                    </ContextMenu>
+                </ListView.ContextMenu>
+            </ListView>
+
+            <TextBlock Text="{res:Loc Key=Dropzone_Empty}"
+                       Visibility="{Binding HasDropzoneFiles, Converter={StaticResource InvBoolToVis}}"
+                       Foreground="{DynamicResource InkMutedBrush}"
+                       FontSize="12"
+                       TextWrapping="Wrap"
+                       HorizontalAlignment="Center"
+                       VerticalAlignment="Center"
+                       TextAlignment="Center"
+                       Margin="12" />
+        </Grid>
+    </DockPanel>
+</UserControl>

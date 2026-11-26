@@ -1,5 +1,5 @@
 [workspace]
-members = ["server"]
+members = ["server", "crates/printwork-thumbs"]
 resolver = "3"
 
 [workspace.package]

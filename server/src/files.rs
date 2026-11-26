@@ -35,6 +35,8 @@ pub struct DropzoneFileItem {
     pub attached_order_code: Option<String>,
     pub added_at: i64,
     pub added_by_display_name: String,
+    #[serde(default)]
+    pub thumb_key: Option<String>,
 }
 
 pub trait FileBackend: Send + Sync {
@@ -452,6 +454,7 @@ impl DropzoneScanner {
                 attached_order_code,
                 added_at: item.added_at,
                 added_by_display_name: item.added_by_display_name.clone(),
+                thumb_key: None,
             });
         }
         guard.retain(|k, _| active_paths.contains(k));

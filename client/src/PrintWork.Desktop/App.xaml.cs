@@ -46,6 +46,9 @@ namespace PrintWork.Desktop
         private UpdateService? _updateService;
         private SseEventListener? _eventListener;
         private ILocalSmbProbe? _smbProbe;
+        private PrintWork.Desktop.Services.WpfThumbnailImageCache? _thumbImageCache;
+        private ThumbnailByteCacheService? _thumbByteCache;
+        private ThumbnailFetchScheduler? _thumbScheduler;
 
         protected override void OnStartup(StartupEventArgs e)
         {
@@ -104,6 +107,9 @@ namespace PrintWork.Desktop
             _updateService = new UpdateService(_apiClient, _configStore);
             _smbProbe = new LocalSmbProbe(_configStore, () => _apiClient?.Routes.State.ActiveDataEndpoint);
             _eventListener = new SseEventListener(_configStore, _apiClient);
+            _thumbByteCache = new ThumbnailByteCacheService(_configStore);
+            _thumbScheduler = new ThumbnailFetchScheduler(new ApiClientThumbnailTransport(_apiClient), _thumbByteCache);
+            _thumbImageCache = new PrintWork.Desktop.Services.WpfThumbnailImageCache();
 
             _apiClient.UpgradeRequired += (_, _) => Dispatcher.BeginInvoke(new Action(() => OpenUpdateGate(null)));
             _eventListener.UpgradeRequired += (_, _) => Dispatcher.BeginInvoke(new Action(() => OpenUpdateGate(null)));
@@ -121,6 +127,8 @@ namespace PrintWork.Desktop
                 StopWakeListener();
                 _apiClient?.SetBearerToken(null);
                 _eventListener?.Dispose();
+                _thumbScheduler?.Dispose();
+                _thumbImageCache?.Clear();
                 _apiClient?.Dispose();
                 _trayIcon?.Dispose();
             }
@@ -417,6 +425,8 @@ namespace PrintWork.Desktop
 
         private void UseSession(RememberedSession session, bool rememberLogin, bool startMinimized)
         {
+            _thumbImageCache?.Clear();
+            _thumbScheduler?.ResetScope(session.DeploymentId, session.CanonicalUsername);
             _currentSession = session;
             _currentSessionId = session.SessionId;
             SetRememberLogin(rememberLogin);
@@ -496,7 +506,7 @@ namespace PrintWork.Desktop
                 if (string.Equals(actor.RoleCode, "operator", StringComparison.Ordinal))
                 {
                     var vm = new WorkshopShellViewModel(_apiClient, _configStore, _smbProbe, loc, deploymentId: _currentSession?.DeploymentId);
-                    var win = new WorkshopShellWindow(vm, _apiClient, _configStore, _eventListener, this, LogoutToLogin);
+                    var win = new WorkshopShellWindow(vm, _apiClient, _configStore, _eventListener, this, LogoutToLogin, _thumbScheduler, _thumbImageCache);
                     SwapActiveWindow(win, showWindow: !startMinimized || _wakeRequested);
                     await vm.InitializeAsync(actor, win.WorkCancellation);
                     if (!win.WorkCancellation.IsCancellationRequested)
@@ -507,7 +517,7 @@ namespace PrintWork.Desktop
                 else
                 {
                     var vm = new OfficeShellViewModel(_apiClient, _configStore, _smbProbe, loc);
-                    var win = new OfficeShellWindow(vm, _apiClient, _configStore, _eventListener, this, LogoutToLogin);
+                    var win = new OfficeShellWindow(vm, _apiClient, _configStore, _eventListener, this, LogoutToLogin, _thumbScheduler, _thumbImageCache);
                     SwapActiveWindow(win, showWindow: !startMinimized || _wakeRequested);
                     await vm.InitializeAsync(actor);
                     _eventListener.Start();
@@ -582,6 +592,8 @@ namespace PrintWork.Desktop
 
         private void ClearCurrentLogin()
         {
+            _thumbScheduler?.ResetScope(null, null);
+            _thumbImageCache?.Clear();
             if (_activeWindow is WorkshopShellWindow workshop)
             {
                 workshop.CancelPendingWork();

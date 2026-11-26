@@ -10,3 +10,4 @@ pub mod files;
 pub mod nas_probe;
 pub mod reports;
 pub mod routes;
+pub mod thumbs;

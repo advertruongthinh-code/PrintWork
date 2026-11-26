@@ -14,6 +14,7 @@ using PrintWork.Core.Contracts;
 using PrintWork.Core.Services;
 using PrintWork.Core.ViewModels;
 using PrintWork.Desktop.Resources;
+using PrintWork.Desktop.Services;
 using PrintWork.Desktop.Themes;
 using PrintWork.Desktop.Views;
 
@@ -34,6 +35,9 @@ namespace PrintWork.Desktop
                 using var handler = new SmokeHttpHandler();
                 using var api = new ApiClient(store, "1.0.0-rc.1", handler);
                 using var events = new SseEventListener(store, api, handler);
+                var thumbByteCache = new ThumbnailByteCacheService(store);
+                using var thumbScheduler = new ThumbnailFetchScheduler(new ApiClientThumbnailTransport(api), thumbByteCache);
+                var thumbImageCache = new WpfThumbnailImageCache();
                 var updateSvc = new UpdateService(api, store);
                 var smb = new SmokeSmbProbe();
                 ILocalizationProvider loc = DesktopLocalizationProvider.Instance;
@@ -69,14 +73,30 @@ namespace PrintWork.Desktop
                     WaitWithPump(officeVm.SelectOrderAsync(officeVm.Orders[0]));
                 }
 
-                var officeWin = new OfficeShellWindow(officeVm, api, store, events, app, () => Task.CompletedTask)
+                var officeWin = new OfficeShellWindow(officeVm, api, store, events, app, () => Task.CompletedTask, thumbScheduler, thumbImageCache)
                 {
                     Width = 1280,
                     Height = 984,
                 };
                 ShowOffscreen(officeWin);
                 PumpUi();
+                WaitMsWithPump(200);
                 SaveWindowPng(officeWin, Path.Combine(outDir, "office-orders-light.png"));
+
+                officeVm.IsDropzoneOpen = true;
+                officeVm.DropzoneViewMode = DropzoneViewMode.Content;
+                PumpUi();
+                WaitMsWithPump(200);
+                SaveWindowPng(officeWin, Path.Combine(outDir, "dropzone-content-light.png"));
+
+                ThemeManager.ApplyTheme(ThemeMode.Dark);
+                PumpUi();
+                SaveWindowPng(officeWin, Path.Combine(outDir, "dropzone-content-dark.png"));
+
+                ThemeManager.ApplyTheme(ThemeMode.Light);
+                officeVm.DropzoneViewMode = DropzoneViewMode.Details;
+                officeVm.IsDropzoneOpen = false;
+                PumpUi();
 
                 TabControl tabs = FindVisualChildByName<TabControl>(officeWin, "OfficeMainTabs")
                     ?? throw new InvalidOperationException("OfficeMainTabs control not found in OfficeShellWindow.");
@@ -170,9 +190,10 @@ namespace PrintWork.Desktop
                     WaitWithPump(wsVm.SelectOrderAndMarkSeenAsync(wsVm.Orders[0]));
                 }
 
-                var wsWin = new WorkshopShellWindow(wsVm, api, store, events, app, () => Task.CompletedTask);
+                var wsWin = new WorkshopShellWindow(wsVm, api, store, events, app, () => Task.CompletedTask, thumbScheduler, thumbImageCache);
                 ShowOffscreen(wsWin);
                 PumpUi();
+                WaitMsWithPump(200);
                 SaveWindowPng(wsWin, Path.Combine(outDir, "workshop-light.png"));
 
                 ThemeManager.ApplyTheme(ThemeMode.Dark);
@@ -243,6 +264,19 @@ namespace PrintWork.Desktop
                 TaskScheduler.Default);
             Dispatcher.PushFrame(frame);
             task.GetAwaiter().GetResult();
+        }
+
+        private static void WaitMsWithPump(int ms)
+        {
+            var frame = new DispatcherFrame();
+            var timer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(ms) };
+            timer.Tick += (_, _) =>
+            {
+                timer.Stop();
+                frame.Continue = false;
+            };
+            timer.Start();
+            Dispatcher.PushFrame(frame);
         }
 
         private static void PumpUi()
@@ -319,6 +353,7 @@ namespace PrintWork.Desktop
             private const string Order105Json = "{\"id\":105,\"code\":\"PW-2026-000105\",\"customer_name\":\"Sieu thi Thanh Cong\",\"assignee_username\":\"dieuphoi01\",\"assignee_display_name\":\"Dieu phoi 01\",\"performer_username\":\"tho02\",\"performer_display_name\":\"Tho In 02\",\"received_date\":\"2026-11-23\",\"printer_id\":1,\"printer_code\":\"TAIMES\",\"printer_name\":\"Taimes C8 3.2m\",\"material_id\":10,\"material_name\":\"Hiflex 3.2m\",\"width_mm\":3000,\"height_mm\":4000,\"quantity\":3,\"area_mm2\":36000000,\"dim_unit\":\"m\",\"area_unit\":\"m2\",\"path_source_type\":\"dropzone\",\"file_rel_path\":\"2026-11-23/PW-2026-000105_v1_pano.tif\",\"file_version\":1,\"published_at\":1795300150000,\"file_published_at\":1795300150000,\"done_at\":1795300300000,\"status\":\"done\",\"seen_at\":1795300250000,\"post_process_ids\":[20],\"revision\":2,\"created_at\":1795300150000,\"updated_at\":1795300300000,\"nas_status\":{\"ds923\":\"ready\",\"ds918\":\"ready\"}}";
 
             private readonly bool _isCoordinator;
+            private readonly byte[] _jpegBytes = BuildSampleJpeg();
 
             public SmokeHttpHandler(bool isCoordinator = false)
             {
@@ -327,10 +362,40 @@ namespace PrintWork.Desktop
 
             public int ForbiddenAdminCount { get; private set; }
 
+            private static byte[] BuildSampleJpeg()
+            {
+                var dv = new DrawingVisual();
+                using (DrawingContext dc = dv.RenderOpen())
+                {
+                    dc.DrawRectangle(new SolidColorBrush(Color.FromRgb(236, 244, 252)), null, new Rect(0, 0, 320, 200));
+                    dc.DrawRectangle(new SolidColorBrush(Color.FromRgb(29, 78, 216)), null, new Rect(18, 20, 120, 72));
+                    dc.DrawRectangle(new SolidColorBrush(Color.FromRgb(16, 185, 129)), null, new Rect(154, 20, 148, 72));
+                    dc.DrawRectangle(new SolidColorBrush(Color.FromRgb(245, 158, 11)), null, new Rect(18, 108, 284, 72));
+                }
+                var rtb = new RenderTargetBitmap(320, 200, 96, 96, PixelFormats.Pbgra32);
+                rtb.Render(dv);
+                var enc = new JpegBitmapEncoder { QualityLevel = 80 };
+                enc.Frames.Add(BitmapFrame.Create(rtb));
+                using var ms = new MemoryStream();
+                enc.Save(ms);
+                return ms.ToArray();
+            }
+
             protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
             {
                 string path = request.RequestUri?.AbsolutePath ?? "/";
                 string query = request.RequestUri?.Query ?? string.Empty;
+
+                if (path == "/api/dropzone/files/thumbnail" ||
+                    (path.StartsWith("/api/orders/", StringComparison.Ordinal) && path.EndsWith("/thumbnail", StringComparison.Ordinal)))
+                {
+                    var imgResp = new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new ByteArrayContent(_jpegBytes),
+                    };
+                    imgResp.Content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("image/jpeg");
+                    return Task.FromResult(imgResp);
+                }
 
                 if (_isCoordinator && path.StartsWith("/api/admin/", StringComparison.Ordinal))
                 {
@@ -352,12 +417,12 @@ namespace PrintWork.Desktop
                     {
                         "/api/health" => "{\"deployment_id\":\"" + FixtureDeploymentId + "\"}",
                         "/api/version" => "{\"latest_version\":\"1.0.0\",\"min_supported_version\":\"1.0.0-rc.1\",\"filename\":\"PrintWork-Setup-1.0.0-x64.exe\",\"download_url\":\"/api/updates/PrintWork-Setup-1.0.0-x64.exe\",\"sha256\":\"" + new string('a', 64) + "\",\"signature\":\"SIG\",\"release_notes\":\"Demo\"}",
-                        "/api/dropzone/files" => "{\"items\":[{\"rel_path\":\"Taimes/banner_tet_2026.tif\",\"size_bytes\":52428800,\"modified_at\":1795300000000,\"state\":\"ready\",\"attached_order_code\":null},{\"rel_path\":\"Wit/standee_khai_truong.tif\",\"size_bytes\":18874368,\"modified_at\":1795290000000,\"state\":\"stale_gt_7d\",\"attached_order_code\":null},{\"rel_path\":\"ThietKe01/deleted_by_designer.tif\",\"size_bytes\":0,\"modified_at\":0,\"state\":\"missing\",\"attached_order_code\":null}]}",
+                        "/api/dropzone/files" => "{\"items\":[{\"rel_path\":\"Taimes/banner_tet_2026.tif\",\"size_bytes\":52428800,\"modified_at\":1795300000000,\"state\":\"ready\",\"attached_order_code\":null,\"thumb_key\":\"dz_smoke_01\"},{\"rel_path\":\"Wit/standee_khai_truong.tif\",\"size_bytes\":18874368,\"modified_at\":1795290000000,\"state\":\"stale_gt_7d\",\"attached_order_code\":null,\"thumb_key\":\"dz_smoke_02\"},{\"rel_path\":\"ThietKe01/deleted_by_designer.tif\",\"size_bytes\":0,\"modified_at\":0,\"state\":\"missing\",\"attached_order_code\":null}]}",
                         "/api/catalogs/printers" => "{\"items\":[{\"id\":1,\"code\":\"TAIMES\",\"name\":\"Taimes C8 3.2m\",\"max_width_mm\":3200,\"active\":true,\"sort_order\":1},{\"id\":2,\"code\":\"WIT\",\"name\":\"WitColor 1.6m\",\"max_width_mm\":1600,\"active\":true,\"sort_order\":2}]}",
                         "/api/catalogs/materials" => "{\"items\":[{\"id\":10,\"name\":\"Hiflex 3.2m\",\"active\":true,\"sort_order\":1},{\"id\":11,\"name\":\"Decal PP\",\"active\":true,\"sort_order\":2}]}",
                         "/api/catalogs/post-processes" => "{\"items\":[{\"id\":20,\"name\":\"Can mang\",\"active\":true,\"sort_order\":1},{\"id\":21,\"name\":\"Dong khoen\",\"active\":true,\"sort_order\":2}]}",
-                        "/api/orders" => "{\"items\":[{\"id\":101,\"code\":\"PW-2026-000101\",\"customer_name\":\"Cong ty Truong Thinh\",\"assignee_username\":\"dieuphoi01\",\"assignee_display_name\":\"Dieu phoi 01\",\"performer_username\":\"tho01\",\"performer_display_name\":\"Tho In 01\",\"received_date\":\"2026-11-23\",\"printer_id\":1,\"printer_code\":\"TAIMES\",\"printer_name\":\"Taimes C8 3.2m\",\"material_id\":10,\"material_name\":\"Hiflex 3.2m\",\"width_mm\":3000,\"height_mm\":2000,\"quantity\":4,\"area_mm2\":24000000,\"dim_unit\":\"m\",\"area_unit\":\"m2\",\"path_source_type\":\"dropzone\",\"file_rel_path\":\"2026-11-23/PW-2026-000101_v1_banner.tif\",\"file_version\":1,\"published_at\":1795300000000,\"file_published_at\":1795300000000,\"status\":\"pending\",\"seen_at\":null,\"revision\":2,\"created_at\":1795300000000,\"updated_at\":1795300000000,\"nas_status\":{\"ds923\":\"ready\",\"ds918\":\"ready\"}}," + Order102Json + ",{\"id\":103,\"code\":\"PW-2026-000103\",\"customer_name\":\"Noi that Minh Phat\",\"assignee_username\":\"dieuphoi02\",\"assignee_display_name\":\"Dieu phoi 02\",\"performer_username\":\"tho02\",\"performer_display_name\":\"Tho In 02\",\"received_date\":\"2026-11-23\",\"printer_id\":1,\"printer_code\":\"TAIMES\",\"printer_name\":\"Taimes C8 3.2m\",\"material_id\":10,\"material_name\":\"Hiflex 3.2m\",\"width_mm\":2500,\"height_mm\":4000,\"quantity\":3,\"area_mm2\":30000000,\"dim_unit\":\"m\",\"area_unit\":\"m2\",\"path_source_type\":\"dropzone\",\"file_rel_path\":\"2026-11-23/PW-2026-000103_v2_backdrop.tif\",\"file_version\":2,\"published_at\":1795300150000,\"file_published_at\":1795300150000,\"status\":\"pending\",\"seen_at\":1795300180000,\"revision\":4,\"created_at\":1795300150000,\"updated_at\":1795300180000,\"nas_status\":{\"ds923\":\"ready\",\"ds918\":\"ready\"}},{\"id\":104,\"code\":\"PW-2026-000104\",\"customer_name\":\"Nha hang Bien Xanh\",\"assignee_username\":\"dieuphoi01\",\"assignee_display_name\":\"Dieu phoi 01\",\"performer_username\":\"tho03\",\"performer_display_name\":\"Tho In 03\",\"received_date\":\"2026-11-23\",\"printer_id\":2,\"printer_code\":\"WIT\",\"printer_name\":\"WitColor 1.6m\",\"material_id\":11,\"material_name\":\"Decal PP\",\"width_mm\":1200,\"height_mm\":2000,\"quantity\":2,\"area_mm2\":4800000,\"dim_unit\":\"cm\",\"area_unit\":\"m2\",\"path_source_type\":\"dropzone\",\"file_rel_path\":null,\"file_version\":0,\"published_at\":null,\"file_published_at\":null,\"status\":\"pending\",\"seen_at\":null,\"revision\":1,\"created_at\":1795300200000,\"updated_at\":1795300200000,\"nas_status\":{\"ds923\":\"in_dropzone\",\"ds918\":\"in_dropzone\"}}," + Order105Json + "],\"next_cursor\":null}",
-                        "/api/orders/101" => "{\"order\":{\"id\":101,\"code\":\"PW-2026-000101\",\"customer_name\":\"Cong ty Truong Thinh\",\"assignee_username\":\"dieuphoi01\",\"assignee_display_name\":\"Dieu phoi 01\",\"performer_username\":\"tho01\",\"performer_display_name\":\"Tho In 01\",\"received_date\":\"2026-11-23\",\"printer_id\":1,\"printer_code\":\"TAIMES\",\"printer_name\":\"Taimes C8 3.2m\",\"material_id\":10,\"material_name\":\"Hiflex 3.2m\",\"width_mm\":3000,\"height_mm\":2000,\"quantity\":4,\"area_mm2\":24000000,\"dim_unit\":\"m\",\"area_unit\":\"m2\",\"path_source_type\":\"dropzone\",\"file_rel_path\":\"2026-11-23/PW-2026-000101_v1_banner.tif\",\"file_version\":1,\"published_at\":1795300000000,\"file_published_at\":1795300000000,\"status\":\"pending\",\"seen_at\":null,\"revision\":2,\"created_at\":1795300000000,\"updated_at\":1795300000000},\"post_process_ids\":[20],\"file_versions\":[{\"version_no\":1,\"file_name\":\"banner_tet.tif\",\"file_rel_path\":\"2026-11-23/PW-2026-000101_v1_banner.tif\",\"published_at\":1795300000000,\"published_by_display_name\":\"Dieu phoi 01\"}],\"events\":[{\"event_type\":\"published\",\"actor_display_name\":\"Dieu phoi 01\",\"created_at\":1795300000000}],\"nas_status\":{\"ds923\":\"ready\",\"ds918\":\"ready\"}}",
+                        "/api/orders" => "{\"items\":[{\"id\":101,\"code\":\"PW-2026-000101\",\"customer_name\":\"Cong ty Truong Thinh\",\"assignee_username\":\"dieuphoi01\",\"assignee_display_name\":\"Dieu phoi 01\",\"performer_username\":\"tho01\",\"performer_display_name\":\"Tho In 01\",\"received_date\":\"2026-11-23\",\"printer_id\":1,\"printer_code\":\"TAIMES\",\"printer_name\":\"Taimes C8 3.2m\",\"material_id\":10,\"material_name\":\"Hiflex 3.2m\",\"width_mm\":3000,\"height_mm\":2000,\"quantity\":4,\"area_mm2\":24000000,\"dim_unit\":\"m\",\"area_unit\":\"m2\",\"path_source_type\":\"dropzone\",\"file_rel_path\":\"2026-11-23/PW-2026-000101_v1_banner.tif\",\"file_version\":1,\"published_at\":1795300000000,\"file_published_at\":1795300000000,\"status\":\"pending\",\"seen_at\":null,\"revision\":2,\"created_at\":1795300000000,\"updated_at\":1795300000000,\"thumb_key\":\"ord_101_v1_smoke\",\"nas_status\":{\"ds923\":\"ready\",\"ds918\":\"ready\"}}," + Order102Json + ",{\"id\":103,\"code\":\"PW-2026-000103\",\"customer_name\":\"Noi that Minh Phat\",\"assignee_username\":\"dieuphoi02\",\"assignee_display_name\":\"Dieu phoi 02\",\"performer_username\":\"tho02\",\"performer_display_name\":\"Tho In 02\",\"received_date\":\"2026-11-23\",\"printer_id\":1,\"printer_code\":\"TAIMES\",\"printer_name\":\"Taimes C8 3.2m\",\"material_id\":10,\"material_name\":\"Hiflex 3.2m\",\"width_mm\":2500,\"height_mm\":4000,\"quantity\":3,\"area_mm2\":30000000,\"dim_unit\":\"m\",\"area_unit\":\"m2\",\"path_source_type\":\"dropzone\",\"file_rel_path\":\"2026-11-23/PW-2026-000103_v2_backdrop.tif\",\"file_version\":2,\"published_at\":1795300150000,\"file_published_at\":1795300150000,\"status\":\"pending\",\"seen_at\":1795300180000,\"revision\":4,\"created_at\":1795300150000,\"updated_at\":1795300180000,\"nas_status\":{\"ds923\":\"ready\",\"ds918\":\"ready\"}},{\"id\":104,\"code\":\"PW-2026-000104\",\"customer_name\":\"Nha hang Bien Xanh\",\"assignee_username\":\"dieuphoi01\",\"assignee_display_name\":\"Dieu phoi 01\",\"performer_username\":\"tho03\",\"performer_display_name\":\"Tho In 03\",\"received_date\":\"2026-11-23\",\"printer_id\":2,\"printer_code\":\"WIT\",\"printer_name\":\"WitColor 1.6m\",\"material_id\":11,\"material_name\":\"Decal PP\",\"width_mm\":1200,\"height_mm\":2000,\"quantity\":2,\"area_mm2\":4800000,\"dim_unit\":\"cm\",\"area_unit\":\"m2\",\"path_source_type\":\"dropzone\",\"file_rel_path\":null,\"file_version\":0,\"published_at\":null,\"file_published_at\":null,\"status\":\"pending\",\"seen_at\":null,\"revision\":1,\"created_at\":1795300200000,\"updated_at\":1795300200000,\"nas_status\":{\"ds923\":\"in_dropzone\",\"ds918\":\"in_dropzone\"}}," + Order105Json + "],\"next_cursor\":null}",
+                        "/api/orders/101" => "{\"order\":{\"id\":101,\"code\":\"PW-2026-000101\",\"customer_name\":\"Cong ty Truong Thinh\",\"assignee_username\":\"dieuphoi01\",\"assignee_display_name\":\"Dieu phoi 01\",\"performer_username\":\"tho01\",\"performer_display_name\":\"Tho In 01\",\"received_date\":\"2026-11-23\",\"printer_id\":1,\"printer_code\":\"TAIMES\",\"printer_name\":\"Taimes C8 3.2m\",\"material_id\":10,\"material_name\":\"Hiflex 3.2m\",\"width_mm\":3000,\"height_mm\":2000,\"quantity\":4,\"area_mm2\":24000000,\"dim_unit\":\"m\",\"area_unit\":\"m2\",\"path_source_type\":\"dropzone\",\"file_rel_path\":\"2026-11-23/PW-2026-000101_v1_banner.tif\",\"file_version\":1,\"published_at\":1795300000000,\"file_published_at\":1795300000000,\"status\":\"pending\",\"seen_at\":null,\"revision\":2,\"created_at\":1795300000000,\"updated_at\":1795300000000,\"thumb_key\":\"ord_101_v1_smoke\"},\"post_process_ids\":[20],\"file_versions\":[{\"version_no\":1,\"file_name\":\"banner_tet.tif\",\"file_rel_path\":\"2026-11-23/PW-2026-000101_v1_banner.tif\",\"published_at\":1795300000000,\"published_by_display_name\":\"Dieu phoi 01\",\"thumb_key\":\"ord_101_v1_smoke\"}],\"events\":[{\"event_type\":\"published\",\"actor_display_name\":\"Dieu phoi 01\",\"created_at\":1795300000000}],\"nas_status\":{\"ds923\":\"ready\",\"ds918\":\"ready\"}}",
                         "/api/orders/102" => "{\"order\":" + Order102Json + ",\"post_process_ids\":[20,21],\"file_versions\":[{\"version_no\":1,\"file_name\":\"standee.tif\",\"file_rel_path\":\"2026-11-23/PW-2026-000102_v1_standee.tif\",\"published_at\":1795300100000,\"published_by_display_name\":\"Dieu phoi 01\"}],\"events\":[],\"nas_status\":{\"ds923\":\"ready\",\"ds918\":\"syncing\"}}",
                         "/api/orders/105" => "{\"order\":" + Order105Json + ",\"post_process_ids\":[20],\"file_versions\":[{\"version_no\":1,\"file_name\":\"pano.tif\",\"file_rel_path\":\"2026-11-23/PW-2026-000105_v1_pano.tif\",\"published_at\":1795300150000,\"published_by_display_name\":\"Dieu phoi 01\"}],\"events\":[],\"nas_status\":{\"ds923\":\"ready\",\"ds918\":\"ready\"}}",
                         "/api/orders/101/seen" => "{\"order_id\":101,\"file_version\":1,\"seen_at\":1795300500000,\"revision\":2,\"ignored_stale\":false,\"newly_marked\":true}",

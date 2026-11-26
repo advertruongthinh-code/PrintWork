@@ -513,98 +513,7 @@
                                 </Button>
                             </Grid>
 
-                            <Grid>
-                                <ListBox x:Name="DropzoneFilesList"
-                                         ItemsSource="{Binding DropzoneFiles}"
-                                         Foreground="{DynamicResource InkPrimaryBrush}"
-                                         Background="Transparent"
-                                         BorderThickness="0"
-                                         SelectionMode="Extended"
-                                         ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                                         VirtualizingPanel.IsVirtualizing="True"
-                                         VirtualizingPanel.VirtualizationMode="Recycling"
-                                         dd:DragDrop.IsDragSource="True"
-                                         dd:DragDrop.UseDefaultDragAdorner="True">
-                                    <ListBox.ItemContainerStyle>
-                                        <Style TargetType="ListBoxItem">
-                                            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-                                            <Setter Property="Foreground" Value="{DynamicResource InkPrimaryBrush}" />
-                                            <Setter Property="Padding" Value="0" />
-                                            <Setter Property="Margin" Value="0,0,0,6" />
-                                            <Setter Property="Background" Value="Transparent" />
-                                            <Setter Property="BorderThickness" Value="0" />
-                                            <Setter Property="Template">
-                                                <Setter.Value>
-                                                    <ControlTemplate TargetType="ListBoxItem">
-                                                        <ContentPresenter />
-                                                    </ControlTemplate>
-                                                </Setter.Value>
-                                            </Setter>
-                                        </Style>
-                                    </ListBox.ItemContainerStyle>
-                                    <ListBox.ItemTemplate>
-                                        <DataTemplate>
-                                            <Border x:Name="CardBorder"
-                                                    Background="{DynamicResource PaperBgBrush}"
-                                                    BorderBrush="{DynamicResource BorderSubtleBrush}"
-                                                    BorderThickness="1"
-                                                    CornerRadius="6"
-                                                    Padding="8,7"
-                                                    ToolTip="{Binding RelPath}">
-                                                <Grid>
-                                                    <Grid.ColumnDefinitions>
-                                                        <ColumnDefinition Width="Auto" />
-                                                        <ColumnDefinition Width="*" />
-                                                    </Grid.ColumnDefinitions>
-                                                    <CheckBox Grid.Column="0"
-                                                              IsChecked="{Binding IsSelected, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                                              VerticalAlignment="Top"
-                                                              Margin="0,2,8,0" />
-                                                    <StackPanel Grid.Column="1">
-                                                        <TextBlock Text="{Binding FileNameOnly}"
-                                                                   Foreground="{DynamicResource InkPrimaryBrush}"
-                                                                   FontWeight="SemiBold"
-                                                                   FontSize="12"
-                                                                   TextTrimming="CharacterEllipsis" />
-                                                        <TextBlock Text="{Binding FolderPrefix}"
-                                                                   FontSize="11"
-                                                                   Foreground="{DynamicResource InkMutedBrush}"
-                                                                   TextTrimming="CharacterEllipsis"
-                                                                   Margin="0,1,0,4" />
-                                                        <DockPanel>
-                                                            <TextBlock DockPanel.Dock="Right"
-                                                                       Text="{Binding SizeText}"
-                                                                       FontSize="11"
-                                                                       Foreground="{DynamicResource InkMutedBrush}"
-                                                                       VerticalAlignment="Center"
-                                                                       Typography.NumeralAlignment="Tabular" />
-                                                            <Border Style="{StaticResource ToneChipBorderStyle}" Tag="{Binding StateTone}">
-                                                                <TextBlock Text="{Binding StateText}" Style="{StaticResource ToneChipTextStyle}" Tag="{Binding StateTone}" />
-                                                            </Border>
-                                                        </DockPanel>
-                                                    </StackPanel>
-                                                </Grid>
-                                            </Border>
-                                            <DataTemplate.Triggers>
-                                                <DataTrigger Binding="{Binding IsAlertHighlighted}" Value="True">
-                                                    <Setter TargetName="CardBorder" Property="Background" Value="{DynamicResource AlertRowBgBrush}" />
-                                                    <Setter TargetName="CardBorder" Property="BorderBrush" Value="{DynamicResource StampAlertBrush}" />
-                                                </DataTrigger>
-                                            </DataTemplate.Triggers>
-                                        </DataTemplate>
-                                    </ListBox.ItemTemplate>
-                                </ListBox>
-
-                                <TextBlock Text="{res:Loc Key=Dropzone_Empty}"
-                                           Visibility="{Binding HasDropzoneFiles, Converter={StaticResource InvBoolToVis}}"
-                                           Foreground="{DynamicResource InkMutedBrush}"
-                                           FontSize="12"
-                                           TextWrapping="Wrap"
-                                           HorizontalAlignment="Center"
-                                           VerticalAlignment="Center"
-                                           TextAlignment="Center"
-                                           Margin="12" />
-                            </Grid>
+                            <controls:DropzoneExplorerView x:Name="DropzoneExplorer" />
                         </DockPanel>
                     </Border>
 
@@ -924,6 +833,9 @@
 
                             <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="12,8">
                                 <StackPanel>
+                                    <controls:DetailThumbnailPreview x:Name="OrderThumbPreview"
+                                                                     Margin="0,0,0,8"
+                                                                     OpenFileRequested="OnOpenOrderFileClick" />
                                     <TextBlock Text="{res:Loc Key=Detail_Customer}" Style="{StaticResource FieldLabelText}" />
                                     <TextBox Text="{Binding CustomerName, UpdateSourceTrigger=PropertyChanged}" IsEnabled="{Binding IsOfficeEditable}" MinHeight="27" Margin="0,0,0,4" />
 

@@ -11,6 +11,7 @@ ENV LIBGSSAPI_PREFIX=/usr
 
 WORKDIR /src
 COPY Cargo.toml Cargo.lock VERSION ./
+COPY crates ./crates
 COPY server ./server
 
 RUN libclang_file="$(find /usr/lib -name 'libclang*.so*' 2>/dev/null | head -n 1)" \
@@ -30,8 +31,8 @@ RUN apt-get update \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
         libkrb5-3 krb5-user libsasl2-modules-gssapi-mit smbclient sqlite3 ca-certificates curl tzdata \
     && rm -rf /var/lib/apt/lists/* \
-    && mkdir -p /etc/ldap /etc/printwork /data /backup /updates /secrets \
-    && chown -R ${PRINTWORK_UID}:${PRINTWORK_GID} /data /backup \
+    && mkdir -p /etc/ldap /etc/printwork /data /backup /updates /secrets /thumbs/ipc /thumbs/tmp /thumbs/cache \
+    && chown -R ${PRINTWORK_UID}:${PRINTWORK_GID} /data /backup /thumbs/ipc /thumbs/tmp /thumbs/cache \
     && chmod 750 /data \
     && chmod 755 /etc/printwork /updates \
     && printf 'SASL_NOCANON on\n' >> /etc/ldap/ldap.conf

@@ -37,6 +37,9 @@ pub struct AppConfig {
     pub nas_probe_interval_secs: u64,
     pub nas_probe_timeout_ms: u64,
     pub deployment_id: Uuid,
+    pub thumbs_socket_path: Option<PathBuf>,
+    pub thumbs_cache_dir: Option<PathBuf>,
+    pub thumbs_cache_max_bytes: u64,
 }
 
 impl AppConfig {
@@ -87,6 +90,9 @@ impl AppConfig {
         let nas_probe_interval_secs = parse_u64_env("NAS_PROBE_INTERVAL_SECS", 15)?;
         let nas_probe_timeout_ms = parse_u64_env("NAS_PROBE_TIMEOUT_MS", 2000)?;
         let deployment_id = parse_deployment_id(&require_env("DEPLOYMENT_ID")?)?;
+        let thumbs_socket_path = optional_path_env("THUMBS_SOCKET_PATH");
+        let thumbs_cache_dir = optional_path_env("THUMBS_CACHE_DIR");
+        let thumbs_cache_max_bytes = parse_u64_env("THUMBS_CACHE_MAX_BYTES", 536_870_912)?;
 
         Ok(Self {
             public_listen_addr,
@@ -113,8 +119,19 @@ impl AppConfig {
             nas_probe_interval_secs,
             nas_probe_timeout_ms,
             deployment_id,
+            thumbs_socket_path,
+            thumbs_cache_dir,
+            thumbs_cache_max_bytes,
         })
     }
+}
+
+fn optional_path_env(name: &str) -> Option<PathBuf> {
+    env::var(name)
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
 }
 
 fn parse_deployment_id(raw: &str) -> Result<Uuid, AppError> {

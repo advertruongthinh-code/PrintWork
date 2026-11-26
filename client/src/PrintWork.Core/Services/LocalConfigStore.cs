@@ -17,6 +17,13 @@ namespace PrintWork.Core.Services
         Auto = 2,
     }
 
+    [JsonConverter(typeof(JsonStringEnumConverter))]
+    public enum DropzoneViewMode
+    {
+        Details = 0,
+        Content = 1,
+    }
+
     public static class ThemePolicy
     {
         public static bool IsAutoThemeSupported(Version osVersion)
@@ -72,6 +79,7 @@ namespace PrintWork.Core.Services
         public ThemeMode ThemeMode { get; set; } = ThemeMode.Light;
         public bool DropzonePanelOpen { get; set; }
         public double DropzonePanelWidth { get; set; } = 260.0;
+        public DropzoneViewMode DropzoneViewMode { get; set; } = DropzoneViewMode.Details;
         public bool FiltersPanelOpen { get; set; }
         public bool DetailPanelOpen { get; set; } = true;
         public double DetailPanelWidth { get; set; } = 355.0;
@@ -473,6 +481,12 @@ namespace PrintWork.Core.Services
 
         public string GetOfflineOutboxPath(Guid deploymentId, string username)
             => Path.Combine(BaseDirectory, $"offline_outbox_{ComputeScopeHash(deploymentId, username)}.json");
+
+        public string GetThumbsCacheDirectory(Guid deploymentId, string username)
+            => Path.Combine(BaseDirectory, "thumbs", ComputeScopeHash(deploymentId, username));
+
+        public string GetDefaultThumbsCacheDirectory()
+            => Path.Combine(BaseDirectory, "thumbs", "default");
 
         public bool HasLegacyOfflineOutbox(string username)
             => File.Exists(GetOfflineOutboxPath(username));

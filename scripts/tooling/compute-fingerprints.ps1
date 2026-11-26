@@ -84,6 +84,7 @@ function Get-PrintWorkVerifyFingerprint {
     (Join-Path $RepoRoot "server\src"),
     (Join-Path $RepoRoot "server\tests"),
     (Join-Path $RepoRoot "server\migrations"),
+    (Join-Path $RepoRoot "crates\printwork-thumbs\src"),
     (Join-Path $RepoRoot "scripts\tooling"),
     (Join-Path $RepoRoot ".agents\hooks"),
     (Join-Path $RepoRoot ".githooks"),
@@ -109,8 +110,10 @@ function Get-PrintWorkVerifyFingerprint {
   }
 
   foreach ($extraRel in @(
-    'Cargo.toml', 'Cargo.lock', 'server/Cargo.toml', 'client/PrintWork.sln', 'client/Directory.Build.props',
-    '.agents/hooks.json', '.githooks/pre-push', 'VERSION', 'deploy/docker-compose.yml', 'deploy/.env.example',
+    'Cargo.toml', 'Cargo.lock', 'server/Cargo.toml', 'crates/printwork-thumbs/Cargo.toml',
+    'client/PrintWork.sln', 'client/Directory.Build.props',
+    '.agents/hooks.json', '.githooks/pre-push', 'VERSION',
+    'deploy/Dockerfile', 'deploy/Dockerfile.thumbs', 'deploy/docker-compose.yml', 'deploy/.env.example',
     '.github/workflows/ci.yml', '.github/workflows/release.yml'
   )) {
     $extraFull = Join-Path $RepoRoot ($extraRel.Replace('/', '\'))

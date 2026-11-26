@@ -102,6 +102,7 @@ namespace PrintWork.Core.ViewModels
             FileRelPath = src.FileRelPath;
             PathSourceType = src.PathSourceType;
             Status = src.Status;
+            ThumbKey = src.ThumbKey;
         }
 
         public OrderListItemResponse Source { get; }
@@ -143,6 +144,7 @@ namespace PrintWork.Core.ViewModels
         public string? FileRelPath { get; }
         public string? PathSourceType { get; }
         public string Status { get; }
+        public string? ThumbKey { get; }
 
         public static string MapNasTone(string? nasState)
         {
@@ -192,6 +194,9 @@ namespace PrintWork.Core.ViewModels
             HasAttachedOrder = !string.IsNullOrWhiteSpace(src.AttachedOrderCode);
             IsSelectableForDraft = src.State == "ready" || src.State == "stale_gt_7d";
             IsAlertHighlighted = IsMissing;
+            ThumbKey = src.ThumbKey;
+            SizeBytes = src.SizeBytes;
+            ModifiedAt = src.ModifiedAt;
         }
 
         public DropzoneFileItem Source { get; }
@@ -208,6 +213,10 @@ namespace PrintWork.Core.ViewModels
         public string AttachedOrderCode { get; }
         public bool HasAttachedOrder { get; }
         public bool IsSelectableForDraft { get; }
+        public bool IsSelectableForExplorer => IsSelectableForDraft || !HasAttachedOrder;
+        public string? ThumbKey { get; }
+        public ulong SizeBytes { get; }
+        public long ModifiedAt { get; }
 
         public bool IsSelected
         {
@@ -264,18 +273,22 @@ namespace PrintWork.Core.ViewModels
     {
         public FileVersionDisplayItem(OrderFileVersionRecord src)
         {
+            VersionNo = src.VersionNo;
             VersionLabel = $"V{src.VersionNo}";
             FileName = src.FileName;
             FileRelPath = src.FileRelPath;
             PublishedAtText = LocalizationKeys.FormatVietnamTime(src.PublishedAt);
             PublishedByDisplay = src.PublishedByDisplayName;
+            ThumbKey = src.ThumbKey;
         }
 
+        public int VersionNo { get; }
         public string VersionLabel { get; }
         public string FileName { get; }
         public string FileRelPath { get; }
         public string PublishedAtText { get; }
         public string PublishedByDisplay { get; }
+        public string? ThumbKey { get; }
     }
 
     public sealed class OrderEventDisplayItem

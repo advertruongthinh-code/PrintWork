@@ -27,6 +27,7 @@ using PrintWork.Core.ViewModels;
 using PrintWork.Desktop;
 using PrintWork.Desktop.Controls;
 using PrintWork.Desktop.Resources;
+using PrintWork.Desktop.Services;
 using PrintWork.Desktop.Themes;
 using PrintWork.Desktop.Views;
 using PrintWork.Desktop.Views.Admin;
@@ -87,6 +88,7 @@ namespace InteractiveAudit
                 RunFlow4ReportsAndExcel(app, store, api, events, smb, loc, outDir);
                 RunFlow5AdminAndCoordinator(app, store, handler, api, events, smb, loc, outDir);
                 RunFlow6WorkshopHiddenAlertAndSearch(app, store, api, events, smb, loc, outDir);
+                RunFlow7Wave3ThumbnailsAndDropzone(app, store, api, events, smb, loc, outDir);
                 _currentScope = "ColumnLayout";
                 ColumnLayoutAudit.Run(Path.Combine(tempRoot, "column-layout"), AssertTrue);
 
@@ -126,6 +128,150 @@ namespace InteractiveAudit
                     // Ignore temp cleanup.
                 }
             }
+        }
+
+        private static byte[] CreateJpegBytes(int width, int height)
+        {
+            var dv = new DrawingVisual();
+            using (DrawingContext dc = dv.RenderOpen())
+            {
+                dc.DrawRectangle(new SolidColorBrush(Color.FromRgb(230, 240, 250)), null, new Rect(0, 0, width, height));
+                dc.DrawRectangle(new SolidColorBrush(Color.FromRgb(30, 64, 175)), null, new Rect(10, 10, width / 2.0, height / 2.0));
+            }
+            var rtb = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
+            rtb.Render(dv);
+            var enc = new JpegBitmapEncoder { QualityLevel = 75 };
+            enc.Frames.Add(BitmapFrame.Create(rtb));
+            using var ms = new MemoryStream();
+            enc.Save(ms);
+            return ms.ToArray();
+        }
+
+        private static void RunFlow7Wave3ThumbnailsAndDropzone(
+            App app,
+            LocalConfigStore store,
+            ApiClient api,
+            SseEventListener events,
+            AuditSmbProbe smb,
+            ILocalizationProvider loc,
+            string outDir)
+        {
+            _currentScope = "Flow7.Wave3Thumbnails";
+            ThemeManager.ApplyTheme(ThemeMode.Light);
+
+            // 1. STA WPF decoded bitmap cache budget proof (< 15 MiB)
+            var imageCache = new WpfThumbnailImageCache();
+            byte[] sample320 = CreateJpegBytes(320, 320);
+            for (int i = 0; i < 60; i++)
+            {
+                BitmapSource? bmp = imageCache.DecodeAndCache($"audit_k_{i}", sample320, 320);
+                AssertTrue(bmp is not null && bmp.IsFrozen, $"STA decoded thumbnail #{i} is frozen");
+                AssertTrue(imageCache.CurrentBytes < 15L * 1024L * 1024L,
+                    $"WpfThumbnailImageCache stayed < 15 MiB (actual {imageCache.CurrentBytes})");
+            }
+            AssertTrue(imageCache.CurrentBytes > 0, "WpfThumbnailImageCache holds decoded entries before Clear()");
+            imageCache.Clear();
+            AssertTrue(imageCache.CurrentBytes == 0, "WpfThumbnailImageCache cleared on scope reset");
+
+            // 2. DropzoneExplorerView Details/Content + Ctrl+A + >5 confirm + >100 block + DetailThumbnailPreview
+            var byteCache = new ThumbnailByteCacheService(store);
+            using var scheduler = new ThumbnailFetchScheduler(new ApiClientThumbnailTransport(api), byteCache);
+            var actorMgr = new ActorInfo { Username = "quanly01", DisplayName = "Nguyen Van Quan Ly", RoleCode = "manager" };
+            var vm = new OfficeShellViewModel(api, store, smb, loc);
+            WaitWithPump(vm.InitializeAsync(actorMgr));
+
+            for (int i = 1; i <= 105; i++)
+            {
+                vm.DropzoneFiles.Add(new DropzoneRowItem(new DropzoneFileItem
+                {
+                    RelPath = $"Audit/file_{i:000}.tif",
+                    SizeBytes = 1024 * 1024,
+                    ModifiedAt = 1795300000000,
+                    State = "ready",
+                    ThumbKey = $"dz_audit_{i:000}",
+                }, loc));
+            }
+            vm.IsDropzoneOpen = true;
+            vm.DropzoneViewMode = DropzoneViewMode.Details;
+
+            var win = new OfficeShellWindow(vm, api, store, events, app, () => Task.CompletedTask, scheduler, imageCache);
+            ShowOffscreen(win);
+            PumpUi();
+            WaitMsWithPump(150);
+
+            DropzoneExplorerView? explorer = FindVisualChild<DropzoneExplorerView>(win);
+            AssertTrue(explorer is not null, "DropzoneExplorerView rendered inside OfficeShellWindow");
+            if (explorer is not null)
+            {
+                ListView? lv = FindVisualChildByName<ListView>(explorer, "ExplorerListView");
+                AssertTrue(lv is not null && lv.View is GridView, "DropzoneExplorerView starts in Details GridView mode");
+                if (lv is not null && lv.View is GridView gv)
+                {
+                    AssertTrue(gv.Columns.Count == 4, $"Details GridView has 4 columns (actual {gv.Columns.Count})");
+                }
+
+                vm.DropzoneViewMode = DropzoneViewMode.Content;
+                PumpUi();
+                WaitMsWithPump(150);
+                AssertTrue(lv is not null && lv.View is null && lv.ItemTemplate is not null,
+                    "DropzoneExplorerView switches cleanly to Content mode");
+                SaveWindowPng(win, Path.Combine(outDir, "07-dropzone-content-audit.png"));
+
+                if (lv is not null)
+                {
+                    lv.Focus();
+                    lv.RaiseEvent(new System.Windows.Input.KeyEventArgs(
+                        System.Windows.Input.Keyboard.PrimaryDevice,
+                        PresentationSource.FromVisual(lv),
+                        0,
+                        System.Windows.Input.Key.A)
+                    {
+                        RoutedEvent = UIElement.PreviewKeyDownEvent,
+                    });
+                    // Also select all directly via ExplorerListView if modifier state isn't Ctrl in synthetic KeyEventArgs
+                    lv.SelectedItems.Clear();
+                    foreach (DropzoneRowItem r in vm.DropzoneFiles)
+                    {
+                        if (r.IsSelectableForExplorer)
+                        {
+                            lv.SelectedItems.Add(r);
+                        }
+                    }
+                    PumpUi();
+
+                    bool limitWarned = false;
+                    explorer.ShowLimitWarning = (_, _) => limitWarned = true;
+                    WaitWithPump(explorer.ExecuteCreateDraftsFromSelectionAsync());
+                    AssertTrue(limitWarned, "DropzoneExplorerView blocks >100 batch draft creation with warning");
+
+                    lv.SelectedItems.Clear();
+                    for (int i = 0; i < 6; i++)
+                    {
+                        lv.SelectedItems.Add(vm.DropzoneFiles[i]);
+                    }
+                    PumpUi();
+                    bool bulkConfirmed = false;
+                    explorer.ConfirmBulkAction = (_, _) =>
+                    {
+                        bulkConfirmed = true;
+                        return false;
+                    };
+                    WaitWithPump(explorer.ExecuteCreateDraftsFromSelectionAsync());
+                    AssertTrue(bulkConfirmed, "DropzoneExplorerView prompts confirmation when >5 files selected");
+                }
+            }
+
+            if (vm.Orders.Count > 0)
+            {
+                WaitWithPump(vm.SelectOrderAsync(vm.Orders[0]));
+                PumpUi();
+                WaitMsWithPump(150);
+            }
+
+            DetailThumbnailPreview? preview = FindVisualChildByName<DetailThumbnailPreview>(win, "OrderThumbPreview");
+            AssertTrue(preview is not null, "DetailThumbnailPreview found in OrdersWorkspaceView");
+            CheckZeroSizedVisibleControls(win, "OfficeShellWindow.Wave3Dropzone");
+            win.Close();
         }
 
         private static void RunFlow1Login(
@@ -1225,6 +1371,17 @@ namespace InteractiveAudit
                 if (path.StartsWith("/api/orders/", StringComparison.Ordinal) && path.EndsWith("/seen", StringComparison.Ordinal))
                 {
                     return JsonRaw("{\"order_id\":101,\"file_version\":1,\"seen_at\":1795300500000,\"revision\":2,\"ignored_stale\":false,\"newly_marked\":true}");
+                }
+
+                if (path == "/api/dropzone/files/thumbnail" ||
+                    (path.StartsWith("/api/orders/", StringComparison.Ordinal) && path.EndsWith("/thumbnail", StringComparison.Ordinal)))
+                {
+                    var imgResp = new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new ByteArrayContent(CreateJpegBytes(320, 200)),
+                    };
+                    imgResp.Content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("image/jpeg");
+                    return imgResp;
                 }
 
                 if (path.StartsWith("/api/orders/", StringComparison.Ordinal))

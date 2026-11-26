@@ -38,7 +38,7 @@ Khác với bảng tính rời rạc hoặc phần mềm ERP/RIP tổng quát n�
 - **Nền tảng thực tế:** Ứng dụng desktop native **Windows C# WPF (`.NET Framework 4.8`)** phát hành một bộ cài duy nhất cho Windows 11, Windows 10 và Windows 7 SP1 x64. Ghi nhận giá trị schema `adaptive` ở mục `## Platform` để Impeccable chạy đúng quy trình đánh giá native (không dùng bộ quét HTML/CSS web).
 - **Hiệu năng & tương thích Win 7:** RAM chạy thực tế phải `< 150 MiB`; cấm hiệu ứng `BlurWindow`/Acrylic/đổ bóng nặng trên dòng bảng; hỗ trợ chế độ kết xuất phần mềm cho GPU Win 7 cũ; không yêu cầu Tailscale tại máy xưởng.
 - **Hợp đồng & hạ tầng:** Server Rust (`axum` + SQLite WAL) chạy Docker trên `DS923+`, xác thực AD/Kerberos (`ADVER-TT.LOCAL`), cập nhật client qua `GET /api/version` (`SHA-256` + `RSA-SHA256`, chặn cứng HTTP 426 khi dưới `min_supported_version`). Các thay đổi API, máy trạm và NAS của v1.x theo [thiết kế v1.x đã duyệt](docs/designs/printwork-v1x-ux-overhaul.md).
-- **Phạm vi ngoài mục tiêu:** Không đọc metadata bên trong tệp in (pixel, DPI, dung lượng), không tách kích thước từ tên tệp, không tính lương, không quản lý RIP/hư hao/lịch máy (scheduler), không cài thư viện docking nặng (`AvalonDock`).
+- **Phạm vi ngoài mục tiêu:** Không đọc metadata bên trong tệp in (pixel, DPI, dung lượng), không tách kích thước từ tên tệp, không tính lương, không quản lý RIP/hư hao/lịch máy (scheduler), không cài thư viện docking nặng (`AvalonDock`). Ngoại lệ Đợt 3: dịch vụ cô lập `printwork-thumbs` chỉ dựng ảnh xem trước JPEG sRGB cạnh dài `<= 320 px` cho Dropzone và khung chi tiết lệnh, không trích xuất thông số kích thước vào đơn.
 
 ## Brand Commitments
 
@@ -50,7 +50,7 @@ Khác với bảng tính rời rạc hoặc phần mềm ERP/RIP tổng quát n�
 
 - Tài liệu nghiệp vụ đã duyệt: `docs/domain.md`
 - Tài liệu thiết kế kỹ thuật hiện tại: `docs/designs/printwork-v1-rebuild.md`
-- Bộ kiểm chứng tự động máy: `scripts/tooling/verify.ps1` (Rust + C# + `ThemePolicyTests` WCAG AA `>= 4.5:1`) và `scripts/tooling/ui-smoke.ps1` (xuất 10 ảnh chụp thật Light/Dark tại `.dev/runs/latest/screenshots/`).
+- Bộ kiểm chứng tự động máy: `scripts/tooling/verify.ps1` (Rust + C# + `ThemePolicyTests` WCAG AA `>= 4.5:1`) và `scripts/tooling/ui-smoke.ps1` (xuất 20 ảnh chụp thật Light/Dark tại `.dev/runs/latest/screenshots/`).
 - Không có testimonial, số liệu khảo sát thị trường hay dữ liệu khách hàng thật trong repo; các vòng kiểm thử dùng dữ liệu giả lập cục bộ.
 
 ## Product Principles

@@ -25,3 +25,35 @@ services:
       - /volume1/Setup/PrintWork/updates:/updates:ro
       - /volume1/Setup/PrintWork/secrets:/secrets:ro
       - /volume1/Setup/PrintWork/config/krb5.conf:/etc/krb5.conf:ro
+      - thumbs_ipc:/thumbs/ipc
+      - /volume1/Setup/PrintWork/thumbs_cache:/thumbs/cache
+
+  printwork-thumbs:
+    container_name: printwork-thumbs
+    image: printwork-thumbs:${APP_VERSION:?APP_VERSION must be pinned}
+    user: "${PRINTWORK_UID:?PRINTWORK_UID must be set}:${PRINTWORK_GID:?PRINTWORK_GID must be set}"
+    restart: unless-stopped
+    init: true
+    mem_limit: 256m
+    memswap_limit: 256m
+    pids_limit: 64
+    network_mode: none
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /thumbs/tmp:rw,noexec,nosuid,nodev,size=64m,uid=${PRINTWORK_UID:-1026},gid=${PRINTWORK_GID:-100},mode=0700
+    environment:
+      DROPZONE_DIR: /mnt/volume1/XuatFile
+      SANXUAT_DIR: /mnt/volume1/SanXuat
+      THUMBS_SOCKET_PATH: /thumbs/ipc/worker.sock
+      THUMBS_TMP_DIR: /thumbs/tmp
+    volumes:
+      - /volume1/XuatFile:/mnt/volume1/XuatFile:ro
+      - /volume1/SanXuat:/mnt/volume1/SanXuat:ro
+      - thumbs_ipc:/thumbs/ipc
+
+volumes:
+  thumbs_ipc:

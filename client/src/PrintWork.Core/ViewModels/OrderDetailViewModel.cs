@@ -84,6 +84,11 @@ namespace PrintWork.Core.ViewModels
         public bool CanSoftDelete => HasOrder && !_isOperator && IsCancelled;
         public bool CanDeleteDraft => HasOrder && !_isOperator && IsDraft && IsPending && (_detail?.Order.FileVersion ?? 0) == 0;
         public bool CanOpenWorkshopFile => HasOrder && IsPublished && !string.IsNullOrWhiteSpace(_detail?.Order.FileRelPath);
+        public bool CanOpenAnyFile => HasOrder && (!string.IsNullOrWhiteSpace(_detail?.Order.FileRelPath) || !string.IsNullOrWhiteSpace(_detail?.Order.DropzoneRelPath));
+        public string? ThumbKey => _detail?.Order.ThumbKey;
+        public int CurrentFileVersion => _detail?.Order.FileVersion ?? 0;
+        public string? DropzoneRelPath => _detail?.Order.DropzoneRelPath;
+        public string? FileRelPath => _detail?.Order.FileRelPath;
 
         public bool RequiresReasonForPatch => IsPublished && !_isManager;
         public bool RequiresReasonForComplete => !_isManager && !_isOperator;
@@ -664,6 +669,11 @@ namespace PrintWork.Core.ViewModels
             OnPropertyChanged(nameof(CanSoftDelete));
             OnPropertyChanged(nameof(CanDeleteDraft));
             OnPropertyChanged(nameof(CanOpenWorkshopFile));
+            OnPropertyChanged(nameof(CanOpenAnyFile));
+            OnPropertyChanged(nameof(ThumbKey));
+            OnPropertyChanged(nameof(CurrentFileVersion));
+            OnPropertyChanged(nameof(DropzoneRelPath));
+            OnPropertyChanged(nameof(FileRelPath));
             OnPropertyChanged(nameof(RequiresReasonForPatch));
             OnPropertyChanged(nameof(RequiresReasonForComplete));
             OnPropertyChanged(nameof(RequiresReasonForLifecycle));

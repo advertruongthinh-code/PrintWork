@@ -137,6 +137,8 @@ pub struct OrderRecord {
     pub deleted_at: Option<i64>,
     pub notes: Option<String>,
     pub post_process_ids: Vec<i64>,
+    #[serde(default)]
+    pub thumb_key: Option<String>,
     pub revision: i64,
     pub created_at: i64,
     pub updated_at: i64,
@@ -152,6 +154,8 @@ pub struct OrderFileVersionRecord {
     pub file_rel_path: String,
     pub published_at: i64,
     pub published_by_display_name: String,
+    #[serde(default)]
+    pub thumb_key: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -2322,6 +2326,7 @@ fn load_order_file_versions(
                 file_rel_path: row.get(5)?,
                 published_at: row.get(6)?,
                 published_by_display_name: row.get(7)?,
+                thumb_key: None,
             })
         })?
         .collect::<Result<Vec<_>, _>>()?;
@@ -2367,6 +2372,7 @@ fn map_order_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<OrderRecord> {
         deleted_at: row.get(29)?,
         notes: row.get(30)?,
         post_process_ids: Vec::new(),
+        thumb_key: None,
         revision: row.get(31)?,
         created_at: row.get(32)?,
         updated_at: row.get(33)?,

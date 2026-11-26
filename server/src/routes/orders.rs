@@ -3,9 +3,10 @@
 use std::collections::{BTreeMap, HashSet};
 
 use axum::Json;
+use axum::body::Body;
 use axum::extract::{Path, Query, State};
-use axum::http::StatusCode;
-use axum::response::Response;
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::response::{IntoResponse, Response};
 use serde::{Deserialize, Serialize};
 use unicode_normalization::UnicodeNormalization;
 
@@ -18,12 +19,17 @@ use crate::domain::{
     PathSourceType, ReasonCode, RelativeSanXuatPath, build_safe_rel_path, now_ms, vn_date_from_ms,
     vn_year_month_from_ms,
 };
-use crate::error::{AppError, ErrorCode};
+use crate::error::{AppError, ErrorCode, ThumbnailHttpResponse};
 use crate::events::{AlertKind, ServerEvent, ServerEventType};
-use crate::files::DropzoneFileItem;
+use crate::files::{DropzoneFileItem, DropzoneFileState};
 use crate::nas_probe::DualNasStatus;
 use crate::reports::{ExportLabels, generate_xlsx_to_temp_file, stream_temp_xlsx_response};
 use crate::routes::{AppState, AuthSession};
+use crate::thumbs::{
+    ThumbnailFetchOutcome, ThumbnailFetchRequest, ThumbnailSource, draft_manual_thumb_key,
+    dropzone_thumb_key, inspect_source_generation, published_dropzone_thumb_key,
+    published_manual_thumb_key, select_decode_lane,
+};
 
 const MAX_DROPZONE_BATCH: usize = 100;
 
@@ -69,7 +75,18 @@ fn inspect_current_dropzone(state: &AppState) -> Result<Vec<DropzoneFileItem>, A
         return Ok(Vec::new());
     }
     let attached = state.db.list_attached_dropzone_map()?;
-    state.files.inspect_staged_dropzone(&staged, &attached)
+    let mut items = state.files.inspect_staged_dropzone(&staged, &attached)?;
+    for item in &mut items {
+        if !matches!(
+            item.state,
+            DropzoneFileState::Writing | DropzoneFileState::Missing
+        ) && let Ok(Some(gen_str)) =
+            inspect_source_generation(&state.dropzone_dir, &item.rel_path)
+        {
+            item.thumb_key = Some(dropzone_thumb_key(&item.rel_path, &gen_str));
+        }
+    }
+    Ok(items)
 }
 
 fn publish_office_dropzone_changed(state: &AppState) {
@@ -216,6 +233,44 @@ pub struct OrderListResponse {
     pub next_cursor: Option<String>,
 }
 
+fn compute_order_thumb_key(state: &AppState, order: &OrderRecord) -> Option<String> {
+    if order.deleted_at.is_some() {
+        return None;
+    }
+    if order.file_version == 0 {
+        return match order.path_source_type {
+            Some(PathSourceType::Dropzone) => {
+                let rel = order.dropzone_rel_path.as_deref()?;
+                if state.files.ensure_dropzone_ready(rel).is_err() {
+                    return None;
+                }
+                let gen_str = inspect_source_generation(&state.dropzone_dir, rel)
+                    .ok()
+                    .flatten()?;
+                Some(dropzone_thumb_key(rel, &gen_str))
+            }
+            Some(PathSourceType::Manual) => {
+                let rel = order.file_rel_path.as_deref()?;
+                let gen_str = inspect_source_generation(&state.sanxuat_dir, rel)
+                    .ok()
+                    .flatten()?;
+                Some(draft_manual_thumb_key(order.id, rel, &gen_str))
+            }
+            None => None,
+        };
+    }
+    let rel = order.file_rel_path.as_deref()?;
+    let gen_str = inspect_source_generation(&state.sanxuat_dir, rel)
+        .ok()
+        .flatten()?;
+    Some(match order.path_source_type {
+        Some(PathSourceType::Manual) => {
+            published_manual_thumb_key(order.id, order.file_version, rel, &gen_str)
+        }
+        _ => published_dropzone_thumb_key(order.id, order.file_version, rel),
+    })
+}
+
 pub async fn list_orders(
     State(state): State<AppState>,
     auth: AuthSession,
@@ -225,7 +280,8 @@ pub async fn list_orders(
     let items = page
         .items
         .into_iter()
-        .map(|order| {
+        .map(|mut order| {
+            order.thumb_key = compute_order_thumb_key(&state, &order);
             let nas_status =
                 state
                     .nas_probe
@@ -246,7 +302,27 @@ pub struct OrderDetailResponse {
     pub nas_status: DualNasStatus,
 }
 
-fn attach_nas_status(state: &AppState, detail: OrderDetailRecord) -> OrderDetailResponse {
+fn attach_nas_status(state: &AppState, mut detail: OrderDetailRecord) -> OrderDetailResponse {
+    detail.order.thumb_key = compute_order_thumb_key(state, &detail.order);
+    let order_id = detail.order.id;
+    let deleted = detail.order.deleted_at.is_some();
+    for fv in &mut detail.file_versions {
+        if deleted {
+            fv.thumb_key = None;
+            continue;
+        }
+        fv.thumb_key = inspect_source_generation(&state.sanxuat_dir, &fv.file_rel_path)
+            .ok()
+            .flatten()
+            .map(|gen_str| match fv.path_source_type {
+                PathSourceType::Manual => {
+                    published_manual_thumb_key(order_id, fv.version_no, &fv.file_rel_path, &gen_str)
+                }
+                PathSourceType::Dropzone => {
+                    published_dropzone_thumb_key(order_id, fv.version_no, &fv.file_rel_path)
+                }
+            });
+    }
     let nas_status = state.nas_probe.get_for_order(
         detail.order.id,
         detail.order.published_at,
@@ -282,6 +358,11 @@ pub async fn create_batch_draft(
     Json(body): Json<BatchDraftRequest>,
 ) -> Result<(StatusCode, Json<BatchDraftResponse>), AppError> {
     auth.require_office()?;
+    if body.dropzone_rel_paths.is_empty() || body.dropzone_rel_paths.len() > MAX_DROPZONE_BATCH {
+        return Err(AppError::validation(format!(
+            "dropzone_rel_paths must contain 1..={MAX_DROPZONE_BATCH} entries"
+        )));
+    }
     for raw in &body.dropzone_rel_paths {
         let parsed = RelativeSanXuatPath::parse_dropzone(raw)?;
         state.files.ensure_dropzone_ready(parsed.as_str())?;
@@ -786,6 +867,7 @@ pub async fn delete_draft_order(
     state
         .db
         .delete_draft_order(id, &auth.scope, &auth.display_name, expected_revision)?;
+    state.thumbs.evict_order_thumbnails(id);
     state.events.publish(ServerEvent {
         event_type: ServerEventType::OrderDeleted,
         order_id: Some(id),
@@ -862,4 +944,352 @@ pub async fn export_filtered_xlsx(
     let rows = state.db.query_export_rows(&auth.scope, &req.filters)?;
     let guard = generate_xlsx_to_temp_file(&state.tmp_dir, &rows, &req.labels)?;
     stream_temp_xlsx_response(guard, "printwork-export.xlsx").await
+}
+
+#[derive(Debug, Deserialize)]
+pub struct DropzoneThumbQuery {
+    pub rel_path: String,
+    pub v: String,
+    #[serde(default)]
+    pub view: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct OrderThumbQuery {
+    pub version: Option<i32>,
+    pub v: String,
+    #[serde(default)]
+    pub view: Option<String>,
+}
+
+fn etag_matches(headers: &HeaderMap, key: &str) -> bool {
+    let Some(raw) = headers
+        .get(header::IF_NONE_MATCH)
+        .and_then(|v| v.to_str().ok())
+    else {
+        return false;
+    };
+    raw.split(',').any(|part| {
+        let trimmed = part.trim().trim_start_matches("W/").trim_matches('"');
+        trimmed == key
+    })
+}
+
+fn thumbnail_outcome_to_response(outcome: ThumbnailFetchOutcome) -> Response {
+    match outcome {
+        ThumbnailFetchOutcome::Hit { key, bytes } => {
+            let mut resp = (
+                StatusCode::OK,
+                [
+                    (header::CONTENT_TYPE, "image/jpeg".to_string()),
+                    (header::CACHE_CONTROL, "private, no-cache".to_string()),
+                    (header::ETAG, format!("\"{key}\"")),
+                ],
+                Body::from(bytes),
+            )
+                .into_response();
+            resp.headers_mut()
+                .insert(header::CONTENT_LENGTH, HeaderValue::from(0usize));
+            // Body::from(bytes) sets content-length automatically when header omitted, so remove placeholder.
+            resp.headers_mut().remove(header::CONTENT_LENGTH);
+            resp
+        }
+        ThumbnailFetchOutcome::Pending { retry_after_secs } => {
+            let mut resp = (StatusCode::ACCEPTED, Body::empty()).into_response();
+            if let Ok(val) = HeaderValue::from_str(&retry_after_secs.max(1).to_string()) {
+                resp.headers_mut().insert(header::RETRY_AFTER, val);
+            }
+            resp
+        }
+        ThumbnailFetchOutcome::Error {
+            error,
+            retry_after_secs,
+        } => ThumbnailHttpResponse::new(error, retry_after_secs).into_response(),
+    }
+}
+
+pub async fn get_dropzone_thumbnail(
+    State(state): State<AppState>,
+    auth: AuthSession,
+    headers: HeaderMap,
+    Query(query): Query<DropzoneThumbQuery>,
+) -> Response {
+    if let Err(err) = auth.require_office() {
+        return ThumbnailHttpResponse::new(err, None).into_response();
+    }
+    let parsed = match RelativeSanXuatPath::parse_dropzone(query.rel_path.trim()) {
+        Ok(p) => p,
+        Err(err) => return ThumbnailHttpResponse::new(err, None).into_response(),
+    };
+    let rel_path = parsed.as_str();
+    let requested_key = query.v.trim();
+    if requested_key.is_empty() {
+        return ThumbnailHttpResponse::new(
+            AppError::validation("v thumbnail key is required"),
+            None,
+        )
+        .into_response();
+    }
+
+    if let Err(err) = state.files.ensure_dropzone_ready(rel_path) {
+        if err.code == ErrorCode::FileWritingInProgress {
+            return thumbnail_outcome_to_response(ThumbnailFetchOutcome::Pending {
+                retry_after_secs: 2,
+            });
+        }
+        return ThumbnailHttpResponse::new(err, None).into_response();
+    }
+
+    let gen_str = match inspect_source_generation(&state.dropzone_dir, rel_path) {
+        Ok(Some(g)) => g,
+        Ok(None) => {
+            return ThumbnailHttpResponse::new(
+                AppError::new(ErrorCode::FileMissingForOperation, "dropzone file missing"),
+                None,
+            )
+            .into_response();
+        }
+        Err(err) => return ThumbnailHttpResponse::new(err, None).into_response(),
+    };
+
+    let current_key = dropzone_thumb_key(rel_path, &gen_str);
+    if requested_key != current_key {
+        return ThumbnailHttpResponse::new(
+            AppError::new(
+                ErrorCode::ThumbnailKeyChanged,
+                "dropzone file generation changed",
+            ),
+            None,
+        )
+        .into_response();
+    }
+
+    if etag_matches(&headers, &current_key) {
+        return (
+            StatusCode::NOT_MODIFIED,
+            [
+                (header::ETAG, format!("\"{current_key}\"")),
+                (header::CACHE_CONTROL, "private, no-cache".to_string()),
+            ],
+        )
+            .into_response();
+    }
+
+    let size_bytes = state
+        .dropzone_dir
+        .join(rel_path)
+        .metadata()
+        .ok()
+        .map(|m| m.len());
+    let lane = select_decode_lane(rel_path, size_bytes);
+    let view_detail = query.view.as_deref() == Some("detail");
+    let outcome = state
+        .thumbs
+        .fetch_or_enqueue(ThumbnailFetchRequest {
+            key: current_key,
+            source: ThumbnailSource::Xuatfile,
+            rel_path: rel_path.to_string(),
+            generation: gen_str,
+            source_root: state.dropzone_dir.clone(),
+            lane,
+            view_detail,
+        })
+        .await;
+    thumbnail_outcome_to_response(outcome)
+}
+
+pub async fn get_order_thumbnail(
+    State(state): State<AppState>,
+    auth: AuthSession,
+    headers: HeaderMap,
+    Path(id): Path<i64>,
+    Query(query): Query<OrderThumbQuery>,
+) -> Response {
+    let detail = match state.db.get_order_detail(id, &auth.scope) {
+        Ok(d) => d,
+        Err(err) => return ThumbnailHttpResponse::new(err, None).into_response(),
+    };
+    if detail.order.deleted_at.is_some() {
+        return ThumbnailHttpResponse::new(
+            AppError::new(ErrorCode::OrderNotFound, "order not found"),
+            None,
+        )
+        .into_response();
+    }
+
+    let requested_key = query.v.trim();
+    if requested_key.is_empty() {
+        return ThumbnailHttpResponse::new(
+            AppError::validation("v thumbnail key is required"),
+            None,
+        )
+        .into_response();
+    }
+
+    let target_version = query.version.unwrap_or(detail.order.file_version);
+    if !auth.scope.is_office() && (detail.order.file_version < 1 || target_version < 1) {
+        return ThumbnailHttpResponse::new(
+            AppError::new(
+                ErrorCode::ForbiddenRole,
+                "operator cannot view unpublished draft",
+            ),
+            None,
+        )
+        .into_response();
+    }
+
+    let (source, source_root, rel_path, path_source_type) = if target_version == 0 {
+        if detail.order.file_version != 0 {
+            return ThumbnailHttpResponse::new(
+                AppError::new(
+                    ErrorCode::FileMissingForOperation,
+                    "requested draft version not available",
+                ),
+                None,
+            )
+            .into_response();
+        }
+        match detail.order.path_source_type {
+            Some(PathSourceType::Dropzone) => {
+                let Some(rel) = detail.order.dropzone_rel_path.as_deref() else {
+                    return ThumbnailHttpResponse::new(
+                        AppError::new(
+                            ErrorCode::FileMissingForOperation,
+                            "draft dropzone file not attached",
+                        ),
+                        None,
+                    )
+                    .into_response();
+                };
+                if let Err(err) = state.files.ensure_dropzone_ready(rel) {
+                    if err.code == ErrorCode::FileWritingInProgress {
+                        return thumbnail_outcome_to_response(ThumbnailFetchOutcome::Pending {
+                            retry_after_secs: 2,
+                        });
+                    }
+                    return ThumbnailHttpResponse::new(err, None).into_response();
+                }
+                (
+                    ThumbnailSource::Xuatfile,
+                    state.dropzone_dir.clone(),
+                    rel.to_string(),
+                    PathSourceType::Dropzone,
+                )
+            }
+            Some(PathSourceType::Manual) => {
+                let Some(rel) = detail.order.file_rel_path.as_deref() else {
+                    return ThumbnailHttpResponse::new(
+                        AppError::new(
+                            ErrorCode::FileMissingForOperation,
+                            "draft manual file not attached",
+                        ),
+                        None,
+                    )
+                    .into_response();
+                };
+                (
+                    ThumbnailSource::Sanxuat,
+                    state.sanxuat_dir.clone(),
+                    rel.to_string(),
+                    PathSourceType::Manual,
+                )
+            }
+            None => {
+                return ThumbnailHttpResponse::new(
+                    AppError::new(
+                        ErrorCode::FileMissingForOperation,
+                        "order has no attached file",
+                    ),
+                    None,
+                )
+                .into_response();
+            }
+        }
+    } else {
+        let Some(fv) = detail
+            .file_versions
+            .iter()
+            .find(|v| v.version_no == target_version)
+        else {
+            return ThumbnailHttpResponse::new(
+                AppError::new(
+                    ErrorCode::FileMissingForOperation,
+                    "requested file version not found",
+                ),
+                None,
+            )
+            .into_response();
+        };
+        (
+            ThumbnailSource::Sanxuat,
+            state.sanxuat_dir.clone(),
+            fv.file_rel_path.clone(),
+            fv.path_source_type,
+        )
+    };
+
+    let gen_str = match inspect_source_generation(&source_root, &rel_path) {
+        Ok(Some(g)) => g,
+        Ok(None) => {
+            return ThumbnailHttpResponse::new(
+                AppError::new(ErrorCode::FileMissingForOperation, "source file missing"),
+                None,
+            )
+            .into_response();
+        }
+        Err(err) => return ThumbnailHttpResponse::new(err, None).into_response(),
+    };
+
+    let current_key = if target_version == 0 {
+        match path_source_type {
+            PathSourceType::Dropzone => dropzone_thumb_key(&rel_path, &gen_str),
+            PathSourceType::Manual => draft_manual_thumb_key(id, &rel_path, &gen_str),
+        }
+    } else {
+        match path_source_type {
+            PathSourceType::Manual => {
+                published_manual_thumb_key(id, target_version, &rel_path, &gen_str)
+            }
+            PathSourceType::Dropzone => published_dropzone_thumb_key(id, target_version, &rel_path),
+        }
+    };
+
+    if requested_key != current_key {
+        return ThumbnailHttpResponse::new(
+            AppError::new(
+                ErrorCode::ThumbnailKeyChanged,
+                "order file generation changed",
+            ),
+            None,
+        )
+        .into_response();
+    }
+
+    if etag_matches(&headers, &current_key) {
+        return (
+            StatusCode::NOT_MODIFIED,
+            [
+                (header::ETAG, format!("\"{current_key}\"")),
+                (header::CACHE_CONTROL, "private, no-cache".to_string()),
+            ],
+        )
+            .into_response();
+    }
+
+    let size_bytes = source_root.join(&rel_path).metadata().ok().map(|m| m.len());
+    let lane = select_decode_lane(&rel_path, size_bytes);
+    let view_detail = query.view.as_deref() == Some("detail");
+    let outcome = state
+        .thumbs
+        .fetch_or_enqueue(ThumbnailFetchRequest {
+            key: current_key,
+            source,
+            rel_path,
+            generation: gen_str,
+            source_root,
+            lane,
+            view_detail,
+        })
+        .await;
+    thumbnail_outcome_to_response(outcome)
 }

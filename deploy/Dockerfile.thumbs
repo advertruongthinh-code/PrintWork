@@ -1,0 +1,31 @@
+# Build stage: isolated thumbnail worker sidecar with zero network crates at runtime.
+FROM rust:slim AS build
+
+WORKDIR /src
+COPY Cargo.toml Cargo.lock VERSION ./
+COPY server/Cargo.toml ./server/Cargo.toml
+COPY crates ./crates
+
+RUN mkdir -p server/src && printf 'fn main() {}\n' > server/src/main.rs \
+    && cargo build --release -p printwork-thumbs --bin printwork-thumbs
+
+# Runtime stage: minimal Debian Trixie image with libvips-tools and poppler-utils.
+FROM debian:trixie-slim
+
+ARG PRINTWORK_UID=1026
+ARG PRINTWORK_GID=100
+
+ENV TZ=Asia/Ho_Chi_Minh
+
+RUN apt-get update \
+    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+        libvips-tools poppler-utils ca-certificates \
+    && rm -rf /var/lib/apt/lists/* \
+    && mkdir -p /thumbs/ipc /thumbs/tmp \
+    && chown -R ${PRINTWORK_UID}:${PRINTWORK_GID} /thumbs/ipc /thumbs/tmp
+
+COPY --from=build /src/target/release/printwork-thumbs /usr/local/bin/printwork-thumbs
+RUN chmod 755 /usr/local/bin/printwork-thumbs
+
+USER ${PRINTWORK_UID}:${PRINTWORK_GID}
+ENTRYPOINT ["/usr/local/bin/printwork-thumbs"]

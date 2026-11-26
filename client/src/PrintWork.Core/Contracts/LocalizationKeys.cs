@@ -481,6 +481,19 @@ namespace PrintWork.Core.Contracts
         public const string SsePendingUpdatesBanner = "HiddenAlert_SsePendingUpdatesBanner";
         public const string SsePendingUpdatesRefresh = "HiddenAlert_SsePendingUpdatesRefresh";
 
+        public const string DropzoneViewDetails = "Dropzone_ViewDetails";
+        public const string DropzoneViewContent = "Dropzone_ViewContent";
+        public const string DropzoneCtxCreateDraftFormat = "Dropzone_CtxCreateDraftFormat";
+        public const string DropzoneCtxRemoveFormat = "Dropzone_CtxRemoveFormat";
+        public const string DropzoneConfirmBulkCreateFormat = "Dropzone_ConfirmBulkCreateFormat";
+        public const string DropzoneConfirmBulkRemoveFormat = "Dropzone_ConfirmBulkRemoveFormat";
+        public const string DropzoneBatchLimitExceeded = "Dropzone_BatchLimitExceeded";
+        public const string ThumbLoading = "Thumb_Loading";
+        public const string ThumbNoPreview = "Thumb_NoPreview";
+        public const string ThumbUnsupported = "Thumb_Unsupported";
+        public const string ThumbUnavailable = "Thumb_Unavailable";
+        public const string ThumbFailed = "Thumb_Failed";
+
         public static string ErrorKey(string errorCode) => "Err_" + errorCode;
         public static string RoleKey(string roleCode) => "Role_" + roleCode;
         public static string NasStateKey(string nasState) => "Nas_" + nasState;

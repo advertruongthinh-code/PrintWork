@@ -26,6 +26,7 @@ use crate::error::{AppError, ErrorCode};
 use crate::events::EventHub;
 use crate::files::FileService;
 use crate::nas_probe::NasProbeState;
+use crate::thumbs::ThumbnailService;
 
 #[derive(Clone)]
 pub struct AppState {
@@ -37,6 +38,9 @@ pub struct AppState {
     pub rate_limiter: Arc<LoginRateLimiter>,
     pub updates_dir: PathBuf,
     pub tmp_dir: PathBuf,
+    pub dropzone_dir: PathBuf,
+    pub sanxuat_dir: PathBuf,
+    pub thumbs: Arc<ThumbnailService>,
     pub fallback_min_supported_version: String,
     pub server_version: String,
     pub deployment_id: Uuid,
@@ -185,6 +189,10 @@ pub fn build_router(state: AppState) -> Router {
             get(orders::list_dropzone_files).post(orders::stage_dropzone_files),
         )
         .route(
+            "/api/dropzone/files/thumbnail",
+            get(orders::get_dropzone_thumbnail),
+        )
+        .route(
             "/api/dropzone/files/remove",
             post(orders::remove_dropzone_files),
         )
@@ -198,6 +206,10 @@ pub fn build_router(state: AppState) -> Router {
             get(orders::get_order)
                 .patch(orders::patch_order)
                 .delete(orders::delete_draft_order),
+        )
+        .route(
+            "/api/orders/{id}/thumbnail",
+            get(orders::get_order_thumbnail),
         )
         .route("/api/orders/{id}/duplicate", post(orders::duplicate_order))
         .route("/api/orders/{id}/publish", post(orders::publish_order))

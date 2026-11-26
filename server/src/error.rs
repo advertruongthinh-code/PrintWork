@@ -1,7 +1,7 @@
 //! Standardized HTTP error responses with closed ASCII error codes.
 
 use axum::Json;
-use axum::http::StatusCode;
+use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use serde::Serialize;
 
@@ -36,10 +36,15 @@ pub enum ErrorCode {
     InternalError,
     AdUnavailable,
     ManifestUnavailable,
+    ThumbnailKeyChanged,
+    ThumbnailUnsupportedFormat,
+    ThumbnailDecodeFailed,
+    ThumbnailQueueFull,
+    ThumbnailUnavailable,
 }
 
 impl ErrorCode {
-    pub const ALL: [Self; 28] = [
+    pub const ALL: [Self; 33] = [
         Self::ValidationFailed,
         Self::FileTooLongOrInvalid,
         Self::DeviceKeyRequired,
@@ -68,6 +73,11 @@ impl ErrorCode {
         Self::InternalError,
         Self::AdUnavailable,
         Self::ManifestUnavailable,
+        Self::ThumbnailKeyChanged,
+        Self::ThumbnailUnsupportedFormat,
+        Self::ThumbnailDecodeFailed,
+        Self::ThumbnailQueueFull,
+        Self::ThumbnailUnavailable,
     ];
 
     pub const fn http_status(self) -> StatusCode {
@@ -83,19 +93,25 @@ impl ErrorCode {
             Self::RevisionConflict
             | Self::FileVersionConflict
             | Self::OfflineCompleteConflict
-            | Self::DeploymentMismatch => StatusCode::CONFLICT,
+            | Self::DeploymentMismatch
+            | Self::ThumbnailKeyChanged => StatusCode::CONFLICT,
             Self::RollWidthExceeded
             | Self::MaterialIncompatible
             | Self::PrinterChangeForbiddenAfterPublish
             | Self::OrderImmutableInStatus
             | Self::FileWritingInProgress
             | Self::FileAlreadyAttached
-            | Self::FileMissingForOperation => StatusCode::UNPROCESSABLE_ENTITY,
+            | Self::FileMissingForOperation
+            | Self::ThumbnailUnsupportedFormat
+            | Self::ThumbnailDecodeFailed => StatusCode::UNPROCESSABLE_ENTITY,
             Self::AdAccountLocked => StatusCode::LOCKED,
             Self::ClientUpgradeRequired => StatusCode::UPGRADE_REQUIRED,
             Self::AuthRateLimited => StatusCode::TOO_MANY_REQUESTS,
             Self::InternalError => StatusCode::INTERNAL_SERVER_ERROR,
-            Self::AdUnavailable | Self::ManifestUnavailable => StatusCode::SERVICE_UNAVAILABLE,
+            Self::AdUnavailable
+            | Self::ManifestUnavailable
+            | Self::ThumbnailQueueFull
+            | Self::ThumbnailUnavailable => StatusCode::SERVICE_UNAVAILABLE,
         }
     }
 
@@ -129,6 +145,11 @@ impl ErrorCode {
             Self::InternalError => "internal_error",
             Self::AdUnavailable => "ad_unavailable",
             Self::ManifestUnavailable => "manifest_unavailable",
+            Self::ThumbnailKeyChanged => "thumbnail_key_changed",
+            Self::ThumbnailUnsupportedFormat => "thumbnail_unsupported_format",
+            Self::ThumbnailDecodeFailed => "thumbnail_decode_failed",
+            Self::ThumbnailQueueFull => "thumbnail_queue_full",
+            Self::ThumbnailUnavailable => "thumbnail_unavailable",
         }
     }
 }
@@ -188,6 +209,45 @@ impl IntoResponse for AppError {
     }
 }
 
+/// Thumbnail-specific HTTP error response mapping `FileMissingForOperation` to `404` and
+/// optionally attaching `Retry-After` without changing write-route `422` behavior.
+pub struct ThumbnailHttpResponse {
+    pub error: AppError,
+    pub retry_after_secs: Option<u64>,
+}
+
+impl ThumbnailHttpResponse {
+    pub fn new(error: AppError, retry_after_secs: Option<u64>) -> Self {
+        Self {
+            error,
+            retry_after_secs,
+        }
+    }
+}
+
+impl IntoResponse for ThumbnailHttpResponse {
+    fn into_response(self) -> Response {
+        let status = match self.error.code {
+            ErrorCode::FileMissingForOperation => StatusCode::NOT_FOUND,
+            other => other.http_status(),
+        };
+        let mut resp = (
+            status,
+            Json(ErrorBody {
+                error_code: self.error.code,
+                message: &self.error.message,
+            }),
+        )
+            .into_response();
+        if let Some(secs) = self.retry_after_secs
+            && let Ok(val) = HeaderValue::from_str(&secs.max(1).to_string())
+        {
+            resp.headers_mut().insert(header::RETRY_AFTER, val);
+        }
+        resp
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -222,6 +282,36 @@ mod tests {
         assert_eq!(
             ErrorCode::AuthRateLimited.http_status(),
             StatusCode::TOO_MANY_REQUESTS
+        );
+        assert_eq!(
+            ErrorCode::ThumbnailKeyChanged.http_status(),
+            StatusCode::CONFLICT
+        );
+        assert_eq!(
+            ErrorCode::ThumbnailUnsupportedFormat.http_status(),
+            StatusCode::UNPROCESSABLE_ENTITY
+        );
+        assert_eq!(
+            ErrorCode::ThumbnailDecodeFailed.http_status(),
+            StatusCode::UNPROCESSABLE_ENTITY
+        );
+        assert_eq!(
+            ErrorCode::ThumbnailQueueFull.http_status(),
+            StatusCode::SERVICE_UNAVAILABLE
+        );
+        assert_eq!(
+            ErrorCode::ThumbnailUnavailable.http_status(),
+            StatusCode::SERVICE_UNAVAILABLE
+        );
+        let thumb_missing = ThumbnailHttpResponse::new(
+            AppError::new(ErrorCode::FileMissingForOperation, "missing"),
+            None,
+        )
+        .into_response();
+        assert_eq!(thumb_missing.status(), StatusCode::NOT_FOUND);
+        assert_eq!(
+            ErrorCode::FileMissingForOperation.http_status(),
+            StatusCode::UNPROCESSABLE_ENTITY
         );
     }
 }

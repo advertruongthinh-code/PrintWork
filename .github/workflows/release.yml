@@ -47,6 +47,7 @@ jobs:
             Cargo.toml \
             Cargo.lock \
             deploy/Dockerfile \
+            deploy/Dockerfile.thumbs \
             client/PrintWork.sln \
             installer/printwork-per-user.iss \
             client/src/PrintWork.Core/Services/TrustedUpdateKeys.cs \
@@ -118,6 +119,7 @@ jobs:
         run: |
           set -euo pipefail
           docker build -f deploy/Dockerfile -t "printwork-server:${APP_VERSION}" .
+          docker build -f deploy/Dockerfile.thumbs -t "printwork-thumbs:${APP_VERSION}" .
 
           smoke_dir="${RUNNER_TEMP}/pw-release-smoke"
           mkdir -p "${smoke_dir}/data" "${smoke_dir}/dropzone" "${smoke_dir}/sanxuat" "${smoke_dir}/updates" "${smoke_dir}/secrets" "${smoke_dir}/config"
@@ -178,12 +180,15 @@ jobs:
           archive="dist/printwork-server-${APP_VERSION}.tar.gz"
           docker save "printwork-server:${APP_VERSION}" | gzip > "$archive"
           (cd dist && sha256sum "printwork-server-${APP_VERSION}.tar.gz" > "printwork-server-${APP_VERSION}.tar.gz.sha256")
+          thumbs_archive="dist/printwork-thumbs-${APP_VERSION}.tar.gz"
+          docker save "printwork-thumbs:${APP_VERSION}" | gzip > "$thumbs_archive"
+          (cd dist && sha256sum "printwork-thumbs-${APP_VERSION}.tar.gz" > "printwork-thumbs-${APP_VERSION}.tar.gz.sha256")
 
       - name: Upload server release artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: server-artifact
-          path: dist/printwork-server-*
+          path: dist/printwork-*
           if-no-files-found: error
 
   build-windows-installer:
@@ -455,6 +460,8 @@ jobs:
           expected_assets=(
             "release-assets/printwork-server-${APP_VERSION}.tar.gz"
             "release-assets/printwork-server-${APP_VERSION}.tar.gz.sha256"
+            "release-assets/printwork-thumbs-${APP_VERSION}.tar.gz"
+            "release-assets/printwork-thumbs-${APP_VERSION}.tar.gz.sha256"
             "release-assets/PrintWork-Setup-${APP_VERSION}-x64.exe"
             "release-assets/PrintWork-Setup-${APP_VERSION}-x64.exe.sha256"
             "release-assets/printwork-win7-prereq-${APP_VERSION}.zip"

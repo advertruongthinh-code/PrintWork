@@ -119,6 +119,11 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     let nas_probe = Arc::new(NasProbeState::new());
     let events = EventHub::new();
+    let thumbs = printwork_server::thumbs::ThumbnailService::from_optional(
+        cfg.thumbs_socket_path.clone(),
+        cfg.thumbs_cache_dir.clone(),
+        cfg.thumbs_cache_max_bytes,
+    );
 
     spawn_background_tasks(
         db.clone(),
@@ -138,6 +143,9 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         rate_limiter: Arc::new(LoginRateLimiter::new()),
         updates_dir: cfg.updates_dir,
         tmp_dir,
+        dropzone_dir: cfg.dropzone_dir,
+        sanxuat_dir: cfg.sanxuat_dir,
+        thumbs,
         fallback_min_supported_version: cfg.min_supported_version,
         server_version: cfg.server_version,
         deployment_id: cfg.deployment_id,

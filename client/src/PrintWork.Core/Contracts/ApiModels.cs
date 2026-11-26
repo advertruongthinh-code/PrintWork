@@ -38,6 +38,11 @@ namespace PrintWork.Core.Contracts
             "internal_error",
             "ad_unavailable",
             "manifest_unavailable",
+            "thumbnail_key_changed",
+            "thumbnail_unsupported_format",
+            "thumbnail_decode_failed",
+            "thumbnail_queue_full",
+            "thumbnail_unavailable",
         };
 
         public static readonly IReadOnlyList<string> RoleCodes = new[]
@@ -421,6 +426,9 @@ namespace PrintWork.Core.Contracts
 
         [JsonPropertyName("added_by_display_name")]
         public string AddedByDisplayName { get; set; } = string.Empty;
+
+        [JsonPropertyName("thumb_key")]
+        public string? ThumbKey { get; set; }
     }
 
     public sealed class DropzoneFilesResponse
@@ -595,6 +603,9 @@ namespace PrintWork.Core.Contracts
 
         [JsonPropertyName("updated_at")]
         public long UpdatedAt { get; set; }
+
+        [JsonPropertyName("thumb_key")]
+        public string? ThumbKey { get; set; }
     }
 
     public sealed class OrderListItemResponse : OrderRecord
@@ -637,6 +648,9 @@ namespace PrintWork.Core.Contracts
 
         [JsonPropertyName("published_by_display_name")]
         public string PublishedByDisplayName { get; set; } = string.Empty;
+
+        [JsonPropertyName("thumb_key")]
+        public string? ThumbKey { get; set; }
     }
 
     public sealed class OrderEventRecord

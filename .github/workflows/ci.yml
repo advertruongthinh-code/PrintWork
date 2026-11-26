@@ -81,14 +81,14 @@ jobs:
 
           run_server=false
           if [ -f Cargo.toml ]; then
-            if [ "$force_all" = true ] || has_match '^(Cargo\.toml|Cargo\.lock|server/|scripts/tooling/verify\.ps1|\.github/workflows/ci\.yml)'; then
+            if [ "$force_all" = true ] || has_match '^(Cargo\.toml|Cargo\.lock|server/|crates/|scripts/tooling/verify\.ps1|\.github/workflows/ci\.yml)'; then
               run_server=true
             fi
           fi
 
           run_docker=false
           if [ -f deploy/Dockerfile ]; then
-            if [ "$force_all" = true ] || has_match '^(Cargo\.toml|Cargo\.lock|server/|deploy/|\.github/workflows/ci\.yml)'; then
+            if [ "$force_all" = true ] || has_match '^(Cargo\.toml|Cargo\.lock|server/|crates/|deploy/|\.github/workflows/ci\.yml)'; then
               run_docker=true
             fi
           fi
@@ -203,6 +203,7 @@ jobs:
         run: |
           set -euo pipefail
           docker build -f deploy/Dockerfile -t printwork-server:ci-smoke .
+          docker build -f deploy/Dockerfile.thumbs -t printwork-thumbs:ci-smoke .
 
           smoke_dir="${RUNNER_TEMP}/pw-smoke"
           mkdir -p "${smoke_dir}/data" "${smoke_dir}/dropzone" "${smoke_dir}/sanxuat" "${smoke_dir}/updates" "${smoke_dir}/secrets" "${smoke_dir}/config"

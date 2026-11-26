@@ -184,10 +184,19 @@ namespace PrintWork.Core.Services
             return false;
         }
 
+        public Guid? CurrentDeploymentId => Volatile.Read(ref _session)?.DeploymentId;
+        public string? CurrentUsername => Volatile.Read(ref _session)?.Username;
+
         public static bool IsTransientNetworkOrGatewayError(Exception ex)
         {
             if (ex is ApiException apiEx)
             {
+                if (apiEx.StatusCode == HttpStatusCode.ServiceUnavailable &&
+                    (string.Equals(apiEx.ErrorCode, "thumbnail_unavailable", StringComparison.Ordinal) ||
+                     string.Equals(apiEx.ErrorCode, "thumbnail_queue_full", StringComparison.Ordinal)))
+                {
+                    return false;
+                }
                 return apiEx.StatusCode == HttpStatusCode.BadGateway ||
                     apiEx.StatusCode == HttpStatusCode.ServiceUnavailable ||
                     apiEx.StatusCode == HttpStatusCode.GatewayTimeout;
@@ -376,6 +385,42 @@ namespace PrintWork.Core.Services
                 new RemoveDropzoneFilesRequest { RelPaths = new List<string>(relPaths) },
                 includeAuth: true,
                 ct);
+
+        public Task<ThumbnailFetchResponse> GetDropzoneThumbnailAsync(
+            string relPath,
+            string thumbKey,
+            string? view = null,
+            string? ifNoneMatch = null,
+            CancellationToken ct = default)
+        {
+            string url = "/api/dropzone/files/thumbnail?rel_path=" + Uri.EscapeDataString(relPath) +
+                "&k=" + Uri.EscapeDataString(thumbKey);
+            if (!string.IsNullOrWhiteSpace(view))
+            {
+                url += "&view=" + Uri.EscapeDataString(view!.Trim());
+            }
+            return SendThumbnailRequestAsync(url, ifNoneMatch, ct);
+        }
+
+        public Task<ThumbnailFetchResponse> GetOrderThumbnailAsync(
+            long orderId,
+            string thumbKey,
+            int? version = null,
+            string? view = null,
+            string? ifNoneMatch = null,
+            CancellationToken ct = default)
+        {
+            string url = $"/api/orders/{orderId}/thumbnail?k={Uri.EscapeDataString(thumbKey)}";
+            if (version.HasValue)
+            {
+                url += "&version=" + version.Value.ToString(CultureInfo.InvariantCulture);
+            }
+            if (!string.IsNullOrWhiteSpace(view))
+            {
+                url += "&view=" + Uri.EscapeDataString(view!.Trim());
+            }
+            return SendThumbnailRequestAsync(url, ifNoneMatch, ct);
+        }
 
         public Task<OrderListResponse> ListOrdersAsync(OrderListQuery query, CancellationToken ct = default)
         {
@@ -831,5 +876,178 @@ namespace PrintWork.Core.Services
 
             return pairs.Count == 0 ? string.Empty : "?" + string.Join("&", pairs);
         }
+
+        private async Task<ThumbnailFetchResponse> SendThumbnailRequestAsync(
+            string relativeUrl,
+            string? ifNoneMatch,
+            CancellationToken ct)
+        {
+            using HttpRequestMessage req = await PrepareAuthorizedRequestAsync(HttpMethod.Get, relativeUrl, null, false, ct).ConfigureAwait(false);
+            if (!string.IsNullOrWhiteSpace(ifNoneMatch))
+            {
+                req.Headers.TryAddWithoutValidation("If-None-Match", ifNoneMatch!.Trim());
+            }
+
+            using HttpResponseMessage resp = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+            int? retryAfterSeconds = TryParseRetryAfterSeconds(resp);
+
+            if (resp.StatusCode == HttpStatusCode.OK)
+            {
+                byte[] bytes = await resp.Content.ReadAsByteArrayAsync().ConfigureAwait(false);
+                string? etag = resp.Headers.ETag?.Tag;
+                return ThumbnailFetchResponse.Ok(bytes, etag);
+            }
+            if (resp.StatusCode == HttpStatusCode.NotModified)
+            {
+                return ThumbnailFetchResponse.Simple(ThumbnailFetchStatus.NotModified, retryAfterSeconds);
+            }
+            if (resp.StatusCode == HttpStatusCode.Accepted)
+            {
+                return ThumbnailFetchResponse.Simple(ThumbnailFetchStatus.Pending, retryAfterSeconds);
+            }
+            if (resp.StatusCode == HttpStatusCode.NotFound)
+            {
+                return ThumbnailFetchResponse.Simple(ThumbnailFetchStatus.Missing, retryAfterSeconds);
+            }
+            if (resp.StatusCode == HttpStatusCode.Forbidden)
+            {
+                return ThumbnailFetchResponse.Simple(ThumbnailFetchStatus.Forbidden, retryAfterSeconds);
+            }
+            if (resp.StatusCode == HttpStatusCode.Unauthorized || (int)resp.StatusCode == 426)
+            {
+                await ThrowMappedExceptionAsync(req, resp, ct).ConfigureAwait(false);
+            }
+
+            string raw = await resp.Content.ReadAsStringAsync().ConfigureAwait(false);
+            string errorCode = TryExtractErrorCode(raw);
+
+            if (resp.StatusCode == HttpStatusCode.Conflict)
+            {
+                if (string.Equals(errorCode, "deployment_mismatch", StringComparison.Ordinal))
+                {
+                    if (req.RequestUri is Uri requestUri)
+                    {
+                        MarkDeploymentMismatch(requestUri);
+                    }
+                    throw new ApiException(resp.StatusCode, errorCode, raw);
+                }
+                if (string.Equals(errorCode, "thumbnail_key_changed", StringComparison.Ordinal))
+                {
+                    return ThumbnailFetchResponse.Simple(ThumbnailFetchStatus.KeyChanged, retryAfterSeconds, errorCode);
+                }
+                return ThumbnailFetchResponse.Simple(ThumbnailFetchStatus.Error, retryAfterSeconds, errorCode);
+            }
+
+            if ((int)resp.StatusCode == 422)
+            {
+                if (string.Equals(errorCode, "thumbnail_unsupported_format", StringComparison.Ordinal))
+                {
+                    return ThumbnailFetchResponse.Simple(ThumbnailFetchStatus.UnsupportedFormat, retryAfterSeconds, errorCode);
+                }
+                if (string.Equals(errorCode, "thumbnail_decode_failed", StringComparison.Ordinal))
+                {
+                    return ThumbnailFetchResponse.Simple(ThumbnailFetchStatus.DecodeFailed, retryAfterSeconds, errorCode);
+                }
+                return ThumbnailFetchResponse.Simple(ThumbnailFetchStatus.Error, retryAfterSeconds, errorCode);
+            }
+
+            if (resp.StatusCode == HttpStatusCode.ServiceUnavailable)
+            {
+                if (string.Equals(errorCode, "thumbnail_queue_full", StringComparison.Ordinal))
+                {
+                    return ThumbnailFetchResponse.Simple(ThumbnailFetchStatus.QueueFull, retryAfterSeconds, errorCode);
+                }
+                if (string.Equals(errorCode, "thumbnail_unavailable", StringComparison.Ordinal))
+                {
+                    return ThumbnailFetchResponse.Simple(ThumbnailFetchStatus.Unavailable, retryAfterSeconds, errorCode);
+                }
+                return ThumbnailFetchResponse.Simple(ThumbnailFetchStatus.Error, retryAfterSeconds, errorCode);
+            }
+
+            return ThumbnailFetchResponse.Simple(ThumbnailFetchStatus.Error, retryAfterSeconds, errorCode);
+        }
+
+        private static int? TryParseRetryAfterSeconds(HttpResponseMessage resp)
+        {
+            if (resp.Headers.RetryAfter?.Delta is TimeSpan delta)
+            {
+                return Math.Max(0, (int)Math.Ceiling(delta.TotalSeconds));
+            }
+            if (resp.Headers.TryGetValues("Retry-After", out IEnumerable<string>? values))
+            {
+                foreach (string v in values)
+                {
+                    if (int.TryParse(v.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int secs) && secs >= 0)
+                    {
+                        return secs;
+                    }
+                }
+            }
+            return null;
+        }
+
+        private string TryExtractErrorCode(string raw)
+        {
+            try
+            {
+                ApiErrorResponse? parsed = JsonSerializer.Deserialize<ApiErrorResponse>(raw, JsonOptions);
+                if (parsed is not null && !string.IsNullOrWhiteSpace(parsed.ErrorCode))
+                {
+                    return parsed.ErrorCode;
+                }
+            }
+            catch
+            {
+                // Ignore non-JSON error body.
+            }
+            return "internal_error";
+        }
+    }
+
+    public enum ThumbnailFetchStatus
+    {
+        Ok = 0,
+        NotModified = 1,
+        Pending = 2,
+        Missing = 3,
+        KeyChanged = 4,
+        UnsupportedFormat = 5,
+        DecodeFailed = 6,
+        QueueFull = 7,
+        Unavailable = 8,
+        Forbidden = 9,
+        Error = 10,
+    }
+
+    public sealed class ThumbnailFetchResponse
+    {
+        private ThumbnailFetchResponse(
+            ThumbnailFetchStatus status,
+            byte[] bytes,
+            string? etag,
+            int? retryAfterSeconds,
+            string? errorCode)
+        {
+            Status = status;
+            Bytes = bytes;
+            ETag = etag;
+            RetryAfterSeconds = retryAfterSeconds;
+            ErrorCode = errorCode;
+        }
+
+        public ThumbnailFetchStatus Status { get; }
+        public byte[] Bytes { get; }
+        public string? ETag { get; }
+        public int? RetryAfterSeconds { get; }
+        public string? ErrorCode { get; }
+
+        public static ThumbnailFetchResponse Ok(byte[] bytes, string? etag)
+            => new(ThumbnailFetchStatus.Ok, bytes, etag, null, null);
+
+        public static ThumbnailFetchResponse Simple(
+            ThumbnailFetchStatus status,
+            int? retryAfterSeconds = null,
+            string? errorCode = null)
+            => new(status, Array.Empty<byte>(), null, retryAfterSeconds, errorCode);
     }
 }

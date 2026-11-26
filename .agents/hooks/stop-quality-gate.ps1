@@ -86,15 +86,15 @@ if ($payload.PSObject.Properties['testOverride'] -and $null -ne $payload.testOve
   if ($ov.PSObject.Properties['editedPaths']) {
     foreach ($p in @($ov.editedPaths)) {
       $norm = Normalize-RepoPath (Normalize-ArgString $p) $root
-      if (($norm -match '^(client/src|client/tests|server/src|scripts/tooling|\.agents/hooks|installer)/') -and ($norm -notmatch '(^|/)\.dev/')) {
+      if (($norm -match '^(client/src|client/tests|server/src|crates/|scripts/tooling|\.agents/hooks|installer)/') -and ($norm -notmatch '(^|/)\.dev/')) {
         [void]$editedSet.Add($norm)
-        if ($norm -match '^(client/src|client/tests|server/src)/') {
+        if ($norm -match '^(client/src|client/tests|server/src|crates/)/' -or $norm -match '^crates/') {
           [void]$productEditedSet.Add($norm)
         }
         if ($norm -match '^(client/src|client/tests)/') {
           $clientEdited = $true
         }
-        if ($norm -match '^server/src/') {
+        if ($norm -match '^(server/src|crates/)/' -or $norm -match '^crates/') {
           $serverEdited = $true
         }
         if ($norm -match '^client/src/printwork\.desktop/.*\.(xaml|cs|resx)$') {
@@ -188,12 +188,12 @@ if ($payload.PSObject.Properties['testOverride'] -and $null -ne $payload.testOve
             break
           }
         }
-        $isWatchedPath = (($rawTarget -match '^(client/src|client/tests|server/src|server/migrations|scripts/tooling|\.agents/hooks|\.githooks|installer)/') -or
+        $isWatchedPath = (($rawTarget -match '^(client/src|client/tests|server/src|server/migrations|crates|scripts/tooling|\.agents/hooks|\.githooks|installer)/') -or
                           ($rawTarget -match '^(cargo\.toml|cargo\.lock|client/directory\.build\.props|client/printwork\.sln|\.agents/hooks\.json)$')) -and
                          ($rawTarget -notmatch '(^|/)\.dev/')
         if ($isWatchedPath) {
           [void]$editedSet.Add($rawTarget)
-          if (($rawTarget -match '^(client/src|client/tests|server/src|server/migrations)/') -or
+          if (($rawTarget -match '^(client/src|client/tests|server/src|server/migrations|crates)/') -or
               ($rawTarget -match '^(cargo\.toml|cargo\.lock|client/directory\.build\.props|client/printwork\.sln)$')) {
             [void]$productEditedSet.Add($rawTarget)
             $invokedReview = $false
@@ -202,7 +202,7 @@ if ($payload.PSObject.Properties['testOverride'] -and $null -ne $payload.testOve
               ($rawTarget -match '^client/(directory\.build\.props|printwork\.sln)$')) {
             $clientEdited = $true
           }
-          if (($rawTarget -match '^server/(src|migrations)/') -or ($rawTarget -match '^cargo\.(toml|lock)$')) {
+          if (($rawTarget -match '^(server/(src|migrations)|crates)/') -or ($rawTarget -match '^cargo\.(toml|lock)$')) {
             $serverEdited = $true
           }
           if ($rawTarget -match '^client/src/printwork\.desktop/.*\.(xaml|cs|resx|manifest)$') {

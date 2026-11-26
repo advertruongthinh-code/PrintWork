@@ -12,6 +12,7 @@ using PrintWork.Core.Services;
 using PrintWork.Core.ViewModels;
 using PrintWork.Desktop.Controls;
 using PrintWork.Desktop.Resources;
+using PrintWork.Desktop.Services;
 using PrintWork.Desktop.Themes;
 
 namespace PrintWork.Desktop.Views
@@ -35,7 +36,9 @@ namespace PrintWork.Desktop.Views
             LocalConfigStore configStore,
             SseEventListener events,
             App app,
-            Func<Task> onLogout)
+            Func<Task> onLogout,
+            ThumbnailFetchScheduler? thumbScheduler = null,
+            WpfThumbnailImageCache? thumbImageCache = null)
         {
             InitializeComponent();
             _vm = vm;
@@ -45,6 +48,18 @@ namespace PrintWork.Desktop.Views
             _onLogout = onLogout;
             DataContext = vm;
             VersionText.Text = $"v{apiClient.ClientVersion}";
+
+            if (thumbScheduler is not null && thumbImageCache is not null)
+            {
+                WorkshopThumbPreview.Configure(
+                    thumbScheduler,
+                    thumbImageCache,
+                    onKeyChanged: () => _vm.SelectedOrder is not null
+                        ? _vm.SelectOrderAndMarkSeenAsync(_vm.SelectedOrder, WorkCancellation)
+                        : Task.CompletedTask);
+            }
+            _vm.Detail.PropertyChanged += OnDetailPropertyChanged;
+            RefreshDetailThumbnail();
 
             _gridPersistence = DataGridColumnPersistence.Attach(WorkshopOrdersGrid, "workshop.orders", configStore);
             _filterController = new TableFilterController<OrderRowItem>(
@@ -72,7 +87,32 @@ namespace PrintWork.Desktop.Views
 
         internal CancellationToken WorkCancellation => _workLifetime.Token;
 
-        internal void CancelPendingWork() => _workLifetime.Cancel();
+        internal void CancelPendingWork()
+        {
+            _workLifetime.Cancel();
+            WorkshopThumbPreview.Clear();
+        }
+
+        private void OnDetailPropertyChanged(object? sender, PropertyChangedEventArgs e)
+        {
+            if (e.PropertyName == nameof(OrderDetailViewModel.OrderId) ||
+                e.PropertyName == nameof(OrderDetailViewModel.ThumbKey) ||
+                e.PropertyName == nameof(OrderDetailViewModel.CurrentFilePathDisplay) ||
+                e.PropertyName == nameof(OrderDetailViewModel.CanOpenWorkshopFile))
+            {
+                RefreshDetailThumbnail();
+            }
+        }
+
+        private void RefreshDetailThumbnail()
+        {
+            WorkshopThumbPreview.LoadOrderThumbnail(
+                _vm.Detail.OrderId,
+                _vm.Detail.ThumbKey,
+                _vm.Detail.CurrentFileVersion,
+                _vm.Detail.CurrentFilePathDisplay,
+                _vm.Detail.CanOpenWorkshopFile);
+        }
 
         private void OnWindowLoaded(object sender, RoutedEventArgs e)
         {
@@ -364,7 +404,9 @@ namespace PrintWork.Desktop.Views
             Loaded -= OnWindowLoaded;
             Closed -= OnWindowClosed;
             _vm.PropertyChanged -= OnViewModelPropertyChanged;
+            _vm.Detail.PropertyChanged -= OnDetailPropertyChanged;
             _vm.UrgentAlertArrived -= OnUrgentAlertArrived;
+            WorkshopThumbPreview.DisposeResources();
             _events.ConnectionStateChanged -= OnConnectionStateChanged;
             _events.EventReceived -= OnServerEventReceived;
             _events.FallbackPollRequested -= OnFallbackPollRequested;

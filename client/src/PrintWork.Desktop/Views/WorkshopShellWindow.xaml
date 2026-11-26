@@ -416,6 +416,9 @@
                         <!-- Flat Hairline Sections in ScrollViewer -->
                         <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="14,10">
                             <StackPanel>
+                                <controls:DetailThumbnailPreview x:Name="WorkshopThumbPreview"
+                                                                 Margin="0,0,0,10"
+                                                                 OpenFileRequested="OnOpenFileClick" />
                                 <Border BorderBrush="{DynamicResource BorderSubtleBrush}"
                                         BorderThickness="0,0,0,1"
                                         Padding="0,0,0,10"
@@ -450,24 +453,9 @@
                                                 </TextBlock>
                                             </Border>
                                         </WrapPanel>
-                                        <Border Style="{StaticResource ToneChipBorderStyle}" Tag="{Binding LocalSmbTone}" Margin="0,0,0,6">
+                                        <Border Style="{StaticResource ToneChipBorderStyle}" Tag="{Binding LocalSmbTone}" Margin="0,0,0,2">
                                             <TextBlock Text="{Binding LocalSmbStatusText}" Style="{StaticResource ToneChipTextStyle}" Tag="{Binding LocalSmbTone}" TextWrapping="Wrap" />
                                         </Border>
-                                        <DockPanel>
-                                            <Button DockPanel.Dock="Right"
-                                                    IsEnabled="{Binding CanOpenWorkshopFile}"
-                                                    Click="OnOpenFileClick"
-                                                    Padding="10,4"
-                                                    MinHeight="28"
-                                                    Margin="8,0,0,0"
-                                                    VerticalAlignment="Center">
-                                                <StackPanel Orientation="Horizontal">
-                                                    <iconPacks:PackIconLucide Kind="FolderOpen" Width="14" Height="14" Margin="0,0,5,0" Foreground="{DynamicResource StampAccentBrush}" VerticalAlignment="Center" />
-                                                    <TextBlock Text="{res:Loc Key=Btn_OpenFile}" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" />
-                                                </StackPanel>
-                                            </Button>
-                                            <TextBlock Text="{Binding CurrentFilePathDisplay}" TextWrapping="Wrap" Foreground="{DynamicResource InkMutedBrush}" FontSize="11.5" VerticalAlignment="Center" />
-                                        </DockPanel>
                                     </StackPanel>
                                 </Border>
 

@@ -16,6 +16,8 @@ namespace PrintWork.Core.ViewModels
     public sealed class OfficeShellViewModel : ObservableObject
     {
         public const int DefaultPageLimit = 200;
+        public const int MaxBatchDraftFiles = 100;
+        public const int RemoveDropzoneChunkSize = 100;
 
         private readonly ApiClient _apiClient;
         private readonly LocalConfigStore _configStore;
@@ -38,6 +40,7 @@ namespace PrintWork.Core.ViewModels
         private bool _isFiltersOpen;
         private bool _isDetailOpen = true;
         private double _dropzoneWidth = 260.0;
+        private DropzoneViewMode _dropzoneViewMode = DropzoneViewMode.Details;
         private double _detailWidth = 355.0;
         private bool _isBusy;
         private string _statusMessage = string.Empty;
@@ -98,6 +101,7 @@ namespace PrintWork.Core.ViewModels
             _isFiltersOpen = prefs.FiltersPanelOpen;
             _isDetailOpen = prefs.DetailPanelOpen;
             _dropzoneWidth = prefs.DropzonePanelWidth;
+            _dropzoneViewMode = prefs.DropzoneViewMode;
             _detailWidth = prefs.DetailPanelWidth;
 
             StatusChoices.Add(new LocalizedChoice(string.Empty, loc.Get(LocalizationKeys.FilterAllStatuses)));
@@ -205,6 +209,18 @@ namespace PrintWork.Core.ViewModels
         {
             get => _dropzoneWidth;
             set => SetProperty(ref _dropzoneWidth, Math.Max(180.0, value));
+        }
+
+        public DropzoneViewMode DropzoneViewMode
+        {
+            get => _dropzoneViewMode;
+            set
+            {
+                if (SetProperty(ref _dropzoneViewMode, value))
+                {
+                    PersistUiPreferences();
+                }
+            }
         }
 
         public double DetailWidth
@@ -573,6 +589,7 @@ namespace PrintWork.Core.ViewModels
             UiPreferences prefs = _configStore.LoadUiPreferences();
             prefs.DropzonePanelOpen = IsDropzoneOpen;
             prefs.DropzonePanelWidth = DropzoneWidth;
+            prefs.DropzoneViewMode = DropzoneViewMode;
             prefs.FiltersPanelOpen = IsFiltersOpen;
             prefs.DetailPanelOpen = IsDetailOpen;
             prefs.DetailPanelWidth = DetailWidth;
@@ -741,7 +758,11 @@ namespace PrintWork.Core.ViewModels
 
         public async Task<bool> RemoveDropzoneFilesAsync(IReadOnlyList<string> relPaths, CancellationToken ct = default)
         {
-            if (relPaths.Count == 0)
+            List<string> uniquePaths = relPaths
+                .Where(p => !string.IsNullOrWhiteSpace(p))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            if (uniquePaths.Count == 0)
             {
                 StatusMessage = _loc.Get(LocalizationKeys.MsgDropzoneNothingSelected);
                 return false;
@@ -749,12 +770,28 @@ namespace PrintWork.Core.ViewModels
             IsBusy = true;
             try
             {
-                RemoveDropzoneFilesResponse resp = await _apiClient.RemoveDropzoneFilesAsync(relPaths, ct);
-                ApplyDropzoneItems(resp.Items);
+                int totalRemoved = 0;
+                int totalSkipped = 0;
+                List<DropzoneFileItem>? lastItems = null;
+
+                for (int offset = 0; offset < uniquePaths.Count; offset += RemoveDropzoneChunkSize)
+                {
+                    int take = Math.Min(RemoveDropzoneChunkSize, uniquePaths.Count - offset);
+                    List<string> chunk = uniquePaths.GetRange(offset, take);
+                    RemoveDropzoneFilesResponse resp = await _apiClient.RemoveDropzoneFilesAsync(chunk, ct);
+                    totalRemoved += resp.Removed.Count;
+                    totalSkipped += resp.SkippedAttached.Count;
+                    lastItems = resp.Items;
+                }
+
+                if (lastItems is not null)
+                {
+                    ApplyDropzoneItems(lastItems);
+                }
                 StatusMessage = _loc.Format(
                     LocalizationKeys.MsgDropzoneRemovedSummary,
-                    resp.Removed.Count,
-                    resp.SkippedAttached.Count);
+                    totalRemoved,
+                    totalSkipped);
                 return true;
             }
             catch (Exception ex)
@@ -956,8 +993,17 @@ namespace PrintWork.Core.ViewModels
             DraftInput? common = null,
             CancellationToken ct = default)
         {
-            if (relPaths.Count == 0)
+            List<string> uniquePaths = relPaths
+                .Where(p => !string.IsNullOrWhiteSpace(p))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            if (uniquePaths.Count == 0)
             {
+                return false;
+            }
+            if (uniquePaths.Count > MaxBatchDraftFiles)
+            {
+                StatusMessage = _loc.Format(LocalizationKeys.DropzoneBatchLimitExceeded, uniquePaths.Count);
                 return false;
             }
             IsBusy = true;
@@ -966,7 +1012,7 @@ namespace PrintWork.Core.ViewModels
                 BatchDraftResponse created = await _apiClient.CreateBatchDraftAsync(
                     new BatchDraftRequest
                     {
-                        DropzoneRelPaths = new List<string>(relPaths),
+                        DropzoneRelPaths = uniquePaths,
                         Common = common ?? new DraftInput(),
                     },
                     ct);

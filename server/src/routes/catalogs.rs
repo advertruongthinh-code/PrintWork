@@ -278,11 +278,13 @@ pub async fn get_diagnostics(
     auth.require_manager()?;
     let (active_sse_connections, active_ws_connections) = state.events.active_connections();
     let (nas_state, nas_last_probe_ms) = state.nas_probe.diagnostic_status();
+    let thumbs_status = state.thumbs.probe_status().await;
+    let thumbs_cache_bytes = state.thumbs.cache_bytes();
     Ok(Json(AdminDiagnosticsResponse {
         server_version: state.server_version,
         deployment_id: state.deployment_id.to_string(),
-        thumbs_status: "not_configured",
-        thumbs_cache_bytes: None,
+        thumbs_status,
+        thumbs_cache_bytes,
         active_sse_connections,
         active_ws_connections,
         ad_realm: state.ad_realm,

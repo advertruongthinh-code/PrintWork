@@ -85,6 +85,37 @@ namespace PrintWork.Core.Services
             return $"{root}\\{normalized}";
         }
 
+        public static string? BuildUncPathUnderRoot(string? rootUnc, string? relPath)
+        {
+            if (string.IsNullOrWhiteSpace(rootUnc) || string.IsNullOrWhiteSpace(relPath))
+            {
+                return null;
+            }
+
+            string trimmedRel = relPath!.Trim();
+            if (trimmedRel.StartsWith("\\", StringComparison.Ordinal) ||
+                trimmedRel.StartsWith("/", StringComparison.Ordinal) ||
+                trimmedRel.Contains("..") ||
+                trimmedRel.Contains(":") ||
+                trimmedRel.IndexOfAny(Path.GetInvalidPathChars()) >= 0)
+            {
+                return null;
+            }
+
+            string normalized = trimmedRel.Normalize().Replace('/', '\\').TrimStart('\\');
+            if (normalized.Length == 0)
+            {
+                return null;
+            }
+
+            string root = rootUnc!.Trim().TrimEnd('\\');
+            if (string.IsNullOrEmpty(root) || !root.StartsWith(@"\\", StringComparison.Ordinal))
+            {
+                return null;
+            }
+            return $"{root}\\{normalized}";
+        }
+
         public async Task<SmbDiscoveryResult> DiscoverSharesAsync(TrustedEndpoint? endpoint, CancellationToken ct = default)
         {
             bool office = endpoint?.Origin.Host == "10.0.0.10";

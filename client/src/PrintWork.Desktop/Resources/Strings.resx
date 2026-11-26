@@ -563,4 +563,21 @@
   <data name="Admin_DiagnosticsThumbsNotConfigured" xml:space="preserve"><value>Chưa cấu hình</value></data>
   <data name="Admin_DiagnosticsThumbsUnreachable" xml:space="preserve"><value>Không kết nối được</value></data>
   <data name="Smb_StatusUnverified" xml:space="preserve"><value>Chưa xác minh</value></data>
+  <data name="Err_thumbnail_key_changed" xml:space="preserve"><value>Tệp nguồn đã thay đổi, đang làm mới ảnh xem trước.</value></data>
+  <data name="Err_thumbnail_unsupported_format" xml:space="preserve"><value>Định dạng tệp chưa hỗ trợ ảnh xem trước.</value></data>
+  <data name="Err_thumbnail_decode_failed" xml:space="preserve"><value>Không thể tạo ảnh xem trước cho tệp này.</value></data>
+  <data name="Err_thumbnail_queue_full" xml:space="preserve"><value>Hàng đợi tạo ảnh xem trước đang bận, vui lòng thử lại sau.</value></data>
+  <data name="Err_thumbnail_unavailable" xml:space="preserve"><value>Dịch vụ ảnh xem trước đang tạm ngưng, các thao tác lệnh vẫn hoạt động bình thường.</value></data>
+  <data name="Dropzone_ViewDetails" xml:space="preserve"><value>Chi tiết</value></data>
+  <data name="Dropzone_ViewContent" xml:space="preserve"><value>Nội dung</value></data>
+  <data name="Dropzone_CtxCreateDraftFormat" xml:space="preserve"><value>Tạo lệnh nháp ({0} tệp)</value></data>
+  <data name="Dropzone_CtxRemoveFormat" xml:space="preserve"><value>Gỡ khỏi khay ({0} tệp)</value></data>
+  <data name="Dropzone_ConfirmBulkCreateFormat" xml:space="preserve"><value>Xác nhận tạo lệnh nháp từ {0} tệp đã chọn?</value></data>
+  <data name="Dropzone_ConfirmBulkRemoveFormat" xml:space="preserve"><value>Xác nhận gỡ {0} tệp đã chọn khỏi khay chờ? Tệp gốc trong XuatFile vẫn được giữ nguyên.</value></data>
+  <data name="Dropzone_BatchLimitExceeded" xml:space="preserve"><value>Chỉ tạo tối đa 100 lệnh nháp mỗi lượt. Vui lòng chọn lại tối đa 100 tệp (đang chọn {0} tệp).</value></data>
+  <data name="Thumb_Loading" xml:space="preserve"><value>Đang tạo ảnh xem trước...</value></data>
+  <data name="Thumb_NoPreview" xml:space="preserve"><value>Chưa có ảnh xem trước</value></data>
+  <data name="Thumb_Unsupported" xml:space="preserve"><value>Không hỗ trợ xem trước</value></data>
+  <data name="Thumb_Unavailable" xml:space="preserve"><value>Dịch vụ xem trước tạm ngưng</value></data>
+  <data name="Thumb_Failed" xml:space="preserve"><value>Không tải được ảnh xem trước</value></data>
 </root>

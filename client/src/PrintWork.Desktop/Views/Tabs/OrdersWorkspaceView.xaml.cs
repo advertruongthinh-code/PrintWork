@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
@@ -15,6 +16,7 @@ using PrintWork.Core.Services;
 using PrintWork.Core.ViewModels;
 using PrintWork.Desktop.Controls;
 using PrintWork.Desktop.Resources;
+using PrintWork.Desktop.Services;
 using DragDrop = GongSolutions.Wpf.DragDrop.DragDrop;
 
 namespace PrintWork.Desktop.Views.Tabs
@@ -23,6 +25,8 @@ namespace PrintWork.Desktop.Views.Tabs
     {
         private OfficeShellViewModel? _vm;
         private LocalConfigStore? _configStore;
+        private ThumbnailFetchScheduler? _thumbScheduler;
+        private WpfThumbnailImageCache? _thumbImageCache;
         private TableFilterController<OrderRowItem>? _filterController;
         private IDisposable? _gridPersistence;
         private OfficeDragDropHandler? _ordersDropHandler;
@@ -39,9 +43,24 @@ namespace PrintWork.Desktop.Views.Tabs
             DataContextChanged += OnDataContextChanged;
         }
 
-        public void InitializeServices(LocalConfigStore configStore)
+        public void InitializeServices(
+            LocalConfigStore configStore,
+            ThumbnailFetchScheduler? thumbScheduler = null,
+            WpfThumbnailImageCache? thumbImageCache = null)
         {
             _configStore = configStore;
+            _thumbScheduler = thumbScheduler;
+            _thumbImageCache = thumbImageCache;
+            if (_thumbScheduler is not null && _thumbImageCache is not null)
+            {
+                DropzoneExplorer.ConfigureThumbnails(_thumbScheduler, _thumbImageCache);
+                OrderThumbPreview.Configure(
+                    _thumbScheduler,
+                    _thumbImageCache,
+                    onKeyChanged: () => _vm is not null && _vm.SelectedOrder is not null
+                        ? _vm.SelectOrderAsync(_vm.SelectedOrder)
+                        : Task.CompletedTask);
+            }
             EnsureInitializedOnce();
         }
 
@@ -56,6 +75,8 @@ namespace PrintWork.Desktop.Views.Tabs
             Unloaded -= OnUnloaded;
             DataContextChanged -= OnDataContextChanged;
             Unhook();
+            DropzoneExplorer.DisposeResources();
+            OrderThumbPreview.DisposeResources();
             DragDrop.SetDropHandler(OfficeOrdersGrid, null);
             DragDrop.SetDropHandler(DetailDrawer, null);
             _ordersDropHandler = null;
@@ -132,7 +153,9 @@ namespace PrintWork.Desktop.Views.Tabs
             _isHooked = true;
             NewOrderRowPresenter.DataContext = _vm.NewOrderRow;
             _vm.PropertyChanged += OnVmPropertyChanged;
+            _vm.Detail.PropertyChanged += OnDetailPropertyChanged;
             ApplyPanelVisibility();
+            RefreshOrderThumbnail();
 
             _filterController ??= new TableFilterController<OrderRowItem>(
                 OfficeOrdersGrid,
@@ -161,7 +184,9 @@ namespace PrintWork.Desktop.Views.Tabs
             if (_vm is not null)
             {
                 _vm.PropertyChanged -= OnVmPropertyChanged;
+                _vm.Detail.PropertyChanged -= OnDetailPropertyChanged;
             }
+            OrderThumbPreview.Clear();
             if (_filterController is not null)
             {
                 _filterController.ViewFiltered -= OnViewFiltered;
@@ -601,33 +626,65 @@ namespace PrintWork.Desktop.Views.Tabs
         }
 
         private async void OnCreateBatchDraftClick(object sender, RoutedEventArgs e)
+            => await DropzoneExplorer.ExecuteCreateDraftsFromSelectionAsync();
+
+        private async void OnRemoveDropzoneClick(object sender, RoutedEventArgs e)
+            => await DropzoneExplorer.ExecuteRemoveFromSelectionAsync();
+
+        private void OnDetailPropertyChanged(object? sender, PropertyChangedEventArgs e)
+        {
+            if (e.PropertyName == nameof(OrderDetailViewModel.OrderId) ||
+                e.PropertyName == nameof(OrderDetailViewModel.ThumbKey) ||
+                e.PropertyName == nameof(OrderDetailViewModel.CurrentFilePathDisplay) ||
+                e.PropertyName == nameof(OrderDetailViewModel.CanOpenAnyFile))
+            {
+                RefreshOrderThumbnail();
+            }
+        }
+
+        private void RefreshOrderThumbnail()
         {
             if (_vm is null)
             {
+                OrderThumbPreview.Clear();
                 return;
             }
-            ILocalizationProvider loc = DesktopLocalizationProvider.Instance;
-            List<DropzoneRowItem> selectedRows = _vm.DropzoneFiles.Where(d => d.IsSelected).ToList();
-            if (selectedRows.Count == 0)
-            {
-                _vm.SetStatusMessage(loc.Get(LocalizationKeys.MsgDropzoneNothingSelected));
-                return;
-            }
-            List<string> paths = selectedRows.Where(d => d.IsSelectableForDraft).Select(d => d.RelPath).ToList();
-            if (paths.Count == 0)
-            {
-                _vm.SetStatusMessage(loc.Get(LocalizationKeys.MsgDropzoneNoSelectableFiles));
-                return;
-            }
-            await _vm.CreateBatchDraftsFromDropzoneAsync(paths);
+            OrderThumbPreview.LoadOrderThumbnail(
+                _vm.Detail.OrderId,
+                _vm.Detail.ThumbKey,
+                _vm.Detail.CurrentFileVersion,
+                _vm.Detail.CurrentFilePathDisplay,
+                _vm.Detail.CanOpenAnyFile);
         }
 
-        private async void OnRemoveDropzoneClick(object sender, RoutedEventArgs e)
+        private void OnOpenOrderFileClick(object sender, RoutedEventArgs e)
         {
-            if (_vm is not null)
+            if (_vm is null || _configStore is null)
             {
-                List<string> paths = _vm.DropzoneFiles.Where(d => d.IsSelected).Select(d => d.RelPath).ToList();
-                await _vm.RemoveDropzoneFilesAsync(paths);
+                return;
+            }
+            ClientConfig cfg = _configStore.LoadConfig();
+            string? uncPath = !string.IsNullOrWhiteSpace(_vm.Detail.FileRelPath)
+                ? LocalSmbProbe.BuildUncPathUnderRoot(cfg.WorkshopUncRoot, _vm.Detail.FileRelPath)
+                : LocalSmbProbe.BuildUncPathUnderRoot(cfg.OfficeDropzoneUncRoot, _vm.Detail.DropzoneRelPath);
+
+            if (string.IsNullOrWhiteSpace(uncPath))
+            {
+                return;
+            }
+
+            try
+            {
+                using var _ = Process.Start(new ProcessStartInfo
+                {
+                    FileName = "explorer.exe",
+                    Arguments = $"/select,\"{uncPath}\"",
+                    UseShellExecute = true,
+                });
+            }
+            catch (Exception ex)
+            {
+                _configStore.LogWarning($"Failed to open Explorer for order file: {ex.Message}");
             }
         }
 

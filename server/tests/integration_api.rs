@@ -237,6 +237,9 @@ impl TestHarness {
             rate_limiter: Arc::new(LoginRateLimiter::new()),
             updates_dir: updates_dir.clone(),
             tmp_dir: tmp_dir.clone(),
+            dropzone_dir: dropzone_dir.clone(),
+            sanxuat_dir: sanxuat_dir.clone(),
+            thumbs: Arc::new(printwork_server::thumbs::ThumbnailService::disabled()),
             fallback_min_supported_version: "1.0.0-rc.1".to_string(),
             server_version: "1.0.0-rc.1".to_string(),
             deployment_id: uuid::Uuid::new_v4(),
@@ -2625,4 +2628,376 @@ async fn wave2_post_process_ids_embedded_and_delete_draft_v0() {
         .await;
     assert_eq!(st_next, StatusCode::CREATED);
     assert_ne!(next_json["order"]["code"], d1_code);
+}
+
+struct MockThumbWorker {
+    available: std::sync::atomic::AtomicBool,
+    jpeg_bytes: Vec<u8>,
+}
+
+impl printwork_server::thumbs::ThumbnailWorkerClient for MockThumbWorker {
+    fn decode<'a>(
+        &'a self,
+        req: printwork_server::thumbs::ThumbnailWorkerRequest,
+        _cancel: tokio::sync::watch::Receiver<bool>,
+    ) -> Pin<
+        Box<
+            dyn Future<Output = Result<Vec<u8>, printwork_server::thumbs::ThumbnailWorkerError>>
+                + Send
+                + 'a,
+        >,
+    > {
+        Box::pin(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+            if !self.available.load(std::sync::atomic::Ordering::Relaxed) {
+                return Err(printwork_server::thumbs::ThumbnailWorkerError::Unavailable(
+                    "mock worker stopped".into(),
+                ));
+            }
+            if req.rel_path.ends_with(".cdr") {
+                return Err(
+                    printwork_server::thumbs::ThumbnailWorkerError::UnsupportedFormat(
+                        "unsupported format".into(),
+                    ),
+                );
+            }
+            if req.rel_path.contains("corrupt") {
+                return Err(
+                    printwork_server::thumbs::ThumbnailWorkerError::DecodeFailed(
+                        "corrupt input".into(),
+                    ),
+                );
+            }
+            Ok(self.jpeg_bytes.clone())
+        })
+    }
+
+    fn probe_available<'a>(&'a self) -> Pin<Box<dyn Future<Output = bool> + Send + 'a>> {
+        Box::pin(async move { self.available.load(std::sync::atomic::Ordering::Relaxed) })
+    }
+}
+
+#[tokio::test]
+async fn wave3_thumbnails_routes_cache_eviction_and_batch_100_limit() {
+    let valid_jpeg = vec![
+        0xFF, 0xD8, 0xFF, 0xC0, 0x00, 0x0B, 0x08, 0x00, 0x64, 0x00, 0x64, 0x03, 0x01, 0xFF, 0xD9,
+    ];
+    let root = must(tempfile::tempdir(), "tempdir");
+    let dropzone_dir = root.path().join("dropzone");
+    let sanxuat_dir = root.path().join("sanxuat");
+    let updates_dir = root.path().join("updates");
+    let tmp_dir = root.path().join("tmp");
+    let cache_dir = root.path().join("thumbs_cache");
+    for d in [
+        &dropzone_dir,
+        &sanxuat_dir,
+        &updates_dir,
+        &tmp_dir,
+        &cache_dir,
+    ] {
+        must(std::fs::create_dir_all(d), "mkdir");
+    }
+
+    let db = must(Db::open(&root.path().join("pw.db")), "open db");
+    let backend = Arc::new(LocalTestFileBackend::new(
+        dropzone_dir.clone(),
+        sanxuat_dir.clone(),
+    ));
+    let files = Arc::new(FileService::new(backend.clone(), dropzone_dir.clone(), 0));
+    let worker = Arc::new(MockThumbWorker {
+        available: std::sync::atomic::AtomicBool::new(true),
+        jpeg_bytes: valid_jpeg.clone(),
+    });
+    let thumbs = printwork_server::thumbs::ThumbnailService::with_worker(
+        cache_dir.clone(),
+        4 * 1024 * 1024,
+        worker.clone(),
+    );
+    let nas_probe = Arc::new(NasProbeState::new());
+    let events = EventHub::new();
+
+    let state = AppState {
+        db: db.clone(),
+        files: files.clone(),
+        nas_probe: nas_probe.clone(),
+        events: events.clone(),
+        ad_auth: Arc::new(MockAdAuth::default_users()),
+        rate_limiter: Arc::new(LoginRateLimiter::new()),
+        updates_dir: updates_dir.clone(),
+        tmp_dir: tmp_dir.clone(),
+        dropzone_dir: dropzone_dir.clone(),
+        sanxuat_dir: sanxuat_dir.clone(),
+        thumbs: thumbs.clone(),
+        fallback_min_supported_version: "1.0.0-rc.1".to_string(),
+        server_version: "1.0.0-rc.1".to_string(),
+        deployment_id: uuid::Uuid::new_v4(),
+        ad_ldap_configured: false,
+        ad_realm: "FIXTURE.LOCAL".to_string(),
+        trusted_proxy_ips: Arc::new(vec![IpAddr::V4(Ipv4Addr::LOCALHOST)]),
+    };
+    let router = build_router(state);
+
+    let h = TestHarness {
+        _root: root,
+        dropzone_dir: dropzone_dir.clone(),
+        sanxuat_dir: sanxuat_dir.clone(),
+        updates_dir,
+        tmp_dir,
+        db,
+        backend,
+        files,
+        nas_probe,
+        workshop_probe: Arc::new(MockWorkshopProbe::new()),
+        events,
+        router,
+    };
+
+    let coord = h.login("coord1").await;
+    let op1 = h.login("in01").await;
+
+    async fn get_with_headers(
+        router: &Router,
+        uri: &str,
+        tok: &str,
+    ) -> (StatusCode, axum::http::HeaderMap, Vec<u8>) {
+        let req = must(
+            Request::builder()
+                .method("GET")
+                .uri(uri)
+                .header(header::AUTHORIZATION, format!("Bearer {tok}"))
+                .header("X-PrintWork-Client-Version", "1.0.0-rc.1")
+                .body(Body::empty()),
+            "build get req",
+        );
+        let resp = must(router.clone().oneshot(req).await, "oneshot");
+        let st = resp.status();
+        let hdr = resp.headers().clone();
+        let bytes = must(resp.into_body().collect().await, "collect")
+            .to_bytes()
+            .to_vec();
+        (st, hdr, bytes)
+    }
+
+    // 101 dropzone batch items must be rejected with 400 BEFORE any file I/O
+    let over_101: Vec<String> = (1..=101).map(|i| format!("missing_{i}.tif")).collect();
+    let (st_101, j_101) = h
+        .call_json(
+            "POST",
+            "/api/orders/batch-draft",
+            Some(&coord),
+            Some(json!({ "dropzone_rel_paths": over_101 })),
+        )
+        .await;
+    assert_eq!(st_101, StatusCode::BAD_REQUEST);
+    assert_eq!(j_101["error_code"], "validation_failed");
+
+    // Create 100 valid staged dropzone files and batch-draft them in 1 request
+    let mut paths_100 = Vec::with_capacity(100);
+    for i in 1..=100 {
+        let rel = format!("b_{i:03}.tif");
+        must(
+            std::fs::write(dropzone_dir.join(&rel), format!("tif-{i}")),
+            "write b",
+        );
+        paths_100.push(rel);
+    }
+    let (st_stage, _) = h
+        .call_json(
+            "POST",
+            "/api/dropzone/files",
+            Some(&coord),
+            Some(json!({ "rel_paths": paths_100 })),
+        )
+        .await;
+    assert_eq!(st_stage, StatusCode::OK);
+    let (st_100, j_100) = h
+        .call_json(
+            "POST",
+            "/api/orders/batch-draft",
+            Some(&coord),
+            Some(json!({ "dropzone_rel_paths": paths_100 })),
+        )
+        .await;
+    assert_eq!(st_100, StatusCode::CREATED);
+    assert_eq!(
+        must_some(j_100["items"].as_array(), "100 drafts").len(),
+        100
+    );
+
+    // Stage and test Dropzone thumbnail: 202 -> 200 -> 304 -> 409 on change -> 403 for operator
+    let dz_rel = "sample_thumb.tif";
+    must(
+        std::fs::write(dropzone_dir.join(dz_rel), b"tif-v1"),
+        "write dz",
+    );
+    let _ = h
+        .call_json(
+            "POST",
+            "/api/dropzone/files",
+            Some(&coord),
+            Some(json!({ "rel_paths": [dz_rel] })),
+        )
+        .await;
+    let (st_dz, dz_json) = h
+        .call_json("GET", "/api/dropzone/files", Some(&coord), None)
+        .await;
+    assert_eq!(st_dz, StatusCode::OK);
+    let thumb_key = must_some(
+        dz_json["items"]
+            .as_array()
+            .and_then(|arr| arr.iter().find(|i| i["rel_path"] == dz_rel))
+            .and_then(|i| i["thumb_key"].as_str()),
+        "dz thumb_key",
+    )
+    .to_string();
+
+    // Operator forbidden on dropzone thumbnail
+    let (st_op_dz, _, _) = get_with_headers(
+        &h.router,
+        &format!("/api/dropzone/files/thumbnail?rel_path={dz_rel}&v={thumb_key}"),
+        &op1,
+    )
+    .await;
+    assert_eq!(st_op_dz, StatusCode::FORBIDDEN);
+
+    // First fetch -> 202 Accepted with Retry-After
+    let (st_202, hdr_202, _) = get_with_headers(
+        &h.router,
+        &format!("/api/dropzone/files/thumbnail?rel_path={dz_rel}&v={thumb_key}"),
+        &coord,
+    )
+    .await;
+    assert_eq!(st_202, StatusCode::ACCEPTED);
+    assert!(hdr_202.get("retry-after").is_some());
+
+    // Poll until 200 image/jpeg
+    let mut got_200 = false;
+    for _ in 0..20 {
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        let (st, hdr, body) = get_with_headers(
+            &h.router,
+            &format!("/api/dropzone/files/thumbnail?rel_path={dz_rel}&v={thumb_key}"),
+            &coord,
+        )
+        .await;
+        if st == StatusCode::OK {
+            assert_eq!(
+                hdr.get("content-type").and_then(|v| v.to_str().ok()),
+                Some("image/jpeg")
+            );
+            assert_eq!(
+                hdr.get("cache-control").and_then(|v| v.to_str().ok()),
+                Some("private, no-cache")
+            );
+            assert_eq!(body, valid_jpeg);
+            got_200 = true;
+            break;
+        }
+    }
+    assert!(got_200, "expected 200 image/jpeg");
+
+    // If-None-Match -> 304 Not Modified
+    let req_304 = must(
+        Request::builder()
+            .method("GET")
+            .uri(format!(
+                "/api/dropzone/files/thumbnail?rel_path={dz_rel}&v={thumb_key}"
+            ))
+            .header("authorization", format!("Bearer {coord}"))
+            .header("X-PrintWork-Client-Version", "1.0.0-rc.1")
+            .header("if-none-match", format!("\"{thumb_key}\""))
+            .body(Body::empty()),
+        "req_304",
+    );
+    let resp_304 = must(h.router.clone().oneshot(req_304).await, "304");
+    assert_eq!(resp_304.status(), StatusCode::NOT_MODIFIED);
+
+    // Mutate file -> 409 thumbnail_key_changed
+    must(
+        std::fs::write(dropzone_dir.join(dz_rel), b"tif-v2-longer"),
+        "mutate dz",
+    );
+    let (st_409, _, body_409) = get_with_headers(
+        &h.router,
+        &format!("/api/dropzone/files/thumbnail?rel_path={dz_rel}&v={thumb_key}"),
+        &coord,
+    )
+    .await;
+    assert_eq!(st_409, StatusCode::CONFLICT);
+    let err_409: serde_json::Value = must(serde_json::from_slice(&body_409), "409 json");
+    assert_eq!(err_409["error_code"], "thumbnail_key_changed");
+
+    // Manual order + Delete draft evicts ord_<id>_* while preserving dz_*
+    let (st_m, j_m) = h
+        .call_json(
+            "POST",
+            "/api/orders",
+            Some(&coord),
+            Some(json!({ "customer_name": "Manual Thumb" })),
+        )
+        .await;
+    assert_eq!(st_m, StatusCode::CREATED);
+    let m_id = must_some(j_m["order"]["id"].as_i64(), "m_id");
+    let ord_cache_file = cache_dir.join(format!("ord_{m_id}_v0_1234567890abcdef.jpg"));
+    must(
+        std::fs::write(&ord_cache_file, &valid_jpeg),
+        "seed ord cache",
+    );
+    assert!(cache_dir.join(&thumb_key).exists());
+    let (st_del, _) = h
+        .call_raw(
+            "DELETE",
+            &format!("/api/orders/{m_id}?expected_revision=1"),
+            None,
+            CallOpts::standard(Some(&coord)),
+        )
+        .await;
+    assert_eq!(st_del, StatusCode::OK);
+    assert!(
+        !ord_cache_file.exists(),
+        "ord_* must be evicted on draft delete"
+    );
+    assert!(
+        cache_dir.join(&thumb_key).exists(),
+        "dz_* must be preserved on draft delete"
+    );
+
+    // Worker stopped -> 503 thumbnail_unavailable with Retry-After: 30, while order creation still works
+    worker
+        .available
+        .store(false, std::sync::atomic::Ordering::Relaxed);
+    let (_, dz2) = h
+        .call_json("GET", "/api/dropzone/files", Some(&coord), None)
+        .await;
+    let key2 = must_some(
+        dz2["items"]
+            .as_array()
+            .and_then(|arr| arr.iter().find(|i| i["rel_path"] == dz_rel))
+            .and_then(|i| i["thumb_key"].as_str()),
+        "dz2 key",
+    )
+    .to_string();
+    let (st_503, hdr_503, body_503) = get_with_headers(
+        &h.router,
+        &format!("/api/dropzone/files/thumbnail?rel_path={dz_rel}&v={key2}"),
+        &coord,
+    )
+    .await;
+    assert_eq!(st_503, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(
+        hdr_503.get("retry-after").and_then(|v| v.to_str().ok()),
+        Some("30")
+    );
+    let err_503: serde_json::Value = must(serde_json::from_slice(&body_503), "503 json");
+    assert_eq!(err_503["error_code"], "thumbnail_unavailable");
+
+    let (st_order_ok, _) = h
+        .call_json(
+            "POST",
+            "/api/orders",
+            Some(&coord),
+            Some(json!({ "customer_name": "Works While Thumbs Stopped" })),
+        )
+        .await;
+    assert_eq!(st_order_ok, StatusCode::CREATED);
 }

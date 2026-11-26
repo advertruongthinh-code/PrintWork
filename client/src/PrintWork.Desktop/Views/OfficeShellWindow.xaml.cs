@@ -7,6 +7,7 @@ using PrintWork.Core.Contracts;
 using PrintWork.Core.Services;
 using PrintWork.Core.ViewModels;
 using PrintWork.Desktop.Resources;
+using PrintWork.Desktop.Services;
 using PrintWork.Desktop.Themes;
 
 namespace PrintWork.Desktop.Views
@@ -28,7 +29,9 @@ namespace PrintWork.Desktop.Views
             LocalConfigStore configStore,
             SseEventListener events,
             App app,
-            Func<Task> onLogout)
+            Func<Task> onLogout,
+            ThumbnailFetchScheduler? thumbScheduler = null,
+            WpfThumbnailImageCache? thumbImageCache = null)
         {
             InitializeComponent();
             _vm = vm;
@@ -39,7 +42,7 @@ namespace PrintWork.Desktop.Views
             DataContext = vm;
             VersionText.Text = $"v{apiClient.ClientVersion}";
 
-            OrdersTabView.InitializeServices(configStore);
+            OrdersTabView.InitializeServices(configStore, thumbScheduler, thumbImageCache);
             ReportsTabView.InitializeServices(configStore);
             AdminTabView.InitializeServices(configStore);
 
