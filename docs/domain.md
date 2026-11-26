@@ -94,6 +94,11 @@ Role được kiểm lại ở mỗi command, không chỉ lúc đăng nhập, v
 - Quản lý và Điều phối viên duyệt trên SMB rồi **kéo thả nhiều file cùng lúc** vào ngăn Dropzone hoặc **nhấn để mở hộp thoại chọn nhiều file** từ `XuatFile` (hỗ trợ UNC lẫn ổ đĩa ánh xạ; chặn `#recycle`, `@eaDir` và file tạm).
 - Khay chờ Dropzone lưu danh sách dùng chung trên máy chủ và theo dõi tình trạng từng file (`Sẵn sàng`, `Đang ghi`, `Đã gắn nháp`, `Tồn quá 7 ngày`, `Không tìm thấy nữa`). Khi phát hành hoặc thay file, server `FICLONE` bản in vào `SanXuat/<YYYY-MM-DD>/` và gỡ mục khỏi khay chờ.
 
+## Ảnh xem trước (Đợt 3)
+
+- Dropzone và chi tiết lệnh dùng JPEG sRGB có cạnh dài tối đa 320 px. Thiết kế hỗ trợ TIFF, PDF, JPEG, PNG và WebP. TIFF CMYK hoặc CMYK+Alpha dưới 4 GB có thể dùng đường đọc rút gọn nếu bố cục dải phù hợp.
+- Xưởng chỉ xem ảnh của bản lệnh đã phát hành và được giao cho người đang đăng nhập. Ảnh gắn với thế hệ tệp nguồn. Khi ảnh chưa sẵn sàng, thao tác trên lệnh và việc mở đường dẫn tệp vẫn hoạt động. [Thiết kế dịch vụ ảnh xem trước](designs/printwork-v1x-ux-overhaul.md#phân-hệ-1-dịch-vụ-ảnh-xem-trước-cô-lập-printwork-thumbs-trên-ds923)
+
 ## Sửa lệnh
 
 - Trước phát hành: điều phối viên sửa tự do, không bắt lý do.
