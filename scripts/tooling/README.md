@@ -23,3 +23,45 @@ pwsh -File scripts/tooling/ui-smoke.ps1
 ```
 
 Gate đạt khi trả về `exit 0`.
+
+## Bàn giao giữa các agent
+
+Dùng cùng worktree và cùng mã task qua Gemini, Codex và Claude. Xem các task bằng `pwsh -File scripts/tooling/handoff.ps1 List`. Khi hook đầu phiên chạy, nó báo ID `hệ:phiên` để dùng làm `agent`. Nếu hệ chưa bật hook, đặt một ID phiên ổn định khi chạy lệnh trực tiếp.
+
+```powershell
+pwsh -File scripts/tooling/handoff.ps1 Check -Task task-42
+@'
+{
+  "expected_revision": 0,
+  "agent": "gemini:example-session",
+  "recipient": "codex",
+  "state": "ready",
+  "reason": "handoff",
+  "goal": "Soat tai lieu",
+  "scope": "Chi sua docs/designs/example.md",
+  "paths": ["docs/designs/example.md"],
+  "done": "Da chot bao cao vong 7",
+  "next": "Chay vong 8",
+  "verification": [{"command": "verify.ps1", "result": "not_run", "evidence": ""}],
+  "blocker": "",
+  "approval": ""
+}
+'@ | pwsh -File scripts/tooling/handoff.ps1 Save -Task task-42
+@'
+{"expected_revision":1,"agent":"codex:incoming-session"}
+'@ | pwsh -File scripts/tooling/handoff.ps1 Resume -Task task-42
+```
+
+`expected_revision` lấy từ `Check`, dùng `0` khi bắt đầu. Dùng `working` khi đang làm, `ready` khi đã bàn giao, `waiting` khi còn chờ quyết định hoặc xử lý vướng mắc. Nếu phiên cũ bị ngắt khi `working`, chỉ thêm `prior_agent_stopped: true` sau khi xác nhận phiên đó đã dừng. Nếu `Check` báo `stale`, đối chiếu các tệp và bước dở trước khi dùng `reconciled: true`. Khi đó kết quả kiểm chứng trước được đánh dấu cũ. Task `waiting` phải được agent đang giữ cập nhật bằng chứng xử lý vướng mắc trước khi bàn giao.
+
+Quota chuẩn hóa theo phần trăm **đã dùng**. Codex Desktop lấy số qua `get_usage_limits` nếu phiên có công cụ này. Claude Code dùng trường quota trong status line khi hệ cung cấp. Với Antigravity IDE, thông báo quota quan sát được phải được lưu ngay; khi chưa có số dùng mốc công việc và mốc dự phòng. [Codex hooks](https://learn.chatgpt.com/docs/hooks), [Claude Code status line](https://code.claude.com/docs/en/statusline#rate-limit-usage), [Antigravity hooks](https://antigravity.google/docs/hooks).
+
+```powershell
+@'
+{"agent":"codex:incoming-session","five_hour_used_percent":81,"weekly_used_percent":40}
+'@ | pwsh -File scripts/tooling/handoff.ps1 Tick -Task task-42
+```
+
+Nếu có cảnh báo mà thiếu số, truyền `"warning": true`; dùng `null` cho số chưa biết. `Tick` và hook ghi `observation.json` khi gần cạn, có cảnh báo, bị ngắt hoặc đến mốc dự phòng. Bản ghi này giữ bằng chứng Git/tệp lúc đó. Dùng `Save` để ghi chính xác bước dở và cập nhật checkpoint. Nếu phiên dừng đột ngột, `Check` trả checkpoint hợp lệ gần nhất cùng quan sát tương ứng.
+
+Hook Antigravity nằm trong `.agents/hooks.json`, Codex tại `.codex/hooks.json`, Claude Code tại `.claude/settings.json`. Kiểm popup tin cậy của từng hệ, sau đó mở phiên mới để xác nhận hook đầu phiên hiện ID. Nếu hook chưa chạy, dùng lệnh trực tiếp. Tự kiểm riêng bằng `pwsh -File scripts/tooling/test-handoff.ps1`.

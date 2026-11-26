@@ -1,6 +1,6 @@
 # Quy tắc làm việc cho AI Agent — PrintWork
 
-Tài liệu quy tắc hợp nhất duy nhất cho Google Antigravity trên `E:\PrintWork`. Giới thiệu và hướng dẫn chạy ở [README.md](README.md), nghiệp vụ ở [docs/domain.md](docs/domain.md), danh mục thiết kế đã duyệt ở [docs/designs/SITEMAP.md](docs/designs/SITEMAP.md).
+Tài liệu quy tắc hợp nhất cho Gemini/Antigravity, Codex và Claude Code trên `E:\PrintWork`. Giới thiệu và hướng dẫn chạy ở [README.md](README.md), nghiệp vụ ở [docs/domain.md](docs/domain.md), danh mục thiết kế đã duyệt ở [docs/designs/SITEMAP.md](docs/designs/SITEMAP.md).
 
 ## 1. Bối cảnh sản phẩm và môi trường vận hành
 
@@ -16,7 +16,7 @@ Tài liệu quy tắc hợp nhất duy nhất cho Google Antigravity trên `E:\P
 
 | Nơi lưu | Vai trò SSoT | Nội dung được phép lưu |
 | --- | --- | --- |
-| **GitHub** (`E:\PrintWork`) | SSoT sản phẩm | Code ứng dụng, script build/verify, hướng dẫn cài đặt/giới thiệu/chạy (`README.md`), **living specs đã duyệt** (`docs/domain.md`, `docs/designs/*`), chuẩn thiết kế Impeccable (`PRODUCT.md`, `DESIGN.md`, `.impeccable/config.json`, `.impeccable/design.json`), `.agents/hooks.json`, `.serena/project.yml`, `.graphifyignore`, và `AGENTS.md` |
+| **GitHub** (`E:\PrintWork`) | SSoT sản phẩm | Code ứng dụng, script build/verify, hướng dẫn cài đặt/giới thiệu/chạy (`README.md`), **living specs đã duyệt** (`docs/domain.md`, `docs/designs/*`), chuẩn thiết kế Impeccable (`PRODUCT.md`, `DESIGN.md`, `.impeccable/config.json`, `.impeccable/design.json`), `.agents/hooks.json`, `.codex/hooks.json`, `.claude/settings.json`, `CLAUDE.md`, `.serena/project.yml`, `.graphifyignore`, và `AGENTS.md` |
 | **Notion** (nhóm làm việc) | SSoT vận hành & thảo luận | Backlog/task, quyết định nội bộ (ADR), bản nháp chưa duyệt, trạng thái phiên, trao đổi với owner, nhật ký triển khai. Project PrintWork: `40733284-9a0e-8178-b71c-e62c49504ec4`, Tasks DB: `40733284-9a0e-8142-a87f-f9523097f451` |
 | **Local `.dev/`** (gitignore) | Nháp tạm cục bộ | File nháp EGM, ghi chú tạm, không bao giờ đẩy lên GitHub |
 
@@ -30,6 +30,13 @@ Tài liệu quy tắc hợp nhất duy nhất cho Google Antigravity trên `E:\P
 - **Mọi lỗi lặp lại phải thành check tự động:** Mỗi khi AI mắc một lỗi có thể tái diễn, không chỉ nhắc lại bằng chữ — phải thêm test, lint rule, check trong `verify.ps1`, hoặc hook để chặn lỗi đó vĩnh viễn.
 - **Bằng chứng chạy thật cho chủ dự án non-tech:** Thay đổi giao diện hoặc luồng nghiệp vụ phải kèm verification artifact (kết quả test + ảnh chụp màn hình hoặc smoke test E2E) để owner kiểm chứng nhanh.
 - **Rule là tài liệu sống:** Rule được phép cập nhật khi PrintWork phát triển hoặc đổi tech stack (cần owner duyệt, ghi lý do trên Notion). Khi một quy tắc văn xuôi đã được cưỡng chế bằng check tự động thì rút gọn phần văn xuôi để `AGENTS.md` luôn ngắn gọn.
+
+### Bàn giao agent và checkpoint quota
+
+- **Đầu task hoặc khi tiếp quản:** Dùng [`handoff.ps1`](scripts/tooling/handoff.ps1) kiểm checkpoint đúng task tại `.dev/handoff/<task>/checkpoint.json`, đối chiếu nhánh, HEAD, thay đổi trong phạm vi, kết quả kiểm chứng và quyền duyệt. Chỉ nhận task sau khi agent trước đã bàn giao hoặc xác nhận phiên trước đã dừng. Nếu lệch tệp hoặc Git, đối soát trước khi tiếp tục.
+- **Trong task:** Lưu checkpoint trước việc dài hoặc khó ngắt, sau mỗi chặng (vòng EGM, đợt sửa, lượt kiểm chứng) và trước khi chuyển agent hoặc dừng còn dang dở. Ghi kết quả đã có, bằng chứng và bước tiếp theo. Khi review EGM còn dở, ghi rõ vòng, reviewer, finding, bản sửa và giới hạn đã duyệt.
+- **Quota:** Kiểm cửa sổ 5 giờ và 7 ngày khi hệ cấp số. Khi một cửa sổ còn **20% trở xuống** hoặc có cảnh báo quota, lưu ngay và dừng mở chặng mới. Nếu một cửa sổ áp dụng chưa có số, giữ là chưa biết và lưu ở cơ hội chạy tool kế tiếp sau **20 phút** kể từ mốc gần nhất. Hook hỗ trợ ghi dấu và nhắc, agent vẫn phải ghi nội dung để người sau tiếp quản.
+- **Cưỡng chế và SSoT:** Hook các hệ gọi script chung, `verify.ps1 -Scope Repo` tự kiểm bằng fixture. Khi hook chưa bật, gọi lệnh theo [hướng dẫn tooling](scripts/tooling/README.md#bàn-giao-giữa-các-agent). Bàn giao dang dở giữ trạng thái `ready` hoặc `waiting`. Báo hoàn tất vẫn cần gate nghiệm thu hiện hành. Giữ checkpoint cục bộ, chỉ dùng `.dev/STATE.md` hoặc Serena để chỉ đường, và cập nhật trạng thái nhóm trên Notion khi truy cập được.
 
 ## 4. Quyền hạn, ranh giới và vùng nhạy cảm
 

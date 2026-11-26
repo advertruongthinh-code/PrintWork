@@ -13,6 +13,29 @@
       }
     ]
   },
+  "printwork-handoff": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "pwsh -NoProfile -ExecutionPolicy Bypass -File ../scripts/tooling/handoff-hook.ps1 -Provider gemini -Event SessionStart",
+        "timeout": 10
+      }
+    ],
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "pwsh -NoProfile -ExecutionPolicy Bypass -File ../scripts/tooling/handoff-hook.ps1 -Provider gemini -Event PreInvocation",
+        "timeout": 10
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "pwsh -NoProfile -ExecutionPolicy Bypass -File ../scripts/tooling/handoff-hook.ps1 -Provider gemini -Event Stop",
+        "timeout": 10
+      }
+    ]
+  },
   "printwork-stop-quality-gate": {
     "Stop": [
       {
