@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -14,12 +16,17 @@ namespace PrintWork.Core.ViewModels
         private readonly LocalConfigStore _configStore;
         private readonly UpdateService _updateService;
         private readonly ILocalizationProvider _loc;
+        private readonly bool _requireTrustedRoutes;
 
         private string _serverBaseUrl = string.Empty;
         private string _username = string.Empty;
         private string _errorMessage = string.Empty;
         private bool _isBusy;
-        private bool _isConnectionExpanded;
+        private bool _rememberLogin;
+        private bool _isDiscoveringRoutes;
+        private string _selectedEndpointId = string.Empty;
+        private string _connectionStatus = string.Empty;
+        private IReadOnlyList<LoginEndpointChoice> _endpointChoices = Array.Empty<LoginEndpointChoice>();
         private bool _hasSoftUpdate;
         private string _softUpdateText = string.Empty;
         private ReleaseManifestResponse? _availableManifest;
@@ -28,16 +35,25 @@ namespace PrintWork.Core.ViewModels
             ApiClient apiClient,
             LocalConfigStore configStore,
             UpdateService updateService,
-            ILocalizationProvider loc)
+            ILocalizationProvider loc,
+            bool requireTrustedRoutes = false)
         {
             _apiClient = apiClient;
             _configStore = configStore;
             _updateService = updateService;
             _loc = loc;
+            _requireTrustedRoutes = requireTrustedRoutes;
 
             ClientConfig cfg = _configStore.LoadConfig();
             _serverBaseUrl = cfg.ServerBaseUrl;
-            _isConnectionExpanded = false;
+            _endpointChoices = _apiClient.Routes.Endpoints.Select(endpoint => new LoginEndpointChoice(endpoint.Id, endpoint.Label)).ToArray();
+            _selectedEndpointId = _endpointChoices.Any(choice => choice.Id == cfg.SelectedEndpointId)
+                ? cfg.SelectedEndpointId
+                : _endpointChoices.FirstOrDefault()?.Id ?? string.Empty;
+            if (_requireTrustedRoutes && _endpointChoices.Count == 0)
+            {
+                _connectionStatus = _loc.Get(LocalizationKeys.LoginNoTrustedRoutes);
+            }
 
             SaveConnectionCommand = new RelayCommand(() =>
             {
@@ -78,13 +94,56 @@ namespace PrintWork.Core.ViewModels
         public bool IsBusy
         {
             get => _isBusy;
-            set => SetProperty(ref _isBusy, value);
+            set
+            {
+                if (SetProperty(ref _isBusy, value))
+                {
+                    OnPropertyChanged(nameof(CanSubmit));
+                }
+            }
         }
 
-        public bool IsConnectionExpanded
+        public bool RememberLogin
         {
-            get => _isConnectionExpanded;
-            set => SetProperty(ref _isConnectionExpanded, value);
+            get => _rememberLogin;
+            set => SetProperty(ref _rememberLogin, value);
+        }
+
+        public bool IsDiscoveringRoutes
+        {
+            get => _isDiscoveringRoutes;
+            private set
+            {
+                if (SetProperty(ref _isDiscoveringRoutes, value))
+                {
+                    OnPropertyChanged(nameof(CanSubmit));
+                    OnPropertyChanged(nameof(CanDiscoverRoutes));
+                }
+            }
+        }
+
+        public bool CanSubmit => !IsBusy && !IsDiscoveringRoutes &&
+            (!_requireTrustedRoutes || _apiClient.Routes.State.ActiveDataEndpoint?.Id == SelectedEndpointId);
+        public bool CanDiscoverRoutes => !IsDiscoveringRoutes && _endpointChoices.Count > 0;
+
+        public IReadOnlyList<LoginEndpointChoice> EndpointChoices => _endpointChoices;
+
+        public string SelectedEndpointId
+        {
+            get => _selectedEndpointId;
+            set
+            {
+                if (!string.IsNullOrWhiteSpace(value) && SetProperty(ref _selectedEndpointId, value))
+                {
+                    OnPropertyChanged(nameof(CanSubmit));
+                }
+            }
+        }
+
+        public string ConnectionStatus
+        {
+            get => _connectionStatus;
+            private set => SetProperty(ref _connectionStatus, value);
         }
 
         public bool HasSoftUpdate
@@ -104,9 +163,16 @@ namespace PrintWork.Core.ViewModels
         public void SaveConnectionConfig()
         {
             ClientConfig cfg = _configStore.LoadConfig();
-            cfg.ServerBaseUrl = ServerBaseUrl;
+            if (_requireTrustedRoutes || _apiClient.Routes.IsConfigured)
+            {
+                cfg.SelectedEndpointId = SelectedEndpointId;
+            }
+            else
+            {
+                cfg.ServerBaseUrl = ServerBaseUrl;
+            }
             _configStore.SaveConfig(cfg);
-            ServerBaseUrl = cfg.ServerBaseUrl;
+            ServerBaseUrl = _apiClient.Routes.State.ActiveDataEndpoint?.Origin.ToString() ?? cfg.ServerBaseUrl;
             ErrorMessage = string.Empty;
         }
 
@@ -114,6 +180,67 @@ namespace PrintWork.Core.ViewModels
         {
             ServerBaseUrl = _configStore.LoadConfig().ServerBaseUrl;
             ErrorMessage = string.Empty;
+        }
+
+        public async Task InitializeConnectionAsync(CancellationToken ct = default)
+        {
+            if (_requireTrustedRoutes || _apiClient.Routes.IsConfigured)
+            {
+                await DiscoverRoutesAsync(ct);
+            }
+            if (!ct.IsCancellationRequested)
+            {
+                await CheckVersionOnStartupAsync(ct);
+            }
+        }
+
+        public async Task DiscoverRoutesAsync(CancellationToken ct = default)
+        {
+            if (!CanDiscoverRoutes)
+            {
+                return;
+            }
+
+            IsDiscoveringRoutes = true;
+            ConnectionStatus = _loc.Get(LocalizationKeys.LoginCheckingRoutes);
+            try
+            {
+                SaveConnectionConfig();
+                var result = await _apiClient.RefreshRoutesAsync(ct);
+                _endpointChoices = _apiClient.Routes.Endpoints.Select(endpoint =>
+                {
+                    var probe = result.Probes.FirstOrDefault(entry => entry.Endpoint.Id == endpoint.Id);
+                    return new LoginEndpointChoice(endpoint.Id, probe?.RoundtripMs is long latency
+                        ? _loc.Format(LocalizationKeys.LoginRouteLatency, endpoint.Label, latency)
+                        : endpoint.Label);
+                }).ToArray();
+                OnPropertyChanged(nameof(EndpointChoices));
+
+                if (result.ActiveDataEndpoint is { } active)
+                {
+                    SelectedEndpointId = active.Id;
+                    OnPropertyChanged(nameof(SelectedEndpointId));
+                    ServerBaseUrl = active.Origin.ToString();
+                    ConnectionStatus = string.Empty;
+                }
+                else
+                {
+                    OnPropertyChanged(nameof(SelectedEndpointId));
+                    ConnectionStatus = result.Probes.Any(probe => probe.RoundtripMs.HasValue && !probe.DeploymentMatches)
+                        ? _loc.Get(LocalizationKeys.ErrorDeploymentMismatch)
+                        : _loc.Get(LocalizationKeys.LoginNoVerifiedRoute);
+                }
+            }
+            catch (Exception ex) when (!(ex is OperationCanceledException && ct.IsCancellationRequested))
+            {
+                _configStore.LogWarning($"Trusted route discovery stopped: {ex.GetType().Name}");
+                ConnectionStatus = _loc.Get(LocalizationKeys.LoginNoVerifiedRoute);
+            }
+            finally
+            {
+                IsDiscoveringRoutes = false;
+                OnPropertyChanged(nameof(CanSubmit));
+            }
         }
 
         public async Task CheckVersionOnStartupAsync(CancellationToken ct = default)
@@ -151,7 +278,7 @@ namespace PrintWork.Core.ViewModels
 
         public async Task<LoginResponse?> LoginAsync(string password, CancellationToken ct = default)
         {
-            if (IsBusy)
+            if (!CanSubmit)
             {
                 return null;
             }
@@ -200,7 +327,7 @@ namespace PrintWork.Core.ViewModels
             }
             catch (Exception ex)
             {
-                _configStore.LogError($"Login failed for server '{ServerBaseUrl}': {ex}");
+                _configStore.LogError($"Login failed for server: {ex.GetType().Name}");
                 ErrorMessage = ViewModelHelpers.TranslateException(ex, _loc, ServerBaseUrl);
                 return null;
             }
@@ -209,5 +336,17 @@ namespace PrintWork.Core.ViewModels
                 IsBusy = false;
             }
         }
+    }
+
+    public sealed class LoginEndpointChoice
+    {
+        public LoginEndpointChoice(string id, string label)
+        {
+            Id = id;
+            Label = label;
+        }
+
+        public string Id { get; }
+        public string Label { get; }
     }
 }

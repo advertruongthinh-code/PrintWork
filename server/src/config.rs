@@ -6,15 +6,10 @@ use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
+use uuid::{Uuid, Variant, Version};
 
 use crate::domain::SemVer;
 use crate::error::{AppError, ErrorCode};
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum EventsTransport {
-    Sse,
-    Ws,
-}
 
 #[derive(Debug, Clone)]
 pub struct AppConfig {
@@ -41,7 +36,7 @@ pub struct AppConfig {
     pub v_cleanup_buffer_secs: u64,
     pub nas_probe_interval_secs: u64,
     pub nas_probe_timeout_ms: u64,
-    pub events_transport: EventsTransport,
+    pub deployment_id: Uuid,
 }
 
 impl AppConfig {
@@ -91,15 +86,7 @@ impl AppConfig {
         let v_cleanup_buffer_secs = parse_u64_env("V_CLEANUP_BUFFER_SECS", 120)?;
         let nas_probe_interval_secs = parse_u64_env("NAS_PROBE_INTERVAL_SECS", 15)?;
         let nas_probe_timeout_ms = parse_u64_env("NAS_PROBE_TIMEOUT_MS", 2000)?;
-        let events_transport = match env_or_default("EVENTS_TRANSPORT", "sse").as_str() {
-            "sse" => EventsTransport::Sse,
-            "ws" => EventsTransport::Ws,
-            other => {
-                return Err(AppError::validation(format!(
-                    "invalid EVENTS_TRANSPORT '{other}' (expected sse or ws)"
-                )));
-            }
-        };
+        let deployment_id = parse_deployment_id(&require_env("DEPLOYMENT_ID")?)?;
 
         Ok(Self {
             public_listen_addr,
@@ -125,9 +112,18 @@ impl AppConfig {
             v_cleanup_buffer_secs,
             nas_probe_interval_secs,
             nas_probe_timeout_ms,
-            events_transport,
+            deployment_id,
         })
     }
+}
+
+fn parse_deployment_id(raw: &str) -> Result<Uuid, AppError> {
+    Uuid::parse_str(raw)
+        .ok()
+        .filter(|id| {
+            id.get_version() == Some(Version::Random) && id.get_variant() == Variant::RFC4122
+        })
+        .ok_or_else(|| AppError::validation("DEPLOYMENT_ID must be a UUID v4"))
 }
 
 pub fn load_secret_file(path: &Path) -> Result<String, AppError> {

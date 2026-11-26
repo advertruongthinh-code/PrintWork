@@ -1,6 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Net.Security;
@@ -25,9 +28,18 @@ namespace PrintWork.Core.Services
 
     public sealed class SseEventListener : IDisposable
     {
-        public static readonly int[] BackoffDelaysSeconds = { 2, 5, 15, 30 };
+        public static readonly int[] BackoffDelaysSeconds = { 2, 4, 8, 16, 30 };
         private const int MaxWebSocketPayloadBytes = 1024 * 1024;
-        private static readonly TimeSpan WatchdogTimeout = TimeSpan.FromSeconds(65);
+        private static readonly TimeSpan WatchdogTimeout = TimeSpan.FromSeconds(45);
+        private static readonly TimeSpan SwitchCooldown = TimeSpan.FromSeconds(30);
+        private static readonly TimeSpan DropWindow = TimeSpan.FromSeconds(60);
+
+        private enum StreamEnd
+        {
+            Closed,
+            HandshakeRejected,
+            Silent,
+        }
 
         private readonly LocalConfigStore _configStore;
         private readonly ApiClient _apiClient;
@@ -36,7 +48,11 @@ namespace PrintWork.Core.Services
         private CancellationTokenSource? _cts;
         private Task? _runTask;
         private Task? _pollTask;
+        private Task _stopping = Task.CompletedTask;
+        private int _lifecycleVersion;
+        private bool _disposed;
         private int _isConnectedLive;
+        private int _pollSuspended;
 
         public SseEventListener(LocalConfigStore configStore, ApiClient apiClient, HttpMessageHandler? customHandler = null)
         {
@@ -49,15 +65,17 @@ namespace PrintWork.Core.Services
         public event EventHandler<LiveConnectionState>? ConnectionStateChanged;
         public event EventHandler? FallbackPollRequested;
         public event EventHandler<string>? UpgradeRequired;
+        public event EventHandler? DeploymentMismatch;
 
         public void Start()
         {
             lock (_stateLock)
             {
-                if (_cts is not null)
+                if (_cts is not null || _disposed || !_stopping.IsCompleted)
                 {
                     return;
                 }
+                Interlocked.Exchange(ref _pollSuspended, 0);
                 _cts = new CancellationTokenSource();
                 CancellationToken token = _cts.Token;
                 _runTask = Task.Run(() => RunLoopAsync(token), token);
@@ -65,63 +83,83 @@ namespace PrintWork.Core.Services
             }
         }
 
-        public async Task StopAsync()
+        public async Task RestartAsync()
         {
-            CancellationTokenSource? cts;
-            Task? runTask;
-            Task? pollTask;
+            string? bearer = _apiClient.BearerToken;
+            int version;
+            Task stopping;
             lock (_stateLock)
             {
-                cts = _cts;
-                runTask = _runTask;
-                pollTask = _pollTask;
-                _cts = null;
-                _runTask = null;
-                _pollTask = null;
+                version = ++_lifecycleVersion;
+                stopping = StopCoreAsync();
             }
-            if (cts is null)
+
+            await stopping.ConfigureAwait(false);
+            lock (_stateLock)
             {
-                return;
-            }
-            cts.Cancel();
-            try
-            {
-                if (runTask is not null)
+                if (version == _lifecycleVersion && !string.IsNullOrWhiteSpace(bearer) &&
+                    string.Equals(bearer, _apiClient.BearerToken, StringComparison.Ordinal))
                 {
-                    await runTask;
+                    Start();
                 }
             }
-            catch
+        }
+
+        public Task StopAsync()
+        {
+            lock (_stateLock)
             {
-                // Ignore cancellation exceptions on stop.
+                _lifecycleVersion++;
+                return StopCoreAsync();
             }
+        }
+
+        private Task StopCoreAsync()
+        {
+            if (_cts is null)
+            {
+                return _stopping;
+            }
+
+            CancellationTokenSource cts = _cts;
+            Task[] tasks = { _runTask!, _pollTask! };
+            _cts = null;
+            _runTask = null;
+            _pollTask = null;
+            _stopping = DrainAsync(cts, tasks);
+            return _stopping;
+        }
+
+        private async Task DrainAsync(CancellationTokenSource cts, Task[] tasks)
+        {
             try
             {
-                if (pollTask is not null)
-                {
-                    await pollTask;
-                }
+                cts.Cancel();
+                await Task.WhenAll(tasks).ConfigureAwait(false);
             }
-            catch
+            catch (OperationCanceledException)
             {
-                // Ignore cancellation exceptions on stop.
+                // Cancellation is normal when logging out or changing routes.
             }
-            cts.Dispose();
-            SetState(LiveConnectionState.Disconnected);
+            catch (Exception ex)
+            {
+                _configStore.LogWarning($"Event listener stop error: {ex.GetType().Name}");
+            }
+            finally
+            {
+                cts.Dispose();
+                SetState(LiveConnectionState.Disconnected);
+            }
         }
 
         public void Dispose()
         {
-            CancellationTokenSource? cts;
             lock (_stateLock)
             {
-                cts = _cts;
-                _cts = null;
-                _runTask = null;
-                _pollTask = null;
+                _disposed = true;
+                _lifecycleVersion++;
+                _ = StopCoreAsync();
             }
-            cts?.Cancel();
-            cts?.Dispose();
         }
 
         public static ServerEventMessage? ParseSseLine(string line)
@@ -164,6 +202,10 @@ namespace PrintWork.Core.Services
             byte opcode = (byte)(header[0] & 0x0F);
             bool masked = (header[1] & 0x80) != 0;
             long len = header[1] & 0x7F;
+            if (masked || (header[0] & 0x70) != 0 || (opcode >= 0x8 && (!fin || len > 125)))
+            {
+                throw new InvalidDataException("Invalid WebSocket server frame");
+            }
 
             if (len == 126)
             {
@@ -198,28 +240,10 @@ namespace PrintWork.Core.Services
                 throw new InvalidDataException("WebSocket frame exceeds 1 MiB limit");
             }
 
-            byte[]? maskKey = null;
-            if (masked)
-            {
-                maskKey = new byte[4];
-                if (!await ReadExactAsync(stream, maskKey, 0, 4, ct))
-                {
-                    return null;
-                }
-            }
-
             byte[] payload = new byte[(int)len];
             if (len > 0 && !await ReadExactAsync(stream, payload, 0, (int)len, ct))
             {
                 return null;
-            }
-
-            if (masked && maskKey is not null)
-            {
-                for (int i = 0; i < payload.Length; i++)
-                {
-                    payload[i] ^= maskKey[i % 4];
-                }
             }
 
             return (opcode, fin, payload);
@@ -230,7 +254,10 @@ namespace PrintWork.Core.Services
             while (!ct.IsCancellationRequested)
             {
                 await Task.Delay(TimeSpan.FromSeconds(15), ct);
-                if (Volatile.Read(ref _isConnectedLive) == 0)
+                if (!ct.IsCancellationRequested &&
+                    Volatile.Read(ref _pollSuspended) == 0 &&
+                    Volatile.Read(ref _isConnectedLive) == 0 &&
+                    !string.IsNullOrWhiteSpace(_apiClient.BearerToken))
                 {
                     FallbackPollRequested?.Invoke(this, EventArgs.Empty);
                 }
@@ -239,279 +266,401 @@ namespace PrintWork.Core.Services
 
         private async Task RunLoopAsync(CancellationToken ct)
         {
+            string mode = _configStore.LoadConfig().EventsTransport;
+            bool useWs = string.Equals(mode, "ws", StringComparison.OrdinalIgnoreCase);
+            bool auto = !useWs && !string.Equals(mode, "sse", StringComparison.OrdinalIgnoreCase);
+            var watch = Stopwatch.StartNew();
+            TimeSpan? lastDrop = null;
+            TimeSpan? lastSwitch = null;
+            bool tryAlternateImmediately = true;
             int attempt = 0;
-            bool forceWsNext = false;
-
-            while (!ct.IsCancellationRequested)
+            while (!ct.IsCancellationRequested && !string.IsNullOrWhiteSpace(_apiClient.BearerToken))
             {
-                ClientConfig cfg = _configStore.LoadConfig();
-                bool useWs = forceWsNext || string.Equals(cfg.EventsTransport, "ws", StringComparison.OrdinalIgnoreCase);
-
+                string? bearer = _apiClient.BearerToken;
                 SetState(LiveConnectionState.Connecting);
-                bool wasConnected = false;
-
+                bool streamReady = false;
+                Uri? uri = null;
+                StreamEnd end = StreamEnd.Closed;
+                bool verifiedOutcome = false;
                 try
                 {
-                    if (useWs)
+                    using HttpRequestMessage request = await _apiClient.CreateEventRequestAsync(ct);
+                    if (!string.Equals(bearer, request.Headers.Authorization?.Parameter, StringComparison.Ordinal) ||
+                        !string.Equals(bearer, _apiClient.BearerToken, StringComparison.Ordinal))
                     {
-                        wasConnected = await RunManagedWebSocketAsync(cfg, ct);
+                        break;
                     }
-                    else
+                    uri = request.RequestUri;
+                    Guid? expectedDeployment = _apiClient.SessionDeploymentId;
+                    long? sessionId = _apiClient.SessionId;
+                    bool Receive(ServerEventMessage message)
                     {
-                        (bool connected, bool fallbackWs) = await RunSseAsync(ct);
-                        wasConnected = connected;
-                        if (fallbackWs)
+                        ct.ThrowIfCancellationRequested();
+                        if (!string.Equals(bearer, _apiClient.BearerToken, StringComparison.Ordinal))
                         {
-                            forceWsNext = true;
-                            attempt = 0;
-                            continue;
+                            throw new OperationCanceledException("Event session changed");
                         }
+
+                        if (message.Type == "stream_ready")
+                        {
+                            if (expectedDeployment.HasValue &&
+                                (!Guid.TryParse(message.DeploymentId, out Guid actual) || actual != expectedDeployment.Value))
+                            {
+                                throw new ApiException(HttpStatusCode.Conflict, "deployment_mismatch", "Event stream belongs to another deployment");
+                            }
+                            if (!streamReady)
+                            {
+                                streamReady = true;
+                                attempt = 0;
+                                tryAlternateImmediately = true;
+                                SetState(useWs ? LiveConnectionState.ConnectedWs : LiveConnectionState.ConnectedSse);
+                                Interlocked.Exchange(ref _pollSuspended, 0);
+                                EventReceived?.Invoke(this, message);
+                            }
+                            return true;
+                        }
+
+                        if (!streamReady || string.IsNullOrEmpty(message.Type))
+                        {
+                            return false;
+                        }
+
+                        if (message.Type == "session_revoked")
+                        {
+                            if (message.SessionId.HasValue && (!sessionId.HasValue || sessionId == message.SessionId))
+                            {
+                                throw new ApiException(HttpStatusCode.Unauthorized, "session_revoked", "Event session revoked");
+                            }
+                            return false;
+                        }
+
+                        EventReceived?.Invoke(this, message);
+                        return true;
+                    }
+
+                    using var watchdog = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    watchdog.CancelAfter(WatchdogTimeout);
+                    try
+                    {
+                        end = useWs
+                            ? await RunManagedWebSocketAsync(request, Receive, watchdog)
+                            : await RunSseAsync(request, Receive, watchdog);
+                        verifiedOutcome = true;
+                    }
+                    catch (Exception ex) when (watchdog.IsCancellationRequested &&
+                        (ex is OperationCanceledException || ex is IOException || ex is ObjectDisposedException ||
+                        ex is SocketException || ex is HttpRequestException || ex is AuthenticationException))
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        end = StreamEnd.Silent;
                     }
                 }
                 catch (OperationCanceledException)
                 {
                     break;
                 }
+                catch (ApiException ex) when (ex.StatusCode == HttpStatusCode.Unauthorized || (int)ex.StatusCode == 426)
+                {
+                    Interlocked.Exchange(ref _pollSuspended, 1);
+                    if (!ct.IsCancellationRequested && string.Equals(bearer, _apiClient.BearerToken, StringComparison.Ordinal))
+                    {
+                        if (ex.StatusCode == HttpStatusCode.Unauthorized)
+                        {
+                            _apiClient.InvalidateSession(ex.ErrorCode);
+                        }
+                        else
+                        {
+                            UpgradeRequired?.Invoke(this, "client_upgrade_required");
+                        }
+                    }
+                    break;
+                }
+                catch (ApiException ex) when (ex.ErrorCode == "deployment_mismatch")
+                {
+                    int previouslySuspended = Interlocked.Exchange(ref _pollSuspended, 1);
+                    if (uri is not null)
+                    {
+                        _apiClient.MarkDeploymentMismatch(uri);
+                    }
+                    SetState(LiveConnectionState.Disconnected);
+                    if (previouslySuspended == 0)
+                    {
+                        DeploymentMismatch?.Invoke(this, EventArgs.Empty);
+                    }
+                    // Retry only via a fresh, anonymous preflight on the same transport.
+                    await DelayReconnectAsync(attempt++, ct);
+                    continue;
+                }
                 catch (Exception ex)
                 {
-                    _configStore.LogWarning($"Event stream error ({(useWs ? "ws" : "sse")}): {ex.Message}");
+                    _configStore.LogWarning($"Event stream error ({(useWs ? "ws" : "sse")}): {ex.GetType().Name}");
                 }
 
+                if (verifiedOutcome)
+                {
+                    Interlocked.Exchange(ref _pollSuspended, 0);
+                }
                 SetState(LiveConnectionState.Disconnected);
-                if (ct.IsCancellationRequested || string.IsNullOrWhiteSpace(_apiClient.BearerToken))
+                if (ct.IsCancellationRequested || !string.Equals(bearer, _apiClient.BearerToken, StringComparison.Ordinal))
                 {
                     break;
                 }
 
-                if (wasConnected)
+                TimeSpan now = watch.Elapsed;
+                bool canSwitch = !lastSwitch.HasValue || now - lastSwitch.Value >= SwitchCooldown;
+                bool droppedTwice = uri is not null && lastDrop.HasValue && now - lastDrop.Value <= DropWindow;
+                if (uri is not null)
                 {
-                    attempt = 0;
+                    lastDrop = now;
                 }
-
-                int delaySecs = BackoffDelaysSeconds[Math.Min(attempt, BackoffDelaysSeconds.Length - 1)];
-                attempt++;
-                await Task.Delay(TimeSpan.FromSeconds(delaySecs), ct);
+                bool rejected = end == StreamEnd.HandshakeRejected;
+                bool immediateRetry = rejected && tryAlternateImmediately;
+                if (auto && (immediateRetry || (canSwitch && (rejected || end == StreamEnd.Silent || droppedTwice))))
+                {
+                    useWs = !useWs;
+                    lastSwitch = now;
+                    lastDrop = null;
+                    tryAlternateImmediately = false;
+                    if (immediateRetry)
+                    {
+                        continue;
+                    }
+                }
+                await DelayReconnectAsync(attempt++, ct);
             }
+            SetState(LiveConnectionState.Disconnected);
         }
 
-        private async Task<(bool Connected, bool FallbackToWs)> RunSseAsync(CancellationToken ct)
+        private static Task DelayReconnectAsync(int attempt, CancellationToken ct)
         {
-            using HttpClient sseClient = _customHandler is null
-                ? new HttpClient(CertificatePinValidator.CreatePinnedHandler(_configStore), disposeHandler: true)
-                {
-                    Timeout = Timeout.InfiniteTimeSpan,
-                }
-                : new HttpClient(_customHandler, disposeHandler: false) { Timeout = Timeout.InfiniteTimeSpan };
+            int seconds = BackoffDelaysSeconds[Math.Min(attempt, BackoffDelaysSeconds.Length - 1)];
+            return Task.Delay(TimeSpan.FromSeconds(seconds), ct);
+        }
 
-            using HttpRequestMessage req = _apiClient.CreateAuthorizedRequest(HttpMethod.Get, "/api/events");
-            req.Headers.TryAddWithoutValidation("Accept", "text/event-stream");
+        private async Task<StreamEnd> RunSseAsync(
+            HttpRequestMessage request,
+            Func<ServerEventMessage, bool> receive,
+            CancellationTokenSource watchdog)
+        {
+            CancellationToken ct = watchdog.Token;
+            using HttpClient client = _apiClient.CreateEventHttpClient(_customHandler);
+            client.Timeout = Timeout.InfiniteTimeSpan;
+            request.Headers.Accept.ParseAdd("text/event-stream");
+            using HttpResponseMessage response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+            ThrowTerminalStatus((int)response.StatusCode);
+            if (response.StatusCode is HttpStatusCode.NotAcceptable or HttpStatusCode.BadGateway ||
+                (response.StatusCode == HttpStatusCode.OK &&
+                 !string.Equals(response.Content?.Headers.ContentType?.MediaType, "text/event-stream", StringComparison.OrdinalIgnoreCase)))
+            {
+                return StreamEnd.HandshakeRejected;
+            }
+            if (response.StatusCode != HttpStatusCode.OK || response.Content is null)
+            {
+                return StreamEnd.Closed;
+            }
 
-            using HttpResponseMessage resp = await sseClient.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
-            if ((int)resp.StatusCode == 426)
-            {
-                UpgradeRequired?.Invoke(this, "client_upgrade_required");
-                return (false, false);
-            }
-            if (resp.StatusCode == HttpStatusCode.Unauthorized)
-            {
-                _apiClient.InvalidateSession("session_expired");
-                return (false, false);
-            }
-            if (resp.StatusCode == HttpStatusCode.NotAcceptable || resp.StatusCode == HttpStatusCode.UpgradeRequired)
-            {
-                return (false, true);
-            }
-            resp.EnsureSuccessStatusCode();
-
-            SetState(LiveConnectionState.ConnectedSse);
-            using Stream stream = await resp.Content.ReadAsStreamAsync();
+            using CancellationTokenRegistration cancelRead = ct.Register(response.Dispose);
+            using Stream stream = await response.Content.ReadAsStreamAsync();
             using var reader = new StreamReader(stream, Encoding.UTF8);
-            using CancellationTokenRegistration cancelReg = ct.Register(() =>
-            {
-                try { resp.Dispose(); } catch { }
-            });
-
+            bool ready = false;
             while (!ct.IsCancellationRequested)
             {
-                Task<string?> readTask = reader.ReadLineAsync();
-                Task watchdog = Task.Delay(WatchdogTimeout, ct);
-                Task done = await Task.WhenAny(readTask, watchdog);
-                if (done != readTask)
-                {
-                    ct.ThrowIfCancellationRequested();
-                    throw new TimeoutException("SSE keepalive watchdog expired");
-                }
-
-                string? line = await readTask;
+                string? line = await reader.ReadLineAsync();
                 if (line is null)
                 {
                     break;
                 }
+                if (line.StartsWith(":", StringComparison.Ordinal))
+                {
+                    if (ready && line.Substring(1).Trim() == "keepalive")
+                    {
+                        watchdog.CancelAfter(WatchdogTimeout);
+                    }
+                    continue;
+                }
 
+                ServerEventMessage? message;
                 try
                 {
-                    ServerEventMessage? msg = ParseSseLine(line);
-                    if (msg is not null)
-                    {
-                        EventReceived?.Invoke(this, msg);
-                    }
+                    message = ParseSseLine(line);
                 }
-                catch (Exception ex)
+                catch (JsonException)
                 {
-                    _configStore.LogWarning($"Failed to parse SSE line: {ex.Message}");
+                    continue;
+                }
+                if (message is not null && receive(message))
+                {
+                    ready = true;
+                    watchdog.CancelAfter(WatchdogTimeout);
                 }
             }
-
-            return (true, false);
+            ct.ThrowIfCancellationRequested();
+            return StreamEnd.Closed;
         }
 
-        private async Task<bool> RunManagedWebSocketAsync(ClientConfig cfg, CancellationToken ct)
+        private static void ThrowTerminalStatus(int status)
         {
-            var baseUri = new Uri(cfg.ServerBaseUrl);
-            bool useTls = string.Equals(baseUri.Scheme, "https", StringComparison.OrdinalIgnoreCase);
-            int port = baseUri.IsDefaultPort ? (useTls ? 443 : 80) : baseUri.Port;
+            switch (status)
+            {
+                case 401:
+                    throw new ApiException(HttpStatusCode.Unauthorized, "session_expired", "Event session unavailable");
+                case 426:
+                    throw new ApiException((HttpStatusCode)426, "client_upgrade_required", "Event session requires a client upgrade");
+                case 409: // Deployment mismatch is the only conflict defined for GET /api/events.
+                    throw new ApiException(HttpStatusCode.Conflict, "deployment_mismatch", "Event stream belongs to another deployment");
+            }
+        }
+
+        private async Task<StreamEnd> RunManagedWebSocketAsync(
+            HttpRequestMessage request,
+            Func<ServerEventMessage, bool> receive,
+            CancellationTokenSource watchdog)
+        {
+            CancellationToken ct = watchdog.Token;
+            Uri uri = request.RequestUri ?? throw new InvalidOperationException("Event request has no endpoint");
+            bool tls = uri.Scheme == Uri.UriSchemeHttps;
+            TrustedEndpoint? endpoint = _apiClient.Routes.GetEndpoint(uri);
+            if (tls ? endpoint is null : !uri.IsLoopback || uri.Scheme != Uri.UriSchemeHttp)
+            {
+                throw new InvalidOperationException("WebSocket endpoint is outside the trusted catalog");
+            }
 
             using var tcp = new TcpClient();
-            using CancellationTokenRegistration tcpReg = ct.Register(() =>
+            using CancellationTokenRegistration closeTcp = ct.Register(() => tcp.Dispose());
+            await tcp.ConnectAsync(uri.Host, uri.Port);
+            using Stream network = tcp.GetStream();
+            using SslStream? ssl = endpoint is not null && tls
+                ? new SslStream(
+                    network,
+                    leaveInnerStreamOpen: true,
+                    (_, cert, chain, _) => CertificatePinValidator.ValidateCertificate(endpoint, cert, chain))
+                : null;
+            if (ssl is not null)
             {
-                try { tcp.Close(); } catch { }
-            });
-
-            Task connectTask = tcp.ConnectAsync(baseUri.Host, port);
-            Task connectCompleted = await Task.WhenAny(connectTask, Task.Delay(TimeSpan.FromSeconds(15), ct));
-            if (connectCompleted != connectTask)
-            {
-                ct.ThrowIfCancellationRequested();
-                throw new TimeoutException("WebSocket TCP connect timed out");
+                await ssl.AuthenticateAsClientAsync(
+                    endpoint!.ExpectedDnsName, null, SslProtocols.Tls12, checkCertificateRevocation: false);
             }
-            await connectTask;
+            Stream transport = ssl ?? network;
 
-            Stream transport = tcp.GetStream();
-            if (useTls)
+            byte[] keyBytes = new byte[16];
+            using (var rng = RandomNumberGenerator.Create())
             {
-                var ssl = new SslStream(
-                    transport,
-                    leaveInnerStreamOpen: false,
-                    (_, cert, _, errors) => CertificatePinValidator.ValidateCertificate(baseUri.Authority, cfg, cert, errors));
-                await ssl.AuthenticateAsClientAsync(baseUri.Host, null, SslProtocols.Tls12, checkCertificateRevocation: false);
-                transport = ssl;
+                rng.GetBytes(keyBytes);
+            }
+            string wsKey = Convert.ToBase64String(keyBytes);
+            var headers = new StringBuilder();
+            headers.Append($"GET {uri.PathAndQuery} HTTP/1.1\r\n");
+            headers.Append($"Host: {uri.Authority}\r\n");
+            headers.Append("Upgrade: websocket\r\n");
+            headers.Append("Connection: Upgrade\r\n");
+            headers.Append($"Sec-WebSocket-Key: {wsKey}\r\n");
+            headers.Append("Sec-WebSocket-Version: 13\r\n");
+            foreach (var header in request.Headers)
+            {
+                string value = string.Join(", ", header.Value);
+                if (value.Any(c => c < ' ' || c > '~'))
+                {
+                    throw new InvalidDataException("Invalid event request header");
+                }
+                headers.Append($"{header.Key}: {value}\r\n");
+            }
+            headers.Append("\r\n");
+
+            byte[] handshakeBytes = Encoding.ASCII.GetBytes(headers.ToString());
+            await transport.WriteAsync(handshakeBytes, 0, handshakeBytes.Length, ct);
+            await transport.FlushAsync(ct);
+
+            string rawResponseHeaders = await ReadHttpHeadersAsync(transport, ct);
+            string[] responseLines = rawResponseHeaders.Split(new[] { "\r\n" }, StringSplitOptions.None);
+            string[] statusParts = responseLines[0].Split(new[] { ' ' }, 3);
+            if (statusParts.Length < 2 ||
+                (statusParts[0] != "HTTP/1.1" && statusParts[0] != "HTTP/1.0") ||
+                !int.TryParse(statusParts[1], NumberStyles.None, CultureInfo.InvariantCulture, out int status))
+            {
+                return StreamEnd.Closed;
+            }
+            ThrowTerminalStatus(status);
+            if (status is 200 or 406 or 502)
+            {
+                return StreamEnd.HandshakeRejected;
+            }
+            if (status != 101 ||
+                !HasResponseHeader(responseLines, "Upgrade", "websocket", StringComparison.OrdinalIgnoreCase) ||
+                !HasResponseHeader(responseLines, "Connection", "Upgrade", StringComparison.OrdinalIgnoreCase) ||
+                !HasResponseHeader(responseLines, "Sec-WebSocket-Accept", ComputeWebSocketAccept(wsKey), StringComparison.Ordinal))
+            {
+                return StreamEnd.Closed;
             }
 
-            using (transport)
-            using (ct.Register(() =>
+            var messageBuffer = new List<byte>();
+            bool readingText = false;
+            bool ready = false;
+            while (!ct.IsCancellationRequested)
             {
-                try { transport.Dispose(); } catch { }
-            }))
-            {
-                byte[] keyBytes = new byte[16];
-                using (var rng = RandomNumberGenerator.Create())
+                (byte Opcode, bool Fin, byte[] Payload)? frame = await ReadWebSocketFrameAsync(transport, ct);
+                if (!frame.HasValue)
                 {
-                    rng.GetBytes(keyBytes);
-                }
-                string wsKey = Convert.ToBase64String(keyBytes);
-
-                var sb = new StringBuilder();
-                sb.Append("GET /api/events HTTP/1.1\r\n");
-                sb.Append($"Host: {baseUri.Authority}\r\n");
-                sb.Append("Upgrade: websocket\r\n");
-                sb.Append("Connection: Upgrade\r\n");
-                sb.Append($"Sec-WebSocket-Key: {wsKey}\r\n");
-                sb.Append("Sec-WebSocket-Version: 13\r\n");
-                sb.Append($"X-PrintWork-Client-Version: {_apiClient.ClientVersion}\r\n");
-                if (!string.IsNullOrWhiteSpace(cfg.DeviceId))
-                {
-                    sb.Append($"X-PrintWork-Device-Id: {cfg.DeviceId.Trim()}\r\n");
-                }
-                if (!string.IsNullOrWhiteSpace(_apiClient.BearerToken))
-                {
-                    sb.Append($"Authorization: Bearer {_apiClient.BearerToken}\r\n");
-                }
-                sb.Append("\r\n");
-
-                byte[] handshakeBytes = Encoding.ASCII.GetBytes(sb.ToString());
-                await transport.WriteAsync(handshakeBytes, 0, handshakeBytes.Length, ct);
-                await transport.FlushAsync(ct);
-
-                string statusAndHeaders = await ReadHttpHeadersAsync(transport, ct);
-                if (statusAndHeaders.StartsWith("HTTP/1.1 426", StringComparison.OrdinalIgnoreCase))
-                {
-                    UpgradeRequired?.Invoke(this, "client_upgrade_required");
-                    return false;
-                }
-                if (statusAndHeaders.StartsWith("HTTP/1.1 401", StringComparison.OrdinalIgnoreCase))
-                {
-                    _apiClient.InvalidateSession("session_expired");
-                    return false;
-                }
-                if (!statusAndHeaders.Contains(" 101 "))
-                {
-                    throw new IOException("WebSocket handshake rejected: " + statusAndHeaders.Split('\r')[0]);
+                    break;
                 }
 
-                string expectedAccept = ComputeWebSocketAccept(wsKey);
-                if (!statusAndHeaders.Contains(expectedAccept))
+                (byte opcode, bool fin, byte[] payload) = frame.Value;
+                if (opcode == 0x8)
                 {
-                    throw new IOException("Invalid Sec-WebSocket-Accept header");
+                    await SendMaskedFrameAsync(transport, 0x8, payload, ct);
+                    break;
                 }
-
-                SetState(LiveConnectionState.ConnectedWs);
-                var messageBuffer = new List<byte>();
-
-                while (!ct.IsCancellationRequested)
+                if (opcode == 0x9)
                 {
-                    Task<(byte Opcode, bool Fin, byte[] Payload)?> readTask = ReadWebSocketFrameAsync(transport, ct);
-                    Task watchdog = Task.Delay(WatchdogTimeout, ct);
-                    Task done = await Task.WhenAny(readTask, watchdog);
-                    if (done != readTask)
+                    if (ready)
                     {
-                        ct.ThrowIfCancellationRequested();
-                        throw new TimeoutException("WebSocket keepalive watchdog expired");
+                        watchdog.CancelAfter(WatchdogTimeout);
                     }
-
-                    (byte Opcode, bool Fin, byte[] Payload)? frame = await readTask;
-                    if (!frame.HasValue)
+                    await SendMaskedFrameAsync(transport, 0xA, payload, ct);
+                    continue;
+                }
+                if (opcode == 0xA)
+                {
+                    continue;
+                }
+                if ((!readingText && opcode != 0x1) || (readingText && opcode != 0x0))
+                {
+                    throw new InvalidDataException("Unexpected WebSocket data frame");
+                }
+                if (messageBuffer.Count + payload.Length > MaxWebSocketPayloadBytes)
+                {
+                    throw new InvalidDataException("WebSocket message exceeds 1 MiB limit");
+                }
+                messageBuffer.AddRange(payload);
+                readingText = !fin;
+                if (fin)
+                {
+                    ServerEventMessage? message = JsonSerializer.Deserialize<ServerEventMessage>(
+                        messageBuffer.ToArray(), ApiClient.JsonOptions);
+                    messageBuffer.Clear();
+                    if (message is not null && receive(message))
                     {
-                        break;
-                    }
-
-                    byte opcode = frame.Value.Opcode;
-                    if (opcode == 0x8)
-                    {
-                        await SendMaskedFrameAsync(transport, 0x8, Array.Empty<byte>(), ct);
-                        break;
-                    }
-                    if (opcode == 0x9)
-                    {
-                        await SendMaskedFrameAsync(transport, 0xA, frame.Value.Payload, ct);
-                        continue;
-                    }
-                    if (opcode == 0xA)
-                    {
-                        continue;
-                    }
-
-                    if (opcode == 0x1 || opcode == 0x0)
-                    {
-                        if (messageBuffer.Count + frame.Value.Payload.Length > MaxWebSocketPayloadBytes)
-                        {
-                            throw new InvalidDataException("WebSocket message exceeds 1 MiB limit");
-                        }
-                        messageBuffer.AddRange(frame.Value.Payload);
-                        if (frame.Value.Fin)
-                        {
-                            string json = Encoding.UTF8.GetString(messageBuffer.ToArray());
-                            messageBuffer.Clear();
-                            ServerEventMessage? parsed = JsonSerializer.Deserialize<ServerEventMessage>(json, ApiClient.JsonOptions);
-                            if (parsed is not null)
-                            {
-                                EventReceived?.Invoke(this, parsed);
-                            }
-                        }
+                        ready = true;
+                        watchdog.CancelAfter(WatchdogTimeout);
                     }
                 }
             }
 
-            return true;
+            ct.ThrowIfCancellationRequested();
+            return StreamEnd.Closed;
+        }
+
+        private static bool HasResponseHeader(string[] lines, string name, string expected, StringComparison comparison)
+        {
+            foreach (string line in lines.Skip(1))
+            {
+                int colon = line.IndexOf(':');
+                if (colon > 0 && string.Equals(line.Substring(0, colon), name, StringComparison.OrdinalIgnoreCase) &&
+                    line.Substring(colon + 1).Split(',').Any(value => string.Equals(value.Trim(), expected, comparison)))
+                {
+                    return true;
+                }
+            }
+            return false;
         }
 
         private void SetState(LiveConnectionState state)

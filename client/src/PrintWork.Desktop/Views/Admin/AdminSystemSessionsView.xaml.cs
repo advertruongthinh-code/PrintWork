@@ -1,6 +1,7 @@
 using System;
 using System.Windows;
 using System.Windows.Controls;
+using PrintWork.Core.Contracts;
 using PrintWork.Core.Filtering;
 using PrintWork.Core.Services;
 using PrintWork.Core.ViewModels;
@@ -144,7 +145,7 @@ namespace PrintWork.Desktop.Views.Admin
 
         private async void OnRevokeAllSessionsClick(object sender, RoutedEventArgs e)
         {
-            if (_vm is not null)
+            if (_vm is not null && (!_vm.HasCurrentSession || ConfirmCurrentSessionRevocation()))
             {
                 await _vm.RevokeAllSessionsAsync();
             }
@@ -152,10 +153,23 @@ namespace PrintWork.Desktop.Views.Admin
 
         private async void OnRevokeSessionClick(object sender, RoutedEventArgs e)
         {
-            if (_vm is not null && (sender as FrameworkElement)?.DataContext is SessionDisplayItem s)
+            if (_vm is not null && (sender as FrameworkElement)?.DataContext is SessionDisplayItem s &&
+                (!s.IsCurrentSession || ConfirmCurrentSessionRevocation()))
             {
                 await _vm.RevokeSessionAsync(s.Id);
             }
+        }
+
+        private bool ConfirmCurrentSessionRevocation()
+        {
+            var loc = DesktopLocalizationProvider.Instance;
+            string message = loc.Get(LocalizationKeys.AdminRevokeCurrentConfirm);
+            string title = loc.Get(LocalizationKeys.AdminCurrentSession);
+            Window? owner = Window.GetWindow(this);
+            return (owner is null
+                ? MessageBox.Show(message, title, MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No)
+                : MessageBox.Show(owner, message, title, MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No))
+                == MessageBoxResult.Yes;
         }
     }
 }

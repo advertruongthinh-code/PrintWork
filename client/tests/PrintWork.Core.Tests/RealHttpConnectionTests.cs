@@ -100,6 +100,7 @@ namespace PrintWork.Core.Tests
                             ctx.Response.ContentType = "text/event-stream; charset=utf-8";
                             using var writer = new StreamWriter(ctx.Response.OutputStream, new UTF8Encoding(false), 1024, leaveOpen: true);
                             await writer.WriteAsync(": connected\n\n");
+                            await writer.WriteAsync("data: {\"type\":\"stream_ready\",\"deployment_id\":\"77dd6a1d-342f-4ae7-a534-b27334063f13\"}\n\n");
                             await writer.WriteAsync("data: {\"type\":\"orders_changed\",\"order_id\":77}\n\n");
                             await writer.FlushAsync();
                             try
@@ -126,7 +127,8 @@ namespace PrintWork.Core.Tests
                 }
             });
 
-            using var api = new ApiClient(store, "1.0.0-rc.1");
+            using var localTransport = new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false };
+            using var api = new ApiClient(store, "1.0.0-rc.1", localTransport);
             using var sse = new SseEventListener(store, api);
 
             var connectedTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -141,7 +143,10 @@ namespace PrintWork.Core.Tests
             };
             sse.EventReceived += (_, ev) =>
             {
-                eventTcs.TrySetResult(ev);
+                if (ev.Type == "orders_changed")
+                {
+                    eventTcs.TrySetResult(ev);
+                }
             };
 
             try
@@ -198,7 +203,8 @@ namespace PrintWork.Core.Tests
                 ServerBaseUrl = $"http://127.0.0.1:{closedPort}",
             });
 
-            using var api = new ApiClient(store, "1.0.0-rc.1");
+            using var localTransport = new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false };
+            using var api = new ApiClient(store, "1.0.0-rc.1", localTransport);
             var updateService = new UpdateService(api, store);
             var loc = new TestLocalizationProvider();
             var vm = new LoginViewModel(api, store, updateService, loc)

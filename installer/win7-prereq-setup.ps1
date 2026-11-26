@@ -109,21 +109,42 @@ if ($ndpRelease -ge 528040) {
   }
 }
 
-# 3. Import ISRG Root X1 certificate into LocalMachine\Root when offline cert file is present.
+# 3. Import the packaged ISRG Root X1 and X2 certificates into LocalMachine\Root.
 if (-not $SkipCert) {
-  $certPath = Find-PackageFile $PackageDir "*isrgrootx1*.cer"
-  if (Test-StringEmpty $certPath) {
-    $certPath = Find-PackageFile $PackageDir "*isrgrootx1*.crt"
+  $rootDigests = @{
+    'isrgrootx1.cer' = '96BCEC06264976F37460779ACF28C5A7CFE8A3C0AAE11A8FFCEE05C0BDDF08C6'
+    'isrgrootx2.cer' = '69729B8E15A86EFC177A57AFB7171DFC64ADD28C2FCA8CF1507E34453CCB1470'
   }
-  if (Test-StringEmpty $certPath) {
-    Write-Output "[WARN] No isrgrootx1.cer/.crt found in '$PackageDir'; skipping Root cert import."
-  } else {
-    Write-Output "[CERT] Importing ISRG Root X1 from $certPath..."
-    & certutil.exe -addstore -f Root $certPath
-    if ($LASTEXITCODE -ne 0) {
-      throw "certutil failed to import ISRG Root X1 (exit code $LASTEXITCODE)."
+  $rootCertificates = @()
+  $sha256 = [Security.Cryptography.SHA256]::Create()
+  try {
+    foreach ($fileName in $rootDigests.Keys) {
+      $certPath = Join-Path $PackageDir $fileName
+      if (-not [IO.File]::Exists($certPath)) {
+        throw "Missing packaged root certificate $fileName in '$PackageDir'."
+      }
+      $certBytes = [IO.File]::ReadAllBytes($certPath)
+      $digest = [BitConverter]::ToString($sha256.ComputeHash($certBytes)).Replace('-', '')
+      if ($digest -ne $rootDigests[$fileName]) {
+        throw "Packaged root certificate $fileName failed SHA-256 verification."
+      }
+      $cert = New-Object Security.Cryptography.X509Certificates.X509Certificate2
+      $cert.Import($certBytes)
+      $rootCertificates += $cert
     }
-    Write-Output "[OK] ISRG Root X1 imported into LocalMachine\Root."
+  } finally {
+    $sha256.Dispose()
+  }
+
+  $rootStore = New-Object Security.Cryptography.X509Certificates.X509Store -ArgumentList 'Root', 'LocalMachine'
+  try {
+    $rootStore.Open([Security.Cryptography.X509Certificates.OpenFlags]::ReadWrite)
+    foreach ($cert in $rootCertificates) {
+      $rootStore.Add($cert)
+      Write-Output "[OK] $($cert.Subject) imported into LocalMachine\Root."
+    }
+  } finally {
+    $rootStore.Close()
   }
 }
 

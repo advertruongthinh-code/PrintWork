@@ -22,6 +22,7 @@ pub enum ErrorCode {
     RevisionConflict,
     FileVersionConflict,
     OfflineCompleteConflict,
+    DeploymentMismatch,
     RollWidthExceeded,
     MaterialIncompatible,
     PrinterChangeForbiddenAfterPublish,
@@ -38,7 +39,7 @@ pub enum ErrorCode {
 }
 
 impl ErrorCode {
-    pub const ALL: [Self; 27] = [
+    pub const ALL: [Self; 28] = [
         Self::ValidationFailed,
         Self::FileTooLongOrInvalid,
         Self::DeviceKeyRequired,
@@ -53,6 +54,7 @@ impl ErrorCode {
         Self::RevisionConflict,
         Self::FileVersionConflict,
         Self::OfflineCompleteConflict,
+        Self::DeploymentMismatch,
         Self::RollWidthExceeded,
         Self::MaterialIncompatible,
         Self::PrinterChangeForbiddenAfterPublish,
@@ -78,9 +80,10 @@ impl ErrorCode {
             | Self::SessionRevoked => StatusCode::UNAUTHORIZED,
             Self::AdOuForbidden | Self::ForbiddenRole => StatusCode::FORBIDDEN,
             Self::OrderNotFound | Self::CatalogItemNotFound => StatusCode::NOT_FOUND,
-            Self::RevisionConflict | Self::FileVersionConflict | Self::OfflineCompleteConflict => {
-                StatusCode::CONFLICT
-            }
+            Self::RevisionConflict
+            | Self::FileVersionConflict
+            | Self::OfflineCompleteConflict
+            | Self::DeploymentMismatch => StatusCode::CONFLICT,
             Self::RollWidthExceeded
             | Self::MaterialIncompatible
             | Self::PrinterChangeForbiddenAfterPublish
@@ -112,6 +115,7 @@ impl ErrorCode {
             Self::RevisionConflict => "revision_conflict",
             Self::FileVersionConflict => "file_version_conflict",
             Self::OfflineCompleteConflict => "offline_complete_conflict",
+            Self::DeploymentMismatch => "deployment_mismatch",
             Self::RollWidthExceeded => "roll_width_exceeded",
             Self::MaterialIncompatible => "material_incompatible",
             Self::PrinterChangeForbiddenAfterPublish => "printer_change_forbidden_after_publish",

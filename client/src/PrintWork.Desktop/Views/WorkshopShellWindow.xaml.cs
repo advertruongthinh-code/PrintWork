@@ -1,5 +1,6 @@
 using System;
 using System.ComponentModel;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
@@ -26,6 +27,7 @@ namespace PrintWork.Desktop.Views
         private readonly TableFilterController<OrderRowItem> _filterController;
         private bool _suppressSelectionChanged;
         private bool _isClosed;
+        private readonly CancellationTokenSource _workLifetime = new();
 
         public WorkshopShellWindow(
             WorkshopShellViewModel vm,
@@ -62,10 +64,15 @@ namespace PrintWork.Desktop.Views
             _events.ConnectionStateChanged += OnConnectionStateChanged;
             _events.EventReceived += OnServerEventReceived;
             _events.FallbackPollRequested += OnFallbackPollRequested;
+            _events.DeploymentMismatch += OnDeploymentMismatch;
 
             Loaded += OnWindowLoaded;
             Closed += OnWindowClosed;
         }
+
+        internal CancellationToken WorkCancellation => _workLifetime.Token;
+
+        internal void CancelPendingWork() => _workLifetime.Cancel();
 
         private void OnWindowLoaded(object sender, RoutedEventArgs e)
         {
@@ -194,26 +201,24 @@ namespace PrintWork.Desktop.Views
             {
                 return;
             }
-            _ = Dispatcher.BeginInvoke(new Action(async () =>
+            _ = Dispatcher.BeginInvoke(new Action(() =>
             {
                 if (_isClosed)
                 {
                     return;
                 }
                 _vm.SetConnectionState(state);
-                if (state == LiveConnectionState.ConnectedSse || state == LiveConnectionState.ConnectedWs)
-                {
-                    try
-                    {
-                        await _vm.FlushOutboxAndRefreshAsync();
-                    }
-                    catch (Exception ex)
-                    {
-                        _configStore.LogWarning($"Workshop reconnect sync error: {ex.Message}");
-                    }
-                }
             }));
         }
+
+        private void OnDeploymentMismatch(object? sender, EventArgs e)
+            => _ = Dispatcher.BeginInvoke(new Action(() =>
+            {
+                if (!_isClosed)
+                {
+                    _vm.OnDeploymentMismatch();
+                }
+            }));
 
         private void OnServerEventReceived(object? sender, ServerEventMessage ev)
         {
@@ -229,7 +234,7 @@ namespace PrintWork.Desktop.Views
                 }
                 try
                 {
-                    await _vm.HandleServerEventAsync(ev);
+                    await _vm.HandleServerEventAsync(ev, WorkCancellation);
                 }
                 catch (Exception ex)
                 {
@@ -252,7 +257,7 @@ namespace PrintWork.Desktop.Views
                 }
                 try
                 {
-                    await _vm.FlushOutboxAndRefreshAsync();
+                    await _vm.FlushOutboxAndRefreshAsync(WorkCancellation);
                 }
                 catch (Exception ex)
                 {
@@ -279,7 +284,7 @@ namespace PrintWork.Desktop.Views
             _suppressSelectionChanged = true;
             try
             {
-                await _vm.SelectOrderAndMarkSeenAsync(WorkshopOrdersGrid.SelectedItem as OrderRowItem);
+                await _vm.SelectOrderAndMarkSeenAsync(WorkshopOrdersGrid.SelectedItem as OrderRowItem, WorkCancellation);
             }
             catch (Exception ex)
             {
@@ -295,7 +300,7 @@ namespace PrintWork.Desktop.Views
         {
             try
             {
-                await _vm.OpenSelectedFileAsync();
+                await _vm.OpenSelectedFileAsync(WorkCancellation);
             }
             catch (Exception ex)
             {
@@ -305,12 +310,12 @@ namespace PrintWork.Desktop.Views
 
         private async void OnCompleteOneClick(object sender, RoutedEventArgs e)
         {
-            await _vm.CompleteSelectedOrderOneClickAsync();
+            await _vm.CompleteSelectedOrderOneClickAsync(WorkCancellation);
         }
 
         private async void OnRefreshClick(object sender, RoutedEventArgs e)
         {
-            await _vm.RefreshQueueAsync();
+            await _vm.RefreshQueueAsync(WorkCancellation);
         }
 
         private void OnSettingsClick(object sender, RoutedEventArgs e)
@@ -349,6 +354,7 @@ namespace PrintWork.Desktop.Views
         private void OnWindowClosed(object? sender, EventArgs e)
         {
             _isClosed = true;
+            CancelPendingWork();
             _filterController.ViewFiltered -= OnViewFiltered;
             _filterController.Dispose();
             WorkshopFilterStrip.ChipRemoveRequested -= OnStripChipRemoveRequested;
@@ -362,6 +368,7 @@ namespace PrintWork.Desktop.Views
             _events.ConnectionStateChanged -= OnConnectionStateChanged;
             _events.EventReceived -= OnServerEventReceived;
             _events.FallbackPollRequested -= OnFallbackPollRequested;
+            _events.DeploymentMismatch -= OnDeploymentMismatch;
         }
     }
 }

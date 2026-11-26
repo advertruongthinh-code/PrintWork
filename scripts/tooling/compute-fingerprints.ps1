@@ -77,11 +77,12 @@ function Get-PrintWorkVerifyFingerprint {
     [string]$RepoRoot
   )
 
-  $allowedExts = @('.cs', '.xaml', '.resx', '.csproj', '.sln', '.props', '.manifest', '.config', '.rs', '.toml', '.lock', '.sql', '.ps1', '.iss', '.json', '.yml', '.yaml')
+  $allowedExts = @('.cs', '.xaml', '.resx', '.csproj', '.sln', '.props', '.manifest', '.config', '.rs', '.toml', '.lock', '.sql', '.ps1', '.iss', '.json', '.yml', '.yaml', '.cer')
   $roots = @(
     (Join-Path $RepoRoot "client\src"),
     (Join-Path $RepoRoot "client\tests"),
     (Join-Path $RepoRoot "server\src"),
+    (Join-Path $RepoRoot "server\tests"),
     (Join-Path $RepoRoot "server\migrations"),
     (Join-Path $RepoRoot "scripts\tooling"),
     (Join-Path $RepoRoot ".agents\hooks"),
@@ -107,7 +108,11 @@ function Get-PrintWorkVerifyFingerprint {
     }
   }
 
-  foreach ($extraRel in @('Cargo.toml', 'Cargo.lock', 'server/Cargo.toml', 'client/PrintWork.sln', 'client/Directory.Build.props', '.agents/hooks.json', '.githooks/pre-push', 'VERSION')) {
+  foreach ($extraRel in @(
+    'Cargo.toml', 'Cargo.lock', 'server/Cargo.toml', 'client/PrintWork.sln', 'client/Directory.Build.props',
+    '.agents/hooks.json', '.githooks/pre-push', 'VERSION', 'deploy/docker-compose.yml', 'deploy/.env.example',
+    '.github/workflows/ci.yml', '.github/workflows/release.yml'
+  )) {
     $extraFull = Join-Path $RepoRoot ($extraRel.Replace('/', '\'))
     if (Test-Path -LiteralPath $extraFull -PathType Leaf) {
       $items.Add([PSCustomObject]@{ Rel = $extraRel; Full = $extraFull })

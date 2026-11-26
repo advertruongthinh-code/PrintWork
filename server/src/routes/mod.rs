@@ -12,13 +12,14 @@ use axum::Router;
 use axum::body::Body;
 use axum::extract::{ConnectInfo, FromRequestParts, State};
 use axum::http::request::Parts;
-use axum::http::{Request, header};
+use axum::http::{HeaderMap, Request, header};
 use axum::middleware::{self, Next};
 use axum::response::Response;
 use axum::routing::{get, post};
+use uuid::Uuid;
 
 use crate::auth::{AdAuthenticator, LoginRateLimiter, extract_device_id, sha256_hex};
-use crate::config::{EventsTransport, read_release_manifest};
+use crate::config::read_release_manifest;
 use crate::db::Db;
 use crate::domain::{ActorScope, RoleCode, SemVer, now_ms};
 use crate::error::{AppError, ErrorCode};
@@ -38,7 +39,9 @@ pub struct AppState {
     pub tmp_dir: PathBuf,
     pub fallback_min_supported_version: String,
     pub server_version: String,
-    pub events_transport: EventsTransport,
+    pub deployment_id: Uuid,
+    pub ad_ldap_configured: bool,
+    pub ad_realm: String,
     pub trusted_proxy_ips: Arc<Vec<IpAddr>>,
 }
 
@@ -88,6 +91,7 @@ impl FromRequestParts<AppState> for AuthSession {
         parts: &mut Parts,
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
+        verify_deployment_header(&parts.headers, state.deployment_id)?;
         let auth_header = parts
             .headers
             .get(header::AUTHORIZATION)
@@ -141,6 +145,30 @@ impl FromRequestParts<AppState> for AuthSession {
             scope,
         })
     }
+}
+
+pub(super) fn verify_deployment_header(
+    headers: &HeaderMap,
+    deployment_id: Uuid,
+) -> Result<(), AppError> {
+    let values = headers.get_all("X-PrintWork-Deployment-Id");
+    let mut values = values.iter();
+    let Some(value) = values.next() else {
+        return Ok(());
+    };
+    let request_id = value
+        .to_str()
+        .ok()
+        .and_then(|value| Uuid::parse_str(value).ok())
+        .filter(|_| values.next().is_none())
+        .ok_or_else(|| AppError::validation("invalid X-PrintWork-Deployment-Id"))?;
+    if request_id != deployment_id {
+        return Err(AppError::new(
+            ErrorCode::DeploymentMismatch,
+            "request is bound to another deployment",
+        ));
+    }
+    Ok(())
 }
 
 pub fn build_router(state: AppState) -> Router {
@@ -208,6 +236,7 @@ pub fn build_router(state: AppState) -> Router {
             get(catalogs::get_settings).put(catalogs::put_settings),
         )
         .route("/api/admin/sessions", get(catalogs::list_sessions))
+        .route("/api/admin/diagnostics", get(catalogs::get_diagnostics))
         .route(
             "/api/admin/sessions/revoke-all",
             post(catalogs::revoke_all_sessions),

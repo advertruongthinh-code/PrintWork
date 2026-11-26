@@ -46,16 +46,39 @@
 
                 <TextBlock Text="{res:Loc Key=Login_Password}" Style="{StaticResource FieldLabelText}" />
                 <PasswordBox x:Name="PasswordInput" Margin="0,0,0,12" KeyDown="OnPasswordKeyDown" />
+                <CheckBox x:Name="RememberLoginCheck"
+                          Content="{res:Loc Key=Login_RememberLogin}"
+                          IsChecked="{Binding RememberLogin}"
+                          Margin="0,0,0,14" />
 
-                <Expander Header="{res:Loc Key=Login_ConnectionSetup}"
-                          IsExpanded="{Binding IsConnectionExpanded}"
-                          BorderThickness="0,1,0,0"
-                          Padding="0,8,0,0">
-                    <StackPanel Margin="0,8,0,0">
-                        <TextBlock Text="{res:Loc Key=Login_ServerUrl}" Style="{StaticResource FieldLabelText}" />
-                        <TextBox Text="{Binding ServerBaseUrl, UpdateSourceTrigger=PropertyChanged}" />
-                    </StackPanel>
-                </Expander>
+                <TextBlock x:Name="ServerRouteLabel" Text="{res:Loc Key=Login_ServerRoute}" Style="{StaticResource FieldLabelText}" />
+                <DockPanel>
+                    <Button DockPanel.Dock="Right"
+                            Content="{res:Loc Key=Login_ProbeRoutes}"
+                            IsEnabled="{Binding CanDiscoverRoutes}"
+                            Click="OnProbeRoutesClick"
+                            Margin="8,0,0,0" />
+                    <ComboBox x:Name="ServerRouteCombo"
+                              ItemsSource="{Binding EndpointChoices}"
+                              SelectedValue="{Binding SelectedEndpointId, Mode=TwoWay}"
+                              DisplayMemberPath="Label"
+                              SelectedValuePath="Id"
+                              AutomationProperties.LabeledBy="{Binding ElementName=ServerRouteLabel}" />
+                </DockPanel>
+                <TextBlock Text="{Binding ConnectionStatus}"
+                           Foreground="{DynamicResource InkMutedBrush}"
+                           Margin="0,7,0,0"
+                           TextWrapping="Wrap">
+                    <TextBlock.Style>
+                        <Style TargetType="TextBlock">
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding ConnectionStatus}" Value="">
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </TextBlock.Style>
+                </TextBlock>
             </StackPanel>
         </Border>
 
@@ -92,7 +115,7 @@
                     Content="{res:Loc Key=Login_Submit}"
                     Style="{StaticResource PrimaryButton}"
                     IsDefault="True"
-                    IsEnabled="{Binding IsBusy, Converter={StaticResource InvBool}}"
+                    IsEnabled="{Binding CanSubmit}"
                     Click="OnLoginClick"
                     MinWidth="148" />
         </DockPanel>

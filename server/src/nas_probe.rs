@@ -194,6 +194,7 @@ struct ProbeSnapshot {
     entries: HashMap<i64, DualNasStatus>,
     ready_since: HashMap<(i64, i32), i64>,
     last_run_at: Option<i64>,
+    failed: bool,
 }
 
 pub struct NasProbeState {
@@ -244,6 +245,28 @@ impl NasProbeState {
         self.snapshot.read().ok().and_then(|g| g.last_run_at)
     }
 
+    pub fn diagnostic_status(&self) -> (NasState, Option<i64>) {
+        let Ok(snapshot) = self.snapshot.read() else {
+            return (NasState::ProbeUnavailable, None);
+        };
+        let state = if snapshot.last_run_at.is_none()
+            || snapshot.failed
+            || snapshot.entries.values().any(|entry| {
+                entry.ds918_checked_at.is_some() && entry.ds918 == NasState::ProbeUnavailable
+            }) {
+            NasState::ProbeUnavailable
+        } else if snapshot
+            .entries
+            .values()
+            .any(|entry| entry.ds918 == NasState::Syncing)
+        {
+            NasState::Syncing
+        } else {
+            NasState::Ready
+        };
+        (state, snapshot.last_run_at)
+    }
+
     pub fn ds918_ready_since(&self, order_id: i64, file_version: i32) -> Option<i64> {
         self.snapshot
             .read()
@@ -259,7 +282,16 @@ impl NasProbeState {
     ) -> Result<(), AppError> {
         let now = now_ms();
         let cutoff = now.saturating_sub(FOURTEEN_DAYS_MS);
-        let targets = db.list_probe_target_orders(cutoff)?;
+        let targets = match db.list_probe_target_orders(cutoff) {
+            Ok(targets) => targets,
+            Err(error) => {
+                if let Ok(mut snapshot) = self.snapshot.write() {
+                    snapshot.failed = true;
+                    snapshot.last_run_at = Some(now);
+                }
+                return Err(error);
+            }
+        };
 
         let mut next_entries: HashMap<i64, DualNasStatus> = HashMap::with_capacity(targets.len());
         let mut dir_groups: HashMap<String, Vec<(i64, i32, String, bool)>> = HashMap::new();
@@ -363,6 +395,7 @@ impl NasProbeState {
         guard.entries = next_entries;
         guard.ready_since = next_ready_since;
         guard.last_run_at = Some(now);
+        guard.failed = false;
         Ok(())
     }
 }
@@ -418,6 +451,41 @@ fn extract_smb_ls_entry_name(line: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn diagnostic_probe_status_tracks_failed_and_syncing_published_orders() {
+        let probe = NasProbeState::new();
+        assert_eq!(
+            probe.diagnostic_status(),
+            (NasState::ProbeUnavailable, None)
+        );
+        for (state, checked_at, expected) in [
+            (NasState::ProbeUnavailable, None, NasState::Ready),
+            (NasState::Ready, Some(10), NasState::Ready),
+            (NasState::Syncing, Some(10), NasState::Syncing),
+            (
+                NasState::ProbeUnavailable,
+                Some(10),
+                NasState::ProbeUnavailable,
+            ),
+        ] {
+            {
+                let Ok(mut snapshot) = probe.snapshot.write() else {
+                    panic!("failed to open probe snapshot");
+                };
+                snapshot.last_run_at = Some(10);
+                snapshot.entries.insert(
+                    1,
+                    DualNasStatus {
+                        ds923: NasState::Ready,
+                        ds918: state,
+                        ds918_checked_at: checked_at,
+                    },
+                );
+            }
+            assert_eq!(probe.diagnostic_status(), (expected, Some(10)));
+        }
+    }
 
     #[test]
     fn parse_smbclient_ls_filters_rsync_hidden_and_keeps_spaced_filenames() {

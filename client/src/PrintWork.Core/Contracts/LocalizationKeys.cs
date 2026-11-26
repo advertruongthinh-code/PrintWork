@@ -26,7 +26,35 @@ namespace PrintWork.Core.Contracts
         public const string LoginUpdateNow = "Login_UpdateNow";
         public const string LoginSettingsBtn = "Login_SettingsBtn";
         public const string LoginRequiredInputs = "Login_RequiredInputs";
+        public const string ErrorDeploymentMismatch = "Err_deployment_mismatch";
         public const string LoginInvalidServerUrl = "Login_InvalidServerUrl";
+        public const string LoginRememberFailed = "Login_RememberFailed";
+        public const string LoginCheckingRoutes = "Login_CheckingRoutes";
+        public const string LoginRouteLatency = "Login_RouteLatency";
+        public const string LoginNoTrustedRoutes = "Login_NoTrustedRoutes";
+        public const string LoginNoVerifiedRoute = "Login_NoVerifiedRoute";
+        public const string SettingsCheckingSmb = "Settings_CheckingSmb";
+        public const string SettingsSmbVerified = "Settings_SmbVerified";
+        public const string SettingsSmbUnverified = "Settings_SmbUnverified";
+        public const string SettingsTlsChainVerified = "Settings_TlsChainVerified";
+        public const string SettingsTlsPinVerified = "Settings_TlsPinVerified";
+        public const string SettingsCatalogOverrideRejected = "Settings_CatalogOverrideRejected";
+        public const string SettingsTransportAuto = "Settings_TransportAuto";
+        public const string OfflineLegacyOutbox = "Offline_LegacyOutbox";
+        public const string OfflineDeploymentRequired = "Offline_DeploymentRequired";
+        public const string ConnCheckOrdersAfterGap = "Conn_CheckOrdersAfterGap";
+        public const string AdminCurrentSession = "Admin_CurrentSession";
+        public const string AdminRevokeCurrentConfirm = "Admin_RevokeCurrentConfirm";
+        public const string AdminDiagnosticsBuild = "Admin_DiagnosticsBuild";
+        public const string AdminDiagnosticsStreams = "Admin_DiagnosticsStreams";
+        public const string AdminDiagnosticsDirectory = "Admin_DiagnosticsDirectory";
+        public const string AdminDiagnosticsNas = "Admin_DiagnosticsNas";
+        public const string AdminDiagnosticsThumbs = "Admin_DiagnosticsThumbs";
+        public const string AdminDiagnosticsEnabled = "Admin_DiagnosticsEnabled";
+        public const string AdminDiagnosticsUnavailable = "Admin_DiagnosticsUnavailable";
+        public const string AdminDiagnosticsThumbsReady = "Admin_DiagnosticsThumbsReady";
+        public const string AdminDiagnosticsThumbsNotConfigured = "Admin_DiagnosticsThumbsNotConfigured";
+        public const string AdminDiagnosticsThumbsUnreachable = "Admin_DiagnosticsThumbsUnreachable";
 
         public const string StatusDraft = "Status_draft";
         public const string StatusPendingSync = "Status_pending_sync";
@@ -143,6 +171,7 @@ namespace PrintWork.Core.Contracts
         public const string SmbStatusExists = "Smb_StatusExists";
         public const string SmbStatusMissing = "Smb_StatusMissing";
         public const string SmbStatusTimedOut = "Smb_StatusTimedOut";
+        public const string SmbStatusUnverified = "Smb_StatusUnverified";
         public const string SmbStatusInvalidPath = "Smb_StatusInvalidPath";
         public const string SmbStatusDropzone = "Smb_StatusDropzone";
 
@@ -275,6 +304,7 @@ namespace PrintWork.Core.Contracts
 
         public const string TrayOpen = "Tray_Open";
         public const string TraySettings = "Tray_Settings";
+        public const string TrayActorTooltip = "Tray_ActorTooltip";
         public const string TrayExit = "Tray_Exit";
         public const string TrayUrgentTitle = "Tray_UrgentTitle";
         public const string TraySessionRevoked = "Tray_SessionRevoked";

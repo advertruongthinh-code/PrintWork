@@ -5,6 +5,8 @@
 <!-- PRERELEASE_ONLY_END -->
 ## Danh mục triển khai lên DS923+
 
-1. Sao chép `PrintWork-Setup-{{VERSION}}-x64.exe` và `release-manifest.json` vào `/volume1/Setup/PrintWork/updates/` trên `DS923+` (đã đối chiếu `SHA-256` và chữ ký `RSA-SHA256` khớp khóa công khai trong client).
-2. Nạp tệp `printwork-server-{{VERSION}}.tar.gz` vào DSM Container Manager và khóa biến `APP_VERSION={{VERSION}}` trong `.env` (tuyệt đối không dùng thẻ trôi `:latest`/`:test` ở môi trường vận hành).
-3. Kiểm tra `/api/health` và `/api/version` trả về trạng thái bình thường trước khi thông báo cho Văn phòng và Xưởng cập nhật.
+1. Chuẩn bị bộ cài và manifest bên ngoài thư mục cập nhật đang phục vụ. Đối chiếu `SHA-256` và chữ ký `RSA-SHA256` với khóa công khai của client.
+2. Cấp `DEPLOYMENT_ID` UUID v4 ổn định và ghi vào cấu hình trước khi nạp `printwork-server-{{VERSION}}.tar.gz` trên DSM. Giữ chứng chỉ, tuyến cập nhật và phiên bản tối thiểu hiện hành trong thời gian chuyển tiếp. Đặt `APP_VERSION={{VERSION}}` để nạp đúng image.
+3. Kiểm `/api/health` và `/api/version` bằng client v1.0 trên LAN Văn phòng và LAN Xưởng. Phân phối danh mục tuyến bằng quyền quản trị, kiểm `deployment_id` khớp `/api/health` và xác nhận client mới đăng nhập đúng cụm.
+4. Giải nén `printwork-win7-prereq-{{VERSION}}.zip` và chạy `win7-prereq-setup.ps1` với quyền quản trị trên máy Win 7 thử nghiệm. Kiểm đăng nhập, SSE, WebSocket và tải bộ cài đã ký trên hai tuyến LAN khi máy trạm mất WAN.
+5. Sau khi kiểm chứng đường cập nhật và hoàn tác, đưa bộ cài vào `/volume1/Setup/PrintWork/updates/` rồi thay manifest. Chỉ nâng `min_supported_version` sau khi xác nhận máy trạm tải được bản cập nhật.

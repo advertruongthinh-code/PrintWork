@@ -23,6 +23,15 @@
             </DockPanel>
         </Border>
 
+        <Expander DockPanel.Dock="Top"
+                  Header="{res:Loc Key=Admin_ConnectionDiagnostics}"
+                  Margin="0,0,0,10">
+            <TextBlock Text="{Binding ConnectionDiagnostics}"
+                       TextWrapping="Wrap"
+                       Margin="12,6,12,10"
+                       Foreground="{DynamicResource InkPrimaryBrush}" />
+        </Expander>
+
         <!-- Active Sessions Management Card -->
         <Border Style="{StaticResource NotionCardBorder}" Padding="12,10">
             <DockPanel>
@@ -58,7 +67,7 @@
                                                 Header="{res:Loc Key=Col_Status}"
                                                 SortMemberPath="StatusText"
                                                 ClipboardContentBinding="{Binding StatusText}"
-                                                Width="96">
+                                                Width="112">
                             <DataGridTemplateColumn.CellTemplate>
                                 <DataTemplate>
                                     <Border Style="{StaticResource ToneChipBorderStyle}" Tag="{Binding StatusTone}">

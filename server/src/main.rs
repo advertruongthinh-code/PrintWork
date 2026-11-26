@@ -140,7 +140,9 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         tmp_dir,
         fallback_min_supported_version: cfg.min_supported_version,
         server_version: cfg.server_version,
-        events_transport: cfg.events_transport,
+        deployment_id: cfg.deployment_id,
+        ad_ldap_configured: cfg!(target_os = "linux") && !cfg.ad_ldap_url.is_empty(),
+        ad_realm: cfg.ad_realm,
         trusted_proxy_ips: Arc::new(cfg.trusted_proxy_ips),
     };
 

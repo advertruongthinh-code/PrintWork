@@ -12,11 +12,14 @@ use tokio_util::io::ReaderStream;
 use crate::auth::{
     extract_client_ip, generate_session_token, sha256_hex, validate_sam_account_name,
 };
-use crate::config::{EventsTransport, is_safe_installer_filename, read_release_manifest};
+use crate::config::{is_safe_installer_filename, read_release_manifest};
 use crate::domain::RoleCode;
 use crate::error::{AppError, ErrorCode};
 use crate::events::events_response;
-use crate::routes::{AppState, AuthSession, ClientPeerAddr, VerifiedDeviceId};
+use crate::routes::{
+    AppState, AuthSession, ClientPeerAddr, VerifiedDeviceId, catalogs::publish_session_revoked,
+    verify_deployment_header,
+};
 
 #[derive(Debug, Serialize)]
 pub struct HealthResponse {
@@ -26,6 +29,7 @@ pub struct HealthResponse {
     pub manifest_error: Option<String>,
     pub nas_probe_last_run_at: Option<i64>,
     pub server_version: String,
+    pub deployment_id: String,
 }
 
 pub async fn health(State(state): State<AppState>) -> Json<HealthResponse> {
@@ -46,6 +50,7 @@ pub async fn health(State(state): State<AppState>) -> Json<HealthResponse> {
         manifest_error,
         nas_probe_last_run_at: state.nas_probe.last_run_at(),
         server_version: state.server_version,
+        deployment_id: state.deployment_id.to_string(),
     })
 }
 
@@ -116,6 +121,8 @@ pub struct ActorInfo {
 pub struct LoginResponse {
     pub token: String,
     pub expires_at: i64,
+    pub session_id: i64,
+    pub deployment_id: String,
     pub actor: ActorInfo,
 }
 
@@ -126,6 +133,7 @@ pub async fn login(
     headers: HeaderMap,
     Json(body): Json<LoginRequest>,
 ) -> Result<Json<LoginResponse>, AppError> {
+    verify_deployment_header(&headers, state.deployment_id)?;
     let username = validate_sam_account_name(&body.username)?;
     if body.password.is_empty() {
         return Err(AppError::validation("username and password are required"));
@@ -163,6 +171,8 @@ pub async fn login(
     Ok(Json(LoginResponse {
         token: raw_token,
         expires_at: session.expires_at,
+        session_id: session.id,
+        deployment_id: state.deployment_id.to_string(),
         actor: ActorInfo {
             username: session.username,
             display_name: session.display_name,
@@ -175,7 +185,9 @@ pub async fn logout(
     State(state): State<AppState>,
     auth: AuthSession,
 ) -> Result<StatusCode, AppError> {
-    state.db.revoke_session(auth.id, &auth.username)?;
+    if state.db.revoke_session(auth.id, &auth.username)? {
+        publish_session_revoked(&state, auth.id);
+    }
     Ok(StatusCode::OK)
 }
 
@@ -202,15 +214,27 @@ pub async fn me(auth: AuthSession) -> Json<MeResponse> {
 
 pub async fn events(
     State(state): State<AppState>,
-    auth: AuthSession,
     req: Request<Body>,
-) -> Response {
+) -> Result<Response, AppError> {
+    // Buffer revocation notifications before checking that the session is active.
+    let receiver = state.events.subscribe();
     let (mut parts, _) = req.into_parts();
-    let ws = WebSocketUpgrade::from_request_parts(&mut parts, &state)
-        .await
-        .ok();
-    if state.events_transport == EventsTransport::Ws && ws.is_none() {
-        return (StatusCode::NOT_ACCEPTABLE, "websocket upgrade required").into_response();
-    }
-    events_response(&state.events, auth.id, auth.scope, auth.expires_at, ws)
+    let auth = AuthSession::from_request_parts(&mut parts, &state).await?;
+    let ws = if parts.headers.contains_key(header::UPGRADE) {
+        match WebSocketUpgrade::from_request_parts(&mut parts, &state).await {
+            Ok(upgrade) => Some(upgrade),
+            Err(rejection) => return Ok(rejection.into_response()),
+        }
+    } else {
+        None
+    };
+    Ok(events_response(
+        &state.events,
+        auth.id,
+        auth.scope,
+        auth.expires_at,
+        ws,
+        state.deployment_id,
+        receiver,
+    ))
 }

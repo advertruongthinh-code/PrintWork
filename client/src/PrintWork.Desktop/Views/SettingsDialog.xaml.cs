@@ -14,30 +14,51 @@ namespace PrintWork.Desktop.Views
         private readonly LocalConfigStore _configStore;
         private readonly UpdateService _updateService;
         private readonly Action<ReleaseManifestResponse?> _launchUpdateGate;
+        private readonly LocalSmbProbe? _smbProbe;
+        private readonly ApiClient? _api;
 
         public SettingsDialog(
             LocalConfigStore configStore,
             UpdateService updateService,
-            Action<ReleaseManifestResponse?> launchUpdateGate)
+            Action<ReleaseManifestResponse?> launchUpdateGate,
+            ApiClient? api = null,
+            LocalSmbProbe? smbProbe = null,
+            bool rememberLogin = false,
+            bool hasSession = false)
         {
             InitializeComponent();
             _configStore = configStore;
             _updateService = updateService;
             _launchUpdateGate = launchUpdateGate;
+            _api = api;
+            _smbProbe = smbProbe;
 
             ILocalizationProvider loc = DesktopLocalizationProvider.Instance;
             ClientConfig cfg = configStore.LoadConfig();
             UiPreferences prefs = configStore.LoadUiPreferences();
 
-            ServerUrlBox.Text = cfg.ServerBaseUrl;
             WorkshopUncBox.Text = cfg.WorkshopUncRoot;
             OfficeDropzoneUncBox.Text = cfg.OfficeDropzoneUncRoot;
-            PinnedCertHostBox.Text = cfg.PinnedCertHost;
-            PinnedCertSha256Box.Text = cfg.PinnedCertSha256;
+            RememberLoginCheck.IsChecked = rememberLogin;
+            RememberLoginCheck.Visibility = hasSession ? Visibility.Visible : Visibility.Collapsed;
             SoftwareRenderCheck.IsChecked = cfg.RenderSoftwareOnly;
+            TrustedEndpoint? endpoint = api?.Routes.State.ActiveDataEndpoint;
+            TrustedRouteText.Text = endpoint is null
+                ? loc.Get(api?.Routes.IsConfigured == true ? LocalizationKeys.LoginNoVerifiedRoute : LocalizationKeys.LoginNoTrustedRoutes)
+                : $"{endpoint.Label} ({endpoint.Origin.GetLeftPart(UriPartial.Authority)})";
+            TrustedTlsText.Text = endpoint is null ? string.Empty : loc.Format(
+                endpoint.Pins.Count == 0 ? LocalizationKeys.SettingsTlsChainVerified : LocalizationKeys.SettingsTlsPinVerified,
+                endpoint.ExpectedDnsName);
+            if (!string.IsNullOrWhiteSpace(api?.Routes.CatalogDiagnostic))
+            {
+                TrustedTlsText.Text = string.IsNullOrEmpty(TrustedTlsText.Text)
+                    ? loc.Get(LocalizationKeys.SettingsCatalogOverrideRejected)
+                    : TrustedTlsText.Text + Environment.NewLine + loc.Get(LocalizationKeys.SettingsCatalogOverrideRejected);
+            }
 
             TransportCombo.ItemsSource = new List<LocalizedChoice>
             {
+                new("auto", loc.Get(LocalizationKeys.SettingsTransportAuto)),
                 new("sse", "SSE (Server-Sent Events)"),
                 new("ws", "WebSocket (RFC 6455)"),
             };
@@ -56,29 +77,14 @@ namespace PrintWork.Desktop.Views
             ThemeCombo.SelectedValue = prefs.ThemeMode.ToString();
         }
 
+        public bool RememberLogin => RememberLoginCheck.IsChecked == true;
+
         private void OnSaveClick(object sender, RoutedEventArgs e)
         {
-            if (!LocalConfigStore.TryNormalizeBaseUrl(ServerUrlBox.Text, out string normalizedUrl))
-            {
-                UpdateCheckStatus.Text = DesktopLocalizationProvider.Instance.Get(LocalizationKeys.LoginInvalidServerUrl);
-                return;
-            }
-            if (!LocalConfigStore.TryNormalizeCertPin(
-                PinnedCertHostBox.Text,
-                PinnedCertSha256Box.Text,
-                out string normalizedPinHost,
-                out string normalizedPinSha))
-            {
-                UpdateCheckStatus.Text = DesktopLocalizationProvider.Instance.Get(LocalizationKeys.SettingsInvalidPin);
-                return;
-            }
             ClientConfig cfg = _configStore.LoadConfig();
-            cfg.ServerBaseUrl = normalizedUrl;
-            cfg.PinnedCertHost = normalizedPinHost;
-            cfg.PinnedCertSha256 = normalizedPinSha;
             cfg.WorkshopUncRoot = WorkshopUncBox.Text.Trim();
             cfg.OfficeDropzoneUncRoot = OfficeDropzoneUncBox.Text.Trim();
-            cfg.EventsTransport = (TransportCombo.SelectedValue as string) ?? "sse";
+            cfg.EventsTransport = (TransportCombo.SelectedValue as string) ?? "auto";
             cfg.RenderSoftwareOnly = SoftwareRenderCheck.IsChecked == true;
             _configStore.SaveConfig(cfg);
 
@@ -90,6 +96,53 @@ namespace PrintWork.Desktop.Views
             _configStore.SaveUiPreferences(prefs);
             ThemeManager.ApplyTheme(prefs.ThemeMode);
             DialogResult = true;
+        }
+
+        private async void OnDiscoverSmbClick(object sender, RoutedEventArgs e)
+        {
+            ILocalizationProvider loc = DesktopLocalizationProvider.Instance;
+            SmbProbeStatus.Text = loc.Get(LocalizationKeys.SettingsCheckingSmb);
+            SmbProbeStatus.Visibility = Visibility.Visible;
+            SmbProbeButton.IsEnabled = false;
+            try
+            {
+                if (_smbProbe is not null)
+                {
+                    var shares = await _smbProbe.DiscoverSharesAsync(_api?.Routes.State.ActiveDataEndpoint);
+                    if (!LooksLikeUnc(WorkshopUncBox.Text) && shares.WorkshopUncRoot is not null)
+                    {
+                        WorkshopUncBox.Text = shares.WorkshopUncRoot;
+                    }
+                    if (!LooksLikeUnc(OfficeDropzoneUncBox.Text) && shares.OfficeDropzoneUncRoot is not null)
+                    {
+                        OfficeDropzoneUncBox.Text = shares.OfficeDropzoneUncRoot;
+                    }
+                    SmbProbeStatus.Text = loc.Get(shares.WorkshopUncRoot is not null || shares.OfficeDropzoneUncRoot is not null
+                        ? LocalizationKeys.SettingsSmbVerified
+                        : LocalizationKeys.SettingsSmbUnverified);
+                }
+                else
+                {
+                    SmbProbeStatus.Text = loc.Get(LocalizationKeys.SettingsSmbUnverified);
+                }
+            }
+            catch (Exception ex)
+            {
+                _configStore.LogWarning($"SMB discovery failed: {ex.GetType().Name}");
+                SmbProbeStatus.Text = loc.Get(LocalizationKeys.SettingsSmbUnverified);
+            }
+            finally
+            {
+                SmbProbeButton.IsEnabled = true;
+            }
+        }
+
+        private static bool LooksLikeUnc(string text)
+        {
+            string trimmed = text.Trim();
+            return trimmed.StartsWith(@"\\", StringComparison.Ordinal) &&
+                trimmed.Substring(2).Split('\\').Length >= 2 &&
+                Uri.TryCreate(trimmed, UriKind.Absolute, out Uri? uri) && uri.IsUnc;
         }
 
         private async void OnCheckUpdateClick(object sender, RoutedEventArgs e)

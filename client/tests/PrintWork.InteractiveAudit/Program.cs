@@ -36,6 +36,7 @@ namespace InteractiveAudit
 {
     internal static class Program
     {
+        private const string LoginFixtureDeploymentId = "12345678-1234-4234-8234-123456789abc";
         private static readonly List<string> Logs = new();
         private static readonly List<string> Failures = new();
         private static readonly List<string> BindingWarnings = new();
@@ -80,7 +81,7 @@ namespace InteractiveAudit
                 var smb = new AuditSmbProbe();
                 ILocalizationProvider loc = DesktopLocalizationProvider.Instance;
 
-                RunFlow1Login(app, store, api, updateSvc, loc, outDir);
+                RunFlow1Login(app, store, loc, outDir);
                 RunFlow2Settings(store, updateSvc, outDir);
                 RunFlow3OrdersAndFilters(app, store, api, events, smb, loc, outDir);
                 RunFlow4ReportsAndExcel(app, store, api, events, smb, loc, outDir);
@@ -130,21 +131,27 @@ namespace InteractiveAudit
         private static void RunFlow1Login(
             App app,
             LocalConfigStore store,
-            ApiClient api,
-            UpdateService updateSvc,
             ILocalizationProvider loc,
             string outDir)
         {
             _currentScope = "Flow1.Login";
             ThemeManager.ApplyTheme(ThemeMode.Light);
-            var loginVm = new LoginViewModel(api, store, updateSvc, loc)
+            var catalogue = TrustedEndpointCatalog.Parse(
+                "{\"catalog_version\":1,\"endpoints\":[{\"id\":\"office\",\"label\":\"LAN Van phong\"," +
+                "\"origin\":\"https://nas.local:8443\",\"expected_dns_name\":\"nas.local\"," +
+                "\"expected_deployment_id\":\"" + LoginFixtureDeploymentId + "\",\"pins\":[]}]}");
+            using var loginHandler = new AuditHttpHandler();
+            using var loginApi = new ApiClient(store, "1.0.0-rc.1", loginHandler, catalogue);
+            var loginVm = new LoginViewModel(loginApi, store, new UpdateService(loginApi, store), loc, requireTrustedRoutes: true)
             {
                 Username = string.Empty,
-                ServerBaseUrl = "https://nas.local:8443",
             };
 
             bool loginSucceeded = false;
             loginVm.LoginSucceeded += (_, _) => loginSucceeded = true;
+            AssertTrue(!loginVm.CanSubmit, "Login waits for a verified deployment before submitting");
+            WaitWithPump(loginVm.DiscoverRoutesAsync());
+            AssertTrue(loginVm.CanSubmit, "Verified route enables login");
 
             var win = new LoginWindow(loginVm, app);
             ShowOffscreen(win);
@@ -180,13 +187,19 @@ namespace InteractiveAudit
             SaveWindowPng(win, Path.Combine(outDir, "02-login-focused-empty-dark.png"));
 
             ThemeManager.ApplyTheme(ThemeMode.Light);
-            Expander? connExpander = FindVisualChildren<Expander>(win).FirstOrDefault();
-            AssertTrue(connExpander is not null, "LoginWindow connection Expander found");
-            if (connExpander is not null)
+            ComboBox? routeCombo = FindVisualChildByName<ComboBox>(win, "ServerRouteCombo");
+            AssertTrue(routeCombo is not null && !routeCombo.IsEditable,
+                "Login shows a read-only selection of trusted routes");
+            CheckBox? remember = FindVisualChildByName<CheckBox>(win, "RememberLoginCheck");
+            AssertTrue(remember is not null && remember.IsChecked == false && !loginVm.RememberLogin,
+                "Remember login checkbox defaults off");
+            if (remember is not null)
             {
-                connExpander.IsExpanded = true;
+                remember.IsChecked = true;
+                PumpUi();
+                AssertTrue(loginVm.RememberLogin, "Remember login requires explicit user selection");
+                remember.IsChecked = false;
             }
-            loginVm.ServerBaseUrl = "invalid host !!";
             PumpUi();
 
             Button? loginBtn = FindVisualChildren<Button>(win)
@@ -201,11 +214,10 @@ namespace InteractiveAudit
             TextBlock? errorBlock = FindVisualChildren<TextBlock>(win)
                 .FirstOrDefault(tb => !string.IsNullOrWhiteSpace(tb.Text) && tb.Text == loginVm.ErrorMessage);
             AssertTrue(!string.IsNullOrWhiteSpace(loginVm.ErrorMessage) && errorBlock is not null && errorBlock.Visibility == Visibility.Visible,
-                "Invalid ServerBaseUrl triggers visible ErrorMessage");
+                "Missing credentials trigger visible ErrorMessage");
             SaveWindowPng(win, Path.Combine(outDir, "03-login-error-state.png"));
 
             // Now valid login
-            loginVm.ServerBaseUrl = "https://nas.local:8443";
             loginVm.Username = "quanly01";
             PasswordBox? passBox = FindVisualChildByName<PasswordBox>(win, "PasswordInput");
             AssertTrue(passBox is not null, "PasswordInput PasswordBox found");
@@ -1075,12 +1087,19 @@ namespace InteractiveAudit
                 string method = request.Method.Method;
                 string body = request.Content is not null ? await request.Content.ReadAsStringAsync() : string.Empty;
 
+                if (path == "/api/health")
+                {
+                    return JsonOk(new HealthResponse { DeploymentId = Guid.Parse(LoginFixtureDeploymentId) });
+                }
+
                 if (method == "POST" && path == "/api/auth/login")
                 {
                     var loginResp = new LoginResponse
                     {
                         Token = "audit-token",
                         ExpiresAt = DateTimeOffset.UtcNow.AddHours(8).ToUnixTimeMilliseconds(),
+                        SessionId = 1,
+                        DeploymentId = Guid.Parse(LoginFixtureDeploymentId),
                         Actor = new ActorInfo { Username = "quanly01", DisplayName = "Nguyen Van Quan Ly", RoleCode = "manager" },
                     };
                     return JsonOk(loginResp);

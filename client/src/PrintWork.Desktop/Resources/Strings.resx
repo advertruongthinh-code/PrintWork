@@ -534,4 +534,40 @@
   <data name="HiddenAlert_ViewNow" xml:space="preserve"><value>Xem ngay</value></data>
   <data name="HiddenAlert_SsePendingUpdatesBanner" xml:space="preserve"><value>Có lệnh mới cập nhật trên máy chủ</value></data>
   <data name="HiddenAlert_SsePendingUpdatesRefresh" xml:space="preserve"><value>Làm mới</value></data>
+  <data name="Login_RememberLogin" xml:space="preserve"><value>Ghi nhớ đăng nhập</value></data>
+  <data name="Login_RememberFailed" xml:space="preserve"><value>Không thể ghi nhớ phiên trên máy này. Phiên hiện tại vẫn dùng được.</value></data>
+  <data name="Login_ServerRoute" xml:space="preserve"><value>Tuyến kết nối máy chủ</value></data>
+  <data name="Login_ProbeRoutes" xml:space="preserve"><value>Dò máy chủ</value></data>
+  <data name="Login_CheckingRoutes" xml:space="preserve"><value>Đang dò tuyến máy chủ…</value></data>
+  <data name="Login_RouteLatency" xml:space="preserve"><value>{0} ({1} ms)</value></data>
+  <data name="Login_NoTrustedRoutes" xml:space="preserve"><value>Máy này chưa có danh mục tuyến tin cậy. Liên hệ quản trị để cấu hình.</value></data>
+  <data name="Login_NoVerifiedRoute" xml:space="preserve"><value>Chưa xác minh được tuyến máy chủ. Kiểm tra mạng rồi dò lại.</value></data>
+  <data name="Tray_ActorTooltip" xml:space="preserve"><value>{0} · {1}</value></data>
+  <data name="Settings_SmbHeader" xml:space="preserve"><value>Đường dẫn tệp in (SMB)</value></data>
+  <data name="Settings_DiscoverSmb" xml:space="preserve"><value>Tự dò</value></data>
+  <data name="Settings_CheckingSmb" xml:space="preserve"><value>Đang kiểm tra các thư mục được quản trị cho phép…</value></data>
+  <data name="Settings_SmbVerified" xml:space="preserve"><value>Đã xác minh thư mục được cấp trên tuyến này.</value></data>
+  <data name="Settings_SmbUnverified" xml:space="preserve"><value>Chưa xác minh được thư mục dùng chung trên tuyến này.</value></data>
+  <data name="Settings_TlsChainVerified" xml:space="preserve"><value>Đã kiểm chứng chứng chỉ cho {0} bằng chuỗi tin cậy.</value></data>
+  <data name="Settings_TlsPinVerified" xml:space="preserve"><value>Đã kiểm chứng chứng chỉ ghim cho {0}.</value></data>
+  <data name="Settings_CatalogOverrideRejected" xml:space="preserve"><value>Danh mục tuyến do quản trị cấp không hợp lệ. Kiểm tra lại tệp và quyền truy cập.</value></data>
+  <data name="Settings_TransportAuto" xml:space="preserve"><value>Tự động (SSE / WebSocket)</value></data>
+  <data name="Err_deployment_mismatch" xml:space="preserve"><value>Tuyến này kết nối nhầm cụm máy chủ. PrintWork sẽ kiểm tra lại trước khi tiếp tục.</value></data>
+  <data name="Offline_LegacyOutbox" xml:space="preserve"><value>Còn lệnh chờ của bản cũ. Đối soát với quản trị trước khi xác nhận lại trên bản mới.</value></data>
+  <data name="Offline_DeploymentRequired" xml:space="preserve"><value>Cần xác minh cụm máy chủ trước khi đưa lệnh vào hàng đợi.</value></data>
+  <data name="Conn_CheckOrdersAfterGap" xml:space="preserve"><value>Kết nối đã trở lại. Hãy đối chiếu danh sách lệnh vừa tải lại.</value></data>
+  <data name="Admin_CurrentSession" xml:space="preserve"><value>Phiên hiện tại</value></data>
+  <data name="Admin_RevokeCurrentConfirm" xml:space="preserve"><value>Thao tác này sẽ ngắt phiên anh/chị đang dùng và đưa về màn hình đăng nhập. Tiếp tục?</value></data>
+  <data name="Admin_ConnectionDiagnostics" xml:space="preserve"><value>Chẩn đoán kết nối</value></data>
+  <data name="Admin_DiagnosticsBuild" xml:space="preserve"><value>Máy chủ {0} · Cụm {1}</value></data>
+  <data name="Admin_DiagnosticsStreams" xml:space="preserve"><value>Kết nối SSE {0} · WebSocket {1}</value></data>
+  <data name="Admin_DiagnosticsDirectory" xml:space="preserve"><value>Miền AD {0} · {1}</value></data>
+  <data name="Admin_DiagnosticsNas" xml:space="preserve"><value>NAS {0} · Lần dò cuối {1}</value></data>
+  <data name="Admin_DiagnosticsThumbs" xml:space="preserve"><value>Ảnh xem trước {0} · Bộ nhớ đệm {1}</value></data>
+  <data name="Admin_DiagnosticsEnabled" xml:space="preserve"><value>Đã cấu hình</value></data>
+  <data name="Admin_DiagnosticsUnavailable" xml:space="preserve"><value>Chưa xác minh</value></data>
+  <data name="Admin_DiagnosticsThumbsReady" xml:space="preserve"><value>Hoạt động</value></data>
+  <data name="Admin_DiagnosticsThumbsNotConfigured" xml:space="preserve"><value>Chưa cấu hình</value></data>
+  <data name="Admin_DiagnosticsThumbsUnreachable" xml:space="preserve"><value>Không kết nối được</value></data>
+  <data name="Smb_StatusUnverified" xml:space="preserve"><value>Chưa xác minh</value></data>
 </root>

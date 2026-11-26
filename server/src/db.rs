@@ -228,14 +228,17 @@ impl Db {
         Ok(changed > 0)
     }
 
-    pub fn revoke_all_sessions(&self, actor_username: &str) -> Result<usize, AppError> {
+    pub fn revoke_all_sessions(&self, actor_username: &str) -> Result<Vec<i64>, AppError> {
         let now = now_ms();
         let conn = self.lock()?;
-        let changed = conn.execute(
-            "UPDATE sessions SET revoked_at = ?1, revoked_by = ?2 WHERE revoked_at IS NULL",
-            params![now, actor_username],
+        let mut statement = conn.prepare(
+            "UPDATE sessions SET revoked_at = ?1, revoked_by = ?2
+             WHERE revoked_at IS NULL RETURNING id",
         )?;
-        Ok(changed)
+        let revoked = statement
+            .query_map(params![now, actor_username], |row| row.get(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(revoked)
     }
 
     pub fn purge_expired_sessions(&self, cutoff_ms: i64) -> Result<usize, AppError> {
@@ -3530,6 +3533,36 @@ fn escape_like(raw: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn revoke_all_returns_only_newly_revoked_sessions() {
+        let Ok(db) = Db::open_in_memory() else {
+            panic!("failed to open test database");
+        };
+        let Ok(prior) = db.create_session("a", "prior", "Prior", RoleCode::Operator, "device-a")
+        else {
+            panic!("failed to create prior session");
+        };
+        let Ok(active) = db.create_session("b", "active", "Active", RoleCode::Operator, "device-b")
+        else {
+            panic!("failed to create active session");
+        };
+        assert!(matches!(
+            db.revoke_session(prior.id, "original-manager"),
+            Ok(true)
+        ));
+
+        assert!(matches!(db.revoke_all_sessions("manager"), Ok(ids) if ids == vec![active.id]));
+        assert!(matches!(db.revoke_all_sessions("manager"), Ok(ids) if ids.is_empty()));
+        let Ok(Some(prior)) = db.get_session_by_token_hash("a") else {
+            panic!("prior session not found");
+        };
+        let Ok(Some(active)) = db.get_session_by_token_hash("b") else {
+            panic!("active session not found");
+        };
+        assert_eq!(prior.revoked_by.as_deref(), Some("original-manager"));
+        assert_eq!(active.revoked_by.as_deref(), Some("manager"));
+    }
 
     fn seed_catalog(db: &Db) -> (i64, i64) {
         let Ok(printer) = db.create_printer("TAIMES", "Taimes C8", 3200, 1) else {

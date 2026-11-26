@@ -2,7 +2,7 @@ using System;
 using System.IO;
 using System.Net;
 using System.Net.Http;
-using System.Net.Security;
+using System.Security.Cryptography;
 using System.Net.Sockets;
 using System.Security.Authentication;
 using System.Security.Cryptography.X509Certificates;
@@ -178,7 +178,7 @@ namespace PrintWork.Core.Tests
 
             // RFC 6455 section 1.3 standard Sec-WebSocket-Accept vector
             Assert.Equal("s3pPLMBiTxaQ9kYGzzhZRbK+xOo=", SseEventListener.ComputeWebSocketAccept("dGhlIHNhbXBsZSBub25jZQ=="));
-            Assert.Equal(new[] { 2, 5, 15, 30 }, SseEventListener.BackoffDelaysSeconds);
+            Assert.Equal(new[] { 2, 4, 8, 16, 30 }, SseEventListener.BackoffDelaysSeconds);
         }
 
         [Fact]
@@ -244,36 +244,45 @@ namespace PrintWork.Core.Tests
         }
 
         [Fact]
-        public void CertificatePinValidator_Pins_Target_Authority_And_Keeps_WebPki_Otherwise()
+        public void CertificatePinValidator_RequiresConfiguredPin_SanAndServerEku()
         {
-            const string testCertDerBase64 =
+            using RSA key = RSA.Create(2048);
+            var request = new CertificateRequest("CN=unrelated.example.test", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+            var names = new SubjectAlternativeNameBuilder();
+            names.AddDnsName("nas.example.test");
+            request.CertificateExtensions.Add(names.Build());
+            request.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension(
+                new OidCollection { new Oid("1.3.6.1.5.5.7.3.1") }, critical: false));
+            using X509Certificate2 certificate = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-5), DateTimeOffset.UtcNow.AddDays(1));
+            string leaf = CertificatePinValidator.ComputeCertificateSha256Hex(certificate);
+            string spki = CertificatePinValidator.ComputeSpkiSha256Hex(certificate);
+
+            Assert.True(CertificatePinValidator.ValidateCertificate(
+                PinEndpoint("nas.example.test", "leaf_sha256", leaf), certificate, null));
+            Assert.True(CertificatePinValidator.ValidateCertificate(
+                PinEndpoint("nas.example.test", "spki_sha256", spki), certificate, null));
+            Assert.False(CertificatePinValidator.ValidateCertificate(
+                PinEndpoint("unrelated.example.test", "leaf_sha256", leaf), certificate, null));
+            Assert.False(CertificatePinValidator.ValidateCertificate(
+                PinEndpoint("nas.example.test", "leaf_sha256", new string('F', 64)), certificate, null));
+        }
+
+        private static TrustedEndpoint PinEndpoint(string dns, string pinType, string pin)
+            => TrustedEndpointCatalog.Parse(
+                "{\"catalog_version\":1,\"endpoints\":[{\"id\":\"lan\",\"label\":\"LAN\",\"origin\":\"https://192.168.1.10:8443\"," +
+                "\"expected_dns_name\":\"" + dns + "\",\"expected_deployment_id\":\"77dd6a1d-342f-4ae7-a534-b27334063f13\"," +
+                "\"pins\":[{\"type\":\"" + pinType + "\",\"value\":\"" + pin + "\"}]}]}").Endpoints[0];
+
+        [Fact]
+        public void CertificatePinValidator_UsesCompleteSpkiDerComparedWithOpenSsl()
+        {
+            const string der =
                 "MIICnjCCAYagAwIBAgIIfiCRC8HHSIEwDQYJKoZIhvcNAQELBQAwDzENMAsGA1UEAxMEdGVzdDAeFw0yNjExMjIxNDMwMTNaFw0yNzExMjMxNDMwMTNaMA8xDTALBgNVBAMTBHRlc3QwggEiMA0GCSqGSIb3DQEBAQUAA4IBDwAwggEKAoIBAQCh6XY6tq2XC5ih4gVW+Lu3/1eSLecaA3cHj0u/Rng/ikd/GX5f4M7K6B3Oy7OlQRD15/QEE6nfjf47acTcsvpnV1c9JVbXhFI6oKmYWore7rex7wV99qQIl/fWcG/8OMloTGKjwakFAlcCdhcHD7IP20rJu+HBwrPPA/sgv/bP0bflqrssJ83rDRHGQ4RqhPpa6w7lGMTePBOaiaymlxhDbEX7ljQMROowUoSK259IA9EYbtIbR14zUNBhZpCCkibyO2qt6x76YH1FtEjTfz1gSRLEM9s1yyWD0Ub/aM8Deu2J8cec7ubyik2rVBEKxKUj+ct/S8w3D+dG1uhO06uxAgMBAAEwDQYJKoZIhvcNAQELBQADggEBAC8AhLCt3eDYa7MZkdbDjosm9o72rhYijPCKJorwKKgw26TAZXWsl3KAS5sficICxtX3l3kcbdRjAIMLqXkySOVwqHzXXePW6XvourkmCUHh4ZjWZu2ilGE4nHy4037hoF8XLbHa8yBO3eByCbYmfcj9XCAdJ7yWPV69SZ19LVEYt3dtMWKwcGL4WH1e8fudrWBWGbG8y+2AScENawTiix/JQB/aNxVlmWN/ZNk32ewwi1LNQWHm0mB8Ltgl3ReZSiX/DLfdqlKP/oq7ge/7lxqw+Aew+ip6ON9mIWTfCUh5AV5p8R8lIe4QspVJIDADMe0baYucAxDVLO2VSGz3iws=";
+            using var certificate = new X509Certificate2(Convert.FromBase64String(der));
 
-            using var cert = new X509Certificate2(Convert.FromBase64String(testCertDerBase64));
-            string actualSha = CertificatePinValidator.ComputeCertificateSha256Hex(cert);
-            Assert.Equal(64, actualSha.Length);
-
-            var cfg = new ClientConfig
-            {
-                PinnedCertHost = "192.168.1.10:8443",
-                PinnedCertSha256 = actualSha,
-            };
-
-            const SslPolicyErrors selfSignedErrors =
-                SslPolicyErrors.RemoteCertificateChainErrors | SslPolicyErrors.RemoteCertificateNameMismatch;
-
-            // Pinned authority accepts matching SHA-256 even for self-signed LAN IP cert.
-            Assert.True(CertificatePinValidator.ValidateCertificate("192.168.1.10:8443", cfg, cert, selfSignedErrors));
-
-            // Pinned authority rejects missing cert, severe error, or mismatched hash.
-            Assert.False(CertificatePinValidator.ValidateCertificate("192.168.1.10:8443", cfg, null, selfSignedErrors));
-            Assert.False(CertificatePinValidator.ValidateCertificate("192.168.1.10:8443", cfg, cert, SslPolicyErrors.RemoteCertificateNotAvailable));
-            var wrongCfg = new ClientConfig { PinnedCertHost = "192.168.1.10:8443", PinnedCertSha256 = new string('F', 64) };
-            Assert.False(CertificatePinValidator.ValidateCertificate("192.168.1.10:8443", wrongCfg, cert, SslPolicyErrors.None));
-
-            // Non-pinned Funnel host still enforces strict WebPKI (SslPolicyErrors.None only).
-            Assert.True(CertificatePinValidator.ValidateCertificate("nas-hq.taila9d995.ts.net", cfg, cert, SslPolicyErrors.None));
-            Assert.False(CertificatePinValidator.ValidateCertificate("nas-hq.taila9d995.ts.net", cfg, cert, selfSignedErrors));
+            // openssl x509 -pubkey | openssl pkey -pubin -outform DER | openssl dgst -sha256
+            Assert.Equal("4BD96C26C1D82C634A8DC567C2205122CF9BB82524E80DDD34C284A643441FDF",
+                CertificatePinValidator.ComputeSpkiSha256Hex(certificate));
         }
 
         [Fact]

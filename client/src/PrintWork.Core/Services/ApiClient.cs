@@ -42,10 +42,29 @@ namespace PrintWork.Core.Services
         private static readonly HttpMethod PatchMethod = new("PATCH");
 
         private readonly HttpClient _http;
-        private readonly bool _ownsHttp;
+        private const string DeploymentHeader = "X-PrintWork-Deployment-Id";
+        private readonly ITrustedEndpointCatalog _catalog;
+        private readonly bool _fixtureTransport;
+        private readonly HttpMessageHandler? _handler;
+        private TrustedEndpoint? _manifestEndpoint;
+        private SessionContext? _session;
         private readonly LocalConfigStore _configStore;
         private readonly string _clientVersion;
-        private string? _bearerToken;
+        private sealed class SessionContext
+        {
+            public SessionContext(string token, Guid? deploymentId, long? sessionId, string? username = null)
+            {
+                Token = token;
+                DeploymentId = deploymentId;
+                SessionId = sessionId;
+                Username = username;
+            }
+
+            public string Token { get; }
+            public Guid? DeploymentId { get; }
+            public long? SessionId { get; }
+            public string? Username { get; }
+        }
 
         static ApiClient()
         {
@@ -57,42 +76,112 @@ namespace PrintWork.Core.Services
             }
         }
 
-        public ApiClient(LocalConfigStore configStore, string clientVersion, HttpMessageHandler? handler = null)
+        public ApiClient(LocalConfigStore configStore, string clientVersion, HttpMessageHandler? handler = null,
+            ITrustedEndpointCatalog? endpointCatalog = null)
         {
             _configStore = configStore;
             _clientVersion = clientVersion;
-            _ownsHttp = handler is null;
-            _http = handler is null
-                ? new HttpClient(CertificatePinValidator.CreatePinnedHandler(_configStore), disposeHandler: true)
-                {
-                    Timeout = TimeSpan.FromSeconds(30),
-                }
-                : new HttpClient(handler, disposeHandler: false) { Timeout = TimeSpan.FromSeconds(30) };
+            _catalog = endpointCatalog ?? TrustedEndpointCatalog.Empty;
+            _handler = handler;
+            _fixtureTransport = handler != null && endpointCatalog is null;
+            _http = CreateEventHttpClient();
+            Routes = new RouteSelector(_catalog, _http);
         }
 
         public event EventHandler<string>? UpgradeRequired;
         public event EventHandler<string>? SessionInvalidated;
 
         public string ClientVersion => _clientVersion;
-        public string? BearerToken => _bearerToken;
+        public RouteSelector Routes { get; }
+        public string? BearerToken => Volatile.Read(ref _session)?.Token;
+        public Guid? SessionDeploymentId => Volatile.Read(ref _session)?.DeploymentId;
+        public long? SessionId => Volatile.Read(ref _session)?.SessionId;
 
         public void SetBearerToken(string? token)
         {
-            _bearerToken = string.IsNullOrWhiteSpace(token) ? null : token!.Trim();
+            if (string.IsNullOrWhiteSpace(token))
+            {
+                Volatile.Write(ref _session, null);
+            }
+            else if (_fixtureTransport)
+            {
+                Volatile.Write(ref _session, new SessionContext(token!.Trim(), null, null));
+            }
+            else
+            {
+                throw new InvalidOperationException("Use deployment-scoped session restore.");
+            }
         }
 
         public void InvalidateSession(string errorCode)
         {
-            _bearerToken = null;
+            Volatile.Write(ref _session, null);
             SessionInvalidated?.Invoke(this, errorCode);
         }
 
-        public void Dispose()
+        public void Dispose() => _http.Dispose();
+
+        public HttpClient CreateEventHttpClient(HttpMessageHandler? customHandler = null)
         {
-            if (_ownsHttp)
+            HttpMessageHandler? handler = customHandler ?? _handler;
+            return new HttpClient(handler ?? CertificatePinValidator.CreatePinnedHandler(_catalog), disposeHandler: handler is null)
             {
-                _http.Dispose();
+                Timeout = TimeSpan.FromSeconds(30),
+            };
+        }
+
+        public Task<ActiveEndpointState> RefreshRoutesAsync(CancellationToken ct = default)
+            => Routes.RefreshAsync(_configStore.LoadConfig().SelectedEndpointId, SessionDeploymentId, ct);
+
+        public async Task<bool> TryRestoreSessionAsync(string token, Guid deploymentId, CancellationToken ct = default)
+        {
+            if (!IsKnownSession(token, deploymentId))
+            {
+                return false;
             }
+
+            try
+            {
+                await GetDataEndpointAsync(deploymentId, true, ct);
+            }
+            catch (HttpRequestException)
+            {
+                return false;
+            }
+
+            Volatile.Write(ref _session, new SessionContext(token, deploymentId, null));
+            return true;
+        }
+
+        public bool TryBindOfflineSession(string token, Guid deploymentId, long sessionId, string username)
+        {
+            string selectedId = _configStore.LoadConfig().SelectedEndpointId;
+            if (sessionId <= 0L || string.IsNullOrWhiteSpace(username) || !IsKnownSession(token, deploymentId) ||
+                Routes.HasDeploymentMismatch(Routes.State, selectedId, deploymentId))
+            {
+                return false;
+            }
+
+            Volatile.Write(ref _session, new SessionContext(token, deploymentId, sessionId, username));
+            return true;
+        }
+
+        private bool IsKnownSession(string token, Guid deploymentId)
+        {
+            if (string.IsNullOrWhiteSpace(token))
+            {
+                return false;
+            }
+
+            foreach (TrustedEndpoint endpoint in Routes.Endpoints)
+            {
+                if (endpoint.ExpectedDeploymentId == deploymentId)
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         public static bool IsTransientNetworkOrGatewayError(Exception ex)
@@ -138,11 +227,33 @@ namespace PrintWork.Core.Services
             return sawNetworkOrTimeout;
         }
 
-        public Task<HealthResponse> GetHealthAsync(CancellationToken ct = default)
-            => SendAsync<HealthResponse>(HttpMethod.Get, "/api/health", null, includeAuth: false, ct);
+        public async Task<HealthResponse> GetHealthAsync(CancellationToken ct = default)
+        {
+            if (_fixtureTransport)
+            {
+                return await SendAsync<HealthResponse>(HttpMethod.Get, "/api/health", null, includeAuth: false, ct);
+            }
 
-        public Task<ReleaseManifestResponse> GetVersionAsync(CancellationToken ct = default)
-            => SendAsync<ReleaseManifestResponse>(HttpMethod.Get, "/api/version", null, includeAuth: false, ct);
+            ActiveEndpointState state = await RefreshRoutesAsync(ct);
+            TrustedEndpoint endpoint = state.ActiveDataEndpoint ?? state.ActiveUpdateEndpoint ?? throw RouteUnavailable();
+            using var req = BuildRequest(HttpMethod.Get, "/api/health", null, endpoint.Origin);
+            return await SendJsonAsync<HealthResponse>(req, ct);
+        }
+
+        public async Task<ReleaseManifestResponse> GetVersionAsync(CancellationToken ct = default)
+        {
+            if (_fixtureTransport)
+            {
+                return await SendAsync<ReleaseManifestResponse>(HttpMethod.Get, "/api/version", null, includeAuth: false, ct);
+            }
+
+            TrustedEndpoint endpoint = Routes.State.ActiveUpdateEndpoint ??
+                (await RefreshRoutesAsync(ct)).ActiveUpdateEndpoint ?? throw RouteUnavailable();
+            using var req = BuildRequest(HttpMethod.Get, "/api/version", null, endpoint.Origin);
+            ReleaseManifestResponse manifest = await SendJsonAsync<ReleaseManifestResponse>(req, ct);
+            Volatile.Write(ref _manifestEndpoint, endpoint);
+            return manifest;
+        }
 
         private const long MaxUpdateDownloadBytes = 100L * 1024 * 1024;
 
@@ -152,13 +263,24 @@ namespace PrintWork.Core.Services
             IProgress<double>? progress = null,
             CancellationToken ct = default)
         {
-            ClientConfig cfg = _configStore.LoadConfig();
-            string path = downloadUrl.StartsWith("/", StringComparison.Ordinal) ? downloadUrl : "/" + downloadUrl;
-            using var req = BuildRequest(HttpMethod.Get, cfg, path, null, includeAuth: false);
+            if (!downloadUrl.StartsWith("/api/updates/", StringComparison.Ordinal) ||
+                !string.Equals(downloadUrl, "/api/updates/" + Path.GetFileName(downloadUrl), StringComparison.Ordinal) ||
+                !downloadUrl.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ||
+                downloadUrl.IndexOfAny(new[] { '?', '#', '%', '\\' }) >= 0)
+            {
+                throw new InvalidDataException("Invalid update installer path.");
+            }
+
+            TrustedEndpoint? endpoint = null;
+            if (!_fixtureTransport)
+            {
+                endpoint = Volatile.Read(ref _manifestEndpoint) ?? throw RouteUnavailable();
+            }
+            using var req = BuildRequest(HttpMethod.Get, downloadUrl, null, endpoint?.Origin);
             using HttpResponseMessage resp = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
             if (!resp.IsSuccessStatusCode)
             {
-                await ThrowMappedExceptionAsync(resp, ct);
+                await ThrowMappedExceptionAsync(req, resp, ct);
             }
 
             long? totalBytes = resp.Content.Headers.ContentLength;
@@ -195,31 +317,46 @@ namespace PrintWork.Core.Services
 
         public async Task<LoginResponse> LoginAsync(string username, string password, CancellationToken ct = default)
         {
+            TrustedEndpoint? endpoint = _fixtureTransport ? null : await GetDataEndpointAsync(null, true, ct);
             var payload = new LoginRequest { Username = username, Password = password };
-            LoginResponse resp = await SendAsync<LoginResponse>(
-                HttpMethod.Post,
-                "/api/auth/login",
-                payload,
-                includeAuth: false,
-                ct);
-            _bearerToken = resp.Token;
+            using var req = BuildRequest(HttpMethod.Post, "/api/auth/login", payload, endpoint?.Origin, endpoint?.ExpectedDeploymentId);
+            LoginResponse resp = await SendJsonAsync<LoginResponse>(req, ct);
+            if (endpoint != null && (resp.DeploymentId != endpoint.ExpectedDeploymentId ||
+                resp.SessionId <= 0 || string.IsNullOrWhiteSpace(resp.Token)))
+            {
+                MarkDeploymentMismatch(req.RequestUri!);
+                throw DeploymentMismatch();
+            }
+
+            Volatile.Write(ref _session, new SessionContext(resp.Token, endpoint?.ExpectedDeploymentId, resp.SessionId, resp.Actor?.Username));
             return resp;
         }
 
         public async Task LogoutAsync(CancellationToken ct = default)
         {
+            SessionContext? session = Volatile.Read(ref _session);
             try
             {
                 await SendNoBodyAsync(HttpMethod.Post, "/api/auth/logout", null, includeAuth: true, ct);
             }
             finally
             {
-                _bearerToken = null;
+                Interlocked.CompareExchange(ref _session, null, session);
             }
         }
 
-        public Task<MeResponse> GetMeAsync(CancellationToken ct = default)
-            => SendAsync<MeResponse>(HttpMethod.Get, "/api/auth/me", null, includeAuth: true, ct);
+        public async Task<MeResponse> GetMeAsync(CancellationToken ct = default)
+        {
+            SessionContext? session = Volatile.Read(ref _session);
+            MeResponse response = await SendAsync<MeResponse>(HttpMethod.Get, "/api/auth/me", null, includeAuth: true, ct);
+            if (session != null && session.SessionId is null && response.SessionId > 0)
+            {
+                Interlocked.CompareExchange(ref _session,
+                    new SessionContext(session.Token, session.DeploymentId, response.SessionId, response.Username), session);
+            }
+
+            return response;
+        }
 
         public Task<DropzoneFilesResponse> GetDropzoneFilesAsync(CancellationToken ct = default)
             => SendAsync<DropzoneFilesResponse>(HttpMethod.Get, "/api/dropzone/files", null, includeAuth: true, ct);
@@ -311,25 +448,38 @@ namespace PrintWork.Core.Services
                 includeAuth: true,
                 ct);
 
-        public Task<OrderDetailResponse> CompleteOrderOfflineAsync(
+        public async Task<OrderDetailResponse> CompleteOrderOfflineAsync(
             long orderId,
             long expectedRevision,
             string clientOpId,
             int expectedFileVersion,
             long clientCompletedAtMs,
-            CancellationToken ct = default)
-            => SendAsync<OrderDetailResponse>(
-                HttpMethod.Post,
-                $"/api/orders/{orderId}/complete",
-                new RevisionReasonRequest
-                {
-                    ExpectedRevision = expectedRevision,
-                    ClientOpId = clientOpId,
-                    ExpectedFileVersion = expectedFileVersion,
-                    ClientCompletedAtMs = clientCompletedAtMs,
-                },
-                includeAuth: true,
-                ct);
+            CancellationToken ct = default,
+            Guid? expectedDeploymentId = null,
+            long? expectedSessionId = null,
+            string? expectedUsername = null)
+        {
+            SessionContext? session = Volatile.Read(ref _session);
+            if (!_fixtureTransport && (session is null || !expectedDeploymentId.HasValue ||
+                !expectedSessionId.HasValue || string.IsNullOrWhiteSpace(expectedUsername) ||
+                session.DeploymentId != expectedDeploymentId || session.SessionId != expectedSessionId ||
+                !string.Equals(session.Username, expectedUsername, StringComparison.OrdinalIgnoreCase)))
+            {
+                throw new ApiException(HttpStatusCode.Unauthorized, "session_expired", "The queued completion belongs to another session.");
+            }
+
+            var body = new RevisionReasonRequest
+            {
+                ExpectedRevision = expectedRevision,
+                ClientOpId = clientOpId,
+                ExpectedFileVersion = expectedFileVersion,
+                ClientCompletedAtMs = clientCompletedAtMs,
+            };
+            using HttpRequestMessage req = await BuildAuthorizedRequestAsync(
+                HttpMethod.Post, $"/api/orders/{orderId}/complete", body, false, session, ct);
+            ct.ThrowIfCancellationRequested();
+            return await SendJsonAsync<OrderDetailResponse>(req, ct);
+        }
 
         public Task<OrderDetailResponse> ReopenOrderAsync(long orderId, RevisionReasonRequest request, CancellationToken ct = default)
             => SendAsync<OrderDetailResponse>(HttpMethod.Post, $"/api/orders/{orderId}/reopen", request, includeAuth: true, ct);
@@ -421,11 +571,65 @@ namespace PrintWork.Core.Services
         public Task<RevokeAllResponse> RevokeAllSessionsAsync(CancellationToken ct = default)
             => SendAsync<RevokeAllResponse>(HttpMethod.Post, "/api/admin/sessions/revoke-all", null, includeAuth: true, ct);
 
-        public HttpRequestMessage CreateAuthorizedRequest(HttpMethod method, string relativeUrl)
+        public Task<AdminDiagnosticsResponse> GetAdminDiagnosticsAsync(CancellationToken ct = default)
+            => SendAsync<AdminDiagnosticsResponse>(HttpMethod.Get, "/api/admin/diagnostics", null, includeAuth: true, ct);
+
+        public Task<HttpRequestMessage> CreateEventRequestAsync(CancellationToken ct = default)
+            => PrepareAuthorizedRequestAsync(HttpMethod.Get, "/api/events", null, true, ct);
+
+        public void MarkDeploymentMismatch(Uri requestUri) => Routes.InvalidateDataEndpoint(requestUri);
+
+        private Task<HttpRequestMessage> PrepareAuthorizedRequestAsync(
+            HttpMethod method, string relativeUrl, object? body, bool preflight, CancellationToken ct)
+            => BuildAuthorizedRequestAsync(method, relativeUrl, body, preflight, Volatile.Read(ref _session), ct);
+
+        private async Task<HttpRequestMessage> BuildAuthorizedRequestAsync(
+            HttpMethod method, string relativeUrl, object? body, bool preflight, SessionContext? session, CancellationToken ct)
         {
-            ClientConfig cfg = _configStore.LoadConfig();
-            return BuildRequest(method, cfg, relativeUrl, null, includeAuth: true);
+            if (_fixtureTransport)
+            {
+                return BuildRequest(method, relativeUrl, body, null, token: session?.Token);
+            }
+
+            Guid deploymentId = session?.DeploymentId ??
+                throw new ApiException(HttpStatusCode.Unauthorized, "session_expired", "A verified session is required.");
+            TrustedEndpoint endpoint = await GetDataEndpointAsync(deploymentId, preflight, ct);
+            if (!ReferenceEquals(session, Volatile.Read(ref _session)))
+            {
+                throw new ApiException(HttpStatusCode.Unauthorized, "session_expired", "The current session changed.");
+            }
+
+            return BuildRequest(method, relativeUrl, body, endpoint.Origin, deploymentId, session!.Token);
         }
+
+        private async Task<TrustedEndpoint> GetDataEndpointAsync(Guid? deploymentId, bool preflight, CancellationToken ct)
+        {
+            if (!Routes.IsConfigured)
+            {
+                throw new AuthenticationException("No trusted server route is configured.");
+            }
+
+            string selectedId = _configStore.LoadConfig().SelectedEndpointId;
+            ActiveEndpointState state = Routes.State;
+            if (!preflight && deploymentId.HasValue && state.ActiveDataEndpoint?.ExpectedDeploymentId == deploymentId)
+            {
+                return state.ActiveDataEndpoint;
+            }
+
+            state = await Routes.RefreshAsync(selectedId, deploymentId, ct);
+            if (state.ActiveDataEndpoint != null)
+            {
+                return state.ActiveDataEndpoint;
+            }
+
+            throw Routes.HasDeploymentMismatch(state, selectedId, deploymentId) ? DeploymentMismatch() : RouteUnavailable();
+        }
+
+        private static ApiException DeploymentMismatch()
+            => new(HttpStatusCode.Conflict, "deployment_mismatch", "The trusted route leads to another deployment.");
+
+        private static HttpRequestException RouteUnavailable()
+            => new("No trusted server route is currently reachable.");
 
         private async Task<T> SendAsync<T>(
             HttpMethod method,
@@ -434,12 +638,18 @@ namespace PrintWork.Core.Services
             bool includeAuth,
             CancellationToken ct)
         {
-            ClientConfig cfg = _configStore.LoadConfig();
-            using HttpRequestMessage req = BuildRequest(method, cfg, relativeUrl, body, includeAuth);
+            using HttpRequestMessage req = includeAuth
+                ? await PrepareAuthorizedRequestAsync(method, relativeUrl, body, false, ct)
+                : BuildRequest(method, relativeUrl, body, null);
+            return await SendJsonAsync<T>(req, ct);
+        }
+
+        private async Task<T> SendJsonAsync<T>(HttpRequestMessage req, CancellationToken ct)
+        {
             using HttpResponseMessage resp = await _http.SendAsync(req, ct);
             if (!resp.IsSuccessStatusCode)
             {
-                await ThrowMappedExceptionAsync(resp, ct);
+                await ThrowMappedExceptionAsync(req, resp, ct);
             }
 
             string json = await resp.Content.ReadAsStringAsync();
@@ -458,12 +668,13 @@ namespace PrintWork.Core.Services
             bool includeAuth,
             CancellationToken ct)
         {
-            ClientConfig cfg = _configStore.LoadConfig();
-            using HttpRequestMessage req = BuildRequest(method, cfg, relativeUrl, body, includeAuth);
+            using HttpRequestMessage req = includeAuth
+                ? await PrepareAuthorizedRequestAsync(method, relativeUrl, body, false, ct)
+                : BuildRequest(method, relativeUrl, body, null);
             using HttpResponseMessage resp = await _http.SendAsync(req, ct);
             if (!resp.IsSuccessStatusCode)
             {
-                await ThrowMappedExceptionAsync(resp, ct);
+                await ThrowMappedExceptionAsync(req, resp, ct);
             }
         }
 
@@ -473,12 +684,11 @@ namespace PrintWork.Core.Services
             string destinationPath,
             CancellationToken ct)
         {
-            ClientConfig cfg = _configStore.LoadConfig();
-            using HttpRequestMessage req = BuildRequest(HttpMethod.Post, cfg, relativeUrl, body, includeAuth: true);
+            using HttpRequestMessage req = await PrepareAuthorizedRequestAsync(HttpMethod.Post, relativeUrl, body, false, ct);
             using HttpResponseMessage resp = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
             if (!resp.IsSuccessStatusCode)
             {
-                await ThrowMappedExceptionAsync(resp, ct);
+                await ThrowMappedExceptionAsync(req, resp, ct);
             }
 
             string? dir = Path.GetDirectoryName(destinationPath);
@@ -494,22 +704,31 @@ namespace PrintWork.Core.Services
 
         private HttpRequestMessage BuildRequest(
             HttpMethod method,
-            ClientConfig cfg,
             string relativeUrl,
             object? body,
-            bool includeAuth)
+            Uri? origin,
+            Guid? deploymentId = null,
+            string? token = null)
         {
-            string fullUrl = cfg.ServerBaseUrl.TrimEnd('/') + relativeUrl;
-            var req = new HttpRequestMessage(method, fullUrl);
+            ClientConfig cfg = _configStore.LoadConfig();
+            Uri endpoint = origin ?? (_fixtureTransport
+                ? new Uri(cfg.ServerBaseUrl)
+                : throw new AuthenticationException("No trusted server route is configured."));
+            var req = new HttpRequestMessage(method, new Uri(endpoint, relativeUrl));
+            req.Headers.TryAddWithoutValidation("X-Request-Id", Guid.NewGuid().ToString("D"));
 
             req.Headers.TryAddWithoutValidation("X-PrintWork-Client-Version", _clientVersion);
             if (!string.IsNullOrWhiteSpace(cfg.DeviceId))
             {
                 req.Headers.TryAddWithoutValidation("X-PrintWork-Device-Id", cfg.DeviceId.Trim());
             }
-            if (includeAuth && !string.IsNullOrWhiteSpace(_bearerToken))
+            if (deploymentId.HasValue)
             {
-                req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _bearerToken);
+                req.Headers.TryAddWithoutValidation(DeploymentHeader, deploymentId.Value.ToString("D"));
+            }
+            if (!string.IsNullOrWhiteSpace(token))
+            {
+                req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
             }
 
             if (body is not null)
@@ -521,7 +740,7 @@ namespace PrintWork.Core.Services
             return req;
         }
 
-        private async Task ThrowMappedExceptionAsync(HttpResponseMessage resp, CancellationToken ct)
+        private async Task ThrowMappedExceptionAsync(HttpRequestMessage req, HttpResponseMessage resp, CancellationToken ct)
         {
             ct.ThrowIfCancellationRequested();
             string raw = await resp.Content.ReadAsStringAsync();
@@ -550,8 +769,18 @@ namespace PrintWork.Core.Services
                 (string.Equals(code, "session_expired", StringComparison.Ordinal) ||
                  string.Equals(code, "session_revoked", StringComparison.Ordinal)))
             {
-                _bearerToken = null;
-                SessionInvalidated?.Invoke(this, code);
+                SessionContext? session = Volatile.Read(ref _session);
+                if (session != null && req.Headers.Authorization?.Parameter == session.Token &&
+                    ReferenceEquals(Interlocked.CompareExchange(ref _session, null, session), session))
+                {
+                    SessionInvalidated?.Invoke(this, code);
+                }
+            }
+
+            if (resp.StatusCode == HttpStatusCode.Conflict && code == "deployment_mismatch" &&
+                req.RequestUri is Uri requestUri)
+            {
+                MarkDeploymentMismatch(requestUri);
             }
 
             throw new ApiException(resp.StatusCode, code, msg);

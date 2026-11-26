@@ -23,22 +23,29 @@
                 <TextBlock Text="{res:Loc Key=Settings_Theme}" Style="{StaticResource FieldLabelText}" />
                 <ComboBox x:Name="ThemeCombo" DisplayMemberPath="Label" SelectedValuePath="Code" Margin="0,0,0,10" />
 
-                <TextBlock Text="{res:Loc Key=Login_ServerUrl}" Style="{StaticResource FieldLabelText}" />
-                <TextBox x:Name="ServerUrlBox" Margin="0,0,0,10" />
+                <CheckBox x:Name="RememberLoginCheck" Content="{res:Loc Key=Login_RememberLogin}" Margin="0,0,0,10" />
 
+                <DockPanel Margin="0,0,0,6">
+                    <Button x:Name="SmbProbeButton" DockPanel.Dock="Right"
+                            Content="{res:Loc Key=Settings_DiscoverSmb}"
+                            Click="OnDiscoverSmbClick"
+                            Margin="8,0,0,0" />
+                    <TextBlock Text="{res:Loc Key=Settings_SmbHeader}"
+                               Style="{StaticResource SectionHeadingText}"
+                               VerticalAlignment="Center" />
+                </DockPanel>
                 <TextBlock Text="{res:Loc Key=Settings_WorkshopUnc}" Style="{StaticResource FieldLabelText}" />
                 <TextBox x:Name="WorkshopUncBox" Margin="0,0,0,10" />
 
                 <TextBlock Text="{res:Loc Key=Settings_OfficeDropzoneUnc}" Style="{StaticResource FieldLabelText}" />
                 <TextBox x:Name="OfficeDropzoneUncBox" Margin="0,0,0,10" />
+                <TextBlock x:Name="SmbProbeStatus" Foreground="{DynamicResource InkMutedBrush}" TextWrapping="Wrap" Visibility="Collapsed" />
 
                 <Expander Header="{res:Loc Key=Settings_AdvancedSection}" IsExpanded="False" Margin="0,4,0,0">
                     <StackPanel Margin="0,10,0,0">
-                        <TextBlock Text="{res:Loc Key=Settings_PinnedCertHost}" Style="{StaticResource FieldLabelText}" />
-                        <TextBox x:Name="PinnedCertHostBox" Margin="0,0,0,10" />
-
-                        <TextBlock Text="{res:Loc Key=Settings_PinnedCertSha256}" Style="{StaticResource FieldLabelText}" />
-                        <TextBox x:Name="PinnedCertSha256Box" Margin="0,0,0,10" />
+                        <TextBlock Text="{res:Loc Key=Login_ServerRoute}" Style="{StaticResource FieldLabelText}" />
+                        <TextBlock x:Name="TrustedRouteText" TextWrapping="Wrap" Margin="0,0,0,4" />
+                        <TextBlock x:Name="TrustedTlsText" Foreground="{DynamicResource InkMutedBrush}" TextWrapping="Wrap" Margin="0,0,0,10" />
 
                         <TextBlock Text="{res:Loc Key=Settings_EventsTransport}" Style="{StaticResource FieldLabelText}" />
                         <ComboBox x:Name="TransportCombo" DisplayMemberPath="Label" SelectedValuePath="Code" Margin="0,0,0,10" />

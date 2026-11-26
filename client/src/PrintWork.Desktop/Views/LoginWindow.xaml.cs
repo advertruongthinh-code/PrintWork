@@ -26,9 +26,13 @@ namespace PrintWork.Desktop.Views
         {
             if (e.Key == Key.Enter)
             {
+                e.Handled = true;
                 await _vm.LoginAsync(PasswordInput.Password);
             }
         }
+
+        private async void OnProbeRoutesClick(object sender, RoutedEventArgs e)
+            => await _vm.DiscoverRoutesAsync();
 
         private void OnSettingsClick(object sender, RoutedEventArgs e)
         {

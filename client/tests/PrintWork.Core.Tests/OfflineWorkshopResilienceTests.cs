@@ -17,6 +17,7 @@ namespace PrintWork.Core.Tests
 {
     public sealed class OfflineWorkshopResilienceTests
     {
+        private static readonly Guid DeploymentId = new("12345678-1234-4234-8234-123456789abc");
         private static string OrderItemJson(long id, string code, string status, long revision, int fileVersion, long? seenAt = null)
         {
             string seenJson = seenAt.HasValue ? seenAt.Value.ToString() : "null";
@@ -130,20 +131,21 @@ namespace PrintWork.Core.Tests
             }))
             {
                 using var apiOnline = new ApiClient(store, "1.0.0", onlineHandler);
-                var vmOnline = new WorkshopShellViewModel(apiOnline, store, smbOnline, loc);
+                var vmOnline = new WorkshopShellViewModel(apiOnline, store, smbOnline, loc, deploymentId: DeploymentId);
                 await vmOnline.InitializeAsync(actor);
                 await vmOnline.SelectOrderAndMarkSeenAsync(vmOnline.Orders[0]);
             }
 
             Assert.True(File.Exists(store.CatalogsCachePath));
-            Assert.True(File.Exists(store.GetOrdersCachePath("in01")));
+            Assert.True(File.Exists(store.GetOrdersCachePath(DeploymentId, "in01")));
+            Assert.False(File.Exists(store.GetOrdersCachePath("in01")));
 
             // Restart into 502 BadGateway (DS918+ proxy cannot reach DS923+ during WAN outage).
             var smbOffline = new StubSmbProbe();
             using var gatewayDownHandler = new StubHttpHandler((_, _) =>
                 StubHttpHandler.JsonResponse(HttpStatusCode.BadGateway, "<html>502 Bad Gateway</html>"));
             using var apiOffline = new ApiClient(store, "1.0.0", gatewayDownHandler);
-            var vmOffline = new WorkshopShellViewModel(apiOffline, store, smbOffline, loc);
+            var vmOffline = new WorkshopShellViewModel(apiOffline, store, smbOffline, loc, deploymentId: DeploymentId);
 
             await vmOffline.InitializeAsync(actor);
             Assert.True(vmOffline.IsOfflineMode);
@@ -162,12 +164,51 @@ namespace PrintWork.Core.Tests
             Assert.Equal(1, vmOffline.PendingOutboxCount);
             Assert.Equal($"loc:{LocalizationKeys.StatusPendingSync}", vmOffline.Orders[0].StatusText);
 
-            List<OfflineOutboxItem> savedOutbox = store.LoadOfflineOutbox("in01");
+            List<OfflineOutboxItem> savedOutbox = store.LoadOfflineOutbox(DeploymentId, "in01");
             Assert.Single(savedOutbox);
             Assert.StartsWith("op-", savedOutbox[0].ClientOpId, StringComparison.Ordinal);
             Assert.Equal(4L, savedOutbox[0].ExpectedRevision);
             Assert.Equal(1, savedOutbox[0].ExpectedFileVersion);
             Assert.Equal(OfflineOutboxItem.SyncStatePending, savedOutbox[0].SyncState);
+        }
+
+        [Fact]
+        public async Task DeploymentMismatchStopsAfterFirstOutboxRequestAndPreservesUnscopedAndOtherDeploymentFiles()
+        {
+            using var temp = new TempDirScope();
+            var store = new LocalConfigStore(temp.Path);
+            const string username = "in01";
+            Guid otherDeployment = new("87654321-1234-4234-8234-123456789abc");
+            var pending = new List<OfflineOutboxItem>
+            {
+                new() { ClientOpId = "synthetic-first", Username = username, OrderId = 101, SyncState = OfflineOutboxItem.SyncStatePending },
+                new() { ClientOpId = "synthetic-second", Username = username, OrderId = 102, SyncState = OfflineOutboxItem.SyncStatePending },
+            };
+            var untouched = new List<OfflineOutboxItem>
+            {
+                new() { ClientOpId = "synthetic-other", Username = username, OrderId = 101, SyncState = OfflineOutboxItem.SyncStatePending },
+            };
+            store.SaveOfflineOutbox(DeploymentId, username, pending);
+            store.SaveOfflineOutbox(otherDeployment, username, untouched);
+            store.SaveOfflineOutbox(username, untouched);
+
+            using var handler = new StubHttpHandler((request, _) =>
+                request.Method == HttpMethod.Post
+                    ? StubHttpHandler.JsonResponse(HttpStatusCode.Conflict, "{\"error_code\":\"deployment_mismatch\"}")
+                    : StubHttpHandler.JsonResponse(HttpStatusCode.OK, "{\"items\":[]}"));
+            using var api = new ApiClient(store, "1.0.0", handler);
+            var vm = new WorkshopShellViewModel(api, store, new StubSmbProbe(), new TestLocalizationProvider(), deploymentId: DeploymentId);
+            await vm.InitializeAsync(new ActorInfo { Username = username, RoleCode = "operator" });
+            await vm.FlushOutboxAsync();
+
+            RecordedRequest first = Assert.Single(handler.Requests.FindAll(request => request.PathAndQuery.EndsWith("/complete", StringComparison.Ordinal)));
+            Assert.Equal("/api/orders/101/complete", first.PathAndQuery);
+            Assert.Equal(2, vm.PendingOutboxCount);
+            Assert.Equal(0, vm.ConflictOutboxCount);
+            Assert.True(vm.HasLegacyOutbox);
+            Assert.Equal(2, store.LoadOfflineOutbox(DeploymentId, username).Count);
+            Assert.Equal("synthetic-other", Assert.Single(store.LoadOfflineOutbox(otherDeployment, username)).ClientOpId);
+            Assert.Equal("synthetic-other", Assert.Single(store.LoadOfflineOutbox(username)).ClientOpId);
         }
 
         [Fact]
@@ -180,7 +221,7 @@ namespace PrintWork.Core.Tests
             using (var tmp = new TempDirScope())
             {
                 var store = new LocalConfigStore(tmp.Path);
-                store.SaveOfflineOutbox("in01", new List<OfflineOutboxItem>
+                store.SaveOfflineOutbox(DeploymentId, "in01", new List<OfflineOutboxItem>
                 {
                     new OfflineOutboxItem
                     {
@@ -210,7 +251,7 @@ namespace PrintWork.Core.Tests
                 });
 
                 using var api = new ApiClient(store, "1.0.0", handler);
-                var vm = new WorkshopShellViewModel(api, store, new StubSmbProbe(), loc);
+                var vm = new WorkshopShellViewModel(api, store, new StubSmbProbe(), loc, deploymentId: DeploymentId);
                 await vm.InitializeAsync(actor);
 
                 RecordedRequest? completeReq = handler.Requests.Find(r => r.PathAndQuery == "/api/orders/601/complete");
@@ -224,14 +265,14 @@ namespace PrintWork.Core.Tests
                 Assert.Equal(0, vm.PendingOutboxCount);
                 Assert.Equal(0, vm.ConflictOutboxCount);
                 Assert.False(vm.IsOfflineMode);
-                Assert.Empty(store.LoadOfflineOutbox("in01"));
+                Assert.Empty(store.LoadOfflineOutbox(DeploymentId, "in01"));
             }
 
             // 2. 409 offline_complete_conflict marks conflict, halts retries, highlights row, and dismisses cleanly
             using (var tmp = new TempDirScope())
             {
                 var store = new LocalConfigStore(tmp.Path);
-                store.SaveOfflineOutbox("in01", new List<OfflineOutboxItem>
+                store.SaveOfflineOutbox(DeploymentId, "in01", new List<OfflineOutboxItem>
                 {
                     new OfflineOutboxItem
                     {
@@ -270,7 +311,7 @@ namespace PrintWork.Core.Tests
                 });
 
                 using var api = new ApiClient(store, "1.0.0", handler);
-                var vm = new WorkshopShellViewModel(api, store, new StubSmbProbe(), loc);
+                var vm = new WorkshopShellViewModel(api, store, new StubSmbProbe(), loc, deploymentId: DeploymentId);
                 string? urgentMsg = null;
                 vm.UrgentAlertArrived += (_, m) => urgentMsg = m;
 
@@ -291,21 +332,27 @@ namespace PrintWork.Core.Tests
                 vm.DismissConflictCommand.Execute(null);
                 Assert.Equal(0, vm.ConflictOutboxCount);
                 Assert.False(vm.CanDismissSelectedConflict);
-                Assert.Empty(store.LoadOfflineOutbox("in01"));
+                Assert.Empty(store.LoadOfflineOutbox(DeploymentId, "in01"));
             }
 
             // 3. 401 session_expired clears DPAPI session while preserving outbox for re-login
             using (var tmp = new TempDirScope())
             {
                 var store = new LocalConfigStore(tmp.Path);
-                store.SavePersistedSession(new PersistedSession
+                var remembered = new RememberedSessionStore(store);
+                remembered.Save(new RememberedSession
                 {
-                    Token = "expired-tok",
-                    ExpiresAt = DateTimeOffset.UtcNow.AddHours(1).ToUnixTimeMilliseconds(),
-                    ServerBaseUrl = ClientConfig.DefaultServerBaseUrl,
-                    Actor = actor,
+                    Session = new PersistedSession
+                    {
+                        Token = "synthetic-expired-session",
+                        ExpiresAt = DateTimeOffset.UtcNow.AddHours(1).ToUnixTimeMilliseconds(),
+                        Actor = actor,
+                    },
+                    DeploymentId = DeploymentId,
+                    SessionId = 42,
+                    CanonicalUsername = actor.Username,
                 });
-                store.SaveOfflineOutbox("in01", new List<OfflineOutboxItem>
+                store.SaveOfflineOutbox(DeploymentId, "in01", new List<OfflineOutboxItem>
                 {
                     new OfflineOutboxItem
                     {
@@ -331,11 +378,13 @@ namespace PrintWork.Core.Tests
                 });
 
                 using var api = new ApiClient(store, "1.0.0", handler);
-                var vm = new WorkshopShellViewModel(api, store, new StubSmbProbe(), loc);
+                api.SetBearerToken("synthetic-expired-session");
+                api.SessionInvalidated += (_, _) => remembered.Clear();
+                var vm = new WorkshopShellViewModel(api, store, new StubSmbProbe(), loc, deploymentId: DeploymentId);
                 await vm.InitializeAsync(actor);
 
-                Assert.Null(store.LoadLastOperatorSession());
-                List<OfflineOutboxItem> stillQueued = store.LoadOfflineOutbox("in01");
+                Assert.Null(remembered.Load());
+                List<OfflineOutboxItem> stillQueued = store.LoadOfflineOutbox(DeploymentId, "in01");
                 Assert.Single(stillQueued);
                 Assert.Equal(OfflineOutboxItem.SyncStatePending, stillQueued[0].SyncState);
             }
@@ -359,7 +408,7 @@ namespace PrintWork.Core.Tests
                 await Assert.ThrowsAsync<HttpRequestException>(() => updateSvc.CheckForUpdatesAsync());
 
                 // Workshop initialize refuses silent offline fallback on TLS failure.
-                var vm = new WorkshopShellViewModel(apiTls, store, new StubSmbProbe(), loc);
+                var vm = new WorkshopShellViewModel(apiTls, store, new StubSmbProbe(), loc, deploymentId: DeploymentId);
                 await Assert.ThrowsAsync<HttpRequestException>(() => vm.InitializeAsync(actor));
                 Assert.False(vm.IsOfflineMode);
 

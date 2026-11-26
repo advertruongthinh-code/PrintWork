@@ -18,7 +18,6 @@ use tempfile::TempDir;
 use tower::ServiceExt;
 
 use printwork_server::auth::{AdAuthenticator, AdUser, LoginRateLimiter};
-use printwork_server::config::EventsTransport;
 use printwork_server::db::Db;
 use printwork_server::domain::{
     NasState, RoleCode, now_ms, vn_date_from_ms, vn_year_month_from_ms,
@@ -205,10 +204,6 @@ impl<'a> CallOpts<'a> {
 
 impl TestHarness {
     fn new(stable_secs: u64) -> Self {
-        Self::with_transport(stable_secs, EventsTransport::Sse)
-    }
-
-    fn with_transport(stable_secs: u64, events_transport: EventsTransport) -> Self {
         let root = must(tempfile::tempdir(), "tempdir");
         let dropzone_dir = root.path().join("XuatFile");
         let sanxuat_dir = root.path().join("SanXuat");
@@ -244,7 +239,9 @@ impl TestHarness {
             tmp_dir: tmp_dir.clone(),
             fallback_min_supported_version: "1.0.0-rc.1".to_string(),
             server_version: "1.0.0-rc.1".to_string(),
-            events_transport,
+            deployment_id: uuid::Uuid::new_v4(),
+            ad_ldap_configured: false,
+            ad_realm: "FIXTURE.LOCAL".to_string(),
             trusted_proxy_ips: Arc::new(vec![
                 IpAddr::V4(Ipv4Addr::LOCALHOST),
                 IpAddr::V4(Ipv4Addr::new(100, 111, 97, 82)),
@@ -1483,25 +1480,6 @@ async fn cuj5_version_gate_426_rate_limit_and_session_revocation() {
         .await;
     assert_eq!(st_nonloop, StatusCode::OK);
 
-    // EVENTS_TRANSPORT=ws returns 406 NotAcceptable on plain GET /api/events without WebSocket upgrade
-    let h_ws = TestHarness::with_transport(0, EventsTransport::Ws);
-    let ws_boss = h_ws.login("boss").await;
-    let (st_ws_plain, _) = h_ws
-        .call_raw(
-            "GET",
-            "/api/events",
-            None,
-            CallOpts {
-                token: Some(&ws_boss),
-                client_version: Some("1.0.0"),
-                device_id: Some("PC-TEST-01"),
-                peer_ip: Some("127.0.0.1"),
-                x_real_ip: None,
-            },
-        )
-        .await;
-    assert_eq!(st_ws_plain, StatusCode::NOT_ACCEPTABLE);
-
     // Session revocation (single and revoke-all)
     let boss = h.login("boss").await;
     let in01 = h.login("in01").await;
@@ -1701,8 +1679,144 @@ async fn retention_cleanup_startup_dropzone_recovery_and_patch_reassignment_even
 }
 
 #[tokio::test]
+async fn deployment_guard_preserves_legacy_clients_and_blocks_other_clusters() {
+    let h = TestHarness::new(0);
+    let (status, health) = h.call_json("GET", "/api/health", None, None).await;
+    assert_eq!(status, StatusCode::OK);
+    let deployment = must_some(health["deployment_id"].as_str(), "health deployment id");
+    assert_eq!(
+        must(uuid::Uuid::parse_str(deployment), "health uuid").get_version_num(),
+        4
+    );
+
+    for (deployment_id, expected_status, code) in [
+        ("invalid", StatusCode::BAD_REQUEST, "validation_failed"),
+        (
+            "9da26466-ca90-44c5-a33b-cc3514dd8751",
+            StatusCode::CONFLICT,
+            "deployment_mismatch",
+        ),
+    ] {
+        for (method, path, body) in [
+            (
+                "POST",
+                "/api/auth/login",
+                Body::from(r#"{"username":"in01","password":"fixture-invalid"}"#),
+            ),
+            ("GET", "/api/auth/me", Body::empty()),
+            ("GET", "/api/events", Body::empty()),
+        ] {
+            let request = must(
+                Request::builder()
+                    .method(method)
+                    .uri(path)
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .header("X-PrintWork-Client-Version", "1.0.0")
+                    .header("X-PrintWork-Deployment-Id", deployment_id)
+                    .body(body),
+                "deployment guard request",
+            );
+            let response = must(h.router.clone().oneshot(request).await, "deploy guard");
+            assert_eq!(response.status(), expected_status, "{method} {path}");
+            let body = must(response.into_body().collect().await, "deployment response");
+            let error: Value = must(serde_json::from_slice(&body.to_bytes()), "deployment error");
+            assert_eq!(error["error_code"], code);
+        }
+    }
+
+    let (status, login) = h
+        .call_json(
+            "POST",
+            "/api/auth/login",
+            None,
+            Some(json!({ "username": "in01", "password": "secret" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(login["deployment_id"], deployment);
+    let token = must_some(login["token"].as_str(), "login token");
+    let request = must(
+        Request::builder()
+            .uri("/api/auth/me")
+            .header(header::AUTHORIZATION, format!("Bearer {token}"))
+            .header("X-PrintWork-Client-Version", "1.0.0")
+            .header("X-PrintWork-Deployment-Id", deployment)
+            .body(Body::empty()),
+        "verified deployment request",
+    );
+    let response = must(
+        h.router.clone().oneshot(request).await,
+        "verified deployment",
+    );
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = must(response.into_body().collect().await, "session response");
+    let session: Value = must(serde_json::from_slice(&body.to_bytes()), "session JSON");
+    assert_eq!(session["session_id"], login["session_id"]);
+}
+
+#[tokio::test]
+async fn diagnostics_counts_sse_connections_and_requires_manager_role() {
+    let h = TestHarness::new(0);
+    let manager = h.login("boss").await;
+    let operator = h.login("in01").await;
+    let url = "/api/admin/diagnostics";
+    let (status, _) = h.call_json("GET", url, Some(&operator), None).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    let request = must(
+        Request::builder()
+            .uri("/api/events")
+            .header(header::AUTHORIZATION, format!("Bearer {operator}"))
+            .header("X-PrintWork-Client-Version", "1.0.0")
+            .body(Body::empty()),
+        "SSE request",
+    );
+    let sse = must(h.router.clone().oneshot(request).await, "SSE response");
+    assert_eq!(sse.status(), StatusCode::OK);
+    assert_eq!(sse.headers()[header::CONTENT_TYPE], "text/event-stream");
+    let (status, diagnostics) = h.call_json("GET", url, Some(&manager), None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(diagnostics["active_sse_connections"], 1);
+    assert_eq!(diagnostics["active_ws_connections"], 0);
+    assert_eq!(diagnostics["thumbs_status"], "not_configured");
+    assert_eq!(diagnostics["thumbs_cache_bytes"], Value::Null);
+    assert_eq!(diagnostics["nas_state"], "probe_unavailable");
+    assert_eq!(diagnostics["nas_last_probe_ms"], Value::Null);
+
+    let mut body = sse.into_body();
+    let frame = must_some(body.frame().await, "SSE frame");
+    let frame = must(frame, "SSE data frame");
+    let line = must_some(frame.data_ref(), "SSE data");
+    let line = must(std::str::from_utf8(line), "SSE UTF-8");
+    let ready = must_some(line.strip_prefix("data: "), "SSE data prefix");
+    let ready: Value = must(serde_json::from_str(ready.trim()), "stream ready JSON");
+    assert_eq!(ready["type"], "stream_ready");
+    assert_eq!(ready["deployment_id"], diagnostics["deployment_id"]);
+
+    let (status, _) = h
+        .call_json("POST", "/api/auth/logout", Some(&operator), None)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let frame = must(
+        tokio::time::timeout(std::time::Duration::from_secs(1), body.frame()).await,
+        "logout notification deadline",
+    );
+    let frame = must(must_some(frame, "logout SSE frame"), "logout SSE payload");
+    let data = must_some(frame.data_ref(), "logout SSE data");
+    let line = must(std::str::from_utf8(data), "logout SSE UTF-8");
+    let payload = must_some(line.strip_prefix("data: "), "logout SSE data prefix");
+    let revoked: Value = must(serde_json::from_str(payload.trim()), "logout event JSON");
+    assert_eq!(revoked["type"], "session_revoked");
+    assert!(body.frame().await.is_none());
+    drop(body);
+
+    let (_, diagnostics) = h.call_json("GET", url, Some(&manager), None).await;
+    assert_eq!(diagnostics["active_sse_connections"], 0);
+}
+
+#[tokio::test]
 async fn real_tcp_server_health_and_login_roundtrip() {
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 
     let h = TestHarness::new(0);
     let listener = must(
@@ -1772,6 +1886,48 @@ async fn real_tcp_server_health_and_login_roundtrip() {
         login_resp.contains("\"role_code\":\"operator\""),
         "missing operator role in login response: {login_resp}"
     );
+
+    let (_, body) = must_some(login_resp.split_once("\r\n\r\n"), "HTTP response");
+    let login: Value = must(serde_json::from_str(body), "login JSON");
+    let token = must_some(login["token"].as_str(), "login token");
+    let deployment = must_some(login["deployment_id"].as_str(), "login deployment");
+    let ws_request = format!(
+        "GET /api/events HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\nAuthorization: Bearer {token}\r\nX-PrintWork-Device-Id: pc-rip-01\r\nX-PrintWork-Client-Version: 1.0.0\r\nX-PrintWork-Deployment-Id: {deployment}\r\n\r\n"
+    );
+    let stream = must(tokio::net::TcpStream::connect(addr).await, "connect WS");
+    let mut ws = BufReader::new(stream);
+    must(
+        ws.get_mut().write_all(ws_request.as_bytes()).await,
+        "write WS",
+    );
+    let ready = must(
+        tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            let mut status = String::new();
+            must(ws.read_line(&mut status).await, "WS status line");
+            assert!(status.starts_with("HTTP/1.1 101 "), "{status}");
+            let mut line = String::new();
+            loop {
+                line.clear();
+                assert!(must(ws.read_line(&mut line).await, "WS header") > 0);
+                if line == "\r\n" {
+                    break;
+                }
+            }
+            let mut header = [0; 2];
+            must(ws.read_exact(&mut header).await, "WS text frame header");
+            assert_eq!(header[0], 0x81);
+            assert!(header[1] < 126, "short unmasked WS frame expected");
+            let mut text = vec![0; usize::from(header[1])];
+            must(ws.read_exact(&mut text).await, "WS text frame");
+            must(serde_json::from_slice::<Value>(&text), "WS stream ready")
+        })
+        .await,
+        "WS handshake and first frame deadline",
+    );
+    assert_eq!(ready["type"], "stream_ready");
+    assert_eq!(ready["deployment_id"], deployment);
+    assert_eq!(h.events.active_connections(), (0, 1));
+    drop(ws);
 
     server_task.abort();
     let _ = server_task.await;

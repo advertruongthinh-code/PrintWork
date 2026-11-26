@@ -37,7 +37,7 @@ Khác với bảng tính rời rạc hoặc phần mềm ERP/RIP tổng quát n�
 
 - **Nền tảng thực tế:** Ứng dụng desktop native **Windows C# WPF (`.NET Framework 4.8`)** phát hành một bộ cài duy nhất cho Windows 11, Windows 10 và Windows 7 SP1 x64. Ghi nhận giá trị schema `adaptive` ở mục `## Platform` để Impeccable chạy đúng quy trình đánh giá native (không dùng bộ quét HTML/CSS web).
 - **Hiệu năng & tương thích Win 7:** RAM chạy thực tế phải `< 150 MiB`; cấm hiệu ứng `BlurWindow`/Acrylic/đổ bóng nặng trên dòng bảng; hỗ trợ chế độ kết xuất phần mềm cho GPU Win 7 cũ; không yêu cầu Tailscale tại máy xưởng.
-- **Hợp đồng & hạ tầng cố định:** Server Rust (`axum` + SQLite WAL) chạy Docker trên `DS923+`, xác thực AD/Kerberos (`ADVER-TT.LOCAL`), cập nhật client qua `GET /api/version` (`SHA-256` + `RSA-SHA256`, chặn cứng HTTP 426 khi dưới `min_supported_version`). Không thay đổi hợp đồng API/server và các quy tắc nghiệp vụ trong `docs/domain.md`.
+- **Hợp đồng & hạ tầng:** Server Rust (`axum` + SQLite WAL) chạy Docker trên `DS923+`, xác thực AD/Kerberos (`ADVER-TT.LOCAL`), cập nhật client qua `GET /api/version` (`SHA-256` + `RSA-SHA256`, chặn cứng HTTP 426 khi dưới `min_supported_version`). Các thay đổi API, máy trạm và NAS của v1.x theo [thiết kế v1.x đã duyệt](docs/designs/printwork-v1x-ux-overhaul.md).
 - **Phạm vi ngoài mục tiêu:** Không đọc metadata bên trong tệp in (pixel, DPI, dung lượng), không tách kích thước từ tên tệp, không tính lương, không quản lý RIP/hư hao/lịch máy (scheduler), không cài thư viện docking nặng (`AvalonDock`).
 
 ## Brand Commitments
@@ -59,7 +59,7 @@ Khác với bảng tính rời rạc hoặc phần mềm ERP/RIP tổng quát n�
 2. **Ít chữ, nhiều icon và mã màu dẫn mắt:** Nhân sự mở app hằng ngày phải nhận biết ngay trạng thái (Nháp, Chờ in, Chờ đồng bộ/Tồn lâu, Cảnh báo/Chưa xem/Sai lệch, Hoàn thành) trong dưới 1 giây mà không phải đọc câu dài.
 3. **Khó bấm nhầm ở thao tác có rủi ro:** Tách biệt rõ nút xem/mở tệp với nút đổi trạng thái sản xuất, luôn giữ nhãn ngắn rõ nghĩa ở hành động chốt nghiệp vụ.
 4. **Mộc mạc, nhẹ, bền bỉ 8 tiếng/ngày:** Giữ giao diện phẳng, sạch, tương phản cao dưới ánh sáng xưởng chói, tiết kiệm RAM (`< 150 MiB`) và mượt trên Windows 7.
-5. **Tiết lộ lũy tiến (Progressive disclosure):** Ẩn mặc định bộ lọc nâng cao và cấu hình kỹ thuật (URL máy chủ, ghim chứng chỉ TLS SHA-256) sau nút/ngăn gập mở, chỉ lộ ra khi người dùng cần.
+5. **Tiết lộ lũy tiến (Progressive disclosure):** Màn hình đăng nhập hiện lựa chọn tuyến và thao tác dò máy chủ. Cấu hình nâng cao hiển thị thông tin tuyến và ghim chứng chỉ ở chế độ chỉ đọc. Quản trị viên phân phối danh mục tuyến tin cậy.
 
 ## Accessibility & Inclusion
 

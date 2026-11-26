@@ -4,6 +4,9 @@ using System.Drawing;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
@@ -26,13 +29,19 @@ namespace PrintWork.Desktop
         private const string SingleInstanceMutexName = @"Local\PrintWorkDesktopSingleInstance";
 
         private Mutex? _singleInstanceMutex;
+        private EventWaitHandle? _wakeEvent;
+        private RegisteredWaitHandle? _wakeRegistration;
+        private bool _wakeRequested;
         private TaskbarIcon? _trayIcon;
         private Window? _activeWindow;
-        private string? _currentUsername;
+        private bool _rememberLogin;
+        private long? _currentSessionId;
+        private RememberedSession? _currentSession;
         private bool _isExitingForUpdate;
         private bool _isTransitioningWindow;
 
         private LocalConfigStore? _configStore;
+        private RememberedSessionStore? _sessionStore;
         private ApiClient? _apiClient;
         private UpdateService? _updateService;
         private SseEventListener? _eventListener;
@@ -64,6 +73,7 @@ namespace PrintWork.Desktop
             _singleInstanceMutex = new Mutex(initiallyOwned: true, SingleInstanceMutexName, out bool createdNew);
             if (!createdNew)
             {
+                WakeOtherInstance();
                 _singleInstanceMutex.Dispose();
                 _singleInstanceMutex = null;
                 Shutdown(0);
@@ -71,6 +81,9 @@ namespace PrintWork.Desktop
             }
 
             _configStore = new LocalConfigStore();
+            StartWakeListener();
+            _sessionStore = new RememberedSessionStore(_configStore);
+            _sessionStore.CleanupLegacySessions();
             DispatcherUnhandledException += (_, args) =>
             {
                 _configStore?.LogError($"Unhandled UI exception: {args.Exception}");
@@ -86,32 +99,27 @@ namespace PrintWork.Desktop
             ThemeManager.ApplyTheme(prefs.ThemeMode);
 
             string currentVersion = AppVersionInfo.GetCurrentVersion();
-            _apiClient = new ApiClient(_configStore, currentVersion);
+            var catalog = TrustedEndpointCatalog.Load(typeof(App).Assembly, "PrintWork.Desktop.trusted-endpoints.json");
+            _apiClient = new ApiClient(_configStore, currentVersion, endpointCatalog: catalog);
             _updateService = new UpdateService(_apiClient, _configStore);
-            _smbProbe = new LocalSmbProbe(_configStore);
+            _smbProbe = new LocalSmbProbe(_configStore, () => _apiClient?.Routes.State.ActiveDataEndpoint);
             _eventListener = new SseEventListener(_configStore, _apiClient);
 
             _apiClient.UpgradeRequired += (_, _) => Dispatcher.BeginInvoke(new Action(() => OpenUpdateGate(null)));
             _eventListener.UpgradeRequired += (_, _) => Dispatcher.BeginInvoke(new Action(() => OpenUpdateGate(null)));
             _apiClient.SessionInvalidated += (_, _) => Dispatcher.BeginInvoke(new Action(HandleSessionInvalidated));
-            _eventListener.EventReceived += (_, ev) =>
-            {
-                if (string.Equals(ev.Type, "session_revoked", StringComparison.Ordinal))
-                {
-                    Dispatcher.BeginInvoke(new Action(HandleSessionInvalidated));
-                }
-            };
-
             InitializeTrayIcon();
 
             bool startMinimized = e.Args.Any(a => string.Equals(a, "--minimized", StringComparison.OrdinalIgnoreCase));
-            TryRestoreOperatorSessionOnStartup(startMinimized);
+            RestoreLoginOnStartup(startMinimized);
         }
 
         protected override void OnExit(ExitEventArgs e)
         {
             try
             {
+                StopWakeListener();
+                _apiClient?.SetBearerToken(null);
                 _eventListener?.Dispose();
                 _apiClient?.Dispose();
                 _trayIcon?.Dispose();
@@ -146,11 +154,23 @@ namespace PrintWork.Desktop
             {
                 return;
             }
-            var dlg = new SettingsDialog(_configStore, _updateService, manifest => OpenUpdateGate(manifest))
+            var dlg = new SettingsDialog(
+                _configStore, _updateService, manifest => OpenUpdateGate(manifest), _apiClient,
+                _smbProbe as LocalSmbProbe, _rememberLogin, _currentSessionId.HasValue)
             {
                 Owner = owner,
             };
-            dlg.ShowDialog();
+            if (dlg.ShowDialog() == true)
+            {
+                if (_currentSession is not null && _rememberLogin != dlg.RememberLogin)
+                {
+                    SetRememberLogin(dlg.RememberLogin);
+                }
+                if (_eventListener is not null && _currentSessionId.HasValue)
+                {
+                    _ = _eventListener.RestartAsync();
+                }
+            }
         }
 
         private void InitializeTrayIcon()
@@ -172,7 +192,7 @@ namespace PrintWork.Desktop
             };
 
             var exitItem = new MenuItem { Header = loc.Get(LocalizationKeys.TrayExit) };
-            exitItem.Click += (_, _) => ExitCompletely();
+            exitItem.Click += async (_, _) => await ExitCompletelyAsync();
 
             menu.Items.Add(openItem);
             menu.Items.Add(settingsItem);
@@ -206,11 +226,100 @@ namespace PrintWork.Desktop
             return Icon.ExtractAssociatedIcon(Process.GetCurrentProcess().MainModule?.FileName ?? string.Empty);
         }
 
+        private static string GetWakeEventName(SecurityIdentifier sid) => @"Local\PrintWork_Wake_" + sid.Value;
+
+        private void StartWakeListener()
+        {
+            using WindowsIdentity identity = WindowsIdentity.GetCurrent();
+            if (identity.User is not SecurityIdentifier user)
+            {
+                return;
+            }
+
+            var security = new EventWaitHandleSecurity();
+            security.AddAccessRule(new EventWaitHandleAccessRule(user, EventWaitHandleRights.FullControl, AccessControlType.Allow));
+            _wakeEvent = new EventWaitHandle(false, EventResetMode.AutoReset, GetWakeEventName(user), out _, security);
+            _wakeRegistration = ThreadPool.RegisterWaitForSingleObject(
+                _wakeEvent, (_, _) => Dispatcher.BeginInvoke(new Action(RestoreActiveWindow)), null, Timeout.Infinite, executeOnlyOnce: false);
+        }
+
+        private void StopWakeListener()
+        {
+            _wakeRegistration?.Unregister(null);
+            _wakeRegistration = null;
+            _wakeEvent?.Dispose();
+            _wakeEvent = null;
+        }
+
+        private static void WakeOtherInstance()
+        {
+            using WindowsIdentity identity = WindowsIdentity.GetCurrent();
+            if (identity.User is not SecurityIdentifier user)
+            {
+                return;
+            }
+
+            for (int attempt = 0; attempt < 5; attempt++)
+            {
+                try
+                {
+                    using EventWaitHandle wake = EventWaitHandle.OpenExisting(GetWakeEventName(user), EventWaitHandleRights.Modify);
+                    using Process current = Process.GetCurrentProcess();
+                    foreach (Process instance in Process.GetProcessesByName(current.ProcessName))
+                    {
+                        using (instance)
+                        {
+                            if (instance.Id != current.Id && instance.SessionId == current.SessionId)
+                            {
+                                _ = AllowSetForegroundWindow(instance.Id);
+                            }
+                        }
+                    }
+                    wake.Set();
+                    return;
+                }
+                catch (WaitHandleCannotBeOpenedException)
+                {
+                    Thread.Sleep(30);
+                }
+                catch (UnauthorizedAccessException)
+                {
+                    return;
+                }
+            }
+        }
+
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool AllowSetForegroundWindow(int processId);
+
+        private void UpdateTrayTooltip(ActorInfo? actor)
+        {
+            if (_trayIcon is null)
+            {
+                return;
+            }
+            var loc = DesktopLocalizationProvider.Instance;
+            string text = actor is null
+                ? loc.Get(LocalizationKeys.AppTitle)
+                : loc.Format(LocalizationKeys.TrayActorTooltip, actor.DisplayName, loc.Get(LocalizationKeys.RoleKey(actor.RoleCode)));
+            int length = Math.Min(63, text.Length);
+            if (length < text.Length && char.IsHighSurrogate(text[length - 1]))
+            {
+                length--;
+            }
+            _trayIcon.ToolTipText = text.Substring(0, length);
+        }
+
         private void RestoreActiveWindow()
         {
+            if (_isExitingForUpdate)
+            {
+                return;
+            }
             if (_activeWindow is null)
             {
-                ShowLoginWindow(startMinimized: false);
+                _wakeRequested = true;
                 return;
             }
             if (!_activeWindow.IsVisible)
@@ -224,19 +333,15 @@ namespace PrintWork.Desktop
             _activeWindow.Activate();
         }
 
-        private async void TryRestoreOperatorSessionOnStartup(bool startMinimized)
+        private async void RestoreLoginOnStartup(bool startMinimized)
         {
-            if (_apiClient is null || _configStore is null || _updateService is null)
+            if (_apiClient is null || _sessionStore is null || _configStore is null || _updateService is null)
             {
                 return;
             }
 
-            PersistedSession? saved = _configStore.LoadLastOperatorSession();
-            ClientConfig cfg = _configStore.LoadConfig();
-            if (saved is null ||
-                !string.Equals(saved.Actor.RoleCode, "operator", StringComparison.Ordinal) ||
-                string.IsNullOrWhiteSpace(saved.Token) ||
-                !string.Equals(saved.ServerBaseUrl, cfg.ServerBaseUrl, StringComparison.OrdinalIgnoreCase))
+            RememberedSession? saved = _sessionStore.Load();
+            if (saved is null)
             {
                 ShowLoginWindow(startMinimized);
                 return;
@@ -244,80 +349,106 @@ namespace PrintWork.Desktop
 
             try
             {
-                UpdateEvaluationResult versionCheck = await _updateService.CheckForUpdatesAsync();
-                if (versionCheck.Status == UpdateEvaluationStatus.MandatoryUpdateRequired)
+                await _apiClient.RefreshRoutesAsync();
+                try
                 {
-                    OpenUpdateGate(versionCheck.Manifest);
+                    UpdateEvaluationResult version = await _updateService.CheckForUpdatesAsync();
+                    if (version.Status == UpdateEvaluationStatus.MandatoryUpdateRequired)
+                    {
+                        OpenUpdateGate(version.Manifest);
+                        return;
+                    }
+                }
+                catch (Exception ex)
+                {
+                    _configStore.LogWarning($"Startup update check failed: {ex.GetType().Name}");
+                }
+
+                if (await _apiClient.TryRestoreSessionAsync(saved.Session.Token, saved.DeploymentId))
+                {
+                    MeResponse me = await _apiClient.GetMeAsync();
+                    if (me.SessionId != saved.SessionId ||
+                        !string.Equals(me.Username, saved.CanonicalUsername, StringComparison.Ordinal))
+                    {
+                        _sessionStore.Clear();
+                        _apiClient.SetBearerToken(null);
+                        ShowLoginWindow(startMinimized);
+                        return;
+                    }
+
+                    saved.Session.Actor = new ActorInfo
+                    {
+                        Username = me.Username,
+                        DisplayName = me.DisplayName,
+                        RoleCode = me.RoleCode,
+                    };
+                    saved.Session.ExpiresAt = me.ExpiresAt;
+                    UseSession(saved, rememberLogin: true, startMinimized);
                     return;
                 }
-            }
-            catch (Exception ex) when (ApiClient.IsTransientNetworkOrGatewayError(ex))
-            {
-                _configStore.LogWarning($"Startup version check transient error: {ex.Message}");
-            }
-            catch (Exception ex)
-            {
-                _configStore.LogError($"Startup version check blocked session restore: {ex}");
-                ShowLoginWindow(startMinimized);
-                return;
-            }
 
-            _apiClient.SetBearerToken(saved.Token);
-            try
-            {
-                MeResponse me = await _apiClient.GetMeAsync();
-                var actor = new ActorInfo
+                if (string.Equals(saved.Session.Actor.RoleCode, "operator", StringComparison.Ordinal) &&
+                    _apiClient.TryBindOfflineSession(saved.Session.Token, saved.DeploymentId, saved.SessionId, saved.CanonicalUsername))
                 {
-                    Username = me.Username,
-                    DisplayName = me.DisplayName,
-                    RoleCode = me.RoleCode,
-                };
-                if (string.Equals(actor.RoleCode, "operator", StringComparison.Ordinal))
-                {
-                    _configStore.SavePersistedSession(new PersistedSession
-                    {
-                        Token = saved.Token,
-                        ExpiresAt = me.ExpiresAt,
-                        ServerBaseUrl = cfg.ServerBaseUrl,
-                        Actor = actor,
-                    });
+                    UseSession(saved, rememberLogin: true, startMinimized);
+                    return;
                 }
-                else
-                {
-                    _configStore.ClearPersistedSession(saved.Actor.Username);
-                }
-                OpenShellForActor(actor, startMinimized);
             }
             catch (ApiException ex) when ((int)ex.StatusCode == 426)
             {
                 OpenUpdateGate(null);
+                return;
             }
             catch (ApiException ex) when ((int)ex.StatusCode == 401)
             {
-                _configStore.ClearPersistedSession(saved.Actor.Username);
-                _apiClient.SetBearerToken(null);
-                ShowLoginWindow(startMinimized);
-            }
-            catch (Exception ex) when (ApiClient.IsTransientNetworkOrGatewayError(ex))
-            {
-                long nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-                if (nowMs < saved.ExpiresAt)
-                {
-                    _configStore.LogWarning($"Restoring operator '{saved.Actor.Username}' in offline mode: {ex.Message}");
-                    OpenShellForActor(saved.Actor, startMinimized);
-                }
-                else
-                {
-                    _configStore.ClearPersistedSession(saved.Actor.Username);
-                    _apiClient.SetBearerToken(null);
-                    ShowLoginWindow(startMinimized);
-                }
+                _sessionStore.Clear();
             }
             catch (Exception ex)
             {
-                _configStore.LogError($"Startup session restore blocked: {ex}");
-                _apiClient.SetBearerToken(null);
+                _configStore.LogWarning($"Startup session restore stopped: {ex.GetType().Name}");
+            }
+
+            _apiClient.SetBearerToken(null);
+            if (_activeWindow is not UpdateGateWindow)
+            {
                 ShowLoginWindow(startMinimized);
+            }
+        }
+
+        private void UseSession(RememberedSession session, bool rememberLogin, bool startMinimized)
+        {
+            _currentSession = session;
+            _currentSessionId = session.SessionId;
+            SetRememberLogin(rememberLogin);
+            OpenShellForActor(session.Session.Actor, startMinimized);
+        }
+
+        private void SetRememberLogin(bool remember)
+        {
+            if (_sessionStore is null)
+            {
+                return;
+            }
+
+            if (!remember || _currentSession is null)
+            {
+                _rememberLogin = false;
+                _sessionStore.Clear();
+                return;
+            }
+
+            try
+            {
+                _sessionStore.Save(_currentSession);
+                _rememberLogin = true;
+            }
+            catch (Exception ex)
+            {
+                _rememberLogin = false;
+                _configStore?.LogWarning($"Could not remember login: {ex.GetType().Name}");
+                _sessionStore.Clear();
+                var loc = DesktopLocalizationProvider.Instance;
+                ShowTrayBalloon(loc.Get(LocalizationKeys.AppTitle), loc.Get(LocalizationKeys.LoginRememberFailed), BalloonIcon.Warning);
             }
         }
 
@@ -328,27 +459,27 @@ namespace PrintWork.Desktop
                 return;
             }
 
-            var vm = new LoginViewModel(_apiClient, _configStore, _updateService, DesktopLocalizationProvider.Instance);
+            var vm = new LoginViewModel(_apiClient, _configStore, _updateService, DesktopLocalizationProvider.Instance, requireTrustedRoutes: true);
             vm.LoginSucceeded += (_, loginResp) =>
             {
-                if (string.Equals(loginResp.Actor.RoleCode, "operator", StringComparison.Ordinal))
+                UseSession(new RememberedSession
                 {
-                    ClientConfig currentCfg = _configStore.LoadConfig();
-                    _configStore.SavePersistedSession(new PersistedSession
+                    Session = new PersistedSession
                     {
                         Token = loginResp.Token,
                         ExpiresAt = loginResp.ExpiresAt,
-                        ServerBaseUrl = currentCfg.ServerBaseUrl,
                         Actor = loginResp.Actor,
-                    });
-                }
-                OpenShellForActor(loginResp.Actor, startMinimized: false);
+                    },
+                    SessionId = loginResp.SessionId,
+                    DeploymentId = loginResp.DeploymentId,
+                    CanonicalUsername = loginResp.Actor.Username,
+                }, vm.RememberLogin, startMinimized: false);
             };
             vm.MandatoryUpdateTriggered += (_, manifest) => OpenUpdateGate(manifest);
 
             var win = new LoginWindow(vm, this);
-            SwapActiveWindow(win, showWindow: !startMinimized);
-            _ = vm.CheckVersionOnStartupAsync();
+            SwapActiveWindow(win, showWindow: !startMinimized || _wakeRequested);
+            _ = vm.InitializeConnectionAsync();
         }
 
         private async void OpenShellForActor(ActorInfo actor, bool startMinimized = false)
@@ -358,23 +489,26 @@ namespace PrintWork.Desktop
                 return;
             }
 
-            _currentUsername = actor.Username;
+            UpdateTrayTooltip(actor);
             ILocalizationProvider loc = DesktopLocalizationProvider.Instance;
             try
             {
                 if (string.Equals(actor.RoleCode, "operator", StringComparison.Ordinal))
                 {
-                    var vm = new WorkshopShellViewModel(_apiClient, _configStore, _smbProbe, loc);
+                    var vm = new WorkshopShellViewModel(_apiClient, _configStore, _smbProbe, loc, deploymentId: _currentSession?.DeploymentId);
                     var win = new WorkshopShellWindow(vm, _apiClient, _configStore, _eventListener, this, LogoutToLogin);
-                    SwapActiveWindow(win, showWindow: !startMinimized);
-                    await vm.InitializeAsync(actor);
-                    _eventListener.Start();
+                    SwapActiveWindow(win, showWindow: !startMinimized || _wakeRequested);
+                    await vm.InitializeAsync(actor, win.WorkCancellation);
+                    if (!win.WorkCancellation.IsCancellationRequested)
+                    {
+                        _eventListener.Start();
+                    }
                 }
                 else
                 {
                     var vm = new OfficeShellViewModel(_apiClient, _configStore, _smbProbe, loc);
                     var win = new OfficeShellWindow(vm, _apiClient, _configStore, _eventListener, this, LogoutToLogin);
-                    SwapActiveWindow(win, showWindow: !startMinimized);
+                    SwapActiveWindow(win, showWindow: !startMinimized || _wakeRequested);
                     await vm.InitializeAsync(actor);
                     _eventListener.Start();
                 }
@@ -403,6 +537,7 @@ namespace PrintWork.Desktop
 
         private async Task LogoutToLogin()
         {
+            ClearCurrentLogin();
             if (_eventListener is not null)
             {
                 await _eventListener.StopAsync();
@@ -418,26 +553,23 @@ namespace PrintWork.Desktop
                     _apiClient.SetBearerToken(null);
                 }
             }
-            _configStore?.ClearPersistedSession(_currentUsername);
-            _currentUsername = null;
             ShowLoginWindow(startMinimized: false);
         }
 
         private async void HandleSessionInvalidated()
         {
-            if (_activeWindow is LoginWindow or UpdateGateWindow)
+            if (!_currentSessionId.HasValue || _activeWindow is LoginWindow or UpdateGateWindow)
             {
                 return;
             }
             try
             {
+                ClearCurrentLogin();
                 if (_eventListener is not null)
                 {
                     await _eventListener.StopAsync();
                 }
                 _apiClient?.SetBearerToken(null);
-                _configStore?.ClearPersistedSession(_currentUsername);
-                _currentUsername = null;
                 ILocalizationProvider loc = DesktopLocalizationProvider.Instance;
                 ShowTrayBalloon(loc.Get(LocalizationKeys.TrayUrgentTitle), loc.Get(LocalizationKeys.TraySessionRevoked), BalloonIcon.Warning);
                 ShowLoginWindow(startMinimized: false);
@@ -448,17 +580,30 @@ namespace PrintWork.Desktop
             }
         }
 
+        private void ClearCurrentLogin()
+        {
+            if (_activeWindow is WorkshopShellWindow workshop)
+            {
+                workshop.CancelPendingWork();
+            }
+            SetRememberLogin(false);
+            _currentSession = null;
+            _currentSessionId = null;
+            UpdateTrayTooltip(null);
+        }
+
         private void SwapActiveWindow(Window next, bool showWindow)
         {
             Window? old = _activeWindow;
             _activeWindow = next;
+            _wakeRequested = false;
             next.Closing += (_, args) =>
             {
                 if (_isTransitioningWindow || _isExitingForUpdate)
                 {
                     return;
                 }
-                if (next is OfficeShellWindow or WorkshopShellWindow)
+                if (next is OfficeShellWindow or WorkshopShellWindow or LoginWindow)
                 {
                     args.Cancel = true;
                     next.Hide();
@@ -493,16 +638,41 @@ namespace PrintWork.Desktop
         {
             _isExitingForUpdate = true;
             _isTransitioningWindow = true;
+            StopWakeListener();
             _ = _eventListener?.StopAsync();
             _activeWindow?.Close();
             Shutdown(0);
         }
 
-        private void ExitCompletely()
+        private async Task ExitCompletelyAsync()
         {
+            if (_isExitingForUpdate)
+            {
+                return;
+            }
             _isExitingForUpdate = true;
             _isTransitioningWindow = true;
+            StopWakeListener();
             _ = _eventListener?.StopAsync();
+            if (_apiClient is not null && _currentSessionId.HasValue && !_rememberLogin)
+            {
+                using var timeout = new CancellationTokenSource(TimeSpan.FromMilliseconds(800));
+                ApiClient api = _apiClient;
+                Task logout = Task.Run(async () =>
+                {
+                    try
+                    {
+                        await api.LogoutAsync(timeout.Token).ConfigureAwait(false);
+                    }
+                    catch (Exception ex)
+                    {
+                        _configStore?.LogWarning($"Best-effort tray logout ended: {ex.GetType().Name}");
+                    }
+                });
+                await Task.WhenAny(logout, Task.Delay(800));
+            }
+            _apiClient?.SetBearerToken(null);
+            _currentSession = null;
             _activeWindow?.Close();
             Shutdown(0);
         }

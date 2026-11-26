@@ -21,6 +21,8 @@ namespace PrintWork.Desktop
 {
     internal static class SmokeScreenshotRunner
     {
+        private const string FixtureDeploymentId = "12345678-1234-4234-8234-123456789abc";
+
         public static int Run(App app, string outDir)
         {
             Directory.CreateDirectory(outDir);
@@ -39,17 +41,25 @@ namespace PrintWork.Desktop
                 var actorOp = new ActorInfo { Username = "tho01", DisplayName = "Le Van Tho In", RoleCode = "operator" };
 
                 ThemeManager.ApplyTheme(ThemeMode.Light);
-                var loginVm = new LoginViewModel(api, store, updateSvc, loc)
+                var routes = TrustedEndpointCatalog.Parse(
+                    "{\"catalog_version\":1,\"endpoints\":[{\"id\":\"office\",\"label\":\"LAN Van phong\"," +
+                    "\"origin\":\"https://nas.local:8443\",\"expected_dns_name\":\"nas.local\"," +
+                    "\"expected_deployment_id\":\"" + FixtureDeploymentId + "\",\"pins\":[]}]}");
+                using var loginApi = new ApiClient(store, "1.0.0-rc.1", handler, routes);
+                var loginVm = new LoginViewModel(loginApi, store, new UpdateService(loginApi, store), loc, requireTrustedRoutes: true)
                 {
                     Username = "dieuphoi01",
                 };
+                WaitWithPump(loginVm.DiscoverRoutesAsync());
                 CaptureWindow(new LoginWindow(loginVm, app), Path.Combine(outDir, "login-light.png"));
 
                 ThemeManager.ApplyTheme(ThemeMode.Dark);
                 CaptureWindow(new LoginWindow(loginVm, app), Path.Combine(outDir, "login-dark.png"));
 
                 ThemeManager.ApplyTheme(ThemeMode.Light);
-                CaptureWindow(new SettingsDialog(store, updateSvc, _ => { }), Path.Combine(outDir, "settings-light.png"));
+                CaptureWindow(new SettingsDialog(store, updateSvc, _ => { }, loginApi), Path.Combine(outDir, "settings-light.png"));
+                ThemeManager.ApplyTheme(ThemeMode.Dark);
+                CaptureWindow(new SettingsDialog(store, updateSvc, _ => { }, loginApi), Path.Combine(outDir, "settings-dark.png"));
 
                 ThemeManager.ApplyTheme(ThemeMode.Light);
                 var officeVm = new OfficeShellViewModel(api, store, smb, loc);
@@ -340,6 +350,7 @@ namespace PrintWork.Desktop
                 {
                     json = path switch
                     {
+                        "/api/health" => "{\"deployment_id\":\"" + FixtureDeploymentId + "\"}",
                         "/api/version" => "{\"latest_version\":\"1.0.0\",\"min_supported_version\":\"1.0.0-rc.1\",\"filename\":\"PrintWork-Setup-1.0.0-x64.exe\",\"download_url\":\"/api/updates/PrintWork-Setup-1.0.0-x64.exe\",\"sha256\":\"" + new string('a', 64) + "\",\"signature\":\"SIG\",\"release_notes\":\"Demo\"}",
                         "/api/dropzone/files" => "{\"items\":[{\"rel_path\":\"Taimes/banner_tet_2026.tif\",\"size_bytes\":52428800,\"modified_at\":1795300000000,\"state\":\"ready\",\"attached_order_code\":null},{\"rel_path\":\"Wit/standee_khai_truong.tif\",\"size_bytes\":18874368,\"modified_at\":1795290000000,\"state\":\"stale_gt_7d\",\"attached_order_code\":null},{\"rel_path\":\"ThietKe01/deleted_by_designer.tif\",\"size_bytes\":0,\"modified_at\":0,\"state\":\"missing\",\"attached_order_code\":null}]}",
                         "/api/catalogs/printers" => "{\"items\":[{\"id\":1,\"code\":\"TAIMES\",\"name\":\"Taimes C8 3.2m\",\"max_width_mm\":3200,\"active\":true,\"sort_order\":1},{\"id\":2,\"code\":\"WIT\",\"name\":\"WitColor 1.6m\",\"max_width_mm\":1600,\"active\":true,\"sort_order\":2}]}",

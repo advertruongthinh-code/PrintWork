@@ -24,6 +24,7 @@ namespace PrintWork.Core.Contracts
             "revision_conflict",
             "file_version_conflict",
             "offline_complete_conflict",
+            "deployment_mismatch",
             "roll_width_exceeded",
             "material_incompatible",
             "printer_change_forbidden_after_publish",
@@ -292,6 +293,9 @@ namespace PrintWork.Core.Contracts
 
     public sealed class HealthResponse
     {
+        [JsonPropertyName("deployment_id")]
+        public Guid? DeploymentId { get; set; }
+
         [JsonPropertyName("status")]
         public string Status { get; set; } = string.Empty;
 
@@ -358,6 +362,12 @@ namespace PrintWork.Core.Contracts
 
     public sealed class LoginResponse
     {
+        [JsonPropertyName("deployment_id")]
+        public Guid DeploymentId { get; set; }
+
+        [JsonPropertyName("session_id")]
+        public long SessionId { get; set; }
+
         [JsonPropertyName("token")]
         public string Token { get; set; } = string.Empty;
 
@@ -1208,8 +1218,44 @@ namespace PrintWork.Core.Contracts
         public int RevokedCount { get; set; }
     }
 
+    public sealed class AdminDiagnosticsResponse
+    {
+        [JsonPropertyName("server_version")]
+        public string ServerVersion { get; set; } = string.Empty;
+
+        [JsonPropertyName("deployment_id")]
+        public Guid DeploymentId { get; set; }
+
+        [JsonPropertyName("thumbs_status")]
+        public string ThumbsStatus { get; set; } = string.Empty;
+
+        [JsonPropertyName("thumbs_cache_bytes")]
+        public long? ThumbsCacheBytes { get; set; }
+
+        [JsonPropertyName("active_sse_connections")]
+        public int ActiveSseConnections { get; set; }
+
+        [JsonPropertyName("active_ws_connections")]
+        public int ActiveWsConnections { get; set; }
+
+        [JsonPropertyName("ad_realm")]
+        public string AdRealm { get; set; } = string.Empty;
+
+        [JsonPropertyName("ad_ldap_configured")]
+        public bool AdLdapConfigured { get; set; }
+
+        [JsonPropertyName("nas_state")]
+        public string NasState { get; set; } = string.Empty;
+
+        [JsonPropertyName("nas_last_probe_ms")]
+        public long? NasLastProbeMs { get; set; }
+    }
+
     public sealed class ServerEventMessage
     {
+        [JsonPropertyName("deployment_id")]
+        public string? DeploymentId { get; set; }
+
         [JsonPropertyName("type")]
         public string Type { get; set; } = string.Empty;
 

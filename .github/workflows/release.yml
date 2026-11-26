@@ -127,6 +127,7 @@ jobs:
           printf 'release-smoke-placeholder\n' > "${smoke_dir}/secrets/ds923_smb_secret"
           printf 'release-smoke-placeholder\n' > "${smoke_dir}/secrets/workshop_probe_secret"
           cp VERSION "${smoke_dir}/config/VERSION"
+          deployment_id="$(cat /proc/sys/kernel/random/uuid)"
 
           container_name="pw-release-smoke"
           trap 'docker rm -f "$container_name" >/dev/null 2>&1 || true' EXIT
@@ -154,13 +155,14 @@ jobs:
             -e AD_LDAP_URL=ldap://127.0.0.1:389 \
             -e AD_BASE_DN=DC=adver-tt,DC=local \
             -e MIN_SUPPORTED_VERSION="$APP_VERSION" \
+            -e DEPLOYMENT_ID="$deployment_id" \
             -e VERSION_FILE=/etc/printwork/VERSION \
             "printwork-server:${APP_VERSION}"
 
           healthy=false
           for _ in $(seq 1 15); do
-            if curl -fsS http://127.0.0.1:18080/api/health; then
-              echo ""
+            if curl -fsS http://127.0.0.1:18080/api/health |
+              jq -e --arg deployment_id "$deployment_id" '.db_ok == true and .deployment_id == $deployment_id'; then
               healthy=true
               break
             fi
@@ -392,6 +394,18 @@ jobs:
             }
           }
 
+      - name: Package Windows 7 administrator prerequisites
+        shell: pwsh
+        env:
+          APP_VERSION: ${{ needs.validate-and-server.outputs.version }}
+        run: |
+          $files = @(
+            'installer/win7-prereq-setup.ps1',
+            'installer/assets/isrgrootx1.cer',
+            'installer/assets/isrgrootx2.cer'
+          )
+          Compress-Archive -LiteralPath $files -DestinationPath "dist/printwork-win7-prereq-${env:APP_VERSION}.zip"
+
       - name: Upload Windows installer artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -399,6 +413,7 @@ jobs:
           path: |
             dist/PrintWork-Setup-*.exe
             dist/PrintWork-Setup-*.exe.sha256
+            dist/printwork-win7-prereq-*.zip
             dist/release-manifest.json
           if-no-files-found: error
 
@@ -442,6 +457,7 @@ jobs:
             "release-assets/printwork-server-${APP_VERSION}.tar.gz.sha256"
             "release-assets/PrintWork-Setup-${APP_VERSION}-x64.exe"
             "release-assets/PrintWork-Setup-${APP_VERSION}-x64.exe.sha256"
+            "release-assets/printwork-win7-prereq-${APP_VERSION}.zip"
             "release-assets/release-manifest.json"
           )
           for asset in "${expected_assets[@]}"; do

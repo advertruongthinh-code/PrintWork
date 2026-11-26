@@ -47,6 +47,7 @@ namespace PrintWork.Desktop.Views
             _events.ConnectionStateChanged += OnConnectionStateChanged;
             _events.EventReceived += OnServerEventReceived;
             _events.FallbackPollRequested += OnFallbackPollRequested;
+            _events.DeploymentMismatch += OnDeploymentMismatch;
             Loaded += OnWindowLoaded;
             Closed += OnWindowClosed;
         }
@@ -56,7 +57,7 @@ namespace PrintWork.Desktop.Views
 
         private void OnMainTabSelectionChanged(object sender, SelectionChangedEventArgs e)
         {
-            if (_suppressTabGuard || !ReferenceEquals(e.Source, OfficeMainTabs))
+            if (_vm is null || _suppressTabGuard || !ReferenceEquals(e.Source, OfficeMainTabs))
             {
                 return;
             }
@@ -93,7 +94,17 @@ namespace PrintWork.Desktop.Views
             }
 
             _lastTabIndex = nextIdx;
+            _vm.SetActiveWorkspaceTab(nextIdx);
         }
+
+        private void OnDeploymentMismatch(object? sender, EventArgs e)
+            => _ = Dispatcher.BeginInvoke(new Action(() =>
+            {
+                if (!_isClosed)
+                {
+                    _vm.OnDeploymentMismatch();
+                }
+            }));
 
         private void OnToggleThemeClick(object sender, RoutedEventArgs e)
         {
@@ -223,6 +234,7 @@ namespace PrintWork.Desktop.Views
             _events.ConnectionStateChanged -= OnConnectionStateChanged;
             _events.EventReceived -= OnServerEventReceived;
             _events.FallbackPollRequested -= OnFallbackPollRequested;
+            _events.DeploymentMismatch -= OnDeploymentMismatch;
         }
     }
 }

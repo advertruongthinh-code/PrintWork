@@ -7,7 +7,7 @@
         xmlns:views="clr-namespace:PrintWork.Desktop.Views"
         xmlns:res="clr-namespace:PrintWork.Desktop.Resources"
         Style="{StaticResource PrintWorkWindowStyle}"
-        Title="{res:Loc Key=App_Title}"
+        Title="{Binding HeaderTitle}"
         Icon="/PrintWork.Desktop;component/Assets/printwork.ico"
         Width="1260"
         Height="720"
@@ -78,7 +78,7 @@
                             Margin="0,0,9,0">
                         <iconPacks:PackIconLucide Kind="Printer" Width="15" Height="15" Foreground="{DynamicResource StampAccentBrush}" />
                     </Border>
-                    <TextBlock Text="PrintWork" FontSize="15.5" FontWeight="Bold" Foreground="{DynamicResource InkPrimaryBrush}" VerticalAlignment="Center" Margin="0,0,10,0" />
+                    <TextBlock Text="{Binding HeaderTitle}" FontSize="15.5" FontWeight="Bold" Foreground="{DynamicResource InkPrimaryBrush}" VerticalAlignment="Center" Margin="0,0,10,0" />
                     <Border Background="{DynamicResource StubSurfaceBrush}"
                             CornerRadius="10"
                             Padding="8,2"
@@ -112,6 +112,17 @@
                            VerticalAlignment="Center"
                            Margin="12,0,0,0" />
             </DockPanel>
+        </Border>
+
+        <Border DockPanel.Dock="Top"
+                Visibility="{Binding HasLegacyOutbox, Converter={StaticResource BoolToVis}}"
+                Background="{DynamicResource AlertRowBgBrush}"
+                BorderBrush="{DynamicResource StampAlertBrush}"
+                BorderThickness="0,0,0,1"
+                Padding="12,6">
+            <TextBlock Text="{res:Loc Key=Offline_LegacyOutbox}"
+                       Foreground="{DynamicResource InkPrimaryBrush}"
+                       TextWrapping="Wrap" />
         </Border>
 
         <!-- Bottom Status Bar -->

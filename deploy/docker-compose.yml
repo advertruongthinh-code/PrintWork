@@ -16,6 +16,8 @@ services:
       - "NAS.adver-tt.local:127.0.0.1"
     env_file:
       - .env
+    environment:
+      DEPLOYMENT_ID: "${DEPLOYMENT_ID:?DEPLOYMENT_ID must be configured}"
     volumes:
       - /volume1:/mnt/volume1
       - /volume1/Setup/PrintWork/data:/data

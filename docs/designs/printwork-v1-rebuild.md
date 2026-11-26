@@ -452,11 +452,11 @@ Toàn bộ API dùng JSON UTF-8, gắn bearer token sau đăng nhập và sử d
 
 | Nhóm | Phương thức & Đường dẫn | Vai trò | Hợp đồng tham số, thân yêu cầu & hành vi |
 | --- | --- | --- | --- |
-| Hệ thống | `GET /api/health` | Công khai (trước `426`) | Trả `{ status: "ok" \| "degraded", db_ok, manifest_ok, manifest_error, nas_probe_last_run_at }` |
+| Hệ thống | `GET /api/health` | Công khai (trước `426`) | Trả `{ status: "ok" \| "degraded", db_ok, manifest_ok, manifest_error, nas_probe_last_run_at, server_version, deployment_id }` |
 | Cập nhật | `GET /api/version` | Công khai (trước `426`) | Đọc `/updates/release-manifest.json` đã kiểm đĩa; trả `{ latest_version, min_supported_version, filename, download_url, sha256, signature, release_notes }`; nếu manifest lỗi trả `503` |
 | Cập nhật | `GET /api/updates/:filename` | Khóa thiết bị (**miễn cổng `426`**) | Truyền luồng tệp `.exe` trực tiếp từ `/updates`; không chặn bởi `X-PrintWork-Client-Version` thấp |
-| Kênh đẩy | `GET /api/events` | Mọi vai trò đã đăng nhập | SSE (`text/event-stream`, `: keepalive` mỗi 25s) hoặc nâng cấp `Option<WebSocketUpgrade>` RFC 6455; lọc bắt buộc theo `session_id` và `ActorScope` |
-| Xác thực | `POST /api/auth/login` | Khóa thiết bị + RAM rate-limit | Nhận `{ username, password }`; kiểm đếm sai 5 lần/15p -> khóa 15p trên RAM; gọi KDC/LDAP; trả `{ token, expires_at, actor: { username, display_name, role_code } }` |
+| Kênh đẩy | `GET /api/events` | Mọi vai trò đã đăng nhập | Hỗ trợ đồng thời SSE và WebSocket RFC 6455, gửi `stream_ready` kèm `deployment_id`, giữ nhịp 25 giây và lọc theo `session_id` và `ActorScope`. |
+| Xác thực | `POST /api/auth/login` | Khóa thiết bị + RAM rate-limit | Nhận `{ username, password }`, kiểm định danh cụm nếu có, kiểm đếm sai 5 lần/15p rồi khóa 15p trên RAM, gọi KDC/LDAP và trả `{ token, expires_at, session_id, deployment_id, actor: { username, display_name, role_code } }`. |
 | Xác thực | `POST /api/auth/logout`, `GET /api/auth/me` | Mọi vai trò đã đăng nhập | Đóng phiên hiện tại hoặc lấy thông tin phiên đang dùng |
 | Dropzone | `GET /api/dropzone/files`, `POST /api/dropzone/files`, `POST /api/dropzone/files/remove` | Quản lý, Điều phối viên | Liệt kê khay chờ `dropzone_items` kèm `{ rel_path, size_bytes, modified_at, state: "ready" \| "writing" \| "attached" \| "stale_gt_7d" \| "missing", attached_order_code, added_at, added_by_display_name }`; thêm nhiều tệp hợp lệ từ `XuatFile` (chặn `#recycle`/tệp tạm/ngoài `XuatFile`); gỡ mục khỏi khay (giữ nháp đang gắn, không xóa đĩa) |
 | Lệnh | `GET /api/orders` | Mọi vai trò (lọc theo quyền) | Phân trang `{ items, next_cursor }`; query: `limit` (mặc định `50`, tối đa `200`), `cursor` (Base64 cặp `(created_at, id)`), `scope` (`mine` \| `all`), `month` (`YYYY-MM`), `status`, `printer_id`, `assignee`, `performer`, `q`; mặc định chỉ trả `pending` + 30 ngày gần nhất (bỏ cửa sổ 30 ngày khi có `month`, `q`, hoặc `status=done\|cancelled`); mỗi dòng trả kèm `nas_status: { ds923, ds918, ds918_checked_at }` từ RAM |
@@ -478,6 +478,7 @@ Toàn bộ API dùng JSON UTF-8, gắn bearer token sau đăng nhập và sử d
 | Quản trị | `GET /api/catalogs/:kind`, `POST /api/catalogs/:kind`, `PATCH /api/catalogs/:kind/:id`, `GET/PUT /api/catalogs/printers/:id/materials` | Mọi vai trò (`GET`), Quản lý (ghi) | Quản lý `printers`, `materials`, `post-processes` và ma trận tương thích `printer_materials` |
 | Quản trị | `GET /api/admin/settings`, `PUT /api/admin/settings` | Quản lý | Đọc và cập nhật `file_retention_days` (`0..365`, mặc định `14`; `0` = tắt dọn định kỳ) |
 | Quản trị | `GET /api/admin/sessions`, `POST /api/admin/sessions/:id/revoke`, `POST /api/admin/sessions/revoke-all` | Quản lý | Liệt kê phiên và thu hồi tức thì 2 chế độ (từng phiên hoặc toàn bộ) kèm đẩy `session_revoked` |
+| Quản trị | `GET /api/admin/diagnostics` | Quản lý | Trả phiên bản và định danh cụm, trạng thái dịch vụ ảnh và NAS, số kết nối SSE/WS và trạng thái cấu hình AD. |
 
 #### 2. Tập mã đóng thuần ASCII (`error_code`, `ReasonCode`, `event_type`, `RoleCode`, `NasState`)
 
@@ -599,7 +600,7 @@ Toàn bộ API dùng JSON UTF-8, gắn bearer token sau đăng nhập và sử d
 * **Loại / Phạm vi:** Nạp và kiểm chứng cấu hình môi trường.
 * **Thay đổi & Lý do:**
   * Biến bắt buộc: `PUBLIC_LISTEN_ADDR` (mặc định `127.0.0.1:8080`), `DATA_DIR`, `DROPZONE_DIR` (`/mnt/volume1/XuatFile`), `SANXUAT_DIR` (`/mnt/volume1/SanXuat`), `UPDATES_DIR`, `DS923_SMB_HOST` (mặc định `127.0.0.1`), `DS923_SMB_USERNAME` (`printwork-svc`), `DS923_SMB_SECRET_FILE`, `WORKSHOP_TAILSCALE_PROBE_TARGET` (`100.111.97.82`), `WORKSHOP_PROBE_USERNAME` (`printwork-probe`), `WORKSHOP_PROBE_SECRET_FILE`, `AD_REALM`, `AD_LDAP_URL` (`ldap://NAS.adver-tt.local:389`), `AD_BASE_DN`, `MIN_SUPPORTED_VERSION` (fallback khi chưa có manifest), `VERSION_FILE`.
-  * Biến có giá trị mặc định: `DROPZONE_STABLE_SECS=5`, `V_CLEANUP_BUFFER_SECS=120`, `NAS_PROBE_INTERVAL_SECS=15`, `NAS_PROBE_TIMEOUT_MS=2000`, `EVENTS_TRANSPORT=sse`.
+  * Biến có giá trị mặc định gồm `DROPZONE_STABLE_SECS=5`, `V_CLEANUP_BUFFER_SECS=120`, `NAS_PROBE_INTERVAL_SECS=15` và `NAS_PROBE_TIMEOUT_MS=2000`. Từ v1.x, đặt `DEPLOYMENT_ID` bắt buộc bằng UUID v4 cấp cho cụm và giữ ổn định qua cập nhật thông thường.
 
 ##### 17. `server/src/domain.rs` (`Create`)
 * **Loại / Phạm vi:** Kiểu dữ liệu và luật bất biến miền.
@@ -617,7 +618,7 @@ Toàn bộ API dùng JSON UTF-8, gắn bearer token sau đăng nhập và sử d
 * **Loại / Phạm vi:** Xác thực AD/Kerberos và bảo vệ cổng truy cập API.
 * **Thay đổi & Lý do:**
   * Mô hình Zero-Touch Device ID: client tự gửi header tùy chọn `X-PrintWork-Device-Id` (lấy tự động từ tên máy Windows, hợp lệ ASCII `[A-Za-z0-9._-]`, fallback `"unknown"`), không yêu cầu khóa thiết bị thủ công. Chỉ tin `X-Real-IP` từ TCP loopback `127.0.0.1`; giới hạn tần suất hai tầng trên RAM (tối đa `10_000` khóa): khóa toàn cục `5` lần sai/`15 phút` theo `username` (kiểm trước khi gọi KDC để chống khóa tài khoản AD) và `20` lần sai/`15 phút` theo IP.
-  * Thứ tự middleware: (1) cổng `HTTP 426` kiểm `X-PrintWork-Client-Version` đọc `min_supported_version` từ `/updates/release-manifest.json` hoặc fallback `VERSION_FILE`/`MIN_SUPPORTED_VERSION` khi manifest thiếu/lỗi (miễn `/api/health`, `/api/version`, `/api/updates/:filename`) -> (2) kiểm Bearer session, `expires_at` và khớp `device_id` khi khả dụng.
+  * Thứ tự kiểm request: (1) cổng `HTTP 426` kiểm `X-PrintWork-Client-Version` theo manifest hoặc `MIN_SUPPORTED_VERSION`, miễn `/api/health`, `/api/version` và `/api/updates/:filename`. (2) Đăng nhập và các route có phiên kiểm `X-PrintWork-Deployment-Id` nếu được gửi. UUID sai định dạng trả `400 validation_failed`, UUID khác cụm trả `409 deployment_mismatch`. (3) Kiểm bearer, `expires_at` và `device_id` trên các route yêu cầu phiên. Client v1.0 có thể bỏ header định danh trong giai đoạn chuyển tiếp.
   * Cô lập FFI `krb5`/`LDAP GSSAPI` (`MEMORY:<uuid>`, RAII `krb5_cc_destroy`, reset thread-local `gss_krb5_ccache_name(NULL)`, `SASL_NOCANON on`, kết nối `AD_LDAP_URL=ldap://NAS.adver-tt.local:389`, `sAMAccountName`, RFC 4515 escape, trích **OU đầu tiên trong DN** dạng `CN=...,OU=<Role Dept.>,OU=BENTRE,DC=adver-tt,DC=local`) trong `tokio::task::spawn_blocking` sau trait + `#[cfg(target_os = "linux")]` (kèm mock/stub để chạy test trên Windows); ánh xạ rõ lỗi KDC (`423` / `401` / `503`); sinh token băm `SHA-256` (8h/12h), thu hồi 2 chế độ (`:id` hoặc `revoke-all`).
 
 ##### 21. `server/src/files.rs` (`Create`)
@@ -633,7 +634,7 @@ Toàn bộ API dùng JSON UTF-8, gắn bearer token sau đăng nhập và sử d
 
 ##### 23. `server/src/events.rs` (`Create`)
 * **Loại / Phạm vi:** Kênh đẩy sự kiện `GET /api/events` (SSE + fallback RFC 6455 WS).
-* **Thay đổi & Lý do:** Dùng kênh `tokio::sync::broadcast` phát 3 tín hiệu JSON (`orders_changed`, `order_urgent_alert`, `session_revoked`) kèm lọc bắt buộc theo `session_id` và `ActorScope` (khi `PATCH` đổi thợ in phải gửi cho cả `old_performer_username` và `new_performer_username`), đặt header `Content-Type: text/event-stream`, `Cache-Control: no-cache`, `X-Accel-Buffering: no`, gửi `: keepalive` mỗi 25 giây, và phân nhánh `Option<WebSocketUpgrade>` RFC 6455 khi bật chế độ WS.
+* **Thay đổi & Lý do:** Dùng kênh `tokio::sync::broadcast` phát ba tín hiệu JSON (`orders_changed`, `order_urgent_alert`, `session_revoked`) với bộ lọc `session_id` và `ActorScope`. Khi `PATCH` đổi thợ in, gửi cho cả người cũ và người mới. Từ v1.x, `GET /api/events` phục vụ đồng thời SSE và WebSocket, gửi `stream_ready` kèm định danh cụm và giữ nhịp 25 giây. Server đăng ký nhận sự kiện trước khi kiểm phiên để giữ tín hiệu thu hồi đến trong lúc bắt tay. SSE giữ `Content-Type: text/event-stream`, `Cache-Control: no-cache` và `X-Accel-Buffering: no`.
 
 ##### 24. `server/src/reports.rs` (`Create`)
 * **Loại / Phạm vi:** Chốt báo cáo tháng và xuất `XLSX`.

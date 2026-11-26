@@ -140,6 +140,30 @@ namespace PrintWork.Core.ViewModels
 
         public ActorInfo CurrentActor => _currentActor;
         public string RoleLabel => _loc.Get(LocalizationKeys.RoleKey(_currentActor.RoleCode));
+        private string _headerTitleKey = LocalizationKeys.TabOrders;
+        private bool _streamWasReady;
+        private bool _deploymentMismatch;
+        public string HeaderTitle => _loc.Get(_headerTitleKey);
+
+        public void SetActiveWorkspaceTab(int tabIndex)
+        {
+            string key = tabIndex switch
+            {
+                1 => LocalizationKeys.TabReports,
+                2 => LocalizationKeys.TabAdmin,
+                _ => LocalizationKeys.TabOrders,
+            };
+            if (SetProperty(ref _headerTitleKey, key))
+            {
+                OnPropertyChanged(nameof(HeaderTitle));
+            }
+        }
+
+        public void OnDeploymentMismatch()
+        {
+            _deploymentMismatch = true;
+            StatusMessage = _loc.Get(LocalizationKeys.ErrorDeploymentMismatch);
+        }
         public bool HasMoreOrders => !string.IsNullOrWhiteSpace(_nextCursor);
 
         // Locked invariant: the main orders DataGrid can never be collapsed or hidden.
@@ -1543,6 +1567,19 @@ namespace PrintWork.Core.ViewModels
 
         public async Task HandleServerEventAsync(ServerEventMessage ev, CancellationToken ct = default)
         {
+            if (string.Equals(ev.Type, "stream_ready", StringComparison.Ordinal))
+            {
+                bool hasGap = _streamWasReady || _deploymentMismatch;
+                await _apiClient.GetMeAsync(ct);
+                _streamWasReady = true;
+                _deploymentMismatch = false;
+                await RefreshAllOrdersTabAsync(ct);
+                if (hasGap && string.IsNullOrEmpty(StatusMessage))
+                {
+                    StatusMessage = _loc.Get(LocalizationKeys.ConnCheckOrdersAfterGap);
+                }
+                return;
+            }
             if (string.Equals(ev.Type, "orders_changed", StringComparison.Ordinal) ||
                 string.Equals(ev.Type, "order_urgent_alert", StringComparison.Ordinal))
             {

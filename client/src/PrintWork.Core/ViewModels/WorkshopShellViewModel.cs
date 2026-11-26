@@ -21,6 +21,8 @@ namespace PrintWork.Core.ViewModels
         private readonly ILocalSmbProbe _smbProbe;
         private readonly ILocalizationProvider _loc;
         private readonly Func<DateTimeOffset> _clock;
+        private readonly Guid? _deploymentId;
+        private readonly long? _sessionId;
 
         private readonly HashSet<long> _urgentAlertOrderIds = new();
         private readonly Dictionary<long, List<long>> _printerMatrix = new();
@@ -39,19 +41,25 @@ namespace PrintWork.Core.ViewModels
         private string _quickStatusFilter = string.Empty;
         private int _outboxSyncRunning;
         private int _outboxResyncRequested;
+        private bool _hasLegacyOutbox;
+        private bool _deploymentMismatch;
+        private bool _streamWasReady;
 
         public WorkshopShellViewModel(
             ApiClient apiClient,
             LocalConfigStore configStore,
             ILocalSmbProbe smbProbe,
             ILocalizationProvider loc,
-            Func<DateTimeOffset>? clock = null)
+            Func<DateTimeOffset>? clock = null,
+            Guid? deploymentId = null)
         {
             _apiClient = apiClient;
             _configStore = configStore;
             _smbProbe = smbProbe;
             _loc = loc;
             _clock = clock ?? (() => DateTimeOffset.UtcNow);
+            _deploymentId = deploymentId ?? apiClient.SessionDeploymentId;
+            _sessionId = apiClient.SessionId;
 
             Detail = new OrderDetailViewModel(loc);
             OrdersFilterEngine = CreateOrdersFilterEngine(loc, _clock);
@@ -72,6 +80,10 @@ namespace PrintWork.Core.ViewModels
 
         public ActorInfo CurrentActor => _currentActor;
         public string RoleLabel => _loc.Get(LocalizationKeys.RoleKey(_currentActor.RoleCode));
+        public string HeaderTitle => _loc.Get(LocalizationKeys.TabOrders);
+        public bool HasLegacyOutbox => _hasLegacyOutbox;
+        private bool HasCurrentSession => !_sessionId.HasValue ||
+            (_apiClient.SessionId == _sessionId && _apiClient.SessionDeploymentId == _deploymentId);
 
         // Locked invariant: the main orders DataGrid can never be collapsed or hidden.
         public bool IsMainGridVisible => true;
@@ -272,8 +284,12 @@ namespace PrintWork.Core.ViewModels
         public async Task InitializeAsync(ActorInfo actor, CancellationToken ct = default)
         {
             SetActor(actor);
-            _outbox = _configStore.LoadOfflineOutbox(actor.Username);
-            OrdersCacheSnapshot cachedOrders = _configStore.LoadOrdersCache(actor.Username);
+            _hasLegacyOutbox = _configStore.HasLegacyOfflineOutbox(actor.Username);
+            OnPropertyChanged(nameof(HasLegacyOutbox));
+            _outbox = _deploymentId is Guid deploymentId
+                ? _configStore.LoadOfflineOutbox(deploymentId, actor.Username)
+                : new List<OfflineOutboxItem>();
+            OrdersCacheSnapshot cachedOrders = LoadOrdersCache();
             _cachedDetails = cachedOrders.CachedOrderDetails ?? new Dictionary<long, OrderDetailResponse>();
             NotifyOutboxProperties();
 
@@ -285,6 +301,10 @@ namespace PrintWork.Core.ViewModels
                 printers = await _apiClient.ListPrintersAsync(ct);
                 materials = await _apiClient.ListMaterialsAsync(ct);
                 postProcesses = await _apiClient.ListPostProcessesAsync(ct);
+                if (ct.IsCancellationRequested || !HasCurrentSession)
+                {
+                    return;
+                }
                 _configStore.SaveCatalogsCache(new CatalogCacheSnapshot
                 {
                     CachedAtMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
@@ -313,15 +333,23 @@ namespace PrintWork.Core.ViewModels
 
         public async Task RefreshQueueAsync(CancellationToken ct = default)
         {
+            if (_deploymentMismatch || ct.IsCancellationRequested || !HasCurrentSession)
+            {
+                return;
+            }
             IsBusy = true;
             StatusMessage = string.Empty;
             try
             {
                 OrderListResponse page = await _apiClient.ListOrdersAsync(new OrderListQuery { Limit = 50 }, ct);
-                IsOfflineMode = false;
-                if (!string.IsNullOrWhiteSpace(_currentActor.Username))
+                if (ct.IsCancellationRequested || !HasCurrentSession)
                 {
-                    _configStore.SaveOrdersCache(_currentActor.Username, new OrdersCacheSnapshot
+                    return;
+                }
+                IsOfflineMode = false;
+                if (_deploymentId is Guid deploymentId && !string.IsNullOrWhiteSpace(_currentActor.Username))
+                {
+                    _configStore.SaveOrdersCache(deploymentId, _currentActor.Username, new OrdersCacheSnapshot
                     {
                         CachedAtMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
                         Items = page.Items,
@@ -335,7 +363,7 @@ namespace PrintWork.Core.ViewModels
                 IsOfflineMode = true;
                 if (Orders.Count == 0 && !string.IsNullOrWhiteSpace(_currentActor.Username))
                 {
-                    OrdersCacheSnapshot cached = _configStore.LoadOrdersCache(_currentActor.Username);
+                    OrdersCacheSnapshot cached = LoadOrdersCache();
                     RebuildOrdersFromItems(cached.Items);
                 }
                 else
@@ -357,6 +385,10 @@ namespace PrintWork.Core.ViewModels
 
         public async Task SelectOrderAndMarkSeenAsync(OrderRowItem? row, CancellationToken ct = default)
         {
+            if (ct.IsCancellationRequested || !HasCurrentSession)
+            {
+                return;
+            }
             SelectedOrder = row;
             if (row is null)
             {
@@ -369,6 +401,10 @@ namespace PrintWork.Core.ViewModels
             {
                 StatusMessage = string.Empty;
                 OrderDetailResponse detail = await _apiClient.GetOrderDetailAsync(row.Id, ct);
+                if (ct.IsCancellationRequested || !HasCurrentSession)
+                {
+                    return;
+                }
                 IsOfflineMode = false;
                 if (detail.Order.Status == "pending" &&
                     detail.Order.FileVersion >= 1 &&
@@ -391,10 +427,14 @@ namespace PrintWork.Core.ViewModels
                     _urgentAlertOrderIds.Remove(detail.Order.Id);
                 }
 
-                _cachedDetails[detail.Order.Id] = detail;
-                if (!string.IsNullOrWhiteSpace(_currentActor.Username))
+                if (ct.IsCancellationRequested || !HasCurrentSession)
                 {
-                    _configStore.SaveOrdersCache(_currentActor.Username, new OrdersCacheSnapshot
+                    return;
+                }
+                _cachedDetails[detail.Order.Id] = detail;
+                if (_deploymentId is Guid deploymentId && !string.IsNullOrWhiteSpace(_currentActor.Username))
+                {
+                    _configStore.SaveOrdersCache(deploymentId, _currentActor.Username, new OrdersCacheSnapshot
                     {
                         CachedAtMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
                         Items = Orders.Select(o => o.Source).ToList(),
@@ -459,6 +499,11 @@ namespace PrintWork.Core.ViewModels
         // Single-click completion at the workshop without modal confirmation dialogs.
         public async Task<bool> CompleteSelectedOrderOneClickAsync(CancellationToken ct = default)
         {
+            if (_deploymentMismatch)
+            {
+                StatusMessage = _loc.Get(LocalizationKeys.ErrorDeploymentMismatch);
+                return false;
+            }
             OrderDetailResponse? current = Detail.CurrentDetail;
             if (current is null)
             {
@@ -503,8 +548,7 @@ namespace PrintWork.Core.ViewModels
                     }
                 }
 
-                EnqueueOfflineComplete(current.Order);
-                return true;
+                return EnqueueOfflineComplete(current.Order);
             }
             catch (Exception ex)
             {
@@ -550,7 +594,7 @@ namespace PrintWork.Core.ViewModels
         public void DismissSelectedConflict()
         {
             long? orderId = Detail.OrderId ?? SelectedOrder?.Id;
-            if (!orderId.HasValue || string.IsNullOrWhiteSpace(_currentActor.Username))
+            if (!orderId.HasValue || _deploymentId is not Guid deploymentId || string.IsNullOrWhiteSpace(_currentActor.Username))
             {
                 return;
             }
@@ -560,7 +604,7 @@ namespace PrintWork.Core.ViewModels
             if (removed > 0)
             {
                 _urgentAlertOrderIds.Remove(orderId.Value);
-                _configStore.SaveOfflineOutbox(_currentActor.Username, _outbox);
+                _configStore.SaveOfflineOutbox(deploymentId, _currentActor.Username, _outbox);
                 ReapplyOutboxOverlays();
                 NotifyOutboxProperties();
                 StatusMessage = string.Empty;
@@ -569,7 +613,19 @@ namespace PrintWork.Core.ViewModels
 
         public async Task HandleServerEventAsync(ServerEventMessage ev, CancellationToken ct = default)
         {
-            if (string.Equals(ev.Type, "order_urgent_alert", StringComparison.Ordinal))
+            if (string.Equals(ev.Type, "stream_ready", StringComparison.Ordinal))
+            {
+                bool hasGap = _streamWasReady || IsOfflineMode || _deploymentMismatch;
+                await _apiClient.GetMeAsync(ct);
+                _deploymentMismatch = false;
+                _streamWasReady = true;
+                await FlushOutboxAndRefreshAsync(ct);
+                if (hasGap && !IsOfflineMode && string.IsNullOrEmpty(StatusMessage) && !HasOutboxConflicts)
+                {
+                    StatusMessage = _loc.Get(LocalizationKeys.ConnCheckOrdersAfterGap);
+                }
+            }
+            else if (string.Equals(ev.Type, "order_urgent_alert", StringComparison.Ordinal))
             {
                 if (ev.OrderId.HasValue)
                 {
@@ -587,8 +643,25 @@ namespace PrintWork.Core.ViewModels
             }
         }
 
-        private void EnqueueOfflineComplete(OrderRecord order)
+        public void OnDeploymentMismatch()
         {
+            _deploymentMismatch = true;
+            StatusMessage = _loc.Get(LocalizationKeys.ErrorDeploymentMismatch);
+        }
+
+        private OrdersCacheSnapshot LoadOrdersCache() =>
+            _deploymentId is Guid deploymentId && !string.IsNullOrWhiteSpace(_currentActor.Username)
+                ? _configStore.LoadOrdersCache(deploymentId, _currentActor.Username)
+                : new OrdersCacheSnapshot();
+
+        private bool EnqueueOfflineComplete(OrderRecord order)
+        {
+            if (_deploymentId is not Guid deploymentId || string.IsNullOrWhiteSpace(_currentActor.Username))
+            {
+                StatusMessage = _loc.Get(LocalizationKeys.OfflineDeploymentRequired);
+                return false;
+            }
+
             long nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
             var item = new OfflineOutboxItem
             {
@@ -604,18 +677,18 @@ namespace PrintWork.Core.ViewModels
                 SyncState = OfflineOutboxItem.SyncStatePending,
                 LastError = null,
             };
-            _outbox.Add(item);
-            if (!string.IsNullOrWhiteSpace(_currentActor.Username))
-            {
-                _configStore.SaveOfflineOutbox(_currentActor.Username, _outbox);
-            }
+            var pending = new List<OfflineOutboxItem>(_outbox) { item };
+            _configStore.SaveOfflineOutbox(deploymentId, _currentActor.Username, pending);
+            _outbox = pending;
             ReapplyOutboxOverlays();
             StatusMessage = _loc.Get(LocalizationKeys.MsgOfflineCompleteQueued);
+            return true;
         }
 
         private async Task FlushOutboxPassAsync(CancellationToken ct)
         {
-            if (string.IsNullOrWhiteSpace(_currentActor.Username))
+            if (_deploymentMismatch || !HasCurrentSession || _deploymentId is not Guid deploymentId ||
+                string.IsNullOrWhiteSpace(_currentActor.Username))
             {
                 return;
             }
@@ -635,6 +708,10 @@ namespace PrintWork.Core.ViewModels
 
             foreach (OfflineOutboxItem item in pending)
             {
+                if (_deploymentMismatch || ct.IsCancellationRequested)
+                {
+                    break;
+                }
                 try
                 {
                     OrderDetailResponse updated = await _apiClient.CompleteOrderOfflineAsync(
@@ -643,7 +720,10 @@ namespace PrintWork.Core.ViewModels
                         item.ClientOpId,
                         item.ExpectedFileVersion,
                         item.ClientCompletedAtMs,
-                        ct);
+                        ct,
+                        expectedDeploymentId: _deploymentId,
+                        expectedSessionId: _sessionId,
+                        expectedUsername: _currentActor.Username);
                     _outbox.Remove(item);
                     _urgentAlertOrderIds.Remove(item.OrderId);
                     _cachedDetails[item.OrderId] = updated;
@@ -651,28 +731,37 @@ namespace PrintWork.Core.ViewModels
                     {
                         Detail.LoadDetail(updated);
                     }
-                    _configStore.SaveOfflineOutbox(_currentActor.Username, _outbox);
+                    _configStore.SaveOfflineOutbox(deploymentId, _currentActor.Username, _outbox);
                     IsOfflineMode = false;
                     synced++;
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    break;
                 }
                 catch (Exception ex) when (ApiClient.IsTransientNetworkOrGatewayError(ex))
                 {
                     item.RetryCount++;
                     item.LastError = ViewModelHelpers.TranslateException(ex, _loc, _configStore.LoadConfig().ServerBaseUrl);
-                    _configStore.SaveOfflineOutbox(_currentActor.Username, _outbox);
+                    _configStore.SaveOfflineOutbox(deploymentId, _currentActor.Username, _outbox);
                     IsOfflineMode = true;
                     hitTransient = true;
                     break;
                 }
                 catch (ApiException apiEx) when (apiEx.StatusCode == HttpStatusCode.Unauthorized)
                 {
-                    _configStore.ClearPersistedSession(_currentActor.Username);
                     StatusMessage = ViewModelHelpers.TranslateException(apiEx, _loc);
                     break;
                 }
                 catch (ApiException apiEx) when ((int)apiEx.StatusCode == 426)
                 {
                     StatusMessage = ViewModelHelpers.TranslateException(apiEx, _loc);
+                    break;
+                }
+                catch (ApiException apiEx) when (
+                    apiEx.StatusCode == HttpStatusCode.Conflict && apiEx.ErrorCode == "deployment_mismatch")
+                {
+                    OnDeploymentMismatch();
                     break;
                 }
                 catch (ApiException apiEx) when (
@@ -684,7 +773,7 @@ namespace PrintWork.Core.ViewModels
                     item.SyncState = OfflineOutboxItem.SyncStateConflict;
                     item.LastError = ViewModelHelpers.TranslateException(apiEx, _loc);
                     _urgentAlertOrderIds.Add(item.OrderId);
-                    _configStore.SaveOfflineOutbox(_currentActor.Username, _outbox);
+                    _configStore.SaveOfflineOutbox(deploymentId, _currentActor.Username, _outbox);
                     IsOfflineMode = false;
                     conflicts++;
                     UrgentAlertArrived?.Invoke(this, _loc.Get(LocalizationKeys.AlertKindKey("offline_conflict")));
@@ -705,11 +794,11 @@ namespace PrintWork.Core.ViewModels
                 await RefreshQueueAsync(ct);
             }
 
-            if (conflicts > 0)
+            if (!_deploymentMismatch && conflicts > 0)
             {
                 StatusMessage = _loc.Format(LocalizationKeys.MsgOfflineConflictDetected, conflicts);
             }
-            else if (synced > 0)
+            else if (!_deploymentMismatch && synced > 0)
             {
                 StatusMessage = _loc.Format(LocalizationKeys.MsgOfflineSynced, synced);
             }

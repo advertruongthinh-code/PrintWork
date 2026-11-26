@@ -487,13 +487,14 @@ namespace PrintWork.Core.ViewModels
                 LocalSmbCheckResult.Exists => _loc.Get(LocalizationKeys.SmbStatusExists),
                 LocalSmbCheckResult.Missing => _loc.Get(LocalizationKeys.SmbStatusMissing),
                 LocalSmbCheckResult.TimedOut => _loc.Get(LocalizationKeys.SmbStatusTimedOut),
+                LocalSmbCheckResult.Unverified => _loc.Get(LocalizationKeys.SmbStatusUnverified),
                 _ => _loc.Get(LocalizationKeys.SmbStatusInvalidPath),
             };
             LocalSmbTone = result switch
             {
                 LocalSmbCheckResult.Exists => "done",
                 LocalSmbCheckResult.Missing => "cancelled",
-                LocalSmbCheckResult.TimedOut => "syncing",
+                LocalSmbCheckResult.TimedOut or LocalSmbCheckResult.Unverified => "syncing",
                 _ => "cancelled",
             };
         }

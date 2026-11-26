@@ -16,7 +16,7 @@ namespace PrintWork.Core.ViewModels
 {
     public sealed class SessionDisplayItem
     {
-        public SessionDisplayItem(SessionRecord src, ILocalizationProvider loc, long? nowEpochMs = null)
+        public SessionDisplayItem(SessionRecord src, ILocalizationProvider loc, long? nowEpochMs = null, long? currentSessionId = null)
         {
             Source = src;
             Id = src.Id;
@@ -27,6 +27,7 @@ namespace PrintWork.Core.ViewModels
             CreatedAtMs = src.CreatedAt;
             ExpiresAtMs = src.ExpiresAt;
             RevokedAtMs = src.RevokedAt;
+            IsCurrentSession = currentSessionId == src.Id;
             CreatedAtText = LocalizationKeys.FormatVietnamTime(src.CreatedAt);
             ExpiresAtText = LocalizationKeys.FormatVietnamTime(src.ExpiresAt);
 
@@ -47,7 +48,7 @@ namespace PrintWork.Core.ViewModels
             {
                 IsActive = true;
                 StatusTone = "done";
-                StatusText = loc.Get(LocalizationKeys.SessionStatusActive);
+                StatusText = loc.Get(IsCurrentSession ? LocalizationKeys.AdminCurrentSession : LocalizationKeys.SessionStatusActive);
             }
 
             RevokedInfoText = src.RevokedAt.HasValue
@@ -67,6 +68,7 @@ namespace PrintWork.Core.ViewModels
         public string CreatedAtText { get; }
         public string ExpiresAtText { get; }
         public bool IsActive { get; }
+        public bool IsCurrentSession { get; }
         public string StatusText { get; }
         public string StatusTone { get; }
         public string RevokedInfoText { get; }
@@ -85,6 +87,7 @@ namespace PrintWork.Core.ViewModels
         private bool _isManager;
         private bool _isBusy;
         private string _statusMessage = string.Empty;
+        private string _connectionDiagnostics = string.Empty;
 
         private PrinterRecord? _selectedCompatPrinter;
         private string _fileRetentionDaysText = "14";
@@ -137,6 +140,13 @@ namespace PrintWork.Core.ViewModels
         public ObservableCollection<SimpleCatalogRecord> PostProcesses { get; } = new();
         public ObservableCollection<SelectableIdItem> CompatMaterialChoices { get; } = new();
         public ObservableCollection<SessionDisplayItem> Sessions { get; } = new();
+        public bool HasCurrentSession => _apiClient.SessionId.HasValue;
+
+        public string ConnectionDiagnostics
+        {
+            get => _connectionDiagnostics;
+            private set => SetProperty(ref _connectionDiagnostics, value);
+        }
 
         public bool IsManager
         {
@@ -266,6 +276,7 @@ namespace PrintWork.Core.ViewModels
                 else
                 {
                     Sessions.Clear();
+                    ConnectionDiagnostics = string.Empty;
                 }
             }
             catch (Exception ex)
@@ -294,7 +305,33 @@ namespace PrintWork.Core.ViewModels
             Sessions.Clear();
             foreach (SessionRecord s in sessions)
             {
-                Sessions.Add(new SessionDisplayItem(s, _loc, nowMs));
+                Sessions.Add(new SessionDisplayItem(s, _loc, nowMs, _apiClient.SessionId));
+            }
+
+            try
+            {
+                AdminDiagnosticsResponse diagnostics = await _apiClient.GetAdminDiagnosticsAsync(ct);
+                string thumbsKey = diagnostics.ThumbsStatus switch
+                {
+                    "ok" => LocalizationKeys.AdminDiagnosticsThumbsReady,
+                    "unreachable" => LocalizationKeys.AdminDiagnosticsThumbsUnreachable,
+                    _ => LocalizationKeys.AdminDiagnosticsThumbsNotConfigured,
+                };
+                string thumbsCache = diagnostics.ThumbsCacheBytes is long bytes
+                    ? $"{bytes.ToString("N0", CultureInfo.InvariantCulture)} B"
+                    : "-";
+                ConnectionDiagnostics = string.Join(Environment.NewLine,
+                    _loc.Format(LocalizationKeys.AdminDiagnosticsBuild, diagnostics.ServerVersion, diagnostics.DeploymentId),
+                    _loc.Format(LocalizationKeys.AdminDiagnosticsStreams, diagnostics.ActiveSseConnections, diagnostics.ActiveWsConnections),
+                    _loc.Format(LocalizationKeys.AdminDiagnosticsDirectory, diagnostics.AdRealm, _loc.Get(
+                        diagnostics.AdLdapConfigured ? LocalizationKeys.AdminDiagnosticsEnabled : LocalizationKeys.AdminDiagnosticsUnavailable)),
+                    _loc.Format(LocalizationKeys.AdminDiagnosticsNas, _loc.Get(LocalizationKeys.NasStateKey(diagnostics.NasState)),
+                        LocalizationKeys.FormatVietnamTime(diagnostics.NasLastProbeMs)),
+                    _loc.Format(LocalizationKeys.AdminDiagnosticsThumbs, _loc.Get(thumbsKey), thumbsCache));
+            }
+            catch (Exception ex) when (!(ex is OperationCanceledException && ct.IsCancellationRequested))
+            {
+                ConnectionDiagnostics = _loc.Get(LocalizationKeys.AdminDiagnosticsUnavailable);
             }
         }
 

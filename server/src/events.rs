@@ -1,15 +1,19 @@
 //! Real-time event hub supporting SSE and RFC 6455 WebSocket fallback.
 
 use std::convert::Infallible;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::http::{HeaderMap, HeaderValue};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
+use futures_util::StreamExt;
 use futures_util::stream;
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
+use uuid::Uuid;
 
 use crate::domain::{ActorScope, now_ms};
 
@@ -46,6 +50,8 @@ pub struct ServerEvent {
 #[derive(Clone)]
 pub struct EventHub {
     tx: broadcast::Sender<ServerEvent>,
+    sse_connections: Arc<AtomicUsize>,
+    ws_connections: Arc<AtomicUsize>,
 }
 
 impl Default for EventHub {
@@ -57,7 +63,11 @@ impl Default for EventHub {
 impl EventHub {
     pub fn new() -> Self {
         let (tx, _rx) = broadcast::channel(256);
-        Self { tx }
+        Self {
+            tx,
+            sse_connections: Arc::default(),
+            ws_connections: Arc::default(),
+        }
     }
 
     pub fn publish(&self, event: ServerEvent) {
@@ -67,13 +77,33 @@ impl EventHub {
     pub fn subscribe(&self) -> broadcast::Receiver<ServerEvent> {
         self.tx.subscribe()
     }
+
+    pub fn active_connections(&self) -> (usize, usize) {
+        (
+            self.sse_connections.load(Ordering::Relaxed),
+            self.ws_connections.load(Ordering::Relaxed),
+        )
+    }
+}
+
+struct ConnectionGuard(Arc<AtomicUsize>);
+
+impl ConnectionGuard {
+    fn track(counter: &Arc<AtomicUsize>) -> Self {
+        counter.fetch_add(1, Ordering::Relaxed);
+        Self(Arc::clone(counter))
+    }
+}
+
+impl Drop for ConnectionGuard {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Relaxed);
+    }
 }
 
 pub fn should_deliver(event: &ServerEvent, session_id: i64, scope: &ActorScope) -> bool {
     match event.event_type {
-        ServerEventType::SessionRevoked => {
-            event.session_id.is_none() || event.session_id == Some(session_id)
-        }
+        ServerEventType::SessionRevoked => event.session_id == Some(session_id),
         ServerEventType::OrdersChanged | ServerEventType::OrderUrgentAlert => match scope {
             ActorScope::Manager(_) | ActorScope::Coordinator(_) => true,
             ActorScope::Operator(username) => {
@@ -90,23 +120,38 @@ pub fn events_response(
     scope: ActorScope,
     expires_at: i64,
     ws: Option<WebSocketUpgrade>,
+    deployment_id: Uuid,
+    rx: broadcast::Receiver<ServerEvent>,
 ) -> Response {
+    let ready = serde_json::json!({
+        "type": "stream_ready",
+        "deployment_id": deployment_id.to_string()
+    })
+    .to_string();
     if let Some(upgrade) = ws {
-        let hub_owned = hub.clone();
+        let ws_connections = Arc::clone(&hub.ws_connections);
         return upgrade.on_upgrade(move |socket| {
-            run_ws_loop(socket, hub_owned, session_id, scope, expires_at)
+            run_ws_loop(
+                socket,
+                rx,
+                ws_connections,
+                session_id,
+                scope,
+                expires_at,
+                ready,
+            )
         });
     }
 
-    let rx = hub.subscribe();
+    let connection = ConnectionGuard::track(&hub.sse_connections);
     let event_stream = stream::unfold(
-        (rx, session_id, scope, expires_at, false),
-        |(mut rx, sid, sc, exp, revoked)| async move {
+        (rx, scope, false, connection),
+        move |(mut rx, scope, revoked, connection)| async move {
             if revoked {
                 return None;
             }
             loop {
-                let remaining_ms = exp - now_ms();
+                let remaining_ms = expires_at - now_ms();
                 if remaining_ms <= 0 {
                     return None;
                 }
@@ -116,24 +161,24 @@ pub fn events_response(
                     recv = rx.recv() => {
                         match recv {
                             Ok(ev) => {
-                                if should_deliver(&ev, sid, &sc)
+                                if should_deliver(&ev, session_id, &scope)
                                     && let Ok(json) = serde_json::to_string(&ev)
                                 {
                                     let next_revoked = ev.event_type == ServerEventType::SessionRevoked;
                                     return Some((
                                         Ok::<Event, Infallible>(Event::default().data(json)),
-                                        (rx, sid, sc, exp, next_revoked),
+                                        (rx, scope, next_revoked, connection),
                                     ));
                                 }
                             }
-                            Err(broadcast::error::RecvError::Lagged(_)) => continue,
-                            Err(broadcast::error::RecvError::Closed) => return None,
+                            Err(_) => return None,
                         }
                     }
                 }
             }
         },
     );
+    let event_stream = stream::once(async { Ok(Event::default().data(ready)) }).chain(event_stream);
 
     let sse = Sse::new(event_stream).keep_alive(
         KeepAlive::new()
@@ -149,12 +194,17 @@ pub fn events_response(
 
 async fn run_ws_loop(
     mut socket: WebSocket,
-    hub: EventHub,
+    mut rx: broadcast::Receiver<ServerEvent>,
+    ws_connections: Arc<AtomicUsize>,
     session_id: i64,
     scope: ActorScope,
     expires_at: i64,
+    ready: String,
 ) {
-    let mut rx = hub.subscribe();
+    let _connection = ConnectionGuard::track(&ws_connections);
+    if socket.send(Message::Text(ready.into())).await.is_err() {
+        return;
+    }
     let mut ping_tick = tokio::time::interval(Duration::from_secs(25));
     ping_tick.tick().await;
     let remaining_ms = (expires_at - now_ms()).max(0) as u64;
@@ -182,8 +232,10 @@ async fn run_ws_loop(
                             }
                         }
                     }
-                    Err(broadcast::error::RecvError::Lagged(_)) => continue,
-                    Err(broadcast::error::RecvError::Closed) => break,
+                    Err(_) => {
+                        let _ = socket.send(Message::Close(None)).await;
+                        break;
+                    }
                 }
             }
             _ = ping_tick.tick() => {
@@ -204,6 +256,46 @@ async fn run_ws_loop(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use futures_util::StreamExt;
+
+    #[tokio::test]
+    async fn stream_ready_counts_connections_and_retires_lagged_streams() {
+        let hub = EventHub::new();
+        let deployment_id = uuid::Uuid::new_v4();
+        let response = events_response(
+            &hub,
+            1,
+            ActorScope::Manager("manager".into()),
+            now_ms() + 60_000,
+            None,
+            deployment_id,
+            hub.subscribe(),
+        );
+        assert_eq!(hub.active_connections(), (1, 0));
+        let mut body = response.into_body().into_data_stream();
+        let Some(Ok(first)) = body.next().await else {
+            panic!("missing stream ready frame");
+        };
+        let Ok(first_text) = std::str::from_utf8(&first) else {
+            panic!("stream ready frame is not UTF-8");
+        };
+        assert!(first_text.contains("\"type\":\"stream_ready\""));
+        assert!(first_text.contains(&deployment_id.to_string()));
+
+        for _ in 0..257 {
+            hub.publish(ServerEvent {
+                event_type: ServerEventType::OrdersChanged,
+                order_id: Some(10),
+                target_username: None,
+                old_performer_username: None,
+                session_id: None,
+                file_version: None,
+                alert_kind: None,
+            });
+        }
+        assert!(body.next().await.is_none());
+        assert_eq!(hub.active_connections(), (0, 0));
+    }
 
     #[test]
     fn event_filtering_isolates_operators_and_includes_old_performer() {
@@ -255,6 +347,15 @@ mod tests {
             &single_revoke,
             99,
             &ActorScope::Manager("boss".to_string())
+        ));
+        let unspecified_revoke = ServerEvent {
+            session_id: None,
+            ..single_revoke
+        };
+        assert!(!should_deliver(
+            &unspecified_revoke,
+            42,
+            &ActorScope::Operator("in03".to_string())
         ));
     }
 }

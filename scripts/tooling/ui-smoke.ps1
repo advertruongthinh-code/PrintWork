@@ -47,6 +47,7 @@ $expectedFiles = @(
   "login-light.png",
   "login-dark.png",
   "settings-light.png",
+  "settings-dark.png",
   "office-orders-light.png",
   "office-orders-dark.png",
   "office-reports-light.png",

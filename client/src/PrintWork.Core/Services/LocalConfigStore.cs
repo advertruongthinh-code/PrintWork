@@ -44,7 +44,9 @@ namespace PrintWork.Core.Services
         public string DeviceId { get; set; } = LocalConfigStore.SanitizeDeviceId(Environment.MachineName);
         public string WorkshopUncRoot { get; set; } = @"\\192.168.1.10\SanXuat";
         public string OfficeDropzoneUncRoot { get; set; } = @"\\10.0.0.10\XuatFile";
-        public string EventsTransport { get; set; } = "sse";
+        public string EventsTransport { get; set; } = "auto";
+        public string SelectedEndpointId { get; set; } = string.Empty;
+        public int ConfigSchemaVersion { get; set; }
         public bool RenderSoftwareOnly { get; set; }
 
         public ClientConfig Clone()
@@ -58,6 +60,8 @@ namespace PrintWork.Core.Services
                 WorkshopUncRoot = WorkshopUncRoot,
                 OfficeDropzoneUncRoot = OfficeDropzoneUncRoot,
                 EventsTransport = EventsTransport,
+                SelectedEndpointId = SelectedEndpointId,
+                ConfigSchemaVersion = ConfigSchemaVersion,
                 RenderSoftwareOnly = RenderSoftwareOnly,
             };
         }
@@ -166,9 +170,31 @@ namespace PrintWork.Core.Services
                     {
                         cfg.OfficeDropzoneUncRoot = @"\\10.0.0.10\XuatFile";
                     }
-                    cfg.EventsTransport = string.Equals(cfg.EventsTransport, "ws", StringComparison.OrdinalIgnoreCase)
-                        ? "ws"
-                        : "sse";
+                    bool upgraded = cfg.ConfigSchemaVersion < 1;
+                    if (upgraded)
+                    {
+                        cfg.EventsTransport = string.Equals(cfg.EventsTransport, "ws", StringComparison.OrdinalIgnoreCase)
+                            ? "ws"
+                            : "auto";
+                        cfg.ConfigSchemaVersion = 1;
+                    }
+                    else
+                    {
+                        cfg.EventsTransport = NormalizeEventsTransport(cfg.EventsTransport);
+                    }
+
+                    cfg.SelectedEndpointId ??= string.Empty;
+                    if (upgraded && File.Exists(ConfigPath))
+                    {
+                        try
+                        {
+                            WriteJson(ConfigPath, cfg);
+                        }
+                        catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+                        {
+                            LogWarning("Could not persist the connection configuration migration.");
+                        }
+                    }
                     _cachedConfig = cfg;
                 }
 
@@ -192,11 +218,23 @@ namespace PrintWork.Core.Services
             config.DeviceId = SanitizeDeviceId(string.IsNullOrWhiteSpace(config.DeviceId)
                 ? Environment.MachineName
                 : config.DeviceId);
+            config.EventsTransport = NormalizeEventsTransport(config.EventsTransport);
+            config.ConfigSchemaVersion = Math.Max(config.ConfigSchemaVersion, 1);
             lock (_fileLock)
             {
                 WriteJson(ConfigPath, config);
                 _cachedConfig = config.Clone();
             }
+        }
+
+        private static string NormalizeEventsTransport(string? transport)
+        {
+            if (string.Equals(transport, "ws", StringComparison.OrdinalIgnoreCase))
+            {
+                return "ws";
+            }
+
+            return string.Equals(transport, "sse", StringComparison.OrdinalIgnoreCase) ? "sse" : "auto";
         }
 
         public UiPreferences LoadUiPreferences()
@@ -429,6 +467,27 @@ namespace PrintWork.Core.Services
 
         public string GetOfflineOutboxPath(string username)
             => Path.Combine(BaseDirectory, $"offline_outbox_{SanitizeUsernameKey(username)}.json");
+
+        public string GetOrdersCachePath(Guid deploymentId, string username)
+            => Path.Combine(BaseDirectory, $"orders_cache_{ComputeScopeHash(deploymentId, username)}.json");
+
+        public string GetOfflineOutboxPath(Guid deploymentId, string username)
+            => Path.Combine(BaseDirectory, $"offline_outbox_{ComputeScopeHash(deploymentId, username)}.json");
+
+        public bool HasLegacyOfflineOutbox(string username)
+            => File.Exists(GetOfflineOutboxPath(username));
+
+        public static string ComputeScopeHash(Guid deploymentId, string username)
+        {
+            if (deploymentId == Guid.Empty || string.IsNullOrWhiteSpace(username))
+            {
+                throw new ArgumentException("A verified deployment and canonical username are required.");
+            }
+
+            using var sha = SHA256.Create();
+            byte[] scope = Encoding.UTF8.GetBytes(deploymentId.ToString("D") + "\n" + username.Trim().ToLowerInvariant());
+            return BitConverter.ToString(sha.ComputeHash(scope)).Replace("-", string.Empty).ToLowerInvariant();
+        }
 
         public static string SanitizeUsernameKey(string? username)
         {
@@ -666,8 +725,17 @@ namespace PrintWork.Core.Services
             => WriteJson(GetOrdersCachePath(username), snapshot);
 
         public OrdersCacheSnapshot LoadOrdersCache(string username)
+            => LoadOrdersCacheFrom(GetOrdersCachePath(username));
+
+        public void SaveOrdersCache(Guid deploymentId, string username, OrdersCacheSnapshot snapshot)
+            => WriteJson(GetOrdersCachePath(deploymentId, username), snapshot);
+
+        public OrdersCacheSnapshot LoadOrdersCache(Guid deploymentId, string username)
+            => LoadOrdersCacheFrom(GetOrdersCachePath(deploymentId, username));
+
+        private OrdersCacheSnapshot LoadOrdersCacheFrom(string path)
         {
-            OrdersCacheSnapshot snap = LoadJsonOrDefault<OrdersCacheSnapshot>(GetOrdersCachePath(username));
+            OrdersCacheSnapshot snap = LoadJsonOrDefault<OrdersCacheSnapshot>(path);
             snap.Items ??= new List<Contracts.OrderListItemResponse>();
             snap.CachedOrderDetails ??= new Dictionary<long, Contracts.OrderDetailResponse>();
             return snap;
@@ -678,6 +746,12 @@ namespace PrintWork.Core.Services
 
         public List<OfflineOutboxItem> LoadOfflineOutbox(string username)
             => LoadJsonOrDefault<List<OfflineOutboxItem>>(GetOfflineOutboxPath(username));
+
+        public void SaveOfflineOutbox(Guid deploymentId, string username, List<OfflineOutboxItem> items)
+            => WriteJson(GetOfflineOutboxPath(deploymentId, username), items);
+
+        public List<OfflineOutboxItem> LoadOfflineOutbox(Guid deploymentId, string username)
+            => LoadJsonOrDefault<List<OfflineOutboxItem>>(GetOfflineOutboxPath(deploymentId, username));
 
         private T LoadJsonOrDefault<T>(string path) where T : class, new()
         {
@@ -713,11 +787,21 @@ namespace PrintWork.Core.Services
             Directory.CreateDirectory(BaseDirectory);
             string tmpPath = $"{path}.tmp.{Guid.NewGuid():N}";
             File.WriteAllBytes(tmpPath, data);
-            if (File.Exists(path))
+            try
             {
-                File.Delete(path);
+                if (File.Exists(path))
+                {
+                    File.Replace(tmpPath, path, null);
+                }
+                else
+                {
+                    File.Move(tmpPath, path);
+                }
             }
-            File.Move(tmpPath, path);
+            finally
+            {
+                TryDeleteFileNoLock(tmpPath);
+            }
         }
 
         private static void TryDeleteFileNoLock(string path)

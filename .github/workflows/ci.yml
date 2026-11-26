@@ -213,6 +213,7 @@ jobs:
           printf 'ci-smoke-placeholder\n' > "${smoke_dir}/secrets/workshop_probe_secret"
           cp VERSION "${smoke_dir}/config/VERSION"
           app_ver="$(tr -d '\r\n' < VERSION)"
+          deployment_id="$(cat /proc/sys/kernel/random/uuid)"
 
           container_name="pw-ci-smoke"
           trap 'docker rm -f "$container_name" >/dev/null 2>&1 || true' EXIT
@@ -240,12 +241,13 @@ jobs:
             -e AD_LDAP_URL=ldap://127.0.0.1:389 \
             -e AD_BASE_DN=DC=adver-tt,DC=local \
             -e MIN_SUPPORTED_VERSION="$app_ver" \
+            -e DEPLOYMENT_ID="$deployment_id" \
             -e VERSION_FILE=/etc/printwork/VERSION \
             printwork-server:ci-smoke
 
           for _ in $(seq 1 15); do
-            if curl -fsS http://127.0.0.1:18080/api/health; then
-              echo ""
+            if curl -fsS http://127.0.0.1:18080/api/health |
+              jq -e --arg deployment_id "$deployment_id" '.db_ok == true and .deployment_id == $deployment_id'; then
               exit 0
             fi
             sleep 1

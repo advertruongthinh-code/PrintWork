@@ -7,6 +7,7 @@ use axum::response::{IntoResponse, Response};
 use serde::{Deserialize, Serialize};
 
 use crate::db::SessionRecord;
+use crate::domain::NasState;
 use crate::error::{AppError, ErrorCode};
 use crate::events::{ServerEvent, ServerEventType};
 use crate::routes::{AppState, AuthSession};
@@ -222,15 +223,7 @@ pub async fn revoke_session(
             "session not found",
         ));
     }
-    state.events.publish(ServerEvent {
-        event_type: ServerEventType::SessionRevoked,
-        order_id: None,
-        target_username: None,
-        old_performer_username: None,
-        session_id: Some(session_id),
-        file_version: None,
-        alert_kind: None,
-    });
+    publish_session_revoked(&state, session_id);
     Ok(StatusCode::OK)
 }
 
@@ -244,15 +237,57 @@ pub async fn revoke_all_sessions(
     auth: AuthSession,
 ) -> Result<Json<RevokeAllResponse>, AppError> {
     auth.require_manager()?;
-    let revoked_count = state.db.revoke_all_sessions(&auth.username)?;
+    let sessions = state.db.revoke_all_sessions(&auth.username)?;
+    let revoked_count = sessions.len();
+    for session_id in sessions {
+        publish_session_revoked(&state, session_id);
+    }
+    Ok(Json(RevokeAllResponse { revoked_count }))
+}
+
+pub(super) fn publish_session_revoked(state: &AppState, session_id: i64) {
     state.events.publish(ServerEvent {
         event_type: ServerEventType::SessionRevoked,
         order_id: None,
         target_username: None,
         old_performer_username: None,
-        session_id: None,
+        session_id: Some(session_id),
         file_version: None,
         alert_kind: None,
     });
-    Ok(Json(RevokeAllResponse { revoked_count }))
+}
+
+#[derive(Debug, Serialize)]
+pub struct AdminDiagnosticsResponse {
+    server_version: String,
+    deployment_id: String,
+    thumbs_status: &'static str,
+    thumbs_cache_bytes: Option<u64>,
+    active_sse_connections: usize,
+    active_ws_connections: usize,
+    ad_realm: String,
+    ad_ldap_configured: bool,
+    nas_state: NasState,
+    nas_last_probe_ms: Option<i64>,
+}
+
+pub async fn get_diagnostics(
+    State(state): State<AppState>,
+    auth: AuthSession,
+) -> Result<Json<AdminDiagnosticsResponse>, AppError> {
+    auth.require_manager()?;
+    let (active_sse_connections, active_ws_connections) = state.events.active_connections();
+    let (nas_state, nas_last_probe_ms) = state.nas_probe.diagnostic_status();
+    Ok(Json(AdminDiagnosticsResponse {
+        server_version: state.server_version,
+        deployment_id: state.deployment_id.to_string(),
+        thumbs_status: "not_configured",
+        thumbs_cache_bytes: None,
+        active_sse_connections,
+        active_ws_connections,
+        ad_realm: state.ad_realm,
+        ad_ldap_configured: state.ad_ldap_configured,
+        nas_state,
+        nas_last_probe_ms,
+    }))
 }
