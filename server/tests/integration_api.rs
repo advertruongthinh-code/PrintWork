@@ -1814,8 +1814,24 @@ async fn diagnostics_counts_sse_connections_and_requires_manager_role() {
     assert_eq!(diagnostics["active_sse_connections"], 0);
 }
 
+async fn read_ws_event(reader: &mut (impl tokio::io::AsyncRead + Unpin)) -> Value {
+    use tokio::io::AsyncReadExt;
+
+    let mut header = [0; 2];
+    must(reader.read_exact(&mut header).await, "WS text frame header");
+    assert_eq!(header[0], 0x81);
+    let length = match header[1] {
+        0..=125 => usize::from(header[1]),
+        126 => usize::from(must(reader.read_u16().await, "WS text frame length")),
+        _ => panic!("expected an unmasked WS text frame within 64 KiB"),
+    };
+    let mut text = vec![0; length];
+    must(reader.read_exact(&mut text).await, "WS text frame");
+    must(serde_json::from_slice(&text), "WS event JSON")
+}
+
 #[tokio::test]
-async fn real_tcp_server_health_and_login_roundtrip() {
+async fn real_tcp_server_health_login_and_dispatch_roundtrip() {
     use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 
     let h = TestHarness::new(0);
@@ -1891,6 +1907,46 @@ async fn real_tcp_server_health_and_login_roundtrip() {
     let login: Value = must(serde_json::from_str(body), "login JSON");
     let token = must_some(login["token"].as_str(), "login token");
     let deployment = must_some(login["deployment_id"].as_str(), "login deployment");
+    let coordinator = h.login("coord1").await;
+    let (printer, _, material, _) = h.seed_catalogs();
+    must(
+        std::fs::write(h.dropzone_dir.join("dispatch-fixture.tif"), b"synthetic"),
+        "write dispatch fixture",
+    );
+    let (status, _) = h
+        .call_json(
+            "POST",
+            "/api/dropzone/files",
+            Some(&coordinator),
+            Some(json!({ "rel_paths": ["dispatch-fixture.tif"] })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, drafts) = h
+        .call_json(
+            "POST",
+            "/api/orders/batch-draft",
+            Some(&coordinator),
+            Some(json!({
+                "dropzone_rel_paths": ["dispatch-fixture.tif"],
+                "common": {
+                    "customer_name": "Dispatch Fixture",
+                    "performer_username": "in01",
+                    "received_date": "2026-11-26",
+                    "printer_id": printer,
+                    "material_id": material,
+                    "width_mm": 600,
+                    "height_mm": 900,
+                    "quantity": 1
+                }
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let order = &drafts["items"][0]["order"];
+    let order_id = must_some(order["id"].as_i64(), "fixture order ID");
+    let revision = must_some(order["revision"].as_i64(), "fixture revision");
+
     let mut websocket_nonce = [0; 16];
     must(
         getrandom::fill(&mut websocket_nonce),
@@ -1920,13 +1976,7 @@ async fn real_tcp_server_health_and_login_roundtrip() {
                     break;
                 }
             }
-            let mut header = [0; 2];
-            must(ws.read_exact(&mut header).await, "WS text frame header");
-            assert_eq!(header[0], 0x81);
-            assert!(header[1] < 126, "short unmasked WS frame expected");
-            let mut text = vec![0; usize::from(header[1])];
-            must(ws.read_exact(&mut text).await, "WS text frame");
-            must(serde_json::from_slice::<Value>(&text), "WS stream ready")
+            read_ws_event(&mut ws).await
         })
         .await,
         "WS handshake and first frame deadline",
@@ -1934,6 +1984,56 @@ async fn real_tcp_server_health_and_login_roundtrip() {
     assert_eq!(ready["type"], "stream_ready");
     assert_eq!(ready["deployment_id"], deployment);
     assert_eq!(h.events.active_connections(), (0, 1));
+
+    let body = json!({ "expected_revision": revision }).to_string();
+    let publish_request = format!(
+        "POST /api/orders/{order_id}/publish HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nX-PrintWork-Client-Version: 1.0.0\r\nX-PrintWork-Device-Id: PC-TEST-01\r\nX-PrintWork-Deployment-Id: {deployment}\r\nAuthorization: Bearer {coordinator}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len(),
+    );
+    let publisher = must(
+        tokio::net::TcpStream::connect(addr).await,
+        "connect publish",
+    );
+    let mut publisher = BufReader::new(publisher);
+    let dispatch_deadline = std::time::Duration::from_secs(5);
+    let started = std::time::Instant::now();
+    let (published, dispatch) = tokio::join!(
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            must(
+                publisher
+                    .get_mut()
+                    .write_all(publish_request.as_bytes())
+                    .await,
+                "write publish",
+            );
+            let mut status = String::new();
+            assert!(
+                must(
+                    publisher.read_line(&mut status).await,
+                    "read publish status"
+                ) > 0
+            );
+            status
+        }),
+        tokio::time::timeout(dispatch_deadline, async {
+            let event = read_ws_event(&mut ws).await;
+            (event, started.elapsed())
+        }),
+    );
+    let (dispatch, dispatch_elapsed) = must(dispatch, "operator dispatch deadline");
+    assert!(
+        dispatch_elapsed <= dispatch_deadline,
+        "{dispatch_elapsed:?}"
+    );
+    assert!(must(published, "publish response deadline").starts_with("HTTP/1.1 200 "));
+    assert_eq!(dispatch["type"], "orders_changed");
+    assert_eq!(dispatch["order_id"], order_id);
+    assert_eq!(dispatch["target_username"], "in01");
+    assert_eq!(dispatch["file_version"], 1);
+    eprintln!(
+        "fixture_dispatch_ms={:.3}",
+        dispatch_elapsed.as_secs_f64() * 1_000.0
+    );
     drop(ws);
 
     server_task.abort();
