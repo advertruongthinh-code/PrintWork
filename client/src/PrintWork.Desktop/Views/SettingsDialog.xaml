@@ -1,6 +1,7 @@
 <Window x:Class="PrintWork.Desktop.Views.SettingsDialog"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:iconPacks="http://metro.mahapps.com/winfx/xaml/iconpacks"
         xmlns:res="clr-namespace:PrintWork.Desktop.Resources"
         Style="{StaticResource PrintWorkWindowStyle}"
         Title="{res:Loc Key=Settings_Title}"
@@ -88,14 +89,48 @@
 
                 <TextBlock Text="{res:Loc Key=Settings_Theme}" Style="{StaticResource SectionHeadingText}" Margin="0,18,0,4" />
                 <DockPanel Margin="0,0,0,12">
-                    <StackPanel x:Name="ThemePillGrid" DockPanel.Dock="Left" Orientation="Horizontal">
-                        <RadioButton x:Name="ThemeLightBtn" GroupName="SettingsThemeGroup" Style="{StaticResource ThemePillRadioButton}"
-                                     Content="{res:Loc Key=Theme_Light}" Click="OnThemePillClick" />
-                        <RadioButton x:Name="ThemeDarkBtn" GroupName="SettingsThemeGroup" Style="{StaticResource ThemePillRadioButton}"
-                                     Content="{res:Loc Key=Theme_Dark}" Click="OnThemePillClick" />
-                        <RadioButton x:Name="ThemeAutoBtn" GroupName="SettingsThemeGroup" Style="{StaticResource ThemePillRadioButton}"
-                                     Content="{res:Loc Key=Theme_Auto}" Click="OnThemePillClick" />
-                    </StackPanel>
+                    <Border DockPanel.Dock="Left"
+                            Background="{DynamicResource StubSurfaceBrush}"
+                            BorderBrush="{DynamicResource RuleBorderBrush}"
+                            BorderThickness="1"
+                            CornerRadius="8"
+                            Padding="2"
+                            VerticalAlignment="Center">
+                        <StackPanel x:Name="ThemePillGrid" Orientation="Horizontal">
+                            <RadioButton x:Name="ThemeLightBtn"
+                                         GroupName="SettingsThemeGroup"
+                                         Style="{StaticResource ThemePillRadioButton}"
+                                         Padding="10,4"
+                                         MinHeight="26"
+                                         Margin="0,0,2,0"
+                                         ToolTip="{res:Loc Key=Theme_Light}"
+                                         AutomationProperties.Name="{res:Loc Key=Theme_Light}"
+                                         Click="OnThemePillClick">
+                                <iconPacks:PackIconLucide Kind="Sun" Width="14" Height="14" />
+                            </RadioButton>
+                            <RadioButton x:Name="ThemeDarkBtn"
+                                         GroupName="SettingsThemeGroup"
+                                         Style="{StaticResource ThemePillRadioButton}"
+                                         Padding="10,4"
+                                         MinHeight="26"
+                                         Margin="0,0,2,0"
+                                         ToolTip="{res:Loc Key=Theme_Dark}"
+                                         AutomationProperties.Name="{res:Loc Key=Theme_Dark}"
+                                         Click="OnThemePillClick">
+                                <iconPacks:PackIconLucide Kind="Moon" Width="14" Height="14" />
+                            </RadioButton>
+                            <RadioButton x:Name="ThemeAutoBtn"
+                                         GroupName="SettingsThemeGroup"
+                                         Style="{StaticResource ThemePillRadioButton}"
+                                         Padding="10,4"
+                                         MinHeight="26"
+                                         ToolTip="{res:Loc Key=Theme_Auto}"
+                                         AutomationProperties.Name="{res:Loc Key=Theme_Auto}"
+                                         Click="OnThemePillClick">
+                                <iconPacks:PackIconLucide Kind="Monitor" Width="14" Height="14" />
+                            </RadioButton>
+                        </StackPanel>
+                    </Border>
                     <TextBlock Text="{res:Loc Key=Settings_ThemeInstant}" Foreground="{DynamicResource InkMutedBrush}"
                                Margin="12,0,0,0" TextWrapping="Wrap" VerticalAlignment="Center" />
                 </DockPanel>
