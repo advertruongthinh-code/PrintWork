@@ -594,4 +594,12 @@
   <data name="Workshop_CardComplete" xml:space="preserve"><value>Hoàn thành</value></data>
   <data name="Workshop_CardNoPreview" xml:space="preserve"><value>Chưa có ảnh</value></data>
   <data name="Workshop_SortLabel" xml:space="preserve"><value>Sắp xếp</value></data>
+  <data name="ExportMeta_RowScopeManualFormat" xml:space="preserve"><value>Đã chọn thủ công ({0} dòng)</value></data>
+  <data name="Msg_BatchSummaryFormat" xml:space="preserve"><value>Thành công {0} mục, lỗi {1} mục.</value></data>
+  <data name="Msg_BatchSmbCopiedFormat" xml:space="preserve"><value>Đã sao chép {0} đường dẫn SMB.</value></data>
+  <data name="Msg_BatchSmbSkippedFormat" xml:space="preserve"><value>Đã sao chép {0} đường dẫn SMB (bỏ qua {1} Nháp chưa có tệp).</value></data>
+  <data name="Msg_DuplicatePendingChecking" xml:space="preserve"><value>Đang kiểm tra kết quả nhân bản...</value></data>
+  <data name="Msg_DuplicatePendingUncertain" xml:space="preserve"><value>Chưa xác định kết quả nhân bản — vui lòng kiểm tra danh sách lệnh trước khi dọn.</value></data>
+  <data name="Msg_BatchUnprocessedFormat" xml:space="preserve"><value>Còn {0} mục chưa kịp xử lý hết thời gian lô, vẫn giữ đánh dấu để xác nhận lại.</value></data>
+  <data name="Msg_StagedMissingPrunedFormat" xml:space="preserve"><value>Đã gỡ {0} mục không còn tồn tại hoặc mất quyền khỏi danh sách chọn.</value></data>
 </root>

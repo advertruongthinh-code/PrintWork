@@ -14,8 +14,10 @@ using PrintWork.Core.Services;
 
 namespace PrintWork.Core.ViewModels
 {
-    public sealed class SessionDisplayItem
+    public sealed class SessionDisplayItem : ObservableObject
     {
+        private bool _isStaged;
+
         public SessionDisplayItem(SessionRecord src, ILocalizationProvider loc, long? nowEpochMs = null, long? currentSessionId = null)
         {
             Source = src;
@@ -69,6 +71,11 @@ namespace PrintWork.Core.ViewModels
         public string ExpiresAtText { get; }
         public bool IsActive { get; }
         public bool IsCurrentSession { get; }
+        public bool IsStaged
+        {
+            get => _isStaged;
+            set => SetProperty(ref _isStaged, value);
+        }
         public string StatusText { get; }
         public string StatusTone { get; }
         public string RevokedInfoText { get; }
@@ -81,8 +88,10 @@ namespace PrintWork.Core.ViewModels
         private readonly CatalogStore _catalogStore;
         private readonly Func<DateTimeOffset> _clock;
         private readonly HashSet<long> _compatBaselineIds = new();
+        private readonly HashSet<long> _stagedSessionIds = new();
         private long? _loadedCompatPrinterId;
         private bool _savingCompat;
+        private bool _isSubmittingBatchRevoke;
 
         private bool _isManager;
         private bool _isBusy;
@@ -305,7 +314,16 @@ namespace PrintWork.Core.ViewModels
             Sessions.Clear();
             foreach (SessionRecord s in sessions)
             {
-                Sessions.Add(new SessionDisplayItem(s, _loc, nowMs, _apiClient.SessionId));
+                var item = new SessionDisplayItem(s, _loc, nowMs, _apiClient.SessionId)
+                {
+                    IsStaged = _stagedSessionIds.Contains(s.Id),
+                };
+                Sessions.Add(item);
+            }
+            var validIds = new HashSet<long>(sessions.Select(s => s.Id));
+            if (_stagedSessionIds.RemoveWhere(id => !validIds.Contains(id)) > 0)
+            {
+                NotifySessionStagingChanged();
             }
 
             try
@@ -606,6 +624,97 @@ namespace PrintWork.Core.ViewModels
             {
                 StatusMessage = ViewModelHelpers.TranslateException(ex, _loc);
             }
+        }
+
+        public int StagedSessionCount => _stagedSessionIds.Count;
+        public bool HasStagedSessions => _stagedSessionIds.Count > 0;
+        public IReadOnlyCollection<long> StagedSessionIds => _stagedSessionIds;
+
+        public bool IsSubmittingBatchRevoke
+        {
+            get => _isSubmittingBatchRevoke;
+            private set => SetProperty(ref _isSubmittingBatchRevoke, value);
+        }
+
+        public bool StagedIncludesCurrentSession(long? currentSessionId)
+            => currentSessionId.HasValue && _stagedSessionIds.Contains(currentSessionId.Value);
+
+        public void ToggleStageSession(long sessionId, bool? forceStaged = null)
+        {
+            bool next = forceStaged ?? !_stagedSessionIds.Contains(sessionId);
+            if (next)
+            {
+                _stagedSessionIds.Add(sessionId);
+            }
+            else
+            {
+                _stagedSessionIds.Remove(sessionId);
+            }
+            SyncSessionStagedFlags();
+            NotifySessionStagingChanged();
+        }
+
+        public void ClearStagedSessions()
+        {
+            if (_stagedSessionIds.Count == 0)
+            {
+                return;
+            }
+            _stagedSessionIds.Clear();
+            SyncSessionStagedFlags();
+            NotifySessionStagingChanged();
+        }
+
+        public async Task<BatchRevokeSessionsResponse?> BatchRevokeStagedSessionsAsync(CancellationToken ct = default)
+        {
+            if (!IsManager || _stagedSessionIds.Count == 0 || _isSubmittingBatchRevoke)
+            {
+                return null;
+            }
+            IsSubmittingBatchRevoke = true;
+            try
+            {
+                List<long> ids = _stagedSessionIds.Take(100).ToList();
+                BatchRevokeSessionsResponse resp = await _apiClient.BatchRevokeSessionsAsync(
+                    new BatchRevokeSessionsRequest { SessionIds = ids },
+                    ct);
+                foreach (BatchRevokeSessionOutcome ok in resp.Succeeded)
+                {
+                    _stagedSessionIds.Remove(ok.SessionId);
+                }
+                SyncSessionStagedFlags();
+                NotifySessionStagingChanged();
+                await LoadManagerOnlyPanelsAsync(ct);
+                StatusMessage = string.Format(
+                    CultureInfo.InvariantCulture,
+                    _loc.Get(LocalizationKeys.MsgBatchSummaryFormat),
+                    resp.Succeeded.Count,
+                    resp.Failed.Count);
+                return resp;
+            }
+            catch (Exception ex)
+            {
+                StatusMessage = ViewModelHelpers.TranslateException(ex, _loc);
+                return null;
+            }
+            finally
+            {
+                IsSubmittingBatchRevoke = false;
+            }
+        }
+
+        private void SyncSessionStagedFlags()
+        {
+            foreach (SessionDisplayItem item in Sessions)
+            {
+                item.IsStaged = _stagedSessionIds.Contains(item.Id);
+            }
+        }
+
+        private void NotifySessionStagingChanged()
+        {
+            OnPropertyChanged(nameof(StagedSessionCount));
+            OnPropertyChanged(nameof(HasStagedSessions));
         }
 
         public async Task RevokeAllSessionsAsync(CancellationToken ct = default)

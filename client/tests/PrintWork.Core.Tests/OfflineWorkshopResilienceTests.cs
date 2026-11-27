@@ -202,7 +202,7 @@ namespace PrintWork.Core.Tests
             await vm.FlushOutboxAsync();
 
             RecordedRequest first = Assert.Single(handler.Requests.FindAll(request => request.PathAndQuery.EndsWith("/complete", StringComparison.Ordinal)));
-            Assert.Equal("/api/orders/101/complete", first.PathAndQuery);
+            Assert.Equal("/api/orders/batch/complete", first.PathAndQuery);
             Assert.Equal(2, vm.PendingOutboxCount);
             Assert.Equal(0, vm.ConflictOutboxCount);
             Assert.True(vm.HasLegacyOutbox);
@@ -239,9 +239,10 @@ namespace PrintWork.Core.Tests
 
                 using var handler = new StubHttpHandler((req, _) =>
                 {
-                    if (req.RequestUri!.AbsolutePath == "/api/orders/601/complete")
+                    if (req.RequestUri!.AbsolutePath == "/api/orders/batch/complete")
                     {
-                        return StubHttpHandler.JsonResponse(HttpStatusCode.OK, OrderDetailJson(601, "PW-2026-000601", "done", 3, 1, 1700000001000));
+                        return StubHttpHandler.JsonResponse(HttpStatusCode.OK,
+                            "{\"succeeded\":[{\"id\":601,\"code\":\"PW-2026-000601\",\"revision\":3,\"status\":\"done\",\"file_version\":1,\"client_op_id\":\"op-clean-601\"}],\"failed\":[]}");
                     }
                     if (req.RequestUri.AbsolutePath == "/api/orders")
                     {
@@ -254,13 +255,14 @@ namespace PrintWork.Core.Tests
                 var vm = new WorkshopShellViewModel(api, store, new StubSmbProbe(), loc, deploymentId: DeploymentId);
                 await vm.InitializeAsync(actor);
 
-                RecordedRequest? completeReq = handler.Requests.Find(r => r.PathAndQuery == "/api/orders/601/complete");
+                RecordedRequest? completeReq = handler.Requests.Find(r => r.PathAndQuery == "/api/orders/batch/complete");
                 Assert.NotNull(completeReq);
                 using JsonDocument doc = JsonDocument.Parse(completeReq!.Body);
-                Assert.Equal("op-clean-601", doc.RootElement.GetProperty("client_op_id").GetString());
-                Assert.Equal(2L, doc.RootElement.GetProperty("expected_revision").GetInt64());
-                Assert.Equal(1, doc.RootElement.GetProperty("expected_file_version").GetInt32());
-                Assert.Equal(1763890000000L, doc.RootElement.GetProperty("client_completed_at_ms").GetInt64());
+                JsonElement item0 = doc.RootElement.GetProperty("items")[0];
+                Assert.Equal("op-clean-601", item0.GetProperty("client_op_id").GetString());
+                Assert.Equal(2L, item0.GetProperty("expected_revision").GetInt64());
+                Assert.Equal(1, item0.GetProperty("expected_file_version").GetInt32());
+                Assert.Equal(1763890000000L, item0.GetProperty("client_completed_at_ms").GetInt64());
 
                 Assert.Equal(0, vm.PendingOutboxCount);
                 Assert.Equal(0, vm.ConflictOutboxCount);
@@ -292,12 +294,12 @@ namespace PrintWork.Core.Tests
                 using var handler = new StubHttpHandler((req, _) =>
                 {
                     string path = req.RequestUri!.AbsolutePath;
-                    if (path == "/api/orders/602/complete")
+                    if (path == "/api/orders/batch/complete")
                     {
                         completeAttempts++;
                         return StubHttpHandler.JsonResponse(
-                            HttpStatusCode.Conflict,
-                            "{\"error_code\":\"offline_complete_conflict\",\"message\":\"changed to V2\"}");
+                            HttpStatusCode.OK,
+                            "{\"succeeded\":[],\"failed\":[{\"id\":602,\"status_code\":409,\"error_code\":\"offline_complete_conflict\",\"message\":\"changed to V2\",\"client_op_id\":\"op-conflict-602\"}]}");
                     }
                     if (path == "/api/orders")
                     {
@@ -370,7 +372,7 @@ namespace PrintWork.Core.Tests
 
                 using var handler = new StubHttpHandler((req, _) =>
                 {
-                    if (req.RequestUri!.AbsolutePath == "/api/orders/603/complete")
+                    if (req.RequestUri!.AbsolutePath == "/api/orders/batch/complete")
                     {
                         return StubHttpHandler.JsonResponse(HttpStatusCode.Unauthorized, "{\"error_code\":\"session_expired\",\"message\":\"expired\"}");
                     }

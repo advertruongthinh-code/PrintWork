@@ -25,6 +25,10 @@ namespace PrintWork.Core.ViewModels
         private readonly long? _sessionId;
 
         private readonly HashSet<long> _urgentAlertOrderIds = new();
+        private readonly Dictionary<long, StagedOrderSnapshot> _stagedSelections = new();
+        private readonly HashSet<string> _seenAlertKeys = new(StringComparer.Ordinal);
+        private long? _alertHighWaterEventId;
+        private bool _isSubmittingBatch;
         private readonly Dictionary<long, List<long>> _printerMatrix = new();
         private Dictionary<long, string> _postProcessNames = new();
         private List<OfflineOutboxItem> _outbox = new();
@@ -744,6 +748,17 @@ namespace PrintWork.Core.ViewModels
                 _deploymentMismatch = false;
                 _streamWasReady = true;
                 await FlushOutboxAndRefreshAsync(ct);
+                if (ev.AlertThroughEventId is long through)
+                {
+                    if (_alertHighWaterEventId is null)
+                    {
+                        _alertHighWaterEventId = through;
+                    }
+                    else if (through > _alertHighWaterEventId.Value)
+                    {
+                        await CatchUpAlertsAsync(_alertHighWaterEventId.Value, through, ct);
+                    }
+                }
                 if (hasGap && !IsOfflineMode && string.IsNullOrEmpty(StatusMessage) && !HasOutboxConflicts)
                 {
                     StatusMessage = _loc.Get(LocalizationKeys.ConnCheckOrdersAfterGap);
@@ -751,6 +766,10 @@ namespace PrintWork.Core.ViewModels
             }
             else if (string.Equals(ev.Type, "order_urgent_alert", StringComparison.Ordinal))
             {
+                if (ev.EventId.HasValue)
+                {
+                    _seenAlertKeys.Add($"{ev.EventId.Value}:{ev.AlertKind ?? string.Empty}");
+                }
                 if (ev.OrderId.HasValue)
                 {
                     _urgentAlertOrderIds.Add(ev.OrderId.Value);
@@ -830,34 +849,58 @@ namespace PrintWork.Core.ViewModels
             int conflicts = 0;
             bool hitTransient = false;
 
-            foreach (OfflineOutboxItem item in pending)
+            for (int offset = 0; offset < pending.Count; offset += 50)
             {
                 if (_deploymentMismatch || ct.IsCancellationRequested)
                 {
                     break;
                 }
+                List<OfflineOutboxItem> chunk = pending.GetRange(offset, Math.Min(50, pending.Count - offset));
                 try
                 {
-                    OrderDetailResponse updated = await _apiClient.CompleteOrderOfflineAsync(
-                        item.OrderId,
-                        item.ExpectedRevision,
-                        item.ClientOpId,
-                        item.ExpectedFileVersion,
-                        item.ClientCompletedAtMs,
-                        ct,
-                        expectedDeploymentId: _deploymentId,
-                        expectedSessionId: _sessionId,
-                        expectedUsername: _currentActor.Username);
-                    _outbox.Remove(item);
-                    _urgentAlertOrderIds.Remove(item.OrderId);
-                    _cachedDetails[item.OrderId] = updated;
-                    if (Detail.OrderId == item.OrderId)
+                    var req = new BatchCompleteItemsRequest
                     {
-                        Detail.LoadDetail(updated);
+                        Items = chunk.Select(item => new BatchCompleteItem
+                        {
+                            Id = item.OrderId,
+                            ExpectedRevision = item.ExpectedRevision,
+                            ExpectedFileVersion = item.ExpectedFileVersion,
+                            ExpectedFileGeneration = item.ExpectedFileGeneration,
+                            ClientOpId = item.ClientOpId,
+                            ClientCompletedAtMs = item.ClientCompletedAtMs,
+                        }).ToList(),
+                    };
+                    BatchOrderResponse resp = await _apiClient.BatchCompleteOrdersAsync(req, ct);
+                    IsOfflineMode = false;
+
+                    foreach (BatchOrderSucceeded ok in resp.Succeeded)
+                    {
+                        _outbox.RemoveAll(o => o.OrderId == ok.Id &&
+                            (string.IsNullOrWhiteSpace(ok.ClientOpId) || string.Equals(o.ClientOpId, ok.ClientOpId, StringComparison.Ordinal)));
+                        _urgentAlertOrderIds.Remove(ok.Id);
+                        synced++;
+                    }
+                    foreach (BatchOrderFailed fail in resp.Failed)
+                    {
+                        OfflineOutboxItem? item = chunk.FirstOrDefault(o =>
+                            o.OrderId == fail.Id &&
+                            (string.IsNullOrWhiteSpace(fail.ClientOpId) || string.Equals(o.ClientOpId, fail.ClientOpId, StringComparison.Ordinal)));
+                        if (item is null)
+                        {
+                            continue;
+                        }
+                        if (fail.StatusCode == 409 || fail.StatusCode == 403 || fail.StatusCode == 404 || fail.StatusCode == 422)
+                        {
+                            item.SyncState = OfflineOutboxItem.SyncStateConflict;
+                            item.LastError = string.IsNullOrWhiteSpace(fail.Message)
+                                ? _loc.Get(LocalizationKeys.ErrorKey(fail.ErrorCode))
+                                : fail.Message;
+                            _urgentAlertOrderIds.Add(item.OrderId);
+                            conflicts++;
+                            UrgentAlertArrived?.Invoke(this, _loc.Get(LocalizationKeys.AlertKindKey("offline_conflict")));
+                        }
                     }
                     _configStore.SaveOfflineOutbox(deploymentId, _currentActor.Username, _outbox);
-                    IsOfflineMode = false;
-                    synced++;
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested)
                 {
@@ -865,8 +908,12 @@ namespace PrintWork.Core.ViewModels
                 }
                 catch (Exception ex) when (ApiClient.IsTransientNetworkOrGatewayError(ex))
                 {
-                    item.RetryCount++;
-                    item.LastError = ViewModelHelpers.TranslateException(ex, _loc, _configStore.LoadConfig().ServerBaseUrl);
+                    string msg = ViewModelHelpers.TranslateException(ex, _loc, _configStore.LoadConfig().ServerBaseUrl);
+                    foreach (OfflineOutboxItem item in chunk)
+                    {
+                        item.RetryCount++;
+                        item.LastError = msg;
+                    }
                     _configStore.SaveOfflineOutbox(deploymentId, _currentActor.Username, _outbox);
                     IsOfflineMode = true;
                     hitTransient = true;
@@ -888,23 +935,9 @@ namespace PrintWork.Core.ViewModels
                     OnDeploymentMismatch();
                     break;
                 }
-                catch (ApiException apiEx) when (
-                    apiEx.StatusCode == HttpStatusCode.Conflict ||
-                    apiEx.StatusCode == HttpStatusCode.Forbidden ||
-                    apiEx.StatusCode == HttpStatusCode.NotFound ||
-                    (int)apiEx.StatusCode == 422)
-                {
-                    item.SyncState = OfflineOutboxItem.SyncStateConflict;
-                    item.LastError = ViewModelHelpers.TranslateException(apiEx, _loc);
-                    _urgentAlertOrderIds.Add(item.OrderId);
-                    _configStore.SaveOfflineOutbox(deploymentId, _currentActor.Username, _outbox);
-                    IsOfflineMode = false;
-                    conflicts++;
-                    UrgentAlertArrived?.Invoke(this, _loc.Get(LocalizationKeys.AlertKindKey("offline_conflict")));
-                }
                 catch (Exception ex)
                 {
-                    _configStore.LogError($"Outbox sync error for order {item.OrderId}: {ex}");
+                    _configStore.LogError($"Outbox batch sync error: {ex}");
                     StatusMessage = ViewModelHelpers.TranslateException(ex, _loc, _configStore.LoadConfig().ServerBaseUrl);
                     break;
                 }
@@ -950,7 +983,10 @@ namespace PrintWork.Core.ViewModels
                     }
                 }
                 bool highlighted = _urgentAlertOrderIds.Contains(item.Id);
-                Orders.Add(new OrderRowItem(item, _loc, highlighted, statusOverride, isConflict, _postProcessNames));
+                Orders.Add(new OrderRowItem(item, _loc, highlighted, statusOverride, isConflict, _postProcessNames)
+                {
+                    IsStaged = _stagedSelections.ContainsKey(item.Id),
+                });
             }
 
             if (prevSelectedId.HasValue)
@@ -962,6 +998,283 @@ namespace PrintWork.Core.ViewModels
             OnPropertyChanged(nameof(KpiDoneOrders));
             OnPropertyChanged(nameof(KpiTotalAreaM2Text));
             NotifyHiddenUrgentAlerts();
+            NotifyStagingChanged();
+        }
+
+        public int StagedCount => _stagedSelections.Count;
+        public bool HasStagedSelections => _stagedSelections.Count > 0;
+        public IReadOnlyCollection<StagedOrderSnapshot> StagedSnapshots => _stagedSelections.Values;
+
+        public int HiddenStagedCount
+        {
+            get
+            {
+                if (_stagedSelections.Count == 0)
+                {
+                    return 0;
+                }
+                var visibleIds = new HashSet<long>(Orders.Where(OrdersFilterEngine.Matches).Select(o => o.Id));
+                int hidden = 0;
+                foreach (long id in _stagedSelections.Keys)
+                {
+                    if (!visibleIds.Contains(id))
+                    {
+                        hidden++;
+                    }
+                }
+                return hidden;
+            }
+        }
+
+        public bool IsSubmittingBatch
+        {
+            get => _isSubmittingBatch;
+            private set => SetProperty(ref _isSubmittingBatch, value);
+        }
+
+        public void ToggleStageOrder(OrderRowItem? row, bool? forceStaged = null)
+        {
+            if (row is null)
+            {
+                return;
+            }
+            bool next = forceStaged ?? !_stagedSelections.ContainsKey(row.Id);
+            if (next)
+            {
+                _stagedSelections[row.Id] = new StagedOrderSnapshot
+                {
+                    OrderId = row.Id,
+                    OrderCode = row.Code,
+                    CheckedRevision = row.Revision,
+                    CheckedFileVersion = row.FileVersion,
+                };
+            }
+            else
+            {
+                _stagedSelections.Remove(row.Id);
+            }
+            row.IsStaged = next;
+            NotifyStagingChanged();
+        }
+
+        public void StageAllVisibleOrders()
+        {
+            foreach (OrderRowItem row in Orders.Where(OrdersFilterEngine.Matches))
+            {
+                _stagedSelections[row.Id] = new StagedOrderSnapshot
+                {
+                    OrderId = row.Id,
+                    OrderCode = row.Code,
+                    CheckedRevision = row.Revision,
+                    CheckedFileVersion = row.FileVersion,
+                };
+                row.IsStaged = true;
+            }
+            NotifyStagingChanged();
+        }
+
+        public void UnstageOrder(long orderId)
+        {
+            if (!_stagedSelections.Remove(orderId))
+            {
+                return;
+            }
+            foreach (OrderRowItem row in Orders)
+            {
+                if (row.Id == orderId)
+                {
+                    row.IsStaged = false;
+                }
+            }
+            NotifyStagingChanged();
+        }
+
+        public void ClearStagedSelections()
+        {
+            if (_stagedSelections.Count == 0)
+            {
+                return;
+            }
+            _stagedSelections.Clear();
+            foreach (OrderRowItem row in Orders)
+            {
+                row.IsStaged = false;
+            }
+            NotifyStagingChanged();
+        }
+
+        public List<string> BuildSelectedSmbPaths()
+        {
+            ClientConfig cfg = _configStore.LoadConfig();
+            var paths = new List<string>();
+            foreach (OrderRowItem row in Orders)
+            {
+                if (_stagedSelections.ContainsKey(row.Id) && !string.IsNullOrWhiteSpace(row.FileRelPath))
+                {
+                    string? unc = LocalSmbProbe.BuildUncPathUnderRoot(cfg.WorkshopUncRoot, row.FileRelPath!);
+                    if (!string.IsNullOrWhiteSpace(unc))
+                    {
+                        paths.Add(unc!);
+                    }
+                }
+            }
+            StatusMessage = string.Format(CultureInfo.InvariantCulture, _loc.Get(LocalizationKeys.MsgBatchSmbCopiedFormat), paths.Count);
+            return paths;
+        }
+
+        public async Task<BatchActionReport> BatchCompleteStagedOrdersAsync(
+            IReadOnlyList<StagedOrderSnapshot>? snapshots = null,
+            string? reasonCode = null,
+            string? reasonText = null,
+            CancellationToken ct = default)
+        {
+            var report = new BatchActionReport();
+            List<StagedOrderSnapshot> list = (snapshots ?? _stagedSelections.Values.ToList())
+                .Where(s => !_outbox.Any(o => o.OrderId == s.OrderId))
+                .ToList();
+            if (list.Count == 0 || IsSubmittingBatch)
+            {
+                return report;
+            }
+            IsSubmittingBatch = true;
+            try
+            {
+                for (int offset = 0; offset < list.Count; offset += 50)
+                {
+                    List<StagedOrderSnapshot> chunk = list.GetRange(offset, Math.Min(50, list.Count - offset));
+                    try
+                    {
+                        var req = new BatchCompleteItemsRequest
+                        {
+                            ReasonCode = reasonCode,
+                            ReasonText = reasonText,
+                            Items = chunk.Select(s => new BatchCompleteItem
+                            {
+                                Id = s.OrderId,
+                                ExpectedRevision = s.CheckedRevision,
+                                ExpectedFileVersion = s.CheckedFileVersion,
+                                ExpectedFileGeneration = s.CheckedManualGeneration,
+                            }).ToList(),
+                        };
+                        BatchOrderResponse resp = await _apiClient.BatchCompleteOrdersAsync(req, ct);
+                        IsOfflineMode = false;
+                        report.Succeeded.AddRange(resp.Succeeded);
+                        report.Failed.AddRange(resp.Failed);
+                        foreach (BatchOrderSucceeded ok in resp.Succeeded)
+                        {
+                            _stagedSelections.Remove(ok.Id);
+                        }
+                    }
+                    catch (Exception ex) when (ApiClient.IsTransientNetworkOrGatewayError(ex))
+                    {
+                        IsOfflineMode = true;
+                        if (_deploymentId is Guid deploymentId && !string.IsNullOrWhiteSpace(_currentActor.Username))
+                        {
+                            long nowMs = _clock().ToUnixTimeMilliseconds();
+                            var nextOutbox = new List<OfflineOutboxItem>(_outbox);
+                            foreach (StagedOrderSnapshot s in chunk)
+                            {
+                                nextOutbox.Add(new OfflineOutboxItem
+                                {
+                                    ClientOpId = "op-" + Guid.NewGuid().ToString("N"),
+                                    Username = _currentActor.Username,
+                                    OrderId = s.OrderId,
+                                    OrderCode = s.OrderCode,
+                                    ExpectedRevision = s.CheckedRevision,
+                                    ExpectedFileVersion = s.CheckedFileVersion,
+                                    ExpectedFileGeneration = s.CheckedManualGeneration,
+                                    ClientCompletedAtMs = nowMs,
+                                    QueuedAtMs = nowMs,
+                                    SyncState = OfflineOutboxItem.SyncStatePending,
+                                });
+                                _stagedSelections.Remove(s.OrderId);
+                            }
+                            _configStore.SaveOfflineOutbox(deploymentId, _currentActor.Username, nextOutbox);
+                            _outbox = nextOutbox;
+                            ReapplyOutboxOverlays();
+                            NotifyOutboxProperties();
+                            StatusMessage = _loc.Get(LocalizationKeys.MsgOfflineCompleteQueued);
+                        }
+                    }
+                }
+
+                NotifyStagingChanged();
+                if (!IsOfflineMode && report.Succeeded.Count > 0)
+                {
+                    await RefreshQueueAsync(ct);
+                }
+                if (string.IsNullOrEmpty(StatusMessage) || report.Succeeded.Count > 0 || report.Failed.Count > 0)
+                {
+                    report.SummaryText = string.Format(
+                        CultureInfo.InvariantCulture,
+                        _loc.Get(LocalizationKeys.MsgBatchSummaryFormat),
+                        report.Succeeded.Count,
+                        report.Failed.Count);
+                    StatusMessage = report.SummaryText;
+                }
+                return report;
+            }
+            catch (Exception ex)
+            {
+                StatusMessage = ViewModelHelpers.TranslateException(ex, _loc, _configStore.LoadConfig().ServerBaseUrl);
+                return report;
+            }
+            finally
+            {
+                IsSubmittingBatch = false;
+            }
+        }
+
+        private async Task CatchUpAlertsAsync(long afterEventId, long throughEventId, CancellationToken ct)
+        {
+            try
+            {
+                long cursor = afterEventId;
+                while (cursor < throughEventId && !ct.IsCancellationRequested)
+                {
+                    OrderListResponse page = await _apiClient.ListOrdersAsync(new OrderListQuery
+                    {
+                        Limit = 1,
+                        AlertAfterEventId = cursor,
+                        AlertThroughEventId = throughEventId,
+                    }, ct);
+                    if (page.AlertEvents is not null)
+                    {
+                        foreach (OrderAlertEventRecord ev in page.AlertEvents)
+                        {
+                            string key = $"{ev.EventId}:{ev.AlertKind}";
+                            if (_seenAlertKeys.Add(key))
+                            {
+                                _urgentAlertOrderIds.Add(ev.OrderId);
+                                string msg = string.IsNullOrWhiteSpace(ev.AlertKind)
+                                    ? _loc.Get(LocalizationKeys.TrayUrgentTitle)
+                                    : _loc.Get(LocalizationKeys.AlertKindKey(ev.AlertKind));
+                                UrgentAlertArrived?.Invoke(this, msg);
+                            }
+                        }
+                    }
+                    if (page.AlertHasMore == true && page.AlertCursor is long next && next > cursor && next < throughEventId)
+                    {
+                        cursor = next;
+                    }
+                    else
+                    {
+                        _alertHighWaterEventId = throughEventId;
+                        break;
+                    }
+                }
+            }
+            catch
+            {
+                // Preserve previous _alertHighWaterEventId if catch-up is interrupted.
+            }
+        }
+
+        private void NotifyStagingChanged()
+        {
+            OnPropertyChanged(nameof(StagedCount));
+            OnPropertyChanged(nameof(HiddenStagedCount));
+            OnPropertyChanged(nameof(HasStagedSelections));
         }
 
         private void NotifyHiddenUrgentAlerts()

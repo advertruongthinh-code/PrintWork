@@ -487,9 +487,13 @@ namespace PrintWork.Core.Services
         }
 
         private static readonly byte[] SessionEntropy = Encoding.UTF8.GetBytes("PrintWork.Session.v1");
+        private static readonly byte[] DuplicatePendingEntropy = Encoding.UTF8.GetBytes("PrintWork.DuplicatePending.v1");
 
         public string GetSessionFilePath(string username)
             => Path.Combine(BaseDirectory, $"session_{SanitizeUsernameKey(username)}.dpapi");
+
+        public string GetDuplicatePendingPath(Guid deploymentId, string username)
+            => Path.Combine(BaseDirectory, $"duplicate_pending_{ComputeScopeHash(deploymentId, username)}.dpapi");
 
         public string GetOrdersCachePath(string username)
             => Path.Combine(BaseDirectory, $"orders_cache_{SanitizeUsernameKey(username)}.json");
@@ -787,6 +791,72 @@ namespace PrintWork.Core.Services
 
         public List<OfflineOutboxItem> LoadOfflineOutbox(Guid deploymentId, string username)
             => LoadJsonOrDefault<List<OfflineOutboxItem>>(GetOfflineOutboxPath(deploymentId, username));
+
+        public List<DuplicatePendingBatch> LoadPendingDuplicateBatches(Guid deploymentId, string username)
+        {
+            string path = GetDuplicatePendingPath(deploymentId, username);
+            lock (_fileLock)
+            {
+                if (!File.Exists(path))
+                {
+                    return new List<DuplicatePendingBatch>();
+                }
+                try
+                {
+                    byte[] protectedBytes = File.ReadAllBytes(path);
+                    byte[] plain = ProtectedData.Unprotect(protectedBytes, DuplicatePendingEntropy, DataProtectionScope.CurrentUser);
+                    string json = Encoding.UTF8.GetString(plain);
+                    return JsonSerializer.Deserialize<List<DuplicatePendingBatch>>(json, JsonOptions) ?? new List<DuplicatePendingBatch>();
+                }
+                catch
+                {
+                    return new List<DuplicatePendingBatch>();
+                }
+            }
+        }
+
+        public void SavePendingDuplicateBatches(Guid deploymentId, string username, List<DuplicatePendingBatch> items)
+        {
+            string path = GetDuplicatePendingPath(deploymentId, username);
+            lock (_fileLock)
+            {
+                if (items == null || items.Count == 0)
+                {
+                    TryDeleteFileNoLock(path);
+                    return;
+                }
+                string json = JsonSerializer.Serialize(items, JsonOptions);
+                byte[] plain = Encoding.UTF8.GetBytes(json);
+                byte[] protectedBytes = ProtectedData.Protect(plain, DuplicatePendingEntropy, DataProtectionScope.CurrentUser);
+                WriteBytesAtomicFlushedNoLock(path, protectedBytes);
+            }
+        }
+
+        private void WriteBytesAtomicFlushedNoLock(string path, byte[] data)
+        {
+            Directory.CreateDirectory(BaseDirectory);
+            string tmpPath = $"{path}.tmp.{Guid.NewGuid():N}";
+            using (var fs = new FileStream(tmpPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough))
+            {
+                fs.Write(data, 0, data.Length);
+                fs.Flush(flushToDisk: true);
+            }
+            try
+            {
+                if (File.Exists(path))
+                {
+                    File.Replace(tmpPath, path, null);
+                }
+                else
+                {
+                    File.Move(tmpPath, path);
+                }
+            }
+            finally
+            {
+                TryDeleteFileNoLock(tmpPath);
+            }
+        }
 
         private T LoadJsonOrDefault<T>(string path) where T : class, new()
         {

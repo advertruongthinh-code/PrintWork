@@ -85,6 +85,7 @@ namespace PrintWork.Core.Services
             _handler = handler;
             _fixtureTransport = handler != null && endpointCatalog is null;
             _http = CreateEventHttpClient();
+            _http.Timeout = Timeout.InfiniteTimeSpan;
             Routes = new RouteSelector(_catalog, _http);
         }
 
@@ -111,6 +112,15 @@ namespace PrintWork.Core.Services
             {
                 throw new InvalidOperationException("Use deployment-scoped session restore.");
             }
+        }
+
+        public void SetBearerToken(string token, Guid deploymentId, long sessionId)
+        {
+            if (!_fixtureTransport)
+            {
+                throw new InvalidOperationException("Use deployment-scoped session restore.");
+            }
+            Volatile.Write(ref _session, new SessionContext(token.Trim(), deploymentId, sessionId));
         }
 
         public void InvalidateSession(string errorCode)
@@ -622,6 +632,36 @@ namespace PrintWork.Core.Services
         public Task<AdminDiagnosticsResponse> GetAdminDiagnosticsAsync(CancellationToken ct = default)
             => SendAsync<AdminDiagnosticsResponse>(HttpMethod.Get, "/api/admin/diagnostics", null, includeAuth: true, ct);
 
+        public Task<BatchOrderResponse> BatchPublishOrdersAsync(BatchRevisionItemsRequest req, CancellationToken ct = default)
+            => SendBatchAsync<BatchOrderResponse>("/api/orders/batch/publish", req, ct);
+
+        public Task<BatchOrderResponse> BatchCompleteOrdersAsync(BatchCompleteItemsRequest req, CancellationToken ct = default)
+            => SendBatchAsync<BatchOrderResponse>("/api/orders/batch/complete", req, ct);
+
+        public Task<BatchOrderResponse> BatchReopenOrdersAsync(BatchRevisionItemsRequest req, CancellationToken ct = default)
+            => SendBatchAsync<BatchOrderResponse>("/api/orders/batch/reopen", req, ct);
+
+        public Task<BatchOrderResponse> BatchCancelOrdersAsync(BatchRevisionItemsRequest req, CancellationToken ct = default)
+            => SendBatchAsync<BatchOrderResponse>("/api/orders/batch/cancel", req, ct);
+
+        public Task<BatchOrderResponse> BatchDeleteDraftOrdersAsync(BatchRevisionItemsRequest req, CancellationToken ct = default)
+            => SendBatchAsync<BatchOrderResponse>("/api/orders/batch/delete-drafts", req, ct);
+
+        public Task<BatchOrderResponse> BatchSoftDeleteOrdersAsync(BatchRevisionItemsRequest req, CancellationToken ct = default)
+            => SendBatchAsync<BatchOrderResponse>("/api/orders/batch/soft-delete", req, ct);
+
+        public Task<BatchOrderResponse> BatchDuplicateOrdersRawAsync(byte[] rawUtf8Json, CancellationToken ct = default)
+            => SendBatchRawUtf8Async<BatchOrderResponse>("/api/orders/batch/duplicate", rawUtf8Json, ct);
+
+        public Task<BatchOrderResponse> BatchChangePrinterOrdersAsync(BatchChangePrinterRequest req, CancellationToken ct = default)
+            => SendBatchAsync<BatchOrderResponse>("/api/orders/batch/change-printer", req, ct);
+
+        public Task<BatchOrderResponse> BatchPatchOrderFieldsAsync(BatchPatchFieldsRequest req, CancellationToken ct = default)
+            => SendBatchAsync<BatchOrderResponse>("/api/orders/batch/patch-fields", req, ct);
+
+        public Task<BatchRevokeSessionsResponse> BatchRevokeSessionsAsync(BatchRevokeSessionsRequest req, CancellationToken ct = default)
+            => SendBatchAsync<BatchRevokeSessionsResponse>("/api/admin/sessions/batch-revoke", req, ct);
+
         public Task<HttpRequestMessage> CreateEventRequestAsync(CancellationToken ct = default)
             => PrepareAuthorizedRequestAsync(HttpMethod.Get, "/api/events", null, true, ct);
 
@@ -631,12 +671,16 @@ namespace PrintWork.Core.Services
             HttpMethod method, string relativeUrl, object? body, bool preflight, CancellationToken ct)
             => BuildAuthorizedRequestAsync(method, relativeUrl, body, preflight, Volatile.Read(ref _session), ct);
 
+        private static readonly TimeSpan DefaultRequestTimeout = TimeSpan.FromSeconds(30);
+        private static readonly TimeSpan BatchRequestTimeout = TimeSpan.FromSeconds(120);
+
         private async Task<HttpRequestMessage> BuildAuthorizedRequestAsync(
             HttpMethod method, string relativeUrl, object? body, bool preflight, SessionContext? session, CancellationToken ct)
         {
             if (_fixtureTransport)
             {
-                return BuildRequest(method, relativeUrl, body, null, token: session?.Token);
+                Guid? fixtureDep = session?.DeploymentId is Guid dep && dep != Guid.Empty ? dep : (Guid?)null;
+                return BuildRequest(method, relativeUrl, body, null, fixtureDep, token: session?.Token);
             }
 
             Guid deploymentId = session?.DeploymentId ??
@@ -686,10 +730,31 @@ namespace PrintWork.Core.Services
             bool includeAuth,
             CancellationToken ct)
         {
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeoutCts.CancelAfter(DefaultRequestTimeout);
             using HttpRequestMessage req = includeAuth
-                ? await PrepareAuthorizedRequestAsync(method, relativeUrl, body, false, ct)
+                ? await PrepareAuthorizedRequestAsync(method, relativeUrl, body, false, timeoutCts.Token)
                 : BuildRequest(method, relativeUrl, body, null);
-            return await SendJsonAsync<T>(req, ct);
+            return await SendJsonAsync<T>(req, timeoutCts.Token);
+        }
+
+        private async Task<T> SendBatchAsync<T>(string relativeUrl, object body, CancellationToken ct)
+        {
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeoutCts.CancelAfter(BatchRequestTimeout);
+            using HttpRequestMessage req = await PrepareAuthorizedRequestAsync(HttpMethod.Post, relativeUrl, body, false, timeoutCts.Token);
+            return await SendJsonAsync<T>(req, timeoutCts.Token);
+        }
+
+        private async Task<T> SendBatchRawUtf8Async<T>(string relativeUrl, byte[] rawUtf8Json, CancellationToken ct)
+        {
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeoutCts.CancelAfter(BatchRequestTimeout);
+            using HttpRequestMessage req = await PrepareAuthorizedRequestAsync(HttpMethod.Post, relativeUrl, null, false, timeoutCts.Token);
+            var content = new ByteArrayContent(rawUtf8Json);
+            content.Headers.ContentType = new MediaTypeHeaderValue("application/json") { CharSet = "utf-8" };
+            req.Content = content;
+            return await SendJsonAsync<T>(req, timeoutCts.Token);
         }
 
         private async Task<T> SendJsonAsync<T>(HttpRequestMessage req, CancellationToken ct)
@@ -716,13 +781,15 @@ namespace PrintWork.Core.Services
             bool includeAuth,
             CancellationToken ct)
         {
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeoutCts.CancelAfter(DefaultRequestTimeout);
             using HttpRequestMessage req = includeAuth
-                ? await PrepareAuthorizedRequestAsync(method, relativeUrl, body, false, ct)
+                ? await PrepareAuthorizedRequestAsync(method, relativeUrl, body, false, timeoutCts.Token)
                 : BuildRequest(method, relativeUrl, body, null);
-            using HttpResponseMessage resp = await _http.SendAsync(req, ct);
+            using HttpResponseMessage resp = await _http.SendAsync(req, timeoutCts.Token);
             if (!resp.IsSuccessStatusCode)
             {
-                await ThrowMappedExceptionAsync(req, resp, ct);
+                await ThrowMappedExceptionAsync(req, resp, timeoutCts.Token);
             }
         }
 
@@ -872,6 +939,14 @@ namespace PrintWork.Core.Services
             if (!string.IsNullOrWhiteSpace(q.Q))
             {
                 pairs.Add("q=" + Uri.EscapeDataString(q.Q!.Trim()));
+            }
+            if (q.AlertAfterEventId.HasValue)
+            {
+                pairs.Add("alert_after_event_id=" + q.AlertAfterEventId.Value.ToString(CultureInfo.InvariantCulture));
+            }
+            if (q.AlertThroughEventId.HasValue)
+            {
+                pairs.Add("alert_through_event_id=" + q.AlertThroughEventId.Value.ToString(CultureInfo.InvariantCulture));
             }
 
             return pairs.Count == 0 ? string.Empty : "?" + string.Join("&", pairs);

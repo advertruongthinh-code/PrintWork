@@ -27,6 +27,11 @@ namespace PrintWork.Core.ViewModels
         private readonly Func<DateTimeOffset> _clock;
 
         private readonly HashSet<long> _conflictAlertOrderIds = new();
+        private readonly Dictionary<long, StagedOrderSnapshot> _stagedSelections = new();
+        private readonly HashSet<string> _seenAlertKeys = new(StringComparer.Ordinal);
+        private long? _alertHighWaterEventId;
+        private bool _isSubmittingBatch;
+        private List<DuplicatePendingBatch> _pendingDuplicateBatches = new();
         private ActorInfo _currentActor = new();
         private string? _nextCursor;
         private OrderListQuery _appliedOrderFilters = new() { Scope = "all", Limit = DefaultPageLimit };
@@ -700,6 +705,7 @@ namespace PrintWork.Core.ViewModels
                     RefreshAllOrdersTabAsync(ct),
                     LoadMonthlyReportsAsync(ct));
             }
+            await ReconcilePendingDuplicateBatchesAsync(ct);
         }
 
         public async Task LoadCatalogsAsync(CancellationToken ct = default)
@@ -1724,6 +1730,18 @@ namespace PrintWork.Core.ViewModels
                 _streamWasReady = true;
                 _deploymentMismatch = false;
                 await RefreshAllOrdersTabAsync(ct);
+                await ReconcilePendingDuplicateBatchesAsync(ct);
+                if (ev.AlertThroughEventId is long through)
+                {
+                    if (_alertHighWaterEventId is null)
+                    {
+                        _alertHighWaterEventId = through;
+                    }
+                    else if (through > _alertHighWaterEventId.Value)
+                    {
+                        await CatchUpAlertsAsync(_alertHighWaterEventId.Value, through, ct);
+                    }
+                }
                 if (hasGap && string.IsNullOrEmpty(StatusMessage))
                 {
                     StatusMessage = _loc.Get(LocalizationKeys.ConnCheckOrdersAfterGap);
@@ -1732,24 +1750,45 @@ namespace PrintWork.Core.ViewModels
             }
             if (string.Equals(ev.Type, "order_deleted", StringComparison.Ordinal))
             {
+                var deletedIds = new HashSet<long>();
                 if (ev.OrderId.HasValue)
                 {
-                    long deletedId = ev.OrderId.Value;
-                    _conflictAlertOrderIds.Remove(deletedId);
+                    deletedIds.Add(ev.OrderId.Value);
+                }
+                if (ev.OrderIds is not null)
+                {
+                    foreach (long id in ev.OrderIds)
+                    {
+                        deletedIds.Add(id);
+                    }
+                }
+                if (deletedIds.Count > 0)
+                {
+                    bool stagedChanged = false;
+                    foreach (long deletedId in deletedIds)
+                    {
+                        _conflictAlertOrderIds.Remove(deletedId);
+                        stagedChanged |= _stagedSelections.Remove(deletedId);
+                    }
                     for (int i = Orders.Count - 1; i >= 0; i--)
                     {
-                        if (Orders[i].Id == deletedId)
+                        if (deletedIds.Contains(Orders[i].Id))
                         {
                             Orders.RemoveAt(i);
                         }
                     }
-                    if (Detail.OrderId == deletedId || SelectedOrder?.Id == deletedId)
+                    if (Detail.OrderId is long detId && deletedIds.Contains(detId) ||
+                        SelectedOrder is OrderRowItem sel && deletedIds.Contains(sel.Id))
                     {
                         Detail.LoadDetail(null);
                         SelectedOrder = null;
                     }
                     NotifyOrderKpis();
                     NotifyHiddenAlertState();
+                    if (stagedChanged)
+                    {
+                        NotifyStagingChanged();
+                    }
                 }
                 await LoadDropzoneAsync(ct);
                 return;
@@ -1757,16 +1796,22 @@ namespace PrintWork.Core.ViewModels
             if (string.Equals(ev.Type, "orders_changed", StringComparison.Ordinal) ||
                 string.Equals(ev.Type, "order_urgent_alert", StringComparison.Ordinal))
             {
-                if (string.Equals(ev.Type, "order_urgent_alert", StringComparison.Ordinal) &&
-                    string.Equals(ev.AlertKind, "offline_conflict", StringComparison.Ordinal))
+                if (string.Equals(ev.Type, "order_urgent_alert", StringComparison.Ordinal))
                 {
-                    if (ev.OrderId.HasValue)
+                    if (ev.EventId.HasValue)
                     {
-                        _conflictAlertOrderIds.Add(ev.OrderId.Value);
+                        _seenAlertKeys.Add($"{ev.EventId.Value}:{ev.AlertKind ?? string.Empty}");
                     }
-                    string msg = _loc.Get(LocalizationKeys.AlertKindKey("offline_conflict"));
-                    StatusMessage = msg;
-                    UrgentAlertArrived?.Invoke(this, msg);
+                    if (string.Equals(ev.AlertKind, "offline_conflict", StringComparison.Ordinal))
+                    {
+                        if (ev.OrderId.HasValue)
+                        {
+                            _conflictAlertOrderIds.Add(ev.OrderId.Value);
+                        }
+                        string msg = _loc.Get(LocalizationKeys.AlertKindKey("offline_conflict"));
+                        StatusMessage = msg;
+                        UrgentAlertArrived?.Invoke(this, msg);
+                    }
                 }
 
                 if (Orders.Count > DefaultPageLimit)
@@ -1814,7 +1859,10 @@ namespace PrintWork.Core.ViewModels
             {
                 OrderListItemResponse item = page.Items[targetIdx];
                 bool isAlert = _conflictAlertOrderIds.Contains(item.Id);
-                var updatedRow = new OrderRowItem(item, _loc, isAlertHighlighted: isAlert, postProcessNames: ppNames);
+                var updatedRow = new OrderRowItem(item, _loc, isAlertHighlighted: isAlert, postProcessNames: ppNames)
+                {
+                    IsStaged = _stagedSelections.ContainsKey(item.Id),
+                };
 
                 int currentIdx = -1;
                 for (int j = 0; j < Orders.Count; j++)
@@ -1845,11 +1893,769 @@ namespace PrintWork.Core.ViewModels
             OnPropertyChanged(nameof(HasMoreOrders));
             NotifyOrderKpis();
             NotifyHiddenAlertState();
+            NotifyStagingChanged();
 
             if (selectedId.HasValue)
             {
                 SelectedOrder = Orders.FirstOrDefault(o => o.Id == selectedId.Value);
             }
+        }
+
+        public int StagedCount => _stagedSelections.Count;
+        public bool HasStagedSelections => _stagedSelections.Count > 0;
+        public IReadOnlyCollection<StagedOrderSnapshot> StagedSnapshots => _stagedSelections.Values;
+
+        public int HiddenStagedCount
+        {
+            get
+            {
+                if (_stagedSelections.Count == 0)
+                {
+                    return 0;
+                }
+                var visibleIds = new HashSet<long>(Orders.Where(OrdersFilterEngine.Matches).Select(o => o.Id));
+                int hidden = 0;
+                foreach (long id in _stagedSelections.Keys)
+                {
+                    if (!visibleIds.Contains(id))
+                    {
+                        hidden++;
+                    }
+                }
+                return hidden;
+            }
+        }
+
+        public bool IsSubmittingBatch
+        {
+            get => _isSubmittingBatch;
+            private set => SetProperty(ref _isSubmittingBatch, value);
+        }
+
+        public IReadOnlyList<DuplicatePendingBatch> PendingDuplicateBatches => _pendingDuplicateBatches;
+        public bool HasPendingDuplicateBatches => _pendingDuplicateBatches.Count > 0;
+        public bool HasUncertainDuplicateBatches => _pendingDuplicateBatches.Any(b =>
+            string.Equals(b.Status, DuplicatePendingBatch.StatusUncertain, StringComparison.Ordinal));
+
+        public void ToggleStageOrder(OrderRowItem? row, bool? forceStaged = null)
+        {
+            if (row is null)
+            {
+                return;
+            }
+            bool next = forceStaged ?? !_stagedSelections.ContainsKey(row.Id);
+            if (next)
+            {
+                _stagedSelections[row.Id] = new StagedOrderSnapshot
+                {
+                    OrderId = row.Id,
+                    OrderCode = row.Code,
+                    CheckedRevision = row.Revision,
+                    CheckedFileVersion = row.FileVersion,
+                };
+            }
+            else
+            {
+                _stagedSelections.Remove(row.Id);
+            }
+            row.IsStaged = next;
+            NotifyStagingChanged();
+        }
+
+        public void StageAllVisibleOrders()
+        {
+            foreach (OrderRowItem row in Orders.Where(OrdersFilterEngine.Matches))
+            {
+                _stagedSelections[row.Id] = new StagedOrderSnapshot
+                {
+                    OrderId = row.Id,
+                    OrderCode = row.Code,
+                    CheckedRevision = row.Revision,
+                    CheckedFileVersion = row.FileVersion,
+                };
+                row.IsStaged = true;
+            }
+            NotifyStagingChanged();
+        }
+
+        public void UnstageOrder(long orderId)
+        {
+            if (!_stagedSelections.Remove(orderId))
+            {
+                return;
+            }
+            foreach (OrderRowItem row in Orders)
+            {
+                if (row.Id == orderId)
+                {
+                    row.IsStaged = false;
+                }
+            }
+            NotifyStagingChanged();
+        }
+
+        public void ClearStagedSelections()
+        {
+            if (_stagedSelections.Count == 0)
+            {
+                return;
+            }
+            _stagedSelections.Clear();
+            foreach (OrderRowItem row in Orders)
+            {
+                row.IsStaged = false;
+            }
+            NotifyStagingChanged();
+        }
+
+        public List<OrderRowItem> GetStagedOrderRows()
+            => Orders.Where(o => _stagedSelections.ContainsKey(o.Id)).ToList();
+
+        public void ExportSelectedOrdersToXlsx(string destinationPath)
+        {
+            List<OrderRowItem> selectedRows = GetStagedOrderRows();
+            if (selectedRows.Count == 0)
+            {
+                return;
+            }
+
+            decimal totalArea = 0m;
+            foreach (OrderRowItem row in selectedRows)
+            {
+                totalArea += row.AreaM2 ?? 0m;
+            }
+
+            DateTimeOffset vnNow = _clock().ToOffset(FilterValueHelper.VietnamOffset);
+            var columns = new[]
+            {
+                new FilteredExportColumn(_loc.Get(LocalizationKeys.ColCode)),
+                new FilteredExportColumn(_loc.Get(LocalizationKeys.ColStatus)),
+                new FilteredExportColumn(_loc.Get(LocalizationKeys.ColFileVersion)),
+                new FilteredExportColumn(_loc.Get(LocalizationKeys.ColReceivedDate)),
+                new FilteredExportColumn(_loc.Get(LocalizationKeys.ColCustomer)),
+                new FilteredExportColumn(_loc.Get(LocalizationKeys.ColPrinter)),
+                new FilteredExportColumn(_loc.Get(LocalizationKeys.ColMaterial)),
+                new FilteredExportColumn(_loc.Get(LocalizationKeys.ColPerformer)),
+                new FilteredExportColumn(_loc.Get(LocalizationKeys.ColAreaM2), isNumeric: true),
+                new FilteredExportColumn(_loc.Get(LocalizationKeys.ColDs918)),
+                new FilteredExportColumn(_loc.Get(LocalizationKeys.ColDs923)),
+                new FilteredExportColumn(_loc.Get(LocalizationKeys.ColSeenAt)),
+                new FilteredExportColumn(_loc.Get(LocalizationKeys.ColAssignee)),
+            };
+
+            var rows = new List<IReadOnlyList<FilteredExportCell>>(selectedRows.Count);
+            foreach (OrderRowItem r in selectedRows)
+            {
+                rows.Add(new[]
+                {
+                    FilteredExportCell.Text(r.Code),
+                    FilteredExportCell.Text(r.StatusText),
+                    FilteredExportCell.Text(r.FileVersionBadge),
+                    FilteredExportCell.Text(r.ReceivedDateText),
+                    FilteredExportCell.Text(r.CustomerName),
+                    FilteredExportCell.Text(r.PrinterDisplay),
+                    FilteredExportCell.Text(r.MaterialDisplay),
+                    FilteredExportCell.Text(r.PerformerDisplay),
+                    FilteredExportCell.Number(r.AreaM2),
+                    FilteredExportCell.Text(r.Ds918Text),
+                    FilteredExportCell.Text(r.Ds923Text),
+                    FilteredExportCell.Text(r.SeenAtText),
+                    FilteredExportCell.Text(r.AssigneeDisplay),
+                });
+            }
+
+            string rowScope = string.Format(
+                CultureInfo.InvariantCulture,
+                _loc.Get(LocalizationKeys.ExportMetaRowScopeManualFormat),
+                selectedRows.Count);
+            var doc = new FilteredExportDocument
+            {
+                Columns = columns,
+                Rows = rows,
+                MetadataRows = new[]
+                {
+                    new KeyValuePair<string, string>(_loc.Get(LocalizationKeys.ExportMetaExportedBy), _currentActor.DisplayName),
+                    new KeyValuePair<string, string>(_loc.Get(LocalizationKeys.ExportMetaExportedAt), vnNow.ToString("dd/MM/yyyy HH:mm", CultureInfo.InvariantCulture)),
+                    new KeyValuePair<string, string>(_loc.Get(LocalizationKeys.ExportMetaSourceTable), _loc.Get(LocalizationKeys.TabOrders)),
+                    new KeyValuePair<string, string>(_loc.Get(LocalizationKeys.ExportMetaServerFilters), BuildServerFilterSummary()),
+                    new KeyValuePair<string, string>(_loc.Get(LocalizationKeys.ExportMetaClientFilters), "-"),
+                    new KeyValuePair<string, string>(_loc.Get(LocalizationKeys.ExportMetaRowScope), rowScope),
+                    new KeyValuePair<string, string>(_loc.Get(LocalizationKeys.ExportMetaTotalAreaM2), totalArea.ToString("0.00", CultureInfo.InvariantCulture)),
+                    new KeyValuePair<string, string>(_loc.Get(LocalizationKeys.ExportMetaTruncatedNote), "-"),
+                },
+            };
+            ClientXlsxExporter.Export(doc, destinationPath);
+            StatusMessage = _loc.Get(LocalizationKeys.MsgExportSuccess);
+        }
+
+        public (List<string> Paths, int SkippedWithoutFile) BuildSelectedSmbPaths()
+        {
+            ClientConfig cfg = _configStore.LoadConfig();
+            var paths = new List<string>();
+            int skipped = 0;
+            foreach (OrderRowItem row in GetStagedOrderRows())
+            {
+                string? relPath;
+                string root;
+                if (row.IsDraft)
+                {
+                    if (string.Equals(row.PathSourceType, "dropzone", StringComparison.Ordinal) &&
+                        !string.IsNullOrWhiteSpace(row.Source.DropzoneRelPath))
+                    {
+                        relPath = row.Source.DropzoneRelPath;
+                        root = cfg.OfficeDropzoneUncRoot;
+                    }
+                    else if (!string.IsNullOrWhiteSpace(row.FileRelPath))
+                    {
+                        relPath = row.FileRelPath;
+                        root = cfg.WorkshopUncRoot;
+                    }
+                    else
+                    {
+                        skipped++;
+                        continue;
+                    }
+                }
+                else
+                {
+                    if (string.IsNullOrWhiteSpace(row.FileRelPath))
+                    {
+                        skipped++;
+                        continue;
+                    }
+                    relPath = row.FileRelPath;
+                    root = cfg.WorkshopUncRoot;
+                }
+
+                string? unc = LocalSmbProbe.BuildUncPathUnderRoot(root, relPath!);
+                if (!string.IsNullOrWhiteSpace(unc))
+                {
+                    paths.Add(unc!);
+                }
+                else
+                {
+                    skipped++;
+                }
+            }
+            StatusMessage = skipped > 0
+                ? string.Format(CultureInfo.InvariantCulture, _loc.Get(LocalizationKeys.MsgBatchSmbSkippedFormat), paths.Count, skipped)
+                : string.Format(CultureInfo.InvariantCulture, _loc.Get(LocalizationKeys.MsgBatchSmbCopiedFormat), paths.Count);
+            return (paths, skipped);
+        }
+
+        public async Task<BatchActionReport> BatchPublishStagedOrdersAsync(
+            IReadOnlyList<StagedOrderSnapshot>? snapshots = null,
+            CancellationToken ct = default)
+        {
+            return await ExecuteChunkedBatchAsync(
+                snapshots ?? _stagedSelections.Values.ToList(),
+                chunkSize: 20,
+                async (chunk, token) =>
+                {
+                    var req = new BatchRevisionItemsRequest
+                    {
+                        Items = chunk.Select(s => new BatchRevisionItem
+                        {
+                            Id = s.OrderId,
+                            ExpectedRevision = s.CheckedRevision,
+                        }).ToList(),
+                    };
+                    return await _apiClient.BatchPublishOrdersAsync(req, token);
+                },
+                ct);
+        }
+
+        public Task<BatchActionReport> BatchCompleteStagedOrdersAsync(
+            IReadOnlyList<StagedOrderSnapshot>? snapshots = null,
+            string? reasonCode = null,
+            string? reasonText = null,
+            CancellationToken ct = default)
+        {
+            return ExecuteChunkedBatchAsync(
+                snapshots ?? _stagedSelections.Values.ToList(),
+                chunkSize: 50,
+                async (chunk, token) =>
+                {
+                    var req = new BatchCompleteItemsRequest
+                    {
+                        ReasonCode = reasonCode,
+                        ReasonText = reasonText,
+                        Items = chunk.Select(s => new BatchCompleteItem
+                        {
+                            Id = s.OrderId,
+                            ExpectedRevision = s.CheckedRevision,
+                            ExpectedFileVersion = s.CheckedFileVersion,
+                            ExpectedFileGeneration = s.CheckedManualGeneration,
+                        }).ToList(),
+                    };
+                    return await _apiClient.BatchCompleteOrdersAsync(req, token);
+                },
+                ct);
+        }
+
+        public Task<BatchActionReport> BatchReopenStagedOrdersAsync(
+            IReadOnlyList<StagedOrderSnapshot>? snapshots = null,
+            string? reasonCode = null,
+            string? reasonText = null,
+            CancellationToken ct = default)
+            => ExecuteRevisionBatchAsync(snapshots, reasonCode, reasonText, (req, token) => _apiClient.BatchReopenOrdersAsync(req, token), ct);
+
+        public Task<BatchActionReport> BatchCancelStagedOrdersAsync(
+            IReadOnlyList<StagedOrderSnapshot>? snapshots = null,
+            string? reasonCode = null,
+            string? reasonText = null,
+            CancellationToken ct = default)
+            => ExecuteRevisionBatchAsync(snapshots, reasonCode, reasonText, (req, token) => _apiClient.BatchCancelOrdersAsync(req, token), ct);
+
+        public Task<BatchActionReport> BatchDeleteDraftStagedOrdersAsync(
+            IReadOnlyList<StagedOrderSnapshot>? snapshots = null,
+            CancellationToken ct = default)
+            => ExecuteRevisionBatchAsync(snapshots, null, null, (req, token) => _apiClient.BatchDeleteDraftOrdersAsync(req, token), ct);
+
+        public Task<BatchActionReport> BatchSoftDeleteStagedOrdersAsync(
+            IReadOnlyList<StagedOrderSnapshot>? snapshots = null,
+            string? reasonCode = null,
+            string? reasonText = null,
+            CancellationToken ct = default)
+            => ExecuteRevisionBatchAsync(snapshots, reasonCode, reasonText, (req, token) => _apiClient.BatchSoftDeleteOrdersAsync(req, token), ct);
+
+        public Task<BatchActionReport> BatchChangePrinterStagedOrdersAsync(
+            long printerId,
+            IReadOnlyList<StagedOrderSnapshot>? snapshots = null,
+            string? reasonCode = null,
+            string? reasonText = null,
+            CancellationToken ct = default)
+        {
+            return ExecuteChunkedBatchAsync(
+                snapshots ?? _stagedSelections.Values.ToList(),
+                chunkSize: 50,
+                async (chunk, token) =>
+                {
+                    var req = new BatchChangePrinterRequest
+                    {
+                        PrinterId = printerId,
+                        ReasonCode = reasonCode,
+                        ReasonText = reasonText,
+                        Items = chunk.Select(s => new BatchRevisionItem
+                        {
+                            Id = s.OrderId,
+                            ExpectedRevision = s.CheckedRevision,
+                        }).ToList(),
+                    };
+                    return await _apiClient.BatchChangePrinterOrdersAsync(req, token);
+                },
+                ct);
+        }
+
+        public Task<BatchActionReport> BatchPatchFieldsStagedOrdersAsync(
+            BatchPatchFieldsRequest template,
+            IReadOnlyList<StagedOrderSnapshot>? snapshots = null,
+            CancellationToken ct = default)
+        {
+            return ExecuteChunkedBatchAsync(
+                snapshots ?? _stagedSelections.Values.ToList(),
+                chunkSize: 50,
+                async (chunk, token) =>
+                {
+                    var req = new BatchPatchFieldsRequest
+                    {
+                        DraftOnly = template.DraftOnly,
+                        CustomerName = template.CustomerName,
+                        PerformerUsername = template.PerformerUsername,
+                        PerformerDisplayName = template.PerformerDisplayName,
+                        ReceivedDate = template.ReceivedDate,
+                        PrinterId = template.PrinterId,
+                        MaterialId = template.MaterialId,
+                        PostProcessIds = template.PostProcessIds,
+                        PostProcessMode = template.PostProcessMode,
+                        Notes = template.Notes,
+                        NotesMode = template.NotesMode,
+                        ReasonCode = template.ReasonCode,
+                        ReasonText = template.ReasonText,
+                        Items = chunk.Select(s => new BatchRevisionItem
+                        {
+                            Id = s.OrderId,
+                            ExpectedRevision = s.CheckedRevision,
+                        }).ToList(),
+                    };
+                    return await _apiClient.BatchPatchOrderFieldsAsync(req, token);
+                },
+                ct);
+        }
+
+        public async Task<BatchActionReport> BatchDuplicateStagedOrdersAsync(
+            string? receivedDate,
+            IReadOnlyList<StagedOrderSnapshot>? snapshots = null,
+            CancellationToken ct = default)
+        {
+            List<StagedOrderSnapshot> list = (snapshots ?? _stagedSelections.Values.ToList()).ToList();
+            var report = new BatchActionReport();
+            if (list.Count == 0 || IsSubmittingBatch)
+            {
+                return report;
+            }
+            if (_apiClient.SessionDeploymentId is not Guid deploymentId || string.IsNullOrWhiteSpace(_currentActor.Username))
+            {
+                return report;
+            }
+
+            IsSubmittingBatch = true;
+            try
+            {
+                var createdChunks = new List<DuplicatePendingBatch>();
+                long nowMs = _clock().ToUnixTimeMilliseconds();
+                for (int offset = 0; offset < list.Count; offset += 50)
+                {
+                    List<StagedOrderSnapshot> chunk = list.GetRange(offset, Math.Min(50, list.Count - offset));
+                    string batchOpId = Guid.NewGuid().ToString("D");
+                    var req = new BatchDuplicateItemsRequest
+                    {
+                        BatchOpId = batchOpId,
+                        ReceivedDate = receivedDate,
+                        Items = chunk.Select(s => new BatchDuplicateItem
+                        {
+                            Id = s.OrderId,
+                            ExpectedRevision = s.CheckedRevision,
+                            ClientOpId = Guid.NewGuid().ToString("D"),
+                        }).ToList(),
+                    };
+                    byte[] rawUtf8 = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(req, ApiClient.JsonOptions);
+                    createdChunks.Add(new DuplicatePendingBatch
+                    {
+                        BatchOpId = batchOpId,
+                        CreatedAtMs = nowMs,
+                        PayloadUtf8Base64 = Convert.ToBase64String(rawUtf8),
+                        SourceOrderIds = chunk.Select(s => s.OrderId).ToList(),
+                        Status = DuplicatePendingBatch.StatusPending,
+                    });
+                }
+
+                // Persist atomically + flush to disk BEFORE sending the first HTTP request.
+                List<DuplicatePendingBatch> allPending = _configStore.LoadPendingDuplicateBatches(deploymentId, _currentActor.Username);
+                allPending.AddRange(createdChunks);
+                _configStore.SavePendingDuplicateBatches(deploymentId, _currentActor.Username, allPending);
+                _pendingDuplicateBatches = allPending;
+                NotifyPendingDuplicateChanged();
+
+                foreach (DuplicatePendingBatch pending in createdChunks)
+                {
+                    BatchOrderResponse? resp = await SendPendingDuplicateBatchAsync(deploymentId, pending, ct);
+                    if (resp is not null)
+                    {
+                        report.Succeeded.AddRange(resp.Succeeded);
+                        report.Failed.AddRange(resp.Failed);
+                        foreach (BatchOrderSucceeded ok in resp.Succeeded)
+                        {
+                            if (ok.SourceId.HasValue)
+                            {
+                                _stagedSelections.Remove(ok.SourceId.Value);
+                            }
+                        }
+                    }
+                }
+
+                SyncRowStagedFlags();
+                NotifyStagingChanged();
+                await RefreshAllOrdersTabAsync(ct);
+                report.SummaryText = string.Format(
+                    CultureInfo.InvariantCulture,
+                    _loc.Get(LocalizationKeys.MsgBatchSummaryFormat),
+                    report.Succeeded.Count,
+                    report.Failed.Count);
+                StatusMessage = report.SummaryText;
+                return report;
+            }
+            catch (Exception ex)
+            {
+                StatusMessage = ViewModelHelpers.TranslateException(ex, _loc);
+                return report;
+            }
+            finally
+            {
+                IsSubmittingBatch = false;
+            }
+        }
+
+        public async Task ReconcilePendingDuplicateBatchesAsync(CancellationToken ct = default)
+        {
+            if (_apiClient.SessionDeploymentId is not Guid deploymentId || string.IsNullOrWhiteSpace(_currentActor.Username))
+            {
+                return;
+            }
+            List<DuplicatePendingBatch> loaded = _configStore.LoadPendingDuplicateBatches(deploymentId, _currentActor.Username);
+            _pendingDuplicateBatches = loaded;
+            NotifyPendingDuplicateChanged();
+
+            List<DuplicatePendingBatch> pendingOnly = loaded
+                .Where(b => string.Equals(b.Status, DuplicatePendingBatch.StatusPending, StringComparison.Ordinal))
+                .ToList();
+            if (pendingOnly.Count == 0)
+            {
+                return;
+            }
+
+            StatusMessage = _loc.Get(LocalizationKeys.MsgDuplicatePendingChecking);
+            bool anyResolved = false;
+            foreach (DuplicatePendingBatch batch in pendingOnly)
+            {
+                if (ct.IsCancellationRequested)
+                {
+                    break;
+                }
+                BatchOrderResponse? resp = await SendPendingDuplicateBatchAsync(deploymentId, batch, ct);
+                if (resp is not null)
+                {
+                    anyResolved = true;
+                    foreach (BatchOrderSucceeded ok in resp.Succeeded)
+                    {
+                        if (ok.SourceId.HasValue)
+                        {
+                            _stagedSelections.Remove(ok.SourceId.Value);
+                        }
+                    }
+                }
+            }
+            if (anyResolved)
+            {
+                SyncRowStagedFlags();
+                NotifyStagingChanged();
+                await RefreshAllOrdersTabAsync(ct);
+            }
+        }
+
+        public void AcknowledgeUncertainDuplicateBatch(string batchOpId)
+        {
+            if (_apiClient.SessionDeploymentId is not Guid deploymentId || string.IsNullOrWhiteSpace(_currentActor.Username))
+            {
+                return;
+            }
+            List<DuplicatePendingBatch> current = _configStore.LoadPendingDuplicateBatches(deploymentId, _currentActor.Username);
+            if (current.RemoveAll(b => string.Equals(b.BatchOpId, batchOpId, StringComparison.Ordinal)) > 0)
+            {
+                _configStore.SavePendingDuplicateBatches(deploymentId, _currentActor.Username, current);
+                _pendingDuplicateBatches = current;
+                NotifyPendingDuplicateChanged();
+            }
+        }
+
+        private async Task<BatchOrderResponse?> SendPendingDuplicateBatchAsync(
+            Guid deploymentId,
+            DuplicatePendingBatch batch,
+            CancellationToken ct)
+        {
+            byte[] rawUtf8 = Convert.FromBase64String(batch.PayloadUtf8Base64);
+            try
+            {
+                BatchOrderResponse resp = await _apiClient.BatchDuplicateOrdersRawAsync(rawUtf8, ct);
+                RemovePendingDuplicateBatch(deploymentId, batch.BatchOpId);
+                return resp;
+            }
+            catch (ApiException apiEx) when (
+                apiEx.StatusCode == System.Net.HttpStatusCode.BadRequest ||
+                (int)apiEx.StatusCode == 422)
+            {
+                RemovePendingDuplicateBatch(deploymentId, batch.BatchOpId);
+                StatusMessage = ViewModelHelpers.TranslateException(apiEx, _loc);
+                return null;
+            }
+            catch (ApiException apiEx) when (
+                apiEx.StatusCode == System.Net.HttpStatusCode.Conflict &&
+                (string.Equals(apiEx.ErrorCode, "batch_payload_mismatch", StringComparison.Ordinal) ||
+                 string.Equals(apiEx.ErrorCode, "deployment_mismatch", StringComparison.Ordinal)))
+            {
+                List<DuplicatePendingBatch> current = _configStore.LoadPendingDuplicateBatches(deploymentId, _currentActor.Username);
+                DuplicatePendingBatch? target = current.FirstOrDefault(b => string.Equals(b.BatchOpId, batch.BatchOpId, StringComparison.Ordinal));
+                if (target is not null)
+                {
+                    target.Status = DuplicatePendingBatch.StatusUncertain;
+                    target.LastError = ViewModelHelpers.TranslateException(apiEx, _loc);
+                    _configStore.SavePendingDuplicateBatches(deploymentId, _currentActor.Username, current);
+                    _pendingDuplicateBatches = current;
+                    NotifyPendingDuplicateChanged();
+                }
+                StatusMessage = _loc.Get(LocalizationKeys.MsgDuplicatePendingUncertain);
+                return null;
+            }
+            catch (Exception ex) when (ApiClient.IsTransientNetworkOrGatewayError(ex))
+            {
+                List<DuplicatePendingBatch> current = _configStore.LoadPendingDuplicateBatches(deploymentId, _currentActor.Username);
+                DuplicatePendingBatch? target = current.FirstOrDefault(b => string.Equals(b.BatchOpId, batch.BatchOpId, StringComparison.Ordinal));
+                if (target is not null)
+                {
+                    target.RetryCount++;
+                    target.LastError = ViewModelHelpers.TranslateException(ex, _loc);
+                    _configStore.SavePendingDuplicateBatches(deploymentId, _currentActor.Username, current);
+                    _pendingDuplicateBatches = current;
+                    NotifyPendingDuplicateChanged();
+                }
+                return null;
+            }
+        }
+
+        private void RemovePendingDuplicateBatch(Guid deploymentId, string batchOpId)
+        {
+            List<DuplicatePendingBatch> current = _configStore.LoadPendingDuplicateBatches(deploymentId, _currentActor.Username);
+            if (current.RemoveAll(b => string.Equals(b.BatchOpId, batchOpId, StringComparison.Ordinal)) > 0)
+            {
+                _configStore.SavePendingDuplicateBatches(deploymentId, _currentActor.Username, current);
+                _pendingDuplicateBatches = current;
+                NotifyPendingDuplicateChanged();
+            }
+        }
+
+        private Task<BatchActionReport> ExecuteRevisionBatchAsync(
+            IReadOnlyList<StagedOrderSnapshot>? snapshots,
+            string? reasonCode,
+            string? reasonText,
+            Func<BatchRevisionItemsRequest, CancellationToken, Task<BatchOrderResponse>> sender,
+            CancellationToken ct)
+        {
+            return ExecuteChunkedBatchAsync(
+                snapshots ?? _stagedSelections.Values.ToList(),
+                chunkSize: 50,
+                (chunk, token) =>
+                {
+                    var req = new BatchRevisionItemsRequest
+                    {
+                        ReasonCode = reasonCode,
+                        ReasonText = reasonText,
+                        Items = chunk.Select(s => new BatchRevisionItem
+                        {
+                            Id = s.OrderId,
+                            ExpectedRevision = s.CheckedRevision,
+                        }).ToList(),
+                    };
+                    return sender(req, token);
+                },
+                ct);
+        }
+
+        private async Task<BatchActionReport> ExecuteChunkedBatchAsync(
+            IReadOnlyList<StagedOrderSnapshot> snapshots,
+            int chunkSize,
+            Func<List<StagedOrderSnapshot>, CancellationToken, Task<BatchOrderResponse>> sender,
+            CancellationToken ct)
+        {
+            var report = new BatchActionReport();
+            if (snapshots.Count == 0 || IsSubmittingBatch)
+            {
+                return report;
+            }
+            IsSubmittingBatch = true;
+            try
+            {
+                for (int offset = 0; offset < snapshots.Count; offset += chunkSize)
+                {
+                    int take = Math.Min(chunkSize, snapshots.Count - offset);
+                    var chunk = new List<StagedOrderSnapshot>(take);
+                    for (int i = 0; i < take; i++)
+                    {
+                        chunk.Add(snapshots[offset + i]);
+                    }
+                    BatchOrderResponse resp = await sender(chunk, ct);
+                    report.Succeeded.AddRange(resp.Succeeded);
+                    report.Failed.AddRange(resp.Failed);
+                    if (resp.UnprocessedIds is not null)
+                    {
+                        report.UnprocessedIds.AddRange(resp.UnprocessedIds);
+                    }
+                    foreach (BatchOrderSucceeded ok in resp.Succeeded)
+                    {
+                        _stagedSelections.Remove(ok.Id);
+                    }
+                }
+                SyncRowStagedFlags();
+                NotifyStagingChanged();
+                await RefreshAllOrdersTabAsync(ct);
+                report.SummaryText = string.Format(
+                    CultureInfo.InvariantCulture,
+                    _loc.Get(LocalizationKeys.MsgBatchSummaryFormat),
+                    report.Succeeded.Count,
+                    report.Failed.Count);
+                if (report.UnprocessedIds.Count > 0)
+                {
+                    report.SummaryText += " " + string.Format(
+                        CultureInfo.InvariantCulture,
+                        _loc.Get(LocalizationKeys.MsgBatchUnprocessedFormat),
+                        report.UnprocessedIds.Count);
+                }
+                StatusMessage = report.SummaryText;
+                return report;
+            }
+            catch (Exception ex)
+            {
+                StatusMessage = ViewModelHelpers.TranslateException(ex, _loc);
+                return report;
+            }
+            finally
+            {
+                IsSubmittingBatch = false;
+            }
+        }
+
+        private async Task CatchUpAlertsAsync(long afterEventId, long throughEventId, CancellationToken ct)
+        {
+            try
+            {
+                long cursor = afterEventId;
+                while (cursor < throughEventId && !ct.IsCancellationRequested)
+                {
+                    OrderListResponse page = await _apiClient.ListOrdersAsync(new OrderListQuery
+                    {
+                        Limit = 1,
+                        AlertAfterEventId = cursor,
+                        AlertThroughEventId = throughEventId,
+                    }, ct);
+                    if (page.AlertEvents is not null)
+                    {
+                        foreach (OrderAlertEventRecord ev in page.AlertEvents)
+                        {
+                            string key = $"{ev.EventId}:{ev.AlertKind}";
+                            if (_seenAlertKeys.Add(key) &&
+                                string.Equals(ev.AlertKind, "offline_conflict", StringComparison.Ordinal))
+                            {
+                                _conflictAlertOrderIds.Add(ev.OrderId);
+                                UrgentAlertArrived?.Invoke(this, _loc.Get(LocalizationKeys.AlertKindKey("offline_conflict")));
+                            }
+                        }
+                    }
+                    if (page.AlertHasMore == true && page.AlertCursor is long next && next > cursor && next < throughEventId)
+                    {
+                        cursor = next;
+                    }
+                    else
+                    {
+                        _alertHighWaterEventId = throughEventId;
+                        break;
+                    }
+                }
+            }
+            catch
+            {
+                // Preserve previous _alertHighWaterEventId if catch-up is interrupted.
+            }
+        }
+
+        private void SyncRowStagedFlags()
+        {
+            foreach (OrderRowItem row in Orders)
+            {
+                row.IsStaged = _stagedSelections.ContainsKey(row.Id);
+            }
+        }
+
+        private void NotifyStagingChanged()
+        {
+            OnPropertyChanged(nameof(StagedCount));
+            OnPropertyChanged(nameof(HiddenStagedCount));
+            OnPropertyChanged(nameof(HasStagedSelections));
+        }
+
+        private void NotifyPendingDuplicateChanged()
+        {
+            OnPropertyChanged(nameof(PendingDuplicateBatches));
+            OnPropertyChanged(nameof(HasPendingDuplicateBatches));
+            OnPropertyChanged(nameof(HasUncertainDuplicateBatches));
         }
 
         private void OnOrdersCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)

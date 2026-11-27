@@ -69,6 +69,9 @@ namespace PrintWork.Core.Services
         [JsonPropertyName("expected_file_version")]
         public int ExpectedFileVersion { get; set; }
 
+        [JsonPropertyName("expected_file_generation")]
+        public string? ExpectedFileGeneration { get; set; }
+
         [JsonPropertyName("client_completed_at_ms")]
         public long ClientCompletedAtMs { get; set; }
 
@@ -83,5 +86,32 @@ namespace PrintWork.Core.Services
 
         [JsonPropertyName("last_error")]
         public string? LastError { get; set; }
+    }
+
+    public sealed class DuplicatePendingBatch
+    {
+        public const string StatusPending = "pending";
+        public const string StatusUncertain = "uncertain";
+
+        [JsonPropertyName("batch_op_id")]
+        public string BatchOpId { get; set; } = string.Empty;
+
+        [JsonPropertyName("created_at_ms")]
+        public long CreatedAtMs { get; set; }
+
+        [JsonPropertyName("payload_utf8_base64")]
+        public string PayloadUtf8Base64 { get; set; } = string.Empty;
+
+        [JsonPropertyName("source_order_ids")]
+        public List<long> SourceOrderIds { get; set; } = new();
+
+        [JsonPropertyName("status")]
+        public string Status { get; set; } = StatusPending;
+
+        [JsonPropertyName("last_error")]
+        public string? LastError { get; set; }
+
+        [JsonPropertyName("retry_count")]
+        public int RetryCount { get; set; }
     }
 }

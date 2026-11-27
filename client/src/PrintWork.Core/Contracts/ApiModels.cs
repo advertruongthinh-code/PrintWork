@@ -622,6 +622,30 @@ namespace PrintWork.Core.Contracts
 
         [JsonPropertyName("next_cursor")]
         public string? NextCursor { get; set; }
+
+        [JsonPropertyName("alert_events")]
+        public List<OrderAlertEventRecord>? AlertEvents { get; set; }
+
+        [JsonPropertyName("alert_cursor")]
+        public long? AlertCursor { get; set; }
+
+        [JsonPropertyName("alert_has_more")]
+        public bool? AlertHasMore { get; set; }
+    }
+
+    public sealed class OrderAlertEventRecord
+    {
+        [JsonPropertyName("event_id")]
+        public long EventId { get; set; }
+
+        [JsonPropertyName("order_id")]
+        public long OrderId { get; set; }
+
+        [JsonPropertyName("alert_kind")]
+        public string AlertKind { get; set; } = string.Empty;
+
+        [JsonPropertyName("file_version")]
+        public int? FileVersion { get; set; }
     }
 
     public sealed class OrderFileVersionRecord
@@ -931,6 +955,255 @@ namespace PrintWork.Core.Contracts
 
         [JsonPropertyName("q")]
         public string? Q { get; set; }
+
+        [JsonPropertyName("alert_after_event_id")]
+        public long? AlertAfterEventId { get; set; }
+
+        [JsonPropertyName("alert_through_event_id")]
+        public long? AlertThroughEventId { get; set; }
+    }
+
+    public sealed class BatchRevisionItem
+    {
+        [JsonPropertyName("id")]
+        public long Id { get; set; }
+
+        [JsonPropertyName("expected_revision")]
+        public long ExpectedRevision { get; set; }
+    }
+
+    public sealed class BatchCompleteItem
+    {
+        [JsonPropertyName("id")]
+        public long Id { get; set; }
+
+        [JsonPropertyName("expected_revision")]
+        public long ExpectedRevision { get; set; }
+
+        [JsonPropertyName("expected_file_version")]
+        public int? ExpectedFileVersion { get; set; }
+
+        [JsonPropertyName("expected_file_generation")]
+        public string? ExpectedFileGeneration { get; set; }
+
+        [JsonPropertyName("client_op_id")]
+        public string? ClientOpId { get; set; }
+
+        [JsonPropertyName("client_completed_at_ms")]
+        public long? ClientCompletedAtMs { get; set; }
+    }
+
+    public sealed class BatchDuplicateItem
+    {
+        [JsonPropertyName("id")]
+        public long Id { get; set; }
+
+        [JsonPropertyName("expected_revision")]
+        public long ExpectedRevision { get; set; }
+
+        [JsonPropertyName("client_op_id")]
+        public string ClientOpId { get; set; } = string.Empty;
+    }
+
+    public sealed class BatchRevisionItemsRequest
+    {
+        [JsonPropertyName("items")]
+        public List<BatchRevisionItem> Items { get; set; } = new();
+
+        [JsonPropertyName("reason_code")]
+        public string? ReasonCode { get; set; }
+
+        [JsonPropertyName("reason_text")]
+        public string? ReasonText { get; set; }
+    }
+
+    public sealed class BatchCompleteItemsRequest
+    {
+        [JsonPropertyName("items")]
+        public List<BatchCompleteItem> Items { get; set; } = new();
+
+        [JsonPropertyName("reason_code")]
+        public string? ReasonCode { get; set; }
+
+        [JsonPropertyName("reason_text")]
+        public string? ReasonText { get; set; }
+    }
+
+    public sealed class BatchDuplicateItemsRequest
+    {
+        [JsonPropertyName("batch_op_id")]
+        public string BatchOpId { get; set; } = string.Empty;
+
+        [JsonPropertyName("received_date")]
+        public string? ReceivedDate { get; set; }
+
+        [JsonPropertyName("items")]
+        public List<BatchDuplicateItem> Items { get; set; } = new();
+    }
+
+    public sealed class BatchChangePrinterRequest
+    {
+        [JsonPropertyName("printer_id")]
+        public long PrinterId { get; set; }
+
+        [JsonPropertyName("items")]
+        public List<BatchRevisionItem> Items { get; set; } = new();
+
+        [JsonPropertyName("reason_code")]
+        public string? ReasonCode { get; set; }
+
+        [JsonPropertyName("reason_text")]
+        public string? ReasonText { get; set; }
+    }
+
+    public sealed class BatchPatchFieldsRequest
+    {
+        [JsonPropertyName("items")]
+        public List<BatchRevisionItem> Items { get; set; } = new();
+
+        [JsonPropertyName("draft_only")]
+        public bool DraftOnly { get; set; }
+
+        [JsonPropertyName("customer_name")]
+        public string? CustomerName { get; set; }
+
+        [JsonPropertyName("performer_username")]
+        public string? PerformerUsername { get; set; }
+
+        [JsonPropertyName("performer_display_name")]
+        public string? PerformerDisplayName { get; set; }
+
+        [JsonPropertyName("received_date")]
+        public string? ReceivedDate { get; set; }
+
+        [JsonPropertyName("printer_id")]
+        public long? PrinterId { get; set; }
+
+        [JsonPropertyName("material_id")]
+        public long? MaterialId { get; set; }
+
+        [JsonPropertyName("post_process_ids")]
+        public List<long>? PostProcessIds { get; set; }
+
+        [JsonPropertyName("post_process_mode")]
+        public string? PostProcessMode { get; set; }
+
+        [JsonPropertyName("notes")]
+        public string? Notes { get; set; }
+
+        [JsonPropertyName("notes_mode")]
+        public string? NotesMode { get; set; }
+
+        [JsonPropertyName("reason_code")]
+        public string? ReasonCode { get; set; }
+
+        [JsonPropertyName("reason_text")]
+        public string? ReasonText { get; set; }
+    }
+
+    public sealed class BatchConflictInfo
+    {
+        [JsonPropertyName("current_revision")]
+        public long? CurrentRevision { get; set; }
+
+        [JsonPropertyName("current_file_version")]
+        public int? CurrentFileVersion { get; set; }
+
+        [JsonPropertyName("current_status")]
+        public string? CurrentStatus { get; set; }
+    }
+
+    public sealed class BatchOrderSucceeded
+    {
+        [JsonPropertyName("id")]
+        public long Id { get; set; }
+
+        [JsonPropertyName("code")]
+        public string Code { get; set; } = string.Empty;
+
+        [JsonPropertyName("revision")]
+        public long Revision { get; set; }
+
+        [JsonPropertyName("status")]
+        public string Status { get; set; } = string.Empty;
+
+        [JsonPropertyName("file_version")]
+        public int FileVersion { get; set; }
+
+        [JsonPropertyName("source_id")]
+        public long? SourceId { get; set; }
+
+        [JsonPropertyName("client_op_id")]
+        public string? ClientOpId { get; set; }
+    }
+
+    public sealed class BatchOrderFailed
+    {
+        [JsonPropertyName("id")]
+        public long Id { get; set; }
+
+        [JsonPropertyName("code")]
+        public string? Code { get; set; }
+
+        [JsonPropertyName("status_code")]
+        public int StatusCode { get; set; }
+
+        [JsonPropertyName("error_code")]
+        public string ErrorCode { get; set; } = string.Empty;
+
+        [JsonPropertyName("message")]
+        public string Message { get; set; } = string.Empty;
+
+        [JsonPropertyName("client_op_id")]
+        public string? ClientOpId { get; set; }
+
+        [JsonPropertyName("conflict")]
+        public BatchConflictInfo? Conflict { get; set; }
+    }
+
+    public sealed class BatchOrderResponse
+    {
+        [JsonPropertyName("succeeded")]
+        public List<BatchOrderSucceeded> Succeeded { get; set; } = new();
+
+        [JsonPropertyName("failed")]
+        public List<BatchOrderFailed> Failed { get; set; } = new();
+
+        [JsonPropertyName("unprocessed_ids")]
+        public List<long>? UnprocessedIds { get; set; }
+    }
+
+    public sealed class BatchRevokeSessionsRequest
+    {
+        [JsonPropertyName("session_ids")]
+        public List<long> SessionIds { get; set; } = new();
+    }
+
+    public sealed class BatchRevokeSessionOutcome
+    {
+        [JsonPropertyName("session_id")]
+        public long SessionId { get; set; }
+
+        [JsonPropertyName("outcome")]
+        public string Outcome { get; set; } = string.Empty;
+    }
+
+    public sealed class BatchRevokeSessionFailed
+    {
+        [JsonPropertyName("session_id")]
+        public long SessionId { get; set; }
+
+        [JsonPropertyName("status_code")]
+        public int StatusCode { get; set; }
+    }
+
+    public sealed class BatchRevokeSessionsResponse
+    {
+        [JsonPropertyName("succeeded")]
+        public List<BatchRevokeSessionOutcome> Succeeded { get; set; } = new();
+
+        [JsonPropertyName("failed")]
+        public List<BatchRevokeSessionFailed> Failed { get; set; } = new();
     }
 
     public sealed class MonthlyReportRecord
@@ -1279,6 +1552,15 @@ namespace PrintWork.Core.Contracts
 
         [JsonPropertyName("order_id")]
         public long? OrderId { get; set; }
+
+        [JsonPropertyName("order_ids")]
+        public List<long>? OrderIds { get; set; }
+
+        [JsonPropertyName("event_id")]
+        public long? EventId { get; set; }
+
+        [JsonPropertyName("alert_through_event_id")]
+        public long? AlertThroughEventId { get; set; }
 
         [JsonPropertyName("target_username")]
         public string? TargetUsername { get; set; }

@@ -39,8 +39,26 @@ namespace PrintWork.Core.ViewModels
         Conflict = 5,
     }
 
-    public sealed class OrderRowItem
+    public sealed class StagedOrderSnapshot
     {
+        public long OrderId { get; set; }
+        public string OrderCode { get; set; } = string.Empty;
+        public long CheckedRevision { get; set; }
+        public int CheckedFileVersion { get; set; }
+        public string? CheckedManualGeneration { get; set; }
+    }
+
+    public sealed class BatchActionReport
+    {
+        public List<BatchOrderSucceeded> Succeeded { get; set; } = new();
+        public List<BatchOrderFailed> Failed { get; set; } = new();
+        public List<long> UnprocessedIds { get; set; } = new();
+        public string SummaryText { get; set; } = string.Empty;
+    }
+
+    public sealed class OrderRowItem : ObservableObject
+    {
+        private bool _isStaged;
         private static readonly Regex ManagedFilePrefixRegex = new(
             @"^PW-\d{4}-\d{6}_v(\d+)_(.+)$",
             RegexOptions.Compiled | RegexOptions.CultureInvariant);
@@ -193,6 +211,11 @@ namespace PrintWork.Core.ViewModels
         public bool IsPending { get; }
         public bool IsDone { get; }
         public bool IsAlertHighlighted { get; }
+        public bool IsStaged
+        {
+            get => _isStaged;
+            set => SetProperty(ref _isStaged, value);
+        }
         public long Revision { get; }
         public int FileVersion { get; }
         public string? FileRelPath { get; }

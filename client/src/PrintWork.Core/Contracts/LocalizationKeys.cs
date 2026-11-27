@@ -308,6 +308,15 @@ namespace PrintWork.Core.Contracts
         public const string TrayExit = "Tray_Exit";
         public const string TrayUrgentTitle = "Tray_UrgentTitle";
         public const string TraySessionRevoked = "Tray_SessionRevoked";
+
+        public const string ExportMetaRowScopeManualFormat = "ExportMeta_RowScopeManualFormat";
+        public const string MsgBatchSummaryFormat = "Msg_BatchSummaryFormat";
+        public const string MsgBatchSmbCopiedFormat = "Msg_BatchSmbCopiedFormat";
+        public const string MsgBatchSmbSkippedFormat = "Msg_BatchSmbSkippedFormat";
+        public const string MsgDuplicatePendingChecking = "Msg_DuplicatePendingChecking";
+        public const string MsgDuplicatePendingUncertain = "Msg_DuplicatePendingUncertain";
+        public const string MsgBatchUnprocessedFormat = "Msg_BatchUnprocessedFormat";
+        public const string MsgStagedMissingPrunedFormat = "Msg_StagedMissingPrunedFormat";
         public const string ConnLiveSse = "Conn_LiveSse";
         public const string ConnLiveWs = "Conn_LiveWs";
         public const string ConnFallbackPoll = "Conn_FallbackPoll";
