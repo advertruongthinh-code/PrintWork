@@ -208,6 +208,19 @@ namespace PrintWork.Desktop
                 ThemeManager.ApplyTheme(ThemeMode.Light);
                 PumpUi();
                 SaveWindowPng(wsWin, Path.Combine(outDir, "workshop-1366-light.png"));
+
+                wsWin.Width = 1260;
+                wsWin.Height = 720;
+                wsVm.IsTableView = true;
+                PumpUi();
+                WaitMsWithPump(120);
+                SaveWindowPng(wsWin, Path.Combine(outDir, "workshop-table-light.png"));
+
+                ThemeManager.ApplyTheme(ThemeMode.Dark);
+                PumpUi();
+                SaveWindowPng(wsWin, Path.Combine(outDir, "workshop-table-dark.png"));
+
+                wsVm.IsCardView = true;
                 wsWin.Close();
                 return 0;
             }

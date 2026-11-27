@@ -860,5 +860,63 @@ namespace PrintWork.Core.Tests
             Assert.False(vm.Detail.HasOrder);
             Assert.Empty(vm.Orders);
         }
+
+        [Fact]
+        public async Task Wave4_WorkshopViewMode_HeaderSuffix_SharedFilterSort_And_OrderRowItemProjection()
+        {
+            using var tmp = new TempDirScope();
+            var store = new LocalConfigStore(tmp.Path);
+            var loc = new TestLocalizationProvider();
+            var smb = new StubSmbProbe();
+
+            const string ppJson = "{\"items\":[" +
+                "{\"id\":1,\"name\":\"Can mang\",\"active\":true,\"sort_order\":1}," +
+                "{\"id\":2,\"name\":\"Cat CNC\",\"active\":true,\"sort_order\":2}," +
+                "{\"id\":3,\"name\":\"Dong khoen\",\"active\":true,\"sort_order\":3}" +
+                "]}";
+            const string ordersJson = "{\"items\":[" +
+                "{\"id\":1,\"code\":\"PW-2026-000001\",\"customer_name\":\"A\",\"status\":\"pending\",\"published_at\":1700000000000,\"area_mm2\":1000000,\"file_rel_path\":\"2026-11-27/PW-2026-000001_v2_banner.tif\",\"post_process_ids\":[1,2,3],\"nas_status\":{\"ds923\":\"ready\",\"ds918\":\"ready\"}}," +
+                "{\"id\":2,\"code\":\"PW-2026-000002\",\"customer_name\":\"B\",\"status\":\"pending\",\"published_at\":1700000000000,\"area_mm2\":3000000,\"file_rel_path\":\"2026-11-27/poster.pdf\",\"post_process_ids\":[1],\"nas_status\":{\"ds923\":\"ready\",\"ds918\":\"ready\"}}" +
+                "],\"next_cursor\":null}";
+
+            using var handler = new StubHttpHandler((req, _) =>
+            {
+                string path = req.RequestUri!.AbsolutePath;
+                if (path == "/api/catalogs/post-processes")
+                {
+                    return StubHttpHandler.JsonResponse(HttpStatusCode.OK, ppJson);
+                }
+                if (path == "/api/orders")
+                {
+                    return StubHttpHandler.JsonResponse(HttpStatusCode.OK, ordersJson);
+                }
+                return StubHttpHandler.JsonResponse(HttpStatusCode.OK, "{\"items\":[]}");
+            });
+
+            using var api = new ApiClient(store, "1.0.0", handler);
+            var ws = new WorkshopShellViewModel(api, store, smb, loc);
+            await ws.InitializeAsync(new ActorInfo { Username = "tho01", DisplayName = "Tho 01", RoleCode = "operator" });
+
+            Assert.True(ws.IsCardView);
+            Assert.Contains(loc.Get(LocalizationKeys.WorkshopViewCards), ws.HeaderTitle);
+
+            OrderRowItem first = ws.Orders[0];
+            Assert.True(first.HasManagedFilePrefix);
+            Assert.Equal("PW", first.FilePrefixChip);
+            Assert.Equal("v2", first.FileVersionChip);
+            Assert.Equal("banner.tif", first.CleanFileName);
+            Assert.Equal(2, first.PostProcessChips.Count);
+            Assert.Equal("+1", first.ExtraPostProcessBadge);
+
+            ws.SetSortCriteria("AreaM2", descending: true);
+            var sorted = ws.GetFilteredAndSortedOrders();
+            Assert.Equal(2, sorted.Count);
+            Assert.Equal(2L, sorted[0].Id);
+            Assert.Equal(1L, sorted[1].Id);
+
+            ws.IsTableView = true;
+            Assert.Equal(WorkshopViewMode.Table, store.LoadUiPreferences().WorkshopViewMode);
+            Assert.Contains(loc.Get(LocalizationKeys.WorkshopViewTable), ws.HeaderTitle);
+        }
     }
 }

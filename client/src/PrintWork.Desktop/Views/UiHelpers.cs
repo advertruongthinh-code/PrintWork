@@ -52,6 +52,29 @@ namespace PrintWork.Desktop.Views
 
         public static string GetKey(DependencyObject obj) => (string)(obj.GetValue(KeyProperty) ?? string.Empty);
         public static void SetKey(DependencyObject obj, string value) => obj.SetValue(KeyProperty, value ?? string.Empty);
+
+        public static void ApplyTablePresentation(
+            DataGrid grid,
+            bool showHorizontal,
+            bool showVertical,
+            RowAlternationMode alternation,
+            int frozenColumnCount)
+        {
+            if (grid is null)
+            {
+                return;
+            }
+            grid.GridLinesVisibility = (showHorizontal, showVertical) switch
+            {
+                (true, true) => DataGridGridLinesVisibility.All,
+                (true, false) => DataGridGridLinesVisibility.Horizontal,
+                (false, true) => DataGridGridLinesVisibility.Vertical,
+                (false, false) => DataGridGridLinesVisibility.None,
+            };
+            grid.AlternationCount = alternation == RowAlternationMode.Zebra ? 2 : 1;
+            int maxFrozen = Math.Max(0, Math.Min(3, Math.Max(0, grid.Columns.Count - 1)));
+            grid.FrozenColumnCount = Math.Max(0, Math.Min(maxFrozen, frozenColumnCount));
+        }
     }
 
     public static class WindowWorkAreaHelper

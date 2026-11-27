@@ -16,6 +16,7 @@
     <!-- Extended Notion Semantic Surface & Chip Tokens -->
     <Color x:Key="HoverSurface">#2C2C2C</Color>
     <Color x:Key="SelectedRowBg">#223244</Color>
+    <Color x:Key="TableZebraRowBg">#242424</Color>
     <Color x:Key="BorderSubtle">#2D2D2D</Color>
     <Color x:Key="DropzoneBg">#232528</Color>
     <Color x:Key="KpiSurface">#222222</Color>
@@ -60,6 +61,7 @@
 
     <SolidColorBrush x:Key="HoverSurfaceBrush" Color="{StaticResource HoverSurface}" />
     <SolidColorBrush x:Key="SelectedRowBgBrush" Color="{StaticResource SelectedRowBg}" />
+    <SolidColorBrush x:Key="TableZebraRowBgBrush" Color="{StaticResource TableZebraRowBg}" />
     <SolidColorBrush x:Key="BorderSubtleBrush" Color="{StaticResource BorderSubtle}" />
     <SolidColorBrush x:Key="DropzoneBgBrush" Color="{StaticResource DropzoneBg}" />
     <SolidColorBrush x:Key="KpiSurfaceBrush" Color="{StaticResource KpiSurface}" />

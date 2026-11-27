@@ -24,6 +24,20 @@ namespace PrintWork.Core.Services
         Content = 1,
     }
 
+    [JsonConverter(typeof(JsonStringEnumConverter))]
+    public enum RowAlternationMode
+    {
+        None = 0,
+        Zebra = 1,
+    }
+
+    [JsonConverter(typeof(JsonStringEnumConverter))]
+    public enum WorkshopViewMode
+    {
+        Cards = 0,
+        Table = 1,
+    }
+
     public static class ThemePolicy
     {
         public static bool IsAutoThemeSupported(Version osVersion)
@@ -87,6 +101,11 @@ namespace PrintWork.Core.Services
         public int ColumnLayoutSchemaVersion { get; set; }
         public Dictionary<string, ColumnLayoutEntry> ColumnLayouts { get; set; } = new();
         public List<RecentPerformerEntry> RecentPerformers { get; set; } = new();
+        public bool ShowHorizontalGridLines { get; set; } = true;
+        public bool ShowVerticalGridLines { get; set; }
+        public RowAlternationMode RowAlternationMode { get; set; } = RowAlternationMode.Zebra;
+        public int FrozenColumnCount { get; set; } = 2;
+        public WorkshopViewMode WorkshopViewMode { get; set; } = WorkshopViewMode.Cards;
     }
 
     public sealed class ColumnLayoutEntry
@@ -254,6 +273,7 @@ namespace PrintWork.Core.Services
             prefs.ColumnWidths ??= new Dictionary<string, double>();
             prefs.ColumnLayouts ??= new Dictionary<string, ColumnLayoutEntry>();
             prefs.RecentPerformers ??= new List<RecentPerformerEntry>();
+            prefs.FrozenColumnCount = Math.Max(0, Math.Min(3, prefs.FrozenColumnCount));
             return prefs;
         }
 
@@ -265,6 +285,7 @@ namespace PrintWork.Core.Services
             prefs.ColumnWidths ??= new Dictionary<string, double>();
             prefs.ColumnLayouts ??= new Dictionary<string, ColumnLayoutEntry>();
             prefs.RecentPerformers ??= new List<RecentPerformerEntry>();
+            prefs.FrozenColumnCount = Math.Max(0, Math.Min(3, prefs.FrozenColumnCount));
             if (prefs.RecentPerformers.Count > 30)
             {
                 prefs.RecentPerformers = prefs.RecentPerformers.GetRange(0, 30);

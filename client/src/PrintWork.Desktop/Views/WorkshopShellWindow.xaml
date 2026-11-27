@@ -194,8 +194,35 @@
                 </Border>
             </Grid>
 
-            <!-- Single-Row Quick Search & Color-Coded Status Filter Chips -->
+            <!-- Single-Row Quick Search, Color-Coded Status Filter Chips & View Mode Switch -->
             <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+                <Border DockPanel.Dock="Right"
+                        Background="{DynamicResource StubSurfaceBrush}"
+                        BorderBrush="{DynamicResource RuleBorderBrush}"
+                        BorderThickness="1"
+                        CornerRadius="8"
+                        Padding="2"
+                        VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal">
+                        <RadioButton x:Name="CardsViewRadio"
+                                     Style="{StaticResource ThemePillRadioButton}"
+                                     GroupName="WorkshopViewModeGroup"
+                                     IsChecked="{Binding IsCardView, Mode=TwoWay}"
+                                     Content="{res:Loc Key=Workshop_ViewCards}"
+                                     MinHeight="26"
+                                     Padding="10,4"
+                                     FontSize="11.5"
+                                     Margin="0,0,2,0" />
+                        <RadioButton x:Name="TableViewRadio"
+                                     Style="{StaticResource ThemePillRadioButton}"
+                                     GroupName="WorkshopViewModeGroup"
+                                     IsChecked="{Binding IsTableView, Mode=TwoWay}"
+                                     Content="{res:Loc Key=Workshop_ViewTable}"
+                                     MinHeight="26"
+                                     Padding="10,4"
+                                     FontSize="11.5" />
+                    </StackPanel>
+                </Border>
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                     <hc:SearchBar x:Name="WorkshopQuickSearchBar"
                                   Width="245"
@@ -252,18 +279,22 @@
                     <ColumnDefinition x:Name="DetailColumn" Width="365" />
                 </Grid.ColumnDefinitions>
 
-                <!-- Main Orders Grid + ActiveFilterStrip (Clean Canvas + 3px Semantic Left Row Bars) -->
+                <!-- Main Orders Workspace (Cards Default | Table) + ActiveFilterStrip -->
                 <DockPanel Grid.Column="0">
                     <controls:ActiveFilterStrip x:Name="WorkshopFilterStrip" DockPanel.Dock="Bottom" />
 
-                    <DataGrid x:Name="WorkshopOrdersGrid"
-                              ColumnHeaderStyle="{StaticResource AccessDataGridColumnHeaderStyle}"
-                              ItemsSource="{Binding Orders}"
-                              SelectedItem="{Binding SelectedOrder, Mode=TwoWay}"
-                              RowStyle="{StaticResource AlertOrderRowStyle}"
-                              IsReadOnly="True"
-                              SelectionMode="Single"
-                              SelectionChanged="OnOrderSelectionChanged">
+                    <Grid>
+                        <controls:WorkshopNotionCardGrid x:Name="WorkshopCardGrid" />
+
+                        <DataGrid x:Name="WorkshopOrdersGrid"
+                                  Visibility="Collapsed"
+                                  ColumnHeaderStyle="{StaticResource AccessDataGridColumnHeaderStyle}"
+                                  SelectedItem="{Binding SelectedOrder, Mode=TwoWay}"
+                                  RowStyle="{StaticResource AlertOrderRowStyle}"
+                                  IsReadOnly="True"
+                                  SelectionMode="Single"
+                                  Sorting="OnWorkshopGridSorting"
+                                  SelectionChanged="OnOrderSelectionChanged">
                         <DataGrid.Columns>
                             <DataGridTemplateColumn views:ColumnLayout.Key="Code" Header="{res:Loc Key=Col_Code}" SortMemberPath="Code" ClipboardContentBinding="{Binding Code}" Width="136">
                                 <DataGridTemplateColumn.CellTemplate>
@@ -332,7 +363,8 @@
                             <DataGridTextColumn views:ColumnLayout.Key="SeenAt" Header="{res:Loc Key=Col_SeenAt}" Binding="{Binding SeenAtText}" Width="108" />
                             <DataGridTextColumn views:ColumnLayout.Key="UpdatedAt" Header="{res:Loc Key=Col_UpdatedAt}" Binding="{Binding UpdatedAtText}" Width="108" />
                         </DataGrid.Columns>
-                    </DataGrid>
+                        </DataGrid>
+                    </Grid>
                 </DockPanel>
 
                 <GridSplitter x:Name="DetailSplitter"

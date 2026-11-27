@@ -351,9 +351,19 @@ namespace PrintWork.Desktop.Controls
         private void AttachCollectionViewFilter()
         {
             IEnumerable? src = _grid.ItemsSource;
+            if (_attachedNotifier is not null && !ReferenceEquals(_attachedNotifier, src as INotifyCollectionChanged))
+            {
+                _attachedNotifier.CollectionChanged -= OnSourceCollectionChanged;
+                _attachedNotifier = null;
+            }
+
             if (src is null)
             {
-                _attachedView = null;
+                if (_attachedView is not null)
+                {
+                    _attachedView.Filter = null;
+                    _attachedView = null;
+                }
                 return;
             }
 

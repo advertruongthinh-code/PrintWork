@@ -187,8 +187,37 @@ namespace PrintWork.Core.Tests
 
             Assert.True(ContrastRatio(colors["InkPrimary"], colors["NewRecordRowBg"]) >= 4.5);
             Assert.True(ContrastRatio(colors["InkMuted"], colors["NewRecordRowBg"]) >= 4.5);
+            Assert.True(ContrastRatio(colors["InkPrimary"], colors["TableZebraRowBg"]) >= 4.5);
+            Assert.True(ContrastRatio(colors["InkMuted"], colors["TableZebraRowBg"]) >= 4.5);
             Assert.True(ContrastRatio(colors["FilterActiveFg"], colors["FilterActiveBg"]) >= 4.5);
             Assert.True(ContrastRatio(colors["HiddenAlertBannerFg"], colors["HiddenAlertBannerBg"]) >= 4.5);
+        }
+
+        [Fact]
+        public void UiPreferences_Clamps_FrozenColumnCount_And_Defaults_Workshop_Cards()
+        {
+            using var tmp = new TempDirScope();
+            var store = new LocalConfigStore(tmp.Path);
+            UiPreferences defaults = store.LoadUiPreferences();
+            Assert.Equal(WorkshopViewMode.Cards, defaults.WorkshopViewMode);
+            Assert.Equal(RowAlternationMode.Zebra, defaults.RowAlternationMode);
+            Assert.Equal(2, defaults.FrozenColumnCount);
+            Assert.True(defaults.ShowHorizontalGridLines);
+            Assert.False(defaults.ShowVerticalGridLines);
+
+            defaults.FrozenColumnCount = 9;
+            defaults.WorkshopViewMode = WorkshopViewMode.Table;
+            defaults.RowAlternationMode = RowAlternationMode.None;
+            store.SaveUiPreferences(defaults);
+
+            UiPreferences reloaded = store.LoadUiPreferences();
+            Assert.Equal(3, reloaded.FrozenColumnCount);
+            Assert.Equal(WorkshopViewMode.Table, reloaded.WorkshopViewMode);
+            Assert.Equal(RowAlternationMode.None, reloaded.RowAlternationMode);
+
+            reloaded.FrozenColumnCount = -2;
+            store.SaveUiPreferences(reloaded);
+            Assert.Equal(0, store.LoadUiPreferences().FrozenColumnCount);
         }
 
         [Fact]

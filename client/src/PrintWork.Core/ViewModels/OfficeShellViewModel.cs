@@ -42,6 +42,10 @@ namespace PrintWork.Core.ViewModels
         private double _dropzoneWidth = 260.0;
         private DropzoneViewMode _dropzoneViewMode = DropzoneViewMode.Details;
         private double _detailWidth = 355.0;
+        private bool _showHorizontalGridLines = true;
+        private bool _showVerticalGridLines;
+        private RowAlternationMode _rowAlternationMode = RowAlternationMode.Zebra;
+        private int _frozenColumnCount = 2;
         private bool _isBusy;
         private string _statusMessage = string.Empty;
 
@@ -103,6 +107,10 @@ namespace PrintWork.Core.ViewModels
             _dropzoneWidth = prefs.DropzonePanelWidth;
             _dropzoneViewMode = prefs.DropzoneViewMode;
             _detailWidth = prefs.DetailPanelWidth;
+            _showHorizontalGridLines = prefs.ShowHorizontalGridLines;
+            _showVerticalGridLines = prefs.ShowVerticalGridLines;
+            _rowAlternationMode = prefs.RowAlternationMode;
+            _frozenColumnCount = Math.Max(0, Math.Min(3, prefs.FrozenColumnCount));
 
             StatusChoices.Add(new LocalizedChoice(string.Empty, loc.Get(LocalizationKeys.FilterAllStatuses)));
             foreach (string st in ServerCodes.OrderStatuses)
@@ -118,6 +126,19 @@ namespace PrintWork.Core.ViewModels
         public event EventHandler? MonthlyReportDataUpdated;
 
         public IReadOnlyCollection<long> ConflictAlertOrderIds => _conflictAlertOrderIds;
+
+        private Dictionary<long, string> BuildPostProcessNameMap()
+        {
+            var map = new Dictionary<long, string>();
+            foreach (SimpleCatalogRecord pp in _catalogStore.PostProcesses)
+            {
+                if (!string.IsNullOrWhiteSpace(pp.Name))
+                {
+                    map[pp.Id] = pp.Name;
+                }
+            }
+            return map;
+        }
 
         public CatalogStore CatalogStore => _catalogStore;
         public OrderDetailViewModel Detail { get; }
@@ -227,6 +248,62 @@ namespace PrintWork.Core.ViewModels
         {
             get => _detailWidth;
             set => SetProperty(ref _detailWidth, Math.Max(260.0, value));
+        }
+
+        public bool ShowHorizontalGridLines
+        {
+            get => _showHorizontalGridLines;
+            set
+            {
+                if (SetProperty(ref _showHorizontalGridLines, value))
+                {
+                    PersistUiPreferences();
+                }
+            }
+        }
+
+        public bool ShowVerticalGridLines
+        {
+            get => _showVerticalGridLines;
+            set
+            {
+                if (SetProperty(ref _showVerticalGridLines, value))
+                {
+                    PersistUiPreferences();
+                }
+            }
+        }
+
+        public RowAlternationMode RowAlternationMode
+        {
+            get => _rowAlternationMode;
+            set
+            {
+                if (SetProperty(ref _rowAlternationMode, value))
+                {
+                    OnPropertyChanged(nameof(IsZebraRows));
+                    PersistUiPreferences();
+                }
+            }
+        }
+
+        public bool IsZebraRows
+        {
+            get => _rowAlternationMode == RowAlternationMode.Zebra;
+            set => RowAlternationMode = value ? RowAlternationMode.Zebra : RowAlternationMode.None;
+        }
+
+        public int FrozenColumnCount
+        {
+            get => _frozenColumnCount;
+            set
+            {
+                int clamped = Math.Max(0, Math.Min(3, value));
+                if (SetProperty(ref _frozenColumnCount, clamped))
+                {
+                    PersistUiPreferences();
+                }
+            }
         }
 
         public bool IsBusy
@@ -593,6 +670,10 @@ namespace PrintWork.Core.ViewModels
             prefs.FiltersPanelOpen = IsFiltersOpen;
             prefs.DetailPanelOpen = IsDetailOpen;
             prefs.DetailPanelWidth = DetailWidth;
+            prefs.ShowHorizontalGridLines = ShowHorizontalGridLines;
+            prefs.ShowVerticalGridLines = ShowVerticalGridLines;
+            prefs.RowAlternationMode = RowAlternationMode;
+            prefs.FrozenColumnCount = FrozenColumnCount;
             _configStore.SaveUiPreferences(prefs);
         }
 
@@ -912,9 +993,14 @@ namespace PrintWork.Core.ViewModels
                     HasPendingRemoteUpdates = false;
                 }
 
+                IReadOnlyDictionary<long, string> ppNames = BuildPostProcessNameMap();
                 foreach (OrderListItemResponse item in page.Items)
                 {
-                    Orders.Add(new OrderRowItem(item, _loc, isAlertHighlighted: _conflictAlertOrderIds.Contains(item.Id)));
+                    Orders.Add(new OrderRowItem(
+                        item,
+                        _loc,
+                        isAlertHighlighted: _conflictAlertOrderIds.Contains(item.Id),
+                        postProcessNames: ppNames));
                 }
                 _nextCursor = page.NextCursor;
                 OnPropertyChanged(nameof(HasMoreOrders));
@@ -1723,11 +1809,12 @@ namespace PrintWork.Core.ViewModels
                 }
             }
 
+            IReadOnlyDictionary<long, string> ppNames = BuildPostProcessNameMap();
             for (int targetIdx = 0; targetIdx < page.Items.Count; targetIdx++)
             {
                 OrderListItemResponse item = page.Items[targetIdx];
                 bool isAlert = _conflictAlertOrderIds.Contains(item.Id);
-                var updatedRow = new OrderRowItem(item, _loc, isAlertHighlighted: isAlert);
+                var updatedRow = new OrderRowItem(item, _loc, isAlertHighlighted: isAlert, postProcessNames: ppNames);
 
                 int currentIdx = -1;
                 for (int j = 0; j < Orders.Count; j++)

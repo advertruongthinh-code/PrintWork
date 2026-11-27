@@ -155,6 +155,8 @@ namespace PrintWork.Desktop.Views.Tabs
             _vm.PropertyChanged += OnVmPropertyChanged;
             _vm.Detail.PropertyChanged += OnDetailPropertyChanged;
             ApplyPanelVisibility();
+            ApplyTablePresentation();
+            SyncFrozenCountPills();
             RefreshOrderThumbnail();
 
             _filterController ??= new TableFilterController<OrderRowItem>(
@@ -215,6 +217,54 @@ namespace PrintWork.Desktop.Views.Tabs
                      e.PropertyName == nameof(OfficeShellViewModel.HasMoreOrders))
             {
                 UpdateFilterStrip();
+            }
+            else if (e.PropertyName == nameof(OfficeShellViewModel.ShowHorizontalGridLines) ||
+                     e.PropertyName == nameof(OfficeShellViewModel.ShowVerticalGridLines) ||
+                     e.PropertyName == nameof(OfficeShellViewModel.RowAlternationMode) ||
+                     e.PropertyName == nameof(OfficeShellViewModel.FrozenColumnCount))
+            {
+                ApplyTablePresentation();
+                SyncFrozenCountPills();
+            }
+        }
+
+        private void ApplyTablePresentation()
+        {
+            if (_vm is null)
+            {
+                return;
+            }
+            ColumnLayout.ApplyTablePresentation(
+                OfficeOrdersGrid,
+                _vm.ShowHorizontalGridLines,
+                _vm.ShowVerticalGridLines,
+                _vm.RowAlternationMode,
+                _vm.FrozenColumnCount);
+        }
+
+        private void SyncFrozenCountPills()
+        {
+            if (_vm is null)
+            {
+                return;
+            }
+            int count = _vm.FrozenColumnCount;
+            FrozenCol0Radio.IsChecked = count == 0;
+            FrozenCol1Radio.IsChecked = count == 1;
+            FrozenCol2Radio.IsChecked = count == 2;
+            FrozenCol3Radio.IsChecked = count == 3;
+        }
+
+        private void OnFrozenCountPillClick(object sender, RoutedEventArgs e)
+        {
+            if (_vm is null)
+            {
+                return;
+            }
+            if (sender is FrameworkElement fe && int.TryParse(fe.Tag as string, out int count))
+            {
+                _vm.FrozenColumnCount = count;
+                SyncFrozenCountPills();
             }
         }
 

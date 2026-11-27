@@ -5,6 +5,7 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Media;
 using System.Windows.Threading;
 using PrintWork.Core.Services;
+using PrintWork.Desktop.Controls;
 using PrintWork.Desktop.Views;
 
 namespace InteractiveAudit
@@ -74,6 +75,89 @@ namespace InteractiveAudit
             {
                 window.Close();
             }
+
+            RunFrozenQuickAddClipAudit(assert);
+        }
+
+        private static void RunFrozenQuickAddClipAudit(Action<bool, string> assert)
+        {
+            var grid = new DataGrid
+            {
+                AutoGenerateColumns = false,
+                Width = 360,
+                Height = 200,
+                FrozenColumnCount = 2,
+            };
+            var c1 = new DataGridTextColumn { Header = "C1", Width = 110 };
+            var c2 = new DataGridTextColumn { Header = "C2", Width = 110 };
+            var c3 = new DataGridTextColumn { Header = "C3", Width = 180 };
+            var c4 = new DataGridTextColumn { Header = "C4", Width = 180 };
+            ColumnLayout.SetKey(c1, "C1");
+            ColumnLayout.SetKey(c2, "C2");
+            ColumnLayout.SetKey(c3, "C3");
+            ColumnLayout.SetKey(c4, "C4");
+            grid.Columns.Add(c1);
+            grid.Columns.Add(c2);
+            grid.Columns.Add(c3);
+            grid.Columns.Add(c4);
+
+            var presenter = new QuickAddRowPresenter();
+            var frozenEditor = new TextBox { Text = "Frozen" };
+            var scrollEditor = new TextBox { Text = "Scrollable" };
+            QuickAddRowPresenter.SetTargetColumnKey(frozenEditor, "C1");
+            QuickAddRowPresenter.SetTargetColumnKey(scrollEditor, "C3");
+            presenter.Children.Add(frozenEditor);
+            presenter.Children.Add(scrollEditor);
+            InlineCreateBehavior.SetRowContent(grid, presenter);
+            InlineCreateBehavior.SetIsEnabled(grid, true);
+            InlineCreateBehavior.SetIsRowOpen(grid, true);
+
+            var style = Application.Current.TryFindResource("InlineCreateDataGridStyle") as Style;
+            if (style is not null)
+            {
+                grid.Style = style;
+            }
+            grid.ItemsSource = new[] { new object() };
+
+            var win = new Window { Content = grid, Width = 380, Height = 240, ShowInTaskbar = false, Left = -32000 };
+            try
+            {
+                win.Show();
+                PumpDispatcher(80);
+                ScrollViewer? sv = FindVisualChild<ScrollViewer>(grid);
+                if (sv is not null)
+                {
+                    sv.ScrollToHorizontalOffset(90);
+                    PumpDispatcher(80);
+                }
+
+                Point frozenPos = frozenEditor.TransformToAncestor(presenter).Transform(new Point(0, 0));
+                assert(Math.Abs(frozenPos.X) < 1.0, $"Frozen QuickAdd column stays pinned at Left == 0 (actual X={frozenPos.X:0.0})");
+                assert(scrollEditor.Clip is RectangleGeometry rg && rg.Rect.X >= 85.0,
+                    "Non-frozen QuickAdd editor receives UIElement.Clip so it does not overlap frozen columns");
+            }
+            finally
+            {
+                win.Close();
+            }
+        }
+
+        private static T? FindVisualChild<T>(DependencyObject parent) where T : DependencyObject
+        {
+            for (int i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
+            {
+                DependencyObject child = VisualTreeHelper.GetChild(parent, i);
+                if (child is T match)
+                {
+                    return match;
+                }
+                T? nested = FindVisualChild<T>(child);
+                if (nested is not null)
+                {
+                    return nested;
+                }
+            }
+            return null;
         }
 
         private static void ResizeColumn(DependencyObject grid, DataGridColumn column, bool canceled)

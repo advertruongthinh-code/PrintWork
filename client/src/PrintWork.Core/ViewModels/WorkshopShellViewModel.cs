@@ -26,6 +26,7 @@ namespace PrintWork.Core.ViewModels
 
         private readonly HashSet<long> _urgentAlertOrderIds = new();
         private readonly Dictionary<long, List<long>> _printerMatrix = new();
+        private Dictionary<long, string> _postProcessNames = new();
         private List<OfflineOutboxItem> _outbox = new();
         private Dictionary<long, OrderDetailResponse> _cachedDetails = new();
         private ActorInfo _currentActor = new();
@@ -34,6 +35,12 @@ namespace PrintWork.Core.ViewModels
 
         private bool _isDetailOpen = true;
         private double _detailWidth = 360.0;
+        private WorkshopViewMode _workshopViewMode = WorkshopViewMode.Cards;
+        private bool _showHorizontalGridLines = true;
+        private bool _showVerticalGridLines;
+        private RowAlternationMode _rowAlternationMode = RowAlternationMode.Zebra;
+        private string? _sortColumnKey;
+        private bool _sortDescending;
         private bool _isBusy;
         private bool _isOfflineMode;
         private string _statusMessage = string.Empty;
@@ -68,6 +75,10 @@ namespace PrintWork.Core.ViewModels
             UiPreferences prefs = _configStore.LoadUiPreferences();
             _isDetailOpen = prefs.DetailPanelOpen;
             _detailWidth = prefs.DetailPanelWidth;
+            _workshopViewMode = prefs.WorkshopViewMode;
+            _showHorizontalGridLines = prefs.ShowHorizontalGridLines;
+            _showVerticalGridLines = prefs.ShowVerticalGridLines;
+            _rowAlternationMode = prefs.RowAlternationMode;
             DismissConflictCommand = new RelayCommand(DismissSelectedConflict);
         }
 
@@ -80,7 +91,110 @@ namespace PrintWork.Core.ViewModels
 
         public ActorInfo CurrentActor => _currentActor;
         public string RoleLabel => _loc.Get(LocalizationKeys.RoleKey(_currentActor.RoleCode));
-        public string HeaderTitle => _loc.Get(LocalizationKeys.TabOrders);
+        public string HeaderTitle =>
+            $"{_loc.Get(LocalizationKeys.TabOrders)} — {_loc.Get(IsCardView ? LocalizationKeys.WorkshopViewCards : LocalizationKeys.WorkshopViewTable)}";
+
+        public WorkshopViewMode WorkshopViewMode
+        {
+            get => _workshopViewMode;
+            set
+            {
+                if (SetProperty(ref _workshopViewMode, value))
+                {
+                    OnPropertyChanged(nameof(IsCardView));
+                    OnPropertyChanged(nameof(IsTableView));
+                    OnPropertyChanged(nameof(HeaderTitle));
+                    PersistUiPreferences();
+                }
+            }
+        }
+
+        public bool IsCardView
+        {
+            get => _workshopViewMode == WorkshopViewMode.Cards;
+            set
+            {
+                if (value)
+                {
+                    WorkshopViewMode = WorkshopViewMode.Cards;
+                }
+            }
+        }
+
+        public bool IsTableView
+        {
+            get => _workshopViewMode == WorkshopViewMode.Table;
+            set
+            {
+                if (value)
+                {
+                    WorkshopViewMode = WorkshopViewMode.Table;
+                }
+            }
+        }
+
+        public bool ShowHorizontalGridLines => _showHorizontalGridLines;
+        public bool ShowVerticalGridLines => _showVerticalGridLines;
+        public RowAlternationMode RowAlternationMode => _rowAlternationMode;
+        public string? SortColumnKey => _sortColumnKey;
+        public bool SortDescending => _sortDescending;
+
+        public void SetSortCriteria(string? columnKey, bool descending)
+        {
+            string? normalized = string.IsNullOrWhiteSpace(columnKey) ? null : columnKey!.Trim();
+            bool changed = !string.Equals(_sortColumnKey, normalized, StringComparison.Ordinal) ||
+                _sortDescending != descending;
+            _sortColumnKey = normalized;
+            _sortDescending = descending;
+            if (changed)
+            {
+                OnPropertyChanged(nameof(SortColumnKey));
+                OnPropertyChanged(nameof(SortDescending));
+            }
+        }
+
+        public IReadOnlyList<OrderRowItem> GetFilteredAndSortedOrders()
+        {
+            var filtered = new List<OrderRowItem>(Orders.Count);
+            foreach (OrderRowItem row in Orders)
+            {
+                if (OrdersFilterEngine.Matches(row))
+                {
+                    filtered.Add(row);
+                }
+            }
+            if (string.IsNullOrWhiteSpace(_sortColumnKey))
+            {
+                return filtered;
+            }
+            filtered.Sort((a, b) =>
+            {
+                int cmp = CompareByColumn(a, b, _sortColumnKey!);
+                return _sortDescending ? -cmp : cmp;
+            });
+            return filtered;
+        }
+
+        private static int CompareByColumn(OrderRowItem a, OrderRowItem b, string key)
+        {
+            return key switch
+            {
+                "Code" => string.Compare(a.Code, b.Code, StringComparison.OrdinalIgnoreCase),
+                "FileVersion" => a.FileVersion.CompareTo(b.FileVersion),
+                "Ds918" => string.Compare(a.Ds918Text, b.Ds918Text, StringComparison.CurrentCultureIgnoreCase),
+                "Status" => string.Compare(a.StatusText, b.StatusText, StringComparison.CurrentCultureIgnoreCase),
+                "Customer" => string.Compare(a.CustomerName, b.CustomerName, StringComparison.CurrentCultureIgnoreCase),
+                "Printer" => string.Compare(a.PrinterDisplay, b.PrinterDisplay, StringComparison.CurrentCultureIgnoreCase),
+                "Material" => string.Compare(a.MaterialDisplay, b.MaterialDisplay, StringComparison.CurrentCultureIgnoreCase),
+                "Dimensions" => string.Compare(a.DimensionsText, b.DimensionsText, StringComparison.CurrentCultureIgnoreCase),
+                "Quantity" => a.Quantity.CompareTo(b.Quantity),
+                "AreaM2" => a.AreaMm2.CompareTo(b.AreaMm2),
+                "Ds923" => string.Compare(a.Ds923Text, b.Ds923Text, StringComparison.CurrentCultureIgnoreCase),
+                "SeenAt" => Nullable.Compare(a.SeenAtUtc, b.SeenAtUtc),
+                "UpdatedAt" => Nullable.Compare(a.UpdatedAtUtc, b.UpdatedAtUtc),
+                _ => 0,
+            };
+        }
         public bool HasLegacyOutbox => _hasLegacyOutbox;
         private bool HasCurrentSession => !_sessionId.HasValue ||
             (_apiClient.SessionId == _sessionId && _apiClient.SessionDeploymentId == _deploymentId);
@@ -278,6 +392,7 @@ namespace PrintWork.Core.ViewModels
             UiPreferences prefs = _configStore.LoadUiPreferences();
             prefs.DetailPanelOpen = IsDetailOpen;
             prefs.DetailPanelWidth = DetailWidth;
+            prefs.WorkshopViewMode = WorkshopViewMode;
             _configStore.SaveUiPreferences(prefs);
         }
 
@@ -323,6 +438,15 @@ namespace PrintWork.Core.ViewModels
                 StatusMessage = _loc.Get(LocalizationKeys.OfflineBannerTitle);
             }
 
+            var ppMap = new Dictionary<long, string>();
+            foreach (SimpleCatalogRecord pp in postProcesses)
+            {
+                if (!string.IsNullOrWhiteSpace(pp.Name))
+                {
+                    ppMap[pp.Id] = pp.Name;
+                }
+            }
+            _postProcessNames = ppMap;
             Detail.UpdateCatalogs(printers, materials, postProcesses, _printerMatrix);
             await RefreshQueueAsync(ct);
             if (!IsOfflineMode && PendingOutboxCount > 0)
@@ -826,7 +950,7 @@ namespace PrintWork.Core.ViewModels
                     }
                 }
                 bool highlighted = _urgentAlertOrderIds.Contains(item.Id);
-                Orders.Add(new OrderRowItem(item, _loc, highlighted, statusOverride, isConflict));
+                Orders.Add(new OrderRowItem(item, _loc, highlighted, statusOverride, isConflict, _postProcessNames));
             }
 
             if (prevSelectedId.HasValue)

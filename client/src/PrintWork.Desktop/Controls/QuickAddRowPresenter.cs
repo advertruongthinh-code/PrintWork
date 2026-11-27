@@ -53,6 +53,7 @@ namespace PrintWork.Desktop.Controls
         private DataGrid? _grid;
         private ScrollViewer? _scrollViewer;
         private DependencyPropertyDescriptor? _actualWidthDpd;
+        private DependencyPropertyDescriptor? _frozenCountDpd;
         private bool _isHooked;
 
         public QuickAddRowPresenter()
@@ -129,33 +130,84 @@ namespace PrintWork.Desktop.Controls
                 return finalSize;
             }
 
-            var offsets = new Dictionary<string, (double Left, double Width, bool Visible)>(StringComparer.Ordinal);
-            double x = -(_scrollViewer?.HorizontalOffset ?? 0.0);
+            var offsets = new Dictionary<string, (double Left, double Width, bool Visible, bool IsFrozen)>(StringComparer.Ordinal);
+            List<DataGridColumn> orderedCols = _grid.Columns.OrderBy(c => c.DisplayIndex).ToList();
+            int frozenCount = Math.Max(0, _grid.FrozenColumnCount);
+            double horizontalOffset = _scrollViewer?.HorizontalOffset ?? 0.0;
 
-            foreach (DataGridColumn col in _grid.Columns.OrderBy(c => c.DisplayIndex))
+            double frozenWidth = 0.0;
+            int visibleIdx = 0;
+            foreach (DataGridColumn col in orderedCols)
+            {
+                if (col.Visibility != Visibility.Visible)
+                {
+                    continue;
+                }
+                double w = Math.Max(0.0, col.ActualWidth);
+                bool isFrozen = visibleIdx < frozenCount;
+                if (isFrozen)
+                {
+                    string colKey = ResolveColumnKey(col);
+                    if (colKey.Length > 0)
+                    {
+                        offsets[colKey] = (frozenWidth, w, true, true);
+                    }
+                    frozenWidth += w;
+                }
+                visibleIdx++;
+            }
+
+            double scrollX = frozenWidth - horizontalOffset;
+            visibleIdx = 0;
+            foreach (DataGridColumn col in orderedCols)
             {
                 bool visible = col.Visibility == Visibility.Visible;
                 double w = visible ? Math.Max(0.0, col.ActualWidth) : 0.0;
                 string colKey = ResolveColumnKey(col);
-                if (colKey.Length > 0)
+                if (!visible)
                 {
-                    offsets[colKey] = (x, w, visible);
+                    if (colKey.Length > 0)
+                    {
+                        offsets[colKey] = (0.0, 0.0, false, false);
+                    }
+                    continue;
                 }
-                if (visible)
+
+                if (visibleIdx >= frozenCount)
                 {
-                    x += w;
+                    if (colKey.Length > 0)
+                    {
+                        offsets[colKey] = (scrollX, w, true, false);
+                    }
+                    scrollX += w;
                 }
+                visibleIdx++;
             }
 
             foreach (UIElement child in InternalChildren)
             {
                 string key = GetTargetColumnKey(child);
-                if (offsets.TryGetValue(key, out (double Left, double Width, bool Visible) slot) && slot.Visible && slot.Width > 0.0)
+                if (offsets.TryGetValue(key, out (double Left, double Width, bool Visible, bool IsFrozen) slot) &&
+                    slot.Visible &&
+                    slot.Width > 0.0)
                 {
+                    Panel.SetZIndex(child, slot.IsFrozen ? 2 : 1);
                     child.Arrange(new Rect(slot.Left, 0.0, slot.Width, finalSize.Height));
+                    if (!slot.IsFrozen && slot.Left < frozenWidth)
+                    {
+                        double clipLeft = frozenWidth - slot.Left;
+                        double clipWidth = Math.Max(0.0, slot.Width - clipLeft);
+                        child.Clip = new RectangleGeometry(new Rect(clipLeft, 0.0, clipWidth, finalSize.Height));
+                    }
+                    else
+                    {
+                        child.Clip = null;
+                    }
                 }
                 else
                 {
+                    Panel.SetZIndex(child, 0);
+                    child.Clip = null;
                     child.Arrange(new Rect(0.0, 0.0, 0.0, 0.0));
                 }
             }
@@ -189,6 +241,10 @@ namespace PrintWork.Desktop.Controls
             _actualWidthDpd ??= DependencyPropertyDescriptor.FromProperty(
                 DataGridColumn.ActualWidthProperty,
                 typeof(DataGridColumn));
+            _frozenCountDpd ??= DependencyPropertyDescriptor.FromProperty(
+                DataGrid.FrozenColumnCountProperty,
+                typeof(DataGrid));
+            _frozenCountDpd?.AddValueChanged(_grid, OnFrozenColumnCountChanged);
 
             if (_actualWidthDpd is not null)
             {
@@ -214,6 +270,7 @@ namespace PrintWork.Desktop.Controls
             if (_grid is not null)
             {
                 _grid.ColumnReordered -= OnGridLayoutChanged;
+                _frozenCountDpd?.RemoveValueChanged(_grid, OnFrozenColumnCountChanged);
             }
             if (_scrollViewer is not null)
             {
@@ -232,6 +289,8 @@ namespace PrintWork.Desktop.Controls
         }
 
         private void OnGridLayoutChanged(object? sender, DataGridColumnEventArgs e) => InvalidateMeasure();
+
+        private void OnFrozenColumnCountChanged(object? sender, EventArgs e) => InvalidateArrange();
 
         private void OnScrollChanged(object sender, ScrollChangedEventArgs e)
         {

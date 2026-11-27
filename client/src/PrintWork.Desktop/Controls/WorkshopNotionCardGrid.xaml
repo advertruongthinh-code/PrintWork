@@ -1,0 +1,218 @@
+<UserControl x:Class="PrintWork.Desktop.Controls.WorkshopNotionCardGrid"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:iconPacks="http://metro.mahapps.com/winfx/xaml/iconpacks"
+             xmlns:res="clr-namespace:PrintWork.Desktop.Resources">
+    <Grid>
+        <ListBox x:Name="RowsListBox"
+                 Background="Transparent"
+                 BorderThickness="0"
+                 Padding="0"
+                 HorizontalContentAlignment="Stretch"
+                 ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                 ScrollViewer.VerticalScrollBarVisibility="Auto"
+                 ScrollViewer.CanContentScroll="True"
+                 VirtualizingStackPanel.IsVirtualizing="True"
+                 VirtualizingStackPanel.VirtualizationMode="Recycling"
+                 SizeChanged="OnListSizeChanged"
+                 ScrollViewer.ScrollChanged="OnListScrollChanged">
+            <ListBox.ItemContainerStyle>
+                <Style TargetType="ListBoxItem">
+                    <Setter Property="Background" Value="Transparent" />
+                    <Setter Property="BorderThickness" Value="0" />
+                    <Setter Property="Padding" Value="0" />
+                    <Setter Property="Margin" Value="0,0,0,8" />
+                    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                    <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+                    <Setter Property="Template">
+                        <Setter.Value>
+                            <ControlTemplate TargetType="ListBoxItem">
+                                <ContentPresenter />
+                            </ControlTemplate>
+                        </Setter.Value>
+                    </Setter>
+                </Style>
+            </ListBox.ItemContainerStyle>
+            <ListBox.ItemTemplate>
+                <DataTemplate>
+                    <ItemsControl ItemsSource="{Binding Items}" Height="188">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <UniformGrid Rows="1" Columns="{Binding ColumnsPerRow}" />
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Border Margin="0,0,8,0"
+                                        Background="{DynamicResource ReceiptSurfaceBrush}"
+                                        BorderBrush="{DynamicResource RuleBorderBrush}"
+                                        BorderThickness="1"
+                                        CornerRadius="10"
+                                        Padding="10"
+                                        Cursor="Hand"
+                                        DataContextChanged="OnCardDataContextChanged"
+                                        MouseLeftButtonUp="OnCardMouseLeftButtonUp">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="112" />
+                                            <ColumnDefinition Width="10" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+
+                                        <Border Grid.Column="0"
+                                                Width="112"
+                                                Height="112"
+                                                VerticalAlignment="Top"
+                                                Background="{DynamicResource StubSurfaceBrush}"
+                                                BorderBrush="{DynamicResource BorderSubtleBrush}"
+                                                BorderThickness="1"
+                                                CornerRadius="8"
+                                                ClipToBounds="True">
+                                            <Grid>
+                                                <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
+                                                    <iconPacks:PackIconLucide Kind="Image" Width="22" Height="22" Foreground="{DynamicResource InkMutedBrush}" HorizontalAlignment="Center" />
+                                                    <TextBlock Text="{res:Loc Key=Workshop_CardNoPreview}" FontSize="10.5" Foreground="{DynamicResource InkMutedBrush}" Margin="0,4,0,0" HorizontalAlignment="Center" />
+                                                </StackPanel>
+                                                <Image x:Name="CardThumbImage"
+                                                       Stretch="UniformToFill"
+                                                       Loaded="OnCardThumbImageLoaded"
+                                                       Unloaded="OnCardThumbImageUnloaded"
+                                                       DataContextChanged="OnCardThumbImageDataContextChanged" />
+                                            </Grid>
+                                        </Border>
+
+                                        <DockPanel Grid.Column="2">
+                                            <!-- Top Order Code & Badges -->
+                                            <DockPanel DockPanel.Dock="Top" Margin="0,0,0,4">
+                                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                                    <Border Style="{StaticResource ToneChipBorderStyle}" Tag="{Binding StatusTone}" Margin="0,0,4,0">
+                                                        <TextBlock Text="{Binding StatusText}" Style="{StaticResource ToneChipTextStyle}" Tag="{Binding StatusTone}" />
+                                                    </Border>
+                                                    <Border Background="{DynamicResource StubSurfaceBrush}" CornerRadius="6" Padding="5,2">
+                                                        <TextBlock Text="{Binding FileVersionBadge}" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource InkPrimaryBrush}" />
+                                                    </Border>
+                                                </StackPanel>
+                                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                    <iconPacks:PackIconLucide Kind="CircleAlert"
+                                                                              Width="13"
+                                                                              Height="13"
+                                                                              Foreground="{DynamicResource StampAlertBrush}"
+                                                                              Margin="0,0,4,0"
+                                                                              VerticalAlignment="Center"
+                                                                              Visibility="{Binding IsAlertHighlighted, Converter={StaticResource BoolToVis}}" />
+                                                    <TextBlock Text="{Binding Code}"
+                                                               FontSize="13.5"
+                                                               FontWeight="Bold"
+                                                               Typography.NumeralAlignment="Tabular"
+                                                               Foreground="{DynamicResource InkPrimaryBrush}"
+                                                               TextTrimming="CharacterEllipsis" />
+                                                </StackPanel>
+                                            </DockPanel>
+
+                                            <!-- Bottom 1-Click Actions -->
+                                            <DockPanel DockPanel.Dock="Bottom" Margin="0,6,0,0">
+                                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                                    <Button Style="{StaticResource GhostButton}"
+                                                            Padding="8,3"
+                                                            MinHeight="26"
+                                                            FontSize="11.5"
+                                                            Content="{res:Loc Key=Workshop_CardOpenFile}"
+                                                            Click="OnCardOpenFileClick"
+                                                            Margin="0,0,4,0" />
+                                                    <Button Style="{StaticResource PrimaryButton}"
+                                                            Padding="8,3"
+                                                            MinHeight="26"
+                                                            FontSize="11.5"
+                                                            Content="{res:Loc Key=Workshop_CardComplete}"
+                                                            IsEnabled="{Binding IsDone, Converter={StaticResource InvBool}}"
+                                                            Click="OnCardCompleteClick" />
+                                                </StackPanel>
+                                                <Border Style="{StaticResource ToneChipBorderStyle}" Tag="{Binding Ds918Tone}" HorizontalAlignment="Left" VerticalAlignment="Center">
+                                                    <TextBlock Text="{Binding Ds918Text}" Style="{StaticResource ToneChipTextStyle}" Tag="{Binding Ds918Tone}" />
+                                                </Border>
+                                            </DockPanel>
+
+                                            <!-- Middle Metadata -->
+                                            <StackPanel>
+                                                <TextBlock Text="{Binding CustomerName}"
+                                                           FontSize="12.5"
+                                                           FontWeight="SemiBold"
+                                                           Foreground="{DynamicResource InkPrimaryBrush}"
+                                                           TextTrimming="CharacterEllipsis"
+                                                           Margin="0,0,0,3" />
+                                                <TextBlock FontSize="11.5"
+                                                           Foreground="{DynamicResource InkMutedBrush}"
+                                                           TextTrimming="CharacterEllipsis"
+                                                           Margin="0,0,0,3">
+                                                    <Run Text="{Binding PrinterDisplay, Mode=OneWay}" />
+                                                    <Run Text=" · " />
+                                                    <Run Text="{Binding MaterialDisplay, Mode=OneWay}" />
+                                                    <Run Text=" · " />
+                                                    <Run Text="{Binding AreaM2Text, Mode=OneWay}" />
+                                                    <Run Text=" m²" />
+                                                </TextBlock>
+
+                                                <!-- Clean Filename with Dimmed PW / vK Chips -->
+                                                <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                                                    <Border Background="{DynamicResource StubSurfaceBrush}"
+                                                            CornerRadius="4"
+                                                            Padding="4,1"
+                                                            Margin="0,0,3,0"
+                                                            Visibility="{Binding HasManagedFilePrefix, Converter={StaticResource BoolToVis}}">
+                                                        <TextBlock Text="{Binding FilePrefixChip}" FontSize="10" Foreground="{DynamicResource InkMutedBrush}" />
+                                                    </Border>
+                                                    <Border Background="{DynamicResource StubSurfaceBrush}"
+                                                            CornerRadius="4"
+                                                            Padding="4,1"
+                                                            Margin="0,0,5,0"
+                                                            Visibility="{Binding HasManagedFilePrefix, Converter={StaticResource BoolToVis}}">
+                                                        <TextBlock Text="{Binding FileVersionChip}" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource InkMutedBrush}" />
+                                                    </Border>
+                                                    <TextBlock Text="{Binding CleanFileName}"
+                                                               FontSize="11"
+                                                               Foreground="{DynamicResource InkMutedBrush}"
+                                                               TextTrimming="CharacterEllipsis"
+                                                               VerticalAlignment="Center" />
+                                                </StackPanel>
+
+                                                <!-- Max 2 Post-Process Chips + +N -->
+                                                <StackPanel Orientation="Horizontal"
+                                                            Visibility="{Binding HasPostProcessChips, Converter={StaticResource BoolToVis}}">
+                                                    <ItemsControl ItemsSource="{Binding PostProcessChips}">
+                                                        <ItemsControl.ItemsPanel>
+                                                            <ItemsPanelTemplate>
+                                                                <StackPanel Orientation="Horizontal" />
+                                                            </ItemsPanelTemplate>
+                                                        </ItemsControl.ItemsPanel>
+                                                        <ItemsControl.ItemTemplate>
+                                                            <DataTemplate>
+                                                                <Border Background="{DynamicResource StubSurfaceBrush}"
+                                                                        BorderBrush="{DynamicResource BorderSubtleBrush}"
+                                                                        BorderThickness="1"
+                                                                        CornerRadius="4"
+                                                                        Padding="5,1"
+                                                                        Margin="0,0,4,0">
+                                                                    <TextBlock Text="{Binding}" FontSize="10.5" Foreground="{DynamicResource InkPrimaryBrush}" TextTrimming="CharacterEllipsis" MaxWidth="92" />
+                                                                </Border>
+                                                            </DataTemplate>
+                                                        </ItemsControl.ItemTemplate>
+                                                    </ItemsControl>
+                                                    <Border Background="{DynamicResource FilterActiveBgBrush}"
+                                                            CornerRadius="4"
+                                                            Padding="5,1"
+                                                            Visibility="{Binding HasExtraPostProcess, Converter={StaticResource BoolToVis}}">
+                                                        <TextBlock Text="{Binding ExtraPostProcessBadge}" FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource FilterActiveFgBrush}" />
+                                                    </Border>
+                                                </StackPanel>
+                                            </StackPanel>
+                                        </DockPanel>
+                                    </Grid>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </DataTemplate>
+            </ListBox.ItemTemplate>
+        </ListBox>
+    </Grid>
+</UserControl>

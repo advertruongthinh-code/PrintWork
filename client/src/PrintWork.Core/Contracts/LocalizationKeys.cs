@@ -494,6 +494,21 @@ namespace PrintWork.Core.Contracts
         public const string ThumbUnavailable = "Thumb_Unavailable";
         public const string ThumbFailed = "Thumb_Failed";
 
+        public const string TablePresentationBtn = "Table_PresentationBtn";
+        public const string TableHorizontalLines = "Table_HorizontalLines";
+        public const string TableVerticalLines = "Table_VerticalLines";
+        public const string TableZebraRows = "Table_ZebraRows";
+        public const string TableFrozenColumns = "Table_FrozenColumns";
+        public const string TableFrozenNone = "Table_FrozenNone";
+        public const string TableFrozenCountFormat = "Table_FrozenCountFormat";
+
+        public const string WorkshopViewCards = "Workshop_ViewCards";
+        public const string WorkshopViewTable = "Workshop_ViewTable";
+        public const string WorkshopCardOpenFile = "Workshop_CardOpenFile";
+        public const string WorkshopCardComplete = "Workshop_CardComplete";
+        public const string WorkshopCardNoPreview = "Workshop_CardNoPreview";
+        public const string WorkshopSortLabel = "Workshop_SortLabel";
+
         public static string ErrorKey(string errorCode) => "Err_" + errorCode;
         public static string RoleKey(string roleCode) => "Role_" + roleCode;
         public static string NasStateKey(string nasState) => "Nas_" + nasState;

@@ -1,5 +1,8 @@
 using System;
+using System.Collections.Generic;
+using System.Collections.Specialized;
 using System.ComponentModel;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
@@ -51,6 +54,7 @@ namespace PrintWork.Desktop.Views
 
             if (thumbScheduler is not null && thumbImageCache is not null)
             {
+                WorkshopCardGrid.ConfigureThumbnails(thumbScheduler, thumbImageCache);
                 WorkshopThumbPreview.Configure(
                     thumbScheduler,
                     thumbImageCache,
@@ -58,8 +62,19 @@ namespace PrintWork.Desktop.Views
                         ? _vm.SelectOrderAndMarkSeenAsync(_vm.SelectedOrder, WorkCancellation)
                         : Task.CompletedTask);
             }
+            WorkshopCardGrid.OrderSelected += OnCardOrderSelected;
+            WorkshopCardGrid.OpenFileRequested += OnCardOpenFileRequested;
+            WorkshopCardGrid.CompleteRequested += OnCardCompleteRequested;
+
             _vm.Detail.PropertyChanged += OnDetailPropertyChanged;
             RefreshDetailThumbnail();
+
+            ColumnLayout.ApplyTablePresentation(
+                WorkshopOrdersGrid,
+                _vm.ShowHorizontalGridLines,
+                _vm.ShowVerticalGridLines,
+                _vm.RowAlternationMode,
+                frozenColumnCount: 0);
 
             _gridPersistence = DataGridColumnPersistence.Attach(WorkshopOrdersGrid, "workshop.orders", configStore);
             _filterController = new TableFilterController<OrderRowItem>(
@@ -67,12 +82,15 @@ namespace PrintWork.Desktop.Views
                 _vm.OrdersFilterEngine,
                 DesktopLocalizationProvider.Instance);
             _filterController.ViewFiltered += OnViewFiltered;
+            _vm.OrdersFilterEngine.FiltersChanged += OnOrdersFilterChanged;
+            _vm.Orders.CollectionChanged += OnOrdersCollectionChanged;
 
             WorkshopFilterStrip.ChipRemoveRequested += OnStripChipRemoveRequested;
             WorkshopFilterStrip.ClearAllRequested += OnStripClearAllRequested;
             WorkshopFilterStrip.RevealAlertsRequested += OnStripRevealAlertsRequested;
 
             ApplyDetailDrawerVisibility();
+            ApplyWorkshopViewMode(initial: true);
             _vm.PropertyChanged += OnViewModelPropertyChanged;
             _vm.UrgentAlertArrived += OnUrgentAlertArrived;
 
@@ -117,7 +135,14 @@ namespace PrintWork.Desktop.Views
         private void OnWindowLoaded(object sender, RoutedEventArgs e)
         {
             WindowWorkAreaHelper.ClampToWorkArea(this);
-            _filterController.RefreshView();
+            if (_vm.IsTableView)
+            {
+                _filterController.RefreshView();
+            }
+            else
+            {
+                RefreshCardsProjection(_vm.SelectedOrder?.Id);
+            }
             UpdateFilterStrip();
         }
 
@@ -126,6 +151,10 @@ namespace PrintWork.Desktop.Views
             if (e.PropertyName == nameof(WorkshopShellViewModel.IsDetailOpen))
             {
                 ApplyDetailDrawerVisibility();
+            }
+            else if (e.PropertyName == nameof(WorkshopShellViewModel.WorkshopViewMode))
+            {
+                ApplyWorkshopViewMode(initial: false);
             }
             else if (e.PropertyName == nameof(WorkshopShellViewModel.QuickStatusFilter))
             {
@@ -138,14 +167,172 @@ namespace PrintWork.Desktop.Views
             }
         }
 
+        private void OnOrdersFilterChanged(object? sender, EventArgs e)
+        {
+            if (_vm.IsCardView)
+            {
+                RefreshCardsProjection(WorkshopCardGrid.GetFirstVisibleOrderId() ?? _vm.SelectedOrder?.Id);
+            }
+            UpdateFilterStrip();
+        }
+
+        private void OnOrdersCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+        {
+            if (_vm.IsCardView)
+            {
+                RefreshCardsProjection(WorkshopCardGrid.GetFirstVisibleOrderId() ?? _vm.SelectedOrder?.Id);
+                UpdateFilterStrip();
+            }
+        }
+
         private void OnViewFiltered(object? sender, EventArgs e) => UpdateFilterStrip();
+
+        private void RefreshCardsProjection(long? anchorOrderId)
+        {
+            IReadOnlyList<OrderRowItem> items = _vm.GetFilteredAndSortedOrders();
+            WorkshopCardGrid.SetItems(items, anchorOrderId);
+        }
+
+        private void ApplyWorkshopViewMode(bool initial)
+        {
+            long? anchorOrderId = initial
+                ? _vm.SelectedOrder?.Id
+                : (_vm.IsCardView
+                    ? GetFirstVisibleTableOrderId() ?? _vm.SelectedOrder?.Id
+                    : WorkshopCardGrid.GetFirstVisibleOrderId() ?? _vm.SelectedOrder?.Id);
+
+            if (_vm.IsCardView)
+            {
+                WorkshopOrdersGrid.ItemsSource = null;
+                WorkshopOrdersGrid.Visibility = Visibility.Collapsed;
+                WorkshopCardGrid.Visibility = Visibility.Visible;
+                RefreshCardsProjection(anchorOrderId);
+            }
+            else
+            {
+                WorkshopCardGrid.Detach();
+                WorkshopCardGrid.Visibility = Visibility.Collapsed;
+                WorkshopOrdersGrid.Visibility = Visibility.Visible;
+                WorkshopOrdersGrid.ItemsSource = _vm.Orders;
+                ApplyTableSortDescription();
+                _filterController.RefreshView();
+                ScrollTableToOrderOrNext(anchorOrderId);
+            }
+            UpdateFilterStrip();
+        }
+
+        private long? GetFirstVisibleTableOrderId()
+        {
+            if (WorkshopOrdersGrid.Items.Count == 0)
+            {
+                return null;
+            }
+            return (WorkshopOrdersGrid.Items[0] as OrderRowItem)?.Id;
+        }
+
+        private void ScrollTableToOrderOrNext(long? anchorOrderId)
+        {
+            if (WorkshopOrdersGrid.Items.Count == 0)
+            {
+                return;
+            }
+            if (anchorOrderId.HasValue)
+            {
+                foreach (object? item in WorkshopOrdersGrid.Items)
+                {
+                    if (item is OrderRowItem row && row.Id == anchorOrderId.Value)
+                    {
+                        WorkshopOrdersGrid.ScrollIntoView(row);
+                        return;
+                    }
+                }
+            }
+            WorkshopOrdersGrid.ScrollIntoView(WorkshopOrdersGrid.Items[0]);
+        }
+
+        private void ApplyTableSortDescription()
+        {
+            ICollectionView view = System.Windows.Data.CollectionViewSource.GetDefaultView(WorkshopOrdersGrid.ItemsSource);
+            if (view is null)
+            {
+                return;
+            }
+            view.SortDescriptions.Clear();
+            if (!string.IsNullOrWhiteSpace(_vm.SortColumnKey))
+            {
+                DataGridColumn? col = WorkshopOrdersGrid.Columns.FirstOrDefault(
+                    c => string.Equals(ColumnLayout.GetKey(c), _vm.SortColumnKey, StringComparison.Ordinal));
+                string? sortMember = col?.SortMemberPath;
+                if (!string.IsNullOrWhiteSpace(sortMember))
+                {
+                    view.SortDescriptions.Add(new SortDescription(
+                        sortMember!,
+                        _vm.SortDescending ? ListSortDirection.Descending : ListSortDirection.Ascending));
+                }
+            }
+        }
+
+        private void OnWorkshopGridSorting(object sender, DataGridSortingEventArgs e)
+        {
+            string key = ColumnLayout.GetKey(e.Column);
+            if (string.IsNullOrWhiteSpace(key))
+            {
+                return;
+            }
+            bool descending = e.Column.SortDirection == ListSortDirection.Ascending;
+            _vm.SetSortCriteria(key, descending);
+        }
+
+        private async void OnCardOrderSelected(object? sender, OrderRowItem row)
+        {
+            try
+            {
+                await _vm.SelectOrderAndMarkSeenAsync(row, WorkCancellation);
+            }
+            catch (Exception ex)
+            {
+                _configStore.LogError($"Workshop card selection error: {ex.Message}");
+            }
+        }
+
+        private async void OnCardOpenFileRequested(object? sender, OrderRowItem row)
+        {
+            try
+            {
+                await _vm.SelectOrderAndMarkSeenAsync(row, WorkCancellation);
+                await _vm.OpenSelectedFileAsync(WorkCancellation);
+            }
+            catch (Exception ex)
+            {
+                _configStore.LogError($"Workshop card open file error: {ex.Message}");
+            }
+        }
+
+        private async void OnCardCompleteRequested(object? sender, OrderRowItem row)
+        {
+            try
+            {
+                await _vm.SelectOrderAndMarkSeenAsync(row, WorkCancellation);
+                await _vm.CompleteSelectedOrderOneClickAsync(WorkCancellation);
+            }
+            catch (Exception ex)
+            {
+                _configStore.LogError($"Workshop card complete error: {ex.Message}");
+            }
+        }
 
         private void UpdateFilterStrip()
         {
+            int visibleCount = _vm.IsCardView
+                ? _vm.GetFilteredAndSortedOrders().Count
+                : _filterController.VisibleRowCount;
+            int totalCount = _vm.IsCardView
+                ? _vm.Orders.Count
+                : _filterController.TotalRowCount;
             WorkshopFilterStrip.UpdateState(
                 _vm.OrdersFilterEngine.BuildActiveChips(DesktopLocalizationProvider.Instance),
-                _filterController.VisibleRowCount,
-                _filterController.TotalRowCount,
+                visibleCount,
+                totalCount,
                 hasMoreOrders: false,
                 _vm.OrdersFilterEngine.HasActiveFilters,
                 _vm.HiddenUrgentAlertCount,
@@ -395,6 +582,12 @@ namespace PrintWork.Desktop.Views
         {
             _isClosed = true;
             CancelPendingWork();
+            WorkshopCardGrid.Detach();
+            WorkshopCardGrid.OrderSelected -= OnCardOrderSelected;
+            WorkshopCardGrid.OpenFileRequested -= OnCardOpenFileRequested;
+            WorkshopCardGrid.CompleteRequested -= OnCardCompleteRequested;
+            _vm.OrdersFilterEngine.FiltersChanged -= OnOrdersFilterChanged;
+            _vm.Orders.CollectionChanged -= OnOrdersCollectionChanged;
             _filterController.ViewFiltered -= OnViewFiltered;
             _filterController.Dispose();
             WorkshopFilterStrip.ChipRemoveRequested -= OnStripChipRemoveRequested;

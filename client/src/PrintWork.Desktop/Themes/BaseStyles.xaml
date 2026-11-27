@@ -929,9 +929,11 @@
         <Setter Property="BorderBrush" Value="{DynamicResource RuleBorderBrush}" />
         <Setter Property="BorderThickness" Value="1" />
         <Setter Property="RowBackground" Value="{DynamicResource ReceiptSurfaceBrush}" />
-        <Setter Property="AlternatingRowBackground" Value="{DynamicResource ReceiptSurfaceBrush}" />
+        <Setter Property="AlternatingRowBackground" Value="{DynamicResource TableZebraRowBgBrush}" />
+        <Setter Property="AlternationCount" Value="2" />
         <Setter Property="GridLinesVisibility" Value="Horizontal" />
         <Setter Property="HorizontalGridLinesBrush" Value="{DynamicResource BorderSubtleBrush}" />
+        <Setter Property="VerticalGridLinesBrush" Value="{DynamicResource BorderSubtleBrush}" />
         <Setter Property="RowHeight" Value="36" />
         <Setter Property="EnableRowVirtualization" Value="True" />
         <Setter Property="EnableColumnVirtualization" Value="True" />
@@ -962,6 +964,9 @@
         <Setter Property="BorderThickness" Value="3,0,0,0" />
         <Setter Property="BorderBrush" Value="Transparent" />
         <Style.Triggers>
+            <Trigger Property="ItemsControl.AlternationIndex" Value="1">
+                <Setter Property="Background" Value="{DynamicResource TableZebraRowBgBrush}" />
+            </Trigger>
             <Trigger Property="IsMouseOver" Value="True">
                 <Setter Property="Background" Value="{DynamicResource HoverSurfaceBrush}" />
             </Trigger>

@@ -1,9 +1,11 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.Net;
 using System.Net.Http;
 using System.Net.Sockets;
 using System.Security.Authentication;
+using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
 using PrintWork.Core.Contracts;
@@ -11,6 +13,22 @@ using PrintWork.Core.Filtering;
 
 namespace PrintWork.Core.ViewModels
 {
+    public readonly struct ManagedFileNameParts
+    {
+        public ManagedFileNameParts(bool hasManagedPrefix, string prefixChip, string versionChip, string cleanFileName)
+        {
+            HasManagedPrefix = hasManagedPrefix;
+            PrefixChip = prefixChip;
+            VersionChip = versionChip;
+            CleanFileName = cleanFileName;
+        }
+
+        public bool HasManagedPrefix { get; }
+        public string PrefixChip { get; }
+        public string VersionChip { get; }
+        public string CleanFileName { get; }
+    }
+
     public enum EffectiveOrderStatus
     {
         Draft = 0,
@@ -23,12 +41,17 @@ namespace PrintWork.Core.ViewModels
 
     public sealed class OrderRowItem
     {
+        private static readonly Regex ManagedFilePrefixRegex = new(
+            @"^PW-\d{4}-\d{6}_v(\d+)_(.+)$",
+            RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
         public OrderRowItem(
             OrderListItemResponse src,
             ILocalizationProvider loc,
             bool isAlertHighlighted,
             string? statusOverrideText = null,
-            bool isConflictHighlighted = false)
+            bool isConflictHighlighted = false,
+            IReadOnlyDictionary<long, string>? postProcessNames = null)
         {
             Source = src;
             Id = src.Id;
@@ -103,6 +126,37 @@ namespace PrintWork.Core.ViewModels
             PathSourceType = src.PathSourceType;
             Status = src.Status;
             ThumbKey = src.ThumbKey;
+            ManagedFileNameParts parsedFile = ParseManagedFileName(src.FileRelPath ?? src.DropzoneRelPath);
+            HasManagedFilePrefix = parsedFile.HasManagedPrefix;
+            FilePrefixChip = parsedFile.PrefixChip;
+            FileVersionChip = parsedFile.VersionChip;
+            CleanFileName = parsedFile.CleanFileName;
+
+            var ppChips = new List<string>(2);
+            int ppTotal = 0;
+            if (src.PostProcessIds is not null)
+            {
+                foreach (long ppId in src.PostProcessIds)
+                {
+                    ppTotal++;
+                    if (ppChips.Count < 2)
+                    {
+                        if (postProcessNames is not null &&
+                            postProcessNames.TryGetValue(ppId, out string? name) &&
+                            !string.IsNullOrWhiteSpace(name))
+                        {
+                            ppChips.Add(name.Trim());
+                        }
+                        else
+                        {
+                            ppChips.Add($"#{ppId}");
+                        }
+                    }
+                }
+            }
+            PostProcessChips = ppChips;
+            ExtraPostProcessCount = Math.Max(0, ppTotal - 2);
+            ExtraPostProcessBadge = ExtraPostProcessCount > 0 ? $"+{ExtraPostProcessCount}" : string.Empty;
         }
 
         public OrderListItemResponse Source { get; }
@@ -145,6 +199,38 @@ namespace PrintWork.Core.ViewModels
         public string? PathSourceType { get; }
         public string Status { get; }
         public string? ThumbKey { get; }
+        public bool HasManagedFilePrefix { get; }
+        public string FilePrefixChip { get; }
+        public string FileVersionChip { get; }
+        public string CleanFileName { get; }
+        public IReadOnlyList<string> PostProcessChips { get; }
+        public int ExtraPostProcessCount { get; }
+        public string ExtraPostProcessBadge { get; }
+        public bool HasExtraPostProcess => ExtraPostProcessCount > 0;
+        public bool HasPostProcessChips => PostProcessChips.Count > 0;
+
+        public static ManagedFileNameParts ParseManagedFileName(string? relPath)
+        {
+            if (string.IsNullOrWhiteSpace(relPath))
+            {
+                return new ManagedFileNameParts(false, string.Empty, string.Empty, string.Empty);
+            }
+            string normalized = relPath!.Trim().Replace('\\', '/');
+            int slashIdx = normalized.LastIndexOf('/');
+            string fileName = slashIdx >= 0 && slashIdx + 1 < normalized.Length
+                ? normalized.Substring(slashIdx + 1)
+                : normalized;
+            Match match = ManagedFilePrefixRegex.Match(fileName);
+            if (!match.Success)
+            {
+                return new ManagedFileNameParts(false, string.Empty, string.Empty, fileName);
+            }
+            return new ManagedFileNameParts(
+                true,
+                "PW",
+                $"v{match.Groups[1].Value}",
+                match.Groups[2].Value);
+        }
 
         public static string MapNasTone(string? nasState)
         {

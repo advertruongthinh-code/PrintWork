@@ -89,6 +89,7 @@ namespace InteractiveAudit
                 RunFlow5AdminAndCoordinator(app, store, handler, api, events, smb, loc, outDir);
                 RunFlow6WorkshopHiddenAlertAndSearch(app, store, api, events, smb, loc, outDir);
                 RunFlow7Wave3ThumbnailsAndDropzone(app, store, api, events, smb, loc, outDir);
+                RunFlow8Wave4CardsAndFrozenTable(app, store, api, events, smb, loc);
                 _currentScope = "ColumnLayout";
                 ColumnLayoutAudit.Run(Path.Combine(tempRoot, "column-layout"), AssertTrue);
 
@@ -128,6 +129,102 @@ namespace InteractiveAudit
                     // Ignore temp cleanup.
                 }
             }
+        }
+
+        private static void RunFlow8Wave4CardsAndFrozenTable(
+            App app,
+            LocalConfigStore store,
+            ApiClient api,
+            SseEventListener events,
+            AuditSmbProbe smb,
+            ILocalizationProvider loc)
+        {
+            _currentScope = "Flow8.Wave4Cards";
+            ThemeManager.ApplyTheme(ThemeMode.Light);
+
+            // 1. 500 synthetic cards in WorkshopNotionCardGrid: < 15 MiB cache + responsive 1/2/3-col anchor
+            var byteCache = new ThumbnailByteCacheService(store);
+            using var scheduler = new ThumbnailFetchScheduler(new ApiClientThumbnailTransport(api), byteCache);
+            var imageCache = new WpfThumbnailImageCache();
+            byte[] sample160 = CreateJpegBytes(160, 160);
+            for (int i = 0; i < 500; i++)
+            {
+                BitmapSource? bmp = imageCache.DecodeAndCache($"w4_k_{i}", sample160, 160);
+                AssertTrue(bmp is not null && bmp.IsFrozen, $"Wave 4 card bitmap #{i} decoded and frozen");
+                AssertTrue(imageCache.CurrentBytes < 15L * 1024L * 1024L,
+                    $"Wave 4 card WpfThumbnailImageCache < 15 MiB on 500 cards (actual {imageCache.CurrentBytes})");
+            }
+
+            var items = new List<OrderRowItem>(500);
+            for (int i = 1; i <= 500; i++)
+            {
+                items.Add(new OrderRowItem(
+                    new OrderListItemResponse
+                    {
+                        Id = i,
+                        Code = $"PW-2026-{i:000000}",
+                        CustomerName = $"Khach {i}",
+                        Status = "pending",
+                        PublishedAt = 1700000000000,
+                        AreaMm2 = i * 1_000_000L,
+                        FileRelPath = $"2026-11-27/PW-2026-{i:000000}_v1_mau_{i}.tif",
+                        ThumbKey = $"w4_k_{i - 1}",
+                        PostProcessIds = new List<long> { 1, 2, 3 },
+                        NasStatus = new DualNasStatus { Ds923 = "ready", Ds918 = "ready" },
+                    },
+                    loc,
+                    isAlertHighlighted: i % 10 == 0));
+            }
+
+            AssertTrue(CardRowProjectionAdapter.ComputeColumnsPerRow(620) == 1, "Width < 680 projects 1 card column");
+            AssertTrue(CardRowProjectionAdapter.ComputeColumnsPerRow(900) == 2, "Width 680..1040 projects 2 card columns");
+            AssertTrue(CardRowProjectionAdapter.ComputeColumnsPerRow(1200) == 3, "Width > 1040 projects 3 card columns");
+
+            var cardGrid = new WorkshopNotionCardGrid();
+            cardGrid.ConfigureThumbnails(scheduler, imageCache);
+            var cardWin = new Window { Content = cardGrid, Width = 1120, Height = 640, ShowInTaskbar = false, Left = -32000 };
+            try
+            {
+                cardWin.Show();
+                cardGrid.SetItems(items, anchorOrderId: 120);
+                WaitMsWithPump(120);
+                AssertTrue(cardGrid.ColumnsPerRow == 3 && cardGrid.ProjectedRowCount == 167,
+                    $"500 cards at 1120px project to 167 3-col rows (actual {cardGrid.ProjectedRowCount})");
+
+                cardWin.Width = 640;
+                WaitMsWithPump(120);
+                AssertTrue(cardGrid.ColumnsPerRow == 1 && cardGrid.ProjectedRowCount == 500,
+                    $"Reflow to 640px projects to 500 1-col rows (actual {cardGrid.ProjectedRowCount})");
+            }
+            finally
+            {
+                cardGrid.Detach();
+                cardWin.Close();
+            }
+
+            // 2. Mutual exclusion between Cards and Table in WorkshopShellWindow
+            var wsVm = new WorkshopShellViewModel(api, store, smb, loc);
+            WaitWithPump(wsVm.InitializeAsync(new ActorInfo { Username = "tho01", DisplayName = "Tho 01", RoleCode = "operator" }));
+            var wsWin = new WorkshopShellWindow(wsVm, api, store, events, app, () => Task.CompletedTask, scheduler, imageCache);
+            ShowOffscreen(wsWin);
+            PumpUi();
+
+            WorkshopNotionCardGrid? cardsCtrl = FindVisualChildByName<WorkshopNotionCardGrid>(wsWin, "WorkshopCardGrid");
+            DataGrid? tableGrid = FindVisualChildByName<DataGrid>(wsWin, "WorkshopOrdersGrid");
+            AssertTrue(cardsCtrl is not null && tableGrid is not null, "WorkshopShellWindow hosts both CardGrid and OrdersGrid");
+            AssertTrue(wsVm.IsCardView && cardsCtrl!.HasAttachedItems && tableGrid!.ItemsSource is null,
+                "Default Cards mode attaches CardGrid and leaves Table ItemsSource null");
+
+            wsVm.IsTableView = true;
+            PumpUi();
+            AssertTrue(!cardsCtrl!.HasAttachedItems && tableGrid!.ItemsSource is not null,
+                "Switching to Table detaches CardGrid and attaches Table ItemsSource");
+
+            wsVm.IsCardView = true;
+            PumpUi();
+            AssertTrue(cardsCtrl!.HasAttachedItems && tableGrid!.ItemsSource is null,
+                "Switching back to Cards detaches Table ItemsSource");
+            wsWin.Close();
         }
 
         private static byte[] CreateJpegBytes(int width, int height)

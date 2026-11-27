@@ -580,4 +580,17 @@
   <data name="Thumb_Unsupported" xml:space="preserve"><value>Không hỗ trợ xem trước</value></data>
   <data name="Thumb_Unavailable" xml:space="preserve"><value>Dịch vụ xem trước tạm ngưng</value></data>
   <data name="Thumb_Failed" xml:space="preserve"><value>Không tải được ảnh xem trước</value></data>
+  <data name="Table_PresentationBtn" xml:space="preserve"><value>Trình bày bảng</value></data>
+  <data name="Table_HorizontalLines" xml:space="preserve"><value>Kẻ dòng ngang</value></data>
+  <data name="Table_VerticalLines" xml:space="preserve"><value>Kẻ cột dọc</value></data>
+  <data name="Table_ZebraRows" xml:space="preserve"><value>Tô màu xen kẽ</value></data>
+  <data name="Table_FrozenColumns" xml:space="preserve"><value>Đóng băng cột đầu</value></data>
+  <data name="Table_FrozenNone" xml:space="preserve"><value>Không</value></data>
+  <data name="Table_FrozenCountFormat" xml:space="preserve"><value>{0} cột</value></data>
+  <data name="Workshop_ViewCards" xml:space="preserve"><value>Thẻ Notion</value></data>
+  <data name="Workshop_ViewTable" xml:space="preserve"><value>Bảng</value></data>
+  <data name="Workshop_CardOpenFile" xml:space="preserve"><value>Mở tệp</value></data>
+  <data name="Workshop_CardComplete" xml:space="preserve"><value>Hoàn thành</value></data>
+  <data name="Workshop_CardNoPreview" xml:space="preserve"><value>Chưa có ảnh</value></data>
+  <data name="Workshop_SortLabel" xml:space="preserve"><value>Sắp xếp</value></data>
 </root>

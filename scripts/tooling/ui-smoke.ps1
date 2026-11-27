@@ -63,7 +63,9 @@ $expectedFiles = @(
   "workshop-light.png",
   "workshop-dark.png",
   "workshop-1366-light.png",
-  "workshop-1366-dark.png"
+  "workshop-1366-dark.png",
+  "workshop-table-light.png",
+  "workshop-table-dark.png"
 )
 foreach ($f in $expectedFiles) {
   $p = Join-Path $resolvedOutDir $f
