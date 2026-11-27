@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading.Tasks;
@@ -35,8 +36,8 @@ namespace PrintWork.Core.Tests
             {
                 LatestVersion = "1.2.0",
                 MinSupportedVersion = "1.1.0",
-                Filename = "PrintWork-Setup-1.2.0-x64.exe",
-                DownloadUrl = "/api/updates/PrintWork-Setup-1.2.0-x64.exe",
+                Filename = "PrintWork-Portable-1.2.0-x64.zip",
+                DownloadUrl = "/api/updates/PrintWork-Portable-1.2.0-x64.zip",
                 Sha256 = new string('a', 64),
                 Signature = "c2ln",
             };
@@ -49,8 +50,8 @@ namespace PrintWork.Core.Tests
             {
                 LatestVersion = "1.1.0",
                 MinSupportedVersion = "1.2.0",
-                Filename = "PrintWork-Setup-1.1.0-x64.exe",
-                DownloadUrl = "/api/updates/PrintWork-Setup-1.1.0-x64.exe",
+                Filename = "PrintWork-Portable-1.1.0-x64.zip",
+                DownloadUrl = "/api/updates/PrintWork-Portable-1.1.0-x64.zip",
                 Sha256 = new string('a', 64),
                 Signature = "c2ln",
             };
@@ -61,7 +62,7 @@ namespace PrintWork.Core.Tests
         public void VerifyPackageIntegrity_Accepts_Valid_3072Bit_RsaSha256_And_Rejects_Tampering()
         {
             using var tmp = new TempDirScope();
-            string pkgPath = Path.Combine(tmp.Path, "PrintWork-Setup-1.0.0-x64.exe");
+            string pkgPath = Path.Combine(tmp.Path, "PrintWork-Portable-1.0.0-x64.zip");
             File.WriteAllBytes(pkgPath, Encoding.UTF8.GetBytes("installer-binary-payload-v1"));
             string sha = UpdateService.ComputeFileSha256Hex(pkgPath);
 
@@ -104,8 +105,8 @@ namespace PrintWork.Core.Tests
             {
                 LatestVersion = "1.0.0-rc.1",
                 MinSupportedVersion = "1.0.0-rc.1",
-                Filename = "PrintWork-Setup-1.0.0-rc.1-x64.exe",
-                DownloadUrl = "/api/updates/PrintWork-Setup-1.0.0-rc.1-x64.exe",
+                Filename = "PrintWork-Portable-1.0.0-rc.1-x64.zip",
+                DownloadUrl = "/api/updates/PrintWork-Portable-1.0.0-rc.1-x64.zip",
                 Sha256 = new string('a', 64),
                 Signature = "c2ln",
             };
@@ -114,6 +115,75 @@ namespace PrintWork.Core.Tests
             Assert.False(ok);
             Assert.Equal(LocalizationKeys.UpdateDowngradeBlocked, errorKey);
             Assert.Empty(handler.Requests);
+        }
+
+        [Fact]
+        public void ExtractPortablePackageSafe_Extracts_Valid_Portable_Zip_With_Desktop_Exe()
+        {
+            using var tmp = new TempDirScope();
+            using var ms = new MemoryStream();
+            using (var zip = new ZipArchive(ms, ZipArchiveMode.Create, leaveOpen: true))
+            {
+                ZipArchiveEntry exe = zip.CreateEntry("PrintWork.Desktop.exe");
+                using (var writer = new StreamWriter(exe.Open()))
+                {
+                    writer.Write("desktop-binary");
+                }
+
+                ZipArchiveEntry sub = zip.CreateEntry("vi/PrintWork.Desktop.resources.dll");
+                using (var writer = new StreamWriter(sub.Open()))
+                {
+                    writer.Write("vi-res");
+                }
+            }
+
+            string stageDir = Path.Combine(tmp.Path, "stage");
+            Assert.True(UpdateService.ExtractPortablePackageSafe(ms, stageDir));
+            Assert.True(File.Exists(Path.Combine(stageDir, "PrintWork.Desktop.exe")));
+            Assert.True(File.Exists(Path.Combine(stageDir, "vi", "PrintWork.Desktop.resources.dll")));
+        }
+
+        [Fact]
+        public void ExtractPortablePackageSafe_Rejects_ZipSlip_Traversal_And_Missing_Exe()
+        {
+            using var tmp = new TempDirScope();
+            using var zipSlipStream = new MemoryStream();
+            using (var zip = new ZipArchive(zipSlipStream, ZipArchiveMode.Create, leaveOpen: true))
+            {
+                ZipArchiveEntry evil = zip.CreateEntry("../evil.txt");
+                using var writer = new StreamWriter(evil.Open());
+                writer.Write("pwn");
+            }
+
+            string stageSlip = Path.Combine(tmp.Path, "stage-slip");
+            Assert.False(UpdateService.ExtractPortablePackageSafe(zipSlipStream, stageSlip));
+            Assert.False(File.Exists(Path.Combine(tmp.Path, "evil.txt")));
+
+            using var missingExeStream = new MemoryStream();
+            using (var zip = new ZipArchive(missingExeStream, ZipArchiveMode.Create, leaveOpen: true))
+            {
+                ZipArchiveEntry other = zip.CreateEntry("PrintWork.Core.dll");
+                using var writer = new StreamWriter(other.Open());
+                writer.Write("dll");
+            }
+
+            string stageMissing = Path.Combine(tmp.Path, "stage-missing");
+            Assert.False(UpdateService.ExtractPortablePackageSafe(missingExeStream, stageMissing));
+        }
+
+        [Fact]
+        public void BuildPortableSwapScript_Contains_PidWait_Robocopy_And_Relaunch()
+        {
+            string script = UpdateService.BuildPortableSwapScript(4242, @"C:\Temp\stage", @"D:\Apps\PrintWork");
+            Assert.Contains("PARENT_PID=4242", script, StringComparison.Ordinal);
+            Assert.Contains("robocopy \"%STAGE_DIR%\" \"%TARGET_DIR%\" /E /R:5 /W:1", script, StringComparison.Ordinal);
+            Assert.Contains("if errorlevel 8 goto copyfailed", script, StringComparison.Ordinal);
+            Assert.Contains("start \"\" \"%TARGET_DIR%\\%APP_EXE%\"", script, StringComparison.Ordinal);
+
+            Assert.Throws<ArgumentOutOfRangeException>(() => UpdateService.BuildPortableSwapScript(0, @"C:\Temp\stage", @"D:\Apps\PrintWork"));
+            Assert.Throws<ArgumentException>(() => UpdateService.BuildPortableSwapScript(4242, @"C:\Temp\stage", @"D:\Apps\""bad"));
+            Assert.Throws<ArgumentException>(() => UpdateService.BuildPortableSwapScript(4242, @"C:\Temp\%OS%", @"D:\Apps\PrintWork"));
+            Assert.Throws<ArgumentException>(() => UpdateService.BuildPortableSwapScript(4242, @"C:\Temp\stage", "D:\\Apps\nPrintWork"));
         }
     }
 }

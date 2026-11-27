@@ -247,12 +247,13 @@ pub fn read_release_manifest(updates_dir: &Path) -> Result<ReleaseManifestRespon
 }
 
 pub fn is_safe_installer_filename(filename: &str) -> bool {
+    let lower = filename.to_ascii_lowercase();
     !filename.is_empty()
         && filename.is_ascii()
         && !filename.contains('/')
         && !filename.contains('\\')
         && !filename.contains("..")
-        && filename.to_ascii_lowercase().ends_with(".exe")
+        && (lower.ends_with(".zip") || lower.ends_with(".exe"))
         && filename
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
@@ -324,7 +325,7 @@ mod tests {
         let valid = serde_json::json!({
             "latest_version": "1.0.0",
             "min_supported_version": "1.0.0-rc.1",
-            "filename": "PrintWork-Setup-1.0.0-x64.exe",
+            "filename": "PrintWork-Portable-1.0.0-x64.zip",
             "sha256": "a".repeat(64),
             "signature": "BASE64SIG==",
             "release_notes": "Initial release"
@@ -337,8 +338,20 @@ mod tests {
         };
         assert_eq!(
             parsed.download_url,
-            "/api/updates/PrintWork-Setup-1.0.0-x64.exe"
+            "/api/updates/PrintWork-Portable-1.0.0-x64.zip"
         );
+
+        let traversal_zip = serde_json::json!({
+            "latest_version": "1.0.0",
+            "min_supported_version": "1.0.0",
+            "filename": "../evil.zip",
+            "sha256": "a".repeat(64),
+            "signature": "BASE64SIG==",
+            "release_notes": "Bad"
+        });
+        assert!(!is_safe_installer_filename(
+            traversal_zip["filename"].as_str().unwrap_or("")
+        ));
 
         let traversal = serde_json::json!({
             "latest_version": "1.0.0",

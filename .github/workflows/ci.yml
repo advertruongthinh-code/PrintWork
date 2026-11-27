@@ -55,8 +55,8 @@ jobs:
             echo "::error::Directory 'client/' exists without client/PrintWork.sln."
             exit 1
           fi
-          if [ -d installer ] && [ ! -f installer/printwork-per-user.iss ]; then
-            echo "::error::Directory 'installer/' exists without installer/printwork-per-user.iss."
+          if [ -d installer ] && [ ! -f installer/win7-prereq-setup.ps1 ]; then
+            echo "::error::Directory 'installer/' exists without installer/win7-prereq-setup.ps1."
             exit 1
           fi
 

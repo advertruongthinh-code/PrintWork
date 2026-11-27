@@ -110,9 +110,9 @@ Role được kiểm lại ở mỗi command, không chỉ lúc đăng nhập, v
 
 | Thành phần | Vai trò |
 | --- | --- |
-| PrintWork Server trên DS923+ | Docker container (Rust `axum` + SQLite WAL), xác thực qua Synology Directory Server, quản lý Dropzone |
+| PrintWork Server trên DS923+ | Docker container (Rust `axum` + SQLite WAL), xác thực qua Synology Directory Server, quản lý Dropzone, polling trạng thái đồng bộ `DS918+` mỗi 15 giây |
 | DS918+ tại xưởng | Đang vận hành: gia nhập domain DS923+ qua Tailscale, đồng bộ `SanXuat` từ DS923+ qua `rsync`, phục vụ máy xưởng qua SMB (`192.168.1.10`); không chạy PrintWork, không giữ database |
-| Client | C# WPF (`.NET Framework 4.8`) qua HTTPS/WebSocket tới server DS923+; mở và theo dõi file qua SMB trên LAN cục bộ |
+| Client | C# WPF (`.NET Framework 4.8`) qua HTTPS/WebSocket tới server DS923+; mở và theo dõi file qua SMB trên LAN cục bộ; **0 máy trạm văn phòng/xưởng cài Tailscale** (chỉ 2 NAS và máy dev có Tailscale) |
 
 - Database SQLite nằm trong `Setup/PrintWork/data`, loại khỏi ShareSync; WAL và SHM không để công cụ đồng bộ chạm vào.
 - Script DSM chạy `sqlite3 .backup` ra `Setup/PrintWork/backup` hằng ngày, giữ 14 bản; Hyper Backup chép thư mục này lên Google Drive. Không có job backup trong app.
@@ -120,13 +120,13 @@ Role được kiểm lại ở mỗi command, không chỉ lúc đăng nhập, v
 
 ## Ứng dụng desktop
 
-Một bộ cài duy nhất chạy trên **Windows 11, Windows 10 và Windows 7 (x64)** (tương thích ngược Windows 7 SP1 cho máy xưởng; hỗ trợ High-DPI cho màn hình văn phòng Win 10/11; lưu cấu hình và log tại `%LOCALAPPDATA%\PrintWork`, không ghi vào `Program Files`; tech stack cụ thể được chốt trong tài liệu thiết kế).
+Một gói **Portable duy nhất (`PrintWork-Portable-<ver>-x64.zip`)** giải nén chạy thẳng trên **Windows 11, Windows 10 và Windows 7 (x64)** không cần cài đặt (tương thích ngược Windows 7 SP1 cho máy xưởng; hỗ trợ High-DPI cho màn hình văn phòng Win 10/11; lưu cấu hình và log tại `%LOCALAPPDATA%\PrintWork`).
 
 - Sau đăng nhập, client chọn shell theo role: quản lý và điều phối viên vào shell văn phòng, nhân viên in vào shell xưởng.
 - Shell văn phòng: tạo và phát hành lệnh, xem lịch sử, chốt báo cáo, export, Settings.
 - Shell xưởng: danh sách lệnh, chi tiết, mở đường dẫn, đổi trạng thái.
 - Chạy ẩn dưới khay, giữ WebSocket; bật tắt thông báo theo máy.
-- **Kiểm tra cập nhật phiên bản mới:** client gọi `GET /api/version` khi khởi động, định kỳ và khi người dùng bấm kiểm tra trong Settings; server trả `latest_version`, `min_supported_version`, `download_url`, `sha256`, `release_notes`. Dưới `min_supported_version` thì bắt buộc cập nhật (khóa thao tác ghi); còn lại chỉ nhắc mềm để không gián đoạn in ấn. Luôn kiểm khớp `SHA-256` trước khi mở bộ cài mới và không ép khởi động lại máy xưởng đang chạy RIP.
+- **Kiểm tra cập nhật phiên bản mới:** client gọi `GET /api/version` khi khởi động, định kỳ và khi người dùng bấm kiểm tra trong Settings; server trả `latest_version`, `min_supported_version`, `download_url`, `sha256`, `signature`, `release_notes`. Dưới `min_supported_version` thì bắt buộc cập nhật (khóa thao tác ghi); còn lại chỉ nhắc mềm để không gián đoạn in ấn. Luôn kiểm khớp `SHA-256` và chữ ký `RSA-SHA256` trước khi giải nén gói Portable `.zip` mới, thay thế tệp trong thư mục đang chạy và khởi động lại; không ép khởi động lại máy xưởng đang chạy RIP.
 - Một phiên bản chạy tại một thời điểm; mở lần hai thì đưa cửa sổ cũ lên.
 
 ## Ngoài scope

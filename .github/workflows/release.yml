@@ -49,7 +49,7 @@ jobs:
             deploy/Dockerfile \
             deploy/Dockerfile.thumbs \
             client/PrintWork.sln \
-            installer/printwork-per-user.iss \
+            installer/win7-prereq-setup.ps1 \
             client/src/PrintWork.Core/Services/TrustedUpdateKeys.cs \
             .github/release-checklist.md; do
             if [ ! -f "$req" ]; then
@@ -281,30 +281,41 @@ jobs:
           & dotnet build client/PrintWork.sln --configuration Release -p:Platform=x64 -p:TreatWarningsAsErrors=true -p:EnforceCodeStyleInBuild=true
           if ($LASTEXITCODE -ne 0) { throw "dotnet build x64 Release failed ($LASTEXITCODE)" }
 
-          $iscc = Get-Command iscc -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source
-          if (-not $iscc) {
-            $defaultIscc = 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
-            if (Test-Path -LiteralPath $defaultIscc) {
-              $iscc = $defaultIscc
-            } else {
-              & choco install innosetup -y --no-progress
-              if ($LASTEXITCODE -ne 0) { throw 'Failed to install Inno Setup via choco.' }
-              $iscc = $defaultIscc
-            }
+          $buildOut = 'client/src/PrintWork.Desktop/bin/Release/net48'
+          $stageDir = Join-Path $env:RUNNER_TEMP "pw-portable-$ver"
+          if (Test-Path -LiteralPath $stageDir) { Remove-Item -LiteralPath $stageDir -Recurse -Force }
+          New-Item -ItemType Directory -Force -Path $stageDir | Out-Null
+
+          Get-ChildItem -LiteralPath $buildOut -File | Where-Object {
+            $_.Extension -notin @('.pdb', '.xml')
+          } | ForEach-Object {
+            Copy-Item -LiteralPath $_.FullName -Destination $stageDir -Force
+          }
+          Get-ChildItem -LiteralPath $buildOut -Directory | ForEach-Object {
+            Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $stageDir $_.Name) -Recurse -Force
+          }
+
+          if (-not (Test-Path -LiteralPath (Join-Path $stageDir 'PrintWork.Desktop.exe') -PathType Leaf)) {
+            throw "Expected PrintWork.Desktop.exe in portable staging directory: $stageDir"
           }
 
           New-Item -ItemType Directory -Force -Path dist | Out-Null
-          & $iscc "/DAppVersion=$ver" '/Odist' 'installer/printwork-per-user.iss'
-          if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE" }
-
-          $exeName = "PrintWork-Setup-$ver-x64.exe"
-          $exePath = Join-Path 'dist' $exeName
-          if (-not (Test-Path -LiteralPath $exePath -PathType Leaf)) {
-            throw "Expected installer output not found: $exePath"
+          $pkgName = "PrintWork-Portable-$ver-x64.zip"
+          $pkgPath = Join-Path (Resolve-Path 'dist').Path $pkgName
+          if (Test-Path -LiteralPath $pkgPath) { Remove-Item -LiteralPath $pkgPath -Force }
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          [System.IO.Compression.ZipFile]::CreateFromDirectory(
+            $stageDir,
+            $pkgPath,
+            [System.IO.Compression.CompressionLevel]::Optimal,
+            $false
+          )
+          if (-not (Test-Path -LiteralPath $pkgPath -PathType Leaf)) {
+            throw "Expected portable package output not found: $pkgPath"
           }
 
-          $sha256 = (Get-FileHash -LiteralPath $exePath -Algorithm SHA256).Hash.ToLowerInvariant()
-          [System.IO.File]::WriteAllText((Join-Path 'dist' "$exeName.sha256"), "$sha256  $exeName`n", [System.Text.UTF8Encoding]::new($false))
+          $sha256 = (Get-FileHash -LiteralPath $pkgPath -Algorithm SHA256).Hash.ToLowerInvariant()
+          [System.IO.File]::WriteAllText((Join-Path 'dist' "$pkgName.sha256"), "$sha256  $pkgName`n", [System.Text.UTF8Encoding]::new($false))
 
       - name: Sign release manifest and verify RSA-SHA256 in isolated step
         shell: pwsh
@@ -321,8 +332,8 @@ jobs:
             throw 'Missing repository secret PRINTWORK_SIGNING_PRIVATE_KEY.'
           }
 
-          $exeName = "PrintWork-Setup-$ver-x64.exe"
-          $shaLine = ([System.IO.File]::ReadAllText((Join-Path 'dist' "$exeName.sha256"))).Trim()
+          $pkgName = "PrintWork-Portable-$ver-x64.zip"
+          $shaLine = ([System.IO.File]::ReadAllText((Join-Path 'dist' "$pkgName.sha256"))).Trim()
           $sha256 = ($shaLine -split '\s+')[0].ToLowerInvariant()
           if ($sha256 -notmatch '^[0-9a-f]{64}$') {
             throw "Invalid SHA-256 checksum line: '$shaLine'"
@@ -383,7 +394,7 @@ jobs:
           $manifest = [ordered]@{
             latest_version = $ver
             min_supported_version = $minVer
-            filename = $exeName
+            filename = $pkgName
             sha256 = $sha256
             signature = $sigB64
             release_notes = $tagMsg.Trim()
@@ -418,8 +429,8 @@ jobs:
         with:
           name: client-artifact
           path: |
-            dist/PrintWork-Setup-*.exe
-            dist/PrintWork-Setup-*.exe.sha256
+            dist/PrintWork-Portable-*.zip
+            dist/PrintWork-Portable-*.zip.sha256
             dist/printwork-win7-prereq-*.zip
             dist/release-manifest.json
           if-no-files-found: error
@@ -464,8 +475,8 @@ jobs:
             "release-assets/printwork-server-${APP_VERSION}.tar.gz.sha256"
             "release-assets/printwork-thumbs-${APP_VERSION}.tar.gz"
             "release-assets/printwork-thumbs-${APP_VERSION}.tar.gz.sha256"
-            "release-assets/PrintWork-Setup-${APP_VERSION}-x64.exe"
-            "release-assets/PrintWork-Setup-${APP_VERSION}-x64.exe.sha256"
+            "release-assets/PrintWork-Portable-${APP_VERSION}-x64.zip"
+            "release-assets/PrintWork-Portable-${APP_VERSION}-x64.zip.sha256"
             "release-assets/printwork-win7-prereq-${APP_VERSION}.zip"
             "release-assets/release-manifest.json"
           )

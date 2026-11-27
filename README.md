@@ -6,7 +6,7 @@ Hệ thống quản lý lệnh sản xuất toàn diện cho hoạt động in: 
 
 - **Điều phối & Dropzone dùng chung:** Kéo thả hoặc chọn nhiều tệp từ `XuatFile`, kiểm tra tương thích khổ máy-vật liệu, phát hành (`FICLONE` sang `SanXuat`) và theo dõi vòng đời lệnh theo 3 vai trò Active Directory (`Quản lý sản xuất`, `Điều phối viên`, `Nhân viên in`).
 - **Xưởng in thời gian thực & chịu đứt mạng:** Nhận lệnh tức thời qua SSE/WebSocket, kiểm tra trạng thái đồng bộ tệp về NAS xưởng (`DS918+`), xem trước ảnh JPEG cô lập (`printwork-thumbs`), thao tác hàng loạt và mở tệp in trực tiếp trên SMB.
-- **Kết nối đa tuyến & bảo mật:** Tự động ưu tiên tuyến LAN nội bộ (`:8443`) và chuyển dự phòng sang tuyến từ xa (`Cloudflare Tunnel`), hỗ trợ Split TLS + TOFU pinning độc lập và cập nhật ký số `RSA-SHA256` qua một bộ cài Windows x64 duy nhất (Windows 11, Windows 10 và Windows 7 SP1).
+- **Kết nối đa tuyến & Portable:** Tự động ưu tiên tuyến LAN nội bộ (`:8443`) và chuyển dự phòng sang tuyến từ xa (`Cloudflare Tunnel`), **0 máy trạm cài Tailscale** (Tailscale chỉ nối nội bộ giữa 2 NAS và máy dev), hỗ trợ Split TLS + TOFU pinning độc lập; chạy **Portable hoàn toàn (không cần cài)** qua `PrintWork-Portable-<ver>-x64.zip` và tự cập nhật ký số `RSA-SHA256` trên Windows 11, Windows 10 và Windows 7 SP1.
 - **Báo cáo & đóng sổ cuối tháng:** Chốt ảnh chụp báo cáo tháng bất biến, phát hiện thay đổi phát sinh sau mốc chốt, xuất `.xlsx` 2 sheet và đóng gói lưu trữ dữ liệu (`archive.sqlite` kèm SHA-256).
 
 ## Kiến trúc ngắn gọn
