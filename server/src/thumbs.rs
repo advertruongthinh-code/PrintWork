@@ -78,6 +78,15 @@ impl UnixSocketWorkerClient {
     }
 }
 
+#[cfg_attr(not(unix), allow(dead_code))]
+async fn wait_for_cancel(cancel: &mut watch::Receiver<bool>) {
+    while !*cancel.borrow() {
+        if cancel.changed().await.is_err() {
+            std::future::pending::<()>().await;
+        }
+    }
+}
+
 #[cfg(unix)]
 #[derive(Debug, Deserialize)]
 struct WorkerResponseHeader {
@@ -162,13 +171,7 @@ impl ThumbnailWorkerClient for UnixSocketWorkerClient {
                 res = tokio::time::timeout(deadline, read_hdr) => {
                     res.unwrap_or_else(|_| Err(ThumbnailWorkerError::DecodeFailed("worker IPC timeout".into())))
                 }
-                _ = async {
-                    while !*cancel.borrow() {
-                        if cancel.changed().await.is_err() {
-                            break;
-                        }
-                    }
-                } => {
+                _ = wait_for_cancel(&mut cancel) => {
                     Err(ThumbnailWorkerError::DecodeFailed("job preempted".into()))
                 }
             }
@@ -891,7 +894,7 @@ impl ThumbnailService {
                 if weak_svc.strong_count() == 0 {
                     break;
                 }
-                let next_job: Option<(QueuedJob, bool, watch::Receiver<bool>)> = {
+                let next_job = {
                     let Ok(mut q) = queue.lock() else {
                         break;
                     };
@@ -899,8 +902,8 @@ impl ThumbnailService {
                     q.prune_expired(now);
                     if let Some(job) = q.fast_queue.pop_front() {
                         q.in_flight_fast = Some(job.key.clone());
-                        let (_tx, rx) = watch::channel(false);
-                        Some((job, true, rx))
+                        let (tx, rx) = watch::channel(false);
+                        Some((job, true, rx, Some(tx)))
                     } else if let Some(job) = q.bg_queue.pop_front() {
                         let (tx, rx) = watch::channel(false);
                         q.active_bg = Some(ActiveBackgroundJob {
@@ -908,13 +911,13 @@ impl ThumbnailService {
                             cancel_tx: tx,
                             started_at: now,
                         });
-                        Some((job, false, rx))
+                        Some((job, false, rx, None))
                     } else {
                         None
                     }
                 };
 
-                let Some((job, is_fast, cancel_rx)) = next_job else {
+                let Some((job, is_fast, cancel_rx, _fast_cancel_tx)) = next_job else {
                     notify.notified().await;
                     continue;
                 };
@@ -1032,5 +1035,36 @@ impl ThumbnailService {
                 }
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn wait_for_cancel_stays_pending_when_sender_dropped_false() {
+        let (tx, mut rx) = watch::channel(false);
+        drop(tx);
+        let res = tokio::time::timeout(Duration::from_millis(50), wait_for_cancel(&mut rx)).await;
+        assert!(res.is_err(), "dropped false sender must not preempt");
+    }
+
+    #[tokio::test]
+    async fn wait_for_cancel_resolves_when_cancelled_true() {
+        let (tx, mut rx) = watch::channel(true);
+        drop(tx);
+        let immediate =
+            tokio::time::timeout(Duration::from_millis(200), wait_for_cancel(&mut rx)).await;
+        assert!(immediate.is_ok(), "pre-cancelled watch must resolve");
+
+        let (tx2, mut rx2) = watch::channel(false);
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(15)).await;
+            let _ = tx2.send(true);
+        });
+        let signalled =
+            tokio::time::timeout(Duration::from_millis(200), wait_for_cancel(&mut rx2)).await;
+        assert!(signalled.is_ok(), "sent true cancellation must resolve");
     }
 }

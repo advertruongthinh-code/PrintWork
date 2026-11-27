@@ -93,8 +93,7 @@ pub mod linux_reader {
 
     type TiffOpenFdFn = unsafe extern "C" fn(c_int, *const c_char, *const c_char) -> *mut c_void;
     type TiffCloseFn = unsafe extern "C" fn(*mut c_void);
-    type TiffGetFieldU32Fn = unsafe extern "C" fn(*mut c_void, u32, *mut u32) -> c_int;
-    type TiffGetFieldU16Fn = unsafe extern "C" fn(*mut c_void, u32, *mut u16) -> c_int;
+    type TiffGetFieldFn = unsafe extern "C" fn(*mut c_void, u32, ...) -> c_int;
     type TiffNumberOfStripsFn = unsafe extern "C" fn(*mut c_void) -> u32;
     type TiffRawStripSizeFn = unsafe extern "C" fn(*mut c_void, u32) -> isize;
     type TiffReadEncodedStripFn =
@@ -104,8 +103,7 @@ pub mod linux_reader {
         dl_handle: *mut c_void,
         fd_open: TiffOpenFdFn,
         close: TiffCloseFn,
-        get_u32: TiffGetFieldU32Fn,
-        get_u16: TiffGetFieldU16Fn,
+        get_field: TiffGetFieldFn,
         num_strips: TiffNumberOfStripsFn,
         raw_strip_size: TiffRawStripSizeFn,
         read_encoded_strip: TiffReadEncodedStripFn,
@@ -156,14 +154,8 @@ pub mod linux_reader {
                 unsafe { libc::dlclose(handle) };
                 return None;
             };
-            let Some(get_u32) =
-                (unsafe { load_sym::<TiffGetFieldU32Fn>(handle, b"TIFFGetField\0") })
-            else {
-                unsafe { libc::dlclose(handle) };
-                return None;
-            };
-            let Some(get_u16) =
-                (unsafe { load_sym::<TiffGetFieldU16Fn>(handle, b"TIFFGetField\0") })
+            let Some(get_field) =
+                (unsafe { load_sym::<TiffGetFieldFn>(handle, b"TIFFGetField\0") })
             else {
                 unsafe { libc::dlclose(handle) };
                 return None;
@@ -190,8 +182,7 @@ pub mod linux_reader {
                 dl_handle: handle,
                 fd_open,
                 close,
-                get_u32,
-                get_u16,
+                get_field,
                 num_strips,
                 raw_strip_size,
                 read_encoded_strip,
@@ -247,19 +238,30 @@ pub mod linux_reader {
         let guard = TiffGuard { lib: &lib, handle };
 
         let mut tile_w = 0u32;
-        if unsafe { (lib.get_u32)(guard.handle, TIFFTAG_TILEWIDTH, &mut tile_w) } != 0 {
+        if unsafe { (lib.get_field)(guard.handle, TIFFTAG_TILEWIDTH, &mut tile_w as *mut u32) } != 0
+        {
             return Ok(false);
         }
         let (mut width, mut height, mut rps) = (0u32, 0u32, 0u32);
         let (mut bps, mut comp, mut photo, mut spp, mut planar) = (0u16, 0u16, 0u16, 0u16, 0u16);
-        if unsafe { (lib.get_u32)(guard.handle, TIFFTAG_IMAGEWIDTH, &mut width) } == 0
-            || unsafe { (lib.get_u32)(guard.handle, TIFFTAG_IMAGELENGTH, &mut height) } == 0
-            || unsafe { (lib.get_u16)(guard.handle, TIFFTAG_BITSPERSAMPLE, &mut bps) } == 0
-            || unsafe { (lib.get_u16)(guard.handle, TIFFTAG_COMPRESSION, &mut comp) } == 0
-            || unsafe { (lib.get_u16)(guard.handle, TIFFTAG_PHOTOMETRIC, &mut photo) } == 0
-            || unsafe { (lib.get_u16)(guard.handle, TIFFTAG_SAMPLESPERPIXEL, &mut spp) } == 0
-            || unsafe { (lib.get_u32)(guard.handle, TIFFTAG_ROWSPERSTRIP, &mut rps) } == 0
-            || unsafe { (lib.get_u16)(guard.handle, TIFFTAG_PLANARCONFIG, &mut planar) } == 0
+        if unsafe { (lib.get_field)(guard.handle, TIFFTAG_IMAGEWIDTH, &mut width as *mut u32) } == 0
+            || unsafe {
+                (lib.get_field)(guard.handle, TIFFTAG_IMAGELENGTH, &mut height as *mut u32)
+            } == 0
+            || unsafe { (lib.get_field)(guard.handle, TIFFTAG_BITSPERSAMPLE, &mut bps as *mut u16) }
+                == 0
+            || unsafe { (lib.get_field)(guard.handle, TIFFTAG_COMPRESSION, &mut comp as *mut u16) }
+                == 0
+            || unsafe { (lib.get_field)(guard.handle, TIFFTAG_PHOTOMETRIC, &mut photo as *mut u16) }
+                == 0
+            || unsafe {
+                (lib.get_field)(guard.handle, TIFFTAG_SAMPLESPERPIXEL, &mut spp as *mut u16)
+            } == 0
+            || unsafe { (lib.get_field)(guard.handle, TIFFTAG_ROWSPERSTRIP, &mut rps as *mut u32) }
+                == 0
+            || unsafe {
+                (lib.get_field)(guard.handle, TIFFTAG_PLANARCONFIG, &mut planar as *mut u16)
+            } == 0
         {
             return Ok(false);
         }
