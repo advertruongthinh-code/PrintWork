@@ -237,6 +237,17 @@ try {
       }
     }
 
+    # Exercise local hook policies even when verify itself runs on a GitHub runner.
+    function Invoke-LocalHookFixture([string]$Payload, [string[]]$HookArgs) {
+      $githubActions = $env:GITHUB_ACTIONS
+      try {
+        $env:GITHUB_ACTIONS = $null
+        $Payload | & $pwshExe @HookArgs
+      } finally {
+        $env:GITHUB_ACTIONS = $githubActions
+      }
+    }
+
     # Extended pre-tool-guard self-tests: Graphify 0-token auto-rebuild, Graphify+Serena survey, Codex/Claude payloads, and Level 1 sensitive-zone gate.
     $l1Fixture = Join-Path ([System.IO.Path]::GetTempPath()) ("pw-l1-guard-" + [Guid]::NewGuid().ToString("N"))
     try {
@@ -333,7 +344,7 @@ try {
 
       foreach ($ec in $extGuardCases) {
         $pJson = ($ec.Payload | ConvertTo-Json -Depth 6 -Compress)
-        $eOut = ($pJson | & $pwshExe @guardArgs) | Out-String
+        $eOut = (Invoke-LocalHookFixture -Payload $pJson -HookArgs $guardArgs) | Out-String
         if ($LASTEXITCODE -ne 0) {
           throw "pre-tool-guard exited with $LASTEXITCODE for: $($ec.Name)"
         }
@@ -368,7 +379,7 @@ try {
         testMcpSurvey  = @{ localGraphify = $true; localSerena = $true; usedGraphify = $true; usedSerena = $true }
         testLevel1Gate = @{ root = $l1Fixture; agent = 'gemini:l1-session' }
       } | ConvertTo-Json -Depth 6 -Compress)
-      $l1AllowOut = ($l1AllowPayload | & $pwshExe @guardArgs) | Out-String
+      $l1AllowOut = (Invoke-LocalHookFixture -Payload $l1AllowPayload -HookArgs $guardArgs) | Out-String
       if ($LASTEXITCODE -ne 0 -or ([string](($l1AllowOut | ConvertFrom-Json).decision) -ne 'allow')) {
         throw "pre-tool-guard self-test failed to allow sensitive zone edit with valid Level 1 checkpoint."
       }
@@ -601,7 +612,7 @@ try {
     )
     foreach ($case in $stopCases) {
       $payload = ($case.Payload | ConvertTo-Json -Depth 6 -Compress)
-      $out = ($payload | & $pwshExe @stopArgs) | Out-String
+      $out = (Invoke-LocalHookFixture -Payload $payload -HookArgs $stopArgs) | Out-String
       if ($LASTEXITCODE -ne 0) {
         throw "stop-quality-gate exited with $LASTEXITCODE for: $($case.Name)"
       }
@@ -636,7 +647,7 @@ try {
         transcriptPath       = $tempTranscript
         testBypassDiskStamps = $true
       } | ConvertTo-Json -Compress)
-      $txOut1 = ($txPayload1 | & $pwshExe @stopArgs) | Out-String
+      $txOut1 = (Invoke-LocalHookFixture -Payload $txPayload1 -HookArgs $stopArgs) | Out-String
       if ($LASTEXITCODE -ne 0 -or ([string](($txOut1 | ConvertFrom-Json).decision) -ne 'continue')) {
         throw "stop-quality-gate transcript self-test failed to block missing PNG inspection."
       }
@@ -649,7 +660,7 @@ try {
       } | ConvertTo-Json -Compress -Depth 6)
       [System.IO.File]::AppendAllLines($tempTranscript, [string[]]@($pngReadLine), (New-Object System.Text.UTF8Encoding($false)))
 
-      $txOut2 = ($txPayload1 | & $pwshExe @stopArgs) | Out-String
+      $txOut2 = (Invoke-LocalHookFixture -Payload $txPayload1 -HookArgs $stopArgs) | Out-String
       if ($LASTEXITCODE -ne 0 -or ([string](($txOut2 | ConvertFrom-Json).decision) -ne 'allow')) {
         throw "stop-quality-gate transcript self-test failed to allow after PNG inspection."
       }
@@ -662,7 +673,7 @@ try {
       } | ConvertTo-Json -Compress -Depth 6)
       [System.IO.File]::AppendAllLines($tempTranscript, [string[]]@($postReviewEditLine), (New-Object System.Text.UTF8Encoding($false)))
 
-      $txOut3 = ($txPayload1 | & $pwshExe @stopArgs) | Out-String
+      $txOut3 = (Invoke-LocalHookFixture -Payload $txPayload1 -HookArgs $stopArgs) | Out-String
       $txResp3 = $txOut3 | ConvertFrom-Json
       if ($LASTEXITCODE -ne 0 -or ([string]$txResp3.decision -ne 'continue') -or ([string]$txResp3.reason -notmatch 'review')) {
         throw "stop-quality-gate transcript self-test failed to re-require review after post-review edit."
@@ -692,7 +703,7 @@ try {
         tool_name       = 'Edit'
         tool_input      = @{ file_path = 'client/src/PrintWork.Core/Services/CatalogStore.cs' }
       } | ConvertTo-Json -Compress -Depth 6)
-      $claudePreOut = ($claudePrePayload | & $pwshExe @guardArgs) | Out-String
+      $claudePreOut = (Invoke-LocalHookFixture -Payload $claudePrePayload -HookArgs $guardArgs) | Out-String
       if ($LASTEXITCODE -ne 0 -or $claudePreOut.Trim() -ne '{}') {
         throw "pre-tool-guard failed to recognize mcp__graphify__/mcp__serena__ in Claude JSONL transcript: $claudePreOut"
       }
@@ -704,7 +715,7 @@ try {
         stop_hook_active     = $false
         testBypassDiskStamps = $true
       } | ConvertTo-Json -Compress)
-      $claudeStopOut1 = ($claudeStopPayload | & $pwshExe @stopArgs) | Out-String
+      $claudeStopOut1 = (Invoke-LocalHookFixture -Payload $claudeStopPayload -HookArgs $stopArgs) | Out-String
       if ($LASTEXITCODE -ne 0 -or ([string](($claudeStopOut1 | ConvertFrom-Json).decision) -ne 'block')) {
         throw "stop-quality-gate failed to block missing review in Claude JSONL transcript."
       }
@@ -720,7 +731,7 @@ try {
         }
       } | ConvertTo-Json -Compress -Depth 8)
       [System.IO.File]::AppendAllLines($tempTranscript, [string[]]@($claudeRevLine), (New-Object System.Text.UTF8Encoding($false)))
-      $claudeStopOut2 = ($claudeStopPayload | & $pwshExe @stopArgs) | Out-String
+      $claudeStopOut2 = (Invoke-LocalHookFixture -Payload $claudeStopPayload -HookArgs $stopArgs) | Out-String
       if ($LASTEXITCODE -ne 0 -or $claudeStopOut2.Trim() -ne '{}') {
         throw "stop-quality-gate failed to allow Claude JSONL transcript after Agent review: $claudeStopOut2"
       }
@@ -739,7 +750,7 @@ try {
         stop_hook_active     = $false
         testBypassDiskStamps = $true
       } | ConvertTo-Json -Compress)
-      $codexStopOut = ($codexStopPayload | & $pwshExe @stopArgs) | Out-String
+      $codexStopOut = (Invoke-LocalHookFixture -Payload $codexStopPayload -HookArgs $stopArgs) | Out-String
       $codexStopObj = $codexStopOut | ConvertFrom-Json
       if ($LASTEXITCODE -ne 0 -or ([string]$codexStopObj.decision -ne 'block') -or ([string]$codexStopObj.reason -notmatch 'review')) {
         throw "stop-quality-gate failed to enforce review on server/tests apply_patch in Codex JSONL transcript."
