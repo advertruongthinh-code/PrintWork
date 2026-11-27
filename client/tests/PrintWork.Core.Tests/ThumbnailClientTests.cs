@@ -25,7 +25,7 @@ namespace PrintWork.Core.Tests
 
             cache.SetScope(depA, "coord01");
             string realDzKey = "dz_" + new string('a', 64) + ".jpg";
-            string realOrderKey = "ord_101_v1_0123456789abcdef.jpg";
+            string realOrderKey = "ord_101_v1_" + new string('b', 16) + ".jpg";
             byte[] data40A = Enumerable.Repeat((byte)0xAA, 40).ToArray();
             byte[] data40B = Enumerable.Repeat((byte)0xBB, 40).ToArray();
             byte[] data40C = Enumerable.Repeat((byte)0xCC, 40).ToArray();
