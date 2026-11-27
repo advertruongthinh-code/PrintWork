@@ -60,10 +60,28 @@ namespace PrintWork.Desktop
                 ThemeManager.ApplyTheme(ThemeMode.Dark);
                 CaptureWindow(new LoginWindow(loginVm, app), Path.Combine(outDir, "login-dark.png"));
 
+                foreach (ThemeMode mode in new[] { ThemeMode.Light, ThemeMode.Dark })
+                {
+                    UiPreferences settingsPreferences = store.LoadUiPreferences();
+                    settingsPreferences.ThemeMode = mode;
+                    store.SaveUiPreferences(settingsPreferences);
+                    ThemeManager.ApplyTheme(mode);
+                    string suffix = mode == ThemeMode.Light ? "light" : "dark";
+                    CaptureWindow(new SettingsDialog(store, updateSvc, _ => { }, loginApi), Path.Combine(outDir, $"settings-{suffix}.png"));
+                    var expandedSettings = new SettingsDialog(store, updateSvc, _ => { }, loginApi);
+                    ((Expander)expandedSettings.FindName("EndpointSettingsExpander")).IsExpanded = true;
+                    CaptureWindow(expandedSettings, Path.Combine(outDir, $"settings-endpoints-{suffix}.png"));
+                }
+
+                HelpContentService helpSvc = EmbeddedHelpLoader.Load();
+                if (helpSvc.Chapters.Count != 5)
+                {
+                    throw new InvalidOperationException($"Expected 5 embedded help chapters, found {helpSvc.Chapters.Count}.");
+                }
                 ThemeManager.ApplyTheme(ThemeMode.Light);
-                CaptureWindow(new SettingsDialog(store, updateSvc, _ => { }, loginApi), Path.Combine(outDir, "settings-light.png"));
+                CaptureWindow(new HelpWindow(helpSvc, app, "office-orders", "coordinator"), Path.Combine(outDir, "help-light.png"));
                 ThemeManager.ApplyTheme(ThemeMode.Dark);
-                CaptureWindow(new SettingsDialog(store, updateSvc, _ => { }, loginApi), Path.Combine(outDir, "settings-dark.png"));
+                CaptureWindow(new HelpWindow(helpSvc, app, "office-orders", "coordinator"), Path.Combine(outDir, "help-dark.png"));
 
                 ThemeManager.ApplyTheme(ThemeMode.Light);
                 var officeVm = new OfficeShellViewModel(api, store, smb, loc);

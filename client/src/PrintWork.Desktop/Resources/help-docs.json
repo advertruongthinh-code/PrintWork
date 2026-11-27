@@ -1,0 +1,126 @@
+{
+  "schema_version": 1,
+  "chapters": [
+    {
+      "id": "login-connect",
+      "title": "1. Đăng nhập & Kết nối máy chủ",
+      "screens": ["login", "settings"],
+      "roles": ["manager", "coordinator", "operator"],
+      "sections": [
+        {
+          "heading": "Đăng nhập tài khoản Active Directory",
+          "body": "Nhập tên đăng nhập miền ADVER-TT (ví dụ: dieuphoi01 hoặc tho01) và mật khẩu Windows của bạn. Chọn 'Ghi nhớ đăng nhập' nếu dùng máy cố định tại văn phòng hoặc xưởng.",
+          "bullets": [
+            "Nhấn Enter tại ô mật khẩu để đăng nhập nhanh.",
+            "Chọn chế độ giao diện Sáng / Tối / Theo hệ thống ngay ở góc trên phải màn hình đăng nhập."
+          ]
+        },
+        {
+          "heading": "Chọn tuyến kết nối & Dò máy chủ",
+          "body": "PrintWork tự động ưu tiên máy chủ NAS nội bộ (10.0.0.10:8443 hoặc 192.168.1.10:8443) trước khi chuyển sang đường truyền từ xa pw.truongthinhads.vn.",
+          "bullets": [
+            "Bấm 'Dò máy chủ' để kiểm tra lại kết nối và độ trễ tới từng tuyến.",
+            "Trong Cài đặt, mở 'Quản lý máy chủ' để thêm, sửa hoặc xóa địa chỉ. Bấm 'Lưu' để dùng danh sách mới, hoặc 'Hủy' để bỏ thay đổi.",
+            "Đổi chế độ màu trong Cài đặt có hiệu lực ngay."
+          ]
+        }
+      ]
+    },
+    {
+      "id": "office-orders",
+      "title": "2. Tiếp nhận & Điều phối lệnh sản xuất",
+      "screens": ["office-orders", "office-admin"],
+      "roles": ["manager", "coordinator"],
+      "sections": [
+        {
+          "heading": "Tạo lệnh mới & Kéo thả tệp từ Dropzone",
+          "body": "Dùng dòng Nhập nhanh ở đầu bảng hoặc kéo thả tệp thiết kế từ ngăn Dropzone bên trái vào bảng lệnh để khởi tạo bản nháp.",
+          "bullets": [
+            "Kiểm tra đúng Khách hàng, Máy in, Vật liệu, Kích thước (mm/m) và Số lượng trước khi Phát hành.",
+            "Lệnh ở trạng thái Nháp có thể xóa cứng; lệnh đã Phát hành sẽ ghi nhận phiên bản (V1, V2...) khi cập nhật tệp."
+          ]
+        },
+        {
+          "heading": "Lọc kiểu Access & Thao tác hàng loạt",
+          "body": "Bấm biểu tượng phễu trên tiêu đề cột để lọc nhanh theo nhiều giá trị hoặc biểu thức (ví dụ: tháng hiện tại, máy in, thợ in).",
+          "bullets": [
+            "Đánh dấu nhiều dòng để Phát hành, Đổi máy in, Phân công thợ in hoặc Xuất Excel hàng loạt.",
+            "Kéo thanh chia giữa các ngăn để thay đổi độ rộng; nhấp đúp vào thanh chia để trả về kích thước mặc định."
+          ]
+        }
+      ]
+    },
+    {
+      "id": "workshop-print",
+      "title": "3. Vận hành in tại xưởng",
+      "screens": ["workshop"],
+      "roles": ["operator"],
+      "sections": [
+        {
+          "heading": "Xem thẻ lệnh & Mở tệp in trên NAS xưởng",
+          "body": "Chuyển đổi giữa chế độ Thẻ và Bảng ở góc trên phải danh sách. Chọn lệnh cần in để xem ảnh xem trước và kiểm tra trạng thái đồng bộ file trên DS918+.",
+          "bullets": [
+            "Bấm 'Mở tệp' để mở trực tiếp tệp in từ thư mục chia sẻ tại xưởng (192.168.1.10).",
+            "Các lệnh mới phát hành hoặc vừa cập nhật phiên bản sẽ hiển thị thẻ cảnh báo để tránh in nhầm bản cũ."
+          ]
+        },
+        {
+          "heading": "Xác nhận Hoàn thành & Chế độ ngoại tuyến",
+          "body": "Sau khi in xong, bấm 'Hoàn thành' (hoặc chọn nhiều lệnh để Hoàn thành hàng loạt). Nếu mạng Internet tới văn phòng tạm gián đoạn, thao tác sẽ được xếp hàng đồng bộ tự động ngay khi có kết nối lại.",
+          "bullets": [
+            "Không tắt đột ngột khi thanh trạng thái đang báo 'Chờ đồng bộ'.",
+            "Kiểm tra kỹ ghi chú gia công sau in (cán màng, đóng khoen...) trước khi bấm Hoàn thành."
+          ]
+        }
+      ]
+    },
+    {
+      "id": "reports-area",
+      "title": "4. Tra cứu & Thống kê diện tích m²",
+      "screens": ["office-reports"],
+      "roles": ["manager", "coordinator"],
+      "sections": [
+        {
+          "heading": "Theo dõi sản lượng trực tiếp & Chốt tháng",
+          "body": "Thẻ Báo cáo tổng hợp diện tích lý thuyết (m²) của các lệnh đã Hoàn thành theo tháng, máy in, vật liệu và nhân viên in.",
+          "bullets": [
+            "Chọn dòng chốt kỳ ở bảng trên để đối soát sai lệch với số liệu trực tiếp ở bảng dưới.",
+            "Kéo thanh chia ngang giữa hai bảng để mở rộng vùng xem danh sách chi tiết; nhấp đúp để đặt lại."
+          ]
+        },
+        {
+          "heading": "Xuất báo cáo Excel (.xlsx)",
+          "body": "Hỗ trợ xuất file Excel 2 sheet (Tổng hợp và Chi tiết) theo bộ lọc hiện hành trên bảng hoặc toàn bộ lệnh đã Hoàn thành trên máy chủ.",
+          "bullets": [
+            "Tệp xuất ra giữ nguyên bộ lọc đang áp dụng và ghi rõ người xuất, thời điểm xuất."
+          ]
+        }
+      ]
+    },
+    {
+      "id": "shortcuts-troubleshoot",
+      "title": "5. Phím tắt & Xử lý sự cố thường gặp",
+      "screens": ["help"],
+      "roles": ["manager", "coordinator", "operator"],
+      "sections": [
+        {
+          "heading": "Phím tắt thao tác nhanh",
+          "body": "Sử dụng bàn phím để mở trợ giúp, tìm kiếm và thao tác nhanh trên mọi màn hình.",
+          "bullets": [
+            "F1: Mở hướng dẫn theo đúng màn hình và vai trò đang làm việc.",
+            "Esc: Đóng cửa sổ trợ giúp hoặc hộp thoại cài đặt hiện tại.",
+            "Nhấp đúp thanh chia (GridSplitter): Trả độ rộng/cao panel về kích thước mặc định."
+          ]
+        },
+        {
+          "heading": "Khắc phục sự cố kết nối & hiển thị",
+          "body": "Khi gặp cảnh báo mất kết nối hoặc không mở được tệp in, kiểm tra theo thứ tự sau trước khi báo IT:",
+          "bullets": [
+            "Kiểm tra dây mạng LAN hoặc kết nối Internet, sau đó bấm nút Làm mới / Dò máy chủ.",
+            "Trên Windows 7, chế độ 'Theo hệ thống' tự động dùng giao diện Sáng 2026 để đảm bảo tương thích."
+          ]
+        }
+      ]
+    }
+  ]
+}

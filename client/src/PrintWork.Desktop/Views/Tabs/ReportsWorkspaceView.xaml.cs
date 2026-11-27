@@ -37,6 +37,36 @@ namespace PrintWork.Desktop.Views.Tabs
         {
             _configStore = configStore;
             EnsurePersistenceAttached();
+            UiPreferences prefs = configStore.LoadUiPreferences();
+            double clamped = Math.Max(80, Math.Min(420, prefs.ReportsSnapshotsRowHeight));
+            SnapshotsRow.Height = new GridLength(clamped);
+        }
+
+        private void OnSnapshotsSplitterDragCompleted(object sender, System.Windows.Controls.Primitives.DragCompletedEventArgs e)
+        {
+            double maxAllowed = ActualHeight > 0 ? Math.Min(420, Math.Max(80, ActualHeight * 0.45)) : 420;
+            double clamped = Math.Max(80, Math.Min(maxAllowed, SnapshotsRow.ActualHeight));
+            SnapshotsRow.Height = new GridLength(clamped);
+            SaveSnapshotsRowHeight(clamped);
+        }
+
+        private void OnSnapshotsSplitterDoubleClick(object sender, System.Windows.Input.MouseButtonEventArgs e)
+        {
+            const double defaultHeight = 106;
+            SnapshotsRow.Height = new GridLength(defaultHeight);
+            SaveSnapshotsRowHeight(defaultHeight);
+            e.Handled = true;
+        }
+
+        private void SaveSnapshotsRowHeight(double height)
+        {
+            if (_configStore is null)
+            {
+                return;
+            }
+            UiPreferences prefs = _configStore.LoadUiPreferences();
+            prefs.ReportsSnapshotsRowHeight = height;
+            _configStore.SaveUiPreferences(prefs);
         }
 
         public void DisposeResources()

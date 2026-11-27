@@ -728,7 +728,8 @@
                                   Width="6"
                                   HorizontalAlignment="Center"
                                   VerticalAlignment="Stretch"
-                                  DragCompleted="OnDropzoneSplitterDragCompleted" />
+                                  DragCompleted="OnDropzoneSplitterDragCompleted"
+                                  MouseDoubleClick="OnDropzoneSplitterDoubleClick" />
 
                     <!-- Center Main Orders Grid with Access Filter & Pinned PART_NewRecordRow -->
                     <DockPanel Grid.Column="2">
@@ -915,7 +916,8 @@
                                   Width="6"
                                   HorizontalAlignment="Center"
                                   VerticalAlignment="Stretch"
-                                  DragCompleted="OnDetailSplitterDragCompleted" />
+                                  DragCompleted="OnDetailSplitterDragCompleted"
+                                  MouseDoubleClick="OnDetailSplitterDoubleClick" />
 
                     <!-- Right Detail Drawer -->
                     <Border x:Name="DetailDrawer"

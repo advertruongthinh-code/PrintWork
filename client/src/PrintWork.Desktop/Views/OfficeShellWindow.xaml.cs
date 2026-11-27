@@ -17,6 +17,7 @@ namespace PrintWork.Desktop.Views
         private readonly OfficeShellViewModel _vm;
         private readonly LocalConfigStore _configStore;
         private readonly SseEventListener _events;
+        private readonly RouteSelector _routes;
         private readonly App _app;
         private readonly Func<Task> _onLogout;
         private bool _suppressTabGuard;
@@ -37,6 +38,7 @@ namespace PrintWork.Desktop.Views
             _vm = vm;
             _configStore = configStore;
             _events = events;
+            _routes = apiClient.Routes;
             _app = app;
             _onLogout = onLogout;
             DataContext = vm;
@@ -48,6 +50,8 @@ namespace PrintWork.Desktop.Views
 
             _vm.UrgentAlertArrived += OnUrgentAlertArrived;
             _events.ConnectionStateChanged += OnConnectionStateChanged;
+            _routes.ActiveTransportChanged += OnActiveTransportChanged;
+            UpdateRouteBadge();
             _events.EventReceived += OnServerEventReceived;
             _events.FallbackPollRequested += OnFallbackPollRequested;
             _events.DeploymentMismatch += OnDeploymentMismatch;
@@ -156,6 +160,45 @@ namespace PrintWork.Desktop.Views
             prefs.ThemeMode = next;
             _configStore.SaveUiPreferences(prefs);
             ThemeManager.ApplyTheme(next);
+        }
+
+        private void OnHelpClick(object sender, RoutedEventArgs e)
+            => OpenContextualHelp();
+
+        private void OnWindowPreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+        {
+            if (e.Key == System.Windows.Input.Key.F1)
+            {
+                e.Handled = true;
+                OpenContextualHelp();
+            }
+        }
+
+        private void OpenContextualHelp()
+        {
+            string screenKey = OfficeMainTabs.SelectedIndex switch
+            {
+                1 => "office-reports",
+                2 => "office-admin",
+                _ => "office-orders",
+            };
+            _app.OpenHelpWindow(this, screenKey, _vm.CurrentActor?.RoleCode);
+        }
+
+        private void OnActiveTransportChanged(object? sender, EventArgs e)
+        {
+            if (!Dispatcher.CheckAccess())
+            {
+                _ = Dispatcher.BeginInvoke(new Action(UpdateRouteBadge));
+                return;
+            }
+            UpdateRouteBadge();
+        }
+
+        private void UpdateRouteBadge()
+        {
+            RouteBadge.Text = DesktopLocalizationProvider.Instance.Get(
+                LocalizationKeys.RouteTransportKey(_routes.ActiveTransportKind));
         }
 
         private void OnConnectionStateChanged(object? sender, LiveConnectionState state)
@@ -275,6 +318,7 @@ namespace PrintWork.Desktop.Views
             Closed -= OnWindowClosed;
             _vm.UrgentAlertArrived -= OnUrgentAlertArrived;
             _events.ConnectionStateChanged -= OnConnectionStateChanged;
+            _routes.ActiveTransportChanged -= OnActiveTransportChanged;
             _events.EventReceived -= OnServerEventReceived;
             _events.FallbackPollRequested -= OnFallbackPollRequested;
             _events.DeploymentMismatch -= OnDeploymentMismatch;

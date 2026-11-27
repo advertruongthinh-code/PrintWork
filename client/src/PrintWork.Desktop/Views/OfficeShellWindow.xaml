@@ -11,7 +11,8 @@
         Height="860"
         MinWidth="1024"
         MinHeight="640"
-        WindowStartupLocation="CenterScreen">
+        WindowStartupLocation="CenterScreen"
+        PreviewKeyDown="OnWindowPreviewKeyDown">
     <DockPanel>
         <!-- Slim Top Workspace Bar -->
         <Border DockPanel.Dock="Top"
@@ -30,6 +31,8 @@
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                             <Ellipse Width="7" Height="7" Fill="{DynamicResource StampOkBrush}" Margin="0,0,6,0" VerticalAlignment="Center" />
                             <TextBlock Text="{Binding ConnectionBadgeText}" FontSize="11.5" Foreground="{DynamicResource InkPrimaryBrush}" VerticalAlignment="Center" />
+                            <TextBlock x:Name="RouteBadge" FontSize="11.5" Foreground="{DynamicResource InkMutedBrush}"
+                                       Margin="8,0,0,0" VerticalAlignment="Center" />
                         </StackPanel>
                     </Border>
                     <Button Style="{StaticResource IconButton}"
@@ -38,6 +41,13 @@
                             Click="OnRefreshClick"
                             Margin="0,0,6,0">
                         <iconPacks:PackIconLucide Kind="RefreshCw" Width="15" Height="15" Foreground="{DynamicResource InkMutedBrush}" />
+                    </Button>
+                    <Button Style="{StaticResource IconButton}"
+                            ToolTip="{res:Loc Key=Help_ButtonTooltip}"
+                            AutomationProperties.Name="{res:Loc Key=Help_ButtonTooltip}"
+                            Click="OnHelpClick"
+                            Margin="0,0,6,0">
+                        <iconPacks:PackIconLucide Kind="BookOpenText" Width="15" Height="15" Foreground="{DynamicResource InkMutedBrush}" />
                     </Button>
                     <Border Background="{DynamicResource StubSurfaceBrush}"
                             BorderBrush="{DynamicResource RuleBorderBrush}"

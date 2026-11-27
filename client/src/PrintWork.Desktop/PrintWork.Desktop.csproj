@@ -31,5 +31,6 @@
   <ItemGroup>
     <Resource Include="Assets\printwork.ico" />
     <EmbeddedResource Include="trusted-endpoints.json" LogicalName="PrintWork.Desktop.trusted-endpoints.json" />
+    <EmbeddedResource Include="Resources\help-docs.json" LogicalName="PrintWork.Desktop.Resources.help-docs.json" />
   </ItemGroup>
 </Project>

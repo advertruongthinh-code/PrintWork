@@ -102,7 +102,8 @@ namespace PrintWork.Desktop
             ThemeManager.ApplyTheme(prefs.ThemeMode);
 
             string currentVersion = AppVersionInfo.GetCurrentVersion();
-            var catalog = TrustedEndpointCatalog.Load(typeof(App).Assembly, "PrintWork.Desktop.trusted-endpoints.json");
+            var protectedCatalog = TrustedEndpointCatalog.Load(typeof(App).Assembly, "PrintWork.Desktop.trusted-endpoints.json");
+            var catalog = new ConfiguredEndpointCatalog(protectedCatalog, _configStore);
             _apiClient = new ApiClient(_configStore, currentVersion, endpointCatalog: catalog);
             _updateService = new UpdateService(_apiClient, _configStore);
             _smbProbe = new LocalSmbProbe(_configStore, () => _apiClient?.Routes.State.ActiveDataEndpoint);
@@ -156,11 +157,47 @@ namespace PrintWork.Desktop
             _trayIcon?.ShowBalloonTip(title, message, icon);
         }
 
-        public void OpenSettingsModal(Window owner)
+        internal void OpenHelpWindow(Window? owner, string? screenKey = null, string? roleCode = null)
+        {
+            foreach (Window w in Windows)
+            {
+                if (w is HelpWindow existing && existing.IsVisible)
+                {
+                    existing.NavigateToContext(screenKey, roleCode);
+                    if (existing.WindowState == WindowState.Minimized)
+                    {
+                        existing.WindowState = WindowState.Normal;
+                    }
+                    existing.Activate();
+                    return;
+                }
+            }
+
+            var helpWin = new HelpWindow(Services.EmbeddedHelpLoader.Load(), this, screenKey, roleCode);
+            if (owner is not null && owner.IsVisible)
+            {
+                helpWin.Owner = owner;
+            }
+            helpWin.Show();
+        }
+
+        internal void SetThemeMode(ThemeMode requestedMode)
+        {
+            ThemeManager.ApplyTheme(requestedMode);
+            if (_configStore is null)
+            {
+                return;
+            }
+            UiPreferences prefs = _configStore.LoadUiPreferences();
+            prefs.ThemeMode = ThemeManager.CurrentRequestedMode;
+            _configStore.SaveUiPreferences(prefs);
+        }
+
+        public bool OpenSettingsModal(Window owner)
         {
             if (_configStore is null || _updateService is null)
             {
-                return;
+                return false;
             }
             var dlg = new SettingsDialog(
                 _configStore, _updateService, manifest => OpenUpdateGate(manifest), _apiClient,
@@ -168,17 +205,20 @@ namespace PrintWork.Desktop
             {
                 Owner = owner,
             };
-            if (dlg.ShowDialog() == true)
+            if (dlg.ShowDialog() != true)
             {
-                if (_currentSession is not null && _rememberLogin != dlg.RememberLogin)
-                {
-                    SetRememberLogin(dlg.RememberLogin);
-                }
-                if (_eventListener is not null && _currentSessionId.HasValue)
-                {
-                    _ = _eventListener.RestartAsync();
-                }
+                return false;
             }
+            _apiClient?.ReloadConfiguredEndpoints();
+            if (_currentSession is not null && _rememberLogin != dlg.RememberLogin)
+            {
+                SetRememberLogin(dlg.RememberLogin);
+            }
+            if (_eventListener is not null && _currentSessionId.HasValue)
+            {
+                _ = _eventListener.RestartAsync();
+            }
+            return true;
         }
 
         private void InitializeTrayIcon()
@@ -349,7 +389,7 @@ namespace PrintWork.Desktop
             }
 
             RememberedSession? saved = _sessionStore.Load();
-            if (saved is null)
+            if (saved is null || !_apiClient.RestoreRememberedEndpoint(saved))
             {
                 ShowLoginWindow(startMinimized);
                 return;
@@ -483,6 +523,7 @@ namespace PrintWork.Desktop
                     SessionId = loginResp.SessionId,
                     DeploymentId = loginResp.DeploymentId,
                     CanonicalUsername = loginResp.Actor.Username,
+                    ConfirmedCustomOrigin = _apiClient.ConfirmedSessionOrigin,
                 }, vm.RememberLogin, startMinimized: false);
             };
             vm.MandatoryUpdateTriggered += (_, manifest) => OpenUpdateGate(manifest);

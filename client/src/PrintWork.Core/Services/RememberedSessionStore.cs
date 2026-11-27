@@ -11,6 +11,7 @@ namespace PrintWork.Core.Services
         public long SessionId { get; set; }
         public Guid DeploymentId { get; set; }
         public string CanonicalUsername { get; set; } = string.Empty;
+        public string? ConfirmedCustomOrigin { get; set; }
     }
 
     public sealed class RememberedSessionStore
@@ -124,10 +125,16 @@ namespace PrintWork.Core.Services
         private static bool IsUsable(RememberedSession saved) =>
             saved.SessionId > 0 &&
             saved.DeploymentId != Guid.Empty &&
+            (saved.ConfirmedCustomOrigin is null || IsVerifiedOrigin(saved.ConfirmedCustomOrigin)) &&
             !string.IsNullOrWhiteSpace(saved.CanonicalUsername) &&
             saved.Session?.Actor is not null &&
             string.Equals(saved.CanonicalUsername, saved.Session.Actor.Username, StringComparison.Ordinal) &&
             !string.IsNullOrWhiteSpace(saved.Session.Token) &&
             saved.Session.ExpiresAt > DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+
+        private static bool IsVerifiedOrigin(string value) =>
+            Uri.TryCreate(value, UriKind.Absolute, out Uri? origin) && origin.Scheme == Uri.UriSchemeHttps &&
+            origin.UserInfo.Length == 0 && origin.Query.Length == 0 && origin.Fragment.Length == 0 &&
+            origin.AbsolutePath == "/";
     }
 }

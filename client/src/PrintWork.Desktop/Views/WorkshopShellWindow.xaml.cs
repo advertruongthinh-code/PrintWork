@@ -25,6 +25,7 @@ namespace PrintWork.Desktop.Views
         private readonly WorkshopShellViewModel _vm;
         private readonly LocalConfigStore _configStore;
         private readonly SseEventListener _events;
+        private readonly RouteSelector _routes;
         private readonly App _app;
         private readonly Func<Task> _onLogout;
         private readonly IDisposable _gridPersistence;
@@ -49,6 +50,7 @@ namespace PrintWork.Desktop.Views
             _vm = vm;
             _configStore = configStore;
             _events = events;
+            _routes = apiClient.Routes;
             _app = app;
             _onLogout = onLogout;
             DataContext = vm;
@@ -98,6 +100,8 @@ namespace PrintWork.Desktop.Views
             _vm.UrgentAlertArrived += OnUrgentAlertArrived;
 
             _events.ConnectionStateChanged += OnConnectionStateChanged;
+            _routes.ActiveTransportChanged += OnActiveTransportChanged;
+            UpdateRouteBadge();
             _events.EventReceived += OnServerEventReceived;
             _events.FallbackPollRequested += OnFallbackPollRequested;
             _events.DeploymentMismatch += OnDeploymentMismatch;
@@ -409,8 +413,23 @@ namespace PrintWork.Desktop.Views
         {
             if (_vm.IsDetailOpen && DetailColumn.ActualWidth >= 260)
             {
-                _vm.DetailWidth = DetailColumn.ActualWidth;
+                double maxAllowed = ActualWidth > 0 ? Math.Min(560, Math.Max(260, ActualWidth * 0.45)) : 560;
+                double clamped = Math.Max(260, Math.Min(maxAllowed, DetailColumn.ActualWidth));
+                DetailColumn.Width = new GridLength(clamped);
+                _vm.DetailWidth = clamped;
                 _vm.PersistUiPreferences();
+            }
+        }
+
+        private void OnDetailSplitterDoubleClick(object sender, System.Windows.Input.MouseButtonEventArgs e)
+        {
+            if (_vm.IsDetailOpen)
+            {
+                const double defaultWidth = 355;
+                DetailColumn.Width = new GridLength(defaultWidth);
+                _vm.DetailWidth = defaultWidth;
+                _vm.PersistUiPreferences();
+                e.Handled = true;
             }
         }
 
@@ -431,6 +450,22 @@ namespace PrintWork.Desktop.Views
                     message,
                     BalloonIcon.Warning);
             }));
+        }
+
+        private void OnActiveTransportChanged(object? sender, EventArgs e)
+        {
+            if (!Dispatcher.CheckAccess())
+            {
+                _ = Dispatcher.BeginInvoke(new Action(UpdateRouteBadge));
+                return;
+            }
+            UpdateRouteBadge();
+        }
+
+        private void UpdateRouteBadge()
+        {
+            RouteBadge.Text = DesktopLocalizationProvider.Instance.Get(
+                LocalizationKeys.RouteTransportKey(_routes.ActiveTransportKind));
         }
 
         private void OnConnectionStateChanged(object? sender, LiveConnectionState state)
@@ -561,6 +596,18 @@ namespace PrintWork.Desktop.Views
             _app.OpenSettingsModal(this);
         }
 
+        private void OnHelpClick(object sender, RoutedEventArgs e)
+            => _app.OpenHelpWindow(this, "workshop", "operator");
+
+        private void OnWindowPreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+        {
+            if (e.Key == System.Windows.Input.Key.F1)
+            {
+                e.Handled = true;
+                _app.OpenHelpWindow(this, "workshop", "operator");
+            }
+        }
+
         private void SyncThemePills(ThemeMode requestedMode)
         {
             bool autoSupported = ThemePolicy.IsAutoThemeSupported(Environment.OSVersion.Version);
@@ -646,6 +693,7 @@ namespace PrintWork.Desktop.Views
             _vm.UrgentAlertArrived -= OnUrgentAlertArrived;
             WorkshopThumbPreview.DisposeResources();
             _events.ConnectionStateChanged -= OnConnectionStateChanged;
+            _routes.ActiveTransportChanged -= OnActiveTransportChanged;
             _events.EventReceived -= OnServerEventReceived;
             _events.FallbackPollRequested -= OnFallbackPollRequested;
             _events.DeploymentMismatch -= OnDeploymentMismatch;

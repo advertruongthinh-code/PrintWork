@@ -608,8 +608,23 @@ namespace PrintWork.Desktop.Views.Tabs
         {
             if (_vm is not null && _vm.IsDropzoneOpen && DropzoneColumn.ActualWidth >= 180)
             {
-                _vm.DropzoneWidth = DropzoneColumn.ActualWidth;
+                double maxAllowed = ActualWidth > 0 ? Math.Min(420, Math.Max(180, ActualWidth * 0.40)) : 420;
+                double clamped = Math.Max(180, Math.Min(maxAllowed, DropzoneColumn.ActualWidth));
+                DropzoneColumn.Width = new GridLength(clamped);
+                _vm.DropzoneWidth = clamped;
                 _vm.PersistUiPreferences();
+            }
+        }
+
+        private void OnDropzoneSplitterDoubleClick(object sender, MouseButtonEventArgs e)
+        {
+            if (_vm is not null && _vm.IsDropzoneOpen)
+            {
+                const double defaultWidth = 260;
+                DropzoneColumn.Width = new GridLength(defaultWidth);
+                _vm.DropzoneWidth = defaultWidth;
+                _vm.PersistUiPreferences();
+                e.Handled = true;
             }
         }
 
@@ -617,8 +632,23 @@ namespace PrintWork.Desktop.Views.Tabs
         {
             if (_vm is not null && _vm.IsDetailOpen && DetailColumn.ActualWidth >= 260)
             {
-                _vm.DetailWidth = DetailColumn.ActualWidth;
+                double maxAllowed = ActualWidth > 0 ? Math.Min(560, Math.Max(260, ActualWidth * 0.45)) : 560;
+                double clamped = Math.Max(260, Math.Min(maxAllowed, DetailColumn.ActualWidth));
+                DetailColumn.Width = new GridLength(clamped);
+                _vm.DetailWidth = clamped;
                 _vm.PersistUiPreferences();
+            }
+        }
+
+        private void OnDetailSplitterDoubleClick(object sender, MouseButtonEventArgs e)
+        {
+            if (_vm is not null && _vm.IsDetailOpen)
+            {
+                const double defaultWidth = 355;
+                DetailColumn.Width = new GridLength(defaultWidth);
+                _vm.DetailWidth = defaultWidth;
+                _vm.PersistUiPreferences();
+                e.Handled = true;
             }
         }
 

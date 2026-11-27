@@ -316,7 +316,7 @@
   <data name="Admin_SearchSessionsPlaceholder" xml:space="preserve"><value>Tìm tài khoản, tên, thiết bị...</value></data>
   <data name="Admin_SessionDisplayName" xml:space="preserve"><value>Tên hiển thị</value></data>
   <data name="Admin_SessionCreatedAt" xml:space="preserve"><value>Đăng nhập lúc</value></data>
-  <data name="Settings_AdvancedSection" xml:space="preserve"><value>Cấu hình nâng cao (TLS &amp; Kết xuất)</value></data>
+  <data name="Settings_AdvancedSection" xml:space="preserve"><value>Nâng cao</value></data>
   <data name="Dropzone_ShortTitle" xml:space="preserve"><value>Dropzone</value></data>
   <data name="Dropzone_CompactHint" xml:space="preserve"><value>Kéo thả hoặc bấm chọn tệp từ XuatFile</value></data>
 
@@ -534,10 +534,19 @@
   <data name="Login_CheckingRoutes" xml:space="preserve"><value>Đang dò tuyến máy chủ…</value></data>
   <data name="Login_RouteLatency" xml:space="preserve"><value>{0} ({1} ms)</value></data>
   <data name="Login_NoTrustedRoutes" xml:space="preserve"><value>Máy này chưa có danh mục tuyến tin cậy. Liên hệ quản trị để cấu hình.</value></data>
+  <data name="Login_ConfiguredServerOnly" xml:space="preserve"><value>Hãy chọn một máy chủ đã có trong Cài đặt.</value></data>
+  <data name="Login_VerifyServerTitle" xml:space="preserve"><value>Xác nhận máy chủ</value></data>
+  <data name="Login_PublicRootRequired" xml:space="preserve"><value>Windows chưa xác minh được chứng chỉ máy chủ. Liên hệ IT để kiểm tra chứng chỉ và CA gốc.</value></data>
+  <data name="Login_VerifyServerRequired" xml:space="preserve"><value>Cần xác nhận máy chủ trước khi đăng nhập.</value></data>
+  <data name="Login_LanCertificateConfirmFormat" xml:space="preserve"><value>Máy chủ {0} trình chứng chỉ LAN có SHA-256 {1}. Chỉ xác nhận khi quản trị viên đã đối chiếu đúng dấu vân tay này.</value></data>
+  <data name="Login_DeploymentConfirmFormat" xml:space="preserve"><value>Địa chỉ {0} báo mã triển khai {1}. Chỉ xác nhận khi quản trị viên đã đối chiếu đúng địa chỉ và mã triển khai này.</value></data>
+  <data name="Route_TransportLan" xml:space="preserve"><value>Mạng nội bộ</value></data>
+  <data name="Route_TransportTunnel" xml:space="preserve"><value>Kết nối từ xa</value></data>
+  <data name="Route_TransportOffline" xml:space="preserve"><value>Ngoại tuyến</value></data>
   <data name="Login_NoVerifiedRoute" xml:space="preserve"><value>Chưa xác minh được tuyến máy chủ. Kiểm tra mạng rồi dò lại.</value></data>
   <data name="Tray_ActorTooltip" xml:space="preserve"><value>{0} · {1}</value></data>
-  <data name="Settings_SmbHeader" xml:space="preserve"><value>Đường dẫn tệp in (SMB)</value></data>
-  <data name="Settings_DiscoverSmb" xml:space="preserve"><value>Tự dò</value></data>
+  <data name="Settings_SmbHeader" xml:space="preserve"><value>Thư mục tệp in</value></data>
+  <data name="Settings_DiscoverSmb" xml:space="preserve"><value>Dò thư mục</value></data>
   <data name="Settings_CheckingSmb" xml:space="preserve"><value>Đang kiểm tra các thư mục được quản trị cho phép…</value></data>
   <data name="Settings_SmbVerified" xml:space="preserve"><value>Đã xác minh thư mục được cấp trên tuyến này.</value></data>
   <data name="Settings_SmbUnverified" xml:space="preserve"><value>Chưa xác minh được thư mục dùng chung trên tuyến này.</value></data>
@@ -649,4 +658,34 @@
   <data name="Batch_ApplyMaterial" xml:space="preserve"><value>Vật liệu</value></data>
   <data name="Batch_ApplyPostProcess" xml:space="preserve"><value>Gia công sau in</value></data>
   <data name="Batch_ApplyNotes" xml:space="preserve"><value>Ghi chú</value></data>
+  <data name="Help_Title" xml:space="preserve"><value>Hướng dẫn sử dụng PrintWork</value></data>
+  <data name="Help_ButtonTooltip" xml:space="preserve"><value>Hướng dẫn sử dụng (F1)</value></data>
+  <data name="Help_SearchPlaceholder" xml:space="preserve"><value>Tìm theo từ khóa (có hoặc không dấu)...</value></data>
+  <data name="Help_EmptySearch" xml:space="preserve"><value>Không tìm thấy nội dung phù hợp với từ khóa.</value></data>
+  <data name="Help_ClearSearch" xml:space="preserve"><value>Xóa lọc</value></data>
+  <data name="Help_ChaptersHeader" xml:space="preserve"><value>Mục lục hướng dẫn</value></data>
+  <data name="Help_ShortcutHint" xml:space="preserve"><value>Nhấn F1 để mở theo ngữ cảnh · Esc để đóng</value></data>
+  <data name="Settings_EndpointsHeader" xml:space="preserve"><value>Máy chủ</value></data>
+  <data name="Settings_EndpointAdd" xml:space="preserve"><value>Thêm máy chủ</value></data>
+  <data name="Settings_EndpointDelete" xml:space="preserve"><value>Xóa</value></data>
+  <data name="Settings_EndpointResetDefault" xml:space="preserve"><value>Khôi phục mặc định</value></data>
+  <data name="Settings_EndpointDuplicateErr" xml:space="preserve"><value>Địa chỉ máy chủ này đã tồn tại trong danh sách.</value></data>
+  <data name="Settings_EndpointLastDeleteErr" xml:space="preserve"><value>Không thể xóa địa chỉ cuối cùng. Dùng 'Khôi phục mặc định' nếu cần đặt lại.</value></data>
+  <data name="Settings_EndpointLimitFormat" xml:space="preserve"><value>Chỉ lưu được tối đa {0} máy chủ.</value></data>
+  <data name="Settings_EndpointInvalidUrlErr" xml:space="preserve"><value>Địa chỉ máy chủ không hợp lệ.</value></data>
+  <data name="Settings_TlsSha256Format" xml:space="preserve"><value>SHA-256 (IT): {0}</value></data>
+  <data name="Settings_ManageEndpoints" xml:space="preserve"><value>Quản lý máy chủ</value></data>
+  <data name="Settings_EndpointEdit" xml:space="preserve"><value>Sửa</value></data>
+  <data name="Settings_EndpointLabel" xml:space="preserve"><value>Tên hiển thị</value></data>
+  <data name="Settings_EndpointUrl" xml:space="preserve"><value>Địa chỉ máy chủ</value></data>
+  <data name="Settings_EndpointApply" xml:space="preserve"><value>Áp dụng</value></data>
+  <data name="Settings_EndpointCloseEditor" xml:space="preserve"><value>Bỏ qua</value></data>
+  <data name="Settings_EndpointDraft" xml:space="preserve"><value>Có thay đổi máy chủ chưa lưu.</value></data>
+  <data name="Settings_ActiveEndpoint" xml:space="preserve"><value>Đang kết nối tới {0}</value></data>
+  <data name="Settings_ThemeInstant" xml:space="preserve"><value>Áp dụng ngay</value></data>
+  <data name="Settings_SaveFailed" xml:space="preserve"><value>Không lưu được cài đặt. Hãy thử lại.</value></data>
+  <data name="Settings_EndpointOffice" xml:space="preserve"><value>NAS văn phòng</value></data>
+  <data name="Settings_EndpointWorkshop" xml:space="preserve"><value>NAS xưởng</value></data>
+  <data name="Settings_EndpointRemote" xml:space="preserve"><value>Kết nối từ xa</value></data>
+  <data name="Login_Masthead" xml:space="preserve"><value>PrintWork</value></data>
 </root>

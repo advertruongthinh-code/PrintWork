@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Linq;
+using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -97,6 +99,8 @@ namespace PrintWork.Core.Services
         public bool FiltersPanelOpen { get; set; }
         public bool DetailPanelOpen { get; set; } = true;
         public double DetailPanelWidth { get; set; } = 355.0;
+        public double AdminPrintersPanelWidth { get; set; } = 340.0;
+        public double ReportsSnapshotsRowHeight { get; set; } = 106.0;
         public Dictionary<string, double> ColumnWidths { get; set; } = new();
         public int ColumnLayoutSchemaVersion { get; set; }
         public Dictionary<string, ColumnLayoutEntry> ColumnLayouts { get; set; } = new();
@@ -106,6 +110,74 @@ namespace PrintWork.Core.Services
         public RowAlternationMode RowAlternationMode { get; set; } = RowAlternationMode.Zebra;
         public int FrozenColumnCount { get; set; } = 2;
         public WorkshopViewMode WorkshopViewMode { get; set; } = WorkshopViewMode.Cards;
+    }
+
+    public sealed class UserEndpointEntry
+    {
+        [JsonPropertyName("id")]
+        public string Id { get; set; } = string.Empty;
+        [JsonPropertyName("label")]
+        public string Label { get; set; } = string.Empty;
+        [JsonPropertyName("base_url")]
+        public string BaseUrl { get; set; } = string.Empty;
+        [JsonPropertyName("kind")]
+        public string Kind { get; set; } = "lan";
+        [JsonPropertyName("is_default")]
+        public bool IsDefault { get; set; }
+        [JsonPropertyName("expected_deployment_id")]
+        public Guid? ExpectedDeploymentId { get; set; }
+
+        [JsonPropertyName("BaseUrl"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? LegacyBaseUrl
+        {
+            get => null;
+            set { if (string.IsNullOrEmpty(BaseUrl) && value is not null) { BaseUrl = value; } }
+        }
+    }
+
+    public sealed class UserEndpointCatalog
+    {
+        [JsonPropertyName("schema_version")]
+        public int SchemaVersion { get; set; } = 1;
+        [JsonPropertyName("endpoints")]
+        public List<UserEndpointEntry> Endpoints { get; set; } = new();
+    }
+
+    public sealed class TofuPinEntry
+    {
+        [JsonPropertyName("cert_sha256")]
+        public string CertSha256 { get; set; } = string.Empty;
+        [JsonPropertyName("first_seen_utc")]
+        public string FirstSeenUtc { get; set; } = string.Empty;
+        [JsonPropertyName("last_seen_utc")]
+        public string LastSeenUtc { get; set; } = string.Empty;
+
+        [JsonPropertyName("CertSha256"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? LegacyCertSha256
+        {
+            get => null;
+            set { if (string.IsNullOrEmpty(CertSha256) && value is not null) { CertSha256 = value; } }
+        }
+        [JsonPropertyName("FirstSeenUtc"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? LegacyFirstSeenUtc
+        {
+            get => null;
+            set { if (string.IsNullOrEmpty(FirstSeenUtc) && value is not null) { FirstSeenUtc = value; } }
+        }
+        [JsonPropertyName("LastSeenUtc"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? LegacyLastSeenUtc
+        {
+            get => null;
+            set { if (string.IsNullOrEmpty(LastSeenUtc) && value is not null) { LastSeenUtc = value; } }
+        }
+    }
+
+    public sealed class TofuPinStore
+    {
+        [JsonPropertyName("schema_version")]
+        public int SchemaVersion { get; set; } = 1;
+        [JsonPropertyName("pins")]
+        public Dictionary<string, TofuPinEntry> Pins { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     }
 
     public sealed class ColumnLayoutEntry
@@ -155,6 +227,8 @@ namespace PrintWork.Core.Services
             LastOperatorSessionPath = Path.Combine(BaseDirectory, "last_operator_session.txt");
             CatalogsCachePath = Path.Combine(BaseDirectory, "catalogs_cache.json");
             PostProcessIndexPath = Path.Combine(BaseDirectory, "post_process_index.json");
+            EndpointsPath = Path.Combine(BaseDirectory, "endpoints.json");
+            TofuPinsPath = Path.Combine(BaseDirectory, "tofu-pins.json");
         }
 
         public string BaseDirectory { get; }
@@ -165,6 +239,8 @@ namespace PrintWork.Core.Services
         public string LastOperatorSessionPath { get; }
         public string CatalogsCachePath { get; }
         public string PostProcessIndexPath { get; }
+        public string EndpointsPath { get; }
+        public string TofuPinsPath { get; }
 
         public ClientConfig LoadConfig()
         {
@@ -267,30 +343,31 @@ namespace PrintWork.Core.Services
         public UiPreferences LoadUiPreferences()
         {
             UiPreferences prefs = LoadJsonOrDefault<UiPreferences>(UiPrefsPath);
-            prefs.ThemeMode = ThemePolicy.NormalizeThemeMode(prefs.ThemeMode, _osVersion);
-            prefs.DropzonePanelWidth = ClampWidth(prefs.DropzonePanelWidth, 160.0, 180.0, 600.0, 260.0);
-            prefs.DetailPanelWidth = ClampWidth(prefs.DetailPanelWidth, 240.0, 260.0, 800.0, 360.0);
-            prefs.ColumnWidths ??= new Dictionary<string, double>();
-            prefs.ColumnLayouts ??= new Dictionary<string, ColumnLayoutEntry>();
-            prefs.RecentPerformers ??= new List<RecentPerformerEntry>();
-            prefs.FrozenColumnCount = Math.Max(0, Math.Min(3, prefs.FrozenColumnCount));
+            NormalizeUiPreferences(prefs);
             return prefs;
         }
 
         public void SaveUiPreferences(UiPreferences prefs)
         {
-            prefs.ThemeMode = ThemePolicy.NormalizeThemeMode(prefs.ThemeMode, _osVersion);
-            prefs.DropzonePanelWidth = ClampWidth(prefs.DropzonePanelWidth, 160.0, 180.0, 600.0, 260.0);
-            prefs.DetailPanelWidth = ClampWidth(prefs.DetailPanelWidth, 240.0, 260.0, 800.0, 360.0);
-            prefs.ColumnWidths ??= new Dictionary<string, double>();
-            prefs.ColumnLayouts ??= new Dictionary<string, ColumnLayoutEntry>();
-            prefs.RecentPerformers ??= new List<RecentPerformerEntry>();
-            prefs.FrozenColumnCount = Math.Max(0, Math.Min(3, prefs.FrozenColumnCount));
+            NormalizeUiPreferences(prefs);
             if (prefs.RecentPerformers.Count > 30)
             {
                 prefs.RecentPerformers = prefs.RecentPerformers.GetRange(0, 30);
             }
             WriteJson(UiPrefsPath, prefs);
+        }
+
+        private void NormalizeUiPreferences(UiPreferences prefs)
+        {
+            prefs.ThemeMode = ThemePolicy.NormalizeThemeMode(prefs.ThemeMode, _osVersion);
+            prefs.DropzonePanelWidth = ClampWidth(prefs.DropzonePanelWidth, 160.0, 180.0, 600.0, 260.0);
+            prefs.DetailPanelWidth = ClampWidth(prefs.DetailPanelWidth, 240.0, 260.0, 800.0, 360.0);
+            prefs.AdminPrintersPanelWidth = ClampWidth(prefs.AdminPrintersPanelWidth, 200.0, 260.0, 560.0, 340.0);
+            prefs.ReportsSnapshotsRowHeight = ClampWidth(prefs.ReportsSnapshotsRowHeight, 60.0, 80.0, 420.0, 106.0);
+            prefs.ColumnWidths ??= new Dictionary<string, double>();
+            prefs.ColumnLayouts ??= new Dictionary<string, ColumnLayoutEntry>();
+            prefs.RecentPerformers ??= new List<RecentPerformerEntry>();
+            prefs.FrozenColumnCount = Math.Max(0, Math.Min(3, prefs.FrozenColumnCount));
         }
 
         public void AddRecentPerformer(string username, string displayName)
@@ -449,7 +526,288 @@ namespace PrintWork.Core.Services
             }
 
             normalized = uri.GetLeftPart(UriPartial.Path).TrimEnd('/');
+            if (!hasScheme && !uri.IsLoopback && uri.IsDefaultPort && IsPrivateOrLocalHost(uri.Host))
+            {
+                var builder = new UriBuilder(uri) { Port = 8443 };
+                normalized = builder.Uri.GetLeftPart(UriPartial.Path).TrimEnd('/');
+            }
             return true;
+        }
+
+        public static bool TryNormalizeEndpointOrigin(string? raw, out string origin)
+        {
+            origin = string.Empty;
+            if (string.IsNullOrWhiteSpace(raw))
+            {
+                return false;
+            }
+            string candidate = raw!.Trim();
+            if (candidate.Any(ch => char.IsWhiteSpace(ch) || char.IsControl(ch) || ch == '\\'))
+            {
+                return false;
+            }
+            if (candidate.IndexOf("://", StringComparison.Ordinal) < 0)
+            {
+                candidate = "https://" + candidate;
+            }
+            if (!Uri.TryCreate(candidate, UriKind.Absolute, out Uri? parsed) ||
+                (parsed.Scheme != Uri.UriSchemeHttps && parsed.Scheme != Uri.UriSchemeHttp) ||
+                parsed.UserInfo.Length != 0 || parsed.HostNameType == UriHostNameType.Unknown ||
+                parsed.Host.StartsWith(".", StringComparison.Ordinal) || parsed.Host.EndsWith(".", StringComparison.Ordinal))
+            {
+                return false;
+            }
+            string authority = candidate.Substring(candidate.IndexOf("://", StringComparison.Ordinal) + 3)
+                .Split('/', '?', '#')[0];
+            bool explicitPort = authority.LastIndexOf(':') > authority.LastIndexOf(']');
+            bool lan = IsPrivateOrLocalHost(parsed.DnsSafeHost);
+            int port = explicitPort ? parsed.Port : lan ? 8443 : 443;
+            if (port <= 0)
+            {
+                return false;
+            }
+            var builder = new UriBuilder(Uri.UriSchemeHttps, parsed.DnsSafeHost, port);
+            origin = builder.Uri.GetLeftPart(UriPartial.Authority);
+            if (lan && explicitPort && port == 443)
+            {
+                // Preserve an explicit TLS default across normalization and subsequent reloads.
+                origin += ":443";
+            }
+            return true;
+        }
+
+        public static bool IsPrivateOrLocalHost(string? host)
+        {
+            if (string.IsNullOrWhiteSpace(host))
+            {
+                return false;
+            }
+
+            string h = host!.Trim().Trim('[', ']').ToLowerInvariant();
+            if (IPAddress.TryParse(h, out IPAddress? ip))
+            {
+                if (IPAddress.IsLoopback(ip))
+                {
+                    return true;
+                }
+                if (ip.AddressFamily != System.Net.Sockets.AddressFamily.InterNetwork)
+                {
+                    return false;
+                }
+                byte[] b = ip.GetAddressBytes();
+                return b[0] == 10 || (b[0] == 172 && b[1] >= 16 && b[1] <= 31) ||
+                    (b[0] == 192 && b[1] == 168);
+            }
+            return h.EndsWith(".local", StringComparison.Ordinal) ||
+                h.EndsWith(".internal", StringComparison.Ordinal) || h.IndexOf('.') < 0;
+        }
+
+        public static IReadOnlyList<UserEndpointEntry> CreateDefaultUserEndpoints()
+        {
+            return new[]
+            {
+                new UserEndpointEntry
+                {
+                    Id = "lan-office",
+                    Label = "NAS Van Phong (10.0.0.10)",
+                    BaseUrl = "https://10.0.0.10:8443",
+                    Kind = "lan",
+                    IsDefault = true,
+                },
+                new UserEndpointEntry
+                {
+                    Id = "lan-workshop",
+                    Label = "NAS Xuong (192.168.1.10)",
+                    BaseUrl = "https://192.168.1.10:8443",
+                    Kind = "lan",
+                    IsDefault = true,
+                },
+                new UserEndpointEntry
+                {
+                    Id = "public-tunnel",
+                    Label = "Tu xa (pw.truongthinhads.vn)",
+                    BaseUrl = "https://pw.truongthinhads.vn",
+                    Kind = "tunnel",
+                    IsDefault = true,
+                },
+            };
+        }
+
+        private IReadOnlyList<UserEndpointEntry> _endpointDefaults = CreateDefaultUserEndpoints();
+        public const int MaxUserEndpoints = 16;
+
+        internal void SetEndpointDefaults(IReadOnlyList<TrustedEndpoint> trusted)
+        {
+            lock (_fileLock)
+            {
+                if (trusted.Count != 0)
+                {
+                    _endpointDefaults = trusted.Select(endpoint => new UserEndpointEntry
+                    {
+                        Id = endpoint.Id,
+                        Label = endpoint.Label,
+                        BaseUrl = endpoint.Origin.GetLeftPart(UriPartial.Authority) +
+                            (endpoint.IsLanRoute && endpoint.Origin.Port == 443 ? ":443" : string.Empty),
+                        IsDefault = true,
+                        Kind = endpoint.IsLanRoute ? "lan" : "tunnel",
+                        ExpectedDeploymentId = endpoint.ExpectedDeploymentId,
+                    }).ToArray();
+                }
+            }
+        }
+
+        public List<UserEndpointEntry> LoadUserEndpoints()
+        {
+            lock (_fileLock)
+            {
+                UserEndpointCatalog catalog = LoadJsonOrDefault<UserEndpointCatalog>(EndpointsPath);
+                List<UserEndpointEntry> valid = SanitizeEndpoints(catalog.Endpoints);
+                if (catalog.SchemaVersion == 1 && valid.Count > 0)
+                {
+                    return valid;
+                }
+
+                if (File.Exists(EndpointsPath))
+                {
+                    LogWarning("Restoring invalid endpoint configuration from the default catalog.");
+                }
+                List<UserEndpointEntry> defaults = SanitizeEndpoints(_endpointDefaults);
+                WriteJson(EndpointsPath, new UserEndpointCatalog { SchemaVersion = 1, Endpoints = defaults });
+                return defaults;
+            }
+        }
+
+        public void SaveUserEndpoints(IEnumerable<UserEndpointEntry> entries)
+        {
+            List<UserEndpointEntry> valid = SanitizeEndpoints(entries);
+            if (valid.Count == 0)
+            {
+                throw new ArgumentException("Endpoint list cannot be empty.", nameof(entries));
+            }
+            lock (_fileLock)
+            {
+                WriteJson(EndpointsPath, new UserEndpointCatalog { SchemaVersion = 1, Endpoints = valid });
+            }
+        }
+
+        public List<UserEndpointEntry> GetDefaultUserEndpoints()
+        {
+            lock (_fileLock)
+            {
+                return SanitizeEndpoints(_endpointDefaults);
+            }
+        }
+
+        public List<UserEndpointEntry> ResetUserEndpointsToDefault()
+        {
+            lock (_fileLock)
+            {
+                List<UserEndpointEntry> defaults = SanitizeEndpoints(_endpointDefaults);
+                WriteJson(EndpointsPath, new UserEndpointCatalog { SchemaVersion = 1, Endpoints = defaults });
+                return defaults;
+            }
+        }
+
+        public TofuPinStore LoadTofuPins()
+        {
+            lock (_fileLock)
+            {
+                TofuPinStore store = LoadJsonOrDefault<TofuPinStore>(TofuPinsPath);
+                store.Pins = new Dictionary<string, TofuPinEntry>(
+                    store.Pins ?? new Dictionary<string, TofuPinEntry>(),
+                    StringComparer.OrdinalIgnoreCase);
+                return store;
+            }
+        }
+
+        public bool TryGetTofuPin(string hostPort, out TofuPinEntry? entry)
+        {
+            TofuPinStore store = LoadTofuPins();
+            return store.Pins.TryGetValue((hostPort ?? string.Empty).Trim(), out entry) &&
+                entry is not null && IsSha256(entry.CertSha256);
+        }
+
+        public void SaveTofuPin(string hostPort, string certSha256)
+        {
+            string key = (hostPort ?? string.Empty).Trim();
+            string hex = (certSha256 ?? string.Empty).Trim().ToUpperInvariant();
+            if (!Uri.TryCreate("https://" + key, UriKind.Absolute, out Uri? origin) ||
+                origin.AbsolutePath != "/" || origin.UserInfo.Length != 0 || origin.Query.Length != 0 ||
+                origin.Fragment.Length != 0 || !IsPrivateOrLocalHost(origin.DnsSafeHost) || !IsSha256(hex))
+            {
+                throw new ArgumentException("Host and certificate SHA-256 are required.");
+            }
+            lock (_fileLock)
+            {
+                TofuPinStore store = LoadTofuPins();
+                string now = DateTime.UtcNow.ToString("O");
+                if (store.Pins.TryGetValue(key, out TofuPinEntry? existing) && existing is not null)
+                {
+                    if (!string.Equals(existing.CertSha256, hex, StringComparison.OrdinalIgnoreCase))
+                    {
+                        throw new InvalidOperationException("The existing LAN certificate pin cannot be replaced by first-use approval.");
+                    }
+                    existing.LastSeenUtc = now;
+                }
+                else
+                {
+                    store.Pins[key] = new TofuPinEntry
+                    {
+                        CertSha256 = hex,
+                        FirstSeenUtc = now,
+                        LastSeenUtc = now,
+                    };
+                }
+                WriteJson(TofuPinsPath, store);
+            }
+        }
+
+        private static bool IsSha256(string? value) => value is not null && value.Length == 64 && value.All(Uri.IsHexDigit);
+
+        private static List<UserEndpointEntry> SanitizeEndpoints(IEnumerable<UserEndpointEntry>? entries)
+        {
+            var result = new List<UserEndpointEntry>();
+            if (entries is null)
+            {
+                return result;
+            }
+
+            var seenUrls = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var seenIds = new HashSet<string>(StringComparer.Ordinal);
+            int idx = 1;
+            foreach (UserEndpointEntry item in entries)
+            {
+                if (result.Count == MaxUserEndpoints)
+                {
+                    break;
+                }
+                if (item is null || !TryNormalizeEndpointOrigin(item.BaseUrl, out string normalizedUrl) || !seenUrls.Add(normalizedUrl))
+                {
+                    continue;
+                }
+
+                string host = Uri.TryCreate(normalizedUrl, UriKind.Absolute, out Uri? u) ? u.Host : string.Empty;
+                string kind = IsPrivateOrLocalHost(host) ? "lan" : "tunnel";
+                string label = string.IsNullOrWhiteSpace(item.Label) || item.Label.Length > 80 || item.Label.Any(char.IsControl)
+                    ? host : item.Label.Trim();
+                string id = item.Id?.Trim() ?? string.Empty;
+                if (id.Length == 0 || id.Length > 48 ||
+                    id.Any(ch => !(ch == '-' || ch == '_' || ch <= 127 && char.IsLetterOrDigit(ch))) || !seenIds.Add(id))
+                {
+                    do { id = $"custom-{idx++}"; } while (!seenIds.Add(id));
+                }
+                result.Add(new UserEndpointEntry
+                {
+                    Id = id,
+                    Label = label,
+                    BaseUrl = normalizedUrl,
+                    Kind = kind,
+                    IsDefault = item.IsDefault,
+                    ExpectedDeploymentId = item.ExpectedDeploymentId,
+                });
+            }
+
+            return result;
         }
 
         private static double ClampWidth(double value, double validMin, double clampMin, double clampMax, double fallback)

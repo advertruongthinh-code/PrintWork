@@ -587,8 +587,20 @@ namespace InteractiveAudit
 
             ThemeManager.ApplyTheme(ThemeMode.Light);
             ComboBox? routeCombo = FindVisualChildByName<ComboBox>(win, "ServerRouteCombo");
-            AssertTrue(routeCombo is not null && !routeCombo.IsEditable,
-                "Login shows a read-only selection of trusted routes");
+            AssertTrue(routeCombo is not null && routeCombo.IsEditable,
+                "Login accepts a configured route by address or from the dropdown");
+            if (routeCombo is not null)
+            {
+                routeCombo.Text = "https://unconfigured.example";
+                PumpUi();
+                AssertTrue(!loginVm.CanSubmit, "Editing to an unconfigured address disables login");
+                routeCombo.Text = "nas.local";
+                PumpUi();
+                AssertTrue(loginVm.CanSubmit, "Typing the verified configured host enables login");
+            }
+            AssertTrue(!loginVm.TrySelectConfiguredServer("https://unconfigured.example"),
+                "Login rejects an address outside the configured routes");
+            loginVm.ErrorMessage = string.Empty;
             CheckBox? remember = FindVisualChildByName<CheckBox>(win, "RememberLoginCheck");
             AssertTrue(remember is not null && remember.IsChecked == false && !loginVm.RememberLogin,
                 "Remember login checkbox defaults off");
@@ -656,6 +668,56 @@ namespace InteractiveAudit
             RadioButton? win7AutoBtn = FindVisualChildByName<RadioButton>(win7, "ThemeAutoBtn");
             AssertTrue(win7AutoBtn is not null && win7AutoBtn.Visibility == Visibility.Collapsed && !win7AutoBtn.IsEnabled, "ThemeAutoBtn is collapsed and disabled on Windows 7");
             win7.Close();
+
+            const string draftOrigin = "https://draft-endpoint.example";
+            int initialCount = store.LoadUserEndpoints().Count;
+            var cancel = new SettingsDialog(store, updateSvc, _ => { });
+            ShowOffscreen(cancel);
+            PopulateEndpointEditor(cancel, draftOrigin);
+            RaiseSettingsClick(cancel, "EndpointApplyButton");
+            AssertTrue(((ItemsControl)cancel.FindName("EndpointsList")).Items.Count == initialCount + 1,
+                "Applying an endpoint adds it to the visible draft");
+            AssertTrue(store.LoadUserEndpoints().Count == initialCount, "Applying a draft does not write endpoints");
+            cancel.Close();
+            AssertTrue(store.LoadUserEndpoints().Count == initialCount, "Closing Settings discards endpoint drafts");
+
+            var save = new SettingsDialog(store, updateSvc, _ => { })
+            {
+                WindowStartupLocation = WindowStartupLocation.Manual,
+                Left = -32000,
+                Top = -32000,
+                ShowInTaskbar = false,
+                ShowActivated = false,
+            };
+            save.Loaded += (_, _) =>
+            {
+                save.Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
+                {
+                    PopulateEndpointEditor(save, draftOrigin);
+                    RaiseSettingsClick(save, "SettingsSaveButton");
+                    if (save.IsVisible)
+                    {
+                        save.Close();
+                    }
+                }));
+            };
+            AssertTrue(save.ShowDialog() == true, "Settings Save accepts a valid open endpoint editor");
+            AssertTrue(store.LoadUserEndpoints().Any(endpoint => endpoint.BaseUrl == draftOrigin),
+                "Settings Save persists the endpoint draft");
+        }
+
+        private static void PopulateEndpointEditor(SettingsDialog dialog, string origin)
+        {
+            ((Expander)dialog.FindName("EndpointSettingsExpander")).IsExpanded = true;
+            RaiseSettingsClick(dialog, "EndpointAddButton");
+            ((TextBox)dialog.FindName("EndpointLabelBox")).Text = "Audit endpoint";
+            ((TextBox)dialog.FindName("EndpointUrlBox")).Text = origin;
+        }
+
+        private static void RaiseSettingsClick(SettingsDialog dialog, string name)
+        {
+            var button = (Button)dialog.FindName(name);
+            button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, button));
         }
 
         private static void RunFlow3OrdersAndFilters(

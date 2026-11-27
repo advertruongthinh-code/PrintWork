@@ -370,6 +370,14 @@ pub fn extract_client_ip(
     if !trusted_proxies.contains(&peer_ip) {
         return peer_ip.to_string();
     }
+    if let Some(cf_ip) = headers
+        .get("CF-Connecting-IP")
+        .and_then(|h| h.to_str().ok())
+        && let Ok(parsed) = cf_ip.trim().parse::<IpAddr>()
+        && !trusted_proxies.contains(&parsed)
+    {
+        return parsed.to_string();
+    }
     // Peel X-Forwarded-For right-to-left across trusted proxies so external callers cannot spoof leftmost IPs.
     if let Some(xff) = headers.get("X-Forwarded-For").and_then(|h| h.to_str().ok()) {
         for part in xff.split(',').rev() {
@@ -552,6 +560,33 @@ mod tests {
             extract_client_ip(ds918_peer, &workshop_headers, &trusted),
             "192.168.1.55"
         );
+    }
+
+    #[test]
+    fn cf_connecting_ip_is_trusted_only_from_trusted_proxy_and_takes_precedence() {
+        let trusted = [IpAddr::V4(std::net::Ipv4Addr::LOCALHOST)];
+        let Ok(loopback) = "127.0.0.1:41234".parse::<SocketAddr>() else {
+            panic!("addr parse failed");
+        };
+        let Ok(lan_peer) = "10.0.0.55:51234".parse::<SocketAddr>() else {
+            panic!("lan addr parse failed");
+        };
+
+        let mut headers = HeaderMap::new();
+        let Ok(cf_val) = "203.0.113.77".parse() else {
+            panic!("cf header failed");
+        };
+        let Ok(xff_val) = "198.51.100.99".parse() else {
+            panic!("xff header failed");
+        };
+        headers.insert("CF-Connecting-IP", cf_val);
+        headers.insert("X-Forwarded-For", xff_val);
+
+        assert_eq!(
+            extract_client_ip(loopback, &headers, &trusted),
+            "203.0.113.77"
+        );
+        assert_eq!(extract_client_ip(lan_peer, &headers, &trusted), "10.0.0.55");
     }
 
     #[test]

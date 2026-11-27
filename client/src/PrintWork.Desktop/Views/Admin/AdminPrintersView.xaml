@@ -10,7 +10,7 @@
         <Grid.ColumnDefinitions>
             <ColumnDefinition Width="*" MinWidth="500" />
             <ColumnDefinition Width="6" />
-            <ColumnDefinition Width="340" MinWidth="280" />
+            <ColumnDefinition x:Name="CompatColumn" Width="340" MinWidth="260" />
         </Grid.ColumnDefinitions>
 
         <!-- Left: Printers Catalog Table -->
@@ -199,7 +199,13 @@
             </DataGrid>
         </DockPanel>
 
-        <GridSplitter Grid.Column="1" Width="6" HorizontalAlignment="Center" VerticalAlignment="Stretch" />
+        <GridSplitter x:Name="CompatSplitter"
+                      Grid.Column="1"
+                      Width="6"
+                      HorizontalAlignment="Center"
+                      VerticalAlignment="Stretch"
+                      DragCompleted="OnCompatSplitterDragCompleted"
+                      MouseDoubleClick="OnCompatSplitterDoubleClick" />
 
         <!-- Right: Selected Printer Properties & Compatible Materials -->
         <Border Grid.Column="2" Style="{StaticResource NotionCardBorder}" Padding="12">

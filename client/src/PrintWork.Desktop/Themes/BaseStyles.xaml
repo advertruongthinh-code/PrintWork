@@ -1021,13 +1021,56 @@
     </Style>
 
     <Style TargetType="GridSplitter">
-        <Setter Property="Background" Value="{DynamicResource BorderSubtleBrush}" />
+        <Setter Property="Background" Value="Transparent" />
         <Setter Property="ShowsPreview" Value="False" />
-        <Style.Triggers>
-            <Trigger Property="IsMouseOver" Value="True">
-                <Setter Property="Background" Value="{DynamicResource StampAccentBrush}" />
-            </Trigger>
-        </Style.Triggers>
+        <Setter Property="UseLayoutRounding" Value="True" />
+        <Setter Property="SnapsToDevicePixels" Value="True" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="GridSplitter">
+                    <Grid Background="{TemplateBinding Background}">
+                        <Border x:Name="SplitterLine"
+                                Width="1"
+                                HorizontalAlignment="Center"
+                                VerticalAlignment="Stretch"
+                                Background="{DynamicResource RuleBorderBrush}"
+                                CornerRadius="1" />
+                    </Grid>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="HorizontalAlignment" Value="Stretch">
+                            <Setter TargetName="SplitterLine" Property="Width" Value="Auto" />
+                            <Setter TargetName="SplitterLine" Property="Height" Value="1" />
+                            <Setter TargetName="SplitterLine" Property="HorizontalAlignment" Value="Stretch" />
+                            <Setter TargetName="SplitterLine" Property="VerticalAlignment" Value="Center" />
+                        </Trigger>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="SplitterLine" Property="Background" Value="{DynamicResource StampAccentBrush}" />
+                            <Setter TargetName="SplitterLine" Property="Width" Value="3" />
+                        </Trigger>
+                        <Trigger Property="IsDragging" Value="True">
+                            <Setter TargetName="SplitterLine" Property="Background" Value="{DynamicResource StampAccentBrush}" />
+                            <Setter TargetName="SplitterLine" Property="Width" Value="3" />
+                        </Trigger>
+                        <MultiTrigger>
+                            <MultiTrigger.Conditions>
+                                <Condition Property="HorizontalAlignment" Value="Stretch" />
+                                <Condition Property="IsMouseOver" Value="True" />
+                            </MultiTrigger.Conditions>
+                            <Setter TargetName="SplitterLine" Property="Width" Value="Auto" />
+                            <Setter TargetName="SplitterLine" Property="Height" Value="3" />
+                        </MultiTrigger>
+                        <MultiTrigger>
+                            <MultiTrigger.Conditions>
+                                <Condition Property="HorizontalAlignment" Value="Stretch" />
+                                <Condition Property="IsDragging" Value="True" />
+                            </MultiTrigger.Conditions>
+                            <Setter TargetName="SplitterLine" Property="Width" Value="Auto" />
+                            <Setter TargetName="SplitterLine" Property="Height" Value="3" />
+                        </MultiTrigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
     </Style>
 
     <!-- Theme Pill RadioButton (3-option segmented pill in SettingsDialog) -->

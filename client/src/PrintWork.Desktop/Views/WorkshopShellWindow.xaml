@@ -13,7 +13,8 @@
         Height="720"
         MinWidth="860"
         MinHeight="560"
-        WindowStartupLocation="CenterScreen">
+        WindowStartupLocation="CenterScreen"
+        PreviewKeyDown="OnWindowPreviewKeyDown">
     <DockPanel>
         <!-- Slim Top Header Bar (Icon-First Controls) -->
         <Border DockPanel.Dock="Top"
@@ -32,6 +33,8 @@
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                             <Ellipse Width="7" Height="7" Fill="{DynamicResource StampOkBrush}" Margin="0,0,6,0" VerticalAlignment="Center" />
                             <TextBlock Text="{Binding ConnectionBadgeText}" FontSize="11.5" Foreground="{DynamicResource InkPrimaryBrush}" VerticalAlignment="Center" />
+                            <TextBlock x:Name="RouteBadge" FontSize="11.5" Foreground="{DynamicResource InkMutedBrush}"
+                                       Margin="8,0,0,0" VerticalAlignment="Center" />
                         </StackPanel>
                     </Border>
                     <ToggleButton Style="{StaticResource IconToggleButton}"
@@ -48,6 +51,13 @@
                             Click="OnRefreshClick"
                             Margin="0,0,6,0">
                         <iconPacks:PackIconLucide Kind="RefreshCw" Width="15" Height="15" Foreground="{DynamicResource InkMutedBrush}" />
+                    </Button>
+                    <Button Style="{StaticResource IconButton}"
+                            ToolTip="{res:Loc Key=Help_ButtonTooltip}"
+                            AutomationProperties.Name="{res:Loc Key=Help_ButtonTooltip}"
+                            Click="OnHelpClick"
+                            Margin="0,0,6,0">
+                        <iconPacks:PackIconLucide Kind="BookOpenText" Width="15" Height="15" Foreground="{DynamicResource InkMutedBrush}" />
                     </Button>
                     <Border Background="{DynamicResource StubSurfaceBrush}"
                             BorderBrush="{DynamicResource RuleBorderBrush}"
@@ -486,7 +496,8 @@
                               Width="6"
                               HorizontalAlignment="Center"
                               VerticalAlignment="Stretch"
-                              DragCompleted="OnDetailSplitterDragCompleted" />
+                              DragCompleted="OnDetailSplitterDragCompleted"
+                              MouseDoubleClick="OnDetailSplitterDoubleClick" />
 
                 <!-- Right Detail Drawer (Flat Hairline Sections, Zero Nested Cards, Non-Clipped File Versions) -->
                 <Border x:Name="DetailDrawer"

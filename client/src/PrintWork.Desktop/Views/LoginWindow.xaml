@@ -7,17 +7,61 @@
         Style="{StaticResource PrintWorkWindowStyle}"
         Title="{res:Loc Key=Login_Title}"
         Icon="/PrintWork.Desktop;component/Assets/printwork.ico"
-        Width="440"
+        Width="480"
         SizeToContent="Height"
         WindowStartupLocation="CenterScreen"
-        ResizeMode="NoResize">
+        ResizeMode="NoResize"
+        PreviewKeyDown="OnWindowPreviewKeyDown">
     <StackPanel Margin="24">
-        <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,0,4">
-            <Border Background="{DynamicResource SelectedRowBgBrush}" CornerRadius="6" Padding="7" Margin="0,0,10,0">
-                <iconPacks:PackIconLucide Kind="Printer" Width="18" Height="18" Foreground="{DynamicResource StampAccentBrush}" />
+        <DockPanel VerticalAlignment="Center" Margin="0,0,0,4">
+            <Border DockPanel.Dock="Right"
+                    Background="{DynamicResource StubSurfaceBrush}"
+                    BorderBrush="{DynamicResource RuleBorderBrush}"
+                    BorderThickness="1"
+                    CornerRadius="6"
+                    Padding="2"
+                    Margin="10,0,0,0"
+                    VerticalAlignment="Center">
+                <StackPanel Orientation="Horizontal">
+                    <RadioButton x:Name="ThemeLightBtn"
+                                 GroupName="LoginThemeGroup"
+                                 Style="{StaticResource ThemePillRadioButton}"
+                                 MinHeight="24"
+                                 Padding="7,3"
+                                 ToolTip="{res:Loc Key=Theme_Light}"
+                                 AutomationProperties.Name="{res:Loc Key=Theme_Light}"
+                                 Click="OnThemePillClick">
+                        <iconPacks:PackIconLucide Kind="Sun" Width="12" Height="12" />
+                    </RadioButton>
+                    <RadioButton x:Name="ThemeDarkBtn"
+                                 GroupName="LoginThemeGroup"
+                                 Style="{StaticResource ThemePillRadioButton}"
+                                 MinHeight="24"
+                                 Padding="7,3"
+                                 ToolTip="{res:Loc Key=Theme_Dark}"
+                                 AutomationProperties.Name="{res:Loc Key=Theme_Dark}"
+                                 Click="OnThemePillClick">
+                        <iconPacks:PackIconLucide Kind="Moon" Width="12" Height="12" />
+                    </RadioButton>
+                    <RadioButton x:Name="ThemeAutoBtn"
+                                 GroupName="LoginThemeGroup"
+                                 Style="{StaticResource ThemePillRadioButton}"
+                                 MinHeight="24"
+                                 Padding="7,3"
+                                 ToolTip="{res:Loc Key=Theme_Auto}"
+                                 AutomationProperties.Name="{res:Loc Key=Theme_Auto}"
+                                 Click="OnThemePillClick">
+                        <iconPacks:PackIconLucide Kind="Monitor" Width="12" Height="12" />
+                    </RadioButton>
+                </StackPanel>
             </Border>
-            <TextBlock Text="{res:Loc Key=App_Title}" FontSize="19" FontWeight="Bold" Foreground="{DynamicResource InkPrimaryBrush}" VerticalAlignment="Center" />
-        </StackPanel>
+            <DockPanel VerticalAlignment="Center">
+                <Border DockPanel.Dock="Left" Background="{DynamicResource SelectedRowBgBrush}" CornerRadius="6" Padding="7" Margin="0,0,10,0">
+                    <iconPacks:PackIconLucide Kind="Printer" Width="18" Height="18" Foreground="{DynamicResource StampAccentBrush}" />
+                </Border>
+                <TextBlock Text="{res:Loc Key=Login_Masthead}" FontSize="17" FontWeight="Bold" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource InkPrimaryBrush}" VerticalAlignment="Center" />
+            </DockPanel>
+        </DockPanel>
         <TextBlock Text="{res:Loc Key=App_Subtitle}" FontSize="12.5" Foreground="{DynamicResource InkMutedBrush}" Margin="0,0,0,16" />
 
         <Border Visibility="{Binding HasSoftUpdate, Converter={StaticResource BoolToVis}}"
@@ -37,7 +81,7 @@
             </DockPanel>
         </Border>
 
-        <Border Style="{StaticResource NotionCardBorder}" Padding="16" Margin="0,0,0,14">
+        <Border Background="{DynamicResource StubSurfaceBrush}" Padding="16" Margin="0,0,0,14">
             <StackPanel>
                 <TextBlock Text="{res:Loc Key=Login_Username}" Style="{StaticResource FieldLabelText}" />
                 <TextBox Text="{Binding Username, UpdateSourceTrigger=PropertyChanged}"
@@ -59,12 +103,17 @@
                             Click="OnProbeRoutesClick"
                             Margin="8,0,0,0" />
                     <ComboBox x:Name="ServerRouteCombo"
+                              IsEditable="True"
+                              IsTextSearchEnabled="False"
                               ItemsSource="{Binding EndpointChoices}"
                               SelectedValue="{Binding SelectedEndpointId, Mode=TwoWay}"
                               DisplayMemberPath="Label"
                               SelectedValuePath="Id"
                               AutomationProperties.LabeledBy="{Binding ElementName=ServerRouteLabel}" />
                 </DockPanel>
+                <TextBlock Text="{Binding ActiveTransportBadgeText}"
+                           Style="{StaticResource FieldLabelText}"
+                           Margin="0,7,0,0" />
                 <TextBlock Text="{Binding ConnectionStatus}"
                            Foreground="{DynamicResource InkMutedBrush}"
                            Margin="0,7,0,0"
@@ -104,12 +153,19 @@
         <DockPanel LastChildFill="False">
             <Button DockPanel.Dock="Left"
                     Click="OnSettingsClick"
-                    Margin="0,0,12,0"
+                    Margin="0,0,8,0"
                     MinWidth="98">
                 <StackPanel Orientation="Horizontal">
                     <iconPacks:PackIconLucide Kind="SlidersVertical" Width="14" Height="14" Margin="0,0,6,0" VerticalAlignment="Center" />
                     <TextBlock Text="{res:Loc Key=Login_SettingsBtn}" VerticalAlignment="Center" />
                 </StackPanel>
+            </Button>
+            <Button DockPanel.Dock="Left"
+                    Style="{StaticResource IconButton}"
+                    ToolTip="{res:Loc Key=Help_ButtonTooltip}"
+                    AutomationProperties.Name="{res:Loc Key=Help_ButtonTooltip}"
+                    Click="OnHelpClick">
+                <iconPacks:PackIconLucide Kind="BookOpenText" Width="15" Height="15" Foreground="{DynamicResource InkMutedBrush}" />
             </Button>
             <Button DockPanel.Dock="Right"
                     Content="{res:Loc Key=Login_Submit}"

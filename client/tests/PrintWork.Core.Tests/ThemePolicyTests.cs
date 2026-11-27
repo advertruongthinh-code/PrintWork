@@ -136,10 +136,40 @@ namespace PrintWork.Core.Tests
         {
             string lightXamlPath = Path.Combine(FindDesktopDir(), "Themes", "Light.xaml");
             string xaml = File.ReadAllText(lightXamlPath);
-            foreach (string hex in new[] { "#F7F8FA", "#FFFFFF", "#F1F3F5", "#DCE1E7", "#111827", "#525C6A", "#1D5FA7", "#B92B27", "#1E704B" })
+            foreach (string hex in new[] { "#F8F8F8", "#FFFFFF", "#F3F3F3", "#8A8A8A", "#1F1F1F", "#595959", "#005FB8", "#C72E2E", "#107C41" })
             {
                 Assert.Contains(hex, xaml, StringComparison.OrdinalIgnoreCase);
             }
+        }
+
+        [Theory]
+        [InlineData("Light.xaml")]
+        [InlineData("Dark.xaml")]
+        public void Theme_Palettes_Meet_Wcag_UI_Contrast_On_Borders_And_Splitters(string themeFile)
+        {
+            string path = Path.Combine(FindDesktopDir(), "Themes", themeFile);
+            Dictionary<string, string> colors = ParseThemeColors(path);
+
+            Assert.True(ContrastRatio(colors["RuleBorder"], colors["PaperBg"]) >= 3.0);
+            Assert.True(ContrastRatio(colors["RuleBorder"], colors["ReceiptSurface"]) >= 3.0);
+            Assert.True(ContrastRatio(colors["StampAccent"], colors["PaperBg"]) >= 3.0);
+            Assert.True(ContrastRatio(colors["StampAccent"], colors["ReceiptSurface"]) >= 3.0);
+        }
+
+        [Fact]
+        public void UiPreferences_Clamps_Splitter_Dimensions_And_Handles_NaN()
+        {
+            using var tmp = new TempDirScope();
+            var store = new LocalConfigStore(tmp.Path, new Version(10, 0, 19045));
+            store.SaveUiPreferences(new UiPreferences
+            {
+                AdminPrintersPanelWidth = double.NaN,
+                ReportsSnapshotsRowHeight = 9999.0,
+            });
+
+            UiPreferences loaded = store.LoadUiPreferences();
+            Assert.Equal(340.0, loaded.AdminPrintersPanelWidth);
+            Assert.Equal(420.0, loaded.ReportsSnapshotsRowHeight);
         }
 
         [Theory]

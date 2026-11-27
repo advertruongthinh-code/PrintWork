@@ -41,6 +41,7 @@ namespace PrintWork.Core.Services
         public string ExpectedDnsName { get; }
         public Guid ExpectedDeploymentId { get; }
         public IReadOnlyList<TrustedCertificatePin> Pins { get; }
+        public bool IsLanRoute => LocalConfigStore.IsPrivateOrLocalHost(Origin.DnsSafeHost);
     }
 
     public sealed class TrustedCertificatePin
@@ -180,7 +181,7 @@ namespace PrintWork.Core.Services
         private static bool IsAsciiLetterOrDigit(char ch)
             => (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9');
 
-        private static bool IsVersion4(Guid value)
+        internal static bool IsVersion4(Guid value)
         {
             byte[] bytes = value.ToByteArray();
             return (bytes[7] & 0xf0) == 0x40 && (bytes[8] & 0xc0) == 0x80;
@@ -272,6 +273,84 @@ namespace PrintWork.Core.Services
         }
     }
 
+    public sealed class ConfiguredEndpointCatalog : ITrustedEndpointCatalog
+    {
+        private readonly LocalConfigStore _store;
+        private readonly TrustedEndpointCatalog _protectedCatalog;
+        private readonly object _sync = new();
+        private IReadOnlyList<TrustedEndpoint> _endpoints = Array.Empty<TrustedEndpoint>();
+
+        public ConfiguredEndpointCatalog(TrustedEndpointCatalog protectedCatalog, LocalConfigStore store)
+        {
+            _protectedCatalog = protectedCatalog;
+            _store = store;
+            _store.SetEndpointDefaults(protectedCatalog.Endpoints);
+            Reload();
+        }
+
+        public IReadOnlyList<TrustedEndpoint> Endpoints => Volatile.Read(ref _endpoints);
+        public string? Diagnostic => _protectedCatalog.Diagnostic;
+
+        internal bool Reload()
+        {
+            lock (_sync)
+            {
+                IReadOnlyList<TrustedEndpoint> previous = Endpoints;
+                TrustedEndpoint[] updated = _store.LoadUserEndpoints().Select(entry =>
+                {
+                    var origin = new Uri(entry.BaseUrl);
+                    TrustedEndpoint? seed = _protectedCatalog.Endpoints.FirstOrDefault(
+                        endpoint => RouteSelector.SameOrigin(endpoint.Origin, origin));
+                    TrustedEndpoint? existing = previous.FirstOrDefault(endpoint => endpoint.Id == entry.Id &&
+                        RouteSelector.SameOrigin(endpoint.Origin, origin));
+                    string name = seed?.ExpectedDnsName ?? origin.DnsSafeHost;
+                    Guid deployment = seed?.ExpectedDeploymentId ?? existing?.ExpectedDeploymentId ?? Guid.Empty;
+                    return existing is not null && existing.Label == entry.Label && existing.ExpectedDeploymentId == deployment
+                        ? existing
+                        : new TrustedEndpoint(entry.Id, entry.Label, origin, name, deployment,
+                            seed?.Pins ?? Array.Empty<TrustedCertificatePin>());
+                }).ToArray();
+                if (previous.SequenceEqual(updated))
+                {
+                    return false;
+                }
+                Volatile.Write(ref _endpoints, Array.AsReadOnly(updated));
+                return true;
+            }
+        }
+
+        internal bool IsAdministratorOrigin(Uri origin) =>
+            _protectedCatalog.Endpoints.Any(endpoint => RouteSelector.SameOrigin(endpoint.Origin, origin));
+
+        internal bool RestoreConfirmedOrigin(Uri origin, Guid deployment)
+        {
+            TrustedEndpoint? current = Endpoints.FirstOrDefault(endpoint => RouteSelector.SameOrigin(endpoint.Origin, origin));
+            return current is not null && (current.ExpectedDeploymentId == deployment || Approve(current, deployment) is not null);
+        }
+
+        internal TrustedEndpoint? Approve(TrustedEndpoint offered, Guid deployment)
+        {
+            if (offered.ExpectedDeploymentId != Guid.Empty || !TrustedEndpointCatalog.IsVersion4(deployment))
+            {
+                return null;
+            }
+            lock (_sync)
+            {
+                TrustedEndpoint[] endpoints = Endpoints.ToArray();
+                int index = Array.IndexOf(endpoints, offered);
+                if (index < 0)
+                {
+                    return null;
+                }
+                var approved = new TrustedEndpoint(offered.Id, offered.Label, offered.Origin, offered.ExpectedDnsName,
+                    deployment, offered.Pins);
+                endpoints[index] = approved;
+                Volatile.Write(ref _endpoints, Array.AsReadOnly(endpoints));
+                return approved;
+            }
+        }
+    }
+
     public sealed class EndpointProbeResult
     {
         internal EndpointProbeResult(TrustedEndpoint endpoint, long? roundtripMs, Guid? observedDeploymentId)
@@ -284,8 +363,11 @@ namespace PrintWork.Core.Services
         public TrustedEndpoint Endpoint { get; }
         public long? RoundtripMs { get; }
         public Guid? ObservedDeploymentId { get; }
-        public bool DeploymentMatches => ObservedDeploymentId == Endpoint.ExpectedDeploymentId;
+        public bool DeploymentMatches => Endpoint.ExpectedDeploymentId != Guid.Empty &&
+            ObservedDeploymentId == Endpoint.ExpectedDeploymentId;
     }
+
+    public enum ActiveTransportKind { Offline, Lan, Tunnel }
 
     public sealed class ActiveEndpointState
     {
@@ -300,26 +382,30 @@ namespace PrintWork.Core.Services
         public TrustedEndpoint? ActiveDataEndpoint { get; }
         public TrustedEndpoint? ActiveUpdateEndpoint { get; }
         public IReadOnlyList<EndpointProbeResult> Probes { get; }
+        public ActiveTransportKind TransportKind => ActiveDataEndpoint is null ? ActiveTransportKind.Offline :
+            ActiveDataEndpoint.IsLanRoute ? ActiveTransportKind.Lan : ActiveTransportKind.Tunnel;
     }
 
     public sealed class RouteSelector
     {
         private readonly HttpClient _http;
+        private readonly ITrustedEndpointCatalog _catalog;
         private readonly object _stateLock = new();
         private long _generation;
         private ActiveEndpointState _state = new(null, null, Array.Empty<EndpointProbeResult>());
 
         internal RouteSelector(ITrustedEndpointCatalog catalog, HttpClient http)
         {
-            Endpoints = catalog.Endpoints;
-            CatalogDiagnostic = catalog.Diagnostic;
+            _catalog = catalog;
             _http = http;
         }
 
-        public IReadOnlyList<TrustedEndpoint> Endpoints { get; }
+        public IReadOnlyList<TrustedEndpoint> Endpoints => _catalog.Endpoints;
         public bool IsConfigured => Endpoints.Count != 0;
-        public string? CatalogDiagnostic { get; }
+        public string? CatalogDiagnostic => _catalog.Diagnostic;
         public ActiveEndpointState State => Volatile.Read(ref _state);
+        public ActiveTransportKind ActiveTransportKind => State.TransportKind;
+        public event EventHandler? ActiveTransportChanged;
 
         public TrustedEndpoint? GetEndpoint(Uri requestUri)
             => Endpoints.FirstOrDefault(endpoint => SameOrigin(endpoint.Origin, requestUri));
@@ -328,40 +414,96 @@ namespace PrintWork.Core.Services
             => string.Equals(left.GetLeftPart(UriPartial.Authority), right.GetLeftPart(UriPartial.Authority),
                 StringComparison.OrdinalIgnoreCase);
 
-        internal async Task<ActiveEndpointState> RefreshAsync(string? selectedId, Guid? sessionDeploymentId, CancellationToken ct)
+        internal async Task<ActiveEndpointState> RefreshAsync(string? selectedId, Guid? sessionDeploymentId,
+            CancellationToken ct, bool requireSelected = false)
         {
+            IReadOnlyList<TrustedEndpoint> catalogSnapshot;
             long generation;
             lock (_stateLock)
             {
                 generation = ++_generation;
+                catalogSnapshot = Endpoints;
             }
 
-            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            deadline.CancelAfter(TimeSpan.FromSeconds(2));
-            EndpointProbeResult[] probes = await Task.WhenAll(Endpoints.Select(endpoint => ProbeAsync(endpoint, deadline.Token)));
-            ct.ThrowIfCancellationRequested();
+            IReadOnlyList<TrustedEndpoint> endpoints = requireSelected
+                ? catalogSnapshot.Where(endpoint => endpoint.Id == selectedId).ToArray() : catalogSnapshot;
+            TrustedEndpoint? requested = endpoints.FirstOrDefault(endpoint => endpoint.Id == selectedId);
+            Guid? deployment = sessionDeploymentId ?? requested?.ExpectedDeploymentId ??
+                endpoints.FirstOrDefault(endpoint => endpoint.ExpectedDeploymentId != Guid.Empty)?.ExpectedDeploymentId;
+            bool CanUse(TrustedEndpoint endpoint) => deployment.HasValue && deployment.Value != Guid.Empty &&
+                endpoint.ExpectedDeploymentId == deployment && (!requireSelected || endpoint == requested);
 
-            TrustedEndpoint? requested = Endpoints.FirstOrDefault(endpoint => endpoint.Id == selectedId);
-            Guid? deployment = sessionDeploymentId ?? requested?.ExpectedDeploymentId ?? Endpoints.FirstOrDefault()?.ExpectedDeploymentId;
-            var reachable = probes.Where(probe => probe.RoundtripMs.HasValue).OrderBy(probe => probe.RoundtripMs);
-            var dataCandidates = reachable.Where(probe => probe.DeploymentMatches && probe.Endpoint.ExpectedDeploymentId == deployment);
-            TrustedEndpoint? data = dataCandidates.FirstOrDefault(probe => probe.Endpoint == requested)?.Endpoint ??
-                dataCandidates.FirstOrDefault(probe => probe.Endpoint == State.ActiveDataEndpoint)?.Endpoint ??
-                dataCandidates.FirstOrDefault()?.Endpoint;
-            TrustedEndpoint? update = reachable.FirstOrDefault(probe => probe.Endpoint == requested)?.Endpoint ??
-                reachable.FirstOrDefault()?.Endpoint;
-            var result = new ActiveEndpointState(data, update, Array.AsReadOnly(probes));
-            lock (_stateLock)
+            using var batch = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            var pending = endpoints.Select(endpoint => ProbeAsync(endpoint, batch.Token)).ToArray();
+            var observed = new EndpointProbeResult?[pending.Length];
+            Task? lanGrace = null;
+            TrustedEndpoint? data = null;
+            try
             {
-                if (generation != _generation)
+                while (true)
                 {
-                    throw new HttpRequestException("Server route verification was superseded.");
+                    ct.ThrowIfCancellationRequested();
+                    for (int i = 0; i < pending.Length; i++)
+                    {
+                        if (observed[i] is null && pending[i].IsCompleted)
+                        {
+                            observed[i] = await pending[i].ConfigureAwait(false);
+                        }
+                    }
+
+                    var verified = observed.OfType<EndpointProbeResult>().Where(
+                        probe => probe.DeploymentMatches && CanUse(probe.Endpoint));
+                    data = verified.Where(probe => probe.Endpoint.IsLanRoute)
+                               .OrderBy(probe => probe.RoundtripMs).FirstOrDefault()?.Endpoint ??
+                           verified.OrderBy(probe => probe.RoundtripMs).FirstOrDefault()?.Endpoint;
+                    bool waitingForLan = endpoints.Where((_, i) => observed[i] is null)
+                        .Any(endpoint => endpoint.IsLanRoute && CanUse(endpoint));
+
+                    Task[] unfinished = pending.Where((_, i) => observed[i] is null).Cast<Task>().ToArray();
+                    if (unfinished.Length == 0 || data?.IsLanRoute == true ||
+                        (data is not null && (!waitingForLan || lanGrace?.IsCompleted == true)))
+                    {
+                        break;
+                    }
+                    if (data is not null)
+                    {
+                        lanGrace ??= Task.Delay(TimeSpan.FromMilliseconds(300), batch.Token);
+                        await Task.WhenAny(unfinished.Append(lanGrace)).ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        await Task.WhenAny(unfinished).ConfigureAwait(false);
+                    }
                 }
 
-                Volatile.Write(ref _state, result);
+                EndpointProbeResult[] probes = endpoints.Select((endpoint, i) =>
+                    observed[i] ?? new EndpointProbeResult(endpoint, null, null)).ToArray();
+                var reachable = probes.Where(probe => probe.RoundtripMs.HasValue &&
+                    probe.Endpoint.ExpectedDeploymentId != Guid.Empty).OrderBy(probe => probe.RoundtripMs);
+                TrustedEndpoint? update = reachable.FirstOrDefault(probe => probe.Endpoint == requested)?.Endpoint ??
+                    reachable.FirstOrDefault()?.Endpoint;
+                ct.ThrowIfCancellationRequested();
+                var result = new ActiveEndpointState(data, update, Array.AsReadOnly(probes));
+                bool changed;
+                lock (_stateLock)
+                {
+                    if (generation != _generation || !ReferenceEquals(catalogSnapshot, Endpoints))
+                    {
+                        throw new HttpRequestException("Server route verification was superseded.");
+                    }
+                    changed = !ReferenceEquals(State.ActiveDataEndpoint, result.ActiveDataEndpoint);
+                    Volatile.Write(ref _state, result);
+                }
+                if (changed)
+                {
+                    ActiveTransportChanged?.Invoke(this, EventArgs.Empty);
+                }
+                return result;
             }
-
-            return result;
+            finally
+            {
+                batch.Cancel();
+            }
         }
 
         internal bool HasDeploymentMismatch(ActiveEndpointState state, string? selectedId, Guid? sessionDeploymentId)
@@ -369,8 +511,18 @@ namespace PrintWork.Core.Services
             Guid? deployment = sessionDeploymentId ??
                 Endpoints.FirstOrDefault(endpoint => endpoint.Id == selectedId)?.ExpectedDeploymentId ??
                 Endpoints.FirstOrDefault()?.ExpectedDeploymentId;
-            return state.Probes.Any(probe => probe.Endpoint.ExpectedDeploymentId == deployment &&
+            return deployment != Guid.Empty && state.Probes.Any(probe => probe.Endpoint.ExpectedDeploymentId == deployment &&
                 probe.ObservedDeploymentId.HasValue && !probe.DeploymentMatches);
+        }
+
+        internal void ResetCatalogState()
+        {
+            lock (_stateLock)
+            {
+                ++_generation;
+                Volatile.Write(ref _state, new ActiveEndpointState(null, null, Array.Empty<EndpointProbeResult>()));
+            }
+            ActiveTransportChanged?.Invoke(this, EventArgs.Empty);
         }
 
         internal void InvalidateDataEndpoint(Uri uri)
@@ -379,14 +531,33 @@ namespace PrintWork.Core.Services
             {
                 ++_generation;
                 ActiveEndpointState state = State;
-                if (state.ActiveDataEndpoint != null && SameOrigin(state.ActiveDataEndpoint.Origin, uri))
+                if (state.ActiveDataEndpoint is null || !SameOrigin(state.ActiveDataEndpoint.Origin, uri))
                 {
-                    Volatile.Write(ref _state, new ActiveEndpointState(null, state.ActiveUpdateEndpoint, state.Probes));
+                    return;
                 }
+                Volatile.Write(ref _state, new ActiveEndpointState(null, state.ActiveUpdateEndpoint, state.Probes));
             }
+            ActiveTransportChanged?.Invoke(this, EventArgs.Empty);
         }
 
         private async Task<EndpointProbeResult> ProbeAsync(TrustedEndpoint endpoint, CancellationToken ct)
+        {
+            Task<EndpointProbeResult> request = ReadHealthAsync(endpoint, ct);
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            Task deadline = Task.Delay(TimeSpan.FromMilliseconds(1200), timeout.Token);
+            if (await Task.WhenAny(request, deadline).ConfigureAwait(false) == request)
+            {
+                timeout.Cancel();
+                return await request.ConfigureAwait(false);
+            }
+
+            // The operation owns its cancellation token and may still finish after a hard timeout.
+            _ = request.ContinueWith(task => { _ = task.Exception; }, CancellationToken.None,
+                TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+            return new EndpointProbeResult(endpoint, null, null);
+        }
+
+        private async Task<EndpointProbeResult> ReadHealthAsync(TrustedEndpoint endpoint, CancellationToken ct)
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeout.CancelAfter(TimeSpan.FromMilliseconds(1200));
@@ -396,18 +567,18 @@ namespace PrintWork.Core.Services
             {
                 using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(endpoint.Origin, "/api/health"));
                 using HttpResponseMessage response = await _http.SendAsync(
-                    request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+                    request, HttpCompletionOption.ResponseHeadersRead, timeout.Token).ConfigureAwait(false);
                 roundtrip = stopwatch.ElapsedMilliseconds;
                 if (!response.IsSuccessStatusCode)
                 {
                     return new EndpointProbeResult(endpoint, roundtrip, null);
                 }
 
-                using Stream stream = await response.Content.ReadAsStreamAsync();
+                using Stream stream = await response.Content.ReadAsStreamAsync().ConfigureAwait(false);
                 using var body = new MemoryStream();
                 byte[] buffer = new byte[1024];
                 int read;
-                while ((read = await stream.ReadAsync(buffer, 0, buffer.Length, timeout.Token)) != 0)
+                while ((read = await stream.ReadAsync(buffer, 0, buffer.Length, timeout.Token).ConfigureAwait(false)) != 0)
                 {
                     if (body.Length + read > 16 * 1024)
                     {
@@ -418,7 +589,7 @@ namespace PrintWork.Core.Services
                 }
 
                 body.Position = 0;
-                HealthResponse? health = await JsonSerializer.DeserializeAsync<HealthResponse>(body, ApiClient.JsonOptions, timeout.Token);
+                HealthResponse? health = await JsonSerializer.DeserializeAsync<HealthResponse>(body, ApiClient.JsonOptions, timeout.Token).ConfigureAwait(false);
                 return new EndpointProbeResult(endpoint, roundtrip, health?.DeploymentId);
             }
             catch (Exception ex) when (ex is HttpRequestException || ex is IOException ||

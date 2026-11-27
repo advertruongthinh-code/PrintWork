@@ -33,6 +33,22 @@ namespace PrintWork.Core.Contracts
         public const string LoginRouteLatency = "Login_RouteLatency";
         public const string LoginNoTrustedRoutes = "Login_NoTrustedRoutes";
         public const string LoginNoVerifiedRoute = "Login_NoVerifiedRoute";
+        public const string LoginConfiguredServerOnly = "Login_ConfiguredServerOnly";
+        public const string LoginVerifyServerTitle = "Login_VerifyServerTitle";
+        public const string LoginVerifyServerRequired = "Login_VerifyServerRequired";
+        public const string LoginPublicRootRequired = "Login_PublicRootRequired";
+        public const string LoginLanCertificateConfirmFormat = "Login_LanCertificateConfirmFormat";
+        public const string LoginDeploymentConfirmFormat = "Login_DeploymentConfirmFormat";
+        public const string RouteTransportLan = "Route_TransportLan";
+        public const string RouteTransportTunnel = "Route_TransportTunnel";
+        public const string RouteTransportOffline = "Route_TransportOffline";
+
+        public static string RouteTransportKey(Services.ActiveTransportKind kind) => kind switch
+        {
+            Services.ActiveTransportKind.Lan => RouteTransportLan,
+            Services.ActiveTransportKind.Tunnel => RouteTransportTunnel,
+            _ => RouteTransportOffline,
+        };
         public const string SettingsCheckingSmb = "Settings_CheckingSmb";
         public const string SettingsSmbVerified = "Settings_SmbVerified";
         public const string SettingsSmbUnverified = "Settings_SmbUnverified";
@@ -565,6 +581,29 @@ namespace PrintWork.Core.Contracts
         public const string WorkshopCardComplete = "Workshop_CardComplete";
         public const string WorkshopCardNoPreview = "Workshop_CardNoPreview";
         public const string WorkshopSortLabel = "Workshop_SortLabel";
+
+        public const string HelpTitle = "Help_Title";
+        public const string HelpButtonTooltip = "Help_ButtonTooltip";
+        public const string HelpSearchPlaceholder = "Help_SearchPlaceholder";
+        public const string HelpEmptySearch = "Help_EmptySearch";
+        public const string HelpClearSearch = "Help_ClearSearch";
+        public const string HelpChaptersHeader = "Help_ChaptersHeader";
+        public const string HelpShortcutHint = "Help_ShortcutHint";
+
+        public const string SettingsEndpointsHeader = "Settings_EndpointsHeader";
+        public const string SettingsActiveEndpoint = "Settings_ActiveEndpoint";
+        public const string SettingsSaveFailed = "Settings_SaveFailed";
+        public const string SettingsEndpointOffice = "Settings_EndpointOffice";
+        public const string SettingsEndpointWorkshop = "Settings_EndpointWorkshop";
+        public const string SettingsEndpointRemote = "Settings_EndpointRemote";
+        public const string SettingsEndpointAdd = "Settings_EndpointAdd";
+        public const string SettingsEndpointDelete = "Settings_EndpointDelete";
+        public const string SettingsEndpointResetDefault = "Settings_EndpointResetDefault";
+        public const string SettingsEndpointDuplicateErr = "Settings_EndpointDuplicateErr";
+        public const string SettingsEndpointLastDeleteErr = "Settings_EndpointLastDeleteErr";
+        public const string SettingsEndpointInvalidUrlErr = "Settings_EndpointInvalidUrlErr";
+        public const string SettingsEndpointLimitFormat = "Settings_EndpointLimitFormat";
+        public const string SettingsTlsSha256Format = "Settings_TlsSha256Format";
 
         public static string ErrorKey(string errorCode) => "Err_" + errorCode;
         public static string RoleKey(string roleCode) => "Role_" + roleCode;

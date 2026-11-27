@@ -407,7 +407,9 @@ jobs:
           $files = @(
             'installer/win7-prereq-setup.ps1',
             'installer/assets/isrgrootx1.cer',
-            'installer/assets/isrgrootx2.cer'
+            'installer/assets/isrgrootx2.cer',
+            'installer/assets/gtsrootr1.cer',
+            'installer/assets/gtsrootr4.cer'
           )
           Compress-Archive -LiteralPath $files -DestinationPath "dist/printwork-win7-prereq-${env:APP_VERSION}.zip"
 

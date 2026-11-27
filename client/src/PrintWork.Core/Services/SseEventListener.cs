@@ -533,7 +533,7 @@ namespace PrintWork.Core.Services
                 ? new SslStream(
                     network,
                     leaveInnerStreamOpen: true,
-                    (_, cert, chain, _) => CertificatePinValidator.ValidateCertificate(endpoint, cert, chain))
+                    (_, cert, chain, _) => _apiClient.ValidateRouteCertificate(endpoint, cert, chain))
                 : null;
             if (ssl is not null)
             {

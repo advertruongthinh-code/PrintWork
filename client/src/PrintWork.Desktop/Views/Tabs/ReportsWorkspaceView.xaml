@@ -157,7 +157,7 @@
         <!-- Snapshots & Live Report Tables -->
         <Grid>
             <Grid.RowDefinitions>
-                <RowDefinition Height="106" MinHeight="80" />
+                <RowDefinition x:Name="SnapshotsRow" Height="106" MinHeight="80" />
                 <RowDefinition Height="6" />
                 <RowDefinition Height="*" MinHeight="170" />
             </Grid.RowDefinitions>
@@ -204,7 +204,13 @@
                 </DataGrid.Columns>
             </DataGrid>
 
-            <GridSplitter Grid.Row="1" Height="6" HorizontalAlignment="Stretch" VerticalAlignment="Center" />
+            <GridSplitter x:Name="SnapshotsSplitter"
+                          Grid.Row="1"
+                          Height="6"
+                          HorizontalAlignment="Stretch"
+                          VerticalAlignment="Center"
+                          DragCompleted="OnSnapshotsSplitterDragCompleted"
+                          MouseDoubleClick="OnSnapshotsSplitterDoubleClick" />
 
             <DataGrid x:Name="LiveReportGrid"
                       Grid.Row="2"

@@ -11,8 +11,8 @@ namespace PrintWork.Core.Services
     public static class CertificatePinValidator
     {
         private const string ServerAuth = "1.3.6.1.5.5.7.3.1";
-        private const string IsrgRootX1 = "96BCEC06264976F37460779ACF28C5A7CFE8A3C0AAE11A8FFCEE05C0BDDF08C6";
-        private const string IsrgRootX2 = "69729B8E15A86EFC177A57AFB7171DFC64ADD28C2FCA8CF1507E34453CCB1470";
+
+        public static bool IsLanHost(string? host) => LocalConfigStore.IsPrivateOrLocalHost(host);
 
         public static string ComputeCertificateSha256Hex(X509Certificate cert)
         {
@@ -66,7 +66,9 @@ namespace PrintWork.Core.Services
             return BitConverter.ToString(sha.ComputeHash(bytes, offset, count)).Replace("-", string.Empty);
         }
 
-        public static bool ValidateCertificate(TrustedEndpoint endpoint, X509Certificate? cert, X509Chain? offeredChain)
+        public static bool ValidateCertificate(TrustedEndpoint endpoint, X509Certificate? cert, X509Chain? offeredChain,
+            LocalConfigStore? pinStore = null, Action<TrustedEndpoint, string>? observeLanCertificate = null,
+            Action<TrustedEndpoint>? observeUntrustedRoot = null)
         {
             if (cert is null)
             {
@@ -91,8 +93,33 @@ namespace PrintWork.Core.Services
                     return false;
                 }
 
-                bool isFunnel = endpoint.Origin.DnsSafeHost.EndsWith(".ts.net", StringComparison.OrdinalIgnoreCase);
-                return (matchedPin && !isFunnel) || HasTrustedPublicChain(leaf, offeredChain);
+                if (!endpoint.IsLanRoute)
+                {
+                    bool trusted = HasTrustedPublicChain(leaf, offeredChain, checkRevocation: true, out bool untrustedRoot);
+                    if (!trusted && untrustedRoot)
+                    {
+                        observeUntrustedRoot?.Invoke(endpoint);
+                    }
+                    return trusted;
+                }
+                if (matchedPin)
+                {
+                    return true;
+                }
+                string digest = ComputeCertificateSha256Hex(leaf);
+                if (pinStore?.TryGetTofuPin(GetPinKey(endpoint.Origin), out TofuPinEntry? pin) == true && pin is not null)
+                {
+                    return FixedTimeAsciiEquals(pin.CertSha256, digest);
+                }
+                if (HasTrustedPublicChain(leaf, offeredChain, checkRevocation: false, out _))
+                {
+                    return true;
+                }
+                if (leaf.SubjectName.RawData.SequenceEqual(leaf.IssuerName.RawData))
+                {
+                    observeLanCertificate?.Invoke(endpoint, digest);
+                }
+                return false;
             }
             catch (CryptographicException)
             {
@@ -100,7 +127,11 @@ namespace PrintWork.Core.Services
             }
         }
 
-        internal static WebRequestHandler CreatePinnedHandler(ITrustedEndpointCatalog catalog)
+        public static string GetPinKey(Uri origin) => new UriBuilder(origin).Host + ":" +
+            origin.Port.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+        internal static WebRequestHandler CreatePinnedHandler(ITrustedEndpointCatalog catalog,
+            Func<TrustedEndpoint, X509Certificate?, X509Chain?, bool> validate)
         {
             return new WebRequestHandler
             {
@@ -116,15 +147,17 @@ namespace PrintWork.Core.Services
 
                     TrustedEndpoint? endpoint = catalog.Endpoints.FirstOrDefault(
                         candidate => RouteSelector.SameOrigin(candidate.Origin, uri));
-                    return endpoint != null && ValidateCertificate(endpoint, cert, chain);
+                    return endpoint != null && validate(endpoint, cert, chain);
                 },
             };
         }
 
-        private static bool HasTrustedPublicChain(X509Certificate2 leaf, X509Chain? offeredChain)
+        private static bool HasTrustedPublicChain(
+            X509Certificate2 leaf, X509Chain? offeredChain, bool checkRevocation, out bool untrustedRoot)
         {
+            untrustedRoot = false;
             using var verified = new X509Chain(true);
-            verified.ChainPolicy.RevocationMode = X509RevocationMode.NoCheck;
+            verified.ChainPolicy.RevocationMode = checkRevocation ? X509RevocationMode.Online : X509RevocationMode.NoCheck;
             verified.ChainPolicy.UrlRetrievalTimeout = TimeSpan.FromMilliseconds(500);
             verified.ChainPolicy.ApplicationPolicy.Add(new Oid(ServerAuth));
             if (offeredChain != null)
@@ -135,13 +168,22 @@ namespace PrintWork.Core.Services
                 }
             }
 
-            if (!verified.Build(leaf) || verified.ChainElements.Count == 0)
+            if (verified.Build(leaf) && verified.ChainElements.Count > 0)
+            {
+                return true;
+            }
+            const X509ChainStatusFlags missingTrust =
+                X509ChainStatusFlags.UntrustedRoot | X509ChainStatusFlags.PartialChain;
+            untrustedRoot = verified.ChainStatus.Any(status => (status.Status & missingTrust) != 0);
+            const X509ChainStatusFlags unavailable =
+                X509ChainStatusFlags.OfflineRevocation | X509ChainStatusFlags.RevocationStatusUnknown;
+            if (!checkRevocation || verified.ChainStatus.Length == 0 ||
+                verified.ChainStatus.Any(status => (status.Status & ~unavailable) != X509ChainStatusFlags.NoError))
             {
                 return false;
             }
-
-            string root = ComputeCertificateSha256Hex(verified.ChainElements[verified.ChainElements.Count - 1].Certificate);
-            return root == IsrgRootX1 || root == IsrgRootX2;
+            verified.ChainPolicy.RevocationMode = X509RevocationMode.NoCheck;
+            return verified.Build(leaf) && verified.ChainElements.Count > 0;
         }
 
         private static bool HasServerAuthenticationPurpose(X509Certificate2 leaf)
@@ -167,6 +209,7 @@ namespace PrintWork.Core.Services
                 return false;
             }
 
+            IPAddress.TryParse(expectedDnsName, out IPAddress? expectedIp);
             bool matched = false;
             offset = contents;
             while (offset < end)
@@ -176,6 +219,12 @@ namespace PrintWork.Core.Services
                     return false;
                 }
 
+                if (expectedIp is not null)
+                {
+                    matched |= tag == 0x87 && der.Skip(start).Take(nameEnd - start)
+                        .SequenceEqual(expectedIp.GetAddressBytes());
+                    continue;
+                }
                 if (tag != 0x82)
                 {
                     continue;

@@ -4,7 +4,9 @@ using System.Net;
 using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
+using PrintWork.Core.Contracts;
 using PrintWork.Core.Services;
+using PrintWork.Core.ViewModels;
 using Xunit;
 
 namespace PrintWork.Core.Tests
@@ -160,6 +162,223 @@ namespace PrintWork.Core.Tests
 
             await Assert.ThrowsAsync<HttpRequestException>(() => login);
             Assert.Null(api.Routes.State.ActiveDataEndpoint);
+        }
+
+        [Fact]
+        public async Task TunnelWaitsBrieflyForReadyLanEvenWhenTunnelIsSelected()
+        {
+            using var tmp = new TempDirScope();
+            var store = new LocalConfigStore(tmp.Path);
+            store.SaveConfig(new ClientConfig { SelectedEndpointId = "public" });
+            using var handler = new ParallelHealthHandler();
+            using var api = new ApiClient(store, "1.0.0", handler, CreateParallelCatalog());
+
+            Task<ActiveEndpointState> refresh = api.RefreshRoutesAsync();
+            Assert.True(handler.BothStarted.Task.IsCompleted);
+            handler.Tunnel.SetResult(Health(Deployment));
+            Assert.False(refresh.IsCompleted);
+            handler.Lan.SetResult(Health(Deployment));
+
+            ActiveEndpointState state = await refresh;
+            Assert.Equal("lan", state.ActiveDataEndpoint?.Id);
+        }
+
+        [Fact]
+        public async Task HealthyLanDoesNotWaitForUnresponsiveTunnel()
+        {
+            using var tmp = new TempDirScope();
+            using var handler = new ParallelHealthHandler();
+            using var api = new ApiClient(new LocalConfigStore(tmp.Path), "1.0.0", handler, CreateParallelCatalog());
+
+            Task<ActiveEndpointState> refresh = api.RefreshRoutesAsync();
+            Assert.True(handler.BothStarted.Task.IsCompleted);
+            handler.Lan.SetResult(Health(Deployment));
+
+            Assert.Same(refresh, await Task.WhenAny(refresh, Task.Delay(800)));
+            Assert.Equal("lan", (await refresh).ActiveDataEndpoint?.Id);
+        }
+
+        [Fact]
+        public async Task MismatchedLanCannotWinOverVerifiedTunnel()
+        {
+            using var tmp = new TempDirScope();
+            using var handler = new ParallelHealthHandler();
+            using var api = new ApiClient(new LocalConfigStore(tmp.Path), "1.0.0", handler, CreateParallelCatalog());
+            Task<ActiveEndpointState> refresh = api.RefreshRoutesAsync();
+            handler.Tunnel.SetResult(Health(Deployment));
+            handler.Lan.SetResult(Health(OtherDeployment));
+            Assert.Equal("public", (await refresh).ActiveDataEndpoint?.Id);
+        }
+
+        [Fact]
+        public async Task TunnelWinsAfterLanGraceExpires()
+        {
+            using var tmp = new TempDirScope();
+            using var handler = new ParallelHealthHandler();
+            using var api = new ApiClient(new LocalConfigStore(tmp.Path), "1.0.0", handler, CreateParallelCatalog());
+
+            Task<ActiveEndpointState> refresh = api.RefreshRoutesAsync();
+            handler.Tunnel.SetResult(Health(Deployment));
+            Assert.Same(refresh, await Task.WhenAny(refresh, Task.Delay(800)));
+            Assert.Equal(ActiveTransportKind.Tunnel, (await refresh).TransportKind);
+        }
+
+        [Fact]
+        public async Task CustomDeploymentRequiresExplicitConfirmationAndFreshExactOriginPreflight()
+        {
+            using var tmp = new TempDirScope();
+            var store = new LocalConfigStore(tmp.Path);
+            store.SaveUserEndpoints(new[]
+            {
+                new UserEndpointEntry { Id = "custom", BaseUrl = "custom.example.test", ExpectedDeploymentId = Guid.Parse(Deployment) },
+            });
+            var catalog = new ConfiguredEndpointCatalog(CreateCatalog(), store);
+            Assert.Equal(Guid.Empty, Assert.Single(catalog.Endpoints).ExpectedDeploymentId);
+            int logins = 0;
+            string serverDeployment = Deployment;
+            using var handler = new StubHttpHandler((request, _) =>
+            {
+                Assert.Equal("custom.example.test", request.RequestUri!.Host);
+                Assert.Null(request.Headers.Authorization);
+                if (request.RequestUri.AbsolutePath == "/api/health")
+                {
+                    return Health(serverDeployment);
+                }
+                Assert.Equal("/api/auth/login", request.RequestUri.AbsolutePath);
+                logins++;
+                Assert.Equal(new[] { Deployment }, request.Headers.GetValues("X-PrintWork-Deployment-Id"));
+                return StubHttpHandler.JsonResponse(HttpStatusCode.OK, "{\"token\":\"fixture-token\"," +
+                    "\"session_id\":42,\"deployment_id\":\"" + Deployment + "\"}");
+            });
+            using var api = new ApiClient(store, "1.0.0", handler, catalog);
+            var vm = new LoginViewModel(api, store, new UpdateService(api, store), new TestLocalizationProvider(),
+                requireTrustedRoutes: true) { Username = "in01" };
+
+            await vm.DiscoverRoutesAsync();
+            Assert.True(vm.CanSubmit);
+            Assert.Null(await vm.LoginAsync("fixture", confirm: _ => false));
+            Assert.Equal(0, logins);
+            Assert.Null(api.Routes.State.ActiveDataEndpoint);
+
+            Assert.Null(await vm.LoginAsync("fixture", confirm: _ =>
+            {
+                serverDeployment = OtherDeployment;
+                return true;
+            }));
+            Assert.Equal(0, logins);
+            Assert.Null(api.Routes.State.ActiveDataEndpoint);
+
+            serverDeployment = Deployment;
+            await vm.DiscoverRoutesAsync();
+            Assert.NotNull(await vm.LoginAsync("fixture"));
+            Assert.Equal(1, logins);
+            Assert.Equal(ActiveTransportKind.Tunnel, api.Routes.ActiveTransportKind);
+        }
+
+        [Fact]
+        public async Task RememberedCustomApprovalReestablishesOnlyTheSameConfiguredOrigin()
+        {
+            using var tmp = new TempDirScope();
+            var store = new LocalConfigStore(tmp.Path);
+            store.SaveUserEndpoints(new[] { new UserEndpointEntry { Id = "custom", BaseUrl = "first.example.test" } });
+            Guid deployment = Guid.Parse(Deployment);
+            var remembered = new RememberedSessionStore(store);
+            remembered.Save(new RememberedSession
+            {
+                CanonicalUsername = "in01", DeploymentId = deployment, SessionId = 42,
+                ConfirmedCustomOrigin = "https://first.example.test",
+                Session = new PersistedSession
+                {
+                    Token = "fixture-session", ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(5).ToUnixTimeMilliseconds(),
+                    Actor = new ActorInfo { Username = "in01", RoleCode = "operator" },
+                },
+            });
+
+            using var handler = new StubHttpHandler((request, _) =>
+            {
+                Assert.Equal("first.example.test", request.RequestUri!.Host);
+                Assert.Equal("/api/health", request.RequestUri.AbsolutePath);
+                Assert.Null(request.Headers.Authorization);
+                return Health(Deployment);
+            });
+            using var api = new ApiClient(store, "1.0.0", handler, new ConfiguredEndpointCatalog(CreateCatalog(), store));
+            RememberedSession restored = Assert.IsType<RememberedSession>(remembered.Load());
+            Assert.False(await api.TryRestoreSessionAsync(restored.Session.Token, deployment));
+            Assert.True(api.RestoreRememberedEndpoint(restored));
+            Assert.True(await api.TryRestoreSessionAsync(restored.Session.Token, deployment));
+
+            store.SaveUserEndpoints(new[] { new UserEndpointEntry { Id = "custom", BaseUrl = "second.example.test" } });
+            using var updated = new ApiClient(store, "1.0.0", handler, new ConfiguredEndpointCatalog(CreateCatalog(), store));
+            Assert.False(updated.RestoreRememberedEndpoint(restored));
+            Assert.False(await updated.TryRestoreSessionAsync(restored.Session.Token, deployment));
+        }
+
+        [Fact]
+        public async Task ChangedConfiguredOriginInvalidatesPendingDeploymentApproval()
+        {
+            using var tmp = new TempDirScope();
+            var store = new LocalConfigStore(tmp.Path);
+            store.SaveUserEndpoints(new[] { new UserEndpointEntry { Id = "custom", BaseUrl = "first.example.test" } });
+            using var handler = new StubHttpHandler((_, __) => Health(Deployment));
+            using var api = new ApiClient(store, "1.0.0", handler, new ConfiguredEndpointCatalog(CreateCatalog(), store));
+            EndpointProbeResult old = Assert.Single((await api.RefreshRoutesAsync()).Probes);
+
+            store.SaveUserEndpoints(new[] { new UserEndpointEntry { Id = "custom", BaseUrl = "second.example.test" } });
+            Assert.True(api.ReloadConfiguredEndpoints());
+            Assert.Null(api.ConfirmDeployment(old));
+            Assert.Equal("second.example.test", Assert.Single(api.Routes.Endpoints).Origin.Host);
+            Assert.Null(api.Routes.State.ActiveDataEndpoint);
+        }
+
+        [Fact]
+        public async Task AllProbesTimeOutEvenIfHandlerIgnoresCancellation()
+        {
+            using var tmp = new TempDirScope();
+            using var handler = new ParallelHealthHandler();
+            using var api = new ApiClient(new LocalConfigStore(tmp.Path), "1.0.0", handler, CreateParallelCatalog());
+
+            Task<ActiveEndpointState> refresh = api.RefreshRoutesAsync();
+            Assert.Same(refresh, await Task.WhenAny(refresh, Task.Delay(2000)));
+            Assert.Null((await refresh).ActiveDataEndpoint);
+        }
+
+        private static HttpResponseMessage Health(string deployment) =>
+            StubHttpHandler.JsonResponse(HttpStatusCode.OK, "{\"deployment_id\":\"" + deployment + "\"}");
+
+        private static TrustedEndpointCatalog CreateParallelCatalog() => TrustedEndpointCatalog.Parse(
+            "{\"catalog_version\":1,\"endpoints\":[" +
+            "{\"id\":\"lan\",\"label\":\"LAN\",\"origin\":\"https://nas.local:8443\",\"expected_dns_name\":\"nas.local\"," +
+            "\"expected_deployment_id\":\"" + Deployment + "\",\"pins\":[]}," +
+            "{\"id\":\"public\",\"label\":\"Public\",\"origin\":\"https://trusted.example.test\",\"expected_dns_name\":\"trusted.example.test\"," +
+            "\"expected_deployment_id\":\"" + Deployment + "\",\"pins\":[]}]}");
+
+        private sealed class ParallelHealthHandler : HttpMessageHandler
+        {
+            private int _started;
+            public TaskCompletionSource<bool> BothStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            public TaskCompletionSource<HttpResponseMessage> Lan { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            public TaskCompletionSource<HttpResponseMessage> Tunnel { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            {
+                Assert.Equal("/api/health", request.RequestUri!.AbsolutePath);
+                Assert.Null(request.Headers.Authorization);
+                if (Interlocked.Increment(ref _started) == 2)
+                {
+                    BothStarted.TrySetResult(true);
+                }
+                return request.RequestUri.Host == "nas.local" ? Lan.Task : Tunnel.Task;
+            }
+
+            protected override void Dispose(bool disposing)
+            {
+                if (disposing)
+                {
+                    Lan.TrySetCanceled();
+                    Tunnel.TrySetCanceled();
+                }
+                base.Dispose(disposing);
+            }
         }
 
         private sealed class PendingHealthHandler : HttpMessageHandler

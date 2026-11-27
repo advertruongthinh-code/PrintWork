@@ -16,6 +16,7 @@ namespace PrintWork.Desktop.Views.Admin
     public partial class AdminPrintersView : UserControl
     {
         private AdminCatalogViewModel? _vm;
+        private Core.Services.LocalConfigStore? _configStore;
         private TableFilterController<PrinterRecord>? _filterController;
         private ICollectionView? _materialsView;
         private IDisposable? _columnPersistence;
@@ -35,7 +36,38 @@ namespace PrintWork.Desktop.Views.Admin
 
         public void InitializePersistence(Core.Services.LocalConfigStore configStore)
         {
+            _configStore = configStore;
             _columnPersistence ??= DataGridColumnPersistence.Attach(PrintersGrid, "admin.printers", configStore, SyncActionsVisibility);
+            Core.Services.UiPreferences prefs = configStore.LoadUiPreferences();
+            double clamped = Math.Max(260, Math.Min(560, prefs.AdminPrintersPanelWidth));
+            CompatColumn.Width = new GridLength(clamped);
+        }
+
+        private void OnCompatSplitterDragCompleted(object sender, System.Windows.Controls.Primitives.DragCompletedEventArgs e)
+        {
+            double maxAllowed = ActualWidth > 0 ? Math.Min(560, Math.Max(260, ActualWidth * 0.45)) : 560;
+            double clamped = Math.Max(260, Math.Min(maxAllowed, CompatColumn.ActualWidth));
+            CompatColumn.Width = new GridLength(clamped);
+            SaveCompatWidth(clamped);
+        }
+
+        private void OnCompatSplitterDoubleClick(object sender, MouseButtonEventArgs e)
+        {
+            const double defaultWidth = 340;
+            CompatColumn.Width = new GridLength(defaultWidth);
+            SaveCompatWidth(defaultWidth);
+            e.Handled = true;
+        }
+
+        private void SaveCompatWidth(double width)
+        {
+            if (_configStore is null)
+            {
+                return;
+            }
+            Core.Services.UiPreferences prefs = _configStore.LoadUiPreferences();
+            prefs.AdminPrintersPanelWidth = width;
+            _configStore.SaveUiPreferences(prefs);
         }
 
         public void DisposeResources()

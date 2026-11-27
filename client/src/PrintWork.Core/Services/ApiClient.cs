@@ -1,7 +1,9 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
@@ -44,6 +46,8 @@ namespace PrintWork.Core.Services
         private readonly HttpClient _http;
         private const string DeploymentHeader = "X-PrintWork-Deployment-Id";
         private readonly ITrustedEndpointCatalog _catalog;
+        private readonly ConcurrentDictionary<TrustedEndpoint, string> _pendingLanCertificates = new();
+        private readonly ConcurrentDictionary<TrustedEndpoint, byte> _untrustedRoots = new();
         private readonly bool _fixtureTransport;
         private readonly HttpMessageHandler? _handler;
         private TrustedEndpoint? _manifestEndpoint;
@@ -52,18 +56,21 @@ namespace PrintWork.Core.Services
         private readonly string _clientVersion;
         private sealed class SessionContext
         {
-            public SessionContext(string token, Guid? deploymentId, long? sessionId, string? username = null)
+            public SessionContext(string token, Guid? deploymentId, long? sessionId, string? username = null,
+                string? confirmedCustomOrigin = null)
             {
                 Token = token;
                 DeploymentId = deploymentId;
                 SessionId = sessionId;
                 Username = username;
+                ConfirmedCustomOrigin = confirmedCustomOrigin;
             }
 
             public string Token { get; }
             public Guid? DeploymentId { get; }
             public long? SessionId { get; }
             public string? Username { get; }
+            public string? ConfirmedCustomOrigin { get; }
         }
 
         static ApiClient()
@@ -97,6 +104,7 @@ namespace PrintWork.Core.Services
         public string? BearerToken => Volatile.Read(ref _session)?.Token;
         public Guid? SessionDeploymentId => Volatile.Read(ref _session)?.DeploymentId;
         public long? SessionId => Volatile.Read(ref _session)?.SessionId;
+        public string? ConfirmedSessionOrigin => Volatile.Read(ref _session)?.ConfirmedCustomOrigin;
 
         public void SetBearerToken(string? token)
         {
@@ -134,14 +142,91 @@ namespace PrintWork.Core.Services
         public HttpClient CreateEventHttpClient(HttpMessageHandler? customHandler = null)
         {
             HttpMessageHandler? handler = customHandler ?? _handler;
-            return new HttpClient(handler ?? CertificatePinValidator.CreatePinnedHandler(_catalog), disposeHandler: handler is null)
+            return new HttpClient(handler ?? CertificatePinValidator.CreatePinnedHandler(_catalog, ValidateRouteCertificate), disposeHandler: handler is null)
             {
                 Timeout = TimeSpan.FromSeconds(30),
             };
         }
 
+        public bool ReloadConfiguredEndpoints()
+        {
+            if (_catalog is not ConfiguredEndpointCatalog configured || !configured.Reload())
+            {
+                return false;
+            }
+            _pendingLanCertificates.Clear();
+            _untrustedRoots.Clear();
+            Volatile.Write(ref _manifestEndpoint, null);
+            Routes.ResetCatalogState();
+            return true;
+        }
+
+        internal bool ValidateRouteCertificate(TrustedEndpoint endpoint,
+            System.Security.Cryptography.X509Certificates.X509Certificate? cert,
+            System.Security.Cryptography.X509Certificates.X509Chain? chain)
+        {
+            _untrustedRoots.TryRemove(endpoint, out _);
+            return CertificatePinValidator.ValidateCertificate(endpoint, cert, chain,
+                _catalog is ConfiguredEndpointCatalog ? _configStore : null,
+                _catalog is ConfiguredEndpointCatalog
+                    ? (target, digest) => _pendingLanCertificates.TryAdd(target, digest)
+                    : (Action<TrustedEndpoint, string>?)null,
+                target => _untrustedRoots.TryAdd(target, 0));
+        }
+
+        public bool HasUntrustedPublicRoot(TrustedEndpoint endpoint) => _untrustedRoots.ContainsKey(endpoint);
+
+        public string? GetPendingLanCertificate(TrustedEndpoint endpoint) =>
+            _pendingLanCertificates.TryGetValue(endpoint, out string digest) ? digest : null;
+
+        public bool ConfirmLanCertificate(TrustedEndpoint endpoint, string digest)
+        {
+            if (!endpoint.IsLanRoute || !Routes.Endpoints.Contains(endpoint) ||
+                !_pendingLanCertificates.TryGetValue(endpoint, out string offered) ||
+                !string.Equals(offered, digest, StringComparison.Ordinal))
+            {
+                return false;
+            }
+            _configStore.SaveTofuPin(CertificatePinValidator.GetPinKey(endpoint.Origin), digest);
+            _pendingLanCertificates.TryRemove(endpoint, out _);
+            return true;
+        }
+
+        public TrustedEndpoint? ConfirmDeployment(EndpointProbeResult offer)
+        {
+            if (_catalog is not ConfiguredEndpointCatalog configured || !Routes.State.Probes.Contains(offer) ||
+                offer.ObservedDeploymentId is not Guid deployment)
+            {
+                return null;
+            }
+            TrustedEndpoint? approved = configured.Approve(offer.Endpoint, deployment);
+            if (approved is not null)
+            {
+                Routes.ResetCatalogState();
+            }
+            return approved;
+        }
+
         public Task<ActiveEndpointState> RefreshRoutesAsync(CancellationToken ct = default)
             => Routes.RefreshAsync(_configStore.LoadConfig().SelectedEndpointId, SessionDeploymentId, ct);
+
+        public bool RestoreRememberedEndpoint(RememberedSession saved)
+        {
+            if (saved.ConfirmedCustomOrigin is null)
+            {
+                return true;
+            }
+            if (_catalog is not ConfiguredEndpointCatalog configured ||
+                !Uri.TryCreate(saved.ConfirmedCustomOrigin, UriKind.Absolute, out Uri? origin) ||
+                origin.Scheme != Uri.UriSchemeHttps || origin.UserInfo.Length != 0 || origin.AbsolutePath != "/" ||
+                origin.Query.Length != 0 || origin.Fragment.Length != 0 ||
+                !configured.RestoreConfirmedOrigin(origin, saved.DeploymentId))
+            {
+                return false;
+            }
+            Routes.ResetCatalogState();
+            return true;
+        }
 
         public async Task<bool> TryRestoreSessionAsync(string token, Guid deploymentId, CancellationToken ct = default)
         {
@@ -334,9 +419,11 @@ namespace PrintWork.Core.Services
             progress?.Report(1.0);
         }
 
-        public async Task<LoginResponse> LoginAsync(string username, string password, CancellationToken ct = default)
+        public async Task<LoginResponse> LoginAsync(string username, string password, CancellationToken ct = default,
+            TrustedEndpoint? confirmedEndpoint = null)
         {
-            TrustedEndpoint? endpoint = _fixtureTransport ? null : await GetDataEndpointAsync(null, true, ct);
+            TrustedEndpoint? endpoint = _fixtureTransport ? null :
+                await GetDataEndpointAsync(null, true, ct, confirmedEndpoint);
             var payload = new LoginRequest { Username = username, Password = password };
             using var req = BuildRequest(HttpMethod.Post, "/api/auth/login", payload, endpoint?.Origin, endpoint?.ExpectedDeploymentId);
             LoginResponse resp = await SendJsonAsync<LoginResponse>(req, ct);
@@ -347,7 +434,11 @@ namespace PrintWork.Core.Services
                 throw DeploymentMismatch();
             }
 
-            Volatile.Write(ref _session, new SessionContext(resp.Token, endpoint?.ExpectedDeploymentId, resp.SessionId, resp.Actor?.Username));
+            string? customOrigin = endpoint is not null && _catalog is ConfiguredEndpointCatalog configured &&
+                !configured.IsAdministratorOrigin(endpoint.Origin)
+                ? endpoint.Origin.GetLeftPart(UriPartial.Authority) : null;
+            Volatile.Write(ref _session, new SessionContext(resp.Token, endpoint?.ExpectedDeploymentId, resp.SessionId,
+                resp.Actor?.Username, customOrigin));
             return resp;
         }
 
@@ -371,7 +462,8 @@ namespace PrintWork.Core.Services
             if (session != null && session.SessionId is null && response.SessionId > 0)
             {
                 Interlocked.CompareExchange(ref _session,
-                    new SessionContext(session.Token, session.DeploymentId, response.SessionId, response.Username), session);
+                    new SessionContext(session.Token, session.DeploymentId, response.SessionId, response.Username,
+                        session.ConfirmedCustomOrigin), session);
             }
 
             return response;
@@ -694,22 +786,24 @@ namespace PrintWork.Core.Services
             return BuildRequest(method, relativeUrl, body, endpoint.Origin, deploymentId, session!.Token);
         }
 
-        private async Task<TrustedEndpoint> GetDataEndpointAsync(Guid? deploymentId, bool preflight, CancellationToken ct)
+        private async Task<TrustedEndpoint> GetDataEndpointAsync(Guid? deploymentId, bool preflight, CancellationToken ct,
+            TrustedEndpoint? confirmedEndpoint = null)
         {
             if (!Routes.IsConfigured)
             {
                 throw new AuthenticationException("No trusted server route is configured.");
             }
 
-            string selectedId = _configStore.LoadConfig().SelectedEndpointId;
+            string selectedId = confirmedEndpoint?.Id ?? _configStore.LoadConfig().SelectedEndpointId;
             ActiveEndpointState state = Routes.State;
             if (!preflight && deploymentId.HasValue && state.ActiveDataEndpoint?.ExpectedDeploymentId == deploymentId)
             {
                 return state.ActiveDataEndpoint;
             }
 
-            state = await Routes.RefreshAsync(selectedId, deploymentId, ct);
-            if (state.ActiveDataEndpoint != null)
+            state = await Routes.RefreshAsync(selectedId, deploymentId, ct, requireSelected: confirmedEndpoint is not null);
+            if (state.ActiveDataEndpoint is not null &&
+                (confirmedEndpoint is null || ReferenceEquals(confirmedEndpoint, state.ActiveDataEndpoint)))
             {
                 return state.ActiveDataEndpoint;
             }
