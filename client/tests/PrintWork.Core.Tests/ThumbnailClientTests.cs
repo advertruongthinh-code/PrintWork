@@ -215,6 +215,31 @@ namespace PrintWork.Core.Tests
         }
 
         [Fact]
+        public async Task ApiClient_Thumbnail_Requests_Send_Query_Param_V()
+        {
+            using var tmp = new TempDirScope();
+            var store = new LocalConfigStore(tmp.Path);
+            using var handler = new StubHttpHandler((req, _) =>
+            {
+                return new System.Net.Http.HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new System.Net.Http.ByteArrayContent(new byte[] { 0xFF, 0xD8, 0xFF, 0xD9 }),
+                };
+            });
+            using var api = new ApiClient(store, "1.0.0", handler);
+
+            ThumbnailFetchResponse dzResp = await api.GetDropzoneThumbnailAsync("Spike/a.tif", "dz_abc.jpg", view: "detail");
+            Assert.Equal(ThumbnailFetchStatus.Ok, dzResp.Status);
+            Assert.Contains("v=dz_abc.jpg", handler.Requests[0].PathAndQuery);
+            Assert.Contains("view=detail", handler.Requests[0].PathAndQuery);
+
+            ThumbnailFetchResponse ordResp = await api.GetOrderThumbnailAsync(101, "ord_101_v1_abc.jpg", version: 1, view: "detail");
+            Assert.Equal(ThumbnailFetchStatus.Ok, ordResp.Status);
+            Assert.Contains("v=ord_101_v1_abc.jpg", handler.Requests[1].PathAndQuery);
+            Assert.Contains("version=1", handler.Requests[1].PathAndQuery);
+        }
+
+        [Fact]
         public async Task OfficeShellViewModel_Persists_DropzoneViewMode_And_Enforces_Batch100_And_Chunked_Remove()
         {
             using var tmp = new TempDirScope();

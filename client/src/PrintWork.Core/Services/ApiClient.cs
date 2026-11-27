@@ -394,7 +394,7 @@ namespace PrintWork.Core.Services
             CancellationToken ct = default)
         {
             string url = "/api/dropzone/files/thumbnail?rel_path=" + Uri.EscapeDataString(relPath) +
-                "&k=" + Uri.EscapeDataString(thumbKey);
+                "&v=" + Uri.EscapeDataString(thumbKey);
             if (!string.IsNullOrWhiteSpace(view))
             {
                 url += "&view=" + Uri.EscapeDataString(view!.Trim());
@@ -410,7 +410,7 @@ namespace PrintWork.Core.Services
             string? ifNoneMatch = null,
             CancellationToken ct = default)
         {
-            string url = $"/api/orders/{orderId}/thumbnail?k={Uri.EscapeDataString(thumbKey)}";
+            string url = $"/api/orders/{orderId}/thumbnail?v={Uri.EscapeDataString(thumbKey)}";
             if (version.HasValue)
             {
                 url += "&version=" + version.Value.ToString(CultureInfo.InvariantCulture);
