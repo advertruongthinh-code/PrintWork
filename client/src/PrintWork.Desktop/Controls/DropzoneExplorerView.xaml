@@ -136,38 +136,40 @@
 
     <DockPanel>
         <!-- View Mode Switcher (Details | Content) -->
-        <StackPanel DockPanel.Dock="Top"
-                    Orientation="Horizontal"
-                    HorizontalAlignment="Right"
-                    Margin="0,0,0,6">
-            <ToggleButton x:Name="DetailsModeBtn"
-                          Style="{StaticResource QuickChipToggle}"
-                          IsChecked="True"
-                          Click="OnDetailsModeClick"
-                          Padding="8,3"
-                          MinHeight="24"
-                          Margin="0,0,4,0"
-                          ToolTip="{res:Loc Key=Dropzone_ViewDetails}"
-                          AutomationProperties.Name="{res:Loc Key=Dropzone_ViewDetails}">
-                <StackPanel Orientation="Horizontal">
-                    <iconPacks:PackIconLucide Kind="List" Width="12" Height="12" Margin="0,0,4,0" VerticalAlignment="Center" />
-                    <TextBlock Text="{res:Loc Key=Dropzone_ViewDetails}" FontSize="11" VerticalAlignment="Center" />
-                </StackPanel>
-            </ToggleButton>
-            <ToggleButton x:Name="ContentModeBtn"
-                          Style="{StaticResource QuickChipToggle}"
-                          IsChecked="False"
-                          Click="OnContentModeClick"
-                          Padding="8,3"
-                          MinHeight="24"
-                          ToolTip="{res:Loc Key=Dropzone_ViewContent}"
-                          AutomationProperties.Name="{res:Loc Key=Dropzone_ViewContent}">
-                <StackPanel Orientation="Horizontal">
-                    <iconPacks:PackIconLucide Kind="LayoutList" Width="12" Height="12" Margin="0,0,4,0" VerticalAlignment="Center" />
-                    <TextBlock Text="{res:Loc Key=Dropzone_ViewContent}" FontSize="11" VerticalAlignment="Center" />
-                </StackPanel>
-            </ToggleButton>
-        </StackPanel>
+        <Border DockPanel.Dock="Top"
+                HorizontalAlignment="Right"
+                Background="{DynamicResource StubSurfaceBrush}"
+                BorderBrush="{DynamicResource RuleBorderBrush}"
+                BorderThickness="1"
+                CornerRadius="8"
+                Padding="2"
+                Margin="0,0,0,6">
+            <StackPanel Orientation="Horizontal">
+                <RadioButton x:Name="DetailsModeBtn"
+                             Style="{StaticResource ThemePillRadioButton}"
+                             GroupName="DropzoneViewModeGroup"
+                             IsChecked="True"
+                             Click="OnDetailsModeClick"
+                             Padding="8,3"
+                             MinHeight="24"
+                             Margin="0,0,2,0"
+                             ToolTip="{res:Loc Key=Dropzone_ViewDetails}"
+                             AutomationProperties.Name="{res:Loc Key=Dropzone_ViewDetails}">
+                    <iconPacks:PackIconLucide Kind="List" Width="13" Height="13" />
+                </RadioButton>
+                <RadioButton x:Name="ContentModeBtn"
+                             Style="{StaticResource ThemePillRadioButton}"
+                             GroupName="DropzoneViewModeGroup"
+                             IsChecked="False"
+                             Click="OnContentModeClick"
+                             Padding="8,3"
+                             MinHeight="24"
+                             ToolTip="{res:Loc Key=Dropzone_ViewContent}"
+                             AutomationProperties.Name="{res:Loc Key=Dropzone_ViewContent}">
+                    <iconPacks:PackIconLucide Kind="LayoutList" Width="13" Height="13" />
+                </RadioButton>
+            </StackPanel>
+        </Border>
 
         <Grid>
             <ListView x:Name="ExplorerListView"

@@ -37,21 +37,33 @@
                                      Grid.Column="0"
                                      GroupName="SettingsThemeGroup"
                                      Style="{StaticResource ThemePillRadioButton}"
-                                     Content="{res:Loc Key=Theme_Light}"
-                                     Tag="Light" />
+                                     ToolTip="{res:Loc Key=Theme_Light}"
+                                     AutomationProperties.Name="{res:Loc Key=Theme_Light}"
+                                     Click="OnThemePillClick"
+                                     Tag="Light">
+                            <iconPacks:PackIconLucide Kind="Sun" Width="14" Height="14" />
+                        </RadioButton>
                         <RadioButton x:Name="ThemeDarkBtn"
                                      Grid.Column="1"
                                      GroupName="SettingsThemeGroup"
                                      Style="{StaticResource ThemePillRadioButton}"
-                                     Content="{res:Loc Key=Theme_Dark}"
-                                     Tag="Dark" />
+                                     ToolTip="{res:Loc Key=Theme_Dark}"
+                                     AutomationProperties.Name="{res:Loc Key=Theme_Dark}"
+                                     Click="OnThemePillClick"
+                                     Tag="Dark">
+                            <iconPacks:PackIconLucide Kind="Moon" Width="14" Height="14" />
+                        </RadioButton>
                         <RadioButton x:Name="ThemeAutoBtn"
                                      Grid.Column="2"
                                      Padding="14,0"
                                      GroupName="SettingsThemeGroup"
                                      Style="{StaticResource ThemePillRadioButton}"
-                                     Content="{res:Loc Key=Theme_Auto}"
-                                     Tag="Auto" />
+                                     ToolTip="{res:Loc Key=Theme_Auto}"
+                                     AutomationProperties.Name="{res:Loc Key=Theme_Auto}"
+                                     Click="OnThemePillClick"
+                                     Tag="Auto">
+                            <iconPacks:PackIconLucide Kind="Monitor" Width="14" Height="14" />
+                        </RadioButton>
                     </Grid>
                 </Border>
 

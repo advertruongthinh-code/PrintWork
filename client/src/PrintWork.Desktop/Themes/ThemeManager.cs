@@ -13,6 +13,7 @@ namespace PrintWork.Desktop.Themes
         private static ResourceDictionary? _activePalette;
 
         public static bool IsDarkActive { get; private set; }
+        public static ThemeMode CurrentRequestedMode { get; private set; } = ThemeMode.Light;
         public static event EventHandler? ThemeChanged;
 
         public static void ApplyTheme(ThemeMode requestedMode)
@@ -50,6 +51,7 @@ namespace PrintWork.Desktop.Themes
             _activePalette = nextPalette;
 
             IsDarkActive = useDark;
+            CurrentRequestedMode = normalized;
             ThemeChanged?.Invoke(null, EventArgs.Empty);
         }
 

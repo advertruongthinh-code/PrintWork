@@ -68,13 +68,48 @@ namespace PrintWork.Desktop.Views
             bool autoSupported = ThemePolicy.IsAutoThemeSupported(osVersionOverride ?? Environment.OSVersion.Version);
             ThemeAutoBtn.Visibility = autoSupported ? Visibility.Visible : Visibility.Collapsed;
             ThemeAutoBtn.IsEnabled = autoSupported;
-            ThemeMode effectiveMode = ThemePolicy.NormalizeThemeMode(prefs.ThemeMode, osVersionOverride ?? Environment.OSVersion.Version);
+            SyncThemePills(prefs.ThemeMode, osVersionOverride ?? Environment.OSVersion.Version);
+            ThemeManager.ThemeChanged += OnThemeChanged;
+            Closed += OnDialogClosed;
+        }
+
+        public bool RememberLogin => RememberLoginCheck.IsChecked == true;
+
+        private void SyncThemePills(ThemeMode requestedMode, Version? osVersion = null)
+        {
+            bool autoSupported = ThemeAutoBtn.IsEnabled;
+            ThemeMode effectiveMode = ThemePolicy.NormalizeThemeMode(requestedMode, osVersion ?? Environment.OSVersion.Version);
             ThemeLightBtn.IsChecked = effectiveMode == ThemeMode.Light;
             ThemeDarkBtn.IsChecked = effectiveMode == ThemeMode.Dark;
             ThemeAutoBtn.IsChecked = effectiveMode == ThemeMode.Auto && autoSupported;
         }
 
-        public bool RememberLogin => RememberLoginCheck.IsChecked == true;
+        private void OnThemeChanged(object? sender, EventArgs e)
+        {
+            if (!Dispatcher.CheckAccess())
+            {
+                _ = Dispatcher.BeginInvoke(new Action(() => SyncThemePills(ThemeManager.CurrentRequestedMode)));
+                return;
+            }
+            SyncThemePills(ThemeManager.CurrentRequestedMode);
+        }
+
+        private void OnDialogClosed(object? sender, EventArgs e)
+        {
+            ThemeManager.ThemeChanged -= OnThemeChanged;
+            Closed -= OnDialogClosed;
+        }
+
+        private void OnThemePillClick(object sender, RoutedEventArgs e)
+        {
+            ThemeMode mode = ThemeDarkBtn.IsChecked == true
+                ? ThemeMode.Dark
+                : (ThemeAutoBtn.IsChecked == true && ThemeAutoBtn.IsEnabled ? ThemeMode.Auto : ThemeMode.Light);
+            UiPreferences prefs = _configStore.LoadUiPreferences();
+            prefs.ThemeMode = mode;
+            _configStore.SaveUiPreferences(prefs);
+            ThemeManager.ApplyTheme(mode);
+        }
 
         private void OnSaveClick(object sender, RoutedEventArgs e)
         {

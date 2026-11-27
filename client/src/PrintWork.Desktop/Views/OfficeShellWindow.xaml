@@ -36,15 +36,50 @@
                             ToolTip="{res:Loc Key=Btn_Refresh}"
                             AutomationProperties.Name="{res:Loc Key=Btn_Refresh}"
                             Click="OnRefreshClick"
-                            Margin="0,0,4,0">
+                            Margin="0,0,6,0">
                         <iconPacks:PackIconLucide Kind="RefreshCw" Width="15" Height="15" Foreground="{DynamicResource InkMutedBrush}" />
                     </Button>
-                    <Button Style="{StaticResource IconButton}"
-                            ToolTip="{res:Loc Key=Btn_ToggleTheme}"
-                            AutomationProperties.Name="{res:Loc Key=Btn_ToggleTheme}"
-                            Click="OnToggleThemeClick">
-                        <iconPacks:PackIconLucide Kind="SunMoon" Width="15" Height="15" Foreground="{DynamicResource InkMutedBrush}" />
-                    </Button>
+                    <Border Background="{DynamicResource StubSurfaceBrush}"
+                            BorderBrush="{DynamicResource RuleBorderBrush}"
+                            BorderThickness="1"
+                            CornerRadius="8"
+                            Padding="2"
+                            VerticalAlignment="Center">
+                        <StackPanel Orientation="Horizontal">
+                            <RadioButton x:Name="ThemeLightPill"
+                                         Style="{StaticResource ThemePillRadioButton}"
+                                         GroupName="OfficeThemeGroup"
+                                         Padding="7,3"
+                                         MinHeight="24"
+                                         Margin="0,0,2,0"
+                                         ToolTip="{res:Loc Key=Theme_Light}"
+                                         AutomationProperties.Name="{res:Loc Key=Theme_Light}"
+                                         Click="OnThemePillClick">
+                                <iconPacks:PackIconLucide Kind="Sun" Width="13" Height="13" />
+                            </RadioButton>
+                            <RadioButton x:Name="ThemeDarkPill"
+                                         Style="{StaticResource ThemePillRadioButton}"
+                                         GroupName="OfficeThemeGroup"
+                                         Padding="7,3"
+                                         MinHeight="24"
+                                         Margin="0,0,2,0"
+                                         ToolTip="{res:Loc Key=Theme_Dark}"
+                                         AutomationProperties.Name="{res:Loc Key=Theme_Dark}"
+                                         Click="OnThemePillClick">
+                                <iconPacks:PackIconLucide Kind="Moon" Width="13" Height="13" />
+                            </RadioButton>
+                            <RadioButton x:Name="ThemeAutoPill"
+                                         Style="{StaticResource ThemePillRadioButton}"
+                                         GroupName="OfficeThemeGroup"
+                                         Padding="7,3"
+                                         MinHeight="24"
+                                         ToolTip="{res:Loc Key=Theme_Auto}"
+                                         AutomationProperties.Name="{res:Loc Key=Theme_Auto}"
+                                         Click="OnThemePillClick">
+                                <iconPacks:PackIconLucide Kind="Monitor" Width="13" Height="13" />
+                            </RadioButton>
+                        </StackPanel>
+                    </Border>
                 </StackPanel>
 
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">

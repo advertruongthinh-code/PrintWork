@@ -101,6 +101,8 @@ namespace PrintWork.Desktop.Views
             _events.EventReceived += OnServerEventReceived;
             _events.FallbackPollRequested += OnFallbackPollRequested;
             _events.DeploymentMismatch += OnDeploymentMismatch;
+            ThemeManager.ThemeChanged += OnThemeChanged;
+            SyncThemePills(ThemeManager.CurrentRequestedMode);
 
             Loaded += OnWindowLoaded;
             Closed += OnWindowClosed;
@@ -559,9 +561,42 @@ namespace PrintWork.Desktop.Views
             _app.OpenSettingsModal(this);
         }
 
-        private void OnToggleThemeClick(object sender, RoutedEventArgs e)
+        private void SyncThemePills(ThemeMode requestedMode)
         {
-            ThemeMode next = ThemeManager.IsDarkActive ? ThemeMode.Light : ThemeMode.Dark;
+            bool autoSupported = ThemePolicy.IsAutoThemeSupported(Environment.OSVersion.Version);
+            ThemeAutoPill.Visibility = autoSupported ? Visibility.Visible : Visibility.Collapsed;
+            ThemeAutoPill.IsEnabled = autoSupported;
+            ThemeMode effective = ThemePolicy.NormalizeThemeMode(requestedMode, Environment.OSVersion.Version);
+            ThemeLightPill.IsChecked = effective == ThemeMode.Light;
+            ThemeDarkPill.IsChecked = effective == ThemeMode.Dark;
+            ThemeAutoPill.IsChecked = effective == ThemeMode.Auto && autoSupported;
+        }
+
+        private void OnThemeChanged(object? sender, EventArgs e)
+        {
+            if (_isClosed)
+            {
+                return;
+            }
+            if (!Dispatcher.CheckAccess())
+            {
+                _ = Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    if (!_isClosed)
+                    {
+                        SyncThemePills(ThemeManager.CurrentRequestedMode);
+                    }
+                }));
+                return;
+            }
+            SyncThemePills(ThemeManager.CurrentRequestedMode);
+        }
+
+        private void OnThemePillClick(object sender, RoutedEventArgs e)
+        {
+            ThemeMode next = ThemeDarkPill.IsChecked == true
+                ? ThemeMode.Dark
+                : (ThemeAutoPill.IsChecked == true && ThemeAutoPill.IsEnabled ? ThemeMode.Auto : ThemeMode.Light);
             UiPreferences prefs = _configStore.LoadUiPreferences();
             prefs.ThemeMode = next;
             _configStore.SaveUiPreferences(prefs);
@@ -614,6 +649,7 @@ namespace PrintWork.Desktop.Views
             _events.EventReceived -= OnServerEventReceived;
             _events.FallbackPollRequested -= OnFallbackPollRequested;
             _events.DeploymentMismatch -= OnDeploymentMismatch;
+            ThemeManager.ThemeChanged -= OnThemeChanged;
         }
 
         private void UpdateWorkshopBatchSummary()

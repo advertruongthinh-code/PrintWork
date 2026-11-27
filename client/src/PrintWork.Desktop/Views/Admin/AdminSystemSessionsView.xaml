@@ -79,6 +79,7 @@
                             <DataGridTemplateColumn.CellTemplate>
                                 <DataTemplate>
                                     <CheckBox IsChecked="{Binding IsStaged, Mode=OneWay}"
+                                              IsEnabled="{Binding IsActive}"
                                               VerticalAlignment="Center"
                                               HorizontalAlignment="Center"
                                               AutomationProperties.Name="{Binding Username}"
