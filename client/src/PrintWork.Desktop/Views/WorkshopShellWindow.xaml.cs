@@ -30,6 +30,8 @@ namespace PrintWork.Desktop.Views
         private readonly IDisposable _gridPersistence;
         private readonly TableFilterController<OrderRowItem> _filterController;
         private bool _suppressSelectionChanged;
+        private bool _stagingRowByMouse;
+        private bool _preparingBatchCompletion;
         private bool _isClosed;
         private readonly CancellationTokenSource _workLifetime = new();
 
@@ -65,6 +67,7 @@ namespace PrintWork.Desktop.Views
             WorkshopCardGrid.OrderSelected += OnCardOrderSelected;
             WorkshopCardGrid.OpenFileRequested += OnCardOpenFileRequested;
             WorkshopCardGrid.CompleteRequested += OnCardCompleteRequested;
+            WorkshopCardGrid.CardStageToggled += OnCardStageToggled;
 
             _vm.Detail.PropertyChanged += OnDetailPropertyChanged;
             RefreshDetailThumbnail();
@@ -164,6 +167,12 @@ namespace PrintWork.Desktop.Views
             else if (e.PropertyName == nameof(WorkshopShellViewModel.HiddenUrgentAlertCount))
             {
                 UpdateFilterStrip();
+            }
+            else if (e.PropertyName == nameof(WorkshopShellViewModel.StagedCount) ||
+                     e.PropertyName == nameof(WorkshopShellViewModel.HiddenStagedCount) ||
+                     e.PropertyName == nameof(WorkshopShellViewModel.HasStagedSelections))
+            {
+                UpdateWorkshopBatchSummary();
             }
         }
 
@@ -495,7 +504,7 @@ namespace PrintWork.Desktop.Views
 
         private async void OnOrderSelectionChanged(object sender, SelectionChangedEventArgs e)
         {
-            if (_suppressSelectionChanged || _isClosed)
+            if (_suppressSelectionChanged || _stagingRowByMouse || _isClosed)
             {
                 return;
             }
@@ -586,6 +595,7 @@ namespace PrintWork.Desktop.Views
             WorkshopCardGrid.OrderSelected -= OnCardOrderSelected;
             WorkshopCardGrid.OpenFileRequested -= OnCardOpenFileRequested;
             WorkshopCardGrid.CompleteRequested -= OnCardCompleteRequested;
+            WorkshopCardGrid.CardStageToggled -= OnCardStageToggled;
             _vm.OrdersFilterEngine.FiltersChanged -= OnOrdersFilterChanged;
             _vm.Orders.CollectionChanged -= OnOrdersCollectionChanged;
             _filterController.ViewFiltered -= OnViewFiltered;
@@ -604,6 +614,155 @@ namespace PrintWork.Desktop.Views
             _events.EventReceived -= OnServerEventReceived;
             _events.FallbackPollRequested -= OnFallbackPollRequested;
             _events.DeploymentMismatch -= OnDeploymentMismatch;
+        }
+
+        private void UpdateWorkshopBatchSummary()
+        {
+            ILocalizationProvider loc = DesktopLocalizationProvider.Instance;
+            string text = loc.Format(LocalizationKeys.BatchSelectedCountFormat, _vm.StagedCount);
+            if (_vm.HiddenStagedCount > 0)
+            {
+                text += " · " + loc.Format(LocalizationKeys.BatchHiddenCountFormat, _vm.HiddenStagedCount);
+            }
+            WorkshopStagedSummaryText.Text = text;
+        }
+
+        private void OnCardStageToggled(object? sender, OrderRowItem row)
+        {
+            _vm.ToggleStageOrder(row);
+        }
+
+        private void OnWorkshopSelectAllClick(object sender, RoutedEventArgs e)
+        {
+            if (sender is CheckBox cb && cb.IsChecked == true)
+            {
+                _vm.StageAllVisibleOrders();
+            }
+            else
+            {
+                _vm.ClearStagedSelections();
+            }
+        }
+
+        private void OnWorkshopRowStageMouseDown(object sender, System.Windows.Input.MouseButtonEventArgs e)
+        {
+            // DataGridCell handles mouse-down even after its child marks it handled.
+            object? selected = WorkshopOrdersGrid.SelectedItem;
+            _stagingRowByMouse = true;
+            e.Handled = true;
+            OnWorkshopRowStageClick(sender, e);
+            Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Input, new Action(() =>
+            {
+                WorkshopOrdersGrid.SelectedItem = selected;
+                _stagingRowByMouse = false;
+            }));
+        }
+
+        private void OnWorkshopRowStageClick(object sender, RoutedEventArgs e)
+        {
+            if ((sender as FrameworkElement)?.DataContext is OrderRowItem row)
+            {
+                _vm.ToggleStageOrder(row);
+            }
+        }
+
+        private void OnWorkshopBatchClearClick(object sender, RoutedEventArgs e)
+        {
+            _vm.ClearStagedSelections();
+        }
+
+        private void OnWorkshopBatchCopySmbClick(object sender, RoutedEventArgs e)
+        {
+            if (!_vm.HasStagedSelections)
+            {
+                return;
+            }
+            List<string> paths = _vm.BuildSelectedSmbPaths();
+            if (paths.Count > 0)
+            {
+                Clipboard.SetText(string.Join(Environment.NewLine, paths));
+            }
+            ILocalizationProvider loc = DesktopLocalizationProvider.Instance;
+            MessageBox.Show(
+                this,
+                loc.Format(LocalizationKeys.MsgBatchSmbCopiedFormat, paths.Count),
+                loc.Get(LocalizationKeys.BatchCopySmb),
+                MessageBoxButton.OK,
+                MessageBoxImage.Information);
+        }
+
+        private async void OnWorkshopBatchCompleteClick(object sender, RoutedEventArgs e)
+        {
+            if (!_vm.HasStagedSelections || _preparingBatchCompletion || _vm.IsSubmittingBatch)
+            {
+                return;
+            }
+            _preparingBatchCompletion = true;
+            try
+            {
+                await ConfirmAndCompleteWorkshopBatchAsync();
+            }
+            catch (OperationCanceledException) when (WorkCancellation.IsCancellationRequested)
+            {
+            }
+            finally
+            {
+                _preparingBatchCompletion = false;
+            }
+        }
+
+        private async Task ConfirmAndCompleteWorkshopBatchAsync()
+        {
+            List<OrderRowItem> staged = _vm.GetBatchCompletionRows();
+            StagedOrderSnapshot[] snapshots = _vm.StagedSnapshots.ToArray();
+            IReadOnlyDictionary<long, string> fileStates = await _vm.GetBatchFileStatesAsync(staged, WorkCancellation);
+            if (_isClosed)
+            {
+                return;
+            }
+            ILocalizationProvider loc = DesktopLocalizationProvider.Instance;
+            var dlg = new BatchConfirmDialog(
+                BatchDialogMode.Complete,
+                loc.Get(LocalizationKeys.BatchWorkshopComplete),
+                staged,
+                requireReason: false,
+                Array.Empty<PrinterRecord>(),
+                Array.Empty<SimpleCatalogRecord>(),
+                Array.Empty<SimpleCatalogRecord>(),
+                Array.Empty<RecentPerformerEntry>(),
+                snapshots,
+                row => !_vm.OrdersFilterEngine.Matches(row),
+                fileStates,
+                unavailableCount: snapshots.Length - staged.Count)
+            {
+                Owner = this,
+            };
+            if (dlg.ShowDialog() == true && dlg.Result is not null)
+            {
+                BatchActionReport report = await _vm.BatchCompleteStagedOrdersAsync(
+                    dlg.Result.ConfirmedSnapshots,
+                    dlg.Result.ReasonCode,
+                    dlg.Result.ReasonText,
+                    WorkCancellation);
+                if (!_isClosed && (report.Succeeded.Count > 0 || report.Failed.Count > 0 || report.UnprocessedIds.Count > 0))
+                {
+                    string msg = loc.Format(LocalizationKeys.MsgBatchSummaryFormat, report.Succeeded.Count, report.Failed.Count);
+                    if (report.Failed.Count > 0)
+                    {
+                        msg += Environment.NewLine + string.Join(Environment.NewLine, report.Failed.Take(5).Select(f => $"#{f.Id}: {f.Message ?? f.Code}"));
+                    }
+                    if (report.UnprocessedIds.Count > 0)
+                    {
+                        msg += Environment.NewLine + loc.Format(LocalizationKeys.MsgBatchUnprocessedFormat, report.UnprocessedIds.Count);
+                    }
+                    MessageBox.Show(
+                        this,
+                        msg,
+                        loc.Get(LocalizationKeys.BatchWorkshopComplete),
+                        MessageBoxButton.OK,
+                        report.Failed.Count > 0 ? MessageBoxImage.Warning : MessageBoxImage.Information);
+                }
+            }
         }
     }
 }

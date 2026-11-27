@@ -1,0 +1,187 @@
+<Window x:Class="PrintWork.Desktop.Views.BatchConfirmDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:iconPacks="http://metro.mahapps.com/winfx/xaml/iconpacks"
+        xmlns:res="clr-namespace:PrintWork.Desktop.Resources"
+        Style="{StaticResource PrintWorkWindowStyle}"
+        Width="620"
+        Height="580"
+        MinWidth="520"
+        MinHeight="440"
+        WindowStartupLocation="CenterOwner"
+        ResizeMode="CanResize">
+    <Window.Resources>
+        <Style TargetType="{x:Type RadioButton}">
+            <Setter Property="Foreground" Value="{DynamicResource InkPrimaryBrush}" />
+        </Style>
+    </Window.Resources>
+    <DockPanel Margin="16">
+        <StackPanel DockPanel.Dock="Top" Margin="0,0,0,10">
+            <TextBlock x:Name="TitleHeaderText"
+                       Style="{StaticResource SectionHeadingText}"
+                       FontSize="16"
+                       Margin="0,0,0,4" />
+            <TextBlock x:Name="HiddenNoticeText"
+                       Foreground="{DynamicResource StampAccentBrush}"
+                       FontSize="12"
+                       FontWeight="SemiBold"
+                       Visibility="Collapsed"
+                       Margin="0,0,0,2" />
+            <TextBlock x:Name="ExcludedNoticeText"
+                       Foreground="{DynamicResource StampAlertBrush}"
+                       FontSize="12"
+                       TextWrapping="Wrap"
+                       Visibility="Collapsed" />
+        </StackPanel>
+
+        <DockPanel DockPanel.Dock="Bottom" Margin="0,12,0,0" LastChildFill="False">
+            <Button x:Name="CancelBtn"
+                    DockPanel.Dock="Right"
+                    Style="{StaticResource GhostButton}"
+                    Content="{res:Loc Key=Btn_Cancel}"
+                    Click="OnCancelClick"
+                    Margin="8,0,0,0" />
+            <Button x:Name="ConfirmBtn"
+                    DockPanel.Dock="Right"
+                    Style="{StaticResource PrimaryButton}"
+                    Content="{res:Loc Key=Batch_ConfirmBtn}"
+                    Click="OnConfirmClick" />
+        </DockPanel>
+
+        <StackPanel DockPanel.Dock="Bottom" Margin="0,10,0,0">
+            <CheckBox x:Name="VersionWarningCheckBox"
+                      Content="{res:Loc Key=Batch_ConfirmUpdatedVersions}"
+                      Visibility="Collapsed"
+                      Checked="OnWarningCheckChanged"
+                      Unchecked="OnWarningCheckChanged"
+                      Margin="0,0,0,8" />
+            <CheckBox x:Name="PrintedWarningCheckBox"
+                      Content="{res:Loc Key=Batch_ConfirmPrintedWarning}"
+                      Visibility="Collapsed"
+                      Checked="OnWarningCheckChanged"
+                      Unchecked="OnWarningCheckChanged"
+                      Margin="0,0,0,8" />
+            <TextBlock x:Name="ValidationErrorText"
+                       Foreground="{DynamicResource StampAlertBrush}"
+                       FontSize="12"
+                       TextWrapping="Wrap"
+                       Visibility="Collapsed"
+                       Margin="0,0,0,6" />
+        </StackPanel>
+
+        <ScrollViewer VerticalScrollBarVisibility="Auto">
+            <StackPanel>
+                <!-- Removable Selected Items List -->
+                <Border Background="{DynamicResource ReceiptSurfaceBrush}"
+                        BorderBrush="{DynamicResource RuleBorderBrush}"
+                        BorderThickness="1"
+                        CornerRadius="8"
+                        Padding="8"
+                        Margin="0,0,0,10">
+                    <ItemsControl x:Name="ItemsList">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <DockPanel Margin="0,2">
+                                    <Button DockPanel.Dock="Right"
+                                            Style="{StaticResource IconButton}"
+                                            Width="24"
+                                            Height="24"
+                                            MinHeight="24"
+                                            Padding="0"
+                                            AutomationProperties.Name="{res:Loc Key=Batch_RemoveItem}"
+                                            Tag="{Binding ItemId}"
+                                            Click="OnRemoveItemClick">
+                                        <iconPacks:PackIconLucide Kind="X" Width="12" Height="12" Foreground="{DynamicResource InkMutedBrush}" />
+                                    </Button>
+                                    <Border DockPanel.Dock="Right"
+                                            Style="{StaticResource ToneChipBorderStyle}"
+                                            Tag="{Binding StatusTone}"
+                                            Margin="6,0"
+                                            VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding StatusText}" Style="{StaticResource ToneChipTextStyle}" Tag="{Binding StatusTone}" />
+                                    </Border>
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding OrderCode}" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular" Margin="0,0,8,0" />
+                                        <TextBlock Text="{Binding FileVersionBadge}" Foreground="{DynamicResource InkMutedBrush}" Margin="0,0,8,0" />
+                                        <TextBlock Text="{Binding CustomerName}" Foreground="{DynamicResource InkMutedBrush}" TextTrimming="CharacterEllipsis" MaxWidth="220" />
+                                    </StackPanel>
+                                </DockPanel>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </Border>
+
+                <!-- Dynamic Input Controls -->
+                <StackPanel x:Name="FieldsPanel">
+                    <StackPanel x:Name="CustomerPanel" Visibility="Collapsed" Margin="0,0,0,8">
+                        <CheckBox x:Name="ApplyCustomerCheck" Content="{res:Loc Key=Batch_ApplyCustomer}" IsChecked="True" Margin="0,0,0,4" />
+                        <TextBox x:Name="CustomerTextBox" MaxLength="200" />
+                    </StackPanel>
+
+                    <StackPanel x:Name="PerformerPanel" Visibility="Collapsed" Margin="0,0,0,8">
+                        <CheckBox x:Name="ApplyPerformerCheck" Content="{res:Loc Key=Batch_ApplyPerformer}" IsChecked="True" Margin="0,0,0,4" />
+                        <ComboBox x:Name="PerformerComboBox"
+                                  IsEditable="True"
+                                  DisplayMemberPath="DisplayLabel" />
+                    </StackPanel>
+
+                    <StackPanel x:Name="ReceivedDatePanel" Visibility="Collapsed" Margin="0,0,0,8">
+                        <CheckBox x:Name="ApplyReceivedDateCheck" Content="{res:Loc Key=Batch_ApplyReceivedDate}" IsChecked="True" Margin="0,0,0,4" />
+                        <CheckBox x:Name="KeepSourceDateCheck" Content="{res:Loc Key=Batch_KeepSourceDate}" Visibility="Collapsed" Margin="0,0,0,4" />
+                        <DatePicker x:Name="ReceivedDatePicker" />
+                    </StackPanel>
+
+                    <StackPanel x:Name="PrinterPanel" Visibility="Collapsed" Margin="0,0,0,8">
+                        <CheckBox x:Name="ApplyPrinterCheck" Content="{res:Loc Key=Batch_ApplyPrinter}" IsChecked="True" Margin="0,0,0,4" />
+                        <ComboBox x:Name="PrinterComboBox" DisplayMemberPath="Name" SelectedValuePath="Id" />
+                    </StackPanel>
+
+                    <StackPanel x:Name="MaterialPanel" Visibility="Collapsed" Margin="0,0,0,8">
+                        <CheckBox x:Name="ApplyMaterialCheck" Content="{res:Loc Key=Batch_ApplyMaterial}" IsChecked="True" Margin="0,0,0,4" />
+                        <ComboBox x:Name="MaterialComboBox" DisplayMemberPath="Name" SelectedValuePath="Id" />
+                    </StackPanel>
+
+                    <StackPanel x:Name="PostProcessPanel" Visibility="Collapsed" Margin="0,0,0,8">
+                        <CheckBox x:Name="ApplyPostProcessCheck" Content="{res:Loc Key=Batch_ApplyPostProcess}" IsChecked="True" Margin="0,0,0,4" />
+                        <StackPanel x:Name="PostProcessModePanel" Orientation="Horizontal" Margin="0,0,0,6">
+                            <RadioButton x:Name="PpModeReplaceRadio" GroupName="PpMode" Content="{res:Loc Key=Batch_PostProcessReplace}" IsChecked="True" Margin="0,0,12,0" />
+                            <RadioButton x:Name="PpModeAddRadio" GroupName="PpMode" Content="{res:Loc Key=Batch_PostProcessAdd}" Margin="0,0,12,0" />
+                            <RadioButton x:Name="PpModeRemoveRadio" GroupName="PpMode" Content="{res:Loc Key=Batch_PostProcessRemove}" />
+                        </StackPanel>
+                        <ItemsControl x:Name="PostProcessChecks">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <WrapPanel />
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <CheckBox Content="{Binding Name}" IsChecked="{Binding IsSelected, Mode=TwoWay}" Margin="0,0,12,4" />
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+
+                    <StackPanel x:Name="NotesPanel" Visibility="Collapsed" Margin="0,0,0,8">
+                        <CheckBox x:Name="ApplyNotesCheck" Content="{res:Loc Key=Batch_ApplyNotes}" IsChecked="True" Margin="0,0,0,4" />
+                        <StackPanel x:Name="NotesModePanel" Orientation="Horizontal" Margin="0,0,0,6">
+                            <RadioButton x:Name="NotesModeAppendRadio" GroupName="NotesMode" Content="{res:Loc Key=Batch_NotesAppend}" IsChecked="True" Margin="0,0,12,0" />
+                            <RadioButton x:Name="NotesModeReplaceRadio" GroupName="NotesMode" Content="{res:Loc Key=Batch_NotesReplace}" />
+                        </StackPanel>
+                        <TextBox x:Name="NotesTextBox"
+                                 AcceptsReturn="True"
+                                 TextWrapping="Wrap"
+                                 MinHeight="64"
+                                 MaxLength="2000" />
+                    </StackPanel>
+
+                    <StackPanel x:Name="ReasonPanel" Visibility="Collapsed" Margin="0,4,0,0">
+                        <TextBlock Text="{res:Loc Key=Dialog_ReasonCode}" FontWeight="SemiBold" Margin="0,0,0,4" />
+                        <ComboBox x:Name="ReasonCodeCombo" DisplayMemberPath="Label" SelectedValuePath="Code" Margin="0,0,0,6" />
+                        <TextBox x:Name="ReasonTextBox" MaxLength="500" />
+                    </StackPanel>
+                </StackPanel>
+            </StackPanel>
+        </ScrollViewer>
+    </DockPanel>
+</Window>

@@ -3380,6 +3380,24 @@ async fn wave5_deployment_identity_batch_apis_and_alert_catchup() {
             .flatten(),
         "manual_gen",
     );
+    let (list_status, listed) = h.call_json("GET", "/api/orders", Some(&in01), None).await;
+    assert_eq!(list_status, StatusCode::OK);
+    let items = must_some(listed["items"].as_array(), "listed batch orders");
+    let manual = must_some(
+        items.iter().find(|item| item["id"] == o3_id),
+        "Manual order",
+    );
+    assert_eq!(manual["file_generation"], manual_gen);
+    let dropzone = must_some(
+        items.iter().find(|item| item["id"] == o1_id),
+        "Dropzone order",
+    );
+    assert!(dropzone.get("file_generation").is_none());
+    let (detail_status, detail) = h
+        .call_json("GET", &format!("/api/orders/{o3_id}"), Some(&in01), None)
+        .await;
+    assert_eq!(detail_status, StatusCode::OK);
+    assert_eq!(detail["file_generation"], manual_gen);
     let op_c1 = uuid::Uuid::new_v4().to_string();
     let op_c3_bad = uuid::Uuid::new_v4().to_string();
     let (st_comp, comp_json) = h

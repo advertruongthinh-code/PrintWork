@@ -665,7 +665,8 @@ namespace PrintWork.Core.ViewModels
             NotifySessionStagingChanged();
         }
 
-        public async Task<BatchRevokeSessionsResponse?> BatchRevokeStagedSessionsAsync(CancellationToken ct = default)
+        public async Task<BatchRevokeSessionsResponse?> BatchRevokeStagedSessionsAsync(
+            CancellationToken ct = default, IReadOnlyCollection<long>? confirmedIds = null)
         {
             if (!IsManager || _stagedSessionIds.Count == 0 || _isSubmittingBatchRevoke)
             {
@@ -674,7 +675,12 @@ namespace PrintWork.Core.ViewModels
             IsSubmittingBatchRevoke = true;
             try
             {
-                List<long> ids = _stagedSessionIds.Take(100).ToList();
+                List<long> ids = (confirmedIds ?? _stagedSessionIds)
+                    .Where(_stagedSessionIds.Contains).Distinct().Take(100).ToList();
+                if (ids.Count == 0)
+                {
+                    return null;
+                }
                 BatchRevokeSessionsResponse resp = await _apiClient.BatchRevokeSessionsAsync(
                     new BatchRevokeSessionsRequest { SessionIds = ids },
                     ct);

@@ -39,6 +39,7 @@ namespace PrintWork.Desktop.Controls
         public event EventHandler<OrderRowItem>? OrderSelected;
         public event EventHandler<OrderRowItem>? OpenFileRequested;
         public event EventHandler<OrderRowItem>? CompleteRequested;
+        public event EventHandler<OrderRowItem>? CardStageToggled;
 
         public int ColumnsPerRow => _columnsPerRow;
         public int ProjectedRowCount => _adapter.Rows.Count;
@@ -309,6 +310,15 @@ namespace PrintWork.Desktop.Controls
             if (sender is FrameworkElement fe && fe.DataContext is OrderRowItem row)
             {
                 OrderSelected?.Invoke(this, row);
+            }
+        }
+
+        private void OnCardStageCheckBoxClick(object sender, RoutedEventArgs e)
+        {
+            e.Handled = true;
+            if (sender is CheckBox cb && cb.DataContext is OrderRowItem row)
+            {
+                CardStageToggled?.Invoke(this, row);
             }
         }
 

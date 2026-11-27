@@ -90,6 +90,7 @@ namespace InteractiveAudit
                 RunFlow6WorkshopHiddenAlertAndSearch(app, store, api, events, smb, loc, outDir);
                 RunFlow7Wave3ThumbnailsAndDropzone(app, store, api, events, smb, loc, outDir);
                 RunFlow8Wave4CardsAndFrozenTable(app, store, api, events, smb, loc);
+                RunFlow9Wave5BatchStagingAndActions(app, store, handler, api, events, smb, loc);
                 _currentScope = "ColumnLayout";
                 ColumnLayoutAudit.Run(Path.Combine(tempRoot, "column-layout"), AssertTrue);
 
@@ -225,6 +226,161 @@ namespace InteractiveAudit
             AssertTrue(cardsCtrl!.HasAttachedItems && tableGrid!.ItemsSource is null,
                 "Switching back to Cards detaches Table ItemsSource");
             wsWin.Close();
+        }
+
+        private static void RunFlow9Wave5BatchStagingAndActions(
+            App app,
+            LocalConfigStore store,
+            AuditHttpHandler handler,
+            ApiClient api,
+            SseEventListener events,
+            AuditSmbProbe smb,
+            ILocalizationProvider loc)
+        {
+            _currentScope = "Flow9.Wave5Batch";
+            ThemeManager.ApplyTheme(ThemeMode.Light);
+
+            var actorMgr = new ActorInfo { Username = "quanly01", DisplayName = "Nguyen Van Quan Ly", RoleCode = "manager" };
+            var officeVm = new OfficeShellViewModel(api, store, smb, loc);
+            WaitWithPump(officeVm.InitializeAsync(actorMgr));
+            var officeWin = new OfficeShellWindow(officeVm, api, store, events, app, () => Task.CompletedTask)
+            {
+                Width = 1280,
+                Height = 984,
+            };
+            ShowOffscreen(officeWin);
+            PumpUi();
+
+            Border? officeActionBar = FindVisualChildByName<Border>(officeWin, "OfficeBatchActionBar");
+            DataGrid? officeGrid = FindVisualChildByName<DataGrid>(officeWin, "OfficeOrdersGrid");
+            AssertTrue(officeActionBar is not null && officeActionBar.Visibility == Visibility.Collapsed,
+                "OfficeBatchActionBar starts collapsed when no orders are staged");
+            AssertTrue(officeGrid is not null && officeGrid.Columns.Count > 0 && ColumnLayout.GetKey(officeGrid.Columns[0]) == "Select",
+                "OfficeOrdersGrid has leading Select checkbox column");
+
+            AssertTrue(officeVm.Orders.Count >= 2, "Office has at least 2 seeded orders for batch staging");
+            officeVm.ToggleStageOrder(officeVm.Orders[0], true);
+            officeVm.ToggleStageOrder(officeVm.Orders[1], true);
+            PumpUi();
+            AssertTrue(officeActionBar!.Visibility == Visibility.Visible,
+                "OfficeBatchActionBar becomes visible when 2 orders are staged");
+            AssertTrue(officeActionBar.ActualWidth <= 1280 && officeActionBar.ActualHeight <= 96,
+                $"OfficeBatchActionBar fits cleanly at 1280x984 ({officeActionBar.ActualWidth:F0}x{officeActionBar.ActualHeight:F0})");
+
+            OrderRowItem first = officeVm.Orders[0];
+            long checkedRevision = officeVm.StagedSnapshots.First(s => s.OrderId == first.Id).CheckedRevision;
+            first.Source.Revision = checkedRevision + 1;
+            var updatedRow = new OrderRowItem(first.Source, loc, false);
+            officeVm.Orders[0] = updatedRow;
+            officeVm.Orders.Remove(updatedRow);
+            AssertTrue(officeVm.GetStagedOrderRows().Contains(updatedRow),
+                "The latest loaded selected order is included after leaving the current page");
+            var dlg = new BatchConfirmDialog(
+                BatchDialogMode.EditMaterialPostProcess,
+                loc.Get(LocalizationKeys.BatchEditMaterialPostProcess),
+                officeVm.GetStagedOrderRows(),
+                requireReason: false,
+                officeVm.Printers,
+                officeVm.Materials,
+                officeVm.PostProcesses,
+                Array.Empty<RecentPerformerEntry>(),
+                officeVm.StagedSnapshots,
+                row => !officeVm.Orders.Contains(row));
+            ShowOffscreen(dlg);
+            PumpUi();
+            var applyMaterial = (CheckBox)dlg.FindName("ApplyMaterialCheck");
+            var applyPostProcess = (CheckBox)dlg.FindName("ApplyPostProcessCheck");
+            var versionWarning = (CheckBox)dlg.FindName("VersionWarningCheckBox");
+            var confirm = (Button)dlg.FindName("ConfirmBtn");
+            AssertTrue(applyMaterial.IsChecked == false && applyPostProcess.IsChecked == false,
+                "Material and finishing are independently opt-in");
+            AssertTrue(versionWarning.IsVisible && !confirm.IsEnabled,
+                "A newer order version requires explicit confirmation");
+            versionWarning.IsChecked = true;
+            AssertTrue(confirm.IsEnabled, "Explicit version confirmation unlocks the form");
+            ThemeManager.ApplyTheme(ThemeMode.Dark);
+            PumpUi();
+            var replace = (RadioButton)dlg.FindName("PpModeReplaceRadio");
+            AssertTrue(replace.Foreground is SolidColorBrush actualInk &&
+                dlg.FindResource("InkPrimaryBrush") is SolidColorBrush themeInk && actualInk.Color == themeInk.Color,
+                "Finishing mode labels use readable dark theme text");
+            dlg.Close();
+            ThemeManager.ApplyTheme(ThemeMode.Light);
+            Task<List<OrderRowItem>?> confirmed = officeVm.RefreshConfirmedBatchRowsAsync(
+                officeVm.StagedSnapshots.ToList());
+            WaitWithPump(confirmed);
+            AssertTrue(confirmed.Result?.First(row => row.Id == first.Id).Revision == checkedRevision,
+                "Off-page order is re-read by ID before submitting the confirmed batch");
+
+            officeVm.ClearStagedSelections();
+            PumpUi();
+            AssertTrue(officeActionBar.Visibility == Visibility.Collapsed,
+                "ClearStagedSelections collapses OfficeBatchActionBar");
+            officeWin.Close();
+
+            var actorOp = new ActorInfo { Username = "tho01", DisplayName = "Tho In 01", RoleCode = "operator" };
+            var wsVm = new WorkshopShellViewModel(api, store, smb, loc);
+            WaitWithPump(wsVm.InitializeAsync(actorOp));
+            var wsWin = new WorkshopShellWindow(wsVm, api, store, events, app, () => Task.CompletedTask)
+            {
+                Width = 1366,
+                Height = 728,
+            };
+            ShowOffscreen(wsWin);
+            PumpUi();
+
+            Border? wsActionBar = FindVisualChildByName<Border>(wsWin, "WorkshopBatchActionBar");
+            DataGrid? wsGrid = FindVisualChildByName<DataGrid>(wsWin, "WorkshopOrdersGrid");
+            AssertTrue(wsActionBar is not null && wsActionBar.Visibility == Visibility.Collapsed,
+                "WorkshopBatchActionBar starts collapsed");
+            AssertTrue(wsGrid is not null && wsGrid.Columns.Count > 0 && ColumnLayout.GetKey(wsGrid.Columns[0]) == "Select",
+                "WorkshopOrdersGrid has leading Select checkbox column");
+
+            int seenRequests = handler.SeenRequests;
+            var cardCheckbox = FindVisualChildren<CheckBox>(wsWin).First(cb =>
+                cb.IsVisible && cb.DataContext is OrderRowItem row && row.Id == wsVm.Orders[0].Id);
+            cardCheckbox.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, cardCheckbox));
+            wsVm.ToggleStageOrder(wsVm.Orders[1], true);
+            PumpUi();
+            AssertTrue(handler.SeenRequests == seenRequests,
+                "Staging through a card checkbox makes no mark-seen request");
+            AssertTrue(wsActionBar!.Visibility == Visibility.Visible && wsVm.StagedCount == 2,
+                "WorkshopBatchActionBar visible with 2 staged orders in Cards mode");
+
+            wsVm.IsTableView = true;
+            PumpUi();
+            AssertTrue(wsVm.StagedCount == 2 && wsActionBar.Visibility == Visibility.Visible,
+                "Workshop staging preserved when switching Cards -> Table");
+
+            var tableCheckbox = FindVisualChildren<CheckBox>(wsGrid!).First(cb =>
+                cb.IsVisible && cb.DataContext is OrderRowItem row && row.Id == wsVm.Orders[0].Id);
+            var tableMouseDown = new System.Windows.Input.MouseButtonEventArgs(
+                System.Windows.Input.Mouse.PrimaryDevice, Environment.TickCount, System.Windows.Input.MouseButton.Left)
+            {
+                RoutedEvent = UIElement.PreviewMouseLeftButtonDownEvent,
+            };
+            object? selectedBeforeStage = wsGrid!.SelectedItem;
+            tableCheckbox.RaiseEvent(tableMouseDown);
+            wsGrid.SelectedItem = wsVm.Orders[0];
+            PumpUi();
+            AssertTrue(tableMouseDown.Handled && wsVm.StagedCount == 1 &&
+                ReferenceEquals(selectedBeforeStage, wsGrid.SelectedItem) && handler.SeenRequests == seenRequests,
+                "Table checkbox mouse route restores the prior selection without marking the order seen");
+            wsVm.ToggleStageOrder(wsVm.Orders[0], true);
+
+            wsVm.IsCardView = true;
+            PumpUi();
+            AssertTrue(wsVm.StagedCount == 2,
+                "Workshop staging preserved when switching Table -> Cards");
+            wsWin.Close();
+
+            var adminVm = new AdminCatalogViewModel(api, loc);
+            adminVm.ToggleStageSession(101, true);
+            AssertTrue(adminVm.HasStagedSessions && adminVm.StagedSessionCount == 1,
+                "AdminCatalogViewModel stages session 101");
+            adminVm.ClearStagedSessions();
+            AssertTrue(!adminVm.HasStagedSessions && adminVm.StagedSessionCount == 0,
+                "AdminCatalogViewModel clears staged sessions");
         }
 
         private static byte[] CreateJpegBytes(int width, int height)
@@ -1297,6 +1453,7 @@ namespace InteractiveAudit
 
             public bool ForbidAdminEndpoints { get; set; }
             public int ForbiddenAdminHits { get; private set; }
+            public int SeenRequests { get; private set; }
 
             private readonly List<PrinterRecord> _printers = new()
             {
@@ -1467,6 +1624,7 @@ namespace InteractiveAudit
 
                 if (path.StartsWith("/api/orders/", StringComparison.Ordinal) && path.EndsWith("/seen", StringComparison.Ordinal))
                 {
+                    SeenRequests++;
                     return JsonRaw("{\"order_id\":101,\"file_version\":1,\"seen_at\":1795300500000,\"revision\":2,\"ignored_stale\":false,\"newly_marked\":true}");
                 }
 

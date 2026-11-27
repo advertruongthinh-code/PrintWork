@@ -34,6 +34,8 @@ namespace PrintWork.Desktop.Views.Tabs
         private bool _isHooked;
         private bool _isDisposed;
         private bool _suppressSelectionChanged;
+        private bool _stagingRowByMouse;
+        private bool _confirmingBatch;
 
         public OrdersWorkspaceView()
         {
@@ -157,6 +159,7 @@ namespace PrintWork.Desktop.Views.Tabs
             ApplyPanelVisibility();
             ApplyTablePresentation();
             SyncFrozenCountPills();
+            UpdateBatchActionSummary();
             RefreshOrderThumbnail();
 
             _filterController ??= new TableFilterController<OrderRowItem>(
@@ -226,6 +229,12 @@ namespace PrintWork.Desktop.Views.Tabs
                 ApplyTablePresentation();
                 SyncFrozenCountPills();
             }
+            else if (e.PropertyName == nameof(OfficeShellViewModel.StagedCount) ||
+                     e.PropertyName == nameof(OfficeShellViewModel.HiddenStagedCount) ||
+                     e.PropertyName == nameof(OfficeShellViewModel.HasStagedSelections))
+            {
+                UpdateBatchActionSummary();
+            }
         }
 
         private void ApplyTablePresentation()
@@ -234,12 +243,13 @@ namespace PrintWork.Desktop.Views.Tabs
             {
                 return;
             }
+            int frozenColumns = _vm.FrozenColumnCount > 0 ? _vm.FrozenColumnCount + 1 : 0;
             ColumnLayout.ApplyTablePresentation(
                 OfficeOrdersGrid,
                 _vm.ShowHorizontalGridLines,
                 _vm.ShowVerticalGridLines,
                 _vm.RowAlternationMode,
-                _vm.FrozenColumnCount);
+                frozenColumns);
         }
 
         private void SyncFrozenCountPills()
@@ -549,7 +559,7 @@ namespace PrintWork.Desktop.Views.Tabs
 
         private async void OnOrderSelectionChanged(object sender, SelectionChangedEventArgs e)
         {
-            if (_suppressSelectionChanged || _vm is null)
+            if (_suppressSelectionChanged || _stagingRowByMouse || _vm is null)
             {
                 return;
             }
@@ -862,6 +872,485 @@ namespace PrintWork.Desktop.Views.Tabs
             if (res == MessageBoxResult.Yes)
             {
                 await _vm.DeleteSelectedDraftOrderAsync();
+            }
+        }
+
+        private void UpdateBatchActionSummary()
+        {
+            if (_vm is null)
+            {
+                return;
+            }
+            ILocalizationProvider loc = DesktopLocalizationProvider.Instance;
+            string text = loc.Format(LocalizationKeys.BatchSelectedCountFormat, _vm.StagedCount);
+            if (_vm.HiddenStagedCount > 0)
+            {
+                text += " · " + loc.Format(LocalizationKeys.BatchHiddenCountFormat, _vm.HiddenStagedCount);
+            }
+            OfficeStagedSummaryText.Text = text;
+        }
+
+        private void OnOfficeSelectAllClick(object sender, RoutedEventArgs e)
+        {
+            if (_vm is null)
+            {
+                return;
+            }
+            if (sender is CheckBox cb && cb.IsChecked == true)
+            {
+                _vm.StageAllVisibleOrders();
+            }
+            else
+            {
+                _vm.ClearStagedSelections();
+            }
+        }
+
+        private void OnOfficeRowStageMouseDown(object sender, System.Windows.Input.MouseButtonEventArgs e)
+        {
+            // DataGridCell handles mouse-down even after its child marks it handled.
+            object? selected = OfficeOrdersGrid.SelectedItem;
+            _stagingRowByMouse = true;
+            e.Handled = true;
+            OnOfficeRowStageClick(sender, e);
+            Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Input, new Action(() =>
+            {
+                OfficeOrdersGrid.SelectedItem = selected;
+                _stagingRowByMouse = false;
+            }));
+        }
+
+        private void OnOfficeRowStageClick(object sender, RoutedEventArgs e)
+        {
+            if (_vm is not null && (sender as FrameworkElement)?.DataContext is OrderRowItem row)
+            {
+                _vm.ToggleStageOrder(row);
+            }
+        }
+
+        private void OnBatchClearSelectionClick(object sender, RoutedEventArgs e)
+        {
+            _vm?.ClearStagedSelections();
+        }
+
+        private void OnAcknowledgeUncertainDupClick(object sender, RoutedEventArgs e)
+        {
+            if (_vm is not null && (sender as FrameworkElement)?.Tag is string batchOpId)
+            {
+                _vm.AcknowledgeUncertainDuplicateBatch(batchOpId);
+            }
+        }
+
+        private void OnOpenButtonContextMenuClick(object sender, RoutedEventArgs e)
+        {
+            if (sender is Button btn && btn.ContextMenu is ContextMenu cm)
+            {
+                cm.PlacementTarget = btn;
+                cm.Placement = PlacementMode.Bottom;
+                cm.IsOpen = true;
+            }
+        }
+
+        private async Task<BatchConfirmResult?> ShowBatchDialogAsync(BatchDialogMode mode, string titleKey)
+        {
+            if (_vm is not OfficeShellViewModel vm || !vm.HasStagedSelections || _confirmingBatch)
+            {
+                return null;
+            }
+            _confirmingBatch = true;
+            try
+            {
+                List<OrderRowItem> stagedRows = vm.GetStagedOrderRows();
+                IReadOnlyCollection<StagedOrderSnapshot> baseline = vm.StagedSnapshots;
+                int candidateCount = vm.StagedCount;
+                ILocalizationProvider loc = DesktopLocalizationProvider.Instance;
+                List<RecentPerformerEntry> recents = _configStore?.LoadUiPreferences().RecentPerformers ?? new List<RecentPerformerEntry>();
+                while (true)
+                {
+                    if (mode == BatchDialogMode.Complete)
+                    {
+                        stagedRows.RemoveAll(row => row.PathSourceType == "manual" &&
+                            string.IsNullOrWhiteSpace(row.Source.FileGeneration));
+                    }
+                    var dlg = new BatchConfirmDialog(
+                        mode,
+                        loc.Get(titleKey),
+                        stagedRows,
+                        BatchRequiresReason(vm, mode, stagedRows),
+                        vm.Printers,
+                        vm.Materials,
+                        vm.PostProcesses,
+                        recents,
+                        baseline,
+                        row => !vm.Orders.Contains(row) || !vm.OrdersFilterEngine.Matches(row),
+                        unavailableCount: candidateCount - stagedRows.Count)
+                    {
+                        Owner = Window.GetWindow(this),
+                    };
+                    if (dlg.ShowDialog() != true || dlg.Result is not BatchConfirmResult result)
+                    {
+                        return null;
+                    }
+
+                    baseline = result.ConfirmedSnapshots;
+                    List<OrderRowItem>? fresh = await vm.RefreshConfirmedBatchRowsAsync(result.ConfirmedSnapshots);
+                    if (fresh is null || !IsLoaded || !ReferenceEquals(_vm, vm))
+                    {
+                        return null;
+                    }
+                    var confirmed = result.ConfirmedSnapshots.ToDictionary(snapshot => snapshot.OrderId);
+                    if (fresh.Count == confirmed.Count && fresh.All(row =>
+                        confirmed.TryGetValue(row.Id, out StagedOrderSnapshot snapshot) &&
+                        snapshot.CheckedRevision == row.Revision && snapshot.CheckedFileVersion == row.FileVersion &&
+                        snapshot.CheckedManualGeneration == row.Source.FileGeneration))
+                    {
+                        return result;
+                    }
+                    candidateCount = confirmed.Count;
+                    stagedRows = fresh;
+                }
+            }
+            finally
+            {
+                _confirmingBatch = false;
+            }
+        }
+
+        private static bool BatchRequiresReason(
+            OfficeShellViewModel vm, BatchDialogMode mode, IReadOnlyCollection<OrderRowItem> rows)
+        {
+            if (vm.Admin.IsManager)
+            {
+                return false;
+            }
+            return mode switch
+            {
+                BatchDialogMode.Complete or BatchDialogMode.Reopen or BatchDialogMode.SoftDelete => true,
+                BatchDialogMode.AssignPerformer or BatchDialogMode.ChangePrinter or BatchDialogMode.EditCustomer or
+                BatchDialogMode.EditReceivedDate or BatchDialogMode.EditMaterialPostProcess or BatchDialogMode.EditNotes or
+                BatchDialogMode.Cancel => rows.Any(row => !row.IsDraft),
+                _ => false,
+            };
+        }
+
+        private void ShowBatchReport(BatchActionReport report, string titleKey)
+        {
+            if (report.Succeeded.Count == 0 && report.Failed.Count == 0 && report.UnprocessedIds.Count == 0)
+            {
+                return;
+            }
+            ILocalizationProvider loc = DesktopLocalizationProvider.Instance;
+            string msg = loc.Format(LocalizationKeys.MsgBatchSummaryFormat, report.Succeeded.Count, report.Failed.Count);
+            if (report.Failed.Count > 0)
+            {
+                IEnumerable<string> sample = report.Failed.Take(5).Select(f => $"#{f.Id}: {f.Message ?? f.Code}");
+                msg += Environment.NewLine + string.Join(Environment.NewLine, sample);
+            }
+            if (report.UnprocessedIds.Count > 0)
+            {
+                msg += Environment.NewLine + loc.Format(LocalizationKeys.MsgBatchUnprocessedFormat, report.UnprocessedIds.Count);
+            }
+            MessageBox.Show(
+                Window.GetWindow(this),
+                msg,
+                loc.Get(titleKey),
+                MessageBoxButton.OK,
+                report.Failed.Count > 0 ? MessageBoxImage.Warning : MessageBoxImage.Information);
+        }
+
+        private async void OnBatchPublishClick(object sender, RoutedEventArgs e)
+        {
+            if (_vm is null)
+            {
+                return;
+            }
+            BatchConfirmResult? res = await ShowBatchDialogAsync(BatchDialogMode.Publish, LocalizationKeys.BatchPublish);
+            if (res is not null)
+            {
+                BatchActionReport report = await _vm.BatchPublishStagedOrdersAsync(res.ConfirmedSnapshots);
+                ShowBatchReport(report, LocalizationKeys.BatchPublish);
+            }
+        }
+
+        private async void OnBatchAssignPerformerClick(object sender, RoutedEventArgs e)
+        {
+            if (_vm is null)
+            {
+                return;
+            }
+            BatchConfirmResult? res = await ShowBatchDialogAsync(BatchDialogMode.AssignPerformer, LocalizationKeys.BatchAssignPerformer);
+            if (res is not null)
+            {
+                var req = new BatchPatchFieldsRequest
+                {
+                    PerformerUsername = res.PerformerUsername,
+                    PerformerDisplayName = res.PerformerDisplayName,
+                    ReasonCode = res.ReasonCode,
+                    ReasonText = res.ReasonText,
+                };
+                BatchActionReport report = await _vm.BatchPatchFieldsStagedOrdersAsync(req, res.ConfirmedSnapshots);
+                if (report.Succeeded.Count > 0 && res.PerformerUsername is string username)
+                {
+                    _configStore?.AddRecentPerformer(username, res.PerformerDisplayName ?? username);
+                }
+                ShowBatchReport(report, LocalizationKeys.BatchAssignPerformer);
+            }
+        }
+
+        private async void OnBatchFillDraftsClick(object sender, RoutedEventArgs e)
+        {
+            if (_vm is null)
+            {
+                return;
+            }
+            BatchConfirmResult? res = await ShowBatchDialogAsync(BatchDialogMode.FillDrafts, LocalizationKeys.BatchFillDrafts);
+            if (res is not null)
+            {
+                var req = new BatchPatchFieldsRequest
+                {
+                    DraftOnly = true,
+                    CustomerName = res.CustomerName,
+                    PerformerUsername = res.PerformerUsername,
+                    PerformerDisplayName = res.PerformerDisplayName,
+                    ReceivedDate = res.ReceivedDate,
+                    PrinterId = res.PrinterId,
+                    MaterialId = res.MaterialId,
+                    PostProcessIds = res.PostProcessIds,
+                    PostProcessMode = res.PostProcessMode,
+                    Notes = res.Notes,
+                    NotesMode = res.NotesMode,
+                };
+                BatchActionReport report = await _vm.BatchPatchFieldsStagedOrdersAsync(req, res.ConfirmedSnapshots);
+                if (report.Succeeded.Count > 0 && res.PerformerUsername is string username)
+                {
+                    _configStore?.AddRecentPerformer(username, res.PerformerDisplayName ?? username);
+                }
+                ShowBatchReport(report, LocalizationKeys.BatchFillDrafts);
+            }
+        }
+
+        private async void OnBatchChangePrinterClick(object sender, RoutedEventArgs e)
+        {
+            if (_vm is null)
+            {
+                return;
+            }
+            BatchConfirmResult? res = await ShowBatchDialogAsync(BatchDialogMode.ChangePrinter, LocalizationKeys.BatchChangePrinter);
+            if (res is not null && res.PrinterId is long printerId)
+            {
+                BatchActionReport report = await _vm.BatchChangePrinterStagedOrdersAsync(printerId, res.ConfirmedSnapshots, res.ReasonCode, res.ReasonText);
+                ShowBatchReport(report, LocalizationKeys.BatchChangePrinter);
+            }
+        }
+
+        private async void OnBatchEditCustomerClick(object sender, RoutedEventArgs e)
+        {
+            if (_vm is null)
+            {
+                return;
+            }
+            BatchConfirmResult? res = await ShowBatchDialogAsync(BatchDialogMode.EditCustomer, LocalizationKeys.BatchEditCustomer);
+            if (res is not null)
+            {
+                var req = new BatchPatchFieldsRequest
+                {
+                    CustomerName = res.CustomerName,
+                    ReasonCode = res.ReasonCode,
+                    ReasonText = res.ReasonText,
+                };
+                BatchActionReport report = await _vm.BatchPatchFieldsStagedOrdersAsync(req, res.ConfirmedSnapshots);
+                ShowBatchReport(report, LocalizationKeys.BatchEditCustomer);
+            }
+        }
+
+        private async void OnBatchEditReceivedDateClick(object sender, RoutedEventArgs e)
+        {
+            if (_vm is null)
+            {
+                return;
+            }
+            BatchConfirmResult? res = await ShowBatchDialogAsync(BatchDialogMode.EditReceivedDate, LocalizationKeys.BatchEditReceivedDate);
+            if (res is not null)
+            {
+                var req = new BatchPatchFieldsRequest
+                {
+                    ReceivedDate = res.ReceivedDate,
+                    ReasonCode = res.ReasonCode,
+                    ReasonText = res.ReasonText,
+                };
+                BatchActionReport report = await _vm.BatchPatchFieldsStagedOrdersAsync(req, res.ConfirmedSnapshots);
+                ShowBatchReport(report, LocalizationKeys.BatchEditReceivedDate);
+            }
+        }
+
+        private async void OnBatchEditMaterialPostProcessClick(object sender, RoutedEventArgs e)
+        {
+            if (_vm is null)
+            {
+                return;
+            }
+            BatchConfirmResult? res = await ShowBatchDialogAsync(BatchDialogMode.EditMaterialPostProcess, LocalizationKeys.BatchEditMaterialPostProcess);
+            if (res is not null)
+            {
+                var req = new BatchPatchFieldsRequest
+                {
+                    MaterialId = res.MaterialId,
+                    PostProcessIds = res.PostProcessIds,
+                    PostProcessMode = res.PostProcessMode,
+                    ReasonCode = res.ReasonCode,
+                    ReasonText = res.ReasonText,
+                };
+                BatchActionReport report = await _vm.BatchPatchFieldsStagedOrdersAsync(req, res.ConfirmedSnapshots);
+                ShowBatchReport(report, LocalizationKeys.BatchEditMaterialPostProcess);
+            }
+        }
+
+        private async void OnBatchEditNotesClick(object sender, RoutedEventArgs e)
+        {
+            if (_vm is null)
+            {
+                return;
+            }
+            BatchConfirmResult? res = await ShowBatchDialogAsync(BatchDialogMode.EditNotes, LocalizationKeys.BatchEditNotes);
+            if (res is not null)
+            {
+                var req = new BatchPatchFieldsRequest
+                {
+                    Notes = res.Notes,
+                    NotesMode = res.NotesMode,
+                    ReasonCode = res.ReasonCode,
+                    ReasonText = res.ReasonText,
+                };
+                BatchActionReport report = await _vm.BatchPatchFieldsStagedOrdersAsync(req, res.ConfirmedSnapshots);
+                ShowBatchReport(report, LocalizationKeys.BatchEditNotes);
+            }
+        }
+
+        private async void OnBatchDuplicateClick(object sender, RoutedEventArgs e)
+        {
+            if (_vm is null)
+            {
+                return;
+            }
+            BatchConfirmResult? res = await ShowBatchDialogAsync(BatchDialogMode.Duplicate, LocalizationKeys.BatchDuplicate);
+            if (res is not null)
+            {
+                BatchActionReport report = await _vm.BatchDuplicateStagedOrdersAsync(res.ReceivedDate, res.ConfirmedSnapshots);
+                ShowBatchReport(report, LocalizationKeys.BatchDuplicate);
+            }
+        }
+
+        private void OnBatchExportXlsxClick(object sender, RoutedEventArgs e)
+        {
+            if (_vm is null || !_vm.HasStagedSelections)
+            {
+                return;
+            }
+            var dlg = new SaveFileDialog
+            {
+                Filter = "Excel Workbook (*.xlsx)|*.xlsx",
+                FileName = "printwork-orders-selected.xlsx",
+            };
+            if (dlg.ShowDialog(Window.GetWindow(this)) == true)
+            {
+                try
+                {
+                    _vm.ExportSelectedOrdersToXlsx(dlg.FileName);
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show(Window.GetWindow(this), ex.Message, DesktopLocalizationProvider.Instance.Get(LocalizationKeys.AppTitle), MessageBoxButton.OK, MessageBoxImage.Error);
+                }
+            }
+        }
+
+        private void OnBatchCopySmbPathsClick(object sender, RoutedEventArgs e)
+        {
+            if (_vm is null || !_vm.HasStagedSelections)
+            {
+                return;
+            }
+            (List<string> paths, int skipped) = _vm.BuildSelectedSmbPaths();
+            if (paths.Count > 0)
+            {
+                Clipboard.SetText(string.Join(Environment.NewLine, paths));
+            }
+            ILocalizationProvider loc = DesktopLocalizationProvider.Instance;
+            string msg = loc.Format(LocalizationKeys.MsgBatchSmbCopiedFormat, paths.Count);
+            if (skipped > 0)
+            {
+                msg += Environment.NewLine + loc.Format(LocalizationKeys.MsgBatchSmbSkippedFormat, skipped);
+            }
+            MessageBox.Show(Window.GetWindow(this), msg, loc.Get(LocalizationKeys.BatchCopySmb), MessageBoxButton.OK, MessageBoxImage.Information);
+        }
+
+        private async void OnBatchCompleteClick(object sender, RoutedEventArgs e)
+        {
+            if (_vm is null)
+            {
+                return;
+            }
+            BatchConfirmResult? res = await ShowBatchDialogAsync(BatchDialogMode.Complete, LocalizationKeys.BatchComplete);
+            if (res is not null)
+            {
+                BatchActionReport report = await _vm.BatchCompleteStagedOrdersAsync(res.ConfirmedSnapshots, res.ReasonCode, res.ReasonText);
+                ShowBatchReport(report, LocalizationKeys.BatchComplete);
+            }
+        }
+
+        private async void OnBatchReopenClick(object sender, RoutedEventArgs e)
+        {
+            if (_vm is null)
+            {
+                return;
+            }
+            BatchConfirmResult? res = await ShowBatchDialogAsync(BatchDialogMode.Reopen, LocalizationKeys.BatchReopen);
+            if (res is not null)
+            {
+                BatchActionReport report = await _vm.BatchReopenStagedOrdersAsync(res.ConfirmedSnapshots, res.ReasonCode, res.ReasonText);
+                ShowBatchReport(report, LocalizationKeys.BatchReopen);
+            }
+        }
+
+        private async void OnBatchCancelClick(object sender, RoutedEventArgs e)
+        {
+            if (_vm is null)
+            {
+                return;
+            }
+            BatchConfirmResult? res = await ShowBatchDialogAsync(BatchDialogMode.Cancel, LocalizationKeys.BatchCancel);
+            if (res is not null)
+            {
+                BatchActionReport report = await _vm.BatchCancelStagedOrdersAsync(res.ConfirmedSnapshots, res.ReasonCode, res.ReasonText);
+                ShowBatchReport(report, LocalizationKeys.BatchCancel);
+            }
+        }
+
+        private async void OnBatchDeleteDraftsClick(object sender, RoutedEventArgs e)
+        {
+            if (_vm is null)
+            {
+                return;
+            }
+            BatchConfirmResult? res = await ShowBatchDialogAsync(BatchDialogMode.DeleteDrafts, LocalizationKeys.BatchDeleteDrafts);
+            if (res is not null)
+            {
+                BatchActionReport report = await _vm.BatchDeleteDraftStagedOrdersAsync(res.ConfirmedSnapshots);
+                ShowBatchReport(report, LocalizationKeys.BatchDeleteDrafts);
+            }
+        }
+
+        private async void OnBatchSoftDeleteClick(object sender, RoutedEventArgs e)
+        {
+            if (_vm is null)
+            {
+                return;
+            }
+            BatchConfirmResult? res = await ShowBatchDialogAsync(BatchDialogMode.SoftDelete, LocalizationKeys.BatchSoftDelete);
+            if (res is not null)
+            {
+                BatchActionReport report = await _vm.BatchSoftDeleteStagedOrdersAsync(res.ConfirmedSnapshots, res.ReasonCode, res.ReasonText);
+                ShowBatchReport(report, LocalizationKeys.BatchSoftDelete);
             }
         }
     }

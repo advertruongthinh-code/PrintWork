@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
@@ -150,6 +151,40 @@ namespace PrintWork.Core.Services
 
             return office ? new SmbDiscoveryResult(officeDropzoneUncRoot: unc) :
                 new SmbDiscoveryResult(workshopUncRoot: unc);
+        }
+
+        public async Task<IReadOnlyCollection<string>> FindReadyWorkshopFilesAsync(
+            IReadOnlyCollection<string> relativePaths, CancellationToken ct)
+        {
+            TrustedEndpoint? endpoint = _activeEndpoint?.Invoke();
+            string? unc = endpoint?.Origin.Host == "192.168.1.10" ? ReadApprovedShare(endpoint, office: false) : null;
+            if (unc is null || relativePaths.Count == 0)
+            {
+                return Array.Empty<string>();
+            }
+
+            var ready = new List<string>();
+            bool? finished = await ProbeWithinBudgetAsync(async token =>
+            {
+                using var tcp = new TcpClient();
+                using var connect = CancellationTokenSource.CreateLinkedTokenSource(token);
+                connect.CancelAfter(TimeSpan.FromMilliseconds(250));
+                using (connect.Token.Register(tcp.Dispose))
+                {
+                    await tcp.ConnectAsync(unc.Split('\\')[2], 445);
+                }
+                foreach (string relativePath in relativePaths)
+                {
+                    token.ThrowIfCancellationRequested();
+                    string? path = BuildUncPathUnderRoot(unc, relativePath);
+                    if (path is not null && File.Exists(path))
+                    {
+                        ready.Add(relativePath);
+                    }
+                }
+                return true;
+            }, TimeSpan.FromMilliseconds(500), ct);
+            return finished == true ? ready : (IReadOnlyCollection<string>)Array.Empty<string>();
         }
 
         public async Task<LocalSmbCheckResult> CheckFileExistsAsync(

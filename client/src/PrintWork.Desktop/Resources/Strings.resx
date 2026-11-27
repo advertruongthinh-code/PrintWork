@@ -602,4 +602,51 @@
   <data name="Msg_DuplicatePendingUncertain" xml:space="preserve"><value>Chưa xác định kết quả nhân bản — vui lòng kiểm tra danh sách lệnh trước khi dọn.</value></data>
   <data name="Msg_BatchUnprocessedFormat" xml:space="preserve"><value>Còn {0} mục chưa kịp xử lý hết thời gian lô, vẫn giữ đánh dấu để xác nhận lại.</value></data>
   <data name="Msg_StagedMissingPrunedFormat" xml:space="preserve"><value>Đã gỡ {0} mục không còn tồn tại hoặc mất quyền khỏi danh sách chọn.</value></data>
+  <data name="Batch_SelectedCountFormat" xml:space="preserve"><value>Đã chọn {0}</value></data>
+  <data name="Batch_HiddenCountFormat" xml:space="preserve"><value>({0} đang ẩn)</value></data>
+  <data name="Batch_ClearAll" xml:space="preserve"><value>Bỏ chọn tất cả</value></data>
+  <data name="Batch_Publish" xml:space="preserve"><value>Phát hành</value></data>
+  <data name="Batch_AssignPerformer" xml:space="preserve"><value>Gán nhân viên in</value></data>
+  <data name="Batch_EditMenu" xml:space="preserve"><value>Sửa hàng loạt</value></data>
+  <data name="Batch_UtilityMenu" xml:space="preserve"><value>Tiện ích</value></data>
+  <data name="Batch_LifecycleMenu" xml:space="preserve"><value>Vòng đời &amp; Xóa</value></data>
+  <data name="Batch_FillDrafts" xml:space="preserve"><value>Điền chung lô Nháp</value></data>
+  <data name="Batch_EditCustomer" xml:space="preserve"><value>Đổi tên khách hàng</value></data>
+  <data name="Batch_EditReceivedDate" xml:space="preserve"><value>Điều chỉnh ngày nhận</value></data>
+  <data name="Batch_ChangePrinter" xml:space="preserve"><value>Đổi máy in</value></data>
+  <data name="Batch_EditMaterialPostProcess" xml:space="preserve"><value>Đổi vật liệu &amp; Gia công</value></data>
+  <data name="Batch_EditNotes" xml:space="preserve"><value>Ghi chú hàng loạt</value></data>
+  <data name="Batch_Duplicate" xml:space="preserve"><value>Nhân bản thành Nháp</value></data>
+  <data name="Batch_ExportSelected" xml:space="preserve"><value>Xuất Excel dòng đang chọn</value></data>
+  <data name="Batch_CopySmb" xml:space="preserve"><value>Chép đường dẫn SMB</value></data>
+  <data name="Batch_Complete" xml:space="preserve"><value>Hoàn thành</value></data>
+  <data name="Batch_Cancel" xml:space="preserve"><value>Hủy lệnh</value></data>
+  <data name="Batch_Reopen" xml:space="preserve"><value>Mở lại</value></data>
+  <data name="Batch_DeleteDrafts" xml:space="preserve"><value>Xóa cứng Nháp</value></data>
+  <data name="Batch_SoftDelete" xml:space="preserve"><value>Xóa mềm đơn hủy</value></data>
+  <data name="Batch_WorkshopComplete" xml:space="preserve"><value>Hoàn thành hàng loạt</value></data>
+  <data name="Batch_ConfirmPrintedWarning" xml:space="preserve"><value>Tôi xác nhận đã kiểm tra bản in cho các lệnh có cảnh báo đồng bộ hoặc chưa xác minh</value></data>
+  <data name="Msg_ManualFileGenerationUnavailable" xml:space="preserve"><value>Chưa xác minh được bản tệp Manual. Kết nối lại với máy chủ để tải lệnh trước khi ghi hoàn thành ngoại tuyến.</value></data>
+  <data name="Batch_ConfirmUpdatedVersions" xml:space="preserve"><value>Tôi đã kiểm tra lại các lệnh thay đổi sau khi chọn</value></data>
+  <data name="Batch_ExcludedUnavailableFormat" xml:space="preserve"><value>Không đưa vào xác nhận {0} mục hiện không khả dụng.</value></data>
+  <data name="Batch_RemoveItem" xml:space="preserve"><value>Bỏ mục khỏi lần xác nhận này</value></data>
+  <data name="Admin_RevokeSelectedTitle" xml:space="preserve"><value>Thu hồi các phiên đã chọn</value></data>
+  <data name="Admin_RevokeSelectedFormat" xml:space="preserve"><value>Thu hồi đã chọn ({0})</value></data>
+  <data name="Batch_AcknowledgeUncertainDup" xml:space="preserve"><value>Đã kiểm tra thủ công — Xóa chờ đối soát</value></data>
+  <data name="Batch_DialogTitleFormat" xml:space="preserve"><value>{0} ({1} mục)</value></data>
+  <data name="Batch_ExcludedPublishedFormat" xml:space="preserve"><value>Đã tự động loại {0} lệnh đã phát hành khỏi thao tác điền chung lô Nháp.</value></data>
+  <data name="Batch_KeepSourceDate" xml:space="preserve"><value>Giữ nguyên ngày nhận của từng đơn nguồn</value></data>
+  <data name="Batch_PostProcessReplace" xml:space="preserve"><value>Thay toàn bộ</value></data>
+  <data name="Batch_PostProcessAdd" xml:space="preserve"><value>Thêm vào</value></data>
+  <data name="Batch_PostProcessRemove" xml:space="preserve"><value>Gỡ bớt</value></data>
+  <data name="Batch_NotesAppend" xml:space="preserve"><value>Nối tiếp vào ghi chú cũ</value></data>
+  <data name="Batch_NotesReplace" xml:space="preserve"><value>Ghi đè toàn bộ ghi chú</value></data>
+  <data name="Batch_ConfirmBtn" xml:space="preserve"><value>Xác nhận thực hiện</value></data>
+  <data name="Batch_ApplyCustomer" xml:space="preserve"><value>Khách hàng</value></data>
+  <data name="Batch_ApplyReceivedDate" xml:space="preserve"><value>Ngày nhận</value></data>
+  <data name="Batch_ApplyPerformer" xml:space="preserve"><value>Nhân viên in</value></data>
+  <data name="Batch_ApplyPrinter" xml:space="preserve"><value>Máy in</value></data>
+  <data name="Batch_ApplyMaterial" xml:space="preserve"><value>Vật liệu</value></data>
+  <data name="Batch_ApplyPostProcess" xml:space="preserve"><value>Gia công sau in</value></data>
+  <data name="Batch_ApplyNotes" xml:space="preserve"><value>Ghi chú</value></data>
 </root>

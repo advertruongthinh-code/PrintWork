@@ -611,6 +611,9 @@ namespace PrintWork.Core.Contracts
 
     public sealed class OrderListItemResponse : OrderRecord
     {
+        [JsonPropertyName("file_generation")]
+        public string? FileGeneration { get; set; }
+
         [JsonPropertyName("nas_status")]
         public DualNasStatus NasStatus { get; set; } = new();
     }
@@ -713,6 +716,9 @@ namespace PrintWork.Core.Contracts
 
     public sealed class OrderDetailResponse
     {
+        [JsonPropertyName("file_generation")]
+        public string? FileGeneration { get; set; }
+
         [JsonPropertyName("order")]
         public OrderRecord Order { get; set; } = new();
 

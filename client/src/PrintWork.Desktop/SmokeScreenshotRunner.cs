@@ -119,9 +119,54 @@ namespace PrintWork.Desktop
                 PumpUi();
                 SaveWindowPng(officeWin, Path.Combine(outDir, "office-admin-crossstats-dark.png"));
 
+                ThemeManager.ApplyTheme(ThemeMode.Light);
+                adminSubTabs.SelectedIndex = 4;
+                PumpUi();
+                if (officeVm.Admin.Sessions.Count > 0)
+                {
+                    officeVm.Admin.ToggleStageSession(officeVm.Admin.Sessions[0].Id, true);
+                    PumpUi();
+                    SaveWindowPng(officeWin, Path.Combine(outDir, "admin-sessions-batch-light.png"));
+                    officeVm.Admin.ClearStagedSessions();
+                }
+
+                ThemeManager.ApplyTheme(ThemeMode.Dark);
                 tabs.SelectedIndex = 0;
                 PumpUi();
                 SaveWindowPng(officeWin, Path.Combine(outDir, "office-orders-dark.png"));
+
+                if (officeVm.Orders.Count >= 2)
+                {
+                    officeVm.ToggleStageOrder(officeVm.Orders[0], true);
+                    officeVm.ToggleStageOrder(officeVm.Orders[1], true);
+                    PumpUi();
+                    SaveWindowPng(officeWin, Path.Combine(outDir, "office-batch-bar-dark.png"));
+                    CaptureBatchDialog("batch-confirm-dark.png");
+
+                    ThemeManager.ApplyTheme(ThemeMode.Light);
+                    PumpUi();
+                    SaveWindowPng(officeWin, Path.Combine(outDir, "office-batch-bar-light.png"));
+                    CaptureBatchDialog("batch-confirm-light.png");
+
+                    void CaptureBatchDialog(string filename)
+                    {
+                        var dialog = new BatchConfirmDialog(
+                            BatchDialogMode.EditMaterialPostProcess,
+                            loc.Get(LocalizationKeys.BatchEditMaterialPostProcess),
+                            officeVm.GetStagedOrderRows(),
+                            requireReason: false,
+                            officeVm.Printers,
+                            officeVm.Materials,
+                            officeVm.PostProcesses,
+                            Array.Empty<RecentPerformerEntry>(),
+                            officeVm.StagedSnapshots);
+                        CaptureWindow(dialog, Path.Combine(outDir, filename));
+                    }
+
+                    ThemeManager.ApplyTheme(ThemeMode.Dark);
+                    officeVm.ClearStagedSelections();
+                    PumpUi();
+                }
 
                 officeVm.IsDropzoneOpen = false;
                 officeVm.IsDetailOpen = false;
@@ -208,6 +253,22 @@ namespace PrintWork.Desktop
                 ThemeManager.ApplyTheme(ThemeMode.Light);
                 PumpUi();
                 SaveWindowPng(wsWin, Path.Combine(outDir, "workshop-1366-light.png"));
+
+                if (wsVm.Orders.Count >= 2)
+                {
+                    wsVm.ToggleStageOrder(wsVm.Orders[0], true);
+                    wsVm.ToggleStageOrder(wsVm.Orders[1], true);
+                    PumpUi();
+                    SaveWindowPng(wsWin, Path.Combine(outDir, "workshop-batch-actionbar-light.png"));
+
+                    ThemeManager.ApplyTheme(ThemeMode.Dark);
+                    PumpUi();
+                    SaveWindowPng(wsWin, Path.Combine(outDir, "workshop-batch-actionbar-dark.png"));
+
+                    ThemeManager.ApplyTheme(ThemeMode.Light);
+                    wsVm.ClearStagedSelections();
+                    PumpUi();
+                }
 
                 wsWin.Width = 1260;
                 wsWin.Height = 720;

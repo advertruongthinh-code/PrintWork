@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using PrintWork.Core.Contracts;
@@ -76,6 +77,8 @@ namespace PrintWork.Desktop.Views.Admin
             }
 
             _isHooked = true;
+            _vm.PropertyChanged += OnVmPropertyChanged;
+            UpdateBatchRevokeButtonText(_vm);
             _filterController ??= new TableFilterController<SessionDisplayItem>(
                 SessionsGrid,
                 _vm.SessionsFilterEngine,
@@ -94,6 +97,10 @@ namespace PrintWork.Desktop.Views.Admin
                 return;
             }
             _isHooked = false;
+            if (_vm is not null)
+            {
+                _vm.PropertyChanged -= OnVmPropertyChanged;
+            }
             if (_filterController is not null)
             {
                 _filterController.ViewFiltered -= OnViewFiltered;
@@ -170,6 +177,55 @@ namespace PrintWork.Desktop.Views.Admin
                 ? MessageBox.Show(message, title, MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No)
                 : MessageBox.Show(owner, message, title, MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No))
                 == MessageBoxResult.Yes;
+        }
+
+        private void OnVmPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+        {
+            if (_vm is not null &&
+                (e.PropertyName == nameof(AdminCatalogViewModel.StagedSessionCount) ||
+                 e.PropertyName == nameof(AdminCatalogViewModel.HasStagedSessions)))
+            {
+                UpdateBatchRevokeButtonText(_vm);
+            }
+        }
+
+        private void UpdateBatchRevokeButtonText(AdminCatalogViewModel vm)
+        {
+            BatchRevokeSelectedButton.Content = DesktopLocalizationProvider.Instance.Format(
+                LocalizationKeys.AdminRevokeSelectedFormat,
+                vm.StagedSessionCount);
+        }
+
+        private void OnSessionStageCheckBoxClick(object sender, RoutedEventArgs e)
+        {
+            if (_vm is not null && (sender as FrameworkElement)?.DataContext is SessionDisplayItem session)
+            {
+                _vm.ToggleStageSession(session.Id);
+            }
+        }
+
+        private async void OnBatchRevokeSelectedClick(object sender, RoutedEventArgs e)
+        {
+            if (_vm is not AdminCatalogViewModel vm || !vm.IsManager || !vm.HasStagedSessions || vm.IsSubmittingBatchRevoke)
+            {
+                return;
+            }
+            var staged = vm.Sessions.Where(s => s.IsStaged).Take(100).ToList();
+            if (staged.Count == 0)
+            {
+                return;
+            }
+            var loc = DesktopLocalizationProvider.Instance;
+            var dialog = new BatchConfirmDialog(loc.Get(LocalizationKeys.AdminRevokeSelectedTitle), staged)
+            {
+                Owner = Window.GetWindow(this),
+            };
+            if (dialog.ShowDialog() != true || dialog.Result is not BatchConfirmResult result ||
+                (staged.Any(s => s.IsCurrentSession && result.ConfirmedSessionIds.Contains(s.Id)) && !ConfirmCurrentSessionRevocation()))
+            {
+                return;
+            }
+            await vm.BatchRevokeStagedSessionsAsync(confirmedIds: result.ConfirmedSessionIds);
         }
     }
 }

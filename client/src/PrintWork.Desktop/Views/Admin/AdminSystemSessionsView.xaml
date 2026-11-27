@@ -36,16 +36,24 @@
         <Border Style="{StaticResource NotionCardBorder}" Padding="12,10">
             <DockPanel>
                 <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
-                    <Button DockPanel.Dock="Right"
-                            Style="{StaticResource DangerOutlineButton}"
-                            Padding="9,3"
-                            MinHeight="28"
-                            Click="OnRevokeAllSessionsClick">
-                        <StackPanel Orientation="Horizontal">
-                            <iconPacks:PackIconLucide Kind="Ban" Width="13" Height="13" Margin="0,0,5,0" VerticalAlignment="Center" />
-                            <TextBlock Text="{res:Loc Key=Admin_RevokeAllSessions}" VerticalAlignment="Center" />
-                        </StackPanel>
-                    </Button>
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                        <Button x:Name="BatchRevokeSelectedButton"
+                                Style="{StaticResource DangerOutlineButton}"
+                                Padding="9,3"
+                                MinHeight="28"
+                                Margin="0,0,8,0"
+                                Visibility="{Binding HasStagedSessions, Converter={StaticResource BoolToVis}}"
+                                Click="OnBatchRevokeSelectedClick" />
+                        <Button Style="{StaticResource DangerOutlineButton}"
+                                Padding="9,3"
+                                MinHeight="28"
+                                Click="OnRevokeAllSessionsClick">
+                            <StackPanel Orientation="Horizontal">
+                                <iconPacks:PackIconLucide Kind="Ban" Width="13" Height="13" Margin="0,0,5,0" VerticalAlignment="Center" />
+                                <TextBlock Text="{res:Loc Key=Admin_RevokeAllSessions}" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+                    </StackPanel>
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                         <TextBlock Text="{res:Loc Key=Admin_Sessions}" Style="{StaticResource SectionHeadingText}" VerticalAlignment="Center" Margin="0,0,12,0" />
                         <hc:SearchBar x:Name="SearchBox"
@@ -63,6 +71,21 @@
                           IsReadOnly="True"
                           SelectionMode="Single">
                     <DataGrid.Columns>
+                        <DataGridTemplateColumn views:ColumnLayout.Key="Select"
+                                                Width="36"
+                                                CanUserResize="False"
+                                                CanUserReorder="False"
+                                                CanUserSort="False">
+                            <DataGridTemplateColumn.CellTemplate>
+                                <DataTemplate>
+                                    <CheckBox IsChecked="{Binding IsStaged, Mode=OneWay}"
+                                              VerticalAlignment="Center"
+                                              HorizontalAlignment="Center"
+                                              AutomationProperties.Name="{Binding Username}"
+                                              Click="OnSessionStageCheckBoxClick" />
+                                </DataTemplate>
+                            </DataGridTemplateColumn.CellTemplate>
+                        </DataGridTemplateColumn>
                         <DataGridTemplateColumn views:ColumnLayout.Key="Status"
                                                 Header="{res:Loc Key=Col_Status}"
                                                 SortMemberPath="StatusText"

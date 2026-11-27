@@ -93,6 +93,11 @@
                                                     </Border>
                                                 </StackPanel>
                                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                    <CheckBox IsChecked="{Binding IsStaged, Mode=OneWay}"
+                                                              Margin="0,0,6,0"
+                                                              VerticalAlignment="Center"
+                                                              AutomationProperties.Name="{Binding Code}"
+                                                              Click="OnCardStageCheckBoxClick" />
                                                     <iconPacks:PackIconLucide Kind="CircleAlert"
                                                                               Width="13"
                                                                               Height="13"

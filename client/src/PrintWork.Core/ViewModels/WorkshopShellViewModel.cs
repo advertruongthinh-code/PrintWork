@@ -579,11 +579,18 @@ namespace PrintWork.Core.ViewModels
                     fallback = new OrderDetailResponse
                     {
                         Order = row.Source,
+                        FileGeneration = row.Source.FileGeneration,
                         NasStatus = row.Source.NasStatus,
                         PostProcessIds = new List<long>(),
                         FileVersions = new List<OrderFileVersionRecord>(),
                         Events = new List<OrderEventRecord>(),
                     };
+                }
+                if (fallback.FileGeneration is null &&
+                    fallback.Order.Revision == row.Revision && fallback.Order.FileVersion == row.FileVersion &&
+                    row.ThumbKey is not null && string.Equals(fallback.Order.ThumbKey, row.ThumbKey, StringComparison.Ordinal))
+                {
+                    fallback.FileGeneration = row.Source.FileGeneration;
                 }
                 Detail.LoadDetail(fallback);
                 StatusMessage = _loc.Get(LocalizationKeys.OfflineBannerTitle);
@@ -676,7 +683,7 @@ namespace PrintWork.Core.ViewModels
                     }
                 }
 
-                return EnqueueOfflineComplete(current.Order);
+                return EnqueueOfflineComplete(current);
             }
             catch (Exception ex)
             {
@@ -797,8 +804,14 @@ namespace PrintWork.Core.ViewModels
                 ? _configStore.LoadOrdersCache(deploymentId, _currentActor.Username)
                 : new OrdersCacheSnapshot();
 
-        private bool EnqueueOfflineComplete(OrderRecord order)
+        private bool EnqueueOfflineComplete(OrderDetailResponse detail)
         {
+            OrderRecord order = detail.Order;
+            if (order.PathSourceType == "manual" && string.IsNullOrWhiteSpace(detail.FileGeneration))
+            {
+                StatusMessage = _loc.Get(LocalizationKeys.MsgManualFileGenerationUnavailable);
+                return false;
+            }
             if (_deploymentId is not Guid deploymentId || string.IsNullOrWhiteSpace(_currentActor.Username))
             {
                 StatusMessage = _loc.Get(LocalizationKeys.OfflineDeploymentRequired);
@@ -814,6 +827,7 @@ namespace PrintWork.Core.ViewModels
                 OrderCode = order.Code,
                 ExpectedRevision = order.Revision,
                 ExpectedFileVersion = order.FileVersion,
+                ExpectedFileGeneration = detail.FileGeneration,
                 ClientCompletedAtMs = nowMs,
                 QueuedAtMs = nowMs,
                 RetryCount = 0,
@@ -889,7 +903,8 @@ namespace PrintWork.Core.ViewModels
                         {
                             continue;
                         }
-                        if (fail.StatusCode == 409 || fail.StatusCode == 403 || fail.StatusCode == 404 || fail.StatusCode == 422)
+                        if (fail.StatusCode == 400 || fail.StatusCode == 409 || fail.StatusCode == 403 ||
+                            fail.StatusCode == 404 || fail.StatusCode == 422)
                         {
                             item.SyncState = OfflineOutboxItem.SyncStateConflict;
                             item.LastError = string.IsNullOrWhiteSpace(fail.Message)
@@ -1039,7 +1054,7 @@ namespace PrintWork.Core.ViewModels
                 return;
             }
             bool next = forceStaged ?? !_stagedSelections.ContainsKey(row.Id);
-            if (next)
+            if (next && !_stagedSelections.ContainsKey(row.Id))
             {
                 _stagedSelections[row.Id] = new StagedOrderSnapshot
                 {
@@ -1047,9 +1062,10 @@ namespace PrintWork.Core.ViewModels
                     OrderCode = row.Code,
                     CheckedRevision = row.Revision,
                     CheckedFileVersion = row.FileVersion,
+                    CheckedManualGeneration = row.Source.FileGeneration,
                 };
             }
-            else
+            else if (!next)
             {
                 _stagedSelections.Remove(row.Id);
             }
@@ -1061,12 +1077,17 @@ namespace PrintWork.Core.ViewModels
         {
             foreach (OrderRowItem row in Orders.Where(OrdersFilterEngine.Matches))
             {
+                if (_stagedSelections.ContainsKey(row.Id))
+                {
+                    continue;
+                }
                 _stagedSelections[row.Id] = new StagedOrderSnapshot
                 {
                     OrderId = row.Id,
                     OrderCode = row.Code,
                     CheckedRevision = row.Revision,
                     CheckedFileVersion = row.FileVersion,
+                    CheckedManualGeneration = row.Source.FileGeneration,
                 };
                 row.IsStaged = true;
             }
@@ -1122,6 +1143,48 @@ namespace PrintWork.Core.ViewModels
             return paths;
         }
 
+        public List<OrderRowItem> GetBatchCompletionRows()
+        {
+            var queued = new HashSet<long>(_outbox.Select(item => item.OrderId));
+            return Orders.Where(row => row.IsStaged && !queued.Contains(row.Id) &&
+                (row.PathSourceType != "manual" || !string.IsNullOrWhiteSpace(row.Source.FileGeneration))).ToList();
+        }
+
+        public async Task<IReadOnlyDictionary<long, string>> GetBatchFileStatesAsync(
+            IReadOnlyCollection<OrderRowItem> rows, CancellationToken ct)
+        {
+            var states = new Dictionary<long, string>();
+            var unknown = new List<OrderRowItem>();
+            long now = _clock().ToUnixTimeMilliseconds();
+            foreach (OrderRowItem row in rows)
+            {
+                DualNasStatus nas = row.Source.NasStatus;
+                if (!IsOfflineMode && (nas.Ds918 == "ready" || nas.Ds918 == "syncing") &&
+                    nas.Ds918CheckedAt is long checkedAt && checkedAt <= now &&
+                    now - checkedAt <= 60_000 && checkedAt >= (row.Source.FilePublishedAt ?? 0))
+                {
+                    states[row.Id] = nas.Ds918;
+                }
+                else
+                {
+                    unknown.Add(row);
+                }
+            }
+            var ready = new HashSet<string>(StringComparer.Ordinal);
+            if (_smbProbe is LocalSmbProbe localProbe)
+            {
+                string[] paths = unknown.Select(row => row.FileRelPath).OfType<string>()
+                    .Distinct(StringComparer.Ordinal).ToArray();
+                ready.UnionWith(await localProbe.FindReadyWorkshopFilesAsync(paths, ct));
+            }
+            foreach (OrderRowItem row in unknown)
+            {
+                states[row.Id] = row.FileRelPath is string path && ready.Contains(path)
+                    ? "ready" : "probe_unavailable";
+            }
+            return states;
+        }
+
         public async Task<BatchActionReport> BatchCompleteStagedOrdersAsync(
             IReadOnlyList<StagedOrderSnapshot>? snapshots = null,
             string? reasonCode = null,
@@ -1129,9 +1192,11 @@ namespace PrintWork.Core.ViewModels
             CancellationToken ct = default)
         {
             var report = new BatchActionReport();
-            List<StagedOrderSnapshot> list = (snapshots ?? _stagedSelections.Values.ToList())
-                .Where(s => !_outbox.Any(o => o.OrderId == s.OrderId))
-                .ToList();
+            var queued = new HashSet<long>(_outbox.Select(item => item.OrderId));
+            IReadOnlyList<StagedOrderSnapshot> requested = snapshots ?? _stagedSelections.Values.ToList();
+            List<StagedOrderSnapshot> list = requested.Where(s => !queued.Contains(s.OrderId)).ToList();
+            report.UnprocessedIds.AddRange(requested.Where(s => queued.Contains(s.OrderId)).Select(s => s.OrderId));
+            long confirmedAtMs = _clock().ToUnixTimeMilliseconds();
             if (list.Count == 0 || IsSubmittingBatch)
             {
                 return report;
@@ -1170,7 +1235,6 @@ namespace PrintWork.Core.ViewModels
                         IsOfflineMode = true;
                         if (_deploymentId is Guid deploymentId && !string.IsNullOrWhiteSpace(_currentActor.Username))
                         {
-                            long nowMs = _clock().ToUnixTimeMilliseconds();
                             var nextOutbox = new List<OfflineOutboxItem>(_outbox);
                             foreach (StagedOrderSnapshot s in chunk)
                             {
@@ -1183,17 +1247,24 @@ namespace PrintWork.Core.ViewModels
                                     ExpectedRevision = s.CheckedRevision,
                                     ExpectedFileVersion = s.CheckedFileVersion,
                                     ExpectedFileGeneration = s.CheckedManualGeneration,
-                                    ClientCompletedAtMs = nowMs,
-                                    QueuedAtMs = nowMs,
+                                    ClientCompletedAtMs = confirmedAtMs,
+                                    QueuedAtMs = confirmedAtMs,
                                     SyncState = OfflineOutboxItem.SyncStatePending,
                                 });
-                                _stagedSelections.Remove(s.OrderId);
                             }
                             _configStore.SaveOfflineOutbox(deploymentId, _currentActor.Username, nextOutbox);
+                            foreach (StagedOrderSnapshot s in chunk)
+                            {
+                                _stagedSelections.Remove(s.OrderId);
+                            }
                             _outbox = nextOutbox;
                             ReapplyOutboxOverlays();
                             NotifyOutboxProperties();
                             StatusMessage = _loc.Get(LocalizationKeys.MsgOfflineCompleteQueued);
+                        }
+                        else
+                        {
+                            report.UnprocessedIds.AddRange(chunk.Select(s => s.OrderId));
                         }
                     }
                 }

@@ -232,6 +232,8 @@ pub struct OrderListItemResponse {
     #[serde(flatten)]
     pub order: OrderRecord,
     pub nas_status: DualNasStatus,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub file_generation: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -244,6 +246,24 @@ pub struct OrderListResponse {
     pub alert_cursor: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub alert_has_more: Option<bool>,
+}
+
+fn attach_order_file_metadata(state: &AppState, order: &mut OrderRecord) -> Option<String> {
+    if order.deleted_at.is_none()
+        && order.file_version > 0
+        && order.path_source_type == Some(PathSourceType::Manual)
+    {
+        let rel = order.file_rel_path.as_deref()?;
+        let generation = inspect_source_generation(&state.sanxuat_dir, rel)
+            .ok()
+            .flatten();
+        order.thumb_key = generation
+            .as_ref()
+            .map(|source| published_manual_thumb_key(order.id, order.file_version, rel, source));
+        return generation;
+    }
+    order.thumb_key = compute_order_thumb_key(state, order);
+    None
 }
 
 fn compute_order_thumb_key(state: &AppState, order: &OrderRecord) -> Option<String> {
@@ -273,15 +293,14 @@ fn compute_order_thumb_key(state: &AppState, order: &OrderRecord) -> Option<Stri
         };
     }
     let rel = order.file_rel_path.as_deref()?;
-    let gen_str = inspect_source_generation(&state.sanxuat_dir, rel)
+    inspect_source_generation(&state.sanxuat_dir, rel)
         .ok()
         .flatten()?;
-    Some(match order.path_source_type {
-        Some(PathSourceType::Manual) => {
-            published_manual_thumb_key(order.id, order.file_version, rel, &gen_str)
-        }
-        _ => published_dropzone_thumb_key(order.id, order.file_version, rel),
-    })
+    Some(published_dropzone_thumb_key(
+        order.id,
+        order.file_version,
+        rel,
+    ))
 }
 
 pub async fn list_orders(
@@ -308,12 +327,16 @@ pub async fn list_orders(
         .items
         .into_iter()
         .map(|mut order| {
-            order.thumb_key = compute_order_thumb_key(&state, &order);
+            let file_generation = attach_order_file_metadata(&state, &mut order);
             let nas_status =
                 state
                     .nas_probe
                     .get_for_order(order.id, order.published_at, order.path_source_type);
-            OrderListItemResponse { order, nas_status }
+            OrderListItemResponse {
+                order,
+                nas_status,
+                file_generation,
+            }
         })
         .collect();
     Ok(Json(OrderListResponse {
@@ -330,10 +353,12 @@ pub struct OrderDetailResponse {
     #[serde(flatten)]
     pub detail: OrderDetailRecord,
     pub nas_status: DualNasStatus,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub file_generation: Option<String>,
 }
 
 fn attach_nas_status(state: &AppState, mut detail: OrderDetailRecord) -> OrderDetailResponse {
-    detail.order.thumb_key = compute_order_thumb_key(state, &detail.order);
+    let file_generation = attach_order_file_metadata(state, &mut detail.order);
     let order_id = detail.order.id;
     let deleted = detail.order.deleted_at.is_some();
     for fv in &mut detail.file_versions {
@@ -358,7 +383,11 @@ fn attach_nas_status(state: &AppState, mut detail: OrderDetailRecord) -> OrderDe
         detail.order.published_at,
         detail.order.path_source_type,
     );
-    OrderDetailResponse { detail, nas_status }
+    OrderDetailResponse {
+        detail,
+        nas_status,
+        file_generation,
+    }
 }
 
 pub async fn get_order(

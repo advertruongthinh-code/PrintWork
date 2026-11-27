@@ -338,6 +338,60 @@ namespace PrintWork.Core.Tests
             Assert.Equal(0, vm.ConflictOutboxCount);
         }
 
+        [Theory]
+        [InlineData(null, false)]
+        [InlineData("confirmed-generation", false)]
+        [InlineData("cached-list-generation", true)]
+        public async Task Workshop_OfflineManualComplete_RequiresAndPersistsConfirmedGeneration(string? generation, bool detailOffline)
+        {
+            using var tmp = new TempDirScope();
+            var store = new LocalConfigStore(tmp.Path);
+            var loc = new TestLocalizationProvider();
+            string order = OrderItemJson(501, "PW-2026-000501", "pending", 2, 1, fileRelPath: "2026-11-27/a.tif");
+            string listOrder = order.Substring(0, order.Length - 1) +
+                ",\"file_generation\":" + JsonSerializer.Serialize(generation) + "}";
+            using var handler = new StubHttpHandler((req, _) =>
+                req.RequestUri!.AbsolutePath switch
+                {
+                    "/api/orders" => StubHttpHandler.JsonResponse(HttpStatusCode.OK,
+                        "{\"items\":[" + listOrder + "],\"next_cursor\":null}"),
+                    "/api/orders/501" when detailOffline => StubHttpHandler.JsonResponse(HttpStatusCode.ServiceUnavailable, "{}"),
+                    "/api/orders/501" => StubHttpHandler.JsonResponse(HttpStatusCode.OK,
+                        "{\"order\":" + order + ",\"file_generation\":" + JsonSerializer.Serialize(generation) + "}"),
+                    "/api/orders/501/seen" => StubHttpHandler.JsonResponse(HttpStatusCode.OK,
+                        "{\"order_id\":501,\"file_version\":1,\"seen_at\":1700000000001,\"revision\":2}"),
+                    "/api/orders/501/complete" => StubHttpHandler.JsonResponse(HttpStatusCode.ServiceUnavailable, "{}"),
+                    "/api/orders/batch/complete" => StubHttpHandler.JsonResponse(HttpStatusCode.OK,
+                        "{\"succeeded\":[],\"failed\":[{\"id\":501,\"status_code\":400,\"error_code\":\"validation_failed\"}]}"),
+                    _ => StubHttpHandler.JsonResponse(HttpStatusCode.OK, "{\"items\":[]}"),
+                });
+            using var api = new ApiClient(store, "1.0.0", handler);
+            api.SetBearerToken("tok", DeploymentId, 1);
+            var vm = new WorkshopShellViewModel(api, store, new StubSmbProbe(), loc, deploymentId: DeploymentId);
+            var actor = new ActorInfo { Username = "in01", DisplayName = "In 01", RoleCode = "operator" };
+            await vm.InitializeAsync(actor);
+            await vm.SelectOrderAndMarkSeenAsync(Assert.Single(vm.Orders));
+
+            bool queued = await vm.CompleteSelectedOrderOneClickAsync();
+            List<OfflineOutboxItem> stored = store.LoadOfflineOutbox(DeploymentId, "in01");
+            if (generation is null)
+            {
+                Assert.False(queued);
+                Assert.Empty(stored);
+                Assert.Equal(loc.Get(LocalizationKeys.MsgManualFileGenerationUnavailable), vm.StatusMessage);
+                return;
+            }
+
+            Assert.True(queued);
+            OfflineOutboxItem existing = Assert.Single(stored);
+            Assert.Equal(generation, existing.ExpectedFileGeneration);
+            existing.ExpectedFileGeneration = null;
+            store.SaveOfflineOutbox(DeploymentId, "in01", stored);
+            await vm.InitializeAsync(actor);
+            Assert.Equal(OfflineOutboxItem.SyncStateConflict,
+                Assert.Single(store.LoadOfflineOutbox(DeploymentId, "in01")).SyncState);
+        }
+
         [Fact]
         public async Task AdminCatalog_BatchRevoke_UnstagesSucceededAndKeepsFailed()
         {

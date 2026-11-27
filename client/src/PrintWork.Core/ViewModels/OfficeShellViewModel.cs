@@ -4,6 +4,7 @@ using System.Collections.ObjectModel;
 using System.Collections.Specialized;
 using System.Globalization;
 using System.Linq;
+using System.Net;
 using System.Threading;
 using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -28,6 +29,7 @@ namespace PrintWork.Core.ViewModels
 
         private readonly HashSet<long> _conflictAlertOrderIds = new();
         private readonly Dictionary<long, StagedOrderSnapshot> _stagedSelections = new();
+        private readonly Dictionary<long, OrderRowItem> _stagedRows = new();
         private readonly HashSet<string> _seenAlertKeys = new(StringComparer.Ordinal);
         private long? _alertHighWaterEventId;
         private bool _isSubmittingBatch;
@@ -95,7 +97,11 @@ namespace PrintWork.Core.ViewModels
             LiveReportFilterEngine = CreateLiveReportFilterEngine(_clock);
             MonthlyReportFilterEngine = CreateMonthlyReportFilterEngine(_clock);
 
-            OrdersFilterEngine.FiltersChanged += (_, _) => NotifyHiddenAlertState();
+            OrdersFilterEngine.FiltersChanged += (_, _) =>
+            {
+                NotifyHiddenAlertState();
+                OnPropertyChanged(nameof(HiddenStagedCount));
+            };
             Orders.CollectionChanged += OnOrdersCollectionChanged;
             LiveReportFilterEngine.FiltersChanged += (_, _) => NotifyFilteredLiveReportStats();
             LiveReportItems.CollectionChanged += (_, _) => NotifyFilteredLiveReportStats();
@@ -1006,7 +1012,10 @@ namespace PrintWork.Core.ViewModels
                         item,
                         _loc,
                         isAlertHighlighted: _conflictAlertOrderIds.Contains(item.Id),
-                        postProcessNames: ppNames));
+                        postProcessNames: ppNames)
+                    {
+                        IsStaged = _stagedSelections.ContainsKey(item.Id),
+                    });
                 }
                 _nextCursor = page.NextCursor;
                 OnPropertyChanged(nameof(HasMoreOrders));
@@ -1944,17 +1953,19 @@ namespace PrintWork.Core.ViewModels
                 return;
             }
             bool next = forceStaged ?? !_stagedSelections.ContainsKey(row.Id);
-            if (next)
+            if (next && !_stagedSelections.ContainsKey(row.Id))
             {
+                _stagedRows[row.Id] = row;
                 _stagedSelections[row.Id] = new StagedOrderSnapshot
                 {
                     OrderId = row.Id,
                     OrderCode = row.Code,
                     CheckedRevision = row.Revision,
                     CheckedFileVersion = row.FileVersion,
+                    CheckedManualGeneration = row.Source.FileGeneration,
                 };
             }
-            else
+            else if (!next)
             {
                 _stagedSelections.Remove(row.Id);
             }
@@ -1966,12 +1977,18 @@ namespace PrintWork.Core.ViewModels
         {
             foreach (OrderRowItem row in Orders.Where(OrdersFilterEngine.Matches))
             {
+                if (_stagedSelections.ContainsKey(row.Id))
+                {
+                    continue;
+                }
+                _stagedRows[row.Id] = row;
                 _stagedSelections[row.Id] = new StagedOrderSnapshot
                 {
                     OrderId = row.Id,
                     OrderCode = row.Code,
                     CheckedRevision = row.Revision,
                     CheckedFileVersion = row.FileVersion,
+                    CheckedManualGeneration = row.Source.FileGeneration,
                 };
                 row.IsStaged = true;
             }
@@ -2009,7 +2026,64 @@ namespace PrintWork.Core.ViewModels
         }
 
         public List<OrderRowItem> GetStagedOrderRows()
-            => Orders.Where(o => _stagedSelections.ContainsKey(o.Id)).ToList();
+            => _stagedRows.Values.ToList();
+
+        public async Task<List<OrderRowItem>?> RefreshConfirmedBatchRowsAsync(
+            IReadOnlyList<StagedOrderSnapshot> confirmed, CancellationToken ct = default)
+        {
+            var loaded = Orders.ToDictionary(row => row.Id);
+            var rows = new List<OrderRowItem>();
+            int removed = 0;
+            try
+            {
+                foreach (StagedOrderSnapshot snapshot in confirmed)
+                {
+                    if (!_stagedRows.ContainsKey(snapshot.OrderId))
+                    {
+                        continue;
+                    }
+                    if (loaded.TryGetValue(snapshot.OrderId, out OrderRowItem active))
+                    {
+                        rows.Add(active);
+                        continue;
+                    }
+
+                    try
+                    {
+                        OrderDetailResponse detail = await _apiClient.GetOrderDetailAsync(snapshot.OrderId, ct);
+                        OrderRecord current = detail.Order;
+                        rows.Add(new OrderRowItem(new OrderListItemResponse
+                        {
+                            Id = current.Id,
+                            Code = current.Code,
+                            CustomerName = current.CustomerName,
+                            Status = current.Status,
+                            PublishedAt = current.PublishedAt,
+                            PathSourceType = current.PathSourceType,
+                            FileVersion = current.FileVersion,
+                            FileGeneration = detail.FileGeneration,
+                            Revision = current.Revision,
+                        }, _loc, false));
+                    }
+                    catch (ApiException ex) when (ex.StatusCode == HttpStatusCode.NotFound ||
+                        ex.StatusCode == HttpStatusCode.Forbidden)
+                    {
+                        UnstageOrder(snapshot.OrderId);
+                        removed++;
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                StatusMessage = ViewModelHelpers.TranslateException(ex, _loc, _configStore.LoadConfig().ServerBaseUrl);
+                return null;
+            }
+            if (removed > 0)
+            {
+                StatusMessage = _loc.Format(LocalizationKeys.MsgStagedMissingPrunedFormat, removed);
+            }
+            return rows;
+        }
 
         public void ExportSelectedOrdersToXlsx(string destinationPath)
         {
@@ -2646,6 +2720,10 @@ namespace PrintWork.Core.ViewModels
 
         private void NotifyStagingChanged()
         {
+            foreach (long id in _stagedRows.Keys.Where(id => !_stagedSelections.ContainsKey(id)).ToList())
+            {
+                _stagedRows.Remove(id);
+            }
             OnPropertyChanged(nameof(StagedCount));
             OnPropertyChanged(nameof(HiddenStagedCount));
             OnPropertyChanged(nameof(HasStagedSelections));
@@ -2660,7 +2738,18 @@ namespace PrintWork.Core.ViewModels
 
         private void OnOrdersCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
         {
+            if (e.NewItems is not null)
+            {
+                foreach (OrderRowItem row in e.NewItems)
+                {
+                    if (_stagedSelections.ContainsKey(row.Id))
+                    {
+                        _stagedRows[row.Id] = row;
+                    }
+                }
+            }
             NotifyHiddenAlertState();
+            OnPropertyChanged(nameof(HiddenStagedCount));
         }
 
         private void NotifyHiddenAlertState()
