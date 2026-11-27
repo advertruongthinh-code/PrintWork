@@ -311,10 +311,10 @@ mod unix_runtime {
                 if libc::setrlimit(libc::RLIMIT_FSIZE, &rlim) < 0 {
                     return Err(std::io::Error::last_os_error());
                 }
-                if let Some(fd) = dup_fd {
-                    if libc::fcntl(fd, libc::F_SETFD, 0) < 0 {
-                        return Err(std::io::Error::last_os_error());
-                    }
+                if let Some(fd) = dup_fd
+                    && libc::fcntl(fd, libc::F_SETFD, 0) < 0
+                {
+                    return Err(std::io::Error::last_os_error());
                 }
                 Ok(())
             });
@@ -323,12 +323,12 @@ mod unix_runtime {
     }
 
     fn kill_process_group(child: &Child) {
-        if let Some(pid) = child.id() {
-            if let Ok(pgid) = i32::try_from(pid) {
-                unsafe {
-                    libc::kill(-pgid, libc::SIGKILL);
-                    libc::kill(pgid, libc::SIGKILL);
-                }
+        if let Some(pid) = child.id()
+            && let Ok(pgid) = i32::try_from(pid)
+        {
+            unsafe {
+                libc::kill(-pgid, libc::SIGKILL);
+                libc::kill(pgid, libc::SIGKILL);
             }
         }
     }
