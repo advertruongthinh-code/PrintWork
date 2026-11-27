@@ -20,9 +20,9 @@ Tài liệu quy tắc hợp nhất cho Gemini/Antigravity, Codex và Claude Code
 | **Notion** (nhóm làm việc) | SSoT vận hành & thảo luận | Backlog/task, quyết định nội bộ (ADR), bản nháp chưa duyệt, trạng thái phiên, trao đổi với owner, nhật ký triển khai. Project PrintWork: `40733284-9a0e-8178-b71c-e62c49504ec4`, Tasks DB: `40733284-9a0e-8142-a87f-f9523097f451` |
 | **Local `.dev/`** (gitignore) | Nháp tạm cục bộ | File nháp EGM, ghi chú tạm, không bao giờ đẩy lên GitHub |
 
-- Tuyệt đối không đẩy backlog, quyết định nội bộ, bản nháp chưa duyệt, nhật ký trò chuyện hay file trạng thái phiên lên GitHub.
-- Chống giẫm chân nhau trong nhóm: trước khi làm, gán `Assignee` và chuyển task sang `doing` trên Notion; hai người không sửa cùng một vùng nhạy cảm cùng lúc.
-- Liên kết một chiều: Notion trỏ link về commit/tag/spec trên GitHub; khi Notion không truy cập được thì dừng lấy việc từ queue và chỉ làm việc owner giao trực tiếp.
+- Tuyệt đối không đẩy backlog, quyết định nội bộ, bản nháp chưa duyệt, nhật ký trò chuyện hay file trạng thái phiên lên GitHub (cưỡng chế bởi `verify.ps1`).
+- Chống giẫm chân nhau trong nhóm (cưỡng chế bởi `handoff.ps1` + `pre-tool-guard.ps1`): với task Mức 1 / vùng nhạy cảm, bắt buộc lưu checkpoint `working` kèm `task_source` (`notion:<id>:doing:<assignee>` hoặc `owner_direct` khi owner giao trực tiếp / mất kết nối Notion), `design_spec` đã duyệt trong `SITEMAP.md` và `approval`; script tự chặn hai task `working` trùng file hoặc cùng vùng nhạy cảm.
+- Liên kết một chiều: Notion trỏ link về commit/tag/spec trên GitHub; khi Notion không truy cập được thì dừng lấy việc từ queue và chỉ làm việc owner giao trực tiếp (`owner_direct`).
 
 ## 3. Kim tự tháp Niềm tin và tiến hóa Rule (Living Rules)
 
@@ -33,10 +33,9 @@ Tài liệu quy tắc hợp nhất cho Gemini/Antigravity, Codex và Claude Code
 
 ### Bàn giao agent và checkpoint quota
 
-- **Đầu task hoặc khi tiếp quản:** Dùng [`handoff.ps1`](scripts/tooling/handoff.ps1) kiểm checkpoint đúng task tại `.dev/handoff/<task>/checkpoint.json`, đối chiếu nhánh, HEAD, thay đổi trong phạm vi, kết quả kiểm chứng và quyền duyệt. Chỉ nhận task sau khi agent trước đã bàn giao hoặc xác nhận phiên trước đã dừng. Nếu lệch tệp hoặc Git, đối soát trước khi tiếp tục.
-- **Trong task:** Lưu checkpoint trước việc dài hoặc khó ngắt, sau mỗi chặng (vòng EGM, đợt sửa, lượt kiểm chứng) và trước khi chuyển agent hoặc dừng còn dang dở. Ghi kết quả đã có, bằng chứng và bước tiếp theo. Khi review EGM còn dở, ghi rõ vòng, reviewer, finding, bản sửa và giới hạn đã duyệt.
-- **Quota:** Kiểm cửa sổ 5 giờ và 7 ngày khi hệ cấp số. Khi một cửa sổ còn **20% trở xuống** hoặc có cảnh báo quota, lưu ngay và dừng mở chặng mới. Nếu một cửa sổ áp dụng chưa có số, giữ là chưa biết và lưu ở cơ hội chạy tool kế tiếp sau **20 phút** kể từ mốc gần nhất. Hook hỗ trợ ghi dấu và nhắc, agent vẫn phải ghi nội dung để người sau tiếp quản.
-- **Cưỡng chế và SSoT:** Hook các hệ gọi script chung, `verify.ps1 -Scope Repo` tự kiểm bằng fixture. Khi hook chưa bật, gọi lệnh theo [hướng dẫn tooling](scripts/tooling/README.md#bàn-giao-giữa-các-agent). Bàn giao dang dở giữ trạng thái `ready` hoặc `waiting`. Báo hoàn tất vẫn cần gate nghiệm thu hiện hành. Giữ checkpoint cục bộ, chỉ dùng `.dev/STATE.md` hoặc Serena để chỉ đường, và cập nhật trạng thái nhóm trên Notion khi truy cập được.
+- **Đầu task hoặc khi tiếp quản:** Dùng [`handoff.ps1`](scripts/tooling/handoff.ps1) kiểm checkpoint tại `.dev/handoff/<task>/checkpoint.json` (`Check`, `List`, `Resume`). Chỉ nhận task sau khi agent trước đã bàn giao hoặc xác nhận đã dừng; đối soát nếu `stale`.
+- **Trong task & Quota:** Lưu checkpoint trước việc dài, sau mỗi chặng và khi cửa sổ 5 giờ / 7 ngày còn **<= 20%**, có cảnh báo quota, hoặc sau **20 phút** khi thiếu số quota. `handoff.ps1 Save` cưỡng chế nội dung thật (`>= 8` ký tự, cấm placeholder kiểu `ok`/`done`), và `handoff-hook.ps1` chặn dừng (`Stop`) khi workspace Mức 1 / vùng nhạy cảm bị sửa dở mà chưa có checkpoint khớp.
+- **Đồng bộ 3 hệ agent:** `.agents/hooks.json` (Antigravity), `.codex/hooks.json` (Codex) và `.claude/settings.json` (Claude Code) cùng gọi chung `handoff-hook.ps1`, `pre-tool-guard.ps1` và `stop-quality-gate.ps1`; `verify.ps1 -Scope Repo` tự kiểm đồng bộ cấu hình và chạy `test-handoff.ps1`.
 
 ## 4. Quyền hạn, ranh giới và vùng nhạy cảm
 
@@ -49,19 +48,20 @@ Tài liệu quy tắc hợp nhất cho Gemini/Antigravity, Codex và Claude Code
   2. Không sửa lịch sử Git đã push (`--force`, `--force-with-lease`); không push lên `main` khi `verify.ps1` chưa chạy hoặc còn lỗi.
   3. Không viết application code trước khi có design được owner duyệt.
   4. Không dùng emoji trong mọi nội dung.
-- **Hai mức plan:**
-  - **Mức 0 (việc nhỏ):** Dễ revert trong 5 phút, không đổi hợp đồng, không chạm vùng nhạy cảm -> làm thẳng, chạy gate, commit.
-  - **Mức 1 (việc lớn / đổi hợp đồng / vùng nhạy cảm):** Đổi schema, API/WS, cấu hình hoặc chạm **vùng nhạy cảm** (`auth` AD/Kerberos, `schema/migration`, giao lệnh/WebSocket, publish/sửa lệnh đã phát hành, cơ chế update, backup/restore, cấu hình deploy NAS) -> lập plan rõ phạm vi, rủi ro, rollback và chờ owner duyệt trước.
+- **Hai mức plan (cưỡng chế bởi `pre-tool-guard.ps1` + `handoff.ps1`):**
+  - **Mức 0 (việc nhỏ):** Dễ revert trong 5 phút, `< 4` tệp sản phẩm, không đổi hợp đồng, không chạm vùng nhạy cảm -> làm thẳng (vẫn bắt buộc khảo sát Graphify + Serena, chạy `verify.ps1` và review độc lập).
+  - **Mức 1 (việc lớn `>= 4` tệp sản phẩm / đổi hợp đồng / vùng nhạy cảm):** Đổi schema, API/WS, cấu hình hoặc chạm **vùng nhạy cảm** (`auth` AD/Kerberos, `schema/migration`, giao lệnh/SSE/route, publish/sửa lệnh đã phát hành, cơ chế update/installer, backup/restore, cấu hình deploy NAS/release) -> lập plan rõ phạm vi, rủi ro, rollback, chờ owner duyệt và ghi checkpoint `working` (`task_source`, `design_spec` trong `SITEMAP.md`, `approval`) trước khi sửa file.
 
 ## 5. Điều phối EGM và `addyosmani/agent-skills` (cho chủ dự án non-tech)
 
-- **Giao tiếp:** Giải thích tác động theo ngôn ngữ vận hành xưởng và văn phòng; khi cần owner quyết định thì hỏi từng câu ngắn (ưu tiên trắc nghiệm) kèm 1 lựa chọn `(Recommended)` và lý do ngắn; tóm tắt rủi ro, không đổ raw log.
-- **Chặng 1 — Thiết kế (tính năng mới, đổi nghiệp vụ, vùng nhạy cảm):** Dùng **EGM** (`/egm:egm-brainstorm` -> `/egm:egm-draft` -> `/egm:egm-review`) kết hợp hỏi từng câu kiểu `/grill-me`. Vì 7/8 skill EGM không tự kích hoạt, agent phải dừng trước khi code và nhắc owner gọi đúng lệnh EGM, rồi tóm tắt phản biện Goldfish thành rủi ro nghiệp vụ để owner duyệt. Chỉ lưu bản đã duyệt vào `docs/designs/` và cập nhật `SITEMAP.md`. Không dùng `spec-driven-development`.
+- **Giao tiếp (cưỡng chế một phần bởi `stop-quality-gate.ps1`):** Giải thích theo ngôn ngữ vận hành xưởng/văn phòng; hỏi từng câu ngắn kèm 1 lựa chọn `(Recommended)` và lý do ngắn; tóm tắt rủi ro. Hook `Stop` chặn cứng câu trả lời có emoji, khối raw log `> 45` dòng (trừ khi owner yêu cầu xem raw log), hoặc báo cáo hoàn tất dài `> 3200` ký tự.
+- **Chặng 1 — Thiết kế (tính năng mới, đổi nghiệp vụ, vùng nhạy cảm):** Dùng **EGM** (`/egm:egm-brainstorm` -> `/egm:egm-draft` -> `/egm:egm-review`) kết hợp hỏi từng câu kiểu `/grill-me`. Vì 7/8 skill EGM không tự kích hoạt, agent phải dừng trước khi code và nhắc owner gọi đúng lệnh EGM, rồi tóm tắt phản biện Goldfish thành rủi ro nghiệp vụ để owner duyệt. Chỉ lưu bản đã duyệt vào `docs/designs/` và cập nhật `SITEMAP.md` (`pre-tool-guard.ps1` chặn sửa vùng nhạy cảm nếu thiếu `design_spec` đã duyệt trong `SITEMAP.md`). Không dùng `spec-driven-development`.
 - **Chặng 2 — Thi công, test & sửa lỗi (việc nhỏ đi thẳng vào đây):** Dùng bộ **Addy Osmani** tự kích hoạt kết hợp `ponytail` mức `ultra`. Không dùng `egm-lite` cho việc nhỏ.
-- **Chốt chặn bắt buộc sau mỗi đợt code (cưỡng chế bằng `verify.ps1` + `.agents/hooks/`):**
-  1. `verify.ps1` ghi dấu SHA-256 nguồn vào `.dev/runs/latest/verify-stamp.json` (và `.agents/hooks/pre-tool-guard.ps1` chặn `git commit`/`git push` khi dấu này thiếu hoặc cũ); khi chạy `-Scope Client` trên Windows cục bộ tự chạy `ui-smoke.ps1 -SkipBuild`, `PrintWork.InteractiveAudit.exe` (kiểm tương tác, binding warning và cắt chữ tiêu đề cột) và ghi `.dev/runs/latest/ui-smoke-stamp.json`.
+- **Chốt chặn bắt buộc trong & sau mỗi đợt code (cưỡng chế bằng `verify.ps1` + hook trên cả 3 hệ agent):**
+  1. `verify.ps1` ghi dấu SHA-256 nguồn vào `.dev/runs/latest/verify-stamp.json` (`pre-tool-guard.ps1` chặn `git commit`/`push` khi dấu thiếu hoặc cũ); khi chạy `-Scope Client` trên Windows cục bộ tự chạy `ui-smoke.ps1 -SkipBuild`, `PrintWork.InteractiveAudit.exe` và ghi `.dev/runs/latest/ui-smoke-stamp.json`.
   2. Mọi thay đổi trong `PrintWork.Desktop` (`.xaml`, `.cs`, `.resx`) bắt buộc nạp skill UI (`impeccable`/`ui-ux-pro-max`) và **đọc trực tiếp ảnh PNG mới** bằng `read_file` sau lần sửa UI cuối cùng trước khi báo hoàn thành.
   3. Mọi đợt sửa mã nguồn hoặc test (`>= 1` tệp) bắt buộc chạy đánh giá độc lập (`code-reviewer` / `test-engineer` / `security-auditor`, hoặc skill `code-review-and-quality` / `ponytail-review` nếu hết quota subagent).
+  4. Mọi đợt sửa mã `.rs` / `.cs` cục bộ bắt buộc khảo sát trước bằng **Graphify** + **Serena** (`pre-tool-guard.ps1` chặn sửa trực tiếp và `stop-quality-gate.ps1` hậu kiểm).
 - **Chặng 3 — Nghiệm thu & phát hành:** Dùng **Addy Osmani** (review code, bảo mật, test) và **EGM** (`/egm:egm-drift-report`) để đối chiếu code với living specs đã duyệt.
 - **Pipeline tự động `/swarm` 4 tầng (ít can thiệp tay, lưu bằng chứng ở `.dev/runs/`):**
   - **Tầng 0 (Machine Gate 0-token):** mọi kiểm tra lặp lại (`verify.ps1`: WCAG `>= 4.5:1`, XAML contrast/layout contracts, PS 2.0 check, `cargo fmt/clippy/test`, `dotnet build/test`) tự chạy bằng script không tốn token LLM.
@@ -69,17 +69,12 @@ Tài liệu quy tắc hợp nhất cho Gemini/Antigravity, Codex và Claude Code
   - **Tầng 2 (Evidence Pack cho owner non-tech tại `.dev/runs/<timestamp>/`):** lưu log tóm tắt, ảnh chụp PNG màn hình thật và sơ đồ Mermaid kiến trúc/luồng dữ liệu (gitignored ở `.dev/`) để owner duyệt nhanh trong dưới 2 phút.
 - **Skill tạm bỏ qua (cập nhật lại nếu tech stack đổi sang web):** `spec-driven-development`, `frontend-ui-engineering`, `accessibility-engineering`, `browser-testing-with-devtools`, `web-performance-auditor`, `accessibility-auditor`.
 
-### Khảo sát và sửa mã nguồn (Graphify & Serena)
+### Khảo sát và sửa mã nguồn (Graphify & Serena — cưỡng chế bằng hook)
 
-- **Khi chạy cục bộ / Remote Control (có MCP):** Áp dụng tối đa trong pha code:
-  - Dùng **Graphify** (MCP `graphify` hoặc skill `graphify`) trước khi đọc rộng để nắm kiến trúc, phụ thuộc liên tệp và blast radius (`graphify-out/graph.json`).
-  - Dùng **Serena** (MCP `serena`) để tra tổng quan symbol, tìm tham chiếu và sửa/refactor theo symbol trên mã Rust (`server/`) và sau này là C# (`client/`), hạn chế đọc tràn toàn bộ tệp lớn khi chỉ cần một symbol.
-  - Chỉ dùng công cụ đọc/tìm tệp thường cho chuỗi literal, tài liệu `.md`/`.resx`/`.sql`/cấu hình, hoặc tệp đã khoanh vùng.
-- **Chính sách semantic & checkpoint pha code C#:**
-  - Chỉ chạy **Graphify semantic extraction** (trích xuất tài liệu `.md` tốn token) khi owner yêu cầu rõ; cập nhật cấu trúc AST chạy bình thường qua `graphify` / watcher nền.
-  - **Checkpoint trước pha code C# Client:** Khi bắt đầu khởi tạo `client/PrintWork.sln` (`.NET Framework 4.8`), agent phải chủ động nhắc owner rà soát và cấu hình kỹ lại `.serena/project.yml` (thêm language server `csharp`, cập nhật `ls_workspace_folders`/`ignored_paths`, chạy index lại) và `.graphifyignore` trước khi triển khai code rộng.
-- **Fallback cho Remote Agents (Cloud) & khi lỗi MCP:** Khi chạy trong phiên không có MCP cục bộ (như Antigravity Remote Agents trên Cloud) hoặc khi MCP lỗi/chưa sẵn sàng, ghi chú ngắn lý do rồi chuyển êm sang công cụ đọc/tìm/sửa chuẩn của Antigravity và kiểm chứng bằng `verify.ps1`, không chặn oan luồng làm việc.
-- **Ranh giới SSoT:** Chỉ lưu `.serena/project.yml` và `.graphifyignore` trên GitHub; giữ nguyên `.gitignore` cho `graphify-out/` và trạng thái cục bộ `.serena/*`. Không đẩy đường dẫn máy cá nhân lên repo, không dùng Graphify Cloud.
+- **Tự chống stale 0-token cho Graphify (không cần bật `watchdog` tay):** Trước mọi lệnh gọi `graphify`, `pre-tool-guard.ps1` tự kiểm dấu băm mã nguồn AST (`Get-PrintWorkCodeAstFingerprint`) và `HEAD` qua `graphify-out/.printwork-ast-stamp.json`; nếu lệch thì tự chạy ngầm `graphify update . --force` (thuần AST cục bộ, 0 token LLM) và đồng bộ `built_at_commit` để MCP `graphify` tự nạp bản mới ngay lập tức. Chỉ chạy **Graphify semantic extraction** (tài liệu `.md`, tốn token) khi owner yêu cầu rõ.
+- **Cưỡng chế khảo sát trước khi sửa `.rs` / `.cs`:** `pre-tool-guard.ps1` chặn sửa trực tiếp tệp `.rs`/`.cs` sản phẩm hoặc test nếu phiên chưa tra cứu qua **Graphify** (kiến trúc/blast radius) và **Serena** (symbol/tham chiếu hoặc sửa trực tiếp bằng tool symbol của Serena); chỉ dùng công cụ đọc/tìm thường cho literal, `.md`/`.resx`/`.sql`/`.xaml`/cấu hình hoặc tệp đã khoanh vùng.
+- **Fallback tự động (Cloud / CI / lỗi MCP):** Hook tự miễn kiểm tra tương ứng khi chạy trên CI/Cloud không có `graphify-out/` hoặc `.serena/project.yml`, hoặc khi transcript ghi nhận lỗi khởi tạo LSP/MCP.
+- **Ranh giới SSoT:** Chỉ lưu `.serena/project.yml` và `.graphifyignore` trên GitHub; giữ nguyên `.gitignore` cho `graphify-out/` và `.serena/*` cục bộ; không dùng Graphify Cloud.
 
 ## 6. Đánh số phiên bản (SemVer), CI/CD và Gate
 
@@ -87,7 +82,7 @@ Tài liệu quy tắc hợp nhất cho Gemini/Antigravity, Codex và Claude Code
 - **CI/CD (Trunk-Based + CI Linux & Release theo Tag):**
   - **CI trên mọi push lên `main` và Pull Request ([ci.yml](.github/workflows/ci.yml)):** Chạy `verify.ps1 -Scope Repo`, quét bí mật `gitleaks`, kiểm cú pháp `actionlint`, kích hoạt theo vùng thay đổi các job Linux (`server-linux` chạy `verify.ps1 -Scope Server` và `docker-smoke` test `/api/health`), gộp vào check **`CI Gate`**. Client WPF Windows (`.NET Framework 4.8`) được kiểm chứng đầy đủ bằng `verify.ps1` + `ui-smoke.ps1` cục bộ trước khi push `main` và biên dịch/ký ở release tag để CI hằng ngày gọn nhẹ, không tốn thời gian/quota runner Windows.
   - **CD/Release khi gắn tag `vX.Y.Z` ([release.yml](.github/workflows/release.yml)):** Cấm bỏ qua ngầm; smoke test container `/api/health`; build Docker server và bộ cài Windows `Inno Setup` x64; **tách riêng bước ký `RSA-SHA256` cô lập** (`PRINTWORK_SIGNING_PRIVATE_KEY` chỉ nạp vào step ký, không lọt vào bước build/test/ISCC) kèm tự đối chiếu chữ ký với khóa công khai ghim trong `TrustedUpdateKeys.cs`; xuất GitHub Release kèm checklist tiếng Việt triển khai lên `DS923+`.
-  - **Chốt chặn cục bộ:** Mọi máy làm việc bật hook phiên bản hóa `.githooks/pre-push` (chạy 1 lần: `git config core.hooksPath .githooks`) để tự chạy `verify.ps1 -Scope Repo` trước khi push, kết hợp `.agents/hooks/pre-tool-guard.ps1` (chặn `--force`, `--force-with-lease`, `git reset --hard`, `--no-verify`, đọc `.env`/`.keytab`, sửa `core.hooksPath`, và chặn `git commit`/`push` khi thiếu `verify-stamp.json` khớp SHA-256) và `.agents/hooks/stop-quality-gate.ps1` (hook `Stop` chặn báo xong khi sửa code chưa có `verify-stamp.json`, sửa UI chưa nạp skill `impeccable`/chưa có `ui-smoke-stamp.json`/chưa đọc ảnh PNG mới, hoặc sửa mã sản phẩm/test chưa qua review độc lập); `verify.ps1` tự kiểm chứng cả hai hook.
+  - **Chốt chặn cục bộ (đồng bộ trên `.agents/hooks.json`, `.codex/hooks.json`, `.claude/settings.json`):** Mọi máy làm việc bật `.githooks/pre-push` (`git config core.hooksPath .githooks`) chạy `verify.ps1 -Scope Repo` trước khi push, kết hợp `.agents/hooks/pre-tool-guard.ps1` (chặn thao tác Git/secret nguy hiểm, tự rebuild AST Graphify 0-token trước query khi stale, chặn sửa `.rs`/`.cs` khi chưa qua Graphify+Serena, chặn sửa vùng nhạy cảm/Mức 1 khi thiếu checkpoint `working` hợp lệ, và chặn `git commit`/`push` khi thiếu `verify-stamp.json` khớp SHA-256) cùng `.agents/hooks/stop-quality-gate.ps1` (chặn emoji/raw log dài trong câu trả lời chat, chặn báo xong khi thiếu `verify-stamp.json`, thiếu audit UI/PNG, thiếu review độc lập hoặc thiếu Graphify+Serena); `verify.ps1` tự kiểm chứng toàn bộ bằng fixture.
 - **Gate cục bộ bắt buộc trước khi báo xong hoặc commit:**
   ```powershell
   pwsh -File scripts/tooling/verify.ps1

@@ -13,6 +13,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $rootPath = (Resolve-Path -LiteralPath $Root).Path
 $now = [DateTimeOffset]::UtcNow
+. (Join-Path $PSScriptRoot 'compute-fingerprints.ps1')
 
 function Assert-RelPath([string]$relativePath, [switch]$Internal) {
   if ($relativePath -match '[\x00-\x1f\\:*?"<>|]' -or $relativePath.StartsWith('/') -or
@@ -118,13 +119,70 @@ function Assert-Agent([string]$agent) {
   }
 }
 
-function Assert-Text($value, [string]$field, [switch]$Optional) {
+function Assert-Text($value, [string]$field, [switch]$Optional, [int]$MinLength = 1, [switch]$Substantive) {
   if ($value -isnot [string] -or $value.Length -gt 4000 -or
       (-not $Optional -and [string]::IsNullOrWhiteSpace($value))) {
     throw "Invalid checkpoint field: $field"
   }
+  $trimmed = $value.Trim()
+  if (-not $Optional -and $trimmed.Length -lt $MinLength) {
+    throw "Checkpoint field '$field' must be at least $MinLength characters"
+  }
+  if ($Substantive -and $trimmed.Length -gt 0 -and
+      $trimmed -match '^(?i)(ok|okay|done|none|n/?a|todo|wip|tbd|test|\.+|-+)$') {
+    throw "Checkpoint field '$field' must contain substantive handoff details, not a placeholder"
+  }
   if ($value -match '(?i)-----BEGIN [A-Z ]*PRIVATE KEY-----|\bBearer\s+[A-Za-z0-9._~-]{12,}|\b(api[_-]?key|password|access[_-]?token)\s*[:=]\s*\S+') {
     throw "Sensitive content is not allowed in checkpoint field: $field"
+  }
+}
+
+function Assert-Level1Requirements([string[]]$targetPaths, [string]$taskSource, [string]$designSpec, [string]$approvalText) {
+  $sensitiveZones = @($targetPaths | ForEach-Object { Get-PrintWorkSensitiveZone ([string]$_) } | Where-Object { $_ } | Sort-Object -Unique)
+  $productFileCount = @($targetPaths | Where-Object { ([string]$_) -match '^(server/(src|tests|migrations)|crates/|client/(src|tests)/)' }).Count
+  $isLevel1 = ($sensitiveZones.Count -gt 0) -or ($productFileCount -ge 4)
+  if (-not $isLevel1) { return }
+  if (-not $taskSource) {
+    throw "Level 1 or sensitive-zone task requires task_source ('notion:<id>:doing:<assignee>' or 'owner_direct[:note]')"
+  }
+  if ($taskSource -cnotmatch '^(notion:[A-Za-z0-9-]{8,64}:doing:[A-Za-z0-9._@-]{2,64}|owner_direct(:[^\r\n]{1,200})?)$') {
+    throw "Invalid task_source '$taskSource'; expected 'notion:<id>:doing:<assignee>' or 'owner_direct[:note]'"
+  }
+  if (-not $designSpec) {
+    throw "Level 1 or sensitive-zone task requires design_spec pointing to docs/domain.md or an approved spec in docs/designs/SITEMAP.md"
+  }
+  [void](Assert-RelPath $designSpec)
+  $sitemapCheckPath = Join-Path $rootPath 'docs\designs\SITEMAP.md'
+  if (Test-Path -LiteralPath $sitemapCheckPath -PathType Leaf) {
+    $approvedSpecs = Get-PrintWorkApprovedSpecs $rootPath
+    if (-not $approvedSpecs.Contains($designSpec)) {
+      throw "design_spec '$designSpec' is not listed as approved/implemented in docs/designs/SITEMAP.md (or docs/domain.md)"
+    }
+  }
+  Assert-Text $approvalText 'approval' -MinLength 8 -Substantive
+}
+
+function Assert-NoActiveCollision([string]$handoffRoot, [string]$currentTask, [string[]]$targetPaths, [string[]]$targetZones) {
+  if (-not [IO.Directory]::Exists($handoffRoot)) { return }
+  $pathSet = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+  foreach ($p in $targetPaths) { [void]$pathSet.Add($p) }
+  $zoneSet = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+  foreach ($z in $targetZones) { if ($z) { [void]$zoneSet.Add($z) } }
+
+  foreach ($dir in Get-ChildItem -LiteralPath $handoffRoot -Directory) {
+    if ($dir.Name -ceq $currentTask -or $dir.Name -cnotmatch '^[a-z0-9][a-z0-9_-]{0,63}$' -or
+        ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint)) { continue }
+    $other = Read-Checkpoint $dir.FullName
+    if ($null -eq $other -or $other.state -cne 'working') { continue }
+    foreach ($op in @($other.paths)) {
+      if ($pathSet.Contains([string]$op)) {
+        throw "Path collision with active working task '$($dir.Name)': $op"
+      }
+      $oz = Get-PrintWorkSensitiveZone ([string]$op)
+      if ($oz -and $zoneSet.Contains($oz)) {
+        throw "Sensitive zone collision ('$oz') with active working task '$($dir.Name)'"
+      }
+    }
   }
 }
 
@@ -162,7 +220,13 @@ if ($Action -eq 'List') {
           ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { continue }
       $entry = Read-Checkpoint $item.FullName
       if ($null -ne $entry) {
-        $tasks += @{ task = $item.Name; agent = $entry.agent; state = $entry.state; revision = $entry.revision }
+        $tasks += @{
+          task = $item.Name
+          agent = $entry.agent
+          state = $entry.state
+          revision = $entry.revision
+          paths = @($entry.paths)
+        }
       }
     }
   }
@@ -206,8 +270,23 @@ try {
     'Save' {
       Assert-Revision $record
       if ($null -ne $record -and $record.agent -cne $Data.agent) { throw 'This task belongs to another agent' }
-      foreach ($field in @('goal', 'scope', 'done', 'next')) { Assert-Text $Data[$field] $field }
+      foreach ($field in @('goal', 'scope', 'done', 'next')) { Assert-Text $Data[$field] $field -MinLength 8 -Substantive }
       foreach ($field in @('recipient', 'blocker', 'approval')) { Assert-Text $Data[$field] $field -Optional }
+      $taskSource = if ($Data.ContainsKey('task_source') -and $null -ne $Data['task_source']) {
+        [string]$Data['task_source']
+      } elseif ($null -ne $record -and $record.ContainsKey('task_source') -and $null -ne $record['task_source']) {
+        [string]$record['task_source']
+      } else { '' }
+      $designSpec = if ($Data.ContainsKey('design_spec') -and $null -ne $Data['design_spec']) {
+        ([string]$Data['design_spec']).Replace('\', '/').Trim()
+      } elseif ($null -ne $record -and $record.ContainsKey('design_spec') -and $null -ne $record['design_spec']) {
+        ([string]$record['design_spec']).Replace('\', '/').Trim()
+      } else { '' }
+      Assert-Text $taskSource 'task_source' -Optional
+      Assert-Text $designSpec 'design_spec' -Optional
+      if ($taskSource -and $taskSource -cnotmatch '^(notion:[A-Za-z0-9-]{8,64}:doing:[A-Za-z0-9._@-]{2,64}|owner_direct(:[^\r\n]{1,200})?)$') {
+        throw "Invalid task_source '$taskSource'; expected 'notion:<id>:doing:<assignee>' or 'owner_direct[:note]'"
+      }
       if ($Data.recipient -and $Data.recipient -cnotmatch '^(codex|claude|gemini)(:[A-Za-z0-9_-]{1,128})?$') {
         throw 'Invalid handoff recipient'
       }
@@ -222,6 +301,11 @@ try {
       }
       if ($Data.paths -isnot [array] -or @($Data.paths | Sort-Object -Unique).Count -ne $Data.paths.Count) {
         throw 'Scope paths must be a JSON array of unique file names'
+      }
+      $sensitiveZones = @($Data.paths | ForEach-Object { Get-PrintWorkSensitiveZone ([string]$_) } | Where-Object { $_ } | Sort-Object -Unique)
+      if ($Data.state -eq 'working') {
+        Assert-Level1Requirements @($Data.paths | ForEach-Object { [string]$_ }) $taskSource $designSpec ([string]$Data['approval'])
+        Assert-NoActiveCollision $handoffPath $Task @($Data.paths | ForEach-Object { [string]$_ }) $sensitiveZones
       }
       if ($Data.verification -isnot [array] -or $Data.verification.Count -eq 0) {
         throw 'Record at least one verification item'
@@ -242,6 +326,8 @@ try {
         saved_utc = $now.ToString('o')
         state = $Data.state
         reason = $Data.reason
+        task_source = $taskSource
+        design_spec = $designSpec
         goal = $Data.goal
         scope = $Data.scope
         paths = @($Data.paths)
@@ -267,6 +353,13 @@ try {
       if ($record.state -ne 'ready' -and -not $Data.prior_agent_stopped) {
         throw 'The previous agent still owns the task'
       }
+      $resumePaths = @($record.paths | ForEach-Object { [string]$_ })
+      $resumeTs = if ($record.ContainsKey('task_source') -and $null -ne $record['task_source']) { [string]$record['task_source'] } else { '' }
+      $resumeDs = if ($record.ContainsKey('design_spec') -and $null -ne $record['design_spec']) { [string]$record['design_spec'] } else { '' }
+      $resumeAp = if ($record.ContainsKey('approval') -and $null -ne $record['approval']) { [string]$record['approval'] } else { '' }
+      Assert-Level1Requirements $resumePaths $resumeTs $resumeDs $resumeAp
+      $resumeZones = @($resumePaths | ForEach-Object { Get-PrintWorkSensitiveZone $_ } | Where-Object { $_ } | Sort-Object -Unique)
+      Assert-NoActiveCollision $handoffPath $Task $resumePaths $resumeZones
       $workspace = Get-Workspace @($record.paths)
       $drift = @(Get-Drift $record.workspace $workspace)
       if ($record.workspace.worktree -ne $workspace.worktree) { throw 'The checkpoint belongs to a different worktree' }

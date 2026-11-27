@@ -9,7 +9,7 @@
 3. Chặn ký tự emoji trong toàn bộ file text thuộc phạm vi theo dõi của Git (bao gồm file mới chưa `git add`).
 4. Chặn ký tự tiếng Việt có dấu trong file mã nguồn (`.rs`, `.cs` trừ `*.Designer.cs`, `.xaml`, `.ps1`, `.sql`, ...), yêu cầu tách chuỗi hiển thị giao diện sang `.resx` và viết code/comment/log bằng tiếng Anh.
 5. Kiểm tra chuẩn SemVer (`X.Y.Z` hoặc `X.Y.Z-rc.N`) cho file `VERSION` ở gốc repo (khi có).
-6. Kiểm tra các target `-File` trong `.agents/hooks.json` và tự kiểm thử (self-test) hai hook `.agents/hooks/pre-tool-guard.ps1` (gồm khóa `verify-stamp.json` khi `git commit`/`push`) và `.agents/hooks/stop-quality-gate.ps1` (khóa `verify-stamp.json`, `ui-smoke-stamp.json`, skill UI, đọc ảnh PNG và review độc lập).
+6. Kiểm tra đồng bộ cấu hình hook của cả 3 hệ agent (`.agents/hooks.json`, `.codex/hooks.json`, `.claude/settings.json`) và tự kiểm thử (self-test) hai hook `.agents/hooks/pre-tool-guard.ps1` (gồm khóa `verify-stamp.json` khi `git commit`/`push`, tự rebuild AST Graphify 0-token trước query, bắt buộc khảo sát Graphify + Serena trước khi sửa `.rs`/`.cs`, và khóa vùng nhạy cảm Mức 1) cùng `.agents/hooks/stop-quality-gate.ps1` (chặn emoji / khối raw log `> 45` dòng trong câu trả lời chat, khóa `verify-stamp.json`, `ui-smoke-stamp.json`, skill UI, đọc ảnh PNG, review độc lập và hậu kiểm Graphify + Serena), kèm `test-handoff.ps1`.
 7. Chạy cổng kiểm chứng Rust khi có `Cargo.toml`: `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo clippy --workspace --lib --bins -- -D warnings -D clippy::unwrap_used -D clippy::expect_used`, và `cargo test --workspace`.
 8. Chạy cổng kiểm chứng C# `.NET` khi có `.sln` hoặc `.csproj`: `dotnet build --configuration Release` với `TreatWarningsAsErrors=true`, `EnforceCodeStyleInBuild=true`, và `dotnet test --no-build`.
 9. Khi chạy `-Scope Client` (hoặc `All`) trên Windows cục bộ (ngoài GitHub Actions), tự động gọi `ui-smoke.ps1 -SkipBuild` + `PrintWork.InteractiveAudit.exe` (trừ khi truyền `-SkipUiSmoke`) để xuất ảnh chụp thật Light/Dark, kiểm tương tác/binding/cắt chữ tiêu đề cột và ghi dấu SHA-256 vào `.dev/runs/latest/ui-smoke-stamp.json`.
@@ -37,6 +37,8 @@ pwsh -File scripts/tooling/handoff.ps1 Check -Task task-42
   "recipient": "codex",
   "state": "ready",
   "reason": "handoff",
+  "task_source": "notion:40733284-9a0e-8142-a87f-f9523097f451:doing:assignee",
+  "design_spec": "docs/designs/printwork-v1-rebuild.md",
   "goal": "Soat tai lieu",
   "scope": "Chi sua docs/designs/example.md",
   "paths": ["docs/designs/example.md"],
@@ -44,7 +46,7 @@ pwsh -File scripts/tooling/handoff.ps1 Check -Task task-42
   "next": "Chay vong 8",
   "verification": [{"command": "verify.ps1", "result": "not_run", "evidence": ""}],
   "blocker": "",
-  "approval": ""
+  "approval": "Owner approved design plan"
 }
 '@ | pwsh -File scripts/tooling/handoff.ps1 Save -Task task-42
 @'
@@ -52,7 +54,7 @@ pwsh -File scripts/tooling/handoff.ps1 Check -Task task-42
 '@ | pwsh -File scripts/tooling/handoff.ps1 Resume -Task task-42
 ```
 
-`expected_revision` lấy từ `Check`, dùng `0` khi bắt đầu. Dùng `working` khi đang làm, `ready` khi đã bàn giao, `waiting` khi còn chờ quyết định hoặc xử lý vướng mắc. Nếu phiên cũ bị ngắt khi `working`, chỉ thêm `prior_agent_stopped: true` sau khi xác nhận phiên đó đã dừng. Nếu `Check` báo `stale`, đối chiếu các tệp và bước dở trước khi dùng `reconciled: true`. Khi đó kết quả kiểm chứng trước được đánh dấu cũ. Task `waiting` phải được agent đang giữ cập nhật bằng chứng xử lý vướng mắc trước khi bàn giao.
+`expected_revision` lấy từ `Check`, dùng `0` khi bắt đầu. Các trường mô tả (`goal`, `scope`, `done`, `next`) bắt buộc có nội dung thực chất (`>= 8` ký tự, không ghi đối phó kiểu `ok`/`done`). Với task Mức 1 (`>= 4` tệp sản phẩm hoặc chạm vùng nhạy cảm) ở trạng thái `working`, bắt buộc khai báo `task_source` (`notion:<id>:doing:<assignee>` hoặc `owner_direct[:ghi-chu]`), `design_spec` thuộc danh mục `approved`/`implemented` trong `docs/designs/SITEMAP.md` (hoặc `docs/domain.md`) và `approval` của owner; `handoff.ps1` tự chặn hai task `working` trùng tệp hoặc trùng vùng nhạy cảm. Dùng `working` khi đang làm, `ready` khi đã bàn giao, `waiting` khi còn chờ quyết định hoặc xử lý vướng mắc. Nếu phiên cũ bị ngắt khi `working`, chỉ thêm `prior_agent_stopped: true` sau khi xác nhận phiên đó đã dừng. Nếu `Check` báo `stale`, đối chiếu các tệp và bước dở trước khi dùng `reconciled: true`. Khi đó kết quả kiểm chứng trước được đánh dấu cũ. Task `waiting` phải được agent đang giữ cập nhật bằng chứng xử lý vướng mắc trước khi bàn giao.
 
 Quota chuẩn hóa theo phần trăm **đã dùng**. Codex Desktop lấy số qua `get_usage_limits` nếu phiên có công cụ này. Claude Code dùng trường quota trong status line khi hệ cung cấp. Với Antigravity IDE, thông báo quota quan sát được phải được lưu ngay; khi chưa có số dùng mốc công việc và mốc dự phòng. [Codex hooks](https://learn.chatgpt.com/docs/hooks), [Claude Code status line](https://code.claude.com/docs/en/statusline#rate-limit-usage), [Antigravity hooks](https://antigravity.google/docs/hooks).
 

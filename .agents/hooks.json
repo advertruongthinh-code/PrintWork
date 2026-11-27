@@ -2,12 +2,12 @@
   "printwork-safety-guard": {
     "PreToolUse": [
       {
-        "matcher": "run_command",
+        "matcher": "run_command|edit_file|write_file|call_mcp_tool",
         "hooks": [
           {
             "type": "command",
-            "command": "pwsh -NoProfile -ExecutionPolicy Bypass -File ./hooks/pre-tool-guard.ps1",
-            "timeout": 10
+            "command": "pwsh -NoProfile -ExecutionPolicy Bypass -File ./hooks/pre-tool-guard.ps1 -Provider gemini",
+            "timeout": 30
           }
         ]
       }
@@ -40,7 +40,7 @@
     "Stop": [
       {
         "type": "command",
-        "command": "pwsh -NoProfile -ExecutionPolicy Bypass -File ./hooks/stop-quality-gate.ps1",
+        "command": "pwsh -NoProfile -ExecutionPolicy Bypass -File ./hooks/stop-quality-gate.ps1 -Provider gemini",
         "timeout": 15
       }
     ]

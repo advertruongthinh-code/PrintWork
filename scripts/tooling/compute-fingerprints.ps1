@@ -112,7 +112,8 @@ function Get-PrintWorkVerifyFingerprint {
   foreach ($extraRel in @(
     'Cargo.toml', 'Cargo.lock', 'server/Cargo.toml', 'crates/printwork-thumbs/Cargo.toml',
     'client/PrintWork.sln', 'client/Directory.Build.props',
-    '.agents/hooks.json', '.githooks/pre-push', 'VERSION',
+    '.agents/hooks.json', '.codex/hooks.json', '.claude/settings.json',
+    '.serena/project.yml', '.graphifyignore', '.githooks/pre-push', 'VERSION',
     'deploy/Dockerfile', 'deploy/Dockerfile.thumbs', 'deploy/docker-compose.yml', 'deploy/.env.example',
     '.github/workflows/ci.yml', '.github/workflows/release.yml'
   )) {
@@ -123,4 +124,326 @@ function Get-PrintWorkVerifyFingerprint {
   }
 
   return Get-PrintWorkManifestHash -Items $items
+}
+
+function Get-PrintWorkCodeAstFingerprint {
+  param(
+    [Parameter(Mandatory = $true)]
+    [string]$RepoRoot
+  )
+
+  $allowedExts = @('.cs', '.rs', '.toml', '.sln', '.csproj', '.props', '.c', '.h')
+  $roots = @(
+    (Join-Path $RepoRoot "client\src"),
+    (Join-Path $RepoRoot "client\tests"),
+    (Join-Path $RepoRoot "server\src"),
+    (Join-Path $RepoRoot "server\tests"),
+    (Join-Path $RepoRoot "crates\printwork-thumbs\src")
+  )
+
+  $items = New-Object 'System.Collections.Generic.List[object]'
+  foreach ($dir in $roots) {
+    if (-not (Test-Path -LiteralPath $dir)) {
+      continue
+    }
+    foreach ($f in (Get-ChildItem -LiteralPath $dir -Recurse -File)) {
+      $full = $f.FullName
+      $ext = [System.IO.Path]::GetExtension($full).ToLowerInvariant()
+      if (($ext -in $allowedExts) -and
+          ($full -notmatch '[\\/](bin|obj|target|\.dev)[\\/]') -and
+          (-not $full.EndsWith('.Designer.cs', [System.StringComparison]::OrdinalIgnoreCase))) {
+        $rel = Get-PrintWorkRelativePath -BaseDir $RepoRoot -FullPath $full
+        $items.Add([PSCustomObject]@{ Rel = $rel; Full = $full })
+      }
+    }
+  }
+
+  foreach ($extraRel in @(
+    'Cargo.toml', 'server/Cargo.toml', 'crates/printwork-thumbs/Cargo.toml',
+    'client/PrintWork.sln', 'client/Directory.Build.props', '.graphifyignore'
+  )) {
+    $extraFull = Join-Path $RepoRoot ($extraRel.Replace('/', '\'))
+    if (Test-Path -LiteralPath $extraFull -PathType Leaf) {
+      $items.Add([PSCustomObject]@{ Rel = $extraRel; Full = $extraFull })
+    }
+  }
+
+  return Get-PrintWorkManifestHash -Items $items
+}
+
+function Resolve-PrintWorkRepoRelPath {
+  param(
+    [Parameter(Mandatory = $true)]
+    [AllowEmptyString()]
+    [string]$RawPath,
+    [Parameter(Mandatory = $true)]
+    [string]$RepoRoot
+  )
+
+  if ([string]::IsNullOrWhiteSpace($RawPath)) {
+    return ""
+  }
+  $s = $RawPath.Trim()
+  if ($s.Length -ge 2 -and $s.StartsWith('"') -and $s.EndsWith('"')) {
+    try {
+      $unq = $s | ConvertFrom-Json
+      if ($null -ne $unq) { $s = [string]$unq }
+    } catch {
+      $s = $s.Trim('"')
+    }
+  }
+  $s = $s.Replace('\', '/').Trim()
+  if ([string]::IsNullOrWhiteSpace($s)) {
+    return ""
+  }
+  try {
+    $candidate = if ([System.IO.Path]::IsPathRooted($s)) {
+      $s
+    } else {
+      Join-Path $RepoRoot ($s.Replace('/', [System.IO.Path]::DirectorySeparatorChar))
+    }
+    $full = [System.IO.Path]::GetFullPath($candidate)
+    return Get-PrintWorkRelativePath -BaseDir $RepoRoot -FullPath $full
+  } catch {
+    $rootNorm = $RepoRoot.Replace('\', '/').TrimEnd('/') + '/'
+    if ($s.StartsWith($rootNorm, [System.StringComparison]::OrdinalIgnoreCase)) {
+      $s = $s.Substring($rootNorm.Length)
+    }
+    while ($s.StartsWith('./')) {
+      $s = $s.Substring(2)
+    }
+    return ($s -replace '/+', '/')
+  }
+}
+
+function Get-PrintWorkSensitiveZone {
+  param(
+    [Parameter(Mandatory = $true)]
+    [AllowEmptyString()]
+    [string]$RelPath
+  )
+
+  if ([string]::IsNullOrWhiteSpace($RelPath)) {
+    return ""
+  }
+  $norm = ($RelPath.Replace('\', '/').Trim() -replace '/+', '/')
+  while ($norm.StartsWith('./')) {
+    $norm = $norm.Substring(2)
+  }
+  $lower = $norm.ToLowerInvariant()
+
+  if ($lower -match '^server/(migrations/|src/db/mod\.rs$)') {
+    return 'schema'
+  }
+  if ($lower -match '^server/src/(auth\.rs|krb5_shim\.c|db/sessions\.rs|routes/mod\.rs)$' -or
+      $lower -match '^client/src/printwork\.core/services/(certificatepinvalidator|rememberedsessionstore)\.cs$' -or
+      $lower -match '^client/src/printwork\.desktop/trusted-endpoints\.json$') {
+    return 'auth'
+  }
+  if ($lower -match '^server/src/events\.rs$' -or
+      $lower -match '^client/src/printwork\.core/services/(sseeventlistener|routeselector)\.cs$') {
+    return 'realtime'
+  }
+  if ($lower -match '^server/src/(routes/orders\.rs|db/orders\.rs|files\.rs)$') {
+    return 'order-publish'
+  }
+  if ($lower -match '^server/src/routes/system\.rs$' -or
+      $lower -match '^client/src/printwork\.core/services/(trustedupdatekeys|updateservice)\.cs$' -or
+      $lower -match '^client/src/printwork\.desktop/views/updategatewindow\.xaml(\.cs)?$' -or
+      $lower -match '^installer/') {
+    return 'update'
+  }
+  if ($lower -match '^deploy/' -or $lower -match '^\.github/workflows/release\.yml$') {
+    return 'deploy-backup'
+  }
+
+  return ""
+}
+
+function Get-PrintWorkApprovedSpecs {
+  param(
+    [Parameter(Mandatory = $true)]
+    [string]$RepoRoot
+  )
+
+  $specs = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+  if (Test-Path -LiteralPath (Join-Path $RepoRoot 'docs\domain.md') -PathType Leaf) {
+    [void]$specs.Add('docs/domain.md')
+  }
+  $sitemapPath = Join-Path $RepoRoot 'docs\designs\SITEMAP.md'
+  if (Test-Path -LiteralPath $sitemapPath -PathType Leaf) {
+    foreach ($line in [System.IO.File]::ReadAllLines($sitemapPath)) {
+      if ($line -match '^\|\s*\[[^\]]+\]\(([^)]+\.md)\)\s*\|\s*(approved|implemented)\s*\|') {
+        $rel = ('docs/designs/' + $Matches[1].Replace('\', '/').TrimStart('./'))
+        [void]$specs.Add($rel)
+      }
+    }
+  }
+  return $specs
+}
+
+function Read-PrintWorkNormalizedTranscript {
+  param(
+    [Parameter(Mandatory = $true)]
+    [AllowEmptyString()]
+    [string]$TranscriptPath,
+    [int]$TailLines = 800
+  )
+
+  $records = New-Object 'System.Collections.Generic.List[object]'
+  if ([string]::IsNullOrWhiteSpace($TranscriptPath) -or (-not (Test-Path -LiteralPath $TranscriptPath -PathType Leaf))) {
+    return ,$records.ToArray()
+  }
+
+  $errPattern = 'Language server status:\s*error|language server manager is not initialized'
+  foreach ($line in @(Get-Content -LiteralPath $TranscriptPath -Tail $TailLines -Encoding UTF8)) {
+    if ([string]::IsNullOrWhiteSpace($line)) { continue }
+    $obj = $null
+    try {
+      $obj = $line | ConvertFrom-Json
+    } catch {
+      continue
+    }
+    if ($null -eq $obj) { continue }
+
+    # 1. Gemini / Antigravity transcript schema
+    if ($obj.PSObject.Properties['source']) {
+      $src = [string]$obj.source
+      if ($src -in @('USER', 'USER_EXPLICIT')) {
+        $txt = if ($obj.PSObject.Properties['content'] -and $null -ne $obj.content) { [string]$obj.content } else { "" }
+        $records.Add([PSCustomObject]@{ Role = 'user'; Text = $txt; ToolCalls = @(); IsError = $false })
+        continue
+      }
+      if ($src -eq 'MODEL') {
+        $isErr = ($obj.PSObject.Properties['status'] -and ([string]$obj.status -eq 'ERROR')) -or
+                 ($obj.PSObject.Properties['content'] -and $null -ne $obj.content -and ([string]$obj.content -match $errPattern))
+        $tcs = New-Object 'System.Collections.Generic.List[object]'
+        if ($obj.PSObject.Properties['tool_calls'] -and $null -ne $obj.tool_calls) {
+          foreach ($tc in @($obj.tool_calls)) {
+            if ($null -ne $tc -and $tc.PSObject.Properties['name']) {
+              $tcArgs = if ($tc.PSObject.Properties['args']) { $tc.args } else { $null }
+              $tcs.Add([PSCustomObject]@{ Name = [string]$tc.name; Args = $tcArgs })
+            }
+          }
+        }
+        $entryType = if ($obj.PSObject.Properties['type']) { [string]$obj.type } else { 'PLANNER_RESPONSE' }
+        $txt = if ($tcs.Count -eq 0 -and $entryType -eq 'PLANNER_RESPONSE' -and $obj.PSObject.Properties['content'] -and $null -ne $obj.content) {
+          [string]$obj.content
+        } else { "" }
+        $role = if ($entryType -eq 'GENERIC') { 'tool_result' } else { 'assistant' }
+        $records.Add([PSCustomObject]@{ Role = $role; Text = $txt; ToolCalls = $tcs.ToArray(); IsError = $isErr })
+        continue
+      }
+      continue
+    }
+
+    $recType = if ($obj.PSObject.Properties['type']) { [string]$obj.type } else { "" }
+
+    # 2. Claude Code transcript schema ({ type: "user" | "assistant", message: { content: ... } })
+    if ($recType -in @('user', 'assistant') -and $obj.PSObject.Properties['message'] -and $null -ne $obj.message) {
+      $msg = $obj.message
+      $contentVal = if ($msg.PSObject.Properties['content']) { $msg.content } else { $null }
+      if ($recType -eq 'user') {
+        if ($contentVal -is [string]) {
+          $records.Add([PSCustomObject]@{ Role = 'user'; Text = $contentVal; ToolCalls = @(); IsError = $false })
+        } elseif ($null -ne $contentVal) {
+          $hasToolRes = $false
+          $isErr = $false
+          $userTexts = New-Object 'System.Collections.Generic.List[string]'
+          foreach ($blk in @($contentVal)) {
+            if ($null -eq $blk) { continue }
+            $bType = if ($blk.PSObject.Properties['type']) { [string]$blk.type } else { "" }
+            if ($bType -eq 'tool_result') {
+              $hasToolRes = $true
+              if ($blk.PSObject.Properties['is_error'] -and [bool]$blk.is_error) { $isErr = $true }
+              if ($blk.PSObject.Properties['content'] -and ([string]$blk.content -match $errPattern)) { $isErr = $true }
+            } elseif ($bType -eq 'text' -and $blk.PSObject.Properties['text']) {
+              $userTexts.Add([string]$blk.text)
+            }
+          }
+          if ($hasToolRes) {
+            $records.Add([PSCustomObject]@{ Role = 'tool_result'; Text = ""; ToolCalls = @(); IsError = $isErr })
+          } elseif ($userTexts.Count -gt 0) {
+            $records.Add([PSCustomObject]@{ Role = 'user'; Text = ($userTexts -join "`n"); ToolCalls = @(); IsError = $false })
+          }
+        }
+        continue
+      }
+      if ($recType -eq 'assistant') {
+        $tcs = New-Object 'System.Collections.Generic.List[object]'
+        $asstTexts = New-Object 'System.Collections.Generic.List[string]'
+        if ($contentVal -is [string]) {
+          $asstTexts.Add($contentVal)
+        } elseif ($null -ne $contentVal) {
+          foreach ($blk in @($contentVal)) {
+            if ($null -eq $blk) { continue }
+            $bType = if ($blk.PSObject.Properties['type']) { [string]$blk.type } else { "" }
+            if ($bType -eq 'tool_use' -and $blk.PSObject.Properties['name']) {
+              $inp = if ($blk.PSObject.Properties['input']) { $blk.input } else { $null }
+              $tcs.Add([PSCustomObject]@{ Name = [string]$blk.name; Args = $inp })
+            } elseif ($bType -eq 'text' -and $blk.PSObject.Properties['text']) {
+              $asstTexts.Add([string]$blk.text)
+            }
+          }
+        }
+        $records.Add([PSCustomObject]@{ Role = 'assistant'; Text = ($asstTexts -join "`n"); ToolCalls = $tcs.ToArray(); IsError = $false })
+        continue
+      }
+    }
+
+    # 3. OpenAI Codex rollout transcript schema ({ type: "response_item" | "event_msg", payload: { ... } })
+    if ($recType -eq 'event_msg' -and $obj.PSObject.Properties['payload'] -and $null -ne $obj.payload) {
+      $pl = $obj.payload
+      $pType = if ($pl.PSObject.Properties['type']) { [string]$pl.type } else { "" }
+      if ($pType -eq 'user_message') {
+        $uMsg = if ($pl.PSObject.Properties['message']) { [string]$pl.message } else { "" }
+        $records.Add([PSCustomObject]@{ Role = 'user'; Text = $uMsg; ToolCalls = @(); IsError = $false })
+      }
+      continue
+    }
+    if ($recType -eq 'response_item' -and $obj.PSObject.Properties['payload'] -and $null -ne $obj.payload) {
+      $pl = $obj.payload
+      $pType = if ($pl.PSObject.Properties['type']) { [string]$pl.type } else { "" }
+      if ($pType -in @('function_call', 'custom_tool_call') -and $pl.PSObject.Properties['name']) {
+        $cArgs = $null
+        if ($pl.PSObject.Properties['arguments'] -and $null -ne $pl.arguments) {
+          if ($pl.arguments -is [string]) {
+            try { $cArgs = $pl.arguments | ConvertFrom-Json } catch { $cArgs = [PSCustomObject]@{ patch = $pl.arguments } }
+          } else {
+            $cArgs = $pl.arguments
+          }
+        } elseif ($pl.PSObject.Properties['input'] -and $null -ne $pl.input) {
+          if ($pl.input -is [string]) {
+            try { $cArgs = $pl.input | ConvertFrom-Json } catch { $cArgs = [PSCustomObject]@{ patch = $pl.input } }
+          } else {
+            $cArgs = $pl.input
+          }
+        }
+        $tcs = @([PSCustomObject]@{ Name = [string]$pl.name; Args = $cArgs })
+        $records.Add([PSCustomObject]@{ Role = 'assistant'; Text = ""; ToolCalls = $tcs; IsError = $false })
+      } elseif ($pType -in @('function_call_output', 'custom_tool_call_output')) {
+        $outStr = if ($pl.PSObject.Properties['output']) { [string]$pl.output } else { "" }
+        $isErr = $outStr -match ($errPattern + '|Encountered error|Exception:')
+        $records.Add([PSCustomObject]@{ Role = 'tool_result'; Text = ""; ToolCalls = @(); IsError = $isErr })
+      } elseif ($pType -eq 'message' -and $pl.PSObject.Properties['role']) {
+        $mRole = [string]$pl.role
+        $mTexts = New-Object 'System.Collections.Generic.List[string]'
+        if ($pl.PSObject.Properties['content'] -and $null -ne $pl.content) {
+          if ($pl.content -is [string]) {
+            $mTexts.Add($pl.content)
+          } else {
+            foreach ($cb in @($pl.content)) {
+              if ($null -ne $cb -and $cb.PSObject.Properties['text']) { $mTexts.Add([string]$cb.text) }
+            }
+          }
+        }
+        if ($mRole -in @('user', 'assistant') -and $mTexts.Count -gt 0) {
+          $records.Add([PSCustomObject]@{ Role = $mRole; Text = ($mTexts -join "`n"); ToolCalls = @(); IsError = $false })
+        }
+      }
+      continue
+    }
+  }
+
+  return ,$records.ToArray()
 }

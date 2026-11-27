@@ -6,6 +6,7 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
+$OutputEncoding = [System.Text.Encoding]::UTF8
 
 $allowedScopes = @('All', 'Repo', 'Server', 'Client')
 $normalizedScopes = @(
@@ -149,6 +150,31 @@ try {
           }
         }
       }
+      $agentsRaw = [System.IO.File]::ReadAllText($hooksJsonPath)
+      foreach ($reqTool in @('run_command', 'edit_file', 'write_file', 'call_mcp_tool')) {
+        if ($agentsRaw -notmatch "\b$reqTool\b") {
+          throw ".agents/hooks.json PreToolUse matcher must cover '$reqTool'"
+        }
+      }
+    }
+
+    # 6b. Verify Codex and Claude hook configs stay synchronized with pre-tool-guard and stop-quality-gate.
+    foreach ($provHookRel in @('.codex/hooks.json', '.claude/settings.json')) {
+      $provHookPath = Join-Path $root ($provHookRel.Replace('/', '\'))
+      if (-not (Test-Path -LiteralPath $provHookPath -PathType Leaf)) {
+        throw "Missing provider hook configuration: $provHookRel"
+      }
+      $provRaw = [System.IO.File]::ReadAllText($provHookPath)
+      $null = $provRaw | ConvertFrom-Json
+      if ($provRaw -notmatch 'pre-tool-guard\.ps1') {
+        throw "$provHookRel must wire .agents/hooks/pre-tool-guard.ps1 in PreToolUse"
+      }
+      if ($provRaw -notmatch 'stop-quality-gate\.ps1') {
+        throw "$provHookRel must wire .agents/hooks/stop-quality-gate.ps1 in Stop"
+      }
+      if ($provRaw -notmatch 'handoff-hook\.ps1') {
+        throw "$provHookRel must wire scripts/tooling/handoff-hook.ps1"
+      }
     }
 
     # 7. Verify versioned .githooks/pre-push (LF) and self-test .agents/hooks/pre-tool-guard.ps1.
@@ -208,6 +234,147 @@ try {
       $actual = [string](($out | ConvertFrom-Json).decision)
       if ($actual -ne $case.Expected) {
         throw "pre-tool-guard self-test failed for: $($case.Cmd) (expected $($case.Expected), got $actual)"
+      }
+    }
+
+    # Extended pre-tool-guard self-tests: Graphify 0-token auto-rebuild, Graphify+Serena survey, Codex/Claude payloads, and Level 1 sensitive-zone gate.
+    $l1Fixture = Join-Path ([System.IO.Path]::GetTempPath()) ("pw-l1-guard-" + [Guid]::NewGuid().ToString("N"))
+    try {
+      New-Item -ItemType Directory -Force -Path (Join-Path $l1Fixture "docs\designs") | Out-Null
+      New-Item -ItemType Directory -Force -Path (Join-Path $l1Fixture ".dev\handoff\auth-task") | Out-Null
+      [System.IO.File]::WriteAllText((Join-Path $l1Fixture "docs\designs\SITEMAP.md"), "| Design | Status | Date | Note |`n| --- | --- | --- | --- |`n| [printwork-v1-rebuild.md](printwork-v1-rebuild.md) | approved | 2026-11-22 | Spec |`n")
+
+      $extGuardCases = @(
+        @{
+          Name     = 'Graphify stale query blocks when 0-token rebuild fails'
+          Payload  = @{
+            toolCall          = @{ name = 'call_mcp_tool'; args = @{ ServerName = 'graphify'; ToolName = 'query_graph'; Arguments = '{}' } }
+            testGraphifyCheck = @{ stale = $true; rebuildOk = $false }
+          }
+          Expected = 'deny'
+        },
+        @{
+          Name     = 'Graphify stale query allows when 0-token rebuild succeeds'
+          Payload  = @{
+            toolCall          = @{ name = 'call_mcp_tool'; args = @{ ServerName = 'graphify'; ToolName = 'query_graph'; Arguments = '{}' } }
+            testGraphifyCheck = @{ stale = $true; rebuildOk = $true }
+          }
+          Expected = 'allow'
+        },
+        @{
+          Name     = 'Direct C# Level-0 edit without Graphify survey is denied'
+          Payload  = @{
+            toolCall      = @{ name = 'edit_file'; args = @{ Path = 'client/src/PrintWork.Core/Services/CatalogStore.cs' } }
+            testMcpSurvey = @{ localGraphify = $true; localSerena = $true; usedGraphify = $false; usedSerena = $true }
+          }
+          Expected = 'deny'
+        },
+        @{
+          Name     = 'Direct C# Level-0 edit without Serena survey is denied'
+          Payload  = @{
+            toolCall      = @{ name = 'edit_file'; args = @{ Path = 'client/src/PrintWork.Core/Services/CatalogStore.cs' } }
+            testMcpSurvey = @{ localGraphify = $true; localSerena = $true; usedGraphify = $true; usedSerena = $false }
+          }
+          Expected = 'deny'
+        },
+        @{
+          Name     = 'Direct C# Level-0 edit with Graphify + Serena surveys is allowed'
+          Payload  = @{
+            toolCall      = @{ name = 'edit_file'; args = @{ Path = 'client/src/PrintWork.Core/Services/CatalogStore.cs' } }
+            testMcpSurvey = @{ localGraphify = $true; localSerena = $true; usedGraphify = $true; usedSerena = $true }
+          }
+          Expected = 'allow'
+        },
+        @{
+          Name     = 'Direct Rust Level-0 edit falls back cleanly when Serena LSP errored'
+          Payload  = @{
+            toolCall      = @{ name = 'edit_file'; args = @{ Path = 'crates/printwork-thumbs/src/tiff_strip.rs' } }
+            testMcpSurvey = @{ localGraphify = $true; localSerena = $true; usedGraphify = $true; usedSerena = $false; serenaErrored = $true }
+          }
+          Expected = 'allow'
+        },
+        @{
+          Name               = 'Codex/Claude Bash force-push payload returns block and permissionDecision deny'
+          Payload            = @{
+            session_id           = 'codex-test'
+            tool_name            = 'Bash'
+            tool_input           = @{ command = 'git push --force origin main' }
+            skipVerifyStampCheck = $true
+          }
+          Expected           = 'block'
+          ExpectedPermission = 'deny'
+        },
+        @{
+          Name     = 'Unscoped Serena replace_in_files without relative_path is denied'
+          Payload  = @{
+            toolCall = @{ name = 'call_mcp_tool'; args = @{ ServerName = 'serena'; ToolName = 'replace_in_files'; Arguments = '{"pattern":"foo","replacement":"bar"}' } }
+          }
+          Expected = 'deny'
+        },
+        @{
+          Name     = 'Path traversal segment docs/../server/src/auth.rs still triggers Level 1 sensitive-zone gate'
+          Payload  = @{
+            toolCall       = @{ name = 'edit_file'; args = @{ Path = 'docs/../server/src/auth.rs' } }
+            testMcpSurvey  = @{ localGraphify = $true; localSerena = $true; usedGraphify = $true; usedSerena = $true }
+            testLevel1Gate = @{ root = $l1Fixture; agent = 'gemini:l1-session' }
+          }
+          Expected = 'deny'
+        },
+        @{
+          Name     = 'Sensitive zone edit without Level 1 working checkpoint is denied'
+          Payload  = @{
+            toolCall       = @{ name = 'edit_file'; args = @{ Path = 'server/src/auth.rs' } }
+            testMcpSurvey  = @{ localGraphify = $true; localSerena = $true; usedGraphify = $true; usedSerena = $true }
+            testLevel1Gate = @{ root = $l1Fixture; agent = 'gemini:l1-session' }
+          }
+          Expected = 'deny'
+        }
+      )
+
+      foreach ($ec in $extGuardCases) {
+        $pJson = ($ec.Payload | ConvertTo-Json -Depth 6 -Compress)
+        $eOut = ($pJson | & $pwshExe @guardArgs) | Out-String
+        if ($LASTEXITCODE -ne 0) {
+          throw "pre-tool-guard exited with $LASTEXITCODE for: $($ec.Name)"
+        }
+        $eObj = $eOut | ConvertFrom-Json
+        $eActual = if ($eObj.PSObject.Properties['decision']) { [string]$eObj.decision } else { 'allow-empty' }
+        if ($eActual -ne $ec.Expected) {
+          throw "pre-tool-guard self-test failed for: $($ec.Name) (expected $($ec.Expected), got $eActual)"
+        }
+        if ($ec.ContainsKey('ExpectedPermission') -and $ec.ExpectedPermission) {
+          $permActual = if ($eObj.PSObject.Properties['hookSpecificOutput'] -and $null -ne $eObj.hookSpecificOutput) {
+            [string]$eObj.hookSpecificOutput.permissionDecision
+          } else { '' }
+          if ($permActual -ne $ec.ExpectedPermission) {
+            throw "pre-tool-guard permissionDecision self-test failed for: $($ec.Name) (expected $($ec.ExpectedPermission), got $permActual)"
+          }
+        }
+      }
+
+      # Now write a valid Level 1 working checkpoint in $l1Fixture and confirm sensitive zone edit is allowed.
+      $validCp = @{
+        state       = 'working'
+        agent       = 'gemini:l1-session'
+        task_source = 'notion:40733284-9a0e-8142-a87f-f9523097f451:doing:halal'
+        design_spec = 'docs/designs/printwork-v1-rebuild.md'
+        approval    = 'Owner approved auth session plan'
+        paths       = @('server/src/auth.rs')
+      } | ConvertTo-Json -Depth 5
+      [System.IO.File]::WriteAllText((Join-Path $l1Fixture ".dev\handoff\auth-task\checkpoint.json"), $validCp)
+
+      $l1AllowPayload = (@{
+        toolCall       = @{ name = 'edit_file'; args = @{ Path = 'server/src/auth.rs' } }
+        testMcpSurvey  = @{ localGraphify = $true; localSerena = $true; usedGraphify = $true; usedSerena = $true }
+        testLevel1Gate = @{ root = $l1Fixture; agent = 'gemini:l1-session' }
+      } | ConvertTo-Json -Depth 6 -Compress)
+      $l1AllowOut = ($l1AllowPayload | & $pwshExe @guardArgs) | Out-String
+      if ($LASTEXITCODE -ne 0 -or ([string](($l1AllowOut | ConvertFrom-Json).decision) -ne 'allow')) {
+        throw "pre-tool-guard self-test failed to allow sensitive zone edit with valid Level 1 checkpoint."
+      }
+    } finally {
+      if (Test-Path -LiteralPath $l1Fixture) {
+        Remove-Item -LiteralPath $l1Fixture -Recurse -Force -ErrorAction SilentlyContinue
       }
     }
 
@@ -364,6 +531,72 @@ try {
           }
         }
         Expected = 'allow'
+      },
+      @{
+        Name     = 'assistant reply containing emoji blocks stop even with zero file edits'
+        Payload  = @{
+          terminationReason  = 'NO_TOOL_CALL'
+          fullyIdle          = $true
+          continuationActive = $false
+          executionNum       = 1
+          testOverride       = @{
+            editedPaths      = @()
+            assistantMessage = ('Status ready ' + [char]0x26A0)
+          }
+        }
+        Expected = 'continue'
+      },
+      @{
+        Name     = 'assistant reply dumping >45-line raw log block blocks stop'
+        Payload  = @{
+          terminationReason  = 'NO_TOOL_CALL'
+          fullyIdle          = $true
+          continuationActive = $false
+          executionNum       = 1
+          testOverride       = @{
+            editedPaths      = @()
+            userMessage      = 'kiem tra trang thai'
+            assistantMessage = ("Summary:`n``````text`n" + ((1..50 | ForEach-Object { "line $_" }) -join "`n") + "`n``````")
+          }
+        }
+        Expected = 'continue'
+      },
+      @{
+        Name     = 'assistant reply with >45-line block allowed when user requested raw log'
+        Payload  = @{
+          terminationReason  = 'NO_TOOL_CALL'
+          fullyIdle          = $true
+          continuationActive = $false
+          executionNum       = 1
+          testOverride       = @{
+            editedPaths      = @()
+            userMessage      = 'in het raw log cho toi'
+            assistantMessage = ("Log:`n``````text`n" + ((1..50 | ForEach-Object { "line $_" }) -join "`n") + "`n``````")
+          }
+        }
+        Expected = 'allow'
+      },
+      @{
+        Name     = 'C# edit without Serena/Graphify usage blocks stop'
+        Payload  = @{
+          terminationReason  = 'NO_TOOL_CALL'
+          fullyIdle          = $true
+          continuationActive = $false
+          executionNum       = 1
+          testOverride       = @{
+            editedPaths            = @('client/src/PrintWork.Core/B.cs')
+            verifyFresh            = $true
+            stampFresh             = $true
+            uiSkillLoaded          = $true
+            readPngAfterLastUiEdit = $true
+            invokedReview          = $true
+            localGraphify          = $true
+            localSerena            = $true
+            usedGraphify           = $true
+            usedSerena             = $false
+          }
+        }
+        Expected = 'continue'
       }
     )
     foreach ($case in $stopCases) {
@@ -382,11 +615,13 @@ try {
     $tempTranscript = Join-Path ([System.IO.Path]::GetTempPath()) ("pw-stop-gate-" + [Guid]::NewGuid().ToString("N") + ".jsonl")
     try {
       $jsonlLines = @(
-        (@{ source = 'USER'; content = 'edit ui' } | ConvertTo-Json -Compress -Depth 6),
+        (@{ source = 'USER_EXPLICIT'; content = 'edit ui' } | ConvertTo-Json -Compress -Depth 6),
         (@{
           source     = 'MODEL'
           tool_calls = @(
             @{ name = 'read_file'; args = @{ Path = (Join-Path $root '.agents\skills\impeccable\SKILL.md') } },
+            @{ name = 'call_mcp_tool'; args = @{ ServerName = 'graphify'; ToolName = 'graph_stats'; Arguments = '{}' } },
+            @{ name = 'call_mcp_tool'; args = @{ ServerName = 'serena'; ToolName = 'get_symbols_overview'; Arguments = '{}' } },
             @{ name = 'edit_file'; args = @{ Path = (Join-Path $root 'client\src\PrintWork.Desktop\Views\LoginWindow.xaml') } },
             @{ name = 'invoke_subagent'; args = @{ TypeName = 'code-reviewer' } }
           )
@@ -431,6 +666,83 @@ try {
       $txResp3 = $txOut3 | ConvertFrom-Json
       if ($LASTEXITCODE -ne 0 -or ([string]$txResp3.decision -ne 'continue') -or ([string]$txResp3.reason -notmatch 'review')) {
         throw "stop-quality-gate transcript self-test failed to re-require review after post-review edit."
+      }
+
+      # Self-test Claude Code JSONL schema (tool_use / Read / Edit / Agent / mcp__graphify__* / mcp__serena__*).
+      $claudeLines = @(
+        (@{ type = 'user'; message = @{ role = 'user'; content = 'fix catalog store' } } | ConvertTo-Json -Compress -Depth 8),
+        (@{
+          type    = 'assistant'
+          message = @{
+            role    = 'assistant'
+            content = @(
+              @{ type = 'tool_use'; name = 'mcp__graphify__graph_stats'; input = @{} },
+              @{ type = 'tool_use'; name = 'mcp__serena__get_symbols_overview'; input = @{ relative_path = 'client/src/PrintWork.Core/Services/CatalogStore.cs' } },
+              @{ type = 'tool_use'; name = 'Edit'; input = @{ file_path = (Join-Path $root 'client\src\PrintWork.Core\Services\CatalogStore.cs') } }
+            )
+          }
+        } | ConvertTo-Json -Compress -Depth 8)
+      )
+      [System.IO.File]::WriteAllLines($tempTranscript, $claudeLines, (New-Object System.Text.UTF8Encoding($false)))
+
+      # PreToolUse allows direct C# edit on Claude transcript because mcp__graphify__* and mcp__serena__* were called.
+      $claudePrePayload = (@{
+        session_id      = 'claude-tx'
+        transcript_path = $tempTranscript
+        tool_name       = 'Edit'
+        tool_input      = @{ file_path = 'client/src/PrintWork.Core/Services/CatalogStore.cs' }
+      } | ConvertTo-Json -Compress -Depth 6)
+      $claudePreOut = ($claudePrePayload | & $pwshExe @guardArgs) | Out-String
+      if ($LASTEXITCODE -ne 0 -or $claudePreOut.Trim() -ne '{}') {
+        throw "pre-tool-guard failed to recognize mcp__graphify__/mcp__serena__ in Claude JSONL transcript: $claudePreOut"
+      }
+
+      # Stop blocks Claude transcript because Agent review was not invoked yet.
+      $claudeStopPayload = (@{
+        session_id           = 'claude-tx'
+        transcript_path      = $tempTranscript
+        stop_hook_active     = $false
+        testBypassDiskStamps = $true
+      } | ConvertTo-Json -Compress)
+      $claudeStopOut1 = ($claudeStopPayload | & $pwshExe @stopArgs) | Out-String
+      if ($LASTEXITCODE -ne 0 -or ([string](($claudeStopOut1 | ConvertFrom-Json).decision) -ne 'block')) {
+        throw "stop-quality-gate failed to block missing review in Claude JSONL transcript."
+      }
+
+      # Append Claude Agent code-reviewer call and verify Stop allows ({}).
+      $claudeRevLine = (@{
+        type    = 'assistant'
+        message = @{
+          role    = 'assistant'
+          content = @(
+            @{ type = 'tool_use'; name = 'Agent'; input = @{ subagent_type = 'code-reviewer' } }
+          )
+        }
+      } | ConvertTo-Json -Compress -Depth 8)
+      [System.IO.File]::AppendAllLines($tempTranscript, [string[]]@($claudeRevLine), (New-Object System.Text.UTF8Encoding($false)))
+      $claudeStopOut2 = ($claudeStopPayload | & $pwshExe @stopArgs) | Out-String
+      if ($LASTEXITCODE -ne 0 -or $claudeStopOut2.Trim() -ne '{}') {
+        throw "stop-quality-gate failed to allow Claude JSONL transcript after Agent review: $claudeStopOut2"
+      }
+
+      # Self-test Codex rollout JSONL schema (event_msg + response_item custom_tool_call apply_patch).
+      $codexLines = @(
+        (@{ type = 'event_msg'; payload = @{ type = 'user_message'; message = 'patch rust test' } } | ConvertTo-Json -Compress -Depth 8),
+        (@{ type = 'response_item'; payload = @{ type = 'function_call'; name = 'mcp__graphify__graph_stats'; arguments = '{}' } } | ConvertTo-Json -Compress -Depth 8),
+        (@{ type = 'response_item'; payload = @{ type = 'function_call'; name = 'mcp__serena__get_symbols_overview'; arguments = '{"relative_path":"server/tests/integration_api.rs"}' } } | ConvertTo-Json -Compress -Depth 8),
+        (@{ type = 'response_item'; payload = @{ type = 'custom_tool_call'; name = 'apply_patch'; input = "*** Begin Patch`n*** Update File: server/tests/integration_api.rs`n@@`n*** End Patch" } } | ConvertTo-Json -Compress -Depth 8)
+      )
+      [System.IO.File]::WriteAllLines($tempTranscript, $codexLines, (New-Object System.Text.UTF8Encoding($false)))
+      $codexStopPayload = (@{
+        session_id           = 'codex-tx'
+        transcript_path      = $tempTranscript
+        stop_hook_active     = $false
+        testBypassDiskStamps = $true
+      } | ConvertTo-Json -Compress)
+      $codexStopOut = ($codexStopPayload | & $pwshExe @stopArgs) | Out-String
+      $codexStopObj = $codexStopOut | ConvertFrom-Json
+      if ($LASTEXITCODE -ne 0 -or ([string]$codexStopObj.decision -ne 'block') -or ([string]$codexStopObj.reason -notmatch 'review')) {
+        throw "stop-quality-gate failed to enforce review on server/tests apply_patch in Codex JSONL transcript."
       }
     } finally {
       if (Test-Path -LiteralPath $tempTranscript -PathType Leaf) {

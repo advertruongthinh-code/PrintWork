@@ -13,14 +13,14 @@ function Assert-That([bool]$condition, [string]$message) {
   if (-not $condition) { throw $message }
 }
 
-function Invoke-Handoff([string]$action, [hashtable]$body = @{}, [switch]$Fails) {
+function Invoke-Handoff([string]$action, [hashtable]$body = @{}, [switch]$Fails, [string]$TaskName = 'test-relay') {
   $json = $body | ConvertTo-Json -Depth 10 -Compress
-  $response = $json | & $pwsh -NoProfile -File $script $action -Task 'test-relay' -Root $fixture 2>&1
+  $response = $json | & $pwsh -NoProfile -File $script $action -Task $TaskName -Root $fixture 2>&1
   if ($Fails) {
-    Assert-That ($LASTEXITCODE -ne 0) "$action unexpectedly passed"
+    Assert-That ($LASTEXITCODE -ne 0) "$action ($TaskName) unexpectedly passed"
     return
   }
-  if ($LASTEXITCODE -ne 0) { throw "$action failed: $response" }
+  if ($LASTEXITCODE -ne 0) { throw "$action ($TaskName) failed: $response" }
   return ($response | Out-String | ConvertFrom-Json)
 }
 
@@ -153,6 +153,95 @@ try {
 
   $crossShellOut = ('{"session_id":"smoke"}' | & $pwsh -NoProfile -ExecutionPolicy Bypass -Command "& (Join-Path (git rev-parse --show-toplevel) 'scripts/tooling/handoff-hook.ps1') -Provider codex -Event SessionStart" 2>&1) | Out-String
   Assert-That ($LASTEXITCODE -eq 0 -and $crossShellOut -match 'codex:smoke') 'Cross-shell hook invocation must pass stdin JSON cleanly'
+
+  # Test substantive content enforcement (reject lazy placeholders like "ok" / "done").
+  $lazyBody = @{
+    expected_revision = 0
+    agent = 'gemini:lazy'
+    recipient = ''
+    state = 'working'
+    reason = 'start'
+    goal = 'Review fixture'
+    scope = 'Only fixture.md'
+    paths = @('other.md')
+    done = 'done'
+    next = 'Run round 8'
+    verification = @(@{ command = 'fixture check'; result = 'pass'; evidence = '' })
+    blocker = ''
+    approval = ''
+  }
+  Set-Content -LiteralPath (Join-Path $fixture 'other.md') -Value 'Other content'
+  Invoke-Handoff Save $lazyBody -Fails -TaskName 'lazy-task'
+
+  # Test Level 1 / sensitive-zone enforcement (Notion/owner_direct + approved SITEMAP spec + approval + collision guard).
+  New-Item -ItemType Directory -Force -Path (Join-Path $fixture 'docs/designs') | Out-Null
+  New-Item -ItemType Directory -Force -Path (Join-Path $fixture 'server/src') | Out-Null
+  Set-Content -LiteralPath (Join-Path $fixture 'docs/designs/auth-spec.md') -Value '# Approved Auth Spec'
+  Set-Content -LiteralPath (Join-Path $fixture 'docs/designs/draft-spec.md') -Value '# Draft Spec'
+  Set-Content -LiteralPath (Join-Path $fixture 'docs/designs/SITEMAP.md') -Value @"
+| Design | Status | Date | Note |
+| --- | --- | --- | --- |
+| [auth-spec.md](auth-spec.md) | approved | 2026-11-27 | Approved spec |
+| [draft-spec.md](draft-spec.md) | draft | 2026-11-27 | Unapproved draft |
+"@
+  Set-Content -LiteralPath (Join-Path $fixture 'server/src/auth.rs') -Value '// auth'
+  Set-Content -LiteralPath (Join-Path $fixture 'server/src/krb5_shim.c') -Value '// krb5'
+
+  $sensBase = @{
+    expected_revision = 0
+    agent = 'gemini:sec1'
+    recipient = ''
+    state = 'working'
+    reason = 'start'
+    goal = 'Harden Kerberos session check'
+    scope = 'Only server/src/auth.rs'
+    paths = @('server/src/auth.rs')
+    done = 'Surveyed auth module symbols'
+    next = 'Update token validation and run verify'
+    verification = @(@{ command = 'cargo test'; result = 'not_run'; evidence = '' })
+    blocker = ''
+    approval = ''
+  }
+  # Fails without task_source / design_spec / approval
+  Invoke-Handoff Save $sensBase -Fails -TaskName 'sec-auth-1'
+
+  # Fails with unapproved draft spec
+  $unapproved = $sensBase.Clone()
+  $unapproved.task_source = 'notion:40733284-9a0e-8142-a87f-f9523097f451:doing:alice'
+  $unapproved.design_spec = 'docs/designs/draft-spec.md'
+  $unapproved.approval = 'Owner approved plan in session'
+  Invoke-Handoff Save $unapproved -Fails -TaskName 'sec-auth-1'
+
+  # Passes with valid Notion doing source + approved spec + substantive approval
+  $validSens = $unapproved.Clone()
+  $validSens.design_spec = 'docs/designs/auth-spec.md'
+  $savedSens = Invoke-Handoff Save $validSens -TaskName 'sec-auth-1'
+  Assert-That ($savedSens.checkpoint.task_source -match '^notion:') 'Sensitive task must persist task_source'
+
+  # Blocks another agent trying to work concurrently in the same sensitive zone ('auth'), even on a different file!
+  $collidingSens = @{
+    expected_revision = 0
+    agent = 'codex:sec2'
+    recipient = ''
+    state = 'working'
+    reason = 'start'
+    task_source = 'owner_direct:urgent hotfix'
+    design_spec = 'docs/designs/auth-spec.md'
+    goal = 'Touch krb5 shim concurrently'
+    scope = 'Only server/src/krb5_shim.c'
+    paths = @('server/src/krb5_shim.c')
+    done = 'Checked krb5 shim symbols'
+    next = 'Patch shim and test'
+    verification = @(@{ command = 'cargo test'; result = 'not_run'; evidence = '' })
+    blocker = ''
+    approval = 'Owner approved hotfix in chat'
+  }
+  Invoke-Handoff Save $collidingSens -Fails -TaskName 'sec-auth-2'
+
+  # Dirty sensitive file not covered by a fresh checkpoint blocks Stop hook.
+  Set-Content -LiteralPath (Join-Path $fixture 'server/src/krb5_shim.c') -Value '// modified without checkpoint'
+  $dirtyStop = Invoke-Hook gemini Stop @{ conversationId = 'unregistered'; executionNum = 1 } | ConvertFrom-Json
+  Assert-That ($dirtyStop.decision -eq 'continue' -and $dirtyStop.reason -match 'level1-dirty-workspace') 'Uncovered dirty sensitive file must block Stop'
 
   Write-Output 'PASS handoff lifecycle, quota thresholds, and recovery'
 } finally {

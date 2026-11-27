@@ -1,8 +1,18 @@
 #!/bin/sh
-# Run fast repo hygiene gate before pushing to remote.
+# Run fast repo hygiene gate before pushing to remote. Requires PowerShell 7+ (pwsh).
+PWSH_BIN=""
 if command -v pwsh >/dev/null 2>&1; then
-  pwsh -NoProfile -File scripts/tooling/verify.ps1 -Scope Repo || exit 1
-elif command -v powershell >/dev/null 2>&1; then
-  powershell -NoProfile -ExecutionPolicy Bypass -File scripts/tooling/verify.ps1 -Scope Repo || exit 1
+  PWSH_BIN="pwsh"
+elif [ -x "/c/Program Files/PowerShell/7/pwsh.exe" ]; then
+  PWSH_BIN="/c/Program Files/PowerShell/7/pwsh.exe"
+elif [ -x "/mnt/c/Program Files/PowerShell/7/pwsh.exe" ]; then
+  PWSH_BIN="/mnt/c/Program Files/PowerShell/7/pwsh.exe"
 fi
+
+if [ -z "$PWSH_BIN" ]; then
+  echo "Error: PowerShell 7 (pwsh) is required to run pre-push verification." >&2
+  exit 1
+fi
+
+"$PWSH_BIN" -NoProfile -File scripts/tooling/verify.ps1 -Scope Repo || exit 1
 exit 0
