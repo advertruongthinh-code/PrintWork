@@ -120,6 +120,77 @@ impl Db {
         )?;
         Ok(changed)
     }
+
+    #[allow(clippy::type_complexity)]
+    pub fn batch_revoke_sessions(
+        &self,
+        session_ids: &[i64],
+        actor_username: &str,
+    ) -> Result<
+        (
+            Vec<BatchRevokeSessionOutcome>,
+            Vec<BatchRevokeSessionFailed>,
+            Vec<i64>,
+        ),
+        AppError,
+    > {
+        let now = now_ms();
+        let mut conn = self.lock()?;
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let mut succeeded = Vec::new();
+        let mut failed = Vec::new();
+        let mut newly_revoked = Vec::new();
+
+        for &session_id in session_ids {
+            let existing: Option<Option<i64>> = tx
+                .query_row(
+                    "SELECT revoked_at FROM sessions WHERE id = ?1",
+                    params![session_id],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            match existing {
+                None => {
+                    failed.push(BatchRevokeSessionFailed {
+                        session_id,
+                        status_code: 404,
+                    });
+                }
+                Some(Some(_)) => {
+                    succeeded.push(BatchRevokeSessionOutcome {
+                        session_id,
+                        outcome: "already_revoked",
+                    });
+                }
+                Some(None) => {
+                    tx.execute(
+                        "UPDATE sessions SET revoked_at = ?1, revoked_by = ?2 WHERE id = ?3 AND revoked_at IS NULL",
+                        params![now, actor_username, session_id],
+                    )?;
+                    succeeded.push(BatchRevokeSessionOutcome {
+                        session_id,
+                        outcome: "revoked",
+                    });
+                    newly_revoked.push(session_id);
+                }
+            }
+        }
+
+        tx.commit()?;
+        Ok((succeeded, failed, newly_revoked))
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct BatchRevokeSessionOutcome {
+    pub session_id: i64,
+    pub outcome: &'static str,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct BatchRevokeSessionFailed {
+    pub session_id: i64,
+    pub status_code: u16,
 }
 
 fn map_session_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<SessionRecord> {

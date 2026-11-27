@@ -175,6 +175,18 @@ pub(super) fn verify_deployment_header(
     Ok(())
 }
 
+pub(super) fn require_deployment_header(
+    headers: &HeaderMap,
+    deployment_id: Uuid,
+) -> Result<(), AppError> {
+    if headers.get("X-PrintWork-Deployment-Id").is_none() {
+        return Err(AppError::validation(
+            "Missing required X-PrintWork-Deployment-Id header",
+        ));
+    }
+    verify_deployment_header(headers, deployment_id)
+}
+
 pub fn build_router(state: AppState) -> Router {
     let api = Router::new()
         .route("/api/health", get(system::health))
@@ -201,6 +213,42 @@ pub fn build_router(state: AppState) -> Router {
             get(orders::list_orders).post(orders::create_manual_order),
         )
         .route("/api/orders/batch-draft", post(orders::create_batch_draft))
+        .route(
+            "/api/orders/batch/publish",
+            post(orders::batch_publish_orders),
+        )
+        .route(
+            "/api/orders/batch/complete",
+            post(orders::batch_complete_orders),
+        )
+        .route(
+            "/api/orders/batch/reopen",
+            post(orders::batch_reopen_orders),
+        )
+        .route(
+            "/api/orders/batch/cancel",
+            post(orders::batch_cancel_orders),
+        )
+        .route(
+            "/api/orders/batch/delete-drafts",
+            post(orders::batch_delete_draft_orders),
+        )
+        .route(
+            "/api/orders/batch/soft-delete",
+            post(orders::batch_soft_delete_orders),
+        )
+        .route(
+            "/api/orders/batch/duplicate",
+            post(orders::batch_duplicate_orders),
+        )
+        .route(
+            "/api/orders/batch/change-printer",
+            post(orders::batch_change_printer_orders),
+        )
+        .route(
+            "/api/orders/batch/patch-fields",
+            post(orders::batch_patch_order_fields),
+        )
         .route(
             "/api/orders/{id}",
             get(orders::get_order)
@@ -258,6 +306,10 @@ pub fn build_router(state: AppState) -> Router {
         .route(
             "/api/admin/sessions/{id}/revoke",
             post(catalogs::revoke_session),
+        )
+        .route(
+            "/api/admin/sessions/batch-revoke",
+            post(catalogs::batch_revoke_sessions),
         );
 
     api.layer(middleware::from_fn_with_state(

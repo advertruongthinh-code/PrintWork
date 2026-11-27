@@ -1,18 +1,23 @@
 //! Dropzone, order lifecycle, monthly reports, and XLSX export routes.
 
 use std::collections::{BTreeMap, HashSet};
+use std::time::{Duration, Instant};
 
 use axum::Json;
-use axum::body::Body;
+use axum::body::{Body, Bytes};
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use serde::{Deserialize, Serialize};
 use unicode_normalization::UnicodeNormalization;
+use uuid::Uuid;
 
+use crate::auth::sha256_hex;
 use crate::db::{
-    ChangePrinterInput, CompleteOrderOutcome, DraftInput, MonthlyReportDetail, MonthlyReportsView,
-    OfflineCompleteMeta, OrderDetailRecord, OrderListQuery, OrderPatchInput, OrderRecord,
+    BatchCompleteItem, BatchDuplicateItem, BatchOrderFailed, BatchOrderResponse,
+    BatchOrderSucceeded, BatchPatchFieldsInput, BatchRevisionItem, ChangePrinterInput,
+    CompleteOrderOutcome, DraftInput, MonthlyReportDetail, MonthlyReportsView, OfflineCompleteMeta,
+    OrderAlertEventRecord, OrderDetailRecord, OrderListQuery, OrderPatchInput, OrderRecord,
     SeenResult,
 };
 use crate::domain::{
@@ -21,7 +26,7 @@ use crate::domain::{
 };
 use crate::error::{AppError, ErrorCode, ThumbnailHttpResponse};
 use crate::events::{AlertKind, ServerEvent, ServerEventType};
-use crate::files::{DropzoneFileItem, DropzoneFileState};
+use crate::files::{DropzoneFileItem, DropzoneFileState, inspect_file_identity};
 use crate::nas_probe::DualNasStatus;
 use crate::reports::{ExportLabels, generate_xlsx_to_temp_file, stream_temp_xlsx_response};
 use crate::routes::{AppState, AuthSession};
@@ -93,6 +98,8 @@ fn publish_office_dropzone_changed(state: &AppState) {
     state.events.publish(ServerEvent {
         event_type: ServerEventType::OrdersChanged,
         order_id: None,
+        order_ids: None,
+        event_id: None,
         target_username: None,
         old_performer_username: None,
         session_id: None,
@@ -231,6 +238,12 @@ pub struct OrderListItemResponse {
 pub struct OrderListResponse {
     pub items: Vec<OrderListItemResponse>,
     pub next_cursor: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub alert_events: Option<Vec<OrderAlertEventRecord>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub alert_cursor: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub alert_has_more: Option<bool>,
 }
 
 fn compute_order_thumb_key(state: &AppState, order: &OrderRecord) -> Option<String> {
@@ -276,6 +289,20 @@ pub async fn list_orders(
     auth: AuthSession,
     Query(query): Query<OrderListQuery>,
 ) -> Result<Json<OrderListResponse>, AppError> {
+    let catchup = match (query.alert_after_event_id, query.alert_through_event_id) {
+        (Some(after_id), Some(through_id)) => Some(state.db.list_alert_catchup_events(
+            &auth.scope,
+            after_id,
+            through_id,
+            100,
+        )?),
+        (None, None) => None,
+        _ => {
+            return Err(AppError::validation(
+                "alert_after_event_id and alert_through_event_id must be provided together",
+            ));
+        }
+    };
     let page = state.db.list_orders(&auth.scope, &query)?;
     let items = page
         .items
@@ -292,6 +319,9 @@ pub async fn list_orders(
     Ok(Json(OrderListResponse {
         items,
         next_cursor: page.next_cursor,
+        alert_events: catchup.as_ref().map(|c| c.events.clone()),
+        alert_cursor: catchup.as_ref().and_then(|c| c.alert_cursor),
+        alert_has_more: catchup.as_ref().map(|c| c.has_more),
     }))
 }
 
@@ -377,6 +407,8 @@ pub async fn create_batch_draft(
         state.events.publish(ServerEvent {
             event_type: ServerEventType::OrdersChanged,
             order_id: Some(item.order.id),
+            order_ids: None,
+            event_id: None,
             target_username: item.order.performer_username.clone(),
             old_performer_username: None,
             session_id: None,
@@ -413,6 +445,8 @@ pub async fn create_manual_order(
     state.events.publish(ServerEvent {
         event_type: ServerEventType::OrdersChanged,
         order_id: Some(created.order.id),
+        order_ids: None,
+        event_id: None,
         target_username: created.order.performer_username.clone(),
         old_performer_username: None,
         session_id: None,
@@ -437,6 +471,8 @@ pub async fn duplicate_order(
     state.events.publish(ServerEvent {
         event_type: ServerEventType::OrdersChanged,
         order_id: Some(created.order.id),
+        order_ids: None,
+        event_id: None,
         target_username: created.order.performer_username.clone(),
         old_performer_username: None,
         session_id: None,
@@ -459,10 +495,12 @@ pub async fn patch_order(
     let result = state
         .db
         .patch_order(id, &auth.scope, &auth.display_name, &body)?;
-    if result.detail.order.published_at.is_some() && result.print_spec_changed {
+    if result.detail.order.published_at.is_some() && result.published_data_changed {
         state.events.publish(ServerEvent {
             event_type: ServerEventType::OrdersChanged,
             order_id: Some(id),
+            order_ids: None,
+            event_id: None,
             target_username: result.detail.order.performer_username.clone(),
             old_performer_username: result.old_performer_username,
             session_id: None,
@@ -502,27 +540,54 @@ pub async fn publish_order(
             let orig_name = dz_rel.rsplit('/').next().unwrap_or(&dz_rel);
             let target_rel = build_safe_rel_path(&date_vn, &pre.code, 1, orig_name)?;
 
+            let db_for_intent = state.db.clone();
+            let target_rel_for_intent = target_rel.clone();
             state
                 .files
                 .backend
-                .transfer_dropzone_to_sanxuat(&dz_rel, &target_rel)
+                .transfer_dropzone_with_intent(
+                    &dz_rel,
+                    &target_rel,
+                    Box::new(move |staging_ident| {
+                        db_for_intent.enqueue_pending_recycle(
+                            id,
+                            &target_rel_for_intent,
+                            "publish_intent",
+                            staging_ident.as_deref(),
+                        )?;
+                        Ok(())
+                    }),
+                )
                 .await?;
+            let source_identity = inspect_file_identity(&state.sanxuat_dir, &target_rel)
+                .ok()
+                .flatten();
 
-            match state.db.commit_publish(
+            match state.db.commit_publish_with_identity(
                 id,
                 body.expected_revision,
                 &auth.username,
                 &auth.display_name,
                 &target_rel,
                 Some(&dz_rel),
+                source_identity.as_deref(),
             ) {
                 Ok(d) => d,
                 Err(err) => {
-                    let _ = state
+                    if state
                         .files
                         .backend
                         .move_sanxuat_to_recycle(&target_rel)
-                        .await;
+                        .await
+                        .is_err()
+                    {
+                        let _ = state.db.enqueue_pending_recycle(
+                            id,
+                            &target_rel,
+                            "publish_intent",
+                            source_identity.as_deref(),
+                        );
+                    }
                     return Err(err);
                 }
             }
@@ -532,12 +597,13 @@ pub async fn publish_order(
                 .file_rel_path
                 .clone()
                 .ok_or_else(|| AppError::validation("missing manual file_rel_path"))?;
-            state.db.commit_publish(
+            state.db.commit_publish_with_identity(
                 id,
                 body.expected_revision,
                 &auth.username,
                 &auth.display_name,
                 &manual_rel,
+                None,
                 None,
             )?
         }
@@ -549,6 +615,8 @@ pub async fn publish_order(
     state.events.publish(ServerEvent {
         event_type: ServerEventType::OrdersChanged,
         order_id: Some(detail.order.id),
+        order_ids: None,
+        event_id: None,
         target_username: detail.order.performer_username.clone(),
         old_performer_username: None,
         session_id: None,
@@ -588,13 +656,30 @@ pub async fn replace_file(
     let date_vn = vn_date_from_ms(now_ms());
     let target_rel = build_safe_rel_path(&date_vn, &pre.code, next_ver, parsed_dz.file_name())?;
 
+    let db_for_intent = state.db.clone();
+    let target_rel_for_intent = target_rel.clone();
     state
         .files
         .backend
-        .transfer_dropzone_to_sanxuat(parsed_dz.as_str(), &target_rel)
+        .transfer_dropzone_with_intent(
+            parsed_dz.as_str(),
+            &target_rel,
+            Box::new(move |staging_ident| {
+                db_for_intent.enqueue_pending_recycle(
+                    id,
+                    &target_rel_for_intent,
+                    "publish_intent",
+                    staging_ident.as_deref(),
+                )?;
+                Ok(())
+            }),
+        )
         .await?;
+    let source_identity = inspect_file_identity(&state.sanxuat_dir, &target_rel)
+        .ok()
+        .flatten();
 
-    let detail = match state.db.commit_replace_file(
+    let detail = match state.db.commit_replace_file_with_identity(
         id,
         body.expected_revision,
         &auth.username,
@@ -603,14 +688,24 @@ pub async fn replace_file(
         rt.as_deref(),
         &target_rel,
         parsed_dz.as_str(),
+        source_identity.as_deref(),
     ) {
         Ok(d) => d,
         Err(err) => {
-            let _ = state
+            if state
                 .files
                 .backend
                 .move_sanxuat_to_recycle(&target_rel)
-                .await;
+                .await
+                .is_err()
+            {
+                let _ = state.db.enqueue_pending_recycle(
+                    id,
+                    &target_rel,
+                    "publish_intent",
+                    source_identity.as_deref(),
+                );
+            }
             return Err(err);
         }
     };
@@ -618,6 +713,8 @@ pub async fn replace_file(
     state.events.publish(ServerEvent {
         event_type: ServerEventType::OrderUrgentAlert,
         order_id: Some(detail.order.id),
+        order_ids: None,
+        event_id: detail.events.last().map(|e| e.id),
         target_username: detail.order.performer_username.clone(),
         old_performer_username: None,
         session_id: None,
@@ -642,6 +739,8 @@ pub async fn change_printer(
     state.events.publish(ServerEvent {
         event_type: ServerEventType::OrderUrgentAlert,
         order_id: Some(detail.order.id),
+        order_ids: None,
+        event_id: detail.events.last().map(|e| e.id),
         target_username: detail.order.performer_username.clone(),
         old_performer_username: None,
         session_id: None,
@@ -669,6 +768,8 @@ pub async fn mark_seen(
         state.events.publish(ServerEvent {
             event_type: ServerEventType::OrdersChanged,
             order_id: Some(id),
+            order_ids: None,
+            event_id: None,
             target_username: Some(auth.username),
             old_performer_username: None,
             session_id: None,
@@ -725,6 +826,8 @@ pub async fn complete_order(
             state.events.publish(ServerEvent {
                 event_type: ServerEventType::OrdersChanged,
                 order_id: Some(id),
+                order_ids: None,
+                event_id: None,
                 target_username: detail.order.performer_username.clone(),
                 old_performer_username: None,
                 session_id: None,
@@ -743,6 +846,8 @@ pub async fn complete_order(
             state.events.publish(ServerEvent {
                 event_type: ServerEventType::OrderUrgentAlert,
                 order_id: Some(order_id),
+                order_ids: None,
+                event_id: state.db.latest_order_event_id().ok(),
                 target_username: current_performer,
                 old_performer_username: Some(submitting_operator),
                 session_id: None,
@@ -772,6 +877,8 @@ pub async fn reopen_order(
     state.events.publish(ServerEvent {
         event_type: ServerEventType::OrderUrgentAlert,
         order_id: Some(id),
+        order_ids: None,
+        event_id: detail.events.last().map(|e| e.id),
         target_username: detail.order.performer_username.clone(),
         old_performer_username: None,
         session_id: None,
@@ -796,10 +903,9 @@ pub async fn cancel_order(
         body.reason_code,
         body.reason_text,
     )?;
-    for rel_path in &res.recycle_candidates {
-        if let Err(err) = state.files.backend.move_sanxuat_to_recycle(rel_path).await {
-            tracing::warn!(order_id = id, path = %rel_path, error = %err, "failed to move cancelled file to recycle");
-        }
+    if !res.recycle_candidates.is_empty() {
+        let _ = crate::files::run_pending_recycle_pass(&state.db, &state.files, &state.sanxuat_dir)
+            .await;
     }
     state.events.publish(ServerEvent {
         event_type: if res.was_published {
@@ -808,6 +914,12 @@ pub async fn cancel_order(
             ServerEventType::OrdersChanged
         },
         order_id: Some(id),
+        order_ids: None,
+        event_id: if res.was_published {
+            res.detail.events.last().map(|e| e.id)
+        } else {
+            None
+        },
         target_username: res.detail.order.performer_username.clone(),
         old_performer_username: None,
         session_id: None,
@@ -839,6 +951,8 @@ pub async fn soft_delete(
     state.events.publish(ServerEvent {
         event_type: ServerEventType::OrdersChanged,
         order_id: Some(id),
+        order_ids: None,
+        event_id: None,
         target_username: None,
         old_performer_username: None,
         session_id: None,
@@ -871,6 +985,8 @@ pub async fn delete_draft_order(
     state.events.publish(ServerEvent {
         event_type: ServerEventType::OrderDeleted,
         order_id: Some(id),
+        order_ids: None,
+        event_id: None,
         target_username: None,
         old_performer_username: None,
         session_id: None,
@@ -878,6 +994,587 @@ pub async fn delete_draft_order(
         alert_kind: None,
     });
     Ok(StatusCode::OK)
+}
+
+const MAX_ORDER_BATCH_ITEMS: usize = 50;
+const PUBLISH_BATCH_WINDOW: Duration = Duration::from_secs(90);
+
+fn validate_batch_ids<T>(items: &[T], get_id: impl Fn(&T) -> i64) -> Result<(), AppError> {
+    if items.is_empty() || items.len() > MAX_ORDER_BATCH_ITEMS {
+        return Err(AppError::validation(format!(
+            "items must contain 1..={MAX_ORDER_BATCH_ITEMS} entries"
+        )));
+    }
+    let mut seen = HashSet::with_capacity(items.len());
+    for item in items {
+        if !seen.insert(get_id(item)) {
+            return Err(AppError::validation("duplicate order id in batch"));
+        }
+    }
+    Ok(())
+}
+
+fn publish_batch_orders_changed(state: &AppState, succeeded: &[BatchOrderSucceeded]) {
+    if succeeded.is_empty() {
+        return;
+    }
+    let office_ids: Vec<i64> = succeeded.iter().map(|s| s.id).collect();
+    state.events.publish(ServerEvent {
+        event_type: ServerEventType::OrdersChanged,
+        order_id: None,
+        order_ids: Some(office_ids),
+        event_id: None,
+        target_username: None,
+        old_performer_username: None,
+        session_id: None,
+        file_version: None,
+        alert_kind: None,
+    });
+    let mut notified_performers = HashSet::new();
+    for s in succeeded {
+        if !s.was_published {
+            continue;
+        }
+        if let Some(ref p) = s.performer_username
+            && notified_performers.insert(p.clone())
+        {
+            state.events.publish(ServerEvent {
+                event_type: ServerEventType::OrdersChanged,
+                order_id: None,
+                order_ids: None,
+                event_id: None,
+                target_username: Some(p.clone()),
+                old_performer_username: None,
+                session_id: None,
+                file_version: None,
+                alert_kind: None,
+            });
+        }
+        if let Some(ref old_p) = s.old_performer_username
+            && Some(old_p) != s.performer_username.as_ref()
+            && notified_performers.insert(old_p.clone())
+        {
+            state.events.publish(ServerEvent {
+                event_type: ServerEventType::OrdersChanged,
+                order_id: None,
+                order_ids: None,
+                event_id: None,
+                target_username: Some(old_p.clone()),
+                old_performer_username: None,
+                session_id: None,
+                file_version: None,
+                alert_kind: None,
+            });
+        }
+    }
+}
+
+fn build_route_batch_failed(
+    state: &AppState,
+    actor: &crate::domain::ActorScope,
+    id: i64,
+    err: AppError,
+) -> BatchOrderFailed {
+    let conflict =
+        state
+            .db
+            .get_order_for_scope(id, actor)
+            .ok()
+            .map(|cur| crate::db::BatchConflictInfo {
+                current_revision: Some(cur.revision),
+                current_file_version: Some(cur.file_version),
+                current_status: Some(cur.status),
+            });
+    BatchOrderFailed {
+        id,
+        code: None,
+        status_code: err.code.http_status().as_u16(),
+        error_code: err.code,
+        message: err.message,
+        client_op_id: None,
+        conflict,
+        event_id: None,
+        emit_offline_conflict_alert: false,
+        performer_username: None,
+        current_file_version: None,
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct BatchRevisionItemsRequest {
+    pub items: Vec<BatchRevisionItem>,
+    pub reason_code: Option<ReasonCode>,
+    pub reason_text: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct BatchCompleteItemsRequest {
+    pub items: Vec<BatchCompleteItem>,
+    pub reason_code: Option<ReasonCode>,
+    pub reason_text: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct BatchDuplicateItemsRequest {
+    pub batch_op_id: String,
+    pub received_date: Option<String>,
+    pub items: Vec<BatchDuplicateItem>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct BatchChangePrinterRequest {
+    pub printer_id: i64,
+    pub items: Vec<BatchRevisionItem>,
+    pub reason_code: Option<ReasonCode>,
+    pub reason_text: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct BatchPatchFieldsRequest {
+    pub items: Vec<BatchRevisionItem>,
+    #[serde(flatten)]
+    pub fields: BatchPatchFieldsInput,
+}
+
+pub async fn batch_publish_orders(
+    State(state): State<AppState>,
+    auth: AuthSession,
+    headers: HeaderMap,
+    Json(body): Json<BatchRevisionItemsRequest>,
+) -> Result<Json<BatchOrderResponse>, AppError> {
+    auth.require_office()?;
+    crate::routes::require_deployment_header(&headers, state.deployment_id)?;
+    validate_batch_ids(&body.items, |i| i.id)?;
+
+    let started = Instant::now();
+    let mut succeeded = Vec::new();
+    let mut failed = Vec::new();
+    let mut unprocessed = Vec::new();
+
+    for (idx, item) in body.items.iter().enumerate() {
+        if started.elapsed() >= PUBLISH_BATCH_WINDOW {
+            unprocessed.extend(body.items[idx..].iter().map(|i| i.id));
+            break;
+        }
+        let state_cl = state.clone();
+        let actor_username = auth.username.clone();
+        let actor_display = auth.display_name.clone();
+        let item_id = item.id;
+        let expected_rev = item.expected_revision;
+        let spawn_res = tokio::spawn(async move {
+            let _guard = state_cl.files.transfer_lock.lock().await;
+            if started.elapsed() >= PUBLISH_BATCH_WINDOW {
+                return Ok(None);
+            }
+            let pre = state_cl
+                .db
+                .validate_ready_for_publish(item_id, expected_rev)?;
+            match pre.path_source_type {
+                Some(PathSourceType::Dropzone) => {
+                    let dz_rel = pre.dropzone_rel_path.clone().ok_or_else(|| {
+                        AppError::validation("missing dropzone_rel_path on draft order")
+                    })?;
+                    state_cl.files.ensure_dropzone_ready(&dz_rel)?;
+                    let date_vn = vn_date_from_ms(now_ms());
+                    let orig_name = dz_rel.rsplit('/').next().unwrap_or(&dz_rel);
+                    let target_rel = build_safe_rel_path(&date_vn, &pre.code, 1, orig_name)?;
+                    let db_for_intent = state_cl.db.clone();
+                    let target_rel_for_intent = target_rel.clone();
+                    state_cl
+                        .files
+                        .backend
+                        .transfer_dropzone_with_intent(
+                            &dz_rel,
+                            &target_rel,
+                            Box::new(move |staging_ident| {
+                                db_for_intent.enqueue_pending_recycle(
+                                    item_id,
+                                    &target_rel_for_intent,
+                                    "publish_intent",
+                                    staging_ident.as_deref(),
+                                )?;
+                                Ok(())
+                            }),
+                        )
+                        .await?;
+                    let source_identity = inspect_file_identity(&state_cl.sanxuat_dir, &target_rel)
+                        .ok()
+                        .flatten();
+                    match state_cl.db.commit_publish_with_identity(
+                        item_id,
+                        expected_rev,
+                        &actor_username,
+                        &actor_display,
+                        &target_rel,
+                        Some(&dz_rel),
+                        source_identity.as_deref(),
+                    ) {
+                        Ok(d) => Ok(Some(d)),
+                        Err(err) => {
+                            if state_cl
+                                .files
+                                .backend
+                                .move_sanxuat_to_recycle(&target_rel)
+                                .await
+                                .is_err()
+                            {
+                                let _ = state_cl.db.enqueue_pending_recycle(
+                                    item_id,
+                                    &target_rel,
+                                    "publish_intent",
+                                    source_identity.as_deref(),
+                                );
+                            }
+                            Err(err)
+                        }
+                    }
+                }
+                Some(PathSourceType::Manual) => {
+                    let manual_rel = pre
+                        .file_rel_path
+                        .clone()
+                        .ok_or_else(|| AppError::validation("missing manual file_rel_path"))?;
+                    state_cl
+                        .db
+                        .commit_publish_with_identity(
+                            item_id,
+                            expected_rev,
+                            &actor_username,
+                            &actor_display,
+                            &manual_rel,
+                            None,
+                            None,
+                        )
+                        .map(Some)
+                }
+                None => Err(AppError::validation("order has no attached file")),
+            }
+        })
+        .await
+        .map_err(|e| AppError::internal(format!("batch publish task failed: {e}")))?;
+
+        match spawn_res {
+            Ok(Some(detail)) => succeeded.push(BatchOrderSucceeded {
+                id: detail.order.id,
+                code: detail.order.code,
+                revision: detail.order.revision,
+                status: detail.order.status,
+                file_version: detail.order.file_version,
+                source_id: None,
+                client_op_id: None,
+                performer_username: detail.order.performer_username,
+                old_performer_username: None,
+                was_published: true,
+                event_id: None,
+                recycle_candidates: Vec::new(),
+            }),
+            Ok(None) => {
+                unprocessed.extend(body.items[idx..].iter().map(|i| i.id));
+                break;
+            }
+            Err(err) => failed.push(build_route_batch_failed(&state, &auth.scope, item_id, err)),
+        }
+    }
+
+    publish_batch_orders_changed(&state, &succeeded);
+    Ok(Json(BatchOrderResponse {
+        succeeded,
+        failed,
+        unprocessed_ids: if unprocessed.is_empty() {
+            None
+        } else {
+            Some(unprocessed)
+        },
+    }))
+}
+
+pub async fn batch_complete_orders(
+    State(state): State<AppState>,
+    auth: AuthSession,
+    headers: HeaderMap,
+    Json(body): Json<BatchCompleteItemsRequest>,
+) -> Result<Json<BatchOrderResponse>, AppError> {
+    crate::routes::require_deployment_header(&headers, state.deployment_id)?;
+    validate_batch_ids(&body.items, |i| i.id)?;
+    let resp = state.db.batch_complete_orders(
+        &auth.scope,
+        &auth.display_name,
+        &body.items,
+        body.reason_code,
+        body.reason_text,
+        |rel| inspect_source_generation(&state.sanxuat_dir, rel),
+    )?;
+    publish_batch_orders_changed(&state, &resp.succeeded);
+    for fail in &resp.failed {
+        if fail.emit_offline_conflict_alert {
+            state.events.publish(ServerEvent {
+                event_type: ServerEventType::OrderUrgentAlert,
+                order_id: Some(fail.id),
+                order_ids: None,
+                event_id: fail.event_id,
+                target_username: fail.performer_username.clone(),
+                old_performer_username: Some(auth.username.clone()),
+                session_id: None,
+                file_version: fail.current_file_version,
+                alert_kind: Some(AlertKind::OfflineConflict),
+            });
+        }
+    }
+    Ok(Json(resp))
+}
+
+pub async fn batch_reopen_orders(
+    State(state): State<AppState>,
+    auth: AuthSession,
+    headers: HeaderMap,
+    Json(body): Json<BatchRevisionItemsRequest>,
+) -> Result<Json<BatchOrderResponse>, AppError> {
+    auth.require_office()?;
+    crate::routes::require_deployment_header(&headers, state.deployment_id)?;
+    validate_batch_ids(&body.items, |i| i.id)?;
+    let resp = state.db.batch_reopen_orders(
+        &auth.scope,
+        &auth.display_name,
+        &body.items,
+        body.reason_code,
+        body.reason_text,
+    )?;
+    for s in &resp.succeeded {
+        state.events.publish(ServerEvent {
+            event_type: ServerEventType::OrderUrgentAlert,
+            order_id: Some(s.id),
+            order_ids: None,
+            event_id: s.event_id,
+            target_username: s.performer_username.clone(),
+            old_performer_username: None,
+            session_id: None,
+            file_version: Some(s.file_version),
+            alert_kind: Some(AlertKind::OrderReopened),
+        });
+    }
+    Ok(Json(resp))
+}
+
+pub async fn batch_cancel_orders(
+    State(state): State<AppState>,
+    auth: AuthSession,
+    headers: HeaderMap,
+    Json(body): Json<BatchRevisionItemsRequest>,
+) -> Result<Json<BatchOrderResponse>, AppError> {
+    auth.require_office()?;
+    crate::routes::require_deployment_header(&headers, state.deployment_id)?;
+    validate_batch_ids(&body.items, |i| i.id)?;
+    let resp = state.db.batch_cancel_orders(
+        &auth.scope,
+        &auth.display_name,
+        &body.items,
+        body.reason_code,
+        body.reason_text,
+    )?;
+    if resp
+        .succeeded
+        .iter()
+        .any(|s| !s.recycle_candidates.is_empty())
+    {
+        let _ = crate::files::run_pending_recycle_pass(&state.db, &state.files, &state.sanxuat_dir)
+            .await;
+    }
+    let mut draft_cancelled = Vec::new();
+    for s in &resp.succeeded {
+        if s.was_published {
+            state.events.publish(ServerEvent {
+                event_type: ServerEventType::OrderUrgentAlert,
+                order_id: Some(s.id),
+                order_ids: None,
+                event_id: s.event_id,
+                target_username: s.performer_username.clone(),
+                old_performer_username: None,
+                session_id: None,
+                file_version: Some(s.file_version),
+                alert_kind: Some(AlertKind::OrderCancelled),
+            });
+        } else {
+            draft_cancelled.push(s.clone());
+        }
+    }
+    publish_batch_orders_changed(&state, &draft_cancelled);
+    Ok(Json(resp))
+}
+
+pub async fn batch_delete_draft_orders(
+    State(state): State<AppState>,
+    auth: AuthSession,
+    headers: HeaderMap,
+    Json(body): Json<BatchRevisionItemsRequest>,
+) -> Result<Json<BatchOrderResponse>, AppError> {
+    auth.require_office()?;
+    crate::routes::require_deployment_header(&headers, state.deployment_id)?;
+    validate_batch_ids(&body.items, |i| i.id)?;
+    let resp = state
+        .db
+        .batch_delete_draft_orders(&auth.scope, &auth.display_name, &body.items)?;
+    let mut deleted_ids = Vec::with_capacity(resp.succeeded.len());
+    for s in &resp.succeeded {
+        state.thumbs.evict_order_thumbnails(s.id);
+        deleted_ids.push(s.id);
+    }
+    if !deleted_ids.is_empty() {
+        state.events.publish(ServerEvent {
+            event_type: ServerEventType::OrderDeleted,
+            order_id: None,
+            order_ids: Some(deleted_ids),
+            event_id: None,
+            target_username: None,
+            old_performer_username: None,
+            session_id: None,
+            file_version: None,
+            alert_kind: None,
+        });
+    }
+    Ok(Json(resp))
+}
+
+pub async fn batch_soft_delete_orders(
+    State(state): State<AppState>,
+    auth: AuthSession,
+    headers: HeaderMap,
+    Json(body): Json<BatchRevisionItemsRequest>,
+) -> Result<Json<BatchOrderResponse>, AppError> {
+    auth.require_office()?;
+    crate::routes::require_deployment_header(&headers, state.deployment_id)?;
+    validate_batch_ids(&body.items, |i| i.id)?;
+    let resp = state.db.batch_soft_delete_orders(
+        &auth.scope,
+        &auth.display_name,
+        &body.items,
+        body.reason_code,
+        body.reason_text,
+    )?;
+    if !resp.succeeded.is_empty() {
+        let deleted_ids: Vec<i64> = resp.succeeded.iter().map(|s| s.id).collect();
+        state.events.publish(ServerEvent {
+            event_type: ServerEventType::OrderDeleted,
+            order_id: None,
+            order_ids: Some(deleted_ids),
+            event_id: None,
+            target_username: None,
+            old_performer_username: None,
+            session_id: None,
+            file_version: None,
+            alert_kind: None,
+        });
+        publish_batch_orders_changed(&state, &resp.succeeded);
+    }
+    Ok(Json(resp))
+}
+
+pub async fn batch_duplicate_orders(
+    State(state): State<AppState>,
+    auth: AuthSession,
+    headers: HeaderMap,
+    body_bytes: Bytes,
+) -> Result<Json<BatchOrderResponse>, AppError> {
+    auth.require_office()?;
+    crate::routes::require_deployment_header(&headers, state.deployment_id)?;
+    let payload_sha = sha256_hex(&body_bytes);
+    let req: BatchDuplicateItemsRequest = serde_json::from_slice(&body_bytes)
+        .map_err(|e| AppError::validation(format!("invalid JSON body: {e}")))?;
+    if Uuid::parse_str(req.batch_op_id.trim()).is_err() {
+        return Err(AppError::validation("batch_op_id must be a valid UUID"));
+    }
+    validate_batch_ids(&req.items, |i| i.id)?;
+    let mut op_ids = HashSet::with_capacity(req.items.len());
+    for item in &req.items {
+        let trimmed = item.client_op_id.trim();
+        if Uuid::parse_str(trimmed).is_err() || !op_ids.insert(trimmed.to_string()) {
+            return Err(AppError::validation(
+                "each item client_op_id must be a unique valid UUID",
+            ));
+        }
+    }
+    let (resp, replayed) = state.db.batch_duplicate_orders(
+        &state.deployment_id.to_string(),
+        &auth.scope,
+        &auth.display_name,
+        req.batch_op_id.trim(),
+        &payload_sha,
+        req.received_date.as_deref(),
+        &req.items,
+    )?;
+    if !replayed && !resp.succeeded.is_empty() {
+        let new_ids: Vec<i64> = resp.succeeded.iter().map(|s| s.id).collect();
+        state.events.publish(ServerEvent {
+            event_type: ServerEventType::OrdersChanged,
+            order_id: None,
+            order_ids: Some(new_ids),
+            event_id: None,
+            target_username: None,
+            old_performer_username: None,
+            session_id: None,
+            file_version: None,
+            alert_kind: None,
+        });
+    }
+    Ok(Json(resp))
+}
+
+pub async fn batch_change_printer_orders(
+    State(state): State<AppState>,
+    auth: AuthSession,
+    headers: HeaderMap,
+    Json(body): Json<BatchChangePrinterRequest>,
+) -> Result<Json<BatchOrderResponse>, AppError> {
+    auth.require_office()?;
+    crate::routes::require_deployment_header(&headers, state.deployment_id)?;
+    validate_batch_ids(&body.items, |i| i.id)?;
+    let resp = state.db.batch_change_printer_orders(
+        &auth.scope,
+        &auth.display_name,
+        body.printer_id,
+        &body.items,
+        body.reason_code,
+        body.reason_text,
+        |rel| state.files.exists_on_sanxuat(rel),
+    )?;
+    let mut draft_changed = Vec::new();
+    for s in &resp.succeeded {
+        if s.was_published {
+            state.events.publish(ServerEvent {
+                event_type: ServerEventType::OrderUrgentAlert,
+                order_id: Some(s.id),
+                order_ids: None,
+                event_id: s.event_id,
+                target_username: s.performer_username.clone(),
+                old_performer_username: None,
+                session_id: None,
+                file_version: Some(s.file_version),
+                alert_kind: Some(AlertKind::PrinterChanged),
+            });
+        } else {
+            draft_changed.push(s.clone());
+        }
+    }
+    publish_batch_orders_changed(&state, &draft_changed);
+    Ok(Json(resp))
+}
+
+pub async fn batch_patch_order_fields(
+    State(state): State<AppState>,
+    auth: AuthSession,
+    headers: HeaderMap,
+    Json(body): Json<BatchPatchFieldsRequest>,
+) -> Result<Json<BatchOrderResponse>, AppError> {
+    auth.require_office()?;
+    crate::routes::require_deployment_header(&headers, state.deployment_id)?;
+    validate_batch_ids(&body.items, |i| i.id)?;
+    let resp = state.db.batch_patch_order_fields(
+        &auth.scope,
+        &auth.display_name,
+        &body.items,
+        &body.fields,
+    )?;
+    publish_batch_orders_changed(&state, &resp.succeeded);
+    Ok(Json(resp))
 }
 
 #[derive(Debug, Default, Deserialize)]

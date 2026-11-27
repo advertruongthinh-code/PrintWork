@@ -15,7 +15,7 @@ use printwork_server::domain::now_ms;
 use printwork_server::events::EventHub;
 use printwork_server::files::{
     FileBackend, FileService, cleanup_stale_data_tmp, run_old_version_recycle_pass,
-    run_pending_dropzone_cleanup, run_retention_recycle_pass,
+    run_pending_dropzone_cleanup, run_pending_recycle_pass, run_retention_recycle_pass,
 };
 use printwork_server::nas_probe::{NasProbeState, WorkshopProbeClient};
 use printwork_server::routes::{AppState, build_router};
@@ -37,7 +37,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     std::fs::create_dir_all(&tmp_dir)?;
     let cleaned_data_tmp = cleanup_stale_data_tmp(&tmp_dir, Duration::from_secs(0))?;
 
-    let db = Db::open(&cfg.data_dir.join("printwork.db"))?;
+    let db = Db::open_with_deployment(&cfg.data_dir.join("printwork.db"), cfg.deployment_id)?;
     if let Err(err) = read_release_manifest(&cfg.updates_dir) {
         tracing::warn!(error = %err, "release manifest invalid or missing; server starting in degraded mode");
     }
@@ -107,11 +107,13 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     ));
 
     let cleaned_dz = run_pending_dropzone_cleanup(&db, &files).await?;
+    let cleaned_pending_recycle = run_pending_recycle_pass(&db, &files, &cfg.sanxuat_dir).await?;
     let cleaned_tmp = files
         .backend
         .cleanup_stale_tmp_files(Duration::from_secs(3600))?;
     tracing::info!(
         cleaned_dz,
+        cleaned_pending_recycle,
         cleaned_tmp,
         cleaned_data_tmp,
         "startup cleanup completed"
@@ -130,6 +132,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         files.clone(),
         nas_probe.clone(),
         probe_client,
+        cfg.sanxuat_dir.clone(),
         cfg.nas_probe_interval_secs,
         cfg.v_cleanup_buffer_secs,
     );
@@ -205,6 +208,7 @@ fn spawn_background_tasks(
     files: Arc<FileService>,
     nas_probe: Arc<NasProbeState>,
     probe_client: Arc<dyn WorkshopProbeClient>,
+    sanxuat_dir: std::path::PathBuf,
     probe_interval_secs: u64,
     v_cleanup_buffer_secs: u64,
 ) {
@@ -259,6 +263,9 @@ fn spawn_background_tasks(
         let mut tick = tokio::time::interval(Duration::from_secs(3600));
         loop {
             tick.tick().await;
+            if let Err(err) = run_pending_recycle_pass(&db, &files, &sanxuat_dir).await {
+                tracing::warn!(error = %err, "pending recycle pass failed");
+            }
             if let Err(err) = run_retention_recycle_pass(&db, &files).await {
                 tracing::warn!(error = %err, "retention recycle pass failed");
             }

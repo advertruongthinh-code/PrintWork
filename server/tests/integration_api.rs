@@ -179,6 +179,7 @@ struct TestHarness {
     nas_probe: Arc<NasProbeState>,
     workshop_probe: Arc<MockWorkshopProbe>,
     events: EventHub,
+    deployment_id: uuid::Uuid,
     router: Router,
 }
 
@@ -214,7 +215,11 @@ impl TestHarness {
         must(std::fs::create_dir_all(&updates_dir), "mkdir updates");
         must(std::fs::create_dir_all(&tmp_dir), "mkdir tmp");
 
-        let db = must(Db::open(&root.path().join("printwork.db")), "db open");
+        let deployment_id = uuid::Uuid::new_v4();
+        let db = must(
+            Db::open_with_deployment(&root.path().join("printwork.db"), deployment_id),
+            "db open",
+        );
         let backend = Arc::new(LocalTestFileBackend::new(
             dropzone_dir.clone(),
             sanxuat_dir.clone(),
@@ -242,7 +247,7 @@ impl TestHarness {
             thumbs: Arc::new(printwork_server::thumbs::ThumbnailService::disabled()),
             fallback_min_supported_version: "1.0.0-rc.1".to_string(),
             server_version: "1.0.0-rc.1".to_string(),
-            deployment_id: uuid::Uuid::new_v4(),
+            deployment_id,
             ad_ldap_configured: false,
             ad_realm: "FIXTURE.LOCAL".to_string(),
             trusted_proxy_ips: Arc::new(vec![
@@ -264,8 +269,48 @@ impl TestHarness {
             nas_probe,
             workshop_probe,
             events,
+            deployment_id,
             router,
         }
+    }
+
+    async fn call_batch(
+        &self,
+        method: &str,
+        path: &str,
+        token: &str,
+        dep_header: Option<&str>,
+        body: Value,
+    ) -> (StatusCode, Value) {
+        let mut builder = Request::builder()
+            .method(method)
+            .uri(path)
+            .header(header::AUTHORIZATION, format!("Bearer {token}"))
+            .header("X-PrintWork-Client-Version", "1.0.0")
+            .header("X-PrintWork-Device-Id", "PC-TEST-01")
+            .header(header::CONTENT_TYPE, "application/json");
+        if let Some(dep) = dep_header {
+            builder = builder.header("X-PrintWork-Deployment-Id", dep);
+        }
+        let req = must(
+            builder.body(Body::from(body.to_string())),
+            "build batch request",
+        );
+        let resp = must(self.router.clone().oneshot(req).await, "oneshot");
+        let status = resp.status();
+        let bytes = must(resp.into_body().collect().await, "collect").to_bytes();
+        let val = if bytes.is_empty() {
+            Value::Null
+        } else {
+            must(
+                serde_json::from_slice(&bytes),
+                &format!(
+                    "parse json ({method} {path} -> {status}): {}",
+                    String::from_utf8_lossy(&bytes)
+                ),
+            )
+        };
+        (status, val)
     }
 
     fn seed_catalogs(&self) -> (i64, i64, i64, i64) {
@@ -2030,9 +2075,18 @@ async fn real_tcp_server_health_login_and_dispatch_roundtrip() {
     );
     assert!(must(published, "publish response deadline").starts_with("HTTP/1.1 200 "));
     assert_eq!(dispatch["type"], "orders_changed");
-    assert_eq!(dispatch["order_id"], order_id);
-    assert_eq!(dispatch["target_username"], "in01");
-    assert_eq!(dispatch["file_version"], 1);
+    assert!(
+        dispatch["order_id"].is_null(),
+        "operator orders_changed must strip order_id"
+    );
+    assert!(
+        dispatch["target_username"].is_null(),
+        "operator orders_changed must strip target_username"
+    );
+    assert!(
+        dispatch["file_version"].is_null(),
+        "operator orders_changed must strip file_version"
+    );
     eprintln!(
         "fixture_dispatch_ms={:.3}",
         dispatch_elapsed.as_secs_f64() * 1_000.0
@@ -2730,7 +2784,7 @@ async fn wave3_thumbnails_routes_cache_eviction_and_batch_100_limit() {
         thumbs: thumbs.clone(),
         fallback_min_supported_version: "1.0.0-rc.1".to_string(),
         server_version: "1.0.0-rc.1".to_string(),
-        deployment_id: uuid::Uuid::new_v4(),
+        deployment_id: uuid::Uuid::from_u128(1),
         ad_ldap_configured: false,
         ad_realm: "FIXTURE.LOCAL".to_string(),
         trusted_proxy_ips: Arc::new(vec![IpAddr::V4(Ipv4Addr::LOCALHOST)]),
@@ -2749,6 +2803,7 @@ async fn wave3_thumbnails_routes_cache_eviction_and_batch_100_limit() {
         nas_probe,
         workshop_probe: Arc::new(MockWorkshopProbe::new()),
         events,
+        deployment_id: uuid::Uuid::from_u128(1),
         router,
     };
 
@@ -3000,4 +3055,623 @@ async fn wave3_thumbnails_routes_cache_eviction_and_batch_100_limit() {
         )
         .await;
     assert_eq!(st_order_ok, StatusCode::CREATED);
+}
+
+#[tokio::test]
+async fn wave5_deployment_identity_batch_apis_and_alert_catchup() {
+    let h = TestHarness::new(0);
+    let (p1, p2, m1, m2) = h.seed_catalogs();
+    let pp1 = must(h.db.create_post_process("Can mang", 1), "pp1");
+    let pp2 = must(h.db.create_post_process("Cat thanh pham", 2), "pp2");
+    let boss = h.login("boss").await;
+    let coord = h.login("coord1").await;
+    let in01 = h.login("in01").await;
+    let in02 = h.login("in02").await;
+    let dep = h.deployment_id.to_string();
+
+    // 1. Db::open_with_deployment rejects mismatched deployment_identity on existing DB
+    let mismatched_dep = uuid::Uuid::new_v4();
+    let mismatch_open =
+        Db::open_with_deployment(&h._root.path().join("printwork.db"), mismatched_dep);
+    assert!(mismatch_open.is_err());
+
+    // 2. X-PrintWork-Deployment-Id missing -> 400; mismatch -> 409 deployment_mismatch
+    let (st_missing_hdr, _) = h
+        .call_batch(
+            "POST",
+            "/api/orders/batch/publish",
+            &coord,
+            None,
+            json!({ "items": [{ "id": 1, "expected_revision": 1 }] }),
+        )
+        .await;
+    assert_eq!(st_missing_hdr, StatusCode::BAD_REQUEST);
+
+    let (st_bad_hdr, bad_hdr_json) = h
+        .call_batch(
+            "POST",
+            "/api/orders/batch/publish",
+            &coord,
+            Some(&mismatched_dep.to_string()),
+            json!({ "items": [{ "id": 1, "expected_revision": 1 }] }),
+        )
+        .await;
+    assert_eq!(st_bad_hdr, StatusCode::CONFLICT);
+    assert_eq!(bad_hdr_json["error_code"], "deployment_mismatch");
+
+    // 3. Stage 2 Dropzone files + 1 Manual file, create drafts
+    let dz1 = "2026/b1.tif";
+    let dz2 = "2026/b2.tif";
+    let manual_rel = "CustomFolder/manual_b3.tif";
+    must(
+        std::fs::create_dir_all(h.dropzone_dir.join("2026")),
+        "mkdir dz",
+    );
+    must(
+        std::fs::create_dir_all(h.sanxuat_dir.join("CustomFolder")),
+        "mkdir manual",
+    );
+    must(
+        std::fs::write(h.dropzone_dir.join(dz1), b"DZ1"),
+        "write dz1",
+    );
+    must(
+        std::fs::write(h.dropzone_dir.join(dz2), b"DZ2"),
+        "write dz2",
+    );
+    must(
+        std::fs::write(h.sanxuat_dir.join(manual_rel), b"MANUAL3"),
+        "write manual",
+    );
+    let (st_stage, _) = h
+        .call_json(
+            "POST",
+            "/api/dropzone/files",
+            Some(&coord),
+            Some(json!({ "rel_paths": [dz1, dz2] })),
+        )
+        .await;
+    assert_eq!(st_stage, StatusCode::OK);
+
+    let (st_bd, bd_json) = h
+        .call_json(
+            "POST",
+            "/api/orders/batch-draft",
+            Some(&coord),
+            Some(json!({
+                "dropzone_rel_paths": [dz1, dz2],
+                "common": {
+                    "customer_name": "Khach Batch",
+                    "performer_username": "in01",
+                    "received_date": "2026-11-27",
+                    "printer_id": p1,
+                    "material_id": m1,
+                    "width_mm": 1000,
+                    "height_mm": 1000,
+                    "quantity": 2
+                }
+            })),
+        )
+        .await;
+    assert_eq!(st_bd, StatusCode::CREATED);
+    let o1_id = must_some(bd_json["items"][0]["order"]["id"].as_i64(), "o1_id");
+    let o1_rev = must_some(bd_json["items"][0]["order"]["revision"].as_i64(), "o1_rev");
+    let o2_id = must_some(bd_json["items"][1]["order"]["id"].as_i64(), "o2_id");
+    let o2_rev = must_some(bd_json["items"][1]["order"]["revision"].as_i64(), "o2_rev");
+
+    let (st_m, m_json) = h
+        .call_json(
+            "POST",
+            "/api/orders",
+            Some(&coord),
+            Some(json!({
+                "customer_name": "Khach Manual",
+                "performer_username": "in01",
+                "received_date": "2026-11-27",
+                "printer_id": p1,
+                "material_id": m1,
+                "width_mm": 1000,
+                "height_mm": 1000,
+                "quantity": 1,
+                "file_rel_path": manual_rel
+            })),
+        )
+        .await;
+    assert_eq!(st_m, StatusCode::CREATED);
+    let o3_id = must_some(m_json["order"]["id"].as_i64(), "o3_id");
+    let o3_rev = must_some(m_json["order"]["revision"].as_i64(), "o3_rev");
+
+    // Create 1 incomplete draft to test partial failure on batch/publish
+    let (st_inc, inc_json) = h
+        .call_json(
+            "POST",
+            "/api/orders",
+            Some(&coord),
+            Some(json!({ "customer_name": "Incomplete Draft" })),
+        )
+        .await;
+    assert_eq!(st_inc, StatusCode::CREATED);
+    let o_inc_id = must_some(inc_json["order"]["id"].as_i64(), "o_inc_id");
+    let o_inc_rev = must_some(inc_json["order"]["revision"].as_i64(), "o_inc_rev");
+
+    // 4. batch/publish (3 succeed, 1 incomplete fails)
+    let (st_pub, pub_json) = h
+        .call_batch(
+            "POST",
+            "/api/orders/batch/publish",
+            &coord,
+            Some(&dep),
+            json!({
+                "items": [
+                    { "id": o1_id, "expected_revision": o1_rev },
+                    { "id": o2_id, "expected_revision": o2_rev },
+                    { "id": o3_id, "expected_revision": o3_rev },
+                    { "id": o_inc_id, "expected_revision": o_inc_rev }
+                ]
+            }),
+        )
+        .await;
+    assert_eq!(st_pub, StatusCode::OK);
+    assert_eq!(pub_json["succeeded"].as_array().map(|a| a.len()), Some(3));
+    assert_eq!(pub_json["failed"].as_array().map(|a| a.len()), Some(1));
+    assert_eq!(pub_json["failed"][0]["id"], o_inc_id);
+    assert_eq!(pub_json["failed"][0]["error_code"], "validation_failed");
+    let o1_rev = must_some(pub_json["succeeded"][0]["revision"].as_i64(), "o1 pub rev");
+    let o2_rev = must_some(pub_json["succeeded"][1]["revision"].as_i64(), "o2 pub rev");
+    let o3_rev = must_some(pub_json["succeeded"][2]["revision"].as_i64(), "o3 pub rev");
+
+    // 5. batch/duplicate with durable receipt replay and 409 batch_payload_mismatch
+    let batch_op_id = uuid::Uuid::new_v4().to_string();
+    let op_dup1 = uuid::Uuid::new_v4().to_string();
+    let op_dup2 = uuid::Uuid::new_v4().to_string();
+    let dup_payload = json!({
+        "batch_op_id": batch_op_id,
+        "received_date": "2026-11-28",
+        "items": [
+            { "id": o1_id, "expected_revision": o1_rev, "client_op_id": op_dup1 },
+            { "id": o_inc_id, "expected_revision": 999, "client_op_id": op_dup2 }
+        ]
+    });
+    let (st_dup1, dup1_json) = h
+        .call_batch(
+            "POST",
+            "/api/orders/batch/duplicate",
+            &coord,
+            Some(&dep),
+            dup_payload.clone(),
+        )
+        .await;
+    assert_eq!(st_dup1, StatusCode::OK);
+    assert_eq!(dup1_json["succeeded"].as_array().map(|a| a.len()), Some(1));
+    assert_eq!(dup1_json["failed"].as_array().map(|a| a.len()), Some(1));
+    assert_eq!(dup1_json["failed"][0]["error_code"], "revision_conflict");
+    let dup_new_id = must_some(dup1_json["succeeded"][0]["id"].as_i64(), "dup_new_id");
+    let dup_new_rev = must_some(
+        dup1_json["succeeded"][0]["revision"].as_i64(),
+        "dup_new_rev",
+    );
+
+    // Replay same batch_op_id + same payload -> exact same response
+    let (st_dup_replay, dup_replay_json) = h
+        .call_batch(
+            "POST",
+            "/api/orders/batch/duplicate",
+            &coord,
+            Some(&dep),
+            dup_payload,
+        )
+        .await;
+    assert_eq!(st_dup_replay, StatusCode::OK);
+    assert_eq!(dup_replay_json, dup1_json);
+
+    // Mutated payload with same batch_op_id -> 409 batch_payload_mismatch
+    let (st_dup_mismatch, dup_mismatch_json) = h
+        .call_batch(
+            "POST",
+            "/api/orders/batch/duplicate",
+            &coord,
+            Some(&dep),
+            json!({
+                "batch_op_id": batch_op_id,
+                "received_date": "2026-11-29",
+                "items": [
+                    { "id": o1_id, "expected_revision": o1_rev, "client_op_id": op_dup1 }
+                ]
+            }),
+        )
+        .await;
+    assert_eq!(st_dup_mismatch, StatusCode::CONFLICT);
+    assert_eq!(dup_mismatch_json["error_code"], "batch_payload_mismatch");
+
+    // 6. batch/patch-fields: draft_only rejects published order, succeeds on drafts, and supports modes
+    let (st_pf_draft, pf_draft_json) = h
+        .call_batch(
+            "POST",
+            "/api/orders/batch/patch-fields",
+            &coord,
+            Some(&dep),
+            json!({
+                "items": [
+                    { "id": dup_new_id, "expected_revision": dup_new_rev },
+                    { "id": o1_id, "expected_revision": o1_rev }
+                ],
+                "draft_only": true,
+                "customer_name": "Khach Da Sua",
+                "material_id": m2,
+                "post_process_ids": [pp1.id],
+                "post_process_mode": "replace",
+                "notes": "Ghi chu 1",
+                "notes_mode": "replace"
+            }),
+        )
+        .await;
+    assert_eq!(st_pf_draft, StatusCode::OK);
+    assert_eq!(
+        pf_draft_json["succeeded"].as_array().map(|a| a.len()),
+        Some(1)
+    );
+    assert_eq!(pf_draft_json["failed"].as_array().map(|a| a.len()), Some(1));
+    assert_eq!(
+        pf_draft_json["failed"][0]["error_code"],
+        "order_immutable_in_status"
+    );
+    let dup_new_rev = must_some(
+        pf_draft_json["succeeded"][0]["revision"].as_i64(),
+        "dup rev2",
+    );
+
+    // Add post_process & append notes on draft
+    let (st_pf_add, pf_add_json) = h
+        .call_batch(
+            "POST",
+            "/api/orders/batch/patch-fields",
+            &coord,
+            Some(&dep),
+            json!({
+                "items": [{ "id": dup_new_id, "expected_revision": dup_new_rev }],
+                "post_process_ids": [pp2.id],
+                "post_process_mode": "add",
+                "notes": "Ghi chu 2",
+                "notes_mode": "append"
+            }),
+        )
+        .await;
+    assert_eq!(st_pf_add, StatusCode::OK);
+    let dup_new_rev = must_some(pf_add_json["succeeded"][0]["revision"].as_i64(), "dup rev3");
+    let (_, dup_detail) = h
+        .call_json(
+            "GET",
+            &format!("/api/orders/{dup_new_id}"),
+            Some(&coord),
+            None,
+        )
+        .await;
+    assert_eq!(dup_detail["post_process_ids"], json!([pp1.id, pp2.id]));
+    assert_eq!(dup_detail["order"]["notes"], "Ghi chu 1\nGhi chu 2");
+
+    // 7. batch/change-printer: compatible material on p2 works for dup_new_id (which has m2)
+    // and fails material_incompatible on o1_id (which has m1)
+    let (st_cp, cp_json) = h
+        .call_batch(
+            "POST",
+            "/api/orders/batch/change-printer",
+            &coord,
+            Some(&dep),
+            json!({
+                "printer_id": p2,
+                "reason_code": "printer_maintenance_switch",
+                "items": [
+                    { "id": dup_new_id, "expected_revision": dup_new_rev },
+                    { "id": o1_id, "expected_revision": o1_rev }
+                ]
+            }),
+        )
+        .await;
+    assert_eq!(st_cp, StatusCode::OK);
+    assert_eq!(cp_json["succeeded"].as_array().map(|a| a.len()), Some(1));
+    assert_eq!(cp_json["failed"].as_array().map(|a| a.len()), Some(1));
+    assert_eq!(cp_json["failed"][0]["error_code"], "material_incompatible");
+    let dup_new_rev = must_some(cp_json["succeeded"][0]["revision"].as_i64(), "dup rev4");
+
+    // 8. batch/complete: online, Manual generation mismatch, offline idempotency + 409 batch_payload_mismatch + offline_complete_conflict
+    let manual_gen = must_some(
+        printwork_server::thumbs::inspect_source_generation(&h.sanxuat_dir, manual_rel)
+            .ok()
+            .flatten(),
+        "manual_gen",
+    );
+    let op_c1 = uuid::Uuid::new_v4().to_string();
+    let op_c3_bad = uuid::Uuid::new_v4().to_string();
+    let (st_comp, comp_json) = h
+        .call_batch(
+            "POST",
+            "/api/orders/batch/complete",
+            &in01,
+            Some(&dep),
+            json!({
+                "items": [
+                    {
+                        "id": o1_id,
+                        "expected_revision": o1_rev,
+                        "expected_file_version": 1,
+                        "client_op_id": op_c1,
+                        "client_completed_at_ms": now_ms()
+                    },
+                    {
+                        "id": o3_id,
+                        "expected_revision": o3_rev,
+                        "expected_file_version": 1,
+                        "expected_file_generation": "wrong-gen",
+                        "client_op_id": op_c3_bad,
+                        "client_completed_at_ms": now_ms()
+                    }
+                ]
+            }),
+        )
+        .await;
+    assert_eq!(st_comp, StatusCode::OK);
+    assert_eq!(comp_json["succeeded"].as_array().map(|a| a.len()), Some(1));
+    assert_eq!(comp_json["failed"].as_array().map(|a| a.len()), Some(1));
+    assert_eq!(
+        comp_json["failed"][0]["error_code"],
+        "offline_complete_conflict"
+    );
+
+    // Re-send op_c1 with mismatched expected_revision -> 409 batch_payload_mismatch
+    let (st_comp_mismatch, comp_mismatch_json) = h
+        .call_batch(
+            "POST",
+            "/api/orders/batch/complete",
+            &in01,
+            Some(&dep),
+            json!({
+                "items": [
+                    {
+                        "id": o1_id,
+                        "expected_revision": o1_rev + 99,
+                        "expected_file_version": 1,
+                        "client_op_id": op_c1,
+                        "client_completed_at_ms": now_ms()
+                    },
+                    {
+                        "id": o3_id,
+                        "expected_revision": o3_rev,
+                        "expected_file_version": 1,
+                        "expected_file_generation": manual_gen
+                    }
+                ]
+            }),
+        )
+        .await;
+    assert_eq!(st_comp_mismatch, StatusCode::OK);
+    assert_eq!(
+        comp_mismatch_json["succeeded"].as_array().map(|a| a.len()),
+        Some(1)
+    );
+    assert_eq!(
+        comp_mismatch_json["failed"].as_array().map(|a| a.len()),
+        Some(1)
+    );
+    assert_eq!(
+        comp_mismatch_json["failed"][0]["error_code"],
+        "batch_payload_mismatch"
+    );
+    let o1_rev = must_some(
+        comp_json["succeeded"][0]["revision"].as_i64(),
+        "o1 done rev",
+    );
+    let o3_rev = must_some(
+        comp_mismatch_json["succeeded"][0]["revision"].as_i64(),
+        "o3 done rev",
+    );
+
+    // Operator in02 cannot complete o2_id (assigned to in01) online -> 403 forbidden_role
+    let (st_other_op, other_op_json) = h
+        .call_batch(
+            "POST",
+            "/api/orders/batch/complete",
+            &in02,
+            Some(&dep),
+            json!({
+                "items": [{ "id": o2_id, "expected_revision": o2_rev, "expected_file_version": 1 }]
+            }),
+        )
+        .await;
+    assert_eq!(st_other_op, StatusCode::OK);
+    assert_eq!(other_op_json["failed"][0]["error_code"], "forbidden_role");
+
+    // 9. batch/reopen: o1_id succeeds, o2_id (still pending) fails
+    let (st_reopen, reopen_json) = h
+        .call_batch(
+            "POST",
+            "/api/orders/batch/reopen",
+            &coord,
+            Some(&dep),
+            json!({
+                "reason_code": "print_defect_reprint",
+                "items": [
+                    { "id": o1_id, "expected_revision": o1_rev },
+                    { "id": o2_id, "expected_revision": o2_rev }
+                ]
+            }),
+        )
+        .await;
+    assert_eq!(st_reopen, StatusCode::OK);
+    assert_eq!(
+        reopen_json["succeeded"].as_array().map(|a| a.len()),
+        Some(1)
+    );
+    assert_eq!(reopen_json["failed"].as_array().map(|a| a.len()), Some(1));
+    assert_eq!(
+        reopen_json["failed"][0]["error_code"],
+        "order_immutable_in_status"
+    );
+    let o1_rev = must_some(
+        reopen_json["succeeded"][0]["revision"].as_i64(),
+        "o1 reopen rev",
+    );
+
+    // 10. batch/cancel: Dropzone file moved to #recycle via pending_recycle_paths, Manual file preserved
+    let (st_cancel, cancel_json) = h
+        .call_batch(
+            "POST",
+            "/api/orders/batch/cancel",
+            &coord,
+            Some(&dep),
+            json!({
+                "reason_code": "customer_cancelled",
+                "items": [
+                    { "id": o1_id, "expected_revision": o1_rev },
+                    { "id": o3_id, "expected_revision": o3_rev }
+                ]
+            }),
+        )
+        .await;
+    assert_eq!(st_cancel, StatusCode::OK);
+    assert_eq!(
+        cancel_json["succeeded"].as_array().map(|a| a.len()),
+        Some(2)
+    );
+    assert!(
+        h.sanxuat_dir.join(manual_rel).exists(),
+        "Manual file must never be recycled on batch/cancel"
+    );
+    let o1_rev = must_some(
+        cancel_json["succeeded"][0]["revision"].as_i64(),
+        "o1 cancel rev",
+    );
+
+    // 11. batch/soft-delete: o1_id (cancelled) succeeds, o2_id (pending) fails
+    let (st_sdel, sdel_json) = h
+        .call_batch(
+            "POST",
+            "/api/orders/batch/soft-delete",
+            &coord,
+            Some(&dep),
+            json!({
+                "reason_code": "customer_cancelled",
+                "items": [
+                    { "id": o1_id, "expected_revision": o1_rev },
+                    { "id": o2_id, "expected_revision": o2_rev }
+                ]
+            }),
+        )
+        .await;
+    assert_eq!(st_sdel, StatusCode::OK);
+    assert_eq!(sdel_json["succeeded"].as_array().map(|a| a.len()), Some(1));
+    assert_eq!(sdel_json["failed"].as_array().map(|a| a.len()), Some(1));
+    assert_eq!(
+        sdel_json["failed"][0]["error_code"],
+        "order_immutable_in_status"
+    );
+
+    // 12. batch/delete-drafts: dup_new_id succeeds, o2_id (published) fails
+    let (st_dd, dd_json) = h
+        .call_batch(
+            "POST",
+            "/api/orders/batch/delete-drafts",
+            &coord,
+            Some(&dep),
+            json!({
+                "items": [
+                    { "id": dup_new_id, "expected_revision": dup_new_rev },
+                    { "id": o2_id, "expected_revision": o2_rev }
+                ]
+            }),
+        )
+        .await;
+    assert_eq!(st_dd, StatusCode::OK);
+    assert_eq!(dd_json["succeeded"].as_array().map(|a| a.len()), Some(1));
+    assert_eq!(dd_json["failed"].as_array().map(|a| a.len()), Some(1));
+    assert_eq!(
+        dd_json["failed"][0]["error_code"],
+        "order_immutable_in_status"
+    );
+
+    // 13. GET /api/orders alert catch-up: Manager sees OfflineConflict + Reopened + Cancelled (on non-deleted),
+    // Operator in01 never sees OfflineConflict
+    let latest_ev = must(h.db.latest_order_event_id(), "latest_ev");
+    let (st_mgr_cu, mgr_cu) = h
+        .call_json(
+            "GET",
+            &format!("/api/orders?alert_after_event_id=0&alert_through_event_id={latest_ev}"),
+            Some(&boss),
+            None,
+        )
+        .await;
+    assert_eq!(st_mgr_cu, StatusCode::OK);
+    let mgr_alerts = must_some(mgr_cu["alert_events"].as_array(), "mgr alert_events");
+    assert!(
+        mgr_alerts
+            .iter()
+            .any(|a| a["alert_kind"] == "offline_conflict"),
+        "manager catch-up must include offline_conflict"
+    );
+    assert!(
+        mgr_alerts
+            .iter()
+            .any(|a| a["alert_kind"] == "order_cancelled"),
+        "manager catch-up must include order_cancelled for o3"
+    );
+
+    let (st_op_cu, op_cu) = h
+        .call_json(
+            "GET",
+            &format!("/api/orders?alert_after_event_id=0&alert_through_event_id={latest_ev}"),
+            Some(&in01),
+            None,
+        )
+        .await;
+    assert_eq!(st_op_cu, StatusCode::OK);
+    let op_alerts = must_some(op_cu["alert_events"].as_array(), "op alert_events");
+    assert!(
+        !op_alerts
+            .iter()
+            .any(|a| a["alert_kind"] == "offline_conflict"),
+        "operator catch-up must never include offline_conflict"
+    );
+
+    // 14. POST /api/admin/sessions/batch-revoke (Manager only, revoked + already_revoked + 404)
+    let sessions = must(h.db.list_sessions(), "list_sessions");
+    let in02_sid = must_some(
+        sessions.iter().find(|s| s.username == "in02").map(|s| s.id),
+        "in02 session",
+    );
+    let (st_br_forbidden, _) = h
+        .call_batch(
+            "POST",
+            "/api/admin/sessions/batch-revoke",
+            &coord,
+            Some(&dep),
+            json!({ "session_ids": [in02_sid] }),
+        )
+        .await;
+    assert_eq!(st_br_forbidden, StatusCode::FORBIDDEN);
+
+    let (st_br1, br1_json) = h
+        .call_batch(
+            "POST",
+            "/api/admin/sessions/batch-revoke",
+            &boss,
+            Some(&dep),
+            json!({ "session_ids": [in02_sid, 999999] }),
+        )
+        .await;
+    assert_eq!(st_br1, StatusCode::OK);
+    assert_eq!(br1_json["succeeded"][0]["session_id"], in02_sid);
+    assert_eq!(br1_json["succeeded"][0]["outcome"], "revoked");
+    assert_eq!(br1_json["failed"][0]["session_id"], 999999);
+    assert_eq!(br1_json["failed"][0]["status_code"], 404);
+
+    let (st_br2, br2_json) = h
+        .call_batch(
+            "POST",
+            "/api/admin/sessions/batch-revoke",
+            &boss,
+            Some(&dep),
+            json!({ "session_ids": [in02_sid] }),
+        )
+        .await;
+    assert_eq!(st_br2, StatusCode::OK);
+    assert_eq!(br2_json["succeeded"][0]["outcome"], "already_revoked");
 }

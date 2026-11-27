@@ -24,6 +24,7 @@ namespace PrintWork.Core.Contracts
             "revision_conflict",
             "file_version_conflict",
             "offline_complete_conflict",
+            "batch_payload_mismatch",
             "deployment_mismatch",
             "roll_width_exceeded",
             "material_incompatible",

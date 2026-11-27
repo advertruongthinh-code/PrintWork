@@ -218,6 +218,7 @@ pub async fn events(
 ) -> Result<Response, AppError> {
     // Buffer revocation notifications before checking that the session is active.
     let receiver = state.events.subscribe();
+    let alert_through_event_id = state.db.latest_order_event_id().unwrap_or(0);
     let (mut parts, _) = req.into_parts();
     let auth = AuthSession::from_request_parts(&mut parts, &state).await?;
     let ws = if parts.headers.contains_key(header::UPGRADE) {
@@ -235,6 +236,7 @@ pub async fn events(
         auth.expires_at,
         ws,
         state.deployment_id,
+        alert_through_event_id,
         receiver,
     ))
 }

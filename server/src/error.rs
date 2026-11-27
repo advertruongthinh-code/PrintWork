@@ -3,9 +3,9 @@
 use axum::Json;
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ErrorCode {
     ValidationFailed,
@@ -22,6 +22,7 @@ pub enum ErrorCode {
     RevisionConflict,
     FileVersionConflict,
     OfflineCompleteConflict,
+    BatchPayloadMismatch,
     DeploymentMismatch,
     RollWidthExceeded,
     MaterialIncompatible,
@@ -44,7 +45,7 @@ pub enum ErrorCode {
 }
 
 impl ErrorCode {
-    pub const ALL: [Self; 33] = [
+    pub const ALL: [Self; 34] = [
         Self::ValidationFailed,
         Self::FileTooLongOrInvalid,
         Self::DeviceKeyRequired,
@@ -59,6 +60,7 @@ impl ErrorCode {
         Self::RevisionConflict,
         Self::FileVersionConflict,
         Self::OfflineCompleteConflict,
+        Self::BatchPayloadMismatch,
         Self::DeploymentMismatch,
         Self::RollWidthExceeded,
         Self::MaterialIncompatible,
@@ -93,6 +95,7 @@ impl ErrorCode {
             Self::RevisionConflict
             | Self::FileVersionConflict
             | Self::OfflineCompleteConflict
+            | Self::BatchPayloadMismatch
             | Self::DeploymentMismatch
             | Self::ThumbnailKeyChanged => StatusCode::CONFLICT,
             Self::RollWidthExceeded
@@ -131,6 +134,7 @@ impl ErrorCode {
             Self::RevisionConflict => "revision_conflict",
             Self::FileVersionConflict => "file_version_conflict",
             Self::OfflineCompleteConflict => "offline_complete_conflict",
+            Self::BatchPayloadMismatch => "batch_payload_mismatch",
             Self::DeploymentMismatch => "deployment_mismatch",
             Self::RollWidthExceeded => "roll_width_exceeded",
             Self::MaterialIncompatible => "material_incompatible",

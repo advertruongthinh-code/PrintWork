@@ -41,6 +41,10 @@ pub struct ServerEvent {
     #[serde(rename = "type")]
     pub event_type: ServerEventType,
     pub order_id: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub order_ids: Option<Vec<i64>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub event_id: Option<i64>,
     pub target_username: Option<String>,
     pub old_performer_username: Option<String>,
     pub session_id: Option<i64>,
@@ -118,6 +122,29 @@ pub fn should_deliver(event: &ServerEvent, session_id: i64, scope: &ActorScope) 
     }
 }
 
+pub fn serialize_for_scope(
+    event: &ServerEvent,
+    scope: &ActorScope,
+) -> Result<String, serde_json::Error> {
+    if matches!(scope, ActorScope::Operator(_))
+        && event.event_type == ServerEventType::OrdersChanged
+    {
+        return serde_json::to_string(&ServerEvent {
+            event_type: ServerEventType::OrdersChanged,
+            order_id: None,
+            order_ids: None,
+            event_id: None,
+            target_username: None,
+            old_performer_username: None,
+            session_id: None,
+            file_version: None,
+            alert_kind: None,
+        });
+    }
+    serde_json::to_string(event)
+}
+
+#[allow(clippy::too_many_arguments)]
 pub fn events_response(
     hub: &EventHub,
     session_id: i64,
@@ -125,11 +152,13 @@ pub fn events_response(
     expires_at: i64,
     ws: Option<WebSocketUpgrade>,
     deployment_id: Uuid,
+    alert_through_event_id: i64,
     rx: broadcast::Receiver<ServerEvent>,
 ) -> Response {
     let ready = serde_json::json!({
         "type": "stream_ready",
-        "deployment_id": deployment_id.to_string()
+        "deployment_id": deployment_id.to_string(),
+        "alert_through_event_id": alert_through_event_id
     })
     .to_string();
     if let Some(upgrade) = ws {
@@ -166,7 +195,7 @@ pub fn events_response(
                         match recv {
                             Ok(ev) => {
                                 if should_deliver(&ev, session_id, &scope)
-                                    && let Ok(json) = serde_json::to_string(&ev)
+                                    && let Ok(json) = serialize_for_scope(&ev, &scope)
                                 {
                                     let next_revoked = ev.event_type == ServerEventType::SessionRevoked;
                                     return Some((
@@ -225,7 +254,7 @@ async fn run_ws_loop(
                 match msg {
                     Ok(ev) => {
                         if should_deliver(&ev, session_id, &scope)
-                            && let Ok(json) = serde_json::to_string(&ev)
+                            && let Ok(json) = serialize_for_scope(&ev, &scope)
                         {
                             if socket.send(Message::Text(json.into())).await.is_err() {
                                 break;
@@ -273,6 +302,7 @@ mod tests {
             now_ms() + 60_000,
             None,
             deployment_id,
+            0,
             hub.subscribe(),
         );
         assert_eq!(hub.active_connections(), (1, 0));
@@ -290,6 +320,8 @@ mod tests {
             hub.publish(ServerEvent {
                 event_type: ServerEventType::OrdersChanged,
                 order_id: Some(10),
+                order_ids: None,
+                event_id: None,
                 target_username: None,
                 old_performer_username: None,
                 session_id: None,
@@ -306,6 +338,8 @@ mod tests {
         let ev = ServerEvent {
             event_type: ServerEventType::OrdersChanged,
             order_id: Some(10),
+            order_ids: None,
+            event_id: None,
             target_username: Some("in02".to_string()),
             old_performer_username: Some("in01".to_string()),
             session_id: None,
@@ -336,6 +370,8 @@ mod tests {
         let single_revoke = ServerEvent {
             event_type: ServerEventType::SessionRevoked,
             order_id: None,
+            order_ids: None,
+            event_id: None,
             target_username: None,
             old_performer_username: None,
             session_id: Some(42),
@@ -365,6 +401,8 @@ mod tests {
         let deleted = ServerEvent {
             event_type: ServerEventType::OrderDeleted,
             order_id: Some(77),
+            order_ids: None,
+            event_id: None,
             target_username: None,
             old_performer_username: None,
             session_id: None,

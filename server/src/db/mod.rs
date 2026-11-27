@@ -19,10 +19,12 @@ use crate::error::{AppError, ErrorCode};
 pub use catalogs::{PrinterRecord, SimpleCatalogRecord};
 pub use dropzone::StagedDropzoneItem;
 pub use orders::{
+    AlertCatchupPage, BatchCompleteItem, BatchConflictInfo, BatchDuplicateItem, BatchOrderFailed,
+    BatchOrderResponse, BatchOrderSucceeded, BatchPatchFieldsInput, BatchRevisionItem,
     CancelOrderResult, ChangePrinterInput, CompleteOrderOutcome, DraftInput, OfflineCompleteMeta,
-    OldVersionCandidate, OrderDetailRecord, OrderEventRecord, OrderFileVersionRecord,
-    OrderListPage, OrderListQuery, OrderPatchInput, OrderRecord, PatchOrderResult,
-    ProbeOrderTarget, SeenResult,
+    OldVersionCandidate, OrderAlertEventRecord, OrderDetailRecord, OrderEventRecord,
+    OrderFileVersionRecord, OrderListPage, OrderListQuery, OrderPatchInput, OrderRecord,
+    PatchOrderResult, ProbeOrderTarget, SeenResult,
 };
 pub use reports::{
     ExportRow, MonthlyReportDetail, MonthlyReportRecord, MonthlyReportsView, ReportSnapshotItem,
@@ -33,6 +35,20 @@ const INITIAL_SCHEMA_SQL: &str = include_str!("../../migrations/0001_initial_sch
 const DROPZONE_INBOX_MIGRATION_SQL: &str = include_str!("../../migrations/0002_dropzone_inbox.sql");
 const DELETION_AUDIT_LOG_MIGRATION_SQL: &str =
     include_str!("../../migrations/0003_deletion_audit_log.sql");
+const DUPLICATE_BATCH_RECEIPTS_MIGRATION_SQL: &str =
+    include_str!("../../migrations/0004_duplicate_batch_receipts.sql");
+
+#[derive(Debug, Clone)]
+pub struct PendingRecycleEntry {
+    pub id: i64,
+    pub order_id: i64,
+    pub file_rel_path: String,
+    pub kind: String,
+    pub source_identity: Option<String>,
+    pub attempts: i64,
+    pub last_error: Option<String>,
+    pub created_at: i64,
+}
 
 #[derive(Clone)]
 pub struct Db {
@@ -41,20 +57,36 @@ pub struct Db {
 
 impl Db {
     pub fn open(path: &Path) -> Result<Self, AppError> {
+        Self::open_with_deployment(path, uuid::Uuid::from_u128(1))
+    }
+
+    pub fn open_with_deployment(path: &Path, deployment_id: uuid::Uuid) -> Result<Self, AppError> {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)
                 .map_err(|e| AppError::internal(format!("failed to create db directory: {e}")))?;
         }
         let conn = Connection::open(path)?;
-        Self::init_connection(conn)
+        Self::init_connection_with_deployment(conn, deployment_id)
     }
 
     pub fn open_in_memory() -> Result<Self, AppError> {
-        let conn = Connection::open_in_memory()?;
-        Self::init_connection(conn)
+        Self::open_in_memory_with_deployment(uuid::Uuid::from_u128(1))
     }
 
+    pub fn open_in_memory_with_deployment(deployment_id: uuid::Uuid) -> Result<Self, AppError> {
+        let conn = Connection::open_in_memory()?;
+        Self::init_connection_with_deployment(conn, deployment_id)
+    }
+
+    #[cfg(test)]
     pub(crate) fn init_connection(conn: Connection) -> Result<Self, AppError> {
+        Self::init_connection_with_deployment(conn, uuid::Uuid::from_u128(1))
+    }
+
+    pub(crate) fn init_connection_with_deployment(
+        conn: Connection,
+        deployment_id: uuid::Uuid,
+    ) -> Result<Self, AppError> {
         conn.execute_batch(
             "PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;",
         )?;
@@ -68,9 +100,108 @@ impl Db {
         if version < 3 {
             conn.execute_batch(DELETION_AUDIT_LOG_MIGRATION_SQL)?;
         }
+        if version < 4 {
+            conn.execute_batch(DUPLICATE_BATCH_RECEIPTS_MIGRATION_SQL)?;
+        }
+        let dep_str = deployment_id.to_string();
+        let existing: Option<String> = rusqlite::OptionalExtension::optional(conn.query_row(
+            "SELECT deployment_id FROM deployment_identity WHERE id = 1",
+            [],
+            |row| row.get(0),
+        ))?;
+        match existing {
+            Some(stored) if stored != dep_str => {
+                return Err(AppError::validation(
+                    "deployment_id does not match database deployment_identity",
+                ));
+            }
+            None => {
+                conn.execute(
+                    "INSERT INTO deployment_identity (id, deployment_id, created_at) VALUES (1, ?1, ?2)",
+                    params![dep_str, crate::domain::now_ms()],
+                )?;
+            }
+            _ => {}
+        }
         Ok(Self {
             conn: Arc::new(Mutex::new(conn)),
         })
+    }
+
+    pub fn latest_order_event_id(&self) -> Result<i64, AppError> {
+        let conn = self.lock()?;
+        let max_id: Option<i64> =
+            conn.query_row("SELECT MAX(id) FROM order_events", [], |row| row.get(0))?;
+        Ok(max_id.unwrap_or(0))
+    }
+
+    pub fn enqueue_pending_recycle(
+        &self,
+        order_id: i64,
+        file_rel_path: &str,
+        kind: &str,
+        source_identity: Option<&str>,
+    ) -> Result<i64, AppError> {
+        let conn = self.lock()?;
+        conn.execute(
+            "INSERT INTO pending_recycle_paths (order_id, file_rel_path, kind, source_identity, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![order_id, file_rel_path, kind, source_identity, crate::domain::now_ms()],
+        )?;
+        Ok(conn.last_insert_rowid())
+    }
+
+    pub fn list_pending_recycle_paths(&self) -> Result<Vec<PendingRecycleEntry>, AppError> {
+        let conn = self.lock()?;
+        let mut stmt = conn.prepare(
+            "SELECT id, order_id, file_rel_path, kind, source_identity, attempts, last_error, created_at
+             FROM pending_recycle_paths
+             ORDER BY created_at ASC, id ASC",
+        )?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok(PendingRecycleEntry {
+                    id: row.get(0)?,
+                    order_id: row.get(1)?,
+                    file_rel_path: row.get(2)?,
+                    kind: row.get(3)?,
+                    source_identity: row.get(4)?,
+                    attempts: row.get(5)?,
+                    last_error: row.get(6)?,
+                    created_at: row.get(7)?,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
+    pub fn delete_pending_recycle_path(&self, id: i64) -> Result<(), AppError> {
+        let conn = self.lock()?;
+        conn.execute(
+            "DELETE FROM pending_recycle_paths WHERE id = ?1",
+            params![id],
+        )?;
+        Ok(())
+    }
+
+    pub fn record_pending_recycle_failure(&self, id: i64, err: &str) -> Result<(), AppError> {
+        let conn = self.lock()?;
+        conn.execute(
+            "UPDATE pending_recycle_paths SET attempts = attempts + 1, last_error = ?1 WHERE id = ?2",
+            params![err, id],
+        )?;
+        Ok(())
+    }
+
+    pub fn is_file_referenced_active(&self, file_rel_path: &str) -> Result<bool, AppError> {
+        let conn = self.lock()?;
+        let count: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM orders
+             WHERE deleted_at IS NULL AND status != 'cancelled' AND file_rel_path = ?1",
+            params![file_rel_path],
+            |row| row.get(0),
+        )?;
+        Ok(count > 0)
     }
 
     pub(crate) fn lock(&self) -> Result<MutexGuard<'_, Connection>, AppError> {
@@ -257,7 +388,7 @@ mod tests {
             let v_after: i64 = conn
                 .query_row("PRAGMA user_version;", [], |row| row.get(0))
                 .unwrap_or(-1);
-            assert_eq!(v_after, 3);
+            assert_eq!(v_after, 4);
         }
         assert_eq!(
             db.list_pending_dropzone_cleanups()
@@ -492,7 +623,7 @@ mod tests {
             let v_after: i64 = conn
                 .query_row("PRAGMA user_version;", [], |row| row.get(0))
                 .unwrap_or(-1);
-            assert_eq!(v_after, 3);
+            assert_eq!(v_after, 4);
         }
 
         let Ok(draft) = db.create_manual_draft(

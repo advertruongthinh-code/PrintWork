@@ -69,7 +69,7 @@ namespace PrintWork.Core.Tests
             string desktopDir = FindDesktopProjectDir();
             Dictionary<string, string> resx = LoadStringsResx(desktopDir);
 
-            Assert.Equal(33, ServerCodes.ErrorCodes.Count);
+            Assert.Equal(34, ServerCodes.ErrorCodes.Count);
             Assert.Equal(11, ServerCodes.EventTypes.Count);
             Assert.Equal(5, ServerCodes.DropzoneFileStates.Count);
             Assert.Equal(5, ServerCodes.AlertKinds.Count);

@@ -101,6 +101,8 @@ pub struct OrderListQuery {
     pub assignee: Option<String>,
     pub performer: Option<String>,
     pub q: Option<String>,
+    pub alert_after_event_id: Option<i64>,
+    pub alert_through_event_id: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -156,6 +158,8 @@ pub struct OrderFileVersionRecord {
     pub published_by_display_name: String,
     #[serde(default)]
     pub thumb_key: Option<String>,
+    #[serde(skip)]
+    pub source_identity: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -190,6 +194,7 @@ pub struct OrderListPage {
 pub struct PatchOrderResult {
     pub old_performer_username: Option<String>,
     pub print_spec_changed: bool,
+    pub published_data_changed: bool,
     pub detail: OrderDetailRecord,
 }
 
@@ -227,6 +232,126 @@ pub struct OldVersionCandidate {
     pub current_file_version: i32,
     pub old_version_no: i32,
     pub file_rel_path: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BatchConflictInfo {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub current_revision: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub current_file_version: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub current_status: Option<OrderStatus>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BatchOrderSucceeded {
+    pub id: i64,
+    pub code: String,
+    pub revision: i64,
+    pub status: OrderStatus,
+    pub file_version: i32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_id: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub client_op_id: Option<String>,
+    #[serde(skip)]
+    pub performer_username: Option<String>,
+    #[serde(skip)]
+    pub old_performer_username: Option<String>,
+    #[serde(skip)]
+    pub was_published: bool,
+    #[serde(skip)]
+    pub event_id: Option<i64>,
+    #[serde(skip)]
+    pub recycle_candidates: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BatchOrderFailed {
+    pub id: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
+    pub status_code: u16,
+    pub error_code: ErrorCode,
+    pub message: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub client_op_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub conflict: Option<BatchConflictInfo>,
+    #[serde(skip)]
+    pub event_id: Option<i64>,
+    #[serde(skip)]
+    pub emit_offline_conflict_alert: bool,
+    #[serde(skip)]
+    pub performer_username: Option<String>,
+    #[serde(skip)]
+    pub current_file_version: Option<i32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BatchOrderResponse {
+    pub succeeded: Vec<BatchOrderSucceeded>,
+    pub failed: Vec<BatchOrderFailed>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unprocessed_ids: Option<Vec<i64>>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct BatchRevisionItem {
+    pub id: i64,
+    pub expected_revision: i64,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct BatchCompleteItem {
+    pub id: i64,
+    pub expected_revision: i64,
+    pub expected_file_version: Option<i32>,
+    pub expected_file_generation: Option<String>,
+    pub client_op_id: Option<String>,
+    pub client_completed_at_ms: Option<i64>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct BatchDuplicateItem {
+    pub id: i64,
+    pub expected_revision: i64,
+    pub client_op_id: String,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct BatchPatchFieldsInput {
+    #[serde(default)]
+    pub draft_only: bool,
+    pub customer_name: Option<String>,
+    pub performer_username: Option<String>,
+    pub performer_display_name: Option<String>,
+    pub received_date: Option<String>,
+    pub printer_id: Option<i64>,
+    pub material_id: Option<i64>,
+    pub post_process_ids: Option<Vec<i64>>,
+    pub post_process_mode: Option<String>,
+    pub notes: Option<String>,
+    pub notes_mode: Option<String>,
+    pub reason_code: Option<ReasonCode>,
+    pub reason_text: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct OrderAlertEventRecord {
+    pub event_id: i64,
+    pub order_id: i64,
+    pub alert_kind: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub file_version: Option<i32>,
+}
+
+#[derive(Debug, Clone)]
+pub struct AlertCatchupPage {
+    pub events: Vec<OrderAlertEventRecord>,
+    pub alert_cursor: Option<i64>,
+    pub has_more: bool,
 }
 
 impl Db {
@@ -817,6 +942,8 @@ impl Db {
         }
 
         let before_json = serde_json::json!({
+            "customer_name": cur.customer_name,
+            "received_date": cur.received_date,
             "performer_username": cur.performer_username,
             "material_id": cur.material_id,
             "width_mm": cur.width_mm,
@@ -827,6 +954,8 @@ impl Db {
         })
         .to_string();
         let after_json = serde_json::json!({
+            "customer_name": next_customer,
+            "received_date": next_received_date,
             "performer_username": next_performer_user,
             "material_id": next_material_id,
             "width_mm": next_width,
@@ -836,6 +965,10 @@ impl Db {
             "notes": next_notes,
         })
         .to_string();
+        let published_data_changed = print_spec_changed
+            || next_customer != cur.customer_name
+            || next_received_date != cur.received_date
+            || next_notes != cur.notes;
         insert_event(
             &tx,
             order_id,
@@ -855,6 +988,7 @@ impl Db {
         Ok(PatchOrderResult {
             old_performer_username: cur.performer_username,
             print_spec_changed,
+            published_data_changed,
             detail,
         })
     }
@@ -885,6 +1019,28 @@ impl Db {
         actor_display_name: &str,
         final_rel_path: &str,
         consumed_dropzone_rel_path: Option<&str>,
+    ) -> Result<OrderDetailRecord, AppError> {
+        self.commit_publish_with_identity(
+            order_id,
+            expected_revision,
+            actor_username,
+            actor_display_name,
+            final_rel_path,
+            consumed_dropzone_rel_path,
+            None,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn commit_publish_with_identity(
+        &self,
+        order_id: i64,
+        expected_revision: i64,
+        actor_username: &str,
+        actor_display_name: &str,
+        final_rel_path: &str,
+        consumed_dropzone_rel_path: Option<&str>,
+        source_identity: Option<&str>,
     ) -> Result<OrderDetailRecord, AppError> {
         let mut conn = self.lock()?;
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
@@ -925,15 +1081,16 @@ impl Db {
         }
         tx.execute(
             "INSERT INTO order_file_versions (
-                order_id, version_no, path_source_type, file_name, file_rel_path, published_at, published_by_display_name
-             ) VALUES (?1, 1, ?2, ?3, ?4, ?5, ?6)",
+                order_id, version_no, path_source_type, file_name, file_rel_path, published_at, published_by_display_name, source_identity
+             ) VALUES (?1, 1, ?2, ?3, ?4, ?5, ?6, ?7)",
             params![
                 order_id,
                 source_type.as_str(),
                 file_name,
                 final_rel_path,
                 now,
-                actor_display_name
+                actor_display_name,
+                source_identity
             ],
         )?;
         let after_json = serde_json::json!({
@@ -952,6 +1109,11 @@ impl Db {
             None,
             Some(&after_json),
             now,
+        )?;
+        tx.execute(
+            "DELETE FROM pending_recycle_paths
+             WHERE order_id = ?1 AND file_rel_path = ?2 AND kind = 'publish_intent'",
+            params![order_id, final_rel_path],
         )?;
         tx.commit()?;
         drop(conn);
@@ -1018,6 +1180,32 @@ impl Db {
         new_rel_path: &str,
         consumed_dropzone_rel_path: &str,
     ) -> Result<OrderDetailRecord, AppError> {
+        self.commit_replace_file_with_identity(
+            order_id,
+            expected_revision,
+            actor_username,
+            actor_display_name,
+            reason_code,
+            reason_text,
+            new_rel_path,
+            consumed_dropzone_rel_path,
+            None,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn commit_replace_file_with_identity(
+        &self,
+        order_id: i64,
+        expected_revision: i64,
+        actor_username: &str,
+        actor_display_name: &str,
+        reason_code: Option<ReasonCode>,
+        reason_text: Option<&str>,
+        new_rel_path: &str,
+        consumed_dropzone_rel_path: &str,
+        source_identity: Option<&str>,
+    ) -> Result<OrderDetailRecord, AppError> {
         let mut conn = self.lock()?;
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let cur = load_order_row(&tx, order_id)?;
@@ -1060,15 +1248,16 @@ impl Db {
         )?;
         tx.execute(
             "INSERT INTO order_file_versions (
-                order_id, version_no, path_source_type, file_name, file_rel_path, published_at, published_by_display_name
-             ) VALUES (?1, ?2, 'dropzone', ?3, ?4, ?5, ?6)",
+                order_id, version_no, path_source_type, file_name, file_rel_path, published_at, published_by_display_name, source_identity
+             ) VALUES (?1, ?2, 'dropzone', ?3, ?4, ?5, ?6, ?7)",
             params![
                 order_id,
                 next_ver,
                 file_name,
                 new_rel_path,
                 now,
-                actor_display_name
+                actor_display_name,
+                source_identity
             ],
         )?;
         let after_json = serde_json::json!({
@@ -1087,6 +1276,11 @@ impl Db {
             Some(&before_json),
             Some(&after_json),
             now,
+        )?;
+        tx.execute(
+            "DELETE FROM pending_recycle_paths
+             WHERE order_id = ?1 AND file_rel_path = ?2 AND kind = 'publish_intent'",
+            params![order_id, new_rel_path],
         )?;
         tx.commit()?;
         drop(conn);
@@ -1644,6 +1838,11 @@ impl Db {
                 if v.path_source_type == PathSourceType::Dropzone
                     && !is_file_shared_in_tx(&tx, order_id, &v.file_rel_path)?
                 {
+                    tx.execute(
+                        "INSERT INTO pending_recycle_paths (order_id, file_rel_path, kind, source_identity, created_at)
+                         VALUES (?1, ?2, 'cancel_recycle', ?3, ?4)",
+                        params![order_id, v.file_rel_path, v.source_identity, now],
+                    )?;
                     recycle_candidates.push(v.file_rel_path);
                 }
             }
@@ -1782,6 +1981,1725 @@ impl Db {
         tx.execute("DELETE FROM orders WHERE id = ?1", params![order_id])?;
         tx.commit()?;
         Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn batch_complete_orders(
+        &self,
+        actor: &ActorScope,
+        actor_display_name: &str,
+        items: &[BatchCompleteItem],
+        reason_code: Option<ReasonCode>,
+        reason_text: Option<String>,
+        inspect_manual_gen: impl Fn(&str) -> Result<Option<String>, AppError>,
+    ) -> Result<BatchOrderResponse, AppError> {
+        let mut conn = self.lock()?;
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let mut succeeded = Vec::new();
+        let mut failed = Vec::new();
+
+        for (idx, item) in items.iter().enumerate() {
+            let sp = format!("sp_complete_{idx}");
+            let Some(expected_file_version) = item.expected_file_version else {
+                failed.push(build_batch_failed(
+                    item.id,
+                    None,
+                    AppError::validation("expected_file_version is required"),
+                    item.client_op_id.clone(),
+                    conflict_info_for_actor(&tx, item.id, actor),
+                ));
+                continue;
+            };
+            let trimmed_expected_gen = item
+                .expected_file_generation
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            let validated_op = match item.client_op_id.as_deref() {
+                Some(raw) => match validate_client_op_id(raw) {
+                    Ok(op) => Some(op),
+                    Err(err) => {
+                        failed.push(build_batch_failed(
+                            item.id,
+                            None,
+                            err,
+                            item.client_op_id.clone(),
+                            None,
+                        ));
+                        continue;
+                    }
+                },
+                None => None,
+            };
+
+            if let Some(ref op_id) = validated_op {
+                let existing: Option<(i64, String, i64, String, Option<String>)> = tx
+                    .query_row(
+                        "SELECT id, event_type, order_id, actor_username, after_json
+                         FROM order_events WHERE client_op_id = ?1 LIMIT 1",
+                        params![op_id],
+                        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+                    )
+                    .optional()?;
+                if let Some((_ev_id, ev_type, ev_order_id, ev_actor, after_json)) = existing {
+                    let parsed_after: Option<serde_json::Value> = after_json
+                        .as_deref()
+                        .and_then(|s| serde_json::from_str(s).ok());
+                    let stored_rev = parsed_after
+                        .as_ref()
+                        .and_then(|v| v.get("expected_revision").and_then(|x| x.as_i64()));
+                    let stored_fv = parsed_after
+                        .as_ref()
+                        .and_then(|v| v.get("expected_file_version").and_then(|x| x.as_i64()));
+                    let stored_gen = parsed_after
+                        .as_ref()
+                        .and_then(|v| v.get("expected_file_generation").and_then(|x| x.as_str()));
+
+                    let is_v1_missing_pairs = stored_rev.is_none() || stored_fv.is_none();
+                    let cur_opt = load_order_row_including_deleted(&tx, item.id).ok();
+                    let is_manual = cur_opt.as_ref().and_then(|c| c.path_source_type)
+                        == Some(PathSourceType::Manual);
+
+                    let mismatch = ev_actor != actor.username()
+                        || ev_order_id != item.id
+                        || (!is_v1_missing_pairs
+                            && (stored_rev != Some(item.expected_revision)
+                                || stored_fv != Some(i64::from(expected_file_version))
+                                || (is_manual && stored_gen != trimmed_expected_gen)));
+
+                    if mismatch {
+                        failed.push(build_batch_failed(
+                            item.id,
+                            cur_opt.as_ref().map(|c| c.code.clone()),
+                            AppError::new(
+                                ErrorCode::BatchPayloadMismatch,
+                                "client_op_id reused with mismatched payload",
+                            ),
+                            Some(op_id.clone()),
+                            conflict_info_for_actor(&tx, item.id, actor),
+                        ));
+                        continue;
+                    }
+
+                    if ev_type == EventType::Completed.as_str() {
+                        match load_order_row(&tx, item.id) {
+                            Ok(cur)
+                                if actor.is_office()
+                                    || (cur.published_at.is_some()
+                                        && cur.performer_username.as_deref()
+                                            == Some(actor.username())) =>
+                            {
+                                succeeded.push(BatchOrderSucceeded {
+                                    id: cur.id,
+                                    code: cur.code,
+                                    revision: cur.revision,
+                                    status: cur.status,
+                                    file_version: cur.file_version,
+                                    source_id: None,
+                                    client_op_id: Some(op_id.clone()),
+                                    performer_username: cur.performer_username,
+                                    old_performer_username: None,
+                                    was_published: true,
+                                    event_id: None,
+                                    recycle_candidates: Vec::new(),
+                                });
+                            }
+                            _ => {
+                                failed.push(build_batch_failed(
+                                    item.id,
+                                    None,
+                                    AppError::new(
+                                        ErrorCode::OfflineCompleteConflict,
+                                        "offline completion conflicted or access changed",
+                                    ),
+                                    Some(op_id.clone()),
+                                    conflict_info_for_actor(&tx, item.id, actor),
+                                ));
+                            }
+                        }
+                        continue;
+                    }
+
+                    failed.push(build_batch_failed(
+                        item.id,
+                        cur_opt.as_ref().map(|c| c.code.clone()),
+                        AppError::new(
+                            ErrorCode::OfflineCompleteConflict,
+                            "offline completion conflicted with newer office update",
+                        ),
+                        Some(op_id.clone()),
+                        conflict_info_for_actor(&tx, item.id, actor),
+                    ));
+                    continue;
+                }
+            }
+
+            let sp_res: Result<BatchOrderSucceeded, CompleteItemErr> = run_in_savepoint_ctx(
+                &tx,
+                &sp,
+                |tx| {
+                    let cur = load_order_row_including_deleted(tx, item.id)
+                        .map_err(CompleteItemErr::from)?;
+                    if cur.deleted_at.is_some() {
+                        if validated_op.is_some()
+                            && (actor.is_office() || cur.published_at.is_some())
+                        {
+                            return Err(CompleteItemErr::conflict(
+                                cur,
+                                AppError::new(
+                                    ErrorCode::OfflineCompleteConflict,
+                                    "order was deleted",
+                                ),
+                            ));
+                        }
+                        return Err(CompleteItemErr::from(AppError::new(
+                            ErrorCode::OrderNotFound,
+                            "order not found",
+                        )));
+                    }
+                    if !actor.is_office() && cur.published_at.is_none() {
+                        return Err(CompleteItemErr::from(AppError::new(
+                            ErrorCode::ForbiddenRole,
+                            "operator cannot complete unassigned or draft order",
+                        )));
+                    }
+                    let performer_matches = match actor {
+                        ActorScope::Operator(u) => {
+                            cur.performer_username.as_deref() == Some(u.as_str())
+                        }
+                        ActorScope::Manager(_) | ActorScope::Coordinator(_) => true,
+                    };
+                    if !performer_matches {
+                        if validated_op.is_some() {
+                            return Err(CompleteItemErr::conflict(
+                                cur,
+                                AppError::new(
+                                    ErrorCode::OfflineCompleteConflict,
+                                    "offline completion conflicted with newer office update",
+                                ),
+                            ));
+                        }
+                        return Err(CompleteItemErr::from(AppError::new(
+                            ErrorCode::ForbiddenRole,
+                            "operator cannot complete another operator's order",
+                        )));
+                    }
+                    if cur.published_at.is_none() {
+                        return Err(CompleteItemErr::with_cur(
+                            cur,
+                            AppError::new(
+                                ErrorCode::OrderImmutableInStatus,
+                                "cannot complete unpublished draft order",
+                            ),
+                        ));
+                    }
+
+                    let manual_gen_ok = if cur.path_source_type == Some(PathSourceType::Manual) {
+                        let Some(exp_gen) = trimmed_expected_gen else {
+                            return Err(CompleteItemErr::with_cur(
+                                cur,
+                                AppError::validation(
+                                    "expected_file_generation is required for Manual orders",
+                                ),
+                            ));
+                        };
+                        let rel = cur.file_rel_path.as_deref().ok_or_else(|| {
+                            CompleteItemErr::with_cur(
+                                cur.clone(),
+                                AppError::new(
+                                    ErrorCode::FileMissingForOperation,
+                                    "manual order has no file_rel_path",
+                                ),
+                            )
+                        })?;
+                        let actual_gen = inspect_manual_gen(rel)
+                            .map_err(|e| CompleteItemErr::with_cur(cur.clone(), e))?;
+                        actual_gen.as_deref() == Some(exp_gen)
+                    } else {
+                        true
+                    };
+
+                    if cur.status == OrderStatus::Done
+                        && cur.file_version == expected_file_version
+                        && manual_gen_ok
+                    {
+                        if let Some(ref op_id) = validated_op {
+                            let now = now_ms();
+                            let idemp_after = serde_json::json!({
+                                "status": "done",
+                                "done_at": cur.done_at,
+                                "idempotent_already_done": true,
+                                "client_op_id": op_id,
+                                "expected_revision": item.expected_revision,
+                                "expected_file_version": expected_file_version,
+                                "expected_file_generation": trimmed_expected_gen,
+                                "client_completed_at_ms": item.client_completed_at_ms,
+                            })
+                            .to_string();
+                            insert_event_with_op(
+                                tx,
+                                item.id,
+                                EventType::Completed,
+                                actor.username(),
+                                actor_display_name,
+                                None,
+                                None,
+                                None,
+                                Some(&idemp_after),
+                                now,
+                                Some(op_id),
+                            )
+                            .map_err(|e| CompleteItemErr::with_cur(cur.clone(), e))?;
+                        }
+                        return Ok(BatchOrderSucceeded {
+                            id: cur.id,
+                            code: cur.code,
+                            revision: cur.revision,
+                            status: cur.status,
+                            file_version: cur.file_version,
+                            source_id: None,
+                            client_op_id: validated_op.clone(),
+                            performer_username: cur.performer_username,
+                            old_performer_username: None,
+                            was_published: true,
+                            event_id: None,
+                            recycle_candidates: Vec::new(),
+                        });
+                    }
+
+                    let clean = cur.status == OrderStatus::Pending
+                        && cur.file_version == expected_file_version
+                        && cur.revision == item.expected_revision
+                        && manual_gen_ok;
+
+                    if !clean {
+                        if validated_op.is_some() {
+                            return Err(CompleteItemErr::conflict(
+                                cur,
+                                AppError::new(
+                                    ErrorCode::OfflineCompleteConflict,
+                                    "offline completion conflicted with newer office update",
+                                ),
+                            ));
+                        }
+                        if !manual_gen_ok || cur.file_version != expected_file_version {
+                            return Err(CompleteItemErr::with_cur(
+                                cur,
+                                AppError::new(
+                                    ErrorCode::FileVersionConflict,
+                                    "expected_file_version or file generation mismatch",
+                                ),
+                            ));
+                        }
+                        if cur.status != OrderStatus::Pending {
+                            return Err(CompleteItemErr::with_cur(
+                                cur,
+                                AppError::new(
+                                    ErrorCode::OrderImmutableInStatus,
+                                    "only pending orders can be completed",
+                                ),
+                            ));
+                        }
+                        return Err(CompleteItemErr::with_cur(
+                            cur.clone(),
+                            AppError::new(
+                                ErrorCode::RevisionConflict,
+                                format!(
+                                    "expected revision {}, actual {}",
+                                    item.expected_revision, cur.revision
+                                ),
+                            ),
+                        ));
+                    }
+
+                    let required = matches!(actor, ActorScope::Coordinator(_));
+                    let (rc, rt) = validate_reason(
+                        actor.role_code(),
+                        required,
+                        reason_code,
+                        reason_text.clone(),
+                    )
+                    .map_err(|e| CompleteItemErr::with_cur(cur.clone(), e))?;
+                    let now = now_ms();
+                    tx.execute(
+                        "UPDATE orders SET status = 'done', done_at = ?1, revision = revision + 1, updated_at = ?1
+                         WHERE id = ?2",
+                        params![now, item.id],
+                    )
+                    .map_err(|e| CompleteItemErr::with_cur(cur.clone(), AppError::from(e)))?;
+
+                    let month_boundary_drift = item
+                        .client_completed_at_ms
+                        .is_some_and(|c| vn_year_month_from_ms(c) != vn_year_month_from_ms(now));
+                    let after_payload = if let Some(ref op_id) = validated_op {
+                        serde_json::json!({
+                            "status": "done",
+                            "done_at": now,
+                            "client_op_id": op_id,
+                            "expected_revision": item.expected_revision,
+                            "expected_file_version": expected_file_version,
+                            "expected_file_generation": trimmed_expected_gen,
+                            "client_completed_at_ms": item.client_completed_at_ms,
+                            "month_boundary_drift": month_boundary_drift,
+                        })
+                    } else {
+                        serde_json::json!({ "status": "done", "done_at": now })
+                    }
+                    .to_string();
+
+                    insert_event_with_op(
+                        tx,
+                        item.id,
+                        EventType::Completed,
+                        actor.username(),
+                        actor_display_name,
+                        rc,
+                        rt.as_deref(),
+                        Some(r#"{"status":"pending"}"#),
+                        Some(&after_payload),
+                        now,
+                        validated_op.as_deref(),
+                    )
+                    .map_err(|e| CompleteItemErr::with_cur(cur.clone(), e))?;
+                    let ev_id = tx.last_insert_rowid();
+                    flag_post_finalize_changes(tx, &vn_year_month_from_ms(now), item.id)
+                        .map_err(|e| CompleteItemErr::with_cur(cur.clone(), e))?;
+
+                    Ok(BatchOrderSucceeded {
+                        id: cur.id,
+                        code: cur.code,
+                        revision: cur.revision + 1,
+                        status: OrderStatus::Done,
+                        file_version: cur.file_version,
+                        source_id: None,
+                        client_op_id: validated_op.clone(),
+                        performer_username: cur.performer_username,
+                        old_performer_username: None,
+                        was_published: true,
+                        event_id: Some(ev_id),
+                        recycle_candidates: Vec::new(),
+                    })
+                },
+            );
+
+            match sp_res {
+                Ok(ok) => succeeded.push(ok),
+                Err(CompleteItemErr {
+                    cur: cur_opt,
+                    err,
+                    record_offline_conflict,
+                }) => {
+                    if record_offline_conflict
+                        && let (Some(op_id), Some(cur)) = (&validated_op, &cur_opt)
+                    {
+                        let now = now_ms();
+                        let conflict_after = serde_json::json!({
+                            "client_op_id": op_id,
+                            "expected_revision": item.expected_revision,
+                            "current_revision": cur.revision,
+                            "expected_file_version": expected_file_version,
+                            "current_file_version": cur.file_version,
+                            "expected_file_generation": trimmed_expected_gen,
+                            "current_status": cur.status.as_str(),
+                            "deleted": cur.deleted_at.is_some(),
+                            "current_performer": cur.performer_username,
+                            "client_completed_at_ms": item.client_completed_at_ms,
+                        })
+                        .to_string();
+                        insert_event_with_op(
+                            &tx,
+                            item.id,
+                            EventType::OfflineCompleteConflict,
+                            actor.username(),
+                            actor_display_name,
+                            None,
+                            None,
+                            None,
+                            Some(&conflict_after),
+                            now,
+                            Some(op_id),
+                        )?;
+                        let ev_id = tx.last_insert_rowid();
+                        let mut fail = build_batch_failed(
+                            item.id,
+                            Some(cur.code.clone()),
+                            err,
+                            Some(op_id.clone()),
+                            conflict_info_for_actor(&tx, item.id, actor),
+                        );
+                        fail.event_id = Some(ev_id);
+                        fail.emit_offline_conflict_alert = true;
+                        fail.performer_username = cur.performer_username.clone();
+                        fail.current_file_version = Some(cur.file_version);
+                        failed.push(fail);
+                    } else {
+                        failed.push(build_batch_failed(
+                            item.id,
+                            cur_opt.as_ref().map(|c| c.code.clone()),
+                            err,
+                            validated_op.clone(),
+                            conflict_info_for_actor(&tx, item.id, actor),
+                        ));
+                    }
+                }
+            }
+        }
+
+        tx.commit()?;
+        Ok(BatchOrderResponse {
+            succeeded,
+            failed,
+            unprocessed_ids: None,
+        })
+    }
+
+    pub fn batch_reopen_orders(
+        &self,
+        actor: &ActorScope,
+        actor_display_name: &str,
+        items: &[BatchRevisionItem],
+        reason_code: Option<ReasonCode>,
+        reason_text: Option<String>,
+    ) -> Result<BatchOrderResponse, AppError> {
+        if !actor.is_office() {
+            return Err(AppError::new(
+                ErrorCode::ForbiddenRole,
+                "only manager or coordinator can reopen orders",
+            ));
+        }
+        let (rc, rt) = validate_reason(actor.role_code(), true, reason_code, reason_text)?;
+        let mut conn = self.lock()?;
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let mut succeeded = Vec::new();
+        let mut failed = Vec::new();
+
+        for (idx, item) in items.iter().enumerate() {
+            let sp = format!("sp_reopen_{idx}");
+            match run_in_savepoint(&tx, &sp, |tx| {
+                let cur = load_order_row(tx, item.id)?;
+                check_revision(cur.revision, item.expected_revision)?;
+                if cur.status != OrderStatus::Done {
+                    return Err(AppError::new(
+                        ErrorCode::OrderImmutableInStatus,
+                        "only done orders can be reopened",
+                    ));
+                }
+                let now = now_ms();
+                tx.execute(
+                    "UPDATE orders SET status = 'pending', done_at = NULL, seen_at = NULL, revision = revision + 1, updated_at = ?1
+                     WHERE id = ?2",
+                    params![now, item.id],
+                )?;
+                insert_event(
+                    tx,
+                    item.id,
+                    EventType::Reopened,
+                    actor.username(),
+                    actor_display_name,
+                    rc,
+                    rt.as_deref(),
+                    Some(
+                        &serde_json::json!({"status": "done", "done_at": cur.done_at}).to_string(),
+                    ),
+                    Some(r#"{"status":"pending","done_at":null}"#),
+                    now,
+                )?;
+                let ev_id = tx.last_insert_rowid();
+                if let Some(done_ms) = cur.done_at {
+                    flag_post_finalize_changes(tx, &vn_year_month_from_ms(done_ms), item.id)?;
+                } else {
+                    flag_post_finalize_changes_for_order(tx, item.id)?;
+                }
+                Ok(BatchOrderSucceeded {
+                    id: cur.id,
+                    code: cur.code,
+                    revision: cur.revision + 1,
+                    status: OrderStatus::Pending,
+                    file_version: cur.file_version,
+                    source_id: None,
+                    client_op_id: None,
+                    performer_username: cur.performer_username,
+                    old_performer_username: None,
+                    was_published: true,
+                    event_id: Some(ev_id),
+                    recycle_candidates: Vec::new(),
+                })
+            }) {
+                Ok(ok) => succeeded.push(ok),
+                Err(err) => failed.push(build_batch_failed(
+                    item.id,
+                    None,
+                    err,
+                    None,
+                    conflict_info_for_actor(&tx, item.id, actor),
+                )),
+            }
+        }
+
+        tx.commit()?;
+        Ok(BatchOrderResponse {
+            succeeded,
+            failed,
+            unprocessed_ids: None,
+        })
+    }
+
+    pub fn batch_cancel_orders(
+        &self,
+        actor: &ActorScope,
+        actor_display_name: &str,
+        items: &[BatchRevisionItem],
+        reason_code: Option<ReasonCode>,
+        reason_text: Option<String>,
+    ) -> Result<BatchOrderResponse, AppError> {
+        if !actor.is_office() {
+            return Err(AppError::new(
+                ErrorCode::ForbiddenRole,
+                "only manager or coordinator can cancel orders",
+            ));
+        }
+        let mut conn = self.lock()?;
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let mut succeeded = Vec::new();
+        let mut failed = Vec::new();
+
+        for (idx, item) in items.iter().enumerate() {
+            let sp = format!("sp_cancel_{idx}");
+            match run_in_savepoint(&tx, &sp, |tx| {
+                let cur = load_order_row(tx, item.id)?;
+                check_revision(cur.revision, item.expected_revision)?;
+                if cur.status == OrderStatus::Cancelled {
+                    return Err(AppError::new(
+                        ErrorCode::OrderImmutableInStatus,
+                        "order is already cancelled",
+                    ));
+                }
+                let is_published = cur.published_at.is_some();
+                let (rc, rt) = validate_reason(
+                    actor.role_code(),
+                    is_published,
+                    reason_code,
+                    reason_text.clone(),
+                )?;
+                let now = now_ms();
+                tx.execute(
+                    "UPDATE orders SET status = 'cancelled', done_at = NULL, revision = revision + 1, updated_at = ?1
+                     WHERE id = ?2",
+                    params![now, item.id],
+                )?;
+                insert_event(
+                    tx,
+                    item.id,
+                    EventType::Cancelled,
+                    actor.username(),
+                    actor_display_name,
+                    rc,
+                    rt.as_deref(),
+                    Some(&serde_json::json!({"status": cur.status.as_str()}).to_string()),
+                    Some(r#"{"status":"cancelled"}"#),
+                    now,
+                )?;
+                let ev_id = tx.last_insert_rowid();
+                if let Some(done_ms) = cur.done_at {
+                    flag_post_finalize_changes(tx, &vn_year_month_from_ms(done_ms), item.id)?;
+                } else {
+                    flag_post_finalize_changes_for_order(tx, item.id)?;
+                }
+                let mut recycle_candidates = Vec::new();
+                if is_published {
+                    let versions = load_order_file_versions(tx, item.id)?;
+                    for v in versions {
+                        if v.path_source_type == PathSourceType::Dropzone
+                            && !is_file_shared_in_tx(tx, item.id, &v.file_rel_path)?
+                        {
+                            tx.execute(
+                                "INSERT INTO pending_recycle_paths (order_id, file_rel_path, kind, source_identity, created_at)
+                                 VALUES (?1, ?2, 'cancel_recycle', ?3, ?4)",
+                                params![item.id, v.file_rel_path, v.source_identity, now],
+                            )?;
+                            recycle_candidates.push(v.file_rel_path);
+                        }
+                    }
+                }
+                Ok(BatchOrderSucceeded {
+                    id: cur.id,
+                    code: cur.code,
+                    revision: cur.revision + 1,
+                    status: OrderStatus::Cancelled,
+                    file_version: cur.file_version,
+                    source_id: None,
+                    client_op_id: None,
+                    performer_username: cur.performer_username,
+                    old_performer_username: None,
+                    was_published: is_published,
+                    event_id: Some(ev_id),
+                    recycle_candidates,
+                })
+            }) {
+                Ok(ok) => succeeded.push(ok),
+                Err(err) => failed.push(build_batch_failed(
+                    item.id,
+                    None,
+                    err,
+                    None,
+                    conflict_info_for_actor(&tx, item.id, actor),
+                )),
+            }
+        }
+
+        tx.commit()?;
+        Ok(BatchOrderResponse {
+            succeeded,
+            failed,
+            unprocessed_ids: None,
+        })
+    }
+
+    pub fn batch_delete_draft_orders(
+        &self,
+        actor: &ActorScope,
+        actor_display_name: &str,
+        items: &[BatchRevisionItem],
+    ) -> Result<BatchOrderResponse, AppError> {
+        if !actor.is_office() {
+            return Err(AppError::new(
+                ErrorCode::ForbiddenRole,
+                "only manager or coordinator can hard-delete draft orders",
+            ));
+        }
+        let mut conn = self.lock()?;
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let mut succeeded = Vec::new();
+        let mut failed = Vec::new();
+
+        for (idx, item) in items.iter().enumerate() {
+            let sp = format!("sp_del_{idx}");
+            match run_in_savepoint(&tx, &sp, |tx| {
+                let mut cur = load_order_row(tx, item.id)?;
+                check_revision(cur.revision, item.expected_revision)?;
+                let file_version_count: i64 = tx.query_row(
+                    "SELECT COUNT(*) FROM order_file_versions WHERE order_id = ?1",
+                    params![item.id],
+                    |row| row.get(0),
+                )?;
+                let report_item_count: i64 = tx.query_row(
+                    "SELECT COUNT(*) FROM monthly_report_items WHERE order_id = ?1",
+                    params![item.id],
+                    |row| row.get(0),
+                )?;
+                if cur.published_at.is_some()
+                    || cur.status != OrderStatus::Pending
+                    || cur.file_version != 0
+                    || file_version_count > 0
+                    || report_item_count > 0
+                {
+                    return Err(AppError::new(
+                        ErrorCode::OrderImmutableInStatus,
+                        "only unpublished pending v0 drafts without version or report dependencies can be hard-deleted",
+                    ));
+                }
+
+                let post_process_ids = load_order_post_process_ids(tx, item.id)?;
+                cur.post_process_ids = post_process_ids.clone();
+                let file_versions = load_order_file_versions(tx, item.id)?;
+                let events = load_order_events(tx, item.id)?;
+                let snapshot = OrderDetailRecord {
+                    order: cur.clone(),
+                    post_process_ids,
+                    file_versions,
+                    events,
+                };
+                let snapshot_json = serde_json::to_string(&snapshot).map_err(|e| {
+                    AppError::internal(format!("failed to serialize draft snapshot: {e}"))
+                })?;
+
+                insert_deletion_audit_log(
+                    tx,
+                    item.id,
+                    &cur.code,
+                    actor.username(),
+                    actor_display_name,
+                    None,
+                    &snapshot_json,
+                    now_ms(),
+                )?;
+                tx.execute(
+                    "DELETE FROM order_post_processes WHERE order_id = ?1",
+                    params![item.id],
+                )?;
+                tx.execute(
+                    "DELETE FROM order_events WHERE order_id = ?1",
+                    params![item.id],
+                )?;
+                tx.execute("DELETE FROM orders WHERE id = ?1", params![item.id])?;
+
+                Ok(BatchOrderSucceeded {
+                    id: cur.id,
+                    code: cur.code,
+                    revision: cur.revision,
+                    status: cur.status,
+                    file_version: cur.file_version,
+                    source_id: None,
+                    client_op_id: None,
+                    performer_username: None,
+                    old_performer_username: None,
+                    was_published: false,
+                    event_id: None,
+                    recycle_candidates: Vec::new(),
+                })
+            }) {
+                Ok(ok) => succeeded.push(ok),
+                Err(err) => failed.push(build_batch_failed(
+                    item.id,
+                    None,
+                    err,
+                    None,
+                    conflict_info_for_actor(&tx, item.id, actor),
+                )),
+            }
+        }
+
+        tx.commit()?;
+        Ok(BatchOrderResponse {
+            succeeded,
+            failed,
+            unprocessed_ids: None,
+        })
+    }
+
+    pub fn batch_soft_delete_orders(
+        &self,
+        actor: &ActorScope,
+        actor_display_name: &str,
+        items: &[BatchRevisionItem],
+        reason_code: Option<ReasonCode>,
+        reason_text: Option<String>,
+    ) -> Result<BatchOrderResponse, AppError> {
+        if !actor.is_office() {
+            return Err(AppError::new(
+                ErrorCode::ForbiddenRole,
+                "only manager or coordinator can soft-delete orders",
+            ));
+        }
+        let (rc, rt) = validate_reason(actor.role_code(), true, reason_code, reason_text)?;
+        let mut conn = self.lock()?;
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let mut succeeded = Vec::new();
+        let mut failed = Vec::new();
+
+        for (idx, item) in items.iter().enumerate() {
+            let sp = format!("sp_sdel_{idx}");
+            match run_in_savepoint(&tx, &sp, |tx| {
+                let cur = load_order_row(tx, item.id)?;
+                check_revision(cur.revision, item.expected_revision)?;
+                if cur.status != OrderStatus::Cancelled {
+                    return Err(AppError::new(
+                        ErrorCode::OrderImmutableInStatus,
+                        "only cancelled orders can be soft-deleted",
+                    ));
+                }
+                let now = now_ms();
+                tx.execute(
+                    "UPDATE orders SET deleted_at = ?1, revision = revision + 1, updated_at = ?1 WHERE id = ?2",
+                    params![now, item.id],
+                )?;
+                insert_event(
+                    tx,
+                    item.id,
+                    EventType::SoftDeleted,
+                    actor.username(),
+                    actor_display_name,
+                    rc,
+                    rt.as_deref(),
+                    Some(r#"{"deleted_at":null}"#),
+                    Some(&serde_json::json!({"deleted_at": now}).to_string()),
+                    now,
+                )?;
+                flag_post_finalize_changes_for_order(tx, item.id)?;
+                Ok(BatchOrderSucceeded {
+                    id: cur.id,
+                    code: cur.code,
+                    revision: cur.revision + 1,
+                    status: cur.status,
+                    file_version: cur.file_version,
+                    source_id: None,
+                    client_op_id: None,
+                    performer_username: cur.performer_username,
+                    old_performer_username: None,
+                    was_published: cur.published_at.is_some(),
+                    event_id: None,
+                    recycle_candidates: Vec::new(),
+                })
+            }) {
+                Ok(ok) => succeeded.push(ok),
+                Err(err) => failed.push(build_batch_failed(
+                    item.id,
+                    None,
+                    err,
+                    None,
+                    conflict_info_for_actor(&tx, item.id, actor),
+                )),
+            }
+        }
+
+        tx.commit()?;
+        Ok(BatchOrderResponse {
+            succeeded,
+            failed,
+            unprocessed_ids: None,
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn batch_duplicate_orders(
+        &self,
+        deployment_id: &str,
+        actor: &ActorScope,
+        actor_display_name: &str,
+        batch_op_id: &str,
+        payload_sha256: &str,
+        received_date: Option<&str>,
+        items: &[BatchDuplicateItem],
+    ) -> Result<(BatchOrderResponse, bool), AppError> {
+        if !actor.is_office() {
+            return Err(AppError::new(
+                ErrorCode::ForbiddenRole,
+                "only manager or coordinator can duplicate orders",
+            ));
+        }
+        let received_override = match received_date {
+            Some(raw) => {
+                let t = raw.trim();
+                if t.is_empty() || !is_valid_yyyy_mm_dd(t) {
+                    return Err(AppError::validation("received_date must be YYYY-MM-DD"));
+                }
+                Some(t.to_string())
+            }
+            None => None,
+        };
+
+        let mut conn = self.lock()?;
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let existing: Option<(String, String)> = tx
+            .query_row(
+                "SELECT payload_sha256, response_json FROM duplicate_batch_receipts
+                 WHERE deployment_id = ?1 AND actor_username = ?2 AND batch_op_id = ?3",
+                params![deployment_id, actor.username(), batch_op_id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        if let Some((stored_sha, resp_json)) = existing {
+            if stored_sha != payload_sha256 {
+                return Err(AppError::new(
+                    ErrorCode::BatchPayloadMismatch,
+                    "batch_op_id reused with different payload",
+                ));
+            }
+            let parsed: BatchOrderResponse = serde_json::from_str(&resp_json).map_err(|e| {
+                AppError::internal(format!("failed to parse duplicate batch receipt: {e}"))
+            })?;
+            return Ok((parsed, true));
+        }
+
+        let mut succeeded = Vec::new();
+        let mut failed = Vec::new();
+        let now = now_ms();
+
+        for (idx, item) in items.iter().enumerate() {
+            let sp = format!("sp_dup_{idx}");
+            match run_in_savepoint(&tx, &sp, |tx| {
+                let src = load_order_row(tx, item.id)?;
+                check_revision(src.revision, item.expected_revision)?;
+                let pp_ids = load_order_post_process_ids(tx, item.id)?;
+                let code = allocate_order_code(tx, now)?;
+                let area_mm2 = compute_optional_area(src.width_mm, src.height_mm, src.quantity)?;
+                let next_received = received_override
+                    .clone()
+                    .or_else(|| src.received_date.clone());
+
+                tx.execute(
+                    "INSERT INTO orders (
+                        code, customer_name, assignee_username, assignee_display_name,
+                        performer_username, performer_display_name, received_date,
+                        printer_id, material_id, width_mm, height_mm, quantity, area_mm2,
+                        dim_unit, area_unit, path_source_type, dropzone_rel_path, file_rel_path,
+                        file_version, status, notes, revision, created_at, updated_at
+                     ) VALUES (
+                        ?1, ?2, ?3, ?4, ?5, ?6, ?7,
+                        ?8, ?9, ?10, ?11, ?12, ?13,
+                        ?14, ?15, NULL, NULL, NULL,
+                        0, 'pending', ?16, 1, ?17, ?17
+                     )",
+                    params![
+                        code,
+                        src.customer_name,
+                        actor.username(),
+                        actor_display_name,
+                        src.performer_username,
+                        src.performer_display_name,
+                        next_received,
+                        src.printer_id,
+                        src.material_id,
+                        src.width_mm,
+                        src.height_mm,
+                        src.quantity,
+                        area_mm2,
+                        src.dim_unit.as_str(),
+                        src.area_unit.as_str(),
+                        src.notes,
+                        now
+                    ],
+                )?;
+                let new_id = tx.last_insert_rowid();
+                replace_order_post_processes(tx, new_id, &pp_ids)?;
+                let after_json = serde_json::json!({
+                    "source_order_id": item.id,
+                    "code": code,
+                    "client_op_id": item.client_op_id,
+                })
+                .to_string();
+                insert_event_with_op(
+                    tx,
+                    new_id,
+                    EventType::DraftDuplicated,
+                    actor.username(),
+                    actor_display_name,
+                    None,
+                    None,
+                    None,
+                    Some(&after_json),
+                    now,
+                    Some(&item.client_op_id),
+                )
+                .map_err(|e| {
+                    if e.message.contains("UNIQUE") || e.message.contains("ConstraintViolation") {
+                        AppError::new(ErrorCode::BatchPayloadMismatch, "client_op_id already used")
+                    } else {
+                        e
+                    }
+                })?;
+                Ok(BatchOrderSucceeded {
+                    id: new_id,
+                    code,
+                    revision: 1,
+                    status: OrderStatus::Pending,
+                    file_version: 0,
+                    source_id: Some(item.id),
+                    client_op_id: Some(item.client_op_id.clone()),
+                    performer_username: None,
+                    old_performer_username: None,
+                    was_published: false,
+                    event_id: None,
+                    recycle_candidates: Vec::new(),
+                })
+            }) {
+                Ok(ok) => succeeded.push(ok),
+                Err(err) => {
+                    let mut fail = build_batch_failed(
+                        item.id,
+                        None,
+                        err,
+                        Some(item.client_op_id.clone()),
+                        conflict_info_for_actor(&tx, item.id, actor),
+                    );
+                    fail.client_op_id = Some(item.client_op_id.clone());
+                    failed.push(fail);
+                }
+            }
+        }
+
+        let response = BatchOrderResponse {
+            succeeded,
+            failed,
+            unprocessed_ids: None,
+        };
+        let resp_json = serde_json::to_string(&response).map_err(|e| {
+            AppError::internal(format!("failed to serialize duplicate batch receipt: {e}"))
+        })?;
+        tx.execute(
+            "INSERT INTO duplicate_batch_receipts (
+                deployment_id, actor_username, batch_op_id, payload_sha256, response_json, created_at
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                deployment_id,
+                actor.username(),
+                batch_op_id,
+                payload_sha256,
+                resp_json,
+                now
+            ],
+        )?;
+        tx.commit()?;
+        Ok((response, false))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn batch_change_printer_orders(
+        &self,
+        actor: &ActorScope,
+        actor_display_name: &str,
+        printer_id: i64,
+        items: &[BatchRevisionItem],
+        reason_code: Option<ReasonCode>,
+        reason_text: Option<String>,
+        file_exists_on_disk: impl Fn(&str) -> bool,
+    ) -> Result<BatchOrderResponse, AppError> {
+        if !actor.is_office() {
+            return Err(AppError::new(
+                ErrorCode::ForbiddenRole,
+                "only manager or coordinator can change printer",
+            ));
+        }
+        let mut conn = self.lock()?;
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let printer_row: Option<(i64, i64)> = tx
+            .query_row(
+                "SELECT max_width_mm, active FROM printers WHERE id = ?1",
+                params![printer_id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        let Some((_max_w, active)) = printer_row else {
+            return Err(AppError::new(
+                ErrorCode::CatalogItemNotFound,
+                "printer not found",
+            ));
+        };
+        if active == 0 {
+            return Err(AppError::validation("selected printer is inactive"));
+        }
+
+        let mut succeeded = Vec::new();
+        let mut failed = Vec::new();
+
+        for (idx, item) in items.iter().enumerate() {
+            let sp = format!("sp_chg_printer_{idx}");
+            match run_in_savepoint(&tx, &sp, |tx| {
+                let cur = load_order_row(tx, item.id)?;
+                check_revision(cur.revision, item.expected_revision)?;
+                if cur.status != OrderStatus::Pending {
+                    return Err(AppError::new(
+                        ErrorCode::OrderImmutableInStatus,
+                        "change-printer requires a pending order",
+                    ));
+                }
+                let is_published = cur.published_at.is_some();
+                let (rc, rt) = validate_reason(
+                    actor.role_code(),
+                    is_published,
+                    reason_code,
+                    reason_text.clone(),
+                )?;
+                if is_published {
+                    let rel_path = cur.file_rel_path.as_deref().ok_or_else(|| {
+                        AppError::new(
+                            ErrorCode::FileMissingForOperation,
+                            "order has no active file path",
+                        )
+                    })?;
+                    if !file_exists_on_disk(rel_path) {
+                        return Err(AppError::new(
+                            ErrorCode::FileMissingForOperation,
+                            "current print file is missing on DS923+",
+                        ));
+                    }
+                }
+                let spec = DraftInput {
+                    customer_name: cur.customer_name.clone(),
+                    performer_username: cur.performer_username.clone(),
+                    performer_display_name: cur.performer_display_name.clone(),
+                    received_date: cur.received_date.clone(),
+                    printer_id: Some(printer_id),
+                    material_id: cur.material_id,
+                    width_mm: cur.width_mm,
+                    height_mm: cur.height_mm,
+                    quantity: cur.quantity,
+                    dim_unit: Some(cur.dim_unit),
+                    area_unit: Some(cur.area_unit),
+                    notes: cur.notes.clone(),
+                    post_process_ids: None,
+                };
+                validate_draft_specs(tx, &spec)?;
+
+                let now = now_ms();
+                let next_seen_at = if is_published { None } else { cur.seen_at };
+                let before_json = serde_json::json!({ "printer_id": cur.printer_id }).to_string();
+                let after_json = serde_json::json!({ "printer_id": printer_id }).to_string();
+                tx.execute(
+                    "UPDATE orders SET
+                        printer_id = ?1,
+                        seen_at = ?2,
+                        revision = revision + 1,
+                        updated_at = ?3
+                     WHERE id = ?4",
+                    params![printer_id, next_seen_at, now, item.id],
+                )?;
+                insert_event(
+                    tx,
+                    item.id,
+                    EventType::PrinterChanged,
+                    actor.username(),
+                    actor_display_name,
+                    rc,
+                    rt.as_deref(),
+                    Some(&before_json),
+                    Some(&after_json),
+                    now,
+                )?;
+                let ev_id = tx.last_insert_rowid();
+                Ok(BatchOrderSucceeded {
+                    id: cur.id,
+                    code: cur.code,
+                    revision: cur.revision + 1,
+                    status: cur.status,
+                    file_version: cur.file_version,
+                    source_id: None,
+                    client_op_id: None,
+                    performer_username: cur.performer_username,
+                    old_performer_username: None,
+                    was_published: is_published,
+                    event_id: Some(ev_id),
+                    recycle_candidates: Vec::new(),
+                })
+            }) {
+                Ok(ok) => succeeded.push(ok),
+                Err(err) => failed.push(build_batch_failed(
+                    item.id,
+                    None,
+                    err,
+                    None,
+                    conflict_info_for_actor(&tx, item.id, actor),
+                )),
+            }
+        }
+
+        tx.commit()?;
+        Ok(BatchOrderResponse {
+            succeeded,
+            failed,
+            unprocessed_ids: None,
+        })
+    }
+
+    pub fn batch_patch_order_fields(
+        &self,
+        actor: &ActorScope,
+        actor_display_name: &str,
+        items: &[BatchRevisionItem],
+        input: &BatchPatchFieldsInput,
+    ) -> Result<BatchOrderResponse, AppError> {
+        if !actor.is_office() {
+            return Err(AppError::new(
+                ErrorCode::ForbiddenRole,
+                "only manager or coordinator can edit orders",
+            ));
+        }
+        let has_any_field = input.customer_name.is_some()
+            || input.performer_username.is_some()
+            || input.performer_display_name.is_some()
+            || input.received_date.is_some()
+            || input.printer_id.is_some()
+            || input.material_id.is_some()
+            || input.post_process_ids.is_some()
+            || input.notes.is_some();
+        if !has_any_field {
+            return Err(AppError::validation(
+                "at least one field must be provided for batch patch-fields",
+            ));
+        }
+
+        let pp_mode = match input.post_process_mode.as_deref() {
+            Some("replace") | None => "replace",
+            Some("add") => "add",
+            Some("remove") => "remove",
+            Some(_) => {
+                return Err(AppError::validation(
+                    "post_process_mode must be replace, add, or remove",
+                ));
+            }
+        };
+        if input.post_process_mode.is_some() && input.post_process_ids.is_none() {
+            return Err(AppError::validation(
+                "post_process_mode requires post_process_ids",
+            ));
+        }
+        if let Some(ref pp_ids) = input.post_process_ids
+            && matches!(pp_mode, "add" | "remove")
+            && pp_ids.is_empty()
+        {
+            return Err(AppError::validation(
+                "post_process_ids cannot be empty for add/remove mode",
+            ));
+        }
+
+        let notes_mode = match input.notes_mode.as_deref() {
+            Some("append") | None => "append",
+            Some("replace") => "replace",
+            Some(_) => {
+                return Err(AppError::validation("notes_mode must be append or replace"));
+            }
+        };
+        if input.notes_mode.is_some() && input.notes.is_none() {
+            return Err(AppError::validation("notes_mode requires notes"));
+        }
+        if let Some(ref raw_notes) = input.notes
+            && notes_mode == "append"
+            && raw_notes.trim().is_empty()
+        {
+            return Err(AppError::validation("notes cannot be empty in append mode"));
+        }
+
+        let validated_customer = match &input.customer_name {
+            Some(v) => {
+                let t = v.trim();
+                let len = t.chars().count();
+                if len == 0 || len > 200 {
+                    return Err(AppError::validation(
+                        "customer_name must be 1..200 characters",
+                    ));
+                }
+                Some(t.to_string())
+            }
+            None => None,
+        };
+        let validated_performer = match &input.performer_username {
+            Some(v) => Some(crate::auth::validate_sam_account_name(v)?),
+            None => None,
+        };
+
+        let mut conn = self.lock()?;
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+
+        if let Some(pid) = input.printer_id {
+            let active: Option<i64> = tx
+                .query_row(
+                    "SELECT active FROM printers WHERE id = ?1",
+                    params![pid],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            match active {
+                None => {
+                    return Err(AppError::new(
+                        ErrorCode::CatalogItemNotFound,
+                        "printer not found",
+                    ));
+                }
+                Some(0) => {
+                    return Err(AppError::validation("selected printer is inactive"));
+                }
+                _ => {}
+            }
+        }
+        if let Some(mid) = input.material_id {
+            let active: Option<i64> = tx
+                .query_row(
+                    "SELECT active FROM materials WHERE id = ?1",
+                    params![mid],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            match active {
+                None => {
+                    return Err(AppError::new(
+                        ErrorCode::CatalogItemNotFound,
+                        "material not found",
+                    ));
+                }
+                Some(0) => {
+                    return Err(AppError::validation("selected material is inactive"));
+                }
+                _ => {}
+            }
+        }
+        if let Some(ref pp_ids) = input.post_process_ids
+            && matches!(pp_mode, "replace" | "add")
+        {
+            for &pp_id in pp_ids {
+                let active: Option<i64> = tx
+                    .query_row(
+                        "SELECT active FROM post_processes WHERE id = ?1",
+                        params![pp_id],
+                        |r| r.get(0),
+                    )
+                    .optional()?;
+                match active {
+                    None => {
+                        return Err(AppError::new(
+                            ErrorCode::CatalogItemNotFound,
+                            format!("post_process {pp_id} not found"),
+                        ));
+                    }
+                    Some(0) => {
+                        return Err(AppError::validation(format!(
+                            "post_process {pp_id} is inactive"
+                        )));
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        let mut succeeded = Vec::new();
+        let mut failed = Vec::new();
+
+        for (idx, item) in items.iter().enumerate() {
+            let sp = format!("sp_patch_{idx}");
+            match run_in_savepoint(&tx, &sp, |tx| {
+                let cur = load_order_row(tx, item.id)?;
+                check_revision(cur.revision, item.expected_revision)?;
+                if cur.status != OrderStatus::Pending {
+                    return Err(AppError::new(
+                        ErrorCode::OrderImmutableInStatus,
+                        "cannot edit done or cancelled order",
+                    ));
+                }
+                let is_published = cur.published_at.is_some();
+                if input.draft_only && is_published {
+                    return Err(AppError::new(
+                        ErrorCode::OrderImmutableInStatus,
+                        "draft_only operation cannot modify published order",
+                    ));
+                }
+                if is_published && input.printer_id.is_some() {
+                    return Err(AppError::new(
+                        ErrorCode::PrinterChangeForbiddenAfterPublish,
+                        "printer_id cannot be edited via patch-fields after publish",
+                    ));
+                }
+                let (rc, rt) = validate_reason(
+                    actor.role_code(),
+                    is_published,
+                    input.reason_code,
+                    input.reason_text.clone(),
+                )?;
+
+                let next_customer = match &validated_customer {
+                    Some(c) => Some(c.clone()),
+                    None => cur.customer_name.clone(),
+                };
+                let next_performer_user = match &validated_performer {
+                    Some(u) => Some(u.clone()),
+                    None => cur.performer_username.clone(),
+                };
+                let next_performer_disp = match &input.performer_display_name {
+                    Some(v) => {
+                        clean_opt_text(Some(v.clone())).or_else(|| next_performer_user.clone())
+                    }
+                    None => {
+                        if next_performer_user == cur.performer_username {
+                            cur.performer_display_name.clone()
+                        } else {
+                            next_performer_user.clone()
+                        }
+                    }
+                };
+                let next_received_date = match &input.received_date {
+                    Some(raw) => {
+                        let t = raw.trim();
+                        if t.is_empty() {
+                            if is_published {
+                                return Err(AppError::validation(
+                                    "cannot clear received_date on published order",
+                                ));
+                            }
+                            None
+                        } else {
+                            if !is_valid_yyyy_mm_dd(t) {
+                                return Err(AppError::validation(
+                                    "received_date must be YYYY-MM-DD",
+                                ));
+                            }
+                            Some(t.to_string())
+                        }
+                    }
+                    None => cur.received_date.clone(),
+                };
+
+                let next_printer_id = input.printer_id.or(cur.printer_id);
+                let next_material_id = input.material_id.or(cur.material_id);
+
+                if input.printer_id.is_some() || input.material_id.is_some() {
+                    let spec = DraftInput {
+                        customer_name: next_customer.clone(),
+                        performer_username: next_performer_user.clone(),
+                        performer_display_name: next_performer_disp.clone(),
+                        received_date: next_received_date.clone(),
+                        printer_id: next_printer_id,
+                        material_id: next_material_id,
+                        width_mm: cur.width_mm,
+                        height_mm: cur.height_mm,
+                        quantity: cur.quantity,
+                        dim_unit: Some(cur.dim_unit),
+                        area_unit: Some(cur.area_unit),
+                        notes: cur.notes.clone(),
+                        post_process_ids: None,
+                    };
+                    validate_draft_specs(tx, &spec)?;
+                }
+
+                let cur_pp = load_order_post_process_ids(tx, item.id)?;
+                let next_pp = match &input.post_process_ids {
+                    Some(ids) => match pp_mode {
+                        "replace" => {
+                            let mut dedup = Vec::with_capacity(ids.len());
+                            for &id in ids {
+                                if !dedup.contains(&id) {
+                                    dedup.push(id);
+                                }
+                            }
+                            dedup
+                        }
+                        "add" => {
+                            let mut merged = cur_pp.clone();
+                            for &id in ids {
+                                if !merged.contains(&id) {
+                                    merged.push(id);
+                                }
+                            }
+                            merged
+                        }
+                        _ => cur_pp
+                            .iter()
+                            .copied()
+                            .filter(|id| !ids.contains(id))
+                            .collect(),
+                    },
+                    None => cur_pp.clone(),
+                };
+
+                let next_notes = match &input.notes {
+                    Some(raw) => {
+                        let trimmed = raw.trim();
+                        if notes_mode == "replace" {
+                            if trimmed.is_empty() {
+                                if is_published {
+                                    return Err(AppError::validation(
+                                        "notes cannot be cleared on published order",
+                                    ));
+                                }
+                                None
+                            } else {
+                                if trimmed.chars().count() > 2000 {
+                                    return Err(AppError::validation(
+                                        "notes must be 1..2000 characters",
+                                    ));
+                                }
+                                Some(trimmed.to_string())
+                            }
+                        } else {
+                            let combined = match cur.notes.as_deref() {
+                                Some(existing) if !existing.trim().is_empty() => {
+                                    format!("{existing}\n{trimmed}")
+                                }
+                                _ => trimmed.to_string(),
+                            };
+                            if combined.chars().count() > 2000 {
+                                return Err(AppError::validation(
+                                    "combined notes exceed 2000 characters",
+                                ));
+                            }
+                            Some(combined)
+                        }
+                    }
+                    None => cur.notes.clone(),
+                };
+
+                let print_spec_changed = next_performer_user != cur.performer_username
+                    || next_material_id != cur.material_id
+                    || next_pp != cur_pp;
+                let next_seen_at = if is_published && print_spec_changed {
+                    None
+                } else {
+                    cur.seen_at
+                };
+                let now = now_ms();
+
+                tx.execute(
+                    "UPDATE orders SET
+                        customer_name = ?1, performer_username = ?2, performer_display_name = ?3,
+                        received_date = ?4, printer_id = ?5, material_id = ?6,
+                        seen_at = ?7, notes = ?8, revision = revision + 1, updated_at = ?9
+                     WHERE id = ?10",
+                    params![
+                        next_customer,
+                        next_performer_user,
+                        next_performer_disp,
+                        next_received_date,
+                        next_printer_id,
+                        next_material_id,
+                        next_seen_at,
+                        next_notes,
+                        now,
+                        item.id
+                    ],
+                )?;
+                if input.post_process_ids.is_some() {
+                    replace_order_post_processes(tx, item.id, &next_pp)?;
+                }
+
+                let before_json = serde_json::json!({
+                    "customer_name": cur.customer_name,
+                    "received_date": cur.received_date,
+                    "printer_id": cur.printer_id,
+                    "performer_username": cur.performer_username,
+                    "material_id": cur.material_id,
+                    "post_process_ids": cur_pp,
+                    "notes": cur.notes,
+                })
+                .to_string();
+                let after_json = serde_json::json!({
+                    "customer_name": next_customer,
+                    "received_date": next_received_date,
+                    "printer_id": next_printer_id,
+                    "performer_username": next_performer_user,
+                    "material_id": next_material_id,
+                    "post_process_ids": next_pp,
+                    "notes": next_notes,
+                })
+                .to_string();
+                insert_event(
+                    tx,
+                    item.id,
+                    EventType::Edited,
+                    actor.username(),
+                    actor_display_name,
+                    rc,
+                    rt.as_deref(),
+                    Some(&before_json),
+                    Some(&after_json),
+                    now,
+                )?;
+
+                Ok(BatchOrderSucceeded {
+                    id: cur.id,
+                    code: cur.code,
+                    revision: cur.revision + 1,
+                    status: cur.status,
+                    file_version: cur.file_version,
+                    source_id: None,
+                    client_op_id: None,
+                    performer_username: next_performer_user,
+                    old_performer_username: cur.performer_username,
+                    was_published: is_published,
+                    event_id: None,
+                    recycle_candidates: Vec::new(),
+                })
+            }) {
+                Ok(ok) => succeeded.push(ok),
+                Err(err) => failed.push(build_batch_failed(
+                    item.id,
+                    None,
+                    err,
+                    None,
+                    conflict_info_for_actor(&tx, item.id, actor),
+                )),
+            }
+        }
+
+        tx.commit()?;
+        Ok(BatchOrderResponse {
+            succeeded,
+            failed,
+            unprocessed_ids: None,
+        })
+    }
+
+    pub fn list_alert_catchup_events(
+        &self,
+        scope: &ActorScope,
+        after_event_id: i64,
+        through_event_id: i64,
+        limit: i64,
+    ) -> Result<AlertCatchupPage, AppError> {
+        if after_event_id < 0 || through_event_id < 0 || through_event_id < after_event_id {
+            return Err(AppError::validation(
+                "invalid alert_after_event_id / alert_through_event_id range",
+            ));
+        }
+        if after_event_id == through_event_id {
+            return Ok(AlertCatchupPage {
+                events: Vec::new(),
+                alert_cursor: Some(through_event_id),
+                has_more: false,
+            });
+        }
+        let capped = limit.clamp(1, 100);
+        let conn = self.lock()?;
+        let (sql, args): (String, Vec<Value>) = match scope {
+            ActorScope::Operator(username) => (
+                "SELECT e.id, e.order_id, e.event_type, o.file_version
+                 FROM order_events e
+                 JOIN orders o ON o.id = e.order_id
+                 WHERE e.id > ?1 AND e.id <= ?2
+                   AND o.deleted_at IS NULL
+                   AND o.published_at IS NOT NULL
+                   AND o.performer_username = ?3
+                   AND e.event_type IN ('file_replaced', 'cancelled', 'reopened', 'printer_changed')
+                 ORDER BY e.id ASC
+                 LIMIT ?4"
+                    .to_string(),
+                vec![
+                    Value::Integer(after_event_id),
+                    Value::Integer(through_event_id),
+                    Value::Text(username.clone()),
+                    Value::Integer(capped + 1),
+                ],
+            ),
+            ActorScope::Coordinator(_) | ActorScope::Manager(_) => (
+                "SELECT e.id, e.order_id, e.event_type, o.file_version
+                 FROM order_events e
+                 JOIN orders o ON o.id = e.order_id
+                 WHERE e.id > ?1 AND e.id <= ?2
+                   AND o.deleted_at IS NULL
+                   AND (
+                       e.event_type IN ('file_replaced', 'reopened', 'printer_changed', 'offline_complete_conflict')
+                       OR (e.event_type = 'cancelled' AND o.published_at IS NOT NULL)
+                   )
+                 ORDER BY e.id ASC
+                 LIMIT ?3"
+                    .to_string(),
+                vec![
+                    Value::Integer(after_event_id),
+                    Value::Integer(through_event_id),
+                    Value::Integer(capped + 1),
+                ],
+            ),
+        };
+        let mut stmt = conn.prepare(&sql)?;
+        let mut rows = stmt
+            .query_map(params_from_iter(args.iter()), |row| {
+                let ev_type: String = row.get(2)?;
+                let alert_kind = match ev_type.as_str() {
+                    "file_replaced" => "file_replaced",
+                    "cancelled" => "order_cancelled",
+                    "reopened" => "order_reopened",
+                    "printer_changed" => "printer_changed",
+                    _ => "offline_conflict",
+                }
+                .to_string();
+                Ok(OrderAlertEventRecord {
+                    event_id: row.get(0)?,
+                    order_id: row.get(1)?,
+                    alert_kind,
+                    file_version: row.get(3)?,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        let has_more = rows.len() > capped as usize;
+        if has_more {
+            rows.pop();
+        }
+        let alert_cursor = if has_more {
+            rows.last().map(|e| e.event_id)
+        } else {
+            Some(through_event_id)
+        };
+        Ok(AlertCatchupPage {
+            events: rows,
+            alert_cursor,
+            has_more,
+        })
     }
 
     pub fn list_probe_target_orders(
@@ -2310,7 +4228,7 @@ fn load_order_file_versions(
     order_id: i64,
 ) -> Result<Vec<OrderFileVersionRecord>, AppError> {
     let mut stmt = conn.prepare(
-        "SELECT id, order_id, version_no, path_source_type, file_name, file_rel_path, published_at, published_by_display_name
+        "SELECT id, order_id, version_no, path_source_type, file_name, file_rel_path, published_at, published_by_display_name, source_identity
          FROM order_file_versions WHERE order_id = ?1 ORDER BY version_no ASC",
     )?;
     let rows = stmt
@@ -2327,6 +4245,7 @@ fn load_order_file_versions(
                 published_at: row.get(6)?,
                 published_by_display_name: row.get(7)?,
                 thumb_key: None,
+                source_identity: row.get(8)?,
             })
         })?
         .collect::<Result<Vec<_>, _>>()?;
@@ -2399,6 +4318,125 @@ fn decode_cursor(raw: &str) -> Result<(i64, i64), AppError> {
         .parse()
         .map_err(|_| AppError::validation("invalid cursor id"))?;
     Ok((ts, id))
+}
+
+fn run_in_savepoint<T>(
+    tx: &Transaction<'_>,
+    sp_name: &str,
+    f: impl FnOnce(&Transaction<'_>) -> Result<T, AppError>,
+) -> Result<T, AppError> {
+    tx.execute_batch(&format!("SAVEPOINT {sp_name}"))?;
+    match f(tx) {
+        Ok(v) => {
+            tx.execute_batch(&format!("RELEASE SAVEPOINT {sp_name}"))?;
+            Ok(v)
+        }
+        Err(err) => {
+            let _ = tx.execute_batch(&format!(
+                "ROLLBACK TO SAVEPOINT {sp_name}; RELEASE SAVEPOINT {sp_name};"
+            ));
+            Err(err)
+        }
+    }
+}
+
+fn run_in_savepoint_ctx<T, E>(
+    tx: &Transaction<'_>,
+    sp_name: &str,
+    f: impl FnOnce(&Transaction<'_>) -> Result<T, E>,
+) -> Result<T, E>
+where
+    E: From<AppError>,
+{
+    tx.execute_batch(&format!("SAVEPOINT {sp_name}"))
+        .map_err(|e| E::from(AppError::from(e)))?;
+    match f(tx) {
+        Ok(v) => {
+            tx.execute_batch(&format!("RELEASE SAVEPOINT {sp_name}"))
+                .map_err(|e| E::from(AppError::from(e)))?;
+            Ok(v)
+        }
+        Err(err) => {
+            let _ = tx.execute_batch(&format!(
+                "ROLLBACK TO SAVEPOINT {sp_name}; RELEASE SAVEPOINT {sp_name};"
+            ));
+            Err(err)
+        }
+    }
+}
+
+struct CompleteItemErr {
+    cur: Option<Box<OrderRecord>>,
+    err: AppError,
+    record_offline_conflict: bool,
+}
+
+impl CompleteItemErr {
+    fn with_cur(cur: OrderRecord, err: AppError) -> Self {
+        Self {
+            cur: Some(Box::new(cur)),
+            err,
+            record_offline_conflict: false,
+        }
+    }
+
+    fn conflict(cur: OrderRecord, err: AppError) -> Self {
+        Self {
+            cur: Some(Box::new(cur)),
+            err,
+            record_offline_conflict: true,
+        }
+    }
+}
+
+impl From<AppError> for CompleteItemErr {
+    fn from(err: AppError) -> Self {
+        Self {
+            cur: None,
+            err,
+            record_offline_conflict: false,
+        }
+    }
+}
+
+fn conflict_info_for_actor(
+    conn: &Connection,
+    order_id: i64,
+    actor: &ActorScope,
+) -> Option<BatchConflictInfo> {
+    let cur = load_order_row(conn, order_id).ok()?;
+    if let ActorScope::Operator(u) = actor
+        && (cur.published_at.is_none() || cur.performer_username.as_deref() != Some(u.as_str()))
+    {
+        return None;
+    }
+    Some(BatchConflictInfo {
+        current_revision: Some(cur.revision),
+        current_file_version: Some(cur.file_version),
+        current_status: Some(cur.status),
+    })
+}
+
+fn build_batch_failed(
+    id: i64,
+    code: Option<String>,
+    err: AppError,
+    client_op_id: Option<String>,
+    conflict: Option<BatchConflictInfo>,
+) -> BatchOrderFailed {
+    BatchOrderFailed {
+        id,
+        code,
+        status_code: err.code.http_status().as_u16(),
+        error_code: err.code,
+        message: err.message,
+        client_op_id,
+        conflict,
+        event_id: None,
+        emit_offline_conflict_alert: false,
+        performer_username: None,
+        current_file_version: None,
+    }
 }
 
 #[cfg(test)]

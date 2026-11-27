@@ -39,12 +39,27 @@ pub struct DropzoneFileItem {
     pub thumb_key: Option<String>,
 }
 
+pub type BeforeRenameHook = Box<dyn FnOnce(Option<String>) -> Result<(), AppError> + Send>;
+
 pub trait FileBackend: Send + Sync {
     fn transfer_dropzone_to_sanxuat<'a>(
         &'a self,
         dropzone_rel: &'a str,
         sanxuat_rel: &'a str,
     ) -> Pin<Box<dyn Future<Output = Result<(), AppError>> + Send + 'a>>;
+
+    fn transfer_dropzone_with_intent<'a>(
+        &'a self,
+        dropzone_rel: &'a str,
+        sanxuat_rel: &'a str,
+        before_rename: BeforeRenameHook,
+    ) -> Pin<Box<dyn Future<Output = Result<(), AppError>> + Send + 'a>> {
+        Box::pin(async move {
+            before_rename(None)?;
+            self.transfer_dropzone_to_sanxuat(dropzone_rel, sanxuat_rel)
+                .await
+        })
+    }
 
     fn move_sanxuat_to_recycle<'a>(
         &'a self,
@@ -118,7 +133,7 @@ impl SmbFicloneBackend {
                 .map_err(|e| AppError::internal(format!("failed to flush smb auth file: {e}")))?;
         }
         let unc = format!("//{}/{}", self.smb_host, share);
-        let output = tokio::process::Command::new("smbclient")
+        let child_fut = tokio::process::Command::new("smbclient")
             .arg(&unc)
             .arg("-p")
             .arg("445")
@@ -129,8 +144,10 @@ impl SmbFicloneBackend {
             .arg("-c")
             .arg(command)
             .kill_on_drop(true)
-            .output()
+            .output();
+        let output = tokio::time::timeout(Duration::from_secs(15), child_fut)
             .await
+            .map_err(|_| AppError::internal("smbclient timed out after 15s"))?
             .map_err(|e| AppError::internal(format!("failed to invoke smbclient: {e}")))?;
         let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
         let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
@@ -150,6 +167,15 @@ impl FileBackend for SmbFicloneBackend {
         &'a self,
         dropzone_rel: &'a str,
         sanxuat_rel: &'a str,
+    ) -> Pin<Box<dyn Future<Output = Result<(), AppError>> + Send + 'a>> {
+        self.transfer_dropzone_with_intent(dropzone_rel, sanxuat_rel, Box::new(|_| Ok(())))
+    }
+
+    fn transfer_dropzone_with_intent<'a>(
+        &'a self,
+        dropzone_rel: &'a str,
+        sanxuat_rel: &'a str,
+        before_rename: BeforeRenameHook,
     ) -> Pin<Box<dyn Future<Output = Result<(), AppError>> + Send + 'a>> {
         Box::pin(async move {
             const FICLONE: libc::Ioctl = 0x4004_9409;
@@ -217,6 +243,13 @@ impl FileBackend for SmbFicloneBackend {
             } else {
                 format!("{rel_parent}/{tmp_name}")
             };
+            let staging_identity = inspect_file_identity(&self.sanxuat_dir, &tmp_rel_raw)
+                .ok()
+                .flatten();
+            if let Err(err) = before_rename(staging_identity) {
+                let _ = fs::remove_file(&tmp_path);
+                return Err(err);
+            }
             let tmp_rel_smb = validate_smb_quoted_path(&tmp_rel_raw)?;
             let dst_rel_smb = validate_smb_quoted_path(sanxuat_rel)?;
             let cmd = format!("rename \"{tmp_rel_smb}\" \"{dst_rel_smb}\"");
@@ -287,6 +320,15 @@ impl FileBackend for LocalTestFileBackend {
         dropzone_rel: &'a str,
         sanxuat_rel: &'a str,
     ) -> Pin<Box<dyn Future<Output = Result<(), AppError>> + Send + 'a>> {
+        self.transfer_dropzone_with_intent(dropzone_rel, sanxuat_rel, Box::new(|_| Ok(())))
+    }
+
+    fn transfer_dropzone_with_intent<'a>(
+        &'a self,
+        dropzone_rel: &'a str,
+        sanxuat_rel: &'a str,
+        before_rename: BeforeRenameHook,
+    ) -> Pin<Box<dyn Future<Output = Result<(), AppError>> + Send + 'a>> {
         Box::pin(async move {
             let src = safe_join(&self.dropzone_dir, dropzone_rel)?;
             let dst = safe_join(&self.sanxuat_dir, sanxuat_rel)?;
@@ -296,13 +338,33 @@ impl FileBackend for LocalTestFileBackend {
                     "dropzone file missing",
                 ));
             }
-            if let Some(parent) = dst.parent() {
-                fs::create_dir_all(parent).map_err(|e| {
-                    AppError::internal(format!("failed to create local target dir: {e}"))
-                })?;
-            }
-            fs::copy(&src, &dst)
+            let Some(parent) = dst.parent() else {
+                return Err(AppError::internal("invalid local target dir"));
+            };
+            fs::create_dir_all(parent).map_err(|e| {
+                AppError::internal(format!("failed to create local target dir: {e}"))
+            })?;
+            let tmp_name = format!(".pw_tmp_{}", uuid::Uuid::new_v4().simple());
+            let tmp_path = parent.join(&tmp_name);
+            fs::copy(&src, &tmp_path)
                 .map_err(|e| AppError::internal(format!("local file copy failed: {e}")))?;
+            let rel_parent = sanxuat_rel.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
+            let tmp_rel = if rel_parent.is_empty() {
+                tmp_name
+            } else {
+                format!("{rel_parent}/{tmp_name}")
+            };
+            let staging_ident = inspect_file_identity(&self.sanxuat_dir, &tmp_rel)
+                .ok()
+                .flatten();
+            if let Err(err) = before_rename(staging_ident) {
+                let _ = fs::remove_file(&tmp_path);
+                return Err(err);
+            }
+            if let Err(e) = fs::rename(&tmp_path, &dst) {
+                let _ = fs::remove_file(&tmp_path);
+                return Err(AppError::internal(format!("local file rename failed: {e}")));
+            }
             Ok(())
         })
     }
@@ -596,6 +658,75 @@ pub async fn run_pending_dropzone_cleanup(
     Ok(cleared)
 }
 
+pub fn inspect_file_identity(root: &Path, rel_path: &str) -> Result<Option<String>, AppError> {
+    let Some(gen_str) = crate::thumbs::inspect_source_generation(root, rel_path)? else {
+        return Ok(None);
+    };
+    #[cfg(unix)]
+    {
+        if let Some((prefix, _ctime)) = gen_str.rsplit_once(':') {
+            return Ok(Some(prefix.to_string()));
+        }
+    }
+    Ok(Some(gen_str))
+}
+
+pub async fn run_pending_recycle_pass(
+    db: &Db,
+    files: &FileService,
+    sanxuat_dir: &Path,
+) -> Result<usize, AppError> {
+    let entries = db.list_pending_recycle_paths()?;
+    if entries.is_empty() {
+        return Ok(0);
+    }
+    let mut recycled = 0;
+    for entry in entries {
+        let _guard = files.transfer_lock.lock().await;
+        if !is_printwork_dated_path(&entry.file_rel_path) {
+            db.delete_pending_recycle_path(entry.id)?;
+            continue;
+        }
+        if db.is_file_referenced_active(&entry.file_rel_path)? {
+            db.delete_pending_recycle_path(entry.id)?;
+            continue;
+        }
+        let actual_identity = inspect_file_identity(sanxuat_dir, &entry.file_rel_path)?;
+        let Some(actual) = actual_identity else {
+            db.delete_pending_recycle_path(entry.id)?;
+            continue;
+        };
+        if entry.source_identity.as_deref() != Some(actual.as_str()) {
+            let _ = db.record_pending_recycle_failure(
+                entry.id,
+                "source_identity missing or mismatch; manual reconciliation required",
+            );
+            continue;
+        }
+        match files
+            .backend
+            .move_sanxuat_to_recycle(&entry.file_rel_path)
+            .await
+        {
+            Ok(()) => {
+                db.delete_pending_recycle_path(entry.id)?;
+                recycled += 1;
+            }
+            Err(err) => {
+                let _ = db.record_pending_recycle_failure(entry.id, &err.message);
+                tracing::warn!(
+                    pending_id = entry.id,
+                    order_id = entry.order_id,
+                    path = %entry.file_rel_path,
+                    error = %err,
+                    "pending recycle SMB pass deferred"
+                );
+            }
+        }
+    }
+    Ok(recycled)
+}
+
 pub async fn run_old_version_recycle_pass(
     db: &Db,
     files: &FileService,
@@ -616,6 +747,7 @@ pub async fn run_old_version_recycle_pass(
         if now.saturating_sub(ready_since) < buffer_ms {
             continue;
         }
+        let _guard = files.transfer_lock.lock().await;
         if files
             .backend
             .move_sanxuat_to_recycle(&cand.file_rel_path)
@@ -637,6 +769,7 @@ pub async fn run_retention_recycle_pass(db: &Db, files: &FileService) -> Result<
     let candidates = db.list_retention_cleanup_candidates(cutoff_ms)?;
     let mut recycled = 0;
     for rel_path in candidates {
+        let _guard = files.transfer_lock.lock().await;
         if files
             .backend
             .move_sanxuat_to_recycle(&rel_path)

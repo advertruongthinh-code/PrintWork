@@ -249,12 +249,56 @@ pub(super) fn publish_session_revoked(state: &AppState, session_id: i64) {
     state.events.publish(ServerEvent {
         event_type: ServerEventType::SessionRevoked,
         order_id: None,
+        order_ids: None,
+        event_id: None,
         target_username: None,
         old_performer_username: None,
         session_id: Some(session_id),
         file_version: None,
         alert_kind: None,
     });
+}
+
+#[derive(Debug, serde::Deserialize)]
+pub struct BatchRevokeSessionsRequest {
+    pub session_ids: Vec<i64>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct BatchRevokeSessionsResponse {
+    pub succeeded: Vec<crate::db::sessions::BatchRevokeSessionOutcome>,
+    pub failed: Vec<crate::db::sessions::BatchRevokeSessionFailed>,
+}
+
+pub async fn batch_revoke_sessions(
+    State(state): State<AppState>,
+    auth: AuthSession,
+    headers: axum::http::HeaderMap,
+    Json(body): Json<BatchRevokeSessionsRequest>,
+) -> Result<Json<BatchRevokeSessionsResponse>, AppError> {
+    auth.require_manager()?;
+    crate::routes::require_deployment_header(&headers, state.deployment_id)?;
+    if body.session_ids.is_empty() || body.session_ids.len() > 100 {
+        return Err(AppError::validation(
+            "session_ids must contain 1..=100 items",
+        ));
+    }
+    let mut seen = std::collections::HashSet::new();
+    for &id in &body.session_ids {
+        if id <= 0 || !seen.insert(id) {
+            return Err(AppError::validation(
+                "session_ids must contain unique positive IDs",
+            ));
+        }
+    }
+
+    let (succeeded, failed, newly_revoked) = state
+        .db
+        .batch_revoke_sessions(&body.session_ids, &auth.username)?;
+    for session_id in newly_revoked {
+        publish_session_revoked(&state, session_id);
+    }
+    Ok(Json(BatchRevokeSessionsResponse { succeeded, failed }))
 }
 
 #[derive(Debug, Serialize)]
