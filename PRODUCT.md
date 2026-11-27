@@ -14,7 +14,7 @@ adaptive
 
 ## Product Purpose
 
-PrintWork quản lý vòng đời lệnh sản xuất in (mỗi lệnh gắn đúng một tệp in) và tổng hợp diện tích in lý thuyết (`m2`) theo từng nhân viên/máy in để làm căn cứ đối soát tính lương cuối tháng (ứng dụng xuất số liệu, không tự tính lương).
+PrintWork quản lý toàn bộ vòng đời lệnh sản xuất in (tiếp nhận tệp từ Dropzone dùng chung, điều phối máy in/vật liệu/gia công, đồng bộ hai NAS và cập nhật tiến độ xưởng theo thời gian thực), đồng thời cung cấp thống kê sản lượng diện tích (`m2`) và báo cáo chốt tháng làm một trong các tính năng phục vụ đối soát cuối tháng (ứng dụng xuất số liệu, không tự tính lương).
 
 Hai rủi ro vận hành đắt giá nhất phải chặn triệt để hằng ngày:
 1. **In nhầm phiên bản tệp, sai khổ máy-vật liệu hoặc bỏ sót lệnh gấp ở xưởng** gây hỏng vật liệu bạt/decal tốn chi phí và trễ giao khách.
@@ -49,8 +49,8 @@ Khác với bảng tính rời rạc hoặc phần mềm ERP/RIP tổng quát n�
 ## Evidence on Hand
 
 - Tài liệu nghiệp vụ đã duyệt: `docs/domain.md`
-- Tài liệu thiết kế kỹ thuật hiện tại: `docs/designs/printwork-v1-rebuild.md`
-- Bộ kiểm chứng tự động máy: `scripts/tooling/verify.ps1` (Rust + C# + `ThemePolicyTests` WCAG AA `>= 4.5:1`) và `scripts/tooling/ui-smoke.ps1` (xuất 20 ảnh chụp thật Light/Dark tại `.dev/runs/latest/screenshots/`).
+- Tài liệu thiết kế kỹ thuật hiện tại: `docs/designs/printwork-v1-rebuild.md`, `docs/designs/client-ux-upgrade.md`, `docs/designs/printwork-v1x-ux-overhaul.md` và `docs/designs/printwork-v1x-wave6-connectivity-ui.md`
+- Bộ kiểm chứng tự động máy: `scripts/tooling/verify.ps1` (Rust + C# + `ThemePolicyTests` WCAG AA `>= 4.5:1`) và `scripts/tooling/ui-smoke.ps1` (xuất 33 ảnh chụp thật Light/Dark tại `.dev/runs/latest/screenshots/`).
 - Không có testimonial, số liệu khảo sát thị trường hay dữ liệu khách hàng thật trong repo; các vòng kiểm thử dùng dữ liệu giả lập cục bộ.
 
 ## Product Principles

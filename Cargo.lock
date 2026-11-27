@@ -1068,7 +1068,7 @@ dependencies = [
 
 [[package]]
 name = "printwork-server"
-version = "1.0.0-rc.2"
+version = "1.0.0"
 dependencies = [
  "axum",
  "base64",
@@ -1099,7 +1099,7 @@ dependencies = [
 
 [[package]]
 name = "printwork-thumbs"
-version = "1.0.0-rc.2"
+version = "1.0.0"
 dependencies = [
  "libc",
  "serde",

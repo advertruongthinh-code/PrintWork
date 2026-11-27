@@ -1,20 +1,29 @@
 # PrintWork
 
-Hệ thống quản lý lệnh sản xuất và thống kê m² lý thuyết cho hoạt động in. Điều phối viên tạo và phát hành lệnh; nhân viên in xem lệnh, mở đường dẫn file và cập nhật trạng thái; quản lý sản xuất giám sát và chốt báo cáo tháng.
+Hệ thống quản lý lệnh sản xuất toàn diện cho hoạt động in: tiếp nhận tệp từ Dropzone dùng chung (không xóa tệp gốc `XuatFile`), điều phối máy in/vật liệu/gia công, đồng bộ tệp giữa hai NAS (`DS923+` văn phòng và `DS918+` xưởng) kèm xem trước ảnh cô lập, cập nhật tiến độ thời gian thực qua SSE/WebSocket, tự chọn tuyến LAN nội bộ hoặc từ xa qua Cloudflare Tunnel, chốt báo cáo & thống kê sản lượng cuối tháng, hỗ trợ giao diện Sáng/Tối VS Code 2026 và trợ giúp ngoại tuyến (`F1`).
 
-## Trạng thái repository
+## Tính năng chính
 
-- Phiên bản code đầu tiên (v0) đã được lưu trữ cố định tại Git tag `v0-legacy-2026-11-21` để chuẩn bị làm lại từ đầu trên nền các đặc tả (living specs) đã chốt.
-- Repository GitHub này chỉ lưu: mã nguồn ứng dụng, hướng dẫn cài đặt/chạy, các living specs đã duyệt và bộ quy tắc/gate kiểm chứng. Backlog, quyết định nội bộ và trao đổi nhóm được quản lý trên Notion.
+- **Điều phối & Dropzone dùng chung:** Kéo thả hoặc chọn nhiều tệp từ `XuatFile`, kiểm tra tương thích khổ máy-vật liệu, phát hành (`FICLONE` sang `SanXuat`) và theo dõi vòng đời lệnh theo 3 vai trò Active Directory (`Quản lý sản xuất`, `Điều phối viên`, `Nhân viên in`).
+- **Xưởng in thời gian thực & chịu đứt mạng:** Nhận lệnh tức thời qua SSE/WebSocket, kiểm tra trạng thái đồng bộ tệp về NAS xưởng (`DS918+`), xem trước ảnh JPEG cô lập (`printwork-thumbs`), thao tác hàng loạt và mở tệp in trực tiếp trên SMB.
+- **Kết nối đa tuyến & bảo mật:** Tự động ưu tiên tuyến LAN nội bộ (`:8443`) và chuyển dự phòng sang tuyến từ xa (`Cloudflare Tunnel`), hỗ trợ Split TLS + TOFU pinning độc lập và cập nhật ký số `RSA-SHA256` qua một bộ cài Windows x64 duy nhất (Windows 11, Windows 10 và Windows 7 SP1).
+- **Báo cáo & đóng sổ cuối tháng:** Chốt ảnh chụp báo cáo tháng bất biến, phát hiện thay đổi phát sinh sau mốc chốt, xuất `.xlsx` 2 sheet và đóng gói lưu trữ dữ liệu (`archive.sqlite` kèm SHA-256).
+
+## Kiến trúc ngắn gọn
+
+- **Server (`DS923+`, Docker):** Rust (`axum` + SQLite WAL), xác thực AD/Kerberos (`ADVER-TT.LOCAL`), sidecar dựng ảnh xem trước cô lập `printwork-thumbs` (`network_mode: none`), và connector `printwork-cloudflared`.
+- **Client (`Windows 11 / 10 / 7 x64`):** C# WPF (`.NET Framework 4.8`), chạy nhẹ dưới khay hệ thống, giao diện Sáng/Tối VS Code 2026 đạt chuẩn tương phản WCAG 2.2 AA (`>= 4.5:1`).
 
 ## Tài liệu chuẩn (Living Specs)
 
 | Tài liệu | Nội dung |
 | --- | --- |
-| [docs/domain.md](docs/domain.md) | Nghiệp vụ, quy tắc m², phân quyền và ràng buộc hạ tầng |
+| [docs/domain.md](docs/domain.md) | Nghiệp vụ, quy trình lệnh, phân quyền và ràng buộc hạ tầng |
 | [docs/designs/SITEMAP.md](docs/designs/SITEMAP.md) | Chỉ mục các tài liệu thiết kế đã duyệt |
-| [docs/designs/printwork-v1-rebuild.md](docs/designs/printwork-v1-rebuild.md) | Thiết kế tổng thể PrintWork v1.0 (`approved`) |
-| [docs/designs/lenh-san-xuat-va-bao-cao.md](docs/designs/lenh-san-xuat-va-bao-cao.md) | Đặc tả kiến trúc v0 lưu trữ (`superseded` bởi bản v1.0) |
+| [docs/designs/printwork-v1-rebuild.md](docs/designs/printwork-v1-rebuild.md) | Kiến trúc tổng thể PrintWork v1.0 (`approved`) |
+| [docs/designs/client-ux-upgrade.md](docs/designs/client-ux-upgrade.md) | Nâng cấp UX client: lọc kiểu Access, xuất `.xlsx`, quản trị (`approved`) |
+| [docs/designs/printwork-v1x-ux-overhaul.md](docs/designs/printwork-v1x-ux-overhaul.md) | Phiên làm việc, kênh đẩy, Dropzone/Bảng/Thẻ Xưởng, thao tác hàng loạt (`approved`) |
+| [docs/designs/printwork-v1x-wave6-connectivity-ui.md](docs/designs/printwork-v1x-wave6-connectivity-ui.md) | Cloudflare Tunnel, đa tuyến LAN/Từ xa, theme 2026 và trợ giúp `F1` (`approved`) |
 | [VERSION](VERSION) | Nguồn phiên bản SemVer duy nhất cho server, bộ cài và manifest |
 | [AGENTS.md](AGENTS.md) | Quy tắc vận hành và bản đồ SSoT cho AI agent |
 
@@ -45,5 +54,4 @@ Sau mỗi đợt sửa client WPF, thực hiện các bước sau trên máy Win
 
 - **gate**: bước kiểm chứng bắt buộc trước khi báo hoàn thành.
 - **living specs**: đặc tả đã duyệt và luôn được cập nhật đồng bộ với mã nguồn.
-- **m² lý thuyết**: diện tích tính từ kích thước chuẩn hóa nhân với số lượng.
 - **SSoT**: nguồn chân lý duy nhất cho từng loại thông tin trong dự án.
