@@ -791,6 +791,14 @@ try {
   }
 
   # 8. Run Rust fmt, clippy (including production unwrap/expect ban), and tests when Cargo.toml exists.
+  # 8a. Render deploy/docker-compose.yml with default and custom host paths (Linux with docker only).
+  if ($runServer) {
+    & $pwshExe -NoProfile -File (Join-Path $PSScriptRoot 'test-compose-config.ps1')
+    if ($LASTEXITCODE -ne 0) {
+      throw "test-compose-config.ps1 failed with exit code $LASTEXITCODE."
+    }
+  }
+
   if ($runServer -and (Test-Path -LiteralPath (Join-Path $root "Cargo.toml"))) {
     & cargo fmt --all -- --check
     if ($LASTEXITCODE -ne 0) {

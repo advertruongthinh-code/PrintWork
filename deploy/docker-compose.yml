@@ -13,20 +13,20 @@ services:
       - no-new-privileges:true
     network_mode: host
     extra_hosts:
-      - "NAS.adver-tt.local:127.0.0.1"
+      - "${AD_DC_HOST:-NAS.adver-tt.local}:${AD_DC_IP:-127.0.0.1}"
     env_file:
       - .env
     environment:
       DEPLOYMENT_ID: "${DEPLOYMENT_ID:?DEPLOYMENT_ID must be configured}"
     volumes:
-      - /volume1:/mnt/volume1
-      - /volume1/Setup/PrintWork/data:/data
-      - /volume1/Setup/PrintWork/backup:/backup
-      - /volume1/Setup/PrintWork/updates:/updates:ro
-      - /volume1/Setup/PrintWork/secrets:/secrets:ro
-      - /volume1/Setup/PrintWork/config/krb5.conf:/etc/krb5.conf:ro
+      - ${NAS_VOLUME_ROOT:-/volume1}:/mnt/volume1
+      - ${PRINTWORK_HOME:-/volume1/Setup/PrintWork}/data:/data
+      - ${PRINTWORK_HOME:-/volume1/Setup/PrintWork}/backup:/backup
+      - ${PRINTWORK_HOME:-/volume1/Setup/PrintWork}/updates:/updates:ro
+      - ${PRINTWORK_HOME:-/volume1/Setup/PrintWork}/secrets:/secrets:ro
+      - ${PRINTWORK_HOME:-/volume1/Setup/PrintWork}/config/krb5.conf:/etc/krb5.conf:ro
       - thumbs_ipc:/thumbs/ipc
-      - /volume1/Setup/PrintWork/thumbs_cache:/thumbs/cache
+      - ${PRINTWORK_HOME:-/volume1/Setup/PrintWork}/thumbs_cache:/thumbs/cache
 
   printwork-thumbs:
     container_name: printwork-thumbs
@@ -46,13 +46,13 @@ services:
     tmpfs:
       - /thumbs/tmp:rw,noexec,nosuid,nodev,size=64m,uid=${PRINTWORK_UID:-1026},gid=${PRINTWORK_GID:-100},mode=0700
     environment:
-      DROPZONE_DIR: /mnt/volume1/XuatFile
-      SANXUAT_DIR: /mnt/volume1/SanXuat
+      DROPZONE_DIR: "${DROPZONE_DIR:-/mnt/volume1/XuatFile}"
+      SANXUAT_DIR: "${SANXUAT_DIR:-/mnt/volume1/SanXuat}"
       THUMBS_SOCKET_PATH: /thumbs/ipc/worker.sock
       THUMBS_TMP_DIR: /thumbs/tmp
     volumes:
-      - /volume1/XuatFile:/mnt/volume1/XuatFile:ro
-      - /volume1/SanXuat:/mnt/volume1/SanXuat:ro
+      - ${XUATFILE_HOST_DIR:-/volume1/XuatFile}:${DROPZONE_DIR:-/mnt/volume1/XuatFile}:ro
+      - ${SANXUAT_HOST_DIR:-/volume1/SanXuat}:${SANXUAT_DIR:-/mnt/volume1/SanXuat}:ro
       - thumbs_ipc:/thumbs/ipc
 
   printwork-cloudflared:
