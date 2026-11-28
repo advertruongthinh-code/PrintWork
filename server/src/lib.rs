@@ -9,5 +9,6 @@ pub mod events;
 pub mod files;
 pub mod nas_probe;
 pub mod reports;
+pub mod role_mapping;
 pub mod routes;
 pub mod thumbs;

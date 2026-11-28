@@ -10,6 +10,7 @@ Chỉ mục các tài liệu thiết kế đã duyệt (living specs) của Prin
 | [printwork-v1x-ux-overhaul.md](printwork-v1x-ux-overhaul.md) | approved | 2026-11-26 | Tác giả: `advertruongthinh-code` — Đặc tả v1.x về ghi nhớ phiên, dò tuyến tin cậy và kênh đẩy tự chuyển, ảnh xem trước, Bảng/Dropzone Văn phòng, Thẻ Xưởng, xóa cứng Nháp và thao tác hàng loạt. |
 | [printwork-v1x-wave6-connectivity-ui.md](printwork-v1x-wave6-connectivity-ui.md) | approved | 2026-11-27 | Đặc tả Wave 6 (Slices 6A-6E): Cloudflare Tunnel `pw.truongthinhads.vn`, `endpoints.json` tách `tofu-pins.json`, CRUD & Khôi phục mặc định trong `SettingsDialog`, dò LAN song song, theme VS Code Dark/Light 2026, chuẩn hóa `GridSplitter` và trợ giúp ngoại tuyến Pure WPF (`?` / `F1`). |
 | [printwork-v1x-wave7-network-zone-and-columns.md](printwork-v1x-wave7-network-zone-and-columns.md) | approved | 2026-11-28 | Tác giả `advertruongthinh-code`. Slices 7A–7D gồm listener tunnel riêng, chỉ cho nhân viên in vào qua DS918+, lưu nguồn thao tác theo yêu cầu và ẩn/hiện cột DataGrid. |
+| [printwork-v1x-deployer-and-ad-role-mapping.md](printwork-v1x-deployer-and-ad-role-mapping.md) | approved | 2026-11-29 | Tác giả `advertruongthinh-code`. `PrintWork.Deployer` (Bootstrap/Upgrade, ký `deploy-manifest.json`, sao lưu có phiên bản, xóa 3 mức, khôi phục) và phân vai trò AD theo `objectSid` (`role-mapping.json`). Lát 0 đến 5; chủ dự án duyệt ngày 2026-11-29, các bản sửa sau rà soát lại giai đoạn 9 vẫn nằm trong phạm vi đã duyệt. |
 
 ## Quy ước
 

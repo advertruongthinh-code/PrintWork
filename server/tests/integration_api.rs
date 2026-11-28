@@ -29,6 +29,7 @@ use printwork_server::files::{
     run_retention_recycle_pass,
 };
 use printwork_server::nas_probe::{NasProbeState, ProbeDirFuture, WorkshopProbeClient};
+use printwork_server::role_mapping::{RoleMapping, RoleMappingStore, Sid};
 use printwork_server::routes::{AppState, build_router};
 
 fn must<T, E: std::fmt::Display>(res: Result<T, E>, ctx: &str) -> T {
@@ -45,13 +46,64 @@ fn must_some<T>(opt: Option<T>, ctx: &str) -> T {
     }
 }
 
+const SID_MANAGER_GROUP: &str = "S-1-5-21-1-2-3-1105";
+const SID_COORDINATOR_GROUP: &str = "S-1-5-21-1-2-3-1106";
+const SID_OPERATOR_GROUP: &str = "S-1-5-21-1-2-3-1107";
+
+fn role_group_sid(role: RoleCode) -> &'static str {
+    match role {
+        RoleCode::Manager => SID_MANAGER_GROUP,
+        RoleCode::Coordinator => SID_COORDINATOR_GROUP,
+        RoleCode::Operator => SID_OPERATOR_GROUP,
+    }
+}
+
+fn user_sid(username: &str) -> String {
+    let n: u32 = username.bytes().map(u32::from).sum();
+    format!("S-1-5-21-1-2-3-{}", 3000 + n)
+}
+
+fn mapping_from_pairs(pairs: &[(&str, &str, &str)]) -> Arc<RoleMappingStore> {
+    let entries: Vec<String> = pairs
+        .iter()
+        .map(|(sid, kind, role)| {
+            format!("{{\"sid\":\"{sid}\",\"kind\":\"{kind}\",\"role\":\"{role}\"}}")
+        })
+        .collect();
+    let json = format!(
+        "{{\"schema_version\":1,\"entries\":[{}]}}",
+        entries.join(",")
+    );
+    let mapping = must(RoleMapping::from_json_str(&json), "role mapping json");
+    Arc::new(RoleMappingStore::from_mapping(mapping))
+}
+
+fn standard_role_mapping() -> Arc<RoleMappingStore> {
+    mapping_from_pairs(&[
+        (SID_MANAGER_GROUP, "group", "manager"),
+        (SID_COORDINATOR_GROUP, "group", "coordinator"),
+        (SID_OPERATOR_GROUP, "group", "operator"),
+    ])
+}
+
 struct MockAdAuth {
     users: HashMap<String, (String, String, RoleCode)>,
+    /// Replaces the default SIDs (own SID plus the role group) for a username.
+    sid_overrides: HashMap<String, Vec<String>>,
 }
 
 impl MockAdAuth {
+    fn with_sids(mut self, username: &str, sids: &[&str]) -> Self {
+        self.sid_overrides.insert(
+            username.to_string(),
+            sids.iter().map(|s| s.to_string()).collect(),
+        );
+        self
+    }
+
     fn default_users() -> Self {
         Self {
+            sid_overrides: HashMap::new(),
             users: HashMap::from([
                 (
                     "boss".to_string(),
@@ -120,10 +172,19 @@ impl AdAuthenticator for MockAdAuth {
                     "wrong password",
                 ));
             }
+            let sid_texts = self
+                .sid_overrides
+                .get(&u)
+                .cloned()
+                .unwrap_or_else(|| vec![user_sid(&u), role_group_sid(*role).to_string()]);
+            let sids = sid_texts
+                .iter()
+                .map(|s| must(Sid::parse(s), "mock sid"))
+                .collect();
             Ok(AdUser {
                 username: u,
                 display_name: display_name.clone(),
-                role_code: *role,
+                sids,
             })
         })
     }
@@ -372,7 +433,7 @@ async fn wave7a_multi_listener_zone_peer_ws_and_precedence() {
             .header(header::CONNECTION, "Upgrade")
             .header(header::UPGRADE, "websocket")
             .header("Sec-WebSocket-Version", "13")
-            .header("Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ==")
+            .header("Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ==") // gitleaks:allow (RFC 6455 sample key)
             .body(Body::empty()),
         "ws req",
     );
@@ -445,6 +506,7 @@ impl TestHarness {
             deployment_id,
             ad_ldap_configured: false,
             ad_realm: "FIXTURE.LOCAL".to_string(),
+            role_mapping: standard_role_mapping(),
             trusted_proxy_ips: Arc::new(vec![
                 IpAddr::V4(Ipv4Addr::LOCALHOST),
                 IpAddr::V4(Ipv4Addr::new(100, 111, 97, 82)),
@@ -3044,6 +3106,7 @@ async fn wave3_thumbnails_routes_cache_eviction_and_batch_100_limit() {
         ad_ldap_configured: false,
         ad_realm: "FIXTURE.LOCAL".to_string(),
         trusted_proxy_ips: Arc::new(vec![IpAddr::V4(Ipv4Addr::LOCALHOST)]),
+        role_mapping: standard_role_mapping(),
     };
     let router = build_router(state.clone(), NetworkZone::WorkshopLan, None);
 
@@ -4131,4 +4194,293 @@ async fn wave7c_network_zone_persistence_audit_and_role_projection() {
         .read_to_string(&mut coord_shared);
     assert!(!coord_shared.contains("NguonThaoTacCuoi"));
     assert!(!coord_shared.contains("X\u{01b0}\u{1edf}ng"));
+}
+
+// ---- Role mapping by objectSid (Lat 1a) ----
+
+async fn send(
+    router: &Router,
+    method: &str,
+    uri: &str,
+    token: Option<&str>,
+    body: Option<Value>,
+) -> (StatusCode, Value) {
+    let mut builder = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header("X-PrintWork-Client-Version", "1.0.0")
+        .header("X-PrintWork-Device-Id", "PC-TEST-01");
+    if let Some(tok) = token {
+        builder = builder.header(header::AUTHORIZATION, format!("Bearer {tok}"));
+    }
+    let payload = match body {
+        Some(value) => {
+            builder = builder.header(header::CONTENT_TYPE, "application/json");
+            Body::from(value.to_string())
+        }
+        None => Body::empty(),
+    };
+    let mut req = must(builder.body(payload), "build request");
+    req.extensions_mut()
+        .insert(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 50000))));
+    let resp = must(router.clone().oneshot(req).await, "oneshot");
+    let status = resp.status();
+    let bytes = must(resp.into_body().collect().await, "collect").to_bytes();
+    let value = if bytes.is_empty() {
+        Value::Null
+    } else {
+        must(serde_json::from_slice(&bytes), "parse json")
+    };
+    (status, value)
+}
+
+fn router_with(
+    h: &TestHarness,
+    zone: NetworkZone,
+    store: Arc<RoleMappingStore>,
+    ad: Option<MockAdAuth>,
+) -> Router {
+    let mut state = h.state.clone();
+    state.role_mapping = store;
+    if let Some(ad) = ad {
+        state.ad_auth = Arc::new(ad);
+    }
+    build_router(state, zone, None)
+}
+
+async fn login_via(router: &Router, username: &str, password: &str) -> (StatusCode, Value) {
+    send(
+        router,
+        "POST",
+        "/api/auth/login",
+        None,
+        Some(json!({ "username": username, "password": password })),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn login_succeeds_by_user_sid() {
+    let h = TestHarness::new(0);
+    let sid = user_sid("boss");
+    let router = router_with(
+        &h,
+        NetworkZone::OfficeLan,
+        mapping_from_pairs(&[(&sid, "user", "manager")]),
+        Some(MockAdAuth::default_users().with_sids("boss", &[&sid, "S-1-5-32-545"])),
+    );
+    let (status, val) = login_via(&router, "boss", "secret").await;
+    assert_eq!(status, StatusCode::OK, "{val}");
+    assert_eq!(val["actor"]["role_code"], "manager");
+}
+
+#[tokio::test]
+async fn login_succeeds_by_group_sid() {
+    let h = TestHarness::new(0);
+    let router = router_with(&h, NetworkZone::OfficeLan, standard_role_mapping(), None);
+    let (status, val) = login_via(&router, "coord1", "secret").await;
+    assert_eq!(status, StatusCode::OK, "{val}");
+    assert_eq!(val["actor"]["role_code"], "coordinator");
+}
+
+#[tokio::test]
+async fn login_rejected_ad_role_unmapped() {
+    let h = TestHarness::new(0);
+    let router = router_with(
+        &h,
+        NetworkZone::OfficeLan,
+        mapping_from_pairs(&[(SID_MANAGER_GROUP, "group", "manager")]),
+        None,
+    );
+    let (status, val) = login_via(&router, "in01", "secret").await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(val["error_code"], "ad_role_unmapped");
+}
+
+#[tokio::test]
+async fn login_rejected_ad_role_conflict() {
+    let h = TestHarness::new(0);
+    let router = router_with(
+        &h,
+        NetworkZone::OfficeLan,
+        standard_role_mapping(),
+        Some(
+            MockAdAuth::default_users()
+                .with_sids("coord1", &[SID_MANAGER_GROUP, SID_COORDINATOR_GROUP]),
+        ),
+    );
+    let (status, val) = login_via(&router, "coord1", "secret").await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(val["error_code"], "ad_role_conflict");
+}
+
+#[tokio::test]
+async fn role_errors_do_not_feed_rate_limiter_but_bad_passwords_do() {
+    let h = TestHarness::new(0);
+    let router = router_with(
+        &h,
+        NetworkZone::OfficeLan,
+        mapping_from_pairs(&[(SID_MANAGER_GROUP, "group", "manager")]),
+        None,
+    );
+    for attempt in 0..8 {
+        let (status, val) = login_via(&router, "in01", "secret").await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "attempt {attempt}");
+        assert_eq!(val["error_code"], "ad_role_unmapped", "attempt {attempt}");
+    }
+    let mut statuses = Vec::new();
+    for _ in 0..6 {
+        statuses.push(login_via(&router, "coord1", "wrong").await.0);
+    }
+    assert!(statuses[..5].iter().all(|s| *s == StatusCode::UNAUTHORIZED));
+    assert_eq!(statuses[5], StatusCode::TOO_MANY_REQUESTS);
+}
+
+#[tokio::test]
+async fn login_rejected_when_mapping_file_missing_but_health_ok() {
+    let h = TestHarness::new(0);
+    let router = router_with(
+        &h,
+        NetworkZone::WorkshopLan,
+        Arc::new(RoleMappingStore::empty()),
+        None,
+    );
+    let (status, val) = login_via(&router, "boss", "secret").await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(val["error_code"], "ad_unavailable");
+    let (health_status, health) = send(&router, "GET", "/api/health", None, None).await;
+    assert_eq!(health_status, StatusCode::OK);
+    assert_eq!(health["role_mapping"]["loaded"], false);
+}
+
+#[tokio::test]
+async fn session_revoked_when_mapping_hash_changes() {
+    let h = TestHarness::new(0);
+    let token = h.login("coord1").await;
+    let (status, _) = h.call_json("GET", "/api/auth/me", Some(&token), None).await;
+    assert_eq!(status, StatusCode::OK);
+
+    let changed = router_with(
+        &h,
+        NetworkZone::WorkshopLan,
+        mapping_from_pairs(&[
+            (SID_MANAGER_GROUP, "group", "manager"),
+            (SID_COORDINATOR_GROUP, "group", "operator"),
+        ]),
+        None,
+    );
+    let (status, val) = send(&changed, "GET", "/api/auth/me", Some(&token), None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(val["error_code"], "session_revoked");
+    let (again, _) = h.call_json("GET", "/api/auth/me", Some(&token), None).await;
+    assert_eq!(again, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn session_kept_when_mapping_hash_same() {
+    let h = TestHarness::new(0);
+    let token = h.login("coord1").await;
+    let rebuilt = router_with(&h, NetworkZone::WorkshopLan, standard_role_mapping(), None);
+    let (status, val) = send(&rebuilt, "GET", "/api/auth/me", Some(&token), None).await;
+    assert_eq!(status, StatusCode::OK, "{val}");
+}
+
+#[tokio::test]
+async fn session_with_null_hash_revoked_once() {
+    let h = TestHarness::new(0);
+    let token = h.login("coord1").await;
+    let conn = must(
+        rusqlite::Connection::open(h._root.path().join("printwork.db")),
+        "open db",
+    );
+    must(
+        conn.execute("UPDATE sessions SET role_mapping_hash = NULL", []),
+        "null hash",
+    );
+    for _ in 0..2 {
+        let (status, val) = h.call_json("GET", "/api/auth/me", Some(&token), None).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        assert_eq!(val["error_code"], "session_revoked");
+    }
+    let logs = must(h.db.list_admin_audit_logs(), "audit logs");
+    let ours = logs
+        .iter()
+        .filter(|l| l.actor_username == "system:role-mapping-change")
+        .count();
+    assert_eq!(ours, 1);
+}
+
+#[tokio::test]
+async fn role_mapping_store_resolve_returns_role_and_hash_together() {
+    let store = standard_role_mapping();
+    let sids = vec![must(Sid::parse(SID_COORDINATOR_GROUP), "sid")];
+    let resolved = must(store.resolve(&sids), "resolve");
+    assert_eq!(resolved.role, RoleCode::Coordinator);
+    assert_eq!(Some(resolved.hash.as_str()), store.hash());
+}
+
+#[tokio::test]
+async fn admin_sessions_list_hides_role_mapping_hash() {
+    let h = TestHarness::new(0);
+    let boss = h.login("boss").await;
+    let (status, val) = h
+        .call_json("GET", "/api/admin/sessions", Some(&boss), None)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let items = must_some(val["items"].as_array(), "items");
+    assert!(!items.is_empty());
+    assert!(items.iter().all(|s| s.get("role_mapping_hash").is_none()));
+}
+
+#[tokio::test]
+async fn health_entries_hidden_outside_office_lan() {
+    let h = TestHarness::new(0);
+    let office = router_with(&h, NetworkZone::OfficeLan, standard_role_mapping(), None);
+    let (status, val) = send(&office, "GET", "/api/health", None, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(val["role_mapping"]["loaded"], true);
+    assert_eq!(val["role_mapping"]["entries"], 3);
+    assert_eq!(
+        must_some(val["role_mapping"]["hash_prefix"].as_str(), "hash_prefix").len(),
+        8
+    );
+
+    let workshop = router_with(&h, NetworkZone::WorkshopLan, standard_role_mapping(), None);
+    let (status, val) = send(&workshop, "GET", "/api/health", None, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(val["role_mapping"]["loaded"], true);
+    assert!(val["role_mapping"].get("entries").is_none());
+    assert!(val["role_mapping"].get("hash_prefix").is_none());
+}
+
+#[tokio::test]
+async fn operator_still_forbidden_on_office_lan_after_mapping() {
+    let h = TestHarness::new(0);
+    let router = router_with(&h, NetworkZone::OfficeLan, standard_role_mapping(), None);
+    let (status, val) = login_via(&router, "in01", "secret").await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(val["error_code"], "network_zone_forbidden");
+}
+
+#[tokio::test]
+async fn session_revoked_when_mapping_not_loaded_even_with_null_hash() {
+    let h = TestHarness::new(0);
+    let token = h.login("boss").await;
+    let conn = must(
+        rusqlite::Connection::open(h._root.path().join("printwork.db")),
+        "open db",
+    );
+    must(
+        conn.execute("UPDATE sessions SET role_mapping_hash = NULL", []),
+        "null hash",
+    );
+    let unloaded = router_with(
+        &h,
+        NetworkZone::WorkshopLan,
+        Arc::new(RoleMappingStore::empty()),
+        None,
+    );
+    let (status, val) = send(&unloaded, "GET", "/api/auth/me", Some(&token), None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(val["error_code"], "session_revoked");
 }

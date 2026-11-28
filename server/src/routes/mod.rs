@@ -26,6 +26,7 @@ use crate::error::{AppError, ErrorCode};
 use crate::events::EventHub;
 use crate::files::FileService;
 use crate::nas_probe::NasProbeState;
+use crate::role_mapping::RoleMappingStore;
 use crate::thumbs::ThumbnailService;
 
 #[derive(Clone)]
@@ -47,6 +48,7 @@ pub struct AppState {
     pub ad_ldap_configured: bool,
     pub ad_realm: String,
     pub trusted_proxy_ips: Arc<Vec<IpAddr>>,
+    pub role_mapping: Arc<RoleMappingStore>,
 }
 
 #[derive(Debug, Clone)]
@@ -146,6 +148,21 @@ impl FromRequestParts<AppState> for AuthSession {
             return Err(AppError::new(
                 ErrorCode::SessionRevoked,
                 "session token is bound to another device",
+            ));
+        }
+        // Sessions granted under another (or no) role mapping are revoked on first use.
+        // Fail closed: both hashes must exist and match (an unloaded mapping or a NULL hash revokes).
+        let hash_matches = matches!(
+            (state.role_mapping.hash(), record.role_mapping_hash.as_deref()),
+            (Some(loaded), Some(stored)) if loaded == stored
+        );
+        if !hash_matches {
+            if state.db.revoke_session_stale_mapping(record.id)? {
+                catalogs::publish_session_revoked(state, record.id);
+            }
+            return Err(AppError::new(
+                ErrorCode::SessionRevoked,
+                "role mapping changed; sign in again",
             ));
         }
 

@@ -459,6 +459,19 @@ jobs:
           name: client-artifact
           path: release-assets
 
+      - name: Require Deployer before release
+        shell: bash
+        env:
+          APP_VERSION: ${{ needs.validate-and-server.outputs.version }}
+        run: |
+          set -euo pipefail
+          # The server rejects every login until role-mapping.json exists, so a release that
+          # contains role_mapping.rs must also ship the Deployer that writes that file.
+          if [ -f server/src/role_mapping.rs ] && [ ! -f "release-assets/PrintWork-Deployer-${APP_VERSION}-x64.zip" ]; then
+            echo "::error::server/src/role_mapping.rs is present but release-assets/PrintWork-Deployer-${APP_VERSION}-x64.zip is missing; release is blocked until the Deployer package is built."
+            exit 1
+          fi
+
       - name: Verify artifacts and publish GitHub Release
         shell: bash
         env:

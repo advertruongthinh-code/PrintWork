@@ -38,6 +38,11 @@ const DELETION_AUDIT_LOG_MIGRATION_SQL: &str =
 const DUPLICATE_BATCH_RECEIPTS_MIGRATION_SQL: &str =
     include_str!("../../migrations/0004_duplicate_batch_receipts.sql");
 const NETWORK_ZONE_MIGRATION_SQL: &str = include_str!("../../migrations/0005_network_zone.sql");
+const ROLE_MAPPING_HASH_MIGRATION_SQL: &str =
+    include_str!("../../migrations/0006_sessions_role_mapping_hash.sql");
+
+/// Highest `PRAGMA user_version` set by the migrations in `server/migrations/`.
+pub const LATEST_SCHEMA_VERSION: i64 = 6;
 
 #[derive(Debug, Clone)]
 pub struct PendingRecycleEntry {
@@ -106,6 +111,9 @@ impl Db {
         }
         if version < 5 {
             conn.execute_batch(NETWORK_ZONE_MIGRATION_SQL)?;
+        }
+        if version < 6 {
+            conn.execute_batch(ROLE_MAPPING_HASH_MIGRATION_SQL)?;
         }
         let dep_str = deployment_id.to_string();
         let existing: Option<String> = rusqlite::OptionalExtension::optional(conn.query_row(
@@ -413,7 +421,7 @@ mod tests {
             let v_after: i64 = conn
                 .query_row("PRAGMA user_version;", [], |row| row.get(0))
                 .unwrap_or(-1);
-            assert_eq!(v_after, 5);
+            assert_eq!(v_after, LATEST_SCHEMA_VERSION);
         }
         assert_eq!(
             db.list_pending_dropzone_cleanups()
@@ -671,7 +679,7 @@ mod tests {
             let v_after: i64 = conn
                 .query_row("PRAGMA user_version;", [], |row| row.get(0))
                 .unwrap_or(-1);
-            assert_eq!(v_after, 5);
+            assert_eq!(v_after, LATEST_SCHEMA_VERSION);
         }
 
         let Ok(draft) = db.create_manual_draft(
@@ -714,6 +722,46 @@ mod tests {
         assert!(err.is_err());
         assert!(db.list_deletion_audit_logs().unwrap_or_default().is_empty());
         assert!(db.get_order_detail(draft.order.id, &coord).is_ok());
+    }
+
+    #[test]
+    fn v5_to_v6_migration_adds_nullable_role_mapping_hash_column() {
+        let Ok(raw) = Connection::open_in_memory() else {
+            panic!("raw open failed");
+        };
+        assert!(raw.execute_batch(INITIAL_SCHEMA_SQL).is_ok());
+        assert!(raw.execute_batch(DROPZONE_INBOX_MIGRATION_SQL).is_ok());
+        assert!(raw.execute_batch(DELETION_AUDIT_LOG_MIGRATION_SQL).is_ok());
+        assert!(
+            raw.execute_batch(DUPLICATE_BATCH_RECEIPTS_MIGRATION_SQL)
+                .is_ok()
+        );
+        assert!(raw.execute_batch(NETWORK_ZONE_MIGRATION_SQL).is_ok());
+        assert!(
+            raw.execute(
+                "INSERT INTO sessions (token_hash, username, display_name, role_code, device_id, created_at, expires_at)
+                 VALUES ('legacy', 'u', 'U', 'manager', 'dev', 1000, 9999999999999)",
+                [],
+            )
+            .is_ok()
+        );
+        let Ok(db) = Db::init_connection(raw) else {
+            panic!("init_connection failed");
+        };
+        let Ok(session) = db.get_session_by_token_hash("legacy") else {
+            panic!("legacy session unreadable");
+        };
+        let Some(session) = session else {
+            panic!("legacy session missing");
+        };
+        assert_eq!(session.role_mapping_hash, None);
+        let Ok(version) = db.lock().and_then(|conn| {
+            conn.query_row("PRAGMA user_version;", [], |row| row.get::<_, i64>(0))
+                .map_err(AppError::from)
+        }) else {
+            panic!("user_version unreadable");
+        };
+        assert_eq!(version, LATEST_SCHEMA_VERSION);
     }
 
     #[test]

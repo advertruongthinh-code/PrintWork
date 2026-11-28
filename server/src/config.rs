@@ -22,6 +22,7 @@ pub struct AppConfig {
     pub dropzone_dir: PathBuf,
     pub sanxuat_dir: PathBuf,
     pub updates_dir: PathBuf,
+    pub role_mapping_file: PathBuf,
     pub ds923_smb_host: String,
     pub ds923_smb_username: String,
     pub ds923_smb_secret_file: PathBuf,
@@ -92,6 +93,8 @@ impl AppConfig {
         let dropzone_dir = PathBuf::from(require_env("DROPZONE_DIR")?);
         let sanxuat_dir = PathBuf::from(require_env("SANXUAT_DIR")?);
         let updates_dir = PathBuf::from(require_env("UPDATES_DIR")?);
+        let role_mapping_file = optional_path_env("ROLE_MAPPING_FILE")
+            .unwrap_or_else(|| data_dir.join("role-mapping.json"));
         let ds923_smb_host = env_or_default("DS923_SMB_HOST", "127.0.0.1");
         let ds923_smb_username = env_or_default("DS923_SMB_USERNAME", "printwork-svc");
         let ds923_smb_secret_file = PathBuf::from(require_env("DS923_SMB_SECRET_FILE")?);
@@ -126,6 +129,7 @@ impl AppConfig {
             dropzone_dir,
             sanxuat_dir,
             updates_dir,
+            role_mapping_file,
             ds923_smb_host,
             ds923_smb_username,
             ds923_smb_secret_file,

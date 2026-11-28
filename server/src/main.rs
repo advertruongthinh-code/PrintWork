@@ -149,6 +149,15 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         cfg.v_cleanup_buffer_secs,
     );
 
+    let role_mapping = Arc::new(printwork_server::role_mapping::RoleMappingStore::load(
+        &cfg.role_mapping_file,
+    ));
+    tracing::info!(
+        loaded = role_mapping.is_loaded(),
+        entries = role_mapping.entry_count(),
+        "role mapping startup state"
+    );
+
     let state = AppState {
         db,
         files,
@@ -167,6 +176,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         ad_ldap_configured: cfg!(target_os = "linux") && !cfg.ad_ldap_url.is_empty(),
         ad_realm: cfg.ad_realm,
         trusted_proxy_ips: Arc::new(cfg.trusted_proxy_ips),
+        role_mapping,
     };
 
     let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
