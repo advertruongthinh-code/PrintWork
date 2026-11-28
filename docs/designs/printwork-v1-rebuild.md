@@ -9,11 +9,11 @@
 
 ## Tổng quan
 
-PrintWork v1.0 là hệ thống quản lý lệnh sản xuất và thống kê diện tích in lý thuyết (`m²`) viết mới nhằm thay thế quy trình giao việc thủ công qua Zalo và bản đặc tả v0 (`21` bảng cơ sở dữ liệu). Hệ thống phục vụ 3 nhóm vai trò phân quyền theo đơn vị tổ chức (OU) đầu tiên trong tên phân biệt (DN) Active Directory (`ADVER-TT.LOCAL`):
+PrintWork v1.0 là hệ thống quản lý lệnh sản xuất và thống kê diện tích in lý thuyết (`m²`) viết mới nhằm thay thế quy trình giao việc thủ công qua Zalo và bản đặc tả v0 (`21` bảng cơ sở dữ liệu). Hệ thống phục vụ 3 nhóm vai trò phân quyền theo bảng ánh xạ `role-mapping.json` gán vai trò cho SID của tài khoản và nhóm Active Directory (`ADVER-TT.LOCAL`; từ v1.1, xem `printwork-v1x-deployer-and-ad-role-mapping.md`; bản v1.0 phân theo đơn vị tổ chức (OU) đầu tiên trong tên phân biệt (DN)):
 
-1. **Quản lý sản xuất (`Administration Dept.`):** 1 người quản trị danh mục, cài đặt thời hạn dọn tệp, thu hồi phiên làm việc, xem và chốt báo cáo tháng toàn công ty.
-2. **Điều phối viên (`Office Dept.`):** tối đa 3 người tiếp nhận tệp từ bộ phận Thiết kế, khởi tạo, phát hành, xử lý thay đổi tệp/máy in và chốt báo cáo tháng toàn công ty.
-3. **Nhân viên in (`Production Dept.`):** nhóm thợ vận hành máy in tại xưởng nhận lệnh, sao chép tệp in về máy tính điều khiển đầu phun (RIP) và xác nhận hoàn thành sản lượng.
+1. **Quản lý sản xuất (nhóm AD `Administration Dept.`):** 1 người quản trị danh mục, cài đặt thời hạn dọn tệp, thu hồi phiên làm việc, xem và chốt báo cáo tháng toàn công ty.
+2. **Điều phối viên (nhóm AD `Office Dept.`):** tối đa 3 người tiếp nhận tệp từ bộ phận Thiết kế, khởi tạo, phát hành, xử lý thay đổi tệp/máy in và chốt báo cáo tháng toàn công ty.
+3. **Nhân viên in (nhóm AD `Production Dept.`):** nhóm thợ vận hành máy in tại xưởng nhận lệnh, sao chép tệp in về máy tính điều khiển đầu phun (RIP) và xác nhận hoàn thành sản lượng.
 
 Hệ thống hướng tới lưu lượng vận hành khoảng 10 tệp/ngày (ước tính `~7 MB` dữ liệu SQLite/năm trên giả định ~3.600 lệnh/năm và ~2 KB mỗi lệnh kèm sự kiện) trên hai mạng LAN tách biệt địa lý:
 
@@ -153,10 +153,10 @@ PrintWork v1.0 giữ kiến trúc tập trung tại NAS văn phòng `DS923+` và
 
 * Máy chủ không lưu tệp keytab dịch vụ tĩnh trên đĩa NAS. Khi đăng nhập hợp lệ qua cổng khóa thiết bị và giới hạn tần suất:
   1. Máy chủ cô lập trọn khối xin vé Kerberos tạm trong RAM và truy vấn LDAP trên một luồng hệ điều hành riêng biệt để an toàn đa luồng cho thư viện C.
-  2. Kết nối LDAP GSSAPI cổng 389 tới `ADVER-TT.LOCAL` bằng chính vé tạm của người dùng, trích xuất tên hiển thị và **OU đầu tiên trong DN** (`Administration Dept.` -> Quản lý, `Office Dept.` -> Điều phối viên, `Production Dept.` -> Nhân viên in; từ chối mọi OU khác).
+  2. Kết nối LDAP GSSAPI cổng 389 tới `ADVER-TT.LOCAL` bằng chính vé tạm của người dùng, trích xuất tên hiển thị, `objectSid` và `tokenGroups`, rồi tra bảng `role-mapping.json` để ra vai trò (từ v1.1; không khớp mục nào thì `ad_role_unmapped`, khớp hai vai trò khác nhau thì `ad_role_conflict`, cả hai trả 403). Bản v1.0 lấy **OU đầu tiên trong DN** (`Administration Dept.` -> Quản lý, `Office Dept.` -> Điều phối viên, `Production Dept.` -> Nhân viên in; từ chối mọi OU khác).
   3. Giải phóng ngay vé tạm, cấp token phiên ngẫu nhiên 256-bit cho máy trạm và chỉ lưu mã băm một chiều của token vào cơ sở dữ liệu (thời hạn 1 ca: `8 giờ` cho Văn phòng, `12 giờ` cho Xưởng).
   4. Quản lý sản xuất có 2 nút **Thu hồi phiên**: thu hồi từng phiên hoặc **Thu hồi toàn bộ phiên** để vô hiệu hóa ngay trong cơ sở dữ liệu và gửi tín hiệu cắt phiên tới máy trạm trong ngưỡng kênh đẩy (`<= 5 giây`).
-* **Ghi chú đồng bộ `docs/domain.md`:** Quy tắc kiểm OU lúc đăng nhập + phiên `8–12 giờ` + Quản lý thu hồi tức thì thay thế cho quy tắc gọi lại LDAP trên từng lệnh bằng keytab dịch vụ trong tài liệu cũ nhằm loại bỏ bí mật tĩnh trên NAS.
+* **Ghi chú đồng bộ `docs/domain.md`:** Quy tắc xác định vai trò lúc đăng nhập (từ v1.1 theo SID, trước đó theo OU) + phiên `8–12 giờ` + Quản lý thu hồi tức thì thay thế cho quy tắc gọi lại LDAP trên từng lệnh bằng keytab dịch vụ trong tài liệu cũ nhằm loại bỏ bí mật tĩnh trên NAS.
 
 #### Cổng chặn phiên bản bắt buộc (`HTTP 426`) và cập nhật an toàn
 
@@ -307,7 +307,7 @@ Toàn bộ API dùng JSON UTF-8, gắn bearer token sau đăng nhập và sử d
 
 ### Phương án 9: Dùng keytab dịch vụ tĩnh và kiểm tra lại LDAP trên từng lệnh
 
-* **Ưu điểm:** Ngăn tức thì quyền của tài khoản vừa đổi OU ngay ở lệnh kế tiếp.
+* **Ưu điểm:** Ngăn tức thì quyền của tài khoản vừa đổi nhóm ngay ở lệnh kế tiếp.
 * **Nhược điểm:** Bắt buộc lưu tệp keytab nhạy cảm tĩnh trên đĩa NAS (tăng rủi ro mất khóa khi sao lưu hoặc xâm nhập) và tăng độ trễ LDAP cho mọi API ghi.
 * **Lý do loại:** Buộc lưu bí mật AD tĩnh trên NAS; chọn vé Kerberos tạm trong RAM lúc đăng nhập kết hợp phiên 8–12 giờ và 2 nút **Thu hồi phiên** của Quản lý.
 
@@ -354,7 +354,7 @@ Toàn bộ API dùng JSON UTF-8, gắn bearer token sau đăng nhập và sử d
 ### Bảo mật và Quyền riêng tư
 
 * **Không lưu thông tin đăng nhập AD dài hạn:** Xác thực Kerberos và LDAP sử dụng bộ nhớ đệm vé tạm cô lập trên luồng hệ điều hành riêng cho từng yêu cầu rồi giải phóng ngay; máy chủ không lưu mật khẩu người dùng và không dùng keytab dịch vụ tĩnh. Token phiên phát cho máy trạm được băm một chiều `SHA-256` trước khi lưu cơ sở dữ liệu.
-* **Phân quyền cứng theo AD OU và bảo vệ Internet công cộng:** Từ chối mọi tài khoản nằm ngoài 3 OU quy định. Mọi API công cộng (trừ kiểm tra trạng thái và kiểm tra phiên bản) bắt buộc mang khóa thiết bị theo từng máy; riêng luồng đăng nhập đi qua bộ đếm giới hạn tần suất trên RAM kết hợp tin cậy địa chỉ IP từ proxy loopback `127.0.0.1` trước khi chạm tới KDC.
+* **Phân quyền cứng theo SID trong `role-mapping.json` và bảo vệ Internet công cộng:** Từ chối mọi tài khoản không khớp mục nào trong bảng (v1.0: nằm ngoài 3 OU quy định). Mọi API công cộng (trừ kiểm tra trạng thái và kiểm tra phiên bản) bắt buộc mang khóa thiết bị theo từng máy; riêng luồng đăng nhập đi qua bộ đếm giới hạn tần suất trên RAM kết hợp tin cậy địa chỉ IP từ proxy loopback `127.0.0.1` trước khi chạm tới KDC.
 * **Mã hóa truyền tải và xác thực gói cập nhật:** Máy trạm ép dùng TLS 1.2 (Schannel) với giới hạn kết nối song song tối thiểu `16`; gói cài đặt từ `DS923+` bắt buộc khớp cả `SHA-256`, chữ ký số `RSA-SHA256` với 1 khóa công khai ghim sẵn và kiểm tra chặn hạ cấp phiên bản trước khi thực thi.
 * **Ranh giới dữ liệu nhạy cảm trên GitHub:** Không đưa mật khẩu, khóa thiết bị, tài khoản kiểm tra trạng thái `DS918+`, `.env`, keytab, dữ liệu SQLite sản xuất hay tên khách hàng thật lên kho Git.
 
@@ -386,7 +386,7 @@ Toàn bộ API dùng JSON UTF-8, gắn bearer token sau đăng nhập và sử d
 | --- | --- | --- | --- |
 | 1 | Mất kết nối AD/KDC hoặc nghẽn luồng xác thực `krb5`/LDAP C FFI | Không thể đăng nhập phiên mới hoặc lẫn vé giữa các luồng | Phiên đã cấp (8h/12h) vẫn làm việc bình thường; cô lập `krb5` + LDAP trên luồng OS riêng với RAII và reset thread-local `ccache` |
 | 2 | Đứt tuyến Tailscale hoặc `DS918+` mất điện | Không cập nhật được trạng thái xưởng | Văn phòng và `DS923+` tiếp tục tạo/phát hành lệnh; cột `DS918+` báo `Không kiểm tra được`; Shared Folder Sync tự đồng bộ bù khi có mạng lại |
-| 3 | Khoảng mù thu hồi quyền AD trong ca `8–12 giờ` | Tài khoản bị khóa/đổi OU giữa ca vẫn thao tác nếu chưa hết ca | Quản lý dùng nút `Thu hồi phiên` hoặc `Thu hồi toàn bộ` để cắt phiên tức thì qua kênh đẩy (`<= 5 giây`) |
+| 3 | Khoảng mù thu hồi quyền AD trong ca `8–12 giờ` | Tài khoản bị khóa/đổi nhóm giữa ca vẫn thao tác nếu chưa hết ca | Quản lý dùng nút `Thu hồi phiên` hoặc `Thu hồi toàn bộ` để cắt phiên tức thì qua kênh đẩy (`<= 5 giây`) |
 | 4 | Quyền container chuyển tệp sang `SanXuat/#recycle`, Shared Folder Sync bỏ sót thao tác container hoặc dư quyền AD trên `DS918+` | Không tự dọn được tệp hết hạn, không kích hoạt đồng bộ tức thì hoặc tài khoản đối soát dư quyền ghi | Đã xác thực ở Spike 0.4: xóa qua SMB2 nội bộ (`127.0.0.1:445`, tài khoản `printwork-svc`) đưa thẳng tệp PrintWork vào `SanXuat/#recycle`, kích hoạt đồng bộ xóa sang `DS918+` trong khi `S2S` tự loại `#recycle`; dùng riêng tài khoản chỉ đọc `printwork-probe` ngoài AD trên `DS918+`; Quản lý chỉnh `file_retention_days` (`0` để tắt) |
 | 5 | `O_TMPFILE`/`linkat`, gắn tách subvolume Btrfs hoặc đổi tên ngoài host namespace gây `EXDEV` / không kích hoạt đồng bộ | Lỗi phát hành `EXDEV`, chậm hoặc trễ đồng bộ sang `DS918+` | Đã chốt ở Spike 0.2: bỏ `O_TMPFILE`/`linkat`, gắn duy nhất `/volume1:/mnt/volume1`, tạo `.pw_tmp_<uuid>` + `FICLONE` + `fsync` rồi đổi tên qua SMB2 `127.0.0.1:445` (`printwork-svc`) để giữ `0 byte` thêm, giữ nguyên `is_inherit` ACL và đẩy sang `DS918+` qua `synotifyd -> s2s_daemon` |
 | 6 | DSM Reverse Proxy đệm cứng SSE hoặc lỗi cipher Win 7 SP1 | Kênh đẩy trễ hoặc máy xưởng không kết nối HTTPS | Cấu hình TLS profile DSM tương thích Win 7 + gói bản vá nền; tự động chuyển nhánh dự phòng Managed WebSocket RFC 6455 theo Spike 0.1 hoặc cấu hình |
@@ -490,7 +490,7 @@ Toàn bộ API dùng JSON UTF-8, gắn bearer token sau đăng nhập và sử d
 * **`error_code` (ánh xạ HTTP):**
   * `400`: `"validation_failed"`, `"file_too_long_or_invalid"`.
   * `401`: `"device_key_required"`, `"device_key_invalid"`, `"ad_invalid_credentials"`, `"session_expired"`, `"session_revoked"`.
-  * `403`: `"ad_ou_forbidden"`, `"forbidden_role"`.
+  * `403`: `"ad_role_unmapped"`, `"ad_role_conflict"`, `"forbidden_role"` (v1.0 dùng `"ad_ou_forbidden"`, đã bỏ từ v1.1).
   * `404`: `"order_not_found"`, `"catalog_item_not_found"`.
   * `409`: `"revision_conflict"`, `"file_version_conflict"`.
   * `422`: `"roll_width_exceeded"`, `"material_incompatible"`, `"printer_change_forbidden_after_publish"`, `"order_immutable_in_status"`, `"file_writing_in_progress"`, `"file_already_attached"`, `"file_missing_for_operation"`.
@@ -620,7 +620,7 @@ Toàn bộ API dùng JSON UTF-8, gắn bearer token sau đăng nhập và sử d
 * **Thay đổi & Lý do:**
   * Mô hình Zero-Touch Device ID: client tự gửi header tùy chọn `X-PrintWork-Device-Id` (lấy tự động từ tên máy Windows, hợp lệ ASCII `[A-Za-z0-9._-]`, fallback `"unknown"`), không yêu cầu khóa thiết bị thủ công. Chỉ tin `X-Real-IP` từ TCP loopback `127.0.0.1`; giới hạn tần suất hai tầng trên RAM (tối đa `10_000` khóa): khóa toàn cục `5` lần sai/`15 phút` theo `username` (kiểm trước khi gọi KDC để chống khóa tài khoản AD) và `20` lần sai/`15 phút` theo IP.
   * Thứ tự kiểm request: (1) cổng `HTTP 426` kiểm `X-PrintWork-Client-Version` theo manifest hoặc `MIN_SUPPORTED_VERSION`, miễn `/api/health`, `/api/version` và `/api/updates/:filename`. (2) Đăng nhập và các route có phiên kiểm `X-PrintWork-Deployment-Id` nếu được gửi. UUID sai định dạng trả `400 validation_failed`, UUID khác cụm trả `409 deployment_mismatch`. (3) Kiểm bearer, `expires_at` và `device_id` trên các route yêu cầu phiên. Client v1.0 có thể bỏ header định danh trong giai đoạn chuyển tiếp.
-  * Cô lập FFI `krb5`/`LDAP GSSAPI` (`MEMORY:<uuid>`, RAII `krb5_cc_destroy`, reset thread-local `gss_krb5_ccache_name(NULL)`, `SASL_NOCANON on`, kết nối `AD_LDAP_URL=ldap://NAS.adver-tt.local:389`, `sAMAccountName`, RFC 4515 escape, trích **OU đầu tiên trong DN** dạng `CN=...,OU=<Role Dept.>,OU=BENTRE,DC=adver-tt,DC=local`) trong `tokio::task::spawn_blocking` sau trait + `#[cfg(target_os = "linux")]` (kèm mock/stub để chạy test trên Windows); ánh xạ rõ lỗi KDC (`423` / `401` / `503`); sinh token băm `SHA-256` (8h/12h), thu hồi 2 chế độ (`:id` hoặc `revoke-all`).
+  * Cô lập FFI `krb5`/`LDAP GSSAPI` (`MEMORY:<uuid>`, RAII `krb5_cc_destroy`, reset thread-local `gss_krb5_ccache_name(NULL)`, `SASL_NOCANON on`, kết nối `AD_LDAP_URL=ldap://NAS.adver-tt.local:389`, `sAMAccountName`, RFC 4515 escape, trích `objectSid` và `tokenGroups` từ v1.1; v1.0 trích **OU đầu tiên trong DN** dạng `CN=...,OU=<Role Dept.>,OU=BENTRE,DC=adver-tt,DC=local`) trong `tokio::task::spawn_blocking` sau trait + `#[cfg(target_os = "linux")]` (kèm mock/stub để chạy test trên Windows); ánh xạ rõ lỗi KDC (`423` / `401` / `503`); sinh token băm `SHA-256` (8h/12h), thu hồi 2 chế độ (`:id` hoặc `revoke-all`).
 
 ##### 21. `server/src/files.rs` (`Create`)
 * **Loại / Phạm vi:** Xử lý Dropzone (`XuatFile`), chuyển tệp `SanXuat/<YYYY-MM-DD>/` và dọn vào `SanXuat/#recycle`.
@@ -803,7 +803,7 @@ Trước khi gắn tag phát hành `v1.0.0`, cài đặt bản thử nghiệm `v
 
 ## Chú giải thuật ngữ
 
-* **AD / Kerberos (`ADVER-TT.LOCAL`):** Hạ tầng xác thực tập trung Active Directory của công ty dùng để nhận diện người dùng và suy ra vai trò theo đơn vị tổ chức (OU) đầu tiên trong tên phân biệt (DN).
+* **AD / Kerberos (`ADVER-TT.LOCAL`):** Hạ tầng xác thực tập trung Active Directory của công ty dùng để nhận diện người dùng và suy ra vai trò (v1.0: theo đơn vị tổ chức (OU) đầu tiên trong tên phân biệt (DN); từ v1.1: theo SID trong `role-mapping.json`).
 * **ACL:** Danh sách kiểm soát truy cập tệp/thư mục của Synology DSM quyết định nhóm người dùng nào được đọc, ghi hoặc bị chặn khỏi `SanXuat`.
 * **Btrfs subvolume:** Phân vùng logic độc lập trên ổ đĩa Btrfs; trên NAS Synology mỗi Shared Folder là một subvolume riêng biệt.
 * **`ccache` (`MEMORY:`):** Bộ nhớ đệm chứa vé Kerberos tạm thời trong RAM cô lập cho một yêu cầu xác thực duy nhất, tự hủy ngay khi hoàn tất truy vấn LDAP mà không ghi ra ổ đĩa.
@@ -813,7 +813,7 @@ Trước khi gắn tag phát hành `v1.0.0`, cài đặt bản thử nghiệm `v
 * **KDC / TGT / LDAP GSSAPI:** Máy chủ cấp phát vé Kerberos (KDC), vé phiên ban đầu (TGT) và giao thức truy vấn thư mục người dùng AD qua xác thực GSSAPI bằng chính vé đó.
 * **Kim tự tháp Niềm tin:** Thứ tự ưu tiên kiểm chứng của dự án (`biên dịch/lint/test tự động > chạy kiểm chứng thực tế > quy tắc văn bản`), biến lỗi lặp lại thành chốt chặn tự động.
 * **MVVM (Model-View-ViewModel):** Mô hình kiến trúc tách riêng logic trạng thái màn hình (`ViewModel`) khỏi giao diện hiển thị (`View` XAML).
-* **OU (Organizational Unit):** Đơn vị tổ chức trong Active Directory (`Administration Dept.`, `Office Dept.`, `Production Dept.`, nằm dưới `OU=BENTRE`) dùng để phân quyền vai trò PrintWork theo OU đầu tiên trong DN.
+* **OU (Organizational Unit):** Đơn vị tổ chức trong Active Directory (`Administration Dept.`, `Office Dept.`, `Production Dept.`, nằm dưới `OU=BENTRE`). Bản v1.0 dùng OU đầu tiên trong DN để phân vai trò; từ v1.1 vai trò theo SID trong `role-mapping.json`.
 * **`Phase 0 Spikes`:** Nhóm 7 thí nghiệm kỹ thuật bắt buộc chạy trước trên NAS thật và máy Windows 7 SP1 để kiểm chứng các giả định rủi ro trước khi viết mã ứng dụng.
 * **`printwork-svc` & `printwork-probe`:** Hai tài khoản kỹ thuật nội bộ ngoài AD: `printwork-svc` trên `DS923+` (đọc/ghi đúng `XuatFile` và `SanXuat` qua `127.0.0.1:445`) và `printwork-probe` trên `DS918+` (chỉ đọc đúng `SanXuat` qua IP Tailscale).
 * **`#recycle`:** Thư mục thùng rác tích hợp của Shared Folder `SanXuat` trên Synology DSM; PrintWork gọi SMB2 `del` qua `127.0.0.1:445` để chuyển các tệp hết hạn hoặc bị thay/hủy do mình tạo từ `XuatFile` vào `SanXuat/#recycle` cho lịch dọn thùng rác sẵn có trên NAS tự xóa vĩnh viễn.

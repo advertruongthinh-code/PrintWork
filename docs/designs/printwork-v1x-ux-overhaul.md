@@ -577,7 +577,7 @@ Thi công 5 đợt tuần tự. Mỗi đợt là mốc tích hợp có `verify.p
 
 ## Chú giải thuật ngữ
 
-* **`ActorScope`:** Kiểu biểu diễn phạm vi vai trò đã xác thực trên máy chủ Rust (`Manager`, `Coordinator`, `Operator`) theo OU đầu tiên trong Active Directory để phân quyền API và lọc luồng sự kiện `SSE`/`WebSocket`.
+* **`ActorScope`:** Kiểu biểu diễn phạm vi vai trò đã xác thực trên máy chủ Rust (`Manager`, `Coordinator`, `Operator`) theo bảng ánh xạ SID `role-mapping.json` (từ v1.1; v1.0 theo OU đầu tiên trong Active Directory) để phân quyền API và lọc luồng sự kiện `SSE`/`WebSocket`.
 * **`BGRA32`:** Định dạng điểm ảnh đã giải mã trong WPF (4 byte mỗi pixel), dùng làm căn cứ tính trần bộ đệm ảnh trong RAM (`< 15 MiB`).
 * **`Circuit breaker`:** Cơ chế tự tạm ngắt gọi API thumbnail trong `30 giây` khi gặp `503 thumbnail_unavailable` để không làm treo UI hay chuyển nhầm chế độ ngoại tuyến.
 * **`CRL` (Certificate Revocation List):** Danh sách chứng chỉ TLS bị thu hồi. Khi xác thực chuỗi ACME, dùng `NoCheck` để kiểm được chuỗi khi mất WAN.
