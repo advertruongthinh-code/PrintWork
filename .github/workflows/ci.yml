@@ -81,7 +81,7 @@ jobs:
 
           run_server=false
           if [ -f Cargo.toml ]; then
-            if [ "$force_all" = true ] || has_match '^(Cargo\.toml|Cargo\.lock|server/|crates/|scripts/tooling/verify\.ps1|\.github/workflows/ci\.yml)'; then
+            if [ "$force_all" = true ] || has_match '^(Cargo\.toml|Cargo\.lock|server/|crates/|scripts/tooling/verify\.ps1|scripts/tooling/test-compose-config\.ps1|deploy/docker-compose[^/]*\.yml|deploy/\.env\.example|\.github/workflows/ci\.yml)'; then
               run_server=true
             fi
           fi
