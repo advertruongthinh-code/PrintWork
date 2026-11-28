@@ -26,8 +26,15 @@ function Assert-Throws([scriptblock]$Block, [string]$Message) {
 }
 
 # 1. Shared vectors: the canonical payload and its SHA-256 are fixed byte for byte.
-$vectors = Get-Content -LiteralPath (Join-Path $root 'scripts/release/fixtures/deploy-manifest-vectors.json') -Raw | ConvertFrom-Json
-Assert-That (@($vectors).Count -ge 2) 'vector file is empty'
+$vectorFile = Get-Content -LiteralPath (Join-Path $root 'scripts/release/fixtures/deploy-manifest-vectors.json') -Raw | ConvertFrom-Json
+$vectors = @($vectorFile.valid)
+Assert-That ($vectors.Count -ge 2) 'vector file has no valid vectors'
+Assert-That (@($vectorFile.invalid).Count -ge 10) 'vector file has no invalid vectors'
+foreach ($bad in @($vectorFile.invalid)) {
+  $threw = $false
+  try { $null = Get-DeployManifestPayload $bad.version ([string]$bad.sequence) $bad.min_deployer_version $bad.packages } catch { $threw = $true }
+  Assert-That $threw "invalid vector was accepted: $($bad.name)"
+}
 foreach ($v in $vectors) {
   $payload = Get-DeployManifestPayload $v.version ([string]$v.sequence) $v.min_deployer_version $v.packages
   Assert-That ($payload -ceq $v.payload) "payload mismatch for vector $($v.name)"
