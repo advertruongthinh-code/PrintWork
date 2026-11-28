@@ -99,6 +99,8 @@ namespace PrintWork.Core.ViewModels
             SeenAtText = LocalizationKeys.FormatVietnamTime(src.SeenAt);
             UpdatedAtText = LocalizationKeys.FormatVietnamTime(src.UpdatedAt);
             FilePublishedAtText = LocalizationKeys.FormatVietnamTime(src.FilePublishedAt);
+            LastNetworkZone = src.LastNetworkZone;
+            LastNetworkZoneLabel = loc.Get(LocalizationKeys.NetworkZoneKey(src.LastNetworkZone));
             AreaMm2 = src.AreaMm2 ?? 0;
             AreaM2 = src.AreaMm2.HasValue ? src.AreaMm2.Value / 1_000_000m : (decimal?)null;
             QuantityValue = src.Quantity;
@@ -207,6 +209,8 @@ namespace PrintWork.Core.ViewModels
         public string SeenAtText { get; }
         public string UpdatedAtText { get; }
         public string FilePublishedAtText { get; }
+        public string? LastNetworkZone { get; }
+        public string LastNetworkZoneLabel { get; }
         public bool IsDraft { get; }
         public bool IsPending { get; }
         public bool IsDone { get; }
@@ -380,7 +384,7 @@ namespace PrintWork.Core.ViewModels
 
     public sealed class FileVersionDisplayItem
     {
-        public FileVersionDisplayItem(OrderFileVersionRecord src)
+        public FileVersionDisplayItem(OrderFileVersionRecord src, ILocalizationProvider? loc = null)
         {
             VersionNo = src.VersionNo;
             VersionLabel = $"V{src.VersionNo}";
@@ -389,6 +393,9 @@ namespace PrintWork.Core.ViewModels
             PublishedAtText = LocalizationKeys.FormatVietnamTime(src.PublishedAt);
             PublishedByDisplay = src.PublishedByDisplayName;
             ThumbKey = src.ThumbKey;
+            NetworkZoneLabel = loc is not null
+                ? loc.Get(LocalizationKeys.NetworkZoneKey(src.LastNetworkZone))
+                : (src.LastNetworkZone ?? string.Empty);
         }
 
         public int VersionNo { get; }
@@ -398,6 +405,7 @@ namespace PrintWork.Core.ViewModels
         public string PublishedAtText { get; }
         public string PublishedByDisplay { get; }
         public string? ThumbKey { get; }
+        public string NetworkZoneLabel { get; }
     }
 
     public sealed class OrderEventDisplayItem
@@ -408,12 +416,14 @@ namespace PrintWork.Core.ViewModels
             EventLabel = loc.Get(LocalizationKeys.EventTypeKey(src.EventType));
             ActorDisplay = src.ActorDisplayName;
             ReasonDisplay = FormatReason(src, loc);
+            NetworkZoneLabel = loc.Get(LocalizationKeys.NetworkZoneKey(src.NetworkZone));
         }
 
         public string TimestampText { get; }
         public string EventLabel { get; }
         public string ActorDisplay { get; }
         public string ReasonDisplay { get; }
+        public string NetworkZoneLabel { get; }
 
         private static string FormatReason(OrderEventRecord src, ILocalizationProvider loc)
         {
@@ -460,6 +470,7 @@ namespace PrintWork.Core.ViewModels
                 ? loc.Get(LocalizationKeys.ReportDivergenceFlag)
                 : "-";
             HasPostFinalizeChanges = src.HasPostFinalizeChanges;
+            NetworkZoneLabel = loc.Get(LocalizationKeys.NetworkZoneKey(src.NetworkZone));
         }
 
         public MonthlyReportRecord Source { get; }
@@ -475,11 +486,12 @@ namespace PrintWork.Core.ViewModels
         public string DivergenceText { get; }
         public string DivergenceTone => HasPostFinalizeChanges ? "conflict" : "done";
         public bool HasPostFinalizeChanges { get; }
+        public string NetworkZoneLabel { get; }
     }
 
     public sealed class ReportSnapshotDisplayItem
     {
-        public ReportSnapshotDisplayItem(ReportSnapshotItem src)
+        public ReportSnapshotDisplayItem(ReportSnapshotItem src, ILocalizationProvider? loc = null)
         {
             Source = src;
             OrderId = src.OrderId;
@@ -497,6 +509,9 @@ namespace PrintWork.Core.ViewModels
             AreaM2Text = AreaM2.ToString("0.00", CultureInfo.InvariantCulture);
             DoneAtMs = src.DoneAt;
             DoneAtText = LocalizationKeys.FormatVietnamTime(src.DoneAt);
+            LastNetworkZoneLabel = loc is not null
+                ? loc.Get(LocalizationKeys.NetworkZoneKey(src.LastNetworkZone))
+                : (src.LastNetworkZone ?? "-");
         }
 
         public ReportSnapshotItem Source { get; }
@@ -515,6 +530,7 @@ namespace PrintWork.Core.ViewModels
         public string AreaM2Text { get; }
         public long DoneAtMs { get; }
         public string DoneAtText { get; }
+        public string LastNetworkZoneLabel { get; }
     }
 
     public sealed class ChartBucket
@@ -573,6 +589,10 @@ namespace PrintWork.Core.ViewModels
                 {
                     string host = string.IsNullOrWhiteSpace(serverUrl) ? "-" : serverUrl!.Trim();
                     return loc.Format(LocalizationKeys.NetTimeout, host);
+                }
+                if (Services.ApiClient.IsNetworkZoneForbidden(apiEx))
+                {
+                    return loc.Get(LocalizationKeys.ErrorNetworkZoneForbiddenLogin);
                 }
                 string localized = loc.Get(LocalizationKeys.ErrorKey(apiEx.ErrorCode));
                 return string.IsNullOrWhiteSpace(localized) ? apiEx.ServerMessage : localized;

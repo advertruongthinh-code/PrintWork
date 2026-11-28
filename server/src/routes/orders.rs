@@ -21,14 +21,16 @@ use crate::db::{
     SeenResult,
 };
 use crate::domain::{
-    PathSourceType, ReasonCode, RelativeSanXuatPath, build_safe_rel_path, now_ms, vn_date_from_ms,
-    vn_year_month_from_ms,
+    ActorScope, MutationOrigin, NetworkZone, PathSourceType, ReasonCode, RelativeSanXuatPath,
+    build_safe_rel_path, now_ms, vn_date_from_ms, vn_year_month_from_ms,
 };
 use crate::error::{AppError, ErrorCode, ThumbnailHttpResponse};
 use crate::events::{AlertKind, ServerEvent, ServerEventType};
 use crate::files::{DropzoneFileItem, DropzoneFileState, inspect_file_identity};
 use crate::nas_probe::DualNasStatus;
-use crate::reports::{ExportLabels, generate_xlsx_to_temp_file, stream_temp_xlsx_response};
+use crate::reports::{
+    ExportLabels, ExportMode, generate_xlsx_to_temp_file, stream_temp_xlsx_response,
+};
 use crate::routes::{AppState, AuthSession};
 use crate::thumbs::{
     ThumbnailFetchOutcome, ThumbnailFetchRequest, ThumbnailSource, draft_manual_thumb_key,
@@ -94,7 +96,57 @@ fn inspect_current_dropzone(state: &AppState) -> Result<Vec<DropzoneFileItem>, A
     Ok(items)
 }
 
-fn publish_office_dropzone_changed(state: &AppState) {
+fn is_manager_scope(scope: &ActorScope) -> bool {
+    matches!(scope, ActorScope::Manager(_))
+}
+
+fn strip_order_for_scope(order: &mut OrderRecord, scope: &ActorScope) {
+    if !is_manager_scope(scope) {
+        order.last_network_zone = None;
+    }
+}
+
+fn strip_detail_for_scope(detail: &mut OrderDetailRecord, scope: &ActorScope) {
+    if !is_manager_scope(scope) {
+        detail.order.last_network_zone = None;
+        for fv in &mut detail.file_versions {
+            fv.network_zone = None;
+        }
+        for ev in &mut detail.events {
+            ev.network_zone = None;
+        }
+    }
+}
+
+fn strip_batch_for_scope(resp: &mut BatchOrderResponse, scope: &ActorScope) {
+    if !is_manager_scope(scope) {
+        for s in &mut resp.succeeded {
+            s.last_network_zone = None;
+        }
+    }
+}
+
+fn strip_monthly_reports_for_scope(view: &mut MonthlyReportsView, scope: &ActorScope) {
+    if !is_manager_scope(scope) {
+        for r in &mut view.reports {
+            r.network_zone = None;
+        }
+        for item in &mut view.live_items {
+            item.last_network_zone = None;
+        }
+    }
+}
+
+fn strip_monthly_report_detail_for_scope(detail: &mut MonthlyReportDetail, scope: &ActorScope) {
+    if !is_manager_scope(scope) {
+        detail.report.network_zone = None;
+        for item in &mut detail.items {
+            item.last_network_zone = None;
+        }
+    }
+}
+
+fn publish_office_dropzone_changed(state: &AppState, zone: NetworkZone) {
     state.events.publish(ServerEvent {
         event_type: ServerEventType::OrdersChanged,
         order_id: None,
@@ -105,6 +157,7 @@ fn publish_office_dropzone_changed(state: &AppState) {
         session_id: None,
         file_version: None,
         alert_kind: None,
+        network_zone: Some(zone),
     });
 }
 
@@ -168,12 +221,16 @@ pub async fn stage_dropzone_files(
     let (added, already_present) = if valid_paths.is_empty() {
         (Vec::new(), Vec::new())
     } else {
-        state
-            .db
-            .add_dropzone_items(&valid_paths, &auth.username, &auth.display_name)?
+        state.db.add_dropzone_items(
+            &valid_paths,
+            &auth.username,
+            &auth.display_name,
+            auth.id,
+            auth.network_zone,
+        )?
     };
     if !added.is_empty() {
-        publish_office_dropzone_changed(&state);
+        publish_office_dropzone_changed(&state, auth.network_zone);
     }
     let items = inspect_current_dropzone(&state)?;
     Ok(Json(StageDropzoneFilesResponse {
@@ -214,10 +271,12 @@ pub async fn remove_dropzone_files(
     let (removed, skipped_attached) = if normalized.is_empty() {
         (Vec::new(), Vec::new())
     } else {
-        state.db.remove_dropzone_items(&normalized)?
+        state
+            .db
+            .remove_dropzone_items(&normalized, &auth.username, auth.id, auth.network_zone)?
     };
     if !removed.is_empty() {
-        publish_office_dropzone_changed(&state);
+        publish_office_dropzone_changed(&state, auth.network_zone);
     }
     let items = inspect_current_dropzone(&state)?;
     Ok(Json(RemoveDropzoneFilesResponse {
@@ -328,6 +387,7 @@ pub async fn list_orders(
         .into_iter()
         .map(|mut order| {
             let file_generation = attach_order_file_metadata(&state, &mut order);
+            strip_order_for_scope(&mut order, &auth.scope);
             let nas_status =
                 state
                     .nas_probe
@@ -395,7 +455,8 @@ pub async fn get_order(
     auth: AuthSession,
     Path(id): Path<i64>,
 ) -> Result<Json<OrderDetailResponse>, AppError> {
-    let detail = state.db.get_order_detail(id, &auth.scope)?;
+    let mut detail = state.db.get_order_detail(id, &auth.scope)?;
+    strip_detail_for_scope(&mut detail, &auth.scope);
     Ok(Json(attach_nas_status(&state, detail)))
 }
 
@@ -431,6 +492,7 @@ pub async fn create_batch_draft(
         &auth.display_name,
         &body.dropzone_rel_paths,
         &body.common,
+        MutationOrigin::new(auth.id, auth.network_zone),
     )?;
     for item in &created {
         state.events.publish(ServerEvent {
@@ -443,11 +505,15 @@ pub async fn create_batch_draft(
             session_id: None,
             file_version: Some(item.order.file_version),
             alert_kind: None,
+            network_zone: Some(auth.network_zone),
         });
     }
     let items = created
         .into_iter()
-        .map(|d| attach_nas_status(&state, d))
+        .map(|mut d| {
+            strip_detail_for_scope(&mut d, &auth.scope);
+            attach_nas_status(&state, d)
+        })
         .collect();
     Ok((StatusCode::CREATED, Json(BatchDraftResponse { items })))
 }
@@ -465,11 +531,12 @@ pub async fn create_manual_order(
     Json(body): Json<CreateManualOrderRequest>,
 ) -> Result<(StatusCode, Json<OrderDetailResponse>), AppError> {
     auth.require_office()?;
-    let created = state.db.create_manual_draft(
+    let mut created = state.db.create_manual_draft(
         &auth.username,
         &auth.display_name,
         &body.input,
         body.file_rel_path.as_deref(),
+        MutationOrigin::new(auth.id, auth.network_zone),
     )?;
     state.events.publish(ServerEvent {
         event_type: ServerEventType::OrdersChanged,
@@ -481,7 +548,9 @@ pub async fn create_manual_order(
         session_id: None,
         file_version: Some(created.order.file_version),
         alert_kind: None,
+        network_zone: Some(auth.network_zone),
     });
+    strip_detail_for_scope(&mut created, &auth.scope);
     Ok((
         StatusCode::CREATED,
         Json(attach_nas_status(&state, created)),
@@ -494,9 +563,12 @@ pub async fn duplicate_order(
     Path(id): Path<i64>,
 ) -> Result<(StatusCode, Json<OrderDetailResponse>), AppError> {
     auth.require_office()?;
-    let created = state
-        .db
-        .duplicate_order(id, &auth.username, &auth.display_name)?;
+    let mut created = state.db.duplicate_order(
+        id,
+        &auth.username,
+        &auth.display_name,
+        MutationOrigin::new(auth.id, auth.network_zone),
+    )?;
     state.events.publish(ServerEvent {
         event_type: ServerEventType::OrdersChanged,
         order_id: Some(created.order.id),
@@ -507,7 +579,9 @@ pub async fn duplicate_order(
         session_id: None,
         file_version: Some(created.order.file_version),
         alert_kind: None,
+        network_zone: Some(auth.network_zone),
     });
+    strip_detail_for_scope(&mut created, &auth.scope);
     Ok((
         StatusCode::CREATED,
         Json(attach_nas_status(&state, created)),
@@ -521,9 +595,13 @@ pub async fn patch_order(
     Json(body): Json<OrderPatchInput>,
 ) -> Result<Json<OrderDetailResponse>, AppError> {
     auth.require_office()?;
-    let result = state
-        .db
-        .patch_order(id, &auth.scope, &auth.display_name, &body)?;
+    let mut result = state.db.patch_order(
+        id,
+        &auth.scope,
+        &auth.display_name,
+        &body,
+        MutationOrigin::new(auth.id, auth.network_zone),
+    )?;
     if result.detail.order.published_at.is_some() && result.published_data_changed {
         state.events.publish(ServerEvent {
             event_type: ServerEventType::OrdersChanged,
@@ -535,8 +613,10 @@ pub async fn patch_order(
             session_id: None,
             file_version: Some(result.detail.order.file_version),
             alert_kind: None,
+            network_zone: Some(auth.network_zone),
         });
     }
+    strip_detail_for_scope(&mut result.detail, &auth.scope);
     Ok(Json(attach_nas_status(&state, result.detail)))
 }
 
@@ -600,6 +680,7 @@ pub async fn publish_order(
                 &target_rel,
                 Some(&dz_rel),
                 source_identity.as_deref(),
+                MutationOrigin::new(auth.id, auth.network_zone),
             ) {
                 Ok(d) => d,
                 Err(err) => {
@@ -634,6 +715,7 @@ pub async fn publish_order(
                 &manual_rel,
                 None,
                 None,
+                MutationOrigin::new(auth.id, auth.network_zone),
             )?
         }
         None => {
@@ -651,7 +733,10 @@ pub async fn publish_order(
         session_id: None,
         file_version: Some(detail.order.file_version),
         alert_kind: None,
+        network_zone: Some(auth.network_zone),
     });
+    let mut detail = detail;
+    strip_detail_for_scope(&mut detail, &auth.scope);
     Ok(Json(attach_nas_status(&state, detail)))
 }
 
@@ -708,7 +793,7 @@ pub async fn replace_file(
         .ok()
         .flatten();
 
-    let detail = match state.db.commit_replace_file_with_identity(
+    let mut detail = match state.db.commit_replace_file_with_identity(
         id,
         body.expected_revision,
         &auth.username,
@@ -718,6 +803,7 @@ pub async fn replace_file(
         &target_rel,
         parsed_dz.as_str(),
         source_identity.as_deref(),
+        MutationOrigin::new(auth.id, auth.network_zone),
     ) {
         Ok(d) => d,
         Err(err) => {
@@ -749,7 +835,9 @@ pub async fn replace_file(
         session_id: None,
         file_version: Some(detail.order.file_version),
         alert_kind: Some(AlertKind::FileReplaced),
+        network_zone: Some(auth.network_zone),
     });
+    strip_detail_for_scope(&mut detail, &auth.scope);
     Ok(Json(attach_nas_status(&state, detail)))
 }
 
@@ -760,11 +848,14 @@ pub async fn change_printer(
     Json(body): Json<ChangePrinterInput>,
 ) -> Result<Json<OrderDetailResponse>, AppError> {
     auth.require_office()?;
-    let detail = state
-        .db
-        .change_printer(id, &auth.scope, &auth.display_name, &body, |rel| {
-            state.files.exists_on_sanxuat(rel)
-        })?;
+    let mut detail = state.db.change_printer(
+        id,
+        &auth.scope,
+        &auth.display_name,
+        &body,
+        MutationOrigin::new(auth.id, auth.network_zone),
+        |rel| state.files.exists_on_sanxuat(rel),
+    )?;
     state.events.publish(ServerEvent {
         event_type: ServerEventType::OrderUrgentAlert,
         order_id: Some(detail.order.id),
@@ -775,7 +866,9 @@ pub async fn change_printer(
         session_id: None,
         file_version: Some(detail.order.file_version),
         alert_kind: Some(AlertKind::PrinterChanged),
+        network_zone: Some(auth.network_zone),
     });
+    strip_detail_for_scope(&mut detail, &auth.scope);
     Ok(Json(attach_nas_status(&state, detail)))
 }
 
@@ -790,9 +883,12 @@ pub async fn mark_seen(
     Path(id): Path<i64>,
     Json(body): Json<SeenRequest>,
 ) -> Result<Json<SeenResult>, AppError> {
-    let result = state
-        .db
-        .mark_seen(id, &auth.scope, body.expected_file_version)?;
+    let result = state.db.mark_seen(
+        id,
+        &auth.scope,
+        body.expected_file_version,
+        MutationOrigin::new(auth.id, auth.network_zone),
+    )?;
     if result.newly_marked {
         state.events.publish(ServerEvent {
             event_type: ServerEventType::OrdersChanged,
@@ -804,6 +900,7 @@ pub async fn mark_seen(
             session_id: None,
             file_version: Some(result.file_version),
             alert_kind: None,
+            network_zone: Some(auth.network_zone),
         });
     }
     Ok(Json(result))
@@ -850,8 +947,9 @@ pub async fn complete_order(
         body.reason_code,
         body.reason_text,
         offline,
+        MutationOrigin::new(auth.id, auth.network_zone),
     )? {
-        CompleteOrderOutcome::Completed(detail) => {
+        CompleteOrderOutcome::Completed(mut detail) => {
             state.events.publish(ServerEvent {
                 event_type: ServerEventType::OrdersChanged,
                 order_id: Some(id),
@@ -862,7 +960,9 @@ pub async fn complete_order(
                 session_id: None,
                 file_version: Some(detail.order.file_version),
                 alert_kind: None,
+                network_zone: Some(auth.network_zone),
             });
+            strip_detail_for_scope(&mut detail, &auth.scope);
             Ok(Json(attach_nas_status(&state, *detail)))
         }
         CompleteOrderOutcome::OfflineConflict {
@@ -882,6 +982,7 @@ pub async fn complete_order(
                 session_id: None,
                 file_version: Some(current_file_version),
                 alert_kind: Some(AlertKind::OfflineConflict),
+                network_zone: Some(auth.network_zone),
             });
             Err(AppError::new(ErrorCode::OfflineCompleteConflict, message))
         }
@@ -895,13 +996,14 @@ pub async fn reopen_order(
     Json(body): Json<RevisionReasonRequest>,
 ) -> Result<Json<OrderDetailResponse>, AppError> {
     auth.require_office()?;
-    let detail = state.db.reopen_order(
+    let mut detail = state.db.reopen_order(
         id,
         &auth.scope,
         &auth.display_name,
         body.expected_revision,
         body.reason_code,
         body.reason_text,
+        MutationOrigin::new(auth.id, auth.network_zone),
     )?;
     state.events.publish(ServerEvent {
         event_type: ServerEventType::OrderUrgentAlert,
@@ -913,7 +1015,9 @@ pub async fn reopen_order(
         session_id: None,
         file_version: Some(detail.order.file_version),
         alert_kind: Some(AlertKind::OrderReopened),
+        network_zone: Some(auth.network_zone),
     });
+    strip_detail_for_scope(&mut detail, &auth.scope);
     Ok(Json(attach_nas_status(&state, detail)))
 }
 
@@ -924,13 +1028,14 @@ pub async fn cancel_order(
     Json(body): Json<RevisionReasonRequest>,
 ) -> Result<Json<OrderDetailResponse>, AppError> {
     auth.require_office()?;
-    let res = state.db.cancel_order(
+    let mut res = state.db.cancel_order(
         id,
         &auth.scope,
         &auth.display_name,
         body.expected_revision,
         body.reason_code,
         body.reason_text,
+        MutationOrigin::new(auth.id, auth.network_zone),
     )?;
     if !res.recycle_candidates.is_empty() {
         let _ = crate::files::run_pending_recycle_pass(&state.db, &state.files, &state.sanxuat_dir)
@@ -958,7 +1063,9 @@ pub async fn cancel_order(
         } else {
             None
         },
+        network_zone: Some(auth.network_zone),
     });
+    strip_detail_for_scope(&mut res.detail, &auth.scope);
     Ok(Json(attach_nas_status(&state, res.detail)))
 }
 
@@ -976,6 +1083,7 @@ pub async fn soft_delete(
         body.expected_revision,
         body.reason_code,
         body.reason_text,
+        MutationOrigin::new(auth.id, auth.network_zone),
     )?;
     state.events.publish(ServerEvent {
         event_type: ServerEventType::OrdersChanged,
@@ -987,6 +1095,7 @@ pub async fn soft_delete(
         session_id: None,
         file_version: None,
         alert_kind: None,
+        network_zone: Some(auth.network_zone),
     });
     Ok(StatusCode::OK)
 }
@@ -1007,9 +1116,13 @@ pub async fn delete_draft_order(
                 "expected_revision query parameter is required and must be a positive integer",
             )
         })?;
-    state
-        .db
-        .delete_draft_order(id, &auth.scope, &auth.display_name, expected_revision)?;
+    state.db.delete_draft_order(
+        id,
+        &auth.scope,
+        &auth.display_name,
+        expected_revision,
+        MutationOrigin::new(auth.id, auth.network_zone),
+    )?;
     state.thumbs.evict_order_thumbnails(id);
     state.events.publish(ServerEvent {
         event_type: ServerEventType::OrderDeleted,
@@ -1021,6 +1134,7 @@ pub async fn delete_draft_order(
         session_id: None,
         file_version: None,
         alert_kind: None,
+        network_zone: Some(auth.network_zone),
     });
     Ok(StatusCode::OK)
 }
@@ -1043,7 +1157,11 @@ fn validate_batch_ids<T>(items: &[T], get_id: impl Fn(&T) -> i64) -> Result<(), 
     Ok(())
 }
 
-fn publish_batch_orders_changed(state: &AppState, succeeded: &[BatchOrderSucceeded]) {
+fn publish_batch_orders_changed(
+    state: &AppState,
+    succeeded: &[BatchOrderSucceeded],
+    zone: NetworkZone,
+) {
     if succeeded.is_empty() {
         return;
     }
@@ -1058,6 +1176,7 @@ fn publish_batch_orders_changed(state: &AppState, succeeded: &[BatchOrderSucceed
         session_id: None,
         file_version: None,
         alert_kind: None,
+        network_zone: Some(zone),
     });
     let mut notified_performers = HashSet::new();
     for s in succeeded {
@@ -1077,6 +1196,7 @@ fn publish_batch_orders_changed(state: &AppState, succeeded: &[BatchOrderSucceed
                 session_id: None,
                 file_version: None,
                 alert_kind: None,
+                network_zone: Some(zone),
             });
         }
         if let Some(ref old_p) = s.old_performer_username
@@ -1093,6 +1213,7 @@ fn publish_batch_orders_changed(state: &AppState, succeeded: &[BatchOrderSucceed
                 session_id: None,
                 file_version: None,
                 alert_kind: None,
+                network_zone: Some(zone),
             });
         }
     }
@@ -1180,6 +1301,7 @@ pub async fn batch_publish_orders(
     let mut failed = Vec::new();
     let mut unprocessed = Vec::new();
 
+    let origin = MutationOrigin::new(auth.id, auth.network_zone);
     for (idx, item) in body.items.iter().enumerate() {
         if started.elapsed() >= PUBLISH_BATCH_WINDOW {
             unprocessed.extend(body.items[idx..].iter().map(|i| i.id));
@@ -1237,6 +1359,7 @@ pub async fn batch_publish_orders(
                         &target_rel,
                         Some(&dz_rel),
                         source_identity.as_deref(),
+                        origin,
                     ) {
                         Ok(d) => Ok(Some(d)),
                         Err(err) => {
@@ -1273,6 +1396,7 @@ pub async fn batch_publish_orders(
                             &manual_rel,
                             None,
                             None,
+                            origin,
                         )
                         .map(Some)
                 }
@@ -1289,6 +1413,7 @@ pub async fn batch_publish_orders(
                 revision: detail.order.revision,
                 status: detail.order.status,
                 file_version: detail.order.file_version,
+                last_network_zone: detail.order.last_network_zone,
                 source_id: None,
                 client_op_id: None,
                 performer_username: detail.order.performer_username,
@@ -1305,8 +1430,8 @@ pub async fn batch_publish_orders(
         }
     }
 
-    publish_batch_orders_changed(&state, &succeeded);
-    Ok(Json(BatchOrderResponse {
+    publish_batch_orders_changed(&state, &succeeded, auth.network_zone);
+    let mut resp = BatchOrderResponse {
         succeeded,
         failed,
         unprocessed_ids: if unprocessed.is_empty() {
@@ -1314,7 +1439,9 @@ pub async fn batch_publish_orders(
         } else {
             Some(unprocessed)
         },
-    }))
+    };
+    strip_batch_for_scope(&mut resp, &auth.scope);
+    Ok(Json(resp))
 }
 
 pub async fn batch_complete_orders(
@@ -1325,15 +1452,16 @@ pub async fn batch_complete_orders(
 ) -> Result<Json<BatchOrderResponse>, AppError> {
     crate::routes::require_deployment_header(&headers, state.deployment_id)?;
     validate_batch_ids(&body.items, |i| i.id)?;
-    let resp = state.db.batch_complete_orders(
+    let mut resp = state.db.batch_complete_orders(
         &auth.scope,
         &auth.display_name,
         &body.items,
         body.reason_code,
         body.reason_text,
+        MutationOrigin::new(auth.id, auth.network_zone),
         |rel| inspect_source_generation(&state.sanxuat_dir, rel),
     )?;
-    publish_batch_orders_changed(&state, &resp.succeeded);
+    publish_batch_orders_changed(&state, &resp.succeeded, auth.network_zone);
     for fail in &resp.failed {
         if fail.emit_offline_conflict_alert {
             state.events.publish(ServerEvent {
@@ -1346,9 +1474,11 @@ pub async fn batch_complete_orders(
                 session_id: None,
                 file_version: fail.current_file_version,
                 alert_kind: Some(AlertKind::OfflineConflict),
+                network_zone: Some(auth.network_zone),
             });
         }
     }
+    strip_batch_for_scope(&mut resp, &auth.scope);
     Ok(Json(resp))
 }
 
@@ -1361,12 +1491,13 @@ pub async fn batch_reopen_orders(
     auth.require_office()?;
     crate::routes::require_deployment_header(&headers, state.deployment_id)?;
     validate_batch_ids(&body.items, |i| i.id)?;
-    let resp = state.db.batch_reopen_orders(
+    let mut resp = state.db.batch_reopen_orders(
         &auth.scope,
         &auth.display_name,
         &body.items,
         body.reason_code,
         body.reason_text,
+        MutationOrigin::new(auth.id, auth.network_zone),
     )?;
     for s in &resp.succeeded {
         state.events.publish(ServerEvent {
@@ -1379,8 +1510,10 @@ pub async fn batch_reopen_orders(
             session_id: None,
             file_version: Some(s.file_version),
             alert_kind: Some(AlertKind::OrderReopened),
+            network_zone: Some(auth.network_zone),
         });
     }
+    strip_batch_for_scope(&mut resp, &auth.scope);
     Ok(Json(resp))
 }
 
@@ -1393,12 +1526,13 @@ pub async fn batch_cancel_orders(
     auth.require_office()?;
     crate::routes::require_deployment_header(&headers, state.deployment_id)?;
     validate_batch_ids(&body.items, |i| i.id)?;
-    let resp = state.db.batch_cancel_orders(
+    let mut resp = state.db.batch_cancel_orders(
         &auth.scope,
         &auth.display_name,
         &body.items,
         body.reason_code,
         body.reason_text,
+        MutationOrigin::new(auth.id, auth.network_zone),
     )?;
     if resp
         .succeeded
@@ -1421,12 +1555,14 @@ pub async fn batch_cancel_orders(
                 session_id: None,
                 file_version: Some(s.file_version),
                 alert_kind: Some(AlertKind::OrderCancelled),
+                network_zone: Some(auth.network_zone),
             });
         } else {
             draft_cancelled.push(s.clone());
         }
     }
-    publish_batch_orders_changed(&state, &draft_cancelled);
+    publish_batch_orders_changed(&state, &draft_cancelled, auth.network_zone);
+    strip_batch_for_scope(&mut resp, &auth.scope);
     Ok(Json(resp))
 }
 
@@ -1439,9 +1575,12 @@ pub async fn batch_delete_draft_orders(
     auth.require_office()?;
     crate::routes::require_deployment_header(&headers, state.deployment_id)?;
     validate_batch_ids(&body.items, |i| i.id)?;
-    let resp = state
-        .db
-        .batch_delete_draft_orders(&auth.scope, &auth.display_name, &body.items)?;
+    let mut resp = state.db.batch_delete_draft_orders(
+        &auth.scope,
+        &auth.display_name,
+        &body.items,
+        MutationOrigin::new(auth.id, auth.network_zone),
+    )?;
     let mut deleted_ids = Vec::with_capacity(resp.succeeded.len());
     for s in &resp.succeeded {
         state.thumbs.evict_order_thumbnails(s.id);
@@ -1458,8 +1597,10 @@ pub async fn batch_delete_draft_orders(
             session_id: None,
             file_version: None,
             alert_kind: None,
+            network_zone: Some(auth.network_zone),
         });
     }
+    strip_batch_for_scope(&mut resp, &auth.scope);
     Ok(Json(resp))
 }
 
@@ -1472,12 +1613,13 @@ pub async fn batch_soft_delete_orders(
     auth.require_office()?;
     crate::routes::require_deployment_header(&headers, state.deployment_id)?;
     validate_batch_ids(&body.items, |i| i.id)?;
-    let resp = state.db.batch_soft_delete_orders(
+    let mut resp = state.db.batch_soft_delete_orders(
         &auth.scope,
         &auth.display_name,
         &body.items,
         body.reason_code,
         body.reason_text,
+        MutationOrigin::new(auth.id, auth.network_zone),
     )?;
     if !resp.succeeded.is_empty() {
         let deleted_ids: Vec<i64> = resp.succeeded.iter().map(|s| s.id).collect();
@@ -1491,9 +1633,11 @@ pub async fn batch_soft_delete_orders(
             session_id: None,
             file_version: None,
             alert_kind: None,
+            network_zone: Some(auth.network_zone),
         });
-        publish_batch_orders_changed(&state, &resp.succeeded);
+        publish_batch_orders_changed(&state, &resp.succeeded, auth.network_zone);
     }
+    strip_batch_for_scope(&mut resp, &auth.scope);
     Ok(Json(resp))
 }
 
@@ -1521,7 +1665,7 @@ pub async fn batch_duplicate_orders(
             ));
         }
     }
-    let (resp, replayed) = state.db.batch_duplicate_orders(
+    let (mut resp, replayed) = state.db.batch_duplicate_orders(
         &state.deployment_id.to_string(),
         &auth.scope,
         &auth.display_name,
@@ -1529,6 +1673,7 @@ pub async fn batch_duplicate_orders(
         &payload_sha,
         req.received_date.as_deref(),
         &req.items,
+        MutationOrigin::new(auth.id, auth.network_zone),
     )?;
     if !replayed && !resp.succeeded.is_empty() {
         let new_ids: Vec<i64> = resp.succeeded.iter().map(|s| s.id).collect();
@@ -1542,8 +1687,10 @@ pub async fn batch_duplicate_orders(
             session_id: None,
             file_version: None,
             alert_kind: None,
+            network_zone: Some(auth.network_zone),
         });
     }
+    strip_batch_for_scope(&mut resp, &auth.scope);
     Ok(Json(resp))
 }
 
@@ -1556,13 +1703,14 @@ pub async fn batch_change_printer_orders(
     auth.require_office()?;
     crate::routes::require_deployment_header(&headers, state.deployment_id)?;
     validate_batch_ids(&body.items, |i| i.id)?;
-    let resp = state.db.batch_change_printer_orders(
+    let mut resp = state.db.batch_change_printer_orders(
         &auth.scope,
         &auth.display_name,
         body.printer_id,
         &body.items,
         body.reason_code,
         body.reason_text,
+        MutationOrigin::new(auth.id, auth.network_zone),
         |rel| state.files.exists_on_sanxuat(rel),
     )?;
     let mut draft_changed = Vec::new();
@@ -1578,12 +1726,14 @@ pub async fn batch_change_printer_orders(
                 session_id: None,
                 file_version: Some(s.file_version),
                 alert_kind: Some(AlertKind::PrinterChanged),
+                network_zone: Some(auth.network_zone),
             });
         } else {
             draft_changed.push(s.clone());
         }
     }
-    publish_batch_orders_changed(&state, &draft_changed);
+    publish_batch_orders_changed(&state, &draft_changed, auth.network_zone);
+    strip_batch_for_scope(&mut resp, &auth.scope);
     Ok(Json(resp))
 }
 
@@ -1596,13 +1746,15 @@ pub async fn batch_patch_order_fields(
     auth.require_office()?;
     crate::routes::require_deployment_header(&headers, state.deployment_id)?;
     validate_batch_ids(&body.items, |i| i.id)?;
-    let resp = state.db.batch_patch_order_fields(
+    let mut resp = state.db.batch_patch_order_fields(
         &auth.scope,
         &auth.display_name,
         &body.items,
         &body.fields,
+        MutationOrigin::new(auth.id, auth.network_zone),
     )?;
-    publish_batch_orders_changed(&state, &resp.succeeded);
+    publish_batch_orders_changed(&state, &resp.succeeded, auth.network_zone);
+    strip_batch_for_scope(&mut resp, &auth.scope);
     Ok(Json(resp))
 }
 
@@ -1622,7 +1774,8 @@ pub async fn get_monthly_reports(
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| vn_year_month_from_ms(now_ms()));
-    let view = state.db.get_monthly_reports(&ym)?;
+    let mut view = state.db.get_monthly_reports(&ym)?;
+    strip_monthly_reports_for_scope(&mut view, &auth.scope);
     Ok(Json(view))
 }
 
@@ -1632,10 +1785,14 @@ pub async fn finalize_monthly_report(
     Path(year_month): Path<String>,
 ) -> Result<(StatusCode, Json<MonthlyReportDetail>), AppError> {
     auth.require_office()?;
-    let detail =
-        state
-            .db
-            .finalize_monthly_report(&year_month, &auth.username, &auth.display_name)?;
+    let mut detail = state.db.finalize_monthly_report(
+        &year_month,
+        &auth.username,
+        &auth.display_name,
+        auth.id,
+        auth.network_zone,
+    )?;
+    strip_monthly_report_detail_for_scope(&mut detail, &auth.scope);
     Ok((StatusCode::CREATED, Json(detail)))
 }
 
@@ -1655,8 +1812,14 @@ pub async fn export_monthly_xlsx(
 ) -> Result<Response, AppError> {
     auth.require_office()?;
     let req = body.map(|j| j.0).unwrap_or_default();
-    let rows = state.db.get_monthly_report_export_rows(id)?;
-    let guard = generate_xlsx_to_temp_file(&state.tmp_dir, &rows, &req.labels)?;
+    let (finalize_zone, rows) = state.db.get_monthly_report_export_rows(id)?;
+    let guard = generate_xlsx_to_temp_file(
+        &state.tmp_dir,
+        &rows,
+        &req.labels,
+        ExportMode::FinalizedMonthly { finalize_zone },
+        is_manager_scope(&auth.scope),
+    )?;
     stream_temp_xlsx_response(guard, &format!("printwork-report-{id}.xlsx")).await
 }
 
@@ -1668,7 +1831,13 @@ pub async fn export_filtered_xlsx(
     auth.require_office()?;
     let req = body.map(|j| j.0).unwrap_or_default();
     let rows = state.db.query_export_rows(&auth.scope, &req.filters)?;
-    let guard = generate_xlsx_to_temp_file(&state.tmp_dir, &rows, &req.labels)?;
+    let guard = generate_xlsx_to_temp_file(
+        &state.tmp_dir,
+        &rows,
+        &req.labels,
+        ExportMode::FilteredOrders,
+        is_manager_scope(&auth.scope),
+    )?;
     stream_temp_xlsx_response(guard, "printwork-export.xlsx").await
 }
 

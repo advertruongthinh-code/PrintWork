@@ -17,8 +17,14 @@ use tokio_util::bytes::Bytes;
 use tokio_util::io::ReaderStream;
 
 use crate::db::ExportRow;
-use crate::domain::VN_OFFSET_SECS;
+use crate::domain::{NetworkZone, VN_OFFSET_SECS};
 use crate::error::AppError;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExportMode {
+    FinalizedMonthly { finalize_zone: Option<NetworkZone> },
+    FilteredOrders,
+}
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default)]
@@ -41,6 +47,8 @@ pub struct ExportLabels {
     pub col_received_date: String,
     pub col_completed_at: String,
     pub col_notes: String,
+    pub col_network_zone: String,
+    pub summary_finalize_zone: String,
 }
 
 impl Default for ExportLabels {
@@ -64,6 +72,8 @@ impl Default for ExportLabels {
             col_received_date: "ReceivedDate".to_string(),
             col_completed_at: "CompletedAt".to_string(),
             col_notes: "Notes".to_string(),
+            col_network_zone: "LastNetworkZone".to_string(),
+            summary_finalize_zone: "FinalizeNetworkZone".to_string(),
         }
     }
 }
@@ -126,6 +136,8 @@ pub fn generate_xlsx_to_temp_file(
     tmp_dir: &Path,
     rows: &[ExportRow],
     labels: &ExportLabels,
+    mode: ExportMode,
+    include_network_zone: bool,
 ) -> Result<TempXlsxFile, AppError> {
     std::fs::create_dir_all(tmp_dir)
         .map_err(|e| AppError::internal(format!("failed to create tmp dir: {e}")))?;
@@ -189,12 +201,32 @@ pub fn generate_xlsx_to_temp_file(
             .map_err(|e| AppError::internal(format!("xlsx write error: {e}")))?;
     }
 
+    if include_network_zone
+        && let ExportMode::FinalizedMonthly {
+            finalize_zone: Some(zone),
+        } = mode
+    {
+        let meta_row = (by_performer.len() + 2) as u32;
+        ws_summary
+            .write_string_with_format(
+                meta_row,
+                0,
+                sanitize_excel_text(&labels.summary_finalize_zone).as_ref(),
+                &header_fmt,
+            )
+            .map_err(|e| AppError::internal(format!("xlsx write error: {e}")))?;
+        ws_summary
+            .write_string(meta_row, 1, zone.display_vi())
+            .map_err(|e| AppError::internal(format!("xlsx write error: {e}")))?;
+    }
+
     let ws_details = workbook.add_worksheet();
     ws_details
         .set_name(&details_name)
         .map_err(|e| AppError::internal(format!("xlsx details sheet name error: {e}")))?;
 
-    let detail_headers = [
+    let show_row_zone = include_network_zone && matches!(mode, ExportMode::FilteredOrders);
+    let mut detail_headers = vec![
         &labels.col_order_code,
         &labels.col_customer,
         &labels.col_coordinator,
@@ -210,6 +242,9 @@ pub fn generate_xlsx_to_temp_file(
         &labels.col_completed_at,
         &labels.col_notes,
     ];
+    if show_row_zone {
+        detail_headers.push(&labels.col_network_zone);
+    }
     for (col, title) in detail_headers.iter().enumerate() {
         ws_details
             .write_string_with_format(
@@ -273,6 +308,12 @@ pub fn generate_xlsx_to_temp_file(
         ws_details
             .write_string(row_idx, 13, sanitize_excel_text(&r.notes).as_ref())
             .map_err(|e| AppError::internal(format!("xlsx write error: {e}")))?;
+        if show_row_zone {
+            let zone_label = r.last_network_zone.map(|z| z.display_vi()).unwrap_or("—");
+            ws_details
+                .write_string(row_idx, 14, zone_label)
+                .map_err(|e| AppError::internal(format!("xlsx write error: {e}")))?;
+        }
     }
 
     workbook
@@ -391,12 +432,18 @@ mod tests {
             received_date: "2026-11-22".to_string(),
             done_at: 1_795_300_000_000,
             notes: "ok".to_string(),
+            last_network_zone: Some(NetworkZone::OfficeLan),
         }];
 
         let saved_path;
         {
-            let Ok(temp) = generate_xlsx_to_temp_file(dir.path(), &rows, &ExportLabels::default())
-            else {
+            let Ok(temp) = generate_xlsx_to_temp_file(
+                dir.path(),
+                &rows,
+                &ExportLabels::default(),
+                ExportMode::FilteredOrders,
+                true,
+            ) else {
                 panic!("xlsx generation failed");
             };
             let Some(p) = temp.path() else {

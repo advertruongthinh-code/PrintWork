@@ -117,6 +117,7 @@ Role được kiểm lại ở mỗi command, không chỉ lúc đăng nhập, v
 - Database SQLite nằm trong `Setup/PrintWork/data`, loại khỏi ShareSync; WAL và SHM không để công cụ đồng bộ chạm vào.
 - Script DSM chạy `sqlite3 .backup` ra `Setup/PrintWork/backup` hằng ngày, giữ 14 bản; Hyper Backup chép thư mục này lên Google Drive. Không có job backup trong app.
 - Bản ngoài không chứa keytab; phục hồi phải tạo lại keytab và đăng nhập thử.
+- **Vùng mạng cố định (Wave 7):** Server phân tách 3 listener/vùng mạng (`office_lan`, `workshop_lan` qua cổng riêng có kiểm tra peer Tailscale của DS918+, và `external_internet` qua Cloudflare Tunnel `127.0.0.1:8081`). Vai trò `operator` chỉ được phép truy cập từ `workshop_lan` (trả `403 network_zone_forbidden` nếu đi qua vùng khác, client tự dò lại route xưởng và giữ nguyên hàng đợi offline/phiên DPAPI); chỉ Quản lý sản xuất xem được vùng mạng nguồn và `admin_audit_log`.
 
 ## Ứng dụng desktop
 
@@ -128,6 +129,7 @@ Một gói **Portable duy nhất (`PrintWork-Portable-<ver>-x64.zip`)** giải n
 - Chạy ẩn dưới khay, giữ WebSocket; bật tắt thông báo theo máy.
 - **Kiểm tra cập nhật phiên bản mới:** client gọi `GET /api/version` khi khởi động, định kỳ và khi người dùng bấm kiểm tra trong Settings; server trả `latest_version`, `min_supported_version`, `download_url`, `sha256`, `signature`, `release_notes`. Dưới `min_supported_version` thì bắt buộc cập nhật (khóa thao tác ghi); còn lại chỉ nhắc mềm để không gián đoạn in ấn. Luôn kiểm khớp `SHA-256` và chữ ký `RSA-SHA256` trước khi giải nén gói Portable `.zip` mới, thay thế tệp trong thư mục đang chạy và khởi động lại; không ép khởi động lại máy xưởng đang chạy RIP.
 - Một phiên bản chạy tại một thời điểm; mở lần hai thì đưa cửa sổ cũ lên.
+- Người dùng có thể ẩn/hiện cột trên các bảng công việc (schema v3 trong `ui_prefs.json`, khóa bảo vệ các cột định danh và cột phục vụ thêm nhanh khi hàng thêm nhanh đang mở; chỉ Quản lý sản xuất thấy các cột nguồn vùng mạng).
 
 ## Ngoài scope
 

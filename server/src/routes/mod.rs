@@ -21,7 +21,7 @@ use uuid::Uuid;
 use crate::auth::{AdAuthenticator, LoginRateLimiter, extract_device_id, sha256_hex};
 use crate::config::read_release_manifest;
 use crate::db::Db;
-use crate::domain::{ActorScope, RoleCode, SemVer, now_ms};
+use crate::domain::{ActorScope, NetworkZone, RoleCode, SemVer, now_ms};
 use crate::error::{AppError, ErrorCode};
 use crate::events::EventHub;
 use crate::files::FileService;
@@ -64,6 +64,17 @@ pub struct AuthSession {
     pub device_id: String,
     pub expires_at: i64,
     pub scope: ActorScope,
+    pub network_zone: NetworkZone,
+}
+
+pub(super) fn ensure_role_allowed(role: RoleCode, zone: NetworkZone) -> Result<(), AppError> {
+    if role == RoleCode::Operator && zone != NetworkZone::WorkshopLan {
+        return Err(AppError::new(
+            ErrorCode::NetworkZoneForbidden,
+            "operator sessions require the workshop network",
+        ));
+    }
+    Ok(())
 }
 
 impl AuthSession {
@@ -138,6 +149,17 @@ impl FromRequestParts<AppState> for AuthSession {
             ));
         }
 
+        let network_zone = parts
+            .extensions
+            .get::<NetworkZone>()
+            .copied()
+            .ok_or_else(|| {
+                AppError::new(
+                    ErrorCode::NetworkZoneForbidden,
+                    "missing listener network zone",
+                )
+            })?;
+        ensure_role_allowed(record.role_code, network_zone)?;
         let scope = ActorScope::from_role_and_username(record.role_code, record.username.clone());
         Ok(Self {
             id: record.id,
@@ -147,6 +169,7 @@ impl FromRequestParts<AppState> for AuthSession {
             device_id: record.device_id,
             expires_at: record.expires_at,
             scope,
+            network_zone,
         })
     }
 }
@@ -187,7 +210,11 @@ pub(super) fn require_deployment_header(
     verify_deployment_header(headers, deployment_id)
 }
 
-pub fn build_router(state: AppState) -> Router {
+pub fn build_router(
+    state: AppState,
+    zone: NetworkZone,
+    workshop_proxy_peer: Option<IpAddr>,
+) -> Router {
     let api = Router::new()
         .route("/api/health", get(system::health))
         .route("/api/version", get(system::version))
@@ -316,21 +343,37 @@ pub fn build_router(state: AppState) -> Router {
         state.clone(),
         version_gate_middleware,
     ))
-    .layer(middleware::from_fn(request_context_middleware))
+    .layer(middleware::from_fn_with_state(
+        (zone, workshop_proxy_peer),
+        request_context_middleware,
+    ))
     .with_state(state)
 }
 
-async fn request_context_middleware(mut req: Request<Body>, next: Next) -> Response {
+async fn request_context_middleware(
+    State((zone, workshop_proxy_peer)): State<(NetworkZone, Option<IpAddr>)>,
+    mut req: Request<Body>,
+    next: Next,
+) -> Result<Response, AppError> {
     let peer_addr = req
         .extensions()
         .get::<ConnectInfo<SocketAddr>>()
         .map(|c| c.0)
         .unwrap_or_else(|| SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0));
+    if zone == NetworkZone::WorkshopLan
+        && workshop_proxy_peer.is_some_and(|peer| peer != peer_addr.ip())
+    {
+        return Err(AppError::new(
+            ErrorCode::NetworkZoneForbidden,
+            "workshop listener requires its configured proxy",
+        ));
+    }
+    req.extensions_mut().insert(zone);
     req.extensions_mut().insert(ClientPeerAddr(peer_addr));
 
     let device_id = extract_device_id(req.headers());
     req.extensions_mut().insert(VerifiedDeviceId(device_id));
-    next.run(req).await
+    Ok(next.run(req).await)
 }
 
 async fn version_gate_middleware(

@@ -15,6 +15,8 @@ use crate::error::{AppError, ErrorCode};
 pub struct AppConfig {
     pub public_listen_addr: SocketAddr,
     pub tailscale_listen_addr: Option<SocketAddr>,
+    pub tunnel_listen_addr: Option<SocketAddr>,
+    pub workshop_proxy_ip: Option<IpAddr>,
     pub trusted_proxy_ips: Vec<IpAddr>,
     pub data_dir: PathBuf,
     pub dropzone_dir: PathBuf,
@@ -63,6 +65,26 @@ impl AppConfig {
             }
             _ => None,
         };
+        let tunnel_listen_addr = optional_net_env::<SocketAddr>("TUNNEL_LISTEN_ADDR")?;
+        if tunnel_listen_addr.is_some_and(|addr| addr != SocketAddr::from(([127, 0, 0, 1], 8081))) {
+            return Err(AppError::validation(
+                "TUNNEL_LISTEN_ADDR must be 127.0.0.1:8081",
+            ));
+        }
+        if tailscale_listen_addr == Some(public_listen_addr)
+            || tunnel_listen_addr == Some(public_listen_addr)
+            || (tunnel_listen_addr.is_some() && tunnel_listen_addr == tailscale_listen_addr)
+        {
+            return Err(AppError::validation("listener addresses must be distinct"));
+        }
+        let workshop_proxy_ip = optional_net_env::<IpAddr>("WORKSHOP_PROXY_TAILSCALE_IP")?;
+        if workshop_proxy_ip.is_some_and(|ip| {
+            tailscale_listen_addr.is_none() || ip.is_unspecified() || ip.is_multicast()
+        }) {
+            return Err(AppError::validation(
+                "WORKSHOP_PROXY_TAILSCALE_IP requires a workshop listener and a unicast peer IP",
+            ));
+        }
         let trusted_proxy_raw = env_or_default("TRUSTED_PROXY_IPS", "127.0.0.1,::1");
         let trusted_proxy_ips = parse_trusted_proxy_ips(&trusted_proxy_raw)?;
 
@@ -97,6 +119,8 @@ impl AppConfig {
         Ok(Self {
             public_listen_addr,
             tailscale_listen_addr,
+            tunnel_listen_addr,
+            workshop_proxy_ip,
             trusted_proxy_ips,
             data_dir,
             dropzone_dir,
@@ -123,6 +147,19 @@ impl AppConfig {
             thumbs_cache_dir,
             thumbs_cache_max_bytes,
         })
+    }
+}
+
+fn optional_net_env<T: FromStr>(name: &str) -> Result<Option<T>, AppError> {
+    match env::var(name) {
+        Ok(raw) if raw.trim().is_empty() => Ok(None),
+        Ok(raw) => raw
+            .trim()
+            .parse()
+            .map(Some)
+            .map_err(|_| AppError::validation(format!("invalid {name}"))),
+        Err(env::VarError::NotPresent) => Ok(None),
+        Err(env::VarError::NotUnicode(_)) => Err(AppError::validation(format!("invalid {name}"))),
     }
 }
 
@@ -370,5 +407,76 @@ mod tests {
             panic!("write failed");
         }
         assert!(read_release_manifest(dir.path()).is_err());
+    }
+
+    #[test]
+    fn app_config_validates_listener_distinctness_tunnel_and_workshop_peer() {
+        let Ok(dir) = tempfile::tempdir() else {
+            panic!("tempdir failed");
+        };
+        let version_file = dir.path().join("VERSION");
+        if std::fs::write(&version_file, "0.7.0\n").is_err() {
+            panic!("write version failed");
+        }
+        let secret_file = dir.path().join("secret.txt");
+        if std::fs::write(&secret_file, "secret\n").is_err() {
+            panic!("write secret failed");
+        }
+        let base_vars = [
+            ("PUBLIC_LISTEN_ADDR", "127.0.0.1:8080"),
+            ("TAILSCALE_LISTEN_ADDR", "100.100.99.123:8080"),
+            ("TUNNEL_LISTEN_ADDR", "127.0.0.1:8081"),
+            ("WORKSHOP_PROXY_TAILSCALE_IP", "100.111.97.82"),
+            ("DATA_DIR", dir.path().to_str().unwrap_or("")),
+            ("DROPZONE_DIR", dir.path().to_str().unwrap_or("")),
+            ("SANXUAT_DIR", dir.path().to_str().unwrap_or("")),
+            ("UPDATES_DIR", dir.path().to_str().unwrap_or("")),
+            ("DS923_SMB_SECRET_FILE", secret_file.to_str().unwrap_or("")),
+            ("WORKSHOP_TAILSCALE_PROBE_TARGET", "100.111.97.82"),
+            (
+                "WORKSHOP_PROBE_SECRET_FILE",
+                secret_file.to_str().unwrap_or(""),
+            ),
+            ("AD_REALM", "ADVER-TT.LOCAL"),
+            ("AD_LDAP_URL", "ldap://NAS.adver-tt.local:389"),
+            ("AD_BASE_DN", "OU=BENTRE,DC=adver-tt,DC=local"),
+            ("MIN_SUPPORTED_VERSION", "0.7.0"),
+            ("VERSION_FILE", version_file.to_str().unwrap_or("")),
+            ("DEPLOYMENT_ID", "11111111-1111-4111-8111-111111111111"),
+        ];
+        // SAFETY: Single test in config::tests mutating process env for AppConfig validation.
+        unsafe {
+            for (k, v) in &base_vars {
+                env::set_var(k, v);
+            }
+        }
+        assert!(AppConfig::from_env().is_ok());
+
+        unsafe { env::set_var("TUNNEL_LISTEN_ADDR", "127.0.0.1:9090") };
+        assert!(AppConfig::from_env().is_err());
+
+        unsafe {
+            env::set_var("TUNNEL_LISTEN_ADDR", "127.0.0.1:8081");
+            env::set_var("TAILSCALE_LISTEN_ADDR", "127.0.0.1:8080");
+        }
+        assert!(AppConfig::from_env().is_err());
+
+        unsafe {
+            env::set_var("TAILSCALE_LISTEN_ADDR", "");
+            env::set_var("WORKSHOP_PROXY_TAILSCALE_IP", "100.111.97.82");
+        }
+        assert!(AppConfig::from_env().is_err());
+
+        unsafe {
+            env::set_var("TAILSCALE_LISTEN_ADDR", "100.100.99.123:8080");
+            env::set_var("WORKSHOP_PROXY_TAILSCALE_IP", "0.0.0.0");
+        }
+        assert!(AppConfig::from_env().is_err());
+
+        unsafe {
+            for (k, _) in &base_vars {
+                env::remove_var(k);
+            }
+        }
     }
 }

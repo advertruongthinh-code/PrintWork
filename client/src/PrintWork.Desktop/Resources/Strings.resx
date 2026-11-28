@@ -688,4 +688,19 @@
   <data name="Settings_EndpointWorkshop" xml:space="preserve"><value>NAS xưởng</value></data>
   <data name="Settings_EndpointRemote" xml:space="preserve"><value>Kết nối từ xa</value></data>
   <data name="Login_Masthead" xml:space="preserve"><value>PrintWork</value></data>
+  <data name="Err_network_zone_forbidden" xml:space="preserve"><value>Vai trò nhân viên in chỉ được phép truy cập qua tuyến mạng nội bộ xưởng (DS918+).</value></data>
+  <data name="Err_network_zone_forbidden_login" xml:space="preserve"><value>Tài khoản nhân viên in chỉ được đăng nhập qua mạng nội bộ xưởng (DS918+). Vui lòng kiểm tra Wi-Fi/LAN xưởng và thử lại.</value></data>
+  <data name="Err_network_zone_forbidden_waiting" xml:space="preserve"><value>Đang chờ mạng nội bộ xưởng (DS918+). Dữ liệu ngoại tuyến và hàng đợi hoàn tất vẫn được giữ an toàn.</value></data>
+  <data name="Err_network_zone_forbidden_no_workshop" xml:space="preserve"><value>Máy chưa có cấu hình tuyến xưởng DS918+ được tin cậy. Vui lòng liên hệ quản trị bổ sung hồ sơ.</value></data>
+  <data name="Logout_WaitingRouteNote" xml:space="preserve"><value>Đang ngoại tuyến khỏi tuyến xưởng: chỉ xóa phiên trên máy này. Quản lý có thể thu hồi phiên trên máy chủ hoặc chờ hết hạn.</value></data>
+  <data name="Zone_office_lan" xml:space="preserve"><value>Văn phòng</value></data>
+  <data name="Zone_workshop_lan" xml:space="preserve"><value>Xưởng</value></data>
+  <data name="Zone_external_internet" xml:space="preserve"><value>Internet ngoài</value></data>
+  <data name="Zone_unknown" xml:space="preserve"><value>—</value></data>
+  <data name="Col_LastNetworkZone" xml:space="preserve"><value>Nguồn thao tác cuối</value></data>
+  <data name="Col_CreatedNetworkZone" xml:space="preserve"><value>Nguồn đăng nhập</value></data>
+  <data name="Col_LastActivityNetworkZone" xml:space="preserve"><value>Nguồn hoạt động gần nhất</value></data>
+  <data name="Col_FinalizeNetworkZone" xml:space="preserve"><value>Nguồn chốt</value></data>
+  <data name="Btn_Columns" xml:space="preserve"><value>Cột</value></data>
+  <data name="Col_RequiredForQuickAdd" xml:space="preserve"><value>đang nhập nhanh</value></data>
 </root>

@@ -50,9 +50,11 @@ namespace PrintWork.Desktop.Controls
                 FrameworkPropertyMetadataOptions.AffectsParentMeasure | FrameworkPropertyMetadataOptions.AffectsParentArrange));
 
         private readonly List<(DataGridColumn Column, EventHandler Handler)> _widthHandlers = new();
+        private readonly List<(DataGridColumn Column, EventHandler Handler)> _visibilityHandlers = new();
         private DataGrid? _grid;
         private ScrollViewer? _scrollViewer;
         private DependencyPropertyDescriptor? _actualWidthDpd;
+        private DependencyPropertyDescriptor? _visibilityDpd;
         private DependencyPropertyDescriptor? _frozenCountDpd;
         private bool _isHooked;
 
@@ -241,18 +243,30 @@ namespace PrintWork.Desktop.Controls
             _actualWidthDpd ??= DependencyPropertyDescriptor.FromProperty(
                 DataGridColumn.ActualWidthProperty,
                 typeof(DataGridColumn));
+            _visibilityDpd ??= DependencyPropertyDescriptor.FromProperty(
+                DataGridColumn.VisibilityProperty,
+                typeof(DataGridColumn));
             _frozenCountDpd ??= DependencyPropertyDescriptor.FromProperty(
                 DataGrid.FrozenColumnCountProperty,
                 typeof(DataGrid));
             _frozenCountDpd?.AddValueChanged(_grid, OnFrozenColumnCountChanged);
 
-            if (_actualWidthDpd is not null)
+            if (_actualWidthDpd is not null || _visibilityDpd is not null)
             {
                 foreach (DataGridColumn col in _grid.Columns)
                 {
-                    EventHandler handler = (_, _) => InvalidateMeasure();
-                    _actualWidthDpd.AddValueChanged(col, handler);
-                    _widthHandlers.Add((col, handler));
+                    if (_actualWidthDpd is not null)
+                    {
+                        EventHandler handler = (_, _) => InvalidateMeasure();
+                        _actualWidthDpd.AddValueChanged(col, handler);
+                        _widthHandlers.Add((col, handler));
+                    }
+                    if (_visibilityDpd is not null)
+                    {
+                        EventHandler visHandler = (_, _) => InvalidateMeasure();
+                        _visibilityDpd.AddValueChanged(col, visHandler);
+                        _visibilityHandlers.Add((col, visHandler));
+                    }
                 }
             }
 
@@ -283,7 +297,15 @@ namespace PrintWork.Desktop.Controls
                     _actualWidthDpd.RemoveValueChanged(col, handler);
                 }
             }
+            if (_visibilityDpd is not null)
+            {
+                foreach ((DataGridColumn col, EventHandler handler) in _visibilityHandlers)
+                {
+                    _visibilityDpd.RemoveValueChanged(col, handler);
+                }
+            }
             _widthHandlers.Clear();
+            _visibilityHandlers.Clear();
             _grid = null;
             _scrollViewer = null;
         }

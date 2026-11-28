@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Globalization;
 using System.Linq;
 using System.Windows;
@@ -11,6 +12,7 @@ using System.Windows.Media;
 using System.Windows.Threading;
 using PrintWork.Core.Contracts;
 using PrintWork.Core.Services;
+using PrintWork.Desktop.Controls;
 using PrintWork.Desktop.Resources;
 
 namespace PrintWork.Desktop.Views
@@ -146,6 +148,8 @@ namespace PrintWork.Desktop.Views
     {
         private static readonly DependencyProperty ResetActionProperty = DependencyProperty.RegisterAttached(
             "ResetAction", typeof(Action<string, LocalConfigStore>), typeof(DataGridColumnPersistence));
+        private static readonly DependencyProperty OpenPickerActionProperty = DependencyProperty.RegisterAttached(
+            "OpenPickerAction", typeof(Action<FrameworkElement>), typeof(DataGridColumnPersistence));
 
         private sealed class ColumnDefaultState
         {
@@ -163,12 +167,15 @@ namespace PrintWork.Desktop.Views
             public DataGridLength Width { get; }
             public int DisplayIndex { get; }
             public Visibility Visibility { get; }
+            public bool? PreferredVisibility { get; set; }
         }
 
-        public static IDisposable Attach(DataGrid grid, string gridPrefix, LocalConfigStore store)
-            => Attach(grid, gridPrefix, store, onReset: null);
-
-        public static IDisposable Attach(DataGrid grid, string gridPrefix, LocalConfigStore store, Action? onReset)
+        public static IDisposable Attach(
+            DataGrid grid,
+            string gridPrefix,
+            LocalConfigStore store,
+            Action? onReset = null,
+            Func<bool>? canShowSource = null)
         {
             if (grid is null)
             {
@@ -182,6 +189,45 @@ namespace PrintWork.Desktop.Views
             List<ColumnDefaultState> defaults = CaptureDefaults(grid);
             ApplyStoredLayout(grid, gridPrefix, store, defaults);
 
+            bool IsAllowed(ColumnDefaultState column) => IsColumnAllowed(grid, gridPrefix, column.Key, canShowSource);
+
+            bool IsQuickAddLocked(ColumnDefaultState column) =>
+                InlineCreateBehavior.GetIsEnabled(grid) && InlineCreateBehavior.GetIsRowOpen(grid) &&
+                IsQuickAddColumn(gridPrefix, column.Key);
+
+            void ApplyVisibility()
+            {
+                foreach (ColumnDefaultState def in defaults)
+                {
+                    Visibility visibility;
+                    if (!IsAllowed(def))
+                    {
+                        visibility = Visibility.Collapsed;
+                    }
+                    else if (IsProtectedColumn(gridPrefix, def.Key) || IsQuickAddLocked(def))
+                    {
+                        visibility = Visibility.Visible;
+                    }
+                    else
+                    {
+                        visibility = def.PreferredVisibility switch
+                        {
+                            true => Visibility.Visible,
+                            false => Visibility.Collapsed,
+                            null => IsSourceColumn(def.Key) || IsCatalogActionColumn(gridPrefix, def.Key)
+                                ? Visibility.Visible
+                                : def.Visibility,
+                        };
+                    }
+
+                    if (def.Column.Visibility != visibility)
+                    {
+                        def.Column.SetCurrentValue(DataGridColumn.VisibilityProperty, visibility);
+                    }
+                }
+            }
+
+            ApplyVisibility();
             var debounceTimer = new DispatcherTimer(DispatcherPriority.Background)
             {
                 Interval = TimeSpan.FromMilliseconds(400),
@@ -189,13 +235,21 @@ namespace PrintWork.Desktop.Views
 
             bool isHooked = false;
             bool isDisposed = false;
+            ContextMenu? openMenu = null;
+            var rowOpen = DependencyPropertyDescriptor.FromProperty(InlineCreateBehavior.IsRowOpenProperty, typeof(DataGrid));
+            var rowEnabled = DependencyPropertyDescriptor.FromProperty(InlineCreateBehavior.IsEnabledProperty, typeof(DataGrid));
+            var columnVisibility = DependencyPropertyDescriptor.FromProperty(DataGridColumn.VisibilityProperty, typeof(DataGridColumn));
+            List<DataGridColumn> roleColumns = defaults
+                .Where(d => IsSourceColumn(d.Key) || IsCatalogActionColumn(gridPrefix, d.Key))
+                .Select(d => d.Column)
+                .ToList();
 
             void FlushPendingSave()
             {
                 if (debounceTimer.IsEnabled)
                 {
                     debounceTimer.Stop();
-                    SaveGridLayout(grid, gridPrefix, store, defaults);
+                    SaveGridLayout(gridPrefix, store, defaults, IsAllowed, saveVisibility: true);
                 }
             }
 
@@ -233,41 +287,136 @@ namespace PrintWork.Desktop.Views
             {
                 if (prefix != gridPrefix || !ReferenceEquals(store, targetStore))
                 {
-                    ResetColumns(grid, prefix, targetStore, defaults: null);
+                    ClearSavedLayout(prefix, targetStore, CaptureDefaults(grid), d => IsColumnAllowed(grid, prefix, d.Key, null));
                     return;
                 }
                 debounceTimer.Stop();
-                ResetColumns(grid, gridPrefix, store, defaults);
+                ClearSavedLayout(gridPrefix, store, defaults, IsAllowed);
+                foreach (ColumnDefaultState def in defaults.Where(IsAllowed))
+                {
+                    def.Column.Width = def.Width;
+                    def.PreferredVisibility = null;
+                }
+                ApplyDisplayOrder(defaults, d => IsAllowed(d) ? d.DisplayIndex : d.Column.DisplayIndex);
                 onReset?.Invoke();
+                ApplyVisibility();
             }
 
             var resizeCompleted = new DragCompletedEventHandler(OnResizeCompleted);
             Action<string, LocalConfigStore> resetAction = ResetAttachedColumns;
             grid.SetValue(ResetActionProperty, resetAction);
 
-            void OnHeaderMouseRightButtonUp(object sender, MouseButtonEventArgs e)
+            void OpenPicker(FrameworkElement anchor)
             {
-                if (e.OriginalSource is not DependencyObject source)
-                {
-                    return;
-                }
-                DataGridColumnHeader? header = FindAncestor<DataGridColumnHeader>(source);
-                if (header is null)
+                if (isDisposed || !anchor.IsLoaded)
                 {
                     return;
                 }
 
-                var menu = new ContextMenu();
+                if (openMenu is not null)
+                {
+                    openMenu.IsOpen = false;
+                }
+
+                ApplyVisibility();
+                var menu = new ContextMenu
+                {
+                    Placement = PlacementMode.Bottom,
+                    PlacementTarget = anchor,
+                };
+                foreach (ColumnDefaultState def in defaults.Where(IsAllowed).OrderBy(d => d.Column.DisplayIndex))
+                {
+                    bool lockedForQuickAdd = IsQuickAddLocked(def);
+                    string label = GetColumnLabel(def);
+                    var columnItem = new MenuItem
+                    {
+                        Header = lockedForQuickAdd
+                            ? $"{label} ({DesktopLocalizationProvider.Instance.Get(LocalizationKeys.ColumnRequiredForQuickAdd)})"
+                            : label,
+                        IsCheckable = true,
+                        IsChecked = def.Column.Visibility == Visibility.Visible,
+                        IsEnabled = !IsProtectedColumn(gridPrefix, def.Key) && !lockedForQuickAdd,
+                        StaysOpenOnClick = true,
+                    };
+                    columnItem.Click += (_, _) =>
+                    {
+                        if (!IsAllowed(def) || IsQuickAddLocked(def))
+                        {
+                            return;
+                        }
+                        def.PreferredVisibility = columnItem.IsChecked;
+                        ApplyVisibility();
+                        ScheduleSave();
+                    };
+                    menu.Items.Add(columnItem);
+                }
+
+                menu.Items.Add(new Separator());
                 var resetItem = new MenuItem
                 {
                     Header = DesktopLocalizationProvider.Instance.Get(LocalizationKeys.FilterResetDefaultColumns),
                 };
-                resetItem.Click += (_, _) => ResetColumns(grid, gridPrefix, store);
+                resetItem.Click += (_, _) => ResetAttachedColumns(gridPrefix, store);
                 menu.Items.Add(resetItem);
-                menu.PlacementTarget = header;
+
+                menu.Closed += (_, _) =>
+                {
+                    if (ReferenceEquals(openMenu, menu))
+                    {
+                        openMenu = null;
+                    }
+                    if (anchor.IsVisible)
+                    {
+                        anchor.Focus();
+                    }
+                    else if (grid.IsVisible)
+                    {
+                        grid.Focus();
+                    }
+                };
+                openMenu = menu;
+                anchor.ContextMenu = menu;
                 menu.IsOpen = true;
-                e.Handled = true;
             }
+
+            Action<FrameworkElement> openPickerAction = OpenPicker;
+            grid.SetValue(OpenPickerActionProperty, openPickerAction);
+
+            void OnHeaderMouseRightButtonUp(object sender, MouseButtonEventArgs e)
+            {
+                if (e.OriginalSource is DependencyObject source &&
+                    FindAncestor<DataGridColumnHeader>(source) is { } header)
+                {
+                    OpenPicker(header);
+                    e.Handled = true;
+                }
+            }
+
+            void OnHeaderPreviewKeyDown(object sender, KeyEventArgs e)
+            {
+                Key key = e.Key == Key.System ? e.SystemKey : e.Key;
+                if ((key == Key.Apps || (key == Key.F10 && Keyboard.Modifiers == ModifierKeys.Shift)) &&
+                    e.OriginalSource is DependencyObject source &&
+                    FindAncestor<DataGridColumnHeader>(source) is { } header)
+                {
+                    OpenPicker(header);
+                    e.Handled = true;
+                }
+            }
+
+            void OnColumnVisibilityChanged(object? sender, EventArgs e) => ApplyVisibility();
+
+            void OnGridPolicyChanged(object? sender, EventArgs e)
+            {
+                if (openMenu is not null)
+                {
+                    openMenu.IsOpen = false;
+                }
+                ApplyVisibility();
+            }
+
+            void OnDataContextChanged(object sender, DependencyPropertyChangedEventArgs e) =>
+                OnGridPolicyChanged(sender, EventArgs.Empty);
 
             void Hook()
             {
@@ -281,7 +430,16 @@ namespace PrintWork.Desktop.Views
                 // The WPF gripper handles DragCompleted before it bubbles to the grid.
                 grid.AddHandler(Thumb.DragCompletedEvent, resizeCompleted, handledEventsToo: true);
                 grid.PreviewMouseDown += OnResizeDoubleClick;
+                grid.PreviewKeyDown += OnHeaderPreviewKeyDown;
                 grid.MouseRightButtonUp += OnHeaderMouseRightButtonUp;
+                grid.DataContextChanged += OnDataContextChanged;
+                rowOpen?.AddValueChanged(grid, OnGridPolicyChanged);
+                rowEnabled?.AddValueChanged(grid, OnGridPolicyChanged);
+                foreach (DataGridColumn column in roleColumns)
+                {
+                    columnVisibility?.AddValueChanged(column, OnColumnVisibilityChanged);
+                }
+                ApplyVisibility();
             }
 
             void Unhook()
@@ -295,7 +453,19 @@ namespace PrintWork.Desktop.Views
                 grid.ColumnReordered -= OnColumnReordered;
                 grid.RemoveHandler(Thumb.DragCompletedEvent, resizeCompleted);
                 grid.PreviewMouseDown -= OnResizeDoubleClick;
+                grid.PreviewKeyDown -= OnHeaderPreviewKeyDown;
                 grid.MouseRightButtonUp -= OnHeaderMouseRightButtonUp;
+                grid.DataContextChanged -= OnDataContextChanged;
+                rowOpen?.RemoveValueChanged(grid, OnGridPolicyChanged);
+                rowEnabled?.RemoveValueChanged(grid, OnGridPolicyChanged);
+                foreach (DataGridColumn column in roleColumns)
+                {
+                    columnVisibility?.RemoveValueChanged(column, OnColumnVisibilityChanged);
+                }
+                if (openMenu is not null)
+                {
+                    openMenu.IsOpen = false;
+                }
                 FlushPendingSave();
             }
 
@@ -319,7 +489,19 @@ namespace PrintWork.Desktop.Views
                 {
                     grid.ClearValue(ResetActionProperty);
                 }
+                if (ReferenceEquals(grid.GetValue(OpenPickerActionProperty), openPickerAction))
+                {
+                    grid.ClearValue(OpenPickerActionProperty);
+                }
             });
+        }
+
+        public static void OpenColumnPicker(DataGrid grid, FrameworkElement anchor)
+        {
+            if (grid.GetValue(OpenPickerActionProperty) is Action<FrameworkElement> openPicker)
+            {
+                openPicker(anchor);
+            }
         }
 
         public static void ResetColumns(DataGrid grid, string gridPrefix, LocalConfigStore store)
@@ -334,7 +516,7 @@ namespace PrintWork.Desktop.Views
             }
             else
             {
-                ResetColumns(grid, gridPrefix, store, defaults: null);
+                ClearSavedLayout(gridPrefix, store, CaptureDefaults(grid), d => IsColumnAllowed(grid, gridPrefix, d.Key, null));
             }
         }
 
@@ -344,42 +526,24 @@ namespace PrintWork.Desktop.Views
             {
                 return;
             }
-            SaveGridLayout(grid, gridPrefix, store, defaults: null);
+            SaveGridLayout(
+                gridPrefix, store, CaptureDefaults(grid),
+                d => IsColumnAllowed(grid, gridPrefix, d.Key, null), saveVisibility: false);
         }
 
-        private static void ResetColumns(
-            DataGrid grid,
+        private static void ClearSavedLayout(
             string gridPrefix,
             LocalConfigStore store,
-            IReadOnlyList<ColumnDefaultState>? defaults)
+            IReadOnlyList<ColumnDefaultState> defaults,
+            Func<ColumnDefaultState, bool> isAllowed)
         {
-            UiPreferences prefs = store.LoadUiPreferences();
-            string prefix = gridPrefix + ".";
-            List<string> keysToRemove = prefs.ColumnLayouts.Keys
-                .Where(k => k.StartsWith(prefix, StringComparison.Ordinal))
-                .ToList();
-            foreach (string k in keysToRemove)
+            store.UpdateColumnPreferences(prefs =>
             {
-                prefs.ColumnLayouts.Remove(k);
-            }
-            prefs.ColumnLayoutSchemaVersion = 2;
-            store.SaveUiPreferences(prefs);
-
-            if (defaults is not null)
-            {
-                foreach (ColumnDefaultState def in defaults)
+                foreach (ColumnDefaultState def in defaults.Where(isAllowed))
                 {
-                    def.Column.Width = def.Width;
-                    def.Column.Visibility = def.Visibility;
+                    prefs.ColumnLayouts.Remove($"{gridPrefix}.{def.Key}");
                 }
-                foreach (ColumnDefaultState def in defaults.OrderBy(d => d.DisplayIndex))
-                {
-                    if (def.DisplayIndex >= 0 && def.DisplayIndex < grid.Columns.Count)
-                    {
-                        def.Column.DisplayIndex = def.DisplayIndex;
-                    }
-                }
-            }
+            });
         }
 
         private static void ApplyStoredLayout(
@@ -394,65 +558,98 @@ namespace PrintWork.Desktop.Views
                 return;
             }
 
-            var displayRequests = new List<(DataGridColumn Column, int DesiredIndex)>(defaults.Count);
-            foreach (ColumnDefaultState def in defaults)
+            int ApplyEntry(ColumnDefaultState def)
             {
                 string key = $"{gridPrefix}.{def.Key}";
-                if (prefs.ColumnLayouts.TryGetValue(key, out ColumnLayoutEntry? entry) && entry is not null)
+                if (!prefs.ColumnLayouts.TryGetValue(key, out ColumnLayoutEntry? entry) || entry is null)
                 {
-                    if (entry.Width >= 30.0 && !def.Width.IsStar)
-                    {
-                        def.Column.Width = new DataGridLength(entry.Width);
-                    }
-                    int clampedIdx = Math.Max(0, Math.Min(grid.Columns.Count - 1, entry.DisplayIndex));
-                    displayRequests.Add((def.Column, clampedIdx));
+                    return def.DisplayIndex;
                 }
-                else
+                if (entry.Width >= 30.0 && !def.Width.IsStar)
                 {
-                    displayRequests.Add((def.Column, def.DisplayIndex));
+                    def.Column.Width = new DataGridLength(entry.Width);
                 }
+                def.PreferredVisibility = prefs.ColumnLayoutSchemaVersion >= 3 ? entry.IsVisible : null;
+                return Math.Max(0, Math.Min(grid.Columns.Count - 1, entry.DisplayIndex));
             }
+            ApplyDisplayOrder(defaults, ApplyEntry);
+        }
 
-            // Assign contiguous normalized DisplayIndex values (0..N-1) so duplicates never throw.
+        private static void ApplyDisplayOrder(
+            IReadOnlyList<ColumnDefaultState> defaults,
+            Func<ColumnDefaultState, int> desiredIndex)
+        {
+            // Materialize the order before moving any columns, since WPF shifts the other display indices.
+            List<ColumnDefaultState> ordered = defaults.OrderBy(desiredIndex).ToList();
             int nextIdx = 0;
-            foreach ((DataGridColumn col, _) in displayRequests.OrderBy(r => r.DesiredIndex))
+            foreach (ColumnDefaultState def in ordered)
             {
-                col.DisplayIndex = nextIdx++;
+                def.Column.DisplayIndex = nextIdx++;
             }
         }
 
         private static void SaveGridLayout(
-            DataGrid grid,
             string gridPrefix,
             LocalConfigStore store,
-            IReadOnlyList<ColumnDefaultState>? defaults)
+            IReadOnlyList<ColumnDefaultState> defaults,
+            Func<ColumnDefaultState, bool> isAllowed,
+            bool saveVisibility)
         {
-            UiPreferences prefs = store.LoadUiPreferences();
-            prefs.ColumnLayoutSchemaVersion = 2;
-
-            for (int i = 0; i < grid.Columns.Count; i++)
+            store.UpdateColumnPreferences(prefs =>
             {
-                DataGridColumn col = grid.Columns[i];
-                string colKey = ResolveColumnKey(col, i);
-                bool wasStarDefault = defaults is not null &&
-                    i < defaults.Count &&
-                    defaults[i].Width.IsStar &&
-                    col.Width.IsStar;
-
-                double widthToSave = !wasStarDefault && !col.Width.IsStar && col.ActualWidth >= 30.0
-                    ? Math.Round(col.ActualWidth, 1)
-                    : 0.0;
-
-                prefs.ColumnLayouts[$"{gridPrefix}.{colKey}"] = new ColumnLayoutEntry
+                foreach (ColumnDefaultState def in defaults.Where(isAllowed))
                 {
-                    Width = widthToSave,
-                    DisplayIndex = col.DisplayIndex,
-                    IsVisible = col.Visibility == Visibility.Visible,
-                };
-            }
-
-            store.SaveUiPreferences(prefs);
+                    DataGridColumn col = def.Column;
+                    string key = $"{gridPrefix}.{def.Key}";
+                    prefs.ColumnLayouts.TryGetValue(key, out ColumnLayoutEntry? previous);
+                    double width = col.Visibility == Visibility.Visible
+                        ? col.ActualWidth
+                        : col.Width.IsAbsolute ? col.Width.Value : previous?.Width ?? 0.0;
+                    prefs.ColumnLayouts[key] = new ColumnLayoutEntry
+                    {
+                        Width = !col.Width.IsStar && width >= 30.0 ? Math.Round(width, 1) : 0.0,
+                        DisplayIndex = col.DisplayIndex,
+                        IsVisible = saveVisibility ? def.PreferredVisibility : previous?.IsVisible,
+                    };
+                }
+            });
         }
+
+        private static string GetColumnLabel(ColumnDefaultState def) => def.Column.Header switch
+        {
+            string label when !string.IsNullOrWhiteSpace(label) => label,
+            _ when def.Key is "Action" or "Actions" => DesktopLocalizationProvider.Instance.Get(LocalizationKeys.ColActions),
+            _ => def.Key,
+        };
+
+        private static bool IsSourceColumn(string key) => key is "LastNetworkZone" or "CreatedNetworkZone" or "NetworkZone";
+
+        private static bool IsCatalogActionColumn(string prefix, string key) =>
+            key == "Actions" && prefix is ("admin.printers" or "admin.materials" or "admin.postprocesses");
+
+        private static bool IsColumnAllowed(DataGrid grid, string prefix, string key, Func<bool>? canShowSource) =>
+            (!IsSourceColumn(key) || canShowSource?.Invoke() == true) &&
+            (!IsCatalogActionColumn(prefix, key) || InlineCreateBehavior.GetIsEnabled(grid));
+
+        private static bool IsProtectedColumn(string prefix, string key) => prefix switch
+        {
+            "office.orders" or "workshop.orders" => key == "Code",
+            "reports.monthly" => key == "Revision",
+            "reports.live" => key == "OrderCode",
+            "admin.sessions" => key == "Username",
+            "admin.printers" => key is "Code" or "Name",
+            "admin.materials" or "admin.postprocesses" => key == "Name",
+            "admin.crossstats" => key is "Printer" or "Material",
+            _ => false,
+        };
+
+        private static bool IsQuickAddColumn(string prefix, string key) => prefix switch
+        {
+            "office.orders" => key is "Customer" or "ReceivedDate" or "AreaM2",
+            "admin.printers" => key is "MaxWidthMm" or "Actions",
+            "admin.materials" or "admin.postprocesses" => key == "Actions",
+            _ => false,
+        };
 
         private static List<ColumnDefaultState> CaptureDefaults(DataGrid grid)
         {

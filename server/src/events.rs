@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
 use uuid::Uuid;
 
-use crate::domain::{ActorScope, now_ms};
+use crate::domain::{ActorScope, NetworkZone, now_ms};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -50,6 +50,8 @@ pub struct ServerEvent {
     pub session_id: Option<i64>,
     pub file_version: Option<i32>,
     pub alert_kind: Option<AlertKind>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub network_zone: Option<NetworkZone>,
 }
 
 #[derive(Clone)]
@@ -139,7 +141,13 @@ pub fn serialize_for_scope(
             session_id: None,
             file_version: None,
             alert_kind: None,
+            network_zone: None,
         });
+    }
+    if !matches!(scope, ActorScope::Manager(_)) && event.network_zone.is_some() {
+        let mut stripped = event.clone();
+        stripped.network_zone = None;
+        return serde_json::to_string(&stripped);
     }
     serde_json::to_string(event)
 }
@@ -327,6 +335,7 @@ mod tests {
                 session_id: None,
                 file_version: None,
                 alert_kind: None,
+                network_zone: None,
             });
         }
         assert!(body.next().await.is_none());
@@ -345,7 +354,23 @@ mod tests {
             session_id: None,
             file_version: Some(1),
             alert_kind: None,
+            network_zone: Some(NetworkZone::OfficeLan),
         };
+        assert!(
+            serialize_for_scope(&ev, &ActorScope::Manager("boss".to_string()))
+                .unwrap_or_default()
+                .contains("\"network_zone\":\"office_lan\"")
+        );
+        assert!(
+            !serialize_for_scope(&ev, &ActorScope::Coordinator("coord1".to_string()))
+                .unwrap_or_default()
+                .contains("network_zone")
+        );
+        assert!(
+            !serialize_for_scope(&ev, &ActorScope::Operator("in01".to_string()))
+                .unwrap_or_default()
+                .contains("network_zone")
+        );
         assert!(should_deliver(
             &ev,
             1,
@@ -377,6 +402,7 @@ mod tests {
             session_id: Some(42),
             file_version: None,
             alert_kind: None,
+            network_zone: None,
         };
         assert!(should_deliver(
             &single_revoke,
@@ -408,6 +434,7 @@ mod tests {
             session_id: None,
             file_version: None,
             alert_kind: None,
+            network_zone: None,
         };
         assert!(should_deliver(
             &deleted,

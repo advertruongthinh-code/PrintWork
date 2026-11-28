@@ -54,6 +54,7 @@ namespace PrintWork.Core.ViewModels
         private int _outboxResyncRequested;
         private bool _hasLegacyOutbox;
         private bool _deploymentMismatch;
+        private bool _isWaitingWorkshopRoute;
         private bool _streamWasReady;
 
         public WorkshopShellViewModel(
@@ -244,6 +245,12 @@ namespace PrintWork.Core.ViewModels
             }
         }
 
+        public bool IsWaitingWorkshopRoute
+        {
+            get => _isWaitingWorkshopRoute;
+            private set => SetProperty(ref _isWaitingWorkshopRoute, value);
+        }
+
         public string StatusMessage
         {
             get => _statusMessage;
@@ -431,6 +438,15 @@ namespace PrintWork.Core.ViewModels
                     Materials = materials,
                     PostProcesses = postProcesses,
                 });
+                IsWaitingWorkshopRoute = false;
+            }
+            catch (ApiException ex) when (ApiClient.IsNetworkZoneForbidden(ex))
+            {
+                OnNetworkZoneRejected();
+                CatalogCacheSnapshot cachedCats = _configStore.LoadCatalogsCache();
+                printers = cachedCats.Printers;
+                materials = cachedCats.Materials;
+                postProcesses = cachedCats.PostProcesses;
             }
             catch (Exception ex) when (ApiClient.IsTransientNetworkOrGatewayError(ex))
             {
@@ -475,6 +491,7 @@ namespace PrintWork.Core.ViewModels
                     return;
                 }
                 IsOfflineMode = false;
+                IsWaitingWorkshopRoute = false;
                 if (_deploymentId is Guid deploymentId && !string.IsNullOrWhiteSpace(_currentActor.Username))
                 {
                     _configStore.SaveOrdersCache(deploymentId, _currentActor.Username, new OrdersCacheSnapshot
@@ -485,6 +502,14 @@ namespace PrintWork.Core.ViewModels
                     });
                 }
                 RebuildOrdersFromItems(page.Items);
+            }
+            catch (ApiException ex) when (ApiClient.IsNetworkZoneForbidden(ex))
+            {
+                OnNetworkZoneRejected();
+                if (Orders.Count == 0 && !string.IsNullOrWhiteSpace(_currentActor.Username))
+                {
+                    RebuildOrdersFromItems(LoadOrdersCache().Items);
+                }
             }
             catch (Exception ex) when (ApiClient.IsTransientNetworkOrGatewayError(ex))
             {
@@ -753,6 +778,7 @@ namespace PrintWork.Core.ViewModels
                 bool hasGap = _streamWasReady || IsOfflineMode || _deploymentMismatch;
                 await _apiClient.GetMeAsync(ct);
                 _deploymentMismatch = false;
+                IsWaitingWorkshopRoute = false;
                 _streamWasReady = true;
                 await FlushOutboxAndRefreshAsync(ct);
                 if (ev.AlertThroughEventId is long through)
@@ -797,6 +823,12 @@ namespace PrintWork.Core.ViewModels
         {
             _deploymentMismatch = true;
             StatusMessage = _loc.Get(LocalizationKeys.ErrorDeploymentMismatch);
+        }
+
+        public void OnNetworkZoneRejected()
+        {
+            IsWaitingWorkshopRoute = true;
+            StatusMessage = _loc.Get(LocalizationKeys.ErrorNetworkZoneForbiddenWaiting);
         }
 
         private OrdersCacheSnapshot LoadOrdersCache() =>
@@ -948,6 +980,11 @@ namespace PrintWork.Core.ViewModels
                     apiEx.StatusCode == HttpStatusCode.Conflict && apiEx.ErrorCode == "deployment_mismatch")
                 {
                     OnDeploymentMismatch();
+                    break;
+                }
+                catch (ApiException apiEx) when (ApiClient.IsNetworkZoneForbidden(apiEx))
+                {
+                    OnNetworkZoneRejected();
                     break;
                 }
                 catch (Exception ex)

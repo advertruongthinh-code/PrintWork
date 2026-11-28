@@ -365,18 +365,21 @@ pub fn extract_client_ip(
     peer_addr: SocketAddr,
     headers: &HeaderMap,
     trusted_proxies: &[IpAddr],
+    zone: crate::domain::NetworkZone,
 ) -> String {
     let peer_ip = peer_addr.ip();
     if !trusted_proxies.contains(&peer_ip) {
         return peer_ip.to_string();
     }
-    if let Some(cf_ip) = headers
-        .get("CF-Connecting-IP")
-        .and_then(|h| h.to_str().ok())
-        && let Ok(parsed) = cf_ip.trim().parse::<IpAddr>()
-        && !trusted_proxies.contains(&parsed)
-    {
-        return parsed.to_string();
+    if zone == crate::domain::NetworkZone::ExternalInternet {
+        let mut connecting_ips = headers.get_all("CF-Connecting-IP").iter();
+        return connecting_ips
+            .next()
+            .and_then(|header| header.to_str().ok())
+            .and_then(|value| value.trim().parse::<IpAddr>().ok())
+            .filter(|ip| connecting_ips.next().is_none() && !trusted_proxies.contains(ip))
+            .unwrap_or(peer_ip)
+            .to_string();
     }
     // Peel X-Forwarded-For right-to-left across trusted proxies so external callers cannot spoof leftmost IPs.
     if let Some(xff) = headers.get("X-Forwarded-For").and_then(|h| h.to_str().ok()) {
@@ -524,7 +527,12 @@ mod tests {
             panic!("addr parse failed");
         };
         assert_eq!(
-            extract_client_ip(loopback, &headers, &trusted),
+            extract_client_ip(
+                loopback,
+                &headers,
+                &trusted,
+                crate::domain::NetworkZone::OfficeLan
+            ),
             "203.0.113.42"
         );
 
@@ -532,7 +540,12 @@ mod tests {
             panic!("addr parse failed");
         };
         assert_eq!(
-            extract_client_ip(remote, &headers, &trusted),
+            extract_client_ip(
+                remote,
+                &headers,
+                &trusted,
+                crate::domain::NetworkZone::OfficeLan
+            ),
             "198.51.100.7"
         );
 
@@ -543,7 +556,12 @@ mod tests {
         };
         spoofed_headers.insert("X-Forwarded-For", xff_spoof);
         assert_eq!(
-            extract_client_ip(loopback, &spoofed_headers, &trusted),
+            extract_client_ip(
+                loopback,
+                &spoofed_headers,
+                &trusted,
+                crate::domain::NetworkZone::OfficeLan
+            ),
             "203.0.113.5"
         );
 
@@ -557,7 +575,12 @@ mod tests {
         };
         workshop_headers.insert("X-Forwarded-For", xff_ws);
         assert_eq!(
-            extract_client_ip(ds918_peer, &workshop_headers, &trusted),
+            extract_client_ip(
+                ds918_peer,
+                &workshop_headers,
+                &trusted,
+                crate::domain::NetworkZone::WorkshopLan
+            ),
             "192.168.1.55"
         );
     }
@@ -583,10 +606,32 @@ mod tests {
         headers.insert("X-Forwarded-For", xff_val);
 
         assert_eq!(
-            extract_client_ip(loopback, &headers, &trusted),
+            extract_client_ip(
+                loopback,
+                &headers,
+                &trusted,
+                crate::domain::NetworkZone::ExternalInternet
+            ),
             "203.0.113.77"
         );
-        assert_eq!(extract_client_ip(lan_peer, &headers, &trusted), "10.0.0.55");
+        assert_eq!(
+            extract_client_ip(
+                lan_peer,
+                &headers,
+                &trusted,
+                crate::domain::NetworkZone::ExternalInternet
+            ),
+            "10.0.0.55"
+        );
+        assert_eq!(
+            extract_client_ip(
+                loopback,
+                &headers,
+                &trusted,
+                crate::domain::NetworkZone::OfficeLan
+            ),
+            "198.51.100.99"
+        );
     }
 
     #[test]

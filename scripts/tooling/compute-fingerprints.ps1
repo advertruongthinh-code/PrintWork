@@ -114,7 +114,7 @@ function Get-PrintWorkVerifyFingerprint {
     'client/PrintWork.sln', 'client/Directory.Build.props',
     '.agents/hooks.json', '.codex/hooks.json', '.claude/settings.json',
     '.serena/project.yml', '.graphifyignore', '.githooks/pre-push', 'VERSION',
-    'deploy/Dockerfile', 'deploy/Dockerfile.thumbs', 'deploy/docker-compose.yml', 'deploy/.env.example',
+    'deploy/Dockerfile', 'deploy/Dockerfile.thumbs', 'deploy/docker-compose.yml', 'deploy/docker-compose.production.yml', 'deploy/.env.example',
     '.github/workflows/ci.yml', '.github/workflows/release.yml'
   )) {
     $extraFull = Join-Path $RepoRoot ($extraRel.Replace('/', '\'))

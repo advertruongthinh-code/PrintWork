@@ -11,7 +11,7 @@ use tracing_subscriber::EnvFilter;
 use printwork_server::auth::{AdAuthenticator, LoginRateLimiter};
 use printwork_server::config::{AppConfig, load_secret_file, read_release_manifest};
 use printwork_server::db::Db;
-use printwork_server::domain::now_ms;
+use printwork_server::domain::{NetworkZone, now_ms};
 use printwork_server::events::EventHub;
 use printwork_server::files::{
     FileBackend, FileService, cleanup_stale_data_tmp, run_old_version_recycle_pass,
@@ -33,6 +33,18 @@ async fn main() {
 
 async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let cfg = AppConfig::from_env()?;
+    let mut listeners = Vec::new();
+    for (address, zone) in [
+        (Some(cfg.public_listen_addr), NetworkZone::OfficeLan),
+        (cfg.tailscale_listen_addr, NetworkZone::WorkshopLan),
+        (cfg.tunnel_listen_addr, NetworkZone::ExternalInternet),
+    ] {
+        if let Some(address) = address {
+            let listener = TcpListener::bind(address).await?;
+            tracing::info!(addr = %address, network_zone = zone.as_str(), "listener bound");
+            listeners.push((listener, zone));
+        }
+    }
     let tmp_dir = cfg.data_dir.join("tmp");
     std::fs::create_dir_all(&tmp_dir)?;
     let cleaned_data_tmp = cleanup_stale_data_tmp(&tmp_dir, Duration::from_secs(0))?;
@@ -157,43 +169,22 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         trusted_proxy_ips: Arc::new(cfg.trusted_proxy_ips),
     };
 
-    let router = build_router(state);
-    let pub_listener = TcpListener::bind(cfg.public_listen_addr).await?;
-    tracing::info!(addr = %cfg.public_listen_addr, "printwork-server public listener ready");
-
     let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
     tokio::spawn(async move {
         shutdown_signal().await;
         let _ = shutdown_tx.send(true);
     });
 
-    if let Some(ts_addr) = cfg.tailscale_listen_addr {
-        let ts_listener = TcpListener::bind(ts_addr).await?;
-        tracing::info!(addr = %ts_addr, "printwork-server Tailscale P2P listener ready");
-
-        let pub_fut = axum::serve(
-            pub_listener,
-            router
-                .clone()
-                .into_make_service_with_connect_info::<SocketAddr>(),
-        )
-        .with_graceful_shutdown(wait_for_shutdown(shutdown_rx.clone()));
-
-        let ts_fut = axum::serve(
-            ts_listener,
-            router.into_make_service_with_connect_info::<SocketAddr>(),
-        )
-        .with_graceful_shutdown(wait_for_shutdown(shutdown_rx));
-
-        tokio::try_join!(pub_fut, ts_fut)?;
-    } else {
+    let servers = listeners.into_iter().map(|(listener, zone)| {
+        let router = build_router(state.clone(), zone, cfg.workshop_proxy_ip);
         axum::serve(
-            pub_listener,
+            listener,
             router.into_make_service_with_connect_info::<SocketAddr>(),
         )
-        .with_graceful_shutdown(wait_for_shutdown(shutdown_rx))
-        .await?;
-    }
+        .with_graceful_shutdown(wait_for_shutdown(shutdown_rx.clone()))
+        .into_future()
+    });
+    futures_util::future::try_join_all(servers).await?;
     Ok(())
 }
 

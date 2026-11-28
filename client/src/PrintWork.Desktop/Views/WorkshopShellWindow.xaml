@@ -241,6 +241,21 @@
 
             <!-- Single-Row Quick Search, Color-Coded Status Filter Chips & View Mode Switch -->
             <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+                <Button x:Name="WorkshopColumnsButton"
+                        DockPanel.Dock="Right"
+                        Style="{StaticResource GhostButton}"
+                        Padding="8,4"
+                        MinHeight="28"
+                        Margin="6,0,0,0"
+                        ToolTip="{res:Loc Key=Btn_Columns}"
+                        AutomationProperties.Name="{res:Loc Key=Btn_Columns}"
+                        Visibility="{Binding IsTableView, Converter={StaticResource BoolToVis}}"
+                        Click="OnWorkshopColumnsClick">
+                    <StackPanel Orientation="Horizontal">
+                        <iconPacks:PackIconLucide Kind="Columns3" Width="13" Height="13" Margin="0,0,4,0" VerticalAlignment="Center" />
+                        <TextBlock Text="{res:Loc Key=Btn_Columns}" VerticalAlignment="Center" />
+                    </StackPanel>
+                </Button>
                 <Border DockPanel.Dock="Right"
                         Background="{DynamicResource StubSurfaceBrush}"
                         BorderBrush="{DynamicResource RuleBorderBrush}"

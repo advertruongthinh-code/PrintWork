@@ -10,9 +10,10 @@ use rusqlite::{
 use serde::{Deserialize, Serialize};
 
 use crate::domain::{
-    ActorScope, AreaMm2, AreaUnit, DimUnit, EventType, Mm, OrderStatus, PathSourceType, Quantity,
-    ReasonCode, RelativeSanXuatPath, RoleCode, check_roll_width, is_valid_yyyy_mm_dd, now_ms,
-    validate_reason, vn_year_from_ms, vn_year_month_from_ms,
+    ActorScope, AreaMm2, AreaUnit, DimUnit, EventType, Mm, MutationOrigin, NetworkZone,
+    OrderStatus, PathSourceType, Quantity, ReasonCode, RelativeSanXuatPath, RoleCode,
+    check_roll_width, is_valid_yyyy_mm_dd, now_ms, validate_reason, vn_year_from_ms,
+    vn_year_month_from_ms,
 };
 use crate::error::{AppError, ErrorCode};
 
@@ -20,6 +21,7 @@ use super::audit::{
     insert_deletion_audit_log, insert_event, insert_event_with_op, load_order_events,
 };
 use super::reports::{flag_post_finalize_changes, flag_post_finalize_changes_for_order};
+use super::sessions::touch_session_network_zone_tx;
 use super::{Db, check_revision, clean_opt_text, escape_like};
 
 const THIRTY_DAYS_MS: i64 = 30 * 24 * 3600 * 1000;
@@ -141,6 +143,8 @@ pub struct OrderRecord {
     pub post_process_ids: Vec<i64>,
     #[serde(default)]
     pub thumb_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_network_zone: Option<NetworkZone>,
     pub revision: i64,
     pub created_at: i64,
     pub updated_at: i64,
@@ -158,6 +162,8 @@ pub struct OrderFileVersionRecord {
     pub published_by_display_name: String,
     #[serde(default)]
     pub thumb_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub network_zone: Option<NetworkZone>,
     #[serde(skip)]
     pub source_identity: Option<String>,
 }
@@ -173,6 +179,8 @@ pub struct OrderEventRecord {
     pub reason_text: Option<String>,
     pub before_json: Option<String>,
     pub after_json: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub network_zone: Option<NetworkZone>,
     pub created_at: i64,
 }
 
@@ -251,6 +259,8 @@ pub struct BatchOrderSucceeded {
     pub revision: i64,
     pub status: OrderStatus,
     pub file_version: i32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_network_zone: Option<NetworkZone>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source_id: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -345,6 +355,8 @@ pub struct OrderAlertEventRecord {
     pub alert_kind: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub file_version: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub network_zone: Option<NetworkZone>,
 }
 
 #[derive(Debug, Clone)]
@@ -361,6 +373,7 @@ impl Db {
         actor_display_name: &str,
         dropzone_rel_paths: &[String],
         common: &DraftInput,
+        origin: MutationOrigin,
     ) -> Result<Vec<OrderDetailRecord>, AppError> {
         if dropzone_rel_paths.is_empty() {
             return Err(AppError::validation(
@@ -411,6 +424,7 @@ impl Db {
                 Some(PathSourceType::Dropzone),
                 Some(dz_path.as_str()),
                 None,
+                origin.zone,
                 now,
             )?;
             tx.execute(
@@ -433,10 +447,12 @@ impl Db {
                 None,
                 None,
                 Some(&after_json),
+                Some(origin.zone),
                 now,
             )?;
             created_ids.push(order_id);
         }
+        touch_session_network_zone_tx(&tx, origin.session_id, origin.zone)?;
         tx.commit()?;
         drop(conn);
 
@@ -453,6 +469,7 @@ impl Db {
         actor_display_name: &str,
         input: &DraftInput,
         manual_file_rel_path: Option<&str>,
+        origin: MutationOrigin,
     ) -> Result<OrderDetailRecord, AppError> {
         let parsed_manual = match manual_file_rel_path
             .map(str::trim)
@@ -477,6 +494,7 @@ impl Db {
             source_type,
             None,
             rel_str,
+            origin.zone,
             now,
         )?;
         let after_json = serde_json::json!({
@@ -494,8 +512,10 @@ impl Db {
             None,
             None,
             Some(&after_json),
+            Some(origin.zone),
             now,
         )?;
+        touch_session_network_zone_tx(&tx, origin.session_id, origin.zone)?;
         tx.commit()?;
         drop(conn);
         self.get_order_detail(order_id, &ActorScope::Manager(actor_username.to_string()))
@@ -506,6 +526,7 @@ impl Db {
         source_order_id: i64,
         actor_username: &str,
         actor_display_name: &str,
+        origin: MutationOrigin,
     ) -> Result<OrderDetailRecord, AppError> {
         let mut conn = self.lock()?;
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
@@ -521,12 +542,12 @@ impl Db {
                 performer_username, performer_display_name, received_date,
                 printer_id, material_id, width_mm, height_mm, quantity, area_mm2,
                 dim_unit, area_unit, path_source_type, dropzone_rel_path, file_rel_path,
-                file_version, status, notes, revision, created_at, updated_at
+                file_version, status, notes, last_network_zone, revision, created_at, updated_at
              ) VALUES (
                 ?1, ?2, ?3, ?4, ?5, ?6, ?7,
                 ?8, ?9, ?10, ?11, ?12, ?13,
                 ?14, ?15, NULL, NULL, NULL,
-                0, 'pending', ?16, 1, ?17, ?17
+                0, 'pending', ?16, ?17, 1, ?18, ?18
              )",
             params![
                 code,
@@ -545,6 +566,7 @@ impl Db {
                 src.dim_unit.as_str(),
                 src.area_unit.as_str(),
                 src.notes,
+                origin.zone.as_str(),
                 now
             ],
         )?;
@@ -565,8 +587,10 @@ impl Db {
             None,
             None,
             Some(&after_json),
+            Some(origin.zone),
             now,
         )?;
+        touch_session_network_zone_tx(&tx, origin.session_id, origin.zone)?;
         tx.commit()?;
         drop(conn);
         self.get_order_detail(new_id, &ActorScope::Manager(actor_username.to_string()))
@@ -658,7 +682,7 @@ impl Db {
                 o.dim_unit, o.area_unit, o.path_source_type, o.dropzone_rel_path,
                 o.pending_dropzone_cleanup_path, o.file_rel_path, o.file_version,
                 o.published_at, o.file_published_at, o.status, o.seen_at, o.done_at,
-                o.deleted_at, o.notes, o.revision, o.created_at, o.updated_at
+                o.deleted_at, o.notes, o.revision, o.created_at, o.updated_at, o.last_network_zone
              FROM orders o
              LEFT JOIN printers p ON p.id = o.printer_id
              LEFT JOIN materials m ON m.id = o.material_id
@@ -742,6 +766,7 @@ impl Db {
         actor: &ActorScope,
         actor_display_name: &str,
         patch: &OrderPatchInput,
+        origin: MutationOrigin,
     ) -> Result<PatchOrderResult, AppError> {
         if !actor.is_office() {
             return Err(AppError::new(
@@ -913,8 +938,8 @@ impl Db {
                 width_mm = ?7, height_mm = ?8, quantity = ?9, area_mm2 = ?10,
                 dim_unit = ?11, area_unit = ?12, path_source_type = ?13,
                 dropzone_rel_path = ?14, file_rel_path = ?15, seen_at = ?16,
-                notes = ?17, revision = revision + 1, updated_at = ?18
-             WHERE id = ?19",
+                notes = ?17, last_network_zone = ?18, revision = revision + 1, updated_at = ?19
+             WHERE id = ?20",
             params![
                 next_customer,
                 next_performer_user,
@@ -933,6 +958,7 @@ impl Db {
                 next_file_rel,
                 next_seen_at,
                 next_notes,
+                origin.zone.as_str(),
                 now,
                 order_id
             ],
@@ -979,8 +1005,10 @@ impl Db {
             reason_text.as_deref(),
             Some(&before_json),
             Some(&after_json),
+            Some(origin.zone),
             now,
         )?;
+        touch_session_network_zone_tx(&tx, origin.session_id, origin.zone)?;
         tx.commit()?;
         drop(conn);
 
@@ -1011,6 +1039,7 @@ impl Db {
         Ok(cur)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn commit_publish(
         &self,
         order_id: i64,
@@ -1019,6 +1048,7 @@ impl Db {
         actor_display_name: &str,
         final_rel_path: &str,
         consumed_dropzone_rel_path: Option<&str>,
+        origin: MutationOrigin,
     ) -> Result<OrderDetailRecord, AppError> {
         self.commit_publish_with_identity(
             order_id,
@@ -1028,6 +1058,7 @@ impl Db {
             final_rel_path,
             consumed_dropzone_rel_path,
             None,
+            origin,
         )
     }
 
@@ -1041,6 +1072,7 @@ impl Db {
         final_rel_path: &str,
         consumed_dropzone_rel_path: Option<&str>,
         source_identity: Option<&str>,
+        origin: MutationOrigin,
     ) -> Result<OrderDetailRecord, AppError> {
         let mut conn = self.lock()?;
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
@@ -1068,10 +1100,11 @@ impl Db {
                 file_version = 1,
                 published_at = ?2,
                 file_published_at = ?2,
+                last_network_zone = ?3,
                 revision = revision + 1,
                 updated_at = ?2
-             WHERE id = ?3",
-            params![final_rel_path, now, order_id],
+             WHERE id = ?4",
+            params![final_rel_path, now, origin.zone.as_str(), order_id],
         )?;
         if let Some(dz_rel) = consumed_dropzone_rel_path {
             tx.execute(
@@ -1081,8 +1114,8 @@ impl Db {
         }
         tx.execute(
             "INSERT INTO order_file_versions (
-                order_id, version_no, path_source_type, file_name, file_rel_path, published_at, published_by_display_name, source_identity
-             ) VALUES (?1, 1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                order_id, version_no, path_source_type, file_name, file_rel_path, published_at, published_by_display_name, source_identity, network_zone
+             ) VALUES (?1, 1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             params![
                 order_id,
                 source_type.as_str(),
@@ -1090,7 +1123,8 @@ impl Db {
                 final_rel_path,
                 now,
                 actor_display_name,
-                source_identity
+                source_identity,
+                origin.zone.as_str()
             ],
         )?;
         let after_json = serde_json::json!({
@@ -1108,6 +1142,7 @@ impl Db {
             None,
             None,
             Some(&after_json),
+            Some(origin.zone),
             now,
         )?;
         tx.execute(
@@ -1115,6 +1150,7 @@ impl Db {
              WHERE order_id = ?1 AND file_rel_path = ?2 AND kind = 'publish_intent'",
             params![order_id, final_rel_path],
         )?;
+        touch_session_network_zone_tx(&tx, origin.session_id, origin.zone)?;
         tx.commit()?;
         drop(conn);
         self.get_order_detail(order_id, &ActorScope::Manager(actor_username.to_string()))
@@ -1179,6 +1215,7 @@ impl Db {
         reason_text: Option<&str>,
         new_rel_path: &str,
         consumed_dropzone_rel_path: &str,
+        origin: MutationOrigin,
     ) -> Result<OrderDetailRecord, AppError> {
         self.commit_replace_file_with_identity(
             order_id,
@@ -1190,6 +1227,7 @@ impl Db {
             new_rel_path,
             consumed_dropzone_rel_path,
             None,
+            origin,
         )
     }
 
@@ -1205,6 +1243,7 @@ impl Db {
         new_rel_path: &str,
         consumed_dropzone_rel_path: &str,
         source_identity: Option<&str>,
+        origin: MutationOrigin,
     ) -> Result<OrderDetailRecord, AppError> {
         let mut conn = self.lock()?;
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
@@ -1237,10 +1276,11 @@ impl Db {
                 file_version = ?2,
                 file_published_at = ?3,
                 seen_at = NULL,
+                last_network_zone = ?4,
                 revision = revision + 1,
                 updated_at = ?3
-             WHERE id = ?4",
-            params![new_rel_path, next_ver, now, order_id],
+             WHERE id = ?5",
+            params![new_rel_path, next_ver, now, origin.zone.as_str(), order_id],
         )?;
         tx.execute(
             "DELETE FROM dropzone_items WHERE rel_path = ?1",
@@ -1248,8 +1288,8 @@ impl Db {
         )?;
         tx.execute(
             "INSERT INTO order_file_versions (
-                order_id, version_no, path_source_type, file_name, file_rel_path, published_at, published_by_display_name, source_identity
-             ) VALUES (?1, ?2, 'dropzone', ?3, ?4, ?5, ?6, ?7)",
+                order_id, version_no, path_source_type, file_name, file_rel_path, published_at, published_by_display_name, source_identity, network_zone
+             ) VALUES (?1, ?2, 'dropzone', ?3, ?4, ?5, ?6, ?7, ?8)",
             params![
                 order_id,
                 next_ver,
@@ -1257,7 +1297,8 @@ impl Db {
                 new_rel_path,
                 now,
                 actor_display_name,
-                source_identity
+                source_identity,
+                origin.zone.as_str()
             ],
         )?;
         let after_json = serde_json::json!({
@@ -1275,6 +1316,7 @@ impl Db {
             reason_text,
             Some(&before_json),
             Some(&after_json),
+            Some(origin.zone),
             now,
         )?;
         tx.execute(
@@ -1282,6 +1324,7 @@ impl Db {
              WHERE order_id = ?1 AND file_rel_path = ?2 AND kind = 'publish_intent'",
             params![order_id, new_rel_path],
         )?;
+        touch_session_network_zone_tx(&tx, origin.session_id, origin.zone)?;
         tx.commit()?;
         drop(conn);
         self.get_order_detail(order_id, &ActorScope::Manager(actor_username.to_string()))
@@ -1293,6 +1336,7 @@ impl Db {
         actor: &ActorScope,
         actor_display_name: &str,
         input: &ChangePrinterInput,
+        origin: MutationOrigin,
         file_exists_on_disk: impl FnOnce(&str) -> bool,
     ) -> Result<OrderDetailRecord, AppError> {
         if !actor.is_office() {
@@ -1356,10 +1400,11 @@ impl Db {
             "UPDATE orders SET
                 printer_id = ?1,
                 seen_at = NULL,
+                last_network_zone = ?2,
                 revision = revision + 1,
-                updated_at = ?2
-             WHERE id = ?3",
-            params![input.printer_id, now, order_id],
+                updated_at = ?3
+             WHERE id = ?4",
+            params![input.printer_id, origin.zone.as_str(), now, order_id],
         )?;
         insert_event(
             &tx,
@@ -1371,8 +1416,10 @@ impl Db {
             rt.as_deref(),
             Some(&before_json),
             Some(&after_json),
+            Some(origin.zone),
             now,
         )?;
+        touch_session_network_zone_tx(&tx, origin.session_id, origin.zone)?;
         tx.commit()?;
         drop(conn);
         self.get_order_detail(order_id, actor)
@@ -1383,6 +1430,7 @@ impl Db {
         order_id: i64,
         actor: &ActorScope,
         expected_file_version: i32,
+        origin: MutationOrigin,
     ) -> Result<SeenResult, AppError> {
         let mut conn = self.lock()?;
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
@@ -1432,9 +1480,10 @@ impl Db {
         let next_seen = cur.seen_at.unwrap_or(now);
         if newly_marked {
             tx.execute(
-                "UPDATE orders SET seen_at = ?1 WHERE id = ?2",
-                params![next_seen, order_id],
+                "UPDATE orders SET seen_at = ?1, last_network_zone = ?2 WHERE id = ?3",
+                params![next_seen, origin.zone.as_str(), order_id],
             )?;
+            touch_session_network_zone_tx(&tx, origin.session_id, origin.zone)?;
         }
         tx.commit()?;
         Ok(SeenResult {
@@ -1456,6 +1505,7 @@ impl Db {
         expected_revision: i64,
         reason_code: Option<ReasonCode>,
         reason_text: Option<String>,
+        origin: MutationOrigin,
     ) -> Result<OrderDetailRecord, AppError> {
         match self.complete_order_with_offline(
             order_id,
@@ -1465,6 +1515,7 @@ impl Db {
             reason_code,
             reason_text,
             None,
+            origin,
         )? {
             CompleteOrderOutcome::Completed(detail) => Ok(*detail),
             CompleteOrderOutcome::OfflineConflict { message, .. } => {
@@ -1483,6 +1534,7 @@ impl Db {
         reason_code: Option<ReasonCode>,
         reason_text: Option<String>,
         offline: Option<OfflineCompleteMeta>,
+        origin: MutationOrigin,
     ) -> Result<CompleteOrderOutcome, AppError> {
         let validated_op = match offline {
             Some(meta) => Some((validate_client_op_id(&meta.client_op_id)?, meta)),
@@ -1566,9 +1618,9 @@ impl Db {
             let (rc, rt) = validate_reason(actor.role_code(), required, reason_code, reason_text)?;
             let now = now_ms();
             tx.execute(
-                "UPDATE orders SET status = 'done', done_at = ?1, revision = revision + 1, updated_at = ?1
-                 WHERE id = ?2",
-                params![now, order_id],
+                "UPDATE orders SET status = 'done', done_at = ?1, last_network_zone = ?2, revision = revision + 1, updated_at = ?1
+                 WHERE id = ?3",
+                params![now, origin.zone.as_str(), order_id],
             )?;
             insert_event_with_op(
                 &tx,
@@ -1580,11 +1632,13 @@ impl Db {
                 rt.as_deref(),
                 Some(r#"{"status":"pending"}"#),
                 Some(&serde_json::json!({"status": "done", "done_at": now}).to_string()),
+                Some(origin.zone),
                 now,
                 None,
             )?;
             let ym = vn_year_month_from_ms(now);
             flag_post_finalize_changes(&tx, &ym, order_id)?;
+            touch_session_network_zone_tx(&tx, origin.session_id, origin.zone)?;
             tx.commit()?;
             drop(conn);
             return Ok(CompleteOrderOutcome::Completed(Box::new(
@@ -1632,6 +1686,7 @@ impl Db {
                 None,
                 None,
                 Some(&idemp_after),
+                None,
                 now,
                 Some(&op_id),
             )?;
@@ -1654,9 +1709,9 @@ impl Db {
             let required = matches!(actor, ActorScope::Coordinator(_));
             let (rc, rt) = validate_reason(actor.role_code(), required, reason_code, reason_text)?;
             tx.execute(
-                "UPDATE orders SET status = 'done', done_at = ?1, revision = revision + 1, updated_at = ?1
-                 WHERE id = ?2",
-                params![now, order_id],
+                "UPDATE orders SET status = 'done', done_at = ?1, last_network_zone = ?2, revision = revision + 1, updated_at = ?1
+                 WHERE id = ?3",
+                params![now, origin.zone.as_str(), order_id],
             )?;
             let month_boundary_drift = meta
                 .client_completed_at_ms
@@ -1679,11 +1734,13 @@ impl Db {
                 rt.as_deref(),
                 Some(r#"{"status":"pending"}"#),
                 Some(&after_payload),
+                Some(origin.zone),
                 now,
                 Some(&op_id),
             )?;
             let ym = vn_year_month_from_ms(now);
             flag_post_finalize_changes(&tx, &ym, order_id)?;
+            touch_session_network_zone_tx(&tx, origin.session_id, origin.zone)?;
             tx.commit()?;
             drop(conn);
             return Ok(CompleteOrderOutcome::Completed(Box::new(
@@ -1713,9 +1770,11 @@ impl Db {
             None,
             None,
             Some(&conflict_after),
+            Some(origin.zone),
             now,
             Some(&op_id),
         )?;
+        touch_session_network_zone_tx(&tx, origin.session_id, origin.zone)?;
         tx.commit()?;
         Ok(CompleteOrderOutcome::OfflineConflict {
             order_id,
@@ -1726,6 +1785,7 @@ impl Db {
         })
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn reopen_order(
         &self,
         order_id: i64,
@@ -1734,6 +1794,7 @@ impl Db {
         expected_revision: i64,
         reason_code: Option<ReasonCode>,
         reason_text: Option<String>,
+        origin: MutationOrigin,
     ) -> Result<OrderDetailRecord, AppError> {
         if !actor.is_office() {
             return Err(AppError::new(
@@ -1754,9 +1815,9 @@ impl Db {
         }
         let now = now_ms();
         tx.execute(
-            "UPDATE orders SET status = 'pending', done_at = NULL, seen_at = NULL, revision = revision + 1, updated_at = ?1
-             WHERE id = ?2",
-            params![now, order_id],
+            "UPDATE orders SET status = 'pending', done_at = NULL, seen_at = NULL, last_network_zone = ?1, revision = revision + 1, updated_at = ?2
+             WHERE id = ?3",
+            params![origin.zone.as_str(), now, order_id],
         )?;
         insert_event(
             &tx,
@@ -1768,6 +1829,7 @@ impl Db {
             rt.as_deref(),
             Some(&serde_json::json!({"status": "done", "done_at": cur.done_at}).to_string()),
             Some(r#"{"status":"pending","done_at":null}"#),
+            Some(origin.zone),
             now,
         )?;
         if let Some(done_ms) = cur.done_at {
@@ -1775,11 +1837,13 @@ impl Db {
         } else {
             flag_post_finalize_changes_for_order(&tx, order_id)?;
         }
+        touch_session_network_zone_tx(&tx, origin.session_id, origin.zone)?;
         tx.commit()?;
         drop(conn);
         self.get_order_detail(order_id, actor)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn cancel_order(
         &self,
         order_id: i64,
@@ -1788,6 +1852,7 @@ impl Db {
         expected_revision: i64,
         reason_code: Option<ReasonCode>,
         reason_text: Option<String>,
+        origin: MutationOrigin,
     ) -> Result<CancelOrderResult, AppError> {
         if !actor.is_office() {
             return Err(AppError::new(
@@ -1809,9 +1874,9 @@ impl Db {
         let (rc, rt) = validate_reason(actor.role_code(), is_published, reason_code, reason_text)?;
         let now = now_ms();
         tx.execute(
-            "UPDATE orders SET status = 'cancelled', done_at = NULL, revision = revision + 1, updated_at = ?1
-             WHERE id = ?2",
-            params![now, order_id],
+            "UPDATE orders SET status = 'cancelled', done_at = NULL, last_network_zone = ?1, revision = revision + 1, updated_at = ?2
+             WHERE id = ?3",
+            params![origin.zone.as_str(), now, order_id],
         )?;
         insert_event(
             &tx,
@@ -1823,6 +1888,7 @@ impl Db {
             rt.as_deref(),
             Some(&serde_json::json!({"status": cur.status.as_str()}).to_string()),
             Some(r#"{"status":"cancelled"}"#),
+            Some(origin.zone),
             now,
         )?;
         if let Some(done_ms) = cur.done_at {
@@ -1847,6 +1913,7 @@ impl Db {
                 }
             }
         }
+        touch_session_network_zone_tx(&tx, origin.session_id, origin.zone)?;
         tx.commit()?;
         drop(conn);
 
@@ -1858,6 +1925,7 @@ impl Db {
         })
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn soft_delete_order(
         &self,
         order_id: i64,
@@ -1866,6 +1934,7 @@ impl Db {
         expected_revision: i64,
         reason_code: Option<ReasonCode>,
         reason_text: Option<String>,
+        origin: MutationOrigin,
     ) -> Result<i64, AppError> {
         if !actor.is_office() {
             return Err(AppError::new(
@@ -1886,8 +1955,8 @@ impl Db {
         }
         let now = now_ms();
         tx.execute(
-            "UPDATE orders SET deleted_at = ?1, revision = revision + 1, updated_at = ?1 WHERE id = ?2",
-            params![now, order_id],
+            "UPDATE orders SET deleted_at = ?1, last_network_zone = ?2, revision = revision + 1, updated_at = ?1 WHERE id = ?3",
+            params![now, origin.zone.as_str(), order_id],
         )?;
         insert_event(
             &tx,
@@ -1899,9 +1968,11 @@ impl Db {
             rt.as_deref(),
             Some(r#"{"deleted_at":null}"#),
             Some(&serde_json::json!({"deleted_at": now}).to_string()),
+            Some(origin.zone),
             now,
         )?;
         flag_post_finalize_changes_for_order(&tx, order_id)?;
+        touch_session_network_zone_tx(&tx, origin.session_id, origin.zone)?;
         tx.commit()?;
         Ok(now)
     }
@@ -1912,6 +1983,7 @@ impl Db {
         actor: &ActorScope,
         actor_display_name: &str,
         expected_revision: i64,
+        origin: MutationOrigin,
     ) -> Result<(), AppError> {
         if !actor.is_office() {
             return Err(AppError::new(
@@ -1967,6 +2039,7 @@ impl Db {
             actor_display_name,
             None,
             &snapshot_json,
+            Some(origin.zone),
             now_ms(),
         )?;
 
@@ -1979,6 +2052,7 @@ impl Db {
             params![order_id],
         )?;
         tx.execute("DELETE FROM orders WHERE id = ?1", params![order_id])?;
+        touch_session_network_zone_tx(&tx, origin.session_id, origin.zone)?;
         tx.commit()?;
         Ok(())
     }
@@ -1991,6 +2065,7 @@ impl Db {
         items: &[BatchCompleteItem],
         reason_code: Option<ReasonCode>,
         reason_text: Option<String>,
+        origin: MutationOrigin,
         inspect_manual_gen: impl Fn(&str) -> Result<Option<String>, AppError>,
     ) -> Result<BatchOrderResponse, AppError> {
         let mut conn = self.lock()?;
@@ -2095,6 +2170,7 @@ impl Db {
                                     revision: cur.revision,
                                     status: cur.status,
                                     file_version: cur.file_version,
+                                    last_network_zone: cur.last_network_zone,
                                     source_id: None,
                                     client_op_id: Some(op_id.clone()),
                                     performer_username: cur.performer_username,
@@ -2246,6 +2322,7 @@ impl Db {
                                 None,
                                 None,
                                 Some(&idemp_after),
+                                None,
                                 now,
                                 Some(op_id),
                             )
@@ -2257,6 +2334,7 @@ impl Db {
                             revision: cur.revision,
                             status: cur.status,
                             file_version: cur.file_version,
+                            last_network_zone: cur.last_network_zone,
                             source_id: None,
                             client_op_id: validated_op.clone(),
                             performer_username: cur.performer_username,
@@ -2322,9 +2400,9 @@ impl Db {
                     .map_err(|e| CompleteItemErr::with_cur(cur.clone(), e))?;
                     let now = now_ms();
                     tx.execute(
-                        "UPDATE orders SET status = 'done', done_at = ?1, revision = revision + 1, updated_at = ?1
-                         WHERE id = ?2",
-                        params![now, item.id],
+                        "UPDATE orders SET status = 'done', done_at = ?1, last_network_zone = ?2, revision = revision + 1, updated_at = ?1
+                         WHERE id = ?3",
+                        params![now, origin.zone.as_str(), item.id],
                     )
                     .map_err(|e| CompleteItemErr::with_cur(cur.clone(), AppError::from(e)))?;
 
@@ -2357,6 +2435,7 @@ impl Db {
                         rt.as_deref(),
                         Some(r#"{"status":"pending"}"#),
                         Some(&after_payload),
+                        Some(origin.zone),
                         now,
                         validated_op.as_deref(),
                     )
@@ -2371,6 +2450,7 @@ impl Db {
                         revision: cur.revision + 1,
                         status: OrderStatus::Done,
                         file_version: cur.file_version,
+                        last_network_zone: Some(origin.zone),
                         source_id: None,
                         client_op_id: validated_op.clone(),
                         performer_username: cur.performer_username,
@@ -2416,6 +2496,7 @@ impl Db {
                             None,
                             None,
                             Some(&conflict_after),
+                            Some(origin.zone),
                             now,
                             Some(op_id),
                         )?;
@@ -2445,6 +2526,9 @@ impl Db {
             }
         }
 
+        if !succeeded.is_empty() || failed.iter().any(|f| f.emit_offline_conflict_alert) {
+            touch_session_network_zone_tx(&tx, origin.session_id, origin.zone)?;
+        }
         tx.commit()?;
         Ok(BatchOrderResponse {
             succeeded,
@@ -2460,6 +2544,7 @@ impl Db {
         items: &[BatchRevisionItem],
         reason_code: Option<ReasonCode>,
         reason_text: Option<String>,
+        origin: MutationOrigin,
     ) -> Result<BatchOrderResponse, AppError> {
         if !actor.is_office() {
             return Err(AppError::new(
@@ -2486,9 +2571,9 @@ impl Db {
                 }
                 let now = now_ms();
                 tx.execute(
-                    "UPDATE orders SET status = 'pending', done_at = NULL, seen_at = NULL, revision = revision + 1, updated_at = ?1
-                     WHERE id = ?2",
-                    params![now, item.id],
+                    "UPDATE orders SET status = 'pending', done_at = NULL, seen_at = NULL, last_network_zone = ?1, revision = revision + 1, updated_at = ?2
+                     WHERE id = ?3",
+                    params![origin.zone.as_str(), now, item.id],
                 )?;
                 insert_event(
                     tx,
@@ -2502,6 +2587,7 @@ impl Db {
                         &serde_json::json!({"status": "done", "done_at": cur.done_at}).to_string(),
                     ),
                     Some(r#"{"status":"pending","done_at":null}"#),
+                    Some(origin.zone),
                     now,
                 )?;
                 let ev_id = tx.last_insert_rowid();
@@ -2516,6 +2602,7 @@ impl Db {
                     revision: cur.revision + 1,
                     status: OrderStatus::Pending,
                     file_version: cur.file_version,
+                    last_network_zone: Some(origin.zone),
                     source_id: None,
                     client_op_id: None,
                     performer_username: cur.performer_username,
@@ -2536,6 +2623,9 @@ impl Db {
             }
         }
 
+        if !succeeded.is_empty() {
+            touch_session_network_zone_tx(&tx, origin.session_id, origin.zone)?;
+        }
         tx.commit()?;
         Ok(BatchOrderResponse {
             succeeded,
@@ -2551,6 +2641,7 @@ impl Db {
         items: &[BatchRevisionItem],
         reason_code: Option<ReasonCode>,
         reason_text: Option<String>,
+        origin: MutationOrigin,
     ) -> Result<BatchOrderResponse, AppError> {
         if !actor.is_office() {
             return Err(AppError::new(
@@ -2583,9 +2674,9 @@ impl Db {
                 )?;
                 let now = now_ms();
                 tx.execute(
-                    "UPDATE orders SET status = 'cancelled', done_at = NULL, revision = revision + 1, updated_at = ?1
-                     WHERE id = ?2",
-                    params![now, item.id],
+                    "UPDATE orders SET status = 'cancelled', done_at = NULL, last_network_zone = ?1, revision = revision + 1, updated_at = ?2
+                     WHERE id = ?3",
+                    params![origin.zone.as_str(), now, item.id],
                 )?;
                 insert_event(
                     tx,
@@ -2597,6 +2688,7 @@ impl Db {
                     rt.as_deref(),
                     Some(&serde_json::json!({"status": cur.status.as_str()}).to_string()),
                     Some(r#"{"status":"cancelled"}"#),
+                    Some(origin.zone),
                     now,
                 )?;
                 let ev_id = tx.last_insert_rowid();
@@ -2627,6 +2719,7 @@ impl Db {
                     revision: cur.revision + 1,
                     status: OrderStatus::Cancelled,
                     file_version: cur.file_version,
+                    last_network_zone: Some(origin.zone),
                     source_id: None,
                     client_op_id: None,
                     performer_username: cur.performer_username,
@@ -2647,6 +2740,9 @@ impl Db {
             }
         }
 
+        if !succeeded.is_empty() {
+            touch_session_network_zone_tx(&tx, origin.session_id, origin.zone)?;
+        }
         tx.commit()?;
         Ok(BatchOrderResponse {
             succeeded,
@@ -2660,6 +2756,7 @@ impl Db {
         actor: &ActorScope,
         actor_display_name: &str,
         items: &[BatchRevisionItem],
+        origin: MutationOrigin,
     ) -> Result<BatchOrderResponse, AppError> {
         if !actor.is_office() {
             return Err(AppError::new(
@@ -2721,6 +2818,7 @@ impl Db {
                     actor_display_name,
                     None,
                     &snapshot_json,
+                    Some(origin.zone),
                     now_ms(),
                 )?;
                 tx.execute(
@@ -2739,6 +2837,7 @@ impl Db {
                     revision: cur.revision,
                     status: cur.status,
                     file_version: cur.file_version,
+                    last_network_zone: cur.last_network_zone,
                     source_id: None,
                     client_op_id: None,
                     performer_username: None,
@@ -2759,6 +2858,9 @@ impl Db {
             }
         }
 
+        if !succeeded.is_empty() {
+            touch_session_network_zone_tx(&tx, origin.session_id, origin.zone)?;
+        }
         tx.commit()?;
         Ok(BatchOrderResponse {
             succeeded,
@@ -2774,6 +2876,7 @@ impl Db {
         items: &[BatchRevisionItem],
         reason_code: Option<ReasonCode>,
         reason_text: Option<String>,
+        origin: MutationOrigin,
     ) -> Result<BatchOrderResponse, AppError> {
         if !actor.is_office() {
             return Err(AppError::new(
@@ -2800,8 +2903,8 @@ impl Db {
                 }
                 let now = now_ms();
                 tx.execute(
-                    "UPDATE orders SET deleted_at = ?1, revision = revision + 1, updated_at = ?1 WHERE id = ?2",
-                    params![now, item.id],
+                    "UPDATE orders SET deleted_at = ?1, last_network_zone = ?2, revision = revision + 1, updated_at = ?1 WHERE id = ?3",
+                    params![now, origin.zone.as_str(), item.id],
                 )?;
                 insert_event(
                     tx,
@@ -2813,6 +2916,7 @@ impl Db {
                     rt.as_deref(),
                     Some(r#"{"deleted_at":null}"#),
                     Some(&serde_json::json!({"deleted_at": now}).to_string()),
+                    Some(origin.zone),
                     now,
                 )?;
                 flag_post_finalize_changes_for_order(tx, item.id)?;
@@ -2822,6 +2926,7 @@ impl Db {
                     revision: cur.revision + 1,
                     status: cur.status,
                     file_version: cur.file_version,
+                    last_network_zone: Some(origin.zone),
                     source_id: None,
                     client_op_id: None,
                     performer_username: cur.performer_username,
@@ -2842,6 +2947,9 @@ impl Db {
             }
         }
 
+        if !succeeded.is_empty() {
+            touch_session_network_zone_tx(&tx, origin.session_id, origin.zone)?;
+        }
         tx.commit()?;
         Ok(BatchOrderResponse {
             succeeded,
@@ -2860,6 +2968,7 @@ impl Db {
         payload_sha256: &str,
         received_date: Option<&str>,
         items: &[BatchDuplicateItem],
+        origin: MutationOrigin,
     ) -> Result<(BatchOrderResponse, bool), AppError> {
         if !actor.is_office() {
             return Err(AppError::new(
@@ -2923,12 +3032,12 @@ impl Db {
                         performer_username, performer_display_name, received_date,
                         printer_id, material_id, width_mm, height_mm, quantity, area_mm2,
                         dim_unit, area_unit, path_source_type, dropzone_rel_path, file_rel_path,
-                        file_version, status, notes, revision, created_at, updated_at
+                        file_version, status, notes, last_network_zone, revision, created_at, updated_at
                      ) VALUES (
                         ?1, ?2, ?3, ?4, ?5, ?6, ?7,
                         ?8, ?9, ?10, ?11, ?12, ?13,
                         ?14, ?15, NULL, NULL, NULL,
-                        0, 'pending', ?16, 1, ?17, ?17
+                        0, 'pending', ?16, ?17, 1, ?18, ?18
                      )",
                     params![
                         code,
@@ -2947,6 +3056,7 @@ impl Db {
                         src.dim_unit.as_str(),
                         src.area_unit.as_str(),
                         src.notes,
+                        origin.zone.as_str(),
                         now
                     ],
                 )?;
@@ -2968,6 +3078,7 @@ impl Db {
                     None,
                     None,
                     Some(&after_json),
+                    Some(origin.zone),
                     now,
                     Some(&item.client_op_id),
                 )
@@ -2984,6 +3095,7 @@ impl Db {
                     revision: 1,
                     status: OrderStatus::Pending,
                     file_version: 0,
+                    last_network_zone: Some(origin.zone),
                     source_id: Some(item.id),
                     client_op_id: Some(item.client_op_id.clone()),
                     performer_username: None,
@@ -3029,6 +3141,7 @@ impl Db {
                 now
             ],
         )?;
+        touch_session_network_zone_tx(&tx, origin.session_id, origin.zone)?;
         tx.commit()?;
         Ok((response, false))
     }
@@ -3042,6 +3155,7 @@ impl Db {
         items: &[BatchRevisionItem],
         reason_code: Option<ReasonCode>,
         reason_text: Option<String>,
+        origin: MutationOrigin,
         file_exists_on_disk: impl Fn(&str) -> bool,
     ) -> Result<BatchOrderResponse, AppError> {
         if !actor.is_office() {
@@ -3129,10 +3243,11 @@ impl Db {
                     "UPDATE orders SET
                         printer_id = ?1,
                         seen_at = ?2,
+                        last_network_zone = ?3,
                         revision = revision + 1,
-                        updated_at = ?3
-                     WHERE id = ?4",
-                    params![printer_id, next_seen_at, now, item.id],
+                        updated_at = ?4
+                     WHERE id = ?5",
+                    params![printer_id, next_seen_at, origin.zone.as_str(), now, item.id],
                 )?;
                 insert_event(
                     tx,
@@ -3144,6 +3259,7 @@ impl Db {
                     rt.as_deref(),
                     Some(&before_json),
                     Some(&after_json),
+                    Some(origin.zone),
                     now,
                 )?;
                 let ev_id = tx.last_insert_rowid();
@@ -3153,6 +3269,7 @@ impl Db {
                     revision: cur.revision + 1,
                     status: cur.status,
                     file_version: cur.file_version,
+                    last_network_zone: Some(origin.zone),
                     source_id: None,
                     client_op_id: None,
                     performer_username: cur.performer_username,
@@ -3173,6 +3290,9 @@ impl Db {
             }
         }
 
+        if !succeeded.is_empty() {
+            touch_session_network_zone_tx(&tx, origin.session_id, origin.zone)?;
+        }
         tx.commit()?;
         Ok(BatchOrderResponse {
             succeeded,
@@ -3187,6 +3307,7 @@ impl Db {
         actor_display_name: &str,
         items: &[BatchRevisionItem],
         input: &BatchPatchFieldsInput,
+        origin: MutationOrigin,
     ) -> Result<BatchOrderResponse, AppError> {
         if !actor.is_office() {
             return Err(AppError::new(
@@ -3519,8 +3640,8 @@ impl Db {
                     "UPDATE orders SET
                         customer_name = ?1, performer_username = ?2, performer_display_name = ?3,
                         received_date = ?4, printer_id = ?5, material_id = ?6,
-                        seen_at = ?7, notes = ?8, revision = revision + 1, updated_at = ?9
-                     WHERE id = ?10",
+                        seen_at = ?7, notes = ?8, last_network_zone = ?9, revision = revision + 1, updated_at = ?10
+                     WHERE id = ?11",
                     params![
                         next_customer,
                         next_performer_user,
@@ -3530,6 +3651,7 @@ impl Db {
                         next_material_id,
                         next_seen_at,
                         next_notes,
+                        origin.zone.as_str(),
                         now,
                         item.id
                     ],
@@ -3568,6 +3690,7 @@ impl Db {
                     rt.as_deref(),
                     Some(&before_json),
                     Some(&after_json),
+                    Some(origin.zone),
                     now,
                 )?;
 
@@ -3577,6 +3700,7 @@ impl Db {
                     revision: cur.revision + 1,
                     status: cur.status,
                     file_version: cur.file_version,
+                    last_network_zone: Some(origin.zone),
                     source_id: None,
                     client_op_id: None,
                     performer_username: next_performer_user,
@@ -3597,6 +3721,9 @@ impl Db {
             }
         }
 
+        if !succeeded.is_empty() {
+            touch_session_network_zone_tx(&tx, origin.session_id, origin.zone)?;
+        }
         tx.commit()?;
         Ok(BatchOrderResponse {
             succeeded,
@@ -3628,7 +3755,7 @@ impl Db {
         let conn = self.lock()?;
         let (sql, args): (String, Vec<Value>) = match scope {
             ActorScope::Operator(username) => (
-                "SELECT e.id, e.order_id, e.event_type, o.file_version
+                "SELECT e.id, e.order_id, e.event_type, o.file_version, e.network_zone
                  FROM order_events e
                  JOIN orders o ON o.id = e.order_id
                  WHERE e.id > ?1 AND e.id <= ?2
@@ -3647,7 +3774,7 @@ impl Db {
                 ],
             ),
             ActorScope::Coordinator(_) | ActorScope::Manager(_) => (
-                "SELECT e.id, e.order_id, e.event_type, o.file_version
+                "SELECT e.id, e.order_id, e.event_type, o.file_version, e.network_zone
                  FROM order_events e
                  JOIN orders o ON o.id = e.order_id
                  WHERE e.id > ?1 AND e.id <= ?2
@@ -3667,9 +3794,11 @@ impl Db {
             ),
         };
         let mut stmt = conn.prepare(&sql)?;
+        let include_zone = matches!(scope, ActorScope::Manager(_));
         let mut rows = stmt
             .query_map(params_from_iter(args.iter()), |row| {
                 let ev_type: String = row.get(2)?;
+                let zone_str: Option<String> = row.get(4)?;
                 let alert_kind = match ev_type.as_str() {
                     "file_replaced" => "file_replaced",
                     "cancelled" => "order_cancelled",
@@ -3683,6 +3812,11 @@ impl Db {
                     order_id: row.get(1)?,
                     alert_kind,
                     file_version: row.get(3)?,
+                    network_zone: if include_zone {
+                        zone_str.as_deref().and_then(|s| NetworkZone::parse(s).ok())
+                    } else {
+                        None
+                    },
                 })
             })?
             .collect::<Result<Vec<_>, _>>()?;
@@ -3986,6 +4120,7 @@ fn insert_draft_row(
     source_type: Option<PathSourceType>,
     dropzone_rel_path: Option<&str>,
     file_rel_path: Option<&str>,
+    network_zone: NetworkZone,
     now: i64,
 ) -> Result<i64, AppError> {
     let customer = clean_opt_text(input.customer_name.clone());
@@ -4004,12 +4139,12 @@ fn insert_draft_row(
             performer_username, performer_display_name, received_date,
             printer_id, material_id, width_mm, height_mm, quantity, area_mm2,
             dim_unit, area_unit, path_source_type, dropzone_rel_path, file_rel_path,
-            file_version, status, notes, revision, created_at, updated_at
+            file_version, status, notes, last_network_zone, revision, created_at, updated_at
          ) VALUES (
             ?1, ?2, ?3, ?4, ?5, ?6, ?7,
             ?8, ?9, ?10, ?11, ?12, ?13,
             ?14, ?15, ?16, ?17, ?18,
-            0, 'pending', ?19, 1, ?20, ?20
+            0, 'pending', ?19, ?20, 1, ?21, ?21
          )",
         params![
             code,
@@ -4031,6 +4166,7 @@ fn insert_draft_row(
             dropzone_rel_path,
             file_rel_path,
             notes,
+            network_zone.as_str(),
             now
         ],
     )?;
@@ -4169,7 +4305,7 @@ fn load_order_row_internal(
             o.dim_unit, o.area_unit, o.path_source_type, o.dropzone_rel_path,
             o.pending_dropzone_cleanup_path, o.file_rel_path, o.file_version,
             o.published_at, o.file_published_at, o.status, o.seen_at, o.done_at,
-            o.deleted_at, o.notes, o.revision, o.created_at, o.updated_at
+            o.deleted_at, o.notes, o.revision, o.created_at, o.updated_at, o.last_network_zone
          FROM orders o
          LEFT JOIN printers p ON p.id = o.printer_id
          LEFT JOIN materials m ON m.id = o.material_id
@@ -4228,13 +4364,14 @@ fn load_order_file_versions(
     order_id: i64,
 ) -> Result<Vec<OrderFileVersionRecord>, AppError> {
     let mut stmt = conn.prepare(
-        "SELECT id, order_id, version_no, path_source_type, file_name, file_rel_path, published_at, published_by_display_name, source_identity
+        "SELECT id, order_id, version_no, path_source_type, file_name, file_rel_path, published_at, published_by_display_name, source_identity, network_zone
          FROM order_file_versions WHERE order_id = ?1 ORDER BY version_no ASC",
     )?;
     let rows = stmt
         .query_map(params![order_id], |row| {
             let src: String = row.get(3)?;
             let path_source_type = PathSourceType::parse(&src).unwrap_or(PathSourceType::Dropzone);
+            let zone_str: Option<String> = row.get(9)?;
             Ok(OrderFileVersionRecord {
                 id: row.get(0)?,
                 order_id: row.get(1)?,
@@ -4245,6 +4382,7 @@ fn load_order_file_versions(
                 published_at: row.get(6)?,
                 published_by_display_name: row.get(7)?,
                 thumb_key: None,
+                network_zone: zone_str.as_deref().and_then(|s| NetworkZone::parse(s).ok()),
                 source_identity: row.get(8)?,
             })
         })?
@@ -4257,6 +4395,7 @@ fn map_order_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<OrderRecord> {
     let area_s: String = row.get(18)?;
     let src_s: Option<String> = row.get(19)?;
     let status_s: String = row.get(26)?;
+    let zone_s: Option<String> = row.get(34)?;
 
     Ok(OrderRecord {
         id: row.get(0)?,
@@ -4292,6 +4431,7 @@ fn map_order_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<OrderRecord> {
         notes: row.get(30)?,
         post_process_ids: Vec::new(),
         thumb_key: None,
+        last_network_zone: zone_s.as_deref().and_then(|s| NetworkZone::parse(s).ok()),
         revision: row.get(31)?,
         created_at: row.get(32)?,
         updated_at: row.get(33)?,
@@ -4457,6 +4597,7 @@ mod tests {
                     ..Default::default()
                 },
                 Some("2026/11/file.tif"),
+                MutationOrigin::for_test(NetworkZone::OfficeLan),
             ) {
                 panic!("draft {i} failed: {e}");
             }

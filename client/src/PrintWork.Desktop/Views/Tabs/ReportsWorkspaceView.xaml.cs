@@ -96,8 +96,8 @@ namespace PrintWork.Desktop.Views.Tabs
             {
                 return;
             }
-            _monthlyPersistence ??= DataGridColumnPersistence.Attach(MonthlyReportsGrid, "reports.monthly", _configStore);
-            _livePersistence ??= DataGridColumnPersistence.Attach(LiveReportGrid, "reports.live", _configStore);
+            _monthlyPersistence ??= DataGridColumnPersistence.Attach(MonthlyReportsGrid, "reports.monthly", _configStore, canShowSource: () => _vm?.IsManager == true);
+            _livePersistence ??= DataGridColumnPersistence.Attach(LiveReportGrid, "reports.live", _configStore, canShowSource: () => _vm?.IsManager == true);
         }
 
         private void OnLoaded(object sender, RoutedEventArgs e) => Hook();

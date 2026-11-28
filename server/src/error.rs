@@ -17,6 +17,7 @@ pub enum ErrorCode {
     SessionRevoked,
     AdOuForbidden,
     ForbiddenRole,
+    NetworkZoneForbidden,
     OrderNotFound,
     CatalogItemNotFound,
     RevisionConflict,
@@ -45,7 +46,7 @@ pub enum ErrorCode {
 }
 
 impl ErrorCode {
-    pub const ALL: [Self; 34] = [
+    pub const ALL: [Self; 35] = [
         Self::ValidationFailed,
         Self::FileTooLongOrInvalid,
         Self::DeviceKeyRequired,
@@ -55,6 +56,7 @@ impl ErrorCode {
         Self::SessionRevoked,
         Self::AdOuForbidden,
         Self::ForbiddenRole,
+        Self::NetworkZoneForbidden,
         Self::OrderNotFound,
         Self::CatalogItemNotFound,
         Self::RevisionConflict,
@@ -90,7 +92,9 @@ impl ErrorCode {
             | Self::AdInvalidCredentials
             | Self::SessionExpired
             | Self::SessionRevoked => StatusCode::UNAUTHORIZED,
-            Self::AdOuForbidden | Self::ForbiddenRole => StatusCode::FORBIDDEN,
+            Self::AdOuForbidden | Self::ForbiddenRole | Self::NetworkZoneForbidden => {
+                StatusCode::FORBIDDEN
+            }
             Self::OrderNotFound | Self::CatalogItemNotFound => StatusCode::NOT_FOUND,
             Self::RevisionConflict
             | Self::FileVersionConflict
@@ -129,6 +133,7 @@ impl ErrorCode {
             Self::SessionRevoked => "session_revoked",
             Self::AdOuForbidden => "ad_ou_forbidden",
             Self::ForbiddenRole => "forbidden_role",
+            Self::NetworkZoneForbidden => "network_zone_forbidden",
             Self::OrderNotFound => "order_not_found",
             Self::CatalogItemNotFound => "catalog_item_not_found",
             Self::RevisionConflict => "revision_conflict",

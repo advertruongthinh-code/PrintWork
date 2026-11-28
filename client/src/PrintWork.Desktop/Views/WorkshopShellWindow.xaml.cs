@@ -105,6 +105,7 @@ namespace PrintWork.Desktop.Views
             _events.EventReceived += OnServerEventReceived;
             _events.FallbackPollRequested += OnFallbackPollRequested;
             _events.DeploymentMismatch += OnDeploymentMismatch;
+            _events.NetworkZoneRejected += OnNetworkZoneRejected;
             ThemeManager.ThemeChanged += OnThemeChanged;
             SyncThemePills(ThemeManager.CurrentRequestedMode);
 
@@ -493,6 +494,15 @@ namespace PrintWork.Desktop.Views
                 }
             }));
 
+        private void OnNetworkZoneRejected(object? sender, string e)
+            => _ = Dispatcher.BeginInvoke(new Action(() =>
+            {
+                if (!_isClosed)
+                {
+                    _vm.OnNetworkZoneRejected();
+                }
+            }));
+
         private void OnServerEventReceived(object? sender, ServerEventMessage ev)
         {
             if (_isClosed)
@@ -608,6 +618,14 @@ namespace PrintWork.Desktop.Views
             }
         }
 
+        private void OnWorkshopColumnsClick(object sender, RoutedEventArgs e)
+        {
+            if (sender is FrameworkElement anchor)
+            {
+                DataGridColumnPersistence.OpenColumnPicker(WorkshopOrdersGrid, anchor);
+            }
+        }
+
         private void SyncThemePills(ThemeMode requestedMode)
         {
             bool autoSupported = ThemePolicy.IsAutoThemeSupported(Environment.OSVersion.Version);
@@ -652,12 +670,17 @@ namespace PrintWork.Desktop.Views
 
         private async void OnLogoutClick(object sender, RoutedEventArgs e)
         {
-            if (_vm.HasPendingSyncForLogout)
+            if (_vm.HasPendingSyncForLogout || _vm.IsWaitingWorkshopRoute)
             {
                 ILocalizationProvider loc = DesktopLocalizationProvider.Instance;
+                string message = _vm.HasPendingSyncForLogout && _vm.IsWaitingWorkshopRoute
+                    ? loc.Get(LocalizationKeys.MsgLogoutPendingOutboxConfirm) + "\n\n" + loc.Get(LocalizationKeys.LogoutWaitingRouteNote)
+                    : (_vm.IsWaitingWorkshopRoute
+                        ? loc.Get(LocalizationKeys.LogoutWaitingRouteNote)
+                        : loc.Get(LocalizationKeys.MsgLogoutPendingOutboxConfirm));
                 MessageBoxResult confirm = MessageBox.Show(
                     this,
-                    loc.Get(LocalizationKeys.MsgLogoutPendingOutboxConfirm),
+                    message,
                     loc.Get(LocalizationKeys.TrayUrgentTitle),
                     MessageBoxButton.YesNo,
                     MessageBoxImage.Warning);
@@ -697,6 +720,7 @@ namespace PrintWork.Desktop.Views
             _events.EventReceived -= OnServerEventReceived;
             _events.FallbackPollRequested -= OnFallbackPollRequested;
             _events.DeploymentMismatch -= OnDeploymentMismatch;
+            _events.NetworkZoneRejected -= OnNetworkZoneRejected;
             ThemeManager.ThemeChanged -= OnThemeChanged;
         }
 

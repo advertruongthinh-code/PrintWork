@@ -5,10 +5,11 @@ use rusqlite::{
 };
 use serde::Serialize;
 
-use crate::domain::{ActorScope, now_ms};
+use crate::domain::{ActorScope, NetworkZone, now_ms};
 use crate::error::{AppError, ErrorCode};
 
 use super::orders::OrderListQuery;
+use super::sessions::touch_session_network_zone_tx;
 use super::{Db, escape_like};
 
 #[derive(Debug, Clone, Serialize)]
@@ -21,6 +22,8 @@ pub struct MonthlyReportRecord {
     pub total_orders: i64,
     pub total_area_mm2: i64,
     pub has_post_finalize_changes: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub network_zone: Option<NetworkZone>,
     pub created_at: i64,
 }
 
@@ -41,6 +44,8 @@ pub struct ReportSnapshotItem {
     pub quantity: i64,
     pub area_mm2: i64,
     pub done_at: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_network_zone: Option<NetworkZone>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -75,6 +80,7 @@ pub struct ExportRow {
     pub received_date: String,
     pub done_at: i64,
     pub notes: String,
+    pub last_network_zone: Option<NetworkZone>,
 }
 
 impl Db {
@@ -83,13 +89,14 @@ impl Db {
         let conn = self.lock()?;
         let mut stmt = conn.prepare(
             "SELECT id, year_month, revision_no, created_by_username, created_by_display_name,
-                    total_orders, total_area_mm2, has_post_finalize_changes, created_at
+                    total_orders, total_area_mm2, has_post_finalize_changes, network_zone, created_at
              FROM monthly_reports
              WHERE year_month = ?1
              ORDER BY revision_no DESC",
         )?;
         let reports = stmt
             .query_map(params![year_month], |row| {
+                let zone_str: Option<String> = row.get(8)?;
                 Ok(MonthlyReportRecord {
                     id: row.get(0)?,
                     year_month: row.get(1)?,
@@ -99,7 +106,8 @@ impl Db {
                     total_orders: row.get(5)?,
                     total_area_mm2: row.get(6)?,
                     has_post_finalize_changes: row.get::<_, i64>(7)? != 0,
-                    created_at: row.get(8)?,
+                    network_zone: zone_str.as_deref().and_then(|s| NetworkZone::parse(s).ok()),
+                    created_at: row.get(9)?,
                 })
             })?
             .collect::<Result<Vec<_>, _>>()?;
@@ -123,6 +131,8 @@ impl Db {
         year_month: &str,
         actor_username: &str,
         actor_display_name: &str,
+        actor_session_id: i64,
+        zone: NetworkZone,
     ) -> Result<MonthlyReportDetail, AppError> {
         let (start_ms, end_ms) = crate::domain::vn_month_bounds_ms(year_month)?;
         let mut conn = self.lock()?;
@@ -144,8 +154,8 @@ impl Db {
         tx.execute(
             "INSERT INTO monthly_reports (
                 year_month, revision_no, created_by_username, created_by_display_name,
-                total_orders, total_area_mm2, has_post_finalize_changes, created_at
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0, ?7)",
+                total_orders, total_area_mm2, has_post_finalize_changes, network_zone, created_at
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0, ?7, ?8)",
             params![
                 year_month,
                 next_rev,
@@ -153,6 +163,7 @@ impl Db {
                 actor_display_name,
                 total_orders,
                 total_area_mm2,
+                zone.as_str(),
                 now
             ],
         )?;
@@ -186,6 +197,7 @@ impl Db {
                 ],
             )?;
         }
+        touch_session_network_zone_tx(&tx, actor_session_id, zone)?;
         tx.commit()?;
         Ok(MonthlyReportDetail {
             report: MonthlyReportRecord {
@@ -197,6 +209,7 @@ impl Db {
                 total_orders,
                 total_area_mm2,
                 has_post_finalize_changes: false,
+                network_zone: Some(zone),
                 created_at: now,
             },
             items,
@@ -206,27 +219,28 @@ impl Db {
     pub fn get_monthly_report_export_rows(
         &self,
         report_id: i64,
-    ) -> Result<Vec<ExportRow>, AppError> {
+    ) -> Result<(Option<NetworkZone>, Vec<ExportRow>), AppError> {
         let conn = self.lock()?;
-        let exists: Option<i64> = conn
+        let report_zone: Option<Option<String>> = conn
             .query_row(
-                "SELECT id FROM monthly_reports WHERE id = ?1",
+                "SELECT network_zone FROM monthly_reports WHERE id = ?1",
                 params![report_id],
                 |row| row.get(0),
             )
             .optional()?;
-        if exists.is_none() {
+        let Some(zone_str) = report_zone else {
             return Err(AppError::new(
                 ErrorCode::OrderNotFound,
                 "monthly report not found",
             ));
-        }
+        };
+        let finalize_zone = zone_str.as_deref().and_then(|s| NetworkZone::parse(s).ok());
         let mut stmt = conn.prepare(
             "SELECT m.order_code, m.customer_name, m.assignee_display_name,
                     m.performer_username, m.performer_display_name, m.printer_name,
                     m.material_name, m.width_mm, m.height_mm, m.quantity, m.area_mm2,
                     COALESCE(o.file_version, 1), COALESCE(o.received_date, ''),
-                    m.done_at, COALESCE(o.notes, '')
+                    m.done_at, COALESCE(o.notes, ''), NULL
              FROM monthly_report_items m
              LEFT JOIN orders o ON o.id = m.order_id
              WHERE m.report_id = ?1
@@ -235,7 +249,7 @@ impl Db {
         let rows = stmt
             .query_map(params![report_id], map_export_row)?
             .collect::<Result<Vec<_>, _>>()?;
-        Ok(rows)
+        Ok((finalize_zone, rows))
     }
 
     pub fn query_export_rows(
@@ -283,7 +297,7 @@ impl Db {
                     COALESCE(o.width_mm, 0), COALESCE(o.height_mm, 0),
                     COALESCE(o.quantity, 0), COALESCE(o.area_mm2, 0),
                     o.file_version, COALESCE(o.received_date, ''),
-                    COALESCE(o.done_at, o.updated_at), COALESCE(o.notes, '')
+                    COALESCE(o.done_at, o.updated_at), COALESCE(o.notes, ''), o.last_network_zone
              FROM orders o
              LEFT JOIN printers p ON p.id = o.printer_id
              LEFT JOIN materials m ON m.id = o.material_id
@@ -337,7 +351,7 @@ fn query_done_rows_in_range(
                 COALESCE(p.code, ''), COALESCE(p.name, ''), COALESCE(m.name, ''),
                 COALESCE(o.width_mm, 0), COALESCE(o.height_mm, 0),
                 COALESCE(o.quantity, 0), COALESCE(o.area_mm2, 0),
-                o.done_at
+                o.done_at, o.last_network_zone
          FROM orders o
          LEFT JOIN printers p ON p.id = o.printer_id
          LEFT JOIN materials m ON m.id = o.material_id
@@ -349,6 +363,7 @@ fn query_done_rows_in_range(
     )?;
     let rows = stmt
         .query_map(params![start_ms, end_ms], |row| {
+            let zone_str: Option<String> = row.get(15)?;
             Ok(ReportSnapshotItem {
                 order_id: row.get(0)?,
                 order_code: row.get(1)?,
@@ -365,6 +380,7 @@ fn query_done_rows_in_range(
                 quantity: row.get(12)?,
                 area_mm2: row.get(13)?,
                 done_at: row.get(14)?,
+                last_network_zone: zone_str.as_deref().and_then(|s| NetworkZone::parse(s).ok()),
             })
         })?
         .collect::<Result<Vec<_>, _>>()?;
@@ -372,6 +388,7 @@ fn query_done_rows_in_range(
 }
 
 fn map_export_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ExportRow> {
+    let zone_str: Option<String> = row.get(15)?;
     Ok(ExportRow {
         order_code: row.get(0)?,
         customer_name: row.get(1)?,
@@ -388,5 +405,6 @@ fn map_export_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ExportRow> {
         received_date: row.get(12)?,
         done_at: row.get(13)?,
         notes: row.get(14)?,
+        last_network_zone: zone_str.as_deref().and_then(|s| NetworkZone::parse(s).ok()),
     })
 }

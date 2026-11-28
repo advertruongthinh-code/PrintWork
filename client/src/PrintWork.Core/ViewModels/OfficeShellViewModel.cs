@@ -171,6 +171,7 @@ namespace PrintWork.Core.ViewModels
         public ObservableCollection<ReportSnapshotDisplayItem> LiveReportItems { get; } = new();
 
         public ActorInfo CurrentActor => _currentActor;
+        public bool IsManager => string.Equals(_currentActor.RoleCode, "manager", StringComparison.Ordinal);
         public string RoleLabel => _loc.Get(LocalizationKeys.RoleKey(_currentActor.RoleCode));
         private string _headerTitleKey = LocalizationKeys.TabOrders;
         private bool _streamWasReady;
@@ -663,6 +664,7 @@ namespace PrintWork.Core.ViewModels
             Detail.SetRole(actor.RoleCode);
             Admin.SetRole(actor.RoleCode);
             OnPropertyChanged(nameof(CurrentActor));
+            OnPropertyChanged(nameof(IsManager));
             OnPropertyChanged(nameof(RoleLabel));
         }
 
@@ -1513,7 +1515,7 @@ namespace PrintWork.Core.ViewModels
                 LiveReportItems.Clear();
                 foreach (ReportSnapshotItem item in view.LiveItems)
                 {
-                    LiveReportItems.Add(new ReportSnapshotDisplayItem(item));
+                    LiveReportItems.Add(new ReportSnapshotDisplayItem(item, _loc));
                 }
                 OnPropertyChanged(nameof(HasLiveReportItems));
                 OnPropertyChanged(nameof(LatestReportSummaryText));
@@ -1606,42 +1608,11 @@ namespace PrintWork.Core.ViewModels
             }
 
             DateTimeOffset vnNow = _clock().ToOffset(FilterValueHelper.VietnamOffset);
-            var columns = new[]
-            {
-                new FilteredExportColumn(_loc.Get(LocalizationKeys.ColCode)),
-                new FilteredExportColumn(_loc.Get(LocalizationKeys.ColStatus)),
-                new FilteredExportColumn(_loc.Get(LocalizationKeys.ColFileVersion)),
-                new FilteredExportColumn(_loc.Get(LocalizationKeys.ColReceivedDate)),
-                new FilteredExportColumn(_loc.Get(LocalizationKeys.ColCustomer)),
-                new FilteredExportColumn(_loc.Get(LocalizationKeys.ColPrinter)),
-                new FilteredExportColumn(_loc.Get(LocalizationKeys.ColMaterial)),
-                new FilteredExportColumn(_loc.Get(LocalizationKeys.ColPerformer)),
-                new FilteredExportColumn(_loc.Get(LocalizationKeys.ColAreaM2), isNumeric: true),
-                new FilteredExportColumn(_loc.Get(LocalizationKeys.ColDs918)),
-                new FilteredExportColumn(_loc.Get(LocalizationKeys.ColDs923)),
-                new FilteredExportColumn(_loc.Get(LocalizationKeys.ColSeenAt)),
-                new FilteredExportColumn(_loc.Get(LocalizationKeys.ColAssignee)),
-            };
-
+            FilteredExportColumn[] columns = BuildOrderExportColumns();
             var rows = new List<IReadOnlyList<FilteredExportCell>>(exportRows.Count);
             foreach (OrderRowItem r in exportRows)
             {
-                rows.Add(new[]
-                {
-                    FilteredExportCell.Text(r.Code),
-                    FilteredExportCell.Text(r.StatusText),
-                    FilteredExportCell.Text(r.FileVersionBadge),
-                    FilteredExportCell.Text(r.ReceivedDateText),
-                    FilteredExportCell.Text(r.CustomerName),
-                    FilteredExportCell.Text(r.PrinterDisplay),
-                    FilteredExportCell.Text(r.MaterialDisplay),
-                    FilteredExportCell.Text(r.PerformerDisplay),
-                    FilteredExportCell.Number(r.AreaM2),
-                    FilteredExportCell.Text(r.Ds918Text),
-                    FilteredExportCell.Text(r.Ds923Text),
-                    FilteredExportCell.Text(r.SeenAtText),
-                    FilteredExportCell.Text(r.AssigneeDisplay),
-                });
+                rows.Add(BuildOrderExportRow(r));
             }
 
             string serverSummary = BuildServerFilterSummary();
@@ -1670,13 +1641,63 @@ namespace PrintWork.Core.ViewModels
             StatusMessage = _loc.Get(LocalizationKeys.MsgExportSuccess);
         }
 
+        private FilteredExportColumn[] BuildOrderExportColumns()
+        {
+            var list = new List<FilteredExportColumn>
+            {
+                new FilteredExportColumn(_loc.Get(LocalizationKeys.ColCode)),
+                new FilteredExportColumn(_loc.Get(LocalizationKeys.ColStatus)),
+                new FilteredExportColumn(_loc.Get(LocalizationKeys.ColFileVersion)),
+                new FilteredExportColumn(_loc.Get(LocalizationKeys.ColReceivedDate)),
+                new FilteredExportColumn(_loc.Get(LocalizationKeys.ColCustomer)),
+                new FilteredExportColumn(_loc.Get(LocalizationKeys.ColPrinter)),
+                new FilteredExportColumn(_loc.Get(LocalizationKeys.ColMaterial)),
+                new FilteredExportColumn(_loc.Get(LocalizationKeys.ColPerformer)),
+                new FilteredExportColumn(_loc.Get(LocalizationKeys.ColAreaM2), isNumeric: true),
+                new FilteredExportColumn(_loc.Get(LocalizationKeys.ColDs918)),
+                new FilteredExportColumn(_loc.Get(LocalizationKeys.ColDs923)),
+                new FilteredExportColumn(_loc.Get(LocalizationKeys.ColSeenAt)),
+                new FilteredExportColumn(_loc.Get(LocalizationKeys.ColAssignee)),
+            };
+            if (IsManager)
+            {
+                list.Add(new FilteredExportColumn(_loc.Get(LocalizationKeys.ColLastNetworkZone)));
+            }
+            return list.ToArray();
+        }
+
+        private IReadOnlyList<FilteredExportCell> BuildOrderExportRow(OrderRowItem r)
+        {
+            var cells = new List<FilteredExportCell>
+            {
+                FilteredExportCell.Text(r.Code),
+                FilteredExportCell.Text(r.StatusText),
+                FilteredExportCell.Text(r.FileVersionBadge),
+                FilteredExportCell.Text(r.ReceivedDateText),
+                FilteredExportCell.Text(r.CustomerName),
+                FilteredExportCell.Text(r.PrinterDisplay),
+                FilteredExportCell.Text(r.MaterialDisplay),
+                FilteredExportCell.Text(r.PerformerDisplay),
+                FilteredExportCell.Number(r.AreaM2),
+                FilteredExportCell.Text(r.Ds918Text),
+                FilteredExportCell.Text(r.Ds923Text),
+                FilteredExportCell.Text(r.SeenAtText),
+                FilteredExportCell.Text(r.AssigneeDisplay),
+            };
+            if (IsManager)
+            {
+                cells.Add(FilteredExportCell.Text(r.LastNetworkZoneLabel));
+            }
+            return cells.ToArray();
+        }
+
         public void ExportFilteredLiveReportToXlsx(string destinationPath, IEnumerable<ReportSnapshotDisplayItem>? visibleRows = null)
         {
             List<ReportSnapshotDisplayItem> exportRows = (visibleRows ?? LiveReportItems.Where(LiveReportFilterEngine.Matches)).ToList();
             decimal totalArea = exportRows.Sum(r => r.AreaM2Decimal);
             DateTimeOffset vnNow = _clock().ToOffset(FilterValueHelper.VietnamOffset);
 
-            var columns = new[]
+            var columnList = new List<FilteredExportColumn>
             {
                 new FilteredExportColumn(_loc.Get(LocalizationKeys.ColCode)),
                 new FilteredExportColumn(_loc.Get(LocalizationKeys.ColDoneAt)),
@@ -1688,11 +1709,16 @@ namespace PrintWork.Core.ViewModels
                 new FilteredExportColumn(_loc.Get(LocalizationKeys.ColQuantity), isNumeric: true),
                 new FilteredExportColumn(_loc.Get(LocalizationKeys.ColAreaM2), isNumeric: true),
             };
+            if (IsManager)
+            {
+                columnList.Add(new FilteredExportColumn(_loc.Get(LocalizationKeys.ColLastNetworkZone)));
+            }
+            FilteredExportColumn[] columns = columnList.ToArray();
 
             var rows = new List<IReadOnlyList<FilteredExportCell>>(exportRows.Count);
             foreach (ReportSnapshotDisplayItem r in exportRows)
             {
-                rows.Add(new[]
+                var cells = new List<FilteredExportCell>
                 {
                     FilteredExportCell.Text(r.OrderCode),
                     FilteredExportCell.Text(r.DoneAtText),
@@ -1703,7 +1729,12 @@ namespace PrintWork.Core.ViewModels
                     FilteredExportCell.Text(r.DimensionsText),
                     FilteredExportCell.Number(r.Quantity, isInteger: true),
                     FilteredExportCell.Number(r.AreaM2Decimal),
-                });
+                };
+                if (IsManager)
+                {
+                    cells.Add(FilteredExportCell.Text(r.LastNetworkZoneLabel));
+                }
+                rows.Add(cells.ToArray());
             }
 
             IReadOnlyList<FilterChipSummary> chips = LiveReportFilterEngine.BuildActiveChips(_loc);
@@ -2100,42 +2131,11 @@ namespace PrintWork.Core.ViewModels
             }
 
             DateTimeOffset vnNow = _clock().ToOffset(FilterValueHelper.VietnamOffset);
-            var columns = new[]
-            {
-                new FilteredExportColumn(_loc.Get(LocalizationKeys.ColCode)),
-                new FilteredExportColumn(_loc.Get(LocalizationKeys.ColStatus)),
-                new FilteredExportColumn(_loc.Get(LocalizationKeys.ColFileVersion)),
-                new FilteredExportColumn(_loc.Get(LocalizationKeys.ColReceivedDate)),
-                new FilteredExportColumn(_loc.Get(LocalizationKeys.ColCustomer)),
-                new FilteredExportColumn(_loc.Get(LocalizationKeys.ColPrinter)),
-                new FilteredExportColumn(_loc.Get(LocalizationKeys.ColMaterial)),
-                new FilteredExportColumn(_loc.Get(LocalizationKeys.ColPerformer)),
-                new FilteredExportColumn(_loc.Get(LocalizationKeys.ColAreaM2), isNumeric: true),
-                new FilteredExportColumn(_loc.Get(LocalizationKeys.ColDs918)),
-                new FilteredExportColumn(_loc.Get(LocalizationKeys.ColDs923)),
-                new FilteredExportColumn(_loc.Get(LocalizationKeys.ColSeenAt)),
-                new FilteredExportColumn(_loc.Get(LocalizationKeys.ColAssignee)),
-            };
-
+            FilteredExportColumn[] columns = BuildOrderExportColumns();
             var rows = new List<IReadOnlyList<FilteredExportCell>>(selectedRows.Count);
             foreach (OrderRowItem r in selectedRows)
             {
-                rows.Add(new[]
-                {
-                    FilteredExportCell.Text(r.Code),
-                    FilteredExportCell.Text(r.StatusText),
-                    FilteredExportCell.Text(r.FileVersionBadge),
-                    FilteredExportCell.Text(r.ReceivedDateText),
-                    FilteredExportCell.Text(r.CustomerName),
-                    FilteredExportCell.Text(r.PrinterDisplay),
-                    FilteredExportCell.Text(r.MaterialDisplay),
-                    FilteredExportCell.Text(r.PerformerDisplay),
-                    FilteredExportCell.Number(r.AreaM2),
-                    FilteredExportCell.Text(r.Ds918Text),
-                    FilteredExportCell.Text(r.Ds923Text),
-                    FilteredExportCell.Text(r.SeenAtText),
-                    FilteredExportCell.Text(r.AssigneeDisplay),
-                });
+                rows.Add(BuildOrderExportRow(r));
             }
 
             string rowScope = string.Format(

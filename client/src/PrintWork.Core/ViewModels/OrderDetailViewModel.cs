@@ -90,6 +90,12 @@ namespace PrintWork.Core.ViewModels
         public string? DropzoneRelPath => _detail?.Order.DropzoneRelPath;
         public string? FileRelPath => _detail?.Order.FileRelPath;
 
+        public bool IsManager => _isManager;
+        public bool ShowNetworkZone => _isManager && HasOrder;
+        public string LastNetworkZoneLabel => _detail is null
+            ? "-"
+            : _loc.Get(LocalizationKeys.NetworkZoneKey(_detail.Order.LastNetworkZone));
+
         public bool RequiresReasonForPatch => IsPublished && !_isManager;
         public bool RequiresReasonForComplete => !_isManager && !_isOperator;
         public bool RequiresReasonForLifecycle => !_isManager;
@@ -455,7 +461,7 @@ namespace PrintWork.Core.ViewModels
                 FileVersions.Clear();
                 foreach (OrderFileVersionRecord fv in detail.FileVersions)
                 {
-                    FileVersions.Add(new FileVersionDisplayItem(fv));
+                    FileVersions.Add(new FileVersionDisplayItem(fv, _loc));
                 }
 
                 Events.Clear();
@@ -674,6 +680,9 @@ namespace PrintWork.Core.ViewModels
             OnPropertyChanged(nameof(CurrentFileVersion));
             OnPropertyChanged(nameof(DropzoneRelPath));
             OnPropertyChanged(nameof(FileRelPath));
+            OnPropertyChanged(nameof(IsManager));
+            OnPropertyChanged(nameof(ShowNetworkZone));
+            OnPropertyChanged(nameof(LastNetworkZoneLabel));
             OnPropertyChanged(nameof(RequiresReasonForPatch));
             OnPropertyChanged(nameof(RequiresReasonForComplete));
             OnPropertyChanged(nameof(RequiresReasonForLifecycle));

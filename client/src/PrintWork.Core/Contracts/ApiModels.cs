@@ -19,6 +19,7 @@ namespace PrintWork.Core.Contracts
             "session_revoked",
             "ad_ou_forbidden",
             "forbidden_role",
+            "network_zone_forbidden",
             "order_not_found",
             "catalog_item_not_found",
             "revision_conflict",
@@ -131,6 +132,12 @@ namespace PrintWork.Core.Contracts
 
         public static readonly IReadOnlyList<string> DimUnits = new[] { "mm", "cm", "m" };
         public static readonly IReadOnlyList<string> AreaUnits = new[] { "mm2", "cm2", "m2" };
+        public static readonly IReadOnlyList<string> NetworkZones = new[]
+        {
+            "office_lan",
+            "workshop_lan",
+            "external_internet",
+        };
     }
 
     public sealed class PrintWorkSemVer : IComparable<PrintWorkSemVer>, IEquatable<PrintWorkSemVer>
@@ -607,6 +614,9 @@ namespace PrintWork.Core.Contracts
 
         [JsonPropertyName("thumb_key")]
         public string? ThumbKey { get; set; }
+
+        [JsonPropertyName("last_network_zone")]
+        public string? LastNetworkZone { get; set; }
     }
 
     public sealed class OrderListItemResponse : OrderRecord
@@ -649,6 +659,9 @@ namespace PrintWork.Core.Contracts
 
         [JsonPropertyName("file_version")]
         public int? FileVersion { get; set; }
+
+        [JsonPropertyName("network_zone")]
+        public string? NetworkZone { get; set; }
     }
 
     public sealed class OrderFileVersionRecord
@@ -679,6 +692,9 @@ namespace PrintWork.Core.Contracts
 
         [JsonPropertyName("thumb_key")]
         public string? ThumbKey { get; set; }
+
+        [JsonPropertyName("last_network_zone")]
+        public string? LastNetworkZone { get; set; }
     }
 
     public sealed class OrderEventRecord
@@ -712,6 +728,9 @@ namespace PrintWork.Core.Contracts
 
         [JsonPropertyName("created_at")]
         public long CreatedAt { get; set; }
+
+        [JsonPropertyName("network_zone")]
+        public string? NetworkZone { get; set; }
     }
 
     public sealed class OrderDetailResponse
@@ -1141,6 +1160,9 @@ namespace PrintWork.Core.Contracts
 
         [JsonPropertyName("client_op_id")]
         public string? ClientOpId { get; set; }
+
+        [JsonPropertyName("last_network_zone")]
+        public string? LastNetworkZone { get; set; }
     }
 
     public sealed class BatchOrderFailed
@@ -1240,6 +1262,9 @@ namespace PrintWork.Core.Contracts
 
         [JsonPropertyName("created_at")]
         public long CreatedAt { get; set; }
+
+        [JsonPropertyName("network_zone")]
+        public string? NetworkZone { get; set; }
     }
 
     public sealed class ReportSnapshotItem
@@ -1288,6 +1313,9 @@ namespace PrintWork.Core.Contracts
 
         [JsonPropertyName("done_at")]
         public long DoneAt { get; set; }
+
+        [JsonPropertyName("last_network_zone")]
+        public string? LastNetworkZone { get; set; }
     }
 
     public sealed class MonthlyReportsView
@@ -1372,6 +1400,12 @@ namespace PrintWork.Core.Contracts
 
         [JsonPropertyName("col_notes")]
         public string ColNotes { get; set; } = string.Empty;
+
+        [JsonPropertyName("col_network_zone")]
+        public string ColNetworkZone { get; set; } = string.Empty;
+
+        [JsonPropertyName("summary_finalize_zone")]
+        public string SummaryFinalizeZone { get; set; } = string.Empty;
     }
 
     public sealed class ExportXlsxRequest
@@ -1471,6 +1505,9 @@ namespace PrintWork.Core.Contracts
     {
         [JsonPropertyName("file_retention_days")]
         public long FileRetentionDays { get; set; }
+
+        [JsonPropertyName("network_zone")]
+        public string? NetworkZone { get; set; }
     }
 
     public sealed class SessionRecord
@@ -1501,6 +1538,12 @@ namespace PrintWork.Core.Contracts
 
         [JsonPropertyName("revoked_by")]
         public string? RevokedBy { get; set; }
+
+        [JsonPropertyName("created_network_zone")]
+        public string? CreatedNetworkZone { get; set; }
+
+        [JsonPropertyName("last_network_zone")]
+        public string? LastNetworkZone { get; set; }
     }
 
     public sealed class SessionsListResponse
@@ -1582,5 +1625,8 @@ namespace PrintWork.Core.Contracts
 
         [JsonPropertyName("alert_kind")]
         public string? AlertKind { get; set; }
+
+        [JsonPropertyName("network_zone")]
+        public string? NetworkZone { get; set; }
     }
 }

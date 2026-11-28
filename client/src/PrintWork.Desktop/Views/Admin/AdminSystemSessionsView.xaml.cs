@@ -29,7 +29,7 @@ namespace PrintWork.Desktop.Views.Admin
 
         public void InitializePersistence(LocalConfigStore configStore)
         {
-            _columnPersistence ??= DataGridColumnPersistence.Attach(SessionsGrid, "admin.sessions", configStore);
+            _columnPersistence ??= DataGridColumnPersistence.Attach(SessionsGrid, "admin.sessions", configStore, canShowSource: () => true);
         }
 
         public void DisposeResources()

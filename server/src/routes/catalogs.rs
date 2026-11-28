@@ -7,7 +7,7 @@ use axum::response::{IntoResponse, Response};
 use serde::{Deserialize, Serialize};
 
 use crate::db::SessionRecord;
-use crate::domain::NasState;
+use crate::domain::{NasState, NetworkZone};
 use crate::error::{AppError, ErrorCode};
 use crate::events::{ServerEvent, ServerEventType};
 use crate::routes::{AppState, AuthSession};
@@ -79,17 +79,35 @@ pub async fn create_catalog_item(
             let max_w = body
                 .max_width_mm
                 .ok_or_else(|| AppError::validation("max_width_mm is required"))?;
-            let item = state
-                .db
-                .create_printer(code, &body.name, max_w, body.sort_order)?;
+            let item = state.db.create_printer(
+                code,
+                &body.name,
+                max_w,
+                body.sort_order,
+                &auth.username,
+                auth.id,
+                auth.network_zone,
+            )?;
             Ok((StatusCode::CREATED, Json(item)).into_response())
         }
         CatalogKind::Materials => {
-            let item = state.db.create_material(&body.name, body.sort_order)?;
+            let item = state.db.create_material(
+                &body.name,
+                body.sort_order,
+                &auth.username,
+                auth.id,
+                auth.network_zone,
+            )?;
             Ok((StatusCode::CREATED, Json(item)).into_response())
         }
         CatalogKind::PostProcesses => {
-            let item = state.db.create_post_process(&body.name, body.sort_order)?;
+            let item = state.db.create_post_process(
+                &body.name,
+                body.sort_order,
+                &auth.username,
+                auth.id,
+                auth.network_zone,
+            )?;
             Ok((StatusCode::CREATED, Json(item)).into_response())
         }
     }
@@ -118,14 +136,22 @@ pub async fn update_catalog_item(
                 body.max_width_mm,
                 body.active,
                 body.sort_order,
+                &auth.username,
+                auth.id,
+                auth.network_zone,
             )?;
             Ok(Json(item).into_response())
         }
         CatalogKind::Materials => {
-            let item =
-                state
-                    .db
-                    .update_material(id, body.name.as_deref(), body.active, body.sort_order)?;
+            let item = state.db.update_material(
+                id,
+                body.name.as_deref(),
+                body.active,
+                body.sort_order,
+                &auth.username,
+                auth.id,
+                auth.network_zone,
+            )?;
             Ok(Json(item).into_response())
         }
         CatalogKind::PostProcesses => {
@@ -134,6 +160,9 @@ pub async fn update_catalog_item(
                 body.name.as_deref(),
                 body.active,
                 body.sort_order,
+                &auth.username,
+                auth.id,
+                auth.network_zone,
             )?;
             Ok(Json(item).into_response())
         }
@@ -161,15 +190,21 @@ pub async fn put_printer_materials(
     Json(body): Json<PrinterMaterialsPayload>,
 ) -> Result<Json<PrinterMaterialsPayload>, AppError> {
     auth.require_manager()?;
-    let material_ids = state
-        .db
-        .set_printer_materials(printer_id, &body.material_ids)?;
+    let material_ids = state.db.set_printer_materials(
+        printer_id,
+        &body.material_ids,
+        &auth.username,
+        auth.id,
+        auth.network_zone,
+    )?;
     Ok(Json(PrinterMaterialsPayload { material_ids }))
 }
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct AdminSettingsPayload {
     pub file_retention_days: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub network_zone: Option<NetworkZone>,
 }
 
 pub async fn get_settings(
@@ -177,9 +212,10 @@ pub async fn get_settings(
     auth: AuthSession,
 ) -> Result<Json<AdminSettingsPayload>, AppError> {
     auth.require_manager()?;
-    let file_retention_days = state.db.get_file_retention_days()?;
+    let (file_retention_days, network_zone) = state.db.get_file_retention_setting()?;
     Ok(Json(AdminSettingsPayload {
         file_retention_days,
+        network_zone,
     }))
 }
 
@@ -189,11 +225,15 @@ pub async fn put_settings(
     Json(body): Json<AdminSettingsPayload>,
 ) -> Result<Json<AdminSettingsPayload>, AppError> {
     auth.require_manager()?;
-    let file_retention_days = state
-        .db
-        .set_file_retention_days(body.file_retention_days, &auth.username)?;
+    let (file_retention_days, network_zone) = state.db.set_file_retention_days(
+        body.file_retention_days,
+        &auth.username,
+        auth.id,
+        auth.network_zone,
+    )?;
     Ok(Json(AdminSettingsPayload {
         file_retention_days,
+        network_zone,
     }))
 }
 
@@ -217,7 +257,10 @@ pub async fn revoke_session(
     Path(session_id): Path<i64>,
 ) -> Result<StatusCode, AppError> {
     auth.require_manager()?;
-    if !state.db.revoke_session(session_id, &auth.username)? {
+    if !state
+        .db
+        .revoke_session(session_id, &auth.username, auth.id, auth.network_zone)?
+    {
         return Err(AppError::new(
             ErrorCode::CatalogItemNotFound,
             "session not found",
@@ -237,7 +280,9 @@ pub async fn revoke_all_sessions(
     auth: AuthSession,
 ) -> Result<Json<RevokeAllResponse>, AppError> {
     auth.require_manager()?;
-    let sessions = state.db.revoke_all_sessions(&auth.username)?;
+    let sessions = state
+        .db
+        .revoke_all_sessions(&auth.username, auth.id, auth.network_zone)?;
     let revoked_count = sessions.len();
     for session_id in sessions {
         publish_session_revoked(&state, session_id);
@@ -256,6 +301,7 @@ pub(super) fn publish_session_revoked(state: &AppState, session_id: i64) {
         session_id: Some(session_id),
         file_version: None,
         alert_kind: None,
+        network_zone: None,
     });
 }
 
@@ -292,9 +338,12 @@ pub async fn batch_revoke_sessions(
         }
     }
 
-    let (succeeded, failed, newly_revoked) = state
-        .db
-        .batch_revoke_sessions(&body.session_ids, &auth.username)?;
+    let (succeeded, failed, newly_revoked) = state.db.batch_revoke_sessions(
+        &body.session_ids,
+        &auth.username,
+        auth.id,
+        auth.network_zone,
+    )?;
     for session_id in newly_revoked {
         publish_session_revoked(&state, session_id);
     }

@@ -414,7 +414,34 @@ namespace PrintWork.Desktop
 
                 if (await _apiClient.TryRestoreSessionAsync(saved.Session.Token, saved.DeploymentId))
                 {
-                    MeResponse me = await _apiClient.GetMeAsync();
+                    MeResponse? me = null;
+                    try
+                    {
+                        me = await _apiClient.GetMeAsync();
+                    }
+                    catch (ApiException ex) when (ApiClient.IsNetworkZoneForbidden(ex))
+                    {
+                        TrustedEndpoint? recovered = await _apiClient.RecoverFromNetworkZoneForbiddenAsync(
+                            _apiClient.Routes.State.ActiveDataEndpoint?.Origin);
+                        if (recovered is not null)
+                        {
+                            me = await _apiClient.GetMeAsync();
+                        }
+                    }
+
+                    if (me is null)
+                    {
+                        if (string.Equals(saved.Session.Actor.RoleCode, "operator", StringComparison.Ordinal) &&
+                            _apiClient.TryBindOfflineSession(saved.Session.Token, saved.DeploymentId, saved.SessionId, saved.CanonicalUsername))
+                        {
+                            UseSession(saved, rememberLogin: true, startMinimized);
+                            return;
+                        }
+                        _apiClient.SetBearerToken(null);
+                        ShowLoginWindow(startMinimized);
+                        return;
+                    }
+
                     if (me.SessionId != saved.SessionId ||
                         !string.Equals(me.Username, saved.CanonicalUsername, StringComparison.Ordinal))
                     {

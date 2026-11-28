@@ -9,6 +9,7 @@ Chỉ mục các tài liệu thiết kế đã duyệt (living specs) của Prin
 | [client-ux-upgrade.md](client-ux-upgrade.md) | approved | 2026-11-24 | Tác giả: `advertruongthinh-code` — Nâng cấp thuần client (`PrintWork.Core`, `PrintWork.Desktop`, `PrintWork.Core.Tests`): lọc kiểu Access, xuất `.xlsx` 2 sheet, Tab 3 6 mục con + Thống kê chéo 2 chặng, dòng `New Record` đồng nhất và sắp xếp cột v2 (đã duyệt sau Chặng 9 Vòng 2) |
 | [printwork-v1x-ux-overhaul.md](printwork-v1x-ux-overhaul.md) | approved | 2026-11-26 | Tác giả: `advertruongthinh-code` — Đặc tả v1.x về ghi nhớ phiên, dò tuyến tin cậy và kênh đẩy tự chuyển, ảnh xem trước, Bảng/Dropzone Văn phòng, Thẻ Xưởng, xóa cứng Nháp và thao tác hàng loạt. |
 | [printwork-v1x-wave6-connectivity-ui.md](printwork-v1x-wave6-connectivity-ui.md) | approved | 2026-11-27 | Đặc tả Wave 6 (Slices 6A-6E): Cloudflare Tunnel `pw.truongthinhads.vn`, `endpoints.json` tách `tofu-pins.json`, CRUD & Khôi phục mặc định trong `SettingsDialog`, dò LAN song song, theme VS Code Dark/Light 2026, chuẩn hóa `GridSplitter` và trợ giúp ngoại tuyến Pure WPF (`?` / `F1`). |
+| [printwork-v1x-wave7-network-zone-and-columns.md](printwork-v1x-wave7-network-zone-and-columns.md) | approved | 2026-11-28 | Tác giả `advertruongthinh-code`. Slices 7A–7D gồm listener tunnel riêng, chỉ cho nhân viên in vào qua DS918+, lưu nguồn thao tác theo yêu cầu và ẩn/hiện cột DataGrid. |
 
 ## Quy ước
 

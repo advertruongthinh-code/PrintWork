@@ -37,6 +37,7 @@ const DELETION_AUDIT_LOG_MIGRATION_SQL: &str =
     include_str!("../../migrations/0003_deletion_audit_log.sql");
 const DUPLICATE_BATCH_RECEIPTS_MIGRATION_SQL: &str =
     include_str!("../../migrations/0004_duplicate_batch_receipts.sql");
+const NETWORK_ZONE_MIGRATION_SQL: &str = include_str!("../../migrations/0005_network_zone.sql");
 
 #[derive(Debug, Clone)]
 pub struct PendingRecycleEntry {
@@ -102,6 +103,9 @@ impl Db {
         }
         if version < 4 {
             conn.execute_batch(DUPLICATE_BATCH_RECEIPTS_MIGRATION_SQL)?;
+        }
+        if version < 5 {
+            conn.execute_batch(NETWORK_ZONE_MIGRATION_SQL)?;
         }
         let dep_str = deployment_id.to_string();
         let existing: Option<String> = rusqlite::OptionalExtension::optional(conn.query_row(
@@ -319,16 +323,34 @@ pub(crate) fn escape_like(raw: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::{ActorScope, ReasonCode, now_ms, vn_year_from_ms, vn_year_month_from_ms};
+    use crate::domain::{
+        ActorScope, MutationOrigin, NetworkZone, ReasonCode, now_ms, vn_year_from_ms,
+        vn_year_month_from_ms,
+    };
 
     pub(crate) fn seed_catalog(db: &Db) -> (i64, i64) {
-        let Ok(printer) = db.create_printer("TAIMES", "Taimes C8", 3200, 1) else {
+        let Ok(printer) = db.create_printer(
+            "TAIMES",
+            "Taimes C8",
+            3200,
+            1,
+            "admin",
+            0,
+            NetworkZone::OfficeLan,
+        ) else {
             panic!("failed to create printer");
         };
-        let Ok(material) = db.create_material("Hiflex 3.2m", 1) else {
+        let Ok(material) = db.create_material("Hiflex 3.2m", 1, "admin", 0, NetworkZone::OfficeLan)
+        else {
             panic!("failed to create material");
         };
-        if let Err(e) = db.set_printer_materials(printer.id, &[material.id]) {
+        if let Err(e) = db.set_printer_materials(
+            printer.id,
+            &[material.id],
+            "admin",
+            0,
+            NetworkZone::OfficeLan,
+        ) {
             panic!("failed to link printer material: {e}");
         }
         (printer.id, material.id)
@@ -343,7 +365,10 @@ mod tests {
             panic!("retention read failed");
         };
         assert_eq!(days, 14);
-        assert!(db.set_file_retention_days(0, "admin").is_ok());
+        assert!(
+            db.set_file_retention_days(0, "admin", 0, NetworkZone::OfficeLan)
+                .is_ok()
+        );
         let Ok(updated) = db.get_file_retention_days() else {
             panic!("retention re-read failed");
         };
@@ -388,7 +413,7 @@ mod tests {
             let v_after: i64 = conn
                 .query_row("PRAGMA user_version;", [], |row| row.get(0))
                 .unwrap_or(-1);
-            assert_eq!(v_after, 4);
+            assert_eq!(v_after, 5);
         }
         assert_eq!(
             db.list_pending_dropzone_cleanups()
@@ -408,16 +433,23 @@ mod tests {
             ],
             "coord1",
             "Coord One",
+            0,
+            NetworkZone::OfficeLan,
         ) else {
             panic!("add_dropzone_items failed");
         };
         assert_eq!(added, vec!["ThietKe01/poster.tif".to_string()]);
         assert_eq!(dup, vec!["ThietKe01/banner.tif".to_string()]);
 
-        let Ok((removed, skipped)) = db.remove_dropzone_items(&[
-            "ThietKe01/banner.tif".to_string(),
-            "ThietKe01/poster.tif".to_string(),
-        ]) else {
+        let Ok((removed, skipped)) = db.remove_dropzone_items(
+            &[
+                "ThietKe01/banner.tif".to_string(),
+                "ThietKe01/poster.tif".to_string(),
+            ],
+            "coord1",
+            0,
+            NetworkZone::OfficeLan,
+        ) else {
             panic!("remove_dropzone_items failed");
         };
         assert_eq!(skipped, vec!["ThietKe01/banner.tif".to_string()]);
@@ -449,6 +481,7 @@ mod tests {
             "Coord One",
             &DraftInput::default(),
             Some("2026-11-22/manual.tif"),
+            MutationOrigin::for_test(NetworkZone::OfficeLan),
         ) else {
             panic!("create manual draft failed");
         };
@@ -464,6 +497,7 @@ mod tests {
             panic!("db open failed");
         };
         let (pid, mid) = seed_catalog(&db);
+        let origin = MutationOrigin::for_test(NetworkZone::OfficeLan);
         let Ok(draft) = db.create_manual_draft(
             "coord1",
             "Coord One",
@@ -479,6 +513,7 @@ mod tests {
                 ..Default::default()
             },
             Some("2026/11/test.tif"),
+            origin,
         ) else {
             panic!("draft failed");
         };
@@ -489,12 +524,14 @@ mod tests {
             "Coord One",
             "2026/11/test.tif",
             None,
+            origin,
         ) else {
             panic!("publish failed");
         };
         let rev_after_pub = pub_detail.order.revision;
         let op = ActorScope::Operator("in01".to_string());
-        let Ok(seen) = db.mark_seen(draft.order.id, &op, 1) else {
+        let ws_origin = MutationOrigin::for_test(NetworkZone::WorkshopLan);
+        let Ok(seen) = db.mark_seen(draft.order.id, &op, 1, ws_origin) else {
             panic!("seen failed");
         };
         assert!(!seen.ignored_stale);
@@ -502,7 +539,7 @@ mod tests {
         assert!(seen.seen_at.is_some());
         assert_eq!(seen.revision, rev_after_pub);
 
-        let Ok(repeat_seen) = db.mark_seen(draft.order.id, &op, 1) else {
+        let Ok(repeat_seen) = db.mark_seen(draft.order.id, &op, 1, ws_origin) else {
             panic!("repeat seen failed");
         };
         assert!(!repeat_seen.ignored_stale);
@@ -517,10 +554,11 @@ mod tests {
             None,
             "2026-11-22/PW-2026-000001_v2_new.tif",
             "new.tif",
+            origin,
         ) else {
             panic!("replace failed");
         };
-        let Ok(stale_seen) = db.mark_seen(draft.order.id, &op, 1) else {
+        let Ok(stale_seen) = db.mark_seen(draft.order.id, &op, 1, ws_origin) else {
             panic!("stale seen should ignore silently");
         };
         assert!(stale_seen.ignored_stale);
@@ -534,6 +572,7 @@ mod tests {
             panic!("db open failed");
         };
         let (pid, mid) = seed_catalog(&db);
+        let origin = MutationOrigin::for_test(NetworkZone::OfficeLan);
         let Ok(draft) = db.create_manual_draft(
             "coord1",
             "Coord One",
@@ -549,6 +588,7 @@ mod tests {
                 ..Default::default()
             },
             Some("2026/11/test.tif"),
+            origin,
         ) else {
             panic!("draft failed");
         };
@@ -559,6 +599,7 @@ mod tests {
             "Coord One",
             "2026/11/test.tif",
             None,
+            origin,
         ) else {
             panic!("publish failed");
         };
@@ -570,6 +611,7 @@ mod tests {
             pub_order.order.revision,
             None,
             None,
+            MutationOrigin::for_test(NetworkZone::WorkshopLan),
         ) else {
             panic!("complete failed");
         };
@@ -577,11 +619,14 @@ mod tests {
             panic!("missing done_at");
         };
         let ym = vn_year_month_from_ms(done_at);
-        let Ok(snap) = db.finalize_monthly_report(&ym, "coord1", "Coord One") else {
+        let Ok(snap) =
+            db.finalize_monthly_report(&ym, "coord1", "Coord One", 0, NetworkZone::WorkshopLan)
+        else {
             panic!("finalize failed");
         };
         assert_eq!(snap.report.revision_no, 1);
         assert_eq!(snap.report.total_orders, 1);
+        assert_eq!(snap.report.network_zone, Some(NetworkZone::WorkshopLan));
         assert!(!snap.report.has_post_finalize_changes);
 
         let coord = ActorScope::Coordinator("coord1".to_string());
@@ -592,6 +637,7 @@ mod tests {
             done_order.order.revision,
             Some(ReasonCode::DataEntryCorrection),
             None,
+            MutationOrigin::for_test(NetworkZone::ExternalInternet),
         ) {
             panic!("reopen failed: {e}");
         }
@@ -599,6 +645,8 @@ mod tests {
             panic!("get monthly reports failed");
         };
         assert!(view.reports[0].has_post_finalize_changes);
+        // Post-finalize flag must preserve the report's original finalize zone.
+        assert_eq!(view.reports[0].network_zone, Some(NetworkZone::WorkshopLan));
     }
 
     #[test]
@@ -623,7 +671,7 @@ mod tests {
             let v_after: i64 = conn
                 .query_row("PRAGMA user_version;", [], |row| row.get(0))
                 .unwrap_or(-1);
-            assert_eq!(v_after, 4);
+            assert_eq!(v_after, 5);
         }
 
         let Ok(draft) = db.create_manual_draft(
@@ -634,6 +682,7 @@ mod tests {
                 ..Default::default()
             },
             None,
+            MutationOrigin::for_test(NetworkZone::OfficeLan),
         ) else {
             panic!("create draft failed");
         };
@@ -655,9 +704,80 @@ mod tests {
         }
 
         let coord = ActorScope::Coordinator("coord1".to_string());
-        let err = db.delete_draft_order(draft.order.id, &coord, "Coord One", draft.order.revision);
+        let err = db.delete_draft_order(
+            draft.order.id,
+            &coord,
+            "Coord One",
+            draft.order.revision,
+            MutationOrigin::for_test(NetworkZone::OfficeLan),
+        );
         assert!(err.is_err());
         assert!(db.list_deletion_audit_logs().unwrap_or_default().is_empty());
         assert!(db.get_order_detail(draft.order.id, &coord).is_ok());
+    }
+
+    #[test]
+    fn v4_to_v5_migration_preserves_legacy_null_and_audits_admin_noop_correctly() {
+        let Ok(raw) = Connection::open_in_memory() else {
+            panic!("raw open failed");
+        };
+        assert!(raw.execute_batch(INITIAL_SCHEMA_SQL).is_ok());
+        assert!(raw.execute_batch(DROPZONE_INBOX_MIGRATION_SQL).is_ok());
+        assert!(raw.execute_batch(DELETION_AUDIT_LOG_MIGRATION_SQL).is_ok());
+        assert!(
+            raw.execute_batch(DUPLICATE_BATCH_RECEIPTS_MIGRATION_SQL)
+                .is_ok()
+        );
+        assert!(
+            raw.execute(
+                "INSERT INTO orders (code, assignee_username, assignee_display_name, status, created_at, updated_at)
+                 VALUES ('PW-2026-000099', 'coord1', 'Coord One', 'pending', 1000, 1000)",
+                [],
+            )
+            .is_ok()
+        );
+        let Ok(db) = Db::init_connection(raw) else {
+            panic!("init_connection failed");
+        };
+        let Ok(legacy) = db.get_order_detail(1, &ActorScope::Manager("boss".to_string())) else {
+            panic!("legacy order missing");
+        };
+        assert_eq!(legacy.order.last_network_zone, None);
+
+        let (pid, mid) = seed_catalog(&db);
+        let count_before = db.list_admin_audit_logs().unwrap_or_default().len();
+        assert_eq!(count_before, 3); // create_printer, create_material, update_printer_materials
+
+        // No-op updates must not add audit rows.
+        assert!(
+            db.set_printer_materials(pid, &[mid], "boss", 0, NetworkZone::ExternalInternet)
+                .is_ok()
+        );
+        assert!(
+            db.update_printer(
+                pid,
+                Some("Taimes C8"),
+                Some(3200),
+                Some(true),
+                Some(1),
+                "boss",
+                0,
+                NetworkZone::ExternalInternet,
+            )
+            .is_ok()
+        );
+        assert!(
+            db.set_file_retention_days(7, "boss", 0, NetworkZone::ExternalInternet)
+                .is_ok()
+        );
+        assert!(
+            db.set_file_retention_days(7, "boss", 0, NetworkZone::ExternalInternet)
+                .is_ok()
+        );
+        // First set_file_retention_days(7) changes 14 -> 7, second is a no-op.
+        let logs = db.list_admin_audit_logs().unwrap_or_default();
+        assert_eq!(logs.len(), 4);
+        assert_eq!(logs[0].action_type, "update_setting");
+        assert_eq!(logs[0].network_zone, NetworkZone::ExternalInternet);
     }
 }

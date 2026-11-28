@@ -147,6 +147,60 @@ impl RoleCode {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NetworkZone {
+    OfficeLan,
+    WorkshopLan,
+    ExternalInternet,
+}
+
+impl NetworkZone {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::OfficeLan => "office_lan",
+            Self::WorkshopLan => "workshop_lan",
+            Self::ExternalInternet => "external_internet",
+        }
+    }
+
+    pub const fn display_vi(self) -> &'static str {
+        match self {
+            Self::OfficeLan => "V\u{0103}n ph\u{00f2}ng",
+            Self::WorkshopLan => "X\u{01b0}\u{1edf}ng",
+            Self::ExternalInternet => "Internet ngo\u{00e0}i",
+        }
+    }
+
+    pub fn parse(s: &str) -> Result<Self, AppError> {
+        match s {
+            "office_lan" => Ok(Self::OfficeLan),
+            "workshop_lan" => Ok(Self::WorkshopLan),
+            "external_internet" => Ok(Self::ExternalInternet),
+            _ => Err(AppError::validation(format!("invalid network_zone: {s}"))),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MutationOrigin {
+    pub session_id: i64,
+    pub zone: NetworkZone,
+}
+
+impl MutationOrigin {
+    pub const fn new(session_id: i64, zone: NetworkZone) -> Self {
+        Self { session_id, zone }
+    }
+
+    pub const fn for_test(zone: NetworkZone) -> Self {
+        Self {
+            session_id: 0,
+            zone,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ActorScope {
     Manager(String),

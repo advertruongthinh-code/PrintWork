@@ -605,6 +605,29 @@ namespace PrintWork.Core.Contracts
         public const string SettingsEndpointLimitFormat = "Settings_EndpointLimitFormat";
         public const string SettingsTlsSha256Format = "Settings_TlsSha256Format";
 
+        public const string ZoneOfficeLan = "Zone_office_lan";
+        public const string ZoneWorkshopLan = "Zone_workshop_lan";
+        public const string ZoneExternalInternet = "Zone_external_internet";
+        public const string ZoneUnknown = "Zone_unknown";
+        public const string ErrorNetworkZoneForbiddenLogin = "Err_network_zone_forbidden_login";
+        public const string ErrorNetworkZoneForbiddenWaiting = "Err_network_zone_forbidden_waiting";
+        public const string ErrorNetworkZoneForbiddenNoWorkshopRoute = "Err_network_zone_forbidden_no_workshop";
+        public const string LogoutWaitingRouteNote = "Logout_WaitingRouteNote";
+        public const string ColLastNetworkZone = "Col_LastNetworkZone";
+        public const string ColCreatedNetworkZone = "Col_CreatedNetworkZone";
+        public const string ColLastActivityNetworkZone = "Col_LastActivityNetworkZone";
+        public const string ColFinalizeNetworkZone = "Col_FinalizeNetworkZone";
+        public const string BtnColumns = "Btn_Columns";
+        public const string ColumnRequiredForQuickAdd = "Col_RequiredForQuickAdd";
+
+        public static string NetworkZoneKey(string? zone) => zone switch
+        {
+            "office_lan" => ZoneOfficeLan,
+            "workshop_lan" => ZoneWorkshopLan,
+            "external_internet" => ZoneExternalInternet,
+            _ => ZoneUnknown,
+        };
+
         public static string ErrorKey(string errorCode) => "Err_" + errorCode;
         public static string RoleKey(string roleCode) => "Role_" + roleCode;
         public static string NasStateKey(string nasState) => "Nas_" + nasState;
@@ -688,6 +711,8 @@ namespace PrintWork.Core.Contracts
                 ColReceivedDate = loc.Get(ExcelColReceivedDate),
                 ColCompletedAt = loc.Get(ExcelColCompletedAt),
                 ColNotes = loc.Get(ExcelColNotes),
+                ColNetworkZone = loc.Get(ColLastNetworkZone),
+                SummaryFinalizeZone = loc.Get(ColFinalizeNetworkZone),
             };
         }
 

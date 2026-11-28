@@ -95,7 +95,7 @@ namespace PrintWork.Desktop.Views.Tabs
             {
                 return;
             }
-            _gridPersistence ??= DataGridColumnPersistence.Attach(OfficeOrdersGrid, "office.orders", _configStore);
+            _gridPersistence ??= DataGridColumnPersistence.Attach(OfficeOrdersGrid, "office.orders", _configStore, canShowSource: () => _vm?.IsManager == true);
 
             _ordersDropHandler = new OfficeDragDropHandler(
                 OfficeDropMode.CreateDraftFromDropzone,
@@ -676,6 +676,14 @@ namespace PrintWork.Desktop.Views.Tabs
                 e.Data.GetData(DataFormats.FileDrop) is string[] files && files.Length > 0)
             {
                 await _vm.StageDropzoneLocalPathsAsync(files, isDirectoryCheck: Directory.Exists);
+            }
+        }
+
+        private void OnOfficeColumnsClick(object sender, RoutedEventArgs e)
+        {
+            if (sender is FrameworkElement anchor)
+            {
+                DataGridColumnPersistence.OpenColumnPicker(OfficeOrdersGrid, anchor);
             }
         }
 

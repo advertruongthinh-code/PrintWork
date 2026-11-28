@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -77,6 +78,94 @@ namespace InteractiveAudit
             }
 
             RunFrozenQuickAddClipAudit(assert);
+            RunWave7VisibilityAudit(tempDirectory, assert);
+        }
+
+        private static void RunWave7VisibilityAudit(string tempDirectory, Action<bool, string> assert)
+        {
+            var store = new LocalConfigStore(tempDirectory);
+            bool isManager = true;
+            var grid = new AuditGrid { AutoGenerateColumns = false };
+            var codeCol = new DataGridTextColumn { Header = "Code", Width = 110 };
+            var customerCol = new DataGridTextColumn { Header = "Customer", Width = 120 };
+            var printerCol = new DataGridTextColumn { Header = "Printer", Width = 120 };
+            var zoneCol = new DataGridTextColumn { Header = "LastNetworkZone", Width = 120 };
+            ColumnLayout.SetKey(codeCol, "Code");
+            ColumnLayout.SetKey(customerCol, "Customer");
+            ColumnLayout.SetKey(printerCol, "Printer");
+            ColumnLayout.SetKey(zoneCol, "LastNetworkZone");
+            grid.Columns.Add(codeCol);
+            grid.Columns.Add(customerCol);
+            grid.Columns.Add(printerCol);
+            grid.Columns.Add(zoneCol);
+
+            var anchor = new Button { Content = "Columns" };
+            var panel = new DockPanel();
+            DockPanel.SetDock(anchor, Dock.Top);
+            panel.Children.Add(anchor);
+            panel.Children.Add(grid);
+
+            using IDisposable persistence = DataGridColumnPersistence.Attach(grid, "office.orders", store, canShowSource: () => isManager);
+            var win = new Window { Content = panel, Width = 520, Height = 220, ShowInTaskbar = false, Left = -32000 };
+            try
+            {
+                win.Show();
+                PumpDispatcher(50);
+                assert(zoneCol.Visibility == Visibility.Visible, "Manager sees LastNetworkZone column");
+
+                // Open column picker and toggle Printer off
+                DataGridColumnPersistence.OpenColumnPicker(grid, anchor);
+                PumpDispatcher(50);
+                ContextMenu? menu = anchor.ContextMenu;
+                MenuItem? codeItem = menu?.Items.OfType<MenuItem>().FirstOrDefault(m => string.Equals(m.Header?.ToString(), "Code", StringComparison.Ordinal));
+                MenuItem? printerItem = menu?.Items.OfType<MenuItem>().FirstOrDefault(m => string.Equals(m.Header?.ToString(), "Printer", StringComparison.Ordinal));
+                assert(codeItem is not null && !codeItem.IsEnabled, "Protected Code column is disabled in column picker");
+                assert(printerItem is not null && printerItem.IsEnabled, "Printer column is toggleable in column picker");
+                if (printerItem is not null)
+                {
+                    printerItem.IsChecked = false;
+                    printerItem.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                }
+                if (menu is not null)
+                {
+                    menu.IsOpen = false;
+                }
+                PumpDispatcher(500);
+                UiPreferences prefs = store.LoadUiPreferences();
+                assert(printerCol.Visibility == Visibility.Collapsed &&
+                    prefs.ColumnLayoutSchemaVersion == 3 &&
+                    prefs.ColumnLayouts.TryGetValue("office.orders.Printer", out ColumnLayoutEntry? pEntry) &&
+                    pEntry.IsVisible == false,
+                    "Column visibility change persists with schema v3");
+
+                // Opening QuickAdd forces Customer column visible
+                customerCol.Visibility = Visibility.Collapsed;
+                InlineCreateBehavior.SetIsEnabled(grid, true);
+                InlineCreateBehavior.SetIsRowOpen(grid, true);
+                PumpDispatcher(50);
+                assert(customerCol.Visibility == Visibility.Visible, "Quick-add row forces required Customer column visible");
+
+                // Reset restores defaults on the active attached persistence
+                DataGridColumnPersistence.ResetColumns(grid, "office.orders", store);
+                PumpDispatcher(50);
+                assert(printerCol.Visibility == Visibility.Visible, "Reset restores hidden Printer column visibility");
+
+                // Non-manager hides LastNetworkZone without overwriting manager preference
+                isManager = false;
+                win.Content = null;
+                persistence.Dispose();
+                PumpDispatcher(30);
+                using (DataGridColumnPersistence.Attach(grid, "office.orders", store, canShowSource: () => isManager))
+                {
+                    win.Content = panel;
+                    PumpDispatcher(50);
+                    assert(zoneCol.Visibility == Visibility.Collapsed, "Non-manager hides LastNetworkZone column");
+                }
+            }
+            finally
+            {
+                win.Close();
+            }
         }
 
         private static void RunFrozenQuickAddClipAudit(Action<bool, string> assert)

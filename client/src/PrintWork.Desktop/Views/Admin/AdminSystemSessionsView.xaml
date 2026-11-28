@@ -127,8 +127,15 @@
                         <DataGridTextColumn views:ColumnLayout.Key="RevokedInfo"
                                             Header="{res:Loc Key=Col_RevokedInfo}"
                                             Binding="{Binding RevokedInfoText}"
-                                            Width="*"
-                                            MinWidth="120" />
+                                            Width="140" />
+                        <DataGridTextColumn views:ColumnLayout.Key="CreatedNetworkZone"
+                                            Header="{res:Loc Key=Col_CreatedNetworkZone}"
+                                            Binding="{Binding CreatedNetworkZoneLabel}"
+                                            Width="128" />
+                        <DataGridTextColumn views:ColumnLayout.Key="LastNetworkZone"
+                                            Header="{res:Loc Key=Col_LastActivityNetworkZone}"
+                                            Binding="{Binding LastNetworkZoneLabel}"
+                                            Width="172" />
                         <DataGridTemplateColumn views:ColumnLayout.Key="Action"
                                                 Width="112">
                             <DataGridTemplateColumn.CellTemplate>

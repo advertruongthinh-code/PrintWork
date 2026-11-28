@@ -13,12 +13,12 @@ use crate::auth::{
     extract_client_ip, generate_session_token, sha256_hex, validate_sam_account_name,
 };
 use crate::config::{is_safe_installer_filename, read_release_manifest};
-use crate::domain::RoleCode;
+use crate::domain::{NetworkZone, RoleCode};
 use crate::error::{AppError, ErrorCode};
 use crate::events::events_response;
 use crate::routes::{
     AppState, AuthSession, ClientPeerAddr, VerifiedDeviceId, catalogs::publish_session_revoked,
-    verify_deployment_header,
+    ensure_role_allowed, verify_deployment_header,
 };
 
 #[derive(Debug, Serialize)]
@@ -130,6 +130,7 @@ pub async fn login(
     State(state): State<AppState>,
     Extension(VerifiedDeviceId(device_id)): Extension<VerifiedDeviceId>,
     Extension(ClientPeerAddr(peer_addr)): Extension<ClientPeerAddr>,
+    Extension(network_zone): Extension<NetworkZone>,
     headers: HeaderMap,
     Json(body): Json<LoginRequest>,
 ) -> Result<Json<LoginResponse>, AppError> {
@@ -139,7 +140,7 @@ pub async fn login(
         return Err(AppError::validation("username and password are required"));
     }
 
-    let client_ip = extract_client_ip(peer_addr, &headers, &state.trusted_proxy_ips);
+    let client_ip = extract_client_ip(peer_addr, &headers, &state.trusted_proxy_ips, network_zone);
     state.rate_limiter.check_not_locked(&client_ip, &username)?;
 
     let ad_user = match state.ad_auth.authenticate(&username, &body.password).await {
@@ -158,6 +159,7 @@ pub async fn login(
     };
 
     state.rate_limiter.clear(&client_ip, &username);
+    ensure_role_allowed(ad_user.role_code, network_zone)?;
     let raw_token = generate_session_token()?;
     let token_hash = sha256_hex(raw_token.as_bytes());
     let session = state.db.create_session(
@@ -166,6 +168,7 @@ pub async fn login(
         &ad_user.display_name,
         ad_user.role_code,
         &device_id,
+        network_zone,
     )?;
 
     Ok(Json(LoginResponse {
@@ -185,7 +188,10 @@ pub async fn logout(
     State(state): State<AppState>,
     auth: AuthSession,
 ) -> Result<StatusCode, AppError> {
-    if state.db.revoke_session(auth.id, &auth.username)? {
+    if state
+        .db
+        .self_logout_session(auth.id, &auth.username, auth.network_zone)?
+    {
         publish_session_revoked(&state, auth.id);
     }
     Ok(StatusCode::OK)
@@ -229,6 +235,9 @@ pub async fn events(
     } else {
         None
     };
+    let _ = state
+        .db
+        .touch_session_network_zone(auth.id, auth.network_zone);
     Ok(events_response(
         &state.events,
         auth.id,

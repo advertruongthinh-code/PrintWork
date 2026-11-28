@@ -193,7 +193,7 @@ Giá trị `null` trong ví dụ biểu thị chưa có UUID triển khai do qu�
 ### 7.5. Hạ tầng NAS DS923+ & Cloudflare (`deploy/docker-compose.yml`)
 
 - Thêm dịch vụ `printwork-cloudflared` dưới `profiles: ["tunnel"]` sử dụng image ghim phiên bản `cloudflare/cloudflared:${CLOUDFLARED_VERSION:?CLOUDFLARED_VERSION must be pinned}` (cấm `:latest`), chạy `network_mode: host`, `restart: unless-stopped`, `mem_limit: 128m`, `pids_limit: 64`, `read_only: true`, `cap_drop: [ALL]`, `security_opt: [no-new-privileges:true]`, truyền `CLOUDFLARE_TUNNEL_TOKEN` từ `deploy/.env`, chạy lệnh `tunnel --no-autoupdate --protocol http2 run`.
-- Trên Cloudflare Tunnel trỏ ingress `pw.truongthinhads.vn` về `http://127.0.0.1:8080` (`PUBLIC_LISTEN_ADDR` trên DS923+), tạo duy nhất 1 CNAME `pw.truongthinhads.vn`; `server/src/events.rs` đã gửi SSE heartbeat `25s` (`< 30s`, `Cache-Control: no-cache`, `X-Accel-Buffering: no`) để tránh Cloudflare idle timeout `100s`.
+- Trên Cloudflare Tunnel trỏ ingress `pw.truongthinhads.vn` về `http://127.0.0.1:8080` (`PUBLIC_LISTEN_ADDR` trên DS923+; từ Wave 7 tách riêng sang `http://127.0.0.1:8081` theo `TUNNEL_LISTEN_ADDR`), tạo duy nhất 1 CNAME `pw.truongthinhads.vn`; `server/src/events.rs` đã gửi SSE heartbeat `25s` (`< 30s`, `Cache-Control: no-cache`, `X-Accel-Buffering: no`) để tránh Cloudflare idle timeout `100s`.
 
 ---
 
@@ -247,7 +247,7 @@ Giá trị `null` trong ví dụ biểu thị chưa có UUID triển khai do qu�
 
 ### Slice 6C — Cloudflare Tunnel `pw.truongthinhads.vn` trên DS923+
 - `deploy/docker-compose.yml` & `deploy/.env.example`: Thêm dịch vụ `printwork-cloudflared` (`profiles: ["tunnel"]`, `network_mode: host`, ghim mặc định `CLOUDFLARED_VERSION`, yêu cầu token khi chạy cấu hình Tunnel, `--protocol http2`, `read_only: true`, `cap_drop: [ALL]`, `security_opt`, `mem_limit: 128m`).
-- Cloudflare Tunnel / DNS: Tạo duy nhất 1 CNAME `pw.truongthinhads.vn` trỏ về `http://127.0.0.1:8080` (**bắt buộc thông báo cho owner trước khi lưu cấu hình Cloudflare**).
+- Cloudflare Tunnel / DNS: Tạo duy nhất 1 CNAME `pw.truongthinhads.vn` trỏ về `http://127.0.0.1:8080` (từ Wave 7 chuyển sang `http://127.0.0.1:8081` — `TUNNEL_LISTEN_ADDR`; **bắt buộc thông báo cho owner trước khi lưu cấu hình Cloudflare**).
 - **Kiểm chứng:** `docker compose config`, `GET https://pw.truongthinhads.vn/api/health` (`200 OK`), kiểm chứng luồng SSE/WebSocket giữ kết nối qua Tunnel `> 120s`, và xác nhận `https://www.truongthinhads.vn` trả `200 OK`.
 
 ### Slice 6D — `endpoints.json`, `tofu-pins.json`, CRUD Cài đặt, Auto-HTTPS, Split TLS & `CF-Connecting-IP`

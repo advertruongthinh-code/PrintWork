@@ -56,6 +56,8 @@ namespace PrintWork.Core.ViewModels
             RevokedInfoText = src.RevokedAt.HasValue
                 ? $"{LocalizationKeys.FormatVietnamTime(src.RevokedAt)} ({src.RevokedBy ?? "-"})"
                 : "-";
+            CreatedNetworkZoneLabel = loc.Get(LocalizationKeys.NetworkZoneKey(src.CreatedNetworkZone));
+            LastNetworkZoneLabel = loc.Get(LocalizationKeys.NetworkZoneKey(src.LastNetworkZone));
         }
 
         public SessionRecord Source { get; }
@@ -78,6 +80,8 @@ namespace PrintWork.Core.ViewModels
         }
         public string StatusText { get; }
         public string StatusTone { get; }
+        public string CreatedNetworkZoneLabel { get; }
+        public string LastNetworkZoneLabel { get; }
         public string RevokedInfoText { get; }
     }
 

@@ -184,7 +184,7 @@ namespace PrintWork.Core.Services
     {
         public double Width { get; set; }
         public int DisplayIndex { get; set; }
-        public bool IsVisible { get; set; } = true;
+        public bool? IsVisible { get; set; }
     }
 
     public sealed class RecentPerformerEntry
@@ -355,6 +355,22 @@ namespace PrintWork.Core.Services
                 prefs.RecentPerformers = prefs.RecentPerformers.GetRange(0, 30);
             }
             WriteJson(UiPrefsPath, prefs);
+        }
+
+        public UiPreferences UpdateColumnPreferences(Action<UiPreferences> mutate)
+        {
+            if (mutate is null)
+            {
+                throw new ArgumentNullException(nameof(mutate));
+            }
+            lock (_fileLock)
+            {
+                UiPreferences prefs = LoadUiPreferences();
+                mutate(prefs);
+                prefs.ColumnLayoutSchemaVersion = 3;
+                SaveUiPreferences(prefs);
+                return prefs;
+            }
         }
 
         private void NormalizeUiPreferences(UiPreferences prefs)

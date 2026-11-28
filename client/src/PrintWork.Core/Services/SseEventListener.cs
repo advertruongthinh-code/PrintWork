@@ -66,6 +66,7 @@ namespace PrintWork.Core.Services
         public event EventHandler? FallbackPollRequested;
         public event EventHandler<string>? UpgradeRequired;
         public event EventHandler? DeploymentMismatch;
+        public event EventHandler<string>? NetworkZoneRejected;
 
         public void Start()
         {
@@ -391,6 +392,23 @@ namespace PrintWork.Core.Services
                     await DelayReconnectAsync(attempt++, ct);
                     continue;
                 }
+                catch (ApiException ex) when (ApiClient.IsNetworkZoneForbidden(ex))
+                {
+                    SetState(LiveConnectionState.Disconnected);
+                    if (ct.IsCancellationRequested || !string.Equals(bearer, _apiClient.BearerToken, StringComparison.Ordinal))
+                    {
+                        break;
+                    }
+                    TrustedEndpoint? recovered = await _apiClient.RecoverFromNetworkZoneForbiddenAsync(uri, ct);
+                    if (recovered is not null)
+                    {
+                        attempt = 0;
+                        continue;
+                    }
+                    NetworkZoneRejected?.Invoke(this, ex.ServerMessage);
+                    await DelayReconnectAsync(attempt++, ct);
+                    continue;
+                }
                 catch (Exception ex)
                 {
                     _configStore.LogWarning($"Event stream error ({(useWs ? "ws" : "sse")}): {ex.GetType().Name}");
@@ -447,6 +465,23 @@ namespace PrintWork.Core.Services
             client.Timeout = Timeout.InfiniteTimeSpan;
             request.Headers.Accept.ParseAdd("text/event-stream");
             using HttpResponseMessage response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+            if (response.StatusCode == HttpStatusCode.Forbidden && response.Content is not null)
+            {
+                string body = await response.Content.ReadAsStringAsync();
+                try
+                {
+                    using var doc = System.Text.Json.JsonDocument.Parse(body);
+                    string? errorCode = doc.RootElement.TryGetProperty("error_code", out var codeEl) ? codeEl.GetString() : null;
+                    if (string.Equals(errorCode, "network_zone_forbidden", StringComparison.Ordinal))
+                    {
+                        string? message = doc.RootElement.TryGetProperty("message", out var msgEl) ? msgEl.GetString() : null;
+                        throw new ApiException(HttpStatusCode.Forbidden, "network_zone_forbidden", message ?? "Network zone forbidden");
+                    }
+                }
+                catch (System.Text.Json.JsonException)
+                {
+                }
+            }
             ThrowTerminalStatus((int)response.StatusCode);
             if (response.StatusCode is HttpStatusCode.NotAcceptable or HttpStatusCode.BadGateway ||
                 (response.StatusCode == HttpStatusCode.OK &&
@@ -580,6 +615,12 @@ namespace PrintWork.Core.Services
                 return StreamEnd.Closed;
             }
             ThrowTerminalStatus(status);
+            if (status == 403 &&
+                request.Headers.Authorization?.Parameter is string bearer &&
+                await _apiClient.ProbeAuthMeForZoneForbiddenAsync(uri, bearer, ct))
+            {
+                throw new ApiException(HttpStatusCode.Forbidden, "network_zone_forbidden", "Network zone forbidden");
+            }
             if (status is 200 or 406 or 502)
             {
                 return StreamEnd.HandshakeRejected;

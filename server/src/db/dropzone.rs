@@ -4,10 +4,12 @@ use std::collections::BTreeMap;
 
 use rusqlite::{OptionalExtension, params};
 
-use crate::domain::now_ms;
+use crate::domain::{NetworkZone, now_ms};
 use crate::error::AppError;
 
 use super::Db;
+use super::audit::insert_admin_audit_log;
+use super::sessions::touch_session_network_zone_tx;
 
 #[derive(Debug, Clone)]
 pub struct StagedDropzoneItem {
@@ -62,6 +64,8 @@ impl Db {
         rel_paths: &[String],
         actor_username: &str,
         actor_display_name: &str,
+        actor_session_id: i64,
+        zone: NetworkZone,
     ) -> Result<(Vec<String>, Vec<String>), AppError> {
         let mut conn = self.lock()?;
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
@@ -80,6 +84,19 @@ impl Db {
                 already_present.push(rel.clone());
             }
         }
+        if !added.is_empty() {
+            insert_admin_audit_log(
+                &tx,
+                actor_username,
+                "dropzone_stage",
+                "dropzone",
+                "dropzone",
+                zone,
+                Some(added.len() as i64),
+                now,
+            )?;
+            touch_session_network_zone_tx(&tx, actor_session_id, zone)?;
+        }
         tx.commit()?;
         Ok((added, already_present))
     }
@@ -87,9 +104,13 @@ impl Db {
     pub fn remove_dropzone_items(
         &self,
         rel_paths: &[String],
+        actor_username: &str,
+        actor_session_id: i64,
+        zone: NetworkZone,
     ) -> Result<(Vec<String>, Vec<String>), AppError> {
         let mut conn = self.lock()?;
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let now = now_ms();
         let mut removed = Vec::new();
         let mut skipped_attached = Vec::new();
         for rel in rel_paths {
@@ -116,6 +137,19 @@ impl Db {
             if changes > 0 {
                 removed.push(rel.clone());
             }
+        }
+        if !removed.is_empty() {
+            insert_admin_audit_log(
+                &tx,
+                actor_username,
+                "dropzone_remove",
+                "dropzone",
+                "dropzone",
+                zone,
+                Some(removed.len() as i64),
+                now,
+            )?;
+            touch_session_network_zone_tx(&tx, actor_session_id, zone)?;
         }
         tx.commit()?;
         Ok((removed, skipped_attached))

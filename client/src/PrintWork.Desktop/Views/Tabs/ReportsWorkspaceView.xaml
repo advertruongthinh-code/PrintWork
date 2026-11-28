@@ -175,7 +175,7 @@
                     <DataGridTextColumn views:ColumnLayout.Key="CreatedBy" Header="{res:Loc Key=Report_CreatedBy}" Binding="{Binding CreatedByDisplay}" Width="136" />
                     <DataGridTextColumn views:ColumnLayout.Key="TotalOrders" Header="{res:Loc Key=Report_LiveTotalOrders}" Binding="{Binding TotalOrders}" ElementStyle="{StaticResource NumericCellElementStyle}" Width="212" />
                     <DataGridTextColumn views:ColumnLayout.Key="TotalAreaM2" Header="{res:Loc Key=Report_LiveTotalArea}" Binding="{Binding TotalAreaM2Text}" ElementStyle="{StaticResource NumericCellElementStyle}" Width="150" />
-                    <DataGridTemplateColumn views:ColumnLayout.Key="Divergence" Header="{res:Loc Key=Report_DivergenceFlag}" SortMemberPath="DivergenceText" ClipboardContentBinding="{Binding DivergenceText}" Width="*" MinWidth="130">
+                    <DataGridTemplateColumn views:ColumnLayout.Key="Divergence" Header="{res:Loc Key=Report_DivergenceFlag}" SortMemberPath="DivergenceText" ClipboardContentBinding="{Binding DivergenceText}" Width="*" MinWidth="155">
                         <DataGridTemplateColumn.CellTemplate>
                             <DataTemplate>
                                 <Border Style="{StaticResource ToneChipBorderStyle}" Tag="{Binding DivergenceTone}">
@@ -184,6 +184,7 @@
                             </DataTemplate>
                         </DataGridTemplateColumn.CellTemplate>
                     </DataGridTemplateColumn>
+                    <DataGridTextColumn views:ColumnLayout.Key="NetworkZone" Header="{res:Loc Key=Col_FinalizeNetworkZone}" Binding="{Binding NetworkZoneLabel}" Width="140" />
                     <DataGridTemplateColumn views:ColumnLayout.Key="Action" Width="118">
                         <DataGridTemplateColumn.CellTemplate>
                             <DataTemplate>
@@ -237,6 +238,7 @@
                             </DataTemplate>
                         </DataGridTemplateColumn.CellTemplate>
                     </DataGridTemplateColumn>
+                    <DataGridTextColumn views:ColumnLayout.Key="LastNetworkZone" Header="{res:Loc Key=Col_LastNetworkZone}" Binding="{Binding LastNetworkZoneLabel}" Width="148" MinWidth="148" />
                 </DataGrid.Columns>
             </DataGrid>
         </Grid>

@@ -414,8 +414,16 @@ namespace PrintWork.Core.Services
             => string.Equals(left.GetLeftPart(UriPartial.Authority), right.GetLeftPart(UriPartial.Authority),
                 StringComparison.OrdinalIgnoreCase);
 
-        internal async Task<ActiveEndpointState> RefreshAsync(string? selectedId, Guid? sessionDeploymentId,
+        internal Task<ActiveEndpointState> RefreshAsync(string? selectedId, Guid? sessionDeploymentId,
             CancellationToken ct, bool requireSelected = false)
+            => RefreshCoreAsync(selectedId, sessionDeploymentId, excludedOrigin: null, ct, requireSelected);
+
+        internal Task<ActiveEndpointState> RefreshExcludingAsync(string? selectedId, Guid? sessionDeploymentId,
+            Uri excludedOrigin, CancellationToken ct)
+            => RefreshCoreAsync(selectedId, sessionDeploymentId, excludedOrigin, ct, requireSelected: false);
+
+        private async Task<ActiveEndpointState> RefreshCoreAsync(string? selectedId, Guid? sessionDeploymentId,
+            Uri? excludedOrigin, CancellationToken ct, bool requireSelected = false)
         {
             IReadOnlyList<TrustedEndpoint> catalogSnapshot;
             long generation;
@@ -426,7 +434,10 @@ namespace PrintWork.Core.Services
             }
 
             IReadOnlyList<TrustedEndpoint> endpoints = requireSelected
-                ? catalogSnapshot.Where(endpoint => endpoint.Id == selectedId).ToArray() : catalogSnapshot;
+                ? catalogSnapshot.Where(endpoint => endpoint.Id == selectedId).ToArray()
+                : excludedOrigin is not null
+                    ? catalogSnapshot.Where(endpoint => !SameOrigin(endpoint.Origin, excludedOrigin)).ToArray()
+                    : catalogSnapshot;
             TrustedEndpoint? requested = endpoints.FirstOrDefault(endpoint => endpoint.Id == selectedId);
             Guid? deployment = sessionDeploymentId ?? requested?.ExpectedDeploymentId ??
                 endpoints.FirstOrDefault(endpoint => endpoint.ExpectedDeploymentId != Guid.Empty)?.ExpectedDeploymentId;
@@ -538,6 +549,22 @@ namespace PrintWork.Core.Services
                 Volatile.Write(ref _state, new ActiveEndpointState(null, state.ActiveUpdateEndpoint, state.Probes));
             }
             ActiveTransportChanged?.Invoke(this, EventArgs.Empty);
+        }
+
+        internal void PinDataEndpoint(TrustedEndpoint endpoint)
+        {
+            bool changed;
+            lock (_stateLock)
+            {
+                ++_generation;
+                ActiveEndpointState state = State;
+                changed = !ReferenceEquals(state.ActiveDataEndpoint, endpoint);
+                Volatile.Write(ref _state, new ActiveEndpointState(endpoint, state.ActiveUpdateEndpoint, state.Probes));
+            }
+            if (changed)
+            {
+                ActiveTransportChanged?.Invoke(this, EventArgs.Empty);
+            }
         }
 
         private async Task<EndpointProbeResult> ProbeAsync(TrustedEndpoint endpoint, CancellationToken ct)

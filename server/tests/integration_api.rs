@@ -20,7 +20,7 @@ use tower::ServiceExt;
 use printwork_server::auth::{AdAuthenticator, AdUser, LoginRateLimiter};
 use printwork_server::db::Db;
 use printwork_server::domain::{
-    NasState, RoleCode, now_ms, vn_date_from_ms, vn_year_month_from_ms,
+    NasState, NetworkZone, RoleCode, now_ms, vn_date_from_ms, vn_year_month_from_ms,
 };
 use printwork_server::error::ErrorCode;
 use printwork_server::events::{AlertKind, EventHub, ServerEventType, should_deliver};
@@ -180,6 +180,7 @@ struct TestHarness {
     workshop_probe: Arc<MockWorkshopProbe>,
     events: EventHub,
     deployment_id: uuid::Uuid,
+    state: AppState,
     router: Router,
 }
 
@@ -189,6 +190,200 @@ struct CallOpts<'a> {
     device_id: Option<&'a str>,
     peer_ip: Option<&'a str>,
     x_real_ip: Option<&'a str>,
+}
+
+#[tokio::test]
+async fn listener_zone_applies_role_policy_to_login_rest_and_events() {
+    let harness = TestHarness::new(0);
+    let operator = harness.login("in01").await;
+    for zone in [
+        NetworkZone::OfficeLan,
+        NetworkZone::WorkshopLan,
+        NetworkZone::ExternalInternet,
+    ] {
+        let router = build_router(harness.state.clone(), zone, None);
+        for username in ["boss", "coord1", "in01"] {
+            let request = must(
+                Request::post("/api/auth/login")
+                    .header("X-PrintWork-Client-Version", "1.0.0")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        json!({"username": username, "password": "secret"}).to_string(),
+                    )),
+                "build login request",
+            );
+            let response = must(router.clone().oneshot(request).await, "login");
+            let allowed = username != "in01" || zone == NetworkZone::WorkshopLan;
+            assert_eq!(
+                response.status(),
+                if allowed {
+                    StatusCode::OK
+                } else {
+                    StatusCode::FORBIDDEN
+                }
+            );
+        }
+        for path in ["/api/auth/me", "/api/events"] {
+            let request = must(
+                Request::get(path)
+                    .header("X-PrintWork-Client-Version", "1.0.0")
+                    .header("X-PrintWork-Device-Id", "PC-TEST-01")
+                    .header(header::AUTHORIZATION, format!("Bearer {operator}"))
+                    .body(Body::empty()),
+                "build authenticated request",
+            );
+            let response = must(
+                router.clone().oneshot(request).await,
+                "authenticated request",
+            );
+            if zone == NetworkZone::WorkshopLan {
+                assert_eq!(response.status(), StatusCode::OK);
+            } else {
+                assert_eq!(response.status(), StatusCode::FORBIDDEN);
+                let body = must(response.into_body().collect().await, "read rejection").to_bytes();
+                assert!(String::from_utf8_lossy(&body).contains("network_zone_forbidden"));
+            }
+        }
+    }
+    let workshop = build_router(
+        harness.state.clone(),
+        NetworkZone::WorkshopLan,
+        Some(IpAddr::from([100, 111, 97, 82])),
+    );
+    let mut request = must(Request::get("/api/health").body(Body::empty()), "health");
+    request
+        .extensions_mut()
+        .insert(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 3000))));
+    assert_eq!(
+        must(workshop.oneshot(request).await, "health").status(),
+        StatusCode::FORBIDDEN
+    );
+}
+
+#[tokio::test]
+async fn wave7a_multi_listener_zone_peer_ws_and_precedence() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    async fn send_http(addr: SocketAddr, raw_req: &str) -> String {
+        let mut stream = must(tokio::net::TcpStream::connect(addr).await, "connect tcp");
+        must(stream.write_all(raw_req.as_bytes()).await, "write tcp");
+        let mut buf = Vec::new();
+        must(stream.read_to_end(&mut buf).await, "read tcp");
+        String::from_utf8_lossy(&buf).into_owned()
+    }
+
+    let harness = TestHarness::new(0);
+    let operator = harness.login("in01").await;
+
+    let office_listener = must(
+        tokio::net::TcpListener::bind("127.0.0.1:0").await,
+        "bind office",
+    );
+    let workshop_listener = must(
+        tokio::net::TcpListener::bind("127.0.0.1:0").await,
+        "bind workshop",
+    );
+    let tunnel_listener = must(
+        tokio::net::TcpListener::bind("127.0.0.1:0").await,
+        "bind tunnel",
+    );
+
+    let office_addr = must(office_listener.local_addr(), "office addr");
+    let workshop_addr = must(workshop_listener.local_addr(), "workshop addr");
+    let tunnel_addr = must(tunnel_listener.local_addr(), "tunnel addr");
+
+    let office_router = build_router(harness.state.clone(), NetworkZone::OfficeLan, None);
+    let workshop_router = build_router(
+        harness.state.clone(),
+        NetworkZone::WorkshopLan,
+        Some(IpAddr::from([127, 0, 0, 1])),
+    );
+    let tunnel_router = build_router(harness.state.clone(), NetworkZone::ExternalInternet, None);
+
+    let h1 = tokio::spawn(async move {
+        let _ = axum::serve(
+            office_listener,
+            office_router.into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .await;
+    });
+    let h2 = tokio::spawn(async move {
+        let _ = axum::serve(
+            workshop_listener,
+            workshop_router.into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .await;
+    });
+    let h3 = tokio::spawn(async move {
+        let _ = axum::serve(
+            tunnel_listener,
+            tunnel_router.into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .await;
+    });
+
+    // Spoofed headers cannot turn office/tunnel into workshop_lan.
+    for addr in [office_addr, tunnel_addr] {
+        let req = format!(
+            "GET /api/auth/me HTTP/1.1\r\nHost: 192.168.1.10:8443\r\nX-PrintWork-Client-Version: 1.0.0\r\nX-PrintWork-Device-Id: PC-TEST-01\r\nAuthorization: Bearer {operator}\r\nX-Forwarded-For: 192.168.1.55\r\nCF-Connecting-IP: 192.168.1.55\r\nConnection: close\r\n\r\n"
+        );
+        let resp = send_http(addr, &req).await;
+        assert!(
+            resp.starts_with("HTTP/1.1 403"),
+            "expected 403, got: {resp}"
+        );
+        assert!(resp.contains("network_zone_forbidden"));
+    }
+
+    // Allowed peer on workshop listener succeeds.
+    let ws_ok_req = format!(
+        "GET /api/auth/me HTTP/1.1\r\nHost: 127.0.0.1\r\nX-PrintWork-Client-Version: 1.0.0\r\nX-PrintWork-Device-Id: PC-TEST-01\r\nAuthorization: Bearer {operator}\r\nConnection: close\r\n\r\n"
+    );
+    let ws_ok = send_http(workshop_addr, &ws_ok_req).await;
+    assert!(
+        ws_ok.starts_with("HTTP/1.1 200"),
+        "expected 200, got: {ws_ok}"
+    );
+
+    // 426 and 401 take precedence over 403 network_zone_forbidden on office listener.
+    let old_ver_req = format!(
+        "GET /api/auth/me HTTP/1.1\r\nHost: 127.0.0.1\r\nX-PrintWork-Client-Version: 0.1.0\r\nX-PrintWork-Device-Id: PC-TEST-01\r\nAuthorization: Bearer {operator}\r\nConnection: close\r\n\r\n"
+    );
+    let old_ver = send_http(office_addr, &old_ver_req).await;
+    assert!(
+        old_ver.starts_with("HTTP/1.1 426"),
+        "expected 426, got: {old_ver}"
+    );
+
+    let bad_tok_req = "GET /api/auth/me HTTP/1.1\r\nHost: 127.0.0.1\r\nX-PrintWork-Client-Version: 1.0.0\r\nX-PrintWork-Device-Id: PC-TEST-01\r\nAuthorization: Bearer invalid-token\r\nConnection: close\r\n\r\n";
+    let bad_tok = send_http(office_addr, bad_tok_req).await;
+    assert!(
+        bad_tok.starts_with("HTTP/1.1 401"),
+        "expected 401, got: {bad_tok}"
+    );
+
+    // WebSocket handshake on /api/events rejects operator on office listener with 403 network_zone_forbidden.
+    let ws_router = build_router(harness.state.clone(), NetworkZone::OfficeLan, None);
+    let ws_req = must(
+        Request::get("/api/events")
+            .header("X-PrintWork-Client-Version", "1.0.0")
+            .header("X-PrintWork-Device-Id", "PC-TEST-01")
+            .header(header::AUTHORIZATION, format!("Bearer {operator}"))
+            .header(header::CONNECTION, "Upgrade")
+            .header(header::UPGRADE, "websocket")
+            .header("Sec-WebSocket-Version", "13")
+            .header("Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ==")
+            .body(Body::empty()),
+        "ws req",
+    );
+    let ws_resp = must(ws_router.oneshot(ws_req).await, "ws oneshot");
+    assert_eq!(ws_resp.status(), StatusCode::FORBIDDEN);
+    let ws_body = must(ws_resp.into_body().collect().await, "ws body").to_bytes();
+    assert!(String::from_utf8_lossy(&ws_body).contains("network_zone_forbidden"));
+
+    h1.abort();
+    h2.abort();
+    h3.abort();
 }
 
 impl<'a> CallOpts<'a> {
@@ -255,7 +450,7 @@ impl TestHarness {
                 IpAddr::V4(Ipv4Addr::new(100, 111, 97, 82)),
             ]),
         };
-        let router = build_router(state);
+        let router = build_router(state.clone(), NetworkZone::WorkshopLan, None);
 
         Self {
             _root: root,
@@ -270,6 +465,7 @@ impl TestHarness {
             workshop_probe,
             events,
             deployment_id,
+            state,
             router,
         }
     }
@@ -314,12 +510,55 @@ impl TestHarness {
     }
 
     fn seed_catalogs(&self) -> (i64, i64, i64, i64) {
-        let p1 = must(self.db.create_printer("TAIMES", "Taimes C8", 3200, 1), "p1");
-        let p2 = must(self.db.create_printer("WIT", "WitColor", 1600, 2), "p2");
-        let m1 = must(self.db.create_material("Hiflex 3.2m", 1), "m1");
-        let m2 = must(self.db.create_material("PP Backlit", 2), "m2");
-        must(self.db.set_printer_materials(p1.id, &[m1.id, m2.id]), "pm1");
-        must(self.db.set_printer_materials(p2.id, &[m2.id]), "pm2");
+        let p1 = must(
+            self.db.create_printer(
+                "TAIMES",
+                "Taimes C8",
+                3200,
+                1,
+                "boss",
+                0,
+                NetworkZone::OfficeLan,
+            ),
+            "p1",
+        );
+        let p2 = must(
+            self.db.create_printer(
+                "WIT",
+                "WitColor",
+                1600,
+                2,
+                "boss",
+                0,
+                NetworkZone::OfficeLan,
+            ),
+            "p2",
+        );
+        let m1 = must(
+            self.db
+                .create_material("Hiflex 3.2m", 1, "boss", 0, NetworkZone::OfficeLan),
+            "m1",
+        );
+        let m2 = must(
+            self.db
+                .create_material("PP Backlit", 2, "boss", 0, NetworkZone::OfficeLan),
+            "m2",
+        );
+        must(
+            self.db.set_printer_materials(
+                p1.id,
+                &[m1.id, m2.id],
+                "boss",
+                0,
+                NetworkZone::OfficeLan,
+            ),
+            "pm1",
+        );
+        must(
+            self.db
+                .set_printer_materials(p2.id, &[m2.id], "boss", 0, NetworkZone::OfficeLan),
+            "pm2",
+        );
         (p1.id, p2.id, m1.id, m2.id)
     }
 
@@ -2432,12 +2671,29 @@ async fn wave2_post_process_ids_embedded_and_delete_draft_v0() {
     let in01 = h.login("in01").await;
 
     let printer = must(
-        h.db.create_printer("TAIMES", "Taimes C8", 3200, 1),
+        h.db.create_printer(
+            "TAIMES",
+            "Taimes C8",
+            3200,
+            1,
+            "boss",
+            0,
+            NetworkZone::OfficeLan,
+        ),
         "create printer",
     );
-    let material = must(h.db.create_material("Hiflex 3.2m", 1), "create material");
+    let material = must(
+        h.db.create_material("Hiflex 3.2m", 1, "boss", 0, NetworkZone::OfficeLan),
+        "create material",
+    );
     must(
-        h.db.set_printer_materials(printer.id, &[material.id]),
+        h.db.set_printer_materials(
+            printer.id,
+            &[material.id],
+            "boss",
+            0,
+            NetworkZone::OfficeLan,
+        ),
         "link printer material",
     );
 
@@ -2789,7 +3045,7 @@ async fn wave3_thumbnails_routes_cache_eviction_and_batch_100_limit() {
         ad_realm: "FIXTURE.LOCAL".to_string(),
         trusted_proxy_ips: Arc::new(vec![IpAddr::V4(Ipv4Addr::LOCALHOST)]),
     };
-    let router = build_router(state);
+    let router = build_router(state.clone(), NetworkZone::WorkshopLan, None);
 
     let h = TestHarness {
         _root: root,
@@ -2804,6 +3060,7 @@ async fn wave3_thumbnails_routes_cache_eviction_and_batch_100_limit() {
         workshop_probe: Arc::new(MockWorkshopProbe::new()),
         events,
         deployment_id: uuid::Uuid::from_u128(1),
+        state,
         router,
     };
 
@@ -3061,8 +3318,14 @@ async fn wave3_thumbnails_routes_cache_eviction_and_batch_100_limit() {
 async fn wave5_deployment_identity_batch_apis_and_alert_catchup() {
     let h = TestHarness::new(0);
     let (p1, p2, m1, m2) = h.seed_catalogs();
-    let pp1 = must(h.db.create_post_process("Can mang", 1), "pp1");
-    let pp2 = must(h.db.create_post_process("Cat thanh pham", 2), "pp2");
+    let pp1 = must(
+        h.db.create_post_process("Can mang", 1, "boss", 0, NetworkZone::OfficeLan),
+        "pp1",
+    );
+    let pp2 = must(
+        h.db.create_post_process("Cat thanh pham", 2, "boss", 0, NetworkZone::OfficeLan),
+        "pp2",
+    );
     let boss = h.login("boss").await;
     let coord = h.login("coord1").await;
     let in01 = h.login("in01").await;
@@ -3692,4 +3955,180 @@ async fn wave5_deployment_identity_batch_apis_and_alert_catchup() {
         .await;
     assert_eq!(st_br2, StatusCode::OK);
     assert_eq!(br2_json["succeeded"][0]["outcome"], "already_revoked");
+}
+
+#[tokio::test]
+async fn wave7c_network_zone_persistence_audit_and_role_projection() {
+    use std::io::Read;
+
+    let h = TestHarness::new(0);
+    let (printer_id, _, material_id, _) = h.seed_catalogs();
+    let office = build_router(h.state.clone(), NetworkZone::OfficeLan, None);
+    let workshop = build_router(h.state.clone(), NetworkZone::WorkshopLan, None);
+    let tunnel = build_router(h.state.clone(), NetworkZone::ExternalInternet, None);
+
+    // Manager logs in on OfficeLan.
+    let login_req = must(
+        Request::post("/api/auth/login")
+            .header("X-PrintWork-Client-Version", "1.0.0")
+            .header("X-PrintWork-Device-Id", "PC-MGR-01")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(r#"{"username":"boss","password":"secret"}"#)),
+        "mgr login req",
+    );
+    let login_resp = must(office.clone().oneshot(login_req).await, "mgr login");
+    assert_eq!(login_resp.status(), StatusCode::OK);
+    let login_bytes = must(login_resp.into_body().collect().await, "mgr login body").to_bytes();
+    let login_json: Value = must(serde_json::from_slice(&login_bytes), "parse login");
+    let boss = must_some(login_json["token"].as_str(), "boss token").to_string();
+
+    let coord = h.login("coord1").await;
+    let in01 = h.login("in01").await;
+
+    // Manager creates & publishes an order on ExternalInternet.
+    let manual_rel = "2026-11-28/manual_w7c.tif";
+    let manual_disk = h.sanxuat_dir.join(manual_rel);
+    if let Some(parent) = manual_disk.parent() {
+        must(std::fs::create_dir_all(parent), "mkdir manual");
+    }
+    must(std::fs::write(&manual_disk, b"TIFDATA"), "write manual");
+    let create_req = must(
+        Request::post("/api/orders")
+            .header("X-PrintWork-Client-Version", "1.0.0")
+            .header("X-PrintWork-Device-Id", "PC-MGR-01")
+            .header(header::AUTHORIZATION, format!("Bearer {boss}"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                json!({
+                    "customer_name": "Khach W7C",
+                    "performer_username": "in01",
+                    "received_date": "2026-11-28",
+                    "printer_id": printer_id,
+                    "material_id": material_id,
+                    "width_mm": 1000,
+                    "height_mm": 1000,
+                    "quantity": 1,
+                    "file_rel_path": manual_rel
+                })
+                .to_string(),
+            )),
+        "create req",
+    );
+    let create_resp = must(tunnel.clone().oneshot(create_req).await, "create");
+    assert_eq!(create_resp.status(), StatusCode::CREATED);
+    let create_bytes = must(create_resp.into_body().collect().await, "create body").to_bytes();
+    let create_json: Value = must(serde_json::from_slice(&create_bytes), "parse create");
+    let order_id = must_some(create_json["order"]["id"].as_i64(), "order id");
+    assert_eq!(
+        create_json["order"]["last_network_zone"],
+        "external_internet"
+    );
+
+    // Session created_network_zone stays office_lan while last_network_zone is external_internet.
+    let sessions = must(h.db.list_sessions(), "list_sessions");
+    let mgr_sess = must_some(
+        sessions.iter().find(|s| s.username == "boss"),
+        "boss session",
+    );
+    assert_eq!(mgr_sess.created_network_zone, Some(NetworkZone::OfficeLan));
+    assert_eq!(
+        mgr_sess.last_network_zone,
+        Some(NetworkZone::ExternalInternet)
+    );
+
+    // Coordinator reading the same order must not see any network_zone keys.
+    let coord_get = must(
+        Request::get(format!("/api/orders/{order_id}"))
+            .header("X-PrintWork-Client-Version", "1.0.0")
+            .header("X-PrintWork-Device-Id", "PC-TEST-01")
+            .header(header::AUTHORIZATION, format!("Bearer {coord}"))
+            .body(Body::empty()),
+        "coord get",
+    );
+    let coord_resp = must(office.clone().oneshot(coord_get).await, "coord resp");
+    assert_eq!(coord_resp.status(), StatusCode::OK);
+    let coord_bytes = must(coord_resp.into_body().collect().await, "coord body").to_bytes();
+    let coord_str = String::from_utf8_lossy(&coord_bytes);
+    assert!(!coord_str.contains("network_zone"));
+
+    // Publish + complete order on workshop, then export XLSX as manager vs coordinator.
+    let pub_req = must(
+        Request::post(format!("/api/orders/{order_id}/publish"))
+            .header("X-PrintWork-Client-Version", "1.0.0")
+            .header("X-PrintWork-Device-Id", "PC-MGR-01")
+            .header(header::AUTHORIZATION, format!("Bearer {boss}"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(json!({"expected_revision": 1}).to_string())),
+        "pub req",
+    );
+    assert_eq!(
+        must(office.clone().oneshot(pub_req).await, "pub").status(),
+        StatusCode::OK
+    );
+    let done_req = must(
+        Request::post(format!("/api/orders/{order_id}/complete"))
+            .header("X-PrintWork-Client-Version", "1.0.0")
+            .header("X-PrintWork-Device-Id", "PC-TEST-01")
+            .header(header::AUTHORIZATION, format!("Bearer {in01}"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(json!({"expected_revision": 2}).to_string())),
+        "done req",
+    );
+    assert_eq!(
+        must(workshop.clone().oneshot(done_req).await, "done").status(),
+        StatusCode::OK
+    );
+
+    let mgr_xlsx_req = must(
+        Request::post("/api/exports/xlsx")
+            .header("X-PrintWork-Client-Version", "1.0.0")
+            .header("X-PrintWork-Device-Id", "PC-MGR-01")
+            .header(header::AUTHORIZATION, format!("Bearer {boss}"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                r#"{"labels":{"col_network_zone":"NguonThaoTacCuoi"}}"#,
+            )),
+        "mgr xlsx req",
+    );
+    let mgr_xlsx_resp = must(office.clone().oneshot(mgr_xlsx_req).await, "mgr xlsx");
+    assert_eq!(mgr_xlsx_resp.status(), StatusCode::OK);
+    let mgr_xlsx_bytes =
+        must(mgr_xlsx_resp.into_body().collect().await, "mgr xlsx bytes").to_bytes();
+    let mut mgr_zip = must(
+        zip::ZipArchive::new(std::io::Cursor::new(mgr_xlsx_bytes)),
+        "mgr zip",
+    );
+    let mut mgr_shared = String::new();
+    let _ =
+        must(mgr_zip.by_name("xl/sharedStrings.xml"), "mgr shared").read_to_string(&mut mgr_shared);
+    assert!(mgr_shared.contains("NguonThaoTacCuoi"));
+    assert!(mgr_shared.contains("X\u{01b0}\u{1edf}ng"));
+
+    let coord_xlsx_req = must(
+        Request::post("/api/exports/xlsx")
+            .header("X-PrintWork-Client-Version", "1.0.0")
+            .header("X-PrintWork-Device-Id", "PC-TEST-01")
+            .header(header::AUTHORIZATION, format!("Bearer {coord}"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                r#"{"labels":{"col_network_zone":"NguonThaoTacCuoi"}}"#,
+            )),
+        "coord xlsx req",
+    );
+    let coord_xlsx_resp = must(office.clone().oneshot(coord_xlsx_req).await, "coord xlsx");
+    assert_eq!(coord_xlsx_resp.status(), StatusCode::OK);
+    let coord_xlsx_bytes = must(
+        coord_xlsx_resp.into_body().collect().await,
+        "coord xlsx bytes",
+    )
+    .to_bytes();
+    let mut coord_zip = must(
+        zip::ZipArchive::new(std::io::Cursor::new(coord_xlsx_bytes)),
+        "coord zip",
+    );
+    let mut coord_shared = String::new();
+    let _ = must(coord_zip.by_name("xl/sharedStrings.xml"), "coord shared")
+        .read_to_string(&mut coord_shared);
+    assert!(!coord_shared.contains("NguonThaoTacCuoi"));
+    assert!(!coord_shared.contains("X\u{01b0}\u{1edf}ng"));
 }

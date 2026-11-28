@@ -5,9 +5,11 @@ use std::collections::HashSet;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
-use crate::domain::{Mm, now_ms};
+use crate::domain::{Mm, NetworkZone, now_ms};
 use crate::error::{AppError, ErrorCode};
 
+use super::audit::insert_admin_audit_log;
+use super::sessions::touch_session_network_zone_tx;
 use super::{Db, is_unique_violation};
 
 const DEFAULT_RETENTION_DAYS: i64 = 14;
@@ -34,42 +36,82 @@ pub struct SimpleCatalogRecord {
 
 impl Db {
     pub fn get_file_retention_days(&self) -> Result<i64, AppError> {
+        Ok(self.get_file_retention_setting()?.0)
+    }
+
+    pub fn get_file_retention_setting(&self) -> Result<(i64, Option<NetworkZone>), AppError> {
         let conn = self.lock()?;
-        let raw: Option<String> = conn
+        let row: Option<(String, Option<String>)> = conn
             .query_row(
-                "SELECT value FROM app_settings WHERE key = 'file_retention_days'",
+                "SELECT value, network_zone FROM app_settings WHERE key = 'file_retention_days'",
                 [],
-                |row| row.get(0),
+                |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .optional()?;
-        let days = raw
-            .and_then(|s| s.parse::<i64>().ok())
-            .unwrap_or(DEFAULT_RETENTION_DAYS);
-        Ok(days.clamp(0, 365))
+        let (days, zone) = match row {
+            Some((raw, zone_str)) => (
+                raw.parse::<i64>().unwrap_or(DEFAULT_RETENTION_DAYS),
+                zone_str.as_deref().and_then(|s| NetworkZone::parse(s).ok()),
+            ),
+            None => (DEFAULT_RETENTION_DAYS, None),
+        };
+        Ok((days.clamp(0, 365), zone))
     }
 
     pub fn set_file_retention_days(
         &self,
         days: i64,
         actor_username: &str,
-    ) -> Result<i64, AppError> {
+        actor_session_id: i64,
+        zone: NetworkZone,
+    ) -> Result<(i64, Option<NetworkZone>), AppError> {
         if !(0..=365).contains(&days) {
             return Err(AppError::validation(
                 "file_retention_days must be within 0..=365",
             ));
         }
         let now = now_ms();
-        let conn = self.lock()?;
-        conn.execute(
-            "INSERT INTO app_settings (key, value, updated_at, updated_by_username)
-             VALUES ('file_retention_days', ?1, ?2, ?3)
+        let mut conn = self.lock()?;
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let existing: Option<(String, Option<String>)> = tx
+            .query_row(
+                "SELECT value, network_zone FROM app_settings WHERE key = 'file_retention_days'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        let val_str = days.to_string();
+        if let Some((cur_val, cur_zone)) = existing
+            && cur_val == val_str
+        {
+            return Ok((
+                days,
+                cur_zone.as_deref().and_then(|s| NetworkZone::parse(s).ok()),
+            ));
+        }
+        tx.execute(
+            "INSERT INTO app_settings (key, value, updated_at, updated_by_username, network_zone)
+             VALUES ('file_retention_days', ?1, ?2, ?3, ?4)
              ON CONFLICT(key) DO UPDATE SET
                value = excluded.value,
                updated_at = excluded.updated_at,
-               updated_by_username = excluded.updated_by_username",
-            params![days.to_string(), now, actor_username],
+               updated_by_username = excluded.updated_by_username,
+               network_zone = excluded.network_zone",
+            params![val_str, now, actor_username, zone.as_str()],
         )?;
-        Ok(days)
+        insert_admin_audit_log(
+            &tx,
+            actor_username,
+            "update_setting",
+            "app_setting",
+            "file_retention_days",
+            zone,
+            None,
+            now,
+        )?;
+        touch_session_network_zone_tx(&tx, actor_session_id, zone)?;
+        tx.commit()?;
+        Ok((days, Some(zone)))
     }
 
     pub fn list_printers(&self) -> Result<Vec<PrinterRecord>, AppError> {
@@ -84,12 +126,16 @@ impl Db {
         Ok(rows)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn create_printer(
         &self,
         code: &str,
         name: &str,
         max_width_mm: u32,
         sort_order: i64,
+        actor_username: &str,
+        actor_session_id: i64,
+        zone: NetworkZone,
     ) -> Result<PrinterRecord, AppError> {
         let code = code.trim();
         let name = name.trim();
@@ -101,8 +147,9 @@ impl Db {
         }
         let max_w = Mm::printer_max_width(max_width_mm)?;
         let now = now_ms();
-        let conn = self.lock()?;
-        if let Err(e) = conn.execute(
+        let mut conn = self.lock()?;
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        if let Err(e) = tx.execute(
             "INSERT INTO printers (code, name, max_width_mm, active, sort_order, created_at)
              VALUES (?1, ?2, ?3, 1, ?4, ?5)",
             params![code, name, max_w.get() as i64, sort_order, now],
@@ -112,15 +159,28 @@ impl Db {
             }
             return Err(e.into());
         }
-        let id = conn.last_insert_rowid();
-        conn.query_row(
+        let id = tx.last_insert_rowid();
+        insert_admin_audit_log(
+            &tx,
+            actor_username,
+            "create_catalog",
+            "printer",
+            &id.to_string(),
+            zone,
+            None,
+            now,
+        )?;
+        touch_session_network_zone_tx(&tx, actor_session_id, zone)?;
+        let record = tx.query_row(
             "SELECT id, code, name, max_width_mm, active, sort_order, created_at FROM printers WHERE id = ?1",
             params![id],
             map_printer_row,
-        )
-        .map_err(Into::into)
+        )?;
+        tx.commit()?;
+        Ok(record)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn update_printer(
         &self,
         id: i64,
@@ -128,9 +188,13 @@ impl Db {
         max_width_mm: Option<u32>,
         active: Option<bool>,
         sort_order: Option<i64>,
+        actor_username: &str,
+        actor_session_id: i64,
+        zone: NetworkZone,
     ) -> Result<PrinterRecord, AppError> {
-        let conn = self.lock()?;
-        let existing: Option<PrinterRecord> = conn
+        let mut conn = self.lock()?;
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let existing: Option<PrinterRecord> = tx
             .query_row(
                 "SELECT id, code, name, max_width_mm, active, sort_order, created_at FROM printers WHERE id = ?1",
                 params![id],
@@ -151,7 +215,7 @@ impl Db {
                 }
                 t.to_string()
             }
-            None => cur.name,
+            None => cur.name.clone(),
         };
         let next_w = match max_width_mm {
             Some(w) => Mm::printer_max_width(w)?.get() as i64,
@@ -159,16 +223,35 @@ impl Db {
         };
         let next_active = active.unwrap_or(cur.active);
         let next_sort = sort_order.unwrap_or(cur.sort_order);
-        conn.execute(
+        if next_name == cur.name
+            && next_w == cur.max_width_mm
+            && next_active == cur.active
+            && next_sort == cur.sort_order
+        {
+            return Ok(cur);
+        }
+        tx.execute(
             "UPDATE printers SET name = ?1, max_width_mm = ?2, active = ?3, sort_order = ?4 WHERE id = ?5",
             params![next_name, next_w, i64::from(next_active), next_sort, id],
         )?;
-        conn.query_row(
+        insert_admin_audit_log(
+            &tx,
+            actor_username,
+            "update_catalog",
+            "printer",
+            &id.to_string(),
+            zone,
+            None,
+            now_ms(),
+        )?;
+        touch_session_network_zone_tx(&tx, actor_session_id, zone)?;
+        let record = tx.query_row(
             "SELECT id, code, name, max_width_mm, active, sort_order, created_at FROM printers WHERE id = ?1",
             params![id],
             map_printer_row,
-        )
-        .map_err(Into::into)
+        )?;
+        tx.commit()?;
+        Ok(record)
     }
 
     pub fn list_materials(&self) -> Result<Vec<SimpleCatalogRecord>, AppError> {
@@ -186,20 +269,53 @@ impl Db {
         &self,
         name: &str,
         sort_order: i64,
+        actor_username: &str,
+        actor_session_id: i64,
+        zone: NetworkZone,
     ) -> Result<SimpleCatalogRecord, AppError> {
-        let conn = self.lock()?;
-        create_simple_catalog(&conn, "materials", name, sort_order)
+        let mut conn = self.lock()?;
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let rec = create_simple_catalog(
+            &tx,
+            "materials",
+            "material",
+            name,
+            sort_order,
+            actor_username,
+            actor_session_id,
+            zone,
+        )?;
+        tx.commit()?;
+        Ok(rec)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn update_material(
         &self,
         id: i64,
         name: Option<&str>,
         active: Option<bool>,
         sort_order: Option<i64>,
+        actor_username: &str,
+        actor_session_id: i64,
+        zone: NetworkZone,
     ) -> Result<SimpleCatalogRecord, AppError> {
-        let conn = self.lock()?;
-        update_simple_catalog(&conn, "materials", id, name, active, sort_order)
+        let mut conn = self.lock()?;
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let rec = update_simple_catalog(
+            &tx,
+            "materials",
+            "material",
+            id,
+            name,
+            active,
+            sort_order,
+            actor_username,
+            actor_session_id,
+            zone,
+        )?;
+        tx.commit()?;
+        Ok(rec)
     }
 
     pub fn list_post_processes(&self) -> Result<Vec<SimpleCatalogRecord>, AppError> {
@@ -217,20 +333,53 @@ impl Db {
         &self,
         name: &str,
         sort_order: i64,
+        actor_username: &str,
+        actor_session_id: i64,
+        zone: NetworkZone,
     ) -> Result<SimpleCatalogRecord, AppError> {
-        let conn = self.lock()?;
-        create_simple_catalog(&conn, "post_processes", name, sort_order)
+        let mut conn = self.lock()?;
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let rec = create_simple_catalog(
+            &tx,
+            "post_processes",
+            "post_process",
+            name,
+            sort_order,
+            actor_username,
+            actor_session_id,
+            zone,
+        )?;
+        tx.commit()?;
+        Ok(rec)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn update_post_process(
         &self,
         id: i64,
         name: Option<&str>,
         active: Option<bool>,
         sort_order: Option<i64>,
+        actor_username: &str,
+        actor_session_id: i64,
+        zone: NetworkZone,
     ) -> Result<SimpleCatalogRecord, AppError> {
-        let conn = self.lock()?;
-        update_simple_catalog(&conn, "post_processes", id, name, active, sort_order)
+        let mut conn = self.lock()?;
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let rec = update_simple_catalog(
+            &tx,
+            "post_processes",
+            "post_process",
+            id,
+            name,
+            active,
+            sort_order,
+            actor_username,
+            actor_session_id,
+            zone,
+        )?;
+        tx.commit()?;
+        Ok(rec)
     }
 
     pub fn get_printer_materials(&self, printer_id: i64) -> Result<Vec<i64>, AppError> {
@@ -249,17 +398,28 @@ impl Db {
         &self,
         printer_id: i64,
         material_ids: &[i64],
+        actor_username: &str,
+        actor_session_id: i64,
+        zone: NetworkZone,
     ) -> Result<Vec<i64>, AppError> {
         let mut conn = self.lock()?;
-        let tx = conn.transaction()?;
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         ensure_printer_exists(&tx, printer_id)?;
-        tx.execute(
-            "DELETE FROM printer_materials WHERE printer_id = ?1",
-            params![printer_id],
-        )?;
         let unique: HashSet<i64> = material_ids.iter().copied().collect();
         let mut sorted: Vec<i64> = unique.into_iter().collect();
         sorted.sort_unstable();
+
+        let existing: Vec<i64> = {
+            let mut stmt = tx.prepare(
+                "SELECT material_id FROM printer_materials WHERE printer_id = ?1 ORDER BY material_id ASC",
+            )?;
+            stmt.query_map(params![printer_id], |row| row.get(0))?
+                .collect::<Result<Vec<i64>, _>>()?
+        };
+        if existing == sorted {
+            return Ok(sorted);
+        }
+
         for mat_id in &sorted {
             let exists: Option<i64> = tx
                 .query_row(
@@ -274,11 +434,28 @@ impl Db {
                     format!("material {mat_id} not found"),
                 ));
             }
+        }
+        tx.execute(
+            "DELETE FROM printer_materials WHERE printer_id = ?1",
+            params![printer_id],
+        )?;
+        for mat_id in &sorted {
             tx.execute(
                 "INSERT INTO printer_materials (printer_id, material_id) VALUES (?1, ?2)",
                 params![printer_id, mat_id],
             )?;
         }
+        insert_admin_audit_log(
+            &tx,
+            actor_username,
+            "update_printer_materials",
+            "printer",
+            &printer_id.to_string(),
+            zone,
+            Some(sorted.len() as i64),
+            now_ms(),
+        )?;
+        touch_session_network_zone_tx(&tx, actor_session_id, zone)?;
         tx.commit()?;
         Ok(sorted)
     }
@@ -301,11 +478,16 @@ fn ensure_printer_exists(conn: &Connection, printer_id: i64) -> Result<(), AppEr
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn create_simple_catalog(
-    conn: &Connection,
+    tx: &rusqlite::Transaction<'_>,
     table: &str,
+    target_type: &str,
     name: &str,
     sort_order: i64,
+    actor_username: &str,
+    actor_session_id: i64,
+    zone: NetworkZone,
 ) -> Result<SimpleCatalogRecord, AppError> {
     let name = name.trim();
     if name.is_empty() {
@@ -315,30 +497,46 @@ fn create_simple_catalog(
     let sql = format!(
         "INSERT INTO {table} (name, active, sort_order, created_at) VALUES (?1, 1, ?2, ?3)"
     );
-    if let Err(e) = conn.execute(&sql, params![name, sort_order, now]) {
+    if let Err(e) = tx.execute(&sql, params![name, sort_order, now]) {
         if is_unique_violation(&e) {
             return Err(AppError::validation("catalog item name already exists"));
         }
         return Err(e.into());
     }
-    let id = conn.last_insert_rowid();
+    let id = tx.last_insert_rowid();
+    insert_admin_audit_log(
+        tx,
+        actor_username,
+        "create_catalog",
+        target_type,
+        &id.to_string(),
+        zone,
+        None,
+        now,
+    )?;
+    touch_session_network_zone_tx(tx, actor_session_id, zone)?;
     let select_sql =
         format!("SELECT id, name, active, sort_order, created_at FROM {table} WHERE id = ?1");
-    conn.query_row(&select_sql, params![id], map_simple_catalog_row)
+    tx.query_row(&select_sql, params![id], map_simple_catalog_row)
         .map_err(Into::into)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn update_simple_catalog(
-    conn: &Connection,
+    tx: &rusqlite::Transaction<'_>,
     table: &str,
+    target_type: &str,
     id: i64,
     name: Option<&str>,
     active: Option<bool>,
     sort_order: Option<i64>,
+    actor_username: &str,
+    actor_session_id: i64,
+    zone: NetworkZone,
 ) -> Result<SimpleCatalogRecord, AppError> {
     let select_sql =
         format!("SELECT id, name, active, sort_order, created_at FROM {table} WHERE id = ?1");
-    let existing: Option<SimpleCatalogRecord> = conn
+    let existing: Option<SimpleCatalogRecord> = tx
         .query_row(&select_sql, params![id], map_simple_catalog_row)
         .optional()?;
     let Some(cur) = existing else {
@@ -355,13 +553,16 @@ fn update_simple_catalog(
             }
             t.to_string()
         }
-        None => cur.name,
+        None => cur.name.clone(),
     };
     let next_active = active.unwrap_or(cur.active);
     let next_sort = sort_order.unwrap_or(cur.sort_order);
+    if next_name == cur.name && next_active == cur.active && next_sort == cur.sort_order {
+        return Ok(cur);
+    }
     let update_sql =
         format!("UPDATE {table} SET name = ?1, active = ?2, sort_order = ?3 WHERE id = ?4");
-    if let Err(e) = conn.execute(
+    if let Err(e) = tx.execute(
         &update_sql,
         params![next_name, i64::from(next_active), next_sort, id],
     ) {
@@ -370,7 +571,18 @@ fn update_simple_catalog(
         }
         return Err(e.into());
     }
-    conn.query_row(&select_sql, params![id], map_simple_catalog_row)
+    insert_admin_audit_log(
+        tx,
+        actor_username,
+        "update_catalog",
+        target_type,
+        &id.to_string(),
+        zone,
+        None,
+        now_ms(),
+    )?;
+    touch_session_network_zone_tx(tx, actor_session_id, zone)?;
+    tx.query_row(&select_sql, params![id], map_simple_catalog_row)
         .map_err(Into::into)
 }
 
