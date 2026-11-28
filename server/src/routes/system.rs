@@ -30,14 +30,28 @@ pub struct HealthResponse {
     pub nas_probe_last_run_at: Option<i64>,
     pub server_version: String,
     pub deployment_id: String,
+    pub role_mapping: RoleMappingHealth,
 }
 
-pub async fn health(State(state): State<AppState>) -> Json<HealthResponse> {
+#[derive(Debug, Serialize)]
+pub struct RoleMappingHealth {
+    pub loaded: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub entries: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hash_prefix: Option<String>,
+}
+
+pub async fn health(
+    State(state): State<AppState>,
+    Extension(network_zone): Extension<NetworkZone>,
+) -> Json<HealthResponse> {
     let db_ok = state.db.health_check().is_ok();
     let (manifest_ok, manifest_error) = match read_release_manifest(&state.updates_dir) {
         Ok(_) => (true, None),
         Err(e) => (false, Some(e.message)),
     };
+    let office = network_zone == NetworkZone::OfficeLan;
     let status = if db_ok && manifest_ok {
         "ok"
     } else {
@@ -51,6 +65,15 @@ pub async fn health(State(state): State<AppState>) -> Json<HealthResponse> {
         nas_probe_last_run_at: state.nas_probe.last_run_at(),
         server_version: state.server_version,
         deployment_id: state.deployment_id.to_string(),
+        role_mapping: RoleMappingHealth {
+            loaded: state.role_mapping.is_loaded(),
+            entries: office.then(|| state.role_mapping.entry_count()),
+            hash_prefix: if office {
+                state.role_mapping.hash_prefix().map(str::to_string)
+            } else {
+                None
+            },
+        },
     })
 }
 
@@ -148,9 +171,7 @@ pub async fn login(
         Err(err) => {
             if matches!(
                 err.code,
-                ErrorCode::AdInvalidCredentials
-                    | ErrorCode::AdOuForbidden
-                    | ErrorCode::AdAccountLocked
+                ErrorCode::AdInvalidCredentials | ErrorCode::AdAccountLocked
             ) {
                 let _ = state.rate_limiter.record_failure(&client_ip, &username);
             }
@@ -159,16 +180,20 @@ pub async fn login(
     };
 
     state.rate_limiter.clear(&client_ip, &username);
-    ensure_role_allowed(ad_user.role_code, network_zone)?;
+    let resolved = state.role_mapping.resolve(&ad_user.sids).inspect_err(|err| {
+        tracing::warn!(code = err.code.as_str(), username = %username, zone = network_zone.as_str(), "role resolution failed");
+    })?;
+    ensure_role_allowed(resolved.role, network_zone)?;
     let raw_token = generate_session_token()?;
     let token_hash = sha256_hex(raw_token.as_bytes());
     let session = state.db.create_session(
         &token_hash,
         &ad_user.username,
         &ad_user.display_name,
-        ad_user.role_code,
+        resolved.role,
         &device_id,
         network_zone,
+        &resolved.hash,
     )?;
 
     Ok(Json(LoginResponse {

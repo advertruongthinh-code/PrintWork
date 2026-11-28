@@ -10,8 +10,8 @@ use std::time::{Duration, Instant};
 use axum::http::HeaderMap;
 use sha2::{Digest, Sha256};
 
-use crate::domain::RoleCode;
 use crate::error::{AppError, ErrorCode};
+use crate::role_mapping::Sid;
 
 const MAX_USER_FAILED_ATTEMPTS: u32 = 5;
 const MAX_IP_FAILED_ATTEMPTS: u32 = 20;
@@ -24,7 +24,8 @@ const MAX_IDENTIFIER_LEN: usize = 64;
 pub struct AdUser {
     pub username: String,
     pub display_name: String,
-    pub role_code: RoleCode,
+    /// Effective SIDs: the account's objectSid plus its tokenGroups (nested groups included).
+    pub sids: Vec<Sid>,
 }
 
 pub trait AdAuthenticator: Send + Sync {
@@ -68,8 +69,8 @@ mod linux_krb5 {
     use ldap3::{LdapConn, Scope, SearchEntry};
 
     use super::AdUser;
-    use crate::domain::role_for_dn;
     use crate::error::{AppError, ErrorCode};
+    use crate::role_mapping::{resolve_sids, sid_values_from_entry};
 
     unsafe extern "C" {
         fn pw_krb5_acquire_memory_ccache(
@@ -164,7 +165,7 @@ mod linux_krb5 {
                 base_dn,
                 Scope::Subtree,
                 &filter,
-                vec!["displayName", "cn", "sAMAccountName"],
+                vec!["displayName", "cn", "sAMAccountName", "objectSid"],
             )
             .map_err(|e| {
                 AppError::new(ErrorCode::AdUnavailable, format!("ldap search failed: {e}"))
@@ -176,17 +177,44 @@ mod linux_krb5 {
 
         let Some(raw_entry) = entries.into_iter().next() else {
             return Err(AppError::new(
-                ErrorCode::AdOuForbidden,
+                ErrorCode::AdRoleUnmapped,
                 "active directory entry not found",
             ));
         };
         let entry = SearchEntry::construct(raw_entry);
-        let Some(role_code) = role_for_dn(&entry.dn) else {
-            return Err(AppError::new(
-                ErrorCode::AdOuForbidden,
-                "user OU is not authorized for PrintWork",
-            ));
-        };
+        let object_sid = sid_values_from_entry(&entry.attrs, &entry.bin_attrs, "objectSid");
+
+        // tokenGroups is a constructed attribute: it is only returned by a base-scope read of the
+        // entry itself, and it already contains nested groups.
+        let (group_entries, _res) = ldap
+            .search(
+                &entry.dn,
+                Scope::Base,
+                "(objectClass=*)",
+                vec!["tokenGroups"],
+            )
+            .map_err(|e| {
+                AppError::new(
+                    ErrorCode::AdUnavailable,
+                    format!("ldap tokenGroups search failed: {e}"),
+                )
+            })?
+            .success()
+            .map_err(|e| {
+                AppError::new(
+                    ErrorCode::AdUnavailable,
+                    format!("ldap tokenGroups search error: {e}"),
+                )
+            })?;
+        let token_groups = group_entries
+            .into_iter()
+            .next()
+            .map(|raw| {
+                let group_entry = SearchEntry::construct(raw);
+                sid_values_from_entry(&group_entry.attrs, &group_entry.bin_attrs, "tokenGroups")
+            })
+            .unwrap_or_default();
+        let sids = resolve_sids(&object_sid, &token_groups)?;
         let canonical_username =
             entry_attr(&entry, "sAMAccountName").unwrap_or_else(|| username.to_string());
         let display_name = entry_attr(&entry, "displayName")
@@ -196,7 +224,7 @@ mod linux_krb5 {
         Ok(AdUser {
             username: canonical_username,
             display_name,
-            role_code,
+            sids,
         })
     }
 

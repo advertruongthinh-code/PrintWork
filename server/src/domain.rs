@@ -241,66 +241,6 @@ impl ActorScope {
     }
 }
 
-pub fn role_for_dn(dn: &str) -> Option<RoleCode> {
-    let first_ou = split_dn_components(dn).into_iter().find_map(|comp| {
-        let trimmed = comp.trim();
-        let rest = if trimmed.len() >= 3 && trimmed[..3].eq_ignore_ascii_case("OU=") {
-            &trimmed[3..]
-        } else {
-            return None;
-        };
-        Some(unescape_dn_value(rest))
-    })?;
-
-    match first_ou.as_str() {
-        "Administration Dept." => Some(RoleCode::Manager),
-        "Office Dept." => Some(RoleCode::Coordinator),
-        "Production Dept." => Some(RoleCode::Operator),
-        _ => None,
-    }
-}
-
-fn split_dn_components(dn: &str) -> Vec<String> {
-    let mut parts = Vec::new();
-    let mut cur = String::new();
-    let mut escaped = false;
-    for ch in dn.chars() {
-        if escaped {
-            cur.push('\\');
-            cur.push(ch);
-            escaped = false;
-        } else if ch == '\\' {
-            escaped = true;
-        } else if ch == ',' {
-            parts.push(std::mem::take(&mut cur));
-        } else {
-            cur.push(ch);
-        }
-    }
-    if escaped {
-        cur.push('\\');
-    }
-    if !cur.is_empty() {
-        parts.push(cur);
-    }
-    parts
-}
-
-fn unescape_dn_value(raw: &str) -> String {
-    let mut out = String::with_capacity(raw.len());
-    let mut chars = raw.trim().chars();
-    while let Some(ch) = chars.next() {
-        if ch == '\\' {
-            if let Some(next) = chars.next() {
-                out.push(next);
-            }
-        } else {
-            out.push(ch);
-        }
-    }
-    out
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum OrderStatus {
@@ -1010,29 +950,6 @@ mod tests {
             panic!("valid small roll failed");
         };
         assert!(check_roll_width(w_rot, h_rot, small_roll).is_err());
-    }
-
-    #[test]
-    fn first_ou_in_ad_dn_maps_roles() {
-        assert_eq!(
-            role_for_dn(
-                "CN=Nguy\u{1ec5}n Quang Tho\u{1ea1}i,OU=Production Dept.,OU=BENTRE,DC=adver-tt,DC=local"
-            ),
-            Some(RoleCode::Operator)
-        );
-        assert_eq!(
-            role_for_dn("CN=Smith\\, John,ou=Office Dept.,OU=BENTRE,DC=adver-tt,DC=local"),
-            Some(RoleCode::Coordinator)
-        );
-        assert_eq!(
-            role_for_dn("CN=Boss,OU=Administration Dept.,DC=adver-tt,DC=local"),
-            Some(RoleCode::Manager)
-        );
-        assert_eq!(
-            role_for_dn("CN=Design,OU=Design Dept.,DC=adver-tt,DC=local"),
-            None
-        );
-        assert_eq!(role_for_dn("CN=Root,DC=adver-tt,DC=local"), None);
     }
 
     #[test]

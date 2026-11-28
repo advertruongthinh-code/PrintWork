@@ -1,0 +1,207 @@
+[
+  {
+    "name": "user_sid_direct",
+    "entries": [
+      {
+        "sid": "S-1-5-21-111-222-333-1105",
+        "kind": "group",
+        "role": "manager"
+      },
+      {
+        "sid": "S-1-5-21-111-222-333-1106",
+        "kind": "group",
+        "role": "coordinator"
+      },
+      {
+        "sid": "S-1-5-21-111-222-333-1107",
+        "kind": "group",
+        "role": "operator"
+      },
+      {
+        "sid": "S-1-5-21-111-222-333-1200",
+        "kind": "user",
+        "role": "coordinator"
+      }
+    ],
+    "sids": [
+      "S-1-5-21-111-222-333-1200"
+    ],
+    "expected": "coordinator",
+    "canonical_hash": "77b7daaa6d7742e7505baa3081ca8ecc75a7855e01dc63dd87a01b22b77f4793"
+  },
+  {
+    "name": "group_sid_wins_over_unrelated",
+    "entries": [
+      {
+        "sid": "S-1-5-21-111-222-333-1105",
+        "kind": "group",
+        "role": "manager"
+      },
+      {
+        "sid": "S-1-5-21-111-222-333-1106",
+        "kind": "group",
+        "role": "coordinator"
+      },
+      {
+        "sid": "S-1-5-21-111-222-333-1107",
+        "kind": "group",
+        "role": "operator"
+      },
+      {
+        "sid": "S-1-5-21-111-222-333-1200",
+        "kind": "user",
+        "role": "coordinator"
+      }
+    ],
+    "sids": [
+      "S-1-5-21-111-222-333-5000",
+      "S-1-5-21-111-222-333-1105"
+    ],
+    "expected": "manager",
+    "canonical_hash": "77b7daaa6d7742e7505baa3081ca8ecc75a7855e01dc63dd87a01b22b77f4793"
+  },
+  {
+    "name": "same_role_twice_is_valid",
+    "entries": [
+      {
+        "sid": "S-1-5-21-111-222-333-1105",
+        "kind": "group",
+        "role": "manager"
+      },
+      {
+        "sid": "S-1-5-21-111-222-333-1106",
+        "kind": "group",
+        "role": "coordinator"
+      },
+      {
+        "sid": "S-1-5-21-111-222-333-1107",
+        "kind": "group",
+        "role": "operator"
+      },
+      {
+        "sid": "S-1-5-21-111-222-333-1200",
+        "kind": "user",
+        "role": "coordinator"
+      }
+    ],
+    "sids": [
+      "S-1-5-21-111-222-333-1200",
+      "S-1-5-21-111-222-333-1106"
+    ],
+    "expected": "coordinator",
+    "canonical_hash": "77b7daaa6d7742e7505baa3081ca8ecc75a7855e01dc63dd87a01b22b77f4793"
+  },
+  {
+    "name": "unmapped",
+    "entries": [
+      {
+        "sid": "S-1-5-21-111-222-333-1105",
+        "kind": "group",
+        "role": "manager"
+      },
+      {
+        "sid": "S-1-5-21-111-222-333-1106",
+        "kind": "group",
+        "role": "coordinator"
+      },
+      {
+        "sid": "S-1-5-21-111-222-333-1107",
+        "kind": "group",
+        "role": "operator"
+      },
+      {
+        "sid": "S-1-5-21-111-222-333-1200",
+        "kind": "user",
+        "role": "coordinator"
+      }
+    ],
+    "sids": [
+      "S-1-5-21-111-222-333-5000",
+      "S-1-5-32-545"
+    ],
+    "expected": "unmapped",
+    "canonical_hash": "77b7daaa6d7742e7505baa3081ca8ecc75a7855e01dc63dd87a01b22b77f4793"
+  },
+  {
+    "name": "conflict_manager_and_operator",
+    "entries": [
+      {
+        "sid": "S-1-5-21-111-222-333-1105",
+        "kind": "group",
+        "role": "manager"
+      },
+      {
+        "sid": "S-1-5-21-111-222-333-1106",
+        "kind": "group",
+        "role": "coordinator"
+      },
+      {
+        "sid": "S-1-5-21-111-222-333-1107",
+        "kind": "group",
+        "role": "operator"
+      },
+      {
+        "sid": "S-1-5-21-111-222-333-1200",
+        "kind": "user",
+        "role": "coordinator"
+      }
+    ],
+    "sids": [
+      "S-1-5-21-111-222-333-1105",
+      "S-1-5-21-111-222-333-1107"
+    ],
+    "expected": "conflict",
+    "canonical_hash": "77b7daaa6d7742e7505baa3081ca8ecc75a7855e01dc63dd87a01b22b77f4793"
+  },
+  {
+    "name": "conflict_user_and_group",
+    "entries": [
+      {
+        "sid": "S-1-5-21-111-222-333-1105",
+        "kind": "group",
+        "role": "manager"
+      },
+      {
+        "sid": "S-1-5-21-111-222-333-1106",
+        "kind": "group",
+        "role": "coordinator"
+      },
+      {
+        "sid": "S-1-5-21-111-222-333-1107",
+        "kind": "group",
+        "role": "operator"
+      },
+      {
+        "sid": "S-1-5-21-111-222-333-1200",
+        "kind": "user",
+        "role": "coordinator"
+      }
+    ],
+    "sids": [
+      "S-1-5-21-111-222-333-1200",
+      "S-1-5-21-111-222-333-1107"
+    ],
+    "expected": "conflict",
+    "canonical_hash": "77b7daaa6d7742e7505baa3081ca8ecc75a7855e01dc63dd87a01b22b77f4793"
+  },
+  {
+    "name": "sort_is_byte_order_not_numeric",
+    "entries": [
+      {
+        "sid": "S-1-5-21-111-222-333-99",
+        "kind": "user",
+        "role": "operator"
+      },
+      {
+        "sid": "S-1-5-21-111-222-333-1105",
+        "kind": "group",
+        "role": "manager"
+      }
+    ],
+    "sids": [
+      "S-1-5-21-111-222-333-99"
+    ],
+    "expected": "operator",
+    "canonical_hash": "b28d0abe61e6c9fcf2bbae6bd614e0ad23be003da1c30760a3cef07273cab3e0"
+  }
+]
