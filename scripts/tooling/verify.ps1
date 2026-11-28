@@ -764,6 +764,10 @@ try {
     & $pwshExe -NoProfile -File (Join-Path $PSScriptRoot 'test-handoff.ps1')
     if ($LASTEXITCODE -ne 0) { throw 'Handoff checkpoint self-test failed' }
 
+    # 7a. Deploy manifest signing: shared vectors, tamper checks, and a sign/verify round trip with a throwaway key.
+    & $pwshExe -NoProfile -File (Join-Path $PSScriptRoot 'test-deploy-manifest.ps1')
+    if ($LASTEXITCODE -ne 0) { throw 'Deploy manifest signing self-test failed' }
+
     # 7b. Verify installer/*.ps1 preserves Windows PowerShell 2.0 compatibility.
     $installerPsScripts = @($repoFiles | Where-Object { $_ -like 'installer/*.ps1' })
     foreach ($relScript in $installerPsScripts) {
