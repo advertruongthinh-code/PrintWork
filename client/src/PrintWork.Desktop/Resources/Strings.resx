@@ -91,7 +91,8 @@
   <data name="Err_ad_invalid_credentials" xml:space="preserve"><value>Sai tên đăng nhập hoặc mật khẩu Active Directory.</value></data>
   <data name="Err_session_expired" xml:space="preserve"><value>Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.</value></data>
   <data name="Err_session_revoked" xml:space="preserve"><value>Phiên đăng nhập đã bị Quản lý thu hồi.</value></data>
-  <data name="Err_ad_ou_forbidden" xml:space="preserve"><value>Tài khoản không thuộc OU được phép truy cập PrintWork.</value></data>
+  <data name="Err_ad_role_unmapped" xml:space="preserve"><value>Tài khoản chưa được gán vai trò trong PrintWork. Liên hệ quản trị.</value></data>
+  <data name="Err_ad_role_conflict" xml:space="preserve"><value>Tài khoản bị gán nhiều vai trò. Liên hệ quản trị.</value></data>
   <data name="Err_forbidden_role" xml:space="preserve"><value>Vai trò hiện tại không có quyền thực hiện thao tác này.</value></data>
   <data name="Err_order_not_found" xml:space="preserve"><value>Không tìm thấy lệnh sản xuất.</value></data>
   <data name="Err_catalog_item_not_found" xml:space="preserve"><value>Không tìm thấy mục danh mục hoặc phiên yêu cầu.</value></data>

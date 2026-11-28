@@ -8,9 +8,9 @@ adaptive
 
 ## Users
 
-- **Quản lý sản xuất (`Administration Dept.` trên AD):** Dùng Shell Văn phòng hằng ngày để giám sát lệnh sản xuất, điều chỉnh lệnh khi phát sinh, quản trị danh mục máy in/vật liệu/gia công/lý do, chốt ảnh chụp báo cáo tháng và xuất số liệu Excel/CSV đối soát tính lương.
-- **Điều phối viên (`Office Dept.` trên AD):** Dùng Shell Văn phòng liên tục trong ngày để tiếp nhận tệp thiết kế từ `XuatFile` qua khay Dropzone dùng chung, tạo/sửa/phát hành lệnh tới máy xưởng và xử lý đổi máy in hoặc thay tệp khi có chỉnh sửa.
-- **Nhân viên in (`Production Dept.` trên AD):** Dùng Shell Xưởng ngay cạnh máy in khổ lớn để theo dõi lệnh chờ in được giao, kiểm tra trạng thái đồng bộ tệp về NAS xưởng (`DS918+`), mở đúng tệp in trên SMB và đánh dấu hoàn thành ngay khi in xong.
+- **Quản lý sản xuất (vai trò `manager` trong bảng ánh xạ SID; nhóm AD thường là `Administration Dept.`):** Dùng Shell Văn phòng hằng ngày để giám sát lệnh sản xuất, điều chỉnh lệnh khi phát sinh, quản trị danh mục máy in/vật liệu/gia công/lý do, chốt ảnh chụp báo cáo tháng và xuất số liệu Excel/CSV đối soát tính lương.
+- **Điều phối viên (vai trò `coordinator`; nhóm AD thường là `Office Dept.`):** Dùng Shell Văn phòng liên tục trong ngày để tiếp nhận tệp thiết kế từ `XuatFile` qua khay Dropzone dùng chung, tạo/sửa/phát hành lệnh tới máy xưởng và xử lý đổi máy in hoặc thay tệp khi có chỉnh sửa.
+- **Nhân viên in (vai trò `operator`; nhóm AD thường là `Production Dept.`):** Dùng Shell Xưởng ngay cạnh máy in khổ lớn để theo dõi lệnh chờ in được giao, kiểm tra trạng thái đồng bộ tệp về NAS xưởng (`DS918+`), mở đúng tệp in trên SMB và đánh dấu hoàn thành ngay khi in xong.
 
 ## Product Purpose
 

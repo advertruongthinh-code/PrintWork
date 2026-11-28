@@ -10,11 +10,37 @@ PrintWork là hệ thống quản lý lệnh sản xuất cho hoạt động in 
 | Quản lý sản xuất | Sửa và đổi trạng thái, được bỏ qua nhập lý do; chốt báo cáo; xóa lệnh |
 | Nhân viên in | Xem lệnh ở xưởng, mở đường dẫn file, đổi trạng thái |
 
-Xác thực bằng tài khoản domain trên NAS qua Kerberos. Role lấy từ OU: `Administration Dept.` là quản lý sản xuất, `Office Dept.` là điều phối viên, `Production Dept.` là nhân viên in. OU khác bị từ chối, không có role mặc định.
+Xác thực bằng tài khoản domain trên NAS qua Kerberos. Role lấy từ bảng ánh xạ `role-mapping.json` theo `objectSid` của tài khoản và của các nhóm mà tài khoản thuộc về (kể cả nhóm lồng nhau). Không còn dựa vào OU. Mô tả đầy đủ ở mục [Phân vai trò theo SID](#phân-vai-trò-theo-sid).
 
-Role được kiểm lại ở mỗi command, không chỉ lúc đăng nhập, vì quyền có thể đổi sau khi cấp token. Directory là nguồn sự thật; LDAP lỗi thì từ chối command.
+Role được tính một lần lúc đăng nhập và giữ cố định trong phiên (8 đến 12 giờ) tới khi phiên hết hạn hoặc bị thu hồi. Đổi nhóm trong AD không có hiệu lực ngay; muốn cắt quyền tức thì thì Quản lý dùng `Thu hồi phiên`, hoặc bảng ánh xạ đổi và container khởi động lại (mọi phiên cũ bị thu hồi; hiện làm tay, Deployer sẽ tự làm). LDAP lỗi lúc đăng nhập thì từ chối đăng nhập.
 
 Điều phối viên và nhân viên in phải chọn lý do khi đổi trạng thái rời Done hoặc sang Đã hủy. Quản lý sản xuất không phải nhập; hệ thống ghi `Quản lý sản xuất - <display_name>`. `display_name` lấy tại thời điểm tạo event và không cập nhật lại.
+
+## Phân vai trò theo SID
+
+- Bảng ánh xạ là tệp `role-mapping.json` trong thư mục dữ liệu của server (cạnh SQLite). Mỗi mục có `sid`, `kind` (`group` hoặc `user`), `role` (`manager`, `coordinator`, `operator`) và `display_name_snapshot` (chỉ để người đọc). Mỗi `sid` chỉ xuất hiện một lần và bảng phải có ít nhất một `manager`.
+- Lúc đăng nhập, server lấy `objectSid` của tài khoản cùng `tokenGroups` (đã gồm nhóm lồng nhau) và đối chiếu với bảng. Nhiều mục cùng một role là hợp lệ. Hai role khác nhau cho cùng một tài khoản thì từ chối với `ad_role_conflict` (403); không mục nào khớp thì từ chối với `ad_role_unmapped` (403). Không có role mặc định.
+- Server nạp tệp một lần lúc khởi động. Tệp mất hoặc hỏng thì mọi đăng nhập đúng thông tin bị từ chối (503 `ad_unavailable`) trong khi `/api/health` vẫn trả 200 với `role_mapping.loaded = false`. Sửa tay tệp không có hiệu lực cho tới khi khởi động lại container.
+- Mỗi phiên lưu mã băm của bảng đang nạp. Mã băm khác, thiếu, hoặc bảng chưa nạp được thì phiên bị thu hồi ở request kế tiếp (`session_revoked`). Lần nâng cấp đầu tiên lên bản có cơ chế này thu hồi mọi phiên cũ một lần; người dùng đăng nhập lại.
+- Mã băm là SHA-256 của dạng chuẩn hóa (JSON gọn, các mục sắp theo `sid`, bỏ `updated_utc` và `display_name_snapshot`), nên đổi tên hiển thị không làm thu hồi phiên. Vector kiểm chứng dùng chung ở `server/tests/fixtures/role_mapping_vectors.json`.
+- Mỗi phiên bị thu hồi do đổi bảng ghi một dòng `admin_audit_log` với `actor_username` bắt đầu bằng `system:` (ví dụ `system:role-mapping-change`). Cột `network_zone` là bắt buộc nên các dòng `system:` ghi `office_lan` theo quy ước; giá trị này không phản ánh nguồn thật của thao tác.
+- Không gán nhóm quá rộng (ví dụ Domain Users, Authenticated Users): cả domain sẽ vào được PrintWork. Server không chặn việc này; Deployer (khi có) sẽ cảnh báo, còn hiện nay chủ dự án tự kiểm.
+
+Khi chưa có Deployer, chủ dự án tạo tay `role-mapping.json` (ví dụ dưới đây dùng SID giả) rồi khởi động lại container `printwork-server`:
+
+```json
+{
+  "schema_version": 1,
+  "updated_utc": "2026-11-29T00:00:00Z",
+  "entries": [
+    { "sid": "S-1-5-21-1111111111-2222222222-3333333333-1105", "kind": "group", "role": "manager", "display_name_snapshot": "Administration Dept." },
+    { "sid": "S-1-5-21-1111111111-2222222222-3333333333-1106", "kind": "group", "role": "coordinator", "display_name_snapshot": "Office Dept." },
+    { "sid": "S-1-5-21-1111111111-2222222222-3333333333-1107", "kind": "group", "role": "operator", "display_name_snapshot": "Production Dept." }
+  ]
+}
+```
+
+Lấy `objectSid` trên DS923+ bằng SSH (cần `sudo`, và PATH của SSH không có `/usr/local/bin` nên dùng đường dẫn tuyệt đối): `sudo /usr/local/bin/ldbsearch -H /var/lib/samba/private/sam.ldb "(sAMAccountName=<tên>)" objectSid`. Với nhóm, `samba-tool group list` liệt kê tên nhóm rồi dùng cùng lệnh `ldbsearch`.
 
 ## Lệnh sản xuất
 
@@ -84,7 +110,7 @@ Role được kiểm lại ở mỗi command, không chỉ lúc đăng nhập, v
 - Ba mốc: đã gửi, đã nhận, đã xem. Đã nhận là client xác nhận tự động; đã xem là khi nhân viên mở chi tiết.
 - Đã nhận không phải bằng chứng người đã thấy; giao diện phải ghi rõ đây là trạng thái máy.
 - Kênh đẩy là WebSocket, có fallback long-poll. Ping 25 giây để phân biệt máy offline với kết nối bị cắt.
-- Máy offline thì bản giao nằm trong hàng đợi phía server và gửi bù khi nối lại; mỗi ack idempotent theo command ID.
+- Máy offline thì lệnh chưa gửi nằm trong hàng đợi trên chính máy xưởng và được gửi bù khi nối lại (sau khi phiên bị thu hồi thì máy đăng nhập lại rồi gửi tiếp); mỗi ack idempotent theo command ID. Server không đếm được hàng đợi này.
 - **Theo dõi đồng bộ file tại xưởng (Observer):** Client máy xưởng cấu hình đường dẫn thư mục máy in trên NAS xưởng (ví dụ `\\192.168.1.10\SanXuat\Taimes`) và dùng Observer (`FileSystemWatcher` kết hợp kiểm tra dự phòng định kỳ/khi có lệnh, bỏ qua file tạm `rsync`) để biết file in từ DS923+ đã đồng bộ về DS918+ hay chưa, hiển thị trạng thái `Chờ đồng bộ về DS918+` hoặc `File đã sẵn sàng`.
 
 ## Tiếp nhận file thiết kế (Dropzone)
@@ -112,11 +138,16 @@ Role được kiểm lại ở mỗi command, không chỉ lúc đăng nhập, v
 | --- | --- |
 | PrintWork Server trên DS923+ | Docker container (Rust `axum` + SQLite WAL), xác thực qua Synology Directory Server, quản lý Dropzone, polling trạng thái đồng bộ `DS918+` mỗi 15 giây |
 | DS918+ tại xưởng | Đang vận hành: gia nhập domain DS923+ qua Tailscale, đồng bộ `SanXuat` từ DS923+ qua `rsync`, phục vụ máy xưởng qua SMB (`192.168.1.10`); không chạy PrintWork, không giữ database |
+| PrintWork Deployer (đã duyệt thiết kế, chưa phát hành) | Công cụ WPF chạy trên máy quản trị (gói `PrintWork-Deployer-<ver>-x64.zip`, cùng khóa ký với gói client): triển khai, nâng cấp, chẩn đoán, sao lưu, khôi phục và xóa PrintWork trên DS923+ (và DS918+ khi cần) qua SSH; ghi `role-mapping.json`. Chỉ nạp gói có `deploy-manifest.json` ký hợp lệ |
 | Client | C# WPF (`.NET Framework 4.8`) qua HTTPS/WebSocket tới server DS923+; mở và theo dõi file qua SMB trên LAN cục bộ; **0 máy trạm văn phòng/xưởng cài Tailscale** (chỉ 2 NAS và máy dev có Tailscale) |
 
 - Database SQLite nằm trong `Setup/PrintWork/data`, loại khỏi ShareSync; WAL và SHM không để công cụ đồng bộ chạm vào.
 - Script DSM chạy `sqlite3 .backup` ra `Setup/PrintWork/backup` hằng ngày, giữ 14 bản; Hyper Backup chép thư mục này lên Google Drive. Không có job backup trong app.
 - Bản ngoài không chứa keytab; phục hồi phải tạo lại keytab và đăng nhập thử.
+- **Sao lưu có nhãn phiên bản (Deployer, đã duyệt thiết kế, chưa phát hành):** mỗi bản là `printwork-db-<app_version>-s<schema>-<yyyyMMddTHHmmssZ>.sqlite` trong `backup/`, kèm tệp mô tả (`app_version`, `schema_version`, `deployment_id`, `sha256`, kết quả `integrity_check`). Deployer chỉ quản lý các tệp có tiền tố `printwork-db-`, mặc định giữ 14 bản gần nhất, bổ sung chứ không thay script DSM. Tự chạy trước nâng cấp và trước khi xóa Mức 2, Mức 3.
+- **Khôi phục (Deployer, chưa phát hành):** chỉ nhận bản có mô tả hợp lệ (`sha256` khớp, `integrity_check = ok`) và `schema_version` không lớn hơn `max_schema_version` của image sẽ chạy. Trình tự: tạo bản `pre-restore`, thay SQLite, thu hồi mọi phiên, khởi động, kiểm tra như lúc triển khai.
+- **Xóa 3 mức (Deployer, chưa phát hành):** Mức 1 xóa bản sao lưu; Mức 2 gỡ PrintWork khỏi NAS và giữ dữ liệu; Mức 3 xóa luôn database đang chạy. Mức 2 và 3 tự tạo bản `pre-delete` đã kiểm chứng và yêu cầu gõ lại tên NAS; Mức 3 thêm cụm xác nhận riêng. Sau Mức 3, `DEPLOYMENT_ID` đổi nên máy xưởng còn hàng đợi chưa gửi sẽ bị từ chối.
+- **Bản sao cấu hình `deploy-state/` (Deployer, chưa phát hành):** Deployer chép `.env`, compose và `role-mapping.json` vào `${PRINTWORK_HOME}/deploy-state/<mốc thời gian>/` (ngoài `backup/`). `.env` chứa token Cloudflare nên nên loại thư mục này khỏi Hyper Backup. Đây là bản chép duy nhất của `role-mapping.json` và nằm cùng NAS.
 - **Vùng mạng cố định (Wave 7):** Server phân tách 3 listener/vùng mạng (`office_lan`, `workshop_lan` qua cổng riêng có kiểm tra peer Tailscale của DS918+, và `external_internet` qua Cloudflare Tunnel `127.0.0.1:8081`). Vai trò `operator` chỉ được phép truy cập từ `workshop_lan` (trả `403 network_zone_forbidden` nếu đi qua vùng khác, client tự dò lại route xưởng và giữ nguyên hàng đợi offline/phiên DPAPI); chỉ Quản lý sản xuất xem được vùng mạng nguồn và `admin_audit_log`.
 
 ## Ứng dụng desktop
@@ -155,6 +186,10 @@ Một gói **Portable duy nhất (`PrintWork-Portable-<ver>-x64.zip`)** giải n
 - **xóa hẳn**: xóa lệnh và event khỏi database; ảnh chụp báo cáo đã chốt vẫn còn.
 - **mốc giao**: một trong ba dấu đã gửi, đã nhận, đã xem.
 - **reason catalog**: danh mục lý do do quản lý sửa, có seed mặc định.
+- **SID (`objectSid`)**: mã định danh bất biến của tài khoản hoặc nhóm trong Active Directory, dạng `S-1-5-21-...`; đổi tên không làm đổi SID.
+- **`tokenGroups`**: danh sách SID mọi nhóm của một tài khoản, đã gồm nhóm lồng nhau, do AD tính sẵn.
+- **bảng ánh xạ**: tệp `role-mapping.json` gán role cho SID.
+- **Deployer**: công cụ WPF triển khai và vận hành PrintWork trên NAS (đã duyệt thiết kế, chưa phát hành).
 
 
 
