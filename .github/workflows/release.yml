@@ -435,9 +435,52 @@ jobs:
             dist/release-manifest.json
           if-no-files-found: error
 
+  sign-deploy-manifest:
+    runs-on: windows-latest
+    needs: [validate-and-server, build-windows-installer]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Download server release artifact
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: server-artifact
+          path: dist
+
+      - name: Download client release artifact
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: client-artifact
+          path: dist
+
+      - name: Sign deploy manifest in isolated step
+        shell: pwsh
+        env:
+          APP_VERSION: ${{ needs.validate-and-server.outputs.version }}
+          MIN_DEPLOYER_VER: ${{ vars.PRINTWORK_MIN_DEPLOYER_VERSION }}
+          RUN_NUMBER: ${{ github.run_number }}
+          PRINTWORK_SIGNING_PRIVATE_KEY: ${{ secrets.PRINTWORK_SIGNING_PRIVATE_KEY }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ver = $env:APP_VERSION.Trim()
+          $minVer = if ([string]::IsNullOrWhiteSpace($env:MIN_DEPLOYER_VER)) { $ver } else { $env:MIN_DEPLOYER_VER.Trim() }
+          & scripts/release/sign-deploy-manifest.ps1 -DistDir dist -Version $ver -Sequence $env:RUN_NUMBER -MinDeployerVersion $minVer
+          if ($LASTEXITCODE -ne 0 -and $null -ne $LASTEXITCODE) { throw "sign-deploy-manifest.ps1 failed ($LASTEXITCODE)" }
+
+      - name: Upload deploy manifest artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: deploy-artifact
+          path: dist/deploy-manifest.json
+          if-no-files-found: error
+
   publish-release:
     runs-on: ubuntu-latest
-    needs: [validate-and-server, build-windows-installer]
+    needs: [validate-and-server, build-windows-installer, sign-deploy-manifest]
     permissions:
       contents: write
     steps:
@@ -457,6 +500,12 @@ jobs:
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: client-artifact
+          path: release-assets
+
+      - name: Download deploy manifest artifact
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: deploy-artifact
           path: release-assets
 
       - name: Require Deployer before release
@@ -492,6 +541,7 @@ jobs:
             "release-assets/PrintWork-Portable-${APP_VERSION}-x64.zip.sha256"
             "release-assets/printwork-win7-prereq-${APP_VERSION}.zip"
             "release-assets/release-manifest.json"
+            "release-assets/deploy-manifest.json"
           )
           for asset in "${expected_assets[@]}"; do
             if [ ! -f "$asset" ]; then
