@@ -433,7 +433,7 @@ async fn wave7a_multi_listener_zone_peer_ws_and_precedence() {
             .header(header::CONNECTION, "Upgrade")
             .header(header::UPGRADE, "websocket")
             .header("Sec-WebSocket-Version", "13")
-            .header("Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ==")
+            .header("Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ==") // gitleaks:allow (RFC 6455 sample key)
             .body(Body::empty()),
         "ws req",
     );
