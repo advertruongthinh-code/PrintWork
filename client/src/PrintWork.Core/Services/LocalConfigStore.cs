@@ -214,11 +214,9 @@ namespace PrintWork.Core.Services
 
         public LocalConfigStore(string? baseDirectory = null, Version? osVersion = null)
         {
-            BaseDirectory = string.IsNullOrWhiteSpace(baseDirectory)
-                ? Path.Combine(
-                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                    "PrintWork")
-                : baseDirectory!;
+            BaseDirectory = ResolveBaseDirectory(
+                baseDirectory,
+                Environment.GetEnvironmentVariable(DataDirEnvironmentVariable));
             _osVersion = osVersion ?? Environment.OSVersion.Version;
             UpdatesDirectory = Path.Combine(BaseDirectory, "updates");
             LogsDirectory = Path.Combine(BaseDirectory, "logs");
@@ -229,6 +227,57 @@ namespace PrintWork.Core.Services
             PostProcessIndexPath = Path.Combine(BaseDirectory, "post_process_index.json");
             EndpointsPath = Path.Combine(BaseDirectory, "endpoints.json");
             TofuPinsPath = Path.Combine(BaseDirectory, "tofu-pins.json");
+        }
+
+        /// <summary>Optional override of the data and log folder (relative paths are resolved against the working directory); used by dev test builds.</summary>
+        public const string DataDirEnvironmentVariable = "PRINTWORK_DATA_DIR";
+
+        public static string ResolveBaseDirectory(string? explicitDirectory, string? environmentDirectory)
+        {
+            if (!string.IsNullOrWhiteSpace(explicitDirectory))
+            {
+                return explicitDirectory!;
+            }
+
+            if (!string.IsNullOrWhiteSpace(environmentDirectory))
+            {
+                try
+                {
+                    return Path.GetFullPath(environmentDirectory!.Trim());
+                }
+                catch (Exception ex) when (ex is ArgumentException || ex is NotSupportedException || ex is PathTooLongException)
+                {
+                    // A bad override must not stop the app from starting; use the normal folder.
+                }
+            }
+
+            return Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "PrintWork");
+        }
+
+        /// <summary>
+        /// Suffix for the single-instance mutex and wake-event names. Empty unless the data-dir override is set,
+        /// so production names never change while dev builds with different folders can run side by side.
+        /// </summary>
+        public static string InstanceSuffix(string? environmentDirectory)
+        {
+            if (string.IsNullOrWhiteSpace(environmentDirectory))
+            {
+                return string.Empty;
+            }
+
+            string folder = ResolveBaseDirectory(null, environmentDirectory).TrimEnd('\\', '/').ToUpperInvariant();
+            string defaultFolder = ResolveBaseDirectory(null, null).TrimEnd('\\', '/').ToUpperInvariant();
+            if (string.Equals(folder, defaultFolder, StringComparison.Ordinal))
+            {
+                // The override is invalid or points at the normal folder: same data, so same single instance.
+                return string.Empty;
+            }
+
+            using System.Security.Cryptography.SHA256 sha = System.Security.Cryptography.SHA256.Create();
+            byte[] hash = sha.ComputeHash(System.Text.Encoding.UTF8.GetBytes(folder));
+            return "_" + BitConverter.ToString(hash, 0, 4).Replace("-", string.Empty);
         }
 
         public string BaseDirectory { get; }

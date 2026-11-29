@@ -26,7 +26,10 @@ namespace PrintWork.Desktop
 {
     public partial class App : Application
     {
-        private const string SingleInstanceMutexName = @"Local\PrintWorkDesktopSingleInstance";
+        private static readonly string InstanceSuffix =
+            LocalConfigStore.InstanceSuffix(Environment.GetEnvironmentVariable(LocalConfigStore.DataDirEnvironmentVariable));
+
+        private static readonly string SingleInstanceMutexName = @"Local\PrintWorkDesktopSingleInstance" + InstanceSuffix;
 
         private Mutex? _singleInstanceMutex;
         private EventWaitHandle? _wakeEvent;
@@ -274,7 +277,7 @@ namespace PrintWork.Desktop
             return Icon.ExtractAssociatedIcon(Process.GetCurrentProcess().MainModule?.FileName ?? string.Empty);
         }
 
-        private static string GetWakeEventName(SecurityIdentifier sid) => @"Local\PrintWork_Wake_" + sid.Value;
+        private static string GetWakeEventName(SecurityIdentifier sid) => @"Local\PrintWork_Wake_" + sid.Value + InstanceSuffix;
 
         private void StartWakeListener()
         {
