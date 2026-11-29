@@ -13,6 +13,11 @@ namespace PrintWork.Deployer.Core.Contracts
         VersionInvalid,
         VersionDowngrade,
         RoleMappingInvalid,
+        BackupInvalid,
+        DeployLockHeld,
+        DeployLockLost,
+        DeleteBlocked,
+        RestoreBlocked,
     }
 
     /// <summary>The deployment phase an error belongs to (P1 to P10 in the design).</summary>
