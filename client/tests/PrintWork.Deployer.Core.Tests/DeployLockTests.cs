@@ -115,6 +115,15 @@ namespace PrintWork.Deployer.Core.Tests
         }
 
         [Fact]
+        public async Task A_read_back_that_fails_after_the_write_removes_our_own_lock()
+        {
+            var nas = new FakeNas { ReadFailure = new TimeoutException("nas slow") };
+            await Assert.ThrowsAsync<TimeoutException>(() => Service(nas).AcquireAsync(CancellationToken.None));
+            Assert.False(nas.Files.ContainsKey(Path));
+            Assert.Contains("rm -f " + Path, nas.Commands);
+        }
+
+        [Fact]
         public async Task Release_removes_only_our_own_lock()
         {
             var nas = new FakeNas();

@@ -46,6 +46,17 @@ namespace PrintWork.Deployer.Core.Tests
 
         public Task UploadAsync(string localPath, string remotePath, CancellationToken ct) => Task.CompletedTask;
 
-        public Task<string> ReadAllTextAsync(string remotePath, CancellationToken ct) => Task.FromResult(Files[remotePath]);
+        /// <summary>When set, every read fails with it (simulates a timeout or cancel after a write).</summary>
+        public Exception? ReadFailure { get; set; }
+
+        public Task<string> ReadAllTextAsync(string remotePath, CancellationToken ct)
+        {
+            if (ReadFailure is not null)
+            {
+                throw ReadFailure;
+            }
+
+            return Task.FromResult(Files[remotePath]);
+        }
     }
 }
