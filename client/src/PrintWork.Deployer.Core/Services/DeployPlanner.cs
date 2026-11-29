@@ -1,0 +1,578 @@
+using System;
+using System.Collections.Generic;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Threading.Tasks;
+using PrintWork.Core.Contracts;
+using PrintWork.Deployer.Core.Contracts;
+using PrintWork.Deployer.Core.Services.Abstractions;
+
+namespace PrintWork.Deployer.Core.Services
+{
+    /// <summary>
+    /// The P1 to P10 deployment state machine (design section 5) for Upgrade and Bootstrap. It owns the order,
+    /// the lock renewals and the failure tables; the NAS actions come from <see cref="IDeployOperations"/>.
+    /// Recovery always runs with rt so a cancelled run still cleans up.
+    /// </summary>
+    public sealed class DeployPlanner
+    {
+        public const int MaxCanaryAttempts = 3;
+        public const string InvalidCredentialsCode = "ad_invalid_credentials";
+        public const string AccountLockedCode = "ad_account_locked";
+
+        private static readonly Regex ServerCodeRegex = new Regex(@"\A[a-z_]{1,40}\z", RegexOptions.CultureInvariant);
+
+        private readonly IDeployOperations _ops;
+        private readonly IServerProbe _probe;
+        private readonly DeployLockService _locks;
+        private readonly TimeSpan _recoveryTimeout;
+
+        public DeployPlanner(IDeployOperations ops, IServerProbe probe, DeployLockService locks, TimeSpan? recoveryTimeout = null)
+        {
+            _recoveryTimeout = recoveryTimeout ?? TimeSpan.FromMinutes(10);
+            _ops = ops ?? throw new ArgumentNullException(nameof(ops));
+            _probe = probe ?? throw new ArgumentNullException(nameof(probe));
+            _locks = locks ?? throw new ArgumentNullException(nameof(locks));
+        }
+
+        /// <summary>
+        /// Runs one deployment. Never throws for a failed step: the result says what happened and what was undone.
+        /// canaryCredentials gets the attempt number (1 to 3) and returns the AD account, or null when the user gave up.
+        /// </summary>
+        public async Task<DeployResult> RunAsync(
+            DeployRequest request,
+            Func<int, CancellationToken, Task<CanaryAccount?>> canaryCredentials,
+            CancellationToken ct)
+        {
+            if (request is null)
+            {
+                throw new ArgumentNullException(nameof(request));
+            }
+
+            if (canaryCredentials is null)
+            {
+                throw new ArgumentNullException(nameof(canaryCredentials));
+            }
+
+            var run = new Run();
+            Failure? failure = null;
+            try
+            {
+                await ExecuteAsync(run, request, canaryCredentials, ct).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                failure = Classify(ex, ct);
+            }
+
+            if (failure is not null && failure.LockLost)
+            {
+                // Another Deployer may own the NAS now: no cleanup, no state write, no release.
+                return Build(run, request, DeployOutcome.LockLost, failure);
+            }
+
+            // Recovery never uses the caller's token (a cancelled run must still clean up) but is bounded so a hung command cannot block it forever.
+            using var recoveryCts = new CancellationTokenSource(_recoveryTimeout);
+            CancellationToken rt = recoveryCts.Token;
+            DeployOutcome outcome = failure is null ? DeployOutcome.Succeeded : await RecoverAsync(run, request, failure, rt).ConfigureAwait(false);
+
+            if (run.Lock is null)
+            {
+                // P1 or P2 stopped: the NAS was never touched, so there is nothing to clean or record.
+                return Build(run, request, outcome, failure);
+            }
+
+            await TryAsync(run, "clean temp", () => _ops.CleanTempAsync(rt)).ConfigureAwait(false);
+            DeployResult result = Build(run, request, outcome, failure);
+            if (!await TryAsync(run, "save final state", () => _ops.SaveFinalStateAsync(result, rt)).ConfigureAwait(false))
+            {
+                result = Build(run, request, outcome, failure);
+            }
+
+            try
+            {
+                await run.Lock.ReleaseAsync(rt).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                result = result.WithWarning("deploy lock was not released: " + Describe(ex));
+            }
+
+            return result;
+        }
+
+        private async Task ExecuteAsync(
+            Run s,
+            DeployRequest r,
+            Func<int, CancellationToken, Task<CanaryAccount?>> canaryCredentials,
+            CancellationToken ct)
+        {
+            // P1: nothing on the NAS changes.
+            s.Phase = DeployPhase.P1;
+            CheckRequest(s, r);
+            CheckReport pre = await _ops.PreflightAsync(r, ct).ConfigureAwait(false);
+            AddWarnings(s, pre.Warnings);
+            if (pre.IsBlocked)
+            {
+                throw new DeployerException(DeployerErrorCode.PreflightFailed, "preflight failed: " + Join(pre.Errors), DeployPhase.P1);
+            }
+
+            // P2: the lock.
+            s.Phase = DeployPhase.P2;
+            s.Lock = await _locks.AcquireAsync(ct).ConfigureAwait(false);
+
+            // P3: backup (Upgrade, or Bootstrap that keeps a database) or Bootstrap preparation.
+            await BeginPhaseAsync(s, DeployPhase.P3, ct).ConfigureAwait(false);
+            if (r.Mode == DeployMode.Upgrade || r.Decision.IdSource == DeploymentIdSource.ReadFromDatabase)
+            {
+                s.Snapshot = await _ops.BackUpAsync(r, ct).ConfigureAwait(false);
+            }
+
+            if (r.Mode == DeployMode.Bootstrap)
+            {
+                string id = await _ops.PrepareBootstrapAsync(r, ct).ConfigureAwait(false);
+                if (string.IsNullOrWhiteSpace(id))
+                {
+                    throw new DeployerException(DeployerErrorCode.StepFailed, "bootstrap preparation returned no DEPLOYMENT_ID", DeployPhase.P3);
+                }
+
+                s.DeploymentId = id;
+            }
+            else
+            {
+                s.DeploymentId = r.DeploymentId;
+            }
+
+            // P4: packages, docker load, permission probe.
+            await BeginPhaseAsync(s, DeployPhase.P4, ct).ConfigureAwait(false);
+            Func<CancellationToken, Task> keepAlive = token => s.Lock!.RenewIfDueAsync(token);
+            await _ops.DownloadAndVerifyPackagesAsync(r, keepAlive, ct).ConfigureAwait(false);
+            ImageLoadResult load = await _ops.LoadImageAsync(r, keepAlive, ct).ConfigureAwait(false);
+            s.ImageNewlyLoaded = load.NewlyLoaded;
+            CheckReport probe = await _ops.ProbePermissionsAsync(r, ct).ConfigureAwait(false);
+            AddWarnings(s, probe.Warnings);
+            if (probe.IsBlocked)
+            {
+                throw new DeployerException(DeployerErrorCode.PermissionProbeFailed, "permission probe failed: " + Join(probe.Errors), DeployPhase.P4);
+            }
+
+            // P5: configuration.
+            await BeginPhaseAsync(s, DeployPhase.P5, ct).ConfigureAwait(false);
+            s.ConfigWriteStarted = true;
+            await _ops.WriteConfigAsync(r, s.Snapshot, ct).ConfigureAwait(false);
+
+            // P6: new version.
+            await BeginPhaseAsync(s, DeployPhase.P6, ct).ConfigureAwait(false);
+            await _ops.StartNewVersionAsync(r, ct).ConfigureAwait(false);
+
+            // P7: health and canary.
+            await BeginPhaseAsync(s, DeployPhase.P7, ct).ConfigureAwait(false);
+            await CheckHealthAsync(s, r, requireManifest: r.Mode == DeployMode.Upgrade, ct).ConfigureAwait(false);
+            await RunCanaryAsync(s, r, canaryCredentials, ct).ConfigureAwait(false);
+
+            // P8: client package and release manifest with the old threshold.
+            await BeginPhaseAsync(s, DeployPhase.P8, ct).ConfigureAwait(false);
+            s.PublishStarted = true;
+            await _ops.PublishClientPackageAsync(r, s.PublishedThreshold, ct).ConfigureAwait(false);
+            s.FinalMinSupportedVersion = s.PublishedThreshold;
+            if (r.Mode == DeployMode.Bootstrap)
+            {
+                // The manifest exists only from here on, so Bootstrap checks manifest_ok now.
+                await CheckHealthAsync(s, r, requireManifest: true, ct).ConfigureAwait(false);
+            }
+
+            // P9: test download at office_lan (required); other zones only warn.
+            await BeginPhaseAsync(s, DeployPhase.P9, ct).ConfigureAwait(false);
+            UpdateProbeResult update = await _probe.TryDownloadUpdateAsync(NetworkZone.OfficeLan, ct).ConfigureAwait(false);
+            if (!update.Succeeded)
+            {
+                throw new DeployerException(DeployerErrorCode.UpdateProbeFailed, "the test download of the update package failed at office_lan", DeployPhase.P9);
+            }
+
+            if (r.CheckWorkshopLan)
+            {
+                await SoftHealthAsync(s, NetworkZone.WorkshopLan, "workshop_lan", ct).ConfigureAwait(false);
+            }
+
+            if (r.CheckExternalInternet)
+            {
+                await SoftHealthAsync(s, NetworkZone.ExternalInternet, "external_internet", ct).ConfigureAwait(false);
+            }
+
+            // P10: DS918+ check, then raise the threshold; the lock is released by the caller after the final state is saved.
+            await BeginPhaseAsync(s, DeployPhase.P10, ct).ConfigureAwait(false);
+            CheckReport nas = await _ops.CheckWorkshopNasAsync(r, ct).ConfigureAwait(false);
+            AddWarnings(s, nas.Warnings);
+            if (nas.IsBlocked)
+            {
+                throw new DeployerException(DeployerErrorCode.WorkshopCheckFailed, "the DS918+ check found problems: " + Join(nas.Errors), DeployPhase.P10);
+            }
+
+            if (s.RaiseTo is not null)
+            {
+                s.RaiseStarted = true;
+                await _ops.SetMinSupportedVersionAsync(s.RaiseTo, ct).ConfigureAwait(false);
+                s.FinalMinSupportedVersion = s.RaiseTo;
+            }
+        }
+
+        private static void CheckRequest(Run s, DeployRequest r)
+        {
+            s.Change = VersionPolicy.CheckVersionChange(r.InstalledVersion, r.TargetVersion);
+            if (r.Mode == DeployMode.Upgrade && r.InstalledVersion is null)
+            {
+                throw new DeployerException(DeployerErrorCode.VersionInvalid, "an upgrade needs the installed version", DeployPhase.P1);
+            }
+
+            if (r.Mode == DeployMode.Bootstrap && r.KeepOldThreshold)
+            {
+                throw new DeployerException(DeployerErrorCode.VersionInvalid, "a bootstrap has no old threshold to keep", DeployPhase.P1);
+            }
+
+            if (r.Verified.Manifest.FindPackage(r.ServerPackageName) is null || r.Verified.Manifest.FindPackage(r.ClientPackageName) is null)
+            {
+                throw new DeployerException(DeployerErrorCode.ManifestPackageMismatch, "the manifest does not list both the server and the client package", DeployPhase.P1);
+            }
+
+            if (r.ExpectedCanaryRole != "manager" && r.ExpectedCanaryRole != "coordinator")
+            {
+                throw new DeployerException(DeployerErrorCode.PreflightFailed, "the canary role must be manager or coordinator (operator is blocked at office_lan)", DeployPhase.P1);
+            }
+
+            if (r.ExpectedRoleMappingEntries < 1)
+            {
+                throw new DeployerException(DeployerErrorCode.PreflightFailed, "the role mapping must have at least one entry", DeployPhase.P1);
+            }
+
+            if (r.Mode == DeployMode.Upgrade && string.IsNullOrWhiteSpace(r.DeploymentId))
+            {
+                throw new DeployerException(DeployerErrorCode.PreflightFailed, "an upgrade needs the DEPLOYMENT_ID", DeployPhase.P1);
+            }
+
+            string latest = r.TargetVersion;
+            string? old = r.CurrentManifestMinVersion ?? r.EnvMinSupportedVersion;
+            if (r.Mode == DeployMode.Upgrade && old is null && r.KeepOldThreshold)
+            {
+                throw new DeployerException(DeployerErrorCode.VersionInvalid, "keeping the old threshold needs a readable one (manifest or .env)", DeployPhase.P1);
+            }
+
+            if (r.Mode == DeployMode.Bootstrap || old is null)
+            {
+                s.PublishedThreshold = VersionPolicy.DecideMinSupportedVersion(DeployMode.Bootstrap, null, r.PackageMinSupportedVersion, latest, false);
+                s.RaiseTo = null;
+                return;
+            }
+
+            s.PublishedThreshold = VersionPolicy.DecideMinSupportedVersion(DeployMode.Upgrade, old, r.PackageMinSupportedVersion, latest, true);
+            string raised = VersionPolicy.DecideMinSupportedVersion(DeployMode.Upgrade, old, r.PackageMinSupportedVersion, latest, false);
+            // Only a higher value is a raise; a package minimum below the current threshold must never lower it.
+            bool higher = PrintWorkSemVer.TryParse(raised, out PrintWorkSemVer? newMin)
+                && PrintWorkSemVer.TryParse(s.PublishedThreshold, out PrintWorkSemVer? published)
+                && newMin!.CompareTo(published!) > 0;
+            s.RaiseTo = !r.KeepOldThreshold && higher ? raised : null;
+        }
+
+        private static async Task BeginPhaseAsync(Run s, DeployPhase next, CancellationToken ct)
+        {
+            // Renew first: when the renew fails the run is still in the previous phase and recovery matches it.
+            await s.Lock!.RenewAsync(ct).ConfigureAwait(false);
+            s.Phase = next;
+        }
+
+        private async Task CheckHealthAsync(Run s, DeployRequest r, bool requireManifest, CancellationToken ct)
+        {
+            HealthSnapshot health = await _probe.GetHealthAsync(NetworkZone.OfficeLan, ct).ConfigureAwait(false);
+            IReadOnlyList<string> failed = HealthEvaluator.Evaluate(
+                health, r.Mode, r.TargetVersion, r.ExpectedRoleMappingEntries, s.DeploymentId, requireManifest);
+            if (failed.Count > 0)
+            {
+                throw new DeployerException(DeployerErrorCode.HealthCheckFailed, "health check failed: " + string.Join(", ", failed), s.Phase);
+            }
+        }
+
+        private async Task RunCanaryAsync(
+            Run s,
+            DeployRequest r,
+            Func<int, CancellationToken, Task<CanaryAccount?>> canaryCredentials,
+            CancellationToken ct)
+        {
+            for (int attempt = 1; attempt <= MaxCanaryAttempts; attempt++)
+            {
+                // A password dialog can stay open longer than the lock lifetime.
+                await s.Lock!.RenewAsync(ct).ConfigureAwait(false);
+                CanaryAccount? account = await canaryCredentials(attempt, ct).ConfigureAwait(false);
+                await s.Lock.RenewAsync(ct).ConfigureAwait(false);
+                if (account is null)
+                {
+                    throw new CanaryAttentionException("the canary login was cancelled");
+                }
+
+                CanaryResult result = await _probe.LoginCanaryAsync(account, ct).ConfigureAwait(false);
+                if (result.LoggedIn)
+                {
+                    if (!string.Equals(result.Role, r.ExpectedCanaryRole, StringComparison.Ordinal))
+                    {
+                        throw new DeployerException(DeployerErrorCode.CanaryFailed, "the canary account got an unexpected role", DeployPhase.P7);
+                    }
+
+                    return;
+                }
+
+                if (string.Equals(result.ErrorCode, AccountLockedCode, StringComparison.Ordinal))
+                {
+                    throw new CanaryAttentionException("the canary account is locked; wait before trying again");
+                }
+
+                if (string.Equals(result.ErrorCode, InvalidCredentialsCode, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                string code = result.ErrorCode is not null && ServerCodeRegex.IsMatch(result.ErrorCode) ? result.ErrorCode : "unknown";
+                throw new DeployerException(DeployerErrorCode.CanaryFailed, "the canary login failed: " + code, DeployPhase.P7);
+            }
+
+            throw new CanaryAttentionException("the canary credentials were rejected " + MaxCanaryAttempts + " times");
+        }
+
+        private async Task SoftHealthAsync(Run s, NetworkZone zone, string label, CancellationToken ct)
+        {
+            try
+            {
+                HealthSnapshot health = await _probe.GetHealthAsync(zone, ct).ConfigureAwait(false);
+                if (!health.DbOk || !health.ManifestOk)
+                {
+                    s.Warnings.Add(label + " health is not fully ok");
+                }
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception)
+            {
+                // A timeout (TaskCanceledException without a cancelled token) is an unreachable zone, not a cancel.
+                s.Warnings.Add(label + " could not be checked");
+            }
+        }
+
+        private async Task<DeployOutcome> RecoverAsync(Run s, DeployRequest r, Failure f, CancellationToken rt)
+        {
+            if (f.Attention)
+            {
+                return DeployOutcome.CanaryNeedsAttention;
+            }
+
+            bool ok = true;
+            switch (s.Phase)
+            {
+                case DeployPhase.P3:
+                case DeployPhase.P4:
+                case DeployPhase.P5:
+                    if (s.ImageNewlyLoaded && s.Change != VersionChange.Rerun)
+                    {
+                        ok &= await TryAsync(s, "unload image", () => _ops.UnloadImageAsync(r, rt)).ConfigureAwait(false);
+                    }
+
+                    if (r.Mode == DeployMode.Upgrade && s.ConfigWriteStarted && s.Snapshot is not null)
+                    {
+                        DeploySnapshot snap = s.Snapshot;
+                        ok &= await TryAsync(s, "restore config", () => _ops.RestoreConfigAsync(r, snap, rt)).ConfigureAwait(false);
+                    }
+
+                    return ok ? DeployOutcome.Failed : DeployOutcome.RollbackFailed;
+
+                case DeployPhase.P6:
+                case DeployPhase.P7:
+                    if (r.Mode == DeployMode.Bootstrap)
+                    {
+                        ok = await TryAsync(s, "remove new container", () => _ops.RemoveNewContainerAsync(r, rt)).ConfigureAwait(false);
+                        return ok ? DeployOutcome.Failed : DeployOutcome.RollbackFailed;
+                    }
+
+                    if (s.Snapshot is null)
+                    {
+                        s.Warnings.Add("recovery step failed: no snapshot to roll back to");
+                        return DeployOutcome.RollbackFailed;
+                    }
+
+                    DeploySnapshot back = s.Snapshot;
+                    ok = await TryAsync(s, "roll back to previous version", () => _ops.RollBackToPreviousAsync(r, back, rt)).ConfigureAwait(false);
+                    ok = ok && await TryAsync(s, "check the previous version runs", () => CheckPreviousRunsAsync(rt)).ConfigureAwait(false);
+                    return ok ? DeployOutcome.RolledBack : DeployOutcome.RollbackFailed;
+
+                case DeployPhase.P8:
+                case DeployPhase.P9:
+                    if (s.PublishStarted)
+                    {
+                        ok = await TryAsync(s, "restore release manifest", () => _ops.RestoreReleaseManifestAsync(s.Snapshot, rt)).ConfigureAwait(false);
+
+                        // The threshold now served is whatever the restored manifest holds; this run does not know it.
+                        s.FinalMinSupportedVersion = null;
+                    }
+
+                    return ok ? DeployOutcome.KeptNewVersion : DeployOutcome.RollbackFailed;
+
+                case DeployPhase.P10:
+                    if (s.RaiseStarted)
+                    {
+                        ok = await TryAsync(s, "put the old threshold back", () => _ops.SetMinSupportedVersionAsync(s.PublishedThreshold, rt)).ConfigureAwait(false);
+                        s.FinalMinSupportedVersion = ok ? s.PublishedThreshold : null;
+                    }
+
+                    return ok ? DeployOutcome.KeptNewVersion : DeployOutcome.RollbackFailed;
+
+                default:
+                    return DeployOutcome.Failed;
+            }
+        }
+
+        private async Task CheckPreviousRunsAsync(CancellationToken rt)
+        {
+            HealthSnapshot health = await _probe.GetHealthAsync(NetworkZone.OfficeLan, rt).ConfigureAwait(false);
+            if (!health.DbOk)
+            {
+                throw new DeployerException(DeployerErrorCode.HealthCheckFailed, "the previous version is not healthy after the rollback");
+            }
+        }
+
+        private static async Task<bool> TryAsync(Run s, string name, Func<Task> action)
+        {
+            try
+            {
+                await action().ConfigureAwait(false);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                s.Warnings.Add("step failed: " + name + ": " + Describe(ex));
+                return false;
+            }
+        }
+
+        private static DeployResult Build(Run s, DeployRequest r, DeployOutcome outcome, Failure? failure) =>
+            new DeployResult(
+                outcome,
+                s.Phase,
+                failure?.Code,
+                failure?.Message,
+                s.Warnings,
+                s.Snapshot?.BackupFileName,
+                s.Phase >= DeployPhase.P3 ? r.Verified.PayloadSha256 : null,
+                s.FinalMinSupportedVersion);
+
+        private static Failure Classify(Exception ex, CancellationToken ct)
+        {
+            switch (ex)
+            {
+                case DeployerException de when de.Code == DeployerErrorCode.DeployLockLost:
+                    return new Failure(de.Code, Clean(de.Message), lockLost: true, attention: false);
+                case CanaryAttentionException ca:
+                    return new Failure(DeployerErrorCode.CanaryFailed, ca.Message, lockLost: false, attention: true);
+                case OperationCanceledException _ when ct.IsCancellationRequested:
+                    return new Failure(DeployerErrorCode.Cancelled, "the deployment was cancelled", lockLost: false, attention: false);
+                case DeployerException de:
+                    return new Failure(de.Code, Clean(de.Message), lockLost: false, attention: false);
+                default:
+                    return new Failure(DeployerErrorCode.StepFailed, "step failed: " + ex.GetType().Name, lockLost: false, attention: false);
+            }
+        }
+
+        private static string Describe(Exception ex) =>
+            ex is DeployerException de ? de.Code + ": " + Clean(de.Message) : ex.GetType().Name;
+
+        // Messages come from adapters and from text read off the NAS: strip control characters and cap the length
+        // so nothing can forge log lines or bloat deploy.log.
+        private static string Clean(string text)
+        {
+            var sb = new System.Text.StringBuilder(Math.Min(text.Length, 300));
+            foreach (char c in text)
+            {
+                if (sb.Length >= 300)
+                {
+                    break;
+                }
+
+                sb.Append(char.IsControl(c) ? ' ' : c);
+            }
+
+            return sb.ToString().Trim();
+        }
+
+        private static string Join(IEnumerable<string> lines)
+        {
+            var parts = new List<string>();
+            foreach (string line in lines)
+            {
+                parts.Add(Clean(line));
+            }
+
+            return string.Join("; ", parts);
+        }
+
+        private static void AddWarnings(Run s, IEnumerable<string> warnings)
+        {
+            foreach (string w in warnings)
+            {
+                s.Warnings.Add(Clean(w));
+            }
+        }
+
+        private sealed class Failure
+        {
+            public Failure(DeployerErrorCode code, string message, bool lockLost, bool attention)
+            {
+                Code = code;
+                Message = message;
+                LockLost = lockLost;
+                Attention = attention;
+            }
+
+            public DeployerErrorCode Code { get; }
+
+            public string Message { get; }
+
+            public bool LockLost { get; }
+
+            public bool Attention { get; }
+        }
+
+        private sealed class CanaryAttentionException : Exception
+        {
+            public CanaryAttentionException(string message)
+                : base(message)
+            {
+            }
+        }
+
+        /// <summary>Facts recorded while the run goes, so recovery only undoes what really happened.</summary>
+        private sealed class Run
+        {
+            public DeployPhase Phase { get; set; }
+
+            public DeployLockHandle? Lock { get; set; }
+
+            public DeploySnapshot? Snapshot { get; set; }
+
+            public VersionChange Change { get; set; }
+
+            public string? DeploymentId { get; set; }
+
+            public bool ImageNewlyLoaded { get; set; }
+
+            public bool ConfigWriteStarted { get; set; }
+
+            public bool PublishStarted { get; set; }
+
+            public bool RaiseStarted { get; set; }
+
+            public string PublishedThreshold { get; set; } = string.Empty;
+
+            public string? RaiseTo { get; set; }
+
+            public string? FinalMinSupportedVersion { get; set; }
+
+            public List<string> Warnings { get; } = new List<string>();
+        }
+    }
+}

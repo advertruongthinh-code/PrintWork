@@ -71,7 +71,18 @@ namespace PrintWork.Deployer.Core.Services
             var mine = new DeployLock(_host, _user, _pid, started, started + Ttl);
             await WriteAsync(mine, ct).ConfigureAwait(false);
 
-            DeployLock? readBack = DeployLock.TryParse(await _ssh.ReadAllTextAsync(_lockPath, ct).ConfigureAwait(false));
+            DeployLock? readBack;
+            try
+            {
+                readBack = DeployLock.TryParse(await _ssh.ReadAllTextAsync(_lockPath, ct).ConfigureAwait(false));
+            }
+            catch (Exception)
+            {
+                // The write landed but the read-back failed (cancel, timeout): do not leave our own lock behind.
+                await TryRemoveAsync().ConfigureAwait(false);
+                throw;
+            }
+
             if (readBack is null || !readBack.SameOwner(mine))
             {
                 throw new DeployerException(DeployerErrorCode.DeployLockHeld, "another Deployer took the lock first", DeployPhase.P2);
@@ -112,6 +123,18 @@ namespace PrintWork.Deployer.Core.Services
             if (onDisk is null || !onDisk.SameOwner(current))
             {
                 throw new DeployerException(DeployerErrorCode.DeployLockLost, "the deploy lock is no longer ours");
+            }
+        }
+
+        private async Task TryRemoveAsync()
+        {
+            try
+            {
+                await _ssh.RunAsync(new RemoteCommand("rm", new[] { "-f", _lockPath }), CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception)
+            {
+                // Best effort only: the lock expires on its own after the TTL.
             }
         }
 

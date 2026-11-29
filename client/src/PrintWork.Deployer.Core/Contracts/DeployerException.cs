@@ -18,6 +18,14 @@ namespace PrintWork.Deployer.Core.Contracts
         DeployLockLost,
         DeleteBlocked,
         RestoreBlocked,
+        PreflightFailed,
+        PermissionProbeFailed,
+        HealthCheckFailed,
+        CanaryFailed,
+        UpdateProbeFailed,
+        WorkshopCheckFailed,
+        StepFailed,
+        Cancelled,
     }
 
     /// <summary>The deployment phase an error belongs to (P1 to P10 in the design).</summary>
