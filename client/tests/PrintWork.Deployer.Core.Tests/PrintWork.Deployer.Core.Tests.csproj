@@ -17,6 +17,8 @@
   <ItemGroup>
     <None Include="..\..\..\scripts\release\fixtures\deploy-manifest-vectors.json" Link="Fixtures\deploy-manifest-vectors.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\..\server\tests\fixtures\role_mapping_vectors.json" Link="Fixtures\role_mapping_vectors.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\..\server\migrations\0001_initial_schema.sql" Link="Fixtures\0001_initial_schema.sql" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\..\server\migrations\0005_network_zone.sql" Link="Fixtures\0005_network_zone.sql" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>
