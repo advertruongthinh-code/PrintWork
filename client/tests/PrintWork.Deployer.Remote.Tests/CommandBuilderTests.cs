@@ -1,0 +1,274 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using PrintWork.Deployer.Core.Contracts;
+using PrintWork.Deployer.Remote.Commands;
+using Xunit;
+
+namespace PrintWork.Deployer.Remote.Tests
+{
+    public sealed class CommandBuilderTests
+    {
+        private static RemoteCapabilities Caps() => new RemoteCapabilities();
+
+        private static readonly DockerMount[] Mounts =
+        {
+            new DockerMount("/volume1", "/mnt/volume1", false),
+            new DockerMount("/volume1/Setup/PrintWork/secrets", "/run/secrets", true),
+        };
+
+        // ---- AD -------------------------------------------------------------------------------------------
+
+        [Fact]
+        public void Group_and_user_lists_use_samba_tool_with_the_configured_elevation()
+        {
+            var ad = new AdCommands(Caps());
+            Assert.Equal("samba-tool", ad.GroupList().Program);
+            Assert.Equal(new[] { "group", "list" }, ad.GroupList().Args);
+            Assert.True(ad.UserList().Elevate);
+
+            RemoteCapabilities noSudo = Caps();
+            noSudo.ElevateAdTools = false;
+            Assert.False(new AdCommands(noSudo).UserList().Elevate);
+        }
+
+        [Fact]
+        public void The_sam_ldb_path_comes_from_the_capabilities_and_is_checked()
+        {
+            RemoteCapabilities caps = Caps();
+            // Synology package folders start with @, so it is allowed in a path.
+            caps.SamLdbPath = "/volume1/@appstore/Samba/private/sam.ldb";
+            Assert.Contains("/volume1/@appstore/Samba/private/sam.ldb", new AdCommands(caps).ListGroups().Args);
+
+            caps.SamLdbPath = "/x/../y";
+            Assert.Equal(DeployerErrorCode.ConfigInvalid, Assert.Throws<DeployerException>(() => new AdCommands(caps).ListGroups()).Code);
+            caps.SamLdbPath = "relative/sam.ldb";
+            Assert.Throws<DeployerException>(() => new AdCommands(caps).ListGroups());
+        }
+
+        [Fact]
+        public void An_account_name_is_escaped_inside_the_ldap_filter()
+        {
+            RemoteCommand cmd = new AdCommands(Caps()).FindUser("a*)(objectClass=*");
+            string filter = cmd.Args.First(a => a.StartsWith("(&", StringComparison.Ordinal));
+            Assert.Equal("(&(objectClass=user)(sAMAccountName=a\\2a\\29\\28objectClass=\\2a))", filter);
+        }
+
+        [Theory]
+        [InlineData("-evil")]
+        [InlineData("")]
+        [InlineData("a\nb")]
+        public void Text_arguments_that_could_be_options_or_multiline_are_refused(string value)
+        {
+            var ad = new AdCommands(Caps());
+            Assert.Throws<DeployerException>(() => ad.GroupMembers(value));
+            Assert.Throws<DeployerException>(() => ad.TokenGroups(value));
+        }
+
+        [Fact]
+        public void Token_groups_are_read_at_base_scope_of_the_user_entry()
+        {
+            RemoteCommand cmd = new AdCommands(Caps()).TokenGroups("CN=An,OU=BENTRE,DC=adver-tt,DC=local");
+            Assert.Contains("tokenGroups", cmd.Args);
+            Assert.Equal("base", cmd.Args[cmd.Args.ToList().IndexOf("-s") + 1]);
+            Assert.Equal("CN=An,OU=BENTRE,DC=adver-tt,DC=local", cmd.Args[cmd.Args.ToList().IndexOf("-b") + 1]);
+        }
+
+        // ---- Docker ---------------------------------------------------------------------------------------
+
+        [Fact]
+        public void Compose_commands_follow_the_v2_or_v1_style()
+        {
+            var v2 = new DockerCommands(Caps());
+            RemoteCommand up = v2.ComposeUp("/volume1/Setup/PrintWork/docker-compose.yml", "/volume1/Setup/PrintWork/.env");
+            Assert.Equal("docker", up.Program);
+            Assert.Equal(new[] { "compose", "--env-file", "/volume1/Setup/PrintWork/.env", "-f", "/volume1/Setup/PrintWork/docker-compose.yml", "up", "-d" }, up.Args);
+
+            RemoteCapabilities old = Caps();
+            old.UseComposeV1 = true;
+            RemoteCommand cfg = new DockerCommands(old).ComposeConfigQuiet("/a/c.yml", "/a/.env");
+            Assert.Equal("docker-compose", cfg.Program);
+            Assert.Equal(new[] { "--env-file", "/a/.env", "-f", "/a/c.yml", "config", "--quiet" }, cfg.Args);
+        }
+
+        [Fact]
+        public void Load_stop_remove_and_rmi_are_plain_docker_commands()
+        {
+            var d = new DockerCommands(Caps());
+            Assert.Equal(new[] { "load", "-i", "/volume1/Setup/PrintWork/tmp/image.tar" }, d.Load("/volume1/Setup/PrintWork/tmp/image.tar").Args);
+            Assert.Equal(new[] { "stop", "printwork-server" }, d.StopContainer().Args);
+            Assert.Equal(new[] { "rm", "-f", "printwork-server" }, d.RemoveContainer().Args);
+            Assert.Equal(new[] { "rmi", "printwork-server:1.1.0" }, d.RemoveImage("printwork-server:1.1.0").Args);
+        }
+
+        [Fact]
+        public void An_online_backup_runs_inside_the_running_container()
+        {
+            RemoteCommand cmd = new DockerCommands(Caps()).BackupRunning("/data/printwork.db", "/backup/printwork-db-1.1.0-s5-20261101T030000Z.sqlite");
+            Assert.Equal(
+                new[] { "exec", "printwork-server", "sqlite3", "/data/printwork.db", ".backup '/backup/printwork-db-1.1.0-s5-20261101T030000Z.sqlite'" },
+                cmd.Args);
+        }
+
+        [Fact]
+        public void A_stopped_backup_uses_a_throwaway_container_with_no_network_and_the_compose_mounts()
+        {
+            RemoteCommand cmd = new DockerCommands(Caps()).BackupStopped("printwork-server:1.1.0", 1026, 100, Mounts, "/mnt/volume1/Setup/PrintWork/data/printwork.db", "/mnt/volume1/Setup/PrintWork/backups/b.sqlite");
+            Assert.Equal(
+                new[]
+                {
+                    "run", "--rm", "--user", "1026:100", "--network", "none", "--entrypoint", "sqlite3",
+                    "-v", "/volume1:/mnt/volume1", "-v", "/volume1/Setup/PrintWork/secrets:/run/secrets:ro",
+                    "printwork-server:1.1.0", "/mnt/volume1/Setup/PrintWork/data/printwork.db", ".backup '/mnt/volume1/Setup/PrintWork/backups/b.sqlite'",
+                },
+                cmd.Args);
+        }
+
+        [Theory]
+        [InlineData("/data/with space/db")]
+        [InlineData("/data/it's/db")]
+        [InlineData("/data/a;b")]
+        [InlineData("/data/../etc")]
+        [InlineData("relative")]
+        [InlineData("/data//x")]
+        public void A_backup_path_that_could_break_the_sqlite_command_is_refused(string path)
+        {
+            var d = new DockerCommands(Caps());
+            Assert.Throws<DeployerException>(() => d.BackupRunning("/data/printwork.db", path));
+            Assert.Throws<DeployerException>(() => d.BackupRunning(path, "/backup/b.sqlite"));
+        }
+
+        [Theory]
+        [InlineData("printwork-server")]
+        [InlineData("Printwork:1")]
+        [InlineData("a b:1")]
+        [InlineData("img:1; id")]
+        public void An_image_must_be_name_and_tag(string image)
+        {
+            Assert.Throws<DeployerException>(() => new DockerCommands(Caps()).RemoveImage(image));
+        }
+
+        [Fact]
+        public void Docker_elevation_follows_the_capabilities()
+        {
+            RemoteCapabilities caps = Caps();
+            Assert.True(new DockerCommands(caps).StopContainer().Elevate);
+            caps.ElevateDocker = false;
+            Assert.False(new DockerCommands(caps).StopContainer().Elevate);
+        }
+
+        [Fact]
+        public void The_default_container_name_and_volume_mount_match_the_real_compose_file()
+        {
+            string compose = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", "docker-compose.yml"));
+            Assert.Contains("container_name: " + Caps().ContainerName, compose, StringComparison.Ordinal);
+            Assert.Contains(":/mnt/volume1", compose, StringComparison.Ordinal);
+        }
+
+        // ---- ACL ------------------------------------------------------------------------------------------
+
+        [Fact]
+        public void Acl_and_share_reads_are_read_only_commands()
+        {
+            var acl = new AclCommands(Caps());
+            Assert.Equal(new[] { "-get", "/volume1/XuatFile" }, acl.GetAcl("/volume1/XuatFile").Args);
+            Assert.Equal(new[] { "--get", "SanXuat" }, acl.GetShare("SanXuat").Args);
+            Assert.Throws<DeployerException>(() => acl.GetShare("a b"));
+            Assert.Throws<DeployerException>(() => acl.GetAcl("/x/../y"));
+        }
+
+        // ---- the P4 probe ---------------------------------------------------------------------------------
+
+        private static ProbeSpec Spec() => new ProbeSpec("/mnt/volume1/XuatFile/.pw-probe/src", "/mnt/volume1/SanXuat", "/mnt/volume1/Setup/PrintWork/data");
+
+        [Fact]
+        public void The_probe_script_cleans_up_through_a_trap_and_stays_inside_the_given_folders()
+        {
+            string script = ProbeScript.Build(Spec());
+            Assert.Contains("trap 'rm -rf \"$P1\" \"$P2\"' EXIT", script, StringComparison.Ordinal);
+            Assert.Contains("P1=/mnt/volume1/SanXuat/.pw-probe-$$;", script, StringComparison.Ordinal);
+            Assert.Contains("mkdir \"$P1\"", script, StringComparison.Ordinal);
+            Assert.DoesNotContain("mkdir -p", script, StringComparison.Ordinal);
+            Assert.Contains("cp --reflink=always", script, StringComparison.Ordinal);
+            Assert.DoesNotContain("rm -rf /mnt", script, StringComparison.Ordinal);
+        }
+
+        [Fact]
+        public void The_probe_script_refuses_paths_that_could_inject_shell_text()
+        {
+            Assert.Throws<DeployerException>(() => ProbeScript.Build(new ProbeSpec("/a/b; id", "/mnt/volume1/SanXuat", "/mnt/d")));
+            Assert.Throws<DeployerException>(() => ProbeScript.Build(new ProbeSpec("/a/b", "/mnt/$(x)", "/mnt/d")));
+            Assert.Throws<DeployerException>(() => ProbeScript.Build(new ProbeSpec("/a/b", "/mnt/s", "/mnt/d' ; rm")));
+        }
+
+        [Fact]
+        public void The_probe_runs_through_docker_run_with_a_shell_entrypoint()
+        {
+            RemoteCommand cmd = new DockerCommands(Caps()).Run("printwork-server:1.1.0", 1026, 100, Mounts, "sh", "-c", ProbeScript.Build(Spec()));
+            Assert.Equal("sh", cmd.Args[cmd.Args.ToList().IndexOf("--entrypoint") + 1]);
+            Assert.Equal("-c", cmd.Args[cmd.Args.Count - 2]);
+            Assert.Contains("--network", cmd.Args);
+        }
+
+        [Fact]
+        public void The_probe_output_maps_to_the_rights_the_server_account_really_has()
+        {
+            ProbeOutcome ok = ProbeScript.Parse("PW_XUATFILE_READ=ok\nPW_SANXUAT_WRITE=ok\nPW_FICLONE=ok\nPW_DATA_WRITE=ok\nPW_DATA_READ=ok\n");
+            IReadOnlyDictionary<PermissionFolder, PermissionRights> rights = ok.ToRights();
+            Assert.Equal(PermissionRights.Read, rights[PermissionFolder.XuatFile]);
+            Assert.Equal(PermissionRights.Read | PermissionRights.Write, rights[PermissionFolder.SanXuat]);
+            Assert.Equal(PermissionRights.Read | PermissionRights.Write, rights[PermissionFolder.DataAndBackup]);
+
+            ProbeOutcome partial = ProbeScript.Parse("PW_XUATFILE_READ=fail\r\nPW_SANXUAT_WRITE=ok\r\nPW_FICLONE=fail\r\nPW_DATA_WRITE=fail\r\nPW_DATA_READ=ok\r\n");
+            IReadOnlyDictionary<PermissionFolder, PermissionRights> r2 = partial.ToRights();
+            Assert.Equal(PermissionRights.None, r2[PermissionFolder.XuatFile]);
+            Assert.Equal(PermissionRights.Write, r2[PermissionFolder.SanXuat]);
+            Assert.Equal(PermissionRights.Read, r2[PermissionFolder.DataAndBackup]);
+            Assert.False(partial.FiClone);
+
+            // A clone that read back fine proves Read only; it must not grant Write when the write check failed.
+            ProbeOutcome cloneOnly = ProbeScript.Parse("PW_SANXUAT_WRITE=fail\nPW_FICLONE=ok\n");
+            Assert.Equal(PermissionRights.Read, cloneOnly.ToRights()[PermissionFolder.SanXuat]);
+        }
+
+        [Fact]
+        public void A_missing_probe_line_is_untested_and_a_repeated_line_counts_as_failed()
+        {
+            ProbeOutcome none = ProbeScript.Parse("garbage\nPW_X=ok\nPW_XUATFILE_READ=maybe\n");
+            Assert.Empty(none.ToRights());
+
+            ProbeOutcome twice = ProbeScript.Parse("PW_XUATFILE_READ=ok\nPW_XUATFILE_READ=ok\n");
+            Assert.Equal(PermissionRights.None, twice.ToRights()[PermissionFolder.XuatFile]);
+
+            Assert.Empty(ProbeScript.Parse(string.Empty).ToRights());
+        }
+
+        // ---- all builders together ------------------------------------------------------------------------
+
+        [Fact]
+        public void Every_built_command_is_quotable_has_no_stdin_and_carries_no_secret_word()
+        {
+            RemoteCapabilities caps = Caps();
+            var ad = new AdCommands(caps);
+            var d = new DockerCommands(caps);
+            var acl = new AclCommands(caps);
+            var all = new List<RemoteCommand>
+            {
+                ad.GroupList(), ad.UserList(), ad.GroupMembers("Domain Admins"), ad.ListGroups(), ad.FindUser("an.nguyen"), ad.FindGroup("PrintWork Managers"),
+                ad.TokenGroups("CN=An Nguyen,OU=BENTRE,DC=adver-tt,DC=local"),
+                d.Load("/volume1/x/image.tar"), d.ComposeConfigQuiet("/a/c.yml", "/a/.env"), d.ComposeUp("/a/c.yml", "/a/.env"), d.StopContainer(), d.RemoveContainer(),
+                d.RemoveImage("printwork-server:1.1.0"), d.BackupRunning("/data/p.db", "/backup/b.sqlite"),
+                d.BackupStopped("printwork-server:1.1.0", 1026, 100, Mounts, "/mnt/p.db", "/mnt/b.sqlite"), d.IntegrityCheck("printwork-server:1.1.0", 1026, 100, Mounts, "/mnt/b.sqlite"),
+                acl.GetAcl("/volume1/XuatFile"), acl.GetShare("SanXuat"),
+            };
+            foreach (RemoteCommand c in all)
+            {
+                string line = ShellQuote.BuildLine(c);
+                Assert.Null(c.Stdin);
+                Assert.DoesNotContain("password", line, StringComparison.OrdinalIgnoreCase);
+                Assert.DoesNotContain("\0", line, StringComparison.Ordinal);
+            }
+        }
+    }
+}

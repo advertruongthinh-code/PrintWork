@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <AssemblyName>PrintWork.Deployer.Remote</AssemblyName>
+    <RootNamespace>PrintWork.Deployer.Remote</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Reference Include="System.Net.Http" />
+    <Reference Include="System.Security" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="PrintWork.Deployer.Remote.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\PrintWork.Deployer.Core\PrintWork.Deployer.Core.csproj" />
+    <ProjectReference Include="..\PrintWork.Core\PrintWork.Core.csproj" />
+  </ItemGroup>
+</Project>
