@@ -134,6 +134,12 @@ namespace PrintWork.Deployer.Remote.Probe
                     string json = await ReadBodyAsync(response, ct).ConfigureAwait(false);
                     using JsonDocument doc = JsonDocument.Parse(json);
                     version = RequiredString(doc.RootElement, "latest_version");
+                    if (!string.Equals(version, _clientVersion, StringComparison.Ordinal))
+                    {
+                        // An older release that was validly signed must not pass as the version that was just deployed.
+                        return new UpdateProbeResult(false, false, false, "the server offers another version than the one deployed");
+                    }
+
                     expectedSha = RequiredString(doc.RootElement, "sha256");
                     signature = RequiredString(doc.RootElement, "signature");
                     string relative = RequiredString(doc.RootElement, "download_url");
@@ -254,10 +260,10 @@ namespace PrintWork.Deployer.Remote.Probe
             }
         }
 
-        private static bool IsSafeForSecrets(Uri uri) =>
+        internal static bool IsSafeForSecrets(Uri uri) =>
             string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.Ordinal) || uri.IsLoopback;
 
-        private static (string? Token, string? Role) ParseLogin(string json)
+        internal static (string? Token, string? Role) ParseLogin(string json)
         {
             try
             {
@@ -277,7 +283,7 @@ namespace PrintWork.Deployer.Remote.Probe
             }
         }
 
-        private static string? ErrorCodeOf(string json)
+        internal static string? ErrorCodeOf(string json)
         {
             try
             {
@@ -358,7 +364,7 @@ namespace PrintWork.Deployer.Remote.Probe
             return v.GetBoolean();
         }
 
-        private static string RequiredString(JsonElement e, string name) =>
+        internal static string RequiredString(JsonElement e, string name) =>
             OptionalString(e, name) ?? throw new JsonException("missing " + name);
 
         private static string? OptionalString(JsonElement e, string name) =>

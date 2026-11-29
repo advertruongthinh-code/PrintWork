@@ -71,13 +71,13 @@ namespace PrintWork.Deployer.Remote.Commands
 
             list.Add(Arg.Image(image));
             list.AddRange(args);
-            return new RemoteCommand("docker", list, null, _caps.ElevateDocker);
+            return new RemoteCommand(_caps.DockerPath, list, null, _caps.ElevateDocker);
         }
 
         // The sqlite3 dot-command takes the path inside single quotes, which is safe because the path was checked to have no quote.
         private static string BackupDot(string dest) => string.Format(CultureInfo.InvariantCulture, ".backup '{0}'", Arg.AbsolutePath(dest, "backup file"));
 
-        private RemoteCommand Docker(params string[] args) => new RemoteCommand("docker", args, null, _caps.ElevateDocker);
+        private RemoteCommand Docker(params string[] args) => new RemoteCommand(_caps.DockerPath, args, null, _caps.ElevateDocker);
 
         private RemoteCommand Compose(string composeFile, string envFile, params string[] tail)
         {
@@ -92,7 +92,7 @@ namespace PrintWork.Deployer.Remote.Commands
             args.Add("-f");
             args.Add(Arg.AbsolutePath(composeFile, "compose file"));
             args.AddRange(tail);
-            return new RemoteCommand(_caps.UseComposeV1 ? "docker-compose" : "docker", args, null, _caps.ElevateDocker);
+            return new RemoteCommand(_caps.UseComposeV1 ? _caps.DockerComposeV1Path : _caps.DockerPath, args, null, _caps.ElevateDocker);
         }
     }
 }

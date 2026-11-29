@@ -435,10 +435,19 @@ namespace PrintWork.Deployer.Core.Tests
                 },
                 () => true,
                 busy.Add);
-            await vm.DeployCommand.ExecuteAsync(null);
+            // With no synchronization context the progress lines are written inline and in order. Under xUnit's own context they were
+            // posted to a multi-threaded queue, so the assertions below could run before them (flaky).
+            SynchronizationContext? previous = SynchronizationContext.Current;
+            SynchronizationContext.SetSynchronizationContext(null);
+            try
+            {
+                await vm.DeployCommand.ExecuteAsync(null);
+            }
+            finally
+            {
+                SynchronizationContext.SetSynchronizationContext(previous);
+            }
 
-            // Lines are posted to the starting context; yielding lets that queue (FIFO) run before the assertions.
-            await Task.Yield();
             Assert.Equal(new[] { "P1", "P2" }, vm.Log.ToArray());
             Assert.True(vm.Result!.Succeeded);
             Assert.Equal(new[] { true, false }, busy.ToArray());

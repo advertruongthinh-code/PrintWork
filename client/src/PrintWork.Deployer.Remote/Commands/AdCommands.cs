@@ -14,12 +14,12 @@ namespace PrintWork.Deployer.Remote.Commands
             _caps = caps ?? throw new System.ArgumentNullException(nameof(caps));
         }
 
-        public RemoteCommand GroupList() => new RemoteCommand("samba-tool", new[] { "group", "list" }, null, _caps.ElevateAdTools);
+        public RemoteCommand GroupList() => new RemoteCommand(_caps.SambaToolPath, new[] { "group", "list" }, null, _caps.ElevateAdTools);
 
-        public RemoteCommand UserList() => new RemoteCommand("samba-tool", new[] { "user", "list" }, null, _caps.ElevateAdTools);
+        public RemoteCommand UserList() => new RemoteCommand(_caps.SambaToolPath, new[] { "user", "list" }, null, _caps.ElevateAdTools);
 
         public RemoteCommand GroupMembers(string group) =>
-            new RemoteCommand("samba-tool", new[] { "group", "listmembers", Arg.Text(group, "group") }, null, _caps.ElevateAdTools);
+            new RemoteCommand(_caps.SambaToolPath, new[] { "group", "listmembers", Arg.Text(group, "group") }, null, _caps.ElevateAdTools);
 
         /// <summary>All groups with their SID, to fill the role mapping table.</summary>
         public RemoteCommand ListGroups() => Search("(objectClass=group)", "sAMAccountName", "objectSid");
@@ -33,7 +33,7 @@ namespace PrintWork.Deployer.Remote.Commands
         /// <summary>The nested group SIDs the server would see (tokenGroups), read at base scope of the user entry.</summary>
         public RemoteCommand TokenGroups(string userDn) =>
             new RemoteCommand(
-                "ldbsearch",
+                _caps.LdbSearchPath,
                 new[] { "-H", Arg.AbsolutePath(_caps.SamLdbPath, "sam.ldb path"), "-b", Arg.Text(userDn, "DN"), "-s", "base", "(objectClass=*)", "tokenGroups", "objectSid" },
                 null,
                 _caps.ElevateAdTools);
@@ -42,7 +42,7 @@ namespace PrintWork.Deployer.Remote.Commands
         {
             var args = new List<string> { "-H", Arg.AbsolutePath(_caps.SamLdbPath, "sam.ldb path"), "-s", "sub", filter };
             args.AddRange(attributes);
-            return new RemoteCommand("ldbsearch", args, null, _caps.ElevateAdTools);
+            return new RemoteCommand(_caps.LdbSearchPath, args, null, _caps.ElevateAdTools);
         }
     }
 

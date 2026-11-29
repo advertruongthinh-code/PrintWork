@@ -13,9 +13,9 @@ namespace PrintWork.Deployer.Remote.Commands
         }
 
         public RemoteCommand GetAcl(string folder) =>
-            new RemoteCommand("synoacltool", new[] { "-get", Arg.AbsolutePath(folder, "folder") }, null, _caps.ElevateSynoTools);
+            new RemoteCommand(_caps.SynoAclToolPath, new[] { "-get", Arg.AbsolutePath(folder, "folder") }, null, _caps.ElevateSynoTools);
 
         public RemoteCommand GetShare(string shareName) =>
-            new RemoteCommand("synoshare", new[] { "--get", Arg.Name(shareName, "share") }, null, _caps.ElevateSynoTools);
+            new RemoteCommand(_caps.SynoSharePath, new[] { "--get", Arg.Name(shareName, "share") }, null, _caps.ElevateSynoTools);
     }
 }
