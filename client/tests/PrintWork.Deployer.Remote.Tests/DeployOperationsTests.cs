@@ -61,6 +61,8 @@ namespace PrintWork.Deployer.Remote.Tests
 
             public bool EnvHasToken { get; set; }
 
+            public bool ContainerInspectFails { get; set; }
+
             public bool NewFolderExists { get; set; }
 
             public int RmiExit { get; set; }
@@ -150,7 +152,12 @@ namespace PrintWork.Deployer.Remote.Tests
                     case "inspect":
                         if (c.Args.Contains("{{.Config.Image}}"))
                         {
-                            return ContainerImage is null ? FakeSshSession.Exit(1) : FakeSshSession.Ok(ContainerImage + "\n");
+                            if (ContainerInspectFails)
+                            {
+                                return FakeSshSession.WithStderr(1, string.Empty, "permission denied");
+                            }
+
+                            return ContainerImage is null ? FakeSshSession.WithStderr(1, string.Empty, "Error: No such object: printwork-server") : FakeSshSession.Ok(ContainerImage + "\n");
                         }
 
                         return FakeSshSession.Ok(ServerRunning ? "true\n" : "false\n");
@@ -478,6 +485,21 @@ namespace PrintWork.Deployer.Remote.Tests
         }
 
         [Fact]
+        public async Task A_rewrite_that_would_drop_an_existing_tunnel_token_is_refused_and_a_docker_failure_is_not_read_as_no_image()
+        {
+            var rig = new Rig();
+            rig.Nas.EnvHasToken = true;
+            DeployerException ex = await Assert.ThrowsAsync<DeployerException>(() => rig.Ops.WriteConfigAsync(rig.Request, null, CancellationToken.None));
+            Assert.Equal(DeployerErrorCode.ConfigInvalid, ex.Code);
+            Assert.Empty(WrittenFiles.Of(rig.Ssh));
+
+            var boot = new Rig(DeployMode.Bootstrap, DeploymentIdSource.ReadFromDatabase, installed: null);
+            boot.Nas.ContainerInspectFails = true;
+            await Assert.ThrowsAsync<DeployerException>(() => boot.Ops.BackUpAsync(boot.Request, CancellationToken.None));
+            Assert.DoesNotContain(boot.Ssh.Commands, c => c.Program == "sqlite3");
+        }
+
+        [Fact]
         public async Task Without_a_tunnel_token_the_tunnel_profile_is_not_used_and_a_bad_compose_check_stops_the_step()
         {
             var rig = new Rig();
@@ -689,7 +711,7 @@ namespace PrintWork.Deployer.Remote.Tests
             Assert.Equal(Id, await rig.Ops.PrepareBootstrapAsync(rig.Request, CancellationToken.None));
             Assert.Contains(rig.Ssh.Commands, c => c.Program == "sqlite3" && c.Args.Last().StartsWith(".backup", StringComparison.Ordinal));
             Assert.DoesNotContain(rig.Ssh.Commands, c => c.Program == Docker && (c.Args[0] == "run" || c.Args[0] == "exec"));
-            Assert.All(rig.Ssh.Commands.Where(c => c.Program == "sqlite3"), c => Assert.False(c.Elevate));
+            Assert.All(rig.Ssh.Commands.Where(c => c.Program == "sqlite3"), c => Assert.True(c.Elevate));
         }
 
         [Fact]

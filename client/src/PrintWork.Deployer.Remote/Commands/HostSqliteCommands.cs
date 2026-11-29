@@ -4,7 +4,7 @@ namespace PrintWork.Deployer.Remote.Commands
 {
     /// <summary>
     /// sqlite3 run directly on the NAS (not in a container). Used only when no server image is left to run it from, for example a Bootstrap
-    /// that keeps the data after the images were deleted. The database folder belongs to the SSH account, so no sudo is needed.
+    /// that keeps the data after the images were deleted. It follows the same sudo setting as the other file operations.
     /// </summary>
     public sealed class HostSqliteCommands
     {
@@ -16,9 +16,9 @@ namespace PrintWork.Deployer.Remote.Commands
         }
 
         public RemoteCommand Query(string dbPath, string sql) =>
-            new RemoteCommand(_caps.SqlitePath, new[] { Arg.AbsolutePath(dbPath, "database"), Arg.Text(sql, "sql") }, null, false);
+            new RemoteCommand(_caps.SqlitePath, new[] { Arg.AbsolutePath(dbPath, "database"), Arg.Text(sql, "sql") }, null, _caps.ElevateFiles);
 
         public RemoteCommand Backup(string dbPath, string destPath) =>
-            new RemoteCommand(_caps.SqlitePath, new[] { Arg.AbsolutePath(dbPath, "database"), ".backup '" + Arg.AbsolutePath(destPath, "destination") + "'" }, null, false);
+            new RemoteCommand(_caps.SqlitePath, new[] { Arg.AbsolutePath(dbPath, "database"), ".backup '" + Arg.AbsolutePath(destPath, "destination") + "'" }, null, _caps.ElevateFiles);
     }
 }

@@ -14,11 +14,11 @@ namespace PrintWork.Deployer.Remote.Tests
             var h = new HostSqliteCommands(new RemoteCapabilities());
             RemoteCommand q = h.Query("/volume1/Setup/PrintWork/data/printwork.db", "PRAGMA user_version;");
             Assert.Equal("sqlite3", q.Program);
-            Assert.False(q.Elevate);
+            Assert.True(q.Elevate);
             Assert.Equal(new[] { "/volume1/Setup/PrintWork/data/printwork.db", "PRAGMA user_version;" }, q.Args.ToArray());
 
             RemoteCommand b = h.Backup("/volume1/Setup/PrintWork/data/printwork.db", "/volume1/Setup/PrintWork/backup/x.sqlite.partial");
-            Assert.False(b.Elevate);
+            Assert.True(b.Elevate);
             Assert.Equal(".backup '/volume1/Setup/PrintWork/backup/x.sqlite.partial'", b.Args.Last());
         }
 
