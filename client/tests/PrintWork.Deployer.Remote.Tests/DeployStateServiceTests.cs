@@ -88,7 +88,12 @@ namespace PrintWork.Deployer.Remote.Tests
             string folder = await Service(ssh).PrepareTmpFolderAsync("20261129T130000Z", CancellationToken.None);
             Assert.Equal(Home + "/tmp/20261129T130000Z", folder);
             Assert.Equal(new[] { Home + "/tmp", folder }, ssh.Commands.Select(c => c.Args.Last()).ToArray());
-            Assert.All(ssh.Commands, c => Assert.Equal(new[] { "-d", "-m", "0700", "-o", "1026", "-g", "100" }, c.Args.Take(7).ToArray()));
+
+            // The parent is made with sudo for the service account; the run folder is made by the SSH account itself, and only if it is new.
+            Assert.Equal(new[] { "-d", "-m", "0700", "-o", "1026", "-g", "100" }, ssh.Commands[0].Args.Take(7).ToArray());
+            Assert.Equal("sh", ssh.Commands[1].Program);
+            Assert.False(ssh.Commands[1].Elevate);
+            Assert.Equal(new[] { "-c", "mkdir -m \"$1\" \"$2\"", "sh", "0700", folder }, ssh.Commands[1].Args);
             await Assert.ThrowsAsync<DeployerException>(() => Service(ssh).PrepareTmpFolderAsync("not-a-stamp", CancellationToken.None));
         }
 

@@ -25,7 +25,17 @@ namespace PrintWork.Deployer.Remote.Tests
             return Task.FromResult(_answer(cmd));
         }
 
-        public Task UploadAsync(string localPath, string remotePath, CancellationToken ct) => throw new NotSupportedException();
+        public List<(string Local, string Remote)> Uploads { get; } = new List<(string Local, string Remote)>();
+
+        /// <summary>Runs while an upload is "in progress" (the local file still exists), so a test can look at the spool folder.</summary>
+        public Action<string, string>? OnUpload { get; set; }
+
+        public Task UploadAsync(string localPath, string remotePath, CancellationToken ct)
+        {
+            Uploads.Add((localPath, remotePath));
+            OnUpload?.Invoke(localPath, remotePath);
+            return Task.CompletedTask;
+        }
 
         public Task<string> ReadAllTextAsync(string remotePath, CancellationToken ct) => throw new NotSupportedException();
 

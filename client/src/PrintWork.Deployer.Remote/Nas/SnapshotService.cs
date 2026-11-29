@@ -34,7 +34,13 @@ namespace PrintWork.Deployer.Remote.Nas
         }
 
         /// <summary>P3: copies what exists. .env and compose are required (an Upgrade always has them).</summary>
-        public async Task<DeploySnapshot> CaptureAsync(string? backupFileName, CancellationToken ct)
+        public Task<DeploySnapshot> CaptureAsync(string? backupFileName, CancellationToken ct) => CaptureAsync(backupFileName, true, ct);
+
+        /// <summary>
+        /// P3. With requireConfig false (a Bootstrap that keeps an existing database, whose .env was lost) a missing .env or compose file
+        /// is not an error; the snapshot then only carries what exists.
+        /// </summary>
+        public async Task<DeploySnapshot> CaptureAsync(string? backupFileName, bool requireConfig, CancellationToken ct)
         {
             string stamp = _utcNow().ToUniversalTime().ToString(BackupCatalog.TimeFormat, System.Globalization.CultureInfo.InvariantCulture);
             string folder = _layout.StateFolder(stamp);
@@ -45,12 +51,12 @@ namespace PrintWork.Deployer.Remote.Nas
             bool complete = false;
             try
             {
-                if (!await Copy(_layout.EnvFile, folder + "/.env", SecretMode, ct).ConfigureAwait(false))
+                if (!await Copy(_layout.EnvFile, folder + "/.env", SecretMode, ct).ConfigureAwait(false) && requireConfig)
                 {
                     throw new DeployerException(DeployerErrorCode.StepFailed, "there is no .env to back up");
                 }
 
-                if (!await Copy(_layout.ComposeFile, folder + "/docker-compose.yml", ComposeMode, ct).ConfigureAwait(false))
+                if (!await Copy(_layout.ComposeFile, folder + "/docker-compose.yml", ComposeMode, ct).ConfigureAwait(false) && requireConfig)
                 {
                     throw new DeployerException(DeployerErrorCode.StepFailed, "there is no compose file to back up");
                 }

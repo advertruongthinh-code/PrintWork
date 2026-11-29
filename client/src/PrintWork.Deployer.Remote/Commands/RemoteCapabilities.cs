@@ -19,6 +19,9 @@ namespace PrintWork.Deployer.Remote.Commands
 
         public string LdbSearchPath { get; set; } = "/usr/local/bin/ldbsearch";
 
+        /// <summary>sqlite3 on the NAS host (no sudo needed); only used when no server image is available to run it in a container.</summary>
+        public string SqlitePath { get; set; } = "sqlite3";
+
         public string SynoAclToolPath { get; set; } = "/usr/syno/bin/synoacltool";
 
         public string SynoSharePath { get; set; } = "/usr/syno/sbin/synoshare";

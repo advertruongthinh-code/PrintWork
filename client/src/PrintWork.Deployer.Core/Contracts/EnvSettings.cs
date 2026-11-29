@@ -46,6 +46,9 @@ namespace PrintWork.Deployer.Core.Contracts
         /// <summary>Secret: only ever written into the .env on the NAS, never logged or shown.</summary>
         public string CloudflareTunnelToken { get; set; } = string.Empty;
 
+        /// <summary>A copy that can be changed (version, threshold, id) without touching the template the caller holds. All fields are plain values.</summary>
+        public EnvSettings Clone() => (EnvSettings)MemberwiseClone();
+
         public override string ToString() => "EnvSettings (secrets redacted)";
     }
 }

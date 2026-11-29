@@ -19,6 +19,7 @@ namespace PrintWork.Deployer.Remote.Nas
     {
         private static readonly Regex ModePattern = new Regex(@"\A[0-7]{3,4}\z", RegexOptions.CultureInvariant);
         private static readonly Regex NamePattern = new Regex(@"\A[A-Za-z0-9._-]+\z", RegexOptions.CultureInvariant);
+        private static readonly Regex KeyPattern = new Regex(@"\A[A-Z][A-Z_]{0,63}\z", RegexOptions.CultureInvariant);
         private static readonly Regex StampPattern = new Regex(@"\A[0-9]{8}T[0-9]{6}Z\z", RegexOptions.CultureInvariant);
         private static readonly Regex HashPattern = new Regex(@"\A[0-9a-f]{64}\z", RegexOptions.CultureInvariant);
 
@@ -125,6 +126,40 @@ namespace PrintWork.Deployer.Remote.Nas
             }
 
             throw new DeployerException(DeployerErrorCode.StepFailed, "the file could not be checked (exit " + r.ExitCode.ToString(CultureInfo.InvariantCulture) + ")");
+        }
+
+        /// <summary>
+        /// Creates a new private folder as the SSH account itself (no sudo), so it is owned by that account and a name planted earlier
+        /// (a link, a folder made by someone else) is refused instead of being used.
+        /// </summary>
+        public async Task MakeNewFolderAsync(string path, string mode, CancellationToken ct)
+        {
+            var args = new List<string> { "-c", "mkdir -m \"$1\" \"$2\"", "sh", Mode(mode), Inside(path) };
+            CommandResult r = await _ssh.RunAsync(new RemoteCommand("sh", args, null, false), ct).ConfigureAwait(false);
+            Require(r, "the folder could not be created (it may already exist)");
+        }
+
+        /// <summary>True when the env file has a non-empty value for the key. The value itself never leaves the NAS.</summary>
+        public async Task<bool> EnvHasValueAsync(string envFile, string key, CancellationToken ct)
+        {
+            if (key is null || !KeyPattern.IsMatch(key))
+            {
+                throw new DeployerException(DeployerErrorCode.StepFailed, "an env key must be upper case letters and underscores");
+            }
+
+            const string script = "[ -e \"$1\" ] || exit 3; grep -q \"^$2=.\" \"$1\"; case $? in 0) exit 0;; 1) exit 3;; *) exit 1;; esac";
+            CommandResult r = await ShAsync(script, new[] { Inside(envFile), key }, ct).ConfigureAwait(false);
+            if (r.ExitCode == 0)
+            {
+                return true;
+            }
+
+            if (r.ExitCode == 3)
+            {
+                return false;
+            }
+
+            throw new DeployerException(DeployerErrorCode.StepFailed, "the env file could not be checked (exit " + r.ExitCode.ToString(CultureInfo.InvariantCulture) + ")");
         }
 
         /// <summary>Moves a file inside the PrintWork folder; refuses to replace an existing target.</summary>

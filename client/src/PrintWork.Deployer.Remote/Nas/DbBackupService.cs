@@ -1,6 +1,7 @@
 using System;
 using System.Globalization;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using PrintWork.Deployer.Core.Contracts;
@@ -15,6 +16,8 @@ namespace PrintWork.Deployer.Remote.Nas
     /// </summary>
     public sealed class DbBackupService
     {
+        private static readonly Regex DeploymentIdPattern = new Regex(@"\A[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\z", RegexOptions.CultureInvariant);
+
         private const string EmptySha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 
         private readonly ISshSession _ssh;
@@ -22,6 +25,7 @@ namespace PrintWork.Deployer.Remote.Nas
         private readonly IRemoteFileSystem _files;
         private readonly NasLayout _layout;
         private readonly DockerCommands _docker;
+        private readonly HostSqliteCommands _host;
         private readonly int _uid;
         private readonly int _gid;
         private readonly Func<DateTime> _utcNow;
@@ -36,13 +40,15 @@ namespace PrintWork.Deployer.Remote.Nas
             int uid,
             int gid,
             Func<DateTime> utcNow,
-            string createdBy)
+            string createdBy,
+            HostSqliteCommands? hostSqlite = null)
         {
             _ssh = ssh ?? throw new ArgumentNullException(nameof(ssh));
             _shell = shell ?? throw new ArgumentNullException(nameof(shell));
             _files = files ?? throw new ArgumentNullException(nameof(files));
             _layout = layout ?? throw new ArgumentNullException(nameof(layout));
             _docker = docker ?? throw new ArgumentNullException(nameof(docker));
+            _host = hostSqlite ?? new HostSqliteCommands(new RemoteCapabilities());
             _uid = uid;
             _gid = gid;
             _utcNow = utcNow ?? throw new ArgumentNullException(nameof(utcNow));
@@ -71,17 +77,18 @@ namespace PrintWork.Deployer.Remote.Nas
 
         /// <summary>
         /// Backs up the database and returns the backup file name; null when there is no database yet (nothing to back up).
-        /// <paramref name="image"/> is the installed server image, used only when the container is stopped.
+        /// <paramref name="image"/> is the installed server image, used only when the container is stopped; null means no image is left, and
+        /// sqlite3 on the NAS host runs instead.
         /// </summary>
-        public async Task<string?> BackUpAsync(string appVersion, string deploymentId, string image, BackupReason reason, CancellationToken ct)
+        public async Task<string?> BackUpAsync(string appVersion, string deploymentId, string? image, BackupReason reason, CancellationToken ct)
         {
             if (!await _shell.ExistsAsync(_layout.DatabaseFile, ct).ConfigureAwait(false))
             {
                 return null;
             }
 
-            bool running = await IsServerRunningAsync(ct).ConfigureAwait(false);
-            if (!running && !await ImageExistsAsync(image, ct).ConfigureAwait(false))
+            bool running = image is not null && await IsServerRunningAsync(ct).ConfigureAwait(false);
+            if (image is not null && !running && !await ImageExistsAsync(image, ct).ConfigureAwait(false))
             {
                 throw new DeployerException(DeployerErrorCode.BackupInvalid, "the server is stopped and its image is not on the NAS, so the database cannot be backed up");
             }
@@ -110,9 +117,11 @@ namespace PrintWork.Deployer.Remote.Nas
                 }
 
                 CommandResult made = await _ssh.RunAsync(
-                    running
-                        ? _docker.BackupRunning(NasLayout.ContainerDatabase, partialInContainer)
-                        : _docker.BackupStopped(image, _uid, _gid, _layout.DataMounts, NasLayout.ContainerDatabase, partialInContainer),
+                    image is null
+                        ? _host.Backup(_layout.DatabaseFile, partialPath)
+                        : running
+                            ? _docker.BackupRunning(NasLayout.ContainerDatabase, partialInContainer)
+                            : _docker.BackupStopped(image, _uid, _gid, _layout.DataMounts, NasLayout.ContainerDatabase, partialInContainer),
                     ct).ConfigureAwait(false);
                 if (!made.Succeeded)
                 {
@@ -161,13 +170,31 @@ namespace PrintWork.Deployer.Remote.Nas
             }
         }
 
+        /// <summary>Reads DEPLOYMENT_ID from the database (the source of truth, design DC-3). Anything but a lowercase UUID v4 is an error.</summary>
+        public async Task<string> ReadDeploymentIdAsync(string? image, CancellationToken ct)
+        {
+            bool running = image is not null && await IsServerRunningAsync(ct).ConfigureAwait(false);
+            if (image is not null && !running && !await ImageExistsAsync(image, ct).ConfigureAwait(false))
+            {
+                throw new DeployerException(DeployerErrorCode.BackupInvalid, "the server is stopped and its image is not on the NAS, so the database cannot be read");
+            }
+
+            string text = (await QueryAsync(running, image, NasLayout.ContainerDatabase, "SELECT deployment_id FROM deployment_identity WHERE id = 1;", ct).ConfigureAwait(false)).Trim();
+            if (!DeploymentIdPattern.IsMatch(text))
+            {
+                throw new DeployerException(DeployerErrorCode.StepFailed, "the database holds no valid DEPLOYMENT_ID");
+            }
+
+            return text;
+        }
+
         private async Task<bool> ImageExistsAsync(string image, CancellationToken ct)
         {
             CommandResult r = await _ssh.RunAsync(_docker.ImageExists(image), ct).ConfigureAwait(false);
             return r.Succeeded;
         }
 
-        private async Task<int> SchemaVersionAsync(bool running, string image, CancellationToken ct)
+        private async Task<int> SchemaVersionAsync(bool running, string? image, CancellationToken ct)
         {
             string text = (await QueryAsync(running, image, NasLayout.ContainerDatabase, "PRAGMA user_version;", ct).ConfigureAwait(false)).Trim();
             if (!int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out int schema))
@@ -178,11 +205,13 @@ namespace PrintWork.Deployer.Remote.Nas
             return schema;
         }
 
-        private async Task<string> QueryAsync(bool running, string image, string dbInContainer, string sql, CancellationToken ct)
+        private async Task<string> QueryAsync(bool running, string? image, string dbInContainer, string sql, CancellationToken ct)
         {
-            RemoteCommand cmd = running
-                ? _docker.SqliteQueryRunning(dbInContainer, sql)
-                : _docker.SqliteQueryStopped(image, _uid, _gid, _layout.DataMounts, dbInContainer, sql);
+            RemoteCommand cmd = image is null
+                ? _host.Query(HostPath(dbInContainer), sql)
+                : running
+                    ? _docker.SqliteQueryRunning(dbInContainer, sql)
+                    : _docker.SqliteQueryStopped(image, _uid, _gid, _layout.DataMounts, dbInContainer, sql);
             CommandResult r = await _ssh.RunAsync(cmd, ct).ConfigureAwait(false);
             if (!r.Succeeded)
             {
@@ -190,6 +219,22 @@ namespace PrintWork.Deployer.Remote.Nas
             }
 
             return r.Stdout;
+        }
+
+        // The same file as seen from the NAS host (the container paths are the compose mounts).
+        private string HostPath(string pathInContainer)
+        {
+            if (string.Equals(pathInContainer, NasLayout.ContainerDatabase, StringComparison.Ordinal))
+            {
+                return _layout.DatabaseFile;
+            }
+
+            if (pathInContainer.StartsWith(NasLayout.ContainerBackupDir + "/", StringComparison.Ordinal))
+            {
+                return _layout.BackupDir + pathInContainer.Substring(NasLayout.ContainerBackupDir.Length);
+            }
+
+            throw new DeployerException(DeployerErrorCode.BackupInvalid, "this container path has no host path");
         }
 
         // A half-made backup file is removed on its own short timeout, so a cancelled run does not leave one behind.
