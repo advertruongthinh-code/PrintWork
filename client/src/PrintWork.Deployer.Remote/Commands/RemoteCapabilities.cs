@@ -29,6 +29,9 @@ namespace PrintWork.Deployer.Remote.Commands
 
         public bool ElevateSynoTools { get; set; } = true;
 
+        /// <summary>File work inside the PrintWork folder (copy, remove, read of 0600 files) runs with sudo unless the SSH account owns it.</summary>
+        public bool ElevateFiles { get; set; } = true;
+
         /// <summary>True when DSM only has the old docker-compose program instead of docker compose.</summary>
         public bool UseComposeV1 { get; set; }
 

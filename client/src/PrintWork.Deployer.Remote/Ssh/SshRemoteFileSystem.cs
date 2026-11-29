@@ -81,7 +81,7 @@ namespace PrintWork.Deployer.Remote.Ssh
                 }
 
                 // install and mv run in one elevated shell so a failure leaves the old file untouched.
-                const string install = "install -m \"$1\" -o \"$2\" -g \"$3\" \"$4\" \"$5.pw-inst\" && mv -f \"$5.pw-inst\" \"$5\"; rc=$?; rm -f \"$4\" \"$5.pw-inst\"; exit $rc";
+                const string install = "t=\"$5.pw-inst.$$\"; rm -f \"$t\"; install -m \"$1\" -o \"$2\" -g \"$3\" \"$4\" \"$t\" && mv -f \"$t\" \"$5\"; rc=$?; rm -f \"$4\" \"$t\"; exit $rc";
                 var args = new[] { "-c", install, "sh", mode, ownerUid.ToString(CultureInfo.InvariantCulture), ownerGid.ToString(CultureInfo.InvariantCulture), temp, target };
                 CommandResult done = await _ssh.RunAsync(new RemoteCommand("sh", args, null, elevate: true), ct).ConfigureAwait(false);
                 if (!done.Succeeded)

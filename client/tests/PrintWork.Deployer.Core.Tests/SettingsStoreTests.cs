@@ -36,7 +36,7 @@ namespace PrintWork.Deployer.Core.Tests
             DeployerSettings s = Store().LoadSettings();
             Assert.False(s.EnableHighRiskFeatures);
             Assert.Equal("advertruongthinh-code/PrintWork", s.GitHubRepo);
-            Assert.Equal("/var/lib/samba/private/sam.ldb", s.SamLdbPath);
+            Assert.Equal("/var/packages/DirectoryServerForWindowsDomain/var/private/sam.ldb", s.SamLdbPath);
             Assert.Empty(s.OfficeLanCidrs);
             Assert.Null(s.ExternalHealthUrl);
         }

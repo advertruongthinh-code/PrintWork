@@ -6,7 +6,7 @@ namespace PrintWork.Deployer.Core.Contracts
     public sealed class DeployerSettings
     {
         public const string DefaultGitHubRepo = "advertruongthinh-code/PrintWork";
-        public const string DefaultSamLdbPath = "/var/lib/samba/private/sam.ldb";
+        public const string DefaultSamLdbPath = "/var/packages/DirectoryServerForWindowsDomain/var/private/sam.ldb";
 
         public DeployerSettings(
             bool enableHighRiskFeatures,
