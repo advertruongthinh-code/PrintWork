@@ -26,6 +26,8 @@ namespace PrintWork.Deployer.Core.Contracts
         WorkshopCheckFailed,
         StepFailed,
         Cancelled,
+        SettingsInvalid,
+        ConfigInvalid,
     }
 
     /// <summary>The deployment phase an error belongs to (P1 to P10 in the design).</summary>
