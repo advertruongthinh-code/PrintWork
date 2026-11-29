@@ -350,7 +350,7 @@ namespace PrintWork.Deployer.Remote.Nas
 
         private static DeployRequest Need(DeployRequest request) => request ?? throw new ArgumentNullException(nameof(request));
 
-        private static string ServerImage(string version) => ServerImageName + ":" + version;
+        internal static string ServerImage(string version) => ServerImageName + ":" + version;
 
         private static string ThumbsImage(string version) => ThumbsImageName + ":" + version;
 

@@ -26,6 +26,8 @@ namespace PrintWork.Deployer.Remote.Commands
 
         public string SynoSharePath { get; set; } = "/usr/syno/sbin/synoshare";
 
+        public string TailscalePath { get; set; } = "/var/packages/Tailscale/target/bin/tailscale";
+
         public bool ElevateAdTools { get; set; } = true;
 
         public bool ElevateDocker { get; set; } = true;

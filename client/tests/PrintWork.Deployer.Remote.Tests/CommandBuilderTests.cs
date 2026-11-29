@@ -34,6 +34,15 @@ namespace PrintWork.Deployer.Remote.Tests
         }
 
         [Fact]
+        public void The_user_list_asks_for_the_account_name_and_the_sid_only()
+        {
+            RemoteCommand c = new AdCommands(Caps()).ListUsers();
+            Assert.Contains("(objectClass=user)", c.Args);
+            Assert.Equal(new[] { "sAMAccountName", "objectSid" }, c.Args.Skip(c.Args.Count - 2).ToArray());
+            Assert.True(c.Elevate);
+        }
+
+        [Fact]
         public void The_sam_ldb_path_comes_from_the_capabilities_and_is_checked()
         {
             RemoteCapabilities caps = Caps();
@@ -230,6 +239,21 @@ namespace PrintWork.Deployer.Remote.Tests
         }
 
         // ---- the P4 probe ---------------------------------------------------------------------------------
+
+        [Fact]
+        public void The_probe_names_use_the_given_token_and_the_script_reads_the_database_and_lists_xuatfile()
+        {
+            string script = ProbeScript.Build(new ProbeSpec("/mnt/v/X/.pw-probe/src", "/mnt/v/S", "/data", "0123456789abcdef", "/mnt/v/X"));
+            Assert.Contains("P1=/mnt/v/S/.pw-probe-0123456789abcdef;", script);
+            Assert.Contains("P2=/data/.pw-probe-w-0123456789abcdef;", script);
+            Assert.DoesNotContain("$$", script);
+            Assert.Contains("ls -A /mnt/v/X >/dev/null 2>&1", script);
+            Assert.Contains("[ -r /data/printwork.db ]", script);
+            foreach (string bad in new[] { "short", "0123456789ABCDEF", "0123456789abcdef; id", new string('a', 33) })
+            {
+                Assert.Throws<DeployerException>(() => ProbeScript.Build(new ProbeSpec("/a/b", "/mnt/s", "/mnt/d", bad)));
+            }
+        }
 
         private static ProbeSpec Spec() => new ProbeSpec("/mnt/volume1/XuatFile/.pw-probe/src", "/mnt/volume1/SanXuat", "/mnt/volume1/Setup/PrintWork/data");
 
