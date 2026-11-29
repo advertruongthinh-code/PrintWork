@@ -32,6 +32,7 @@ namespace PrintWork.Deployer.Core.Contracts
         ConnectionFailed,
         HostKeyRejected,
         HostKeyChanged,
+        AuthenticationFailed,
     }
 
     /// <summary>The deployment phase an error belongs to (P1 to P10 in the design).</summary>

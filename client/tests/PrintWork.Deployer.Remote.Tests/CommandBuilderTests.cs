@@ -24,7 +24,7 @@ namespace PrintWork.Deployer.Remote.Tests
         public void Group_and_user_lists_use_samba_tool_with_the_configured_elevation()
         {
             var ad = new AdCommands(Caps());
-            Assert.Equal("samba-tool", ad.GroupList().Program);
+            Assert.Equal("/usr/local/bin/samba-tool", ad.GroupList().Program);
             Assert.Equal(new[] { "group", "list" }, ad.GroupList().Args);
             Assert.True(ad.UserList().Elevate);
 
@@ -75,6 +75,36 @@ namespace PrintWork.Deployer.Remote.Tests
             Assert.Equal("CN=An,OU=BENTRE,DC=adver-tt,DC=local", cmd.Args[cmd.Args.ToList().IndexOf("-b") + 1]);
         }
 
+        // ---- measured on the real DS923+ (Lat 0, 2026-11-29) ---------------------------------------------
+
+        [Fact]
+        public void The_defaults_are_the_values_measured_on_the_real_nas()
+        {
+            RemoteCapabilities c = Caps();
+            Assert.Equal("/var/packages/DirectoryServerForWindowsDomain/var/private/sam.ldb", c.SamLdbPath);
+            Assert.Equal("/usr/local/bin/docker", c.DockerPath);
+            Assert.Equal("/usr/local/bin/samba-tool", c.SambaToolPath);
+            Assert.Equal("/usr/local/bin/ldbsearch", c.LdbSearchPath);
+            Assert.Equal("/usr/syno/bin/synoacltool", c.SynoAclToolPath);
+            Assert.Equal("/usr/syno/sbin/synoshare", c.SynoSharePath);
+            Assert.True(c.ElevateAdTools && c.ElevateDocker && c.ElevateSynoTools);
+            Assert.False(c.AllowTcpForwarding);
+            Assert.False(c.UseComposeV1);
+        }
+
+        [Fact]
+        public void Every_tool_runs_by_absolute_path_because_the_ssh_path_does_not_contain_them()
+        {
+            RemoteCapabilities caps = Caps();
+            var ad = new AdCommands(caps);
+            var d = new DockerCommands(caps);
+            var acl = new AclCommands(caps);
+            foreach (RemoteCommand c in new[] { ad.GroupList(), ad.UserList(), ad.ListGroups(), ad.FindUser("a"), ad.TokenGroups("CN=a,DC=x"), d.StopContainer(), d.Load("/volume1/x.tar"), acl.GetAcl("/volume1/x"), acl.GetShare("SanXuat") })
+            {
+                Assert.StartsWith("/", c.Program, StringComparison.Ordinal);
+            }
+        }
+
         // ---- Docker ---------------------------------------------------------------------------------------
 
         [Fact]
@@ -82,13 +112,13 @@ namespace PrintWork.Deployer.Remote.Tests
         {
             var v2 = new DockerCommands(Caps());
             RemoteCommand up = v2.ComposeUp("/volume1/Setup/PrintWork/docker-compose.yml", "/volume1/Setup/PrintWork/.env");
-            Assert.Equal("docker", up.Program);
+            Assert.Equal("/usr/local/bin/docker", up.Program);
             Assert.Equal(new[] { "compose", "--env-file", "/volume1/Setup/PrintWork/.env", "-f", "/volume1/Setup/PrintWork/docker-compose.yml", "up", "-d" }, up.Args);
 
             RemoteCapabilities old = Caps();
             old.UseComposeV1 = true;
             RemoteCommand cfg = new DockerCommands(old).ComposeConfigQuiet("/a/c.yml", "/a/.env");
-            Assert.Equal("docker-compose", cfg.Program);
+            Assert.Equal("/usr/local/bin/docker-compose", cfg.Program);
             Assert.Equal(new[] { "--env-file", "/a/.env", "-f", "/a/c.yml", "config", "--quiet" }, cfg.Args);
         }
 

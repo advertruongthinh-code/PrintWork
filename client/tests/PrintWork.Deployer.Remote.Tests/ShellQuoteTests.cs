@@ -92,7 +92,7 @@ namespace PrintWork.Deployer.Remote.Tests
         public void An_elevated_command_reads_the_password_line_itself_so_the_command_never_sees_it()
         {
             var cmd = new RemoteCommand("synoacltool", new[] { "-get", "/volume1/x" }, null, elevate: true);
-            Assert.Equal("IFS= read -r PW && printf '%s\\n' \"$PW\" | sudo -S -p '' -v && sudo -n synoacltool -get /volume1/x", ShellQuote.BuildLine(cmd));
+            Assert.Equal("IFS= read -r PW && printf '%s\\n' \"$PW\" | sudo -S -p '' -v && sudo -n synoacltool -get /volume1/x; exit $?", ShellQuote.BuildLine(cmd));
         }
 
         [Fact]
@@ -102,6 +102,15 @@ namespace PrintWork.Deployer.Remote.Tests
             Assert.Equal("adminpw\n{\"u\":1}", ShellQuote.BuildStdin(cmd, "adminpw"));
             Assert.Equal("{\"u\":1}", ShellQuote.BuildStdin(new RemoteCommand("curl", new[] { "@-" }, "{\"u\":1}"), "ignored"));
             Assert.Equal(string.Empty, ShellQuote.BuildStdin(new RemoteCommand("ls"), null));
+        }
+
+        [Theory]
+        [InlineData("ab\ncd")]
+        [InlineData("ab\rcd")]
+        public void A_password_with_a_line_break_is_refused_so_its_tail_cannot_become_the_command_input(string password)
+        {
+            var cmd = new RemoteCommand("ls", null, null, elevate: true);
+            Assert.Equal(DeployerErrorCode.ConfigInvalid, Assert.Throws<DeployerException>(() => ShellQuote.BuildStdin(cmd, password)).Code);
         }
 
         [Fact]

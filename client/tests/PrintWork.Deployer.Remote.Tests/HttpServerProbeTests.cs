@@ -296,6 +296,23 @@ namespace PrintWork.Deployer.Remote.Tests
             }
         }
 
+        [Fact]
+        public async Task The_offered_version_must_be_the_version_that_was_deployed()
+        {
+            byte[] pkg = Encoding.UTF8.GetBytes("package-bytes");
+            string sha = Hex(pkg);
+            (string xml, RSACryptoServiceProvider rsa) = NewKey();
+            using (rsa)
+            {
+                FakeHandler h = UpdateServer(pkg, "1.0.0", sha, Sign(rsa, "1.0.0", sha));
+                HttpServerProbe probe = Probe(h);
+                probe.PublicKeyXmlOverride = xml;
+                UpdateProbeResult r = await probe.TryDownloadUpdateAsync(NetworkZone.OfficeLan, CancellationToken.None);
+                Assert.False(r.Downloaded);
+                Assert.Single(h.Requests);
+            }
+        }
+
         [Theory]
         [InlineData("https://evil.example/pkg.zip")]
         [InlineData("/other/pkg.zip")]

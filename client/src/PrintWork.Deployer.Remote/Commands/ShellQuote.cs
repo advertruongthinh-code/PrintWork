@@ -60,6 +60,8 @@ namespace PrintWork.Deployer.Remote.Commands
             var sb = new StringBuilder();
             if (command.Elevate)
             {
+                // A trailing "; exit $?" (added below) keeps sudo -n from being the last command, so the shell forks it like the first sudo and both
+                // share a parent process (without a tty the sudo ticket is keyed by the parent PID). Needs a smoke test on the real DSM shell (QA step).
                 sb.Append("IFS= read -r PW && printf '%s\\n' \"$PW\" | sudo -S -p '' -v && sudo -n ");
             }
 
@@ -67,6 +69,11 @@ namespace PrintWork.Deployer.Remote.Commands
             foreach (string arg in command.Args)
             {
                 sb.Append(' ').Append(Quote(arg));
+            }
+
+            if (command.Elevate)
+            {
+                sb.Append("; exit $?");
             }
 
             return sb.ToString();
@@ -81,6 +88,12 @@ namespace PrintWork.Deployer.Remote.Commands
                 if (string.IsNullOrEmpty(sudoPassword))
                 {
                     throw new DeployerException(DeployerErrorCode.ConfigInvalid, "an elevated command needs the administrator password");
+                }
+
+                if (sudoPassword!.IndexOf('\n') >= 0 || sudoPassword.IndexOf('\r') >= 0)
+                {
+                    // Only the first stdin line is the password; the rest would become the command's input.
+                    throw new DeployerException(DeployerErrorCode.ConfigInvalid, "the administrator password cannot contain a line break");
                 }
 
                 parts.Add(sudoPassword + "\n");

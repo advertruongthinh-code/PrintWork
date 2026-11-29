@@ -1,13 +1,27 @@
 namespace PrintWork.Deployer.Remote.Commands
 {
     /// <summary>
-    /// What the real NAS allows. Every value here is an assumption until Lat 0 measures it on the DS923+; the defaults are the
-    /// cautious ones (use sudo, no port forwarding). Builders read these and never hard-code them.
+    /// What the real NAS allows. The defaults are the values measured on the DS923+ in Lat 0 (2026-11-29): sudo with a password is
+    /// needed for the Docker, Samba and Synology tools, which sit outside the SSH PATH, and sshd refuses port forwarding for the
+    /// SSH account. Builders read these and never hard-code them.
     /// </summary>
     public sealed class RemoteCapabilities
     {
         /// <summary>Path of the Samba AD database (settings.json: sam_ldb_path).</summary>
-        public string SamLdbPath { get; set; } = "/var/lib/samba/private/sam.ldb";
+        public string SamLdbPath { get; set; } = "/var/packages/DirectoryServerForWindowsDomain/var/private/sam.ldb";
+
+        /// <summary>Absolute program paths: /usr/local/bin and /usr/syno/* are not on the PATH of an SSH exec channel.</summary>
+        public string DockerPath { get; set; } = "/usr/local/bin/docker";
+
+        public string DockerComposeV1Path { get; set; } = "/usr/local/bin/docker-compose";
+
+        public string SambaToolPath { get; set; } = "/usr/local/bin/samba-tool";
+
+        public string LdbSearchPath { get; set; } = "/usr/local/bin/ldbsearch";
+
+        public string SynoAclToolPath { get; set; } = "/usr/syno/bin/synoacltool";
+
+        public string SynoSharePath { get; set; } = "/usr/syno/sbin/synoshare";
 
         public bool ElevateAdTools { get; set; } = true;
 
