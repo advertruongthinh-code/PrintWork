@@ -20,6 +20,8 @@
     <None Include="..\..\..\server\migrations\0001_initial_schema.sql" Link="Fixtures\0001_initial_schema.sql" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\..\server\migrations\0005_network_zone.sql" Link="Fixtures\0005_network_zone.sql" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\..\server\src\error.rs" Link="Fixtures\error.rs" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\..\deploy\.env.example" Link="Fixtures\env.example" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\..\deploy\docker-compose.yml" Link="Fixtures\docker-compose.yml" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>
