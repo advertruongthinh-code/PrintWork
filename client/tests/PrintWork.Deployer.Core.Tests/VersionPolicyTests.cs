@@ -87,6 +87,27 @@ namespace PrintWork.Deployer.Core.Tests
                 () => VersionPolicy.DecideMinSupportedVersion(DeployMode.Upgrade, null, "1.1.0", "1.1.0", true)).Code);
         }
 
+        private static DeployRequest Request(DeployMode mode, string? current, string? env, string pkgMin)
+        {
+            string hash = new string('a', 64);
+            string json = "{\"schema_version\":1,\"version\":\"1.1.0\",\"sequence\":7,\"min_deployer_version\":\"1.0.0\",\"created_utc\":\"2026-11-29T00:00:00Z\","
+                + "\"packages\":[{\"name\":\"s.tar\",\"size\":10,\"sha256\":\"" + hash + "\"},{\"name\":\"c.zip\",\"size\":20,\"sha256\":\"" + hash + "\"}],\"signature\":\"AAAA\"}";
+            var verified = new ManifestVerification(DeployManifest.Parse(json), hash);
+            var decision = new ModeDecision(mode, mode == DeployMode.Upgrade ? DeploymentIdSource.KeepFromEnv : DeploymentIdSource.Generate);
+            return new DeployRequest(decision, verified, "s.tar", "c.zip", mode == DeployMode.Upgrade ? "1.0.0" : null, current, env, pkgMin, false, 1, "manager", null, false, false);
+        }
+
+        [Fact]
+        public void The_published_threshold_keeps_the_current_one_and_falls_back_to_the_package_value()
+        {
+            Assert.Equal("1.0.0", VersionPolicy.PublishedThreshold(Request(DeployMode.Upgrade, "1.0.0", null, "1.1.0")));
+            Assert.Equal("1.0.0", VersionPolicy.PublishedThreshold(Request(DeployMode.Upgrade, null, "1.0.0", "1.1.0")));
+            Assert.Equal("1.1.0", VersionPolicy.PublishedThreshold(Request(DeployMode.Upgrade, "1.5.0", null, "1.1.0")));
+            Assert.Equal("1.1.0", VersionPolicy.PublishedThreshold(Request(DeployMode.Upgrade, null, null, "1.1.0")));
+            Assert.Equal("1.1.0", VersionPolicy.PublishedThreshold(Request(DeployMode.Bootstrap, null, null, "1.1.0")));
+            Assert.Throws<System.ArgumentNullException>(() => VersionPolicy.PublishedThreshold(null!));
+        }
+
         [Fact]
         public void Package_threshold_above_latest_is_an_error()
         {

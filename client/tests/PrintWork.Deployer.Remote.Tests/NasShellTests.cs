@@ -147,6 +147,33 @@ namespace PrintWork.Deployer.Remote.Tests
         }
 
         [Fact]
+        public async Task A_new_folder_is_made_by_the_ssh_account_without_sudo_and_inside_the_home_folder_only()
+        {
+            var ssh = new FakeSshSession(_ => FakeSshSession.Ok());
+            await Shell(ssh).MakeNewFolderAsync(Home + "/tmp/20261129T130000Z", "0700", CancellationToken.None);
+            RemoteCommand c = ssh.Commands.Single();
+            Assert.False(c.Elevate);
+            Assert.Equal(new[] { "-c", "mkdir -m \"$1\" \"$2\"", "sh", "0700", Home + "/tmp/20261129T130000Z" }, c.Args);
+            await Assert.ThrowsAsync<DeployerException>(() => Shell(new FakeSshSession(_ => FakeSshSession.Exit(1))).MakeNewFolderAsync(Home + "/tmp/x", "0700", CancellationToken.None));
+            await Assert.ThrowsAsync<DeployerException>(() => Shell(ssh).MakeNewFolderAsync("/etc/x", "0700", CancellationToken.None));
+            await Assert.ThrowsAsync<DeployerException>(() => Shell(ssh).MakeNewFolderAsync(Home + "/tmp/x", "0999", CancellationToken.None));
+        }
+
+        [Fact]
+        public async Task An_env_value_is_checked_on_the_nas_by_exit_code_only()
+        {
+            var ssh = new FakeSshSession(_ => FakeSshSession.Ok());
+            Assert.True(await Shell(ssh).EnvHasValueAsync(Home + "/.env", "CLOUDFLARE_TUNNEL_TOKEN", CancellationToken.None));
+            Assert.Equal(new[] { Home + "/.env", "CLOUDFLARE_TUNNEL_TOKEN" }, ssh.Commands.Single().Args.Skip(3).ToArray());
+            Assert.True(ssh.Commands.Single().Elevate);
+
+            Assert.False(await Shell(new FakeSshSession(_ => FakeSshSession.Exit(3))).EnvHasValueAsync(Home + "/.env", "CLOUDFLARE_TUNNEL_TOKEN", CancellationToken.None));
+            await Assert.ThrowsAsync<DeployerException>(() => Shell(new FakeSshSession(_ => FakeSshSession.Exit(1))).EnvHasValueAsync(Home + "/.env", "CLOUDFLARE_TUNNEL_TOKEN", CancellationToken.None));
+            await Assert.ThrowsAsync<DeployerException>(() => Shell(ssh).EnvHasValueAsync(Home + "/.env", "bad key; rm", CancellationToken.None));
+            await Assert.ThrowsAsync<DeployerException>(() => Shell(ssh).EnvHasValueAsync("/etc/.env", "KEY", CancellationToken.None));
+        }
+
+        [Fact]
         public async Task Listing_keeps_plain_names_only_and_a_missing_folder_is_empty()
         {
             var ssh = new FakeSshSession(_ => FakeSshSession.Ok("a.sqlite\r\nb.json\nbad name\n.hidden\n\n--x\n"));

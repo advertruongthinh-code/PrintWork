@@ -1,3 +1,4 @@
+using System;
 using PrintWork.Core.Contracts;
 using PrintWork.Deployer.Core.Contracts;
 
@@ -107,6 +108,23 @@ namespace PrintWork.Deployer.Core.Services
 
             PrintWorkSemVer current = Parse(currentManifestMin, "current min_supported_version");
             return current.CompareTo(latestVersion) > 0 ? latestVersion.Raw : current.Raw;
+        }
+
+        /// <summary>
+        /// The threshold a deployment publishes in P8: the current one is kept (never above latest_version); a first install or an
+        /// unreadable current threshold uses the package value. A later raise is a separate P10 step.
+        /// </summary>
+        public static string PublishedThreshold(DeployRequest request)
+        {
+            if (request is null)
+            {
+                throw new ArgumentNullException(nameof(request));
+            }
+
+            string? old = request.CurrentManifestMinVersion ?? request.EnvMinSupportedVersion;
+            return request.Mode == DeployMode.Bootstrap || old is null
+                ? DecideMinSupportedVersion(DeployMode.Bootstrap, null, request.PackageMinSupportedVersion, request.TargetVersion, false)
+                : DecideMinSupportedVersion(DeployMode.Upgrade, old, request.PackageMinSupportedVersion, request.TargetVersion, true);
         }
 
         private static PrintWorkSemVer Parse(string text, string what)

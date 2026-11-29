@@ -258,12 +258,12 @@ namespace PrintWork.Deployer.Core.Services
 
             if (r.Mode == DeployMode.Bootstrap || old is null)
             {
-                s.PublishedThreshold = VersionPolicy.DecideMinSupportedVersion(DeployMode.Bootstrap, null, r.PackageMinSupportedVersion, latest, false);
+                s.PublishedThreshold = VersionPolicy.PublishedThreshold(r);
                 s.RaiseTo = null;
                 return;
             }
 
-            s.PublishedThreshold = VersionPolicy.DecideMinSupportedVersion(DeployMode.Upgrade, old, r.PackageMinSupportedVersion, latest, true);
+            s.PublishedThreshold = VersionPolicy.PublishedThreshold(r);
             string raised = VersionPolicy.DecideMinSupportedVersion(DeployMode.Upgrade, old, r.PackageMinSupportedVersion, latest, false);
             // Only a higher value is a raise; a package minimum below the current threshold must never lower it.
             bool higher = PrintWorkSemVer.TryParse(raised, out PrintWorkSemVer? newMin)

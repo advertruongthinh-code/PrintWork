@@ -1,8 +1,6 @@
 using System;
 using System.Globalization;
-using System.IO;
 using System.Text;
-using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
@@ -66,7 +64,9 @@ namespace PrintWork.Deployer.Remote.Nas
         {
             string folder = _layout.TmpFolder(stamp);
             await _shell.MakeDirectoryAsync(_layout.TmpDir, "0700", _uid, _gid, ct).ConfigureAwait(false);
-            await _shell.MakeDirectoryAsync(folder, "0700", _uid, _gid, ct).ConfigureAwait(false);
+
+            // The run folder is made as the SSH account itself and must not exist yet: sudo would follow a name planted by another account.
+            await _shell.MakeNewFolderAsync(folder, "0700", ct).ConfigureAwait(false);
             return folder;
         }
 
@@ -91,65 +91,8 @@ namespace PrintWork.Deployer.Remote.Nas
                 throw new DeployerException(DeployerErrorCode.StepFailed, "there is no release manifest to update");
             }
 
-            byte[] rewritten = Rewrite(text, wanted);
+            byte[] rewritten = ReleaseManifestEditor.WithMinSupportedVersion(text, wanted);
             await _files.WriteAtomicAsync(_layout.ReleaseManifestFile, rewritten, "0644", _uid, _gid, ct).ConfigureAwait(false);
-        }
-
-        private static byte[] Rewrite(string json, PrintWorkSemVer wanted)
-        {
-            try
-            {
-                using JsonDocument doc = JsonDocument.Parse(json);
-                if (doc.RootElement.ValueKind != JsonValueKind.Object)
-                {
-                    throw new DeployerException(DeployerErrorCode.StepFailed, "the release manifest is not a JSON object");
-                }
-
-                if (!doc.RootElement.TryGetProperty("latest_version", out JsonElement latest)
-                    || latest.ValueKind != JsonValueKind.String
-                    || !PrintWorkSemVer.TryParse(latest.GetString(), out PrintWorkSemVer? latestVersion)
-                    || latestVersion is null)
-                {
-                    throw new DeployerException(DeployerErrorCode.StepFailed, "the release manifest has no valid latest_version");
-                }
-
-                if (wanted.CompareTo(latestVersion) > 0)
-                {
-                    throw new DeployerException(DeployerErrorCode.VersionInvalid, "min_supported_version cannot exceed latest_version");
-                }
-
-                using var stream = new MemoryStream();
-                using (var w = new Utf8JsonWriter(stream, new JsonWriterOptions { Indented = true }))
-                {
-                    w.WriteStartObject();
-                    bool written = false;
-                    foreach (JsonProperty p in doc.RootElement.EnumerateObject())
-                    {
-                        if (p.NameEquals("min_supported_version"))
-                        {
-                            w.WriteString("min_supported_version", wanted.Raw);
-                            written = true;
-                        }
-                        else
-                        {
-                            p.WriteTo(w);
-                        }
-                    }
-
-                    if (!written)
-                    {
-                        w.WriteString("min_supported_version", wanted.Raw);
-                    }
-
-                    w.WriteEndObject();
-                }
-
-                return new UTF8Encoding(false).GetBytes(new UTF8Encoding(false).GetString(stream.ToArray()) + "\n");
-            }
-            catch (JsonException)
-            {
-                throw new DeployerException(DeployerErrorCode.StepFailed, "the release manifest is not valid JSON");
-            }
         }
 
         private static string Safe(string? value) => value is not null && SafeToken.IsMatch(value) ? value : "-";

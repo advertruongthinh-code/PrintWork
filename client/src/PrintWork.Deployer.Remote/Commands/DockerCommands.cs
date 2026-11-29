@@ -64,6 +64,12 @@ namespace PrintWork.Deployer.Remote.Commands
 
         public RemoteCommand RemoveContainer() => Docker("rm", "-f", Arg.Name(_caps.ContainerName, "container"));
 
+        /// <summary>Removes any container of the PrintWork stack by name (server, thumbs, cloudflared); it does not touch volumes or data folders.</summary>
+        public RemoteCommand RemoveContainer(string name) => Docker("rm", "-f", Arg.Name(name, "container"));
+
+        /// <summary>The image tag the existing server container was created from.</summary>
+        public RemoteCommand ContainerImage() => Docker("inspect", "--type", "container", "--format", "{{.Config.Image}}", Arg.Name(_caps.ContainerName, "container"));
+
         public RemoteCommand RemoveImage(string image) => Docker("rmi", Arg.Image(image));
 
         /// <summary>Online backup while the server runs: the image has sqlite3, so the backup runs inside the container.</summary>
