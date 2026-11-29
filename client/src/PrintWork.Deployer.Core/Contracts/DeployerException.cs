@@ -28,6 +28,10 @@ namespace PrintWork.Deployer.Core.Contracts
         Cancelled,
         SettingsInvalid,
         ConfigInvalid,
+        SourceUnavailable,
+        ConnectionFailed,
+        HostKeyRejected,
+        HostKeyChanged,
     }
 
     /// <summary>The deployment phase an error belongs to (P1 to P10 in the design).</summary>
