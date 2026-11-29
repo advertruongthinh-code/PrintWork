@@ -24,6 +24,9 @@ namespace PrintWork.Deployer.Remote.Commands
         /// <summary>All groups with their SID, to fill the role mapping table.</summary>
         public RemoteCommand ListGroups() => Search("(objectClass=group)", "sAMAccountName", "objectSid");
 
+        /// <summary>Every user (and computer) account with its SID, to check the SIDs of a role mapping against the directory.</summary>
+        public RemoteCommand ListUsers() => Search("(objectClass=user)", "sAMAccountName", "objectSid");
+
         public RemoteCommand FindUser(string samAccountName) =>
             Search("(&(objectClass=user)(sAMAccountName=" + LdapFilter.Escape(Arg.Text(samAccountName, "account")) + "))", "distinguishedName", "objectSid");
 
