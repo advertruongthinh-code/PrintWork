@@ -34,9 +34,31 @@ namespace PrintWork.Deployer.Remote.Commands
         public RemoteCommand Load(string tarPath) =>
             Docker("load", "-i", Arg.AbsolutePath(tarPath, "image archive"));
 
-        public RemoteCommand ComposeConfigQuiet(string composeFile, string envFile) => Compose(composeFile, envFile, "config", "--quiet");
+        public RemoteCommand ComposeConfigQuiet(string composeFile, string envFile) => ComposeConfigQuiet(new[] { composeFile }, envFile, null);
 
-        public RemoteCommand ComposeUp(string composeFile, string envFile) => Compose(composeFile, envFile, "up", "-d");
+        public RemoteCommand ComposeConfigQuiet(IReadOnlyList<string> composeFiles, string envFile, string? profile) =>
+            Compose(composeFiles, envFile, profile, "config", "--quiet");
+
+        /// <summary>
+        /// up -d --force-recreate (design P6): the container is always recreated, so the server reloads role-mapping.json and its hash
+        /// even when only that file changed. The profile (for example "tunnel") is the one the release checklist uses.
+        /// </summary>
+        public RemoteCommand ComposeUp(IReadOnlyList<string> composeFiles, string envFile, string? profile) =>
+            Compose(composeFiles, envFile, profile, "up", "-d", "--force-recreate");
+
+        /// <summary>Exit code 0 when the image tag exists on the NAS, non-zero when it does not.</summary>
+        public RemoteCommand ImageExists(string image) => Docker("image", "inspect", "--format", "{{.Id}}", Arg.Image(image));
+
+        /// <summary>Prints true or false; a non-zero exit code means the container does not exist.</summary>
+        public RemoteCommand ContainerRunning() => Docker("inspect", "--type", "container", "--format", "{{.State.Running}}", Arg.Name(_caps.ContainerName, "container"));
+
+        /// <summary>One sqlite3 statement against a database inside the running container (for example PRAGMA user_version).</summary>
+        public RemoteCommand SqliteQueryRunning(string dbPathInContainer, string sql) =>
+            Docker("exec", Arg.Name(_caps.ContainerName, "container"), "sqlite3", Arg.AbsolutePath(dbPathInContainer, "database"), Arg.Text(sql, "sql"));
+
+        /// <summary>One sqlite3 statement from a throwaway container (the server is stopped), with the compose mounts.</summary>
+        public RemoteCommand SqliteQueryStopped(string image, int uid, int gid, IReadOnlyList<DockerMount> mounts, string dbPathInContainer, string sql) =>
+            Run(image, uid, gid, mounts, "sqlite3", Arg.AbsolutePath(dbPathInContainer, "database"), Arg.Text(sql, "sql"));
 
         public RemoteCommand StopContainer() => Docker("stop", Arg.Name(_caps.ContainerName, "container"));
 
@@ -61,7 +83,7 @@ namespace PrintWork.Deployer.Remote.Commands
         {
             var list = new List<string>
             {
-                "run", "--rm", "--user", Arg.Id(uid, "uid") + ":" + Arg.Id(gid, "gid"), "--network", "none", "--entrypoint", Arg.Name(entrypoint, "entrypoint"),
+                "run", "--rm", "--pull", "never", "--user", Arg.Id(uid, "uid") + ":" + Arg.Id(gid, "gid"), "--network", "none", "--entrypoint", Arg.Name(entrypoint, "entrypoint"),
             };
             foreach (DockerMount m in mounts)
             {
@@ -79,8 +101,13 @@ namespace PrintWork.Deployer.Remote.Commands
 
         private RemoteCommand Docker(params string[] args) => new RemoteCommand(_caps.DockerPath, args, null, _caps.ElevateDocker);
 
-        private RemoteCommand Compose(string composeFile, string envFile, params string[] tail)
+        private RemoteCommand Compose(IReadOnlyList<string> composeFiles, string envFile, string? profile, params string[] tail)
         {
+            if (composeFiles is null || composeFiles.Count == 0)
+            {
+                throw new System.ArgumentException("at least one compose file is required", nameof(composeFiles));
+            }
+
             var args = new List<string>();
             if (!_caps.UseComposeV1)
             {
@@ -89,8 +116,18 @@ namespace PrintWork.Deployer.Remote.Commands
 
             args.Add("--env-file");
             args.Add(Arg.AbsolutePath(envFile, "env file"));
-            args.Add("-f");
-            args.Add(Arg.AbsolutePath(composeFile, "compose file"));
+            foreach (string file in composeFiles)
+            {
+                args.Add("-f");
+                args.Add(Arg.AbsolutePath(file, "compose file"));
+            }
+
+            if (profile is not null)
+            {
+                args.Add("--profile");
+                args.Add(Arg.Name(profile, "profile"));
+            }
+
             args.AddRange(tail);
             return new RemoteCommand(_caps.UseComposeV1 ? _caps.DockerComposeV1Path : _caps.DockerPath, args, null, _caps.ElevateDocker);
         }

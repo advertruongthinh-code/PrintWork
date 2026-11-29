@@ -87,7 +87,7 @@ namespace PrintWork.Deployer.Remote.Tests
             Assert.Equal("/usr/local/bin/ldbsearch", c.LdbSearchPath);
             Assert.Equal("/usr/syno/bin/synoacltool", c.SynoAclToolPath);
             Assert.Equal("/usr/syno/sbin/synoshare", c.SynoSharePath);
-            Assert.True(c.ElevateAdTools && c.ElevateDocker && c.ElevateSynoTools);
+            Assert.True(c.ElevateAdTools && c.ElevateDocker && c.ElevateSynoTools && c.ElevateFiles);
             Assert.False(c.AllowTcpForwarding);
             Assert.False(c.UseComposeV1);
         }
@@ -105,15 +105,36 @@ namespace PrintWork.Deployer.Remote.Tests
             }
         }
 
+        [Fact]
+        public void Image_and_container_checks_are_plain_docker_inspect_calls()
+        {
+            var d = new DockerCommands(Caps());
+            RemoteCommand image = d.ImageExists("printwork-server:1.1.0");
+            Assert.Equal(new[] { "image", "inspect", "--format", "{{.Id}}", "printwork-server:1.1.0" }, image.Args);
+            Assert.True(image.Elevate);
+            Assert.Equal(new[] { "inspect", "--type", "container", "--format", "{{.State.Running}}", "printwork-server" }, d.ContainerRunning().Args);
+            Assert.Equal(new[] { "exec", "printwork-server", "sqlite3", "/data/printwork.db", "PRAGMA user_version;" }, d.SqliteQueryRunning("/data/printwork.db", "PRAGMA user_version;").Args);
+            RemoteCommand stopped = d.SqliteQueryStopped("printwork-server:1.1.0", 1026, 100, new[] { new DockerMount("/h/data", "/data", false) }, "/data/printwork.db", "PRAGMA user_version;");
+            Assert.Contains("none", stopped.Args);
+            Assert.Contains("never", stopped.Args);
+            Assert.Equal("PRAGMA user_version;", stopped.Args.Last());
+        }
+
         // ---- Docker ---------------------------------------------------------------------------------------
 
         [Fact]
         public void Compose_commands_follow_the_v2_or_v1_style()
         {
             var v2 = new DockerCommands(Caps());
-            RemoteCommand up = v2.ComposeUp("/volume1/Setup/PrintWork/docker-compose.yml", "/volume1/Setup/PrintWork/.env");
+            RemoteCommand up = v2.ComposeUp(new[] { "/volume1/Setup/PrintWork/docker-compose.yml" }, "/volume1/Setup/PrintWork/.env", null);
             Assert.Equal("/usr/local/bin/docker", up.Program);
-            Assert.Equal(new[] { "compose", "--env-file", "/volume1/Setup/PrintWork/.env", "-f", "/volume1/Setup/PrintWork/docker-compose.yml", "up", "-d" }, up.Args);
+            Assert.Equal(new[] { "compose", "--env-file", "/volume1/Setup/PrintWork/.env", "-f", "/volume1/Setup/PrintWork/docker-compose.yml", "up", "-d", "--force-recreate" }, up.Args);
+
+            // The release checklist form: both compose files and the tunnel profile.
+            RemoteCommand prod = v2.ComposeUp(new[] { "/h/docker-compose.yml", "/h/docker-compose.production.yml" }, "/h/.env", "tunnel");
+            Assert.Equal(new[] { "compose", "--env-file", "/h/.env", "-f", "/h/docker-compose.yml", "-f", "/h/docker-compose.production.yml", "--profile", "tunnel", "up", "-d", "--force-recreate" }, prod.Args);
+            Assert.Contains("--profile", v2.ComposeConfigQuiet(new[] { "/h/a.yml" }, "/h/.env", "tunnel").Args);
+            Assert.Throws<ArgumentException>(() => v2.ComposeUp(new string[0], "/h/.env", null));
 
             RemoteCapabilities old = Caps();
             old.UseComposeV1 = true;
@@ -148,7 +169,7 @@ namespace PrintWork.Deployer.Remote.Tests
             Assert.Equal(
                 new[]
                 {
-                    "run", "--rm", "--user", "1026:100", "--network", "none", "--entrypoint", "sqlite3",
+                    "run", "--rm", "--pull", "never", "--user", "1026:100", "--network", "none", "--entrypoint", "sqlite3",
                     "-v", "/volume1:/mnt/volume1", "-v", "/volume1/Setup/PrintWork/secrets:/run/secrets:ro",
                     "printwork-server:1.1.0", "/mnt/volume1/Setup/PrintWork/data/printwork.db", ".backup '/mnt/volume1/Setup/PrintWork/backups/b.sqlite'",
                 },
@@ -287,7 +308,9 @@ namespace PrintWork.Deployer.Remote.Tests
             {
                 ad.GroupList(), ad.UserList(), ad.GroupMembers("Domain Admins"), ad.ListGroups(), ad.FindUser("an.nguyen"), ad.FindGroup("PrintWork Managers"),
                 ad.TokenGroups("CN=An Nguyen,OU=BENTRE,DC=adver-tt,DC=local"),
-                d.Load("/volume1/x/image.tar"), d.ComposeConfigQuiet("/a/c.yml", "/a/.env"), d.ComposeUp("/a/c.yml", "/a/.env"), d.StopContainer(), d.RemoveContainer(),
+                d.Load("/volume1/x/image.tar"), d.ComposeConfigQuiet("/a/c.yml", "/a/.env"), d.ComposeUp(new[] { "/a/c.yml", "/a/p.yml" }, "/a/.env", "tunnel"), d.ImageExists("printwork-server:1.1.0"), d.ContainerRunning(),
+                d.SqliteQueryRunning("/data/printwork.db", "PRAGMA user_version;"),
+                d.SqliteQueryStopped("printwork-server:1.1.0", 1026, 100, new[] { new DockerMount("/volume1/x/data", "/data", false) }, "/data/printwork.db", "PRAGMA integrity_check;"), d.StopContainer(), d.RemoveContainer(),
                 d.RemoveImage("printwork-server:1.1.0"), d.BackupRunning("/data/p.db", "/backup/b.sqlite"),
                 d.BackupStopped("printwork-server:1.1.0", 1026, 100, Mounts, "/mnt/p.db", "/mnt/b.sqlite"), d.IntegrityCheck("printwork-server:1.1.0", 1026, 100, Mounts, "/mnt/b.sqlite"),
                 acl.GetAcl("/volume1/XuatFile"), acl.GetShare("SanXuat"),

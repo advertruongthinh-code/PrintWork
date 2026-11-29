@@ -40,7 +40,7 @@ Khi chưa có Deployer, chủ dự án tạo tay `role-mapping.json` (ví dụ d
 }
 ```
 
-Lấy `objectSid` trên DS923+ bằng SSH (cần `sudo`, và PATH của SSH không có `/usr/local/bin` nên dùng đường dẫn tuyệt đối): `sudo /usr/local/bin/ldbsearch -H /var/lib/samba/private/sam.ldb "(sAMAccountName=<tên>)" objectSid`. Với nhóm, `samba-tool group list` liệt kê tên nhóm rồi dùng cùng lệnh `ldbsearch`.
+Lấy `objectSid` trên DS923+ bằng SSH (cần `sudo`, và PATH của SSH không có `/usr/local/bin` nên dùng đường dẫn tuyệt đối): `sudo /usr/local/bin/ldbsearch -H /var/packages/DirectoryServerForWindowsDomain/var/private/sam.ldb "(sAMAccountName=<tên>)" objectSid`. Với nhóm, `samba-tool group list` liệt kê tên nhóm rồi dùng cùng lệnh `ldbsearch`.
 
 ## Lệnh sản xuất
 

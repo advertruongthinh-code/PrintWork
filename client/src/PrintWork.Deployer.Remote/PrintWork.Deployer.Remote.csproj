@@ -18,6 +18,12 @@
     <InternalsVisibleTo Include="PrintWork.Deployer.Remote.Tests" />
   </ItemGroup>
 
+  <!-- The compose files the Deployer writes to the NAS are the ones in deploy/, so they always match this build of the Deployer. -->
+  <ItemGroup>
+    <EmbeddedResource Include="..\..\..\deploy\docker-compose.yml" LogicalName="PrintWork.Deployer.Remote.compose.base.yml" />
+    <EmbeddedResource Include="..\..\..\deploy\docker-compose.production.yml" LogicalName="PrintWork.Deployer.Remote.compose.production.yml" />
+  </ItemGroup>
+
   <ItemGroup>
     <ProjectReference Include="..\PrintWork.Deployer.Core\PrintWork.Deployer.Core.csproj" />
     <ProjectReference Include="..\PrintWork.Core\PrintWork.Core.csproj" />
