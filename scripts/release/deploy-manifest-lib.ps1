@@ -5,7 +5,7 @@ $script:DeployManifestTag = 'PRINTWORK-DEPLOY-MANIFEST/1'
 $script:LF = [string][char]10
 
 function Assert-DeploySemVer([string]$Value, [string]$Field) {
-  if ($Value -cnotmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z][0-9A-Za-z.-]*)?\z') {
+  if ($Value -cnotmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc\.(0|[1-9][0-9]*))?\z') {
     throw "Invalid SemVer for $($Field): '$Value'"
   }
 }

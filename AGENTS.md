@@ -4,7 +4,7 @@ Tài liệu quy tắc hợp nhất cho Gemini/Antigravity, Codex và Claude Code
 
 ## 1. Bối cảnh sản phẩm và môi trường vận hành
 
-- **Sản phẩm:** PrintWork quản lý lệnh sản xuất cho hoạt động in (điều phối tệp/Dropzone, đồng bộ xưởng thời gian thực, chốt báo cáo tháng và nhiều tiện ích vận hành; 3 vai trò phân theo OU đầu tiên trong AD DN: Quản lý sản xuất, Điều phối viên, Nhân viên in).
+- **Sản phẩm:** PrintWork quản lý lệnh sản xuất cho hoạt động in (điều phối tệp/Dropzone, đồng bộ xưởng thời gian thực, chốt báo cáo tháng và nhiều tiện ích vận hành; 3 vai trò phân theo SID trong `role-mapping.json` (tài khoản và nhóm AD): Quản lý sản xuất, Điều phối viên, Nhân viên in).
 - **Môi trường bắt buộc:**
   - **Client:** chạy trên **Windows 11, Windows 10 và Windows 7 (x64)** theo mô hình **Portable hoàn toàn (không cần cài, giải nén `PrintWork-Portable-<ver>-x64.zip` chạy thẳng `PrintWork.Desktop.exe`)**; hỗ trợ High-DPI trên Win 10/11; lưu cấu hình/log ở `%LOCALAPPDATA%\PrintWork`; **0 máy trạm văn phòng/xưởng cài Tailscale** (chỉ 2 NAS và máy dev có Tailscale); hỗ trợ **kiểm tra và tự cập nhật gói Portable `.zip`** qua `GET /api/version` (kiểm `SHA-256` + chữ ký `RSA-SHA256`, hỗ trợ nhắc mềm và chặn cứng `HTTP 426` bắt buộc cập nhật khi dưới `min_supported_version`, không ép khởi động lại máy đang in).
   - **Server:** triển khai bằng Docker trên **NAS Synology DS923+ (DSM 7.3)** tại văn phòng, xác thực qua Active Directory / Kerberos (`ADVER-TT.LOCAL`, LDAP GSSAPI cổng 389, không simple bind). Xưởng ở mạng LAN khác dùng **NAS DS918+** (đồng bộ một chiều `SanXuat` từ DS923+ qua Synology Shared Folder Sync trên Tailscale, DS923+ polling kiểm trạng thái đồng bộ mỗi 15s, phục vụ SMB tại `192.168.1.10`).
