@@ -182,7 +182,7 @@ namespace PrintWork.Deployer.Core.Tests
             Assert.Equal(new[] { Sid, Sid.Replace("1105", "1200") }, parsed.Entries.Select(e => e.Sid).ToArray());
             Assert.Equal("A \"quoted\" \\ name", parsed.Entries[1].DisplayNameSnapshot);
             Assert.Contains("\"updated_utc\": \"2026-11-29T03:00:00Z\"", json, StringComparison.Ordinal);
-            Assert.Equal(parsed.CanonicalHash(), RoleMappingFile.Parse(ConfigGenerator.GenerateRoleMapping(entries.Reverse(), new DateTime(2027, 1, 1, 0, 0, 0, DateTimeKind.Utc))).CanonicalHash());
+            Assert.Equal(parsed.CanonicalHash(), RoleMappingFile.Parse(ConfigGenerator.GenerateRoleMapping(Enumerable.Reverse(entries), new DateTime(2027, 1, 1, 0, 0, 0, DateTimeKind.Utc))).CanonicalHash());
         }
 
         [Fact]
