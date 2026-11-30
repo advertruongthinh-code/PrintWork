@@ -4,12 +4,19 @@ on:
   push:
     tags:
       - "v*"
+  workflow_dispatch:
+    inputs:
+      qa_version:
+        description: Release candidate version for private QA artifacts (without v)
+        required: true
+        type: string
 
 permissions:
   contents: read
 
 jobs:
   validate-and-server:
+    if: github.event_name == 'push' || (github.ref == 'refs/heads/main' && github.event.repository.private)
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.ver.outputs.version }}
@@ -21,21 +28,36 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Validate tag, VERSION, and required release artifacts
+      - name: Validate version and required release artifacts
         id: ver
         shell: bash
         env:
           TAG_NAME: ${{ github.ref_name }}
+          EVENT_NAME: ${{ github.event_name }}
+          QA_VERSION: ${{ inputs.qa_version }}
         run: |
           set -euo pipefail
-          if [[ ! "$TAG_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]]; then
-            echo "Invalid SemVer tag: $TAG_NAME" >&2
-            exit 1
-          fi
-          ver="$(tr -d '\r\n' < VERSION)"
-          if [ "$TAG_NAME" != "v$ver" ]; then
-            echo "Tag '$TAG_NAME' does not match VERSION 'v$ver'" >&2
-            exit 1
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            if [[ ! "$QA_VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-rc\.[1-9][0-9]*$ ]]; then
+              echo "::error::QA version must be a SemVer release candidate, e.g. 1.1.0-rc.1."
+              exit 1
+            fi
+            ver="$QA_VERSION"
+            if git show-ref --verify --quiet "refs/tags/v$ver"; then
+              echo "::error::A release tag already uses the requested QA version."
+              exit 1
+            fi
+            printf '%s\n' "$ver" > VERSION
+          else
+            if [[ ! "$TAG_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]]; then
+              echo "Invalid SemVer tag: $TAG_NAME" >&2
+              exit 1
+            fi
+            ver="$(tr -d '\r\n' < VERSION)"
+            if [ "$TAG_NAME" != "v$ver" ]; then
+              echo "Tag '$TAG_NAME' does not match VERSION 'v$ver'" >&2
+              exit 1
+            fi
           fi
 
           is_pre="false"
@@ -189,6 +211,7 @@ jobs:
         with:
           name: server-artifact
           path: dist/printwork-*
+          retention-days: ${{ github.event_name == 'workflow_dispatch' && 7 || 0 }}
           if-no-files-found: error
 
   build-windows-installer:
@@ -200,6 +223,14 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+
+      - name: Set QA version in the Windows build checkout
+        if: github.event_name == 'workflow_dispatch'
+        shell: pwsh
+        env:
+          APP_VERSION: ${{ needs.validate-and-server.outputs.version }}
+        run: |
+          [System.IO.File]::WriteAllText((Join-Path $PWD 'VERSION'), "$env:APP_VERSION`n")
 
       - name: Cache NuGet packages
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
@@ -458,6 +489,7 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: client-artifact
+          retention-days: ${{ github.event_name == 'workflow_dispatch' && 7 || 0 }}
           path: |
             dist/PrintWork-Portable-*.zip
             dist/PrintWork-Portable-*.zip.sha256
@@ -508,9 +540,11 @@ jobs:
         with:
           name: deploy-artifact
           path: dist/deploy-manifest.json
+          retention-days: ${{ github.event_name == 'workflow_dispatch' && 7 || 0 }}
           if-no-files-found: error
 
   publish-release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     needs: [validate-and-server, build-windows-installer, sign-deploy-manifest]
     permissions:
