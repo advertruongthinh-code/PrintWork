@@ -49,24 +49,50 @@ function Get-PrintWorkDesktopFingerprint {
     [string]$RepoRoot
   )
 
-  $desktopRoot = Join-Path $RepoRoot "client\src\PrintWork.Desktop"
-  if (-not (Test-Path -LiteralPath $desktopRoot)) {
+  return Get-PrintWorkUiFingerprint -RepoRoot $RepoRoot -Project "PrintWork.Desktop"
+}
+
+function Get-PrintWorkDeployerFingerprint {
+  param([Parameter(Mandatory = $true)][string]$RepoRoot)
+
+  return Get-PrintWorkUiFingerprint -RepoRoot $RepoRoot -Project "PrintWork.Deployer" -IncludeDesktopThemes
+}
+
+function Get-PrintWorkDeployerSmokeFiles {
+  foreach ($screen in @('w1','w2','w3','w4','advanced','data','danger-dialog','hostkey-dialog','acl-dialog')) {
+    foreach ($theme in @('light','dark')) { "deployer-$screen-$theme.png" }
+  }
+}
+
+function Get-PrintWorkUiFingerprint {
+  param([string]$RepoRoot, [string]$Project, [switch]$IncludeDesktopThemes)
+
+  $projectRoot = Join-Path (Join-Path $RepoRoot 'client/src') $Project
+  if (-not (Test-Path -LiteralPath $projectRoot)) {
     return ""
   }
 
   $allowedExts = @('.xaml', '.cs', '.resx', '.csproj', '.manifest')
-  $items = Get-ChildItem -LiteralPath $desktopRoot -Recurse -File |
+  $files = @(Get-ChildItem -LiteralPath $projectRoot -Recurse -File |
     Where-Object {
       $full = $_.FullName
       $ext = [System.IO.Path]::GetExtension($full).ToLowerInvariant()
       ($ext -in $allowedExts) -and
         ($full -notmatch '[\\/](bin|obj)[\\/]') -and
         (-not $full.EndsWith('.Designer.cs', [System.StringComparison]::OrdinalIgnoreCase))
-    } |
-    ForEach-Object {
+    })
+  if ($IncludeDesktopThemes) {
+    foreach ($palette in @('Light.xaml', 'Dark.xaml')) {
+      $file = Join-Path $RepoRoot ('client/src/PrintWork.Desktop/Themes/' + $palette)
+      if (Test-Path -LiteralPath $file -PathType Leaf) {
+        $files += Get-Item -LiteralPath $file
+      }
+    }
+  }
+  $items = @($files | ForEach-Object {
       $rel = Get-PrintWorkRelativePath -BaseDir $RepoRoot -FullPath $_.FullName
       [PSCustomObject]@{ Rel = $rel; Full = $_.FullName }
-    }
+    })
 
   return Get-PrintWorkManifestHash -Items $items
 }
@@ -86,6 +112,7 @@ function Get-PrintWorkVerifyFingerprint {
     (Join-Path $RepoRoot "server\migrations"),
     (Join-Path $RepoRoot "crates\printwork-thumbs\src"),
     (Join-Path $RepoRoot "scripts\tooling"),
+    (Join-Path $RepoRoot "scripts\release"),
     (Join-Path $RepoRoot ".agents\hooks"),
     (Join-Path $RepoRoot ".githooks"),
     (Join-Path $RepoRoot "installer")
@@ -253,7 +280,7 @@ function Get-PrintWorkSensitiveZone {
       $lower -match '^installer/') {
     return 'update'
   }
-  if ($lower -match '^deploy/' -or $lower -match '^\.github/workflows/release\.yml$') {
+  if ($lower -match '^(deploy/|scripts/release/|client/src/printwork\.deployer(?:\.[^/]+)?/|\.github/workflows/release\.yml$)') {
     return 'deploy-backup'
   }
 

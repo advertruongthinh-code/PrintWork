@@ -22,6 +22,7 @@ namespace PrintWork.Deployer.Remote.Nas
         private static readonly Regex KeyPattern = new Regex(@"\A[A-Z][A-Z_]{0,63}\z", RegexOptions.CultureInvariant);
         private static readonly Regex StampPattern = new Regex(@"\A[0-9]{8}T[0-9]{6}Z\z", RegexOptions.CultureInvariant);
         private static readonly Regex HashPattern = new Regex(@"\A[0-9a-f]{64}\z", RegexOptions.CultureInvariant);
+        private static readonly Regex RestoreStagePattern = new Regex(@"\A\.(?:before-)?restore-[0-9a-f]{32}\.sqlite\z", RegexOptions.CultureInvariant);
 
         private readonly ISshSession _ssh;
         private readonly NasLayout _layout;
@@ -172,6 +173,22 @@ namespace PrintWork.Deployer.Remote.Nas
             }
 
             Require(r, "the file could not be moved");
+        }
+
+        /// <summary>Atomically installs a staged SQLite sibling without allocating a second database-sized file.</summary>
+        public async Task ReplaceDatabaseFromStageAsync(string source, CancellationToken ct)
+        {
+            string from = Inside(source);
+            string parent = _layout.DataDir + "/";
+            if (!from.StartsWith(parent, StringComparison.Ordinal) || !RestoreStagePattern.IsMatch(from.Substring(parent.Length)))
+            {
+                throw new DeployerException(DeployerErrorCode.BackupInvalid, "database restore source is not a staged sibling");
+            }
+
+            const string rename = "[ -f \"$1\" ] && [ ! -L \"$1\" ] && [ ! -L \"$2\" ] && " +
+                "{ [ ! -e \"$2\" ] || [ -f \"$2\" ]; } || exit 4; mv -f -- \"$1\" \"$2\"";
+            CommandResult result = await ShAsync(rename, new[] { from, _layout.DatabaseFile }, ct).ConfigureAwait(false);
+            Require(result, "the staged database could not replace the current database");
         }
 
         /// <summary>Sets owner and mode of an existing file.</summary>

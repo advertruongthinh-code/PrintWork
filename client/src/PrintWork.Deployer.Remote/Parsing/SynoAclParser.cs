@@ -7,7 +7,8 @@ namespace PrintWork.Deployer.Remote.Parsing
     /// <summary>One line of synoacltool -get: kind, name, allow or deny, the permission letters and the inheritance flags.</summary>
     public sealed class SynoAclLine
     {
-        public SynoAclLine(int index, string kind, string name, AclEffect effect, string permissions, string inheritance)
+        public SynoAclLine(int index, string kind, string name, AclEffect effect, string permissions, string inheritance,
+            int inheritanceLevel = 0)
         {
             Index = index;
             Kind = kind;
@@ -15,6 +16,7 @@ namespace PrintWork.Deployer.Remote.Parsing
             Effect = effect;
             Permissions = permissions;
             Inheritance = inheritance;
+            InheritanceLevel = inheritanceLevel;
         }
 
         public int Index { get; }
@@ -31,7 +33,11 @@ namespace PrintWork.Deployer.Remote.Parsing
         /// <summary>Flags such as fd-- (file and directory inherit); a line with none of them is set directly on the folder.</summary>
         public string Inheritance { get; }
 
-        public bool IsInherited => Inheritance.Contains("i");
+        public int InheritanceLevel { get; }
+
+        public bool InheritOnly => Inheritance.Contains("i");
+
+        public bool IsInherited => InheritanceLevel > 0;
 
         /// <summary>r (read data) gives Read and w (write data) gives Write.</summary>
         public PermissionRights ToRights()
@@ -58,7 +64,7 @@ namespace PrintWork.Deployer.Remote.Parsing
     public static class SynoAclParser
     {
         private static readonly Regex EntryLine = new Regex(
-            @"^\s*\[(?<i>\d+)\]\s+(?<kind>[A-Za-z@]+):(?<name>[^:]*):(?<effect>allow|deny):(?<perm>[A-Za-z-]+):(?<inh>[A-Za-z-]+)\s*$",
+            @"^\s*\[(?<i>\d+)\]\s+(?<kind>[A-Za-z@]+):(?<name>[^:]*):(?<effect>allow|deny):(?<perm>[A-Za-z-]+):(?<inh>[A-Za-z-]+)(?:\s+\(level:(?<level>\d+)\))?\s*$",
             RegexOptions.CultureInvariant);
 
         private static readonly Regex Header = new Regex(@"^\s*(Linux|Windows|Synology)\s+ACL\b", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.Multiline);
@@ -87,6 +93,12 @@ namespace PrintWork.Deployer.Remote.Parsing
                 {
                     throw new DeployerException(DeployerErrorCode.StepFailed, "an ACL line has an invalid index");
                 }
+                int level = 0;
+                if (m.Groups["level"].Success && !int.TryParse(m.Groups["level"].Value,
+                    System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out level))
+                {
+                    throw new DeployerException(DeployerErrorCode.StepFailed, "an ACL line has an invalid inheritance level");
+                }
 
                 result.Add(new SynoAclLine(
                     index,
@@ -94,7 +106,8 @@ namespace PrintWork.Deployer.Remote.Parsing
                     m.Groups["name"].Value,
                     m.Groups["effect"].Value == "deny" ? AclEffect.Deny : AclEffect.Allow,
                     m.Groups["perm"].Value,
-                    m.Groups["inh"].Value));
+                    m.Groups["inh"].Value,
+                    level));
             }
 
             // Text that is not blank but has neither an entry nor a recognised header is an error message, not an empty ACL.

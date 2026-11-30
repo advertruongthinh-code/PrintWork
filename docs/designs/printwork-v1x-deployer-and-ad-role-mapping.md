@@ -586,7 +586,7 @@ Các mục này chốt những quyết định mà người triển khai không 
 
 | Mục | Giá trị |
 | --- | --- |
-| Khóa triển khai | `${PRINTWORK_HOME}/deploy.lock` (JSON: `host`, `user`, `pid`, `started_utc`, `expires_utc`); TTL 30 phút, gia hạn mỗi giai đoạn và mỗi 5 phút trong P4 (tải gói và `docker load` có thể dài); `pid` chỉ để ghi nhận, không dùng để quyết định gỡ khóa; vì giao diện tệp không có thao tác tạo độc quyền nên lấy khóa là ghi rồi đọc lại để đối chiếu chủ khóa (host, user, pid, `started_utc`), còn một khe hở rất hẹp nếu hai Deployer ghi gần như cùng lúc |
+| Khóa triển khai | `/var/lock/printwork-deployer.lock` dùng chung trên NAS vì tên container Docker không phụ thuộc `PRINTWORK_HOME`. Tệp JSON gồm `host`, `user`, `pid`, `started_utc`, `expires_utc`. Dùng thời gian NAS, TTL 30 phút, gia hạn giữa các giai đoạn và mỗi 5 phút trong P4. Mỗi lần ghi hoặc gỡ giữ `flock` trên tệp bảo vệ, đối chiếu SHA-256 của bản đã đọc rồi mới thay đổi nguyên tử. `pid` chỉ nhận diện lượt giữ khóa cùng host, user và thời điểm bắt đầu |
 | Nhật ký trên NAS | `${PRINTWORK_HOME}/deploy-state/deploy.log` (không chứa bí mật) |
 | Nhật ký trên máy quản trị | `%LOCALAPPDATA%\PrintWork\Deployer\logs\deployer-<yyyyMMdd>.log` |
 | Host key đã ghim | `%LOCALAPPDATA%\PrintWork\Deployer\known_hosts.json`: mảng `{host, port, algorithm, sha256_fingerprint, pinned_utc}` |

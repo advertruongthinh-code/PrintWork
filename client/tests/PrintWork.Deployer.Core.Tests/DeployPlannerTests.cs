@@ -27,7 +27,7 @@ namespace PrintWork.Deployer.Core.Tests
                     Attempts.Add(n);
                     return Task.FromResult<CanaryAccount?>(new CanaryAccount("canary", "pw-not-logged"));
                 };
-                var locks = new DeployLockService(Nas, Nas, LockPath, "pc1", "admin", 1, 1026, 100, () => Now);
+                var locks = new DeployLockService(Nas, LockPath, "pc1", "admin", 1, () => Now);
                 Planner = new DeployPlanner(Ops, Ops, locks);
             }
 

@@ -33,6 +33,18 @@ namespace PrintWork.Deployer.Remote.Commands
         public RemoteCommand FindGroup(string samAccountName) =>
             Search("(&(objectClass=group)(sAMAccountName=" + LdapFilter.Escape(Arg.Text(samAccountName, "group")) + "))", "distinguishedName", "objectSid");
 
+        /// <summary>Reads the NetBIOS name assigned by AD for this naming context.</summary>
+        public RemoteCommand DomainCrossReference(string baseDn)
+        {
+            string dn = Arg.Text(baseDn, "domain DN");
+            return new RemoteCommand(_caps.LdbSearchPath, new[]
+            {
+                "-H", Arg.AbsolutePath(_caps.SamLdbPath, "sam.ldb path"),
+                "-b", "CN=Partitions,CN=Configuration," + dn, "-s", "one",
+                "(&(objectClass=crossRef)(nCName=" + LdapFilter.Escape(dn) + "))", "nETBIOSName",
+            }, null, _caps.ElevateAdTools);
+        }
+
         /// <summary>The nested group SIDs the server would see (tokenGroups), read at base scope of the user entry.</summary>
         public RemoteCommand TokenGroups(string userDn) =>
             new RemoteCommand(

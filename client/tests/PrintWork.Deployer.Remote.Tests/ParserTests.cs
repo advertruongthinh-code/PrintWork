@@ -133,6 +133,15 @@ namespace PrintWork.Deployer.Remote.Tests
 
         // ---- synoacltool ----------------------------------------------------------------------------------
 
+        [Fact]
+        public void Synology_acl_inheritance_level_is_parsed()
+        {
+            var inherited = Assert.Single(SynoAclParser.Parse("[0] group:STAFF:allow:r-x---a-R-c--:fd-- (level:2)\n"));
+            Assert.Equal(2, inherited.InheritanceLevel);
+            Assert.True(inherited.IsInherited);
+            Assert.False(Assert.Single(SynoAclParser.Parse("[0] user:staff:allow:rw:fd-- (level:0)\n")).IsInherited);
+        }
+
         private const string AclSample =
             "Linux ACL (not directory):\n" +
             "[0] user:admin:allow:rwxpdDaARWcCo:fd--\n" +
@@ -149,7 +158,8 @@ namespace PrintWork.Deployer.Remote.Tests
             Assert.Equal(("group", "interns", AclEffect.Deny), (lines[2].Kind, lines[2].Name, lines[2].Effect));
             Assert.Equal("everyone", lines[3].Kind);
             Assert.Equal(string.Empty, lines[3].Name);
-            Assert.True(lines[3].IsInherited);
+            Assert.True(lines[3].InheritOnly);
+            Assert.False(lines[3].IsInherited);
             Assert.False(lines[0].IsInherited);
         }
 
@@ -178,6 +188,50 @@ namespace PrintWork.Deployer.Remote.Tests
         public void Non_blank_output_without_entries_or_a_header_is_an_error_not_an_empty_acl(string text)
         {
             Assert.Equal(DeployerErrorCode.StepFailed, Assert.Throws<DeployerException>(() => SynoAclParser.Parse(text)).Code);
+        }
+
+        private const string ShareSample =
+            "SYNOSHARE data dump:\n" +
+            "Name .......[XuatFile]\n" +
+            "Path .......[/volume1/XuatFile]\n" +
+            "Deny list ..[EXAMPLE\\temp]\n" +
+            "RW list ....[@EXAMPLE\\Design Staff,EXAMPLE\\small-user]\n" +
+            "RO list ....[@EXAMPLE\\Office Staff]\n" +
+            "WinShare .....[yes]\n" +
+            "ACL ..........[yes]\n" +
+            "Permit .......[yes]\n" +
+            "Skip smb perm.[no]\n";
+
+        [Fact]
+        public void Synology_share_reads_explicit_deny_read_write_and_read_only_principals()
+        {
+            SynoShareSnapshot share = SynoShareParser.Parse(ShareSample);
+            Assert.Equal("XuatFile", share.Name);
+            Assert.Equal("/volume1/XuatFile", share.Path);
+            Assert.True(share.CanCompareSmb);
+            Assert.Collection(share.Entries,
+                entry => Assert.Equal(("EXAMPLE\\temp", MappingEntryKind.User, AclEffect.Deny, PermissionRights.Read | PermissionRights.Write),
+                    (entry.Name, entry.Kind, entry.Effect, entry.Rights)),
+                entry => Assert.Equal(("EXAMPLE\\Design Staff", MappingEntryKind.Group, AclEffect.Allow, PermissionRights.Read | PermissionRights.Write),
+                    (entry.Name, entry.Kind, entry.Effect, entry.Rights)),
+                entry => Assert.Equal(("EXAMPLE\\small-user", MappingEntryKind.User), (entry.Name, entry.Kind)),
+                entry => Assert.Equal(("EXAMPLE\\Office Staff", PermissionRights.Read), (entry.Name, entry.Rights)));
+        }
+
+        [Fact]
+        public void Ignored_or_disabled_smb_permissions_do_not_claim_an_effective_result()
+        {
+            Assert.False(SynoShareParser.Parse(ShareSample.Replace("WinShare .....[yes]", "WinShare .....[no]")).CanCompareSmb);
+            Assert.False(SynoShareParser.Parse(ShareSample.Replace("Skip smb perm.[no]", "Skip smb perm.[yes]")).CanCompareSmb);
+            Assert.False(SynoShareParser.Parse(ShareSample.Replace("Skip smb perm.[no]\n", string.Empty)).CanCompareSmb);
+        }
+
+        [Fact]
+        public void Incomplete_duplicate_or_malformed_privileges_are_not_an_empty_allow_list()
+        {
+            Assert.Throws<DeployerException>(() => SynoShareParser.Parse(ShareSample.Replace("Deny list ..[EXAMPLE\\temp]\n", string.Empty)));
+            Assert.Throws<DeployerException>(() => SynoShareParser.Parse(ShareSample + "Deny list ..[]\n"));
+            Assert.Throws<DeployerException>(() => SynoShareParser.Parse(ShareSample.Replace("[EXAMPLE\\temp]", "[@]")));
         }
     }
 }

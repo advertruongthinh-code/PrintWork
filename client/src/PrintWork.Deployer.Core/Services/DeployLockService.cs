@@ -1,4 +1,5 @@
 using System;
+using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -6,145 +7,132 @@ using PrintWork.Deployer.Core.Contracts;
 
 namespace PrintWork.Deployer.Core.Services
 {
-    /// <summary>
-    /// deploy.lock on the NAS. The interfaces have no exclusive-create, so acquiring is write, read back, compare
-    /// (a narrow race remains between two Deployers; the read-back catches all but a write that lands after it).
-    /// </summary>
+    /// <summary>Uses one NAS-side compare-and-swap for each change to deploy.lock.</summary>
     public sealed class DeployLockService
     {
         public static readonly TimeSpan Ttl = TimeSpan.FromMinutes(30);
         public static readonly TimeSpan RenewInterval = TimeSpan.FromMinutes(5);
+        private const int Missing = 44;
+        private const int Contended = 75;
+        private const string ReadLock =
+            "if [ -L \"$1\" ]; then exit 74; fi; [ -f \"$1\" ] || { [ ! -e \"$1\" ] && exit 44; exit 74; }; head -c 8193 -- \"$1\"";
+        private const string CompareAndSwap =
+            "set -eu; umask 077; p=$1; guard=$p.guard; [ ! -L \"$guard\" ]; exec 9>>\"$guard\"; flock -n 9 || exit 75; " +
+            "[ ! -L \"$p\" ]; if [ -f \"$p\" ]; then h=$(sha256sum -- \"$p\"); h=${h%% *}; " +
+            "elif [ ! -e \"$p\" ]; then h=missing; else exit 74; fi; [ \"$h\" = \"$2\" ] || exit 75; " +
+            "if [ \"$3\" = release ]; then rm -f -- \"$p\"; else t=$(mktemp \"$p.new.XXXXXXXX\"); " +
+            "trap 'rm -f -- \"$t\"' EXIT; cat >\"$t\"; mv -f -- \"$t\" \"$p\"; fi";
 
         private readonly ISshSession _ssh;
-        private readonly IRemoteFileSystem _fs;
         private readonly string _lockPath;
         private readonly string _host;
         private readonly string _user;
         private readonly int _pid;
-        private readonly int _ownerUid;
-        private readonly int _ownerGid;
         private readonly Func<DateTime> _utcNow;
 
-        public DeployLockService(
-            ISshSession ssh,
-            IRemoteFileSystem fs,
-            string lockPath,
-            string host,
-            string user,
-            int pid,
-            int ownerUid,
-            int ownerGid,
-            Func<DateTime> utcNow)
+        public DeployLockService(ISshSession ssh, string lockPath, string host, string user, int pid, Func<DateTime> utcNow)
         {
             _ssh = ssh;
-            _fs = fs;
             _lockPath = lockPath;
             _host = host;
             _user = user;
             _pid = pid;
-            _ownerUid = ownerUid;
-            _ownerGid = ownerGid;
             _utcNow = utcNow;
         }
 
         public async Task<DeployLockHandle> AcquireAsync(CancellationToken ct)
         {
-            if (await _fs.ExistsAsync(_lockPath, ct).ConfigureAwait(false))
+            string? previous = await ReadAsync(ct).ConfigureAwait(false);
+            if (previous is not null)
             {
-                string existingText = await _ssh.ReadAllTextAsync(_lockPath, ct).ConfigureAwait(false);
-                DeployLock? existing = DeployLock.TryParse(existingText);
-                if (existing is null)
+                DeployLock? existing = DeployLock.TryParse(previous);
+                if (existing is null || _utcNow() < existing.ExpiresUtc)
                 {
-                    throw new DeployerException(DeployerErrorCode.DeployLockHeld, "deploy lock exists but cannot be read; remove it by hand after checking", DeployPhase.P2);
-                }
-
-                if (_utcNow() < existing.ExpiresUtc)
-                {
-                    throw new DeployerException(
-                        DeployerErrorCode.DeployLockHeld,
-                        "deploy lock is held by " + existing.User + " on " + existing.Host + " until " + existing.ExpiresUtc.ToString("O"),
-                        DeployPhase.P2);
+                    throw Held("the NAS already has an active or invalid deploy lock");
                 }
             }
 
-            DateTime started = Truncate(_utcNow());
+            DateTime started = _utcNow();
             var mine = new DeployLock(_host, _user, _pid, started, started + Ttl);
-            await WriteAsync(mine, ct).ConfigureAwait(false);
-
-            DeployLock? readBack;
-            try
-            {
-                readBack = DeployLock.TryParse(await _ssh.ReadAllTextAsync(_lockPath, ct).ConfigureAwait(false));
-            }
-            catch (Exception)
-            {
-                // The write landed but the read-back failed (cancel, timeout): do not leave our own lock behind.
-                await TryRemoveAsync().ConfigureAwait(false);
-                throw;
-            }
-
-            if (readBack is null || !readBack.SameOwner(mine))
-            {
-                throw new DeployerException(DeployerErrorCode.DeployLockHeld, "another Deployer took the lock first", DeployPhase.P2);
-            }
-
+            await SwapAsync(previous, mine, DeployerErrorCode.DeployLockHeld, ct).ConfigureAwait(false);
             return new DeployLockHandle(this, mine, started);
         }
 
         internal async Task<DeployLock> RenewAsync(DeployLock current, CancellationToken ct)
         {
-            await EnsureOwnedAsync(current, ct).ConfigureAwait(false);
-            DateTime now = _utcNow();
-            var renewed = new DeployLock(current.Host, current.User, current.Pid, current.StartedUtc, now + Ttl);
-            await WriteAsync(renewed, ct).ConfigureAwait(false);
+            string observed = await ReadOwnedAsync(current, ct).ConfigureAwait(false);
+            var renewed = new DeployLock(current.Host, current.User, current.Pid, current.StartedUtc, _utcNow() + Ttl);
+            await SwapAsync(observed, renewed, DeployerErrorCode.DeployLockLost, ct).ConfigureAwait(false);
             return renewed;
         }
 
         internal async Task ReleaseAsync(DeployLock current, CancellationToken ct)
         {
-            await EnsureOwnedAsync(current, ct).ConfigureAwait(false);
-            CommandResult result = await _ssh.RunAsync(new RemoteCommand("rm", new[] { "-f", _lockPath }), ct).ConfigureAwait(false);
-            if (!result.Succeeded)
-            {
-                throw new DeployerException(DeployerErrorCode.DeployLockHeld, "the deploy lock could not be removed; it expires on its own", DeployPhase.None);
-            }
+            string observed = await ReadOwnedAsync(current, ct).ConfigureAwait(false);
+            await SwapAsync(observed, null, DeployerErrorCode.DeployLockLost, ct).ConfigureAwait(false);
         }
 
         internal DateTime Now() => _utcNow();
 
-        private async Task EnsureOwnedAsync(DeployLock current, CancellationToken ct)
+        private async Task<string?> ReadAsync(CancellationToken ct)
         {
-            DeployLock? onDisk = null;
-            if (await _fs.ExistsAsync(_lockPath, ct).ConfigureAwait(false))
+            var read = new RemoteCommand("sh", new[] { "-c", ReadLock, "sh", _lockPath }, elevate: true);
+            CommandResult result = await _ssh.RunAsync(read, ct).ConfigureAwait(false);
+            if (result.ExitCode == Missing)
             {
-                onDisk = DeployLock.TryParse(await _ssh.ReadAllTextAsync(_lockPath, ct).ConfigureAwait(false));
+                return null;
             }
 
-            if (onDisk is null || !onDisk.SameOwner(current))
+            if (!result.Succeeded || result.Stdout.Length > 8192)
             {
-                throw new DeployerException(DeployerErrorCode.DeployLockLost, "the deploy lock is no longer ours");
+                throw Held("the NAS lock could not be read");
             }
+
+            return result.Stdout;
         }
 
-        private async Task TryRemoveAsync()
+        private async Task<string> ReadOwnedAsync(DeployLock current, CancellationToken ct)
         {
             try
             {
-                await _ssh.RunAsync(new RemoteCommand("rm", new[] { "-f", _lockPath }), CancellationToken.None).ConfigureAwait(false);
+                string? text = await ReadAsync(ct).ConfigureAwait(false);
+                DeployLock? observed = DeployLock.TryParse(text);
+                if (text is not null && observed is not null && observed.SameOwner(current))
+                {
+                    return text;
+                }
             }
-            catch (Exception)
+            catch (DeployerException)
             {
-                // Best effort only: the lock expires on its own after the TTL.
+                // An unreadable lease cannot authorize further NAS changes.
+            }
+
+            throw new DeployerException(DeployerErrorCode.DeployLockLost, "the deploy lock is no longer ours");
+        }
+
+        private async Task SwapAsync(string? previous, DeployLock? next, DeployerErrorCode code, CancellationToken ct)
+        {
+            string hash = previous is null ? "missing" : Hash(previous);
+            var args = new[] { "-c", CompareAndSwap, "sh", _lockPath, hash, next is null ? "release" : "write" };
+            CommandResult result = await _ssh.RunAsync(new RemoteCommand("sh", args, next?.ToJson(), elevate: true), ct).ConfigureAwait(false);
+            if (!result.Succeeded)
+            {
+                string message = result.ExitCode == Contended ? "the deploy lock changed on the NAS" : "the NAS could not change the deploy lock";
+                throw code == DeployerErrorCode.DeployLockHeld ? Held(message) : new DeployerException(code, message);
             }
         }
 
-        private Task WriteAsync(DeployLock content, CancellationToken ct) =>
-            _fs.WriteAtomicAsync(_lockPath, new UTF8Encoding(false).GetBytes(content.ToJson()), "0600", _ownerUid, _ownerGid, ct);
+        private static string Hash(string value)
+        {
+            using SHA256 sha = SHA256.Create();
+            return BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(value))).Replace("-", string.Empty).ToLowerInvariant();
+        }
 
-        private static DateTime Truncate(DateTime utc) => new DateTime(utc.Ticks - (utc.Ticks % TimeSpan.TicksPerMillisecond), DateTimeKind.Utc);
+        private static DeployerException Held(string message) =>
+            new DeployerException(DeployerErrorCode.DeployLockHeld, message, DeployPhase.P2);
     }
 
-    /// <summary>Not thread-safe: call renew and release from one flow, never from a parallel timer.</summary>
+    /// <summary>Call renew and release from one flow, never from a parallel timer.</summary>
     public sealed class DeployLockHandle
     {
         private readonly DeployLockService _service;
@@ -160,14 +148,12 @@ namespace PrintWork.Deployer.Core.Services
 
         public DateTime ExpiresUtc => _current.ExpiresUtc;
 
-        /// <summary>Extends the lock at every phase boundary.</summary>
         public async Task RenewAsync(CancellationToken ct)
         {
             _current = await _service.RenewAsync(_current, ct).ConfigureAwait(false);
             _lastRenew = _service.Now();
         }
 
-        /// <summary>Extends the lock only when the renew interval has passed (every 5 minutes during P4).</summary>
         public async Task RenewIfDueAsync(CancellationToken ct)
         {
             if (_service.Now() - _lastRenew >= DeployLockService.RenewInterval)

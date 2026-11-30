@@ -317,6 +317,36 @@ jobs:
           $sha256 = (Get-FileHash -LiteralPath $pkgPath -Algorithm SHA256).Hash.ToLowerInvariant()
           [System.IO.File]::WriteAllText((Join-Path 'dist' "$pkgName.sha256"), "$sha256  $pkgName`n", [System.Text.UTF8Encoding]::new($false))
 
+      - name: Package the portable Deployer
+        shell: pwsh
+        env:
+          APP_VERSION: ${{ needs.validate-and-server.outputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $buildOut = 'client/src/PrintWork.Deployer/bin/Release/net48'
+          foreach ($entry in @('PrintWork.Deployer.exe', 'PrintWork.Deployer.exe.config', 'PrintWork.Deployer.Remote.dll', 'Renci.SshNet.dll')) {
+            if (-not (Test-Path -LiteralPath (Join-Path $buildOut $entry) -PathType Leaf)) {
+              throw "Missing Deployer runtime file: $entry"
+            }
+          }
+          $dest = (Resolve-Path 'dist').Path
+          $name = "PrintWork-Deployer-${env:APP_VERSION}-x64.zip"
+          $path = Join-Path $dest $name
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $zip = [System.IO.Compression.ZipFile]::Open($path, [System.IO.Compression.ZipArchiveMode]::Create)
+          try {
+            $base = (Resolve-Path -LiteralPath $buildOut).Path
+            Get-ChildItem -LiteralPath $base -Recurse -File | Where-Object { $_.Extension -notin @('.pdb', '.xml') } | ForEach-Object {
+              $relative = [System.IO.Path]::GetRelativePath($base, $_.FullName).Replace('\', '/')
+              [void][System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
+                $zip, $_.FullName, $relative, [System.IO.Compression.CompressionLevel]::Optimal)
+            }
+          } finally {
+            $zip.Dispose()
+          }
+          $sha256 = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
+          [System.IO.File]::WriteAllText("$path.sha256", "$sha256  $name`n", [System.Text.UTF8Encoding]::new($false))
+
       - name: Sign release manifest and verify RSA-SHA256 in isolated step
         shell: pwsh
         env:
@@ -431,6 +461,8 @@ jobs:
           path: |
             dist/PrintWork-Portable-*.zip
             dist/PrintWork-Portable-*.zip.sha256
+            dist/PrintWork-Deployer-*.zip
+            dist/PrintWork-Deployer-*.zip.sha256
             dist/printwork-win7-prereq-*.zip
             dist/release-manifest.json
           if-no-files-found: error
@@ -539,6 +571,8 @@ jobs:
             "release-assets/printwork-thumbs-${APP_VERSION}.tar.gz.sha256"
             "release-assets/PrintWork-Portable-${APP_VERSION}-x64.zip"
             "release-assets/PrintWork-Portable-${APP_VERSION}-x64.zip.sha256"
+            "release-assets/PrintWork-Deployer-${APP_VERSION}-x64.zip"
+            "release-assets/PrintWork-Deployer-${APP_VERSION}-x64.zip.sha256"
             "release-assets/printwork-win7-prereq-${APP_VERSION}.zip"
             "release-assets/release-manifest.json"
             "release-assets/deploy-manifest.json"

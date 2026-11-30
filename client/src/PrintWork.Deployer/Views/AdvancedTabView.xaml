@@ -1,0 +1,75 @@
+<UserControl x:Class="PrintWork.Deployer.Views.AdvancedTabView" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:res="clr-namespace:PrintWork.Deployer.Resources">
+    <StackPanel MaxWidth="650" HorizontalAlignment="Left" IsEnabled="{Binding CanEditOptions}">
+        <TextBlock Text="{res:Loc AdvancedTitle}" Style="{StaticResource SectionHeading}" />
+        <TextBlock Text="{res:Loc AdvancedHint}" Style="{StaticResource Hint}" />
+        <Label Content="{res:Loc VolumeRoot}" Target="{Binding ElementName=VolumeRootInput}" />
+        <TextBox x:Name="VolumeRootInput" Text="{Binding Advanced.Settings.NasVolumeRoot, UpdateSourceTrigger=PropertyChanged, ValidatesOnExceptions=True}"
+                 AutomationProperties.Name="{res:Loc VolumeRoot}" />
+        <Label Content="{res:Loc PrintworkHome}" Target="{Binding ElementName=PrintworkHomeInput}" />
+        <TextBox x:Name="PrintworkHomeInput" Text="{Binding Advanced.Settings.PrintworkHome, UpdateSourceTrigger=PropertyChanged, ValidatesOnExceptions=True}"
+                 AutomationProperties.Name="{res:Loc PrintworkHome}" />
+        <Label Content="{res:Loc XuatFilePath}" Target="{Binding ElementName=XuatFilePathInput}" />
+        <TextBox x:Name="XuatFilePathInput" Text="{Binding Advanced.Settings.XuatFileHostDir, UpdateSourceTrigger=PropertyChanged, ValidatesOnExceptions=True}"
+                 AutomationProperties.Name="{res:Loc XuatFilePath}" />
+        <Label Content="{res:Loc SanXuatPath}" Target="{Binding ElementName=SanXuatPathInput}" />
+        <TextBox x:Name="SanXuatPathInput" Text="{Binding Advanced.Settings.SanXuatHostDir, UpdateSourceTrigger=PropertyChanged, ValidatesOnExceptions=True}"
+                 AutomationProperties.Name="{res:Loc SanXuatPath}" />
+        <Label Content="{res:Loc ServiceUid}" Target="{Binding ElementName=ServiceUidInput}" />
+        <TextBox x:Name="ServiceUidInput" Text="{Binding Advanced.Settings.PrintworkUid, UpdateSourceTrigger=PropertyChanged, ValidatesOnExceptions=True}"
+                 AutomationProperties.Name="{res:Loc ServiceUid}" />
+        <Label Content="{res:Loc ServiceGid}" Target="{Binding ElementName=ServiceGidInput}" />
+        <TextBox x:Name="ServiceGidInput" Text="{Binding Advanced.Settings.PrintworkGid, UpdateSourceTrigger=PropertyChanged, ValidatesOnExceptions=True}"
+                 AutomationProperties.Name="{res:Loc ServiceGid}" />
+        <Label Content="{res:Loc AdRealm}" Target="{Binding ElementName=AdRealmInput}" />
+        <TextBox x:Name="AdRealmInput" Text="{Binding Advanced.Settings.AdRealm, UpdateSourceTrigger=PropertyChanged, ValidatesOnExceptions=True}"
+                 AutomationProperties.Name="{res:Loc AdRealm}" />
+        <Label Content="{res:Loc AdBaseDn}" Target="{Binding ElementName=AdBaseDnInput}" />
+        <TextBox x:Name="AdBaseDnInput" Text="{Binding Advanced.Settings.AdBaseDn, UpdateSourceTrigger=PropertyChanged, ValidatesOnExceptions=True}"
+                 AutomationProperties.Name="{res:Loc AdBaseDn}" />
+        <Label Content="{res:Loc AdDcHost}" Target="{Binding ElementName=AdDcHostInput}" />
+        <TextBox x:Name="AdDcHostInput" Text="{Binding Advanced.Settings.AdDcHost, UpdateSourceTrigger=PropertyChanged, ValidatesOnExceptions=True}"
+                 AutomationProperties.Name="{res:Loc AdDcHost}" />
+        <Label Content="{res:Loc AdDcIp}" Target="{Binding ElementName=AdDcIpInput}" />
+        <TextBox x:Name="AdDcIpInput" Text="{Binding Advanced.Settings.AdDcIp, UpdateSourceTrigger=PropertyChanged, ValidatesOnExceptions=True}"
+                 AutomationProperties.Name="{res:Loc AdDcIp}" />
+        <Label Content="{res:Loc PublicListener}" Target="{Binding ElementName=PublicListenerInput}" />
+        <TextBox x:Name="PublicListenerInput" Text="{Binding Advanced.Settings.PublicListenAddr, UpdateSourceTrigger=PropertyChanged, ValidatesOnExceptions=True}"
+                 AutomationProperties.Name="{res:Loc PublicListener}" />
+        <Label Content="{res:Loc WorkshopListener}" Target="{Binding ElementName=WorkshopListenerInput}" />
+        <TextBox x:Name="WorkshopListenerInput" Text="{Binding Advanced.Settings.TailscaleListenAddr, UpdateSourceTrigger=PropertyChanged, ValidatesOnExceptions=True}"
+                 AutomationProperties.Name="{res:Loc WorkshopListener}" />
+        <Label Content="{res:Loc TunnelListener}" Target="{Binding ElementName=TunnelListenerInput}" />
+        <TextBox x:Name="TunnelListenerInput" Text="{Binding Advanced.Settings.TunnelListenAddr, UpdateSourceTrigger=PropertyChanged, ValidatesOnExceptions=True}"
+                 AutomationProperties.Name="{res:Loc TunnelListener}" />
+        <Label Content="{res:Loc WorkshopProxy}" Target="{Binding ElementName=WorkshopProxyInput}" />
+        <TextBox x:Name="WorkshopProxyInput" Text="{Binding Advanced.Settings.WorkshopProxyTailscaleIp, UpdateSourceTrigger=PropertyChanged, ValidatesOnExceptions=True}"
+                 AutomationProperties.Name="{res:Loc WorkshopProxy}" />
+        <Label Content="{res:Loc TunnelToken}" Target="{Binding ElementName=TunnelTokenInput}" />
+        <PasswordBox x:Name="TunnelTokenInput" PasswordChanged="ChangeToken" AutomationProperties.Name="{res:Loc TunnelToken}" />
+        <Label Content="{res:Loc BootstrapSmbPassword}" Target="{Binding ElementName=SmbPasswordInput}" />
+        <PasswordBox x:Name="SmbPasswordInput" PasswordChanged="ChangeServicePasswords"
+                     AutomationProperties.Name="{res:Loc BootstrapSmbPassword}" />
+        <Label Content="{res:Loc BootstrapWorkshopPassword}" Target="{Binding ElementName=WorkshopPasswordInput}" />
+        <PasswordBox x:Name="WorkshopPasswordInput" PasswordChanged="ChangeServicePasswords"
+                     AutomationProperties.Name="{res:Loc BootstrapWorkshopPassword}" />
+        <Label Content="{res:Loc OfficeUrl}" Target="{Binding ElementName=OfficeUrlInput}" />
+        <TextBox x:Name="OfficeUrlInput" Text="{Binding OfficeUrl, UpdateSourceTrigger=PropertyChanged, ValidatesOnExceptions=True}"
+                 AutomationProperties.Name="{res:Loc OfficeUrl}" />
+        <Label Content="{res:Loc WorkshopUrl}" Target="{Binding ElementName=WorkshopUrlInput}" />
+        <TextBox x:Name="WorkshopUrlInput" Text="{Binding WorkshopUrl, UpdateSourceTrigger=PropertyChanged, ValidatesOnExceptions=True}"
+                 AutomationProperties.Name="{res:Loc WorkshopUrl}" />
+        <Label Content="{res:Loc ExternalUrl}" Target="{Binding ElementName=ExternalUrlInput}" />
+        <TextBox x:Name="ExternalUrlInput" Text="{Binding ExternalUrl, UpdateSourceTrigger=PropertyChanged, ValidatesOnExceptions=True}"
+                 AutomationProperties.Name="{res:Loc ExternalUrl}" />
+        <Label Content="{res:Loc OfficeCidrs}" Target="{Binding ElementName=OfficeCidrsInput}" />
+        <TextBox x:Name="OfficeCidrsInput" Text="{Binding Advanced.OfficeLanCidrsText, UpdateSourceTrigger=PropertyChanged, ValidatesOnExceptions=True}"
+                 AutomationProperties.Name="{res:Loc OfficeCidrs}" />
+        <Label Content="{res:Loc DeploymentId}" Target="{Binding ElementName=DeploymentIdInput}" />
+        <TextBox x:Name="DeploymentIdInput" Text="{Binding DeploymentId, Mode=OneWay}" IsReadOnly="True"
+                 AutomationProperties.Name="{res:Loc DeploymentId}" />
+        <CheckBox Content="{res:Loc KeepThreshold}" IsChecked="{Binding Advanced.KeepOldMinSupportedVersion}"
+                  Visibility="{Binding Advanced.IsUpgrade, Converter={StaticResource BooleanVisibility}}" />
+        <Button HorizontalAlignment="Left" Content="{res:Loc ValidateSettings}" Click="CheckSettings" />
+        <TextBlock Text="{Binding AdvancedFeedback}" Style="{StaticResource Feedback}" />
+    </StackPanel>
+</UserControl>

@@ -1,0 +1,266 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
+  <data name="AppTitle" xml:space="preserve"><value>Triển khai PrintWork</value></data>
+  <data name="BasicTab" xml:space="preserve"><value>Cơ bản</value></data>
+  <data name="AdvancedTab" xml:space="preserve"><value>Nâng cao</value></data>
+  <data name="DataTab" xml:space="preserve"><value>Dữ liệu</value></data>
+  <data name="Back" xml:space="preserve"><value>Quay lại</value></data>
+  <data name="Next" xml:space="preserve"><value>Tiếp tục</value></data>
+  <data name="Cancel" xml:space="preserve"><value>Hủy</value></data>
+  <data name="Close" xml:space="preserve"><value>Đóng</value></data>
+  <data name="LightTheme" xml:space="preserve"><value>Giao diện sáng</value></data>
+  <data name="DarkTheme" xml:space="preserve"><value>Giao diện tối</value></data>
+  <data name="SwitchTheme" xml:space="preserve"><value>Đổi giao diện sáng hoặc tối</value></data>
+  <data name="ConnectTitle" xml:space="preserve"><value>Kết nối NAS văn phòng</value></data>
+  <data name="ConnectHint" xml:space="preserve"><value>Nhập địa chỉ DS923+ và tài khoản quản trị NAS để kiểm tra kết nối và thông tin miền.</value></data>
+  <data name="NasHost" xml:space="preserve"><value>Địa chỉ NAS</value></data>
+  <data name="NasPort" xml:space="preserve"><value>Cổng SSH</value></data>
+  <data name="NasUser" xml:space="preserve"><value>Tài khoản quản trị NAS</value></data>
+  <data name="NasPassword" xml:space="preserve"><value>Mật khẩu quản trị NAS</value></data>
+  <data name="ConnectAction" xml:space="preserve"><value>Kiểm tra kết nối</value></data>
+  <data name="HostKeyTitle" xml:space="preserve"><value>Xác minh NAS lần đầu</value></data>
+  <data name="HostKeyHint" xml:space="preserve"><value>Đối chiếu dấu vân tay bên dưới với dấu vân tay do quản trị viên NAS cung cấp trước khi tin cậy.</value></data>
+  <data name="HostKeyTrust" xml:space="preserve"><value>Tin cậy và kết nối</value></data>
+  <data name="Fingerprint" xml:space="preserve"><value>Dấu vân tay NAS</value></data>
+  <data name="Status_connected" xml:space="preserve"><value>Đã kết nối với NAS.</value></data>
+  <data name="Status_StepFailed" xml:space="preserve"><value>Thao tác chưa hoàn tất. Kiểm tra kết nối và thông tin đã nhập rồi thử lại.</value></data>
+  <data name="Status_Cancelled" xml:space="preserve"><value>Đã hủy thao tác.</value></data>
+  <data name="Status_ConnectionFailed" xml:space="preserve"><value>Không kết nối được qua SSH. Kiểm tra địa chỉ, cổng và mạng văn phòng.</value></data>
+  <data name="Status_AuthenticationFailed" xml:space="preserve"><value>NAS từ chối tài khoản hoặc mật khẩu.</value></data>
+  <data name="Status_HostKeyChanged" xml:space="preserve"><value>Dấu vân tay của NAS đã thay đổi. Hãy xác minh với quản trị viên trước khi kết nối lại.</value></data>
+  <data name="Status_HostKeyRejected" xml:space="preserve"><value>Đã dừng kết nối vì dấu vân tay chưa được tin cậy.</value></data>
+  <data name="Status_SettingsInvalid" xml:space="preserve"><value>Kiểm tra các thông tin bắt buộc đã nhập.</value></data>
+  <data name="StepOf" xml:space="preserve"><value>Bước {0}/{1} · {2}</value></data>
+  <data name="ConnectStage" xml:space="preserve"><value>Kết nối</value></data>
+  <data name="PackageStage" xml:space="preserve"><value>Chọn bản phát hành</value></data>
+  <data name="RolesStage" xml:space="preserve"><value>Ánh xạ vai trò</value></data>
+  <data name="ReviewStage" xml:space="preserve"><value>Xem lại và triển khai</value></data>
+  <data name="WaitForWork" xml:space="preserve"><value>Hãy chờ thao tác kết thúc. Nếu đang triển khai, dùng nút dừng để PrintWork xử lý quay lui.</value></data>
+  <data name="PackageTitle" xml:space="preserve"><value>Chọn bản phát hành</value></data>
+  <data name="PackageHint" xml:space="preserve"><value>Để trống thư mục nếu lấy bản phát hành từ GitHub. Nếu triển khai ngoại tuyến, chọn thư mục chứa các gói đã ký.</value></data>
+  <data name="FolderSource" xml:space="preserve"><value>Thư mục gói ngoại tuyến</value></data>
+  <data name="Browse" xml:space="preserve"><value>Chọn thư mục</value></data>
+  <data name="LoadVersions" xml:space="preserve"><value>Tải danh sách phiên bản</value></data>
+  <data name="IncludePrereleases" xml:space="preserve"><value>Hiện bản thử nghiệm</value></data>
+  <data name="Version" xml:space="preserve"><value>Phiên bản</value></data>
+  <data name="Status_Bootstrap" xml:space="preserve"><value>Chế độ cài đặt</value></data>
+  <data name="Status_Upgrade" xml:space="preserve"><value>Chế độ nâng cấp</value></data>
+  <data name="Status_ok" xml:space="preserve"><value>Đã tải danh sách.</value></data>
+  <data name="Status_no versions" xml:space="preserve"><value>Không có phiên bản phù hợp.</value></data>
+  <data name="Status_SourceUnavailable" xml:space="preserve"><value>Không tải được gói từ nguồn đã chọn.</value></data>
+  <data name="Status_VersionDowngrade" xml:space="preserve"><value>NAS đang chạy phiên bản mới hơn bản đã chọn.</value></data>
+  <data name="Status_ManifestInvalid" xml:space="preserve"><value>Gói triển khai thiếu hoặc sai thông tin.</value></data>
+  <data name="Status_ManifestReplay" xml:space="preserve"><value>Bản phát hành cũ hơn bản đã được xác minh.</value></data>
+  <data name="Status_ManifestSignatureInvalid" xml:space="preserve"><value>Chữ ký bản phát hành không hợp lệ.</value></data>
+  <data name="RolesTitle" xml:space="preserve"><value>Phân quyền tài khoản miền</value></data>
+  <data name="RolesHint" xml:space="preserve"><value>Tìm người dùng hoặc nhóm, gán vai trò PrintWork rồi kiểm tra xung đột và quyền thư mục.</value></data>
+  <data name="DirectorySearch" xml:space="preserve"><value>Tên tài khoản hoặc nhóm</value></data>
+  <data name="Search" xml:space="preserve"><value>Tìm trong miền</value></data>
+  <data name="DirectoryResults" xml:space="preserve"><value>Kết quả tìm trong miền</value></data>
+  <data name="Role" xml:space="preserve"><value>Vai trò</value></data>
+  <data name="AddMapping" xml:space="preserve"><value>Thêm ánh xạ</value></data>
+  <data name="RemoveMapping" xml:space="preserve"><value>Bỏ ánh xạ đã chọn</value></data>
+  <data name="DesignGroup" xml:space="preserve"><value>Nhóm thiết kế (tùy chọn)</value></data>
+  <data name="Manager" xml:space="preserve"><value>Quản lý sản xuất</value></data>
+  <data name="Coordinator" xml:space="preserve"><value>Điều phối viên</value></data>
+  <data name="Operator" xml:space="preserve"><value>Nhân viên in</value></data>
+  <data name="RoleMappings" xml:space="preserve"><value>Danh sách ánh xạ vai trò</value></data>
+  <data name="CanaryUser" xml:space="preserve"><value>Tài khoản đăng nhập thử</value></data>
+  <data name="CanaryPassword" xml:space="preserve"><value>Mật khẩu đăng nhập thử</value></data>
+  <data name="CheckRoles" xml:space="preserve"><value>Kiểm tra vai trò và quyền</value></data>
+  <data name="Status_RoleMappingInvalid" xml:space="preserve"><value>Kiểm tra SID, vai trò quản lý và các ánh xạ bị trùng.</value></data>
+  <data name="ReviewTitle" xml:space="preserve"><value>Xem lại trước khi triển khai</value></data>
+  <data name="ReviewHint" xml:space="preserve"><value>Kiểm tra NAS đích, phiên bản và tài khoản thử. Tiến trình và kết quả sẽ hiện bên dưới.</value></data>
+  <data name="LanWarning" xml:space="preserve"><value>Máy quản trị chưa được xác nhận ở mạng văn phòng.</value></data>
+  <data name="Deploy" xml:space="preserve"><value>Triển khai</value></data>
+  <data name="CancelDeploy" xml:space="preserve"><value>Dừng và quay lui</value></data>
+  <data name="Progress" xml:space="preserve"><value>Nhật ký triển khai</value></data>
+  <data name="AdvancedTitle" xml:space="preserve"><value>Thiết lập triển khai</value></data>
+  <data name="AdvancedHint" xml:space="preserve"><value>Kiểm tra đường dẫn, máy chủ miền và các địa chỉ mạng trước khi triển khai.</value></data>
+  <data name="VolumeRoot" xml:space="preserve"><value>Thư mục gốc của ổ NAS</value></data>
+  <data name="PrintworkHome" xml:space="preserve"><value>Thư mục PrintWork</value></data>
+  <data name="XuatFilePath" xml:space="preserve"><value>Thư mục XuatFile</value></data>
+  <data name="SanXuatPath" xml:space="preserve"><value>Thư mục SanXuat</value></data>
+  <data name="ServiceUid" xml:space="preserve"><value>UID của dịch vụ</value></data>
+  <data name="ServiceGid" xml:space="preserve"><value>GID của dịch vụ</value></data>
+  <data name="AdRealm" xml:space="preserve"><value>Miền AD</value></data>
+  <data name="AdBaseDn" xml:space="preserve"><value>Base DN</value></data>
+  <data name="AdDcHost" xml:space="preserve"><value>Tên máy chủ AD</value></data>
+  <data name="AdDcIp" xml:space="preserve"><value>Địa chỉ IP máy chủ AD</value></data>
+  <data name="PublicListener" xml:space="preserve"><value>Địa chỉ lắng nghe văn phòng</value></data>
+  <data name="WorkshopListener" xml:space="preserve"><value>Địa chỉ lắng nghe cho xưởng</value></data>
+  <data name="TunnelListener" xml:space="preserve"><value>Địa chỉ lắng nghe cho Internet</value></data>
+  <data name="WorkshopProxy" xml:space="preserve"><value>Địa chỉ Tailscale của proxy xưởng</value></data>
+  <data name="TunnelToken" xml:space="preserve"><value>Token Cloudflare Tunnel</value></data>
+  <data name="OfficeUrl" xml:space="preserve"><value>URL HTTPS văn phòng</value></data>
+  <data name="WorkshopUrl" xml:space="preserve"><value>URL HTTPS xưởng</value></data>
+  <data name="ExternalUrl" xml:space="preserve"><value>URL HTTPS Internet</value></data>
+  <data name="OfficeCidrs" xml:space="preserve"><value>Dải địa chỉ mạng văn phòng</value></data>
+  <data name="DeploymentId" xml:space="preserve"><value>Mã triển khai</value></data>
+  <data name="KeepThreshold" xml:space="preserve"><value>Giữ ngưỡng phiên bản tối thiểu hiện tại</value></data>
+  <data name="ValidateSettings" xml:space="preserve"><value>Kiểm tra thiết lập</value></data>
+  <data name="SettingsValid" xml:space="preserve"><value>Thiết lập hợp lệ.</value></data>
+  <data name="DataTitle" xml:space="preserve"><value>Sao lưu và quản lý dữ liệu</value></data>
+  <data name="DataHint" xml:space="preserve"><value>Kết nối NAS ở tab Cơ bản để xem những bản sao lưu có trên NAS.</value></data>
+  <data name="RefreshBackups" xml:space="preserve"><value>Tải danh sách</value></data>
+  <data name="BackupNow" xml:space="preserve"><value>Sao lưu ngay</value></data>
+  <data name="BackupName" xml:space="preserve"><value>Bản sao lưu</value></data>
+  <data name="BackupTime" xml:space="preserve"><value>Thời điểm UTC</value></data>
+  <data name="BackupReason" xml:space="preserve"><value>Lý do</value></data>
+  <data name="BackupStatus" xml:space="preserve"><value>Kiểm chứng</value></data>
+  <data name="VerifyBackup" xml:space="preserve"><value>Kiểm chứng lại</value></data>
+  <data name="DeleteSelected" xml:space="preserve"><value>Xóa bản sao lưu đã chọn</value></data>
+  <data name="Uninstall" xml:space="preserve"><value>Gỡ PrintWork</value></data>
+  <data name="Restore" xml:space="preserve"><value>Khôi phục</value></data>
+  <data name="Wipe" xml:space="preserve"><value>Xóa cơ sở dữ liệu</value></data>
+  <data name="DangerTitle" xml:space="preserve"><value>Xác nhận thao tác dữ liệu</value></data>
+  <data name="TypeNasName" xml:space="preserve"><value>Nhập tên NAS</value></data>
+  <data name="TypePhrase" xml:space="preserve"><value>Nhập cụm xác nhận</value></data>
+  <data name="AcknowledgeSameNas" xml:space="preserve"><value>Tôi hiểu bản sao này đang nằm trên cùng NAS.</value></data>
+  <data name="Confirm" xml:space="preserve"><value>Xác nhận</value></data>
+  <data name="Status_Verified" xml:space="preserve"><value>Đã kiểm chứng</value></data>
+  <data name="Status_Manual" xml:space="preserve"><value>Sao lưu thủ công</value></data>
+  <data name="Status_BeforeUpgrade" xml:space="preserve"><value>Trước khi nâng cấp</value></data>
+  <data name="Status_BeforeRestore" xml:space="preserve"><value>Trước khi khôi phục</value></data>
+  <data name="Status_BeforeDelete" xml:space="preserve"><value>Trước khi xóa</value></data>
+  <data name="Status_BackupInvalid" xml:space="preserve"><value>Bản sao lưu không hợp lệ hoặc chưa được kiểm chứng.</value></data>
+  <data name="Status_DeleteBlocked" xml:space="preserve"><value>Chưa đủ điều kiện để xóa an toàn.</value></data>
+  <data name="Status_RestoreBlocked" xml:space="preserve"><value>Chưa đủ điều kiện để khôi phục an toàn.</value></data>
+  <data name="StartupFailed" xml:space="preserve"><value>Không mở được thiết lập Deployer. Kiểm tra quyền truy cập thư mục dữ liệu cục bộ.</value></data>
+  <data name="DirectoryEmpty" xml:space="preserve"><value>Không tìm thấy người dùng hoặc nhóm phù hợp.</value></data>
+  <data name="RolesValid" xml:space="preserve"><value>Ánh xạ vai trò và tài khoản thử hợp lệ.</value></data>
+  <data name="CanaryRoleInvalid" xml:space="preserve"><value>Chọn tài khoản thử có đúng vai trò Quản lý sản xuất hoặc Điều phối viên.</value></data>
+  <data name="PermissionPending" xml:space="preserve"><value>Phép thử đọc và ghi thực tế sẽ chạy sau khi nạp gói, trước khi ghi cấu hình.</value></data>
+  <data name="PermissionShareUnknown" xml:space="preserve"><value>{0}: đã đọc ACL thư mục. Chưa xác minh được cách DSM áp quyền SMB cho chia sẻ này.</value></data>
+  <data name="PermissionFolder_XuatFile" xml:space="preserve"><value>XuatFile</value></data>
+  <data name="PermissionFolder_SanXuat" xml:space="preserve"><value>SanXuat</value></data>
+  <data name="PermissionFolder_DataAndBackup" xml:space="preserve"><value>Dữ liệu và sao lưu</value></data>
+  <data name="AclTarget" xml:space="preserve"><value>Thư mục gốc trên DS923+</value></data>
+  <data name="AclConfirmMatrix" xml:space="preserve"><value>Xác nhận chuẩn quyền</value></data>
+  <data name="AclMatrixHint" xml:space="preserve"><value>Chủ dự án xác nhận từng dòng quyền bên dưới. Xác nhận này lưu trên NAS và gắn với phiên bản của chuẩn quyền.</value></data>
+  <data name="AclMatrixRow" xml:space="preserve"><value>{0} · {1} · {2} {3}</value></data>
+  <data name="AclNoWrite" xml:space="preserve"><value>Không ghi, giữ quyền đọc hiện có</value></data>
+  <data name="AclMatrixSaved" xml:space="preserve"><value>Đã lưu xác nhận chuẩn quyền trên NAS.</value></data>
+  <data name="AclMatrixRequired" xml:space="preserve"><value>Chủ dự án cần xác nhận chuẩn quyền trước khi áp.</value></data>
+  <data name="AclCheckFirst" xml:space="preserve"><value>Kiểm tra ánh xạ vai trò trước khi xem thay đổi quyền.</value></data>
+  <data name="AclPreviewApply" xml:space="preserve"><value>Xem trước áp chuẩn quyền</value></data>
+  <data name="AclApply" xml:space="preserve"><value>Áp chuẩn quyền</value></data>
+  <data name="AclApplyHint" xml:space="preserve"><value>Áp các thay đổi bên dưới tại {0}. Deployer sẽ lưu ACL cũ và thử lại quyền của tài khoản chạy PrintWork.</value></data>
+  <data name="AclPreviewRow" xml:space="preserve"><value>{0} → {1}</value></data>
+  <data name="AclConflictingRights" xml:space="preserve"><value>Chưa thể áp chuẩn quyền cho {0}. ACL hiện có và quyền SMB chưa cho phép xác nhận kết quả dự kiến.</value></data>
+  <data name="AclNoChanges" xml:space="preserve"><value>ACL của nhóm và người dùng đã chọn không cần đổi.</value></data>
+  <data name="AclProbeRolledBack" xml:space="preserve"><value>Thao tác ACL chưa qua kiểm tra. Đã khôi phục ACL ban đầu.</value></data>
+  <data name="AclWriteNotVerified" xml:space="preserve"><value>Chưa xác nhận được trạng thái ACL sau thao tác. Đối chiếu bản sao trong backup/acl với mã {0} trước khi thử lại.</value></data>
+  <data name="AclApplied" xml:space="preserve"><value>Đã áp ACL tại {0} và thử lại quyền của tài khoản PrintWork. Hãy kiểm tra ánh xạ lần nữa để cập nhật bảng quyền.</value></data>
+  <data name="AclUndo" xml:space="preserve"><value>Hoàn tác ACL</value></data>
+  <data name="AclUndoHint" xml:space="preserve"><value>Khôi phục ACL đã sao lưu cho {0}. Deployer sẽ đối chiếu lại ACL hiện tại trước khi khôi phục.</value></data>
+  <data name="AclNoMatchingUndo" xml:space="preserve"><value>Không tìm thấy một bản sao khớp duy nhất với ACL hiện tại.</value></data>
+  <data name="AclRestored" xml:space="preserve"><value>Đã khôi phục ACL tại {0}. Hãy kiểm tra ánh xạ lần nữa để cập nhật bảng quyền.</value></data>
+  <data name="AclChildReview" xml:space="preserve"><value>{0} có ACL riêng. Kiểm tra quyền của thư mục này trong DSM.</value></data>
+  <data name="AclChildLimit" xml:space="preserve"><value>Chưa kiểm tra hết ACL của thư mục con. Đối chiếu phần còn lại trong DSM.</value></data>
+  <data name="PermissionUnreadable" xml:space="preserve"><value>Không đọc được quyền của {0}.</value></data>
+  <data name="SelectedNas" xml:space="preserve"><value>NAS đích · {0}</value></data>
+  <data name="SelectedRelease" xml:space="preserve"><value>Phiên bản · {0}</value></data>
+  <data name="SelectedCanary" xml:space="preserve"><value>Tài khoản thử · {0}</value></data>
+  <data name="SelectedRoles" xml:space="preserve"><value>Số ánh xạ vai trò · {0}</value></data>
+  <data name="BackupVerified" xml:space="preserve"><value>Bản sao có SHA-256 trùng khớp và SQLite đọc được.</value></data>
+  <data name="BackupRetentionIncomplete" xml:space="preserve"><value>Đã tạo bản sao lưu. Chưa dọn xong các bản cũ theo chính sách giữ 14 bản.</value></data>
+  <data name="DataAuditIncomplete" xml:space="preserve"><value>Chưa ghi đủ nhật ký thao tác trên máy này và NAS.</value></data>
+  <data name="BackupSelect" xml:space="preserve"><value>Chọn một bản sao lưu trước.</value></data>
+  <data name="DeleteBackupDetails" xml:space="preserve"><value>Xóa {0} bản sao đã chọn khỏi NAS. Các mục này sẽ không còn trong danh sách sao lưu.</value></data>
+  <data name="DeleteSucceeded" xml:space="preserve"><value>Đã xóa các bản sao đã xác nhận.</value></data>
+  <data name="OperationUnavailable" xml:space="preserve"><value>Chức năng này cần bộ thực thi đã được kiểm chứng trên NAS.</value></data>
+  <data name="Status_ConfigInvalid" xml:space="preserve"><value>Kiểm tra đường dẫn, địa chỉ mạng và thông tin miền trong tab Nâng cao.</value></data>
+  <data name="Status_ManifestPackageMismatch" xml:space="preserve"><value>Tệp tải về không khớp bản phát hành đã ký.</value></data>
+  <data name="Status_DeployerTooOld" xml:space="preserve"><value>Cần cập nhật Deployer để dùng bản phát hành này.</value></data>
+  <data name="Status_Succeeded" xml:space="preserve"><value>Đã triển khai thành công.</value></data>
+  <data name="Status_Failed" xml:space="preserve"><value>Triển khai chưa hoàn tất.</value></data>
+  <data name="Status_RolledBack" xml:space="preserve"><value>Đã quay lại phiên bản trước.</value></data>
+  <data name="Status_NeedsAttention" xml:space="preserve"><value>Cần kiểm tra PrintWork trên NAS trước khi tiếp tục.</value></data>
+  <data name="Status_P1" xml:space="preserve"><value>Kiểm tra điều kiện triển khai</value></data>
+  <data name="Status_P2" xml:space="preserve"><value>Lấy khóa triển khai trên NAS</value></data>
+  <data name="Status_P3" xml:space="preserve"><value>Chuẩn bị cài đặt hoặc tạo bản sao lưu</value></data>
+  <data name="Status_P4" xml:space="preserve"><value>Xác minh, nạp gói và kiểm tra quyền</value></data>
+  <data name="Status_P5" xml:space="preserve"><value>Ghi cấu hình</value></data>
+  <data name="Status_P6" xml:space="preserve"><value>Khởi động PrintWork</value></data>
+  <data name="Status_P7" xml:space="preserve"><value>Kiểm tra sức khỏe và đăng nhập thử</value></data>
+  <data name="Status_P8" xml:space="preserve"><value>Công bố gói máy trạm</value></data>
+  <data name="Status_P9" xml:space="preserve"><value>Tải thử gói máy trạm</value></data>
+  <data name="Status_P10" xml:space="preserve"><value>Kiểm tra các tuyến kết nối và ngưỡng phiên bản</value></data>
+  <data name="DirectoryChoice" xml:space="preserve"><value>{0} ({1})</value></data>
+  <data name="RoleRow" xml:space="preserve"><value>{0} · {1} · {2} · {3}</value></data>
+  <data name="Group" xml:space="preserve"><value>Nhóm</value></data>
+  <data name="User" xml:space="preserve"><value>Người dùng</value></data>
+  <data name="RoleFinding" xml:space="preserve"><value>{0} · {1}</value></data>
+  <data name="Mapping_UserConflict" xml:space="preserve"><value>Khớp nhiều vai trò. PrintWork sẽ từ chối đăng nhập.</value></data>
+  <data name="Mapping_UserUnmapped" xml:space="preserve"><value>Chưa có vai trò PrintWork.</value></data>
+  <data name="Mapping_BroadGroup" xml:space="preserve"><value>Nhóm có phạm vi rất rộng.</value></data>
+  <data name="Mapping_OrphanSid" xml:space="preserve"><value>Không tìm thấy chủ thể trong miền.</value></data>
+  <data name="Mapping_NoResolvableManager" xml:space="preserve"><value>Không tìm thấy tài khoản hoặc nhóm quản lý hợp lệ.</value></data>
+  <data name="AclRead" xml:space="preserve"><value>{0} · {1} mục quyền thư mục</value></data>
+  <data name="AclEntry" xml:space="preserve"><value>{0} · {1} · {2}</value></data>
+  <data name="Acl_Allow" xml:space="preserve"><value>Cho phép</value></data>
+  <data name="Acl_Deny" xml:space="preserve"><value>Từ chối</value></data>
+  <data name="NoDesignGroup" xml:space="preserve"><value>Không chọn nhóm thiết kế</value></data>
+  <data name="CanaryRetry" xml:space="preserve"><value>Mật khẩu chưa đúng. Nhập lại cho {0} (lần {1}/3).</value></data>
+  <data name="OfficeEndpoint" xml:space="preserve"><value>LAN văn phòng</value></data>
+  <data name="WorkshopEndpoint" xml:space="preserve"><value>LAN xưởng</value></data>
+  <data name="ExternalEndpoint" xml:space="preserve"><value>Internet</value></data>
+  <data name="Status_EndpointsExported" xml:space="preserve"><value>Đã xuất danh mục địa chỉ kết nối cho máy trạm.</value></data>
+  <data name="Status_EndpointsExportFailed" xml:space="preserve"><value>Không ghi được danh mục địa chỉ máy trạm.</value></data>
+  <data name="BootstrapSmbPassword" xml:space="preserve"><value>Mật khẩu tài khoản SMB của dịch vụ</value></data>
+  <data name="BootstrapWorkshopPassword" xml:space="preserve"><value>Mật khẩu tài khoản kiểm tra NAS xưởng</value></data>
+  <data name="Status_PreUpgrade" xml:space="preserve"><value>Trước khi nâng cấp</value></data>
+  <data name="Status_PreDelete" xml:space="preserve"><value>Trước khi xóa</value></data>
+  <data name="Status_PreRestore" xml:space="preserve"><value>Trước khi khôi phục</value></data>
+  <data name="Status_MissingDescriptor" xml:space="preserve"><value>Thiếu tệp mô tả</value></data>
+  <data name="Status_InvalidDescriptor" xml:space="preserve"><value>Tệp mô tả không hợp lệ</value></data>
+  <data name="Status_DescriptorMismatch" xml:space="preserve"><value>Thông tin bản sao không khớp</value></data>
+  <data name="Status_IntegrityFailed" xml:space="preserve"><value>Kiểm tra SQLite thất bại</value></data>
+  <data name="Status_RollbackFailed" xml:space="preserve"><value>Quay lui thất bại. Kiểm tra NAS.</value></data>
+  <data name="Status_KeptNewVersion" xml:space="preserve"><value>NAS đang giữ phiên bản vừa triển khai.</value></data>
+  <data name="Status_CanaryNeedsAttention" xml:space="preserve"><value>Kiểm tra tài khoản đăng nhập thử trước khi tiếp tục.</value></data>
+  <data name="Status_LockLost" xml:space="preserve"><value>Đã mất khóa triển khai. Kiểm tra phiên khác trên NAS.</value></data>
+  <data name="ExistingMappingInvalid" xml:space="preserve"><value>Bảng ánh xạ trên NAS không hợp lệ. Tạo lại ánh xạ trước khi triển khai.</value></data>
+  <data name="UninstallPause" xml:space="preserve"><value>PrintWork sẽ dừng tạm thời để tạo và kiểm chứng bản sao lưu. Bạn sẽ nhập tên NAS để xác nhận gỡ ở bước tiếp theo.</value></data>
+  <data name="UninstallDetails" xml:space="preserve"><value>Bản sao trước khi gỡ đã được kiểm chứng. Hiện có {0} phiên và {1} lệnh chưa hoàn thành. Gỡ ứng dụng sẽ giữ cơ sở dữ liệu, bản sao lưu và bảng vai trò.</value></data>
+  <data name="UninstallDone" xml:space="preserve"><value>Đã gỡ PrintWork và giữ dữ liệu. Kết nối lại NAS để chuẩn bị cài lại.</value></data>
+  <data name="ForgetHostKey" xml:space="preserve"><value>Bỏ dấu vân tay đã ghim</value></data>
+  <data name="ForgetKeyPrompt" xml:space="preserve"><value>Chỉ bỏ dấu vân tay cho {0}:{1} sau khi xác nhận NAS đã được thay hoặc đặt lại. Lần kết nối sau sẽ yêu cầu đối chiếu dấu vân tay mới.</value></data>
+  <data name="ForgetKeyDone" xml:space="preserve"><value>Đã bỏ dấu vân tay đã ghim. Kiểm tra kết nối để xem dấu vân tay mới.</value></data>
+  <data name="SeedLegacyRoles" xml:space="preserve"><value>Điền từ phân vai trò cũ</value></data>
+  <data name="SeedLegacyResult" xml:space="preserve"><value>Đã thêm {0} ánh xạ từ các đơn vị cũ. Kiểm tra danh sách và xung đột trước khi tiếp tục.</value></data>
+  <data name="Rollback" xml:space="preserve"><value>Quay về bản trước</value></data>
+  <data name="RollbackConfirm" xml:space="preserve"><value>PrintWork sẽ khởi động lại bằng phiên bản {0} và cấu hình đã sao lưu. Cơ sở dữ liệu sẽ được giữ nguyên.</value></data>
+  <data name="RollbackDone" xml:space="preserve"><value>Đã quay về phiên bản {0}. Kết nối lại NAS trước khi thao tác tiếp.</value></data>
+  <data name="RollbackUnavailable" xml:space="preserve"><value>Không xác minh được cấu hình hiện tại để mở thao tác quay lui.</value></data>
+  <data name="WipeDetails" xml:space="preserve"><value>Bản sao đã được kiểm chứng. Hiện có {0} phiên và {1} lệnh chưa hoàn thành. Thao tác này xóa cơ sở dữ liệu. Mã triển khai sẽ đổi khi cài lại, vì vậy các lệnh chưa gửi còn lưu trên máy xưởng có thể bị từ chối.</value></data>
+  <data name="WipeDone" xml:space="preserve"><value>Đã xóa cơ sở dữ liệu. Lần cài mới sẽ tạo mã triển khai mới.</value></data>
+  <data name="RestoreCanaryRequired" xml:space="preserve"><value>Quay lại bước Ánh xạ vai trò và kiểm tra tài khoản đăng nhập thử trước khi khôi phục.</value></data>
+  <data name="RestoreDetails" xml:space="preserve"><value>PrintWork sẽ tạm dừng. Deployer tạo bản sao trước khi thay dữ liệu, thu hồi các phiên đăng nhập và kiểm tra lại dịch vụ.</value></data>
+  <data name="RestoreDone" xml:space="preserve"><value>Đã khôi phục cơ sở dữ liệu, thu hồi phiên cũ và đăng nhập thử thành công. Kết nối lại NAS trước khi thao tác tiếp.</value></data>
+  <data name="PermissionComparisonUnavailable" xml:space="preserve"><value>{0} · Thiếu dữ liệu để tính quyền hiệu lực qua SMB. Kiểm tra thư mục và quyền chia sẻ trong DSM.</value></data>
+  <data name="PermissionNoDesignMembers" xml:space="preserve"><value>Chưa có thành viên nhóm thiết kế để đối chiếu.</value></data>
+  <data name="PermissionNoMismatch" xml:space="preserve"><value>{0} · Không thấy chênh lệch trong {1} lượt đối chiếu theo cấu hình.</value></data>
+  <data name="PermissionRangeUnknown" xml:space="preserve"><value>{0} · {1} · Có tài khoản hoặc nhóm chưa phân giải được. Đối chiếu quyền của mục này trong DSM.</value></data>
+  <data name="WorkshopRightsNotChecked" xml:space="preserve"><value>Chưa kiểm tra quyền SMB và ACL của xưởng trên DS918+.</value></data>
+  <data name="Status_WorkshopRightsNotChecked" xml:space="preserve"><value>Chưa kiểm tra quyền SMB và ACL của xưởng trên DS918+.</value></data>
+  <data name="AcceptPermissionWarnings" xml:space="preserve"><value>Tôi đã đọc các cảnh báo quyền và muốn tiếp tục.</value></data>
+  <data name="Status_PermissionWarningsAcknowledged" xml:space="preserve"><value>Đã xác nhận các cảnh báo quyền trước khi triển khai.</value></data>
+  <data name="PermissionFinding" xml:space="preserve"><value>{0} · {1} ({2}) · Thiếu: {3} · Thừa: {4}{5}</value></data>
+  <data name="PermissionSubject_DesignStaff" xml:space="preserve"><value>Thiết kế</value></data>
+  <data name="PermissionSubject_OfficeStaff" xml:space="preserve"><value>Văn phòng</value></data>
+  <data name="PermissionSubject_WorkshopOperator" xml:space="preserve"><value>Xưởng</value></data>
+  <data name="PermissionSubject_ServerAccount" xml:space="preserve"><value>Tài khoản chạy PrintWork</value></data>
+  <data name="Permissions_None" xml:space="preserve"><value>không</value></data>
+  <data name="Permissions_Read" xml:space="preserve"><value>đọc</value></data>
+  <data name="Permissions_Write" xml:space="preserve"><value>ghi</value></data>
+  <data name="Permissions_ReadWrite" xml:space="preserve"><value>đọc và ghi</value></data>
+  <data name="PermissionInferred" xml:space="preserve"><value> · mức chuẩn chờ xác nhận</value></data>
+  <data name="LockReleaseWarning" xml:space="preserve"><value>Không xác minh được việc nhả khóa NAS. Kiểm tra các lượt đang chạy trước khi thử lại.</value></data>
+  <data name="RestoreCleanupWarning" xml:space="preserve"><value>Có thể còn tệp tạm của lượt khôi phục trên NAS.</value></data>
+</root>

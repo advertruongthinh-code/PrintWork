@@ -71,6 +71,23 @@ namespace PrintWork.Deployer.Remote.Tests
         }
 
         [Fact]
+        public async Task Restoring_replaces_the_database_by_renaming_a_staged_sibling()
+        {
+            const string stage = Home + "/data/.restore-aabbccddaabbccddaabbccddaabbccdd.sqlite";
+            var ssh = new FakeSshSession(_ => FakeSshSession.Ok());
+            await Shell(ssh).ReplaceDatabaseFromStageAsync(stage, CancellationToken.None);
+            RemoteCommand command = Assert.Single(ssh.Commands);
+            Assert.True(command.Elevate);
+            Assert.Contains("mv -f --", command.Args[1], StringComparison.Ordinal);
+            Assert.DoesNotContain("install", command.Args[1], StringComparison.Ordinal);
+            Assert.Equal(new[] { stage, Home + "/data/printwork.db" }, command.Args.Skip(3).ToArray());
+
+            await Assert.ThrowsAsync<DeployerException>(() => Shell(ssh).ReplaceDatabaseFromStageAsync(
+                Home + "/backup/.restore-aabbccddaabbccddaabbccddaabbccdd.sqlite", CancellationToken.None));
+            Assert.Single(ssh.Commands);
+        }
+
+        [Fact]
         public async Task Only_a_run_folder_directly_under_tmp_or_deploy_state_can_be_removed_as_a_tree()
         {
             var ssh = new FakeSshSession(_ => FakeSshSession.Ok());

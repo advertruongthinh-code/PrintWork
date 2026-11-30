@@ -16,20 +16,25 @@ namespace PrintWork.Deployer.Core.Services
     {
         private const string TimeFormat = "yyyy-MM-dd'T'HH:mm:ss'Z'";
 
-        private readonly ISshSession _ssh;
-        private readonly IRemoteFileSystem _fs;
-        private readonly string _path;
-        private readonly int _ownerUid;
-        private readonly int _ownerGid;
+        private readonly Func<CancellationToken, Task<string?>> _read;
+        private readonly Func<byte[], CancellationToken, Task> _write;
         private readonly Func<DateTime> _utcNow;
 
         public PermissionMatrixStore(ISshSession ssh, IRemoteFileSystem fs, string path, int ownerUid, int ownerGid, Func<DateTime> utcNow)
+            : this(async ct => await fs.ExistsAsync(path, ct).ConfigureAwait(false)
+                ? await ssh.ReadAllTextAsync(path, ct).ConfigureAwait(false) : null,
+                (content, ct) => fs.WriteAtomicAsync(path, content, "0640", ownerUid, ownerGid, ct), utcNow)
         {
-            _ssh = ssh ?? throw new ArgumentNullException(nameof(ssh));
-            _fs = fs ?? throw new ArgumentNullException(nameof(fs));
-            _path = path ?? throw new ArgumentNullException(nameof(path));
-            _ownerUid = ownerUid;
-            _ownerGid = ownerGid;
+            if (ssh is null) throw new ArgumentNullException(nameof(ssh));
+            if (fs is null) throw new ArgumentNullException(nameof(fs));
+            if (path is null) throw new ArgumentNullException(nameof(path));
+        }
+
+        public PermissionMatrixStore(Func<CancellationToken, Task<string?>> read,
+            Func<byte[], CancellationToken, Task> write, Func<DateTime> utcNow)
+        {
+            _read = read ?? throw new ArgumentNullException(nameof(read));
+            _write = write ?? throw new ArgumentNullException(nameof(write));
             _utcNow = utcNow ?? throw new ArgumentNullException(nameof(utcNow));
         }
 
@@ -41,14 +46,14 @@ namespace PrintWork.Deployer.Core.Services
                 throw new ArgumentNullException(nameof(matrix));
             }
 
-            if (!await _fs.ExistsAsync(_path, ct).ConfigureAwait(false))
-            {
-                return false;
-            }
-
             try
             {
-                string text = await _ssh.ReadAllTextAsync(_path, ct).ConfigureAwait(false);
+                string? text = await _read(ct).ConfigureAwait(false);
+                if (text is null)
+                {
+                    return false;
+                }
+
                 JsonFields f = JsonFields.Read(text, DeployerErrorCode.SettingsInvalid, "permission matrix confirmation");
                 string hash = f.String("matrix_sha256");
                 string confirmed = f.String("confirmed_utc");
@@ -83,7 +88,7 @@ namespace PrintWork.Deployer.Core.Services
             byte[] content = new byte[json.Length + 1];
             Array.Copy(json, content, json.Length);
             content[json.Length] = (byte)'\n';
-            return _fs.WriteAtomicAsync(_path, content, "0640", _ownerUid, _ownerGid, ct);
+            return _write(content, ct);
         }
     }
 }

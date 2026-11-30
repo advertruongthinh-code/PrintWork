@@ -116,7 +116,7 @@ namespace PrintWork.Deployer.Remote.Tests
                         return ExistingFile is null ? FakeSshSession.Exit(3) : FakeSshSession.Ok(ExistingFile + "\n");
                     }
 
-                    if (script.Contains("rm -rf"))
+                    if (script.Contains("rmdir"))
                     {
                         return RemoveFails ? FakeSshSession.Exit(1) : FakeSshSession.Ok();
                     }
@@ -303,15 +303,19 @@ namespace PrintWork.Deployer.Remote.Tests
             Assert.Equal("1026:100", run.Args[run.Args.ToList().IndexOf("--user") + 1]);
             Assert.Contains("/volume1:/mnt/volume1", run.Args);
             Assert.Contains("printwork-server:1.1.0", run.Args);
-            Assert.Contains(run.Args, a => a.Contains("SRC=/mnt/volume1/XuatFile/.pw-probe/src") && System.Text.RegularExpressions.Regex.IsMatch(a, "/mnt/volume1/SanXuat/\\.pw-probe-[0-9a-f]{16};"));
+            Assert.Contains(run.Args, a => System.Text.RegularExpressions.Regex.IsMatch(a,
+                "SRC=/mnt/volume1/XuatFile/\\.pw-probe-src-[0-9a-f]{32}/src") &&
+                System.Text.RegularExpressions.Regex.IsMatch(a, "/mnt/volume1/SanXuat/\\.pw-probe-[0-9a-f]{16};"));
             Assert.Contains(run.Args, a => a.Contains("ls -A /mnt/volume1/XuatFile ") && a.Contains("/data/printwork.db"));
             Assert.DoesNotContain(run.Args, a => a.Contains("$$"));
 
             // The hidden source folder is made first and removed last.
             int make = ssh.Commands.FindIndex(c => c.Program == "sh" && c.Args[1].Contains("mkdir"));
             int dockerAt = ssh.Commands.IndexOf(run);
-            int remove = ssh.Commands.FindLastIndex(c => c.Program == "sh" && c.Args[1].StartsWith("case", StringComparison.Ordinal) && !c.Args[1].Contains("mkdir") && c.Args[1].Contains("rm -rf"));
+            int remove = ssh.Commands.FindLastIndex(c => c.Program == "sh" && c.Args[1].StartsWith("case", StringComparison.Ordinal) && c.Args[1].Contains("rmdir"));
             Assert.True(make < dockerAt && dockerAt < remove);
+            Assert.Equal(ssh.Commands[make].Args[3], ssh.Commands[remove].Args[3]);
+            Assert.DoesNotContain("rm -rf", ssh.Commands[remove].Args[1]);
         }
 
         [Fact]
@@ -437,6 +441,34 @@ namespace PrintWork.Deployer.Remote.Tests
             CheckReport r = await Checks(new FakeSshSession(new Nas().Answer), null).CheckWorkshopNasAsync(Request(), CancellationToken.None);
             Assert.Empty(r.Errors);
             Assert.Contains(r.Warnings, w => w.Contains("DS918+ was not checked"));
+        }
+
+        [Fact]
+        public async Task Workshop_smb_fallback_checks_only_the_configured_peer_and_reports_unverified_acl()
+        {
+            var nas = new Nas();
+            var ssh = new FakeSshSession(command => command.Program == "sh" && command.Args[1].Contains("nc -z")
+                ? FakeSshSession.Ok() : nas.Answer(command));
+            CheckReport report = await Checks(ssh, null).CheckWorkshopNasAsync(Request(), CancellationToken.None);
+
+            Assert.Empty(report.Errors);
+            Assert.Contains(report.Warnings, warning => warning.Contains("SMB port is reachable") && warning.Contains("ACL remain unverified"));
+            RemoteCommand probe = Assert.Single(ssh.Commands, command => command.Program == "sh");
+            Assert.False(probe.Elevate);
+            Assert.Equal("100.111.97.82", probe.Args[3]);
+        }
+
+        [Fact]
+        public async Task Complete_probe_requires_successful_container_exit_and_all_typed_results()
+        {
+            var failed = new Nas { DockerExit = 125 };
+            var missing = new Nas { ProbeStdout = "PW_XUATFILE_READ=ok\nPW_SANXUAT_WRITE=ok\nPW_FICLONE=ok\n" };
+            foreach (Nas nas in new[] { failed, missing })
+            {
+                CheckReport report = await Checks(new FakeSshSession(nas.Answer), null)
+                    .ProbePermissionsAsync("1.1.0", requireComplete: true, CancellationToken.None);
+                Assert.True(report.IsBlocked);
+            }
         }
 
         [Fact]

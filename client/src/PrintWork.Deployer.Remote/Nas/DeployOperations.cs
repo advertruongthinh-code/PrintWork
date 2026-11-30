@@ -39,6 +39,7 @@ namespace PrintWork.Deployer.Remote.Nas
         private readonly Func<DateTime> _utcNow;
         private readonly Func<TimeSpan, CancellationToken, Task> _delay;
         private readonly DockerCommands _docker;
+        private readonly RemoteCapabilities _caps;
         private readonly NasShell _shell;
         private readonly SnapshotService _snapshots;
         private readonly DbBackupService _backup;
@@ -48,6 +49,9 @@ namespace PrintWork.Deployer.Remote.Nas
         private string? _stamp;
         private string? _deploymentId;
         private byte[]? _releaseManifest;
+        private bool _bootstrapStartAttempted;
+
+        public DeploySnapshot? LastSnapshot { get; private set; }
 
         public DeployOperations(
             ISshSession ssh,
@@ -70,6 +74,7 @@ namespace PrintWork.Deployer.Remote.Nas
             {
                 throw new ArgumentNullException(nameof(caps));
             }
+            _caps = caps;
 
             _uid = _opts.Env.PrintworkUid;
             _gid = _opts.Env.PrintworkGid;
@@ -100,7 +105,8 @@ namespace PrintWork.Deployer.Remote.Nas
             string? name = await _backup.BackUpAsync(appVersion, id, image, BackupReason.PreUpgrade, ct).ConfigureAwait(false);
 
             // A Bootstrap that keeps a database has lost its .env; the copies of the config are then only taken when they exist.
-            return await _snapshots.CaptureAsync(name, request.Mode == DeployMode.Upgrade, ct).ConfigureAwait(false);
+            LastSnapshot = await _snapshots.CaptureAsync(name, request.Mode == DeployMode.Upgrade, ct).ConfigureAwait(false);
+            return LastSnapshot;
         }
 
         public async Task<string> PrepareBootstrapAsync(DeployRequest request, CancellationToken ct)
@@ -249,6 +255,16 @@ namespace PrintWork.Deployer.Remote.Nas
         public async Task StartNewVersionAsync(DeployRequest request, CancellationToken ct)
         {
             Need(request);
+            if (request.Mode == DeployMode.Bootstrap)
+            {
+                if ((await ReadProjectContainersAsync(ct).ConfigureAwait(false)).Count != 0)
+                {
+                    throw new DeployerException(DeployerErrorCode.ConfigInvalid, "the bootstrap project already owns containers", DeployPhase.P6);
+                }
+
+                _bootstrapStartAttempted = true;
+            }
+
             await ComposeUpAsync(DeployPhase.P6, ct).ConfigureAwait(false);
             await WaitForHealthAsync(request.TargetVersion, DeployPhase.P6, ct).ConfigureAwait(false);
         }
@@ -326,10 +342,21 @@ namespace PrintWork.Deployer.Remote.Nas
         public async Task RemoveNewContainerAsync(DeployRequest request, CancellationToken ct)
         {
             Need(request);
+            if (request.Mode != DeployMode.Bootstrap || !_bootstrapStartAttempted)
+            {
+                return;
+            }
+
+            IReadOnlyDictionary<string, string> owned = await ReadProjectContainersAsync(ct).ConfigureAwait(false);
             int failed = 0;
             foreach (string name in StackContainers)
             {
-                CommandResult r = await _ssh.RunAsync(_docker.RemoveContainer(name), ct).ConfigureAwait(false);
+                if (!owned.TryGetValue(name, out string? id))
+                {
+                    continue;
+                }
+
+                CommandResult r = await _ssh.RunAsync(_docker.RemoveContainer(id), ct).ConfigureAwait(false);
                 if (!r.Succeeded && r.Stderr.IndexOf("No such container", StringComparison.OrdinalIgnoreCase) < 0)
                 {
                     failed++;
@@ -340,6 +367,37 @@ namespace PrintWork.Deployer.Remote.Nas
             {
                 throw new DeployerException(DeployerErrorCode.StepFailed, failed.ToString(CultureInfo.InvariantCulture) + " container(s) could not be removed");
             }
+        }
+
+        private async Task<IReadOnlyDictionary<string, string>> ReadProjectContainersAsync(CancellationToken ct)
+        {
+            var list = new RemoteCommand(_caps.DockerPath, new[]
+            {
+                "ps", "-a", "--no-trunc", "--filter", "label=com.docker.compose.project.working_dir=" + _layout.Home,
+                "--format", "{{.ID}}|{{.Names}}",
+            }, elevate: _caps.ElevateDocker);
+            CommandResult result = await _ssh.RunAsync(list, ct).ConfigureAwait(false);
+            if (!result.Succeeded)
+            {
+                throw new DeployerException(DeployerErrorCode.StepFailed, "could not verify Bootstrap containers");
+            }
+
+            var found = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (string line in result.Stdout.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                string[] fields = line.Split('|');
+                if (fields.Length != 2 || fields[0].Length != 64 || !System.Linq.Enumerable.All(fields[0], Uri.IsHexDigit))
+                {
+                    throw new DeployerException(DeployerErrorCode.StepFailed, "Docker returned an invalid container identity");
+                }
+
+                if (Array.IndexOf(StackContainers, fields[1]) >= 0)
+                {
+                    found.Add(fields[1], fields[0]);
+                }
+            }
+
+            return found;
         }
 
         public Task RestoreReleaseManifestAsync(DeploySnapshot? snapshot, CancellationToken ct) => _snapshots.RestoreReleaseManifestAsync(snapshot, ct);

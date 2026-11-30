@@ -136,7 +136,7 @@ namespace PrintWork.Deployer.Core.Services
 
                 // Only a real probe can block, and only for rights the server needs but lacks; extra rights never block.
                 FindingSeverity missingSeverity = cell.Source == ResultSource.Tested ? FindingSeverity.Error : FindingSeverity.Warning;
-                if ((cell.Expected & ~actual) != PermissionRights.None)
+                if ((cell.Required & ~actual) != PermissionRights.None)
                 {
                     findings.Add(new PermissionFinding(cell, actual, FindingKind.MissingRights, missingSeverity));
                 }

@@ -76,6 +76,7 @@ namespace PrintWork.Deployer.Remote.Tests
             public string? FailLoadOf { get; set; }
 
             public string? FailRemoveOf { get; set; }
+            public string ProjectContainers { get; set; } = string.Empty;
 
             public CommandResult Answer(RemoteCommand c)
             {
@@ -163,6 +164,8 @@ namespace PrintWork.Deployer.Remote.Tests
                         return FakeSshSession.Ok(ServerRunning ? "true\n" : "false\n");
                     case "compose":
                         return c.Args.Contains("config") ? FakeSshSession.Exit(ComposeConfigExit) : FakeSshSession.Ok();
+                    case "ps":
+                        return FakeSshSession.Ok(ProjectContainers);
                     case "rm":
                         return c.Args.Last() == FailRemoveOf
                             ? FakeSshSession.WithStderr(1, string.Empty, "Error response from daemon: cannot remove")
@@ -772,17 +775,28 @@ namespace PrintWork.Deployer.Remote.Tests
         }
 
         [Fact]
-        public async Task Removing_the_new_containers_tries_all_three_and_keeps_the_data()
+        public async Task Bootstrap_recovery_removes_only_container_ids_owned_by_this_project()
         {
             var rig = new Rig(DeployMode.Bootstrap, installed: null);
+            string server = new string('a', 64);
+            string thumbs = new string('b', 64);
+            string unrelated = new string('c', 64);
             await rig.Ops.RemoveNewContainerAsync(rig.Request, CancellationToken.None);
-            Assert.Equal(new[] { "printwork-server", "printwork-thumbs", "printwork-cloudflared" }, rig.Ssh.Commands.Select(c => c.Args.Last()).ToArray());
-            Assert.All(rig.Ssh.Commands, c => Assert.Equal(new[] { "rm", "-f" }, c.Args.Take(2).ToArray()));
+            Assert.Empty(rig.Ssh.Commands);
+            rig.Probe.Script.Add(Rig.Health("1.1.0"));
+            await rig.Ops.StartNewVersionAsync(rig.Request, CancellationToken.None);
+            rig.Nas.ProjectContainers = server + "|printwork-server\n" + thumbs + "|printwork-thumbs\n" + unrelated + "|other-stack\n";
+            await rig.Ops.RemoveNewContainerAsync(rig.Request, CancellationToken.None);
+            var removals = rig.Ssh.Commands.Where(c => c.Program == Docker && c.Args.FirstOrDefault() == "rm").ToArray();
+            Assert.Equal(new[] { server, thumbs }, removals.Select(c => c.Args.Last()));
 
             var failing = new Rig(DeployMode.Bootstrap, installed: null);
-            failing.Nas.FailRemoveOf = "printwork-thumbs";
+            failing.Probe.Script.Add(Rig.Health("1.1.0"));
+            await failing.Ops.StartNewVersionAsync(failing.Request, CancellationToken.None);
+            failing.Nas.ProjectContainers = rig.Nas.ProjectContainers;
+            failing.Nas.FailRemoveOf = server;
             await Assert.ThrowsAsync<DeployerException>(() => failing.Ops.RemoveNewContainerAsync(failing.Request, CancellationToken.None));
-            Assert.Equal(3, failing.Ssh.Commands.Count);
+            Assert.Contains(failing.Ssh.Commands, c => c.Program == Docker && c.Args.FirstOrDefault() == "rm" && c.Args.Last() == thumbs);
         }
 
         [Fact]

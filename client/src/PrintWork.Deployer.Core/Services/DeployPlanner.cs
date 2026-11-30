@@ -26,13 +26,19 @@ namespace PrintWork.Deployer.Core.Services
         private readonly IServerProbe _probe;
         private readonly DeployLockService _locks;
         private readonly TimeSpan _recoveryTimeout;
+        private readonly Func<CancellationToken, Task>? _validateTarget;
+        private readonly Func<DeployResult, CancellationToken, Task>? _captureResult;
 
-        public DeployPlanner(IDeployOperations ops, IServerProbe probe, DeployLockService locks, TimeSpan? recoveryTimeout = null)
+        public DeployPlanner(IDeployOperations ops, IServerProbe probe, DeployLockService locks,
+            TimeSpan? recoveryTimeout = null, Func<CancellationToken, Task>? validateTarget = null,
+            Func<DeployResult, CancellationToken, Task>? captureResult = null)
         {
             _recoveryTimeout = recoveryTimeout ?? TimeSpan.FromMinutes(10);
             _ops = ops ?? throw new ArgumentNullException(nameof(ops));
             _probe = probe ?? throw new ArgumentNullException(nameof(probe));
             _locks = locks ?? throw new ArgumentNullException(nameof(locks));
+            _validateTarget = validateTarget;
+            _captureResult = captureResult;
         }
 
         /// <summary>
@@ -42,7 +48,8 @@ namespace PrintWork.Deployer.Core.Services
         public async Task<DeployResult> RunAsync(
             DeployRequest request,
             Func<int, CancellationToken, Task<CanaryAccount?>> canaryCredentials,
-            CancellationToken ct)
+            CancellationToken ct,
+            IProgress<string>? progress = null)
         {
             if (request is null)
             {
@@ -54,7 +61,7 @@ namespace PrintWork.Deployer.Core.Services
                 throw new ArgumentNullException(nameof(canaryCredentials));
             }
 
-            var run = new Run();
+            var run = new Run { Progress = progress };
             Failure? failure = null;
             try
             {
@@ -89,6 +96,16 @@ namespace PrintWork.Deployer.Core.Services
                 result = Build(run, request, outcome, failure);
             }
 
+            if (_captureResult is not null && !await TryAsync(run, "capture final state",
+                async () =>
+                {
+                    await run.Lock.RenewAsync(rt).ConfigureAwait(false);
+                    await _captureResult(result, rt).ConfigureAwait(false);
+                }).ConfigureAwait(false))
+            {
+                result = Build(run, request, outcome, failure);
+            }
+
             try
             {
                 await run.Lock.ReleaseAsync(rt).ConfigureAwait(false);
@@ -108,7 +125,7 @@ namespace PrintWork.Deployer.Core.Services
             CancellationToken ct)
         {
             // P1: nothing on the NAS changes.
-            s.Phase = DeployPhase.P1;
+            s.EnterPhase(DeployPhase.P1);
             CheckRequest(s, r);
             CheckReport pre = await _ops.PreflightAsync(r, ct).ConfigureAwait(false);
             AddWarnings(s, pre.Warnings);
@@ -118,8 +135,12 @@ namespace PrintWork.Deployer.Core.Services
             }
 
             // P2: the lock.
-            s.Phase = DeployPhase.P2;
+            s.EnterPhase(DeployPhase.P2);
             s.Lock = await _locks.AcquireAsync(ct).ConfigureAwait(false);
+            if (_validateTarget is not null)
+            {
+                await _validateTarget(ct).ConfigureAwait(false);
+            }
 
             // P3: backup (Upgrade, or Bootstrap that keeps a database) or Bootstrap preparation.
             await BeginPhaseAsync(s, DeployPhase.P3, ct).ConfigureAwait(false);
@@ -276,7 +297,7 @@ namespace PrintWork.Deployer.Core.Services
         {
             // Renew first: when the renew fails the run is still in the previous phase and recovery matches it.
             await s.Lock!.RenewAsync(ct).ConfigureAwait(false);
-            s.Phase = next;
+            s.EnterPhase(next);
         }
 
         private async Task CheckHealthAsync(Run s, DeployRequest r, bool requireManifest, CancellationToken ct)
@@ -549,6 +570,14 @@ namespace PrintWork.Deployer.Core.Services
         private sealed class Run
         {
             public DeployPhase Phase { get; set; }
+
+            public IProgress<string>? Progress { get; set; }
+
+            public void EnterPhase(DeployPhase phase)
+            {
+                Phase = phase;
+                Progress?.Report(phase.ToString());
+            }
 
             public DeployLockHandle? Lock { get; set; }
 

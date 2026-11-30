@@ -622,6 +622,48 @@ try {
       }
     }
 
+    $deployerFixture = @{
+      session_id = 'codex-deployer-ui-fixture'
+      testOverride = @{
+        editedPaths = @('client/src/PrintWork.Deployer/Views/MainWindow.xaml')
+        verifyFresh = $true
+        stampFresh = $true
+        uiSkillLoaded = $true
+        invokedReview = $true
+        readPngAfterLastUiEdit = $true
+        deployerStampFresh = $false
+        readDeployerPngAfterLastUiEdit = $false
+      }
+    }
+    $deployerBlocked = (Invoke-LocalHookFixture -Payload ($deployerFixture | ConvertTo-Json -Depth 5 -Compress) -HookArgs $stopArgs | Out-String) | ConvertFrom-Json
+    if ($deployerBlocked.decision -ne 'block' -or $deployerBlocked.reason -notmatch 'deployer-ui-smoke-stamp' -or $deployerBlocked.reason -notmatch 'Deployer PNG') {
+      throw 'Deployer UI hook accepted Desktop evidence.'
+    }
+    $deployerFixture.testOverride.deployerStampFresh = $true
+    $deployerFixture.testOverride.readDeployerPngAfterLastUiEdit = $true
+    $deployerAllowed = Invoke-LocalHookFixture -Payload ($deployerFixture | ConvertTo-Json -Depth 5 -Compress) -HookArgs $stopArgs | Out-String
+    if ($LASTEXITCODE -ne 0 -or $deployerAllowed.Trim() -ne '{}') {
+      throw 'Deployer UI hook blocked a verified change with inspected Deployer screenshots.'
+    }
+
+    $deployerScreens = @(Get-PrintWorkDeployerSmokeFiles)
+    if ($deployerScreens.Count -ne 18 -or @($deployerScreens | Sort-Object -Unique).Count -ne 18 -or
+        $deployerScreens -notcontains 'deployer-hostkey-dialog-dark.png' -or $deployerScreens -notcontains 'deployer-acl-dialog-light.png') {
+      throw 'Unexpected Deployer UI screenshot contract.'
+    }
+    if ((Get-PrintWorkSensitiveZone 'client/src/PrintWork.Deployer.Core/Services/DeployPlanner.cs') -ne 'deploy-backup' -or
+        (Get-PrintWorkSensitiveZone 'scripts/release/sign-deploy-manifest.ps1') -ne 'deploy-backup') {
+      throw 'Deployer and release code must share the deploy-backup checkpoint zone.'
+    }
+    $deployerRoot = Join-Path $root 'client/src/PrintWork.Deployer'
+    if (Test-Path -LiteralPath $deployerRoot -PathType Container) {
+      $deployerFingerprint = Get-PrintWorkDeployerFingerprint $root
+      if ($deployerFingerprint -notmatch '\A[a-f0-9]{64}\z' -or
+          $deployerFingerprint -eq (Get-PrintWorkDesktopFingerprint $root)) {
+        throw 'Missing or reused Deployer UI fingerprint.'
+      }
+    }
+
     # Self-test real JSONL transcript parsing (without relying on testOverride).
     $tempTranscript = Join-Path ([System.IO.Path]::GetTempPath()) ("pw-stop-gate-" + [Guid]::NewGuid().ToString("N") + ".jsonl")
     try {
@@ -832,6 +874,14 @@ try {
     if ($slnFiles.Count -gt 0) {
       foreach ($sln in $slnFiles) {
         $slnPath = Join-Path $root $sln
+        if ($sln -eq 'client/PrintWork.sln' -and (Test-Path -LiteralPath (Join-Path $root 'client/src/PrintWork.Deployer/PrintWork.Deployer.csproj'))) {
+          $deployerSolution = [System.IO.File]::ReadAllText($slnPath)
+          foreach ($required in @('PrintWork.Deployer.csproj','PrintWork.Deployer.Core.Tests.csproj','PrintWork.Deployer.Remote.Tests.csproj','PrintWork.Deployer.InteractiveAudit.csproj')) {
+            if ($deployerSolution -notmatch [regex]::Escape($required)) {
+              throw "Missing $required in $sln."
+            }
+          }
+        }
         & dotnet build $slnPath --configuration Release -p:TreatWarningsAsErrors=true -p:EnforceCodeStyleInBuild=true
         if ($LASTEXITCODE -ne 0) {
           throw "dotnet build failed for $sln with exit code $LASTEXITCODE."
@@ -852,10 +902,13 @@ try {
           }
         }
 
-        $auditExe = Join-Path $root 'client/tests/PrintWork.InteractiveAudit/bin/Release/net48/PrintWork.InteractiveAudit.exe'
-        if (Test-Path -LiteralPath $auditExe -PathType Leaf) {
-          $runDir = Join-Path $root ('.dev/runs/' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
-          $auditDir = Join-Path $runDir 'interactive'
+        $runDir = Join-Path $root ('.dev/runs/' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
+        foreach ($auditProject in @('PrintWork.InteractiveAudit', 'PrintWork.Deployer.InteractiveAudit')) {
+          $auditExe = Join-Path $root "client/tests/$auditProject/bin/Release/net48/$auditProject.exe"
+          $auditProjectFile = Join-Path $root "client/tests/$auditProject/$auditProject.csproj"
+          if (-not (Test-Path -LiteralPath $auditProjectFile -PathType Leaf)) { continue }
+          if (-not (Test-Path -LiteralPath $auditExe -PathType Leaf)) { throw "Missing $auditExe" }
+          $auditDir = Join-Path $runDir $(if ($auditProject -eq 'PrintWork.InteractiveAudit') { 'interactive' } else { 'deployer-interactive' })
           Write-Output "Client QA evidence: $runDir"
           $audit = Start-Process -FilePath $auditExe -ArgumentList ('"' + $auditDir + '"') -WindowStyle Hidden -PassThru
           try {

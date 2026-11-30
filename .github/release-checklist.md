@@ -9,7 +9,14 @@
 2. Trên Win 7 thử nghiệm, giải nén `printwork-win7-prereq-{{VERSION}}.zip` và chạy `win7-prereq-setup.ps1` với quyền quản trị. Giải nén `PrintWork-Portable-{{VERSION}}-x64.zip` và chạy trực tiếp `PrintWork.Desktop.exe` trên Win 7/10/11. Kiểm tải gói cập nhật đã ký, đăng nhập, SSE và WebSocket trên các tuyến LAN khi máy trạm mất WAN. Máy trạm xưởng dùng LAN qua DS918+.
 3. Xác minh `/api/health`, `/api/version` và `deployment_id` ở ba tuyến. Dùng tài khoản quản lý ghi một thao tác thử qua mỗi tuyến rồi đối chiếu nguồn tương ứng. Kiểm tra nhân viên in đăng nhập, gọi API và mở SSE/WS được từ xưởng, nhận 403 `network_zone_forbidden` ở văn phòng và Internet. Kiểm thử gửi lại hàng đợi khi DS918+ hoạt động trở lại.
 
-## Chuẩn bị DS923+ và DS918+
+## Triển khai bằng Deployer
+
+1. Trên máy quản trị ở LAN văn phòng, đối chiếu SHA-256 của `PrintWork-Deployer-{{VERSION}}-x64.zip`, giải nén và mở `PrintWork.Deployer.exe`. Kết nối DS923+ và xác minh dấu vân tay SSH.
+2. Chọn bản phát hành `{{VERSION}}`, kiểm tra ánh xạ vai trò và chọn tài khoản đăng nhập thử. Trong tab **Nâng cao**, xác nhận thư mục, địa chỉ lắng nghe, ba URL và token tunnel nếu đã cấu hình.
+3. Thực hiện trong cửa sổ bảo trì. Theo dõi xác minh gói, bản sao trước nâng cấp, đăng nhập thử và tải thử gói máy trạm. Kiểm DS918+ tại xưởng khi Deployer báo chưa kiểm tra được. Giữ bản sao cấu hình `deploy-state/` ngoài Hyper Backup.
+4. Kiểm tra từng tuyến theo mục **Chuyển từng tuyến vào sử dụng**. Dùng các bước chuẩn bị thủ công bên dưới khi Deployer lỗi.
+
+## Chuẩn bị DS923+ và DS918+ thủ công
 
 1. Chuẩn bị gói Portable `PrintWork-Portable-{{VERSION}}-x64.zip` và manifest bên ngoài thư mục cập nhật đang phục vụ. Đối chiếu SHA-256 và chữ ký RSA-SHA256 với khóa công khai của client.
 2. Sao lưu SQLite nhất quán và diễn tập khôi phục. Ghi lại image, cấu hình ba tuyến và manifest hiện hành. Giữ `DEPLOYMENT_ID` UUID v4 ổn định. Nạp `printwork-server-{{VERSION}}.tar.gz` và `printwork-thumbs-{{VERSION}}.tar.gz` trên DSM rồi đặt `APP_VERSION={{VERSION}}`.
@@ -36,5 +43,5 @@
 ## Quay lui
 
 - Nếu chỉ lỗi tunnel, đóng riêng tuyến này và giữ các tuyến Wave 7 đã kiểm.
-- Nếu phải quay về image trước Wave 7, đóng cả ba tuyến nghiệp vụ và giữ manifest ở mốc trước khi chuyển tuyến. Khi Wave 7 đã ghi nghiệp vụ, dừng ghi, sao lưu nhất quán và giữ SQLite v5 để sửa rồi khởi động lại bản thực thi chính sách. Image cũ chỉ chạy trong môi trường bảo trì với dữ liệu riêng.
+- Nếu phải quay về image trước Wave 7, đóng cả ba tuyến nghiệp vụ và giữ manifest ở mốc trước khi chuyển tuyến. Khi Wave 7 đã ghi nghiệp vụ, dừng ghi, sao lưu nhất quán và giữ SQLite v6. Migration `0006` chỉ thêm cột, image Wave 7 mở được SQLite v6. Image trước Wave 7 chỉ chạy trong môi trường bảo trì với dữ liệu riêng.
 - Chỉ dùng bản sao SQLite v4 nếu đã xác nhận chưa có ghi nghiệp vụ sau migration. Trước khi mở lại từ bất kỳ bản sao nào, vô hiệu hóa toàn bộ phiên được phục hồi và kiểm token từng bị thu hồi vẫn bị từ chối. Duy trì bảo trì cho đến khi xác minh được dữ liệu và chính sách.

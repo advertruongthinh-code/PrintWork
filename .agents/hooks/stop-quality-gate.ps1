@@ -114,7 +114,9 @@ $rustOrCsEdited = $false
 $clientEdited = $false
 $serverEdited = $false
 $desktopUiEdited = $false
+$deployerUiEdited = $false
 $readPngAfterLastUiEdit = $false
+$readDeployerPngAfterLastUiEdit = $false
 $uiSkillLoaded = $false
 $invokedReview = $false
 $usedGraphify = $false
@@ -125,6 +127,7 @@ $hasLocalGraphify = (Test-Path -LiteralPath (Join-Path $root 'graphify-out\graph
                     (Test-Path -LiteralPath (Join-Path $root 'graphify-out\.graphify_python') -PathType Leaf)
 $hasLocalSerena = Test-Path -LiteralPath (Join-Path $root '.serena\project.yml') -PathType Leaf
 $stampFresh = $true
+$deployerStampFresh = $true
 $verifyFresh = $true
 $lastUserText = ""
 $lastAssistantMessage = if ($payload.PSObject.Properties['last_assistant_message'] -and $null -ne $payload.last_assistant_message) {
@@ -158,6 +161,10 @@ function Register-EditedRepoTarget([string]$norm) {
     $script:desktopUiEdited = $true
     $script:readPngAfterLastUiEdit = $false
   }
+  if ($norm -match '^client/src/printwork\.deployer/.*\.(xaml|cs|resx|csproj|manifest)$') {
+    $script:deployerUiEdited = $true
+    $script:readDeployerPngAfterLastUiEdit = $false
+  }
 }
 
 if ($payload.PSObject.Properties['testOverride'] -and $null -ne $payload.testOverride) {
@@ -169,8 +176,10 @@ if ($payload.PSObject.Properties['testOverride'] -and $null -ne $payload.testOve
   }
   $verifyFresh = if ($ov.PSObject.Properties['verifyFresh']) { [bool]$ov.verifyFresh } else { $false }
   $stampFresh = if ($ov.PSObject.Properties['stampFresh']) { [bool]$ov.stampFresh } else { $false }
+  $deployerStampFresh = if ($ov.PSObject.Properties['deployerStampFresh']) { [bool]$ov.deployerStampFresh } else { $false }
   $uiSkillLoaded = if ($ov.PSObject.Properties['uiSkillLoaded']) { [bool]$ov.uiSkillLoaded } else { $false }
   $readPngAfterLastUiEdit = if ($ov.PSObject.Properties['readPngAfterLastUiEdit']) { [bool]$ov.readPngAfterLastUiEdit } else { $false }
+  $readDeployerPngAfterLastUiEdit = if ($ov.PSObject.Properties['readDeployerPngAfterLastUiEdit']) { [bool]$ov.readDeployerPngAfterLastUiEdit } else { $false }
   $invokedReview = if ($ov.PSObject.Properties['invokedReview']) { [bool]$ov.invokedReview } else { $false }
   $hasLocalGraphify = if ($ov.PSObject.Properties['localGraphify']) { [bool]$ov.localGraphify } else { $true }
   $hasLocalSerena = if ($ov.PSObject.Properties['localSerena']) { [bool]$ov.localSerena } else { $true }
@@ -287,11 +296,13 @@ if ($payload.PSObject.Properties['testOverride'] -and $null -ne $payload.testOve
           foreach ($pm in [regex]::Matches($pt, '(?m)^\*\*\*\s+(?:Update|Add|Delete)\s+File:\s+(.+?)\s*$')) {
             Register-EditedRepoTarget (Normalize-RepoPath $pm.Groups[1].Value $root)
           }
-        } elseif ($toolName -in @('read_file', 'Read')) {
+        } elseif ($toolName -in @('read_file', 'Read', 'view_image')) {
           foreach ($rpProp in @('Path', 'file_path', 'path')) {
             if ($toolArgs.PSObject.Properties[$rpProp]) {
               $readPath = Normalize-ArgString $toolArgs.$rpProp
-              if ($readPath -match '(^|/)(screenshots|\.dev/runs)/.*\.png$') {
+              if ($readPath -match '(^|/)(screenshots|\.dev/runs)/(?:.*/)?deployer-[^/]+\.png$') {
+                $readDeployerPngAfterLastUiEdit = $true
+              } elseif ($readPath -match '(^|/)(screenshots|\.dev/runs)/.*\.png$') {
                 $readPngAfterLastUiEdit = $true
               }
               if ($readPath -match '(code-review-and-quality|ponytail-review|ponytail-audit)/SKILL\.md$') {
@@ -299,8 +310,8 @@ if ($payload.PSObject.Properties['testOverride'] -and $null -ne $payload.testOve
               }
             }
           }
-        } elseif ($toolName -in @('invoke_subagent', 'Agent', 'Task')) {
-          foreach ($stProp in @('TypeName', 'subagent_type', 'name')) {
+        } elseif ($toolName -in @('invoke_subagent', 'Agent', 'Task', 'spawn_agent', 'collaboration.spawn_agent')) {
+          foreach ($stProp in @('TypeName', 'subagent_type', 'agent_type', 'name')) {
             if ($toolArgs.PSObject.Properties[$stProp]) {
               $subType = Normalize-ArgString $toolArgs.$stProp
               if ($subType -match 'code-reviewer|test-engineer|security-auditor|ponytail-review') {
@@ -351,6 +362,20 @@ if ($payload.PSObject.Properties['testOverride'] -and $null -ne $payload.testOve
         }
       }
     }
+    if ($deployerUiEdited -and (-not $bypassStamps)) {
+      $deployerStampFresh = $false
+      $deployerStampFile = Join-Path $root ".dev\runs\latest\deployer-ui-smoke-stamp.json"
+      if (Test-Path -LiteralPath $deployerStampFile -PathType Leaf) {
+        try {
+          $deployerStamp = Get-Content -LiteralPath $deployerStampFile -Raw | ConvertFrom-Json
+          $deployerStampFresh = ([string]$deployerStamp.status -eq 'PASS') -and
+            ([string]$deployerStamp.deployerFingerprint -eq (Get-PrintWorkDeployerFingerprint $root)) -and
+            ([int]$deployerStamp.screenshotCount -eq 16)
+        } catch {
+          $deployerStampFresh = $false
+        }
+      }
+    }
   }
 }
 
@@ -392,6 +417,15 @@ if ($editedSet.Count -gt 0) {
   }
   if ($desktopUiEdited -and (-not $readPngAfterLastUiEdit)) {
     $reasons += "Desktop UI changed without inspecting rendered PNG screenshots after the last UI edit; call read_file on the rendered screenshots in .dev/runs/latest/screenshots/ and audit UI/UX."
+  }
+  if ($deployerUiEdited -and (-not $deployerStampFresh)) {
+    $reasons += "Deployer UI changed without a matching .dev/runs/latest/deployer-ui-smoke-stamp.json; run 'pwsh -File scripts/tooling/verify.ps1 -Scope Repo,Client'."
+  }
+  if ($deployerUiEdited -and (-not $uiSkillLoaded)) {
+    $reasons += "Deployer UI changed without loading the UI audit skill."
+  }
+  if ($deployerUiEdited -and (-not $readDeployerPngAfterLastUiEdit)) {
+    $reasons += "Deployer UI changed without inspecting Deployer PNG screenshots after the last Deployer UI edit."
   }
   if ($productEditedSet.Count -ge 1 -and (-not $invokedReview)) {
     $reasons += "Product or test code was modified without an independent review/QA check; invoke code-reviewer/test-engineer/security-auditor (or run code-review-and-quality / ponytail-review) before finishing."

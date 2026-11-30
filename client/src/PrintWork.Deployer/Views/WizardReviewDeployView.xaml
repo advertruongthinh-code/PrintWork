@@ -1,0 +1,29 @@
+<UserControl x:Class="PrintWork.Deployer.Views.WizardReviewDeployView" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:res="clr-namespace:PrintWork.Deployer.Resources">
+    <StackPanel>
+        <TextBlock Text="{res:Loc ReviewTitle}" Style="{StaticResource SectionHeading}" />
+        <TextBlock Text="{res:Loc ReviewHint}" Style="{StaticResource Hint}" />
+        <ItemsControl ItemsSource="{Binding Summary}" Margin="0,0,0,14">
+            <ItemsControl.ItemTemplate>
+                <DataTemplate><TextBlock Text="{Binding}" TextWrapping="Wrap" Margin="0,0,0,6" /></DataTemplate>
+            </ItemsControl.ItemTemplate>
+        </ItemsControl>
+        <TextBlock Text="{res:Loc LanWarning}" TextWrapping="Wrap" Margin="0,0,0,12" FontWeight="SemiBold"
+                   Visibility="{Binding LanWarning, Converter={StaticResource BooleanVisibility}}" />
+        <WrapPanel>
+            <Button Content="{res:Loc Deploy}" Command="{Binding DeployCommand}" Style="{StaticResource PrimaryButton}" />
+            <Button Content="{res:Loc CancelDeploy}" Command="{Binding CancelCommand}"
+                    Visibility="{Binding IsRunning, Converter={StaticResource BooleanVisibility}}" />
+            <Button Content="{res:Loc Rollback}" Click="Rollback"
+                    Visibility="{Binding DataContext.CanRollback, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource BooleanVisibility}}" />
+        </WrapPanel>
+        <TextBlock Text="{Binding DataContext.RollbackFeedback, RelativeSource={RelativeSource AncestorType=Window}}" Style="{StaticResource Feedback}" />
+        <ProgressBar Height="5" Margin="0,6" IsIndeterminate="{Binding IsRunning}" AutomationProperties.Name="{res:Loc Progress}"
+                     Visibility="{Binding IsRunning, Converter={StaticResource BooleanVisibility}}" />
+        <TextBlock Text="{res:Loc Progress}" FontWeight="SemiBold" Margin="0,8,0,6" />
+        <ListBox ItemsSource="{Binding Log}" MinHeight="110" MaxHeight="250" AutomationProperties.Name="{res:Loc Progress}">
+            <ListBox.ItemTemplate>
+                <DataTemplate><TextBlock Text="{Binding Converter={StaticResource StatusText}}" TextWrapping="Wrap" /></DataTemplate>
+            </ListBox.ItemTemplate>
+        </ListBox>
+    </StackPanel>
+</UserControl>

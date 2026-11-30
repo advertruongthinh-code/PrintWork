@@ -1,0 +1,73 @@
+<UserControl x:Class="PrintWork.Deployer.Views.WizardRolesPermissionsView" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:res="clr-namespace:PrintWork.Deployer.Resources">
+    <StackPanel IsEnabled="{Binding CanEditOptions}">
+        <TextBlock Text="{res:Loc RolesTitle}" Style="{StaticResource SectionHeading}" />
+        <TextBlock Text="{res:Loc RolesHint}" Style="{StaticResource Hint}" />
+        <Grid>
+          <Grid.ColumnDefinitions><ColumnDefinition Width="1.3*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+          <StackPanel Margin="0,0,20,0">
+        <Label Content="{res:Loc DirectorySearch}" Target="{Binding ElementName=SearchInput}" />
+        <DockPanel>
+            <Button DockPanel.Dock="Right" Click="Search" Content="{res:Loc Search}" />
+            <TextBox x:Name="SearchInput" AutomationProperties.Name="{res:Loc DirectorySearch}" />
+        </DockPanel>
+        <Label Content="{res:Loc DirectoryResults}" Target="{Binding ElementName=Results}" />
+        <ComboBox x:Name="Results" ItemsSource="{Binding DirectoryMatches}" DisplayMemberPath="Label"
+                  AutomationProperties.Name="{res:Loc DirectoryResults}" />
+        <Label Content="{res:Loc Role}" Target="{Binding ElementName=RoleChoice}" />
+        <DockPanel>
+            <Button DockPanel.Dock="Right" Click="Add" Content="{res:Loc AddMapping}" />
+            <ComboBox x:Name="RoleChoice" AutomationProperties.Name="{res:Loc Role}">
+                <ComboBoxItem Content="{res:Loc Manager}" />
+                <ComboBoxItem Content="{res:Loc Coordinator}" />
+                <ComboBoxItem Content="{res:Loc Operator}" />
+            </ComboBox>
+        </DockPanel>
+        <ListBox x:Name="Mappings" ItemsSource="{Binding RoleRows}" MinHeight="62" MaxHeight="132"
+                 ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                 AutomationProperties.Name="{res:Loc RoleMappings}" Margin="0,0,0,8">
+            <ListBox.ItemTemplate>
+                <DataTemplate><TextBlock Text="{Binding Label}" TextWrapping="Wrap" /></DataTemplate>
+            </ListBox.ItemTemplate>
+        </ListBox>
+        <Button Click="Remove" Content="{res:Loc RemoveMapping}" HorizontalAlignment="Left" />
+        <Button Click="SeedLegacy" Content="{res:Loc SeedLegacyRoles}" HorizontalAlignment="Left" />
+          </StackPanel>
+          <StackPanel Grid.Column="1">
+        <Label Content="{res:Loc DesignGroup}" Target="{Binding ElementName=DesignGroupChoice}" />
+        <ComboBox x:Name="DesignGroupChoice" ItemsSource="{Binding DesignGroups}" DisplayMemberPath="Label"
+                  SelectedItem="{Binding DesignGroup}" AutomationProperties.Name="{res:Loc DesignGroup}" />
+        <Label Content="{res:Loc CanaryUser}" Target="{Binding ElementName=CanaryUserInput}" />
+        <TextBox x:Name="CanaryUserInput" Text="{Binding Roles.CanaryUsername, UpdateSourceTrigger=PropertyChanged}"
+                 AutomationProperties.Name="{res:Loc CanaryUser}" />
+        <Label Content="{res:Loc CanaryPassword}" Target="{Binding ElementName=CanaryPasswordInput}" />
+        <PasswordBox x:Name="CanaryPasswordInput" PasswordChanged="ChangePassword" AutomationProperties.Name="{res:Loc CanaryPassword}" />
+        <Button Click="Check" Content="{res:Loc CheckRoles}" Style="{StaticResource PrimaryButton}" HorizontalAlignment="Left" />
+          </StackPanel>
+        </Grid>
+        <TextBlock Text="{Binding RolesFeedback}" Style="{StaticResource Feedback}" />
+        <ItemsControl ItemsSource="{Binding PermissionRows}">
+            <ItemsControl.ItemTemplate>
+                <DataTemplate><TextBlock Text="{Binding}" TextWrapping="Wrap" Margin="0,4" /></DataTemplate>
+            </ItemsControl.ItemTemplate>
+        </ItemsControl>
+        <CheckBox IsChecked="{Binding PermissionsAcknowledged}"
+                  AutomationProperties.Name="{res:Loc AcceptPermissionWarnings}"
+                  Visibility="{Binding HasPermissionWarnings, Converter={StaticResource BooleanVisibility}}">
+            <TextBlock Text="{res:Loc AcceptPermissionWarnings}" TextWrapping="Wrap" />
+        </CheckBox>
+        <StackPanel Margin="0,12,0,0" IsEnabled="{Binding CanUseData}"
+                    Visibility="{Binding HighRiskEnabled, Converter={StaticResource BooleanVisibility}}">
+            <Label Content="{res:Loc AclTarget}" Target="{Binding ElementName=AclFolder}" />
+            <ComboBox x:Name="AclFolder" SelectedIndex="0" MaxWidth="320" HorizontalAlignment="Left"
+                      AutomationProperties.Name="{res:Loc AclTarget}">
+                <ComboBoxItem Content="{res:Loc PermissionFolder_XuatFile}" />
+                <ComboBoxItem Content="{res:Loc PermissionFolder_SanXuat}" />
+            </ComboBox>
+            <WrapPanel>
+                <Button Click="ConfirmMatrix" Content="{res:Loc AclConfirmMatrix}" />
+                <Button Click="ApplyAcl" Content="{res:Loc AclPreviewApply}" IsEnabled="{Binding Roles.CanApplyStandardPermissions}" />
+                <Button Click="UndoAcl" Content="{res:Loc AclUndo}" />
+            </WrapPanel>
+        </StackPanel>
+    </StackPanel>
+</UserControl>

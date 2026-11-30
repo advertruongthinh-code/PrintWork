@@ -31,11 +31,13 @@ namespace PrintWork.Deployer.Core.Contracts
 
     public sealed class MatrixCell
     {
-        public MatrixCell(PermissionSubject subject, PermissionFolder folder, PermissionRights expected, ResultSource source, bool inferred)
+        public MatrixCell(PermissionSubject subject, PermissionFolder folder, PermissionRights expected, ResultSource source,
+            bool inferred, bool requireExpected = true)
         {
             Subject = subject;
             Folder = folder;
             Expected = expected;
+            Required = requireExpected ? expected : PermissionRights.None;
             Source = source;
             Inferred = inferred;
         }
@@ -45,6 +47,7 @@ namespace PrintWork.Deployer.Core.Contracts
         public PermissionFolder Folder { get; }
 
         public PermissionRights Expected { get; }
+        public PermissionRights Required { get; }
 
         public ResultSource Source { get; }
 
@@ -63,7 +66,7 @@ namespace PrintWork.Deployer.Core.Contracts
         public static PermissionStandard Default { get; } = new PermissionStandard(new[]
         {
             new MatrixCell(PermissionSubject.DesignStaff, PermissionFolder.XuatFile, PermissionRights.Read | PermissionRights.Write, ResultSource.Computed, false),
-            new MatrixCell(PermissionSubject.DesignStaff, PermissionFolder.SanXuat, PermissionRights.Read, ResultSource.Computed, true),
+            new MatrixCell(PermissionSubject.DesignStaff, PermissionFolder.SanXuat, PermissionRights.Read, ResultSource.Computed, true, requireExpected: false),
             new MatrixCell(PermissionSubject.DesignStaff, PermissionFolder.DataAndBackup, PermissionRights.None, ResultSource.Computed, true),
             new MatrixCell(PermissionSubject.OfficeStaff, PermissionFolder.XuatFile, PermissionRights.Read, ResultSource.Computed, false),
             new MatrixCell(PermissionSubject.OfficeStaff, PermissionFolder.SanXuat, PermissionRights.Read, ResultSource.Computed, false),
@@ -84,13 +87,20 @@ namespace PrintWork.Deployer.Core.Contracts
         public MatrixCell Cell(PermissionSubject subject, PermissionFolder folder) =>
             Cells.Single(c => c.Subject == subject && c.Folder == folder);
 
+        public PermissionRights ExpectedFor(PermissionFolder folder, IEnumerable<PermissionSubject> subjects) =>
+            subjects.Aggregate(PermissionRights.None, (rights, subject) => rights | Cell(subject, folder).Expected);
+
+        public PermissionRights RequiredFor(PermissionFolder folder, IEnumerable<PermissionSubject> subjects) =>
+            subjects.Aggregate(PermissionRights.None, (rights, subject) => rights | Cell(subject, folder).Required);
+
         /// <summary>Hash of the whole matrix: a confirmation only counts while the matrix is exactly the one that was confirmed.</summary>
         public string Hash()
         {
-            var sb = new StringBuilder("PRINTWORK-PERMISSION-MATRIX/1\n");
+            var sb = new StringBuilder("PRINTWORK-PERMISSION-MATRIX/2\n");
             foreach (MatrixCell c in Cells.OrderBy(x => x.Subject).ThenBy(x => x.Folder))
             {
-                sb.Append(c.Subject).Append('|').Append(c.Folder).Append('|').Append((int)c.Expected).Append('|').Append(c.Source).Append('|').Append(c.Inferred ? 1 : 0).Append('\n');
+                sb.Append(c.Subject).Append('|').Append(c.Folder).Append('|').Append((int)c.Required).Append('|')
+                    .Append((int)c.Expected).Append('|').Append(c.Source).Append('|').Append(c.Inferred ? 1 : 0).Append('\n');
             }
 
             using SHA256 sha = SHA256.Create();

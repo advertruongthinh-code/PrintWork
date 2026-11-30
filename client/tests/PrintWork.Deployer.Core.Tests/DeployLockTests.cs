@@ -13,10 +13,18 @@ namespace PrintWork.Deployer.Core.Tests
         private DateTime _now = new DateTime(2026, 11, 29, 3, 0, 0, DateTimeKind.Utc);
 
         private DeployLockService Service(FakeNas nas, string user = "admin", int pid = 1) =>
-            new DeployLockService(nas, nas, Path, "pc1", user, pid, 1026, 100, () => _now);
+            new DeployLockService(nas, Path, "pc1", user, pid, () => _now);
 
         private static Task<DeployerException> Fails(Func<Task> action) =>
             Assert.ThrowsAsync<DeployerException>(action);
+
+        [Fact]
+        public async Task A_lease_change_uses_one_elevated_compare_and_swap()
+        {
+            var nas = new FakeNas();
+            await Service(nas).AcquireAsync(CancellationToken.None);
+            Assert.Contains(nas.LeaseCommands, cmd => cmd.Elevate && cmd.Args.Count == 6 && cmd.Args[3] == Path && cmd.Args[4] == "missing");
+        }
 
         [Fact]
         public async Task Acquire_on_a_free_nas_writes_a_lock_that_expires_in_thirty_minutes()
@@ -58,13 +66,14 @@ namespace PrintWork.Deployer.Core.Tests
         }
 
         [Fact]
-        public async Task Losing_the_race_is_detected_by_the_read_back()
+        public async Task Losing_the_race_does_not_overwrite_the_other_lock()
         {
             var nas = new FakeNas();
             var other = new DeployLock("pc2", "other", 5, _now.AddMilliseconds(1), _now.AddMinutes(30));
-            nas.AfterWrite = _ => nas.Files[Path] = other.ToJson();
+            nas.BeforeLeaseSwap = _ => nas.Files[Path] = other.ToJson();
             DeployerException ex = await Fails(() => Service(nas).AcquireAsync(CancellationToken.None));
             Assert.Equal(DeployerErrorCode.DeployLockHeld, ex.Code);
+            Assert.Equal(other.ToJson(), nas.Files[Path]);
         }
 
         [Fact]
@@ -115,12 +124,12 @@ namespace PrintWork.Deployer.Core.Tests
         }
 
         [Fact]
-        public async Task A_read_back_that_fails_after_the_write_removes_our_own_lock()
+        public async Task An_unreadable_lease_never_allows_a_new_writer()
         {
             var nas = new FakeNas { ReadFailure = new TimeoutException("nas slow") };
             await Assert.ThrowsAsync<TimeoutException>(() => Service(nas).AcquireAsync(CancellationToken.None));
             Assert.False(nas.Files.ContainsKey(Path));
-            Assert.Contains("rm -f " + Path, nas.Commands);
+            Assert.DoesNotContain(nas.LeaseCommands, cmd => cmd.Args.Count == 6);
         }
 
         [Fact]
@@ -130,7 +139,7 @@ namespace PrintWork.Deployer.Core.Tests
             DeployLockHandle handle = await Service(nas).AcquireAsync(CancellationToken.None);
             await handle.ReleaseAsync(CancellationToken.None);
             Assert.False(nas.Files.ContainsKey(Path));
-            Assert.Contains("rm -f " + Path, nas.Commands);
+            Assert.Contains(nas.LeaseCommands, cmd => cmd.Args.Count == 6 && cmd.Args[5] == "release");
         }
     }
 }

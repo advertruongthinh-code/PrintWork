@@ -25,24 +25,35 @@ if (-not (Test-Path -LiteralPath $desktopExe -PathType Leaf)) {
 $resolvedOutDir = if ([System.IO.Path]::IsPathRooted($OutDir)) { $OutDir } else { Join-Path $root $OutDir }
 New-Item -ItemType Directory -Force -Path $resolvedOutDir | Out-Null
 
-$proc = Start-Process -FilePath $desktopExe -ArgumentList @("--ui-smoke", "`"$resolvedOutDir`"") -PassThru
-try {
-  if (-not $proc.WaitForExit(45000)) {
-    try { $proc.Kill() } catch { }
-    throw "PrintWork.Desktop --ui-smoke timed out after 45s"
-  }
-  if ($proc.ExitCode -ne 0) {
-    $errFile = Join-Path $resolvedOutDir "smoke-error.txt"
-    if (Test-Path -LiteralPath $errFile -PathType Leaf) {
-      throw "PrintWork.Desktop --ui-smoke failed ($($proc.ExitCode)): $(Get-Content -LiteralPath $errFile -Raw)"
+function Invoke-UiSmoke([string]$Exe, [string]$ErrorFile) {
+  $process = Start-Process -FilePath $Exe -ArgumentList @("--ui-smoke", "`"$resolvedOutDir`"") -WindowStyle Hidden -PassThru
+  try {
+    if (-not $process.WaitForExit(45000)) {
+      try { $process.Kill() } catch { }
+      throw "$Exe --ui-smoke timed out after 45s"
     }
-    throw "PrintWork.Desktop --ui-smoke failed with exit code $($proc.ExitCode)"
+    if ($process.ExitCode -ne 0) {
+      $errorPath = Join-Path $resolvedOutDir $ErrorFile
+      throw "$Exe --ui-smoke failed ($($process.ExitCode)). See $errorPath"
+    }
+  } finally {
+    $process.Dispose()
   }
-}
-finally {
-  $proc.Dispose()
 }
 
+function Assert-UiSmokeFiles([string[]]$Names, [datetime]$StartedUtc) {
+  foreach ($name in $Names) {
+    $path = Join-Path $resolvedOutDir $name
+    $capture = Get-Item -LiteralPath $path -ErrorAction SilentlyContinue
+    if ($null -eq $capture -or $capture.PSIsContainer -or $capture.Length -lt 4096 -or $capture.LastWriteTimeUtc -lt $StartedUtc) {
+      throw "Screenshot is missing, incomplete or stale: $path"
+    }
+    Write-Output "[OK] Rendered $path ($($capture.Length) bytes)"
+  }
+}
+
+$desktopStarted = [DateTime]::UtcNow
+Invoke-UiSmoke $desktopExe "smoke-error.txt"
 $expectedFiles = @(
   "login-light.png",
   "login-dark.png",
@@ -78,17 +89,7 @@ $expectedFiles = @(
   "workshop-table-light.png",
   "workshop-table-dark.png"
 )
-foreach ($f in $expectedFiles) {
-  $p = Join-Path $resolvedOutDir $f
-  if (-not (Test-Path -LiteralPath $p -PathType Leaf)) {
-    throw "Missing expected screenshot: $p"
-  }
-  $len = (Get-Item -LiteralPath $p).Length
-  if ($len -lt 4096) {
-    throw "Screenshot too small ($len bytes): $p"
-  }
-  Write-Output "[OK] Rendered $p ($len bytes)"
-}
+Assert-UiSmokeFiles $expectedFiles $desktopStarted
 
 . (Join-Path $PSScriptRoot "compute-fingerprints.ps1")
 $desktopFingerprint = Get-PrintWorkDesktopFingerprint $root
@@ -106,5 +107,26 @@ $stampJson = [PSCustomObject]@{
   outDir             = $resolvedOutDir
 } | ConvertTo-Json -Depth 4
 [System.IO.File]::WriteAllText($stampPath, $stampJson, (New-Object System.Text.UTF8Encoding($false)))
+
+$deployerProject = Join-Path $root "client/src/PrintWork.Deployer/PrintWork.Deployer.csproj"
+if (Test-Path -LiteralPath $deployerProject -PathType Leaf) {
+  $deployerExe = Join-Path $root "client/src/PrintWork.Deployer/bin/Release/net48/PrintWork.Deployer.exe"
+  if (-not (Test-Path -LiteralPath $deployerExe -PathType Leaf)) {
+    throw "Missing compiled PrintWork.Deployer.exe at $deployerExe"
+  }
+  $deployerStarted = [DateTime]::UtcNow
+  Invoke-UiSmoke $deployerExe "deployer-smoke-error.txt"
+  $deployerFiles = @(Get-PrintWorkDeployerSmokeFiles)
+  Assert-UiSmokeFiles $deployerFiles $deployerStarted
+  $deployerStamp = [PSCustomObject]@{
+    status = 'PASS'
+    timestampUtc = [DateTime]::UtcNow.ToString('o')
+    deployerFingerprint = Get-PrintWorkDeployerFingerprint $root
+    screenshotCount = $deployerFiles.Count
+    outDir = $resolvedOutDir
+  } | ConvertTo-Json -Depth 4
+  $deployerStampPath = Join-Path $stampDir "deployer-ui-smoke-stamp.json"
+  [System.IO.File]::WriteAllText($deployerStampPath, $deployerStamp, (New-Object System.Text.UTF8Encoding($false)))
+}
 
 Write-Output "PASS ui-smoke"

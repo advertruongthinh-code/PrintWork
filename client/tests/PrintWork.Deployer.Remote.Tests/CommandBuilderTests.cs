@@ -84,6 +84,17 @@ namespace PrintWork.Deployer.Remote.Tests
             Assert.Equal("CN=An,OU=BENTRE,DC=adver-tt,DC=local", cmd.Args[cmd.Args.ToList().IndexOf("-b") + 1]);
         }
 
+        [Fact]
+        public void Netbios_name_is_looked_up_for_the_exact_naming_context()
+        {
+            RemoteCommand cmd = new AdCommands(Caps()).DomainCrossReference("DC=office,DC=example");
+            Assert.Contains("CN=Partitions,CN=Configuration,DC=office,DC=example", cmd.Args);
+            Assert.Contains("(&(objectClass=crossRef)(nCName=DC=office,DC=example))", cmd.Args);
+            Assert.Equal("nETBIOSName", cmd.Args.Last());
+            Assert.True(cmd.Elevate);
+            Assert.Null(cmd.Stdin);
+        }
+
         // ---- measured on the real DS923+ (Lat 0, 2026-11-29) ---------------------------------------------
 
         [Fact]

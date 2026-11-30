@@ -17,7 +17,7 @@ namespace PrintWork.Deployer.Remote.Nas
     /// </summary>
     public sealed class DeployChecks : IDeployChecks
     {
-        private const string ProbeFolderName = ".pw-probe";
+        private const string ProbeFolderPrefix = ".pw-probe-src-";
         private const string ContainerVolumeRoot = "/mnt/volume1";
         private const string DirectoryServerPackage = "/var/packages/DirectoryServerForWindowsDomain";
         private const string TailscalePackage = "/var/packages/Tailscale";
@@ -76,13 +76,18 @@ namespace PrintWork.Deployer.Remote.Nas
             return new CheckReport(errors, warnings);
         }
 
-        public async Task<CheckReport> ProbePermissionsAsync(DeployRequest request, CancellationToken ct)
+        public Task<CheckReport> ProbePermissionsAsync(DeployRequest request, CancellationToken ct)
         {
             if (request is null)
             {
                 throw new ArgumentNullException(nameof(request));
             }
 
+            return ProbePermissionsAsync(request.TargetVersion, requireComplete: false, ct);
+        }
+
+        public async Task<CheckReport> ProbePermissionsAsync(string version, bool requireComplete, CancellationToken ct)
+        {
             var errors = new List<string>();
             var warnings = new List<string>();
             EnvSettings env = _opts.Env;
@@ -96,7 +101,7 @@ namespace PrintWork.Deployer.Remote.Nas
             string probeDir;
             try
             {
-                probeDir = Arg.AbsolutePath(env.XuatFileHostDir + "/" + ProbeFolderName, "probe folder");
+                probeDir = Arg.AbsolutePath(env.XuatFileHostDir + "/" + ProbeFolderPrefix + Guid.NewGuid().ToString("N"), "probe folder");
             }
             catch (DeployerException ex)
             {
@@ -109,6 +114,11 @@ namespace PrintWork.Deployer.Remote.Nas
             try
             {
                 bool made = await MakeProbeSourceAsync(probeDir, ct).ConfigureAwait(false);
+                if (requireComplete && !made)
+                {
+                    errors.Add("the permission probe could not prepare an isolated source");
+                    return new CheckReport(errors, warnings);
+                }
                 string? source = made ? probeDir + "/src" : await FirstReadableFileAsync(env.XuatFileHostDir, ct).ConfigureAwait(false);
                 if (source is null)
                 {
@@ -121,7 +131,7 @@ namespace PrintWork.Deployer.Remote.Nas
                         warnings.Add("the probe could not create its own source file in XuatFile; an existing file was used, so the right to create there was not tested");
                     }
 
-                    await RunProbeAsync(request, source, made, errors, warnings, ct).ConfigureAwait(false);
+                    await RunProbeAsync(version, source, made, requireComplete, errors, warnings, ct).ConfigureAwait(false);
                 }
             }
             catch (DeployerException ex)
@@ -147,7 +157,22 @@ namespace PrintWork.Deployer.Remote.Nas
 
             if (_workshop is null)
             {
-                warnings.Add("the DS918+ was not checked: there is no SSH session to it, so its SanXuat share and ACL are unverified");
+                string configured = _opts.Env.WorkshopProxyTailscaleIp.Trim();
+                if (System.Net.IPAddress.TryParse(configured, out System.Net.IPAddress? ip) &&
+                    ip.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork &&
+                    ip.ToString() == configured && ip.GetAddressBytes()[0] == 100 &&
+                    ip.GetAddressBytes()[1] >= 64 && ip.GetAddressBytes()[1] <= 127)
+                {
+                    const string connect = "command -v nc >/dev/null 2>&1 || exit 3; nc -z -w 3 \"$1\" 445 >/dev/null 2>&1";
+                    CommandResult smb = await _ssh.RunAsync(new RemoteCommand("sh", new[] { "-c", connect, "sh", configured }), ct)
+                        .ConfigureAwait(false);
+                    warnings.Add(smb.Succeeded ? "DS918+ SMB port is reachable from the DS923+; the share and ACL remain unverified" :
+                        "DS918+ was not checked over SSH and SMB reachability from the DS923+ could not be confirmed");
+                }
+                else
+                {
+                    warnings.Add("the DS918+ was not checked: there is no SSH session or usable Tailscale address");
+                }
                 return new CheckReport(errors, warnings);
             }
 
@@ -298,21 +323,29 @@ namespace PrintWork.Deployer.Remote.Nas
 
         // ---- P4 probe ------------------------------------------------------------------------------------
 
-        private async Task RunProbeAsync(DeployRequest request, string source, bool ownSource, List<string> errors, List<string> warnings, CancellationToken ct)
+        private async Task RunProbeAsync(string version, string source, bool ownSource, bool requireComplete,
+            List<string> errors, List<string> warnings, CancellationToken ct)
         {
             EnvSettings env = _opts.Env;
             var mounts = new List<DockerMount> { new DockerMount(env.NasVolumeRoot, ContainerVolumeRoot, false) };
             mounts.AddRange(_layout.DataMounts);
             string token = Guid.NewGuid().ToString("N").Substring(0, 16);
             var spec = new ProbeSpec(InContainer(source), InContainer(env.SanXuatHostDir), "/data", token, InContainer(env.XuatFileHostDir));
-            RemoteCommand run = _docker.Run(DeployOperations.ServerImage(request.TargetVersion), env.PrintworkUid, env.PrintworkGid, mounts, "sh", "-c", ProbeScript.Build(spec));
+            RemoteCommand run = _docker.Run(DeployOperations.ServerImage(version), env.PrintworkUid, env.PrintworkGid, mounts, "sh", "-c", ProbeScript.Build(spec));
             CommandResult r = await _ssh.RunAsync(run, ct).ConfigureAwait(false);
 
             ProbeOutcome outcome = ProbeScript.Parse(r.Stdout);
             IReadOnlyDictionary<PermissionFolder, PermissionRights> rights = outcome.ToRights();
-            if (rights.Count == 0 && outcome.FiClone is null)
+            if (!r.Succeeded || (rights.Count == 0 && outcome.FiClone is null))
             {
                 errors.Add("the probe container did not run (exit " + Code(r) + "); the image or the folder mounts may be wrong");
+                return;
+            }
+
+            if (requireComplete && (outcome.XuatFileRead != true || outcome.SanXuatWrite != true || outcome.FiClone != true ||
+                outcome.DataWrite != true || outcome.DataRead != true))
+            {
+                errors.Add("the server account did not pass all required read, write and clone checks");
                 return;
             }
 
@@ -349,14 +382,14 @@ namespace PrintWork.Deployer.Remote.Nas
 
         private async Task<bool> MakeProbeSourceAsync(string probeDir, CancellationToken ct)
         {
-            const string script = "case \"$1\" in */" + ProbeFolderName + ") ;; *) exit 4;; esac; rm -rf \"$1\" && mkdir -m 0755 \"$1\" && [ ! -L \"$1\" ] && head -c 8192 /dev/zero > \"$1/src\" && chmod 0644 \"$1/src\"";
+            const string script = "case \"$1\" in */" + ProbeFolderPrefix + "*) ;; *) exit 4;; esac; mkdir -m 0755 \"$1\" && [ ! -L \"$1\" ] && head -c 8192 /dev/zero > \"$1/src\" && chmod 0644 \"$1/src\"";
             CommandResult r = await _ssh.RunAsync(Sh(script, probeDir), ct).ConfigureAwait(false);
             return r.Succeeded;
         }
 
         private async Task<bool> TryRemoveProbeFolderAsync(string probeDir)
         {
-            const string script = "case \"$1\" in */" + ProbeFolderName + ") rm -rf \"$1\";; *) exit 4;; esac";
+            const string script = "case \"$1\" in */" + ProbeFolderPrefix + "*) ;; *) exit 4;; esac; [ ! -L \"$1\" ] || exit 4; [ -d \"$1\" ] || exit 0; rm -f \"$1/src\" && rmdir \"$1\"";
             try
             {
                 CommandResult r = await _ssh.RunAsync(Sh(script, probeDir), CancellationToken.None).ConfigureAwait(false);

@@ -60,6 +60,14 @@ namespace PrintWork.Deployer.Core.Tests
         }
 
         [Fact]
+        public void A_designer_who_is_also_in_office_keeps_the_design_write_allowance()
+        {
+            var roles = new[] { PermissionSubject.DesignStaff, PermissionSubject.OfficeStaff };
+            Assert.Equal(RW, PermissionStandard.Default.ExpectedFor(PermissionFolder.XuatFile, roles));
+            Assert.Equal(R, PermissionStandard.Default.ExpectedFor(PermissionFolder.SanXuat, roles));
+        }
+
+        [Fact]
         public void A_folder_that_is_not_shared_is_judged_by_its_acl_alone()
         {
             var control = new FolderAccessControl(null, new[] { Allow("g1", RW) });

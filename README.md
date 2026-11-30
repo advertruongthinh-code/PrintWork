@@ -45,6 +45,19 @@ Sau mỗi đợt sửa client WPF, thực hiện các bước sau trên máy Win
 3. Dùng `code-review-and-quality` để review diff, đối chiếu phát hiện với test và ghi kết quả review code, audit UI cùng đường dẫn ảnh vào thư mục của lượt chạy. Trả lỗi về author và chạy lại gate trên bản sửa trước khi kết thúc đợt.
 4. Trước commit và push, chạy toàn bộ `pwsh -File scripts/tooling/verify.ps1`. Hook `.githooks/pre-push` chạy lại phần `Repo`. Có thể chạy riêng `pwsh -File scripts/tooling/ui-smoke.ps1` để chụp ảnh nhanh vào `.dev/runs/latest/screenshots/`.
 
+## Triển khai bằng Deployer
+
+Từ máy quản trị Windows x64 trong mạng văn phòng, tải `PrintWork-Deployer-<phiên-bản>-x64.zip` và tệp SHA-256 từ GitHub Release. Đối chiếu mã băm, giải nén và chạy `PrintWork.Deployer.exe`. Trên Windows 7 SP1, kiểm tra các điều kiện tiên quyết của gói Portable trước khi chạy.
+
+1. Kết nối DS923+ qua SSH. Đối chiếu dấu vân tay với quản trị viên NAS ở lần đầu.
+2. Tải danh sách bản phát hành từ GitHub hoặc chọn thư mục đã chứa gói và manifest đã ký.
+3. Ánh xạ nhóm hoặc người dùng AD, kiểm tra xung đột và chọn tài khoản dùng để đăng nhập thử.
+4. Xem lại NAS, phiên bản và thiết lập mạng rồi chọn **Triển khai**. Theo dõi tiến trình và thực hiện các bước xác minh trong checklist đi kèm bản Release.
+
+Tab **Nâng cao** chứa đường dẫn, thiết lập mạng và thông tin dịch vụ. Tab **Dữ liệu** cho phép xem, sao lưu và kiểm chứng dữ liệu. Dùng dữ liệu thử trên môi trường QA trước khi thực hiện thao tác ảnh hưởng NAS đang phục vụ.
+
+Bước **Ánh xạ và quyền** hiển thị cảnh báo riêng khi chưa đủ dữ liệu để kết luận quyền SMB. Áp và hoàn tác ACL thuộc nhóm chức năng mặc định tắt, chờ nghiệm thu Lát 5. Khi đủ điều kiện bật, Deployer chỉ áp tại gốc chia sẻ được chọn trên DS923+, ghi bản chụp vào `backup/acl/` và chỉ hoàn tác khi ACL hiện tại khớp trạng thái đã áp.
+
 ## Quy ước ngôn ngữ trên GitHub
 
 - Toàn bộ mã nguồn (kể cả comment, tên hàm/biến, test, log) và commit message viết bằng tiếng Anh.
