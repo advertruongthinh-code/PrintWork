@@ -116,6 +116,32 @@ namespace PrintWork.Deployer.Core.Tests
         }
 
         [Fact]
+        public async Task A_mode_assigned_from_the_selected_version_notification_is_kept_and_enables_next()
+        {
+            var connect = new Step { IsComplete = true };
+            var pkg = new PackageViewModel(Source());
+            var next = new Step();
+            var wizard = new MainViewModel(new IWizardStep[] { connect, pkg, next });
+            wizard.NextCommand.Execute(null);
+            Assert.Same(pkg, wizard.Current);
+
+            await pkg.RefreshCommand.ExecuteAsync(null);
+            pkg.PropertyChanged += (_, args) =>
+            {
+                if (args.PropertyName == nameof(PackageViewModel.SelectedVersion) && pkg.SelectedVersion is not null)
+                {
+                    pkg.Mode = VersionPolicy.DecideMode(false, false, false);
+                }
+            };
+
+            pkg.SelectedVersion = pkg.Versions[0];
+
+            Assert.NotNull(pkg.Mode);
+            Assert.True(pkg.IsComplete);
+            Assert.True(wizard.NextCommand.CanExecute(null));
+        }
+
+        [Fact]
         public async Task A_non_deployer_exception_from_the_source_shows_a_code_only()
         {
             FakeSource s = Source();

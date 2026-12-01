@@ -55,12 +55,15 @@ namespace PrintWork.Deployer.Core.ViewModels
                     return;
                 }
 
-                if (SetProperty(ref _selected, value))
+                if (EqualityComparer<ReleaseInfo?>.Default.Equals(_selected, value))
                 {
-                    // The mode was worked out for the earlier choice; the caller sets it again for the new one.
-                    Mode = null;
-                    OnPropertyChanged(nameof(IsComplete));
+                    return;
                 }
+
+                // Clear the earlier mode before notifying listeners that may compute the new one synchronously.
+                Mode = null;
+                SetProperty(ref _selected, value);
+                OnPropertyChanged(nameof(IsComplete));
             }
         }
 
