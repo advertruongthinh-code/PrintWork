@@ -2,7 +2,8 @@
 param(
   [ValidateSet('auto', 'gemini', 'codex', 'claude')]
   [string]$Provider = 'auto',
-  [string]$Root = (Join-Path $PSScriptRoot "..\..")
+  [string]$Root = (Join-Path $PSScriptRoot "..\.."),
+  [switch]$RefreshGraphify
 )
 
 Set-StrictMode -Version Latest
@@ -19,6 +20,11 @@ function Resolve-EffectiveProvider([object]$payloadObj, [string]$requested) {
 }
 
 function Write-GuardDecision([string]$effProvider, [string]$decision, [string]$reason = "") {
+  if ($RefreshGraphify) {
+    $status = @{ decision = $decision; reason = $reason } | ConvertTo-Json -Compress
+    [IO.File]::WriteAllText((Join-Path $Root 'graphify-out/.printwork-ast-refresh.log'), $status)
+    exit 0
+  }
   if ($effProvider -eq 'gemini') {
     if ($decision -eq 'allow') {
       Write-Output '{"decision":"allow"}'
@@ -90,7 +96,7 @@ function Normalize-RepoRelPath([string]$rawPath, [string]$repoRoot) {
 }
 
 $stdinReader = New-Object System.IO.StreamReader([Console]::OpenStandardInput(), [System.Text.Encoding]::UTF8)
-$raw = $stdinReader.ReadToEnd()
+$raw = if ($RefreshGraphify) { '{"tool_name":"mcp__graphify__query_graph"}' } else { $stdinReader.ReadToEnd() }
 if ([string]::IsNullOrWhiteSpace($raw)) {
   Write-GuardDecision (Resolve-EffectiveProvider $null $Provider) 'allow'
 }
@@ -104,11 +110,12 @@ try {
 $effProvider = Resolve-EffectiveProvider $payload $Provider
 $root = (Resolve-Path -LiteralPath $Root).Path
 $fpHelper = Join-Path $root "scripts\tooling\compute-fingerprints.ps1"
+$fingerprintHelperFailed = $false
 if (Test-Path -LiteralPath $fpHelper -PathType Leaf) {
   try {
     . $fpHelper
   } catch {
-    Write-GuardDecision $effProvider 'allow'
+    $fingerprintHelperFailed = $true
   }
 }
 
@@ -226,8 +233,18 @@ if (-not [string]::IsNullOrWhiteSpace($cmd)) {
 }
 
 # 2. 0-token Graphify freshness check and concurrency-safe automatic AST rebuild before any Graphify query.
-$isGraphifyQuery = ($mcpServer -eq 'graphify') -or
-  ((-not [string]::IsNullOrWhiteSpace($cmd)) -and ($cmd -match '(?:^|[;&|]\s*)(?:python\S*\s+-m\s+)?graphify\s+(query|path|explain)\b'))
+$executablePattern = '(?:"(?:[^"\r\n]*[/\\])?{0}"|''(?:[^''\r\n]*[/\\])?{0}''|(?:[^\s"'';&|]*[/\\])?{0})'
+$graphifyExecutable = $executablePattern -f 'graphify(?:\.exe)?'
+$pythonExecutable = $executablePattern -f 'python(?:[0-9.]+)?(?:\.exe)?'
+$graphifyShellQuery = '(?:^|[;&|\r\n])\s*&?\s*(?:{0}|{1}\s+-m\s+graphify)\s+(?:query|path|explain)\b' -f $graphifyExecutable, $pythonExecutable
+$isGraphifyQuery = ($mcpServer -eq 'graphify') -or ($cmd -match $graphifyShellQuery)
+
+if ($fingerprintHelperFailed) {
+  if ($isGraphifyQuery) {
+    Write-GuardDecision $effProvider 'deny' 'Blocked Graphify query: the fingerprint helper could not be loaded.'
+  }
+  Write-GuardDecision $effProvider 'allow'
+}
 
 if ($isGraphifyQuery) {
   if ($payload.PSObject.Properties['testGraphifyCheck'] -and $null -ne $payload.testGraphifyCheck) {
@@ -241,93 +258,148 @@ if ($isGraphifyQuery) {
   $graphOut = Join-Path $root "graphify-out"
   $pyMarker = Join-Path $graphOut ".graphify_python"
   $graphJson = Join-Path $graphOut "graph.json"
-  if ((Test-Path -LiteralPath $pyMarker -PathType Leaf) -and (Test-Path -LiteralPath $graphJson -PathType Leaf)) {
+  if (-not (Test-Path -LiteralPath $graphJson -PathType Leaf)) {
+    Write-GuardDecision $effProvider 'deny' 'Blocked Graphify query: graph.json is missing. Initialize the local graph and retry.'
+  }
+  if (-not (Test-Path -LiteralPath $pyMarker -PathType Leaf)) {
+    Write-GuardDecision $effProvider 'deny' 'Blocked Graphify query: the local Graphify Python marker is missing.'
+  }
+  try {
     $graphPy = ([System.IO.File]::ReadAllText($pyMarker)).Trim()
-    if (Test-Path -LiteralPath $graphPy -PathType Leaf) {
-      $lockFile = Join-Path $graphOut ".printwork-ast.lock"
-      $lockHandle = $null
-      for ($attempt = 0; $attempt -lt 120; $attempt++) {
+    if ([string]::IsNullOrWhiteSpace($graphPy) -or -not (Test-Path -LiteralPath $graphPy -PathType Leaf)) {
+      Write-GuardDecision $effProvider 'deny' 'Blocked Graphify query: the local Graphify Python executable is unavailable.'
+    }
+    $lockFile = Join-Path $graphOut ".printwork-ast.lock"
+    $lockHandle = $null
+    for ($attempt = 0; $attempt -lt 20; $attempt++) {
+      try {
+        $lockHandle = [System.IO.File]::Open($lockFile, [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
+        break
+      } catch {
+        Start-Sleep -Milliseconds 150
+      }
+    }
+    if ($null -eq $lockHandle) {
+      Write-GuardDecision $effProvider 'deny' 'Blocked Graphify query: could not acquire the local AST lock. Retry after the current refresh finishes.'
+    }
+
+    try {
+      $head = (& git --literal-pathspecs -C $root rev-parse HEAD 2>$null | Out-String).Trim()
+      if ($LASTEXITCODE -ne 0 -or $head -notmatch '^(?:[a-f0-9]{40}|[a-f0-9]{64})$') {
+        Write-GuardDecision $effProvider 'deny' 'Blocked Graphify query: Git HEAD could not be verified.'
+      }
+      $codeFp = Get-PrintWorkCodeAstFingerprint $root
+      if ($codeFp -notmatch '^[a-f0-9]{64}$') {
+        Write-GuardDecision $effProvider 'deny' 'Blocked Graphify query: the AST source fingerprint could not be verified.'
+      }
+      $graphHash = (Get-FileHash -LiteralPath $graphJson -Algorithm SHA256).Hash
+      $astStampFile = Join-Path $graphOut ".printwork-ast-stamp.json"
+      $needsAstUpdate = $true
+      $needsCommitSync = $true
+
+      if (Test-Path -LiteralPath $astStampFile -PathType Leaf) {
         try {
-          $lockHandle = [System.IO.File]::Open($lockFile, [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
-          break
+          $astStamp = Get-Content -LiteralPath $astStampFile -Raw | ConvertFrom-Json
+          if ([string]$astStamp.codeAstFingerprint -eq $codeFp -and
+              $astStamp.PSObject.Properties['graphSha256'] -and [string]$astStamp.graphSha256 -eq $graphHash) {
+            $needsAstUpdate = $false
+          }
+          if ((-not $needsAstUpdate) -and ([string]$astStamp.head -eq $head)) {
+            $needsCommitSync = $false
+          }
         } catch {
-          Start-Sleep -Milliseconds 150
+          $needsAstUpdate = $true
+          $needsCommitSync = $true
         }
       }
 
-      try {
-        $head = (& git --literal-pathspecs -C $root rev-parse HEAD 2>$null | Out-String).Trim()
-        $codeFp = Get-PrintWorkCodeAstFingerprint $root
-        $astStampFile = Join-Path $graphOut ".printwork-ast-stamp.json"
-        $needsAstUpdate = $true
-        $needsCommitSync = $true
-
-        if (Test-Path -LiteralPath $astStampFile -PathType Leaf) {
-          try {
-            $astStamp = Get-Content -LiteralPath $astStampFile -Raw | ConvertFrom-Json
-            if ([string]$astStamp.codeAstFingerprint -eq $codeFp) {
-              $needsAstUpdate = $false
-            }
-            if ((-not $needsAstUpdate) -and ([string]$astStamp.head -eq $head)) {
-              $needsCommitSync = $false
-            }
-          } catch {
-            $needsAstUpdate = $true
-            $needsCommitSync = $true
-          }
+      if (($needsAstUpdate -or $needsCommitSync) -and -not $RefreshGraphify) {
+        # Give the worker its own streams so the hook host can finish reading
+        # our reply while the worker still holds the AST lock.
+        $start = [Diagnostics.ProcessStartInfo]::new((Get-Process -Id $PID).Path)
+        $start.WorkingDirectory = $root
+        $windows = [Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT
+        $start.UseShellExecute = $windows
+        if ($windows) {
+          $start.WindowStyle = [Diagnostics.ProcessWindowStyle]::Hidden
+        } else {
+          $start.RedirectStandardInput = $true
+          $start.RedirectStandardOutput = $true
+          $start.RedirectStandardError = $true
         }
-
-        if ($needsAstUpdate) {
-          Push-Location -LiteralPath $root
-          try {
-            & $graphPy -m graphify update . --force *> $null
-            if ($LASTEXITCODE -ne 0) {
-              Write-GuardDecision $effProvider 'deny' "Blocked stale Graphify query: 0-token AST rebuild ('graphify update . --force') failed with exit code $LASTEXITCODE."
-            }
-          } finally {
-            Pop-Location
-          }
+        foreach ($argument in @('-NoProfile', '-File', $PSCommandPath, '-Root', $root, '-Provider', $effProvider, '-RefreshGraphify')) {
+          $start.ArgumentList.Add($argument)
         }
+        $worker = [Diagnostics.Process]::Start($start)
+        try {
+          if (-not $windows) { $worker.StandardInput.Close() }
+        } finally {
+          $worker.Dispose()
+        }
+        Write-GuardDecision $effProvider 'deny' 'Blocked Graphify query: the local graph is stale. A background refresh was started. Retry when it finishes.'
+      }
 
-        if ($needsAstUpdate -or $needsCommitSync) {
-          if (-not [string]::IsNullOrWhiteSpace($head)) {
-            $syncScript = @'
-import json, os, sys
+      if ($needsAstUpdate) {
+        Push-Location -LiteralPath $root
+        try {
+          & $graphPy -m graphify update . --force *> $null
+          if ($LASTEXITCODE -ne 0) {
+            Write-GuardDecision $effProvider 'deny' "Blocked stale Graphify query: 0-token AST rebuild ('graphify update . --force') failed with exit code $LASTEXITCODE."
+          }
+        } finally {
+          Pop-Location
+        }
+      }
+
+      if ($needsAstUpdate -or $needsCommitSync) {
+        $syncScript = @'
+import hashlib, json, os, sys
 from pathlib import Path
 gp = Path(sys.argv[1])
 head = sys.argv[2]
 pid = sys.argv[3]
-data = json.loads(gp.read_text(encoding="utf-8"))
+raw = gp.read_bytes()
+data = json.loads(raw)
 if data.get("built_at_commit") != head:
     data["built_at_commit"] = head
     tmp = gp.with_suffix(f".json.{pid}.pwtmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    raw = json.dumps(data, ensure_ascii=False).encode("utf-8")
+    tmp.write_bytes(raw)
     os.replace(tmp, gp)
+print(hashlib.sha256(raw).hexdigest())
 '@
-            $syncScript | & $graphPy - $graphJson $head "$PID" *> $null
-            if ($LASTEXITCODE -ne 0) {
-              Write-GuardDecision $effProvider 'deny' "Blocked Graphify query: failed to synchronize built_at_commit metadata."
-            }
+        $validatedGraphHash = ($syncScript | & $graphPy - $graphJson $head "$PID" 2>$null | Out-String).Trim()
+        if ($LASTEXITCODE -ne 0 -or $validatedGraphHash -notmatch '^[a-f0-9]{64}$') {
+            Write-GuardDecision $effProvider 'deny' "Blocked Graphify query: failed to synchronize built_at_commit metadata."
           }
-          $stampTmp = "${astStampFile}.$PID.tmp"
-          $stampJson = @{
-            head               = $head
-            codeAstFingerprint = $codeFp
-            updatedUtc         = [DateTime]::UtcNow.ToString("o")
-          } | ConvertTo-Json -Compress
-          [System.IO.File]::WriteAllText($stampTmp, $stampJson, (New-Object System.Text.UTF8Encoding($false)))
-          if (Test-Path -LiteralPath $astStampFile -PathType Leaf) {
-            [System.IO.File]::Replace($stampTmp, $astStampFile, [NullString]::Value)
-          } else {
-            [System.IO.File]::Move($stampTmp, $astStampFile)
-          }
+        $currentHead = (& git --literal-pathspecs -C $root rev-parse HEAD 2>$null | Out-String).Trim()
+        if ($LASTEXITCODE -ne 0 -or $currentHead -ne $head -or (Get-PrintWorkCodeAstFingerprint $root) -ne $codeFp) {
+          Write-GuardDecision $effProvider 'deny' 'Blocked Graphify query: source or HEAD changed during the refresh. Retry.'
         }
-      } finally {
-        if ($null -ne $lockHandle) {
-          $lockHandle.Dispose()
+        if ((Get-FileHash -LiteralPath $graphJson -Algorithm SHA256).Hash -ne $validatedGraphHash) {
+          Write-GuardDecision $effProvider 'deny' 'Blocked Graphify query: graph.json changed during verification. Retry.'
+        }
+        $stampTmp = "${astStampFile}.$PID.tmp"
+        $stampJson = @{
+          head               = $head
+          codeAstFingerprint = $codeFp
+          graphSha256        = $validatedGraphHash
+          updatedUtc         = [DateTime]::UtcNow.ToString("o")
+        } | ConvertTo-Json -Compress
+        [System.IO.File]::WriteAllText($stampTmp, $stampJson, (New-Object System.Text.UTF8Encoding($false)))
+        if (Test-Path -LiteralPath $astStampFile -PathType Leaf) {
+          [System.IO.File]::Replace($stampTmp, $astStampFile, [NullString]::Value)
+        } else {
+          [System.IO.File]::Move($stampTmp, $astStampFile)
         }
       }
+    } finally {
+      if ($null -ne $lockHandle) {
+        $lockHandle.Dispose()
+      }
     }
+  } catch {
+    Write-GuardDecision $effProvider 'deny' 'Blocked Graphify query: the local graph could not be verified or refreshed.'
   }
 }
 
