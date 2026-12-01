@@ -81,6 +81,16 @@ namespace PrintWork.Deployer.Remote.Tests
         }
 
         [Fact]
+        public void Samba_search_references_do_not_become_directory_entries()
+        {
+            const string ldif = "dn: CN=A,DC=example,DC=test\nsAMAccountName: A\n\n" +
+                "# Referral\nref: ldap://example.test/DC=DomainDnsZones,DC=example,DC=test\n\n" +
+                "dn: CN=B,DC=example,DC=test\nsAMAccountName: B\n\n" +
+                "# Referral\nref: ldap://example.test/CN=Configuration,DC=example,DC=test\n";
+            Assert.Equal(new[] { "A", "B" }, LdifParser.Parse(ldif).Select(entry => entry.First("sAMAccountName")).ToArray());
+        }
+
+        [Fact]
         public void A_utf8_value_in_base64_is_decoded()
         {
             string name = "Nguy\u1ec5n V\u0103n An";
@@ -91,6 +101,11 @@ namespace PrintWork.Deployer.Remote.Tests
 
         [Theory]
         [InlineData("attr: value-before-any-dn\n")]
+        [InlineData("ref: https://example.test/directory\n")]
+        [InlineData("ref: ldap://\n")]
+        [InlineData("ref: ldap://example.test/CN=Broken Name\n")]
+        [InlineData("ref: ldap://example.test/CN=Broken%ZZ\n")]
+        [InlineData("ref: ldap://example.test/CN=Example#fragment\n")]
         [InlineData("not ldif at all\n")]
         [InlineData("dn: CN=x\nobjectSid:: !!!not-base64!!!\n")]
         public void Output_that_is_not_ldif_is_an_error_not_an_empty_list(string text)

@@ -114,6 +114,15 @@ namespace PrintWork.Deployer.Remote.Parsing
 
                 if (attrs is null)
                 {
+                    // Samba may report other naming contexts between entries. The configured local domain is the only authority.
+                    if (string.Equals(name, "ref", StringComparison.OrdinalIgnoreCase) && !value.IsBase64 &&
+                        Uri.TryCreate(value.Text, UriKind.Absolute, out Uri? referral) && referral.IsWellFormedOriginalString() &&
+                        referral.Host.Length > 0 && referral.UserInfo.Length == 0 && referral.Fragment.Length == 0 &&
+                        (referral.Scheme == "ldap" || referral.Scheme == "ldaps"))
+                    {
+                        continue;
+                    }
+
                     throw new DeployerException(DeployerErrorCode.StepFailed, "the directory output has an attribute outside an entry");
                 }
 
