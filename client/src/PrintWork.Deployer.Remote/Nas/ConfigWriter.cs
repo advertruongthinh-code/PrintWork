@@ -89,7 +89,15 @@ namespace PrintWork.Deployer.Remote.Nas
                 }
             }
 
-            await _files.WriteAtomicAsync(_layout.EnvFile, Utf8(ConfigGenerator.GenerateEnv(env)), "0600", _uid, _gid, ct).ConfigureAwait(false);
+            string environment = ConfigGenerator.GenerateEnv(env);
+            if (string.IsNullOrEmpty(env.CloudflareTunnelToken))
+            {
+                await _shell.WriteEnvironmentPreservingTunnelAsync(environment, _uid, _gid, ct).ConfigureAwait(false);
+            }
+            else
+            {
+                await _files.WriteAtomicAsync(_layout.EnvFile, Utf8(environment), "0600", _uid, _gid, ct).ConfigureAwait(false);
+            }
             await _files.WriteAtomicAsync(_layout.ComposeFile, Utf8(EmbeddedCompose.Base), "0644", _uid, _gid, ct).ConfigureAwait(false);
             await _files.WriteAtomicAsync(_layout.ComposeProductionFile, Utf8(EmbeddedCompose.Production), "0644", _uid, _gid, ct).ConfigureAwait(false);
             return roleChanged;

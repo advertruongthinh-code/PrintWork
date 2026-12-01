@@ -163,6 +163,49 @@ namespace PrintWork.Deployer.Remote.Nas
             throw new DeployerException(DeployerErrorCode.StepFailed, "the env file could not be checked (exit " + r.ExitCode.ToString(CultureInfo.InvariantCulture) + ")");
         }
 
+        /// <summary>Replaces the generated environment, retaining only the existing tunnel token on the NAS.</summary>
+        internal async Task WriteEnvironmentPreservingTunnelAsync(string environment, int uid, int gid, CancellationToken ct)
+        {
+            // The old value stays inside awk and the private staging file. Never source an environment file.
+            const string script = @"
+umask 077
+[ ! -L ""$1"" ] || exit 4
+old=/dev/null
+if [ -e ""$1"" ]; then
+    [ -f ""$1"" ] || exit 4
+    old=$1
+fi
+stage=$(mktemp ""$1.pw-env.XXXXXX"") || exit 4
+trap 'rm -f -- ""$stage""' 0
+trap 'exit 4' HUP INT TERM
+LC_ALL=C awk '
+BEGIN { key = ""CLOUDFLARE_TUNNEL_TOKEN""; assignment = key ""="" }
+FILENAME != ""-"" {
+    sub(/\r$/, """")
+    if ($0 ~ /^[[:blank:]]*(export[[:blank:]]+)?CLOUDFLARE_TUNNEL_TOKEN([^[:alnum:]_]|$)/) {
+        if (++old_count != 1 || index($0, assignment) != 1) exit 4
+        token = substr($0, length(assignment) + 1)
+        if (token != """" && (length(token) < 20 || length(token) > 2000 || token !~ /^[A-Za-z0-9._=+\/-]+$/)) exit 4
+    }
+    next
+}
+$0 == assignment { ++new_count; print assignment token; next }
+index($0, assignment) == 1 { exit 4 }
+{ print }
+END { if (new_count != 1) exit 4 }
+' ""$old"" - > ""$stage"" || exit 4
+chown ""$2:$3"" ""$stage"" && chmod 0600 ""$stage"" &&
+    [ ! -L ""$1"" ] && { [ ! -e ""$1"" ] || [ -f ""$1"" ]; } &&
+    mv -f -- ""$stage"" ""$1"" || exit 4";
+            string[] args = { "-c", script.Replace("\r\n", "\n"), "sh", Inside(_layout.EnvFile), Arg.Id(uid, "uid"), Arg.Id(gid, "gid") };
+            CommandResult result = await _ssh.RunAsync(new RemoteCommand("sh", args, environment, elevate: true), ct).ConfigureAwait(false);
+            if (!result.Succeeded)
+            {
+                throw new DeployerException(DeployerErrorCode.ConfigInvalid,
+                    "the environment could not be replaced safely while preserving the tunnel configuration", DeployPhase.P5);
+            }
+        }
+
         /// <summary>Moves a file inside the PrintWork folder; refuses to replace an existing target.</summary>
         public async Task MoveAsync(string source, string target, CancellationToken ct)
         {

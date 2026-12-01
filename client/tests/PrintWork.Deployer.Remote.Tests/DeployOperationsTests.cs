@@ -61,6 +61,8 @@ namespace PrintWork.Deployer.Remote.Tests
 
             public bool EnvHasToken { get; set; }
 
+            public bool RejectEnvironmentPreservation { get; set; }
+
             public bool ContainerInspectFails { get; set; }
 
             public bool NewFolderExists { get; set; }
@@ -93,6 +95,11 @@ namespace PrintWork.Deployer.Remote.Tests
                 if (c.Program == "sh" && c.Args.Count > 1 && c.Args[1].Contains("grep -q"))
                 {
                     return EnvHasToken ? FakeSshSession.Ok() : FakeSshSession.Exit(3);
+                }
+
+                if (c.Program == "sh" && c.Args.Count > 1 && c.Args[1].Contains(".pw-env."))
+                {
+                    return RejectEnvironmentPreservation ? FakeSshSession.Exit(4) : FakeSshSession.Ok();
                 }
 
                 if (c.Program == "sh" && c.Args.Count > 1 && c.Args[1].StartsWith("mkdir -m", StringComparison.Ordinal))
@@ -488,14 +495,34 @@ namespace PrintWork.Deployer.Remote.Tests
         }
 
         [Fact]
-        public async Task A_rewrite_that_would_drop_an_existing_tunnel_token_is_refused_and_a_docker_failure_is_not_read_as_no_image()
+        public async Task An_upgrade_preserves_the_existing_token_on_the_nas_without_putting_it_in_the_request()
         {
             var rig = new Rig();
             rig.Nas.EnvHasToken = true;
-            DeployerException ex = await Assert.ThrowsAsync<DeployerException>(() => rig.Ops.WriteConfigAsync(rig.Request, null, CancellationToken.None));
-            Assert.Equal(DeployerErrorCode.ConfigInvalid, ex.Code);
-            Assert.Empty(WrittenFiles.Of(rig.Ssh));
+            await rig.Ops.WriteConfigAsync(rig.Request, null, CancellationToken.None);
 
+            RemoteCommand merge = Assert.Single(rig.Ssh.Commands, c => c.Program == "sh" && c.Args[1].Contains(".pw-env."));
+            Assert.True(merge.Elevate);
+            Assert.DoesNotContain("\r", merge.Args[1]);
+            Assert.Equal(Home + "/.env", merge.Args[3]);
+            Assert.Contains("APP_VERSION=1.1.0\n", merge.Stdin);
+            Assert.Contains("CLOUDFLARE_TUNNEL_TOKEN=\n", merge.Stdin);
+            Assert.DoesNotContain(WrittenFiles.Of(rig.Ssh), write => write.Target == Home + "/.env");
+            Assert.Contains("--profile", rig.Ssh.Commands.Single(c => c.Program == Docker && c.Args.Contains("config")).Args);
+        }
+
+        [Fact]
+        public async Task A_failed_token_preservation_stops_before_compose()
+        {
+            var rig = new Rig();
+            rig.Nas.RejectEnvironmentPreservation = true;
+            await Assert.ThrowsAsync<DeployerException>(() => rig.Ops.WriteConfigAsync(rig.Request, null, CancellationToken.None));
+            Assert.DoesNotContain(rig.Ssh.Commands, c => c.Program == Docker);
+        }
+
+        [Fact]
+        public async Task A_docker_failure_is_not_read_as_no_image()
+        {
             var boot = new Rig(DeployMode.Bootstrap, DeploymentIdSource.ReadFromDatabase, installed: null);
             boot.Nas.ContainerInspectFails = true;
             await Assert.ThrowsAsync<DeployerException>(() => boot.Ops.BackUpAsync(boot.Request, CancellationToken.None));

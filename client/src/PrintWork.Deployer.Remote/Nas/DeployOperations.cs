@@ -232,12 +232,6 @@ namespace PrintWork.Deployer.Remote.Nas
             Need(request);
             string id = request.DeploymentId ?? _deploymentId
                 ?? throw new DeployerException(DeployerErrorCode.StepFailed, "no DEPLOYMENT_ID is known for the .env", DeployPhase.P5);
-            // A tunnel token on the NAS must not be dropped by a rewrite: the caller has to hand it over again.
-            if (string.IsNullOrEmpty(_opts.Env.CloudflareTunnelToken) && await _shell.EnvHasValueAsync(_layout.EnvFile, "CLOUDFLARE_TUNNEL_TOKEN", ct).ConfigureAwait(false))
-            {
-                throw new DeployerException(DeployerErrorCode.ConfigInvalid, "the current .env holds a Cloudflare tunnel token; give it again or the tunnel would be lost", DeployPhase.P5);
-            }
-
             EnvSettings env = _opts.Env.Clone();
             env.AppVersion = request.TargetVersion;
             env.MinSupportedVersion = VersionPolicy.PublishedThreshold(request);
