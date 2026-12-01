@@ -132,9 +132,11 @@ namespace PrintWork.Core.ViewModels
                     return !IsBusy && !IsDiscoveringRoutes;
                 }
                 string? id = _serverInput is null ? SelectedEndpointId : FindConfiguredServerId(_serverInput);
-                return id is not null && (_apiClient.Routes.State.ActiveDataEndpoint?.Id == id ||
+                TrustedEndpoint? active = _apiClient.Routes.State.ActiveDataEndpoint;
+                return id is not null && (active?.Id == id ||
                     FindDeploymentOffer(id) is not null ||
-                    FindRoute(id) is { } route && _apiClient.GetPendingLanCertificate(route) is not null);
+                    FindRoute(id) is { } route && ((active is not null && route.ExpectedDeploymentId != Guid.Empty) ||
+                        _apiClient.GetPendingLanCertificate(route) is not null));
             }
         }
 
@@ -390,6 +392,10 @@ namespace PrintWork.Core.ViewModels
                 TrustedEndpoint? confirmed = null;
                 if (_requireTrustedRoutes && SelectedRoute is { } selected)
                 {
+                    if (selected.ExpectedDeploymentId != Guid.Empty)
+                    {
+                        confirmed = selected;
+                    }
                     string? digest = _apiClient.GetPendingLanCertificate(selected);
                     if (digest is not null)
                     {
@@ -400,10 +406,6 @@ namespace PrintWork.Core.ViewModels
                             return null;
                         }
                         await _apiClient.Routes.RefreshAsync(selected.Id, null, ct, requireSelected: true);
-                        if (selected.ExpectedDeploymentId != Guid.Empty)
-                        {
-                            confirmed = selected;
-                        }
                     }
                     if (selected.ExpectedDeploymentId == Guid.Empty)
                     {

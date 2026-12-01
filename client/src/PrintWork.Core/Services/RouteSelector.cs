@@ -416,14 +416,14 @@ namespace PrintWork.Core.Services
 
         internal Task<ActiveEndpointState> RefreshAsync(string? selectedId, Guid? sessionDeploymentId,
             CancellationToken ct, bool requireSelected = false)
-            => RefreshCoreAsync(selectedId, sessionDeploymentId, excludedOrigin: null, ct, requireSelected);
+            => RefreshCoreAsync(selectedId, sessionDeploymentId, ct, requireSelected);
 
-        internal Task<ActiveEndpointState> RefreshExcludingAsync(string? selectedId, Guid? sessionDeploymentId,
-            Uri excludedOrigin, CancellationToken ct)
-            => RefreshCoreAsync(selectedId, sessionDeploymentId, excludedOrigin, ct, requireSelected: false);
+        internal Task<EndpointProbeResult[]> ProbeRecoveryRoutesAsync(IEnumerable<TrustedEndpoint> candidates,
+            CancellationToken ct)
+            => Task.WhenAll(candidates.Select(endpoint => ProbeAsync(endpoint, ct)));
 
         private async Task<ActiveEndpointState> RefreshCoreAsync(string? selectedId, Guid? sessionDeploymentId,
-            Uri? excludedOrigin, CancellationToken ct, bool requireSelected = false)
+            CancellationToken ct, bool requireSelected)
         {
             IReadOnlyList<TrustedEndpoint> catalogSnapshot;
             long generation;
@@ -435,9 +435,7 @@ namespace PrintWork.Core.Services
 
             IReadOnlyList<TrustedEndpoint> endpoints = requireSelected
                 ? catalogSnapshot.Where(endpoint => endpoint.Id == selectedId).ToArray()
-                : excludedOrigin is not null
-                    ? catalogSnapshot.Where(endpoint => !SameOrigin(endpoint.Origin, excludedOrigin)).ToArray()
-                    : catalogSnapshot;
+                : catalogSnapshot;
             TrustedEndpoint? requested = endpoints.FirstOrDefault(endpoint => endpoint.Id == selectedId);
             Guid? deployment = sessionDeploymentId ?? requested?.ExpectedDeploymentId ??
                 endpoints.FirstOrDefault(endpoint => endpoint.ExpectedDeploymentId != Guid.Empty)?.ExpectedDeploymentId;

@@ -3,6 +3,7 @@ using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
 using PrintWork.Core.Services;
@@ -98,6 +99,7 @@ namespace InteractiveAudit
             grid.Columns.Add(customerCol);
             grid.Columns.Add(printerCol);
             grid.Columns.Add(zoneCol);
+            grid.ColumnHeaderStyle = (Style)Application.Current.FindResource("AccessDataGridColumnHeaderStyle");
 
             var anchor = new Button { Content = "Columns" };
             var panel = new DockPanel();
@@ -112,6 +114,24 @@ namespace InteractiveAudit
                 win.Show();
                 PumpDispatcher(50);
                 assert(zoneCol.Visibility == Visibility.Visible, "Manager sees LastNetworkZone column");
+
+                DataGridColumnHeader? header = FindHeader(grid, codeCol);
+                assert(header?.Focusable == true, "Column header can receive keyboard focus");
+                PresentationSource? headerSource = header is null ? null : PresentationSource.FromVisual(header);
+                assert(headerSource is not null, "Column header has a WPF input source");
+                if (header is not null && headerSource is not null)
+                {
+                    header.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, headerSource, 0, Key.Apps)
+                    {
+                        RoutedEvent = Keyboard.PreviewKeyDownEvent,
+                    });
+                    PumpDispatcher(50);
+                    assert(header.ContextMenu?.IsOpen == true, "Menu key opens the column picker from the header");
+                    if (header.ContextMenu is { } keyboardMenu)
+                    {
+                        keyboardMenu.IsOpen = false;
+                    }
+                }
 
                 // Open column picker and toggle Printer off
                 DataGridColumnPersistence.OpenColumnPicker(grid, anchor);

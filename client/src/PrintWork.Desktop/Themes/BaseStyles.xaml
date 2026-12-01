@@ -1615,6 +1615,7 @@
 
     <!-- Single-row Access DataGridColumnHeader (34px) with Sort Indicator + Lucide Funnel Button -->
     <Style x:Key="AccessDataGridColumnHeaderStyle" TargetType="DataGridColumnHeader">
+        <Setter Property="Focusable" Value="True" />
         <Setter Property="Height" Value="34" />
         <Setter Property="Background" Value="{DynamicResource StubSurfaceBrush}" />
         <Setter Property="Foreground" Value="{DynamicResource InkMutedBrush}" />
@@ -1701,6 +1702,10 @@
                             <Setter Property="Foreground" Value="{DynamicResource FilterActiveFgBrush}" />
                             <Setter TargetName="FilterIcon" Property="Foreground" Value="{DynamicResource FilterActiveFgBrush}" />
                         </DataTrigger>
+                        <Trigger Property="IsKeyboardFocused" Value="True">
+                            <Setter TargetName="HeaderBg" Property="BorderBrush" Value="{DynamicResource StampAccentBrush}" />
+                            <Setter TargetName="HeaderBg" Property="BorderThickness" Value="1" />
+                        </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
             </Setter.Value>

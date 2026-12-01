@@ -23,10 +23,11 @@ Phạm vi vận hành giữ Portable `.zip` x64 cho Windows 7/10/11, TLS 1.2 và
 | Nguồn hiện hành | Thay đổi của Wave 7 |
 | --- | --- |
 | [Wave 6, §7.1, §7.5 và Slice 6C](printwork-v1x-wave6-connectivity-ui.md) | Chuyển ingress tunnel từ cổng 8080 sang 8081. Office giữ 8080. Chỉ listener tunnel dùng `CF-Connecting-IP`. Giữ nguyên điều kiện báo owner trước khi lưu cấu hình Cloudflare. |
-| [Thiết kế rebuild, Xác thực Kerberos và Phương án 7/9](printwork-v1-rebuild.md) | Giữ vai trò phiên xác định tại đăng nhập AD, hết hạn và thu hồi tức thì. Thêm nguồn theo yêu cầu và kiểm tuyến sau khi xác thực. |
+| [Thiết kế rebuild, Xác thực Kerberos và Phương án 7/9](printwork-v1-rebuild.md) | Giữ xác thực Kerberos, thời hạn và thu hồi phiên. Thêm nguồn theo yêu cầu và kiểm tuyến sau khi xác thực. |
+| [Thiết kế Deployer và phân vai theo SID](printwork-v1x-deployer-and-ad-role-mapping.md) | Vai trò phiên lấy từ `role-mapping.json` theo SID tài khoản và nhóm. Wave 7 kiểm vùng sau khi xác định vai trò. |
 | [Domain](../domain.md) | Đồng bộ phần quyền, kết nối và báo cáo với đặc tả đã duyệt. Quy tắc tái hỏi LDAP mỗi command và các tính năng lưu trữ ZIP đóng sổ, CSV, báo cáo tự động trong domain cũ đã được hoãn hoặc thay thế bởi thiết kế rebuild. |
 
-Ngoài phạm vi có dịch vụ LDAP theo dõi OU liên tục, quyền ngoại lệ cho nhân viên in, giao diện duyệt log quản trị mới, ZIP đóng sổ, báo cáo tự động, CSV và thay đổi bộ khóa màu. Bản SQLite sao lưu đầy đủ vẫn ở kho quản trị triển khai. Khi xây luồng đóng sổ sau này, phải lọc trường nguồn theo quyền trước khi tạo bản người dùng mở trực tiếp.
+Ngoài phạm vi có kiểm tra LDAP liên tục, quyền ngoại lệ cho nhân viên in, giao diện duyệt log quản trị mới, ZIP đóng sổ, báo cáo tự động, CSV và thay đổi bộ khóa màu. Bản SQLite sao lưu đầy đủ vẫn ở kho quản trị triển khai. Khi xây luồng đóng sổ sau này, phải lọc trường nguồn theo quyền trước khi tạo bản người dùng mở trực tiếp.
 
 ## Hành trình nghiệm thu
 
@@ -74,7 +75,7 @@ DSM của DS918+ chỉ mở HTTPS proxy cho dải LAN xưởng được quản t
 
 `operator` ở tuyến văn phòng hoặc Internet nhận HTTP 403 với mã `network_zone_forbidden`. `coordinator` và `manager` dùng được cả ba tuyến đã xác minh trong phạm vi quyền hiện hành. Giữ thứ tự hiện có: kiểm cổng phiên bản, deployment, thông tin xác thực và hạn/thu hồi trước khi xét vùng và quyền nghiệp vụ. Yêu cầu bị chặn theo vùng không tạo phiên, cập nhật bản ghi hay phát sự kiện. Quyền của client chỉ giúp hiển thị và khôi phục, server luôn quyết định.
 
-Vai trò xác định từ OU khi tạo phiên, dùng tới lúc hết hạn hoặc bị thu hồi như rebuild đã duyệt. Khi quản trị đổi quyền AD, thu hồi phiên đang hoạt động trước khi cấp lại quyền phiên mới. Tín hiệu thu hồi hiện hành đóng SSE/WS và yêu cầu đăng nhập lại. Bắt tay mới từ token hết hạn hoặc bị thu hồi nhận 401. Không gửi thông tin nguồn thêm sau khi luồng xử lý tín hiệu thu hồi.
+Vai trò xác định từ SID theo `role-mapping.json` khi tạo phiên, dùng tới lúc hết hạn hoặc bị thu hồi. Đổi ánh xạ và khởi động lại sẽ thu hồi phiên có mã băm ánh xạ khác. Khi quản trị thay đổi thành viên AD mà bảng ánh xạ giữ nguyên, thu hồi phiên đang hoạt động trước khi cấp lại quyền phiên mới. Tín hiệu thu hồi hiện hành đóng SSE/WS và yêu cầu đăng nhập lại. Bắt tay mới từ token hết hạn hoặc bị thu hồi nhận 401. Không gửi thông tin nguồn thêm sau khi luồng xử lý tín hiệu thu hồi.
 
 | Tình huống nhận 403 vùng | Hành vi client |
 | --- | --- |

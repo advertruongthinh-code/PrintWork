@@ -56,6 +56,8 @@ namespace PrintWork.Core.Services
         private readonly object _recoveryLock = new();
         private Task<TrustedEndpoint?>? _activeRecoveryTask;
         private SessionContext? _activeRecoverySession;
+        private SessionContext? _sessionRequiringVerifiedRoute;
+        private Uri? _recentRejectedOrigin;
         private readonly LocalConfigStore _configStore;
         private readonly string _clientVersion;
         private sealed class SessionContext
@@ -265,7 +267,11 @@ namespace PrintWork.Core.Services
             return true;
         }
 
-        public async Task<bool> TryRestoreSessionAsync(string token, Guid deploymentId, CancellationToken ct = default)
+        public Task<bool> TryRestoreSessionAsync(string token, Guid deploymentId, CancellationToken ct = default)
+            => TryRestoreSessionAsync(token, deploymentId, null, null, null, ct);
+
+        public async Task<bool> TryRestoreSessionAsync(string token, Guid deploymentId, long? sessionId,
+            string? username, string? confirmedCustomOrigin, CancellationToken ct = default)
         {
             if (!IsKnownSession(token, deploymentId))
             {
@@ -281,11 +287,12 @@ namespace PrintWork.Core.Services
                 return false;
             }
 
-            Volatile.Write(ref _session, new SessionContext(token, deploymentId, null));
+            Volatile.Write(ref _session, new SessionContext(token, deploymentId, sessionId, username, confirmedCustomOrigin));
             return true;
         }
 
-        public bool TryBindOfflineSession(string token, Guid deploymentId, long sessionId, string username)
+        public bool TryBindOfflineSession(string token, Guid deploymentId, long sessionId, string username,
+            string? confirmedCustomOrigin = null)
         {
             string selectedId = _configStore.LoadConfig().SelectedEndpointId;
             if (sessionId <= 0L || string.IsNullOrWhiteSpace(username) || !IsKnownSession(token, deploymentId) ||
@@ -294,7 +301,12 @@ namespace PrintWork.Core.Services
                 return false;
             }
 
-            Volatile.Write(ref _session, new SessionContext(token, deploymentId, sessionId, username));
+            SessionContext? current = Volatile.Read(ref _session);
+            if (current is null || current.Token != token || current.DeploymentId != deploymentId ||
+                current.SessionId != sessionId || current.Username != username)
+            {
+                Volatile.Write(ref _session, new SessionContext(token, deploymentId, sessionId, username, confirmedCustomOrigin));
+            }
             return true;
         }
 
@@ -807,7 +819,15 @@ namespace PrintWork.Core.Services
         public Task<HttpRequestMessage> CreateEventRequestAsync(CancellationToken ct = default)
             => PrepareAuthorizedRequestAsync(HttpMethod.Get, "/api/events", null, true, ct);
 
-        public void MarkDeploymentMismatch(Uri requestUri) => Routes.InvalidateDataEndpoint(requestUri);
+        public void MarkDeploymentMismatch(Uri requestUri)
+        {
+            PinnedRoute? pinned = Volatile.Read(ref _pinnedRoute);
+            Routes.InvalidateDataEndpoint(requestUri);
+            if (pinned is not null && RouteSelector.SameOrigin(pinned.Endpoint.Origin, requestUri))
+            {
+                Interlocked.CompareExchange(ref _pinnedRoute, null, pinned);
+            }
+        }
 
         private Task<HttpRequestMessage> PrepareAuthorizedRequestAsync(
             HttpMethod method, string relativeUrl, object? body, bool preflight, CancellationToken ct)
@@ -832,6 +852,7 @@ namespace PrintWork.Core.Services
             {
                 throw new ApiException(HttpStatusCode.Unauthorized, "session_expired", "The current session changed.");
             }
+            RequireVerifiedRecoveryRoute(session!, endpoint);
 
             return BuildRequest(method, relativeUrl, body, endpoint.Origin, deploymentId, session!.Token);
         }
@@ -846,11 +867,16 @@ namespace PrintWork.Core.Services
 
             SessionContext? session = Volatile.Read(ref _session);
             PinnedRoute? pinned = Volatile.Read(ref _pinnedRoute);
-            if (pinned is not null && session is not null && ReferenceEquals(pinned.Session, session) &&
-                (!deploymentId.HasValue || pinned.Endpoint.ExpectedDeploymentId == deploymentId.Value) &&
+            if (deploymentId.HasValue && pinned is not null && session is not null &&
+                ReferenceEquals(pinned.Session, session) && Routes.Endpoints.Contains(pinned.Endpoint) &&
+                pinned.Endpoint.ExpectedDeploymentId == deploymentId.Value &&
                 (confirmedEndpoint is null || ReferenceEquals(confirmedEndpoint, pinned.Endpoint)))
             {
                 return pinned.Endpoint;
+            }
+            if (deploymentId.HasValue && session is not null)
+            {
+                RequireVerifiedRecoveryRoute(session, endpoint: null);
             }
 
             string selectedId = confirmedEndpoint?.Id ?? _configStore.LoadConfig().SelectedEndpointId;
@@ -870,6 +896,21 @@ namespace PrintWork.Core.Services
             throw Routes.HasDeploymentMismatch(state, selectedId, deploymentId) ? DeploymentMismatch() : RouteUnavailable();
         }
 
+        private void RequireVerifiedRecoveryRoute(SessionContext session, TrustedEndpoint? endpoint)
+        {
+            if (!ReferenceEquals(session, Volatile.Read(ref _sessionRequiringVerifiedRoute)))
+            {
+                return;
+            }
+            PinnedRoute? pinned = Volatile.Read(ref _pinnedRoute);
+            if (endpoint is null || pinned is null || !ReferenceEquals(pinned.Session, session) ||
+                !ReferenceEquals(pinned.Endpoint, endpoint) || !Routes.Endpoints.Contains(endpoint))
+            {
+                throw new ApiException(HttpStatusCode.Forbidden, "network_zone_forbidden",
+                    "No verified workshop route is available for this session.");
+            }
+        }
+
         public Task<TrustedEndpoint?> RecoverFromNetworkZoneForbiddenAsync(Uri? rejectedOrigin, CancellationToken ct = default)
         {
             SessionContext? session = Volatile.Read(ref _session);
@@ -881,6 +922,18 @@ namespace PrintWork.Core.Services
             Task<TrustedEndpoint?>? existing;
             lock (_recoveryLock)
             {
+                if (!ReferenceEquals(session, Volatile.Read(ref _session)))
+                {
+                    return Task.FromResult<TrustedEndpoint?>(null);
+                }
+                PinnedRoute? pinned = Volatile.Read(ref _pinnedRoute);
+                if (pinned is not null && ReferenceEquals(pinned.Session, session) &&
+                    ReferenceEquals(session, Volatile.Read(ref _sessionRequiringVerifiedRoute)) &&
+                    Routes.Endpoints.Contains(pinned.Endpoint) &&
+                    (rejectedOrigin is null || !RouteSelector.SameOrigin(pinned.Endpoint.Origin, rejectedOrigin)))
+                {
+                    return Task.FromResult<TrustedEndpoint?>(pinned.Endpoint);
+                }
                 if (_activeRecoveryTask is not null &&
                     ReferenceEquals(_activeRecoverySession, session) &&
                     !_activeRecoveryTask.IsCompleted)
@@ -889,6 +942,12 @@ namespace PrintWork.Core.Services
                 }
                 else
                 {
+                    if (ReferenceEquals(session, Volatile.Read(ref _sessionRequiringVerifiedRoute)))
+                    {
+                        rejectedOrigin ??= _recentRejectedOrigin;
+                    }
+                    _recentRejectedOrigin = null;
+                    Volatile.Write(ref _sessionRequiringVerifiedRoute, session);
                     _activeRecoverySession = session;
                     _activeRecoveryTask = RecoverCoreAsync(session, deploymentId, rejectedOrigin, ct);
                     existing = _activeRecoveryTask;
@@ -914,18 +973,19 @@ namespace PrintWork.Core.Services
                 Routes.InvalidateDataEndpoint(rejectedOrigin);
             }
 
-            string selectedId = _configStore.LoadConfig().SelectedEndpointId;
-            ActiveEndpointState state = rejectedOrigin is not null
-                ? await Routes.RefreshExcludingAsync(selectedId, deploymentId, rejectedOrigin, ct).ConfigureAwait(false)
-                : await Routes.RefreshAsync(selectedId, deploymentId, ct).ConfigureAwait(false);
-
-            List<TrustedEndpoint> candidates = state.Probes
-                .Where(p => p.DeploymentMatches && p.Endpoint.ExpectedDeploymentId == deploymentId &&
-                            (rejectedOrigin is null || !RouteSelector.SameOrigin(p.Endpoint.Origin, rejectedOrigin)))
+            TrustedEndpoint[] eligible = Routes.Endpoints.Where(endpoint =>
+                endpoint.ExpectedDeploymentId == deploymentId &&
+                (rejectedOrigin is null || !RouteSelector.SameOrigin(endpoint.Origin, rejectedOrigin)) &&
+                (_catalog is not ConfiguredEndpointCatalog configured ||
+                 configured.IsAdministratorOrigin(endpoint.Origin) ||
+                 string.Equals(session.ConfirmedCustomOrigin, endpoint.Origin.GetLeftPart(UriPartial.Authority),
+                     StringComparison.OrdinalIgnoreCase))).ToArray();
+            EndpointProbeResult[] probes = await Routes.ProbeRecoveryRoutesAsync(eligible, ct).ConfigureAwait(false);
+            IEnumerable<TrustedEndpoint> candidates = probes
+                .Where(p => p.DeploymentMatches)
                 .OrderByDescending(p => p.Endpoint.IsLanRoute)
                 .ThenBy(p => p.RoundtripMs ?? long.MaxValue)
-                .Select(p => p.Endpoint)
-                .ToList();
+                .Select(p => p.Endpoint);
 
             foreach (TrustedEndpoint candidate in candidates)
             {
@@ -934,16 +994,26 @@ namespace PrintWork.Core.Services
                     return null;
                 }
 
+                if (!Routes.Endpoints.Contains(candidate))
+                {
+                    continue;
+                }
+
                 using var req = BuildRequest(HttpMethod.Get, "/api/auth/me", null, candidate.Origin, deploymentId, session.Token);
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                timeout.CancelAfter(DefaultRequestTimeout);
                 try
                 {
-                    MeResponse me = await SendJsonAsync<MeResponse>(req, ct).ConfigureAwait(false);
-                    if (!string.IsNullOrWhiteSpace(session.Username) &&
-                        !string.Equals(me.Username, session.Username, StringComparison.OrdinalIgnoreCase))
+                    MeResponse me = await SendJsonAsync<MeResponse>(req, timeout.Token).ConfigureAwait(false);
+                    if (me.SessionId <= 0 ||
+                        (session.SessionId.HasValue && me.SessionId != session.SessionId.Value) ||
+                        string.IsNullOrWhiteSpace(me.Username) ||
+                        (!string.IsNullOrWhiteSpace(session.Username) &&
+                         !string.Equals(me.Username, session.Username, StringComparison.OrdinalIgnoreCase)))
                     {
                         continue;
                     }
-                    if (!ReferenceEquals(session, Volatile.Read(ref _session)))
+                    if (!ReferenceEquals(session, Volatile.Read(ref _session)) || !Routes.Endpoints.Contains(candidate))
                     {
                         return null;
                     }
@@ -951,15 +1021,12 @@ namespace PrintWork.Core.Services
                     Routes.PinDataEndpoint(candidate);
                     return candidate;
                 }
-                catch (ApiException ex) when (IsNetworkZoneForbidden(ex))
-                {
-                    continue;
-                }
                 catch (ApiException ex) when (ex.StatusCode == HttpStatusCode.Unauthorized || (int)ex.StatusCode == 426)
                 {
                     throw;
                 }
-                catch (Exception ex) when (ex is HttpRequestException || ex is IOException || ex is WebException ||
+                catch (Exception ex) when (ex is ApiException || ex is JsonException ||
+                                           ex is HttpRequestException || ex is IOException || ex is WebException ||
                                            ex is OperationCanceledException && !ct.IsCancellationRequested)
                 {
                     continue;
@@ -1181,11 +1248,27 @@ namespace PrintWork.Core.Services
             else if (resp.StatusCode == HttpStatusCode.Forbidden &&
                      string.Equals(code, "network_zone_forbidden", StringComparison.Ordinal))
             {
-                PinnedRoute? pinned = Volatile.Read(ref _pinnedRoute);
-                if (pinned is not null && req.RequestUri is Uri uri &&
-                    RouteSelector.SameOrigin(pinned.Endpoint.Origin, uri))
+                SessionContext? session = Volatile.Read(ref _session);
+                if (session is not null && req.Headers.Authorization?.Parameter == session.Token)
                 {
-                    Interlocked.CompareExchange(ref _pinnedRoute, null, pinned);
+                    lock (_recoveryLock)
+                    {
+                        if (ReferenceEquals(session, Volatile.Read(ref _session)))
+                        {
+                            PinnedRoute? pinned = Volatile.Read(ref _pinnedRoute);
+                            bool rejectedPin = pinned is not null && ReferenceEquals(pinned.Session, session) &&
+                                req.RequestUri is Uri uri && RouteSelector.SameOrigin(pinned.Endpoint.Origin, uri);
+                            if (rejectedPin || !ReferenceEquals(session, Volatile.Read(ref _sessionRequiringVerifiedRoute)))
+                            {
+                                _recentRejectedOrigin = req.RequestUri;
+                                Volatile.Write(ref _sessionRequiringVerifiedRoute, session);
+                            }
+                            if (rejectedPin)
+                            {
+                                Interlocked.CompareExchange(ref _pinnedRoute, null, pinned);
+                            }
+                        }
+                    }
                 }
                 NetworkZoneRejected?.Invoke(this, msg);
             }

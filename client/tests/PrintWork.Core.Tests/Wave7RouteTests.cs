@@ -24,10 +24,15 @@ namespace PrintWork.Core.Tests
         private static HttpResponseMessage LoginOkJson() => StubHttpHandler.JsonResponse(
             HttpStatusCode.OK,
             "{\"deployment_id\":\"" + Deployment + "\",\"session_id\":10,\"token\":\"tok-op\",\"expires_at\":4102444800000," +
-            "\"actor\":{\"username\":\"in01\",\"display_name\":\"Operator\",\"role\":\"operator\"}}");
+            "\"actor\":{\"username\":\"in01\",\"display_name\":\"Operator\",\"role_code\":\"operator\"}}");
 
-        [Fact]
-        public async Task ZoneForbiddenOnOfficeRouteRecoversAndPinsWorkshopEndpoint()
+        [Theory]
+        [InlineData(10L, true, false)]
+        [InlineData(11L, false, false)]
+        [InlineData(10L, true, true)]
+        [InlineData(11L, false, true)]
+        public async Task ZoneForbiddenPinsWorkshopOnlyWhenItConfirmsTheSameSession(
+            long candidateSessionId, bool expectedRecovery, bool restoreSession)
         {
             using var tmp = new TempDirScope();
             var store = new LocalConfigStore(tmp.Path);
@@ -44,10 +49,6 @@ namespace PrintWork.Core.Tests
 
                 if (request.RequestUri.AbsolutePath == "/api/health")
                 {
-                    if (host == "workshop.example.test")
-                    {
-                        Thread.Sleep(25);
-                    }
                     return StubHttpHandler.JsonResponse(HttpStatusCode.OK, "{\"deployment_id\":\"" + Deployment + "\"}");
                 }
 
@@ -67,7 +68,7 @@ namespace PrintWork.Core.Tests
                 {
                     return StubHttpHandler.JsonResponse(
                         HttpStatusCode.OK,
-                        "{\"username\":\"in01\",\"display_name\":\"Operator\",\"role\":\"operator\"}");
+                        "{\"session_id\":" + candidateSessionId + ",\"username\":\"in01\",\"display_name\":\"Operator\",\"role_code\":\"operator\"}");
                 }
 
                 if (request.RequestUri.AbsolutePath == "/api/orders")
@@ -78,22 +79,82 @@ namespace PrintWork.Core.Tests
                 return StubHttpHandler.JsonResponse(HttpStatusCode.NotFound, "{\"error_code\":\"not_found\"}");
             });
 
-            using var api = new ApiClient(store, "0.7.0", handler, CreateDualRouteCatalog());
-            await api.LoginAsync("in01", "pw");
-            Assert.Equal("office", api.Routes.State.ActiveDataEndpoint?.Id);
+            TrustedEndpointCatalog catalog = CreateDualRouteCatalog();
+            using var api = new ApiClient(store, "0.7.0", handler, catalog);
+            if (restoreSession)
+            {
+                Assert.True(await api.TryRestoreSessionAsync("tok-op", Guid.Parse(Deployment),
+                    sessionId: 10, username: "in01", confirmedCustomOrigin: null));
+            }
+            else
+            {
+                await api.LoginAsync("in01", "pw", confirmedEndpoint: catalog.Endpoints[0]);
+            }
             officeRejectsSession = true;
 
-            // Office returns 403 network_zone_forbidden -> RecoverFromNetworkZoneForbiddenAsync excludes office and pins workshop
-            TrustedEndpoint? recovered = await api.RecoverFromNetworkZoneForbiddenAsync(new Uri("https://office.example.test"));
+            Uri? rejected = new Uri("https://office.example.test");
+            if (!restoreSession)
+            {
+                ApiException denied = await Assert.ThrowsAsync<ApiException>(
+                    () => api.ListOrdersAsync(new OrderListQuery { Limit = 10 }));
+                Assert.True(ApiClient.IsNetworkZoneForbidden(denied));
+                rejected = null;
+            }
+            int requestsBeforeRecovery = handler.Requests.Count;
+            hitCounts.TryGetValue("office.example.test", out int officeHitsBefore);
+            TrustedEndpoint? recovered = await api.RecoverFromNetworkZoneForbiddenAsync(rejected);
+            hitCounts.TryGetValue("office.example.test", out int officeHitsAfterRecovery);
+            Assert.Equal(officeHitsBefore, officeHitsAfterRecovery);
+            if (!expectedRecovery)
+            {
+                Assert.Null(recovered);
+                Assert.Null(api.PinnedSessionEndpoint);
+                ApiException blocked = await Assert.ThrowsAsync<ApiException>(
+                    () => api.ListOrdersAsync(new OrderListQuery { Limit = 10 }));
+                Assert.True(ApiClient.IsNetworkZoneForbidden(blocked));
+                Assert.DoesNotContain(handler.Requests.GetRange(requestsBeforeRecovery, handler.Requests.Count - requestsBeforeRecovery),
+                    request => request.PathAndQuery.StartsWith("/api/orders", StringComparison.Ordinal));
+                return;
+            }
             Assert.NotNull(recovered);
             Assert.Equal("workshop", recovered!.Id);
             Assert.Equal("workshop", api.PinnedSessionEndpoint?.Id);
 
             // Subsequent REST call goes directly to pinned workshop endpoint, not office
-            int officeHitsBefore = hitCounts["office.example.test"];
             OrderListResponse orders = await api.ListOrdersAsync(new OrderListQuery { Limit = 10 });
             Assert.Empty(orders.Items);
-            Assert.Equal(officeHitsBefore, hitCounts["office.example.test"]);
+            hitCounts.TryGetValue("office.example.test", out int officeHitsAfter);
+            Assert.Equal(officeHitsBefore, officeHitsAfter);
+        }
+
+        [Fact]
+        public async Task RetryLoginHonorsExplicitlySelectedWorkshopEndpoint()
+        {
+            using var tmp = new TempDirScope();
+            var store = new LocalConfigStore(tmp.Path);
+            using var handler = new StubHttpHandler((request, _) =>
+            {
+                if (request.RequestUri!.AbsolutePath == "/api/health")
+                {
+                    return StubHttpHandler.JsonResponse(HttpStatusCode.OK, "{\"deployment_id\":\"" + Deployment + "\"}");
+                }
+                Assert.Equal("/api/auth/login", request.RequestUri.AbsolutePath);
+                return request.RequestUri.Host == "workshop.example.test"
+                    ? LoginOkJson()
+                    : StubHttpHandler.JsonResponse(HttpStatusCode.Forbidden, "{\"error_code\":\"network_zone_forbidden\"}");
+            });
+            TrustedEndpointCatalog catalog = CreateDualRouteCatalog();
+            using var api = new ApiClient(store, "0.7.0", handler, catalog);
+            var vm = new LoginViewModel(api, store, new UpdateService(api, store), new TestLocalizationProvider(),
+                requireTrustedRoutes: true) { Username = "in01" };
+            await vm.DiscoverRoutesAsync();
+            vm.SelectedEndpointId = "office";
+
+            Assert.Null(await vm.LoginAsync("pw"));
+            vm.SelectedEndpointId = "workshop";
+            Assert.True(vm.CanSubmit);
+            Assert.NotNull(await vm.LoginAsync("pw"));
+            Assert.Equal("workshop", api.PinnedSessionEndpoint?.Id);
         }
 
         [Fact]
@@ -120,7 +181,44 @@ namespace PrintWork.Core.Tests
         }
 
         [Fact]
-        public async Task SseZoneForbiddenDoesNotFallbackToWebSocketOnSameOrigin()
+        public async Task DeploymentMismatchInvalidatesThePinBeforeCreatingAnotherEventRequest()
+        {
+            using var tmp = new TempDirScope();
+            var store = new LocalConfigStore(tmp.Path);
+            bool officeHasChangedDeployment = false;
+            int anonymousProbesAfterMismatch = 0;
+            using var handler = new StubHttpHandler((request, _) =>
+            {
+                if (request.RequestUri!.AbsolutePath == "/api/health")
+                {
+                    if (officeHasChangedDeployment)
+                    {
+                        Assert.Null(request.Headers.Authorization);
+                        Interlocked.Increment(ref anonymousProbesAfterMismatch);
+                    }
+                    string id = officeHasChangedDeployment && request.RequestUri.Host == "office.example.test"
+                        ? "11111111-1111-1111-1111-111111111111"
+                        : Deployment;
+                    return StubHttpHandler.JsonResponse(HttpStatusCode.OK, "{\"deployment_id\":\"" + id + "\"}");
+                }
+                Assert.Equal("/api/auth/login", request.RequestUri.AbsolutePath);
+                return LoginOkJson();
+            });
+
+            TrustedEndpointCatalog catalog = CreateDualRouteCatalog();
+            using var api = new ApiClient(store, "0.7.0", handler, catalog);
+            await api.LoginAsync("in01", "pw", confirmedEndpoint: catalog.Endpoints[0]);
+            officeHasChangedDeployment = true;
+            api.MarkDeploymentMismatch(new Uri("https://office.example.test/api/events"));
+
+            using HttpRequestMessage next = await api.CreateEventRequestAsync();
+            Assert.True(anonymousProbesAfterMismatch > 0);
+            Assert.Equal("workshop.example.test", next.RequestUri!.Host);
+            Assert.Equal("Bearer", next.Headers.Authorization?.Scheme);
+        }
+
+        [Fact]
+        public async Task SseZoneForbiddenReconnectsOverSseOnVerifiedWorkshop()
         {
             using var tmp = new TempDirScope();
             var store = new LocalConfigStore(tmp.Path);
@@ -128,7 +226,6 @@ namespace PrintWork.Core.Tests
             cfg.EventsTransport = "auto";
             store.SaveConfig(cfg);
 
-            var officePaths = new List<string>();
             var workshopSseConnected = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             bool officeRejectsSession = false;
 
@@ -136,13 +233,6 @@ namespace PrintWork.Core.Tests
             {
                 string host = request.RequestUri!.Host;
                 string path = request.RequestUri.AbsolutePath;
-                if (host == "office.example.test" && officeRejectsSession)
-                {
-                    lock (officePaths)
-                    {
-                        officePaths.Add(path);
-                    }
-                }
                 if (path == "/api/health")
                 {
                     return StubHttpHandler.JsonResponse(HttpStatusCode.OK, "{\"deployment_id\":\"" + Deployment + "\"}");
@@ -159,7 +249,7 @@ namespace PrintWork.Core.Tests
                     }
                     return StubHttpHandler.JsonResponse(
                         HttpStatusCode.OK,
-                        "{\"actor\":{\"username\":\"in01\",\"display_name\":\"Operator\",\"role\":\"operator\"}}");
+                        "{\"session_id\":10,\"username\":\"in01\",\"display_name\":\"Operator\",\"role_code\":\"operator\"}");
                 }
                 if (path == "/api/events")
                 {
@@ -169,11 +259,10 @@ namespace PrintWork.Core.Tests
                             HttpStatusCode.Forbidden,
                             "{\"error_code\":\"network_zone_forbidden\",\"message\":\"Workshop only\"}");
                     }
-                    workshopSseConnected.TrySetResult(true);
                     return new HttpResponseMessage(HttpStatusCode.OK)
                     {
                         Content = new StringContent(
-                            "event: stream_ready\ndata: {\"type\":\"stream_ready\"}\n\n",
+                            "event: stream_ready\ndata: {\"type\":\"stream_ready\",\"deployment_id\":\"" + Deployment + "\"}\n\n",
                             System.Text.Encoding.UTF8,
                             "text/event-stream"),
                     };
@@ -181,18 +270,24 @@ namespace PrintWork.Core.Tests
                 return StubHttpHandler.JsonResponse(HttpStatusCode.NotFound, "{}");
             });
 
-            using var api = new ApiClient(store, "0.7.0", handler, CreateDualRouteCatalog());
-            await api.LoginAsync("in01", "pw");
+            TrustedEndpointCatalog catalog = CreateDualRouteCatalog();
+            using var api = new ApiClient(store, "0.7.0", handler, catalog);
+            await api.LoginAsync("in01", "pw", confirmedEndpoint: catalog.Endpoints[0]);
             officeRejectsSession = true;
 
             using var listener = new SseEventListener(store, api, handler);
+            listener.ConnectionStateChanged += (_, state) =>
+            {
+                if (state == LiveConnectionState.ConnectedSse && api.PinnedSessionEndpoint?.Id == "workshop")
+                {
+                    workshopSseConnected.TrySetResult(true);
+                }
+            };
             listener.Start();
             try
             {
                 Task completed = await Task.WhenAny(workshopSseConnected.Task, Task.Delay(5000));
                 Assert.Same(workshopSseConnected.Task, completed);
-                Assert.Equal("workshop", api.PinnedSessionEndpoint?.Id);
-                Assert.DoesNotContain("/api/events/ws", officePaths);
             }
             finally
             {

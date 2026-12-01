@@ -415,7 +415,8 @@ namespace PrintWork.Desktop
                     _configStore.LogWarning($"Startup update check failed: {ex.GetType().Name}");
                 }
 
-                if (await _apiClient.TryRestoreSessionAsync(saved.Session.Token, saved.DeploymentId))
+                if (await _apiClient.TryRestoreSessionAsync(saved.Session.Token, saved.DeploymentId,
+                    saved.SessionId, saved.CanonicalUsername, saved.ConfirmedCustomOrigin))
                 {
                     MeResponse? me = null;
                     try
@@ -435,7 +436,8 @@ namespace PrintWork.Desktop
                     if (me is null)
                     {
                         if (string.Equals(saved.Session.Actor.RoleCode, "operator", StringComparison.Ordinal) &&
-                            _apiClient.TryBindOfflineSession(saved.Session.Token, saved.DeploymentId, saved.SessionId, saved.CanonicalUsername))
+                            _apiClient.TryBindOfflineSession(saved.Session.Token, saved.DeploymentId, saved.SessionId,
+                                saved.CanonicalUsername, saved.ConfirmedCustomOrigin))
                         {
                             UseSession(saved, rememberLogin: true, startMinimized);
                             return;
@@ -466,7 +468,8 @@ namespace PrintWork.Desktop
                 }
 
                 if (string.Equals(saved.Session.Actor.RoleCode, "operator", StringComparison.Ordinal) &&
-                    _apiClient.TryBindOfflineSession(saved.Session.Token, saved.DeploymentId, saved.SessionId, saved.CanonicalUsername))
+                    _apiClient.TryBindOfflineSession(saved.Session.Token, saved.DeploymentId, saved.SessionId,
+                        saved.CanonicalUsername, saved.ConfirmedCustomOrigin))
                 {
                     UseSession(saved, rememberLogin: true, startMinimized);
                     return;

@@ -362,18 +362,7 @@ namespace PrintWork.Core.Services
                 }
                 catch (ApiException ex) when (ex.StatusCode == HttpStatusCode.Unauthorized || (int)ex.StatusCode == 426)
                 {
-                    Interlocked.Exchange(ref _pollSuspended, 1);
-                    if (!ct.IsCancellationRequested && string.Equals(bearer, _apiClient.BearerToken, StringComparison.Ordinal))
-                    {
-                        if (ex.StatusCode == HttpStatusCode.Unauthorized)
-                        {
-                            _apiClient.InvalidateSession(ex.ErrorCode);
-                        }
-                        else
-                        {
-                            UpgradeRequired?.Invoke(this, "client_upgrade_required");
-                        }
-                    }
+                    HandleTerminalFailure(ex, bearer, ct);
                     break;
                 }
                 catch (ApiException ex) when (ex.ErrorCode == "deployment_mismatch")
@@ -399,7 +388,22 @@ namespace PrintWork.Core.Services
                     {
                         break;
                     }
-                    TrustedEndpoint? recovered = await _apiClient.RecoverFromNetworkZoneForbiddenAsync(uri, ct);
+                    TrustedEndpoint? recovered;
+                    try
+                    {
+                        recovered = await _apiClient.RecoverFromNetworkZoneForbiddenAsync(uri, ct);
+                    }
+                    catch (ApiException terminal) when (terminal.StatusCode == HttpStatusCode.Unauthorized)
+                    {
+                        HandleTerminalFailure(terminal, bearer, ct);
+                        break;
+                    }
+                    catch (ApiException terminal) when ((int)terminal.StatusCode == 426)
+                    {
+                        // ApiClient already requested the upgrade for the authenticated probe.
+                        Interlocked.Exchange(ref _pollSuspended, 1);
+                        break;
+                    }
                     if (recovered is not null)
                     {
                         attempt = 0;
@@ -453,6 +457,23 @@ namespace PrintWork.Core.Services
         {
             int seconds = BackoffDelaysSeconds[Math.Min(attempt, BackoffDelaysSeconds.Length - 1)];
             return Task.Delay(TimeSpan.FromSeconds(seconds), ct);
+        }
+
+        private void HandleTerminalFailure(ApiException error, string? bearer, CancellationToken ct)
+        {
+            Interlocked.Exchange(ref _pollSuspended, 1);
+            if (ct.IsCancellationRequested || !string.Equals(bearer, _apiClient.BearerToken, StringComparison.Ordinal))
+            {
+                return;
+            }
+            if (error.StatusCode == HttpStatusCode.Unauthorized)
+            {
+                _apiClient.InvalidateSession(error.ErrorCode);
+            }
+            else
+            {
+                UpgradeRequired?.Invoke(this, "client_upgrade_required");
+            }
         }
 
         private async Task<StreamEnd> RunSseAsync(
