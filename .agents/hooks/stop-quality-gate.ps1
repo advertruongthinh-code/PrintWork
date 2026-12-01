@@ -55,6 +55,13 @@ function Normalize-ArgString([object]$rawVal) {
   return $s.Replace('\', '/')
 }
 
+function Normalize-McpServerName([object]$name) {
+  $n = (Normalize-ArgString $name).ToLowerInvariant()
+  if ($n -match '(?:^|_)graphify$') { return 'graphify' }
+  if ($n -match '(?:^|_)serena$') { return 'serena' }
+  return $n
+}
+
 function Normalize-RepoPath([string]$rawPath, [string]$repoRoot) {
   if ([string]::IsNullOrWhiteSpace($rawPath)) {
     return ""
@@ -119,6 +126,10 @@ $readPngAfterLastUiEdit = $false
 $readDeployerPngAfterLastUiEdit = $false
 $uiSkillLoaded = $false
 $invokedReview = $false
+$invokedSecurityAuditor = $false
+$securitySensitiveEdited = $false
+$subagentErrored = $false
+$securitySkillRead = $false
 $usedGraphify = $false
 $usedSerena = $false
 $graphifyErrored = $false
@@ -136,16 +147,23 @@ $lastAssistantMessage = if ($payload.PSObject.Properties['last_assistant_message
 
 function Register-EditedRepoTarget([string]$norm) {
   if ([string]::IsNullOrWhiteSpace($norm)) { return }
-  $isWatchedPath = (($norm -match '^(client/src|client/tests|server/src|server/tests|server/migrations|crates|scripts/tooling|\.agents/hooks|\.githooks|installer|deploy|\.github/workflows)/') -or
-                    ($norm -match '^(cargo\.toml|cargo\.lock|client/directory\.build\.props|client/printwork\.sln|\.agents/hooks\.json|\.codex/hooks\.json|\.claude/settings\.json)$')) -and
+  $isWatchedPath = (($norm -match '^(client/src|client/tests|server/src|server/tests|server/migrations|crates|scripts/tooling|scripts/release|\.agents/hooks|\.githooks|installer|deploy|\.github/workflows)/') -or
+                    ($norm -match '^(cargo\.toml|cargo\.lock|version|server/cargo\.toml|server/build\.rs|crates/[^/]+/cargo\.toml|client/directory\.build\.props|client/printwork\.sln|\.agents/hooks\.json|\.codex/hooks\.json|\.claude/settings\.json)$')) -and
                    ($norm -notmatch '(^|/)\.dev/')
   if (-not $isWatchedPath) { return }
 
   [void]$script:editedSet.Add($norm)
-  if (($norm -match '^(client/src|client/tests|server/src|server/tests|server/migrations|crates)/') -or
-      ($norm -match '^(cargo\.toml|cargo\.lock|client/directory\.build\.props|client/printwork\.sln)$')) {
+  if (($norm -match '^(client/src|client/tests|server/src|server/tests|server/migrations|crates|scripts/tooling|scripts/release|\.agents/hooks|deploy|\.github/workflows)/') -or
+      ($norm -match '^(cargo\.toml|cargo\.lock|version|server/cargo\.toml|server/build\.rs|crates/[^/]+/cargo\.toml|client/directory\.build\.props|client/printwork\.sln|\.agents/hooks\.json|\.codex/hooks\.json|\.claude/settings\.json)$')) {
     [void]$script:productEditedSet.Add($norm)
     $script:invokedReview = $false
+    $script:invokedSecurityAuditor = $false
+    $script:pendingReviewSubagent = $false
+    $script:pendingSecuritySubagent = $false
+  }
+  $zone = Get-PrintWorkSensitiveZone $norm
+  if ($zone -in @('auth', 'update', 'deploy-backup')) {
+    $script:securitySensitiveEdited = $true
   }
   if (($norm -match '^(client/src|client/tests|server/src|server/tests|crates)/.*\.(rs|cs)$') -and ($norm -notmatch '\.designer\.cs$')) {
     $script:rustOrCsEdited = $true
@@ -154,7 +172,7 @@ function Register-EditedRepoTarget([string]$norm) {
       ($norm -match '^client/(directory\.build\.props|printwork\.sln)$')) {
     $script:clientEdited = $true
   }
-  if (($norm -match '^(server/(src|tests|migrations)|crates)/') -or ($norm -match '^cargo\.(toml|lock)$')) {
+  if (($norm -match '^(server/(src|tests|migrations)|crates)/') -or ($norm -match '^(cargo\.(toml|lock)|server/cargo\.toml|server/build\.rs|crates/[^/]+/cargo\.toml)$')) {
     $script:serverEdited = $true
   }
   if ($norm -match '^client/src/printwork\.desktop/.*\.(xaml|cs|resx|manifest)$') {
@@ -181,6 +199,7 @@ if ($payload.PSObject.Properties['testOverride'] -and $null -ne $payload.testOve
   $readPngAfterLastUiEdit = if ($ov.PSObject.Properties['readPngAfterLastUiEdit']) { [bool]$ov.readPngAfterLastUiEdit } else { $false }
   $readDeployerPngAfterLastUiEdit = if ($ov.PSObject.Properties['readDeployerPngAfterLastUiEdit']) { [bool]$ov.readDeployerPngAfterLastUiEdit } else { $false }
   $invokedReview = if ($ov.PSObject.Properties['invokedReview']) { [bool]$ov.invokedReview } else { $false }
+  $invokedSecurityAuditor = if ($ov.PSObject.Properties['invokedSecurityAuditor']) { [bool]$ov.invokedSecurityAuditor } else { $invokedReview }
   $hasLocalGraphify = if ($ov.PSObject.Properties['localGraphify']) { [bool]$ov.localGraphify } else { $true }
   $hasLocalSerena = if ($ov.PSObject.Properties['localSerena']) { [bool]$ov.localSerena } else { $true }
   $usedGraphify = if ($ov.PSObject.Properties['usedGraphify']) { [bool]$ov.usedGraphify } else { $true }
@@ -215,48 +234,108 @@ if ($payload.PSObject.Properties['testOverride'] -and $null -ne $payload.testOve
 
     # Scan full history slice for loaded UI design/audit skills and session-wide Graphify/Serena usage/errors.
     $lastMcpServer = ""
+    $pendingGraphify = $false
+    $pendingSerena = $false
     foreach ($entry in $entries) {
-      if ([bool]$entry.IsError) {
-        if ($lastMcpServer -eq 'serena') { $serenaErrored = $true }
-        elseif ($lastMcpServer -eq 'graphify') { $graphifyErrored = $true }
+      $isDenial = $entry.PSObject.Properties['IsHookDenial'] -and [bool]$entry.IsHookDenial
+      if ($entry.Role -eq 'tool_result') {
+        if ($isDenial) {
+          $pendingGraphify = $false
+          $pendingSerena = $false
+        } else {
+          if ($pendingGraphify) { $usedGraphify = $true; $pendingGraphify = $false }
+          if ($pendingSerena) { $usedSerena = $true; $pendingSerena = $false }
+          if ([bool]$entry.IsError) {
+            if ($lastMcpServer -eq 'serena') { $serenaErrored = $true }
+            elseif ($lastMcpServer -eq 'graphify') { $graphifyErrored = $true }
+          }
+        }
+        $lastMcpServer = ""
+        continue
       }
+      if ($pendingGraphify) { $usedGraphify = $true; $pendingGraphify = $false }
+      if ($pendingSerena) { $usedSerena = $true; $pendingSerena = $false }
+      $entryHadMcp = $false
       foreach ($tc in @($entry.ToolCalls)) {
         if ($null -eq $tc -or -not $tc.Name) { continue }
         $tName = [string]$tc.Name
         $tArgs = $tc.Args
-        $lastMcpServer = ""
         if ($tName -in @('read_file', 'Read') -and $null -ne $tArgs) {
           foreach ($rpProp in @('Path', 'file_path', 'path')) {
             if ($tArgs.PSObject.Properties[$rpProp]) {
               $readPath = Normalize-ArgString $tArgs.$rpProp
-              if ($readPath -match '(impeccable|ui-ux-pro-max)/.*\.md$' -or $readPath -match '(^|/)PRODUCT\.md$') {
+              if ($readPath -match '(impeccable|ui-ux-pro-max)/.*\.md$') {
                 $uiSkillLoaded = $true
               }
             }
           }
         } elseif ($tName -eq 'call_mcp_tool' -and $null -ne $tArgs -and $tArgs.PSObject.Properties['ServerName']) {
-          $srv = (Normalize-ArgString $tArgs.ServerName).ToLowerInvariant()
+          $srv = Normalize-McpServerName $tArgs.ServerName
           $lastMcpServer = $srv
-          if ($srv -eq 'graphify') { $usedGraphify = $true }
-          if ($srv -eq 'serena') { $usedSerena = $true }
-        } elseif ($tName -match '^mcp__graphify__') {
-          $lastMcpServer = 'graphify'
-          $usedGraphify = $true
-        } elseif ($tName -match '^mcp__serena__') {
-          $lastMcpServer = 'serena'
-          $usedSerena = $true
+          $entryHadMcp = $true
+          if ($srv -eq 'graphify') { $pendingGraphify = $true }
+          if ($srv -eq 'serena') { $pendingSerena = $true }
+        } elseif ($tName -match '^mcp__(.+?)__(.+)$') {
+          $normSrv = Normalize-McpServerName $Matches[1]
+          if ($normSrv -eq 'graphify') {
+            $lastMcpServer = 'graphify'
+            $entryHadMcp = $true
+            $pendingGraphify = $true
+          } elseif ($normSrv -eq 'serena') {
+            $lastMcpServer = 'serena'
+            $entryHadMcp = $true
+            $pendingSerena = $true
+          }
         }
       }
+      if ($isDenial) {
+        $pendingGraphify = $false
+        $pendingSerena = $false
+        $lastMcpServer = ""
+      } elseif ([bool]$entry.IsError) {
+        if ($lastMcpServer -eq 'serena') { $serenaErrored = $true }
+        elseif ($lastMcpServer -eq 'graphify') { $graphifyErrored = $true }
+      }
+      if (-not $entryHadMcp -and @($entry.ToolCalls).Count -gt 0) {
+        $lastMcpServer = ""
+      }
     }
+    if ($pendingGraphify) { $usedGraphify = $true }
+    if ($pendingSerena) { $usedSerena = $true }
 
     # Scan current turn (after last user prompt) for edits, PNG inspections, reviews, and final response text.
+    $lastSubagentCalled = $false
+    $script:pendingReviewSubagent = $false
+    $script:pendingSecuritySubagent = $false
+    $transcriptAssistantMessage = ""
     for ($idx = $lastUserIdx + 1; $idx -lt $entries.Count; $idx++) {
       $entry = $entries[$idx]
-      if ([string]$entry.Role -ne 'assistant') { continue }
-      $hasCalls = @($entry.ToolCalls).Count -gt 0
-      if ((-not $hasCalls) -and (-not [string]::IsNullOrWhiteSpace([string]$entry.Text))) {
-        $lastAssistantMessage = [string]$entry.Text
+      $isDenial = $entry.PSObject.Properties['IsHookDenial'] -and [bool]$entry.IsHookDenial
+      if ($entry.Role -eq 'tool_result') {
+        if ($isDenial) {
+          $script:pendingReviewSubagent = $false
+          $script:pendingSecuritySubagent = $false
+        } elseif ([bool]$entry.IsError) {
+          if ($lastSubagentCalled) { $subagentErrored = $true }
+          $script:pendingReviewSubagent = $false
+          $script:pendingSecuritySubagent = $false
+        } else {
+          if ($script:pendingReviewSubagent) { $invokedReview = $true; $script:pendingReviewSubagent = $false }
+          if ($script:pendingSecuritySubagent) { $invokedSecurityAuditor = $true; $script:pendingSecuritySubagent = $false }
+        }
+        $lastSubagentCalled = $false
+        continue
       }
+      if ([string]$entry.Role -ne 'assistant') { continue }
+      if ($script:pendingReviewSubagent) { $invokedReview = $true; $script:pendingReviewSubagent = $false }
+      if ($script:pendingSecuritySubagent) { $invokedSecurityAuditor = $true; $script:pendingSecuritySubagent = $false }
+      $hasCalls = @($entry.ToolCalls).Count -gt 0
+      if ($hasCalls) {
+        $transcriptAssistantMessage = ""
+      } elseif (-not [string]::IsNullOrWhiteSpace([string]$entry.Text)) {
+        $transcriptAssistantMessage = [string]$entry.Text
+      }
+      $entryHadSubagent = $false
       foreach ($tc in @($entry.ToolCalls)) {
         if ($null -eq $tc -or -not $tc.Name) { continue }
         $toolName = [string]$tc.Name
@@ -268,23 +347,29 @@ if ($payload.PSObject.Properties['testOverride'] -and $null -ne $payload.testOve
           $mcpArgsRaw = if ($toolArgs.PSObject.Properties['Arguments']) { $toolArgs.Arguments } else { $null }
           $mcpArgs = $mcpArgsRaw
           if ($mcpArgsRaw -is [string]) {
-            $unq = Normalize-ArgString $mcpArgsRaw
-            try { $mcpArgs = $unq | ConvertFrom-Json } catch { $mcpArgs = $null }
+            try {
+              $parsed = $mcpArgsRaw | ConvertFrom-Json
+              if ($parsed -is [string]) {
+                $parsed = $parsed | ConvertFrom-Json
+              }
+              $mcpArgs = $parsed
+            } catch {
+              $mcpArgs = $null
+            }
           }
-          if ($mcpTool -in @('replace_in_files', 'replace_symbol_body', 'insert_after_symbol', 'insert_before_symbol', 'rename_symbol', 'safe_delete_symbol') -and $null -ne $mcpArgs) {
+          if ($mcpTool -in @('replace_content', 'replace_in_files', 'replace_symbol_body', 'insert_after_symbol', 'insert_before_symbol', 'rename_symbol', 'safe_delete_symbol') -and $null -ne $mcpArgs) {
             $toolName = $mcpTool
             $toolArgs = $mcpArgs
-            $usedSerena = $true
           }
-        } elseif ($toolName -match '^mcp__serena__(.+)$') {
-          $sTool = $Matches[1]
-          if ($sTool -in @('replace_in_files', 'replace_symbol_body', 'insert_after_symbol', 'insert_before_symbol', 'rename_symbol', 'safe_delete_symbol')) {
+        } elseif ($toolName -match '^mcp__(.+?)__(.+)$') {
+          $normSrv = Normalize-McpServerName $Matches[1]
+          $sTool = $Matches[2]
+          if ($normSrv -eq 'serena' -and $sTool -in @('replace_content', 'replace_in_files', 'replace_symbol_body', 'insert_after_symbol', 'insert_before_symbol', 'rename_symbol', 'safe_delete_symbol')) {
             $toolName = $sTool
-            $usedSerena = $true
           }
         }
 
-        if ($toolName -in @('edit_file', 'write_file', 'Edit', 'Write', 'MultiEdit', 'replace_in_files', 'replace_symbol_body', 'insert_after_symbol', 'insert_before_symbol', 'rename_symbol', 'safe_delete_symbol')) {
+        if ($toolName -in @('edit_file', 'write_file', 'Edit', 'Write', 'MultiEdit', 'replace_content', 'replace_in_files', 'replace_symbol_body', 'insert_after_symbol', 'insert_before_symbol', 'rename_symbol', 'safe_delete_symbol')) {
           foreach ($prop in @('Path', 'TargetFile', 'RelativePath', 'relative_path', 'file_path', 'path')) {
             if ($toolArgs.PSObject.Properties[$prop]) {
               Register-EditedRepoTarget (Normalize-RepoPath (Normalize-ArgString $toolArgs.$prop) $root)
@@ -292,7 +377,17 @@ if ($payload.PSObject.Properties['testOverride'] -and $null -ne $payload.testOve
             }
           }
         } elseif ($toolName -in @('apply_patch', 'ApplyPatch')) {
-          $pt = if ($toolArgs -is [string]) { $toolArgs } elseif ($toolArgs.PSObject.Properties['patch']) { Normalize-ArgString $toolArgs.patch } else { "" }
+          $pt = ""
+          if ($toolArgs -is [string]) {
+            $pt = $toolArgs
+          } elseif ($null -ne $toolArgs) {
+            foreach ($pProp in @('patch', 'input', 'diff', 'content')) {
+              if ($toolArgs.PSObject.Properties[$pProp]) {
+                $pt = Normalize-ArgString $toolArgs.$pProp
+                break
+              }
+            }
+          }
           foreach ($pm in [regex]::Matches($pt, '(?m)^\*\*\*\s+(?:Update|Add|Delete)\s+File:\s+(.+?)\s*$')) {
             Register-EditedRepoTarget (Normalize-RepoPath $pm.Groups[1].Value $root)
           }
@@ -305,8 +400,11 @@ if ($payload.PSObject.Properties['testOverride'] -and $null -ne $payload.testOve
               } elseif ($readPath -match '(^|/)(screenshots|\.dev/runs)/.*\.png$') {
                 $readPngAfterLastUiEdit = $true
               }
-              if ($readPath -match '(code-review-and-quality|ponytail-review|ponytail-audit)/SKILL\.md$') {
+              if ($subagentErrored -and ($readPath -match '(code-review-and-quality|ponytail-review|ponytail-audit)/SKILL\.md$')) {
                 $invokedReview = $true
+              }
+              if ($readPath -match 'security-and-hardening/SKILL\.md$') {
+                $securitySkillRead = $true
               }
             }
           }
@@ -315,12 +413,50 @@ if ($payload.PSObject.Properties['testOverride'] -and $null -ne $payload.testOve
             if ($toolArgs.PSObject.Properties[$stProp]) {
               $subType = Normalize-ArgString $toolArgs.$stProp
               if ($subType -match 'code-reviewer|test-engineer|security-auditor|ponytail-review') {
-                $invokedReview = $true
+                $script:pendingReviewSubagent = $true
+                $lastSubagentCalled = $true
+                $entryHadSubagent = $true
               }
+              if ($subType -match 'security-auditor') {
+                $script:pendingSecuritySubagent = $true
+              }
+            }
+          }
+        } elseif ($toolName -eq 'swarm' -and $null -ne $toolArgs) {
+          $swAction = if ($toolArgs.PSObject.Properties['action']) { (Normalize-ArgString $toolArgs.action).ToLowerInvariant() } else { '' }
+          if ($swAction -eq 'add') {
+            $swName = if ($toolArgs.PSObject.Properties['name']) { Normalize-ArgString $toolArgs.name } else { '' }
+            $swBrief = if ($toolArgs.PSObject.Properties['brief']) { Normalize-ArgString $toolArgs.brief } else { '' }
+            $isReviewName = ($swName -match '(?i)(?:^|[-_])(verifier|reviewer|auditor|security-auditor)(?:$|[-_0-9])') -and
+                            ($swName -notmatch '(?i)(?:^|[-_])(author|fix|fixer|impl|implementer|builder)(?:$|[-_0-9])')
+            $isReviewBrief = $swBrief -match '(?i)\b(independent\s+(?:code\s+)?review|code\s+review|security\s+(?:review|audit)|verif(?:y|ier|ication|ying)\s+the\s+diff)\b'
+            if ($isReviewName -or $isReviewBrief) {
+              $script:pendingReviewSubagent = $true
+              $lastSubagentCalled = $true
+              $entryHadSubagent = $true
+            }
+            if (($swName -match '(?i)(?:^|[-_])security-(?:auditor|reviewer)(?:$|[-_0-9])') -or ($swBrief -match '(?i)\bsecurity\s+(?:review|audit)\b')) {
+              $script:pendingSecuritySubagent = $true
             }
           }
         }
       }
+      if ($isDenial) {
+        $script:pendingReviewSubagent = $false
+        $script:pendingSecuritySubagent = $false
+      } elseif ([bool]$entry.IsError) {
+        if ($lastSubagentCalled) { $subagentErrored = $true }
+        $script:pendingReviewSubagent = $false
+        $script:pendingSecuritySubagent = $false
+      }
+      if (-not $entryHadSubagent -and $hasCalls) {
+        $lastSubagentCalled = $false
+      }
+    }
+    if ($script:pendingReviewSubagent) { $invokedReview = $true }
+    if ($script:pendingSecuritySubagent) { $invokedSecurityAuditor = $true }
+    if ([string]::IsNullOrWhiteSpace($lastAssistantMessage) -and (-not [string]::IsNullOrWhiteSpace($transcriptAssistantMessage))) {
+      $lastAssistantMessage = $transcriptAssistantMessage
     }
 
     $bypassStamps = $payload.PSObject.Properties['testBypassDiskStamps'] -and ($payload.testBypassDiskStamps -eq $true)
@@ -368,9 +504,10 @@ if ($payload.PSObject.Properties['testOverride'] -and $null -ne $payload.testOve
       if (Test-Path -LiteralPath $deployerStampFile -PathType Leaf) {
         try {
           $deployerStamp = Get-Content -LiteralPath $deployerStampFile -Raw | ConvertFrom-Json
+          $expectedDeployerCount = @(Get-PrintWorkDeployerSmokeFiles).Count
           $deployerStampFresh = ([string]$deployerStamp.status -eq 'PASS') -and
             ([string]$deployerStamp.deployerFingerprint -eq (Get-PrintWorkDeployerFingerprint $root)) -and
-            ([int]$deployerStamp.screenshotCount -eq 16)
+            ([int]$deployerStamp.screenshotCount -eq $expectedDeployerCount)
         } catch {
           $deployerStampFresh = $false
         }
@@ -400,8 +537,23 @@ if (-not [string]::IsNullOrWhiteSpace($lastAssistantMessage)) {
       }
     }
   }
-  if ($editedSet.Count -gt 0 -and (-not $userAskedRaw) -and $lastAssistantMessage.Length -gt 3200) {
-    $reasons += "Final completion report exceeds 3200 characters ($($lastAssistantMessage.Length) chars); compress to i-have-adhd style (status up front, <= 5 steps, 1 quick action < 2 min)."
+  if ((-not $userAskedRaw) -and $lastAssistantMessage.Length -gt 3200) {
+    $reasons += "Final response exceeds 3200 characters ($($lastAssistantMessage.Length) chars); compress to i-have-adhd style (status up front, <= 5 steps, 1 quick action < 2 min)."
+  }
+  if ($lastAssistantMessage -match '^(?i)\s*(great question|sure,?\s+i''?d be happy|certainly!|of course!)') {
+    $reasons += "Final response starts with banned filler pleasantries; lead directly with status/answer per i-have-adhd."
+  }
+  $fencedStripped = [regex]::Replace($lastAssistantMessage, '(?ms)```.*?```', ' ')
+  $strippedMsg = [regex]::Replace($fencedStripped, '`[^`]*`', ' ')
+  $normMsg = ($strippedMsg.Normalize([System.Text.NormalizationForm]::FormD) -replace '\p{Mn}', '' -replace '[\u0110\u0111]', 'd')
+  $normForFinding = [regex]::Replace($normMsg, '(?i)\b(?:0|zero|no|without|none|khong\s+con|khong\s+co|khong|het)\s+(?:open|remaining|unresolved|unfixed|deferred)?\s*(?:qa\s+|ui\s+|ux\s+|security\s+|audit\s+|review\s+)?(?:finding|bug|defect|vulnerability|issue|loi|lo\s+hong)s?\b', ' ')
+  $deferredFindingPattern = '(?i)(\b(?:deferred|unresolved|open|remaining|unfixed)\s+(?:qa\s+|ui\s+|ux\s+|security\s+|audit\s+|review\s+)?(?:finding|bug|defect|vulnerability|issue)s?\b|\b(?:finding|loi|lo\s+hong)\s+(?:qa\s+|ui\s+|ux\s+|bao\s+mat\s+)?(?:chua\s+(?:sua|va|xu\s+ly)|con\s+ton|ton\s+dong|de\s+(?:lai|sua\s+sau|va\s+sau))\b|\b(?:left\s+unfixed|not\s+fixed\s+yet|fix\s+in\s+a?\s*follow-?up)\b)'
+  if ($normForFinding -match $deferredFindingPattern) {
+    $withoutProjectRef = [regex]::Replace($fencedStripped, '(?i)\bproject\s*#\d+\b', ' ')
+    $hasIssueRef = $withoutProjectRef -match '(?:^|[\s(\[*`])#[1-9]\d*\b|github\.com/[^/\s]+/[^/\s]+/issues/[1-9]\d*\b'
+    if (-not $hasIssueRef) {
+      $reasons += "Final response reports unresolved/deferred QA, review, or audit findings without a GitHub Issue reference (#<number>); create a type:bug or type:qa Issue via 'gh issue create' (and link to the parent Plan or Project #1) before stopping."
+    }
   }
 }
 
@@ -428,7 +580,10 @@ if ($editedSet.Count -gt 0) {
     $reasons += "Deployer UI changed without inspecting Deployer PNG screenshots after the last Deployer UI edit."
   }
   if ($productEditedSet.Count -ge 1 -and (-not $invokedReview)) {
-    $reasons += "Product or test code was modified without an independent review/QA check; invoke code-reviewer/test-engineer/security-auditor (or run code-review-and-quality / ponytail-review) before finishing."
+    $reasons += "Product, test, or tooling/CI code was modified without an independent review/QA check; invoke code-reviewer/test-engineer/security-auditor before finishing."
+  }
+  if ($securitySensitiveEdited -and (-not $invokedSecurityAuditor) -and (-not ($subagentErrored -and $securitySkillRead))) {
+    $reasons += "Security-sensitive zone (auth/update/deploy-backup) was modified without invoking security-auditor."
   }
   if ($rustOrCsEdited -and ($env:GITHUB_ACTIONS -ne 'true')) {
     if ($hasLocalGraphify -and (-not $graphifyErrored) -and (-not $usedGraphify)) {

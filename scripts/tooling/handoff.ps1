@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
   [Parameter(Mandatory, Position = 0)]
-  [ValidateSet('Save', 'Check', 'Resume', 'Tick', 'List')]
+  [ValidateSet('Save', 'Refresh', 'Check', 'Resume', 'Tick', 'List')]
   [string]$Action,
   [ValidatePattern('^[a-z0-9][a-z0-9_-]{0,63}$')]
   [string]$Task,
@@ -73,14 +73,15 @@ function Write-State([string]$file, [System.Collections.IDictionary]$value) {
 }
 
 function Invoke-RepoGit([string[]]$gitArgs) {
-  $result = & git --literal-pathspecs -C $rootPath -c core.quotePath=false @gitArgs
+  $result = & git --literal-pathspecs -C $rootPath -c core.quotePath=false -c core.safecrlf=false @gitArgs
   if ($LASTEXITCODE -ne 0) { throw 'Cannot inspect the checkpoint Git workspace' }
   return $result
 }
 
 function Get-Workspace([string[]]$paths) {
-  $gitRoot = Invoke-RepoGit @('rev-parse', '--show-toplevel')
-  if ((Resolve-Path -LiteralPath $gitRoot).Path -ne $rootPath) { throw 'Use the Git worktree root' }
+  $rev = @(Invoke-RepoGit @('rev-parse', '--show-toplevel', 'HEAD', '--abbrev-ref', 'HEAD'))
+  if ($rev.Count -ne 3) { throw 'Cannot inspect the checkpoint Git workspace' }
+  if ((Resolve-Path -LiteralPath $rev[0]).Path -ne $rootPath) { throw 'Use the Git worktree root' }
   $files = [ordered]@{}
   foreach ($path in $paths) {
     $file = Assert-RelPath $path
@@ -94,8 +95,8 @@ function Get-Workspace([string[]]$paths) {
   }
   return [ordered]@{
     worktree = $rootPath
-    branch = Invoke-RepoGit @('rev-parse', '--abbrev-ref', 'HEAD')
-    head = Invoke-RepoGit @('rev-parse', 'HEAD')
+    branch = $rev[2]
+    head = $rev[1]
     status = @($status | Where-Object { $_ })
     files = $files
   }
@@ -143,10 +144,10 @@ function Assert-Level1Requirements([string[]]$targetPaths, [string]$taskSource, 
   $isLevel1 = ($sensitiveZones.Count -gt 0) -or ($productFileCount -ge 4)
   if (-not $isLevel1) { return }
   if (-not $taskSource) {
-    throw "Level 1 or sensitive-zone task requires task_source ('notion:<id>:doing:<assignee>' or 'owner_direct[:note]')"
+    throw "Level 1 or sensitive-zone task requires task_source ('gh:<issue>:doing:<assignee>' or 'owner_direct[:note]')"
   }
-  if ($taskSource -cnotmatch '^(notion:[A-Za-z0-9-]{8,64}:doing:[A-Za-z0-9._@-]{2,64}|owner_direct(:[^\r\n]{1,200})?)$') {
-    throw "Invalid task_source '$taskSource'; expected 'notion:<id>:doing:<assignee>' or 'owner_direct[:note]'"
+  if ($taskSource -cnotmatch '^(gh:[1-9][0-9]*:doing:[A-Za-z0-9._@-]{2,64}|notion:[A-Za-z0-9-]{8,64}:doing:[A-Za-z0-9._@-]{2,64}|owner_direct(:[^\r\n]{1,200})?)$') {
+    throw "Invalid task_source '$taskSource'; expected 'gh:<issue>:doing:<assignee>' or 'owner_direct[:note]'"
   }
   if (-not $designSpec) {
     throw "Level 1 or sensitive-zone task requires design_spec pointing to docs/domain.md or an approved spec in docs/designs/SITEMAP.md"
@@ -254,20 +255,51 @@ if ($Action -eq 'Check') {
 }
 
 if ($null -eq $Data) {
+  if (-not [Console]::IsInputRedirected) {
+    throw 'Pass -Data or pipe JSON on stdin via pwsh -File handoff.ps1'
+  }
   $Data = [Console]::In.ReadToEnd() | ConvertFrom-Json -AsHashtable
 }
 if ($Data -isnot [System.Collections.IDictionary]) { throw 'Expected a JSON object on stdin' }
 Assert-Agent $Data.agent
 
-if ($Action -ne 'Save' -and -not [IO.Directory]::Exists($directory)) {
+if ($Action -notin @('Save', 'Refresh') -and -not [IO.Directory]::Exists($directory)) {
   throw 'No checkpoint exists for this task'
 }
 [void][IO.Directory]::CreateDirectory($directory)
 $lock = [IO.File]::Open($lockFile, 'OpenOrCreate', 'ReadWrite', 'None')
 try {
   $record = Read-Checkpoint $directory
+  if ($Action -eq 'Refresh') {
+    if ($null -eq $record) { throw 'No checkpoint exists for this task' }
+    if ($record.agent -cne $Data.agent) { throw 'This task belongs to another agent' }
+    if (-not $Data.ContainsKey('expected_revision') -or $null -eq $Data['expected_revision']) {
+      $Data['expected_revision'] = [int]$record.revision
+    }
+    foreach ($inheritKey in @('goal', 'scope', 'done', 'next', 'task_source', 'design_spec', 'state', 'reason', 'verification')) {
+      if (-not $Data.ContainsKey($inheritKey) -or $null -eq $Data[$inheritKey]) {
+        $Data[$inheritKey] = $record[$inheritKey]
+      }
+    }
+    foreach ($optKey in @('recipient', 'blocker', 'approval')) {
+      if (-not $Data.ContainsKey($optKey) -or $null -eq $Data[$optKey]) {
+        $Data[$optKey] = if ($record.ContainsKey($optKey) -and $null -ne $record[$optKey]) { [string]$record[$optKey] } else { '' }
+      }
+    }
+    [string[]]$mergedPaths = if ($Data.ContainsKey('paths') -and $null -ne $Data['paths']) {
+      @($Data['paths'] | ForEach-Object { [string]$_ })
+    } else {
+      @($record.paths | ForEach-Object { [string]$_ })
+    }
+    if ($Data.ContainsKey('add_paths') -and $null -ne $Data['add_paths']) {
+      if ($Data['add_paths'] -isnot [array]) { throw 'add_paths must be a JSON array' }
+      [string[]]$extraPaths = @($Data['add_paths'] | ForEach-Object { [string]$_ })
+      $mergedPaths = @($mergedPaths + $extraPaths | Select-Object -Unique)
+    }
+    $Data['paths'] = $mergedPaths
+  }
   switch ($Action) {
-    'Save' {
+    { $_ -in @('Save', 'Refresh') } {
       Assert-Revision $record
       if ($null -ne $record -and $record.agent -cne $Data.agent) { throw 'This task belongs to another agent' }
       foreach ($field in @('goal', 'scope', 'done', 'next')) { Assert-Text $Data[$field] $field -MinLength 8 -Substantive }
@@ -284,8 +316,8 @@ try {
       } else { '' }
       Assert-Text $taskSource 'task_source' -Optional
       Assert-Text $designSpec 'design_spec' -Optional
-      if ($taskSource -and $taskSource -cnotmatch '^(notion:[A-Za-z0-9-]{8,64}:doing:[A-Za-z0-9._@-]{2,64}|owner_direct(:[^\r\n]{1,200})?)$') {
-        throw "Invalid task_source '$taskSource'; expected 'notion:<id>:doing:<assignee>' or 'owner_direct[:note]'"
+      if ($taskSource -and $taskSource -cnotmatch '^(gh:[1-9][0-9]*:doing:[A-Za-z0-9._@-]{2,64}|notion:[A-Za-z0-9-]{8,64}:doing:[A-Za-z0-9._@-]{2,64}|owner_direct(:[^\r\n]{1,200})?)$') {
+        throw "Invalid task_source '$taskSource'; expected 'gh:<issue>:doing:<assignee>' or 'owner_direct[:note]'"
       }
       if ($Data.recipient -and $Data.recipient -cnotmatch '^(codex|claude|gemini)(:[A-Za-z0-9_-]{1,128})?$') {
         throw 'Invalid handoff recipient'
@@ -344,13 +376,26 @@ try {
     'Resume' {
       if ($null -eq $record) { throw 'No checkpoint exists for this task' }
       Assert-Revision $record
-      if ($record.state -eq 'waiting') { throw 'Resolve the recorded blocker or approval before taking over' }
+      $resumingWaiting = $record.state -eq 'waiting'
+      $waitingBlocker = if ($record.ContainsKey('blocker') -and $null -ne $record['blocker']) { [string]$record['blocker'] } else { '' }
+      $waitingApproval = if ($record.ContainsKey('approval') -and $null -ne $record['approval']) { [string]$record['approval'] } else { '' }
+      $newApproval = if ($Data.ContainsKey('approval') -and $null -ne $Data['approval']) { [string]$Data['approval'] } else { '' }
+      if ($resumingWaiting) {
+        if ([string]::IsNullOrWhiteSpace($waitingBlocker)) {
+          Assert-Text $newApproval 'approval' -MinLength 8 -Substantive
+          if ($waitingApproval -and $newApproval -ceq $waitingApproval) {
+            throw 'Record evidence of the approval before taking over a waiting task'
+          }
+        } elseif ($Data['blocker_resolved'] -isnot [bool] -or -not $Data.blocker_resolved) {
+          throw 'Resolve the recorded blocker or approval before taking over'
+        }
+      }
       if ($record.recipient -and $record.recipient -cne $Data.agent -and
           $record.recipient -cne ($Data.agent -split ':')[0]) { throw 'The checkpoint has a different recipient' }
-      if ($record.state -ne 'ready' -and $Data['prior_agent_stopped'] -isnot [bool]) {
+      if ($record.state -eq 'working' -and $Data['prior_agent_stopped'] -isnot [bool]) {
         throw 'Confirm the previous agent has stopped before taking over a working task'
       }
-      if ($record.state -ne 'ready' -and -not $Data.prior_agent_stopped) {
+      if ($record.state -eq 'working' -and -not $Data.prior_agent_stopped) {
         throw 'The previous agent still owns the task'
       }
       $resumePaths = @($record.paths | ForEach-Object { [string]$_ })
@@ -376,6 +421,10 @@ try {
       $record.saved_utc = $now.ToString('o')
       $record.reason = 'resume'
       $record.state = 'working'
+      if ($resumingWaiting) {
+        $record.blocker = ''
+        if (-not [string]::IsNullOrWhiteSpace($newApproval)) { $record.approval = $newApproval }
+      }
       $record.workspace = $workspace
       Write-State $checkpointFile $record
       Show-Result @{ status = 'resumed'; checkpoint = $record }

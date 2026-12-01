@@ -1,0 +1,60 @@
+name: Bug / QA Finding (Lỗi chức năng, bảo mật hoặc UI/UX)
+description: Ghi nhận lỗi hoặc phát hiện từ QA, Test, Audit, Code Review hoặc owner
+title: "[QA/Bug] "
+labels: ["type:qa", "stage:qa-review", "status:backlog"]
+body:
+  - type: input
+    id: parent_plan
+    attributes:
+      label: Thuộc Plan (#Issue) hoặc Độc lập
+      placeholder: "#101 (hoặc ghi: Độc lập)"
+    validations:
+      required: true
+  - type: dropdown
+    id: finding_type
+    attributes:
+      label: Phân loại & Nguồn phát hiện
+      options:
+        - "type:qa - UI/UX hoặc ui-smoke"
+        - "type:bug - Lỗi chức năng / test-engineer"
+        - "type:bug - Bảo mật / security-auditor"
+        - "type:qa - Code Review / code-reviewer"
+    validations:
+      required: true
+  - type: dropdown
+    id: severity
+    attributes:
+      label: Mức nghiêm trọng
+      options:
+        - "Cao (chặn phát hành)"
+        - "Trung bình"
+        - "Thấp"
+    validations:
+      required: true
+  - type: textarea
+    id: impact
+    attributes:
+      label: Tác động thực tế cho xưởng / văn phòng (1-2 câu)
+      placeholder: Mô tả ngắn gọn lỗi ảnh hưởng thế nào tới thao tác in hoặc văn phòng
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Bằng chứng & Vị trí mã nguồn
+      placeholder: ".dev/runs/latest/dark-main.png | MainWindow.xaml dòng 142"
+    validations:
+      required: true
+  - type: textarea
+    id: proposed_fix
+    attributes:
+      label: Hướng sửa đề xuất & Vùng nhạy cảm
+      placeholder: Mô tả hướng vá gọn và ghi rõ có chạm vùng nhạy cảm hay không
+  - type: textarea
+    id: closure_criteria
+    attributes:
+      label: Điều kiện đóng Issue (Kim tự tháp Niềm tin)
+      value: |
+        - [ ] Thêm test hoặc rule kiểm tra tự động để lỗi này không tái diễn
+        - [ ] `pwsh -File scripts/tooling/verify.ps1` đạt `exit 0`
+        - [ ] Ảnh chụp Light + Dark mới xác nhận đã hết lỗi (nếu là UI)

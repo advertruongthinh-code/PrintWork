@@ -13,15 +13,40 @@ function Assert-That([bool]$condition, [string]$message) {
   if (-not $condition) { throw $message }
 }
 
-function Invoke-Handoff([string]$action, [hashtable]$body = @{}, [switch]$Fails, [string]$TaskName = 'test-relay') {
-  $json = $body | ConvertTo-Json -Depth 10 -Compress
-  $response = $json | & $pwsh -NoProfile -File $script $action -Task $TaskName -Root $fixture 2>&1
+function Invoke-Handoff([string]$action, [hashtable]$body = @{}, [switch]$Fails, [string]$TaskName = 'test-relay', [switch]$ViaStdin) {
+  if ($ViaStdin) {
+    $json = $body | ConvertTo-Json -Depth 10 -Compress
+    $response = $json | & $pwsh -NoProfile -File $script $action -Task $TaskName -Root $fixture 2>&1
+    if ($Fails) {
+      Assert-That ($LASTEXITCODE -ne 0) "$action ($TaskName) unexpectedly passed"
+      return
+    }
+    if ($LASTEXITCODE -ne 0) { throw "$action ($TaskName) failed: $response" }
+    $text = ($response | Out-String).Trim()
+    try { return ($text | ConvertFrom-Json) } catch { throw "$action ($TaskName) invalid JSON: $text" }
+  }
+  $cloned = if ($action -in @('Check', 'List')) { $null } else { ($body | ConvertTo-Json -Depth 10 -Compress | ConvertFrom-Json -AsHashtable) }
   if ($Fails) {
-    Assert-That ($LASTEXITCODE -ne 0) "$action ($TaskName) unexpectedly passed"
+    $failed = $false
+    try {
+      if ($null -eq $cloned) {
+        $null = & $script $action -Task $TaskName -Root $fixture
+      } else {
+        $null = & $script $action -Task $TaskName -Root $fixture -Data $cloned
+      }
+    } catch {
+      $failed = $true
+    }
+    Assert-That $failed "$action ($TaskName) unexpectedly passed"
     return
   }
-  if ($LASTEXITCODE -ne 0) { throw "$action ($TaskName) failed: $response" }
-  return ($response | Out-String | ConvertFrom-Json)
+  $response = if ($null -eq $cloned) {
+    & $script $action -Task $TaskName -Root $fixture
+  } else {
+    & $script $action -Task $TaskName -Root $fixture -Data $cloned
+  }
+  $text = ($response | Out-String).Trim()
+  try { return ($text | ConvertFrom-Json) } catch { throw "$action ($TaskName) invalid JSON: $text" }
 }
 
 function Invoke-Hook([string]$provider, [string]$eventName, [hashtable]$body) {
@@ -64,8 +89,9 @@ try {
   $incomplete.paths = @('.env')
   Invoke-Handoff Save $incomplete -Fails
 
-  $saved = Invoke-Handoff Save $body
+  $saved = Invoke-Handoff Save $body -ViaStdin
   Assert-That ($saved.checkpoint.revision -eq 1) 'First checkpoint must advance the revision'
+  Assert-That ($saved.checkpoint.workspace.head -match '^[0-9a-f]{40,64}$' -and $saved.checkpoint.workspace.head -ne $saved.checkpoint.workspace.branch) 'workspace.head must record a full commit SHA distinct from branch'
   $geminiStart = Invoke-Hook gemini SessionStart @{ conversationId = 'smoke' } | ConvertFrom-Json
   Assert-That ($geminiStart.injectSteps[0].userMessage -match 'gemini:smoke.*test-relay') 'Gemini must expose the checkpoint'
   Invoke-Handoff Save $body -Fails
@@ -205,18 +231,25 @@ try {
   # Fails without task_source / design_spec / approval
   Invoke-Handoff Save $sensBase -Fails -TaskName 'sec-auth-1'
 
+  # Rejects invalid GitHub issue task_source (issue 0)
+  $badGh = $sensBase.Clone()
+  $badGh.task_source = 'gh:0:doing:alice'
+  $badGh.design_spec = 'docs/designs/auth-spec.md'
+  $badGh.approval = 'Owner approved plan in session'
+  Invoke-Handoff Save $badGh -Fails -TaskName 'sec-auth-1'
+
   # Fails with unapproved draft spec
   $unapproved = $sensBase.Clone()
-  $unapproved.task_source = 'notion:40733284-9a0e-8142-a87f-f9523097f451:doing:alice'
+  $unapproved.task_source = 'gh:42:doing:advertruongthinh-code'
   $unapproved.design_spec = 'docs/designs/draft-spec.md'
   $unapproved.approval = 'Owner approved plan in session'
   Invoke-Handoff Save $unapproved -Fails -TaskName 'sec-auth-1'
 
-  # Passes with valid Notion doing source + approved spec + substantive approval
+  # Passes with valid GitHub Issue doing source + approved spec + substantive approval
   $validSens = $unapproved.Clone()
   $validSens.design_spec = 'docs/designs/auth-spec.md'
   $savedSens = Invoke-Handoff Save $validSens -TaskName 'sec-auth-1'
-  Assert-That ($savedSens.checkpoint.task_source -match '^notion:') 'Sensitive task must persist task_source'
+  Assert-That ($savedSens.checkpoint.task_source -match '^gh:42:doing:') 'Sensitive task must persist gh task_source'
 
   # Blocks another agent trying to work concurrently in the same sensitive zone ('auth'), even on a different file!
   $collidingSens = @{
@@ -242,6 +275,51 @@ try {
   Set-Content -LiteralPath (Join-Path $fixture 'server/src/krb5_shim.c') -Value '// modified without checkpoint'
   $dirtyStop = Invoke-Hook gemini Stop @{ conversationId = 'unregistered'; executionNum = 1 } | ConvertFrom-Json
   Assert-That ($dirtyStop.decision -eq 'continue' -and $dirtyStop.reason -match 'level1-dirty-workspace') 'Uncovered dirty sensitive file must block Stop'
+
+  # Refresh inherits existing fields, merges add_paths, increments revision, and rejects another agent.
+  Set-Content -LiteralPath (Join-Path $fixture 'server/src/krb5_shim.c') -Value '// refreshed content'
+  $refreshed = Invoke-Handoff Refresh @{
+    agent     = 'gemini:sec1'
+    add_paths = @('server/src/krb5_shim.c')
+    done      = 'Refreshed krb5 shim checkpoint via Refresh'
+  } -TaskName 'sec-auth-1' -ViaStdin
+  Assert-That ($refreshed.checkpoint.revision -eq 2 -and $refreshed.checkpoint.goal -eq 'Harden Kerberos session check' -and ($refreshed.checkpoint.paths -contains 'server/src/krb5_shim.c')) 'Refresh must inherit fields, merge add_paths, and increment revision'
+  Invoke-Handoff Refresh @{ agent = 'codex:other'; done = 'Should fail ownership check' } -Fails -TaskName 'sec-auth-1'
+
+  # F5: Resuming a waiting checkpoint requires blocker_resolved=$true and clears blocker upon takeover.
+  $waitSave = @{
+    expected_revision = 2
+    agent = 'gemini:sec1'
+    recipient = ''
+    state = 'waiting'
+    reason = 'handoff'
+    task_source = 'gh:42:doing:advertruongthinh-code'
+    design_spec = 'docs/designs/auth-spec.md'
+    goal = 'Harden Kerberos session check'
+    scope = 'Only server/src/auth.rs'
+    paths = @('server/src/auth.rs', 'server/src/krb5_shim.c')
+    done = 'Handed off waiting on hardware QA'
+    next = 'Run hardware QA and verify'
+    verification = @(@{ command = 'cargo test'; result = 'pass'; evidence = '' })
+    blocker = 'Waiting for owner QA confirmation'
+    approval = 'Owner approved plan in session'
+  }
+  [void](Invoke-Handoff Save $waitSave -TaskName 'sec-auth-1')
+  Invoke-Handoff Resume @{ expected_revision = 3; agent = 'codex:takeover' } -Fails -TaskName 'sec-auth-1'
+  $resumedWait = Invoke-Handoff Resume @{ expected_revision = 3; agent = 'codex:takeover'; blocker_resolved = $true } -TaskName 'sec-auth-1'
+  Assert-That ($resumedWait.checkpoint.revision -eq 4 -and $resumedWait.checkpoint.state -eq 'working' -and $resumedWait.checkpoint.agent -eq 'codex:takeover' -and $resumedWait.checkpoint.blocker -eq '') 'Resume on waiting with blocker_resolved=$true must take over and clear blocker'
+
+  # Approval-only waiting checkpoint must NOT be bypassed by blocker_resolved=$true alone; requires new distinct approval.
+  $approvalWait = $waitSave.Clone()
+  $approvalWait.expected_revision = 4
+  $approvalWait.agent = 'codex:takeover'
+  $approvalWait.blocker = ''
+  $approvalWait.approval = 'Owner approval required before prod cutover'
+  [void](Invoke-Handoff Save $approvalWait -TaskName 'sec-auth-1')
+  Invoke-Handoff Resume @{ expected_revision = 5; agent = 'gemini:sec2'; blocker_resolved = $true } -Fails -TaskName 'sec-auth-1'
+  Invoke-Handoff Resume @{ expected_revision = 5; agent = 'gemini:sec2'; approval = 'Owner approval required before prod cutover' } -Fails -TaskName 'sec-auth-1'
+  $resumedApp = Invoke-Handoff Resume @{ expected_revision = 5; agent = 'gemini:sec2'; approval = 'Owner explicitly approved cutover on 2026-12-01' } -TaskName 'sec-auth-1'
+  Assert-That ($resumedApp.checkpoint.revision -eq 6 -and $resumedApp.checkpoint.state -eq 'working' -and $resumedApp.checkpoint.approval -eq 'Owner explicitly approved cutover on 2026-12-01') 'Approval-only waiting Resume must persist new approval evidence'
 
   Write-Output 'PASS handoff lifecycle, quota thresholds, and recovery'
 } finally {

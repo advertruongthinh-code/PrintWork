@@ -37,7 +37,7 @@ pwsh -File scripts/tooling/handoff.ps1 Check -Task task-42
   "recipient": "codex",
   "state": "ready",
   "reason": "handoff",
-  "task_source": "notion:40733284-9a0e-8142-a87f-f9523097f451:doing:assignee",
+  "task_source": "gh:42:doing:advertruongthinh-code",
   "design_spec": "docs/designs/printwork-v1-rebuild.md",
   "goal": "Soat tai lieu",
   "scope": "Chi sua docs/designs/example.md",
@@ -54,7 +54,7 @@ pwsh -File scripts/tooling/handoff.ps1 Check -Task task-42
 '@ | pwsh -File scripts/tooling/handoff.ps1 Resume -Task task-42
 ```
 
-`expected_revision` lấy từ `Check`, dùng `0` khi bắt đầu. Các trường mô tả (`goal`, `scope`, `done`, `next`) bắt buộc có nội dung thực chất (`>= 8` ký tự, không ghi đối phó kiểu `ok`/`done`). Với task Mức 1 (`>= 4` tệp sản phẩm hoặc chạm vùng nhạy cảm) ở trạng thái `working`, bắt buộc khai báo `task_source` (`notion:<id>:doing:<assignee>` hoặc `owner_direct[:ghi-chu]`), `design_spec` thuộc danh mục `approved`/`implemented` trong `docs/designs/SITEMAP.md` (hoặc `docs/domain.md`) và `approval` của owner; `handoff.ps1` tự chặn hai task `working` trùng tệp hoặc trùng vùng nhạy cảm. Dùng `working` khi đang làm, `ready` khi đã bàn giao, `waiting` khi còn chờ quyết định hoặc xử lý vướng mắc. Nếu phiên cũ bị ngắt khi `working`, chỉ thêm `prior_agent_stopped: true` sau khi xác nhận phiên đó đã dừng. Nếu `Check` báo `stale`, đối chiếu các tệp và bước dở trước khi dùng `reconciled: true`. Khi đó kết quả kiểm chứng trước được đánh dấu cũ. Task `waiting` phải được agent đang giữ cập nhật bằng chứng xử lý vướng mắc trước khi bàn giao.
+`expected_revision` lấy từ `Check`, dùng `0` khi bắt đầu. Khi chỉ cần làm mới hash hoặc bổ sung tệp cho checkpoint sẵn có của cùng agent, dùng `handoff.ps1 Refresh -Task <tên>` với `{"agent":"...","add_paths":[...],"done":"..."}` (tự kế thừa các trường còn lại và tự lấy `expected_revision`). Các trường mô tả (`goal`, `scope`, `done`, `next`) bắt buộc có nội dung thực chất (`>= 8` ký tự, không ghi đối phó kiểu `ok`/`done`). Với task Mức 1 (`>= 4` tệp sản phẩm hoặc chạm vùng nhạy cảm) ở trạng thái `working`, bắt buộc khai báo `task_source` (`gh:<số-issue>:doing:<assignee>` hoặc `owner_direct[:ghi-chu]`), `design_spec` thuộc danh mục `approved`/`implemented` trong `docs/designs/SITEMAP.md` (hoặc `docs/domain.md`) và `approval` của owner; `handoff.ps1` tự chặn hai task `working` trùng tệp hoặc trùng vùng nhạy cảm. Dùng `working` khi đang làm, `ready` khi đã bàn giao, `waiting` khi còn chờ quyết định hoặc xử lý vướng mắc. Nếu phiên cũ bị ngắt khi `working`, chỉ thêm `prior_agent_stopped: true` sau khi xác nhận phiên đó đã dừng. Nếu `Check` báo `stale`, đối chiếu các tệp và bước dở trước khi dùng `reconciled: true`. Khi đó kết quả kiểm chứng trước được đánh dấu cũ. Task `waiting` phải được agent đang giữ cập nhật bằng chứng xử lý vướng mắc trước khi bàn giao.
 
 Quota chuẩn hóa theo phần trăm **đã dùng**. Codex Desktop lấy số qua `get_usage_limits` nếu phiên có công cụ này. Claude Code dùng trường quota trong status line khi hệ cung cấp. Với Antigravity IDE, thông báo quota quan sát được phải được lưu ngay; khi chưa có số dùng mốc công việc và mốc dự phòng. [Codex hooks](https://learn.chatgpt.com/docs/hooks), [Claude Code status line](https://code.claude.com/docs/en/statusline#rate-limit-usage), [Antigravity hooks](https://antigravity.google/docs/hooks).
 

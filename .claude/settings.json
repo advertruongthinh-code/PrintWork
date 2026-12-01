@@ -13,7 +13,7 @@
     ],
     "PreToolUse": [
       {
-        "matcher": "Bash|Edit|Write|MultiEdit|mcp__graphify__.*|mcp__serena__.*",
+        "matcher": "Bash|Read|Grep|Edit|Write|MultiEdit|Agent|Task|mcp__.*",
         "hooks": [
           {
             "type": "command",

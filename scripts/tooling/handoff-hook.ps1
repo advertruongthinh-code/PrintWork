@@ -61,7 +61,7 @@ $tasks = ((& $helper List -Root $rootPath) | ConvertFrom-Json -AsHashtable).task
 if ($Event -eq 'SessionStart') {
   $visible = @($tasks | Select-Object -First 8 | ForEach-Object { "$($_.task) [$($_.state), r$($_.revision)]" })
   $hint = if ($visible.Count) { " Checkpoints: $($visible -join ', ')." } else { '' }
-  Write-HookResult "PrintWork agent ID for handoff: $agent.$hint Read AGENTS.md. Before editing a task already in progress, run handoff.ps1 Check and verify ownership. Do not take over an unrelated task."
+  Write-HookResult "PrintWork agent ID for handoff: $agent.$hint Read AGENTS.md. Before editing a task already in progress, run handoff.ps1 Check and verify ownership. Do not take over an unrelated task. Defaults: ponytail ultra for code, i-have-adhd for owner replies, Graphify+Serena before reading/editing Rust/C#, subagent routing (flash/flash_lite for light lookups; pro/inherit for review/security/architecture)."
   return
 }
 
@@ -81,19 +81,94 @@ if ($Event -in @('Failure', 'Stop')) {
 }
 if ($Event -eq 'Interrupt') { $sample.interrupted = $true }
 
+$readOnlyTurn = $false
+if ($Event -eq 'Stop' -and -not $sample.warning) {
+  $tp = ''
+  foreach ($tpProp in @('transcriptPath', 'transcript_path')) {
+    if ($payload.ContainsKey($tpProp) -and $null -ne $payload[$tpProp]) {
+      $tp = [string]$payload[$tpProp]
+      break
+    }
+  }
+  if ($tp -and (Test-Path -LiteralPath $tp -PathType Leaf)) {
+    $entries = Read-PrintWorkNormalizedTranscript -TranscriptPath $tp
+    $lastUserIdx = -1
+    for ($i = 0; $i -lt $entries.Count; $i++) {
+      if ([string]$entries[$i].Role -eq 'user') { $lastUserIdx = $i }
+    }
+    $startIdx = if ($lastUserIdx -ge 0) { $lastUserIdx + 1 } else { 0 }
+    $hasMutatingTool = $false
+    $mcpVerbPattern = '(?:^|__)(replace_|insert_|rename_symbol|safe_delete_symbol|write_memory|edit_memory|delete_memory|rename_memory)'
+    $readOnlyShellSegment = '^\s*(?:git\s+(?:status|diff|log|show|rev-parse|check-ignore|ls-files)\b|git\s+branch(?:\s+(?:--list|--show-current|-a|-r|-v|--all|--remotes|--verbose))*\s*$|gh\s+(?:issue|run|pr)\s+(?:list|view|status)\b|(?:pwsh|powershell)(?:\.exe)?\s+(?:-[A-Za-z]+\s+)*-File\s+[''"]?scripts[/\\]tooling[/\\]handoff\.ps1[''"]?\s+(?:List|Check)\b|Select-String\b|Get-Content\b|Test-Path\b|Write-Output\b|cmdkey\s+/list\b)'
+    $readOnlyPipeFilter = '^\s*(?:Select-Object|Select-String|Measure-Object|Sort-Object|Out-String|ConvertFrom-Json|Format-Table|Format-List|head|tail|findstr)\b'
+    $writeShellPattern = '(?:[\r\n]|\$\(|`|\|\||(?i)\b(?:Set-Content|Add-Content|Out-File|Remove-Item|Move-Item|Copy-Item|New-Item|Clear-Content|Invoke-Expression|iex|tee|rm|mv|cp|git\s+(?:add|commit|push|reset|checkout|restore|merge|rebase|cherry-pick|apply|clean|rm|mv)|handoff\.ps1[''"]?\s+(?:Save|Resume|Tick))\b|(?i)--output(?:=|\s))'
+    for ($i = $startIdx; $i -lt $entries.Count; $i++) {
+      $entry = $entries[$i]
+      if ([string]$entry.Role -ne 'assistant' -or $null -eq $entry.ToolCalls) { continue }
+      foreach ($tc in @($entry.ToolCalls)) {
+        $tName = [string]$tc.Name
+        if ($tName -in @('edit_file', 'write_file', 'Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'apply_patch', 'ApplyPatch')) {
+          $hasMutatingTool = $true; break
+        }
+        if ($tName -in @('run_command', 'Bash', 'shell', 'exec_command')) {
+          $cmdText = ''
+          if ($null -ne $tc.Args) {
+            foreach ($cp in @('CommandLine', 'command', 'cmd')) {
+              if ($tc.Args.PSObject.Properties[$cp] -and (-not [string]::IsNullOrWhiteSpace([string]$tc.Args.$cp))) {
+                $cmdText = [string]$tc.Args.$cp; break
+              }
+            }
+          }
+          $isSafeReadOnlyCmd = $false
+          $sanitizedCmd = $cmdText -replace '(?i)\b2>\s*(?:&1|\$null|/dev/null)\b', ''
+          if (-not [string]::IsNullOrWhiteSpace($sanitizedCmd) -and ($sanitizedCmd -notmatch '>') -and ($sanitizedCmd -notmatch $writeShellPattern)) {
+            $segments = @($sanitizedCmd -split '(?:\s*;\s*|\s*&&\s*)' | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+            if ($segments.Count -gt 0) {
+              $allReadOnly = $true
+              foreach ($seg in $segments) {
+                $pipeParts = @($seg -split '\|')
+                if ($pipeParts[0] -notmatch $readOnlyShellSegment) { $allReadOnly = $false; break }
+                for ($pi = 1; $pi -lt $pipeParts.Count; $pi++) {
+                  if (($pipeParts[$pi] -match '[{}]') -or ($pipeParts[$pi] -notmatch $readOnlyPipeFilter)) {
+                    $allReadOnly = $false; break
+                  }
+                }
+                if (-not $allReadOnly) { break }
+              }
+              $isSafeReadOnlyCmd = $allReadOnly
+            }
+          }
+          if (-not $isSafeReadOnlyCmd) {
+            $hasMutatingTool = $true; break
+          }
+        }
+        if ($tName -eq 'call_mcp_tool' -and $null -ne $tc.Args -and $tc.Args.PSObject.Properties['ToolName']) {
+          if ([string]$tc.Args.ToolName -match $mcpVerbPattern) {
+            $hasMutatingTool = $true; break
+          }
+        } elseif ($tName -match $mcpVerbPattern) {
+          $hasMutatingTool = $true; break
+        }
+      }
+      if ($hasMutatingTool) { break }
+    }
+    if (-not $hasMutatingTool) { $readOnlyTurn = $true }
+  }
+}
+
 $reminders = @()
 foreach ($task in $owned) {
   if ($task.state -eq 'working') {
     $result = (& $helper Tick -Task $task.task -Root $rootPath -Data $sample) | ConvertFrom-Json -AsHashtable
     if ($result.trigger -ne 'none') { $reminders += "$($task.task) [$($result.trigger)]" }
   }
-  if ($Event -eq 'Stop' -and -not $sample.warning) {
+  if ($Event -eq 'Stop' -and -not $sample.warning -and -not $readOnlyTurn) {
     $check = (& $helper Check -Task $task.task -Root $rootPath) | ConvertFrom-Json -AsHashtable
     if ($check.status -eq 'stale') { $reminders += "$($task.task) [workspace changed]" }
   }
 }
 
-if ($Event -eq 'Stop' -and -not $sample.warning) {
+if ($Event -eq 'Stop' -and -not $sample.warning -and -not $readOnlyTurn) {
   $gitDirty = @(& git --literal-pathspecs -C $rootPath -c core.quotePath=false status --porcelain=v1 --untracked-files=all --no-renames 2>$null)
   if ($LASTEXITCODE -eq 0 -and $gitDirty.Count -gt 0) {
     $dirtyPaths = @(foreach ($line in $gitDirty) {
@@ -110,6 +185,12 @@ if ($Event -eq 'Stop' -and -not $sample.warning) {
         $chk = (& $helper Check -Task $task.task -Root $rootPath) | ConvertFrom-Json -AsHashtable
         if ($chk.status -in @('current', 'waiting')) {
           foreach ($cp in @($task.paths)) { [void]$coveredSet.Add([string]$cp) }
+        } elseif ($chk.status -eq 'stale') {
+          $driftSet = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+          foreach ($dp in @($chk.drift)) { [void]$driftSet.Add([string]$dp) }
+          foreach ($cp in @($task.paths)) {
+            if (-not $driftSet.Contains([string]$cp)) { [void]$coveredSet.Add([string]$cp) }
+          }
         }
       }
       $uncoveredSens = @($dirtySensitive | Where-Object { -not $coveredSet.Contains($_) })

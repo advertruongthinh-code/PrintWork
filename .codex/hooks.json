@@ -13,7 +13,7 @@
     ],
     "PreToolUse": [
       {
-        "matcher": "Bash|Edit|Write|MultiEdit|apply_patch|ApplyPatch|exec_command|mcp__graphify__.*|mcp__serena__.*",
+        "matcher": "Bash|Read|read_file|Grep|Edit|Write|MultiEdit|apply_patch|ApplyPatch|exec_command|spawn_agent|collaboration\\.spawn_agent|mcp__.*",
         "hooks": [
           {
             "type": "command",

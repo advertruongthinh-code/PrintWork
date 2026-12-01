@@ -2,7 +2,8 @@
 param(
   [ValidateSet('auto', 'gemini', 'codex', 'claude')]
   [string]$Provider = 'auto',
-  [string]$Root = (Join-Path $PSScriptRoot "..\..")
+  [string]$Root = (Join-Path $PSScriptRoot "..\.."),
+  [switch]$RefreshGraphify
 )
 
 Set-StrictMode -Version Latest
@@ -19,6 +20,11 @@ function Resolve-EffectiveProvider([object]$payloadObj, [string]$requested) {
 }
 
 function Write-GuardDecision([string]$effProvider, [string]$decision, [string]$reason = "") {
+  if ($RefreshGraphify) {
+    $status = @{ decision = $decision; reason = $reason } | ConvertTo-Json -Compress
+    [IO.File]::WriteAllText((Join-Path $Root 'graphify-out/.printwork-ast-refresh.log'), $status)
+    exit 0
+  }
   if ($effProvider -eq 'gemini') {
     if ($decision -eq 'allow') {
       Write-Output '{"decision":"allow"}'
@@ -63,6 +69,13 @@ function Unquote-ArgString([object]$rawVal) {
   return $s
 }
 
+function Normalize-McpServerName([object]$name) {
+  $n = (Unquote-ArgString $name).ToLowerInvariant()
+  if ($n -match '(?:^|_)graphify$') { return 'graphify' }
+  if ($n -match '(?:^|_)serena$') { return 'serena' }
+  return $n
+}
+
 function Parse-JsonIfString([object]$rawVal) {
   if ($null -eq $rawVal) {
     return $null
@@ -90,7 +103,7 @@ function Normalize-RepoRelPath([string]$rawPath, [string]$repoRoot) {
 }
 
 $stdinReader = New-Object System.IO.StreamReader([Console]::OpenStandardInput(), [System.Text.Encoding]::UTF8)
-$raw = $stdinReader.ReadToEnd()
+$raw = if ($RefreshGraphify) { '{"tool_name":"mcp__graphify__query_graph"}' } else { $stdinReader.ReadToEnd() }
 if ([string]::IsNullOrWhiteSpace($raw)) {
   Write-GuardDecision (Resolve-EffectiveProvider $null $Provider) 'allow'
 }
@@ -104,11 +117,15 @@ try {
 $effProvider = Resolve-EffectiveProvider $payload $Provider
 $root = (Resolve-Path -LiteralPath $Root).Path
 $fpHelper = Join-Path $root "scripts\tooling\compute-fingerprints.ps1"
+if (-not (Test-Path -LiteralPath $fpHelper -PathType Leaf)) {
+  $fpHelper = Join-Path $PSScriptRoot "..\..\scripts\tooling\compute-fingerprints.ps1"
+}
+$fingerprintHelperFailed = $false
 if (Test-Path -LiteralPath $fpHelper -PathType Leaf) {
   try {
     . $fpHelper
   } catch {
-    Write-GuardDecision $effProvider 'allow'
+    $fingerprintHelperFailed = $true
   }
 }
 
@@ -133,7 +150,7 @@ $mcpTool = ""
 $mcpArgs = $null
 if ($toolName -eq 'call_mcp_tool' -and $null -ne $argsObj) {
   if ($argsObj.PSObject.Properties['ServerName']) {
-    $mcpServer = (Unquote-ArgString $argsObj.ServerName).ToLowerInvariant()
+    $mcpServer = Normalize-McpServerName $argsObj.ServerName
   }
   if ($argsObj.PSObject.Properties['ToolName']) {
     $mcpTool = Unquote-ArgString $argsObj.ToolName
@@ -141,8 +158,8 @@ if ($toolName -eq 'call_mcp_tool' -and $null -ne $argsObj) {
   if ($argsObj.PSObject.Properties['Arguments']) {
     $mcpArgs = Parse-JsonIfString $argsObj.Arguments
   }
-} elseif ($toolName -match '^mcp__([^_]+)__(.+)$') {
-  $mcpServer = $Matches[1].ToLowerInvariant()
+} elseif ($toolName -match '^mcp__(.+?)__(.+)$') {
+  $mcpServer = Normalize-McpServerName $Matches[1]
   $mcpTool = $Matches[2]
   $mcpArgs = $argsObj
 }
@@ -159,7 +176,7 @@ if ($null -ne $argsObj) {
 
 # 1. Shell safety rules and commit/push verify-stamp gate.
 if (-not [string]::IsNullOrWhiteSpace($cmd)) {
-  $gitCmdPrefix = '(?:^|[;&|]\s*)git(?:\s+(?:-[Cc]\s+(?:"[^"]+"|''[^'']+''|\S+)|--[a-z0-9-]+(?:=\S+)?|-[a-zA-Z]))*\s+'
+  $gitCmdPrefix = '(?m)(?:^|[;&|\r\n])\s*&?\s*git(?:\.exe)?(?:\s+(?:-[Cc]\s+(?:"[^"]+"|''[^'']+''|\S+)|--[a-z0-9-]+(?:=\S+)?|-[a-zA-Z]))*\s+'
 
   $blockedRules = @(
     @{ Pattern = "${gitCmdPrefix}push\b[^\r\n]*(\s--force(\s|$)|\s-f(\s|$)|\s--force-with-lease(\s|$))"; Reason = 'Blocked force-push to preserve pushed Git history.' },
@@ -225,9 +242,79 @@ if (-not [string]::IsNullOrWhiteSpace($cmd)) {
   }
 }
 
+# 1b. Script-enforced model routing for Antigravity, Claude, and Codex subagents / swarm.
+$highStakesPersonas = @(
+  'security-auditor', 'code-reviewer', 'test-engineer',
+  'egm-design', 'egm-implementation-readiness', 'egm-codebase-details',
+  'egm-zoom-out', 'egm-synthesizer'
+)
+if ($toolName -in @('invoke_subagent', 'Agent', 'Task', 'spawn_agent', 'collaboration.spawn_agent') -and $null -ne $argsObj) {
+  $subType = ""
+  foreach ($tProp in @('TypeName', 'subagent_type', 'agent_type', 'name')) {
+    if ($argsObj.PSObject.Properties[$tProp] -and (-not [string]::IsNullOrWhiteSpace([string]$argsObj.$tProp))) {
+      $subType = (Unquote-ArgString $argsObj.$tProp).ToLowerInvariant()
+      break
+    }
+  }
+  $subModel = ""
+  foreach ($mProp in @('Model', 'model')) {
+    if ($argsObj.PSObject.Properties[$mProp] -and (-not [string]::IsNullOrWhiteSpace([string]$argsObj.$mProp))) {
+      $subModel = (Unquote-ArgString $argsObj.$mProp).ToLowerInvariant()
+      break
+    }
+  }
+  $subEffort = if ($argsObj.PSObject.Properties['reasoning_effort'] -and (-not [string]::IsNullOrWhiteSpace([string]$argsObj.reasoning_effort))) {
+    (Unquote-ArgString $argsObj.reasoning_effort).ToLowerInvariant()
+  } else { "" }
+  $normSubType = $subType -replace '^[^:]+:', ''
+  $weakModelHit = $subModel -match '(?i)(^|[-_])(flash|flash_lite|haiku|mini|nano|low)($|[-_])'
+  $weakEffortHit = $subEffort -eq 'low'
+  if (($normSubType -in $highStakesPersonas) -and ($weakModelHit -or $weakEffortHit)) {
+    $badTier = if ($weakEffortHit -and (-not $weakModelHit)) { "reasoning_effort=$subEffort" } else { $subModel }
+    Write-GuardDecision $effProvider 'deny' "Blocked routing high-stakes persona '$subType' to '$badTier': use 'pro'/'inherit' or a high-tier model."
+  }
+} elseif ($toolName -eq 'swarm' -and $null -ne $argsObj) {
+  $swAction = if ($argsObj.PSObject.Properties['action']) { (Unquote-ArgString $argsObj.action).ToLowerInvariant() } else { "" }
+  $swModel = if ($argsObj.PSObject.Properties['model']) { (Unquote-ArgString $argsObj.model).Trim() } else { "" }
+  $swName = if ($argsObj.PSObject.Properties['name']) { Unquote-ArgString $argsObj.name } else { "" }
+  $swBrief = if ($argsObj.PSObject.Properties['brief']) { Unquote-ArgString $argsObj.brief } else { "" }
+  $isHighStakesSwarm = ($swName -match '(?i)(verif|review|audit|secur|architect)') -or
+                       ($swBrief -match '(?i)\b(verif|review|audit|secur|architect)')
+  if ($swAction -in @('add', 'model') -and (-not [string]::IsNullOrWhiteSpace($swModel))) {
+    $approvedSwarmPattern = '^(?i)(gemini-4-(neon|carbon|hydrogen)-(low|medium|high|xhigh)|claude-(opus|sonnet)-5-5-(low|medium|high))$'
+    if ($swModel -notmatch $approvedSwarmPattern) {
+      Write-GuardDecision $effProvider 'deny' "Blocked unsupported swarm model '$swModel': use approved Gemini 4 or Claude 5.5 models."
+    }
+    if ($isHighStakesSwarm -and ($swModel -match '(?i)(-low$|^gemini-4-hydrogen-)')) {
+      Write-GuardDecision $effProvider 'deny' "Blocked weak model '$swModel' for verification/security/review swarm worker: use gemini-4-neon-high/xhigh, gemini-4-carbon-high, or claude-opus-5-5-high."
+    }
+  } elseif ($swAction -eq 'add' -and [string]::IsNullOrWhiteSpace($swModel) -and $isHighStakesSwarm) {
+    $inheritedModel = ""
+    foreach ($mp in @('model', 'currentModel', 'sessionModel')) {
+      if ($payload.PSObject.Properties[$mp] -and (-not [string]::IsNullOrWhiteSpace([string]$payload.$mp))) {
+        $inheritedModel = ([string]$payload.$mp).Trim()
+        break
+      }
+    }
+    if ((-not [string]::IsNullOrWhiteSpace($inheritedModel)) -and ($inheritedModel -match '(?i)(-low$|^gemini-4-hydrogen-|(^|[-_])(flash|flash_lite|haiku|mini|nano)($|[-_]))')) {
+      Write-GuardDecision $effProvider 'deny' "Blocked weak model (inherited '$inheritedModel') for verification/security/review swarm worker: explicitly pass gemini-4-neon-medium/high, gemini-4-carbon-high, or claude-opus-5-5-high."
+    }
+  }
+}
+
 # 2. 0-token Graphify freshness check and concurrency-safe automatic AST rebuild before any Graphify query.
-$isGraphifyQuery = ($mcpServer -eq 'graphify') -or
-  ((-not [string]::IsNullOrWhiteSpace($cmd)) -and ($cmd -match '(?:^|[;&|]\s*)(?:python\S*\s+-m\s+)?graphify\s+(query|path|explain)\b'))
+$executablePattern = '(?:"(?:[^"\r\n]*[/\\])?{0}"|''(?:[^''\r\n]*[/\\])?{0}''|(?:[^\s"'';&|]*[/\\])?{0})'
+$graphifyExecutable = $executablePattern -f 'graphify(?:\.exe)?'
+$pythonExecutable = $executablePattern -f 'python(?:[0-9.]+)?(?:\.exe)?'
+$graphifyShellQuery = '(?:^|[;&|\r\n])\s*&?\s*(?:{0}|{1}\s+-m\s+graphify)\s+(?:query|path|explain)\b' -f $graphifyExecutable, $pythonExecutable
+$isGraphifyQuery = ($mcpServer -eq 'graphify') -or ($cmd -match $graphifyShellQuery)
+
+if ($fingerprintHelperFailed) {
+  if ($isGraphifyQuery) {
+    Write-GuardDecision $effProvider 'deny' 'Blocked Graphify query: the fingerprint helper could not be loaded.'
+  }
+  Write-GuardDecision $effProvider 'allow'
+}
 
 if ($isGraphifyQuery) {
   if ($payload.PSObject.Properties['testGraphifyCheck'] -and $null -ne $payload.testGraphifyCheck) {
@@ -241,93 +328,153 @@ if ($isGraphifyQuery) {
   $graphOut = Join-Path $root "graphify-out"
   $pyMarker = Join-Path $graphOut ".graphify_python"
   $graphJson = Join-Path $graphOut "graph.json"
-  if ((Test-Path -LiteralPath $pyMarker -PathType Leaf) -and (Test-Path -LiteralPath $graphJson -PathType Leaf)) {
+  if (-not (Test-Path -LiteralPath $graphJson -PathType Leaf)) {
+    Write-GuardDecision $effProvider 'deny' 'Blocked Graphify query: graph.json is missing. Initialize the local graph and retry.'
+  }
+  if (-not (Test-Path -LiteralPath $pyMarker -PathType Leaf)) {
+    Write-GuardDecision $effProvider 'deny' 'Blocked Graphify query: the local Graphify Python marker is missing.'
+  }
+  try {
     $graphPy = ([System.IO.File]::ReadAllText($pyMarker)).Trim()
-    if (Test-Path -LiteralPath $graphPy -PathType Leaf) {
-      $lockFile = Join-Path $graphOut ".printwork-ast.lock"
-      $lockHandle = $null
-      for ($attempt = 0; $attempt -lt 120; $attempt++) {
+    if ([string]::IsNullOrWhiteSpace($graphPy) -or -not (Test-Path -LiteralPath $graphPy -PathType Leaf)) {
+      Write-GuardDecision $effProvider 'deny' 'Blocked Graphify query: the local Graphify Python executable is unavailable.'
+    }
+    $lockFile = Join-Path $graphOut ".printwork-ast.lock"
+    $lockHandle = $null
+    for ($attempt = 0; $attempt -lt 20; $attempt++) {
+      try {
+        $lockHandle = [System.IO.File]::Open($lockFile, [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
+        break
+      } catch {
+        Start-Sleep -Milliseconds 150
+      }
+    }
+    if ($null -eq $lockHandle) {
+      Write-GuardDecision $effProvider 'deny' 'Blocked Graphify query: could not acquire the local AST lock. Retry after the current refresh finishes.'
+    }
+
+    try {
+      $head = (& git --literal-pathspecs -C $root rev-parse HEAD 2>$null | Out-String).Trim()
+      if ($LASTEXITCODE -ne 0 -or $head -notmatch '^(?:[a-f0-9]{40}|[a-f0-9]{64})$') {
+        Write-GuardDecision $effProvider 'deny' 'Blocked Graphify query: Git HEAD could not be verified.'
+      }
+      $codeFp = Get-PrintWorkCodeAstFingerprint $root
+      if ($codeFp -notmatch '^[a-f0-9]{64}$') {
+        Write-GuardDecision $effProvider 'deny' 'Blocked Graphify query: the AST source fingerprint could not be verified.'
+      }
+      $graphHash = (Get-FileHash -LiteralPath $graphJson -Algorithm SHA256).Hash
+      $astStampFile = Join-Path $graphOut ".printwork-ast-stamp.json"
+      $needsAstUpdate = $true
+      $needsCommitSync = $true
+
+      if (Test-Path -LiteralPath $astStampFile -PathType Leaf) {
         try {
-          $lockHandle = [System.IO.File]::Open($lockFile, [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
-          break
+          $astStamp = Get-Content -LiteralPath $astStampFile -Raw | ConvertFrom-Json
+          if ([string]$astStamp.codeAstFingerprint -eq $codeFp -and
+              $astStamp.PSObject.Properties['graphSha256'] -and [string]$astStamp.graphSha256 -eq $graphHash) {
+            $needsAstUpdate = $false
+          }
+          if ((-not $needsAstUpdate) -and ([string]$astStamp.head -eq $head)) {
+            $needsCommitSync = $false
+          }
         } catch {
-          Start-Sleep -Milliseconds 150
+          $needsAstUpdate = $true
+          $needsCommitSync = $true
         }
       }
 
-      try {
-        $head = (& git --literal-pathspecs -C $root rev-parse HEAD 2>$null | Out-String).Trim()
-        $codeFp = Get-PrintWorkCodeAstFingerprint $root
-        $astStampFile = Join-Path $graphOut ".printwork-ast-stamp.json"
-        $needsAstUpdate = $true
-        $needsCommitSync = $true
-
-        if (Test-Path -LiteralPath $astStampFile -PathType Leaf) {
-          try {
-            $astStamp = Get-Content -LiteralPath $astStampFile -Raw | ConvertFrom-Json
-            if ([string]$astStamp.codeAstFingerprint -eq $codeFp) {
-              $needsAstUpdate = $false
-            }
-            if ((-not $needsAstUpdate) -and ([string]$astStamp.head -eq $head)) {
-              $needsCommitSync = $false
-            }
-          } catch {
-            $needsAstUpdate = $true
-            $needsCommitSync = $true
-          }
+      if (($needsAstUpdate -or $needsCommitSync) -and -not $RefreshGraphify) {
+        # Give the worker its own streams so the hook host can finish reading
+        # our reply while the worker still holds the AST lock.
+        $start = [Diagnostics.ProcessStartInfo]::new((Get-Process -Id $PID).Path)
+        $start.WorkingDirectory = $root
+        $windows = [Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT
+        $start.UseShellExecute = $windows
+        if ($windows) {
+          $start.WindowStyle = [Diagnostics.ProcessWindowStyle]::Hidden
+        } else {
+          $start.RedirectStandardInput = $true
+          $start.RedirectStandardOutput = $true
+          $start.RedirectStandardError = $true
         }
-
-        if ($needsAstUpdate) {
-          Push-Location -LiteralPath $root
-          try {
-            & $graphPy -m graphify update . --force *> $null
-            if ($LASTEXITCODE -ne 0) {
-              Write-GuardDecision $effProvider 'deny' "Blocked stale Graphify query: 0-token AST rebuild ('graphify update . --force') failed with exit code $LASTEXITCODE."
-            }
-          } finally {
-            Pop-Location
-          }
+        $workerArgs = if ($windows) {
+          @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $PSCommandPath, '-Root', $root, '-Provider', $effProvider, '-RefreshGraphify')
+        } else {
+          @('-NoProfile', '-File', $PSCommandPath, '-Root', $root, '-Provider', $effProvider, '-RefreshGraphify')
         }
+        foreach ($argument in $workerArgs) {
+          $start.ArgumentList.Add($argument)
+        }
+        $worker = [Diagnostics.Process]::Start($start)
+        try {
+          if (-not $windows) { $worker.StandardInput.Close() }
+        } finally {
+          $worker.Dispose()
+        }
+        Write-GuardDecision $effProvider 'deny' 'Blocked Graphify query: the local graph is stale. A background refresh was started. Retry when it finishes.'
+      }
 
-        if ($needsAstUpdate -or $needsCommitSync) {
-          if (-not [string]::IsNullOrWhiteSpace($head)) {
-            $syncScript = @'
-import json, os, sys
+      if ($needsAstUpdate) {
+        Push-Location -LiteralPath $root
+        try {
+          & $graphPy -m graphify update . --force *> $null
+          if ($LASTEXITCODE -ne 0) {
+            Write-GuardDecision $effProvider 'deny' "Blocked stale Graphify query: 0-token AST rebuild ('graphify update . --force') failed with exit code $LASTEXITCODE."
+          }
+        } finally {
+          Pop-Location
+        }
+      }
+
+      if ($needsAstUpdate -or $needsCommitSync) {
+        $syncScript = @'
+import hashlib, json, os, sys
 from pathlib import Path
 gp = Path(sys.argv[1])
 head = sys.argv[2]
 pid = sys.argv[3]
-data = json.loads(gp.read_text(encoding="utf-8"))
+raw = gp.read_bytes()
+data = json.loads(raw)
 if data.get("built_at_commit") != head:
     data["built_at_commit"] = head
     tmp = gp.with_suffix(f".json.{pid}.pwtmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    raw = json.dumps(data, ensure_ascii=False).encode("utf-8")
+    tmp.write_bytes(raw)
     os.replace(tmp, gp)
+print(hashlib.sha256(raw).hexdigest())
 '@
-            $syncScript | & $graphPy - $graphJson $head "$PID" *> $null
-            if ($LASTEXITCODE -ne 0) {
-              Write-GuardDecision $effProvider 'deny' "Blocked Graphify query: failed to synchronize built_at_commit metadata."
-            }
+        $validatedGraphHash = ($syncScript | & $graphPy - $graphJson $head "$PID" 2>$null | Out-String).Trim()
+        if ($LASTEXITCODE -ne 0 -or $validatedGraphHash -notmatch '^[a-f0-9]{64}$') {
+            Write-GuardDecision $effProvider 'deny' "Blocked Graphify query: failed to synchronize built_at_commit metadata."
           }
-          $stampTmp = "${astStampFile}.$PID.tmp"
-          $stampJson = @{
-            head               = $head
-            codeAstFingerprint = $codeFp
-            updatedUtc         = [DateTime]::UtcNow.ToString("o")
-          } | ConvertTo-Json -Compress
-          [System.IO.File]::WriteAllText($stampTmp, $stampJson, (New-Object System.Text.UTF8Encoding($false)))
-          if (Test-Path -LiteralPath $astStampFile -PathType Leaf) {
-            [System.IO.File]::Replace($stampTmp, $astStampFile, [NullString]::Value)
-          } else {
-            [System.IO.File]::Move($stampTmp, $astStampFile)
-          }
+        $currentHead = (& git --literal-pathspecs -C $root rev-parse HEAD 2>$null | Out-String).Trim()
+        if ($LASTEXITCODE -ne 0 -or $currentHead -ne $head -or (Get-PrintWorkCodeAstFingerprint $root) -ne $codeFp) {
+          Write-GuardDecision $effProvider 'deny' 'Blocked Graphify query: source or HEAD changed during the refresh. Retry.'
         }
-      } finally {
-        if ($null -ne $lockHandle) {
-          $lockHandle.Dispose()
+        if ((Get-FileHash -LiteralPath $graphJson -Algorithm SHA256).Hash -ne $validatedGraphHash) {
+          Write-GuardDecision $effProvider 'deny' 'Blocked Graphify query: graph.json changed during verification. Retry.'
+        }
+        $stampTmp = "${astStampFile}.$PID.tmp"
+        $stampJson = @{
+          head               = $head
+          codeAstFingerprint = $codeFp
+          graphSha256        = $validatedGraphHash
+          updatedUtc         = [DateTime]::UtcNow.ToString("o")
+        } | ConvertTo-Json -Compress
+        [System.IO.File]::WriteAllText($stampTmp, $stampJson, (New-Object System.Text.UTF8Encoding($false)))
+        if (Test-Path -LiteralPath $astStampFile -PathType Leaf) {
+          [System.IO.File]::Replace($stampTmp, $astStampFile, [NullString]::Value)
+        } else {
+          [System.IO.File]::Move($stampTmp, $astStampFile)
         }
       }
+    } finally {
+      if ($null -ne $lockHandle) {
+        $lockHandle.Dispose()
+      }
     }
+  } catch {
+    Write-GuardDecision $effProvider 'deny' 'Blocked Graphify query: the local graph could not be verified or refreshed.'
   }
 }
 
@@ -363,7 +510,7 @@ if ($toolName -in @('edit_file', 'write_file', 'Edit', 'Write', 'MultiEdit')) {
     $rel = Normalize-RepoRelPath $m.Groups[1].Value $root
     if ($rel) { $editTargets.Add($rel) }
   }
-} elseif ($mcpServer -eq 'serena' -and $mcpTool -in @('replace_in_files', 'replace_symbol_body', 'insert_after_symbol', 'insert_before_symbol', 'rename_symbol', 'safe_delete_symbol')) {
+} elseif ($mcpServer -eq 'serena' -and $mcpTool -in @('replace_content', 'replace_in_files', 'replace_symbol_body', 'insert_after_symbol', 'insert_before_symbol', 'rename_symbol', 'safe_delete_symbol')) {
   $isSerenaEdit = $true
   $isDryRun = ($null -ne $mcpArgs) -and $mcpArgs.PSObject.Properties['dry_run'] -and ([bool]$mcpArgs.dry_run -eq $true)
   $serenaRel = ""
@@ -389,7 +536,44 @@ if ($toolName -in @('edit_file', 'write_file', 'Edit', 'Write', 'MultiEdit')) {
   }
 }
 
-if ($editTargets.Count -gt 0) {
+$isCodeRead = $false
+$isCodeGrep = $false
+$isNarrowRead = $false
+$readRel = ""
+if ($toolName -in @('read_file', 'Read') -and $null -ne $argsObj) {
+  foreach ($rProp in @('Path', 'file_path', 'path')) {
+    if ($argsObj.PSObject.Properties[$rProp]) {
+      $readRel = Normalize-RepoRelPath (Unquote-ArgString $argsObj.$rProp) $root
+      break
+    }
+  }
+  if ($readRel -match '^(server/(src|tests)|crates|client/(src|tests))/.*\.(rs|cs)$' -and
+      $readRel -notmatch '\.Designer\.cs$' -and $readRel -notmatch '(^|/)\.dev/') {
+    $isCodeRead = $true
+    if ($argsObj.PSObject.Properties['StartLine'] -and $argsObj.PSObject.Properties['EndLine'] -and
+        $null -ne $argsObj.StartLine -and $null -ne $argsObj.EndLine) {
+      try {
+        $span = [int]$argsObj.EndLine - [int]$argsObj.StartLine + 1
+        if ($span -ge 1 -and $span -le 120) { $isNarrowRead = $true }
+      } catch {}
+    } elseif ($argsObj.PSObject.Properties['limit'] -and $null -ne $argsObj.limit) {
+      try {
+        if ([int]$argsObj.limit -ge 1 -and [int]$argsObj.limit -le 120) { $isNarrowRead = $true }
+      } catch {}
+    }
+  }
+} elseif ($toolName -eq 'Grep' -and $null -ne $argsObj) {
+  $grepRel = ""
+  if ($argsObj.PSObject.Properties['path'] -and $null -ne $argsObj.path) {
+    $grepRel = Normalize-RepoRelPath (Unquote-ArgString $argsObj.path) $root
+  }
+  if ([string]::IsNullOrWhiteSpace($grepRel) -or
+      $grepRel -match '^(server/(src|tests)|crates|client/(src|tests)|server|crates|client)(/|$)') {
+    $isCodeGrep = $true
+  }
+}
+
+if ($editTargets.Count -gt 0 -or $isCodeRead -or $isCodeGrep) {
   $txPath = ""
   foreach ($txProp in @('transcriptPath', 'transcript_path')) {
     if ($payload.PSObject.Properties[$txProp] -and $null -ne $payload.$txProp) {
@@ -403,31 +587,55 @@ if ($editTargets.Count -gt 0) {
   $graphifyErrored = $false
   $serenaErrored = $false
   $sessionProductEdits = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+  $priorCodeReads = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
 
   if (-not (Get-Command Read-PrintWorkNormalizedTranscript -ErrorAction SilentlyContinue)) {
     Write-GuardDecision $effProvider 'allow'
   }
   $normEntries = Read-PrintWorkNormalizedTranscript -TranscriptPath $txPath
   $lastMcpServerCalled = ""
+  $pendingGraphify = $false
+  $pendingSerena = $false
+  $pendingCodeReads = New-Object 'System.Collections.Generic.List[string]'
   foreach ($rec in $normEntries) {
-    if ([bool]$rec.IsError) {
-      if ($lastMcpServerCalled -eq 'serena') { $serenaErrored = $true }
-      elseif ($lastMcpServerCalled -eq 'graphify') { $graphifyErrored = $true }
+    $isDenial = $rec.PSObject.Properties['IsHookDenial'] -and [bool]$rec.IsHookDenial
+    if ($rec.Role -eq 'tool_result') {
+      if ($isDenial) {
+        $pendingGraphify = $false
+        $pendingSerena = $false
+        $pendingCodeReads.Clear()
+      } else {
+        if ($pendingGraphify) { $usedGraphify = $true; $pendingGraphify = $false }
+        if ($pendingSerena) { $usedSerena = $true; $pendingSerena = $false }
+        foreach ($pcr in $pendingCodeReads) { [void]$priorCodeReads.Add($pcr) }
+        $pendingCodeReads.Clear()
+        if ([bool]$rec.IsError) {
+          if ($lastMcpServerCalled -eq 'serena') { $serenaErrored = $true }
+          elseif ($lastMcpServerCalled -eq 'graphify') { $graphifyErrored = $true }
+        }
+      }
+      $lastMcpServerCalled = ""
+      continue
     }
+    if ($pendingGraphify) { $usedGraphify = $true; $pendingGraphify = $false }
+    if ($pendingSerena) { $usedSerena = $true; $pendingSerena = $false }
+    foreach ($pcr in $pendingCodeReads) { [void]$priorCodeReads.Add($pcr) }
+    $pendingCodeReads.Clear()
+    $entryHadMcp = $false
     foreach ($tc in @($rec.ToolCalls)) {
       if ($null -eq $tc -or -not $tc.Name) { continue }
       $tcName = [string]$tc.Name
       $tcArgs = $tc.Args
-      $lastMcpServerCalled = ""
 
       if ($tcName -eq 'call_mcp_tool' -and $null -ne $tcArgs -and $tcArgs.PSObject.Properties['ServerName']) {
-        $srv = (Unquote-ArgString $tcArgs.ServerName).ToLowerInvariant()
+        $srv = Normalize-McpServerName $tcArgs.ServerName
         $lastMcpServerCalled = $srv
-        if ($srv -eq 'graphify') { $usedGraphify = $true }
+        $entryHadMcp = $true
+        if ($srv -eq 'graphify') { $pendingGraphify = $true }
         if ($srv -eq 'serena') {
-          $usedSerena = $true
+          $pendingSerena = $true
           $sTool = if ($tcArgs.PSObject.Properties['ToolName']) { Unquote-ArgString $tcArgs.ToolName } else { "" }
-          if ($sTool -in @('replace_in_files', 'replace_symbol_body', 'insert_after_symbol', 'insert_before_symbol', 'rename_symbol', 'safe_delete_symbol') -and $tcArgs.PSObject.Properties['Arguments']) {
+          if ($sTool -in @('replace_content', 'replace_in_files', 'replace_symbol_body', 'insert_after_symbol', 'insert_before_symbol', 'rename_symbol', 'safe_delete_symbol') -and $tcArgs.PSObject.Properties['Arguments']) {
             $sArgObj = Parse-JsonIfString $tcArgs.Arguments
             if ($null -ne $sArgObj -and $sArgObj.PSObject.Properties['relative_path']) {
               $er = Normalize-RepoRelPath ([string]$sArgObj.relative_path) $root
@@ -437,20 +645,38 @@ if ($editTargets.Count -gt 0) {
             }
           }
         }
-      } elseif ($tcName -match '^mcp__graphify__') {
-        $lastMcpServerCalled = 'graphify'
-        $usedGraphify = $true
-      } elseif ($tcName -match '^mcp__serena__(.+)$') {
-        $lastMcpServerCalled = 'serena'
-        $usedSerena = $true
-        $sTool = $Matches[1]
-        if ($sTool -in @('replace_in_files', 'replace_symbol_body', 'insert_after_symbol', 'insert_before_symbol', 'rename_symbol', 'safe_delete_symbol') -and $null -ne $tcArgs) {
-          foreach ($sp in @('relative_path', 'RelativePath', 'path')) {
-            if ($tcArgs.PSObject.Properties[$sp]) {
-              $er = Normalize-RepoRelPath ([string]$tcArgs.$sp) $root
-              if ($er -match '^(server/(src|tests|migrations)|crates/|client/(src|tests)/)') {
-                [void]$sessionProductEdits.Add($er)
+      } elseif ($tcName -match '^mcp__(.+?)__(.+)$') {
+        $normSrv = Normalize-McpServerName $Matches[1]
+        $sTool = $Matches[2]
+        if ($normSrv -eq 'graphify') {
+          $lastMcpServerCalled = 'graphify'
+          $entryHadMcp = $true
+          $pendingGraphify = $true
+        } elseif ($normSrv -eq 'serena') {
+          $lastMcpServerCalled = 'serena'
+          $entryHadMcp = $true
+          $pendingSerena = $true
+          if ($sTool -in @('replace_content', 'replace_in_files', 'replace_symbol_body', 'insert_after_symbol', 'insert_before_symbol', 'rename_symbol', 'safe_delete_symbol') -and $null -ne $tcArgs) {
+            foreach ($sp in @('relative_path', 'RelativePath', 'path')) {
+              if ($tcArgs.PSObject.Properties[$sp]) {
+                $er = Normalize-RepoRelPath ([string]$tcArgs.$sp) $root
+                if ($er -match '^(server/(src|tests|migrations)|crates/|client/(src|tests)/)') {
+                  [void]$sessionProductEdits.Add($er)
+                }
               }
+            }
+          }
+        }
+      } elseif ($tcName -in @('read_file', 'Read') -and $null -ne $tcArgs) {
+        if (-not $isDenial) {
+          foreach ($rp in @('Path', 'file_path', 'path')) {
+            if ($tcArgs.PSObject.Properties[$rp]) {
+              $rr = Normalize-RepoRelPath ([string]$tcArgs.$rp) $root
+              if ($rr -match '^(server/(src|tests)|crates|client/(src|tests))/.*\.(rs|cs)$' -and
+                  $rr -notmatch '\.Designer\.cs$' -and $rr -notmatch '(^|/)\.dev/') {
+                $pendingCodeReads.Add($rr)
+              }
+              break
             }
           }
         }
@@ -470,6 +696,73 @@ if ($editTargets.Count -gt 0) {
           if ($er -match '^(server/(src|tests|migrations)|crates/|client/(src|tests)/)') {
             [void]$sessionProductEdits.Add($er)
           }
+        }
+      }
+    }
+    if ($isDenial) {
+      $pendingGraphify = $false
+      $pendingSerena = $false
+      $pendingCodeReads.Clear()
+      $lastMcpServerCalled = ""
+    } elseif ([bool]$rec.IsError) {
+      if ($lastMcpServerCalled -eq 'serena') { $serenaErrored = $true }
+      elseif ($lastMcpServerCalled -eq 'graphify') { $graphifyErrored = $true }
+    }
+    if (-not $entryHadMcp -and @($rec.ToolCalls).Count -gt 0) {
+      $lastMcpServerCalled = ""
+    }
+  }
+  if ($pendingGraphify) { $usedGraphify = $true }
+  if ($pendingSerena) { $usedSerena = $true }
+  foreach ($pcr in $pendingCodeReads) { [void]$priorCodeReads.Add($pcr) }
+
+  # 3.0 Graphify + Serena enforcement before reading or grepping Rust (.rs) / C# (.cs) code.
+  if (($isCodeRead -or $isCodeGrep) -and ($env:GITHUB_ACTIONS -ne 'true')) {
+    $hasLocalGraphifyR = (Test-Path -LiteralPath (Join-Path $root 'graphify-out\graph.json') -PathType Leaf) -and
+                         (Test-Path -LiteralPath (Join-Path $root 'graphify-out\.graphify_python') -PathType Leaf)
+    $hasLocalSerenaR = Test-Path -LiteralPath (Join-Path $root '.serena\project.yml') -PathType Leaf
+    $hasTranscriptR = (-not [string]::IsNullOrWhiteSpace($txPath)) -and (Test-Path -LiteralPath $txPath -PathType Leaf)
+
+    if ($payload.PSObject.Properties['testMcpSurvey'] -and $null -ne $payload.testMcpSurvey) {
+      $ms = $payload.testMcpSurvey
+      $hasTranscriptR = $true
+      $hasLocalGraphifyR = [bool]$ms.localGraphify
+      $hasLocalSerenaR = [bool]$ms.localSerena
+      $usedGraphify = [bool]$ms.usedGraphify
+      $usedSerena = [bool]$ms.usedSerena
+      $graphifyErrored = if ($ms.PSObject.Properties['graphifyErrored']) { [bool]$ms.graphifyErrored } else { $false }
+      $serenaErrored = if ($ms.PSObject.Properties['serenaErrored']) { [bool]$ms.serenaErrored } else { $false }
+      if ($ms.PSObject.Properties['priorCodeReads'] -and $null -ne $ms.priorCodeReads) {
+        foreach ($pr in @($ms.priorCodeReads)) { [void]$priorCodeReads.Add([string]$pr) }
+      }
+    }
+
+    if ($hasTranscriptR -and
+        (($hasLocalGraphifyR -and (-not $graphifyErrored)) -or ($hasLocalSerenaR -and (-not $serenaErrored))) -and
+        (-not $usedGraphify) -and (-not $usedSerena)) {
+      if ($isCodeGrep) {
+        Write-GuardDecision $effProvider 'deny' "Blocked broad code grep on Rust/C#: query Graphify (query_graph/affected) or Serena (get_symbols_overview/find_symbol/search_for_pattern) first."
+      }
+      if ($isCodeRead) {
+        $effectiveNarrow = $isNarrowRead
+        if (-not $effectiveNarrow) {
+          $diskReadPath = Join-Path $root ($readRel -replace '/', '\')
+          if (Test-Path -LiteralPath $diskReadPath -PathType Leaf) {
+            try {
+              $lineCount = 0
+              foreach ($_ln in [System.IO.File]::ReadLines($diskReadPath)) {
+                $lineCount++
+                if ($lineCount -gt 120) { break }
+              }
+              if ($lineCount -le 120) { $effectiveNarrow = $true }
+            } catch {}
+          }
+        }
+        if (-not $effectiveNarrow) {
+          Write-GuardDecision $effProvider 'deny' "Blocked full-file raw read of Rust/C# file '$readRel': query Graphify or Serena (get_symbols_overview/find_symbol) first, or pass a narrow line range <= 120 lines."
+        }
+        if ((-not $priorCodeReads.Contains($readRel)) -and $priorCodeReads.Count -ge 2) {
+          Write-GuardDecision $effProvider 'deny' "Blocked reading >= 3 Rust/C# files ('$readRel') before surveying with Graphify or Serena."
         }
       }
     }
@@ -530,7 +823,7 @@ if ($editTargets.Count -gt 0) {
       }
     }
     if ($sessId) {
-      $provPrefix = if ($effProvider -eq 'gemini') { 'gemini' } elseif ($Provider -eq 'claude') { 'claude' } else { 'codex' }
+      $provPrefix = if ($effProvider -eq 'gemini') { 'gemini' } elseif ($effProvider -eq 'claude') { 'claude' } else { 'codex' }
       $sessionAgent = "${provPrefix}:${sessId}"
     }
   }
@@ -568,20 +861,23 @@ if ($editTargets.Count -gt 0) {
         } catch {
           continue
         }
-        if ([string]$cp.state -cne 'working') { continue }
-        if ($sessionAgent -and ([string]$cp.agent -cne $sessionAgent)) { continue }
+        $cpState = if ($cp.PSObject.Properties['state'] -and $cp.state) { [string]$cp.state } else { "" }
+        $cpAgent = if ($cp.PSObject.Properties['agent'] -and $cp.agent) { [string]$cp.agent } else { "" }
+        if ($cpState -cne 'working') { continue }
+        if ($sessionAgent -and ($cpAgent -cne $sessionAgent)) { continue }
 
         $ts = if ($cp.PSObject.Properties['task_source'] -and $cp.task_source) { [string]$cp.task_source } else { "" }
         $ds = if ($cp.PSObject.Properties['design_spec'] -and $cp.design_spec) { ([string]$cp.design_spec).Replace('\', '/').Trim() } else { "" }
         $ap = if ($cp.PSObject.Properties['approval'] -and $cp.approval) { ([string]$cp.approval).Trim() } else { "" }
 
-        if ($ts -cnotmatch '^(notion:[A-Za-z0-9-]{8,64}:doing:[A-Za-z0-9._@-]{2,64}|owner_direct(:[^\r\n]{1,200})?)$') { continue }
+        if ($ts -cnotmatch '^(gh:[1-9][0-9]*:doing:[A-Za-z0-9._@-]{2,64}|notion:[A-Za-z0-9-]{8,64}:doing:[A-Za-z0-9._@-]{2,64}|owner_direct(:[^\r\n]{1,200})?)$') { continue }
         if (-not $ds) { continue }
         if ($hasSitemap -and (-not $approvedSpecs.Contains($ds))) { continue }
         if ($ap.Length -lt 8) { continue }
 
         $cpPaths = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
-        foreach ($p in @($cp.paths)) { [void]$cpPaths.Add((Normalize-RepoRelPath ([string]$p) $checkRoot)) }
+        $rawPaths = if ($cp.PSObject.Properties['paths'] -and $cp.paths) { @($cp.paths) } else { @() }
+        foreach ($p in $rawPaths) { [void]$cpPaths.Add((Normalize-RepoRelPath ([string]$p) $checkRoot)) }
 
         $coversRequired = $true
         foreach ($rt in $requiredCpTargets) {
@@ -599,7 +895,7 @@ if ($editTargets.Count -gt 0) {
 
     if (-not $validCheckpoint) {
       $zoneDesc = if ($touchedZones.Count -gt 0) { "sensitive zone(s) [$($touchedZones -join ', ')]" } else { "Level 1 scope (>= 4 product files)" }
-      Write-GuardDecision $effProvider 'deny' "Blocked edit on ${zoneDesc}: Level 1 tasks require owner approval, an approved design_spec in docs/designs/SITEMAP.md (or docs/domain.md), task_source ('notion:<id>:doing:<assignee>' or 'owner_direct'), and an active working checkpoint saved via 'pwsh -File scripts/tooling/handoff.ps1 Save' listing the target file(s)."
+      Write-GuardDecision $effProvider 'deny' "Blocked edit on ${zoneDesc}: Level 1 tasks require owner approval, an approved design_spec in docs/designs/SITEMAP.md (or docs/domain.md), task_source ('gh:<issue>:doing:<assignee>' or 'owner_direct'), and an active working checkpoint saved via 'pwsh -File scripts/tooling/handoff.ps1 Save' listing the target file(s)."
     }
   }
 }

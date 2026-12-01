@@ -1,6 +1,6 @@
 # Quy tắc làm việc cho AI Agent — PrintWork
 
-Tài liệu quy tắc hợp nhất cho Gemini/Antigravity, Codex và Claude Code trên `E:\PrintWork`. Giới thiệu và hướng dẫn chạy ở [README.md](README.md), nghiệp vụ ở [docs/domain.md](docs/domain.md), danh mục thiết kế đã duyệt ở [docs/designs/SITEMAP.md](docs/designs/SITEMAP.md).
+Tài liệu quy tắc hợp nhất cho Gemini/Antigravity, Codex và Claude Code trên `E:\PrintWork` (Claude Code đọc trực tiếp `AGENTS.md`, không dùng `CLAUDE.md`; máy làm việc cần bật plugin `cc-plugin-agents-md` với `instructionFiles = claude-md-or-agents-md`; skill `ui-ux-pro-max` cần junction cục bộ: `New-Item -ItemType Junction -Path .claude\skills\ui-ux-pro-max -Target .agents\skills\ui-ux-pro-max`, thư mục `.claude/skills/` được gitignore). Giới thiệu và hướng dẫn chạy ở [README.md](README.md), nghiệp vụ ở [docs/domain.md](docs/domain.md), danh mục thiết kế đã duyệt ở [docs/designs/SITEMAP.md](docs/designs/SITEMAP.md).
 
 ## 1. Bối cảnh sản phẩm và môi trường vận hành
 
@@ -12,24 +12,26 @@ Tài liệu quy tắc hợp nhất cho Gemini/Antigravity, Codex và Claude Code
   - **Server:** **Rust (`axum` + SQLite WAL)**. Cưỡng chế bằng máy: `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, cấm `unwrap()`/`expect()` trong production code, dùng newtype cho đơn vị đo/quyền (`Mm`, `AreaMm2`, `ActorScope`).
   - **Client:** **C# WPF (`.NET Framework 4.8`, SDK-style `.csproj`)** chạy nhẹ dưới khay hệ thống trên Win 11/10/7 x64, ép TLS 1.2 (Schannel). Cưỡng chế bằng máy: `TreatWarningsAsErrors`, bật `Nullable`, Roslyn analyzers và `dotnet test` (xUnit).
 
-## 2. Bản đồ SSoT và quy trình Notion (nhóm nhiều người)
+## 2. Bản đồ SSoT và quy trình GitHub Plan / Sub-issues
 
 | Nơi lưu | Vai trò SSoT | Nội dung được phép lưu |
 | --- | --- | --- |
-| **GitHub** (`E:\PrintWork`) | SSoT sản phẩm | Code ứng dụng, script build/verify, hướng dẫn cài đặt/giới thiệu/chạy (`README.md`), **living specs đã duyệt** (`docs/domain.md`, `docs/designs/*`), chuẩn thiết kế Impeccable (`PRODUCT.md`, `DESIGN.md`, `.impeccable/config.json`, `.impeccable/design.json`), `.agents/hooks.json`, `.codex/hooks.json`, `.claude/settings.json`, `CLAUDE.md`, `.serena/project.yml`, `.graphifyignore`, và `AGENTS.md` |
-| **Notion** (nhóm làm việc) | SSoT vận hành & thảo luận | Backlog/task, quyết định nội bộ (ADR), bản nháp chưa duyệt, trạng thái phiên, trao đổi với owner, nhật ký triển khai. Project PrintWork: `40733284-9a0e-8178-b71c-e62c49504ec4`, Tasks DB: `40733284-9a0e-8142-a87f-f9523097f451` |
+| **GitHub Repo** (`E:\PrintWork`) | SSoT sản phẩm | Code ứng dụng, script build/verify, hướng dẫn cài đặt/giới thiệu/chạy (`README.md`), **living specs đã duyệt** (`docs/domain.md`, `docs/designs/*`), chuẩn thiết kế Impeccable (`PRODUCT.md`, `DESIGN.md`, `.impeccable/config.json`, `.impeccable/design.json`), `.agents/hooks.json`, `.codex/hooks.json`, `.claude/settings.json`, `.serena/project.yml`, `.graphifyignore`, và `AGENTS.md` |
+| **GitHub Issues + Projects v2** (`advertruongthinh-code/PrintWork`) | SSoT vận hành & backlog | **Plan cha** (`type:plan`, theo dõi 3 chặng EGM -> `agent-skills` -> Nghiệm thu), **Slice con** (`type:slice` gắn Sub-issue để tính % tự động), bug (`type:bug`), QA (`type:qa`), ADR (`type:adr`), nhãn chặng/trạng thái (`status:needs-owner`, `stage:*`, `agent:*`) và bảng Kanban Projects v2 |
 | **Local `.dev/`** (gitignore) | Nháp tạm cục bộ | File nháp EGM, ghi chú tạm, không bao giờ đẩy lên GitHub |
 
-- Tuyệt đối không đẩy backlog, quyết định nội bộ, bản nháp chưa duyệt, nhật ký trò chuyện hay file trạng thái phiên lên GitHub (cưỡng chế bởi `verify.ps1`).
-- Chống giẫm chân nhau trong nhóm (cưỡng chế bởi `handoff.ps1` + `pre-tool-guard.ps1`): với task Mức 1 / vùng nhạy cảm, bắt buộc lưu checkpoint `working` kèm `task_source` (`notion:<id>:doing:<assignee>` hoặc `owner_direct` khi owner giao trực tiếp / mất kết nối Notion), `design_spec` đã duyệt trong `SITEMAP.md` và `approval`; script tự chặn hai task `working` trùng file hoặc cùng vùng nhạy cảm.
-- Liên kết một chiều: Notion trỏ link về commit/tag/spec trên GitHub; khi Notion không truy cập được thì dừng lấy việc từ queue và chỉ làm việc owner giao trực tiếp (`owner_direct`).
+- Tuyệt đối không đẩy file nháp chưa duyệt, nhật ký trò chuyện hay file trạng thái phiên (`.dev/handoff/`) lên GitHub (cưỡng chế bởi `verify.ps1`).
+- Chống giẫm chân nhau (cưỡng chế bởi `handoff.ps1` + `pre-tool-guard.ps1`): với task Mức 1 / vùng nhạy cảm, bắt buộc lưu checkpoint `working` kèm `task_source` (`gh:<số-issue>:doing:<assignee>` hoặc `owner_direct` khi owner giao trực tiếp / ngoại tuyến), `design_spec` đã duyệt trong `SITEMAP.md` và `approval`; script tự chặn hai task `working` trùng file hoặc cùng vùng nhạy cảm.
+- **Vận hành bảng `PrintWork Roadmap` (Project `#1`):** Cả owner và 3 AI agent (Antigravity, Claude, Codex) đều có thể tạo Issue; tuy nhiên **AI agent chịu trách nhiệm chính** dùng `gh` CLI tự tạo/cập nhật Plan & Slice, gắn Sub-issue, đưa vào Project `#1` (kể cả Issue do owner tạo tay) và cập nhật `Stage`/`Agent` để owner chủ yếu chỉ cần mở xem tiến độ.
+- **Liên kết tự động:** Commit/PR ghi `Refs #<issue>` hoặc `Closes #<issue>` để GitHub tự cập nhật tiến độ Slice con và thanh % trên Plan cha; mọi thay đổi cần owner duyệt gắn nhãn `status:needs-owner`.
+- **Finding QA / Test / Audit / Review & tra cứu:** Mọi finding chưa sửa ngay trong phiên bắt buộc mở Issue `type:bug` hoặc `type:qa` trên GitHub (gắn Sub-issue vào Plan cha hoặc đưa vào Project `#1` ở `Stage = QA & Review`, cưỡng chế bởi `stop-quality-gate.ps1` chặn dừng nếu báo lỗi còn tồn mà thiếu mã `#<số-issue>`); ảnh PNG / raw log giữ tại `.dev/runs/`. Tra cứu nhanh lỗi đang mở: `gh issue list --label type:bug --state open`, `gh issue list --label type:qa --state open`, `gh issue list --label status:needs-owner --state open`, và bằng chứng gần nhất ở `.dev/runs/latest/`.
 
 ## 3. Kim tự tháp Niềm tin và tiến hóa Rule (Living Rules)
 
 - **Ưu tiên cưỡng chế bằng máy:** Compiler/type/linter/test/hook > Kiểm chứng chạy thật (Runtime Verification) > Văn bản (`AGENTS.md`).
 - **Mọi lỗi lặp lại phải thành check tự động:** Mỗi khi AI mắc một lỗi có thể tái diễn, không chỉ nhắc lại bằng chữ — phải thêm test, lint rule, check trong `verify.ps1`, hoặc hook để chặn lỗi đó vĩnh viễn.
 - **Bằng chứng chạy thật cho chủ dự án non-tech:** Thay đổi giao diện hoặc luồng nghiệp vụ phải kèm verification artifact (kết quả test + ảnh chụp màn hình hoặc smoke test E2E) để owner kiểm chứng nhanh.
-- **Rule là tài liệu sống:** Rule được phép cập nhật khi PrintWork phát triển hoặc đổi tech stack (cần owner duyệt, ghi lý do trên Notion). Khi một quy tắc văn xuôi đã được cưỡng chế bằng check tự động thì rút gọn phần văn xuôi để `AGENTS.md` luôn ngắn gọn.
+- **Rule là tài liệu sống:** Rule được phép cập nhật khi PrintWork phát triển hoặc đổi tech stack (cần owner duyệt, ghi lý do trên GitHub Issue `type:adr`). Khi một quy tắc văn xuôi đã được cưỡng chế bằng check tự động thì rút gọn phần văn xuôi để `AGENTS.md` luôn ngắn gọn.
 
 ### Bàn giao agent và checkpoint quota
 

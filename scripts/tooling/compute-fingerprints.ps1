@@ -10,6 +10,9 @@ function Get-PrintWorkRelativePath {
 
   $baseNorm = ([System.IO.Path]::GetFullPath($BaseDir)).Replace('\', '/').TrimEnd('/') + '/'
   $fullNorm = ([System.IO.Path]::GetFullPath($FullPath)).Replace('\', '/')
+  if ($fullNorm.TrimEnd('/') -ieq $baseNorm.TrimEnd('/')) {
+    return ""
+  }
   if ($fullNorm.StartsWith($baseNorm, [System.StringComparison]::OrdinalIgnoreCase)) {
     return $fullNorm.Substring($baseNorm.Length)
   }
@@ -103,7 +106,7 @@ function Get-PrintWorkVerifyFingerprint {
     [string]$RepoRoot
   )
 
-  $allowedExts = @('.cs', '.xaml', '.resx', '.csproj', '.sln', '.props', '.manifest', '.config', '.rs', '.toml', '.lock', '.sql', '.ps1', '.iss', '.json', '.yml', '.yaml', '.cer')
+  $allowedExts = @('.cs', '.xaml', '.resx', '.csproj', '.sln', '.props', '.manifest', '.config', '.rs', '.c', '.h', '.toml', '.lock', '.sql', '.ps1', '.iss', '.json', '.yml', '.yaml', '.cer')
   $roots = @(
     (Join-Path $RepoRoot "client\src"),
     (Join-Path $RepoRoot "client\tests"),
@@ -137,7 +140,7 @@ function Get-PrintWorkVerifyFingerprint {
   }
 
   foreach ($extraRel in @(
-    'Cargo.toml', 'Cargo.lock', 'server/Cargo.toml', 'crates/printwork-thumbs/Cargo.toml',
+    'Cargo.toml', 'Cargo.lock', 'server/Cargo.toml', 'server/build.rs', 'crates/printwork-thumbs/Cargo.toml',
     'client/PrintWork.sln', 'client/Directory.Build.props',
     '.agents/hooks.json', '.codex/hooks.json', '.claude/settings.json',
     '.serena/project.yml', '.graphifyignore', '.githooks/pre-push', 'VERSION',
@@ -323,6 +326,7 @@ function Read-PrintWorkNormalizedTranscript {
   }
 
   $errPattern = 'Language server status:\s*error|language server manager is not initialized'
+  $hookDenyPattern = 'Blocked (?:Graphify query|stale Graphify query|routing high-stakes|unsupported swarm|weak model|unscoped Serena|directory-scoped Serena|Rust/C# edit|direct Rust/C# edit|broad code grep|full-file raw read|reading >= 3|edit on |force-push|git reset|direct shell access|reading local \.env|git push|changing core\.hooksPath|git commit/push)'
   foreach ($line in @(Get-Content -LiteralPath $TranscriptPath -Tail $TailLines -Encoding UTF8)) {
     if ([string]::IsNullOrWhiteSpace($line)) { continue }
     $obj = $null
@@ -338,12 +342,16 @@ function Read-PrintWorkNormalizedTranscript {
       $src = [string]$obj.source
       if ($src -in @('USER', 'USER_EXPLICIT')) {
         $txt = if ($obj.PSObject.Properties['content'] -and $null -ne $obj.content) { [string]$obj.content } else { "" }
-        $records.Add([PSCustomObject]@{ Role = 'user'; Text = $txt; ToolCalls = @(); IsError = $false })
+        $records.Add([PSCustomObject]@{ Role = 'user'; Text = $txt; ToolCalls = @(); IsError = $false; IsHookDenial = $false })
         continue
       }
       if ($src -eq 'MODEL') {
-        $isErr = ($obj.PSObject.Properties['status'] -and ([string]$obj.status -eq 'ERROR')) -or
-                 ($obj.PSObject.Properties['content'] -and $null -ne $obj.content -and ([string]$obj.content -match $errPattern))
+        $rawContent = if ($obj.PSObject.Properties['content'] -and $null -ne $obj.content) { [string]$obj.content } else { "" }
+        $isDenial = $rawContent -match $hookDenyPattern
+        $isErr = (-not $isDenial) -and (
+          ($obj.PSObject.Properties['status'] -and ([string]$obj.status -eq 'ERROR')) -or
+          ($rawContent -match $errPattern)
+        )
         $tcs = New-Object 'System.Collections.Generic.List[object]'
         if ($obj.PSObject.Properties['tool_calls'] -and $null -ne $obj.tool_calls) {
           foreach ($tc in @($obj.tool_calls)) {
@@ -354,11 +362,9 @@ function Read-PrintWorkNormalizedTranscript {
           }
         }
         $entryType = if ($obj.PSObject.Properties['type']) { [string]$obj.type } else { 'PLANNER_RESPONSE' }
-        $txt = if ($tcs.Count -eq 0 -and $entryType -eq 'PLANNER_RESPONSE' -and $obj.PSObject.Properties['content'] -and $null -ne $obj.content) {
-          [string]$obj.content
-        } else { "" }
+        $txt = if ($tcs.Count -eq 0 -and $entryType -eq 'PLANNER_RESPONSE') { $rawContent } else { "" }
         $role = if ($entryType -eq 'GENERIC') { 'tool_result' } else { 'assistant' }
-        $records.Add([PSCustomObject]@{ Role = $role; Text = $txt; ToolCalls = $tcs.ToArray(); IsError = $isErr })
+        $records.Add([PSCustomObject]@{ Role = $role; Text = $txt; ToolCalls = $tcs.ToArray(); IsError = $isErr; IsHookDenial = $isDenial })
         continue
       }
       continue
@@ -372,26 +378,40 @@ function Read-PrintWorkNormalizedTranscript {
       $contentVal = if ($msg.PSObject.Properties['content']) { $msg.content } else { $null }
       if ($recType -eq 'user') {
         if ($contentVal -is [string]) {
-          $records.Add([PSCustomObject]@{ Role = 'user'; Text = $contentVal; ToolCalls = @(); IsError = $false })
+          $records.Add([PSCustomObject]@{ Role = 'user'; Text = $contentVal; ToolCalls = @(); IsError = $false; IsHookDenial = $false })
         } elseif ($null -ne $contentVal) {
-          $hasToolRes = $false
-          $isErr = $false
+          $toolResultRecs = New-Object 'System.Collections.Generic.List[object]'
           $userTexts = New-Object 'System.Collections.Generic.List[string]'
           foreach ($blk in @($contentVal)) {
             if ($null -eq $blk) { continue }
             $bType = if ($blk.PSObject.Properties['type']) { [string]$blk.type } else { "" }
             if ($bType -eq 'tool_result') {
-              $hasToolRes = $true
-              if ($blk.PSObject.Properties['is_error'] -and [bool]$blk.is_error) { $isErr = $true }
-              if ($blk.PSObject.Properties['content'] -and ([string]$blk.content -match $errPattern)) { $isErr = $true }
+              $resText = ""
+              if ($blk.PSObject.Properties['content'] -and $null -ne $blk.content) {
+                if ($blk.content -is [string]) {
+                  $resText = $blk.content
+                } else {
+                  $parts = New-Object 'System.Collections.Generic.List[string]'
+                  foreach ($cb in @($blk.content)) {
+                    if ($null -ne $cb -and $cb.PSObject.Properties['text']) { $parts.Add([string]$cb.text) }
+                  }
+                  $resText = $parts -join "`n"
+                }
+              }
+              $isDenial = $resText -match $hookDenyPattern
+              $isErr = (-not $isDenial) -and (
+                ($blk.PSObject.Properties['is_error'] -and [bool]$blk.is_error) -or
+                ($resText -match $errPattern)
+              )
+              $toolResultRecs.Add([PSCustomObject]@{ Role = 'tool_result'; Text = ""; ToolCalls = @(); IsError = $isErr; IsHookDenial = $isDenial })
             } elseif ($bType -eq 'text' -and $blk.PSObject.Properties['text']) {
               $userTexts.Add([string]$blk.text)
             }
           }
-          if ($hasToolRes) {
-            $records.Add([PSCustomObject]@{ Role = 'tool_result'; Text = ""; ToolCalls = @(); IsError = $isErr })
+          if ($toolResultRecs.Count -gt 0) {
+            foreach ($tr in $toolResultRecs) { $records.Add($tr) }
           } elseif ($userTexts.Count -gt 0) {
-            $records.Add([PSCustomObject]@{ Role = 'user'; Text = ($userTexts -join "`n"); ToolCalls = @(); IsError = $false })
+            $records.Add([PSCustomObject]@{ Role = 'user'; Text = ($userTexts -join "`n"); ToolCalls = @(); IsError = $false; IsHookDenial = $false })
           }
         }
         continue
@@ -413,7 +433,7 @@ function Read-PrintWorkNormalizedTranscript {
             }
           }
         }
-        $records.Add([PSCustomObject]@{ Role = 'assistant'; Text = ($asstTexts -join "`n"); ToolCalls = $tcs.ToArray(); IsError = $false })
+        $records.Add([PSCustomObject]@{ Role = 'assistant'; Text = ($asstTexts -join "`n"); ToolCalls = $tcs.ToArray(); IsError = $false; IsHookDenial = $false })
         continue
       }
     }
@@ -424,7 +444,7 @@ function Read-PrintWorkNormalizedTranscript {
       $pType = if ($pl.PSObject.Properties['type']) { [string]$pl.type } else { "" }
       if ($pType -eq 'user_message') {
         $uMsg = if ($pl.PSObject.Properties['message']) { [string]$pl.message } else { "" }
-        $records.Add([PSCustomObject]@{ Role = 'user'; Text = $uMsg; ToolCalls = @(); IsError = $false })
+        $records.Add([PSCustomObject]@{ Role = 'user'; Text = $uMsg; ToolCalls = @(); IsError = $false; IsHookDenial = $false })
       }
       continue
     }
@@ -447,11 +467,12 @@ function Read-PrintWorkNormalizedTranscript {
           }
         }
         $tcs = @([PSCustomObject]@{ Name = [string]$pl.name; Args = $cArgs })
-        $records.Add([PSCustomObject]@{ Role = 'assistant'; Text = ""; ToolCalls = $tcs; IsError = $false })
+        $records.Add([PSCustomObject]@{ Role = 'assistant'; Text = ""; ToolCalls = $tcs; IsError = $false; IsHookDenial = $false })
       } elseif ($pType -in @('function_call_output', 'custom_tool_call_output')) {
         $outStr = if ($pl.PSObject.Properties['output']) { [string]$pl.output } else { "" }
-        $isErr = $outStr -match ($errPattern + '|Encountered error|Exception:')
-        $records.Add([PSCustomObject]@{ Role = 'tool_result'; Text = ""; ToolCalls = @(); IsError = $isErr })
+        $isDenial = $outStr -match $hookDenyPattern
+        $isErr = (-not $isDenial) -and ($outStr -match ($errPattern + '|failed to load|connection closed|transport closed|server exited|\bEOF\b'))
+        $records.Add([PSCustomObject]@{ Role = 'tool_result'; Text = ""; ToolCalls = @(); IsError = $isErr; IsHookDenial = $isDenial })
       } elseif ($pType -eq 'message' -and $pl.PSObject.Properties['role']) {
         $mRole = [string]$pl.role
         $mTexts = New-Object 'System.Collections.Generic.List[string]'
@@ -465,7 +486,7 @@ function Read-PrintWorkNormalizedTranscript {
           }
         }
         if ($mRole -in @('user', 'assistant') -and $mTexts.Count -gt 0) {
-          $records.Add([PSCustomObject]@{ Role = $mRole; Text = ($mTexts -join "`n"); ToolCalls = @(); IsError = $false })
+          $records.Add([PSCustomObject]@{ Role = $mRole; Text = ($mTexts -join "`n"); ToolCalls = @(); IsError = $false; IsHookDenial = $false })
         }
       }
       continue

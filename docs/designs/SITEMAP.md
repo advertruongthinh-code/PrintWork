@@ -1,6 +1,6 @@
 # SITEMAP
 
-Chỉ mục các tài liệu thiết kế đã duyệt (living specs) của PrintWork trên GitHub. Các bản nháp chưa duyệt được lưu trên Notion hoặc cục bộ trong `.dev/`, chỉ đưa vào đây sau khi owner duyệt.
+Chỉ mục các tài liệu thiết kế đã duyệt (living specs) của PrintWork trên GitHub. Các bản nháp chưa duyệt được lưu cục bộ trong `.dev/`, chỉ đưa vào đây sau khi owner duyệt.
 
 | Design | Trạng thái | Ngày duyệt | Ghi chú |
 | --- | --- | --- | --- |

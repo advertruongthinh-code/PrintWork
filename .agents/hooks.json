@@ -2,7 +2,7 @@
   "printwork-safety-guard": {
     "PreToolUse": [
       {
-        "matcher": "run_command|edit_file|write_file|call_mcp_tool",
+        "matcher": "run_command|read_file|edit_file|write_file|call_mcp_tool|invoke_subagent|swarm",
         "hooks": [
           {
             "type": "command",

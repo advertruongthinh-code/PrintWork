@@ -1,0 +1,685 @@
+[CmdletBinding()]
+param(
+  [string]$Root = (Join-Path $PSScriptRoot '..\..')
+)
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+
+$rootPath = (Resolve-Path -LiteralPath $Root).Path
+$guard = Join-Path $rootPath '.agents\hooks\pre-tool-guard.ps1'
+$stopGate = Join-Path $rootPath '.agents\hooks\stop-quality-gate.ps1'
+$pwshExe = (Get-Process -Id $PID).Path
+$isWin = [Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT
+. (Join-Path $rootPath 'scripts\tooling\compute-fingerprints.ps1')
+
+$prevGhActions = $env:GITHUB_ACTIONS
+$env:GITHUB_ACTIONS = ''
+
+function Invoke-HookJson([string]$Script, [string]$Provider, [hashtable]$Payload, [string]$HookRoot = '') {
+  $json = $Payload | ConvertTo-Json -Compress -Depth 12
+  $argsList = if ($isWin) { @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $Script, '-Provider', $Provider) } else { @('-NoProfile', '-File', $Script, '-Provider', $Provider) }
+  if (-not [string]::IsNullOrWhiteSpace($HookRoot)) {
+    $argsList += @('-Root', $HookRoot)
+  }
+  $out = ($json | & $pwshExe @argsList) | Out-String
+  if ($LASTEXITCODE -ne 0) {
+    throw "Hook $Script exited with $LASTEXITCODE"
+  }
+  return ($out | ConvertFrom-Json)
+}
+
+function Assert-Decision([object]$Resp, [string]$Expected, [string]$Label) {
+  $actual = if ($null -ne $Resp -and $Resp.PSObject.Properties['decision']) { [string]$Resp.decision } else { '<missing>' }
+  $reason = if ($null -ne $Resp -and $Resp.PSObject.Properties['reason']) { [string]$Resp.reason } else { '' }
+  if ($actual -ne $Expected) {
+    throw "$Label : expected '$Expected', got '$actual' (reason: $reason)"
+  }
+}
+
+$tmpDir = Join-Path ([IO.Path]::GetTempPath()) ("pw_pot_test_" + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Force -Path $tmpDir | Out-Null
+
+try {
+  # 1. PreToolUse: Serena replace_content on C# without Graphify/Serena must DENY
+  $r1 = Invoke-HookJson $guard 'gemini' @{
+    toolCall      = @{ name = 'call_mcp_tool'; args = @{ ServerName = 'printwork-toolchain_serena'; ToolName = 'replace_content'; Arguments = @{ relative_path = 'client/src/PrintWork.Core/Services/ApiClient.cs' } } }
+    cwd           = $rootPath
+    testMcpSurvey = @{ localGraphify = $true; localSerena = $true; usedGraphify = $false; usedSerena = $false }
+  }
+  Assert-Decision $r1 'deny' 'Serena replace_content without Graphify'
+
+  # 2. PreToolUse: Full-file raw read of Rust/C# before Graphify/Serena must DENY
+  $r2 = Invoke-HookJson $guard 'gemini' @{
+    toolCall      = @{ name = 'read_file'; args = @{ Path = (Join-Path $rootPath 'server\src\config.rs') } }
+    cwd           = $rootPath
+    testMcpSurvey = @{ localGraphify = $true; localSerena = $true; usedGraphify = $false; usedSerena = $false; priorCodeReads = @() }
+  }
+  Assert-Decision $r2 'deny' 'Full-file Rust read before Graphify/Serena'
+
+  # 3. PreToolUse: Narrow <=120 line read on 1st file before Graphify/Serena must ALLOW, 3rd file must DENY
+  $r3a = Invoke-HookJson $guard 'gemini' @{
+    toolCall      = @{ name = 'read_file'; args = @{ Path = (Join-Path $rootPath 'server\src\config.rs'); StartLine = 1; EndLine = 60 } }
+    cwd           = $rootPath
+    testMcpSurvey = @{ localGraphify = $true; localSerena = $true; usedGraphify = $false; usedSerena = $false; priorCodeReads = @() }
+  }
+  Assert-Decision $r3a 'allow' 'First narrow Rust read'
+
+  $r3b = Invoke-HookJson $guard 'gemini' @{
+    toolCall      = @{ name = 'read_file'; args = @{ Path = (Join-Path $rootPath 'server\src\main.rs'); StartLine = 1; EndLine = 60 } }
+    cwd           = $rootPath
+    testMcpSurvey = @{ localGraphify = $true; localSerena = $true; usedGraphify = $false; usedSerena = $false; priorCodeReads = @('server/src/config.rs', 'server/src/auth.rs') }
+  }
+  Assert-Decision $r3b 'deny' 'Third Rust/C# read before Graphify/Serena'
+
+  # 4. PreToolUse: Full-file read AFTER Graphify/Serena must ALLOW
+  $r4 = Invoke-HookJson $guard 'gemini' @{
+    toolCall      = @{ name = 'read_file'; args = @{ Path = (Join-Path $rootPath 'server\src\config.rs') } }
+    cwd           = $rootPath
+    testMcpSurvey = @{ localGraphify = $true; localSerena = $true; usedGraphify = $true; usedSerena = $false; priorCodeReads = @() }
+  }
+  Assert-Decision $r4 'allow' 'Rust read after Graphify survey'
+
+  # 5. PreToolUse: Claude broad Grep on server/src AND repo root "." before Graphify/Serena must DENY
+  $r5a = Invoke-HookJson $guard 'claude' @{
+    tool_name     = 'Grep'
+    tool_input    = @{ path = (Join-Path $rootPath 'server\src'); pattern = 'AppConfig' }
+    cwd           = $rootPath
+    testMcpSurvey = @{ localGraphify = $true; localSerena = $true; usedGraphify = $false; usedSerena = $false }
+  }
+  if ([string]$r5a.hookSpecificOutput.permissionDecision -ne 'deny') {
+    throw "Broad Grep on server/src before Graphify/Serena: expected deny"
+  }
+
+  $r5b = Invoke-HookJson $guard 'claude' @{
+    tool_name     = 'Grep'
+    tool_input    = @{ path = '.'; pattern = 'AppConfig' }
+    cwd           = $rootPath
+    testMcpSurvey = @{ localGraphify = $true; localSerena = $true; usedGraphify = $false; usedSerena = $false }
+  }
+  if ([string]$r5b.hookSpecificOutput.permissionDecision -ne 'deny') {
+    throw "Broad Grep on repo root '.' before Graphify/Serena: expected deny"
+  }
+
+  # 5c. PreToolUse: Multiline git commit without fresh verify-stamp must DENY
+  $r5c = Invoke-HookJson $guard 'gemini' @{
+    toolCall        = @{ name = 'run_command'; args = @{ CommandLine = "echo ok`ngit.exe commit -m test" } }
+    cwd             = $rootPath
+    testVerifyFresh = $false
+  }
+  Assert-Decision $r5c 'deny' 'Multiline git.exe commit without verify-stamp'
+
+  # 6. PreToolUse: Subagent & Swarm model routing enforcement
+  $r6a = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'invoke_subagent'; args = @{ TypeName = 'security-auditor'; Model = 'flash' } }
+    cwd      = $rootPath
+  }
+  Assert-Decision $r6a 'deny' 'High-stakes security-auditor on flash'
+
+  $r6b = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'invoke_subagent'; args = @{ TypeName = 'security-auditor'; Model = 'pro' } }
+    cwd      = $rootPath
+  }
+  Assert-Decision $r6b 'allow' 'High-stakes security-auditor on pro'
+
+  $r6c = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'swarm'; args = @{ action = 'add'; name = 'verifier'; brief = 'Run security audit'; model = 'gemini-4-hydrogen-low' } }
+    cwd      = $rootPath
+  }
+  Assert-Decision $r6c 'deny' 'Weak model for verifier swarm worker'
+
+  $r6d = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'swarm'; args = @{ action = 'add'; name = 'verifier'; brief = 'Run security audit'; model = 'gemini-4-neon-high' } }
+    cwd      = $rootPath
+  }
+  Assert-Decision $r6d 'allow' 'Strong model for verifier swarm worker'
+
+  # 7. Stop gate: SKILL.md read cannot bypass independent review (without subagent error)
+  $txSkillBypass = Join-Path $tmpDir 'skill-bypass.jsonl'
+  $lines7 = @(
+    (@{ source = 'USER_EXPLICIT'; content = 'update verify' } | ConvertTo-Json -Compress),
+    (@{ source = 'MODEL'; tool_calls = @(
+      @{ name = 'edit_file'; args = @{ Path = (Join-Path $rootPath 'scripts\tooling\verify.ps1') } },
+      @{ name = 'read_file'; args = @{ Path = (Join-Path $rootPath '.agents\skills\code-review-and-quality\SKILL.md') } }
+    ) } | ConvertTo-Json -Compress -Depth 6)
+  )
+  [IO.File]::WriteAllLines($txSkillBypass, $lines7, [Text.UTF8Encoding]::new($false))
+  $s7 = Invoke-HookJson $stopGate 'gemini' @{
+    terminationReason = 'NO_TOOL_CALL'; fullyIdle = $true; executionNum = 1
+    transcriptPath = $txSkillBypass; testBypassDiskStamps = $true
+  }
+  Assert-Decision $s7 'continue' 'SKILL.md read must not bypass review'
+
+  # 8. Stop gate: Auth & scripts/release edits require security-auditor (code-reviewer alone is not enough)
+  $txAuth = Join-Path $tmpDir 'auth-no-sec.jsonl'
+  $lines8 = @(
+    (@{ source = 'USER_EXPLICIT'; content = 'edit auth' } | ConvertTo-Json -Compress),
+    (@{ source = 'MODEL'; tool_calls = @(
+      @{ name = 'call_mcp_tool'; args = @{ ServerName = 'printwork-toolchain_graphify'; ToolName = 'query_graph'; Arguments = '{}' } },
+      @{ name = 'call_mcp_tool'; args = @{ ServerName = 'printwork-toolchain_serena'; ToolName = 'find_symbol'; Arguments = '{}' } },
+      @{ name = 'edit_file'; args = @{ Path = (Join-Path $rootPath 'server\src\auth.rs') } },
+      @{ name = 'invoke_subagent'; args = @{ TypeName = 'code-reviewer' } }
+    ) } | ConvertTo-Json -Compress -Depth 6)
+  )
+  [IO.File]::WriteAllLines($txAuth, $lines8, [Text.UTF8Encoding]::new($false))
+  $s8 = Invoke-HookJson $stopGate 'gemini' @{
+    terminationReason = 'NO_TOOL_CALL'; fullyIdle = $true; executionNum = 1
+    transcriptPath = $txAuth; testBypassDiskStamps = $true
+  }
+  Assert-Decision $s8 'continue' 'Auth edit without security-auditor'
+
+  $txRel = Join-Path $tmpDir 'rel-no-sec.jsonl'
+  $lines8b = @(
+    (@{ source = 'USER_EXPLICIT'; content = 'edit release script' } | ConvertTo-Json -Compress),
+    (@{ source = 'MODEL'; tool_calls = @(
+      @{ name = 'edit_file'; args = @{ Path = (Join-Path $rootPath 'scripts\release\sign-deploy-manifest.ps1') } },
+      @{ name = 'invoke_subagent'; args = @{ TypeName = 'code-reviewer' } }
+    ) } | ConvertTo-Json -Compress -Depth 6)
+  )
+  [IO.File]::WriteAllLines($txRel, $lines8b, [Text.UTF8Encoding]::new($false))
+  $s8b = Invoke-HookJson $stopGate 'gemini' @{
+    terminationReason = 'NO_TOOL_CALL'; fullyIdle = $true; executionNum = 1
+    transcriptPath = $txRel; testBypassDiskStamps = $true
+  }
+  Assert-Decision $s8b 'continue' 'scripts/release edit without security-auditor'
+
+  # 9. Stop gate: PRODUCT.md alone cannot satisfy UI skill requirement
+  $txProdMd = Join-Path $tmpDir 'prod-md.jsonl'
+  $lines9 = @(
+    (@{ source = 'USER_EXPLICIT'; content = 'edit ui' } | ConvertTo-Json -Compress),
+    (@{ source = 'MODEL'; tool_calls = @(
+      @{ name = 'read_file'; args = @{ Path = (Join-Path $rootPath 'PRODUCT.md') } },
+      @{ name = 'call_mcp_tool'; args = @{ ServerName = 'printwork-toolchain_graphify'; ToolName = 'query_graph'; Arguments = '{}' } },
+      @{ name = 'call_mcp_tool'; args = @{ ServerName = 'printwork-toolchain_serena'; ToolName = 'find_symbol'; Arguments = '{}' } },
+      @{ name = 'edit_file'; args = @{ Path = (Join-Path $rootPath 'client\src\PrintWork.Desktop\Views\LoginWindow.xaml') } },
+      @{ name = 'read_file'; args = @{ Path = (Join-Path $rootPath '.dev\runs\latest\screenshots\login-light.png') } },
+      @{ name = 'invoke_subagent'; args = @{ TypeName = 'code-reviewer' } }
+    ) } | ConvertTo-Json -Compress -Depth 6)
+  )
+  [IO.File]::WriteAllLines($txProdMd, $lines9, [Text.UTF8Encoding]::new($false))
+  $s9 = Invoke-HookJson $stopGate 'gemini' @{
+    terminationReason = 'NO_TOOL_CALL'; fullyIdle = $true; executionNum = 1
+    transcriptPath = $txProdMd; testBypassDiskStamps = $true
+  }
+  Assert-Decision $s9 'continue' 'PRODUCT.md must not satisfy UI skill check'
+
+  # 10. Stop gate: i-have-adhd >3200 chars on non-edit turn and filler opener must block
+  $s10a = Invoke-HookJson $stopGate 'gemini' @{
+    terminationReason = 'NO_TOOL_CALL'; fullyIdle = $true; executionNum = 1
+    last_assistant_message = ('x' * 3205)
+  }
+  Assert-Decision $s10a 'continue' 'Non-edit response >3200 chars'
+
+  $s10b = Invoke-HookJson $stopGate 'gemini' @{
+    terminationReason = 'NO_TOOL_CALL'; fullyIdle = $true; executionNum = 1
+    last_assistant_message = "Great question! Here is the answer."
+  }
+  Assert-Decision $s10b 'continue' 'Banned filler opener'
+
+  # 11. Stop gate: Deployer screenshotCount matches actual Get-PrintWorkDeployerSmokeFiles count (18, not 16)
+  $expectedDeployerCount = @(Get-PrintWorkDeployerSmokeFiles).Count
+  if ($expectedDeployerCount -ne 18) {
+    throw "Expected 18 Deployer smoke files, got $expectedDeployerCount"
+  }
+
+  # 12. Stop gate: Codex apply_patch in transcript works without StrictMode crash
+  $txPatch = Join-Path $tmpDir 'codex-patch.jsonl'
+  $lines12 = @(
+    (@{ type = 'event_msg'; payload = @{ type = 'user_message'; message = 'patch test' } } | ConvertTo-Json -Compress -Depth 6),
+    (@{ type = 'response_item'; payload = @{ type = 'custom_tool_call'; name = 'apply_patch'; input = "*** Begin Patch`n*** Update File: scripts/tooling/verify.ps1`n*** End Patch" } } | ConvertTo-Json -Compress -Depth 6)
+  )
+  [IO.File]::WriteAllLines($txPatch, $lines12, [Text.UTF8Encoding]::new($false))
+  $s12 = Invoke-HookJson $stopGate 'codex' @{
+    session_id = 'codex-patch-test'; transcript_path = $txPatch; testBypassDiskStamps = $true
+  }
+  if ([string]$s12.decision -ne 'block') {
+    throw "Codex apply_patch should block missing review, got $($s12 | ConvertTo-Json -Compress)"
+  }
+
+  # 13. PreToolUse: Claude Agent/Task & Codex spawn_agent model routing enforcement
+  $r13a = Invoke-HookJson $guard 'claude' @{
+    tool_name  = 'Agent'
+    tool_input = @{ subagent_type = 'security-auditor'; model = 'haiku' }
+    cwd        = $rootPath
+  }
+  if ([string]$r13a.hookSpecificOutput.permissionDecision -ne 'deny') {
+    throw "Claude Agent security-auditor on haiku: expected deny"
+  }
+
+  $r13b = Invoke-HookJson $guard 'codex' @{
+    tool_name  = 'spawn_agent'
+    tool_input = @{ agent_type = 'egm:code-reviewer'; model = 'gpt-5-mini' }
+    cwd        = $rootPath
+  }
+  if ([string]$r13b.hookSpecificOutput.permissionDecision -ne 'deny') {
+    throw "Codex spawn_agent code-reviewer on gpt-5-mini: expected deny"
+  }
+
+  $r13c = Invoke-HookJson $guard 'codex' @{
+    tool_name  = 'spawn_agent'
+    tool_input = @{ agent_type = 'test-engineer'; model = 'pro'; reasoning_effort = 'low' }
+    cwd        = $rootPath
+  }
+  if ([string]$r13c.hookSpecificOutput.permissionDecision -ne 'deny') {
+    throw "Codex spawn_agent test-engineer with reasoning_effort=low: expected deny"
+  }
+
+  # 14. Hook-denied Graphify/Serena calls & errored subagents must NOT satisfy gates or trip errored flags
+  $txDenial = Join-Path $tmpDir 'hook-denial.jsonl'
+  $lines14 = @(
+    (@{ type = 'user'; message = @{ role = 'user'; content = 'edit ApiClient.cs' } } | ConvertTo-Json -Compress -Depth 6),
+    (@{ type = 'assistant'; message = @{ role = 'assistant'; content = @(
+      @{ type = 'tool_use'; id = 'g1'; name = 'mcp__printwork-toolchain_graphify__query_graph'; input = @{ question = 'ApiClient' } },
+      @{ type = 'tool_use'; id = 's1'; name = 'mcp__printwork-toolchain_serena__replace_in_files'; input = @{ relative_path = 'client/src/PrintWork.Core/Services' } }
+    ) } } | ConvertTo-Json -Compress -Depth 6),
+    (@{ type = 'user'; message = @{ role = 'user'; content = @(
+      @{ type = 'tool_result'; tool_use_id = 'g1'; is_error = $true; content = @(@{ type = 'text'; text = 'Blocked stale Graphify query: 0-token AST rebuild failed.' }) },
+      @{ type = 'tool_result'; tool_use_id = 's1'; is_error = $true; content = 'Blocked directory-scoped Serena replace_in_files on dir.' }
+    ) } } | ConvertTo-Json -Compress -Depth 6)
+  )
+  [IO.File]::WriteAllLines($txDenial, $lines14, [Text.UTF8Encoding]::new($false))
+  $r14 = Invoke-HookJson $guard 'claude' @{
+    tool_name       = 'Edit'
+    tool_input      = @{ file_path = (Join-Path $rootPath 'client\src\PrintWork.Core\Services\ApiClient.cs') }
+    cwd             = $rootPath
+    transcript_path = $txDenial
+  }
+  if ([string]$r14.hookSpecificOutput.permissionDecision -ne 'deny') {
+    throw "Denied Graphify/Serena calls must not unlock ApiClient.cs edit"
+  }
+
+  $txSubErr = Join-Path $tmpDir 'subagent-err.jsonl'
+  $lines14b = @(
+    (@{ type = 'user'; message = @{ role = 'user'; content = 'edit verify' } } | ConvertTo-Json -Compress -Depth 6),
+    (@{ type = 'assistant'; message = @{ role = 'assistant'; content = @(
+      @{ type = 'tool_use'; id = 'e1'; name = 'Edit'; input = @{ file_path = (Join-Path $rootPath 'scripts\tooling\verify.ps1') } },
+      @{ type = 'tool_use'; id = 'a1'; name = 'Agent'; input = @{ subagent_type = 'code-reviewer' } }
+    ) } } | ConvertTo-Json -Compress -Depth 6),
+    (@{ type = 'user'; message = @{ role = 'user'; content = @(
+      @{ type = 'tool_result'; tool_use_id = 'a1'; is_error = $true; content = 'Subagent crashed' }
+    ) } } | ConvertTo-Json -Compress -Depth 6)
+  )
+  [IO.File]::WriteAllLines($txSubErr, $lines14b, [Text.UTF8Encoding]::new($false))
+  $s14b = Invoke-HookJson $stopGate 'claude' @{
+    session_id = 'claude-sub-err'; transcript_path = $txSubErr; testBypassDiskStamps = $true
+  }
+  if ([string]$s14b.decision -ne 'block') {
+    throw "Errored subagent without fallback SKILL.md must block stop"
+  }
+
+  # 15. Stop gate: pre-tool transcript commentary cleared by tool call; post-tool filler still blocked
+  $txLatch = Join-Path $tmpDir 'msg-latch.jsonl'
+  $lines15 = @(
+    (@{ source = 'USER_EXPLICIT'; content = 'check status' } | ConvertTo-Json -Compress),
+    (@{ source = 'MODEL'; type = 'PLANNER_RESPONSE'; content = 'Great question! Checking now.' } | ConvertTo-Json -Compress),
+    (@{ source = 'MODEL'; type = 'PLANNER_RESPONSE'; tool_calls = @(@{ name = 'read_file'; args = @{ Path = (Join-Path $rootPath 'README.md') } }) } | ConvertTo-Json -Compress -Depth 6),
+    (@{ source = 'MODEL'; type = 'PLANNER_RESPONSE'; content = 'Status: all checks passed.' } | ConvertTo-Json -Compress)
+  )
+  [IO.File]::WriteAllLines($txLatch, $lines15, [Text.UTF8Encoding]::new($false))
+  $s15 = Invoke-HookJson $stopGate 'gemini' @{
+    terminationReason = 'NO_TOOL_CALL'; fullyIdle = $true; executionNum = 1
+    transcriptPath = $txLatch
+  }
+  Assert-Decision $s15 'allow' 'Compliant final transcript message after pre-tool filler'
+
+  # 16. Verify fingerprint invalidates when .c, .h, or server/build.rs changes
+  $fakeRepo = Join-Path $tmpDir 'fake-repo'
+  New-Item -ItemType Directory -Force -Path (Join-Path $fakeRepo 'server\src') | Out-Null
+  [IO.File]::WriteAllText((Join-Path $fakeRepo 'server\build.rs'), 'fn main() {}', [Text.UTF8Encoding]::new($false))
+  [IO.File]::WriteAllText((Join-Path $fakeRepo 'server\src\krb5_shim.c'), 'int shim(void) { return 0; }', [Text.UTF8Encoding]::new($false))
+  [IO.File]::WriteAllText((Join-Path $fakeRepo 'server\src\krb5_shim.h'), 'int shim(void);', [Text.UTF8Encoding]::new($false))
+  $fp1 = Get-PrintWorkVerifyFingerprint -RepoRoot $fakeRepo
+  [IO.File]::WriteAllText((Join-Path $fakeRepo 'server\build.rs'), 'fn main() { println!("changed"); }', [Text.UTF8Encoding]::new($false))
+  $fp2 = Get-PrintWorkVerifyFingerprint -RepoRoot $fakeRepo
+  [IO.File]::WriteAllText((Join-Path $fakeRepo 'server\src\krb5_shim.c'), 'int shim(void) { return 1; }', [Text.UTF8Encoding]::new($false))
+  $fp3 = Get-PrintWorkVerifyFingerprint -RepoRoot $fakeRepo
+  [IO.File]::WriteAllText((Join-Path $fakeRepo 'server\src\krb5_shim.h'), 'int shim(int x);', [Text.UTF8Encoding]::new($false))
+  $fp4 = Get-PrintWorkVerifyFingerprint -RepoRoot $fakeRepo
+  if ($fp1 -eq $fp2 -or $fp2 -eq $fp3 -or $fp3 -eq $fp4) {
+    throw "Verify fingerprint failed to invalidate on server/build.rs, .c, or .h change"
+  }
+
+  # 17. PreToolUse: Level 1 gh:<issue>:doing:<assignee> allowed, gh:0:doing:... denied
+  $l1Root = Join-Path $tmpDir 'l1-gh-test'
+  New-Item -ItemType Directory -Force -Path (Join-Path $l1Root 'docs\designs') | Out-Null
+  New-Item -ItemType Directory -Force -Path (Join-Path $l1Root 'server\src') | Out-Null
+  New-Item -ItemType Directory -Force -Path (Join-Path $l1Root '.dev\handoff\gh-task') | Out-Null
+  [IO.File]::WriteAllText((Join-Path $l1Root 'docs\designs\SITEMAP.md'), "| [auth-spec.md](auth-spec.md) | approved | 2026-12-01 | ok |`n", [Text.UTF8Encoding]::new($false))
+  [IO.File]::WriteAllText((Join-Path $l1Root 'server\src\auth.rs'), '// auth', [Text.UTF8Encoding]::new($false))
+
+  $cpBadGh = @{
+    state = 'working'; agent = 'gemini:l1test'; task_source = 'gh:0:doing:alice'
+    design_spec = 'docs/designs/auth-spec.md'; approval = 'Owner approved plan in session'
+    paths = @('server/src/auth.rs')
+  }
+  [IO.File]::WriteAllText((Join-Path $l1Root '.dev\handoff\gh-task\checkpoint.json'), ($cpBadGh | ConvertTo-Json -Compress), [Text.UTF8Encoding]::new($false))
+  $r17a = Invoke-HookJson $guard 'gemini' @{
+    toolCall      = @{ name = 'edit_file'; args = @{ Path = (Join-Path $l1Root 'server\src\auth.rs') } }
+    cwd           = $l1Root
+    testMcpSurvey = @{ localGraphify = $false; localSerena = $false; usedGraphify = $true; usedSerena = $true }
+    testLevel1Gate = @{ root = $l1Root; agent = 'gemini:l1test' }
+  }
+  Assert-Decision $r17a 'deny' 'Level 1 pre-tool-guard rejects gh:0:doing:alice'
+
+  $cpGoodGh = @{
+    state = 'working'; agent = 'gemini:l1test'; task_source = 'gh:42:doing:advertruongthinh-code'
+    design_spec = 'docs/designs/auth-spec.md'; approval = 'Owner approved plan in session'
+    paths = @('server/src/auth.rs')
+  }
+  [IO.File]::WriteAllText((Join-Path $l1Root '.dev\handoff\gh-task\checkpoint.json'), ($cpGoodGh | ConvertTo-Json -Compress), [Text.UTF8Encoding]::new($false))
+  $r17b = Invoke-HookJson $guard 'gemini' @{
+    toolCall      = @{ name = 'edit_file'; args = @{ Path = (Join-Path $l1Root 'server\src\auth.rs') } }
+    cwd           = $l1Root
+    testMcpSurvey = @{ localGraphify = $false; localSerena = $false; usedGraphify = $true; usedSerena = $true }
+    testLevel1Gate = @{ root = $l1Root; agent = 'gemini:l1test' }
+  }
+  Assert-Decision $r17b 'allow' 'Level 1 pre-tool-guard allows gh:42:doing:advertruongthinh-code'
+
+  # 18. Stop hook: unresolved/deferred QA findings must reference a real GitHub Issue (#<n>), not just Project #1
+  $s18a = Invoke-HookJson $stopGate 'gemini' @{
+    terminationReason = 'NO_TOOL_CALL'
+    fullyIdle         = $true
+    testOverride      = @{
+      editedPaths      = @()
+      assistantMessage = 'Found 1 deferred UI finding on Project #1; will fix in a follow-up.'
+      userMessage      = 'review UI'
+    }
+  }
+  Assert-Decision $s18a 'continue' 'Stop hook blocks deferred English finding that only references Project #1'
+
+  $s18b1 = Invoke-HookJson $stopGate 'gemini' @{
+    terminationReason = 'NO_TOOL_CALL'
+    fullyIdle         = $true
+    testOverride      = @{
+      editedPaths      = @()
+      assistantMessage = 'Con 1 loi chua sua o Dark Mode tren DPI 125%.'
+      userMessage      = 'audit UI'
+    }
+  }
+  Assert-Decision $s18b1 'continue' 'Stop hook blocks unresolved ASCII Vietnamese finding without GitHub Issue'
+
+  $s18b2 = Invoke-HookJson $stopGate 'gemini' @{
+    terminationReason = 'NO_TOOL_CALL'
+    fullyIdle         = $true
+    testOverride      = @{
+      editedPaths      = @()
+      assistantMessage = "C$([char]0x00F2)n 1 l$([char]0x1ED7)i ch$([char]0x01B0)a s$([char]0x1EED)a $([char]0x1EDF) Dark Mode tr$([char]0x00EA)n DPI 125%."
+      userMessage      = 'audit UI'
+    }
+  }
+  Assert-Decision $s18b2 'continue' 'Stop hook blocks unresolved diacritic Vietnamese finding without GitHub Issue'
+
+  $s18c = Invoke-HookJson $stopGate 'gemini' @{
+    terminationReason = 'NO_TOOL_CALL'
+    fullyIdle         = $true
+    testOverride      = @{
+      editedPaths      = @()
+      assistantMessage = "C$([char]0x00F2)n 1 l$([char]0x1ED7)i ch$([char]0x01B0)a s$([char]0x1EED)a $([char]0x1EDF) Dark Mode, $([char]0x0111)$([char]0x00E3) m$([char]0x1EDF) Issue #42 g$([char]0x1EAF)n v$([char]0x00E0)o Plan #10."
+      userMessage      = 'audit UI'
+    }
+  }
+  Assert-Decision $s18c 'allow' 'Stop hook allows unresolved finding when GitHub Issue #42 is referenced'
+
+  $s18d = Invoke-HookJson $stopGate 'gemini' @{
+    terminationReason = 'NO_TOOL_CALL'
+    fullyIdle         = $true
+    testOverride      = @{
+      editedPaths      = @()
+      assistantMessage = "$([char]0x0110)$([char]0x00E3) s$([char]0x1EED)a to$([char]0x00E0)n b$([char]0x1ED9) l$([char]0x1ED7)i, verify.ps1 $([char]0x0111)$([char]0x1EA1)t exit 0."
+      userMessage      = 'audit UI'
+    }
+  }
+  Assert-Decision $s18d 'allow' 'Stop hook allows clean completion message with all bugs fixed'
+
+  $s18e = Invoke-HookJson $stopGate 'gemini' @{
+    terminationReason = 'NO_TOOL_CALL'
+    fullyIdle         = $true
+    testOverride      = @{
+      editedPaths      = @()
+      assistantMessage = "0 open issues; Kh$([char]0x00F4)ng c$([char]0x00F2)n l$([char]0x1ED7)i t$([char]0x1ED3)n $([char]0x0111)$([char]0x1ECD)ng."
+      userMessage      = 'audit UI'
+    }
+  }
+  Assert-Decision $s18e 'allow' 'Stop hook allows negated/zero-count finding phrases'
+
+  $s18f = Invoke-HookJson $stopGate 'gemini' @{
+    terminationReason = 'NO_TOOL_CALL'
+    fullyIdle         = $true
+    testOverride      = @{
+      editedPaths      = @()
+      assistantMessage = 'Remaining UI finding, opened `#42`.'
+      userMessage      = 'audit UI'
+    }
+  }
+  Assert-Decision $s18f 'allow' 'Stop hook allows inline-backticked GitHub Issue reference'
+
+  # 19. handoff-hook.ps1: read-only turn skip & cross-thread stale cascade fix
+  $hhRepo = Join-Path $tmpDir 'hh-repo'
+  New-Item -ItemType Directory -Force -Path (Join-Path $hhRepo 'server\src') | Out-Null
+  [IO.File]::WriteAllText((Join-Path $hhRepo 'server\src\auth.rs'), '// v1', [Text.UTF8Encoding]::new($false))
+  [IO.File]::WriteAllText((Join-Path $hhRepo 'server\src\events.rs'), '// events v1', [Text.UTF8Encoding]::new($false))
+  git -C $hhRepo init -q
+  git -C $hhRepo config user.email 'test@example.com'
+  git -C $hhRepo config user.name 'Test'
+  git -C $hhRepo add -A
+  git -C $hhRepo commit -q -m 'init'
+  [IO.File]::WriteAllText((Join-Path $hhRepo 'server\src\auth.rs'), '// dirty v2', [Text.UTF8Encoding]::new($false))
+  [IO.File]::WriteAllText((Join-Path $hhRepo 'server\src\events.rs'), '// events dirty v2', [Text.UTF8Encoding]::new($false))
+
+  $roTranscript = Join-Path $tmpDir 'ro-transcript.jsonl'
+  $roLines = @(
+    (@{ type = 'user'; message = @{ content = @(@{ type = 'text'; text = 'Review auth.rs' }) } } | ConvertTo-Json -Compress -Depth 6),
+    (@{ type = 'assistant'; message = @{ content = @(@{ type = 'tool_use'; name = 'read_file'; input = @{ Path = 'server/src/auth.rs' } }) } } | ConvertTo-Json -Compress -Depth 6)
+  )
+  [IO.File]::WriteAllLines($roTranscript, $roLines, [Text.UTF8Encoding]::new($false))
+
+  $hhScript = Join-Path $rootPath 'scripts\tooling\handoff-hook.ps1'
+  $r19aJson = (@{ conversationId = 'ro-subagent'; executionNum = 1; terminationReason = 'NO_TOOL_CALL'; fullyIdle = $true; transcriptPath = $roTranscript } | ConvertTo-Json -Compress) |
+    & $pwshExe -NoProfile -ExecutionPolicy Bypass -File $hhScript -Provider gemini -Event Stop -Root $hhRepo | Out-String
+  $r19a = $r19aJson | ConvertFrom-Json
+  $r19aDec = if ($r19a.PSObject.Properties['decision']) { [string]$r19a.decision } else { '' }
+  if ($r19aDec -eq 'continue') {
+    throw "19a: Read-only turn should not be blocked by handoff-hook.ps1 (reason: $($r19a.reason))"
+  }
+
+  $mutTranscript = Join-Path $tmpDir 'mut-transcript.jsonl'
+  $mutLines = @(
+    (@{ type = 'user'; message = @{ content = @(@{ type = 'text'; text = 'Edit auth.rs' }) } } | ConvertTo-Json -Compress -Depth 6),
+    (@{ type = 'assistant'; message = @{ content = @(@{ type = 'tool_use'; name = 'edit_file'; input = @{ Path = 'server/src/auth.rs' } }) } } | ConvertTo-Json -Compress -Depth 6)
+  )
+  [IO.File]::WriteAllLines($mutTranscript, $mutLines, [Text.UTF8Encoding]::new($false))
+  $r19cJson = (@{ conversationId = 'mut-agent'; executionNum = 1; terminationReason = 'NO_TOOL_CALL'; fullyIdle = $true; transcriptPath = $mutTranscript } | ConvertTo-Json -Compress) |
+    & $pwshExe -NoProfile -ExecutionPolicy Bypass -File $hhScript -Provider gemini -Event Stop -Root $hhRepo | Out-String
+  $r19c = $r19cJson | ConvertFrom-Json
+  Assert-Decision $r19c 'continue' '19c: Mutating turn with transcript must still block Stop on uncovered dirty workspace'
+
+  $handoffExe = Join-Path $rootPath 'scripts\tooling\handoff.ps1'
+  $cpA = @{
+    expected_revision = 0; agent = 'codex:thread-a'; recipient = ''; state = 'waiting'; reason = 'stop'
+    task_source = 'owner_direct'; design_spec = 'docs/designs/auth-spec.md'; approval = 'Owner approved'
+    goal = 'Work on auth and events'; scope = 'auth.rs and events.rs'
+    paths = @('server/src/auth.rs', 'server/src/events.rs')
+    done = 'Updated both files in thread A'; next = 'Verify in thread A'; blocker = 'Waiting on thread B'
+    verification = @(@{ command = 'verify.ps1'; result = 'not_run'; evidence = '' })
+  } | ConvertTo-Json -Compress -Depth 6
+  $cpA | & $pwshExe -NoProfile -ExecutionPolicy Bypass -File $handoffExe Save -Task 'thread-a' -Root $hhRepo | Out-Null
+
+  # Modify events.rs so thread-a becomes stale with drift = server/src/events.rs
+  [IO.File]::WriteAllText((Join-Path $hhRepo 'server\src\events.rs'), '// events dirty v3', [Text.UTF8Encoding]::new($false))
+  $r19b1Json = (@{ conversationId = 'thread-b'; executionNum = 1; terminationReason = 'NO_TOOL_CALL'; fullyIdle = $true } | ConvertTo-Json -Compress) |
+    & $pwshExe -NoProfile -ExecutionPolicy Bypass -File $hhScript -Provider gemini -Event Stop -Root $hhRepo | Out-String
+  $r19b1 = $r19b1Json | ConvertFrom-Json
+  Assert-Decision $r19b1 'continue' '19b1: Drifted uncovered events.rs must block Stop'
+
+  $cpB = @{
+    expected_revision = 0; agent = 'gemini:thread-b'; recipient = ''; state = 'ready'; reason = 'stop'
+    task_source = 'owner_direct'; design_spec = 'docs/designs/auth-spec.md'; approval = 'Owner approved'
+    goal = 'Patch events.rs only'; scope = 'server/src/events.rs'
+    paths = @('server/src/events.rs')
+    done = 'Updated server/src/events.rs'; next = 'Ready for merge'; blocker = ''
+    verification = @(@{ command = 'verify.ps1'; result = 'pass'; evidence = '' })
+  } | ConvertTo-Json -Compress -Depth 6
+  $cpB | & $pwshExe -NoProfile -ExecutionPolicy Bypass -File $handoffExe Save -Task 'thread-b' -Root $hhRepo | Out-Null
+
+  $r19b2Json = (@{ conversationId = 'thread-b'; executionNum = 1; terminationReason = 'NO_TOOL_CALL'; fullyIdle = $true } | ConvertTo-Json -Compress) |
+    & $pwshExe -NoProfile -ExecutionPolicy Bypass -File $hhScript -Provider gemini -Event Stop -Root $hhRepo | Out-String
+  $r19b2 = $r19b2Json | ConvertFrom-Json
+  $r19b2Dec = if ($r19b2.PSObject.Properties['decision']) { [string]$r19b2.decision } else { '' }
+  if ($r19b2Dec -eq 'continue') {
+    throw "19b2: Untouched auth.rs in stale thread-a must remain covered without cascading (reason: $($r19b2.reason))"
+  }
+
+  # 20. Swarm & friction fixes (F1 small-file/denied-read, F2 read-only shell Stop, F3 swarm review, F4 inherited weak model)
+  # 20a (F1): Small .cs file (<=120 lines) raw read allowed; >120-line file denied; denied reads do not poison priorCodeReads; 2 real reads + 3rd denied
+  $smallCsRepo = Join-Path $tmpDir 'f1-small-cs'
+  New-Item -ItemType Directory -Force -Path (Join-Path $smallCsRepo 'client\src\PrintWork.Core\Services') | Out-Null
+  New-Item -ItemType Directory -Force -Path (Join-Path $smallCsRepo 'graphify-out') | Out-Null
+  New-Item -ItemType Directory -Force -Path (Join-Path $smallCsRepo '.serena') | Out-Null
+  [IO.File]::WriteAllText((Join-Path $smallCsRepo 'graphify-out\graph.json'), '{}', [Text.UTF8Encoding]::new($false))
+  [IO.File]::WriteAllText((Join-Path $smallCsRepo 'graphify-out\.graphify_python'), 'python', [Text.UTF8Encoding]::new($false))
+  [IO.File]::WriteAllText((Join-Path $smallCsRepo '.serena\project.yml'), 'project_name: test', [Text.UTF8Encoding]::new($false))
+  [IO.File]::WriteAllText((Join-Path $smallCsRepo 'client\src\PrintWork.Core\Services\Tiny.cs'), "namespace T { class Tiny {} }`n", [Text.UTF8Encoding]::new($false))
+  [IO.File]::WriteAllText((Join-Path $smallCsRepo 'client\src\PrintWork.Core\Services\Big.cs'), ((1..130 | ForEach-Object { "// line $_" }) -join "`n"), [Text.UTF8Encoding]::new($false))
+  $txDeniedReads = Join-Path $tmpDir 'f1-denied-reads.jsonl'
+  $f1Lines = @(
+    (@{ type = 'user'; message = @{ role = 'user'; content = 'inspect Tiny.cs' } } | ConvertTo-Json -Compress -Depth 6),
+    (@{ type = 'assistant'; message = @{ role = 'assistant'; content = @(
+      @{ type = 'tool_use'; id = 'r1'; name = 'read_file'; input = @{ Path = (Join-Path $smallCsRepo 'client\src\PrintWork.Core\Services\A.cs') } },
+      @{ type = 'tool_use'; id = 'r2'; name = 'read_file'; input = @{ Path = (Join-Path $smallCsRepo 'client\src\PrintWork.Core\Services\B.cs') } }
+    ) } } | ConvertTo-Json -Compress -Depth 6),
+    (@{ type = 'user'; message = @{ role = 'user'; content = @(
+      @{ type = 'tool_result'; tool_use_id = 'r1'; is_error = $true; content = 'tool call denied by pre-tool hook: Blocked full-file raw read' },
+      @{ type = 'tool_result'; tool_use_id = 'r2'; is_error = $true; content = 'tool call denied by pre-tool hook: Blocked full-file raw read' }
+    ) } } | ConvertTo-Json -Compress -Depth 6)
+  )
+  [IO.File]::WriteAllLines($txDeniedReads, $f1Lines, [Text.UTF8Encoding]::new($false))
+  $r20a1 = Invoke-HookJson $guard 'gemini' @{
+    toolCall       = @{ name = 'read_file'; args = @{ Path = (Join-Path $smallCsRepo 'client\src\PrintWork.Core\Services\Tiny.cs') } }
+    cwd            = $smallCsRepo
+    transcriptPath = $txDeniedReads
+  } -HookRoot $smallCsRepo
+  Assert-Decision $r20a1 'allow' '20a1 (F1): Small .cs file <=120 lines allowed and denied reads must not poison priorCodeReads'
+  $r20a2 = Invoke-HookJson $guard 'gemini' @{
+    toolCall       = @{ name = 'read_file'; args = @{ Path = (Join-Path $smallCsRepo 'client\src\PrintWork.Core\Services\Big.cs') } }
+    cwd            = $smallCsRepo
+    transcriptPath = $txDeniedReads
+  } -HookRoot $smallCsRepo
+  Assert-Decision $r20a2 'deny' '20a2 (F1): Large .cs file >120 lines without range must still be denied'
+  $txRealReads = Join-Path $tmpDir 'f1-real-reads.jsonl'
+  $f1RealLines = @(
+    (@{ type = 'user'; message = @{ role = 'user'; content = 'inspect 3 files' } } | ConvertTo-Json -Compress -Depth 6),
+    (@{ type = 'assistant'; message = @{ role = 'assistant'; content = @(
+      @{ type = 'tool_use'; id = 'r1'; name = 'read_file'; input = @{ Path = (Join-Path $smallCsRepo 'client\src\PrintWork.Core\Services\A.cs'); StartLine = 1; EndLine = 10 } },
+      @{ type = 'tool_use'; id = 'r2'; name = 'read_file'; input = @{ Path = (Join-Path $smallCsRepo 'client\src\PrintWork.Core\Services\B.cs'); StartLine = 1; EndLine = 10 } }
+    ) } } | ConvertTo-Json -Compress -Depth 6),
+    (@{ type = 'user'; message = @{ role = 'user'; content = @(
+      @{ type = 'tool_result'; tool_use_id = 'r1'; is_error = $false; content = 'ok' },
+      @{ type = 'tool_result'; tool_use_id = 'r2'; is_error = $false; content = 'ok' }
+    ) } } | ConvertTo-Json -Compress -Depth 6)
+  )
+  [IO.File]::WriteAllLines($txRealReads, $f1RealLines, [Text.UTF8Encoding]::new($false))
+  $r20a3 = Invoke-HookJson $guard 'gemini' @{
+    toolCall       = @{ name = 'read_file'; args = @{ Path = (Join-Path $smallCsRepo 'client\src\PrintWork.Core\Services\Tiny.cs') } }
+    cwd            = $smallCsRepo
+    transcriptPath = $txRealReads
+  } -HookRoot $smallCsRepo
+  Assert-Decision $r20a3 'deny' '20a3 (F1): 3rd distinct .cs file after 2 real reads must still be denied'
+
+  # 20b (F2): Read-only shell run_command does not block Stop; mutating or pipe/redirect bypass commands still block
+  $roShellTx = Join-Path $tmpDir 'f2-ro-shell.jsonl'
+  $roShellLines = @(
+    (@{ type = 'user'; message = @{ content = @(@{ type = 'text'; text = 'Check git and issues' }) } } | ConvertTo-Json -Compress -Depth 6),
+    (@{ type = 'assistant'; message = @{ content = @(@{ type = 'tool_use'; name = 'run_command'; input = @{ CommandLine = 'git status --short; gh issue list --state open | Select-Object -First 5' } }) } } | ConvertTo-Json -Compress -Depth 6)
+  )
+  [IO.File]::WriteAllLines($roShellTx, $roShellLines, [Text.UTF8Encoding]::new($false))
+  $r20b1Json = (@{ conversationId = 'ro-shell-agent'; executionNum = 1; terminationReason = 'NO_TOOL_CALL'; fullyIdle = $true; transcriptPath = $roShellTx } | ConvertTo-Json -Compress) |
+    & $pwshExe -NoProfile -ExecutionPolicy Bypass -File $hhScript -Provider gemini -Event Stop -Root $hhRepo | Out-String
+  $r20b1 = $r20b1Json | ConvertFrom-Json
+  $r20b1Dec = if ($r20b1.PSObject.Properties['decision']) { [string]$r20b1.decision } else { '' }
+  if ($r20b1Dec -eq 'continue') {
+    throw "20b1 (F2): Read-only shell turn must not be blocked by level1-dirty-workspace (reason: $($r20b1.reason))"
+  }
+
+  [IO.File]::WriteAllText((Join-Path $hhRepo 'server\src\events.rs'), '// events dirty v4', [Text.UTF8Encoding]::new($false))
+  foreach ($bypassCmd in @(
+    'Set-Content server/src/events.rs "// x"',
+    'git status | ForEach-Object { Remove-Item x }',
+    'git status 1>server/src/events.rs',
+    'git status || rm server/src/events.rs',
+    'git branch -D main'
+  )) {
+    $mutShellTx = Join-Path $tmpDir 'f2-mut-shell.jsonl'
+    $mutShellLines = @(
+      (@{ type = 'user'; message = @{ content = @(@{ type = 'text'; text = 'Run cmd' }) } } | ConvertTo-Json -Compress -Depth 6),
+      (@{ type = 'assistant'; message = @{ content = @(@{ type = 'tool_use'; name = 'run_command'; input = @{ CommandLine = $bypassCmd } }) } } | ConvertTo-Json -Compress -Depth 6)
+    )
+    [IO.File]::WriteAllLines($mutShellTx, $mutShellLines, [Text.UTF8Encoding]::new($false))
+    $r20b2Json = (@{ conversationId = 'mut-shell-agent'; executionNum = 1; terminationReason = 'NO_TOOL_CALL'; fullyIdle = $true; transcriptPath = $mutShellTx } | ConvertTo-Json -Compress) |
+      & $pwshExe -NoProfile -ExecutionPolicy Bypass -File $hhScript -Provider gemini -Event Stop -Root $hhRepo | Out-String
+    $r20b2 = $r20b2Json | ConvertFrom-Json
+    Assert-Decision $r20b2 'continue' "20b2 (F2): Bypass shell command '$bypassCmd' must still block Stop"
+  }
+
+  # 20c (F3): Swarm verifier/reviewer worker satisfies review gate; author worker named security-fix does NOT
+  $txSwarmRev = Join-Path $tmpDir 'f3-swarm-review.jsonl'
+  $f3Lines = @(
+    (@{ source = 'USER_EXPLICIT'; content = 'patch verify.ps1' } | ConvertTo-Json -Compress),
+    (@{ source = 'MODEL'; type = 'PLANNER_RESPONSE'; tool_calls = @(
+      @{ name = 'edit_file'; args = @{ Path = (Join-Path $rootPath 'scripts\tooling\verify.ps1') } },
+      @{ name = 'swarm'; args = @{ action = 'add'; name = 'nas-verifier'; brief = 'Perform an independent code review of verify.ps1' } }
+    ) } | ConvertTo-Json -Compress -Depth 6),
+    (@{ source = 'MODEL'; type = 'PLANNER_RESPONSE'; content = 'Status: patched and reviewed.' } | ConvertTo-Json -Compress)
+  )
+  [IO.File]::WriteAllLines($txSwarmRev, $f3Lines, [Text.UTF8Encoding]::new($false))
+  $s20c1 = Invoke-HookJson $stopGate 'gemini' @{
+    terminationReason = 'NO_TOOL_CALL'; fullyIdle = $true; executionNum = 1
+    transcriptPath = $txSwarmRev; testBypassDiskStamps = $true
+  }
+  Assert-Decision $s20c1 'allow' '20c1 (F3): Swarm verifier/reviewer worker satisfies independent review gate'
+
+  $txSwarmAuthor = Join-Path $tmpDir 'f3-swarm-author.jsonl'
+  $f3AuthorLines = @(
+    (@{ source = 'USER_EXPLICIT'; content = 'patch verify.ps1' } | ConvertTo-Json -Compress),
+    (@{ source = 'MODEL'; type = 'PLANNER_RESPONSE'; tool_calls = @(
+      @{ name = 'edit_file'; args = @{ Path = (Join-Path $rootPath 'scripts\tooling\verify.ps1') } },
+      @{ name = 'swarm'; args = @{ action = 'add'; name = 'security-fix'; brief = 'Implement patch in verify.ps1' } }
+    ) } | ConvertTo-Json -Compress -Depth 6),
+    (@{ source = 'MODEL'; type = 'PLANNER_RESPONSE'; content = 'Status: patched.' } | ConvertTo-Json -Compress)
+  )
+  [IO.File]::WriteAllLines($txSwarmAuthor, $f3AuthorLines, [Text.UTF8Encoding]::new($false))
+  $s20c2 = Invoke-HookJson $stopGate 'gemini' @{
+    terminationReason = 'NO_TOOL_CALL'; fullyIdle = $true; executionNum = 1
+    transcriptPath = $txSwarmAuthor; testBypassDiskStamps = $true
+  }
+  Assert-Decision $s20c2 'continue' '20c2 (F3): Swarm author worker named security-fix must NOT satisfy review gate'
+
+  # 20d (F4): Swarm add omitting model inherits sessionModel; weak inherited models blocked with hook-denial pattern
+  $r20d1 = Invoke-HookJson $guard 'gemini' @{
+    toolCall     = @{ name = 'swarm'; args = @{ action = 'add'; name = 'verifier'; brief = 'Run security audit' } }
+    sessionModel = 'gemini-4-hydrogen-low'
+    cwd          = $rootPath
+  }
+  Assert-Decision $r20d1 'deny' '20d1 (F4): Swarm verifier inheriting weak sessionModel must be denied'
+  if ([string]$r20d1.reason -notmatch 'Blocked weak model') {
+    throw "20d1 (F4): Denial reason must match compute-fingerprints hookDenyPattern ('Blocked weak model'), got: $($r20d1.reason)"
+  }
+  $r20d1b = Invoke-HookJson $guard 'gemini' @{
+    toolCall     = @{ name = 'swarm'; args = @{ action = 'add'; name = 'verifier'; brief = 'Run security audit' } }
+    sessionModel = 'gemini-2.5-flash'
+    cwd          = $rootPath
+  }
+  Assert-Decision $r20d1b 'deny' '20d1b (F4): Swarm verifier inheriting flash model must be denied'
+  $r20d2 = Invoke-HookJson $guard 'gemini' @{
+    toolCall     = @{ name = 'swarm'; args = @{ action = 'add'; name = 'verifier'; brief = 'Run security audit' } }
+    sessionModel = 'gemini-4-neon-medium'
+    cwd          = $rootPath
+  }
+  Assert-Decision $r20d2 'allow' '20d2 (F4): Swarm verifier inheriting gemini-4-neon-medium must be allowed'
+
+  Write-Output "PASS test-pyramid-of-trust (all 20 adversarial test groups passed)"
+} finally {
+  $env:GITHUB_ACTIONS = $prevGhActions
+  if (Test-Path -LiteralPath $tmpDir) {
+    Remove-Item -LiteralPath $tmpDir -Recurse -Force -ErrorAction SilentlyContinue
+  }
+}

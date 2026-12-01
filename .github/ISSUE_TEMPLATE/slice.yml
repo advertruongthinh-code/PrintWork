@@ -1,0 +1,35 @@
+name: Slice (Công việc con trong Plan)
+description: Tạo lát mỏng có thể kiểm chứng thuộc một Plan
+title: "[Slice] "
+labels: ["type:slice", "status:backlog", "stage:build"]
+body:
+  - type: input
+    id: parent_plan
+    attributes:
+      label: Thuộc Plan (#Issue)
+      placeholder: "#1"
+    validations:
+      required: true
+  - type: dropdown
+    id: level
+    attributes:
+      label: Mức độ (Level)
+      options:
+        - "level:0 (Nhỏ, <4 tệp, không chạm vùng nhạy cảm)"
+        - "level:1 (Lớn >=4 tệp hoặc chạm vùng nhạy cảm)"
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: Phạm vi tệp & ranh giới
+      placeholder: Liệt kê các tệp dự kiến sửa và điều kiện đạt
+    validations:
+      required: true
+  - type: textarea
+    id: verification
+    attributes:
+      label: Bằng chứng nghiệm thu bắt buộc
+      value: |
+        - [ ] `verify.ps1` đạt `exit 0`
+        - [ ] Review độc lập (`code-reviewer` / `security-auditor`)
