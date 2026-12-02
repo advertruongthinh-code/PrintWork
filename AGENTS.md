@@ -33,11 +33,11 @@ Tài liệu quy tắc hợp nhất cho Gemini/Antigravity, Codex và Claude Code
 - **Bằng chứng chạy thật cho chủ dự án non-tech:** Thay đổi giao diện hoặc luồng nghiệp vụ phải kèm verification artifact (kết quả test + ảnh chụp màn hình hoặc smoke test E2E) để owner kiểm chứng nhanh.
 - **Rule là tài liệu sống:** Rule được phép cập nhật khi PrintWork phát triển hoặc đổi tech stack (cần owner duyệt, ghi lý do trên GitHub Issue `type:adr`). Khi một quy tắc văn xuôi đã được cưỡng chế bằng check tự động thì rút gọn phần văn xuôi để `AGENTS.md` luôn ngắn gọn.
 
-### Bàn giao agent và checkpoint quota
+### Bàn giao agent và tiếp quản phiên (Handoff v2)
 
-- **Đầu task hoặc khi tiếp quản:** Dùng [`handoff.ps1`](scripts/tooling/handoff.ps1) kiểm checkpoint tại `.dev/handoff/<task>/checkpoint.json` (`Check`, `List`, `Resume`). Chỉ nhận task sau khi agent trước đã bàn giao hoặc xác nhận đã dừng; đối soát nếu `stale`.
-- **Trong task & Quota:** Lưu checkpoint trước việc dài, sau mỗi chặng và khi cửa sổ 5 giờ / 7 ngày còn **<= 20%**, có cảnh báo quota, hoặc sau **20 phút** khi thiếu số quota. `handoff.ps1 Save` cưỡng chế nội dung thật (`>= 8` ký tự, cấm placeholder kiểu `ok`/`done`), và `handoff-hook.ps1` chặn dừng (`Stop`) khi workspace Mức 1 / vùng nhạy cảm bị sửa dở mà chưa có checkpoint khớp.
-- **Đồng bộ 3 hệ agent:** `.agents/hooks.json` (Antigravity), `.codex/hooks.json` (Codex) và `.claude/settings.json` (Claude Code) cùng gọi chung `handoff-hook.ps1`, `pre-tool-guard.ps1` và `stop-quality-gate.ps1`; `verify.ps1 -Scope Repo` tự kiểm đồng bộ cấu hình và chạy `test-handoff.ps1`.
+- **Ghi nhận thụ động, không ngắt ngang:** Hook `SessionStart`/`Stop`/`Failure` âm thầm ghi con trỏ phiên chat vào `.dev/handoff/sessions.json` (gitignored, 0 token). Không dùng `PreInvocation` hay timer ngắt ngang giữa chừng khi đang làm việc hoặc xoay vòng account.
+- **Tiếp quản khi đổi account hoặc đổi AI agent:** Agent mới chạy `pwsh -File scripts/tooling/handoff.ps1 Digest` để đọc bản tóm tắt chuẩn hóa từ lịch sử chat thật (đã tự lọc bí mật), kết hợp `gh issue list --label status:doing`, `git diff --stat` và khảo sát **Graphify + Serena MCP** trước khi tiếp tục; dùng `handoff.ps1 Resume` để nhận quyền task mượt mà (tự đánh dấu `verification = stale` nếu có thay đổi).
+- **Chốt Mức 1 & đồng bộ 3 hệ agent:** Task Mức 1 / vùng nhạy cảm vẫn bắt buộc có `handoff.ps1 Save` (`task_source`, `design_spec`, `approval`) trước khi sửa file, và `handoff-hook.ps1` (`Stop`) chặn dừng nếu workspace Mức 1 bị sửa dở chưa khai báo. `.agents/hooks.json` (Antigravity), `.codex/hooks.json` (Codex) và `.claude/settings.json` (Claude Code) cùng gọi chung `handoff-hook.ps1`, `pre-tool-guard.ps1` và `stop-quality-gate.ps1`; `verify.ps1 -Scope Repo` tự kiểm đồng bộ và chạy `test-handoff.ps1`.
 
 ## 4. Quyền hạn, ranh giới và vùng nhạy cảm
 

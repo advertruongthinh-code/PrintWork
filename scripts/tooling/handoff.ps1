@@ -1,12 +1,13 @@
 [CmdletBinding()]
 param(
   [Parameter(Mandatory, Position = 0)]
-  [ValidateSet('Save', 'Refresh', 'Check', 'Resume', 'Tick', 'List')]
+  [ValidateSet('Save', 'Refresh', 'Check', 'Resume', 'Tick', 'List', 'Digest')]
   [string]$Action,
   [ValidatePattern('^[a-z0-9][a-z0-9_-]{0,63}$')]
   [string]$Task,
   [string]$Root = (Join-Path $PSScriptRoot '../..'),
-  [hashtable]$Data
+  [hashtable]$Data,
+  [string]$ExcludeAgent = ''
 )
 
 Set-StrictMode -Version Latest
@@ -153,7 +154,7 @@ function Assert-Level1Requirements([string[]]$targetPaths, [string]$taskSource, 
     throw "Level 1 or sensitive-zone task requires design_spec pointing to docs/domain.md or an approved spec in docs/designs/SITEMAP.md"
   }
   [void](Assert-RelPath $designSpec)
-  $sitemapCheckPath = Join-Path $rootPath 'docs\designs\SITEMAP.md'
+  $sitemapCheckPath = Join-Path (Join-Path (Join-Path $rootPath 'docs') 'designs') 'SITEMAP.md'
   if (Test-Path -LiteralPath $sitemapCheckPath -PathType Leaf) {
     $approvedSpecs = Get-PrintWorkApprovedSpecs $rootPath
     if (-not $approvedSpecs.Contains($designSpec)) {
@@ -232,6 +233,231 @@ if ($Action -eq 'List') {
     }
   }
   Show-Result @{ tasks = $tasks }
+  return
+}
+
+if ($Action -eq 'Digest') {
+  $digestData = if ($null -ne $Data) { $Data } else { @{} }
+  if ($digestData -isnot [System.Collections.IDictionary]) { $digestData = @{} }
+
+  $sessionsFile = Join-Path $handoffPath 'sessions.json'
+  $sessions = @()
+  $sessItem = Get-Item -LiteralPath $sessionsFile -Force -ErrorAction SilentlyContinue
+  if ($null -ne $sessItem -and (-not ($sessItem.Attributes -band [IO.FileAttributes]::ReparsePoint))) {
+    $sessState = Get-State $sessionsFile
+    if ($null -ne $sessState -and $sessState.ContainsKey('sessions') -and $null -ne $sessState['sessions']) {
+      $sessions = @($sessState['sessions'] | Where-Object { $_ -is [System.Collections.IDictionary] -and $_.ContainsKey('agent') })
+    }
+  }
+
+  $targetAgent = if ($digestData.ContainsKey('agent') -and $null -ne $digestData['agent']) { [string]$digestData['agent'] } else { '' }
+  $excludeAgent = if ($ExcludeAgent) {
+    $ExcludeAgent
+  } elseif ($digestData.ContainsKey('exclude_agent') -and $null -ne $digestData['exclude_agent']) {
+    [string]$digestData['exclude_agent']
+  } else { '' }
+  $selectedSession = $null
+  if ($targetAgent) {
+    $selectedSession = $sessions | Where-Object { [string]$_['agent'] -ceq $targetAgent } | Select-Object -First 1
+  } else {
+    $candidates = @(if ($excludeAgent) { $sessions | Where-Object { [string]$_['agent'] -cne $excludeAgent } } else { $sessions })
+    $selectedSession = $candidates | Where-Object {
+      $tpCand = if ($_.ContainsKey('transcript_path')) { [string]$_['transcript_path'] } else { '' }
+      $evCand = if ($_.ContainsKey('last_event')) { [string]$_['last_event'] } else { '' }
+      (Test-PrintWorkSafeTranscriptPath $tpCand) -and ($evCand -cne 'SessionStart')
+    } | Select-Object -First 1
+    if ($null -eq $selectedSession) {
+      $selectedSession = $candidates | Where-Object {
+        $tpCand = if ($_.ContainsKey('transcript_path')) { [string]$_['transcript_path'] } else { '' }
+        Test-PrintWorkSafeTranscriptPath $tpCand
+      } | Select-Object -First 1
+    }
+    if ($null -eq $selectedSession) {
+      $selectedSession = $candidates | Select-Object -First 1
+    }
+  }
+
+  $recentUserRequests = New-Object 'System.Collections.Generic.List[string]'
+  $lastAssistantMessages = New-Object 'System.Collections.Generic.List[string]'
+  $recentTouchedSet = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+  $recentTouchedFiles = New-Object 'System.Collections.Generic.List[string]'
+  $recentToolErrors = New-Object 'System.Collections.Generic.List[string]'
+  $transcriptRead = $false
+
+  $tp = if ($null -ne $selectedSession -and $selectedSession.ContainsKey('transcript_path')) { [string]$selectedSession['transcript_path'] } else { '' }
+  if (Test-PrintWorkSafeTranscriptPath $tp) {
+    $transcriptRead = $true
+    $entries = Read-PrintWorkNormalizedTranscript -TranscriptPath $tp -TailLines 800
+    $mutatingTools = @('edit_file', 'write_file', 'Edit', 'Write', 'MultiEdit', 'replace_content', 'replace_in_files', 'replace_symbol_body', 'insert_after_symbol', 'insert_before_symbol', 'rename_symbol', 'safe_delete_symbol')
+    foreach ($entry in $entries) {
+      if ([string]$entry.Role -eq 'user') {
+        $uTxt = ([string]$entry.Text).Trim()
+        if ($uTxt -and $uTxt -notmatch '^(?i)PrintWork (?:agent ID|checkpoint due):') {
+          [void]$recentUserRequests.Add((Protect-PrintWorkSecretText $uTxt 400))
+        }
+      } elseif ([string]$entry.Role -eq 'assistant') {
+        $aTxt = ([string]$entry.Text).Trim()
+        if ($aTxt) {
+          [void]$lastAssistantMessages.Add((Protect-PrintWorkSecretText $aTxt 600))
+        }
+        foreach ($tc in @($entry.ToolCalls)) {
+          if ($null -eq $tc -or -not $tc.Name) { continue }
+          $tName = [string]$tc.Name
+          $tArgs = $tc.Args
+          if ($tName -eq 'call_mcp_tool' -and $null -ne $tArgs -and $tArgs.PSObject.Properties['ToolName']) {
+            $mTool = [string]$tArgs.ToolName
+            if ($mTool -in $mutatingTools -and $tArgs.PSObject.Properties['Arguments']) {
+              $mArgs = $tArgs.Arguments
+              if ($mArgs -is [string]) {
+                try { $mArgs = $mArgs | ConvertFrom-Json } catch { $mArgs = $null }
+              }
+              $tName = $mTool
+              $tArgs = $mArgs
+            }
+          } elseif ($tName -match '^mcp__(.+?)__(.+)$') {
+            $tName = $Matches[2]
+          }
+          if ($tName -in $mutatingTools -and $null -ne $tArgs) {
+            foreach ($prop in @('Path', 'TargetFile', 'RelativePath', 'relative_path', 'file_path', 'path')) {
+              if ($tArgs.PSObject.Properties[$prop] -and $null -ne $tArgs.$prop) {
+                $rel = Resolve-PrintWorkRepoRelPath -RawPath ([string]$tArgs.$prop) -RepoRoot $rootPath
+                if ($rel -and (-not [IO.Path]::IsPathRooted($rel)) -and ($rel -notmatch '^(?:[A-Za-z]:/|\.\./)') -and $recentTouchedSet.Add($rel)) {
+                  [void]$recentTouchedFiles.Add($rel)
+                }
+                break
+              }
+            }
+          } elseif ($tName -in @('apply_patch', 'ApplyPatch') -and $null -ne $tArgs) {
+            $pt = ''
+            if ($tArgs -is [string]) {
+              $pt = $tArgs
+            } else {
+              foreach ($pProp in @('patch', 'input', 'diff', 'content')) {
+                if ($tArgs.PSObject.Properties[$pProp] -and $null -ne $tArgs.$pProp) {
+                  $pt = [string]$tArgs.$pProp
+                  break
+                }
+              }
+            }
+            foreach ($pm in [regex]::Matches($pt, '(?m)^\*\*\*\s+(?:Update|Add|Delete)\s+File:\s+(.+?)\s*$')) {
+              $rel = Resolve-PrintWorkRepoRelPath -RawPath $pm.Groups[1].Value -RepoRoot $rootPath
+              if ($rel -and (-not [IO.Path]::IsPathRooted($rel)) -and ($rel -notmatch '^(?:[A-Za-z]:/|\.\./)') -and $recentTouchedSet.Add($rel)) {
+                [void]$recentTouchedFiles.Add($rel)
+              }
+            }
+          }
+        }
+      }
+      if ([bool]$entry.IsError -and (-not [bool]$entry.IsHookDenial)) {
+        $errTxt = if ($entry.PSObject.Properties['ErrorText'] -and $entry.ErrorText) { [string]$entry.ErrorText } else { [string]$entry.Text }
+        $cleanErr = Protect-PrintWorkSecretText $errTxt 300
+        if ($cleanErr) { [void]$recentToolErrors.Add($cleanErr) }
+      }
+    }
+  }
+
+  $tailUsers = @(if ($recentUserRequests.Count -gt 5) { $recentUserRequests.GetRange($recentUserRequests.Count - 5, 5) } else { $recentUserRequests })
+  $tailAssts = @(if ($lastAssistantMessages.Count -gt 3) { $lastAssistantMessages.GetRange($lastAssistantMessages.Count - 3, 3) } else { $lastAssistantMessages })
+  $tailErrs = @(if ($recentToolErrors.Count -gt 5) { $recentToolErrors.GetRange($recentToolErrors.Count - 5, 5) } else { $recentToolErrors })
+
+  $revInfo = @(Invoke-RepoGit @('rev-parse', 'HEAD', '--abbrev-ref', 'HEAD'))
+  $gitStatusRaw = @(Invoke-RepoGit @('status', '--porcelain=v1', '--untracked-files=all', '--no-renames'))
+  $dirtyFiles = @(foreach ($line in $gitStatusRaw) {
+    if ($line.Length -gt 3) {
+      $rel = $line.Substring(3).Trim().Trim('"').Replace('\', '/')
+      if ($rel -and $rel -notmatch '^\.dev/') { $line.TrimEnd() }
+    }
+  })
+  $diffStatRaw = @(& git --literal-pathspecs -C $rootPath -c core.quotePath=false diff --stat -- . ':!.dev' 2>$null)
+  $diffStat = @(if ($LASTEXITCODE -eq 0) { $diffStatRaw | Select-Object -First 40 })
+
+  $checkpoints = @()
+  if ([IO.Directory]::Exists($handoffPath)) {
+    foreach ($item in Get-ChildItem -LiteralPath $handoffPath -Directory) {
+      if ($item.Name -cnotmatch '^[a-z0-9][a-z0-9_-]{0,63}$' -or
+          ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { continue }
+      if ($Task -and $item.Name -cne $Task) { continue }
+      $cp = Read-Checkpoint $item.FullName
+      if ($null -eq $cp) { continue }
+      $cpDrift = @(Get-Drift $cp.workspace (Get-Workspace @($cp.paths)))
+      $cpStatus = if ($cpDrift.Count) { 'stale' } elseif ($cp.state -eq 'waiting') { 'waiting' } else { 'current' }
+      $checkpoints += [ordered]@{
+        task = $item.Name
+        agent = $cp.agent
+        state = $cp.state
+        status = $cpStatus
+        revision = $cp.revision
+        task_source = if ($cp.ContainsKey('task_source')) { $cp.task_source } else { '' }
+        design_spec = if ($cp.ContainsKey('design_spec')) { $cp.design_spec } else { '' }
+        done = Protect-PrintWorkSecretText ([string]$cp.done) 400
+        next = Protect-PrintWorkSecretText ([string]$cp.next) 400
+        drift = $cpDrift
+      }
+    }
+  }
+
+  $verifyInfo = $null
+  $verifyStampPath = Assert-RelPath '.dev/runs/latest/verify-stamp.json' -Internal
+  if ([IO.File]::Exists($verifyStampPath)) {
+    try {
+      $vObj = Get-Content -LiteralPath $verifyStampPath -Raw | ConvertFrom-Json
+      $expectedVerifyFp = Get-PrintWorkVerifyFingerprint $rootPath
+      $verifyInfo = [ordered]@{
+        status = [string]$vObj.status
+        scopes = if ($vObj.PSObject.Properties['scopes']) { @($vObj.scopes | ForEach-Object { [string]$_ }) } else { @() }
+        fresh = ([string]$vObj.verifyFingerprint -eq $expectedVerifyFp)
+      }
+    } catch {
+      $verifyInfo = [ordered]@{ status = 'unreadable'; scopes = @(); fresh = $false }
+    }
+  }
+
+  $nextActions = New-Object 'System.Collections.Generic.List[string]'
+  [void]$nextActions.Add('Run: gh issue list --label status:doing --state open')
+  foreach ($cpItem in $checkpoints) {
+    if ($cpItem.task_source -match '^gh:([1-9][0-9]*):') {
+      [void]$nextActions.Add("Run: gh issue view $($Matches[1])")
+    }
+    if ($cpItem.state -in @('working', 'ready')) {
+      [void]$nextActions.Add("To take over '$($cpItem.task)': '{`"agent`":`"<your_agent>`"}' | pwsh -File scripts/tooling/handoff.ps1 Resume -Task $($cpItem.task)")
+    }
+  }
+  if (@($dirtyFiles | Where-Object { $_ -match '\.(rs|cs)$' }).Count -gt 0) {
+    [void]$nextActions.Add('Survey dirty .rs/.cs files with Graphify and Serena MCP before editing')
+  }
+
+  $sessionSummary = if ($null -ne $selectedSession) {
+    [ordered]@{
+      agent = $selectedSession['agent']
+      provider = $selectedSession['provider']
+      last_event = if ($selectedSession.ContainsKey('last_event')) { $selectedSession['last_event'] } else { '' }
+      last_error = if ($selectedSession.ContainsKey('last_error')) { Protect-PrintWorkSecretText ([string]$selectedSession['last_error']) 240 } else { '' }
+      updated_utc = if ($selectedSession.ContainsKey('updated_utc')) { $selectedSession['updated_utc'] } else { '' }
+      transcript_read = $transcriptRead
+    }
+  } else {
+    $null
+  }
+
+  Show-Result ([ordered]@{
+    status = 'ok'
+    session = $sessionSummary
+    transcript = [ordered]@{
+      recent_user_requests = @($tailUsers)
+      last_assistant_messages = @($tailAssts)
+      recent_touched_files = @($recentTouchedFiles)
+      recent_tool_errors = @($tailErrs)
+    }
+    workspace = [ordered]@{
+      branch = if ($revInfo.Count -ge 2) { $revInfo[1] } else { '' }
+      head = if ($revInfo.Count -ge 1) { $revInfo[0] } else { '' }
+      dirty_files = @($dirtyFiles)
+      diff_stat = @($diffStat)
+    }
+    checkpoints = @($checkpoints)
+    verify = $verifyInfo
+    next_actions = @($nextActions)
+  })
   return
 }
 
@@ -323,7 +549,7 @@ try {
         throw 'Invalid handoff recipient'
       }
       if ($Data.state -cnotin @('working', 'ready', 'waiting') -or
-          $Data.reason -cnotin @('start', 'milestone', 'before_long_work', 'handoff', 'quota', 'timer', 'stop')) {
+          $Data.reason -cnotin @('start', 'milestone', 'before_long_work', 'handoff', 'quota', 'timer', 'stop', 'resume')) {
         throw 'Invalid checkpoint state or reason'
       }
       if ($Data.state -eq 'waiting' -and -not ($Data.approval -or $Data.blocker)) { throw 'State waiting requires a blocker or approval' }
@@ -375,11 +601,16 @@ try {
     }
     'Resume' {
       if ($null -eq $record) { throw 'No checkpoint exists for this task' }
-      Assert-Revision $record
+      if ($Data.ContainsKey('expected_revision') -and $null -ne $Data['expected_revision']) {
+        Assert-Revision $record
+      }
       $resumingWaiting = $record.state -eq 'waiting'
       $waitingBlocker = if ($record.ContainsKey('blocker') -and $null -ne $record['blocker']) { [string]$record['blocker'] } else { '' }
-      $waitingApproval = if ($record.ContainsKey('approval') -and $null -ne $record['approval']) { [string]$record['approval'] } else { '' }
-      $newApproval = if ($Data.ContainsKey('approval') -and $null -ne $Data['approval']) { [string]$Data['approval'] } else { '' }
+      $waitingApproval = if ($record.ContainsKey('approval') -and $null -ne $record['approval']) { ([string]$record['approval']).Trim() } else { '' }
+      $newApproval = if ($Data.ContainsKey('approval') -and $null -ne $Data['approval']) { ([string]$Data['approval']).Trim() } else { '' }
+      if ($newApproval) {
+        Assert-Text $newApproval 'approval' -MinLength 8 -Substantive
+      }
       if ($resumingWaiting) {
         if ([string]::IsNullOrWhiteSpace($waitingBlocker)) {
           Assert-Text $newApproval 'approval' -MinLength 8 -Substantive
@@ -392,23 +623,22 @@ try {
       }
       if ($record.recipient -and $record.recipient -cne $Data.agent -and
           $record.recipient -cne ($Data.agent -split ':')[0]) { throw 'The checkpoint has a different recipient' }
-      if ($record.state -eq 'working' -and $Data['prior_agent_stopped'] -isnot [bool]) {
-        throw 'Confirm the previous agent has stopped before taking over a working task'
-      }
-      if ($record.state -eq 'working' -and -not $Data.prior_agent_stopped) {
+      if ($record.state -eq 'working' -and $Data.ContainsKey('prior_agent_stopped') -and
+          ($Data['prior_agent_stopped'] -is [bool]) -and (-not $Data.prior_agent_stopped)) {
         throw 'The previous agent still owns the task'
       }
       $resumePaths = @($record.paths | ForEach-Object { [string]$_ })
       $resumeTs = if ($record.ContainsKey('task_source') -and $null -ne $record['task_source']) { [string]$record['task_source'] } else { '' }
       $resumeDs = if ($record.ContainsKey('design_spec') -and $null -ne $record['design_spec']) { [string]$record['design_spec'] } else { '' }
-      $resumeAp = if ($record.ContainsKey('approval') -and $null -ne $record['approval']) { [string]$record['approval'] } else { '' }
+      $resumeAp = if ($newApproval) { $newApproval } elseif ($record.ContainsKey('approval') -and $null -ne $record['approval']) { [string]$record['approval'] } else { '' }
       Assert-Level1Requirements $resumePaths $resumeTs $resumeDs $resumeAp
       $resumeZones = @($resumePaths | ForEach-Object { Get-PrintWorkSensitiveZone $_ } | Where-Object { $_ } | Sort-Object -Unique)
       Assert-NoActiveCollision $handoffPath $Task $resumePaths $resumeZones
       $workspace = Get-Workspace @($record.paths)
       $drift = @(Get-Drift $record.workspace $workspace)
       if ($record.workspace.worktree -ne $workspace.worktree) { throw 'The checkpoint belongs to a different worktree' }
-      if ($drift.Count -and ($Data['reconciled'] -isnot [bool] -or -not $Data['reconciled'])) {
+      if ($drift.Count -and $Data.ContainsKey('reconciled') -and
+          ($Data['reconciled'] -is [bool]) -and (-not $Data['reconciled'])) {
         throw 'Inspect and reconcile workspace changes before taking over'
       }
       if ($drift.Count) {
@@ -445,22 +675,27 @@ try {
       $hasSample = $null -ne $quota.five_hour_used_percent -or $null -ne $quota.weekly_used_percent
       $warning = $Data['warning'] -is [bool] -and $Data['warning']
       $sampled = if ($hasSample -or $warning) { $now }
+      $quotaLow = ($quota.five_hour_used_percent -ge 80 -or $quota.weekly_used_percent -ge 80)
       $trigger = 'none'
-      if ($warning) { $trigger = 'quota_warning' }
-      elseif ($Data['interrupted'] -is [bool] -and $Data['interrupted']) { $trigger = 'interrupted' }
-      elseif ($quota.five_hour_used_percent -ge 80 -or $quota.weekly_used_percent -ge 80) { $trigger = 'quota_low' }
-      elseif ($recent -and -not $hasSample -and $previous.trigger -in @('quota_low', 'quota_warning') -and
-          ($now - [DateTimeOffset]$previous.sampled_utc).TotalMinutes -lt 20) {
-        $trigger = $previous.trigger
-        $quota = $previous.quota
-        $sampled = [DateTimeOffset]$previous.sampled_utc
+      if ($warning) {
+        if (-not ($recent -and $previous.trigger -eq 'quota_warning' -and
+            ($now - [DateTimeOffset]$previous.observed_utc).TotalMinutes -lt 20)) {
+          $trigger = 'quota_warning'
+        }
+      } elseif ($Data['interrupted'] -is [bool] -and $Data['interrupted']) {
+        $trigger = 'interrupted'
+      } elseif ($quotaLow) {
+        if (-not ($recent -and $previous.trigger -eq 'quota_low' -and
+            ($now - [DateTimeOffset]$previous.observed_utc).TotalMinutes -lt 20)) {
+          $trigger = 'quota_low'
+        }
       }
       $lastObserved = [DateTimeOffset]$record.saved_utc
       if ($recent) { $lastObserved = [DateTimeOffset]$previous.observed_utc }
       $elapsed = ($now - $lastObserved).TotalMinutes
       if ($trigger -eq 'none' -and ($null -eq $quota.five_hour_used_percent -or $null -eq $quota.weekly_used_percent) -and
           $elapsed -ge 20) { $trigger = 'timer' }
-      $cleared = $trigger -eq 'none' -and $hasSample -and $recent -and $previous.trigger -in @('quota_low', 'quota_warning')
+      $cleared = $trigger -eq 'none' -and $hasSample -and (-not $warning) -and (-not $quotaLow) -and $recent -and $previous.trigger -in @('quota_low', 'quota_warning')
       if ($cleared -or ($trigger -ne 'none' -and (-not $recent -or $previous.trigger -ne $trigger -or $elapsed -ge 20))) {
         Write-State $observationFile ([ordered]@{
           task = $Task

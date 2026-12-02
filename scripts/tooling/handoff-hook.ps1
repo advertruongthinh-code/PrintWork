@@ -21,18 +21,149 @@ function Write-HookResult([string]$message = '', [switch]$Block) {
     if ($Provider -eq 'gemini') {
       if ($Event -eq 'Stop' -and $Block) {
         $output = @{ decision = 'continue'; reason = $message }
-      } elseif ($Event -in @('SessionStart', 'PreInvocation')) {
+      } elseif ($Event -eq 'SessionStart') {
         $output = @{ injectSteps = @(@{ userMessage = $message }) }
       }
     } elseif ($Block) {
       $output = @{ decision = 'block'; reason = $message }
-    } elseif ($Event -in @('SessionStart', 'PostToolUse')) {
+    } elseif ($Event -eq 'SessionStart') {
       $output = @{ hookSpecificOutput = @{ hookEventName = $Event; additionalContext = $message } }
-    } elseif ($Event -eq 'Interrupt') {
-      $output = @{ systemMessage = $message }
     }
   }
   $output | ConvertTo-Json -Depth 8 -Compress
+}
+
+function Extract-HookErrorText([hashtable]$payloadObj) {
+  $parts = New-Object 'System.Collections.Generic.List[string]'
+  foreach ($key in @('error', 'error_details', 'reason', 'message')) {
+    if (-not $payloadObj.ContainsKey($key) -or $null -eq $payloadObj[$key]) { continue }
+    $val = $payloadObj[$key]
+    if ($val -is [System.Collections.IDictionary]) {
+      foreach ($subKey in @('message', 'type', 'code', 'details')) {
+        if ($val.Contains($subKey) -and $null -ne $val[$subKey]) {
+          $s = [string]$val[$subKey]
+          if (-not [string]::IsNullOrWhiteSpace($s)) { [void]$parts.Add($s) }
+        }
+      }
+    } else {
+      $s = [string]$val
+      if (-not [string]::IsNullOrWhiteSpace($s)) { [void]$parts.Add($s) }
+    }
+  }
+  return ($parts -join ' | ')
+}
+
+function Resolve-TranscriptPath([hashtable]$payloadObj, [string]$providerName, [string]$sessionId) {
+  foreach ($tpProp in @('transcriptPath', 'transcript_path')) {
+    if ($payloadObj.ContainsKey($tpProp) -and (-not [string]::IsNullOrWhiteSpace([string]$payloadObj[$tpProp]))) {
+      $cand = [string]$payloadObj[$tpProp]
+      if (Test-PrintWorkSafeTranscriptPath $cand) { return $cand }
+      return ''
+    }
+  }
+  if ($providerName -eq 'gemini' -and $env:USERPROFILE) {
+    $candidate = Join-Path (Join-Path (Join-Path (Join-Path (Join-Path $env:USERPROFILE '.gemini') 'antigravity') 'brain') $sessionId) '.system_generated/logs/transcript.jsonl'
+    if (Test-PrintWorkSafeTranscriptPath $candidate) { return $candidate }
+  }
+  return ''
+}
+
+function Read-SessionRegistry([string]$handoffDir) {
+  $sessionsFile = Join-Path $handoffDir 'sessions.json'
+  if (-not [IO.File]::Exists($sessionsFile)) { return @() }
+  try {
+    $item = Get-Item -LiteralPath $sessionsFile -Force -ErrorAction Stop
+    if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { return @() }
+    $rawJson = [IO.File]::ReadAllText($sessionsFile, [Text.Encoding]::UTF8)
+    if ([string]::IsNullOrWhiteSpace($rawJson)) { return @() }
+    $parsed = $rawJson | ConvertFrom-Json -AsHashtable
+    if ($parsed -is [System.Collections.IDictionary] -and $parsed.ContainsKey('sessions') -and $null -ne $parsed['sessions']) {
+      return @($parsed['sessions'] | Where-Object { $_ -is [System.Collections.IDictionary] -and $_.ContainsKey('agent') })
+    }
+  } catch {
+    return @()
+  }
+  return @()
+}
+
+function Save-SessionRegistry([string]$handoffDir, [string]$agentId, [string]$providerName, [string]$sessionId, [string]$transcriptPath, [string]$eventName, [string]$errorText) {
+  try {
+    $dirItem = Get-Item -LiteralPath $handoffDir -Force -ErrorAction SilentlyContinue
+    if ($null -ne $dirItem -and ($dirItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return }
+    [void][IO.Directory]::CreateDirectory($handoffDir)
+    $sessionsFile = Join-Path $handoffDir 'sessions.json'
+    $fileItem = Get-Item -LiteralPath $sessionsFile -Force -ErrorAction SilentlyContinue
+    if ($null -ne $fileItem -and ($fileItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return }
+
+    $existing = @(Read-SessionRegistry $handoffDir)
+    $prevSelf = $existing | Where-Object { [string]$_['agent'] -ceq $agentId } | Select-Object -First 1
+    $resolvedTp = if ($transcriptPath -and (Test-PrintWorkSafeTranscriptPath $transcriptPath)) {
+      $transcriptPath
+    } elseif ($null -ne $prevSelf -and $prevSelf.ContainsKey('transcript_path') -and (Test-PrintWorkSafeTranscriptPath ([string]$prevSelf['transcript_path']))) {
+      [string]$prevSelf['transcript_path']
+    } else {
+      ''
+    }
+    $cleanErr = Protect-PrintWorkSecretText $errorText 240
+    $resolvedErr = if ($cleanErr) {
+      $cleanErr
+    } elseif ($eventName -eq 'SessionStart') {
+      ''
+    } elseif ($null -ne $prevSelf -and $prevSelf.ContainsKey('last_error') -and $prevSelf['last_error']) {
+      [string]$prevSelf['last_error']
+    } else {
+      ''
+    }
+    $recordedEvent = if ($eventName -eq 'Failure' -and (-not $cleanErr)) {
+      if ($null -ne $prevSelf -and $prevSelf.ContainsKey('last_event') -and $prevSelf['last_event']) {
+        [string]$prevSelf['last_event']
+      } else {
+        'PostModelRequest'
+      }
+    } else {
+      $eventName
+    }
+
+    $currentEntry = [ordered]@{
+      agent = $agentId
+      provider = $providerName
+      session_id = $sessionId
+      transcript_path = $resolvedTp
+      last_event = $recordedEvent
+      last_error = $resolvedErr
+      updated_utc = [DateTimeOffset]::UtcNow.ToString('o')
+    }
+    $others = @($existing | Where-Object { [string]$_['agent'] -cne $agentId })
+    $merged = @($currentEntry) + $others | Select-Object -First 12
+    $payloadJson = (@{ schema_version = 1; sessions = @($merged) } | ConvertTo-Json -Depth 8 -Compress) + "`n"
+    $tmp = $sessionsFile + '.' + [guid]::NewGuid().ToString('N') + '.tmp'
+    try {
+      [IO.File]::WriteAllText($tmp, $payloadJson, [Text.UTF8Encoding]::new($false))
+      if ([IO.File]::Exists($sessionsFile)) {
+        [IO.File]::Replace($tmp, $sessionsFile, [NullString]::Value)
+      } else {
+        [IO.File]::Move($tmp, $sessionsFile)
+      }
+    } finally {
+      if ([IO.File]::Exists($tmp)) { [IO.File]::Delete($tmp) }
+    }
+  } catch {
+    # Best-effort passive session tracking; never block a hook turn on registry I/O errors.
+  }
+}
+
+function Get-SafeHandoffTasks([string]$helperPath, [string]$repoRootPath) {
+  try {
+    $rawText = (& $helperPath List -Root $repoRootPath 2>$null | Out-String)
+    if ([string]::IsNullOrWhiteSpace($rawText)) { return @() }
+    $parsedList = $rawText | ConvertFrom-Json -AsHashtable
+    if ($parsedList -is [System.Collections.IDictionary] -and $parsedList.ContainsKey('tasks') -and $null -ne $parsedList['tasks']) {
+      return @($parsedList['tasks'] | Where-Object { $_ -is [System.Collections.IDictionary] })
+    }
+  } catch {
+    return @()
+  }
+  return @()
 }
 
 $stdinReader = New-Object System.IO.StreamReader([Console]::OpenStandardInput(), [System.Text.Encoding]::UTF8)
@@ -57,41 +188,62 @@ if ($session -cnotmatch '^[A-Za-z0-9_-]{1,128}$') {
   return
 }
 $agent = "${Provider}:$session"
-$tasks = ((& $helper List -Root $rootPath) | ConvertFrom-Json -AsHashtable).tasks
-if ($Event -eq 'SessionStart') {
-  $visible = @($tasks | Select-Object -First 8 | ForEach-Object { "$($_.task) [$($_.state), r$($_.revision)]" })
-  $hint = if ($visible.Count) { " Checkpoints: $($visible -join ', ')." } else { '' }
-  Write-HookResult "PrintWork agent ID for handoff: $agent.$hint Read AGENTS.md. Before editing a task already in progress, run handoff.ps1 Check and verify ownership. Do not take over an unrelated task. Defaults: ponytail ultra for code, i-have-adhd for owner replies, Graphify+Serena before reading/editing Rust/C#, subagent routing (flash/flash_lite for light lookups; pro/inherit for review/security/architecture)."
-  return
-}
+$handoffDir = Join-Path (Join-Path $rootPath '.dev') 'handoff'
+$transcriptPath = Resolve-TranscriptPath $payload $Provider $session
+$errorText = Extract-HookErrorText $payload
 
-$owned = @($tasks | Where-Object { $_.agent -ceq $agent })
-$sample = @{ agent = $agent }
 if ($Event -eq 'StatusLine') {
   $rate = if ($payload['rate_limits'] -is [System.Collections.IDictionary]) { $payload['rate_limits'] } else { @{} }
   $fiveHour = if ($rate['five_hour'] -is [System.Collections.IDictionary]) { $rate['five_hour'] } else { @{} }
   $week = if ($rate['seven_day'] -is [System.Collections.IDictionary]) { $rate['seven_day'] } else { @{} }
-  $sample.five_hour_used_percent = $fiveHour['used_percentage']
-  $sample.weekly_used_percent = $week['used_percentage']
-}
-if ($Event -in @('Failure', 'Stop')) {
-  $errorText = if ($payload.ContainsKey('error') -and $null -ne $payload['error']) { [string]$payload['error'] } else { '' }
-  $sample.warning = $errorText -match '(?i)rate[ _-]?limit|quota|usage limit'
-  if ($Event -eq 'Failure' -and -not $sample.warning) { Write-HookResult; return }
-}
-if ($Event -eq 'Interrupt') { $sample.interrupted = $true }
-
-$readOnlyTurn = $false
-if ($Event -eq 'Stop' -and -not $sample.warning) {
-  $tp = ''
-  foreach ($tpProp in @('transcriptPath', 'transcript_path')) {
-    if ($payload.ContainsKey($tpProp) -and $null -ne $payload[$tpProp]) {
-      $tp = [string]$payload[$tpProp]
-      break
+  $fiveUsed = $fiveHour['used_percentage']
+  $weekUsed = $week['used_percentage']
+  $parts = @('PrintWork')
+  $quotaLow = $false
+  foreach ($entry in @(@('5h', $fiveUsed), @('7d', $weekUsed))) {
+    if ($entry[1] -is [ValueType] -and $entry[1] -isnot [bool] -and $entry[1] -isnot [char] -and $entry[1] -ge 0 -and $entry[1] -le 100) {
+      $parts += "$($entry[0]) $([math]::Round(100 - $entry[1], 1))% left"
+      if ($entry[1] -ge 80) { $quotaLow = $true }
     }
   }
-  if ($tp -and (Test-Path -LiteralPath $tp -PathType Leaf)) {
-    $entries = Read-PrintWorkNormalizedTranscript -TranscriptPath $tp
+  if ($quotaLow) { $parts += 'quota low' }
+  Write-Output ($parts -join ' | ')
+  return
+}
+
+Save-SessionRegistry $handoffDir $agent $Provider $session $transcriptPath $Event $errorText
+
+if ($Event -in @('PreInvocation', 'PostToolUse', 'Failure', 'Interrupt')) {
+  Write-HookResult
+  return
+}
+
+if ($Event -eq 'SessionStart') {
+  $tasks = @(Get-SafeHandoffTasks $helper $rootPath)
+  $visible = @($tasks | Select-Object -First 8 | ForEach-Object { "$($_['task']) [$($_['state']), r$($_['revision'])]" })
+  $hint = if ($visible.Count) { " Checkpoints: $($visible -join ', ')." } else { '' }
+  $dirtyCount = 0
+  $gitDirtyStart = @(& git --literal-pathspecs -C $rootPath -c core.quotePath=false status --porcelain=v1 --untracked-files=all --no-renames 2>$null)
+  if ($LASTEXITCODE -eq 0 -and $gitDirtyStart.Count -gt 0) {
+    $dirtyCount = @($gitDirtyStart | Where-Object {
+      $_.Length -gt 3 -and ($_.Substring(3).Trim().Trim('"').Replace('\', '/') -notmatch '^\.dev/')
+    }).Count
+  }
+  $otherTasks = @($tasks | Where-Object { [string]$_['agent'] -cne $agent -and [string]$_['state'] -in @('working', 'ready', 'waiting') })
+  if ($dirtyCount -gt 0 -or $otherTasks.Count -gt 0) {
+    $prevSess = @(Read-SessionRegistry $handoffDir | Where-Object { [string]$_['agent'] -cne $agent }) | Select-Object -First 1
+    $prevTag = if ($null -ne $prevSess) { " (prev: $($prevSess['agent']), $($prevSess['last_event']))" } else { '' }
+    Write-HookResult "PrintWork agent ID: $agent.$hint Uncommitted/active work detected$prevTag. Run 'pwsh -File scripts/tooling/handoff.ps1 Digest -ExcludeAgent $agent', check 'gh issue list --label status:doing', and survey changed files with Graphify+Serena before continuing."
+  } else {
+    Write-HookResult "PrintWork agent ID: $agent.$hint Read AGENTS.md. Defaults: ponytail ultra for code, i-have-adhd for owner replies, Graphify+Serena before reading/editing Rust/C#, subagent routing (flash/flash_lite for light lookups; pro/inherit for review/security/architecture)."
+  }
+  return
+}
+
+$readOnlyTurn = $false
+if ($Event -eq 'Stop') {
+  if ($transcriptPath -and (Test-PrintWorkSafeTranscriptPath $transcriptPath)) {
+    $entries = Read-PrintWorkNormalizedTranscript -TranscriptPath $transcriptPath
     $lastUserIdx = -1
     for ($i = 0; $i -lt $entries.Count; $i++) {
       if ([string]$entries[$i].Role -eq 'user') { $lastUserIdx = $i }
@@ -99,7 +251,7 @@ if ($Event -eq 'Stop' -and -not $sample.warning) {
     $startIdx = if ($lastUserIdx -ge 0) { $lastUserIdx + 1 } else { 0 }
     $hasMutatingTool = $false
     $mcpVerbPattern = '(?:^|__)(replace_|insert_|rename_symbol|safe_delete_symbol|write_memory|edit_memory|delete_memory|rename_memory)'
-    $readOnlyShellSegment = '^\s*(?:git\s+(?:status|diff|log|show|rev-parse|check-ignore|ls-files)\b|git\s+branch(?:\s+(?:--list|--show-current|-a|-r|-v|--all|--remotes|--verbose))*\s*$|gh\s+(?:issue|run|pr)\s+(?:list|view|status)\b|(?:pwsh|powershell)(?:\.exe)?\s+(?:-[A-Za-z]+\s+)*-File\s+[''"]?scripts[/\\]tooling[/\\]handoff\.ps1[''"]?\s+(?:List|Check)\b|Select-String\b|Get-Content\b|Test-Path\b|Write-Output\b|cmdkey\s+/list\b)'
+    $readOnlyShellSegment = '^\s*(?:git\s+(?:status|diff|log|show|rev-parse|check-ignore|ls-files)\b|git\s+branch(?:\s+(?:--list|--show-current|-a|-r|-v|--all|--remotes|--verbose))*\s*$|gh\s+(?:issue|run|pr)\s+(?:list|view|status)\b|(?:pwsh|powershell)(?:\.exe)?\s+(?:-[A-Za-z]+\s+)*-File\s+[''"]?scripts[/\\]tooling[/\\]handoff\.ps1[''"]?\s+(?:List|Check|Digest)\b|Select-String\b|Get-Content\b|Test-Path\b|Write-Output\b|cmdkey\s+/list\b)'
     $readOnlyPipeFilter = '^\s*(?:Select-Object|Select-String|Measure-Object|Sort-Object|Out-String|ConvertFrom-Json|Format-Table|Format-List|head|tail|findstr)\b'
     $writeShellPattern = '(?:[\r\n]|\$\(|`|\|\||(?i)\b(?:Set-Content|Add-Content|Out-File|Remove-Item|Move-Item|Copy-Item|New-Item|Clear-Content|Invoke-Expression|iex|tee|rm|mv|cp|git\s+(?:add|commit|push|reset|checkout|restore|merge|rebase|cherry-pick|apply|clean|rm|mv)|handoff\.ps1[''"]?\s+(?:Save|Resume|Tick))\b|(?i)--output(?:=|\s))'
     for ($i = $startIdx; $i -lt $entries.Count; $i++) {
@@ -157,18 +309,7 @@ if ($Event -eq 'Stop' -and -not $sample.warning) {
 }
 
 $reminders = @()
-foreach ($task in $owned) {
-  if ($task.state -eq 'working') {
-    $result = (& $helper Tick -Task $task.task -Root $rootPath -Data $sample) | ConvertFrom-Json -AsHashtable
-    if ($result.trigger -ne 'none') { $reminders += "$($task.task) [$($result.trigger)]" }
-  }
-  if ($Event -eq 'Stop' -and -not $sample.warning -and -not $readOnlyTurn) {
-    $check = (& $helper Check -Task $task.task -Root $rootPath) | ConvertFrom-Json -AsHashtable
-    if ($check.status -eq 'stale') { $reminders += "$($task.task) [workspace changed]" }
-  }
-}
-
-if ($Event -eq 'Stop' -and -not $sample.warning -and -not $readOnlyTurn) {
+if ($Event -eq 'Stop' -and -not $readOnlyTurn) {
   $gitDirty = @(& git --literal-pathspecs -C $rootPath -c core.quotePath=false status --porcelain=v1 --untracked-files=all --no-renames 2>$null)
   if ($LASTEXITCODE -eq 0 -and $gitDirty.Count -gt 0) {
     $dirtyPaths = @(foreach ($line in $gitDirty) {
@@ -180,17 +321,24 @@ if ($Event -eq 'Stop' -and -not $sample.warning -and -not $readOnlyTurn) {
     $dirtySensitive = @($dirtyPaths | Where-Object { (Get-PrintWorkSensitiveZone $_) -ne '' })
     $dirtyProducts = @($dirtyPaths | Where-Object { $_ -match '^(server/(src|tests|migrations)|crates/|client/(src|tests)/)' })
     if ($dirtySensitive.Count -gt 0 -or $dirtyProducts.Count -ge 4) {
+      $tasks = @(Get-SafeHandoffTasks $helper $rootPath)
       $coveredSet = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
       foreach ($task in $tasks) {
-        $chk = (& $helper Check -Task $task.task -Root $rootPath) | ConvertFrom-Json -AsHashtable
-        if ($chk.status -in @('current', 'waiting')) {
-          foreach ($cp in @($task.paths)) { [void]$coveredSet.Add([string]$cp) }
-        } elseif ($chk.status -eq 'stale') {
-          $driftSet = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
-          foreach ($dp in @($chk.drift)) { [void]$driftSet.Add([string]$dp) }
-          foreach ($cp in @($task.paths)) {
-            if (-not $driftSet.Contains([string]$cp)) { [void]$coveredSet.Add([string]$cp) }
+        try {
+          $rawChkText = (& $helper Check -Task $task['task'] -Root $rootPath 2>$null | Out-String)
+          if ([string]::IsNullOrWhiteSpace($rawChkText)) { continue }
+          $chk = $rawChkText | ConvertFrom-Json -AsHashtable
+          if ($chk['status'] -in @('current', 'waiting')) {
+            foreach ($cp in @($task['paths'])) { [void]$coveredSet.Add([string]$cp) }
+          } elseif ($chk['status'] -eq 'stale') {
+            $driftSet = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+            foreach ($dp in @($chk['drift'])) { [void]$driftSet.Add([string]$dp) }
+            foreach ($cp in @($task['paths'])) {
+              if (-not $driftSet.Contains([string]$cp)) { [void]$coveredSet.Add([string]$cp) }
+            }
           }
+        } catch {
+          continue
         }
       }
       $uncoveredSens = @($dirtySensitive | Where-Object { -not $coveredSet.Contains($_) })
@@ -200,18 +348,6 @@ if ($Event -eq 'Stop' -and -not $sample.warning -and -not $readOnlyTurn) {
       }
     }
   }
-}
-
-if ($Event -eq 'StatusLine') {
-  $limits = foreach ($entry in @(@('5h', $sample.five_hour_used_percent), @('7d', $sample.weekly_used_percent))) {
-    if ($entry[1] -is [ValueType] -and $entry[1] -isnot [bool] -and $entry[1] -isnot [char] -and $entry[1] -ge 0 -and $entry[1] -le 100) {
-      "$($entry[0]) $([math]::Round(100 - $entry[1], 1))% left"
-    }
-  }
-  $parts = @('PrintWork') + @($limits)
-  if ($reminders.Count) { $parts += 'checkpoint due' }
-  Write-Output ($parts -join ' | ')
-  return
 }
 
 $execNum = 0
@@ -224,7 +360,7 @@ $retrying = ($payload.ContainsKey('stop_hook_active') -and $payload['stop_hook_a
 $notIdle = ($Provider -eq 'gemini') -and $payload.ContainsKey('fullyIdle') -and (-not [bool]$payload['fullyIdle'])
 $geminiNonStopTerm = ($Provider -eq 'gemini') -and ($Event -eq 'Stop') -and $payload.ContainsKey('terminationReason') -and ([string]$payload['terminationReason'] -ne 'NO_TOOL_CALL')
 $message = if ($reminders.Count) {
-  "PrintWork checkpoint due: $($reminders -join ', '). Record the current work, verification and next step with handoff.ps1 Save. If quota is low, start no new work and leave the task ready or waiting."
+  "PrintWork checkpoint due: $($reminders -join ', '). Record the current work, verification and next step with handoff.ps1 Save."
 }
-$block = $Event -eq 'Stop' -and $reminders.Count -gt 0 -and -not $retrying -and -not $notIdle -and -not $geminiNonStopTerm -and -not $sample.warning
+$block = $Event -eq 'Stop' -and $reminders.Count -gt 0 -and -not $retrying -and -not $notIdle -and -not $geminiNonStopTerm
 Write-HookResult $message -Block:$block

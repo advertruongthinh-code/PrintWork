@@ -108,17 +108,17 @@ function Get-PrintWorkVerifyFingerprint {
 
   $allowedExts = @('.cs', '.xaml', '.resx', '.csproj', '.sln', '.props', '.manifest', '.config', '.rs', '.c', '.h', '.toml', '.lock', '.sql', '.ps1', '.iss', '.json', '.yml', '.yaml', '.cer')
   $roots = @(
-    (Join-Path $RepoRoot "client\src"),
-    (Join-Path $RepoRoot "client\tests"),
-    (Join-Path $RepoRoot "server\src"),
-    (Join-Path $RepoRoot "server\tests"),
-    (Join-Path $RepoRoot "server\migrations"),
-    (Join-Path $RepoRoot "crates\printwork-thumbs\src"),
-    (Join-Path $RepoRoot "scripts\tooling"),
-    (Join-Path $RepoRoot "scripts\release"),
-    (Join-Path $RepoRoot ".agents\hooks"),
-    (Join-Path $RepoRoot ".githooks"),
-    (Join-Path $RepoRoot "installer")
+    (Join-Path (Join-Path $RepoRoot 'client') 'src'),
+    (Join-Path (Join-Path $RepoRoot 'client') 'tests'),
+    (Join-Path (Join-Path $RepoRoot 'server') 'src'),
+    (Join-Path (Join-Path $RepoRoot 'server') 'tests'),
+    (Join-Path (Join-Path $RepoRoot 'server') 'migrations'),
+    (Join-Path (Join-Path (Join-Path $RepoRoot 'crates') 'printwork-thumbs') 'src'),
+    (Join-Path (Join-Path $RepoRoot 'scripts') 'tooling'),
+    (Join-Path (Join-Path $RepoRoot 'scripts') 'release'),
+    (Join-Path (Join-Path $RepoRoot '.agents') 'hooks'),
+    (Join-Path $RepoRoot '.githooks'),
+    (Join-Path $RepoRoot 'installer')
   )
 
   $items = New-Object 'System.Collections.Generic.List[object]'
@@ -147,7 +147,7 @@ function Get-PrintWorkVerifyFingerprint {
     'deploy/Dockerfile', 'deploy/Dockerfile.thumbs', 'deploy/docker-compose.yml', 'deploy/docker-compose.production.yml', 'deploy/.env.example',
     '.github/workflows/ci.yml', '.github/workflows/release.yml'
   )) {
-    $extraFull = Join-Path $RepoRoot ($extraRel.Replace('/', '\'))
+    $extraFull = Join-Path $RepoRoot ($extraRel.Replace('/', [System.IO.Path]::DirectorySeparatorChar))
     if (Test-Path -LiteralPath $extraFull -PathType Leaf) {
       $items.Add([PSCustomObject]@{ Rel = $extraRel; Full = $extraFull })
     }
@@ -164,11 +164,11 @@ function Get-PrintWorkCodeAstFingerprint {
 
   $allowedExts = @('.cs', '.rs', '.toml', '.sln', '.csproj', '.props', '.c', '.h')
   $roots = @(
-    (Join-Path $RepoRoot "client\src"),
-    (Join-Path $RepoRoot "client\tests"),
-    (Join-Path $RepoRoot "server\src"),
-    (Join-Path $RepoRoot "server\tests"),
-    (Join-Path $RepoRoot "crates\printwork-thumbs\src")
+    (Join-Path (Join-Path $RepoRoot 'client') 'src'),
+    (Join-Path (Join-Path $RepoRoot 'client') 'tests'),
+    (Join-Path (Join-Path $RepoRoot 'server') 'src'),
+    (Join-Path (Join-Path $RepoRoot 'server') 'tests'),
+    (Join-Path (Join-Path (Join-Path $RepoRoot 'crates') 'printwork-thumbs') 'src')
   )
 
   $items = New-Object 'System.Collections.Generic.List[object]'
@@ -192,7 +192,7 @@ function Get-PrintWorkCodeAstFingerprint {
     'Cargo.toml', 'server/Cargo.toml', 'crates/printwork-thumbs/Cargo.toml',
     'client/PrintWork.sln', 'client/Directory.Build.props', '.graphifyignore'
   )) {
-    $extraFull = Join-Path $RepoRoot ($extraRel.Replace('/', '\'))
+    $extraFull = Join-Path $RepoRoot ($extraRel.Replace('/', [System.IO.Path]::DirectorySeparatorChar))
     if (Test-Path -LiteralPath $extraFull -PathType Leaf) {
       $items.Add([PSCustomObject]@{ Rel = $extraRel; Full = $extraFull })
     }
@@ -227,6 +227,9 @@ function Resolve-PrintWorkRepoRelPath {
     return ""
   }
   try {
+    if ((-not [System.IO.Path]::IsPathRooted($s)) -and ($s -match '^[A-Za-z]:/')) {
+      return $s
+    }
     $candidate = if ([System.IO.Path]::IsPathRooted($s)) {
       $s
     } else {
@@ -297,10 +300,11 @@ function Get-PrintWorkApprovedSpecs {
   )
 
   $specs = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
-  if (Test-Path -LiteralPath (Join-Path $RepoRoot 'docs\domain.md') -PathType Leaf) {
+  $domainPath = Join-Path (Join-Path $RepoRoot 'docs') 'domain.md'
+  if (Test-Path -LiteralPath $domainPath -PathType Leaf) {
     [void]$specs.Add('docs/domain.md')
   }
-  $sitemapPath = Join-Path $RepoRoot 'docs\designs\SITEMAP.md'
+  $sitemapPath = Join-Path (Join-Path (Join-Path $RepoRoot 'docs') 'designs') 'SITEMAP.md'
   if (Test-Path -LiteralPath $sitemapPath -PathType Leaf) {
     foreach ($line in [System.IO.File]::ReadAllLines($sitemapPath)) {
       if ($line -match '^\|\s*\[[^\]]+\]\(([^)]+\.md)\)\s*\|\s*(approved|implemented)\s*\|') {
@@ -312,6 +316,56 @@ function Get-PrintWorkApprovedSpecs {
   return $specs
 }
 
+function Protect-PrintWorkSecretText {
+  param(
+    [AllowEmptyString()]
+    [string]$Text,
+    [int]$MaxLength = 400
+  )
+
+  if ([string]::IsNullOrWhiteSpace($Text)) { return '' }
+  $clean = $Text
+  $clean = [regex]::Replace($clean, '(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|\z)', '[REDACTED_KEY]')
+  $clean = [regex]::Replace($clean, '(?i)\b(Authorization\s*:\s*)?(Bearer|Basic|Token)\s+[A-Za-z0-9._~+/=-]{8,}', '$1$2 [REDACTED]')
+  $clean = [regex]::Replace($clean, '([a-zA-Z][a-zA-Z0-9+.-]*://)[^\s/@:]+:[^\s/@]+@', '$1[REDACTED]@')
+  $clean = [regex]::Replace($clean, '(?i)(["'']?[A-Za-z0-9_]*(?:api[_-]?key|password|passwd|access[_-]?token|refresh[_-]?token|client_secret|private_key|secret)[A-Za-z0-9_]*["'']?\s*[:=]\s*)(?:"[^"]*"|''[^'']*''|\S+)', '${1}[REDACTED]')
+  $clean = [regex]::Replace($clean, '\b(?:gh[pousr]_[A-Za-z0-9_]{12,}|github_pat_[A-Za-z0-9_]{12,}|sk-[A-Za-z0-9_-]{12,}|AIza[0-9A-Za-z_-]{20,}|AKIA[0-9A-Z]{12,})', '[REDACTED_TOKEN]')
+  $clean = ([regex]::Replace($clean, '\s+', ' ')).Trim()
+  if ($MaxLength -gt 3 -and $clean.Length -gt $MaxLength) {
+    return $clean.Substring(0, $MaxLength - 3) + '...'
+  }
+  return $clean
+}
+
+function Test-PrintWorkSafeTranscriptPath {
+  param(
+    [AllowEmptyString()]
+    [string]$TranscriptPath
+  )
+
+  if ([string]::IsNullOrWhiteSpace($TranscriptPath)) { return $false }
+  $trimmed = $TranscriptPath.Trim()
+  if ($trimmed -match '^(\\\\|//)') { return $false }
+  if (-not $trimmed.EndsWith('.jsonl', [StringComparison]::OrdinalIgnoreCase)) { return $false }
+  if ($trimmed -match '(?i)(^|[\\/])(\.git|\.env(?!\.example$)|secrets?|credentials?|id_(?:rsa|ed25519|ecdsa)|[^\\/]*_(?:ed25519|rsa))([.\\/]|$)' -or
+      $trimmed -match '(?i)\.(keytab|pem|key|pfx|p12|db|sqlite[0-9]*)([.-]|$)') {
+    return $false
+  }
+  if (-not [System.IO.File]::Exists($trimmed)) { return $false }
+  try {
+    $item = Get-Item -LiteralPath $trimmed -Force -ErrorAction Stop
+    if ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) { return $false }
+    $dir = $item.Directory
+    while ($null -ne $dir) {
+      if ($dir.Attributes -band [System.IO.FileAttributes]::ReparsePoint) { return $false }
+      $dir = $dir.Parent
+    }
+  } catch {
+    return $false
+  }
+  return $true
+}
+
 function Read-PrintWorkNormalizedTranscript {
   param(
     [Parameter(Mandatory = $true)]
@@ -321,7 +375,7 @@ function Read-PrintWorkNormalizedTranscript {
   )
 
   $records = New-Object 'System.Collections.Generic.List[object]'
-  if ([string]::IsNullOrWhiteSpace($TranscriptPath) -or (-not (Test-Path -LiteralPath $TranscriptPath -PathType Leaf))) {
+  if (-not (Test-PrintWorkSafeTranscriptPath $TranscriptPath)) {
     return ,$records.ToArray()
   }
 
@@ -342,7 +396,7 @@ function Read-PrintWorkNormalizedTranscript {
       $src = [string]$obj.source
       if ($src -in @('USER', 'USER_EXPLICIT')) {
         $txt = if ($obj.PSObject.Properties['content'] -and $null -ne $obj.content) { [string]$obj.content } else { "" }
-        $records.Add([PSCustomObject]@{ Role = 'user'; Text = $txt; ToolCalls = @(); IsError = $false; IsHookDenial = $false })
+        $records.Add([PSCustomObject]@{ Role = 'user'; Text = $txt; ToolCalls = @(); IsError = $false; IsHookDenial = $false; ErrorText = "" })
         continue
       }
       if ($src -eq 'MODEL') {
@@ -364,7 +418,8 @@ function Read-PrintWorkNormalizedTranscript {
         $entryType = if ($obj.PSObject.Properties['type']) { [string]$obj.type } else { 'PLANNER_RESPONSE' }
         $txt = if ($tcs.Count -eq 0 -and $entryType -eq 'PLANNER_RESPONSE') { $rawContent } else { "" }
         $role = if ($entryType -eq 'GENERIC') { 'tool_result' } else { 'assistant' }
-        $records.Add([PSCustomObject]@{ Role = $role; Text = $txt; ToolCalls = $tcs.ToArray(); IsError = $isErr; IsHookDenial = $isDenial })
+        $errTxt = if ($isErr -and $rawContent) { $rawContent } else { "" }
+        $records.Add([PSCustomObject]@{ Role = $role; Text = $txt; ToolCalls = $tcs.ToArray(); IsError = $isErr; IsHookDenial = $isDenial; ErrorText = $errTxt })
         continue
       }
       continue
@@ -378,7 +433,7 @@ function Read-PrintWorkNormalizedTranscript {
       $contentVal = if ($msg.PSObject.Properties['content']) { $msg.content } else { $null }
       if ($recType -eq 'user') {
         if ($contentVal -is [string]) {
-          $records.Add([PSCustomObject]@{ Role = 'user'; Text = $contentVal; ToolCalls = @(); IsError = $false; IsHookDenial = $false })
+          $records.Add([PSCustomObject]@{ Role = 'user'; Text = $contentVal; ToolCalls = @(); IsError = $false; IsHookDenial = $false; ErrorText = "" })
         } elseif ($null -ne $contentVal) {
           $toolResultRecs = New-Object 'System.Collections.Generic.List[object]'
           $userTexts = New-Object 'System.Collections.Generic.List[string]'
@@ -403,7 +458,8 @@ function Read-PrintWorkNormalizedTranscript {
                 ($blk.PSObject.Properties['is_error'] -and [bool]$blk.is_error) -or
                 ($resText -match $errPattern)
               )
-              $toolResultRecs.Add([PSCustomObject]@{ Role = 'tool_result'; Text = ""; ToolCalls = @(); IsError = $isErr; IsHookDenial = $isDenial })
+              $errTxt = if ($isErr -and $resText) { $resText } else { "" }
+              $toolResultRecs.Add([PSCustomObject]@{ Role = 'tool_result'; Text = ""; ToolCalls = @(); IsError = $isErr; IsHookDenial = $isDenial; ErrorText = $errTxt })
             } elseif ($bType -eq 'text' -and $blk.PSObject.Properties['text']) {
               $userTexts.Add([string]$blk.text)
             }
@@ -411,7 +467,7 @@ function Read-PrintWorkNormalizedTranscript {
           if ($toolResultRecs.Count -gt 0) {
             foreach ($tr in $toolResultRecs) { $records.Add($tr) }
           } elseif ($userTexts.Count -gt 0) {
-            $records.Add([PSCustomObject]@{ Role = 'user'; Text = ($userTexts -join "`n"); ToolCalls = @(); IsError = $false; IsHookDenial = $false })
+            $records.Add([PSCustomObject]@{ Role = 'user'; Text = ($userTexts -join "`n"); ToolCalls = @(); IsError = $false; IsHookDenial = $false; ErrorText = "" })
           }
         }
         continue
@@ -433,7 +489,7 @@ function Read-PrintWorkNormalizedTranscript {
             }
           }
         }
-        $records.Add([PSCustomObject]@{ Role = 'assistant'; Text = ($asstTexts -join "`n"); ToolCalls = $tcs.ToArray(); IsError = $false; IsHookDenial = $false })
+        $records.Add([PSCustomObject]@{ Role = 'assistant'; Text = ($asstTexts -join "`n"); ToolCalls = $tcs.ToArray(); IsError = $false; IsHookDenial = $false; ErrorText = "" })
         continue
       }
     }
@@ -444,7 +500,7 @@ function Read-PrintWorkNormalizedTranscript {
       $pType = if ($pl.PSObject.Properties['type']) { [string]$pl.type } else { "" }
       if ($pType -eq 'user_message') {
         $uMsg = if ($pl.PSObject.Properties['message']) { [string]$pl.message } else { "" }
-        $records.Add([PSCustomObject]@{ Role = 'user'; Text = $uMsg; ToolCalls = @(); IsError = $false; IsHookDenial = $false })
+        $records.Add([PSCustomObject]@{ Role = 'user'; Text = $uMsg; ToolCalls = @(); IsError = $false; IsHookDenial = $false; ErrorText = "" })
       }
       continue
     }
@@ -467,12 +523,13 @@ function Read-PrintWorkNormalizedTranscript {
           }
         }
         $tcs = @([PSCustomObject]@{ Name = [string]$pl.name; Args = $cArgs })
-        $records.Add([PSCustomObject]@{ Role = 'assistant'; Text = ""; ToolCalls = $tcs; IsError = $false; IsHookDenial = $false })
+        $records.Add([PSCustomObject]@{ Role = 'assistant'; Text = ""; ToolCalls = $tcs; IsError = $false; IsHookDenial = $false; ErrorText = "" })
       } elseif ($pType -in @('function_call_output', 'custom_tool_call_output')) {
         $outStr = if ($pl.PSObject.Properties['output']) { [string]$pl.output } else { "" }
         $isDenial = $outStr -match $hookDenyPattern
         $isErr = (-not $isDenial) -and ($outStr -match ($errPattern + '|failed to load|connection closed|transport closed|server exited|\bEOF\b'))
-        $records.Add([PSCustomObject]@{ Role = 'tool_result'; Text = ""; ToolCalls = @(); IsError = $isErr; IsHookDenial = $isDenial })
+        $errTxt = if ($isErr -and $outStr) { $outStr } else { "" }
+        $records.Add([PSCustomObject]@{ Role = 'tool_result'; Text = ""; ToolCalls = @(); IsError = $isErr; IsHookDenial = $isDenial; ErrorText = $errTxt })
       } elseif ($pType -eq 'message' -and $pl.PSObject.Properties['role']) {
         $mRole = [string]$pl.role
         $mTexts = New-Object 'System.Collections.Generic.List[string]'
@@ -486,7 +543,7 @@ function Read-PrintWorkNormalizedTranscript {
           }
         }
         if ($mRole -in @('user', 'assistant') -and $mTexts.Count -gt 0) {
-          $records.Add([PSCustomObject]@{ Role = $mRole; Text = ($mTexts -join "`n"); ToolCalls = @(); IsError = $false; IsHookDenial = $false })
+          $records.Add([PSCustomObject]@{ Role = $mRole; Text = ($mTexts -join "`n"); ToolCalls = @(); IsError = $false; IsHookDenial = $false; ErrorText = "" })
         }
       }
       continue

@@ -99,51 +99,133 @@ try {
 
   $fiveHour = Invoke-Handoff Tick @{ agent = 'gemini:smoke'; five_hour_used_percent = 81; weekly_used_percent = 10 }
   Assert-That ($fiveHour.trigger -eq 'quota_low') 'Five-hour threshold did not trigger'
-  $weekly = Invoke-Handoff Tick @{ agent = 'gemini:smoke'; five_hour_used_percent = 10; weekly_used_percent = 80 }
-  Assert-That ($weekly.trigger -eq 'quota_low') 'The exact weekly threshold did not trigger'
+  $fiveHourCooldown = Invoke-Handoff Tick @{ agent = 'gemini:smoke'; five_hour_used_percent = 82; weekly_used_percent = 10 }
+  Assert-That ($fiveHourCooldown.trigger -eq 'none') 'Repeated quota_low within cooldown must not spam'
+  $fiveHourCooldown3 = Invoke-Handoff Tick @{ agent = 'gemini:smoke'; five_hour_used_percent = 83; weekly_used_percent = 10 }
+  Assert-That ($fiveHourCooldown3.trigger -eq 'none') 'Third quota_low tick within cooldown must not oscillate'
   $normal = Invoke-Handoff Tick @{ agent = 'gemini:smoke'; five_hour_used_percent = 79; weekly_used_percent = 79 }
   Assert-That ($normal.trigger -eq 'none') 'Healthy quotas must not trigger a handoff'
+  $weekly = Invoke-Handoff Tick @{ agent = 'gemini:smoke'; five_hour_used_percent = 10; weekly_used_percent = 80 }
+  Assert-That ($weekly.trigger -eq 'quota_low') 'The exact weekly threshold did not trigger'
+  $normal2 = Invoke-Handoff Tick @{ agent = 'gemini:smoke'; five_hour_used_percent = 79; weekly_used_percent = 79 }
+  Assert-That ($normal2.trigger -eq 'none') 'Healthy quotas must clear quota_low'
+
   $warning = Invoke-Handoff Tick @{ agent = 'gemini:smoke'; warning = $true }
   Assert-That ($warning.trigger -eq 'quota_warning') 'A quota warning must work without percentages'
+  $warningCooldown = Invoke-Handoff Tick @{ agent = 'gemini:smoke'; warning = $true }
+  Assert-That ($warningCooldown.trigger -eq 'none') 'Repeated quota_warning within cooldown must not spam'
+  $warningWithPct = Invoke-Handoff Tick @{ agent = 'gemini:smoke'; warning = $true; five_hour_used_percent = 50 }
+  Assert-That ($warningWithPct.trigger -eq 'none') 'Quota warning with healthy percentage sample during cooldown must not clear and re-trigger'
+  $noSampleFollowup = Invoke-Handoff Tick @{ agent = 'gemini:smoke' }
+  Assert-That ($noSampleFollowup.trigger -eq 'none') 'Missing-sample Tick must not re-trigger sticky quota_warning'
 
-  $pending = Invoke-Handoff Check
-  Assert-That ($pending.observation.trigger -eq 'quota_warning') 'Agent interruption must leave a durable observation'
-  $checkpointPath = Join-Path $fixture '.dev/handoff/test-relay/checkpoint.json'
-  $old = $pending.checkpoint
-  $old.saved_utc = [datetimeoffset]::UtcNow.AddMinutes(-21).ToString('o')
-  $old | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $checkpointPath
-  $oldObservation = $pending.observation
-  $oldObservation.sampled_utc = $old.saved_utc
-  $oldObservation.observed_utc = $old.saved_utc
-  $observationPath = Join-Path $fixture '.dev/handoff/test-relay/observation.json'
-  $oldObservation | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $observationPath
-  $fallback = Invoke-Handoff Tick @{ agent = 'gemini:smoke' }
-  Assert-That ($fallback.trigger -eq 'timer') 'Missing quota must fall back to the twenty-minute checkpoint'
-
-  $oldObservation.sampled_utc = $old.saved_utc
-  $oldObservation.observed_utc = $old.saved_utc
-  $oldObservation | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $observationPath
   $geminiPre = Invoke-Hook gemini PreInvocation @{ conversationId = 'smoke' } | ConvertFrom-Json
-  Assert-That ($geminiPre.injectSteps[0].userMessage -match 'test-relay \[timer\]') 'Gemini PreInvocation must surface timer reminder'
+  Assert-That ($null -eq $geminiPre.PSObject.Properties['injectSteps']) 'PreInvocation must not inject mid-turn userMessage'
+  $codexPost = Invoke-Hook codex PostToolUse @{ session_id = 'smoke' } | ConvertFrom-Json
+  Assert-That ($null -eq $codexPost.PSObject.Properties['hookSpecificOutput']) 'PostToolUse must not inject mid-turn context'
+  $codexInt = Invoke-Hook codex Interrupt @{ session_id = 'smoke' } | ConvertFrom-Json
+  Assert-That ($null -eq $codexInt.PSObject.Properties['decision']) 'Interrupt hook must not block'
+  $codexHealthyPost = Invoke-Hook codex Failure @{ session_id = 'smoke' } | ConvertFrom-Json
+  Assert-That ($null -eq $codexHealthyPost.PSObject.Properties['decision']) 'PostModelRequest without error must not block'
+  $sessAfterHealthy = (Get-Content -LiteralPath (Join-Path (Join-Path $fixture '.dev') 'handoff/sessions.json') -Raw | ConvertFrom-Json).sessions | Where-Object { $_.agent -eq 'codex:smoke' } | Select-Object -First 1
+  Assert-That ($sessAfterHealthy.last_event -ne 'Failure') 'PostModelRequest without error must not mark last_event as Failure'
+  $codexFail = Invoke-Hook codex Failure @{ session_id = 'smoke'; error = 'Rate limit reached with Bearer secret-token-1234567890 and AD_PASSWORD=mySecret99' } | ConvertFrom-Json
+  Assert-That ($null -eq $codexFail.PSObject.Properties['decision']) 'Failure hook must not block'
+  $sessAfterFail = (Get-Content -LiteralPath (Join-Path (Join-Path $fixture '.dev') 'handoff/sessions.json') -Raw | ConvertFrom-Json).sessions | Where-Object { $_.agent -eq 'codex:smoke' } | Select-Object -First 1
+  Assert-That ($sessAfterFail.last_event -eq 'Failure' -and $sessAfterFail.last_error -match 'Bearer \[REDACTED\]' -and $sessAfterFail.last_error -match 'AD_PASSWORD=\[REDACTED\]') 'sessions.json must redact secrets in last_error'
 
   Set-Content -LiteralPath $proof -Value 'Changed without another checkpoint'
   Assert-That ((Invoke-Handoff Check).status -eq 'stale') 'The same path with new bytes must invalidate the checkpoint'
   $geminiStop = Invoke-Hook gemini Stop @{ conversationId = 'smoke'; executionNum = 1 } | ConvertFrom-Json
-  Assert-That ($geminiStop.decision -eq 'continue') 'Gemini must request a fresh checkpoint for workspace drift'
-  Invoke-Handoff Resume @{ agent = 'codex:smoke'; expected_revision = 1; prior_agent_stopped = $true } -Fails
-  $resumed = Invoke-Handoff Resume @{
-    agent = 'codex:smoke'; expected_revision = 1; prior_agent_stopped = $true; reconciled = $true
-  }
-  Assert-That ($resumed.checkpoint.agent -eq 'codex:smoke') 'Interrupted handoff did not transfer ownership'
-  Assert-That ($resumed.checkpoint.verification[0].result -eq 'stale') 'Reconciliation must invalidate old test results'
+  Assert-That ($null -eq $geminiStop.PSObject.Properties['decision']) 'Non-Level-1 stale workspace must not trigger Stop loop'
+
+  Invoke-Handoff Resume @{ agent = 'codex:smoke'; prior_agent_stopped = $false } -Fails
+  Invoke-Handoff Resume @{ agent = 'codex:smoke'; reconciled = $false } -Fails
+  $resumed = Invoke-Handoff Resume @{ agent = 'codex:smoke' }
+  Assert-That ($resumed.checkpoint.agent -eq 'codex:smoke') 'Frictionless Resume did not transfer ownership'
+  Assert-That ($resumed.checkpoint.verification[0].result -eq 'stale') 'Resume with drift must invalidate old test results'
+  $refreshedAfterResume = Invoke-Handoff Refresh @{ agent = 'codex:smoke'; done = 'Continued after frictionless Resume' }
+  Assert-That ($refreshedAfterResume.checkpoint.reason -eq 'resume' -and $refreshedAfterResume.checkpoint.revision -eq 3) 'Refresh after Resume must accept reason=resume'
+
   $codexStart = Invoke-Hook codex SessionStart @{ session_id = 'smoke' } | ConvertFrom-Json
-  Assert-That ($codexStart.hookSpecificOutput.additionalContext -match 'codex:smoke.*test-relay') 'Codex must expose the checkpoint'
-  Invoke-Hook codex Failure @{ session_id = 'smoke'; error = 'Rate limit reached' } | Out-Null
-  Assert-That ((Invoke-Handoff Check).observation.trigger -eq 'quota_warning') 'Provider failures must checkpoint immediately'
-  Invoke-Handoff Resume @{ agent = 'claude:smoke'; expected_revision = 1; prior_agent_stopped = $true } -Fails
-  $body.expected_revision = 2
+  Assert-That ($codexStart.hookSpecificOutput.additionalContext -match 'handoff\.ps1 Digest -ExcludeAgent codex:smoke') 'SessionStart on dirty workspace must surface valid Digest -ExcludeAgent command'
+  $excludeOut = ('' | & $pwsh -NoProfile -File $script Digest -Root $fixture -ExcludeAgent 'codex:smoke' | Out-String).Trim() | ConvertFrom-Json
+  Assert-That ($null -eq $excludeOut.session -or $excludeOut.session.agent -ne 'codex:smoke') 'Digest -ExcludeAgent must never return the excluded agent'
+  Assert-That ((@($excludeOut.next_actions) -join "`n") -notmatch '-Data @\{') 'Digest next_actions must not emit unbindable -File -Data @{...}'
+  Assert-That ((@($excludeOut.next_actions) -join "`n") -match 'pwsh -File scripts/tooling/handoff\.ps1 Resume -Task test-relay') 'Digest next_actions must emit stdin-piped Resume command'
+
+  $longErrPadding = 'x' * 310
+  $geminiTx = Join-Path $fixture 'gemini-tx.jsonl'
+  $geminiTxLines = @(
+    (@{ source = 'USER'; content = 'PrintWork agent ID: gemini:g1. Read AGENTS.md.' } | ConvertTo-Json -Compress -Depth 6),
+    (@{ source = 'USER'; content = 'Fix migration 0007 and "password": "topsecret123" and https://alice:pass99@db.internal/pw' } | ConvertTo-Json -Compress -Depth 6),
+    (@{ source = 'MODEL'; type = 'PLANNER_RESPONSE'; content = 'Working on migration with Bearer my-secret-bearer-token-999' } | ConvertTo-Json -Compress -Depth 6),
+    (@{ source = 'MODEL'; type = 'PLANNER_RESPONSE'; tool_calls = @(
+      @{ name = 'edit_file'; args = @{ Path = (Join-Path $fixture 'fixture.md') } },
+      @{ name = 'mcp__printwork-toolchain_serena__replace_symbol_body'; args = @{ relative_path = 'fixture.md' } },
+      @{ name = 'edit_file'; args = @{ Path = 'C:\Windows\System32\drivers\etc\hosts' } },
+      @{ name = 'edit_file'; args = @{ Path = ([IO.Path]::GetFullPath((Join-Path $fixture '../outside-hosts'))) } }
+    ) } | ConvertTo-Json -Compress -Depth 6),
+    (@{ source = 'MODEL'; type = 'GENERIC'; status = 'ERROR'; content = ($longErrPadding + " -----BEGIN RSA PRIVATE KEY-----`nMIIEowIBAAKCAQEA`nLINE2SECRET sk-proj-abcdef1234567890abcdef") } | ConvertTo-Json -Compress -Depth 6)
+  )
+  Set-Content -LiteralPath $geminiTx -Value $geminiTxLines -Encoding UTF8
+  [void](Invoke-Hook gemini SessionStart @{ conversationId = 'g1'; transcriptPath = $geminiTx })
+  [void](Invoke-Hook gemini Failure @{ conversationId = 'g1'; error = '429 quota reached' })
+  $digestGemini = Invoke-Handoff Digest @{ agent = 'gemini:g1' }
+  Assert-That ($digestGemini.session.transcript_read -eq $true) 'Digest must read Gemini transcript'
+  Assert-That ($digestGemini.transcript.recent_user_requests.Count -eq 1 -and $digestGemini.transcript.recent_user_requests[0] -match '\[REDACTED\]' -and $digestGemini.transcript.recent_user_requests[0] -notmatch 'topsecret123' -and $digestGemini.transcript.recent_user_requests[0] -notmatch 'pass99') 'Digest must skip onboarding prompt and redact JSON password and URL credentials'
+  Assert-That ($digestGemini.transcript.last_assistant_messages[0] -match 'Bearer \[REDACTED\]') 'Digest must redact Bearer token'
+  Assert-That (($digestGemini.transcript.recent_touched_files -contains 'fixture.md') -and ($digestGemini.transcript.recent_touched_files.Count -eq 1)) 'Digest must extract in-repo files and exclude out-of-repo paths'
+  Assert-That ($digestGemini.transcript.recent_tool_errors[0] -notmatch 'MIIEowIBAAKCAQEA' -and $digestGemini.transcript.recent_tool_errors[0] -notmatch 'LINE2SECRET' -and $digestGemini.transcript.recent_tool_errors[0] -notmatch 'sk-proj-') 'Digest must redact secrets even past 300 chars and multi-line truncated PEM blocks'
+
+  $claudeTx = Join-Path $fixture 'claude-tx.jsonl'
+  $claudeTxLines = @(
+    (@{ type = 'user'; message = @{ content = @(@{ type = 'text'; text = 'Review server/src/domain.rs' }) } } | ConvertTo-Json -Compress -Depth 6),
+    (@{ type = 'assistant'; message = @{ content = @(@{ type = 'tool_use'; name = 'Edit'; input = @{ file_path = 'fixture.md' } }, @{ type = 'text'; text = 'Inspected domain.rs' }) } } | ConvertTo-Json -Compress -Depth 6),
+    (@{ type = 'user'; message = @{ content = @(@{ type = 'tool_result'; is_error = $true; content = 'clippy failed on line 10' }) } } | ConvertTo-Json -Compress -Depth 6)
+  )
+  Set-Content -LiteralPath $claudeTx -Value $claudeTxLines -Encoding UTF8
+  [void](Invoke-Hook claude SessionStart @{ session_id = 'c1'; transcript_path = $claudeTx })
+  $digestClaude = Invoke-Handoff Digest @{ agent = 'claude:c1' }
+  Assert-That ($digestClaude.session.transcript_read -eq $true -and $digestClaude.transcript.recent_tool_errors[0] -match 'clippy failed') 'Digest must parse Claude Code transcript'
+
+  $codexTx = Join-Path $fixture 'codex-tx.jsonl'
+  $codexTxLines = @(
+    (@{ type = 'event_msg'; payload = @{ type = 'user_message'; message = 'Run cargo test' } } | ConvertTo-Json -Compress -Depth 6),
+    (@{ type = 'response_item'; payload = @{ type = 'custom_tool_call'; name = 'apply_patch'; input = "*** Update File: fixture.md`n@@`n-a`n+b" } } | ConvertTo-Json -Compress -Depth 6),
+    (@{ type = 'response_item'; payload = @{ type = 'custom_tool_call_output'; output = 'exit code 101 connection closed' } } | ConvertTo-Json -Compress -Depth 6)
+  )
+  Set-Content -LiteralPath $codexTx -Value $codexTxLines -Encoding UTF8
+  [void](Invoke-Hook codex SessionStart @{ session_id = 'x1'; transcript_path = $codexTx })
+  $digestCodex = Invoke-Handoff Digest @{ agent = 'codex:x1' }
+  Assert-That ($digestCodex.session.transcript_read -eq $true -and ($digestCodex.transcript.recent_touched_files -contains 'fixture.md')) 'Digest must parse Codex transcript'
+
+  # Bare Digest (no -Data) after new SessionStart must select previous non-SessionStart session (gemini:g1) instead of empty SessionStart.
+  $newStartTx = Join-Path $fixture 'new-start.jsonl'
+  Set-Content -LiteralPath $newStartTx -Value (@(@{ source = 'USER'; content = 'hello' } | ConvertTo-Json -Compress)) -Encoding UTF8
+  [void](Invoke-Hook gemini SessionStart @{ conversationId = 'g2'; transcriptPath = $newStartTx })
+  $bareDigest = Invoke-Handoff Digest
+  Assert-That ($bareDigest.session.agent -eq 'gemini:g1') 'Bare Digest must prefer previous active session over brand-new SessionStart'
+
+  # Unsafe paths (.env, .key.jsonl, UNC) must be refused by Digest.
+  $envFake = Join-Path $fixture '.env'
+  Set-Content -LiteralPath $envFake -Value 'SECRET=do_not_read'
+  [void](Invoke-Hook codex SessionStart @{ session_id = 'bad1'; transcript_path = $envFake })
+  $digestBad = Invoke-Handoff Digest @{ agent = 'codex:bad1' }
+  Assert-That ($digestBad.session.transcript_read -eq $false) 'Digest must refuse non-.jsonl transcript paths'
+  $keyJsonl = Join-Path $fixture 'signing.key.jsonl'
+  Set-Content -LiteralPath $keyJsonl -Value '{}'
+  [void](Invoke-Hook codex SessionStart @{ session_id = 'bad2'; transcript_path = $keyJsonl })
+  $digestKey = Invoke-Handoff Digest @{ agent = 'codex:bad2' }
+  Assert-That ($digestKey.session.transcript_read -eq $false) 'Digest must refuse .key.jsonl sensitive paths'
+  [void](Invoke-Hook codex SessionStart @{ session_id = 'bad3'; transcript_path = '\\evil-host\share\trace.jsonl' })
+  $digestUnc = Invoke-Handoff Digest @{ agent = 'codex:bad3' }
+  Assert-That ($digestUnc.session.transcript_read -eq $false) 'Digest must refuse UNC transcript paths'
+
+  $body.expected_revision = 3
   Invoke-Handoff Save $body -Fails
 
+  $body.expected_revision = 3
   $body.agent = 'codex:smoke'
   $body.recipient = 'claude'
   $body.state = 'waiting'
@@ -151,23 +233,19 @@ try {
   $body.approval = 'Owner approval required'
   Invoke-Handoff Save $body | Out-Null
   Assert-That ((Invoke-Handoff Check).status -eq 'waiting') 'Approval dependencies must be visible'
-  Invoke-Handoff Resume @{ agent = 'claude:smoke'; expected_revision = 3 } -Fails
+  Invoke-Handoff Resume @{ agent = 'claude:smoke'; expected_revision = 4 } -Fails
 
-  $body.expected_revision = 3
+  $body.expected_revision = 4
   $body.state = 'ready'
   $body.approval = 'Owner approved fixture continuation'
   Invoke-Handoff Save $body | Out-Null
-  $received = Invoke-Handoff Resume @{ agent = 'claude:smoke'; expected_revision = 4 }
+  $received = Invoke-Handoff Resume @{ agent = 'claude:smoke'; expected_revision = 5 }
   Assert-That ($received.checkpoint.agent -eq 'claude:smoke') 'Claude did not receive the released task'
   $claudeStatus = Invoke-Hook claude StatusLine @{
     session_id = 'smoke'
     rate_limits = @{ five_hour = @{ used_percentage = 80 } }
   }
-  Assert-That ($claudeStatus -match '5h 20% left.*checkpoint due') 'Claude must checkpoint at the 5-hour threshold'
-  Assert-That ((Invoke-Handoff Check).observation.trigger -eq 'quota_low') 'Claude quota must persist an observation'
-  Invoke-Hook claude Failure @{ session_id = 'smoke'; error = 'rate_limit' } | Out-Null
-  $claudeStop = Invoke-Hook claude Stop @{ session_id = 'smoke'; stop_hook_active = $false } | ConvertFrom-Json
-  Assert-That ($claudeStop.decision -eq 'block') 'Claude must request a fresh handoff on a quota warning'
+  Assert-That ($claudeStatus -match '5h 20% left.*quota low') 'Claude StatusLine must display quota low at 80% used'
 
   $emptyOut = ('' | & $pwsh -NoProfile -File $hookScript -Provider gemini -Event SessionStart 2>&1) | Out-String
   Assert-That ($LASTEXITCODE -eq 0 -and $emptyOut.Trim() -eq '{}') 'Empty stdin must return {} cleanly'
@@ -177,7 +255,7 @@ try {
   $geminiMidStop = Invoke-Hook gemini Stop @{ conversationId = 'smoke'; executionNum = 1; fullyIdle = $false } | ConvertFrom-Json
   Assert-That ($null -eq $geminiMidStop.PSObject.Properties['decision']) 'Gemini Stop with fullyIdle=false must not block'
 
-  $crossShellOut = ('{"session_id":"smoke"}' | & $pwsh -NoProfile -ExecutionPolicy Bypass -Command "& (Join-Path (git rev-parse --show-toplevel) 'scripts/tooling/handoff-hook.ps1') -Provider codex -Event SessionStart" 2>&1) | Out-String
+  $crossShellOut = ('{"session_id":"smoke"}' | & $pwsh -NoProfile -ExecutionPolicy Bypass -Command "& (Join-Path (git rev-parse --show-toplevel) 'scripts/tooling/handoff-hook.ps1') -Provider codex -Event SessionStart -Root '$fixture'" 2>&1) | Out-String
   Assert-That ($LASTEXITCODE -eq 0 -and $crossShellOut -match 'codex:smoke') 'Cross-shell hook invocation must pass stdin JSON cleanly'
 
   # Test substantive content enforcement (reject lazy placeholders like "ok" / "done").
