@@ -96,12 +96,29 @@ function Parse-JsonIfString([object]$rawVal) {
   return $rawVal
 }
 
-function Normalize-RepoRelPath([string]$rawPath, [string]$repoRoot) {
+function Normalize-RepoRelPath([string]$rawPath, [string]$repoRoot, [string]$workingDirectory = '') {
   $u = Unquote-ArgString $rawPath
   if (Get-Command Resolve-PrintWorkRepoRelPath -ErrorAction SilentlyContinue) {
-    return Resolve-PrintWorkRepoRelPath -RawPath $u -RepoRoot $repoRoot
+    return Resolve-PrintWorkRepoRelPath -RawPath $u -RepoRoot $repoRoot -WorkingDirectory $workingDirectory
   }
   return ($u.Replace('\', '/').Trim() -replace '/+', '/')
+}
+
+function Get-PatchPaths([object]$patchArgs) {
+  $patchText = ""
+  if ($patchArgs -is [string]) {
+    $patchText = $patchArgs
+  } elseif ($null -ne $patchArgs) {
+    foreach ($patchProp in @('command', 'patch', 'input', 'diff', 'content')) {
+      if ($patchArgs.PSObject.Properties[$patchProp]) {
+        $patchText = Unquote-ArgString $patchArgs.$patchProp
+        break
+      }
+    }
+  }
+  foreach ($match in [regex]::Matches($patchText, '(?m)^\*\*\*\s+(?:(?:Update|Add|Delete)\s+File|Move\s+to):\s+(.+?)\s*$')) {
+    $match.Groups[1].Value
+  }
 }
 
 $stdinReader = New-Object System.IO.StreamReader([Console]::OpenStandardInput(), [System.Text.Encoding]::UTF8)
@@ -186,7 +203,8 @@ if (-not [string]::IsNullOrWhiteSpace($cmd)) {
     @{ Pattern = '\.keytab\b'; Reason = 'Blocked direct shell access to Kerberos keytab files.' },
     @{ Pattern = '(?i)(Get-Content|type|cat|more|head|tail)\b[^\r\n]*(^|[\s"''\\/])\.env($|[\s"'']|\.(?!example($|[\s"''])))'; Reason = 'Blocked reading local .env secret files.' },
     @{ Pattern = "${gitCmdPrefix}push\b[^\r\n]*\s--no-verify(\s|$)"; Reason = 'Blocked git push --no-verify; pre-push guard must run.' },
-    @{ Pattern = "${gitCmdPrefix}config\b[^\r\n]*core\.hooksPath"; Reason = 'Blocked changing core.hooksPath; ask the owner.' }
+    @{ Pattern = "${gitCmdPrefix}config\b[^\r\n]*core\.hooksPath"; Reason = 'Blocked changing core.hooksPath; ask the owner.' },
+    @{ Pattern = '(?m)(?:^|[;&|\r\n])\s*&?\s*(?:codex(?:\.exe)?\s+exec|claude(?:\.exe)?\s+(?:-p|--print))\b'; Reason = 'Blocked cross-agent CLI invocation: rotate agents via Git + handoff.ps1 Digest/Resume instead of nesting agent CLIs.' }
   )
 
   foreach ($rule in $blockedRules) {
@@ -242,6 +260,26 @@ if (-not [string]::IsNullOrWhiteSpace($cmd)) {
       Write-GuardDecision $effProvider 'deny' "Blocked git commit/push: .dev/runs/latest/verify-stamp.json is missing, stale, or incomplete (requires full Repo+Server+Client + UI smoke pass). Run 'pwsh -File scripts/tooling/verify.ps1' first."
     }
   }
+
+  if ($cmd -match "${gitCmdPrefix}commit\b") {
+    $stagedFiles = if ($payload.PSObject.Properties['testStagedFiles'] -and $null -ne $payload.testStagedFiles) {
+      @($payload.testStagedFiles | ForEach-Object { ([string]$_).Replace('\', '/').Trim() })
+    } else {
+      $cFiles = @(& git --literal-pathspecs -C $root -c core.quotePath=false diff --cached --name-only 2>$null | ForEach-Object { ([string]$_).Replace('\', '/').Trim() })
+      if ($cmd -match "${gitCmdPrefix}commit\b[^\r\n]*(?:\s-(?:[a-zA-Z]*a[a-zA-Z]*)\b|\s--all\b)" -or $cmd -match "${gitCmdPrefix}add\b") {
+        $cFiles += @(& git --literal-pathspecs -C $root -c core.quotePath=false diff --name-only 2>$null | ForEach-Object { ([string]$_).Replace('\', '/').Trim() })
+        if ($cmd -match "${gitCmdPrefix}add\b") {
+          $cFiles += @(& git --literal-pathspecs -C $root -c core.quotePath=false ls-files --others --exclude-standard 2>$null | ForEach-Object { ([string]$_).Replace('\', '/').Trim() })
+        }
+      }
+      @($cFiles | Where-Object { $_ } | Select-Object -Unique)
+    }
+    $hasToolingStaged = @($stagedFiles | Where-Object { $_ -match '^(\.agents/|\.codex/|\.claude/|scripts/tooling/)' }).Count -gt 0
+    $hasProductStaged = @($stagedFiles | Where-Object { $_ -match '^(client/|server/|crates/)' }).Count -gt 0
+    if ($hasToolingStaged -and $hasProductStaged) {
+      Write-GuardDecision $effProvider 'deny' 'Blocked mixed git commit: stage tooling/hook files and product files (client/server/crates) in separate commits.'
+    }
+  }
 }
 
 # 1b. Script-enforced model routing for Antigravity, Claude, and Codex subagents / swarm.
@@ -268,11 +306,30 @@ if ($toolName -in @('invoke_subagent', 'Agent', 'Task', 'spawn_agent', 'collabor
   $subEffort = if ($argsObj.PSObject.Properties['reasoning_effort'] -and (-not [string]::IsNullOrWhiteSpace([string]$argsObj.reasoning_effort))) {
     (Unquote-ArgString $argsObj.reasoning_effort).ToLowerInvariant()
   } else { "" }
+  $inheritedSubModel = ""
+  foreach ($mp in @('model', 'currentModel', 'sessionModel')) {
+    if ($payload.PSObject.Properties[$mp] -and (-not [string]::IsNullOrWhiteSpace([string]$payload.$mp))) {
+      $inheritedSubModel = ([string]$payload.$mp).Trim().ToLowerInvariant()
+      break
+    }
+  }
+  $inheritedSubEffort = ""
+  foreach ($ep in @('reasoning_effort', 'effort')) {
+    if ($payload.PSObject.Properties[$ep] -and (-not [string]::IsNullOrWhiteSpace([string]$payload.$ep))) {
+      $inheritedSubEffort = ([string]$payload.$ep).Trim().ToLowerInvariant()
+      break
+    }
+  }
+  $effectiveSubModel = if ($subModel -and ($subModel -notin @('inherit', 'default'))) { $subModel } else { $inheritedSubModel }
+  $effectiveSubEffort = if ($subEffort -and ($subEffort -notin @('inherit', 'default'))) { $subEffort } else { $inheritedSubEffort }
+  if (($effProvider -eq 'codex' -or $toolName -in @('spawn_agent', 'collaboration.spawn_agent')) -and ($effectiveSubModel -match '(?i)astra')) {
+    Write-GuardDecision $effProvider 'deny' "Blocked Codex model '$effectiveSubModel': model 'astra' is disallowed by owner policy."
+  }
   $normSubType = $subType -replace '^[^:]+:', ''
-  $weakModelHit = $subModel -match '(?i)(^|[-_])(flash|flash_lite|haiku|mini|nano|low)($|[-_])'
-  $weakEffortHit = $subEffort -eq 'low'
+  $weakModelHit = $effectiveSubModel -match '(?i)(^|[-_])(flash|flash_lite|haiku|mini|nano|low)($|[-_])'
+  $weakEffortHit = $effectiveSubEffort -eq 'low'
   if (($normSubType -in $highStakesPersonas) -and ($weakModelHit -or $weakEffortHit)) {
-    $badTier = if ($weakEffortHit -and (-not $weakModelHit)) { "reasoning_effort=$subEffort" } else { $subModel }
+    $badTier = if ($weakEffortHit -and (-not $weakModelHit)) { "reasoning_effort=$effectiveSubEffort" } else { $effectiveSubModel }
     Write-GuardDecision $effProvider 'deny' "Blocked routing high-stakes persona '$subType' to '$badTier': use 'pro'/'inherit' or a high-tier model."
   }
 } elseif ($toolName -eq 'swarm' -and $null -ne $argsObj) {
@@ -512,6 +569,7 @@ print(hashlib.sha256(raw).hexdigest())
 }
 
 # 3. Extract target file paths for direct file edits and Serena symbol edits.
+$patchCwd = if ($effProvider -eq 'codex' -and $payload.PSObject.Properties['cwd']) { [string]$payload.cwd } else { '' }
 $isDirectEdit = $false
 $isSerenaEdit = $false
 $editTargets = New-Object 'System.Collections.Generic.List[string]'
@@ -528,19 +586,8 @@ if ($toolName -in @('edit_file', 'write_file', 'Edit', 'Write', 'MultiEdit')) {
   }
 } elseif ($toolName -in @('apply_patch', 'ApplyPatch')) {
   $isDirectEdit = $true
-  $patchText = ""
-  if ($argsObj -is [string]) {
-    $patchText = $argsObj
-  } elseif ($null -ne $argsObj) {
-    foreach ($patchProp in @('patch', 'input', 'diff', 'content')) {
-      if ($argsObj.PSObject.Properties[$patchProp]) {
-        $patchText = Unquote-ArgString $argsObj.$patchProp
-        break
-      }
-    }
-  }
-  foreach ($m in [regex]::Matches($patchText, '(?m)^\*\*\*\s+(?:Update|Add|Delete)\s+File:\s+(.+?)\s*$')) {
-    $rel = Normalize-RepoRelPath $m.Groups[1].Value $root
+  foreach ($path in (Get-PatchPaths $argsObj)) {
+    $rel = Normalize-RepoRelPath $path $root $patchCwd
     if ($rel) { $editTargets.Add($rel) }
   }
 } elseif ($mcpServer -eq 'serena' -and $mcpTool -in @('replace_content', 'replace_in_files', 'replace_symbol_body', 'insert_after_symbol', 'insert_before_symbol', 'rename_symbol', 'safe_delete_symbol')) {
@@ -750,9 +797,9 @@ if ($editTargets.Count -gt 0 -or $isCodeRead -or $isCodeGrep) {
           }
         }
       } elseif ($tcName -in @('apply_patch', 'ApplyPatch') -and $null -ne $tcArgs) {
-        $pt = if ($tcArgs -is [string]) { $tcArgs } elseif ($tcArgs.PSObject.Properties['patch']) { [string]$tcArgs.patch } else { "" }
-        foreach ($pm in [regex]::Matches($pt, '(?m)^\*\*\*\s+(?:Update|Add|Delete)\s+File:\s+(.+?)\s*$')) {
-          $er = Normalize-RepoRelPath $pm.Groups[1].Value $root
+        $recordedCwd = if ($effProvider -eq 'codex' -and $rec.PSObject.Properties['WorkingDirectory']) { $rec.WorkingDirectory } else { '' }
+        foreach ($path in (Get-PatchPaths $tcArgs)) {
+          $er = Normalize-RepoRelPath $path $root $recordedCwd
           if ($er -match '^(server/(src|tests|migrations)|crates/|client/(src|tests)/)') {
             [void]$sessionProductEdits.Add($er)
           }
@@ -926,7 +973,7 @@ if ($editTargets.Count -gt 0 -or $isCodeRead -or $isCodeGrep) {
   }
 
   $requiresLevel1 = ($touchedZones.Count -gt 0) -or ($sessionProductEdits.Count -ge 4)
-  if ($requiresLevel1 -and ($env:GITHUB_ACTIONS -ne 'true')) {
+  if (($editTargets.Count -gt 0) -and $requiresLevel1 -and ($env:GITHUB_ACTIONS -ne 'true')) {
     $handoffDir = Join-Path (Join-Path $checkRoot '.dev') 'handoff'
     $approvedSpecs = Get-PrintWorkApprovedSpecs $checkRoot
     $hasSitemap = Test-Path -LiteralPath (Join-Path (Join-Path (Join-Path $checkRoot 'docs') 'designs') 'SITEMAP.md') -PathType Leaf

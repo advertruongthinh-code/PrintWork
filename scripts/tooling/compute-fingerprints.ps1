@@ -207,7 +207,8 @@ function Resolve-PrintWorkRepoRelPath {
     [AllowEmptyString()]
     [string]$RawPath,
     [Parameter(Mandatory = $true)]
-    [string]$RepoRoot
+    [string]$RepoRoot,
+    [string]$WorkingDirectory = ''
   )
 
   if ([string]::IsNullOrWhiteSpace($RawPath)) {
@@ -233,7 +234,8 @@ function Resolve-PrintWorkRepoRelPath {
     $candidate = if ([System.IO.Path]::IsPathRooted($s)) {
       $s
     } else {
-      Join-Path $RepoRoot ($s.Replace('/', [System.IO.Path]::DirectorySeparatorChar))
+      $baseDir = if ([System.IO.Path]::IsPathFullyQualified($WorkingDirectory)) { $WorkingDirectory } else { $RepoRoot }
+      Join-Path $baseDir ($s.Replace('/', [System.IO.Path]::DirectorySeparatorChar))
     }
     $full = [System.IO.Path]::GetFullPath($candidate)
     return Get-PrintWorkRelativePath -BaseDir $RepoRoot -FullPath $full
@@ -389,6 +391,7 @@ function Read-PrintWorkNormalizedTranscript {
   )
 
   $records = New-Object 'System.Collections.Generic.List[object]'
+  $codexWorkingDirectory = ''
   if (-not (Test-PrintWorkSafeTranscriptPath $TranscriptPath)) {
     return ,$records.ToArray()
   }
@@ -396,7 +399,7 @@ function Read-PrintWorkNormalizedTranscript {
   $errPattern = 'Language server status:\s*error|language server manager is not initialized|not allowed in this context|tool .* is not allowed'
   $mcpUnavailPattern = '(?i)not allowed in this context|tool .* is not allowed'
   $shellFailPattern = '(?m)^(?:Command|Process) exited with code [1-9]\d*\b|No module named graphify'
-  $hookDenyPattern = 'Blocked (?:Graphify query|stale Graphify query|routing high-stakes|unsupported swarm|weak model|unscoped Serena|directory-scoped Serena|Rust/C# edit|direct Rust/C# edit|broad code grep|full-file raw read|reading >= 3|edit on |force-push|git reset|direct shell access|reading local \.env|git push|changing core\.hooksPath|git commit/push)'
+  $hookDenyPattern = 'Blocked (?:Graphify query|stale Graphify query|routing high-stakes|unsupported swarm|weak model|Codex model|cross-agent CLI|mixed git commit|unscoped Serena|directory-scoped Serena|Rust/C# edit|direct Rust/C# edit|broad code grep|full-file raw read|reading >= 3|edit on |force-push|git reset|direct shell access|reading local \.env|git push|changing core\.hooksPath|git commit/push)'
   foreach ($line in @(Get-Content -LiteralPath $TranscriptPath -Tail $TailLines -Encoding UTF8)) {
     if ([string]::IsNullOrWhiteSpace($line)) { continue }
     $obj = $null
@@ -446,6 +449,13 @@ function Read-PrintWorkNormalizedTranscript {
     }
 
     $recType = if ($obj.PSObject.Properties['type']) { [string]$obj.type } else { "" }
+    if ($recType -eq 'turn_context') {
+      $codexWorkingDirectory = ''
+      if ($obj.PSObject.Properties['payload'] -and $null -ne $obj.payload -and $obj.payload.PSObject.Properties['cwd']) {
+        $codexWorkingDirectory = [string]$obj.payload.cwd
+      }
+      continue
+    }
 
     # 2. Claude Code transcript schema ({ type: "user" | "assistant", message: { content: ... } })
     if ($recType -in @('user', 'assistant') -and $obj.PSObject.Properties['message'] -and $null -ne $obj.message) {
@@ -545,7 +555,7 @@ function Read-PrintWorkNormalizedTranscript {
           }
         }
         $tcs = @([PSCustomObject]@{ Name = [string]$pl.name; Args = $cArgs })
-        $records.Add([PSCustomObject]@{ Role = 'assistant'; Text = ""; ToolCalls = $tcs; IsError = $false; IsHookDenial = $false; ErrorText = ""; McpUnavailable = $false })
+        $records.Add([PSCustomObject]@{ Role = 'assistant'; Text = ""; ToolCalls = $tcs; IsError = $false; IsHookDenial = $false; ErrorText = ""; McpUnavailable = $false; WorkingDirectory = $codexWorkingDirectory })
       } elseif ($pType -in @('function_call_output', 'custom_tool_call_output')) {
         $outStr = if ($pl.PSObject.Properties['output']) { [string]$pl.output } else { "" }
         $isDenial = $outStr -match $hookDenyPattern

@@ -878,7 +878,106 @@ try {
   }
   Assert-Decision $r21eSpoof 'deny' '21e-spoof: Model prose saying not allowed in this context must NOT bypass Graphify/Serena'
 
-  Write-Output "PASS test-pyramid-of-trust (all 21 adversarial test groups passed)"
+  # 22: Issue #39 Codex/Antigravity guards (cross-agent CLI, mixed commit, astra block, inherited weak effort, read_file Level 1)
+  $r22CrossCodex = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = 'codex exec "hi"' } }
+  }
+  Assert-Decision $r22CrossCodex 'deny' '22a: Cross-agent codex exec must be denied'
+
+  $r22CrossClaude = Invoke-HookJson $guard 'codex' @{
+    session_id = 'cx-1'; tool_name = 'Bash'; tool_input = @{ command = 'claude -p "hi"' }
+  }
+  Assert-Decision $r22CrossClaude 'block' '22b: Cross-agent claude -p must be blocked'
+
+  $r22Mixed = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = 'git commit -m "chore: mix"' } }
+    testVerifyFresh = $true; testScopes = @('All'); testSkipUiSmoke = $false
+    testStagedFiles = @('.agents/hooks/pre-tool-guard.ps1', 'client/src/PrintWork.Core/Services/LocalConfigStore.cs')
+  }
+  Assert-Decision $r22Mixed 'deny' '22c: Mixed tooling + product git commit must be denied'
+
+  $r22PureTooling = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = 'git commit -m "chore: tooling"' } }
+    testVerifyFresh = $true; testScopes = @('All'); testSkipUiSmoke = $false
+    testStagedFiles = @('.agents/hooks/pre-tool-guard.ps1', 'scripts/tooling/test-pyramid-of-trust.ps1')
+  }
+  Assert-Decision $r22PureTooling 'allow' '22d: Pure tooling git commit must be allowed'
+
+  $r22PureProduct = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = 'git commit -m "feat(client): s2"' } }
+    testVerifyFresh = $true; testScopes = @('All'); testSkipUiSmoke = $false
+    testStagedFiles = @('client/src/PrintWork.Core/Services/LocalConfigStore.cs')
+  }
+  Assert-Decision $r22PureProduct 'allow' '22d-prod: Pure product git commit must be allowed'
+
+  $r22NormalCmd = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = 'cargo test --workspace && dotnet test client/PrintWork.sln' } }
+  }
+  Assert-Decision $r22NormalCmd 'allow' '22d-cmd: Normal cargo/dotnet commands must be allowed'
+
+  $r22AstraDirect = Invoke-HookJson $guard 'codex' @{
+    session_id = 'cx-astra'; tool_name = 'spawn_agent'; tool_input = @{ agent_type = 'worker'; model = 'astra' }
+  }
+  Assert-Decision $r22AstraDirect 'block' '22e: Codex direct model astra must be blocked'
+
+  $r22AstraInherit = Invoke-HookJson $guard 'codex' @{
+    session_id = 'cx-astra2'; model = 'gpt-5-astra'; tool_name = 'spawn_agent'; tool_input = @{ agent_type = 'worker' }
+  }
+  Assert-Decision $r22AstraInherit 'block' '22f: Codex inherited model astra must be blocked'
+
+  $r22AstraExplicitInherit = Invoke-HookJson $guard 'codex' @{
+    session_id = 'cx-astra3'; model = 'gpt-5-astra'; tool_name = 'spawn_agent'; tool_input = @{ agent_type = 'worker'; model = 'inherit' }
+  }
+  Assert-Decision $r22AstraExplicitInherit 'block' '22f-inh: Codex explicit model=inherit in astra session must be blocked'
+
+  $r22EffortInherit = Invoke-HookJson $guard 'codex' @{
+    session_id = 'cx-eff'; model = 'gpt-5.4'; reasoning_effort = 'low'
+    tool_name = 'spawn_agent'; tool_input = @{ agent_type = 'code-reviewer' }
+  }
+  Assert-Decision $r22EffortInherit 'block' '22g: Inherited low reasoning_effort on code-reviewer must be blocked'
+
+  # 22g-stop: Hook-denied Codex spawn_agent(code-reviewer, model=astra) must NOT satisfy Stop review gate
+  $deniedReviewTx = Join-Path $tmpDir 'codex-denied-review.jsonl'
+  $codexEditArgs = @{ command = "*** Begin Patch`n*** Update File: server/src/domain.rs`n@@`n-a`n+b`n*** End Patch" } | ConvertTo-Json -Compress
+  $codexRevArgs = @{ agent_type = 'code-reviewer'; model = 'astra' } | ConvertTo-Json -Compress
+  [IO.File]::WriteAllLines($deniedReviewTx, @(
+    (@{ type = 'response_item'; payload = @{ type = 'function_call'; name = 'mcp__graphify__query_graph'; arguments = '{"question":"q"}' } } | ConvertTo-Json -Compress -Depth 6),
+    (@{ type = 'response_item'; payload = @{ type = 'function_call_output'; output = 'Graph ok' } } | ConvertTo-Json -Compress -Depth 6),
+    (@{ type = 'response_item'; payload = @{ type = 'function_call'; name = 'mcp__serena__find_symbol'; arguments = '{}' } } | ConvertTo-Json -Compress -Depth 6),
+    (@{ type = 'response_item'; payload = @{ type = 'function_call_output'; output = 'Serena ok' } } | ConvertTo-Json -Compress -Depth 6),
+    (@{ type = 'response_item'; payload = @{ type = 'function_call'; name = 'apply_patch'; arguments = $codexEditArgs } } | ConvertTo-Json -Compress -Depth 6),
+    (@{ type = 'response_item'; payload = @{ type = 'function_call_output'; output = 'Done' } } | ConvertTo-Json -Compress -Depth 6),
+    (@{ type = 'response_item'; payload = @{ type = 'function_call'; name = 'spawn_agent'; arguments = $codexRevArgs } } | ConvertTo-Json -Compress -Depth 6),
+    (@{ type = 'response_item'; payload = @{ type = 'function_call_output'; output = "Blocked Codex model 'astra': model 'astra' is disallowed by owner policy." } } | ConvertTo-Json -Compress -Depth 6)
+  ), [Text.UTF8Encoding]::new($false))
+  $r22DeniedStop = Invoke-HookJson $stopGate 'codex' @{
+    session_id = 'cx-stop'; transcript_path = $deniedReviewTx; testBypassDiskStamps = $true
+    last_assistant_message = 'Done.'
+  }
+  Assert-Decision $r22DeniedStop 'block' '22g-stop: Hook-denied spawn_agent(code-reviewer, astra) must NOT pass Stop review gate'
+
+  $fourEditsTx = Join-Path $tmpDir 'four-edits-read.jsonl'
+  [IO.File]::WriteAllLines($fourEditsTx, @(
+    (@{ source = 'USER'; content = 'survey' } | ConvertTo-Json -Compress),
+    (@{ source = 'MODEL'; tool_calls = @(@{ name = 'call_mcp_tool'; args = @{ ServerName = 'graphify'; ToolName = 'query_graph'; Arguments = '{"question":"x"}' } }) } | ConvertTo-Json -Compress -Depth 5),
+    (@{ source = 'MODEL'; tool_calls = @(@{ name = 'call_mcp_tool'; args = @{ ServerName = 'serena'; ToolName = 'find_symbol'; Arguments = '{}' } }) } | ConvertTo-Json -Compress -Depth 5),
+    (@{ source = 'MODEL'; tool_calls = @(@{ name = 'edit_file'; args = @{ Path = 'server/src/domain.rs' } }) } | ConvertTo-Json -Compress -Depth 5),
+    (@{ source = 'MODEL'; tool_calls = @(@{ name = 'edit_file'; args = @{ Path = 'server/src/events.rs' } }) } | ConvertTo-Json -Compress -Depth 5),
+    (@{ source = 'MODEL'; tool_calls = @(@{ name = 'edit_file'; args = @{ Path = 'server/src/error.rs' } }) } | ConvertTo-Json -Compress -Depth 5),
+    (@{ source = 'MODEL'; tool_calls = @(@{ name = 'edit_file'; args = @{ Path = 'server/src/config.rs' } }) } | ConvertTo-Json -Compress -Depth 5)
+  ), [Text.UTF8Encoding]::new($false))
+  $r22ReadOk = Invoke-HookJson $guard 'gemini' @{
+    conversationId = 'read-l1'; transcriptPath = $fourEditsTx; cwd = $swRepo
+    toolCall = @{ name = 'read_file'; args = @{ Path = 'server/src/domain.rs' } }
+  } -HookRoot $swRepo
+  Assert-Decision $r22ReadOk 'allow' '22h: read_file must NOT be blocked by Level 1 edit gate after 4 edits'
+  $r22EditDeny = Invoke-HookJson $guard 'gemini' @{
+    conversationId = 'read-l1'; transcriptPath = $fourEditsTx; cwd = $swRepo
+    toolCall = @{ name = 'edit_file'; args = @{ Path = 'server/src/config.rs' } }
+  } -HookRoot $swRepo
+  Assert-Decision $r22EditDeny 'deny' '22i: 5th edit_file without Level 1 checkpoint must still be denied'
+
+  Write-Output "PASS test-pyramid-of-trust (all 22 adversarial test groups passed)"
 } finally {
   $env:GITHUB_ACTIONS = $prevGhActions
   if (Test-Path -LiteralPath $tmpDir) {

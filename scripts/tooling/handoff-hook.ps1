@@ -191,6 +191,15 @@ $agent = "${Provider}:$session"
 $handoffDir = Join-Path (Join-Path $rootPath '.dev') 'handoff'
 $transcriptPath = Resolve-TranscriptPath $payload $Provider $session
 $errorText = Extract-HookErrorText $payload
+$recordEvent = $Event
+if ($Provider -eq 'codex' -and $Event -eq 'Failure') {
+  if ($payload['status'] -ceq 'cancelled') {
+    $recordEvent = 'Cancelled'
+    if (-not $errorText) { $errorText = 'Codex model request was cancelled.' }
+  } elseif ($payload['status'] -ceq 'failed' -and (-not $errorText)) {
+    $errorText = 'Codex model request failed without error details.'
+  }
+}
 
 if ($Event -eq 'StatusLine') {
   $rate = if ($payload['rate_limits'] -is [System.Collections.IDictionary]) { $payload['rate_limits'] } else { @{} }
@@ -211,7 +220,7 @@ if ($Event -eq 'StatusLine') {
   return
 }
 
-Save-SessionRegistry $handoffDir $agent $Provider $session $transcriptPath $Event $errorText
+Save-SessionRegistry $handoffDir $agent $Provider $session $transcriptPath $recordEvent $errorText
 
 if ($Event -in @('PreInvocation', 'PostToolUse', 'Failure', 'Interrupt')) {
   Write-HookResult

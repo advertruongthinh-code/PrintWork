@@ -62,12 +62,12 @@ function Normalize-McpServerName([object]$name) {
   return $n
 }
 
-function Normalize-RepoPath([string]$rawPath, [string]$repoRoot) {
+function Normalize-RepoPath([string]$rawPath, [string]$repoRoot, [string]$workingDirectory = '') {
   if ([string]::IsNullOrWhiteSpace($rawPath)) {
     return ""
   }
   if (Get-Command Resolve-PrintWorkRepoRelPath -ErrorAction SilentlyContinue) {
-    return (Resolve-PrintWorkRepoRelPath -RawPath $rawPath -RepoRoot $repoRoot).ToLowerInvariant()
+    return (Resolve-PrintWorkRepoRelPath -RawPath $rawPath -RepoRoot $repoRoot -WorkingDirectory $workingDirectory).ToLowerInvariant()
   }
   return (($rawPath.Replace('\', '/').Trim() -replace '/+', '/').ToLowerInvariant())
 }
@@ -85,6 +85,7 @@ try {
 }
 
 $effProvider = Resolve-EffectiveProvider $payload $Provider
+$patchCwd = if ($effProvider -eq 'codex' -and $payload.PSObject.Properties['cwd']) { [string]$payload.cwd } else { '' }
 
 if ($effProvider -eq 'gemini') {
   $termReason = if ($payload.PSObject.Properties['terminationReason']) { [string]$payload.terminationReason } else { "" }
@@ -425,15 +426,15 @@ if ($payload.PSObject.Properties['testOverride'] -and $null -ne $payload.testOve
           if ($toolArgs -is [string]) {
             $pt = $toolArgs
           } elseif ($null -ne $toolArgs) {
-            foreach ($pProp in @('patch', 'input', 'diff', 'content')) {
+            foreach ($pProp in @('command', 'patch', 'input', 'diff', 'content')) {
               if ($toolArgs.PSObject.Properties[$pProp]) {
                 $pt = Normalize-ArgString $toolArgs.$pProp
                 break
               }
             }
           }
-          foreach ($pm in [regex]::Matches($pt, '(?m)^\*\*\*\s+(?:Update|Add|Delete)\s+File:\s+(.+?)\s*$')) {
-            Register-EditedRepoTarget (Normalize-RepoPath $pm.Groups[1].Value $root)
+          foreach ($pm in [regex]::Matches($pt, '(?m)^\*\*\*\s+(?:(?:Update|Add|Delete)\s+File|Move\s+to):\s+(.+?)\s*$')) {
+            Register-EditedRepoTarget (Normalize-RepoPath $pm.Groups[1].Value $root $patchCwd)
           }
         } elseif ($toolName -in @('read_file', 'Read', 'view_image')) {
           foreach ($rpProp in @('Path', 'file_path', 'path')) {

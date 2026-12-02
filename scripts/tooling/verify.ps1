@@ -210,7 +210,7 @@ try {
       @{ Cmd = 'git push -u origin feature/x'; Expected = 'allow'; SkipStamp = $true; VerifyFresh = $null; Scopes = $null; SkipUi = $null },
       @{ Cmd = 'git -C . commit -m "chore: test"'; Expected = 'deny'; SkipStamp = $false; VerifyFresh = $false; Scopes = @('All'); SkipUi = $false },
       @{ Cmd = 'git -C . commit -m "chore: test"'; Expected = 'deny'; SkipStamp = $false; VerifyFresh = $true; Scopes = @('Repo'); SkipUi = $false },
-      @{ Cmd = 'git -C . commit -m "chore: test"'; Expected = 'allow'; SkipStamp = $false; VerifyFresh = $true; Scopes = @('All'); SkipUi = $false }
+      @{ Cmd = 'git -C . commit -m "chore: test"'; Expected = 'allow'; SkipStamp = $false; VerifyFresh = $true; Scopes = @('All'); SkipUi = $false; StagedFiles = @() }
     )
     foreach ($case in $guardCases) {
       $obj = @{
@@ -225,6 +225,9 @@ try {
       }
       if ($null -ne $case.SkipUi) {
         $obj['testSkipUiSmoke'] = [bool]$case.SkipUi
+      }
+      if ($case.ContainsKey('StagedFiles')) {
+        $obj['testStagedFiles'] = @($case.StagedFiles)
       }
       $payload = ($obj | ConvertTo-Json -Compress)
       $out = ($payload | & $pwshExe @guardArgs) | Out-String
@@ -316,6 +319,32 @@ try {
           ExpectedPermission = 'deny'
         },
         @{
+          Name               = 'Codex apply_patch command requires the Graphify survey'
+          Payload            = @{
+            session_id    = 'codex-patch-fixture'
+            tool_name     = 'apply_patch'
+            tool_input    = @{ command = "*** Begin Patch`n*** Update File: client/src/PrintWork.Core/Services/CatalogStore.cs`n@@`n-previous`n+changed`n*** End Patch" }
+            testMcpSurvey = @{ localGraphify = $true; localSerena = $true; usedGraphify = $false; usedSerena = $true }
+          }
+          Expected           = 'block'
+          ExpectedPermission = 'deny'
+          ExpectedReason     = 'Graphify MCP first'
+        },
+        @{
+          Name               = 'Codex apply_patch checks a move destination relative to the session directory'
+          Payload            = @{
+            session_id     = 'codex-patch-fixture'
+            tool_name      = 'apply_patch'
+            cwd            = Join-Path $root 'docs'
+            tool_input     = @{ command = "*** Begin Patch`n*** Update File: fixture.md`n*** Move to: ../server/src/auth.rs`n@@`n-previous`n+changed`n*** End Patch" }
+            testMcpSurvey  = @{ localGraphify = $true; localSerena = $true; usedGraphify = $true; usedSerena = $true }
+            testLevel1Gate = @{ root = $l1Fixture; agent = 'codex:codex-patch-fixture' }
+          }
+          Expected           = 'block'
+          ExpectedPermission = 'deny'
+          ExpectedReason     = 'sensitive zone\(s\) \[auth\]'
+        },
+        @{
           Name     = 'Unscoped Serena replace_in_files without relative_path is denied'
           Payload  = @{
             toolCall = @{ name = 'call_mcp_tool'; args = @{ ServerName = 'serena'; ToolName = 'replace_in_files'; Arguments = '{"pattern":"foo","replacement":"bar"}' } }
@@ -360,6 +389,9 @@ try {
           if ($permActual -ne $ec.ExpectedPermission) {
             throw "pre-tool-guard permissionDecision self-test failed for: $($ec.Name) (expected $($ec.ExpectedPermission), got $permActual)"
           }
+        }
+        if ($ec.ContainsKey('ExpectedReason') -and ([string]$eObj.reason -notmatch $ec.ExpectedReason)) {
+          throw "pre-tool-guard reason self-test failed for: $($ec.Name)"
         }
       }
 
@@ -796,6 +828,32 @@ try {
       $codexStopObj = $codexStopOut | ConvertFrom-Json
       if ($LASTEXITCODE -ne 0 -or ([string]$codexStopObj.decision -ne 'block') -or ([string]$codexStopObj.reason -notmatch 'review')) {
         throw "stop-quality-gate failed to enforce review on server/tests apply_patch in Codex JSONL transcript."
+      }
+
+      $codexPatchArguments = @{ command = "*** Begin Patch`n*** Update File: fixture.md`n*** Move to: ../server/tests/integration_api.rs`n@@`n-previous`n+changed`n*** End Patch" } | ConvertTo-Json -Compress
+      $codexLines[-1] = (@{ type = 'response_item'; payload = @{ type = 'function_call'; name = 'apply_patch'; arguments = $codexPatchArguments } } | ConvertTo-Json -Compress -Depth 8)
+      [System.IO.File]::WriteAllLines($tempTranscript, $codexLines, (New-Object System.Text.UTF8Encoding($false)))
+      $codexNestedStop = $codexStopPayload | ConvertFrom-Json -AsHashtable
+      $codexNestedStop.cwd = Join-Path $root 'docs'
+      $codexMoveStopOut = (Invoke-LocalHookFixture -Payload ($codexNestedStop | ConvertTo-Json -Compress) -HookArgs $stopArgs) | Out-String
+      $codexMoveStopObj = $codexMoveStopOut | ConvertFrom-Json
+      if ($LASTEXITCODE -ne 0 -or ([string]$codexMoveStopObj.decision -ne 'block') -or ([string]$codexMoveStopObj.reason -notmatch 'review')) {
+        throw "stop-quality-gate failed to enforce review on the Codex apply_patch move destination."
+      }
+
+      $pastPatch = "*** Begin Patch`n*** Add File: fixture-a.rs`n+a`n*** Add File: fixture-b.rs`n+b`n*** Add File: fixture-c.rs`n+c`n*** End Patch"
+      [System.IO.File]::WriteAllLines($tempTranscript, [string[]]@(
+        (@{ type = 'turn_context'; payload = @{ cwd = (Join-Path $root 'server/tests') } } | ConvertTo-Json -Compress),
+        (@{ type = 'response_item'; payload = @{ type = 'custom_tool_call'; name = 'apply_patch'; input = $pastPatch } } | ConvertTo-Json -Compress)
+      ), (New-Object System.Text.UTF8Encoding($false)))
+      $nextPatch = @{
+        session_id = 'codex-patch-history'; cwd = $root; transcript_path = $tempTranscript
+        tool_name = 'apply_patch'; tool_input = @{ command = "*** Begin Patch`n*** Add File: server/tests/fixture-d.rs`n+d`n*** End Patch" }
+        testMcpSurvey = @{ localGraphify = $true; localSerena = $true; usedGraphify = $true; usedSerena = $true }
+      } | ConvertTo-Json -Compress -Depth 5
+      $historyResult = (Invoke-LocalHookFixture -Payload $nextPatch -HookArgs $guardArgs | Out-String) | ConvertFrom-Json
+      if ($LASTEXITCODE -ne 0 -or ([string]$historyResult.decision -ne 'block') -or ([string]$historyResult.reason -notmatch 'Level 1')) {
+        throw 'pre-tool-guard must count historical Codex patches from their recorded turn directory.'
       }
     } finally {
       if (Test-Path -LiteralPath $tempTranscript -PathType Leaf) {

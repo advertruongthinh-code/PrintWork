@@ -125,7 +125,7 @@ try {
   Assert-That ($null -eq $codexPost.PSObject.Properties['hookSpecificOutput']) 'PostToolUse must not inject mid-turn context'
   $codexInt = Invoke-Hook codex Interrupt @{ session_id = 'smoke' } | ConvertFrom-Json
   Assert-That ($null -eq $codexInt.PSObject.Properties['decision']) 'Interrupt hook must not block'
-  $codexHealthyPost = Invoke-Hook codex Failure @{ session_id = 'smoke' } | ConvertFrom-Json
+  $codexHealthyPost = Invoke-Hook codex Failure @{ session_id = 'smoke'; status = 'completed'; error = $null } | ConvertFrom-Json
   Assert-That ($null -eq $codexHealthyPost.PSObject.Properties['decision']) 'PostModelRequest without error must not block'
   $sessAfterHealthy = (Get-Content -LiteralPath (Join-Path (Join-Path $fixture '.dev') 'handoff/sessions.json') -Raw | ConvertFrom-Json).sessions | Where-Object { $_.agent -eq 'codex:smoke' } | Select-Object -First 1
   Assert-That ($sessAfterHealthy.last_event -ne 'Failure') 'PostModelRequest without error must not mark last_event as Failure'
@@ -133,6 +133,14 @@ try {
   Assert-That ($null -eq $codexFail.PSObject.Properties['decision']) 'Failure hook must not block'
   $sessAfterFail = (Get-Content -LiteralPath (Join-Path (Join-Path $fixture '.dev') 'handoff/sessions.json') -Raw | ConvertFrom-Json).sessions | Where-Object { $_.agent -eq 'codex:smoke' } | Select-Object -First 1
   Assert-That ($sessAfterFail.last_event -eq 'Failure' -and $sessAfterFail.last_error -match 'Bearer \[REDACTED\]' -and $sessAfterFail.last_error -match 'AD_PASSWORD=\[REDACTED\]') 'sessions.json must redact secrets in last_error'
+  foreach ($request in @(
+    @{ status = 'failed'; event = 'Failure'; expectedError = 'Codex model request failed without error details.' },
+    @{ status = 'cancelled'; event = 'Cancelled'; expectedError = 'Codex model request was cancelled.' }
+  )) {
+    $reply = Invoke-Hook codex Failure @{ session_id = 'smoke'; status = $request.status; error = $null } | ConvertFrom-Json
+    $record = (Get-Content -LiteralPath (Join-Path $fixture '.dev/handoff/sessions.json') -Raw | ConvertFrom-Json).sessions | Where-Object { $_.agent -eq 'codex:smoke' } | Select-Object -First 1
+    Assert-That ($null -eq $reply.PSObject.Properties['decision'] -and $record.last_event -eq $request.event -and $record.last_error -eq $request.expectedError) "PostModelRequest must record $($request.status) without interrupting the turn"
+  }
 
   Set-Content -LiteralPath $proof -Value 'Changed without another checkpoint'
   Assert-That ((Invoke-Handoff Check).status -eq 'stale') 'The same path with new bytes must invalidate the checkpoint'
@@ -398,6 +406,19 @@ try {
   Invoke-Handoff Resume @{ expected_revision = 5; agent = 'gemini:sec2'; approval = 'Owner approval required before prod cutover' } -Fails -TaskName 'sec-auth-1'
   $resumedApp = Invoke-Handoff Resume @{ expected_revision = 5; agent = 'gemini:sec2'; approval = 'Owner explicitly approved cutover on 2026-12-01' } -TaskName 'sec-auth-1'
   Assert-That ($resumedApp.checkpoint.revision -eq 6 -and $resumedApp.checkpoint.state -eq 'working' -and $resumedApp.checkpoint.approval -eq 'Owner explicitly approved cutover on 2026-12-01') 'Approval-only waiting Resume must persist new approval evidence'
+
+  Set-Content -LiteralPath (Join-Path $fixture 'server/src/auth.rs') -Value '// changed between fixture sessions'
+  $rotation = Invoke-Handoff Resume @{ expected_revision = 6; agent = 'gemini:rotated-account' } -TaskName 'sec-auth-1'
+  Assert-That ($rotation.checkpoint.revision -eq 7 -and $rotation.checkpoint.previous_agent -eq 'gemini:sec2' -and $rotation.checkpoint.agent -eq 'gemini:rotated-account') 'Resume must transfer between separate sessions of the same provider'
+  Assert-That ($rotation.checkpoint.verification[0].result -eq 'stale' -and ($rotation.checkpoint.paths -join ',') -eq ($resumedApp.checkpoint.paths -join ',')) 'Within-provider rotation must preserve scope and invalidate verification on drift'
+  Invoke-Handoff Refresh @{ agent = 'gemini:sec2'; done = 'Old session must not regain ownership' } -Fails -TaskName 'sec-auth-1'
+
+  # Cross-agent takeover (gemini -> codex): reset verification to pass, introduce drift, then Resume must mark stale
+  $null = Invoke-Handoff Refresh @{ agent = 'gemini:rotated-account'; verification = @(@{ command = 'cargo test'; result = 'pass'; evidence = '' }) } -TaskName 'sec-auth-1'
+  Set-Content -LiteralPath (Join-Path $fixture 'server/src/auth.rs') -Value '// changed before codex takeover'
+  $crossTakeover = Invoke-Handoff Resume @{ expected_revision = 8; agent = 'codex:takeover-2' } -TaskName 'sec-auth-1'
+  Assert-That ($crossTakeover.checkpoint.revision -eq 9 -and $crossTakeover.checkpoint.previous_agent -eq 'gemini:rotated-account' -and $crossTakeover.checkpoint.agent -eq 'codex:takeover-2') 'Cross-agent Resume must transfer ownership from gemini to codex'
+  Assert-That ($crossTakeover.checkpoint.verification[0].result -eq 'stale' -and ($crossTakeover.checkpoint.paths -join ',') -eq ($rotation.checkpoint.paths -join ',')) 'Cross-agent Resume must preserve scope and mark verification stale on drift'
 
   Write-Output 'PASS handoff lifecycle, quota thresholds, and recovery'
 } finally {
