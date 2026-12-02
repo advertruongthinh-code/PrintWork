@@ -110,6 +110,45 @@ namespace PrintWork.Core.Services
         public RowAlternationMode RowAlternationMode { get; set; } = RowAlternationMode.Zebra;
         public int FrozenColumnCount { get; set; } = 2;
         public WorkshopViewMode WorkshopViewMode { get; set; } = WorkshopViewMode.Cards;
+
+        public const string DockModeDocked = "docked";
+        public const string DockModeFloat = "float";
+        public const string DefaultDimUnit = "mm";
+        public const string DefaultAreaUnit = "m2";
+        public const string DefaultKanbanGroupBy = "none";
+        public const string DefaultKanbanSortBy = "delivery_at";
+        public const string SortAscending = "asc";
+        public const string SortDescending = "desc";
+
+        [JsonPropertyName("inspector_dock_mode")]
+        public string InspectorDockMode { get; set; } = DockModeDocked;
+
+        [JsonPropertyName("dropzone_dock_mode")]
+        public string DropzoneDockMode { get; set; } = DockModeDocked;
+
+        [JsonPropertyName("display_dim_unit")]
+        public string DisplayDimUnit { get; set; } = DefaultDimUnit;
+
+        [JsonPropertyName("display_area_unit")]
+        public string DisplayAreaUnit { get; set; } = DefaultAreaUnit;
+
+        [JsonPropertyName("kanban_pinned_order_ids")]
+        public List<string> KanbanPinnedOrderIds { get; set; } = new();
+
+        [JsonPropertyName("kanban_collapsed_columns")]
+        public List<string> KanbanCollapsedColumns { get; set; } = new();
+
+        [JsonPropertyName("kanban_collapsed_groups")]
+        public List<string> KanbanCollapsedGroups { get; set; } = new();
+
+        [JsonPropertyName("kanban_group_by")]
+        public string KanbanGroupBy { get; set; } = DefaultKanbanGroupBy;
+
+        [JsonPropertyName("kanban_sort_by")]
+        public string KanbanSortBy { get; set; } = DefaultKanbanSortBy;
+
+        [JsonPropertyName("kanban_sort_direction")]
+        public string KanbanSortDirection { get; set; } = SortAscending;
     }
 
     public sealed class UserEndpointEntry
@@ -433,6 +472,58 @@ namespace PrintWork.Core.Services
             prefs.ColumnLayouts ??= new Dictionary<string, ColumnLayoutEntry>();
             prefs.RecentPerformers ??= new List<RecentPerformerEntry>();
             prefs.FrozenColumnCount = Math.Max(0, Math.Min(3, prefs.FrozenColumnCount));
+            prefs.InspectorDockMode = NormalizeChoice(prefs.InspectorDockMode, UiPreferences.DockModeDocked, UiPreferences.DockModeDocked, UiPreferences.DockModeFloat);
+            prefs.DropzoneDockMode = NormalizeChoice(prefs.DropzoneDockMode, UiPreferences.DockModeDocked, UiPreferences.DockModeDocked, UiPreferences.DockModeFloat);
+            prefs.DisplayDimUnit = NormalizeChoice(prefs.DisplayDimUnit, UiPreferences.DefaultDimUnit, "mm", "cm", "m");
+            prefs.DisplayAreaUnit = NormalizeChoice(prefs.DisplayAreaUnit, UiPreferences.DefaultAreaUnit, "m2", "cm2");
+            prefs.KanbanSortDirection = NormalizeChoice(prefs.KanbanSortDirection, UiPreferences.SortAscending, UiPreferences.SortAscending, UiPreferences.SortDescending);
+            prefs.KanbanGroupBy = NormalizeToken(prefs.KanbanGroupBy, UiPreferences.DefaultKanbanGroupBy);
+            prefs.KanbanSortBy = NormalizeToken(prefs.KanbanSortBy, UiPreferences.DefaultKanbanSortBy);
+            prefs.KanbanPinnedOrderIds = NormalizeIdList(prefs.KanbanPinnedOrderIds, 200);
+            prefs.KanbanCollapsedColumns = NormalizeIdList(prefs.KanbanCollapsedColumns, 50);
+            prefs.KanbanCollapsedGroups = NormalizeIdList(prefs.KanbanCollapsedGroups, 200);
+        }
+
+        private static string NormalizeChoice(string? value, string fallback, params string[] allowed)
+        {
+            string candidate = (value ?? string.Empty).Trim().ToLowerInvariant();
+            return allowed.Contains(candidate, StringComparer.Ordinal) ? candidate : fallback;
+        }
+
+        private static string NormalizeToken(string? value, string fallback)
+        {
+            string candidate = (value ?? string.Empty).Trim().ToLowerInvariant();
+            if (candidate.Length == 0 || candidate.Length > 64)
+            {
+                return fallback;
+            }
+            return candidate.All(c => (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-')
+                ? candidate
+                : fallback;
+        }
+
+        private static List<string> NormalizeIdList(List<string>? values, int maxCount)
+        {
+            var result = new List<string>();
+            if (values is null)
+            {
+                return result;
+            }
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (string? raw in values)
+            {
+                string item = (raw ?? string.Empty).Trim();
+                if (item.Length == 0 || item.Length > 128 || !seen.Add(item))
+                {
+                    continue;
+                }
+                result.Add(item);
+                if (result.Count >= maxCount)
+                {
+                    break;
+                }
+            }
+            return result;
         }
 
         public void AddRecentPerformer(string username, string displayName)

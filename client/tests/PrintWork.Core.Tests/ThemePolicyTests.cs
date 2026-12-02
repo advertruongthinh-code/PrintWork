@@ -132,13 +132,133 @@ namespace PrintWork.Core.Tests
         }
 
         [Fact]
-        public void Light_Theme_Contains_All_Nine_Locked_Cool_Palette_Colors()
+        public void Light_And_Dark_Themes_Contain_All_Section_2_2_Tokens_And_Freeze_Every_Brush()
         {
-            string lightXamlPath = Path.Combine(FindDesktopDir(), "Themes", "Light.xaml");
-            string xaml = File.ReadAllText(lightXamlPath);
-            foreach (string hex in new[] { "#F8F8F8", "#FFFFFF", "#F3F3F3", "#8A8A8A", "#1F1F1F", "#595959", "#005FB8", "#C72E2E", "#107C41" })
+            string themesDir = Path.Combine(FindDesktopDir(), "Themes");
+            XNamespace xNs = "http://schemas.microsoft.com/winfx/2006/xaml";
+            XNamespace presNs = "http://schemas.microsoft.com/winfx/2006/xaml/presentation";
+            XNamespace poNs = "http://schemas.microsoft.com/winfx/2006/xaml/presentation/options";
+
+            var expectedLight = new Dictionary<string, string>(StringComparer.Ordinal)
             {
-                Assert.Contains(hex, xaml, StringComparison.OrdinalIgnoreCase);
+                ["PaperBg"] = "#F9F9F9",
+                ["ReceiptSurface"] = "#FFFFFF",
+                ["StubSurface"] = "#FAFAFA",
+                ["KanbanCardSurface"] = "#F3F3F2",
+                ["KanbanCardHeader"] = "#E9E9E7",
+                ["KanbanCardOverdueHeader"] = "#FADBD8",
+                ["PopoverSurface"] = "#FFFFFF",
+                ["SelectionRow"] = "#EBF3FC",
+                ["SelectedRowBg"] = "#EBF3FC",
+                ["SelectionBadgeInk"] = "#1B365D",
+                ["InkPrimary"] = "#141413",
+                ["InkSecondary"] = "#4D4D4A",
+                ["InkMuted"] = "#666662",
+                ["BrandNavy"] = "#1B365D",
+                ["BrandNavyInk"] = "#FFFFFF",
+                ["BrandOrange"] = "#C24E0E",
+                ["WordmarkPrimary"] = "#1B365D",
+                ["WordmarkAccent"] = "#C24E0E",
+                ["ResizeAccent"] = "#257DE0",
+                ["StatusReadyBg"] = "#E7F1FC",
+                ["StatusReadyInk"] = "#1456A3",
+                ["StatusSyncBg"] = "#FAEDE4",
+                ["StatusSyncInk"] = "#9E3E08",
+                ["StatusDoneBg"] = "#E6F4ED",
+                ["StatusDoneInk"] = "#115738",
+                ["StatusCancelBg"] = "#FCEAE8",
+                ["StatusCancelInk"] = "#9E1F16",
+                ["StatusDraftBg"] = "#EFEFED",
+                ["StatusDraftInk"] = "#4D4D4A",
+                ["HeatLevel1"] = "#EEF4FB",
+                ["HeatLevel2"] = "#FDF3DC",
+                ["HeatLevel3"] = "#FBE6D6",
+                ["HeatLevel4"] = "#FADBD8",
+                ["HeatLevel5"] = "#F5B7B1",
+            };
+
+            var expectedDark = new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["PaperBg"] = "#0B0B0B",
+                ["ReceiptSurface"] = "#191919",
+                ["StubSurface"] = "#1F1F1F",
+                ["KanbanCardSurface"] = "#232322",
+                ["KanbanCardHeader"] = "#2C2C2A",
+                ["KanbanCardOverdueHeader"] = "#4A1D1B",
+                ["PopoverSurface"] = "#303030",
+                ["SelectionRow"] = "#1D2F45",
+                ["SelectedRowBg"] = "#1D2F45",
+                ["SelectionBadgeInk"] = "#93C5FD",
+                ["InkPrimary"] = "#F2F2F0",
+                ["InkSecondary"] = "#B8B8B3",
+                ["InkMuted"] = "#9A9A94",
+                ["BrandNavy"] = "#2D5A9E",
+                ["BrandNavyInk"] = "#FFFFFF",
+                ["BrandOrange"] = "#F0803C",
+                ["WordmarkPrimary"] = "#FFFFFF",
+                ["WordmarkAccent"] = "#FFFFFF",
+                ["ResizeAccent"] = "#257DE0",
+                ["StatusReadyBg"] = "#1D3552",
+                ["StatusReadyInk"] = "#8CC2FF",
+                ["StatusSyncBg"] = "#3D2415",
+                ["StatusSyncInk"] = "#F5A673",
+                ["StatusDoneBg"] = "#163829",
+                ["StatusDoneInk"] = "#6EE7B7",
+                ["StatusCancelBg"] = "#441B19",
+                ["StatusCancelInk"] = "#FCA5A5",
+                ["StatusDraftBg"] = "#2A2A28",
+                ["StatusDraftInk"] = "#B8B8B3",
+                ["HeatLevel1"] = "#1B2A3D",
+                ["HeatLevel2"] = "#362B14",
+                ["HeatLevel3"] = "#422514",
+                ["HeatLevel4"] = "#4A1D1B",
+                ["HeatLevel5"] = "#5C1F1D",
+            };
+
+            foreach (var (fileName, expected) in new[] { ("Light.xaml", expectedLight), ("Dark.xaml", expectedDark) })
+            {
+                string path = Path.Combine(themesDir, fileName);
+                Dictionary<string, string> colors = ParseThemeColors(path);
+                foreach (var kv in expected)
+                {
+                    Assert.True(colors.ContainsKey(kv.Key), $"{fileName} missing Color key '{kv.Key}'.");
+                    Assert.Equal(kv.Value, colors[kv.Key], ignoreCase: true);
+                }
+
+                XDocument doc = XDocument.Load(path);
+                var brushKeys = new HashSet<string>(StringComparer.Ordinal);
+                int brushCount = 0;
+                foreach (XElement brush in doc.Descendants(presNs + "SolidColorBrush"))
+                {
+                    brushCount++;
+                    string? key = brush.Attribute(xNs + "Key")?.Value;
+                    Assert.False(string.IsNullOrWhiteSpace(key), $"{fileName} has SolidColorBrush without x:Key.");
+                    brushKeys.Add(key!);
+                    string? freeze = brush.Attribute(poNs + "Freeze")?.Value;
+                    Assert.Equal("True", freeze);
+                }
+                Assert.True(brushCount >= 60, $"{fileName} should declare all legacy and Section 2.2 frozen brushes.");
+
+                foreach (string requiredBrush in new[]
+                {
+                    "PaperBgBrush", "ReceiptSurfaceBrush", "StubSurfaceBrush",
+                    "KanbanCardSurfaceBrush", "KanbanCardHeaderBrush", "KanbanCardOverdueHeaderBrush",
+                    "PopoverSurfaceBrush", "SelectionRowBrush", "SelectedRowBgBrush", "SelectionBadgeInkBrush",
+                    "InkPrimaryBrush", "InkSecondaryBrush", "InkMutedBrush",
+                    "BrandNavyBrush", "BrandNavyInkBrush", "BrandOrangeBrush",
+                    "WordmarkPrimaryBrush", "WordmarkAccentBrush", "ResizeAccentBrush",
+                    "StatusReadyBgBrush", "StatusReadyInkBrush",
+                    "StatusSyncBgBrush", "StatusSyncInkBrush",
+                    "StatusDoneBgBrush", "StatusDoneInkBrush",
+                    "StatusCancelBgBrush", "StatusCancelInkBrush",
+                    "StatusDraftBgBrush", "StatusDraftInkBrush",
+                    "HeatLevel1Brush", "HeatLevel2Brush", "HeatLevel3Brush", "HeatLevel4Brush", "HeatLevel5Brush",
+                    "ScrollbarThumbBrush", "ScrollbarThumbHoverBrush", "ScrollbarThumbDragBrush",
+                    "ChipDraftBgBrush", "ChipPendingBgBrush", "ChipSyncingBgBrush", "ChipDoneBgBrush", "ChipCancelBgBrush",
+                })
+                {
+                    Assert.Contains(requiredBrush, brushKeys);
+                }
             }
         }
 
@@ -221,6 +341,41 @@ namespace PrintWork.Core.Tests
             Assert.True(ContrastRatio(colors["InkMuted"], colors["TableZebraRowBg"]) >= 4.5);
             Assert.True(ContrastRatio(colors["FilterActiveFg"], colors["FilterActiveBg"]) >= 4.5);
             Assert.True(ContrastRatio(colors["HiddenAlertBannerFg"], colors["HiddenAlertBannerBg"]) >= 4.5);
+
+            // Section 2.2 Claude Code 1:1 WCAG AA >= 4.5:1 checks
+            Assert.True(ContrastRatio(colors["InkPrimary"], colors["KanbanCardSurface"]) >= 4.5);
+            Assert.True(ContrastRatio(colors["InkPrimary"], colors["KanbanCardHeader"]) >= 4.5);
+            Assert.True(ContrastRatio(colors["InkPrimary"], colors["KanbanCardOverdueHeader"]) >= 4.5);
+            Assert.True(ContrastRatio(colors["InkPrimary"], colors["PopoverSurface"]) >= 4.5);
+            Assert.True(ContrastRatio(colors["InkPrimary"], colors["SelectionRow"]) >= 4.5);
+
+            Assert.True(ContrastRatio(colors["InkSecondary"], colors["PaperBg"]) >= 4.5);
+            Assert.True(ContrastRatio(colors["InkSecondary"], colors["ReceiptSurface"]) >= 4.5);
+            Assert.True(ContrastRatio(colors["InkSecondary"], colors["StubSurface"]) >= 4.5);
+            Assert.True(ContrastRatio(colors["InkSecondary"], colors["KanbanCardSurface"]) >= 4.5);
+            Assert.True(ContrastRatio(colors["InkSecondary"], colors["KanbanCardHeader"]) >= 4.5);
+            Assert.True(ContrastRatio(colors["InkSecondary"], colors["PopoverSurface"]) >= 4.5);
+            Assert.True(ContrastRatio(colors["InkSecondary"], colors["SelectionRow"]) >= 4.5);
+
+            Assert.True(ContrastRatio(colors["InkMuted"], colors["KanbanCardSurface"]) >= 4.5);
+            Assert.True(ContrastRatio(colors["InkMuted"], colors["PopoverSurface"]) >= 4.5);
+
+            Assert.True(ContrastRatio(colors["SelectionBadgeInk"], colors["SelectionRow"]) >= 4.5);
+            Assert.True(ContrastRatio(colors["BrandNavyInk"], colors["BrandNavy"]) >= 4.5);
+            Assert.True(ContrastRatio(colors["WordmarkPrimary"], colors["PaperBg"]) >= 4.5);
+            Assert.True(ContrastRatio(colors["WordmarkAccent"], colors["PaperBg"]) >= 4.5);
+
+            Assert.True(ContrastRatio(colors["StatusReadyInk"], colors["StatusReadyBg"]) >= 4.5);
+            Assert.True(ContrastRatio(colors["StatusSyncInk"], colors["StatusSyncBg"]) >= 4.5);
+            Assert.True(ContrastRatio(colors["StatusDoneInk"], colors["StatusDoneBg"]) >= 4.5);
+            Assert.True(ContrastRatio(colors["StatusCancelInk"], colors["StatusCancelBg"]) >= 4.5);
+            Assert.True(ContrastRatio(colors["StatusDraftInk"], colors["StatusDraftBg"]) >= 4.5);
+
+            Assert.True(ContrastRatio(colors["InkPrimary"], colors["HeatLevel1"]) >= 4.5);
+            Assert.True(ContrastRatio(colors["InkPrimary"], colors["HeatLevel2"]) >= 4.5);
+            Assert.True(ContrastRatio(colors["InkPrimary"], colors["HeatLevel3"]) >= 4.5);
+            Assert.True(ContrastRatio(colors["InkPrimary"], colors["HeatLevel4"]) >= 4.5);
+            Assert.True(ContrastRatio(colors["InkPrimary"], colors["HeatLevel5"]) >= 4.5);
         }
 
         [Fact]
@@ -356,6 +511,194 @@ namespace PrintWork.Core.Tests
                     }
                 }
             }
+        }
+
+        [Fact]
+        public void BaseStyles_Enforces_Slice_S2_Component_And_GridSplitter_Contracts()
+        {
+            string desktopDir = FindDesktopDir();
+            string baseStylesPath = Path.Combine(desktopDir, "Themes", "BaseStyles.xaml");
+            string baseStyles = File.ReadAllText(baseStylesPath);
+            XDocument doc = XDocument.Load(baseStylesPath);
+            XNamespace wpf = "http://schemas.microsoft.com/winfx/2006/xaml/presentation";
+            XNamespace xNs = "http://schemas.microsoft.com/winfx/2006/xaml";
+
+            Assert.Contains("x:Key=\"StatusBadgeStyle\"", baseStyles, StringComparison.Ordinal);
+            Assert.Contains("IsHitTestVisible\" Value=\"False\"", baseStyles, StringComparison.Ordinal);
+            foreach (string tag in new[] { "ready", "pending", "syncing", "done", "cancelled", "draft" })
+            {
+                Assert.Contains($"Value=\"{tag}\"", baseStyles, StringComparison.Ordinal);
+            }
+
+            Assert.Contains("x:Key=\"ChromeIconButtonStyle\"", baseStyles, StringComparison.Ordinal);
+            Assert.Contains("x:Key=\"AdaptiveToolbarButtonStyle\"", baseStyles, StringComparison.Ordinal);
+            Assert.Contains("x:Key=\"AdaptivePrimaryToolbarButtonStyle\"", baseStyles, StringComparison.Ordinal);
+            Assert.Contains("controls:AdaptiveButton.IsCompact", baseStyles, StringComparison.Ordinal);
+            Assert.Contains("x:Key=\"ClaudePopoverStyle\"", baseStyles, StringComparison.Ordinal);
+            Assert.Contains("x:Key=\"ClaudeSearchTextBoxStyle\"", baseStyles, StringComparison.Ordinal);
+            Assert.Contains("ScrollbarThumbBrush", baseStyles, StringComparison.Ordinal);
+            Assert.Contains("ScrollbarThumbHoverBrush", baseStyles, StringComparison.Ordinal);
+            Assert.Contains("ScrollbarThumbDragBrush", baseStyles, StringComparison.Ordinal);
+            Assert.Contains("SelectionRowBrush", baseStyles, StringComparison.Ordinal);
+
+            // GridSplitter 100ms delay #257DE0 using frozen brush + ObjectAnimationUsingKeyFrames (never ColorAnimation)
+            Assert.Contains("BeginTime=\"0:0:0.1\"", baseStyles, StringComparison.Ordinal);
+            Assert.Contains("#257DE0", baseStyles, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("ObjectAnimationUsingKeyFrames", baseStyles, StringComparison.Ordinal);
+            Assert.DoesNotContain("ColorAnimation", baseStyles, StringComparison.Ordinal);
+            Assert.False(File.Exists(Path.Combine(desktopDir, "Controls", "ClaudeResizeHandle.cs")));
+
+            // Default DataGridRow has neutral BorderThickness="0"
+            XElement rowStyle = Assert.Single(doc.Root!.Elements(wpf + "Style"),
+                el => (string?)el.Attribute("TargetType") == "DataGridRow" && el.Attribute(xNs + "Key") is null);
+            XElement borderThickness = Assert.Single(rowStyle.Elements(wpf + "Setter"),
+                el => (string?)el.Attribute("Property") == "BorderThickness");
+            Assert.Equal("0", (string?)borderThickness.Attribute("Value"));
+
+            // ComboBox dropdown uses 14px PopoverSurfaceBrush
+            Assert.Contains("Background=\"{DynamicResource PopoverSurfaceBrush}\"", baseStyles, StringComparison.Ordinal);
+            Assert.Contains("CornerRadius=\"14\"", baseStyles, StringComparison.Ordinal);
+
+            // AdaptiveButton attached properties exist
+            string adaptiveCs = File.ReadAllText(Path.Combine(desktopDir, "Controls", "AdaptiveButton.cs"));
+            Assert.Contains("IconKindProperty", adaptiveCs, StringComparison.Ordinal);
+            Assert.Contains("LabelProperty", adaptiveCs, StringComparison.Ordinal);
+            Assert.Contains("IsCompactProperty", adaptiveCs, StringComparison.Ordinal);
+        }
+
+        [Fact]
+        public void InlineConfirmBar_Enforces_Keyboard_Reason_And_No_Suppression_Contracts()
+        {
+            string desktopDir = FindDesktopDir();
+            string xamlPath = Path.Combine(desktopDir, "Controls", "InlineConfirmBar.xaml");
+            string csPath = Path.Combine(desktopDir, "Controls", "InlineConfirmBar.xaml.cs");
+            Assert.True(File.Exists(xamlPath));
+            Assert.True(File.Exists(csPath));
+
+            string xaml = File.ReadAllText(xamlPath);
+            string cs = File.ReadAllText(csPath);
+
+            Assert.Contains("Key.Enter", cs, StringComparison.Ordinal);
+            Assert.Contains("Key.Escape", cs, StringComparison.Ordinal);
+            Assert.Contains("char.IsLetterOrDigit", cs, StringComparison.Ordinal);
+            Assert.Contains("MinCustomReasonAlphanumericChars = 5", cs, StringComparison.Ordinal);
+            Assert.Contains("ConfirmCommandProperty", cs, StringComparison.Ordinal);
+            Assert.Contains("CancelCommandProperty", cs, StringComparison.Ordinal);
+            Assert.Contains("IsDestructiveProperty", cs, StringComparison.Ordinal);
+            Assert.Contains("RequiresReasonProperty", cs, StringComparison.Ordinal);
+            Assert.Contains("ReasonChoicesProperty", cs, StringComparison.Ordinal);
+            Assert.Contains("SelectedReasonCodeProperty", cs, StringComparison.Ordinal);
+            Assert.Contains("ReasonTextProperty", cs, StringComparison.Ordinal);
+            Assert.Contains("ValidationMessageProperty", cs, StringComparison.Ordinal);
+            Assert.Contains("event EventHandler<InlineConfirmEventArgs>? Confirmed", cs, StringComparison.Ordinal);
+            Assert.Contains("event EventHandler? Cancelled", cs, StringComparison.Ordinal);
+
+            Assert.DoesNotContain("suppressed_confirmations", xaml, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("suppressed_confirmations", cs, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("CheckBox", xaml, StringComparison.Ordinal);
+
+            // Zero Vietnamese diacritics in .xaml or .cs
+            foreach (char ch in xaml + cs)
+            {
+                Assert.True(ch < 128, $"Non-ASCII character U+{(int)ch:X4} found in InlineConfirmBar source.");
+            }
+        }
+
+        [Fact]
+        public void UiPreferences_Persists_And_Normalizes_All_Ten_Slice_S2_Fields()
+        {
+            using var tmp = new TempDirScope();
+            var store = new LocalConfigStore(tmp.Path);
+
+            UiPreferences defaults = store.LoadUiPreferences();
+            Assert.Equal("docked", defaults.InspectorDockMode);
+            Assert.Equal("docked", defaults.DropzoneDockMode);
+            Assert.Equal("mm", defaults.DisplayDimUnit);
+            Assert.Equal("m2", defaults.DisplayAreaUnit);
+            Assert.Empty(defaults.KanbanPinnedOrderIds);
+            Assert.Empty(defaults.KanbanCollapsedColumns);
+            Assert.Empty(defaults.KanbanCollapsedGroups);
+            Assert.Equal("none", defaults.KanbanGroupBy);
+            Assert.Equal("delivery_at", defaults.KanbanSortBy);
+            Assert.Equal("asc", defaults.KanbanSortDirection);
+
+            store.SaveUiPreferences(new UiPreferences
+            {
+                InspectorDockMode = "float",
+                DropzoneDockMode = "float",
+                DisplayDimUnit = "cm",
+                DisplayAreaUnit = "cm2",
+                KanbanPinnedOrderIds = new List<string> { "ord-2", "ord-1", "ord-2", "  " },
+                KanbanCollapsedColumns = new List<string> { "done", "done" },
+                KanbanCollapsedGroups = new List<string> { "printer-a", "" },
+                KanbanGroupBy = "printer",
+                KanbanSortBy = "area_m2",
+                KanbanSortDirection = "desc",
+            });
+
+            string rawJson = File.ReadAllText(Path.Combine(tmp.Path, "ui_prefs.json"));
+            foreach (string snakeKey in new[]
+            {
+                "\"inspector_dock_mode\"",
+                "\"dropzone_dock_mode\"",
+                "\"display_dim_unit\"",
+                "\"display_area_unit\"",
+                "\"kanban_pinned_order_ids\"",
+                "\"kanban_collapsed_columns\"",
+                "\"kanban_collapsed_groups\"",
+                "\"kanban_group_by\"",
+                "\"kanban_sort_by\"",
+                "\"kanban_sort_direction\"",
+            })
+            {
+                Assert.Contains(snakeKey, rawJson, StringComparison.Ordinal);
+            }
+
+            UiPreferences loaded = store.LoadUiPreferences();
+            Assert.Equal("float", loaded.InspectorDockMode);
+            Assert.Equal("float", loaded.DropzoneDockMode);
+            Assert.Equal("cm", loaded.DisplayDimUnit);
+            Assert.Equal("cm2", loaded.DisplayAreaUnit);
+            Assert.Equal(new[] { "ord-2", "ord-1" }, loaded.KanbanPinnedOrderIds);
+            Assert.Equal(new[] { "done" }, loaded.KanbanCollapsedColumns);
+            Assert.Equal(new[] { "printer-a" }, loaded.KanbanCollapsedGroups);
+            Assert.Equal("printer", loaded.KanbanGroupBy);
+            Assert.Equal("area_m2", loaded.KanbanSortBy);
+            Assert.Equal("desc", loaded.KanbanSortDirection);
+
+            // Invalid values normalize to safe defaults
+            store.SaveUiPreferences(new UiPreferences
+            {
+                InspectorDockMode = "sideways",
+                DropzoneDockMode = "popup",
+                DisplayDimUnit = "inch",
+                DisplayAreaUnit = "ft2",
+                KanbanGroupBy = "bad value!",
+                KanbanSortBy = "",
+                KanbanSortDirection = "random",
+                KanbanPinnedOrderIds = null!,
+                KanbanCollapsedColumns = null!,
+                KanbanCollapsedGroups = null!,
+            });
+
+            UiPreferences normalized = store.LoadUiPreferences();
+            Assert.Equal("docked", normalized.InspectorDockMode);
+            Assert.Equal("docked", normalized.DropzoneDockMode);
+            Assert.Equal("mm", normalized.DisplayDimUnit);
+            Assert.Equal("m2", normalized.DisplayAreaUnit);
+            Assert.Equal("none", normalized.KanbanGroupBy);
+            Assert.Equal("delivery_at", normalized.KanbanSortBy);
+            Assert.Equal("asc", normalized.KanbanSortDirection);
+            Assert.Empty(normalized.KanbanPinnedOrderIds);
+            Assert.Empty(normalized.KanbanCollapsedColumns);
+            Assert.Empty(normalized.KanbanCollapsedGroups);
+
+            // Corrupt JSON falls back safely to defaults
+            File.WriteAllText(Path.Combine(tmp.Path, "ui_prefs.json"), "{ invalid json");
+            UiPreferences recovered = store.LoadUiPreferences();
+            Assert.Equal("docked", recovered.InspectorDockMode);
+            Assert.Equal("mm", recovered.DisplayDimUnit);
+            Assert.Equal("m2", recovered.DisplayAreaUnit);
         }
     }
 }

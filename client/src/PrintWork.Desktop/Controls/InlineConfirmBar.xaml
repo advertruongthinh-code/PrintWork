@@ -1,0 +1,161 @@
+<UserControl x:Class="PrintWork.Desktop.Controls.InlineConfirmBar"
+             x:Name="Root"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:hc="https://handyorg.github.io/handycontrol"
+             xmlns:iconPacks="http://metro.mahapps.com/winfx/xaml/iconpacks"
+             xmlns:res="clr-namespace:PrintWork.Desktop.Resources"
+             Focusable="True"
+             PreviewKeyDown="OnPreviewKeyDown">
+    <Border x:Name="BarBorder"
+            CornerRadius="8"
+            BorderThickness="1"
+            Padding="10,8"
+            SnapsToDevicePixels="True">
+        <Border.Style>
+            <Style TargetType="Border">
+                <Setter Property="Background" Value="{DynamicResource StatusSyncBgBrush}" />
+                <Setter Property="BorderBrush" Value="{DynamicResource StatusSyncInkBrush}" />
+                <Style.Triggers>
+                    <DataTrigger Binding="{Binding IsDestructive, ElementName=Root}" Value="True">
+                        <Setter Property="Background" Value="{DynamicResource StatusCancelBgBrush}" />
+                        <Setter Property="BorderBrush" Value="{DynamicResource StatusCancelInkBrush}" />
+                    </DataTrigger>
+                </Style.Triggers>
+            </Style>
+        </Border.Style>
+
+        <StackPanel>
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <iconPacks:PackIconLucide Grid.Column="0"
+                                          Kind="TriangleAlert"
+                                          Width="15"
+                                          Height="15"
+                                          Margin="0,2,8,0"
+                                          VerticalAlignment="Top">
+                    <iconPacks:PackIconLucide.Style>
+                        <Style TargetType="iconPacks:PackIconLucide">
+                            <Setter Property="Foreground" Value="{DynamicResource StatusSyncInkBrush}" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsDestructive, ElementName=Root}" Value="True">
+                                    <Setter Property="Foreground" Value="{DynamicResource StatusCancelInkBrush}" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </iconPacks:PackIconLucide.Style>
+                </iconPacks:PackIconLucide>
+
+                <TextBlock x:Name="MessageText"
+                           Grid.Column="1"
+                           Text="{Binding Message, ElementName=Root}"
+                           Foreground="{DynamicResource InkPrimaryBrush}"
+                           FontWeight="SemiBold"
+                           FontSize="12.5"
+                           TextWrapping="Wrap"
+                           VerticalAlignment="Center"
+                           Margin="0,0,10,0" />
+
+                <StackPanel Grid.Column="2"
+                            Orientation="Horizontal"
+                            VerticalAlignment="Center">
+                    <Button x:Name="CancelButton"
+                            Content="{Binding EffectiveCancelText, ElementName=Root}"
+                            MinHeight="28"
+                            Padding="10,4"
+                            Margin="0,0,6,0"
+                            Click="OnCancelClick" />
+                    <Button x:Name="ConfirmButton"
+                            Content="{Binding EffectiveConfirmText, ElementName=Root}"
+                            MinHeight="28"
+                            Padding="12,4"
+                            Click="OnConfirmClick">
+                        <Button.Style>
+                            <Style TargetType="Button" BasedOn="{StaticResource PrimaryButton}">
+                                <Setter Property="Background" Value="{DynamicResource BrandNavyBrush}" />
+                                <Setter Property="BorderBrush" Value="{DynamicResource BrandNavyBrush}" />
+                                <Setter Property="Foreground" Value="{DynamicResource BrandNavyInkBrush}" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsDestructive, ElementName=Root}" Value="True">
+                                        <Setter Property="Background" Value="{DynamicResource StampAlertBrush}" />
+                                        <Setter Property="BorderBrush" Value="{DynamicResource StampAlertBrush}" />
+                                        <Setter Property="Foreground" Value="{DynamicResource InverseInkBrush}" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Button.Style>
+                    </Button>
+                </StackPanel>
+            </Grid>
+
+            <Grid x:Name="ReasonPanel" Margin="23,8,0,0">
+                <Grid.Style>
+                    <Style TargetType="Grid">
+                        <Setter Property="Visibility" Value="Collapsed" />
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding RequiresReason, ElementName=Root}" Value="True">
+                                <Setter Property="Visibility" Value="Visible" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Grid.Style>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+
+                <ComboBox x:Name="ReasonComboBox"
+                          Grid.Column="0"
+                          MinWidth="168"
+                          Margin="0,0,8,0"
+                          ItemsSource="{Binding EffectiveReasonChoices, ElementName=Root}"
+                          DisplayMemberPath="Label"
+                          SelectedValuePath="Code"
+                          SelectedValue="{Binding SelectedReasonCode, ElementName=Root, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}">
+                    <ComboBox.Style>
+                        <Style TargetType="ComboBox" BasedOn="{StaticResource {x:Type ComboBox}}">
+                            <Setter Property="Visibility" Value="Visible" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding HasReasonChoices, ElementName=Root}" Value="False">
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </ComboBox.Style>
+                </ComboBox>
+
+                <TextBox x:Name="ReasonTextBox"
+                         Grid.Column="1"
+                         Text="{Binding ReasonText, ElementName=Root, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                         hc:InfoElement.Placeholder="{res:Loc Key=InlineConfirm_ReasonPlaceholder}" />
+            </Grid>
+
+            <TextBlock x:Name="ValidationText"
+                       Margin="23,6,0,0"
+                       Text="{Binding ValidationMessage, ElementName=Root}"
+                       Foreground="{DynamicResource StatusCancelInkBrush}"
+                       FontSize="12"
+                       FontWeight="Medium"
+                       TextWrapping="Wrap">
+                <TextBlock.Style>
+                    <Style TargetType="TextBlock">
+                        <Setter Property="Visibility" Value="Visible" />
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding ValidationMessage, ElementName=Root}" Value="">
+                                <Setter Property="Visibility" Value="Collapsed" />
+                            </DataTrigger>
+                            <DataTrigger Binding="{Binding ValidationMessage, ElementName=Root}" Value="{x:Null}">
+                                <Setter Property="Visibility" Value="Collapsed" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </TextBlock.Style>
+            </TextBlock>
+        </StackPanel>
+    </Border>
+</UserControl>

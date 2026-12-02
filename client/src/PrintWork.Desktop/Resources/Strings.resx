@@ -260,7 +260,8 @@
   <data name="Dialog_ReasonTitle" xml:space="preserve"><value>Nhập lý do thao tác</value></data>
   <data name="Dialog_ReasonCode" xml:space="preserve"><value>Lý do chuẩn</value></data>
   <data name="Dialog_ReasonText" xml:space="preserve"><value>Ghi chú chi tiết</value></data>
-  <data name="Dialog_ReasonRequired" xml:space="preserve"><value>Vui lòng chọn lý do hoặc nhập ghi chú khi chọn Lý do khác.</value></data>
+  <data name="Dialog_ReasonRequired" xml:space="preserve"><value>Vui lòng chọn lý do hoặc nhập tối thiểu 5 ký tự chữ/số khi chọn Lý do khác.</value></data>
+  <data name="InlineConfirm_ReasonPlaceholder" xml:space="preserve"><value>Nhập lý do chi tiết (tối thiểu 5 ký tự chữ/số)...</value></data>
   <data name="Dialog_ReplaceFileTitle" xml:space="preserve"><value>Thay tệp in sang phiên bản mới</value></data>
   <data name="Dialog_SelectReadyFile" xml:space="preserve"><value>Chọn tệp sẵn sàng từ Dropzone</value></data>
   <data name="Dialog_ChangePrinterTitle" xml:space="preserve"><value>Đổi máy in sau phát hành</value></data>
