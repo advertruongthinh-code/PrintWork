@@ -134,9 +134,10 @@ $usedGraphify = $false
 $usedSerena = $false
 $graphifyErrored = $false
 $serenaErrored = $false
-$hasLocalGraphify = (Test-Path -LiteralPath (Join-Path $root 'graphify-out\graph.json') -PathType Leaf) -and
-                    (Test-Path -LiteralPath (Join-Path $root 'graphify-out\.graphify_python') -PathType Leaf)
-$hasLocalSerena = Test-Path -LiteralPath (Join-Path $root '.serena\project.yml') -PathType Leaf
+$isSwarmWorker = $false
+$hasLocalGraphify = (Test-Path -LiteralPath (Join-Path (Join-Path $root 'graphify-out') 'graph.json') -PathType Leaf) -and
+                    (Test-Path -LiteralPath (Join-Path (Join-Path $root 'graphify-out') '.graphify_python') -PathType Leaf)
+$hasLocalSerena = Test-Path -LiteralPath (Join-Path (Join-Path $root '.serena') 'project.yml') -PathType Leaf
 $stampFresh = $true
 $deployerStampFresh = $true
 $verifyFresh = $true
@@ -242,13 +243,19 @@ if ($payload.PSObject.Properties['testOverride'] -and $null -ne $payload.testOve
         if ($isDenial) {
           $pendingGraphify = $false
           $pendingSerena = $false
+        } elseif ($entry.PSObject.Properties['McpUnavailable'] -and [bool]$entry.McpUnavailable -and ($lastMcpServer -in @('graphify', 'serena'))) {
+          $graphifyErrored = $true
+          $serenaErrored = $true
+          $pendingGraphify = $false
+          $pendingSerena = $false
+        } elseif ([bool]$entry.IsError) {
+          if ($lastMcpServer -eq 'serena') { $serenaErrored = $true }
+          elseif ($lastMcpServer -eq 'graphify') { $graphifyErrored = $true }
+          $pendingGraphify = $false
+          $pendingSerena = $false
         } else {
           if ($pendingGraphify) { $usedGraphify = $true; $pendingGraphify = $false }
           if ($pendingSerena) { $usedSerena = $true; $pendingSerena = $false }
-          if ([bool]$entry.IsError) {
-            if ($lastMcpServer -eq 'serena') { $serenaErrored = $true }
-            elseif ($lastMcpServer -eq 'graphify') { $graphifyErrored = $true }
-          }
         }
         $lastMcpServer = ""
         continue
@@ -286,12 +293,36 @@ if ($payload.PSObject.Properties['testOverride'] -and $null -ne $payload.testOve
             $entryHadMcp = $true
             $pendingSerena = $true
           }
+        } elseif ($tName -in @('list_resources', 'read_resource') -and $null -ne $tArgs -and $tArgs.PSObject.Properties['ServerName']) {
+          $srv = Normalize-McpServerName $tArgs.ServerName
+          if ($srv -in @('graphify', 'serena')) {
+            $lastMcpServer = $srv
+            $entryHadMcp = $true
+          }
+        } elseif ($tName -in @('run_command', 'Bash', 'shell', 'exec_command') -and $null -ne $tArgs) {
+          $cmdRun = ''
+          foreach ($cp in @('CommandLine', 'command', 'cmd')) {
+            if ($tArgs.PSObject.Properties[$cp] -and $null -ne $tArgs.$cp) {
+              $cmdRun = Normalize-ArgString $tArgs.$cp
+              break
+            }
+          }
+          if ((Get-Command Test-PrintWorkGraphifyCliCommand -ErrorAction SilentlyContinue) -and (Test-PrintWorkGraphifyCliCommand $cmdRun)) {
+            $lastMcpServer = 'graphify-cli'
+            $entryHadMcp = $true
+            $pendingGraphify = $true
+          }
         }
       }
       if ($isDenial) {
         $pendingGraphify = $false
         $pendingSerena = $false
         $lastMcpServer = ""
+      } elseif ($entry.PSObject.Properties['McpUnavailable'] -and [bool]$entry.McpUnavailable -and ($lastMcpServer -in @('graphify', 'serena'))) {
+        $graphifyErrored = $true
+        $serenaErrored = $true
+        $pendingGraphify = $false
+        $pendingSerena = $false
       } elseif ([bool]$entry.IsError) {
         if ($lastMcpServer -eq 'serena') { $serenaErrored = $true }
         elseif ($lastMcpServer -eq 'graphify') { $graphifyErrored = $true }
@@ -302,6 +333,19 @@ if ($payload.PSObject.Properties['testOverride'] -and $null -ne $payload.testOve
     }
     if ($pendingGraphify) { $usedGraphify = $true }
     if ($pendingSerena) { $usedSerena = $true }
+    $swarmStopInfo = if (Get-Command Get-PrintWorkSwarmParentInfo -ErrorAction SilentlyContinue) {
+      Get-PrintWorkSwarmParentInfo $transcriptPath
+    } else {
+      [PSCustomObject]@{ IsSwarmWorker = $false; ParentSessionId = ''; ParentTranscriptPath = '' }
+    }
+    if ($swarmStopInfo.IsSwarmWorker) {
+      $isSwarmWorker = $true
+      if ($swarmStopInfo.ParentTranscriptPath -and (Get-Command Get-PrintWorkParentMcpSurvey -ErrorAction SilentlyContinue)) {
+        $pSurvey = Get-PrintWorkParentMcpSurvey $swarmStopInfo.ParentTranscriptPath
+        if ($pSurvey.UsedGraphify) { $usedGraphify = $true }
+        if ($pSurvey.UsedSerena) { $usedSerena = $true }
+      }
+    }
 
     # Scan current turn (after last user prompt) for edits, PNG inspections, reviews, and final response text.
     $lastSubagentCalled = $false
@@ -558,32 +602,34 @@ if (-not [string]::IsNullOrWhiteSpace($lastAssistantMessage)) {
 }
 
 if ($editedSet.Count -gt 0) {
-  if (-not $verifyFresh) {
-    $reasons += "Code or tooling changed without a matching .dev/runs/latest/verify-stamp.json; run 'pwsh -File scripts/tooling/verify.ps1 -Scope Repo,Client' (or full verify.ps1)."
-  }
-  if ($desktopUiEdited -and (-not $stampFresh)) {
-    $reasons += "Desktop UI changed without a matching .dev/runs/latest/ui-smoke-stamp.json; run 'pwsh -File scripts/tooling/verify.ps1 -Scope Repo,Client'."
-  }
-  if ($desktopUiEdited -and (-not $uiSkillLoaded)) {
-    $reasons += "Desktop UI changed without loading the UI audit skill; read '.agents/skills/impeccable/SKILL.md' and '.agents/skills/impeccable/reference/audit.native.md' before auditing screenshots."
-  }
-  if ($desktopUiEdited -and (-not $readPngAfterLastUiEdit)) {
-    $reasons += "Desktop UI changed without inspecting rendered PNG screenshots after the last UI edit; call read_file on the rendered screenshots in .dev/runs/latest/screenshots/ and audit UI/UX."
-  }
-  if ($deployerUiEdited -and (-not $deployerStampFresh)) {
-    $reasons += "Deployer UI changed without a matching .dev/runs/latest/deployer-ui-smoke-stamp.json; run 'pwsh -File scripts/tooling/verify.ps1 -Scope Repo,Client'."
-  }
-  if ($deployerUiEdited -and (-not $uiSkillLoaded)) {
-    $reasons += "Deployer UI changed without loading the UI audit skill."
-  }
-  if ($deployerUiEdited -and (-not $readDeployerPngAfterLastUiEdit)) {
-    $reasons += "Deployer UI changed without inspecting Deployer PNG screenshots after the last Deployer UI edit."
-  }
-  if ($productEditedSet.Count -ge 1 -and (-not $invokedReview)) {
-    $reasons += "Product, test, or tooling/CI code was modified without an independent review/QA check; invoke code-reviewer/test-engineer/security-auditor before finishing."
-  }
-  if ($securitySensitiveEdited -and (-not $invokedSecurityAuditor) -and (-not ($subagentErrored -and $securitySkillRead))) {
-    $reasons += "Security-sensitive zone (auth/update/deploy-backup) was modified without invoking security-auditor."
+  if (-not $isSwarmWorker) {
+    if (-not $verifyFresh) {
+      $reasons += "Code or tooling changed without a matching .dev/runs/latest/verify-stamp.json; run 'pwsh -File scripts/tooling/verify.ps1 -Scope Repo,Client' (or full verify.ps1)."
+    }
+    if ($desktopUiEdited -and (-not $stampFresh)) {
+      $reasons += "Desktop UI changed without a matching .dev/runs/latest/ui-smoke-stamp.json; run 'pwsh -File scripts/tooling/verify.ps1 -Scope Repo,Client'."
+    }
+    if ($desktopUiEdited -and (-not $uiSkillLoaded)) {
+      $reasons += "Desktop UI changed without loading the UI audit skill; read '.agents/skills/impeccable/SKILL.md' and '.agents/skills/impeccable/reference/audit.native.md' before auditing screenshots."
+    }
+    if ($desktopUiEdited -and (-not $readPngAfterLastUiEdit)) {
+      $reasons += "Desktop UI changed without inspecting rendered PNG screenshots after the last UI edit; call read_file on the rendered screenshots in .dev/runs/latest/screenshots/ and audit UI/UX."
+    }
+    if ($deployerUiEdited -and (-not $deployerStampFresh)) {
+      $reasons += "Deployer UI changed without a matching .dev/runs/latest/deployer-ui-smoke-stamp.json; run 'pwsh -File scripts/tooling/verify.ps1 -Scope Repo,Client'."
+    }
+    if ($deployerUiEdited -and (-not $uiSkillLoaded)) {
+      $reasons += "Deployer UI changed without loading the UI audit skill."
+    }
+    if ($deployerUiEdited -and (-not $readDeployerPngAfterLastUiEdit)) {
+      $reasons += "Deployer UI changed without inspecting Deployer PNG screenshots after the last Deployer UI edit."
+    }
+    if ($productEditedSet.Count -ge 1 -and (-not $invokedReview)) {
+      $reasons += "Product, test, or tooling/CI code was modified without an independent review/QA check; invoke code-reviewer/test-engineer/security-auditor before finishing."
+    }
+    if ($securitySensitiveEdited -and (-not $invokedSecurityAuditor) -and (-not ($subagentErrored -and $securitySkillRead))) {
+      $reasons += "Security-sensitive zone (auth/update/deploy-backup) was modified without invoking security-auditor."
+    }
   }
   if ($rustOrCsEdited -and ($env:GITHUB_ACTIONS -ne 'true')) {
     if ($hasLocalGraphify -and (-not $graphifyErrored) -and (-not $usedGraphify)) {

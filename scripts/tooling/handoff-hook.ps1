@@ -323,7 +323,17 @@ if ($Event -eq 'Stop' -and -not $readOnlyTurn) {
     if ($dirtySensitive.Count -gt 0 -or $dirtyProducts.Count -ge 4) {
       $tasks = @(Get-SafeHandoffTasks $helper $rootPath)
       $coveredSet = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+      $swarmHandoffInfo = if ($transcriptPath -and (Get-Command Get-PrintWorkSwarmParentInfo -ErrorAction SilentlyContinue)) {
+        Get-PrintWorkSwarmParentInfo $transcriptPath
+      } else {
+        [PSCustomObject]@{ IsSwarmWorker = $false; ParentSessionId = ''; ParentTranscriptPath = '' }
+      }
+      $parentAgentId = if ($swarmHandoffInfo.IsSwarmWorker -and $swarmHandoffInfo.ParentSessionId) { "${Provider}:$($swarmHandoffInfo.ParentSessionId)" } else { '' }
       foreach ($task in $tasks) {
+        if ($parentAgentId -and ([string]$task['agent'] -ceq $parentAgentId) -and ([string]$task['state'] -ceq 'working')) {
+          foreach ($cp in @($task['paths'])) { [void]$coveredSet.Add([string]$cp) }
+          continue
+        }
         try {
           $rawChkText = (& $helper Check -Task $task['task'] -Root $rootPath 2>$null | Out-String)
           if ([string]::IsNullOrWhiteSpace($rawChkText)) { continue }

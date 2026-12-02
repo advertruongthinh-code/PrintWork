@@ -22,7 +22,9 @@ function Resolve-EffectiveProvider([object]$payloadObj, [string]$requested) {
 function Write-GuardDecision([string]$effProvider, [string]$decision, [string]$reason = "") {
   if ($RefreshGraphify) {
     $status = @{ decision = $decision; reason = $reason } | ConvertTo-Json -Compress
-    [IO.File]::WriteAllText((Join-Path $Root 'graphify-out/.printwork-ast-refresh.log'), $status)
+    $refreshRoot = try { (Resolve-Path -LiteralPath $Root).Path } catch { $Root }
+    [IO.File]::WriteAllText((Join-Path (Join-Path $refreshRoot 'graphify-out') '.printwork-ast-refresh.log'), $status)
+    if ($decision -ne 'allow') { exit 1 }
     exit 0
   }
   if ($effProvider -eq 'gemini') {
@@ -341,7 +343,15 @@ if ($isGraphifyQuery) {
     }
     $lockFile = Join-Path $graphOut ".printwork-ast.lock"
     $lockHandle = $null
-    for ($attempt = 0; $attempt -lt 20; $attempt++) {
+    $lockWaitMs = 10000
+    if ($env:PRINTWORK_AST_LOCK_WAIT_MS) {
+      $parsedWait = 0
+      if ([int]::TryParse($env:PRINTWORK_AST_LOCK_WAIT_MS, [ref]$parsedWait)) {
+        $lockWaitMs = [Math]::Max(500, [Math]::Min(15000, $parsedWait))
+      }
+    }
+    $lockDeadline = [DateTime]::UtcNow.AddMilliseconds($lockWaitMs)
+    while ([DateTime]::UtcNow -le $lockDeadline) {
       try {
         $lockHandle = [System.IO.File]::Open($lockFile, [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
         break
@@ -383,9 +393,13 @@ if ($isGraphifyQuery) {
         }
       }
 
-      if (($needsAstUpdate -or $needsCommitSync) -and -not $RefreshGraphify) {
+      if ($needsAstUpdate -and -not $RefreshGraphify) {
+        if ($null -ne $lockHandle) {
+          $lockHandle.Dispose()
+          $lockHandle = $null
+        }
         # Give the worker its own streams so the hook host can finish reading
-        # our reply while the worker still holds the AST lock.
+        # our reply if the worker outlives the bounded wait.
         $start = [Diagnostics.ProcessStartInfo]::new((Get-Process -Id $PID).Path)
         $start.WorkingDirectory = $root
         $windows = [Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT
@@ -406,12 +420,31 @@ if ($isGraphifyQuery) {
           $start.ArgumentList.Add($argument)
         }
         $worker = [Diagnostics.Process]::Start($start)
+        $refreshOk = $false
         try {
           if (-not $windows) { $worker.StandardInput.Close() }
+          if ($worker.WaitForExit(15000) -and $worker.ExitCode -eq 0 -and (Test-Path -LiteralPath $astStampFile -PathType Leaf)) {
+            try {
+              $newStamp = Get-Content -LiteralPath $astStampFile -Raw | ConvertFrom-Json
+              $latestGraphHash = (Get-FileHash -LiteralPath $graphJson -Algorithm SHA256).Hash
+              if ([string]$newStamp.codeAstFingerprint -eq $codeFp -and
+                  [string]$newStamp.head -eq $head -and
+                  $newStamp.PSObject.Properties['graphSha256'] -and
+                  ([string]$newStamp.graphSha256 -eq $latestGraphHash)) {
+                $refreshOk = $true
+              }
+            } catch {
+              $refreshOk = $false
+            }
+          }
         } finally {
           $worker.Dispose()
         }
-        Write-GuardDecision $effProvider 'deny' 'Blocked Graphify query: the local graph is stale. A background refresh was started. Retry when it finishes.'
+        if (-not $refreshOk) {
+          Write-GuardDecision $effProvider 'deny' 'Blocked Graphify query: the local graph is stale. A background refresh was started. Retry when it finishes.'
+        }
+        $needsAstUpdate = $false
+        $needsCommitSync = $false
       }
 
       if ($needsAstUpdate) {
@@ -604,15 +637,23 @@ if ($editTargets.Count -gt 0 -or $isCodeRead -or $isCodeGrep) {
         $pendingGraphify = $false
         $pendingSerena = $false
         $pendingCodeReads.Clear()
+      } elseif ($rec.PSObject.Properties['McpUnavailable'] -and [bool]$rec.McpUnavailable -and ($lastMcpServerCalled -in @('graphify', 'serena'))) {
+        $graphifyErrored = $true
+        $serenaErrored = $true
+        $pendingGraphify = $false
+        $pendingSerena = $false
+        $pendingCodeReads.Clear()
+      } elseif ([bool]$rec.IsError) {
+        if ($lastMcpServerCalled -eq 'serena') { $serenaErrored = $true }
+        elseif ($lastMcpServerCalled -eq 'graphify') { $graphifyErrored = $true }
+        $pendingGraphify = $false
+        $pendingSerena = $false
+        $pendingCodeReads.Clear()
       } else {
         if ($pendingGraphify) { $usedGraphify = $true; $pendingGraphify = $false }
         if ($pendingSerena) { $usedSerena = $true; $pendingSerena = $false }
         foreach ($pcr in $pendingCodeReads) { [void]$priorCodeReads.Add($pcr) }
         $pendingCodeReads.Clear()
-        if ([bool]$rec.IsError) {
-          if ($lastMcpServerCalled -eq 'serena') { $serenaErrored = $true }
-          elseif ($lastMcpServerCalled -eq 'graphify') { $graphifyErrored = $true }
-        }
       }
       $lastMcpServerCalled = ""
       continue
@@ -667,6 +708,25 @@ if ($editTargets.Count -gt 0 -or $isCodeRead -or $isCodeGrep) {
             }
           }
         }
+      } elseif ($tcName -in @('list_resources', 'read_resource') -and $null -ne $tcArgs -and $tcArgs.PSObject.Properties['ServerName']) {
+        $srv = Normalize-McpServerName $tcArgs.ServerName
+        if ($srv -in @('graphify', 'serena')) {
+          $lastMcpServerCalled = $srv
+          $entryHadMcp = $true
+        }
+      } elseif ($tcName -in @('run_command', 'Bash', 'shell', 'exec_command') -and $null -ne $tcArgs) {
+        $runCmdTxt = ""
+        foreach ($cp in @('CommandLine', 'command', 'cmd')) {
+          if ($tcArgs.PSObject.Properties[$cp] -and $null -ne $tcArgs.$cp) {
+            $runCmdTxt = Unquote-ArgString $tcArgs.$cp
+            break
+          }
+        }
+        if (Test-PrintWorkGraphifyCliCommand $runCmdTxt) {
+          $lastMcpServerCalled = 'graphify-cli'
+          $entryHadMcp = $true
+          $pendingGraphify = $true
+        }
       } elseif ($tcName -in @('read_file', 'Read') -and $null -ne $tcArgs) {
         if (-not $isDenial) {
           foreach ($rp in @('Path', 'file_path', 'path')) {
@@ -704,6 +764,11 @@ if ($editTargets.Count -gt 0 -or $isCodeRead -or $isCodeGrep) {
       $pendingSerena = $false
       $pendingCodeReads.Clear()
       $lastMcpServerCalled = ""
+    } elseif ($rec.PSObject.Properties['McpUnavailable'] -and [bool]$rec.McpUnavailable -and ($lastMcpServerCalled -in @('graphify', 'serena'))) {
+      $graphifyErrored = $true
+      $serenaErrored = $true
+      $pendingGraphify = $false
+      $pendingSerena = $false
     } elseif ([bool]$rec.IsError) {
       if ($lastMcpServerCalled -eq 'serena') { $serenaErrored = $true }
       elseif ($lastMcpServerCalled -eq 'graphify') { $graphifyErrored = $true }
@@ -716,11 +781,25 @@ if ($editTargets.Count -gt 0 -or $isCodeRead -or $isCodeGrep) {
   if ($pendingSerena) { $usedSerena = $true }
   foreach ($pcr in $pendingCodeReads) { [void]$priorCodeReads.Add($pcr) }
 
+  $swarmInfo = if (Get-Command Get-PrintWorkSwarmParentInfo -ErrorAction SilentlyContinue) {
+    Get-PrintWorkSwarmParentInfo $txPath
+  } else {
+    [PSCustomObject]@{ IsSwarmWorker = $false; ParentSessionId = ''; ParentTranscriptPath = '' }
+  }
+  if ($swarmInfo.IsSwarmWorker) {
+    if ($swarmInfo.ParentTranscriptPath -and (Get-Command Get-PrintWorkParentMcpSurvey -ErrorAction SilentlyContinue)) {
+      $parentSurvey = Get-PrintWorkParentMcpSurvey $swarmInfo.ParentTranscriptPath
+      if ($parentSurvey.UsedGraphify) { $usedGraphify = $true }
+      if ($parentSurvey.UsedSerena) { $usedSerena = $true }
+    }
+  }
+
   # 3.0 Graphify + Serena enforcement before reading or grepping Rust (.rs) / C# (.cs) code.
   if (($isCodeRead -or $isCodeGrep) -and ($env:GITHUB_ACTIONS -ne 'true')) {
-    $hasLocalGraphifyR = (Test-Path -LiteralPath (Join-Path $root 'graphify-out\graph.json') -PathType Leaf) -and
-                         (Test-Path -LiteralPath (Join-Path $root 'graphify-out\.graphify_python') -PathType Leaf)
-    $hasLocalSerenaR = Test-Path -LiteralPath (Join-Path $root '.serena\project.yml') -PathType Leaf
+    $graphOutDirR = Join-Path $root 'graphify-out'
+    $hasLocalGraphifyR = (Test-Path -LiteralPath (Join-Path $graphOutDirR 'graph.json') -PathType Leaf) -and
+                         (Test-Path -LiteralPath (Join-Path $graphOutDirR '.graphify_python') -PathType Leaf)
+    $hasLocalSerenaR = Test-Path -LiteralPath (Join-Path (Join-Path $root '.serena') 'project.yml') -PathType Leaf
     $hasTranscriptR = (-not [string]::IsNullOrWhiteSpace($txPath)) -and (Test-Path -LiteralPath $txPath -PathType Leaf)
 
     if ($payload.PSObject.Properties['testMcpSurvey'] -and $null -ne $payload.testMcpSurvey) {
@@ -746,7 +825,7 @@ if ($editTargets.Count -gt 0 -or $isCodeRead -or $isCodeGrep) {
       if ($isCodeRead) {
         $effectiveNarrow = $isNarrowRead
         if (-not $effectiveNarrow) {
-          $diskReadPath = Join-Path $root ($readRel -replace '/', '\')
+          $diskReadPath = Join-Path $root ($readRel.Replace('/', [System.IO.Path]::DirectorySeparatorChar))
           if (Test-Path -LiteralPath $diskReadPath -PathType Leaf) {
             try {
               $lineCount = 0
@@ -776,9 +855,10 @@ if ($editTargets.Count -gt 0 -or $isCodeRead -or $isCodeGrep) {
   })
 
   if ($codeSurveyTargets.Count -gt 0 -and ($env:GITHUB_ACTIONS -ne 'true')) {
-    $hasLocalGraphify = (Test-Path -LiteralPath (Join-Path $root 'graphify-out\graph.json') -PathType Leaf) -and
-                        (Test-Path -LiteralPath (Join-Path $root 'graphify-out\.graphify_python') -PathType Leaf)
-    $hasLocalSerena = Test-Path -LiteralPath (Join-Path $root '.serena\project.yml') -PathType Leaf
+    $graphOutDirE = Join-Path $root 'graphify-out'
+    $hasLocalGraphify = (Test-Path -LiteralPath (Join-Path $graphOutDirE 'graph.json') -PathType Leaf) -and
+                        (Test-Path -LiteralPath (Join-Path $graphOutDirE '.graphify_python') -PathType Leaf)
+    $hasLocalSerena = Test-Path -LiteralPath (Join-Path (Join-Path $root '.serena') 'project.yml') -PathType Leaf
     $hasTranscript = (-not [string]::IsNullOrWhiteSpace($txPath)) -and (Test-Path -LiteralPath $txPath -PathType Leaf)
 
     if ($payload.PSObject.Properties['testMcpSurvey'] -and $null -ne $payload.testMcpSurvey) {
@@ -847,10 +927,16 @@ if ($editTargets.Count -gt 0 -or $isCodeRead -or $isCodeGrep) {
 
   $requiresLevel1 = ($touchedZones.Count -gt 0) -or ($sessionProductEdits.Count -ge 4)
   if ($requiresLevel1 -and ($env:GITHUB_ACTIONS -ne 'true')) {
-    $handoffDir = Join-Path $checkRoot ".dev\handoff"
+    $handoffDir = Join-Path (Join-Path $checkRoot '.dev') 'handoff'
     $approvedSpecs = Get-PrintWorkApprovedSpecs $checkRoot
-    $hasSitemap = Test-Path -LiteralPath (Join-Path $checkRoot "docs\designs\SITEMAP.md") -PathType Leaf
+    $hasSitemap = Test-Path -LiteralPath (Join-Path (Join-Path (Join-Path $checkRoot 'docs') 'designs') 'SITEMAP.md') -PathType Leaf
     $validCheckpoint = $false
+    $provPrefix = if ($effProvider -eq 'gemini') { 'gemini' } elseif ($effProvider -eq 'claude') { 'claude' } else { 'codex' }
+    $allowedCpAgents = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::Ordinal)
+    if ($sessionAgent) { [void]$allowedCpAgents.Add($sessionAgent) }
+    if ($swarmInfo.IsSwarmWorker -and $swarmInfo.ParentSessionId) {
+      [void]$allowedCpAgents.Add("${provPrefix}:$($swarmInfo.ParentSessionId)")
+    }
 
     if (Test-Path -LiteralPath $handoffDir -PathType Container) {
       foreach ($taskDir in (Get-ChildItem -LiteralPath $handoffDir -Directory)) {
@@ -864,7 +950,7 @@ if ($editTargets.Count -gt 0 -or $isCodeRead -or $isCodeGrep) {
         $cpState = if ($cp.PSObject.Properties['state'] -and $cp.state) { [string]$cp.state } else { "" }
         $cpAgent = if ($cp.PSObject.Properties['agent'] -and $cp.agent) { [string]$cp.agent } else { "" }
         if ($cpState -cne 'working') { continue }
-        if ($sessionAgent -and ($cpAgent -cne $sessionAgent)) { continue }
+        if ($allowedCpAgents.Count -gt 0 -and (-not $allowedCpAgents.Contains($cpAgent))) { continue }
 
         $ts = if ($cp.PSObject.Properties['task_source'] -and $cp.task_source) { [string]$cp.task_source } else { "" }
         $ds = if ($cp.PSObject.Properties['design_spec'] -and $cp.design_spec) { ([string]$cp.design_spec).Replace('\', '/').Trim() } else { "" }

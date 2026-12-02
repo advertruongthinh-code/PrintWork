@@ -366,6 +366,20 @@ function Test-PrintWorkSafeTranscriptPath {
   return $true
 }
 
+function Test-PrintWorkGraphifyCliCommand {
+  param(
+    [AllowEmptyString()]
+    [string]$Command
+  )
+
+  if ([string]::IsNullOrWhiteSpace($Command)) { return $false }
+  $exe = '(?:"(?:[^"\r\n]*[/\\])?{0}"|''(?:[^''\r\n]*[/\\])?{0}''|(?:[^\s"'';&|]*[/\\])?{0})'
+  $gExe = $exe -f 'graphify(?:\.exe)?'
+  $pExe = $exe -f 'python(?:[0-9.]+)?(?:\.exe)?'
+  $pat = '(?:^|[;&|\r\n])\s*&?\s*(?:{0}|{1}\s+-m\s+graphify)\s+(?:query|path|explain)\b' -f $gExe, $pExe
+  return ($Command -match $pat)
+}
+
 function Read-PrintWorkNormalizedTranscript {
   param(
     [Parameter(Mandatory = $true)]
@@ -379,7 +393,9 @@ function Read-PrintWorkNormalizedTranscript {
     return ,$records.ToArray()
   }
 
-  $errPattern = 'Language server status:\s*error|language server manager is not initialized'
+  $errPattern = 'Language server status:\s*error|language server manager is not initialized|not allowed in this context|tool .* is not allowed'
+  $mcpUnavailPattern = '(?i)not allowed in this context|tool .* is not allowed'
+  $shellFailPattern = '(?m)^(?:Command|Process) exited with code [1-9]\d*\b|No module named graphify'
   $hookDenyPattern = 'Blocked (?:Graphify query|stale Graphify query|routing high-stakes|unsupported swarm|weak model|unscoped Serena|directory-scoped Serena|Rust/C# edit|direct Rust/C# edit|broad code grep|full-file raw read|reading >= 3|edit on |force-push|git reset|direct shell access|reading local \.env|git push|changing core\.hooksPath|git commit/push)'
   foreach ($line in @(Get-Content -LiteralPath $TranscriptPath -Tail $TailLines -Encoding UTF8)) {
     if ([string]::IsNullOrWhiteSpace($line)) { continue }
@@ -396,16 +412,21 @@ function Read-PrintWorkNormalizedTranscript {
       $src = [string]$obj.source
       if ($src -in @('USER', 'USER_EXPLICIT')) {
         $txt = if ($obj.PSObject.Properties['content'] -and $null -ne $obj.content) { [string]$obj.content } else { "" }
-        $records.Add([PSCustomObject]@{ Role = 'user'; Text = $txt; ToolCalls = @(); IsError = $false; IsHookDenial = $false; ErrorText = "" })
+        $records.Add([PSCustomObject]@{ Role = 'user'; Text = $txt; ToolCalls = @(); IsError = $false; IsHookDenial = $false; ErrorText = ""; McpUnavailable = $false })
         continue
       }
       if ($src -eq 'MODEL') {
         $rawContent = if ($obj.PSObject.Properties['content'] -and $null -ne $obj.content) { [string]$obj.content } else { "" }
         $isDenial = $rawContent -match $hookDenyPattern
-        $isErr = (-not $isDenial) -and (
-          ($obj.PSObject.Properties['status'] -and ([string]$obj.status -eq 'ERROR')) -or
-          ($rawContent -match $errPattern)
+        $entryType = if ($obj.PSObject.Properties['type']) { [string]$obj.type } else { 'PLANNER_RESPONSE' }
+        $statusStr = if ($obj.PSObject.Properties['status']) { [string]$obj.status } else { '' }
+        $isShellFail = ($entryType -eq 'GENERIC') -and ($rawContent -match $shellFailPattern)
+        $isErr = (-not $isDenial) -and ($entryType -eq 'GENERIC') -and (
+          ($statusStr -eq 'ERROR') -or
+          ($rawContent -match $errPattern) -or
+          $isShellFail
         )
+        $isMcpUnavail = (-not $isDenial) -and ($entryType -eq 'GENERIC') -and ($statusStr -eq 'ERROR') -and ($rawContent -match $mcpUnavailPattern)
         $tcs = New-Object 'System.Collections.Generic.List[object]'
         if ($obj.PSObject.Properties['tool_calls'] -and $null -ne $obj.tool_calls) {
           foreach ($tc in @($obj.tool_calls)) {
@@ -415,11 +436,10 @@ function Read-PrintWorkNormalizedTranscript {
             }
           }
         }
-        $entryType = if ($obj.PSObject.Properties['type']) { [string]$obj.type } else { 'PLANNER_RESPONSE' }
         $txt = if ($tcs.Count -eq 0 -and $entryType -eq 'PLANNER_RESPONSE') { $rawContent } else { "" }
         $role = if ($entryType -eq 'GENERIC') { 'tool_result' } else { 'assistant' }
         $errTxt = if ($isErr -and $rawContent) { $rawContent } else { "" }
-        $records.Add([PSCustomObject]@{ Role = $role; Text = $txt; ToolCalls = $tcs.ToArray(); IsError = $isErr; IsHookDenial = $isDenial; ErrorText = $errTxt })
+        $records.Add([PSCustomObject]@{ Role = $role; Text = $txt; ToolCalls = $tcs.ToArray(); IsError = $isErr; IsHookDenial = $isDenial; ErrorText = $errTxt; McpUnavailable = $isMcpUnavail })
         continue
       }
       continue
@@ -433,7 +453,7 @@ function Read-PrintWorkNormalizedTranscript {
       $contentVal = if ($msg.PSObject.Properties['content']) { $msg.content } else { $null }
       if ($recType -eq 'user') {
         if ($contentVal -is [string]) {
-          $records.Add([PSCustomObject]@{ Role = 'user'; Text = $contentVal; ToolCalls = @(); IsError = $false; IsHookDenial = $false; ErrorText = "" })
+          $records.Add([PSCustomObject]@{ Role = 'user'; Text = $contentVal; ToolCalls = @(); IsError = $false; IsHookDenial = $false; ErrorText = ""; McpUnavailable = $false })
         } elseif ($null -ne $contentVal) {
           $toolResultRecs = New-Object 'System.Collections.Generic.List[object]'
           $userTexts = New-Object 'System.Collections.Generic.List[string]'
@@ -454,12 +474,14 @@ function Read-PrintWorkNormalizedTranscript {
                 }
               }
               $isDenial = $resText -match $hookDenyPattern
+              $blkErr = $blk.PSObject.Properties['is_error'] -and [bool]$blk.is_error
+              $isMcpUnavail = (-not $isDenial) -and $blkErr -and ($resText -match $mcpUnavailPattern)
               $isErr = (-not $isDenial) -and (
-                ($blk.PSObject.Properties['is_error'] -and [bool]$blk.is_error) -or
+                $blkErr -or
                 ($resText -match $errPattern)
               )
               $errTxt = if ($isErr -and $resText) { $resText } else { "" }
-              $toolResultRecs.Add([PSCustomObject]@{ Role = 'tool_result'; Text = ""; ToolCalls = @(); IsError = $isErr; IsHookDenial = $isDenial; ErrorText = $errTxt })
+              $toolResultRecs.Add([PSCustomObject]@{ Role = 'tool_result'; Text = ""; ToolCalls = @(); IsError = $isErr; IsHookDenial = $isDenial; ErrorText = $errTxt; McpUnavailable = $isMcpUnavail })
             } elseif ($bType -eq 'text' -and $blk.PSObject.Properties['text']) {
               $userTexts.Add([string]$blk.text)
             }
@@ -467,7 +489,7 @@ function Read-PrintWorkNormalizedTranscript {
           if ($toolResultRecs.Count -gt 0) {
             foreach ($tr in $toolResultRecs) { $records.Add($tr) }
           } elseif ($userTexts.Count -gt 0) {
-            $records.Add([PSCustomObject]@{ Role = 'user'; Text = ($userTexts -join "`n"); ToolCalls = @(); IsError = $false; IsHookDenial = $false; ErrorText = "" })
+            $records.Add([PSCustomObject]@{ Role = 'user'; Text = ($userTexts -join "`n"); ToolCalls = @(); IsError = $false; IsHookDenial = $false; ErrorText = ""; McpUnavailable = $false })
           }
         }
         continue
@@ -489,7 +511,7 @@ function Read-PrintWorkNormalizedTranscript {
             }
           }
         }
-        $records.Add([PSCustomObject]@{ Role = 'assistant'; Text = ($asstTexts -join "`n"); ToolCalls = $tcs.ToArray(); IsError = $false; IsHookDenial = $false; ErrorText = "" })
+        $records.Add([PSCustomObject]@{ Role = 'assistant'; Text = ($asstTexts -join "`n"); ToolCalls = $tcs.ToArray(); IsError = $false; IsHookDenial = $false; ErrorText = ""; McpUnavailable = $false })
         continue
       }
     }
@@ -500,7 +522,7 @@ function Read-PrintWorkNormalizedTranscript {
       $pType = if ($pl.PSObject.Properties['type']) { [string]$pl.type } else { "" }
       if ($pType -eq 'user_message') {
         $uMsg = if ($pl.PSObject.Properties['message']) { [string]$pl.message } else { "" }
-        $records.Add([PSCustomObject]@{ Role = 'user'; Text = $uMsg; ToolCalls = @(); IsError = $false; IsHookDenial = $false; ErrorText = "" })
+        $records.Add([PSCustomObject]@{ Role = 'user'; Text = $uMsg; ToolCalls = @(); IsError = $false; IsHookDenial = $false; ErrorText = ""; McpUnavailable = $false })
       }
       continue
     }
@@ -523,13 +545,15 @@ function Read-PrintWorkNormalizedTranscript {
           }
         }
         $tcs = @([PSCustomObject]@{ Name = [string]$pl.name; Args = $cArgs })
-        $records.Add([PSCustomObject]@{ Role = 'assistant'; Text = ""; ToolCalls = $tcs; IsError = $false; IsHookDenial = $false; ErrorText = "" })
+        $records.Add([PSCustomObject]@{ Role = 'assistant'; Text = ""; ToolCalls = $tcs; IsError = $false; IsHookDenial = $false; ErrorText = ""; McpUnavailable = $false })
       } elseif ($pType -in @('function_call_output', 'custom_tool_call_output')) {
         $outStr = if ($pl.PSObject.Properties['output']) { [string]$pl.output } else { "" }
         $isDenial = $outStr -match $hookDenyPattern
-        $isErr = (-not $isDenial) -and ($outStr -match ($errPattern + '|failed to load|connection closed|transport closed|server exited|\bEOF\b'))
+        $isShellFail = $outStr -match $shellFailPattern
+        $isMcpUnavail = (-not $isDenial) -and ($outStr -match $mcpUnavailPattern)
+        $isErr = (-not $isDenial) -and ($isShellFail -or ($outStr -match ($errPattern + '|failed to load|connection closed|transport closed|server exited|\bEOF\b')))
         $errTxt = if ($isErr -and $outStr) { $outStr } else { "" }
-        $records.Add([PSCustomObject]@{ Role = 'tool_result'; Text = ""; ToolCalls = @(); IsError = $isErr; IsHookDenial = $isDenial; ErrorText = $errTxt })
+        $records.Add([PSCustomObject]@{ Role = 'tool_result'; Text = ""; ToolCalls = @(); IsError = $isErr; IsHookDenial = $isDenial; ErrorText = $errTxt; McpUnavailable = $isMcpUnavail })
       } elseif ($pType -eq 'message' -and $pl.PSObject.Properties['role']) {
         $mRole = [string]$pl.role
         $mTexts = New-Object 'System.Collections.Generic.List[string]'
@@ -543,7 +567,7 @@ function Read-PrintWorkNormalizedTranscript {
           }
         }
         if ($mRole -in @('user', 'assistant') -and $mTexts.Count -gt 0) {
-          $records.Add([PSCustomObject]@{ Role = $mRole; Text = ($mTexts -join "`n"); ToolCalls = @(); IsError = $false; IsHookDenial = $false; ErrorText = "" })
+          $records.Add([PSCustomObject]@{ Role = $mRole; Text = ($mTexts -join "`n"); ToolCalls = @(); IsError = $false; IsHookDenial = $false; ErrorText = ""; McpUnavailable = $false })
         }
       }
       continue
@@ -551,4 +575,129 @@ function Read-PrintWorkNormalizedTranscript {
   }
 
   return ,$records.ToArray()
+}
+
+function Get-PrintWorkSwarmParentInfo {
+  param(
+    [Parameter(Mandatory = $true)]
+    [AllowEmptyString()]
+    [string]$TranscriptPath
+  )
+
+  $empty = [PSCustomObject]@{
+    IsSwarmWorker        = $false
+    ParentSessionId      = ''
+    ParentTranscriptPath = ''
+  }
+  if (-not (Test-PrintWorkSafeTranscriptPath $TranscriptPath)) {
+    return $empty
+  }
+
+  $isSwarm = $false
+  $parentId = ''
+  $workerId = ''
+  try {
+    $workerDirObj = (Get-Item -LiteralPath $TranscriptPath -Force).Directory.Parent.Parent
+    if ($null -ne $workerDirObj) { $workerId = $workerDirObj.Name }
+  } catch { $workerId = '' }
+
+  foreach ($line in @(Get-Content -LiteralPath $TranscriptPath -TotalCount 40 -Encoding UTF8)) {
+    if ([string]::IsNullOrWhiteSpace($line)) { continue }
+    $obj = $null
+    try { $obj = $line | ConvertFrom-Json } catch { continue }
+    if ($null -eq $obj) { continue }
+    $src = if ($obj.PSObject.Properties['source']) { [string]$obj.source } else { '' }
+    $typ = if ($obj.PSObject.Properties['type']) { [string]$obj.type } else { '' }
+    if ($src -cne 'SYSTEM' -or $typ -cne 'SYSTEM_MESSAGE') { continue }
+    $cnt = if ($obj.PSObject.Properties['content'] -and $null -ne $obj.content) { [string]$obj.content } else { '' }
+    if ($cnt -match '<SYSTEM_MESSAGE>\r?\n\[Message\]\s+(?:timestamp=\S+\s+)?sender=([A-Za-z0-9_-]{8,128})\s+priority=\S+\s+content=You have just started\. Your assignment \(recorded on the board as #') {
+      $candParent = $Matches[1]
+      if ($candParent -and ($candParent -cne $workerId)) {
+        $parentId = $candParent
+        $isSwarm = $true
+        break
+      }
+    }
+  }
+
+  $parentTx = ''
+  if ($isSwarm -and $parentId) {
+    try {
+      $workerDir = (Get-Item -LiteralPath $TranscriptPath -Force).Directory.Parent.Parent
+      $brainDir = if ($null -ne $workerDir) { $workerDir.Parent } else { $null }
+      if ($null -ne $brainDir) {
+        $cand = Join-Path (Join-Path (Join-Path (Join-Path $brainDir.FullName $parentId) '.system_generated') 'logs') 'transcript.jsonl'
+        if (Test-PrintWorkSafeTranscriptPath $cand) {
+          $parentTx = $cand
+        }
+      }
+    } catch {
+      $parentTx = ''
+    }
+  }
+
+  return [PSCustomObject]@{
+    IsSwarmWorker        = $isSwarm
+    ParentSessionId      = $parentId
+    ParentTranscriptPath = $parentTx
+  }
+}
+
+function Get-PrintWorkParentMcpSurvey {
+  param(
+    [Parameter(Mandatory = $true)]
+    [AllowEmptyString()]
+    [string]$ParentTranscriptPath
+  )
+
+  $res = [PSCustomObject]@{
+    UsedGraphify = $false
+    UsedSerena   = $false
+  }
+  if (-not (Test-PrintWorkSafeTranscriptPath $ParentTranscriptPath)) {
+    return $res
+  }
+
+  $entries = Read-PrintWorkNormalizedTranscript -TranscriptPath $ParentTranscriptPath -TailLines 1200
+  $pendingG = $false
+  $pendingS = $false
+  foreach ($rec in $entries) {
+    $isDenial = $rec.PSObject.Properties['IsHookDenial'] -and [bool]$rec.IsHookDenial
+    if ($rec.Role -eq 'tool_result') {
+      if ($isDenial -or [bool]$rec.IsError) {
+        $pendingG = $false
+        $pendingS = $false
+      } else {
+        if ($pendingG) { $res.UsedGraphify = $true; $pendingG = $false }
+        if ($pendingS) { $res.UsedSerena = $true; $pendingS = $false }
+      }
+      continue
+    }
+    if ($pendingG) { $res.UsedGraphify = $true; $pendingG = $false }
+    if ($pendingS) { $res.UsedSerena = $true; $pendingS = $false }
+    foreach ($tc in @($rec.ToolCalls)) {
+      if ($null -eq $tc -or -not $tc.Name) { continue }
+      $n = [string]$tc.Name
+      $a = $tc.Args
+      if ($n -eq 'call_mcp_tool' -and $null -ne $a -and $a.PSObject.Properties['ServerName']) {
+        $srv = ([string]$a.ServerName).Trim('"').ToLowerInvariant()
+        if ($srv -match '(?:^|_)graphify$') { $pendingG = $true }
+        elseif ($srv -match '(?:^|_)serena$') { $pendingS = $true }
+      } elseif ($n -match '^mcp__(.+?)__(.+)$') {
+        $srv = ($Matches[1]).ToLowerInvariant()
+        if ($srv -match '(?:^|_)graphify$') { $pendingG = $true }
+        elseif ($srv -match '(?:^|_)serena$') { $pendingS = $true }
+      } elseif ($n -in @('run_command', 'Bash', 'shell', 'exec_command') -and $null -ne $a) {
+        foreach ($cp in @('CommandLine', 'command', 'cmd')) {
+          if ($a.PSObject.Properties[$cp] -and $null -ne $a.$cp) {
+            if (Test-PrintWorkGraphifyCliCommand ([string]$a.$cp)) { $pendingG = $true }
+            break
+          }
+        }
+      }
+    }
+  }
+  if ($pendingG) { $res.UsedGraphify = $true }
+  if ($pendingS) { $res.UsedSerena = $true }
+  return $res
 }
