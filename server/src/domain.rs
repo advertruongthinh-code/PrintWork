@@ -473,8 +473,66 @@ impl EventType {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReasonOperation {
+    EditPublished,
+    ReplaceFile,
+    ChangePrinter,
+    Complete,
+    Reopen,
+    Cancel,
+    SoftDelete,
+}
+
+impl ReasonOperation {
+    pub const fn allows(self, code: ReasonCode) -> bool {
+        if matches!(code, ReasonCode::ManagerOverride | ReasonCode::Custom) {
+            return true;
+        }
+        match self {
+            Self::EditPublished => matches!(
+                code,
+                ReasonCode::CustomerFileUpdated
+                    | ReasonCode::PrintDefectReprint
+                    | ReasonCode::PrinterMaintenanceSwitch
+                    | ReasonCode::PrinterLoadBalance
+                    | ReasonCode::DataEntryCorrection
+            ),
+            Self::ReplaceFile => matches!(
+                code,
+                ReasonCode::CustomerFileUpdated
+                    | ReasonCode::PrintDefectReprint
+                    | ReasonCode::DataEntryCorrection
+            ),
+            Self::ChangePrinter => matches!(
+                code,
+                ReasonCode::PrinterMaintenanceSwitch
+                    | ReasonCode::PrinterLoadBalance
+                    | ReasonCode::DataEntryCorrection
+            ),
+            Self::Complete => matches!(
+                code,
+                ReasonCode::LateCompletionCover | ReasonCode::DataEntryCorrection
+            ),
+            Self::Reopen => matches!(
+                code,
+                ReasonCode::PrintDefectReprint
+                    | ReasonCode::CustomerFileUpdated
+                    | ReasonCode::DataEntryCorrection
+            ),
+            Self::Cancel | Self::SoftDelete => matches!(
+                code,
+                ReasonCode::CustomerCancelled
+                    | ReasonCode::DuplicateOrder
+                    | ReasonCode::DataEntryCorrection
+            ),
+        }
+    }
+}
+
 pub fn validate_reason(
     role: RoleCode,
+    operation: ReasonOperation,
     required_for_non_manager: bool,
     reason_code: Option<ReasonCode>,
     reason_text: Option<String>,
@@ -484,15 +542,37 @@ pub fn validate_reason(
         .filter(|s| !s.is_empty());
 
     match reason_code {
+        Some(ReasonCode::ManagerOverride) => {
+            if role != RoleCode::Manager {
+                return Err(AppError::new(
+                    ErrorCode::ForbiddenRole,
+                    "manager_override reason_code is only allowed for managers",
+                ));
+            }
+            Ok((Some(ReasonCode::ManagerOverride), cleaned_text))
+        }
         Some(ReasonCode::Custom) => {
             let Some(text) = cleaned_text else {
                 return Err(AppError::validation(
                     "reason_text is required when reason_code is custom",
                 ));
             };
+            if text.chars().filter(|c| c.is_alphanumeric()).count() < 5 {
+                return Err(AppError::validation(
+                    "custom reason_text must contain at least 5 alphanumeric characters",
+                ));
+            }
             Ok((Some(ReasonCode::Custom), Some(text)))
         }
-        Some(code) => Ok((Some(code), cleaned_text)),
+        Some(code) => {
+            if !operation.allows(code) {
+                return Err(AppError::validation(format!(
+                    "reason_code '{}' is not allowed for this operation",
+                    code.as_str()
+                )));
+            }
+            Ok((Some(code), cleaned_text))
+        }
         None => {
             if !required_for_non_manager {
                 return Ok((None, cleaned_text));
@@ -804,6 +884,44 @@ pub fn vn_date_from_ms(epoch_ms: i64) -> String {
     }
 }
 
+pub fn vn_date_from_epoch_secs(epoch_secs: i64) -> Result<String, AppError> {
+    let vn_secs = epoch_secs
+        .checked_add(VN_OFFSET_SECS)
+        .ok_or_else(|| AppError::validation("expected_delivery_at timestamp out of range"))?;
+    let dt = Utc
+        .timestamp_opt(vn_secs, 0)
+        .single()
+        .ok_or_else(|| AppError::validation("expected_delivery_at timestamp out of range"))?;
+    Ok(dt.format("%Y-%m-%d").to_string())
+}
+
+pub fn validate_expected_delivery(
+    received_date: &str,
+    expected_delivery_at: Option<i64>,
+) -> Result<(), AppError> {
+    let Some(ts) = expected_delivery_at else {
+        return Ok(());
+    };
+    if !is_valid_yyyy_mm_dd(received_date) {
+        return Err(AppError::validation("received_date must be YYYY-MM-DD"));
+    }
+    let delivery_vn_date = vn_date_from_epoch_secs(ts)?;
+    if delivery_vn_date.as_str() < received_date {
+        return Err(AppError::validation(format!(
+            "expected_delivery_at date in UTC+7 ({delivery_vn_date}) must be >= received_date ({received_date})"
+        )));
+    }
+    Ok(())
+}
+
+pub fn deserialize_double_option<'de, T, D>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
+where
+    T: Deserialize<'de>,
+    D: serde::Deserializer<'de>,
+{
+    Deserialize::deserialize(deserializer).map(Some)
+}
+
 pub fn vn_year_month_from_ms(epoch_ms: i64) -> String {
     let vn_secs = epoch_ms.div_euclid(1000) + VN_OFFSET_SECS;
     match Utc.timestamp_opt(vn_secs, 0).single() {
@@ -1050,5 +1168,54 @@ mod tests {
         assert_eq!(vn_year_month_from_ms(start_ms - 1), "2026-10");
         assert_eq!(vn_year_month_from_ms(end_ms), "2026-12");
         assert_eq!(vn_year_month_from_ms(end_ms - 1), "2026-11");
+    }
+
+    #[test]
+    fn validate_reason_and_expected_delivery_enforce_invariants() {
+        assert!(
+            validate_reason(
+                RoleCode::Coordinator,
+                ReasonOperation::Cancel,
+                true,
+                Some(ReasonCode::ManagerOverride),
+                None
+            )
+            .is_err()
+        );
+        assert!(
+            validate_reason(
+                RoleCode::Coordinator,
+                ReasonOperation::Cancel,
+                true,
+                Some(ReasonCode::Custom),
+                Some(".....".to_string())
+            )
+            .is_err()
+        );
+        assert!(
+            validate_reason(
+                RoleCode::Coordinator,
+                ReasonOperation::Cancel,
+                true,
+                Some(ReasonCode::LateCompletionCover),
+                None
+            )
+            .is_err()
+        );
+        assert!(
+            validate_reason(
+                RoleCode::Coordinator,
+                ReasonOperation::Cancel,
+                true,
+                Some(ReasonCode::Custom),
+                Some("Khach1".to_string())
+            )
+            .is_ok()
+        );
+
+        // 2026-12-01 23:30:00 UTC == 2026-12-02 06:30:00 +07:00
+        let ts_dec02_vn = 1_796_167_800_i64;
+        assert!(validate_expected_delivery("2026-12-02", Some(ts_dec02_vn)).is_ok());
+        assert!(validate_expected_delivery("2026-12-03", Some(ts_dec02_vn)).is_err());
     }
 }

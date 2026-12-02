@@ -88,6 +88,7 @@ pub async fn create_catalog_item(
                 auth.id,
                 auth.network_zone,
             )?;
+            publish_catalog_updated(&state);
             Ok((StatusCode::CREATED, Json(item)).into_response())
         }
         CatalogKind::Materials => {
@@ -98,6 +99,7 @@ pub async fn create_catalog_item(
                 auth.id,
                 auth.network_zone,
             )?;
+            publish_catalog_updated(&state);
             Ok((StatusCode::CREATED, Json(item)).into_response())
         }
         CatalogKind::PostProcesses => {
@@ -108,6 +110,7 @@ pub async fn create_catalog_item(
                 auth.id,
                 auth.network_zone,
             )?;
+            publish_catalog_updated(&state);
             Ok((StatusCode::CREATED, Json(item)).into_response())
         }
     }
@@ -140,6 +143,7 @@ pub async fn update_catalog_item(
                 auth.id,
                 auth.network_zone,
             )?;
+            publish_catalog_updated(&state);
             Ok(Json(item).into_response())
         }
         CatalogKind::Materials => {
@@ -152,6 +156,7 @@ pub async fn update_catalog_item(
                 auth.id,
                 auth.network_zone,
             )?;
+            publish_catalog_updated(&state);
             Ok(Json(item).into_response())
         }
         CatalogKind::PostProcesses => {
@@ -164,9 +169,40 @@ pub async fn update_catalog_item(
                 auth.id,
                 auth.network_zone,
             )?;
+            publish_catalog_updated(&state);
             Ok(Json(item).into_response())
         }
     }
+}
+
+pub async fn delete_catalog_item(
+    State(state): State<AppState>,
+    auth: AuthSession,
+    Path((kind, id)): Path<(String, i64)>,
+) -> Result<Response, AppError> {
+    auth.require_manager()?;
+    CatalogKind::parse(&kind)?;
+    let result =
+        state
+            .db
+            .delete_catalog_item(&kind, id, &auth.username, auth.id, auth.network_zone)?;
+    publish_catalog_updated(&state);
+    Ok(Json(result).into_response())
+}
+
+fn publish_catalog_updated(state: &AppState) {
+    state.events.publish(ServerEvent {
+        event_type: ServerEventType::CatalogUpdated,
+        order_id: None,
+        order_ids: None,
+        event_id: None,
+        target_username: None,
+        old_performer_username: None,
+        session_id: None,
+        file_version: None,
+        alert_kind: None,
+        network_zone: None,
+    });
 }
 
 #[derive(Debug, Serialize, Deserialize)]

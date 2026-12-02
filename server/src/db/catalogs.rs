@@ -34,6 +34,19 @@ pub struct SimpleCatalogRecord {
     pub created_at: i64,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CatalogDeleteAction {
+    HardDeleted,
+    Archived,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CatalogDeleteResult {
+    pub action: CatalogDeleteAction,
+    pub id: i64,
+}
+
 impl Db {
     pub fn get_file_retention_days(&self) -> Result<i64, AppError> {
         Ok(self.get_file_retention_setting()?.0)
@@ -584,6 +597,90 @@ fn update_simple_catalog(
     touch_session_network_zone_tx(tx, actor_session_id, zone)?;
     tx.query_row(&select_sql, params![id], map_simple_catalog_row)
         .map_err(Into::into)
+}
+
+impl Db {
+    pub fn delete_catalog_item(
+        &self,
+        kind: &str,
+        id: i64,
+        actor_username: &str,
+        actor_session_id: i64,
+        zone: NetworkZone,
+    ) -> Result<CatalogDeleteResult, AppError> {
+        let (table, target_type, ref_sql) = match kind {
+            "printers" => (
+                "printers",
+                "printer",
+                "SELECT (SELECT COUNT(*) FROM orders WHERE printer_id = ?1)
+                      + (SELECT COUNT(*) FROM printer_materials WHERE printer_id = ?1)",
+            ),
+            "materials" => (
+                "materials",
+                "material",
+                "SELECT (SELECT COUNT(*) FROM orders WHERE material_id = ?1)
+                      + (SELECT COUNT(*) FROM printer_materials WHERE material_id = ?1)",
+            ),
+            "post-processes" => (
+                "post_processes",
+                "post_process",
+                "SELECT COUNT(*) FROM order_post_processes WHERE post_process_id = ?1",
+            ),
+            _ => {
+                return Err(AppError::new(
+                    ErrorCode::CatalogItemNotFound,
+                    format!("unknown catalog kind: {kind}"),
+                ));
+            }
+        };
+
+        let mut conn = self.lock()?;
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let exists_sql = format!("SELECT active FROM {table} WHERE id = ?1");
+        let existing_active: Option<i64> = tx
+            .query_row(&exists_sql, params![id], |row| row.get(0))
+            .optional()?;
+        let Some(active_flag) = existing_active else {
+            return Err(AppError::new(
+                ErrorCode::CatalogItemNotFound,
+                "catalog item not found",
+            ));
+        };
+
+        let ref_count: i64 = tx.query_row(ref_sql, params![id], |row| row.get(0))?;
+        let action = if ref_count == 0 {
+            let del_sql = format!("DELETE FROM {table} WHERE id = ?1");
+            tx.execute(&del_sql, params![id])?;
+            CatalogDeleteAction::HardDeleted
+        } else if active_flag == 0 {
+            return Ok(CatalogDeleteResult {
+                action: CatalogDeleteAction::Archived,
+                id,
+            });
+        } else {
+            let arch_sql = format!("UPDATE {table} SET active = 0 WHERE id = ?1");
+            tx.execute(&arch_sql, params![id])?;
+            CatalogDeleteAction::Archived
+        };
+
+        let audit_action = match action {
+            CatalogDeleteAction::HardDeleted => "hard_delete_catalog",
+            CatalogDeleteAction::Archived => "archive_catalog",
+        };
+        insert_admin_audit_log(
+            &tx,
+            actor_username,
+            audit_action,
+            target_type,
+            &id.to_string(),
+            zone,
+            None,
+            now_ms(),
+        )?;
+        touch_session_network_zone_tx(&tx, actor_session_id, zone)?;
+        tx.commit()?;
+        Ok(CatalogDeleteResult { action, id })
+    }
 }
 
 fn map_printer_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<PrinterRecord> {

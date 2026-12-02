@@ -4484,3 +4484,599 @@ async fn session_revoked_when_mapping_not_loaded_even_with_null_hash() {
     assert_eq!(status, StatusCode::UNAUTHORIZED);
     assert_eq!(val["error_code"], "session_revoked");
 }
+
+#[tokio::test]
+async fn s1_expected_delivery_at_lifecycle_and_utc7_invariants() {
+    let h = TestHarness::new(0);
+    let boss = h.login("boss").await;
+    let coord = h.login("coord1").await;
+    let (_, pr) = h
+        .call_json(
+            "POST",
+            "/api/catalogs/printers",
+            Some(&boss),
+            Some(
+                json!({ "code": "T5", "name": "Taimes T5", "max_width_mm": 3200, "sort_order": 1 }),
+            ),
+        )
+        .await;
+    let (_, mt) = h
+        .call_json(
+            "POST",
+            "/api/catalogs/materials",
+            Some(&boss),
+            Some(json!({ "name": "Bat Hiflex", "sort_order": 1 })),
+        )
+        .await;
+    let pid = must_some(pr["id"].as_i64(), "pid");
+    let mid = must_some(mt["id"].as_i64(), "mid");
+    let _ = h
+        .call_json(
+            "PUT",
+            &format!("/api/catalogs/printers/{pid}/materials"),
+            Some(&boss),
+            Some(json!({ "material_ids": [mid] })),
+        )
+        .await;
+
+    // 2026-12-01 23:30:00 UTC == 2026-12-02 06:30:00 +07:00
+    let ts_dec02_vn = 1_796_167_800_i64;
+
+    // Rejected when vn_date(expected_delivery_at) < received_date
+    let (status, val) = h
+        .call_json(
+            "POST",
+            "/api/orders",
+            Some(&coord),
+            Some(json!({
+                "customer_name": "Cust A",
+                "received_date": "2026-12-03",
+                "expected_delivery_at": ts_dec02_vn,
+                "printer_id": pid,
+                "material_id": mid,
+                "width_mm": 1000,
+                "height_mm": 1000,
+                "quantity": 1
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(val["error_code"], "validation_failed");
+
+    // Accepted when same UTC+7 day
+    let (status, created) = h
+        .call_json(
+            "POST",
+            "/api/orders",
+            Some(&coord),
+            Some(json!({
+                "customer_name": "Cust A",
+                "received_date": "2026-12-02",
+                "expected_delivery_at": ts_dec02_vn,
+                "printer_id": pid,
+                "material_id": mid,
+                "width_mm": 1000,
+                "height_mm": 1000,
+                "quantity": 1
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let oid = must_some(created["order"]["id"].as_i64(), "order id");
+    let rev = must_some(created["order"]["revision"].as_i64(), "revision");
+    assert_eq!(created["order"]["expected_delivery_at"], ts_dec02_vn);
+
+    // Updating received_date past existing expected_delivery_at is rejected
+    let (status, _) = h
+        .call_json(
+            "PATCH",
+            &format!("/api/orders/{oid}"),
+            Some(&coord),
+            Some(json!({
+                "expected_revision": rev,
+                "received_date": "2026-12-03"
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // Duplicate draft does not copy expected_delivery_at
+    let (status, dup) = h
+        .call_json(
+            "POST",
+            &format!("/api/orders/{oid}/duplicate"),
+            Some(&coord),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert!(dup["order"]["expected_delivery_at"].is_null());
+
+    // PATCH null clears expected_delivery_at
+    let (status, patched) = h
+        .call_json(
+            "PATCH",
+            &format!("/api/orders/{oid}"),
+            Some(&coord),
+            Some(json!({
+                "expected_revision": rev,
+                "expected_delivery_at": null
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(patched["order"]["expected_delivery_at"].is_null());
+
+    // Batch patch-fields sets expected_delivery_at back
+    let new_rev = must_some(patched["order"]["revision"].as_i64(), "new rev");
+    let dep = h.deployment_id.to_string();
+    let (status, batch) = h
+        .call_batch(
+            "POST",
+            "/api/orders/batch/patch-fields",
+            &coord,
+            Some(&dep),
+            json!({
+                "items": [{ "id": oid, "expected_revision": new_rev }],
+                "expected_delivery_at": ts_dec02_vn
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(batch["succeeded"].as_array().map(Vec::len), Some(1));
+
+    let (_, fetched) = h
+        .call_json("GET", &format!("/api/orders/{oid}"), Some(&coord), None)
+        .await;
+    assert_eq!(fetched["order"]["expected_delivery_at"], ts_dec02_vn);
+}
+
+#[tokio::test]
+async fn s1_validate_reason_single_and_batch_hardening() {
+    let h = TestHarness::new(0);
+    let boss = h.login("boss").await;
+    let coord = h.login("coord1").await;
+    let (_, pr) = h
+        .call_json(
+            "POST",
+            "/api/catalogs/printers",
+            Some(&boss),
+            Some(
+                json!({ "code": "T5", "name": "Taimes T5", "max_width_mm": 3200, "sort_order": 1 }),
+            ),
+        )
+        .await;
+    let (_, mt) = h
+        .call_json(
+            "POST",
+            "/api/catalogs/materials",
+            Some(&boss),
+            Some(json!({ "name": "Bat Hiflex", "sort_order": 1 })),
+        )
+        .await;
+    let pid = must_some(pr["id"].as_i64(), "pid");
+    let mid = must_some(mt["id"].as_i64(), "mid");
+    let _ = h
+        .call_json(
+            "PUT",
+            &format!("/api/catalogs/printers/{pid}/materials"),
+            Some(&boss),
+            Some(json!({ "material_ids": [mid] })),
+        )
+        .await;
+
+    let (status, created) = h
+        .call_json(
+            "POST",
+            "/api/orders",
+            Some(&coord),
+            Some(json!({
+                "customer_name": "Cust R",
+                "performer_username": "in01",
+                "received_date": "2026-12-02",
+                "printer_id": pid,
+                "material_id": mid,
+                "width_mm": 1000,
+                "height_mm": 1000,
+                "quantity": 1
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let oid = must_some(created["order"]["id"].as_i64(), "oid");
+    let mut rev = must_some(created["order"]["revision"].as_i64(), "rev");
+    let (_, patched) = h
+        .call_json(
+            "PATCH",
+            &format!("/api/orders/{oid}"),
+            Some(&coord),
+            Some(json!({
+                "expected_revision": rev,
+                "manual_file_rel_path": "2026/12/reason.tif"
+            })),
+        )
+        .await;
+    rev = must_some(patched["order"]["revision"].as_i64(), "rev2");
+    let (_, pub_res) = h
+        .call_json(
+            "POST",
+            &format!("/api/orders/{oid}/publish"),
+            Some(&coord),
+            Some(json!({ "expected_revision": rev })),
+        )
+        .await;
+    rev = must_some(pub_res["order"]["revision"].as_i64(), "rev3");
+
+    // Non-manager spoofing manager_override -> 403
+    let (status, val) = h
+        .call_json(
+            "POST",
+            &format!("/api/orders/{oid}/cancel"),
+            Some(&coord),
+            Some(json!({
+                "expected_revision": rev,
+                "reason_code": "manager_override"
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(val["error_code"], "forbidden_role");
+
+    // Batch cancel also blocks coordinator manager_override spoof
+    let dep = h.deployment_id.to_string();
+    let (status, batch_res) = h
+        .call_batch(
+            "POST",
+            "/api/orders/batch/cancel",
+            &coord,
+            Some(&dep),
+            json!({
+                "items": [{ "id": oid, "expected_revision": rev }],
+                "reason_code": "manager_override"
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        batch_res["failed"][0]["error_code"],
+        json!("forbidden_role")
+    );
+
+    // Custom with only punctuation (".....") -> 400
+    let (status, val) = h
+        .call_json(
+            "POST",
+            &format!("/api/orders/{oid}/cancel"),
+            Some(&coord),
+            Some(json!({
+                "expected_revision": rev,
+                "reason_code": "custom",
+                "reason_text": "....."
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(val["error_code"], "validation_failed");
+
+    // Wrong ReasonCode for cancel -> 400
+    let (status, val) = h
+        .call_json(
+            "POST",
+            &format!("/api/orders/{oid}/cancel"),
+            Some(&coord),
+            Some(json!({
+                "expected_revision": rev,
+                "reason_code": "late_completion_cover"
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(val["error_code"], "validation_failed");
+
+    // Valid custom with >= 5 alphanumeric chars -> 200
+    let (status, _) = h
+        .call_json(
+            "POST",
+            &format!("/api/orders/{oid}/cancel"),
+            Some(&coord),
+            Some(json!({
+                "expected_revision": rev,
+                "reason_code": "custom",
+                "reason_text": "Khach doi lich"
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+
+    // Manager completing a published order without reason_code auto-records manager_override
+    let (status, c2) = h
+        .call_json(
+            "POST",
+            "/api/orders",
+            Some(&coord),
+            Some(json!({
+                "customer_name": "Cust M",
+                "performer_username": "in01",
+                "received_date": "2026-12-02",
+                "printer_id": pid,
+                "material_id": mid,
+                "width_mm": 1000,
+                "height_mm": 1000,
+                "quantity": 1
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let oid2 = must_some(c2["order"]["id"].as_i64(), "oid2");
+    let rev2 = must_some(c2["order"]["revision"].as_i64(), "c2 rev");
+    let (status, p_file) = h
+        .call_json(
+            "PATCH",
+            &format!("/api/orders/{oid2}"),
+            Some(&coord),
+            Some(json!({
+                "expected_revision": rev2,
+                "manual_file_rel_path": "2026/12/mgr_complete.tif"
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let rev2 = must_some(p_file["order"]["revision"].as_i64(), "p_file rev");
+    let (status, p2) = h
+        .call_json(
+            "POST",
+            &format!("/api/orders/{oid2}/publish"),
+            Some(&coord),
+            Some(json!({ "expected_revision": rev2 })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let rev2 = must_some(p2["order"]["revision"].as_i64(), "p2 rev");
+    let (status, _) = h
+        .call_json(
+            "POST",
+            &format!("/api/orders/{oid2}/complete"),
+            Some(&boss),
+            Some(json!({ "expected_revision": rev2 })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, det2) = h
+        .call_json("GET", &format!("/api/orders/{oid2}"), Some(&boss), None)
+        .await;
+    let last_evt = must_some(
+        det2["events"].as_array().and_then(|arr| arr.last()),
+        "last event",
+    );
+    assert_eq!(last_evt["reason_code"], "manager_override");
+}
+
+#[tokio::test]
+async fn s1_catalog_delete_archive_restore_and_report_snapshot_drift() {
+    let h = TestHarness::new(0);
+    let boss = h.login("boss").await;
+    let coord = h.login("coord1").await;
+    let mut rx = h.events.subscribe();
+
+    let (_, pr) = h
+        .call_json(
+            "POST",
+            "/api/catalogs/printers",
+            Some(&boss),
+            Some(
+                json!({ "code": "T5", "name": "Taimes T5", "max_width_mm": 3200, "sort_order": 1 }),
+            ),
+        )
+        .await;
+    let (_, mt) = h
+        .call_json(
+            "POST",
+            "/api/catalogs/materials",
+            Some(&boss),
+            Some(json!({ "name": "Bat Hiflex", "sort_order": 1 })),
+        )
+        .await;
+    let pid = must_some(pr["id"].as_i64(), "pid");
+    let mid = must_some(mt["id"].as_i64(), "mid");
+    let _ = h
+        .call_json(
+            "PUT",
+            &format!("/api/catalogs/printers/{pid}/materials"),
+            Some(&boss),
+            Some(json!({ "material_ids": [mid] })),
+        )
+        .await;
+
+    // Create unused and used post-processes
+    let (status, pp_unused) = h
+        .call_json(
+            "POST",
+            "/api/catalogs/post-processes",
+            Some(&boss),
+            Some(json!({ "name": "Unused PP", "sort_order": 99 })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let unused_id = must_some(pp_unused["id"].as_i64(), "unused pp id");
+
+    let (status, pp_used) = h
+        .call_json(
+            "POST",
+            "/api/catalogs/post-processes",
+            Some(&boss),
+            Some(json!({ "name": "Zebra Laminate", "sort_order": 1 })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let used_id = must_some(pp_used["id"].as_i64(), "used pp id");
+
+    let (status, pp_used2) = h
+        .call_json(
+            "POST",
+            "/api/catalogs/post-processes",
+            Some(&boss),
+            Some(json!({ "name": "Alpha Grommet", "sort_order": 2 })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let used_id2 = must_some(pp_used2["id"].as_i64(), "used pp id 2");
+
+    // Non-manager cannot delete catalog
+    let (status, _) = h
+        .call_json(
+            "DELETE",
+            &format!("/api/catalogs/post-processes/{unused_id}"),
+            Some(&coord),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    // Unused catalog item -> hard_deleted
+    let (status, del_unused) = h
+        .call_json(
+            "DELETE",
+            &format!("/api/catalogs/post-processes/{unused_id}"),
+            Some(&boss),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(del_unused["action"], "hard_deleted");
+
+    // Verify CatalogUpdated SSE broadcast
+    let mut saw_catalog_updated = false;
+    while let Ok(ev) = rx.try_recv() {
+        if ev.event_type == printwork_server::events::ServerEventType::CatalogUpdated {
+            saw_catalog_updated = true;
+            break;
+        }
+    }
+    assert!(saw_catalog_updated);
+
+    // Create, publish, complete order using pp_used + pp_used2
+    let (_, created) = h
+        .call_json(
+            "POST",
+            "/api/orders",
+            Some(&boss),
+            Some(json!({
+                "customer_name": "Cust Snap",
+                "performer_username": "in01",
+                "received_date": "2026-12-02",
+                "printer_id": pid,
+                "material_id": mid,
+                "width_mm": 1000,
+                "height_mm": 1000,
+                "quantity": 1,
+                "post_process_ids": [used_id, used_id2]
+            })),
+        )
+        .await;
+    let oid = must_some(created["order"]["id"].as_i64(), "oid");
+    let rev = must_some(created["order"]["revision"].as_i64(), "rev");
+    let (_, p2) = h
+        .call_json(
+            "PATCH",
+            &format!("/api/orders/{oid}"),
+            Some(&boss),
+            Some(json!({ "expected_revision": rev, "manual_file_rel_path": "2026/12/snap.tif" })),
+        )
+        .await;
+    let rev2 = must_some(p2["order"]["revision"].as_i64(), "rev2");
+    let (_, p3) = h
+        .call_json(
+            "POST",
+            &format!("/api/orders/{oid}/publish"),
+            Some(&boss),
+            Some(json!({ "expected_revision": rev2 })),
+        )
+        .await;
+    let rev3 = must_some(p3["order"]["revision"].as_i64(), "rev3");
+    let (status, _) = h
+        .call_json(
+            "POST",
+            &format!("/api/orders/{oid}/complete"),
+            Some(&boss),
+            Some(json!({ "expected_revision": rev3 })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+
+    // Finalize monthly report and verify sorted frozen post_process_names
+    let ym = printwork_server::domain::vn_year_month_from_ms(printwork_server::domain::now_ms());
+    let (status, fin) = h
+        .call_json(
+            "POST",
+            &format!("/api/reports/monthly/{ym}/finalize"),
+            Some(&boss),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(
+        fin["items"][0]["post_process_names"],
+        "Alpha Grommet, Zebra Laminate"
+    );
+
+    // Rename catalog item -> no false post-finalize drift, frozen snapshot unchanged
+    let (status, _) = h
+        .call_json(
+            "PATCH",
+            &format!("/api/catalogs/post-processes/{used_id}"),
+            Some(&boss),
+            Some(json!({ "name": "Zebra Renamed" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, rep) = h
+        .call_json(
+            "GET",
+            &format!("/api/reports/monthly?year_month={ym}"),
+            Some(&boss),
+            None,
+        )
+        .await;
+    assert_eq!(rep["reports"][0]["has_post_finalize_changes"], false);
+    assert_eq!(
+        rep["live_items"][0]["post_process_names"],
+        "Alpha Grommet, Zebra Renamed"
+    );
+    let report_id = must_some(fin["report"]["id"].as_i64(), "report id");
+    let conn = must(
+        rusqlite::Connection::open(h._root.path().join("printwork.db")),
+        "open printwork.db",
+    );
+    let frozen_pp: String = must(
+        conn.query_row(
+            "SELECT post_process_names FROM monthly_report_items WHERE report_id = ?1 LIMIT 1",
+            rusqlite::params![report_id],
+            |row| row.get(0),
+        ),
+        "query frozen post_process_names",
+    );
+    assert_eq!(frozen_pp, "Alpha Grommet, Zebra Laminate");
+
+    // Referenced catalog item -> archived (active=false), then restore via PATCH active:true
+    let (status, del_used) = h
+        .call_json(
+            "DELETE",
+            &format!("/api/catalogs/post-processes/{used_id}"),
+            Some(&boss),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(del_used["action"], "archived");
+
+    let (status, restored) = h
+        .call_json(
+            "PATCH",
+            &format!("/api/catalogs/post-processes/{used_id}"),
+            Some(&boss),
+            Some(json!({ "active": true })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(restored["active"], true);
+}

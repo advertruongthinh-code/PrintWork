@@ -39,6 +39,8 @@ pub struct ReportSnapshotItem {
     pub printer_code: String,
     pub printer_name: String,
     pub material_name: String,
+    #[serde(default)]
+    pub post_process_names: String,
     pub width_mm: i64,
     pub height_mm: i64,
     pub quantity: i64,
@@ -174,9 +176,9 @@ impl Db {
                     report_id, order_id, order_code, customer_name,
                     assignee_username, assignee_display_name,
                     performer_username, performer_display_name,
-                    printer_code, printer_name, material_name,
+                    printer_code, printer_name, material_name, post_process_names,
                     width_mm, height_mm, quantity, area_mm2, done_at
-                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
                 params![
                     report_id,
                     item.order_id,
@@ -189,6 +191,7 @@ impl Db {
                     item.printer_code,
                     item.printer_name,
                     item.material_name,
+                    item.post_process_names,
                     item.width_mm,
                     item.height_mm,
                     item.quantity,
@@ -349,6 +352,17 @@ fn query_done_rows_in_range(
                 o.assignee_username, o.assignee_display_name,
                 COALESCE(o.performer_username, ''), COALESCE(o.performer_display_name, ''),
                 COALESCE(p.code, ''), COALESCE(p.name, ''), COALESCE(m.name, ''),
+                COALESCE((
+                    SELECT group_concat(names.name, ', ')
+                    FROM (
+                        SELECT pp.name AS name
+                        FROM order_post_processes opp
+                        JOIN post_processes pp ON pp.id = opp.post_process_id
+                        WHERE opp.order_id = o.id
+                        ORDER BY pp.name ASC
+                        LIMIT -1
+                    ) AS names
+                ), ''),
                 COALESCE(o.width_mm, 0), COALESCE(o.height_mm, 0),
                 COALESCE(o.quantity, 0), COALESCE(o.area_mm2, 0),
                 o.done_at, o.last_network_zone
@@ -363,7 +377,7 @@ fn query_done_rows_in_range(
     )?;
     let rows = stmt
         .query_map(params![start_ms, end_ms], |row| {
-            let zone_str: Option<String> = row.get(15)?;
+            let zone_str: Option<String> = row.get(16)?;
             Ok(ReportSnapshotItem {
                 order_id: row.get(0)?,
                 order_code: row.get(1)?,
@@ -375,11 +389,12 @@ fn query_done_rows_in_range(
                 printer_code: row.get(7)?,
                 printer_name: row.get(8)?,
                 material_name: row.get(9)?,
-                width_mm: row.get(10)?,
-                height_mm: row.get(11)?,
-                quantity: row.get(12)?,
-                area_mm2: row.get(13)?,
-                done_at: row.get(14)?,
+                post_process_names: row.get(10)?,
+                width_mm: row.get(11)?,
+                height_mm: row.get(12)?,
+                quantity: row.get(13)?,
+                area_mm2: row.get(14)?,
+                done_at: row.get(15)?,
                 last_network_zone: zone_str.as_deref().and_then(|s| NetworkZone::parse(s).ok()),
             })
         })?

@@ -40,9 +40,11 @@ const DUPLICATE_BATCH_RECEIPTS_MIGRATION_SQL: &str =
 const NETWORK_ZONE_MIGRATION_SQL: &str = include_str!("../../migrations/0005_network_zone.sql");
 const ROLE_MAPPING_HASH_MIGRATION_SQL: &str =
     include_str!("../../migrations/0006_sessions_role_mapping_hash.sql");
+const EXPECTED_DELIVERY_MIGRATION_SQL: &str =
+    include_str!("../../migrations/0007_expected_delivery_and_catalog_lifecycle.sql");
 
 /// Highest `PRAGMA user_version` set by the migrations in `server/migrations/`.
-pub const LATEST_SCHEMA_VERSION: i64 = 6;
+pub const LATEST_SCHEMA_VERSION: i64 = 7;
 
 #[derive(Debug, Clone)]
 pub struct PendingRecycleEntry {
@@ -114,6 +116,9 @@ impl Db {
         }
         if version < 6 {
             conn.execute_batch(ROLE_MAPPING_HASH_MIGRATION_SQL)?;
+        }
+        if version < 7 {
+            conn.execute_batch(EXPECTED_DELIVERY_MIGRATION_SQL)?;
         }
         let dep_str = deployment_id.to_string();
         let existing: Option<String> = rusqlite::OptionalExtension::optional(conn.query_row(
@@ -762,6 +767,55 @@ mod tests {
             panic!("user_version unreadable");
         };
         assert_eq!(version, LATEST_SCHEMA_VERSION);
+    }
+
+    #[test]
+    fn v6_to_v7_migration_backfills_sorted_post_process_names() {
+        let Ok(raw) = Connection::open_in_memory() else {
+            panic!("raw open failed");
+        };
+        assert!(raw.execute_batch(INITIAL_SCHEMA_SQL).is_ok());
+        assert!(raw.execute_batch(DROPZONE_INBOX_MIGRATION_SQL).is_ok());
+        assert!(raw.execute_batch(DELETION_AUDIT_LOG_MIGRATION_SQL).is_ok());
+        assert!(
+            raw.execute_batch(DUPLICATE_BATCH_RECEIPTS_MIGRATION_SQL)
+                .is_ok()
+        );
+        assert!(raw.execute_batch(NETWORK_ZONE_MIGRATION_SQL).is_ok());
+        assert!(raw.execute_batch(ROLE_MAPPING_HASH_MIGRATION_SQL).is_ok());
+        assert!(
+            raw.execute_batch(
+                "INSERT INTO printers (id, code, name, max_width_mm, active, sort_order, created_at)
+                 VALUES (1, 'P1', 'Printer 1', 3200, 1, 0, 1000);
+                 INSERT INTO materials (id, name, active, sort_order, created_at)
+                 VALUES (1, 'Mat 1', 1, 0, 1000);
+                 INSERT INTO post_processes (id, name, active, sort_order, created_at)
+                 VALUES (10, 'Zebra Cut', 1, 0, 1000), (11, 'Alpha Fold', 1, 1, 1000);
+                 INSERT INTO orders (id, code, assignee_username, assignee_display_name, printer_id, material_id, width_mm, height_mm, quantity, area_mm2, status, done_at, created_at, updated_at)
+                 VALUES (50, 'PW-2026-000050', 'coord', 'Coord', 1, 1, 1000, 1000, 1, 1000000, 'done', 2000, 1000, 2000);
+                 INSERT INTO order_post_processes (order_id, post_process_id) VALUES (50, 10), (50, 11);
+                 INSERT INTO monthly_reports (id, year_month, revision_no, created_by_username, created_by_display_name, total_orders, total_area_mm2, has_post_finalize_changes, created_at)
+                 VALUES (7, '2026-11', 1, 'boss', 'Boss', 1, 1000000, 0, 3000);
+                 INSERT INTO monthly_report_items (report_id, order_id, order_code, customer_name, assignee_username, assignee_display_name, performer_username, performer_display_name, printer_code, printer_name, material_name, width_mm, height_mm, quantity, area_mm2, done_at)
+                 VALUES (7, 50, 'PW-2026-000050', 'Cust', 'coord', 'Coord', 'in01', 'In 01', 'P1', 'Printer 1', 'Mat 1', 1000, 1000, 1, 1000000, 2000);"
+            )
+            .is_ok()
+        );
+
+        let Ok(db) = Db::init_connection(raw) else {
+            panic!("init_connection failed");
+        };
+        let Ok(names) = db.lock().and_then(|conn| {
+            conn.query_row(
+                "SELECT post_process_names FROM monthly_report_items WHERE report_id = 7 AND order_id = 50",
+                [],
+                |row| row.get::<_, String>(0),
+            )
+            .map_err(AppError::from)
+        }) else {
+            panic!("backfilled post_process_names unreadable");
+        };
+        assert_eq!(names, "Alpha Fold, Zebra Cut");
     }
 
     #[test]

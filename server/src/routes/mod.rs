@@ -335,7 +335,8 @@ pub fn build_router(
         )
         .route(
             "/api/catalogs/{kind}/{id}",
-            axum::routing::patch(catalogs::update_catalog_item),
+            axum::routing::patch(catalogs::update_catalog_item)
+                .delete(catalogs::delete_catalog_item),
         )
         .route(
             "/api/admin/settings",

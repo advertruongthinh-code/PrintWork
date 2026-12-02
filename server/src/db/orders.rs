@@ -11,9 +11,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::domain::{
     ActorScope, AreaMm2, AreaUnit, DimUnit, EventType, Mm, MutationOrigin, NetworkZone,
-    OrderStatus, PathSourceType, Quantity, ReasonCode, RelativeSanXuatPath, RoleCode,
-    check_roll_width, is_valid_yyyy_mm_dd, now_ms, validate_reason, vn_year_from_ms,
-    vn_year_month_from_ms,
+    OrderStatus, PathSourceType, Quantity, ReasonCode, ReasonOperation, RelativeSanXuatPath,
+    RoleCode, check_roll_width, deserialize_double_option, is_valid_yyyy_mm_dd, now_ms,
+    validate_expected_delivery, validate_reason, vn_year_from_ms, vn_year_month_from_ms,
 };
 use crate::error::{AppError, ErrorCode};
 
@@ -52,6 +52,8 @@ pub struct DraftInput {
     pub performer_username: Option<String>,
     pub performer_display_name: Option<String>,
     pub received_date: Option<String>,
+    #[serde(default)]
+    pub expected_delivery_at: Option<i64>,
     pub printer_id: Option<i64>,
     pub material_id: Option<i64>,
     pub width_mm: Option<i64>,
@@ -70,6 +72,8 @@ pub struct OrderPatchInput {
     pub performer_username: Option<String>,
     pub performer_display_name: Option<String>,
     pub received_date: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    pub expected_delivery_at: Option<Option<i64>>,
     pub printer_id: Option<i64>,
     pub material_id: Option<i64>,
     pub width_mm: Option<i64>,
@@ -117,6 +121,7 @@ pub struct OrderRecord {
     pub performer_username: Option<String>,
     pub performer_display_name: Option<String>,
     pub received_date: Option<String>,
+    pub expected_delivery_at: Option<i64>,
     pub printer_id: Option<i64>,
     pub printer_code: Option<String>,
     pub printer_name: Option<String>,
@@ -338,6 +343,8 @@ pub struct BatchPatchFieldsInput {
     pub performer_username: Option<String>,
     pub performer_display_name: Option<String>,
     pub received_date: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    pub expected_delivery_at: Option<Option<i64>>,
     pub printer_id: Option<i64>,
     pub material_id: Option<i64>,
     pub post_process_ids: Option<Vec<i64>>,
@@ -682,7 +689,8 @@ impl Db {
                 o.dim_unit, o.area_unit, o.path_source_type, o.dropzone_rel_path,
                 o.pending_dropzone_cleanup_path, o.file_rel_path, o.file_version,
                 o.published_at, o.file_published_at, o.status, o.seen_at, o.done_at,
-                o.deleted_at, o.notes, o.revision, o.created_at, o.updated_at, o.last_network_zone
+                o.deleted_at, o.notes, o.revision, o.created_at, o.updated_at, o.last_network_zone,
+                o.expected_delivery_at
              FROM orders o
              LEFT JOIN printers p ON p.id = o.printer_id
              LEFT JOIN materials m ON m.id = o.material_id
@@ -795,6 +803,7 @@ impl Db {
 
         let (reason_code, reason_text) = validate_reason(
             actor.role_code(),
+            ReasonOperation::EditPublished,
             is_published,
             patch.reason_code,
             patch.reason_text.clone(),
@@ -832,6 +841,15 @@ impl Db {
             }
             None => cur.received_date.clone(),
         };
+        let next_expected_delivery = match patch.expected_delivery_at {
+            Some(v) => v,
+            None => cur.expected_delivery_at,
+        };
+        if let Some(d) = next_received_date.as_deref() {
+            validate_expected_delivery(d, next_expected_delivery)?;
+        } else if let Some(ts) = next_expected_delivery {
+            let _ = crate::domain::vn_date_from_epoch_secs(ts)?;
+        }
         let next_printer_id = patch.printer_id.or(cur.printer_id);
         let next_material_id = patch.material_id.or(cur.material_id);
         let next_width = patch.width_mm.or(cur.width_mm);
@@ -871,6 +889,7 @@ impl Db {
             performer_username: next_performer_user.clone(),
             performer_display_name: next_performer_disp.clone(),
             received_date: next_received_date.clone(),
+            expected_delivery_at: next_expected_delivery,
             printer_id: next_printer_id,
             material_id: next_material_id,
             width_mm: next_width,
@@ -934,17 +953,18 @@ impl Db {
         tx.execute(
             "UPDATE orders SET
                 customer_name = ?1, performer_username = ?2, performer_display_name = ?3,
-                received_date = ?4, printer_id = ?5, material_id = ?6,
-                width_mm = ?7, height_mm = ?8, quantity = ?9, area_mm2 = ?10,
-                dim_unit = ?11, area_unit = ?12, path_source_type = ?13,
-                dropzone_rel_path = ?14, file_rel_path = ?15, seen_at = ?16,
-                notes = ?17, last_network_zone = ?18, revision = revision + 1, updated_at = ?19
-             WHERE id = ?20",
+                received_date = ?4, expected_delivery_at = ?5, printer_id = ?6, material_id = ?7,
+                width_mm = ?8, height_mm = ?9, quantity = ?10, area_mm2 = ?11,
+                dim_unit = ?12, area_unit = ?13, path_source_type = ?14,
+                dropzone_rel_path = ?15, file_rel_path = ?16, seen_at = ?17,
+                notes = ?18, last_network_zone = ?19, revision = revision + 1, updated_at = ?20
+             WHERE id = ?21",
             params![
                 next_customer,
                 next_performer_user,
                 next_performer_disp,
                 next_received_date,
+                next_expected_delivery,
                 next_printer_id,
                 next_material_id,
                 next_width,
@@ -970,6 +990,7 @@ impl Db {
         let before_json = serde_json::json!({
             "customer_name": cur.customer_name,
             "received_date": cur.received_date,
+            "expected_delivery_at": cur.expected_delivery_at,
             "performer_username": cur.performer_username,
             "material_id": cur.material_id,
             "width_mm": cur.width_mm,
@@ -982,6 +1003,7 @@ impl Db {
         let after_json = serde_json::json!({
             "customer_name": next_customer,
             "received_date": next_received_date,
+            "expected_delivery_at": next_expected_delivery,
             "performer_username": next_performer_user,
             "material_id": next_material_id,
             "width_mm": next_width,
@@ -994,6 +1016,7 @@ impl Db {
         let published_data_changed = print_spec_changed
             || next_customer != cur.customer_name
             || next_received_date != cur.received_date
+            || next_expected_delivery != cur.expected_delivery_at
             || next_notes != cur.notes;
         insert_event(
             &tx,
@@ -1174,7 +1197,13 @@ impl Db {
         AppError,
     > {
         let parsed = RelativeSanXuatPath::parse_dropzone(dropzone_rel_path)?;
-        let (rc, rt) = validate_reason(role, true, reason_code, reason_text)?;
+        let (rc, rt) = validate_reason(
+            role,
+            ReasonOperation::ReplaceFile,
+            true,
+            reason_code,
+            reason_text,
+        )?;
         let conn = self.lock()?;
         let cur = load_order_row(&conn, order_id)?;
         check_revision(cur.revision, expected_revision)?;
@@ -1347,6 +1376,7 @@ impl Db {
         }
         let (rc, rt) = validate_reason(
             actor.role_code(),
+            ReasonOperation::ChangePrinter,
             true,
             input.reason_code,
             input.reason_text.clone(),
@@ -1381,6 +1411,7 @@ impl Db {
             performer_username: cur.performer_username.clone(),
             performer_display_name: cur.performer_display_name.clone(),
             received_date: cur.received_date.clone(),
+            expected_delivery_at: cur.expected_delivery_at,
             printer_id: Some(input.printer_id),
             material_id: cur.material_id,
             width_mm: cur.width_mm,
@@ -1614,8 +1645,14 @@ impl Db {
                     "only published pending orders can be completed",
                 ));
             }
-            let required = matches!(actor, ActorScope::Coordinator(_));
-            let (rc, rt) = validate_reason(actor.role_code(), required, reason_code, reason_text)?;
+            let required = actor.is_office();
+            let (rc, rt) = validate_reason(
+                actor.role_code(),
+                ReasonOperation::Complete,
+                required,
+                reason_code,
+                reason_text,
+            )?;
             let now = now_ms();
             tx.execute(
                 "UPDATE orders SET status = 'done', done_at = ?1, last_network_zone = ?2, revision = revision + 1, updated_at = ?1
@@ -1706,8 +1743,14 @@ impl Db {
 
         let now = now_ms();
         if clean {
-            let required = matches!(actor, ActorScope::Coordinator(_));
-            let (rc, rt) = validate_reason(actor.role_code(), required, reason_code, reason_text)?;
+            let required = actor.is_office();
+            let (rc, rt) = validate_reason(
+                actor.role_code(),
+                ReasonOperation::Complete,
+                required,
+                reason_code,
+                reason_text,
+            )?;
             tx.execute(
                 "UPDATE orders SET status = 'done', done_at = ?1, last_network_zone = ?2, revision = revision + 1, updated_at = ?1
                  WHERE id = ?3",
@@ -1802,7 +1845,13 @@ impl Db {
                 "only manager or coordinator can reopen orders",
             ));
         }
-        let (rc, rt) = validate_reason(actor.role_code(), true, reason_code, reason_text)?;
+        let (rc, rt) = validate_reason(
+            actor.role_code(),
+            ReasonOperation::Reopen,
+            true,
+            reason_code,
+            reason_text,
+        )?;
         let mut conn = self.lock()?;
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let cur = load_order_row(&tx, order_id)?;
@@ -1871,7 +1920,13 @@ impl Db {
             ));
         }
         let is_published = cur.published_at.is_some();
-        let (rc, rt) = validate_reason(actor.role_code(), is_published, reason_code, reason_text)?;
+        let (rc, rt) = validate_reason(
+            actor.role_code(),
+            ReasonOperation::Cancel,
+            is_published,
+            reason_code,
+            reason_text,
+        )?;
         let now = now_ms();
         tx.execute(
             "UPDATE orders SET status = 'cancelled', done_at = NULL, last_network_zone = ?1, revision = revision + 1, updated_at = ?2
@@ -1942,7 +1997,13 @@ impl Db {
                 "only manager or coordinator can soft-delete orders",
             ));
         }
-        let (rc, rt) = validate_reason(actor.role_code(), true, reason_code, reason_text)?;
+        let (rc, rt) = validate_reason(
+            actor.role_code(),
+            ReasonOperation::SoftDelete,
+            true,
+            reason_code,
+            reason_text,
+        )?;
         let mut conn = self.lock()?;
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let cur = load_order_row(&tx, order_id)?;
@@ -2390,9 +2451,10 @@ impl Db {
                         ));
                     }
 
-                    let required = matches!(actor, ActorScope::Coordinator(_));
+                    let required = actor.is_office();
                     let (rc, rt) = validate_reason(
                         actor.role_code(),
+                        ReasonOperation::Complete,
                         required,
                         reason_code,
                         reason_text.clone(),
@@ -2552,7 +2614,13 @@ impl Db {
                 "only manager or coordinator can reopen orders",
             ));
         }
-        let (rc, rt) = validate_reason(actor.role_code(), true, reason_code, reason_text)?;
+        let (rc, rt) = validate_reason(
+            actor.role_code(),
+            ReasonOperation::Reopen,
+            true,
+            reason_code,
+            reason_text,
+        )?;
         let mut conn = self.lock()?;
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let mut succeeded = Vec::new();
@@ -2668,6 +2736,7 @@ impl Db {
                 let is_published = cur.published_at.is_some();
                 let (rc, rt) = validate_reason(
                     actor.role_code(),
+                    ReasonOperation::Cancel,
                     is_published,
                     reason_code,
                     reason_text.clone(),
@@ -2884,7 +2953,13 @@ impl Db {
                 "only manager or coordinator can soft-delete orders",
             ));
         }
-        let (rc, rt) = validate_reason(actor.role_code(), true, reason_code, reason_text)?;
+        let (rc, rt) = validate_reason(
+            actor.role_code(),
+            ReasonOperation::SoftDelete,
+            true,
+            reason_code,
+            reason_text,
+        )?;
         let mut conn = self.lock()?;
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let mut succeeded = Vec::new();
@@ -3200,6 +3275,7 @@ impl Db {
                 let is_published = cur.published_at.is_some();
                 let (rc, rt) = validate_reason(
                     actor.role_code(),
+                    ReasonOperation::ChangePrinter,
                     is_published,
                     reason_code,
                     reason_text.clone(),
@@ -3223,6 +3299,7 @@ impl Db {
                     performer_username: cur.performer_username.clone(),
                     performer_display_name: cur.performer_display_name.clone(),
                     received_date: cur.received_date.clone(),
+                    expected_delivery_at: cur.expected_delivery_at,
                     printer_id: Some(printer_id),
                     material_id: cur.material_id,
                     width_mm: cur.width_mm,
@@ -3319,6 +3396,7 @@ impl Db {
             || input.performer_username.is_some()
             || input.performer_display_name.is_some()
             || input.received_date.is_some()
+            || input.expected_delivery_at.is_some()
             || input.printer_id.is_some()
             || input.material_id.is_some()
             || input.post_process_ids.is_some()
@@ -3490,6 +3568,7 @@ impl Db {
                 }
                 let (rc, rt) = validate_reason(
                     actor.role_code(),
+                    ReasonOperation::EditPublished,
                     is_published,
                     input.reason_code,
                     input.reason_text.clone(),
@@ -3537,6 +3616,16 @@ impl Db {
                     None => cur.received_date.clone(),
                 };
 
+                let next_expected_delivery = match input.expected_delivery_at {
+                    Some(v) => v,
+                    None => cur.expected_delivery_at,
+                };
+                if let Some(d) = next_received_date.as_deref() {
+                    validate_expected_delivery(d, next_expected_delivery)?;
+                } else if let Some(ts) = next_expected_delivery {
+                    let _ = crate::domain::vn_date_from_epoch_secs(ts)?;
+                }
+
                 let next_printer_id = input.printer_id.or(cur.printer_id);
                 let next_material_id = input.material_id.or(cur.material_id);
 
@@ -3546,6 +3635,7 @@ impl Db {
                         performer_username: next_performer_user.clone(),
                         performer_display_name: next_performer_disp.clone(),
                         received_date: next_received_date.clone(),
+                        expected_delivery_at: next_expected_delivery,
                         printer_id: next_printer_id,
                         material_id: next_material_id,
                         width_mm: cur.width_mm,
@@ -3639,14 +3729,15 @@ impl Db {
                 tx.execute(
                     "UPDATE orders SET
                         customer_name = ?1, performer_username = ?2, performer_display_name = ?3,
-                        received_date = ?4, printer_id = ?5, material_id = ?6,
-                        seen_at = ?7, notes = ?8, last_network_zone = ?9, revision = revision + 1, updated_at = ?10
-                     WHERE id = ?11",
+                        received_date = ?4, expected_delivery_at = ?5, printer_id = ?6, material_id = ?7,
+                        seen_at = ?8, notes = ?9, last_network_zone = ?10, revision = revision + 1, updated_at = ?11
+                     WHERE id = ?12",
                     params![
                         next_customer,
                         next_performer_user,
                         next_performer_disp,
                         next_received_date,
+                        next_expected_delivery,
                         next_printer_id,
                         next_material_id,
                         next_seen_at,
@@ -3663,6 +3754,7 @@ impl Db {
                 let before_json = serde_json::json!({
                     "customer_name": cur.customer_name,
                     "received_date": cur.received_date,
+                    "expected_delivery_at": cur.expected_delivery_at,
                     "printer_id": cur.printer_id,
                     "performer_username": cur.performer_username,
                     "material_id": cur.material_id,
@@ -3673,6 +3765,7 @@ impl Db {
                 let after_json = serde_json::json!({
                     "customer_name": next_customer,
                     "received_date": next_received_date,
+                    "expected_delivery_at": next_expected_delivery,
                     "printer_id": next_printer_id,
                     "performer_username": next_performer_user,
                     "material_id": next_material_id,
@@ -3992,9 +4085,14 @@ fn validate_draft_specs(conn: &Connection, input: &DraftInput) -> Result<Option<
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        && !is_valid_yyyy_mm_dd(d)
     {
-        return Err(AppError::validation("received_date must be YYYY-MM-DD"));
+        if !is_valid_yyyy_mm_dd(d) {
+            return Err(AppError::validation("received_date must be YYYY-MM-DD"));
+        }
+        validate_expected_delivery(d, input.expected_delivery_at)?;
+    } else if let Some(ts) = input.expected_delivery_at {
+        // Validate timestamp range even before received_date is set on draft.
+        let _ = crate::domain::vn_date_from_epoch_secs(ts)?;
     }
     let width = match input.width_mm {
         Some(v) => {
@@ -4136,15 +4234,15 @@ fn insert_draft_row(
     tx.execute(
         "INSERT INTO orders (
             code, customer_name, assignee_username, assignee_display_name,
-            performer_username, performer_display_name, received_date,
+            performer_username, performer_display_name, received_date, expected_delivery_at,
             printer_id, material_id, width_mm, height_mm, quantity, area_mm2,
             dim_unit, area_unit, path_source_type, dropzone_rel_path, file_rel_path,
             file_version, status, notes, last_network_zone, revision, created_at, updated_at
          ) VALUES (
-            ?1, ?2, ?3, ?4, ?5, ?6, ?7,
-            ?8, ?9, ?10, ?11, ?12, ?13,
-            ?14, ?15, ?16, ?17, ?18,
-            0, 'pending', ?19, ?20, 1, ?21, ?21
+            ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8,
+            ?9, ?10, ?11, ?12, ?13, ?14,
+            ?15, ?16, ?17, ?18, ?19,
+            0, 'pending', ?20, ?21, 1, ?22, ?22
          )",
         params![
             code,
@@ -4154,6 +4252,7 @@ fn insert_draft_row(
             perf_user,
             perf_disp,
             recv_date,
+            input.expected_delivery_at,
             input.printer_id,
             input.material_id,
             input.width_mm,
@@ -4205,6 +4304,7 @@ fn ensure_publish_fields_complete(
         performer_username: order.performer_username.clone(),
         performer_display_name: order.performer_display_name.clone(),
         received_date: order.received_date.clone(),
+        expected_delivery_at: order.expected_delivery_at,
         printer_id: order.printer_id,
         material_id: order.material_id,
         width_mm: order.width_mm,
@@ -4305,7 +4405,8 @@ fn load_order_row_internal(
             o.dim_unit, o.area_unit, o.path_source_type, o.dropzone_rel_path,
             o.pending_dropzone_cleanup_path, o.file_rel_path, o.file_version,
             o.published_at, o.file_published_at, o.status, o.seen_at, o.done_at,
-            o.deleted_at, o.notes, o.revision, o.created_at, o.updated_at, o.last_network_zone
+            o.deleted_at, o.notes, o.revision, o.created_at, o.updated_at, o.last_network_zone,
+            o.expected_delivery_at
          FROM orders o
          LEFT JOIN printers p ON p.id = o.printer_id
          LEFT JOIN materials m ON m.id = o.material_id
@@ -4406,6 +4507,7 @@ fn map_order_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<OrderRecord> {
         performer_username: row.get(5)?,
         performer_display_name: row.get(6)?,
         received_date: row.get(7)?,
+        expected_delivery_at: row.get(35)?,
         printer_id: row.get(8)?,
         printer_code: row.get(9)?,
         printer_name: row.get(10)?,

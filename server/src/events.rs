@@ -24,6 +24,8 @@ pub enum ServerEventType {
     OrderDeleted,
     OrderUrgentAlert,
     SessionRevoked,
+    #[serde(rename = "catalog.updated")]
+    CatalogUpdated,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -114,6 +116,7 @@ pub fn should_deliver(event: &ServerEvent, session_id: i64, scope: &ActorScope) 
         ServerEventType::OrderDeleted => {
             matches!(scope, ActorScope::Manager(_) | ActorScope::Coordinator(_))
         }
+        ServerEventType::CatalogUpdated => true,
         ServerEventType::OrdersChanged | ServerEventType::OrderUrgentAlert => match scope {
             ActorScope::Manager(_) | ActorScope::Coordinator(_) => true,
             ActorScope::Operator(username) => {
@@ -448,6 +451,36 @@ mod tests {
         ));
         assert!(!should_deliver(
             &deleted,
+            3,
+            &ActorScope::Operator("in01".to_string())
+        ));
+
+        let catalog_ev = ServerEvent {
+            event_type: ServerEventType::CatalogUpdated,
+            order_id: None,
+            order_ids: None,
+            event_id: None,
+            target_username: None,
+            old_performer_username: None,
+            session_id: None,
+            file_version: None,
+            alert_kind: None,
+            network_zone: None,
+        };
+        let serialized = serde_json::to_string(&catalog_ev).unwrap_or_default();
+        assert!(serialized.contains(r#""type":"catalog.updated""#));
+        assert!(should_deliver(
+            &catalog_ev,
+            1,
+            &ActorScope::Manager("boss".to_string())
+        ));
+        assert!(should_deliver(
+            &catalog_ev,
+            2,
+            &ActorScope::Coordinator("coord1".to_string())
+        ));
+        assert!(should_deliver(
+            &catalog_ev,
             3,
             &ActorScope::Operator("in01".to_string())
         ));

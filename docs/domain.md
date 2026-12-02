@@ -57,6 +57,14 @@ Lấy `objectSid` trên DS923+ bằng SSH (cần `sudo`, và PATH của SSH khô
 - Phát hành bị chặn khi thiếu đường dẫn, chiều dài, chiều rộng hoặc số lượng; lỗi hiện tại field.
 - Phát hành ghi `published_at`; không có revision, mỗi lệnh chỉ phát hành một lần.
 
+### Hạn giao dự kiến (`expected_delivery_at`)
+
+- Mỗi lệnh có thêm trường tùy chọn `expected_delivery_at`: mốc giao dự kiến, lưu là số nguyên giây Unix (UTC) hoặc `NULL` khi chưa đặt. Cột `orders.expected_delivery_at` có chỉ mục riêng cho các dòng khác `NULL`.
+- Client và server quy đổi thống nhất theo múi giờ `Asia/Ho_Chi_Minh` (UTC+7). Giao diện hiển thị giờ 12h `AM/PM` (`dd/MM/yyyy hh:mm tt`); xuất Excel dùng cùng định dạng, để trống khi `NULL`.
+- Bất biến: ngày theo giờ Việt Nam của `expected_delivery_at` phải lớn hơn hoặc bằng `received_date`. Tạo hoặc sửa vi phạm thì server trả `400 validation_failed`. Sửa `received_date` lùi tới sau hạn giao hiện có (mà không đồng thời sửa hoặc xóa hạn giao) cũng bị `400`.
+- Sửa lệnh (`PATCH`, và sửa loạt): bỏ qua trường nghĩa là giữ nguyên; gửi `null` là xóa hạn giao. Sau phát hành, đổi hạn giao tính là sửa nội dung nên bắt buộc lý do như mọi sửa khác (trừ quản lý).
+- Cảnh báo quá hạn chỉ áp dụng cho lệnh ở trạng thái `pending`; lệnh Hoàn thành hoặc Đã hủy không bị tô quá hạn. Nhân bản lệnh không chép hạn giao.
+
 ## Trạng thái
 
 - Ba trạng thái: Chưa hoàn thành, Hoàn thành, Đã hủy. Nháp là Chưa hoàn thành nhưng chưa có `published_at`, không phải trạng thái riêng.
@@ -94,6 +102,8 @@ Lấy `objectSid` trên DS923+ bằng SSH (cần `sudo`, và PATH của SSH khô
 - Có hai chế độ xem: lịch sử gồm mọi version của lệnh kèm lý do và người sửa; hiện tại chỉ dữ liệu mới nhất.
 - Xuất số liệu thủ công chọn khoảng ngày A đến B, không đổi trạng thái, cũng có hai chế độ xem.
 - Định dạng CSV UTF-8 có BOM và XLSX, mở được bằng LibreOffice.
+- Mỗi dòng báo cáo đã chốt đóng băng thêm `post_process_names`: tên các gia công của lệnh tại thời điểm chốt, sắp theo tên và nối bằng `, ` (rỗng nếu không có). Migration `0007` điền ngược giá trị này cho các dòng cũ từ tên danh mục hiện có.
+- Kiểm tra lệch sau chốt so sánh theo định danh bất biến (máy in, vật liệu, tập gia công, kích thước, số lượng, diện tích), không so tên hiển thị, nên đổi tên danh mục không gây báo lệch giả.
 - PrintWork xuất số liệu, không tính lương. Lương do quản lý tính dựa trên nhiều nguồn.
 
 ## Lý do
@@ -102,6 +112,18 @@ Lấy `objectSid` trên DS923+ bằng SSH (cần `sudo`, và PATH của SSH khô
 - PrintWork có seed mặc định nhà máy; quản lý sản xuất thêm, sửa, ẩn, đổi thứ tự và khôi phục mặc định.
 - Một widget dùng chung: combo, mục "Khác" ở cuối, chọn thì hiện ô nhập tay.
 - Event lưu cả mã và nhãn tại thời điểm dùng, để sửa danh mục sau không làm đổi lịch sử.
+- Kiểm tra phía server cho mọi thao tác có lý do, cả endpoint đơn lẻ và `/api/orders/batch/*` (dùng chung một hàm `validate_reason`):
+  - `manager_override` chỉ dành cho vai trò Quản lý sản xuất; vai trò khác gửi mã này nhận `403 forbidden_role`. Quản lý không gửi mã thì hệ thống tự ghi `manager_override`.
+  - Mã `custom` bắt buộc có `reason_text` với ít nhất 5 ký tự chữ hoặc số sau khi cắt khoảng trắng đầu cuối; chuỗi chỉ gồm dấu câu như `.....` bị `400 validation_failed`.
+  - Mỗi thao tác chỉ nhận nhóm mã của nó (cộng `custom` và `manager_override`): sửa lệnh (`customer_file_updated`, `print_defect_reprint`, `printer_maintenance_switch`, `printer_load_balance`, `data_entry_correction`), thay tệp (`customer_file_updated`, `print_defect_reprint`, `data_entry_correction`), đổi máy in (`printer_maintenance_switch`, `printer_load_balance`, `data_entry_correction`), hoàn thành (`late_completion_cover`, `data_entry_correction`), mở lại (`print_defect_reprint`, `customer_file_updated`, `data_entry_correction`), hủy và xóa lệnh đã hủy (`customer_cancelled`, `duplicate_order`, `data_entry_correction`). Mã sai nhóm trả `400 validation_failed`.
+
+## Danh mục máy in, vật liệu và gia công
+
+- Ba danh mục quan hệ (`printers`, `materials`, `post-processes`) do Quản lý sản xuất duy nhất được xóa hoặc khôi phục (`/api/catalogs/{kind}/{id}`, `kind` là `printers`, `materials` hoặc `post-processes`).
+- Xóa thông minh (`DELETE`, chạy trong một giao dịch `BEGIN IMMEDIATE`): nếu mục chưa được dùng ở `orders`, `printer_materials` hoặc `order_post_processes` thì xóa hẳn và trả `200 {"action":"hard_deleted","id":...}`; nếu đã được dùng thì chỉ đặt `active = 0` (ẩn khỏi lựa chọn mới, lệnh cũ giữ nguyên) và trả `200 {"action":"archived","id":...}`.
+- Khôi phục: `PATCH` với `{"active": true}` đưa mục đã ẩn về trạng thái dùng được.
+- Mỗi lần xóa, ẩn hoặc khôi phục server phát sự kiện SSE `catalog.updated` để client tải lại danh mục.
+- Đổi tên một mục danh mục tự phản ánh trên mọi lệnh chưa chốt (liên kết theo `id`); báo cáo tháng đã chốt giữ tên tại thời điểm chốt.
 
 ## Giao lệnh tới máy xưởng
 
