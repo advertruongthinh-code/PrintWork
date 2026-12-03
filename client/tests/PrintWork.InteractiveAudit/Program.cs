@@ -898,12 +898,12 @@ namespace InteractiveAudit
             AssertTrue(mainTabs is not null, "OfficeMainTabs found");
             if (mainTabs is not null)
             {
-                mainTabs.SelectedIndex = 1;
+                mainTabs.SelectedIndex = 2;
                 WaitMsWithPump(150);
             }
 
             var reportsView = FindVisualChild<ReportsWorkspaceView>(win);
-            AssertTrue(reportsView is not null, "ReportsWorkspaceView loaded in Tab 1");
+            AssertTrue(reportsView is not null, "ReportsWorkspaceView loaded in Tab 2");
             CheckZeroSizedVisibleControls(win, "OfficeShellWindow.Reports");
             SaveWindowPng(win, Path.Combine(outDir, "11-office-reports-light.png"));
 
@@ -951,7 +951,7 @@ namespace InteractiveAudit
             TabControl? mainTabs = FindVisualChildByName<TabControl>(win, "OfficeMainTabs");
             if (mainTabs is not null)
             {
-                mainTabs.SelectedIndex = 2;
+                mainTabs.SelectedIndex = 3;
                 WaitMsWithPump(150);
             }
 
@@ -1021,14 +1021,14 @@ namespace InteractiveAudit
                         win.ConfirmDiscardCompatChanges = (_, _) => false;
                         mainTabs.SelectedIndex = 0;
                         WaitMsWithPump(80);
-                        AssertTrue(mainTabs.SelectedIndex == 2 && vm.Admin.HasUnsavedCompatChanges, "OfficeShellWindow keeps Admin tab when discard is declined");
+                        AssertTrue(mainTabs.SelectedIndex == 3 && vm.Admin.HasUnsavedCompatChanges, "OfficeShellWindow keeps Admin tab when discard is declined");
 
                         win.ConfirmDiscardCompatChanges = (_, _) => true;
                         mainTabs.SelectedIndex = 0;
                         WaitMsWithPump(80);
                         AssertTrue(mainTabs.SelectedIndex == 0 && !vm.Admin.HasUnsavedCompatChanges, "OfficeShellWindow discards compat changes when confirmed");
 
-                        mainTabs.SelectedIndex = 2;
+                        mainTabs.SelectedIndex = 3;
                         WaitMsWithPump(120);
                         compatChoice = vm.Admin.CompatMaterialChoices[0];
                         compatChoice.IsSelected = !compatChoice.IsSelected;
@@ -1076,7 +1076,7 @@ namespace InteractiveAudit
                 TabControl? coordMainTabs = FindVisualChildByName<TabControl>(coordWin, "OfficeMainTabs");
                 if (coordMainTabs is not null)
                 {
-                    coordMainTabs.SelectedIndex = 2;
+                    coordMainTabs.SelectedIndex = 3;
                     WaitMsWithPump(150);
                 }
                 var coordAdminView = FindVisualChild<AdminWorkspaceView>(coordWin);

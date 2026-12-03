@@ -646,9 +646,9 @@
 
     <!-- Button Hierarchy -->
     <Style TargetType="Button">
-        <Setter Property="Background" Value="{DynamicResource ReceiptSurfaceBrush}" />
+        <Setter Property="Background" Value="{DynamicResource ElevatedSurfaceBrush}" />
         <Setter Property="Foreground" Value="{DynamicResource InkPrimaryBrush}" />
-        <Setter Property="BorderBrush" Value="{DynamicResource RuleBorderBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource ControlBorderBrush}" />
         <Setter Property="BorderThickness" Value="1" />
         <Setter Property="Padding" Value="11,5" />
         <Setter Property="MinHeight" Value="30" />
@@ -835,9 +835,9 @@
     </Style>
 
     <Style x:Key="IconToggleButton" TargetType="ToggleButton">
-        <Setter Property="Background" Value="{DynamicResource ReceiptSurfaceBrush}" />
+        <Setter Property="Background" Value="{DynamicResource ElevatedSurfaceBrush}" />
         <Setter Property="Foreground" Value="{DynamicResource InkPrimaryBrush}" />
-        <Setter Property="BorderBrush" Value="{DynamicResource RuleBorderBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource ControlBorderBrush}" />
         <Setter Property="BorderThickness" Value="1" />
         <Setter Property="Width" Value="34" />
         <Setter Property="Height" Value="30" />
@@ -1000,15 +1000,15 @@
         <Setter Property="controls:ExplorerSelectionBehavior.IsEnabled" Value="True" />
         <Setter Property="Background" Value="{DynamicResource ReceiptSurfaceBrush}" />
         <Setter Property="Foreground" Value="{DynamicResource InkPrimaryBrush}" />
-        <Setter Property="BorderBrush" Value="{DynamicResource RuleBorderBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource HairlineBorderBrush}" />
         <Setter Property="BorderThickness" Value="1" />
         <Setter Property="RowBackground" Value="{DynamicResource ReceiptSurfaceBrush}" />
-        <Setter Property="AlternatingRowBackground" Value="{DynamicResource TableZebraRowBgBrush}" />
-        <Setter Property="AlternationCount" Value="2" />
-        <Setter Property="GridLinesVisibility" Value="Horizontal" />
-        <Setter Property="HorizontalGridLinesBrush" Value="{DynamicResource BorderSubtleBrush}" />
-        <Setter Property="VerticalGridLinesBrush" Value="{DynamicResource BorderSubtleBrush}" />
-        <Setter Property="RowHeight" Value="36" />
+        <Setter Property="AlternatingRowBackground" Value="{DynamicResource ReceiptSurfaceBrush}" />
+        <Setter Property="AlternationCount" Value="1" />
+        <Setter Property="GridLinesVisibility" Value="All" />
+        <Setter Property="HorizontalGridLinesBrush" Value="{DynamicResource HairlineBorderBrush}" />
+        <Setter Property="VerticalGridLinesBrush" Value="{DynamicResource HairlineBorderBrush}" />
+        <Setter Property="RowHeight" Value="38" />
         <Setter Property="EnableRowVirtualization" Value="True" />
         <Setter Property="EnableColumnVirtualization" Value="True" />
         <Setter Property="VirtualizingPanel.IsVirtualizing" Value="True" />
@@ -1023,10 +1023,11 @@
 
     <Style TargetType="DataGridColumnHeader">
         <Setter Property="Background" Value="{DynamicResource StubSurfaceBrush}" />
-        <Setter Property="Foreground" Value="{DynamicResource InkMutedBrush}" />
-        <Setter Property="BorderBrush" Value="{DynamicResource RuleBorderBrush}" />
+        <Setter Property="Foreground" Value="{DynamicResource InkSecondaryBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource HairlineBorderBrush}" />
         <Setter Property="BorderThickness" Value="0,0,1,1" />
-        <Setter Property="Padding" Value="10,7" />
+        <Setter Property="Height" Value="34" />
+        <Setter Property="Padding" Value="10,0" />
         <Setter Property="FontSize" Value="12" />
         <Setter Property="FontWeight" Value="SemiBold" />
         <Setter Property="HorizontalContentAlignment" Value="Left" />
@@ -1170,15 +1171,15 @@
             </Setter.Value>
         </Setter>
     </Style>
-    <!-- Theme Pill RadioButton (3-option segmented pill in SettingsDialog) -->
+    <!-- Theme Pill RadioButton (Claude Code Web 1:1 segmented control button) -->
     <Style x:Key="ThemePillRadioButton" TargetType="RadioButton">
         <Setter Property="Background" Value="Transparent" />
-        <Setter Property="Foreground" Value="{DynamicResource InkMutedBrush}" />
+        <Setter Property="Foreground" Value="{DynamicResource InkSecondaryBrush}" />
         <Setter Property="BorderBrush" Value="Transparent" />
         <Setter Property="BorderThickness" Value="1" />
-        <Setter Property="Padding" Value="12,6" />
-        <Setter Property="MinHeight" Value="30" />
-        <Setter Property="FontSize" Value="12.5" />
+        <Setter Property="Padding" Value="10,4" />
+        <Setter Property="MinHeight" Value="26" />
+        <Setter Property="FontSize" Value="12" />
         <Setter Property="Cursor" Value="Hand" />
         <Setter Property="HorizontalContentAlignment" Value="Center" />
         <Setter Property="VerticalContentAlignment" Value="Center" />
@@ -1189,7 +1190,7 @@
                             Background="{TemplateBinding Background}"
                             BorderBrush="{TemplateBinding BorderBrush}"
                             BorderThickness="{TemplateBinding BorderThickness}"
-                            CornerRadius="5"
+                            CornerRadius="4"
                             Padding="{TemplateBinding Padding}">
                         <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
                                           VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
@@ -1201,9 +1202,9 @@
                             <Setter Property="Foreground" Value="{DynamicResource InkPrimaryBrush}" />
                         </Trigger>
                         <Trigger Property="IsChecked" Value="True">
-                            <Setter TargetName="PillBorder" Property="Background" Value="{DynamicResource StampAccentBrush}" />
-                            <Setter TargetName="PillBorder" Property="BorderBrush" Value="{DynamicResource StampAccentBrush}" />
-                            <Setter Property="Foreground" Value="{DynamicResource InverseInkBrush}" />
+                            <Setter TargetName="PillBorder" Property="Background" Value="{DynamicResource ElevatedSurfaceBrush}" />
+                            <Setter TargetName="PillBorder" Property="BorderBrush" Value="{DynamicResource HairlineBorderBrush}" />
+                            <Setter Property="Foreground" Value="{DynamicResource InkPrimaryBrush}" />
                             <Setter Property="FontWeight" Value="SemiBold" />
                         </Trigger>
                         <Trigger Property="IsEnabled" Value="False">
@@ -1607,13 +1608,14 @@
         </Setter>
     </Style>
 
-    <!-- Single-row TabControl/TabItem for Tab 3 Sub-Navigation -->
+    <!-- Claude Code Web 1:1 Top Navigation Tab -->
     <Style x:Key="SubTabItemStyle" TargetType="TabItem">
         <Setter Property="Background" Value="Transparent" />
-        <Setter Property="Foreground" Value="{DynamicResource InkMutedBrush}" />
-        <Setter Property="Height" Value="34" />
-        <Setter Property="Padding" Value="12,4" />
-        <Setter Property="Margin" Value="0,0,4,0" />
+        <Setter Property="Foreground" Value="{DynamicResource InkSecondaryBrush}" />
+        <Setter Property="Height" Value="30" />
+        <Setter Property="Padding" Value="11,0" />
+        <Setter Property="Margin" Value="0,0,2,0" />
+        <Setter Property="FontSize" Value="13" />
         <Setter Property="Cursor" Value="Hand" />
         <Setter Property="Template">
             <Setter.Value>
@@ -1622,7 +1624,8 @@
                         <Border x:Name="SubTabBorder"
                                 Background="{TemplateBinding Background}"
                                 BorderBrush="Transparent"
-                                BorderThickness="0,0,0,2"
+                                BorderThickness="1"
+                                CornerRadius="6"
                                 Padding="{TemplateBinding Padding}">
                             <ContentPresenter x:Name="SubTabHeader"
                                               ContentSource="Header"
@@ -1637,9 +1640,9 @@
                             <Setter TargetName="SubTabHeader" Property="TextElement.Foreground" Value="{DynamicResource InkPrimaryBrush}" />
                         </Trigger>
                         <Trigger Property="IsSelected" Value="True">
-                            <Setter TargetName="SubTabBorder" Property="Background" Value="{DynamicResource SelectedRowBgBrush}" />
-                            <Setter TargetName="SubTabBorder" Property="BorderBrush" Value="{DynamicResource StampAccentBrush}" />
-                            <Setter TargetName="SubTabHeader" Property="TextElement.Foreground" Value="{DynamicResource StampAccentBrush}" />
+                            <Setter TargetName="SubTabBorder" Property="Background" Value="{DynamicResource KanbanCardSurfaceBrush}" />
+                            <Setter TargetName="SubTabBorder" Property="BorderBrush" Value="{DynamicResource HairlineBorderBrush}" />
+                            <Setter TargetName="SubTabHeader" Property="TextElement.Foreground" Value="{DynamicResource InkPrimaryBrush}" />
                             <Setter TargetName="SubTabHeader" Property="TextElement.FontWeight" Value="SemiBold" />
                         </Trigger>
                     </ControlTemplate.Triggers>
@@ -1715,8 +1718,8 @@
         <Setter Property="Focusable" Value="True" />
         <Setter Property="Height" Value="34" />
         <Setter Property="Background" Value="{DynamicResource StubSurfaceBrush}" />
-        <Setter Property="Foreground" Value="{DynamicResource InkMutedBrush}" />
-        <Setter Property="BorderBrush" Value="{DynamicResource RuleBorderBrush}" />
+        <Setter Property="Foreground" Value="{DynamicResource InkSecondaryBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource HairlineBorderBrush}" />
         <Setter Property="BorderThickness" Value="0,0,1,1" />
         <Setter Property="Padding" Value="8,0,4,0" />
         <Setter Property="FontSize" Value="12" />

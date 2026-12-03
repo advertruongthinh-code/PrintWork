@@ -77,6 +77,7 @@ namespace PrintWork.Core.Contracts
         public const string StatusOfflineConflict = "Status_offline_conflict";
 
         public const string TabOrders = "Tab_Orders";
+        public const string TabCalendar = "Tab_Calendar";
         public const string TabReports = "Tab_Reports";
         public const string TabAdmin = "Tab_Admin";
 

@@ -47,39 +47,75 @@
     <Color x:Key="HiddenAlertBannerFg">#F7A192</Color>
     <Color x:Key="HiddenAlertBannerBorder">#8C3B3B</Color>
 
-
-    <!-- PrintWork Claude Code 1:1 design tokens (Section 2.2) -->
-    <Color x:Key="KanbanCardSurface">#232322</Color>
-    <Color x:Key="KanbanCardHeader">#2C2C2A</Color>
-    <Color x:Key="KanbanCardOverdueHeader">#4A1D1B</Color>
-    <Color x:Key="PopoverSurface">#303030</Color>
-    <Color x:Key="SelectionRow">#1D2F45</Color>
-    <Color x:Key="SelectionBadgeInk">#93C5FD</Color>
-    <Color x:Key="InkSecondary">#B8B8B3</Color>
-    <Color x:Key="BrandNavy">#2D5A9E</Color>
-    <Color x:Key="BrandNavyInk">#FFFFFF</Color>
-    <Color x:Key="BrandOrange">#F0803C</Color>
-    <Color x:Key="WordmarkPrimary">#FFFFFF</Color>
-    <Color x:Key="WordmarkAccent">#FFFFFF</Color>
-    <Color x:Key="ResizeAccent">#257DE0</Color>
-    <Color x:Key="StatusReadyBg">#1D3552</Color>
-    <Color x:Key="StatusReadyInk">#8CC2FF</Color>
-    <Color x:Key="StatusSyncBg">#3D2415</Color>
-    <Color x:Key="StatusSyncInk">#F5A673</Color>
-    <Color x:Key="StatusDoneBg">#163829</Color>
-    <Color x:Key="StatusDoneInk">#6EE7B7</Color>
-    <Color x:Key="StatusCancelBg">#441B19</Color>
-    <Color x:Key="StatusCancelInk">#FCA5A5</Color>
-    <Color x:Key="StatusDraftBg">#2A2A28</Color>
-    <Color x:Key="StatusDraftInk">#B8B8B3</Color>
-    <Color x:Key="HeatLevel1">#1B2A3D</Color>
-    <Color x:Key="HeatLevel2">#362B14</Color>
-    <Color x:Key="HeatLevel3">#422514</Color>
-    <Color x:Key="HeatLevel4">#4A1D1B</Color>
-    <Color x:Key="HeatLevel5">#5C1F1D</Color>
-    <Color x:Key="ScrollbarThumb">#6B6B66</Color>
-    <Color x:Key="ScrollbarThumbHover">#9A9A94</Color>
+
+
+    <!-- PrintWork Claude Code 1:1 design tokens (Section 2.2) -->
+
+    <Color x:Key="KanbanCardSurface">#232322</Color>
+
+    <Color x:Key="KanbanCardHeader">#2C2C2A</Color>
+
+    <Color x:Key="KanbanCardOverdueHeader">#4A1D1B</Color>
+
+    <Color x:Key="PopoverSurface">#303030</Color>
+
+    <Color x:Key="SelectionRow">#1D2F45</Color>
+
+    <Color x:Key="SelectionBadgeInk">#93C5FD</Color>
+
+    <Color x:Key="InkSecondary">#B8B8B3</Color>
+
+    <Color x:Key="BrandNavy">#2D5A9E</Color>
+
+    <Color x:Key="BrandNavyInk">#FFFFFF</Color>
+
+    <Color x:Key="BrandOrange">#F0803C</Color>
+
+    <Color x:Key="WordmarkPrimary">#FFFFFF</Color>
+
+    <Color x:Key="WordmarkAccent">#FFFFFF</Color>
+
+    <Color x:Key="ResizeAccent">#257DE0</Color>
+
+    <Color x:Key="StatusReadyBg">#1D3552</Color>
+
+    <Color x:Key="StatusReadyInk">#8CC2FF</Color>
+
+    <Color x:Key="StatusSyncBg">#3D2415</Color>
+
+    <Color x:Key="StatusSyncInk">#F5A673</Color>
+
+    <Color x:Key="StatusDoneBg">#163829</Color>
+
+    <Color x:Key="StatusDoneInk">#6EE7B7</Color>
+
+    <Color x:Key="StatusCancelBg">#441B19</Color>
+
+    <Color x:Key="StatusCancelInk">#FCA5A5</Color>
+
+    <Color x:Key="StatusDraftBg">#2A2A28</Color>
+
+    <Color x:Key="StatusDraftInk">#B8B8B3</Color>
+
+    <Color x:Key="HeatLevel1">#1B2A3D</Color>
+
+    <Color x:Key="HeatLevel2">#362B14</Color>
+
+    <Color x:Key="HeatLevel3">#422514</Color>
+
+    <Color x:Key="HeatLevel4">#4A1D1B</Color>
+
+    <Color x:Key="HeatLevel5">#5C1F1D</Color>
+
+    <Color x:Key="ScrollbarThumb">#6B6B66</Color>
+
+    <Color x:Key="ScrollbarThumbHover">#9A9A94</Color>
+
     <Color x:Key="ScrollbarThumbDrag">#257DE0</Color>
+    <Color x:Key="HairlineBorder">#1AFFFFFF</Color>
+    <Color x:Key="ControlBorder">#2EFFFFFF</Color>
+    <Color x:Key="InputSurface">#0FFFFFFF</Color>
+    <Color x:Key="ElevatedSurface">#222221</Color>
 
     <!-- Semantic Brushes -->
     <SolidColorBrush x:Key="PaperBgBrush" po:Freeze="True" Color="{StaticResource PaperBg}" />
@@ -124,37 +160,73 @@
     <SolidColorBrush x:Key="HiddenAlertBannerBgBrush" po:Freeze="True" Color="{StaticResource HiddenAlertBannerBg}" />
     <SolidColorBrush x:Key="HiddenAlertBannerFgBrush" po:Freeze="True" Color="{StaticResource HiddenAlertBannerFg}" />
     <SolidColorBrush x:Key="HiddenAlertBannerBorderBrush" po:Freeze="True" Color="{StaticResource HiddenAlertBannerBorder}" />
-
-    <!-- PrintWork Claude Code 1:1 frozen brushes (Section 2.2) -->
-    <SolidColorBrush x:Key="KanbanCardSurfaceBrush" po:Freeze="True" Color="{StaticResource KanbanCardSurface}" />
-    <SolidColorBrush x:Key="KanbanCardHeaderBrush" po:Freeze="True" Color="{StaticResource KanbanCardHeader}" />
-    <SolidColorBrush x:Key="KanbanCardOverdueHeaderBrush" po:Freeze="True" Color="{StaticResource KanbanCardOverdueHeader}" />
-    <SolidColorBrush x:Key="PopoverSurfaceBrush" po:Freeze="True" Color="{StaticResource PopoverSurface}" />
-    <SolidColorBrush x:Key="SelectionRowBrush" po:Freeze="True" Color="{StaticResource SelectionRow}" />
-    <SolidColorBrush x:Key="SelectionBadgeInkBrush" po:Freeze="True" Color="{StaticResource SelectionBadgeInk}" />
-    <SolidColorBrush x:Key="InkSecondaryBrush" po:Freeze="True" Color="{StaticResource InkSecondary}" />
-    <SolidColorBrush x:Key="BrandNavyBrush" po:Freeze="True" Color="{StaticResource BrandNavy}" />
-    <SolidColorBrush x:Key="BrandNavyInkBrush" po:Freeze="True" Color="{StaticResource BrandNavyInk}" />
-    <SolidColorBrush x:Key="BrandOrangeBrush" po:Freeze="True" Color="{StaticResource BrandOrange}" />
-    <SolidColorBrush x:Key="WordmarkPrimaryBrush" po:Freeze="True" Color="{StaticResource WordmarkPrimary}" />
-    <SolidColorBrush x:Key="WordmarkAccentBrush" po:Freeze="True" Color="{StaticResource WordmarkAccent}" />
-    <SolidColorBrush x:Key="ResizeAccentBrush" po:Freeze="True" Color="{StaticResource ResizeAccent}" />
-    <SolidColorBrush x:Key="StatusReadyBgBrush" po:Freeze="True" Color="{StaticResource StatusReadyBg}" />
-    <SolidColorBrush x:Key="StatusReadyInkBrush" po:Freeze="True" Color="{StaticResource StatusReadyInk}" />
-    <SolidColorBrush x:Key="StatusSyncBgBrush" po:Freeze="True" Color="{StaticResource StatusSyncBg}" />
-    <SolidColorBrush x:Key="StatusSyncInkBrush" po:Freeze="True" Color="{StaticResource StatusSyncInk}" />
-    <SolidColorBrush x:Key="StatusDoneBgBrush" po:Freeze="True" Color="{StaticResource StatusDoneBg}" />
-    <SolidColorBrush x:Key="StatusDoneInkBrush" po:Freeze="True" Color="{StaticResource StatusDoneInk}" />
-    <SolidColorBrush x:Key="StatusCancelBgBrush" po:Freeze="True" Color="{StaticResource StatusCancelBg}" />
-    <SolidColorBrush x:Key="StatusCancelInkBrush" po:Freeze="True" Color="{StaticResource StatusCancelInk}" />
-    <SolidColorBrush x:Key="StatusDraftBgBrush" po:Freeze="True" Color="{StaticResource StatusDraftBg}" />
-    <SolidColorBrush x:Key="StatusDraftInkBrush" po:Freeze="True" Color="{StaticResource StatusDraftInk}" />
-    <SolidColorBrush x:Key="HeatLevel1Brush" po:Freeze="True" Color="{StaticResource HeatLevel1}" />
-    <SolidColorBrush x:Key="HeatLevel2Brush" po:Freeze="True" Color="{StaticResource HeatLevel2}" />
-    <SolidColorBrush x:Key="HeatLevel3Brush" po:Freeze="True" Color="{StaticResource HeatLevel3}" />
-    <SolidColorBrush x:Key="HeatLevel4Brush" po:Freeze="True" Color="{StaticResource HeatLevel4}" />
-    <SolidColorBrush x:Key="HeatLevel5Brush" po:Freeze="True" Color="{StaticResource HeatLevel5}" />
-    <SolidColorBrush x:Key="ScrollbarThumbBrush" po:Freeze="True" Color="{StaticResource ScrollbarThumb}" />
-    <SolidColorBrush x:Key="ScrollbarThumbHoverBrush" po:Freeze="True" Color="{StaticResource ScrollbarThumbHover}" />
+
+
+    <!-- PrintWork Claude Code 1:1 frozen brushes (Section 2.2) -->
+
+    <SolidColorBrush x:Key="KanbanCardSurfaceBrush" po:Freeze="True" Color="{StaticResource KanbanCardSurface}" />
+
+    <SolidColorBrush x:Key="KanbanCardHeaderBrush" po:Freeze="True" Color="{StaticResource KanbanCardHeader}" />
+
+    <SolidColorBrush x:Key="KanbanCardOverdueHeaderBrush" po:Freeze="True" Color="{StaticResource KanbanCardOverdueHeader}" />
+
+    <SolidColorBrush x:Key="PopoverSurfaceBrush" po:Freeze="True" Color="{StaticResource PopoverSurface}" />
+
+    <SolidColorBrush x:Key="SelectionRowBrush" po:Freeze="True" Color="{StaticResource SelectionRow}" />
+
+    <SolidColorBrush x:Key="SelectionBadgeInkBrush" po:Freeze="True" Color="{StaticResource SelectionBadgeInk}" />
+
+    <SolidColorBrush x:Key="InkSecondaryBrush" po:Freeze="True" Color="{StaticResource InkSecondary}" />
+
+    <SolidColorBrush x:Key="BrandNavyBrush" po:Freeze="True" Color="{StaticResource BrandNavy}" />
+
+    <SolidColorBrush x:Key="BrandNavyInkBrush" po:Freeze="True" Color="{StaticResource BrandNavyInk}" />
+
+    <SolidColorBrush x:Key="BrandOrangeBrush" po:Freeze="True" Color="{StaticResource BrandOrange}" />
+
+    <SolidColorBrush x:Key="WordmarkPrimaryBrush" po:Freeze="True" Color="{StaticResource WordmarkPrimary}" />
+
+    <SolidColorBrush x:Key="WordmarkAccentBrush" po:Freeze="True" Color="{StaticResource WordmarkAccent}" />
+
+    <SolidColorBrush x:Key="ResizeAccentBrush" po:Freeze="True" Color="{StaticResource ResizeAccent}" />
+
+    <SolidColorBrush x:Key="StatusReadyBgBrush" po:Freeze="True" Color="{StaticResource StatusReadyBg}" />
+
+    <SolidColorBrush x:Key="StatusReadyInkBrush" po:Freeze="True" Color="{StaticResource StatusReadyInk}" />
+
+    <SolidColorBrush x:Key="StatusSyncBgBrush" po:Freeze="True" Color="{StaticResource StatusSyncBg}" />
+
+    <SolidColorBrush x:Key="StatusSyncInkBrush" po:Freeze="True" Color="{StaticResource StatusSyncInk}" />
+
+    <SolidColorBrush x:Key="StatusDoneBgBrush" po:Freeze="True" Color="{StaticResource StatusDoneBg}" />
+
+    <SolidColorBrush x:Key="StatusDoneInkBrush" po:Freeze="True" Color="{StaticResource StatusDoneInk}" />
+
+    <SolidColorBrush x:Key="StatusCancelBgBrush" po:Freeze="True" Color="{StaticResource StatusCancelBg}" />
+
+    <SolidColorBrush x:Key="StatusCancelInkBrush" po:Freeze="True" Color="{StaticResource StatusCancelInk}" />
+
+    <SolidColorBrush x:Key="StatusDraftBgBrush" po:Freeze="True" Color="{StaticResource StatusDraftBg}" />
+
+    <SolidColorBrush x:Key="StatusDraftInkBrush" po:Freeze="True" Color="{StaticResource StatusDraftInk}" />
+
+    <SolidColorBrush x:Key="HeatLevel1Brush" po:Freeze="True" Color="{StaticResource HeatLevel1}" />
+
+    <SolidColorBrush x:Key="HeatLevel2Brush" po:Freeze="True" Color="{StaticResource HeatLevel2}" />
+
+    <SolidColorBrush x:Key="HeatLevel3Brush" po:Freeze="True" Color="{StaticResource HeatLevel3}" />
+
+    <SolidColorBrush x:Key="HeatLevel4Brush" po:Freeze="True" Color="{StaticResource HeatLevel4}" />
+
+    <SolidColorBrush x:Key="HeatLevel5Brush" po:Freeze="True" Color="{StaticResource HeatLevel5}" />
+
+    <SolidColorBrush x:Key="ScrollbarThumbBrush" po:Freeze="True" Color="{StaticResource ScrollbarThumb}" />
+
+    <SolidColorBrush x:Key="ScrollbarThumbHoverBrush" po:Freeze="True" Color="{StaticResource ScrollbarThumbHover}" />
+
     <SolidColorBrush x:Key="ScrollbarThumbDragBrush" po:Freeze="True" Color="{StaticResource ScrollbarThumbDrag}" />
+    <SolidColorBrush x:Key="HairlineBorderBrush" po:Freeze="True" Color="{StaticResource HairlineBorder}" />
+    <SolidColorBrush x:Key="ControlBorderBrush" po:Freeze="True" Color="{StaticResource ControlBorder}" />
+    <SolidColorBrush x:Key="InputSurfaceBrush" po:Freeze="True" Color="{StaticResource InputSurface}" />
+    <SolidColorBrush x:Key="ElevatedSurfaceBrush" po:Freeze="True" Color="{StaticResource ElevatedSurface}" />
 </ResourceDictionary>

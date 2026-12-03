@@ -294,18 +294,8 @@ namespace PrintWork.Desktop.Views.Tabs
                 _vm.HiddenCreatedOrderCode);
         }
 
-        private void SyncQuickStatusToggles()
+        private static void SyncQuickStatusToggles()
         {
-            if (_vm is null)
-            {
-                return;
-            }
-            string tag = _vm.QuickStatusFilter;
-            OfficeFilterAllToggle.IsChecked = string.IsNullOrEmpty(tag);
-            OfficeFilterDraftToggle.IsChecked = string.Equals(tag, "draft", StringComparison.Ordinal);
-            OfficeFilterPendingToggle.IsChecked = string.Equals(tag, "pending", StringComparison.Ordinal);
-            OfficeFilterAlertToggle.IsChecked = string.Equals(tag, "alert", StringComparison.Ordinal);
-            OfficeFilterDoneToggle.IsChecked = string.Equals(tag, "done", StringComparison.Ordinal);
         }
 
         private void ApplyPanelVisibility()
@@ -469,17 +459,6 @@ namespace PrintWork.Desktop.Views.Tabs
             {
                 OfficeOrdersGrid.ScrollIntoView(_vm.SelectedOrder);
             }
-        }
-
-        private void OnOfficeQuickStatusClick(object sender, RoutedEventArgs e)
-        {
-            if (_vm is null)
-            {
-                return;
-            }
-            string tag = (sender as FrameworkElement)?.Tag as string ?? string.Empty;
-            _vm.QuickStatusFilter = tag;
-            SyncQuickStatusToggles();
         }
 
         private void OnExportClientFilteredXlsxClick(object sender, RoutedEventArgs e)

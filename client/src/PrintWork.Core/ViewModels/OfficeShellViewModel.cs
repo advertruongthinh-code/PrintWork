@@ -181,8 +181,9 @@ namespace PrintWork.Core.ViewModels
         {
             string key = tabIndex switch
             {
-                1 => LocalizationKeys.TabReports,
-                2 => LocalizationKeys.TabAdmin,
+                1 => LocalizationKeys.TabCalendar,
+                2 => LocalizationKeys.TabReports,
+                3 => LocalizationKeys.TabAdmin,
                 _ => LocalizationKeys.TabOrders,
             };
             if (SetProperty(ref _headerTitleKey, key))

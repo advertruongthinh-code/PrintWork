@@ -92,15 +92,15 @@
 
             <!-- Main Orders Workspace -->
             <DockPanel Margin="0">
-                <!-- Action & Quick Filter Toolbar -->
+                <!-- Action & Quick Filter Toolbar (1:1 Claude Code Web #tb-orders) -->
                 <Border DockPanel.Dock="Top"
                         Height="44"
-                        Background="{DynamicResource PaperBgBrush}"
-                        BorderBrush="{DynamicResource BorderSubtleBrush}"
+                        Background="{DynamicResource ReceiptSurfaceBrush}"
+                        BorderBrush="{DynamicResource HairlineBorderBrush}"
                         BorderThickness="0,0,0,1"
                         Padding="12,0">
                     <DockPanel x:Name="SubbarHost">
-                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                    <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
                         <ToggleButton Style="{StaticResource IconToggleButton}"
                                       IsChecked="{Binding IsDropzoneOpen, Mode=OneWay}"
                                       Click="OnToggleDropzoneClick"
@@ -108,74 +108,75 @@
                                       AllowDrop="True" PreviewDragOver="OnDropzoneDragOver" Drop="OnDropzoneDrop"
                                       ToolTip="{res:Loc Key=Panel_ToggleDropzone}"
                                       AutomationProperties.Name="{res:Loc Key=Panel_ToggleDropzone}"
-                                      Margin="0,0,5,0">
-                            <Grid Width="114" Height="28">
+                                      Margin="0,0,6,0">
+                            <Grid Width="118" Height="28">
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                    <iconPacks:PackIconLucide Kind="Inbox" Width="15" Height="15" Margin="0,0,6,0" />
-                                    <TextBlock Text="{res:Loc Key=Dropzone_ShortTitle}" />
+                                    <iconPacks:PackIconLucide Kind="Inbox" Width="14" Height="14" Margin="0,0,6,0" />
+                                    <TextBlock Text="{res:Loc Key=Dropzone_ShortTitle}" FontSize="12.5" FontWeight="Medium" />
                                 </StackPanel>
                                 <Border HorizontalAlignment="Right"
-                                        VerticalAlignment="Top"
-                                        Margin="0,1,1,0"
-                                        Background="{DynamicResource StampOkBrush}"
-                                        CornerRadius="7"
-                                        Padding="4,0"
-                                        MinWidth="14"
-                                        Height="14"
+                                        VerticalAlignment="Center"
+                                        Background="{DynamicResource InputSurfaceBrush}"
+                                        CornerRadius="9"
+                                        Padding="6,1"
+                                        MinWidth="20"
                                         Visibility="{Binding HasDropzoneReadyFiles, Converter={StaticResource BoolToVis}}">
                                     <TextBlock Text="{Binding DropzoneReadyCount}"
-                                               Foreground="{DynamicResource InverseInkBrush}"
-                                               FontSize="9"
-                                               FontWeight="Bold"
+                                               Foreground="{DynamicResource InkSecondaryBrush}"
+                                               FontSize="11"
+                                               FontWeight="SemiBold"
                                                HorizontalAlignment="Center"
                                                VerticalAlignment="Center"
                                                Typography.NumeralAlignment="Tabular" />
                                 </Border>
                             </Grid>
                         </ToggleButton>
-                        <ToggleButton Style="{StaticResource IconToggleButton}"
-                                      IsChecked="{Binding IsFiltersOpen}"
-                                      Width="36"
-                                      ToolTip="{res:Loc Key=Filter_ServerScopeSection}"
-                                      AutomationProperties.Name="{res:Loc Key=Filter_ServerScopeSection}"
-                                      Margin="0,0,5,0">
-                            <Grid Width="32" Height="28">
-                                <iconPacks:PackIconLucide Kind="SlidersHorizontal" Width="15" Height="15" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                                <Border HorizontalAlignment="Right"
-                                        VerticalAlignment="Top"
-                                        Margin="0,1,1,0"
-                                        Background="{DynamicResource StampAccentBrush}"
-                                        CornerRadius="7"
-                                        Padding="4,0"
-                                        MinWidth="14"
-                                        Height="14"
-                                        Visibility="{Binding HasActiveAdvancedFilters, Converter={StaticResource BoolToVis}}">
-                                    <TextBlock Text="{Binding ActiveAdvancedFilterCount}"
-                                               Foreground="{DynamicResource InverseInkBrush}"
-                                               FontSize="9"
-                                               FontWeight="Bold"
-                                               HorizontalAlignment="Center"
-                                               VerticalAlignment="Center"
-                                               Typography.NumeralAlignment="Tabular" />
-                                </Border>
-                            </Grid>
-                        </ToggleButton>
-                        <ToggleButton Style="{StaticResource IconToggleButton}"
-                                      IsChecked="{Binding IsDetailOpen, Mode=OneWay}"
-                                      Click="OnToggleInspectorClick"
-                                      Width="36"
-                                      ToolTip="{res:Loc Key=Panel_ToggleDetail}"
-                                      AutomationProperties.Name="{res:Loc Key=Panel_ToggleDetail}"
-                                      Margin="0,0,5,0">
-                            <iconPacks:PackIconLucide Kind="PanelRight" Width="15" Height="15" />
-                        </ToggleButton>
+                        <Button Style="{StaticResource PrimaryButton}"
+                                Height="30"
+                                Padding="11,0"
+                                Margin="0,0,6,0"
+                                Click="OnOpenNewRecordClick">
+                            <StackPanel Orientation="Horizontal">
+                                <iconPacks:PackIconLucide Kind="Plus" Width="13" Height="13" Margin="0,0,5,0" VerticalAlignment="Center" />
+                                <TextBlock Text="{res:Loc Key=NewRecord_AddBtn}" FontSize="12.5" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+                        <Button Height="30"
+                                Padding="11,0"
+                                Margin="0,0,6,0"
+                                ToolTip="{res:Loc Key=ExportClient_FilteredBtn}"
+                                AutomationProperties.Name="{res:Loc Key=ExportClient_FilteredBtn}"
+                                Click="OnExportClientFilteredXlsxClick">
+                            <StackPanel Orientation="Horizontal">
+                                <iconPacks:PackIconLucide Kind="Download" Width="14" Height="14" Margin="0,0,6,0" VerticalAlignment="Center" />
+                                <TextBlock Text="{res:Loc Key=ExportClient_FilteredBtn}" FontSize="12.5" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+                        <Button Style="{StaticResource IconButton}"
+                                Width="30" Height="30" MinHeight="30"
+                                ToolTip="{res:Loc Key=ExportClient_ServerDoneBtn}"
+                                AutomationProperties.Name="{res:Loc Key=ExportClient_ServerDoneBtn}"
+                                Click="OnExportServerDoneXlsxClick"
+                                Margin="0,0,4,0">
+                            <iconPacks:PackIconLucide Kind="Server" Width="14" Height="14" Foreground="{DynamicResource InkSecondaryBrush}" />
+                        </Button>
+                        <Button x:Name="OfficeColumnsButton"
+                                Style="{StaticResource IconButton}"
+                                Width="30" Height="30" MinHeight="30"
+                                ToolTip="{res:Loc Key=Btn_Columns}"
+                                AutomationProperties.Name="{res:Loc Key=Btn_Columns}"
+                                Click="OnOfficeColumnsClick"
+                                Margin="0,0,4,0">
+                            <iconPacks:PackIconLucide Kind="Columns3" Width="15" Height="15" Foreground="{DynamicResource InkSecondaryBrush}" />
+                        </Button>
                         <ToggleButton x:Name="TablePresentationBtn"
                                       Style="{StaticResource IconToggleButton}"
-                                      Width="36"
+                                      Width="30" Height="30" MinHeight="30"
+                                      BorderBrush="Transparent"
+                                      Background="Transparent"
                                       ToolTip="{res:Loc Key=Table_PresentationBtn}"
-                                      AutomationProperties.Name="{res:Loc Key=Table_PresentationBtn}"
-                                      Margin="0,0,5,0">
-                            <iconPacks:PackIconLucide Kind="Table2" Width="15" Height="15" />
+                                      AutomationProperties.Name="{res:Loc Key=Table_PresentationBtn}">
+                            <iconPacks:PackIconLucide Kind="Table2" Width="15" Height="15" Foreground="{DynamicResource InkSecondaryBrush}" />
                         </ToggleButton>
                         <Popup x:Name="TablePresentationPopup"
                                IsOpen="{Binding IsChecked, ElementName=TablePresentationBtn, Mode=TwoWay}"
@@ -184,10 +185,10 @@
                                StaysOpen="False"
                                AllowsTransparency="True"
                                PopupAnimation="None">
-                            <Border Background="{DynamicResource ReceiptSurfaceBrush}"
-                                    BorderBrush="{DynamicResource RuleBorderBrush}"
+                            <Border Background="{DynamicResource PopoverSurfaceBrush}"
+                                    BorderBrush="{DynamicResource HairlineBorderBrush}"
                                     BorderThickness="1"
-                                    CornerRadius="8"
+                                    CornerRadius="12"
                                     Padding="12"
                                     MinWidth="220">
                                 <StackPanel>
@@ -211,106 +212,25 @@
                                 </StackPanel>
                             </Border>
                         </Popup>
-                        <Button x:Name="OfficeColumnsButton"
-                                Style="{StaticResource GhostButton}"
-                                Padding="8,4"
-                                MinHeight="28"
-                                ToolTip="{res:Loc Key=Btn_Columns}"
-                                AutomationProperties.Name="{res:Loc Key=Btn_Columns}"
-                                Click="OnOfficeColumnsClick"
-                                Margin="0,0,4,0">
-                            <StackPanel Orientation="Horizontal">
-                                <iconPacks:PackIconLucide Kind="Columns3" Width="13" Height="13" Margin="0,0,4,0" VerticalAlignment="Center" />
-                                <TextBlock Text="{res:Loc Key=Btn_Columns}" VerticalAlignment="Center" />
-                            </StackPanel>
-                        </Button>
-                        <Button Style="{StaticResource IconButton}"
-                                Background="{DynamicResource ReceiptSurfaceBrush}"
-                                BorderBrush="{DynamicResource RuleBorderBrush}"
-                                BorderThickness="1"
-                                ToolTip="{res:Loc Key=ExportClient_FilteredBtn}"
-                                AutomationProperties.Name="{res:Loc Key=ExportClient_FilteredBtn}"
-                                Click="OnExportClientFilteredXlsxClick"
-                                Margin="0,0,4,0">
-                            <iconPacks:PackIconLucide Kind="FileSpreadsheet" Width="15" Height="15" Foreground="{DynamicResource StampOkBrush}" />
-                        </Button>
-                        <Button Style="{StaticResource IconButton}"
-                                Background="{DynamicResource ReceiptSurfaceBrush}"
-                                BorderBrush="{DynamicResource RuleBorderBrush}"
-                                BorderThickness="1"
-                                ToolTip="{res:Loc Key=ExportClient_ServerDoneBtn}"
-                                AutomationProperties.Name="{res:Loc Key=ExportClient_ServerDoneBtn}"
-                                Click="OnExportServerDoneXlsxClick"
-                                Margin="0,0,6,0">
-                            <iconPacks:PackIconLucide Kind="Server" Width="14" Height="14" Foreground="{DynamicResource StampAccentBrush}" />
-                        </Button>
-                        <Button Style="{StaticResource PrimaryButton}"
-                                Padding="10,5"
-                                Click="OnOpenNewRecordClick">
-                            <StackPanel Orientation="Horizontal">
-                                <iconPacks:PackIconLucide Kind="Plus" Width="14" Height="14" Margin="0,0,5,0" VerticalAlignment="Center" />
-                                <TextBlock Text="{res:Loc Key=NewRecord_AddBtn}" VerticalAlignment="Center" />
-                            </StackPanel>
-                        </Button>
                     </StackPanel>
 
-                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <hc:SearchBar x:Name="OfficeQuickSearchBar"
-                                      Width="215"
-                                      Margin="0,0,8,0"
-                                      Text="{Binding ClientQuickSearchText, UpdateSourceTrigger=PropertyChanged}"
-                                      hc:InfoElement.Placeholder="{res:Loc Key=Filter_QuickSearchPlaceholder}" />
-                        <ToggleButton x:Name="OfficeFilterAllToggle"
-                                      Style="{StaticResource QuickChipToggle}"
-                                      IsChecked="True"
-                                      Content="{res:Loc Key=Filter_All}"
-                                      Tag=""
-                                      Click="OnOfficeQuickStatusClick"
-                                      Margin="0,0,4,0" />
-                        <ToggleButton x:Name="OfficeFilterDraftToggle"
-                                      Style="{StaticResource QuickChipToggle}"
-                                      IsChecked="False"
-                                      Tag="draft"
-                                      Click="OnOfficeQuickStatusClick"
-                                      Margin="0,0,4,0">
-                            <StackPanel Orientation="Horizontal">
-                                <Ellipse Width="7" Height="7" Fill="{DynamicResource ChipDraftFgBrush}" Margin="0,0,5,0" VerticalAlignment="Center" />
-                                <TextBlock Text="{res:Loc Key=Status_draft}" VerticalAlignment="Center" />
-                            </StackPanel>
-                        </ToggleButton>
-                        <ToggleButton x:Name="OfficeFilterPendingToggle"
-                                      Style="{StaticResource QuickChipToggle}"
-                                      IsChecked="False"
-                                      Tag="pending"
-                                      Click="OnOfficeQuickStatusClick"
-                                      Margin="0,0,4,0">
-                            <StackPanel Orientation="Horizontal">
-                                <Ellipse Width="7" Height="7" Fill="{DynamicResource StampAccentBrush}" Margin="0,0,5,0" VerticalAlignment="Center" />
-                                <TextBlock Text="{res:Loc Key=Status_pending}" VerticalAlignment="Center" />
-                            </StackPanel>
-                        </ToggleButton>
-                        <ToggleButton x:Name="OfficeFilterAlertToggle"
-                                      Style="{StaticResource QuickChipToggle}"
-                                      IsChecked="False"
-                                      Tag="alert"
-                                      Click="OnOfficeQuickStatusClick"
-                                      Margin="0,0,4,0">
-                            <StackPanel Orientation="Horizontal">
-                                <Ellipse Width="7" Height="7" Fill="{DynamicResource StampAlertBrush}" Margin="0,0,5,0" VerticalAlignment="Center" />
-                                <TextBlock Text="{res:Loc Key=Filter_Alert}" VerticalAlignment="Center" />
-                            </StackPanel>
-                        </ToggleButton>
-                        <ToggleButton x:Name="OfficeFilterDoneToggle"
-                                      Style="{StaticResource QuickChipToggle}"
-                                      IsChecked="False"
-                                      Tag="done"
-                                      Click="OnOfficeQuickStatusClick">
-                            <StackPanel Orientation="Horizontal">
-                                <Ellipse Width="7" Height="7" Fill="{DynamicResource StampOkBrush}" Margin="0,0,5,0" VerticalAlignment="Center" />
-                                <TextBlock Text="{res:Loc Key=Status_done}" VerticalAlignment="Center" />
-                            </StackPanel>
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                        <TextBox x:Name="OfficeQuickSearchBar"
+                                 Style="{StaticResource ClaudeSearchTextBoxStyle}"
+                                 Width="210"
+                                 Margin="0,0,6,0"
+                                 Text="{Binding ClientQuickSearchText, UpdateSourceTrigger=PropertyChanged}"
+                                 Tag="{res:Loc Key=Filter_QuickSearchPlaceholder}" />
+                        <ToggleButton Style="{StaticResource IconToggleButton}"
+                                      IsChecked="{Binding IsDetailOpen, Mode=OneWay}"
+                                      Click="OnToggleInspectorClick"
+                                      Width="30" Height="30" MinHeight="30"
+                                      ToolTip="{res:Loc Key=Panel_ToggleDetail}"
+                                      AutomationProperties.Name="{res:Loc Key=Panel_ToggleDetail}">
+                            <iconPacks:PackIconLucide Kind="PanelRight" Width="15" Height="15" />
                         </ToggleButton>
                     </StackPanel>
+                    <Border />
                     </DockPanel>
                 </Border>
 
@@ -591,12 +511,10 @@
                                         </DataTemplate>
                                     </DataGridTemplateColumn.CellTemplate>
                                 </DataGridTemplateColumn>
-                                <DataGridTemplateColumn views:ColumnLayout.Key="Status" Header="{res:Loc Key=Col_Status}" SortMemberPath="StatusText" ClipboardContentBinding="{Binding StatusText}" Width="98">
+                                <DataGridTemplateColumn views:ColumnLayout.Key="Status" Header="{res:Loc Key=Col_Status}" SortMemberPath="StatusText" ClipboardContentBinding="{Binding StatusText}" Width="116">
                                     <DataGridTemplateColumn.CellTemplate>
                                         <DataTemplate>
-                                            <Border Style="{StaticResource ToneChipBorderStyle}" Tag="{Binding StatusTone}">
-                                                <TextBlock Text="{Binding StatusText}" Style="{StaticResource ToneChipTextStyle}" Tag="{Binding StatusTone}" />
-                                            </Border>
+                                            <ContentControl Style="{StaticResource StatusBadgeStyle}" Tag="{Binding StatusTone}" Content="{Binding StatusText}" />
                                         </DataTemplate>
                                     </DataGridTemplateColumn.CellTemplate>
                                 </DataGridTemplateColumn>
@@ -847,12 +765,8 @@
                                 <StackPanel>
                                     <DockPanel Margin="0,0,0,4">
                                         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                                            <Border Style="{StaticResource ToneChipBorderStyle}" Tag="{Binding StatusTone}" Margin="0,0,5,0">
-                                                <TextBlock Text="{Binding StatusBadgeText}" Style="{StaticResource ToneChipTextStyle}" Tag="{Binding StatusTone}" />
-                                            </Border>
-                                            <Border Background="{DynamicResource StampAccentBrush}" CornerRadius="6" Padding="7,2" VerticalAlignment="Center">
-                                                <TextBlock Text="{Binding FileVersionBadgeText}" Foreground="{DynamicResource InverseInkBrush}" FontSize="11" FontWeight="Bold" />
-                                            </Border>
+                                            <ContentControl Style="{StaticResource StatusBadgeStyle}" Tag="{Binding StatusTone}" Content="{Binding StatusBadgeText}" Margin="0,0,6,0" />
+                                            <TextBlock Text="{Binding FileVersionBadgeText}" Foreground="{DynamicResource InkMutedBrush}" FontSize="11.5" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,4,0" />
                                             <Button Style="{StaticResource IconButton}"
                                                     Width="26"
                                                     Height="26"
@@ -1098,10 +1012,43 @@
                                         </ItemsControl.ItemsPanel>
                                         <ItemsControl.ItemTemplate>
                                             <DataTemplate>
-                                                <CheckBox Content="{Binding Name}"
-                                                          IsChecked="{Binding IsSelected}"
-                                                          IsEnabled="{Binding RelativeSource={RelativeSource AncestorType=Window}, Path=DataContext.Detail.IsOfficeEditable}"
-                                                          Margin="0,0,12,4" />
+                                                <ToggleButton Content="{Binding Name}"
+                                                              IsChecked="{Binding IsSelected}"
+                                                              IsEnabled="{Binding RelativeSource={RelativeSource AncestorType=Window}, Path=DataContext.Detail.IsOfficeEditable}"
+                                                              MinHeight="24"
+                                                              Padding="9,2"
+                                                              FontSize="11.5"
+                                                              Margin="0,0,5,5">
+                                                    <ToggleButton.Style>
+                                                        <Style TargetType="ToggleButton" BasedOn="{StaticResource {x:Type ToggleButton}}">
+                                                            <Setter Property="Background" Value="Transparent" />
+                                                            <Setter Property="Foreground" Value="{DynamicResource InkSecondaryBrush}" />
+                                                            <Setter Property="BorderBrush" Value="{DynamicResource ControlBorderBrush}" />
+                                                            <Setter Property="Template">
+                                                                <Setter.Value>
+                                                                    <ControlTemplate TargetType="ToggleButton">
+                                                                        <Border x:Name="ChipBorder"
+                                                                                Background="{TemplateBinding Background}"
+                                                                                BorderBrush="{TemplateBinding BorderBrush}"
+                                                                                BorderThickness="1"
+                                                                                CornerRadius="12"
+                                                                                Padding="{TemplateBinding Padding}">
+                                                                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                                        </Border>
+                                                                        <ControlTemplate.Triggers>
+                                                                            <Trigger Property="IsChecked" Value="True">
+                                                                                <Setter TargetName="ChipBorder" Property="Background" Value="{DynamicResource SelectionRowBrush}" />
+                                                                                <Setter TargetName="ChipBorder" Property="BorderBrush" Value="{DynamicResource ResizeAccentBrush}" />
+                                                                                <Setter Property="Foreground" Value="{DynamicResource ResizeAccentBrush}" />
+                                                                                <Setter Property="FontWeight" Value="SemiBold" />
+                                                                            </Trigger>
+                                                                        </ControlTemplate.Triggers>
+                                                                    </ControlTemplate>
+                                                                </Setter.Value>
+                                                            </Setter>
+                                                        </Style>
+                                                    </ToggleButton.Style>
+                                                </ToggleButton>
                                             </DataTemplate>
                                         </ItemsControl.ItemTemplate>
                                     </ItemsControl>

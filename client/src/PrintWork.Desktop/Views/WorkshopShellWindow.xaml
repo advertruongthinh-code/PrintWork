@@ -4,6 +4,7 @@
         xmlns:iconPacks="http://metro.mahapps.com/winfx/xaml/iconpacks"
         xmlns:hc="https://handyorg.github.io/handycontrol"
         xmlns:controls="clr-namespace:PrintWork.Desktop.Controls"
+        xmlns:tabs="clr-namespace:PrintWork.Desktop.Views.Tabs"
         xmlns:views="clr-namespace:PrintWork.Desktop.Views"
         xmlns:res="clr-namespace:PrintWork.Desktop.Resources"
         Style="{StaticResource PrintWorkWindowStyle}"
@@ -131,7 +132,13 @@
                             Margin="0,0,8,0">
                         <TextBlock Text="{Binding CurrentActor.DisplayName}" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource InkPrimaryBrush}" />
                     </Border>
-                    <TextBlock Text="{Binding RoleLabel}" FontSize="11.5" Foreground="{DynamicResource InkMutedBrush}" VerticalAlignment="Center" />
+                    <TextBlock Text="{Binding RoleLabel}" FontSize="11.5" Foreground="{DynamicResource InkMutedBrush}" VerticalAlignment="Center" Margin="0,0,12,0" />
+                    <Border Background="{DynamicResource InputSurfaceBrush}" CornerRadius="6" Padding="2" VerticalAlignment="Center">
+                        <StackPanel Orientation="Horizontal">
+                            <RadioButton x:Name="WorkshopNavKanban" Style="{StaticResource ThemePillRadioButton}" GroupName="WorkshopNav" Content="{res:Loc Key=Workshop_Title}" IsChecked="True" Padding="10,3" MinHeight="26" Click="OnWorkshopNavClick" />
+                            <RadioButton x:Name="WorkshopNavCalendar" Style="{StaticResource ThemePillRadioButton}" GroupName="WorkshopNav" Content="{res:Loc Key=Tab_Calendar}" Padding="10,3" MinHeight="26" Click="OnWorkshopNavClick" />
+                        </StackPanel>
+                    </Border>
                 </StackPanel>
             </DockPanel>
         </Border>
@@ -182,7 +189,8 @@
             </DockPanel>
         </Border>
 
-        <DockPanel Margin="12,10">
+        <Grid>
+        <DockPanel x:Name="WorkshopMainContent" Margin="12,10">
             <!-- Compact 4 Shift KPI Cards -->
             <Grid DockPanel.Dock="Top" Margin="0,0,0,8">
                 <Grid.ColumnDefinitions>
@@ -675,5 +683,7 @@
                 </Border>
             </Grid>
         </DockPanel>
+        <tabs:DeliveryCalendarView x:Name="WorkshopCalendarView" Visibility="Collapsed" />
+        </Grid>
     </DockPanel>
 </Window>

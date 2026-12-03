@@ -723,4 +723,17 @@
   <data name="Inspector_Coordination" xml:space="preserve"><value>Tra cứu &amp; Điều phối</value></data>
   <data name="Inspector_DeliveryBeforeReceived" xml:space="preserve"><value>Ngày giao dự kiến phải từ ngày nhận trở đi.</value></data>
   <data name="Inspector_DimensionsExceedPrinter" xml:space="preserve"><value>Cạnh ngắn của tệp vượt quá khổ in tối đa của máy đã chọn.</value></data>
+  <data name="Tab_Calendar" xml:space="preserve"><value>Lịch giao</value></data>
+  <data name="Workshop_Title" xml:space="preserve"><value>Xưởng in</value></data>
+  <data name="Calendar_Today" xml:space="preserve"><value>Hôm nay</value></data>
+  <data name="Calendar_Month" xml:space="preserve"><value>Tháng</value></data>
+  <data name="Calendar_Week" xml:space="preserve"><value>Tuần</value></data>
+  <data name="Calendar_DaySummary" xml:space="preserve"><value>Thống kê ngày</value></data>
+  <data name="Calendar_TotalOrders" xml:space="preserve"><value>Tổng đơn</value></data>
+  <data name="Calendar_UnprintedArea" xml:space="preserve"><value>Chưa in</value></data>
+  <data name="Calendar_ByStatus" xml:space="preserve"><value>Theo trạng thái</value></data>
+  <data name="Calendar_ByPrinter" xml:space="preserve"><value>Theo máy in</value></data>
+  <data name="Calendar_EmptyDay" xml:space="preserve"><value>Không có đơn giao dự kiến trong ngày này.</value></data>
+  <data name="Calendar_PrevPeriod" xml:space="preserve"><value>Kỳ trước</value></data>
+  <data name="Calendar_NextPeriod" xml:space="preserve"><value>Kỳ sau</value></data>
 </root>

@@ -22,6 +22,8 @@ namespace PrintWork.Desktop.Views
         private readonly RouteSelector _routes;
         private readonly App _app;
         private readonly Func<Task> _onLogout;
+        private readonly DeliveryCalendarViewModel _calendarVm = new();
+        private bool _calendarSyncPending;
         private bool _suppressTabGuard;
         private int _lastTabIndex;
         private bool _isClosed;
@@ -49,6 +51,10 @@ namespace PrintWork.Desktop.Views
             OrdersTabView.InitializeServices(configStore, thumbScheduler, thumbImageCache);
             ReportsTabView.InitializeServices(configStore);
             AdminTabView.InitializeServices(configStore);
+            CalendarTabView.BindViewModel(_calendarVm);
+            _calendarVm.OrderSelected += OnCalendarOrderSelected;
+            _vm.Orders.CollectionChanged += (_, _) => ScheduleCalendarSync();
+            _calendarVm.UpdateOrders(_vm.Orders);
 
             _vm.UrgentAlertArrived += OnUrgentAlertArrived;
             _events.ConnectionStateChanged += OnConnectionStateChanged;
@@ -77,7 +83,7 @@ namespace PrintWork.Desktop.Views
             }
 
             int nextIdx = OfficeMainTabs.SelectedIndex;
-            if (_lastTabIndex == 2 && nextIdx != 2 && _vm.Admin.HasUnsavedCompatChanges)
+            if (_lastTabIndex == 3 && nextIdx != 3 && _vm.Admin.HasUnsavedCompatChanges)
             {
                 ILocalizationProvider loc = DesktopLocalizationProvider.Instance;
                 bool confirmed = ConfirmDiscardCompatChanges is not null
@@ -94,7 +100,7 @@ namespace PrintWork.Desktop.Views
                     _suppressTabGuard = true;
                     try
                     {
-                        OfficeMainTabs.SelectedIndex = 2;
+                        OfficeMainTabs.SelectedIndex = 3;
                     }
                     finally
                     {
@@ -105,13 +111,37 @@ namespace PrintWork.Desktop.Views
                 _vm.Admin.RevertCompatChanges();
             }
 
-            if (_lastTabIndex == 2 && nextIdx != 2)
+            if (_lastTabIndex == 3 && nextIdx != 3)
             {
                 _vm.CrossStats.CancelBackgroundWork();
             }
 
             _lastTabIndex = nextIdx;
             _vm.SetActiveWorkspaceTab(nextIdx);
+        }
+
+        private void ScheduleCalendarSync()
+        {
+            if (_calendarSyncPending || _isClosed)
+            {
+                return;
+            }
+            _calendarSyncPending = true;
+            _ = Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, new Action(() =>
+            {
+                _calendarSyncPending = false;
+                if (!_isClosed)
+                {
+                    _calendarVm.UpdateOrders(_vm.Orders);
+                }
+            }));
+        }
+
+        private void OnCalendarOrderSelected(object? sender, OrderRowItem order)
+        {
+            _ = _vm.SelectOrderAsync(order, System.Threading.CancellationToken.None);
+            _vm.IsDetailOpen = true;
+            OfficeMainTabs.SelectedIndex = 0;
         }
 
         private void OnDeploymentMismatch(object? sender, EventArgs e)
@@ -176,6 +206,7 @@ namespace PrintWork.Desktop.Views
             AreaSquareCentimeter.IsChecked = prefs.DisplayAreaUnit == "cm2";
             AreaSquareMeter.IsChecked = prefs.DisplayAreaUnit == "m2";
             _vm.UpdateDisplayUnits(prefs.DisplayDimUnit, prefs.DisplayAreaUnit);
+            _calendarVm.DisplayAreaUnit = prefs.DisplayAreaUnit;
         }
 
         private void OnDisplayUnitClick(object sender, RoutedEventArgs e)
@@ -186,6 +217,7 @@ namespace PrintWork.Desktop.Views
             prefs.DisplayAreaUnit = AreaSquareCentimeter.IsChecked == true ? "cm2" : "m2";
             _configStore.SaveUiPreferences(prefs);
             _vm.UpdateDisplayUnits(prefs.DisplayDimUnit, prefs.DisplayAreaUnit);
+            _calendarVm.DisplayAreaUnit = prefs.DisplayAreaUnit;
         }
 
         private void OnSearchClick(object sender, RoutedEventArgs e) => FocusOrderSearch();
@@ -226,8 +258,8 @@ namespace PrintWork.Desktop.Views
         {
             string screenKey = OfficeMainTabs.SelectedIndex switch
             {
-                1 => "office-reports",
-                2 => "office-admin",
+                2 => "office-reports",
+                3 => "office-admin",
                 _ => "office-orders",
             };
             _app.OpenHelpWindow(this, screenKey, _vm.CurrentActor?.RoleCode);
@@ -314,10 +346,10 @@ namespace PrintWork.Desktop.Views
         {
             switch (OfficeMainTabs.SelectedIndex)
             {
-                case 1:
+                case 2:
                     await _vm.LoadMonthlyReportsAsync();
                     break;
-                case 2:
+                case 3:
                     if (!AdminTabView.IsOnCrossStatsSubTab)
                     {
                         await _vm.Admin.RefreshAllCatalogsAsync();

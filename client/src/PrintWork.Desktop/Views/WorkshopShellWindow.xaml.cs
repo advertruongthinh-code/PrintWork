@@ -35,6 +35,8 @@ namespace PrintWork.Desktop.Views
         private bool _preparingBatchCompletion;
         private bool _isClosed;
         private readonly CancellationTokenSource _workLifetime = new();
+        private readonly DeliveryCalendarViewModel _calendarVm = new();
+        private bool _calendarSyncPending;
 
         public WorkshopShellWindow(
             WorkshopShellViewModel vm,
@@ -70,6 +72,10 @@ namespace PrintWork.Desktop.Views
             WorkshopCardGrid.OpenFileRequested += OnCardOpenFileRequested;
             WorkshopCardGrid.CompleteRequested += OnCardCompleteRequested;
             WorkshopCardGrid.CardStageToggled += OnCardStageToggled;
+            WorkshopCalendarView.BindViewModel(_calendarVm);
+            _calendarVm.OrderSelected += OnCalendarOrderSelected;
+            _vm.Orders.CollectionChanged += (_, _) => ScheduleCalendarSync();
+            _calendarVm.UpdateOrders(_vm.Orders);
 
             _vm.Detail.PropertyChanged += OnDetailPropertyChanged;
             RefreshDetailThumbnail();
@@ -666,6 +672,39 @@ namespace PrintWork.Desktop.Views
             prefs.ThemeMode = next;
             _configStore.SaveUiPreferences(prefs);
             ThemeManager.ApplyTheme(next);
+        }
+
+        private void ScheduleCalendarSync()
+        {
+            if (_calendarSyncPending || _isClosed)
+            {
+                return;
+            }
+            _calendarSyncPending = true;
+            _ = Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, new Action(() =>
+            {
+                _calendarSyncPending = false;
+                if (!_isClosed)
+                {
+                    _calendarVm.UpdateOrders(_vm.Orders);
+                }
+            }));
+        }
+
+        private void OnWorkshopNavClick(object sender, RoutedEventArgs e)
+        {
+            bool showCalendar = WorkshopNavCalendar.IsChecked == true;
+            WorkshopMainContent.Visibility = showCalendar ? Visibility.Collapsed : Visibility.Visible;
+            WorkshopCalendarView.Visibility = showCalendar ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        private void OnCalendarOrderSelected(object? sender, OrderRowItem order)
+        {
+            _ = _vm.SelectOrderAndMarkSeenAsync(order, WorkCancellation);
+            _vm.IsDetailOpen = true;
+            WorkshopNavKanban.IsChecked = true;
+            WorkshopMainContent.Visibility = Visibility.Visible;
+            WorkshopCalendarView.Visibility = Visibility.Collapsed;
         }
 
         private async void OnLogoutClick(object sender, RoutedEventArgs e)

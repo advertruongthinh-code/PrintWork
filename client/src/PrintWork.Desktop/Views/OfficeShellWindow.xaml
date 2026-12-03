@@ -15,14 +15,14 @@
         PreviewKeyDown="OnWindowPreviewKeyDown">
     <Window.Resources>
         <Style x:Key="OfficeToolbarPill" TargetType="RadioButton" BasedOn="{StaticResource ThemePillRadioButton}">
-            <Setter Property="Padding" Value="7,3" />
-            <Setter Property="MinHeight" Value="24" />
+            <Setter Property="Padding" Value="8,3" />
+            <Setter Property="MinHeight" Value="26" />
         </Style>
         <Style x:Key="OfficeToolbarPillGroup" TargetType="Border">
-            <Setter Property="Background" Value="{DynamicResource StubSurfaceBrush}" />
-            <Setter Property="BorderBrush" Value="{DynamicResource RuleBorderBrush}" />
-            <Setter Property="BorderThickness" Value="1" />
-            <Setter Property="CornerRadius" Value="8" />
+            <Setter Property="Background" Value="{DynamicResource InputSurfaceBrush}" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="CornerRadius" Value="6" />
             <Setter Property="Padding" Value="2" />
             <Setter Property="VerticalAlignment" Value="Center" />
         </Style>
@@ -62,7 +62,7 @@
                                 <RowDefinition />
                             </Grid.RowDefinitions>
                             <Border Background="{DynamicResource PaperBgBrush}"
-                                    BorderBrush="{DynamicResource RuleBorderBrush}"
+                                    BorderBrush="{DynamicResource HairlineBorderBrush}"
                                     BorderThickness="0,0,0,1">
                                 <TabPanel IsItemsHost="True" HorizontalAlignment="Left" VerticalAlignment="Center"
                                           Margin="112,0,0,0" KeyboardNavigation.TabIndex="1" />
@@ -87,6 +87,11 @@
                         </StackPanel>
                     </TabItem.Header>
                     <tabs:OrdersWorkspaceView x:Name="OrdersTabView" />
+                </TabItem>
+                <TabItem Style="{StaticResource SubTabItemStyle}"
+                         Header="{res:Loc Key=Tab_Calendar}"
+                         AutomationProperties.Name="{res:Loc Key=Tab_Calendar}">
+                    <tabs:DeliveryCalendarView x:Name="CalendarTabView" />
                 </TabItem>
                 <TabItem Style="{StaticResource SubTabItemStyle}"
                          AutomationProperties.Name="{res:Loc Key=Tab_Reports}">
