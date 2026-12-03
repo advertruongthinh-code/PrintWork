@@ -6,19 +6,29 @@ using System.Globalization;
 using System.Linq;
 using CommunityToolkit.Mvvm.ComponentModel;
 using PrintWork.Core.Contracts;
+using PrintWork.Core.Filtering;
 using PrintWork.Core.Services;
 
 namespace PrintWork.Core.ViewModels
 {
+    public enum OrderInspectorMode
+    {
+        DetailEdit,
+        Create,
+        BatchEdit,
+    }
+
     public sealed class OrderDetailViewModel : ObservableObject
     {
         private readonly ILocalizationProvider _loc;
+        private readonly Func<DateTimeOffset> _clock;
         private OrderDetailResponse? _detail;
+        private OrderInspectorMode _mode;
         private bool _isManager;
         private bool _isOperator;
         private bool _isDirty;
         private bool _suppressDirty;
-        private bool _isRefreshingMaterials;
+        private bool _isRefreshingCatalogs;
 
         private IReadOnlyList<PrinterRecord> _allPrinters = Array.Empty<PrinterRecord>();
         private IReadOnlyList<SimpleCatalogRecord> _allMaterials = Array.Empty<SimpleCatalogRecord>();
@@ -28,24 +38,29 @@ namespace PrintWork.Core.ViewModels
         private string _performerUsername = string.Empty;
         private string _performerDisplayName = string.Empty;
         private string _receivedDate = string.Empty;
+        private long? _expectedDeliveryAt;
         private long? _selectedPrinterId;
         private long? _selectedMaterialId;
         private string _widthInput = string.Empty;
         private string _heightInput = string.Empty;
         private string _dimUnit = "mm";
+        private string? _displayDimUnit;
+        private string _areaUnit = "m2";
         private string _quantityInput = "1";
         private string _notes = string.Empty;
         private string _manualFileRelPath = string.Empty;
         private string _localSmbStatusText = string.Empty;
         private string _localSmbTone = "draft";
 
-        public OrderDetailViewModel(ILocalizationProvider loc)
+        public OrderDetailViewModel(ILocalizationProvider loc, Func<DateTimeOffset>? clock = null)
         {
             _loc = loc;
+            _clock = clock ?? (() => DateTimeOffset.UtcNow);
             _localSmbStatusText = loc.Get(LocalizationKeys.SmbStatusIdle);
             _localSmbTone = "draft";
         }
 
+        public ObservableCollection<PrinterRecord> CompatiblePrinters { get; } = new();
         public ObservableCollection<SimpleCatalogRecord> CompatibleMaterials { get; } = new();
         public ObservableCollection<SelectableIdItem> PostProcessSelections { get; } = new();
         public ObservableCollection<FileVersionDisplayItem> FileVersions { get; } = new();
@@ -55,6 +70,9 @@ namespace PrintWork.Core.ViewModels
         public long? OrderId => _detail?.Order.Id;
         public string OrderCode => _detail?.Order.Code ?? "-";
         public string AssigneeDisplay => _detail?.Order.AssigneeDisplayName ?? "-";
+        public OrderInspectorMode Mode => _mode;
+        public bool IsCreating => Mode == OrderInspectorMode.Create;
+        public bool IsBatchEdit => Mode == OrderInspectorMode.BatchEdit;
 
         public bool IsDirty
         {
@@ -69,11 +87,11 @@ namespace PrintWork.Core.ViewModels
         public bool IsDone => _detail is not null && _detail.Order.Status == "done";
         public bool IsCancelled => _detail is not null && _detail.Order.Status == "cancelled";
 
-        public bool IsOfficeEditable => HasOrder && !_isOperator && IsPending;
-        public bool IsPrinterEditable => IsOfficeEditable && IsDraft;
-        public bool IsManualPathEditable => IsOfficeEditable && IsDraft;
+        public bool IsOfficeEditable => !_isOperator && !IsBatchEdit && (IsCreating || IsPending);
+        public bool IsPrinterEditable => IsOfficeEditable && (IsCreating || IsDraft);
+        public bool IsManualPathEditable => IsPrinterEditable;
 
-        public bool CanSavePatch => IsOfficeEditable;
+        public bool CanSavePatch => HasOrder && IsOfficeEditable;
         public bool CanPublish => HasOrder && !_isOperator && IsPending && IsDraft;
         public bool CanDuplicate => HasOrder && !_isOperator;
         public bool CanReplaceFile => HasOrder && !_isOperator && IsPending && IsPublished;
@@ -204,14 +222,29 @@ namespace PrintWork.Core.ViewModels
             }
         }
 
+        public long? ExpectedDeliveryAt
+        {
+            get => _expectedDeliveryAt;
+            set
+            {
+                if (SetProperty(ref _expectedDeliveryAt, value))
+                {
+                    MarkDirty();
+                    OnPropertyChanged(nameof(IsDeliveryOverdue));
+                }
+            }
+        }
+
+        public bool IsDeliveryOverdue => IsPending && ExpectedDeliveryAt is long seconds && seconds < _clock().ToUnixTimeSeconds();
+
         public long? SelectedPrinterId
         {
             get => _selectedPrinterId;
             set
             {
-                if (SetProperty(ref _selectedPrinterId, value))
+                if (!_isRefreshingCatalogs && SetProperty(ref _selectedPrinterId, value))
                 {
-                    RefreshCompatibleMaterials();
+                    RefreshCompatibleCatalogs();
                     MarkDirty();
                 }
             }
@@ -223,12 +256,13 @@ namespace PrintWork.Core.ViewModels
             set
             {
                 // Ignore transient resets pushed back by WPF TwoWay ComboBox bindings while rebuilding CompatibleMaterials.
-                if (_isRefreshingMaterials)
+                if (_isRefreshingCatalogs)
                 {
                     return;
                 }
                 if (SetProperty(ref _selectedMaterialId, value))
                 {
+                    RefreshCompatibleCatalogs();
                     MarkDirty();
                 }
             }
@@ -322,6 +356,18 @@ namespace PrintWork.Core.ViewModels
             set => SetProperty(ref _localSmbStatusText, value);
         }
 
+        public string AreaUnit
+        {
+            get => _areaUnit;
+            private set
+            {
+                if (SetProperty(ref _areaUnit, value))
+                {
+                    OnPropertyChanged(nameof(AreaPreviewText));
+                }
+            }
+        }
+
         public string AreaPreviewText
         {
             get
@@ -331,13 +377,15 @@ namespace PrintWork.Core.ViewModels
                     !long.TryParse(QuantityInput.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out long q) ||
                     q <= 0)
                 {
-                    return "0.00 m\u00B2";
+                    return AreaUnit == "cm2" ? "0.00 cm\u00B2" : "0.00 m\u00B2";
                 }
 
                 try
                 {
                     long areaMm2 = checked(w * h * q);
-                    return $"{(areaMm2 / 1_000_000.0).ToString("0.00", CultureInfo.InvariantCulture)} m\u00B2";
+                    decimal area = AreaUnit == "cm2" ? areaMm2 / 100m : areaMm2 / 1_000_000m;
+                    string suffix = AreaUnit == "cm2" ? "cm\u00B2" : "m\u00B2";
+                    return area.ToString("0.00", CultureInfo.InvariantCulture) + " " + suffix;
                 }
                 catch (OverflowException)
                 {
@@ -353,6 +401,49 @@ namespace PrintWork.Core.ViewModels
             RaiseStateProperties();
         }
 
+        internal void SetDisplayUnits(string dimUnit, string areaUnit)
+        {
+            _displayDimUnit = dimUnit;
+            string previousUnit = DimUnit;
+            if (SetProperty(ref _dimUnit, dimUnit, nameof(DimUnit)))
+            {
+                ConvertDimensionsBetweenUnits(previousUnit, dimUnit);
+                OnPropertyChanged(nameof(AreaPreviewText));
+            }
+            AreaUnit = areaUnit;
+        }
+
+        internal void BeginCreate()
+        {
+            LoadDetail(null);
+            _suppressDirty = true;
+            try
+            {
+                ReceivedDate = _clock().ToOffset(FilterValueHelper.VietnamOffset).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+                SetMode(OrderInspectorMode.Create);
+            }
+            finally
+            {
+                _suppressDirty = false;
+            }
+        }
+
+        internal void SetBatchEdit(bool enabled)
+        {
+            if (enabled || IsBatchEdit)
+            {
+                SetMode(enabled ? OrderInspectorMode.BatchEdit : OrderInspectorMode.DetailEdit);
+            }
+        }
+
+        private void SetMode(OrderInspectorMode mode)
+        {
+            if (SetProperty(ref _mode, mode, nameof(Mode)))
+            {
+                RaiseStateProperties();
+            }
+        }
+
         public void UpdateCatalogs(
             IReadOnlyList<PrinterRecord> printers,
             IReadOnlyList<SimpleCatalogRecord> materials,
@@ -363,9 +454,9 @@ namespace PrintWork.Core.ViewModels
             _allMaterials = materials;
             _printerMaterialMatrix = printerMaterialMatrix;
 
-            HashSet<long> selectedIds = _detail is null
-                ? new HashSet<long>()
-                : new HashSet<long>(_detail.PostProcessIds);
+            var selectedIds = IsDirty
+                ? new HashSet<long>(PostProcessSelections.Where(p => p.IsSelected).Select(p => p.Id))
+                : new HashSet<long>(_detail?.PostProcessIds ?? Enumerable.Empty<long>());
 
             bool prevSuppress = _suppressDirty;
             _suppressDirty = true;
@@ -391,7 +482,7 @@ namespace PrintWork.Core.ViewModels
                     }
                 }
 
-                RefreshCompatibleMaterials();
+                RefreshCompatibleCatalogs();
             }
             finally
             {
@@ -401,6 +492,10 @@ namespace PrintWork.Core.ViewModels
 
         public void LoadDetail(OrderDetailResponse? detail)
         {
+            if (IsCreating)
+            {
+                SetMode(OrderInspectorMode.DetailEdit);
+            }
             _detail = detail;
             _suppressDirty = true;
             try
@@ -411,14 +506,13 @@ namespace PrintWork.Core.ViewModels
                     PerformerUsername = string.Empty;
                     PerformerDisplayName = string.Empty;
                     ReceivedDate = string.Empty;
+                    ExpectedDeliveryAt = null;
                     _selectedPrinterId = null;
-                    OnPropertyChanged(nameof(SelectedPrinterId));
                     _selectedMaterialId = null;
-                    RefreshCompatibleMaterials();
-                    OnPropertyChanged(nameof(SelectedMaterialId));
+                    RefreshCompatibleCatalogs();
                     WidthInput = string.Empty;
                     HeightInput = string.Empty;
-                    DimUnit = "mm";
+                    DimUnit = _displayDimUnit ?? "mm";
                     QuantityInput = "1";
                     Notes = string.Empty;
                     ManualFileRelPath = string.Empty;
@@ -439,13 +533,12 @@ namespace PrintWork.Core.ViewModels
                 PerformerUsername = o.PerformerUsername ?? string.Empty;
                 PerformerDisplayName = o.PerformerDisplayName ?? string.Empty;
                 ReceivedDate = o.ReceivedDate ?? string.Empty;
-                _dimUnit = string.IsNullOrWhiteSpace(o.DimUnit) ? "mm" : o.DimUnit;
+                ExpectedDeliveryAt = o.ExpectedDeliveryAt;
+                _dimUnit = _displayDimUnit ?? (string.IsNullOrWhiteSpace(o.DimUnit) ? "mm" : o.DimUnit);
                 OnPropertyChanged(nameof(DimUnit));
                 _selectedPrinterId = o.PrinterId;
-                OnPropertyChanged(nameof(SelectedPrinterId));
                 _selectedMaterialId = o.MaterialId;
-                RefreshCompatibleMaterials();
-                OnPropertyChanged(nameof(SelectedMaterialId));
+                RefreshCompatibleCatalogs();
                 WidthInput = ViewModelHelpers.FormatMmInUnit(o.WidthMm, _dimUnit);
                 HeightInput = ViewModelHelpers.FormatMmInUnit(o.HeightMm, _dimUnit);
                 QuantityInput = o.Quantity.HasValue ? o.Quantity.Value.ToString(CultureInfo.InvariantCulture) : "1";
@@ -514,72 +607,161 @@ namespace PrintWork.Core.ViewModels
         public OrderPatchRequest? BuildPatchRequest(string? reasonCode, string? reasonText, out string? validationError)
         {
             validationError = null;
-            if (_detail is null)
+            if (_detail is null || !CanSavePatch)
             {
                 return null;
             }
 
-            long? widthMm = null;
-            if (!string.IsNullOrWhiteSpace(WidthInput))
+            validationError = ValidateEditorInput(out string receivedDate, out long? widthMm, out long? heightMm, out long? qty);
+            if (validationError is not null)
             {
-                if (!ViewModelHelpers.TryParseDimensionToMm(WidthInput, DimUnit, out long w))
-                {
-                    validationError = _loc.Get(LocalizationKeys.MsgInvalidNumber);
-                    return null;
-                }
-                widthMm = w;
+                return null;
             }
 
-            long? heightMm = null;
-            if (!string.IsNullOrWhiteSpace(HeightInput))
-            {
-                if (!ViewModelHelpers.TryParseDimensionToMm(HeightInput, DimUnit, out long h))
-                {
-                    validationError = _loc.Get(LocalizationKeys.MsgInvalidNumber);
-                    return null;
-                }
-                heightMm = h;
-            }
-
-            long? qty = null;
-            if (!string.IsNullOrWhiteSpace(QuantityInput))
-            {
-                if (!long.TryParse(QuantityInput.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out long q) || q <= 0)
-                {
-                    validationError = _loc.Get(LocalizationKeys.MsgInvalidNumber);
-                    return null;
-                }
-                qty = q;
-            }
-
-            // Never send printer_id after publish; Rust enforces ChangePrinter via its dedicated route.
-            long? printerIdToSend = IsPublished ? null : SelectedPrinterId;
-            string? manualPathToSend = IsDraft && !string.IsNullOrWhiteSpace(ManualFileRelPath)
-                ? ManualFileRelPath.Trim()
-                : null;
-
+            bool deliveryChanged = _detail.Order.ExpectedDeliveryAt != ExpectedDeliveryAt;
             return new OrderPatchRequest
             {
                 ExpectedRevision = _detail.Order.Revision,
                 CustomerName = CustomerName.Trim(),
                 PerformerUsername = PerformerUsername.Trim(),
-                PerformerDisplayName = string.IsNullOrWhiteSpace(PerformerDisplayName)
-                    ? PerformerUsername.Trim()
-                    : PerformerDisplayName.Trim(),
-                ReceivedDate = ReceivedDate.Trim(),
-                PrinterId = printerIdToSend,
+                PerformerDisplayName = PerformerDisplay(),
+                ReceivedDate = receivedDate,
+                ExpectedDeliveryAt = deliveryChanged ? ExpectedDeliveryAt : null,
+                ClearExpectedDeliveryAt = deliveryChanged && !ExpectedDeliveryAt.HasValue,
+                PrinterId = IsDraft ? SelectedPrinterId : null,
                 MaterialId = SelectedMaterialId,
                 WidthMm = widthMm,
                 HeightMm = heightMm,
                 Quantity = qty,
                 DimUnit = DimUnit,
-                AreaUnit = "m2",
-                ManualFileRelPath = manualPathToSend,
+                AreaUnit = AreaUnit,
+                ManualFileRelPath = IsDraft && !string.IsNullOrWhiteSpace(ManualFileRelPath) ? ManualFileRelPath.Trim() : null,
                 Notes = Notes.Trim(),
-                PostProcessIds = PostProcessSelections.Where(p => p.IsSelected).Select(p => p.Id).ToList(),
+                PostProcessIds = SelectedPostProcessIds(),
                 ReasonCode = reasonCode,
                 ReasonText = reasonText,
             };
+        }
+
+        public CreateManualOrderRequest? BuildCreateRequest(out string? validationError)
+        {
+            validationError = null;
+            if (!IsCreating || !IsOfficeEditable)
+            {
+                return null;
+            }
+            if (string.IsNullOrWhiteSpace(CustomerName))
+            {
+                validationError = _loc.Get(LocalizationKeys.NewRecordCustomerRequired);
+                return null;
+            }
+
+            validationError = ValidateEditorInput(out string receivedDate, out long? widthMm, out long? heightMm, out long? qty);
+            if (validationError is not null)
+            {
+                return null;
+            }
+
+            return new CreateManualOrderRequest
+            {
+                CustomerName = CustomerName.Trim(),
+                PerformerUsername = PerformerUsername.Trim(),
+                PerformerDisplayName = PerformerDisplay(),
+                ReceivedDate = receivedDate,
+                ExpectedDeliveryAt = ExpectedDeliveryAt,
+                PrinterId = SelectedPrinterId,
+                MaterialId = SelectedMaterialId,
+                WidthMm = widthMm,
+                HeightMm = heightMm,
+                Quantity = qty,
+                DimUnit = DimUnit,
+                AreaUnit = AreaUnit,
+                FileRelPath = string.IsNullOrWhiteSpace(ManualFileRelPath) ? null : ManualFileRelPath.Trim(),
+                Notes = Notes.Trim(),
+                PostProcessIds = SelectedPostProcessIds(),
+            };
+        }
+
+        private string PerformerDisplay()
+            => string.IsNullOrWhiteSpace(PerformerDisplayName) ? PerformerUsername.Trim() : PerformerDisplayName.Trim();
+
+        private List<long> SelectedPostProcessIds()
+            => PostProcessSelections.Where(p => p.IsSelected).Select(p => p.Id).ToList();
+
+        private string? ValidateEditorInput(out string receivedDate, out long? widthMm, out long? heightMm, out long? qty)
+        {
+            receivedDate = ReceivedDate.Trim();
+            widthMm = null;
+            heightMm = null;
+            qty = null;
+            DateTime? receiptDay = null;
+            if (receivedDate.Length != 0)
+            {
+                if (!FilterValueHelper.TryParseVietnamDate(receivedDate, out DateTimeOffset date, out bool hasTime) || hasTime)
+                {
+                    return _loc.Get(LocalizationKeys.NewRecordReceivedDateInvalid);
+                }
+                receiptDay = date.Date;
+                receivedDate = date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            }
+            if (ExpectedDeliveryAt is long seconds)
+            {
+                try
+                {
+                    DateTime deliveryDay = DateTimeOffset.FromUnixTimeSeconds(seconds).ToOffset(FilterValueHelper.VietnamOffset).Date;
+                    if (receiptDay is DateTime receipt && deliveryDay < receipt)
+                    {
+                        return _loc.Get(LocalizationKeys.InspectorDeliveryBeforeReceived);
+                    }
+                }
+                catch (ArgumentException)
+                {
+                    return _loc.Get(LocalizationKeys.NewRecordReceivedDateInvalid);
+                }
+            }
+
+            if (!string.IsNullOrWhiteSpace(WidthInput))
+            {
+                if (!ViewModelHelpers.TryParseDimensionToMm(WidthInput, DimUnit, out long w))
+                {
+                    return _loc.Get(LocalizationKeys.MsgInvalidNumber);
+                }
+                widthMm = w;
+            }
+
+            if (!string.IsNullOrWhiteSpace(HeightInput))
+            {
+                if (!ViewModelHelpers.TryParseDimensionToMm(HeightInput, DimUnit, out long h))
+                {
+                    return _loc.Get(LocalizationKeys.MsgInvalidNumber);
+                }
+                heightMm = h;
+            }
+
+            if (!string.IsNullOrWhiteSpace(QuantityInput))
+            {
+                if (!long.TryParse(QuantityInput.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out long q) || q <= 0)
+                {
+                    return _loc.Get(LocalizationKeys.MsgInvalidNumber);
+                }
+                qty = q;
+            }
+
+            long? printerId = IsPublished ? _detail?.Order.PrinterId : SelectedPrinterId ?? _detail?.Order.PrinterId;
+            long? materialId = SelectedMaterialId ?? _detail?.Order.MaterialId;
+            if (!IsCompatible(printerId, materialId))
+            {
+                return _loc.Get(LocalizationKeys.ErrorKey("material_incompatible"));
+            }
+            PrinterRecord? printer = _allPrinters.FirstOrDefault(item => item.Id == printerId);
+            if (printer is not null && printer.MaxWidthMm > 0 &&
+                (widthMm ?? _detail?.Order.WidthMm) is long width &&
+                (heightMm ?? _detail?.Order.HeightMm) is long height &&
+                Math.Min(width, height) > printer.MaxWidthMm)
+            {
+                return _loc.Get(LocalizationKeys.InspectorDimensionsExceedPrinter);
+            }
+            return null;
         }
 
         private void OnPostProcessSelectionChanged(object? sender, PropertyChangedEventArgs e)
@@ -604,21 +786,23 @@ namespace PrintWork.Core.ViewModels
             }
         }
 
-        private void RefreshCompatibleMaterials()
+        private void RefreshCompatibleCatalogs()
         {
-            long? curMat = _selectedMaterialId;
-            List<long>? compatIds = null;
-            bool hasPrinterMatrix = SelectedPrinterId.HasValue &&
-                _printerMaterialMatrix.TryGetValue(SelectedPrinterId.Value, out compatIds);
-
-            _isRefreshingMaterials = true;
+            _isRefreshingCatalogs = true;
             try
             {
+                CompatiblePrinters.Clear();
+                foreach (PrinterRecord printer in _allPrinters)
+                {
+                    if (printer.Id == SelectedPrinterId || (printer.Active && IsCompatible(printer.Id, SelectedMaterialId)))
+                    {
+                        CompatiblePrinters.Add(printer);
+                    }
+                }
                 CompatibleMaterials.Clear();
                 foreach (SimpleCatalogRecord mat in _allMaterials)
                 {
-                    bool allowed = !hasPrinterMatrix || (compatIds is not null && compatIds.Contains(mat.Id));
-                    if ((mat.Active && allowed) || (_suppressDirty && curMat == mat.Id))
+                    if (mat.Id == SelectedMaterialId || (mat.Active && IsCompatible(SelectedPrinterId, mat.Id)))
                     {
                         CompatibleMaterials.Add(mat);
                     }
@@ -626,19 +810,16 @@ namespace PrintWork.Core.ViewModels
             }
             finally
             {
-                _isRefreshingMaterials = false;
+                _isRefreshingCatalogs = false;
             }
 
-            if (!_suppressDirty && curMat.HasValue && !CompatibleMaterials.Any(m => m.Id == curMat.Value))
-            {
-                _selectedMaterialId = null;
-            }
-            else
-            {
-                _selectedMaterialId = curMat;
-            }
+            OnPropertyChanged(nameof(SelectedPrinterId));
             OnPropertyChanged(nameof(SelectedMaterialId));
         }
+
+        private bool IsCompatible(long? printerId, long? materialId)
+            => printerId is null || materialId is null ||
+                !_printerMaterialMatrix.TryGetValue(printerId.Value, out List<long>? ids) || ids.Contains(materialId.Value);
 
         private void MarkDirty()
         {
@@ -650,6 +831,9 @@ namespace PrintWork.Core.ViewModels
 
         private void RaiseStateProperties()
         {
+            OnPropertyChanged(nameof(IsCreating));
+            OnPropertyChanged(nameof(IsBatchEdit));
+            OnPropertyChanged(nameof(IsDeliveryOverdue));
             OnPropertyChanged(nameof(OrderId));
             OnPropertyChanged(nameof(OrderCode));
             OnPropertyChanged(nameof(AssigneeDisplay));

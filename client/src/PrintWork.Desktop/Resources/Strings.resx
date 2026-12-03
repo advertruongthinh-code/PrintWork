@@ -146,6 +146,10 @@
   <data name="Btn_ExportFilteredXlsx" xml:space="preserve"><value>Xuất Excel bộ lọc hiện tại</value></data>
   <data name="Btn_Settings" xml:space="preserve"><value>Cài đặt</value></data>
   <data name="Btn_Logout" xml:space="preserve"><value>Đăng xuất</value></data>
+  <data name="Office_SwitchRole" xml:space="preserve"><value>Đăng xuất để đổi tài khoản hoặc vai trò</value></data>
+  <data name="Office_TabReports" xml:space="preserve"><value>Báo cáo</value></data>
+  <data name="Office_TabAdmin" xml:space="preserve"><value>Danh mục</value></data>
+  <data name="Office_AreaUnit" xml:space="preserve"><value>Đơn vị diện tích</value></data>
   <data name="Btn_ToggleTheme" xml:space="preserve"><value>Đổi giao diện Sáng / Tối</value></data>
   <data name="Btn_ApplyFilter" xml:space="preserve"><value>Áp dụng</value></data>
   <data name="Btn_NewOrderShort" xml:space="preserve"><value>Lệnh mới</value></data>
@@ -706,4 +710,17 @@
   <data name="Col_FinalizeNetworkZone" xml:space="preserve"><value>Nguồn chốt</value></data>
   <data name="Btn_Columns" xml:space="preserve"><value>Cột</value></data>
   <data name="Col_RequiredForQuickAdd" xml:space="preserve"><value>đang nhập nhanh</value></data>
+  <data name="Report_FinalizeConfirm" xml:space="preserve"><value>Tạo bản chốt mới cho kỳ {0}?</value></data>
+  <data name="Report_ExportLive" xml:space="preserve"><value>Xuất bảng báo cáo</value></data>
+  <data name="Report_ExportLiveHint" xml:space="preserve"><value>Xuất dòng đang chọn hoặc bảng đang lọc sang Excel hoặc CSV.</value></data>
+  <data name="DeliveryPicker_Date" xml:space="preserve"><value>Ngày giao dự kiến</value></data>
+  <data name="DeliveryPicker_Hour" xml:space="preserve"><value>Giờ giao dự kiến</value></data>
+  <data name="DeliveryPicker_Minute" xml:space="preserve"><value>Phút giao dự kiến</value></data>
+  <data name="DeliveryPicker_Period" xml:space="preserve"><value>Buổi giao dự kiến (AM/PM)</value></data>
+  <data name="DeliveryPicker_Clear" xml:space="preserve"><value>Xóa hạn giao</value></data>
+  <data name="Inspector_Delivery" xml:space="preserve"><value>Hạn giao</value></data>
+  <data name="Inspector_Production" xml:space="preserve"><value>Thi công in</value></data>
+  <data name="Inspector_Coordination" xml:space="preserve"><value>Tra cứu &amp; Điều phối</value></data>
+  <data name="Inspector_DeliveryBeforeReceived" xml:space="preserve"><value>Ngày giao dự kiến phải từ ngày nhận trở đi.</value></data>
+  <data name="Inspector_DimensionsExceedPrinter" xml:space="preserve"><value>Cạnh ngắn của tệp vượt quá khổ in tối đa của máy đã chọn.</value></data>
 </root>

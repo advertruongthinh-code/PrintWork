@@ -7,7 +7,12 @@
              xmlns:coreContracts="clr-namespace:PrintWork.Core.Contracts;assembly=PrintWork.Core"
              xmlns:controls="clr-namespace:PrintWork.Desktop.Controls"
              xmlns:views="clr-namespace:PrintWork.Desktop.Views"
-             xmlns:res="clr-namespace:PrintWork.Desktop.Resources">
+             xmlns:res="clr-namespace:PrintWork.Desktop.Resources"
+             PreviewKeyDown="OnWorkspacePreviewKeyDown"
+             PreviewMouseDown="OnWorkspacePreviewMouseDown">
+    <UserControl.Resources>
+        <ResourceDictionary Source="/PrintWork.Desktop;component/Controls/OrderInspectorView.xaml" />
+    </UserControl.Resources>
     <hc:DrawerContainer>
         <Grid>
             <!-- Slide-out Full History Drawer -->
@@ -86,85 +91,29 @@
             </hc:Drawer>
 
             <!-- Main Orders Workspace -->
-            <DockPanel Margin="12,10">
-                <!-- Locked 4-Card KPI Strip -->
-                <Grid DockPanel.Dock="Top" Margin="0,0,0,8">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="8" />
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="8" />
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="8" />
-                        <ColumnDefinition Width="*" />
-                    </Grid.ColumnDefinitions>
-
-                    <Border Grid.Column="0" Style="{StaticResource KpiCardBorder}">
-                        <DockPanel>
-                            <iconPacks:PackIconLucide DockPanel.Dock="Right" Kind="Layers" Width="16" Height="16" Foreground="{DynamicResource InkMutedBrush}" VerticalAlignment="Center" />
-                            <StackPanel>
-                                <TextBlock Text="{res:Loc Key=Kpi_TotalOrdersShort}" Style="{StaticResource KpiLabelText}" />
-                                <TextBlock Text="{Binding KpiTotalOrders}" Style="{StaticResource KpiValueText}" />
-                            </StackPanel>
-                        </DockPanel>
-                    </Border>
-
-                    <Border Grid.Column="2" Style="{StaticResource KpiCardBorder}">
-                        <DockPanel>
-                            <iconPacks:PackIconLucide DockPanel.Dock="Right" Kind="Clock" Width="16" Height="16" Foreground="{DynamicResource StampAccentBrush}" VerticalAlignment="Center" />
-                            <StackPanel>
-                                <TextBlock Text="{res:Loc Key=Kpi_PendingShort}" Style="{StaticResource KpiLabelText}" />
-                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                    <TextBlock Text="{Binding KpiPendingOrders}" Style="{StaticResource KpiValueText}" Foreground="{DynamicResource StampAccentBrush}" Margin="0,0,8,0" />
-                                    <Border Style="{StaticResource ToneChipBorderStyle}"
-                                            Tag="conflict"
-                                            Visibility="{Binding HasAlertOrders, Converter={StaticResource BoolToVis}}">
-                                        <TextBlock Style="{StaticResource ToneChipTextStyle}" Tag="conflict">
-                                            <Run Text="{res:Loc Key=Kpi_AlertShort}" />
-                                            <Run Text=": " />
-                                            <Run Text="{Binding KpiAlertOrders, Mode=OneWay}" />
-                                        </TextBlock>
-                                    </Border>
-                                </StackPanel>
-                            </StackPanel>
-                        </DockPanel>
-                    </Border>
-
-                    <Border Grid.Column="4" Style="{StaticResource KpiCardBorder}">
-                        <DockPanel>
-                            <iconPacks:PackIconLucide DockPanel.Dock="Right" Kind="CircleCheck" Width="16" Height="16" Foreground="{DynamicResource StampOkBrush}" VerticalAlignment="Center" />
-                            <StackPanel>
-                                <TextBlock Text="{res:Loc Key=Status_done}" Style="{StaticResource KpiLabelText}" />
-                                <TextBlock Text="{Binding KpiDoneOrders}" Style="{StaticResource KpiValueText}" Foreground="{DynamicResource StampOkBrush}" />
-                            </StackPanel>
-                        </DockPanel>
-                    </Border>
-
-                    <Border Grid.Column="6" Style="{StaticResource KpiCardBorder}">
-                        <DockPanel>
-                            <iconPacks:PackIconLucide DockPanel.Dock="Right" Kind="Maximize2" Width="16" Height="16" Foreground="{DynamicResource StampAccentBrush}" VerticalAlignment="Center" />
-                            <StackPanel>
-                                <TextBlock Text="{res:Loc Key=Kpi_TotalAreaShort}" Style="{StaticResource KpiLabelText}" />
-                                <TextBlock Style="{StaticResource KpiValueText}" Foreground="{DynamicResource StampAccentBrush}">
-                                    <Run Text="{Binding KpiTotalAreaM2Text, Mode=OneWay}" />
-                                    <Run Text=" m²" FontSize="12" FontWeight="SemiBold" />
-                                </TextBlock>
-                            </StackPanel>
-                        </DockPanel>
-                    </Border>
-                </Grid>
-
+            <DockPanel Margin="0">
                 <!-- Action & Quick Filter Toolbar -->
-                <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+                <Border DockPanel.Dock="Top"
+                        Height="44"
+                        Background="{DynamicResource PaperBgBrush}"
+                        BorderBrush="{DynamicResource BorderSubtleBrush}"
+                        BorderThickness="0,0,0,1"
+                        Padding="12,0">
+                    <DockPanel x:Name="SubbarHost">
                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
                         <ToggleButton Style="{StaticResource IconToggleButton}"
-                                      IsChecked="{Binding IsDropzoneOpen}"
-                                      Width="36"
+                                      IsChecked="{Binding IsDropzoneOpen, Mode=OneWay}"
+                                      Click="OnToggleDropzoneClick"
+                                      Width="136" Height="30"
+                                      AllowDrop="True" PreviewDragOver="OnDropzoneDragOver" Drop="OnDropzoneDrop"
                                       ToolTip="{res:Loc Key=Panel_ToggleDropzone}"
                                       AutomationProperties.Name="{res:Loc Key=Panel_ToggleDropzone}"
                                       Margin="0,0,5,0">
-                            <Grid Width="32" Height="28">
-                                <iconPacks:PackIconLucide Kind="Inbox" Width="15" Height="15" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            <Grid Width="114" Height="28">
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <iconPacks:PackIconLucide Kind="Inbox" Width="15" Height="15" Margin="0,0,6,0" />
+                                    <TextBlock Text="{res:Loc Key=Dropzone_ShortTitle}" />
+                                </StackPanel>
                                 <Border HorizontalAlignment="Right"
                                         VerticalAlignment="Top"
                                         Margin="0,1,1,0"
@@ -212,7 +161,8 @@
                             </Grid>
                         </ToggleButton>
                         <ToggleButton Style="{StaticResource IconToggleButton}"
-                                      IsChecked="{Binding IsDetailOpen}"
+                                      IsChecked="{Binding IsDetailOpen, Mode=OneWay}"
+                                      Click="OnToggleInspectorClick"
                                       Width="36"
                                       ToolTip="{res:Loc Key=Panel_ToggleDetail}"
                                       AutomationProperties.Name="{res:Loc Key=Panel_ToggleDetail}"
@@ -361,7 +311,8 @@
                             </StackPanel>
                         </ToggleButton>
                     </StackPanel>
-                </DockPanel>
+                    </DockPanel>
+                </Border>
 
                 <!-- Uncertain Duplicate Reconciliation Banner -->
                 <Border DockPanel.Dock="Top"
@@ -400,131 +351,6 @@
                             </DataTemplate>
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>
-                </Border>
-
-                <!-- Wave 5 Batch Action Bar (6 Groups) -->
-                <Border x:Name="OfficeBatchActionBar"
-                        DockPanel.Dock="Top"
-                        Style="{StaticResource NotionCardBorder}"
-                        Background="{DynamicResource StubSurfaceBrush}"
-                        Padding="10,6"
-                        Margin="0,0,0,8"
-                        Visibility="{Binding HasStagedSelections, Converter={StaticResource BoolToVis}}">
-                    <DockPanel LastChildFill="True">
-                        <Button DockPanel.Dock="Right"
-                                Style="{StaticResource GhostButton}"
-                                Padding="8,3"
-                                MinHeight="28"
-                                Content="{res:Loc Key=Batch_ClearAll}"
-                                Click="OnBatchClearSelectionClick"
-                                Margin="8,0,0,0"
-                                VerticalAlignment="Center" />
-
-                        <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
-                            <Border Background="{DynamicResource SelectedRowBgBrush}"
-                                    BorderBrush="{DynamicResource StampAccentBrush}"
-                                    BorderThickness="1"
-                                    CornerRadius="4"
-                                    Padding="8,3"
-                                    Margin="0,2,8,2"
-                                    VerticalAlignment="Center">
-                                <TextBlock x:Name="OfficeStagedSummaryText"
-                                           FontWeight="SemiBold"
-                                           FontSize="12"
-                                           Foreground="{DynamicResource StampAccentBrush}"
-                                           VerticalAlignment="Center" />
-                            </Border>
-
-                            <!-- Group 1: Publish -->
-                            <Button Style="{StaticResource PrimaryButton}"
-                                    Padding="9,3"
-                                    MinHeight="28"
-                                    Margin="0,2,6,2"
-                                    Click="OnBatchPublishClick">
-                                <StackPanel Orientation="Horizontal">
-                                    <iconPacks:PackIconLucide Kind="Send" Width="13" Height="13" Margin="0,0,5,0" VerticalAlignment="Center" />
-                                    <TextBlock Text="{res:Loc Key=Batch_Publish}" VerticalAlignment="Center" />
-                                </StackPanel>
-                            </Button>
-
-                            <!-- Group 2: Assign Performer -->
-                            <Button Padding="9,3"
-                                    MinHeight="28"
-                                    Margin="0,2,6,2"
-                                    Click="OnBatchAssignPerformerClick">
-                                <StackPanel Orientation="Horizontal">
-                                    <iconPacks:PackIconLucide Kind="UserCheck" Width="13" Height="13" Margin="0,0,5,0" VerticalAlignment="Center" />
-                                    <TextBlock Text="{res:Loc Key=Batch_AssignPerformer}" VerticalAlignment="Center" />
-                                </StackPanel>
-                            </Button>
-
-                            <!-- Group 3: Bulk Edit -->
-                            <Button x:Name="BatchEditMenuButton"
-                                    Padding="9,3"
-                                    MinHeight="28"
-                                    Margin="0,2,6,2"
-                                    Click="OnOpenButtonContextMenuClick">
-                                <Button.ContextMenu>
-                                    <ContextMenu>
-                                        <MenuItem Header="{res:Loc Key=Batch_FillDrafts}" Click="OnBatchFillDraftsClick" />
-                                        <MenuItem Header="{res:Loc Key=Batch_ChangePrinter}" Click="OnBatchChangePrinterClick" />
-                                        <MenuItem Header="{res:Loc Key=Batch_EditCustomer}" Click="OnBatchEditCustomerClick" />
-                                        <MenuItem Header="{res:Loc Key=Batch_EditReceivedDate}" Click="OnBatchEditReceivedDateClick" />
-                                        <MenuItem Header="{res:Loc Key=Batch_EditMaterialPostProcess}" Click="OnBatchEditMaterialPostProcessClick" />
-                                        <MenuItem Header="{res:Loc Key=Batch_EditNotes}" Click="OnBatchEditNotesClick" />
-                                    </ContextMenu>
-                                </Button.ContextMenu>
-                                <StackPanel Orientation="Horizontal">
-                                    <iconPacks:PackIconLucide Kind="Pencil" Width="13" Height="13" Margin="0,0,5,0" VerticalAlignment="Center" />
-                                    <TextBlock Text="{res:Loc Key=Batch_EditMenu}" VerticalAlignment="Center" />
-                                    <iconPacks:PackIconLucide Kind="ChevronDown" Width="12" Height="12" Margin="4,0,0,0" VerticalAlignment="Center" />
-                                </StackPanel>
-                            </Button>
-
-                            <!-- Group 4: Utilities -->
-                            <Button x:Name="BatchUtilitiesMenuButton"
-                                    Padding="9,3"
-                                    MinHeight="28"
-                                    Margin="0,2,6,2"
-                                    Click="OnOpenButtonContextMenuClick">
-                                <Button.ContextMenu>
-                                    <ContextMenu>
-                                        <MenuItem Header="{res:Loc Key=Batch_Duplicate}" Click="OnBatchDuplicateClick" />
-                                        <MenuItem Header="{res:Loc Key=Batch_ExportSelected}" Click="OnBatchExportXlsxClick" />
-                                        <MenuItem Header="{res:Loc Key=Batch_CopySmb}" Click="OnBatchCopySmbPathsClick" />
-                                    </ContextMenu>
-                                </Button.ContextMenu>
-                                <StackPanel Orientation="Horizontal">
-                                    <iconPacks:PackIconLucide Kind="Wrench" Width="13" Height="13" Margin="0,0,5,0" VerticalAlignment="Center" />
-                                    <TextBlock Text="{res:Loc Key=Batch_UtilityMenu}" VerticalAlignment="Center" />
-                                    <iconPacks:PackIconLucide Kind="ChevronDown" Width="12" Height="12" Margin="4,0,0,0" VerticalAlignment="Center" />
-                                </StackPanel>
-                            </Button>
-
-                            <!-- Group 5: Lifecycle & Delete -->
-                            <Button x:Name="BatchLifecycleMenuButton"
-                                    Padding="9,3"
-                                    MinHeight="28"
-                                    Margin="0,2,6,2"
-                                    Click="OnOpenButtonContextMenuClick">
-                                <Button.ContextMenu>
-                                    <ContextMenu>
-                                        <MenuItem Header="{res:Loc Key=Batch_Complete}" Click="OnBatchCompleteClick" />
-                                        <MenuItem Header="{res:Loc Key=Batch_Reopen}" Click="OnBatchReopenClick" />
-                                        <MenuItem Header="{res:Loc Key=Batch_Cancel}" Click="OnBatchCancelClick" />
-                                        <Separator />
-                                        <MenuItem Header="{res:Loc Key=Batch_DeleteDrafts}" Click="OnBatchDeleteDraftsClick" />
-                                        <MenuItem Header="{res:Loc Key=Batch_SoftDelete}" Click="OnBatchSoftDeleteClick" />
-                                    </ContextMenu>
-                                </Button.ContextMenu>
-                                <StackPanel Orientation="Horizontal">
-                                    <iconPacks:PackIconLucide Kind="Layers" Width="13" Height="13" Margin="0,0,5,0" VerticalAlignment="Center" />
-                                    <TextBlock Text="{res:Loc Key=Batch_LifecycleMenu}" VerticalAlignment="Center" />
-                                    <iconPacks:PackIconLucide Kind="ChevronDown" Width="12" Height="12" Margin="4,0,0,0" VerticalAlignment="Center" />
-                                </StackPanel>
-                            </Button>
-                        </WrapPanel>
-                    </DockPanel>
                 </Border>
 
                 <!-- Collapsible Server Scope Filters Strip -->
@@ -625,23 +451,8 @@
                     </DockPanel>
                 </Border>
 
-                <!-- Inline New Order Validation Error -->
-                <Border DockPanel.Dock="Top"
-                        Background="{DynamicResource HiddenAlertBannerBgBrush}"
-                        BorderBrush="{DynamicResource HiddenAlertBannerBorderBrush}"
-                        BorderThickness="1"
-                        CornerRadius="6"
-                        Padding="10,4"
-                        Margin="0,0,0,6"
-                        Visibility="{Binding NewOrderRow.HasValidationError, Converter={StaticResource BoolToVis}}">
-                    <TextBlock Text="{Binding NewOrderRow.ValidationError}"
-                               Foreground="{DynamicResource HiddenAlertBannerFgBrush}"
-                               FontSize="12"
-                               FontWeight="SemiBold" />
-                </Border>
-
                 <!-- Resizable 3-Pane Split Workspace -->
-                <Grid>
+                <Grid x:Name="DockedPanes">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition x:Name="DropzoneColumn" Width="255" />
                         <ColumnDefinition Width="Auto" />
@@ -657,7 +468,10 @@
                             PreviewDragOver="OnDropzoneDragOver"
                             DragLeave="OnDropzoneDragLeave"
                             Drop="OnDropzoneDrop"
-                            Style="{StaticResource NotionCardBorder}"
+                            Background="{DynamicResource ReceiptSurfaceBrush}"
+                            BorderBrush="{DynamicResource BorderSubtleBrush}"
+                            BorderThickness="0,0,1,0"
+                            CornerRadius="0"
                             Padding="10">
                         <DockPanel>
                             <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
@@ -738,7 +552,9 @@
 
                     <GridSplitter x:Name="DropzoneSplitter"
                                   Grid.Column="1"
-                                  Width="6"
+                                  Width="5"
+                                  Margin="-2,0,-2,0"
+                                  Panel.ZIndex="10"
                                   HorizontalAlignment="Center"
                                   VerticalAlignment="Stretch"
                                   DragCompleted="OnDropzoneSplitterDragCompleted"
@@ -749,108 +565,16 @@
                         <controls:ActiveFilterStrip x:Name="OrdersFilterStrip" DockPanel.Dock="Bottom" />
 
                         <DataGrid x:Name="OfficeOrdersGrid"
-                                  Style="{StaticResource InlineCreateDataGridStyle}"
                                   ColumnHeaderStyle="{StaticResource AccessDataGridColumnHeaderStyle}"
+                                  BorderThickness="0"
                                   ItemsSource="{Binding Orders}"
-                                  SelectedItem="{Binding SelectedOrder, Mode=TwoWay}"
-                                  RowStyle="{StaticResource AlertOrderRowStyle}"
-                                  controls:InlineCreateBehavior.IsEnabled="True"
-                                  controls:InlineCreateBehavior.IsRowOpen="{Binding NewOrderRow.IsOpen}"
+                                  SelectedItem="{Binding SelectedOrder, Mode=OneWay}"
                                   dd:DragDrop.IsDropTarget="True"
                                   dd:DragDrop.UseDefaultDragAdorner="True"
                                   IsReadOnly="True"
-                                  SelectionMode="Single"
+                                  SelectionMode="Extended"
                                   SelectionChanged="OnOrderSelectionChanged">
-                            <controls:InlineCreateBehavior.RowContent>
-                                <controls:QuickAddRowPresenter x:Name="NewOrderRowPresenter" PreviewKeyDown="OnNewOrderRowPreviewKeyDown">
-                                    <StackPanel controls:QuickAddRowPresenter.TargetColumnKey="Code"
-                                                Orientation="Horizontal"
-                                                VerticalAlignment="Center"
-                                                Margin="8,3">
-                                        <iconPacks:PackIconLucide Kind="Plus" Width="12" Height="12" Foreground="{DynamicResource StampOkBrush}" Margin="0,0,5,0" VerticalAlignment="Center" />
-                                        <TextBlock Text="{res:Loc Key=NewRecord_Placeholder}" FontSize="12" FontStyle="Italic" Foreground="{DynamicResource InkMutedBrush}" VerticalAlignment="Center" />
-                                    </StackPanel>
-                                    <DatePicker x:Name="NewReceivedDateBox"
-                                                controls:QuickAddRowPresenter.TargetColumnKey="ReceivedDate"
-                                                SelectedDate="{Binding ReceivedDateText, Mode=TwoWay, Converter={StaticResource IsoDateStringConverter}, UpdateSourceTrigger=PropertyChanged}"
-                                                Margin="3,3"
-                                                MinHeight="28" />
-                                    <TextBox x:Name="NewCustomerBox"
-                                             controls:QuickAddRowPresenter.TargetColumnKey="Customer"
-                                             Text="{Binding CustomerName, UpdateSourceTrigger=PropertyChanged}"
-                                             hc:InfoElement.Placeholder="{res:Loc Key=Col_Customer}"
-                                             Margin="3,3"
-                                             MinHeight="28" />
-                                    <ComboBox controls:QuickAddRowPresenter.TargetColumnKey="Printer"
-                                              ItemsSource="{Binding ActivePrinters}"
-                                              SelectedValue="{Binding SelectedPrinterId, Mode=TwoWay}"
-                                              DisplayMemberPath="Name"
-                                              SelectedValuePath="Id"
-                                              Margin="3,3"
-                                              MinHeight="28" />
-                                    <ComboBox controls:QuickAddRowPresenter.TargetColumnKey="Material"
-                                              ItemsSource="{Binding FilteredMaterials}"
-                                              SelectedValue="{Binding SelectedMaterialId, Mode=TwoWay}"
-                                              DisplayMemberPath="Name"
-                                              SelectedValuePath="Id"
-                                              Margin="3,3"
-                                              MinHeight="28" />
-                                    <ComboBox controls:QuickAddRowPresenter.TargetColumnKey="Performer"
-                                              ItemsSource="{Binding RecentPerformers}"
-                                              DisplayMemberPath="DisplayLabel"
-                                              IsEditable="True"
-                                              Text="{Binding PerformerInput, UpdateSourceTrigger=PropertyChanged}"
-                                              Margin="3,3"
-                                              MinHeight="28" />
-                                    <StackPanel controls:QuickAddRowPresenter.TargetColumnKey="AreaM2"
-                                                Orientation="Horizontal"
-                                                VerticalAlignment="Center"
-                                                Margin="2,3">
-                                        <Button Style="{StaticResource PrimaryButton}"
-                                                Padding="6,2"
-                                                MinHeight="26"
-                                                FontSize="11"
-                                                IsEnabled="{Binding IsSubmitting, Converter={StaticResource InvBool}}"
-                                                Content="{res:Loc Key=NewRecord_CreateDraftBtn}"
-                                                Click="OnSubmitNewOrderClick"
-                                                Margin="0,0,3,0" />
-                                        <Button Style="{StaticResource IconButton}"
-                                                Width="26"
-                                                Height="26"
-                                                MinHeight="26"
-                                                Padding="0"
-                                                ToolTip="{res:Loc Key=Btn_Cancel}"
-                                                AutomationProperties.Name="{res:Loc Key=Btn_Cancel}"
-                                                Click="OnCancelNewOrderClick">
-                                            <iconPacks:PackIconLucide Kind="X" Width="13" Height="13" Foreground="{DynamicResource InkMutedBrush}" />
-                                        </Button>
-                                    </StackPanel>
-                                </controls:QuickAddRowPresenter>
-                            </controls:InlineCreateBehavior.RowContent>
-
                             <DataGrid.Columns>
-                                <DataGridTemplateColumn views:ColumnLayout.Key="Select"
-                                                        Width="36"
-                                                        CanUserResize="False"
-                                                        CanUserReorder="False"
-                                                        CanUserSort="False">
-                                    <DataGridTemplateColumn.Header>
-                                        <CheckBox VerticalAlignment="Center"
-                                                  HorizontalAlignment="Center"
-                                                  AutomationProperties.Name="SelectAllVisible"
-                                                  Click="OnOfficeSelectAllClick" />
-                                    </DataGridTemplateColumn.Header>
-                                    <DataGridTemplateColumn.CellTemplate>
-                                        <DataTemplate>
-                                            <CheckBox IsChecked="{Binding IsStaged, Mode=OneWay}"
-                                                      VerticalAlignment="Center"
-                                                      HorizontalAlignment="Center"
-                                                      AutomationProperties.Name="{Binding Code}"
-                                                      PreviewMouseLeftButtonDown="OnOfficeRowStageMouseDown"
-                                                      Click="OnOfficeRowStageClick" />
-                                        </DataTemplate>
-                                    </DataGridTemplateColumn.CellTemplate>
-                                </DataGridTemplateColumn>
                                 <DataGridTemplateColumn views:ColumnLayout.Key="Code" Header="{res:Loc Key=Col_Code}" SortMemberPath="Code" ClipboardContentBinding="{Binding Code}" Width="124">
                                     <DataGridTemplateColumn.CellTemplate>
                                         <DataTemplate>
@@ -885,6 +609,10 @@
                                         </DataTemplate>
                                     </DataGridTemplateColumn.CellTemplate>
                                 </DataGridTemplateColumn>
+                                <DataGridTextColumn views:ColumnLayout.Key="ExpectedDelivery"
+                                                    Header="{res:Loc Key=Col_ExpectedDelivery}"
+                                                    Binding="{Binding ExpectedDeliveryText}"
+                                                    SortMemberPath="ExpectedDeliveryAt" Width="153" />
                                 <DataGridTextColumn views:ColumnLayout.Key="ReceivedDate" Header="{res:Loc Key=Col_ReceivedDate}" Binding="{Binding ReceivedDateText}" Width="108" />
                                 <DataGridTextColumn views:ColumnLayout.Key="Customer" Header="{res:Loc Key=Col_Customer}" Binding="{Binding CustomerName}" Width="136" />
                                 <DataGridTextColumn views:ColumnLayout.Key="Printer" Header="{res:Loc Key=Col_Printer}" Binding="{Binding PrinterDisplay}" Width="130" />
@@ -927,35 +655,194 @@
 
                     <GridSplitter x:Name="DetailSplitter"
                                   Grid.Column="3"
-                                  Width="6"
+                                  Width="5"
+                                  Margin="-2,0,-2,0"
+                                  Panel.ZIndex="10"
                                   HorizontalAlignment="Center"
                                   VerticalAlignment="Stretch"
                                   DragCompleted="OnDetailSplitterDragCompleted"
                                   MouseDoubleClick="OnDetailSplitterDoubleClick" />
 
                     <!-- Right Detail Drawer -->
-                    <Border x:Name="DetailDrawer"
+                    <controls:OrderInspectorView x:Name="DetailDrawer"
                             Grid.Column="4"
-                            Style="{StaticResource NotionCardBorder}"
-                            Padding="0"
                             dd:DragDrop.IsDropTarget="True"
                             dd:DragDrop.UseDefaultDragAdorner="True">
-                        <Grid DataContext="{Binding Detail}">
+                        <DockPanel>
+                            <controls:InlineConfirmBar x:Name="InspectorBatchConfirmBar" DockPanel.Dock="Bottom" Visibility="Collapsed" />
+                            <Border x:Name="OfficeBatchActionBar"
+                                    DockPanel.Dock="Bottom"
+                                    Background="{DynamicResource StubSurfaceBrush}"
+                                    BorderBrush="{DynamicResource BorderSubtleBrush}"
+                                    BorderThickness="0,1,0,0"
+                                    CornerRadius="0"
+                                    Padding="10,6"
+                                    Margin="0"
+                                    Visibility="{Binding Detail.IsBatchEdit, Converter={StaticResource BoolToVis}}">
+                                <DockPanel LastChildFill="True">
+                                    <Button DockPanel.Dock="Right"
+                                            Style="{StaticResource GhostButton}"
+                                            Padding="8,3"
+                                            MinHeight="28"
+                                            Content="{res:Loc Key=Batch_ClearAll}"
+                                            Click="OnBatchClearSelectionClick"
+                                            Margin="8,0,0,0"
+                                            VerticalAlignment="Center" />
+
+                                    <TextBlock DockPanel.Dock="Top" Margin="0,0,0,6">
+                                        <Run Text="{res:Loc Key=Detail_AreaPreview}" />
+                                        <Run Text=" " />
+                                        <Run Text="{Binding StagedAreaText, Mode=OneWay}" />
+                                    </TextBlock>
+                                    <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <Border Background="{DynamicResource SelectedRowBgBrush}"
+                                                BorderBrush="{DynamicResource StampAccentBrush}"
+                                                BorderThickness="1"
+                                                CornerRadius="4"
+                                                Padding="8,3"
+                                                Margin="0,2,8,2"
+                                                VerticalAlignment="Center">
+                                            <TextBlock x:Name="OfficeStagedSummaryText"
+                                                       FontWeight="SemiBold"
+                                                       FontSize="12"
+                                                       Foreground="{DynamicResource StampAccentBrush}"
+                                                       VerticalAlignment="Center" />
+                                        </Border>
+
+                                        <!-- Group 1: Publish -->
+                                        <Button Style="{StaticResource PrimaryButton}"
+                                                Padding="9,3"
+                                                MinHeight="28"
+                                                Margin="0,2,6,2"
+                                                Click="OnBatchPublishClick">
+                                            <StackPanel Orientation="Horizontal">
+                                                <iconPacks:PackIconLucide Kind="Send" Width="13" Height="13" Margin="0,0,5,0" VerticalAlignment="Center" />
+                                                <TextBlock Text="{res:Loc Key=Batch_Publish}" VerticalAlignment="Center" />
+                                            </StackPanel>
+                                        </Button>
+
+                                        <!-- Group 2: Assign Performer -->
+                                        <Button Padding="9,3"
+                                                MinHeight="28"
+                                                Margin="0,2,6,2"
+                                                Click="OnBatchAssignPerformerClick">
+                                            <StackPanel Orientation="Horizontal">
+                                                <iconPacks:PackIconLucide Kind="UserCheck" Width="13" Height="13" Margin="0,0,5,0" VerticalAlignment="Center" />
+                                                <TextBlock Text="{res:Loc Key=Batch_AssignPerformer}" VerticalAlignment="Center" />
+                                            </StackPanel>
+                                        </Button>
+
+                                        <!-- Group 3: Bulk Edit -->
+                                        <Button x:Name="BatchEditMenuButton"
+                                                Padding="9,3"
+                                                MinHeight="28"
+                                                Margin="0,2,6,2"
+                                                Click="OnOpenButtonContextMenuClick">
+                                            <Button.ContextMenu>
+                                                <ContextMenu>
+                                                    <MenuItem Header="{res:Loc Key=Batch_FillDrafts}" Click="OnBatchFillDraftsClick" />
+                                                    <MenuItem Header="{res:Loc Key=Batch_ChangePrinter}" Click="OnBatchChangePrinterClick" />
+                                                    <MenuItem Header="{res:Loc Key=Batch_EditCustomer}" Click="OnBatchEditCustomerClick" />
+                                                    <MenuItem Header="{res:Loc Key=Batch_EditReceivedDate}" Click="OnBatchEditReceivedDateClick" />
+                                                    <MenuItem Header="{res:Loc Key=Batch_EditMaterialPostProcess}" Click="OnBatchEditMaterialPostProcessClick" />
+                                                    <MenuItem Header="{res:Loc Key=Batch_EditNotes}" Click="OnBatchEditNotesClick" />
+                                                </ContextMenu>
+                                            </Button.ContextMenu>
+                                            <StackPanel Orientation="Horizontal">
+                                                <iconPacks:PackIconLucide Kind="Pencil" Width="13" Height="13" Margin="0,0,5,0" VerticalAlignment="Center" />
+                                                <TextBlock Text="{res:Loc Key=Batch_EditMenu}" VerticalAlignment="Center" />
+                                                <iconPacks:PackIconLucide Kind="ChevronDown" Width="12" Height="12" Margin="4,0,0,0" VerticalAlignment="Center" />
+                                            </StackPanel>
+                                        </Button>
+
+                                        <!-- Group 4: Utilities -->
+                                        <Button x:Name="BatchUtilitiesMenuButton"
+                                                Padding="9,3"
+                                                MinHeight="28"
+                                                Margin="0,2,6,2"
+                                                Click="OnOpenButtonContextMenuClick">
+                                            <Button.ContextMenu>
+                                                <ContextMenu>
+                                                    <MenuItem Header="{res:Loc Key=Batch_Duplicate}" Click="OnBatchDuplicateClick" />
+                                                    <MenuItem Header="{res:Loc Key=Batch_ExportSelected}" Click="OnBatchExportXlsxClick" />
+                                                    <MenuItem Header="{res:Loc Key=Batch_CopySmb}" Click="OnBatchCopySmbPathsClick" />
+                                                </ContextMenu>
+                                            </Button.ContextMenu>
+                                            <StackPanel Orientation="Horizontal">
+                                                <iconPacks:PackIconLucide Kind="Wrench" Width="13" Height="13" Margin="0,0,5,0" VerticalAlignment="Center" />
+                                                <TextBlock Text="{res:Loc Key=Batch_UtilityMenu}" VerticalAlignment="Center" />
+                                                <iconPacks:PackIconLucide Kind="ChevronDown" Width="12" Height="12" Margin="4,0,0,0" VerticalAlignment="Center" />
+                                            </StackPanel>
+                                        </Button>
+
+                                        <!-- Group 5: Lifecycle & Delete -->
+                                        <Button x:Name="BatchLifecycleMenuButton"
+                                                Padding="9,3"
+                                                MinHeight="28"
+                                                Margin="0,2,6,2"
+                                                Click="OnOpenButtonContextMenuClick">
+                                            <Button.ContextMenu>
+                                                <ContextMenu>
+                                                    <MenuItem Header="{res:Loc Key=Batch_Complete}" Click="OnBatchCompleteClick" />
+                                                    <MenuItem Header="{res:Loc Key=Batch_Reopen}" Click="OnBatchReopenClick" />
+                                                    <MenuItem Header="{res:Loc Key=Batch_Cancel}" Click="OnBatchCancelClick" />
+                                                    <Separator />
+                                                    <MenuItem Header="{res:Loc Key=Batch_DeleteDrafts}" Click="OnBatchDeleteDraftsClick" />
+                                                    <MenuItem Header="{res:Loc Key=Batch_SoftDelete}" Click="OnBatchSoftDeleteClick" />
+                                                </ContextMenu>
+                                            </Button.ContextMenu>
+                                            <StackPanel Orientation="Horizontal">
+                                                <iconPacks:PackIconLucide Kind="Layers" Width="13" Height="13" Margin="0,0,5,0" VerticalAlignment="Center" />
+                                                <TextBlock Text="{res:Loc Key=Batch_LifecycleMenu}" VerticalAlignment="Center" />
+                                                <iconPacks:PackIconLucide Kind="ChevronDown" Width="12" Height="12" Margin="4,0,0,0" VerticalAlignment="Center" />
+                                            </StackPanel>
+                                        </Button>
+                                    </WrapPanel>
+                                </DockPanel>
+                            </Border>
+                        <Grid Visibility="{Binding IsBatchEdit, Converter={StaticResource InvBoolToVis}}" DataContext="{Binding Detail}">
                             <TextBlock Text="{res:Loc Key=Detail_EmptyState}"
-                                       Visibility="{Binding HasOrder, Converter={StaticResource InvBoolToVis}}"
                                        Foreground="{DynamicResource InkMutedBrush}"
                                        FontSize="13"
                                        TextWrapping="Wrap"
                                        HorizontalAlignment="Center"
                                        VerticalAlignment="Center"
                                        TextAlignment="Center"
-                                       Margin="24" />
-                            <DockPanel Visibility="{Binding HasOrder, Converter={StaticResource BoolToVis}}">
+                                       Margin="24">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="Visibility" Value="Visible" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding HasOrder}" Value="True">
+                                                <Setter Property="Visibility" Value="Collapsed" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding IsCreating}" Value="True">
+                                                <Setter Property="Visibility" Value="Collapsed" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
+                            <DockPanel IsEnabled="{Binding DataContext.IsBusy, RelativeSource={RelativeSource AncestorType=UserControl}, Converter={StaticResource InvBool}}">
+                                <DockPanel.Style>
+                                    <Style TargetType="DockPanel">
+                                        <Setter Property="Visibility" Value="Collapsed" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding HasOrder}" Value="True">
+                                                <Setter Property="Visibility" Value="Visible" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding IsCreating}" Value="True">
+                                                <Setter Property="Visibility" Value="Visible" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </DockPanel.Style>
                             <Border DockPanel.Dock="Top"
                                     Background="{DynamicResource StubSurfaceBrush}"
-                                    BorderBrush="{DynamicResource RuleBorderBrush}"
+                                    BorderBrush="{DynamicResource BorderSubtleBrush}"
                                     BorderThickness="0,0,0,1"
-                                    CornerRadius="6,6,0,0"
+                                    Visibility="{Binding IsCreating, Converter={StaticResource InvBoolToVis}}"
+                                    CornerRadius="0"
                                     Padding="12,8">
                                 <StackPanel>
                                     <DockPanel Margin="0,0,0,4">
@@ -1040,9 +927,9 @@
 
                             <Border DockPanel.Dock="Bottom"
                                     Background="{DynamicResource StubSurfaceBrush}"
-                                    BorderBrush="{DynamicResource RuleBorderBrush}"
+                                    BorderBrush="{DynamicResource BorderSubtleBrush}"
                                     BorderThickness="0,1,0,0"
-                                    CornerRadius="0,0,6,6"
+                                    CornerRadius="0"
                                     Padding="11,9">
                                 <Grid>
                                     <Grid.ColumnDefinitions>
@@ -1050,10 +937,21 @@
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <Button Grid.Column="0"
-                                            Style="{StaticResource PrimaryButton}"
-                                            IsEnabled="{Binding CanSavePatch}"
                                             ToolTip="{res:Loc Key=Btn_SaveOrder}"
                                             Click="OnSaveOrderClick">
+                                        <Button.Style>
+                                            <Style TargetType="Button" BasedOn="{StaticResource PrimaryButton}">
+                                                <Setter Property="IsEnabled" Value="False" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding CanSavePatch}" Value="True">
+                                                        <Setter Property="IsEnabled" Value="True" />
+                                                    </DataTrigger>
+                                                    <DataTrigger Binding="{Binding IsCreating}" Value="True">
+                                                        <Setter Property="IsEnabled" Value="True" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Button.Style>
                                         <StackPanel Orientation="Horizontal">
                                             <iconPacks:PackIconLucide Kind="Check" Width="14" Height="14" Margin="0,0,6,0" VerticalAlignment="Center" />
                                             <TextBlock Text="{res:Loc Key=Btn_SaveOrder}" FontSize="12.5" VerticalAlignment="Center" />
@@ -1078,65 +976,57 @@
                             <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="12,8">
                                 <StackPanel>
                                     <controls:DetailThumbnailPreview x:Name="OrderThumbPreview"
+                                                                     Visibility="{Binding IsCreating, Converter={StaticResource InvBoolToVis}}"
                                                                      Margin="0,0,0,8"
                                                                      OpenFileRequested="OnOpenOrderFileClick" />
+                                    <DockPanel Visibility="{Binding IsCreating, Converter={StaticResource BoolToVis}}" Margin="0,0,0,8">
+                                        <Button DockPanel.Dock="Right" Style="{StaticResource GhostButton}" Content="{res:Loc Key=Btn_Cancel}" Click="OnDiscardInspectorClick" />
+                                        <TextBlock Text="{res:Loc Key=NewRecord_CreateDraftBtn}" Style="{StaticResource SectionHeadingText}" />
+                                    </DockPanel>
                                     <TextBlock Text="{res:Loc Key=Detail_Customer}" Style="{StaticResource FieldLabelText}" />
-                                    <TextBox Text="{Binding CustomerName, UpdateSourceTrigger=PropertyChanged}" IsEnabled="{Binding IsOfficeEditable}" MinHeight="27" Margin="0,0,0,4" />
+                                    <TextBox x:Name="InspectorCustomerBox" Text="{Binding CustomerName, UpdateSourceTrigger=PropertyChanged}" IsEnabled="{Binding IsOfficeEditable}" MinHeight="27" Margin="0,0,0,4" />
 
-                                    <Grid Margin="0,0,0,4">
+                                    <TextBlock Text="{res:Loc Key=Inspector_Delivery}" Style="{StaticResource SectionHeadingText}" Margin="0,8,0,4" />
+                                    <TextBlock Text="{res:Loc Key=Col_ExpectedDelivery}">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock" BasedOn="{StaticResource FieldLabelText}">
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsDeliveryOverdue}" Value="True">
+                                                        <Setter Property="Foreground" Value="{DynamicResource StampAlertBrush}" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                    <controls:TwelveHourDateTimePicker SelectedEpochSeconds="{Binding ExpectedDeliveryAt, Mode=TwoWay}"
+                                                                      IsEnabled="{Binding IsOfficeEditable}" Margin="0,0,0,4" />
+                            <TextBlock Text="{res:Loc Key=Detail_ReceivedDateShort}" Style="{StaticResource FieldLabelText}" />
+                                    <TextBox Text="{Binding ReceivedDate, UpdateSourceTrigger=PropertyChanged}" IsEnabled="{Binding IsOfficeEditable}" ToolTip="{res:Loc Key=Detail_ReceivedDate}" hc:InfoElement.Placeholder="YYYY-MM-DD" MinHeight="27" />
+                                    <TextBlock Text="{res:Loc Key=Inspector_Production}" Style="{StaticResource SectionHeadingText}" Margin="0,8,0,4" />
+                                    <TextBlock Text="{res:Loc Key=Detail_Printer}" Style="{StaticResource FieldLabelText}" />
+                                    <Grid>
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="8" />
-                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
-                                        <StackPanel Grid.Column="0">
-                                            <TextBlock Text="{res:Loc Key=Detail_PerformerUsername}" Style="{StaticResource FieldLabelText}" />
-                                            <TextBox Text="{Binding PerformerUsername, UpdateSourceTrigger=PropertyChanged}" IsEnabled="{Binding IsOfficeEditable}" MinHeight="27" />
-                                        </StackPanel>
-                                        <StackPanel Grid.Column="2">
-                                            <TextBlock Text="{res:Loc Key=Detail_PerformerDisplay}" Style="{StaticResource FieldLabelText}" />
-                                            <TextBox Text="{Binding PerformerDisplayName, UpdateSourceTrigger=PropertyChanged}" IsEnabled="{Binding IsOfficeEditable}" MinHeight="27" />
-                                        </StackPanel>
+                                        <ComboBox Grid.Column="0"
+                                                  ItemsSource="{Binding CompatiblePrinters}"
+                                                  SelectedValue="{Binding SelectedPrinterId}"
+                                                  DisplayMemberPath="Name"
+                                                  SelectedValuePath="Id"
+                                                  MinHeight="27"
+                                                  IsEnabled="{Binding IsPrinterEditable}" />
+                                        <Button Grid.Column="1"
+                                                Style="{StaticResource FieldActionIconButton}"
+                                                Margin="4,0,0,0"
+                                                Visibility="{Binding CanChangePrinter, Converter={StaticResource BoolToVis}}"
+                                                IsEnabled="{Binding CanChangePrinter}"
+                                                ToolTip="{res:Loc Key=Btn_ChangePrinter}"
+                                                AutomationProperties.Name="{res:Loc Key=Btn_ChangePrinter}"
+                                                Click="OnChangePrinterClick">
+                                            <iconPacks:PackIconLucide Kind="ArrowLeftRight" Width="13" Height="13" />
+                                        </Button>
                                     </Grid>
-
-                                    <Grid Margin="0,0,0,4">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="0.85*" />
-                                            <ColumnDefinition Width="8" />
-                                            <ColumnDefinition Width="1.25*" />
-                                        </Grid.ColumnDefinitions>
-                                        <StackPanel Grid.Column="0">
-                                            <TextBlock Text="{res:Loc Key=Detail_ReceivedDateShort}" Style="{StaticResource FieldLabelText}" />
-                                            <TextBox Text="{Binding ReceivedDate, UpdateSourceTrigger=PropertyChanged}" IsEnabled="{Binding IsOfficeEditable}" ToolTip="{res:Loc Key=Detail_ReceivedDate}" hc:InfoElement.Placeholder="YYYY-MM-DD" MinHeight="27" />
-                                        </StackPanel>
-                                        <StackPanel Grid.Column="2">
-                                            <TextBlock Text="{res:Loc Key=Detail_Printer}" Style="{StaticResource FieldLabelText}" />
-                                            <Grid>
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="*" />
-                                                    <ColumnDefinition Width="Auto" />
-                                                </Grid.ColumnDefinitions>
-                                                <ComboBox Grid.Column="0"
-                                                          ItemsSource="{Binding RelativeSource={RelativeSource AncestorType=Window}, Path=DataContext.Printers}"
-                                                          SelectedValue="{Binding SelectedPrinterId}"
-                                                          DisplayMemberPath="Name"
-                                                          SelectedValuePath="Id"
-                                                          MinHeight="27"
-                                                          IsEnabled="{Binding IsPrinterEditable}" />
-                                                <Button Grid.Column="1"
-                                                        Style="{StaticResource FieldActionIconButton}"
-                                                        Margin="4,0,0,0"
-                                                        Visibility="{Binding CanChangePrinter, Converter={StaticResource BoolToVis}}"
-                                                        IsEnabled="{Binding CanChangePrinter}"
-                                                        ToolTip="{res:Loc Key=Btn_ChangePrinter}"
-                                                        AutomationProperties.Name="{res:Loc Key=Btn_ChangePrinter}"
-                                                        Click="OnChangePrinterClick">
-                                                    <iconPacks:PackIconLucide Kind="ArrowLeftRight" Width="13" Height="13" />
-                                                </Button>
-                                            </Grid>
-                                        </StackPanel>
-                                    </Grid>
-
                                     <TextBlock Text="{res:Loc Key=Detail_Material}" Style="{StaticResource FieldLabelText}" />
                                     <ComboBox ItemsSource="{Binding CompatibleMaterials}"
                                               SelectedValue="{Binding SelectedMaterialId}"
@@ -1216,6 +1106,23 @@
                                         </ItemsControl.ItemTemplate>
                                     </ItemsControl>
 
+                                    <TextBlock Text="{res:Loc Key=Inspector_Coordination}" Style="{StaticResource SectionHeadingText}" Margin="0,8,0,4" />
+                                    <Grid Margin="0,0,0,4">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="8" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0">
+                                            <TextBlock Text="{res:Loc Key=Detail_PerformerUsername}" Style="{StaticResource FieldLabelText}" />
+                                            <TextBox Text="{Binding PerformerUsername, UpdateSourceTrigger=PropertyChanged}" IsEnabled="{Binding IsOfficeEditable}" MinHeight="27" />
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="2">
+                                            <TextBlock Text="{res:Loc Key=Detail_PerformerDisplay}" Style="{StaticResource FieldLabelText}" />
+                                            <TextBox Text="{Binding PerformerDisplayName, UpdateSourceTrigger=PropertyChanged}" IsEnabled="{Binding IsOfficeEditable}" MinHeight="27" />
+                                        </StackPanel>
+                                    </Grid>
+
                                     <TextBlock Text="{res:Loc Key=Detail_Notes}" Style="{StaticResource FieldLabelText}" />
                                     <TextBox Text="{Binding Notes, UpdateSourceTrigger=PropertyChanged}"
                                              IsEnabled="{Binding IsOfficeEditable}"
@@ -1270,9 +1177,11 @@
                             </ScrollViewer>
                             </DockPanel>
                         </Grid>
-                    </Border>
+                        </DockPanel>
+                    </controls:OrderInspectorView>
                 </Grid>
             </DockPanel>
+            <Grid x:Name="FloatingPanes" Panel.ZIndex="50" Margin="0,44,0,0" />
         </Grid>
     </hc:DrawerContainer>
 </UserControl>

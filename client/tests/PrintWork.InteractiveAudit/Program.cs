@@ -255,8 +255,9 @@ namespace InteractiveAudit
             DataGrid? officeGrid = FindVisualChildByName<DataGrid>(officeWin, "OfficeOrdersGrid");
             AssertTrue(officeActionBar is not null && officeActionBar.Visibility == Visibility.Collapsed,
                 "OfficeBatchActionBar starts collapsed when no orders are staged");
-            AssertTrue(officeGrid is not null && officeGrid.Columns.Count > 0 && ColumnLayout.GetKey(officeGrid.Columns[0]) == "Select",
-                "OfficeOrdersGrid has leading Select checkbox column");
+            AssertTrue(officeGrid is not null && officeGrid.Columns.Count > 0 && ColumnLayout.GetKey(officeGrid.Columns[0]) == "Code" &&
+                officeGrid.SelectionMode == DataGridSelectionMode.Extended,
+                "OfficeOrdersGrid leads with Code column (no checkbox column) and uses Extended multi-selection");
 
             AssertTrue(officeVm.Orders.Count >= 2, "Office has at least 2 seeded orders for batch staging");
             officeVm.ToggleStageOrder(officeVm.Orders[0], true);
@@ -264,8 +265,9 @@ namespace InteractiveAudit
             PumpUi();
             AssertTrue(officeActionBar!.Visibility == Visibility.Visible,
                 "OfficeBatchActionBar becomes visible when 2 orders are staged");
-            AssertTrue(officeActionBar.ActualWidth <= 1280 && officeActionBar.ActualHeight <= 96,
-                $"OfficeBatchActionBar fits cleanly at 1280x984 ({officeActionBar.ActualWidth:F0}x{officeActionBar.ActualHeight:F0})");
+            AssertTrue(officeActionBar.ActualWidth > 0 && officeActionBar.ActualWidth <= 420 &&
+                officeActionBar.ActualHeight > 0 && officeActionBar.ActualHeight <= 260,
+                $"OfficeBatchActionBar fits cleanly inside OrderInspectorView at 1280x984 ({officeActionBar.ActualWidth:F0}x{officeActionBar.ActualHeight:F0})");
 
             OrderRowItem first = officeVm.Orders[0];
             long checkedRevision = officeVm.StagedSnapshots.First(s => s.OrderId == first.Id).CheckedRevision;
@@ -761,36 +763,30 @@ namespace InteractiveAudit
                 InvokeButton(newOrderBtn);
                 PumpUi();
             }
-            AssertTrue(vm.NewOrderRow.IsOpen, "Inline NewOrderRow opened by clicking NewRecord_AddBtn");
-            QuickAddRowPresenter? newOrderPresenter = FindVisualChildByName<QuickAddRowPresenter>(ordersView, "NewOrderRowPresenter");
-            if (newOrderPresenter is not null)
-            {
-                CheckQuickAddOverflow(FindVisualChildByName<DataGrid>(ordersView, "OfficeOrdersGrid"), newOrderPresenter, "Flow3.NewOrderRow");
-                ComboBox? performerCombo = FindVisualChildren<ComboBox>(newOrderPresenter).FirstOrDefault(c => c.IsEditable);
-                TextBox? editableBox = performerCombo is not null ? FindVisualChildByName<TextBox>(performerCombo, "PART_EditableTextBox") : null;
-                AssertTrue(editableBox is not null && editableBox.IsVisible, "Editable Performer ComboBox has visible PART_EditableTextBox");
-            }
+            AssertTrue(vm.Detail.IsCreating, "OrderInspectorView entered Create mode by clicking NewRecord_AddBtn");
+            AssertTrue(vm.IsDetailOpen, "OrderInspectorView opened for order creation");
 
-            vm.NewOrderRow.CustomerName = "Cong ty Audit UI";
-            vm.NewOrderRow.SelectedPrinterId = 1;
-            vm.NewOrderRow.SelectedMaterialId = 10;
-            vm.NewOrderRow.PerformerInput = "tho01";
+            vm.Detail.CustomerName = "Cong ty Audit UI";
+            vm.Detail.SelectedPrinterId = 1;
+            vm.Detail.SelectedMaterialId = 10;
+            vm.Detail.PerformerUsername = "tho01";
             PumpUi();
 
-            Button? submitDraftBtn = FindButtonByText(ordersView, loc.Get(LocalizationKeys.NewRecordCreateDraftBtn));
-            AssertTrue(submitDraftBtn is not null, "NewRecord_CreateDraftBtn button found inside QuickAddRowPresenter");
-            if (submitDraftBtn is not null)
+            Button? submitOrderBtn = FindButtonByText(ordersView, loc.Get(LocalizationKeys.BtnSaveOrder));
+            AssertTrue(submitOrderBtn is not null, "Btn_SaveOrder button found inside OrderInspectorView");
+            if (submitOrderBtn is not null)
             {
-                InvokeButton(submitDraftBtn);
+                InvokeButton(submitOrderBtn);
                 WaitMsWithPump(200);
             }
-            AssertTrue(vm.Orders.Count == beforeCount + 1, $"Orders count increased by 1 after inline create ({beforeCount} -> {vm.Orders.Count})");
+            AssertTrue(vm.Orders.Count == beforeCount + 1, $"Orders count increased by 1 after inspector create ({beforeCount} -> {vm.Orders.Count})");
             AssertTrue(vm.SelectedOrder is not null && vm.SelectedOrder.CustomerName == "Cong ty Audit UI",
-                "Newly created inline order auto-selected in detail drawer");
+                "Newly created order auto-selected in OrderInspectorView");
 
             // Now fill Width=2.5, Height=1.2, Qty=3 (2.5m x 1.2m x 3 = 9.00 m2) and save
             WaitWithPump(vm.SelectOrderAsync(vm.Orders.First(o => o.CustomerName == "Cong ty Audit UI")));
             PumpUi();
+            vm.Detail.DimUnit = "m";
             vm.Detail.WidthInput = "2.5";
             vm.Detail.HeightInput = "1.2";
             vm.Detail.QuantityInput = "3";

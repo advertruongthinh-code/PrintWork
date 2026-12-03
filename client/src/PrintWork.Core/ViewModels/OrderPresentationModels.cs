@@ -10,6 +10,7 @@ using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
 using PrintWork.Core.Contracts;
 using PrintWork.Core.Filtering;
+using PrintWork.Core.Services;
 
 namespace PrintWork.Core.ViewModels
 {
@@ -197,6 +198,7 @@ namespace PrintWork.Core.ViewModels
         public string ReceivedDateText { get; }
         public long? QuantityValue { get; }
         public long? ExpectedDeliveryAt { get; }
+        public string ExpectedDeliveryText => ClientXlsxExporter.FormatExpectedDelivery12h(ExpectedDeliveryAt);
         public long? SeenAtUtc { get; }
         public long? UpdatedAtUtc { get; }
         public EffectiveOrderStatus EffectiveStatus { get; }

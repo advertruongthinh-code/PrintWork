@@ -201,9 +201,9 @@ namespace PrintWork.Core.Tests
             Assert.Contains("RegisterAttached", cs);
             Assert.Contains("DataGridSelectionMode.Extended", cs);
             Assert.Contains("DataGridSelectionUnit.FullRow", cs);
-            Assert.Contains("grid.Loaded += OnGridLoaded", cs);
-            Assert.Contains("grid.Loaded -= OnGridLoaded", cs);
-            Assert.Contains("OnGridLoaded", cs);
+            Assert.Contains("list.SelectionMode = SelectionMode.Extended", cs);
+            Assert.Contains("selector.Loaded += OnSelectorLoaded", cs);
+            Assert.Contains("selector.Loaded -= OnSelectorLoaded", cs);
             Assert.Contains("PreviewKeyDown", cs);
             Assert.Contains("Key.Escape", cs);
             Assert.Contains("UnselectAll()", cs);
@@ -211,6 +211,8 @@ namespace PrintWork.Core.Tests
             Assert.Contains("PreviewMouseRightButtonDown", cs);
             Assert.Contains("DataGridRow", cs);
             Assert.Contains("DataGridColumnHeader", cs);
+            Assert.Contains("ListBoxItem", cs);
+            Assert.Contains("GridViewColumnHeader", cs);
             Assert.Contains("ScrollBar", cs);
             Assert.Contains("Thumb", cs);
             Assert.Contains("ButtonBase", cs);
@@ -220,6 +222,12 @@ namespace PrintWork.Core.Tests
 
             string baseStyles = File.ReadAllText(Path.Combine(FindDesktopDir(), "Themes", "BaseStyles.xaml"));
             Assert.Contains("ExplorerSelectionBehavior.IsEnabled", baseStyles);
+
+            string dropzoneView = File.ReadAllText(Path.Combine(controls, "DropzoneExplorerView.xaml"));
+            string dropzoneCode = File.ReadAllText(Path.Combine(controls, "DropzoneExplorerView.xaml.cs"));
+            Assert.Contains("ExplorerSelectionBehavior.IsEnabled=\"True\"", dropzoneView);
+            Assert.Contains("Key.Delete", dropzoneCode);
+            Assert.Contains("await ExecuteRemoveFromSelectionAsync()", dropzoneCode);
         }
 
         [Fact]

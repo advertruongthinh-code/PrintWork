@@ -3,6 +3,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:iconPacks="http://metro.mahapps.com/winfx/xaml/iconpacks"
              xmlns:dd="urn:gong-wpf-dragdrop"
+             xmlns:controls="clr-namespace:PrintWork.Desktop.Controls"
              xmlns:res="clr-namespace:PrintWork.Desktop.Resources">
     <UserControl.Resources>
         <Style x:Key="DropzoneRowContainerStyle" TargetType="ListViewItem">
@@ -35,12 +36,12 @@
         </Style>
 
         <DataTemplate x:Key="ContentModeItemTemplate">
-            <Border Height="48"
+            <Border MinHeight="50"
                     Background="{DynamicResource PaperBgBrush}"
                     BorderBrush="{DynamicResource BorderSubtleBrush}"
                     BorderThickness="1"
                     CornerRadius="6"
-                    Padding="6,4">
+                    Padding="8,5">
                 <Grid>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="38" />
@@ -178,19 +179,19 @@
                       Foreground="{DynamicResource InkPrimaryBrush}"
                       Background="Transparent"
                       BorderThickness="0"
-                      SelectionMode="Extended"
+                      controls:ExplorerSelectionBehavior.IsEnabled="True"
                       ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                       VirtualizingPanel.IsVirtualizing="True"
                       VirtualizingPanel.VirtualizationMode="Recycling"
                       dd:DragDrop.IsDragSource="True"
                       dd:DragDrop.UseDefaultDragAdorner="True"
                       SelectionChanged="OnExplorerSelectionChanged"
-                      PreviewKeyDown="OnExplorerPreviewKeyDown"
-                      PreviewMouseRightButtonDown="OnExplorerPreviewMouseRightButtonDown">
+                      PreviewKeyDown="OnExplorerPreviewKeyDown">
                 <ListView.ContextMenu>
                     <ContextMenu x:Name="ExplorerContextMenu" Opened="OnContextMenuOpened">
                         <MenuItem x:Name="CtxCreateDraftItem" Click="OnCtxCreateDraftClick" />
                         <MenuItem x:Name="CtxRemoveItem"
+                                  InputGestureText="Delete"
                                   Foreground="{DynamicResource StampAlertBrush}"
                                   Click="OnCtxRemoveClick" />
                     </ContextMenu>
@@ -205,6 +206,7 @@
                        HorizontalAlignment="Center"
                        VerticalAlignment="Center"
                        TextAlignment="Center"
+                       IsHitTestVisible="False"
                        Margin="12" />
         </Grid>
     </DockPanel>

@@ -750,9 +750,9 @@
     </Style>
 
     <Style x:Key="PrimaryButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
-        <Setter Property="Background" Value="{DynamicResource StampAccentBrush}" />
-        <Setter Property="Foreground" Value="{DynamicResource InverseInkBrush}" />
-        <Setter Property="BorderBrush" Value="{DynamicResource StampAccentBrush}" />
+        <Setter Property="Background" Value="{DynamicResource BrandNavyBrush}" />
+        <Setter Property="Foreground" Value="{DynamicResource BrandNavyInkBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource BrandNavyBrush}" />
         <Setter Property="FontWeight" Value="SemiBold" />
         <Style.Triggers>
             <Trigger Property="IsEnabled" Value="False">

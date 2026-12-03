@@ -1,8 +1,9 @@
 using System;
-using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using Microsoft.Win32;
 using PrintWork.Core.Contracts;
 using PrintWork.Core.Filtering;
@@ -22,6 +23,7 @@ namespace PrintWork.Desktop.Views.Tabs
         private TableFilterController<ReportSnapshotDisplayItem>? _liveFilterController;
         private IDisposable? _monthlyPersistence;
         private IDisposable? _livePersistence;
+        private string? _pendingFinalizeMonth;
         private bool _isHooked;
         private bool _isDisposed;
 
@@ -161,6 +163,7 @@ namespace PrintWork.Desktop.Views.Tabs
                 return;
             }
             _isHooked = false;
+            CloseFinalizeConfirmation();
             if (_vm is not null)
             {
                 _vm.MonthlyReportDataUpdated -= OnMonthlyReportDataUpdated;
@@ -237,6 +240,7 @@ namespace PrintWork.Desktop.Views.Tabs
 
         private async void OnReportMonthChanged(object? sender, string yearMonth)
         {
+            CloseFinalizeConfirmation();
             if (_vm is not null)
             {
                 try
@@ -250,19 +254,60 @@ namespace PrintWork.Desktop.Views.Tabs
             }
         }
 
-        private async void OnFinalizeReportClick(object sender, RoutedEventArgs e)
+        private void OnFinalizeReportClick(object sender, RoutedEventArgs e)
         {
-            if (_vm is not null)
+            if (_vm is null || _vm.IsBusy)
             {
-                try
+                return;
+            }
+            _pendingFinalizeMonth = _vm.ReportYearMonth;
+            FinalizeReportConfirmBar.Message = DesktopLocalizationProvider.Instance.Format(
+                LocalizationKeys.ReportFinalizeConfirm,
+                _pendingFinalizeMonth);
+            FinalizeReportConfirmBar.Visibility = Visibility.Visible;
+            FinalizeReportConfirmBar.FocusPrimaryInput();
+        }
+
+        private async void OnFinalizeReportConfirmed(object? sender, InlineConfirmEventArgs e)
+        {
+            if (_vm is null || _pendingFinalizeMonth != _vm.ReportYearMonth)
+            {
+                CloseFinalizeConfirmation();
+                return;
+            }
+            if (_vm.IsBusy)
+            {
+                return;
+            }
+
+            CloseFinalizeConfirmation();
+            try
+            {
+                await _vm.FinalizeMonthlyReportAsync();
+            }
+            catch (Exception ex)
+            {
+                _configStore?.LogError("ReportsWorkspaceView OnFinalizeReportConfirmed failed: " + ex.Message);
+            }
+            finally
+            {
+                if (IsVisible && Keyboard.FocusedElement is null)
                 {
-                    await _vm.FinalizeMonthlyReportAsync();
-                }
-                catch (Exception ex)
-                {
-                    _configStore?.LogError("ReportsWorkspaceView OnFinalizeReportClick failed: " + ex.Message);
+                    FinalizeReportButton.Focus();
                 }
             }
+        }
+
+        private void OnFinalizeReportCancelled(object? sender, EventArgs e)
+        {
+            CloseFinalizeConfirmation();
+            FinalizeReportButton.Focus();
+        }
+
+        private void CloseFinalizeConfirmation()
+        {
+            _pendingFinalizeMonth = null;
+            FinalizeReportConfirmBar.Visibility = Visibility.Collapsed;
         }
 
         private async void OnExportSnapshotRowXlsxClick(object sender, RoutedEventArgs e)
@@ -294,7 +339,7 @@ namespace PrintWork.Desktop.Views.Tabs
             }
         }
 
-        private void OnExportLiveReportXlsxClick(object sender, RoutedEventArgs e)
+        private void OnExportLiveReportClick(object sender, RoutedEventArgs e)
         {
             if (_vm is null)
             {
@@ -302,15 +347,24 @@ namespace PrintWork.Desktop.Views.Tabs
             }
             var dlg = new SaveFileDialog
             {
-                Filter = "Excel Workbook (*.xlsx)|*.xlsx",
-                FileName = $"printwork-live-report-{_vm.ReportYearMonth}.xlsx",
+                Filter = "Excel Workbook (*.xlsx)|*.xlsx|CSV UTF-8 (*.csv)|*.csv",
+                FileName = $"printwork-live-report-{_vm.ReportYearMonth}",
             };
             if (dlg.ShowDialog(Window.GetWindow(this)) == true)
             {
                 try
                 {
-                    List<ReportSnapshotDisplayItem> visible = LiveReportGrid.Items.OfType<ReportSnapshotDisplayItem>().ToList();
-                    _vm.ExportFilteredLiveReportToXlsx(dlg.FileName, visible);
+                    var rows = ClientXlsxExporter.ResolveContextualRows(
+                        LiveReportGrid.SelectedItems.OfType<ReportSnapshotDisplayItem>(),
+                        LiveReportGrid.Items.OfType<ReportSnapshotDisplayItem>());
+                    if (string.Equals(Path.GetExtension(dlg.FileName), ".csv", StringComparison.OrdinalIgnoreCase))
+                    {
+                        _vm.ExportFilteredLiveReportToCsv(dlg.FileName, rows);
+                    }
+                    else
+                    {
+                        _vm.ExportFilteredLiveReportToXlsx(dlg.FileName, rows);
+                    }
                 }
                 catch (Exception ex)
                 {

@@ -7,36 +7,53 @@
              xmlns:controls="clr-namespace:PrintWork.Desktop.Controls"
              xmlns:views="clr-namespace:PrintWork.Desktop.Views"
              xmlns:res="clr-namespace:PrintWork.Desktop.Resources">
-    <DockPanel Margin="14,12">
+    <DockPanel Margin="14,0,14,12">
         <!-- Period & Action Bar -->
-        <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
-            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                <Button Style="{StaticResource SuccessButton}"
-                        Click="OnExportLiveReportXlsxClick"
-                        Margin="0,0,6,0">
-                    <StackPanel Orientation="Horizontal">
-                        <iconPacks:PackIconLucide Kind="FileSpreadsheet" Width="14" Height="14" Margin="0,0,5,0" VerticalAlignment="Center" />
-                        <TextBlock Text="{res:Loc Key=ExportClient_FilteredBtn}" VerticalAlignment="Center" />
-                    </StackPanel>
-                </Button>
-                <Button Style="{StaticResource PrimaryButton}" Click="OnFinalizeReportClick">
-                    <StackPanel Orientation="Horizontal">
-                        <iconPacks:PackIconLucide Kind="Lock" Width="14" Height="14" Margin="0,0,6,0" VerticalAlignment="Center" />
-                        <TextBlock Text="{res:Loc Key=Btn_FinalizeMonthShort}" VerticalAlignment="Center" />
-                    </StackPanel>
-                </Button>
-            </StackPanel>
-            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                <TextBlock Text="{res:Loc Key=Report_PeriodShort}" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource InkMutedBrush}" VerticalAlignment="Center" Margin="0,0,8,0" />
-                <controls:MonthPickerControl SelectedYearMonth="{Binding ReportYearMonth, Mode=TwoWay}"
-                                             Margin="0,0,8,0"
+        <Border DockPanel.Dock="Top" Height="44" Margin="0,0,0,8"
+                BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="0,0,0,1">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" MaxWidth="228" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock Text="{res:Loc Key=Report_PeriodShort}" FontSize="12.5" FontWeight="SemiBold"
+                           Foreground="{DynamicResource InkMutedBrush}" VerticalAlignment="Center" Margin="0,0,8,0" />
+                <controls:MonthPickerControl Grid.Column="1"
+                                             SelectedYearMonth="{Binding ReportYearMonth, Mode=TwoWay}"
+                                             AutomationProperties.Name="{res:Loc Key=Report_PeriodShort}"
+                                             IsEnabled="{Binding IsBusy, Converter={StaticResource InvBool}}"
+                                             Margin="0,0,8,0" VerticalAlignment="Center"
                                              MonthChanged="OnReportMonthChanged" />
-                <hc:SearchBar x:Name="LiveSearchBox"
-                              Width="210"
-                              hc:InfoElement.Placeholder="{res:Loc Key=Filter_QuickSearchPlaceholder}"
-                              TextChanged="OnLiveSearchTextChanged" />
-            </StackPanel>
-        </DockPanel>
+                <TextBox x:Name="LiveSearchBox" Grid.Column="2"
+                         Style="{StaticResource ClaudeSearchTextBoxStyle}" Margin="0,0,8,0"
+                         HorizontalAlignment="Stretch" VerticalAlignment="Center"
+                         AutomationProperties.Name="{res:Loc Key=Filter_QuickSearchPlaceholder}"
+                         hc:InfoElement.Placeholder="{res:Loc Key=Filter_QuickSearchPlaceholder}"
+                         TextChanged="OnLiveSearchTextChanged" />
+                <StackPanel Grid.Column="4" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button Style="{StaticResource AdaptiveToolbarButtonStyle}"
+                            controls:AdaptiveButton.IconKind="FileSpreadsheet"
+                            controls:AdaptiveButton.Label="{res:Loc Key=Report_ExportLive}"
+                            ToolTip="{res:Loc Key=Report_ExportLiveHint}"
+                            AutomationProperties.Name="{res:Loc Key=Report_ExportLive}"
+                            Click="OnExportLiveReportClick" Margin="0,0,6,0" />
+                    <Button x:Name="FinalizeReportButton" Style="{StaticResource AdaptivePrimaryToolbarButtonStyle}"
+                            controls:AdaptiveButton.IconKind="Lock"
+                            controls:AdaptiveButton.Label="{res:Loc Key=Btn_FinalizeMonthShort}"
+                            AutomationProperties.Name="{res:Loc Key=Btn_FinalizeMonthShort}"
+                            IsEnabled="{Binding IsBusy, Converter={StaticResource InvBool}}"
+                            Click="OnFinalizeReportClick" />
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <controls:InlineConfirmBar x:Name="FinalizeReportConfirmBar" DockPanel.Dock="Top"
+                                   Margin="0,0,0,8" Visibility="Collapsed"
+                                   ConfirmText="{res:Loc Key=Btn_FinalizeMonthShort}"
+                                   Confirmed="OnFinalizeReportConfirmed" Cancelled="OnFinalizeReportCancelled" />
 
         <!-- Post-Finalize Alert -->
         <Border DockPanel.Dock="Top"
@@ -129,29 +146,6 @@
             </Expander>
         </Border>
 
-        <!-- Filtered Live Report Footer Totals -->
-        <Border DockPanel.Dock="Bottom"
-                Background="{DynamicResource StubSurfaceBrush}"
-                BorderBrush="{DynamicResource RuleBorderBrush}"
-                BorderThickness="1"
-                CornerRadius="6"
-                Padding="10,5"
-                Margin="0,6,0,0">
-            <DockPanel LastChildFill="False">
-                <TextBlock DockPanel.Dock="Left" FontSize="12" Foreground="{DynamicResource InkMutedBrush}">
-                    <Run Text="{res:Loc Key=Col_OrderCount}" />
-                    <Run Text=": " />
-                    <Run Text="{Binding FilteredLiveReportCount, Mode=OneWay}" FontWeight="Bold" Foreground="{DynamicResource InkPrimaryBrush}" />
-                </TextBlock>
-                <TextBlock DockPanel.Dock="Right" FontSize="12" Foreground="{DynamicResource InkMutedBrush}">
-                    <Run Text="{res:Loc Key=Col_AreaM2}" />
-                    <Run Text=": " />
-                    <Run Text="{Binding FilteredLiveReportAreaM2Text, Mode=OneWay}" FontWeight="Bold" Foreground="{DynamicResource StampAccentBrush}" />
-                    <Run Text=" m²" FontWeight="SemiBold" />
-                </TextBlock>
-            </DockPanel>
-        </Border>
-
         <controls:ActiveFilterStrip x:Name="LiveFilterStrip" DockPanel.Dock="Bottom" />
 
         <!-- Snapshots & Live Report Tables -->
@@ -159,7 +153,7 @@
             <Grid.RowDefinitions>
                 <RowDefinition x:Name="SnapshotsRow" Height="106" MinHeight="80" />
                 <RowDefinition Height="6" />
-                <RowDefinition Height="*" MinHeight="170" />
+                <RowDefinition Height="*" MinHeight="64" />
             </Grid.RowDefinitions>
 
             <DataGrid x:Name="MonthlyReportsGrid"
@@ -168,7 +162,9 @@
                       ItemsSource="{Binding MonthlyReports}"
                       SelectedItem="{Binding SelectedReport, Mode=TwoWay}"
                       IsReadOnly="True"
-                      SelectionMode="Single">
+                      SelectionMode="Extended"
+                      controls:ExplorerSelectionBehavior.IsEnabled="True"
+                      AutomationProperties.Name="{res:Loc Key=Report_SnapshotsList}">
                 <DataGrid.Columns>
                     <DataGridTextColumn views:ColumnLayout.Key="Revision" Header="{res:Loc Key=Report_Revision}" Binding="{Binding RevisionText}" Width="106" />
                     <DataGridTextColumn views:ColumnLayout.Key="CreatedAt" Header="{res:Loc Key=Report_CreatedAt}" Binding="{Binding CreatedAtText}" Width="138" />
@@ -218,7 +214,9 @@
                       ColumnHeaderStyle="{StaticResource AccessDataGridColumnHeaderStyle}"
                       ItemsSource="{Binding LiveReportItems}"
                       IsReadOnly="True"
-                      SelectionMode="Single">
+                      SelectionMode="Extended"
+                      controls:ExplorerSelectionBehavior.IsEnabled="True"
+                      AutomationProperties.Name="{res:Loc Key=Tab_Reports}">
                 <DataGrid.Columns>
                     <DataGridTextColumn views:ColumnLayout.Key="OrderCode" Header="{res:Loc Key=Col_Code}" Binding="{Binding OrderCode}" Width="126" />
                     <DataGridTextColumn views:ColumnLayout.Key="DoneAt" Header="{res:Loc Key=Col_DoneAt}" Binding="{Binding DoneAtText}" Width="140" />

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Reflection;
+using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 
@@ -772,6 +773,9 @@ namespace PrintWork.Core.Contracts
         [JsonPropertyName("received_date")]
         public string? ReceivedDate { get; set; }
 
+        [JsonPropertyName("expected_delivery_at")]
+        public long? ExpectedDeliveryAt { get; set; }
+
         [JsonPropertyName("printer_id")]
         public long? PrinterId { get; set; }
 
@@ -821,7 +825,39 @@ namespace PrintWork.Core.Contracts
         public string? FileRelPath { get; set; }
     }
 
-    public sealed class OrderPatchRequest
+    public abstract class ExpectedDeliveryPatchRequest
+    {
+        [JsonIgnore]
+        public long? ExpectedDeliveryAt
+        {
+            get => ExpectedDeliveryChange.ValueKind == JsonValueKind.Number ? ExpectedDeliveryChange.GetInt64() : (long?)null;
+            set => ExpectedDeliveryChange = value.HasValue ? JsonSerializer.SerializeToElement(value.Value) : default;
+        }
+
+        [JsonIgnore]
+        public bool ClearExpectedDeliveryAt
+        {
+            get => ExpectedDeliveryChange.ValueKind == JsonValueKind.Null;
+            set
+            {
+                if (value)
+                {
+                    ExpectedDeliveryChange = JsonSerializer.SerializeToElement<long?>(null);
+                }
+                else if (ClearExpectedDeliveryAt)
+                {
+                    ExpectedDeliveryChange = default;
+                }
+            }
+        }
+
+        // Undefined is omitted. JSON null explicitly clears the saved delivery date.
+        [JsonPropertyName("expected_delivery_at")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+        public JsonElement ExpectedDeliveryChange { get; set; }
+    }
+
+    public sealed class OrderPatchRequest : ExpectedDeliveryPatchRequest
     {
         [JsonPropertyName("expected_revision")]
         public long ExpectedRevision { get; set; }
@@ -1085,7 +1121,7 @@ namespace PrintWork.Core.Contracts
         public string? ReasonText { get; set; }
     }
 
-    public sealed class BatchPatchFieldsRequest
+    public sealed class BatchPatchFieldsRequest : ExpectedDeliveryPatchRequest
     {
         [JsonPropertyName("items")]
         public List<BatchRevisionItem> Items { get; set; } = new();
@@ -1467,6 +1503,15 @@ namespace PrintWork.Core.Contracts
     {
         [JsonPropertyName("items")]
         public List<T> Items { get; set; } = new();
+    }
+
+    public sealed class CatalogDeleteResult
+    {
+        [JsonPropertyName("action")]
+        public string Action { get; set; } = string.Empty;
+
+        [JsonPropertyName("id")]
+        public long Id { get; set; }
     }
 
     public sealed class CreateCatalogPayload

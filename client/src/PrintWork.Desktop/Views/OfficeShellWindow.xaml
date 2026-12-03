@@ -13,193 +13,184 @@
         MinHeight="640"
         WindowStartupLocation="CenterScreen"
         PreviewKeyDown="OnWindowPreviewKeyDown">
+    <Window.Resources>
+        <Style x:Key="OfficeToolbarPill" TargetType="RadioButton" BasedOn="{StaticResource ThemePillRadioButton}">
+            <Setter Property="Padding" Value="7,3" />
+            <Setter Property="MinHeight" Value="24" />
+        </Style>
+        <Style x:Key="OfficeToolbarPillGroup" TargetType="Border">
+            <Setter Property="Background" Value="{DynamicResource StubSurfaceBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource RuleBorderBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="8" />
+            <Setter Property="Padding" Value="2" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+        <Style x:Key="OfficeToolbarIcon" TargetType="Button" BasedOn="{StaticResource ChromeIconButtonStyle}">
+            <Setter Property="Margin" Value="4,0,0,0" />
+        </Style>
+    </Window.Resources>
+
     <DockPanel>
-        <!-- Slim Top Workspace Bar -->
-        <Border DockPanel.Dock="Top"
-                Background="{DynamicResource ReceiptSurfaceBrush}"
-                BorderBrush="{DynamicResource RuleBorderBrush}"
-                BorderThickness="0,0,0,1"
-                Padding="12,6">
-            <DockPanel>
-                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                    <Border Background="{DynamicResource StubSurfaceBrush}"
-                            BorderBrush="{DynamicResource RuleBorderBrush}"
-                            BorderThickness="1"
-                            CornerRadius="12"
-                            Padding="9,3"
-                            Margin="0,0,8,0">
-                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                            <Ellipse Width="7" Height="7" Fill="{DynamicResource StampOkBrush}" Margin="0,0,6,0" VerticalAlignment="Center" />
-                            <TextBlock Text="{Binding ConnectionBadgeText}" FontSize="11.5" Foreground="{DynamicResource InkPrimaryBrush}" VerticalAlignment="Center" />
-                            <TextBlock x:Name="RouteBadge" FontSize="11.5" Foreground="{DynamicResource InkMutedBrush}"
-                                       Margin="8,0,0,0" VerticalAlignment="Center" />
-                        </StackPanel>
-                    </Border>
-                    <Button Style="{StaticResource IconButton}"
-                            ToolTip="{res:Loc Key=Btn_Refresh}"
-                            AutomationProperties.Name="{res:Loc Key=Btn_Refresh}"
-                            Click="OnRefreshClick"
-                            Margin="0,0,6,0">
-                        <iconPacks:PackIconLucide Kind="RefreshCw" Width="15" Height="15" Foreground="{DynamicResource InkMutedBrush}" />
-                    </Button>
-                    <Button Style="{StaticResource IconButton}"
-                            ToolTip="{res:Loc Key=Help_ButtonTooltip}"
-                            AutomationProperties.Name="{res:Loc Key=Help_ButtonTooltip}"
-                            Click="OnHelpClick"
-                            Margin="0,0,6,0">
-                        <iconPacks:PackIconLucide Kind="BookOpenText" Width="15" Height="15" Foreground="{DynamicResource InkMutedBrush}" />
-                    </Button>
-                    <Border Background="{DynamicResource StubSurfaceBrush}"
-                            BorderBrush="{DynamicResource RuleBorderBrush}"
-                            BorderThickness="1"
-                            CornerRadius="8"
-                            Padding="2"
-                            VerticalAlignment="Center">
-                        <StackPanel Orientation="Horizontal">
-                            <RadioButton x:Name="ThemeLightPill"
-                                         Style="{StaticResource ThemePillRadioButton}"
-                                         GroupName="OfficeThemeGroup"
-                                         Padding="7,3"
-                                         MinHeight="24"
-                                         Margin="0,0,2,0"
-                                         ToolTip="{res:Loc Key=Theme_Light}"
-                                         AutomationProperties.Name="{res:Loc Key=Theme_Light}"
-                                         Click="OnThemePillClick">
-                                <iconPacks:PackIconLucide Kind="Sun" Width="13" Height="13" />
-                            </RadioButton>
-                            <RadioButton x:Name="ThemeDarkPill"
-                                         Style="{StaticResource ThemePillRadioButton}"
-                                         GroupName="OfficeThemeGroup"
-                                         Padding="7,3"
-                                         MinHeight="24"
-                                         Margin="0,0,2,0"
-                                         ToolTip="{res:Loc Key=Theme_Dark}"
-                                         AutomationProperties.Name="{res:Loc Key=Theme_Dark}"
-                                         Click="OnThemePillClick">
-                                <iconPacks:PackIconLucide Kind="Moon" Width="13" Height="13" />
-                            </RadioButton>
-                            <RadioButton x:Name="ThemeAutoPill"
-                                         Style="{StaticResource ThemePillRadioButton}"
-                                         GroupName="OfficeThemeGroup"
-                                         Padding="7,3"
-                                         MinHeight="24"
-                                         ToolTip="{res:Loc Key=Theme_Auto}"
-                                         AutomationProperties.Name="{res:Loc Key=Theme_Auto}"
-                                         Click="OnThemePillClick">
-                                <iconPacks:PackIconLucide Kind="Monitor" Width="13" Height="13" />
-                            </RadioButton>
-                        </StackPanel>
-                    </Border>
-                </StackPanel>
-
-                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                    <Border Background="{DynamicResource SelectedRowBgBrush}"
-                            CornerRadius="6"
-                            Padding="5"
-                            Margin="0,0,9,0">
-                        <iconPacks:PackIconLucide Kind="Printer" Width="15" Height="15" Foreground="{DynamicResource StampAccentBrush}" />
-                    </Border>
-                    <TextBlock Text="{Binding HeaderTitle}" FontSize="15.5" FontWeight="Bold" Foreground="{DynamicResource InkPrimaryBrush}" VerticalAlignment="Center" Margin="0,0,10,0" />
-                    <Border Background="{DynamicResource StubSurfaceBrush}"
-                            CornerRadius="10"
-                            Padding="8,2"
-                            VerticalAlignment="Center"
-                            Margin="0,0,8,0">
-                        <TextBlock Text="{Binding CurrentActor.DisplayName}" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource InkPrimaryBrush}" />
-                    </Border>
-                    <TextBlock Text="{Binding RoleLabel}" FontSize="11.5" Foreground="{DynamicResource InkMutedBrush}" VerticalAlignment="Center" />
-                </StackPanel>
-            </DockPanel>
-        </Border>
-
-        <!-- Bottom Status Bar -->
         <Border DockPanel.Dock="Bottom"
                 Background="{DynamicResource StubSurfaceBrush}"
                 BorderBrush="{DynamicResource RuleBorderBrush}"
                 BorderThickness="0,1,0,0"
                 Padding="12,4">
             <DockPanel>
-                <TextBlock x:Name="VersionText" DockPanel.Dock="Right" FontSize="11.5" Foreground="{DynamicResource InkMutedBrush}" Typography.NumeralAlignment="Tabular" />
-                <TextBlock Text="{Binding StatusMessage}" FontSize="12" Foreground="{DynamicResource StampAccentBrush}" FontWeight="Medium" />
+                <TextBlock x:Name="VersionText" DockPanel.Dock="Right" FontSize="11.5"
+                           Foreground="{DynamicResource InkMutedBrush}" Typography.NumeralAlignment="Tabular" Margin="12,0,0,0" />
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Ellipse Width="7" Height="7" Fill="{DynamicResource StampOkBrush}" Margin="0,0,6,0" VerticalAlignment="Center" />
+                    <TextBlock Text="{Binding ConnectionBadgeText}" FontSize="11.5" Foreground="{DynamicResource InkPrimaryBrush}" />
+                    <TextBlock x:Name="RouteBadge" FontSize="11.5" Foreground="{DynamicResource InkMutedBrush}" Margin="8,0,0,0" />
+                </StackPanel>
+                <TextBlock Text="{Binding StatusMessage}" FontSize="12" Foreground="{DynamicResource StampAccentBrush}"
+                           FontWeight="Medium" TextTrimming="CharacterEllipsis" Margin="0,0,8,0" />
             </DockPanel>
         </Border>
 
-        <!-- Left 50px Activity Bar Hosting 3 Tab UserControls -->
         <Grid>
             <TabControl x:Name="OfficeMainTabs"
-                        Style="{StaticResource IdeActivityBarTabControl}"
-                        SelectionChanged="OnMainTabSelectionChanged">
-                <TabItem Style="{StaticResource IdeActivityTabItem}"
-                         ToolTip="{res:Loc Key=Tab_Orders}"
+                        SelectionChanged="OnMainTabSelectionChanged"
+                        Background="{DynamicResource PaperBgBrush}">
+                <TabControl.Template>
+                    <ControlTemplate TargetType="TabControl">
+                        <Grid KeyboardNavigation.TabNavigation="Local">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="45" />
+                                <RowDefinition />
+                            </Grid.RowDefinitions>
+                            <Border Background="{DynamicResource PaperBgBrush}"
+                                    BorderBrush="{DynamicResource RuleBorderBrush}"
+                                    BorderThickness="0,0,0,1">
+                                <TabPanel IsItemsHost="True" HorizontalAlignment="Left" VerticalAlignment="Center"
+                                          Margin="112,0,0,0" KeyboardNavigation.TabIndex="1" />
+                            </Border>
+                            <ContentPresenter x:Name="PART_SelectedContentHost" Grid.Row="1"
+                                              ContentSource="SelectedContent" />
+                        </Grid>
+                    </ControlTemplate>
+                </TabControl.Template>
+
+                <TabItem Style="{StaticResource SubTabItemStyle}"
                          AutomationProperties.Name="{res:Loc Key=Tab_Orders}">
                     <TabItem.Header>
-                        <Grid Width="34" Height="34">
-                            <iconPacks:PackIconLucide Kind="ClipboardList" Width="19" Height="19" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                            <Border HorizontalAlignment="Right"
-                                    VerticalAlignment="Top"
-                                    Margin="0,1,1,0"
-                                    Background="{DynamicResource StampAlertBrush}"
-                                    CornerRadius="7"
-                                    Padding="4,1"
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="{res:Loc Key=Tab_Orders}" VerticalAlignment="Center" />
+                            <Border Margin="5,0,0,0" Background="{DynamicResource StampAlertBrush}"
+                                    CornerRadius="7" Padding="4,1" VerticalAlignment="Center"
                                     Visibility="{Binding HasAlertOrders, Converter={StaticResource BoolToVis}}">
-                                <TextBlock Text="{Binding KpiAlertOrders}"
-                                           Foreground="{DynamicResource InverseInkBrush}"
-                                           FontSize="9.5"
-                                           FontWeight="Bold"
-                                           Typography.NumeralAlignment="Tabular" />
+                                <TextBlock Text="{Binding KpiAlertOrders}" Foreground="{DynamicResource InverseInkBrush}"
+                                           FontSize="9.5" FontWeight="Bold" Typography.NumeralAlignment="Tabular" />
                             </Border>
-                        </Grid>
+                        </StackPanel>
                     </TabItem.Header>
                     <tabs:OrdersWorkspaceView x:Name="OrdersTabView" />
                 </TabItem>
-
-                <TabItem Style="{StaticResource IdeActivityTabItem}"
-                         ToolTip="{res:Loc Key=Tab_Reports}"
+                <TabItem Style="{StaticResource SubTabItemStyle}"
                          AutomationProperties.Name="{res:Loc Key=Tab_Reports}">
                     <TabItem.Header>
-                        <Grid Width="34" Height="34">
-                            <iconPacks:PackIconLucide Kind="ChartBar" Width="19" Height="19" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                            <Border HorizontalAlignment="Right"
-                                    VerticalAlignment="Top"
-                                    Margin="0,3,3,0"
-                                    Width="7"
-                                    Height="7"
-                                    CornerRadius="4"
-                                    Background="{DynamicResource StampAlertBrush}"
-                                    Visibility="{Binding HasAnyPostFinalizeDivergence, Converter={StaticResource BoolToVis}}" />
-                        </Grid>
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="{res:Loc Key=Office_TabReports}" VerticalAlignment="Center" />
+                            <Ellipse Width="7" Height="7" Margin="5,0,0,0" VerticalAlignment="Center"
+                                     Fill="{DynamicResource StampAlertBrush}"
+                                     Visibility="{Binding HasAnyPostFinalizeDivergence, Converter={StaticResource BoolToVis}}" />
+                        </StackPanel>
                     </TabItem.Header>
                     <tabs:ReportsWorkspaceView x:Name="ReportsTabView" />
                 </TabItem>
-
-                <TabItem Style="{StaticResource IdeActivityTabItem}"
-                         ToolTip="{res:Loc Key=Tab_Admin}"
+                <TabItem Style="{StaticResource SubTabItemStyle}"
+                         Header="{res:Loc Key=Office_TabAdmin}"
                          AutomationProperties.Name="{res:Loc Key=Tab_Admin}">
-                    <TabItem.Header>
-                        <Grid Width="34" Height="34">
-                            <iconPacks:PackIconLucide Kind="Settings2" Width="19" Height="19" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                        </Grid>
-                    </TabItem.Header>
                     <tabs:AdminWorkspaceView x:Name="AdminTabView" />
                 </TabItem>
             </TabControl>
 
-            <StackPanel HorizontalAlignment="Left"
-                        VerticalAlignment="Bottom"
-                        Width="50"
-                        Margin="0,0,0,8">
-                <Button Style="{StaticResource ActivityFooterButton}"
+            <Grid Height="45" Margin="12,0,0,0" HorizontalAlignment="Left" VerticalAlignment="Top" IsHitTestVisible="False">
+                <TextBlock VerticalAlignment="Center" FontSize="19" FontWeight="Bold"><Run Text="Print" Foreground="{DynamicResource WordmarkPrimaryBrush}" /><Run Text="Work" Foreground="{DynamicResource WordmarkAccentBrush}" /></TextBlock>
+            </Grid>
+
+            <StackPanel Height="45" Margin="0,0,10,0" HorizontalAlignment="Right" VerticalAlignment="Top" Orientation="Horizontal">
+                <Button Style="{StaticResource GhostButton}" Height="28" Padding="6,0" Margin="0,0,8,0"
+                        ToolTip="{res:Loc Key=Filter_QuickSearchPlaceholder}"
+                        AutomationProperties.Name="{res:Loc Key=Filter_QuickSearchPlaceholder}"
+                        AutomationProperties.AcceleratorKey="Ctrl+K"
+                        Click="OnSearchClick">
+                    <StackPanel Orientation="Horizontal">
+                        <iconPacks:PackIconLucide Kind="Search" Width="13" Height="13" Margin="0,0,6,0" />
+                        <TextBlock Text="Ctrl+K" FontSize="11.5" />
+                    </StackPanel>
+                </Button>
+                <Border Style="{StaticResource OfficeToolbarPillGroup}" Margin="0,0,4,0"
+                        ToolTip="{res:Loc Key=Detail_DimUnit}" AutomationProperties.Name="{res:Loc Key=Detail_DimUnit}">
+                    <StackPanel Orientation="Horizontal">
+                        <RadioButton x:Name="DimensionMillimeter" Style="{StaticResource OfficeToolbarPill}"
+                                     GroupName="OfficeDimensionGroup" Content="mm" Click="OnDisplayUnitClick" />
+                        <RadioButton x:Name="DimensionCentimeter" Style="{StaticResource OfficeToolbarPill}"
+                                     GroupName="OfficeDimensionGroup" Content="cm" Click="OnDisplayUnitClick" />
+                        <RadioButton x:Name="DimensionMeter" Style="{StaticResource OfficeToolbarPill}"
+                                     GroupName="OfficeDimensionGroup" Content="m" Click="OnDisplayUnitClick" />
+                    </StackPanel>
+                </Border>
+                <Border Style="{StaticResource OfficeToolbarPillGroup}"
+                        ToolTip="{res:Loc Key=Office_AreaUnit}" AutomationProperties.Name="{res:Loc Key=Office_AreaUnit}">
+                    <StackPanel Orientation="Horizontal">
+                        <RadioButton x:Name="AreaSquareCentimeter" Style="{StaticResource OfficeToolbarPill}"
+                                     GroupName="OfficeAreaGroup" Content="cm&#178;" Click="OnDisplayUnitClick" />
+                        <RadioButton x:Name="AreaSquareMeter" Style="{StaticResource OfficeToolbarPill}"
+                                     GroupName="OfficeAreaGroup" Content="m&#178;" Click="OnDisplayUnitClick" />
+                    </StackPanel>
+                </Border>
+                <Button Style="{StaticResource OfficeToolbarIcon}"
+                        ToolTip="{res:Loc Key=Btn_Refresh}"
+                        AutomationProperties.Name="{res:Loc Key=Btn_Refresh}"
+                        Click="OnRefreshClick">
+                    <iconPacks:PackIconLucide Kind="RefreshCw" Width="15" Height="15" />
+                </Button>
+                <Button Style="{StaticResource OfficeToolbarIcon}"
+                        ToolTip="{res:Loc Key=Help_ButtonTooltip}"
+                        AutomationProperties.Name="{res:Loc Key=Help_ButtonTooltip}"
+                        Click="OnHelpClick">
+                    <iconPacks:PackIconLucide Kind="BookOpenText" Width="15" Height="15" />
+                </Button>
+                <Button Style="{StaticResource OfficeToolbarIcon}"
                         ToolTip="{res:Loc Key=Btn_Settings}"
                         AutomationProperties.Name="{res:Loc Key=Btn_Settings}"
                         Click="OnSettingsClick">
-                    <iconPacks:PackIconLucide Kind="SlidersVertical" Width="18" Height="18" Foreground="{DynamicResource InkMutedBrush}" />
+                    <iconPacks:PackIconLucide Kind="SlidersVertical" Width="15" Height="15" />
                 </Button>
-                <Button Style="{StaticResource ActivityFooterButton}"
-                        ToolTip="{res:Loc Key=Btn_Logout}"
-                        AutomationProperties.Name="{res:Loc Key=Btn_Logout}"
+                <Button Style="{StaticResource OfficeToolbarIcon}"
+                        ToolTip="{res:Loc Key=Office_SwitchRole}"
+                        AutomationProperties.Name="{res:Loc Key=Office_SwitchRole}"
                         Click="OnLogoutClick">
-                    <iconPacks:PackIconLucide Kind="LogOut" Width="18" Height="18" Foreground="{DynamicResource InkMutedBrush}" />
+                    <iconPacks:PackIconLucide Kind="LogOut" Width="15" Height="15" />
                 </Button>
+                <TextBlock Text="{Binding RoleLabel}" ToolTip="{Binding CurrentActor.DisplayName}"
+                           FontSize="11.5" Foreground="{DynamicResource InkMutedBrush}" VerticalAlignment="Center"
+                           Margin="4,0,8,0" MaxWidth="104" TextTrimming="CharacterEllipsis" />
+                <Border Style="{StaticResource OfficeToolbarPillGroup}">
+                    <StackPanel Orientation="Horizontal">
+                        <RadioButton x:Name="ThemeLightPill" Style="{StaticResource OfficeToolbarPill}"
+                                     GroupName="OfficeThemeGroup" Margin="0,0,2,0"
+                                     ToolTip="{res:Loc Key=Theme_Light}" AutomationProperties.Name="{res:Loc Key=Theme_Light}"
+                                     Click="OnThemePillClick">
+                            <iconPacks:PackIconLucide Kind="Sun" Width="13" Height="13" />
+                        </RadioButton>
+                        <RadioButton x:Name="ThemeDarkPill" Style="{StaticResource OfficeToolbarPill}"
+                                     GroupName="OfficeThemeGroup" Margin="0,0,2,0"
+                                     ToolTip="{res:Loc Key=Theme_Dark}" AutomationProperties.Name="{res:Loc Key=Theme_Dark}"
+                                     Click="OnThemePillClick">
+                            <iconPacks:PackIconLucide Kind="Moon" Width="13" Height="13" />
+                        </RadioButton>
+                        <RadioButton x:Name="ThemeAutoPill" Style="{StaticResource OfficeToolbarPill}"
+                                     GroupName="OfficeThemeGroup"
+                                     ToolTip="{res:Loc Key=Theme_Auto}" AutomationProperties.Name="{res:Loc Key=Theme_Auto}"
+                                     Click="OnThemePillClick">
+                            <iconPacks:PackIconLucide Kind="Monitor" Width="13" Height="13" />
+                        </RadioButton>
+                    </StackPanel>
+                </Border>
             </StackPanel>
         </Grid>
     </DockPanel>

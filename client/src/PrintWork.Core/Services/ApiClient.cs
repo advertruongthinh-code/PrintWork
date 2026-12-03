@@ -752,6 +752,17 @@ namespace PrintWork.Core.Services
         public Task<SimpleCatalogRecord> UpdateSimpleCatalogAsync(string kind, long id, UpdateCatalogPayload payload, CancellationToken ct = default)
             => SendAsync<SimpleCatalogRecord>(PatchMethod, $"/api/catalogs/{kind}/{id}", payload, includeAuth: true, ct);
 
+        public Task<CatalogDeleteResult> DeleteCatalogItemAsync(string kind, long id, CancellationToken ct = default)
+            => SendAsync<CatalogDeleteResult>(HttpMethod.Delete, CatalogItemPath(kind, id), null, includeAuth: true, ct);
+
+        public Task RestoreCatalogItemAsync(string kind, long id, CancellationToken ct = default)
+            => SendAsync<JsonElement>(PatchMethod, CatalogItemPath(kind, id), new UpdateCatalogPayload { Active = true }, includeAuth: true, ct);
+
+        private static string CatalogItemPath(string kind, long id)
+            => kind is "printers" or "materials" or "post-processes"
+                ? $"/api/catalogs/{kind}/{id}"
+                : throw new ArgumentException("Unsupported catalog kind.", nameof(kind));
+
         public async Task<List<long>> GetPrinterMaterialsAsync(long printerId, CancellationToken ct = default)
             => (await SendAsync<PrinterMaterialsPayload>(HttpMethod.Get, $"/api/catalogs/printers/{printerId}/materials", null, includeAuth: true, ct)).MaterialIds;
 

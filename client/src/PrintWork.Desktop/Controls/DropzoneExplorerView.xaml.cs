@@ -8,7 +8,6 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
-using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using PrintWork.Core.Contracts;
 using PrintWork.Core.Services;
@@ -33,6 +32,7 @@ namespace PrintWork.Desktop.Controls
         private WpfThumbnailImageCache? _imageCache;
         private bool _isDisposed;
         private bool _syncingSelection;
+        private bool _removingSelection;
 
         public DropzoneExplorerView()
         {
@@ -123,7 +123,7 @@ namespace PrintWork.Desktop.Controls
 
         public async Task ExecuteRemoveFromSelectionAsync()
         {
-            if (_vm is null)
+            if (_vm is null || _removingSelection)
             {
                 return;
             }
@@ -140,17 +140,20 @@ namespace PrintWork.Desktop.Controls
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToList();
 
-            if (paths.Count > BulkConfirmThreshold)
+            _removingSelection = true;
+            try
             {
-                string confirmMsg = loc.Format(LocalizationKeys.DropzoneConfirmBulkRemoveFormat, paths.Count);
-                string title = loc.Get(LocalizationKeys.BtnDropzoneRemove);
-                if (!ConfirmAction(confirmMsg, title))
+                if (paths.Count <= BulkConfirmThreshold || ConfirmAction(
+                    loc.Format(LocalizationKeys.DropzoneConfirmBulkRemoveFormat, paths.Count),
+                    loc.Get(LocalizationKeys.BtnDropzoneRemove)))
                 {
-                    return;
+                    await _vm.RemoveDropzoneFilesAsync(paths);
                 }
             }
-
-            await _vm.RemoveDropzoneFilesAsync(paths);
+            finally
+            {
+                _removingSelection = false;
+            }
         }
 
         private bool ConfirmAction(string message, string title)
@@ -363,8 +366,18 @@ namespace PrintWork.Desktop.Controls
             }
         }
 
-        private void OnExplorerPreviewKeyDown(object sender, KeyEventArgs e)
+        private async void OnExplorerPreviewKeyDown(object sender, KeyEventArgs e)
         {
+            if (e.Key == Key.Delete && Keyboard.Modifiers == ModifierKeys.None)
+            {
+                e.Handled = true;
+                if (!e.IsRepeat)
+                {
+                    await ExecuteRemoveFromSelectionAsync();
+                }
+                return;
+            }
+
             if (e.Key == Key.A && (Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control && _vm is not null)
             {
                 _syncingSelection = true;
@@ -385,20 +398,6 @@ namespace PrintWork.Desktop.Controls
                 {
                     _syncingSelection = false;
                 }
-                e.Handled = true;
-            }
-        }
-
-        private void OnExplorerPreviewMouseRightButtonDown(object sender, MouseButtonEventArgs e)
-        {
-            DependencyObject? current = e.OriginalSource as DependencyObject;
-            while (current is not null && current is not ListViewItem)
-            {
-                current = VisualTreeHelper.GetParent(current);
-            }
-            if (current is ListViewItem item && item.IsSelected)
-            {
-                item.Focus();
                 e.Handled = true;
             }
         }

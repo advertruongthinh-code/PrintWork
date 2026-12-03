@@ -9,6 +9,8 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Media3D;
 using Microsoft.Win32;
 using PrintWork.Core.Contracts;
 using PrintWork.Core.Filtering;
@@ -34,7 +36,6 @@ namespace PrintWork.Desktop.Views.Tabs
         private bool _isHooked;
         private bool _isDisposed;
         private bool _suppressSelectionChanged;
-        private bool _stagingRowByMouse;
         private bool _confirmingBatch;
 
         public OrdersWorkspaceView()
@@ -153,7 +154,6 @@ namespace PrintWork.Desktop.Views.Tabs
 
             EnsureInitializedOnce();
             _isHooked = true;
-            NewOrderRowPresenter.DataContext = _vm.NewOrderRow;
             _vm.PropertyChanged += OnVmPropertyChanged;
             _vm.Detail.PropertyChanged += OnDetailPropertyChanged;
             ApplyPanelVisibility();
@@ -185,7 +185,6 @@ namespace PrintWork.Desktop.Views.Tabs
                 return;
             }
             _isHooked = false;
-            NewOrderRowPresenter.DataContext = null;
             if (_vm is not null)
             {
                 _vm.PropertyChanged -= OnVmPropertyChanged;
@@ -243,13 +242,12 @@ namespace PrintWork.Desktop.Views.Tabs
             {
                 return;
             }
-            int frozenColumns = _vm.FrozenColumnCount > 0 ? _vm.FrozenColumnCount + 1 : 0;
             ColumnLayout.ApplyTablePresentation(
                 OfficeOrdersGrid,
                 _vm.ShowHorizontalGridLines,
                 _vm.ShowVerticalGridLines,
                 _vm.RowAlternationMode,
-                frozenColumns);
+                _vm.FrozenColumnCount);
         }
 
         private void SyncFrozenCountPills()
@@ -316,35 +314,123 @@ namespace PrintWork.Desktop.Views.Tabs
             {
                 return;
             }
-            if (_vm.IsDropzoneOpen)
+            UiPreferences? prefs = _configStore?.LoadUiPreferences();
+            ApplyPaneLayout(DropzoneDrawer, DropzoneColumn, DropzoneSplitter, _vm.IsDropzoneOpen,
+                prefs?.DropzoneDockMode == UiPreferences.DockModeFloat, _vm.DropzoneWidth, 180, HorizontalAlignment.Left);
+            ApplyPaneLayout(DetailDrawer, DetailColumn, DetailSplitter, _vm.IsDetailOpen,
+                prefs?.InspectorDockMode == UiPreferences.DockModeFloat, _vm.DetailWidth, 260, HorizontalAlignment.Right);
+        }
+
+        private void ApplyPaneLayout(FrameworkElement pane, ColumnDefinition column, GridSplitter splitter,
+            bool open, bool floating, double width, double minimum, HorizontalAlignment edge)
+        {
+            Panel destination = floating ? FloatingPanes : DockedPanes;
+            if (pane.Parent is Panel previous && !ReferenceEquals(previous, destination))
             {
-                DropzoneColumn.Width = new GridLength(_vm.DropzoneWidth);
-                DropzoneColumn.MinWidth = 180;
-                DropzoneSplitter.Visibility = Visibility.Visible;
-                DropzoneDrawer.Visibility = Visibility.Visible;
-            }
-            else
-            {
-                DropzoneColumn.MinWidth = 0;
-                DropzoneColumn.Width = new GridLength(0);
-                DropzoneSplitter.Visibility = Visibility.Collapsed;
-                DropzoneDrawer.Visibility = Visibility.Collapsed;
+                previous.Children.Remove(pane);
+                destination.Children.Add(pane);
             }
 
-            if (_vm.IsDetailOpen)
+            pane.Width = floating ? width : double.NaN;
+            pane.HorizontalAlignment = floating ? edge : HorizontalAlignment.Stretch;
+            pane.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+            bool docked = open && !floating;
+            column.MinWidth = docked ? minimum : 0;
+            column.Width = new GridLength(docked ? width : 0);
+            splitter.Visibility = docked ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        private void OnToggleDropzoneClick(object sender, RoutedEventArgs e)
+        {
+            if (_vm is not null)
             {
-                DetailColumn.Width = new GridLength(_vm.DetailWidth);
-                DetailColumn.MinWidth = 260;
-                DetailSplitter.Visibility = Visibility.Visible;
-                DetailDrawer.Visibility = Visibility.Visible;
+                _vm.IsDropzoneOpen = !_vm.IsDropzoneOpen;
             }
-            else
+        }
+
+        private void OnToggleInspectorClick(object sender, RoutedEventArgs e)
+        {
+            if (_vm is not null)
             {
-                DetailColumn.MinWidth = 0;
-                DetailColumn.Width = new GridLength(0);
-                DetailSplitter.Visibility = Visibility.Collapsed;
-                DetailDrawer.Visibility = Visibility.Collapsed;
+                if (!_vm.Detail.IsDirty || !_vm.IsDetailOpen)
+                {
+                    if (_vm.IsDetailOpen && _confirmingBatch)
+                {
+                    return;
+                }
+                _vm.IsDetailOpen = !_vm.IsDetailOpen;
+                }
+
+                if (sender is ToggleButton toggle)
+                {
+                    toggle.GetBindingExpression(ToggleButton.IsCheckedProperty)?.UpdateTarget();
+                }
             }
+        }
+
+        private void OnWorkspacePreviewKeyDown(object sender, KeyEventArgs e)
+        {
+            if (_vm is null)
+            {
+                return;
+            }
+
+            if (Keyboard.Modifiers == ModifierKeys.Control && e.Key == Key.D)
+            {
+                OnToggleDropzoneClick(sender, e);
+                e.Handled = true;
+            }
+            else if (Keyboard.Modifiers == ModifierKeys.Control && e.Key == Key.B)
+            {
+                OnToggleInspectorClick(sender, e);
+                e.Handled = true;
+            }
+            else if (e.Key == Key.Escape && !_vm.Detail.IsDirty &&
+                     e.OriginalSource is not TextBox && e.OriginalSource is not ComboBox &&
+                     e.OriginalSource is not DatePicker)
+            {
+                e.Handled = CloseFloatingPanes(null);
+            }
+        }
+
+        private void OnWorkspacePreviewMouseDown(object sender, MouseButtonEventArgs e)
+        {
+            if (e.OriginalSource is DependencyObject source && !IsDescendantOf(SubbarHost, source))
+            {
+                CloseFloatingPanes(source);
+            }
+        }
+
+        private bool CloseFloatingPanes(DependencyObject? source)
+        {
+            if (_vm is null || _vm.Detail.IsDirty || _confirmingBatch)
+            {
+                return false;
+            }
+
+            bool closeDetail = _vm.IsDetailOpen && ReferenceEquals(DetailDrawer.Parent, FloatingPanes) &&
+                (source is null || !IsDescendantOf(DetailDrawer, source));
+            bool closeDropzone = _vm.IsDropzoneOpen && ReferenceEquals(DropzoneDrawer.Parent, FloatingPanes) &&
+                (source is null || !IsDescendantOf(DropzoneDrawer, source));
+            if (closeDetail)
+            {
+                _vm.IsDetailOpen = false;
+            }
+            if (closeDropzone)
+            {
+                _vm.IsDropzoneOpen = false;
+            }
+            return closeDetail || closeDropzone;
+        }
+
+        private static bool IsDescendantOf(Visual ancestor, DependencyObject? source)
+        {
+            DependencyObject? current = source;
+            while (current is ContentElement ce)
+            {
+                current = ContentOperations.GetParent(ce) ?? LogicalTreeHelper.GetParent(ce);
+            }
+            return (current is Visual || current is Visual3D) && ancestor.IsAncestorOf(current);
         }
 
         private void OnStripChipRemoveRequested(object? sender, FilterChipSummary chip)
@@ -461,67 +547,10 @@ namespace PrintWork.Desktop.Views.Tabs
             {
                 return;
             }
-            if (ActualWidth > 0 && OfficeOrdersGrid.ActualWidth < 1080)
-            {
-                _vm.IsDropzoneOpen = false;
-                _vm.IsDetailOpen = false;
-            }
-            _vm.NewOrderRow.Open();
-            Dispatcher.BeginInvoke(new Action(() => NewCustomerBox.Focus()));
-        }
-
-        private async void OnSubmitNewOrderClick(object sender, RoutedEventArgs e)
-            => await SubmitNewOrderAsync();
-
-        private void OnCancelNewOrderClick(object sender, RoutedEventArgs e)
-            => _vm?.NewOrderRow.CancelAndCollapse();
-
-        private async void OnNewOrderRowPreviewKeyDown(object sender, KeyEventArgs e)
-        {
-            if (QuickAddRowPresenter.IsInsideOpenDatePicker(e.OriginalSource as DependencyObject))
-            {
-                return;
-            }
-            if (e.Key == Key.Escape)
-            {
-                e.Handled = true;
-                _vm?.NewOrderRow.CancelAndCollapse();
-            }
-            else if (e.Key == Key.Enter)
-            {
-                e.Handled = true;
-                await SubmitNewOrderAsync();
-            }
-        }
-
-        private async Task SubmitNewOrderAsync()
-        {
-            if (_vm is null)
-            {
-                return;
-            }
-            OrderDetailResponse? created = await _vm.SubmitInlineNewOrderAsync();
-            if (created is not null)
+            if (_vm.BeginCreateOrder())
             {
                 _vm.IsDetailOpen = true;
-                _ = Dispatcher.BeginInvoke(
-                    System.Windows.Threading.DispatcherPriority.Input,
-                    new Action(() =>
-                    {
-                        WidthInputBox.Focus();
-                        WidthInputBox.SelectAll();
-                    }));
-            }
-            else if (_vm.NewOrderRow.IsOpen)
-            {
-                if (_vm.NewOrderRow.InvalidFieldKey == "ReceivedDate")
-                {
-                    NewReceivedDateBox.Focus();
-                }
-                else
-                {
-                    NewCustomerBox.Focus();
-                }
+                Dispatcher.BeginInvoke(new Action(() => InspectorCustomerBox.Focus()));
             }
         }
 
@@ -560,7 +589,7 @@ namespace PrintWork.Desktop.Views.Tabs
 
         private async void OnOrderSelectionChanged(object sender, SelectionChangedEventArgs e)
         {
-            if (_suppressSelectionChanged || _stagingRowByMouse || _vm is null)
+            if (_suppressSelectionChanged || _vm is null || !ReferenceEquals(e.OriginalSource, OfficeOrdersGrid))
             {
                 return;
             }
@@ -573,14 +602,24 @@ namespace PrintWork.Desktop.Views.Tabs
             {
                 return;
             }
-            _suppressSelectionChanged = true;
-            try
+            OrderRowItem[] selected = OfficeOrdersGrid.SelectedItems.OfType<OrderRowItem>().ToArray();
+            if (!_vm.SetInspectorSelection(selected))
             {
-                await _vm.SelectOrderAsync(OfficeOrdersGrid.SelectedItem as OrderRowItem);
+                _suppressSelectionChanged = true;
+                try
+                {
+                    OfficeOrdersGrid.SelectedItem = _vm.SelectedOrder;
+                }
+                finally
+                {
+                    _suppressSelectionChanged = false;
+                }
+                return;
             }
-            finally
+
+            if (selected.Length <= 1)
             {
-                _suppressSelectionChanged = false;
+                await _vm.SelectOrderAsync(selected.FirstOrDefault());
             }
         }
 
@@ -805,9 +844,23 @@ namespace PrintWork.Desktop.Views.Tabs
             return true;
         }
 
+        private void OnDiscardInspectorClick(object sender, RoutedEventArgs e)
+        {
+            _vm?.DiscardInspectorChanges();
+        }
+
         private async void OnSaveOrderClick(object sender, RoutedEventArgs e)
         {
-            if (_vm is not null && PromptReasonIfNeeded(_vm.Detail.RequiresReasonForPatch, "data_entry_correction", out string? rc, out string? rt))
+            if (_vm is null)
+            {
+                return;
+            }
+            if (_vm.Detail.IsCreating)
+            {
+                await _vm.SaveNewOrderAsync();
+                return;
+            }
+            if (PromptReasonIfNeeded(_vm.Detail.RequiresReasonForPatch, "data_entry_correction", out string? rc, out string? rt))
             {
                 await _vm.SaveSelectedOrderPatchAsync(rc, rt);
             }
@@ -929,47 +982,9 @@ namespace PrintWork.Desktop.Views.Tabs
             OfficeStagedSummaryText.Text = text;
         }
 
-        private void OnOfficeSelectAllClick(object sender, RoutedEventArgs e)
-        {
-            if (_vm is null)
-            {
-                return;
-            }
-            if (sender is CheckBox cb && cb.IsChecked == true)
-            {
-                _vm.StageAllVisibleOrders();
-            }
-            else
-            {
-                _vm.ClearStagedSelections();
-            }
-        }
-
-        private void OnOfficeRowStageMouseDown(object sender, System.Windows.Input.MouseButtonEventArgs e)
-        {
-            // DataGridCell handles mouse-down even after its child marks it handled.
-            object? selected = OfficeOrdersGrid.SelectedItem;
-            _stagingRowByMouse = true;
-            e.Handled = true;
-            OnOfficeRowStageClick(sender, e);
-            Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Input, new Action(() =>
-            {
-                OfficeOrdersGrid.SelectedItem = selected;
-                _stagingRowByMouse = false;
-            }));
-        }
-
-        private void OnOfficeRowStageClick(object sender, RoutedEventArgs e)
-        {
-            if (_vm is not null && (sender as FrameworkElement)?.DataContext is OrderRowItem row)
-            {
-                _vm.ToggleStageOrder(row);
-            }
-        }
-
         private void OnBatchClearSelectionClick(object sender, RoutedEventArgs e)
         {
-            _vm?.ClearStagedSelections();
+            OfficeOrdersGrid.UnselectAll();
         }
 
         private void OnAcknowledgeUncertainDupClick(object sender, RoutedEventArgs e)
@@ -1011,24 +1026,39 @@ namespace PrintWork.Desktop.Views.Tabs
                         stagedRows.RemoveAll(row => row.PathSourceType == "manual" &&
                             string.IsNullOrWhiteSpace(row.Source.FileGeneration));
                     }
-                    var dlg = new BatchConfirmDialog(
-                        mode,
-                        loc.Get(titleKey),
-                        stagedRows,
-                        BatchRequiresReason(vm, mode, stagedRows),
-                        vm.Printers,
-                        vm.Materials,
-                        vm.PostProcesses,
-                        recents,
-                        baseline,
-                        row => !vm.Orders.Contains(row) || !vm.OrdersFilterEngine.Matches(row),
-                        unavailableCount: candidateCount - stagedRows.Count)
+                    bool inline = mode is BatchDialogMode.Publish or BatchDialogMode.Complete or
+                        BatchDialogMode.Reopen or BatchDialogMode.Cancel or BatchDialogMode.DeleteDrafts or BatchDialogMode.SoftDelete;
+                    BatchConfirmResult? result;
+                    if (inline)
                     {
-                        Owner = Window.GetWindow(this),
-                    };
-                    if (dlg.ShowDialog() != true || dlg.Result is not BatchConfirmResult result)
+                        result = await ConfirmInspectorBatchAsync(vm, mode, titleKey, stagedRows);
+                        if (result is null)
+                        {
+                            return null;
+                        }
+                    }
+                    else
                     {
-                        return null;
+                        var dlg = new BatchConfirmDialog(
+                            mode,
+                            loc.Get(titleKey),
+                            stagedRows,
+                            BatchRequiresReason(vm, mode, stagedRows),
+                            vm.Printers,
+                            vm.Materials,
+                            vm.PostProcesses,
+                            recents,
+                            baseline,
+                            row => !vm.Orders.Contains(row) || !vm.OrdersFilterEngine.Matches(row),
+                            unavailableCount: candidateCount - stagedRows.Count)
+                        {
+                            Owner = Window.GetWindow(this),
+                        };
+                        if (dlg.ShowDialog() != true || dlg.Result is not BatchConfirmResult dialogResult)
+                        {
+                            return null;
+                        }
+                        result = dialogResult;
                     }
 
                     baseline = result.ConfirmedSnapshots;
@@ -1052,6 +1082,58 @@ namespace PrintWork.Desktop.Views.Tabs
             finally
             {
                 _confirmingBatch = false;
+            }
+        }
+
+        private async Task<BatchConfirmResult?> ConfirmInspectorBatchAsync(
+            OfficeShellViewModel vm, BatchDialogMode mode, string titleKey, IReadOnlyList<OrderRowItem> rows)
+        {
+            if (rows.Count == 0)
+            {
+                return null;
+            }
+
+            ILocalizationProvider loc = DesktopLocalizationProvider.Instance;
+            var completed = new TaskCompletionSource<InlineConfirmEventArgs?>(TaskCreationOptions.RunContinuationsAsynchronously);
+            void Confirmed(object? sender, InlineConfirmEventArgs args) => completed.TrySetResult(args);
+            void Cancelled(object? sender, EventArgs args) => completed.TrySetResult(null);
+
+            // Capture precisely the revisions and files shown when the confirmation opens.
+            var snapshots = rows.Select(row => new StagedOrderSnapshot
+            {
+                OrderId = row.Id,
+                OrderCode = row.Code,
+                CheckedRevision = row.Revision,
+                CheckedFileVersion = row.FileVersion,
+                CheckedManualGeneration = row.Source.FileGeneration,
+            }).ToList();
+            InspectorBatchConfirmBar.Message = loc.Get(titleKey) + " - " +
+                loc.Format(LocalizationKeys.BatchSelectedCountFormat, rows.Count) + "\n" +
+                string.Join(", ", snapshots.Select(snapshot => snapshot.OrderCode));
+            InspectorBatchConfirmBar.RequiresReason = BatchRequiresReason(vm, mode, rows);
+            InspectorBatchConfirmBar.SelectedReasonCode = "";
+            InspectorBatchConfirmBar.ReasonText = "";
+            InspectorBatchConfirmBar.Confirmed += Confirmed;
+            InspectorBatchConfirmBar.Cancelled += Cancelled;
+            Unloaded += Cancelled;
+            InspectorBatchConfirmBar.Visibility = Visibility.Visible;
+            InspectorBatchConfirmBar.FocusPrimaryInput();
+            try
+            {
+                InlineConfirmEventArgs? args = await completed.Task;
+                return args is null ? null : new BatchConfirmResult
+                {
+                    ConfirmedSnapshots = snapshots,
+                    ReasonCode = InspectorBatchConfirmBar.RequiresReason ? args.ReasonCode : null,
+                    ReasonText = InspectorBatchConfirmBar.RequiresReason ? args.ReasonText : null,
+                };
+            }
+            finally
+            {
+                InspectorBatchConfirmBar.Visibility = Visibility.Collapsed;
+                InspectorBatchConfirmBar.Confirmed -= Confirmed;
+                InspectorBatchConfirmBar.Cancelled -= Cancelled;
+                Unloaded -= Cancelled;
             }
         }
 

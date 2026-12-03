@@ -2,6 +2,8 @@ using System;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Threading;
 using Hardcodet.Wpf.TaskbarNotification;
 using PrintWork.Core.Contracts;
 using PrintWork.Core.Services;
@@ -57,6 +59,7 @@ namespace PrintWork.Desktop.Views
             _events.DeploymentMismatch += OnDeploymentMismatch;
             ThemeManager.ThemeChanged += OnThemeChanged;
             SyncThemePills(ThemeManager.CurrentRequestedMode);
+            SyncDisplayUnits(_configStore.LoadUiPreferences());
             Loaded += OnWindowLoaded;
             Closed += OnWindowClosed;
         }
@@ -165,12 +168,57 @@ namespace PrintWork.Desktop.Views
         private void OnHelpClick(object sender, RoutedEventArgs e)
             => OpenContextualHelp();
 
-        private void OnWindowPreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+        private void SyncDisplayUnits(UiPreferences prefs)
         {
-            if (e.Key == System.Windows.Input.Key.F1)
+            DimensionMillimeter.IsChecked = prefs.DisplayDimUnit == "mm";
+            DimensionCentimeter.IsChecked = prefs.DisplayDimUnit == "cm";
+            DimensionMeter.IsChecked = prefs.DisplayDimUnit == "m";
+            AreaSquareCentimeter.IsChecked = prefs.DisplayAreaUnit == "cm2";
+            AreaSquareMeter.IsChecked = prefs.DisplayAreaUnit == "m2";
+            _vm.UpdateDisplayUnits(prefs.DisplayDimUnit, prefs.DisplayAreaUnit);
+        }
+
+        private void OnDisplayUnitClick(object sender, RoutedEventArgs e)
+        {
+            UiPreferences prefs = _configStore.LoadUiPreferences();
+            prefs.DisplayDimUnit = DimensionCentimeter.IsChecked == true ? "cm" :
+                DimensionMeter.IsChecked == true ? "m" : "mm";
+            prefs.DisplayAreaUnit = AreaSquareCentimeter.IsChecked == true ? "cm2" : "m2";
+            _configStore.SaveUiPreferences(prefs);
+            _vm.UpdateDisplayUnits(prefs.DisplayDimUnit, prefs.DisplayAreaUnit);
+        }
+
+        private void OnSearchClick(object sender, RoutedEventArgs e) => FocusOrderSearch();
+
+        private void OnWindowPreviewKeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.Key == Key.F1)
             {
                 e.Handled = true;
                 OpenContextualHelp();
+            }
+            else if (e.Key == Key.K && Keyboard.Modifiers == ModifierKeys.Control)
+            {
+                e.Handled = true;
+                if (!e.IsRepeat)
+                {
+                    FocusOrderSearch();
+                }
+            }
+        }
+
+        private void FocusOrderSearch()
+        {
+            OfficeMainTabs.SelectedIndex = 0;
+            if (OfficeMainTabs.SelectedIndex == 0)
+            {
+                _ = Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
+                {
+                    if (!_isClosed && OfficeMainTabs.SelectedIndex == 0)
+                    {
+                        _ = OrdersTabView.OfficeQuickSearchBar.Focus();
+                    }
+                }));
             }
         }
 

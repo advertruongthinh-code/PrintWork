@@ -38,6 +38,7 @@ namespace PrintWork.Core.ViewModels
         private string? _nextCursor;
         private OrderListQuery _appliedOrderFilters = new() { Scope = "all", Limit = DefaultPageLimit };
         private int _filterRequestVersion;
+        private int _selectionVersion;
         private OrderRowItem? _selectedOrder;
         private MonthlyReportDisplayItem? _selectedReport;
         private PrinterFilterChoice? _selectedFilterPrinter;
@@ -88,7 +89,7 @@ namespace PrintWork.Core.ViewModels
             _catalogStore = catalogStore ?? new CatalogStore();
             _clock = clock ?? (() => DateTimeOffset.UtcNow);
 
-            Detail = new OrderDetailViewModel(loc);
+            Detail = new OrderDetailViewModel(loc, _clock);
             Admin = new AdminCatalogViewModel(apiClient, loc, _catalogStore, _clock);
             CrossStats = new CrossStatsViewModel(apiClient, _catalogStore, configStore, loc, _clock);
             NewOrderRow = new InlineNewOrderViewModel(_catalogStore, configStore, loc, _clock);
@@ -103,8 +104,6 @@ namespace PrintWork.Core.ViewModels
                 OnPropertyChanged(nameof(HiddenStagedCount));
             };
             Orders.CollectionChanged += OnOrdersCollectionChanged;
-            LiveReportFilterEngine.FiltersChanged += (_, _) => NotifyFilteredLiveReportStats();
-            LiveReportItems.CollectionChanged += (_, _) => NotifyFilteredLiveReportStats();
 
             _catalogStore.CatalogsChanged += (_, _) => SyncCatalogCollectionsFromStore();
             Admin.CatalogsUpdated += (_, _) => SyncCatalogCollectionsFromStore();
@@ -495,24 +494,6 @@ namespace PrintWork.Core.ViewModels
         public string HiddenAlertBannerText => HasHiddenAlerts
             ? _loc.Format(LocalizationKeys.HiddenAlertBannerFormat, HiddenAlertCount)
             : string.Empty;
-
-        public int FilteredLiveReportCount => LiveReportItems.Count(LiveReportFilterEngine.Matches);
-
-        public string FilteredLiveReportAreaM2Text
-        {
-            get
-            {
-                long sumMm2 = 0;
-                foreach (ReportSnapshotDisplayItem item in LiveReportItems)
-                {
-                    if (LiveReportFilterEngine.Matches(item))
-                    {
-                        sumMm2 += item.AreaMm2;
-                    }
-                }
-                return (sumMm2 / 1_000_000m).ToString("0.00", CultureInfo.InvariantCulture);
-            }
-        }
 
         public int ActiveAdvancedFilterCount
         {
@@ -1039,8 +1020,74 @@ namespace PrintWork.Core.ViewModels
             }
         }
 
+        public void UpdateDisplayUnits(string dimUnit, string areaUnit)
+        {
+            Detail.SetDisplayUnits(dimUnit, areaUnit);
+            OnPropertyChanged(nameof(StagedAreaText));
+        }
+
+        public bool BeginCreateOrder()
+        {
+            if (Detail.IsDirty || IsBusy || string.Equals(_currentActor.RoleCode, "operator", StringComparison.Ordinal))
+            {
+                return false;
+            }
+            _selectionVersion++;
+            ClearStagedSelections();
+            Detail.BeginCreate();
+            SelectedOrder = null;
+            IsDetailOpen = true;
+            StatusMessage = string.Empty;
+            return true;
+        }
+
+        public void DiscardInspectorChanges()
+            => Detail.LoadDetail(Detail.CurrentDetail);
+
+        public async Task<bool> SaveNewOrderAsync(CancellationToken ct = default)
+        {
+            if (IsBusy || !Detail.IsCreating)
+            {
+                return false;
+            }
+
+            CreateManualOrderRequest? request = Detail.BuildCreateRequest(out string? validationError);
+            if (request is null)
+            {
+                StatusMessage = validationError ?? _loc.Get(LocalizationKeys.MsgInvalidNumber);
+                return false;
+            }
+
+            IsBusy = true;
+            try
+            {
+                OrderDetailResponse created = await _apiClient.CreateManualOrderAsync(request, ct);
+                Detail.LoadDetail(created);
+                await LoadOrdersAsync(resetCursor: true, ct);
+                SelectedOrder = Orders.FirstOrDefault(row => row.Id == created.Order.Id);
+                HiddenCreatedOrderCode = SelectedOrder is not null && OrdersFilterEngine.Matches(SelectedOrder) ? null : created.Order.Code;
+                IsDetailOpen = true;
+                StatusMessage = _loc.Get(LocalizationKeys.MsgSaved);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                StatusMessage = ViewModelHelpers.TranslateException(ex, _loc);
+                return false;
+            }
+            finally
+            {
+                IsBusy = false;
+            }
+        }
+
         public async Task SelectOrderAsync(OrderRowItem? row, CancellationToken ct = default)
         {
+            if (Detail.IsBatchEdit || Detail.IsDirty || (Detail.IsCreating && row is null))
+            {
+                return;
+            }
+            int version = ++_selectionVersion;
             SelectedOrder = row;
             if (row is null)
             {
@@ -1052,12 +1099,18 @@ namespace PrintWork.Core.ViewModels
             {
                 StatusMessage = string.Empty;
                 OrderDetailResponse detail = await _apiClient.GetOrderDetailAsync(row.Id, ct);
-                _conflictAlertOrderIds.Remove(row.Id);
-                Detail.LoadDetail(detail);
+                if (version == _selectionVersion && !Detail.IsDirty)
+                {
+                    _conflictAlertOrderIds.Remove(row.Id);
+                    Detail.LoadDetail(detail);
+                }
             }
             catch (Exception ex)
             {
-                StatusMessage = ViewModelHelpers.TranslateException(ex, _loc);
+                if (version == _selectionVersion)
+                {
+                    StatusMessage = ViewModelHelpers.TranslateException(ex, _loc);
+                }
             }
         }
 
@@ -1699,6 +1752,18 @@ namespace PrintWork.Core.ViewModels
 
         public void ExportFilteredLiveReportToXlsx(string destinationPath, IEnumerable<ReportSnapshotDisplayItem>? visibleRows = null)
         {
+            ClientXlsxExporter.Export(BuildLiveReportExport(visibleRows), destinationPath);
+            StatusMessage = _loc.Get(LocalizationKeys.MsgExportSuccess);
+        }
+
+        public void ExportFilteredLiveReportToCsv(string destinationPath, IEnumerable<ReportSnapshotDisplayItem>? visibleRows = null)
+        {
+            ClientCsvExporter.Export(BuildLiveReportExport(visibleRows), destinationPath);
+            StatusMessage = _loc.Get(LocalizationKeys.MsgExportSuccess);
+        }
+
+        private FilteredExportDocument BuildLiveReportExport(IEnumerable<ReportSnapshotDisplayItem>? visibleRows)
+        {
             List<ReportSnapshotDisplayItem> exportRows = (visibleRows ?? LiveReportItems.Where(LiveReportFilterEngine.Matches)).ToList();
             decimal totalArea = exportRows.Sum(r => r.AreaM2Decimal);
             DateTimeOffset vnNow = _clock().ToOffset(FilterValueHelper.VietnamOffset);
@@ -1746,7 +1811,7 @@ namespace PrintWork.Core.ViewModels
             IReadOnlyList<FilterChipSummary> chips = LiveReportFilterEngine.BuildActiveChips(_loc);
             string clientSummary = BuildClientFilterSummary(LiveReportFilterEngine.QuickSearchText, LiveReportFilterEngine.QuickStatusFilter, chips);
 
-            var doc = new FilteredExportDocument
+            return new FilteredExportDocument
             {
                 Columns = columns,
                 Rows = rows,
@@ -1762,9 +1827,6 @@ namespace PrintWork.Core.ViewModels
                     new KeyValuePair<string, string>(_loc.Get(LocalizationKeys.ExportMetaTruncatedNote), "-"),
                 },
             };
-
-            ClientXlsxExporter.Export(doc, destinationPath);
-            StatusMessage = _loc.Get(LocalizationKeys.MsgExportSuccess);
         }
 
         public async Task HandleServerEventAsync(ServerEventMessage ev, CancellationToken ct = default)
@@ -1875,7 +1937,10 @@ namespace PrintWork.Core.ViewModels
                 if (ev.OrderId.HasValue && Detail.OrderId == ev.OrderId.Value && !Detail.IsDirty)
                 {
                     OrderDetailResponse refreshed = await _apiClient.GetOrderDetailAsync(ev.OrderId.Value, ct);
-                    Detail.LoadDetail(refreshed);
+                    if (Detail.OrderId == ev.OrderId.Value && !Detail.IsDirty)
+                    {
+                        Detail.LoadDetail(refreshed);
+                    }
                 }
             }
         }
@@ -1948,6 +2013,16 @@ namespace PrintWork.Core.ViewModels
         }
 
         public int StagedCount => _stagedSelections.Count;
+        public decimal StagedAreaM2 => _stagedRows.Values.Sum(row => row.AreaM2 ?? 0m);
+        public string StagedAreaText
+        {
+            get
+            {
+                bool cm2 = string.Equals(Detail.AreaUnit, "cm2", StringComparison.OrdinalIgnoreCase);
+                decimal value = cm2 ? StagedAreaM2 * 10_000m : StagedAreaM2;
+                return value.ToString("N2", CultureInfo.InvariantCulture) + (cm2 ? " cm\u00B2" : " m\u00B2");
+            }
+        }
         public bool HasStagedSelections => _stagedSelections.Count > 0;
         public IReadOnlyCollection<StagedOrderSnapshot> StagedSnapshots => _stagedSelections.Values;
 
@@ -1983,6 +2058,39 @@ namespace PrintWork.Core.ViewModels
         public bool HasUncertainDuplicateBatches => _pendingDuplicateBatches.Any(b =>
             string.Equals(b.Status, DuplicatePendingBatch.StatusUncertain, StringComparison.Ordinal));
 
+        public bool SetInspectorSelection(IReadOnlyCollection<OrderRowItem> selectedRows)
+        {
+            if (Detail.IsDirty && (selectedRows.Count != 1 || selectedRows.First().Id != Detail.OrderId))
+            {
+                return false;
+            }
+
+            if (selectedRows.Count < 2)
+            {
+                ClearStagedSelections();
+                return true;
+            }
+
+            _selectionVersion++;
+            var selectedIds = new HashSet<long>(selectedRows.Select(row => row.Id));
+            foreach (long id in _stagedSelections.Keys.Where(id => !selectedIds.Contains(id)).ToList())
+            {
+                _stagedSelections.Remove(id);
+            }
+            foreach (OrderRowItem row in selectedRows)
+            {
+                _stagedRows[row.Id] = row;
+                if (!_stagedSelections.ContainsKey(row.Id))
+                {
+                    CaptureStagedOrder(row);
+                }
+            }
+            SyncRowStagedFlags();
+            NotifyStagingChanged();
+            IsDetailOpen = true;
+            return true;
+        }
+
         public void ToggleStageOrder(OrderRowItem? row, bool? forceStaged = null)
         {
             if (row is null)
@@ -1992,15 +2100,7 @@ namespace PrintWork.Core.ViewModels
             bool next = forceStaged ?? !_stagedSelections.ContainsKey(row.Id);
             if (next && !_stagedSelections.ContainsKey(row.Id))
             {
-                _stagedRows[row.Id] = row;
-                _stagedSelections[row.Id] = new StagedOrderSnapshot
-                {
-                    OrderId = row.Id,
-                    OrderCode = row.Code,
-                    CheckedRevision = row.Revision,
-                    CheckedFileVersion = row.FileVersion,
-                    CheckedManualGeneration = row.Source.FileGeneration,
-                };
+                CaptureStagedOrder(row);
             }
             else if (!next)
             {
@@ -2018,18 +2118,23 @@ namespace PrintWork.Core.ViewModels
                 {
                     continue;
                 }
-                _stagedRows[row.Id] = row;
-                _stagedSelections[row.Id] = new StagedOrderSnapshot
-                {
-                    OrderId = row.Id,
-                    OrderCode = row.Code,
-                    CheckedRevision = row.Revision,
-                    CheckedFileVersion = row.FileVersion,
-                    CheckedManualGeneration = row.Source.FileGeneration,
-                };
+                CaptureStagedOrder(row);
                 row.IsStaged = true;
             }
             NotifyStagingChanged();
+        }
+
+        private void CaptureStagedOrder(OrderRowItem row)
+        {
+            _stagedRows[row.Id] = row;
+            _stagedSelections[row.Id] = new StagedOrderSnapshot
+            {
+                OrderId = row.Id,
+                OrderCode = row.Code,
+                CheckedRevision = row.Revision,
+                CheckedFileVersion = row.FileVersion,
+                CheckedManualGeneration = row.Source.FileGeneration,
+            };
         }
 
         public void UnstageOrder(long orderId)
@@ -2344,6 +2449,7 @@ namespace PrintWork.Core.ViewModels
                         PerformerUsername = template.PerformerUsername,
                         PerformerDisplayName = template.PerformerDisplayName,
                         ReceivedDate = template.ReceivedDate,
+                        ExpectedDeliveryChange = template.ExpectedDeliveryChange,
                         PrinterId = template.PrinterId,
                         MaterialId = template.MaterialId,
                         PostProcessIds = template.PostProcessIds,
@@ -2730,7 +2836,13 @@ namespace PrintWork.Core.ViewModels
             {
                 _stagedRows.Remove(id);
             }
+            if (!Detail.IsDirty)
+            {
+                Detail.SetBatchEdit(StagedCount >= 2);
+            }
             OnPropertyChanged(nameof(StagedCount));
+            OnPropertyChanged(nameof(StagedAreaM2));
+            OnPropertyChanged(nameof(StagedAreaText));
             OnPropertyChanged(nameof(HiddenStagedCount));
             OnPropertyChanged(nameof(HasStagedSelections));
         }
@@ -2763,12 +2875,6 @@ namespace PrintWork.Core.ViewModels
             OnPropertyChanged(nameof(HiddenAlertCount));
             OnPropertyChanged(nameof(HasHiddenAlerts));
             OnPropertyChanged(nameof(HiddenAlertBannerText));
-        }
-
-        private void NotifyFilteredLiveReportStats()
-        {
-            OnPropertyChanged(nameof(FilteredLiveReportCount));
-            OnPropertyChanged(nameof(FilteredLiveReportAreaM2Text));
         }
 
         private string BuildServerFilterSummary()
@@ -2889,6 +2995,7 @@ namespace PrintWork.Core.ViewModels
                 new("Dimensions", LocalizationKeys.ColDimensions, FilterColumnDataType.Text, r => r.DimensionsText),
                 new("Quantity", LocalizationKeys.ColQuantity, FilterColumnDataType.Number, r => r.Quantity),
                 new("AreaM2", LocalizationKeys.ColAreaM2, FilterColumnDataType.Number, r => r.AreaM2Decimal),
+                new("LastNetworkZone", LocalizationKeys.ColLastNetworkZone, FilterColumnDataType.Text, r => r.LastNetworkZoneLabel),
             };
 
             return new TableFilterEngine<ReportSnapshotDisplayItem>(
@@ -2908,6 +3015,7 @@ namespace PrintWork.Core.ViewModels
                 new("TotalOrders", LocalizationKeys.ColOrderCount, FilterColumnDataType.Number, r => r.TotalOrders),
                 new("TotalAreaM2", LocalizationKeys.ColAreaM2, FilterColumnDataType.Number, r => r.TotalAreaM2Decimal),
                 new("Divergence", LocalizationKeys.KpiReconciliation, FilterColumnDataType.Text, r => r.DivergenceText),
+                new("NetworkZone", LocalizationKeys.ColFinalizeNetworkZone, FilterColumnDataType.Text, r => r.NetworkZoneLabel),
             };
 
             return new TableFilterEngine<MonthlyReportDisplayItem>(

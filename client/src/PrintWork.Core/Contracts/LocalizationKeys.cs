@@ -118,6 +118,7 @@ namespace PrintWork.Core.Contracts
         public const string BtnCreateDraftShort = "Btn_CreateDraftShort";
         public const string BtnSaveReason = "Btn_SaveReason";
         public const string BtnFinalizeMonthShort = "Btn_FinalizeMonthShort";
+        public const string ReportFinalizeConfirm = "Report_FinalizeConfirm";
         public const string BtnExportExcelShort = "Btn_ExportExcelShort";
         public const string BtnSaveShort = "Btn_SaveShort";
         public const string BtnClose = "Btn_Close";
@@ -167,6 +168,8 @@ namespace PrintWork.Core.Contracts
         public const string DetailPerformerDisplay = "Detail_PerformerDisplay";
         public const string DetailReceivedDate = "Detail_ReceivedDate";
         public const string DetailReceivedDateShort = "Detail_ReceivedDateShort";
+        public const string InspectorDeliveryBeforeReceived = "Inspector_DeliveryBeforeReceived";
+        public const string InspectorDimensionsExceedPrinter = "Inspector_DimensionsExceedPrinter";
         public const string DetailPrinter = "Detail_Printer";
         public const string DetailMaterial = "Detail_Material";
         public const string DetailWidth = "Detail_Width";
