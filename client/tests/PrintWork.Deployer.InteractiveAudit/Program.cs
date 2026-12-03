@@ -101,6 +101,19 @@ namespace PrintWork.Deployer.InteractiveAudit
                     "ACL writes must be hidden with default settings.");
             }
 
+            if (screen == 3)
+            {
+                // Exercise the deployment activity bar using the local wizard fixture.
+                ProgressBar progress = Descendants(window).OfType<ProgressBar>().Single();
+                progress.SetCurrentValue(UIElement.VisibilityProperty, Visibility.Visible);
+                progress.SetCurrentValue(ProgressBar.IsIndeterminateProperty, true);
+                window.UpdateLayout();
+                BaseValueSource templateSource = DependencyPropertyHelper.GetValueSource(progress, Control.TemplateProperty).BaseValueSource;
+                Require(progress.IsVisible && progress.IsIndeterminate &&
+                    templateSource is BaseValueSource.DefaultStyle or BaseValueSource.DefaultStyleTrigger,
+                    "The running deployment must keep the platform's animated progress template.");
+            }
+
             if (screen == 8)
             {
                 Require(controls.OfType<TextBox>().Single().IsReadOnly, "ACL preview must be read only.");

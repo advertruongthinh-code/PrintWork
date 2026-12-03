@@ -1,37 +1,131 @@
-<Window x:Class="PrintWork.Deployer.Views.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:res="clr-namespace:PrintWork.Deployer.Resources"
+<Window x:Class="PrintWork.Deployer.Views.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:res="clr-namespace:PrintWork.Deployer.Resources"
         xmlns:views="clr-namespace:PrintWork.Deployer.Views"
-        Title="{res:Loc AppTitle}" Width="960" Height="720" MinWidth="660" MinHeight="455"
-        WindowStartupLocation="CenterScreen" FontFamily="Segoe UI" FontSize="15"
-        Background="{DynamicResource PaperBgBrush}" Foreground="{DynamicResource InkPrimaryBrush}" UseLayoutRounding="True">
-    <DockPanel Margin="22,16">
-        <DockPanel DockPanel.Dock="Top" Margin="0,0,0,12">
-            <Button x:Name="ThemeButton" DockPanel.Dock="Right" Click="SwitchTheme" AutomationProperties.Name="{res:Loc SwitchTheme}" />
-            <TextBlock Text="{res:Loc AppTitle}" FontSize="26" FontWeight="SemiBold" VerticalAlignment="Center" />
-        </DockPanel>
-        <TextBlock DockPanel.Dock="Top" Text="{Binding LockFeedback}" Style="{StaticResource Feedback}" />
-        <TabControl x:Name="WorkTabs" Background="{DynamicResource ReceiptSurfaceBrush}" BorderBrush="{DynamicResource RuleBorderBrush}"
-                    Foreground="{DynamicResource InkPrimaryBrush}" AutomationProperties.Name="{res:Loc AppTitle}">
-            <TabItem Header="{res:Loc BasicTab}">
-                <DockPanel Margin="18,14">
-                    <Border DockPanel.Dock="Top" Background="{DynamicResource StubSurfaceBrush}" Padding="12,8" Margin="0,0,0,12">
-                        <TextBlock x:Name="StepLabel" FontWeight="SemiBold" AutomationProperties.LiveSetting="Polite" />
-                    </Border>
-                    <DockPanel DockPanel.Dock="Bottom" LastChildFill="False" Margin="0,12,0,0">
-                        <Button DockPanel.Dock="Left" Command="{Binding Wizard.BackCommand}" Content="{res:Loc Back}" />
-                        <Button x:Name="NextButton" DockPanel.Dock="Right" Command="{Binding Wizard.NextCommand}"
-                                Content="{res:Loc Next}" Style="{StaticResource PrimaryButton}" />
+        Title="{res:Loc AppTitle}"
+        Width="960"
+        Height="720"
+        MinWidth="660"
+        MinHeight="455"
+        WindowStartupLocation="CenterScreen"
+        FontFamily="Segoe UI"
+        FontSize="13"
+        Background="{DynamicResource ReceiptSurfaceBrush}"
+        Foreground="{DynamicResource InkPrimaryBrush}"
+        SnapsToDevicePixels="True"
+        UseLayoutRounding="True">
+    <DockPanel>
+        <Border DockPanel.Dock="Bottom"
+                Background="{DynamicResource StatusSyncBgBrush}"
+                BorderBrush="{DynamicResource HairlineBorderBrush}"
+                BorderThickness="0,1,0,0"
+                Padding="24,8">
+            <Border.Style>
+                <Style TargetType="Border">
+                    <Setter Property="Visibility" Value="Visible" />
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding LockFeedback}" Value="">
+                            <Setter Property="Visibility" Value="Collapsed" />
+                        </DataTrigger>
+                        <DataTrigger Binding="{Binding LockFeedback}" Value="{x:Null}">
+                            <Setter Property="Visibility" Value="Collapsed" />
+                        </DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </Border.Style>
+            <TextBlock Text="{Binding LockFeedback}"
+                       Foreground="{DynamicResource StatusSyncInkBrush}"
+                       FontSize="12.5"
+                       FontWeight="Medium"
+                       TextWrapping="Wrap"
+                       AutomationProperties.LiveSetting="Polite" />
+        </Border>
+
+        <Grid>
+            <TabControl x:Name="WorkTabs"
+                        Padding="182,0,156,0"
+                        AutomationProperties.Name="{res:Loc AppTitle}">
+                <TabItem Header="{res:Loc BasicTab}">
+                    <DockPanel>
+                        <Border DockPanel.Dock="Top"
+                                Background="{DynamicResource StubSurfaceBrush}"
+                                BorderBrush="{DynamicResource HairlineBorderBrush}"
+                                BorderThickness="0,0,0,1"
+                                Padding="24,10">
+                            <TextBlock x:Name="StepLabel"
+                                       FontSize="12.5"
+                                       FontWeight="SemiBold"
+                                       Foreground="{DynamicResource InkSecondaryBrush}"
+                                       AutomationProperties.LiveSetting="Polite" />
+                        </Border>
+                        <Border DockPanel.Dock="Bottom"
+                                Background="{DynamicResource PaperBgBrush}"
+                                BorderBrush="{DynamicResource HairlineBorderBrush}"
+                                BorderThickness="0,1,0,0"
+                                Padding="24,10">
+                            <DockPanel LastChildFill="False">
+                                <Button DockPanel.Dock="Left"
+                                        Margin="0"
+                                        Command="{Binding Wizard.BackCommand}"
+                                        Content="{res:Loc Back}" />
+                                <Button x:Name="NextButton"
+                                        DockPanel.Dock="Right"
+                                        Margin="0"
+                                        Command="{Binding Wizard.NextCommand}"
+                                        Content="{res:Loc Next}"
+                                        Style="{StaticResource PrimaryButton}" />
+                            </DockPanel>
+                        </Border>
+                        <ScrollViewer x:Name="WizardScroll"
+                                      VerticalScrollBarVisibility="Auto"
+                                      Padding="24,20">
+                            <ContentControl x:Name="StepContent" IsTabStop="False" />
+                        </ScrollViewer>
                     </DockPanel>
-                    <ScrollViewer x:Name="WizardScroll" VerticalScrollBarVisibility="Auto">
-                        <ContentControl x:Name="StepContent" IsTabStop="False" />
+                </TabItem>
+                <TabItem Header="{res:Loc AdvancedTab}">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="24,20">
+                        <views:AdvancedTabView />
                     </ScrollViewer>
-                </DockPanel>
-            </TabItem>
-            <TabItem Header="{res:Loc AdvancedTab}">
-                <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="18,14"><views:AdvancedTabView /></ScrollViewer>
-            </TabItem>
-            <TabItem Header="{res:Loc DataTab}">
-                <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="18,14"><views:DataTabView /></ScrollViewer>
-            </TabItem>
-        </TabControl>
+                </TabItem>
+                <TabItem Header="{res:Loc DataTab}">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="24,20">
+                        <views:DataTabView />
+                    </ScrollViewer>
+                </TabItem>
+            </TabControl>
+
+            <StackPanel Height="45"
+                        Margin="14,0,0,0"
+                        HorizontalAlignment="Left"
+                        VerticalAlignment="Top"
+                        Orientation="Horizontal"
+                        IsHitTestVisible="False">
+                <TextBlock VerticalAlignment="Center" FontSize="16" FontWeight="Bold"><Run Text="Print" Foreground="{DynamicResource WordmarkPrimaryBrush}" /><Run Text="Work" Foreground="{DynamicResource WordmarkAccentBrush}" /></TextBlock>
+                <Border Width="1"
+                        Height="16"
+                        Margin="10,0"
+                        VerticalAlignment="Center"
+                        Background="{DynamicResource HairlineBorderBrush}" />
+                <TextBlock Text="Deployer"
+                           VerticalAlignment="Center"
+                           FontSize="13"
+                           FontWeight="Medium"
+                           Foreground="{DynamicResource InkSecondaryBrush}" />
+            </StackPanel>
+
+            <StackPanel Height="45"
+                        Margin="0,0,12,0"
+                        HorizontalAlignment="Right"
+                        VerticalAlignment="Top"
+                        Orientation="Horizontal">
+                <Button x:Name="ThemeButton"
+                        Margin="0"
+                        VerticalAlignment="Center"
+                        Click="SwitchTheme"
+                        AutomationProperties.Name="{res:Loc SwitchTheme}" />
+            </StackPanel>
+        </Grid>
     </DockPanel>
 </Window>

@@ -1,20 +1,41 @@
-<UserControl x:Class="PrintWork.Deployer.Views.WizardPackageView" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:res="clr-namespace:PrintWork.Deployer.Resources">
-    <StackPanel MaxWidth="620" HorizontalAlignment="Left" IsEnabled="{Binding CanEditOptions}">
+<UserControl x:Class="PrintWork.Deployer.Views.WizardPackageView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:res="clr-namespace:PrintWork.Deployer.Resources">
+    <StackPanel MaxWidth="600"
+                HorizontalAlignment="Left"
+                IsEnabled="{Binding CanEditOptions}">
         <TextBlock Text="{res:Loc PackageTitle}" Style="{StaticResource SectionHeading}" />
         <TextBlock Text="{res:Loc PackageHint}" Style="{StaticResource Hint}" />
         <Label Content="{res:Loc FolderSource}" Target="{Binding ElementName=Folder}" />
-        <DockPanel>
-            <Button DockPanel.Dock="Right" Click="Browse" Content="{res:Loc Browse}" IsEnabled="{Binding CanEditOptions}" />
-            <TextBox x:Name="Folder" Text="{Binding PackageFolder, UpdateSourceTrigger=PropertyChanged}"
-                     AutomationProperties.Name="{res:Loc FolderSource}" IsEnabled="{Binding CanEditOptions}" />
+        <DockPanel Margin="0,0,0,12">
+            <Button DockPanel.Dock="Right"
+                    Margin="8,0,0,0"
+                    Click="Browse"
+                    Content="{res:Loc Browse}"
+                    IsEnabled="{Binding CanEditOptions}" />
+            <TextBox x:Name="Folder"
+                     Margin="0"
+                     Text="{Binding PackageFolder, UpdateSourceTrigger=PropertyChanged}"
+                     AutomationProperties.Name="{res:Loc FolderSource}"
+                     IsEnabled="{Binding CanEditOptions}" />
         </DockPanel>
-        <WrapPanel>
-            <Button Content="{res:Loc LoadVersions}" Command="{Binding Package.RefreshCommand}" Style="{StaticResource PrimaryButton}" />
-            <CheckBox Content="{res:Loc IncludePrereleases}" IsChecked="{Binding Package.ShowPrereleases}" />
+        <WrapPanel Margin="0,2,0,12">
+            <Button Content="{res:Loc LoadVersions}"
+                    Margin="0,0,14,0"
+                    Command="{Binding Package.RefreshCommand}"
+                    Style="{StaticResource PrimaryButton}" />
+            <CheckBox Content="{res:Loc IncludePrereleases}"
+                      Margin="0"
+                      VerticalAlignment="Center"
+                      IsChecked="{Binding Package.ShowPrereleases}" />
         </WrapPanel>
         <Label Content="{res:Loc Version}" Target="{Binding ElementName=Versions}" />
-        <ComboBox x:Name="Versions" ItemsSource="{Binding Package.Versions}" DisplayMemberPath="Version"
-                  SelectedItem="{Binding Package.SelectedVersion}" AutomationProperties.Name="{res:Loc Version}" />
+        <ComboBox x:Name="Versions"
+                  ItemsSource="{Binding Package.Versions}"
+                  DisplayMemberPath="Version"
+                  SelectedItem="{Binding Package.SelectedVersion}"
+                  AutomationProperties.Name="{res:Loc Version}" />
         <TextBlock Text="{Binding Package.Status, Converter={StaticResource StatusText}}" Style="{StaticResource Feedback}" />
         <TextBlock Text="{Binding Package.Mode.Mode, Converter={StaticResource StatusText}}" Style="{StaticResource Feedback}" FontWeight="SemiBold" />
         <TextBlock Text="{Binding PackageFeedback}" Style="{StaticResource Feedback}" />
