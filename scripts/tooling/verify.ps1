@@ -704,6 +704,7 @@ try {
         (@{
           source     = 'MODEL'
           tool_calls = @(
+            @{ name = 'read_file'; args = @{ Path = (Join-Path $root '.dev\codex-toolchain\upstream\ponytail\skills\ponytail\SKILL.md') } },
             @{ name = 'read_file'; args = @{ Path = (Join-Path $root '.agents\skills\impeccable\SKILL.md') } },
             @{ name = 'call_mcp_tool'; args = @{ ServerName = 'graphify'; ToolName = 'graph_stats'; Arguments = '{}' } },
             @{ name = 'call_mcp_tool'; args = @{ ServerName = 'serena'; ToolName = 'get_symbols_overview'; Arguments = '{}' } },
@@ -761,6 +762,7 @@ try {
           message = @{
             role    = 'assistant'
             content = @(
+              @{ type = 'tool_use'; name = 'Read'; input = @{ file_path = (Join-Path $root '.dev\codex-toolchain\upstream\ponytail\skills\ponytail\SKILL.md') } },
               @{ type = 'tool_use'; name = 'mcp__graphify__graph_stats'; input = @{} },
               @{ type = 'tool_use'; name = 'mcp__serena__get_symbols_overview'; input = @{ relative_path = 'client/src/PrintWork.Core/Services/CatalogStore.cs' } },
               @{ type = 'tool_use'; name = 'Edit'; input = @{ file_path = (Join-Path $root 'client\src\PrintWork.Core\Services\CatalogStore.cs') } }
@@ -868,6 +870,10 @@ try {
     & $pwshExe -NoProfile -File (Join-Path $PSScriptRoot 'test-deploy-manifest.ps1')
     if ($LASTEXITCODE -ne 0) { throw 'Deploy manifest signing self-test failed' }
 
+    # 7a-2. UI/UX 1:1 Mockup Parity static gate (Desktop + Deployer XAML/token contracts).
+    & $pwshExe -NoProfile -File (Join-Path $PSScriptRoot 'test-mockup-parity.ps1') -Root $root
+    if ($LASTEXITCODE -ne 0) { throw 'UI/UX Mockup Parity gate failed' }
+
     # 7b. Verify installer/*.ps1 preserves Windows PowerShell 2.0 compatibility.
     $installerPsScripts = @($repoFiles | Where-Object { $_ -like 'installer/*.ps1' })
     foreach ($relScript in $installerPsScripts) {
@@ -927,6 +933,10 @@ try {
 
   # 9. Run C# Release build (warnings as errors) and tests when .sln or .csproj exists.
   if ($runClient) {
+    if (-not $runRepo) {
+      & $pwshExe -NoProfile -File (Join-Path $PSScriptRoot 'test-mockup-parity.ps1') -Root $root
+      if ($LASTEXITCODE -ne 0) { throw 'UI/UX Mockup Parity gate failed' }
+    }
     $slnFiles = @($repoFiles | Where-Object { $_ -match '\.sln$' })
     $csprojFiles = @($repoFiles | Where-Object { $_ -match '\.csproj$' })
     if ($slnFiles.Count -gt 0) {

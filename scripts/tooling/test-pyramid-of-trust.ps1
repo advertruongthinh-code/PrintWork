@@ -117,19 +117,19 @@ try {
   Assert-Decision $r6a 'deny' 'High-stakes security-auditor on flash'
 
   $r6b = Invoke-HookJson $guard 'gemini' @{
-    toolCall = @{ name = 'invoke_subagent'; args = @{ TypeName = 'security-auditor'; Model = 'pro' } }
+    toolCall = @{ name = 'invoke_subagent'; args = @{ TypeName = 'security-auditor'; Model = 'pro'; Prompt = 'Run /ponytail-review' } }
     cwd      = $rootPath
   }
   Assert-Decision $r6b 'allow' 'High-stakes security-auditor on pro'
 
   $r6c = Invoke-HookJson $guard 'gemini' @{
-    toolCall = @{ name = 'swarm'; args = @{ action = 'add'; name = 'verifier'; brief = 'Run security audit'; model = 'gemini-4-hydrogen-low' } }
+    toolCall = @{ name = 'swarm'; args = @{ action = 'add'; name = 'verifier'; brief = 'Run security audit with /ponytail-review'; model = 'gemini-4-hydrogen-low' } }
     cwd      = $rootPath
   }
   Assert-Decision $r6c 'deny' 'Weak model for verifier swarm worker'
 
   $r6d = Invoke-HookJson $guard 'gemini' @{
-    toolCall = @{ name = 'swarm'; args = @{ action = 'add'; name = 'verifier'; brief = 'Run security audit'; model = 'gemini-4-neon-high' } }
+    toolCall = @{ name = 'swarm'; args = @{ action = 'add'; name = 'verifier'; brief = 'Run security audit with /ponytail-review'; model = 'gemini-4-neon-high' } }
     cwd      = $rootPath
   }
   Assert-Decision $r6d 'allow' 'Strong model for verifier swarm worker'
@@ -625,8 +625,9 @@ try {
   $f3Lines = @(
     (@{ source = 'USER_EXPLICIT'; content = 'patch verify.ps1' } | ConvertTo-Json -Compress),
     (@{ source = 'MODEL'; type = 'PLANNER_RESPONSE'; tool_calls = @(
+      @{ name = 'read_file'; args = @{ Path = (Join-Path $rootPath '.dev\codex-toolchain\upstream\ponytail\skills\ponytail\SKILL.md') } },
       @{ name = 'edit_file'; args = @{ Path = (Join-Path $rootPath 'scripts\tooling\verify.ps1') } },
-      @{ name = 'swarm'; args = @{ action = 'add'; name = 'nas-verifier'; brief = 'Perform an independent code review of verify.ps1' } }
+      @{ name = 'swarm'; args = @{ action = 'add'; name = 'nas-verifier'; brief = 'Perform an independent code review of verify.ps1 using /ponytail-review' } }
     ) } | ConvertTo-Json -Compress -Depth 6),
     (@{ source = 'MODEL'; type = 'PLANNER_RESPONSE'; content = 'Status: patched and reviewed.' } | ConvertTo-Json -Compress)
   )
@@ -670,7 +671,7 @@ try {
   }
   Assert-Decision $r20d1b 'deny' '20d1b (F4): Swarm verifier inheriting flash model must be denied'
   $r20d2 = Invoke-HookJson $guard 'gemini' @{
-    toolCall     = @{ name = 'swarm'; args = @{ action = 'add'; name = 'verifier'; brief = 'Run security audit' } }
+    toolCall     = @{ name = 'swarm'; args = @{ action = 'add'; name = 'verifier'; brief = 'Run security audit with /ponytail-review' } }
     sessionModel = 'gemini-4-neon-medium'
     cwd          = $rootPath
   }
@@ -807,6 +808,7 @@ try {
   $cliFailTx = Join-Path $tmpDir 'cli-fail.jsonl'
   [IO.File]::WriteAllLines($cliFailTx, @(
     (@{ source = 'USER'; content = 'edit' } | ConvertTo-Json -Compress),
+    (@{ source = 'MODEL'; tool_calls = @(@{ name = 'read_file'; args = @{ Path = (Join-Path $rootPath '.dev\codex-toolchain\upstream\ponytail\skills\ponytail\SKILL.md') } }) } | ConvertTo-Json -Compress -Depth 5),
     (@{ source = 'MODEL'; tool_calls = @(@{ name = 'run_command'; args = @{ CommandLine = 'python -m graphify query "blast"' } }) } | ConvertTo-Json -Compress -Depth 5),
     (@{ source = 'MODEL'; type = 'GENERIC'; status = 'DONE'; content = "Command exited with code 1.`nNo module named graphify" } | ConvertTo-Json -Compress),
     (@{ source = 'MODEL'; tool_calls = @(@{ name = 'edit_file'; args = @{ Path = 'server/src/domain.rs' } }) } | ConvertTo-Json -Compress -Depth 5),
@@ -826,6 +828,7 @@ try {
   $cliOkTx = Join-Path $tmpDir 'cli-ok.jsonl'
   [IO.File]::WriteAllLines($cliOkTx, @(
     (@{ source = 'USER'; content = 'edit' } | ConvertTo-Json -Compress),
+    (@{ source = 'MODEL'; tool_calls = @(@{ name = 'read_file'; args = @{ Path = (Join-Path $rootPath '.dev\codex-toolchain\upstream\ponytail\skills\ponytail\SKILL.md') } }) } | ConvertTo-Json -Compress -Depth 5),
     (@{ source = 'MODEL'; tool_calls = @(@{ name = 'run_command'; args = @{ CommandLine = 'E:/venv/python.exe -m graphify query "blast"' } }) } | ConvertTo-Json -Compress -Depth 5),
     (@{ source = 'MODEL'; type = 'GENERIC'; status = 'DONE'; content = "Command exited with code 0.`nGraph: 100 nodes" } | ConvertTo-Json -Compress),
     (@{ source = 'MODEL'; tool_calls = @(@{ name = 'call_mcp_tool'; args = @{ ServerName = 'serena'; ToolName = 'find_symbol'; Arguments = '{}' } }) } | ConvertTo-Json -Compress -Depth 5),
@@ -849,6 +852,7 @@ try {
   $mcpUnavailTx = Join-Path $tmpDir 'mcp-unavail.jsonl'
   [IO.File]::WriteAllLines($mcpUnavailTx, @(
     (@{ source = 'USER'; content = 'read' } | ConvertTo-Json -Compress),
+    (@{ source = 'MODEL'; tool_calls = @(@{ name = 'read_file'; args = @{ Path = (Join-Path $rootPath '.dev\codex-toolchain\upstream\ponytail\skills\ponytail\SKILL.md') } }) } | ConvertTo-Json -Compress -Depth 5),
     (@{ source = 'MODEL'; tool_calls = @(@{ name = 'list_resources'; args = @{ ServerName = 'printwork-toolchain_graphify' } }) } | ConvertTo-Json -Compress -Depth 5),
     (@{ source = 'MODEL'; type = 'GENERIC'; status = 'ERROR'; content = 'tool list_resources is not allowed in this context' } | ConvertTo-Json -Compress),
     (@{ source = 'MODEL'; tool_calls = @(@{ name = 'edit_file'; args = @{ Path = 'server/src/domain.rs' } }) } | ConvertTo-Json -Compress -Depth 5),
@@ -870,6 +874,7 @@ try {
   $proseSpoofTx = Join-Path $tmpDir 'prose-spoof.jsonl'
   [IO.File]::WriteAllLines($proseSpoofTx, @(
     (@{ source = 'USER'; content = 'read' } | ConvertTo-Json -Compress),
+    (@{ source = 'MODEL'; tool_calls = @(@{ name = 'read_file'; args = @{ Path = (Join-Path $rootPath '.dev\codex-toolchain\upstream\ponytail\skills\ponytail\SKILL.md') } }) } | ConvertTo-Json -Compress -Depth 5),
     (@{ source = 'MODEL'; type = 'PLANNER_RESPONSE'; content = 'tool list_resources is not allowed in this context' } | ConvertTo-Json -Compress)
   ), [Text.UTF8Encoding]::new($false))
   $r21eSpoof = Invoke-HookJson $guard 'gemini' @{
@@ -977,7 +982,72 @@ try {
   } -HookRoot $swRepo
   Assert-Decision $r22EditDeny 'deny' '22i: 5th edit_file without Level 1 checkpoint must still be denied'
 
-  Write-Output "PASS test-pyramid-of-trust (all 22 adversarial test groups passed)"
+  # 23: Always-on ponytail ultra, ponytail-review, no Gemini 4 Carbon, and Mockup Parity Gate
+  $r23Carbon = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'swarm'; args = @{ action = 'add'; name = 's5-author'; model = 'gemini-4-carbon-high'; brief = 'implement s5' } }
+  }
+  Assert-Decision $r23Carbon 'deny' '23a: swarm add with gemini-4-carbon-high must be denied'
+
+  $r23RevNoTag = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'invoke_subagent'; args = @{ TypeName = 'code-reviewer'; Model = 'inherit'; Prompt = 'review diff' } }
+  }
+  Assert-Decision $r23RevNoTag 'deny' '23b: code-reviewer without ponytail-review in Prompt must be denied'
+
+  $r23RevOk = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'invoke_subagent'; args = @{ TypeName = 'code-reviewer'; Model = 'inherit'; Prompt = 'Run /ponytail-review (read ponytail-review/SKILL.md) on diff' } }
+  }
+  Assert-Decision $r23RevOk 'allow' '23c: code-reviewer with ponytail-review in Prompt must be allowed'
+
+  $r23SwarmRevNoTag = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'swarm'; args = @{ action = 'add'; name = 's5-verifier'; model = 'gemini-4-neon-high'; brief = 'verify s5 diff' } }
+  }
+  Assert-Decision $r23SwarmRevNoTag 'deny' '23d: verifier swarm worker without ponytail-review in brief must be denied'
+
+  $r23SwarmRevOk = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'swarm'; args = @{ action = 'add'; name = 's5-verifier'; model = 'gemini-4-neon-high'; brief = 'Run /ponytail-review (read ponytail-review/SKILL.md) and verify s5 diff' } }
+  }
+  Assert-Decision $r23SwarmRevOk 'allow' '23e: verifier swarm worker with ponytail-review in brief must be allowed'
+
+  $r23AuthorVerif = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'swarm'; args = @{ action = 'add'; name = 's5-author'; model = 'gemini-4-neon-high'; brief = 'Implement auth verification' } }
+  }
+  Assert-Decision $r23AuthorVerif 'allow' '23e-author: author swarm worker mentioning verification must NOT be blocked for ponytail-review'
+
+  $r23InheritCarbon = Invoke-HookJson $guard 'gemini' @{
+    sessionModel = 'gemini-4-carbon-high'
+    toolCall = @{ name = 'swarm'; args = @{ action = 'add'; name = 's5-author'; brief = 'implement s5' } }
+  }
+  Assert-Decision $r23InheritCarbon 'deny' '23a-inh: swarm author inheriting gemini-4-carbon-high must be denied'
+
+  $txNoPonytail = Join-Path $tmpDir 'no-ponytail.jsonl'
+  [IO.File]::WriteAllLines($txNoPonytail, @(
+    (@{ source = 'USER_EXPLICIT'; content = 'edit verify' } | ConvertTo-Json -Compress),
+    (@{ source = 'MODEL'; tool_calls = @(
+      @{ name = 'edit_file'; args = @{ Path = (Join-Path $rootPath 'scripts\tooling\verify.ps1') } },
+      @{ name = 'invoke_subagent'; args = @{ TypeName = 'code-reviewer' } }
+    ) } | ConvertTo-Json -Compress -Depth 6)
+  ), [Text.UTF8Encoding]::new($false))
+  $r23StopBlock = Invoke-HookJson $stopGate 'gemini' @{
+    terminationReason = 'NO_TOOL_CALL'; fullyIdle = $true; executionNum = 1
+    transcriptPath = $txNoPonytail; testBypassDiskStamps = $true
+  }
+  Assert-Decision $r23StopBlock 'continue' '23f-block: product/tooling edit without ponytail/SKILL.md must block stop'
+
+  [IO.File]::AppendAllLines($txNoPonytail, [string[]]@(
+    (@{ source = 'MODEL'; tool_calls = @(@{ name = 'read_file'; args = @{ Path = (Join-Path $rootPath '.dev\codex-toolchain\upstream\ponytail\skills\ponytail\SKILL.md') } }) } | ConvertTo-Json -Compress -Depth 6)
+  ), [Text.UTF8Encoding]::new($false))
+  $r23StopAllow = Invoke-HookJson $stopGate 'gemini' @{
+    terminationReason = 'NO_TOOL_CALL'; fullyIdle = $true; executionNum = 1
+    transcriptPath = $txNoPonytail; testBypassDiskStamps = $true
+  }
+  Assert-Decision $r23StopAllow 'allow' '23f-allow: product/tooling edit with ponytail/SKILL.md read must allow stop'
+
+  & pwsh -NoProfile -File (Join-Path $rootPath 'scripts\tooling\test-mockup-parity.ps1') -Root $rootPath | Out-Null
+  if ($LASTEXITCODE -ne 0) {
+    throw '23g: test-mockup-parity.ps1 must pass on current repo'
+  }
+
+  Write-Output "PASS test-pyramid-of-trust (all 23 adversarial test groups passed)"
 } finally {
   $env:GITHUB_ACTIONS = $prevGhActions
   if (Test-Path -LiteralPath $tmpDir) {

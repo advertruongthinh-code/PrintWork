@@ -126,6 +126,7 @@ $deployerUiEdited = $false
 $readPngAfterLastUiEdit = $false
 $readDeployerPngAfterLastUiEdit = $false
 $uiSkillLoaded = $false
+$ponytailSkillLoaded = $false
 $invokedReview = $false
 $invokedSecurityAuditor = $false
 $securitySensitiveEdited = $false
@@ -198,6 +199,7 @@ if ($payload.PSObject.Properties['testOverride'] -and $null -ne $payload.testOve
   $stampFresh = if ($ov.PSObject.Properties['stampFresh']) { [bool]$ov.stampFresh } else { $false }
   $deployerStampFresh = if ($ov.PSObject.Properties['deployerStampFresh']) { [bool]$ov.deployerStampFresh } else { $false }
   $uiSkillLoaded = if ($ov.PSObject.Properties['uiSkillLoaded']) { [bool]$ov.uiSkillLoaded } else { $false }
+  $ponytailSkillLoaded = if ($ov.PSObject.Properties['ponytailSkillLoaded']) { [bool]$ov.ponytailSkillLoaded } else { $true }
   $readPngAfterLastUiEdit = if ($ov.PSObject.Properties['readPngAfterLastUiEdit']) { [bool]$ov.readPngAfterLastUiEdit } else { $false }
   $readDeployerPngAfterLastUiEdit = if ($ov.PSObject.Properties['readDeployerPngAfterLastUiEdit']) { [bool]$ov.readDeployerPngAfterLastUiEdit } else { $false }
   $invokedReview = if ($ov.PSObject.Properties['invokedReview']) { [bool]$ov.invokedReview } else { $false }
@@ -275,6 +277,9 @@ if ($payload.PSObject.Properties['testOverride'] -and $null -ne $payload.testOve
               if ($readPath -match '(impeccable|ui-ux-pro-max)/.*\.md$') {
                 $uiSkillLoaded = $true
               }
+              if ($readPath -match '(^|[/\\])ponytail[/\\]SKILL\.md$') {
+                $ponytailSkillLoaded = $true
+              }
             }
           }
         } elseif ($tName -eq 'call_mcp_tool' -and $null -ne $tArgs -and $tArgs.PSObject.Properties['ServerName']) {
@@ -312,6 +317,9 @@ if ($payload.PSObject.Properties['testOverride'] -and $null -ne $payload.testOve
             $lastMcpServer = 'graphify-cli'
             $entryHadMcp = $true
             $pendingGraphify = $true
+          }
+          if ($cmdRun -match 'ponytail[/\\]SKILL\.md') {
+            $ponytailSkillLoaded = $true
           }
         }
       }
@@ -614,7 +622,7 @@ if ($editedSet.Count -gt 0) {
       $reasons += "Desktop UI changed without loading the UI audit skill; read '.agents/skills/impeccable/SKILL.md' and '.agents/skills/impeccable/reference/audit.native.md' before auditing screenshots."
     }
     if ($desktopUiEdited -and (-not $readPngAfterLastUiEdit)) {
-      $reasons += "Desktop UI changed without inspecting rendered PNG screenshots after the last UI edit; call read_file on the rendered screenshots in .dev/runs/latest/screenshots/ and audit UI/UX."
+      $reasons += "Desktop UI changed without inspecting rendered PNG screenshots after the last UI edit; call read_file on the rendered screenshots in .dev/runs/latest/screenshots/ and verify 1:1 mockup parity against docs/designs/printwork-v1x-client-ui-overhaul.md."
     }
     if ($deployerUiEdited -and (-not $deployerStampFresh)) {
       $reasons += "Deployer UI changed without a matching .dev/runs/latest/deployer-ui-smoke-stamp.json; run 'pwsh -File scripts/tooling/verify.ps1 -Scope Repo,Client'."
@@ -623,7 +631,10 @@ if ($editedSet.Count -gt 0) {
       $reasons += "Deployer UI changed without loading the UI audit skill."
     }
     if ($deployerUiEdited -and (-not $readDeployerPngAfterLastUiEdit)) {
-      $reasons += "Deployer UI changed without inspecting Deployer PNG screenshots after the last Deployer UI edit."
+      $reasons += "Deployer UI changed without inspecting Deployer PNG screenshots after the last Deployer UI edit; call read_file on deployer-*.png and verify 1:1 mockup/theme parity."
+    }
+    if ($productEditedSet.Count -ge 1 -and (-not $ponytailSkillLoaded)) {
+      $reasons += "Product, test, or tooling/CI code was modified without loading '/ponytail ultra'; read the ponytail SKILL.md before editing or stopping."
     }
     if ($productEditedSet.Count -ge 1 -and (-not $invokedReview)) {
       $reasons += "Product, test, or tooling/CI code was modified without an independent review/QA check; invoke code-reviewer/test-engineer/security-auditor before finishing."

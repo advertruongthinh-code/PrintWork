@@ -399,7 +399,7 @@ function Read-PrintWorkNormalizedTranscript {
   $errPattern = 'Language server status:\s*error|language server manager is not initialized|not allowed in this context|tool .* is not allowed'
   $mcpUnavailPattern = '(?i)not allowed in this context|tool .* is not allowed'
   $shellFailPattern = '(?m)^(?:Command|Process) exited with code [1-9]\d*\b|No module named graphify'
-  $hookDenyPattern = 'Blocked (?:Graphify query|stale Graphify query|routing high-stakes|unsupported swarm|weak model|Codex model|cross-agent CLI|mixed git commit|unscoped Serena|directory-scoped Serena|Rust/C# edit|direct Rust/C# edit|broad code grep|full-file raw read|reading >= 3|edit on |force-push|git reset|direct shell access|reading local \.env|git push|changing core\.hooksPath|git commit/push)'
+  $hookDenyPattern = 'Blocked (?:Graphify query|stale Graphify query|routing high-stakes|unsupported swarm|weak model|Codex model|model|review subagent|review/verification swarm worker|cross-agent CLI|mixed git commit|unscoped Serena|directory-scoped Serena|Rust/C# edit|direct Rust/C# edit|broad code grep|full-file raw read|reading >= 3|edit on |force-push|git reset|direct shell access|reading local \.env|git push|changing core\.hooksPath|git commit/push)'
   foreach ($line in @(Get-Content -LiteralPath $TranscriptPath -Tail $TailLines -Encoding UTF8)) {
     if ([string]::IsNullOrWhiteSpace($line)) { continue }
     $obj = $null
@@ -533,6 +533,16 @@ function Read-PrintWorkNormalizedTranscript {
       if ($pType -eq 'user_message') {
         $uMsg = if ($pl.PSObject.Properties['message']) { [string]$pl.message } else { "" }
         $records.Add([PSCustomObject]@{ Role = 'user'; Text = $uMsg; ToolCalls = @(); IsError = $false; IsHookDenial = $false; ErrorText = ""; McpUnavailable = $false })
+      } elseif ($pType -eq 'item_completed' -and $pl.PSObject.Properties['item'] -and $null -ne $pl.item) {
+        # Code-mode MCP calls are recorded as host events instead of response items.
+        $item = $pl.item
+        if ($item.type -eq 'McpToolCall' -and $item.status -eq 'completed' -and
+            $item.server -in @('graphify', 'serena') -and $item.tool -match '^[a-z_]+$' -and
+            $null -ne $item.result -and -not $item.result.isError) {
+          $tcs = @([PSCustomObject]@{ Name = "mcp__$($item.server)__$($item.tool)"; Args = $item.arguments })
+          $records.Add([PSCustomObject]@{ Role = 'assistant'; Text = ""; ToolCalls = $tcs; IsError = $false; IsHookDenial = $false; ErrorText = ""; McpUnavailable = $false; WorkingDirectory = $codexWorkingDirectory })
+          $records.Add([PSCustomObject]@{ Role = 'tool_result'; Text = ""; ToolCalls = @(); IsError = $false; IsHookDenial = $false; ErrorText = ""; McpUnavailable = $false })
+        }
       }
       continue
     }

@@ -325,12 +325,28 @@ if ($toolName -in @('invoke_subagent', 'Agent', 'Task', 'spawn_agent', 'collabor
   if (($effProvider -eq 'codex' -or $toolName -in @('spawn_agent', 'collaboration.spawn_agent')) -and ($effectiveSubModel -match '(?i)astra')) {
     Write-GuardDecision $effProvider 'deny' "Blocked Codex model '$effectiveSubModel': model 'astra' is disallowed by owner policy."
   }
+  if ($effectiveSubModel -match '(?i)carbon') {
+    Write-GuardDecision $effProvider 'deny' "Blocked model '$effectiveSubModel': Gemini 4 Carbon is disallowed by owner policy."
+  }
   $normSubType = $subType -replace '^[^:]+:', ''
   $weakModelHit = $effectiveSubModel -match '(?i)(^|[-_])(flash|flash_lite|haiku|mini|nano|low)($|[-_])'
   $weakEffortHit = $effectiveSubEffort -eq 'low'
   if (($normSubType -in $highStakesPersonas) -and ($weakModelHit -or $weakEffortHit)) {
     $badTier = if ($weakEffortHit -and (-not $weakModelHit)) { "reasoning_effort=$effectiveSubEffort" } else { $effectiveSubModel }
     Write-GuardDecision $effProvider 'deny' "Blocked routing high-stakes persona '$subType' to '$badTier': use 'pro'/'inherit' or a high-tier model."
+  }
+  $reviewPersonas = @('code-reviewer', 'security-auditor', 'test-engineer')
+  if ($normSubType -in $reviewPersonas) {
+    $subPrompt = ""
+    foreach ($pProp in @('Prompt', 'prompt', 'message', 'task', 'description', 'instructions')) {
+      if ($argsObj.PSObject.Properties[$pProp] -and (-not [string]::IsNullOrWhiteSpace([string]$argsObj.$pProp))) {
+        $subPrompt = Unquote-ArgString $argsObj.$pProp
+        break
+      }
+    }
+    if ($subPrompt -notmatch '(?i)ponytail-review') {
+      Write-GuardDecision $effProvider 'deny' "Blocked review subagent '$subType': prompt must require '/ponytail-review' (read ponytail-review/SKILL.md) per owner policy."
+    }
   }
 } elseif ($toolName -eq 'swarm' -and $null -ne $argsObj) {
   $swAction = if ($argsObj.PSObject.Properties['action']) { (Unquote-ArgString $argsObj.action).ToLowerInvariant() } else { "" }
@@ -339,15 +355,18 @@ if ($toolName -in @('invoke_subagent', 'Agent', 'Task', 'spawn_agent', 'collabor
   $swBrief = if ($argsObj.PSObject.Properties['brief']) { Unquote-ArgString $argsObj.brief } else { "" }
   $isHighStakesSwarm = ($swName -match '(?i)(verif|review|audit|secur|architect)') -or
                        ($swBrief -match '(?i)\b(verif|review|audit|secur|architect)')
+  $isReviewSwarmWorker = (($swName -match '(?i)(?:^|[-_])(verifier|reviewer|auditor|security-auditor)(?:$|[-_0-9])') -and
+                          ($swName -notmatch '(?i)(?:^|[-_])(author|fix|fixer|impl|implementer|builder)(?:$|[-_0-9])')) -or
+                         ($swBrief -match '(?i)\b(independent\s+(?:code\s+)?review|code\s+review|security\s+(?:review|audit)|verif(?:y|ier|ication|ying)\s+the\s+diff)\b')
   if ($swAction -in @('add', 'model') -and (-not [string]::IsNullOrWhiteSpace($swModel))) {
-    $approvedSwarmPattern = '^(?i)(gemini-4-(neon|carbon|hydrogen)-(low|medium|high|xhigh)|claude-(opus|sonnet)-5-5-(low|medium|high))$'
+    $approvedSwarmPattern = '^(?i)(gemini-4-(neon|hydrogen)-(low|medium|high|xhigh)|claude-(opus|sonnet)-5-5-(low|medium|high))$'
     if ($swModel -notmatch $approvedSwarmPattern) {
-      Write-GuardDecision $effProvider 'deny' "Blocked unsupported swarm model '$swModel': use approved Gemini 4 or Claude 5.5 models."
+      Write-GuardDecision $effProvider 'deny' "Blocked unsupported swarm model '$swModel': Gemini 4 Carbon is disallowed; use approved Gemini 4 Neon/Hydrogen or Claude 5.5 models."
     }
     if ($isHighStakesSwarm -and ($swModel -match '(?i)(-low$|^gemini-4-hydrogen-)')) {
-      Write-GuardDecision $effProvider 'deny' "Blocked weak model '$swModel' for verification/security/review swarm worker: use gemini-4-neon-high/xhigh, gemini-4-carbon-high, or claude-opus-5-5-high."
+      Write-GuardDecision $effProvider 'deny' "Blocked weak model '$swModel' for verification/security/review swarm worker: use gemini-4-neon-high/xhigh or claude-opus-5-5-high."
     }
-  } elseif ($swAction -eq 'add' -and [string]::IsNullOrWhiteSpace($swModel) -and $isHighStakesSwarm) {
+  } elseif ($swAction -eq 'add' -and [string]::IsNullOrWhiteSpace($swModel)) {
     $inheritedModel = ""
     foreach ($mp in @('model', 'currentModel', 'sessionModel')) {
       if ($payload.PSObject.Properties[$mp] -and (-not [string]::IsNullOrWhiteSpace([string]$payload.$mp))) {
@@ -355,9 +374,15 @@ if ($toolName -in @('invoke_subagent', 'Agent', 'Task', 'spawn_agent', 'collabor
         break
       }
     }
-    if ((-not [string]::IsNullOrWhiteSpace($inheritedModel)) -and ($inheritedModel -match '(?i)(-low$|^gemini-4-hydrogen-|(^|[-_])(flash|flash_lite|haiku|mini|nano)($|[-_]))')) {
-      Write-GuardDecision $effProvider 'deny' "Blocked weak model (inherited '$inheritedModel') for verification/security/review swarm worker: explicitly pass gemini-4-neon-medium/high, gemini-4-carbon-high, or claude-opus-5-5-high."
+    if ((-not [string]::IsNullOrWhiteSpace($inheritedModel)) -and ($inheritedModel -match '(?i)carbon')) {
+      Write-GuardDecision $effProvider 'deny' "Blocked model '$inheritedModel': Gemini 4 Carbon is disallowed by owner policy."
     }
+    if ($isHighStakesSwarm -and (-not [string]::IsNullOrWhiteSpace($inheritedModel)) -and ($inheritedModel -match '(?i)(-low$|^gemini-4-hydrogen-|(^|[-_])(flash|flash_lite|haiku|mini|nano)($|[-_]))')) {
+      Write-GuardDecision $effProvider 'deny' "Blocked weak model (inherited '$inheritedModel') for verification/security/review swarm worker: explicitly pass gemini-4-neon-medium/high or claude-opus-5-5-high."
+    }
+  }
+  if ($swAction -eq 'add' -and $isReviewSwarmWorker -and ($swBrief -notmatch '(?i)ponytail-review')) {
+    Write-GuardDecision $effProvider 'deny' "Blocked review/verification swarm worker '$swName': brief must require '/ponytail-review' (read ponytail-review/SKILL.md) per owner policy."
   }
 }
 
