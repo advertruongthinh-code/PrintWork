@@ -385,20 +385,22 @@ namespace PrintWork.Core.Tests
             var store = new LocalConfigStore(tmp.Path);
             UiPreferences defaults = store.LoadUiPreferences();
             Assert.Equal(WorkshopViewMode.Cards, defaults.WorkshopViewMode);
-            Assert.Equal(RowAlternationMode.Zebra, defaults.RowAlternationMode);
+            Assert.Equal(RowAlternationMode.None, defaults.RowAlternationMode);
             Assert.Equal(2, defaults.FrozenColumnCount);
             Assert.True(defaults.ShowHorizontalGridLines);
-            Assert.False(defaults.ShowVerticalGridLines);
+            Assert.True(defaults.ShowVerticalGridLines);
 
             defaults.FrozenColumnCount = 9;
             defaults.WorkshopViewMode = WorkshopViewMode.Table;
-            defaults.RowAlternationMode = RowAlternationMode.None;
+            defaults.RowAlternationMode = RowAlternationMode.Zebra;
+            defaults.ShowVerticalGridLines = false;
             store.SaveUiPreferences(defaults);
 
             UiPreferences reloaded = store.LoadUiPreferences();
             Assert.Equal(3, reloaded.FrozenColumnCount);
             Assert.Equal(WorkshopViewMode.Table, reloaded.WorkshopViewMode);
-            Assert.Equal(RowAlternationMode.None, reloaded.RowAlternationMode);
+            Assert.Equal(RowAlternationMode.Zebra, reloaded.RowAlternationMode);
+            Assert.False(reloaded.ShowVerticalGridLines);
 
             reloaded.FrozenColumnCount = -2;
             store.SaveUiPreferences(reloaded);

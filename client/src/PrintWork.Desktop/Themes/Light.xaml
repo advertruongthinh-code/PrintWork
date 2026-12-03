@@ -113,12 +113,15 @@
 
     <Color x:Key="ScrollbarThumbDrag">#257DE0</Color>
     <Color x:Key="HairlineBorder">#1A141413</Color>
+    <Color x:Key="TableHorizontalRule">#0D141413</Color>
     <Color x:Key="ControlBorder">#2E141413</Color>
     <Color x:Key="InputSurface">#0C141413</Color>
     <Color x:Key="ElevatedSurface">#FFFFFF</Color>
 
     <!-- Semantic Brushes -->
     <SolidColorBrush x:Key="PaperBgBrush" po:Freeze="True" Color="{StaticResource PaperBg}" />
+    <SolidColorBrush x:Key="TableHeaderSurfaceBrush" po:Freeze="True" Color="{StaticResource PaperBg}" />
+    <SolidColorBrush x:Key="TableRowHoverBrush" po:Freeze="True" Color="{StaticResource KanbanCardSurface}" />
     <SolidColorBrush x:Key="ReceiptSurfaceBrush" po:Freeze="True" Color="{StaticResource ReceiptSurface}" />
     <SolidColorBrush x:Key="StubSurfaceBrush" po:Freeze="True" Color="{StaticResource StubSurface}" />
     <SolidColorBrush x:Key="RuleBorderBrush" po:Freeze="True" Color="{StaticResource RuleBorder}" />
@@ -226,6 +229,7 @@
 
     <SolidColorBrush x:Key="ScrollbarThumbDragBrush" po:Freeze="True" Color="{StaticResource ScrollbarThumbDrag}" />
     <SolidColorBrush x:Key="HairlineBorderBrush" po:Freeze="True" Color="{StaticResource HairlineBorder}" />
+    <SolidColorBrush x:Key="TableHorizontalRuleBrush" po:Freeze="True" Color="{StaticResource TableHorizontalRule}" />
     <SolidColorBrush x:Key="ControlBorderBrush" po:Freeze="True" Color="{StaticResource ControlBorder}" />
     <SolidColorBrush x:Key="InputSurfaceBrush" po:Freeze="True" Color="{StaticResource InputSurface}" />
     <SolidColorBrush x:Key="ElevatedSurfaceBrush" po:Freeze="True" Color="{StaticResource ElevatedSurface}" />

@@ -30,7 +30,6 @@ namespace PrintWork.Desktop.Controls
         public string Label { get; }
         public bool IsBlank { get; }
         public int Count { get; }
-        public string DisplayWithCount => $"{Label} ({Count})";
 
         public bool IsChecked
         {
@@ -54,8 +53,10 @@ namespace PrintWork.Desktop.Controls
         private string _columnKey = string.Empty;
         private FilterColumnDataType _dataType;
         private ILocalizationProvider? _loc;
-        private Action<ColumnFilterCriterion?>? _onApply;
+        private Action<ColumnFilterCriterion?, ListSortDirection?>? _onApply;
         private Action? _onCancel;
+        private ListSortDirection? _sortDirection;
+        private ColumnFilterCriterion? _existingCriterion;
 
         public ColumnFilterPopup()
         {
@@ -69,8 +70,10 @@ namespace PrintWork.Desktop.Controls
             FilterColumnDataType dataType,
             IReadOnlyList<DistinctFilterValue> distinctValues,
             ColumnFilterCriterion? existing,
+            bool canSort,
+            ListSortDirection? sortDirection,
             ILocalizationProvider loc,
-            Action<ColumnFilterCriterion?> onApply,
+            Action<ColumnFilterCriterion?, ListSortDirection?> onApply,
             Action onCancel)
         {
             _columnKey = columnKey;
@@ -78,14 +81,17 @@ namespace PrintWork.Desktop.Controls
             _loc = loc;
             _onApply = onApply;
             _onCancel = onCancel;
+            _existingCriterion = existing;
 
             TitleText.Text = loc.Format(LocalizationKeys.FilterColumnTitle, columnTitle);
+            SortOptions.Visibility = canSort ? Visibility.Visible : Visibility.Collapsed;
+            SetSortDirection(sortDirection);
             ExpressionBox.Text = existing?.ExpressionText ?? string.Empty;
             ErrorText.Text = string.Empty;
             ErrorText.Visibility = Visibility.Collapsed;
             ValueSearchBox.Text = string.Empty;
 
-            BuildPresets(dataType, loc);
+            BuildPresets(dataType, distinctValues.Any(value => value.IsBlank), loc);
             PopulateChecklist(distinctValues, existing, loc);
             RefreshVisibleChecklist();
             UpdateSelectAllState();
@@ -100,7 +106,7 @@ namespace PrintWork.Desktop.Controls
             }));
         }
 
-        private void BuildPresets(FilterColumnDataType dataType, ILocalizationProvider loc)
+        private void BuildPresets(FilterColumnDataType dataType, bool hasBlankValues, ILocalizationProvider loc)
         {
             PresetBar.Children.Clear();
 
@@ -113,8 +119,13 @@ namespace PrintWork.Desktop.Controls
                 AddPresetButton(loc.Get(LocalizationKeys.FilterOpLastMonth), FilterOperator.LastMonth);
             }
 
-            AddPresetButton(loc.Get(LocalizationKeys.FilterOpIsBlank), FilterOperator.IsBlank);
-            AddPresetButton(loc.Get(LocalizationKeys.FilterOpIsNotBlank), FilterOperator.IsNotBlank);
+            if (hasBlankValues ||
+                _existingCriterion?.QuickOperator is FilterOperator.IsBlank or FilterOperator.IsNotBlank)
+            {
+                AddPresetButton(loc.Get(LocalizationKeys.FilterOpIsBlank), FilterOperator.IsBlank);
+                AddPresetButton(loc.Get(LocalizationKeys.FilterOpIsNotBlank), FilterOperator.IsNotBlank);
+            }
+            PresetBar.Visibility = PresetBar.Children.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         }
 
         private void AddPresetButton(string label, FilterOperator op)
@@ -133,7 +144,7 @@ namespace PrintWork.Desktop.Controls
                 {
                     ColumnKey = _columnKey,
                     QuickOperator = op,
-                });
+                }, _sortDirection);
             };
             PresetBar.Children.Add(btn);
         }
@@ -144,19 +155,19 @@ namespace PrintWork.Desktop.Controls
             ILocalizationProvider loc)
         {
             _allItems.Clear();
-            bool hasChecklist = existing?.HasChecklistFilter ?? false;
             string blankLabel = loc.Get(LocalizationKeys.FilterBlankItem);
 
             foreach (DistinctFilterValue dv in distinctValues)
             {
-                bool isChecked = !hasChecklist ||
-                    (dv.IsBlank
-                        ? existing!.IncludeBlankInChecklist
-                        : (existing!.SelectedChecklistValues?.Contains(dv.NormalizedKey) ?? false));
                 string label = dv.IsBlank ? blankLabel : dv.DisplayLabel;
-                _allItems.Add(new ChecklistValueItem(dv.NormalizedKey, label, dv.IsBlank, dv.Count, isChecked));
+                _allItems.Add(new ChecklistValueItem(dv.NormalizedKey, label, dv.IsBlank, dv.Count,
+                    IsValueSelected(existing, dv.NormalizedKey, dv.IsBlank)));
             }
         }
+
+        private static bool IsValueSelected(ColumnFilterCriterion? criterion, string key, bool isBlank)
+            => criterion is not { HasChecklistFilter: true } ||
+                (isBlank ? criterion.IncludeBlankInChecklist : criterion.SelectedChecklistValues?.Contains(key) == true);
 
         private void RefreshVisibleChecklist()
         {
@@ -201,9 +212,25 @@ namespace PrintWork.Desktop.Controls
 
         private void OnItemCheckClick(object sender, RoutedEventArgs e) => UpdateSelectAllState();
 
+        private void OnSortAscendingClick(object sender, RoutedEventArgs e)
+            => ToggleSortDirection(ListSortDirection.Ascending);
+
+        private void OnSortDescendingClick(object sender, RoutedEventArgs e)
+            => ToggleSortDirection(ListSortDirection.Descending);
+
+        private void ToggleSortDirection(ListSortDirection direction)
+            => SetSortDirection(_sortDirection == direction ? null : direction);
+
+        private void SetSortDirection(ListSortDirection? direction)
+        {
+            _sortDirection = direction;
+            SortAscendingButton.Tag = direction == ListSortDirection.Ascending;
+            SortDescendingButton.Tag = direction == ListSortDirection.Descending;
+        }
+
         private void OnClearClick(object sender, RoutedEventArgs e)
         {
-            _onApply?.Invoke(null);
+            _onApply?.Invoke(null, null);
         }
 
         private void OnCancelClick(object sender, RoutedEventArgs e)
@@ -259,7 +286,16 @@ namespace PrintWork.Desktop.Controls
             bool hasChecklistFilter = !allChecked && _allItems.Count > 0;
             HashSet<string>? selectedValues = null;
             bool includeBlank = false;
-            if (hasChecklistFilter)
+            bool checklistChanged = _allItems.Any(item =>
+                item.IsChecked != IsValueSelected(_existingCriterion, item.NormalizedKey, item.IsBlank));
+            if (!checklistChanged && _existingCriterion is { HasChecklistFilter: true } existing)
+            {
+                // The checklist shows only values available under the other active filters.
+                hasChecklistFilter = true;
+                selectedValues = existing.SelectedChecklistValues;
+                includeBlank = existing.IncludeBlankInChecklist;
+            }
+            else if (hasChecklistFilter)
             {
                 selectedValues = new HashSet<string>(StringComparer.Ordinal);
                 foreach (ChecklistValueItem item in _allItems)
@@ -279,9 +315,10 @@ namespace PrintWork.Desktop.Controls
                 }
             }
 
-            if (parsedNode is null && !hasChecklistFilter)
+            FilterOperator? quickOperator = parsedNode is null ? _existingCriterion?.QuickOperator : null;
+            if (parsedNode is null && !hasChecklistFilter && !quickOperator.HasValue)
             {
-                _onApply?.Invoke(null);
+                _onApply?.Invoke(null, _sortDirection);
                 return;
             }
 
@@ -290,10 +327,11 @@ namespace PrintWork.Desktop.Controls
                 ColumnKey = _columnKey,
                 ExpressionText = expr.Length > 0 ? expr : null,
                 ParsedExpression = parsedNode,
+                QuickOperator = quickOperator,
                 HasChecklistFilter = hasChecklistFilter,
                 SelectedChecklistValues = selectedValues,
                 IncludeBlankInChecklist = includeBlank,
-            });
+            }, _sortDirection);
         }
     }
 }

@@ -41,8 +41,8 @@ namespace PrintWork.Core.ViewModels
         private double _detailWidth = 360.0;
         private WorkshopViewMode _workshopViewMode = WorkshopViewMode.Cards;
         private bool _showHorizontalGridLines = true;
-        private bool _showVerticalGridLines;
-        private RowAlternationMode _rowAlternationMode = RowAlternationMode.Zebra;
+        private bool _showVerticalGridLines = true;
+        private RowAlternationMode _rowAlternationMode = RowAlternationMode.None;
         private string? _sortColumnKey;
         private bool _sortDescending;
         private bool _isBusy;

@@ -7,125 +7,191 @@
              xmlns:controls="clr-namespace:PrintWork.Desktop.Controls"
              xmlns:views="clr-namespace:PrintWork.Desktop.Views"
              xmlns:res="clr-namespace:PrintWork.Desktop.Resources">
-    <DockPanel Margin="14,0,14,12">
-        <!-- Period & Action Bar -->
-        <Border DockPanel.Dock="Top" Height="44" Margin="0,0,0,8"
-                BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="0,0,0,1">
-            <Grid>
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="*" MaxWidth="228" />
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
-                <TextBlock Text="{res:Loc Key=Report_PeriodShort}" FontSize="12.5" FontWeight="SemiBold"
-                           Foreground="{DynamicResource InkMutedBrush}" VerticalAlignment="Center" Margin="0,0,8,0" />
-                <controls:MonthPickerControl Grid.Column="1"
-                                             SelectedYearMonth="{Binding ReportYearMonth, Mode=TwoWay}"
-                                             AutomationProperties.Name="{res:Loc Key=Report_PeriodShort}"
-                                             IsEnabled="{Binding IsBusy, Converter={StaticResource InvBool}}"
-                                             Margin="0,0,8,0" VerticalAlignment="Center"
-                                             MonthChanged="OnReportMonthChanged" />
-                <TextBox x:Name="LiveSearchBox" Grid.Column="2"
-                         Style="{StaticResource ClaudeSearchTextBoxStyle}" Margin="0,0,8,0"
-                         HorizontalAlignment="Stretch" VerticalAlignment="Center"
-                         AutomationProperties.Name="{res:Loc Key=Filter_QuickSearchPlaceholder}"
-                         hc:InfoElement.Placeholder="{res:Loc Key=Filter_QuickSearchPlaceholder}"
-                         TextChanged="OnLiveSearchTextChanged" />
-                <StackPanel Grid.Column="4" Orientation="Horizontal" VerticalAlignment="Center">
+    <UserControl.Resources>
+        <Style x:Key="ReportKpiCardBorderStyle" TargetType="Border">
+            <Setter Property="Background" Value="{DynamicResource ReceiptSurfaceBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource HairlineBorderBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="6" />
+            <Setter Property="Padding" Value="10,8" />
+        </Style>
+    </UserControl.Resources>
+
+    <DockPanel Margin="0">
+        <!-- 44px SubbarHost -->
+        <Border DockPanel.Dock="Top"
+                Height="44"
+                Background="{DynamicResource ReceiptSurfaceBrush}"
+                BorderBrush="{DynamicResource HairlineBorderBrush}"
+                BorderThickness="0,0,0,1"
+                Padding="12,0">
+            <DockPanel x:Name="SubbarHost">
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
                     <Button Style="{StaticResource AdaptiveToolbarButtonStyle}"
+                            Background="{DynamicResource ElevatedSurfaceBrush}"
+                            BorderBrush="{DynamicResource ControlBorderBrush}"
+                            Foreground="{DynamicResource InkPrimaryBrush}"
                             controls:AdaptiveButton.IconKind="FileSpreadsheet"
                             controls:AdaptiveButton.Label="{res:Loc Key=Report_ExportLive}"
                             ToolTip="{res:Loc Key=Report_ExportLiveHint}"
                             AutomationProperties.Name="{res:Loc Key=Report_ExportLive}"
-                            Click="OnExportLiveReportClick" Margin="0,0,6,0" />
-                    <Button x:Name="FinalizeReportButton" Style="{StaticResource AdaptivePrimaryToolbarButtonStyle}"
+                            Click="OnExportLiveReportClick"
+                            Margin="0,0,6,0" />
+                    <Button x:Name="FinalizeReportButton"
+                            Style="{StaticResource AdaptivePrimaryToolbarButtonStyle}"
                             controls:AdaptiveButton.IconKind="Lock"
                             controls:AdaptiveButton.Label="{res:Loc Key=Btn_FinalizeMonthShort}"
                             AutomationProperties.Name="{res:Loc Key=Btn_FinalizeMonthShort}"
                             IsEnabled="{Binding IsBusy, Converter={StaticResource InvBool}}"
                             Click="OnFinalizeReportClick" />
                 </StackPanel>
-            </Grid>
+
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock Text="{res:Loc Key=Report_PeriodShort}"
+                               FontSize="12.5"
+                               FontWeight="SemiBold"
+                               Foreground="{DynamicResource InkMutedBrush}"
+                               VerticalAlignment="Center"
+                               Margin="0,0,8,0" />
+                    <controls:MonthPickerControl SelectedYearMonth="{Binding ReportYearMonth, Mode=TwoWay}"
+                                                 AutomationProperties.Name="{res:Loc Key=Report_PeriodShort}"
+                                                 IsEnabled="{Binding IsBusy, Converter={StaticResource InvBool}}"
+                                                 Margin="0,0,8,0"
+                                                 VerticalAlignment="Center"
+                                                 MonthChanged="OnReportMonthChanged" />
+                    <TextBox x:Name="LiveSearchBox"
+                             Style="{StaticResource ClaudeSearchTextBoxStyle}"
+                             Width="210"
+                             Margin="0,0,8,0"
+                             VerticalAlignment="Center"
+                             AutomationProperties.Name="{res:Loc Key=Filter_QuickSearchPlaceholder}"
+                             hc:InfoElement.Placeholder="{res:Loc Key=Filter_QuickSearchPlaceholder}"
+                             TextChanged="OnLiveSearchTextChanged" />
+                </StackPanel>
+            </DockPanel>
         </Border>
 
-        <controls:InlineConfirmBar x:Name="FinalizeReportConfirmBar" DockPanel.Dock="Top"
-                                   Margin="0,0,0,8" Visibility="Collapsed"
+        <controls:InlineConfirmBar x:Name="FinalizeReportConfirmBar"
+                                   DockPanel.Dock="Top"
+                                   Margin="12,8,12,0"
+                                   Visibility="Collapsed"
                                    ConfirmText="{res:Loc Key=Btn_FinalizeMonthShort}"
-                                   Confirmed="OnFinalizeReportConfirmed" Cancelled="OnFinalizeReportCancelled" />
+                                   Confirmed="OnFinalizeReportConfirmed"
+                                   Cancelled="OnFinalizeReportCancelled" />
 
         <!-- Post-Finalize Alert -->
         <Border DockPanel.Dock="Top"
                 Visibility="{Binding HasAnyPostFinalizeDivergence, Converter={StaticResource BoolToVis}}"
                 Background="{DynamicResource AlertRowBgBrush}"
-                BorderBrush="{DynamicResource StampAlertBrush}"
-                BorderThickness="1"
-                CornerRadius="6"
-                Padding="11,7"
-                Margin="0,0,0,8">
+                BorderBrush="{DynamicResource HairlineBorderBrush}"
+                BorderThickness="0,0,0,1"
+                Padding="12,7">
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                <iconPacks:PackIconLucide Kind="TriangleAlert" Width="15" Height="15" Foreground="{DynamicResource StampAlertBrush}" Margin="0,0,8,0" VerticalAlignment="Center" />
-                <TextBlock Text="{res:Loc Key=Report_PostFinalizeAlert}" Foreground="{DynamicResource StampAlertBrush}" FontWeight="SemiBold" VerticalAlignment="Center" />
+                <iconPacks:PackIconLucide Kind="TriangleAlert"
+                                          Width="15"
+                                          Height="15"
+                                          Foreground="{DynamicResource StampAlertBrush}"
+                                          Margin="0,0,8,0"
+                                          VerticalAlignment="Center" />
+                <TextBlock Text="{res:Loc Key=Report_PostFinalizeAlert}"
+                           Foreground="{DynamicResource StampAlertBrush}"
+                           FontWeight="SemiBold"
+                           VerticalAlignment="Center" />
             </StackPanel>
         </Border>
 
-        <!-- Locked 4 Month KPI Cards -->
-        <Grid DockPanel.Dock="Top" Margin="0,0,0,8">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="8" />
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="8" />
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="8" />
-                <ColumnDefinition Width="*" />
-            </Grid.ColumnDefinitions>
-            <Border Grid.Column="0" Style="{StaticResource KpiCardBorder}">
-                <DockPanel>
-                    <iconPacks:PackIconLucide DockPanel.Dock="Right" Kind="CircleCheck" Width="16" Height="16" Foreground="{DynamicResource StampOkBrush}" VerticalAlignment="Center" />
-                    <StackPanel>
-                        <TextBlock Text="{res:Loc Key=Report_LiveTotalOrders}" Style="{StaticResource KpiLabelText}" />
-                        <TextBlock Text="{Binding LiveTotalOrders}" Style="{StaticResource KpiValueText}" />
-                    </StackPanel>
-                </DockPanel>
-            </Border>
-            <Border Grid.Column="2" Style="{StaticResource KpiCardBorder}">
-                <DockPanel>
-                    <iconPacks:PackIconLucide DockPanel.Dock="Right" Kind="Maximize2" Width="16" Height="16" Foreground="{DynamicResource StampAccentBrush}" VerticalAlignment="Center" />
-                    <StackPanel>
-                        <TextBlock Text="{res:Loc Key=Report_LiveTotalArea}" Style="{StaticResource KpiLabelText}" />
-                        <TextBlock Style="{StaticResource KpiValueText}" Foreground="{DynamicResource StampAccentBrush}">
-                            <Run Text="{Binding LiveTotalAreaM2Text, Mode=OneWay}" />
-                            <Run Text=" m²" FontSize="12" FontWeight="SemiBold" />
-                        </TextBlock>
-                    </StackPanel>
-                </DockPanel>
-            </Border>
-            <Border Grid.Column="4" Style="{StaticResource KpiCardBorder}">
-                <DockPanel>
-                    <iconPacks:PackIconLucide DockPanel.Dock="Right" Kind="Lock" Width="16" Height="16" Foreground="{DynamicResource InkMutedBrush}" VerticalAlignment="Center" />
-                    <StackPanel>
-                        <TextBlock Text="{res:Loc Key=Kpi_LatestReport}" Style="{StaticResource KpiLabelText}" />
-                        <TextBlock Text="{Binding LatestReportSummaryText}" FontSize="14.5" FontWeight="Bold" Typography.NumeralAlignment="Tabular" TextTrimming="CharacterEllipsis" Margin="0,2,0,0" />
-                    </StackPanel>
-                </DockPanel>
-            </Border>
-            <Border Grid.Column="6" Style="{StaticResource KpiCardBorder}">
-                <DockPanel>
-                    <iconPacks:PackIconLucide DockPanel.Dock="Right" Kind="ShieldAlert" Width="16" Height="16" Foreground="{DynamicResource StampAlertBrush}" VerticalAlignment="Center" />
-                    <StackPanel>
-                        <TextBlock Text="{res:Loc Key=Kpi_Reconciliation}" Style="{StaticResource KpiLabelText}" />
-                        <Border Style="{StaticResource ToneChipBorderStyle}" Tag="{Binding DivergenceTone}" Margin="0,4,0,0">
-                            <TextBlock Text="{Binding DivergenceSummaryText}" Style="{StaticResource ToneChipTextStyle}" Tag="{Binding DivergenceTone}" />
-                        </Border>
-                    </StackPanel>
-                </DockPanel>
-            </Border>
-        </Grid>
+        <!-- Flush Report KPI Strip (4 cards on ReceiptSurfaceBrush) -->
+        <Border DockPanel.Dock="Top"
+                Background="{DynamicResource StubSurfaceBrush}"
+                BorderBrush="{DynamicResource HairlineBorderBrush}"
+                BorderThickness="0,0,0,1"
+                Padding="12,10">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="8" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="8" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="8" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <Border Grid.Column="0" Style="{StaticResource ReportKpiCardBorderStyle}">
+                    <DockPanel>
+                        <iconPacks:PackIconLucide DockPanel.Dock="Right"
+                                                  Kind="CircleCheck"
+                                                  Width="16"
+                                                  Height="16"
+                                                  Foreground="{DynamicResource StampOkBrush}"
+                                                  VerticalAlignment="Center" />
+                        <StackPanel>
+                            <TextBlock Text="{res:Loc Key=Report_LiveTotalOrders}" Style="{StaticResource KpiLabelText}" />
+                            <TextBlock Text="{Binding LiveTotalOrders}" Style="{StaticResource KpiValueText}" />
+                        </StackPanel>
+                    </DockPanel>
+                </Border>
+                <Border Grid.Column="2" Style="{StaticResource ReportKpiCardBorderStyle}">
+                    <DockPanel>
+                        <iconPacks:PackIconLucide DockPanel.Dock="Right"
+                                                  Kind="Maximize2"
+                                                  Width="16"
+                                                  Height="16"
+                                                  Foreground="{DynamicResource StampAccentBrush}"
+                                                  VerticalAlignment="Center" />
+                        <StackPanel>
+                            <TextBlock Text="{res:Loc Key=Report_LiveTotalArea}" Style="{StaticResource KpiLabelText}" />
+                            <TextBlock Style="{StaticResource KpiValueText}" Foreground="{DynamicResource StampAccentBrush}">
+                                <Run Text="{Binding LiveTotalAreaM2Text, Mode=OneWay}" />
+                                <Run Text=" m²" FontSize="12" FontWeight="SemiBold" />
+                            </TextBlock>
+                        </StackPanel>
+                    </DockPanel>
+                </Border>
+                <Border Grid.Column="4" Style="{StaticResource ReportKpiCardBorderStyle}">
+                    <DockPanel>
+                        <iconPacks:PackIconLucide DockPanel.Dock="Right"
+                                                  Kind="Lock"
+                                                  Width="16"
+                                                  Height="16"
+                                                  Foreground="{DynamicResource InkMutedBrush}"
+                                                  VerticalAlignment="Center" />
+                        <StackPanel>
+                            <TextBlock Text="{res:Loc Key=Kpi_LatestReport}" Style="{StaticResource KpiLabelText}" />
+                            <TextBlock Text="{Binding LatestReportSummaryText}"
+                                       FontSize="14.5"
+                                       FontWeight="Bold"
+                                       Typography.NumeralAlignment="Tabular"
+                                       TextTrimming="CharacterEllipsis"
+                                       Margin="0,2,0,0" />
+                        </StackPanel>
+                    </DockPanel>
+                </Border>
+                <Border Grid.Column="6" Style="{StaticResource ReportKpiCardBorderStyle}">
+                    <DockPanel>
+                        <iconPacks:PackIconLucide DockPanel.Dock="Right"
+                                                  Kind="ShieldAlert"
+                                                  Width="16"
+                                                  Height="16"
+                                                  Foreground="{DynamicResource StampAlertBrush}"
+                                                  VerticalAlignment="Center" />
+                        <StackPanel>
+                            <TextBlock Text="{res:Loc Key=Kpi_Reconciliation}" Style="{StaticResource KpiLabelText}" />
+                            <ContentControl Style="{StaticResource StatusBadgeStyle}"
+                                            Tag="{Binding DivergenceTone}"
+                                            Content="{Binding DivergenceSummaryText}"
+                                            Margin="0,4,0,0" />
+                        </StackPanel>
+                    </DockPanel>
+                </Border>
+            </Grid>
+        </Border>
 
-        <!-- Collapsible OxyPlot Charts Card (Locked to full month) -->
-        <Border DockPanel.Dock="Top" Style="{StaticResource NotionCardBorder}" Padding="10,6" Margin="0,0,0,8">
+        <!-- Collapsible OxyPlot Charts Strip (Flush full-bleed) -->
+        <Border DockPanel.Dock="Top"
+                Background="{DynamicResource ReceiptSurfaceBrush}"
+                BorderBrush="{DynamicResource HairlineBorderBrush}"
+                BorderThickness="0,0,0,1"
+                Padding="12,6">
             <Expander Header="{res:Loc Key=Report_ChartsTitle}" IsExpanded="True" BorderThickness="0" Padding="0">
                 <Grid Margin="0,6,0,0">
                     <Grid Visibility="{Binding HasLiveReportItems, Converter={StaticResource BoolToVis}}">
@@ -148,16 +214,18 @@
 
         <controls:ActiveFilterStrip x:Name="LiveFilterStrip" DockPanel.Dock="Bottom" />
 
-        <!-- Snapshots & Live Report Tables -->
-        <Grid>
+        <!-- Snapshots & Live Report Tables (Flush 0px margin, separated by 1px HairlineBorderBrush) -->
+        <Grid Margin="0">
             <Grid.RowDefinitions>
                 <RowDefinition x:Name="SnapshotsRow" Height="106" MinHeight="80" />
-                <RowDefinition Height="6" />
+                <RowDefinition Height="1" />
                 <RowDefinition Height="*" MinHeight="64" />
             </Grid.RowDefinitions>
 
             <DataGrid x:Name="MonthlyReportsGrid"
                       Grid.Row="0"
+                      BorderThickness="0"
+                      Margin="0"
                       ColumnHeaderStyle="{StaticResource AccessDataGridColumnHeaderStyle}"
                       ItemsSource="{Binding MonthlyReports}"
                       SelectedItem="{Binding SelectedReport, Mode=TwoWay}"
@@ -174,9 +242,9 @@
                     <DataGridTemplateColumn views:ColumnLayout.Key="Divergence" Header="{res:Loc Key=Report_DivergenceFlag}" SortMemberPath="DivergenceText" ClipboardContentBinding="{Binding DivergenceText}" Width="*" MinWidth="155">
                         <DataGridTemplateColumn.CellTemplate>
                             <DataTemplate>
-                                <Border Style="{StaticResource ToneChipBorderStyle}" Tag="{Binding DivergenceTone}">
-                                    <TextBlock Text="{Binding DivergenceText}" Style="{StaticResource ToneChipTextStyle}" Tag="{Binding DivergenceTone}" />
-                                </Border>
+                                <ContentControl Style="{StaticResource StatusBadgeStyle}"
+                                                Tag="{Binding DivergenceTone}"
+                                                Content="{Binding DivergenceText}" />
                             </DataTemplate>
                         </DataGridTemplateColumn.CellTemplate>
                     </DataGridTemplateColumn>
@@ -184,10 +252,7 @@
                     <DataGridTemplateColumn views:ColumnLayout.Key="Action" Width="118">
                         <DataGridTemplateColumn.CellTemplate>
                             <DataTemplate>
-                                <Button Style="{StaticResource SuccessButton}"
-                                        Padding="8,2"
-                                        MinHeight="24"
-                                        FontSize="11.5"
+                                <Button Style="{StaticResource NeutralRowActionButtonStyle}"
                                         ToolTip="{res:Loc Key=Btn_ExportMonthXlsx}"
                                         Click="OnExportSnapshotRowXlsxClick">
                                     <StackPanel Orientation="Horizontal">
@@ -201,9 +266,13 @@
                 </DataGrid.Columns>
             </DataGrid>
 
+            <Border Grid.Row="1" Background="{DynamicResource HairlineBorderBrush}" IsHitTestVisible="False" />
+
             <GridSplitter x:Name="SnapshotsSplitter"
                           Grid.Row="1"
                           Height="6"
+                          Margin="0,-2,0,-3"
+                          Panel.ZIndex="10"
                           HorizontalAlignment="Stretch"
                           VerticalAlignment="Center"
                           DragCompleted="OnSnapshotsSplitterDragCompleted"
@@ -211,6 +280,8 @@
 
             <DataGrid x:Name="LiveReportGrid"
                       Grid.Row="2"
+                      BorderThickness="0"
+                      Margin="0"
                       ColumnHeaderStyle="{StaticResource AccessDataGridColumnHeaderStyle}"
                       ItemsSource="{Binding LiveReportItems}"
                       IsReadOnly="True"
@@ -236,7 +307,7 @@
                             </DataTemplate>
                         </DataGridTemplateColumn.CellTemplate>
                     </DataGridTemplateColumn>
-                    <DataGridTextColumn views:ColumnLayout.Key="LastNetworkZone" Header="{res:Loc Key=Col_LastNetworkZone}" Binding="{Binding LastNetworkZoneLabel}" Width="148" MinWidth="148" />
+                    <DataGridTextColumn views:ColumnLayout.Key="LastNetworkZone" Header="{res:Loc Key=Col_LastNetworkZone}" Binding="{Binding LastNetworkZoneLabel}" Width="162" MinWidth="162" />
                 </DataGrid.Columns>
             </DataGrid>
         </Grid>

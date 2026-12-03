@@ -3,16 +3,24 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:hc="https://handyorg.github.io/handycontrol"
              xmlns:res="clr-namespace:PrintWork.Desktop.Resources"
-             Width="300"
+             Width="282"
              MaxHeight="450"
              PreviewKeyDown="OnPopupPreviewKeyDown">
-    <Border Background="{DynamicResource PopoverSurfaceBrush}"
-            BorderBrush="{DynamicResource BorderSubtleBrush}"
-            BorderThickness="1"
-            CornerRadius="14"
-            Padding="10">
+    <UserControl.Resources>
+        <Style x:Key="FilterSortButtonStyle" TargetType="Button" BasedOn="{StaticResource TablePopoverButtonStyle}">
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding Tag, RelativeSource={RelativeSource Self}}" Value="True">
+                    <Setter Property="Background" Value="{DynamicResource BrandNavyBrush}" />
+                    <Setter Property="Foreground" Value="{DynamicResource BrandNavyInkBrush}" />
+                    <Setter Property="BorderBrush" Value="{DynamicResource BrandNavyBrush}" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+    </UserControl.Resources>
+    <Border Style="{StaticResource TablePopoverFrameStyle}">
         <Grid>
             <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
@@ -25,18 +33,32 @@
 
             <TextBlock x:Name="TitleText"
                        Grid.Row="0"
-                       Style="{StaticResource SectionHeadingText}"
-                       FontSize="13"
+                       Foreground="{DynamicResource InkMutedBrush}"
+                       FontSize="11"
+                       FontWeight="SemiBold"
+                       TextTrimming="CharacterEllipsis"
+                       ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"
                        Margin="0,0,0,6" />
 
+            <UniformGrid x:Name="SortOptions" Grid.Row="1" Columns="2" Margin="0,0,0,6">
+                <Button x:Name="SortAscendingButton" Style="{StaticResource FilterSortButtonStyle}"
+                        Content="{res:Loc Key=Filter_SortAscending}" Margin="0,0,2,0"
+                        Click="OnSortAscendingClick" />
+                <Button x:Name="SortDescendingButton" Style="{StaticResource FilterSortButtonStyle}"
+                        Content="{res:Loc Key=Filter_SortDescending}" Margin="2,0,0,0"
+                        Click="OnSortDescendingClick" />
+            </UniformGrid>
+
             <TextBox x:Name="ExpressionBox"
-                     Grid.Row="1"
+                     Grid.Row="2"
+                     Style="{StaticResource TablePopoverInputStyle}"
+                     AutomationProperties.Name="{res:Loc Key=Filter_ExpressionHint}"
                      hc:InfoElement.Placeholder="{res:Loc Key=Filter_ExpressionPlaceholder}"
                      ToolTip="{res:Loc Key=Filter_ExpressionHint}"
                      KeyDown="OnExpressionKeyDown" />
 
             <TextBlock x:Name="ErrorText"
-                       Grid.Row="2"
+                       Grid.Row="3"
                        Foreground="{DynamicResource StampAlertBrush}"
                        FontSize="11.5"
                        TextWrapping="Wrap"
@@ -44,60 +66,78 @@
                        Visibility="Collapsed" />
 
             <WrapPanel x:Name="PresetBar"
-                       Grid.Row="3"
+                       Grid.Row="4"
+                       Visibility="Collapsed"
                        Orientation="Horizontal"
                        Margin="0,6,0,2" />
 
             <TextBox x:Name="ValueSearchBox"
-                     Grid.Row="4"
+                     Grid.Row="5"
+                     Style="{StaticResource TablePopoverInputStyle}"
+                     AutomationProperties.Name="{res:Loc Key=Filter_SearchValues}"
                      hc:InfoElement.Placeholder="{res:Loc Key=Filter_SearchValues}"
-                     Margin="0,4,0,4"
+                     Margin="0,6,0,6"
                      TextChanged="OnValueSearchTextChanged" />
 
             <CheckBox x:Name="SelectAllCheckBox"
-                      Grid.Row="5"
+                      Grid.Row="6"
                       Content="{res:Loc Key=Filter_SelectAll}"
                       IsChecked="True"
-                      Margin="2,2,0,4"
+                      FontWeight="SemiBold"
+                      FontSize="12"
+                      Margin="7,4,0,8"
                       Click="OnSelectAllClick" />
 
-            <ListBox x:Name="ValuesListBox"
-                     Grid.Row="6"
-                     MaxHeight="170"
-                     MinHeight="80"
-                     Background="{DynamicResource PopoverSurfaceBrush}"
-                     BorderBrush="{DynamicResource BorderSubtleBrush}"
-                     BorderThickness="1"
-                     VirtualizingStackPanel.IsVirtualizing="True"
-                     VirtualizingPanel.VirtualizationMode="Recycling"
-                     ScrollViewer.HorizontalScrollBarVisibility="Disabled">
-                <ListBox.ItemTemplate>
-                    <DataTemplate>
-                        <CheckBox IsChecked="{Binding IsChecked, Mode=TwoWay}"
-                                  Content="{Binding DisplayWithCount}"
-                                  Foreground="{DynamicResource InkPrimaryBrush}"
-                                  Click="OnItemCheckClick" />
-                    </DataTemplate>
-                </ListBox.ItemTemplate>
-            </ListBox>
+            <Border Grid.Row="7" CornerRadius="6" BorderThickness="1"
+                    BorderBrush="{DynamicResource HairlineBorderBrush}" Padding="4">
+                <ListBox x:Name="ValuesListBox" MaxHeight="150"
+                         Background="Transparent" BorderThickness="0" Padding="0"
+                         VirtualizingStackPanel.IsVirtualizing="True"
+                         VirtualizingPanel.VirtualizationMode="Recycling"
+                         ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                    <ListBox.ItemContainerStyle>
+                        <Style TargetType="ListBoxItem" BasedOn="{StaticResource {x:Type ListBoxItem}}">
+                            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                            <Setter Property="Padding" Value="4,0" />
+                        </Style>
+                    </ListBox.ItemContainerStyle>
+                    <ListBox.ItemTemplate>
+                        <DataTemplate>
+                            <DockPanel MinHeight="26" TextElement.FontSize="12">
+                                <TextBlock DockPanel.Dock="Right" Text="{Binding Count, StringFormat=({0})}"
+                                           Margin="6,0,0,0" VerticalAlignment="Center"
+                                           Foreground="{DynamicResource InkMutedBrush}"
+                                           Typography.NumeralAlignment="Tabular" />
+                                <CheckBox IsChecked="{Binding IsChecked, Mode=TwoWay}" Content="{Binding Label}" FontWeight="Normal"
+                                          VerticalAlignment="Center" ClipToBounds="True" Click="OnItemCheckClick" />
+                            </DockPanel>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+            </Border>
 
-            <Grid Grid.Row="7" Margin="0,8,0,0">
+            <Grid Grid.Row="8" Margin="0,10,0,0">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
-                <Button Grid.Column="0"
-                        Style="{StaticResource GhostButton}"
+                <Button x:Name="ClearColumnButton" Grid.Column="0"
+                        Style="{StaticResource TablePopoverButtonStyle}"
                         Content="{res:Loc Key=Filter_ClearColumn}"
                         Click="OnClearClick" />
                 <Button Grid.Column="2"
+                        Style="{StaticResource TablePopoverButtonStyle}"
                         Content="{res:Loc Key=Btn_Cancel}"
-                        Margin="0,0,6,0"
+                        Margin="0,0,4,0"
                         Click="OnCancelClick" />
-                <Button Grid.Column="3"
+                <Button x:Name="ApplyColumnButton" Grid.Column="3"
                         Style="{StaticResource PrimaryButton}"
+                        Height="26"
+                        MinHeight="26"
+                        Padding="10,2"
+                        FontSize="11.5"
                         Content="{res:Loc Key=Filter_Apply}"
                         Click="OnApplyClick" />
             </Grid>

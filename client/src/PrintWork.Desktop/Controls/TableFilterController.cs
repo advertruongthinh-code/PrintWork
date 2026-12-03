@@ -150,6 +150,7 @@ namespace PrintWork.Desktop.Controls
         private readonly TableFilterEngine<TRow> _engine;
         private readonly ILocalizationProvider _loc;
         private readonly Action? _onNewRecordShortcut;
+        private readonly Action<DataGridColumn, ListSortDirection?>? _onPopupSortChanged;
 
         private DependencyPropertyDescriptor? _itemsSourceDpd;
         private Popup? _popup;
@@ -163,12 +164,14 @@ namespace PrintWork.Desktop.Controls
             DataGrid grid,
             TableFilterEngine<TRow> engine,
             ILocalizationProvider loc,
-            Action? onNewRecordShortcut = null)
+            Action? onNewRecordShortcut = null,
+            Action<DataGridColumn, ListSortDirection?>? onPopupSortChanged = null)
         {
             _grid = grid ?? throw new ArgumentNullException(nameof(grid));
             _engine = engine ?? throw new ArgumentNullException(nameof(engine));
             _loc = loc ?? throw new ArgumentNullException(nameof(loc));
             _onNewRecordShortcut = onNewRecordShortcut;
+            _onPopupSortChanged = onPopupSortChanged;
 
             _grid.Loaded += OnGridLoaded;
             _grid.Unloaded += OnGridUnloaded;
@@ -307,6 +310,9 @@ namespace PrintWork.Desktop.Controls
             IEnumerable<TRow> allRows = EnumerateSourceRows();
             IReadOnlyList<DistinctFilterValue> distinctValues = _engine.GetDistinctValuesForColumn(allRows, e.ColumnKey);
             ColumnFilterCriterion? existing = _engine.GetColumnFilter(e.ColumnKey);
+            bool canSort = _grid.CanUserSortColumns && e.Column.CanUserSort && _grid.Items.CanSort &&
+                !string.IsNullOrEmpty(e.Column.SortMemberPath);
+            ListSortDirection? initialSort = canSort ? e.Column.SortDirection : null;
 
             _popupContent!.LoadForColumn(
                 e.ColumnKey,
@@ -314,9 +320,16 @@ namespace PrintWork.Desktop.Controls
                 descriptor.DataType,
                 distinctValues,
                 existing,
+                canSort,
+                initialSort,
                 _loc,
-                criterion =>
+                (criterion, sort) =>
                 {
+                    if (canSort && sort != initialSort)
+                    {
+                        ApplyColumnSort(e.Column, sort);
+                        _onPopupSortChanged?.Invoke(e.Column, sort);
+                    }
                     if (criterion is null)
                     {
                         _engine.ClearColumnFilter(e.ColumnKey);
@@ -336,6 +349,34 @@ namespace PrintWork.Desktop.Controls
             _popup.StaysOpen = false;
             _popup.IsOpen = true;
             _popupContent.FocusExpressionInput();
+        }
+
+        private void ApplyColumnSort(DataGridColumn column, ListSortDirection? direction)
+        {
+            SortDescriptionCollection sortDescriptions = _grid.Items.SortDescriptions;
+            using (_grid.Items.DeferRefresh())
+            {
+                if (direction is ListSortDirection value)
+                {
+                    sortDescriptions.Clear();
+                    sortDescriptions.Add(new SortDescription(column.SortMemberPath, value));
+                    foreach (DataGridColumn gridColumn in _grid.Columns)
+                    {
+                        gridColumn.SortDirection = ReferenceEquals(gridColumn, column) ? direction : null;
+                    }
+                }
+                else
+                {
+                    for (int i = sortDescriptions.Count - 1; i >= 0; i--)
+                    {
+                        if (string.Equals(sortDescriptions[i].PropertyName, column.SortMemberPath, StringComparison.Ordinal))
+                        {
+                            sortDescriptions.RemoveAt(i);
+                        }
+                    }
+                    column.SortDirection = null;
+                }
+            }
         }
 
         private void EnsurePopupCreated()

@@ -6,52 +6,83 @@
              xmlns:controls="clr-namespace:PrintWork.Desktop.Controls"
              xmlns:views="clr-namespace:PrintWork.Desktop.Views"
              xmlns:res="clr-namespace:PrintWork.Desktop.Resources">
-    <DockPanel Margin="12,10">
-        <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
-            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                <Border Background="{DynamicResource FilterActiveBgBrush}"
-                        BorderBrush="{DynamicResource StampAccentBrush}"
-                        BorderThickness="1"
-                        CornerRadius="12"
-                        Padding="10,4"
-                        Margin="0,0,8,0"
-                        Visibility="{Binding IsCoordinatorReadOnly, Converter={StaticResource BoolToVis}}">
-                    <TextBlock Text="{res:Loc Key=Admin_ReadOnlyBadge}"
-                               Foreground="{DynamicResource FilterActiveFgBrush}"
-                               FontSize="11.5"
-                               FontWeight="SemiBold"
-                               VerticalAlignment="Center" />
-                </Border>
-                <Button Style="{StaticResource PrimaryButton}"
-                        Visibility="{Binding IsManager, Converter={StaticResource BoolToVis}}"
-                        Click="OnOpenNewRecordClick">
-                    <StackPanel Orientation="Horizontal">
-                        <iconPacks:PackIconLucide Kind="Plus" Width="14" Height="14" Margin="0,0,5,0" VerticalAlignment="Center" />
-                        <TextBlock Text="{res:Loc Key=NewRecord_AddBtn}" VerticalAlignment="Center" />
-                    </StackPanel>
-                </Button>
-            </StackPanel>
+    <DockPanel Margin="0">
+        <!-- 44px Toolbar -->
+        <Border DockPanel.Dock="Top"
+                Height="44"
+                Background="{DynamicResource ReceiptSurfaceBrush}"
+                BorderBrush="{DynamicResource HairlineBorderBrush}"
+                BorderThickness="0,0,0,1"
+                Padding="12,0">
+            <DockPanel>
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Border Background="{DynamicResource FilterActiveBgBrush}"
+                            BorderBrush="{DynamicResource HairlineBorderBrush}"
+                            BorderThickness="1"
+                            CornerRadius="10"
+                            Padding="9,3"
+                            Margin="0,0,8,0"
+                            Visibility="{Binding IsCoordinatorReadOnly, Converter={StaticResource BoolToVis}}">
+                        <TextBlock Text="{res:Loc Key=Admin_ReadOnlyBadge}"
+                                   Foreground="{DynamicResource FilterActiveFgBrush}"
+                                   FontSize="11.5"
+                                   FontWeight="SemiBold"
+                                   VerticalAlignment="Center" />
+                    </Border>
+                    <Button Style="{StaticResource PrimaryButton}"
+                            Height="30"
+                            Padding="11,0"
+                            Visibility="{Binding IsManager, Converter={StaticResource BoolToVis}}"
+                            Click="OnOpenNewRecordClick">
+                        <StackPanel Orientation="Horizontal">
+                            <iconPacks:PackIconLucide Kind="Plus" Width="14" Height="14" Margin="0,0,5,0" VerticalAlignment="Center" />
+                            <TextBlock Text="{res:Loc Key=NewRecord_AddBtn}" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                </StackPanel>
 
-            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                <hc:SearchBar x:Name="SearchBox"
-                              Width="220"
-                              Margin="0,0,8,0"
-                              hc:InfoElement.Placeholder="{res:Loc Key=Admin_SearchCatalogPlaceholder}"
-                              TextChanged="OnSearchTextChanged" />
-                <ToggleButton x:Name="ChipAll" Style="{StaticResource QuickChipToggle}" IsChecked="True" Content="{res:Loc Key=Filter_All}" Tag="" Margin="0,0,4,0" Click="OnStatusChipClick" />
-                <ToggleButton x:Name="ChipOn" Style="{StaticResource QuickChipToggle}" Content="{res:Loc Key=Admin_StateOn}" Tag="active" Margin="0,0,4,0" Click="OnStatusChipClick" />
-                <ToggleButton x:Name="ChipOff" Style="{StaticResource QuickChipToggle}" Content="{res:Loc Key=Admin_StateOff}" Tag="inactive" Click="OnStatusChipClick" />
-            </StackPanel>
-        </DockPanel>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBox x:Name="SearchBox"
+                             Style="{StaticResource ClaudeSearchTextBoxStyle}"
+                             Width="220"
+                             Margin="0,0,8,0"
+                             hc:InfoElement.Placeholder="{res:Loc Key=Admin_SearchCatalogPlaceholder}"
+                             TextChanged="OnSearchTextChanged" />
+                    <Border Background="{DynamicResource InputSurfaceBrush}"
+                            CornerRadius="6"
+                            Padding="2"
+                            VerticalAlignment="Center">
+                        <StackPanel Orientation="Horizontal">
+                            <ToggleButton x:Name="ChipAll"
+                                          Style="{StaticResource SegmentedPillToggleStyle}"
+                                          IsChecked="True"
+                                          Content="{res:Loc Key=Filter_All}"
+                                          Tag=""
+                                          Margin="0,0,2,0"
+                                          Click="OnStatusChipClick" />
+                            <ToggleButton x:Name="ChipOn"
+                                          Style="{StaticResource SegmentedPillToggleStyle}"
+                                          Content="{res:Loc Key=Admin_StateOn}"
+                                          Tag="active"
+                                          Margin="0,0,2,0"
+                                          Click="OnStatusChipClick" />
+                            <ToggleButton x:Name="ChipOff"
+                                          Style="{StaticResource SegmentedPillToggleStyle}"
+                                          Content="{res:Loc Key=Admin_StateOff}"
+                                          Tag="inactive"
+                                          Click="OnStatusChipClick" />
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </DockPanel>
+        </Border>
 
         <Border x:Name="ErrorBanner"
                 DockPanel.Dock="Top"
                 Background="{DynamicResource HiddenAlertBannerBgBrush}"
-                BorderBrush="{DynamicResource HiddenAlertBannerBorderBrush}"
-                BorderThickness="1"
-                CornerRadius="6"
-                Padding="10,4"
-                Margin="0,0,0,6"
+                BorderBrush="{DynamicResource HairlineBorderBrush}"
+                BorderThickness="0,0,0,1"
+                Padding="12,5"
                 Visibility="Collapsed">
             <TextBlock x:Name="ErrorBannerText"
                        Foreground="{DynamicResource HiddenAlertBannerFgBrush}"
@@ -64,6 +95,8 @@
         <DataGrid x:Name="CatalogGrid"
                   Style="{StaticResource InlineCreateDataGridStyle}"
                   ColumnHeaderStyle="{StaticResource AccessDataGridColumnHeaderStyle}"
+                  BorderThickness="0"
+                  Margin="0"
                   IsReadOnly="True"
                   SelectionMode="Single"
                   controls:InlineCreateBehavior.IsEnabled="{Binding IsManager}">
@@ -113,43 +146,23 @@
                                         Width="120">
                     <DataGridTemplateColumn.CellTemplate>
                         <DataTemplate>
-                            <Border CornerRadius="10" Padding="8,2" HorizontalAlignment="Left" VerticalAlignment="Center">
-                                <Border.Style>
-                                    <Style TargetType="Border">
-                                        <Setter Property="Background" Value="{DynamicResource ChipDraftBgBrush}" />
-                                        <Style.Triggers>
-                                            <DataTrigger Binding="{Binding Active}" Value="True">
-                                                <Setter Property="Background" Value="{DynamicResource ChipDoneBgBrush}" />
-                                            </DataTrigger>
-                                        </Style.Triggers>
-                                    </Style>
-                                </Border.Style>
-                                <Grid>
-                                    <TextBlock Text="{res:Loc Key=Admin_StateOn}" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource ChipDoneFgBrush}" Visibility="{Binding Active, Converter={StaticResource BoolToVis}}" />
-                                    <TextBlock Text="{res:Loc Key=Admin_StateOff}" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource ChipDraftFgBrush}" Visibility="{Binding Active, Converter={StaticResource InvBoolToVis}}" />
-                                </Grid>
-                            </Border>
+                            <ContentControl Style="{StaticResource ActiveStatusBadgeStyle}" />
                         </DataTemplate>
                     </DataGridTemplateColumn.CellTemplate>
                 </DataGridTemplateColumn>
                 <DataGridTemplateColumn x:Name="ActionsColumn"
                                         views:ColumnLayout.Key="Actions"
                                         Header="{res:Loc Key=Col_Actions}"
-                                        Width="145">
+                                        Width="152">
                     <DataGridTemplateColumn.CellTemplate>
                         <DataTemplate>
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                <Button Style="{StaticResource GhostButton}"
+                                <Button Style="{StaticResource NeutralRowActionButtonStyle}"
                                         Content="{res:Loc Key=Admin_EditItem}"
-                                        Padding="8,2"
-                                        MinHeight="24"
-                                        FontSize="11.5"
                                         Margin="0,0,4,0"
                                         Click="OnEditItemClick" />
-                                <Button Style="{StaticResource AdminStatusToggleButton}"
+                                <Button Style="{StaticResource NeutralRowActionButtonStyle}"
                                         Tag="{Binding Active}"
-                                        MinHeight="24"
-                                        Padding="6,2"
                                         Click="OnToggleItemClick">
                                     <Grid>
                                         <TextBlock Text="{res:Loc Key=Admin_ActionDeactivate}" Visibility="{Binding Active, Converter={StaticResource BoolToVis}}" />

@@ -1,6 +1,9 @@
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
+using System.Globalization;
 using System.Linq;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
@@ -16,13 +19,13 @@ namespace PrintWork.Desktop.Views.Admin
     public partial class AdminPrintersView : UserControl
     {
         private AdminCatalogViewModel? _vm;
-        private Core.Services.LocalConfigStore? _configStore;
         private TableFilterController<PrinterRecord>? _filterController;
         private ICollectionView? _materialsView;
         private IDisposable? _columnPersistence;
         private bool _isHooked;
         private bool _suppressPrinterGuard;
         private bool _isDisposed;
+        private bool _savingCompatibility;
 
         public AdminPrintersView()
         {
@@ -36,38 +39,42 @@ namespace PrintWork.Desktop.Views.Admin
 
         public void InitializePersistence(Core.Services.LocalConfigStore configStore)
         {
-            _configStore = configStore;
             _columnPersistence ??= DataGridColumnPersistence.Attach(PrintersGrid, "admin.printers", configStore, SyncActionsVisibility);
-            Core.Services.UiPreferences prefs = configStore.LoadUiPreferences();
-            double clamped = Math.Max(260, Math.Min(560, prefs.AdminPrintersPanelWidth));
-            CompatColumn.Width = new GridLength(clamped);
         }
 
-        private void OnCompatSplitterDragCompleted(object sender, System.Windows.Controls.Primitives.DragCompletedEventArgs e)
+        public static readonly DependencyProperty MaterialsByPrinterProperty = DependencyProperty.Register(
+            nameof(MaterialsByPrinter), typeof(IReadOnlyDictionary<long, string[]>), typeof(AdminPrintersView));
+
+        public IReadOnlyDictionary<long, string[]>? MaterialsByPrinter
         {
-            double maxAllowed = ActualWidth > 0 ? Math.Min(560, Math.Max(260, ActualWidth * 0.45)) : 560;
-            double clamped = Math.Max(260, Math.Min(maxAllowed, CompatColumn.ActualWidth));
-            CompatColumn.Width = new GridLength(clamped);
-            SaveCompatWidth(clamped);
+            get => (IReadOnlyDictionary<long, string[]>?)GetValue(MaterialsByPrinterProperty);
+            private set => SetValue(MaterialsByPrinterProperty, value);
         }
 
-        private void OnCompatSplitterDoubleClick(object sender, MouseButtonEventArgs e)
+        private void RefreshMaterialBadges()
         {
-            const double defaultWidth = 340;
-            CompatColumn.Width = new GridLength(defaultWidth);
-            SaveCompatWidth(defaultWidth);
-            e.Handled = true;
-        }
-
-        private void SaveCompatWidth(double width)
-        {
-            if (_configStore is null)
+            if (_vm is null)
             {
                 return;
             }
-            Core.Services.UiPreferences prefs = _configStore.LoadUiPreferences();
-            prefs.AdminPrintersPanelWidth = width;
-            _configStore.SaveUiPreferences(prefs);
+
+            var catalog = _vm.CatalogStore;
+            var materialNames = catalog.Materials.ToDictionary(material => material.Id, material => material.Name);
+            MaterialsByPrinter = catalog.PrinterMaterials.ToDictionary(
+                printer => printer.Key,
+                printer => printer.Value.Where(materialNames.ContainsKey).Select(id => materialNames[id]).ToArray());
+        }
+
+        private void OnCompatibilityCatalogsChanged(object? sender, EventArgs e)
+        {
+            if (Dispatcher.CheckAccess())
+            {
+                RefreshMaterialBadges();
+            }
+            else
+            {
+                Dispatcher.BeginInvoke(new Action(RefreshMaterialBadges));
+            }
         }
 
         public void DisposeResources()
@@ -118,6 +125,8 @@ namespace PrintWork.Desktop.Views.Admin
             NewRowPresenter.DataContext = _vm.NewPrinterRow;
             SyncActionsVisibility();
             _vm.PropertyChanged += OnViewModelPropertyChanged;
+            _vm.CatalogStore.CatalogsChanged += OnCompatibilityCatalogsChanged;
+            RefreshMaterialBadges();
 
             _filterController ??= new TableFilterController<PrinterRecord>(
                 PrintersGrid,
@@ -152,10 +161,12 @@ namespace PrintWork.Desktop.Views.Admin
                 return;
             }
             _isHooked = false;
+            CloseCompatibilityEditor();
             NewRowPresenter.DataContext = null;
             if (_vm is not null)
             {
                 _vm.PropertyChanged -= OnViewModelPropertyChanged;
+                _vm.CatalogStore.CatalogsChanged -= OnCompatibilityCatalogsChanged;
             }
             if (_filterController is not null)
             {
@@ -223,15 +234,12 @@ namespace PrintWork.Desktop.Views.Admin
             return VietnameseTextNormalizer.Normalize(m.Name).IndexOf(needle, StringComparison.Ordinal) >= 0;
         }
 
-        private void OnShowInactiveClick(object sender, RoutedEventArgs e)
-            => _materialsView?.Refresh();
-
         private void OnMaterialSearchChanged(object sender, TextChangedEventArgs e)
             => _materialsView?.Refresh();
 
         private async void OnPrintersGridSelectionChanged(object sender, SelectionChangedEventArgs e)
         {
-            if (_suppressPrinterGuard || _vm is null || _vm.IsLoadingAdminData)
+            if (_suppressPrinterGuard || CompatibilityPopup.IsOpen || _vm is null || _vm.IsLoadingAdminData)
             {
                 return;
             }
@@ -242,7 +250,17 @@ namespace PrintWork.Desktop.Views.Admin
                 return;
             }
 
-            if (_vm.HasUnsavedCompatChanges)
+            await SelectCompatibilityPrinterAsync(nextPrinter);
+        }
+
+        private async Task<bool> SelectCompatibilityPrinterAsync(PrinterRecord nextPrinter)
+        {
+            if (_vm is not AdminCatalogViewModel vm || _savingCompatibility)
+            {
+                return false;
+            }
+
+            if (vm.SelectedCompatPrinter?.Id != nextPrinter.Id && vm.HasUnsavedCompatChanges)
             {
                 ILocalizationProvider loc = DesktopLocalizationProvider.Instance;
                 bool confirmed = ConfirmDiscardCompatChanges is not null
@@ -265,23 +283,98 @@ namespace PrintWork.Desktop.Views.Admin
                     {
                         _suppressPrinterGuard = false;
                     }
-                    return;
+                    return false;
                 }
             }
 
-            _vm.SelectedCompatPrinter = nextPrinter;
-            await _vm.LoadPrinterMaterialsAsync(nextPrinter.Id);
+            vm.SelectedCompatPrinter = nextPrinter;
+            await vm.LoadPrinterMaterialsAsync(nextPrinter.Id);
             _materialsView?.Refresh();
+            return ReferenceEquals(_vm, vm) && vm.SelectedCompatPrinter?.Id == nextPrinter.Id &&
+                vm.CatalogStore.PrinterMaterials.ContainsKey(nextPrinter.Id);
         }
 
-        private void OnRevertCompatClick(object sender, RoutedEventArgs e)
-            => _vm?.RevertCompatChanges();
+        private async void OnOpenCompatibilityClick(object sender, RoutedEventArgs e)
+        {
+            if (sender is not Button anchor || anchor.DataContext is not PrinterRecord printer)
+            {
+                return;
+            }
+
+            if (CompatibilityPopup.IsOpen && _vm?.SelectedCompatPrinter?.Id == printer.Id)
+            {
+                MaterialSearchBox.Focus();
+                return;
+            }
+
+            if (!await SelectCompatibilityPrinterAsync(printer) || !anchor.IsLoaded ||
+                (anchor.DataContext as PrinterRecord)?.Id != printer.Id)
+            {
+                return;
+            }
+
+            CompatibilitySaveError.Visibility = Visibility.Collapsed;
+            MaterialSearchBox.Clear();
+            CompatibilityPopup.PlacementTarget = anchor;
+            CompatibilityPopup.IsOpen = true;
+            MaterialSearchBox.Focus();
+        }
+
+        private void OnCompatibilityPreviewKeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.Key == Key.Escape && !_savingCompatibility)
+            {
+                OnCancelCompatClick(sender, e);
+                e.Handled = true;
+            }
+        }
+
+        private void OnCancelCompatClick(object sender, RoutedEventArgs e)
+        {
+            if (!_savingCompatibility)
+            {
+                _vm?.RevertCompatChanges();
+                CloseCompatibilityEditor();
+            }
+        }
+
+        private void CloseCompatibilityEditor()
+        {
+            var anchor = CompatibilityPopup.PlacementTarget as Button;
+            CompatibilityPopup.IsOpen = false;
+            CompatibilityPopup.PlacementTarget = null;
+            if (anchor?.IsVisible == true)
+            {
+                anchor.Focus();
+            }
+        }
 
         private async void OnSaveCompatClick(object sender, RoutedEventArgs e)
         {
-            if (_vm is not null)
+            if (_vm is not AdminCatalogViewModel vm || _savingCompatibility)
             {
-                await _vm.SavePrinterMaterialsAsync();
+                return;
+            }
+
+            _savingCompatibility = true;
+            CompatibilitySaveError.Visibility = Visibility.Collapsed;
+            CompatibilityEditor.IsEnabled = false;
+            try
+            {
+                await vm.SavePrinterMaterialsAsync();
+                if (!vm.HasUnsavedCompatChanges)
+                {
+                    CloseCompatibilityEditor();
+                }
+                else
+                {
+                    CompatibilitySaveError.Visibility = Visibility.Visible;
+                }
+            }
+            finally
+            {
+                _savingCompatibility = false;
+                CompatibilityEditor.IsEnabled = true;
             }
         }
 
@@ -421,4 +514,22 @@ namespace PrintWork.Desktop.Views.Admin
             }
         }
     }
+
+    public sealed class PrinterMaterialBadgesConverter : IMultiValueConverter
+    {
+        public object Convert(object[] values, Type targetType, object parameter, CultureInfo culture)
+        {
+            if (values[0] is long printerId &&
+                values[1] is IReadOnlyDictionary<long, string[]> materials &&
+                materials.TryGetValue(printerId, out string[] names) && names.Length > 0)
+            {
+                return parameter is "Tooltip" ? string.Join(Environment.NewLine, names) : (object)names;
+            }
+            return parameter is "Tooltip" ? DependencyProperty.UnsetValue : new[] { "-" };
+        }
+
+        public object[] ConvertBack(object value, Type[] targetTypes, object parameter, CultureInfo culture)
+            => throw new NotSupportedException();
+    }
+
 }

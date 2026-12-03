@@ -221,6 +221,44 @@ namespace InteractiveAudit
             AssertTrue(!cardsCtrl!.HasAttachedItems && tableGrid!.ItemsSource is not null,
                 "Switching to Table detaches CardGrid and attaches Table ItemsSource");
 
+            var codeHeader = FindVisualChildren<DataGridColumnHeader>(tableGrid!).FirstOrDefault(header =>
+                header.Column is not null && ColumnLayout.GetKey(header.Column) == "Code");
+            var sortTrigger = codeHeader is null ? null : FindVisualChildByName<Button>(codeHeader, "FilterTriggerBtn");
+            AssertTrue(sortTrigger is not null, "Workshop code column has a filter trigger");
+            if (sortTrigger is not null)
+            {
+                InvokeButton(sortTrigger);
+                PumpUi();
+                var sortPopup = FindOpenColumnFilter(sortTrigger);
+                var sortContent = sortPopup?.Child as ColumnFilterPopup;
+                var sortButton = sortContent?.FindName("SortDescendingButton") as Button;
+                var applyButton = sortContent?.FindName("ApplyColumnButton") as Button;
+                AssertTrue(sortButton is { IsVisible: true } && applyButton is { IsVisible: true }, "Workshop popup can sort by order code");
+                if (sortButton is not null && applyButton is not null)
+                {
+                    InvokeButton(sortButton);
+                    InvokeButton(applyButton);
+                    PumpUi();
+                    wsVm.IsCardView = true;
+                    PumpUi();
+                    AssertTrue(wsVm.SortColumnKey == "Code" && wsVm.SortDescending && cardsCtrl.HasAttachedItems,
+                        "Switching to cards retains sorting selected in the column popup");
+                    wsVm.IsTableView = true;
+                    PumpUi();
+                    AssertTrue(codeHeader?.Column.SortDirection == System.ComponentModel.ListSortDirection.Descending,
+                        "Switching back restores the popup sort indicator in the workshop table");
+                    InvokeButton(sortTrigger);
+                    PumpUi();
+                    if (sortContent?.FindName("ClearColumnButton") is Button clearButton)
+                    {
+                        InvokeButton(clearButton);
+                        PumpUi();
+                    }
+                    AssertTrue(wsVm.SortColumnKey is null && codeHeader?.Column.SortDirection is null,
+                        "Clearing popup sort also clears the sort used by workshop cards");
+                }
+            }
+
             wsVm.IsCardView = true;
             PumpUi();
             AssertTrue(cardsCtrl!.HasAttachedItems && tableGrid!.ItemsSource is null,
@@ -463,6 +501,12 @@ namespace InteractiveAudit
                 if (lv is not null && lv.View is GridView gv)
                 {
                     AssertTrue(gv.Columns.Count == 4, $"Details GridView has 4 columns (actual {gv.Columns.Count})");
+                    var headers = FindVisualChildren<GridViewColumnHeader>(lv).Where(header => header.Column is not null).ToArray();
+                    AssertTrue(headers.Length == gv.Columns.Count && headers.All(header =>
+                        header.Template.FindName("PART_HeaderGripper", header) is Thumb { IsVisible: true }),
+                        "Dropzone detail columns expose the native drag and double-click resize parts");
+                    AssertTrue(FindVisualChildren<ListViewItem>(lv).FirstOrDefault()?.FocusVisualStyle is not null,
+                        "Dropzone file rows provide a keyboard focus cue");
                 }
 
                 vm.DropzoneViewMode = DropzoneViewMode.Content;
@@ -811,19 +855,17 @@ namespace InteractiveAudit
                         "Column header FilterTriggerBtn is visible on filterable column");
                     if (filterBtn is not null)
                     {
-                        filterBtn.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, filterBtn));
+                        InvokeButton(filterBtn);
                         PumpUi();
+                        Popup? openPopup = FindOpenColumnFilter(filterBtn);
+                        AssertTrue(openPopup is not null, "Clicking the Customer header filter opens the column options");
+                        if (openPopup is not null)
+                        {
+                            SaveWindowPng(win, Path.Combine(outDir, "07-office-orders-column-filter-open.png"), openPopup);
+                            openPopup.IsOpen = false;
+                            PumpUi();
+                        }
                     }
-                }
-
-                // Close any open popup before setting programmatic filter criterion via TableFilterController
-                Popup? openPopup = FindVisualChildren<Popup>(ordersView).FirstOrDefault(p => p.IsOpen);
-                if (openPopup is not null)
-                {
-                    var popupContent = openPopup.Child as ColumnFilterPopup;
-                    AssertTrue(popupContent is not null, "Clicking header FilterTriggerBtn opens ColumnFilterPopup");
-                    openPopup.IsOpen = false;
-                    PumpUi();
                 }
 
                 // Apply filter criterion directly through OrdersFilterEngine (same path ColumnFilterPopup.Apply calls)
@@ -870,6 +912,15 @@ namespace InteractiveAudit
 
             ThemeManager.ApplyTheme(ThemeMode.Dark);
             PumpUi();
+            if (grid is not null)
+            {
+                var row = FindVisualChildren<DataGridRow>(grid).FirstOrDefault(candidate => candidate.IsSelected);
+                var cells = row is null ? Array.Empty<DataGridCell>() : FindVisualChildren<DataGridCell>(row).ToArray();
+                var darkInk = grid.FindResource("InkPrimaryBrush") as SolidColorBrush;
+                AssertTrue(darkInk is not null && cells.Length > 0 && cells.All(cell =>
+                    cell.Foreground is SolidColorBrush ink && ink.Color == darkInk.Color),
+                    "Selected order cells keep the readable dark-theme ink");
+            }
             SaveWindowPng(win, Path.Combine(outDir, "10-office-orders-dark.png"));
 
             win.Close();
@@ -984,6 +1035,93 @@ namespace InteractiveAudit
                 }
                 CheckZeroSizedVisibleControls(win, "AdminSubTab.Printers");
                 SaveWindowPng(win, Path.Combine(outDir, "12-admin-printers.png"));
+
+                var printersGrid = printersView?.FindName("PrintersGrid") as DataGrid;
+                if (printersView is not null)
+                {
+                    var badgeButton = FindVisualChildren<Button>(printersView).FirstOrDefault(button =>
+                        button.Name == "MaterialBadgesButton" && button.DataContext is PrinterRecord);
+                    var picker = printersView.FindName("CompatibilityPopup") as Popup;
+                    AssertTrue(badgeButton is not null && picker is not null, "Printer materials column has an anchored picker");
+                    if (badgeButton is not null && picker is not null)
+                    {
+                        var printer = (PrinterRecord)badgeButton.DataContext;
+                        var badges = FindVisualChild<ItemsControl>(badgeButton);
+                        AssertTrue(badges is { Items.Count: 2 }, "Two compatible materials render as separate badges");
+                        InvokeButton(badgeButton);
+                        WaitMsWithPump(100);
+                        AssertTrue(picker.IsOpen && ReferenceEquals(picker.PlacementTarget, badgeButton) &&
+                            vm.Admin.SelectedCompatPrinter?.Id == printer.Id, "Material picker opens for the clicked printer");
+                        var cancel = printersView.FindName("CancelCompatibilityButton") as Button;
+                        var choices = FindVisualChildren<CheckBox>(picker.Child).Where(box => box.DataContext is SelectableIdItem).ToArray();
+                        AssertTrue(cancel is { IsVisible: true } && choices.Length >= 2, "Material picker shows multiple selectable choices");
+                        if (picker.IsOpen)
+                        {
+                            SaveWindowPng(win, Path.Combine(outDir, "12-admin-printers-materials-open-light.png"), picker);
+                        }
+                        if (cancel is not null && choices.Length >= 2)
+                        {
+                            choices[0].IsChecked = false;
+                            PumpUi();
+                            AssertTrue(vm.Admin.HasUnsavedCompatChanges, "Toggling a material in the picker prepares an edit");
+                            InvokeButton(cancel);
+                            PumpUi();
+                            AssertTrue(!picker.IsOpen && !vm.Admin.HasUnsavedCompatChanges && badges is { Items.Count: 2 },
+                                "Cancel closes the picker and keeps the saved badges");
+                            InvokeButton(badgeButton);
+                            WaitMsWithPump(100);
+                            var save = printersView.FindName("SaveCompatibilityButton") as Button;
+                            var selectedChoice = FindVisualChildren<CheckBox>(picker.Child).FirstOrDefault(box =>
+                                box.DataContext is SelectableIdItem && box.IsChecked == true);
+                            AssertTrue(save is { IsVisible: true } && selectedChoice is not null, "Manager can save selected materials");
+                            if (save is not null && selectedChoice is not null)
+                            {
+                                selectedChoice.IsChecked = false;
+                                PumpUi();
+                                InvokeButton(save);
+                                WaitMsWithPump(100);
+                                AssertTrue(!picker.IsOpen && !vm.Admin.HasUnsavedCompatChanges && badges is { Items.Count: 1 },
+                                    "Saving refreshes the compatible material badge for the edited printer");
+                                vm.Admin.CatalogStore.SetPrinterMaterials(printer.Id, new long[] { 10, 11 });
+                                PumpUi();
+                            }
+                        }
+                    }
+                }
+                if (printersGrid is not null)
+                {
+                    VerifyPrinterTableRows(printersGrid);
+                    CapturePrinterColumnFilter(win, printersGrid, Path.Combine(outDir, "12-admin-printers-column-filter-open-light.png"),
+                        filterEngineToExercise: vm.Admin.PrintersFilterEngine);
+                }
+                ThemeManager.ApplyTheme(ThemeMode.Dark);
+                PumpUi();
+                SaveWindowPng(win, Path.Combine(outDir, "12-admin-printers-dark.png"));
+                if (printersView is not null)
+                {
+                    var badgeButton = FindVisualChildByName<Button>(printersView, "MaterialBadgesButton");
+                    if (badgeButton is not null)
+                    {
+                        InvokeButton(badgeButton);
+                        PumpUi();
+                        if (printersView.FindName("CompatibilityPopup") is Popup { IsOpen: true } darkPicker)
+                        {
+                            SaveWindowPng(win, Path.Combine(outDir, "12-admin-printers-materials-open-dark.png"), darkPicker);
+                            darkPicker.IsOpen = false;
+                            PumpUi();
+                        }
+                        else
+                        {
+                            AssertTrue(false, "Material picker opens in dark theme");
+                        }
+                    }
+                }
+                if (printersGrid is not null)
+                {
+                    CapturePrinterColumnFilter(win, printersGrid, Path.Combine(outDir, "12-admin-printers-column-filter-open-dark.png"));
+                }
+                ThemeManager.ApplyTheme(ThemeMode.Light);
+                PumpUi();
 
                 // CatalogItemEditDialog
                 var firstPrinter = vm.Admin.Printers.First();
@@ -1450,7 +1588,131 @@ namespace InteractiveAudit
             Dispatcher.PushFrame(frame);
         }
 
-        private static void SaveWindowPng(Window win, string pngPath)
+        private static void VerifyPrinterTableRows(DataGrid grid)
+        {
+            var rows = FindVisualChildren<DataGridRow>(grid).Where(row => row.Item is PrinterRecord).Take(2).ToArray();
+            AssertTrue(grid.FontSize == 13 && rows.Length == 2 && rows.All(row => Math.Abs(row.ActualHeight - 38) < 1),
+                "Printer records use 13 DIP text and 38 DIP rows from the approved mockup");
+            if (rows.Length == 0)
+            {
+                return;
+            }
+
+            var cells = FindVisualChildren<DataGridCell>(rows[0]).ToArray();
+            AssertTrue(cells.Length > 0 && cells.All(cell =>
+                cell.Padding == new Thickness(10, 0, 10, 0) && cell.ActualHeight >= rows[0].ActualHeight - 1),
+                "Printer cells use 10 DIP horizontal padding and fill the record height");
+        }
+
+        private static Popup? FindOpenColumnFilter(FrameworkElement anchor)
+        {
+            foreach (PresentationSource source in PresentationSource.CurrentSources)
+            {
+                if (source.RootVisual is DependencyObject root &&
+                    FindVisualChild<ColumnFilterPopup>(root)?.Parent is Popup { IsOpen: true } popup &&
+                    ReferenceEquals(popup.PlacementTarget, anchor))
+                {
+                    return popup;
+                }
+            }
+            return null;
+        }
+
+        private static void CapturePrinterColumnFilter(Window win, DataGrid grid, string pngPath,
+            TableFilterEngine<PrinterRecord>? filterEngineToExercise = null)
+        {
+            var header = FindVisualChildren<DataGridColumnHeader>(grid).FirstOrDefault(candidate =>
+                candidate.Column is not null && ColumnLayout.GetKey(candidate.Column) == "Name");
+            var trigger = header is null ? null : FindVisualChildByName<Button>(header, "FilterTriggerBtn");
+            AssertTrue(header is not null && trigger is { IsVisible: true }, "Printer name column exposes the filter trigger");
+            if (header is null || trigger is null)
+            {
+                return;
+            }
+
+            InvokeButton(trigger);
+            PumpUi();
+            Popup? popup = FindOpenColumnFilter(trigger);
+            AssertTrue(popup?.Child is ColumnFilterPopup { ActualWidth: 282 },
+                "Printer name filter opens anchored to its clicked header at the mockup width");
+            if (popup?.Child is not ColumnFilterPopup filter)
+            {
+                return;
+            }
+            SaveWindowPng(win, pngPath, popup);
+            if (filterEngineToExercise is null)
+            {
+                popup.IsOpen = false;
+                PumpUi();
+                return;
+            }
+
+            var sortButton = filter.FindName("SortDescendingButton") as Button;
+            var applyButton = filter.FindName("ApplyColumnButton") as Button;
+            AssertTrue(sortButton is { IsVisible: true } && applyButton is { IsVisible: true },
+                "Printer filter exposes descending sort and Apply");
+            if (sortButton is null || applyButton is null)
+            {
+                popup.IsOpen = false;
+                return;
+            }
+
+            string[] originalNames = grid.Items.OfType<PrinterRecord>().Select(item => item.Name).ToArray();
+            InvokeButton(sortButton);
+            PumpUi();
+            AssertTrue(grid.Items.OfType<PrinterRecord>().Select(item => item.Name).SequenceEqual(originalNames),
+                "Changing the popup sort waits for Apply");
+            InvokeButton(applyButton);
+            PumpUi();
+            AssertTrue(!popup.IsOpen && header.Column.SortDirection == System.ComponentModel.ListSortDirection.Descending &&
+                grid.Items.OfType<PrinterRecord>().Select(item => item.Name)
+                    .SequenceEqual(originalNames.OrderByDescending(name => name, StringComparer.CurrentCulture)),
+                "Applying the popup sort orders rows descending and updates the header arrow");
+
+            InvokeButton(trigger);
+            PumpUi();
+            var clearButton = filter.FindName("ClearColumnButton") as Button;
+            if (clearButton is not null)
+            {
+                InvokeButton(clearButton);
+                PumpUi();
+            }
+            AssertTrue(!popup.IsOpen && header.Column.SortDirection is null &&
+                grid.Items.OfType<PrinterRecord>().Select(item => item.Name).SequenceEqual(originalNames),
+                "Clear removes the column sort and restores the original row order");
+
+            if (clearButton is not null && originalNames.Length > 1)
+            {
+                string retained = originalNames[0];
+                filterEngineToExercise.SetColumnFilter(new ColumnFilterCriterion
+                {
+                    ColumnKey = "Name",
+                    HasChecklistFilter = true,
+                    SelectedChecklistValues = new HashSet<string>(StringComparer.Ordinal)
+                    {
+                        VietnameseTextNormalizer.Normalize(retained),
+                    },
+                });
+                filterEngineToExercise.QuickSearchText = retained;
+                PumpUi();
+                InvokeButton(trigger);
+                PumpUi();
+                InvokeButton(sortButton);
+                InvokeButton(applyButton);
+                PumpUi();
+                filterEngineToExercise.QuickSearchText = string.Empty;
+                PumpUi();
+                AssertTrue(
+                    grid.Items.OfType<PrinterRecord>().Select(item => item.Name).SequenceEqual(new[] { retained }),
+                    "Applying sort keeps the existing checklist after the other search is cleared");
+                InvokeButton(trigger);
+                PumpUi();
+                InvokeButton(clearButton);
+                PumpUi();
+            }
+        }
+
+        private static void SaveWindowPng(Window win, string pngPath, Popup? popup = null)
         {
             win.UpdateLayout();
             var root = win.Content as FrameworkElement;
@@ -1467,13 +1729,22 @@ namespace InteractiveAudit
                 dc.DrawRectangle(bg, null, new Rect(0, 0, pxW, pxH));
                 if (root != null)
                 {
-                    var brush = new VisualBrush(root)
+                    DrawVisual(dc, root, new Rect(margin.Left, margin.Top, width, height));
+                }
+                if (popup is not null)
+                {
+                    if (root is null || popup is not
+                        { IsOpen: true, Child: FrameworkElement contents, PlacementTarget: FrameworkElement anchor } ||
+                        !root.IsAncestorOf(anchor) || contents.ActualWidth <= 0 || contents.ActualHeight <= 0)
                     {
-                        Stretch = Stretch.None,
-                        AlignmentX = AlignmentX.Left,
-                        AlignmentY = AlignmentY.Top,
-                    };
-                    dc.DrawRectangle(brush, null, new Rect(margin.Left, margin.Top, width, height));
+                        throw new InvalidOperationException("Cannot capture a closed or unanchored popup.");
+                    }
+
+                    // The offscreen audit renders the Popup's separate WPF surface over its real anchor.
+                    Point origin = anchor.TranslatePoint(new Point(0, anchor.ActualHeight), root);
+                    double left = Math.Max(0, Math.Min(origin.X, width - contents.ActualWidth));
+                    double top = Math.Max(0, Math.Min(origin.Y, height - contents.ActualHeight));
+                    DrawVisual(dc, contents, new Rect(left + margin.Left, top + margin.Top, contents.ActualWidth, contents.ActualHeight));
                 }
             }
             var rtb = new RenderTargetBitmap(pxW, pxH, 96, 96, PixelFormats.Pbgra32);
@@ -1483,6 +1754,17 @@ namespace InteractiveAudit
             encoder.Frames.Add(BitmapFrame.Create(rtb));
             using var fs = new FileStream(pngPath, FileMode.Create, FileAccess.Write, FileShare.None);
             encoder.Save(fs);
+        }
+
+        private static void DrawVisual(DrawingContext dc, Visual visual, Rect bounds)
+        {
+            var brush = new VisualBrush(visual)
+            {
+                Stretch = Stretch.None,
+                AlignmentX = AlignmentX.Left,
+                AlignmentY = AlignmentY.Top,
+            };
+            dc.DrawRectangle(brush, null, bounds);
         }
 
         private sealed class BindingWarningListener : TraceListener

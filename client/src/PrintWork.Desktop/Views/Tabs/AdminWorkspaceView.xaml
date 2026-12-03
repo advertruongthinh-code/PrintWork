@@ -3,10 +3,10 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:admin="clr-namespace:PrintWork.Desktop.Views.Admin"
              xmlns:res="clr-namespace:PrintWork.Desktop.Resources">
-    <DockPanel DataContext="{Binding Admin}">
+    <DockPanel DataContext="{Binding Admin}" Margin="0">
         <Border DockPanel.Dock="Top"
                 Background="{DynamicResource StubSurfaceBrush}"
-                BorderBrush="{DynamicResource BorderSubtleBrush}"
+                BorderBrush="{DynamicResource HairlineBorderBrush}"
                 BorderThickness="0,0,0,1"
                 Padding="12,5">
             <Border.Style>
@@ -27,20 +27,61 @@
 
         <TabControl x:Name="AdminSubTabs"
                     Style="{StaticResource SubTabControlStyle}"
+                    ItemContainerStyle="{StaticResource SubTabItemStyle}"
+                    BorderThickness="0"
+                    Padding="0"
+                    Margin="0"
                     SelectionChanged="OnSubTabSelectionChanged">
-            <TabItem x:Name="PrintersTab" Header="{res:Loc Key=AdminSubTab_Printers}">
+            <TabControl.Template>
+                <ControlTemplate TargetType="TabControl">
+                    <Grid KeyboardNavigation.TabNavigation="Local">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="44" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+                        <Border Grid.Row="0"
+                                Height="44"
+                                Background="{DynamicResource ReceiptSurfaceBrush}"
+                                BorderBrush="{DynamicResource HairlineBorderBrush}"
+                                BorderThickness="0,0,0,1"
+                                Padding="12,0">
+                            <ScrollViewer HorizontalScrollBarVisibility="Auto"
+                                          VerticalScrollBarVisibility="Disabled"
+                                          VerticalContentAlignment="Center"
+                                          Focusable="False">
+                                <StackPanel x:Name="HeaderPanel"
+                                            Orientation="Horizontal"
+                                            VerticalAlignment="Center"
+                                            IsItemsHost="True"
+                                            KeyboardNavigation.TabIndex="1" />
+                            </ScrollViewer>
+                        </Border>
+                        <Border Grid.Row="1"
+                                Background="{DynamicResource ReceiptSurfaceBrush}"
+                                Padding="0"
+                                Margin="0">
+                            <ContentPresenter x:Name="PART_SelectedContentHost"
+                                              ContentSource="SelectedContent"
+                                              Margin="0" />
+                        </Border>
+                    </Grid>
+                </ControlTemplate>
+            </TabControl.Template>
+
+            <TabItem x:Name="PrintersTab" Style="{StaticResource SubTabItemStyle}" Header="{res:Loc Key=AdminSubTab_Printers}">
                 <admin:AdminPrintersView x:Name="PrintersView" />
             </TabItem>
-            <TabItem Header="{res:Loc Key=AdminSubTab_Materials}">
+            <TabItem Style="{StaticResource SubTabItemStyle}" Header="{res:Loc Key=AdminSubTab_Materials}">
                 <admin:SimpleCatalogView x:Name="MaterialsView" CatalogKind="materials" />
             </TabItem>
-            <TabItem Header="{res:Loc Key=AdminSubTab_PostProcesses}">
+            <TabItem Style="{StaticResource SubTabItemStyle}" Header="{res:Loc Key=AdminSubTab_PostProcesses}">
                 <admin:SimpleCatalogView x:Name="PostProcessesView" CatalogKind="post-processes" />
             </TabItem>
-            <TabItem Header="{res:Loc Key=AdminSubTab_CrossStats}">
+            <TabItem Style="{StaticResource SubTabItemStyle}" Header="{res:Loc Key=AdminSubTab_CrossStats}">
                 <admin:AdminCrossStatsView x:Name="CrossStatsView" DataContext="{Binding RelativeSource={RelativeSource AncestorType=Window}, Path=DataContext.CrossStats}" />
             </TabItem>
-            <TabItem Header="{res:Loc Key=AdminSubTab_System}"
+            <TabItem Style="{StaticResource SubTabItemStyle}"
+                     Header="{res:Loc Key=AdminSubTab_System}"
                      Visibility="{Binding IsManager, Converter={StaticResource BoolToVis}}">
                 <admin:AdminSystemSessionsView x:Name="SystemSessionsView" />
             </TabItem>

@@ -51,8 +51,8 @@ namespace PrintWork.Core.ViewModels
         private DropzoneViewMode _dropzoneViewMode = DropzoneViewMode.Details;
         private double _detailWidth = 355.0;
         private bool _showHorizontalGridLines = true;
-        private bool _showVerticalGridLines;
-        private RowAlternationMode _rowAlternationMode = RowAlternationMode.Zebra;
+        private bool _showVerticalGridLines = true;
+        private RowAlternationMode _rowAlternationMode = RowAlternationMode.None;
         private int _frozenColumnCount = 2;
         private bool _isBusy;
         private string _statusMessage = string.Empty;

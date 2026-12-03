@@ -179,9 +179,17 @@ namespace PrintWork.Core.Tests
         public void ColumnFilterPopupUsesClaudePopoverStyling()
         {
             string xaml = File.ReadAllText(Path.Combine(FindDesktopDir(), "Controls", "ColumnFilterPopup.xaml"));
-            Assert.Contains("CornerRadius=\"14\"", xaml);
-            Assert.Contains("PopoverSurfaceBrush", xaml);
-            Assert.Contains("BorderSubtleBrush", xaml);
+            string styles = File.ReadAllText(Path.Combine(FindDesktopDir(), "Themes", "BaseStyles.xaml"));
+            Assert.Contains("Width=\"282\"", xaml);
+            Assert.Contains("Style=\"{StaticResource TablePopoverFrameStyle}\"", xaml);
+            int frameStart = styles.IndexOf("x:Key=\"TablePopoverFrameStyle\"", StringComparison.Ordinal);
+            Assert.True(frameStart >= 0);
+            int frameEnd = styles.IndexOf("</Style>", frameStart, StringComparison.Ordinal);
+            Assert.True(frameEnd > frameStart);
+            string frame = styles.Substring(frameStart, frameEnd - frameStart);
+            Assert.Contains("Property=\"CornerRadius\" Value=\"14\"", frame);
+            Assert.Contains("ElevatedSurfaceBrush", frame);
+            Assert.Contains("BorderSubtleBrush", frame);
         }
 
         [Fact]

@@ -6,14 +6,48 @@
              xmlns:controls="clr-namespace:PrintWork.Desktop.Controls"
              xmlns:res="clr-namespace:PrintWork.Desktop.Resources">
     <UserControl.Resources>
+        <Style TargetType="GridViewColumnHeader">
+            <Setter Property="Background" Value="{DynamicResource StubSurfaceBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource InkSecondaryBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource HairlineBorderBrush}" />
+            <Setter Property="BorderThickness" Value="0,0,1,1" />
+            <Setter Property="Height" Value="28" />
+            <Setter Property="Padding" Value="8,0" />
+            <Setter Property="HorizontalContentAlignment" Value="Left" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="GridViewColumnHeader">
+                        <Grid>
+                            <Border Background="{TemplateBinding Background}"
+                                    BorderBrush="{TemplateBinding BorderBrush}"
+                                    BorderThickness="{TemplateBinding BorderThickness}"
+                                    Padding="{TemplateBinding Padding}">
+                                <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                                  VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
+                            </Border>
+                            <Thumb x:Name="PART_HeaderGripper" HorizontalAlignment="Right"
+                                   Style="{StaticResource AccessHeaderGripperStyle}" Visibility="Collapsed" />
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="Role" Value="Normal">
+                                <Setter TargetName="PART_HeaderGripper" Property="Visibility" Value="Visible" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
         <Style x:Key="DropzoneRowContainerStyle" TargetType="ListViewItem">
             <Setter Property="HorizontalContentAlignment" Value="Stretch" />
             <Setter Property="Foreground" Value="{DynamicResource InkPrimaryBrush}" />
             <Setter Property="Background" Value="Transparent" />
-            <Setter Property="BorderBrush" Value="Transparent" />
-            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="BorderBrush" Value="{DynamicResource HairlineBorderBrush}" />
+            <Setter Property="BorderThickness" Value="0,0,0,1" />
             <Setter Property="Padding" Value="0" />
-            <Setter Property="Margin" Value="0,0,0,2" />
+            <Setter Property="Margin" Value="0" />
+            <Setter Property="FocusVisualStyle" Value="{StaticResource ListKeyboardFocusStyle}" />
             <Setter Property="ToolTip">
                 <Setter.Value>
                     <TextBlock>
@@ -23,25 +57,53 @@
                     </TextBlock>
                 </Setter.Value>
             </Setter>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ListViewItem">
+                        <Border x:Name="RowBorder"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="0"
+                                Padding="{TemplateBinding Padding}"
+                                SnapsToDevicePixels="True">
+                            <Grid>
+                                <GridViewRowPresenter x:Name="GridPresenter"
+                                                      Columns="{Binding View.Columns, RelativeSource={RelativeSource AncestorType=ListView}}"
+                                                      Content="{TemplateBinding Content}"
+                                                      VerticalAlignment="Center"
+                                                      Margin="6,6" />
+                                <ContentPresenter x:Name="ContentHost"
+                                                  Visibility="Collapsed"
+                                                  HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                                  VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
+                            </Grid>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <DataTrigger Binding="{Binding View, RelativeSource={RelativeSource AncestorType=ListView}}" Value="{x:Null}">
+                                <Setter TargetName="GridPresenter" Property="Visibility" Value="Collapsed" />
+                                <Setter TargetName="ContentHost" Property="Visibility" Value="Visible" />
+                            </DataTrigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
             <Style.Triggers>
-                <DataTrigger Binding="{Binding IsAlertHighlighted}" Value="True">
-                    <Setter Property="Background" Value="{DynamicResource AlertRowBgBrush}" />
-                    <Setter Property="BorderBrush" Value="{DynamicResource StampAlertBrush}" />
-                </DataTrigger>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Background" Value="{DynamicResource HoverSurfaceBrush}" />
+                </Trigger>
                 <Trigger Property="IsSelected" Value="True">
-                    <Setter Property="Background" Value="{DynamicResource SelectedRowBgBrush}" />
-                    <Setter Property="BorderBrush" Value="{DynamicResource StampAccentBrush}" />
+                    <Setter Property="Background" Value="{DynamicResource SelectionRowBrush}" />
                 </Trigger>
             </Style.Triggers>
         </Style>
 
         <DataTemplate x:Key="ContentModeItemTemplate">
             <Border MinHeight="50"
-                    Background="{DynamicResource PaperBgBrush}"
-                    BorderBrush="{DynamicResource BorderSubtleBrush}"
-                    BorderThickness="1"
-                    CornerRadius="6"
-                    Padding="8,5">
+                    Background="Transparent"
+                    BorderThickness="0"
+                    CornerRadius="0"
+                    Padding="10,6">
                 <Grid>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="38" />
@@ -55,7 +117,7 @@
                             Width="36"
                             Height="36"
                             Background="{DynamicResource StubSurfaceBrush}"
-                            BorderBrush="{DynamicResource BorderSubtleBrush}"
+                            BorderBrush="{DynamicResource HairlineBorderBrush}"
                             BorderThickness="1"
                             CornerRadius="4"
                             ClipToBounds="True"
@@ -92,14 +154,11 @@
                         </TextBlock>
                     </StackPanel>
 
-                    <Border Grid.Column="4"
-                            Style="{StaticResource ToneChipBorderStyle}"
-                            Tag="{Binding StateTone}"
-                            VerticalAlignment="Center">
-                        <TextBlock Text="{Binding StateText}"
-                                   Style="{StaticResource ToneChipTextStyle}"
-                                   Tag="{Binding StateTone}" />
-                    </Border>
+                    <ContentControl Grid.Column="4"
+                                    Style="{StaticResource StatusBadgeStyle}"
+                                    Tag="{Binding StateTone}"
+                                    Content="{Binding StateText}"
+                                    VerticalAlignment="Center" />
                 </Grid>
             </Border>
         </DataTemplate>
@@ -139,12 +198,12 @@
         <!-- View Mode Switcher (Details | Content) -->
         <Border DockPanel.Dock="Top"
                 HorizontalAlignment="Right"
-                Background="{DynamicResource StubSurfaceBrush}"
-                BorderBrush="{DynamicResource RuleBorderBrush}"
+                Background="{DynamicResource InputSurfaceBrush}"
+                BorderBrush="{DynamicResource HairlineBorderBrush}"
                 BorderThickness="1"
-                CornerRadius="8"
+                CornerRadius="6"
                 Padding="2"
-                Margin="0,0,0,6">
+                Margin="10,6,10,4">
             <StackPanel Orientation="Horizontal">
                 <RadioButton x:Name="DetailsModeBtn"
                              Style="{StaticResource ThemePillRadioButton}"

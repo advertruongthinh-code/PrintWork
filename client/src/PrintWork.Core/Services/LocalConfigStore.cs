@@ -106,8 +106,8 @@ namespace PrintWork.Core.Services
         public Dictionary<string, ColumnLayoutEntry> ColumnLayouts { get; set; } = new();
         public List<RecentPerformerEntry> RecentPerformers { get; set; } = new();
         public bool ShowHorizontalGridLines { get; set; } = true;
-        public bool ShowVerticalGridLines { get; set; }
-        public RowAlternationMode RowAlternationMode { get; set; } = RowAlternationMode.Zebra;
+        public bool ShowVerticalGridLines { get; set; } = true;
+        public RowAlternationMode RowAlternationMode { get; set; } = RowAlternationMode.None;
         public int FrozenColumnCount { get; set; } = 2;
         public WorkshopViewMode WorkshopViewMode { get; set; } = WorkshopViewMode.Cards;
 

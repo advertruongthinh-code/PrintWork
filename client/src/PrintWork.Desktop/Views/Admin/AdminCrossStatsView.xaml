@@ -6,114 +6,142 @@
              xmlns:controls="clr-namespace:PrintWork.Desktop.Controls"
              xmlns:views="clr-namespace:PrintWork.Desktop.Views"
              xmlns:res="clr-namespace:PrintWork.Desktop.Resources">
-    <DockPanel Margin="12,10">
-        <!-- Top Controls Bar -->
-        <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
-            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                <Border Background="{DynamicResource FilterActiveBgBrush}"
-                        BorderBrush="{DynamicResource StampAccentBrush}"
-                        BorderThickness="1"
-                        CornerRadius="12"
-                        Padding="10,4"
-                        Margin="0,0,8,0"
-                        Visibility="{Binding RelativeSource={RelativeSource AncestorType=TabControl}, Path=DataContext.IsCoordinatorReadOnly, Converter={StaticResource BoolToVis}}">
-                    <TextBlock Text="{res:Loc Key=Admin_ReadOnlyBadge}"
-                               Foreground="{DynamicResource FilterActiveFgBrush}"
-                               FontSize="11.5"
-                               FontWeight="SemiBold" />
-                </Border>
-                <Button Style="{StaticResource SuccessButton}"
-                        Click="OnExportXlsxClick">
-                    <StackPanel Orientation="Horizontal">
-                        <iconPacks:PackIconLucide Kind="FileSpreadsheet" Width="14" Height="14" Margin="0,0,5,0" VerticalAlignment="Center" />
-                        <TextBlock Text="{res:Loc Key=ExportClient_FilteredBtn}" VerticalAlignment="Center" />
-                    </StackPanel>
-                </Button>
-            </StackPanel>
+    <DockPanel Margin="0">
+        <!-- 44px Toolbar -->
+        <Border DockPanel.Dock="Top"
+                Height="44"
+                Background="{DynamicResource ReceiptSurfaceBrush}"
+                BorderBrush="{DynamicResource HairlineBorderBrush}"
+                BorderThickness="0,0,0,1"
+                Padding="12,0">
+            <DockPanel>
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Border Background="{DynamicResource FilterActiveBgBrush}"
+                            BorderBrush="{DynamicResource HairlineBorderBrush}"
+                            BorderThickness="1"
+                            CornerRadius="10"
+                            Padding="9,3"
+                            Margin="0,0,8,0"
+                            Visibility="{Binding RelativeSource={RelativeSource AncestorType=TabControl}, Path=DataContext.IsCoordinatorReadOnly, Converter={StaticResource BoolToVis}}">
+                        <TextBlock Text="{res:Loc Key=Admin_ReadOnlyBadge}"
+                                   Foreground="{DynamicResource FilterActiveFgBrush}"
+                                   FontSize="11.5"
+                                   FontWeight="SemiBold" />
+                    </Border>
+                    <Button Background="{DynamicResource ElevatedSurfaceBrush}"
+                            BorderBrush="{DynamicResource ControlBorderBrush}"
+                            Foreground="{DynamicResource InkPrimaryBrush}"
+                            Height="30"
+                            Padding="11,0"
+                            Click="OnExportXlsxClick">
+                        <StackPanel Orientation="Horizontal">
+                            <iconPacks:PackIconLucide Kind="FileSpreadsheet" Width="14" Height="14" Margin="0,0,6,0" VerticalAlignment="Center" />
+                            <TextBlock Text="{res:Loc Key=ExportClient_FilteredBtn}" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                </StackPanel>
 
-            <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
-                <TextBlock Text="{res:Loc Key=Report_PeriodShort}"
-                           FontSize="12.5"
-                           FontWeight="SemiBold"
-                           Foreground="{DynamicResource InkMutedBrush}"
-                           VerticalAlignment="Center"
-                           Margin="0,0,6,0" />
-                <controls:MonthPickerControl x:Name="MonthPicker"
-                                             SelectedYearMonth="{Binding SelectedYearMonth, Mode=TwoWay}"
-                                             Margin="0,0,6,0"
-                                             MonthChanged="OnMonthChanged" />
-                <Button Style="{StaticResource PrimaryButton}"
-                        Content="{res:Loc Key=CrossStats_LoadBtn}"
-                        IsEnabled="{Binding IsStage1Loading, Converter={StaticResource InvBool}}"
-                        Click="OnLoadStatsClick"
-                        Margin="0,0,8,0" />
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock Text="{res:Loc Key=Report_PeriodShort}"
+                               FontSize="12.5"
+                               FontWeight="SemiBold"
+                               Foreground="{DynamicResource InkMutedBrush}"
+                               VerticalAlignment="Center"
+                               Margin="0,0,6,0" />
+                    <controls:MonthPickerControl x:Name="MonthPicker"
+                                                 SelectedYearMonth="{Binding SelectedYearMonth, Mode=TwoWay}"
+                                                 Margin="0,0,6,0"
+                                                 VerticalAlignment="Center"
+                                                 MonthChanged="OnMonthChanged" />
+                    <Button Style="{StaticResource PrimaryButton}"
+                            Height="30"
+                            Padding="11,0"
+                            Content="{res:Loc Key=CrossStats_LoadBtn}"
+                            IsEnabled="{Binding IsStage1Loading, Converter={StaticResource InvBool}}"
+                            Click="OnLoadStatsClick"
+                            Margin="0,0,8,0" />
 
-                <ToggleButton x:Name="ModeTopBtn"
-                              Style="{StaticResource QuickChipToggle}"
-                              IsChecked="True"
-                              Content="{res:Loc Key=CrossStats_ModeTop}"
-                              Tag="Top"
-                              Click="OnSortDirectionClick"
-                              Margin="0,0,4,0" />
-                <ToggleButton x:Name="ModeBottomBtn"
-                              Style="{StaticResource QuickChipToggle}"
-                              Content="{res:Loc Key=CrossStats_ModeBottom}"
-                              Tag="Bottom"
-                              Click="OnSortDirectionClick"
-                              Margin="0,0,8,0" />
+                    <Border Background="{DynamicResource InputSurfaceBrush}"
+                            CornerRadius="6"
+                            Padding="2"
+                            Margin="0,0,6,0"
+                            VerticalAlignment="Center">
+                        <StackPanel Orientation="Horizontal">
+                            <ToggleButton x:Name="ModeTopBtn"
+                                          Style="{StaticResource SegmentedPillToggleStyle}"
+                                          IsChecked="True"
+                                          Content="{res:Loc Key=CrossStats_ModeTop}"
+                                          Tag="Top"
+                                          Click="OnSortDirectionClick"
+                                          Margin="0,0,2,0" />
+                            <ToggleButton x:Name="ModeBottomBtn"
+                                          Style="{StaticResource SegmentedPillToggleStyle}"
+                                          Content="{res:Loc Key=CrossStats_ModeBottom}"
+                                          Tag="Bottom"
+                                          Click="OnSortDirectionClick" />
+                        </StackPanel>
+                    </Border>
 
-                <ToggleButton x:Name="MetricOrdersBtn"
-                              Style="{StaticResource QuickChipToggle}"
-                              IsChecked="True"
-                              Content="{res:Loc Key=CrossStats_MetricOrders}"
-                              Tag="Orders"
-                              Click="OnRankMetricClick"
-                              Margin="0,0,4,0" />
-                <ToggleButton x:Name="MetricAreaBtn"
-                              Style="{StaticResource QuickChipToggle}"
-                              Content="{res:Loc Key=CrossStats_MetricArea}"
-                              Tag="AreaM2"
-                              Click="OnRankMetricClick"
-                              Margin="0,0,8,0" />
+                    <Border Background="{DynamicResource InputSurfaceBrush}"
+                            CornerRadius="6"
+                            Padding="2"
+                            Margin="0,0,8,0"
+                            VerticalAlignment="Center">
+                        <StackPanel Orientation="Horizontal">
+                            <ToggleButton x:Name="MetricOrdersBtn"
+                                          Style="{StaticResource SegmentedPillToggleStyle}"
+                                          IsChecked="True"
+                                          Content="{res:Loc Key=CrossStats_MetricOrders}"
+                                          Tag="Orders"
+                                          Click="OnRankMetricClick"
+                                          Margin="0,0,2,0" />
+                            <ToggleButton x:Name="MetricAreaBtn"
+                                          Style="{StaticResource SegmentedPillToggleStyle}"
+                                          Content="{res:Loc Key=CrossStats_MetricArea}"
+                                          Tag="AreaM2"
+                                          Click="OnRankMetricClick" />
+                        </StackPanel>
+                    </Border>
 
-                <hc:SearchBar x:Name="SearchBox"
-                              Width="185"
-                              hc:InfoElement.Placeholder="{res:Loc Key=Admin_SearchCatalogPlaceholder}"
-                              TextChanged="OnSearchTextChanged" />
-            </WrapPanel>
-        </DockPanel>
+                    <TextBox x:Name="SearchBox"
+                             Style="{StaticResource ClaudeSearchTextBoxStyle}"
+                             Width="185"
+                             hc:InfoElement.Placeholder="{res:Loc Key=Admin_SearchCatalogPlaceholder}"
+                             TextChanged="OnSearchTextChanged" />
+                </StackPanel>
+            </DockPanel>
+        </Border>
 
         <!-- Truncation Warning Strip -->
-        <StackPanel DockPanel.Dock="Top">
-            <Border Background="{DynamicResource ChipSyncingBgBrush}"
-                    BorderBrush="{DynamicResource StampWarnBrush}"
-                    BorderThickness="1"
-                    CornerRadius="6"
-                    Padding="10,5"
-                    Margin="0,0,0,6"
-                    Visibility="{Binding IsSampleTruncated, Converter={StaticResource BoolToVis}}">
-                <DockPanel>
-                    <Button DockPanel.Dock="Right"
-                            Style="{StaticResource GhostButton}"
-                            Content="{res:Loc Key=CrossStats_LoadMore}"
-                            Padding="8,2"
-                            MinHeight="24"
-                            IsEnabled="{Binding CanLoadMore}"
-                            Click="OnLoadMoreClick" />
-                    <TextBlock Text="{Binding TruncatedWarningText}"
-                               Foreground="{DynamicResource ChipSyncingFgBrush}"
-                               FontSize="12"
-                               FontWeight="SemiBold"
-                               VerticalAlignment="Center" />
-                </DockPanel>
-            </Border>
-        </StackPanel>
+        <Border DockPanel.Dock="Top"
+                Background="{DynamicResource ChipSyncingBgBrush}"
+                BorderBrush="{DynamicResource HairlineBorderBrush}"
+                BorderThickness="0,0,0,1"
+                Padding="12,5"
+                Visibility="{Binding IsSampleTruncated, Converter={StaticResource BoolToVis}}">
+            <DockPanel>
+                <Button DockPanel.Dock="Right"
+                        Style="{StaticResource GhostButton}"
+                        Content="{res:Loc Key=CrossStats_LoadMore}"
+                        Padding="8,2"
+                        MinHeight="24"
+                        IsEnabled="{Binding CanLoadMore}"
+                        Click="OnLoadMoreClick" />
+                <TextBlock Text="{Binding TruncatedWarningText}"
+                           Foreground="{DynamicResource ChipSyncingFgBrush}"
+                           FontSize="12"
+                           FontWeight="SemiBold"
+                           VerticalAlignment="Center" />
+            </DockPanel>
+        </Border>
 
-        <!-- Zero-Usage Active Catalogs Block (Bottom) -->
+        <!-- Flush Bottom Summary Strip (1px HairlineBorderBrush, no rounded box) -->
         <Border DockPanel.Dock="Bottom"
-                Style="{StaticResource NotionCardBorder}"
-                Padding="10,8"
-                Margin="0,8,0,0">
+                Background="{DynamicResource StubSurfaceBrush}"
+                BorderBrush="{DynamicResource HairlineBorderBrush}"
+                BorderThickness="0,1,0,0"
+                Padding="12,8"
+                Margin="0">
             <StackPanel>
                 <DockPanel Margin="0,0,0,4">
                     <TextBlock Text="{res:Loc Key=CrossStats_ZeroUsageTitle}" Style="{StaticResource SectionHeadingText}" FontSize="12.5" />
@@ -150,6 +178,8 @@
 
         <DataGrid x:Name="CrossStatsGrid"
                   ColumnHeaderStyle="{StaticResource AccessDataGridColumnHeaderStyle}"
+                  BorderThickness="0"
+                  Margin="0"
                   ItemsSource="{Binding Rows}"
                   IsReadOnly="True"
                   SelectionMode="Single">

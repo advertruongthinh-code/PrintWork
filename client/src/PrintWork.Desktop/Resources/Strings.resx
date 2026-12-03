@@ -252,7 +252,7 @@
   <data name="Admin_RevokeSession" xml:space="preserve"><value>Thu hồi phiên</value></data>
   <data name="Admin_RevokeAllSessions" xml:space="preserve"><value>Thu hồi toàn bộ phiên</value></data>
   <data name="Admin_PrinterCode" xml:space="preserve"><value>Mã máy in (ASCII)</value></data>
-  <data name="Admin_PrinterName" xml:space="preserve"><value>Tên hiển thị</value></data>
+  <data name="Admin_PrinterName" xml:space="preserve"><value>Tên máy in</value></data>
   <data name="Admin_PrinterMaxWidth" xml:space="preserve"><value>Khổ tối đa (mm)</value></data>
   <data name="Admin_SortOrder" xml:space="preserve"><value>Thứ tự</value></data>
   <data name="Admin_Active" xml:space="preserve"><value>Đang bật</value></data>
@@ -315,8 +315,8 @@
 
   <data name="Report_PeriodShort" xml:space="preserve"><value>Kỳ tháng</value></data>
   <data name="Admin_StatusCol" xml:space="preserve"><value>Trạng thái</value></data>
-  <data name="Admin_StateOn" xml:space="preserve"><value>Đang bật</value></data>
-  <data name="Admin_StateOff" xml:space="preserve"><value>Đã tắt</value></data>
+  <data name="Admin_StateOn" xml:space="preserve"><value>Đang dùng</value></data>
+  <data name="Admin_StateOff" xml:space="preserve"><value>Ngừng dùng</value></data>
   <data name="Admin_ActionDeactivate" xml:space="preserve"><value>Tắt</value></data>
   <data name="Admin_ActionActivate" xml:space="preserve"><value>Bật</value></data>
   <data name="Admin_SearchCatalogPlaceholder" xml:space="preserve"><value>Tìm theo mã, tên...</value></data>
@@ -344,6 +344,7 @@
   <data name="Admin_PrinterNamePlaceholder" xml:space="preserve"><value>VD: Taimes C8 3.2m</value></data>
   <data name="Admin_PrinterWidthPlaceholder" xml:space="preserve"><value>VD: 3200</value></data>
   <data name="Admin_MaterialPlaceholder" xml:space="preserve"><value>Nhập tên vật liệu mới...</value></data>
+  <data name="Admin_MaterialSearch" xml:space="preserve"><value>Tìm vật liệu...</value></data>
   <data name="Admin_PostProcessPlaceholder" xml:space="preserve"><value>Nhập tên gia công mới...</value></data>
 
   <data name="Update_GateTitle" xml:space="preserve"><value>Cập nhật PrintWork bắt buộc</value></data>
@@ -423,13 +424,16 @@
   <data name="Col_RevokedInfo" xml:space="preserve"><value>Thu hồi</value></data>
 
   <data name="Filter_ColumnTitle" xml:space="preserve"><value>Lọc cột: {0}</value></data>
-  <data name="Filter_ExpressionPlaceholder" xml:space="preserve"><value>Gõ biểu thức (=, !=, &gt;, &lt;, a..b, *, trống)...</value></data>
+  <data name="Filter_OpenColumn" xml:space="preserve"><value>Mở tùy chọn lọc cột</value></data>
+  <data name="Filter_SortAscending" xml:space="preserve"><value>Sắp xếp A–Z</value></data>
+  <data name="Filter_SortDescending" xml:space="preserve"><value>Sắp xếp Z–A</value></data>
+  <data name="Filter_ExpressionPlaceholder" xml:space="preserve"><value>Biểu thức: &gt;10, &lt;=50, *An*...</value></data>
   <data name="Filter_ExpressionHint" xml:space="preserve"><value>Hỗ trợ: =, !=, &lt;&gt;, &gt;, &gt;=, &lt;, &lt;=, a..b, *, ?, VÀ/HOẶC/KHÔNG, trống</value></data>
   <data name="Filter_SelectAll" xml:space="preserve"><value>Chọn tất cả</value></data>
   <data name="Filter_BlankItem" xml:space="preserve"><value>(Trống)</value></data>
   <data name="Filter_SearchValues" xml:space="preserve"><value>Tìm giá trị...</value></data>
   <data name="Filter_Apply" xml:space="preserve"><value>Áp dụng</value></data>
-  <data name="Filter_ClearColumn" xml:space="preserve"><value>Xóa lọc cột</value></data>
+  <data name="Filter_ClearColumn" xml:space="preserve"><value>Xóa lọc</value></data>
   <data name="Filter_ClearAll" xml:space="preserve"><value>Xóa tất cả</value></data>
   <data name="Filter_ServerScopeSection" xml:space="preserve"><value>Phạm vi máy chủ</value></data>
   <data name="Filter_LoadedTableSection" xml:space="preserve"><value>Lọc bảng đã tải</value></data>

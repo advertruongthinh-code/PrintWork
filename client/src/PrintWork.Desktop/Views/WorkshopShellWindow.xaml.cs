@@ -91,7 +91,8 @@ namespace PrintWork.Desktop.Views
             _filterController = new TableFilterController<OrderRowItem>(
                 WorkshopOrdersGrid,
                 _vm.OrdersFilterEngine,
-                DesktopLocalizationProvider.Instance);
+                DesktopLocalizationProvider.Instance,
+                onPopupSortChanged: UpdateWorkshopSort);
             _filterController.ViewFiltered += OnViewFiltered;
             _vm.OrdersFilterEngine.FiltersChanged += OnOrdersFilterChanged;
             _vm.Orders.CollectionChanged += OnOrdersCollectionChanged;
@@ -279,30 +280,39 @@ namespace PrintWork.Desktop.Views
             {
                 return;
             }
-            view.SortDescriptions.Clear();
-            if (!string.IsNullOrWhiteSpace(_vm.SortColumnKey))
+            DataGridColumn? sortedColumn = WorkshopOrdersGrid.Columns.FirstOrDefault(column =>
+                string.Equals(ColumnLayout.GetKey(column), _vm.SortColumnKey, StringComparison.Ordinal));
+            ListSortDirection direction = _vm.SortDescending ? ListSortDirection.Descending : ListSortDirection.Ascending;
+            using (view.DeferRefresh())
             {
-                DataGridColumn? col = WorkshopOrdersGrid.Columns.FirstOrDefault(
-                    c => string.Equals(ColumnLayout.GetKey(c), _vm.SortColumnKey, StringComparison.Ordinal));
-                string? sortMember = col?.SortMemberPath;
-                if (!string.IsNullOrWhiteSpace(sortMember))
+                view.SortDescriptions.Clear();
+                if (sortedColumn is not null && !string.IsNullOrWhiteSpace(sortedColumn.SortMemberPath))
                 {
-                    view.SortDescriptions.Add(new SortDescription(
-                        sortMember!,
-                        _vm.SortDescending ? ListSortDirection.Descending : ListSortDirection.Ascending));
+                    view.SortDescriptions.Add(new SortDescription(sortedColumn.SortMemberPath, direction));
                 }
+            }
+            foreach (DataGridColumn column in WorkshopOrdersGrid.Columns)
+            {
+                column.SortDirection = ReferenceEquals(column, sortedColumn) ? direction : null;
             }
         }
 
         private void OnWorkshopGridSorting(object sender, DataGridSortingEventArgs e)
         {
-            string key = ColumnLayout.GetKey(e.Column);
+            ListSortDirection direction = e.Column.SortDirection == ListSortDirection.Ascending
+                ? ListSortDirection.Descending
+                : ListSortDirection.Ascending;
+            UpdateWorkshopSort(e.Column, direction);
+        }
+
+        private void UpdateWorkshopSort(DataGridColumn column, ListSortDirection? direction)
+        {
+            string key = ColumnLayout.GetKey(column);
             if (string.IsNullOrWhiteSpace(key))
             {
                 return;
             }
-            bool descending = e.Column.SortDirection == ListSortDirection.Ascending;
-            _vm.SetSortCriteria(key, descending);
+            _vm.SetSortCriteria(direction.HasValue ? key : null, direction == ListSortDirection.Descending);
         }
 
         private async void OnCardOrderSelected(object? sender, OrderRowItem row)

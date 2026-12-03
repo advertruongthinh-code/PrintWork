@@ -23,7 +23,7 @@
                        MaskCanClose="True">
                 <Border Width="420"
                         Background="{DynamicResource ReceiptSurfaceBrush}"
-                        BorderBrush="{DynamicResource RuleBorderBrush}"
+                        BorderBrush="{DynamicResource HairlineBorderBrush}"
                         BorderThickness="1,0,0,0"
                         Padding="16">
                     <DockPanel DataContext="{Binding Detail}">
@@ -47,7 +47,7 @@
                                     <ItemsControl.ItemTemplate>
                                         <DataTemplate>
                                             <Border Background="{DynamicResource PaperBgBrush}"
-                                                    BorderBrush="{DynamicResource BorderSubtleBrush}"
+                                                    BorderBrush="{DynamicResource HairlineBorderBrush}"
                                                     BorderThickness="1"
                                                     CornerRadius="6"
                                                     Padding="10,8"
@@ -69,7 +69,7 @@
                                 <ItemsControl ItemsSource="{Binding Events}">
                                     <ItemsControl.ItemTemplate>
                                         <DataTemplate>
-                                            <Border BorderBrush="{DynamicResource BorderSubtleBrush}"
+                                            <Border BorderBrush="{DynamicResource HairlineBorderBrush}"
                                                     BorderThickness="0,0,0,1"
                                                     Padding="0,7">
                                                 <StackPanel>
@@ -220,7 +220,7 @@
                                  Width="210"
                                  Margin="0,0,6,0"
                                  Text="{Binding ClientQuickSearchText, UpdateSourceTrigger=PropertyChanged}"
-                                 Tag="{res:Loc Key=Filter_QuickSearchPlaceholder}" />
+                                 hc:InfoElement.Placeholder="{res:Loc Key=Filter_QuickSearchPlaceholder}" />
                         <ToggleButton Style="{StaticResource IconToggleButton}"
                                       IsChecked="{Binding IsDetailOpen, Mode=OneWay}"
                                       Click="OnToggleInspectorClick"
@@ -336,7 +336,7 @@
                                     Margin="0,0,5,0" />
                             <Button Style="{StaticResource IconButton}"
                                     Background="{DynamicResource ReceiptSurfaceBrush}"
-                                    BorderBrush="{DynamicResource RuleBorderBrush}"
+                                    BorderBrush="{DynamicResource ControlBorderBrush}"
                                     BorderThickness="1"
                                     ToolTip="{res:Loc Key=Filter_Clear}"
                                     AutomationProperties.Name="{res:Loc Key=Filter_Clear}"
@@ -388,44 +388,62 @@
                             PreviewDragOver="OnDropzoneDragOver"
                             DragLeave="OnDropzoneDragLeave"
                             Drop="OnDropzoneDrop"
-                            Background="{DynamicResource ReceiptSurfaceBrush}"
-                            BorderBrush="{DynamicResource BorderSubtleBrush}"
+                            Background="{DynamicResource StubSurfaceBrush}"
+                            BorderBrush="{DynamicResource HairlineBorderBrush}"
                             BorderThickness="0,0,1,0"
                             CornerRadius="0"
-                            Padding="10">
+                            Padding="0">
                         <DockPanel>
-                            <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
-                                <Button DockPanel.Dock="Right"
-                                        Style="{StaticResource IconButton}"
-                                        Width="24"
-                                        Height="24"
-                                        MinHeight="24"
-                                        ToolTip="{res:Loc Key=Btn_Close}"
-                                        AutomationProperties.Name="{res:Loc Key=Btn_Close}"
-                                        Click="OnCloseDropzoneClick"
-                                        Margin="4,0,0,0">
-                                    <iconPacks:PackIconLucide Kind="X" Width="13" Height="13" Foreground="{DynamicResource InkMutedBrush}" />
-                                </Button>
-                                <Border DockPanel.Dock="Right" Style="{StaticResource ToneChipBorderStyle}" Tag="done" Margin="6,0,0,0">
-                                    <TextBlock Text="{Binding KpiDropzoneReadySummary}" Style="{StaticResource ToneChipTextStyle}" Tag="done" />
-                                </Border>
-                                <TextBlock Text="{res:Loc Key=Dropzone_ShortTitle}"
-                                           FontSize="13"
-                                           FontWeight="SemiBold"
-                                           Foreground="{DynamicResource InkPrimaryBrush}"
-                                           TextTrimming="CharacterEllipsis"
-                                           VerticalAlignment="Center" />
-                            </DockPanel>
+                            <Border DockPanel.Dock="Top"
+                                    Height="36"
+                                    BorderBrush="{DynamicResource HairlineBorderBrush}"
+                                    BorderThickness="0,0,0,1"
+                                    Padding="10,0">
+                                <DockPanel VerticalAlignment="Center">
+                                    <Button DockPanel.Dock="Right"
+                                            Style="{StaticResource IconButton}"
+                                            Width="24"
+                                            Height="24"
+                                            MinHeight="24"
+                                            ToolTip="{res:Loc Key=Btn_Close}"
+                                            AutomationProperties.Name="{res:Loc Key=Btn_Close}"
+                                            Click="OnCloseDropzoneClick"
+                                            Margin="6,0,0,0">
+                                        <iconPacks:PackIconLucide Kind="X" Width="13" Height="13" Foreground="{DynamicResource InkMutedBrush}" />
+                                    </Button>
+                                    <Border DockPanel.Dock="Right"
+                                            Background="{DynamicResource InputSurfaceBrush}"
+                                            CornerRadius="9"
+                                            Padding="7,1"
+                                            MinWidth="22"
+                                            VerticalAlignment="Center"
+                                            Margin="6,0,0,0">
+                                        <TextBlock Text="{Binding DropzoneReadyCount}"
+                                                   Foreground="{DynamicResource InkSecondaryBrush}"
+                                                   FontSize="11"
+                                                   FontWeight="SemiBold"
+                                                   HorizontalAlignment="Center"
+                                                   VerticalAlignment="Center"
+                                                   Typography.NumeralAlignment="Tabular" />
+                                    </Border>
+                                    <TextBlock Text="{res:Loc Key=Dropzone_ShortTitle}"
+                                               FontSize="12.5"
+                                               FontWeight="SemiBold"
+                                               Foreground="{DynamicResource InkPrimaryBrush}"
+                                               TextTrimming="CharacterEllipsis"
+                                               VerticalAlignment="Center" />
+                                </DockPanel>
+                            </Border>
 
                             <hc:DashedBorder x:Name="DropzoneDropTarget"
                                              DockPanel.Dock="Top"
-                                             Background="{DynamicResource DropzoneBgBrush}"
-                                             BorderBrush="{DynamicResource StampAccentBrush}"
-                                             BorderThickness="1.2"
+                                             Background="{DynamicResource ReceiptSurfaceBrush}"
+                                             BorderBrush="{DynamicResource ControlBorderBrush}"
+                                             BorderThickness="1"
                                              BorderDashArray="4,3"
                                              CornerRadius="6"
                                              Padding="9,7"
-                                             Margin="0,0,0,8"
+                                             Margin="10,8,10,2"
                                              Cursor="Hand"
                                              ToolTip="{res:Loc Key=Btn_DropzoneBrowse}"
                                              MouseLeftButtonUp="OnDropzoneBrowseClick">
@@ -434,37 +452,42 @@
                                         <ColumnDefinition Width="Auto" />
                                         <ColumnDefinition Width="*" />
                                     </Grid.ColumnDefinitions>
-                                    <iconPacks:PackIconLucide Grid.Column="0" Kind="CloudUpload" Width="15" Height="15" Foreground="{DynamicResource StampAccentBrush}" Margin="0,0,8,0" VerticalAlignment="Center" />
-                                    <TextBlock Grid.Column="1" Text="{res:Loc Key=Dropzone_CompactHint}" FontSize="11.5" FontWeight="Medium" TextWrapping="Wrap" VerticalAlignment="Center" />
+                                    <iconPacks:PackIconLucide Grid.Column="0" Kind="CloudUpload" Width="15" Height="15" Foreground="{DynamicResource InkSecondaryBrush}" Margin="0,0,8,0" VerticalAlignment="Center" />
+                                    <TextBlock Grid.Column="1" Text="{res:Loc Key=Dropzone_CompactHint}" FontSize="11.5" FontWeight="Medium" Foreground="{DynamicResource InkSecondaryBrush}" TextWrapping="Wrap" VerticalAlignment="Center" />
                                 </Grid>
                             </hc:DashedBorder>
 
-                            <Grid DockPanel.Dock="Bottom" Margin="0,8,0,0">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="6" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
-                                <Button Grid.Column="0"
-                                        Style="{StaticResource PrimaryButton}"
-                                        ToolTip="{res:Loc Key=Btn_CreateBatchDraft}"
-                                        Click="OnCreateBatchDraftClick">
-                                    <StackPanel Orientation="Horizontal">
-                                        <iconPacks:PackIconLucide Kind="FilePlus" Width="14" Height="14" Margin="0,0,6,0" VerticalAlignment="Center" />
-                                        <TextBlock Text="{res:Loc Key=Btn_CreateDraftShort}" VerticalAlignment="Center" />
-                                    </StackPanel>
-                                </Button>
-                                <Button Grid.Column="2"
-                                        Style="{StaticResource IconButton}"
-                                        Background="{DynamicResource ReceiptSurfaceBrush}"
-                                        BorderBrush="{DynamicResource RuleBorderBrush}"
-                                        BorderThickness="1"
-                                        ToolTip="{res:Loc Key=Btn_DropzoneRemove}"
-                                        AutomationProperties.Name="{res:Loc Key=Btn_DropzoneRemove}"
-                                        Click="OnRemoveDropzoneClick">
-                                    <iconPacks:PackIconLucide Kind="Trash2" Width="15" Height="15" Foreground="{DynamicResource StampAlertBrush}" />
-                                </Button>
-                            </Grid>
+                            <Border DockPanel.Dock="Bottom"
+                                    BorderBrush="{DynamicResource HairlineBorderBrush}"
+                                    BorderThickness="0,1,0,0"
+                                    Padding="10,8">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="6" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <Button Grid.Column="0"
+                                            Style="{StaticResource PrimaryButton}"
+                                            ToolTip="{res:Loc Key=Btn_CreateBatchDraft}"
+                                            Click="OnCreateBatchDraftClick">
+                                        <StackPanel Orientation="Horizontal">
+                                            <iconPacks:PackIconLucide Kind="FilePlus" Width="14" Height="14" Margin="0,0,6,0" VerticalAlignment="Center" />
+                                            <TextBlock Text="{res:Loc Key=Btn_CreateDraftShort}" VerticalAlignment="Center" />
+                                        </StackPanel>
+                                    </Button>
+                                    <Button Grid.Column="2"
+                                            Style="{StaticResource IconButton}"
+                                            Background="{DynamicResource ElevatedSurfaceBrush}"
+                                            BorderBrush="{DynamicResource ControlBorderBrush}"
+                                            BorderThickness="1"
+                                            ToolTip="{res:Loc Key=Btn_DropzoneRemove}"
+                                            AutomationProperties.Name="{res:Loc Key=Btn_DropzoneRemove}"
+                                            Click="OnRemoveDropzoneClick">
+                                        <iconPacks:PackIconLucide Kind="Trash2" Width="15" Height="15" Foreground="{DynamicResource StampAlertBrush}" />
+                                    </Button>
+                                </Grid>
+                            </Border>
 
                             <controls:DropzoneExplorerView x:Name="DropzoneExplorer" />
                         </DockPanel>
@@ -498,16 +521,11 @@
                                 <DataGridTemplateColumn views:ColumnLayout.Key="Code" Header="{res:Loc Key=Col_Code}" SortMemberPath="Code" ClipboardContentBinding="{Binding Code}" Width="124">
                                     <DataGridTemplateColumn.CellTemplate>
                                         <DataTemplate>
-                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                                <iconPacks:PackIconLucide Kind="CircleAlert"
-                                                                          Width="13"
-                                                                          Height="13"
-                                                                          Foreground="{DynamicResource StampAlertBrush}"
-                                                                          Margin="0,0,5,0"
-                                                                          VerticalAlignment="Center"
-                                                                          Visibility="{Binding IsAlertHighlighted, Converter={StaticResource BoolToVis}}" />
-                                                <TextBlock Text="{Binding Code}" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular" VerticalAlignment="Center" />
-                                            </StackPanel>
+                                            <TextBlock Text="{Binding Code}"
+                                                       FontWeight="SemiBold"
+                                                       Foreground="{DynamicResource InkPrimaryBrush}"
+                                                       Typography.NumeralAlignment="Tabular"
+                                                       VerticalAlignment="Center" />
                                         </DataTemplate>
                                     </DataGridTemplateColumn.CellTemplate>
                                 </DataGridTemplateColumn>
@@ -549,18 +567,14 @@
                                 <DataGridTemplateColumn views:ColumnLayout.Key="Ds918" Header="{res:Loc Key=Col_Ds918}" SortMemberPath="Ds918Text" ClipboardContentBinding="{Binding Ds918Text}" Width="138">
                                     <DataGridTemplateColumn.CellTemplate>
                                         <DataTemplate>
-                                            <Border Style="{StaticResource ToneChipBorderStyle}" Tag="{Binding Ds918Tone}">
-                                                <TextBlock Text="{Binding Ds918Text}" Style="{StaticResource ToneChipTextStyle}" Tag="{Binding Ds918Tone}" />
-                                            </Border>
+                                            <ContentControl Style="{StaticResource StatusBadgeStyle}" Tag="{Binding Ds918Tone}" Content="{Binding Ds918Text}" />
                                         </DataTemplate>
                                     </DataGridTemplateColumn.CellTemplate>
                                 </DataGridTemplateColumn>
                                 <DataGridTemplateColumn views:ColumnLayout.Key="Ds923" Header="{res:Loc Key=Col_Ds923}" SortMemberPath="Ds923Text" ClipboardContentBinding="{Binding Ds923Text}" Width="138">
                                     <DataGridTemplateColumn.CellTemplate>
                                         <DataTemplate>
-                                            <Border Style="{StaticResource ToneChipBorderStyle}" Tag="{Binding Ds923Tone}">
-                                                <TextBlock Text="{Binding Ds923Text}" Style="{StaticResource ToneChipTextStyle}" Tag="{Binding Ds923Tone}" />
-                                            </Border>
+                                            <ContentControl Style="{StaticResource StatusBadgeStyle}" Tag="{Binding Ds923Tone}" Content="{Binding Ds923Text}" />
                                         </DataTemplate>
                                     </DataGridTemplateColumn.CellTemplate>
                                 </DataGridTemplateColumn>
@@ -591,7 +605,7 @@
                             <Border x:Name="OfficeBatchActionBar"
                                     DockPanel.Dock="Bottom"
                                     Background="{DynamicResource StubSurfaceBrush}"
-                                    BorderBrush="{DynamicResource BorderSubtleBrush}"
+                                    BorderBrush="{DynamicResource HairlineBorderBrush}"
                                     BorderThickness="0,1,0,0"
                                     CornerRadius="0"
                                     Padding="10,6"
@@ -613,8 +627,8 @@
                                         <Run Text="{Binding StagedAreaText, Mode=OneWay}" />
                                     </TextBlock>
                                     <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                        <Border Background="{DynamicResource SelectedRowBgBrush}"
-                                                BorderBrush="{DynamicResource StampAccentBrush}"
+                                        <Border Background="{DynamicResource SelectionRowBrush}"
+                                                BorderBrush="{DynamicResource HairlineBorderBrush}"
                                                 BorderThickness="1"
                                                 CornerRadius="4"
                                                 Padding="8,3"
@@ -623,7 +637,7 @@
                                             <TextBlock x:Name="OfficeStagedSummaryText"
                                                        FontWeight="SemiBold"
                                                        FontSize="12"
-                                                       Foreground="{DynamicResource StampAccentBrush}"
+                                                       Foreground="{DynamicResource SelectionBadgeInkBrush}"
                                                        VerticalAlignment="Center" />
                                         </Border>
 
@@ -757,7 +771,7 @@
                                 </DockPanel.Style>
                             <Border DockPanel.Dock="Top"
                                     Background="{DynamicResource StubSurfaceBrush}"
-                                    BorderBrush="{DynamicResource BorderSubtleBrush}"
+                                    BorderBrush="{DynamicResource HairlineBorderBrush}"
                                     BorderThickness="0,0,0,1"
                                     Visibility="{Binding IsCreating, Converter={StaticResource InvBoolToVis}}"
                                     CornerRadius="0"
@@ -802,18 +816,18 @@
                                         <TextBlock Text="{Binding OrderCode}" FontSize="15.5" FontWeight="Bold" Typography.NumeralAlignment="Tabular" VerticalAlignment="Center" />
                                     </DockPanel>
                                     <WrapPanel Margin="0,0,0,3">
-                                        <Border Style="{StaticResource ToneChipBorderStyle}" Tag="{Binding Ds923Tone}" Margin="0,0,6,2">
-                                            <TextBlock Style="{StaticResource ToneChipTextStyle}" Tag="{Binding Ds923Tone}">
+                                        <ContentControl Style="{StaticResource StatusBadgeStyle}" Tag="{Binding Ds923Tone}" Margin="0,0,6,2">
+                                            <TextBlock>
                                                 <Run Text="DS923+: " />
                                                 <Run Text="{Binding Ds923Text, Mode=OneWay}" />
                                             </TextBlock>
-                                        </Border>
-                                        <Border Style="{StaticResource ToneChipBorderStyle}" Tag="{Binding Ds918Tone}" Margin="0,0,0,2">
-                                            <TextBlock Style="{StaticResource ToneChipTextStyle}" Tag="{Binding Ds918Tone}">
+                                        </ContentControl>
+                                        <ContentControl Style="{StaticResource StatusBadgeStyle}" Tag="{Binding Ds918Tone}" Margin="0,0,0,2">
+                                            <TextBlock>
                                                 <Run Text="DS918+: " />
                                                 <Run Text="{Binding Ds918Text, Mode=OneWay}" />
                                             </TextBlock>
-                                        </Border>
+                                        </ContentControl>
                                     </WrapPanel>
                                     <DockPanel Margin="0,2,0,0">
                                         <Button DockPanel.Dock="Right"
@@ -841,7 +855,7 @@
 
                             <Border DockPanel.Dock="Bottom"
                                     Background="{DynamicResource StubSurfaceBrush}"
-                                    BorderBrush="{DynamicResource BorderSubtleBrush}"
+                                    BorderBrush="{DynamicResource HairlineBorderBrush}"
                                     BorderThickness="0,1,0,0"
                                     CornerRadius="0"
                                     Padding="11,9">
@@ -872,7 +886,7 @@
                                         </StackPanel>
                                     </Button>
                                     <Button Grid.Column="1"
-                                            Style="{StaticResource SuccessButton}"
+                                            Style="{StaticResource PrimaryButton}"
                                             Margin="8,0,0,0"
                                             MinWidth="124"
                                             Visibility="{Binding CanPublish, Converter={StaticResource BoolToVis}}"
@@ -981,20 +995,20 @@
                                         </StackPanel>
                                     </Grid>
 
-                                    <Border Background="{DynamicResource SelectedRowBgBrush}"
-                                            BorderBrush="{DynamicResource BorderSubtleBrush}"
+                                    <Border Background="{DynamicResource StubSurfaceBrush}"
+                                            BorderBrush="{DynamicResource HairlineBorderBrush}"
                                             BorderThickness="1"
                                             CornerRadius="6"
-                                            Padding="10,5"
+                                            Padding="10,6"
                                             Margin="0,0,0,5">
                                         <DockPanel>
                                             <TextBlock DockPanel.Dock="Right"
                                                        Text="{Binding AreaPreviewText}"
                                                        FontWeight="Bold"
-                                                       FontSize="14"
-                                                       Foreground="{DynamicResource StampAccentBrush}"
+                                                       FontSize="13.5"
+                                                       Foreground="{DynamicResource InkPrimaryBrush}"
                                                        Typography.NumeralAlignment="Tabular" />
-                                            <TextBlock Text="{res:Loc Key=Detail_AreaPreview}" FontSize="12" FontWeight="Medium" Foreground="{DynamicResource InkPrimaryBrush}" VerticalAlignment="Center" />
+                                            <TextBlock Text="{res:Loc Key=Detail_AreaPreview}" FontSize="12" FontWeight="Medium" Foreground="{DynamicResource InkSecondaryBrush}" VerticalAlignment="Center" />
                                         </DockPanel>
                                     </Border>
 
@@ -1039,7 +1053,7 @@
                                                                             <Trigger Property="IsChecked" Value="True">
                                                                                 <Setter TargetName="ChipBorder" Property="Background" Value="{DynamicResource SelectionRowBrush}" />
                                                                                 <Setter TargetName="ChipBorder" Property="BorderBrush" Value="{DynamicResource ResizeAccentBrush}" />
-                                                                                <Setter Property="Foreground" Value="{DynamicResource ResizeAccentBrush}" />
+                                                                                <Setter Property="Foreground" Value="{DynamicResource SelectionBadgeInkBrush}" />
                                                                                 <Setter Property="FontWeight" Value="SemiBold" />
                                                                             </Trigger>
                                                                         </ControlTemplate.Triggers>
