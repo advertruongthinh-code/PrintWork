@@ -14,6 +14,63 @@ namespace PrintWork.Core.Tests
         private static readonly XNamespace NsMain = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
 
         [Fact]
+        public void FormatExpectedDelivery12h_Null_ReturnsEmptyString()
+        {
+            Assert.Equal(string.Empty, ClientXlsxExporter.FormatExpectedDelivery12h(null));
+        }
+
+        [Fact]
+        public void FormatExpectedDelivery12h_RollsOverToNextDayInUtcPlus7_AndUsesAm()
+        {
+            long epoch = new DateTimeOffset(2026, 12, 1, 17, 30, 0, TimeSpan.Zero).ToUnixTimeSeconds();
+            Assert.Equal("02/12/2026 12:30 AM", ClientXlsxExporter.FormatExpectedDelivery12h(epoch));
+        }
+
+        [Fact]
+        public void FormatExpectedDelivery12h_UsesPmForAfternoonAndPadsHour()
+        {
+            long epoch = new DateTimeOffset(2026, 12, 1, 6, 5, 0, TimeSpan.Zero).ToUnixTimeSeconds();
+            Assert.Equal("01/12/2026 01:05 PM", ClientXlsxExporter.FormatExpectedDelivery12h(epoch));
+        }
+
+        [Fact]
+        public void ResolveContextualRows_PrefersSelectedRows_WhenAnySelected()
+        {
+            string[] filtered = { "a", "b", "c" };
+            string[] selected = { "b" };
+            Assert.Equal(selected, ClientXlsxExporter.ResolveContextualRows(selected, filtered));
+        }
+
+        [Fact]
+        public void ResolveContextualRows_FallsBackToFilteredRows_WhenNothingSelected()
+        {
+            string[] filtered = { "a", "b", "c" };
+            Assert.Equal(filtered, ClientXlsxExporter.ResolveContextualRows(Array.Empty<string>(), filtered));
+            Assert.Equal(filtered, ClientXlsxExporter.ResolveContextualRows(null, filtered));
+        }
+
+        [Fact]
+        public void Export_WritesExpectedDeliveryColumnHeader()
+        {
+            var doc = new FilteredExportDocument
+            {
+                Columns = new[] { new FilteredExportColumn("Giao d\u1ef1 ki\u1ebfn (12h)") },
+                Rows = new IReadOnlyList<FilteredExportCell>[]
+                {
+                    new[] { FilteredExportCell.Text(ClientXlsxExporter.FormatExpectedDelivery12h(
+                        new DateTimeOffset(2026, 12, 1, 17, 30, 0, TimeSpan.Zero).ToUnixTimeSeconds())) },
+                },
+            };
+
+            byte[] bytes = ClientXlsxExporter.BuildXlsxBytes(doc);
+            using var zip = new ZipArchive(new MemoryStream(bytes), ZipArchiveMode.Read);
+            using var reader = new StreamReader(zip.GetEntry("xl/worksheets/sheet1.xml")!.Open());
+            string sheet = reader.ReadToEnd();
+            Assert.Contains("Giao d\u1ef1 ki\u1ebfn (12h)", sheet);
+            Assert.Contains("02/12/2026 12:30 AM", sheet);
+        }
+
+        [Fact]
         public void Export_Creates_TwoSheets_MandatoryStyles_And_TypedNumericAndNullCells()
         {
             string outPath = Path.Combine(Path.GetTempPath(), $"printwork_xlsx_{Guid.NewGuid():N}.xlsx");

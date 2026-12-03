@@ -104,6 +104,7 @@ namespace PrintWork.Core.ViewModels
             AreaMm2 = src.AreaMm2 ?? 0;
             AreaM2 = src.AreaMm2.HasValue ? src.AreaMm2.Value / 1_000_000m : (decimal?)null;
             QuantityValue = src.Quantity;
+            ExpectedDeliveryAt = src.ExpectedDeliveryAt;
             SeenAtUtc = src.SeenAt;
             UpdatedAtUtc = src.UpdatedAt > 0 ? src.UpdatedAt : (long?)null;
             if (!string.IsNullOrWhiteSpace(src.ReceivedDate) &&
@@ -195,6 +196,7 @@ namespace PrintWork.Core.ViewModels
         public DateTimeOffset? ReceivedDate { get; }
         public string ReceivedDateText { get; }
         public long? QuantityValue { get; }
+        public long? ExpectedDeliveryAt { get; }
         public long? SeenAtUtc { get; }
         public long? UpdatedAtUtc { get; }
         public EffectiveOrderStatus EffectiveStatus { get; }

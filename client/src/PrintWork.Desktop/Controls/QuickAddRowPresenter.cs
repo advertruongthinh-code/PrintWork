@@ -39,6 +39,11 @@ namespace PrintWork.Desktop.Controls
         public static void SetRowContent(DependencyObject obj, object? value) => obj.SetValue(RowContentProperty, value);
     }
 
+    /// <summary>
+    /// Hosts the "New Record" row for the three Catalog tables (printers, materials, post-processes).
+    /// It is a Panel living outside ItemsSource, so the new-record row never
+    /// appears in DataGrid.SelectedItems and never leaks into contextual Excel export.
+    /// </summary>
     public sealed class QuickAddRowPresenter : Panel
     {
         public static readonly DependencyProperty TargetColumnKeyProperty = DependencyProperty.RegisterAttached(

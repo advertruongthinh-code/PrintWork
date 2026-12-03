@@ -1598,9 +1598,13 @@ namespace PrintWork.Core.ViewModels
             }
         }
 
-        public void ExportFilteredOrdersToXlsx(string destinationPath, IEnumerable<OrderRowItem>? visibleRows = null)
+        public void ExportFilteredOrdersToXlsx(
+            string destinationPath,
+            IEnumerable<OrderRowItem>? visibleRows = null,
+            IEnumerable<OrderRowItem>? selectedRows = null)
         {
-            List<OrderRowItem> exportRows = (visibleRows ?? Orders.Where(OrdersFilterEngine.Matches)).ToList();
+            IEnumerable<OrderRowItem> filteredRows = visibleRows ?? Orders.Where(OrdersFilterEngine.Matches);
+            List<OrderRowItem> exportRows = ClientXlsxExporter.ResolveContextualRows(selectedRows, filteredRows).ToList();
             decimal totalArea = 0m;
             foreach (OrderRowItem row in exportRows)
             {
@@ -1649,6 +1653,7 @@ namespace PrintWork.Core.ViewModels
                 new FilteredExportColumn(_loc.Get(LocalizationKeys.ColStatus)),
                 new FilteredExportColumn(_loc.Get(LocalizationKeys.ColFileVersion)),
                 new FilteredExportColumn(_loc.Get(LocalizationKeys.ColReceivedDate)),
+                new FilteredExportColumn(_loc.Get(LocalizationKeys.ColExpectedDelivery)),
                 new FilteredExportColumn(_loc.Get(LocalizationKeys.ColCustomer)),
                 new FilteredExportColumn(_loc.Get(LocalizationKeys.ColPrinter)),
                 new FilteredExportColumn(_loc.Get(LocalizationKeys.ColMaterial)),
@@ -1674,6 +1679,7 @@ namespace PrintWork.Core.ViewModels
                 FilteredExportCell.Text(r.StatusText),
                 FilteredExportCell.Text(r.FileVersionBadge),
                 FilteredExportCell.Text(r.ReceivedDateText),
+                FilteredExportCell.Text(ClientXlsxExporter.FormatExpectedDelivery12h(r.ExpectedDeliveryAt)),
                 FilteredExportCell.Text(r.CustomerName),
                 FilteredExportCell.Text(r.PrinterDisplay),
                 FilteredExportCell.Text(r.MaterialDisplay),

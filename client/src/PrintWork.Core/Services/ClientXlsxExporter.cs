@@ -3,8 +3,10 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.IO.Compression;
+using System.Linq;
 using System.Text;
 using System.Xml;
+using PrintWork.Core.Filtering;
 
 namespace PrintWork.Core.Services
 {
@@ -59,6 +61,33 @@ namespace PrintWork.Core.Services
         private const string NsContentTypes = "http://schemas.openxmlformats.org/package/2006/content-types";
 
         private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
+
+        public static string FormatExpectedDelivery12h(long? epochSeconds)
+        {
+            if (!epochSeconds.HasValue)
+            {
+                return string.Empty;
+            }
+            DateTimeOffset vn = DateTimeOffset.FromUnixTimeSeconds(epochSeconds.Value).ToOffset(FilterValueHelper.VietnamOffset);
+            return vn.ToString("dd/MM/yyyy hh:mm tt", CultureInfo.InvariantCulture);
+        }
+
+        public static IEnumerable<T> ResolveContextualRows<T>(IEnumerable<T>? selectedRows, IEnumerable<T> filteredRows)
+        {
+            if (filteredRows is null)
+            {
+                throw new ArgumentNullException(nameof(filteredRows));
+            }
+            if (selectedRows is not null)
+            {
+                List<T> selected = selectedRows.ToList();
+                if (selected.Count > 0)
+                {
+                    return selected;
+                }
+            }
+            return filteredRows;
+        }
 
         public static void Export(FilteredExportDocument document, string outputPath)
         {

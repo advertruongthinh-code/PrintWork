@@ -153,6 +153,7 @@ namespace PrintWork.Core.Contracts
         public const string ColDs923 = "Col_Ds923";
         public const string ColDs918 = "Col_Ds918";
         public const string ColSeenAt = "Col_SeenAt";
+        public const string ColExpectedDelivery = "Col_ExpectedDelivery";
         public const string ColUpdatedAt = "Col_UpdatedAt";
         public const string ColFileName = "Col_FileName";
         public const string ColSizeBytes = "Col_SizeBytes";

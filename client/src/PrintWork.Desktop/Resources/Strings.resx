@@ -188,6 +188,7 @@
   <data name="Col_Ds923" xml:space="preserve"><value>DS923+ (VP)</value></data>
   <data name="Col_Ds918" xml:space="preserve"><value>DS918+ (Xưởng)</value></data>
   <data name="Col_SeenAt" xml:space="preserve"><value>Đã xem</value></data>
+  <data name="Col_ExpectedDelivery" xml:space="preserve"><value>Giao dự kiến (12h)</value></data>
   <data name="Col_UpdatedAt" xml:space="preserve"><value>Cập nhật</value></data>
   <data name="Col_FileName" xml:space="preserve"><value>Tên tệp</value></data>
   <data name="Col_SizeBytes" xml:space="preserve"><value>Dung lượng</value></data>

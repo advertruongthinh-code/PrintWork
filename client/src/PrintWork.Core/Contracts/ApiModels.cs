@@ -532,6 +532,9 @@ namespace PrintWork.Core.Contracts
         [JsonPropertyName("received_date")]
         public string? ReceivedDate { get; set; }
 
+        [JsonPropertyName("expected_delivery_at")]
+        public long? ExpectedDeliveryAt { get; set; }
+
         [JsonPropertyName("printer_id")]
         public long? PrinterId { get; set; }
 

@@ -412,7 +412,8 @@ namespace PrintWork.Desktop.Views.Tabs
                 try
                 {
                     List<OrderRowItem> visible = OfficeOrdersGrid.Items.OfType<OrderRowItem>().ToList();
-                    _vm.ExportFilteredOrdersToXlsx(dlg.FileName, visible);
+                    List<OrderRowItem> selected = OfficeOrdersGrid.SelectedItems.OfType<OrderRowItem>().ToList();
+                    _vm.ExportFilteredOrdersToXlsx(dlg.FileName, visible, selected);
                 }
                 catch (Exception ex)
                 {

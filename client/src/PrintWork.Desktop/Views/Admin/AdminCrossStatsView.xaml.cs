@@ -213,7 +213,9 @@ namespace PrintWork.Desktop.Views.Admin
             {
                 try
                 {
-                    List<CrossStatsRowItem> visible = CrossStatsGrid.Items.OfType<CrossStatsRowItem>().ToList();
+                    List<CrossStatsRowItem> visible = ClientXlsxExporter.ResolveContextualRows(
+                        CrossStatsGrid.SelectedItems.OfType<CrossStatsRowItem>(),
+                        CrossStatsGrid.Items.OfType<CrossStatsRowItem>()).ToList();
                     string exportedBy = (Window.GetWindow(this)?.DataContext as OfficeShellViewModel)?.CurrentActor.DisplayName ?? string.Empty;
                     FilteredExportDocument doc = _vm.BuildExportDocument(exportedBy, visible);
                     ClientXlsxExporter.Export(doc, dlg.FileName);

@@ -997,6 +997,7 @@
 
     <!-- Notion DataGrid -->
     <Style TargetType="DataGrid">
+        <Setter Property="controls:ExplorerSelectionBehavior.IsEnabled" Value="True" />
         <Setter Property="Background" Value="{DynamicResource ReceiptSurfaceBrush}" />
         <Setter Property="Foreground" Value="{DynamicResource InkPrimaryBrush}" />
         <Setter Property="BorderBrush" Value="{DynamicResource RuleBorderBrush}" />

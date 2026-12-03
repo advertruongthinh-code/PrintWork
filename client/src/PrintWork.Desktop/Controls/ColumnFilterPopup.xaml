@@ -6,10 +6,10 @@
              Width="300"
              MaxHeight="450"
              PreviewKeyDown="OnPopupPreviewKeyDown">
-    <Border Background="{DynamicResource ReceiptSurfaceBrush}"
-            BorderBrush="{DynamicResource RuleBorderBrush}"
+    <Border Background="{DynamicResource PopoverSurfaceBrush}"
+            BorderBrush="{DynamicResource BorderSubtleBrush}"
             BorderThickness="1"
-            CornerRadius="6"
+            CornerRadius="14"
             Padding="10">
         <Grid>
             <Grid.RowDefinitions>
@@ -65,7 +65,7 @@
                      Grid.Row="6"
                      MaxHeight="170"
                      MinHeight="80"
-                     Background="{DynamicResource ReceiptSurfaceBrush}"
+                     Background="{DynamicResource PopoverSurfaceBrush}"
                      BorderBrush="{DynamicResource BorderSubtleBrush}"
                      BorderThickness="1"
                      VirtualizingStackPanel.IsVirtualizing="True"

@@ -21,17 +21,20 @@ namespace PrintWork.Desktop.Controls
             RoutedEvent routedEvent,
             DataGridColumnHeader header,
             DataGridColumn column,
-            string columnKey)
+            string columnKey,
+            FrameworkElement? anchor = null)
             : base(routedEvent, header)
         {
             Header = header;
             Column = column;
             ColumnKey = columnKey;
+            Anchor = anchor ?? header;
         }
 
         public DataGridColumnHeader Header { get; }
         public DataGridColumn Column { get; }
         public string ColumnKey { get; }
+        public FrameworkElement Anchor { get; }
     }
 
     public static class ColumnFilterHeader
@@ -108,7 +111,7 @@ namespace PrintWork.Desktop.Controls
             {
                 return;
             }
-            header.RaiseEvent(new ColumnFilterRequestedEventArgs(ColumnFilterRequestedEvent, header, header.Column, colKey));
+            header.RaiseEvent(new ColumnFilterRequestedEventArgs(ColumnFilterRequestedEvent, header, header.Column, colKey, btn as FrameworkElement));
         }
 
         internal static string ResolveColumnKey(DataGridColumn col)
@@ -326,8 +329,11 @@ namespace PrintWork.Desktop.Controls
                 },
                 () => _popup!.IsOpen = false);
 
-            _popup!.PlacementTarget = e.Header;
+            // Re-anchor on every request so the popup follows the clicked trigger/header.
+            _popup!.IsOpen = false;
+            _popup.PlacementTarget = e.Anchor;
             _popup.Placement = PlacementMode.Bottom;
+            _popup.StaysOpen = false;
             _popup.IsOpen = true;
             _popupContent.FocusExpressionInput();
         }

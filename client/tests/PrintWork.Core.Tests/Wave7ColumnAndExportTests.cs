@@ -4,6 +4,7 @@ using System.IO.Compression;
 using System.Linq;
 using System.Net;
 using System.Threading.Tasks;
+using System.Xml.Linq;
 using PrintWork.Core.Contracts;
 using PrintWork.Core.Services;
 using PrintWork.Core.ViewModels;
@@ -99,6 +100,170 @@ namespace PrintWork.Core.Tests
             Assert.Equal(148, updated.ColumnLayouts["office.orders.Customer"].Width);
             Assert.Null(updated.ColumnLayouts["office.orders.Customer"].IsVisible);
             Assert.False(updated.ColumnLayouts["office.orders.Printer"].IsVisible);
+        }
+
+        [Fact]
+        public void OrderRecordDeserializesExpectedDeliveryAndRowItemPropagatesIt()
+        {
+            const string json = "{\"id\":7,\"code\":\"DH-007\",\"status\":\"pending\",\"expected_delivery_at\":1796146200}";
+            OrderListItemResponse? dto = System.Text.Json.JsonSerializer.Deserialize<OrderListItemResponse>(json);
+            Assert.NotNull(dto);
+            Assert.Equal(1796146200L, dto!.ExpectedDeliveryAt);
+
+            var row = new OrderRowItem(dto, new TestLocalizationProvider(), isAlertHighlighted: false);
+            Assert.Equal(1796146200L, row.ExpectedDeliveryAt);
+        }
+
+        [Fact]
+        public void LocalXlsxExportContainsExpectedDeliveryColumnAndUtcPlus7Value()
+        {
+            using var tmp = new TempDirScope();
+            var store = new LocalConfigStore(tmp.Path);
+            using var handler = new StubHttpHandler((_, _) => StubHttpHandler.JsonResponse(HttpStatusCode.OK, "{}"));
+            using var api = new ApiClient(store, "0.7.0", handler);
+            var loc = new TestLocalizationProvider();
+            var vm = new OfficeShellViewModel(api, store, new LocalSmbProbe(store), loc);
+            vm.SetActor(new ActorInfo { Username = "coord01", DisplayName = "Coordinator", RoleCode = "coordinator" });
+
+            long epoch = new DateTimeOffset(2026, 12, 1, 17, 30, 0, TimeSpan.Zero).ToUnixTimeSeconds();
+            OrderRowItem withDelivery = BuildRow(loc, 11, "DH-011", epoch);
+            OrderRowItem withoutDelivery = BuildRow(loc, 12, "DH-012", null);
+
+            string path = Path.Combine(tmp.Path, "delivery.xlsx");
+            vm.ExportFilteredOrdersToXlsx(path, new[] { withDelivery, withoutDelivery });
+            string sheet = ReadSheetXml(path);
+            Assert.Contains(loc.Get(LocalizationKeys.ColExpectedDelivery), sheet);
+            Assert.Contains("02/12/2026 12:30 AM", sheet);
+        }
+
+        [Fact]
+        public void LocalXlsxExportUsesSelectedRowsWhenAnySelectedElseFilteredRows()
+        {
+            using var tmp = new TempDirScope();
+            var store = new LocalConfigStore(tmp.Path);
+            using var handler = new StubHttpHandler((_, _) => StubHttpHandler.JsonResponse(HttpStatusCode.OK, "{}"));
+            using var api = new ApiClient(store, "0.7.0", handler);
+            var loc = new TestLocalizationProvider();
+            var vm = new OfficeShellViewModel(api, store, new LocalSmbProbe(store), loc);
+            vm.SetActor(new ActorInfo { Username = "coord01", DisplayName = "Coordinator", RoleCode = "coordinator" });
+
+            OrderRowItem a = BuildRow(loc, 21, "DH-AAA", null);
+            OrderRowItem b = BuildRow(loc, 22, "DH-BBB", null);
+
+            string selectedPath = Path.Combine(tmp.Path, "selected.xlsx");
+            vm.ExportFilteredOrdersToXlsx(selectedPath, new[] { a, b }, new[] { b });
+            string selectedSheet = ReadSheetXml(selectedPath);
+            Assert.Contains("DH-BBB", selectedSheet);
+            Assert.DoesNotContain("DH-AAA", selectedSheet);
+
+            string filteredPath = Path.Combine(tmp.Path, "filtered.xlsx");
+            vm.ExportFilteredOrdersToXlsx(filteredPath, new[] { a, b }, Array.Empty<OrderRowItem>());
+            string filteredSheet = ReadSheetXml(filteredPath);
+            Assert.Contains("DH-AAA", filteredSheet);
+            Assert.Contains("DH-BBB", filteredSheet);
+        }
+
+        [Fact]
+        public void ExpectedDeliveryColumnLabelIsDefinedInResxAndKeys()
+        {
+            Assert.Equal("Col_ExpectedDelivery", LocalizationKeys.ColExpectedDelivery);
+            XDocument resx = XDocument.Load(Path.Combine(FindDesktopDir(), "Resources", "Strings.resx"));
+            string? value = resx.Descendants("data")
+                .Where(d => (string?)d.Attribute("name") == "Col_ExpectedDelivery")
+                .Select(d => d.Element("value")?.Value)
+                .FirstOrDefault();
+            Assert.Equal("Giao d\u1ef1 ki\u1ebfn (12h)", value);
+        }
+
+        [Fact]
+        public void ColumnFilterPopupUsesClaudePopoverStyling()
+        {
+            string xaml = File.ReadAllText(Path.Combine(FindDesktopDir(), "Controls", "ColumnFilterPopup.xaml"));
+            Assert.Contains("CornerRadius=\"14\"", xaml);
+            Assert.Contains("PopoverSurfaceBrush", xaml);
+            Assert.Contains("BorderSubtleBrush", xaml);
+        }
+
+        [Fact]
+        public void TableFilterControllerAnchorsPopupToClickedTriggerAndClosesOnOutsideClick()
+        {
+            string cs = File.ReadAllText(Path.Combine(FindDesktopDir(), "Controls", "TableFilterController.cs"));
+            Assert.Contains("PlacementTarget = e.Anchor", cs);
+            Assert.Contains("PlacementMode.Bottom", cs);
+            Assert.Contains("StaysOpen = false", cs);
+        }
+
+        [Fact]
+        public void ExplorerSelectionBehaviorContract()
+        {
+            string controls = Path.Combine(FindDesktopDir(), "Controls");
+            string cs = File.ReadAllText(Path.Combine(controls, "ExplorerSelectionBehavior.cs"));
+            Assert.Contains("RegisterAttached", cs);
+            Assert.Contains("DataGridSelectionMode.Extended", cs);
+            Assert.Contains("DataGridSelectionUnit.FullRow", cs);
+            Assert.Contains("grid.Loaded += OnGridLoaded", cs);
+            Assert.Contains("grid.Loaded -= OnGridLoaded", cs);
+            Assert.Contains("OnGridLoaded", cs);
+            Assert.Contains("PreviewKeyDown", cs);
+            Assert.Contains("Key.Escape", cs);
+            Assert.Contains("UnselectAll()", cs);
+            Assert.Contains("PreviewMouseLeftButtonDown", cs);
+            Assert.Contains("PreviewMouseRightButtonDown", cs);
+            Assert.Contains("DataGridRow", cs);
+            Assert.Contains("DataGridColumnHeader", cs);
+            Assert.Contains("ScrollBar", cs);
+            Assert.Contains("Thumb", cs);
+            Assert.Contains("ButtonBase", cs);
+
+            Assert.False(File.Exists(Path.Combine(controls, "MarqueeSelectionAdorner.cs")));
+            Assert.False(File.Exists(Path.Combine(controls, "IPlaceholderRow.cs")));
+
+            string baseStyles = File.ReadAllText(Path.Combine(FindDesktopDir(), "Themes", "BaseStyles.xaml"));
+            Assert.Contains("ExplorerSelectionBehavior.IsEnabled", baseStyles);
+        }
+
+        [Fact]
+        public void QuickAddRowPresenterStaysOutsideDataGridItemsSource()
+        {
+            string cs = File.ReadAllText(Path.Combine(FindDesktopDir(), "Controls", "QuickAddRowPresenter.cs"));
+            Assert.Contains("class QuickAddRowPresenter : Panel", cs);
+            Assert.DoesNotContain("ItemsSource =", cs);
+            Assert.DoesNotContain("SelectedItems.Add", cs);
+        }
+
+        private static OrderRowItem BuildRow(TestLocalizationProvider loc, long id, string code, long? expectedDeliveryAt)
+        {
+            return new OrderRowItem(
+                new OrderListItemResponse
+                {
+                    Id = id,
+                    Code = code,
+                    Status = "pending",
+                    UpdatedAt = 1700000000000,
+                    ExpectedDeliveryAt = expectedDeliveryAt,
+                },
+                loc,
+                isAlertHighlighted: false);
+        }
+
+        private static string FindDesktopDir()
+        {
+            var dir = new DirectoryInfo(AppContext.BaseDirectory);
+            while (dir is not null)
+            {
+                string direct = Path.Combine(dir.FullName, "src", "PrintWork.Desktop");
+                if (Directory.Exists(direct))
+                {
+                    return direct;
+                }
+                string nested = Path.Combine(dir.FullName, "client", "src", "PrintWork.Desktop");
+                if (Directory.Exists(nested))
+                {
+                    return nested;
+                }
+                dir = dir.Parent;
+            }
+            throw new DirectoryNotFoundException("Could not locate PrintWork.Desktop directory.");
         }
 
         private static string ReadSheetXml(string xlsxPath)
