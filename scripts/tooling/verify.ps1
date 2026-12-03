@@ -31,6 +31,8 @@ $runClient = ($normalizedScopes -contains 'All') -or ($normalizedScopes -contain
 $root = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot "..\..")).Path
 $pwshExe = (Get-Process -Id $PID).Path
 . (Join-Path $PSScriptRoot "compute-fingerprints.ps1")
+$initialVerifyFp = Get-PrintWorkVerifyFingerprint $root
+$uiSmokePassed = $false
 
 if ($runRepo) {
   # 1. Verify SQL migrations stay LF so schema checksums match Linux container builds.
@@ -205,6 +207,8 @@ try {
       @{ Cmd = 'git push --force-with-lease origin feature/x'; Expected = 'deny'; SkipStamp = $true; VerifyFresh = $null; Scopes = $null; SkipUi = $null },
       @{ Cmd = 'git push --no-verify origin main'; Expected = 'deny'; SkipStamp = $true; VerifyFresh = $null; Scopes = $null; SkipUi = $null },
       @{ Cmd = 'git config core.hooksPath x'; Expected = 'deny'; SkipStamp = $true; VerifyFresh = $null; Scopes = $null; SkipUi = $null },
+      @{ Cmd = 'git config --get core.hooksPath'; Expected = 'allow'; SkipStamp = $true; VerifyFresh = $null; Scopes = $null; SkipUi = $null },
+      @{ Cmd = 'git config --get core.hooksPath; git config --unset core.hooksPath'; Expected = 'deny'; SkipStamp = $true; VerifyFresh = $null; Scopes = $null; SkipUi = $null },
       @{ Cmd = 'Get-Content .env'; Expected = 'deny'; SkipStamp = $true; VerifyFresh = $null; Scopes = $null; SkipUi = $null },
       @{ Cmd = 'Get-Content .env.example'; Expected = 'allow'; SkipStamp = $true; VerifyFresh = $null; Scopes = $null; SkipUi = $null },
       @{ Cmd = 'git push -u origin feature/x'; Expected = 'allow'; SkipStamp = $true; VerifyFresh = $null; Scopes = $null; SkipUi = $null },
@@ -698,6 +702,7 @@ try {
 
     # Self-test real JSONL transcript parsing (without relying on testOverride).
     $tempTranscript = Join-Path ([System.IO.Path]::GetTempPath()) ("pw-stop-gate-" + [Guid]::NewGuid().ToString("N") + ".jsonl")
+    $reviewFixtureRoot = "$tempTranscript.repo"
     try {
       $jsonlLines = @(
         (@{ source = 'USER_EXPLICIT'; content = 'edit ui' } | ConvertTo-Json -Compress -Depth 6),
@@ -755,6 +760,7 @@ try {
       }
 
       # Self-test Claude Code JSONL schema (tool_use / Read / Edit / Agent / mcp__graphify__* / mcp__serena__*).
+      $claudeStopArgs = $stopArgs + @('-Provider', 'claude')
       $claudeLines = @(
         (@{ type = 'user'; message = @{ role = 'user'; content = 'fix catalog store' } } | ConvertTo-Json -Compress -Depth 8),
         (@{
@@ -791,7 +797,7 @@ try {
         stop_hook_active     = $false
         testBypassDiskStamps = $true
       } | ConvertTo-Json -Compress)
-      $claudeStopOut1 = (Invoke-LocalHookFixture -Payload $claudeStopPayload -HookArgs $stopArgs) | Out-String
+      $claudeStopOut1 = (Invoke-LocalHookFixture -Payload $claudeStopPayload -HookArgs $claudeStopArgs) | Out-String
       if ($LASTEXITCODE -ne 0 -or ([string](($claudeStopOut1 | ConvertFrom-Json).decision) -ne 'block')) {
         throw "stop-quality-gate failed to block missing review in Claude JSONL transcript."
       }
@@ -807,7 +813,7 @@ try {
         }
       } | ConvertTo-Json -Compress -Depth 8)
       [System.IO.File]::AppendAllLines($tempTranscript, [string[]]@($claudeRevLine), (New-Object System.Text.UTF8Encoding($false)))
-      $claudeStopOut2 = (Invoke-LocalHookFixture -Payload $claudeStopPayload -HookArgs $stopArgs) | Out-String
+      $claudeStopOut2 = (Invoke-LocalHookFixture -Payload $claudeStopPayload -HookArgs $claudeStopArgs) | Out-String
       if ($LASTEXITCODE -ne 0 -or $claudeStopOut2.Trim() -ne '{}') {
         throw "stop-quality-gate failed to allow Claude JSONL transcript after Agent review: $claudeStopOut2"
       }
@@ -830,6 +836,59 @@ try {
       $codexStopObj = $codexStopOut | ConvertFrom-Json
       if ($LASTEXITCODE -ne 0 -or ([string]$codexStopObj.decision -ne 'block') -or ([string]$codexStopObj.reason -notmatch 'review')) {
         throw "stop-quality-gate failed to enforce review on server/tests apply_patch in Codex JSONL transcript."
+      }
+
+      $fixtureTooling = [IO.Directory]::CreateDirectory((Join-Path $reviewFixtureRoot 'scripts/tooling')).FullName
+      Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'compute-fingerprints.ps1') -Destination $fixtureTooling
+      $fixtureSource = Join-Path $fixtureTooling 'fixture.ps1'
+      [IO.File]::WriteAllText($fixtureSource, 'before')
+      $reviewStopArgs = $stopArgs + @('-Root', $reviewFixtureRoot)
+      $reviewEventArgs = $reviewStopArgs + @('-Provider', 'codex', '-RecordCodexReview')
+      $reviewStopPayload = @{ session_id = 'codex-review-fixture'; transcript_path = $tempTranscript; testBypassDiskStamps = $true }
+      $reviewEvent = @{ session_id = $reviewStopPayload.session_id; agent_id = 'fixture-reviewer'; agent_type = 'code-reviewer'; hook_event_name = 'SubagentStart' }
+      $reviewLines = @(
+        $codexLines[0]
+        (@{ type = 'response_item'; payload = @{ type = 'function_call'; name = 'Read'; arguments = '{"path":".agents/skills/ponytail/SKILL.md"}' } } | ConvertTo-Json -Compress -Depth 8)
+        (@{ type = 'response_item'; payload = @{ type = 'custom_tool_call'; name = 'apply_patch'; input = '*** Update File: scripts/tooling/fixture.ps1' } } | ConvertTo-Json -Compress -Depth 8)
+        (@{ type = 'response_item'; payload = @{ type = 'function_call'; name = 'spawn_agent'; arguments = '{"agent_type":"code-reviewer"}' } } | ConvertTo-Json -Compress -Depth 8)
+        (@{ type = 'response_item'; payload = @{ type = 'function_call_output'; output = '{"agent_id":"fixture-reviewer"}' } } | ConvertTo-Json -Compress -Depth 8)
+      )
+      [IO.File]::WriteAllLines($tempTranscript, [string[]]$reviewLines)
+      $spawnOnly = (Invoke-LocalHookFixture -Payload ($reviewStopPayload | ConvertTo-Json -Compress) -HookArgs $reviewStopArgs | Out-String) | ConvertFrom-Json
+      if ($spawnOnly.decision -ne 'block' -or $spawnOnly.reason -notmatch 'completed independent reviewer') {
+        throw 'Starting a Codex reviewer must not satisfy the review gate.'
+      }
+      $explorerLines = $reviewLines[0..2] + @(
+        ($reviewLines[3] -replace 'code-reviewer', 'explorer')
+        (@{ type = 'response_item'; payload = @{ type = 'function_call_output'; output = 'tool spawn_agent is not allowed' } } | ConvertTo-Json -Compress -Depth 8)
+        (@{ type = 'response_item'; payload = @{ type = 'function_call'; name = 'Read'; arguments = '{"path":".agents/skills/ponytail-review/SKILL.md"}' } } | ConvertTo-Json -Compress -Depth 8)
+      )
+      [IO.File]::WriteAllLines($tempTranscript, [string[]]$explorerLines)
+      $explorerFailure = (Invoke-LocalHookFixture -Payload ($reviewStopPayload | ConvertTo-Json -Compress) -HookArgs $reviewStopArgs | Out-String) | ConvertFrom-Json
+      if ($explorerFailure.decision -ne 'block' -or $explorerFailure.reason -notmatch 'completed independent reviewer') {
+        throw 'An unrelated Codex subagent error must not qualify for the review fallback.'
+      }
+      [IO.File]::WriteAllLines($tempTranscript, [string[]]$reviewLines)
+      $reviewStopPayload.stop_hook_active = $true
+      [IO.File]::AppendAllLines($tempTranscript, [string[]]@(
+        (@{ type = 'event_msg'; payload = @{ type = 'user_message'; message = $spawnOnly.reason } } | ConvertTo-Json -Compress -Depth 8)
+      ))
+      $continued = (Invoke-LocalHookFixture -Payload ($reviewStopPayload | ConvertTo-Json -Compress) -HookArgs $reviewStopArgs | Out-String) | ConvertFrom-Json
+      if ($continued.continue -ne $false -or $continued.stopReason -notmatch 'completed independent reviewer') {
+        throw 'Codex continuation must recheck edits from before the automatic prompt.'
+      }
+      $start = Invoke-LocalHookFixture -Payload ($reviewEvent | ConvertTo-Json -Compress) -HookArgs $reviewEventArgs | Out-String
+      if ($LASTEXITCODE -ne 0 -or $start -notmatch 'PrintWork-Review: pass') { throw 'Codex reviewer did not receive verdict instructions.' }
+      $reviewEvent.hook_event_name = 'SubagentStop'
+      $reviewEvent.last_assistant_message = "No findings.`nPrintWork-Review: pass`n"
+      $null = Invoke-LocalHookFixture -Payload ($reviewEvent | ConvertTo-Json -Compress) -HookArgs $reviewEventArgs
+      $completed = Invoke-LocalHookFixture -Payload ($reviewStopPayload | ConvertTo-Json -Compress) -HookArgs $reviewStopArgs | Out-String
+      if ($LASTEXITCODE -ne 0 -or $completed.Trim() -ne '{}') { throw "Completed Codex review did not satisfy Stop: $completed" }
+      [IO.File]::WriteAllText($fixtureSource, 'changed after review')
+      $null = Invoke-LocalHookFixture -Payload ($reviewEvent | ConvertTo-Json -Compress) -HookArgs $reviewEventArgs
+      $stale = (Invoke-LocalHookFixture -Payload ($reviewStopPayload | ConvertTo-Json -Compress) -HookArgs $reviewStopArgs | Out-String) | ConvertFrom-Json
+      if ($stale.continue -ne $false -or $stale.stopReason -notmatch 'completed independent reviewer') {
+        throw 'Codex review must be invalidated by subsequent edits even if an old reviewer sends another verdict.'
       }
 
       $codexPatchArguments = @{ command = "*** Begin Patch`n*** Update File: fixture.md`n*** Move to: ../server/tests/integration_api.rs`n@@`n-previous`n+changed`n*** End Patch" } | ConvertTo-Json -Compress
@@ -860,6 +919,10 @@ try {
     } finally {
       if (Test-Path -LiteralPath $tempTranscript -PathType Leaf) {
         Remove-Item -LiteralPath $tempTranscript -Force -ErrorAction SilentlyContinue
+      }
+      if ((Test-Path -LiteralPath $reviewFixtureRoot -PathType Container) -and
+          (Resolve-Path -LiteralPath $reviewFixtureRoot).Path -eq [IO.Path]::GetFullPath($reviewFixtureRoot)) {
+        Remove-Item -LiteralPath $reviewFixtureRoot -Recurse -Force
       }
     }
 
@@ -968,6 +1031,7 @@ try {
           if ($LASTEXITCODE -ne 0) {
             throw "ui-smoke.ps1 failed with exit code $LASTEXITCODE."
           }
+          $uiSmokePassed = $true
         }
 
         $runDir = Join-Path $root ('.dev/runs/' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
@@ -1024,12 +1088,15 @@ if (-not (Test-Path -LiteralPath $verifyStampDir)) {
   New-Item -ItemType Directory -Force -Path $verifyStampDir | Out-Null
 }
 $newVerifyFp = Get-PrintWorkVerifyFingerprint $root
+if ($newVerifyFp -cne $initialVerifyFp) {
+  throw 'Verification inputs changed while checks were running. Run verify again on a stable workspace.'
+}
 $newDesktopFp = Get-PrintWorkDesktopFingerprint $root
 $mergedScopes = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
 foreach ($sc in $normalizedScopes) {
   [void]$mergedScopes.Add($sc)
 }
-$effectiveSkipUiSmoke = [bool]$SkipUiSmoke
+$effectiveSkipUiSmoke = -not $uiSmokePassed
 if (Test-Path -LiteralPath $verifyStampPath -PathType Leaf) {
   try {
     $prevStamp = Get-Content -LiteralPath $verifyStampPath -Raw | ConvertFrom-Json

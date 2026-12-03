@@ -194,7 +194,8 @@ if ($null -ne $argsObj) {
 }
 
 # 1. Shell safety rules and commit/push verify-stamp gate.
-if (-not [string]::IsNullOrWhiteSpace($cmd)) {
+if ($toolName -in @('', 'Bash', 'run_command', 'exec_command', 'shell_command', 'shell') -and
+    -not [string]::IsNullOrWhiteSpace($cmd)) {
   $gitCmdPrefix = '(?m)(?:^|[;&|\r\n])\s*&?\s*git(?:\.exe)?(?:\s+(?:-[Cc]\s+(?:"[^"]+"|''[^'']+''|\S+)|--[a-z0-9-]+(?:=\S+)?|-[a-zA-Z]))*\s+'
 
   $blockedRules = @(
@@ -203,7 +204,7 @@ if (-not [string]::IsNullOrWhiteSpace($cmd)) {
     @{ Pattern = '\.keytab\b'; Reason = 'Blocked direct shell access to Kerberos keytab files.' },
     @{ Pattern = '(?i)(Get-Content|type|cat|more|head|tail)\b[^\r\n]*(^|[\s"''\\/])\.env($|[\s"'']|\.(?!example($|[\s"''])))'; Reason = 'Blocked reading local .env secret files.' },
     @{ Pattern = "${gitCmdPrefix}push\b[^\r\n]*\s--no-verify(\s|$)"; Reason = 'Blocked git push --no-verify; pre-push guard must run.' },
-    @{ Pattern = "${gitCmdPrefix}config\b[^\r\n]*core\.hooksPath"; Reason = 'Blocked changing core.hooksPath; ask the owner.' },
+    @{ Pattern = "${gitCmdPrefix}config\b(?![^\S\r\n]+(?:--get(?:-all)?|get(?:[^\S\r\n]+--all)?)[^\S\r\n]+(?:core\.hooksPath|`"core\.hooksPath`"|'core\.hooksPath')[^\S\r\n]*(?=[;&|\r\n]|$))[^\r\n]*core\.hooksPath"; Reason = 'Blocked changing core.hooksPath; ask the owner.' },
     @{ Pattern = '(?m)(?:^|[;&|\r\n])\s*&?\s*(?:codex(?:\.exe)?\s+exec|claude(?:\.exe)?\s+(?:-p|--print))\b'; Reason = 'Blocked cross-agent CLI invocation: rotate agents via Git + handoff.ps1 Digest/Resume instead of nesting agent CLIs.' }
   )
 
@@ -392,6 +393,7 @@ $graphifyExecutable = $executablePattern -f 'graphify(?:\.exe)?'
 $pythonExecutable = $executablePattern -f 'python(?:[0-9.]+)?(?:\.exe)?'
 $graphifyShellQuery = '(?:^|[;&|\r\n])\s*&?\s*(?:{0}|{1}\s+-m\s+graphify)\s+(?:query|path|explain)\b' -f $graphifyExecutable, $pythonExecutable
 $isGraphifyQuery = ($mcpServer -eq 'graphify') -or ($cmd -match $graphifyShellQuery)
+$codexGraphifyMcp = $effProvider -eq 'codex' -and $mcpServer -eq 'graphify' -and -not $RefreshGraphify
 
 if ($fingerprintHelperFailed) {
   if ($isGraphifyQuery) {
@@ -425,7 +427,7 @@ if ($isGraphifyQuery) {
     }
     $lockFile = Join-Path $graphOut ".printwork-ast.lock"
     $lockHandle = $null
-    $lockWaitMs = 10000
+    $lockWaitMs = if ($codexGraphifyMcp) { 20000 } else { 10000 }
     if ($env:PRINTWORK_AST_LOCK_WAIT_MS) {
       $parsedWait = 0
       if ([int]::TryParse($env:PRINTWORK_AST_LOCK_WAIT_MS, [ref]$parsedWait)) {
@@ -505,7 +507,8 @@ if ($isGraphifyQuery) {
         $refreshOk = $false
         try {
           if (-not $windows) { $worker.StandardInput.Close() }
-          if ($worker.WaitForExit(15000) -and $worker.ExitCode -eq 0 -and (Test-Path -LiteralPath $astStampFile -PathType Leaf)) {
+          $refreshWaitMs = if ($codexGraphifyMcp) { 45000 } else { 15000 }
+          if ($worker.WaitForExit($refreshWaitMs) -and $worker.ExitCode -eq 0 -and (Test-Path -LiteralPath $astStampFile -PathType Leaf)) {
             try {
               $newStamp = Get-Content -LiteralPath $astStampFile -Raw | ConvertFrom-Json
               $latestGraphHash = (Get-FileHash -LiteralPath $graphJson -Algorithm SHA256).Hash
