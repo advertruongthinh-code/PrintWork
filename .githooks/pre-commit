@@ -1,0 +1,13 @@
+#!/bin/sh
+if command -v pwsh >/dev/null 2>&1; then
+  PWSH_BIN="pwsh"
+elif [ -x "/c/Program Files/PowerShell/7/pwsh.exe" ]; then
+  PWSH_BIN="/c/Program Files/PowerShell/7/pwsh.exe"
+elif [ -x "/mnt/c/Program Files/PowerShell/7/pwsh.exe" ]; then
+  PWSH_BIN="/mnt/c/Program Files/PowerShell/7/pwsh.exe"
+else
+  echo "Error: PowerShell 7 (pwsh) is required to verify the staged Git tree." >&2
+  exit 1
+fi
+
+exec "$PWSH_BIN" -NoProfile -File scripts/tooling/verify-git-target.ps1 -Mode Commit

@@ -194,7 +194,8 @@ if ($null -ne $argsObj) {
 }
 
 # 1. Shell safety rules and commit/push verify-stamp gate.
-if (-not [string]::IsNullOrWhiteSpace($cmd)) {
+if ($toolName -in @('', 'Bash', 'run_command', 'exec_command', 'shell_command', 'shell') -and
+    -not [string]::IsNullOrWhiteSpace($cmd)) {
   $gitCmdPrefix = '(?m)(?:^|[;&|\r\n])\s*&?\s*git(?:\.exe)?(?:\s+(?:-[Cc]\s+(?:"[^"]+"|''[^'']+''|\S+)|--[a-z0-9-]+(?:=\S+)?|-[a-zA-Z]))*\s+'
 
   $blockedRules = @(
@@ -203,7 +204,7 @@ if (-not [string]::IsNullOrWhiteSpace($cmd)) {
     @{ Pattern = '\.keytab\b'; Reason = 'Blocked direct shell access to Kerberos keytab files.' },
     @{ Pattern = '(?i)(Get-Content|type|cat|more|head|tail)\b[^\r\n]*(^|[\s"''\\/])\.env($|[\s"'']|\.(?!example($|[\s"''])))'; Reason = 'Blocked reading local .env secret files.' },
     @{ Pattern = "${gitCmdPrefix}push\b[^\r\n]*\s--no-verify(\s|$)"; Reason = 'Blocked git push --no-verify; pre-push guard must run.' },
-    @{ Pattern = "${gitCmdPrefix}config\b[^\r\n]*core\.hooksPath"; Reason = 'Blocked changing core.hooksPath; ask the owner.' },
+    @{ Pattern = "${gitCmdPrefix}config\b(?![^\S\r\n]+(?:--get(?:-all)?|get(?:[^\S\r\n]+--all)?)[^\S\r\n]+(?:core\.hooksPath|`"core\.hooksPath`"|'core\.hooksPath')[^\S\r\n]*(?=[;&|\r\n]|$))[^\r\n]*core\.hooksPath"; Reason = 'Blocked changing core.hooksPath; ask the owner.' },
     @{ Pattern = '(?m)(?:^|[;&|\r\n])\s*&?\s*(?:codex(?:\.exe)?\s+exec|claude(?:\.exe)?\s+(?:-p|--print))\b'; Reason = 'Blocked cross-agent CLI invocation: rotate agents via Git + handoff.ps1 Digest/Resume instead of nesting agent CLIs.' }
   )
 
@@ -392,6 +393,19 @@ $graphifyExecutable = $executablePattern -f 'graphify(?:\.exe)?'
 $pythonExecutable = $executablePattern -f 'python(?:[0-9.]+)?(?:\.exe)?'
 $graphifyShellQuery = '(?:^|[;&|\r\n])\s*&?\s*(?:{0}|{1}\s+-m\s+graphify)\s+(?:query|path|explain)\b' -f $graphifyExecutable, $pythonExecutable
 $isGraphifyQuery = ($mcpServer -eq 'graphify') -or ($cmd -match $graphifyShellQuery)
+$codexGraphifyMcp = $effProvider -eq 'codex' -and $mcpServer -eq 'graphify' -and -not $RefreshGraphify
+
+function Enter-PrintWorkGraphifyLock([string]$Path, [datetime]$Deadline) {
+  do {
+    try {
+      return [IO.File]::Open($Path, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+    } catch [IO.IOException] {
+      if ([datetime]::UtcNow -ge $Deadline) { return $null }
+      Start-Sleep -Milliseconds 150
+    }
+  } while ([datetime]::UtcNow -lt $Deadline)
+  return $null
+}
 
 if ($fingerprintHelperFailed) {
   if ($isGraphifyQuery) {
@@ -418,14 +432,22 @@ if ($isGraphifyQuery) {
   if (-not (Test-Path -LiteralPath $pyMarker -PathType Leaf)) {
     Write-GuardDecision $effProvider 'deny' 'Blocked Graphify query: the local Graphify Python marker is missing.'
   }
+  $codexQueryLock = $null
   try {
+    $queryDeadline = [DateTime]::UtcNow.AddSeconds(65)
+    if ($codexGraphifyMcp) {
+      $codexQueryLock = Enter-PrintWorkGraphifyLock (Join-Path $graphOut '.printwork-codex-query.lock') $queryDeadline
+      if ($null -eq $codexQueryLock) {
+        Write-GuardDecision $effProvider 'deny' 'Blocked Graphify query: another Codex query is still waiting for graph refresh. Retry when it finishes.'
+      }
+    }
     $graphPy = ([System.IO.File]::ReadAllText($pyMarker)).Trim()
     if ([string]::IsNullOrWhiteSpace($graphPy) -or -not (Test-Path -LiteralPath $graphPy -PathType Leaf)) {
       Write-GuardDecision $effProvider 'deny' 'Blocked Graphify query: the local Graphify Python executable is unavailable.'
     }
     $lockFile = Join-Path $graphOut ".printwork-ast.lock"
     $lockHandle = $null
-    $lockWaitMs = 10000
+    $lockWaitMs = if ($codexGraphifyMcp) { 20000 } else { 10000 }
     if ($env:PRINTWORK_AST_LOCK_WAIT_MS) {
       $parsedWait = 0
       if ([int]::TryParse($env:PRINTWORK_AST_LOCK_WAIT_MS, [ref]$parsedWait)) {
@@ -433,14 +455,10 @@ if ($isGraphifyQuery) {
       }
     }
     $lockDeadline = [DateTime]::UtcNow.AddMilliseconds($lockWaitMs)
-    while ([DateTime]::UtcNow -le $lockDeadline) {
-      try {
-        $lockHandle = [System.IO.File]::Open($lockFile, [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
-        break
-      } catch {
-        Start-Sleep -Milliseconds 150
-      }
+    if ($codexGraphifyMcp -and $queryDeadline -lt $lockDeadline) {
+      $lockDeadline = $queryDeadline
     }
+    $lockHandle = Enter-PrintWorkGraphifyLock $lockFile $lockDeadline
     if ($null -eq $lockHandle) {
       Write-GuardDecision $effProvider 'deny' 'Blocked Graphify query: could not acquire the local AST lock. Retry after the current refresh finishes.'
     }
@@ -503,9 +521,14 @@ if ($isGraphifyQuery) {
         }
         $worker = [Diagnostics.Process]::Start($start)
         $refreshOk = $false
+        $workerFinished = $false
         try {
           if (-not $windows) { $worker.StandardInput.Close() }
-          if ($worker.WaitForExit(15000) -and $worker.ExitCode -eq 0 -and (Test-Path -LiteralPath $astStampFile -PathType Leaf)) {
+          $refreshWaitMs = if ($codexGraphifyMcp) {
+            [int][Math]::Max(0, ($queryDeadline - [DateTime]::UtcNow).TotalMilliseconds)
+          } else { 15000 }
+          $workerFinished = $worker.WaitForExit($refreshWaitMs)
+          if ($workerFinished -and $worker.ExitCode -eq 0 -and (Test-Path -LiteralPath $astStampFile -PathType Leaf)) {
             try {
               $newStamp = Get-Content -LiteralPath $astStampFile -Raw | ConvertFrom-Json
               $latestGraphHash = (Get-FileHash -LiteralPath $graphJson -Algorithm SHA256).Hash
@@ -523,6 +546,9 @@ if ($isGraphifyQuery) {
           $worker.Dispose()
         }
         if (-not $refreshOk) {
+          if ($codexGraphifyMcp -and $workerFinished) {
+            Write-GuardDecision $effProvider 'deny' 'Blocked Graphify query: the refresh worker finished without a stamp matching the requested source.'
+          }
           Write-GuardDecision $effProvider 'deny' 'Blocked Graphify query: the local graph is stale. A background refresh was started. Retry when it finishes.'
         }
         $needsAstUpdate = $false
@@ -590,6 +616,8 @@ print(hashlib.sha256(raw).hexdigest())
     }
   } catch {
     Write-GuardDecision $effProvider 'deny' 'Blocked Graphify query: the local graph could not be verified or refreshed.'
+  } finally {
+    if ($null -ne $codexQueryLock) { $codexQueryLock.Dispose() }
   }
 }
 
@@ -685,6 +713,11 @@ if ($editTargets.Count -gt 0 -or $isCodeRead -or $isCodeGrep) {
       $txPath = [string]$payload.$txProp
       break
     }
+  }
+  if ($effProvider -eq 'codex' -and $payload.PSObject.Properties['session_id'] -and
+      (Get-Command Get-PrintWorkCodexRegisteredTranscript -ErrorAction SilentlyContinue)) {
+    $registeredPath = Get-PrintWorkCodexRegisteredTranscript $root ([string]$payload.session_id)
+    if ($registeredPath) { $txPath = $registeredPath }
   }
 
   $usedGraphify = $false
@@ -944,7 +977,7 @@ if ($editTargets.Count -gt 0 -or $isCodeRead -or $isCodeGrep) {
       $serenaErrored = if ($ms.PSObject.Properties['serenaErrored']) { [bool]$ms.serenaErrored } else { $false }
     }
 
-    if ($hasTranscript) {
+    if ($hasTranscript -or ($effProvider -eq 'codex' -and $payload.PSObject.Properties['session_id'])) {
       $sampleTarget = $codeSurveyTargets[0]
       if ($hasLocalGraphify -and (-not $graphifyErrored) -and (-not $usedGraphify)) {
         Write-GuardDecision $effProvider 'deny' "Blocked Rust/C# edit on '$sampleTarget': survey architecture/blast radius with Graphify MCP first (e.g., query_graph, get_neighbors, or graph_stats)."

@@ -130,7 +130,7 @@ function Get-PrintWorkVerifyFingerprint {
       $full = $f.FullName
       $ext = [System.IO.Path]::GetExtension($full).ToLowerInvariant()
       $name = $f.Name
-      if ((($ext -in $allowedExts) -or ($name -eq 'pre-push')) -and
+      if ((($ext -in $allowedExts) -or ($name -in @('pre-commit', 'pre-push'))) -and
           ($full -notmatch '[\\/](bin|obj|target|\.dev)[\\/]') -and
           (-not $full.EndsWith('.Designer.cs', [System.StringComparison]::OrdinalIgnoreCase))) {
         $rel = Get-PrintWorkRelativePath -BaseDir $RepoRoot -FullPath $full
@@ -154,6 +154,16 @@ function Get-PrintWorkVerifyFingerprint {
   }
 
   return Get-PrintWorkManifestHash -Items $items
+}
+
+function Get-PrintWorkVerifiedIndexTree([string]$RepoRoot) {
+  $null = & git -C $RepoRoot diff --no-ext-diff --quiet -- 2>$null
+  if ($LASTEXITCODE -ne 0) { return '' }
+  $untracked = @(& git -C $RepoRoot ls-files --others --exclude-standard 2>$null)
+  if ($LASTEXITCODE -ne 0 -or $untracked.Count -gt 0) { return '' }
+  $tree = (& git -C $RepoRoot write-tree 2>$null | Out-String).Trim()
+  if ($LASTEXITCODE -ne 0 -or $tree -notmatch '^(?:[a-f0-9]{40}|[a-f0-9]{64})$') { return '' }
+  return $tree
 }
 
 function Get-PrintWorkCodeAstFingerprint {
@@ -366,6 +376,40 @@ function Test-PrintWorkSafeTranscriptPath {
     return $false
   }
   return $true
+}
+
+function Get-PrintWorkCodexRegisteredTranscript {
+  param([string]$RepoRoot, [string]$SessionId)
+
+  if ($SessionId -notmatch '^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$') { return '' }
+  $registry = Join-Path $RepoRoot '.dev/handoff/sessions.json'
+  if (-not (Test-Path -LiteralPath $registry -PathType Leaf)) { return '' }
+
+  try {
+    foreach ($path in @($registry, (Split-Path -Parent $registry), (Join-Path $RepoRoot '.dev'))) {
+      if ((Get-Item -LiteralPath $path -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { return '' }
+    }
+    $sessions = (Get-Content -LiteralPath $registry -Raw | ConvertFrom-Json -AsHashtable).sessions
+    $entries = @($sessions | Where-Object {
+      $_.agent -eq "codex:${SessionId}" -and $_.provider -eq 'codex' -and $_.session_id -eq $SessionId
+    })
+    if ($entries.Count -ne 1) { return '' }
+    $candidate = [string]$entries[0].transcript_path
+    if (-not (Test-PrintWorkSafeTranscriptPath $candidate)) { return '' }
+    $header = Get-Content -LiteralPath $candidate -TotalCount 1 | ConvertFrom-Json -AsHashtable
+    if ($header.type -ne 'session_meta' -or $header.payload.id -ne $SessionId -or -not $header.payload.cwd) { return '' }
+    $registeredRoot = (& git -C ([string]$header.payload.cwd) rev-parse --show-toplevel 2>$null | Out-String).Trim()
+    if ($LASTEXITCODE -ne 0 -or -not $registeredRoot) { return '' }
+    $sessionCheckout = [IO.Path]::GetFullPath($registeredRoot).Replace('\', '/').TrimEnd('/')
+    $checkout = [IO.Path]::GetFullPath($RepoRoot).Replace('\', '/').TrimEnd('/')
+    $comparison = if ([IO.Path]::DirectorySeparatorChar -eq '\') { [StringComparison]::OrdinalIgnoreCase } else { [StringComparison]::Ordinal }
+    if ($sessionCheckout.Equals($checkout, $comparison)) {
+      return $candidate
+    }
+  } catch {
+    return ''
+  }
+  return ''
 }
 
 function Test-PrintWorkGraphifyCliCommand {

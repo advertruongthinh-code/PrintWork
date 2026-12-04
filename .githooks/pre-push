@@ -14,6 +14,7 @@ if [ -z "$PWSH_BIN" ]; then
   exit 1
 fi
 
+"$PWSH_BIN" -NoProfile -File scripts/tooling/verify-git-target.ps1 -Mode Push || exit 1
 # The verification fixtures create their own repositories and need cwd-based Git discovery.
 (
   unset GIT_DIR GIT_WORK_TREE GIT_IMPLICIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_PREFIX
