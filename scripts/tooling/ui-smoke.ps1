@@ -86,8 +86,10 @@ $expectedFiles = @(
   "workshop-dark.png",
   "workshop-1366-light.png",
   "workshop-1366-dark.png",
-  "workshop-table-light.png",
-  "workshop-table-dark.png"
+  "workshop-grouped-light.png",
+  "workshop-grouped-dark.png",
+  "workshop-calendar-light.png",
+  "workshop-calendar-dark.png"
 )
 Assert-UiSmokeFiles $expectedFiles $desktopStarted
 
