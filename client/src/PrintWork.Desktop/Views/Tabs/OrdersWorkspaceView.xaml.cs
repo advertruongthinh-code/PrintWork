@@ -37,6 +37,7 @@ namespace PrintWork.Desktop.Views.Tabs
         private bool _isDisposed;
         private bool _suppressSelectionChanged;
         private bool _confirmingBatch;
+        private bool _showCalendar;
 
         public OrdersWorkspaceView()
         {
@@ -44,6 +45,28 @@ namespace PrintWork.Desktop.Views.Tabs
             Loaded += OnLoaded;
             Unloaded += OnUnloaded;
             DataContextChanged += OnDataContextChanged;
+        }
+
+        internal void BindCalendar(DeliveryCalendarViewModel calendar)
+        {
+            CalendarTabView.BindViewModel(calendar,
+                order => _vm?.Detail is not { IsDirty: true } detail || detail.OrderId == order.Id);
+            CalendarTabView.MoveToolbarTo(CalendarSubbarHost);
+        }
+
+        internal void FocusCalendarSearch() => CalendarTabView.FocusAgendaSearch();
+
+        internal void SetCalendarMode(bool showCalendar)
+        {
+            _showCalendar = showCalendar;
+            Visibility ordersVisibility = showCalendar ? Visibility.Collapsed : Visibility.Visible;
+            Visibility calendarVisibility = showCalendar ? Visibility.Visible : Visibility.Collapsed;
+            OrdersToolbar.Visibility = ordersVisibility;
+            OrdersNotices.Visibility = ordersVisibility;
+            OrdersTablePane.Visibility = ordersVisibility;
+            CalendarToolbar.Visibility = calendarVisibility;
+            CalendarTabView.Visibility = calendarVisibility;
+            ApplyPanelVisibility();
         }
 
         public void InitializeServices(
@@ -305,10 +328,14 @@ namespace PrintWork.Desktop.Views.Tabs
                 return;
             }
             UiPreferences? prefs = _configStore?.LoadUiPreferences();
-            ApplyPaneLayout(DropzoneDrawer, DropzoneColumn, DropzoneSplitter, _vm.IsDropzoneOpen,
+            ApplyPaneLayout(DropzoneDrawer, DropzoneColumn, DropzoneSplitter, _vm.IsDropzoneOpen && !_showCalendar,
                 prefs?.DropzoneDockMode == UiPreferences.DockModeFloat, _vm.DropzoneWidth, 180, HorizontalAlignment.Left);
             ApplyPaneLayout(DetailDrawer, DetailColumn, DetailSplitter, _vm.IsDetailOpen,
                 prefs?.InspectorDockMode == UiPreferences.DockModeFloat, _vm.DetailWidth, 260, HorizontalAlignment.Right);
+            if (_showCalendar && !_vm.IsDetailOpen)
+            {
+                CalendarTabView.ClearOrderSelection();
+            }
         }
 
         private void ApplyPaneLayout(FrameworkElement pane, ColumnDefinition column, GridSplitter splitter,
@@ -365,7 +392,7 @@ namespace PrintWork.Desktop.Views.Tabs
                 return;
             }
 
-            if (Keyboard.Modifiers == ModifierKeys.Control && e.Key == Key.D)
+            if (!_showCalendar && Keyboard.Modifiers == ModifierKeys.Control && e.Key == Key.D)
             {
                 OnToggleDropzoneClick(sender, e);
                 e.Handled = true;
@@ -568,7 +595,8 @@ namespace PrintWork.Desktop.Views.Tabs
 
         private async void OnOrderSelectionChanged(object sender, SelectionChangedEventArgs e)
         {
-            if (_suppressSelectionChanged || _vm is null || !ReferenceEquals(e.OriginalSource, OfficeOrdersGrid))
+            if (_showCalendar || !IsVisible || _suppressSelectionChanged || _vm is null ||
+                !ReferenceEquals(e.OriginalSource, OfficeOrdersGrid))
             {
                 return;
             }

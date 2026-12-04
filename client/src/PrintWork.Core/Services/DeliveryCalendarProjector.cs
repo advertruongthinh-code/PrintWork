@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using PrintWork.Core.Contracts;
 using PrintWork.Core.ViewModels;
 
 namespace PrintWork.Core.Services
@@ -170,7 +171,9 @@ namespace PrintWork.Core.Services
             IEnumerable<OrderRowItem> orders,
             string? activeStatusFilter,
             string? activePrinterFilter,
-            string areaUnit = "m2")
+            string areaUnit = "m2",
+            ILocalizationProvider? workshopLocalization = null,
+            IReadOnlyList<string>? activePrinters = null)
         {
             List<OrderRowItem> dayOrders = GetOrdersForDate(orders, selectedDate)
                 .OrderBy(o => o.ExpectedDeliveryAt ?? long.MaxValue)
@@ -205,6 +208,31 @@ namespace PrintWork.Core.Services
                 .OrderByDescending(b => b.Count)
                 .ThenBy(b => b.Label, StringComparer.OrdinalIgnoreCase)
                 .ToList();
+
+            if (workshopLocalization is { } loc)
+            {
+                var statusLabels = new[]
+                {
+                    (Key: "ready", Label: loc.Get(LocalizationKeys.KanbanReady)),
+                    (Key: "syncing", Label: loc.Get(LocalizationKeys.NasStateKey("syncing"))),
+                    (Key: "done", Label: loc.Get(LocalizationKeys.KanbanDone)),
+                    (Key: "cancelled", Label: loc.Get(LocalizationKeys.KanbanCancelled)),
+                };
+                var byStatus = dayOrders.ToLookup(order => order.StatusTone);
+                var knownStatus = new HashSet<string>(statusLabels.Select(status => status.Key), StringComparer.Ordinal);
+                statusGroups = statusLabels.Select(status => new DeliveryCalendarFilterBucket(
+                    status.Key, status.Label, byStatus[status.Key].Count(), status.Key == activeStatusFilter))
+                    .Concat(statusGroups.Where(status => !knownStatus.Contains(status.Key))).ToList();
+
+                var byPrinter = dayOrders.ToLookup(order => order.PrinterDisplay);
+                printerGroups = (activePrinters ?? Array.Empty<string>()).Concat(byPrinter.Select(printer => printer.Key))
+                    .Distinct(StringComparer.Ordinal)
+                    .Select(printer => new DeliveryCalendarFilterBucket(
+                        printer, printer, byPrinter[printer].Count(), printer == activePrinterFilter,
+                        WorkshopKanbanProjector.FormatArea(byPrinter[printer].Where(order => order.IsPending)
+                            .Sum(order => (decimal)order.AreaMm2), areaUnit)))
+                    .ToList();
+            }
 
             return new DeliveryCalendarDaySummary(
                 total,
@@ -402,18 +430,20 @@ namespace PrintWork.Core.Services
 
     public sealed class DeliveryCalendarFilterBucket
     {
-        public DeliveryCalendarFilterBucket(string key, string label, int count, bool isActive)
+        public DeliveryCalendarFilterBucket(string key, string label, int count, bool isActive, string? valueText = null)
         {
             Key = key;
             Label = label;
             Count = count;
             IsActive = isActive;
+            ValueText = valueText ?? count.ToString(CultureInfo.InvariantCulture);
         }
 
         public string Key { get; }
         public string Label { get; }
         public int Count { get; }
         public bool IsActive { get; }
+        public string ValueText { get; }
     }
 
     public sealed class DeliveryCalendarDaySummary

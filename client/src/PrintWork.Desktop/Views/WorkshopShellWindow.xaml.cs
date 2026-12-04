@@ -8,7 +8,10 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Input;
+using System.Windows.Media;
 using Hardcodet.Wpf.TaskbarNotification;
+using MahApps.Metro.IconPacks;
 using PrintWork.Core.Contracts;
 using PrintWork.Core.Filtering;
 using PrintWork.Core.Services;
@@ -28,15 +31,15 @@ namespace PrintWork.Desktop.Views
         private readonly RouteSelector _routes;
         private readonly App _app;
         private readonly Func<Task> _onLogout;
-        private readonly IDisposable _gridPersistence;
-        private readonly TableFilterController<OrderRowItem> _filterController;
-        private bool _suppressSelectionChanged;
-        private bool _stagingRowByMouse;
-        private bool _preparingBatchCompletion;
-        private bool _isClosed;
         private readonly CancellationTokenSource _workLifetime = new();
-        private readonly DeliveryCalendarViewModel _calendarVm = new();
-        private bool _calendarSyncPending;
+        private readonly DeliveryCalendarViewModel _calendarVm;
+        private readonly ILocalizationProvider _loc = DesktopLocalizationProvider.Instance;
+        private UiPreferences _preferences;
+        private bool _refreshQueued;
+        private bool _syncingOptions;
+        private bool _isClosed;
+        private bool _completing;
+        private StagedOrderSnapshot[]? _awaitingCompletion;
 
         public WorkshopShellWindow(
             WorkshopShellViewModel vm,
@@ -48,73 +51,60 @@ namespace PrintWork.Desktop.Views
             ThumbnailFetchScheduler? thumbScheduler = null,
             WpfThumbnailImageCache? thumbImageCache = null)
         {
-            InitializeComponent();
             _vm = vm;
             _configStore = configStore;
             _events = events;
             _routes = apiClient.Routes;
             _app = app;
             _onLogout = onLogout;
+            _preferences = configStore.LoadUiPreferences();
+            _calendarVm = new DeliveryCalendarViewModel(workshopLocalization: _loc, getActivePrinters: () => vm.ActivePrinterNames);
+            InitializeComponent();
             DataContext = vm;
             VersionText.Text = $"v{apiClient.ClientVersion}";
 
             if (thumbScheduler is not null && thumbImageCache is not null)
             {
-                WorkshopCardGrid.ConfigureThumbnails(thumbScheduler, thumbImageCache);
-                WorkshopThumbPreview.Configure(
-                    thumbScheduler,
-                    thumbImageCache,
-                    onKeyChanged: () => _vm.SelectedOrder is not null
-                        ? _vm.SelectOrderAndMarkSeenAsync(_vm.SelectedOrder, WorkCancellation)
-                        : Task.CompletedTask);
+                WorkshopThumbPreview.Configure(thumbScheduler, thumbImageCache,
+                    onKeyChanged: () => _vm.SelectedOrder is { } order
+                        ? _vm.SelectOrderAndMarkSeenAsync(order, WorkCancellation) : Task.CompletedTask);
             }
-            WorkshopCardGrid.OrderSelected += OnCardOrderSelected;
+
+            WorkshopCardGrid.SelectionChanged += OnCardSelectionChanged;
             WorkshopCardGrid.OpenFileRequested += OnCardOpenFileRequested;
-            WorkshopCardGrid.CompleteRequested += OnCardCompleteRequested;
-            WorkshopCardGrid.CardStageToggled += OnCardStageToggled;
+            WorkshopCardGrid.CompletionRequested += OnCompletionRequested;
+            WorkshopCardGrid.PinRequested += OnPinRequested;
+            WorkshopCardGrid.PinMoveRequested += OnPinMoveRequested;
+            WorkshopCardGrid.LaneToggleRequested += OnLaneToggleRequested;
+            WorkshopCardGrid.GroupToggleRequested += OnGroupToggleRequested;
+            WorkshopCardGrid.InvalidDrop += OnInvalidDrop;
             WorkshopCalendarView.BindViewModel(_calendarVm);
+            WorkshopCalendarView.MoveToolbarTo(CalendarSubbarHost);
             _calendarVm.OrderSelected += OnCalendarOrderSelected;
-            _vm.Orders.CollectionChanged += (_, _) => ScheduleCalendarSync();
-            _calendarVm.UpdateOrders(_vm.Orders);
 
-            _vm.Detail.PropertyChanged += OnDetailPropertyChanged;
-            RefreshDetailThumbnail();
-
-            ColumnLayout.ApplyTablePresentation(
-                WorkshopOrdersGrid,
-                _vm.ShowHorizontalGridLines,
-                _vm.ShowVerticalGridLines,
-                _vm.RowAlternationMode,
-                frozenColumnCount: 0);
-
-            _gridPersistence = DataGridColumnPersistence.Attach(WorkshopOrdersGrid, "workshop.orders", configStore);
-            _filterController = new TableFilterController<OrderRowItem>(
-                WorkshopOrdersGrid,
-                _vm.OrdersFilterEngine,
-                DesktopLocalizationProvider.Instance,
-                onPopupSortChanged: UpdateWorkshopSort);
-            _filterController.ViewFiltered += OnViewFiltered;
-            _vm.OrdersFilterEngine.FiltersChanged += OnOrdersFilterChanged;
             _vm.Orders.CollectionChanged += OnOrdersCollectionChanged;
-
+            _vm.OrdersFilterEngine.FiltersChanged += OnOrdersFilterChanged;
+            _vm.KanbanFileStatesChanged += OnFileStatesChanged;
+            _vm.Detail.PropertyChanged += OnDetailPropertyChanged;
+            _vm.PropertyChanged += OnViewModelPropertyChanged;
+            _vm.UrgentAlertArrived += OnUrgentAlertArrived;
             WorkshopFilterStrip.ChipRemoveRequested += OnStripChipRemoveRequested;
             WorkshopFilterStrip.ClearAllRequested += OnStripClearAllRequested;
             WorkshopFilterStrip.RevealAlertsRequested += OnStripRevealAlertsRequested;
 
-            ApplyDetailDrawerVisibility();
-            ApplyWorkshopViewMode(initial: true);
-            _vm.PropertyChanged += OnViewModelPropertyChanged;
-            _vm.UrgentAlertArrived += OnUrgentAlertArrived;
-
             _events.ConnectionStateChanged += OnConnectionStateChanged;
             _routes.ActiveTransportChanged += OnActiveTransportChanged;
-            UpdateRouteBadge();
             _events.EventReceived += OnServerEventReceived;
             _events.FallbackPollRequested += OnFallbackPollRequested;
             _events.DeploymentMismatch += OnDeploymentMismatch;
             _events.NetworkZoneRejected += OnNetworkZoneRejected;
             ThemeManager.ThemeChanged += OnThemeChanged;
             SyncThemePills(ThemeManager.CurrentRequestedMode);
+            SyncBoardOptions();
+            UpdateRouteBadge();
+            ApplyDetailDrawerVisibility();
+            UpdateInspector();
+            RefreshDetailThumbnail();
 
             Loaded += OnWindowLoaded;
             Closed += OnWindowClosed;
@@ -128,39 +118,52 @@ namespace PrintWork.Desktop.Views
             WorkshopThumbPreview.Clear();
         }
 
-        private void OnDetailPropertyChanged(object? sender, PropertyChangedEventArgs e)
-        {
-            if (e.PropertyName == nameof(OrderDetailViewModel.OrderId) ||
-                e.PropertyName == nameof(OrderDetailViewModel.ThumbKey) ||
-                e.PropertyName == nameof(OrderDetailViewModel.CurrentFilePathDisplay) ||
-                e.PropertyName == nameof(OrderDetailViewModel.CanOpenWorkshopFile))
-            {
-                RefreshDetailThumbnail();
-            }
-        }
-
-        private void RefreshDetailThumbnail()
-        {
-            WorkshopThumbPreview.LoadOrderThumbnail(
-                _vm.Detail.OrderId,
-                _vm.Detail.ThumbKey,
-                _vm.Detail.CurrentFileVersion,
-                _vm.Detail.CurrentFilePathDisplay,
-                _vm.Detail.CanOpenWorkshopFile);
-        }
-
         private void OnWindowLoaded(object sender, RoutedEventArgs e)
         {
             WindowWorkAreaHelper.ClampToWorkArea(this);
-            if (_vm.IsTableView)
+            _calendarVm.UpdateOrders(_vm.ProjectCalendarOrders());
+            RefreshBoard();
+        }
+
+        private void OnOrdersCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e) => ScheduleBoardRefresh();
+
+        private void OnFileStatesChanged(object? sender, EventArgs e)
+        {
+            UpdateInspector();
+            ScheduleBoardRefresh();
+        }
+
+        private void OnOrdersFilterChanged(object? sender, EventArgs e)
+        {
+            CancelCompletion();
+            ScheduleBoardRefresh();
+        }
+
+        private void ScheduleBoardRefresh()
+        {
+            if (_refreshQueued || _isClosed)
             {
-                _filterController.RefreshView();
+                return;
             }
-            else
+            _refreshQueued = true;
+            _ = Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, new Action(() =>
             {
-                RefreshCardsProjection(_vm.SelectedOrder?.Id);
-            }
+                _refreshQueued = false;
+                if (!_isClosed)
+                {
+                    _calendarVm.UpdateOrders(_vm.ProjectCalendarOrders());
+                    RefreshBoard();
+                }
+            }));
+        }
+
+        private void RefreshBoard()
+        {
+            WorkshopKanbanLane[] lanes = _vm.ProjectKanban(_preferences);
+            WorkshopCardGrid.SetLanes(lanes, _vm.SelectedOrder?.Id);
+            UpdateStaging();
             UpdateFilterStrip();
+            UpdateInspector();
         }
 
         private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -169,215 +172,540 @@ namespace PrintWork.Desktop.Views
             {
                 ApplyDetailDrawerVisibility();
             }
-            else if (e.PropertyName == nameof(WorkshopShellViewModel.WorkshopViewMode))
-            {
-                ApplyWorkshopViewMode(initial: false);
-            }
-            else if (e.PropertyName == nameof(WorkshopShellViewModel.QuickStatusFilter))
-            {
-                SyncQuickFilterChips();
-                UpdateFilterStrip();
-            }
             else if (e.PropertyName == nameof(WorkshopShellViewModel.HiddenUrgentAlertCount))
             {
                 UpdateFilterStrip();
             }
-            else if (e.PropertyName == nameof(WorkshopShellViewModel.StagedCount) ||
-                     e.PropertyName == nameof(WorkshopShellViewModel.HiddenStagedCount) ||
-                     e.PropertyName == nameof(WorkshopShellViewModel.HasStagedSelections))
+        }
+
+        private void OnDetailPropertyChanged(object? sender, PropertyChangedEventArgs e)
+        {
+            if (e.PropertyName is nameof(OrderDetailViewModel.OrderId) or nameof(OrderDetailViewModel.ThumbKey))
             {
-                UpdateWorkshopBatchSummary();
+                RefreshDetailThumbnail();
+                UpdateInspector();
             }
         }
 
-        private void OnOrdersFilterChanged(object? sender, EventArgs e)
+        private void RefreshDetailThumbnail()
         {
-            if (_vm.IsCardView)
+            WorkshopThumbPreview.LoadOrderThumbnail(
+                _vm.Detail.OrderId, _vm.Detail.ThumbKey, _vm.Detail.CurrentFileVersion,
+                _vm.Detail.CurrentFilePathDisplay, _vm.Detail.CanOpenWorkshopFile);
+        }
+
+        private void UpdateInspector()
+        {
+            UpdateCalendarCompletion();
+            OrderDetailResponse? detail = _vm.Detail.CurrentDetail;
+            if (detail is null)
             {
-                RefreshCardsProjection(WorkshopCardGrid.GetFirstVisibleOrderId() ?? _vm.SelectedOrder?.Id);
+                return;
             }
-            UpdateFilterStrip();
+
+            OrderRecord order = detail.Order;
+            OrderRowItem? row = _vm.Orders.FirstOrDefault(item => item.Id == order.Id);
+            LocalSmbCheckResult? check = row is null ? null : _vm.GetKanbanFileCheck(row);
+            string? lane = row is not null ? WorkshopKanbanProjector.GetLane(row, check) : order.Status switch
+            {
+                "pending" => detail.NasStatus.Ds918 == WorkshopKanbanProjector.Ready
+                    ? WorkshopKanbanProjector.Ready : WorkshopKanbanProjector.Sync,
+                _ => order.Status,
+            };
+            bool offlineStatus = row?.HasOfflineCompletionState == true;
+            InspectorStatus.Tag = offlineStatus ? row!.StatusTone : lane == WorkshopKanbanProjector.Sync ? "syncing" : lane;
+            InspectorStatus.Content = offlineStatus ? row!.StatusText : _loc.Get(lane switch
+            {
+                WorkshopKanbanProjector.Ready => LocalizationKeys.KanbanReady,
+                WorkshopKanbanProjector.Sync => LocalizationKeys.KanbanSync,
+                WorkshopKanbanProjector.Cancelled => LocalizationKeys.KanbanCancelled,
+                _ => LocalizationKeys.KanbanDone,
+            });
+            InspectorOpenFile.Visibility = WorkshopNavCalendar.IsChecked == true || lane != WorkshopKanbanProjector.Ready
+                ? Visibility.Visible : Visibility.Collapsed;
+            string? unc = string.IsNullOrWhiteSpace(order.FileRelPath) ? null : LocalSmbProbe.BuildUncPathUnderRoot(
+                _configStore.LoadConfig().WorkshopUncRoot, order.FileRelPath!);
+            InspectorPath.Text = unc ?? _vm.Detail.CurrentFilePathDisplay;
+            InspectorPath.ToolTip = InspectorPath.Text;
+            InspectorArea.Text = WorkshopKanbanProjector.FormatArea(order.AreaMm2 ?? 0, _preferences.DisplayAreaUnit);
+            InspectorDue.Text = order.ExpectedDeliveryAt.HasValue
+                ? ClientXlsxExporter.FormatExpectedDelivery12h(order.ExpectedDeliveryAt) : _loc.Get(LocalizationKeys.KanbanNoDue);
+            InspectorDue.SetResourceReference(TextBlock.ForegroundProperty, _vm.Detail.IsDeliveryOverdue ? "StampAlertBrush" : "InkPrimaryBrush");
+            InspectorReceived.Text = row?.ReceivedDateText ?? _vm.Detail.ReceivedDate;
+            InspectorPrinter.Text = order.PrinterName ?? order.PrinterCode ?? "-";
+            InspectorMaterial.Text = order.MaterialName ?? "-";
+            InspectorDimensions.Text = WorkshopKanbanProjector.FormatDimensions(order, _preferences.DisplayDimUnit);
+            InspectorPerformer.Text = order.PerformerDisplayName ?? order.PerformerUsername ?? "-";
+            InspectorAssignee.Text = order.AssigneeDisplayName;
         }
 
-        private void OnOrdersCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+        private void SyncBoardOptions()
         {
-            if (_vm.IsCardView)
+            _syncingOptions = true;
+            KanbanGroupSelector.SelectedItem = FindOption(KanbanGroupSelector, _preferences.KanbanGroupBy);
+            KanbanSortSelector.SelectedItem = FindOption(KanbanSortSelector, _preferences.KanbanSortBy);
+            bool ascending = _preferences.KanbanSortDirection == UiPreferences.SortAscending;
+            KanbanSortArrow.Kind = ascending ? PackIconLucideKind.ArrowUp : PackIconLucideKind.ArrowDown;
+            KanbanSortDirection.ToolTip = _loc.Get(ascending ? LocalizationKeys.KanbanAscending : LocalizationKeys.KanbanDescending);
+            UnitMm.IsChecked = _preferences.DisplayDimUnit == "mm";
+            UnitCm.IsChecked = _preferences.DisplayDimUnit == "cm";
+            UnitM.IsChecked = _preferences.DisplayDimUnit == "m";
+            AreaCm.IsChecked = _preferences.DisplayAreaUnit == "cm2";
+            AreaM.IsChecked = _preferences.DisplayAreaUnit == "m2";
+            _calendarVm.DisplayAreaUnit = _preferences.DisplayAreaUnit;
+            _syncingOptions = false;
+        }
+
+        private static ComboBoxItem FindOption(ComboBox selector, string value) =>
+            selector.Items.OfType<ComboBoxItem>().FirstOrDefault(item => Equals(item.Tag, value))
+            ?? (ComboBoxItem)selector.Items[0];
+
+        private void ChangePreferences(Action<UiPreferences> change)
+        {
+            _preferences = _configStore.UpdateColumnPreferences(change);
+            SyncBoardOptions();
+            RefreshBoard();
+            UpdateInspector();
+        }
+
+        private void OnBoardOptionsChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (_syncingOptions || !IsLoaded || sender is not ComboBox { SelectedItem: ComboBoxItem { Tag: string option } })
             {
-                RefreshCardsProjection(WorkshopCardGrid.GetFirstVisibleOrderId() ?? _vm.SelectedOrder?.Id);
-                UpdateFilterStrip();
+                return;
+            }
+            ChangePreferences(prefs =>
+            {
+                if (ReferenceEquals(sender, KanbanGroupSelector))
+                {
+                    prefs.KanbanGroupBy = option;
+                }
+                else
+                {
+                    prefs.KanbanSortBy = option;
+                }
+            });
+        }
+
+        private void OnSortDirectionClick(object sender, RoutedEventArgs e)
+            => ChangePreferences(prefs => prefs.KanbanSortDirection =
+                prefs.KanbanSortDirection == UiPreferences.SortAscending ? UiPreferences.SortDescending : UiPreferences.SortAscending);
+
+        private void OnUnitClick(object sender, RoutedEventArgs e)
+        {
+            if (sender is RadioButton { Tag: string unit } button)
+            {
+                ChangePreferences(prefs =>
+                {
+                    if (button.GroupName == "WorkshopArea")
+                    {
+                        prefs.DisplayAreaUnit = unit;
+                    }
+                    else
+                    {
+                        prefs.DisplayDimUnit = unit;
+                    }
+                });
             }
         }
 
-        private void OnViewFiltered(object? sender, EventArgs e) => UpdateFilterStrip();
-
-        private void RefreshCardsProjection(long? anchorOrderId)
+        private void OnLaneToggleRequested(object? sender, string lane)
         {
-            IReadOnlyList<OrderRowItem> items = _vm.GetFilteredAndSortedOrders();
-            WorkshopCardGrid.SetItems(items, anchorOrderId);
+            if (WorkshopCardGrid.Lanes.Count(item => !item.IsCollapsed) == 1 &&
+                WorkshopCardGrid.Lanes.Any(item => item.Key == lane && !item.IsCollapsed))
+            {
+                _vm.ShowKanbanStatus(_loc.Get(LocalizationKeys.KanbanLastLane));
+                return;
+            }
+            ChangePreferences(prefs => WorkshopKanbanProjector.ToggleLane(prefs, lane));
         }
 
-        private void ApplyWorkshopViewMode(bool initial)
-        {
-            long? anchorOrderId = initial
-                ? _vm.SelectedOrder?.Id
-                : (_vm.IsCardView
-                    ? GetFirstVisibleTableOrderId() ?? _vm.SelectedOrder?.Id
-                    : WorkshopCardGrid.GetFirstVisibleOrderId() ?? _vm.SelectedOrder?.Id);
+        private void OnGroupToggleRequested(object? sender, string group)
+            => ChangePreferences(prefs => TogglePreference(prefs.KanbanCollapsedGroups, group));
 
-            if (_vm.IsCardView)
+        private void OnPinRequested(object? sender, WorkshopKanbanCard card)
+            => ChangePreferences(prefs => TogglePreference(prefs.KanbanPinnedOrderIds, WorkshopKanbanProjector.OrderKey(card.Order.Id)));
+
+        private void OnPinMoveRequested(WorkshopKanbanCard source, WorkshopKanbanCard target, bool after)
+            => ChangePreferences(prefs => WorkshopKanbanProjector.MovePin(prefs, source.Order.Id, target.Order.Id, after));
+
+        private static void TogglePreference(List<string> values, string key)
+        {
+            if (!values.Remove(key))
             {
-                WorkshopOrdersGrid.ItemsSource = null;
-                WorkshopOrdersGrid.Visibility = Visibility.Collapsed;
-                WorkshopCardGrid.Visibility = Visibility.Visible;
-                RefreshCardsProjection(anchorOrderId);
+                values.Add(key);
+            }
+        }
+
+        private void OnInvalidDrop(object? sender, EventArgs e)
+            => _vm.ShowKanbanStatus(_loc.Get(LocalizationKeys.KanbanInvalidDrop));
+
+        private async void OnCardSelectionChanged(object? sender, EventArgs e)
+        {
+            if (WorkshopNavCalendar.IsChecked == true)
+            {
+                return;
+            }
+            CancelCompletion();
+            UpdateStaging();
+            if (WorkshopCardGrid.SelectedCards.Count == 0)
+            {
+                _vm.IsDetailOpen = false;
+                await _vm.SelectOrderAndMarkSeenAsync(null, WorkCancellation);
+            }
+            else if (WorkshopCardGrid.SelectedCards.Count == 1 && WorkshopCardGrid.ActiveCard is { } card)
+            {
+                _vm.IsDetailOpen = true;
+                if (_vm.SelectedOrder?.Id != card.Order.Id || _vm.Detail.OrderId != card.Order.Id)
+                {
+                    await _vm.SelectOrderAndMarkSeenAsync(card.Order, WorkCancellation);
+                }
+            }
+        }
+
+        private void UpdateStaging()
+        {
+            var selection = WorkshopCardGrid.SelectedCards;
+            bool batch = WorkshopNavCalendar.IsChecked != true && selection.Count >= 2
+                && selection.All(card => card.IsReady && card.CanComplete);
+            var wanted = new HashSet<long>(batch ? selection.Select(card => card.Order.Id) : Array.Empty<long>());
+            foreach (long id in _vm.StagedSnapshots.Select(snapshot => snapshot.OrderId).Where(id => !wanted.Contains(id)).ToArray())
+            {
+                _vm.UnstageOrder(id);
+            }
+            var staged = new HashSet<long>(_vm.StagedSnapshots.Select(snapshot => snapshot.OrderId));
+            foreach (WorkshopKanbanCard card in selection.Where(card => wanted.Contains(card.Order.Id) && !staged.Contains(card.Order.Id)))
+            {
+                _vm.ToggleStageOrder(card.Order, true);
+            }
+            WorkshopBatchActionBar.Visibility = batch && _awaitingCompletion is null ? Visibility.Visible : Visibility.Collapsed;
+            UpdateCalendarCompletion();
+        }
+
+        private void UpdateCalendarCompletion()
+        {
+            CalendarCompletionBar.Visibility = WorkshopNavCalendar.IsChecked == true && _awaitingCompletion is null &&
+                _vm.Detail.CanComplete && _vm.SelectedOrder is { EffectiveStatus: EffectiveOrderStatus.Pending } row &&
+                row.Id == _vm.Detail.OrderId ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        private async void OnCardOpenFileRequested(object? sender, WorkshopKanbanCard card)
+        {
+            if (_completing)
+            {
+                return;
+            }
+            try
+            {
+                await _vm.SelectOrderAndMarkSeenAsync(card.Order, WorkCancellation);
+                if (_vm.Detail.OrderId == card.Order.Id && _vm.SelectedOrder?.Id == card.Order.Id)
+                {
+                    await _vm.OpenSelectedFileAsync(WorkCancellation);
+                }
+            }
+            catch (Exception ex)
+            {
+                _configStore.LogWarning($"Workshop open file error: {ex.Message}");
+            }
+        }
+
+        private void OnWorkshopBatchCompleteClick(object sender, RoutedEventArgs e)
+            => OnCompletionRequested(sender, WorkshopCardGrid.SelectedCards);
+
+        private async void OnCompletionRequested(object? sender, IReadOnlyList<WorkshopKanbanCard> cards)
+        {
+            if (cards.Count > 0 && cards.All(card => card.CanComplete && card.Lane == cards[0].Lane))
+            {
+                await RequestCompletionAsync(cards.Select(card => card.Order).ToArray());
+            }
+        }
+
+        private async void OnCalendarCompleteClick(object sender, RoutedEventArgs e)
+        {
+            if (CalendarCompletionBar.IsVisible && _vm.SelectedOrder is { } row)
+            {
+                await RequestCompletionAsync(new[] { row });
+            }
+        }
+
+        private async Task RequestCompletionAsync(IReadOnlyList<OrderRowItem> rows)
+        {
+            if (_completing || _awaitingCompletion is not null)
+            {
+                return;
+            }
+
+            bool requestedInCalendar = WorkshopNavCalendar.IsChecked == true;
+            _completing = true;
+            try
+            {
+                bool warning = rows.Any(row => WorkshopKanbanProjector.GetLane(row, _vm.GetKanbanFileCheck(row)) == WorkshopKanbanProjector.Sync);
+                if (rows.Count == 1)
+                {
+                    OrderRowItem row = rows[0];
+                    await _vm.SelectOrderAndMarkSeenAsync(row, WorkCancellation);
+                    if (WorkCancellation.IsCancellationRequested || requestedInCalendar != (WorkshopNavCalendar.IsChecked == true) ||
+                        _vm.Detail.OrderId != row.Id ||
+                        _vm.SelectedOrder?.Id != row.Id || !_vm.Detail.CanComplete)
+                    {
+                        return;
+                    }
+                    warning |= _vm.GetKanbanFileCheck(row) is not LocalSmbCheckResult.Exists;
+                    if (!warning)
+                    {
+                        await _vm.CompleteSelectedOrderOneClickAsync(WorkCancellation);
+                        return;
+                    }
+                    OrderDetailResponse? detail = _vm.Detail.CurrentDetail;
+                    if (detail is null)
+                    {
+                        return;
+                    }
+                    _awaitingCompletion = new[] { Snapshot(row, detail.Order.Revision, detail.Order.FileVersion, detail.FileGeneration) };
+                }
+                else
+                {
+                    IReadOnlyDictionary<long, string> fileStates = await _vm.GetBatchFileStatesAsync(rows, WorkCancellation);
+                    if (WorkCancellation.IsCancellationRequested || WorkshopNavCalendar.IsChecked == true ||
+                        !new HashSet<long>(rows.Select(row => row.Id)).SetEquals(WorkshopCardGrid.SelectedCards.Select(card => card.Order.Id)))
+                    {
+                        return;
+                    }
+                    warning |= fileStates.Values.Any(state => state != WorkshopKanbanProjector.Ready);
+                    _awaitingCompletion = rows.Select(row => Snapshot(row, row.Revision, row.FileVersion, row.Source.FileGeneration)).ToArray();
+                }
+
+                KanbanConfirmBar.Message = rows.Count == 1
+                    ? _loc.Get(LocalizationKeys.KanbanConfirmMissing)
+                    : _loc.Format(warning ? LocalizationKeys.KanbanConfirmMissingBatch : LocalizationKeys.KanbanConfirmBatch,
+                        rows.Count);
+                KanbanConfirmBar.ConfirmText = _loc.Get(LocalizationKeys.BtnComplete);
+                KanbanConfirmBar.Visibility = Visibility.Visible;
+                _vm.IsDetailOpen = true;
+                UpdateStaging();
+            }
+            catch (OperationCanceledException) when (WorkCancellation.IsCancellationRequested)
+            {
+            }
+            finally
+            {
+                _completing = false;
+            }
+        }
+
+        private static StagedOrderSnapshot Snapshot(OrderRowItem row, long revision, int version, string? generation)
+            => new()
+            {
+                OrderId = row.Id,
+                OrderCode = row.Code,
+                CheckedRevision = revision,
+                CheckedFileVersion = version,
+                CheckedManualGeneration = generation,
+            };
+
+        private async void OnCompletionConfirmed(object? sender, InlineConfirmEventArgs e)
+        {
+            if (_completing || _awaitingCompletion is not { } snapshots)
+            {
+                return;
+            }
+            _completing = true;
+            CancelCompletion();
+            try
+            {
+                if (snapshots.Length == 1)
+                {
+                    StagedOrderSnapshot requested = snapshots[0];
+                    OrderDetailResponse? detail = _vm.Detail.CurrentDetail;
+                    if (detail?.Order.Id == requested.OrderId && detail.Order.Revision == requested.CheckedRevision &&
+                        detail.Order.FileVersion == requested.CheckedFileVersion && _vm.Detail.CanComplete)
+                    {
+                        await _vm.CompleteSelectedOrderOneClickAsync(WorkCancellation);
+                    }
+                    else
+                    {
+                        _vm.ShowKanbanStatus(_loc.Get(LocalizationKeys.KanbanStaleOrder));
+                    }
+                }
+                else
+                {
+                    BatchActionReport result = await _vm.BatchCompleteStagedOrdersAsync(snapshots, ct: WorkCancellation);
+                    string summary = _loc.Format(LocalizationKeys.MsgBatchSummaryFormat, result.Succeeded.Count, result.Failed.Count);
+                    if (result.UnprocessedIds.Count > 0)
+                    {
+                        summary += " " + _loc.Format(LocalizationKeys.MsgBatchUnprocessedFormat, result.UnprocessedIds.Count);
+                    }
+                    _vm.ShowKanbanStatus(summary);
+                }
+            }
+            catch (OperationCanceledException) when (WorkCancellation.IsCancellationRequested)
+            {
+            }
+            finally
+            {
+                _completing = false;
+            }
+        }
+
+        private void OnCompletionCancelled(object? sender, EventArgs e) => CancelCompletion();
+
+        private void CancelCompletion()
+        {
+            if (_awaitingCompletion is null)
+            {
+                return;
+            }
+            _awaitingCompletion = null;
+            KanbanConfirmBar.Visibility = Visibility.Collapsed;
+            UpdateStaging();
+        }
+
+        private void OnWorkshopNavClick(object sender, RoutedEventArgs e)
+        {
+            CancelCompletion();
+            bool showCalendar = WorkshopNavCalendar.IsChecked == true;
+            WorkshopMainContent.Visibility = showCalendar ? Visibility.Collapsed : Visibility.Visible;
+            BoardToolbar.Visibility = showCalendar ? Visibility.Collapsed : Visibility.Visible;
+            WorkshopCalendarView.Visibility = showCalendar ? Visibility.Visible : Visibility.Collapsed;
+            CalendarSubbarHost.Visibility = showCalendar ? Visibility.Visible : Visibility.Collapsed;
+            UpdateStaging();
+            UpdateInspector();
+        }
+
+        private async void OnCalendarOrderSelected(object? sender, OrderRowItem order)
+        {
+            CancelCompletion();
+            _vm.IsDetailOpen = true;
+            await _vm.SelectOrderAndMarkSeenAsync(order, WorkCancellation);
+        }
+
+        private void ApplyDetailDrawerVisibility()
+        {
+            bool floating = _preferences.InspectorDockMode == UiPreferences.DockModeFloat;
+            Panel destination = floating ? FloatingPanes : DockedPanes;
+            if (DetailDrawer.Parent is Panel current && !ReferenceEquals(destination, current))
+            {
+                current.Children.Remove(DetailDrawer);
+                destination.Children.Add(DetailDrawer);
+            }
+            bool docked = _vm.IsDetailOpen && !floating;
+            DetailColumn.MinWidth = docked ? 260 : 0;
+            DetailColumn.Width = new GridLength(docked ? _vm.DetailWidth : 0);
+            DetailDrawer.Width = floating ? _vm.DetailWidth : double.NaN;
+            DetailDrawer.HorizontalAlignment = floating ? HorizontalAlignment.Right : HorizontalAlignment.Stretch;
+            DetailDrawer.Visibility = _vm.IsDetailOpen ? Visibility.Visible : Visibility.Collapsed;
+            DetailSplitter.Visibility = docked ? Visibility.Visible : Visibility.Collapsed;
+            if (!_vm.IsDetailOpen && WorkshopNavCalendar.IsChecked == true)
+            {
+                WorkshopCalendarView.ClearOrderSelection();
+            }
+        }
+
+        private void OnInspectorModeClick(object sender, RoutedEventArgs e)
+        {
+            if (sender is MenuItem { Tag: string mode })
+            {
+                _preferences = _configStore.UpdateColumnPreferences(prefs => prefs.InspectorDockMode = mode);
+                _vm.IsDetailOpen = true;
+                ApplyDetailDrawerVisibility();
+            }
+        }
+
+        private void OnInspectorToggleClick(object sender, RoutedEventArgs e)
+        {
+            CancelCompletion();
+            _vm.IsDetailOpen = !_vm.IsDetailOpen;
+        }
+
+        private void OnDetailSplitterDragCompleted(object sender, DragCompletedEventArgs e)
+        {
+            _vm.DetailWidth = Math.Max(260, Math.Min(DetailColumn.ActualWidth, Math.Min(560, ActualWidth * 0.45)));
+            _vm.PersistUiPreferences();
+            ApplyDetailDrawerVisibility();
+        }
+
+        private void OnDetailSplitterDoubleClick(object sender, MouseButtonEventArgs e)
+        {
+            _vm.DetailWidth = UiPreferences.DefaultDetailPanelWidth;
+            _vm.PersistUiPreferences();
+            ApplyDetailDrawerVisibility();
+            e.Handled = true;
+        }
+
+        private void OnWindowPreviewMouseDown(object sender, MouseButtonEventArgs e)
+        {
+            if (_vm.IsDetailOpen && _awaitingCompletion is null && ReferenceEquals(DetailDrawer.Parent, FloatingPanes) &&
+                e.OriginalSource is Visual source && !DetailDrawer.IsAncestorOf(source) && !SubbarHost.IsAncestorOf(source))
+            {
+                _vm.IsDetailOpen = false;
+            }
+        }
+
+        private void OnQuickSearchClick(object sender, RoutedEventArgs e) => FocusQuickSearch();
+
+        private void OnAccountMenuClick(object sender, RoutedEventArgs e)
+        {
+            if (sender is Button { ContextMenu: { } menu } button)
+            {
+                menu.PlacementTarget = button;
+                menu.Placement = PlacementMode.Bottom;
+                menu.IsOpen = true;
+            }
+        }
+
+        private void FocusQuickSearch()
+        {
+            if (WorkshopNavCalendar.IsChecked == true)
+            {
+                WorkshopCalendarView.FocusAgendaSearch();
             }
             else
             {
-                WorkshopCardGrid.Detach();
-                WorkshopCardGrid.Visibility = Visibility.Collapsed;
-                WorkshopOrdersGrid.Visibility = Visibility.Visible;
-                WorkshopOrdersGrid.ItemsSource = _vm.Orders;
-                ApplyTableSortDescription();
-                _filterController.RefreshView();
-                ScrollTableToOrderOrNext(anchorOrderId);
+                WorkshopQuickSearchBar.Focus();
             }
-            UpdateFilterStrip();
         }
 
-        private long? GetFirstVisibleTableOrderId()
+        private void OnWindowPreviewKeyDown(object sender, KeyEventArgs e)
         {
-            if (WorkshopOrdersGrid.Items.Count == 0)
+            if (e.Key == Key.F1)
             {
-                return null;
+                OnHelpClick(sender, e);
             }
-            return (WorkshopOrdersGrid.Items[0] as OrderRowItem)?.Id;
-        }
-
-        private void ScrollTableToOrderOrNext(long? anchorOrderId)
-        {
-            if (WorkshopOrdersGrid.Items.Count == 0)
+            else if (Keyboard.Modifiers == ModifierKeys.Control && e.Key == Key.B)
+            {
+                OnInspectorToggleClick(sender, e);
+            }
+            else if (Keyboard.Modifiers == ModifierKeys.Control && e.Key == Key.K)
+            {
+                FocusQuickSearch();
+            }
+            else if (e.Key == Key.Escape && _awaitingCompletion is not null)
+            {
+                CancelCompletion();
+            }
+            else if (e.Key == Key.Escape && _vm.IsDetailOpen && ReferenceEquals(DetailDrawer.Parent, FloatingPanes))
+            {
+                _vm.IsDetailOpen = false;
+            }
+            else if (e.Key == Key.Escape && e.OriginalSource is not TextBox)
+            {
+                WorkshopCardGrid.ClearSelection();
+            }
+            else
             {
                 return;
             }
-            if (anchorOrderId.HasValue)
-            {
-                foreach (object? item in WorkshopOrdersGrid.Items)
-                {
-                    if (item is OrderRowItem row && row.Id == anchorOrderId.Value)
-                    {
-                        WorkshopOrdersGrid.ScrollIntoView(row);
-                        return;
-                    }
-                }
-            }
-            WorkshopOrdersGrid.ScrollIntoView(WorkshopOrdersGrid.Items[0]);
-        }
-
-        private void ApplyTableSortDescription()
-        {
-            ICollectionView view = System.Windows.Data.CollectionViewSource.GetDefaultView(WorkshopOrdersGrid.ItemsSource);
-            if (view is null)
-            {
-                return;
-            }
-            DataGridColumn? sortedColumn = WorkshopOrdersGrid.Columns.FirstOrDefault(column =>
-                string.Equals(ColumnLayout.GetKey(column), _vm.SortColumnKey, StringComparison.Ordinal));
-            ListSortDirection direction = _vm.SortDescending ? ListSortDirection.Descending : ListSortDirection.Ascending;
-            using (view.DeferRefresh())
-            {
-                view.SortDescriptions.Clear();
-                if (sortedColumn is not null && !string.IsNullOrWhiteSpace(sortedColumn.SortMemberPath))
-                {
-                    view.SortDescriptions.Add(new SortDescription(sortedColumn.SortMemberPath, direction));
-                }
-            }
-            foreach (DataGridColumn column in WorkshopOrdersGrid.Columns)
-            {
-                column.SortDirection = ReferenceEquals(column, sortedColumn) ? direction : null;
-            }
-        }
-
-        private void OnWorkshopGridSorting(object sender, DataGridSortingEventArgs e)
-        {
-            ListSortDirection direction = e.Column.SortDirection == ListSortDirection.Ascending
-                ? ListSortDirection.Descending
-                : ListSortDirection.Ascending;
-            UpdateWorkshopSort(e.Column, direction);
-        }
-
-        private void UpdateWorkshopSort(DataGridColumn column, ListSortDirection? direction)
-        {
-            string key = ColumnLayout.GetKey(column);
-            if (string.IsNullOrWhiteSpace(key))
-            {
-                return;
-            }
-            _vm.SetSortCriteria(direction.HasValue ? key : null, direction == ListSortDirection.Descending);
-        }
-
-        private async void OnCardOrderSelected(object? sender, OrderRowItem row)
-        {
-            try
-            {
-                await _vm.SelectOrderAndMarkSeenAsync(row, WorkCancellation);
-            }
-            catch (Exception ex)
-            {
-                _configStore.LogError($"Workshop card selection error: {ex.Message}");
-            }
-        }
-
-        private async void OnCardOpenFileRequested(object? sender, OrderRowItem row)
-        {
-            try
-            {
-                await _vm.SelectOrderAndMarkSeenAsync(row, WorkCancellation);
-                await _vm.OpenSelectedFileAsync(WorkCancellation);
-            }
-            catch (Exception ex)
-            {
-                _configStore.LogError($"Workshop card open file error: {ex.Message}");
-            }
-        }
-
-        private async void OnCardCompleteRequested(object? sender, OrderRowItem row)
-        {
-            try
-            {
-                await _vm.SelectOrderAndMarkSeenAsync(row, WorkCancellation);
-                await _vm.CompleteSelectedOrderOneClickAsync(WorkCancellation);
-            }
-            catch (Exception ex)
-            {
-                _configStore.LogError($"Workshop card complete error: {ex.Message}");
-            }
+            e.Handled = true;
         }
 
         private void UpdateFilterStrip()
         {
-            int visibleCount = _vm.IsCardView
-                ? _vm.GetFilteredAndSortedOrders().Count
-                : _filterController.VisibleRowCount;
-            int totalCount = _vm.IsCardView
-                ? _vm.Orders.Count
-                : _filterController.TotalRowCount;
             WorkshopFilterStrip.UpdateState(
-                _vm.OrdersFilterEngine.BuildActiveChips(DesktopLocalizationProvider.Instance),
-                visibleCount,
-                totalCount,
-                hasMoreOrders: false,
-                _vm.OrdersFilterEngine.HasActiveFilters,
-                _vm.HiddenUrgentAlertCount,
-                hiddenCreatedOrderCode: null);
-        }
-
-        private void SyncQuickFilterChips()
-        {
-            string tag = _vm.QuickStatusFilter;
-            FilterAllToggle.IsChecked = string.IsNullOrEmpty(tag);
-            FilterPendingToggle.IsChecked = string.Equals(tag, "pending", StringComparison.Ordinal);
-            FilterAlertToggle.IsChecked = string.Equals(tag, "alert", StringComparison.Ordinal);
-            FilterDoneToggle.IsChecked = string.Equals(tag, "done", StringComparison.Ordinal);
+                _vm.OrdersFilterEngine.BuildActiveChips(_loc),
+                WorkshopCardGrid.Lanes.Sum(lane => lane.Count),
+                _vm.Orders.Count(row => WorkshopKanbanProjector.GetLane(row) is not null),
+                hasMoreOrders: false, _vm.OrdersFilterEngine.HasActiveFilters,
+                _vm.HiddenUrgentAlertCount, hiddenCreatedOrderCode: null);
         }
 
         private void OnStripChipRemoveRequested(object? sender, FilterChipSummary chip)
@@ -388,68 +716,33 @@ namespace PrintWork.Desktop.Views
             _vm.QuickSearchText = string.Empty;
             _vm.QuickStatusFilter = string.Empty;
             _vm.OrdersFilterEngine.ClearAllClientFilters();
-            SyncQuickFilterChips();
         }
 
         private void OnStripRevealAlertsRequested(object? sender, EventArgs e)
+            => _vm.RevealHiddenUrgentAlerts();
+
+        private void OnWindowClosed(object? sender, EventArgs e)
         {
-            _vm.RevealHiddenUrgentAlerts();
-            SyncQuickFilterChips();
-            if (_vm.SelectedOrder is not null)
-            {
-                WorkshopOrdersGrid.ScrollIntoView(_vm.SelectedOrder);
-            }
+            _isClosed = true;
+            CancelPendingWork();
+            _calendarVm.OrderSelected -= OnCalendarOrderSelected;
+            _vm.Orders.CollectionChanged -= OnOrdersCollectionChanged;
+            _vm.OrdersFilterEngine.FiltersChanged -= OnOrdersFilterChanged;
+            _vm.KanbanFileStatesChanged -= OnFileStatesChanged;
+            _vm.PropertyChanged -= OnViewModelPropertyChanged;
+            _vm.Detail.PropertyChanged -= OnDetailPropertyChanged;
+            _vm.UrgentAlertArrived -= OnUrgentAlertArrived;
+            WorkshopThumbPreview.DisposeResources();
+            _events.ConnectionStateChanged -= OnConnectionStateChanged;
+            _routes.ActiveTransportChanged -= OnActiveTransportChanged;
+            _events.EventReceived -= OnServerEventReceived;
+            _events.FallbackPollRequested -= OnFallbackPollRequested;
+            _events.DeploymentMismatch -= OnDeploymentMismatch;
+            _events.NetworkZoneRejected -= OnNetworkZoneRejected;
+            ThemeManager.ThemeChanged -= OnThemeChanged;
         }
 
-        private void OnQuickFilterChipClick(object sender, RoutedEventArgs e)
-        {
-            string tag = (sender as FrameworkElement)?.Tag as string ?? string.Empty;
-            _vm.QuickStatusFilter = tag;
-            SyncQuickFilterChips();
-        }
-
-        private void ApplyDetailDrawerVisibility()
-        {
-            if (_vm.IsDetailOpen)
-            {
-                DetailColumn.Width = new GridLength(_vm.DetailWidth);
-                DetailColumn.MinWidth = 260;
-                DetailSplitter.Visibility = Visibility.Visible;
-                DetailDrawer.Visibility = Visibility.Visible;
-            }
-            else
-            {
-                DetailColumn.MinWidth = 0;
-                DetailColumn.Width = new GridLength(0);
-                DetailSplitter.Visibility = Visibility.Collapsed;
-                DetailDrawer.Visibility = Visibility.Collapsed;
-            }
-        }
-
-        private void OnDetailSplitterDragCompleted(object sender, DragCompletedEventArgs e)
-        {
-            if (_vm.IsDetailOpen && DetailColumn.ActualWidth >= 260)
-            {
-                double maxAllowed = ActualWidth > 0 ? Math.Min(560, Math.Max(260, ActualWidth * 0.45)) : 560;
-                double clamped = Math.Max(260, Math.Min(maxAllowed, DetailColumn.ActualWidth));
-                DetailColumn.Width = new GridLength(clamped);
-                _vm.DetailWidth = clamped;
-                _vm.PersistUiPreferences();
-            }
-        }
-
-        private void OnDetailSplitterDoubleClick(object sender, System.Windows.Input.MouseButtonEventArgs e)
-        {
-            if (_vm.IsDetailOpen)
-            {
-                const double defaultWidth = 355;
-                DetailColumn.Width = new GridLength(defaultWidth);
-                _vm.DetailWidth = defaultWidth;
-                _vm.PersistUiPreferences();
-                e.Handled = true;
-            }
-        }
-
+        // Existing connection and account actions.
         private void OnUrgentAlertArrived(object? sender, string message)
         {
             if (_isClosed)
@@ -565,36 +858,6 @@ namespace PrintWork.Desktop.Views
             }));
         }
 
-        private async void OnOrderSelectionChanged(object sender, SelectionChangedEventArgs e)
-        {
-            if (_suppressSelectionChanged || _stagingRowByMouse || _isClosed)
-            {
-                return;
-            }
-            if (WorkshopOrdersGrid.SelectedItem is null &&
-                e.AddedItems.Count == 0 &&
-                e.RemovedItems.Count > 0 &&
-                _vm.SelectedOrder is not null &&
-                e.RemovedItems[0] is OrderRowItem removed &&
-                !_vm.Orders.Contains(removed))
-            {
-                return;
-            }
-            _suppressSelectionChanged = true;
-            try
-            {
-                await _vm.SelectOrderAndMarkSeenAsync(WorkshopOrdersGrid.SelectedItem as OrderRowItem, WorkCancellation);
-            }
-            catch (Exception ex)
-            {
-                _configStore.LogWarning($"Workshop order selection error: {ex.Message}");
-            }
-            finally
-            {
-                _suppressSelectionChanged = false;
-            }
-        }
-
         private async void OnOpenFileClick(object sender, RoutedEventArgs e)
         {
             try
@@ -605,11 +868,6 @@ namespace PrintWork.Desktop.Views
             {
                 _configStore.LogWarning($"Open selected file error: {ex.Message}");
             }
-        }
-
-        private async void OnCompleteOneClick(object sender, RoutedEventArgs e)
-        {
-            await _vm.CompleteSelectedOrderOneClickAsync(WorkCancellation);
         }
 
         private async void OnRefreshClick(object sender, RoutedEventArgs e)
@@ -624,23 +882,6 @@ namespace PrintWork.Desktop.Views
 
         private void OnHelpClick(object sender, RoutedEventArgs e)
             => _app.OpenHelpWindow(this, "workshop", "operator");
-
-        private void OnWindowPreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
-        {
-            if (e.Key == System.Windows.Input.Key.F1)
-            {
-                e.Handled = true;
-                _app.OpenHelpWindow(this, "workshop", "operator");
-            }
-        }
-
-        private void OnWorkshopColumnsClick(object sender, RoutedEventArgs e)
-        {
-            if (sender is FrameworkElement anchor)
-            {
-                DataGridColumnPersistence.OpenColumnPicker(WorkshopOrdersGrid, anchor);
-            }
-        }
 
         private void SyncThemePills(ThemeMode requestedMode)
         {
@@ -684,39 +925,6 @@ namespace PrintWork.Desktop.Views
             ThemeManager.ApplyTheme(next);
         }
 
-        private void ScheduleCalendarSync()
-        {
-            if (_calendarSyncPending || _isClosed)
-            {
-                return;
-            }
-            _calendarSyncPending = true;
-            _ = Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, new Action(() =>
-            {
-                _calendarSyncPending = false;
-                if (!_isClosed)
-                {
-                    _calendarVm.UpdateOrders(_vm.Orders);
-                }
-            }));
-        }
-
-        private void OnWorkshopNavClick(object sender, RoutedEventArgs e)
-        {
-            bool showCalendar = WorkshopNavCalendar.IsChecked == true;
-            WorkshopMainContent.Visibility = showCalendar ? Visibility.Collapsed : Visibility.Visible;
-            WorkshopCalendarView.Visibility = showCalendar ? Visibility.Visible : Visibility.Collapsed;
-        }
-
-        private void OnCalendarOrderSelected(object? sender, OrderRowItem order)
-        {
-            _ = _vm.SelectOrderAndMarkSeenAsync(order, WorkCancellation);
-            _vm.IsDetailOpen = true;
-            WorkshopNavKanban.IsChecked = true;
-            WorkshopMainContent.Visibility = Visibility.Visible;
-            WorkshopCalendarView.Visibility = Visibility.Collapsed;
-        }
-
         private async void OnLogoutClick(object sender, RoutedEventArgs e)
         {
             if (_vm.HasPendingSyncForLogout || _vm.IsWaitingWorkshopRoute)
@@ -739,187 +947,6 @@ namespace PrintWork.Desktop.Views
                 }
             }
             await _onLogout();
-        }
-
-        private void OnWindowClosed(object? sender, EventArgs e)
-        {
-            _isClosed = true;
-            CancelPendingWork();
-            WorkshopCardGrid.Detach();
-            WorkshopCardGrid.OrderSelected -= OnCardOrderSelected;
-            WorkshopCardGrid.OpenFileRequested -= OnCardOpenFileRequested;
-            WorkshopCardGrid.CompleteRequested -= OnCardCompleteRequested;
-            WorkshopCardGrid.CardStageToggled -= OnCardStageToggled;
-            _vm.OrdersFilterEngine.FiltersChanged -= OnOrdersFilterChanged;
-            _vm.Orders.CollectionChanged -= OnOrdersCollectionChanged;
-            _filterController.ViewFiltered -= OnViewFiltered;
-            _filterController.Dispose();
-            WorkshopFilterStrip.ChipRemoveRequested -= OnStripChipRemoveRequested;
-            WorkshopFilterStrip.ClearAllRequested -= OnStripClearAllRequested;
-            WorkshopFilterStrip.RevealAlertsRequested -= OnStripRevealAlertsRequested;
-            _gridPersistence.Dispose();
-            Loaded -= OnWindowLoaded;
-            Closed -= OnWindowClosed;
-            _vm.PropertyChanged -= OnViewModelPropertyChanged;
-            _vm.Detail.PropertyChanged -= OnDetailPropertyChanged;
-            _vm.UrgentAlertArrived -= OnUrgentAlertArrived;
-            WorkshopThumbPreview.DisposeResources();
-            _events.ConnectionStateChanged -= OnConnectionStateChanged;
-            _routes.ActiveTransportChanged -= OnActiveTransportChanged;
-            _events.EventReceived -= OnServerEventReceived;
-            _events.FallbackPollRequested -= OnFallbackPollRequested;
-            _events.DeploymentMismatch -= OnDeploymentMismatch;
-            _events.NetworkZoneRejected -= OnNetworkZoneRejected;
-            ThemeManager.ThemeChanged -= OnThemeChanged;
-        }
-
-        private void UpdateWorkshopBatchSummary()
-        {
-            ILocalizationProvider loc = DesktopLocalizationProvider.Instance;
-            string text = loc.Format(LocalizationKeys.BatchSelectedCountFormat, _vm.StagedCount);
-            if (_vm.HiddenStagedCount > 0)
-            {
-                text += " · " + loc.Format(LocalizationKeys.BatchHiddenCountFormat, _vm.HiddenStagedCount);
-            }
-            WorkshopStagedSummaryText.Text = text;
-        }
-
-        private void OnCardStageToggled(object? sender, OrderRowItem row)
-        {
-            _vm.ToggleStageOrder(row);
-        }
-
-        private void OnWorkshopSelectAllClick(object sender, RoutedEventArgs e)
-        {
-            if (sender is CheckBox cb && cb.IsChecked == true)
-            {
-                _vm.StageAllVisibleOrders();
-            }
-            else
-            {
-                _vm.ClearStagedSelections();
-            }
-        }
-
-        private void OnWorkshopRowStageMouseDown(object sender, System.Windows.Input.MouseButtonEventArgs e)
-        {
-            // DataGridCell handles mouse-down even after its child marks it handled.
-            object? selected = WorkshopOrdersGrid.SelectedItem;
-            _stagingRowByMouse = true;
-            e.Handled = true;
-            OnWorkshopRowStageClick(sender, e);
-            Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Input, new Action(() =>
-            {
-                WorkshopOrdersGrid.SelectedItem = selected;
-                _stagingRowByMouse = false;
-            }));
-        }
-
-        private void OnWorkshopRowStageClick(object sender, RoutedEventArgs e)
-        {
-            if ((sender as FrameworkElement)?.DataContext is OrderRowItem row)
-            {
-                _vm.ToggleStageOrder(row);
-            }
-        }
-
-        private void OnWorkshopBatchClearClick(object sender, RoutedEventArgs e)
-        {
-            _vm.ClearStagedSelections();
-        }
-
-        private void OnWorkshopBatchCopySmbClick(object sender, RoutedEventArgs e)
-        {
-            if (!_vm.HasStagedSelections)
-            {
-                return;
-            }
-            List<string> paths = _vm.BuildSelectedSmbPaths();
-            if (paths.Count > 0)
-            {
-                Clipboard.SetText(string.Join(Environment.NewLine, paths));
-            }
-            ILocalizationProvider loc = DesktopLocalizationProvider.Instance;
-            MessageBox.Show(
-                this,
-                loc.Format(LocalizationKeys.MsgBatchSmbCopiedFormat, paths.Count),
-                loc.Get(LocalizationKeys.BatchCopySmb),
-                MessageBoxButton.OK,
-                MessageBoxImage.Information);
-        }
-
-        private async void OnWorkshopBatchCompleteClick(object sender, RoutedEventArgs e)
-        {
-            if (!_vm.HasStagedSelections || _preparingBatchCompletion || _vm.IsSubmittingBatch)
-            {
-                return;
-            }
-            _preparingBatchCompletion = true;
-            try
-            {
-                await ConfirmAndCompleteWorkshopBatchAsync();
-            }
-            catch (OperationCanceledException) when (WorkCancellation.IsCancellationRequested)
-            {
-            }
-            finally
-            {
-                _preparingBatchCompletion = false;
-            }
-        }
-
-        private async Task ConfirmAndCompleteWorkshopBatchAsync()
-        {
-            List<OrderRowItem> staged = _vm.GetBatchCompletionRows();
-            StagedOrderSnapshot[] snapshots = _vm.StagedSnapshots.ToArray();
-            IReadOnlyDictionary<long, string> fileStates = await _vm.GetBatchFileStatesAsync(staged, WorkCancellation);
-            if (_isClosed)
-            {
-                return;
-            }
-            ILocalizationProvider loc = DesktopLocalizationProvider.Instance;
-            var dlg = new BatchConfirmDialog(
-                BatchDialogMode.Complete,
-                loc.Get(LocalizationKeys.BatchWorkshopComplete),
-                staged,
-                requireReason: false,
-                Array.Empty<PrinterRecord>(),
-                Array.Empty<SimpleCatalogRecord>(),
-                Array.Empty<SimpleCatalogRecord>(),
-                Array.Empty<RecentPerformerEntry>(),
-                snapshots,
-                row => !_vm.OrdersFilterEngine.Matches(row),
-                fileStates,
-                unavailableCount: snapshots.Length - staged.Count)
-            {
-                Owner = this,
-            };
-            if (dlg.ShowDialog() == true && dlg.Result is not null)
-            {
-                BatchActionReport report = await _vm.BatchCompleteStagedOrdersAsync(
-                    dlg.Result.ConfirmedSnapshots,
-                    dlg.Result.ReasonCode,
-                    dlg.Result.ReasonText,
-                    WorkCancellation);
-                if (!_isClosed && (report.Succeeded.Count > 0 || report.Failed.Count > 0 || report.UnprocessedIds.Count > 0))
-                {
-                    string msg = loc.Format(LocalizationKeys.MsgBatchSummaryFormat, report.Succeeded.Count, report.Failed.Count);
-                    if (report.Failed.Count > 0)
-                    {
-                        msg += Environment.NewLine + string.Join(Environment.NewLine, report.Failed.Take(5).Select(f => $"#{f.Id}: {f.Message ?? f.Code}"));
-                    }
-                    if (report.UnprocessedIds.Count > 0)
-                    {
-                        msg += Environment.NewLine + loc.Format(LocalizationKeys.MsgBatchUnprocessedFormat, report.UnprocessedIds.Count);
-                    }
-                    MessageBox.Show(
-                        this,
-                        msg,
-                        loc.Get(LocalizationKeys.BatchWorkshopComplete),
-                        MessageBoxButton.OK,
-                        report.Failed.Count > 0 ? MessageBoxImage.Warning : MessageBoxImage.Information);
-                }
-            }
         }
     }
 }

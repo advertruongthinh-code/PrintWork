@@ -10,6 +10,9 @@ namespace PrintWork.Desktop.Views.Tabs
     public partial class DeliveryCalendarView : UserControl
     {
         private DeliveryCalendarViewModel? _vm;
+        private Func<OrderRowItem, bool>? _canSelectOrder;
+        private ListBox? _selectedOrderList;
+        private bool _restoringSelection;
 
         public DeliveryCalendarView()
         {
@@ -17,10 +20,30 @@ namespace PrintWork.Desktop.Views.Tabs
             BuildMonthPickerButtons();
         }
 
-        public void BindViewModel(DeliveryCalendarViewModel viewModel)
+        public void BindViewModel(DeliveryCalendarViewModel viewModel, Func<OrderRowItem, bool>? canSelectOrder = null)
         {
             _vm = viewModel;
+            _canSelectOrder = canSelectOrder;
             DataContext = viewModel;
+        }
+
+        internal void MoveToolbarTo(Panel host)
+        {
+            if (CalendarSubbar.Parent is DockPanel original)
+            {
+                CalendarSubbar.DataContext = DataContext;
+                NameScope.SetNameScope(CalendarSubbar, NameScope.GetNameScope(this));
+                original.Children.Remove(CalendarSubbar);
+                host.Children.Add(CalendarSubbar);
+            }
+        }
+
+        internal void FocusAgendaSearch() => AgendaSearch.Focus();
+
+        internal void ClearOrderSelection()
+        {
+            _selectedOrderList?.UnselectAll();
+            _selectedOrderList = null;
         }
 
         private void BuildMonthPickerButtons()
@@ -51,6 +74,14 @@ namespace PrintWork.Desktop.Views.Tabs
 
         private void OnTodayClick(object sender, RoutedEventArgs e)
             => _vm?.GoToday();
+
+        private void OnCalendarModeClick(object sender, RoutedEventArgs e)
+        {
+            if (_vm is not null)
+            {
+                _vm.IsWeekMode = ReferenceEquals(sender, CalendarWeekMode);
+            }
+        }
 
         private void OnPrevPeriodClick(object sender, RoutedEventArgs e)
             => _vm?.PreviousPeriod();
@@ -112,20 +143,34 @@ namespace PrintWork.Desktop.Views.Tabs
         private void OnClearPrinterFilterClick(object sender, RoutedEventArgs e)
             => _vm?.ClearPrinterFilter();
 
-        private void OnAgendaSelectionChanged(object sender, SelectionChangedEventArgs e)
+        private void OnCalendarSelectionChanged(object sender, SelectionChangedEventArgs e)
         {
-            if (_vm is not null && AgendaListBox.SelectedItem is DeliveryCalendarAgendaItem item)
+            if (_restoringSelection || _vm is null ||
+                sender is not ListBox { IsVisible: true, SelectedItem: DeliveryCalendarAgendaItem item } list)
             {
-                _vm.SelectOrder(item.Order);
+                return;
             }
-        }
 
-        private void OnWeekItemSelectionChanged(object sender, SelectionChangedEventArgs e)
-        {
-            if (_vm is not null && sender is ListBox lb && lb.SelectedItem is DeliveryCalendarAgendaItem item)
+            if (_canSelectOrder?.Invoke(item.Order) == false)
             {
-                _vm.SelectOrder(item.Order);
+                _restoringSelection = true;
+                try
+                {
+                    list.SelectedItem = e.RemovedItems.Count > 0 ? e.RemovedItems[0] : null;
+                }
+                finally
+                {
+                    _restoringSelection = false;
+                }
+                return;
             }
+
+            if (!ReferenceEquals(_selectedOrderList, list))
+            {
+                ClearOrderSelection();
+                _selectedOrderList = list;
+            }
+            _vm.SelectOrder(item.Order);
         }
     }
 }

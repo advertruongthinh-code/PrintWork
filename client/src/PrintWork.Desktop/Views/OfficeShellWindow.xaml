@@ -86,13 +86,10 @@
                             </Border>
                         </StackPanel>
                     </TabItem.Header>
-                    <tabs:OrdersWorkspaceView x:Name="OrdersTabView" />
                 </TabItem>
                 <TabItem Style="{StaticResource SubTabItemStyle}"
                          Header="{res:Loc Key=Tab_Calendar}"
-                         AutomationProperties.Name="{res:Loc Key=Tab_Calendar}">
-                    <tabs:DeliveryCalendarView x:Name="CalendarTabView" />
-                </TabItem>
+                         AutomationProperties.Name="{res:Loc Key=Tab_Calendar}" />
                 <TabItem Style="{StaticResource SubTabItemStyle}"
                          AutomationProperties.Name="{res:Loc Key=Tab_Reports}">
                     <TabItem.Header>
@@ -111,6 +108,8 @@
                     <tabs:AdminWorkspaceView x:Name="AdminTabView" />
                 </TabItem>
             </TabControl>
+
+            <tabs:OrdersWorkspaceView x:Name="OrdersTabView" Margin="0,45,0,0" />
 
             <Grid Height="45" Margin="12,0,0,0" HorizontalAlignment="Left" VerticalAlignment="Top" IsHitTestVisible="False">
                 <TextBlock VerticalAlignment="Center" FontSize="19" FontWeight="Bold"><Run Text="Print" Foreground="{DynamicResource WordmarkPrimaryBrush}" /><Run Text="Work" Foreground="{DynamicResource WordmarkAccentBrush}" /></TextBlock>

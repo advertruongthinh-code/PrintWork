@@ -162,6 +162,8 @@ namespace PrintWork.Core.ViewModels
                 ? _loc.Get(LocalizationKeys.StatusDraft)
                 : $"V{_detail.Order.FileVersion}");
 
+        public string InlineFileVersion => !IsDraft && CurrentFileVersion > 0 ? $" v{CurrentFileVersion}" : string.Empty;
+
         public string FilePublishedAtText => _detail is null
             ? "-"
             : LocalizationKeys.FormatVietnamTime(_detail.Order.FilePublishedAt);
@@ -873,6 +875,7 @@ namespace PrintWork.Core.ViewModels
             OnPropertyChanged(nameof(StatusBadgeText));
             OnPropertyChanged(nameof(StatusTone));
             OnPropertyChanged(nameof(FileVersionBadgeText));
+            OnPropertyChanged(nameof(InlineFileVersion));
             OnPropertyChanged(nameof(FilePublishedAtText));
             OnPropertyChanged(nameof(NasStatusSummaryText));
             OnPropertyChanged(nameof(Ds923Text));

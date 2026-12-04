@@ -16,6 +16,9 @@ namespace PrintWork.Desktop.Controls
     {
         public const int DetailDecodePixelWidth = 320;
 
+        public static readonly DependencyProperty PreviewOnlyProperty = DependencyProperty.Register(
+            nameof(PreviewOnly), typeof(bool), typeof(DetailThumbnailPreview), new PropertyMetadata(false));
+
         private ThumbnailFetchScheduler? _scheduler;
         private WpfThumbnailImageCache? _imageCache;
         private Func<Task>? _onKeyChanged;
@@ -27,6 +30,12 @@ namespace PrintWork.Desktop.Controls
         public DetailThumbnailPreview()
         {
             InitializeComponent();
+        }
+
+        public bool PreviewOnly
+        {
+            get => (bool)GetValue(PreviewOnlyProperty);
+            set => SetValue(PreviewOnlyProperty, value);
         }
 
         public event RoutedEventHandler? OpenFileRequested;

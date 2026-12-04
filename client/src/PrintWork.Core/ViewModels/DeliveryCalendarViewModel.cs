@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using CommunityToolkit.Mvvm.ComponentModel;
+using PrintWork.Core.Contracts;
 using PrintWork.Core.Services;
 
 namespace PrintWork.Core.ViewModels
@@ -10,6 +11,8 @@ namespace PrintWork.Core.ViewModels
     public sealed class DeliveryCalendarViewModel : ObservableObject
     {
         private IReadOnlyList<OrderRowItem> _sourceOrders = Array.Empty<OrderRowItem>();
+        private readonly ILocalizationProvider? _workshopLocalization;
+        private readonly Func<IReadOnlyList<string>>? _getActivePrinters;
         private DateTime? _nowUtcOverride;
         private int _currentYear;
         private int _currentMonth;
@@ -27,8 +30,11 @@ namespace PrintWork.Core.ViewModels
         private IReadOnlyList<DeliveryCalendarAgendaItem> _agendaItems = Array.Empty<DeliveryCalendarAgendaItem>();
         private IReadOnlyList<DeliveryCalendarWeekColumn> _weekColumns = Array.Empty<DeliveryCalendarWeekColumn>();
 
-        public DeliveryCalendarViewModel(DateTime? initialTodayVn = null)
+        public DeliveryCalendarViewModel(DateTime? initialTodayVn = null, ILocalizationProvider? workshopLocalization = null,
+            Func<IReadOnlyList<string>>? getActivePrinters = null)
         {
+            _workshopLocalization = workshopLocalization;
+            _getActivePrinters = getActivePrinters;
             DateTime today = (initialTodayVn ?? DeliveryCalendarProjector.GetVnToday()).Date;
             _currentYear = today.Year;
             _currentMonth = today.Month;
@@ -151,6 +157,7 @@ namespace PrintWork.Core.ViewModels
                 string next = string.IsNullOrWhiteSpace(value) ? "m2" : value;
                 if (SetProperty(ref _displayAreaUnit, next))
                 {
+                    OnPropertyChanged(nameof(PrinterSummaryTitle));
                     RefreshProjections();
                 }
             }
@@ -161,6 +168,9 @@ namespace PrintWork.Core.ViewModels
             get => _selectedOrder;
             private set => SetProperty(ref _selectedOrder, value);
         }
+
+        public string? PrinterSummaryTitle => _workshopLocalization?.Format(
+            LocalizationKeys.CalendarByPrinterRemaining, DisplayAreaUnit == "cm2" ? "cm\u00B2" : "m\u00B2");
 
         public IReadOnlyList<DeliveryCalendarDayCell> MonthCells
         {
@@ -340,7 +350,9 @@ namespace PrintWork.Core.ViewModels
                 _sourceOrders,
                 SelectedStatusFilter,
                 SelectedPrinterFilter,
-                DisplayAreaUnit);
+                DisplayAreaUnit,
+                _workshopLocalization,
+                _getActivePrinters?.Invoke());
 
             RefreshAgendaAndWeek();
         }

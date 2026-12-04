@@ -3,7 +3,11 @@ using System.Globalization;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
+using PrintWork.Core.Contracts;
 using PrintWork.Core.Filtering;
+using PrintWork.Core.Services;
+using PrintWork.Desktop.Resources;
 
 namespace PrintWork.Desktop.Controls
 {
@@ -68,6 +72,9 @@ namespace PrintWork.Desktop.Controls
                 MinuteInput.IsEnabled = local.HasValue;
                 PeriodInput.IsEnabled = local.HasValue;
                 ClearButton.IsEnabled = SelectedEpochSeconds.HasValue;
+                DeliveryDisplay.Text = local.HasValue
+                    ? ClientXlsxExporter.FormatExpectedDelivery12h(SelectedEpochSeconds)
+                    : DesktopLocalizationProvider.Instance.Get(LocalizationKeys.DeliveryPickerUnscheduled);
             }
             finally
             {
@@ -109,6 +116,37 @@ namespace PrintWork.Desktop.Controls
         {
             DateInput.Focus();
             SetCurrentValue(SelectedEpochSecondsProperty, null);
+        }
+
+        private void OnEditorClick(object sender, RoutedEventArgs e)
+        {
+            DeliveryEditor.IsOpen = true;
+        }
+
+        private void OnEditorOpened(object? sender, EventArgs e)
+        {
+            DateInput.Focus();
+        }
+
+        private void OnEditorPreviewKeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.Key != Key.Escape || DateInput.IsDropDownOpen ||
+                HourInput.IsDropDownOpen || MinuteInput.IsDropDownOpen || PeriodInput.IsDropDownOpen)
+            {
+                return;
+            }
+
+            DeliveryEditor.IsOpen = false;
+            DeliveryEditorButton.Focus();
+            e.Handled = true;
+        }
+
+        private void CloseEditorWhenUnavailable(object sender, DependencyPropertyChangedEventArgs e)
+        {
+            if ((!IsEnabled || !IsVisible) && DeliveryEditor is not null)
+            {
+                DeliveryEditor.IsOpen = false;
+            }
         }
     }
 }

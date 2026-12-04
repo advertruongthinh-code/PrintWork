@@ -98,7 +98,7 @@ namespace PrintWork.Core.Services
         public DropzoneViewMode DropzoneViewMode { get; set; } = DropzoneViewMode.Details;
         public bool FiltersPanelOpen { get; set; }
         public bool DetailPanelOpen { get; set; } = true;
-        public double DetailPanelWidth { get; set; } = 355.0;
+        public double DetailPanelWidth { get; set; } = DefaultDetailPanelWidth;
         public double AdminPrintersPanelWidth { get; set; } = 340.0;
         public double ReportsSnapshotsRowHeight { get; set; } = 106.0;
         public Dictionary<string, double> ColumnWidths { get; set; } = new();
@@ -113,10 +113,11 @@ namespace PrintWork.Core.Services
 
         public const string DockModeDocked = "docked";
         public const string DockModeFloat = "float";
+        public const double DefaultDetailPanelWidth = 364.0;
         public const string DefaultDimUnit = "mm";
         public const string DefaultAreaUnit = "m2";
         public const string DefaultKanbanGroupBy = "none";
-        public const string DefaultKanbanSortBy = "delivery_at";
+        public const string DefaultKanbanSortBy = "updated_at";
         public const string SortAscending = "asc";
         public const string SortDescending = "desc";
 
@@ -148,7 +149,7 @@ namespace PrintWork.Core.Services
         public string KanbanSortBy { get; set; } = DefaultKanbanSortBy;
 
         [JsonPropertyName("kanban_sort_direction")]
-        public string KanbanSortDirection { get; set; } = SortAscending;
+        public string KanbanSortDirection { get; set; } = SortDescending;
     }
 
     public sealed class UserEndpointEntry
@@ -465,7 +466,7 @@ namespace PrintWork.Core.Services
         {
             prefs.ThemeMode = ThemePolicy.NormalizeThemeMode(prefs.ThemeMode, _osVersion);
             prefs.DropzonePanelWidth = ClampWidth(prefs.DropzonePanelWidth, 160.0, 180.0, 600.0, 260.0);
-            prefs.DetailPanelWidth = ClampWidth(prefs.DetailPanelWidth, 240.0, 260.0, 800.0, 360.0);
+            prefs.DetailPanelWidth = ClampWidth(prefs.DetailPanelWidth, 240.0, 260.0, 800.0, UiPreferences.DefaultDetailPanelWidth);
             prefs.AdminPrintersPanelWidth = ClampWidth(prefs.AdminPrintersPanelWidth, 200.0, 260.0, 560.0, 340.0);
             prefs.ReportsSnapshotsRowHeight = ClampWidth(prefs.ReportsSnapshotsRowHeight, 60.0, 80.0, 420.0, 106.0);
             prefs.ColumnWidths ??= new Dictionary<string, double>();
@@ -476,7 +477,7 @@ namespace PrintWork.Core.Services
             prefs.DropzoneDockMode = NormalizeChoice(prefs.DropzoneDockMode, UiPreferences.DockModeDocked, UiPreferences.DockModeDocked, UiPreferences.DockModeFloat);
             prefs.DisplayDimUnit = NormalizeChoice(prefs.DisplayDimUnit, UiPreferences.DefaultDimUnit, "mm", "cm", "m");
             prefs.DisplayAreaUnit = NormalizeChoice(prefs.DisplayAreaUnit, UiPreferences.DefaultAreaUnit, "m2", "cm2");
-            prefs.KanbanSortDirection = NormalizeChoice(prefs.KanbanSortDirection, UiPreferences.SortAscending, UiPreferences.SortAscending, UiPreferences.SortDescending);
+            prefs.KanbanSortDirection = NormalizeChoice(prefs.KanbanSortDirection, UiPreferences.SortDescending, UiPreferences.SortAscending, UiPreferences.SortDescending);
             prefs.KanbanGroupBy = NormalizeToken(prefs.KanbanGroupBy, UiPreferences.DefaultKanbanGroupBy);
             prefs.KanbanSortBy = NormalizeToken(prefs.KanbanSortBy, UiPreferences.DefaultKanbanSortBy);
             prefs.KanbanPinnedOrderIds = NormalizeIdList(prefs.KanbanPinnedOrderIds, 200);

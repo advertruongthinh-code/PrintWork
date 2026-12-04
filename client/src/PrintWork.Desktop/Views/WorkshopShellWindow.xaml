@@ -5,685 +5,409 @@
         xmlns:hc="https://handyorg.github.io/handycontrol"
         xmlns:controls="clr-namespace:PrintWork.Desktop.Controls"
         xmlns:tabs="clr-namespace:PrintWork.Desktop.Views.Tabs"
-        xmlns:views="clr-namespace:PrintWork.Desktop.Views"
         xmlns:res="clr-namespace:PrintWork.Desktop.Resources"
         Style="{StaticResource PrintWorkWindowStyle}"
         Title="{Binding HeaderTitle}"
         Icon="/PrintWork.Desktop;component/Assets/printwork.ico"
-        Width="1260"
-        Height="720"
-        MinWidth="860"
-        MinHeight="560"
+        Width="1260" Height="820" MinWidth="1024" MinHeight="640"
         WindowStartupLocation="CenterScreen"
-        PreviewKeyDown="OnWindowPreviewKeyDown">
+        PreviewKeyDown="OnWindowPreviewKeyDown" PreviewMouseDown="OnWindowPreviewMouseDown">
+    <Window.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="/PrintWork.Desktop;component/Controls/OrderInspectorView.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+            <Style x:Key="WorkshopTopIcon" TargetType="Button" BasedOn="{StaticResource IconButton}">
+                <Setter Property="Width" Value="28" />
+                <Setter Property="Height" Value="28" />
+                <Setter Property="MinHeight" Value="28" />
+            </Style>
+            <Style x:Key="ReadOnlyLabel" TargetType="TextBlock">
+                <Setter Property="FontSize" Value="12" />
+                <Setter Property="Foreground" Value="{DynamicResource InkMutedBrush}" />
+                <Setter Property="VerticalAlignment" Value="Center" />
+            </Style>
+            <Style x:Key="ReadOnlyValue" TargetType="TextBlock">
+                <Setter Property="FontSize" Value="12.5" />
+                <Setter Property="VerticalAlignment" Value="Center" />
+                <Setter Property="TextWrapping" Value="Wrap" />
+            </Style>
+            <Style x:Key="InspectorRule" TargetType="Border">
+                <Setter Property="Height" Value="1" />
+                <Setter Property="Background" Value="{DynamicResource HairlineBorderBrush}" />
+                <Setter Property="Margin" Value="0,8" />
+            </Style>
+            <Style x:Key="InspectorPropertyRow" TargetType="DockPanel">
+                <Setter Property="MinHeight" Value="30" />
+                <Setter Property="Margin" Value="0,0,0,6" />
+            </Style>
+        </ResourceDictionary>
+    </Window.Resources>
+
     <DockPanel>
-        <!-- Slim Top Header Bar (Icon-First Controls) -->
-        <Border DockPanel.Dock="Top"
-                Background="{DynamicResource ReceiptSurfaceBrush}"
-                BorderBrush="{DynamicResource RuleBorderBrush}"
-                BorderThickness="0,0,0,1"
-                Padding="12,6">
+        <Border DockPanel.Dock="Top" Height="45" Background="{DynamicResource PaperBgBrush}"
+                BorderBrush="{DynamicResource HairlineBorderBrush}" BorderThickness="0,0,0,1" Padding="12,0">
             <DockPanel>
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                    <Border Background="{DynamicResource StubSurfaceBrush}"
-                            BorderBrush="{DynamicResource RuleBorderBrush}"
-                            BorderThickness="1"
-                            CornerRadius="12"
-                            Padding="9,3"
-                            Margin="0,0,8,0">
-                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                            <Ellipse Width="7" Height="7" Fill="{DynamicResource StampOkBrush}" Margin="0,0,6,0" VerticalAlignment="Center" />
-                            <TextBlock Text="{Binding ConnectionBadgeText}" FontSize="11.5" Foreground="{DynamicResource InkPrimaryBrush}" VerticalAlignment="Center" />
-                            <TextBlock x:Name="RouteBadge" FontSize="11.5" Foreground="{DynamicResource InkMutedBrush}"
-                                       Margin="8,0,0,0" VerticalAlignment="Center" />
+                    <Button Width="86" Height="30" Margin="0,0,8,0" Padding="10,0" Click="OnQuickSearchClick"
+                            AutomationProperties.Name="{res:Loc Key=Filter_QuickSearchShort}">
+                        <StackPanel Orientation="Horizontal">
+                            <iconPacks:PackIconLucide Kind="Search" Width="12" Height="12" Margin="0,0,6,0" VerticalAlignment="Center" />
+                            <TextBlock Text="Ctrl+K" FontSize="11.5" FontWeight="SemiBold" />
+                        </StackPanel>
+                    </Button>
+                    <Button Width="158" Height="30" Margin="0,0,8,0" Padding="11,0" HorizontalContentAlignment="Stretch"
+                            Click="OnAccountMenuClick" ToolTip="{Binding CurrentActor.DisplayName}"
+                            AutomationProperties.Name="{Binding RoleLabel}">
+                        <DockPanel Width="134">
+                            <iconPacks:PackIconLucide DockPanel.Dock="Right" Kind="ChevronDown" Width="10" Height="10" VerticalAlignment="Center" />
+                            <TextBlock Text="{Binding RoleLabel}" VerticalAlignment="Center" FontSize="12.5" FontWeight="SemiBold" />
+                        </DockPanel>
+                        <Button.ContextMenu>
+                            <ContextMenu>
+                                <MenuItem Header="{res:Loc Key=Btn_Refresh}" Click="OnRefreshClick" />
+                                <MenuItem Header="{res:Loc Key=Help_ButtonTooltip}" Click="OnHelpClick" />
+                                <MenuItem Header="{res:Loc Key=Btn_Settings}" Click="OnSettingsClick" />
+                                <Separator />
+                                <MenuItem Header="{res:Loc Key=Btn_Logout}" Click="OnLogoutClick" />
+                            </ContextMenu>
+                        </Button.ContextMenu>
+                    </Button>
+                    <Border Background="{DynamicResource InputSurfaceBrush}" CornerRadius="6" Padding="2" Margin="0,0,8,0">
+                        <StackPanel Orientation="Horizontal">
+                            <RadioButton x:Name="UnitMm" Style="{StaticResource ThemePillRadioButton}" GroupName="WorkshopDim"
+                                         Content="mm" Tag="mm" Padding="7,3" Click="OnUnitClick" />
+                            <RadioButton x:Name="UnitCm" Style="{StaticResource ThemePillRadioButton}" GroupName="WorkshopDim"
+                                         Content="cm" Tag="cm" Padding="7,3" Click="OnUnitClick" />
+                            <RadioButton x:Name="UnitM" Style="{StaticResource ThemePillRadioButton}" GroupName="WorkshopDim"
+                                         Content="m" Tag="m" Padding="7,3" Click="OnUnitClick" />
                         </StackPanel>
                     </Border>
-                    <ToggleButton Style="{StaticResource IconToggleButton}"
-                                  IsChecked="{Binding IsDetailOpen}"
-                                  Width="36"
-                                  ToolTip="{res:Loc Key=Panel_ToggleDetail}"
-                                  AutomationProperties.Name="{res:Loc Key=Panel_ToggleDetail}"
-                                  Margin="0,0,4,0">
-                        <iconPacks:PackIconLucide Kind="PanelRight" Width="15" Height="15" />
-                    </ToggleButton>
-                    <Button Style="{StaticResource IconButton}"
-                            ToolTip="{res:Loc Key=Btn_Refresh}"
-                            AutomationProperties.Name="{res:Loc Key=Btn_Refresh}"
-                            Click="OnRefreshClick"
-                            Margin="0,0,6,0">
-                        <iconPacks:PackIconLucide Kind="RefreshCw" Width="15" Height="15" Foreground="{DynamicResource InkMutedBrush}" />
-                    </Button>
-                    <Button Style="{StaticResource IconButton}"
-                            ToolTip="{res:Loc Key=Help_ButtonTooltip}"
-                            AutomationProperties.Name="{res:Loc Key=Help_ButtonTooltip}"
-                            Click="OnHelpClick"
-                            Margin="0,0,6,0">
-                        <iconPacks:PackIconLucide Kind="BookOpenText" Width="15" Height="15" Foreground="{DynamicResource InkMutedBrush}" />
-                    </Button>
-                    <Border Background="{DynamicResource StubSurfaceBrush}"
-                            BorderBrush="{DynamicResource RuleBorderBrush}"
-                            BorderThickness="1"
-                            CornerRadius="8"
-                            Padding="2"
-                            Margin="0,0,6,0"
-                            VerticalAlignment="Center">
+                    <Border Background="{DynamicResource InputSurfaceBrush}" CornerRadius="6" Padding="2" Margin="0,0,8,0">
                         <StackPanel Orientation="Horizontal">
-                            <RadioButton x:Name="ThemeLightPill"
-                                         Style="{StaticResource ThemePillRadioButton}"
-                                         GroupName="WorkshopThemeGroup"
-                                         Padding="7,3"
-                                         MinHeight="24"
-                                         Margin="0,0,2,0"
-                                         ToolTip="{res:Loc Key=Theme_Light}"
-                                         AutomationProperties.Name="{res:Loc Key=Theme_Light}"
-                                         Click="OnThemePillClick">
+                            <RadioButton x:Name="AreaCm" Style="{StaticResource ThemePillRadioButton}" GroupName="WorkshopArea"
+                                         Content="cm&#x00B2;" Tag="cm2" Padding="7,3" Click="OnUnitClick" />
+                            <RadioButton x:Name="AreaM" Style="{StaticResource ThemePillRadioButton}" GroupName="WorkshopArea"
+                                         Content="m&#x00B2;" Tag="m2" Padding="7,3" Click="OnUnitClick" />
+                        </StackPanel>
+                    </Border>
+                    <Border Background="{DynamicResource InputSurfaceBrush}" CornerRadius="6" Padding="2">
+                        <StackPanel Orientation="Horizontal">
+                            <RadioButton x:Name="ThemeLightPill" Style="{StaticResource ThemePillRadioButton}" GroupName="WorkshopTheme"
+                                         Padding="7,3" Click="OnThemePillClick" ToolTip="{res:Loc Key=Theme_Light}"
+                                         AutomationProperties.Name="{res:Loc Key=Theme_Light}">
                                 <iconPacks:PackIconLucide Kind="Sun" Width="13" Height="13" />
                             </RadioButton>
-                            <RadioButton x:Name="ThemeDarkPill"
-                                         Style="{StaticResource ThemePillRadioButton}"
-                                         GroupName="WorkshopThemeGroup"
-                                         Padding="7,3"
-                                         MinHeight="24"
-                                         Margin="0,0,2,0"
-                                         ToolTip="{res:Loc Key=Theme_Dark}"
-                                         AutomationProperties.Name="{res:Loc Key=Theme_Dark}"
-                                         Click="OnThemePillClick">
+                            <RadioButton x:Name="ThemeDarkPill" Style="{StaticResource ThemePillRadioButton}" GroupName="WorkshopTheme"
+                                         Padding="7,3" Click="OnThemePillClick" ToolTip="{res:Loc Key=Theme_Dark}"
+                                         AutomationProperties.Name="{res:Loc Key=Theme_Dark}">
                                 <iconPacks:PackIconLucide Kind="Moon" Width="13" Height="13" />
                             </RadioButton>
-                            <RadioButton x:Name="ThemeAutoPill"
-                                         Style="{StaticResource ThemePillRadioButton}"
-                                         GroupName="WorkshopThemeGroup"
-                                         Padding="7,3"
-                                         MinHeight="24"
-                                         ToolTip="{res:Loc Key=Theme_Auto}"
-                                         AutomationProperties.Name="{res:Loc Key=Theme_Auto}"
-                                         Click="OnThemePillClick">
+                            <RadioButton x:Name="ThemeAutoPill" Style="{StaticResource ThemePillRadioButton}" GroupName="WorkshopTheme"
+                                         Padding="7,3" Click="OnThemePillClick" ToolTip="{res:Loc Key=Theme_Auto}"
+                                         AutomationProperties.Name="{res:Loc Key=Theme_Auto}">
                                 <iconPacks:PackIconLucide Kind="Monitor" Width="13" Height="13" />
                             </RadioButton>
                         </StackPanel>
                     </Border>
-                    <Button Style="{StaticResource IconButton}"
-                            ToolTip="{res:Loc Key=Btn_Settings}"
-                            AutomationProperties.Name="{res:Loc Key=Btn_Settings}"
-                            Click="OnSettingsClick"
-                            Margin="0,0,4,0">
-                        <iconPacks:PackIconLucide Kind="SlidersVertical" Width="15" Height="15" Foreground="{DynamicResource InkMutedBrush}" />
-                    </Button>
-                    <Button Style="{StaticResource IconButton}"
-                            ToolTip="{res:Loc Key=Btn_Logout}"
-                            AutomationProperties.Name="{res:Loc Key=Btn_Logout}"
-                            Click="OnLogoutClick">
-                        <iconPacks:PackIconLucide Kind="LogOut" Width="15" Height="15" Foreground="{DynamicResource InkMutedBrush}" />
-                    </Button>
                 </StackPanel>
-
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                    <Border Background="{DynamicResource SelectedRowBgBrush}"
-                            CornerRadius="6"
-                            Padding="5"
-                            Margin="0,0,9,0">
-                        <iconPacks:PackIconLucide Kind="Printer" Width="15" Height="15" Foreground="{DynamicResource StampAccentBrush}" />
-                    </Border>
-                    <TextBlock Text="{Binding HeaderTitle}" FontSize="15.5" FontWeight="Bold" Foreground="{DynamicResource InkPrimaryBrush}" VerticalAlignment="Center" Margin="0,0,10,0" />
-                    <Border Background="{DynamicResource StubSurfaceBrush}"
-                            CornerRadius="10"
-                            Padding="8,2"
-                            VerticalAlignment="Center"
-                            Margin="0,0,8,0">
-                        <TextBlock Text="{Binding CurrentActor.DisplayName}" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource InkPrimaryBrush}" />
-                    </Border>
-                    <TextBlock Text="{Binding RoleLabel}" FontSize="11.5" Foreground="{DynamicResource InkMutedBrush}" VerticalAlignment="Center" Margin="0,0,12,0" />
-                    <Border Background="{DynamicResource InputSurfaceBrush}" CornerRadius="6" Padding="2" VerticalAlignment="Center">
-                        <StackPanel Orientation="Horizontal">
-                            <RadioButton x:Name="WorkshopNavKanban" Style="{StaticResource ThemePillRadioButton}" GroupName="WorkshopNav" Content="{res:Loc Key=Workshop_Title}" IsChecked="True" Padding="10,3" MinHeight="26" Click="OnWorkshopNavClick" />
-                            <RadioButton x:Name="WorkshopNavCalendar" Style="{StaticResource ThemePillRadioButton}" GroupName="WorkshopNav" Content="{res:Loc Key=Tab_Calendar}" Padding="10,3" MinHeight="26" Click="OnWorkshopNavClick" />
-                        </StackPanel>
-                    </Border>
+                    <TextBlock VerticalAlignment="Center" FontSize="16" FontWeight="Bold">
+                        <Run Text="Print" Foreground="{DynamicResource WordmarkPrimaryBrush}"/><Run Text="Work" Foreground="{DynamicResource WordmarkAccentBrush}" />
+                    </TextBlock>
+                    <Border Width="1" Height="16" Background="{DynamicResource HairlineBorderBrush}" Margin="12,0,10,0" />
+                    <RadioButton x:Name="WorkshopNavCalendar" Style="{StaticResource ThemePillRadioButton}" GroupName="WorkshopNav"
+                                 Content="{res:Loc Key=Tab_Calendar}" Padding="10,4" MinHeight="30" Click="OnWorkshopNavClick" />
+                    <RadioButton x:Name="WorkshopNavKanban" Style="{StaticResource ThemePillRadioButton}" GroupName="WorkshopNav"
+                                 Content="{res:Loc Key=Workshop_Title}" IsChecked="True" Padding="10,4" MinHeight="30" Click="OnWorkshopNavClick" />
                 </StackPanel>
             </DockPanel>
         </Border>
 
-        <!-- Offline / Outbox Status Banner -->
-        <Border DockPanel.Dock="Top"
-                Visibility="{Binding ShowOfflineOrOutboxBanner, Converter={StaticResource BoolToVis}}"
-                Background="{DynamicResource AlertRowBgBrush}"
-                BorderBrush="{DynamicResource StampAlertBrush}"
-                BorderThickness="0,0,0,1"
-                Padding="12,6">
-            <DockPanel LastChildFill="False">
-                <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
-                    <iconPacks:PackIconLucide Kind="WifiOff" Width="15" Height="15" Foreground="{DynamicResource StampAlertBrush}" Margin="0,0,8,0" VerticalAlignment="Center" />
-                    <TextBlock Text="{Binding OfflineBannerText}"
-                               Foreground="{DynamicResource InkPrimaryBrush}"
-                               FontWeight="SemiBold"
-                               VerticalAlignment="Center" />
-                </StackPanel>
-                <TextBlock DockPanel.Dock="Right"
-                           Text="{Binding OutboxSummaryText}"
-                           Foreground="{DynamicResource InkMutedBrush}"
-                           VerticalAlignment="Center"
-                           Margin="12,0,0,0" />
-            </DockPanel>
-        </Border>
-
-        <Border DockPanel.Dock="Top"
-                Visibility="{Binding HasLegacyOutbox, Converter={StaticResource BoolToVis}}"
-                Background="{DynamicResource AlertRowBgBrush}"
-                BorderBrush="{DynamicResource StampAlertBrush}"
-                BorderThickness="0,0,0,1"
-                Padding="12,6">
-            <TextBlock Text="{res:Loc Key=Offline_LegacyOutbox}"
-                       Foreground="{DynamicResource InkPrimaryBrush}"
-                       TextWrapping="Wrap" />
-        </Border>
-
-        <!-- Bottom Status Bar -->
-        <Border DockPanel.Dock="Bottom"
-                Background="{DynamicResource StubSurfaceBrush}"
-                BorderBrush="{DynamicResource RuleBorderBrush}"
-                BorderThickness="0,1,0,0"
-                Padding="12,4">
+        <Border DockPanel.Dock="Top" Visibility="{Binding ShowOfflineOrOutboxBanner, Converter={StaticResource BoolToVis}}"
+                Background="{DynamicResource AlertRowBgBrush}" BorderBrush="{DynamicResource StampAlertBrush}"
+                BorderThickness="0,0,0,1" Padding="12,6">
             <DockPanel>
-                <TextBlock x:Name="VersionText" DockPanel.Dock="Right" FontSize="11.5" Foreground="{DynamicResource InkMutedBrush}" Typography.NumeralAlignment="Tabular" />
-                <TextBlock Text="{Binding StatusMessage}" FontSize="12" Foreground="{DynamicResource StampAccentBrush}" FontWeight="Medium" />
+                <TextBlock DockPanel.Dock="Right" Text="{Binding OutboxSummaryText}" Foreground="{DynamicResource InkMutedBrush}" />
+                <TextBlock Text="{Binding OfflineBannerText}" FontWeight="SemiBold" />
+            </DockPanel>
+        </Border>
+        <Border DockPanel.Dock="Top" Visibility="{Binding HasLegacyOutbox, Converter={StaticResource BoolToVis}}"
+                Background="{DynamicResource AlertRowBgBrush}" BorderBrush="{DynamicResource StampAlertBrush}"
+                BorderThickness="0,0,0,1" Padding="12,6">
+            <TextBlock Text="{res:Loc Key=Offline_LegacyOutbox}" TextWrapping="Wrap" />
+        </Border>
+        <Border DockPanel.Dock="Bottom" Background="{DynamicResource StubSurfaceBrush}"
+                BorderBrush="{DynamicResource HairlineBorderBrush}" BorderThickness="0,1,0,0" Padding="12,4">
+            <DockPanel>
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                    <TextBlock Text="{Binding ConnectionBadgeText}" FontSize="11.5" Margin="0,0,8,0" />
+                    <TextBlock x:Name="RouteBadge" FontSize="11.5" Foreground="{DynamicResource InkMutedBrush}" Margin="0,0,8,0" />
+                    <TextBlock x:Name="VersionText" FontSize="11.5" Foreground="{DynamicResource InkMutedBrush}" />
+                </StackPanel>
+                <TextBlock Text="{Binding StatusMessage}" TextTrimming="CharacterEllipsis" FontSize="12" Foreground="{DynamicResource StampAccentBrush}" />
             </DockPanel>
         </Border>
 
         <Grid>
-        <DockPanel x:Name="WorkshopMainContent" Margin="12,10">
-            <!-- Compact 4 Shift KPI Cards -->
-            <Grid DockPanel.Dock="Top" Margin="0,0,0,8">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="8" />
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="8" />
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="8" />
-                    <ColumnDefinition Width="*" />
-                </Grid.ColumnDefinitions>
-
-                <Border Grid.Column="0" Style="{StaticResource KpiCardBorder}">
-                    <DockPanel>
-                        <iconPacks:PackIconLucide DockPanel.Dock="Right" Kind="Clock" Width="16" Height="16" Foreground="{DynamicResource StampAccentBrush}" VerticalAlignment="Center" />
-                        <StackPanel>
-                            <TextBlock Text="{res:Loc Key=Kpi_PendingShort}" Style="{StaticResource KpiLabelText}" />
-                            <TextBlock Text="{Binding KpiPendingOrders}" Style="{StaticResource KpiValueText}" Foreground="{DynamicResource StampAccentBrush}" />
+            <Grid.RowDefinitions>
+                <RowDefinition Height="44" /><RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+            <Border Background="{DynamicResource ReceiptSurfaceBrush}"
+                    BorderBrush="{DynamicResource HairlineBorderBrush}" BorderThickness="0,0,0,1">
+                <Grid x:Name="SubbarHost">
+                    <DockPanel x:Name="BoardToolbar" Margin="12,0,48,0" LastChildFill="False">
+                        <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
+                            <ComboBox x:Name="KanbanGroupSelector" Width="152" Margin="0,0,6,0"
+                                      AutomationProperties.Name="{res:Loc Key=Kanban_GroupMenu}" SelectionChanged="OnBoardOptionsChanged">
+                                <ComboBoxItem Tag="none" Content="{res:Loc Key=Kanban_GroupNone}" />
+                                <ComboBoxItem Tag="printer" Content="{res:Loc Key=Kanban_GroupPrinter}" />
+                                <ComboBoxItem Tag="material" Content="{res:Loc Key=Kanban_GroupMaterial}" />
+                                <ComboBoxItem Tag="customer" Content="{res:Loc Key=Kanban_GroupCustomer}" />
+                            </ComboBox>
+                            <ComboBox x:Name="KanbanSortSelector" Width="172" Margin="0,0,6,0"
+                                      AutomationProperties.Name="{res:Loc Key=Kanban_SortMenu}" SelectionChanged="OnBoardOptionsChanged">
+                                <ComboBoxItem Tag="updated_at" Content="{res:Loc Key=Kanban_SortUpdated}" />
+                                <ComboBoxItem Tag="delivery_at" Content="{res:Loc Key=Kanban_SortDelivery}" />
+                                <ComboBoxItem Tag="area_m2" Content="{res:Loc Key=Kanban_SortArea}" />
+                            </ComboBox>
+                            <Button x:Name="KanbanSortDirection" Style="{StaticResource WorkshopTopIcon}" Click="OnSortDirectionClick"
+                                    AutomationProperties.Name="{res:Loc Key=Kanban_SortDirection}">
+                                <iconPacks:PackIconLucide x:Name="KanbanSortArrow" Kind="ArrowDown" Width="14" Height="14" />
+                            </Button>
                         </StackPanel>
+                        <TextBox x:Name="WorkshopQuickSearchBar" DockPanel.Dock="Right" Style="{StaticResource ClaudeSearchTextBoxStyle}"
+                                 Width="210" VerticalAlignment="Center" Text="{Binding QuickSearchText, UpdateSourceTrigger=PropertyChanged}"
+                                 Background="{DynamicResource InputSurfaceBrush}" BorderBrush="Transparent"
+                                 hc:InfoElement.Placeholder="{res:Loc Key=Filter_QuickSearchShort}"
+                                 AutomationProperties.Name="{res:Loc Key=Filter_QuickSearchShort}" />
                     </DockPanel>
-                </Border>
-
-                <Border Grid.Column="2" Style="{StaticResource KpiCardBorder}">
-                    <DockPanel>
-                        <iconPacks:PackIconLucide DockPanel.Dock="Right" Kind="BellRing" Width="16" Height="16" Foreground="{DynamicResource StampAlertBrush}" VerticalAlignment="Center" />
-                        <StackPanel>
-                            <TextBlock Text="{res:Loc Key=Kpi_AlertShort}" Style="{StaticResource KpiLabelText}" />
-                            <TextBlock Text="{Binding KpiUrgentAlertOrders}" Style="{StaticResource KpiValueText}" Foreground="{DynamicResource StampAlertBrush}" />
-                        </StackPanel>
-                    </DockPanel>
-                </Border>
-
-                <Border Grid.Column="4" Style="{StaticResource KpiCardBorder}">
-                    <DockPanel>
-                        <iconPacks:PackIconLucide DockPanel.Dock="Right" Kind="CircleCheck" Width="16" Height="16" Foreground="{DynamicResource StampOkBrush}" VerticalAlignment="Center" />
-                        <StackPanel>
-                            <TextBlock Text="{res:Loc Key=Kpi_DoneOrders}" Style="{StaticResource KpiLabelText}" />
-                            <TextBlock Text="{Binding KpiDoneOrders}" Style="{StaticResource KpiValueText}" Foreground="{DynamicResource StampOkBrush}" />
-                        </StackPanel>
-                    </DockPanel>
-                </Border>
-
-                <Border Grid.Column="6" Style="{StaticResource KpiCardBorder}">
-                    <DockPanel>
-                        <iconPacks:PackIconLucide DockPanel.Dock="Right" Kind="Maximize2" Width="16" Height="16" Foreground="{DynamicResource StampAccentBrush}" VerticalAlignment="Center" />
-                        <StackPanel>
-                            <TextBlock Text="{res:Loc Key=Kpi_TotalAreaShort}" Style="{StaticResource KpiLabelText}" />
-                            <TextBlock Style="{StaticResource KpiValueText}" Foreground="{DynamicResource StampAccentBrush}">
-                                <Run Text="{Binding KpiTotalAreaM2Text, Mode=OneWay}" />
-                                <Run Text=" m²" FontSize="12" FontWeight="SemiBold" />
-                            </TextBlock>
-                        </StackPanel>
-                    </DockPanel>
-                </Border>
-            </Grid>
-
-            <!-- Single-Row Quick Search, Color-Coded Status Filter Chips & View Mode Switch -->
-            <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
-                <Button x:Name="WorkshopColumnsButton"
-                        DockPanel.Dock="Right"
-                        Style="{StaticResource GhostButton}"
-                        Padding="8,4"
-                        MinHeight="28"
-                        Margin="6,0,0,0"
-                        ToolTip="{res:Loc Key=Btn_Columns}"
-                        AutomationProperties.Name="{res:Loc Key=Btn_Columns}"
-                        Visibility="{Binding IsTableView, Converter={StaticResource BoolToVis}}"
-                        Click="OnWorkshopColumnsClick">
-                    <StackPanel Orientation="Horizontal">
-                        <iconPacks:PackIconLucide Kind="Columns3" Width="13" Height="13" Margin="0,0,4,0" VerticalAlignment="Center" />
-                        <TextBlock Text="{res:Loc Key=Btn_Columns}" VerticalAlignment="Center" />
-                    </StackPanel>
-                </Button>
-                <Border DockPanel.Dock="Right"
-                        Background="{DynamicResource StubSurfaceBrush}"
-                        BorderBrush="{DynamicResource RuleBorderBrush}"
-                        BorderThickness="1"
-                        CornerRadius="8"
-                        Padding="2"
-                        VerticalAlignment="Center">
-                    <StackPanel Orientation="Horizontal">
-                        <RadioButton x:Name="CardsViewRadio"
-                                     Style="{StaticResource ThemePillRadioButton}"
-                                     GroupName="WorkshopViewModeGroup"
-                                     IsChecked="{Binding IsCardView, Mode=TwoWay}"
-                                     ToolTip="{res:Loc Key=Workshop_ViewCards}"
-                                     AutomationProperties.Name="{res:Loc Key=Workshop_ViewCards}"
-                                     MinHeight="26"
-                                     Padding="8,4"
-                                     Margin="0,0,2,0">
-                            <iconPacks:PackIconLucide Kind="LayoutGrid" Width="14" Height="14" />
-                        </RadioButton>
-                        <RadioButton x:Name="TableViewRadio"
-                                     Style="{StaticResource ThemePillRadioButton}"
-                                     GroupName="WorkshopViewModeGroup"
-                                     IsChecked="{Binding IsTableView, Mode=TwoWay}"
-                                     ToolTip="{res:Loc Key=Workshop_ViewTable}"
-                                     AutomationProperties.Name="{res:Loc Key=Workshop_ViewTable}"
-                                     MinHeight="26"
-                                     Padding="8,4">
-                            <iconPacks:PackIconLucide Kind="Table" Width="14" Height="14" />
-                        </RadioButton>
-                    </StackPanel>
-                </Border>
-                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                    <hc:SearchBar x:Name="WorkshopQuickSearchBar"
-                                  Width="245"
-                                  Margin="0,0,8,0"
-                                  Text="{Binding QuickSearchText, UpdateSourceTrigger=PropertyChanged}"
-                                  hc:InfoElement.Placeholder="{res:Loc Key=Filter_QuickSearchPlaceholder}" />
-                    <ToggleButton x:Name="FilterAllToggle"
-                                  Style="{StaticResource QuickChipToggle}"
-                                  IsChecked="True"
-                                  Content="{res:Loc Key=Filter_All}"
-                                  Margin="0,0,5,0"
-                                  Click="OnQuickFilterChipClick"
-                                  Tag="" />
-                    <ToggleButton x:Name="FilterPendingToggle"
-                                  Style="{StaticResource QuickChipToggle}"
-                                  IsChecked="False"
-                                  Margin="0,0,5,0"
-                                  Click="OnQuickFilterChipClick"
-                                  Tag="pending">
-                        <StackPanel Orientation="Horizontal">
-                            <Ellipse Width="7" Height="7" Fill="{DynamicResource StampAccentBrush}" Margin="0,0,5,0" VerticalAlignment="Center" />
-                            <TextBlock Text="{res:Loc Key=Status_pending}" VerticalAlignment="Center" />
-                        </StackPanel>
+                    <Grid x:Name="CalendarSubbarHost" Visibility="Collapsed" Margin="0,0,46,0" />
+                    <ToggleButton x:Name="WorkshopInspectorToggle" HorizontalAlignment="Right" VerticalAlignment="Center"
+                                  Margin="0,0,12,0" Width="30" Height="30" Style="{StaticResource IconToggleButton}"
+                                  IsChecked="{Binding IsDetailOpen, Mode=OneWay}" Click="OnInspectorToggleClick"
+                                  ToolTip="{res:Loc Key=Panel_ToggleDetail}" AutomationProperties.Name="{res:Loc Key=Panel_ToggleDetail}">
+                        <iconPacks:PackIconLucide Kind="PanelRight" Width="15" Height="15" />
+                        <ToggleButton.ContextMenu>
+                            <ContextMenu>
+                                <MenuItem Header="{res:Loc Key=Kanban_DockInspector}" Tag="docked" Click="OnInspectorModeClick" />
+                                <MenuItem Header="{res:Loc Key=Kanban_FloatInspector}" Tag="float" Click="OnInspectorModeClick" />
+                            </ContextMenu>
+                        </ToggleButton.ContextMenu>
                     </ToggleButton>
-                    <ToggleButton x:Name="FilterAlertToggle"
-                                  Style="{StaticResource QuickChipToggle}"
-                                  IsChecked="False"
-                                  Margin="0,0,5,0"
-                                  Click="OnQuickFilterChipClick"
-                                  Tag="alert">
-                        <StackPanel Orientation="Horizontal">
-                            <Ellipse Width="7" Height="7" Fill="{DynamicResource StampAlertBrush}" Margin="0,0,5,0" VerticalAlignment="Center" />
-                            <TextBlock Text="{res:Loc Key=Filter_Alert}" VerticalAlignment="Center" />
-                        </StackPanel>
-                    </ToggleButton>
-                    <ToggleButton x:Name="FilterDoneToggle"
-                                  Style="{StaticResource QuickChipToggle}"
-                                  IsChecked="False"
-                                  Click="OnQuickFilterChipClick"
-                                  Tag="done">
-                        <StackPanel Orientation="Horizontal">
-                            <Ellipse Width="7" Height="7" Fill="{DynamicResource StampOkBrush}" Margin="0,0,5,0" VerticalAlignment="Center" />
-                            <TextBlock Text="{res:Loc Key=Status_done}" VerticalAlignment="Center" />
-                        </StackPanel>
-                    </ToggleButton>
-                </StackPanel>
-            </DockPanel>
+                </Grid>
+            </Border>
 
-            <!-- Main Resizable Workspace -->
-            <Grid>
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" MinWidth="420" />
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition x:Name="DetailColumn" Width="365" />
-                </Grid.ColumnDefinitions>
-
-                <!-- Main Orders Workspace (Cards Default | Table) + ActiveFilterStrip -->
-                <DockPanel Grid.Column="0">
-                    <Border x:Name="WorkshopBatchActionBar"
-                            DockPanel.Dock="Top"
-                            Style="{StaticResource NotionCardBorder}"
-                            Background="{DynamicResource StubSurfaceBrush}"
-                            Padding="10,6"
-                            Margin="0,0,0,8"
-                            Visibility="{Binding HasStagedSelections, Converter={StaticResource BoolToVis}}">
-                        <DockPanel LastChildFill="True">
-                            <Button DockPanel.Dock="Right"
-                                    Style="{StaticResource GhostButton}"
-                                    Padding="8,3"
-                                    MinHeight="28"
-                                    Content="{res:Loc Key=Batch_ClearAll}"
-                                    Click="OnWorkshopBatchClearClick"
-                                    Margin="8,0,0,0"
-                                    VerticalAlignment="Center" />
-                            <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                <Border Background="{DynamicResource SelectedRowBgBrush}"
-                                        BorderBrush="{DynamicResource StampAccentBrush}"
-                                        BorderThickness="1"
-                                        CornerRadius="4"
-                                        Padding="8,3"
-                                        Margin="0,2,8,2"
-                                        VerticalAlignment="Center">
-                                    <TextBlock x:Name="WorkshopStagedSummaryText"
-                                               FontWeight="SemiBold"
-                                               FontSize="12"
-                                               Foreground="{DynamicResource StampAccentBrush}"
-                                               VerticalAlignment="Center" />
-                                </Border>
-                                <Button Style="{StaticResource PrimaryButton}"
-                                        Padding="9,3"
-                                        MinHeight="28"
-                                        Margin="0,2,6,2"
-                                        Click="OnWorkshopBatchCompleteClick">
-                                    <StackPanel Orientation="Horizontal">
-                                        <iconPacks:PackIconLucide Kind="CheckCheck" Width="13" Height="13" Margin="0,0,5,0" VerticalAlignment="Center" />
-                                        <TextBlock Text="{res:Loc Key=Batch_WorkshopComplete}" VerticalAlignment="Center" />
-                                    </StackPanel>
-                                </Button>
-                                <Button Padding="9,3"
-                                        MinHeight="28"
-                                        Margin="0,2,6,2"
-                                        Click="OnWorkshopBatchCopySmbClick">
-                                    <StackPanel Orientation="Horizontal">
-                                        <iconPacks:PackIconLucide Kind="Copy" Width="13" Height="13" Margin="0,0,5,0" VerticalAlignment="Center" />
-                                        <TextBlock Text="{res:Loc Key=Batch_CopySmb}" VerticalAlignment="Center" />
-                                    </StackPanel>
-                                </Button>
-                            </WrapPanel>
-                        </DockPanel>
-                    </Border>
-
-                    <controls:ActiveFilterStrip x:Name="WorkshopFilterStrip" DockPanel.Dock="Bottom" />
-
-                    <Grid>
+            <Grid Grid.Row="1">
+                <Grid x:Name="DockedPanes">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" /><ColumnDefinition x:Name="DetailColumn" />
+                    </Grid.ColumnDefinitions>
+                    <DockPanel x:Name="WorkshopMainContent" Background="{DynamicResource ReceiptSurfaceBrush}">
+                        <controls:ActiveFilterStrip x:Name="WorkshopFilterStrip" DockPanel.Dock="Bottom" />
                         <controls:WorkshopNotionCardGrid x:Name="WorkshopCardGrid" />
-
-                        <DataGrid x:Name="WorkshopOrdersGrid"
-                                  Visibility="Collapsed"
-                                  ColumnHeaderStyle="{StaticResource AccessDataGridColumnHeaderStyle}"
-                                  SelectedItem="{Binding SelectedOrder, Mode=TwoWay}"
-                                  RowStyle="{StaticResource AlertOrderRowStyle}"
-                                  IsReadOnly="True"
-                                  SelectionMode="Single"
-                                  Sorting="OnWorkshopGridSorting"
-                                  SelectionChanged="OnOrderSelectionChanged">
-                        <DataGrid.Columns>
-                            <DataGridTemplateColumn views:ColumnLayout.Key="Select"
-                                                    Width="36"
-                                                    CanUserResize="False"
-                                                    CanUserReorder="False"
-                                                    CanUserSort="False">
-                                <DataGridTemplateColumn.Header>
-                                    <CheckBox VerticalAlignment="Center"
-                                              HorizontalAlignment="Center"
-                                              AutomationProperties.Name="SelectAllVisible"
-                                              Click="OnWorkshopSelectAllClick" />
-                                </DataGridTemplateColumn.Header>
-                                <DataGridTemplateColumn.CellTemplate>
-                                    <DataTemplate>
-                                        <CheckBox IsChecked="{Binding IsStaged, Mode=OneWay}"
-                                                  VerticalAlignment="Center"
-                                                  HorizontalAlignment="Center"
-                                                  AutomationProperties.Name="{Binding Code}"
-                                                  PreviewMouseLeftButtonDown="OnWorkshopRowStageMouseDown"
-                                                  Click="OnWorkshopRowStageClick" />
-                                    </DataTemplate>
-                                </DataGridTemplateColumn.CellTemplate>
-                            </DataGridTemplateColumn>
-                            <DataGridTemplateColumn views:ColumnLayout.Key="Code" Header="{res:Loc Key=Col_Code}" SortMemberPath="Code" ClipboardContentBinding="{Binding Code}" Width="136">
-                                <DataGridTemplateColumn.CellTemplate>
-                                    <DataTemplate>
-                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                            <iconPacks:PackIconLucide Kind="CircleAlert"
-                                                                      Width="13"
-                                                                      Height="13"
-                                                                      Foreground="{DynamicResource StampAlertBrush}"
-                                                                      Margin="0,0,5,0"
-                                                                      VerticalAlignment="Center"
-                                                                      Visibility="{Binding IsAlertHighlighted, Converter={StaticResource BoolToVis}}" />
-                                            <TextBlock Text="{Binding Code}" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular" VerticalAlignment="Center" />
+                    </DockPanel>
+                    <tabs:DeliveryCalendarView x:Name="WorkshopCalendarView" Visibility="Collapsed" />
+                    <GridSplitter x:Name="DetailSplitter" Grid.Column="1" HorizontalAlignment="Left" VerticalAlignment="Stretch"
+                                  Width="5" Margin="-2,0,0,0" Panel.ZIndex="10"
+                                  DragCompleted="OnDetailSplitterDragCompleted" MouseDoubleClick="OnDetailSplitterDoubleClick" />
+                    <controls:OrderInspectorView x:Name="DetailDrawer" Grid.Column="1">
+                        <Grid>
+                            <DockPanel>
+                                <controls:InlineConfirmBar x:Name="KanbanConfirmBar" DockPanel.Dock="Bottom" Visibility="Collapsed"
+                                                          Confirmed="OnCompletionConfirmed" Cancelled="OnCompletionCancelled" />
+                                <Border x:Name="WorkshopBatchActionBar" DockPanel.Dock="Bottom" Visibility="Collapsed"
+                                        Background="{DynamicResource StubSurfaceBrush}" BorderBrush="{DynamicResource HairlineBorderBrush}"
+                                        BorderThickness="0,1,0,0" Padding="12,8">
+                                    <Button Style="{StaticResource SuccessButton}" Click="OnWorkshopBatchCompleteClick"
+                                            Content="{res:Loc Key=Batch_WorkshopComplete}" MinHeight="30" />
+                                </Border>
+                                <Border x:Name="CalendarCompletionBar" DockPanel.Dock="Bottom" Visibility="Collapsed"
+                                        Background="{DynamicResource TableHeaderSurfaceBrush}" BorderBrush="{DynamicResource HairlineBorderBrush}"
+                                        BorderThickness="0,1,0,0" Padding="12,8">
+                                    <Button x:Name="CalendarCompleteButton" Foreground="{DynamicResource StatusDoneInkBrush}"
+                                            MinHeight="30" Click="OnCalendarCompleteClick" AutomationProperties.Name="{res:Loc Key=Btn_Complete}">
+                                        <StackPanel Orientation="Horizontal">
+                                            <iconPacks:PackIconLucide Kind="Check" Width="12" Height="12" Margin="0,0,5,0" VerticalAlignment="Center" />
+                                            <TextBlock Text="{res:Loc Key=Btn_Complete}" />
                                         </StackPanel>
-                                    </DataTemplate>
-                                </DataGridTemplateColumn.CellTemplate>
-                            </DataGridTemplateColumn>
-                            <DataGridTemplateColumn views:ColumnLayout.Key="FileVersion" Header="{res:Loc Key=Col_FileVersion}" SortMemberPath="FileVersionBadge" ClipboardContentBinding="{Binding FileVersionBadge}" Width="96">
-                                <DataGridTemplateColumn.CellTemplate>
-                                    <DataTemplate>
-                                        <Border Background="{DynamicResource StubSurfaceBrush}" CornerRadius="6" Padding="6,2" HorizontalAlignment="Left" VerticalAlignment="Center">
-                                            <TextBlock Text="{Binding FileVersionBadge}" FontSize="11" FontWeight="Bold" Foreground="{DynamicResource InkPrimaryBrush}" />
-                                        </Border>
-                                    </DataTemplate>
-                                </DataGridTemplateColumn.CellTemplate>
-                            </DataGridTemplateColumn>
-                            <DataGridTemplateColumn views:ColumnLayout.Key="Ds918" Header="{res:Loc Key=Col_Ds918}" SortMemberPath="Ds918Text" ClipboardContentBinding="{Binding Ds918Text}" Width="138">
-                                <DataGridTemplateColumn.CellTemplate>
-                                    <DataTemplate>
-                                        <Border Style="{StaticResource ToneChipBorderStyle}" Tag="{Binding Ds918Tone}">
-                                            <TextBlock Text="{Binding Ds918Text}" Style="{StaticResource ToneChipTextStyle}" Tag="{Binding Ds918Tone}" />
-                                        </Border>
-                                    </DataTemplate>
-                                </DataGridTemplateColumn.CellTemplate>
-                            </DataGridTemplateColumn>
-                            <DataGridTemplateColumn views:ColumnLayout.Key="Status" Header="{res:Loc Key=Col_Status}" SortMemberPath="StatusText" ClipboardContentBinding="{Binding StatusText}" Width="98">
-                                <DataGridTemplateColumn.CellTemplate>
-                                    <DataTemplate>
-                                        <Border Style="{StaticResource ToneChipBorderStyle}" Tag="{Binding StatusTone}">
-                                            <TextBlock Text="{Binding StatusText}" Style="{StaticResource ToneChipTextStyle}" Tag="{Binding StatusTone}" />
-                                        </Border>
-                                    </DataTemplate>
-                                </DataGridTemplateColumn.CellTemplate>
-                            </DataGridTemplateColumn>
-                            <DataGridTextColumn views:ColumnLayout.Key="Customer" Header="{res:Loc Key=Col_Customer}" Binding="{Binding CustomerName}" Width="132" />
-                            <DataGridTextColumn views:ColumnLayout.Key="Printer" Header="{res:Loc Key=Col_Printer}" Binding="{Binding PrinterDisplay}" Width="108" />
-                            <DataGridTextColumn views:ColumnLayout.Key="Material" Header="{res:Loc Key=Col_Material}" Binding="{Binding MaterialDisplay}" Width="100" />
-                            <DataGridTextColumn views:ColumnLayout.Key="Dimensions" Header="{res:Loc Key=Col_Dimensions}" Binding="{Binding DimensionsText}" Width="106" />
-                            <DataGridTextColumn views:ColumnLayout.Key="Quantity" Header="{res:Loc Key=Col_Quantity}" Binding="{Binding Quantity}" ElementStyle="{StaticResource NumericCellElementStyle}" Width="78" />
-                            <DataGridTemplateColumn views:ColumnLayout.Key="AreaM2" Header="{res:Loc Key=Col_AreaM2}" SortMemberPath="AreaMm2" ClipboardContentBinding="{Binding AreaM2Text}" Width="118">
-                                <DataGridTemplateColumn.CellTemplate>
-                                    <DataTemplate>
-                                        <TextBlock Text="{Binding AreaM2Text}" Style="{StaticResource NumericCellElementStyle}" FontWeight="SemiBold" Margin="0,0,8,0" />
-                                    </DataTemplate>
-                                </DataGridTemplateColumn.CellTemplate>
-                            </DataGridTemplateColumn>
-                            <DataGridTemplateColumn views:ColumnLayout.Key="Ds923" Header="{res:Loc Key=Col_Ds923}" SortMemberPath="Ds923Text" ClipboardContentBinding="{Binding Ds923Text}" Width="138">
-                                <DataGridTemplateColumn.CellTemplate>
-                                    <DataTemplate>
-                                        <Border Style="{StaticResource ToneChipBorderStyle}" Tag="{Binding Ds923Tone}">
-                                            <TextBlock Text="{Binding Ds923Text}" Style="{StaticResource ToneChipTextStyle}" Tag="{Binding Ds923Tone}" />
-                                        </Border>
-                                    </DataTemplate>
-                                </DataGridTemplateColumn.CellTemplate>
-                            </DataGridTemplateColumn>
-                            <DataGridTextColumn views:ColumnLayout.Key="SeenAt" Header="{res:Loc Key=Col_SeenAt}" Binding="{Binding SeenAtText}" Width="108" />
-                            <DataGridTextColumn views:ColumnLayout.Key="UpdatedAt" Header="{res:Loc Key=Col_UpdatedAt}" Binding="{Binding UpdatedAtText}" Width="108" />
-                        </DataGrid.Columns>
-                        </DataGrid>
-                    </Grid>
-                </DockPanel>
-
-                <GridSplitter x:Name="DetailSplitter"
-                              Grid.Column="1"
-                              Width="6"
-                              HorizontalAlignment="Center"
-                              VerticalAlignment="Stretch"
-                              DragCompleted="OnDetailSplitterDragCompleted"
-                              MouseDoubleClick="OnDetailSplitterDoubleClick" />
-
-                <!-- Right Detail Drawer (Flat Hairline Sections, Zero Nested Cards, Non-Clipped File Versions) -->
-                <Border x:Name="DetailDrawer"
-                        Grid.Column="2"
-                        Style="{StaticResource NotionCardBorder}"
-                        Padding="0">
-                    <Grid DataContext="{Binding Detail}">
-                        <TextBlock Text="{res:Loc Key=Detail_EmptyState}"
-                                   Visibility="{Binding HasOrder, Converter={StaticResource InvBoolToVis}}"
-                                   Foreground="{DynamicResource InkMutedBrush}"
-                                   FontSize="13"
-                                   TextWrapping="Wrap"
-                                   HorizontalAlignment="Center"
-                                   VerticalAlignment="Center"
-                                   TextAlignment="Center"
-                                   Margin="24" />
-                        <DockPanel Visibility="{Binding HasOrder, Converter={StaticResource BoolToVis}}">
-                        <!-- Fixed Header -->
-                        <Border DockPanel.Dock="Top"
-                                Background="{DynamicResource StubSurfaceBrush}"
-                                BorderBrush="{DynamicResource RuleBorderBrush}"
-                                BorderThickness="0,0,0,1"
-                                CornerRadius="6,6,0,0"
-                                Padding="12,9">
-                            <StackPanel>
-                                <DockPanel Margin="0,0,0,3">
-                                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                                        <Border Style="{StaticResource ToneChipBorderStyle}" Tag="{Binding StatusTone}" Margin="0,0,6,0">
-                                            <TextBlock Text="{Binding StatusBadgeText}" Style="{StaticResource ToneChipTextStyle}" Tag="{Binding StatusTone}" />
-                                        </Border>
-                                        <Border Background="{DynamicResource StampAccentBrush}" CornerRadius="6" Padding="7,2">
-                                            <TextBlock Text="{Binding FileVersionBadgeText}" Foreground="{DynamicResource InverseInkBrush}" FontSize="11" FontWeight="Bold" />
-                                        </Border>
-                                    </StackPanel>
-                                    <TextBlock Text="{Binding OrderCode}" FontSize="16" FontWeight="Bold" Typography.NumeralAlignment="Tabular" VerticalAlignment="Center" />
-                                </DockPanel>
-                                <TextBlock Text="{Binding FilePublishedAtText}" FontSize="11" Foreground="{DynamicResource InkMutedBrush}" />
-                            </StackPanel>
-                        </Border>
-
-                        <!-- Sticky 1-Click Action Footer (Completion CTA Isolated from Open File) -->
-                        <Border DockPanel.Dock="Bottom"
-                                Background="{DynamicResource StubSurfaceBrush}"
-                                BorderBrush="{DynamicResource RuleBorderBrush}"
-                                BorderThickness="0,1,0,0"
-                                CornerRadius="0,0,6,6"
-                                Padding="12,10">
-                            <StackPanel>
-                                <TextBlock Text="{Binding RelativeSource={RelativeSource AncestorType=Window}, Path=DataContext.SelectedConflictMessage}"
-                                           Visibility="{Binding RelativeSource={RelativeSource AncestorType=Window}, Path=DataContext.CanDismissSelectedConflict, Converter={StaticResource BoolToVis}}"
-                                           Foreground="{DynamicResource StampAlertBrush}"
-                                           FontWeight="SemiBold"
-                                           TextWrapping="Wrap"
-                                           Margin="0,0,0,6" />
-                                <Button Content="{res:Loc Key=Btn_DismissConflict}"
-                                        Style="{StaticResource DangerButton}"
-                                        Visibility="{Binding RelativeSource={RelativeSource AncestorType=Window}, Path=DataContext.CanDismissSelectedConflict, Converter={StaticResource BoolToVis}}"
-                                        Command="{Binding RelativeSource={RelativeSource AncestorType=Window}, Path=DataContext.DismissConflictCommand}"
-                                        Margin="0,0,0,8" />
-                                <Button Style="{StaticResource SuccessButton}"
-                                        IsEnabled="{Binding CanComplete}"
-                                        Click="OnCompleteOneClick"
-                                        MinHeight="40"
-                                        Padding="14,9">
-                                    <StackPanel Orientation="Horizontal">
-                                        <iconPacks:PackIconLucide Kind="CircleCheck" Width="16" Height="16" Margin="0,0,7,0" VerticalAlignment="Center" />
-                                        <TextBlock Text="{res:Loc Key=Btn_Complete}" FontSize="13.5" FontWeight="Bold" VerticalAlignment="Center" />
-                                    </StackPanel>
-                                </Button>
-                            </StackPanel>
-                        </Border>
-
-                        <!-- Flat Hairline Sections in ScrollViewer -->
-                        <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="14,10">
-                            <StackPanel>
-                                <controls:DetailThumbnailPreview x:Name="WorkshopThumbPreview"
-                                                                 Margin="0,0,0,10"
-                                                                 OpenFileRequested="OnOpenFileClick" />
-                                <Border BorderBrush="{DynamicResource BorderSubtleBrush}"
-                                        BorderThickness="0,0,0,1"
-                                        Padding="0,0,0,10"
-                                        Margin="0,0,0,10">
+                                    </Button>
+                                </Border>
+                                <Border DockPanel.Dock="Bottom" Background="{DynamicResource StubSurfaceBrush}" Padding="12,8"
+                                        Visibility="{Binding CanDismissSelectedConflict, Converter={StaticResource BoolToVis}}">
                                     <StackPanel>
-                                        <TextBlock Text="{Binding CustomerName}" FontSize="14.5" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,0,0,5" />
-                                        <DockPanel Margin="0,0,0,3">
-                                            <TextBlock DockPanel.Dock="Right" Text="{Binding AreaPreviewText}" FontWeight="Bold" FontSize="13.5" Foreground="{DynamicResource StampAccentBrush}" Typography.NumeralAlignment="Tabular" />
-                                            <TextBlock Text="{Binding DimensionsText}" DataContext="{Binding RelativeSource={RelativeSource AncestorType=Window}, Path=DataContext.SelectedOrder}" FontWeight="Medium" />
-                                        </DockPanel>
-                                        <TextBlock Text="{Binding Notes}" TextWrapping="Wrap" Foreground="{DynamicResource InkMutedBrush}" FontSize="12" Margin="0,3,0,0" />
+                                        <TextBlock Text="{Binding SelectedConflictMessage}" TextWrapping="Wrap"
+                                                   Foreground="{DynamicResource StampAlertBrush}" Margin="0,0,0,6" />
+                                        <Button Style="{StaticResource DangerButton}" Content="{res:Loc Key=Btn_DismissConflict}"
+                                                Command="{Binding DismissConflictCommand}" />
                                     </StackPanel>
                                 </Border>
 
-                                <Border BorderBrush="{DynamicResource BorderSubtleBrush}"
-                                        BorderThickness="0,0,0,1"
-                                        Padding="0,0,0,10"
-                                        Margin="0,0,0,8">
-                                    <StackPanel>
-                                        <TextBlock Text="{res:Loc Key=Detail_NasStatus}" Style="{StaticResource FieldLabelText}" Margin="0,0,0,5" />
-                                        <WrapPanel Margin="0,0,0,5">
-                                            <Border Style="{StaticResource ToneChipBorderStyle}" Tag="{Binding Ds923Tone}" Margin="0,0,6,3">
-                                                <TextBlock Style="{StaticResource ToneChipTextStyle}" Tag="{Binding Ds923Tone}">
-                                                    <Run Text="DS923+: " />
-                                                    <Run Text="{Binding Ds923Text, Mode=OneWay}" />
+                                <Grid DataContext="{Binding Detail}">
+                                    <TextBlock Text="{res:Loc Key=Detail_EmptyState}" Margin="24" TextWrapping="Wrap"
+                                               Foreground="{DynamicResource InkMutedBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                               Visibility="{Binding HasOrder, Converter={StaticResource InvBoolToVis}}" />
+                                    <DockPanel Visibility="{Binding HasOrder, Converter={StaticResource BoolToVis}}">
+                                        <Border DockPanel.Dock="Top" Height="44" Padding="12,0"
+                                                BorderBrush="{DynamicResource HairlineBorderBrush}" BorderThickness="0,0,0,1"
+                                                Background="{DynamicResource PaperBgBrush}">
+                                            <DockPanel HorizontalAlignment="Left">
+                                                <ContentControl x:Name="InspectorStatus" DockPanel.Dock="Right" Style="{StaticResource StatusBadgeStyle}"
+                                                                Margin="8,0,0,0" />
+                                                <TextBlock FontSize="14" FontWeight="Bold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis">
+                                                    <Run Text="{Binding OrderCode, Mode=OneWay}" /><Run Text="{Binding InlineFileVersion, Mode=OneWay}"
+                                                         FontSize="11" FontWeight="Medium" Foreground="{DynamicResource InkMutedBrush}" />
                                                 </TextBlock>
-                                            </Border>
-                                            <Border Style="{StaticResource ToneChipBorderStyle}" Tag="{Binding Ds918Tone}" Margin="0,0,0,3">
-                                                <TextBlock Style="{StaticResource ToneChipTextStyle}" Tag="{Binding Ds918Tone}">
-                                                    <Run Text="DS918+: " />
-                                                    <Run Text="{Binding Ds918Text, Mode=OneWay}" />
-                                                </TextBlock>
-                                            </Border>
-                                        </WrapPanel>
-                                        <Border Style="{StaticResource ToneChipBorderStyle}" Tag="{Binding LocalSmbTone}" Margin="0,0,0,2">
-                                            <TextBlock Text="{Binding LocalSmbStatusText}" Style="{StaticResource ToneChipTextStyle}" Tag="{Binding LocalSmbTone}" TextWrapping="Wrap" />
+                                            </DockPanel>
                                         </Border>
-                                    </StackPanel>
-                                </Border>
-
-                                <Expander Header="{res:Loc Key=Detail_VersionsHistory}" IsExpanded="True" BorderThickness="0" Padding="0" Margin="0,0,0,6">
-                                    <ItemsControl ItemsSource="{Binding FileVersions}" Margin="0,4,0,2">
-                                        <ItemsControl.ItemTemplate>
-                                            <DataTemplate>
-                                                <Border BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="0,0,0,1" Padding="0,4">
-                                                    <StackPanel>
-                                                        <DockPanel>
-                                                            <TextBlock DockPanel.Dock="Right" Text="{Binding PublishedAtText}" Foreground="{DynamicResource InkMutedBrush}" FontSize="11" />
-                                                            <TextBlock Text="{Binding VersionLabel}" FontWeight="SemiBold" Foreground="{DynamicResource StampAccentBrush}" />
-                                                        </DockPanel>
-                                                        <TextBlock Text="{Binding FileName}" TextWrapping="Wrap" FontSize="12" />
-                                                    </StackPanel>
-                                                </Border>
-                                            </DataTemplate>
-                                        </ItemsControl.ItemTemplate>
-                                    </ItemsControl>
-                                </Expander>
-
-                                <Expander Header="{res:Loc Key=Detail_EventsHistory}" IsExpanded="False">
-                                    <ItemsControl ItemsSource="{Binding Events}" Margin="0,4,0,2">
-                                        <ItemsControl.ItemTemplate>
-                                            <DataTemplate>
-                                                <Border BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="0,0,0,1" Padding="0,4">
-                                                    <StackPanel>
-                                                        <TextBlock FontWeight="SemiBold" FontSize="12">
-                                                            <Run Text="{Binding EventLabel, Mode=OneWay}" />
-                                                            <Run Text=" - " />
-                                                            <Run Text="{Binding ActorDisplay, Mode=OneWay}" />
+                                        <Border DockPanel.Dock="Top" Background="{DynamicResource TableHeaderSurfaceBrush}" Padding="12,10"
+                                                BorderBrush="{DynamicResource HairlineBorderBrush}" BorderThickness="0,0,0,1">
+                                            <StackPanel>
+                                                <controls:DetailThumbnailPreview x:Name="WorkshopThumbPreview" PreviewOnly="True" />
+                                                <WrapPanel Margin="0,8,0,6">
+                                                    <ContentControl Style="{StaticResource StatusBadgeStyle}" Tag="{Binding Ds923Tone}" Margin="0,0,6,2">
+                                                        <TextBlock>
+                                                            <TextBlock.Style>
+                                                                <Style TargetType="TextBlock">
+                                                                    <Setter Property="Text" Value="{Binding Ds923Text, StringFormat='DS923+: {0}'}" />
+                                                                    <Style.Triggers>
+                                                                        <DataTrigger Binding="{Binding Ds923Tone}" Value="done">
+                                                                            <Setter Property="Text" Value="{res:Loc Key=Kanban_Ds923Ready}" />
+                                                                        </DataTrigger>
+                                                                    </Style.Triggers>
+                                                                </Style>
+                                                            </TextBlock.Style>
                                                         </TextBlock>
-                                                        <TextBlock Text="{Binding ReasonDisplay}" TextWrapping="Wrap" Foreground="{DynamicResource InkMutedBrush}" FontSize="11.5" />
-                                                        <TextBlock Text="{Binding TimestampText}" Foreground="{DynamicResource InkMutedBrush}" FontSize="11" />
-                                                    </StackPanel>
-                                                </Border>
-                                            </DataTemplate>
-                                        </ItemsControl.ItemTemplate>
-                                    </ItemsControl>
-                                </Expander>
-                            </StackPanel>
-                        </ScrollViewer>
-                        </DockPanel>
-                    </Grid>
-                </Border>
+                                                    </ContentControl>
+                                                    <ContentControl Style="{StaticResource StatusBadgeStyle}" Tag="{Binding Ds918Tone}" Margin="0,0,0,2">
+                                                        <TextBlock>
+                                                            <TextBlock.Style>
+                                                                <Style TargetType="TextBlock">
+                                                                    <Setter Property="Text" Value="{Binding Ds918Text, StringFormat='DS918+: {0}'}" />
+                                                                    <Style.Triggers>
+                                                                        <DataTrigger Binding="{Binding Ds918Tone}" Value="done">
+                                                                            <Setter Property="Text" Value="{res:Loc Key=Kanban_Ds918Ready}" />
+                                                                        </DataTrigger>
+                                                                    </Style.Triggers>
+                                                                </Style>
+                                                            </TextBlock.Style>
+                                                        </TextBlock>
+                                                    </ContentControl>
+                                                </WrapPanel>
+                                                <DockPanel>
+                                                    <Button x:Name="InspectorOpenFile" DockPanel.Dock="Right" Margin="6,0,0,0" MinHeight="30"
+                                                            Click="OnOpenFileClick" AutomationProperties.Name="{res:Loc Key=Btn_OpenFile}"
+                                                            IsEnabled="{Binding CanOpenWorkshopFile}">
+                                                        <StackPanel Orientation="Horizontal">
+                                                            <iconPacks:PackIconLucide Kind="ExternalLink" Width="12" Height="12" Margin="0,0,5,0" VerticalAlignment="Center" />
+                                                            <TextBlock Text="{res:Loc Key=Btn_OpenFile}" />
+                                                        </StackPanel>
+                                                    </Button>
+                                                    <Border CornerRadius="6" BorderBrush="{DynamicResource HairlineBorderBrush}" BorderThickness="1"
+                                                            Padding="8,0" MinHeight="30" Background="{DynamicResource ReceiptSurfaceBrush}">
+                                                        <TextBlock x:Name="InspectorPath" FontFamily="Consolas" FontSize="11.5"
+                                                                   VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                                    </Border>
+                                                </DockPanel>
+                                            </StackPanel>
+                                        </Border>
+                                        <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="12,10">
+                                            <StackPanel>
+                                                <DockPanel Margin="0,0,0,3">
+                                                    <TextBlock x:Name="InspectorArea" DockPanel.Dock="Right" FontSize="15" FontWeight="Bold"
+                                                               Margin="8,0,0,0" Foreground="{DynamicResource SelectionBadgeInkBrush}" />
+                                                    <TextBlock Text="{Binding CustomerName}" FontSize="15" FontWeight="SemiBold"
+                                                               TextTrimming="CharacterEllipsis" />
+                                                </DockPanel>
+                                                <Border Style="{StaticResource InspectorRule}" />
+                                                <DockPanel Style="{StaticResource InspectorPropertyRow}">
+                                                    <TextBlock Text="{res:Loc Key=Col_ExpectedDeliveryShort}" Width="110" Style="{StaticResource ReadOnlyLabel}" />
+                                                    <TextBlock x:Name="InspectorDue" Style="{StaticResource ReadOnlyValue}" />
+                                                </DockPanel>
+                                                <DockPanel Style="{StaticResource InspectorPropertyRow}">
+                                                    <TextBlock Text="{res:Loc Key=Detail_ReceivedDateShort}" Width="110" Style="{StaticResource ReadOnlyLabel}" />
+                                                    <TextBlock x:Name="InspectorReceived" Style="{StaticResource ReadOnlyValue}" />
+                                                </DockPanel>
+                                                <Border Style="{StaticResource InspectorRule}" />
+                                                <DockPanel Style="{StaticResource InspectorPropertyRow}">
+                                                    <TextBlock Text="{res:Loc Key=Detail_Printer}" Width="110" Style="{StaticResource ReadOnlyLabel}" />
+                                                    <TextBlock x:Name="InspectorPrinter" Style="{StaticResource ReadOnlyValue}" />
+                                                </DockPanel>
+                                                <DockPanel Style="{StaticResource InspectorPropertyRow}">
+                                                    <TextBlock Text="{res:Loc Key=Detail_Material}" Width="110" Style="{StaticResource ReadOnlyLabel}" />
+                                                    <TextBlock x:Name="InspectorMaterial" Style="{StaticResource ReadOnlyValue}" />
+                                                </DockPanel>
+                                                <TextBlock Text="{res:Loc Key=Kanban_Dimensions}" Style="{StaticResource ReadOnlyLabel}" Margin="0,0,0,4" />
+                                                <TextBlock x:Name="InspectorDimensions" Style="{StaticResource ReadOnlyValue}" Margin="7,0,0,8" />
+                                                <DockPanel Style="{StaticResource InspectorPropertyRow}">
+                                                    <TextBlock Text="{res:Loc Key=Kanban_Finishes}" Width="110" Style="{StaticResource ReadOnlyLabel}" />
+                                                    <ItemsControl ItemsSource="{Binding PostProcessSelections}">
+                                                        <ItemsControl.ItemsPanel>
+                                                            <ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate>
+                                                        </ItemsControl.ItemsPanel>
+                                                        <ItemsControl.ItemTemplate>
+                                                            <DataTemplate>
+                                                                <Border Padding="7,2" Margin="0,0,4,3" CornerRadius="10" BorderThickness="1"
+                                                                        BorderBrush="{DynamicResource ResizeAccentBrush}" Background="{DynamicResource SelectionRowBrush}"
+                                                                        Visibility="{Binding IsSelected, Converter={StaticResource BoolToVis}}">
+                                                                    <TextBlock Text="{Binding Name}" FontSize="11" Foreground="{DynamicResource SelectionBadgeInkBrush}" />
+                                                                </Border>
+                                                            </DataTemplate>
+                                                        </ItemsControl.ItemTemplate>
+                                                    </ItemsControl>
+                                                </DockPanel>
+                                                <Border Style="{StaticResource InspectorRule}" />
+                                                <DockPanel Style="{StaticResource InspectorPropertyRow}">
+                                                    <TextBlock Text="{res:Loc Key=Col_Performer}" Width="110" Style="{StaticResource ReadOnlyLabel}" />
+                                                    <TextBlock x:Name="InspectorPerformer" Style="{StaticResource ReadOnlyValue}" />
+                                                </DockPanel>
+                                                <DockPanel Style="{StaticResource InspectorPropertyRow}">
+                                                    <TextBlock Text="{res:Loc Key=Kanban_Assignee}" Width="110" Style="{StaticResource ReadOnlyLabel}" />
+                                                    <TextBlock x:Name="InspectorAssignee" Style="{StaticResource ReadOnlyValue}" />
+                                                </DockPanel>
+                                                <DockPanel Style="{StaticResource InspectorPropertyRow}">
+                                                    <TextBlock Text="{res:Loc Key=Detail_Notes}" Width="110" Style="{StaticResource ReadOnlyLabel}" />
+                                                    <TextBlock Text="{Binding Notes}" Style="{StaticResource ReadOnlyValue}" />
+                                                </DockPanel>
+                                                <Border Style="{StaticResource InspectorRule}" />
+                                                <Expander Header="{res:Loc Key=Detail_VersionsHistory}" Margin="0,0,0,4">
+                                                    <ItemsControl ItemsSource="{Binding FileVersions}" Margin="7,4">
+                                                        <ItemsControl.ItemTemplate>
+                                                            <DataTemplate>
+                                                                <StackPanel Margin="0,0,0,5">
+                                                                    <TextBlock Text="{Binding VersionLabel}" FontWeight="SemiBold" />
+                                                                    <TextBlock Text="{Binding FileName}" TextWrapping="Wrap" />
+                                                                    <TextBlock Text="{Binding PublishedAtText}" Foreground="{DynamicResource InkMutedBrush}" />
+                                                                </StackPanel>
+                                                            </DataTemplate>
+                                                        </ItemsControl.ItemTemplate>
+                                                    </ItemsControl>
+                                                </Expander>
+                                                <Expander Header="{res:Loc Key=Detail_EventsHistory}">
+                                                    <ItemsControl ItemsSource="{Binding Events}" Margin="7,4">
+                                                        <ItemsControl.ItemTemplate>
+                                                            <DataTemplate>
+                                                                <StackPanel Margin="0,0,0,5">
+                                                                    <TextBlock FontWeight="SemiBold">
+                                                                        <Run Text="{Binding EventLabel, Mode=OneWay}" /><Run Text=" - " /><Run Text="{Binding ActorDisplay, Mode=OneWay}" />
+                                                                    </TextBlock>
+                                                                    <TextBlock Text="{Binding ReasonDisplay}" TextWrapping="Wrap" />
+                                                                    <TextBlock Text="{Binding TimestampText}" Foreground="{DynamicResource InkMutedBrush}" />
+                                                                </StackPanel>
+                                                            </DataTemplate>
+                                                        </ItemsControl.ItemTemplate>
+                                                    </ItemsControl>
+                                                </Expander>
+                                            </StackPanel>
+                                        </ScrollViewer>
+                                    </DockPanel>
+                                </Grid>
+                            </DockPanel>
+                        </Grid>
+                    </controls:OrderInspectorView>
+                </Grid>
+                <Grid x:Name="FloatingPanes" Panel.ZIndex="20" />
             </Grid>
-        </DockPanel>
-        <tabs:DeliveryCalendarView x:Name="WorkshopCalendarView" Visibility="Collapsed" />
         </Grid>
     </DockPanel>
 </Window>

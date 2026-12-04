@@ -1090,9 +1090,12 @@ namespace PrintWork.Core.ViewModels
             }
             int version = ++_selectionVersion;
             SelectedOrder = row;
-            if (row is null)
+            if (row?.Id != Detail.OrderId)
             {
                 Detail.LoadDetail(null);
+            }
+            if (row is null)
+            {
                 return;
             }
 
@@ -2952,8 +2955,12 @@ namespace PrintWork.Core.ViewModels
                 new("Customer", LocalizationKeys.ColCustomer, FilterColumnDataType.Text, o => o.CustomerName),
                 new("Printer", LocalizationKeys.ColPrinter, FilterColumnDataType.Text, o => o.PrinterDisplay),
                 new("Material", LocalizationKeys.ColMaterial, FilterColumnDataType.Text, o => o.MaterialDisplay),
+                new("PrinterMaterial", LocalizationKeys.ColPrinterMaterial, FilterColumnDataType.Text, o => o.PrinterMaterialDisplay),
                 new("Performer", LocalizationKeys.ColPerformer, FilterColumnDataType.Text, o => o.PerformerDisplay),
                 new("AreaM2", LocalizationKeys.ColAreaM2, FilterColumnDataType.Number, o => o.AreaM2),
+                new("ExpectedDelivery", LocalizationKeys.ColExpectedDeliveryShort, FilterColumnDataType.Date,
+                    o => o.ExpectedDeliveryAt is long seconds ? DateTimeOffset.FromUnixTimeSeconds(seconds) : (DateTimeOffset?)null,
+                    displaySelector: o => o.ExpectedDeliveryText),
                 new("Ds918", LocalizationKeys.ColDs918, FilterColumnDataType.Text, o => o.Ds918Text),
                 new("Ds923", LocalizationKeys.ColDs923, FilterColumnDataType.Text, o => o.Ds923Text),
                 new("SeenAt", LocalizationKeys.ColSeenAt, FilterColumnDataType.Date, o => o.SeenAtUtc),

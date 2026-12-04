@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Text;
@@ -13,10 +14,12 @@ using System.Windows.Threading;
 using PrintWork.Core.Contracts;
 using PrintWork.Core.Services;
 using PrintWork.Core.ViewModels;
+using PrintWork.Desktop.Controls;
 using PrintWork.Desktop.Resources;
 using PrintWork.Desktop.Services;
 using PrintWork.Desktop.Themes;
 using PrintWork.Desktop.Views;
+using PrintWork.Desktop.Views.Tabs;
 
 namespace PrintWork.Desktop
 {
@@ -271,7 +274,28 @@ namespace PrintWork.Desktop
                     WaitWithPump(wsVm.SelectOrderAndMarkSeenAsync(wsVm.Orders[0]));
                 }
 
-                var wsWin = new WorkshopShellWindow(wsVm, api, store, events, app, () => Task.CompletedTask, thumbScheduler, thumbImageCache);
+                wsVm.Orders.Add(new OrderRowItem(new OrderListItemResponse
+                {
+                    Id = 108, Code = "PW-2026-000108", CustomerName = "Khach cho dong bo",
+                    Status = "pending", PublishedAt = 1795300000000, FileVersion = 1, ExpectedDeliveryAt = 1796296800,
+                    PrinterName = "Taimes C8 3.2m", MaterialName = "Hiflex 3.2m", AreaMm2 = 6_400_000,
+                    WidthMm = 1600, HeightMm = 2000, Quantity = 2, Notes = "Workshop smoke note",
+                    NasStatus = new DualNasStatus { Ds923 = "ready", Ds918 = "syncing" },
+                }, loc, isAlertHighlighted: false));
+                wsVm.Orders.Add(new OrderRowItem(new OrderListItemResponse
+                {
+                    Id = 109, Code = "PW-2026-000109", CustomerName = "Khach da huy",
+                    Status = "cancelled", PublishedAt = 1795300000000, FileVersion = 1, ExpectedDeliveryAt = 1796191200,
+                    PrinterName = "WitColor 1.6m", MaterialName = "Decal PP", AreaMm2 = 2_800_000,
+                    WidthMm = 1400, HeightMm = 2000, Quantity = 1,
+                    NasStatus = new DualNasStatus { Ds923 = "ready", Ds918 = "ready" },
+                }, loc, isAlertHighlighted: false));
+                store.UpdateColumnPreferences(prefs => prefs.KanbanPinnedOrderIds.Add("101"));
+                var wsWin = new WorkshopShellWindow(wsVm, api, store, events, app, () => Task.CompletedTask, thumbScheduler, thumbImageCache)
+                {
+                    Width = 1240,
+                    Height = 860,
+                };
                 ShowOffscreen(wsWin);
                 PumpUi();
                 WaitMsWithPump(200);
@@ -290,34 +314,67 @@ namespace PrintWork.Desktop
                 PumpUi();
                 SaveWindowPng(wsWin, Path.Combine(outDir, "workshop-1366-light.png"));
 
-                if (wsVm.Orders.Count >= 2)
+                if (FindVisualChildByName<WorkshopNotionCardGrid>(wsWin, "WorkshopCardGrid") is not { } board ||
+                    board.FindName("ReadyLane") is not ContentControl readyLane ||
+                    FindVisualChildByName<ListBox>(readyLane, "KanbanLaneList") is not { } readyList)
                 {
-                    wsVm.ToggleStageOrder(wsVm.Orders[0], true);
-                    wsVm.ToggleStageOrder(wsVm.Orders[1], true);
-                    PumpUi();
-                    SaveWindowPng(wsWin, Path.Combine(outDir, "workshop-batch-actionbar-light.png"));
-
-                    ThemeManager.ApplyTheme(ThemeMode.Dark);
-                    PumpUi();
-                    SaveWindowPng(wsWin, Path.Combine(outDir, "workshop-batch-actionbar-dark.png"));
-
-                    ThemeManager.ApplyTheme(ThemeMode.Light);
-                    wsVm.ClearStagedSelections();
-                    PumpUi();
+                    throw new InvalidOperationException("Workshop Ready lane did not render.");
                 }
 
-                wsWin.Width = 1260;
-                wsWin.Height = 720;
-                wsVm.IsTableView = true;
+                WorkshopKanbanCard[] staged = readyList.Items.OfType<WorkshopKanbanCard>().Take(2).ToArray();
+                if (staged.Length != 2)
+                {
+                    throw new InvalidOperationException("Workshop smoke needs two Ready cards.");
+                }
+                foreach (WorkshopKanbanCard card in staged)
+                {
+                    if (!readyList.SelectedItems.Contains(card))
+                    {
+                        readyList.SelectedItems.Add(card);
+                    }
+                }
                 PumpUi();
-                WaitMsWithPump(120);
-                SaveWindowPng(wsWin, Path.Combine(outDir, "workshop-table-light.png"));
-
+                SaveWindowPng(wsWin, Path.Combine(outDir, "workshop-batch-actionbar-light.png"));
                 ThemeManager.ApplyTheme(ThemeMode.Dark);
                 PumpUi();
-                SaveWindowPng(wsWin, Path.Combine(outDir, "workshop-table-dark.png"));
+                SaveWindowPng(wsWin, Path.Combine(outDir, "workshop-batch-actionbar-dark.png"));
 
-                wsVm.IsCardView = true;
+                readyList.UnselectAll();
+                readyList.SelectedItem = staged[0];
+                wsWin.Width = 1240;
+                wsWin.Height = 860;
+                var groups = FindVisualChildByName<ComboBox>(wsWin, "KanbanGroupSelector")
+                    ?? throw new InvalidOperationException("Workshop group selector did not render.");
+                groups.SelectedIndex = 1;
+                PumpUi();
+                SaveWindowPng(wsWin, Path.Combine(outDir, "workshop-grouped-dark.png"));
+                ThemeManager.ApplyTheme(ThemeMode.Light);
+                PumpUi();
+                SaveWindowPng(wsWin, Path.Combine(outDir, "workshop-grouped-light.png"));
+
+                var calendarTab = FindVisualChildByName<RadioButton>(wsWin, "WorkshopNavCalendar")
+                    ?? throw new InvalidOperationException("Workshop calendar tab did not render.");
+                calendarTab.IsChecked = true;
+                calendarTab.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent, calendarTab));
+                PumpUi();
+                if (FindVisualChildByName<DeliveryCalendarView>(wsWin, "WorkshopCalendarView") is not { DataContext: DeliveryCalendarViewModel calendar } calendarView)
+                {
+                    throw new InvalidOperationException("Workshop delivery calendar did not render.");
+                }
+                calendar.SelectDate(new DateTime(2026, 12, 3));
+                PumpUi();
+                var agenda = FindVisualChildByName<ListBox>(calendarView, "AgendaListBox");
+                if (agenda is null || agenda.Items.Count == 0)
+                {
+                    throw new InvalidOperationException("Workshop delivery calendar has no fixture order.");
+                }
+                agenda.SelectedIndex = 0;
+                WaitMsWithPump(200);
+                SaveWindowPng(wsWin, Path.Combine(outDir, "workshop-calendar-light.png"));
+                ThemeManager.ApplyTheme(ThemeMode.Dark);
+                PumpUi();
+                SaveWindowPng(wsWin, Path.Combine(outDir, "workshop-calendar-dark.png"));
+
                 wsWin.Close();
                 return 0;
             }
@@ -532,7 +589,7 @@ namespace PrintWork.Desktop
                         "/api/catalogs/materials" => "{\"items\":[{\"id\":10,\"name\":\"Hiflex 3.2m\",\"active\":true,\"sort_order\":1},{\"id\":11,\"name\":\"Decal PP\",\"active\":true,\"sort_order\":2}]}",
                         "/api/catalogs/post-processes" => "{\"items\":[{\"id\":20,\"name\":\"C\u00E1n m\u00E0ng\",\"active\":true,\"sort_order\":1},{\"id\":21,\"name\":\"\u0110\u00F3ng khoen\",\"active\":true,\"sort_order\":2}]}",
                         "/api/orders" => "{\"items\":[{\"id\":101,\"code\":\"PW-2026-000101\",\"customer_name\":\"C\u00F4ng ty Tr\u01B0\u1EDDng Th\u1ECBnh\",\"assignee_username\":\"dieuphoi01\",\"assignee_display_name\":\"\u0110i\u1EC1u ph\u1ED1i 01\",\"performer_username\":\"tho01\",\"performer_display_name\":\"Th\u1EE3 in 01\",\"received_date\":\"2026-11-23\",\"expected_delivery_at\":1796266800,\"printer_id\":1,\"printer_code\":\"TAIMES\",\"printer_name\":\"Taimes C8 3.2m\",\"material_id\":10,\"material_name\":\"Hiflex 3.2m\",\"width_mm\":3000,\"height_mm\":2000,\"quantity\":4,\"area_mm2\":24000000,\"dim_unit\":\"m\",\"area_unit\":\"m2\",\"path_source_type\":\"dropzone\",\"file_rel_path\":\"2026-11-23/PW-2026-000101_v1_banner.tif\",\"file_version\":1,\"published_at\":1795300000000,\"file_published_at\":1795300000000,\"status\":\"pending\",\"seen_at\":null,\"revision\":2,\"created_at\":1795300000000,\"updated_at\":1795300000000,\"thumb_key\":\"ord_101_v1_smoke\",\"nas_status\":{\"ds923\":\"ready\",\"ds918\":\"ready\"}}," + Order102Json + ",{\"id\":103,\"code\":\"PW-2026-000103\",\"customer_name\":\"N\u1ED9i th\u1EA5t Minh Ph\u00E1t\",\"assignee_username\":\"dieuphoi02\",\"assignee_display_name\":\"\u0110i\u1EC1u ph\u1ED1i 02\",\"performer_username\":\"tho02\",\"performer_display_name\":\"Th\u1EE3 in 02\",\"received_date\":\"2026-11-23\",\"expected_delivery_at\":1796289300,\"printer_id\":1,\"printer_code\":\"TAIMES\",\"printer_name\":\"Taimes C8 3.2m\",\"material_id\":10,\"material_name\":\"Hiflex 3.2m\",\"width_mm\":2500,\"height_mm\":4000,\"quantity\":3,\"area_mm2\":30000000,\"dim_unit\":\"m\",\"area_unit\":\"m2\",\"path_source_type\":\"dropzone\",\"file_rel_path\":\"2026-11-23/PW-2026-000103_v2_backdrop.tif\",\"file_version\":2,\"published_at\":1795300150000,\"file_published_at\":1795300150000,\"status\":\"pending\",\"seen_at\":1795300180000,\"revision\":4,\"created_at\":1795300150000,\"updated_at\":1795300180000,\"nas_status\":{\"ds923\":\"ready\",\"ds918\":\"ready\"}},{\"id\":104,\"code\":\"PW-2026-000104\",\"customer_name\":\"Nh\u00E0 h\u00E0ng Bi\u1EC3n Xanh\",\"assignee_username\":\"dieuphoi01\",\"assignee_display_name\":\"\u0110i\u1EC1u ph\u1ED1i 01\",\"performer_username\":\"tho03\",\"performer_display_name\":\"Th\u1EE3 in 03\",\"received_date\":\"2026-11-23\",\"expected_delivery_at\":1796356800,\"printer_id\":2,\"printer_code\":\"WIT\",\"printer_name\":\"WitColor 1.6m\",\"material_id\":11,\"material_name\":\"Decal PP\",\"width_mm\":1200,\"height_mm\":2000,\"quantity\":2,\"area_mm2\":4800000,\"dim_unit\":\"cm\",\"area_unit\":\"m2\",\"path_source_type\":\"dropzone\",\"file_rel_path\":null,\"file_version\":0,\"published_at\":null,\"file_published_at\":null,\"status\":\"pending\",\"seen_at\":null,\"revision\":1,\"created_at\":1795300200000,\"updated_at\":1795300200000,\"nas_status\":{\"ds923\":\"in_dropzone\",\"ds918\":\"in_dropzone\"}}," + Order105Json + "],\"next_cursor\":null}",
-                        "/api/orders/101" => "{\"order\":{\"id\":101,\"code\":\"PW-2026-000101\",\"customer_name\":\"C\u00F4ng ty Tr\u01B0\u1EDDng Th\u1ECBnh\",\"assignee_username\":\"dieuphoi01\",\"assignee_display_name\":\"\u0110i\u1EC1u ph\u1ED1i 01\",\"performer_username\":\"tho01\",\"performer_display_name\":\"Th\u1EE3 in 01\",\"received_date\":\"2026-11-23\",\"printer_id\":1,\"printer_code\":\"TAIMES\",\"printer_name\":\"Taimes C8 3.2m\",\"material_id\":10,\"material_name\":\"Hiflex 3.2m\",\"width_mm\":3000,\"height_mm\":2000,\"quantity\":4,\"area_mm2\":24000000,\"dim_unit\":\"m\",\"area_unit\":\"m2\",\"path_source_type\":\"dropzone\",\"file_rel_path\":\"2026-11-23/PW-2026-000101_v1_banner.tif\",\"file_version\":1,\"published_at\":1795300000000,\"file_published_at\":1795300000000,\"status\":\"pending\",\"seen_at\":null,\"revision\":2,\"created_at\":1795300000000,\"updated_at\":1795300000000,\"thumb_key\":\"ord_101_v1_smoke\"},\"post_process_ids\":[20],\"file_versions\":[{\"version_no\":1,\"file_name\":\"banner_tet.tif\",\"file_rel_path\":\"2026-11-23/PW-2026-000101_v1_banner.tif\",\"published_at\":1795300000000,\"published_by_display_name\":\"\u0110i\u1EC1u ph\u1ED1i 01\",\"thumb_key\":\"ord_101_v1_smoke\"}],\"events\":[{\"event_type\":\"published\",\"actor_display_name\":\"\u0110i\u1EC1u ph\u1ED1i 01\",\"created_at\":1795300000000}],\"nas_status\":{\"ds923\":\"ready\",\"ds918\":\"ready\"}}",
+                        "/api/orders/101" => "{\"order\":{\"id\":101,\"code\":\"PW-2026-000101\",\"customer_name\":\"C\u00F4ng ty Tr\u01B0\u1EDDng Th\u1ECBnh\",\"assignee_username\":\"dieuphoi01\",\"assignee_display_name\":\"\u0110i\u1EC1u ph\u1ED1i 01\",\"performer_username\":\"tho01\",\"performer_display_name\":\"Th\u1EE3 in 01\",\"received_date\":\"2026-11-23\",\"printer_id\":1,\"printer_code\":\"TAIMES\",\"printer_name\":\"Taimes C8 3.2m\",\"material_id\":10,\"material_name\":\"Hiflex 3.2m\",\"width_mm\":3000,\"height_mm\":2000,\"quantity\":4,\"area_mm2\":24000000,\"expected_delivery_at\":1796266800,\"dim_unit\":\"m\",\"area_unit\":\"m2\",\"path_source_type\":\"dropzone\",\"file_rel_path\":\"2026-11-23/PW-2026-000101_v1_banner.tif\",\"file_version\":1,\"published_at\":1795300000000,\"file_published_at\":1795300000000,\"status\":\"pending\",\"seen_at\":null,\"revision\":2,\"created_at\":1795300000000,\"updated_at\":1795300000000,\"thumb_key\":\"ord_101_v1_smoke\"},\"post_process_ids\":[20],\"file_versions\":[{\"version_no\":1,\"file_name\":\"banner_tet.tif\",\"file_rel_path\":\"2026-11-23/PW-2026-000101_v1_banner.tif\",\"published_at\":1795300000000,\"published_by_display_name\":\"\u0110i\u1EC1u ph\u1ED1i 01\",\"thumb_key\":\"ord_101_v1_smoke\"}],\"events\":[{\"event_type\":\"published\",\"actor_display_name\":\"\u0110i\u1EC1u ph\u1ED1i 01\",\"created_at\":1795300000000}],\"nas_status\":{\"ds923\":\"ready\",\"ds918\":\"ready\"}}",
                         "/api/orders/102" => "{\"order\":" + Order102Json + ",\"post_process_ids\":[20,21],\"file_versions\":[{\"version_no\":1,\"file_name\":\"standee.tif\",\"file_rel_path\":\"2026-11-23/PW-2026-000102_v1_standee.tif\",\"published_at\":1795300100000,\"published_by_display_name\":\"\u0110i\u1EC1u ph\u1ED1i 01\"}],\"events\":[],\"nas_status\":{\"ds923\":\"ready\",\"ds918\":\"syncing\"}}",
                         "/api/orders/105" => "{\"order\":" + Order105Json + ",\"post_process_ids\":[20],\"file_versions\":[{\"version_no\":1,\"file_name\":\"pano.tif\",\"file_rel_path\":\"2026-11-23/PW-2026-000105_v1_pano.tif\",\"published_at\":1795300150000,\"published_by_display_name\":\"\u0110i\u1EC1u ph\u1ED1i 01\"}],\"events\":[],\"nas_status\":{\"ds923\":\"ready\",\"ds918\":\"ready\"}}",
                         "/api/orders/101/seen" => "{\"order_id\":101,\"file_version\":1,\"seen_at\":1795300500000,\"revision\":2,\"ignored_stale\":false,\"newly_marked\":true}",

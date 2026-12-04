@@ -621,8 +621,8 @@ namespace PrintWork.Core.Tests
             Assert.Empty(defaults.KanbanCollapsedColumns);
             Assert.Empty(defaults.KanbanCollapsedGroups);
             Assert.Equal("none", defaults.KanbanGroupBy);
-            Assert.Equal("delivery_at", defaults.KanbanSortBy);
-            Assert.Equal("asc", defaults.KanbanSortDirection);
+            Assert.Equal("updated_at", defaults.KanbanSortBy);
+            Assert.Equal("desc", defaults.KanbanSortDirection);
 
             store.SaveUiPreferences(new UiPreferences
             {
@@ -689,8 +689,8 @@ namespace PrintWork.Core.Tests
             Assert.Equal("mm", normalized.DisplayDimUnit);
             Assert.Equal("m2", normalized.DisplayAreaUnit);
             Assert.Equal("none", normalized.KanbanGroupBy);
-            Assert.Equal("delivery_at", normalized.KanbanSortBy);
-            Assert.Equal("asc", normalized.KanbanSortDirection);
+            Assert.Equal("updated_at", normalized.KanbanSortBy);
+            Assert.Equal("desc", normalized.KanbanSortDirection);
             Assert.Empty(normalized.KanbanPinnedOrderIds);
             Assert.Empty(normalized.KanbanCollapsedColumns);
             Assert.Empty(normalized.KanbanCollapsedGroups);

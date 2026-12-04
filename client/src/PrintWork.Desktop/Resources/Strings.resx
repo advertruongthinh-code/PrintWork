@@ -184,6 +184,7 @@
   <data name="Col_Performer" xml:space="preserve"><value>Thợ in</value></data>
   <data name="Col_Printer" xml:space="preserve"><value>Máy in</value></data>
   <data name="Col_Material" xml:space="preserve"><value>Vật liệu</value></data>
+  <data name="Col_PrinterMaterial" xml:space="preserve"><value>Máy in · Vật liệu</value></data>
   <data name="Col_Dimensions" xml:space="preserve"><value>Kích thước</value></data>
   <data name="Col_Quantity" xml:space="preserve"><value>SL</value></data>
   <data name="Col_AreaM2" xml:space="preserve"><value>Diện tích (m²)</value></data>
@@ -193,6 +194,7 @@
   <data name="Col_Ds918" xml:space="preserve"><value>DS918+ (Xưởng)</value></data>
   <data name="Col_SeenAt" xml:space="preserve"><value>Đã xem</value></data>
   <data name="Col_ExpectedDelivery" xml:space="preserve"><value>Giao dự kiến (12h)</value></data>
+  <data name="Col_ExpectedDeliveryShort" xml:space="preserve"><value>Giao dự kiến</value></data>
   <data name="Col_UpdatedAt" xml:space="preserve"><value>Cập nhật</value></data>
   <data name="Col_FileName" xml:space="preserve"><value>Tên tệp</value></data>
   <data name="Col_SizeBytes" xml:space="preserve"><value>Dung lượng</value></data>
@@ -306,6 +308,7 @@
   <data name="Kpi_HasDivergence" xml:space="preserve"><value>Có sai lệch</value></data>
 
   <data name="Filter_QuickSearchPlaceholder" xml:space="preserve"><value>Tìm mã, khách hàng, tệp...</value></data>
+  <data name="Filter_QuickSearchShort" xml:space="preserve"><value>Lọc nhanh...</value></data>
   <data name="Filter_All" xml:space="preserve"><value>Tất cả</value></data>
   <data name="Filter_Alert" xml:space="preserve"><value>Cảnh báo</value></data>
   <data name="Filter_MonthShort" xml:space="preserve"><value>Tháng (YYYY-MM)</value></data>
@@ -511,7 +514,7 @@
 
   <data name="NewRecord_AddBtn" xml:space="preserve"><value>Thêm mới</value></data>
   <data name="NewRecord_Placeholder" xml:space="preserve"><value>Thêm mới...</value></data>
-  <data name="NewRecord_CreateDraftBtn" xml:space="preserve"><value>+ Tạo nháp (Enter)</value></data>
+  <data name="NewRecord_CreateDraftBtn" xml:space="preserve"><value>Tạo nháp</value></data>
   <data name="NewRecord_CreateItemBtn" xml:space="preserve"><value>+ Thêm (Enter)</value></data>
   <data name="NewRecord_CustomerRequired" xml:space="preserve"><value>Vui lòng nhập tên khách hàng.</value></data>
   <data name="NewRecord_CodeRequired" xml:space="preserve"><value>Mã máy in bắt buộc (chỉ gồm chữ, số, _, -).</value></data>
@@ -722,21 +725,57 @@
   <data name="DeliveryPicker_Minute" xml:space="preserve"><value>Phút giao dự kiến</value></data>
   <data name="DeliveryPicker_Period" xml:space="preserve"><value>Buổi giao dự kiến (AM/PM)</value></data>
   <data name="DeliveryPicker_Clear" xml:space="preserve"><value>Xóa hạn giao</value></data>
-  <data name="Inspector_Delivery" xml:space="preserve"><value>Hạn giao</value></data>
-  <data name="Inspector_Production" xml:space="preserve"><value>Thi công in</value></data>
+  <data name="DeliveryPicker_Unscheduled" xml:space="preserve"><value>Chưa đặt</value></data>
   <data name="Inspector_Coordination" xml:space="preserve"><value>Tra cứu &amp; Điều phối</value></data>
   <data name="Inspector_DeliveryBeforeReceived" xml:space="preserve"><value>Ngày giao dự kiến phải từ ngày nhận trở đi.</value></data>
   <data name="Inspector_DimensionsExceedPrinter" xml:space="preserve"><value>Cạnh ngắn của tệp vượt quá khổ in tối đa của máy đã chọn.</value></data>
   <data name="Tab_Calendar" xml:space="preserve"><value>Lịch giao</value></data>
   <data name="Workshop_Title" xml:space="preserve"><value>Xưởng in</value></data>
+  <data name="Kanban_Sync" xml:space="preserve"><value>Chờ đồng bộ DS918+</value></data>
+  <data name="Kanban_Ready" xml:space="preserve"><value>Sẵn sàng in</value></data>
+  <data name="Kanban_Ds923Ready" xml:space="preserve"><value>DS923+: Có tệp</value></data>
+  <data name="Kanban_Ds918Ready" xml:space="preserve"><value>DS918+: Đã đồng bộ</value></data>
+  <data name="Kanban_Done" xml:space="preserve"><value>Hoàn thành</value></data>
+  <data name="Kanban_Cancelled" xml:space="preserve"><value>Đã hủy</value></data>
+  <data name="Kanban_GroupMenu" xml:space="preserve"><value>Nhóm lệnh</value></data>
+  <data name="Kanban_GroupNone" xml:space="preserve"><value>Nhóm: Không</value></data>
+  <data name="Kanban_GroupPrinter" xml:space="preserve"><value>Nhóm: Máy in</value></data>
+  <data name="Kanban_GroupMaterial" xml:space="preserve"><value>Nhóm: Vật liệu in</value></data>
+  <data name="Kanban_GroupCustomer" xml:space="preserve"><value>Nhóm: Khách hàng</value></data>
+  <data name="Kanban_SortMenu" xml:space="preserve"><value>Xếp theo</value></data>
+  <data name="Kanban_SortUpdated" xml:space="preserve"><value>Xếp: Cập nhật mới</value></data>
+  <data name="Kanban_SortDelivery" xml:space="preserve"><value>Xếp: Giao dự kiến</value></data>
+  <data name="Kanban_SortArea" xml:space="preserve"><value>Xếp: Diện tích</value></data>
+  <data name="Kanban_SortDirection" xml:space="preserve"><value>Đổi thứ tự sắp xếp</value></data>
+  <data name="Kanban_Ascending" xml:space="preserve"><value>Tăng dần</value></data>
+  <data name="Kanban_Descending" xml:space="preserve"><value>Giảm dần</value></data>
+  <data name="Kanban_Pin" xml:space="preserve"><value>Ghim lên đầu</value></data>
+  <data name="Kanban_Unpin" xml:space="preserve"><value>Bỏ ghim</value></data>
+  <data name="Kanban_CollapseLane" xml:space="preserve"><value>Thu gọn cột</value></data>
+  <data name="Kanban_ExpandLane" xml:space="preserve"><value>Mở rộng cột</value></data>
+  <data name="Kanban_LastLane" xml:space="preserve"><value>Cần giữ ít nhất một cột đang mở.</value></data>
+  <data name="Kanban_InvalidDrop" xml:space="preserve"><value>Chỉ chuyển lệnh đang chờ sang Hoàn thành hoặc đổi chỗ hai thẻ ghim cùng cột.</value></data>
+  <data name="Kanban_FileWarning" xml:space="preserve"><value>Chưa thấy tệp trên DS918+</value></data>
+  <data name="Kanban_HasNote" xml:space="preserve"><value>Lệnh có ghi chú</value></data>
+  <data name="Kanban_NoDue" xml:space="preserve"><value>Chưa đặt hạn</value></data>
+  <data name="Kanban_DockInspector" xml:space="preserve"><value>Gắn chi tiết lệnh vào cạnh phải</value></data>
+  <data name="Kanban_FloatInspector" xml:space="preserve"><value>Nổi chi tiết lệnh sát cạnh phải</value></data>
+  <data name="Kanban_Dimensions" xml:space="preserve"><value>Kích thước và SL</value></data>
+  <data name="Kanban_Finishes" xml:space="preserve"><value>Gia công</value></data>
+  <data name="Kanban_Assignee" xml:space="preserve"><value>Phụ trách</value></data>
+  <data name="Kanban_ConfirmMissing" xml:space="preserve"><value>Tệp chưa thấy trên DS918+. Vẫn xác nhận hoàn thành?</value></data>
+  <data name="Kanban_ConfirmMissingBatch" xml:space="preserve"><value>Chưa xác minh được tệp trên DS918+ cho một số lệnh. Vẫn hoàn thành {0} lệnh?</value></data>
+  <data name="Kanban_ConfirmBatch" xml:space="preserve"><value>Xác nhận hoàn thành {0} lệnh?</value></data>
+  <data name="Kanban_StaleOrder" xml:space="preserve"><value>Lệnh vừa thay đổi. Hãy kiểm tra lại trước khi hoàn thành.</value></data>
   <data name="Calendar_Today" xml:space="preserve"><value>Hôm nay</value></data>
   <data name="Calendar_Month" xml:space="preserve"><value>Tháng</value></data>
   <data name="Calendar_Week" xml:space="preserve"><value>Tuần</value></data>
   <data name="Calendar_DaySummary" xml:space="preserve"><value>Thống kê ngày</value></data>
   <data name="Calendar_TotalOrders" xml:space="preserve"><value>Tổng đơn</value></data>
   <data name="Calendar_UnprintedArea" xml:space="preserve"><value>Chưa in</value></data>
-  <data name="Calendar_ByStatus" xml:space="preserve"><value>Theo trạng thái</value></data>
+  <data name="Calendar_Progress" xml:space="preserve"><value>Tiến độ hoàn thành</value></data>
   <data name="Calendar_ByPrinter" xml:space="preserve"><value>Theo máy in</value></data>
+  <data name="Calendar_ByPrinterRemaining" xml:space="preserve"><value>Máy in ({0} chưa in)</value></data>
   <data name="Calendar_EmptyDay" xml:space="preserve"><value>Không có đơn giao dự kiến trong ngày này.</value></data>
   <data name="Calendar_PrevPeriod" xml:space="preserve"><value>Kỳ trước</value></data>
   <data name="Calendar_NextPeriod" xml:space="preserve"><value>Kỳ sau</value></data>

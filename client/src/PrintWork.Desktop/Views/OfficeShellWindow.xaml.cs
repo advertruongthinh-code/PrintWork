@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Specialized;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
@@ -51,9 +52,9 @@ namespace PrintWork.Desktop.Views
             OrdersTabView.InitializeServices(configStore, thumbScheduler, thumbImageCache);
             ReportsTabView.InitializeServices(configStore);
             AdminTabView.InitializeServices(configStore);
-            CalendarTabView.BindViewModel(_calendarVm);
+            OrdersTabView.BindCalendar(_calendarVm);
             _calendarVm.OrderSelected += OnCalendarOrderSelected;
-            _vm.Orders.CollectionChanged += (_, _) => ScheduleCalendarSync();
+            _vm.Orders.CollectionChanged += OnOrdersCollectionChanged;
             _calendarVm.UpdateOrders(_vm.Orders);
 
             _vm.UrgentAlertArrived += OnUrgentAlertArrived;
@@ -118,7 +119,11 @@ namespace PrintWork.Desktop.Views
 
             _lastTabIndex = nextIdx;
             _vm.SetActiveWorkspaceTab(nextIdx);
+            OrdersTabView.Visibility = nextIdx is 0 or 1 ? Visibility.Visible : Visibility.Collapsed;
+            OrdersTabView.SetCalendarMode(nextIdx == 1);
         }
+
+        private void OnOrdersCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e) => ScheduleCalendarSync();
 
         private void ScheduleCalendarSync()
         {
@@ -137,11 +142,13 @@ namespace PrintWork.Desktop.Views
             }));
         }
 
-        private void OnCalendarOrderSelected(object? sender, OrderRowItem order)
+        private async void OnCalendarOrderSelected(object? sender, OrderRowItem order)
         {
-            _ = _vm.SelectOrderAsync(order, System.Threading.CancellationToken.None);
-            _vm.IsDetailOpen = true;
-            OfficeMainTabs.SelectedIndex = 0;
+            if (OfficeMainTabs.SelectedIndex == 1 && _vm.SetInspectorSelection(new[] { order }))
+            {
+                _vm.IsDetailOpen = true;
+                await _vm.SelectOrderAsync(order);
+            }
         }
 
         private void OnDeploymentMismatch(object? sender, EventArgs e)
@@ -241,6 +248,11 @@ namespace PrintWork.Desktop.Views
 
         private void FocusOrderSearch()
         {
+            if (OfficeMainTabs.SelectedIndex == 1)
+            {
+                OrdersTabView.FocusCalendarSearch();
+                return;
+            }
             OfficeMainTabs.SelectedIndex = 0;
             if (OfficeMainTabs.SelectedIndex == 0)
             {
@@ -396,6 +408,8 @@ namespace PrintWork.Desktop.Views
 
             Loaded -= OnWindowLoaded;
             Closed -= OnWindowClosed;
+            _calendarVm.OrderSelected -= OnCalendarOrderSelected;
+            _vm.Orders.CollectionChanged -= OnOrdersCollectionChanged;
             _vm.UrgentAlertArrived -= OnUrgentAlertArrived;
             _events.ConnectionStateChanged -= OnConnectionStateChanged;
             _routes.ActiveTransportChanged -= OnActiveTransportChanged;

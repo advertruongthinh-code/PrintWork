@@ -19,6 +19,10 @@ namespace PrintWork.Core.ViewModels
         private readonly ApiClient _apiClient;
         private readonly LocalConfigStore _configStore;
         private readonly ILocalSmbProbe _smbProbe;
+        private const long WorkshopFileCheckLifetimeMs = 60_000;
+        private readonly Dictionary<long, (int Version, string? Path, string NasState, long? NasCheckedAt,
+            long CheckedAt, LocalSmbCheckResult Result)> _kanbanFileChecks = new();
+        private int _detailRequest;
         private readonly ILocalizationProvider _loc;
         private readonly Func<DateTimeOffset> _clock;
         private readonly Guid? _deploymentId;
@@ -93,6 +97,36 @@ namespace PrintWork.Core.ViewModels
         public OrderDetailViewModel Detail { get; }
         public TableFilterEngine<OrderRowItem> OrdersFilterEngine { get; }
         public ObservableCollection<OrderRowItem> Orders { get; } = new();
+
+        public event EventHandler? KanbanFileStatesChanged;
+
+        public void ShowKanbanStatus(string message) => StatusMessage = message;
+
+        public WorkshopKanbanLane[] ProjectKanban(UiPreferences preferences) =>
+            WorkshopKanbanProjector.Build(Orders.Where(OrdersFilterEngine.Matches), preferences, _clock(), GetKanbanFileCheck);
+
+        public IReadOnlyList<string> ActivePrinterNames { get; private set; } = Array.Empty<string>();
+
+        public IReadOnlyList<OrderRowItem> ProjectCalendarOrders()
+        {
+            OrderRowItem[] published = Orders.Where(order => !order.IsDraft).ToArray();
+            foreach (OrderRowItem order in published)
+            {
+                order.SetWorkshopReadiness(_loc, WorkshopKanbanProjector.GetLane(order, GetKanbanFileCheck(order)) == WorkshopKanbanProjector.Ready);
+            }
+            return published;
+        }
+
+        public LocalSmbCheckResult? GetKanbanFileCheck(OrderRowItem row)
+        {
+            DualNasStatus nas = row.Source.NasStatus;
+            long now = _clock().ToUnixTimeMilliseconds();
+            return _kanbanFileChecks.TryGetValue(row.Id, out var check) &&
+                check.Version == row.FileVersion && string.Equals(check.Path, row.FileRelPath, StringComparison.Ordinal) &&
+                check.NasState == nas.Ds918 && check.NasCheckedAt == nas.Ds918CheckedAt &&
+                check.CheckedAt <= now && now - check.CheckedAt <= WorkshopFileCheckLifetimeMs
+                ? check.Result : (LocalSmbCheckResult?)null;
+        }
 
         public ActorInfo CurrentActor => _currentActor;
         public string RoleLabel => _loc.Get(LocalizationKeys.RoleKey(_currentActor.RoleCode));
@@ -467,6 +501,8 @@ namespace PrintWork.Core.ViewModels
                 }
             }
             _postProcessNames = ppMap;
+            ActivePrinterNames = printers.Where(printer => printer.Active).OrderBy(printer => printer.SortOrder)
+                .Select(printer => printer.Name).ToArray();
             Detail.UpdateCatalogs(printers, materials, postProcesses, _printerMatrix);
             await RefreshQueueAsync(ct);
             if (!IsOfflineMode && PendingOutboxCount > 0)
@@ -502,6 +538,11 @@ namespace PrintWork.Core.ViewModels
                     });
                 }
                 RebuildOrdersFromItems(page.Items);
+                var currentIds = new HashSet<long>(Orders.Select(row => row.Id));
+                foreach (long id in _kanbanFileChecks.Keys.Where(id => !currentIds.Contains(id)).ToArray())
+                {
+                    _kanbanFileChecks.Remove(id);
+                }
             }
             catch (ApiException ex) when (ApiClient.IsNetworkZoneForbidden(ex))
             {
@@ -542,10 +583,15 @@ namespace PrintWork.Core.ViewModels
             {
                 return;
             }
+            int request = ++_detailRequest;
+            bool IsCurrent() => request == _detailRequest && !ct.IsCancellationRequested && HasCurrentSession;
             SelectedOrder = row;
-            if (row is null)
+            if (row?.Id != Detail.OrderId)
             {
                 Detail.LoadDetail(null);
+            }
+            if (row is null)
+            {
                 NotifyOutboxProperties();
                 return;
             }
@@ -554,7 +600,7 @@ namespace PrintWork.Core.ViewModels
             {
                 StatusMessage = string.Empty;
                 OrderDetailResponse detail = await _apiClient.GetOrderDetailAsync(row.Id, ct);
-                if (ct.IsCancellationRequested || !HasCurrentSession)
+                if (!IsCurrent())
                 {
                     return;
                 }
@@ -580,7 +626,7 @@ namespace PrintWork.Core.ViewModels
                     _urgentAlertOrderIds.Remove(detail.Order.Id);
                 }
 
-                if (ct.IsCancellationRequested || !HasCurrentSession)
+                if (!IsCurrent())
                 {
                     return;
                 }
@@ -598,6 +644,10 @@ namespace PrintWork.Core.ViewModels
             }
             catch (Exception ex) when (ApiClient.IsTransientNetworkOrGatewayError(ex))
             {
+                if (!IsCurrent())
+                {
+                    return;
+                }
                 IsOfflineMode = true;
                 if (!_cachedDetails.TryGetValue(row.Id, out OrderDetailResponse? fallback) || fallback is null)
                 {
@@ -622,20 +672,43 @@ namespace PrintWork.Core.ViewModels
             }
             catch (Exception ex)
             {
-                StatusMessage = ViewModelHelpers.TranslateException(ex, _loc, _configStore.LoadConfig().ServerBaseUrl);
+                if (IsCurrent())
+                {
+                    Detail.LoadDetail(null);
+                    StatusMessage = ViewModelHelpers.TranslateException(ex, _loc, _configStore.LoadConfig().ServerBaseUrl);
+                }
+                return;
             }
             finally
             {
-                NotifyOutboxProperties();
+                if (IsCurrent())
+                {
+                    NotifyOutboxProperties();
+                }
             }
 
-            string? fileRelPath = Detail.CurrentDetail?.Order.FileRelPath;
-            if (!string.IsNullOrWhiteSpace(fileRelPath))
+            OrderDetailResponse? displayed = Detail.CurrentDetail;
+            string? fileRelPath = displayed?.Order.FileRelPath;
+            if (IsCurrent() && displayed is not null && !string.IsNullOrWhiteSpace(fileRelPath))
             {
                 try
                 {
                     LocalSmbCheckResult smb = await _smbProbe.CheckFileExistsAsync(fileRelPath, null, ct);
-                    Detail.SetLocalSmbResult(smb);
+                    if (IsCurrent() && ReferenceEquals(displayed, Detail.CurrentDetail))
+                    {
+                        Detail.SetLocalSmbResult(smb);
+                        string? oldLane = WorkshopKanbanProjector.GetLane(row, GetKanbanFileCheck(row));
+                        DualNasStatus nas = row.Source.NasStatus;
+                        _kanbanFileChecks[row.Id] = (displayed.Order.FileVersion, fileRelPath, nas.Ds918,
+                            nas.Ds918CheckedAt, _clock().ToUnixTimeMilliseconds(), smb);
+                        if (oldLane != WorkshopKanbanProjector.GetLane(row, GetKanbanFileCheck(row)))
+                        {
+                            KanbanFileStatesChanged?.Invoke(this, EventArgs.Empty);
+                        }
+                    }
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
                 }
                 catch (Exception ex)
                 {
@@ -682,6 +755,7 @@ namespace PrintWork.Core.ViewModels
                 return true;
             }
 
+            int selectedRequest = _detailRequest;
             IsBusy = true;
             try
             {
@@ -697,7 +771,10 @@ namespace PrintWork.Core.ViewModels
                             ct);
                         _urgentAlertOrderIds.Remove(updated.Order.Id);
                         _cachedDetails[updated.Order.Id] = updated;
-                        Detail.LoadDetail(updated);
+                        if (selectedRequest == _detailRequest && !ct.IsCancellationRequested && HasCurrentSession)
+                        {
+                            Detail.LoadDetail(updated);
+                        }
                         await RefreshQueueAsync(ct);
                         StatusMessage = _loc.Get(LocalizationKeys.MsgCompleted);
                         return true;
@@ -1198,7 +1275,7 @@ namespace PrintWork.Core.ViewModels
                 DualNasStatus nas = row.Source.NasStatus;
                 if (!IsOfflineMode && (nas.Ds918 == "ready" || nas.Ds918 == "syncing") &&
                     nas.Ds918CheckedAt is long checkedAt && checkedAt <= now &&
-                    now - checkedAt <= 60_000 && checkedAt >= (row.Source.FilePublishedAt ?? 0))
+                    now - checkedAt <= WorkshopFileCheckLifetimeMs && checkedAt >= (row.Source.FilePublishedAt ?? 0))
                 {
                     states[row.Id] = nas.Ds918;
                 }

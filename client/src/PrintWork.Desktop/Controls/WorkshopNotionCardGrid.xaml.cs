@@ -1,361 +1,355 @@
 using System;
 using System.Collections.Generic;
-using System.Runtime.CompilerServices;
-using System.Threading;
-using System.Threading.Tasks;
+using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
 using System.Windows.Media;
-using System.Windows.Media.Imaging;
 using PrintWork.Core.Services;
-using PrintWork.Core.ViewModels;
-using PrintWork.Desktop.Services;
 
 namespace PrintWork.Desktop.Controls
 {
     public partial class WorkshopNotionCardGrid : UserControl
     {
-        private sealed class CardThumbBindingState
-        {
-            public long? OrderId;
-            public string? ThumbKey;
-            public CancellationTokenSource? LoadCts;
-        }
-
-        private readonly CardRowProjectionAdapter _adapter = new();
-        private readonly ConditionalWeakTable<Image, CardThumbBindingState> _thumbStates = new();
-        private readonly HashSet<Image> _activeImages = new();
-        private IReadOnlyList<OrderRowItem> _currentItems = Array.Empty<OrderRowItem>();
-        private ThumbnailFetchScheduler? _scheduler;
-        private WpfThumbnailImageCache? _imageCache;
-        private int _columnsPerRow = 2;
-        private ScrollViewer? _scrollViewer;
+        private readonly ContentControl[] _laneHosts;
+        private bool _projecting;
+        private ListBox? _activeList;
+        private WorkshopKanbanCard? _pressedCard;
+        private bool _deferSingleSelection;
+        private Point _pressPoint;
+        private IReadOnlyList<WorkshopKanbanCard>? _draggedCards;
 
         public WorkshopNotionCardGrid()
         {
             InitializeComponent();
+            _laneHosts = new[] { SyncLane, ReadyLane, DoneLane, CancelledLane };
         }
 
-        public event EventHandler<OrderRowItem>? OrderSelected;
-        public event EventHandler<OrderRowItem>? OpenFileRequested;
-        public event EventHandler<OrderRowItem>? CompleteRequested;
-        public event EventHandler<OrderRowItem>? CardStageToggled;
+        public event EventHandler? SelectionChanged;
+        public event EventHandler<WorkshopKanbanCard>? OpenFileRequested;
+        public event EventHandler<IReadOnlyList<WorkshopKanbanCard>>? CompletionRequested;
+        public event EventHandler<WorkshopKanbanCard>? PinRequested;
+        public event Action<WorkshopKanbanCard, WorkshopKanbanCard, bool>? PinMoveRequested;
+        public event EventHandler<string>? LaneToggleRequested;
+        public event EventHandler<string>? GroupToggleRequested;
+        public event EventHandler? InvalidDrop;
 
-        public int ColumnsPerRow => _columnsPerRow;
-        public int ProjectedRowCount => _adapter.Rows.Count;
-        public bool HasAttachedItems => RowsListBox.ItemsSource is not null;
+        public IReadOnlyList<WorkshopKanbanLane> Lanes { get; private set; } = Array.Empty<WorkshopKanbanLane>();
+        public IReadOnlyList<WorkshopKanbanCard> SelectedCards { get; private set; } = Array.Empty<WorkshopKanbanCard>();
+        public WorkshopKanbanCard? ActiveCard { get; private set; }
 
-        public void ConfigureThumbnails(ThumbnailFetchScheduler scheduler, WpfThumbnailImageCache imageCache)
+        public void SetLanes(IReadOnlyList<WorkshopKanbanLane> lanes, long? activeOrderId)
         {
-            _scheduler = scheduler;
-            _imageCache = imageCache;
-        }
-
-        public void SetItems(IReadOnlyList<OrderRowItem> orderedItems, long? anchorOrderId = null)
-        {
-            _currentItems = orderedItems ?? Array.Empty<OrderRowItem>();
-            double width = ActualWidth > 0.0 ? ActualWidth : (RowsListBox.ActualWidth > 0.0 ? RowsListBox.ActualWidth : 900.0);
-            _columnsPerRow = CardRowProjectionAdapter.ComputeColumnsPerRow(width);
-            int anchorRow = _adapter.Project(_currentItems, _columnsPerRow, anchorOrderId);
-            if (!ReferenceEquals(RowsListBox.ItemsSource, _adapter.Rows))
+            var previousIds = new HashSet<long>(SelectedCards.Select(card => card.Order.Id));
+            long? previousActive = ActiveCard?.Order.Id;
+            long? preferredActiveId = previousActive ?? activeOrderId;
+            var selectedIds = new HashSet<long>(previousIds);
+            if (selectedIds.Count == 0 && activeOrderId.HasValue)
             {
-                RowsListBox.ItemsSource = _adapter.Rows;
-            }
-            if (anchorRow >= 0 && anchorRow < _adapter.Rows.Count)
-            {
-                RowsListBox.ScrollIntoView(_adapter.Rows[anchorRow]);
-            }
-        }
-
-        public void Detach()
-        {
-            CancelAllThumbnailLoads();
-            _currentItems = Array.Empty<OrderRowItem>();
-            RowsListBox.ItemsSource = null;
-            _adapter.Rows.Clear();
-        }
-
-        public long? GetFirstVisibleOrderId()
-        {
-            if (_adapter.Rows.Count == 0)
-            {
-                return null;
-            }
-            _scrollViewer ??= FindVisualChild<ScrollViewer>(RowsListBox);
-            int idx = _scrollViewer is not null
-                ? Math.Max(0, Math.Min(_adapter.Rows.Count - 1, (int)Math.Floor(_scrollViewer.VerticalOffset)))
-                : 0;
-            IReadOnlyList<OrderRowItem> bucket = _adapter.Rows[idx].Items;
-            return bucket.Count > 0 ? bucket[0].Id : null;
-        }
-
-        public void ScrollToOrderId(long? orderId)
-        {
-            if (!orderId.HasValue || _adapter.Rows.Count == 0)
-            {
-                return;
-            }
-            foreach (CardRowBucket row in _adapter.Rows)
-            {
-                foreach (OrderRowItem item in row.Items)
-                {
-                    if (item.Id == orderId.Value)
-                    {
-                        RowsListBox.ScrollIntoView(row);
-                        return;
-                    }
-                }
-            }
-        }
-
-        public void CancelAllThumbnailLoads()
-        {
-            foreach (Image img in _activeImages)
-            {
-                if (_thumbStates.TryGetValue(img, out CardThumbBindingState? state))
-                {
-                    CancelStateLoad(state);
-                }
-                img.Source = null;
-            }
-            _activeImages.Clear();
-        }
-
-        private void OnListSizeChanged(object sender, SizeChangedEventArgs e)
-        {
-            if (RowsListBox.ItemsSource is null || _currentItems.Count == 0)
-            {
-                return;
-            }
-            int nextCols = CardRowProjectionAdapter.ComputeColumnsPerRow(e.NewSize.Width);
-            if (nextCols == _columnsPerRow)
-            {
-                return;
-            }
-            long? anchor = GetFirstVisibleOrderId();
-            _columnsPerRow = nextCols;
-            int anchorRow = _adapter.Project(_currentItems, _columnsPerRow, anchor);
-            if (anchorRow >= 0 && anchorRow < _adapter.Rows.Count)
-            {
-                RowsListBox.ScrollIntoView(_adapter.Rows[anchorRow]);
-            }
-        }
-
-        private void OnListScrollChanged(object sender, ScrollChangedEventArgs e)
-        {
-            _scrollViewer ??= e.OriginalSource as ScrollViewer;
-        }
-
-        private void OnCardDataContextChanged(object sender, DependencyPropertyChangedEventArgs e)
-        {
-            if (sender is Border border && border.DataContext is OrderRowItem row)
-            {
-                Image? img = FindVisualChild<Image>(border);
-                if (img is not null)
-                {
-                    BindThumbnail(img, row);
-                }
-            }
-        }
-
-        private void OnCardThumbImageLoaded(object sender, RoutedEventArgs e)
-        {
-            if (sender is Image img)
-            {
-                _activeImages.Add(img);
-                BindThumbnail(img, img.DataContext as OrderRowItem);
-            }
-        }
-
-        private void OnCardThumbImageUnloaded(object sender, RoutedEventArgs e)
-        {
-            if (sender is Image img)
-            {
-                _activeImages.Remove(img);
-                if (_thumbStates.TryGetValue(img, out CardThumbBindingState? state))
-                {
-                    CancelStateLoad(state);
-                    state.OrderId = null;
-                    state.ThumbKey = null;
-                }
-                img.Source = null;
-            }
-        }
-
-        private void OnCardThumbImageDataContextChanged(object sender, DependencyPropertyChangedEventArgs e)
-        {
-            if (sender is Image img)
-            {
-                BindThumbnail(img, e.NewValue as OrderRowItem);
-            }
-        }
-
-        private void BindThumbnail(Image img, OrderRowItem? row)
-        {
-            CardThumbBindingState state = _thumbStates.GetOrCreateValue(img);
-            long? nextId = row?.Id;
-            string? nextKey = row?.ThumbKey;
-
-            bool identityChanged = state.OrderId != nextId ||
-                !string.Equals(state.ThumbKey, nextKey, StringComparison.Ordinal);
-
-            if (identityChanged)
-            {
-                CancelStateLoad(state);
-                // Synchronously clear stale recycled image before scheduling next load.
-                img.Source = null;
-                state.OrderId = nextId;
-                state.ThumbKey = nextKey;
+                selectedIds.Add(activeOrderId.Value);
             }
 
-            if (row is null || string.IsNullOrWhiteSpace(nextKey) || _scheduler is null || _imageCache is null)
-            {
-                return;
-            }
-
-            if (_imageCache.TryGet(nextKey!, 160, out BitmapSource? cached) && cached is not null)
-            {
-                img.Source = cached;
-                return;
-            }
-
-            if (state.LoadCts is not null)
-            {
-                return;
-            }
-
-            var cts = new CancellationTokenSource();
-            state.LoadCts = cts;
-            long capturedOrderId = row.Id;
-            int? capturedFileVersion = row.FileVersion > 0 ? row.FileVersion : (int?)null;
-            string capturedKey = nextKey!;
-            _ = LoadCardThumbnailAsync(img, state, capturedOrderId, capturedFileVersion, capturedKey, cts);
-        }
-
-        private async Task LoadCardThumbnailAsync(
-            Image img,
-            CardThumbBindingState state,
-            long orderId,
-            int? fileVersion,
-            string thumbKey,
-            CancellationTokenSource cts)
-        {
+            _projecting = true;
             try
             {
-                if (_scheduler is null || _imageCache is null)
+                Lanes = lanes;
+                for (int i = 0; i < _laneHosts.Length; i++)
                 {
-                    return;
+                    _laneHosts[i].Content = lanes[i];
                 }
-                var req = new ThumbnailRequest(
-                    thumbKey,
-                    ThumbnailTargetKind.Order,
-                    ThumbnailPriority.Grid,
-                    orderId: orderId,
-                    fileVersion: fileVersion);
-                ThumbnailResult result = await _scheduler.FetchAsync(req, cts.Token);
-                if (cts.IsCancellationRequested ||
-                    result.State != ThumbnailLoadState.Ready ||
-                    result.Bytes is null ||
-                    result.Bytes.Length == 0)
+                UpdateLaneWidths();
+                UpdateLayout();
+
+                ListBox[] lists = Descendants<ListBox>(Board).Where(list => list.IsVisible).ToArray();
+                foreach (ListBox list in lists)
                 {
-                    return;
+                    list.UnselectAll();
                 }
-                BitmapSource? bmp = _imageCache.DecodeAndCache(thumbKey, result.Bytes, 160);
-                if (cts.IsCancellationRequested || bmp is null)
+                _activeList = lists.FirstOrDefault(list => list.Items.OfType<WorkshopKanbanCard>()
+                    .Any(card => card.Order.Id == preferredActiveId && selectedIds.Contains(card.Order.Id)))
+                    ?? lists.FirstOrDefault(list => list.Items.OfType<WorkshopKanbanCard>()
+                        .Any(card => selectedIds.Contains(card.Order.Id)));
+                if (_activeList is { } activeList)
                 {
-                    return;
+                    foreach (WorkshopKanbanCard card in activeList.Items.OfType<WorkshopKanbanCard>()
+                        .Where(card => selectedIds.Contains(card.Order.Id)))
+                    {
+                        activeList.SelectedItems.Add(card);
+                    }
                 }
-                if (state.OrderId == orderId && string.Equals(state.ThumbKey, thumbKey, StringComparison.Ordinal))
-                {
-                    img.Source = bmp;
-                }
-            }
-            catch (OperationCanceledException)
-            {
-                // Expected when card scrolls out of viewport or is recycled.
-            }
-            catch
-            {
-                // Card falls back cleanly to placeholder icon.
+                ReadSelection(preferredActiveId);
             }
             finally
             {
-                if (ReferenceEquals(state.LoadCts, cts))
-                {
-                    state.LoadCts = null;
-                }
-                cts.Dispose();
+                _projecting = false;
+            }
+            if (previousActive != ActiveCard?.Order.Id || !previousIds.SetEquals(SelectedCards.Select(card => card.Order.Id)))
+            {
+                SelectionChanged?.Invoke(this, EventArgs.Empty);
             }
         }
 
-        private static void CancelStateLoad(CardThumbBindingState state)
+        public void ClearSelection()
         {
-            CancellationTokenSource? cts = state.LoadCts;
-            state.LoadCts = null;
-            if (cts is not null)
+            _activeList?.UnselectAll();
+        }
+
+        private void OnBoardSizeChanged(object sender, SizeChangedEventArgs e) => UpdateLaneWidths();
+
+        private void UpdateLaneWidths()
+        {
+            if (Lanes.Count != 4 || Board is null || BoardScroll is null)
             {
+                return;
+            }
+            double minWidth = 0;
+            for (int i = 0; i < Lanes.Count; i++)
+            {
+                bool collapsed = Lanes[i].IsCollapsed;
+                ColumnDefinition column = Board.ColumnDefinitions[i];
+                column.MinWidth = collapsed ? 38 : 240;
+                column.Width = collapsed ? new GridLength(38) : new GridLength(1, GridUnitType.Star);
+                minWidth += column.MinWidth;
+            }
+            Board.Width = Math.Max(minWidth, BoardScroll.ViewportWidth);
+        }
+
+        private void OnLaneSelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (_projecting || sender is not ListBox list)
+            {
+                return;
+            }
+
+            _projecting = true;
+            try
+            {
+                foreach (object group in list.SelectedItems.OfType<WorkshopKanbanGroup>().ToArray())
+                {
+                    list.SelectedItems.Remove(group);
+                }
+                if (_activeList != list && list.SelectedItems.Count > 0)
+                {
+                    _activeList?.UnselectAll();
+                    _activeList = list;
+                }
+                ReadSelection(e.AddedItems.OfType<WorkshopKanbanCard>().LastOrDefault()?.Order.Id);
+            }
+            finally
+            {
+                _projecting = false;
+            }
+            SelectionChanged?.Invoke(this, EventArgs.Empty);
+        }
+
+        private void ReadSelection(long? activeOrderId)
+        {
+            SelectedCards = _activeList?.SelectedItems.OfType<WorkshopKanbanCard>().ToArray() ?? Array.Empty<WorkshopKanbanCard>();
+            ActiveCard = SelectedCards.FirstOrDefault(card => card.Order.Id == activeOrderId) ?? SelectedCards.LastOrDefault();
+        }
+
+        private void OnLaneClick(object sender, RoutedEventArgs e)
+        {
+            if (sender is FrameworkElement { DataContext: WorkshopKanbanLane lane })
+            {
+                LaneToggleRequested?.Invoke(this, lane.Key);
+            }
+        }
+
+        private void OnGroupClick(object sender, RoutedEventArgs e)
+        {
+            if (sender is FrameworkElement { DataContext: WorkshopKanbanGroup group })
+            {
+                GroupToggleRequested?.Invoke(this, group.Key);
+            }
+        }
+
+        private void OnPinClick(object sender, RoutedEventArgs e)
+        {
+            if (sender is FrameworkElement { DataContext: WorkshopKanbanCard card })
+            {
+                PinRequested?.Invoke(this, card);
+            }
+        }
+
+        private void OnOpenClick(object sender, RoutedEventArgs e)
+        {
+            if (sender is FrameworkElement { DataContext: WorkshopKanbanCard { IsReady: true } card })
+            {
+                OpenFileRequested?.Invoke(this, card);
+            }
+        }
+
+        private void OnCompleteClick(object sender, RoutedEventArgs e)
+        {
+            if (sender is FrameworkElement { DataContext: WorkshopKanbanCard { CanComplete: true } card })
+            {
+                CompletionRequested?.Invoke(this, new[] { card });
+            }
+        }
+
+        private void OnLaneKeyDown(object sender, KeyEventArgs e)
+        {
+            if (ActiveCard is not { IsPinned: true } card || sender is not ListBox list ||
+                Keyboard.Modifiers != ModifierKeys.Alt || e.SystemKey is not (Key.Up or Key.Down))
+            {
+                return;
+            }
+            WorkshopKanbanCard[] pins = list.Items.OfType<WorkshopKanbanCard>().Where(item => item.IsPinned).ToArray();
+            int next = Array.IndexOf(pins, card) + (e.SystemKey == Key.Up ? -1 : 1);
+            if (next >= 0 && next < pins.Length)
+            {
+                PinMoveRequested?.Invoke(card, pins[next], e.SystemKey == Key.Down);
+            }
+            e.Handled = true;
+        }
+
+        private void OnLaneMouseDown(object sender, MouseButtonEventArgs e)
+        {
+            _pressedCard = Ancestor<ButtonBase>(e.OriginalSource as DependencyObject) is null
+                ? CardAt(e.OriginalSource) : null;
+            _pressPoint = e.GetPosition(this);
+            _deferSingleSelection = _pressedCard is { } card && Keyboard.Modifiers == ModifierKeys.None &&
+                SelectedCards.Count > 1 && SelectedCards.Contains(card);
+            e.Handled |= _deferSingleSelection;
+        }
+
+        private void OnLaneMouseUp(object sender, MouseButtonEventArgs e)
+        {
+            if (_deferSingleSelection && sender is ListBox list && _pressedCard is { } card &&
+                ReferenceEquals(CardAt(e.OriginalSource), card))
+            {
+                foreach (WorkshopKanbanCard other in SelectedCards.Where(selected => selected != card))
+                {
+                    list.SelectedItems.Remove(other);
+                }
+                e.Handled = true;
+            }
+            _pressedCard = null;
+            _deferSingleSelection = false;
+        }
+
+        private void OnLaneMouseMove(object sender, MouseEventArgs e)
+        {
+            if (_pressedCard is not { } card || e.LeftButton != MouseButtonState.Pressed)
+            {
+                _pressedCard = null;
+                _deferSingleSelection = false;
+                return;
+            }
+            Point position = e.GetPosition(this);
+            if (Math.Abs(position.X - _pressPoint.X) < SystemParameters.MinimumHorizontalDragDistance &&
+                Math.Abs(position.Y - _pressPoint.Y) < SystemParameters.MinimumVerticalDragDistance)
+            {
+                return;
+            }
+
+            _pressedCard = null;
+            _deferSingleSelection = false;
+            IReadOnlyList<WorkshopKanbanCard> cards = SelectedCards.Count > 1 &&
+                SelectedCards.Any(selected => selected.Order.Id == card.Order.Id) ? SelectedCards : new[] { card };
+            if (cards.Count == 1 && card.IsPinned || cards.All(item => item.CanComplete))
+            {
+                _draggedCards = cards;
                 try
                 {
-                    cts.Cancel();
+                    DragDrop.DoDragDrop(this, new DataObject(typeof(WorkshopNotionCardGrid), this), DragDropEffects.Move);
                 }
-                catch (ObjectDisposedException)
+                finally
                 {
-                    // Ignore already-disposed token source.
+                    _draggedCards = null;
                 }
             }
         }
 
-        private void OnCardMouseLeftButtonUp(object sender, System.Windows.Input.MouseButtonEventArgs e)
+        private void OnLaneDragOver(object sender, DragEventArgs e)
         {
-            if (sender is FrameworkElement fe && fe.DataContext is OrderRowItem row)
+            if (sender is not Border { DataContext: WorkshopKanbanLane lane } border)
             {
-                OrderSelected?.Invoke(this, row);
+                return;
             }
-        }
-
-        private void OnCardStageCheckBoxClick(object sender, RoutedEventArgs e)
-        {
+            bool valid = CanDrop(e, lane, CardAt(e.OriginalSource));
+            e.Effects = valid ? DragDropEffects.Move : DragDropEffects.None;
+            border.BorderBrush = (Brush)FindResource(valid ? "ResizeAccentBrush" : "StampAlertBrush");
             e.Handled = true;
-            if (sender is CheckBox cb && cb.DataContext is OrderRowItem row)
+            if (!valid && _draggedCards is not null)
             {
-                CardStageToggled?.Invoke(this, row);
+                InvalidDrop?.Invoke(this, EventArgs.Empty);
             }
         }
 
-        private void OnCardOpenFileClick(object sender, RoutedEventArgs e)
+        private void OnLaneDragLeave(object sender, DragEventArgs e)
         {
-            e.Handled = true;
-            if (sender is FrameworkElement fe && fe.DataContext is OrderRowItem row)
+            if (sender is Border border)
             {
-                OpenFileRequested?.Invoke(this, row);
+                border.SetResourceReference(Border.BorderBrushProperty, "HairlineBorderBrush");
             }
         }
 
-        private void OnCardCompleteClick(object sender, RoutedEventArgs e)
+        private void OnLaneDrop(object sender, DragEventArgs e)
         {
-            e.Handled = true;
-            if (sender is FrameworkElement fe && fe.DataContext is OrderRowItem row)
+            OnLaneDragLeave(sender, e);
+            WorkshopKanbanCard? target = CardAt(e.OriginalSource);
+            if (sender is not Border { DataContext: WorkshopKanbanLane lane } ||
+                _draggedCards is not { } cards || !CanDrop(e, lane, target))
             {
-                CompleteRequested?.Invoke(this, row);
+                return;
             }
+            if (target is not null && CanReorder(cards, target))
+            {
+                ListBoxItem? container = Ancestor<ListBoxItem>(e.OriginalSource as DependencyObject);
+                bool after = container is not null && e.GetPosition(container).Y > container.ActualHeight / 2;
+                PinMoveRequested?.Invoke(cards[0], target, after);
+            }
+            else
+            {
+                CompletionRequested?.Invoke(this, cards);
+            }
+            e.Handled = true;
         }
 
-        private static T? FindVisualChild<T>(DependencyObject root) where T : DependencyObject
+        private bool CanDrop(DragEventArgs e, WorkshopKanbanLane lane, WorkshopKanbanCard? target)
+        {
+            return _draggedCards is { } cards && ReferenceEquals(e.Data.GetData(typeof(WorkshopNotionCardGrid)), this) &&
+                (target is not null && CanReorder(cards, target) || lane.Key == WorkshopKanbanProjector.Done &&
+                    cards.All(card => card.CanComplete && (card.IsReady || card.IsWaitingForFile)));
+        }
+
+        private static bool CanReorder(IReadOnlyList<WorkshopKanbanCard> cards, WorkshopKanbanCard target) =>
+            cards.Count == 1 && cards[0].IsPinned && target.IsPinned &&
+            cards[0].Lane == target.Lane && cards[0].Order.Id != target.Order.Id;
+
+        private static WorkshopKanbanCard? CardAt(object source) =>
+            Ancestor<ListBoxItem>(source as DependencyObject)?.DataContext as WorkshopKanbanCard;
+
+        private static T? Ancestor<T>(DependencyObject? item) where T : DependencyObject
+        {
+            for (DependencyObject? node = item; node is not null;
+                 node = node is Visual ? VisualTreeHelper.GetParent(node) : LogicalTreeHelper.GetParent(node))
+            {
+                if (node is T match)
+                {
+                    return match;
+                }
+            }
+            return null;
+        }
+
+        private static IEnumerable<T> Descendants<T>(DependencyObject root) where T : DependencyObject
         {
             for (int i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
             {
                 DependencyObject child = VisualTreeHelper.GetChild(root, i);
                 if (child is T match)
                 {
-                    return match;
+                    yield return match;
                 }
-                T? nested = FindVisualChild<T>(child);
-                if (nested is not null)
+                foreach (T nested in Descendants<T>(child))
                 {
-                    return nested;
+                    yield return nested;
                 }
             }
-            return null;
         }
     }
 }

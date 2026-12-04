@@ -6,6 +6,7 @@
              xmlns:dd="urn:gong-wpf-dragdrop"
              xmlns:coreContracts="clr-namespace:PrintWork.Core.Contracts;assembly=PrintWork.Core"
              xmlns:controls="clr-namespace:PrintWork.Desktop.Controls"
+             xmlns:tabs="clr-namespace:PrintWork.Desktop.Views.Tabs"
              xmlns:views="clr-namespace:PrintWork.Desktop.Views"
              xmlns:res="clr-namespace:PrintWork.Desktop.Resources"
              PreviewKeyDown="OnWorkspacePreviewKeyDown"
@@ -93,13 +94,14 @@
             <!-- Main Orders Workspace -->
             <DockPanel Margin="0">
                 <!-- Action & Quick Filter Toolbar (1:1 Claude Code Web #tb-orders) -->
-                <Border DockPanel.Dock="Top"
+                <Grid x:Name="SubbarHost" DockPanel.Dock="Top" Height="44">
+                <Border x:Name="OrdersToolbar"
                         Height="44"
                         Background="{DynamicResource ReceiptSurfaceBrush}"
                         BorderBrush="{DynamicResource HairlineBorderBrush}"
                         BorderThickness="0,0,0,1"
                         Padding="12,0">
-                    <DockPanel x:Name="SubbarHost">
+                    <DockPanel>
                     <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
                         <ToggleButton Style="{StaticResource IconToggleButton}"
                                       IsChecked="{Binding IsDropzoneOpen, Mode=OneWay}"
@@ -138,7 +140,7 @@
                                 Click="OnOpenNewRecordClick">
                             <StackPanel Orientation="Horizontal">
                                 <iconPacks:PackIconLucide Kind="Plus" Width="13" Height="13" Margin="0,0,5,0" VerticalAlignment="Center" />
-                                <TextBlock Text="{res:Loc Key=NewRecord_AddBtn}" FontSize="12.5" VerticalAlignment="Center" />
+                                <TextBlock Text="{res:Loc Key=NewRecord_CreateDraftBtn}" FontSize="12.5" VerticalAlignment="Center" />
                             </StackPanel>
                         </Button>
                         <Button Height="30"
@@ -149,7 +151,7 @@
                                 Click="OnExportClientFilteredXlsxClick">
                             <StackPanel Orientation="Horizontal">
                                 <iconPacks:PackIconLucide Kind="Download" Width="14" Height="14" Margin="0,0,6,0" VerticalAlignment="Center" />
-                                <TextBlock Text="{res:Loc Key=ExportClient_FilteredBtn}" FontSize="12.5" VerticalAlignment="Center" />
+                                <TextBlock Text="{res:Loc Key=Btn_ExportExcelShort}" FontSize="12.5" VerticalAlignment="Center" />
                             </StackPanel>
                         </Button>
                         <Button Style="{StaticResource IconButton}"
@@ -220,7 +222,8 @@
                                  Width="210"
                                  Margin="0,0,6,0"
                                  Text="{Binding ClientQuickSearchText, UpdateSourceTrigger=PropertyChanged}"
-                                 hc:InfoElement.Placeholder="{res:Loc Key=Filter_QuickSearchPlaceholder}" />
+                                 hc:InfoElement.Placeholder="{res:Loc Key=Filter_QuickSearchShort}"
+                                 AutomationProperties.Name="{res:Loc Key=Filter_QuickSearchPlaceholder}" />
                         <ToggleButton Style="{StaticResource IconToggleButton}"
                                       IsChecked="{Binding IsDetailOpen, Mode=OneWay}"
                                       Click="OnToggleInspectorClick"
@@ -233,7 +236,19 @@
                     <Border />
                     </DockPanel>
                 </Border>
+                    <Grid x:Name="CalendarToolbar" Visibility="Collapsed">
+                        <Grid x:Name="CalendarSubbarHost" Margin="0,0,46,0" />
+                        <ToggleButton x:Name="CalendarInspectorToggle" Style="{StaticResource IconToggleButton}"
+                                      HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,12,0"
+                                      Width="30" Height="30" IsChecked="{Binding IsDetailOpen, Mode=OneWay}"
+                                      Click="OnToggleInspectorClick" ToolTip="{res:Loc Key=Panel_ToggleDetail}"
+                                      AutomationProperties.Name="{res:Loc Key=Panel_ToggleDetail}">
+                            <iconPacks:PackIconLucide Kind="PanelRight" Width="15" Height="15" />
+                        </ToggleButton>
+                    </Grid>
+                </Grid>
 
+                <StackPanel x:Name="OrdersNotices" DockPanel.Dock="Top">
                 <!-- Uncertain Duplicate Reconciliation Banner -->
                 <Border DockPanel.Dock="Top"
                         Style="{StaticResource NotionCardBorder}"
@@ -371,6 +386,7 @@
                     </DockPanel>
                 </Border>
 
+                </StackPanel>
                 <!-- Resizable 3-Pane Split Workspace -->
                 <Grid x:Name="DockedPanes">
                     <Grid.ColumnDefinitions>
@@ -503,13 +519,14 @@
                                   DragCompleted="OnDropzoneSplitterDragCompleted"
                                   MouseDoubleClick="OnDropzoneSplitterDoubleClick" />
 
-                    <!-- Center Main Orders Grid with Access Filter & Pinned PART_NewRecordRow -->
-                    <DockPanel Grid.Column="2">
+                    <!-- Center Orders grid -->
+                    <DockPanel x:Name="OrdersTablePane" Grid.Column="2">
                         <controls:ActiveFilterStrip x:Name="OrdersFilterStrip" DockPanel.Dock="Bottom" />
 
                         <DataGrid x:Name="OfficeOrdersGrid"
                                   ColumnHeaderStyle="{StaticResource AccessDataGridColumnHeaderStyle}"
                                   BorderThickness="0"
+                                  EnableColumnVirtualization="False"
                                   ItemsSource="{Binding Orders}"
                                   SelectedItem="{Binding SelectedOrder, Mode=OneWay}"
                                   dd:DragDrop.IsDropTarget="True"
@@ -517,26 +534,49 @@
                                   IsReadOnly="True"
                                   SelectionMode="Extended"
                                   SelectionChanged="OnOrderSelectionChanged">
+                            <DataGrid.Resources>
+                                <Style x:Key="PrimaryOrderCell" TargetType="TextBlock" BasedOn="{StaticResource TableTextElementStyle}">
+                                    <Setter Property="FontWeight" Value="Medium" />
+                                </Style>
+                                <Style x:Key="SecondaryOrderCell" TargetType="TextBlock" BasedOn="{StaticResource TableTextElementStyle}">
+                                    <Setter Property="Foreground" Value="{DynamicResource InkSecondaryBrush}" />
+                                </Style>
+                                <Style x:Key="DeliveryOrderCell" TargetType="TextBlock" BasedOn="{StaticResource SecondaryOrderCell}">
+                                    <Setter Property="Typography.NumeralAlignment" Value="Tabular" />
+                                </Style>
+                            </DataGrid.Resources>
                             <DataGrid.Columns>
-                                <DataGridTemplateColumn views:ColumnLayout.Key="Code" Header="{res:Loc Key=Col_Code}" SortMemberPath="Code" ClipboardContentBinding="{Binding Code}" Width="124">
+                                <DataGridTemplateColumn views:ColumnLayout.Key="Code" Header="{res:Loc Key=Col_Code}" SortMemberPath="Code" ClipboardContentBinding="{Binding Code}" Width="146">
                                     <DataGridTemplateColumn.CellTemplate>
                                         <DataTemplate>
-                                            <TextBlock Text="{Binding Code}"
+                                            <TextBlock Style="{StaticResource TableTextElementStyle}"
                                                        FontWeight="SemiBold"
-                                                       Foreground="{DynamicResource InkPrimaryBrush}"
                                                        Typography.NumeralAlignment="Tabular"
-                                                       VerticalAlignment="Center" />
+                                                       VerticalAlignment="Center"
+                                                       ToolTip="{Binding Code}">
+                                                <Run Text="{Binding Code, Mode=OneWay}" /><Run Text="{Binding InlineFileVersion, Mode=OneWay}"
+                                                     FontSize="11" FontWeight="Medium" Foreground="{DynamicResource InkMutedBrush}" />
+                                            </TextBlock>
                                         </DataTemplate>
                                     </DataGridTemplateColumn.CellTemplate>
                                 </DataGridTemplateColumn>
-                                <DataGridTemplateColumn views:ColumnLayout.Key="Status" Header="{res:Loc Key=Col_Status}" SortMemberPath="StatusText" ClipboardContentBinding="{Binding StatusText}" Width="116">
+                                <DataGridTextColumn views:ColumnLayout.Key="Customer" Header="{res:Loc Key=Col_Customer}" Binding="{Binding CustomerName}" ElementStyle="{StaticResource PrimaryOrderCell}" Width="188" />
+                                <DataGridTemplateColumn views:ColumnLayout.Key="Status" Header="{res:Loc Key=Col_Status}" SortMemberPath="StatusText" ClipboardContentBinding="{Binding StatusText}" Width="122">
                                     <DataGridTemplateColumn.CellTemplate>
                                         <DataTemplate>
                                             <ContentControl Style="{StaticResource StatusBadgeStyle}" Tag="{Binding StatusTone}" Content="{Binding StatusText}" />
                                         </DataTemplate>
                                     </DataGridTemplateColumn.CellTemplate>
                                 </DataGridTemplateColumn>
-                                <DataGridTemplateColumn views:ColumnLayout.Key="FileVersion" Header="{res:Loc Key=Col_FileVersion}" SortMemberPath="FileVersionBadge" ClipboardContentBinding="{Binding FileVersionBadge}" Width="104">
+                                <DataGridTextColumn views:ColumnLayout.Key="PrinterMaterial" Header="{res:Loc Key=Col_PrinterMaterial}" Binding="{Binding PrinterMaterialDisplay}" ElementStyle="{StaticResource SecondaryOrderCell}" Width="211" />
+                                <DataGridTextColumn views:ColumnLayout.Key="Performer" Header="{res:Loc Key=Col_Performer}" Binding="{Binding PerformerDisplay}" ElementStyle="{StaticResource SecondaryOrderCell}" Width="118" />
+                                <DataGridTextColumn views:ColumnLayout.Key="AreaM2" Header="{res:Loc Key=Col_AreaM2}" Binding="{Binding AreaM2Text}" SortMemberPath="AreaMm2" ElementStyle="{StaticResource NumericCellElementStyle}" Width="124" />
+                                <DataGridTextColumn views:ColumnLayout.Key="ExpectedDelivery"
+                                                    Header="{res:Loc Key=Col_ExpectedDeliveryShort}"
+                                                    Binding="{Binding ExpectedDeliveryText}"
+                                                    ElementStyle="{StaticResource DeliveryOrderCell}"
+                                                    SortMemberPath="ExpectedDeliveryAt" Width="153" />
+                                <DataGridTemplateColumn views:ColumnLayout.Key="FileVersion" Header="{res:Loc Key=Col_FileVersion}" SortMemberPath="FileVersionBadge" ClipboardContentBinding="{Binding FileVersionBadge}" Width="104" Visibility="Collapsed">
                                     <DataGridTemplateColumn.CellTemplate>
                                         <DataTemplate>
                                             <Border Background="{DynamicResource StubSurfaceBrush}" CornerRadius="6" Padding="6,2" HorizontalAlignment="Left" VerticalAlignment="Center">
@@ -545,45 +585,30 @@
                                         </DataTemplate>
                                     </DataGridTemplateColumn.CellTemplate>
                                 </DataGridTemplateColumn>
-                                <DataGridTextColumn views:ColumnLayout.Key="ExpectedDelivery"
-                                                    Header="{res:Loc Key=Col_ExpectedDelivery}"
-                                                    Binding="{Binding ExpectedDeliveryText}"
-                                                    SortMemberPath="ExpectedDeliveryAt" Width="153" />
-                                <DataGridTextColumn views:ColumnLayout.Key="ReceivedDate" Header="{res:Loc Key=Col_ReceivedDate}" Binding="{Binding ReceivedDateText}" Width="108" />
-                                <DataGridTextColumn views:ColumnLayout.Key="Customer" Header="{res:Loc Key=Col_Customer}" Binding="{Binding CustomerName}" Width="136" />
-                                <DataGridTextColumn views:ColumnLayout.Key="Printer" Header="{res:Loc Key=Col_Printer}" Binding="{Binding PrinterDisplay}" Width="130" />
-                                <DataGridTextColumn views:ColumnLayout.Key="Material" Header="{res:Loc Key=Col_Material}" Binding="{Binding MaterialDisplay}" Width="104" />
-                                <DataGridTextColumn views:ColumnLayout.Key="Performer" Header="{res:Loc Key=Col_Performer}" Binding="{Binding PerformerDisplay}" Width="124" />
-                                <DataGridTemplateColumn views:ColumnLayout.Key="AreaM2" Header="{res:Loc Key=Col_AreaM2}" SortMemberPath="AreaMm2" ClipboardContentBinding="{Binding AreaM2Text}" Width="150">
-                                    <DataGridTemplateColumn.CellTemplate>
-                                        <DataTemplate>
-                                            <TextBlock Text="{Binding AreaM2Text}"
-                                                       Style="{StaticResource NumericCellElementStyle}"
-                                                       FontWeight="SemiBold"
-                                                       Margin="0,0,8,0" />
-                                        </DataTemplate>
-                                    </DataGridTemplateColumn.CellTemplate>
-                                </DataGridTemplateColumn>
-                                <DataGridTemplateColumn views:ColumnLayout.Key="Ds918" Header="{res:Loc Key=Col_Ds918}" SortMemberPath="Ds918Text" ClipboardContentBinding="{Binding Ds918Text}" Width="138">
+                                <DataGridTextColumn views:ColumnLayout.Key="ReceivedDate" Header="{res:Loc Key=Col_ReceivedDate}" Binding="{Binding ReceivedDateText}" ElementStyle="{StaticResource TableTextElementStyle}" Width="108" Visibility="Collapsed" />
+                                <DataGridTextColumn views:ColumnLayout.Key="Printer" Header="{res:Loc Key=Col_Printer}" Binding="{Binding PrinterDisplay}" ElementStyle="{StaticResource TableTextElementStyle}" Width="130" Visibility="Collapsed" />
+                                <DataGridTextColumn views:ColumnLayout.Key="Material" Header="{res:Loc Key=Col_Material}" Binding="{Binding MaterialDisplay}" ElementStyle="{StaticResource TableTextElementStyle}" Width="104" Visibility="Collapsed" />
+                                <DataGridTemplateColumn views:ColumnLayout.Key="Ds918" Header="{res:Loc Key=Col_Ds918}" SortMemberPath="Ds918Text" ClipboardContentBinding="{Binding Ds918Text}" Width="138" Visibility="Collapsed">
                                     <DataGridTemplateColumn.CellTemplate>
                                         <DataTemplate>
                                             <ContentControl Style="{StaticResource StatusBadgeStyle}" Tag="{Binding Ds918Tone}" Content="{Binding Ds918Text}" />
                                         </DataTemplate>
                                     </DataGridTemplateColumn.CellTemplate>
                                 </DataGridTemplateColumn>
-                                <DataGridTemplateColumn views:ColumnLayout.Key="Ds923" Header="{res:Loc Key=Col_Ds923}" SortMemberPath="Ds923Text" ClipboardContentBinding="{Binding Ds923Text}" Width="138">
+                                <DataGridTemplateColumn views:ColumnLayout.Key="Ds923" Header="{res:Loc Key=Col_Ds923}" SortMemberPath="Ds923Text" ClipboardContentBinding="{Binding Ds923Text}" Width="138" Visibility="Collapsed">
                                     <DataGridTemplateColumn.CellTemplate>
                                         <DataTemplate>
                                             <ContentControl Style="{StaticResource StatusBadgeStyle}" Tag="{Binding Ds923Tone}" Content="{Binding Ds923Text}" />
                                         </DataTemplate>
                                     </DataGridTemplateColumn.CellTemplate>
                                 </DataGridTemplateColumn>
-                                <DataGridTextColumn views:ColumnLayout.Key="SeenAt" Header="{res:Loc Key=Col_SeenAt}" Binding="{Binding SeenAtText}" Width="108" />
-                                <DataGridTextColumn views:ColumnLayout.Key="Assignee" Header="{res:Loc Key=Col_Assignee}" Binding="{Binding AssigneeDisplay}" Width="104" />
-                                <DataGridTextColumn views:ColumnLayout.Key="LastNetworkZone" Header="{res:Loc Key=Col_LastNetworkZone}" Binding="{Binding LastNetworkZoneLabel}" Width="136" />
+                                <DataGridTextColumn views:ColumnLayout.Key="SeenAt" Header="{res:Loc Key=Col_SeenAt}" Binding="{Binding SeenAtText}" ElementStyle="{StaticResource TableTextElementStyle}" Width="108" Visibility="Collapsed" />
+                                <DataGridTextColumn views:ColumnLayout.Key="Assignee" Header="{res:Loc Key=Col_Assignee}" Binding="{Binding AssigneeDisplay}" ElementStyle="{StaticResource TableTextElementStyle}" Width="104" Visibility="Collapsed" />
+                                <DataGridTextColumn views:ColumnLayout.Key="LastNetworkZone" Header="{res:Loc Key=Col_LastNetworkZone}" Binding="{Binding LastNetworkZoneLabel}" ElementStyle="{StaticResource TableTextElementStyle}" Width="136" />
                             </DataGrid.Columns>
                         </DataGrid>
                     </DockPanel>
+                    <tabs:DeliveryCalendarView x:Name="CalendarTabView" Grid.Column="2" Visibility="Collapsed" />
 
                     <GridSplitter x:Name="DetailSplitter"
                                   Grid.Column="3"
@@ -756,6 +781,26 @@
                                 </TextBlock.Style>
                             </TextBlock>
                             <DockPanel IsEnabled="{Binding DataContext.IsBusy, RelativeSource={RelativeSource AncestorType=UserControl}, Converter={StaticResource InvBool}}">
+                                <DockPanel.Resources>
+                                    <Style x:Key="InspectorPropertyLabel" TargetType="TextBlock"
+                                           BasedOn="{StaticResource FieldLabelText}">
+                                        <Setter Property="FontWeight" Value="Normal" />
+                                        <Setter Property="VerticalAlignment" Value="Center" />
+                                        <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+                                    </Style>
+                                    <Style x:Key="InspectorPropertyInput" TargetType="TextBox"
+                                           BasedOn="{StaticResource {x:Type TextBox}}">
+                                        <Setter Property="MinHeight" Value="28" />
+                                        <Setter Property="Background" Value="Transparent" />
+                                        <Setter Property="BorderBrush" Value="Transparent" />
+                                    </Style>
+                                    <Style x:Key="InspectorPropertyChoice" TargetType="ComboBox"
+                                           BasedOn="{StaticResource {x:Type ComboBox}}">
+                                        <Setter Property="MinHeight" Value="28" />
+                                        <Setter Property="Background" Value="Transparent" />
+                                        <Setter Property="BorderBrush" Value="Transparent" />
+                                    </Style>
+                                </DockPanel.Resources>
                                 <DockPanel.Style>
                                     <Style TargetType="DockPanel">
                                         <Setter Property="Visibility" Value="Collapsed" />
@@ -770,17 +815,14 @@
                                     </Style>
                                 </DockPanel.Style>
                             <Border DockPanel.Dock="Top"
-                                    Background="{DynamicResource StubSurfaceBrush}"
+                                    Background="{DynamicResource PaperBgBrush}"
                                     BorderBrush="{DynamicResource HairlineBorderBrush}"
                                     BorderThickness="0,0,0,1"
                                     Visibility="{Binding IsCreating, Converter={StaticResource InvBoolToVis}}"
-                                    CornerRadius="0"
-                                    Padding="12,8">
-                                <StackPanel>
-                                    <DockPanel Margin="0,0,0,4">
+                                    Height="44"
+                                    Padding="12,0">
+                                    <DockPanel>
                                         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                                            <ContentControl Style="{StaticResource StatusBadgeStyle}" Tag="{Binding StatusTone}" Content="{Binding StatusBadgeText}" Margin="0,0,6,0" />
-                                            <TextBlock Text="{Binding FileVersionBadgeText}" Foreground="{DynamicResource InkMutedBrush}" FontSize="11.5" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,4,0" />
                                             <Button Style="{StaticResource IconButton}"
                                                     Width="26"
                                                     Height="26"
@@ -813,9 +855,28 @@
                                                 </Button.ContextMenu>
                                             </Button>
                                         </StackPanel>
-                                        <TextBlock Text="{Binding OrderCode}" FontSize="15.5" FontWeight="Bold" Typography.NumeralAlignment="Tabular" VerticalAlignment="Center" />
+                                        <DockPanel HorizontalAlignment="Left" VerticalAlignment="Center">
+                                            <ContentControl DockPanel.Dock="Right" Style="{StaticResource StatusBadgeStyle}"
+                                                            Tag="{Binding StatusTone}" Content="{Binding StatusBadgeText}" Margin="8,0,0,0" />
+                                            <TextBlock FontSize="14" FontWeight="Bold" TextTrimming="CharacterEllipsis"
+                                                       Typography.NumeralAlignment="Tabular" VerticalAlignment="Center"
+                                                       ToolTip="{Binding OrderCode}">
+                                                <Run Text="{Binding OrderCode, Mode=OneWay}" /><Run Text="{Binding InlineFileVersion, Mode=OneWay}"
+                                                     FontSize="11" FontWeight="Medium" Foreground="{DynamicResource InkMutedBrush}" />
+                                            </TextBlock>
+                                        </DockPanel>
                                     </DockPanel>
-                                    <WrapPanel Margin="0,0,0,3">
+                            </Border>
+
+                            <Border DockPanel.Dock="Top"
+                                    Background="{DynamicResource StubSurfaceBrush}"
+                                    BorderBrush="{DynamicResource HairlineBorderBrush}"
+                                    BorderThickness="0,0,0,1"
+                                    Visibility="{Binding IsCreating, Converter={StaticResource InvBoolToVis}}"
+                                    Padding="12,10">
+                                <StackPanel>
+                                    <controls:DetailThumbnailPreview x:Name="OrderThumbPreview" PreviewOnly="True" />
+                                    <WrapPanel Margin="0,8,0,6">
                                         <ContentControl Style="{StaticResource StatusBadgeStyle}" Tag="{Binding Ds923Tone}" Margin="0,0,6,2">
                                             <TextBlock>
                                                 <Run Text="DS923+: " />
@@ -829,12 +890,9 @@
                                             </TextBlock>
                                         </ContentControl>
                                     </WrapPanel>
-                                    <DockPanel Margin="0,2,0,0">
+                                    <DockPanel>
                                         <Button DockPanel.Dock="Right"
-                                                Style="{StaticResource FieldActionIconButton}"
-                                                Width="24"
-                                                Height="24"
-                                                MinHeight="24"
+                                                Style="{StaticResource IconButton}"
                                                 Margin="6,0,0,0"
                                                 Visibility="{Binding CanReplaceFile, Converter={StaticResource BoolToVis}}"
                                                 IsEnabled="{Binding CanReplaceFile}"
@@ -843,12 +901,23 @@
                                                 Click="OnReplaceFileClick">
                                             <iconPacks:PackIconLucide Kind="FileUp" Width="13" Height="13" />
                                         </Button>
-                                        <TextBlock Text="{Binding CurrentFilePathDisplay}"
-                                                   TextTrimming="CharacterEllipsis"
-                                                   VerticalAlignment="Center"
-                                                   ToolTip="{Binding CurrentFilePathDisplay}"
-                                                   Foreground="{DynamicResource InkMutedBrush}"
-                                                   FontSize="11" />
+                                        <Button DockPanel.Dock="Right" MinHeight="30" Margin="6,0,0,0"
+                                                IsEnabled="{Binding CanOpenAnyFile}"
+                                                Click="OnOpenOrderFileClick">
+                                            <StackPanel Orientation="Horizontal">
+                                                <iconPacks:PackIconLucide Kind="FolderOpen" Width="13" Height="13" Margin="0,0,5,0" VerticalAlignment="Center" />
+                                                <TextBlock Text="{res:Loc Key=Btn_OpenFile}" VerticalAlignment="Center" />
+                                            </StackPanel>
+                                        </Button>
+                                        <Border MinHeight="30" CornerRadius="6" Padding="8,0"
+                                                Background="{DynamicResource InputSurfaceBrush}">
+                                            <TextBlock Text="{Binding CurrentFilePathDisplay}"
+                                                       TextTrimming="CharacterEllipsis"
+                                                       VerticalAlignment="Center"
+                                                       ToolTip="{Binding CurrentFilePathDisplay}"
+                                                       Foreground="{DynamicResource InkSecondaryBrush}"
+                                                       FontFamily="Consolas" FontSize="11.5" />
+                                        </Border>
                                     </DockPanel>
                                 </StackPanel>
                             </Border>
@@ -901,50 +970,75 @@
                                 </Grid>
                             </Border>
 
-                            <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="12,8">
+                            <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="12,10">
                                 <StackPanel>
-                                    <controls:DetailThumbnailPreview x:Name="OrderThumbPreview"
-                                                                     Visibility="{Binding IsCreating, Converter={StaticResource InvBoolToVis}}"
-                                                                     Margin="0,0,0,8"
-                                                                     OpenFileRequested="OnOpenOrderFileClick" />
                                     <DockPanel Visibility="{Binding IsCreating, Converter={StaticResource BoolToVis}}" Margin="0,0,0,8">
                                         <Button DockPanel.Dock="Right" Style="{StaticResource GhostButton}" Content="{res:Loc Key=Btn_Cancel}" Click="OnDiscardInspectorClick" />
                                         <TextBlock Text="{res:Loc Key=NewRecord_CreateDraftBtn}" Style="{StaticResource SectionHeadingText}" />
                                     </DockPanel>
-                                    <TextBlock Text="{res:Loc Key=Detail_Customer}" Style="{StaticResource FieldLabelText}" />
-                                    <TextBox x:Name="InspectorCustomerBox" Text="{Binding CustomerName, UpdateSourceTrigger=PropertyChanged}" IsEnabled="{Binding IsOfficeEditable}" MinHeight="27" Margin="0,0,0,4" />
+                                    <Border BorderBrush="{DynamicResource HairlineBorderBrush}" BorderThickness="0,0,0,1"
+                                            Padding="0,0,0,8" Margin="0,0,0,7">
+                                        <DockPanel>
+                                            <TextBlock DockPanel.Dock="Right" Text="{Binding AreaPreviewText}" FontWeight="Bold"
+                                                       FontSize="15" Margin="8,0,0,0" VerticalAlignment="Center"
+                                                       Foreground="{DynamicResource SelectionBadgeInkBrush}"
+                                                       ToolTip="{res:Loc Key=Detail_AreaPreview}" Typography.NumeralAlignment="Tabular" />
+                                            <TextBox x:Name="InspectorCustomerBox" Style="{StaticResource InspectorPropertyInput}"
+                                                     Text="{Binding CustomerName, UpdateSourceTrigger=PropertyChanged}"
+                                                     IsEnabled="{Binding IsOfficeEditable}" FontSize="15" FontWeight="SemiBold"
+                                                     hc:InfoElement.Placeholder="{res:Loc Key=Detail_Customer}"
+                                                     AutomationProperties.Name="{res:Loc Key=Detail_Customer}" />
+                                        </DockPanel>
+                                    </Border>
 
-                                    <TextBlock Text="{res:Loc Key=Inspector_Delivery}" Style="{StaticResource SectionHeadingText}" Margin="0,8,0,4" />
-                                    <TextBlock Text="{res:Loc Key=Col_ExpectedDelivery}">
-                                        <TextBlock.Style>
-                                            <Style TargetType="TextBlock" BasedOn="{StaticResource FieldLabelText}">
-                                                <Style.Triggers>
-                                                    <DataTrigger Binding="{Binding IsDeliveryOverdue}" Value="True">
-                                                        <Setter Property="Foreground" Value="{DynamicResource StampAlertBrush}" />
-                                                    </DataTrigger>
-                                                </Style.Triggers>
-                                            </Style>
-                                        </TextBlock.Style>
-                                    </TextBlock>
-                                    <controls:TwelveHourDateTimePicker SelectedEpochSeconds="{Binding ExpectedDeliveryAt, Mode=TwoWay}"
-                                                                      IsEnabled="{Binding IsOfficeEditable}" Margin="0,0,0,4" />
-                            <TextBlock Text="{res:Loc Key=Detail_ReceivedDateShort}" Style="{StaticResource FieldLabelText}" />
-                                    <TextBox Text="{Binding ReceivedDate, UpdateSourceTrigger=PropertyChanged}" IsEnabled="{Binding IsOfficeEditable}" ToolTip="{res:Loc Key=Detail_ReceivedDate}" hc:InfoElement.Placeholder="YYYY-MM-DD" MinHeight="27" />
-                                    <TextBlock Text="{res:Loc Key=Inspector_Production}" Style="{StaticResource SectionHeadingText}" Margin="0,8,0,4" />
-                                    <TextBlock Text="{res:Loc Key=Detail_Printer}" Style="{StaticResource FieldLabelText}" />
-                                    <Grid>
+                                    <Grid Margin="0,0,0,6">
                                         <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="102" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="{res:Loc Key=Col_ExpectedDeliveryShort}">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock" BasedOn="{StaticResource InspectorPropertyLabel}">
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsDeliveryOverdue}" Value="True">
+                                                            <Setter Property="Foreground" Value="{DynamicResource StampAlertBrush}" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
+                                        <controls:TwelveHourDateTimePicker Grid.Column="1"
+                                                                          SelectedEpochSeconds="{Binding ExpectedDeliveryAt, Mode=TwoWay}"
+                                                                          IsEnabled="{Binding IsOfficeEditable}" />
+                                    </Grid>
+                                    <Grid Margin="0,0,0,9">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="102" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="{res:Loc Key=Detail_ReceivedDateShort}" Style="{StaticResource InspectorPropertyLabel}" />
+                                        <TextBox Grid.Column="1" Style="{StaticResource InspectorPropertyInput}"
+                                                 Text="{Binding ReceivedDate, UpdateSourceTrigger=PropertyChanged}"
+                                                 IsEnabled="{Binding IsOfficeEditable}" ToolTip="{res:Loc Key=Detail_ReceivedDate}"
+                                                 AutomationProperties.Name="{res:Loc Key=Detail_ReceivedDate}" hc:InfoElement.Placeholder="YYYY-MM-DD" />
+                                    </Grid>
+                                    <Border Height="1" Background="{DynamicResource HairlineBorderBrush}" Margin="0,0,0,8" />
+                                    <Grid Margin="0,0,0,6">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="102" />
                                             <ColumnDefinition Width="*" />
                                             <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
-                                        <ComboBox Grid.Column="0"
+                                        <TextBlock Text="{res:Loc Key=Detail_Printer}" Style="{StaticResource InspectorPropertyLabel}" />
+                                        <ComboBox Grid.Column="1"
+                                                  Style="{StaticResource InspectorPropertyChoice}"
                                                   ItemsSource="{Binding CompatiblePrinters}"
                                                   SelectedValue="{Binding SelectedPrinterId}"
                                                   DisplayMemberPath="Name"
                                                   SelectedValuePath="Id"
-                                                  MinHeight="27"
+                                                  AutomationProperties.Name="{res:Loc Key=Detail_Printer}"
                                                   IsEnabled="{Binding IsPrinterEditable}" />
-                                        <Button Grid.Column="1"
+                                        <Button Grid.Column="2"
                                                 Style="{StaticResource FieldActionIconButton}"
                                                 Margin="4,0,0,0"
                                                 Visibility="{Binding CanChangePrinter, Converter={StaticResource BoolToVis}}"
@@ -955,14 +1049,20 @@
                                             <iconPacks:PackIconLucide Kind="ArrowLeftRight" Width="13" Height="13" />
                                         </Button>
                                     </Grid>
-                                    <TextBlock Text="{res:Loc Key=Detail_Material}" Style="{StaticResource FieldLabelText}" />
-                                    <ComboBox ItemsSource="{Binding CompatibleMaterials}"
-                                              SelectedValue="{Binding SelectedMaterialId}"
-                                              DisplayMemberPath="Name"
-                                              SelectedValuePath="Id"
-                                              MinHeight="27"
-                                              IsEnabled="{Binding IsOfficeEditable}"
-                                              Margin="0,0,0,4" />
+                                    <Grid Margin="0,0,0,6">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="102" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="{res:Loc Key=Detail_Material}" Style="{StaticResource InspectorPropertyLabel}" />
+                                        <ComboBox Grid.Column="1" Style="{StaticResource InspectorPropertyChoice}"
+                                                  ItemsSource="{Binding CompatibleMaterials}"
+                                                  SelectedValue="{Binding SelectedMaterialId}"
+                                                  DisplayMemberPath="Name"
+                                                  SelectedValuePath="Id"
+                                                  IsEnabled="{Binding IsOfficeEditable}"
+                                                  AutomationProperties.Name="{res:Loc Key=Detail_Material}" />
+                                    </Grid>
 
                                     <Grid Margin="0,0,0,5">
                                         <Grid.ColumnDefinitions>
@@ -994,23 +1094,6 @@
                                             <TextBox Text="{Binding QuantityInput, UpdateSourceTrigger=PropertyChanged}" IsEnabled="{Binding IsOfficeEditable}" MinHeight="27" />
                                         </StackPanel>
                                     </Grid>
-
-                                    <Border Background="{DynamicResource StubSurfaceBrush}"
-                                            BorderBrush="{DynamicResource HairlineBorderBrush}"
-                                            BorderThickness="1"
-                                            CornerRadius="6"
-                                            Padding="10,6"
-                                            Margin="0,0,0,5">
-                                        <DockPanel>
-                                            <TextBlock DockPanel.Dock="Right"
-                                                       Text="{Binding AreaPreviewText}"
-                                                       FontWeight="Bold"
-                                                       FontSize="13.5"
-                                                       Foreground="{DynamicResource InkPrimaryBrush}"
-                                                       Typography.NumeralAlignment="Tabular" />
-                                            <TextBlock Text="{res:Loc Key=Detail_AreaPreview}" FontSize="12" FontWeight="Medium" Foreground="{DynamicResource InkSecondaryBrush}" VerticalAlignment="Center" />
-                                        </DockPanel>
-                                    </Border>
 
                                     <StackPanel Visibility="{Binding IsManualPathEditable, Converter={StaticResource BoolToVis}}" Margin="0,0,0,6">
                                         <TextBlock Text="{res:Loc Key=Detail_ManualPath}" Style="{StaticResource FieldLabelText}" />

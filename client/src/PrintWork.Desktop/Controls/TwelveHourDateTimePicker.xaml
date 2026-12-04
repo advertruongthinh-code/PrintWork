@@ -2,7 +2,9 @@
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:iconPacks="http://metro.mahapps.com/winfx/xaml/iconpacks"
-             xmlns:res="clr-namespace:PrintWork.Desktop.Resources">
+             xmlns:res="clr-namespace:PrintWork.Desktop.Resources"
+             IsEnabledChanged="CloseEditorWhenUnavailable"
+             IsVisibleChanged="CloseEditorWhenUnavailable">
     <UserControl.Resources>
         <Style x:Key="TimePickerComboBox" TargetType="ComboBox" BasedOn="{StaticResource {x:Type ComboBox}}">
             <Setter Property="MaxDropDownHeight" Value="256" />
@@ -13,52 +15,65 @@
             </Style.Triggers>
         </Style>
     </UserControl.Resources>
-    <WrapPanel>
-        <DatePicker x:Name="DateInput"
-                    Language="vi-VN"
-                    MinWidth="120"
-                    MinHeight="30"
-                    Margin="0,0,6,4"
-                    AutomationProperties.Name="{res:Loc Key=DeliveryPicker_Date}">
-            <DatePicker.Style>
-                <Style TargetType="DatePicker" BasedOn="{StaticResource {x:Type DatePicker}}">
-                    <Style.Triggers>
-                        <Trigger Property="IsKeyboardFocusWithin" Value="True">
-                            <Setter Property="BorderBrush" Value="{DynamicResource StampAccentBrush}" />
-                        </Trigger>
-                    </Style.Triggers>
-                </Style>
-            </DatePicker.Style>
-        </DatePicker>
-        <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
-            <ComboBox x:Name="HourInput"
-                      Style="{StaticResource TimePickerComboBox}"
-                      MinWidth="54"
-                      AutomationProperties.Name="{res:Loc Key=DeliveryPicker_Hour}" />
-            <TextBlock Text=":"
-                       Foreground="{DynamicResource InkPrimaryBrush}"
-                       Margin="3,0"
-                       VerticalAlignment="Center" />
-            <ComboBox x:Name="MinuteInput"
-                      Style="{StaticResource TimePickerComboBox}"
-                      MinWidth="54"
-                      AutomationProperties.Name="{res:Loc Key=DeliveryPicker_Minute}" />
-            <ComboBox x:Name="PeriodInput"
-                      Style="{StaticResource TimePickerComboBox}"
-                      MinWidth="60"
-                      Margin="4,0,0,0"
-                      AutomationProperties.Name="{res:Loc Key=DeliveryPicker_Period}">
-                <ComboBoxItem Content="AM" />
-                <ComboBoxItem Content="PM" />
-            </ComboBox>
-            <Button x:Name="ClearButton"
-                    Style="{StaticResource IconButton}"
-                    Margin="4,0,0,0"
-                    ToolTip="{res:Loc Key=DeliveryPicker_Clear}"
-                    AutomationProperties.Name="{res:Loc Key=DeliveryPicker_Clear}"
-                    Click="OnClearClick">
-                <iconPacks:PackIconLucide Kind="X" Width="13" Height="13" />
-            </Button>
-        </StackPanel>
-    </WrapPanel>
+    <Grid>
+        <Button x:Name="DeliveryEditorButton"
+                Style="{StaticResource GhostButton}"
+                Padding="7,2"
+                MinHeight="28"
+                AutomationProperties.Name="{res:Loc Key=Col_ExpectedDelivery}"
+                AutomationProperties.HelpText="{Binding Text, ElementName=DeliveryDisplay}"
+                ToolTip="{Binding Text, ElementName=DeliveryDisplay}"
+                Click="OnEditorClick" />
+        <DockPanel Margin="7,0" IsHitTestVisible="False">
+            <iconPacks:PackIconLucide DockPanel.Dock="Right" Kind="ChevronDown" Width="11" Height="11"
+                                      Margin="6,0,0,0" VerticalAlignment="Center" Foreground="{DynamicResource InkMutedBrush}" />
+            <TextBlock x:Name="DeliveryDisplay" Typography.NumeralAlignment="Tabular"
+                       TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+        </DockPanel>
+        <Popup x:Name="DeliveryEditor"
+               PlacementTarget="{Binding ElementName=DeliveryEditorButton}"
+               Placement="Bottom"
+               VerticalOffset="6"
+               StaysOpen="False"
+               AllowsTransparency="True"
+               Opened="OnEditorOpened">
+            <Border Style="{StaticResource TablePopoverFrameStyle}" CornerRadius="8" Padding="10"
+                    PreviewKeyDown="OnEditorPreviewKeyDown">
+                <StackPanel KeyboardNavigation.TabNavigation="Cycle">
+                    <DatePicker x:Name="DateInput"
+                                Language="vi-VN"
+                                SelectedDateFormat="Short"
+                                MinHeight="30"
+                                Margin="0,0,0,6"
+                                AutomationProperties.Name="{res:Loc Key=DeliveryPicker_Date}" />
+                    <StackPanel Orientation="Horizontal">
+                        <ComboBox x:Name="HourInput"
+                                  Style="{StaticResource TimePickerComboBox}"
+                                  MinWidth="54"
+                                  AutomationProperties.Name="{res:Loc Key=DeliveryPicker_Hour}" />
+                        <TextBlock Text=":" Foreground="{DynamicResource InkPrimaryBrush}"
+                                   Margin="3,0" VerticalAlignment="Center" />
+                        <ComboBox x:Name="MinuteInput"
+                                  Style="{StaticResource TimePickerComboBox}"
+                                  MinWidth="54"
+                                  AutomationProperties.Name="{res:Loc Key=DeliveryPicker_Minute}" />
+                        <ComboBox x:Name="PeriodInput"
+                                  Style="{StaticResource TimePickerComboBox}"
+                                  MinWidth="60" Margin="4,0,0,0"
+                                  AutomationProperties.Name="{res:Loc Key=DeliveryPicker_Period}">
+                            <ComboBoxItem Content="AM" />
+                            <ComboBoxItem Content="PM" />
+                        </ComboBox>
+                        <Button x:Name="ClearButton"
+                                Style="{StaticResource IconButton}" Margin="4,0,0,0"
+                                ToolTip="{res:Loc Key=DeliveryPicker_Clear}"
+                                AutomationProperties.Name="{res:Loc Key=DeliveryPicker_Clear}"
+                                Click="OnClearClick">
+                            <iconPacks:PackIconLucide Kind="X" Width="13" Height="13" />
+                        </Button>
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+        </Popup>
+    </Grid>
 </UserControl>

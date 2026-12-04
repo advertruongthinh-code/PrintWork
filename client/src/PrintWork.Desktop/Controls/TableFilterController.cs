@@ -346,6 +346,7 @@ namespace PrintWork.Desktop.Controls
             _popup!.IsOpen = false;
             _popup.PlacementTarget = e.Anchor;
             _popup.Placement = PlacementMode.Bottom;
+            _popup.VerticalOffset = 6;
             _popup.StaysOpen = false;
             _popup.IsOpen = true;
             _popupContent.FocusExpressionInput();

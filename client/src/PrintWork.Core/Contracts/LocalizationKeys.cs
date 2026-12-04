@@ -78,6 +78,20 @@ namespace PrintWork.Core.Contracts
 
         public const string TabOrders = "Tab_Orders";
         public const string TabCalendar = "Tab_Calendar";
+        public const string CalendarByPrinterRemaining = "Calendar_ByPrinterRemaining";
+        public const string KanbanSync = "Kanban_Sync";
+        public const string KanbanReady = "Kanban_Ready";
+        public const string KanbanDone = "Kanban_Done";
+        public const string KanbanCancelled = "Kanban_Cancelled";
+        public const string KanbanAscending = "Kanban_Ascending";
+        public const string KanbanDescending = "Kanban_Descending";
+        public const string KanbanLastLane = "Kanban_LastLane";
+        public const string KanbanInvalidDrop = "Kanban_InvalidDrop";
+        public const string KanbanNoDue = "Kanban_NoDue";
+        public const string KanbanConfirmMissing = "Kanban_ConfirmMissing";
+        public const string KanbanConfirmMissingBatch = "Kanban_ConfirmMissingBatch";
+        public const string KanbanConfirmBatch = "Kanban_ConfirmBatch";
+        public const string KanbanStaleOrder = "Kanban_StaleOrder";
         public const string TabReports = "Tab_Reports";
         public const string TabAdmin = "Tab_Admin";
 
@@ -147,6 +161,7 @@ namespace PrintWork.Core.Contracts
         public const string ColPerformer = "Col_Performer";
         public const string ColPrinter = "Col_Printer";
         public const string ColMaterial = "Col_Material";
+        public const string ColPrinterMaterial = "Col_PrinterMaterial";
         public const string ColDimensions = "Col_Dimensions";
         public const string ColQuantity = "Col_Quantity";
         public const string ColAreaM2 = "Col_AreaM2";
@@ -156,6 +171,8 @@ namespace PrintWork.Core.Contracts
         public const string ColDs918 = "Col_Ds918";
         public const string ColSeenAt = "Col_SeenAt";
         public const string ColExpectedDelivery = "Col_ExpectedDelivery";
+        public const string ColExpectedDeliveryShort = "Col_ExpectedDeliveryShort";
+        public const string DeliveryPickerUnscheduled = "DeliveryPicker_Unscheduled";
         public const string ColUpdatedAt = "Col_UpdatedAt";
         public const string ColFileName = "Col_FileName";
         public const string ColSizeBytes = "Col_SizeBytes";

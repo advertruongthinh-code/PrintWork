@@ -17,6 +17,7 @@ using System.Windows.Automation.Provider;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Data;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
@@ -89,8 +90,9 @@ namespace InteractiveAudit
                 RunFlow5AdminAndCoordinator(app, store, handler, api, events, smb, loc, outDir);
                 RunFlow6WorkshopHiddenAlertAndSearch(app, store, api, events, smb, loc, outDir);
                 RunFlow7Wave3ThumbnailsAndDropzone(app, store, api, events, smb, loc, outDir);
-                RunFlow8Wave4CardsAndFrozenTable(app, store, api, events, smb, loc);
                 RunFlow9Wave5BatchStagingAndActions(app, store, handler, api, events, smb, loc);
+                RunFlow41OfficeCalendar(app, store, api, events, smb, loc, outDir);
+                RunFlow8WorkshopKanban(app, store, handler, api, events, smb, loc, outDir);
                 _currentScope = "ColumnLayout";
                 ColumnLayoutAudit.Run(Path.Combine(tempRoot, "column-layout"), AssertTrue);
 
@@ -132,138 +134,318 @@ namespace InteractiveAudit
             }
         }
 
-        private static void RunFlow8Wave4CardsAndFrozenTable(
-            App app,
-            LocalConfigStore store,
-            ApiClient api,
-            SseEventListener events,
-            AuditSmbProbe smb,
-            ILocalizationProvider loc)
+        private static void RunFlow41OfficeCalendar(
+            App app, LocalConfigStore store, ApiClient api, SseEventListener events,
+            AuditSmbProbe smb, ILocalizationProvider loc, string outDir)
         {
-            _currentScope = "Flow8.Wave4Cards";
-            ThemeManager.ApplyTheme(ThemeMode.Light);
-
-            // 1. 500 synthetic cards in WorkshopNotionCardGrid: < 15 MiB cache + responsive 1/2/3-col anchor
-            var byteCache = new ThumbnailByteCacheService(store);
-            using var scheduler = new ThumbnailFetchScheduler(new ApiClientThumbnailTransport(api), byteCache);
-            var imageCache = new WpfThumbnailImageCache();
-            byte[] sample160 = CreateJpegBytes(160, 160);
-            for (int i = 0; i < 500; i++)
+            var date = new DateTime(2026, 12, 3);
+            foreach (string role in new[] { "manager", "coordinator" })
             {
-                BitmapSource? bmp = imageCache.DecodeAndCache($"w4_k_{i}", sample160, 160);
-                AssertTrue(bmp is not null && bmp.IsFrozen, $"Wave 4 card bitmap #{i} decoded and frozen");
-                AssertTrue(imageCache.CurrentBytes < 15L * 1024L * 1024L,
-                    $"Wave 4 card WpfThumbnailImageCache < 15 MiB on 500 cards (actual {imageCache.CurrentBytes})");
-            }
+                _currentScope = $"QA41.OfficeCalendar.{role}";
+                bool manager = role == "manager";
+                ThemeManager.ApplyTheme(ThemeMode.Light);
+                var vm = new OfficeShellViewModel(api, store, smb, loc);
+                var win = new OfficeShellWindow(vm, api, store, events, app, () => Task.CompletedTask);
+                ShowOffscreen(win);
+                WaitWithPump(vm.InitializeAsync(new ActorInfo
+                {
+                    Username = manager ? "quanly01" : "dieuphoi01",
+                    DisplayName = manager ? "Audit Manager" : "Audit Coordinator",
+                    RoleCode = role,
+                }));
+                PumpUi();
+                try
+                {
+                    var tabs = FindVisualChildByName<TabControl>(win, "OfficeMainTabs")!;
+                    var inspector = FindVisualChildByName<OrderInspectorView>(win, "DetailDrawer")!;
+                    tabs.SelectedIndex = 1;
+                    PumpUi();
+                    var calendar = FindVisualChildByName<DeliveryCalendarView>(win, "CalendarTabView")!;
+                    var calendarVm = (DeliveryCalendarViewModel)calendar.DataContext;
+                    calendarVm.SelectDate(date);
+                    calendarVm.ToggleStatusFilter("pending", loc.Get(LocalizationKeys.OrderStatusKey("pending")));
+                    calendarVm.TogglePrinterFilter("Taimes C8 3.2m");
+                    PumpUi();
+                    var agenda = FindVisualChildByName<ListBox>(calendar, "AgendaListBox")!;
+                    agenda.SelectedItem = agenda.Items.OfType<DeliveryCalendarAgendaItem>().Single(item => item.Order.Id == 101);
+                    WaitMsWithPump(150);
 
-            var items = new List<OrderRowItem>(500);
-            for (int i = 1; i <= 500; i++)
-            {
-                items.Add(new OrderRowItem(
-                    new OrderListItemResponse
+                    bool CalendarIsUnchanged() => tabs.SelectedIndex == 1 && calendar.IsVisible &&
+                        calendarVm.SelectedDate == date && calendarVm.SelectedStatusFilter == "pending" &&
+                        calendarVm.SelectedPrinterFilter == "Taimes C8 3.2m";
+
+                    var widthInput = FindVisualChildByName<TextBox>(inspector, "WidthInputBox")!;
+                    var monthMode = FindVisualChildByName<RadioButton>(win, "CalendarMonthMode")!;
+                    var weekMode = FindVisualChildByName<RadioButton>(win, "CalendarWeekMode")!;
+                    AssertTrue(CalendarIsUnchanged() && !calendarVm.IsWeekMode && vm.Detail.OrderId == 101 &&
+                        inspector.IsVisible && widthInput.IsVisible && widthInput.IsEnabled && vm.Detail.CanSavePatch &&
+                        monthMode.IsChecked == true && weekMode.IsChecked == false &&
+                        vm.Detail.ShowNetworkZone == manager && vm.Detail.RequiresReasonForPatch != manager,
+                        "Opening an order in Month keeps both calendar filters and the Office role's edit permissions");
+                    SaveWindowPng(win, Path.Combine(outDir, $"41-office-{role}-month-light.png"));
+
+                    weekMode.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, weekMode));
+                    PumpUi();
+                    ListBox week = FindCalendarWeekList(calendar, 103);
+                    var next = week.Items.OfType<DeliveryCalendarAgendaItem>().Single(item => item.Order.Id == 103);
+                    if (manager)
                     {
-                        Id = i,
-                        Code = $"PW-2026-{i:000000}",
-                        CustomerName = $"Khach {i}",
-                        Status = "pending",
-                        PublishedAt = 1700000000000,
-                        AreaMm2 = i * 1_000_000L,
-                        FileRelPath = $"2026-11-27/PW-2026-{i:000000}_v1_mau_{i}.tif",
-                        ThumbKey = $"w4_k_{i - 1}",
-                        PostProcessIds = new List<long> { 1, 2, 3 },
-                        NasStatus = new DualNasStatus { Ds923 = "ready", Ds918 = "ready" },
-                    },
-                    loc,
-                    isAlertHighlighted: i % 10 == 0));
+                        vm.Detail.Notes = "Unsaved calendar audit note";
+                        week.SelectedItem = next;
+                        PumpUi();
+                        AssertTrue(CalendarIsUnchanged() && vm.Detail.OrderId == 101 && vm.Detail.IsDirty &&
+                            vm.Detail.Notes == "Unsaved calendar audit note" && week.SelectedItem is null,
+                            "Selecting a different order protects the dirty inspector and restores the calendar row");
+                        vm.DiscardInspectorChanges();
+                    }
+                    var toggle = FindVisualChildByName<ToggleButton>(win, "CalendarInspectorToggle")!;
+                    toggle.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, toggle));
+                    PumpUi();
+                    AssertTrue(CalendarIsUnchanged() && calendarVm.IsWeekMode && !inspector.IsVisible,
+                        "Closing the inspector leaves the filtered Week open");
+                    week.SelectedItem = next;
+                    WaitMsWithPump(150);
+                    AssertTrue(CalendarIsUnchanged() && calendarVm.IsWeekMode && vm.Detail.OrderId == 103 &&
+                        weekMode.IsChecked == true && monthMode.IsChecked == false &&
+                        inspector.IsVisible && widthInput.IsEnabled,
+                        "Selecting a different Week order reopens the same editable inspector in the Calendar");
+                    ThemeManager.ApplyTheme(ThemeMode.Dark);
+                    PumpUi();
+                    SaveWindowPng(win, Path.Combine(outDir, $"41-office-{role}-week-dark.png"));
+                }
+                finally
+                {
+                    win.Close();
+                }
             }
+        }
 
-            AssertTrue(CardRowProjectionAdapter.ComputeColumnsPerRow(620) == 1, "Width < 680 projects 1 card column");
-            AssertTrue(CardRowProjectionAdapter.ComputeColumnsPerRow(900) == 2, "Width 680..1040 projects 2 card columns");
-            AssertTrue(CardRowProjectionAdapter.ComputeColumnsPerRow(1200) == 3, "Width > 1040 projects 3 card columns");
+        private static ListBox FindCalendarWeekList(DeliveryCalendarView calendar, long orderId)
+            => FindVisualChildren<ListBox>(calendar).First(list => list.IsVisible &&
+                list.DataContext is DeliveryCalendarWeekColumn &&
+                list.Items.OfType<DeliveryCalendarAgendaItem>().Any(item => item.Order.Id == orderId));
 
-            var cardGrid = new WorkshopNotionCardGrid();
-            cardGrid.ConfigureThumbnails(scheduler, imageCache);
-            var cardWin = new Window { Content = cardGrid, Width = 1120, Height = 640, ShowInTaskbar = false, Left = -32000 };
+        private static void RunFlow8WorkshopKanban(
+            App app, LocalConfigStore store, AuditHttpHandler handler, ApiClient api, SseEventListener events,
+            AuditSmbProbe smb, ILocalizationProvider loc, string outDir)
+        {
+            _currentScope = "Flow8.WorkshopKanban";
+            ThemeManager.ApplyTheme(ThemeMode.Light);
+            var completionGate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var vm = new WorkshopShellViewModel(api, store, smb, loc);
+            var win = new WorkshopShellWindow(vm, api, store, events, app, () => Task.CompletedTask)
+            {
+                Width = 1240,
+                Height = 860,
+            };
+            ShowOffscreen(win);
+            WaitWithPump(vm.InitializeAsync(new ActorInfo { Username = "tho01", DisplayName = "Tho In 01", RoleCode = "operator" }));
+            PumpUi();
             try
             {
-                cardWin.Show();
-                cardGrid.SetItems(items, anchorOrderId: 120);
-                WaitMsWithPump(120);
-                AssertTrue(cardGrid.ColumnsPerRow == 3 && cardGrid.ProjectedRowCount == 167,
-                    $"500 cards at 1120px project to 167 3-col rows (actual {cardGrid.ProjectedRowCount})");
+                var board = FindVisualChild<WorkshopNotionCardGrid>(win) ?? throw new InvalidOperationException("Workshop Kanban not shown");
+                AssertTrue(board.Lanes.Select(lane => lane.Key).SequenceEqual(WorkshopKanbanProjector.LaneKeys) &&
+                    FindVisualChildren<DataGrid>(win).All(grid => !grid.IsVisible),
+                    "Workshop mounts four Kanban lanes without the retired table");
+                var boardGrid = FindVisualChildByName<Grid>(board, "Board");
+                AssertTrue(boardGrid is not null && boardGrid.ColumnDefinitions.Cast<ColumnDefinition>().All(column => column.MinWidth == 240),
+                    "Kanban expanded lanes keep the HTML 240 DIP minimum width");
+                SaveWindowPng(win, Path.Combine(outDir, "22-kanban-light.png"));
 
-                cardWin.Width = 640;
-                WaitMsWithPump(120);
-                AssertTrue(cardGrid.ColumnsPerRow == 1 && cardGrid.ProjectedRowCount == 500,
-                    $"Reflow to 640px projects to 500 1-col rows (actual {cardGrid.ProjectedRowCount})");
+                ComboBox groupSelector = FindVisualChildByName<ComboBox>(win, "KanbanGroupSelector")
+                    ?? throw new InvalidOperationException("Kanban group selector missing");
+                groupSelector.SelectedIndex = 1;
+                PumpUi();
+                AssertTrue(board.Lanes.SelectMany(lane => lane.Entries).OfType<WorkshopKanbanGroup>().Any(),
+                    "Grouping by printer projects real group headers");
+                var groupButton = FindVisualChildren<Button>(board).First(button => button.Name == "KanbanGroupToggle" && button.IsVisible);
+                string groupKey = ((WorkshopKanbanGroup)groupButton.DataContext).Key;
+                InvokeButton(groupButton);
+                PumpUi();
+                AssertTrue(store.LoadUiPreferences().KanbanCollapsedGroups.Contains(groupKey) &&
+                    board.Lanes.SelectMany(lane => lane.Entries).OfType<WorkshopKanbanGroup>().Any(group => group.Key == groupKey && group.IsCollapsed),
+                    "Group collapse persists to the local UI preferences");
+                ThemeManager.ApplyTheme(ThemeMode.Dark);
+                PumpUi();
+                SaveWindowPng(win, Path.Combine(outDir, "22-kanban-grouped-dark.png"));
+                InvokeButton(FindVisualChildren<Button>(board).First(button => button.Name == "KanbanGroupToggle" &&
+                    button.DataContext is WorkshopKanbanGroup group && group.Key == groupKey));
+                groupSelector.SelectedIndex = 3;
+                PumpUi();
+                var groupedReady = FindVisualChildren<ListBox>(board).First(list =>
+                    list.DataContext is WorkshopKanbanLane { Key: "ready" });
+                WorkshopKanbanCard first = groupedReady.Items.OfType<WorkshopKanbanCard>().First(item => item.Order.Id == 101);
+                WorkshopKanbanCard second = groupedReady.Items.OfType<WorkshopKanbanCard>().First(item => item.Order.Id == 103);
+                groupedReady.SelectedItem = first;
+                WaitMsWithPump(180);
+                groupedReady.SelectedItems.Add(second);
+                AssertTrue(board.SelectedCards.Count == 2 && vm.Detail.OrderId == 101,
+                    "Selecting two Ready cards stages the batch without opening the second order");
+                var selectedItem = (ListBoxItem)groupedReady.ItemContainerGenerator.ContainerFromItem(second);
+                var mouseDown = new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left)
+                    { RoutedEvent = Mouse.PreviewMouseDownEvent };
+                selectedItem.RaiseEvent(mouseDown);
+                AssertTrue(mouseDown.Handled && board.SelectedCards.Count == 2,
+                    "Pressing a selected card preserves both cards for a batch drag");
+                var mouseUp = new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left)
+                    { RoutedEvent = Mouse.PreviewMouseUpEvent };
+                selectedItem.RaiseEvent(mouseUp);
+                WaitMsWithPump(180);
+                AssertTrue(board.SelectedCards.Count == 1 && vm.Detail.OrderId == 103,
+                    "A click without a drag reduces the selection to the clicked card");
+                groupedReady.SelectedItem = first;
+                WaitMsWithPump(180);
+                groupedReady.SelectedItems.Add(second);
+                InvokeButton(FindVisualChildren<Button>(board).First(button => button.Name == "KanbanGroupToggle" &&
+                    button.DataContext is WorkshopKanbanGroup group && group.Name == first.Order.CustomerName));
+                WaitMsWithPump(180);
+                AssertTrue(board.SelectedCards.Count == 1 && board.ActiveCard?.Order.Id == 103 &&
+                    vm.Detail.OrderId == 103 && vm.StagedCount == 0,
+                    "Collapsing the first selected group retargets the inspector and clears batch staging");
+                groupSelector.SelectedIndex = 0;
+                ThemeManager.ApplyTheme(ThemeMode.Light);
+                PumpUi();
+
+                var collapse = FindVisualChildren<Button>(board).First(button => button.Name == "KanbanCollapseLane" &&
+                    button.DataContext is WorkshopKanbanLane { Key: "cancelled" });
+                InvokeButton(collapse);
+                PumpUi();
+                AssertTrue(board.Lanes[3].IsCollapsed &&
+                    store.LoadUiPreferences().KanbanCollapsedColumns.Contains("cancelled") &&
+                    boardGrid?.ColumnDefinitions[3].Width.Value == 38,
+                    "Collapsed lane is a persisted 38 DIP strip");
+                SaveWindowPng(win, Path.Combine(outDir, "22-kanban-collapsed-light.png"));
+                InvokeButton(FindVisualChildren<Button>(board).First(button => button.Name == "KanbanExpandLane" && button.IsVisible));
+                PumpUi();
+
+                var ready = FindVisualChildren<ListBox>(board).First(list => list.DataContext is WorkshopKanbanLane { Key: "ready" });
+                WorkshopKanbanCard card = ready.Items.OfType<WorkshopKanbanCard>().First(item => item.Order.Id == 101);
+                ready.SelectedItem = card;
+                WaitMsWithPump(180);
+                var pin = FindVisualChildren<Button>(board).First(button => button.Name == "KanbanPinButton" &&
+                    button.DataContext is WorkshopKanbanCard item && item.Order.Id == card.Order.Id);
+                InvokeButton(pin);
+                PumpUi();
+                AssertTrue(store.LoadUiPreferences().KanbanPinnedOrderIds.Contains("101"),
+                    "Pin button persists the prioritized order ID");
+                SaveWindowPng(win, Path.Combine(outDir, "22-kanban-pinned-light.png"));
+
+                var calendarTab = FindVisualChildByName<RadioButton>(win, "WorkshopNavCalendar")!;
+                calendarTab.IsChecked = true;
+                calendarTab.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, calendarTab));
+                PumpUi();
+                var calendar = FindVisualChild<DeliveryCalendarView>(win)!;
+                var calendarVm = (DeliveryCalendarViewModel)calendar.DataContext;
+                calendarVm.SelectDate(new DateTime(2026, 12, 3));
+                PumpUi();
+                var agenda = FindVisualChildren<ListBox>(calendar).First(list => list.IsVisible && list.Items.Count > 0);
+                agenda.SelectedIndex = 0;
+                WaitMsWithPump(180);
+                var inspector = FindVisualChildByName<OrderInspectorView>(win, "DetailDrawer")!;
+                AssertTrue(calendar.IsVisible && inspector.IsVisible &&
+                    !FindVisualChildren<TextBox>(inspector).Any(box => box.IsVisible && !box.IsReadOnly) &&
+                    !FindVisualChildren<ComboBox>(inspector).Any(combo => combo.IsVisible),
+                    "Calendar order opens the read-only inspector without leaving the calendar");
+                SaveWindowPng(win, Path.Combine(outDir, "22-kanban-calendar-light.png"));
+                SaveWindowPng(win, Path.Combine(outDir, "41-workshop-month-light.png"));
+                var calendarComplete = FindVisualChildByName<Button>(inspector, "CalendarCompleteButton")!;
+                AssertTrue(calendarComplete.IsVisible && agenda.SelectedItem is DeliveryCalendarAgendaItem { StatusTone: "ready" },
+                    "Workshop calendar exposes completion and Ready status for a synced pending order");
+                AssertTrue(calendarVm.DaySummary.StatusCounts.Select(bucket => bucket.Key)
+                    .SequenceEqual(new[] { "ready", "syncing", "done", "cancelled" }) &&
+                    calendarVm.DaySummary.PrinterCounts.Any(bucket => bucket.Label == "Taimes C8 3.2m" && bucket.ValueText == "24.00 m\u00B2") &&
+                    calendarVm.DaySummary.PrinterCounts.Any(bucket => bucket.Label == "WitColor 1.6m" && bucket.ValueText == "0.00 m\u00B2"),
+                    "Workshop calendar shows all four statuses and remaining area per active printer");
+
+                calendarVm.ToggleStatusFilter("ready", loc.Get(LocalizationKeys.KanbanReady));
+                calendarVm.TogglePrinterFilter("Taimes C8 3.2m");
+                calendarVm.IsWeekMode = true;
+                PumpUi();
+                var workshopToggle = FindVisualChildByName<ToggleButton>(win, "WorkshopInspectorToggle")!;
+                workshopToggle.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, workshopToggle));
+                PumpUi();
+                AssertTrue(calendar.IsVisible && calendarVm.IsWeekMode && !inspector.IsVisible,
+                    "Workshop can close details during Week without changing the Calendar");
+                ListBox nextDay = FindCalendarWeekList(calendar, 103);
+                nextDay.SelectedItem = nextDay.Items.OfType<DeliveryCalendarAgendaItem>().Single(item => item.Order.Id == 103);
+                WaitMsWithPump(150);
+                AssertTrue(calendar.IsVisible && calendarVm.IsWeekMode && inspector.IsVisible && vm.Detail.OrderId == 103 &&
+                    calendarVm.SelectedDate == new DateTime(2026, 12, 3) &&
+                    calendarVm.SelectedStatusFilter == "ready" && calendarVm.SelectedPrinterFilter == "Taimes C8 3.2m" &&
+                    !FindVisualChildren<ComboBox>(inspector).Any(combo => combo.IsVisible),
+                    "A new Workshop Week order reopens read-only details and preserves the selected date and both filters");
+                ThemeManager.ApplyTheme(ThemeMode.Dark);
+                PumpUi();
+                SaveWindowPng(win, Path.Combine(outDir, "41-workshop-week-dark.png"));
+                ThemeManager.ApplyTheme(ThemeMode.Light);
+                calendarVm.IsWeekMode = false;
+                calendarVm.ClearStatusFilter();
+                calendarVm.ClearPrinterFilter();
+                PumpUi();
+                agenda.SelectedItem = agenda.Items.OfType<DeliveryCalendarAgendaItem>().Single(item => item.Order.Id == 101);
+                WaitMsWithPump(150);
+                smb.Result = LocalSmbCheckResult.Missing;
+                InvokeButton(calendarComplete);
+                WaitMsWithPump(180);
+                var calendarConfirm = FindVisualChildByName<InlineConfirmBar>(inspector, "KanbanConfirmBar")!;
+                AssertTrue(calendar.IsVisible && calendarConfirm.IsVisible &&
+                    calendarVm.AgendaItems.Single(item => item.Order.Id == 101).StatusTone == "syncing",
+                    "Workshop calendar keeps its agenda open while warning about an unverified file");
+                InvokeButton(FindVisualChildByName<Button>(calendarConfirm, "CancelButton")!);
+                smb.Result = LocalSmbCheckResult.Exists;
+                WaitWithPump(vm.SelectOrderAndMarkSeenAsync(vm.Orders.Single(order => order.Id == 101)));
+
+                var boardTab = FindVisualChildByName<RadioButton>(win, "WorkshopNavKanban")!;
+                boardTab.IsChecked = true;
+                boardTab.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, boardTab));
+                PumpUi();
+                smb.Result = LocalSmbCheckResult.Missing;
+                int before = handler.CompletionRequests;
+                InvokeButton(FindVisualChildren<Button>(board).First(button => button.Name == "KanbanCompleteCard" &&
+                    button.DataContext is WorkshopKanbanCard item && item.Order.Id == 101));
+                WaitMsWithPump(180);
+                var confirm = FindVisualChildByName<InlineConfirmBar>(win, "KanbanConfirmBar")!;
+                AssertTrue(confirm.IsVisible && handler.CompletionRequests == before &&
+                    vm.ProjectKanban(store.LoadUiPreferences())[0].Entries.OfType<WorkshopKanbanCard>().Any(item => item.Order.Id == 101),
+                    "A missing DS918 file moves the card to Sync and requests inline confirmation before completing");
+                SaveWindowPng(win, Path.Combine(outDir, "22-kanban-file-warning-light.png"));
+                InvokeButton(FindVisualChildByName<Button>(confirm, "CancelButton")!);
+                handler.ReportWorkshopFileReady(101);
+                WaitWithPump(vm.RefreshQueueAsync());
+                PumpUi();
+                AssertTrue(vm.ProjectKanban(store.LoadUiPreferences())[1].Entries.OfType<WorkshopKanbanCard>()
+                    .Any(item => item.Order.Id == 101), "A newer DS918 result supersedes a local miss for the same file version");
+                InvokeButton(FindVisualChildren<Button>(board).First(button => button.Name == "KanbanCompleteCard" &&
+                    button.DataContext is WorkshopKanbanCard item && item.Order.Id == 101));
+                WaitMsWithPump(180);
+                handler.CompletionGate = completionGate.Task;
+                InvokeButton(FindVisualChildByName<Button>(confirm, "ConfirmButton")!);
+                WaitMsWithPump(100);
+                smb.Result = LocalSmbCheckResult.Exists;
+                var otherReady = FindVisualChildren<ListBox>(board).First(list => list.DataContext is WorkshopKanbanLane { Key: "ready" });
+                otherReady.SelectedItem = otherReady.Items.OfType<WorkshopKanbanCard>().First(item => item.Order.Id == 103);
+                WaitMsWithPump(180);
+                completionGate.SetResult(true);
+                WaitMsWithPump(220);
+                AssertTrue(handler.CompletionRequests == before + 1 && vm.Orders.Single(order => order.Id == 101).IsDone,
+                    "Confirming a missing file completes the same order through the existing endpoint");
+                AssertTrue(board.ActiveCard?.Order.Id == 103 && vm.Detail.OrderId == 103,
+                    "Completing another order during a new selection keeps the inspector on that selection");
             }
             finally
             {
-                cardGrid.Detach();
-                cardWin.Close();
-            }
-
-            // 2. Mutual exclusion between Cards and Table in WorkshopShellWindow
-            var wsVm = new WorkshopShellViewModel(api, store, smb, loc);
-            WaitWithPump(wsVm.InitializeAsync(new ActorInfo { Username = "tho01", DisplayName = "Tho 01", RoleCode = "operator" }));
-            var wsWin = new WorkshopShellWindow(wsVm, api, store, events, app, () => Task.CompletedTask, scheduler, imageCache);
-            ShowOffscreen(wsWin);
-            PumpUi();
-
-            WorkshopNotionCardGrid? cardsCtrl = FindVisualChildByName<WorkshopNotionCardGrid>(wsWin, "WorkshopCardGrid");
-            DataGrid? tableGrid = FindVisualChildByName<DataGrid>(wsWin, "WorkshopOrdersGrid");
-            AssertTrue(cardsCtrl is not null && tableGrid is not null, "WorkshopShellWindow hosts both CardGrid and OrdersGrid");
-            AssertTrue(wsVm.IsCardView && cardsCtrl!.HasAttachedItems && tableGrid!.ItemsSource is null,
-                "Default Cards mode attaches CardGrid and leaves Table ItemsSource null");
-
-            wsVm.IsTableView = true;
-            PumpUi();
-            AssertTrue(!cardsCtrl!.HasAttachedItems && tableGrid!.ItemsSource is not null,
-                "Switching to Table detaches CardGrid and attaches Table ItemsSource");
-
-            var codeHeader = FindVisualChildren<DataGridColumnHeader>(tableGrid!).FirstOrDefault(header =>
-                header.Column is not null && ColumnLayout.GetKey(header.Column) == "Code");
-            var sortTrigger = codeHeader is null ? null : FindVisualChildByName<Button>(codeHeader, "FilterTriggerBtn");
-            AssertTrue(sortTrigger is not null, "Workshop code column has a filter trigger");
-            if (sortTrigger is not null)
-            {
-                InvokeButton(sortTrigger);
-                PumpUi();
-                var sortPopup = FindOpenColumnFilter(sortTrigger);
-                var sortContent = sortPopup?.Child as ColumnFilterPopup;
-                var sortButton = sortContent?.FindName("SortDescendingButton") as Button;
-                var applyButton = sortContent?.FindName("ApplyColumnButton") as Button;
-                AssertTrue(sortButton is { IsVisible: true } && applyButton is { IsVisible: true }, "Workshop popup can sort by order code");
-                if (sortButton is not null && applyButton is not null)
+                completionGate.TrySetResult(true);
+                handler.CompletionGate = null;
+                smb.Result = LocalSmbCheckResult.Exists;
+                store.UpdateColumnPreferences(prefs =>
                 {
-                    InvokeButton(sortButton);
-                    InvokeButton(applyButton);
-                    PumpUi();
-                    wsVm.IsCardView = true;
-                    PumpUi();
-                    AssertTrue(wsVm.SortColumnKey == "Code" && wsVm.SortDescending && cardsCtrl.HasAttachedItems,
-                        "Switching to cards retains sorting selected in the column popup");
-                    wsVm.IsTableView = true;
-                    PumpUi();
-                    AssertTrue(codeHeader?.Column.SortDirection == System.ComponentModel.ListSortDirection.Descending,
-                        "Switching back restores the popup sort indicator in the workshop table");
-                    InvokeButton(sortTrigger);
-                    PumpUi();
-                    if (sortContent?.FindName("ClearColumnButton") is Button clearButton)
-                    {
-                        InvokeButton(clearButton);
-                        PumpUi();
-                    }
-                    AssertTrue(wsVm.SortColumnKey is null && codeHeader?.Column.SortDirection is null,
-                        "Clearing popup sort also clears the sort used by workshop cards");
-                }
+                    prefs.KanbanPinnedOrderIds.Clear();
+                    prefs.KanbanCollapsedColumns.Clear();
+                    prefs.KanbanCollapsedGroups.Clear();
+                    prefs.KanbanGroupBy = "none";
+                });
+                win.Close();
             }
-
-            wsVm.IsCardView = true;
-            PumpUi();
-            AssertTrue(cardsCtrl!.HasAttachedItems && tableGrid!.ItemsSource is null,
-                "Switching back to Cards detaches Table ItemsSource");
-            wsWin.Close();
         }
 
         private static void RunFlow9Wave5BatchStagingAndActions(
@@ -370,48 +552,33 @@ namespace InteractiveAudit
             PumpUi();
 
             Border? wsActionBar = FindVisualChildByName<Border>(wsWin, "WorkshopBatchActionBar");
-            DataGrid? wsGrid = FindVisualChildByName<DataGrid>(wsWin, "WorkshopOrdersGrid");
             AssertTrue(wsActionBar is not null && wsActionBar.Visibility == Visibility.Collapsed,
-                "WorkshopBatchActionBar starts collapsed");
-            AssertTrue(wsGrid is not null && wsGrid.Columns.Count > 0 && ColumnLayout.GetKey(wsGrid.Columns[0]) == "Select",
-                "WorkshopOrdersGrid has leading Select checkbox column");
-
-            int seenRequests = handler.SeenRequests;
-            var cardCheckbox = FindVisualChildren<CheckBox>(wsWin).First(cb =>
-                cb.IsVisible && cb.DataContext is OrderRowItem row && row.Id == wsVm.Orders[0].Id);
-            cardCheckbox.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, cardCheckbox));
-            wsVm.ToggleStageOrder(wsVm.Orders[1], true);
-            PumpUi();
-            AssertTrue(handler.SeenRequests == seenRequests,
-                "Staging through a card checkbox makes no mark-seen request");
-            AssertTrue(wsActionBar!.Visibility == Visibility.Visible && wsVm.StagedCount == 2,
-                "WorkshopBatchActionBar visible with 2 staged orders in Cards mode");
-
-            wsVm.IsTableView = true;
-            PumpUi();
-            AssertTrue(wsVm.StagedCount == 2 && wsActionBar.Visibility == Visibility.Visible,
-                "Workshop staging preserved when switching Cards -> Table");
-
-            var tableCheckbox = FindVisualChildren<CheckBox>(wsGrid!).First(cb =>
-                cb.IsVisible && cb.DataContext is OrderRowItem row && row.Id == wsVm.Orders[0].Id);
-            var tableMouseDown = new System.Windows.Input.MouseButtonEventArgs(
-                System.Windows.Input.Mouse.PrimaryDevice, Environment.TickCount, System.Windows.Input.MouseButton.Left)
+                "Workshop batch footer starts collapsed");
+            var board = FindVisualChild<WorkshopNotionCardGrid>(wsWin)!;
+            var readyLane = FindVisualChildren<ListBox>(board).First(list => list.DataContext is WorkshopKanbanLane { Key: "ready" });
+            WorkshopKanbanCard[] ready = readyLane.Items.OfType<WorkshopKanbanCard>().Take(2).ToArray();
+            AssertTrue(ready.Length == 2, "Workshop batch fixture has two Ready cards");
+            if (ready.Length == 2 && wsActionBar is not null)
             {
-                RoutedEvent = UIElement.PreviewMouseLeftButtonDownEvent,
-            };
-            object? selectedBeforeStage = wsGrid!.SelectedItem;
-            tableCheckbox.RaiseEvent(tableMouseDown);
-            wsGrid.SelectedItem = wsVm.Orders[0];
-            PumpUi();
-            AssertTrue(tableMouseDown.Handled && wsVm.StagedCount == 1 &&
-                ReferenceEquals(selectedBeforeStage, wsGrid.SelectedItem) && handler.SeenRequests == seenRequests,
-                "Table checkbox mouse route restores the prior selection without marking the order seen");
-            wsVm.ToggleStageOrder(wsVm.Orders[0], true);
-
-            wsVm.IsCardView = true;
-            PumpUi();
-            AssertTrue(wsVm.StagedCount == 2,
-                "Workshop staging preserved when switching Table -> Cards");
+                readyLane.SelectedItems.Add(ready[0]);
+                PumpUi();
+                int seenAfterFirst = handler.SeenRequests;
+                readyLane.SelectedItems.Add(ready[1]);
+                PumpUi();
+                AssertTrue(wsVm.StagedCount == 2 && wsActionBar.Visibility == Visibility.Visible &&
+                    handler.SeenRequests == seenAfterFirst, "A second Ready card enables batch completion without marking the staged order seen");
+                InvokeButton(FindVisualChildren<Button>(wsActionBar).First());
+                PumpUi();
+                var workshopConfirm = FindVisualChildByName<InlineConfirmBar>(wsWin, "KanbanConfirmBar")!;
+                AssertTrue(workshopConfirm.IsVisible && workshopConfirm.Message.IndexOf("2", StringComparison.Ordinal) >= 0,
+                    "Batch completion confirms both staged cards at the inspector footer");
+                InvokeButton(FindVisualChildByName<Button>(workshopConfirm, "CancelButton")!);
+                var doneLane = FindVisualChildren<ListBox>(board).First(list => list.DataContext is WorkshopKanbanLane { Key: "done" });
+                doneLane.SelectedIndex = 0;
+                PumpUi();
+                AssertTrue(readyLane.SelectedItems.Count == 0 && wsVm.StagedCount == 0 && wsActionBar.Visibility == Visibility.Collapsed,
+                    "Selecting a different lane clears Ready selection and batch staging");
+            }
             wsWin.Close();
 
             var adminVm = new AdminCatalogViewModel(api, loc);
@@ -800,14 +967,14 @@ namespace InteractiveAudit
             }
 
             int beforeCount = vm.Orders.Count;
-            Button? newOrderBtn = FindButtonByText(ordersView, loc.Get(LocalizationKeys.NewRecordAddBtn));
-            AssertTrue(newOrderBtn is not null, "NewRecord_AddBtn button found in OrdersWorkspaceView");
+            Button? newOrderBtn = FindButtonByText(ordersView, loc.Get(LocalizationKeys.NewRecordCreateDraftBtn));
+            AssertTrue(newOrderBtn is not null, "Create draft button found in OrdersWorkspaceView");
             if (newOrderBtn is not null)
             {
                 InvokeButton(newOrderBtn);
                 PumpUi();
             }
-            AssertTrue(vm.Detail.IsCreating, "OrderInspectorView entered Create mode by clicking NewRecord_AddBtn");
+            AssertTrue(vm.Detail.IsCreating, "OrderInspectorView entered Create mode after clicking the create draft button");
             AssertTrue(vm.IsDetailOpen, "OrderInspectorView opened for order creation");
 
             vm.Detail.CustomerName = "Cong ty Audit UI";
@@ -815,6 +982,7 @@ namespace InteractiveAudit
             vm.Detail.SelectedMaterialId = 10;
             vm.Detail.PerformerUsername = "tho01";
             PumpUi();
+            AuditDeliveryPicker(win, ordersView, vm, outDir);
 
             Button? submitOrderBtn = FindButtonByText(ordersView, loc.Get(LocalizationKeys.BtnSaveOrder));
             AssertTrue(submitOrderBtn is not null, "Btn_SaveOrder button found inside OrderInspectorView");
@@ -844,6 +1012,25 @@ namespace InteractiveAudit
             AssertTrue(grid is not null, "OfficeOrdersGrid found");
             if (grid is not null)
             {
+                string[] visibleKeys = grid.Columns.Where(column => column.Visibility == Visibility.Visible)
+                    .OrderBy(column => column.DisplayIndex)
+                    .Select(column => ColumnLayout.GetKey(column)).ToArray();
+                AssertTrue(visibleKeys.Take(7).SequenceEqual(new[]
+                {
+                    "Code", "Customer", "Status", "PrinterMaterial", "Performer", "AreaM2", "ExpectedDelivery",
+                }), "Orders show the mockup's default column order");
+                AssertTrue(vm.OrdersFilterEngine.GetDistinctValuesForColumn(vm.Orders, "PrinterMaterial").Count > 0,
+                    "Combined printer/material has a populated column filter");
+                var deliveryDescriptor = vm.OrdersFilterEngine.GetDescriptor("ExpectedDelivery");
+                var deliveryValues = vm.OrdersFilterEngine.GetDistinctValuesForColumn(vm.Orders, "ExpectedDelivery");
+                var datedOrder = vm.Orders.Single(row => row.Id == 101);
+                AssertTrue(deliveryDescriptor?.DataType == FilterColumnDataType.Date &&
+                    FilterValueHelper.TryCoerceDateTimeOffset(deliveryDescriptor.ValueSelector(datedOrder), out DateTimeOffset deliveryDate) &&
+                    deliveryDate.Date == new DateTime(2026, 12, 3) &&
+                    deliveryValues.Any(value => value.DisplayLabel == "03/12/2026 10:00 AM") &&
+                    deliveryValues.Any(value => value.IsBlank),
+                    "Delivery filter matches Vietnam dates, displays 12-hour times and keeps empty dates selectable");
+
                 // Verify ColumnFilterHeader trigger button + popup load path
                 DataGridColumnHeader? customerHeader = FindVisualChildren<DataGridColumnHeader>(grid)
                     .FirstOrDefault(h => h.Column is not null && ColumnLayout.GetKey(h.Column) == "Customer");
@@ -924,6 +1111,57 @@ namespace InteractiveAudit
             SaveWindowPng(win, Path.Combine(outDir, "10-office-orders-dark.png"));
 
             win.Close();
+        }
+
+        private static void AuditDeliveryPicker(Window win, OrdersWorkspaceView view, OfficeShellViewModel vm, string outDir)
+        {
+            var picker = FindVisualChild<TwelveHourDateTimePicker>(view);
+            if (picker?.FindName("DeliveryEditor") is not Popup editor ||
+                picker.FindName("DeliveryEditorButton") is not Button button ||
+                picker.FindName("DateInput") is not DatePicker dateInput ||
+                picker.FindName("HourInput") is not ComboBox hourInput ||
+                picker.FindName("MinuteInput") is not ComboBox minuteInput ||
+                picker.FindName("PeriodInput") is not ComboBox periodInput ||
+                picker.FindName("ClearButton") is not Button clearButton ||
+                picker.FindName("DeliveryDisplay") is not TextBlock display)
+            {
+                AssertTrue(false, "Delivery picker exposes its trigger, date controls and summary");
+                return;
+            }
+
+            InvokeButton(button);
+            PumpUi();
+            AssertTrue(editor.IsOpen && ReferenceEquals(editor.PlacementTarget, button),
+                "Delivery editor opens below its single-line summary");
+            if (!editor.IsOpen)
+            {
+                return;
+            }
+
+            dateInput.IsDropDownOpen = true;
+            PumpUi();
+            AssertTrue(editor.IsOpen && dateInput.IsDropDownOpen, "Opening the calendar keeps the delivery popup open");
+            dateInput.IsDropDownOpen = false;
+            DateTime date = DateTime.SpecifyKind(DateTime.Today.AddDays(2), DateTimeKind.Unspecified);
+            dateInput.SelectedDate = date;
+            hourInput.SelectedIndex = 1;
+            minuteInput.SelectedIndex = 30;
+            periodInput.SelectedIndex = 1;
+            PumpUi();
+            long expected = new DateTimeOffset(date.AddHours(14).AddMinutes(30), FilterValueHelper.VietnamOffset).ToUnixTimeSeconds();
+            AssertTrue(vm.Detail.ExpectedDeliveryAt == expected &&
+                display.Text == ClientXlsxExporter.FormatExpectedDelivery12h(expected),
+                "Delivery changes update the draft and display the Vietnam date and 12-hour time");
+            if (editor.IsOpen)
+            {
+                SaveWindowPng(win, Path.Combine(outDir, "06-office-orders-delivery-picker-light.png"), editor);
+            }
+
+            InvokeButton(clearButton);
+            PumpUi();
+            AssertTrue(vm.Detail.ExpectedDeliveryAt is null && dateInput.SelectedDate is null,
+                "Clearing the delivery date updates the draft");
+            editor.IsOpen = false;
         }
 
         private static void RunFlow4ReportsAndExcel(
@@ -1741,7 +1979,8 @@ namespace InteractiveAudit
                     }
 
                     // The offscreen audit renders the Popup's separate WPF surface over its real anchor.
-                    Point origin = anchor.TranslatePoint(new Point(0, anchor.ActualHeight), root);
+                    Point origin = anchor.TranslatePoint(
+                        new Point(popup.HorizontalOffset, anchor.ActualHeight + popup.VerticalOffset), root);
                     double left = Math.Max(0, Math.Min(origin.X, width - contents.ActualWidth));
                     double top = Math.Max(0, Math.Min(origin.Y, height - contents.ActualHeight));
                     DrawVisual(dc, contents, new Rect(left + margin.Left, top + margin.Top, contents.ActualWidth, contents.ActualHeight));
@@ -1794,6 +2033,15 @@ namespace InteractiveAudit
             public bool ForbidAdminEndpoints { get; set; }
             public int ForbiddenAdminHits { get; private set; }
             public int SeenRequests { get; private set; }
+            public int CompletionRequests { get; private set; }
+            public Task? CompletionGate { get; set; }
+
+            public void ReportWorkshopFileReady(long orderId)
+            {
+                DualNasStatus nas = _orders.Single(order => order.Id == orderId).NasStatus;
+                nas.Ds918 = "ready";
+                nas.Ds918CheckedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            }
 
             private readonly List<PrinterRecord> _printers = new()
             {
@@ -1824,6 +2072,7 @@ namespace InteractiveAudit
                     MaterialId = 10, MaterialName = "Hiflex 3.2m", WidthMm = 3000, HeightMm = 2000, Quantity = 4, AreaMm2 = 24_000_000,
                     DimUnit = "m", AreaUnit = "m2", PathSourceType = "dropzone", FileRelPath = "2026-11-23/PW-2026-000101_v1_banner.tif",
                     FileVersion = 1, PublishedAt = 1795300000000, FilePublishedAt = 1795300000000, Status = "pending", Revision = 2,
+                    ExpectedDeliveryAt = 1796266800,
                     NasStatus = new DualNasStatus { Ds923 = "ready", Ds918 = "ready" },
                 },
                 new OrderListItemResponse
@@ -1846,6 +2095,7 @@ namespace InteractiveAudit
                     MaterialId = 10, MaterialName = "Hiflex 3.2m", WidthMm = 2500, HeightMm = 4000, Quantity = 3, AreaMm2 = 30_000_000,
                     DimUnit = "m", AreaUnit = "m2", PathSourceType = "dropzone", FileRelPath = "2026-11-23/PW-2026-000103_v2_backdrop.tif",
                     FileVersion = 2, PublishedAt = 1795300150000, FilePublishedAt = 1795300150000, Status = "pending", SeenAt = null, Revision = 4,
+                    ExpectedDeliveryAt = 1796353200,
                     NasStatus = new DualNasStatus { Ds923 = "ready", Ds918 = "ready" },
                 },
             };
@@ -1985,6 +2235,16 @@ namespace InteractiveAudit
                     if (segs.Length >= 3 && long.TryParse(segs[2], out long oid))
                     {
                         OrderListItemResponse row = _orders.FirstOrDefault(o => o.Id == oid) ?? _orders[0];
+                        if (method == "POST" && segs.Length == 4 && segs[3] == "complete")
+                        {
+                            CompletionRequests++;
+                            if (CompletionGate is { } gate)
+                            {
+                                await gate.ConfigureAwait(false);
+                            }
+                            row.Status = "done";
+                            row.Revision++;
+                        }
                         if (method == "PATCH" || method == "PUT")
                         {
                             var doc = JsonDocument.Parse(body).RootElement;
@@ -2043,8 +2303,9 @@ namespace InteractiveAudit
 
         private sealed class AuditSmbProbe : ILocalSmbProbe
         {
+            public LocalSmbCheckResult Result { get; set; } = LocalSmbCheckResult.Exists;
             public Task<LocalSmbCheckResult> CheckFileExistsAsync(string? relPath, TimeSpan? timeout = null, CancellationToken ct = default)
-                => Task.FromResult(LocalSmbCheckResult.Exists);
+                => Task.FromResult(Result);
             public bool OpenInExplorer(string? relPath) => true;
             public Task<bool> OpenInExplorerAsync(string? relPath, CancellationToken ct = default) => Task.FromResult(true);
             public string? BuildUncPath(string? relPath) => @"\\192.168.1.10\SanXuat\" + (relPath ?? string.Empty);

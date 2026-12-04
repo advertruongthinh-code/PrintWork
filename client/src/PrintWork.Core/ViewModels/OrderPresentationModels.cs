@@ -154,30 +154,26 @@ namespace PrintWork.Core.ViewModels
             FileVersionChip = parsedFile.VersionChip;
             CleanFileName = parsedFile.CleanFileName;
 
-            var ppChips = new List<string>(2);
-            int ppTotal = 0;
+            var ppChips = new List<string>();
             if (src.PostProcessIds is not null)
             {
                 foreach (long ppId in src.PostProcessIds)
                 {
-                    ppTotal++;
-                    if (ppChips.Count < 2)
+                    if (postProcessNames is not null &&
+                        postProcessNames.TryGetValue(ppId, out string? name) &&
+                        !string.IsNullOrWhiteSpace(name))
                     {
-                        if (postProcessNames is not null &&
-                            postProcessNames.TryGetValue(ppId, out string? name) &&
-                            !string.IsNullOrWhiteSpace(name))
-                        {
-                            ppChips.Add(name.Trim());
-                        }
-                        else
-                        {
-                            ppChips.Add($"#{ppId}");
-                        }
+                        ppChips.Add(name.Trim());
+                    }
+                    else
+                    {
+                        ppChips.Add($"#{ppId}");
                     }
                 }
             }
-            PostProcessChips = ppChips;
-            ExtraPostProcessCount = Math.Max(0, ppTotal - 2);
+            AllPostProcessChips = ppChips;
+            PostProcessChips = ppChips.Count <= 2 ? ppChips : ppChips.GetRange(0, 2);
+            ExtraPostProcessCount = Math.Max(0, ppChips.Count - 2);
             ExtraPostProcessBadge = ExtraPostProcessCount > 0 ? $"+{ExtraPostProcessCount}" : string.Empty;
         }
 
@@ -189,6 +185,7 @@ namespace PrintWork.Core.ViewModels
         public string PerformerDisplay { get; }
         public string PrinterDisplay { get; }
         public string MaterialDisplay { get; }
+        public string PrinterMaterialDisplay => $"{PrinterDisplay} \u00B7 {MaterialDisplay}";
         public string DimensionsText { get; }
         public long Quantity { get; }
         public long AreaMm2 { get; }
@@ -204,8 +201,10 @@ namespace PrintWork.Core.ViewModels
         public EffectiveOrderStatus EffectiveStatus { get; }
         public string? QuickSearchFilePath => Source.FileRelPath ?? Source.DropzoneRelPath;
         public string FileVersionBadge { get; }
-        public string StatusText { get; }
-        public string StatusTone { get; }
+        public string InlineFileVersion => IsDraft || FileVersion < 1 ? string.Empty : $" v{FileVersion}";
+        public string StatusText { get; private set; }
+        public string StatusTone { get; private set; }
+        public bool HasOfflineCompletionState => EffectiveStatus is EffectiveOrderStatus.SyncingOffline or EffectiveOrderStatus.Conflict;
         public string Ds923Text { get; }
         public string Ds918Text { get; }
         public string Ds923Tone { get; }
@@ -235,10 +234,23 @@ namespace PrintWork.Core.ViewModels
         public string FileVersionChip { get; }
         public string CleanFileName { get; }
         public IReadOnlyList<string> PostProcessChips { get; }
+        public IReadOnlyList<string> AllPostProcessChips { get; }
         public int ExtraPostProcessCount { get; }
         public string ExtraPostProcessBadge { get; }
         public bool HasExtraPostProcess => ExtraPostProcessCount > 0;
         public bool HasPostProcessChips => PostProcessChips.Count > 0;
+
+        internal void SetWorkshopReadiness(ILocalizationProvider loc, bool isReady)
+        {
+            string tone = isReady ? "ready" : "syncing";
+            if (EffectiveStatus == EffectiveOrderStatus.Pending && StatusTone != tone)
+            {
+                StatusTone = tone;
+                StatusText = loc.Get(isReady ? LocalizationKeys.KanbanReady : LocalizationKeys.NasStateKey("syncing"));
+                OnPropertyChanged(nameof(StatusTone));
+                OnPropertyChanged(nameof(StatusText));
+            }
+        }
 
         public static ManagedFileNameParts ParseManagedFileName(string? relPath)
         {
