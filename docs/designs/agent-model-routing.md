@@ -24,8 +24,8 @@ Cấm: Codex dùng model astra; mọi hệ dùng Gemini 4 Carbon. Effort là l�
 
 | Bậc | Vai (subagent_type, agent_type, TypeName) | Mẫu tên swarm worker |
 | --- | --- | --- |
-| T0 | Explore, web-fetch, claude-code-guide, statusline-setup, feature-dev:code-explorer, cavecrew-investigator, research, browser | monitor |
-| T1 | worker, general-purpose, claude, self, cavecrew-builder, egm-structural, egm-style, egm-comprehension | `*-author`, `fix-*`, `*-fixer`, `*-impl` |
+| T0 | Explore, explorer, web-fetch, claude-code-guide, statusline-setup, feature-dev:code-explorer, cavecrew-investigator, research, browser | monitor |
+| T1 | worker, general-purpose, claude, self, cavecrew-builder, egm-structural, egm-style, egm-comprehension | `author`, `*-author`, `fix-*`, `*-fixer`, `*-impl` |
 | T2 | code-reviewer, test-engineer, cavecrew-reviewer, feature-dev:code-reviewer, feature-dev:code-architect, Plan, egm-inventive-catalyst, egm-bootstrap-orchestrator, accessibility-auditor, web-performance-auditor | `*-verifier`, `verifier`, `*-reviewer`, `qa-*` |
 | T3 | security-auditor, egm-design, egm-implementation-readiness, egm-codebase-details, egm-zoom-out, egm-synthesizer | `*-auditor`, tên chứa `secur` |
 

@@ -662,7 +662,7 @@ try {
   }
   Assert-Decision $r20d1 'deny' '20d1 (F4): Swarm verifier inheriting weak sessionModel must be denied'
   if ([string]$r20d1.reason -notmatch 'Blocked model routing') {
-    throw "20d1 (F4): Denial reason must match compute-fingerprints hookDenyPattern ('Blocked weak model'), got: $($r20d1.reason)"
+    throw "20d1 (F4): Denial reason must match compute-fingerprints hookDenyPattern ('Blocked model routing'), got: $($r20d1.reason)"
   }
   $r20d1b = Invoke-HookJson $guard 'gemini' @{
     toolCall     = @{ name = 'swarm'; args = @{ action = 'add'; name = 'verifier'; brief = 'Run security audit' } }

@@ -22,6 +22,7 @@ function Cx([string]$role, [string]$effort) {
 
 $review = 'Run /ponytail-review'
 $cases = @(
+  @('gemini', 'deny', (Gemini 'invoke_subagent' 'not json')),
   @('claude', 'allow', (Claude @{ subagent_type = 'Explore'; model = 'haiku'; effort = 'low' })),
   @('claude', 'allow', (Claude @{ model = 'sonnet'; effort = 'medium' })),
   @('claude', 'allow', (Claude @{ subagent_type = 'egm:egm-design'; model = 'opus'; effort = 'xhigh' })),

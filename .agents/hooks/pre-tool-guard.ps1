@@ -300,7 +300,11 @@ $spawnArgs = Parse-JsonIfString $argsObj
 $swAction = if ($toolName -eq 'swarm') { (Get-SpawnField $spawnArgs @('action')).ToLowerInvariant() } else { '' }
 $isSpawn = $codexSpawn -or $toolName -in @('invoke_subagent', 'Agent', 'Task') -or $swAction -in @('add', 'model')
 
-if ($isSpawn -and $null -ne $spawnArgs) {
+if ($isSpawn -and $null -eq $spawnArgs) {
+  Write-GuardDecision $effProvider 'deny' 'Blocked model routing: spawn arguments could not be parsed.'
+}
+
+if ($isSpawn) {
   try {
     $routing = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '../../scripts/tooling/model-routing.json')) | ConvertFrom-Json
     $null = $routing.tiers.T3.claudeModel, $routing.roles.T3, $routing.swarmNames, $routing.codexModel, $routing.defaultTier, $routing.claudeOwnerApproved.model
