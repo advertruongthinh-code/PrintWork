@@ -932,6 +932,16 @@ try {
     & $pwshExe -NoProfile -File (Join-Path $PSScriptRoot 'test-model-routing.ps1')
     if ($LASTEXITCODE -ne 0) { throw 'Agent model routing self-test failed' }
 
+    # Every UI gate trusts the hidden-desktop runner to pass exit codes and timeouts through.
+    if (($env:OS -eq 'Windows_NT') -and ($env:GITHUB_ACTIONS -ne 'true')) {
+      . (Join-Path $PSScriptRoot 'hidden-desktop.ps1')
+      $cmdExe = Join-Path $env:SystemRoot 'System32\cmd.exe'
+      if ((Invoke-OnHiddenDesktop $cmdExe '/c exit 7' 10) -ne 7) { throw 'Hidden desktop runner lost the exit code' }
+      $timedOut = $false
+      try { $null = Invoke-OnHiddenDesktop $cmdExe '/c ping -n 6 127.0.0.1' 1 } catch { $timedOut = $_.Exception.Message -match 'timed out' }
+      if (-not $timedOut) { throw 'Hidden desktop runner did not enforce its timeout' }
+    }
+
     # 7a. Deploy manifest signing: shared vectors, tamper checks, and a sign/verify round trip with a throwaway key.
     & $pwshExe -NoProfile -File (Join-Path $PSScriptRoot 'test-deploy-manifest.ps1')
     if ($LASTEXITCODE -ne 0) { throw 'Deploy manifest signing self-test failed' }
@@ -1038,6 +1048,7 @@ try {
         }
 
         $runDir = Join-Path $root ('.dev/runs/' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
+        . (Join-Path $PSScriptRoot 'hidden-desktop.ps1')
         foreach ($auditProject in @('PrintWork.InteractiveAudit', 'PrintWork.Deployer.InteractiveAudit')) {
           $auditExe = Join-Path $root "client/tests/$auditProject/bin/Release/net48/$auditProject.exe"
           $auditProjectFile = Join-Path $root "client/tests/$auditProject/$auditProject.csproj"
@@ -1045,21 +1056,12 @@ try {
           if (-not (Test-Path -LiteralPath $auditExe -PathType Leaf)) { throw "Missing $auditExe" }
           $auditDir = Join-Path $runDir $(if ($auditProject -eq 'PrintWork.InteractiveAudit') { 'interactive' } else { 'deployer-interactive' })
           Write-Output "Client QA evidence: $runDir"
-          $audit = Start-Process -FilePath $auditExe -ArgumentList ('"' + $auditDir + '"') -WindowStyle Hidden -PassThru
-          try {
-            if (-not $audit.WaitForExit(60000)) {
-              try { $audit.Kill() } catch {}
-              throw 'Interactive WPF audit timed out after 60s.'
-            }
-            $report = Join-Path $auditDir 'audit-report.txt'
-            if ($audit.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $report -PathType Leaf)) {
-              throw "Interactive WPF audit failed ($($audit.ExitCode)). See $report"
-            }
-            Write-Output "PASS interactive WPF audit: $report"
+          $auditExit = Invoke-OnHiddenDesktop $auditExe ('"' + $auditDir + '"') 60
+          $report = Join-Path $auditDir 'audit-report.txt'
+          if ($auditExit -ne 0 -or -not (Test-Path -LiteralPath $report -PathType Leaf)) {
+            throw "Interactive WPF audit failed ($auditExit). See $report"
           }
-          finally {
-            $audit.Dispose()
-          }
+          Write-Output "PASS interactive WPF audit: $report"
         }
       }
     }

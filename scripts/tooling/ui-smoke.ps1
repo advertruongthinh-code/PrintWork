@@ -23,21 +23,17 @@ if (-not (Test-Path -LiteralPath $desktopExe -PathType Leaf)) {
 }
 
 $resolvedOutDir = if ([System.IO.Path]::IsPathRooted($OutDir)) { $OutDir } else { Join-Path $root $OutDir }
+# A trailing backslash would escape the closing quote of the argument.
+$resolvedOutDir = $resolvedOutDir.TrimEnd('\', '/')
 New-Item -ItemType Directory -Force -Path $resolvedOutDir | Out-Null
 
+. (Join-Path $PSScriptRoot "hidden-desktop.ps1")
+
 function Invoke-UiSmoke([string]$Exe, [string]$ErrorFile) {
-  $process = Start-Process -FilePath $Exe -ArgumentList @("--ui-smoke", "`"$resolvedOutDir`"") -WindowStyle Hidden -PassThru
-  try {
-    if (-not $process.WaitForExit(45000)) {
-      try { $process.Kill() } catch { }
-      throw "$Exe --ui-smoke timed out after 45s"
-    }
-    if ($process.ExitCode -ne 0) {
-      $errorPath = Join-Path $resolvedOutDir $ErrorFile
-      throw "$Exe --ui-smoke failed ($($process.ExitCode)). See $errorPath"
-    }
-  } finally {
-    $process.Dispose()
+  $exitCode = Invoke-OnHiddenDesktop $Exe "--ui-smoke `"$resolvedOutDir`"" 45
+  if ($exitCode -ne 0) {
+    $errorPath = Join-Path $resolvedOutDir $ErrorFile
+    throw "$Exe --ui-smoke failed ($exitCode). See $errorPath"
   }
 }
 
