@@ -929,6 +929,9 @@ try {
     & $pwshExe -NoProfile -File (Join-Path $PSScriptRoot 'test-handoff.ps1')
     if ($LASTEXITCODE -ne 0) { throw 'Handoff checkpoint self-test failed' }
 
+    & $pwshExe -NoProfile -File (Join-Path $PSScriptRoot 'test-model-routing.ps1')
+    if ($LASTEXITCODE -ne 0) { throw 'Agent model routing self-test failed' }
+
     # 7a. Deploy manifest signing: shared vectors, tamper checks, and a sign/verify round trip with a throwaway key.
     & $pwshExe -NoProfile -File (Join-Path $PSScriptRoot 'test-deploy-manifest.ps1')
     if ($LASTEXITCODE -ne 0) { throw 'Deploy manifest signing self-test failed' }

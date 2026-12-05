@@ -661,7 +661,7 @@ try {
     cwd          = $rootPath
   }
   Assert-Decision $r20d1 'deny' '20d1 (F4): Swarm verifier inheriting weak sessionModel must be denied'
-  if ([string]$r20d1.reason -notmatch 'Blocked weak model') {
+  if ([string]$r20d1.reason -notmatch 'Blocked model routing') {
     throw "20d1 (F4): Denial reason must match compute-fingerprints hookDenyPattern ('Blocked weak model'), got: $($r20d1.reason)"
   }
   $r20d1b = Invoke-HookJson $guard 'gemini' @{
@@ -671,11 +671,11 @@ try {
   }
   Assert-Decision $r20d1b 'deny' '20d1b (F4): Swarm verifier inheriting flash model must be denied'
   $r20d2 = Invoke-HookJson $guard 'gemini' @{
-    toolCall     = @{ name = 'swarm'; args = @{ action = 'add'; name = 'verifier'; brief = 'Run security audit with /ponytail-review' } }
+    toolCall     = @{ name = 'swarm'; args = @{ action = 'add'; name = 'verifier'; model = 'gemini-4-neon-high'; brief = 'Run security audit with /ponytail-review' } }
     sessionModel = 'gemini-4-neon-medium'
     cwd          = $rootPath
   }
-  Assert-Decision $r20d2 'allow' '20d2 (F4): Swarm verifier inheriting gemini-4-neon-medium must be allowed'
+  Assert-Decision $r20d2 'allow' '20d2 (F4): Swarm verifier with an explicit tier model must be allowed'
 
   # 21. Issue #38: Swarm Worker MCP/Level-1 inheritance, anti-spoofing, CLI graphify, and McpUnavailable fallback
   $swRepo = Join-Path $tmpDir 'swarm-inherit-repo'
@@ -973,17 +973,18 @@ try {
     }
     Assert-Decision $rWorker 'block' "22i: Codex worker must reject $($case.name)"
   }
-  foreach ($persona in @('explorer', 'egm-design', 'code-reviewer', 'test-engineer')) {
+  foreach ($route in @(@('explorer', 'low'), @('egm-design', 'xhigh'), @('code-reviewer', 'high'), @('test-engineer', 'high'))) {
+    $persona = $route[0]
     $rOtherRole = Invoke-HookJson $guard 'codex' @{
       session_id = 'cx-other-role'; model = 'gpt-6.2-sol'; reasoning_effort = 'high'
-      tool_name = 'spawn_agent'; tool_input = @{ agent_type = $persona; message = 'Use ponytail-review for review work.' }
+      tool_name = 'spawn_agent'; tool_input = @{ agent_type = $persona; model = 'gpt-6.2-sol'; reasoning_effort = $route[1]; fork_turns = 'none'; message = 'Use ponytail-review for review work.' }
     }
     if ($null -eq $rOtherRole -or $rOtherRole.PSObject.Properties['decision']) {
       throw "22j: Codex worker policy must not change routing for '$persona'"
     }
   }
   $rOtherProvider = Invoke-HookJson $guard 'claude' @{
-    session_id = 'cc-worker'; tool_name = 'Agent'; tool_input = @{ subagent_type = 'worker'; model = 'sonnet' }
+    session_id = 'cc-worker'; tool_name = 'Agent'; tool_input = @{ subagent_type = 'worker'; model = 'sonnet'; effort = 'medium' }
   }
   if ($null -eq $rOtherProvider -or $rOtherProvider.PSObject.Properties['decision']) {
     throw '22k: Codex worker policy must not change Claude Worker routing'
@@ -1037,12 +1038,12 @@ try {
   Assert-Decision $r23Carbon 'deny' '23a: swarm add with gemini-4-carbon-high must be denied'
 
   $r23RevNoTag = Invoke-HookJson $guard 'gemini' @{
-    toolCall = @{ name = 'invoke_subagent'; args = @{ TypeName = 'code-reviewer'; Model = 'inherit'; Prompt = 'review diff' } }
+    toolCall = @{ name = 'invoke_subagent'; args = @{ TypeName = 'code-reviewer'; Model = 'pro'; Prompt = 'review diff' } }
   }
   Assert-Decision $r23RevNoTag 'deny' '23b: code-reviewer without ponytail-review in Prompt must be denied'
 
   $r23RevOk = Invoke-HookJson $guard 'gemini' @{
-    toolCall = @{ name = 'invoke_subagent'; args = @{ TypeName = 'code-reviewer'; Model = 'inherit'; Prompt = 'Run /ponytail-review (read ponytail-review/SKILL.md) on diff' } }
+    toolCall = @{ name = 'invoke_subagent'; args = @{ TypeName = 'code-reviewer'; Model = 'pro'; Prompt = 'Run /ponytail-review (read ponytail-review/SKILL.md) on diff' } }
   }
   Assert-Decision $r23RevOk 'allow' '23c: code-reviewer with ponytail-review in Prompt must be allowed'
 
@@ -1057,7 +1058,7 @@ try {
   Assert-Decision $r23SwarmRevOk 'allow' '23e: verifier swarm worker with ponytail-review in brief must be allowed'
 
   $r23AuthorVerif = Invoke-HookJson $guard 'gemini' @{
-    toolCall = @{ name = 'swarm'; args = @{ action = 'add'; name = 's5-author'; model = 'gemini-4-neon-high'; brief = 'Implement auth verification' } }
+    toolCall = @{ name = 'swarm'; args = @{ action = 'add'; name = 's5-author'; model = 'gemini-4-hydrogen-high'; brief = 'Implement auth verification' } }
   }
   Assert-Decision $r23AuthorVerif 'allow' '23e-author: author swarm worker mentioning verification must NOT be blocked for ponytail-review'
 

@@ -14,6 +14,7 @@ Chỉ mục các tài liệu thiết kế đã duyệt (living specs) của Prin
 | [printwork-v1x-client-ui-overhaul.md](printwork-v1x-client-ui-overhaul.md) | approved | 2026-12-02 | Tác giả `advertruongthinh-code`. Giai đoạn 1 (Slices S1–S8): Hệ thống thiết kế Claude Code 1:1 pha Brand Cam & Navy (wordmark `PrintWork`, Float `0px` sát mép `Ctrl+B`, nút 3 chế độ, xác nhận tại chỗ), chọn kiểu Explorer + Marquee + `ColumnFilterPopup`, `Dropzone` xóa nhanh, Lịch giao tối giản + `Thống kê ngày`, Xưởng Kanban 4 cột liền khít + nhóm thu gọn + thẻ thích ứng, Danh mục Access, `expected_delivery_at` (12h AM/PM), vá `validate_reason` và hấp thụ `#25`. |
 
 | [printwork-v1x-catalog-and-order-statistics.md](printwork-v1x-catalog-and-order-statistics.md) | approved | 2026-12-05 | Phụ lục S7–S8: danh mục theo Máy in, thời điểm hoàn thành, thống kê và Excel, Lịch Tuần và QA chung (#35, #43, #44, #42, #36). |
+| [agent-model-routing.md](agent-model-routing.md) | approved | 2026-12-06 | Routing model/effort theo vai cho Claude, Gemini, Codex; hook chặn lệch bảng, Fable phải được duyệt. |
 
 ## Quy ước
 

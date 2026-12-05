@@ -1,0 +1,78 @@
+# Routing model và effort cho agent của PrintWork
+
+Chủ dự án duyệt ngày 2026-12-06. Chưa qua phản biện EGM (owner chọn bỏ qua). Phạm vi: Claude, Gemini (Antigravity), Codex.
+
+## 1. Mục tiêu và ngoài phạm vi
+
+- Mỗi lần sinh subagent, model và effort phải đúng theo vai. Hook chặn lệnh gọi lệch bảng.
+- Routing theo rủi ro. Lên Fable phải được owner duyệt.
+- Ngoài phạm vi: mã sản phẩm, cơ chế cập nhật tool, model của phiên chính (chỉ hướng dẫn), advisor (chỉ hướng dẫn).
+
+## 2. Bậc routing
+
+| Bậc | Loại việc | Claude (model, effort) | Codex gpt-6.2-sol | Antigravity swarm | Antigravity invoke_subagent |
+| --- | --- | --- | --- | --- | --- |
+| T0 | Tìm kiếm, theo dõi, việc cơ học | haiku, low | low | gemini-4-hydrogen-low | flash |
+| T1 | Thi công theo plan chi tiết, phản biện văn phong | sonnet, medium | medium | gemini-4-hydrogen-high hoặc claude-sonnet-5-5-medium | pro |
+| T2 | Review, QA, verifier, thiết kế phương án | opus, high | high | gemini-4-neon-high hoặc claude-opus-5-5-high | pro |
+| T3 | Bảo mật, vùng nhạy cảm, phán quyết EGM | opus, xhigh | xhigh | gemini-4-neon-xhigh hoặc claude-opus-5-5-high | pro |
+| T4 | Leo thang đã được owner duyệt | fable, xhigh | không có | không có | không có |
+
+Cấm: Codex dùng model astra; mọi hệ dùng Gemini 4 Carbon. Effort là lựa chọn thiết kế, chưa có benchmark theo từng mức effort.
+
+## 3. Bảng vai
+
+| Bậc | Vai (subagent_type, agent_type, TypeName) | Mẫu tên swarm worker |
+| --- | --- | --- |
+| T0 | Explore, web-fetch, claude-code-guide, statusline-setup, feature-dev:code-explorer, cavecrew-investigator, research, browser | monitor |
+| T1 | worker, general-purpose, claude, self, cavecrew-builder, egm-structural, egm-style, egm-comprehension | `*-author`, `fix-*`, `*-fixer`, `*-impl` |
+| T2 | code-reviewer, test-engineer, cavecrew-reviewer, feature-dev:code-reviewer, feature-dev:code-architect, Plan, egm-inventive-catalyst, egm-bootstrap-orchestrator, accessibility-auditor, web-performance-auditor | `*-verifier`, `verifier`, `*-reviewer`, `qa-*` |
+| T3 | security-auditor, egm-design, egm-implementation-readiness, egm-codebase-details, egm-zoom-out, egm-synthesizer | `*-auditor`, tên chứa `secur` |
+
+- Vai không có trong bảng: coi là T2.
+- Codex: implementer, coder, printwork-author tiếp tục bị chặn, phải dùng `worker`.
+- Claude `fork`: kế thừa phiên cha và bỏ qua `model`, nên không bắt buộc tham số. Cấm dùng fork cho vai review và bảo mật.
+
+## 4. Leo thang
+
+- Được nâng bậc (tối đa T3) khi brief có dòng `PrintWork-Route: T2 <lý do>` hoặc `T3 <lý do>`. Không bao giờ được hạ bậc.
+- Bắt buộc nâng thi công từ T1 lên T2 khi chạm vùng nhạy cảm hoặc Mức 1.
+- Nâng một bậc khi cùng một lỗi còn sau 2 lần sửa, hoặc advisor mâu thuẫn với bằng chứng mà gọi lại không giải được.
+- T4: hook trả `ask` để owner đồng ý hoặc từ chối từng lần. Hai hệ không có Fable.
+- Advisor (Claude Code): T1 dùng advisor opus. Lên advisor fable phải hỏi owner. Owner đổi bằng `/advisor`. Hook không thấy advisor nên đây là hướng dẫn.
+- Hai điều kiện "chạm vùng nhạy cảm" và "lỗi sau 2 lần sửa" do agent tự khai, hook không đếm.
+
+## 5. Cưỡng chế
+
+- Một nguồn duy nhất: `scripts/tooling/model-routing.json` chứa bậc, vai, mẫu tên. `pre-tool-guard.ps1` đọc file này. Thiếu hoặc hỏng file thì chặn lệnh sinh subagent.
+- Claude: `Agent` bắt buộc có `model` và `effort`.
+- Codex: `spawn_agent` bắt buộc có `model`, `reasoning_effort`, `fork_turns = none`. File TOML thắng tham số gọi, nên phải bỏ `model` và `model_reasoning_effort` khỏi `.codex/agents/*.toml` (hiện `code-reviewer` và `printwork-author` ghim gpt-6.1-sol).
+- Antigravity: `invoke_subagent` bắt buộc có `Model` (xử lý cả dạng phẳng và mảng `Subagents`). `swarm` với `action = add` hoặc `model` bắt buộc đúng model ID.
+- Thông báo chặn phải ghi đúng giá trị cần dùng để sửa trong một lần gọi lại.
+- `verify.ps1` báo lỗi nếu đặt `CLAUDE_CODE_SUBAGENT_MODEL_FORCE`, `CLAUDE_CODE_SUBAGENT_MODEL`, `CLAUDE_CODE_EFFORT_LEVEL` hoặc `CLAUDE_CODE_SUBAGENT_EFFORT` (hiện đều trống), và nếu TOML còn ghim model.
+
+## 6. Antigravity: chỉ dùng hook
+
+Owner chốt ngày 2026-12-06: bắt buộc `Model` trên mỗi lệnh gọi, không ghim trong file agent và không sửa file agent. Quyết định này thay lựa chọn "ghim theo vai" trước đó, vì file agent là hardlink tới bản clone upstream và bộ cập nhật dừng khi nguồn bị sửa local (`update_shared_toolchain.py:81-82`).
+
+## 7. Giới hạn và việc phải kiểm trước khi coi là xong
+
+- Tên trường lấy từ tài liệu (bản tóm tắt) và lịch sử gọi thật. Mỗi hệ phải thử một lệnh gọi thật bị chặn và một lệnh được cho qua.
+- Matcher Claude chưa gồm `Workflow` và `Skill`. Chưa rõ agent sinh bởi workflow có qua `PreToolUse` không. Phải thử và ghi kết quả.
+- Hook `ask` trên Claude Code chưa được thử.
+- Chưa tìm ra script tạo hardlink và `.codex/agents/*.toml`. Phải xác định trước khi sửa TOML, vì các thư mục này không được git theo dõi.
+
+- Đã thử thật ngày 2026-12-06 trên Claude Code: lệnh `Agent` thiếu `effort` bị chặn, lệnh đủ tham số được cho qua. Codex và Antigravity chưa thử thật.
+- Claude `fork` kế thừa model của phiên cha, nên hook không kiểm được nếu phiên cha đang chạy Fable.
+
+## 8. Kiểm thử, rủi ro, hoàn tác
+
+- Fixture trong `verify.ps1` (dùng lại `Invoke-LocalHookFixture`), cho cả 3 hệ: cho qua, chặn, hỏi, vai lạ, leo thang, thiếu file bảng.
+- Rủi ro: hook sai chặn subagent của cả 3 agent. Hoàn tác: `git revert` commit tooling.
+- Cập nhật kèm: `AGENTS.md` (mục worker Codex và routing), ADR mới thay thế hoặc mở rộng #45, `SITEMAP.md`.
+
+## Chú giải thuật ngữ
+
+- Effort: mức suy luận của model.
+- Tier, bậc: nhóm model và effort dùng chung cho các vai cùng mức rủi ro.
+- Goldfish: subagent phản biện của EGM, không mang ngữ cảnh phiên chính.

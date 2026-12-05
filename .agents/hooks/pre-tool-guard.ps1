@@ -283,120 +283,119 @@ if ($toolName -in @('', 'Bash', 'run_command', 'exec_command', 'shell_command', 
   }
 }
 
-# 1b. Script-enforced model routing for Antigravity, Claude, and Codex subagents / swarm.
-$highStakesPersonas = @(
-  'security-auditor', 'code-reviewer', 'test-engineer',
-  'egm-design', 'egm-implementation-readiness', 'egm-codebase-details',
-  'egm-zoom-out', 'egm-synthesizer'
-)
+# 1b. Script-enforced model/effort routing for subagent and swarm spawns (docs/designs/agent-model-routing.md).
+function Get-SpawnField([object]$spec, [string[]]$names) {
+  foreach ($n in $names) {
+    if ($null -ne $spec -and $spec.PSObject.Properties[$n] -and (-not [string]::IsNullOrWhiteSpace([string]$spec.$n))) {
+      return (Unquote-ArgString $spec.$n).Trim()
+    }
+  }
+  return ''
+}
+
 $codexSpawn = $toolName -in @('spawn_agent', 'collaboration.spawn_agent', 'collaboration__spawn_agent') -or
               ($effProvider -eq 'codex' -and $toolName -in @('Agent', 'Task'))
-if (($codexSpawn -or $toolName -in @('invoke_subagent', 'Agent', 'Task')) -and $null -ne $argsObj) {
-  $subType = ""
-  foreach ($tProp in @('TypeName', 'subagent_type', 'agent_type', 'name')) {
-    if ($argsObj.PSObject.Properties[$tProp] -and (-not [string]::IsNullOrWhiteSpace([string]$argsObj.$tProp))) {
-      $subType = (Unquote-ArgString $argsObj.$tProp).ToLowerInvariant()
-      break
+# Some hosts send arguments (or each Subagents entry) as a JSON string.
+$spawnArgs = Parse-JsonIfString $argsObj
+$swAction = if ($toolName -eq 'swarm') { (Get-SpawnField $spawnArgs @('action')).ToLowerInvariant() } else { '' }
+$isSpawn = $codexSpawn -or $toolName -in @('invoke_subagent', 'Agent', 'Task') -or $swAction -in @('add', 'model')
+
+if ($isSpawn -and $null -ne $spawnArgs) {
+  try {
+    $routing = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '../../scripts/tooling/model-routing.json')) | ConvertFrom-Json
+    $null = $routing.tiers.T3.claudeModel, $routing.roles.T3, $routing.swarmNames, $routing.codexModel, $routing.defaultTier, $routing.claudeOwnerApproved.model
+  } catch {
+    Write-GuardDecision $effProvider 'deny' 'Blocked model routing: scripts/tooling/model-routing.json is missing or invalid.'
+  }
+
+  $specs = @()
+  if ($toolName -eq 'invoke_subagent' -and $spawnArgs.PSObject.Properties['Subagents']) {
+    $specs = @(@(Parse-JsonIfString $spawnArgs.Subagents) | ForEach-Object { Parse-JsonIfString $_ } | Where-Object { $null -ne $_ })
+  }
+  if ($specs.Count -eq 0) { $specs = @($spawnArgs) }
+  $reviewWords = '(?i)\b(independent\s+(?:code\s+)?review|code\s+review|security\s+(?:review|audit)|verif(?:y|ier|ication|ying)\s+the\s+diff)\b'
+
+  $askOwner = ''
+  foreach ($spec in $specs) {
+    $role = (Get-SpawnField $spec @('TypeName', 'subagent_type', 'agent_type', 'name')).ToLowerInvariant() -replace '^[^:]+:', ''
+    if (-not $role -and $effProvider -eq 'claude' -and -not $codexSpawn) { $role = 'general-purpose' }
+    $model = (Get-SpawnField $spec @('Model', 'model')).ToLowerInvariant()
+    $brief = Get-SpawnField $spec @('Prompt', 'prompt', 'message', 'brief', 'task', 'instructions', 'description')
+    $effort = (Get-SpawnField $spec @($(if ($codexSpawn) { 'reasoning_effort' } else { 'effort' }))).ToLowerInvariant()
+
+    # Banned models are rejected even when inherited from the session.
+    $effective = if ($model -and $model -notin @('inherit', 'default')) { $model } else { (Get-SpawnField $payload @('model', 'currentModel', 'sessionModel')).ToLowerInvariant() }
+    if ($codexSpawn -and $effective -match 'astra') {
+      Write-GuardDecision $effProvider 'deny' "Blocked Codex model '$effective': model 'astra' is disallowed by owner policy."
     }
-  }
-  $subModel = ""
-  foreach ($mProp in @('Model', 'model')) {
-    if ($argsObj.PSObject.Properties[$mProp] -and (-not [string]::IsNullOrWhiteSpace([string]$argsObj.$mProp))) {
-      $subModel = (Unquote-ArgString $argsObj.$mProp).ToLowerInvariant()
-      break
+    if ($effective -match 'carbon') {
+      Write-GuardDecision $effProvider 'deny' "Blocked model '$effective': Gemini 4 Carbon is disallowed by owner policy."
     }
-  }
-  $subEffort = if ($argsObj.PSObject.Properties['reasoning_effort'] -and (-not [string]::IsNullOrWhiteSpace([string]$argsObj.reasoning_effort))) {
-    (Unquote-ArgString $argsObj.reasoning_effort).ToLowerInvariant()
-  } else { "" }
-  $inheritedSubModel = ""
-  foreach ($mp in @('model', 'currentModel', 'sessionModel')) {
-    if ($payload.PSObject.Properties[$mp] -and (-not [string]::IsNullOrWhiteSpace([string]$payload.$mp))) {
-      $inheritedSubModel = ([string]$payload.$mp).Trim().ToLowerInvariant()
-      break
+    if ($codexSpawn -and $role -in @('implementer', 'coder', 'printwork-author', 'cavecrew-builder')) {
+      Write-GuardDecision $effProvider 'deny' "Blocked model routing: use agent_type='worker' instead of implementation role '$role'."
     }
-  }
-  $inheritedSubEffort = ""
-  foreach ($ep in @('reasoning_effort', 'effort')) {
-    if ($payload.PSObject.Properties[$ep] -and (-not [string]::IsNullOrWhiteSpace([string]$payload.$ep))) {
-      $inheritedSubEffort = ([string]$payload.$ep).Trim().ToLowerInvariant()
-      break
+    # A Claude fork always inherits the parent session and ignores the model parameter.
+    if ($role -eq 'fork' -and -not $codexSpawn) {
+      if ($brief -match $reviewWords) {
+        Write-GuardDecision $effProvider 'deny' 'Blocked model routing: review or security work must not use a fork; spawn code-reviewer or security-auditor with its tier model.'
+      }
+      continue
     }
-  }
-  $effectiveSubModel = if ($subModel -and ($subModel -notin @('inherit', 'default'))) { $subModel } else { $inheritedSubModel }
-  $effectiveSubEffort = if ($subEffort -and ($subEffort -notin @('inherit', 'default'))) { $subEffort } else { $inheritedSubEffort }
-  if (($effProvider -eq 'codex' -or $codexSpawn) -and ($effectiveSubModel -match '(?i)astra')) {
-    Write-GuardDecision $effProvider 'deny' "Blocked Codex model '$effectiveSubModel': model 'astra' is disallowed by owner policy."
-  }
-  if ($effectiveSubModel -match '(?i)carbon') {
-    Write-GuardDecision $effProvider 'deny' "Blocked model '$effectiveSubModel': Gemini 4 Carbon is disallowed by owner policy."
-  }
-  $normSubType = $subType -replace '^[^:]+:', ''
-  if ($codexSpawn -and $normSubType -in @('worker', 'implementer', 'printwork-author', 'cavecrew-builder')) {
-    if ($normSubType -ne 'worker') {
-      Write-GuardDecision $effProvider 'deny' "Blocked Codex implementation role '$subType': use agent_type='worker' so the model and effort can be overridden."
+
+    $tier = ''
+    if ($toolName -eq 'swarm') {
+      foreach ($rule in $routing.swarmNames) { if ($role -match $rule.pattern) { $tier = $rule.tier; break } }
+    } else {
+      foreach ($t in @('T0', 'T1', 'T2', 'T3')) { if ($role -in $routing.roles.$t) { $tier = $t; break } }
     }
-    $forkTurns = if ($argsObj.PSObject.Properties['fork_turns']) {
-      (Unquote-ArgString $argsObj.fork_turns).ToLowerInvariant()
-    } else { '' }
-    if ($subModel -ne 'gpt-6.2-sol' -or $subEffort -ne 'medium' -or $forkTurns -ne 'none') {
-      Write-GuardDecision $effProvider 'deny' "Blocked Codex worker routing: set model='gpt-6.2-sol', reasoning_effort='medium', and fork_turns='none'."
-    }
-  }
-  $weakModelHit = $effectiveSubModel -match '(?i)(^|[-_])(flash|flash_lite|haiku|mini|nano|low)($|[-_])'
-  $weakEffortHit = $effectiveSubEffort -eq 'low'
-  if (($normSubType -in $highStakesPersonas) -and ($weakModelHit -or $weakEffortHit)) {
-    $badTier = if ($weakEffortHit -and (-not $weakModelHit)) { "reasoning_effort=$effectiveSubEffort" } else { $effectiveSubModel }
-    Write-GuardDecision $effProvider 'deny' "Blocked routing high-stakes persona '$subType' to '$badTier': use 'pro'/'inherit' or a high-tier model."
-  }
-  $reviewPersonas = @('code-reviewer', 'security-auditor', 'test-engineer')
-  if ($normSubType -in $reviewPersonas) {
-    $subPrompt = ""
-    foreach ($pProp in @('Prompt', 'prompt', 'message', 'task', 'description', 'instructions')) {
-      if ($argsObj.PSObject.Properties[$pProp] -and (-not [string]::IsNullOrWhiteSpace([string]$argsObj.$pProp))) {
-        $subPrompt = Unquote-ArgString $argsObj.$pProp
-        break
+    if (-not $tier) { $tier = $routing.defaultTier }
+    # Escalation only ever raises the tier.
+    if ($brief -cmatch '(?m)^\s*PrintWork-Route:\s*(T[23])[ \t]+\S' -and $Matches[1] -gt $tier) { $tier = $Matches[1] }
+    $want = $routing.tiers.$tier
+    $who = "role '$role' is tier $tier"
+
+    $isReview = if ($toolName -eq 'swarm') {
+      $swAction -eq 'add' -and
+      ((($role -match '(?:^|[-_])(verifier|reviewer|auditor|security-auditor)(?:$|[-_0-9])') -and
+        ($role -notmatch '(?:^|[-_])(author|fix|fixer|impl|implementer|builder)(?:$|[-_0-9])')) -or
+       ($brief -match $reviewWords))
+    } else { $role -in @('code-reviewer', 'security-auditor', 'test-engineer') }
+    $missingTag = $isReview -and $brief -notmatch '(?i)ponytail-review'
+    # Name every missing requirement at once so a single retry is enough.
+    $also = if ($missingTag) { " The prompt must also include '/ponytail-review'." } else { '' }
+
+    if ($codexSpawn) {
+      $fork = (Get-SpawnField $spec @('fork_turns')).ToLowerInvariant()
+      if ($model -ne $routing.codexModel -or $effort -ne $want.codexEffort -or $fork -ne 'none') {
+        Write-GuardDecision $effProvider 'deny' "Blocked model routing: $who; set model='$($routing.codexModel)', reasoning_effort='$($want.codexEffort)', fork_turns='none'.$also"
+      }
+    } elseif ($toolName -eq 'invoke_subagent') {
+      if ($model -ne $want.invoke) {
+        Write-GuardDecision $effProvider 'deny' "Blocked model routing: $who; set Model='$($want.invoke)'.$also"
+      }
+    } elseif ($toolName -eq 'swarm') {
+      if ($model -notin $want.swarm) {
+        Write-GuardDecision $effProvider 'deny' "Blocked model routing: swarm $who; set model to one of: $($want.swarm -join ', ').$also"
+      }
+    } else {
+      $approved = $routing.claudeOwnerApproved
+      if ($model -eq $approved.model -and $effort -eq $approved.effort) {
+        $askOwner = "Owner approval required: escalate '$role' to model '$model' effort '$effort'?"
+      } elseif ($model -ne $want.claudeModel -or $effort -ne $want.claudeEffort) {
+        Write-GuardDecision $effProvider 'deny' "Blocked model routing: $who; set model='$($want.claudeModel)', effort='$($want.claudeEffort)'.$also"
       }
     }
-    if ($subPrompt -notmatch '(?i)ponytail-review') {
-      Write-GuardDecision $effProvider 'deny' "Blocked review subagent '$subType': prompt must require '/ponytail-review' (read ponytail-review/SKILL.md) per owner policy."
+
+    if ($missingTag) {
+      $label = if ($toolName -eq 'swarm') { 'review/verification swarm worker' } else { 'review subagent' }
+      Write-GuardDecision $effProvider 'deny' "Blocked $label '$role': prompt must require '/ponytail-review' (read ponytail-review/SKILL.md) per owner policy."
     }
   }
-} elseif ($toolName -eq 'swarm' -and $null -ne $argsObj) {
-  $swAction = if ($argsObj.PSObject.Properties['action']) { (Unquote-ArgString $argsObj.action).ToLowerInvariant() } else { "" }
-  $swModel = if ($argsObj.PSObject.Properties['model']) { (Unquote-ArgString $argsObj.model).Trim() } else { "" }
-  $swName = if ($argsObj.PSObject.Properties['name']) { Unquote-ArgString $argsObj.name } else { "" }
-  $swBrief = if ($argsObj.PSObject.Properties['brief']) { Unquote-ArgString $argsObj.brief } else { "" }
-  $isHighStakesSwarm = ($swName -match '(?i)(verif|review|audit|secur|architect)') -or
-                       ($swBrief -match '(?i)\b(verif|review|audit|secur|architect)')
-  $isReviewSwarmWorker = (($swName -match '(?i)(?:^|[-_])(verifier|reviewer|auditor|security-auditor)(?:$|[-_0-9])') -and
-                          ($swName -notmatch '(?i)(?:^|[-_])(author|fix|fixer|impl|implementer|builder)(?:$|[-_0-9])')) -or
-                         ($swBrief -match '(?i)\b(independent\s+(?:code\s+)?review|code\s+review|security\s+(?:review|audit)|verif(?:y|ier|ication|ying)\s+the\s+diff)\b')
-  if ($swAction -in @('add', 'model') -and (-not [string]::IsNullOrWhiteSpace($swModel))) {
-    $approvedSwarmPattern = '^(?i)(gemini-4-(neon|hydrogen)-(low|medium|high|xhigh)|claude-(opus|sonnet)-5-5-(low|medium|high))$'
-    if ($swModel -notmatch $approvedSwarmPattern) {
-      Write-GuardDecision $effProvider 'deny' "Blocked unsupported swarm model '$swModel': Gemini 4 Carbon is disallowed; use approved Gemini 4 Neon/Hydrogen or Claude 5.5 models."
-    }
-    if ($isHighStakesSwarm -and ($swModel -match '(?i)(-low$|^gemini-4-hydrogen-)')) {
-      Write-GuardDecision $effProvider 'deny' "Blocked weak model '$swModel' for verification/security/review swarm worker: use gemini-4-neon-high/xhigh or claude-opus-5-5-high."
-    }
-  } elseif ($swAction -eq 'add' -and [string]::IsNullOrWhiteSpace($swModel)) {
-    $inheritedModel = ""
-    foreach ($mp in @('model', 'currentModel', 'sessionModel')) {
-      if ($payload.PSObject.Properties[$mp] -and (-not [string]::IsNullOrWhiteSpace([string]$payload.$mp))) {
-        $inheritedModel = ([string]$payload.$mp).Trim()
-        break
-      }
-    }
-    if ((-not [string]::IsNullOrWhiteSpace($inheritedModel)) -and ($inheritedModel -match '(?i)carbon')) {
-      Write-GuardDecision $effProvider 'deny' "Blocked model '$inheritedModel': Gemini 4 Carbon is disallowed by owner policy."
-    }
-    if ($isHighStakesSwarm -and (-not [string]::IsNullOrWhiteSpace($inheritedModel)) -and ($inheritedModel -match '(?i)(-low$|^gemini-4-hydrogen-|(^|[-_])(flash|flash_lite|haiku|mini|nano)($|[-_]))')) {
-      Write-GuardDecision $effProvider 'deny' "Blocked weak model (inherited '$inheritedModel') for verification/security/review swarm worker: explicitly pass gemini-4-neon-medium/high or claude-opus-5-5-high."
-    }
-  }
-  if ($swAction -eq 'add' -and $isReviewSwarmWorker -and ($swBrief -notmatch '(?i)ponytail-review')) {
-    Write-GuardDecision $effProvider 'deny' "Blocked review/verification swarm worker '$swName': brief must require '/ponytail-review' (read ponytail-review/SKILL.md) per owner policy."
+
+  if ($askOwner) {
+    @{ hookSpecificOutput = @{ hookEventName = 'PreToolUse'; permissionDecision = 'ask'; permissionDecisionReason = $askOwner } } |
+      ConvertTo-Json -Depth 4 -Compress | Write-Output
+    exit 0
   }
 }
 
