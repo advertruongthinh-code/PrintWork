@@ -938,7 +938,7 @@ try {
       $cmdExe = Join-Path $env:SystemRoot 'System32\cmd.exe'
       if ((Invoke-OnHiddenDesktop $cmdExe '/c exit 7' 10) -ne 7) { throw 'Hidden desktop runner lost the exit code' }
       $timedOut = $false
-      try { $null = Invoke-OnHiddenDesktop $cmdExe '/c ping -n 6 127.0.0.1' 1 } catch { $timedOut = $_.Exception.Message -match 'timed out' }
+      try { $null = Invoke-OnHiddenDesktop $cmdExe '/c ping -n 6 127.0.0.1 >nul' 1 } catch { $timedOut = $_.Exception.Message -match 'timed out' }
       if (-not $timedOut) { throw 'Hidden desktop runner did not enforce its timeout' }
     }
 
