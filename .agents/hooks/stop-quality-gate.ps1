@@ -2,7 +2,8 @@
 param(
   [ValidateSet('auto', 'gemini', 'codex', 'claude')]
   [string]$Provider = 'auto',
-  [string]$Root = (Join-Path $PSScriptRoot "..\..")
+  [string]$Root = (Join-Path $PSScriptRoot "..\.."),
+  [switch]$RecordCodexReview
 )
 
 Set-StrictMode -Version Latest
@@ -103,7 +104,7 @@ if ($effProvider -eq 'gemini') {
   } elseif ($payload.PSObject.Properties['continuationActive'] -and ($payload.continuationActive -eq $true)) {
     Allow-Stop $effProvider
   }
-} else {
+} elseif ($effProvider -eq 'claude') {
   if ($payload.PSObject.Properties['stop_hook_active'] -and ($payload.stop_hook_active -eq $true)) {
     Allow-Stop $effProvider
   }
@@ -113,6 +114,39 @@ $root = (Resolve-Path -LiteralPath $Root).Path
 try {
   . (Join-Path $root "scripts\tooling\compute-fingerprints.ps1")
 } catch {
+  Allow-Stop $effProvider
+}
+
+$codexReviewDir = ''
+if ($effProvider -eq 'codex' -and $payload.PSObject.Properties['session_id'] -and
+    ([string]$payload.session_id -match '^[a-z0-9][a-z0-9_-]{0,127}$')) {
+  $codexReviewDir = Join-Path $root ".dev/handoff/reviews/$($payload.session_id)"
+}
+if ($RecordCodexReview) {
+  if (-not $codexReviewDir -or -not $payload.PSObject.Properties['hook_event_name'] -or
+      -not $payload.PSObject.Properties['agent_type'] -or
+      $payload.agent_type -notin @('code-reviewer', 'test-engineer', 'security-auditor') -or
+      -not $payload.PSObject.Properties['agent_id'] -or
+      ([string]$payload.agent_id -notmatch '^[a-z0-9][a-z0-9_-]{0,127}$')) {
+    Allow-Stop $effProvider
+  }
+  $role = $payload.agent_type.ToLowerInvariant()
+  $startFile = Join-Path $codexReviewDir "started/$role/$($payload.agent_id).txt"
+  if ($payload.hook_event_name -eq 'SubagentStart') {
+    [void][IO.Directory]::CreateDirectory((Split-Path -Parent $startFile))
+    [IO.File]::WriteAllText($startFile, (Get-PrintWorkVerifyFingerprint $root).ToLowerInvariant())
+    Write-Output 'Read ponytail-review/SKILL.md, review the assigned changes, and finish with one plain line: PrintWork-Review: pass or PrintWork-Review: findings. Use findings only after providing your concrete findings.'
+    exit 0
+  }
+  if ($payload.hook_event_name -eq 'SubagentStop' -and
+      $payload.PSObject.Properties['last_assistant_message'] -and
+      (([string]$payload.last_assistant_message).TrimEnd() -match '(?im)^PrintWork-Review: (?:pass|findings)\z') -and
+      (Test-Path -LiteralPath $startFile -PathType Leaf)) {
+    $reviewFingerprint = (Get-PrintWorkVerifyFingerprint $root).ToLowerInvariant()
+    if ([IO.File]::ReadAllText($startFile) -ceq $reviewFingerprint) {
+      [void][IO.Directory]::CreateDirectory((Join-Path $codexReviewDir "$reviewFingerprint/$role"))
+    }
+  }
   Allow-Stop $effProvider
 }
 
@@ -231,6 +265,7 @@ if ($payload.PSObject.Properties['testOverride'] -and $null -ne $payload.testOve
     $lastUserIdx = -1
     for ($i = 0; $i -lt $entries.Count; $i++) {
       if ([string]$entries[$i].Role -eq 'user') {
+        if ($effProvider -eq 'codex' -and [string]$entries[$i].Text -match '^(PYRAMID OF TRUST GATE:|PrintWork checkpoint due:)') { continue }
         $lastUserIdx = $i
         $lastUserText = [string]$entries[$i].Text
       }
@@ -466,16 +501,16 @@ if ($payload.PSObject.Properties['testOverride'] -and $null -ne $payload.testOve
             if ($toolArgs.PSObject.Properties[$stProp]) {
               $subType = Normalize-ArgString $toolArgs.$stProp
               if ($subType -match 'code-reviewer|test-engineer|security-auditor|ponytail-review') {
-                $script:pendingReviewSubagent = $true
+                $script:pendingReviewSubagent = $effProvider -ne 'codex'
                 $lastSubagentCalled = $true
                 $entryHadSubagent = $true
               }
               if ($subType -match 'security-auditor') {
-                $script:pendingSecuritySubagent = $true
+                $script:pendingSecuritySubagent = $effProvider -ne 'codex'
               }
             }
           }
-        } elseif ($toolName -eq 'swarm' -and $null -ne $toolArgs) {
+        } elseif ($effProvider -ne 'codex' -and $toolName -eq 'swarm' -and $null -ne $toolArgs) {
           $swAction = if ($toolArgs.PSObject.Properties['action']) { (Normalize-ArgString $toolArgs.action).ToLowerInvariant() } else { '' }
           if ($swAction -eq 'add') {
             $swName = if ($toolArgs.PSObject.Properties['name']) { Normalize-ArgString $toolArgs.name } else { '' }
@@ -508,6 +543,13 @@ if ($payload.PSObject.Properties['testOverride'] -and $null -ne $payload.testOve
     }
     if ($script:pendingReviewSubagent) { $invokedReview = $true }
     if ($script:pendingSecuritySubagent) { $invokedSecurityAuditor = $true }
+    if ($codexReviewDir -and $productEditedSet.Count -gt 0 -and (Test-Path -LiteralPath $codexReviewDir -PathType Container)) {
+      $reviewRoot = Join-Path $codexReviewDir (Get-PrintWorkVerifyFingerprint $root).ToLowerInvariant()
+      $invokedSecurityAuditor = Test-Path -LiteralPath (Join-Path $reviewRoot 'security-auditor') -PathType Container
+      $invokedReview = $invokedReview -or $invokedSecurityAuditor -or
+        (Test-Path -LiteralPath (Join-Path $reviewRoot 'code-reviewer') -PathType Container) -or
+        (Test-Path -LiteralPath (Join-Path $reviewRoot 'test-engineer') -PathType Container)
+    }
     if ([string]::IsNullOrWhiteSpace($lastAssistantMessage) -and (-not [string]::IsNullOrWhiteSpace($transcriptAssistantMessage))) {
       $lastAssistantMessage = $transcriptAssistantMessage
     }
@@ -637,7 +679,11 @@ if ($editedSet.Count -gt 0) {
       $reasons += "Product, test, or tooling/CI code was modified without loading '/ponytail ultra'; read the ponytail SKILL.md before editing or stopping."
     }
     if ($productEditedSet.Count -ge 1 -and (-not $invokedReview)) {
-      $reasons += "Product, test, or tooling/CI code was modified without an independent review/QA check; invoke code-reviewer/test-engineer/security-auditor before finishing."
+      if ($effProvider -eq 'codex') {
+        $reasons += 'Await a completed independent reviewer for the current files. The reviewer must end with PrintWork-Review: pass or PrintWork-Review: findings.'
+      } else {
+        $reasons += "Product, test, or tooling/CI code was modified without an independent review/QA check; invoke code-reviewer/test-engineer/security-auditor before finishing."
+      }
     }
     if ($securitySensitiveEdited -and (-not $invokedSecurityAuditor) -and (-not ($subagentErrored -and $securitySkillRead))) {
       $reasons += "Security-sensitive zone (auth/update/deploy-backup) was modified without invoking security-auditor."
@@ -654,7 +700,12 @@ if ($editedSet.Count -gt 0) {
 }
 
 if ($reasons.Count -gt 0) {
-  Block-Stop $effProvider ("PYRAMID OF TRUST GATE: " + ($reasons -join " "))
+  $reason = "PYRAMID OF TRUST GATE: " + ($reasons -join " ")
+  if ($effProvider -eq 'codex' -and $payload.PSObject.Properties['stop_hook_active'] -and $payload.stop_hook_active) {
+    @{ continue = $false; stopReason = $reason; systemMessage = $reason } | ConvertTo-Json -Compress
+    exit 0
+  }
+  Block-Stop $effProvider $reason
 }
 
 Allow-Stop $effProvider

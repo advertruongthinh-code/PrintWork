@@ -941,6 +941,54 @@ try {
   }
   Assert-Decision $r22EffortInherit 'block' '22g: Inherited low reasoning_effort on code-reviewer must be blocked'
 
+  $workerRouting = @{ agent_type = 'worker'; model = 'gpt-6.2-sol'; reasoning_effort = 'medium'; fork_turns = 'none' }
+  foreach ($tool in @('spawn_agent', 'collaboration.spawn_agent', 'collaboration__spawn_agent', 'Agent', 'Task')) {
+    $rWorker = Invoke-HookJson $guard 'codex' @{
+      session_id = 'cx-worker'; model = 'gpt-6.2-sol'; reasoning_effort = 'low'
+      tool_name = $tool; tool_input = $workerRouting
+    }
+    if ($null -eq $rWorker -or $rWorker.PSObject.Properties['decision']) {
+      throw "22h: Expected an empty Codex allow object for the Sol 6.2 medium worker via $tool"
+    }
+    $rWorkerInherited = Invoke-HookJson $guard 'codex' @{
+      session_id = 'cx-worker'; model = 'gpt-6.2-sol'; reasoning_effort = 'medium'
+      tool_name = $tool; tool_input = @{ agent_type = 'worker' }
+    }
+    Assert-Decision $rWorkerInherited 'block' "22h-inherited: Worker must reject inherited routing via $tool"
+  }
+  foreach ($case in @(
+    @{ name = 'inherited model'; overrides = @{ model = 'inherit' } }
+    @{ name = 'inherited effort'; overrides = @{ reasoning_effort = '' } }
+    @{ name = 'low effort'; overrides = @{ reasoning_effort = 'low' } }
+    @{ name = 'other model'; overrides = @{ model = 'gpt-6.1-sol' } }
+    @{ name = 'full fork'; overrides = @{ fork_turns = 'all' } }
+    @{ name = 'implementer alias'; overrides = @{ agent_type = 'implementer' } }
+    @{ name = 'fixed-model Author role'; overrides = @{ agent_type = 'printwork-author' } }
+  )) {
+    $workerInput = $workerRouting.Clone()
+    foreach ($key in $case.overrides.Keys) { $workerInput[$key] = $case.overrides[$key] }
+    $rWorker = Invoke-HookJson $guard 'codex' @{
+      session_id = 'cx-worker'; model = 'gpt-6.2-sol'; reasoning_effort = 'medium'
+      tool_name = 'spawn_agent'; tool_input = $workerInput
+    }
+    Assert-Decision $rWorker 'block' "22i: Codex worker must reject $($case.name)"
+  }
+  foreach ($persona in @('explorer', 'egm-design', 'code-reviewer', 'test-engineer')) {
+    $rOtherRole = Invoke-HookJson $guard 'codex' @{
+      session_id = 'cx-other-role'; model = 'gpt-6.2-sol'; reasoning_effort = 'high'
+      tool_name = 'spawn_agent'; tool_input = @{ agent_type = $persona; message = 'Use ponytail-review for review work.' }
+    }
+    if ($null -eq $rOtherRole -or $rOtherRole.PSObject.Properties['decision']) {
+      throw "22j: Codex worker policy must not change routing for '$persona'"
+    }
+  }
+  $rOtherProvider = Invoke-HookJson $guard 'claude' @{
+    session_id = 'cc-worker'; tool_name = 'Agent'; tool_input = @{ subagent_type = 'worker'; model = 'sonnet' }
+  }
+  if ($null -eq $rOtherProvider -or $rOtherProvider.PSObject.Properties['decision']) {
+    throw '22k: Codex worker policy must not change Claude Worker routing'
+  }
+
   # 22g-stop: Hook-denied Codex spawn_agent(code-reviewer, model=astra) must NOT satisfy Stop review gate
   $deniedReviewTx = Join-Path $tmpDir 'codex-denied-review.jsonl'
   $codexEditArgs = @{ command = "*** Begin Patch`n*** Update File: server/src/domain.rs`n@@`n-a`n+b`n*** End Patch" } | ConvertTo-Json -Compress

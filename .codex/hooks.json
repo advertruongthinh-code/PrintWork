@@ -13,12 +13,12 @@
     ],
     "PreToolUse": [
       {
-        "matcher": "Bash|Read|read_file|Grep|Edit|Write|MultiEdit|apply_patch|ApplyPatch|exec_command|spawn_agent|collaboration\\.spawn_agent|mcp__.*",
+        "matcher": "Bash|Read|read_file|Grep|Edit|Write|MultiEdit|apply_patch|ApplyPatch|exec_command|spawn_agent|Agent|Task|collaboration\\.spawn_agent|collaboration__spawn_agent|mcp__.*",
         "hooks": [
           {
             "type": "command",
             "command": "pwsh -NoProfile -ExecutionPolicy Bypass -Command \"& (Join-Path (git rev-parse --show-toplevel) '.agents/hooks/pre-tool-guard.ps1') -Provider codex\"",
-            "timeout": 30
+            "timeout": 75
           }
         ]
       }
@@ -41,6 +41,30 @@
             "type": "command",
             "command": "pwsh -NoProfile -ExecutionPolicy Bypass -Command \"& (Join-Path (git rev-parse --show-toplevel) 'scripts/tooling/handoff-hook.ps1') -Provider codex -Event Interrupt\"",
             "timeout": 3
+          }
+        ]
+      }
+    ],
+    "SubagentStart": [
+      {
+        "matcher": "^(code-reviewer|test-engineer|security-auditor)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "pwsh -NoProfile -ExecutionPolicy Bypass -Command \"& (Join-Path (git rev-parse --show-toplevel) '.agents/hooks/stop-quality-gate.ps1') -Provider codex -RecordCodexReview\"",
+            "timeout": 15
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "matcher": "^(code-reviewer|test-engineer|security-auditor)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "pwsh -NoProfile -ExecutionPolicy Bypass -Command \"& (Join-Path (git rev-parse --show-toplevel) '.agents/hooks/stop-quality-gate.ps1') -Provider codex -RecordCodexReview\"",
+            "timeout": 15
           }
         ]
       }
