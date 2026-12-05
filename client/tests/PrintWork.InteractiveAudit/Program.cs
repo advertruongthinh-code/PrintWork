@@ -800,6 +800,7 @@ namespace InteractiveAudit
                 userBox.Focus();
                 win.ApplyTemplate();
                 PumpUi();
+                AssertTrue(userBox.IsKeyboardFocused, "Username TextBox receives keyboard focus");
 
                 TextBlock? watermark = FindVisualChildByName<TextBlock>(userBox, "WatermarkText");
                 AssertTrue(watermark is not null, "TextBox template WatermarkText found");
@@ -1598,6 +1599,7 @@ namespace InteractiveAudit
             {
                 sb.Focus();
                 PumpUi();
+                AssertTrue(sb.IsKeyboardFocused, "Workshop search box receives keyboard focus");
                 TextBlock? ph = FindVisualChildByName<TextBlock>(sb, "SearchPlaceholder");
                 if (ph is not null)
                 {
