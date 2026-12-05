@@ -57,7 +57,7 @@ Lấy `objectSid` trên DS923+ bằng SSH (cần `sudo`, và PATH của SSH khô
 - Phát hành bị chặn khi thiếu đường dẫn, chiều dài, chiều rộng hoặc số lượng; lỗi hiện tại field.
 - Phát hành ghi `published_at`; không có revision, mỗi lệnh chỉ phát hành một lần.
 
-### Hạn giao dự kiến (`expected_delivery_at`)
+### Thời điểm giao dự kiến (`expected_delivery_at`)
 
 - Mỗi lệnh có thêm trường tùy chọn `expected_delivery_at`: mốc giao dự kiến, lưu là số nguyên giây Unix (UTC) hoặc `NULL` khi chưa đặt. Cột `orders.expected_delivery_at` có chỉ mục riêng cho các dòng khác `NULL`.
 - Client và server quy đổi thống nhất theo múi giờ `Asia/Ho_Chi_Minh` (UTC+7). Giao diện hiển thị giờ 12h `AM/PM` (`dd/MM/yyyy hh:mm tt`); xuất Excel dùng cùng định dạng, để trống khi `NULL`.
@@ -74,6 +74,8 @@ Lấy `objectSid` trên DS923+ bằng SSH (cần `sudo`, và PATH của SSH khô
 - Hoàn thành về Chưa hoàn thành: nhân viên văn phòng, bắt buộc lý do, trừ quản lý.
 - Chưa hoàn thành hoặc Hoàn thành sang Đã hủy: nhân viên văn phòng, bắt buộc lý do, trừ quản lý.
 - Đã hủy là dead end: không chuyển đi đâu, không sửa, chỉ xóa.
+
+Khi triển khai #43, mỗi lần thật sự chuyển sang Hoàn thành, server ghi đè **Thời điểm hoàn thành** (`done_at`). Khi mở lại hoặc hủy, giữ mốc để tra cứu. Lệnh đang Hoàn thành mới được sửa mốc theo quyền, lý do và quy tắc chốt tháng. UI và Excel dùng ngày giờ 12h AM/PM theo giờ Việt Nam. Chi tiết và các quy tắc mới cho Danh mục, Thống kê và Lịch Tuần nằm trong [phụ lục S7–S8 đã duyệt](designs/printwork-v1x-catalog-and-order-statistics.md).
 
 ## Sửa lệnh và version
 
@@ -194,7 +196,7 @@ Một gói **Portable duy nhất (`PrintWork-Portable-<ver>-x64.zip`)** giải n
 - AI, RAG, gợi ý merge, raster placement.
 - Tính lương, chấm công, anti-fraud.
 - Timeline, queue, chen đơn, scheduler.
-- Dashboard tổng hợp toàn hệ thống đa kỳ; tab Danh mục & Thống kê của Shell Văn phòng xếp hạng tổ hợp máy in, vật liệu và gia công từ các lệnh hoàn thành trong tháng đã tải theo [thiết kế client](designs/client-ux-upgrade.md). Tab Báo cáo tháng có thẻ KPI và 2 biểu đồ cột ngang tổng hợp phía client theo thợ in và máy in từ dữ liệu tháng đang mở (không thay đổi hợp đồng API).
+- Tab Thống kê lệnh sản xuất của Văn phòng mặc định quý hiện tại và cho chọn khoảng ngày theo giờ Việt Nam. Lệnh đang Hoàn thành lọc theo Thời điểm hoàn thành; các trạng thái khác lọc theo ngày nhận. Bảng và Excel dùng cùng tập kết quả được cấp quyền, bộ lọc cột và lựa chọn dòng theo [thiết kế S7–S8](designs/printwork-v1x-catalog-and-order-statistics.md). Báo cáo tháng có thẻ KPI và biểu đồ theo thợ in và máy in từ dữ liệu tháng đang mở.
 
 ## Quyết định còn mở
 

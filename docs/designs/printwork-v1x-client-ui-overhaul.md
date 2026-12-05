@@ -4,6 +4,8 @@
 * **Status:** Approved
 * **Date:** 2026-12-02
 
+Phạm vi S7–S8 và Lịch Tuần được cập nhật ngày 2026-12-05 trong [phụ lục đã duyệt](printwork-v1x-catalog-and-order-statistics.md).
+
 --------------------------------------------------------------------------------
 
 ## Tổng quan (Overview)

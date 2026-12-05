@@ -5,6 +5,8 @@
 * **Ngày:** 2026-11-22
 * **Thay thế:** [lenh-san-xuat-va-bao-cao.md](lenh-san-xuat-va-bao-cao.md) (bản v0 lưu trữ tại tag `v0-legacy-2026-11-21`)
 
+Quy tắc lưu và chỉnh thời điểm hoàn thành được cập nhật ngày 2026-12-05 trong [phụ lục S7–S8 đã duyệt](printwork-v1x-catalog-and-order-statistics.md).
+
 --------------------------------------------------------------------------------
 
 ## Tổng quan

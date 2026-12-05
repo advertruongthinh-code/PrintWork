@@ -13,6 +13,8 @@ Chỉ mục các tài liệu thiết kế đã duyệt (living specs) của Prin
 | [printwork-v1x-deployer-and-ad-role-mapping.md](printwork-v1x-deployer-and-ad-role-mapping.md) | approved | 2026-11-29 | Tác giả `advertruongthinh-code`. `PrintWork.Deployer` (Bootstrap/Upgrade, ký `deploy-manifest.json`, sao lưu có phiên bản, xóa 3 mức, khôi phục) và phân vai trò AD theo `objectSid` (`role-mapping.json`). Lát 0 đến 5; chủ dự án duyệt ngày 2026-11-29, các bản sửa sau rà soát lại giai đoạn 9 vẫn nằm trong phạm vi đã duyệt. |
 | [printwork-v1x-client-ui-overhaul.md](printwork-v1x-client-ui-overhaul.md) | approved | 2026-12-02 | Tác giả `advertruongthinh-code`. Giai đoạn 1 (Slices S1–S8): Hệ thống thiết kế Claude Code 1:1 pha Brand Cam & Navy (wordmark `PrintWork`, Float `0px` sát mép `Ctrl+B`, nút 3 chế độ, xác nhận tại chỗ), chọn kiểu Explorer + Marquee + `ColumnFilterPopup`, `Dropzone` xóa nhanh, Lịch giao tối giản + `Thống kê ngày`, Xưởng Kanban 4 cột liền khít + nhóm thu gọn + thẻ thích ứng, Danh mục Access, `expected_delivery_at` (12h AM/PM), vá `validate_reason` và hấp thụ `#25`. |
 
+| [printwork-v1x-catalog-and-order-statistics.md](printwork-v1x-catalog-and-order-statistics.md) | approved | 2026-12-05 | Phụ lục S7–S8: danh mục theo Máy in, thời điểm hoàn thành, thống kê và Excel, Lịch Tuần và QA chung (#35, #43, #44, #42, #36). |
+
 ## Quy ước
 
 - Tên tệp: `<feature>.md`, dạng kebab-case.
