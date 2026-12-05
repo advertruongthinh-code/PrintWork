@@ -30,7 +30,7 @@ namespace PrintWork
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         private static extern bool CreateProcessW(string app, StringBuilder commandLine, IntPtr processAttributes, IntPtr threadAttributes,
             bool inherit, uint flags, IntPtr environment, string directory, ref StartupInfo startup, out ProcessInfo process);
-        [DllImport("kernel32.dll")]
+        [DllImport("kernel32.dll", SetLastError = true)]
         private static extern uint WaitForSingleObject(IntPtr handle, uint milliseconds);
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern bool GetExitCodeProcess(IntPtr process, out int exitCode);
@@ -38,6 +38,14 @@ namespace PrintWork
         private static extern bool TerminateProcess(IntPtr process, uint exitCode);
         [DllImport("kernel32.dll")]
         private static extern bool CloseHandle(IntPtr handle);
+
+        // A hung process on an invisible desktop would keep its files locked with no window to close.
+        private static void Kill(IntPtr process)
+        {
+            TerminateProcess(process, 1);
+            if (WaitForSingleObject(process, 5000) != 0)
+                throw new InvalidOperationException("Hidden desktop process did not exit after being killed.");
+        }
 
         // Returns false on timeout (the process is killed).
         public static bool Run(string exe, string arguments, string directory, int timeoutMs, out int exitCode)
@@ -60,10 +68,16 @@ namespace PrintWork
                     uint wait = WaitForSingleObject(process.hProcess, (uint)timeoutMs);
                     if (wait == 0x102) // WAIT_TIMEOUT
                     {
-                        TerminateProcess(process.hProcess, 1);
+                        Kill(process.hProcess);
                         return false;
                     }
-                    if (wait != 0 || !GetExitCodeProcess(process.hProcess, out exitCode)) throw new Win32Exception();
+                    if (wait != 0)
+                    {
+                        var error = new Win32Exception();
+                        TerminateProcess(process.hProcess, 1);
+                        throw error;
+                    }
+                    if (!GetExitCodeProcess(process.hProcess, out exitCode)) throw new Win32Exception();
                     return true;
                 }
                 finally

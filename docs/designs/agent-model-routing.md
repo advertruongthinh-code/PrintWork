@@ -31,6 +31,7 @@ Cấm: Codex dùng model astra; mọi hệ dùng Gemini 4 Carbon. Effort là l�
 
 - Vai không có trong bảng: coi là T2.
 - Codex: implementer, coder, printwork-author tiếp tục bị chặn, phải dùng `worker`.
+- Codex: việc review (tên có phần riêng là `review`, `reviewer`, `verifier`, `auditor` hoặc `security_audit`) chỉ khai `task_name` mà không có `agent_type` thì bị chặn, vì hook ghi nhận review theo `agent_type`.
 - Claude `fork`: kế thừa phiên cha và bỏ qua `model`, nên không bắt buộc tham số. Cấm dùng fork cho vai review và bảo mật.
 
 ## 4. Leo thang

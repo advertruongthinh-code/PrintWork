@@ -338,6 +338,10 @@ if ($isSpawn) {
     if ($codexSpawn -and $role -in @('implementer', 'coder', 'printwork-author', 'cavecrew-builder')) {
       Write-GuardDecision $effProvider 'deny' "Blocked model routing: use agent_type='worker' instead of implementation role '$role'."
     }
+    # SubagentStart records review evidence by agent_type, so a review named only through task_name would go untracked.
+    if ($codexSpawn -and -not $role -and (Get-SpawnField $spec @('task_name')) -match '(?i)(?:^|[-_ ])(review|reviewer|verifier|auditor|security[-_ ]audit)(?:$|[-_ 0-9])') {
+      Write-GuardDecision $effProvider 'deny' "Blocked model routing: review work needs agent_type ('code-reviewer', 'security-auditor' or 'test-engineer'), not only task_name. If this is not review work, set agent_type 'explorer' or 'worker'."
+    }
     # A Claude fork always inherits the parent session and ignores the model parameter.
     if ($role -eq 'fork' -and -not $codexSpawn) {
       if ($brief -match $reviewWords) {

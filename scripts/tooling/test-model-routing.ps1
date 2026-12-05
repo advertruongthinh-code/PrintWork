@@ -22,6 +22,9 @@ function Cx([string]$role, [string]$effort) {
 
 $review = 'Run /ponytail-review'
 $cases = @(
+  @('codex', 'allow', (Codex @{ task_name = 'explore_interactive_audit'; model = 'gpt-6.2-sol'; reasoning_effort = 'high'; fork_turns = 'none' })),
+  @('codex', 'deny', (Codex @{ task_name = 'code_reviewer'; model = 'gpt-6.2-sol'; reasoning_effort = 'high'; fork_turns = 'none'; message = 'ponytail-review' })),
+  @('codex', 'allow', (Codex @{ task_name = 'explore_files'; model = 'gpt-6.2-sol'; reasoning_effort = 'high'; fork_turns = 'none' })),
   @('gemini', 'deny', (Gemini 'invoke_subagent' 'not json')),
   @('claude', 'allow', (Claude @{ subagent_type = 'Explore'; model = 'haiku'; effort = 'low' })),
   @('claude', 'allow', (Claude @{ model = 'sonnet'; effort = 'medium' })),
