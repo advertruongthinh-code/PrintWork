@@ -197,13 +197,49 @@ if ($null -ne $argsObj) {
 if ($toolName -in @('', 'Bash', 'run_command', 'exec_command', 'shell_command', 'shell') -and
     -not [string]::IsNullOrWhiteSpace($cmd)) {
   $gitCmdPrefix = '(?m)(?:^|[;&|\r\n])\s*&?\s*git(?:\.exe)?(?:\s+(?:-[Cc]\s+(?:"[^"]+"|''[^'']+''|\S+)|--[a-z0-9-]+(?:=\S+)?|-[a-zA-Z]))*\s+'
+  $gitArgument = '(?:"(?:[^"`]|\`.)*"|''(?:[^'']|'''')*''|[^\s;&|"''])+'
+  # Git accepts a long option prefix when it identifies that option uniquely.
+  $commitValueOptions = 'message', 'file', 'template', 'reuse-message', 'reedit-message',
+    'author', 'date', 'fixup', 'squash', 'trailer', 'cleanup', 'pathspec-from-file'
+  $pushValueOptions = 'push-option', 'receive-pack', 'exec', 'repo', 'recurse-submodules'
+  $commitPrefixes = foreach ($option in $commitValueOptions) {
+    for ($length = 1; $length -le $option.Length; $length++) { $option.Substring(0, $length) }
+  }
+  $pushPrefixes = foreach ($option in $pushValueOptions) {
+    for ($length = 1; $length -le $option.Length; $length++) { $option.Substring(0, $length) }
+  }
+  $gitOptionValue = "(?-i:--(?:$($commitPrefixes -join '|'))|-[aeiopqsvn]*[mFCct])"
+  $gitPushOptionValue = "(?-i:--(?:$($pushPrefixes -join '|'))|-[dfnquv]*o)"
+  $gitOptionBoundary = '(?=[\s;&|]|$)'
+  $gitEndOfOptions = '--'
+  $gitBeforeCommitOption = "(?:[^\S\r\n]+(?:$gitOptionValue[^\S\r\n]+$gitArgument|(?!(?:$gitOptionValue|$gitEndOfOptions)$gitOptionBoundary)$gitArgument))*?"
+  $gitBeforePushOption = "(?:[^\S\r\n]+(?:$gitPushOptionValue[^\S\r\n]+$gitArgument|(?!(?:$gitPushOptionValue|$gitEndOfOptions)$gitOptionBoundary)$gitArgument))*?"
+  $gitNoVerify = '(?-i:--no-veri(?:f(?:y)?)?)'
+  $gitShortNoVerify = '(?-i:-[aeiopqsv]*n)[^\s;&|"'']*'
+  $gitCommitNoVerify = "(?:$gitNoVerify|$gitShortNoVerify)"
+  $commandSegments = [regex]::Matches($cmd, "(?:$gitArgument|[^\S\r\n])+")
+  foreach ($segment in $commandSegments) {
+    $normalized = [regex]::Replace($segment.Value, $gitArgument, {
+      param($argument)
+      # Normalize literal option fragments without changing quoted messages or paths.
+      if ($argument.Value -match '^(?:[-a-zA-Z0-9]+|"[-a-zA-Z0-9]*"|''[-a-zA-Z0-9]*'')+$') {
+        $literal = $argument.Value -creplace '["'']', ''
+        if ($literal.Length -gt 0) { return $literal }
+      }
+      return $argument.Value
+    })
+    if ($normalized -match "\A${gitCmdPrefix}commit\b$gitBeforeCommitOption[^\S\r\n]+$gitCommitNoVerify$gitOptionBoundary" -or
+        $normalized -match "\A${gitCmdPrefix}push\b$gitBeforePushOption[^\S\r\n]+$gitNoVerify$gitOptionBoundary") {
+      Write-GuardDecision $effProvider 'deny' 'Git target verification requires the pre-commit and pre-push hooks.'
+      exit 0
+    }
+  }
 
   $blockedRules = @(
     @{ Pattern = "${gitCmdPrefix}push\b[^\r\n]*(\s--force(\s|$)|\s-f(\s|$)|\s--force-with-lease(\s|$))"; Reason = 'Blocked force-push to preserve pushed Git history.' },
     @{ Pattern = "${gitCmdPrefix}reset\s+--hard\b"; Reason = 'Blocked git reset --hard to prevent accidental data loss.' },
     @{ Pattern = '\.keytab\b'; Reason = 'Blocked direct shell access to Kerberos keytab files.' },
     @{ Pattern = '(?i)(Get-Content|type|cat|more|head|tail)\b[^\r\n]*(^|[\s"''\\/])\.env($|[\s"'']|\.(?!example($|[\s"''])))'; Reason = 'Blocked reading local .env secret files.' },
-    @{ Pattern = "${gitCmdPrefix}push\b[^\r\n]*\s--no-verify(\s|$)"; Reason = 'Blocked git push --no-verify; pre-push guard must run.' },
     @{ Pattern = "${gitCmdPrefix}config\b(?![^\S\r\n]+(?:--get(?:-all)?|get(?:[^\S\r\n]+--all)?)[^\S\r\n]+(?:core\.hooksPath|`"core\.hooksPath`"|'core\.hooksPath')[^\S\r\n]*(?=[;&|\r\n]|$))[^\r\n]*core\.hooksPath"; Reason = 'Blocked changing core.hooksPath; ask the owner.' },
     @{ Pattern = '(?m)(?:^|[;&|\r\n])\s*&?\s*(?:codex(?:\.exe)?\s+exec|claude(?:\.exe)?\s+(?:-p|--print))\b'; Reason = 'Blocked cross-agent CLI invocation: rotate agents via Git + handoff.ps1 Digest/Resume instead of nesting agent CLIs.' }
   )

@@ -67,6 +67,51 @@ try {
   @($header) + $events | ForEach-Object { $_ | ConvertTo-Json -Depth 7 -Compress } | Set-Content -LiteralPath $trace
   Assert-Decision 'deny' 'different Git checkout'
 
+  $payload.tool_name = 'exec_command'
+  $payload.skipVerifyStampCheck = $true
+  foreach ($operation in @('commit', 'push')) {
+    $payload.tool_input = @{ command = "git $operation --no-verify" }
+    Assert-Decision 'deny' "Git $operation without target verification"
+  }
+  foreach ($options in @('-n', '-qn', '-pn', '"-n"', "'-pn'")) {
+    $payload.tool_input = @{ command = "git commit $options" }
+    Assert-Decision 'deny' 'Git commit short options without target verification'
+  }
+  foreach ($options in @('-q', '-qmnotes')) {
+    $payload.tool_input = @{ command = "git commit $options" }
+    Assert-Decision 'allow' 'Git commit with target verification enabled'
+  }
+  foreach ($command in @(
+    'git commit -m "fix: handle -nullable options"',
+    'git commit -m "fix: document --no-verify usage"',
+    'git commit -m "fix: update tooling"; git log -n 1',
+    'git commit -m -notes',
+    'git commit --mess -notes',
+    'git commit -pm -notes',
+    'git commit "-m" -notes',
+    'git commit -m "fix: document; git commit -n"',
+    'git commit -- -notes',
+    'git push -o --no-verify',
+    'git push -nqo --no-verify'
+  )) {
+    $payload.tool_input = @{ command = $command }
+    Assert-Decision 'allow' 'Git commit with option-like text outside commit options'
+  }
+  $payload.tool_input = @{ command = 'git commit -m "fix: update tooling" -qn' }
+  Assert-Decision 'deny' 'Git commit bypass option after a quoted message'
+  foreach ($command in @(
+    'git commit "--no-verify"',
+    'git commit --no-"verify"',
+    'git commit "--no-veri"',
+    'git commit -m "" --no-verify',
+    "git push -o '' --no-verify",
+    "git push '--no-verify'",
+    'git push --no-verif'
+  )) {
+    $payload.tool_input = @{ command = $command }
+    Assert-Decision 'deny' 'Git command with a quoted verification bypass option'
+  }
+
   Set-Content -LiteralPath (Join-Path $fixture 'sample.txt') -Value 'older content'
   Invoke-FixtureGit @('add', '--', '.gitignore', 'sample.txt')
   Invoke-FixtureGit @('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '--quiet', '-m', 'fixture')
