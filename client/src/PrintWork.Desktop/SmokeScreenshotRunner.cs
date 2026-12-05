@@ -147,10 +147,15 @@ namespace PrintWork.Desktop
                 PumpUi();
                 SaveWindowPng(officeWin, Path.Combine(outDir, "office-admin-light.png"));
 
-                WaitWithPump(officeVm.CrossStats.LoadStage1Async("2026-11"));
                 TabControl adminSubTabs = FindVisualChildByName<TabControl>(officeWin, "AdminSubTabs")
                     ?? throw new InvalidOperationException("AdminSubTabs control not found in AdminWorkspaceView.");
-                adminSubTabs.SelectedIndex = 3;
+                ThemeManager.ApplyTheme(ThemeMode.Dark);
+                PumpUi();
+                SaveWindowPng(officeWin, Path.Combine(outDir, "office-admin-dark.png"));
+
+                ThemeManager.ApplyTheme(ThemeMode.Light);
+                WaitWithPump(officeVm.CrossStats.LoadAsync());
+                adminSubTabs.SelectedItem = adminSubTabs.Items.OfType<TabItem>().Single(tab => tab.Name == "CrossStatsTab");
                 PumpUi();
                 SaveWindowPng(officeWin, Path.Combine(outDir, "office-admin-crossstats-light.png"));
 
@@ -159,7 +164,7 @@ namespace PrintWork.Desktop
                 SaveWindowPng(officeWin, Path.Combine(outDir, "office-admin-crossstats-dark.png"));
 
                 ThemeManager.ApplyTheme(ThemeMode.Light);
-                adminSubTabs.SelectedIndex = 4;
+                adminSubTabs.SelectedItem = adminSubTabs.Items.OfType<TabItem>().Single(tab => tab.Name == "SystemSessionsTab");
                 PumpUi();
                 if (officeVm.Admin.Sessions.Count > 0)
                 {
@@ -251,9 +256,9 @@ namespace PrintWork.Desktop
 
                     TabControl coordSubTabs = FindVisualChildByName<TabControl>(coordWin, "AdminSubTabs")
                         ?? throw new InvalidOperationException("AdminSubTabs control not found in Coordinator AdminWorkspaceView.");
-                    for (int subIdx = 1; subIdx <= 3; subIdx++)
+                    foreach (TabItem subTab in coordSubTabs.Items.OfType<TabItem>().Where(tab => tab.Visibility == Visibility.Visible))
                     {
-                        coordSubTabs.SelectedIndex = subIdx;
+                        coordSubTabs.SelectedItem = subTab;
                         PumpUi();
                     }
                     coordWin.Close();
@@ -574,6 +579,10 @@ namespace PrintWork.Desktop
                 }
 
                 string json;
+                if (path == "/api/order-statistics")
+                {
+                    path = "/api/orders";
+                }
                 if (path == "/api/orders" && query.IndexOf("status=done", StringComparison.Ordinal) >= 0)
                 {
                     json = "{\"items\":[" + Order102Json + "," + Order105Json + "],\"next_cursor\":null}";

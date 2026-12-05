@@ -20,7 +20,6 @@
                 Style="{StaticResource GhostButton}"
                 Padding="7,2"
                 MinHeight="28"
-                AutomationProperties.Name="{res:Loc Key=Col_ExpectedDelivery}"
                 AutomationProperties.HelpText="{Binding Text, ElementName=DeliveryDisplay}"
                 ToolTip="{Binding Text, ElementName=DeliveryDisplay}"
                 Click="OnEditorClick" />

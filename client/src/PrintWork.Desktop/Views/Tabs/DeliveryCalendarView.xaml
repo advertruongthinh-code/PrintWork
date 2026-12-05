@@ -470,67 +470,85 @@
                 </DockPanel>
             </Grid>
 
-            <!-- Week 7-Column Mode (7 independent virtualized ListBoxes, NO outer ScrollViewer) -->
-            <ItemsControl ItemsSource="{Binding WeekColumns}"
+            <ScrollViewer x:Name="CalendarWeekScroll" Style="{StaticResource OrderBoardScroll}"
                           Visibility="{Binding IsWeekMode, Converter={StaticResource BoolToVis}}">
-                <ItemsControl.ItemsPanel>
-                    <ItemsPanelTemplate>
-                        <UniformGrid Columns="7" Rows="1" />
-                    </ItemsPanelTemplate>
-                </ItemsControl.ItemsPanel>
-                <ItemsControl.ItemTemplate>
-                    <DataTemplate>
-                        <Border BorderBrush="{DynamicResource HairlineBorderBrush}" BorderThickness="0,0,1,0" Background="{DynamicResource ReceiptSurfaceBrush}">
-                            <DockPanel>
-                                <Border DockPanel.Dock="Top"
-                                        Height="36"
-                                        Background="{DynamicResource StubSurfaceBrush}"
-                                        BorderBrush="{DynamicResource HairlineBorderBrush}"
-                                        BorderThickness="0,0,0,1"
-                                        Padding="10,0">
-                                    <DockPanel>
-                                        <TextBlock DockPanel.Dock="Right" Text="{Binding ItemCount}" VerticalAlignment="Center" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource InkMutedBrush}" Typography.NumeralAlignment="Tabular" />
-                                        <TextBlock Text="{Binding HeaderText}" VerticalAlignment="Center" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis">
-                                            <TextBlock.Style>
-                                                <Style TargetType="TextBlock">
-                                                    <Setter Property="Foreground" Value="{DynamicResource InkPrimaryBrush}" />
-                                                    <Style.Triggers>
-                                                        <DataTrigger Binding="{Binding IsToday}" Value="True">
-                                                            <Setter Property="Foreground" Value="{DynamicResource BrandOrangeBrush}" />
-                                                        </DataTrigger>
-                                                    </Style.Triggers>
-                                                </Style>
-                                            </TextBlock.Style>
-                                        </TextBlock>
-                                    </DockPanel>
-                                </Border>
-                                <ListBox ItemsSource="{Binding Items}"
-                                         ItemContainerStyle="{StaticResource CalendarListRowStyle}"
-                                         BorderThickness="0"
-                                         Background="Transparent"
-                                         ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                                         VirtualizingPanel.IsVirtualizing="True"
-                                         VirtualizingPanel.VirtualizationMode="Recycling"
-                                         SelectionChanged="OnCalendarSelectionChanged">
-                                    <ListBox.ItemTemplate>
-                                        <DataTemplate>
-                                            <StackPanel Margin="10,7">
-                                                <DockPanel Margin="0,0,0,2">
-                                                    <TextBlock DockPanel.Dock="Right" Text="{Binding AreaText}" FontSize="11.5" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular" />
-                                                    <TextBlock Text="{Binding TimeText}" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource InkSecondaryBrush}" Typography.NumeralAlignment="Tabular" />
-                                                </DockPanel>
-                                                <TextBlock Text="{Binding Code}" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource InkPrimaryBrush}" TextTrimming="CharacterEllipsis" />
-                                                <TextBlock Text="{Binding CustomerName}" FontSize="12" Foreground="{DynamicResource InkMutedBrush}" TextTrimming="CharacterEllipsis" Margin="0,0,0,4" />
-                                                <ContentControl Style="{StaticResource StatusBadgeStyle}" Tag="{Binding StatusTone}" Content="{Binding StatusText}" />
-                                            </StackPanel>
-                                        </DataTemplate>
-                                    </ListBox.ItemTemplate>
-                                </ListBox>
-                            </DockPanel>
-                        </Border>
-                    </DataTemplate>
-                </ItemsControl.ItemTemplate>
-            </ItemsControl>
+                <ItemsControl x:Name="CalendarWeekBoard" ItemsSource="{Binding WeekColumns}"
+                              Width="{Binding ViewportWidth, ElementName=CalendarWeekScroll}" HorizontalAlignment="Left"
+                              AlternationCount="7" UseLayoutRounding="True" SnapsToDevicePixels="True">
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <UniformGrid Columns="7" Rows="1" />
+                        </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Border BorderBrush="{DynamicResource ControlBorderBrush}" Background="{DynamicResource ReceiptSurfaceBrush}">
+                                <Border.Style>
+                                    <Style TargetType="Border">
+                                        <Setter Property="BorderThickness" Value="1,0,0,0" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding (ItemsControl.AlternationIndex), RelativeSource={RelativeSource AncestorType=ContentPresenter}}" Value="0">
+                                                <Setter Property="BorderThickness" Value="0" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Border.Style>
+                                <DockPanel>
+                                    <Border DockPanel.Dock="Top"
+                                            Height="36"
+                                            Background="{DynamicResource StubSurfaceBrush}"
+                                            BorderBrush="{DynamicResource HairlineBorderBrush}"
+                                            BorderThickness="0,0,0,1"
+                                            Padding="10,0">
+                                        <DockPanel>
+                                            <TextBlock DockPanel.Dock="Right" Text="{Binding ItemCount}" VerticalAlignment="Center" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource InkMutedBrush}" Typography.NumeralAlignment="Tabular" />
+                                            <TextBlock Text="{Binding HeaderText}" VerticalAlignment="Center" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis">
+                                                <TextBlock.Style>
+                                                    <Style TargetType="TextBlock">
+                                                        <Setter Property="Foreground" Value="{DynamicResource InkPrimaryBrush}" />
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding IsToday}" Value="True">
+                                                                <Setter Property="Foreground" Value="{DynamicResource BrandOrangeBrush}" />
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </TextBlock.Style>
+                                            </TextBlock>
+                                        </DockPanel>
+                                    </Border>
+                                    <ListBox x:Name="CalendarWeekDayList" ItemsSource="{Binding Items}"
+                                             Style="{StaticResource OrderBoardColumnList}" Padding="0"
+                                             ItemContainerStyle="{StaticResource CalendarListRowStyle}"
+                                             SelectionChanged="OnCalendarSelectionChanged">
+                                        <ListBox.ItemTemplate>
+                                            <DataTemplate>
+                                                <StackPanel Margin="10,7" ToolTip="{Binding CustomerName}">
+                                                    <DockPanel Margin="0,0,0,3">
+                                                        <TextBlock x:Name="CalendarWeekOrderArea" DockPanel.Dock="Right" Text="{Binding AreaText}"
+                                                                   Style="{StaticResource OrderBoardCardMetric}" FontWeight="Bold" Margin="8,0,0,0" />
+                                                        <TextBlock x:Name="CalendarWeekOrderCode" Text="{Binding Code}"
+                                                                   FontSize="12.5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"
+                                                                   Foreground="{DynamicResource InkPrimaryBrush}" />
+                                                    </DockPanel>
+                                                    <TextBlock x:Name="CalendarWeekOrderCustomer" Text="{Binding CustomerName}"
+                                                               Style="{StaticResource OrderBoardCardCustomer}" Margin="0,0,0,4" />
+                                                    <DockPanel>
+                                                        <TextBlock x:Name="CalendarWeekOrderTime" DockPanel.Dock="Right" Text="{Binding TimeText}"
+                                                                   Style="{StaticResource OrderBoardCardMetric}" Margin="8,0,0,0"
+                                                                   Foreground="{DynamicResource InkSecondaryBrush}" />
+                                                        <ContentControl x:Name="CalendarWeekOrderStatus" Style="{StaticResource StatusBadgeStyle}"
+                                                                        Tag="{Binding StatusTone}" Content="{Binding StatusText}" />
+                                                    </DockPanel>
+                                                </StackPanel>
+                                            </DataTemplate>
+                                        </ListBox.ItemTemplate>
+                                    </ListBox>
+                                </DockPanel>
+                            </Border>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </ScrollViewer>
         </Grid>
     </DockPanel>
 </UserControl>

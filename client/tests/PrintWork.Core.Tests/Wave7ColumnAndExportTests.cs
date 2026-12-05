@@ -163,16 +163,56 @@ namespace PrintWork.Core.Tests
             Assert.Contains("DH-BBB", filteredSheet);
         }
 
-        [Fact]
-        public void ExpectedDeliveryColumnLabelIsDefinedInResxAndKeys()
+        [Theory]
+        [InlineData(LocalizationKeys.ColExpectedDelivery, "Th\u1eddi \u0111i\u1ec3m giao d\u1ef1 ki\u1ebfn")]
+        [InlineData(LocalizationKeys.ColDoneAt, "Th\u1eddi \u0111i\u1ec3m ho\u00e0n th\u00e0nh")]
+        public void OrderTimeColumnLabelsMatchTheApprovedNames(string key, string expected)
         {
-            Assert.Equal("Col_ExpectedDelivery", LocalizationKeys.ColExpectedDelivery);
             XDocument resx = XDocument.Load(Path.Combine(FindDesktopDir(), "Resources", "Strings.resx"));
             string? value = resx.Descendants("data")
-                .Where(d => (string?)d.Attribute("name") == "Col_ExpectedDelivery")
+                .Where(d => (string?)d.Attribute("name") == key)
                 .Select(d => d.Element("value")?.Value)
                 .FirstOrDefault();
-            Assert.Equal("Giao d\u1ef1 ki\u1ebfn (12h)", value);
+            Assert.Equal(expected, value);
+        }
+
+        [Fact]
+        public void CompletionTimeRemainsVisibleAfterReopenAndKeepsOriginalPrecisionUntilEdited()
+        {
+            var localMidnight = new DateTimeOffset(2026, 12, 2, 0, 30, 0, TimeSpan.FromHours(7));
+            long originalMs = localMidnight.ToUnixTimeMilliseconds() + 42_123;
+            var order = new OrderRecord { Id = 11, Status = "done", DoneAt = originalMs };
+            var detail = new OrderDetailResponse { Order = order };
+            var vm = new OrderDetailViewModel(new TestLocalizationProvider());
+            vm.SetRole("coordinator");
+            vm.LoadDetail(detail);
+            Assert.True(vm.ShowCompletionTime);
+            Assert.True(vm.CanEditCompletionTime);
+            Assert.True(vm.RequiresCompletionEditReason);
+            Assert.Equal("02/12/2026 12:30 AM", vm.CompletionTimeText);
+            Assert.Equal(localMidnight.ToUnixTimeSeconds(), vm.CompletionEditSeconds);
+            Assert.False(vm.HasCompletionEdit);
+            Assert.Equal(originalMs, vm.CurrentDetail?.Order.DoneAt);
+            vm.CompletionEditSeconds += 60;
+            Assert.True(vm.HasCompletionEdit);
+
+            vm.SetRole("manager");
+            Assert.False(vm.RequiresCompletionEditReason);
+            vm.SetRole("operator");
+            Assert.False(vm.CanEditCompletionTime);
+            vm.SetRole("coordinator");
+            order.Status = "pending";
+            vm.LoadDetail(detail);
+            Assert.True(vm.ShowCompletionTime);
+            Assert.False(vm.CanEditCompletionTime);
+
+            order.Status = "done";
+            order.DoneAt = null;
+            vm.LoadDetail(detail);
+            Assert.True(vm.ShowCompletionTime);
+            Assert.Equal("-", vm.CompletionTimeText);
+            Assert.Null(vm.CompletionEditSeconds);
+            Assert.False(vm.HasCompletionEdit);
         }
 
         [Fact]

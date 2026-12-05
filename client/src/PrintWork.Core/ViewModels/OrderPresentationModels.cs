@@ -196,6 +196,7 @@ namespace PrintWork.Core.ViewModels
         public long? QuantityValue { get; }
         public long? ExpectedDeliveryAt { get; }
         public string ExpectedDeliveryText => ClientXlsxExporter.FormatExpectedDelivery12h(ExpectedDeliveryAt);
+        public string DoneAtText => ViewModelHelpers.FormatDoneAt(Source.DoneAt);
         public long? SeenAtUtc { get; }
         public long? UpdatedAtUtc { get; }
         public EffectiveOrderStatus EffectiveStatus { get; }
@@ -235,6 +236,7 @@ namespace PrintWork.Core.ViewModels
         public string CleanFileName { get; }
         public IReadOnlyList<string> PostProcessChips { get; }
         public IReadOnlyList<string> AllPostProcessChips { get; }
+        public string PostProcessDisplay => string.Join(", ", AllPostProcessChips);
         public int ExtraPostProcessCount { get; }
         public string ExtraPostProcessBadge { get; }
         public bool HasExtraPostProcess => ExtraPostProcessCount > 0;
@@ -524,7 +526,7 @@ namespace PrintWork.Core.ViewModels
             AreaM2Decimal = src.AreaMm2 / 1_000_000m;
             AreaM2Text = AreaM2.ToString("0.00", CultureInfo.InvariantCulture);
             DoneAtMs = src.DoneAt;
-            DoneAtText = LocalizationKeys.FormatVietnamTime(src.DoneAt);
+            DoneAtText = ViewModelHelpers.FormatDoneAt(src.DoneAt);
             LastNetworkZoneLabel = loc is not null
                 ? loc.Get(LocalizationKeys.NetworkZoneKey(src.LastNetworkZone))
                 : (src.LastNetworkZone ?? "-");
@@ -589,6 +591,11 @@ namespace PrintWork.Core.ViewModels
 
     public static class ViewModelHelpers
     {
+        internal static string FormatDoneAt(long? milliseconds)
+            => milliseconds is long timestamp
+                ? ClientXlsxExporter.FormatExpectedDelivery12h(DateTimeOffset.FromUnixTimeMilliseconds(timestamp).ToUnixTimeSeconds())
+                : "-";
+
         public static string TranslateException(Exception ex, ILocalizationProvider loc, string? serverUrl = null)
         {
             if (ex is Services.ApiException apiEx)

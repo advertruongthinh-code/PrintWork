@@ -321,7 +321,7 @@
                                                 </DockPanel>
                                                 <Border Style="{StaticResource InspectorRule}" />
                                                 <DockPanel Style="{StaticResource InspectorPropertyRow}">
-                                                    <TextBlock Text="{res:Loc Key=Col_ExpectedDeliveryShort}" Width="110" Style="{StaticResource ReadOnlyLabel}" />
+                                                    <TextBlock Text="{res:Loc Key=Col_ExpectedDeliveryShort}" Width="110" TextWrapping="Wrap" Style="{StaticResource ReadOnlyLabel}" />
                                                     <TextBlock x:Name="InspectorDue" Style="{StaticResource ReadOnlyValue}" />
                                                 </DockPanel>
                                                 <DockPanel Style="{StaticResource InspectorPropertyRow}">

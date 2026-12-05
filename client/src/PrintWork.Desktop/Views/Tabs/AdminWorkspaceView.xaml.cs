@@ -29,12 +29,11 @@ namespace PrintWork.Desktop.Views.Tabs
 
         public Func<string, string, bool>? ConfirmDiscardCompatChanges { get; set; }
 
-        public bool IsOnCrossStatsSubTab => AdminSubTabs.SelectedIndex == 3;
+        public bool IsOnCrossStatsSubTab => AdminSubTabs.SelectedIndex == 1;
 
         public void InitializeServices(LocalConfigStore configStore)
         {
             PrintersView.InitializePersistence(configStore);
-            MaterialsView.InitializePersistence(configStore);
             PostProcessesView.InitializePersistence(configStore);
             CrossStatsView.InitializePersistence(configStore);
             SystemSessionsView.InitializePersistence(configStore);
@@ -52,7 +51,6 @@ namespace PrintWork.Desktop.Views.Tabs
             DataContextChanged -= OnDataContextChanged;
             Unhook();
             PrintersView.DisposeResources();
-            MaterialsView.DisposeResources();
             PostProcessesView.DisposeResources();
             CrossStatsView.DisposeResources();
             SystemSessionsView.DisposeResources();
@@ -119,7 +117,7 @@ namespace PrintWork.Desktop.Views.Tabs
             {
                 return;
             }
-            if (!_shellVm.Admin.IsManager && AdminSubTabs.SelectedIndex == 4)
+            if (!_shellVm.Admin.IsManager && AdminSubTabs.SelectedIndex == 2)
             {
                 _suppressTabGuard = true;
                 try
@@ -144,7 +142,7 @@ namespace PrintWork.Desktop.Views.Tabs
 
             int nextIdx = AdminSubTabs.SelectedIndex;
             var nextItem = AdminSubTabs.SelectedItem as TabItem;
-            if (!_shellVm.Admin.IsManager && nextIdx == 4)
+            if (!_shellVm.Admin.IsManager && nextIdx == 2)
             {
                 _suppressTabGuard = true;
                 try
@@ -190,7 +188,7 @@ namespace PrintWork.Desktop.Views.Tabs
                 _shellVm.Admin.RevertCompatChanges();
             }
 
-            if (_lastSubTabIndex == 3 && nextIdx != 3)
+            if (_lastSubTabIndex == 1 && nextIdx != 1)
             {
                 _shellVm.CrossStats.CancelBackgroundWork();
             }

@@ -256,6 +256,7 @@ pub fn build_router(
             "/api/orders",
             get(orders::list_orders).post(orders::create_manual_order),
         )
+        .route("/api/order-statistics", get(orders::list_order_statistics))
         .route("/api/orders/batch-draft", post(orders::create_batch_draft))
         .route(
             "/api/orders/batch/publish",
@@ -312,6 +313,10 @@ pub fn build_router(
         )
         .route("/api/orders/{id}/seen", post(orders::mark_seen))
         .route("/api/orders/{id}/complete", post(orders::complete_order))
+        .route(
+            "/api/orders/{id}/done-at",
+            axum::routing::patch(orders::edit_done_at),
+        )
         .route("/api/orders/{id}/reopen", post(orders::reopen_order))
         .route("/api/orders/{id}/cancel", post(orders::cancel_order))
         .route("/api/orders/{id}/soft-delete", post(orders::soft_delete))

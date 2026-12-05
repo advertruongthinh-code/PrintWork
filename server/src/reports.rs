@@ -380,7 +380,7 @@ fn sanitize_header_filename(raw: &str) -> String {
 fn format_vn_datetime(epoch_ms: i64) -> String {
     let vn_secs = epoch_ms.div_euclid(1000) + VN_OFFSET_SECS;
     match Utc.timestamp_opt(vn_secs, 0).single() {
-        Some(dt) => dt.format("%Y-%m-%d %H:%M:%S").to_string(),
+        Some(dt) => dt.format("%d/%m/%Y %I:%M %p").to_string(),
         None => String::new(),
     }
 }
@@ -390,6 +390,16 @@ mod tests {
     use std::io::Read;
 
     use super::*;
+
+    #[test]
+    fn completion_time_uses_vietnam_midnight_and_noon() {
+        let midnight = -VN_OFFSET_SECS * 1_000;
+        assert_eq!(format_vn_datetime(midnight), "01/01/1970 12:00 AM");
+        assert_eq!(
+            format_vn_datetime(midnight + 12 * 60 * 60 * 1_000),
+            "01/01/1970 12:00 PM"
+        );
+    }
 
     #[test]
     fn sanitize_excel_text_prefixes_formula_triggers() {

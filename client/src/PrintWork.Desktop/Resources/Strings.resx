@@ -193,8 +193,8 @@
   <data name="Col_Ds923" xml:space="preserve"><value>DS923+ (VP)</value></data>
   <data name="Col_Ds918" xml:space="preserve"><value>DS918+ (Xưởng)</value></data>
   <data name="Col_SeenAt" xml:space="preserve"><value>Đã xem</value></data>
-  <data name="Col_ExpectedDelivery" xml:space="preserve"><value>Giao dự kiến (12h)</value></data>
-  <data name="Col_ExpectedDeliveryShort" xml:space="preserve"><value>Giao dự kiến</value></data>
+  <data name="Col_ExpectedDelivery" xml:space="preserve"><value>Thời điểm giao dự kiến</value></data>
+  <data name="Col_ExpectedDeliveryShort" xml:space="preserve"><value>Thời điểm giao dự kiến</value></data>
   <data name="Col_UpdatedAt" xml:space="preserve"><value>Cập nhật</value></data>
   <data name="Col_FileName" xml:space="preserve"><value>Tên tệp</value></data>
   <data name="Col_SizeBytes" xml:space="preserve"><value>Dung lượng</value></data>
@@ -392,7 +392,7 @@
   <data name="Excel_ColAreaM2" xml:space="preserve"><value>Diện tích (m²)</value></data>
   <data name="Excel_ColFileVersion" xml:space="preserve"><value>Phiên bản</value></data>
   <data name="Excel_ColReceivedDate" xml:space="preserve"><value>Ngày nhận</value></data>
-  <data name="Excel_ColCompletedAt" xml:space="preserve"><value>Ngày hoàn thành</value></data>
+  <data name="Excel_ColCompletedAt" xml:space="preserve"><value>Thời điểm hoàn thành</value></data>
   <data name="Excel_ColNotes" xml:space="preserve"><value>Ghi chú</value></data>
 
   <data name="Msg_Saved" xml:space="preserve"><value>Đã lưu thành công.</value></data>
@@ -423,7 +423,19 @@
   <data name="Col_PostProcesses" xml:space="preserve"><value>Gia công</value></data>
   <data name="Col_OrderCount" xml:space="preserve"><value>Số lệnh</value></data>
   <data name="Col_SharePct" xml:space="preserve"><value>Tỉ trọng</value></data>
-  <data name="Col_DoneAt" xml:space="preserve"><value>Hoàn thành</value></data>
+  <data name="Col_DoneAt" xml:space="preserve"><value>Thời điểm hoàn thành</value></data>
+  <data name="Detail_DoneAtReason" xml:space="preserve"><value>Lý do chỉnh thời điểm hoàn thành</value></data>
+  <data name="Detail_DoneAtReasonRequired" xml:space="preserve"><value>Vui lòng nhập lý do chỉnh thời điểm hoàn thành.</value></data>
+  <data name="Detail_DoneAtOutOfRange" xml:space="preserve"><value>Thời điểm hoàn thành phải từ ngày nhận đến thời điểm hiện tại.</value></data>
+  <data name="Admin_CatalogsTitle" xml:space="preserve"><value>Máy in &amp; Gia công</value></data>
+  <data name="Admin_DeleteCatalogItem" xml:space="preserve"><value>Xóa khỏi danh mục</value></data>
+  <data name="Admin_DeleteHardConfirm" xml:space="preserve"><value>Mục này chưa được dùng. Xóa hẳn khỏi danh mục?</value></data>
+  <data name="Admin_DeleteArchiveConfirm" xml:space="preserve"><value>Mục này đang được dùng. Lưu trữ và giữ liên kết cũ?</value></data>
+  <data name="Admin_ConfirmDelete" xml:space="preserve"><value>Xác nhận xóa</value></data>
+  <data name="Admin_CatalogConflict" xml:space="preserve"><value>Danh mục đã thay đổi. Dữ liệu mới đã tải lại. Nội dung đang sửa được giữ để đối chiếu.</value></data>
+  <data name="Admin_MaterialCreatedLinkPending" xml:space="preserve"><value>Đã tạo vật liệu. Chưa lưu liên kết. Chọn Lưu để thử gắn lại.</value></data>
+  <data name="Admin_ArchivedSuffix" xml:space="preserve"><value> (đã lưu trữ)</value></data>
+  <data name="Admin_EditMaterialName" xml:space="preserve"><value>Tên vật liệu</value></data>
   <data name="Col_RevokedInfo" xml:space="preserve"><value>Thu hồi</value></data>
 
   <data name="Filter_ColumnTitle" xml:space="preserve"><value>Lọc cột: {0}</value></data>
@@ -480,7 +492,7 @@
   <data name="AdminSubTab_Printers" xml:space="preserve"><value>Máy in &amp; Tương thích</value></data>
   <data name="AdminSubTab_Materials" xml:space="preserve"><value>Vật liệu</value></data>
   <data name="AdminSubTab_PostProcesses" xml:space="preserve"><value>Gia công</value></data>
-  <data name="AdminSubTab_CrossStats" xml:space="preserve"><value>Thống kê chéo</value></data>
+  <data name="AdminSubTab_CrossStats" xml:space="preserve"><value>Thống kê lệnh sản xuất</value></data>
   <data name="AdminSubTab_System" xml:space="preserve"><value>Hệ thống &amp; Phiên</value></data>
   <data name="Admin_ReadOnlyBadge" xml:space="preserve"><value>Chỉ xem - Điều phối viên</value></data>
   <data name="Admin_ShowInactive" xml:space="preserve"><value>Hiện mục đã tắt</value></data>
@@ -495,6 +507,11 @@
   <data name="SessionStatus_Revoked" xml:space="preserve"><value>Đã thu hồi</value></data>
 
   <data name="CrossStats_LoadBtn" xml:space="preserve"><value>Tải thống kê</value></data>
+  <data name="Statistics_FromDate" xml:space="preserve"><value>Từ ngày</value></data>
+  <data name="Statistics_ThroughDate" xml:space="preserve"><value>Đến ngày</value></data>
+  <data name="Statistics_InvalidRange" xml:space="preserve"><value>Chọn khoảng ngày hợp lệ để tải thống kê.</value></data>
+  <data name="Statistics_NoRowsToExport" xml:space="preserve"><value>Không có dòng phù hợp để xuất Excel. Kiểm tra lựa chọn và bộ lọc.</value></data>
+  <data name="Statistics_ClearSelection" xml:space="preserve"><value>Bỏ chọn dòng</value></data>
   <data name="CrossStats_LoadMore" xml:space="preserve"><value>Tải tiếp (+500)</value></data>
   <data name="CrossStats_ModeTop" xml:space="preserve"><value>Nhiều nhất</value></data>
   <data name="CrossStats_ModeBottom" xml:space="preserve"><value>Thấp nhất</value></data>

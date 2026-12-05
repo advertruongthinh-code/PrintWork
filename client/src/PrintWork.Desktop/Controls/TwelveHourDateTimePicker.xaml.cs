@@ -2,6 +2,7 @@ using System;
 using System.Globalization;
 using System.Linq;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Input;
 using PrintWork.Core.Contracts;
@@ -29,6 +30,12 @@ namespace PrintWork.Desktop.Controls
             typeof(TwelveHourDateTimePicker),
             new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.BindsTwoWayByDefault, OnEpochChanged));
 
+        public static readonly DependencyProperty IsCompletionTimeProperty = DependencyProperty.Register(
+            nameof(IsCompletionTime),
+            typeof(bool),
+            typeof(TwelveHourDateTimePicker),
+            new PropertyMetadata(false, OnEpochChanged));
+
         private bool _syncing;
 
         public TwelveHourDateTimePicker()
@@ -48,6 +55,12 @@ namespace PrintWork.Desktop.Controls
         {
             get => (long?)GetValue(SelectedEpochSecondsProperty);
             set => SetValue(SelectedEpochSecondsProperty, value);
+        }
+
+        public bool IsCompletionTime
+        {
+            get => (bool)GetValue(IsCompletionTimeProperty);
+            set => SetValue(IsCompletionTimeProperty, value);
         }
 
         private static void OnEpochChanged(DependencyObject sender, DependencyPropertyChangedEventArgs e)
@@ -71,10 +84,14 @@ namespace PrintWork.Desktop.Controls
                 HourInput.IsEnabled = local.HasValue;
                 MinuteInput.IsEnabled = local.HasValue;
                 PeriodInput.IsEnabled = local.HasValue;
+                ClearButton.Visibility = IsCompletionTime ? Visibility.Collapsed : Visibility.Visible;
                 ClearButton.IsEnabled = SelectedEpochSeconds.HasValue;
+                ILocalizationProvider loc = DesktopLocalizationProvider.Instance;
+                AutomationProperties.SetName(DeliveryEditorButton,
+                    loc.Get(IsCompletionTime ? LocalizationKeys.ColDoneAt : LocalizationKeys.ColExpectedDelivery));
                 DeliveryDisplay.Text = local.HasValue
                     ? ClientXlsxExporter.FormatExpectedDelivery12h(SelectedEpochSeconds)
-                    : DesktopLocalizationProvider.Instance.Get(LocalizationKeys.DeliveryPickerUnscheduled);
+                    : (IsCompletionTime ? "-" : loc.Get(LocalizationKeys.DeliveryPickerUnscheduled));
             }
             finally
             {

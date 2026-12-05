@@ -26,6 +26,11 @@ namespace PrintWork.Desktop.Views.Admin
         private bool _suppressPrinterGuard;
         private bool _isDisposed;
         private bool _savingCompatibility;
+        private bool _openingCompatibility;
+        private PrinterRecord? _pendingDeletePrinter;
+        private SimpleCatalogRecord? _pendingDeleteMaterial;
+        private SimpleCatalogRecord? _editingMaterial;
+        private string _materialEditReadToken = string.Empty;
 
         public AdminPrintersView()
         {
@@ -59,7 +64,7 @@ namespace PrintWork.Desktop.Views.Admin
             }
 
             var catalog = _vm.CatalogStore;
-            var materialNames = catalog.Materials.ToDictionary(material => material.Id, material => material.Name);
+            var materialNames = catalog.Materials.ToDictionary(material => material.Id, material => material.Name + (material.Active ? string.Empty : DesktopLocalizationProvider.Instance.Get("Admin_ArchivedSuffix")));
             MaterialsByPrinter = catalog.PrinterMaterials.ToDictionary(
                 printer => printer.Key,
                 printer => printer.Value.Where(materialNames.ContainsKey).Select(id => materialNames[id]).ToArray());
@@ -132,7 +137,7 @@ namespace PrintWork.Desktop.Views.Admin
                 PrintersGrid,
                 _vm.PrintersFilterEngine,
                 DesktopLocalizationProvider.Instance,
-                OpenNewRecord);
+                FocusNewRecord);
             _filterController.ViewFiltered += OnViewFiltered;
             _filterController.RefreshView();
 
@@ -162,6 +167,7 @@ namespace PrintWork.Desktop.Views.Admin
             }
             _isHooked = false;
             CloseCompatibilityEditor();
+            OnDeleteCancelled(this, EventArgs.Empty);
             NewRowPresenter.DataContext = null;
             if (_vm is not null)
             {
@@ -214,14 +220,14 @@ namespace PrintWork.Desktop.Views.Admin
 
         private bool FilterCompatMaterial(object item)
         {
-            if (item is not SelectableIdItem m || _vm is null)
+            if (item is not CatalogMaterialChoice m || _vm is null)
             {
                 return false;
             }
             if (!_vm.ShowInactiveCatalogItems)
             {
                 SimpleCatalogRecord? raw = _vm.CatalogStore.FindMaterial(m.Id);
-                if (raw is not null && !raw.Active)
+                if (raw is not null && !raw.Active && !m.IsSelected)
                 {
                     return false;
                 }
@@ -255,7 +261,7 @@ namespace PrintWork.Desktop.Views.Admin
 
         private async Task<bool> SelectCompatibilityPrinterAsync(PrinterRecord nextPrinter)
         {
-            if (_vm is not AdminCatalogViewModel vm || _savingCompatibility)
+            if (_vm is not AdminCatalogViewModel vm || _savingCompatibility || _openingCompatibility)
             {
                 return false;
             }
@@ -287,11 +293,19 @@ namespace PrintWork.Desktop.Views.Admin
                 }
             }
 
-            vm.SelectedCompatPrinter = nextPrinter;
-            await vm.LoadPrinterMaterialsAsync(nextPrinter.Id);
-            _materialsView?.Refresh();
-            return ReferenceEquals(_vm, vm) && vm.SelectedCompatPrinter?.Id == nextPrinter.Id &&
-                vm.CatalogStore.PrinterMaterials.ContainsKey(nextPrinter.Id);
+            _openingCompatibility = true;
+            try
+            {
+                vm.SelectedCompatPrinter = nextPrinter;
+                bool loaded = await vm.LoadPrinterMaterialsAsync(nextPrinter.Id);
+                _materialsView?.Refresh();
+                return loaded && ReferenceEquals(_vm, vm) && vm.SelectedCompatPrinter?.Id == nextPrinter.Id &&
+                    vm.CatalogStore.PrinterMaterials.ContainsKey(nextPrinter.Id);
+            }
+            finally
+            {
+                _openingCompatibility = false;
+            }
         }
 
         private async void OnOpenCompatibilityClick(object sender, RoutedEventArgs e)
@@ -341,6 +355,10 @@ namespace PrintWork.Desktop.Views.Admin
         private void CloseCompatibilityEditor()
         {
             var anchor = CompatibilityPopup.PlacementTarget as Button;
+            _pendingDeleteMaterial = null;
+            _editingMaterial = null;
+            MaterialDeleteConfirmation.Visibility = Visibility.Collapsed;
+            MaterialEditPanel.Visibility = Visibility.Collapsed;
             CompatibilityPopup.IsOpen = false;
             CompatibilityPopup.PlacementTarget = null;
             if (anchor?.IsVisible == true)
@@ -362,12 +380,13 @@ namespace PrintWork.Desktop.Views.Admin
             try
             {
                 await vm.SavePrinterMaterialsAsync();
-                if (!vm.HasUnsavedCompatChanges)
+                if (vm.LastCompatibilitySaveSucceeded)
                 {
                     CloseCompatibilityEditor();
                 }
                 else
                 {
+                    CompatibilitySaveError.Text = vm.StatusMessage;
                     CompatibilitySaveError.Visibility = Visibility.Visible;
                 }
             }
@@ -426,15 +445,12 @@ namespace PrintWork.Desktop.Views.Admin
             }
         }
 
-        private void OnOpenNewRecordClick(object sender, RoutedEventArgs e) => OpenNewRecord();
-
-        private void OpenNewRecord()
+        private void FocusNewRecord()
         {
             if (_vm is null || !_vm.IsManager)
             {
                 return;
             }
-            _vm.NewPrinterRow.Open();
             Dispatcher.BeginInvoke(new Action(() => NewCodeBox.Focus()));
         }
 
@@ -451,7 +467,7 @@ namespace PrintWork.Desktop.Views.Admin
                 e.Handled = true;
                 _vm?.NewPrinterRow.CancelAndCollapse();
             }
-            else if (e.Key == Key.Enter)
+            else if (e.Key == Key.Enter && Keyboard.FocusedElement is TextBox)
             {
                 e.Handled = true;
                 await SubmitNewRowAsync();
@@ -465,20 +481,17 @@ namespace PrintWork.Desktop.Views.Admin
                 return;
             }
             await _vm.CreatePrinterInlineAsync();
-            if (_vm.NewPrinterRow.IsOpen)
+            switch (_vm.NewPrinterRow.InvalidFieldKey)
             {
-                switch (_vm.NewPrinterRow.InvalidFieldKey)
-                {
-                    case "Code":
-                        NewCodeBox.Focus();
-                        break;
-                    case "Name":
-                        NewNameBox.Focus();
-                        break;
-                    case "MaxWidthMm":
-                        NewMaxWidthBox.Focus();
-                        break;
-                }
+                case "Code":
+                    NewCodeBox.Focus();
+                    break;
+                case "Name":
+                    NewNameBox.Focus();
+                    break;
+                case "MaxWidthMm":
+                    NewMaxWidthBox.Focus();
+                    break;
             }
         }
 
@@ -497,20 +510,201 @@ namespace PrintWork.Desktop.Views.Admin
                 MaxWidthMm = (uint)Math.Max(1L, printer.MaxWidthMm),
                 IsPrinter = true,
             };
+            string expectedToken = printer.ReadToken;
             var dlg = new CatalogItemEditDialog(
                 model,
-                edited => _vm.UpdatePrinterAsync(edited.Id, edited.Name, edited.MaxWidthMm))
+                async edited =>
+                {
+                    string? error = await _vm.UpdatePrinterAsync(edited.Id, edited.Name, edited.MaxWidthMm, expectedToken: expectedToken);
+                    if (error is not null && _vm.IsReloadedCatalogConflict(error))
+                    {
+                        PrinterRecord? latest = _vm.CatalogStore.FindPrinter(printer.Id);
+                        expectedToken = latest?.ReadToken ?? expectedToken;
+                        error += Environment.NewLine + latest?.Name + " / " + latest?.MaxWidthMm.ToString(CultureInfo.InvariantCulture);
+                    }
+                    return error;
+                })
             {
                 Owner = Window.GetWindow(this),
             };
             dlg.ShowDialog();
         }
 
+        private void OnDeletePrinterClick(object sender, RoutedEventArgs e)
+        {
+            if (_vm?.IsManager != true || (sender as FrameworkElement)?.DataContext is not PrinterRecord item)
+            {
+                return;
+            }
+            _pendingDeletePrinter = item;
+            DeleteConfirmation.Message = DeleteMessage(item.Name, item.DeleteAction);
+            DeleteConfirmation.Visibility = Visibility.Visible;
+            DeleteConfirmation.FocusPrimaryInput();
+        }
+
+        private static string DeleteMessage(string name, string action)
+            => name + Environment.NewLine + DesktopLocalizationProvider.Instance.Get(
+                action == "hard_deleted" ? "Admin_DeleteHardConfirm" : "Admin_DeleteArchiveConfirm");
+
+        private async void OnDeleteConfirmed(object? sender, InlineConfirmEventArgs e)
+        {
+            PrinterRecord? item = _pendingDeletePrinter;
+            if (_vm is null || item is null || !DeleteConfirmation.IsEnabled)
+            {
+                return;
+            }
+            DeleteConfirmation.IsEnabled = false;
+            try
+            {
+                await _vm.DeleteCatalogItemAsync("printers", item.Id, item.ReadToken, item.DeleteAction);
+                OnDeleteCancelled(this, EventArgs.Empty);
+            }
+            finally
+            {
+                DeleteConfirmation.IsEnabled = true;
+            }
+        }
+
+        private void OnDeleteCancelled(object? sender, EventArgs e)
+        {
+            _pendingDeletePrinter = null;
+            DeleteConfirmation.Visibility = Visibility.Collapsed;
+        }
+
         private async void OnTogglePrinterClick(object sender, RoutedEventArgs e)
         {
-            if (_vm is not null && (sender as FrameworkElement)?.DataContext is PrinterRecord printer)
+            if (_vm is not null && (sender as FrameworkElement)?.DataContext is PrinterRecord printer && !printer.Active)
             {
                 await _vm.TogglePrinterActiveAsync(printer);
+            }
+        }
+
+        private SimpleCatalogRecord? MaterialFromSender(object sender)
+            => (sender as FrameworkElement)?.DataContext is CatalogMaterialChoice item
+                ? _vm?.CatalogStore.FindMaterial(item.Id) : null;
+
+        private void OnEditMaterialClick(object sender, RoutedEventArgs e)
+        {
+            if (_vm?.IsManager != true || MaterialFromSender(sender) is not SimpleCatalogRecord item)
+            {
+                return;
+            }
+            _editingMaterial = item;
+            _materialEditReadToken = item.ReadToken;
+            MaterialEditNameBox.Text = item.Name;
+            MaterialEditPanel.Visibility = Visibility.Visible;
+            MaterialEditNameBox.Focus();
+            MaterialEditNameBox.SelectAll();
+        }
+
+        private async void OnSaveMaterialEditClick(object sender, RoutedEventArgs e)
+        {
+            SimpleCatalogRecord? item = _editingMaterial;
+            if (_vm is null || item is null || !MaterialEditPanel.IsEnabled)
+            {
+                return;
+            }
+            MaterialEditPanel.IsEnabled = false;
+            try
+            {
+                string? error = await _vm.UpdateSimpleCatalogAsync("materials", item.Id, MaterialEditNameBox.Text, expectedToken: _materialEditReadToken);
+                if (error is null)
+                {
+                    OnCancelMaterialEditClick(sender, e);
+                }
+                else
+                {
+                    if (_vm.IsReloadedCatalogConflict(error))
+                    {
+                        SimpleCatalogRecord? latest = _vm.CatalogStore.FindMaterial(item.Id);
+                        _materialEditReadToken = latest?.ReadToken ?? _materialEditReadToken;
+                        error += Environment.NewLine + latest?.Name;
+                    }
+                    CompatibilitySaveError.Text = error;
+                    CompatibilitySaveError.Visibility = Visibility.Visible;
+                }
+            }
+            finally
+            {
+                MaterialEditPanel.IsEnabled = true;
+            }
+        }
+
+        private void OnCancelMaterialEditClick(object sender, RoutedEventArgs e)
+        {
+            _editingMaterial = null;
+            MaterialEditPanel.Visibility = Visibility.Collapsed;
+        }
+
+        private void OnDeleteMaterialClick(object sender, RoutedEventArgs e)
+        {
+            if (_vm?.IsManager != true || MaterialFromSender(sender) is not SimpleCatalogRecord item)
+            {
+                return;
+            }
+            _pendingDeleteMaterial = item;
+            MaterialDeleteConfirmation.Message = DeleteMessage(item.Name, item.DeleteAction);
+            MaterialDeleteConfirmation.Visibility = Visibility.Visible;
+            MaterialDeleteConfirmation.FocusPrimaryInput();
+        }
+
+        private async void OnMaterialDeleteConfirmed(object? sender, InlineConfirmEventArgs e)
+        {
+            SimpleCatalogRecord? item = _pendingDeleteMaterial;
+            if (_vm is null || item is null || !MaterialDeleteConfirmation.IsEnabled)
+            {
+                return;
+            }
+            MaterialDeleteConfirmation.IsEnabled = false;
+            try
+            {
+                bool saved = await _vm.DeleteCatalogItemAsync("materials", item.Id, item.ReadToken, item.DeleteAction);
+                CompatibilitySaveError.Text = _vm.StatusMessage;
+                CompatibilitySaveError.Visibility = saved ? Visibility.Collapsed : Visibility.Visible;
+                OnMaterialDeleteCancelled(this, EventArgs.Empty);
+            }
+            finally
+            {
+                MaterialDeleteConfirmation.IsEnabled = true;
+            }
+        }
+
+        private void OnMaterialDeleteCancelled(object? sender, EventArgs e)
+        {
+            _pendingDeleteMaterial = null;
+            MaterialDeleteConfirmation.Visibility = Visibility.Collapsed;
+        }
+
+        private async void OnRestoreMaterialClick(object sender, RoutedEventArgs e)
+        {
+            if (_vm is not null && MaterialFromSender(sender) is SimpleCatalogRecord item && !item.Active)
+            {
+                await _vm.ToggleSimpleItemActiveAsync("materials", item);
+            }
+        }
+
+        private async void OnCreateMaterialClick(object sender, RoutedEventArgs e) => await CreateMaterialAsync();
+
+        private async void OnNewMaterialPreviewKeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.Key == Key.Enter)
+            {
+                e.Handled = true;
+                await CreateMaterialAsync();
+            }
+        }
+
+        private async Task CreateMaterialAsync()
+        {
+            if (_vm?.IsManager != true)
+            {
+                return;
+            }
+            if (await _vm.CreateAndSelectMaterialAsync() is not null)
+            {
+                CompatibilitySaveError.Text = _vm.StatusMessage;
+                CompatibilitySaveError.Visibility = Visibility.Visible;
+                NewMaterialNameBox.Focus();
             }
         }
     }

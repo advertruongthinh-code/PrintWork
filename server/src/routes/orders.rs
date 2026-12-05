@@ -382,12 +382,55 @@ pub async fn list_orders(
         }
     };
     let page = state.db.list_orders(&auth.scope, &query)?;
-    let items = page
-        .items
+    Ok(Json(OrderListResponse {
+        items: order_list_items(&state, &auth.scope, page.items),
+        next_cursor: page.next_cursor,
+        alert_events: catchup.as_ref().map(|c| c.events.clone()),
+        alert_cursor: catchup.as_ref().and_then(|c| c.alert_cursor),
+        alert_has_more: catchup.as_ref().map(|c| c.has_more),
+    }))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct OrderStatisticsQuery {
+    from: String,
+    through: String,
+    limit: Option<i64>,
+    cursor: Option<String>,
+}
+
+pub async fn list_order_statistics(
+    State(state): State<AppState>,
+    auth: AuthSession,
+    Query(query): Query<OrderStatisticsQuery>,
+) -> Result<Json<OrderListResponse>, AppError> {
+    auth.require_office()?;
+    let page = state.db.list_order_statistics(
+        &auth.scope,
+        &query.from,
+        &query.through,
+        query.limit,
+        query.cursor,
+    )?;
+    Ok(Json(OrderListResponse {
+        items: order_list_items(&state, &auth.scope, page.items),
+        next_cursor: page.next_cursor,
+        alert_events: None,
+        alert_cursor: None,
+        alert_has_more: None,
+    }))
+}
+
+fn order_list_items(
+    state: &AppState,
+    scope: &ActorScope,
+    orders: Vec<OrderRecord>,
+) -> Vec<OrderListItemResponse> {
+    orders
         .into_iter()
         .map(|mut order| {
-            let file_generation = attach_order_file_metadata(&state, &mut order);
-            strip_order_for_scope(&mut order, &auth.scope);
+            let file_generation = attach_order_file_metadata(state, &mut order);
+            strip_order_for_scope(&mut order, scope);
             let nas_status =
                 state
                     .nas_probe
@@ -398,14 +441,7 @@ pub async fn list_orders(
                 file_generation,
             }
         })
-        .collect();
-    Ok(Json(OrderListResponse {
-        items,
-        next_cursor: page.next_cursor,
-        alert_events: catchup.as_ref().map(|c| c.events.clone()),
-        alert_cursor: catchup.as_ref().and_then(|c| c.alert_cursor),
-        alert_has_more: catchup.as_ref().map(|c| c.has_more),
-    }))
+        .collect()
 }
 
 #[derive(Debug, Serialize)]
@@ -987,6 +1023,46 @@ pub async fn complete_order(
             Err(AppError::new(ErrorCode::OfflineCompleteConflict, message))
         }
     }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EditDoneAtRequest {
+    pub expected_revision: i64,
+    pub done_at: i64,
+    pub reason_text: Option<String>,
+}
+
+pub async fn edit_done_at(
+    State(state): State<AppState>,
+    auth: AuthSession,
+    Path(id): Path<i64>,
+    Json(body): Json<EditDoneAtRequest>,
+) -> Result<Json<OrderDetailResponse>, AppError> {
+    auth.require_office()?;
+    let mut detail = state.db.edit_done_at(
+        id,
+        &auth.scope,
+        &auth.display_name,
+        body.expected_revision,
+        body.done_at,
+        body.reason_text,
+        MutationOrigin::new(auth.id, auth.network_zone),
+    )?;
+    state.events.publish(ServerEvent {
+        event_type: ServerEventType::OrdersChanged,
+        order_id: Some(id),
+        order_ids: None,
+        event_id: detail.events.last().map(|event| event.id),
+        target_username: detail.order.performer_username.clone(),
+        old_performer_username: None,
+        session_id: None,
+        file_version: Some(detail.order.file_version),
+        alert_kind: None,
+        network_zone: Some(auth.network_zone),
+    });
+    strip_detail_for_scope(&mut detail, &auth.scope);
+    Ok(Json(attach_nas_status(&state, detail)))
 }
 
 pub async fn reopen_order(

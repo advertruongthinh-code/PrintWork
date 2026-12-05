@@ -23,6 +23,7 @@ namespace PrintWork.Desktop.Views.Admin
         private LocalConfigStore? _configStore;
         private bool _isHooked;
         private bool _isDisposed;
+        private SimpleCatalogRecord? _pendingDelete;
 
         public SimpleCatalogView()
         {
@@ -102,8 +103,6 @@ namespace PrintWork.Desktop.Views.Admin
             _engine = isMaterial ? _vm.MaterialsFilterEngine : _vm.PostProcessesFilterEngine;
             CatalogGrid.ItemsSource = isMaterial ? _vm.Materials : _vm.PostProcesses;
 
-            // Bind inline row state explicitly because RowContent holds a shared SimpleCatalogView template.
-            BindingOperations.SetBinding(CatalogGrid, InlineCreateBehavior.IsRowOpenProperty, new Binding(nameof(InlineNewSimpleCatalogViewModel.IsOpen)) { Source = _rowVm });
             BindingOperations.SetBinding(NewNameBox, TextBox.TextProperty, new Binding(nameof(InlineNewSimpleCatalogViewModel.Name)) { Source = _rowVm, UpdateSourceTrigger = UpdateSourceTrigger.PropertyChanged });
 
             SyncActionsVisibility();
@@ -115,7 +114,7 @@ namespace PrintWork.Desktop.Views.Admin
                 CatalogGrid,
                 _engine,
                 DesktopLocalizationProvider.Instance,
-                OpenNewRecord);
+                FocusNewRecord);
             _filterController.ViewFiltered += OnViewFiltered;
             _filterController.RefreshView();
 
@@ -130,8 +129,9 @@ namespace PrintWork.Desktop.Views.Admin
                 return;
             }
             _isHooked = false;
-            System.Windows.Data.BindingOperations.ClearBinding(CatalogGrid, Controls.InlineCreateBehavior.IsRowOpenProperty);
-            System.Windows.Data.BindingOperations.ClearBinding(NewNameBox, TextBox.TextProperty);
+            _pendingDelete = null;
+            DeleteConfirmation.Visibility = Visibility.Collapsed;
+            BindingOperations.ClearBinding(NewNameBox, TextBox.TextProperty);
             if (_vm is not null)
             {
                 _vm.PropertyChanged -= OnVmPropertyChanged;
@@ -231,24 +231,24 @@ namespace PrintWork.Desktop.Views.Admin
             }
         }
 
-        private void OnOpenNewRecordClick(object sender, RoutedEventArgs e) => OpenNewRecord();
-
-        private void OpenNewRecord()
+        private void FocusNewRecord()
         {
             if (_vm is null || !_vm.IsManager || _rowVm is null)
             {
                 return;
             }
-            _rowVm.Open();
             Dispatcher.BeginInvoke(new Action(() => NewNameBox.Focus()));
         }
 
         private async void OnSubmitNewRowClick(object sender, RoutedEventArgs e)
+            => await SubmitNewRowAsync();
+
+        private async System.Threading.Tasks.Task SubmitNewRowAsync()
         {
             if (_vm is not null)
             {
                 await _vm.CreateSimpleCatalogInlineAsync(CatalogKind);
-                if (_rowVm?.IsOpen == true)
+                if (_rowVm?.HasValidationError == true)
                 {
                     NewNameBox.Focus();
                 }
@@ -265,14 +265,10 @@ namespace PrintWork.Desktop.Views.Admin
                 e.Handled = true;
                 _rowVm?.CancelAndCollapse();
             }
-            else if (e.Key == Key.Enter && _vm is not null)
+            else if (e.Key == Key.Enter && Keyboard.FocusedElement is TextBox)
             {
                 e.Handled = true;
-                await _vm.CreateSimpleCatalogInlineAsync(CatalogKind);
-                if (_rowVm?.IsOpen == true)
-                {
-                    NewNameBox.Focus();
-                }
+                await SubmitNewRowAsync();
             }
         }
 
@@ -289,18 +285,68 @@ namespace PrintWork.Desktop.Views.Admin
                 Name = item.Name,
                 IsPrinter = false,
             };
+            string expectedToken = item.ReadToken;
             var dlg = new CatalogItemEditDialog(
                 model,
-                edited => _vm.UpdateSimpleCatalogAsync(CatalogKind, edited.Id, edited.Name))
+                async edited =>
+                {
+                    string? error = await _vm.UpdateSimpleCatalogAsync(CatalogKind, edited.Id, edited.Name, expectedToken: expectedToken);
+                    if (error is not null && _vm.IsReloadedCatalogConflict(error))
+                    {
+                        SimpleCatalogRecord? latest = CatalogKind == "materials"
+                            ? _vm.CatalogStore.FindMaterial(item.Id) : _vm.CatalogStore.FindPostProcess(item.Id);
+                        expectedToken = latest?.ReadToken ?? expectedToken;
+                        error += Environment.NewLine + latest?.Name;
+                    }
+                    return error;
+                })
             {
                 Owner = Window.GetWindow(this),
             };
             dlg.ShowDialog();
         }
 
+        private void OnDeleteItemClick(object sender, RoutedEventArgs e)
+        {
+            if (_vm?.IsManager != true || (sender as FrameworkElement)?.DataContext is not SimpleCatalogRecord item)
+            {
+                return;
+            }
+            _pendingDelete = item;
+            DeleteConfirmation.Message = item.Name + Environment.NewLine + DesktopLocalizationProvider.Instance.Get(
+                item.DeleteAction == "hard_deleted" ? "Admin_DeleteHardConfirm" : "Admin_DeleteArchiveConfirm");
+            DeleteConfirmation.Visibility = Visibility.Visible;
+            DeleteConfirmation.FocusPrimaryInput();
+        }
+
+        private async void OnDeleteConfirmed(object? sender, InlineConfirmEventArgs e)
+        {
+            SimpleCatalogRecord? item = _pendingDelete;
+            if (_vm is null || item is null || !DeleteConfirmation.IsEnabled)
+            {
+                return;
+            }
+            DeleteConfirmation.IsEnabled = false;
+            try
+            {
+                await _vm.DeleteCatalogItemAsync(CatalogKind, item.Id, item.ReadToken, item.DeleteAction);
+                OnDeleteCancelled(this, EventArgs.Empty);
+            }
+            finally
+            {
+                DeleteConfirmation.IsEnabled = true;
+            }
+        }
+
+        private void OnDeleteCancelled(object? sender, EventArgs e)
+        {
+            _pendingDelete = null;
+            DeleteConfirmation.Visibility = Visibility.Collapsed;
+        }
+
         private async void OnToggleItemClick(object sender, RoutedEventArgs e)
         {
-            if (_vm is not null && (sender as FrameworkElement)?.DataContext is SimpleCatalogRecord item)
+            if (_vm is not null && (sender as FrameworkElement)?.DataContext is SimpleCatalogRecord item && !item.Active)
             {
                 await _vm.ToggleSimpleItemActiveAsync(CatalogKind, item);
             }

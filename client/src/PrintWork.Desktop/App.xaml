@@ -8,6 +8,7 @@
             <ResourceDictionary.MergedDictionaries>
                 <ResourceDictionary Source="/PrintWork.Desktop;component/Themes/Light.xaml" />
                 <ResourceDictionary Source="/PrintWork.Desktop;component/Themes/BaseStyles.xaml" />
+                <ResourceDictionary Source="/PrintWork.Desktop;component/Themes/OrderBoardResources.xaml" />
             </ResourceDictionary.MergedDictionaries>
             <BooleanToVisibilityConverter x:Key="BoolToVis" />
             <views:InverseBoolConverter x:Key="InvBool" />

@@ -1,12 +1,13 @@
 //! Admin catalogs, printer-material matrix, retention settings, and session revocation routes.
 
 use axum::Json;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use serde::{Deserialize, Serialize};
 
 use crate::db::SessionRecord;
+use crate::db::catalogs::{CatalogDeleteAction, CatalogUpdate};
 use crate::domain::{NasState, NetworkZone};
 use crate::error::{AppError, ErrorCode};
 use crate::events::{ServerEvent, ServerEventType};
@@ -38,20 +39,9 @@ pub async fn list_catalog(
     _auth: AuthSession,
     Path(kind): Path<String>,
 ) -> Result<Response, AppError> {
-    match CatalogKind::parse(&kind)? {
-        CatalogKind::Printers => {
-            let items = state.db.list_printers()?;
-            Ok(Json(serde_json::json!({ "items": items })).into_response())
-        }
-        CatalogKind::Materials => {
-            let items = state.db.list_materials()?;
-            Ok(Json(serde_json::json!({ "items": items })).into_response())
-        }
-        CatalogKind::PostProcesses => {
-            let items = state.db.list_post_processes()?;
-            Ok(Json(serde_json::json!({ "items": items })).into_response())
-        }
-    }
+    CatalogKind::parse(&kind)?;
+    let items = state.db.catalog_items_snapshot(&kind)?;
+    Ok(Json(serde_json::json!({ "items": items })).into_response())
 }
 
 #[derive(Debug, Deserialize)]
@@ -89,7 +79,11 @@ pub async fn create_catalog_item(
                 auth.network_zone,
             )?;
             publish_catalog_updated(&state);
-            Ok((StatusCode::CREATED, Json(item)).into_response())
+            Ok((
+                StatusCode::CREATED,
+                Json(state.db.catalog_item_snapshot(&kind, item.id)?),
+            )
+                .into_response())
         }
         CatalogKind::Materials => {
             let item = state.db.create_material(
@@ -100,7 +94,11 @@ pub async fn create_catalog_item(
                 auth.network_zone,
             )?;
             publish_catalog_updated(&state);
-            Ok((StatusCode::CREATED, Json(item)).into_response())
+            Ok((
+                StatusCode::CREATED,
+                Json(state.db.catalog_item_snapshot(&kind, item.id)?),
+            )
+                .into_response())
         }
         CatalogKind::PostProcesses => {
             let item = state.db.create_post_process(
@@ -111,17 +109,29 @@ pub async fn create_catalog_item(
                 auth.network_zone,
             )?;
             publish_catalog_updated(&state);
-            Ok((StatusCode::CREATED, Json(item)).into_response())
+            Ok((
+                StatusCode::CREATED,
+                Json(state.db.catalog_item_snapshot(&kind, item.id)?),
+            )
+                .into_response())
         }
     }
 }
 
 #[derive(Debug, Deserialize)]
 pub struct UpdateCatalogPayload {
-    pub name: Option<String>,
-    pub max_width_mm: Option<u32>,
-    pub active: Option<bool>,
-    pub sort_order: Option<i64>,
+    #[serde(flatten)]
+    pub update: CatalogUpdate,
+    pub expected_token: Option<String>,
+}
+
+fn require_catalog_token(token: Option<&str>) -> Result<&str, AppError> {
+    token.filter(|value| !value.is_empty()).ok_or_else(|| {
+        AppError::new(
+            ErrorCode::RevisionConflict,
+            "catalog read token is required; reload before writing",
+        )
+    })
 }
 
 pub async fn update_catalog_item(
@@ -131,62 +141,56 @@ pub async fn update_catalog_item(
     Json(body): Json<UpdateCatalogPayload>,
 ) -> Result<Response, AppError> {
     auth.require_manager()?;
-    match CatalogKind::parse(&kind)? {
-        CatalogKind::Printers => {
-            let item = state.db.update_printer(
-                id,
-                body.name.as_deref(),
-                body.max_width_mm,
-                body.active,
-                body.sort_order,
-                &auth.username,
-                auth.id,
-                auth.network_zone,
-            )?;
-            publish_catalog_updated(&state);
-            Ok(Json(item).into_response())
-        }
-        CatalogKind::Materials => {
-            let item = state.db.update_material(
-                id,
-                body.name.as_deref(),
-                body.active,
-                body.sort_order,
-                &auth.username,
-                auth.id,
-                auth.network_zone,
-            )?;
-            publish_catalog_updated(&state);
-            Ok(Json(item).into_response())
-        }
-        CatalogKind::PostProcesses => {
-            let item = state.db.update_post_process(
-                id,
-                body.name.as_deref(),
-                body.active,
-                body.sort_order,
-                &auth.username,
-                auth.id,
-                auth.network_zone,
-            )?;
-            publish_catalog_updated(&state);
-            Ok(Json(item).into_response())
-        }
+    CatalogKind::parse(&kind)?;
+    let expected = require_catalog_token(body.expected_token.as_deref())?;
+    let (item, changed) = state.db.update_catalog_checked(
+        &kind,
+        id,
+        expected,
+        &body.update,
+        &auth.username,
+        auth.id,
+        auth.network_zone,
+    )?;
+    if changed {
+        publish_catalog_updated(&state);
     }
+    Ok(Json(item).into_response())
+}
+
+#[derive(Debug, Deserialize)]
+pub struct DeleteCatalogQuery {
+    pub expected_token: Option<String>,
+    pub expected_action: Option<CatalogDeleteAction>,
 }
 
 pub async fn delete_catalog_item(
     State(state): State<AppState>,
     auth: AuthSession,
     Path((kind, id)): Path<(String, i64)>,
+    Query(query): Query<DeleteCatalogQuery>,
 ) -> Result<Response, AppError> {
     auth.require_manager()?;
     CatalogKind::parse(&kind)?;
-    let result =
-        state
-            .db
-            .delete_catalog_item(&kind, id, &auth.username, auth.id, auth.network_zone)?;
-    publish_catalog_updated(&state);
+    let expected = require_catalog_token(query.expected_token.as_deref())?;
+    let action = query.expected_action.ok_or_else(|| {
+        AppError::new(
+            ErrorCode::RevisionConflict,
+            "confirmed delete action is required",
+        )
+    })?;
+    let (result, changed) = state.db.delete_catalog_checked(
+        &kind,
+        id,
+        expected,
+        action,
+        &auth.username,
+        auth.id,
+        auth.network_zone,
+    )?;
+    if changed {
+        publish_catalog_updated(&state);
+    }
     Ok(Json(result).into_response())
 }
 
@@ -205,18 +209,18 @@ fn publish_catalog_updated(state: &AppState) {
     });
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Deserialize)]
 pub struct PrinterMaterialsPayload {
     pub material_ids: Vec<i64>,
+    pub expected_token: Option<String>,
 }
 
 pub async fn get_printer_materials(
     State(state): State<AppState>,
     _auth: AuthSession,
     Path(printer_id): Path<i64>,
-) -> Result<Json<PrinterMaterialsPayload>, AppError> {
-    let material_ids = state.db.get_printer_materials(printer_id)?;
-    Ok(Json(PrinterMaterialsPayload { material_ids }))
+) -> Result<Json<serde_json::Value>, AppError> {
+    Ok(Json(state.db.printer_materials_snapshot(printer_id)?))
 }
 
 pub async fn put_printer_materials(
@@ -224,16 +228,21 @@ pub async fn put_printer_materials(
     auth: AuthSession,
     Path(printer_id): Path<i64>,
     Json(body): Json<PrinterMaterialsPayload>,
-) -> Result<Json<PrinterMaterialsPayload>, AppError> {
+) -> Result<Json<serde_json::Value>, AppError> {
     auth.require_manager()?;
-    let material_ids = state.db.set_printer_materials(
+    let expected = require_catalog_token(body.expected_token.as_deref())?;
+    let (snapshot, changed) = state.db.set_printer_materials_checked(
         printer_id,
         &body.material_ids,
+        expected,
         &auth.username,
         auth.id,
         auth.network_zone,
     )?;
-    Ok(Json(PrinterMaterialsPayload { material_ids }))
+    if changed {
+        publish_catalog_updated(&state);
+    }
+    Ok(Json(snapshot))
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -421,4 +430,19 @@ pub async fn get_diagnostics(
         nas_state,
         nas_last_probe_ms,
     }))
+}
+
+#[cfg(test)]
+mod catalog_token_tests {
+    use super::*;
+
+    #[test]
+    fn legacy_requests_cannot_bypass_read_tokens() {
+        assert!(require_catalog_token(None).is_err());
+        assert!(require_catalog_token(Some("")).is_err());
+        assert_eq!(
+            require_catalog_token(Some("read-token")).ok(),
+            Some("read-token")
+        );
+    }
 }

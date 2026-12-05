@@ -103,12 +103,13 @@ namespace PrintWork.Desktop.Controls
             {
                 return;
             }
+            double expandedWidth = (double)FindResource("OrderBoardColumnMinWidth");
             double minWidth = 0;
             for (int i = 0; i < Lanes.Count; i++)
             {
                 bool collapsed = Lanes[i].IsCollapsed;
                 ColumnDefinition column = Board.ColumnDefinitions[i];
-                column.MinWidth = collapsed ? 38 : 240;
+                column.MinWidth = collapsed ? 38 : expandedWidth;
                 column.Width = collapsed ? new GridLength(38) : new GridLength(1, GridUnitType.Star);
                 minWidth += column.MinWidth;
             }

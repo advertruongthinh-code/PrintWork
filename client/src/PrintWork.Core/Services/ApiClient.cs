@@ -587,6 +587,16 @@ namespace PrintWork.Core.Services
         public Task<OrderDetailResponse> GetOrderDetailAsync(long orderId, CancellationToken ct = default)
             => SendAsync<OrderDetailResponse>(HttpMethod.Get, $"/api/orders/{orderId}", null, includeAuth: true, ct);
 
+        public Task<OrderListResponse> ListOrderStatisticsAsync(DateTime from, DateTime through, string? cursor, CancellationToken ct = default)
+        {
+            string url = FormattableString.Invariant($"/api/order-statistics?from={from:yyyy-MM-dd}&through={through:yyyy-MM-dd}&limit=200");
+            if (!string.IsNullOrEmpty(cursor))
+            {
+                url += "&cursor=" + Uri.EscapeDataString(cursor!);
+            }
+            return SendAsync<OrderListResponse>(HttpMethod.Get, url, null, includeAuth: true, ct);
+        }
+
         public Task<BatchDraftResponse> CreateBatchDraftAsync(BatchDraftRequest request, CancellationToken ct = default)
             => SendAsync<BatchDraftResponse>(HttpMethod.Post, "/api/orders/batch-draft", request, includeAuth: true, ct);
 
@@ -598,6 +608,15 @@ namespace PrintWork.Core.Services
 
         public Task<OrderDetailResponse> PatchOrderAsync(long orderId, OrderPatchRequest request, CancellationToken ct = default)
             => SendAsync<OrderDetailResponse>(PatchMethod, $"/api/orders/{orderId}", request, includeAuth: true, ct);
+
+        public Task<OrderDetailResponse> EditDoneAtAsync(
+            long orderId, long expectedRevision, long doneAtMs, string? reasonText, CancellationToken ct = default)
+            => SendAsync<OrderDetailResponse>(
+                PatchMethod,
+                $"/api/orders/{orderId}/done-at",
+                new { expected_revision = expectedRevision, done_at = doneAtMs, reason_text = reasonText },
+                includeAuth: true,
+                ct);
 
         public Task<OrderDetailResponse> PublishOrderAsync(long orderId, long expectedRevision, CancellationToken ct = default)
             => SendAsync<OrderDetailResponse>(
@@ -752,8 +771,10 @@ namespace PrintWork.Core.Services
         public Task<SimpleCatalogRecord> UpdateSimpleCatalogAsync(string kind, long id, UpdateCatalogPayload payload, CancellationToken ct = default)
             => SendAsync<SimpleCatalogRecord>(PatchMethod, $"/api/catalogs/{kind}/{id}", payload, includeAuth: true, ct);
 
-        public Task<CatalogDeleteResult> DeleteCatalogItemAsync(string kind, long id, CancellationToken ct = default)
-            => SendAsync<CatalogDeleteResult>(HttpMethod.Delete, CatalogItemPath(kind, id), null, includeAuth: true, ct);
+        public Task<CatalogDeleteResult> DeleteCatalogItemAsync(string kind, long id, string expectedToken, string expectedAction, CancellationToken ct = default)
+            => SendAsync<CatalogDeleteResult>(HttpMethod.Delete,
+                $"{CatalogItemPath(kind, id)}?expected_token={Uri.EscapeDataString(expectedToken)}&expected_action={Uri.EscapeDataString(expectedAction)}",
+                null, includeAuth: true, ct);
 
         public Task RestoreCatalogItemAsync(string kind, long id, CancellationToken ct = default)
             => SendAsync<JsonElement>(PatchMethod, CatalogItemPath(kind, id), new UpdateCatalogPayload { Active = true }, includeAuth: true, ct);
@@ -764,7 +785,15 @@ namespace PrintWork.Core.Services
                 : throw new ArgumentException("Unsupported catalog kind.", nameof(kind));
 
         public async Task<List<long>> GetPrinterMaterialsAsync(long printerId, CancellationToken ct = default)
-            => (await SendAsync<PrinterMaterialsPayload>(HttpMethod.Get, $"/api/catalogs/printers/{printerId}/materials", null, includeAuth: true, ct)).MaterialIds;
+            => (await GetPrinterMaterialsSnapshotAsync(printerId, ct)).MaterialIds;
+
+        public Task<PrinterMaterialsPayload> GetPrinterMaterialsSnapshotAsync(long printerId, CancellationToken ct = default)
+            => SendAsync<PrinterMaterialsPayload>(HttpMethod.Get, $"/api/catalogs/printers/{printerId}/materials", null, includeAuth: true, ct);
+
+        public Task<PrinterMaterialsPayload> PutPrinterMaterialsSnapshotAsync(long printerId, List<long> materialIds, string expectedToken, CancellationToken ct = default)
+            => SendAsync<PrinterMaterialsPayload>(HttpMethod.Put,
+                $"/api/catalogs/printers/{printerId}/materials",
+                new PrinterMaterialsPayload { MaterialIds = materialIds, ExpectedToken = expectedToken }, includeAuth: true, ct);
 
         public async Task<List<long>> PutPrinterMaterialsAsync(long printerId, List<long> materialIds, CancellationToken ct = default)
             => (await SendAsync<PrinterMaterialsPayload>(

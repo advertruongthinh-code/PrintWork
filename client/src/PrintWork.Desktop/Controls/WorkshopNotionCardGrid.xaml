@@ -162,15 +162,14 @@
                                 <iconPacks:PackIconLucide Kind="Pin" Width="12" Height="12"
                                       Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
                             </Button>
-                            <TextBlock DockPanel.Dock="Right" Text="{Binding Area}" FontSize="11.5" FontWeight="Bold"
-                                       VerticalAlignment="Center" Margin="5,0,0,0" Typography.NumeralAlignment="Tabular" />
+                            <TextBlock DockPanel.Dock="Right" Text="{Binding Area}" Style="{StaticResource OrderBoardCardMetric}"
+                                       FontWeight="Bold" Margin="5,0,0,0" />
                             <iconPacks:PackIconLucide DockPanel.Dock="Left" Kind="TriangleAlert" Width="12" Height="12"
                                                    Margin="0,0,4,0" VerticalAlignment="Center"
                                                    Visibility="{Binding IsWaitingForFile, Converter={StaticResource BoolToVis}}"
                                                    ToolTip="{res:Loc Key=Kanban_FileWarning}" Foreground="{DynamicResource StatusSyncInkBrush}" />
                             <TextBlock Text="{Binding DueText, TargetNullValue={res:Loc Key=Kanban_NoDue}}"
-                                       FontSize="11.5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"
-                                       Typography.NumeralAlignment="Tabular" VerticalAlignment="Center" />
+                                       Style="{StaticResource OrderBoardCardMetric}" />
                         </DockPanel>
                     </Border>
                     <StackPanel Margin="10,8,10,10">
@@ -199,8 +198,7 @@
                                               Margin="6,0,0,0" VerticalAlignment="Center" Foreground="{DynamicResource InkMutedBrush}"
                                               Visibility="{Binding HasNote, Converter={StaticResource BoolToVis}}"
                                               ToolTip="{res:Loc Key=Kanban_HasNote}" />
-                            <TextBlock Text="{Binding Order.CustomerName}" FontSize="12" TextTrimming="CharacterEllipsis"
-                                       Foreground="{DynamicResource InkMutedBrush}" />
+                            <TextBlock Text="{Binding Order.CustomerName}" Style="{StaticResource OrderBoardCardCustomer}" />
                         </DockPanel>
                         <ContentControl Style="{StaticResource StatusBadgeStyle}" Tag="{Binding Order.StatusTone}"
                                         Content="{Binding Order.StatusText}" HorizontalAlignment="Left" Margin="0,6,0,0"
@@ -263,10 +261,7 @@
                             </DockPanel>
                         </Border>
                         <ListBox Name="KanbanLaneList" ItemsSource="{Binding Entries}" SelectionMode="Extended"
-                                 Background="Transparent" BorderThickness="0" Padding="8,8,8,0"
-                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                                 ScrollViewer.VerticalScrollBarVisibility="Auto" ScrollViewer.CanContentScroll="True"
-                                 VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
+                                 Style="{StaticResource OrderBoardColumnList}" Padding="8,8,8,0"
                                  SelectionChanged="OnLaneSelectionChanged" PreviewMouseLeftButtonDown="OnLaneMouseDown"
                                  PreviewMouseLeftButtonUp="OnLaneMouseUp"
                                  PreviewMouseMove="OnLaneMouseMove" PreviewKeyDown="OnLaneKeyDown">
@@ -313,7 +308,7 @@
         </DataTemplate>
     </UserControl.Resources>
 
-    <ScrollViewer x:Name="BoardScroll" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled"
+    <ScrollViewer x:Name="BoardScroll" Style="{StaticResource OrderBoardScroll}"
                   SizeChanged="OnBoardSizeChanged">
         <Grid x:Name="Board" HorizontalAlignment="Left">
             <Grid.ColumnDefinitions>

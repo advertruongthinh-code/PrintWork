@@ -16,6 +16,16 @@ namespace PrintWork.Core.Services
         private IReadOnlyDictionary<long, IReadOnlyList<long>> _printerMaterials =
             new Dictionary<long, IReadOnlyList<long>>();
 
+        private IReadOnlyDictionary<long, string> _printerMaterialTokens = new Dictionary<long, string>();
+
+        public string GetPrinterMaterialsReadToken(long printerId)
+        {
+            lock (_sync)
+            {
+                return _printerMaterialTokens.TryGetValue(printerId, out string? token) ? token : string.Empty;
+            }
+        }
+
         public event EventHandler? CatalogsChanged;
 
         public IReadOnlyList<PrinterRecord> Printers
@@ -76,27 +86,41 @@ namespace PrintWork.Core.Services
                 .ThenBy(pp => pp.Id)
                 .ToList();
 
-            Task<KeyValuePair<long, IReadOnlyList<long>>>[] matrixTasks = printers
+            Task<KeyValuePair<long, PrinterMaterialsPayload>>[] matrixTasks = printers
                 .Select(async p =>
                 {
-                    List<long> ids = await apiClient.GetPrinterMaterialsAsync(p.Id, ct);
-                    return new KeyValuePair<long, IReadOnlyList<long>>(p.Id, ids.Distinct().ToArray());
+                    PrinterMaterialsPayload snapshot = await apiClient.GetPrinterMaterialsSnapshotAsync(p.Id, ct);
+                    return new KeyValuePair<long, PrinterMaterialsPayload>(p.Id, snapshot);
                 })
                 .ToArray();
-            KeyValuePair<long, IReadOnlyList<long>>[] matrixPairs = await Task.WhenAll(matrixTasks);
+            KeyValuePair<long, PrinterMaterialsPayload>[] matrixPairs = await Task.WhenAll(matrixTasks);
 
             var nextMatrix = new Dictionary<long, IReadOnlyList<long>>(matrixPairs.Length);
-            foreach (KeyValuePair<long, IReadOnlyList<long>> pair in matrixPairs)
+            var nextTokens = new Dictionary<long, string>(matrixPairs.Length);
+            foreach (KeyValuePair<long, PrinterMaterialsPayload> pair in matrixPairs)
             {
-                nextMatrix[pair.Key] = pair.Value;
+                nextMatrix[pair.Key] = pair.Value.MaterialIds.Distinct().ToArray();
+                nextTokens[pair.Key] = pair.Value.ReadToken;
             }
 
             lock (_sync)
             {
+                var previousPrinters = _printers.ToDictionary(printer => printer.Id);
+                for (int i = 0; i < printers.Count; i++)
+                {
+                    PrinterRecord current = printers[i];
+                    if (!string.IsNullOrEmpty(current.ReadToken) &&
+                        previousPrinters.TryGetValue(current.Id, out PrinterRecord? previous) &&
+                        previous.ReadToken == current.ReadToken)
+                    {
+                        printers[i] = previous;
+                    }
+                }
                 _printers = printers.AsReadOnly();
                 _materials = materials.AsReadOnly();
                 _postProcesses = postProcesses.AsReadOnly();
                 _printerMaterials = nextMatrix;
+                _printerMaterialTokens = nextTokens;
             }
 
             CatalogsChanged?.Invoke(this, EventArgs.Empty);
@@ -123,6 +147,7 @@ namespace PrintWork.Core.Services
                 _materials = mList;
                 _postProcesses = ppList;
                 _printerMaterials = matrix;
+                _printerMaterialTokens = new Dictionary<long, string>();
             }
 
             CatalogsChanged?.Invoke(this, EventArgs.Empty);
@@ -175,7 +200,7 @@ namespace PrintWork.Core.Services
             CatalogsChanged?.Invoke(this, EventArgs.Empty);
         }
 
-        public void SetPrinterMaterials(long printerId, IEnumerable<long> materialIds)
+        public void SetPrinterMaterials(long printerId, IEnumerable<long> materialIds, string readToken = "")
         {
             long[] distinct = materialIds?.Distinct().ToArray() ?? Array.Empty<long>();
             lock (_sync)
@@ -187,6 +212,9 @@ namespace PrintWork.Core.Services
                 }
                 next[printerId] = distinct;
                 _printerMaterials = next;
+                var tokens = _printerMaterialTokens.ToDictionary(pair => pair.Key, pair => pair.Value);
+                tokens[printerId] = readToken;
+                _printerMaterialTokens = tokens;
             }
 
             CatalogsChanged?.Invoke(this, EventArgs.Empty);

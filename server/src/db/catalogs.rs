@@ -4,6 +4,8 @@ use std::collections::HashSet;
 
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 
 use crate::domain::{Mm, NetworkZone, now_ms};
 use crate::error::{AppError, ErrorCode};
@@ -207,61 +209,16 @@ impl Db {
     ) -> Result<PrinterRecord, AppError> {
         let mut conn = self.lock()?;
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let existing: Option<PrinterRecord> = tx
-            .query_row(
-                "SELECT id, code, name, max_width_mm, active, sort_order, created_at FROM printers WHERE id = ?1",
-                params![id],
-                map_printer_row,
-            )
-            .optional()?;
-        let Some(cur) = existing else {
-            return Err(AppError::new(
-                ErrorCode::CatalogItemNotFound,
-                "printer not found",
-            ));
-        };
-        let next_name = match name {
-            Some(n) => {
-                let t = n.trim();
-                if t.is_empty() {
-                    return Err(AppError::validation("printer name cannot be empty"));
-                }
-                t.to_string()
-            }
-            None => cur.name.clone(),
-        };
-        let next_w = match max_width_mm {
-            Some(w) => Mm::printer_max_width(w)?.get() as i64,
-            None => cur.max_width_mm,
-        };
-        let next_active = active.unwrap_or(cur.active);
-        let next_sort = sort_order.unwrap_or(cur.sort_order);
-        if next_name == cur.name
-            && next_w == cur.max_width_mm
-            && next_active == cur.active
-            && next_sort == cur.sort_order
-        {
-            return Ok(cur);
-        }
-        tx.execute(
-            "UPDATE printers SET name = ?1, max_width_mm = ?2, active = ?3, sort_order = ?4 WHERE id = ?5",
-            params![next_name, next_w, i64::from(next_active), next_sort, id],
-        )?;
-        insert_admin_audit_log(
+        let record = update_printer_tx(
             &tx,
+            id,
+            name,
+            max_width_mm,
+            active,
+            sort_order,
             actor_username,
-            "update_catalog",
-            "printer",
-            &id.to_string(),
+            actor_session_id,
             zone,
-            None,
-            now_ms(),
-        )?;
-        touch_session_network_zone_tx(&tx, actor_session_id, zone)?;
-        let record = tx.query_row(
-            "SELECT id, code, name, max_width_mm, active, sort_order, created_at FROM printers WHERE id = ?1",
-            params![id],
-            map_printer_row,
         )?;
         tx.commit()?;
         Ok(record)
@@ -417,60 +374,16 @@ impl Db {
     ) -> Result<Vec<i64>, AppError> {
         let mut conn = self.lock()?;
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        ensure_printer_exists(&tx, printer_id)?;
-        let unique: HashSet<i64> = material_ids.iter().copied().collect();
-        let mut sorted: Vec<i64> = unique.into_iter().collect();
-        sorted.sort_unstable();
-
-        let existing: Vec<i64> = {
-            let mut stmt = tx.prepare(
-                "SELECT material_id FROM printer_materials WHERE printer_id = ?1 ORDER BY material_id ASC",
-            )?;
-            stmt.query_map(params![printer_id], |row| row.get(0))?
-                .collect::<Result<Vec<i64>, _>>()?
-        };
-        if existing == sorted {
-            return Ok(sorted);
-        }
-
-        for mat_id in &sorted {
-            let exists: Option<i64> = tx
-                .query_row(
-                    "SELECT id FROM materials WHERE id = ?1",
-                    params![mat_id],
-                    |row| row.get(0),
-                )
-                .optional()?;
-            if exists.is_none() {
-                return Err(AppError::new(
-                    ErrorCode::CatalogItemNotFound,
-                    format!("material {mat_id} not found"),
-                ));
-            }
-        }
-        tx.execute(
-            "DELETE FROM printer_materials WHERE printer_id = ?1",
-            params![printer_id],
-        )?;
-        for mat_id in &sorted {
-            tx.execute(
-                "INSERT INTO printer_materials (printer_id, material_id) VALUES (?1, ?2)",
-                params![printer_id, mat_id],
-            )?;
-        }
-        insert_admin_audit_log(
+        let result = set_printer_materials_tx(
             &tx,
+            printer_id,
+            material_ids,
             actor_username,
-            "update_printer_materials",
-            "printer",
-            &printer_id.to_string(),
+            actor_session_id,
             zone,
-            Some(sorted.len() as i64),
-            now_ms(),
         )?;
-        touch_session_network_zone_tx(&tx, actor_session_id, zone)?;
         tx.commit()?;
-        Ok(sorted)
+        Ok(result)
     }
 }
 
@@ -608,78 +521,11 @@ impl Db {
         actor_session_id: i64,
         zone: NetworkZone,
     ) -> Result<CatalogDeleteResult, AppError> {
-        let (table, target_type, ref_sql) = match kind {
-            "printers" => (
-                "printers",
-                "printer",
-                "SELECT (SELECT COUNT(*) FROM orders WHERE printer_id = ?1)
-                      + (SELECT COUNT(*) FROM printer_materials WHERE printer_id = ?1)",
-            ),
-            "materials" => (
-                "materials",
-                "material",
-                "SELECT (SELECT COUNT(*) FROM orders WHERE material_id = ?1)
-                      + (SELECT COUNT(*) FROM printer_materials WHERE material_id = ?1)",
-            ),
-            "post-processes" => (
-                "post_processes",
-                "post_process",
-                "SELECT COUNT(*) FROM order_post_processes WHERE post_process_id = ?1",
-            ),
-            _ => {
-                return Err(AppError::new(
-                    ErrorCode::CatalogItemNotFound,
-                    format!("unknown catalog kind: {kind}"),
-                ));
-            }
-        };
-
         let mut conn = self.lock()?;
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let exists_sql = format!("SELECT active FROM {table} WHERE id = ?1");
-        let existing_active: Option<i64> = tx
-            .query_row(&exists_sql, params![id], |row| row.get(0))
-            .optional()?;
-        let Some(active_flag) = existing_active else {
-            return Err(AppError::new(
-                ErrorCode::CatalogItemNotFound,
-                "catalog item not found",
-            ));
-        };
-
-        let ref_count: i64 = tx.query_row(ref_sql, params![id], |row| row.get(0))?;
-        let action = if ref_count == 0 {
-            let del_sql = format!("DELETE FROM {table} WHERE id = ?1");
-            tx.execute(&del_sql, params![id])?;
-            CatalogDeleteAction::HardDeleted
-        } else if active_flag == 0 {
-            return Ok(CatalogDeleteResult {
-                action: CatalogDeleteAction::Archived,
-                id,
-            });
-        } else {
-            let arch_sql = format!("UPDATE {table} SET active = 0 WHERE id = ?1");
-            tx.execute(&arch_sql, params![id])?;
-            CatalogDeleteAction::Archived
-        };
-
-        let audit_action = match action {
-            CatalogDeleteAction::HardDeleted => "hard_delete_catalog",
-            CatalogDeleteAction::Archived => "archive_catalog",
-        };
-        insert_admin_audit_log(
-            &tx,
-            actor_username,
-            audit_action,
-            target_type,
-            &id.to_string(),
-            zone,
-            None,
-            now_ms(),
-        )?;
-        touch_session_network_zone_tx(&tx, actor_session_id, zone)?;
+        let result = delete_catalog_item_tx(&tx, kind, id, actor_username, actor_session_id, zone)?;
         tx.commit()?;
-        Ok(CatalogDeleteResult { action, id })
+        Ok(result)
     }
 }
 
@@ -703,4 +549,805 @@ fn map_simple_catalog_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<SimpleCat
         sort_order: row.get(3)?,
         created_at: row.get(4)?,
     })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn update_printer_tx(
+    tx: &rusqlite::Transaction<'_>,
+    id: i64,
+    name: Option<&str>,
+    max_width_mm: Option<u32>,
+    active: Option<bool>,
+    sort_order: Option<i64>,
+    actor_username: &str,
+    actor_session_id: i64,
+    zone: NetworkZone,
+) -> Result<PrinterRecord, AppError> {
+    let existing: Option<PrinterRecord> = tx
+            .query_row(
+                "SELECT id, code, name, max_width_mm, active, sort_order, created_at FROM printers WHERE id = ?1",
+                params![id],
+                map_printer_row,
+            )
+            .optional()?;
+    let Some(cur) = existing else {
+        return Err(AppError::new(
+            ErrorCode::CatalogItemNotFound,
+            "printer not found",
+        ));
+    };
+    let next_name = match name {
+        Some(n) => {
+            let t = n.trim();
+            if t.is_empty() {
+                return Err(AppError::validation("printer name cannot be empty"));
+            }
+            t.to_string()
+        }
+        None => cur.name.clone(),
+    };
+    let next_w = match max_width_mm {
+        Some(w) => Mm::printer_max_width(w)?.get() as i64,
+        None => cur.max_width_mm,
+    };
+    let next_active = active.unwrap_or(cur.active);
+    let next_sort = sort_order.unwrap_or(cur.sort_order);
+    if next_name == cur.name
+        && next_w == cur.max_width_mm
+        && next_active == cur.active
+        && next_sort == cur.sort_order
+    {
+        return Ok(cur);
+    }
+    tx.execute(
+            "UPDATE printers SET name = ?1, max_width_mm = ?2, active = ?3, sort_order = ?4 WHERE id = ?5",
+            params![next_name, next_w, i64::from(next_active), next_sort, id],
+        )?;
+    insert_admin_audit_log(
+        tx,
+        actor_username,
+        "update_catalog",
+        "printer",
+        &id.to_string(),
+        zone,
+        None,
+        now_ms(),
+    )?;
+    touch_session_network_zone_tx(tx, actor_session_id, zone)?;
+    let record = tx.query_row(
+            "SELECT id, code, name, max_width_mm, active, sort_order, created_at FROM printers WHERE id = ?1",
+            params![id],
+            map_printer_row,
+        )?;
+    Ok(record)
+}
+
+fn set_printer_materials_tx(
+    tx: &rusqlite::Transaction<'_>,
+    printer_id: i64,
+    material_ids: &[i64],
+    actor_username: &str,
+    actor_session_id: i64,
+    zone: NetworkZone,
+) -> Result<Vec<i64>, AppError> {
+    ensure_printer_exists(tx, printer_id)?;
+    let unique: HashSet<i64> = material_ids.iter().copied().collect();
+    let mut sorted: Vec<i64> = unique.into_iter().collect();
+    sorted.sort_unstable();
+
+    let existing: Vec<i64> = {
+        let mut stmt = tx.prepare(
+                "SELECT material_id FROM printer_materials WHERE printer_id = ?1 ORDER BY material_id ASC",
+            )?;
+        stmt.query_map(params![printer_id], |row| row.get(0))?
+            .collect::<Result<Vec<i64>, _>>()?
+    };
+    if existing == sorted {
+        return Ok(sorted);
+    }
+
+    let printer_active: bool = tx.query_row(
+        "SELECT active FROM printers WHERE id = ?1",
+        params![printer_id],
+        |row| row.get(0),
+    )?;
+    for mat_id in sorted.iter().filter(|id| !existing.contains(id)) {
+        if !printer_active {
+            return Err(AppError::validation(
+                "cannot add links to an archived printer",
+            ));
+        }
+        let exists: Option<bool> = tx
+            .query_row(
+                "SELECT active FROM materials WHERE id = ?1",
+                params![mat_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if exists == Some(false) {
+            return Err(AppError::validation("cannot add an archived material"));
+        }
+        if exists.is_none() {
+            return Err(AppError::new(
+                ErrorCode::CatalogItemNotFound,
+                format!("material {mat_id} not found"),
+            ));
+        }
+    }
+    tx.execute(
+        "DELETE FROM printer_materials WHERE printer_id = ?1",
+        params![printer_id],
+    )?;
+    for mat_id in &sorted {
+        tx.execute(
+            "INSERT INTO printer_materials (printer_id, material_id) VALUES (?1, ?2)",
+            params![printer_id, mat_id],
+        )?;
+    }
+    insert_admin_audit_log(
+        tx,
+        actor_username,
+        "update_printer_materials",
+        "printer",
+        &printer_id.to_string(),
+        zone,
+        Some(sorted.len() as i64),
+        now_ms(),
+    )?;
+    touch_session_network_zone_tx(tx, actor_session_id, zone)?;
+    Ok(sorted)
+}
+
+fn delete_catalog_item_tx(
+    tx: &rusqlite::Transaction<'_>,
+    kind: &str,
+    id: i64,
+    actor_username: &str,
+    actor_session_id: i64,
+    zone: NetworkZone,
+) -> Result<CatalogDeleteResult, AppError> {
+    let (table, target_type, ref_sql) = match kind {
+        "printers" => (
+            "printers",
+            "printer",
+            "SELECT (SELECT COUNT(*) FROM orders WHERE printer_id = ?1)
+                      + (SELECT COUNT(*) FROM printer_materials WHERE printer_id = ?1)",
+        ),
+        "materials" => (
+            "materials",
+            "material",
+            "SELECT (SELECT COUNT(*) FROM orders WHERE material_id = ?1)
+                      + (SELECT COUNT(*) FROM printer_materials WHERE material_id = ?1)",
+        ),
+        "post-processes" => (
+            "post_processes",
+            "post_process",
+            "SELECT COUNT(*) FROM order_post_processes WHERE post_process_id = ?1",
+        ),
+        _ => {
+            return Err(AppError::new(
+                ErrorCode::CatalogItemNotFound,
+                format!("unknown catalog kind: {kind}"),
+            ));
+        }
+    };
+
+    let exists_sql = format!("SELECT active FROM {table} WHERE id = ?1");
+    let existing_active: Option<i64> = tx
+        .query_row(&exists_sql, params![id], |row| row.get(0))
+        .optional()?;
+    let Some(active_flag) = existing_active else {
+        return Err(AppError::new(
+            ErrorCode::CatalogItemNotFound,
+            "catalog item not found",
+        ));
+    };
+
+    let ref_count: i64 = tx.query_row(ref_sql, params![id], |row| row.get(0))?;
+    let action = if ref_count == 0 {
+        let del_sql = format!("DELETE FROM {table} WHERE id = ?1");
+        tx.execute(&del_sql, params![id])?;
+        CatalogDeleteAction::HardDeleted
+    } else if active_flag == 0 {
+        return Ok(CatalogDeleteResult {
+            action: CatalogDeleteAction::Archived,
+            id,
+        });
+    } else {
+        let arch_sql = format!("UPDATE {table} SET active = 0 WHERE id = ?1");
+        tx.execute(&arch_sql, params![id])?;
+        CatalogDeleteAction::Archived
+    };
+
+    let audit_action = match action {
+        CatalogDeleteAction::HardDeleted => "hard_delete_catalog",
+        CatalogDeleteAction::Archived => "archive_catalog",
+    };
+    insert_admin_audit_log(
+        tx,
+        actor_username,
+        audit_action,
+        target_type,
+        &id.to_string(),
+        zone,
+        None,
+        now_ms(),
+    )?;
+    touch_session_network_zone_tx(tx, actor_session_id, zone)?;
+    Ok(CatalogDeleteResult { action, id })
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct CatalogUpdate {
+    pub name: Option<String>,
+    pub max_width_mm: Option<u32>,
+    pub active: Option<bool>,
+    pub sort_order: Option<i64>,
+}
+
+fn catalog_table(kind: &str) -> Result<(&'static str, &'static str, &'static str), AppError> {
+    match kind {
+        "printers" => Ok((
+            "printers",
+            "printer",
+            "SELECT (SELECT COUNT(*) FROM orders WHERE printer_id = ?1) + (SELECT COUNT(*) FROM printer_materials WHERE printer_id = ?1)",
+        )),
+        "materials" => Ok((
+            "materials",
+            "material",
+            "SELECT (SELECT COUNT(*) FROM orders WHERE material_id = ?1) + (SELECT COUNT(*) FROM printer_materials WHERE material_id = ?1)",
+        )),
+        "post-processes" => Ok((
+            "post_processes",
+            "post_process",
+            "SELECT COUNT(*) FROM order_post_processes WHERE post_process_id = ?1",
+        )),
+        _ => Err(AppError::new(
+            ErrorCode::CatalogItemNotFound,
+            "unknown catalog kind",
+        )),
+    }
+}
+
+fn catalog_generation(conn: &Connection, target_type: &str, id: i64) -> Result<i64, AppError> {
+    Ok(conn.query_row(
+        "SELECT COALESCE(MAX(id), 0) FROM admin_audit_log WHERE target_type = ?1 AND target_id = ?2",
+        params![target_type, id.to_string()], |row| row.get(0),
+    )?)
+}
+
+fn token(value: &Value) -> String {
+    hex::encode(Sha256::digest(value.to_string().as_bytes()))
+}
+
+fn catalog_item_snapshot(conn: &Connection, kind: &str, id: i64) -> Result<Value, AppError> {
+    let (table, target_type, refs_sql) = catalog_table(kind)?;
+    let mut item = if kind == "printers" {
+        conn.query_row(
+            "SELECT id, code, name, max_width_mm, active, sort_order, created_at FROM printers WHERE id = ?1",
+            params![id], map_printer_row,
+        ).optional()?.map(|record| json!(record))
+    } else {
+        conn.query_row(
+            &format!("SELECT id, name, active, sort_order, created_at FROM {table} WHERE id = ?1"),
+            params![id], map_simple_catalog_row,
+        ).optional()?.map(|record| json!(record))
+    }.ok_or_else(|| AppError::new(ErrorCode::CatalogItemNotFound, "catalog item not found"))?;
+    let refs: i64 = conn.query_row(refs_sql, params![id], |row| row.get(0))?;
+    let links: Vec<i64> = match kind {
+        "printers" => {
+            let mut stmt = conn.prepare("SELECT material_id FROM printer_materials WHERE printer_id = ?1 ORDER BY material_id")?;
+            stmt.query_map(params![id], |row| row.get(0))?
+                .collect::<Result<_, _>>()?
+        }
+        "materials" => {
+            let mut stmt = conn.prepare("SELECT printer_id FROM printer_materials WHERE material_id = ?1 ORDER BY printer_id")?;
+            stmt.query_map(params![id], |row| row.get(0))?
+                .collect::<Result<_, _>>()?
+        }
+        _ => Vec::new(),
+    };
+    // The audit generation prevents a change-and-revert from accepting an older read.
+    item["read_token"] = json!(token(&json!([
+        kind,
+        item,
+        refs,
+        links,
+        catalog_generation(conn, target_type, id)?
+    ])));
+    item["delete_action"] = json!(if refs == 0 {
+        CatalogDeleteAction::HardDeleted
+    } else {
+        CatalogDeleteAction::Archived
+    });
+    Ok(item)
+}
+
+fn printer_materials_snapshot(conn: &Connection, printer_id: i64) -> Result<Value, AppError> {
+    let printer = catalog_item_snapshot(conn, "printers", printer_id)?;
+    let mut stmt = conn.prepare(
+        "SELECT material_id FROM printer_materials WHERE printer_id = ?1 ORDER BY material_id",
+    )?;
+    let ids = stmt
+        .query_map(params![printer_id], |row| row.get::<_, i64>(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut stmt =
+        conn.prepare("SELECT id, name, active, sort_order, created_at FROM materials ORDER BY id")?;
+    let materials = stmt
+        .query_map([], map_simple_catalog_row)?
+        .collect::<Result<Vec<_>, _>>()?;
+    let generation: i64 = conn.query_row(
+        "SELECT COALESCE(MAX(id), 0) FROM admin_audit_log WHERE target_type = 'material'",
+        [],
+        |row| row.get(0),
+    )?;
+    Ok(
+        json!({ "material_ids": ids, "read_token": token(&json!([printer, materials, generation])) }),
+    )
+}
+
+fn check_catalog_token(snapshot: &Value, expected: &str) -> Result<(), AppError> {
+    if expected.is_empty() || snapshot["read_token"].as_str() != Some(expected) {
+        return Err(AppError::new(
+            ErrorCode::RevisionConflict,
+            "catalog changed; reload and compare before retrying",
+        ));
+    }
+    Ok(())
+}
+
+impl Db {
+    pub fn catalog_items_snapshot(&self, kind: &str) -> Result<Vec<Value>, AppError> {
+        let (table, _, _) = catalog_table(kind)?;
+        let mut conn = self.lock()?;
+        let tx = conn.transaction()?;
+        let mut stmt = tx.prepare(&format!("SELECT id FROM {table} ORDER BY sort_order, id"))?;
+        let ids = stmt
+            .query_map([], |row| row.get::<_, i64>(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        ids.into_iter()
+            .map(|id| catalog_item_snapshot(&tx, kind, id))
+            .collect()
+    }
+
+    pub fn catalog_item_snapshot(&self, kind: &str, id: i64) -> Result<Value, AppError> {
+        let mut conn = self.lock()?;
+        let tx = conn.transaction()?;
+        catalog_item_snapshot(&tx, kind, id)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn update_catalog_checked(
+        &self,
+        kind: &str,
+        id: i64,
+        expected: &str,
+        update: &CatalogUpdate,
+        actor_username: &str,
+        actor_session_id: i64,
+        zone: NetworkZone,
+    ) -> Result<(Value, bool), AppError> {
+        let mut conn = self.lock()?;
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let before = catalog_item_snapshot(&tx, kind, id)?;
+        check_catalog_token(&before, expected)?;
+        let (table, target, _) = catalog_table(kind)?;
+        if kind == "printers" {
+            update_printer_tx(
+                &tx,
+                id,
+                update.name.as_deref(),
+                update.max_width_mm,
+                update.active,
+                update.sort_order,
+                actor_username,
+                actor_session_id,
+                zone,
+            )?;
+        } else {
+            update_simple_catalog(
+                &tx,
+                table,
+                target,
+                id,
+                update.name.as_deref(),
+                update.active,
+                update.sort_order,
+                actor_username,
+                actor_session_id,
+                zone,
+            )?;
+        }
+        let after = catalog_item_snapshot(&tx, kind, id)?;
+        let changed = before != after;
+        tx.commit()?;
+        Ok((after, changed))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn delete_catalog_checked(
+        &self,
+        kind: &str,
+        id: i64,
+        expected: &str,
+        expected_action: CatalogDeleteAction,
+        actor_username: &str,
+        actor_session_id: i64,
+        zone: NetworkZone,
+    ) -> Result<(CatalogDeleteResult, bool), AppError> {
+        let mut conn = self.lock()?;
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let before = catalog_item_snapshot(&tx, kind, id)?;
+        check_catalog_token(&before, expected)?;
+        if before["delete_action"] != json!(expected_action) {
+            return Err(AppError::new(
+                ErrorCode::RevisionConflict,
+                "delete action changed; confirm again",
+            ));
+        }
+        let result = delete_catalog_item_tx(&tx, kind, id, actor_username, actor_session_id, zone)?;
+        let changed = result.action == CatalogDeleteAction::HardDeleted || before["active"] == true;
+        tx.commit()?;
+        Ok((result, changed))
+    }
+
+    pub fn printer_materials_snapshot(&self, printer_id: i64) -> Result<Value, AppError> {
+        let mut conn = self.lock()?;
+        let tx = conn.transaction()?;
+        printer_materials_snapshot(&tx, printer_id)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn set_printer_materials_checked(
+        &self,
+        printer_id: i64,
+        material_ids: &[i64],
+        expected: &str,
+        actor_username: &str,
+        actor_session_id: i64,
+        zone: NetworkZone,
+    ) -> Result<(Value, bool), AppError> {
+        let mut conn = self.lock()?;
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let before = printer_materials_snapshot(&tx, printer_id)?;
+        check_catalog_token(&before, expected)?;
+        set_printer_materials_tx(
+            &tx,
+            printer_id,
+            material_ids,
+            actor_username,
+            actor_session_id,
+            zone,
+        )?;
+        let after = printer_materials_snapshot(&tx, printer_id)?;
+        let changed = before != after;
+        tx.commit()?;
+        Ok((after, changed))
+    }
+}
+
+#[cfg(test)]
+mod concurrency_tests {
+    use super::*;
+
+    const ZONE: NetworkZone = NetworkZone::OfficeLan;
+
+    fn setup() -> Result<(Db, i64, i64), AppError> {
+        let db = Db::open_in_memory()?;
+        let printer = db.create_printer("P1", "Printer", 3200, 0, "boss", 0, ZONE)?;
+        let material = db.create_material("Material", 0, "boss", 0, ZONE)?;
+        Ok((db, printer.id, material.id))
+    }
+
+    fn read_token(value: &Value) -> Result<&str, AppError> {
+        value["read_token"]
+            .as_str()
+            .ok_or_else(|| AppError::internal("missing test token"))
+    }
+
+    fn assert_conflict<T>(result: Result<T, AppError>) {
+        assert!(matches!(
+            result,
+            Err(AppError {
+                code: ErrorCode::RevisionConflict,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn stale_updates_and_change_then_revert_are_rejected() -> Result<(), AppError> {
+        let (db, printer, _) = setup()?;
+        let original = db.catalog_item_snapshot("printers", printer)?;
+        let unchanged = db.update_catalog_checked(
+            "printers",
+            printer,
+            read_token(&original)?,
+            &CatalogUpdate::default(),
+            "boss",
+            0,
+            ZONE,
+        )?;
+        assert!(!unchanged.1);
+        let changed = db.update_catalog_checked(
+            "printers",
+            printer,
+            read_token(&original)?,
+            &CatalogUpdate {
+                name: Some("Renamed".into()),
+                ..Default::default()
+            },
+            "boss",
+            0,
+            ZONE,
+        )?;
+        assert!(changed.1);
+        assert_conflict(db.update_catalog_checked(
+            "printers",
+            printer,
+            read_token(&original)?,
+            &CatalogUpdate::default(),
+            "boss",
+            0,
+            ZONE,
+        ));
+        let reverted = db.update_catalog_checked(
+            "printers",
+            printer,
+            read_token(&changed.0)?,
+            &CatalogUpdate {
+                name: Some("Printer".into()),
+                ..Default::default()
+            },
+            "boss",
+            0,
+            ZONE,
+        )?;
+        assert_ne!(original["read_token"], reverted.0["read_token"]);
+        assert_conflict(db.update_catalog_checked(
+            "printers",
+            printer,
+            read_token(&original)?,
+            &CatalogUpdate {
+                active: Some(false),
+                ..Default::default()
+            },
+            "boss",
+            0,
+            ZONE,
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn delete_reconfirms_action_and_restore_keeps_identity_and_links() -> Result<(), AppError> {
+        let (db, printer, material) = setup()?;
+        db.set_printer_materials(printer, &[material], "boss", 0, ZONE)?;
+        let linked = db.catalog_item_snapshot("materials", material)?;
+        assert_eq!(linked["delete_action"], "archived");
+        assert_conflict(db.delete_catalog_checked(
+            "materials",
+            material,
+            read_token(&linked)?,
+            CatalogDeleteAction::HardDeleted,
+            "boss",
+            0,
+            ZONE,
+        ));
+        let archived = db.delete_catalog_checked(
+            "materials",
+            material,
+            read_token(&linked)?,
+            CatalogDeleteAction::Archived,
+            "boss",
+            0,
+            ZONE,
+        )?;
+        assert!(archived.1);
+        assert_eq!(db.get_printer_materials(printer)?, vec![material]);
+        let snapshot = db.catalog_item_snapshot("materials", material)?;
+        let noop = db.delete_catalog_checked(
+            "materials",
+            material,
+            read_token(&snapshot)?,
+            CatalogDeleteAction::Archived,
+            "boss",
+            0,
+            ZONE,
+        )?;
+        assert!(!noop.1);
+        assert_conflict(db.update_catalog_checked(
+            "materials",
+            material,
+            read_token(&linked)?,
+            &CatalogUpdate {
+                active: Some(true),
+                ..Default::default()
+            },
+            "boss",
+            0,
+            ZONE,
+        ));
+        let restored = db.update_catalog_checked(
+            "materials",
+            material,
+            read_token(&snapshot)?,
+            &CatalogUpdate {
+                active: Some(true),
+                ..Default::default()
+            },
+            "boss",
+            0,
+            ZONE,
+        )?;
+        assert_eq!(restored.0["id"], material);
+        assert_eq!(restored.0["active"], true);
+        db.set_printer_materials(printer, &[], "boss", 0, ZONE)?;
+        assert_conflict(db.delete_catalog_checked(
+            "materials",
+            material,
+            read_token(&restored.0)?,
+            CatalogDeleteAction::Archived,
+            "boss",
+            0,
+            ZONE,
+        ));
+        let unlinked = db.catalog_item_snapshot("materials", material)?;
+        assert_eq!(unlinked["delete_action"], "hard_deleted");
+        let deleted = db.delete_catalog_checked(
+            "materials",
+            material,
+            read_token(&unlinked)?,
+            CatalogDeleteAction::HardDeleted,
+            "boss",
+            0,
+            ZONE,
+        )?;
+        assert_eq!(deleted.0.action, CatalogDeleteAction::HardDeleted);
+        Ok(())
+    }
+
+    #[test]
+    fn compatibility_preserves_archived_links_and_rejects_new_inactive_links()
+    -> Result<(), AppError> {
+        let (db, printer, material) = setup()?;
+        let initial = db.printer_materials_snapshot(printer)?;
+        let linked = db.set_printer_materials_checked(
+            printer,
+            &[material],
+            read_token(&initial)?,
+            "boss",
+            0,
+            ZONE,
+        )?;
+        assert!(linked.1);
+        assert_conflict(db.set_printer_materials_checked(
+            printer,
+            &[],
+            read_token(&initial)?,
+            "boss",
+            0,
+            ZONE,
+        ));
+        let material_snapshot = db.catalog_item_snapshot("materials", material)?;
+        db.delete_catalog_checked(
+            "materials",
+            material,
+            read_token(&material_snapshot)?,
+            CatalogDeleteAction::Archived,
+            "boss",
+            0,
+            ZONE,
+        )?;
+        assert_conflict(db.set_printer_materials_checked(
+            printer,
+            &[material],
+            read_token(&linked.0)?,
+            "boss",
+            0,
+            ZONE,
+        ));
+        let archived_link = db.printer_materials_snapshot(printer)?;
+        let noop = db.set_printer_materials_checked(
+            printer,
+            &[material],
+            read_token(&archived_link)?,
+            "boss",
+            0,
+            ZONE,
+        )?;
+        assert!(!noop.1);
+        let removed = db.set_printer_materials_checked(
+            printer,
+            &[],
+            read_token(&archived_link)?,
+            "boss",
+            0,
+            ZONE,
+        )?;
+        let rejected = db.set_printer_materials_checked(
+            printer,
+            &[material],
+            read_token(&removed.0)?,
+            "boss",
+            0,
+            ZONE,
+        );
+        assert!(matches!(
+            rejected,
+            Err(AppError {
+                code: ErrorCode::ValidationFailed,
+                ..
+            })
+        ));
+        let active = db.create_material("Active", 0, "boss", 0, ZONE)?;
+        let printer_snapshot = db.catalog_item_snapshot("printers", printer)?;
+        db.update_catalog_checked(
+            "printers",
+            printer,
+            read_token(&printer_snapshot)?,
+            &CatalogUpdate {
+                active: Some(false),
+                ..Default::default()
+            },
+            "boss",
+            0,
+            ZONE,
+        )?;
+        let snapshot = db.printer_materials_snapshot(printer)?;
+        assert!(
+            db.set_printer_materials_checked(
+                printer,
+                &[active.id],
+                read_token(&snapshot)?,
+                "boss",
+                0,
+                ZONE
+            )
+            .is_err()
+        );
+        assert!(db.get_printer_materials(printer)?.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn competing_writes_accept_only_one_read_token() -> Result<(), AppError> {
+        let (db, printer, _) = setup()?;
+        let initial = db.catalog_item_snapshot("printers", printer)?;
+        let expected = read_token(&initial)?.to_string();
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+        let workers: Vec<_> = ["One", "Two"]
+            .into_iter()
+            .map(|name| {
+                let db = db.clone();
+                let expected = expected.clone();
+                let barrier = barrier.clone();
+                std::thread::spawn(move || {
+                    barrier.wait();
+                    db.update_catalog_checked(
+                        "printers",
+                        printer,
+                        &expected,
+                        &CatalogUpdate {
+                            name: Some(name.into()),
+                            ..Default::default()
+                        },
+                        "boss",
+                        0,
+                        ZONE,
+                    )
+                })
+            })
+            .collect();
+        let mut accepted = 0;
+        for worker in workers {
+            match worker.join() {
+                Ok(Ok(_)) => accepted += 1,
+                Ok(Err(error)) => assert_eq!(error.code, ErrorCode::RevisionConflict),
+                Err(_) => panic!("catalog test worker panicked"),
+            }
+        }
+        assert_eq!(accepted, 1);
+        Ok(())
+    }
 }

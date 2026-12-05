@@ -225,6 +225,11 @@ namespace PrintWork.Core.Contracts
         public const string ReportDivergenceFlag = "Report_DivergenceFlag";
 
         public const string AdminPrinters = "Admin_Printers";
+        public const string AdminDeleteHardConfirm = "Admin_DeleteHardConfirm";
+        public const string AdminDeleteArchiveConfirm = "Admin_DeleteArchiveConfirm";
+        public const string AdminCatalogConflict = "Admin_CatalogConflict";
+        public const string AdminMaterialCreatedLinkPending = "Admin_MaterialCreatedLinkPending";
+        public const string AdminArchivedSuffix = "Admin_ArchivedSuffix";
         public const string AdminMaterials = "Admin_Materials";
         public const string AdminPostProcesses = "Admin_PostProcesses";
         public const string AdminCompatibility = "Admin_Compatibility";
@@ -461,6 +466,8 @@ namespace PrintWork.Core.Contracts
         public const string ColOrderCount = "Col_OrderCount";
         public const string ColSharePct = "Col_SharePct";
         public const string ColDoneAt = "Col_DoneAt";
+        public const string DetailDoneAtReasonRequired = "Detail_DoneAtReasonRequired";
+        public const string DetailDoneAtOutOfRange = "Detail_DoneAtOutOfRange";
         public const string ColRevokedInfo = "Col_RevokedInfo";
 
         public const string FilterColumnTitle = "Filter_ColumnTitle";
@@ -529,6 +536,11 @@ namespace PrintWork.Core.Contracts
         public const string SessionStatusRevoked = "SessionStatus_Revoked";
 
         public const string CrossStatsLoadBtn = "CrossStats_LoadBtn";
+        public const string StatisticsFromDate = "Statistics_FromDate";
+        public const string StatisticsThroughDate = "Statistics_ThroughDate";
+        public const string StatisticsInvalidRange = "Statistics_InvalidRange";
+        public const string StatisticsNoRowsToExport = "Statistics_NoRowsToExport";
+        public const string StatisticsClearSelection = "Statistics_ClearSelection";
         public const string CrossStatsLoadMore = "CrossStats_LoadMore";
         public const string CrossStatsModeTop = "CrossStats_ModeTop";
         public const string CrossStatsModeBottom = "CrossStats_ModeBottom";

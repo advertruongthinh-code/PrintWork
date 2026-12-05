@@ -50,7 +50,7 @@ namespace PrintWork.Desktop.Views.Tabs
         internal void BindCalendar(DeliveryCalendarViewModel calendar)
         {
             CalendarTabView.BindViewModel(calendar,
-                order => _vm?.Detail is not { IsDirty: true } detail || detail.OrderId == order.Id);
+                order => !HasUnsavedInspectorChanges || _vm?.Detail.OrderId == order.Id);
             CalendarTabView.MoveToolbarTo(CalendarSubbarHost);
         }
 
@@ -369,7 +369,7 @@ namespace PrintWork.Desktop.Views.Tabs
         {
             if (_vm is not null)
             {
-                if (!_vm.Detail.IsDirty || !_vm.IsDetailOpen)
+                if (!HasUnsavedInspectorChanges || !_vm.IsDetailOpen)
                 {
                     if (_vm.IsDetailOpen && _confirmingBatch)
                 {
@@ -402,7 +402,7 @@ namespace PrintWork.Desktop.Views.Tabs
                 OnToggleInspectorClick(sender, e);
                 e.Handled = true;
             }
-            else if (e.Key == Key.Escape && !_vm.Detail.IsDirty &&
+            else if (e.Key == Key.Escape && !HasUnsavedInspectorChanges &&
                      e.OriginalSource is not TextBox && e.OriginalSource is not ComboBox &&
                      e.OriginalSource is not DatePicker)
             {
@@ -418,9 +418,12 @@ namespace PrintWork.Desktop.Views.Tabs
             }
         }
 
+        private bool HasUnsavedInspectorChanges =>
+            _vm?.Detail is { IsDirty: true } or { IsCompletionEditDirty: true };
+
         private bool CloseFloatingPanes(DependencyObject? source)
         {
-            if (_vm is null || _vm.Detail.IsDirty || _confirmingBatch)
+            if (_vm is null || HasUnsavedInspectorChanges || _confirmingBatch)
             {
                 return false;
             }
@@ -856,6 +859,15 @@ namespace PrintWork.Desktop.Views.Tabs
             _vm?.DiscardInspectorChanges();
         }
 
+        private async void OnDiscardCompletionTimeClick(object sender, RoutedEventArgs e)
+        {
+            if (_vm is OfficeShellViewModel vm && !vm.IsBusy)
+            {
+                vm.DiscardInspectorChanges();
+                await vm.SelectOrderAsync(vm.SelectedOrder);
+            }
+        }
+
         private async void OnSaveOrderClick(object sender, RoutedEventArgs e)
         {
             if (_vm is null)
@@ -870,6 +882,14 @@ namespace PrintWork.Desktop.Views.Tabs
             if (PromptReasonIfNeeded(_vm.Detail.RequiresReasonForPatch, "data_entry_correction", out string? rc, out string? rt))
             {
                 await _vm.SaveSelectedOrderPatchAsync(rc, rt);
+            }
+        }
+
+        private async void OnSaveCompletionTimeClick(object sender, RoutedEventArgs e)
+        {
+            if (_vm is not null)
+            {
+                await _vm.SaveSelectedCompletionTimeAsync();
             }
         }
 

@@ -68,19 +68,27 @@
                 </ControlTemplate>
             </TabControl.Template>
 
-            <TabItem x:Name="PrintersTab" Style="{StaticResource SubTabItemStyle}" Header="{res:Loc Key=AdminSubTab_Printers}">
-                <admin:AdminPrintersView x:Name="PrintersView" />
+            <TabItem x:Name="PrintersTab" Style="{StaticResource SubTabItemStyle}" Header="{res:Loc Key=Admin_CatalogsTitle}">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="3*" MinHeight="200" />
+                        <RowDefinition Height="5" />
+                        <RowDefinition Height="2*" MinHeight="150" />
+                    </Grid.RowDefinitions>
+                    <admin:AdminPrintersView x:Name="PrintersView" />
+                    <GridSplitter Grid.Row="1" Height="5" HorizontalAlignment="Stretch"
+                                  Background="{DynamicResource HairlineBorderBrush}" ResizeDirection="Rows" />
+                    <DockPanel Grid.Row="2">
+                        <TextBlock DockPanel.Dock="Top" Text="{res:Loc Key=AdminSubTab_PostProcesses}"
+                                   Margin="12,6" FontWeight="SemiBold" />
+                        <admin:SimpleCatalogView x:Name="PostProcessesView" CatalogKind="post-processes" />
+                    </DockPanel>
+                </Grid>
             </TabItem>
-            <TabItem Style="{StaticResource SubTabItemStyle}" Header="{res:Loc Key=AdminSubTab_Materials}">
-                <admin:SimpleCatalogView x:Name="MaterialsView" CatalogKind="materials" />
-            </TabItem>
-            <TabItem Style="{StaticResource SubTabItemStyle}" Header="{res:Loc Key=AdminSubTab_PostProcesses}">
-                <admin:SimpleCatalogView x:Name="PostProcessesView" CatalogKind="post-processes" />
-            </TabItem>
-            <TabItem Style="{StaticResource SubTabItemStyle}" Header="{res:Loc Key=AdminSubTab_CrossStats}">
+            <TabItem x:Name="CrossStatsTab" Style="{StaticResource SubTabItemStyle}" Header="{res:Loc Key=AdminSubTab_CrossStats}">
                 <admin:AdminCrossStatsView x:Name="CrossStatsView" DataContext="{Binding RelativeSource={RelativeSource AncestorType=Window}, Path=DataContext.CrossStats}" />
             </TabItem>
-            <TabItem Style="{StaticResource SubTabItemStyle}"
+            <TabItem x:Name="SystemSessionsTab" Style="{StaticResource SubTabItemStyle}"
                      Header="{res:Loc Key=AdminSubTab_System}"
                      Visibility="{Binding IsManager, Converter={StaticResource BoolToVis}}">
                 <admin:AdminSystemSessionsView x:Name="SystemSessionsView" />

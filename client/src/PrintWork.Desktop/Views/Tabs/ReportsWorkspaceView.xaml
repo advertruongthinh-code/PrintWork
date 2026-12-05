@@ -234,9 +234,9 @@
                       controls:ExplorerSelectionBehavior.IsEnabled="True"
                       AutomationProperties.Name="{res:Loc Key=Report_SnapshotsList}">
                 <DataGrid.Columns>
-                    <DataGridTextColumn views:ColumnLayout.Key="Revision" Header="{res:Loc Key=Report_Revision}" Binding="{Binding RevisionText}" Width="106" />
-                    <DataGridTextColumn views:ColumnLayout.Key="CreatedAt" Header="{res:Loc Key=Report_CreatedAt}" Binding="{Binding CreatedAtText}" Width="138" />
-                    <DataGridTextColumn views:ColumnLayout.Key="CreatedBy" Header="{res:Loc Key=Report_CreatedBy}" Binding="{Binding CreatedByDisplay}" Width="136" />
+                    <DataGridTextColumn views:ColumnLayout.Key="Revision" Header="{res:Loc Key=Report_Revision}" Binding="{Binding RevisionText}" ElementStyle="{StaticResource TableTextElementStyle}" Width="106" />
+                    <DataGridTextColumn views:ColumnLayout.Key="CreatedAt" Header="{res:Loc Key=Report_CreatedAt}" Binding="{Binding CreatedAtText}" ElementStyle="{StaticResource TableTextElementStyle}" Width="138" />
+                    <DataGridTextColumn views:ColumnLayout.Key="CreatedBy" Header="{res:Loc Key=Report_CreatedBy}" Binding="{Binding CreatedByDisplay}" ElementStyle="{StaticResource TableTextElementStyle}" Width="136" />
                     <DataGridTextColumn views:ColumnLayout.Key="TotalOrders" Header="{res:Loc Key=Report_LiveTotalOrders}" Binding="{Binding TotalOrders}" ElementStyle="{StaticResource NumericCellElementStyle}" Width="212" />
                     <DataGridTextColumn views:ColumnLayout.Key="TotalAreaM2" Header="{res:Loc Key=Report_LiveTotalArea}" Binding="{Binding TotalAreaM2Text}" ElementStyle="{StaticResource NumericCellElementStyle}" Width="150" />
                     <DataGridTemplateColumn views:ColumnLayout.Key="Divergence" Header="{res:Loc Key=Report_DivergenceFlag}" SortMemberPath="DivergenceText" ClipboardContentBinding="{Binding DivergenceText}" Width="*" MinWidth="155">
@@ -289,15 +289,14 @@
                       controls:ExplorerSelectionBehavior.IsEnabled="True"
                       AutomationProperties.Name="{res:Loc Key=Tab_Reports}">
                 <DataGrid.Columns>
-                    <DataGridTextColumn views:ColumnLayout.Key="OrderCode" Header="{res:Loc Key=Col_Code}" Binding="{Binding OrderCode}" Width="126" />
-                    <DataGridTextColumn views:ColumnLayout.Key="DoneAt" Header="{res:Loc Key=Col_DoneAt}" Binding="{Binding DoneAtText}" Width="140" />
-                    <DataGridTextColumn views:ColumnLayout.Key="Performer" Header="{res:Loc Key=Col_Performer}" Binding="{Binding PerformerDisplay}" Width="112" />
-                    <DataGridTextColumn views:ColumnLayout.Key="Printer" Header="{res:Loc Key=Col_Printer}" Binding="{Binding PrinterName}" Width="112" />
-                    <DataGridTextColumn views:ColumnLayout.Key="Customer" Header="{res:Loc Key=Col_Customer}" Binding="{Binding CustomerName}" Width="*" MinWidth="145" />
-                    <DataGridTextColumn views:ColumnLayout.Key="Material" Header="{res:Loc Key=Col_Material}" Binding="{Binding MaterialName}" Width="104" />
-                    <DataGridTextColumn views:ColumnLayout.Key="Dimensions" Header="{res:Loc Key=Col_Dimensions}" Binding="{Binding DimensionsText}" Width="112" />
+                    <DataGridTextColumn views:ColumnLayout.Key="OrderCode" Header="{res:Loc Key=Col_Code}" Binding="{Binding OrderCode}" ElementStyle="{StaticResource TableTextElementStyle}" Width="126" />
+                    <DataGridTextColumn views:ColumnLayout.Key="Customer" Header="{res:Loc Key=Col_Customer}" Binding="{Binding CustomerName}" ElementStyle="{StaticResource TableTextElementStyle}" Width="*" MinWidth="145" />
+                    <DataGridTextColumn views:ColumnLayout.Key="Performer" Header="{res:Loc Key=Col_Performer}" Binding="{Binding PerformerDisplay}" ElementStyle="{StaticResource TableTextElementStyle}" Width="128" />
+                    <DataGridTextColumn views:ColumnLayout.Key="Printer" Header="{res:Loc Key=Col_Printer}" Binding="{Binding PrinterName}" ElementStyle="{StaticResource TableTextElementStyle}" Width="118" />
+                    <DataGridTextColumn views:ColumnLayout.Key="Material" Header="{res:Loc Key=Col_Material}" Binding="{Binding MaterialName}" ElementStyle="{StaticResource TableTextElementStyle}" Width="130" />
+                    <DataGridTextColumn views:ColumnLayout.Key="Dimensions" Header="{res:Loc Key=Col_Dimensions}" Binding="{Binding DimensionsText}" ElementStyle="{StaticResource TableTextElementStyle}" Width="136" />
                     <DataGridTextColumn views:ColumnLayout.Key="Quantity" Header="{res:Loc Key=Col_Quantity}" Binding="{Binding Quantity}" ElementStyle="{StaticResource NumericCellElementStyle}" Width="78" />
-                    <DataGridTemplateColumn views:ColumnLayout.Key="AreaM2" Header="{res:Loc Key=Col_AreaM2}" SortMemberPath="AreaMm2" ClipboardContentBinding="{Binding AreaM2Text}" Width="130">
+                    <DataGridTemplateColumn views:ColumnLayout.Key="AreaM2" Header="{res:Loc Key=Col_AreaM2}" SortMemberPath="AreaMm2" ClipboardContentBinding="{Binding AreaM2Text}" MinWidth="120" Width="130">
                         <DataGridTemplateColumn.CellTemplate>
                             <DataTemplate>
                                 <TextBlock Text="{Binding AreaM2Text}"
@@ -307,7 +306,8 @@
                             </DataTemplate>
                         </DataGridTemplateColumn.CellTemplate>
                     </DataGridTemplateColumn>
-                    <DataGridTextColumn views:ColumnLayout.Key="LastNetworkZone" Header="{res:Loc Key=Col_LastNetworkZone}" Binding="{Binding LastNetworkZoneLabel}" Width="162" MinWidth="162" />
+                    <DataGridTextColumn views:ColumnLayout.Key="DoneAt" Header="{res:Loc Key=Col_DoneAt}" Binding="{Binding DoneAtText}" ElementStyle="{StaticResource TableTextElementStyle}" MinWidth="170" Width="170" />
+                    <DataGridTextColumn views:ColumnLayout.Key="LastNetworkZone" Header="{res:Loc Key=Col_LastNetworkZone}" Binding="{Binding LastNetworkZoneLabel}" ElementStyle="{StaticResource TableTextElementStyle}" Width="162" MinWidth="162" />
                 </DataGrid.Columns>
             </DataGrid>
         </Grid>

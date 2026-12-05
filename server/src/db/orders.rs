@@ -399,7 +399,7 @@ impl Db {
 
         let mut conn = self.lock()?;
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        validate_draft_specs(&tx, common)?;
+        validate_draft_specs(&tx, common, true)?;
 
         let now = now_ms();
         let mut created_ids = Vec::with_capacity(normalized_paths.len());
@@ -487,7 +487,7 @@ impl Db {
         };
         let mut conn = self.lock()?;
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        validate_draft_specs(&tx, input)?;
+        validate_draft_specs(&tx, input, true)?;
         let now = now_ms();
         let code = allocate_order_code(&tx, now)?;
         let source_type = parsed_manual.as_ref().map(|_| PathSourceType::Manual);
@@ -538,6 +538,7 @@ impl Db {
         let mut conn = self.lock()?;
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let src = load_order_row(&tx, source_order_id)?;
+        validate_catalog_pair(&tx, src.printer_id, src.material_id)?;
         let pp_ids = load_order_post_process_ids(&tx, source_order_id)?;
         let now = now_ms();
         let code = allocate_order_code(&tx, now)?;
@@ -608,6 +609,40 @@ impl Db {
         scope: &ActorScope,
         query: &OrderListQuery,
     ) -> Result<OrderListPage, AppError> {
+        self.list_orders_with_range(scope, query, None)
+    }
+
+    pub fn list_order_statistics(
+        &self,
+        scope: &ActorScope,
+        from: &str,
+        through: &str,
+        limit: Option<i64>,
+        cursor: Option<String>,
+    ) -> Result<OrderListPage, AppError> {
+        let start = statistics_day(from)?;
+        let end = statistics_day(through)?;
+        let end_exclusive = end
+            .succ_opt()
+            .filter(|_| start <= end)
+            .ok_or_else(|| AppError::validation("invalid statistics date range"))?;
+        self.list_orders_with_range(
+            scope,
+            &OrderListQuery {
+                limit,
+                cursor,
+                ..OrderListQuery::default()
+            },
+            Some((start, end_exclusive, from, through)),
+        )
+    }
+
+    fn list_orders_with_range(
+        &self,
+        scope: &ActorScope,
+        query: &OrderListQuery,
+        stats: Option<(chrono::NaiveDate, chrono::NaiveDate, &str, &str)>,
+    ) -> Result<OrderListPage, AppError> {
         let limit = query.limit.unwrap_or(50).clamp(1, 200);
         let conn = self.lock()?;
         let mut clauses: Vec<&str> = vec!["o.deleted_at IS NULL"];
@@ -645,7 +680,7 @@ impl Db {
         }
         if let Some(month) = query.month.as_deref().filter(|s| !s.is_empty()) {
             let (start_ms, end_ms) = crate::domain::vn_month_bounds_ms(month)?;
-            clauses.push("((o.done_at IS NOT NULL AND o.done_at >= ? AND o.done_at < ?) OR (o.done_at IS NULL AND o.created_at >= ? AND o.created_at < ?))");
+            clauses.push("((o.status = 'done' AND o.done_at IS NOT NULL AND o.done_at >= ? AND o.done_at < ?) OR ((o.status <> 'done' OR o.done_at IS NULL) AND o.created_at >= ? AND o.created_at < ?))");
             args.push(Value::Integer(start_ms));
             args.push(Value::Integer(end_ms));
             args.push(Value::Integer(start_ms));
@@ -659,7 +694,23 @@ impl Db {
             args.push(Value::Text(pattern));
         }
 
-        let has_override_window = query.month.as_deref().is_some_and(|s| !s.is_empty())
+        if let Some((start, end, from, through)) = stats {
+            clauses.push("((o.status = 'done' AND o.done_at >= ? AND o.done_at < ?) OR (o.status <> 'done' AND o.received_date >= ? AND o.received_date <= ?))");
+            let vn_midnight_ms = |day: chrono::NaiveDate| {
+                day.and_time(chrono::NaiveTime::MIN)
+                    .and_utc()
+                    .timestamp_millis()
+                    - crate::domain::VN_OFFSET_SECS * 1000
+            };
+            args.extend([
+                Value::Integer(vn_midnight_ms(start)),
+                Value::Integer(vn_midnight_ms(end)),
+                Value::Text(from.to_owned()),
+                Value::Text(through.to_owned()),
+            ]);
+        }
+        let has_override_window = stats.is_some()
+            || query.month.as_deref().is_some_and(|s| !s.is_empty())
             || query.q.as_deref().is_some_and(|s| !s.trim().is_empty())
             || matches!(
                 query.status,
@@ -900,22 +951,15 @@ impl Db {
             notes: next_notes.clone(),
             post_process_ids: None,
         };
-        let next_area_mm2 = validate_draft_specs(&tx, &spec_check)?;
+        let check_current_pair = !is_published
+            || next_printer_id != cur.printer_id
+            || next_material_id != cur.material_id;
+        let next_area_mm2 = validate_draft_specs(&tx, &spec_check, check_current_pair)?;
 
-        if is_published {
-            let missing_required = next_customer.is_none()
-                || next_performer_user.is_none()
-                || next_received_date.is_none()
-                || next_printer_id.is_none()
-                || next_material_id.is_none()
-                || next_width.is_none()
-                || next_height.is_none()
-                || next_quantity.is_none();
-            if missing_required {
-                return Err(AppError::validation(
-                    "published order cannot clear required fields",
-                ));
-            }
+        if is_published && !has_required_order_fields(&spec_check) {
+            return Err(AppError::validation(
+                "published order cannot clear required fields",
+            ));
         }
 
         let cur_pp = load_order_post_process_ids(&tx, order_id)?;
@@ -1422,7 +1466,7 @@ impl Db {
             notes: cur.notes.clone(),
             post_process_ids: None,
         };
-        validate_draft_specs(&tx, &spec)?;
+        validate_draft_specs(&tx, &spec, true)?;
 
         let now = now_ms();
         let before_json = serde_json::json!({ "printer_id": cur.printer_id }).to_string();
@@ -1829,6 +1873,97 @@ impl Db {
     }
 
     #[allow(clippy::too_many_arguments)]
+    pub fn edit_done_at(
+        &self,
+        order_id: i64,
+        actor: &ActorScope,
+        actor_display_name: &str,
+        expected_revision: i64,
+        done_at: i64,
+        reason_text: Option<String>,
+        origin: MutationOrigin,
+    ) -> Result<OrderDetailRecord, AppError> {
+        let mut conn = self.lock()?;
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        if !actor.is_office() {
+            return Err(AppError::new(
+                ErrorCode::ForbiddenRole,
+                "office role required",
+            ));
+        }
+        let cur = load_order_row(&tx, order_id)?;
+        check_revision(cur.revision, expected_revision)?;
+        if cur.status != OrderStatus::Done {
+            return Err(AppError::new(
+                ErrorCode::OrderImmutableInStatus,
+                "only done orders can edit completion time",
+            ));
+        }
+        let now = now_ms();
+        let received_date = cur.received_date.as_deref().ok_or_else(|| {
+            AppError::validation("received_date is required to edit completion time")
+        })?;
+        if done_at > now
+            || chrono::DateTime::from_timestamp_millis(done_at).is_none()
+            || crate::domain::vn_date_from_ms(done_at).as_str() < received_date
+        {
+            return Err(AppError::validation(
+                "done_at must be between received_date in UTC+7 and server time",
+            ));
+        }
+        let old_month = cur.done_at.map(vn_year_month_from_ms);
+        let new_month = vn_year_month_from_ms(done_at);
+        let locked: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM monthly_reports WHERE year_month = ?1 OR year_month = ?2)",
+            params![old_month, new_month],
+            |row| row.get(0),
+        )?;
+        if locked && !actor.is_manager() {
+            return Err(AppError::new(
+                ErrorCode::ForbiddenRole,
+                "manager required to edit a finalized month",
+            ));
+        }
+        let (reason_code, reason_text) = validate_reason(
+            actor.role_code(),
+            ReasonOperation::EditPublished,
+            true,
+            Some(if actor.is_manager() {
+                ReasonCode::ManagerOverride
+            } else {
+                ReasonCode::Custom
+            }),
+            reason_text,
+        )?;
+        tx.execute(
+            "UPDATE orders SET done_at = ?1, revision = revision + 1, updated_at = ?2,
+                last_network_zone = ?3 WHERE id = ?4",
+            params![done_at, now, origin.zone.as_str(), order_id],
+        )?;
+        insert_event(
+            &tx,
+            order_id,
+            EventType::Edited,
+            actor.username(),
+            actor_display_name,
+            reason_code,
+            reason_text.as_deref(),
+            Some(&serde_json::json!({"done_at": cur.done_at}).to_string()),
+            Some(&serde_json::json!({"done_at": done_at}).to_string()),
+            Some(origin.zone),
+            now,
+        )?;
+        if let Some(month) = old_month {
+            flag_post_finalize_changes(&tx, &month, order_id)?;
+        }
+        flag_post_finalize_changes(&tx, &new_month, order_id)?;
+        touch_session_network_zone_tx(&tx, origin.session_id, origin.zone)?;
+        tx.commit()?;
+        drop(conn);
+        self.get_order_detail(order_id, actor)
+    }
+
+    #[allow(clippy::too_many_arguments)]
     pub fn reopen_order(
         &self,
         order_id: i64,
@@ -1864,7 +1999,7 @@ impl Db {
         }
         let now = now_ms();
         tx.execute(
-            "UPDATE orders SET status = 'pending', done_at = NULL, seen_at = NULL, last_network_zone = ?1, revision = revision + 1, updated_at = ?2
+            "UPDATE orders SET status = 'pending', seen_at = NULL, last_network_zone = ?1, revision = revision + 1, updated_at = ?2
              WHERE id = ?3",
             params![origin.zone.as_str(), now, order_id],
         )?;
@@ -1877,7 +2012,7 @@ impl Db {
             rc,
             rt.as_deref(),
             Some(&serde_json::json!({"status": "done", "done_at": cur.done_at}).to_string()),
-            Some(r#"{"status":"pending","done_at":null}"#),
+            Some(&serde_json::json!({"status": "pending", "done_at": cur.done_at}).to_string()),
             Some(origin.zone),
             now,
         )?;
@@ -1929,7 +2064,7 @@ impl Db {
         )?;
         let now = now_ms();
         tx.execute(
-            "UPDATE orders SET status = 'cancelled', done_at = NULL, last_network_zone = ?1, revision = revision + 1, updated_at = ?2
+            "UPDATE orders SET status = 'cancelled', last_network_zone = ?1, revision = revision + 1, updated_at = ?2
              WHERE id = ?3",
             params![origin.zone.as_str(), now, order_id],
         )?;
@@ -2639,7 +2774,7 @@ impl Db {
                 }
                 let now = now_ms();
                 tx.execute(
-                    "UPDATE orders SET status = 'pending', done_at = NULL, seen_at = NULL, last_network_zone = ?1, revision = revision + 1, updated_at = ?2
+                    "UPDATE orders SET status = 'pending', seen_at = NULL, last_network_zone = ?1, revision = revision + 1, updated_at = ?2
                      WHERE id = ?3",
                     params![origin.zone.as_str(), now, item.id],
                 )?;
@@ -2654,7 +2789,10 @@ impl Db {
                     Some(
                         &serde_json::json!({"status": "done", "done_at": cur.done_at}).to_string(),
                     ),
-                    Some(r#"{"status":"pending","done_at":null}"#),
+                    Some(
+                        &serde_json::json!({"status": "pending", "done_at": cur.done_at})
+                            .to_string(),
+                    ),
                     Some(origin.zone),
                     now,
                 )?;
@@ -2743,7 +2881,7 @@ impl Db {
                 )?;
                 let now = now_ms();
                 tx.execute(
-                    "UPDATE orders SET status = 'cancelled', done_at = NULL, last_network_zone = ?1, revision = revision + 1, updated_at = ?2
+                    "UPDATE orders SET status = 'cancelled', last_network_zone = ?1, revision = revision + 1, updated_at = ?2
                      WHERE id = ?3",
                     params![origin.zone.as_str(), now, item.id],
                 )?;
@@ -3094,6 +3232,7 @@ impl Db {
             match run_in_savepoint(&tx, &sp, |tx| {
                 let src = load_order_row(tx, item.id)?;
                 check_revision(src.revision, item.expected_revision)?;
+                validate_catalog_pair(tx, src.printer_id, src.material_id)?;
                 let pp_ids = load_order_post_process_ids(tx, item.id)?;
                 let code = allocate_order_code(tx, now)?;
                 let area_mm2 = compute_optional_area(src.width_mm, src.height_mm, src.quantity)?;
@@ -3310,7 +3449,7 @@ impl Db {
                     notes: cur.notes.clone(),
                     post_process_ids: None,
                 };
-                validate_draft_specs(tx, &spec)?;
+                validate_draft_specs(tx, &spec, true)?;
 
                 let now = now_ms();
                 let next_seen_at = if is_published { None } else { cur.seen_at };
@@ -3469,48 +3608,6 @@ impl Db {
         let mut conn = self.lock()?;
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
 
-        if let Some(pid) = input.printer_id {
-            let active: Option<i64> = tx
-                .query_row(
-                    "SELECT active FROM printers WHERE id = ?1",
-                    params![pid],
-                    |r| r.get(0),
-                )
-                .optional()?;
-            match active {
-                None => {
-                    return Err(AppError::new(
-                        ErrorCode::CatalogItemNotFound,
-                        "printer not found",
-                    ));
-                }
-                Some(0) => {
-                    return Err(AppError::validation("selected printer is inactive"));
-                }
-                _ => {}
-            }
-        }
-        if let Some(mid) = input.material_id {
-            let active: Option<i64> = tx
-                .query_row(
-                    "SELECT active FROM materials WHERE id = ?1",
-                    params![mid],
-                    |r| r.get(0),
-                )
-                .optional()?;
-            match active {
-                None => {
-                    return Err(AppError::new(
-                        ErrorCode::CatalogItemNotFound,
-                        "material not found",
-                    ));
-                }
-                Some(0) => {
-                    return Err(AppError::validation("selected material is inactive"));
-                }
-                _ => {}
-            }
-        }
         if let Some(ref pp_ids) = input.post_process_ids
             && matches!(pp_mode, "replace" | "add")
         {
@@ -3629,24 +3726,30 @@ impl Db {
                 let next_printer_id = input.printer_id.or(cur.printer_id);
                 let next_material_id = input.material_id.or(cur.material_id);
 
-                if input.printer_id.is_some() || input.material_id.is_some() {
-                    let spec = DraftInput {
-                        customer_name: next_customer.clone(),
-                        performer_username: next_performer_user.clone(),
-                        performer_display_name: next_performer_disp.clone(),
-                        received_date: next_received_date.clone(),
-                        expected_delivery_at: next_expected_delivery,
-                        printer_id: next_printer_id,
-                        material_id: next_material_id,
-                        width_mm: cur.width_mm,
-                        height_mm: cur.height_mm,
-                        quantity: cur.quantity,
-                        dim_unit: Some(cur.dim_unit),
-                        area_unit: Some(cur.area_unit),
-                        notes: cur.notes.clone(),
-                        post_process_ids: None,
-                    };
-                    validate_draft_specs(tx, &spec)?;
+                let spec = DraftInput {
+                    customer_name: next_customer.clone(),
+                    performer_username: next_performer_user.clone(),
+                    performer_display_name: next_performer_disp.clone(),
+                    received_date: next_received_date.clone(),
+                    expected_delivery_at: next_expected_delivery,
+                    printer_id: next_printer_id,
+                    material_id: next_material_id,
+                    width_mm: cur.width_mm,
+                    height_mm: cur.height_mm,
+                    quantity: cur.quantity,
+                    dim_unit: Some(cur.dim_unit),
+                    area_unit: Some(cur.area_unit),
+                    notes: cur.notes.clone(),
+                    post_process_ids: None,
+                };
+                let check_current_pair = !is_published
+                    || next_printer_id != cur.printer_id
+                    || next_material_id != cur.material_id;
+                validate_draft_specs(tx, &spec, check_current_pair)?;
+                if is_published && !has_required_order_fields(&spec) {
+                    return Err(AppError::validation(
+                        "published order cannot clear required fields",
+                    ));
                 }
 
                 let cur_pp = load_order_post_process_ids(tx, item.id)?;
@@ -4006,18 +4109,38 @@ impl Db {
     ) -> Result<Vec<String>, AppError> {
         let conn = self.lock()?;
         let mut stmt = conn.prepare(
-            "SELECT DISTINCT v.file_rel_path
+            // Only transition events are retention clocks; retry receipts have no before status.
+            "WITH terminal_orders AS (
+                 SELECT o.id, o.status, o.file_rel_path,
+                     (SELECT e.created_at FROM order_events e
+                      WHERE e.order_id = o.id
+                        AND CASE WHEN json_valid(e.before_json) THEN
+                            (o.status = 'done' AND e.event_type = 'completed'
+                             AND json_extract(e.before_json, '$.status') = 'pending')
+                            OR (o.status = 'cancelled' AND e.event_type = 'cancelled'
+                                AND json_extract(e.before_json, '$.status') IN ('pending', 'done'))
+                            ELSE 0 END
+                      ORDER BY e.id DESC LIMIT 1) AS terminal_at
+                 FROM orders o
+             )
+             SELECT DISTINCT v.file_rel_path
              FROM order_file_versions v
-             JOIN orders o ON o.id = v.order_id
+             JOIN terminal_orders o ON o.id = v.order_id
              WHERE v.path_source_type = 'dropzone'
                AND o.status IN ('done', 'cancelled')
-               AND COALESCE(o.done_at, o.updated_at) <= ?1
+               AND o.terminal_at <= ?1
                AND NOT EXISTS (
                    SELECT 1 FROM order_file_versions v2
-                   JOIN orders o2 ON o2.id = v2.order_id
+                   JOIN terminal_orders o2 ON o2.id = v2.order_id
                    WHERE v2.file_rel_path = v.file_rel_path
-                     AND o2.deleted_at IS NULL
-                     AND (o2.status = 'pending' OR COALESCE(o2.done_at, o2.updated_at) > ?1)
+                     AND (o2.status NOT IN ('done', 'cancelled')
+                          OR o2.terminal_at IS NULL OR o2.terminal_at > ?1)
+               )
+               AND NOT EXISTS (
+                   SELECT 1 FROM terminal_orders o2
+                   WHERE o2.file_rel_path = v.file_rel_path
+                     AND (o2.status NOT IN ('done', 'cancelled')
+                          OR o2.terminal_at IS NULL OR o2.terminal_at > ?1)
                )",
         )?;
         let rows = stmt
@@ -4025,6 +4148,17 @@ impl Db {
             .collect::<Result<Vec<String>, _>>()?;
         Ok(rows)
     }
+}
+
+fn statistics_day(value: &str) -> Result<chrono::NaiveDate, AppError> {
+    if value.len() == 10
+        && let Ok(day) = chrono::NaiveDate::parse_from_str(value, "%Y-%m-%d")
+        && day.format("%Y-%m-%d").to_string() == value
+        && !value.starts_with("0000")
+    {
+        return Ok(day);
+    }
+    Err(AppError::validation("statistics dates must use YYYY-MM-DD"))
 }
 
 fn validate_post_process_ids(conn: &Connection, ids: &[i64]) -> Result<(), AppError> {
@@ -4079,7 +4213,11 @@ fn allocate_order_code(tx: &Transaction<'_>, now: i64) -> Result<String, AppErro
     Ok(format!("PW-{year:04}-{seq:06}"))
 }
 
-fn validate_draft_specs(conn: &Connection, input: &DraftInput) -> Result<Option<i64>, AppError> {
+fn validate_draft_specs(
+    conn: &Connection,
+    input: &DraftInput,
+    check_current_pair: bool,
+) -> Result<Option<i64>, AppError> {
     if let Some(d) = input
         .received_date
         .as_deref()
@@ -4126,14 +4264,14 @@ fn validate_draft_specs(conn: &Connection, input: &DraftInput) -> Result<Option<
 
     let printer_max_w: Option<i64> = match input.printer_id {
         Some(pid) => {
-            let row: Option<(i64, i64)> = conn
+            let max_w: Option<i64> = conn
                 .query_row(
-                    "SELECT max_width_mm, active FROM printers WHERE id = ?1",
+                    "SELECT max_width_mm FROM printers WHERE id = ?1",
                     params![pid],
-                    |r| Ok((r.get(0)?, r.get(1)?)),
+                    |r| r.get(0),
                 )
                 .optional()?;
-            let Some((max_w, _active)) = row else {
+            let Some(max_w) = max_w else {
                 return Err(AppError::new(
                     ErrorCode::CatalogItemNotFound,
                     "printer not found",
@@ -4144,20 +4282,8 @@ fn validate_draft_specs(conn: &Connection, input: &DraftInput) -> Result<Option<
         None => None,
     };
 
-    if let Some(mid) = input.material_id {
-        let exists: Option<i64> = conn
-            .query_row(
-                "SELECT id FROM materials WHERE id = ?1",
-                params![mid],
-                |r| r.get(0),
-            )
-            .optional()?;
-        if exists.is_none() {
-            return Err(AppError::new(
-                ErrorCode::CatalogItemNotFound,
-                "material not found",
-            ));
-        }
+    if check_current_pair {
+        validate_catalog_pair(conn, input.printer_id, input.material_id)?;
     }
 
     if let (Some(max_w), Some(w), Some(h)) = (printer_max_w, width, height) {
@@ -4167,7 +4293,46 @@ fn validate_draft_specs(conn: &Connection, input: &DraftInput) -> Result<Option<
         check_roll_width(w, h, max_mm)?;
     }
 
-    if let (Some(pid), Some(mid)) = (input.printer_id, input.material_id) {
+    if let Some(pp) = &input.post_process_ids {
+        validate_post_process_ids(conn, pp)?;
+    }
+    Ok(area)
+}
+
+fn validate_catalog_pair(
+    conn: &Connection,
+    printer_id: Option<i64>,
+    material_id: Option<i64>,
+) -> Result<(), AppError> {
+    for (id, sql, name) in [
+        (
+            printer_id,
+            "SELECT active FROM printers WHERE id = ?1",
+            "printer",
+        ),
+        (
+            material_id,
+            "SELECT active FROM materials WHERE id = ?1",
+            "material",
+        ),
+    ] {
+        if let Some(id) = id {
+            let active: Option<bool> = conn.query_row(sql, [id], |row| row.get(0)).optional()?;
+            match active {
+                Some(true) => {}
+                Some(false) => {
+                    return Err(AppError::validation(format!("selected {name} is inactive")));
+                }
+                None => {
+                    return Err(AppError::new(
+                        ErrorCode::CatalogItemNotFound,
+                        format!("{name} not found"),
+                    ));
+                }
+            }
+        }
+    }
+    if let (Some(pid), Some(mid)) = (printer_id, material_id) {
         let compat: Option<i64> = conn
             .query_row(
                 "SELECT 1 FROM printer_materials WHERE printer_id = ?1 AND material_id = ?2",
@@ -4182,10 +4347,7 @@ fn validate_draft_specs(conn: &Connection, input: &DraftInput) -> Result<Option<
             ));
         }
     }
-    if let Some(pp) = &input.post_process_ids {
-        validate_post_process_ids(conn, pp)?;
-    }
-    Ok(area)
+    Ok(())
 }
 
 fn compute_optional_area(
@@ -4279,26 +4441,30 @@ fn insert_draft_row(
     Ok(order_id)
 }
 
+fn has_required_order_fields(order: &DraftInput) -> bool {
+    order
+        .customer_name
+        .as_deref()
+        .is_some_and(|s| !s.is_empty())
+        && order
+            .performer_username
+            .as_deref()
+            .is_some_and(|s| !s.is_empty())
+        && order
+            .received_date
+            .as_deref()
+            .is_some_and(|s| !s.is_empty())
+        && order.printer_id.is_some()
+        && order.material_id.is_some()
+        && order.width_mm.is_some()
+        && order.height_mm.is_some()
+        && order.quantity.is_some()
+}
+
 fn ensure_publish_fields_complete(
     conn: &Connection,
     order: &OrderRecord,
 ) -> Result<PathSourceType, AppError> {
-    if order.customer_name.as_deref().is_none_or(str::is_empty)
-        || order
-            .performer_username
-            .as_deref()
-            .is_none_or(str::is_empty)
-        || order.received_date.as_deref().is_none_or(str::is_empty)
-        || order.printer_id.is_none()
-        || order.material_id.is_none()
-        || order.width_mm.is_none()
-        || order.height_mm.is_none()
-        || order.quantity.is_none()
-    {
-        return Err(AppError::validation(
-            "all required order fields must be filled before publishing",
-        ));
-    }
     let spec = DraftInput {
         customer_name: order.customer_name.clone(),
         performer_username: order.performer_username.clone(),
@@ -4315,7 +4481,12 @@ fn ensure_publish_fields_complete(
         notes: order.notes.clone(),
         post_process_ids: None,
     };
-    validate_draft_specs(conn, &spec)?;
+    if !has_required_order_fields(&spec) {
+        return Err(AppError::validation(
+            "all required order fields must be filled before publishing",
+        ));
+    }
+    validate_draft_specs(conn, &spec, true)?;
 
     match order.path_source_type {
         Some(PathSourceType::Dropzone) => {

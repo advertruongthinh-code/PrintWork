@@ -1459,6 +1459,12 @@ namespace PrintWork.Core.Contracts
 
     public sealed class PrinterRecord
     {
+        [JsonPropertyName("read_token")]
+        public string ReadToken { get; set; } = string.Empty;
+
+        [JsonPropertyName("delete_action")]
+        public string DeleteAction { get; set; } = string.Empty;
+
         [JsonPropertyName("id")]
         public long Id { get; set; }
 
@@ -1483,6 +1489,12 @@ namespace PrintWork.Core.Contracts
 
     public sealed class SimpleCatalogRecord
     {
+        [JsonPropertyName("read_token")]
+        public string ReadToken { get; set; } = string.Empty;
+
+        [JsonPropertyName("delete_action")]
+        public string DeleteAction { get; set; } = string.Empty;
+
         [JsonPropertyName("id")]
         public long Id { get; set; }
 
@@ -1531,6 +1543,9 @@ namespace PrintWork.Core.Contracts
 
     public sealed class UpdateCatalogPayload
     {
+        [JsonPropertyName("expected_token")]
+        public string ExpectedToken { get; set; } = string.Empty;
+
         [JsonPropertyName("name")]
         public string? Name { get; set; }
 
@@ -1546,6 +1561,12 @@ namespace PrintWork.Core.Contracts
 
     public sealed class PrinterMaterialsPayload
     {
+        [JsonPropertyName("read_token")]
+        public string ReadToken { get; set; } = string.Empty;
+
+        [JsonPropertyName("expected_token")]
+        public string ExpectedToken { get; set; } = string.Empty;
+
         [JsonPropertyName("material_ids")]
         public List<long> MaterialIds { get; set; } = new();
     }

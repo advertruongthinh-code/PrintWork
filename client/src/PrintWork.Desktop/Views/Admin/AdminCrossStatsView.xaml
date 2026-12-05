@@ -1,222 +1,76 @@
 <UserControl x:Class="PrintWork.Desktop.Views.Admin.AdminCrossStatsView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             xmlns:iconPacks="http://metro.mahapps.com/winfx/xaml/iconpacks"
              xmlns:hc="https://handyorg.github.io/handycontrol"
              xmlns:controls="clr-namespace:PrintWork.Desktop.Controls"
              xmlns:views="clr-namespace:PrintWork.Desktop.Views"
              xmlns:res="clr-namespace:PrintWork.Desktop.Resources">
-    <DockPanel Margin="0">
-        <!-- 44px Toolbar -->
-        <Border DockPanel.Dock="Top"
-                Height="44"
-                Background="{DynamicResource ReceiptSurfaceBrush}"
-                BorderBrush="{DynamicResource HairlineBorderBrush}"
-                BorderThickness="0,0,0,1"
-                Padding="12,0">
-            <DockPanel>
-                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                    <Border Background="{DynamicResource FilterActiveBgBrush}"
-                            BorderBrush="{DynamicResource HairlineBorderBrush}"
-                            BorderThickness="1"
-                            CornerRadius="10"
-                            Padding="9,3"
-                            Margin="0,0,8,0"
-                            Visibility="{Binding RelativeSource={RelativeSource AncestorType=TabControl}, Path=DataContext.IsCoordinatorReadOnly, Converter={StaticResource BoolToVis}}">
-                        <TextBlock Text="{res:Loc Key=Admin_ReadOnlyBadge}"
-                                   Foreground="{DynamicResource FilterActiveFgBrush}"
-                                   FontSize="11.5"
-                                   FontWeight="SemiBold" />
-                    </Border>
-                    <Button Background="{DynamicResource ElevatedSurfaceBrush}"
-                            BorderBrush="{DynamicResource ControlBorderBrush}"
-                            Foreground="{DynamicResource InkPrimaryBrush}"
-                            Height="30"
-                            Padding="11,0"
-                            Click="OnExportXlsxClick">
-                        <StackPanel Orientation="Horizontal">
-                            <iconPacks:PackIconLucide Kind="FileSpreadsheet" Width="14" Height="14" Margin="0,0,6,0" VerticalAlignment="Center" />
-                            <TextBlock Text="{res:Loc Key=ExportClient_FilteredBtn}" VerticalAlignment="Center" />
-                        </StackPanel>
-                    </Button>
-                </StackPanel>
-
-                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                    <TextBlock Text="{res:Loc Key=Report_PeriodShort}"
-                               FontSize="12.5"
-                               FontWeight="SemiBold"
-                               Foreground="{DynamicResource InkMutedBrush}"
-                               VerticalAlignment="Center"
-                               Margin="0,0,6,0" />
-                    <controls:MonthPickerControl x:Name="MonthPicker"
-                                                 SelectedYearMonth="{Binding SelectedYearMonth, Mode=TwoWay}"
-                                                 Margin="0,0,6,0"
-                                                 VerticalAlignment="Center"
-                                                 MonthChanged="OnMonthChanged" />
-                    <Button Style="{StaticResource PrimaryButton}"
-                            Height="30"
-                            Padding="11,0"
-                            Content="{res:Loc Key=CrossStats_LoadBtn}"
-                            IsEnabled="{Binding IsStage1Loading, Converter={StaticResource InvBool}}"
-                            Click="OnLoadStatsClick"
-                            Margin="0,0,8,0" />
-
-                    <Border Background="{DynamicResource InputSurfaceBrush}"
-                            CornerRadius="6"
-                            Padding="2"
-                            Margin="0,0,6,0"
-                            VerticalAlignment="Center">
-                        <StackPanel Orientation="Horizontal">
-                            <ToggleButton x:Name="ModeTopBtn"
-                                          Style="{StaticResource SegmentedPillToggleStyle}"
-                                          IsChecked="True"
-                                          Content="{res:Loc Key=CrossStats_ModeTop}"
-                                          Tag="Top"
-                                          Click="OnSortDirectionClick"
-                                          Margin="0,0,2,0" />
-                            <ToggleButton x:Name="ModeBottomBtn"
-                                          Style="{StaticResource SegmentedPillToggleStyle}"
-                                          Content="{res:Loc Key=CrossStats_ModeBottom}"
-                                          Tag="Bottom"
-                                          Click="OnSortDirectionClick" />
-                        </StackPanel>
-                    </Border>
-
-                    <Border Background="{DynamicResource InputSurfaceBrush}"
-                            CornerRadius="6"
-                            Padding="2"
-                            Margin="0,0,8,0"
-                            VerticalAlignment="Center">
-                        <StackPanel Orientation="Horizontal">
-                            <ToggleButton x:Name="MetricOrdersBtn"
-                                          Style="{StaticResource SegmentedPillToggleStyle}"
-                                          IsChecked="True"
-                                          Content="{res:Loc Key=CrossStats_MetricOrders}"
-                                          Tag="Orders"
-                                          Click="OnRankMetricClick"
-                                          Margin="0,0,2,0" />
-                            <ToggleButton x:Name="MetricAreaBtn"
-                                          Style="{StaticResource SegmentedPillToggleStyle}"
-                                          Content="{res:Loc Key=CrossStats_MetricArea}"
-                                          Tag="AreaM2"
-                                          Click="OnRankMetricClick" />
-                        </StackPanel>
-                    </Border>
-
-                    <TextBox x:Name="SearchBox"
-                             Style="{StaticResource ClaudeSearchTextBoxStyle}"
-                             Width="185"
-                             hc:InfoElement.Placeholder="{res:Loc Key=Admin_SearchCatalogPlaceholder}"
-                             TextChanged="OnSearchTextChanged" />
-                </StackPanel>
-            </DockPanel>
+    <DockPanel>
+        <Border DockPanel.Dock="Top" Background="{DynamicResource ReceiptSurfaceBrush}"
+                BorderBrush="{DynamicResource HairlineBorderBrush}" BorderThickness="0,0,0,1"
+                Padding="12,6">
+            <WrapPanel VerticalAlignment="Center">
+                <TextBlock Text="{res:Loc Key=Statistics_FromDate}" VerticalAlignment="Center" Margin="0,0,6,0" />
+                <DatePicker SelectedDate="{Binding FromDate, Mode=TwoWay}" Width="123" Margin="0,0,9,0"
+                            AutomationProperties.Name="{res:Loc Key=Statistics_FromDate}" />
+                <TextBlock Text="{res:Loc Key=Statistics_ThroughDate}" VerticalAlignment="Center" Margin="0,0,6,0" />
+                <DatePicker SelectedDate="{Binding ThroughDate, Mode=TwoWay}" Width="123" Margin="0,0,9,0"
+                            AutomationProperties.Name="{res:Loc Key=Statistics_ThroughDate}" />
+                <Button Style="{StaticResource PrimaryButton}" Height="30" Margin="0,0,8,0"
+                        Content="{res:Loc Key=CrossStats_LoadBtn}" Click="OnLoadStatsClick"
+                        IsEnabled="{Binding IsLoading, Converter={StaticResource InvBool}}" />
+                <TextBox x:Name="SearchBox" Style="{StaticResource ClaudeSearchTextBoxStyle}" Width="175" Margin="0,0,8,0"
+                         hc:InfoElement.Placeholder="{res:Loc Key=Filter_Search}"
+                         AutomationProperties.Name="{res:Loc Key=Filter_Search}" TextChanged="OnSearchTextChanged" />
+                <Button Style="{StaticResource GhostButton}" Content="{res:Loc Key=Statistics_ClearSelection}"
+                        Height="30" Margin="0,0,8,0" Click="OnClearSelectionClick" />
+                <Button Style="{StaticResource GhostButton}" Content="{res:Loc Key=Btn_ExportExcelShort}"
+                        Height="30" Click="OnExportXlsxClick" IsEnabled="{Binding CanExport}" />
+            </WrapPanel>
         </Border>
-
-        <!-- Truncation Warning Strip -->
-        <Border DockPanel.Dock="Top"
-                Background="{DynamicResource ChipSyncingBgBrush}"
-                BorderBrush="{DynamicResource HairlineBorderBrush}"
-                BorderThickness="0,0,0,1"
-                Padding="12,5"
-                Visibility="{Binding IsSampleTruncated, Converter={StaticResource BoolToVis}}">
-            <DockPanel>
-                <Button DockPanel.Dock="Right"
-                        Style="{StaticResource GhostButton}"
-                        Content="{res:Loc Key=CrossStats_LoadMore}"
-                        Padding="8,2"
-                        MinHeight="24"
-                        IsEnabled="{Binding CanLoadMore}"
-                        Click="OnLoadMoreClick" />
-                <TextBlock Text="{Binding TruncatedWarningText}"
-                           Foreground="{DynamicResource ChipSyncingFgBrush}"
-                           FontSize="12"
-                           FontWeight="SemiBold"
-                           VerticalAlignment="Center" />
-            </DockPanel>
-        </Border>
-
-        <!-- Flush Bottom Summary Strip (1px HairlineBorderBrush, no rounded box) -->
-        <Border DockPanel.Dock="Bottom"
-                Background="{DynamicResource StubSurfaceBrush}"
-                BorderBrush="{DynamicResource HairlineBorderBrush}"
-                BorderThickness="0,1,0,0"
-                Padding="12,8"
-                Margin="0">
-            <StackPanel>
-                <DockPanel Margin="0,0,0,4">
-                    <TextBlock Text="{res:Loc Key=CrossStats_ZeroUsageTitle}" Style="{StaticResource SectionHeadingText}" FontSize="12.5" />
-                    <TextBlock Text="{res:Loc Key=CrossStats_ZeroUsageLocked}"
-                               Foreground="{DynamicResource StampWarnBrush}"
-                               FontSize="11.5"
-                               FontWeight="SemiBold"
-                               Margin="10,0,0,0"
-                               VerticalAlignment="Center"
-                               Visibility="{Binding IsZeroUsageLocked, Converter={StaticResource BoolToVis}}" />
-                </DockPanel>
-                <ItemsControl ItemsSource="{Binding ZeroUsageItems}" MaxHeight="72">
-                    <ItemsControl.ItemsPanel>
-                        <ItemsPanelTemplate>
-                            <WrapPanel Orientation="Horizontal" />
-                        </ItemsPanelTemplate>
-                    </ItemsControl.ItemsPanel>
-                    <ItemsControl.ItemTemplate>
-                        <DataTemplate>
-                            <Border Style="{StaticResource ToneChipBorderStyle}" Tag="draft" Margin="0,0,6,4">
-                                <TextBlock Style="{StaticResource ToneChipTextStyle}" Tag="draft">
-                                    <Run Text="{Binding CategoryLabel, Mode=OneWay}" />
-                                    <Run Text=": " />
-                                    <Run Text="{Binding ItemName, Mode=OneWay}" />
-                                </TextBlock>
-                            </Border>
-                        </DataTemplate>
-                    </ItemsControl.ItemTemplate>
-                </ItemsControl>
-            </StackPanel>
-        </Border>
-
+        <ProgressBar DockPanel.Dock="Top" Height="2" IsIndeterminate="True"
+                     Visibility="{Binding IsLoading, Converter={StaticResource BoolToVis}}" />
+        <TextBlock DockPanel.Dock="Top" Text="{Binding StatusMessage}" Margin="12,4"
+                   TextWrapping="Wrap">
+            <TextBlock.Style>
+                <Style TargetType="TextBlock">
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding StatusMessage}" Value="">
+                            <Setter Property="Visibility" Value="Collapsed" />
+                        </DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </TextBlock.Style>
+        </TextBlock>
         <controls:ActiveFilterStrip x:Name="FilterStrip" DockPanel.Dock="Bottom" />
-
-        <DataGrid x:Name="CrossStatsGrid"
-                  ColumnHeaderStyle="{StaticResource AccessDataGridColumnHeaderStyle}"
-                  BorderThickness="0"
-                  Margin="0"
-                  ItemsSource="{Binding Rows}"
-                  IsReadOnly="True"
-                  SelectionMode="Single">
+        <DataGrid x:Name="CrossStatsGrid" ColumnHeaderStyle="{StaticResource AccessDataGridColumnHeaderStyle}"
+                  BorderThickness="0" ItemsSource="{Binding Rows}" IsReadOnly="True" AutoGenerateColumns="False"
+                  SelectionMode="Extended" SelectionUnit="FullRow" controls:ExplorerSelectionBehavior.IsEnabled="True"
+                  SelectionChanged="OnStatsSelectionChanged" EnableRowVirtualization="True"
+                  VirtualizingPanel.VirtualizationMode="Recycling">
             <DataGrid.Columns>
-                <DataGridTextColumn views:ColumnLayout.Key="Rank"
-                                    Header="{res:Loc Key=Col_Rank}"
-                                    Binding="{Binding RankText}"
-                                    ElementStyle="{StaticResource NumericCellElementStyle}"
-                                    Width="84" />
-                <DataGridTextColumn views:ColumnLayout.Key="Printer"
-                                    Header="{res:Loc Key=Col_Printer}"
-                                    Binding="{Binding PrinterName}"
-                                    Width="135" />
-                <DataGridTextColumn views:ColumnLayout.Key="Material"
-                                    Header="{res:Loc Key=Col_Material}"
-                                    Binding="{Binding MaterialName}"
-                                    Width="125" />
-                <DataGridTextColumn views:ColumnLayout.Key="PostProcesses"
-                                    Header="{res:Loc Key=Col_PostProcesses}"
-                                    Binding="{Binding PostProcessesText}"
-                                    Width="*"
-                                    MinWidth="170" />
-                <DataGridTextColumn views:ColumnLayout.Key="OrderCount"
-                                    Header="{res:Loc Key=Col_OrderCount}"
-                                    Binding="{Binding OrderCount}"
-                                    ElementStyle="{StaticResource NumericCellElementStyle}"
-                                    Width="104" />
-                <DataGridTextColumn views:ColumnLayout.Key="TotalAreaM2"
-                                    Header="{res:Loc Key=Col_AreaM2}"
-                                    Binding="{Binding TotalAreaM2Text}"
-                                    ElementStyle="{StaticResource NumericCellElementStyle}"
-                                    Width="130" />
-                <DataGridTextColumn views:ColumnLayout.Key="SharePct"
-                                    Header="{res:Loc Key=Col_SharePct}"
-                                    Binding="{Binding SharePctText}"
-                                    ElementStyle="{StaticResource NumericCellElementStyle}"
-                                    Width="88" />
+                <DataGridTextColumn views:ColumnLayout.Key="Code" Header="{res:Loc Key=Col_Code}"
+                                    Binding="{Binding Code}" Width="156" ElementStyle="{StaticResource TableTextElementStyle}" />
+                <DataGridTextColumn views:ColumnLayout.Key="Customer" Header="{res:Loc Key=Col_Customer}"
+                                    Binding="{Binding CustomerName}" Width="184" ElementStyle="{StaticResource TableTextElementStyle}" />
+                <DataGridTextColumn views:ColumnLayout.Key="Status" Header="{res:Loc Key=Col_Status}"
+                                    Binding="{Binding StatusText}" Width="126" ElementStyle="{StaticResource TableTextElementStyle}" />
+                <DataGridTextColumn views:ColumnLayout.Key="ReceivedDate" Header="{res:Loc Key=Col_ReceivedDate}"
+                                    Binding="{Binding ReceivedDateText}" Width="126" ElementStyle="{StaticResource TableTextElementStyle}" />
+                <DataGridTextColumn views:ColumnLayout.Key="DoneAt" Header="{res:Loc Key=Col_DoneAt}"
+                                    Binding="{Binding DoneAtText}" Width="170" ElementStyle="{StaticResource TableTextElementStyle}" />
+                <DataGridTextColumn views:ColumnLayout.Key="ExpectedDelivery" Header="{res:Loc Key=Col_ExpectedDelivery}"
+                                    Binding="{Binding ExpectedDeliveryText}" Width="176" ElementStyle="{StaticResource TableTextElementStyle}" />
+                <DataGridTextColumn views:ColumnLayout.Key="Printer" Header="{res:Loc Key=Col_Printer}"
+                                    Binding="{Binding PrinterDisplay}" Width="130" ElementStyle="{StaticResource TableTextElementStyle}" />
+                <DataGridTextColumn views:ColumnLayout.Key="Material" Header="{res:Loc Key=Col_Material}"
+                                    Binding="{Binding MaterialDisplay}" Width="128" ElementStyle="{StaticResource TableTextElementStyle}" />
+                <DataGridTextColumn views:ColumnLayout.Key="PostProcesses" Header="{res:Loc Key=Col_PostProcesses}"
+                                    Binding="{Binding PostProcessDisplay}" Width="146" ElementStyle="{StaticResource TableTextElementStyle}" />
+                <DataGridTextColumn views:ColumnLayout.Key="Quantity" Header="{res:Loc Key=Col_Quantity}"
+                                    Binding="{Binding QuantityValue}" Width="95" ElementStyle="{StaticResource TableTextElementStyle}" />
+                <DataGridTextColumn views:ColumnLayout.Key="AreaM2" Header="{res:Loc Key=Col_AreaM2}"
+                                    Binding="{Binding AreaM2Text}" Width="120" ElementStyle="{StaticResource TableTextElementStyle}" />
             </DataGrid.Columns>
         </DataGrid>
     </DockPanel>

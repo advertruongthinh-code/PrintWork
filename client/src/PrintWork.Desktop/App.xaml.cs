@@ -52,9 +52,22 @@ namespace PrintWork.Desktop
         private PrintWork.Desktop.Services.WpfThumbnailImageCache? _thumbImageCache;
         private ThumbnailByteCacheService? _thumbByteCache;
         private ThumbnailFetchScheduler? _thumbScheduler;
+        private bool _interactiveAudit;
+
+        public static App CreateForInteractiveAudit()
+        {
+            var app = new App { _interactiveAudit = true };
+            app.InitializeComponent();
+            app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
+            return app;
+        }
 
         protected override void OnStartup(StartupEventArgs e)
         {
+            if (_interactiveAudit)
+            {
+                return;
+            }
             base.OnStartup(e);
 
             // Force vi-VN culture early so neutral Vietnamese resources always resolve cleanly on en-US Windows.

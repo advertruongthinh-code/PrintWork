@@ -696,6 +696,503 @@ impl TestHarness {
     }
 }
 
+impl TestHarness {
+    async fn set_catalog_materials(&self, boss: &str, printer: i64, materials: &[i64]) -> Value {
+        let path = format!("/api/catalogs/printers/{printer}/materials");
+        let (status, current) = self.call_json("GET", &path, Some(boss), None).await;
+        assert_eq!(status, StatusCode::OK, "{current}");
+        let (status, updated) = self
+            .call_json(
+                "PUT",
+                &path,
+                Some(boss),
+                Some(json!({
+                    "material_ids": materials, "expected_token": current["read_token"]
+                })),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{updated}");
+        updated
+    }
+}
+
+async fn s7_completed_order(h: &TestHarness, boss: &str, p: i64, m: i64, file: &str) -> Value {
+    must(
+        std::fs::write(h.dropzone_dir.join(file), b"fixture"),
+        "fixture file",
+    );
+    let (status, draft) = h
+        .call_json(
+            "POST",
+            "/api/orders/batch-draft",
+            Some(boss),
+            Some(json!({
+                "dropzone_rel_paths": [file], "common": {
+                    "customer_name": "S7 fixture", "performer_username": "in01",
+                    "received_date": "2020-01-01", "printer_id": p, "material_id": m,
+                    "width_mm": 100, "height_mm": 100, "quantity": 1
+                }
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{draft}");
+    let order = &draft["items"][0]["order"];
+    let id = must_some(order["id"].as_i64(), "fixture id");
+    let (status, published) = h
+        .call_json(
+            "POST",
+            &format!("/api/orders/{id}/publish"),
+            Some(boss),
+            Some(json!({"expected_revision": order["revision"]})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{published}");
+    let (status, done) = h
+        .call_json(
+            "POST",
+            &format!("/api/orders/{id}/complete"),
+            Some(boss),
+            Some(json!({"expected_revision": published["order"]["revision"]})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{done}");
+    done
+}
+
+#[tokio::test]
+async fn s7_order_statistics_uses_current_status_vietnam_range_and_office_paging() {
+    let h = TestHarness::new(0);
+    let boss = h.login("boss").await;
+    let coord = h.login("coord1").await;
+    let operator = h.login("in01").await;
+    let (start, end) = must(
+        printwork_server::domain::vn_month_bounds_ms("2020-01"),
+        "bounds",
+    );
+    let conn = must(
+        rusqlite::Connection::open(h._root.path().join("printwork.db")),
+        "fixture DB",
+    );
+    for (code, status, received, done, deleted) in [
+        ("DONE-START", "done", Some("2019-12-31"), Some(start), None),
+        ("DONE-END", "done", Some("2020-01-01"), Some(end), None),
+        ("DONE-NO-TIME", "done", Some("2020-01-01"), None, None),
+        (
+            "REOPENED-IN",
+            "pending",
+            Some("2020-01-31"),
+            Some(start - 1),
+            None,
+        ),
+        (
+            "REOPENED-OUT",
+            "pending",
+            Some("2019-12-31"),
+            Some(start),
+            None,
+        ),
+        (
+            "CANCELLED",
+            "cancelled",
+            Some("2020-01-01"),
+            Some(start - 1),
+            None,
+        ),
+        ("NO-RECEIVED", "pending", None, None, None),
+        ("DELETED", "pending", Some("2020-01-01"), None, Some(start)),
+    ] {
+        must(
+            conn.execute(
+                "INSERT INTO orders (code, status, received_date, done_at, deleted_at, assignee_username,
+                                     assignee_display_name, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, 'coord1', 'Coordinator', 1, 1)",
+                rusqlite::params![code, status, received, done, deleted],
+            ),
+            "insert fixture order",
+        );
+    }
+    let path = "/api/order-statistics?from=2020-01-01&through=2020-01-31&limit=2";
+    let (status, _) = h.call_json("GET", path, Some(&operator), None).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _) = h
+        .call_json(
+            "GET",
+            "/api/order-statistics?from=2020-02-30&through=2020-03-01",
+            Some(&boss),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    for office in [&boss, &coord] {
+        let (status, first) = h.call_json("GET", path, Some(office), None).await;
+        assert_eq!(status, StatusCode::OK, "{first}");
+        assert_eq!(first["items"][0]["code"], "CANCELLED");
+        assert_eq!(first["items"][1]["code"], "REOPENED-IN");
+        let cursor = must_some(first["next_cursor"].as_str(), "next page");
+        let (status, second) = h
+            .call_json(
+                "GET",
+                &format!("{path}&cursor={cursor}"),
+                Some(office),
+                None,
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{second}");
+        assert_eq!(must_some(second["items"].as_array(), "rows").len(), 1);
+        assert_eq!(second["items"][0]["code"], "DONE-START");
+        assert!(second["next_cursor"].is_null());
+    }
+}
+
+#[tokio::test]
+async fn s7_done_at_edit_guards_audit_revision_and_month_snapshots() {
+    let h = TestHarness::new(0);
+    let (p, _, m, _) = h.seed_catalogs();
+    let boss = h.login("boss").await;
+    let coord = h.login("coord1").await;
+    let operator = h.login("in01").await;
+    let done = s7_completed_order(&h, &boss, p, m, "s7-edit.tif").await;
+    let id = must_some(done["order"]["id"].as_i64(), "id");
+    let path = format!("/api/orders/{id}/done-at");
+    let revision = done["order"]["revision"].clone();
+    let jan = must(
+        printwork_server::domain::vn_month_bounds_ms("2020-01"),
+        "January",
+    )
+    .0;
+    for (token, timestamp, reason, expected) in [
+        (&operator, jan, "correct entry", StatusCode::FORBIDDEN),
+        (&coord, jan, "   ", StatusCode::BAD_REQUEST),
+        (&coord, jan - 1, "correct entry", StatusCode::BAD_REQUEST),
+        (
+            &coord,
+            now_ms() + 86_400_000,
+            "correct entry",
+            StatusCode::BAD_REQUEST,
+        ),
+        (&boss, i64::MIN, "", StatusCode::BAD_REQUEST),
+    ] {
+        let (status, _) = h
+            .call_json(
+                "PATCH",
+                &path,
+                Some(token),
+                Some(json!({
+                    "expected_revision": revision, "done_at": timestamp, "reason_text": reason
+                })),
+            )
+            .await;
+        assert_eq!(status, expected);
+    }
+    let mut rx = h.events.subscribe();
+    let (status, edited) = h
+        .call_json(
+            "PATCH",
+            &path,
+            Some(&coord),
+            Some(json!({
+                "expected_revision": revision, "done_at": jan, "reason_text": "correct entry"
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{edited}");
+    assert_eq!(edited["order"]["done_at"], jan);
+    let event = must_some(edited["events"].as_array(), "events").last();
+    let event = must_some(event, "edit event");
+    assert_eq!(event["event_type"], "edited");
+    assert_eq!(event["reason_code"], "custom");
+    let before: Value = must(
+        serde_json::from_str(must_some(event["before_json"].as_str(), "before")),
+        "before JSON",
+    );
+    let after: Value = must(
+        serde_json::from_str(must_some(event["after_json"].as_str(), "after")),
+        "after JSON",
+    );
+    assert_eq!(before["done_at"], done["order"]["done_at"]);
+    assert_eq!(after["done_at"], jan);
+    assert!(event.get("network_zone").is_none());
+    assert_eq!(
+        must(rx.try_recv(), "SSE").event_type,
+        ServerEventType::OrdersChanged
+    );
+    let (status, _) = h
+        .call_json(
+            "PATCH",
+            &path,
+            Some(&boss),
+            Some(json!({
+                "expected_revision": revision, "done_at": jan
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+
+    let (status, snapshot) = h
+        .call_json(
+            "POST",
+            "/api/reports/monthly/2020-01/finalize",
+            Some(&boss),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{snapshot}");
+    assert_eq!(snapshot["items"][0]["done_at"], jan);
+    let feb = must(
+        printwork_server::domain::vn_month_bounds_ms("2020-02"),
+        "February",
+    )
+    .0;
+    let (status, _) = h.call_json("PATCH", &path, Some(&coord), Some(json!({
+        "expected_revision": edited["order"]["revision"], "done_at": feb, "reason_text": "correct entry"
+    }))).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "old month is locked");
+    let (status, _) = h
+        .call_json(
+            "POST",
+            "/api/reports/monthly/2020-02/finalize",
+            Some(&boss),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let (status, moved) = h
+        .call_json(
+            "PATCH",
+            &path,
+            Some(&boss),
+            Some(json!({
+                "expected_revision": edited["order"]["revision"], "done_at": feb
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{moved}");
+    assert_eq!(
+        must_some(moved["events"].as_array(), "events")
+            .last()
+            .map(|e| &e["reason_code"]),
+        Some(&json!("manager_override"))
+    );
+    for month in ["2020-01", "2020-02"] {
+        let (_, report) = h
+            .call_json(
+                "GET",
+                &format!("/api/reports/monthly?year_month={month}"),
+                Some(&boss),
+                None,
+            )
+            .await;
+        assert_eq!(report["reports"][0]["has_post_finalize_changes"], true);
+    }
+    let conn = must(
+        rusqlite::Connection::open(h._root.path().join("printwork.db")),
+        "raw DB",
+    );
+    let snapshot_done: i64 = must(
+        conn.query_row(
+            "SELECT done_at FROM monthly_report_items WHERE order_id = ?1",
+            [id],
+            |row| row.get(0),
+        ),
+        "snapshot time",
+    );
+    assert_eq!(snapshot_done, jan, "snapshot remains immutable");
+
+    // Locking the destination alone is also sufficient, including a legacy null timestamp.
+    must(
+        conn.execute("UPDATE orders SET done_at = NULL WHERE id = ?1", [id]),
+        "legacy null",
+    );
+    let (status, _) = h.call_json("PATCH", &path, Some(&coord), Some(json!({
+        "expected_revision": moved["order"]["revision"], "done_at": jan, "reason_text": "correct entry"
+    }))).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "new month is locked");
+}
+
+#[tokio::test]
+async fn s7_done_at_lifecycle_single_batch_retry_and_legacy_month_filter() {
+    let h = TestHarness::new(0);
+    let (p, _, m, _) = h.seed_catalogs();
+    let boss = h.login("boss").await;
+    let done = s7_completed_order(&h, &boss, p, m, "s7-life.tif").await;
+    let id = must_some(done["order"]["id"].as_i64(), "id");
+    let jan = must(
+        printwork_server::domain::vn_month_bounds_ms("2020-01"),
+        "January",
+    )
+    .0;
+    let (status, edited) = h
+        .call_json(
+            "PATCH",
+            &format!("/api/orders/{id}/done-at"),
+            Some(&boss),
+            Some(json!({
+                "expected_revision": done["order"]["revision"], "done_at": jan
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, reopened) = h
+        .call_json(
+            "POST",
+            &format!("/api/orders/{id}/reopen"),
+            Some(&boss),
+            Some(json!({
+                "expected_revision": edited["order"]["revision"]
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(reopened["order"]["done_at"], jan);
+    let (status, _) = h
+        .call_json(
+            "PATCH",
+            &format!("/api/orders/{id}/done-at"),
+            Some(&boss),
+            Some(json!({
+                "expected_revision": reopened["order"]["revision"], "done_at": jan
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let (_, jan_list) = h
+        .call_json("GET", "/api/orders?month=2020-01", Some(&boss), None)
+        .await;
+    assert!(
+        must_some(jan_list["items"].as_array(), "January list").is_empty(),
+        "reopened uses creation month"
+    );
+    let (_, current_list) = h
+        .call_json(
+            "GET",
+            &format!("/api/orders?month={}", vn_year_month_from_ms(now_ms())),
+            Some(&boss),
+            None,
+        )
+        .await;
+    assert_eq!(
+        must_some(current_list["items"].as_array(), "current list").len(),
+        1
+    );
+    let accepted_after = now_ms();
+    let complete_body = json!({"expected_revision": reopened["order"]["revision"], "client_op_id": "s7-completion", "expected_file_version": 1, "client_completed_at_ms": jan});
+    let (status, completed) = h
+        .call_json(
+            "POST",
+            &format!("/api/orders/{id}/complete"),
+            Some(&boss),
+            Some(complete_body.clone()),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(must_some(completed["order"]["done_at"].as_i64(), "done") >= accepted_after);
+    let (_, retry) = h
+        .call_json(
+            "POST",
+            &format!("/api/orders/{id}/complete"),
+            Some(&boss),
+            Some(complete_body),
+        )
+        .await;
+    assert_eq!(retry["order"], completed["order"]);
+    let dep = h.deployment_id.to_string();
+    let (status, batch) = h
+        .call_batch(
+            "POST",
+            "/api/orders/batch/reopen",
+            &boss,
+            Some(&dep),
+            json!({
+                "items": [{"id": id, "expected_revision": completed["order"]["revision"]}]
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        must_some(batch["succeeded"].as_array(), "reopened").len(),
+        1
+    );
+    let (_, reopened) = h
+        .call_json("GET", &format!("/api/orders/{id}"), Some(&boss), None)
+        .await;
+    assert_eq!(reopened["order"]["done_at"], completed["order"]["done_at"]);
+    let batch_body = json!({
+        "items": [{"id": id, "expected_revision": reopened["order"]["revision"],
+            "expected_file_version": reopened["order"]["file_version"], "client_op_id": "s7-batch-completion"}]
+    });
+    let (status, batch) = h
+        .call_batch(
+            "POST",
+            "/api/orders/batch/complete",
+            &boss,
+            Some(&dep),
+            batch_body.clone(),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        must_some(batch["succeeded"].as_array(), "completed").len(),
+        1,
+        "{batch}"
+    );
+    let (_, completed) = h
+        .call_json("GET", &format!("/api/orders/{id}"), Some(&boss), None)
+        .await;
+    let (status, retry_batch) = h
+        .call_batch(
+            "POST",
+            "/api/orders/batch/complete",
+            &boss,
+            Some(&dep),
+            batch_body,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        must_some(retry_batch["succeeded"].as_array(), "retried completion").len(),
+        1,
+        "{retry_batch}"
+    );
+    let (_, after_retry) = h
+        .call_json("GET", &format!("/api/orders/{id}"), Some(&boss), None)
+        .await;
+    assert_eq!(after_retry["order"], completed["order"]);
+    let (status, batch) = h
+        .call_batch(
+            "POST",
+            "/api/orders/batch/cancel",
+            &boss,
+            Some(&dep),
+            json!({
+                "items": [{"id": id, "expected_revision": completed["order"]["revision"]}]
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        must_some(batch["succeeded"].as_array(), "cancelled").len(),
+        1
+    );
+    let (_, cancelled) = h
+        .call_json("GET", &format!("/api/orders/{id}"), Some(&boss), None)
+        .await;
+    assert_eq!(cancelled["order"]["done_at"], completed["order"]["done_at"]);
+    let second = s7_completed_order(&h, &boss, p, m, "s7-cancel.tif").await;
+    let id = must_some(second["order"]["id"].as_i64(), "second id");
+    let (status, cancelled) = h
+        .call_json(
+            "POST",
+            &format!("/api/orders/{id}/cancel"),
+            Some(&boss),
+            Some(json!({
+                "expected_revision": second["order"]["revision"]
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(cancelled["order"]["done_at"], second["order"]["done_at"]);
+}
+
 #[tokio::test]
 async fn cuj1_dropzone_batch_draft_publish_and_conflict() {
     let h = TestHarness::new(0);
@@ -1347,7 +1844,7 @@ async fn cuj3_guards_manual_preservation_and_vn_recycle() {
             "PATCH",
             &format!("/api/catalogs/post-processes/{pp_id}"),
             Some(&boss),
-            Some(json!({ "active": false })),
+            Some(json!({ "active": false, "expected_token": pp_created["read_token"] })),
         )
         .await;
     assert_eq!(st_cat_patch, StatusCode::OK);
@@ -1973,7 +2470,7 @@ async fn retention_cleanup_startup_dropzone_recovery_and_patch_reassignment_even
         .await;
     assert_eq!(st_set0, StatusCode::OK);
 
-    // Complete order and backdate done_at by 5 days
+    // Complete order and backdate the actual transition by 5 days.
     let (_, det_now) = h
         .call_json("GET", &format!("/api/orders/{oid}"), Some(&coord), None)
         .await;
@@ -1995,6 +2492,13 @@ async fn retention_cleanup_startup_dropzone_recovery_and_patch_reassignment_even
             rusqlite::params![old_ts, oid],
         ),
         "backdate done_at",
+    );
+    must(
+        conn.execute(
+            "UPDATE order_events SET created_at = ?1 WHERE order_id = ?2 AND event_type = 'completed'",
+            rusqlite::params![old_ts, oid],
+        ),
+        "backdate true transition",
     );
 
     assert_eq!(
@@ -4510,14 +5014,7 @@ async fn s1_expected_delivery_at_lifecycle_and_utc7_invariants() {
         .await;
     let pid = must_some(pr["id"].as_i64(), "pid");
     let mid = must_some(mt["id"].as_i64(), "mid");
-    let _ = h
-        .call_json(
-            "PUT",
-            &format!("/api/catalogs/printers/{pid}/materials"),
-            Some(&boss),
-            Some(json!({ "material_ids": [mid] })),
-        )
-        .await;
+    h.set_catalog_materials(&boss, pid, &[mid]).await;
 
     // 2026-12-01 23:30:00 UTC == 2026-12-02 06:30:00 +07:00
     let ts_dec02_vn = 1_796_167_800_i64;
@@ -4656,14 +5153,7 @@ async fn s1_validate_reason_single_and_batch_hardening() {
         .await;
     let pid = must_some(pr["id"].as_i64(), "pid");
     let mid = must_some(mt["id"].as_i64(), "mid");
-    let _ = h
-        .call_json(
-            "PUT",
-            &format!("/api/catalogs/printers/{pid}/materials"),
-            Some(&boss),
-            Some(json!({ "material_ids": [mid] })),
-        )
-        .await;
+    h.set_catalog_materials(&boss, pid, &[mid]).await;
 
     let (status, created) = h
         .call_json(
@@ -4878,14 +5368,7 @@ async fn s1_catalog_delete_archive_restore_and_report_snapshot_drift() {
         .await;
     let pid = must_some(pr["id"].as_i64(), "pid");
     let mid = must_some(mt["id"].as_i64(), "mid");
-    let _ = h
-        .call_json(
-            "PUT",
-            &format!("/api/catalogs/printers/{pid}/materials"),
-            Some(&boss),
-            Some(json!({ "material_ids": [mid] })),
-        )
-        .await;
+    h.set_catalog_materials(&boss, pid, &[mid]).await;
 
     // Create unused and used post-processes
     let (status, pp_unused) = h
@@ -4933,10 +5416,11 @@ async fn s1_catalog_delete_archive_restore_and_report_snapshot_drift() {
     assert_eq!(status, StatusCode::FORBIDDEN);
 
     // Unused catalog item -> hard_deleted
+    let unused_token = must_some(pp_unused["read_token"].as_str(), "unused token");
     let (status, del_unused) = h
         .call_json(
             "DELETE",
-            &format!("/api/catalogs/post-processes/{unused_id}"),
+            &format!("/api/catalogs/post-processes/{unused_id}?expected_token={unused_token}&expected_action=hard_deleted"),
             Some(&boss),
             None,
         )
@@ -5020,12 +5504,21 @@ async fn s1_catalog_delete_archive_restore_and_report_snapshot_drift() {
     );
 
     // Rename catalog item -> no false post-finalize drift, frozen snapshot unchanged
-    let (status, _) = h
+    let (_, catalog) = h
+        .call_json("GET", "/api/catalogs/post-processes", Some(&boss), None)
+        .await;
+    let pp_current = must_some(
+        must_some(catalog["items"].as_array(), "catalog items")
+            .iter()
+            .find(|item| item["id"] == used_id),
+        "referenced item",
+    );
+    let (status, renamed) = h
         .call_json(
             "PATCH",
             &format!("/api/catalogs/post-processes/{used_id}"),
             Some(&boss),
-            Some(json!({ "name": "Zebra Renamed" })),
+            Some(json!({ "name": "Zebra Renamed", "expected_token": pp_current["read_token"] })),
         )
         .await;
     assert_eq!(status, StatusCode::OK);
@@ -5058,10 +5551,11 @@ async fn s1_catalog_delete_archive_restore_and_report_snapshot_drift() {
     assert_eq!(frozen_pp, "Alpha Grommet, Zebra Laminate");
 
     // Referenced catalog item -> archived (active=false), then restore via PATCH active:true
+    let renamed_token = must_some(renamed["read_token"].as_str(), "renamed token");
     let (status, del_used) = h
         .call_json(
             "DELETE",
-            &format!("/api/catalogs/post-processes/{used_id}"),
+            &format!("/api/catalogs/post-processes/{used_id}?expected_token={renamed_token}&expected_action=archived"),
             Some(&boss),
             None,
         )
@@ -5069,12 +5563,21 @@ async fn s1_catalog_delete_archive_restore_and_report_snapshot_drift() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(del_used["action"], "archived");
 
+    let (_, catalog) = h
+        .call_json("GET", "/api/catalogs/post-processes", Some(&boss), None)
+        .await;
+    let archived = must_some(
+        must_some(catalog["items"].as_array(), "catalog items")
+            .iter()
+            .find(|item| item["id"] == used_id),
+        "archived item",
+    );
     let (status, restored) = h
         .call_json(
             "PATCH",
             &format!("/api/catalogs/post-processes/{used_id}"),
             Some(&boss),
-            Some(json!({ "active": true })),
+            Some(json!({ "active": true, "expected_token": archived["read_token"] })),
         )
         .await;
     assert_eq!(status, StatusCode::OK);

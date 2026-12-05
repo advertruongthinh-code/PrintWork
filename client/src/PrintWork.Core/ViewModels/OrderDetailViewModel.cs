@@ -39,6 +39,8 @@ namespace PrintWork.Core.ViewModels
         private string _performerDisplayName = string.Empty;
         private string _receivedDate = string.Empty;
         private long? _expectedDeliveryAt;
+        private long? _completionEditSeconds;
+        private string _completionEditReason = string.Empty;
         private long? _selectedPrinterId;
         private long? _selectedMaterialId;
         private string _widthInput = string.Empty;
@@ -97,6 +99,67 @@ namespace PrintWork.Core.ViewModels
         public bool CanReplaceFile => HasOrder && !_isOperator && IsPending && IsPublished;
         public bool CanChangePrinter => HasOrder && !_isOperator && IsPending && IsPublished;
         public bool CanComplete => HasOrder && IsPending && IsPublished;
+        public bool ShowCompletionTime => Mode == OrderInspectorMode.DetailEdit && (IsDone || _detail?.Order.DoneAt is not null);
+        public bool CanEditCompletionTime => ShowCompletionTime && IsDone && !_isOperator;
+        public bool RequiresCompletionEditReason => CanEditCompletionTime && !_isManager;
+        public string CompletionTimeText => ViewModelHelpers.FormatDoneAt(_detail?.Order.DoneAt);
+
+        private long? CompletionMinuteSeconds
+        {
+            get
+            {
+                if (_detail?.Order.DoneAt is not long milliseconds)
+                {
+                    return null;
+                }
+                DateTimeOffset time = DateTimeOffset.FromUnixTimeMilliseconds(milliseconds);
+                return time.ToUnixTimeSeconds() - time.Second;
+            }
+        }
+
+        public long? CompletionEditSeconds
+        {
+            get => _completionEditSeconds;
+            set
+            {
+                if (SetProperty(ref _completionEditSeconds, value))
+                {
+                    OnPropertyChanged(nameof(HasCompletionEdit));
+                    OnPropertyChanged(nameof(IsCompletionEditDirty));
+                }
+            }
+        }
+
+        public string CompletionEditReason
+        {
+            get => _completionEditReason;
+            set
+            {
+                if (SetProperty(ref _completionEditReason, value))
+                {
+                    OnPropertyChanged(nameof(IsCompletionEditDirty));
+                }
+            }
+        }
+
+        public bool HasCompletionEdit => CanEditCompletionTime && CompletionEditSeconds.HasValue &&
+            CompletionEditSeconds != CompletionMinuteSeconds;
+
+        public bool IsCompletionEditDirty => CanEditCompletionTime &&
+            (CompletionEditSeconds != CompletionMinuteSeconds || !string.IsNullOrWhiteSpace(CompletionEditReason));
+
+        internal bool IsCompletionEditInRange(long seconds)
+        {
+            if (seconds < DateTimeOffset.MinValue.ToUnixTimeSeconds() ||
+                seconds > _clock().ToUnixTimeSeconds() ||
+                !DateTime.TryParseExact(_detail?.Order.ReceivedDate, "yyyy-MM-dd", CultureInfo.InvariantCulture,
+                    DateTimeStyles.None, out DateTime receivedDate))
+            {
+                return false;
+            }
+            return DateTimeOffset.FromUnixTimeSeconds(seconds).ToOffset(FilterValueHelper.VietnamOffset).Date >= receivedDate;
+        }
+
         public bool CanReopen => HasOrder && !_isOperator && IsDone;
         public bool CanCancel => HasOrder && !_isOperator && !IsCancelled;
         public bool CanSoftDelete => HasOrder && !_isOperator && IsCancelled;
@@ -499,6 +562,8 @@ namespace PrintWork.Core.ViewModels
                 SetMode(OrderInspectorMode.DetailEdit);
             }
             _detail = detail;
+            CompletionEditSeconds = CompletionMinuteSeconds;
+            CompletionEditReason = string.Empty;
             _suppressDirty = true;
             try
             {
@@ -751,7 +816,8 @@ namespace PrintWork.Core.ViewModels
 
             long? printerId = IsPublished ? _detail?.Order.PrinterId : SelectedPrinterId ?? _detail?.Order.PrinterId;
             long? materialId = SelectedMaterialId ?? _detail?.Order.MaterialId;
-            if (!IsCompatible(printerId, materialId))
+            bool checkCurrentPair = !IsPublished || materialId != _detail?.Order.MaterialId;
+            if (checkCurrentPair && !IsCompatible(printerId, materialId))
             {
                 return _loc.Get(LocalizationKeys.ErrorKey("material_incompatible"));
             }
@@ -856,6 +922,12 @@ namespace PrintWork.Core.ViewModels
             OnPropertyChanged(nameof(CanReplaceFile));
             OnPropertyChanged(nameof(CanChangePrinter));
             OnPropertyChanged(nameof(CanComplete));
+            OnPropertyChanged(nameof(ShowCompletionTime));
+            OnPropertyChanged(nameof(CanEditCompletionTime));
+            OnPropertyChanged(nameof(RequiresCompletionEditReason));
+            OnPropertyChanged(nameof(CompletionTimeText));
+            OnPropertyChanged(nameof(HasCompletionEdit));
+            OnPropertyChanged(nameof(IsCompletionEditDirty));
             OnPropertyChanged(nameof(CanReopen));
             OnPropertyChanged(nameof(CanCancel));
             OnPropertyChanged(nameof(CanSoftDelete));

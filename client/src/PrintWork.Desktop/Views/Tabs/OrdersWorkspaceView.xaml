@@ -575,7 +575,7 @@
                                                     Header="{res:Loc Key=Col_ExpectedDeliveryShort}"
                                                     Binding="{Binding ExpectedDeliveryText}"
                                                     ElementStyle="{StaticResource DeliveryOrderCell}"
-                                                    SortMemberPath="ExpectedDeliveryAt" Width="153" />
+                                                    SortMemberPath="ExpectedDeliveryAt" MinWidth="176" Width="176" />
                                 <DataGridTemplateColumn views:ColumnLayout.Key="FileVersion" Header="{res:Loc Key=Col_FileVersion}" SortMemberPath="FileVersionBadge" ClipboardContentBinding="{Binding FileVersionBadge}" Width="104" Visibility="Collapsed">
                                     <DataGridTemplateColumn.CellTemplate>
                                         <DataTemplate>
@@ -996,7 +996,7 @@
                                             <ColumnDefinition Width="102" />
                                             <ColumnDefinition Width="*" />
                                         </Grid.ColumnDefinitions>
-                                        <TextBlock Text="{res:Loc Key=Col_ExpectedDeliveryShort}">
+                                        <TextBlock Text="{res:Loc Key=Col_ExpectedDeliveryShort}" TextWrapping="Wrap">
                                             <TextBlock.Style>
                                                 <Style TargetType="TextBlock" BasedOn="{StaticResource InspectorPropertyLabel}">
                                                     <Style.Triggers>
@@ -1023,6 +1023,29 @@
                                                  AutomationProperties.Name="{res:Loc Key=Detail_ReceivedDate}" hc:InfoElement.Placeholder="YYYY-MM-DD" />
                                     </Grid>
                                     <Border Height="1" Background="{DynamicResource HairlineBorderBrush}" Margin="0,0,0,8" />
+                                    <StackPanel Margin="0,0,0,8"
+                                                Visibility="{Binding ShowCompletionTime, Converter={StaticResource BoolToVis}}">
+                                        <TextBlock Text="{res:Loc Key=Col_DoneAt}" Style="{StaticResource InspectorPropertyLabel}" />
+                                        <TextBlock Text="{Binding CompletionTimeText}" />
+                                        <StackPanel Visibility="{Binding CanEditCompletionTime, Converter={StaticResource BoolToVis}}"
+                                                    IsEnabled="{Binding DataContext.IsBusy, RelativeSource={RelativeSource AncestorType={x:Type tabs:OrdersWorkspaceView}}, Converter={StaticResource InvBool}}"
+                                                    Margin="0,4,0,0">
+                                            <controls:TwelveHourDateTimePicker
+                                                IsCompletionTime="True"
+                                                SelectedEpochSeconds="{Binding CompletionEditSeconds, Mode=TwoWay}" />
+                                            <TextBox Text="{Binding CompletionEditReason, UpdateSourceTrigger=PropertyChanged}"
+                                                     Style="{StaticResource InspectorPropertyInput}" Margin="0,4,0,0"
+                                                     Visibility="{Binding RequiresCompletionEditReason, Converter={StaticResource BoolToVis}}"
+                                                     hc:InfoElement.Placeholder="{res:Loc Key=Detail_DoneAtReason}"
+                                                     AutomationProperties.Name="{res:Loc Key=Detail_DoneAtReason}" />
+                                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,4,0,0">
+                                                <Button Content="{res:Loc Key=Btn_Cancel}" Style="{StaticResource GhostButton}"
+                                                        Margin="0,0,4,0" IsEnabled="{Binding IsCompletionEditDirty}" Click="OnDiscardCompletionTimeClick" />
+                                                <Button Content="{res:Loc Key=Btn_SaveShort}" Style="{StaticResource GhostButton}"
+                                                        IsEnabled="{Binding HasCompletionEdit}" Click="OnSaveCompletionTimeClick" />
+                                            </StackPanel>
+                                        </StackPanel>
+                                    </StackPanel>
                                     <Grid Margin="0,0,0,6">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="102" />

@@ -68,9 +68,7 @@ namespace InteractiveAudit
             Thread.CurrentThread.CurrentCulture = vi;
             Thread.CurrentThread.CurrentUICulture = vi;
 
-            var app = new App();
-            app.InitializeComponent();
-            app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
+            App app = App.CreateForInteractiveAudit();
             SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
 
             try
@@ -209,6 +207,8 @@ namespace InteractiveAudit
                         weekMode.IsChecked == true && monthMode.IsChecked == false &&
                         inspector.IsVisible && widthInput.IsEnabled,
                         "Selecting a different Week order reopens the same editable inspector in the Calendar");
+                    CheckCalendarWeekScroll(calendar, inspector, win);
+                    SaveWindowPng(win, Path.Combine(outDir, $"41-office-{role}-week-light.png"));
                     ThemeManager.ApplyTheme(ThemeMode.Dark);
                     PumpUi();
                     SaveWindowPng(win, Path.Combine(outDir, $"41-office-{role}-week-dark.png"));
@@ -224,6 +224,28 @@ namespace InteractiveAudit
             => FindVisualChildren<ListBox>(calendar).First(list => list.IsVisible &&
                 list.DataContext is DeliveryCalendarWeekColumn &&
                 list.Items.OfType<DeliveryCalendarAgendaItem>().Any(item => item.Order.Id == orderId));
+
+        private static void CheckCalendarWeekScroll(DeliveryCalendarView calendar, FrameworkElement inspector, Window window)
+        {
+            ScrollViewer? board = calendar.FindName("CalendarWeekScroll") as ScrollViewer;
+            if (board is null)
+            {
+                AssertTrue(false, "Week has a dedicated horizontal board");
+                return;
+            }
+            ListBox[] days = FindVisualChildren<ListBox>(board)
+                .Where(day => day.DataContext is DeliveryCalendarWeekColumn).ToArray();
+            AssertTrue(days.Length == 7 && days.All(day => VirtualizingPanel.GetIsVirtualizing(day) &&
+                VirtualizingPanel.GetVirtualizationMode(day) == VirtualizationMode.Recycling &&
+                ScrollViewer.GetHorizontalScrollBarVisibility(day) == ScrollBarVisibility.Disabled),
+                "Week keeps seven independently recycled day lists");
+            double inspectorX = inspector.TranslatePoint(new Point(0, 0), window).X;
+            board.ScrollToRightEnd();
+            PumpUi();
+            AssertTrue(board.HorizontalOffset > 0 && board.VerticalScrollBarVisibility == ScrollBarVisibility.Disabled &&
+                Math.Abs(inspector.TranslatePoint(new Point(0, 0), window).X - inspectorX) < 1,
+                "Week scrolls horizontally without moving the details pane");
+        }
 
         private static void RunFlow8WorkshopKanban(
             App app, LocalConfigStore store, AuditHttpHandler handler, ApiClient api, SseEventListener events,
@@ -374,6 +396,8 @@ namespace InteractiveAudit
                     calendarVm.SelectedStatusFilter == "ready" && calendarVm.SelectedPrinterFilter == "Taimes C8 3.2m" &&
                     !FindVisualChildren<ComboBox>(inspector).Any(combo => combo.IsVisible),
                     "A new Workshop Week order reopens read-only details and preserves the selected date and both filters");
+                CheckCalendarWeekScroll(calendar, inspector, win);
+                SaveWindowPng(win, Path.Combine(outDir, "41-workshop-week-light.png"));
                 ThemeManager.ApplyTheme(ThemeMode.Dark);
                 PumpUi();
                 SaveWindowPng(win, Path.Combine(outDir, "41-workshop-week-dark.png"));
@@ -1251,30 +1275,36 @@ namespace InteractiveAudit
 
             if (adminView is not null && subTabs is not null)
             {
-                // Sub-tab 0: Printers + inline add + edit dialog
                 var printersView = FindVisualChildByName<AdminPrintersView>(adminView, "PrintersView");
+                var printersGrid = printersView?.FindName("PrintersGrid") as DataGrid;
                 int beforePrinters = vm.Admin.Printers.Count;
-                if (printersView is not null)
+                if (printersView is not null && printersGrid is not null)
                 {
-                    Button? addBtn = FindButtonByText(printersView, loc.Get(LocalizationKeys.NewRecordAddBtn));
-                    AssertTrue(addBtn is not null, "AdminPrintersView AddBtn found");
-                    if (addBtn is not null)
+                    var code = printersView.FindName("NewCodeBox") as TextBox;
+                    var name = printersView.FindName("NewNameBox") as TextBox;
+                    var width = printersView.FindName("NewMaxWidthBox") as TextBox;
+                    var newRow = printersView.FindName("NewRowPresenter") as QuickAddRowPresenter;
+                    var create = newRow is null ? null : FindButtonByText(newRow, loc.Get(LocalizationKeys.NewRecordCreateItemBtn));
+                    AssertTrue(code is { IsVisible: true, IsTabStop: true } &&
+                        name is { IsVisible: true, IsTabStop: true } && width is { IsVisible: true, IsTabStop: true } &&
+                        create is { IsVisible: true }, "Printer New Record is immediately visible and reachable by keyboard");
+                    if (code is not null && name is not null && width is not null && create is not null)
                     {
-                        InvokeButton(addBtn);
-                        PumpUi();
+                        AssertTrue(ItemsControl.ContainerFromElement(printersGrid, code) is null,
+                            "Printer New Record is outside table selection");
+                        code.Text = "MIMAKI";
+                        name.Text = "Mimaki JV300";
+                        width.Text = "1600";
+                        InvokeButton(create);
+                        WaitMsWithPump(150);
+                        AssertTrue(vm.Admin.Printers.Count == beforePrinters + 1,
+                            $"Printer inline create added MIMAKI ({beforePrinters} -> {vm.Admin.Printers.Count})");
+                        AssertTrue(code is { IsVisible: true, Text.Length: 0 }, "Printer New Record remains available after saving");
                     }
-                    vm.Admin.NewPrinterRow.Code = "MIMAKI";
-                    vm.Admin.NewPrinterRow.Name = "Mimaki JV300";
-                    vm.Admin.NewPrinterRow.MaxWidthMmText = "1600";
-                    WaitWithPump(vm.Admin.CreatePrinterInlineAsync());
-                    AssertTrue(vm.Admin.Printers.Count == beforePrinters + 1,
-                        $"Printer inline create added MIMAKI ({beforePrinters} -> {vm.Admin.Printers.Count})");
-                    PumpUi();
                 }
                 CheckZeroSizedVisibleControls(win, "AdminSubTab.Printers");
                 SaveWindowPng(win, Path.Combine(outDir, "12-admin-printers.png"));
 
-                var printersGrid = printersView?.FindName("PrintersGrid") as DataGrid;
                 if (printersView is not null)
                 {
                     var badgeButton = FindVisualChildren<Button>(printersView).FirstOrDefault(button =>
@@ -1291,7 +1321,7 @@ namespace InteractiveAudit
                         AssertTrue(picker.IsOpen && ReferenceEquals(picker.PlacementTarget, badgeButton) &&
                             vm.Admin.SelectedCompatPrinter?.Id == printer.Id, "Material picker opens for the clicked printer");
                         var cancel = printersView.FindName("CancelCompatibilityButton") as Button;
-                        var choices = FindVisualChildren<CheckBox>(picker.Child).Where(box => box.DataContext is SelectableIdItem).ToArray();
+                        var choices = FindVisualChildren<CheckBox>(picker.Child).Where(box => box.DataContext is CatalogMaterialChoice).ToArray();
                         AssertTrue(cancel is { IsVisible: true } && choices.Length >= 2, "Material picker shows multiple selectable choices");
                         if (picker.IsOpen)
                         {
@@ -1310,7 +1340,7 @@ namespace InteractiveAudit
                             WaitMsWithPump(100);
                             var save = printersView.FindName("SaveCompatibilityButton") as Button;
                             var selectedChoice = FindVisualChildren<CheckBox>(picker.Child).FirstOrDefault(box =>
-                                box.DataContext is SelectableIdItem && box.IsChecked == true);
+                                box.DataContext is CatalogMaterialChoice && box.IsChecked == true);
                             AssertTrue(save is { IsVisible: true } && selectedChoice is not null, "Manager can save selected materials");
                             if (save is not null && selectedChoice is not null)
                             {
@@ -1322,6 +1352,39 @@ namespace InteractiveAudit
                                     "Saving refreshes the compatible material badge for the edited printer");
                                 vm.Admin.CatalogStore.SetPrinterMaterials(printer.Id, new long[] { 10, 11 });
                                 PumpUi();
+                            }
+                        }
+                    }
+                }
+                if (printersView is not null)
+                {
+                    var materialButton = FindVisualChildByName<Button>(printersView, "MaterialBadgesButton");
+                    var picker = printersView.FindName("CompatibilityPopup") as Popup;
+                    if (materialButton is not null && picker is not null)
+                    {
+                        InvokeButton(materialButton);
+                        WaitMsWithPump(100);
+                        var input = printersView.FindName("NewMaterialNameBox") as TextBox;
+                        AssertTrue(input is { IsVisible: true }, "Material dropdown has an inline New Record field");
+                        if (input is not null)
+                        {
+                            input.Text = "Audit shared material";
+                            Button? create = FindButtonByText(picker.Child, loc.Get(LocalizationKeys.NewRecordCreateItemBtn));
+                            AssertTrue(create is not null, "Material dropdown exposes inline create");
+                            if (create is not null)
+                            {
+                                InvokeButton(create);
+                                WaitMsWithPump(100);
+                                SimpleCatalogRecord? created = vm.Admin.Materials.FirstOrDefault(m => m.Name == "Audit shared material");
+                                AssertTrue(created is not null && vm.Admin.CompatMaterialChoices.Any(c => c.Id == created.Id && c.IsSelected),
+                                    "Created shared material is selected for the clicked printer before saving links");
+                                SaveWindowPng(win, Path.Combine(outDir, "14-admin-materials.png"), picker);
+                                if (printersView.FindName("CancelCompatibilityButton") is Button cancelCreate)
+                                {
+                                    InvokeButton(cancelCreate);
+                                    AssertTrue(created is not null && vm.Admin.CatalogStore.FindMaterial(created.Id) is not null,
+                                        "Canceling unsaved links preserves the independently created shared material");
+                                }
                             }
                         }
                     }
@@ -1418,20 +1481,22 @@ namespace InteractiveAudit
                 subTabs.SelectedIndex = 1;
                 WaitMsWithPump(120);
                 AssertTrue(!vm.Admin.HasUnsavedCompatChanges, "AdminWorkspaceView discards compat changes when confirmed");
-                CheckZeroSizedVisibleControls(win, "AdminSubTab.Materials");
-                SaveWindowPng(win, Path.Combine(outDir, "14-admin-materials.png"));
-
-                subTabs.SelectedIndex = 2;
-                WaitMsWithPump(120);
-                CheckZeroSizedVisibleControls(win, "AdminSubTab.PostProcesses");
-                SaveWindowPng(win, Path.Combine(outDir, "15-admin-postprocesses.png"));
-
-                subTabs.SelectedIndex = 3;
-                WaitMsWithPump(120);
-                CheckZeroSizedVisibleControls(win, "AdminSubTab.CrossStats");
+                AssertTrue(vm.CrossStats.CanExport && vm.CrossStats.Rows.Count > 0,
+                    "Order statistics loads an authorized result before enabling Excel");
+                CheckZeroSizedVisibleControls(win, "AdminSubTab.OrderStatistics");
                 SaveWindowPng(win, Path.Combine(outDir, "17-admin-cross-stats.png"));
 
-                subTabs.SelectedIndex = 4;
+                subTabs.SelectedIndex = 0;
+                WaitMsWithPump(120);
+                var postProcessesView = FindVisualChildByName<SimpleCatalogView>(adminView, "PostProcessesView");
+                var postProcessName = postProcessesView?.FindName("NewNameBox") as TextBox;
+                var postProcessesGrid = postProcessesView?.FindName("CatalogGrid") as DataGrid;
+                AssertTrue(postProcessName is { IsVisible: true, IsTabStop: true } && postProcessesGrid is not null &&
+                    ItemsControl.ContainerFromElement(postProcessesGrid, postProcessName) is null,
+                    "Post-process New Record is immediately visible, reachable by keyboard, and outside table selection");
+                SaveWindowPng(win, Path.Combine(outDir, "15-admin-postprocesses.png"));
+
+                subTabs.SelectedIndex = 2;
                 WaitMsWithPump(120);
                 CheckZeroSizedVisibleControls(win, "AdminSubTab.SystemSessions");
                 SaveWindowPng(win, Path.Combine(outDir, "18-admin-system-sessions.png"));
@@ -1460,15 +1525,15 @@ namespace InteractiveAudit
                 TabControl? coordSubTabs = coordAdminView is not null ? FindVisualChildByName<TabControl>(coordAdminView, "AdminSubTabs") : null;
                 if (coordSubTabs is not null)
                 {
-                    for (int idx = 0; idx <= 3; idx++)
+                    for (int idx = 0; idx <= 1; idx++)
                     {
                         coordSubTabs.SelectedIndex = idx;
                         WaitMsWithPump(60);
                     }
-                    if (coordSubTabs.Items.Count > 4 && coordSubTabs.Items[4] is TabItem sysTab)
+                    if (coordSubTabs.Items.Count > 2 && coordSubTabs.Items[2] is TabItem sysTab)
                     {
                         AssertTrue(sysTab.Visibility != Visibility.Visible, "SystemSessions TabItem hidden for Coordinator role");
-                        coordSubTabs.SelectedIndex = 4;
+                        coordSubTabs.SelectedIndex = 2;
                         WaitMsWithPump(60);
                         AssertTrue(coordSubTabs.SelectedIndex == 0, $"Coordinator selecting SystemSessions clamps back to 0 (actual={coordSubTabs.SelectedIndex})");
                     }
@@ -1478,7 +1543,11 @@ namespace InteractiveAudit
                     DataGrid? pGrid = FindVisualChildByName<DataGrid>(coordPrintersView, "PrintersGrid");
                     AssertTrue(pGrid is not null && pGrid.IsEnabled, "Coordinator PrintersGrid remains enabled for scrolling/inspecting");
                 }
-                AssertTrue(handlerForAdminAudit.ForbiddenAdminHits == 0, $"Coordinator triggered 0 admin API requests across sub-tabs 0..3 (actual={handlerForAdminAudit.ForbiddenAdminHits})");
+                var coordPostProcessesView = coordAdminView is null ? null : FindVisualChildByName<SimpleCatalogView>(coordAdminView, "PostProcessesView");
+                AssertTrue(coordPrintersView?.FindName("NewCodeBox") is TextBox { IsVisible: false } &&
+                    coordPostProcessesView?.FindName("NewNameBox") is TextBox { IsVisible: false },
+                    "Coordinator cannot see either catalog New Record row");
+                AssertTrue(handlerForAdminAudit.ForbiddenAdminHits == 0, $"Coordinator triggered 0 admin API requests across sub-tabs 0..1 (actual={handlerForAdminAudit.ForbiddenAdminHits})");
                 CheckZeroSizedVisibleControls(coordWin, "AdminCoordinator");
                 SaveWindowPng(coordWin, Path.Combine(outDir, "19-admin-coordinator-readonly.png"));
                 coordWin.Close();
@@ -2029,6 +2098,9 @@ namespace InteractiveAudit
         {
             private long _nextOrderId = 200;
             private long _nextPrinterId = 10;
+            private long _nextMaterialId = 30;
+            private readonly Dictionary<long, List<long>> _printerMaterials = new();
+            private readonly Dictionary<long, string> _matrixTokens = new();
 
             public bool ForbidAdminEndpoints { get; set; }
             public int ForbiddenAdminHits { get; private set; }
@@ -2045,20 +2117,20 @@ namespace InteractiveAudit
 
             private readonly List<PrinterRecord> _printers = new()
             {
-                new PrinterRecord { Id = 1, Code = "TAIMES", Name = "Taimes C8 3.2m", MaxWidthMm = 3200, Active = true, SortOrder = 1 },
-                new PrinterRecord { Id = 2, Code = "WIT", Name = "WitColor 1.6m", MaxWidthMm = 1600, Active = true, SortOrder = 2 },
+                new PrinterRecord { Id = 1, Code = "TAIMES", Name = "Taimes C8 3.2m", MaxWidthMm = 3200, Active = true, ReadToken = "initial", DeleteAction = "archived", SortOrder = 1 },
+                new PrinterRecord { Id = 2, Code = "WIT", Name = "WitColor 1.6m", MaxWidthMm = 1600, Active = true, ReadToken = "initial", DeleteAction = "archived", SortOrder = 2 },
             };
 
             private readonly List<SimpleCatalogRecord> _materials = new()
             {
-                new SimpleCatalogRecord { Id = 10, Name = "Hiflex 3.2m", Active = true, SortOrder = 1 },
-                new SimpleCatalogRecord { Id = 11, Name = "Decal PP", Active = true, SortOrder = 2 },
+                new SimpleCatalogRecord { Id = 10, Name = "Hiflex 3.2m", Active = true, ReadToken = "initial", DeleteAction = "archived", SortOrder = 1 },
+                new SimpleCatalogRecord { Id = 11, Name = "Decal PP", Active = true, ReadToken = "initial", DeleteAction = "archived", SortOrder = 2 },
             };
 
             private readonly List<SimpleCatalogRecord> _postProcesses = new()
             {
-                new SimpleCatalogRecord { Id = 20, Name = "Can mang", Active = true, SortOrder = 1 },
-                new SimpleCatalogRecord { Id = 21, Name = "Dong khoen", Active = true, SortOrder = 2 },
+                new SimpleCatalogRecord { Id = 20, Name = "Can mang", Active = true, ReadToken = "initial", DeleteAction = "archived", SortOrder = 1 },
+                new SimpleCatalogRecord { Id = 21, Name = "Dong khoen", Active = true, ReadToken = "initial", DeleteAction = "archived", SortOrder = 2 },
             };
 
             private readonly List<OrderListItemResponse> _orders = new()
@@ -2141,6 +2213,8 @@ namespace InteractiveAudit
                             Name = doc.GetProperty("name").GetString() ?? "New Printer",
                             MaxWidthMm = doc.GetProperty("max_width_mm").GetUInt32(),
                             Active = true,
+                            ReadToken = Guid.NewGuid().ToString("N"),
+                            DeleteAction = "hard_deleted",
                             SortOrder = _printers.Count + 1,
                         };
                         _printers.Add(p);
@@ -2151,11 +2225,44 @@ namespace InteractiveAudit
 
                 if (path.StartsWith("/api/catalogs/printers/", StringComparison.Ordinal) && path.EndsWith("/materials", StringComparison.Ordinal))
                 {
-                    return JsonRaw("{\"material_ids\":[10,11]}");
+                    long printerId = long.Parse(path.Split('/')[4], CultureInfo.InvariantCulture);
+                    if (!_printerMaterials.TryGetValue(printerId, out List<long>? ids))
+                    {
+                        ids = new List<long> { 10, 11 };
+                        _printerMaterials[printerId] = ids;
+                        _matrixTokens[printerId] = "initial";
+                    }
+                    if (method == "PUT")
+                    {
+                        JsonElement doc = JsonDocument.Parse(body).RootElement;
+                        if (doc.GetProperty("expected_token").GetString() != _matrixTokens[printerId])
+                        {
+                            return CatalogConflict();
+                        }
+                        ids = doc.GetProperty("material_ids").EnumerateArray().Select(id => id.GetInt64()).ToList();
+                        _printerMaterials[printerId] = ids;
+                        _matrixTokens[printerId] = Guid.NewGuid().ToString("N");
+                    }
+                    return JsonOk(new { material_ids = ids, read_token = _matrixTokens[printerId] });
                 }
 
                 if (path == "/api/catalogs/materials")
                 {
+                    if (method == "POST")
+                    {
+                        JsonElement doc = JsonDocument.Parse(body).RootElement;
+                        var material = new SimpleCatalogRecord
+                        {
+                            Id = _nextMaterialId++, Name = doc.GetProperty("name").GetString() ?? string.Empty,
+                            Active = true, ReadToken = Guid.NewGuid().ToString("N"), DeleteAction = "hard_deleted",
+                        };
+                        _materials.Add(material);
+                        return JsonOk(material);
+                    }
+                    foreach (SimpleCatalogRecord material in _materials)
+                    {
+                        material.DeleteAction = _printerMaterials.Values.Any(ids => ids.Contains(material.Id)) ? "archived" : "hard_deleted";
+                    }
                     return JsonOk(new { items = _materials });
                 }
 
@@ -2169,7 +2276,7 @@ namespace InteractiveAudit
                     return JsonRaw("{\"items\":[{\"rel_path\":\"Taimes/banner_tet_2026.tif\",\"size_bytes\":52428800,\"modified_at\":1795300000000,\"state\":\"ready\",\"attached_order_code\":null}]}");
                 }
 
-                if (path == "/api/orders" && method == "GET")
+                if ((path == "/api/orders" || path == "/api/order-statistics") && method == "GET")
                 {
                     return JsonOk(new { items = _orders, next_cursor = (string?)null });
                 }
@@ -2291,6 +2398,11 @@ namespace InteractiveAudit
 
                 return JsonRaw("{}");
             }
+
+            private static HttpResponseMessage CatalogConflict() => new(HttpStatusCode.Conflict)
+            {
+                Content = new StringContent("{\"error_code\":\"catalog_stale\",\"message\":\"Catalog changed.\"}", Encoding.UTF8, "application/json"),
+            };
 
             private static HttpResponseMessage JsonOk(object payload)
                 => JsonRaw(JsonSerializer.Serialize(payload, ApiClient.JsonOptions));

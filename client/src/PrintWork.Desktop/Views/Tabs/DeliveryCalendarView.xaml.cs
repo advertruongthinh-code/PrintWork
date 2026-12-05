@@ -17,6 +17,7 @@ namespace PrintWork.Desktop.Views.Tabs
         public DeliveryCalendarView()
         {
             InitializeComponent();
+            CalendarWeekBoard.MinWidth = CalendarWeekBoard.AlternationCount * (double)FindResource("OrderBoardColumnMinWidth");
             BuildMonthPickerButtons();
         }
 

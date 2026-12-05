@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Net;
 using System.Net.Http;
 using System.Threading;
@@ -102,9 +103,32 @@ namespace PrintWork.Core.Tests
             var vm = new OfficeShellViewModel(api, store, smb, loc);
             vm.SetActor(new ActorInfo { Username = "coord1", DisplayName = "Coord", RoleCode = "coordinator" });
             vm.Detail.LoadDetail(System.Text.Json.JsonSerializer.Deserialize<OrderDetailResponse>(publishedDetailJson, ApiClient.JsonOptions)!);
+            vm.Detail.UpdateCatalogs(
+                new[] { new PrinterRecord { Id = 1, Active = true, MaxWidthMm = 1600 } },
+                new[]
+                {
+                    new SimpleCatalogRecord { Id = 1, Active = true },
+                    new SimpleCatalogRecord { Id = 2, Active = true },
+                    new SimpleCatalogRecord { Id = 3, Active = true },
+                },
+                Array.Empty<SimpleCatalogRecord>(),
+                new Dictionary<long, List<long>> { [1] = new List<long> { 3 } });
 
             Assert.False(vm.Detail.IsPrinterEditable);
             Assert.True(vm.Detail.RequiresReasonForPatch);
+
+            vm.Detail.WidthInput = "1700";
+            Assert.Null(vm.Detail.BuildPatchRequest("data_entry_correction", "Updated width", out string? dimensionError));
+            Assert.Equal(loc.Get(LocalizationKeys.InspectorDimensionsExceedPrinter), dimensionError);
+            vm.Detail.WidthInput = "1000";
+            vm.Detail.SelectedMaterialId = 2;
+            Assert.Null(vm.Detail.BuildPatchRequest("data_entry_correction", "Updated material", out string? pairError));
+            Assert.Equal(loc.Get(LocalizationKeys.ErrorKey("material_incompatible")), pairError);
+            vm.Detail.SelectedMaterialId = 3;
+            Assert.NotNull(vm.Detail.BuildPatchRequest("data_entry_correction", "Updated material", out string? compatibleError));
+            Assert.Null(compatibleError);
+            vm.Detail.SelectedMaterialId = 1;
+            vm.Detail.QuantityInput = "3";
 
             bool ok = await vm.SaveSelectedOrderPatchAsync("data_entry_correction", "Updated qty");
             Assert.True(ok);
@@ -112,6 +136,7 @@ namespace PrintWork.Core.Tests
             RecordedRequest? patchReq = handler.Requests.Find(r => r.Method.Method == "PATCH");
             Assert.NotNull(patchReq);
             Assert.DoesNotContain("\"printer_id\"", patchReq!.Body, StringComparison.Ordinal);
+            Assert.Contains("\"quantity\":3", patchReq.Body, StringComparison.Ordinal);
 
             // Closing all side drawers never hides main orders table.
             vm.IsDropzoneOpen = false;

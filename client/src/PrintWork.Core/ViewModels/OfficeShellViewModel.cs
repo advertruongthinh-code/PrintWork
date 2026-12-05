@@ -91,7 +91,7 @@ namespace PrintWork.Core.ViewModels
 
             Detail = new OrderDetailViewModel(loc, _clock);
             Admin = new AdminCatalogViewModel(apiClient, loc, _catalogStore, _clock);
-            CrossStats = new CrossStatsViewModel(apiClient, _catalogStore, configStore, loc, _clock);
+            CrossStats = new CrossStatsViewModel(apiClient, _catalogStore, loc, _clock);
             NewOrderRow = new InlineNewOrderViewModel(_catalogStore, configStore, loc, _clock);
 
             OrdersFilterEngine = CreateOrdersFilterEngine(_loc, _clock);
@@ -1029,7 +1029,7 @@ namespace PrintWork.Core.ViewModels
 
         public bool BeginCreateOrder()
         {
-            if (Detail.IsDirty || IsBusy || string.Equals(_currentActor.RoleCode, "operator", StringComparison.Ordinal))
+            if (HasUnsavedInspectorChanges || IsBusy || string.Equals(_currentActor.RoleCode, "operator", StringComparison.Ordinal))
             {
                 return false;
             }
@@ -1044,6 +1044,8 @@ namespace PrintWork.Core.ViewModels
 
         public void DiscardInspectorChanges()
             => Detail.LoadDetail(Detail.CurrentDetail);
+
+        private bool HasUnsavedInspectorChanges => Detail.IsDirty || Detail.IsCompletionEditDirty;
 
         public async Task<bool> SaveNewOrderAsync(CancellationToken ct = default)
         {
@@ -1084,7 +1086,7 @@ namespace PrintWork.Core.ViewModels
 
         public async Task SelectOrderAsync(OrderRowItem? row, CancellationToken ct = default)
         {
-            if (Detail.IsBatchEdit || Detail.IsDirty || (Detail.IsCreating && row is null))
+            if (Detail.IsBatchEdit || HasUnsavedInspectorChanges || (Detail.IsCreating && row is null))
             {
                 return;
             }
@@ -1103,7 +1105,7 @@ namespace PrintWork.Core.ViewModels
             {
                 StatusMessage = string.Empty;
                 OrderDetailResponse detail = await _apiClient.GetOrderDetailAsync(row.Id, ct);
-                if (version == _selectionVersion && !Detail.IsDirty)
+                if (version == _selectionVersion && !HasUnsavedInspectorChanges)
                 {
                     _conflictAlertOrderIds.Remove(row.Id);
                     Detail.LoadDetail(detail);
@@ -1407,6 +1409,57 @@ namespace PrintWork.Core.ViewModels
             catch (Exception ex)
             {
                 StatusMessage = ViewModelHelpers.TranslateException(ex, _loc);
+                return false;
+            }
+            finally
+            {
+                IsBusy = false;
+            }
+        }
+
+        public async Task<bool> SaveSelectedCompletionTimeAsync(CancellationToken ct = default)
+        {
+            if (IsBusy || !Detail.HasCompletionEdit || Detail.CurrentDetail?.Order is not OrderRecord order ||
+                Detail.CompletionEditSeconds is not long seconds || SelectedOrder?.Id != order.Id)
+            {
+                return false;
+            }
+
+            string? reason = Detail.RequiresCompletionEditReason ? Detail.CompletionEditReason.Trim() : null;
+            if (reason is not null && string.IsNullOrWhiteSpace(reason))
+            {
+                StatusMessage = _loc.Get(LocalizationKeys.DetailDoneAtReasonRequired);
+                return false;
+            }
+            if (!Detail.IsCompletionEditInRange(seconds))
+            {
+                StatusMessage = _loc.Get(LocalizationKeys.DetailDoneAtOutOfRange);
+                return false;
+            }
+
+            int selectionVersion = _selectionVersion;
+            IsBusy = true;
+            try
+            {
+                OrderDetailResponse updated = await _apiClient.EditDoneAtAsync(order.Id, order.Revision, seconds * 1000, reason, ct);
+                if (selectionVersion == _selectionVersion && Detail.CurrentDetail?.Order is OrderRecord current &&
+                    current.Id == order.Id && current.Revision <= updated.Order.Revision)
+                {
+                    Detail.LoadDetail(updated);
+                    await LoadOrdersAsync(resetCursor: true, ct);
+                }
+                if (selectionVersion == _selectionVersion)
+                {
+                    StatusMessage = _loc.Get(LocalizationKeys.MsgSaved);
+                }
+                return true;
+            }
+            catch (Exception ex)
+            {
+                if (selectionVersion == _selectionVersion)
+                {
+                    StatusMessage = ViewModelHelpers.TranslateException(ex, _loc);
+                }
                 return false;
             }
             finally
@@ -1938,10 +1991,10 @@ namespace PrintWork.Core.ViewModels
                         LoadDropzoneAsync(ct));
                 }
 
-                if (ev.OrderId.HasValue && Detail.OrderId == ev.OrderId.Value && !Detail.IsDirty)
+                if (ev.OrderId.HasValue && Detail.OrderId == ev.OrderId.Value && !HasUnsavedInspectorChanges)
                 {
                     OrderDetailResponse refreshed = await _apiClient.GetOrderDetailAsync(ev.OrderId.Value, ct);
-                    if (Detail.OrderId == ev.OrderId.Value && !Detail.IsDirty)
+                    if (Detail.OrderId == ev.OrderId.Value && !HasUnsavedInspectorChanges)
                     {
                         Detail.LoadDetail(refreshed);
                     }
@@ -2064,7 +2117,7 @@ namespace PrintWork.Core.ViewModels
 
         public bool SetInspectorSelection(IReadOnlyCollection<OrderRowItem> selectedRows)
         {
-            if (Detail.IsDirty && (selectedRows.Count != 1 || selectedRows.First().Id != Detail.OrderId))
+            if (HasUnsavedInspectorChanges && (selectedRows.Count != 1 || selectedRows.First().Id != Detail.OrderId))
             {
                 return false;
             }
@@ -2840,7 +2893,7 @@ namespace PrintWork.Core.ViewModels
             {
                 _stagedRows.Remove(id);
             }
-            if (!Detail.IsDirty)
+            if (!HasUnsavedInspectorChanges)
             {
                 Detail.SetBatchEdit(StagedCount >= 2);
             }

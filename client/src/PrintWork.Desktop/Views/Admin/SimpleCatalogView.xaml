@@ -29,16 +29,6 @@
                                    FontWeight="SemiBold"
                                    VerticalAlignment="Center" />
                     </Border>
-                    <Button Style="{StaticResource PrimaryButton}"
-                            Height="30"
-                            Padding="11,0"
-                            Visibility="{Binding IsManager, Converter={StaticResource BoolToVis}}"
-                            Click="OnOpenNewRecordClick">
-                        <StackPanel Orientation="Horizontal">
-                            <iconPacks:PackIconLucide Kind="Plus" Width="14" Height="14" Margin="0,0,5,0" VerticalAlignment="Center" />
-                            <TextBlock Text="{res:Loc Key=NewRecord_AddBtn}" VerticalAlignment="Center" />
-                        </StackPanel>
-                    </Button>
                 </StackPanel>
 
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
@@ -90,7 +80,10 @@
                        FontWeight="SemiBold" />
         </Border>
 
-        <controls:ActiveFilterStrip x:Name="FilterStrip" DockPanel.Dock="Bottom" />
+        <controls:InlineConfirmBar x:Name="DeleteConfirmation" DockPanel.Dock="Top" Visibility="Collapsed"
+                                     IsDestructive="True" ConfirmText="{res:Loc Key=Admin_ConfirmDelete}"
+                                     Confirmed="OnDeleteConfirmed" Cancelled="OnDeleteCancelled" />
+            <controls:ActiveFilterStrip x:Name="FilterStrip" DockPanel.Dock="Bottom" />
 
         <DataGrid x:Name="CatalogGrid"
                   Style="{StaticResource InlineCreateDataGridStyle}"
@@ -98,12 +91,15 @@
                   BorderThickness="0"
                   Margin="0"
                   IsReadOnly="True"
-                  SelectionMode="Single"
-                  controls:InlineCreateBehavior.IsEnabled="{Binding IsManager}">
+                  SelectionMode="Extended"
+                  controls:ExplorerSelectionBehavior.IsEnabled="True"
+                  controls:InlineCreateBehavior.IsEnabled="{Binding IsManager}"
+                  controls:InlineCreateBehavior.IsRowOpen="{Binding IsManager}">
             <controls:InlineCreateBehavior.RowContent>
                 <controls:QuickAddRowPresenter PreviewKeyDown="OnNewRowPreviewKeyDown">
                     <TextBox x:Name="NewNameBox"
                              controls:QuickAddRowPresenter.TargetColumnKey="Name"
+                             AutomationProperties.Name="{res:Loc Key=Admin_ItemName}"
                              hc:InfoElement.Placeholder="{res:Loc Key=NewRecord_Placeholder}"
                              Margin="4,3"
                              MinHeight="28" />
@@ -153,7 +149,7 @@
                 <DataGridTemplateColumn x:Name="ActionsColumn"
                                         views:ColumnLayout.Key="Actions"
                                         Header="{res:Loc Key=Col_Actions}"
-                                        Width="152">
+                                        Width="230">
                     <DataGridTemplateColumn.CellTemplate>
                         <DataTemplate>
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
@@ -162,6 +158,9 @@
                                         Margin="0,0,4,0"
                                         Click="OnEditItemClick" />
                                 <Button Style="{StaticResource NeutralRowActionButtonStyle}"
+                                        Content="{res:Loc Key=Admin_DeleteCatalogItem}" Margin="0,0,4,0" Click="OnDeleteItemClick" />
+                                <Button Style="{StaticResource NeutralRowActionButtonStyle}"
+                                        Visibility="{Binding Active, Converter={StaticResource InvBoolToVis}}"
                                         Tag="{Binding Active}"
                                         Click="OnToggleItemClick">
                                     <Grid>

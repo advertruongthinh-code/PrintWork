@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Threading;
 using Microsoft.Win32;
 using PrintWork.Core.Contracts;
 using PrintWork.Core.Filtering;
@@ -15,10 +16,11 @@ namespace PrintWork.Desktop.Views.Admin
 {
     public partial class AdminCrossStatsView : UserControl
     {
+        private readonly HashSet<long> _selectedIds = new();
         private CrossStatsViewModel? _vm;
-        private TableFilterController<CrossStatsRowItem>? _filterController;
+        private TableFilterController<OrderRowItem>? _filterController;
         private IDisposable? _columnPersistence;
-        private bool _isHooked;
+        private bool _restoringSelection;
         private bool _isDisposed;
 
         public AdminCrossStatsView()
@@ -31,7 +33,7 @@ namespace PrintWork.Desktop.Views.Admin
 
         public void InitializePersistence(LocalConfigStore configStore)
         {
-            _columnPersistence ??= DataGridColumnPersistence.Attach(CrossStatsGrid, "admin.crossstats", configStore);
+            _columnPersistence ??= DataGridColumnPersistence.Attach(CrossStatsGrid, "admin.order-statistics", configStore);
         }
 
         public void DisposeResources()
@@ -44,97 +46,127 @@ namespace PrintWork.Desktop.Views.Admin
             Loaded -= OnLoaded;
             Unloaded -= OnUnloaded;
             DataContextChanged -= OnDataContextChanged;
-            Unhook();
-            _vm?.CancelBackgroundWork();
-            _filterController?.Dispose();
-            _filterController = null;
+            Detach();
             _columnPersistence?.Dispose();
             _columnPersistence = null;
         }
 
-        private void OnLoaded(object sender, RoutedEventArgs e) => Hook();
-
-        private void OnUnloaded(object sender, RoutedEventArgs e)
+        private async void OnLoaded(object sender, RoutedEventArgs e)
         {
-            _vm?.CancelBackgroundWork();
-            Unhook();
+            Attach();
+            if (_vm is CrossStatsViewModel vm && !vm.CanExport && !vm.IsLoading)
+            {
+                await vm.LoadAsync();
+            }
         }
+
+        private void OnUnloaded(object sender, RoutedEventArgs e) => Detach();
 
         private void OnDataContextChanged(object sender, DependencyPropertyChangedEventArgs e)
         {
-            Unhook();
-            _filterController?.Dispose();
-            _filterController = null;
-            _vm = DataContext as CrossStatsViewModel;
+            Detach();
+            _selectedIds.Clear();
             if (IsLoaded)
             {
-                Hook();
+                Attach();
             }
         }
 
-        private void Hook()
+        private void Attach()
         {
-            if (_isHooked || _isDisposed)
+            if (_filterController is not null || _isDisposed || DataContext is not CrossStatsViewModel vm)
             {
                 return;
             }
-            _vm ??= DataContext as CrossStatsViewModel;
-            if (_vm is null)
-            {
-                return;
-            }
-
-            _isHooked = true;
-            _filterController ??= new TableFilterController<CrossStatsRowItem>(
-                CrossStatsGrid,
-                _vm.FilterEngine,
-                DesktopLocalizationProvider.Instance);
+            _vm = vm;
+            _filterController = new TableFilterController<OrderRowItem>(
+                CrossStatsGrid, vm.FilterEngine, DesktopLocalizationProvider.Instance);
             _filterController.ViewFiltered += OnViewFiltered;
-            _filterController.RefreshView();
-
             FilterStrip.ChipRemoveRequested += OnStripChipRemoveRequested;
             FilterStrip.ClearAllRequested += OnStripClearAllRequested;
+            _filterController.RefreshView();
         }
 
-        private void Unhook()
+        private void Detach()
         {
-            if (!_isHooked)
-            {
-                return;
-            }
-            _isHooked = false;
+            _vm?.CancelBackgroundWork();
             if (_filterController is not null)
             {
                 _filterController.ViewFiltered -= OnViewFiltered;
+                _filterController.Dispose();
+                _filterController = null;
             }
             FilterStrip.ChipRemoveRequested -= OnStripChipRemoveRequested;
             FilterStrip.ClearAllRequested -= OnStripClearAllRequested;
+            _vm = null;
         }
 
         private void OnViewFiltered(object? sender, EventArgs e)
         {
-            if (_vm is null || _filterController is null)
+            if (_vm is not CrossStatsViewModel vm || _filterController is null)
             {
                 return;
             }
-            FilterStrip.UpdateState(
-                _vm.FilterEngine.BuildActiveChips(DesktopLocalizationProvider.Instance),
-                _filterController.VisibleRowCount,
-                _filterController.TotalRowCount,
-                hasMoreOrders: _vm.CanLoadMore,
-                _vm.FilterEngine.HasActiveFilters,
-                hiddenAlertCount: 0,
-                hiddenCreatedOrderCode: null);
+            FilterStrip.UpdateState(vm.FilterEngine.BuildActiveChips(DesktopLocalizationProvider.Instance),
+                _filterController.VisibleRowCount, _filterController.TotalRowCount, false,
+                vm.FilterEngine.HasActiveFilters, hiddenAlertCount: 0, hiddenCreatedOrderCode: null);
+            if (_selectedIds.Count != 0)
+            {
+                _ = Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(RestoreVisibleSelection));
+            }
         }
 
-        private void OnStripChipRemoveRequested(object? sender, FilterChipSummary chip)
+        private void RestoreVisibleSelection()
         {
-            if (_vm is null)
+            if (_vm is null || _selectedIds.Count == 0)
             {
                 return;
             }
-            _vm.FilterEngine.ClearColumnFilter(chip.ColumnKey);
+            _restoringSelection = true;
+            try
+            {
+                var shown = new HashSet<long>(CrossStatsGrid.SelectedItems.OfType<OrderRowItem>().Select(row => row.Id));
+                foreach (OrderRowItem row in CrossStatsGrid.Items.OfType<OrderRowItem>())
+                {
+                    if (_selectedIds.Contains(row.Id) && shown.Add(row.Id))
+                    {
+                        CrossStatsGrid.SelectedItems.Add(row);
+                    }
+                }
+            }
+            finally
+            {
+                _restoringSelection = false;
+            }
         }
+
+        private void OnStatsSelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (_restoringSelection || _vm is not CrossStatsViewModel vm || !ReferenceEquals(e.OriginalSource, CrossStatsGrid))
+            {
+                return;
+            }
+            foreach (OrderRowItem row in e.RemovedItems.OfType<OrderRowItem>())
+            {
+                if (vm.Rows.Contains(row) && vm.FilterEngine.Matches(row))
+                {
+                    _selectedIds.Remove(row.Id);
+                }
+            }
+            foreach (OrderRowItem row in e.AddedItems.OfType<OrderRowItem>())
+            {
+                _selectedIds.Add(row.Id);
+            }
+        }
+
+        private void OnClearSelectionClick(object sender, RoutedEventArgs e)
+        {
+            _selectedIds.Clear();
+            CrossStatsGrid.UnselectAll();
+        }
+
+        private void OnStripChipRemoveRequested(object? sender, FilterChipSummary chip) =>
+            _vm?.FilterEngine.ClearColumnFilter(chip.ColumnKey);
 
         private void OnStripClearAllRequested(object? sender, EventArgs e)
         {
@@ -144,85 +176,47 @@ namespace PrintWork.Desktop.Views.Admin
 
         private async void OnLoadStatsClick(object sender, RoutedEventArgs e)
         {
-            if (_vm is not null)
+            if (_vm is CrossStatsViewModel vm)
             {
-                await _vm.LoadStage1Async();
-            }
-        }
-
-        private async void OnMonthChanged(object? sender, string yearMonth)
-        {
-            if (_vm is not null)
-            {
-                await _vm.LoadStage1Async(yearMonth);
-            }
-        }
-
-        private async void OnLoadMoreClick(object sender, RoutedEventArgs e)
-        {
-            if (_vm is not null)
-            {
-                await _vm.LoadMoreStage1Async();
-            }
-        }
-
-        private void OnSortDirectionClick(object sender, RoutedEventArgs e)
-        {
-            string tag = (sender as FrameworkElement)?.Tag as string ?? "Top";
-            bool isTop = string.Equals(tag, "Top", StringComparison.Ordinal);
-            ModeTopBtn.IsChecked = isTop;
-            ModeBottomBtn.IsChecked = !isTop;
-            if (_vm is not null)
-            {
-                _vm.SortDirection = isTop ? CrossStatsSortDirection.Top : CrossStatsSortDirection.Bottom;
-            }
-        }
-
-        private void OnRankMetricClick(object sender, RoutedEventArgs e)
-        {
-            string tag = (sender as FrameworkElement)?.Tag as string ?? "Orders";
-            bool isOrders = string.Equals(tag, "Orders", StringComparison.Ordinal);
-            MetricOrdersBtn.IsChecked = isOrders;
-            MetricAreaBtn.IsChecked = !isOrders;
-            if (_vm is not null)
-            {
-                _vm.RankMetric = isOrders ? CrossStatsRankMetric.Orders : CrossStatsRankMetric.AreaM2;
+                await vm.LoadAsync();
             }
         }
 
         private void OnSearchTextChanged(object sender, TextChangedEventArgs e)
         {
-            if (_vm is not null)
+            if (_vm is CrossStatsViewModel vm)
             {
-                _vm.FilterEngine.QuickSearchText = SearchBox.Text;
+                vm.FilterEngine.QuickSearchText = SearchBox.Text;
             }
         }
 
         private void OnExportXlsxClick(object sender, RoutedEventArgs e)
         {
-            if (_vm is null)
+            if (_vm is not CrossStatsViewModel vm)
+            {
+                return;
+            }
+            string exportedBy = (Window.GetWindow(this)?.DataContext as OfficeShellViewModel)?.CurrentActor.DisplayName ?? string.Empty;
+            FilteredExportDocument? doc = vm.BuildExportDocument(exportedBy, _selectedIds);
+            if (doc is null)
             {
                 return;
             }
             var dlg = new SaveFileDialog
             {
                 Filter = "Excel Workbook (*.xlsx)|*.xlsx",
-                FileName = $"printwork-cross-stats-{_vm.SelectedYearMonth}.xlsx",
+                FileName = "printwork-order-statistics.xlsx",
             };
             if (dlg.ShowDialog(Window.GetWindow(this)) == true)
             {
                 try
                 {
-                    List<CrossStatsRowItem> visible = ClientXlsxExporter.ResolveContextualRows(
-                        CrossStatsGrid.SelectedItems.OfType<CrossStatsRowItem>(),
-                        CrossStatsGrid.Items.OfType<CrossStatsRowItem>()).ToList();
-                    string exportedBy = (Window.GetWindow(this)?.DataContext as OfficeShellViewModel)?.CurrentActor.DisplayName ?? string.Empty;
-                    FilteredExportDocument doc = _vm.BuildExportDocument(exportedBy, visible);
                     ClientXlsxExporter.Export(doc, dlg.FileName);
                 }
                 catch (Exception ex)
                 {
-                    MessageBox.Show(Window.GetWindow(this), ex.Message, DesktopLocalizationProvider.Instance.Get(LocalizationKeys.AppTitle), MessageBoxButton.OK, MessageBoxImage.Error);
+                    MessageBox.Show(Window.GetWindow(this), ex.Message, DesktopLocalizationProvider.Instance.Get(LocalizationKeys.AppTitle),
+                        MessageBoxButton.OK, MessageBoxImage.Error);
                 }
             }
         }

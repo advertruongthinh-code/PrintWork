@@ -85,6 +85,27 @@ namespace PrintWork.Core.ViewModels
         public string RevokedInfoText { get; }
     }
 
+    public sealed class CatalogMaterialChoice : ObservableObject
+    {
+        private bool _isSelected;
+        public long Id { get; set; }
+        public string Name { get; set; } = string.Empty;
+        public bool Active { get; set; }
+        public bool IsEditable { get; set; }
+        public bool CanToggle => IsEditable && (Active || IsSelected);
+        public bool IsSelected
+        {
+            get => _isSelected;
+            set
+            {
+                if (SetProperty(ref _isSelected, value))
+                {
+                    OnPropertyChanged(nameof(CanToggle));
+                }
+            }
+        }
+    }
+
     public sealed class AdminCatalogViewModel : ObservableObject
     {
         private readonly ApiClient _apiClient;
@@ -95,6 +116,8 @@ namespace PrintWork.Core.ViewModels
         private readonly HashSet<long> _stagedSessionIds = new();
         private long? _loadedCompatPrinterId;
         private bool _savingCompat;
+        private string _compatReadToken = string.Empty;
+        public bool LastCompatibilitySaveSucceeded { get; private set; }
         private bool _isSubmittingBatchRevoke;
 
         private bool _isManager;
@@ -151,7 +174,7 @@ namespace PrintWork.Core.ViewModels
         public ObservableCollection<PrinterRecord> Printers { get; } = new();
         public ObservableCollection<SimpleCatalogRecord> Materials { get; } = new();
         public ObservableCollection<SimpleCatalogRecord> PostProcesses { get; } = new();
-        public ObservableCollection<SelectableIdItem> CompatMaterialChoices { get; } = new();
+        public ObservableCollection<CatalogMaterialChoice> CompatMaterialChoices { get; } = new();
         public ObservableCollection<SessionDisplayItem> Sessions { get; } = new();
         public bool HasCurrentSession => _apiClient.SessionId.HasValue;
 
@@ -169,6 +192,7 @@ namespace PrintWork.Core.ViewModels
                 if (SetProperty(ref _isManager, value))
                 {
                     OnPropertyChanged(nameof(IsCoordinatorReadOnly));
+                    SyncFromCatalogStore();
                 }
             }
         }
@@ -225,14 +249,20 @@ namespace PrintWork.Core.ViewModels
             IsManager = string.Equals(roleCode, "manager", StringComparison.Ordinal);
         }
 
-        public void SyncFromCatalogStore()
+        public void SyncFromCatalogStore() => SyncFromCatalogStore(rebaseCompatibility: false);
+
+        private void SyncFromCatalogStore(bool rebaseCompatibility)
         {
             long? prevCompatPrinterId = _selectedCompatPrinter?.Id;
 
-            Printers.Clear();
-            foreach (PrinterRecord p in _catalogStore.Printers)
+            IReadOnlyList<PrinterRecord> printers = _catalogStore.Printers;
+            if (!Printers.SequenceEqual(printers))
             {
-                Printers.Add(p);
+                Printers.Clear();
+                foreach (PrinterRecord p in printers)
+                {
+                    Printers.Add(p);
+                }
             }
 
             Materials.Clear();
@@ -255,7 +285,8 @@ namespace PrintWork.Core.ViewModels
             if (SelectedCompatPrinter is not null &&
                 _catalogStore.PrinterMaterials.TryGetValue(SelectedCompatPrinter.Id, out IReadOnlyList<long>? ids))
             {
-                PopulateCompatChoices(ids, preserveChanges: _loadedCompatPrinterId == SelectedCompatPrinter.Id);
+                PopulateCompatChoices(ids, preserveChanges: _loadedCompatPrinterId == SelectedCompatPrinter.Id,
+                    rebase: rebaseCompatibility);
             }
             else if (SelectedCompatPrinter is null)
             {
@@ -389,8 +420,10 @@ namespace PrintWork.Core.ViewModels
                 ? NewMaterialRow
                 : NewPostProcessRow;
 
+            long? compatiblePrinter = null;
             SimpleCatalogRecord? created = await vm.SubmitAsync(async (payload, token) =>
             {
+                compatiblePrinter = await ReadCompatibilityBeforeMaterialWriteAsync(kind, token);
                 SimpleCatalogRecord res = await _apiClient.CreateSimpleCatalogAsync(kind, payload, token);
                 _catalogStore.UpsertSimple(kind, res);
                 return res;
@@ -398,14 +431,13 @@ namespace PrintWork.Core.ViewModels
 
             if (created is not null)
             {
-                SyncFromCatalogStore();
+                await RefreshAfterMaterialWriteAsync(kind, compatiblePrinter, ct);
                 CatalogsUpdated?.Invoke(this, EventArgs.Empty);
-                StatusMessage = _loc.Get(LocalizationKeys.MsgSaved);
             }
             return created;
         }
 
-        public async Task<string?> UpdatePrinterAsync(long id, string name, uint maxWidthMm, CancellationToken ct = default)
+        public async Task<string?> UpdatePrinterAsync(long id, string name, uint maxWidthMm, CancellationToken ct = default, string? expectedToken = null)
         {
             if (!IsManager)
             {
@@ -425,7 +457,7 @@ namespace PrintWork.Core.ViewModels
             {
                 PrinterRecord updated = await _apiClient.UpdatePrinterAsync(
                     id,
-                    new UpdateCatalogPayload { Name = trimmedName, MaxWidthMm = maxWidthMm },
+                    new UpdateCatalogPayload { Name = trimmedName, MaxWidthMm = maxWidthMm, ExpectedToken = expectedToken ?? _catalogStore.FindPrinter(id)?.ReadToken ?? string.Empty },
                     ct);
                 _catalogStore.UpsertPrinter(updated);
                 SyncFromCatalogStore();
@@ -435,11 +467,11 @@ namespace PrintWork.Core.ViewModels
             }
             catch (Exception ex)
             {
-                return ViewModelHelpers.TranslateException(ex, _loc);
+                return await TranslateCatalogFailureAsync(ex, ct);
             }
         }
 
-        public async Task<string?> UpdateSimpleCatalogAsync(string kind, long id, string name, CancellationToken ct = default)
+        public async Task<string?> UpdateSimpleCatalogAsync(string kind, long id, string name, CancellationToken ct = default, string? expectedToken = null)
         {
             if (!IsManager)
             {
@@ -453,20 +485,20 @@ namespace PrintWork.Core.ViewModels
 
             try
             {
+                long? compatiblePrinter = await ReadCompatibilityBeforeMaterialWriteAsync(kind, ct);
                 SimpleCatalogRecord updated = await _apiClient.UpdateSimpleCatalogAsync(
                     kind,
                     id,
-                    new UpdateCatalogPayload { Name = trimmedName },
+                    new UpdateCatalogPayload { Name = trimmedName, ExpectedToken = expectedToken ?? (kind == "materials" ? _catalogStore.FindMaterial(id)?.ReadToken : _catalogStore.FindPostProcess(id)?.ReadToken) ?? string.Empty },
                     ct);
                 _catalogStore.UpsertSimple(kind, updated);
-                SyncFromCatalogStore();
+                await RefreshAfterMaterialWriteAsync(kind, compatiblePrinter, ct);
                 CatalogsUpdated?.Invoke(this, EventArgs.Empty);
-                StatusMessage = _loc.Get(LocalizationKeys.MsgSaved);
                 return null;
             }
             catch (Exception ex)
             {
-                return ViewModelHelpers.TranslateException(ex, _loc);
+                return await TranslateCatalogFailureAsync(ex, ct);
             }
         }
 
@@ -480,7 +512,7 @@ namespace PrintWork.Core.ViewModels
             {
                 PrinterRecord updated = await _apiClient.UpdatePrinterAsync(
                     printer.Id,
-                    new UpdateCatalogPayload { Active = !printer.Active },
+                    new UpdateCatalogPayload { Active = !printer.Active, ExpectedToken = printer.ReadToken },
                     ct);
                 _catalogStore.UpsertPrinter(updated);
                 SyncFromCatalogStore();
@@ -488,7 +520,7 @@ namespace PrintWork.Core.ViewModels
             }
             catch (Exception ex)
             {
-                StatusMessage = ViewModelHelpers.TranslateException(ex, _loc);
+                StatusMessage = await TranslateCatalogFailureAsync(ex, ct);
             }
         }
 
@@ -500,50 +532,54 @@ namespace PrintWork.Core.ViewModels
             }
             try
             {
+                long? compatiblePrinter = await ReadCompatibilityBeforeMaterialWriteAsync(kind, ct);
                 SimpleCatalogRecord updated = await _apiClient.UpdateSimpleCatalogAsync(
                     kind,
                     item.Id,
-                    new UpdateCatalogPayload { Active = !item.Active },
+                    new UpdateCatalogPayload { Active = !item.Active, ExpectedToken = item.ReadToken },
                     ct);
                 _catalogStore.UpsertSimple(kind, updated);
-                SyncFromCatalogStore();
+                await RefreshAfterMaterialWriteAsync(kind, compatiblePrinter, ct);
                 CatalogsUpdated?.Invoke(this, EventArgs.Empty);
             }
             catch (Exception ex)
             {
-                StatusMessage = ViewModelHelpers.TranslateException(ex, _loc);
+                StatusMessage = await TranslateCatalogFailureAsync(ex, ct);
             }
         }
 
-        public async Task LoadPrinterMaterialsAsync(long printerId, CancellationToken ct = default)
+        public async Task<bool> LoadPrinterMaterialsAsync(long printerId, CancellationToken ct = default)
         {
             if (SelectedCompatPrinter?.Id != printerId)
             {
-                return;
+                return false;
+            }
+            if (_loadedCompatPrinterId == printerId && HasUnsavedCompatChanges)
+            {
+                return true;
             }
             try
             {
-                if (_catalogStore.PrinterMaterials.TryGetValue(printerId, out IReadOnlyList<long>? cachedIds))
-                {
-                    PopulateCompatChoices(cachedIds);
-                    return;
-                }
-
-                List<long> ids = await _apiClient.GetPrinterMaterialsAsync(printerId, ct);
-                _catalogStore.SetPrinterMaterials(printerId, ids);
+                PrinterMaterialsPayload snapshot = await _apiClient.GetPrinterMaterialsSnapshotAsync(printerId, ct);
+                _catalogStore.SetPrinterMaterials(printerId, snapshot.MaterialIds, snapshot.ReadToken);
                 if (SelectedCompatPrinter?.Id == printerId)
                 {
-                    PopulateCompatChoices(ids);
+                    PopulateCompatChoices(snapshot.MaterialIds);
+                    _compatReadToken = snapshot.ReadToken;
+                    return true;
                 }
+                return false;
             }
             catch (Exception ex)
             {
                 StatusMessage = ViewModelHelpers.TranslateException(ex, _loc);
+                return false;
             }
         }
 
         public async Task SavePrinterMaterialsAsync(CancellationToken ct = default)
         {
+            LastCompatibilitySaveSucceeded = false;
             long? printerId = SelectedCompatPrinter?.Id;
             if (!IsManager || !printerId.HasValue || _loadedCompatPrinterId != printerId || _savingCompat)
             {
@@ -552,24 +588,23 @@ namespace PrintWork.Core.ViewModels
             _savingCompat = true;
             try
             {
-                List<long> selectedIds = CompatMaterialChoices
-                    .Where(m => m.IsSelected)
-                    .Select(m => m.Id)
-                    .ToList();
-                await _apiClient.PutPrinterMaterialsAsync(printerId.Value, selectedIds, ct);
-                _catalogStore.SetPrinterMaterials(printerId.Value, selectedIds);
+                List<long> selectedIds = CompatMaterialChoices.Where(m => m.IsSelected).Select(m => m.Id).ToList();
+                PrinterMaterialsPayload saved = await _apiClient.PutPrinterMaterialsSnapshotAsync(printerId.Value, selectedIds, _compatReadToken, ct);
+                _catalogStore.SetPrinterMaterials(printerId.Value, saved.MaterialIds, saved.ReadToken);
                 if (SelectedCompatPrinter?.Id == printerId && _loadedCompatPrinterId == printerId)
                 {
                     _compatBaselineIds.Clear();
-                    _compatBaselineIds.UnionWith(selectedIds);
+                    _compatBaselineIds.UnionWith(saved.MaterialIds);
+                    _compatReadToken = saved.ReadToken;
                     RecomputeUnsavedCompatCount();
                 }
+                LastCompatibilitySaveSucceeded = true;
                 CatalogsUpdated?.Invoke(this, EventArgs.Empty);
                 StatusMessage = _loc.Get(LocalizationKeys.MsgSaved);
             }
             catch (Exception ex)
             {
-                StatusMessage = ViewModelHelpers.TranslateException(ex, _loc);
+                StatusMessage = await TranslateCatalogFailureAsync(ex, ct, rebaseCompatibility: SelectedCompatPrinter?.Id == printerId);
             }
             finally
             {
@@ -577,9 +612,106 @@ namespace PrintWork.Core.ViewModels
             }
         }
 
+        public async Task<bool> DeleteCatalogItemAsync(string kind, long id, string expectedToken, string expectedAction, CancellationToken ct = default)
+        {
+            if (!IsManager)
+            {
+                return false;
+            }
+            try
+            {
+                long? compatiblePrinter = await ReadCompatibilityBeforeMaterialWriteAsync(kind, ct);
+                await _apiClient.DeleteCatalogItemAsync(kind, id, expectedToken, expectedAction, ct);
+                await _catalogStore.RefreshAsync(_apiClient, ct);
+                SyncFromCatalogStore(CanAdvanceCompatibility(compatiblePrinter));
+                CatalogsUpdated?.Invoke(this, EventArgs.Empty);
+                StatusMessage = _loc.Get(LocalizationKeys.MsgSaved);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                StatusMessage = await TranslateCatalogFailureAsync(ex, ct);
+                return false;
+            }
+        }
+
+        private static bool IsCatalogConflict(Exception ex)
+            => ex is ApiException api && (int)api.StatusCode == 409 && api.ErrorCode != "deployment_mismatch";
+
+        private async Task<string> TranslateCatalogFailureAsync(Exception ex, CancellationToken ct, bool rebaseCompatibility = false)
+        {
+            if (!IsCatalogConflict(ex))
+            {
+                return ViewModelHelpers.TranslateException(ex, _loc);
+            }
+            try
+            {
+                await _catalogStore.RefreshAsync(_apiClient, ct);
+                SyncFromCatalogStore(rebaseCompatibility);
+                CatalogsUpdated?.Invoke(this, EventArgs.Empty);
+            }
+            catch (Exception refreshError)
+            {
+                return _loc.Get("Admin_CatalogConflict") + Environment.NewLine + ViewModelHelpers.TranslateException(refreshError, _loc);
+            }
+            return _loc.Get("Admin_CatalogConflict");
+        }
+
+        public bool IsReloadedCatalogConflict(string error) => error == _loc.Get("Admin_CatalogConflict");
+
+        private async Task<long?> ReadCompatibilityBeforeMaterialWriteAsync(string kind, CancellationToken ct)
+        {
+            if (kind != "materials" || _loadedCompatPrinterId is not long printerId ||
+                SelectedCompatPrinter?.Id != printerId)
+            {
+                return null;
+            }
+            string token = _compatReadToken;
+            PrinterMaterialsPayload current = await _apiClient.GetPrinterMaterialsSnapshotAsync(printerId, ct);
+            return current.ReadToken == token ? printerId : null;
+        }
+
+        private bool CanAdvanceCompatibility(long? printerId)
+            => printerId is long id && _loadedCompatPrinterId == id && SelectedCompatPrinter?.Id == id &&
+                _catalogStore.PrinterMaterials.TryGetValue(id, out IReadOnlyList<long>? ids) &&
+                _compatBaselineIds.SetEquals(ids);
+
+        private async Task RefreshAfterMaterialWriteAsync(string kind, long? compatiblePrinter, CancellationToken ct)
+        {
+            StatusMessage = _loc.Get(LocalizationKeys.MsgSaved);
+            if (kind == "materials")
+            {
+                try
+                {
+                    await _catalogStore.RefreshAsync(_apiClient, ct);
+                }
+                catch (Exception ex)
+                {
+                    StatusMessage += Environment.NewLine + ViewModelHelpers.TranslateException(ex, _loc);
+                }
+            }
+            SyncFromCatalogStore(CanAdvanceCompatibility(compatiblePrinter));
+        }
+
+        public async Task<SimpleCatalogRecord?> CreateAndSelectMaterialAsync(CancellationToken ct = default)
+        {
+            long? printerId = SelectedCompatPrinter?.Id;
+            SimpleCatalogRecord? created = await CreateSimpleCatalogInlineAsync("materials", ct);
+            if (created is not null && printerId == SelectedCompatPrinter?.Id)
+            {
+                CatalogMaterialChoice? choice = CompatMaterialChoices.FirstOrDefault(m => m.Id == created.Id);
+                if (choice is not null)
+                {
+                    choice.IsSelected = true;
+                }
+                StatusMessage = _loc.Get("Admin_MaterialCreatedLinkPending");
+            }
+            return created;
+        }
+
         public void RevertCompatChanges()
         {
-            foreach (SelectableIdItem choice in CompatMaterialChoices)
+            foreach (CatalogMaterialChoice choice in CompatMaterialChoices)
             {
                 choice.IsSelected = _compatBaselineIds.Contains(choice.Id);
             }
@@ -745,33 +877,40 @@ namespace PrintWork.Core.ViewModels
             }
         }
 
-        private void PopulateCompatChoices(IEnumerable<long> selectedIds, bool preserveChanges = false)
+        private void PopulateCompatChoices(IEnumerable<long> selectedIds, bool preserveChanges = false, bool rebase = false)
         {
             var pending = new Dictionary<long, bool>();
-            foreach (SelectableIdItem prev in CompatMaterialChoices)
+            foreach (CatalogMaterialChoice prev in CompatMaterialChoices)
             {
                 if (preserveChanges && prev.IsSelected != _compatBaselineIds.Contains(prev.Id))
                 {
                     pending[prev.Id] = prev.IsSelected;
                 }
                 prev.PropertyChanged -= OnCompatChoicePropertyChanged;
+                prev.PropertyChanged -= OnCompatChoicePropertyChanged;
             }
             _loadedCompatPrinterId = SelectedCompatPrinter?.Id;
             CompatMaterialChoices.Clear();
 
-            _compatBaselineIds.Clear();
-            foreach (long id in selectedIds)
+            if (!preserveChanges || rebase)
             {
-                _compatBaselineIds.Add(id);
+                _compatBaselineIds.Clear();
+                _compatBaselineIds.UnionWith(selectedIds);
+                _compatReadToken = _loadedCompatPrinterId.HasValue
+                    ? _catalogStore.GetPrinterMaterialsReadToken(_loadedCompatPrinterId.Value) : string.Empty;
             }
 
             foreach (SimpleCatalogRecord mat in Materials)
             {
-                var item = new SelectableIdItem
+                var item = new CatalogMaterialChoice
                 {
                     Id = mat.Id,
-                    Name = mat.Name,
-                    IsSelected = pending.TryGetValue(mat.Id, out bool selected) ? selected : _compatBaselineIds.Contains(mat.Id),
+                    Name = mat.Name + (mat.Active ? string.Empty : _loc.Get("Admin_ArchivedSuffix")),
+                    Active = mat.Active,
+                    IsEditable = IsManager,
+                    IsSelected = pending.TryGetValue(mat.Id, out bool selected)
+                        ? selected && (mat.Active || _compatBaselineIds.Contains(mat.Id))
+                        : _compatBaselineIds.Contains(mat.Id),
                 };
                 item.PropertyChanged += OnCompatChoicePropertyChanged;
                 CompatMaterialChoices.Add(item);
@@ -781,8 +920,12 @@ namespace PrintWork.Core.ViewModels
 
         private void OnCompatChoicePropertyChanged(object? sender, PropertyChangedEventArgs e)
         {
-            if (string.Equals(e.PropertyName, nameof(SelectableIdItem.IsSelected), StringComparison.Ordinal))
+            if (string.Equals(e.PropertyName, nameof(CatalogMaterialChoice.IsSelected), StringComparison.Ordinal))
             {
+                if (sender is CatalogMaterialChoice item && item.IsSelected && !item.Active && !_compatBaselineIds.Contains(item.Id))
+                {
+                    item.IsSelected = false;
+                }
                 RecomputeUnsavedCompatCount();
             }
         }
@@ -790,7 +933,7 @@ namespace PrintWork.Core.ViewModels
         private void RecomputeUnsavedCompatCount()
         {
             int count = 0;
-            foreach (SelectableIdItem choice in CompatMaterialChoices)
+            foreach (CatalogMaterialChoice choice in CompatMaterialChoices)
             {
                 if (choice.IsSelected != _compatBaselineIds.Contains(choice.Id))
                 {

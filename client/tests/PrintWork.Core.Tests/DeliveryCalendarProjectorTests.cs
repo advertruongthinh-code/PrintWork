@@ -83,6 +83,21 @@ namespace PrintWork.Core.Tests
         }
 
         [Fact]
+        public void WeekAndAgendaKeepEveryOneOfOneHundredOrdersInDeliveryOrder()
+        {
+            long first = new DateTimeOffset(2026, 12, 2, 8, 0, 0, TimeSpan.FromHours(7)).ToUnixTimeSeconds();
+            var vm = new DeliveryCalendarViewModel(new DateTime(2026, 12, 2));
+            vm.UpdateOrders(Enumerable.Range(1, 100).Reverse().Select(id =>
+                MakeOrder(id, "PW-" + id, "Customer " + id, "pending", "Taimes", 1_000_000, first + id * 60L))
+                .ToArray(), NowUtc);
+
+            DeliveryCalendarWeekColumn day = Assert.Single(vm.WeekColumns, column => column.ItemCount != 0);
+            Assert.Equal(100, day.ItemCount);
+            Assert.Equal(Enumerable.Range(1, 100).Select(id => (long)id), day.Items.Select(row => row.Order.Id));
+            Assert.Equal(day.Items.Select(row => row.Order.Id), vm.AgendaItems.Select(row => row.Order.Id));
+        }
+
+        [Fact]
         public void ViewModel_SupportsTwoIndependentFilters_AndWeekSevenColumns()
         {
             long dec02Morning = new DateTimeOffset(2026, 12, 2, 11, 0, 0, TimeSpan.FromHours(7)).ToUnixTimeSeconds();
