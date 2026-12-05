@@ -1,0 +1,5 @@
+# Reviewed false positives from issue #47. Each entry pins one rule, file, line and commit.
+# integration_api.rs: public RFC 6455 sample WebSocket nonce. ThumbnailClientTests.cs: synthetic cache key.
+1070732d94bb3433d6a1ba843b5ce2b70c05de38:client/tests/PrintWork.Core.Tests/ThumbnailClientTests.cs:generic-api-key:28
+3f6a28ac0f796527bcee998bdc4b0122b1009507:server/tests/integration_api.rs:generic-api-key:1895
+7c1e6cf6f8766440c23abb3341635ea89bcfe435:server/tests/integration_api.rs:generic-api-key:375
