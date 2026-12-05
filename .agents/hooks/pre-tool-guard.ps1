@@ -293,7 +293,8 @@ function Get-SpawnField([object]$spec, [string[]]$names) {
   return ''
 }
 
-$codexSpawn = $toolName -in @('spawn_agent', 'collaboration.spawn_agent', 'collaboration__spawn_agent') -or
+# Codex namespaces this tool and the docs do not fix the separator, so match the suffix.
+$codexSpawn = $toolName -match 'spawn_agent$' -or
               ($effProvider -eq 'codex' -and $toolName -in @('Agent', 'Task'))
 # Some hosts send arguments (or each Subagents entry) as a JSON string.
 $spawnArgs = Parse-JsonIfString $argsObj
@@ -302,6 +303,17 @@ $isSpawn = $codexSpawn -or $toolName -in @('invoke_subagent', 'Agent', 'Task') -
 
 if ($isSpawn -and $null -eq $spawnArgs) {
   Write-GuardDecision $effProvider 'deny' 'Blocked model routing: spawn arguments could not be parsed.'
+}
+
+# transcript_path is sent by real Codex hook calls and not by test fixtures.
+if ($isSpawn -and $effProvider -eq 'codex' -and $payload.PSObject.Properties['transcript_path']) {
+  # Evidence that the host really invoked this hook for a spawn: names and argument keys only, never values.
+  try {
+    $logDir = Join-Path $Root '.dev/runs/latest'
+    $null = New-Item -ItemType Directory -Force -Path $logDir
+    $keys = if ($null -ne $spawnArgs) { ($spawnArgs.PSObject.Properties.Name | Sort-Object) -join ',' } else { '' }
+    Add-Content -LiteralPath (Join-Path $logDir 'codex-spawn-hook.log') -Value "$([DateTime]::UtcNow.ToString('o')) tool=$toolName keys=$keys"
+  } catch { }
 }
 
 if ($isSpawn) {
