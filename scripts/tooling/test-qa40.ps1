@@ -20,7 +20,7 @@ function Assert-Decision([string]$Decision, [string]$Label) {
   $result = $payload | ConvertTo-Json -Depth 7 -Compress | & $pwsh -NoProfile -File $guard -Root $fixture -Provider codex
   $actual = $result | ConvertFrom-Json -AsHashtable
   if ($LASTEXITCODE -ne 0 -or ($Decision -eq 'allow' -and $actual.Count -ne 0) -or
-      ($Decision -eq 'deny' -and $actual.decision -ne 'block')) {
+      ($Decision -eq 'deny' -and (-not $actual.Contains('decision') -or $actual['decision'] -ne 'block'))) {
     throw "Unexpected guard decision for $Label"
   }
 }
@@ -30,7 +30,10 @@ function Assert-Target([string]$Mode, [bool]$Allowed, [string]$Updates = '') {
   if (($LASTEXITCODE -eq 0) -ne $Allowed) { throw "Unexpected Git ${Mode} result: $output" }
 }
 
+$githubActions = $env:GITHUB_ACTIONS
 try {
+  # Exercise local hook enforcement even when the fixture runs on a CI runner.
+  $env:GITHUB_ACTIONS = $null
   Invoke-FixtureGit @('init', '--quiet')
   $null = New-Item -ItemType Directory -Path (Join-Path $fixture '.dev/handoff'), (Join-Path $fixture '.dev/runs/latest')
   $null = New-Item -ItemType Directory -Path (Join-Path $fixture 'graphify-out'), (Join-Path $fixture '.serena')
@@ -138,6 +141,7 @@ try {
   Assert-Target 'Push' $true $update
   Write-Output 'PASS QA #40 Codex survey and Git target'
 } finally {
+  $env:GITHUB_ACTIONS = $githubActions
   $verifiedPath = (Resolve-Path -LiteralPath $fixture).Path
   $tempPrefix = (Resolve-Path -LiteralPath ([IO.Path]::GetTempPath())).Path.TrimEnd([IO.Path]::DirectorySeparatorChar)
   if ($verifiedPath.StartsWith($tempPrefix + [IO.Path]::DirectorySeparatorChar + 'printwork-qa40-', [StringComparison]::OrdinalIgnoreCase)) {
