@@ -20,16 +20,51 @@ body:
     validations:
       required: true
   - type: textarea
-    id: scope
+    id: progress
     attributes:
-      label: Phạm vi tệp & ranh giới
-      placeholder: Liệt kê các tệp dự kiến sửa và điều kiện đạt
+      label: Tiến độ
+      value: |
+        - [ ] Đã rõ yêu cầu
+        - [ ] Đã làm xong
+        - [ ] Đã kiểm và review
+        - [ ] Đã lên main
+        - [ ] Bạn nghiệm thu
     validations:
       required: true
   - type: textarea
+    id: tasks
+    attributes:
+      label: Việc kỹ thuật
+      value: |
+        - [ ] Bước 1: (việc và điều kiện đạt)
+        - [ ] Bước 2: (việc và điều kiện đạt)
+    validations:
+      required: true
+  - type: textarea
+    id: files
+    attributes:
+      label: Tệp sẽ sửa
+      value: |
+        (liệt kê tệp và ranh giới)
+    validations:
+      required: true
+  - type: textarea
+    id: risk
+    attributes:
+      label: Rủi ro
+      value: |
+        (bắt buộc với level:1)
+  - type: textarea
+    id: rollback
+    attributes:
+      label: Cách hoàn tác
+      value: |
+        (bắt buộc với level:1)
+  - type: textarea
     id: verification
     attributes:
-      label: Bằng chứng nghiệm thu bắt buộc
+      label: Cách kiểm
       value: |
-        - [ ] `verify.ps1` đạt `exit 0`
-        - [ ] Review độc lập (`code-reviewer` / `security-auditor`)
+        verify.ps1 đạt exit 0; review độc lập (code-reviewer hoặc security-auditor)
+    validations:
+      required: true

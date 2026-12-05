@@ -71,6 +71,56 @@ foreach ($case in $cases) {
   }
 }
 
+$temp = New-TemporaryFile
+try {
+  $body = [regex]::Unescape('## Ti\u1ebfn \u0111\u1ed9\n- [ ] \u0110\u00e3 r\u00f5 y\u00eau c\u1ea7u\n- [ ] \u0110\u00e3 l\u00e0m xong\n- [x] \u0110\u00e3 ki\u1ec3m v\u00e0 review\n- [ ] \u0110\u00e3 l\u00ean main\n- [ ] B\u1ea1n nghi\u1ec7m thu\n\n## Vi\u1ec7c k\u1ef9 thu\u1eadt\n- [ ] task\n')
+  [IO.File]::WriteAllText($temp.FullName, $body, [Text.UTF8Encoding]::new($false))
+  $file = $temp.FullName.Replace('\', '/')
+  foreach ($case in @(
+      @('allow', "gh issue create --title t --body-file `"$file`""),
+      @('allow', 'git log --grep "gh issue create"'),
+      @('allow', 'gh issue create --help'),
+      @('allow', 'gh issue create --title t --help'),
+      @('allow', "gh issue create --title `"Support -F flag`" --body-file `"$file`""),
+      @('allow', "gh issue create --title t --body `"$body`""),
+      @('deny', 'gh issue create --body-file missing-body.md'),
+      @('allow', "rm -f old.txt; gh issue create --body-file `"$file`""),
+      @('deny', "cp -f `"$file`" x; gh issue create --body text"),
+      @('deny', "echo bad > `"$file`"; gh issue create --body-file `"$file`""),
+      @('deny', 'gh issue new --body text'),
+      @('deny', 'GH_REPO=o/r gh issue -R o/r create --body text'),
+      @('deny', 'gh issue create --title t --body text'),
+      @('deny', 'x=1; gh issue create --title t --web'),
+      @('deny', "gh issue create --label type:slice --label level:1 --body-file `"$file`""))) {
+    $actual = Get-Decision $guard 'claude' @{ tool_name = 'Bash'; tool_input = @{ command = $case[1] } }
+    if ($actual -ne $case[0]) { throw "issue checklist case: expected $($case[0]), got $actual for $($case[1])" }
+  }
+} finally {
+  Remove-Item -LiteralPath $temp.FullName -Force
+}
+
+# issue-check must round-trip Vietnamese text through a gh that writes raw UTF-8 bytes.
+if ($env:OS -eq 'Windows_NT') {
+  $fake = Join-Path ([IO.Path]::GetTempPath()) ('pw-gh-' + [guid]::NewGuid().ToString('N'))
+  $savedPath = $env:PATH
+  try {
+    $null = New-Item -ItemType Directory -Force -Path $fake
+    $original = [regex]::Unescape('## Ti\u1ebfn \u0111\u1ed9\n- [ ] \u0110\u00e3 l\u00e0m xong\n- [ ] verify')
+    $utf8 = [Text.UTF8Encoding]::new($false)
+    [IO.File]::WriteAllText("$fake/view.json", (@{ body = $original; updatedAt = 't' } | ConvertTo-Json -Compress), $utf8)
+    [IO.File]::WriteAllText("$fake/gh.cmd", "@echo off`r`nif `"%2`"==`"view`" (type `"%~dp0view.json`") else (copy /y `"%5`" `"%~dp0edited.md`" >nul)`r`n")
+    $env:PATH = "$fake;$env:PATH"
+    $item = [regex]::Unescape('\u0110\u00e3 l\u00e0m xong')
+    & $pwshExe -NoProfile -File (Join-Path $PSScriptRoot 'issue-check.ps1') -Issue 1 -Item $item | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'issue-check failed against the fake gh' }
+    $edited = [IO.File]::ReadAllText("$fake/edited.md", $utf8)
+    if ($edited -cne $original.Replace("- [ ] $item", "- [x] $item")) { throw "issue-check damaged the body: $edited" }
+  } finally {
+    $env:PATH = $savedPath
+    Remove-Item -LiteralPath $fake -Recurse -Force -ErrorAction SilentlyContinue
+  }
+}
+
 # A guard without its routing table must refuse to spawn.
 $temp = Join-Path ([IO.Path]::GetTempPath()) ('pw-routing-' + [guid]::NewGuid().ToString('N'))
 try {

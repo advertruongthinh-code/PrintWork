@@ -21,17 +21,26 @@ body:
       label: Rủi ro Goldfish đã chốt với owner
       placeholder: Tóm tắt rủi ro nghiệp vụ và quyết định của owner
   - type: textarea
-    id: slices
+    id: progress
     attributes:
-      label: Chặng 2 (agent-skills) — Danh sách Slice (gắn Sub-issues vào đây)
+      label: Tiến độ
       value: |
-        - [ ] Slice 1: (tạo Issue con `type:slice` và link Sub-issue)
+        - [ ] Đã rõ yêu cầu
+        - [ ] Đã làm xong
+        - [ ] Đã kiểm và review
+        - [ ] Đã lên main
+        - [ ] Bạn nghiệm thu
+    validations:
+      required: true
   - type: textarea
-    id: acceptance
+    id: tasks
     attributes:
-      label: Chặng 3 — Nghiệm thu & Phát hành
+      label: Việc kỹ thuật
       value: |
-        - [ ] `pwsh -File scripts/tooling/verify.ps1` đạt `exit 0`
-        - [ ] UI Smoke / ảnh chụp Light+Dark (nếu sửa giao diện)
-        - [ ] Review độc lập (`code-reviewer` / `security-auditor` / `test-engineer`)
-        - [ ] `/egm:egm-drift-report` đối chiếu code với living spec
+        - [ ] Slice 1: (tạo issue con type:slice và gắn Sub-issue)
+        - [ ] verify.ps1 đạt exit 0
+        - [ ] UI smoke và ảnh Light, Dark nếu sửa giao diện
+        - [ ] Review độc lập
+        - [ ] egm-drift-report đối chiếu code với living spec
+    validations:
+      required: true

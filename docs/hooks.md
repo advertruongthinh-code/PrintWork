@@ -1,0 +1,124 @@
+# Rule của các hook
+
+Mỗi lời chặn của hook có một dòng ở đây: hook chặn gì và làm thế nào cho đúng. Cột "Đoạn chặn" là phần đầu nguyên văn của thông báo. `verify.ps1` báo lỗi khi `pre-tool-guard.ps1` hoặc `stop-quality-gate.ps1` có lời chặn viết sẵn chưa được ghi; lời chặn ghép từ biến và hook bàn giao phải cập nhật tay.
+
+Nơi đăng ký hook: `.claude/settings.json`, `.codex/hooks.json`, `.agents/hooks.json`, `.githooks/pre-push`.
+
+## PreToolUse: Git và bí mật (`.agents/hooks/pre-tool-guard.ps1`)
+
+| Đoạn chặn | Chặn gì | Làm đúng |
+| --- | --- | --- |
+| `Blocked force-push to preserve pushed Git his` | Sửa lịch sử đã push | Tạo commit mới |
+| `Blocked git reset --hard to prevent accidenta` | `git reset --hard` | Giữ thay đổi, hoặc hỏi owner |
+| `Blocked git push --no-verify; pre-push guard` | Bỏ qua hook pre-push | Chạy push bình thường |
+| `Blocked changing core.hooksPath; ask the owne` | Đổi hoặc gỡ `core.hooksPath` | Hỏi owner |
+| `Blocked git commit/push: .dev/runs/latest/ver` | Commit hoặc push khi chưa verify đầy đủ trên đúng nội dung | Chạy `verify.ps1` |
+| `Blocked mixed git commit: stage tooling/hook` | Gộp tooling và mã sản phẩm trong một commit | Tách commit; chạy `git add` và `git commit` thành hai lệnh |
+| `Blocked cross-agent CLI invocation: rotate ag` | Agent gọi CLI của agent khác | Xoay ca bằng Git, `handoff.ps1`, Issue |
+| `Blocked reading local .env secret files.` | Đọc `.env` | Dùng `.env.example` |
+| `Blocked direct shell access to Kerberos keyta` | Truy cập `*.keytab` | Không đọc; nhờ owner |
+
+## PreToolUse: khảo sát và sửa mã
+
+| Đoạn chặn | Chặn gì | Làm đúng |
+| --- | --- | --- |
+| `Blocked edit on` | Sửa vùng nhạy cảm hoặc Mức 1 khi thiếu checkpoint `working` | Lấy duyệt, rồi `handoff.ps1 Save` |
+| `Blocked direct Rust/C# edit on '` | Sửa `.rs`, `.cs` khi chưa tra Graphify và Serena | Tra cả hai trước |
+| `Blocked Rust/C# edit on '` | Như trên, cho đường sửa khác | Tra cả hai trước |
+| `Blocked broad code grep on Rust/C#: query Gra` | Grep rộng trên mã Rust, C# | Dùng Graphify hoặc Serena |
+| `Blocked full-file raw read of Rust/C# file '` | Đọc nguyên tệp mã lớn | Xem symbol bằng Serena |
+| `Blocked reading >= 3 Rust/C# files ('` | Đọc từ 3 tệp mã trở lên mà chưa tra | Tra Graphify, Serena |
+| `Blocked unscoped Serena replace_in_files: spe` | Thay hàng loạt không chỉ tệp | Chỉ tệp cụ thể hoặc `dry_run=true` |
+| `Blocked directory-scoped Serena replace_in_fi` | Thay hàng loạt cả thư mục | Chỉ tệp cụ thể |
+
+## PreToolUse: Graphify
+
+Khi gặp các dòng này, đợi đồ thị làm mới rồi gọi lại. Nếu thiếu tệp hoặc Python, khởi tạo lại Graphify.
+
+| Đoạn chặn | Nguyên nhân |
+| --- | --- |
+| `Blocked stale Graphify query: 0-token AST reb` | Dựng lại đồ thị không thành |
+| `Blocked Graphify query: the local graph is st` | Đồ thị cũ, đang làm mới nền |
+| `Blocked Graphify query: the local graph could` | Không kiểm hoặc làm mới được đồ thị |
+| `Blocked Graphify query: could not acquire the` | Đang có lượt làm mới giữ khóa |
+| `Blocked Graphify query: source or HEAD change` | Mã hoặc HEAD đổi trong lúc làm mới |
+| `Blocked Graphify query: graph.json changed du` | Đồ thị đổi trong lúc kiểm |
+| `Blocked Graphify query: graph.json is missing` | Chưa có đồ thị |
+| `Blocked Graphify query: failed to synchronize` | Không ghi được metadata commit |
+| `Blocked Graphify query: Git HEAD could not be` | Không đọc được HEAD |
+| `Blocked Graphify query: the AST source finger` | Không tính được dấu băm mã |
+| `Blocked Graphify query: the fingerprint helpe` | Không nạp được script dấu băm |
+| `Blocked Graphify query: the local Graphify Py` | Thiếu Python của Graphify hoặc tệp đánh dấu |
+
+## PreToolUse: sinh subagent
+
+Bảng bậc ở `scripts/tooling/model-routing.json`, thiết kế ở `docs/designs/agent-model-routing.md`.
+
+| Đoạn chặn | Chặn gì | Làm đúng |
+| --- | --- | --- |
+| `Blocked model routing:` | Model hoặc effort lệch bậc của vai | Dùng đúng giá trị ghi trong lời chặn |
+| `Blocked model routing: swarm` | Swarm worker sai model | Chọn một model trong lời chặn |
+| `Blocked model routing: use agent_type='worker` | Vai thi công Codex có cấu hình cố định | Dùng `agent_type='worker'` |
+| `Blocked model routing: review work needs agen` | Codex review chỉ khai `task_name` | Khai `agent_type` của vai review |
+| `Blocked model routing: review or security wor` | Dùng `fork` để review hoặc bảo mật | Gọi `code-reviewer` hoặc `security-auditor` |
+| `Blocked model routing: scripts/tooling/model-` | Thiếu hoặc hỏng bảng routing | Khôi phục tệp |
+| `Blocked model routing: spawn arguments could` | Tham số gọi không đọc được | Gửi tham số dạng đối tượng |
+| `Blocked Codex model '` | Codex dùng `astra` | Dùng model trong bảng |
+| `Blocked model '` | Gemini 4 Carbon | Dùng model trong bảng |
+| `Blocked review/verification swarm worker` | Brief review thiếu `/ponytail-review` | Thêm vào brief |
+| `Owner approval required:` | Hỏi owner khi lên Fable (không phải chặn) | Owner đồng ý hoặc từ chối |
+
+Subagent review thiếu `/ponytail-review` trong prompt cũng bị chặn (`Blocked review subagent`).
+
+## PreToolUse: tạo issue
+
+| Đoạn chặn | Chặn gì | Làm đúng |
+| --- | --- | --- |
+| `Blocked issue creation: cannot read body file` | Tệp body không đọc được (sai đường dẫn, biến, stdin, sau `cd`) | Dùng đường dẫn tệp viết thẳng, tính từ thư mục phiên |
+| `Blocked issue creation: write the body file i` | Ghi tệp body và tạo issue trong cùng một lệnh | Tách hai lệnh |
+| `Blocked issue creation: the body (--body-file` | `gh issue create` thiếu checklist chuẩn | Ghi body ra tệp ở một lệnh riêng, đủ mục lời chặn liệt kê, rồi dùng `--body-file` |
+
+Chuẩn checklist:
+
+- Mục `Tiến độ`: Đã rõ yêu cầu, Đã làm xong, Đã kiểm và review, Đã lên main, Bạn nghiệm thu.
+- Mục `Việc kỹ thuật`: mỗi task một ô.
+- Slice `level:1` thêm `Tệp sẽ sửa`, `Rủi ro`, `Cách hoàn tác`, `Cách kiểm`.
+- Agent tick bằng `scripts/tooling/issue-check.ps1` khi đã có bằng chứng. Ô `Bạn nghiệm thu` chỉ tick khi owner nhắn đồng ý, kèm comment trích câu đó và ngày.
+
+Hook kiểm lệnh `gh issue create` và `gh issue new` đi qua công cụ shell mà hook được đăng ký. Không bắt được: `gh api`, trang web, lệnh lồng trong `bash -c` hoặc `pwsh -Command`, và công cụ `PowerShell` của Claude Code. Đường dẫn kiểu `/tmp/...` không đọc được; dùng đường dẫn tương đối hoặc kiểu Windows. Chữ `gh issue create` đứng sau xuống dòng, `;` hoặc `(` cũng bị coi là lệnh, kể cả trong heredoc hay chuỗi trong ngoặc kép như thông điệp commit.
+
+## Stop (`.agents/hooks/stop-quality-gate.ps1`)
+
+Thông báo mở đầu bằng `PYRAMID OF TRUST GATE:`.
+
+| Đoạn chặn | Điều kiện để qua |
+| --- | --- |
+| `Final response contains forbidden emoji chara` | Không dùng emoji |
+| `Final response dumps a fenced block exceeding` | Không đổ khối quá 45 dòng |
+| `Final response exceeds 3200 characters (` | Báo cáo tối đa 3200 ký tự |
+| `Final response starts with banned filler plea` | Mở đầu bằng trạng thái hoặc câu trả lời, không rào đón |
+| `Final response reports unresolved/deferred QA` | Lỗi còn tồn phải kèm số issue |
+| `Code or tooling changed without a matching .d` | `verify.ps1` đạt trên nội dung hiện tại |
+| `Desktop UI changed without a matching .dev/ru` | Có dấu UI smoke mới |
+| `Desktop UI changed without loading the UI aud` | Đọc skill UI |
+| `Desktop UI changed without inspecting rendere` | Mở xem ảnh PNG mới |
+| `Deployer UI changed without a matching .dev/r` | Có dấu smoke của Deployer |
+| `Deployer UI changed without loading the UI au` | Đọc skill UI |
+| `Deployer UI changed without inspecting Deploy` | Mở xem ảnh Deployer mới |
+| `Product, test, or tooling/CI code was modifie` | Đọc `ponytail` mức `ultra` và có review độc lập |
+| `Await a completed independent reviewer for th` | Reviewer kết bằng `PrintWork-Review: pass` hoặc `PrintWork-Review: findings` |
+| `Security-sensitive zone (auth/update/deploy-b` | Vùng nhạy cảm bắt buộc gọi `security-auditor` |
+| `Rust/C# code was modified without querying Gr` | Đã tra Graphify |
+| `Rust/C# code was modified without inspecting` | Đã xem hoặc sửa symbol bằng Serena |
+
+## Hook bàn giao (`scripts/tooling/handoff-hook.ps1`)
+
+| Đoạn chặn | Chặn gì | Làm đúng |
+| --- | --- | --- |
+| `PrintWork checkpoint due:` | Dừng khi việc Mức 1 đang sửa dở chưa khai báo | `handoff.ps1 Save` |
+
+Các sự kiện khác của hook này chỉ ghi nhận phiên, không chặn. `stop-quality-gate.ps1 -RecordCodexReview` ghi bằng chứng review của Codex theo `agent_type`.
+
+## pre-push (`.githooks/pre-push`)
+
+Chạy `verify.ps1 -Scope Repo` trước mỗi lần push.

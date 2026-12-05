@@ -51,10 +51,26 @@ body:
       label: Hướng sửa đề xuất & Vùng nhạy cảm
       placeholder: Mô tả hướng vá gọn và ghi rõ có chạm vùng nhạy cảm hay không
   - type: textarea
-    id: closure_criteria
+    id: progress
     attributes:
-      label: Điều kiện đóng Issue (Kim tự tháp Niềm tin)
+      label: Tiến độ
       value: |
-        - [ ] Thêm test hoặc rule kiểm tra tự động để lỗi này không tái diễn
-        - [ ] `pwsh -File scripts/tooling/verify.ps1` đạt `exit 0`
-        - [ ] Ảnh chụp Light + Dark mới xác nhận đã hết lỗi (nếu là UI)
+        - [ ] Đã rõ yêu cầu
+        - [ ] Đã làm xong
+        - [ ] Đã kiểm và review
+        - [ ] Đã lên main
+        - [ ] Bạn nghiệm thu
+    validations:
+      required: true
+  - type: textarea
+    id: tasks
+    attributes:
+      label: Việc kỹ thuật
+      value: |
+        - [ ] Tái hiện lỗi và xác định nguyên nhân
+        - [ ] Sửa lỗi
+        - [ ] Thêm test hoặc rule để lỗi không tái diễn
+        - [ ] verify.ps1 đạt exit 0
+        - [ ] Ảnh Light và Dark mới nếu là lỗi giao diện
+    validations:
+      required: true

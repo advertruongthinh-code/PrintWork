@@ -942,6 +942,22 @@ try {
       if (-not $timedOut) { throw 'Hidden desktop runner did not enforce its timeout' }
     }
 
+    # Every issue form must carry a checklist so progress stays visible on GitHub.
+    foreach ($form in Get-ChildItem (Join-Path $root '.github/ISSUE_TEMPLATE') -Filter *.yml | Where-Object Name -ne 'config.yml') {
+      if ([IO.File]::ReadAllText($form.FullName) -notmatch '(?m)^\s+- \[ \] ') { throw "Issue form $($form.Name) has no checklist" }
+    }
+
+    # Every hook refusal needs a written rule in docs/hooks.md.
+    $hookDoc = [IO.File]::ReadAllText((Join-Path $root 'docs/hooks.md'))
+    $refusal = '(?:''(Blocked [^''\r\n$]+)|"(Blocked [^"\r\n$]+)|\$reasons \+= ''([^''\r\n$]+)|\$reasons \+= "([^"\r\n$]+))'
+    foreach ($hook in '.agents/hooks/pre-tool-guard.ps1', '.agents/hooks/stop-quality-gate.ps1') {
+      foreach ($match in [regex]::Matches([IO.File]::ReadAllText((Join-Path $root $hook)), $refusal)) {
+        $text = @($match.Groups[1..4] | Where-Object Success)[0].Value
+        $prefix = $text.Substring(0, [Math]::Min(45, $text.Length)).TrimEnd()
+        if (-not $hookDoc.Contains($prefix)) { throw "docs/hooks.md has no rule for hook refusal: $prefix" }
+      }
+    }
+
     # 7a. Deploy manifest signing: shared vectors, tamper checks, and a sign/verify round trip with a throwaway key.
     & $pwshExe -NoProfile -File (Join-Path $PSScriptRoot 'test-deploy-manifest.ps1')
     if ($LASTEXITCODE -ne 0) { throw 'Deploy manifest signing self-test failed' }

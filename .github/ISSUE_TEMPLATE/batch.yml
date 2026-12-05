@@ -1,0 +1,25 @@
+name: Đợt việc nhỏ (card gom Mức 0)
+description: Gom việc Mức 0, đủ 5 ô thì mở đợt
+title: "Đợt việc nhỏ "
+labels: ["level:0"]
+body:
+  - type: textarea
+    id: progress
+    attributes:
+      label: Tiến độ
+      value: |
+        - [ ] Đã rõ yêu cầu
+        - [ ] Đã làm xong
+        - [ ] Đã kiểm và review
+        - [ ] Đã lên main
+        - [ ] Bạn nghiệm thu
+    validations:
+      required: true
+  - type: textarea
+    id: tasks
+    attributes:
+      label: Việc kỹ thuật
+      value: |
+        - [ ] Việc 1: (mô tả một dòng và tệp liên quan)
+    validations:
+      required: true

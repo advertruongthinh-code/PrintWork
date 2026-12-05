@@ -8,6 +8,8 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
+# Refusal reasons may quote Vietnamese headings.
+try { [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false) } catch { }
 
 function Resolve-EffectiveProvider([object]$payloadObj, [string]$requested) {
   if ($requested -ne 'auto') {
@@ -280,6 +282,43 @@ if ($toolName -in @('', 'Bash', 'run_command', 'exec_command', 'shell_command', 
     if ($hasToolingStaged -and $hasProductStaged) {
       Write-GuardDecision $effProvider 'deny' 'Blocked mixed git commit: stage tooling/hook files and product files (client/server/crates) in separate commits.'
     }
+  }
+}
+
+# 1a. Issues created from the CLI skip the web forms, so require the standard checklist (docs/hooks.md).
+$issueCreate = [regex]::Match([string]$cmd, '(?m)(?:^|[;&|(\r\n])\s*&?\s*(?:\w+=\S+\s+)*(?:"[^"\r\n]*[\\/]gh(?:\.exe)?"|(?:[^\s"'';&|()]*[\\/])?gh(?:\.exe)?)\s+issue\s+(?:(?:-R|--repo)\s+\S+\s+)?(?:create|new)\b')
+$issueTail = if ($issueCreate.Success) { ([string]$cmd).Substring($issueCreate.Index + $issueCreate.Length) } else { '' }
+if ($issueCreate.Success -and $issueTail -cnotmatch '\s(?:--help|-h)(?:\s|$)') {
+  $issueBody = ''
+  # Flags are case sensitive and must belong to this gh call, not to an earlier command.
+  $pathValue = '(?:\s+|=)(?:"([^"]+)"|''([^'']+)''|([^\s;&|)]+))'
+  # Prefer the long flag so a " -F " inside the title cannot be read as the body file.
+  if ($issueTail -cmatch ("--body-file" + $pathValue) -or $issueTail -cmatch ("\s-F" + $pathValue)) {
+    $bodyPath = @($Matches[1], $Matches[2], $Matches[3] | Where-Object { $_ })[0]
+    $writes = '(?:>|\bSet-Content\b|\bOut-File\b|\btee\b|\bcp\b|\bmv\b)[^;&|\r\n]*' + [regex]::Escape([IO.Path]::GetFileName($bodyPath))
+    if (([string]$cmd).Substring(0, $issueCreate.Index) -match $writes) {
+      Write-GuardDecision $effProvider 'deny' "Blocked issue creation: write the body file in a separate command, so the checked content is the one posted."
+    }
+    if (-not [IO.Path]::IsPathRooted($bodyPath)) {
+      $base = if ($payload.PSObject.Properties['cwd'] -and $payload.cwd) { [string]$payload.cwd } else { $Root }
+      $bodyPath = Join-Path $base $bodyPath
+    }
+    try { $issueBody = [IO.File]::ReadAllText($bodyPath, [Text.Encoding]::UTF8) } catch {
+      Write-GuardDecision $effProvider 'deny' "Blocked issue creation: cannot read body file '$bodyPath'; pass a literal path to an existing file."
+    }
+  } elseif ($issueTail -cmatch '(?:--body|\s-b)(?:\s+|=)') {
+    $issueBody = $issueTail -creplace '^[\s\S]*?(?:--body|\s-b)(?:\s+|=)["'']?', ''
+  }
+  $required = @('Ti\u1ebfn \u0111\u1ed9', 'Vi\u1ec7c k\u1ef9 thu\u1eadt')
+  if ("$cmd`n$issueBody" -match 'type:slice' -and "$cmd`n$issueBody" -match 'level:1\b') {
+    $required += 'T\u1ec7p s\u1ebd s\u1eeda', 'R\u1ee7i ro', 'C\u00e1ch ho\u00e0n t\u00e1c', 'C\u00e1ch ki\u1ec3m'
+  }
+  $missing = @($required | Where-Object { $issueBody -notmatch ('(?m)^#{2,3} ' + $_) } | ForEach-Object { "'## $([regex]::Unescape($_))'" })
+  foreach ($milestone in @('\u0110\u00e3 r\u00f5 y\u00eau c\u1ea7u', '\u0110\u00e3 l\u00e0m xong', '\u0110\u00e3 ki\u1ec3m v\u00e0 review', '\u0110\u00e3 l\u00ean main', 'B\u1ea1n nghi\u1ec7m thu')) {
+    if ($issueBody -notmatch ('(?m)^\s*- \[[ xX]\] ' + $milestone)) { $missing += "'- [ ] $([regex]::Unescape($milestone))'" }
+  }
+  if ($missing.Count) {
+    Write-GuardDecision $effProvider 'deny' "Blocked issue creation: the body (--body-file written beforehand, or --body) is missing $($missing -join ', ')."
   }
 }
 
