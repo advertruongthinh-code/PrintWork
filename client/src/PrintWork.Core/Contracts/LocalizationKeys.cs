@@ -36,6 +36,8 @@ namespace PrintWork.Core.Contracts
         public const string LoginConfiguredServerOnly = "Login_ConfiguredServerOnly";
         public const string LoginVerifyServerTitle = "Login_VerifyServerTitle";
         public const string LoginVerifyServerRequired = "Login_VerifyServerRequired";
+        public const string LoginServerFoundPendingConfirm = "Login_ServerFoundPendingConfirm";
+        public const string LoginServerFoundPendingPrompt = "Login_ServerFoundPendingPrompt";
         public const string LoginPublicRootRequired = "Login_PublicRootRequired";
         public const string LoginLanCertificateConfirmFormat = "Login_LanCertificateConfirmFormat";
         public const string LoginDeploymentConfirmFormat = "Login_DeploymentConfirmFormat";

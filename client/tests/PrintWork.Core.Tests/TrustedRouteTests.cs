@@ -342,6 +342,51 @@ namespace PrintWork.Core.Tests
             Assert.Null((await refresh).ActiveDataEndpoint);
         }
 
+        [Fact]
+        public async Task DiscoverRoutesAsync_AutoSelectsRespondingUnconfirmedRouteAndClearsStaleInput()
+        {
+            using var tmp = new TempDirScope();
+            var store = new LocalConfigStore(tmp.Path);
+            store.SaveUserEndpoints(new[]
+            {
+                new UserEndpointEntry { Id = "first", Label = "Primary", BaseUrl = "first.example.test" },
+                new UserEndpointEntry { Id = "second", Label = "Secondary", BaseUrl = "second.example.test" },
+                new UserEndpointEntry { Id = "third", Label = "Tertiary", BaseUrl = "third.example.test" },
+            });
+            using var handler = new StubHttpHandler((request, _) =>
+            {
+                if (request.RequestUri!.Host == "first.example.test")
+                {
+                    return StubHttpHandler.JsonResponse(HttpStatusCode.ServiceUnavailable, "{}");
+                }
+                return Health(Deployment);
+            });
+            using var api = new ApiClient(store, "1.0.0", handler, new ConfiguredEndpointCatalog(CreateCatalog(), store));
+            var vm = new LoginViewModel(api, store, new UpdateService(api, store), new TestLocalizationProvider(),
+                requireTrustedRoutes: true) { Username = "in01" };
+
+            vm.UpdateServerInput("https://unconfigured.example");
+            Assert.False(vm.CanSubmit);
+
+            await vm.DiscoverRoutesAsync();
+
+            Assert.Contains(vm.SelectedEndpointId, new[] { "second", "third" });
+            Assert.StartsWith($"loc:{LocalizationKeys.LoginRouteLatency}:", vm.SelectedEndpointLabel, StringComparison.Ordinal);
+            Assert.True(vm.CanSubmit);
+            Assert.Equal($"loc:{LocalizationKeys.LoginServerFoundPendingConfirm}", vm.ActiveTransportBadgeText);
+            Assert.Equal($"loc:{LocalizationKeys.LoginServerFoundPendingPrompt}", vm.ConnectionStatus);
+
+            vm.UpdateServerInput("https://unconfigured.example");
+            Assert.False(vm.CanSubmit);
+            vm.SelectedEndpointId = vm.SelectedEndpointId == "second" ? "third" : "second";
+            Assert.True(vm.CanSubmit);
+
+            vm.UpdateServerInput("https://unconfigured.example");
+            Assert.False(vm.CanSubmit);
+            vm.ReloadConnectionConfig();
+            Assert.True(vm.CanSubmit);
+        }
+
         private static HttpResponseMessage Health(string deployment) =>
             StubHttpHandler.JsonResponse(HttpStatusCode.OK, "{\"deployment_id\":\"" + deployment + "\"}");
 
