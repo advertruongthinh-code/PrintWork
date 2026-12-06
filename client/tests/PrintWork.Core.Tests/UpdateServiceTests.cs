@@ -5,6 +5,7 @@ using System.Net;
 using System.Net.Http;
 using System.Security.Cryptography;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 using PrintWork.Core.Contracts;
 using PrintWork.Core.Services;
@@ -220,10 +221,19 @@ namespace PrintWork.Core.Tests
             await api.DownloadUpdateToFileAsync("/api/updates/PrintWork-0.8.0.exe", destExe);
             Assert.Equal(zipBytes, File.ReadAllBytes(destExe));
 
-            foreach (string invalid in new[]
+            foreach (string? invalid in new string?[]
             {
+                null,
                 "/api/updates/.zip",
+                "/api/updates/..",
+                "/api/updates/../pkg.zip",
                 "/api/updates/sub/pkg.zip",
+                "/api/updates/pkg.zip\\evil",
+                "/api/updates/pkg.zip:stream",
+                "/api/updates/pkg|bad.zip",
+                "/api/updates/pkg<bad>.zip",
+                "/api/updates/pkg\"bad.zip",
+                "/api/updates/pkg\0.zip",
                 "/api/updates/pkg.zip?foo=1",
                 "/api/updates/pkg.zip#frag",
                 "/api/updates/pkg%2e.zip",
@@ -232,11 +242,94 @@ namespace PrintWork.Core.Tests
             })
             {
                 await Assert.ThrowsAsync<InvalidDataException>(
-                    () => api.DownloadUpdateToFileAsync(invalid, Path.Combine(tmp.Path, "bad.bin")));
+                    () => api.DownloadUpdateToFileAsync(invalid!, Path.Combine(tmp.Path, "bad.bin")));
             }
 
             await Assert.ThrowsAsync<InvalidDataException>(
                 () => api.DownloadUpdateToFileAsync("/api/updates/oversized.zip", Path.Combine(tmp.Path, "big.zip")));
+        }
+
+        [Fact]
+        public async Task DownloadUpdateToFileAsync_Enforces_100MiB_Limit_On_Chunked_Stream_Without_ContentLength()
+        {
+            using var tmp = new TempDirScope();
+            var cfg = new LocalConfigStore(tmp.Path);
+            using var handler = new StubHttpHandler((_, _) => new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StreamContent(new FixedLengthZeroStream((100L * 1024 * 1024) + 1)),
+            });
+            using var api = new ApiClient(cfg, "0.7.0", handler);
+
+            await Assert.ThrowsAsync<InvalidDataException>(
+                () => api.DownloadUpdateToFileAsync(
+                    "/api/updates/PrintWork-Portable-0.8.0-x64.zip",
+                    Path.Combine(tmp.Path, "chunked-big.zip")));
+        }
+
+        [Fact]
+        public async Task DownloadUpdateToFileAsync_PinnedTrustedCatalog_Downloads_Zip_Without_Authorization()
+        {
+            using var tmp = new TempDirScope();
+            var cfg = new LocalConfigStore(tmp.Path);
+            const string deployment = "77dd6a1d-342f-4ae7-a534-b27334063f13";
+            TrustedEndpointCatalog catalog = TrustedEndpointCatalog.Parse(
+                "{\"catalog_version\":1,\"endpoints\":[{\"id\":\"trusted\",\"label\":\"Trusted\"," +
+                "\"origin\":\"https://trusted.example.test\",\"expected_dns_name\":\"trusted.example.test\"," +
+                "\"expected_deployment_id\":\"" + deployment + "\",\"pins\":[]}]}");
+
+            byte[] zipBytes = Encoding.UTF8.GetBytes("PK-pinned-zip");
+            using var handler = new StubHttpHandler((req, _) =>
+            {
+                Assert.Equal("trusted.example.test", req.RequestUri!.Host);
+                Assert.Null(req.Headers.Authorization);
+                return req.RequestUri.AbsolutePath switch
+                {
+                    "/api/health" => StubHttpHandler.JsonResponse(HttpStatusCode.OK, "{\"deployment_id\":\"" + deployment + "\"}"),
+                    "/api/version" => StubHttpHandler.JsonResponse(HttpStatusCode.OK, "{\"latest_version\":\"0.8.0\",\"min_supported_version\":\"0.8.0\"}"),
+                    "/api/updates/PrintWork-Portable-0.8.0-x64.zip" => new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new ByteArrayContent(zipBytes),
+                    },
+                    _ => new HttpResponseMessage(HttpStatusCode.NotFound),
+                };
+            });
+
+            using var api = new ApiClient(cfg, "0.7.0", handler, catalog);
+            _ = await api.GetVersionAsync();
+            string dest = Path.Combine(tmp.Path, "pinned.zip");
+            await api.DownloadUpdateToFileAsync("/api/updates/PrintWork-Portable-0.8.0-x64.zip", dest);
+            Assert.Equal(zipBytes, File.ReadAllBytes(dest));
+        }
+
+        [Fact]
+        public async Task DownloadVerifyAndLaunchInstallerAsync_Cancellation_Aborts_And_Cleans_Part_File()
+        {
+            using var tmp = new TempDirScope();
+            var cfg = new LocalConfigStore(tmp.Path);
+            using var cts = new CancellationTokenSource();
+            bool exitCalled = false;
+            using var handler = new StubHttpHandler((_, _) =>
+            {
+                cts.Cancel();
+                return Task.FromCanceled<HttpResponseMessage>(cts.Token).Result;
+            });
+            using var api = new ApiClient(cfg, "0.7.0", handler);
+            var updateService = new UpdateService(api, cfg);
+            var manifest = new ReleaseManifestResponse
+            {
+                LatestVersion = "0.8.0",
+                MinSupportedVersion = "0.8.0",
+                Filename = "PrintWork-Portable-0.8.0-x64.zip",
+                DownloadUrl = "/api/updates/PrintWork-Portable-0.8.0-x64.zip",
+                Sha256 = new string('a', 64),
+                Signature = "c2ln",
+            };
+
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(
+                () => updateService.DownloadVerifyAndLaunchInstallerAsync(manifest, () => exitCalled = true, ct: cts.Token));
+            Assert.False(exitCalled);
+            Assert.False(File.Exists(Path.Combine(cfg.UpdatesDirectory, manifest.Filename)));
+            Assert.False(File.Exists(Path.Combine(cfg.UpdatesDirectory, manifest.Filename + ".part")));
         }
 
         [Fact]
@@ -249,13 +342,48 @@ namespace PrintWork.Core.Tests
             string appCs = File.ReadAllText(Path.Combine(desktopDir, "App.xaml.cs"));
 
             Assert.Contains("bool isMandatory = true", gateCs, StringComparison.Ordinal);
+            Assert.Contains("_downloadCts.Cancel()", gateCs, StringComparison.Ordinal);
+            Assert.Contains("MandatoryUpdateRequired", gateCs, StringComparison.Ordinal);
             Assert.Contains("if (!_isMandatory)\r\n            {\r\n                Close();\r\n                return;\r\n            }", gateCs.Replace("\r\n", "\n").Replace("\n", "\r\n"), StringComparison.Ordinal);
             Assert.Contains("UpdateEvaluationStatus.MandatoryUpdateRequired", settingsCs, StringComparison.Ordinal);
+            Assert.Contains("UpdateEvaluationStatus.SoftUpdateAvailable", settingsCs, StringComparison.Ordinal);
             Assert.Contains("_launchSoftUpdate(res.Manifest)", settingsCs, StringComparison.Ordinal);
             Assert.Contains("endpoint_catalog_empty", settingsCs, StringComparison.Ordinal);
             Assert.Contains("OpenSoftUpdateDialog(this, _vm.AvailableManifest)", loginCs, StringComparison.Ordinal);
             Assert.Contains("public void OpenSoftUpdateDialog(", appCs, StringComparison.Ordinal);
+            Assert.Contains("MandatoryUpdateRequired", appCs, StringComparison.Ordinal);
+            Assert.Contains("onMandatoryUpdateRequired: OpenUpdateGate", appCs, StringComparison.Ordinal);
             Assert.Contains("isMandatory: false", appCs, StringComparison.Ordinal);
+        }
+
+        private sealed class FixedLengthZeroStream : Stream
+        {
+            private readonly long _length;
+            private long _position;
+
+            public FixedLengthZeroStream(long length) => _length = length;
+
+            public override bool CanRead => true;
+            public override bool CanSeek => false;
+            public override bool CanWrite => false;
+            public override long Length => _length;
+            public override long Position { get => _position; set => throw new NotSupportedException(); }
+            public override void Flush() { }
+            public override int Read(byte[] buffer, int offset, int count)
+            {
+                long remaining = _length - _position;
+                if (remaining <= 0)
+                {
+                    return 0;
+                }
+                int toRead = (int)Math.Min(count, remaining);
+                Array.Clear(buffer, offset, toRead);
+                _position += toRead;
+                return toRead;
+            }
+            public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+            public override void SetLength(long value) => throw new NotSupportedException();
+            public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
         }
 
         private static string FindDesktopProjectDir()

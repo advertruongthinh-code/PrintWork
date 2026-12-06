@@ -422,8 +422,11 @@ namespace PrintWork.Desktop.Views
                     _launchUpdateGate(res.Manifest);
                     return;
                 }
-                Close();
-                _launchSoftUpdate(res.Manifest);
+                if (res.Status == UpdateEvaluationStatus.SoftUpdateAvailable)
+                {
+                    Close();
+                    _launchSoftUpdate(res.Manifest);
+                }
             }
             catch (Exception ex)
             {

@@ -461,6 +461,19 @@ namespace PrintWork.Core.Tests
 
             TrustedEndpointCatalog rejectedSameVersion = TrustedEndpointCatalog.MergeCatalogs(machineV1, machineV1);
             Assert.Equal("outdated_or_empty_machine_catalog", rejectedSameVersion.Diagnostic);
+
+            TrustedEndpointCatalog emptyMachineHighVer = TrustedEndpointCatalog.Parse("{\"catalog_version\":5,\"endpoints\":[]}");
+            TrustedEndpointCatalog rejectedEmpty = TrustedEndpointCatalog.MergeCatalogs(emptyEmbedded, emptyMachineHighVer);
+            Assert.Empty(rejectedEmpty.Endpoints);
+            Assert.Equal("outdated_or_empty_machine_catalog", rejectedEmpty.Diagnostic);
+
+            TrustedEndpointCatalog embeddedV2 = TrustedEndpointCatalog.Parse(
+                "{\"catalog_version\":2,\"endpoints\":[{\"id\":\"trusted\",\"label\":\"Test\"," +
+                "\"origin\":\"https://trusted.example.test\",\"expected_dns_name\":\"trusted.example.test\"," +
+                "\"expected_deployment_id\":\"" + Deployment + "\",\"pins\":[]}]}");
+            TrustedEndpointCatalog rejectedDowngrade = TrustedEndpointCatalog.MergeCatalogs(embeddedV2, machineV1);
+            Assert.Equal(2, rejectedDowngrade.CatalogVersion);
+            Assert.Equal("outdated_or_empty_machine_catalog", rejectedDowngrade.Diagnostic);
         }
 
         [Fact]

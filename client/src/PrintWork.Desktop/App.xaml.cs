@@ -633,6 +633,12 @@ namespace PrintWork.Desktop
             {
                 return;
             }
+            if (preloadedManifest is not null &&
+                UpdateService.EvaluateManifest(_apiClient.ClientVersion, preloadedManifest).Status == UpdateEvaluationStatus.MandatoryUpdateRequired)
+            {
+                OpenUpdateGate(preloadedManifest);
+                return;
+            }
             if (_softUpdateWindow is not null)
             {
                 if (_softUpdateWindow.WindowState == WindowState.Minimized)
@@ -651,7 +657,8 @@ namespace PrintWork.Desktop
                 _updateService,
                 preloadedManifest,
                 ExitForUpdateInstaller,
-                isMandatory: false)
+                isMandatory: false,
+                onMandatoryUpdateRequired: OpenUpdateGate)
             {
                 Owner = effectiveOwner,
                 WindowStartupLocation = effectiveOwner is not null

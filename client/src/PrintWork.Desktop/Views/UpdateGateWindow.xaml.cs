@@ -1,4 +1,5 @@
 using System;
+using System.Threading;
 using System.Windows;
 using MahApps.Metro.IconPacks;
 using PrintWork.Core.Contracts;
@@ -13,6 +14,8 @@ namespace PrintWork.Desktop.Views
         private readonly UpdateService _updateService;
         private readonly Action _exitForInstaller;
         private readonly bool _isMandatory;
+        private readonly Action<ReleaseManifestResponse?>? _onMandatoryUpdateRequired;
+        private readonly CancellationTokenSource _downloadCts = new();
         private ReleaseManifestResponse? _manifest;
 
         public UpdateGateWindow(
@@ -20,7 +23,8 @@ namespace PrintWork.Desktop.Views
             UpdateService updateService,
             ReleaseManifestResponse? preloadedManifest,
             Action exitForInstaller,
-            bool isMandatory = true)
+            bool isMandatory = true,
+            Action<ReleaseManifestResponse?>? onMandatoryUpdateRequired = null)
         {
             InitializeComponent();
             _apiClient = apiClient;
@@ -28,12 +32,14 @@ namespace PrintWork.Desktop.Views
             _manifest = preloadedManifest;
             _exitForInstaller = exitForInstaller;
             _isMandatory = isMandatory;
+            _onMandatoryUpdateRequired = onMandatoryUpdateRequired;
 
             CurrentVerText.Text = apiClient.ClientVersion;
             if (!_isMandatory)
             {
                 ApplyOptionalModeChrome();
             }
+            Closed += (_, _) => _downloadCts.Cancel();
             Loaded += async (_, _) => await RefreshManifestAsync();
         }
 
@@ -56,22 +62,51 @@ namespace PrintWork.Desktop.Views
 
         private async System.Threading.Tasks.Task RefreshManifestAsync()
         {
+            CancellationToken ct = _downloadCts.Token;
             if (_manifest is null)
             {
                 try
                 {
-                    UpdateEvaluationResult check = await _updateService.CheckForUpdatesAsync();
+                    UpdateEvaluationResult check = await _updateService.CheckForUpdatesAsync(ct);
+                    if (ct.IsCancellationRequested)
+                    {
+                        return;
+                    }
                     _manifest = check.Manifest;
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    return;
                 }
                 catch
                 {
                     _manifest = null;
                 }
             }
+            if (ct.IsCancellationRequested)
+            {
+                return;
+            }
             if (_manifest is null)
             {
                 StatusText.Text = DesktopLocalizationProvider.Instance.Get(LocalizationKeys.ErrorKey("manifest_unavailable"));
                 UpdateBtn.IsEnabled = false;
+                return;
+            }
+
+            if (!_isMandatory &&
+                UpdateService.EvaluateManifest(_apiClient.ClientVersion, _manifest).Status == UpdateEvaluationStatus.MandatoryUpdateRequired)
+            {
+                ReleaseManifestResponse escalatedManifest = _manifest;
+                Close();
+                if (_onMandatoryUpdateRequired is not null)
+                {
+                    _onMandatoryUpdateRequired(escalatedManifest);
+                }
+                else
+                {
+                    Application.Current.Shutdown(0);
+                }
                 return;
             }
 
@@ -92,17 +127,29 @@ namespace PrintWork.Desktop.Views
             {
                 return;
             }
+            CancellationToken ct = _downloadCts.Token;
             ILocalizationProvider loc = DesktopLocalizationProvider.Instance;
             UpdateBtn.IsEnabled = false;
             StatusText.Text = loc.Get(LocalizationKeys.UpdateDownloading);
-            var progress = new Progress<double>(ratio => DownloadProgress.Value = ratio * 100.0);
+            var progress = new Progress<double>(ratio =>
+            {
+                if (!ct.IsCancellationRequested)
+                {
+                    DownloadProgress.Value = ratio * 100.0;
+                }
+            });
 
             try
             {
                 (bool ok, string? errorKey) = await _updateService.DownloadVerifyAndLaunchInstallerAsync(
                     _manifest,
                     _exitForInstaller,
-                    progress);
+                    progress,
+                    ct);
+                if (ct.IsCancellationRequested)
+                {
+                    return;
+                }
                 if (!ok)
                 {
                     StatusText.Text = loc.Get(errorKey ?? LocalizationKeys.UpdateIntegrityFailed);
@@ -113,8 +160,16 @@ namespace PrintWork.Desktop.Views
                     StatusText.Text = loc.Get(LocalizationKeys.UpdateLaunching);
                 }
             }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                return;
+            }
             catch (Exception ex)
             {
+                if (ct.IsCancellationRequested)
+                {
+                    return;
+                }
                 StatusText.Text = ex.Message;
                 UpdateBtn.IsEnabled = true;
             }

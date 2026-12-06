@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Net;
 using System.Net.Http;
 using System.Net.Sockets;
+using System.Security.Authentication;
 using System.Threading;
 using System.Threading.Tasks;
 using PrintWork.Core.Contracts;
@@ -432,6 +433,64 @@ namespace PrintWork.Core.Tests
             forcedMeStatus = (HttpStatusCode)426;
             ApiException upgrade = await Assert.ThrowsAsync<ApiException>(() => api.TryGetMeForStartupRestoreAsync());
             Assert.Equal(426, (int)upgrade.StatusCode);
+
+            forcedMeStatus = null;
+            Assert.False(api.TryBindOfflineSession("tok-op", Guid.Parse("11111111-1111-4111-8111-111111111111"), 10L, "in01", null));
+        }
+
+        [Fact]
+        public async Task StartupRestore_PropagatesTlsError_And_RecoversOrFallsBackOnZoneForbidden()
+        {
+            using var tmp = new TempDirScope();
+            var store = new LocalConfigStore(tmp.Path);
+            Guid deploymentId = Guid.Parse(Deployment);
+            bool throwTlsOnMe = false;
+            bool workshopAvailable = false;
+
+            using var handler = new StubHttpHandler((request, _) =>
+            {
+                string host = request.RequestUri!.Host;
+                string path = request.RequestUri.AbsolutePath;
+                if (path == "/api/health")
+                {
+                    if (host == "workshop.example.test" && !workshopAvailable)
+                    {
+                        return StubHttpHandler.JsonResponse(HttpStatusCode.BadGateway, "{}");
+                    }
+                    return StubHttpHandler.JsonResponse(HttpStatusCode.OK, "{\"deployment_id\":\"" + Deployment + "\"}");
+                }
+                if (path == "/api/auth/me")
+                {
+                    if (throwTlsOnMe)
+                    {
+                        throw new HttpRequestException("TLS mismatch", new AuthenticationException("Pinned cert mismatch"));
+                    }
+                    if (host == "office.example.test")
+                    {
+                        return StubHttpHandler.JsonResponse(HttpStatusCode.Forbidden, "{\"error_code\":\"network_zone_forbidden\"}");
+                    }
+                    return StubHttpHandler.JsonResponse(HttpStatusCode.OK,
+                        "{\"session_id\":10,\"username\":\"in01\",\"display_name\":\"Operator\",\"role_code\":\"operator\"}");
+                }
+                return StubHttpHandler.JsonResponse(HttpStatusCode.OK, "{}");
+            });
+
+            using var api = new ApiClient(store, "0.8.0", handler, CreateDualRouteCatalog());
+            Assert.True(await api.TryRestoreSessionAsync("tok-op", deploymentId, 10L, "in01", null));
+
+            // 403 network_zone_forbidden when workshop is unreachable returns null (allows offline operator bind).
+            Assert.Null(await api.TryGetMeForStartupRestoreAsync());
+
+            // When workshop becomes available, zone recovery succeeds and returns MeResponse.
+            workshopAvailable = true;
+            MeResponse? recovered = await api.TryGetMeForStartupRestoreAsync();
+            Assert.NotNull(recovered);
+            Assert.Equal(10L, recovered!.SessionId);
+            Assert.Equal("workshop", api.PinnedSessionEndpoint?.Id);
+
+            // TLS AuthenticationException MUST propagate rather than returning null.
+            throwTlsOnMe = true;
+            await Assert.ThrowsAsync<HttpRequestException>(() => api.TryGetMeForStartupRestoreAsync());
         }
     }
 }

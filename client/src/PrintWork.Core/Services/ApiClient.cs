@@ -448,15 +448,21 @@ namespace PrintWork.Core.Services
             IProgress<double>? progress = null,
             CancellationToken ct = default)
         {
+            if (string.IsNullOrEmpty(downloadUrl) ||
+                !downloadUrl.StartsWith("/api/updates/", StringComparison.Ordinal) ||
+                downloadUrl.IndexOfAny(new[] { '?', '#', '%', '\\', ':' }) >= 0 ||
+                downloadUrl.IndexOfAny(Path.GetInvalidPathChars()) >= 0)
+            {
+                throw new InvalidDataException("Invalid update installer path.");
+            }
+
             string fileName = Path.GetFileName(downloadUrl);
             bool hasSupportedExtension =
                 fileName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) ||
                 fileName.EndsWith(".exe", StringComparison.OrdinalIgnoreCase);
-            if (!downloadUrl.StartsWith("/api/updates/", StringComparison.Ordinal) ||
-                fileName.Length <= 4 ||
+            if (fileName.Length <= 4 ||
                 !string.Equals(downloadUrl, "/api/updates/" + fileName, StringComparison.Ordinal) ||
                 !hasSupportedExtension ||
-                downloadUrl.IndexOfAny(new[] { '?', '#', '%', '\\', ':' }) >= 0 ||
                 fileName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
             {
                 throw new InvalidDataException("Invalid update installer path.");
