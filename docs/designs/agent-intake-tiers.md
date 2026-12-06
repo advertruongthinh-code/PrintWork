@@ -15,8 +15,8 @@ Bước 1 và 3 chỉ ghi văn bản, máy không kiểm.
 | Mức | Nếu sai thì | Tệp (sàn do máy chấm) | Quy trình |
 | --- | --- | --- | --- |
 | Nhẹ | Sai chữ, sửa trong 1 phút | `*.md` ngoài `docs/designs/`, `docs/domain.md` và các thư mục cấu hình agent (`.agents/`, `.claude/`, `.codex/`, `.gemini/`); `.github/ISSUE_TEMPLATE/*` | Worktree, `verify.ps1 -Scope Repo`, PR, CI, tự merge. Không cần issue, review, checkpoint. |
-| Vừa | Hỏng build hoặc công cụ, CI báo ngay | Mọi tệp khác không thuộc Nhẹ hay Nặng: hook, tooling, test, mã sản phẩm ngoài vùng nhạy cảm, `docs/designs/*`, `docs/domain.md` | Issue, verify theo khu vực (Repo; thêm Server khi chạm `server/`, `crates/`; thêm Client và UI smoke khi chạm `client/`), PR, CI. Không cần review độc lập. |
-| Nặng | Xưởng dừng, mất dữ liệu, lộ quyền | Vùng nhạy cảm của `Get-PrintWorkSensitiveZone`; `VERSION`; tệp Cargo; `.claude/settings.json`, `.agents/hooks.json`, `.codex/hooks.json`; `.githooks/` | Quy trình Mức 1: plan, owner duyệt, `handoff.ps1 Save`, verify đầy đủ, review độc lập (`security-auditor` ở auth, update, deploy-backup). Rule, hook và tệp nối hook không cần review. |
+| Vừa | Hỏng build hoặc công cụ, CI báo ngay | Mọi tệp khác không thuộc Nhẹ hay Nặng: hook, tooling, test, mã sản phẩm ngoài vùng nhạy cảm, `docs/designs/*`, `docs/domain.md` | Issue, verify theo khu vực (Repo; thêm Server khi chạm `server/`, `crates/`; thêm Client và UI smoke khi chạm `client/`), review độc lập (rule tự giữ), PR, CI. |
+| Nặng | Xưởng dừng, mất dữ liệu, lộ quyền | Vùng nhạy cảm của `Get-PrintWorkSensitiveZone`; `VERSION`; tệp Cargo; `.claude/settings.json`, `.agents/hooks.json`, `.codex/hooks.json`; `.githooks/` | Quy trình Mức 1: plan, owner duyệt, `handoff.ps1 Save`, verify đầy đủ, review độc lập (`security-auditor` ở auth, update, deploy-backup; rule tự giữ). Rule, hook và tệp nối hook không cần review. |
 
 Agent tự nâng mức khi thay đổi làm khác điều người dùng ở xưởng thấy hoặc làm; máy không đọc được ý nghĩa.
 
@@ -28,11 +28,11 @@ Agent tự nâng mức khi thay đổi làm khác điều người dùng ở xư
 - `handoff.ps1 Save` và nhắc nhở của `handoff-hook.ps1` dùng cùng hàm chấm mức.
 - Cổng commit/push của `pre-tool-guard.ps1` đòi phạm vi verify theo mức và khu vực thay vì luôn đầy đủ.
 - Cổng sửa Mức 1 áp cho tệp Nặng; bỏ luật đếm `>= 4` tệp sản phẩm.
-- `stop-quality-gate.ps1` chỉ đòi review độc lập khi có tệp Nặng ngoài `.agents/`, `.claude/`, `.codex/`, `.gemini/`, `.githooks/` (owner chỉnh ngày 2026-12-07: Vừa, rule và hook không cần review).
+- Review và audit độc lập là rule agent tự giữ cho Vừa và Nặng; không hook nào chặn vì thiếu review (owner chỉnh ngày 2026-12-07). Rule, hook và tệp nối hook không cần review.
 
 ## 4. Rủi ro và hoàn tác
 
 - Agent hạ mức: không được, máy chấm sàn theo tệp thật.
-- Bỏ luật 4 tệp và bỏ review cho Vừa: mã sản phẩm Vừa chỉ còn verify theo khu vực và CI chặn.
+- Bỏ luật 4 tệp và bỏ hook cưỡng chế review: máy chỉ còn chặn bằng verify theo khu vực và CI; review dựa vào agent tự giữ.
 - Hook sửa không review: agent có thể nới guard mà không ai đọc lại; owner chấp nhận rủi ro này.
 - Hoàn tác: revert một PR.

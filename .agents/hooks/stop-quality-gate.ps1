@@ -230,6 +230,7 @@ $readPngAfterLastUiEdit = $false
 $readDeployerPngAfterLastUiEdit = $false
 $uiSkillLoaded = $false
 $ponytailSkillLoaded = $false
+# shortcut: review/audit tracking below no longer gates Stop (owner 2026-12-07); remove it when the transcript parser is next reworked.
 $invokedReview = $false
 $invokedSecurityAuditor = $false
 $securitySensitiveEdited = $false
@@ -753,20 +754,7 @@ if ($editedSet.Count -gt 0) {
     if ($productEditedSet.Count -ge 1 -and (-not $ponytailSkillLoaded)) {
       $reasons += "Product, test, or tooling/CI code was modified without loading '/ponytail ultra'; read the ponytail SKILL.md before editing or stopping."
     }
-    # ADR #83 (owner 2026-12-07): only heavy-tier work needs an independent review; rule and hook files never do.
-    $reviewNeeded = @($productEditedSet | Where-Object {
-        ($_ -notmatch '^(\.agents|\.claude|\.codex|\.gemini|\.githooks)/') -and ((Get-PrintWorkChangeTier @($_)) -eq 'heavy')
-      }).Count -gt 0
-    if ($reviewNeeded -and (-not $invokedReview)) {
-      if ($effProvider -eq 'codex') {
-        $reasons += 'Await a completed independent reviewer for the current files. The reviewer must end with PrintWork-Review: pass or PrintWork-Review: findings.'
-      } else {
-        $reasons += "Product, test, or tooling/CI code was modified without an independent review/QA check; invoke code-reviewer/test-engineer/security-auditor before finishing."
-      }
-    }
-    if ($securitySensitiveEdited -and (-not $invokedSecurityAuditor) -and (-not ($subagentErrored -and $securitySkillRead))) {
-      $reasons += "Security-sensitive zone (auth/update/deploy-backup) was modified without invoking security-auditor."
-    }
+    # Owner 2026-12-07: independent review and security audit are written rules only (AGENTS.md section 6); no Stop gate.
   }
   if ($rustOrCsEdited -and ($env:GITHUB_ACTIONS -ne 'true')) {
     if ($hasLocalGraphify -and (-not $graphifyErrored) -and (-not $usedGraphify)) {

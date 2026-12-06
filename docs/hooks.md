@@ -109,9 +109,7 @@ Thông báo mở đầu bằng `PYRAMID OF TRUST GATE:`.
 | `Deployer UI changed without loading the UI au` | Đọc skill UI |
 | `Deployer UI changed without inspecting Deploy` | Mở xem ảnh Deployer mới |
 | `Final response does not declare loaded skill(` | Nạp skill nào thì câu trả lời cuối có dòng `Skill: <tên>` (cả subagent Claude, Codex) |
-| `Product, test, or tooling/CI code was modifie` | Đọc `ponytail` mức `ultra` và có review độc lập |
-| `Await a completed independent reviewer for th` | Reviewer kết bằng `PrintWork-Review: pass` hoặc `PrintWork-Review: findings` |
-| `Security-sensitive zone (auth/update/deploy-b` | Vùng nhạy cảm bắt buộc gọi `security-auditor` |
+| `Product, test, or tooling/CI code was modifie` | Đọc `ponytail` mức `ultra` |
 | `Rust/C# code was modified without querying Gr` | Đã tra Graphify |
 | `Rust/C# code was modified without inspecting` | Đã xem hoặc sửa symbol bằng Serena |
 
@@ -123,7 +121,7 @@ Thông báo mở đầu bằng `PYRAMID OF TRUST GATE:`.
 | `level1-dirty-workspace` | Lý do đi kèm dòng trên | `handoff.ps1 Save` |
 | `PrintWork agent ID:` | Lời nhắc đầu phiên (không chặn): đọc `AGENTS.md`; có việc dở thì chạy `handoff.ps1 Digest` | Làm theo lời nhắc |
 
-Các sự kiện khác của hook này chỉ ghi nhận phiên. `stop-quality-gate.ps1 -RecordCodexReview` ghi bằng chứng review của Codex theo `agent_type`.
+Các sự kiện khác của hook này chỉ ghi nhận phiên. `stop-quality-gate.ps1 -RecordCodexReview` nhắc reviewer Codex kết bằng dòng `PrintWork-Review` và ghi bằng chứng; review không còn chặn dừng.
 
 ## pre-push (`.githooks/pre-push`)
 

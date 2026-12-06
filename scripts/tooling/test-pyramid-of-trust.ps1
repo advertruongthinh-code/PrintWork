@@ -476,24 +476,24 @@ try {
   } -HookRoot $noOrigin
   Assert-Decision $r17g 'allow' '17g: light README change with origin/main passes with a Repo-only stamp'
 
-  # 17h. ADR #83 owner change: Stop asks for an independent review only for heavy files outside rule/hook paths.
+  # 17h. Owner 2026-12-07: review and security audit are written rules only; Stop never demands them.
   $reviewCases = @(
-    @{ Paths = @('scripts/tooling/handoff.ps1'); Want = $false; Label = '17h1: medium tooling edit needs no review' },
-    @{ Paths = @('.agents/hooks/pre-tool-guard.ps1', '.claude/settings.json'); Want = $false; Label = '17h2: hook and hook wiring edits need no review' },
-    @{ Paths = @('VERSION'); Want = $true; Label = '17h3: heavy VERSION edit needs review' }
+    @{ Paths = @('scripts/tooling/handoff.ps1'); Want = $false; Label = '17h1: medium tooling edit is not gated on review' },
+    @{ Paths = @('.agents/hooks/pre-tool-guard.ps1', '.claude/settings.json'); Want = $false; Label = '17h2: hook edits are not gated on review' },
+    @{ Paths = @('VERSION', 'server/src/auth.rs'); Want = $false; Label = '17h3: heavy and auth edits are not gated on review or audit' }
   )
   foreach ($rc in $reviewCases) {
     $rStop = Invoke-HookJson $stopGate 'gemini' @{
       terminationReason = 'NO_TOOL_CALL'; fullyIdle = $true; continuationActive = $false; executionNum = 1
       testOverride = @{
         editedPaths = $rc.Paths; verifyFresh = $true; stampFresh = $true; uiSkillLoaded = $true; readPngAfterLastUiEdit = $true
-        invokedReview = $false; invokedSecurityAuditor = $true; ponytailSkillLoaded = $true
+        invokedReview = $false; invokedSecurityAuditor = $false; ponytailSkillLoaded = $true
         localGraphify = $false; localSerena = $false; usedGraphify = $true; usedSerena = $true
         assistantMessage = 'Done.'; userMessage = 'go'
       }
     }
     $rReason = if ($rStop.PSObject.Properties['reason']) { [string]$rStop.reason } else { '' }
-    if (($rReason -match 'independent review') -ne $rc.Want) { throw "$($rc.Label): review reason present=$($rReason -match 'independent review'), reason: $rReason" }
+    if (($rReason -match 'independent review|security-auditor') -ne $rc.Want) { throw "$($rc.Label): review reason present=$($rReason -match 'independent review'), reason: $rReason" }
   }
 
   # 18. Stop hook: unresolved/deferred QA findings must reference a real GitHub Issue (#<n>), not just Project #1
