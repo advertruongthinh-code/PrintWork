@@ -85,7 +85,7 @@ Chuẩn checklist:
 - Slice `level:1` thêm `Tệp sẽ sửa`, `Rủi ro`, `Cách hoàn tác`, `Cách kiểm`.
 - Agent tick bằng `scripts/tooling/issue-check.ps1` khi đã có bằng chứng. Ô `Bạn nghiệm thu` chỉ tick khi owner nhắn đồng ý, kèm comment trích câu đó và ngày.
 
-Hook kiểm lệnh `gh issue create` và `gh issue new` đi qua công cụ shell mà hook được đăng ký. Không bắt được: `gh api`, trang web, lệnh lồng trong `bash -c` hoặc `pwsh -Command`, và công cụ `PowerShell` của Claude Code. Đường dẫn kiểu `/tmp/...` không đọc được; dùng đường dẫn tương đối hoặc kiểu Windows. Chữ `gh issue create` đứng sau xuống dòng, `;` hoặc `(` cũng bị coi là lệnh, kể cả trong heredoc hay chuỗi trong ngoặc kép như thông điệp commit.
+Hook kiểm lệnh `gh issue create` và `gh issue new` đi qua công cụ shell mà hook được đăng ký. Không bắt được: `gh api`, trang web, lệnh lồng trong `bash -c` hoặc `pwsh -Command`. Đường dẫn kiểu `/tmp/...` không đọc được; dùng đường dẫn tương đối hoặc kiểu Windows. Chữ `gh issue create` đứng sau xuống dòng, `;` hoặc `(` cũng bị coi là lệnh, kể cả trong heredoc hay chuỗi trong ngoặc kép như thông điệp commit.
 
 ## Stop (`.agents/hooks/stop-quality-gate.ps1`)
 

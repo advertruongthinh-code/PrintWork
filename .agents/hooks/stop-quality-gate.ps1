@@ -340,7 +340,7 @@ if ($payload.PSObject.Properties['testOverride'] -and $null -ne $payload.testOve
             $lastMcpServer = $srv
             $entryHadMcp = $true
           }
-        } elseif ($tName -in @('run_command', 'Bash', 'shell', 'exec_command') -and $null -ne $tArgs) {
+        } elseif ($tName -in @('run_command', 'Bash', 'PowerShell', 'shell', 'exec_command') -and $null -ne $tArgs) {
           $cmdRun = ''
           foreach ($cp in @('CommandLine', 'command', 'cmd')) {
             if ($tArgs.PSObject.Properties[$cp] -and $null -ne $tArgs.$cp) {

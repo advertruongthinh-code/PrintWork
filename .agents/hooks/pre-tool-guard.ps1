@@ -195,23 +195,41 @@ if ($null -ne $argsObj) {
   }
 }
 
+$executablePattern = '(?:"(?:[^"\r\n]*[/\\])?{0}"|''(?:[^''\r\n]*[/\\])?{0}''|(?:[^\s"'';&|]*[/\\])?{0})'
+
 # 1. Shell safety rules and commit/push verify-stamp gate.
-if ($toolName -in @('', 'Bash', 'run_command', 'exec_command', 'shell_command', 'shell') -and
+if ($toolName -in @('', 'Bash', 'PowerShell', 'run_command', 'exec_command', 'shell_command', 'shell', 'mcp__terminal__run_in_terminal') -and
     -not [string]::IsNullOrWhiteSpace($cmd)) {
-  $gitCmdPrefix = '(?m)(?:^|[;&|\r\n])\s*&?\s*git(?:\.exe)?(?:\s+(?:-[Cc]\s+(?:"[^"]+"|''[^'']+''|\S+)|--[a-z0-9-]+(?:=\S+)?|-[a-zA-Z]))*\s+'
+  # A command may start a line or statement, a script block, a variable assignment or a subexpression.
+  $gitStart = '(?m)(?:^|[;&|\r\n{]|\$[\w:.]+\s*=|[$@]\()\s*&?\s*' + ($executablePattern -f 'git(?:\.exe)?')
+  $gitCmdPrefix = $gitStart + '(?:\s+(?:-[Cc]\s+(?:"[^"]+"|''[^'']+''|\S+)|--[a-z0-9-]+(?:=\S+)?|-[a-zA-Z]))*\s+'
+  # Match the command as written and also with line continuations joined.
+  $scanCmd = $cmd + "`n" + ($cmd -replace '[`\\][ \t]*\r?\n[ \t]*', ' ')
+  # A search pattern such as -Pattern '.env' is text to find, not a file to read.
+  $pathCmd = $scanCmd -replace '(?i)-Pattern\s+(?:''[^'']*''|"[^"]*"|\S+)', ''
+  $envFile = '(?<![\s"''^]\\)\.env(?!\.example(?![\w.-]))(?![\w-])'
+
+  # Push arguments up to the next command separator; redirects and quoted separators do not end them.
+  # A quote without a partner on the line is plain text, and each ">" can be read only one way (no backtracking blowup).
+  $pushArgs = '(?:[^\r\n;&|"''>]|"[^"\r\n]*"|''[^''\r\n]*''|"(?![^"\r\n]*")|''(?![^''\r\n]*'')|>(?!&)|>&|&>)*'
 
   $blockedRules = @(
-    @{ Pattern = "${gitCmdPrefix}push\b[^\r\n]*(\s--force(\s|$)|\s-f(\s|$)|\s--force-with-lease(\s|$))"; Reason = 'Blocked force-push to preserve pushed Git history.' },
-    @{ Pattern = "${gitCmdPrefix}reset\s+--hard\b"; Reason = 'Blocked git reset --hard to prevent accidental data loss.' },
+    @{ Pattern = "${gitCmdPrefix}push\b$pushArgs(?:\s--force(?:-with-lease)?(?![\w-])|\s-[a-zA-Z]*f[a-zA-Z]*(?![\w-])|\s\+[^\s+])"; Reason = 'Blocked force-push to preserve pushed Git history.' },
+    @{ Pattern = "${gitCmdPrefix}reset\b[^\r\n;&|]*\s--hard\b"; Reason = 'Blocked git reset --hard to prevent accidental data loss.' },
     @{ Pattern = '\.keytab\b'; Reason = 'Blocked direct shell access to Kerberos keytab files.' },
-    @{ Pattern = '(?i)(Get-Content|type|cat|more|head|tail)\b[^\r\n]*(^|[\s"''\\/])\.env($|[\s"'']|\.(?!example($|[\s"''])))'; Reason = 'Blocked reading local .env secret files.' },
-    @{ Pattern = "${gitCmdPrefix}push\b[^\r\n]*\s--no-verify(\s|$)"; Reason = 'Blocked git push --no-verify; pre-push guard must run.' },
+    @{ Pattern = '(?i)^(?=[\s\S]*\.env)[\s\S]*?(?:(?<!-Path)(?<!-Item)(?:Get-Content|type(?!:)|cat|more)|(?-i:head|tail)|(?:^|(?<=[;&|({\r\n=]))\s*(?:head|tail))\b[^\r\n]*(?:^|[\s"''\\/,])\.env(?!\.example(?![\w.-]))(?![\w-])'; Reason = 'Blocked reading local .env secret files.' },
+    @{ Pattern = '(?im)(?:^|[;&|\r\n({=])\s*&?\s*(?:gc|sls|Select-String|Import-Csv)\b[^\r\n;|]*?[\s"''\\/,]' + $envFile; Subject = $pathCmd; Reason = 'Blocked reading local .env secret files.' },
+    @{ Pattern = '(?i)::ReadAll(?:Text|Lines|Bytes)\(\s*["''][^"''\r\n]*\.env(?!\.example(?![\w.-]))(?![\w-])'; Reason = 'Blocked reading local .env secret files.' },
+    @{ Pattern = '(?im)(?:^|[;&|\r\n({=])\s*&?\s*(?:rg|grep|findstr)\b[^\r\n;|&]*[\s"''\\/]' + $envFile + '["'']?\s*(?:$|[;|&>)])'; Reason = 'Blocked reading local .env secret files.' },
+    @{ Pattern = "${gitCmdPrefix}push\b$pushArgs\s--no-verify(?![\w-])"; Reason = 'Blocked git push --no-verify; pre-push guard must run.' },
+    @{ Pattern = "(?i)${gitStart}(?:\s+-\S+(?:\s+[^\s-]\S*)?)*?\s+-c\s*[`"']?core\.hooksPath="; Reason = 'Blocked changing core.hooksPath; ask the owner.' },
     @{ Pattern = "${gitCmdPrefix}config\b(?![^\S\r\n]+(?:--get(?:-all)?|get(?:[^\S\r\n]+--all)?)[^\S\r\n]+(?:core\.hooksPath|`"core\.hooksPath`"|'core\.hooksPath')[^\S\r\n]*(?=[;&|\r\n]|$))[^\r\n]*core\.hooksPath"; Reason = 'Blocked changing core.hooksPath; ask the owner.' },
     @{ Pattern = '(?m)(?:^|[;&|\r\n])\s*&?\s*(?:codex(?:\.exe)?\s+exec|claude(?:\.exe)?\s+(?:-p|--print))\b'; Reason = 'Blocked cross-agent CLI invocation: rotate agents via Git + handoff.ps1 Digest/Resume instead of nesting agent CLIs.' }
   )
 
   foreach ($rule in $blockedRules) {
-    if ($cmd -match $rule.Pattern) {
+    $subject = if ($rule.ContainsKey('Subject')) { $rule.Subject } else { $scanCmd }
+    if ($subject -match $rule.Pattern) {
       Write-GuardDecision $effProvider 'deny' $rule.Reason
     }
   }
@@ -459,7 +477,6 @@ if ($isSpawn) {
 }
 
 # 2. 0-token Graphify freshness check and concurrency-safe automatic AST rebuild before any Graphify query.
-$executablePattern = '(?:"(?:[^"\r\n]*[/\\])?{0}"|''(?:[^''\r\n]*[/\\])?{0}''|(?:[^\s"'';&|]*[/\\])?{0})'
 $graphifyExecutable = $executablePattern -f 'graphify(?:\.exe)?'
 $pythonExecutable = $executablePattern -f 'python(?:[0-9.]+)?(?:\.exe)?'
 $graphifyShellQuery = '(?:^|[;&|\r\n])\s*&?\s*(?:{0}|{1}\s+-m\s+graphify)\s+(?:query|path|explain)\b' -f $graphifyExecutable, $pythonExecutable
@@ -719,6 +736,14 @@ $isCodeRead = $false
 $isCodeGrep = $false
 $isNarrowRead = $false
 $readRel = ""
+if ($toolName -in @('read_file', 'Read', 'Grep') -and $null -ne $argsObj) {
+  foreach ($sProp in @('Path', 'file_path', 'path')) {
+    if ($argsObj.PSObject.Properties[$sProp] -and $null -ne $argsObj.$sProp -and
+        ((Unquote-ArgString $argsObj.$sProp) -replace '^.*[\\/]', '') -match '^\.env(?:\.(?!example$)[^/\\]+)?$') {
+      Write-GuardDecision $effProvider 'deny' 'Blocked reading local .env secret files.'
+    }
+  }
+}
 if ($toolName -in @('read_file', 'Read') -and $null -ne $argsObj) {
   foreach ($rProp in @('Path', 'file_path', 'path')) {
     if ($argsObj.PSObject.Properties[$rProp]) {
@@ -860,7 +885,7 @@ if ($editTargets.Count -gt 0 -or $isCodeRead -or $isCodeGrep) {
           $lastMcpServerCalled = $srv
           $entryHadMcp = $true
         }
-      } elseif ($tcName -in @('run_command', 'Bash', 'shell', 'exec_command') -and $null -ne $tcArgs) {
+      } elseif ($tcName -in @('run_command', 'Bash', 'PowerShell', 'shell', 'exec_command') -and $null -ne $tcArgs) {
         $runCmdTxt = ""
         foreach ($cp in @('CommandLine', 'command', 'cmd')) {
           if ($tcArgs.PSObject.Properties[$cp] -and $null -ne $tcArgs.$cp) {

@@ -99,6 +99,72 @@ try {
   Remove-Item -LiteralPath $temp.FullName -Force
 }
 
+# Claude Code on Windows runs most commands through its PowerShell tool, so the shell rules must cover it.
+if (-not ((Get-Content (Join-Path $root '.claude/settings.json') -Raw | ConvertFrom-Json).hooks.PreToolUse.matcher -match '(^|\|)PowerShell(\||$)')) {
+  throw 'The Claude PreToolUse matcher does not include PowerShell'
+}
+foreach ($case in @(
+    @('deny', 'git push --force origin main'),
+    @('deny', '& "C:\Program Files\Git\cmd\git.exe" push -f'),
+    @('deny', 'git reset --hard HEAD~1'),
+    @('deny', 'Get-Content .env'),
+    @('deny', 'gc .\.env'),
+    @('deny', 'Select-String -Path .env -Pattern x'),
+    @('deny', 'claude -p hi'),
+    @('deny', '$out = git push --force origin main 2>&1'),
+    @('deny', 'git push --force-with-lease=main origin main'),
+    @('deny', 'git push origin +main'),
+    @('deny', 'git reset HEAD~1 --hard'),
+    @('deny', 'git -c core.hooksPath=NUL push origin main'),
+    @('deny', '& "git" push -f'),
+    @('deny', 'Get-Content .env; Write-Output done'),
+    @('deny', '$v = (Get-Content .env)'),
+    @('allow', 'Test-Path -PathType Leaf .env'),
+    @('allow', 'git log --oneline HEAD -- .env'),
+    @('deny', 'git push origin main 2>&1 --force'),
+    @('deny', 'git push origin main 2>&1 --no-verify'),
+    @('deny', 'git push -o "a;b" --force'),
+    @('deny', 'HEAD -n 3 .env'),
+    @('deny', 'Tail .env'),
+    @('deny', 'cat .env.example.bak'),
+    @('allow', 'git push origin main 2>&1 | Out-String'),
+    @('deny', 'git push -o "x\"y" --force origin main'),
+    @('deny', 'git push -o "x\"y" --no-verify origin main'),
+    @('deny', 'Get-Content .env.example,.env'),
+    @('deny', 'gc .env.example,.env'),
+    @('deny', '$x = Head .env'),
+    @('allow', 'git push -o "note --force" origin main'),
+    @('allow', 'Get-Content README.md,CHANGELOG.md'),
+    @('deny', 'git push -fu origin main'),
+    @('deny', "git push origin main ```n  --force"),
+    @('deny', 'try { git reset --hard } catch { }'),
+    @('deny', 'rg KEY .env'),
+    @('deny', 'findstr KEY .env'),
+    @('allow', 'gh issue comment 56 --body "Done (git push --force)"'),
+    @('allow', 'gh issue comment 56 --body "git -c core.hooksPath=x push is blocked"'),
+    @('allow', 'Select-String -Path .gitignore -Pattern ''\.env'''),
+    @('allow', 'Select-String -Path deploy/x.yml -Pattern ''env_file: .env'''),
+    @('allow', 'grep -n ".env" .gitignore'),
+    @('allow', 'gh issue list --label type:qa --search .env'),
+    @('allow', 'git status'),
+    @('allow', 'Get-Content .env.example'),
+    @('allow', 'pwsh -File scripts/tooling/verify.ps1'))) {
+  $actual = Get-Decision $guard 'claude' @{ tool_name = 'PowerShell'; tool_input = @{ command = $case[1] }; skipVerifyStampCheck = $true }
+  if ($actual -ne $case[0]) { throw "PowerShell case: expected $($case[0]), got $actual for $($case[1])" }
+}
+
+# A slow pattern could outlast the hook timeout, so long inputs must stay fast.
+foreach ($long in ('git push origin main ' + ('>&' * 20000)), ('cat x ' + (' ' * 50000) + ' .env')) {
+  $watch = [Diagnostics.Stopwatch]::StartNew()
+  $null = Get-Decision $guard 'claude' @{ tool_name = 'PowerShell'; tool_input = @{ command = $long }; skipVerifyStampCheck = $true }
+  if ($watch.Elapsed.TotalSeconds -gt 10) { throw "guard took $([int]$watch.Elapsed.TotalSeconds)s on a long command" }
+}
+
+foreach ($tool in 'Read', 'Grep') {
+  $actual = Get-Decision $guard 'claude' @{ tool_name = $tool; tool_input = @{ file_path = 'E:/x/.env'; path = 'E:/x/.env' } }
+  if ($actual -ne 'deny') { throw "$tool of .env: expected deny, got $actual" }
+}
+
 # issue-check must round-trip Vietnamese text through a gh that writes raw UTF-8 bytes.
 if ($env:OS -eq 'Windows_NT') {
   $fake = Join-Path ([IO.Path]::GetTempPath()) ('pw-gh-' + [guid]::NewGuid().ToString('N'))

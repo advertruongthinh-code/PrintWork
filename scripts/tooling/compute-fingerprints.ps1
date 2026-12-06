@@ -707,7 +707,7 @@ function Get-PrintWorkParentMcpSurvey {
         $srv = ($Matches[1]).ToLowerInvariant()
         if ($srv -match '(?:^|_)graphify$') { $pendingG = $true }
         elseif ($srv -match '(?:^|_)serena$') { $pendingS = $true }
-      } elseif ($n -in @('run_command', 'Bash', 'shell', 'exec_command') -and $null -ne $a) {
+      } elseif ($n -in @('run_command', 'Bash', 'PowerShell', 'shell', 'exec_command') -and $null -ne $a) {
         foreach ($cp in @('CommandLine', 'command', 'cmd')) {
           if ($a.PSObject.Properties[$cp] -and $null -ne $a.$cp) {
             if (Test-PrintWorkGraphifyCliCommand ([string]$a.$cp)) { $pendingG = $true }

@@ -13,7 +13,7 @@
     ],
     "PreToolUse": [
       {
-        "matcher": "Bash|Read|Grep|Edit|Write|MultiEdit|Agent|Task|mcp__.*",
+        "matcher": "Bash|PowerShell|Read|Grep|Edit|Write|MultiEdit|Agent|Task|mcp__.*",
         "hooks": [
           {
             "type": "command",

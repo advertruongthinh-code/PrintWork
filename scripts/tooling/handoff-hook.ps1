@@ -271,7 +271,7 @@ if ($Event -eq 'Stop') {
         if ($tName -in @('edit_file', 'write_file', 'Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'apply_patch', 'ApplyPatch')) {
           $hasMutatingTool = $true; break
         }
-        if ($tName -in @('run_command', 'Bash', 'shell', 'exec_command')) {
+        if ($tName -in @('run_command', 'Bash', 'PowerShell', 'shell', 'exec_command')) {
           $cmdText = ''
           if ($null -ne $tc.Args) {
             foreach ($cp in @('CommandLine', 'command', 'cmd')) {
