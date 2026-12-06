@@ -119,6 +119,20 @@ namespace PrintWork.Deployer.Core.Tests
         }
 
         [Fact]
+        public void UpdateMaxSchemaVersion_UnlocksValidBackupRestore()
+        {
+            var vm = new DataViewModel(_ => Task.FromResult<IReadOnlyList<BackupEntry>>(Array.Empty<BackupEntry>()), _ => Task.CompletedTask, () => "DS923", 0, T1);
+            BackupEntry backup = Entry(T1, BackupReason.PreUpgrade);
+            RestorePlan blocked = vm.PlanRestore(backup);
+            Assert.True(blocked.IsBlocked);
+            Assert.Equal(RestoreBlockReason.SchemaTooNew, blocked.Blocks[0].Reason);
+
+            vm.UpdateMaxSchemaVersion(7);
+            RestorePlan allowed = vm.PlanRestore(backup);
+            Assert.False(allowed.IsBlocked);
+        }
+
+        [Fact]
         public async Task Plans_use_the_listed_backups_and_the_nas_name()
         {
             BackupEntry only = Entry(T1, BackupReason.Manual);

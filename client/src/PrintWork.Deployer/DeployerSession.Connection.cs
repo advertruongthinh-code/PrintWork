@@ -28,7 +28,6 @@ namespace PrintWork.Deployer
         private string? _currentEnvThreshold;
         private string? _connectedHome;
         private string? _connectedVolumeRoot;
-        private bool _tunnelTokenNeeded;
         private string _directoryRealm = string.Empty;
         private string? _directoryNetbios;
 
@@ -75,8 +74,6 @@ namespace PrintWork.Deployer
                 }
             }
 
-            bool tokenNeeded = await shell.ExistsAsync(layout.EnvFile, ct) &&
-                await shell.EnvHasValueAsync(layout.EnvFile, "CLOUDFLARE_TUNNEL_TOKEN", ct);
             string baseDn = string.Join(",", DirectoryDnParts(groupDn)
                 .Where(part => part.StartsWith("DC=", StringComparison.OrdinalIgnoreCase)));
             string domain = string.Join(".", baseDn.Split(',').Where(part => part.Length > 3).Select(part => part.Substring(3)));
@@ -122,7 +119,6 @@ namespace PrintWork.Deployer
             _installedVersion = version ?? cfgVersion;
             _currentManifestThreshold = publishedThreshold;
             _currentEnvThreshold = Get("MIN_SUPPORTED_VERSION");
-            _tunnelTokenNeeded = tokenNeeded;
             _mode = mode;
             Roles.SetMatrixConfirmed(HighRiskEnabled && mode.Mode == DeployMode.Upgrade &&
                 await MatrixStore(ssh, layout).IsConfirmedAsync(PermissionStandard.Default, ct));
@@ -206,7 +202,9 @@ namespace PrintWork.Deployer
                 const string owner = "{{.Id}}|{{index .Config.Labels \"com.docker.compose.project.working_dir\"}}";
                 var inspect = new RemoteCommand(_caps.DockerPath, new[] { "inspect", "--type", "container", "--format", owner, name }, elevate: _caps.ElevateDocker);
                 string[] identity = (await RunTextAsync(ssh, inspect, ct)).Trim().Split('|');
-                if (identity.Length != 2 || identity[1] != layout.Home ||
+                string expectedHome = layout.Home.TrimEnd('/');
+                if (identity.Length != 2 ||
+                    (identity[1] != expectedHome && identity[1] != expectedHome + "/deploy") ||
                     !System.Text.RegularExpressions.Regex.IsMatch(identity[0], @"\A[0-9a-f]{64}\z"))
                 {
                     throw new DeployerException(DeployerErrorCode.ConfigInvalid, "an existing container belongs to a different Compose project");

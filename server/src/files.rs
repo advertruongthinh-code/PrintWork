@@ -68,6 +68,11 @@ pub trait FileBackend: Send + Sync {
 
     fn exists_on_sanxuat(&self, sanxuat_rel: &str) -> bool;
 
+    fn cleanup_empty_dated_dirs<'a>(
+        &'a self,
+        before_date_vn: &'a str,
+    ) -> Pin<Box<dyn Future<Output = Result<usize, AppError>> + Send + 'a>>;
+
     fn cleanup_stale_tmp_files(&self, max_age: Duration) -> Result<usize, AppError>;
 }
 
@@ -286,6 +291,24 @@ impl FileBackend for SmbFicloneBackend {
             .unwrap_or(false)
     }
 
+    fn cleanup_empty_dated_dirs<'a>(
+        &'a self,
+        before_date_vn: &'a str,
+    ) -> Pin<Box<dyn Future<Output = Result<usize, AppError>> + Send + 'a>> {
+        Box::pin(async move {
+            let empty_dirs = collect_empty_printwork_dated_dirs(&self.sanxuat_dir, before_date_vn)?;
+            let mut removed = 0;
+            for dir_name in empty_dirs {
+                let smb_rel = validate_smb_quoted_path(&dir_name)?;
+                let cmd = format!("rmdir \"{smb_rel}\"");
+                if self.run_smbclient("SanXuat", &cmd).await.is_ok() {
+                    removed += 1;
+                }
+            }
+            Ok(removed)
+        })
+    }
+
     fn cleanup_stale_tmp_files(&self, max_age: Duration) -> Result<usize, AppError> {
         cleanup_stale_pw_tmp_in_dir(&self.sanxuat_dir, max_age)
     }
@@ -400,6 +423,23 @@ impl FileBackend for LocalTestFileBackend {
         safe_join(&self.sanxuat_dir, sanxuat_rel)
             .map(|p| p.is_file())
             .unwrap_or(false)
+    }
+
+    fn cleanup_empty_dated_dirs<'a>(
+        &'a self,
+        before_date_vn: &'a str,
+    ) -> Pin<Box<dyn Future<Output = Result<usize, AppError>> + Send + 'a>> {
+        Box::pin(async move {
+            let empty_dirs = collect_empty_printwork_dated_dirs(&self.sanxuat_dir, before_date_vn)?;
+            let mut removed = 0;
+            for dir_name in empty_dirs {
+                let dir = safe_join(&self.sanxuat_dir, &dir_name)?;
+                if fs::remove_dir(&dir).is_ok() {
+                    removed += 1;
+                }
+            }
+            Ok(removed)
+        })
     }
 
     fn cleanup_stale_tmp_files(&self, max_age: Duration) -> Result<usize, AppError> {
@@ -779,7 +819,44 @@ pub async fn run_retention_recycle_pass(db: &Db, files: &FileService) -> Result<
             recycled += 1;
         }
     }
+    let today_vn = crate::domain::vn_date_from_epoch_secs(now_ms().div_euclid(1000))?;
+    let _guard = files.transfer_lock.lock().await;
+    let _ = files.backend.cleanup_empty_dated_dirs(&today_vn).await?;
     Ok(recycled)
+}
+
+fn collect_empty_printwork_dated_dirs(
+    sanxuat_dir: &Path,
+    before_date_vn: &str,
+) -> Result<Vec<String>, AppError> {
+    let Ok(entries) = fs::read_dir(sanxuat_dir) else {
+        return Ok(Vec::new());
+    };
+    let mut dirs = Vec::new();
+    for entry in entries.flatten() {
+        let name_os = entry.file_name();
+        let Some(name) = name_os.to_str() else {
+            continue;
+        };
+        if !is_valid_yyyy_mm_dd(name) || name >= before_date_vn {
+            continue;
+        }
+        let path = entry.path();
+        let Ok(meta) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if !meta.is_dir() || meta.file_type().is_symlink() {
+            continue;
+        }
+        let Ok(mut inner) = fs::read_dir(&path) else {
+            continue;
+        };
+        if inner.next().is_none() {
+            dirs.push(name.to_string());
+        }
+    }
+    dirs.sort();
+    Ok(dirs)
 }
 
 pub fn is_printwork_dated_path(rel: &str) -> bool {
@@ -1033,5 +1110,31 @@ mod tests {
         ));
         assert!(!is_printwork_dated_path("2026/1.11.2026/banner.tif"));
         assert!(!is_printwork_dated_path("2026-11-22/manual_name.tif"));
+    }
+
+    #[tokio::test]
+    async fn empty_dated_dir_cleanup_protects_recycle_manual_and_nonempty_dirs() {
+        let Ok(root) = tempfile::tempdir() else {
+            panic!("tempdir failed");
+        };
+        let dz = root.path().join("XuatFile");
+        let sx = root.path().join("SanXuat");
+        assert!(std::fs::create_dir_all(&dz).is_ok());
+        assert!(std::fs::create_dir_all(sx.join("2026-11-01")).is_ok());
+        assert!(std::fs::create_dir_all(sx.join("2026-11-02")).is_ok());
+        assert!(std::fs::create_dir_all(sx.join("2026-12-06")).is_ok());
+        assert!(std::fs::create_dir_all(sx.join("ManualFolder")).is_ok());
+        assert!(std::fs::create_dir_all(sx.join("#recycle/2026-11-01")).is_ok());
+        assert!(std::fs::write(sx.join("2026-11-02/keep.tif"), b"keep").is_ok());
+        assert!(std::fs::write(sx.join("#recycle/2026-11-01/old.tif"), b"old").is_ok());
+
+        let backend = LocalTestFileBackend::new(dz, sx.clone());
+        let removed = backend.cleanup_empty_dated_dirs("2026-12-06").await;
+        assert_eq!(removed.ok(), Some(1));
+        assert!(!sx.join("2026-11-01").exists());
+        assert!(sx.join("2026-11-02/keep.tif").is_file());
+        assert!(sx.join("2026-12-06").is_dir());
+        assert!(sx.join("ManualFolder").is_dir());
+        assert!(sx.join("#recycle/2026-11-01/old.tif").is_file());
     }
 }

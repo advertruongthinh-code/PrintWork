@@ -410,7 +410,7 @@ if ($issueCreate.Success -and $issueTail -cnotmatch '\s(?:--help|-h)(?:\s|$)') {
     $required += 'T\u1ec7p s\u1ebd s\u1eeda', 'R\u1ee7i ro', 'C\u00e1ch ho\u00e0n t\u00e1c', 'C\u00e1ch ki\u1ec3m'
   }
   $missing = @($required | Where-Object { $issueBody -notmatch ('(?m)^#{2,3} ' + $_) } | ForEach-Object { "'## $([regex]::Unescape($_))'" })
-  foreach ($milestone in @('\u0110\u00e3 r\u00f5 y\u00eau c\u1ea7u', '\u0110\u00e3 l\u00e0m xong', '\u0110\u00e3 ki\u1ec3m v\u00e0 review', '\u0110\u00e3 l\u00ean main', 'B\u1ea1n nghi\u1ec7m thu')) {
+  foreach ($milestone in @('\u0110\u00e3 r\u00f5 y\u00eau c\u1ea7u', '\u0110\u00e3 l\u00e0m xong', '\u0110\u00e3 ki\u1ec3m v\u00e0 review', '\u0110\u00e3 l\u00ean main', 'Owner nghi\u1ec7m thu')) {
     if ($issueBody -notmatch ('(?m)^\s*- \[[ xX]\] ' + $milestone)) { $missing += "'- [ ] $([regex]::Unescape($milestone))'" }
   }
   if ($missing.Count) {

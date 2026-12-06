@@ -67,6 +67,7 @@ namespace PrintWork.Deployer
                 {
                     throw new DeployerException(DeployerErrorCode.RestoreBlocked, "no signed schema limit for the installed image");
                 }
+                Data.UpdateMaxSchemaVersion(maxSchema);
 
                 BackupEntry entry = (await ListBackupsAsync(token)).SingleOrDefault(item => item.Name == selected.Name) ??
                     throw new DeployerException(DeployerErrorCode.BackupInvalid, "the selected backup changed");

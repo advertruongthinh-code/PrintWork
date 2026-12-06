@@ -1,4 +1,5 @@
 using System;
+using System.ComponentModel;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
@@ -16,6 +17,7 @@ namespace PrintWork.Desktop.Views
     {
         private readonly LoginViewModel _vm;
         private readonly App _app;
+        private bool _syncingServerCombo;
 
         public LoginWindow(LoginViewModel vm, App app)
         {
@@ -24,6 +26,8 @@ namespace PrintWork.Desktop.Views
             _app = app;
             ServerRouteCombo.AddHandler(TextBoxBase.TextChangedEvent, new TextChangedEventHandler(OnServerRouteTextChanged));
             DataContext = vm;
+            _vm.PropertyChanged += OnViewModelPropertyChanged;
+            SyncServerRouteCombo();
 
             bool autoSupported = ThemePolicy.IsAutoThemeSupported(Environment.OSVersion.Version);
             ThemeAutoBtn.Visibility = autoSupported ? Visibility.Visible : Visibility.Collapsed;
@@ -54,8 +58,45 @@ namespace PrintWork.Desktop.Views
 
         private void OnWindowClosed(object? sender, EventArgs e)
         {
+            _vm.PropertyChanged -= OnViewModelPropertyChanged;
             ThemeManager.ThemeChanged -= OnThemeChanged;
             Closed -= OnWindowClosed;
+        }
+
+        private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
+        {
+            if (e.PropertyName is nameof(LoginViewModel.EndpointChoices)
+                or nameof(LoginViewModel.SelectedEndpointId)
+                or nameof(LoginViewModel.SelectedEndpointLabel))
+            {
+                if (!Dispatcher.CheckAccess())
+                {
+                    _ = Dispatcher.BeginInvoke(new Action(SyncServerRouteCombo));
+                    return;
+                }
+                SyncServerRouteCombo();
+            }
+        }
+
+        private void SyncServerRouteCombo()
+        {
+            _syncingServerCombo = true;
+            try
+            {
+                if (!string.IsNullOrEmpty(_vm.SelectedEndpointId))
+                {
+                    ServerRouteCombo.SelectedValue = _vm.SelectedEndpointId;
+                }
+                string label = _vm.SelectedEndpointLabel;
+                if (!string.Equals(ServerRouteCombo.Text, label, StringComparison.Ordinal))
+                {
+                    ServerRouteCombo.Text = label;
+                }
+            }
+            finally
+            {
+                _syncingServerCombo = false;
+            }
         }
 
         private void OnThemePillClick(object sender, RoutedEventArgs e)
@@ -82,6 +123,10 @@ namespace PrintWork.Desktop.Views
 
         private void OnServerRouteTextChanged(object sender, TextChangedEventArgs e)
         {
+            if (_syncingServerCombo)
+            {
+                return;
+            }
             if (e.OriginalSource is TextBox editor)
             {
                 _vm.UpdateServerInput(editor.Text);
