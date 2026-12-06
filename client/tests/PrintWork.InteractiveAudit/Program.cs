@@ -304,17 +304,18 @@ namespace InteractiveAudit
                 AssertTrue(board.SelectedCards.Count == 2 && vm.Detail.OrderId == 101,
                     "Selecting two Ready cards stages the batch without opening the second order");
                 var selectedItem = (ListBoxItem)groupedReady.ItemContainerGenerator.ContainerFromItem(second);
+                string dragDiag = "modifiers=" + Keyboard.Modifiers + " loaded=" + selectedItem.IsLoaded + " sel=" + board.SelectedCards.Count;
                 var mouseDown = new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left)
                     { RoutedEvent = Mouse.PreviewMouseDownEvent };
                 selectedItem.RaiseEvent(mouseDown);
                 AssertTrue(mouseDown.Handled && board.SelectedCards.Count == 2,
-                    "Pressing a selected card preserves both cards for a batch drag");
+                    "Pressing a selected card preserves both cards for a batch drag [" + dragDiag + " handled=" + mouseDown.Handled + " now=" + board.SelectedCards.Count + "]");
                 var mouseUp = new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left)
                     { RoutedEvent = Mouse.PreviewMouseUpEvent };
                 selectedItem.RaiseEvent(mouseUp);
                 WaitMsWithPump(180);
                 AssertTrue(board.SelectedCards.Count == 1 && vm.Detail.OrderId == 103,
-                    "A click without a drag reduces the selection to the clicked card");
+                    "A click without a drag reduces the selection to the clicked card [" + dragDiag + " now=" + board.SelectedCards.Count + " detail=" + vm.Detail.OrderId + "]");
                 groupedReady.SelectedItem = first;
                 WaitMsWithPump(180);
                 groupedReady.SelectedItems.Add(second);
@@ -584,13 +585,25 @@ namespace InteractiveAudit
             AssertTrue(ready.Length == 2, "Workshop batch fixture has two Ready cards");
             if (ready.Length == 2 && wsActionBar is not null)
             {
+                int seenBeforeFirst = handler.SeenRequests;
                 readyLane.SelectedItems.Add(ready[0]);
                 PumpUi();
+                // Opening the first card marks it seen over async HTTP; wait for that call so it cannot land after the baseline.
+                DateTime seenDeadline = DateTime.UtcNow.AddSeconds(5);
+                while (handler.SeenRequests == seenBeforeFirst && DateTime.UtcNow < seenDeadline)
+                {
+                    WaitMsWithPump(30);
+                }
+
+                AssertTrue(handler.SeenRequests > seenBeforeFirst, "Opening a single Ready card marks it seen");
+                WaitMsWithPump(150);
                 int seenAfterFirst = handler.SeenRequests;
                 readyLane.SelectedItems.Add(ready[1]);
                 PumpUi();
+                // A wrongly marked second card would send its seen call asynchronously; give it time to arrive.
+                WaitMsWithPump(300);
                 AssertTrue(wsVm.StagedCount == 2 && wsActionBar.Visibility == Visibility.Visible &&
-                    handler.SeenRequests == seenAfterFirst, "A second Ready card enables batch completion without marking the staged order seen");
+                    handler.SeenRequests == seenAfterFirst, "A second Ready card enables batch completion without marking the staged order seen [staged=" + wsVm.StagedCount + " seen=" + handler.SeenRequests + " baseline=" + seenAfterFirst + "]");
                 InvokeButton(FindVisualChildren<Button>(wsActionBar).First());
                 PumpUi();
                 var workshopConfirm = FindVisualChildByName<InlineConfirmBar>(wsWin, "KanbanConfirmBar")!;
