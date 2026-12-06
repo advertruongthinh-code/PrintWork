@@ -267,32 +267,46 @@ if ($toolName -in @('', 'Bash', 'PowerShell', 'run_command', 'exec_command', 'sh
   $gitStart = '(?m)(?:^|[;&|\r\n{]|\$[\w:.]+\s*=|[$@]\()\s*&?\s*' + ($executablePattern -f 'git(?:\.exe)?')
   $gitCmdPrefix = $gitStart + '(?:\s+(?:-[Cc]\s+(?:"[^"]+"|''[^'']+''|\S+)|--[a-z0-9-]+(?:=\S+)?|-[a-zA-Z]))*\s+'
   # Match the command as written and also with line continuations joined.
-  $scanCmd = $cmd + "`n" + ($cmd -replace '[`\\][ \t]*\r?\n[ \t]*', ' ')
+  $scanCmd = $cmd + "`n" + ($cmd -replace '[`\\][ \t]*\r?\n[ \t]*', ' ' -replace '(?<=[\w-])["''](?=[\w-])', '')
   # A search pattern such as -Pattern '.env' is text to find, not a file to read.
   $pathCmd = $scanCmd -replace '(?i)-Pattern\s+(?:''[^'']*''|"[^"]*"|\S+)', ''
   $envFile = '(?<![\s"''^]\\)\.env(?!\.example(?![\w.-]))(?![\w-])'
 
   # Push arguments up to the next command separator; redirects and quoted separators do not end them.
   # A quote without a partner on the line is plain text, and each ">" can be read only one way (no backtracking blowup).
-  $pushArgs = '(?:[^\r\n;&|"''>]|"[^"\r\n]*"|''[^''\r\n]*''|"(?![^"\r\n]*")|''(?![^''\r\n]*'')|>(?!&)|>&|&>)*'
+  # Quoted text with an escape or comment character may not be the pair it looks like, so it is read as plain text.
+  $pushArgs = '(?:[^\r\n;&|"''>]|(?<![\\`])"[^"\r\n\\`#]*"|(?<![\\`])''[^''\r\n\\`#]*''|>(?!&)|>&|&>)*(?:(?:(?<=[\\`])["'']|"(?![^"\r\n\\`#]*")|''(?![^''\r\n\\`#]*''))[^\r\n]*)?'
 
   $blockedRules = @(
-    @{ Pattern = "${gitCmdPrefix}push\b$pushArgs(?:\s--force(?:-with-lease)?(?![\w-])|\s-[a-zA-Z]*f[a-zA-Z]*(?![\w-])|\s\+[^\s+])"; Reason = 'Blocked force-push to preserve pushed Git history.' },
-    @{ Pattern = "${gitCmdPrefix}reset\b[^\r\n;&|]*\s--hard\b"; Reason = 'Blocked git reset --hard to prevent accidental data loss.' },
+    @{ Pattern = "${gitCmdPrefix}push\b$pushArgs(?:\s[`"']?--force(?:-with-lease)?(?![\w-])|\s[`"']?(?-i:-[a-zA-Z0-9]*f[a-zA-Z0-9]*)(?![\w-])|\s[`"']?\+[^\s+])"; Reason = 'Blocked force-push to preserve pushed Git history.' },
+    @{ Pattern = "${gitCmdPrefix}reset\b[^\r\n;&|]*\s[`"']?--hard\b"; Reason = 'Blocked git reset --hard to prevent accidental data loss.' },
     @{ Pattern = '\.keytab\b'; Reason = 'Blocked direct shell access to Kerberos keytab files.' },
-    @{ Pattern = '(?i)^(?=[\s\S]*\.env)[\s\S]*?(?:(?<!-Path)(?<!-Item)(?:Get-Content|type(?!:)|cat|more)|(?-i:head|tail)|(?:^|(?<=[;&|({\r\n=]))\s*(?:head|tail))\b[^\r\n]*(?:^|[\s"''\\/,])\.env(?!\.example(?![\w.-]))(?![\w-])'; Reason = 'Blocked reading local .env secret files.' },
+    @{ Pattern = '(?i)^(?=[\s\S]*\.env)[\s\S]*?(?:(?:(?<!-Path)(?<!-Item)(?:Get-Content|type(?!:)|cat|more)|(?-i:head|tail))\b|(?:^|(?<=[;&|({\r\n=]))\s*&?\s*' + ($executablePattern -f '(?:head|tail)(?:\.exe)?') + '(?![\w-]))[^\r\n]*(?:^|[\s"''\\/,])\.env(?!\.example(?![\w.-]))(?![\w-])'; Reason = 'Blocked reading local .env secret files.' },
     @{ Pattern = '(?im)(?:^|[;&|\r\n({=])\s*&?\s*(?:gc|sls|Select-String|Import-Csv)\b[^\r\n;|]*?[\s"''\\/,]' + $envFile; Subject = $pathCmd; Reason = 'Blocked reading local .env secret files.' },
     @{ Pattern = '(?i)::ReadAll(?:Text|Lines|Bytes)\(\s*["''][^"''\r\n]*\.env(?!\.example(?![\w.-]))(?![\w-])'; Reason = 'Blocked reading local .env secret files.' },
     @{ Pattern = '(?im)(?:^|[;&|\r\n({=])\s*&?\s*(?:rg|grep|findstr)\b[^\r\n;|&]*[\s"''\\/]' + $envFile + '["'']?\s*(?:$|[;|&>)])'; Reason = 'Blocked reading local .env secret files.' },
-    @{ Pattern = "${gitCmdPrefix}push\b$pushArgs\s--no-verify(?![\w-])"; Reason = 'Blocked git push --no-verify; pre-push guard must run.' },
+    @{ Pattern = "${gitCmdPrefix}push\b$pushArgs\s[`"']?--no-verify(?![\w-])"; Reason = 'Blocked git push --no-verify; pre-push guard must run.' },
     @{ Pattern = "(?i)${gitStart}(?:\s+-\S+(?:\s+[^\s-]\S*)?)*?\s+-c\s*[`"']?core\.hooksPath="; Reason = 'Blocked changing core.hooksPath; ask the owner.' },
     @{ Pattern = "${gitCmdPrefix}config\b(?![^\S\r\n]+(?:--get(?:-all)?|get(?:[^\S\r\n]+--all)?)[^\S\r\n]+(?:core\.hooksPath|`"core\.hooksPath`"|'core\.hooksPath')[^\S\r\n]*(?=[;&|\r\n]|$))[^\r\n]*core\.hooksPath"; Reason = 'Blocked changing core.hooksPath; ask the owner.' },
     @{ Pattern = '(?m)(?:^|[;&|\r\n])\s*&?\s*(?:codex(?:\.exe)?\s+exec|claude(?:\.exe)?\s+(?:-p|--print))\b'; OwnerApproval = $true; Reason = $(if ($effProvider -eq 'claude') { "Blocked cross-agent CLI invocation: name the exact command in chat and ask the owner; run it only after the owner's newest message has '$ownerCliPhrase' on its own line." } else { 'Blocked cross-agent CLI invocation: rotate agents via Git + handoff.ps1 Digest/Resume instead of nesting agent CLIs.' }) }
   )
 
+  # A hook that runs past its timeout does not block, so all rules share one time budget and running out denies.
+  $budget = [TimeSpan]::FromSeconds(5)
+  $clock = [Diagnostics.Stopwatch]::StartNew()
   foreach ($rule in $blockedRules) {
     $subject = if ($rule.ContainsKey('Subject')) { $rule.Subject } else { $scanCmd }
-    if ($subject -match $rule.Pattern) {
+    $left = $budget - $clock.Elapsed
+    $hit = $false
+    $late = $left -le [TimeSpan]::Zero
+    if (-not $late) {
+      try { $hit = [regex]::IsMatch($subject, $rule.Pattern, [Text.RegularExpressions.RegexOptions]::IgnoreCase, $left) }
+      catch [Text.RegularExpressions.RegexMatchTimeoutException] { $late = $true }
+    }
+    if ($late) {
+      Write-GuardDecision $effProvider 'deny' 'Blocked shell command: too long to check safely; split it or move the text into a file.'
+    }
+    if ($hit) {
       if ($rule.ContainsKey('OwnerApproval') -and $effProvider -eq 'claude' -and (Test-OwnerApproved $payload $ownerCliPhrase)) { continue }
       Write-GuardDecision $effProvider 'deny' $rule.Reason
     }

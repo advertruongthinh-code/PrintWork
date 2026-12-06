@@ -164,6 +164,28 @@ foreach ($case in @(
     @('deny', '$x = Head .env'),
     @('allow', 'git push -o "note --force" origin main'),
     @('allow', 'Get-Content README.md,CHANGELOG.md'),
+    @('deny', 'git push -o "a\"b" --force origin "main"'),
+    @('deny', 'git push -o "a`"b" --force origin "main"'),
+    @('deny', 'git push -o "a\"b" --no-verify origin "main"'),
+    @('deny', 'git push <#"#> --force <#"#> origin main'),
+    @('deny', 'git push "--force" origin main'),
+    @('deny', 'git push origin "+main"'),
+    @('deny', 'git push origin +"main"'),
+    @('deny', 'git reset "--hard" HEAD~1'),
+    @('deny', '& ''HEAD'' .env'),
+    @('deny', '& "C:\Program Files\Git\usr\bin\Head.exe" .env'),
+    @('deny', 'git push origin "HEAD:refs/heads/x#1" --force "main"'),
+    @('deny', 'git push -o ''a\b'' --force origin ''main'''),
+    @('deny', 'git push -o "a#b" --no-verify origin "main"'),
+    @('deny', 'git push -o \"x --force "main"'),
+    @('deny', 'git push -o `"x --force "main"'),
+    @('deny', 'git push --fo"rce" origin main'),
+    @('deny', 'git reset --ha"rd" HEAD~1'),
+    @('allow', 'git push origin "my-branch"'),
+    @('allow', 'git push origin "release#2" 2>&1 | Select-Object -First 5'),
+    @('allow', 'git push origin "fix#60"; Get-ChildItem -Filter *.log'),
+    @('deny', 'git push -4f origin main'),
+    @('deny', 'git push -f4 origin main'),
     @('deny', 'git push -fu origin main'),
     @('deny', "git push origin main ```n  --force"),
     @('deny', 'try { git reset --hard } catch { }'),
@@ -182,11 +204,18 @@ foreach ($case in @(
   if ($actual -ne $case[0]) { throw "PowerShell case: expected $($case[0]), got $actual for $($case[1])" }
 }
 
-# A slow pattern could outlast the hook timeout, so long inputs must stay fast.
+# A hook that runs past its timeout does not block, so padded commands must be denied quickly, not scanned forever.
 foreach ($long in ('git push origin main ' + ('>&' * 20000)), ('cat x ' + (' ' * 50000) + ' .env')) {
   $watch = [Diagnostics.Stopwatch]::StartNew()
   $null = Get-Decision $guard 'claude' @{ tool_name = 'PowerShell'; tool_input = @{ command = $long }; skipVerifyStampCheck = $true }
   if ($watch.Elapsed.TotalSeconds -gt 10) { throw "guard took $([int]$watch.Elapsed.TotalSeconds)s on a long command" }
+}
+foreach ($long in (('{git push }' * 8000) + '; git push --force origin main'), (('cat ' * 8000) + ('.envx ' * 4000) + '; Get-Content .env'), ('git' + (' -c' * 40) + ' status')) {
+  $watch = [Diagnostics.Stopwatch]::StartNew()
+  $actual = Get-Decision $guard 'claude' @{ tool_name = 'PowerShell'; tool_input = @{ command = $long }; skipVerifyStampCheck = $true }
+  if ($actual -ne 'deny' -or $watch.Elapsed.TotalSeconds -gt 15) {
+    throw "padded command: expected a quick deny, got $actual after $([int]$watch.Elapsed.TotalSeconds)s"
+  }
 }
 
 foreach ($tool in 'Read', 'Grep') {
