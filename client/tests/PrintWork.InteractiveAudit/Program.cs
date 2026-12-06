@@ -786,8 +786,10 @@ namespace InteractiveAudit
             _currentScope = "Flow1.Login";
             ThemeManager.ApplyTheme(ThemeMode.Light);
             var catalogue = TrustedEndpointCatalog.Parse(
-                "{\"catalog_version\":1,\"endpoints\":[{\"id\":\"office\",\"label\":\"LAN Van phong\"," +
-                "\"origin\":\"https://nas.local:8443\",\"expected_dns_name\":\"nas.local\"," +
+                "{\"catalog_version\":1,\"endpoints\":[" +
+                "{\"id\":\"office\",\"label\":\"LAN Van phong\",\"origin\":\"https://nas.local:8443\",\"expected_dns_name\":\"nas.local\"," +
+                "\"expected_deployment_id\":\"" + LoginFixtureDeploymentId + "\",\"pins\":[]}," +
+                "{\"id\":\"workshop\",\"label\":\"LAN Xuong\",\"origin\":\"https://workshop.local:8443\",\"expected_dns_name\":\"workshop.local\"," +
                 "\"expected_deployment_id\":\"" + LoginFixtureDeploymentId + "\",\"pins\":[]}]}");
             using var loginHandler = new AuditHttpHandler();
             using var loginApi = new ApiClient(store, "1.0.0-rc.1", loginHandler, catalogue);
@@ -845,6 +847,33 @@ namespace InteractiveAudit
                 routeCombo.Text = "https://unconfigured.example";
                 PumpUi();
                 AssertTrue(!loginVm.CanSubmit, "Editing to an unconfigured address disables login");
+                WaitWithPump(loginVm.DiscoverRoutesAsync());
+                PumpUi();
+                AssertTrue(!string.IsNullOrEmpty(loginVm.SelectedEndpointLabel) &&
+                    routeCombo.Text == loginVm.SelectedEndpointLabel &&
+                    loginVm.CanSubmit,
+                    "DiscoverRoutesAsync with an open LoginWindow restores the selected route label and re-enables login");
+                routeCombo.Text = "https://unconfigured.example";
+                PumpUi();
+                AssertTrue(!loginVm.CanSubmit, "Editing before switching route disables login");
+                string alternateId = loginVm.SelectedEndpointId == "office" ? "workshop" : "office";
+                routeCombo.SelectedValue = alternateId;
+                PumpUi();
+                AssertTrue(loginVm.SelectedEndpointId == alternateId &&
+                    routeCombo.Text == loginVm.SelectedEndpointLabel &&
+                    loginVm.CanSubmit,
+                    "Selecting another route from ServerRouteCombo clears stale manual input and enables login");
+                routeCombo.Text = "https://unconfigured.example";
+                PumpUi();
+                AssertTrue(!loginVm.CanSubmit, "Editing before ReloadConnectionConfig disables login");
+                loginVm.ReloadConnectionConfig();
+                PumpUi();
+                AssertTrue(routeCombo.Text == loginVm.SelectedEndpointLabel &&
+                    loginVm.CanSubmit,
+                    "ReloadConnectionConfig with an open LoginWindow restores route text and enables login");
+                routeCombo.Text = "https://unconfigured.example";
+                PumpUi();
+                AssertTrue(!loginVm.CanSubmit, "Re-editing to an unconfigured address disables login");
                 routeCombo.Text = "nas.local";
                 PumpUi();
                 AssertTrue(loginVm.CanSubmit, "Typing the verified configured host enables login");
@@ -866,7 +895,7 @@ namespace InteractiveAudit
 
             Button? loginBtn = FindVisualChildren<Button>(win)
                 .FirstOrDefault(b => (b.Content as string) == loc.Get(LocalizationKeys.LoginSubmit) || b.IsDefault);
-            AssertTrue(loginBtn is not null, "Login submit button found");
+            AssertTrue(loginBtn is not null && loginBtn.IsEnabled, "Login submit button found and enabled");
             if (loginBtn is not null)
             {
                 InvokeButton(loginBtn);

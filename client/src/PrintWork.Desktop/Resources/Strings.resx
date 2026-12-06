@@ -569,6 +569,8 @@
   <data name="Login_VerifyServerTitle" xml:space="preserve"><value>Xác nhận máy chủ</value></data>
   <data name="Login_PublicRootRequired" xml:space="preserve"><value>Windows chưa xác minh được chứng chỉ máy chủ. Liên hệ IT để kiểm tra chứng chỉ và CA gốc.</value></data>
   <data name="Login_VerifyServerRequired" xml:space="preserve"><value>Cần xác nhận máy chủ trước khi đăng nhập.</value></data>
+  <data name="Login_ServerFoundPendingConfirm" xml:space="preserve"><value>Tìm thấy máy chủ (chờ xác nhận)</value></data>
+  <data name="Login_ServerFoundPendingPrompt" xml:space="preserve"><value>Đã tìm thấy máy chủ. Bấm Đăng nhập để xác nhận máy chủ lần đầu.</value></data>
   <data name="Login_LanCertificateConfirmFormat" xml:space="preserve"><value>Máy chủ {0} trình chứng chỉ LAN có SHA-256 {1}. Chỉ xác nhận khi quản trị viên đã đối chiếu đúng dấu vân tay này.</value></data>
   <data name="Login_DeploymentConfirmFormat" xml:space="preserve"><value>Địa chỉ {0} báo mã triển khai {1}. Chỉ xác nhận khi quản trị viên đã đối chiếu đúng địa chỉ và mã triển khai này.</value></data>
   <data name="Route_TransportLan" xml:space="preserve"><value>Mạng nội bộ</value></data>

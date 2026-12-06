@@ -140,7 +140,13 @@ namespace PrintWork.Core.ViewModels
             }
         }
 
-        public string ActiveTransportBadgeText => _loc.Get(LocalizationKeys.RouteTransportKey(_apiClient.Routes.ActiveTransportKind));
+        public string ActiveTransportBadgeText =>
+            _apiClient.Routes.ActiveTransportKind == ActiveTransportKind.Offline && NeedsRouteConfirmation(SelectedEndpointId)
+                ? _loc.Get(LocalizationKeys.LoginServerFoundPendingConfirm)
+                : _loc.Get(LocalizationKeys.RouteTransportKey(_apiClient.Routes.ActiveTransportKind));
+
+        public string SelectedEndpointLabel =>
+            _endpointChoices.FirstOrDefault(choice => choice.Id == SelectedEndpointId)?.Label ?? string.Empty;
 
         private TrustedEndpoint? SelectedRoute => FindRoute(SelectedEndpointId);
 
@@ -150,6 +156,12 @@ namespace PrintWork.Core.ViewModels
         private EndpointProbeResult? FindDeploymentOffer(string endpointId) => _apiClient.Routes.State.Probes.FirstOrDefault(
             probe => probe.Endpoint.Id == endpointId && probe.Endpoint.ExpectedDeploymentId == Guid.Empty &&
             probe.ObservedDeploymentId is Guid deployment && TrustedEndpointCatalog.IsVersion4(deployment));
+
+        private bool NeedsRouteConfirmation(string endpointId) =>
+            !string.IsNullOrEmpty(endpointId) && (
+                FindDeploymentOffer(endpointId) is not null ||
+                (FindRoute(endpointId) is { } route && _apiClient.GetPendingLanCertificate(route) is not null));
+
         public bool CanDiscoverRoutes => !IsDiscoveringRoutes && _endpointChoices.Count > 0;
 
         public IReadOnlyList<LoginEndpointChoice> EndpointChoices => _endpointChoices;
@@ -159,9 +171,19 @@ namespace PrintWork.Core.ViewModels
             get => _selectedEndpointId;
             set
             {
-                if (!string.IsNullOrWhiteSpace(value) && SetProperty(ref _selectedEndpointId, value))
+                if (!string.IsNullOrWhiteSpace(value))
                 {
-                    OnPropertyChanged(nameof(CanSubmit));
+                    bool changed = SetProperty(ref _selectedEndpointId, value);
+                    bool clearedInput = SetProperty(ref _serverInput, null);
+                    if (changed)
+                    {
+                        OnPropertyChanged(nameof(SelectedEndpointLabel));
+                        OnPropertyChanged(nameof(ActiveTransportBadgeText));
+                    }
+                    if (changed || clearedInput)
+                    {
+                        OnPropertyChanged(nameof(CanSubmit));
+                    }
                 }
             }
         }
@@ -213,7 +235,9 @@ namespace PrintWork.Core.ViewModels
             _selectedEndpointId = _endpointChoices.Any(choice => choice.Id == prior)
                 ? prior : _endpointChoices.FirstOrDefault()?.Id ?? string.Empty;
             OnPropertyChanged(nameof(EndpointChoices));
+            _serverInput = null;
             OnPropertyChanged(nameof(SelectedEndpointId));
+            OnPropertyChanged(nameof(SelectedEndpointLabel));
             OnPropertyChanged(nameof(CanDiscoverRoutes));
             OnPropertyChanged(nameof(CanSubmit));
             OnPropertyChanged(nameof(ActiveTransportBadgeText));
@@ -296,24 +320,37 @@ namespace PrintWork.Core.ViewModels
 
                 if (result.ActiveDataEndpoint is { } active)
                 {
-                    SelectedEndpointId = active.Id;
-                    OnPropertyChanged(nameof(SelectedEndpointId));
+                    _selectedEndpointId = active.Id;
                     ServerBaseUrl = active.Origin.ToString();
                     ConnectionStatus = string.Empty;
                 }
                 else
                 {
-                    OnPropertyChanged(nameof(SelectedEndpointId));
-                    bool needsApproval = FindDeploymentOffer(SelectedEndpointId) is not null ||
-                        SelectedRoute is { } route && _apiClient.GetPendingLanCertificate(route) is not null;
+                    if (!NeedsRouteConfirmation(_selectedEndpointId))
+                    {
+                        TrustedEndpoint? candidate = _apiClient.Routes.Endpoints
+                            .Where(endpoint => NeedsRouteConfirmation(endpoint.Id))
+                            .OrderByDescending(endpoint => endpoint.IsLanRoute)
+                            .ThenBy(endpoint => result.Probes
+                                .FirstOrDefault(probe => probe.Endpoint.Id == endpoint.Id)?.RoundtripMs ?? long.MaxValue)
+                            .FirstOrDefault();
+                        if (candidate is not null)
+                        {
+                            _selectedEndpointId = candidate.Id;
+                        }
+                    }
+                    bool needsApproval = NeedsRouteConfirmation(SelectedEndpointId);
                     bool mismatch = result.Probes.Any(probe => probe.Endpoint.Id == SelectedEndpointId &&
                         probe.Endpoint.ExpectedDeploymentId != Guid.Empty && probe.ObservedDeploymentId.HasValue &&
                         !probe.DeploymentMatches);
                     bool missingRoot = SelectedRoute is { } target && _apiClient.HasUntrustedPublicRoot(target);
-                    ConnectionStatus = _loc.Get(needsApproval ? LocalizationKeys.LoginVerifyServerRequired :
+                    ConnectionStatus = _loc.Get(needsApproval ? LocalizationKeys.LoginServerFoundPendingPrompt :
                         mismatch ? LocalizationKeys.ErrorDeploymentMismatch :
                         missingRoot ? LocalizationKeys.LoginPublicRootRequired : LocalizationKeys.LoginNoVerifiedRoute);
                 }
+                _serverInput = null;
+                OnPropertyChanged(nameof(SelectedEndpointId));
+                OnPropertyChanged(nameof(SelectedEndpointLabel));
             }
             catch (Exception ex) when (!(ex is OperationCanceledException && ct.IsCancellationRequested))
             {
