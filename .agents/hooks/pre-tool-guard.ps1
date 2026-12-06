@@ -288,7 +288,7 @@ if ($toolName -in @('', 'Bash', 'PowerShell', 'run_command', 'exec_command', 'sh
     @{ Pattern = "${gitCmdPrefix}push\b$pushArgs\s[`"']?--no-verify(?![\w-])"; Reason = 'Blocked git push --no-verify; pre-push guard must run.' },
     @{ Pattern = "(?i)${gitStart}(?:\s+-\S+(?:\s+[^\s-]\S*)?)*?\s+-c\s*[`"']?core\.hooksPath="; Reason = 'Blocked changing core.hooksPath; ask the owner.' },
     @{ Pattern = "${gitCmdPrefix}config\b(?![^\S\r\n]+(?:--get(?:-all)?|get(?:[^\S\r\n]+--all)?)[^\S\r\n]+(?:core\.hooksPath|`"core\.hooksPath`"|'core\.hooksPath')[^\S\r\n]*(?=[;&|\r\n]|$))[^\r\n]*core\.hooksPath"; Reason = 'Blocked changing core.hooksPath; ask the owner.' },
-    @{ Pattern = '(?m)(?:^|[;&|\r\n])\s*&?\s*(?:codex(?:\.exe)?\s+exec|claude(?:\.exe)?\s+(?:-p|--print))\b'; OwnerApproval = $true; Reason = $(if ($effProvider -eq 'claude') { "Blocked cross-agent CLI invocation: name the exact command in chat and ask the owner; run it only after the owner's newest message has '$ownerCliPhrase' on its own line." } else { 'Blocked cross-agent CLI invocation: rotate agents via Git + handoff.ps1 Digest/Resume instead of nesting agent CLIs.' }) }
+    @{ Pattern = '(?m)(?:^|[;&|\r\n(]|\$\()\s*&?\s*(?:codex(?:\.exe)?\s+exec\b|claude(?:\.exe)?\s+(?:-p|--print)\b|(?:"[^"\r\n]*[\\/]|''[^''\r\n]*[\\/]|["'']?[^\s"'';&|]*[\\/])?gemini(?:\.cmd|\.exe|\.ps1)?["'']?(?=\s|$|\))|(?:npx(?:\s+-\S+)*|npm\s+exec|pnpm\s+dlx|bunx)\s+@google/gemini-cli\b)'; OwnerApproval = $true; Reason = $(if ($effProvider -eq 'claude') { "Blocked cross-agent CLI invocation: name the exact command in chat and ask the owner; run it only after the owner's newest message has '$ownerCliPhrase' on its own line." } else { 'Blocked cross-agent CLI invocation: rotate agents via Git + handoff.ps1 Digest/Resume instead of nesting agent CLIs.' }) }
   )
 
   # A hook that runs past its timeout does not block, so all rules share one time budget and running out denies.
@@ -1181,7 +1181,9 @@ if ($editTargets.Count -gt 0 -or $isCodeRead -or $isCodeGrep) {
 
   $requiresLevel1 = ($touchedZones.Count -gt 0) -or ($sessionProductEdits.Count -ge 4)
   if (($editTargets.Count -gt 0) -and $requiresLevel1 -and ($env:GITHUB_ACTIONS -ne 'true')) {
-    $handoffDir = Join-Path (Join-Path $checkRoot '.dev') 'handoff'
+    # Checkpoints from every worktree live in the main checkout (see Get-PrintWorkSharedRoot).
+    $handoffBase = if (Get-Command Get-PrintWorkSharedRoot -ErrorAction SilentlyContinue) { Get-PrintWorkSharedRoot $checkRoot } else { $checkRoot }
+    $handoffDir = Join-Path (Join-Path $handoffBase '.dev') 'handoff'
     $approvedSpecs = Get-PrintWorkApprovedSpecs $checkRoot
     $hasSitemap = Test-Path -LiteralPath (Join-Path (Join-Path (Join-Path $checkRoot 'docs') 'designs') 'SITEMAP.md') -PathType Leaf
     $validCheckpoint = $false

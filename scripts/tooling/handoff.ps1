@@ -15,8 +15,9 @@ $ErrorActionPreference = 'Stop'
 $rootPath = (Resolve-Path -LiteralPath $Root).Path
 $now = [DateTimeOffset]::UtcNow
 . (Join-Path $PSScriptRoot 'compute-fingerprints.ps1')
+$sharedRoot = Get-PrintWorkSharedRoot $rootPath
 
-function Assert-RelPath([string]$relativePath, [switch]$Internal) {
+function Assert-RelPath([string]$relativePath, [switch]$Internal, [string]$Base = $rootPath) {
   if ($relativePath -match '[\x00-\x1f\\:*?"<>|]' -or $relativePath.StartsWith('/') -or
       $relativePath -match '(^|/)(\.{0,2})(/|$)' -or $relativePath -match '[ .](/|$)') {
     throw 'Expected a repository-relative file path'
@@ -30,7 +31,7 @@ function Assert-RelPath([string]$relativePath, [switch]$Internal) {
       $relativePath -notmatch '^\.dev/(STATE\.md$|egm/.+\.md$|runs/)') {
     throw 'Use project files or approved local evidence paths'
   }
-  $candidate = $rootPath
+  $candidate = $Base
   foreach ($part in ($relativePath -split '/')) {
     $candidate = Join-Path $candidate $part
     $item = Get-Item -LiteralPath $candidate -Force -ErrorAction SilentlyContinue
@@ -164,6 +165,12 @@ function Assert-Level1Requirements([string[]]$targetPaths, [string]$taskSource, 
   Assert-Text $approvalText 'approval' -MinLength 8 -Substantive
 }
 
+# A checkpoint saved from another worktree cannot drift against this tree or be resumed here.
+function Test-OtherWorktree($workspace) {
+  $tree = try { [string]$workspace.worktree } catch { '' }
+  return [bool]($tree -and [IO.Path]::GetFullPath($tree).TrimEnd('\', '/') -ne [IO.Path]::GetFullPath($rootPath).TrimEnd('\', '/'))
+}
+
 function Assert-NoActiveCollision([string]$handoffRoot, [string]$currentTask, [string[]]$targetPaths, [string[]]$targetZones) {
   if (-not [IO.Directory]::Exists($handoffRoot)) { return }
   $pathSet = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
@@ -176,6 +183,9 @@ function Assert-NoActiveCollision([string]$handoffRoot, [string]$currentTask, [s
         ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint)) { continue }
     $other = Read-Checkpoint $dir.FullName
     if ($null -eq $other -or $other.state -cne 'working') { continue }
+    # A task whose worktree was removed (cleaned up after its PR) cannot hold a lock.
+    $otherTree = try { [string]$other.workspace.worktree } catch { '' }
+    if ($otherTree -and -not [IO.Directory]::Exists($otherTree)) { continue }
     foreach ($op in @($other.paths)) {
       if ($pathSet.Contains([string]$op)) {
         throw "Path collision with active working task '$($dir.Name)': $op"
@@ -213,7 +223,7 @@ function Show-Result($value) {
   $value | ConvertTo-Json -Depth 15 -Compress
 }
 
-$handoffPath = Assert-RelPath '.dev/handoff' -Internal
+$handoffPath = Assert-RelPath '.dev/handoff' -Internal -Base $sharedRoot
 if ($Action -eq 'List') {
   $tasks = @()
   if ([IO.Directory]::Exists($handoffPath)) {
@@ -274,7 +284,8 @@ if ($Action -eq 'Overview') {
   $checkpoints = @(foreach ($record in @($records | Sort-Object { $_.saved } -Descending | Select-Object -First 5)) {
       $entry = $record.entry
       $status = try {
-        if (@(Get-Drift $entry.workspace (Get-Workspace @($entry.paths))).Count) { 'stale' } else { 'current' }
+        if (Test-OtherWorktree $entry.workspace) { 'other_worktree' }
+        elseif (@(Get-Drift $entry.workspace (Get-Workspace @($entry.paths))).Count) { 'stale' } else { 'current' }
       } catch { 'unknown' }
       [ordered]@{
         task = $record.task; agent = $entry.agent; state = $entry.state; status = $status
@@ -468,8 +479,9 @@ if ($Action -eq 'Digest') {
       if ($Task -and $item.Name -cne $Task) { continue }
       $cp = Read-Checkpoint $item.FullName
       if ($null -eq $cp) { continue }
-      $cpDrift = @(Get-Drift $cp.workspace (Get-Workspace @($cp.paths)))
-      $cpStatus = if ($cpDrift.Count) { 'stale' } elseif ($cp.state -eq 'waiting') { 'waiting' } else { 'current' }
+      $cpOther = Test-OtherWorktree $cp.workspace
+      $cpDrift = @(if (-not $cpOther) { Get-Drift $cp.workspace (Get-Workspace @($cp.paths)) })
+      $cpStatus = if ($cpOther) { 'other_worktree' } elseif ($cpDrift.Count) { 'stale' } elseif ($cp.state -eq 'waiting') { 'waiting' } else { 'current' }
       $checkpoints += [ordered]@{
         task = $item.Name
         agent = $cp.agent
@@ -507,7 +519,7 @@ if ($Action -eq 'Digest') {
     if ($cpItem.task_source -match '^gh:([1-9][0-9]*):') {
       [void]$nextActions.Add("Run: gh issue view $($Matches[1])")
     }
-    if ($cpItem.state -in @('working', 'ready')) {
+    if ($cpItem.state -in @('working', 'ready') -and $cpItem.status -ne 'other_worktree') {
       [void]$nextActions.Add("To take over '$($cpItem.task)': '{`"agent`":`"<your_agent>`"}' | pwsh -File scripts/tooling/handoff.ps1 Resume -Task $($cpItem.task)")
     }
   }
@@ -551,18 +563,19 @@ if ($Action -eq 'Digest') {
 }
 
 if (-not $Task -or $Task -cnotmatch '^[a-z0-9][a-z0-9_-]{0,63}$') { throw 'A lowercase task identifier is required' }
-$directory = Assert-RelPath ".dev/handoff/$Task" -Internal
-$checkpointFile = Assert-RelPath ".dev/handoff/$Task/checkpoint.json" -Internal
-$observationFile = Assert-RelPath ".dev/handoff/$Task/observation.json" -Internal
-$lockFile = Assert-RelPath ".dev/handoff/$Task/write.lock" -Internal
+$directory = Assert-RelPath ".dev/handoff/$Task" -Internal -Base $sharedRoot
+$checkpointFile = Assert-RelPath ".dev/handoff/$Task/checkpoint.json" -Internal -Base $sharedRoot
+$observationFile = Assert-RelPath ".dev/handoff/$Task/observation.json" -Internal -Base $sharedRoot
+$lockFile = Assert-RelPath ".dev/handoff/$Task/write.lock" -Internal -Base $sharedRoot
 if ($Action -eq 'Check') {
   $record = Read-Checkpoint $directory
   if ($null -eq $record) {
     Show-Result @{ task = $Task; status = 'missing' }
     return
   }
-  $drift = @(Get-Drift $record.workspace (Get-Workspace @($record.paths)))
-  $status = if ($drift.Count) { 'stale' } elseif ($record.state -eq 'waiting') { 'waiting' } else { 'current' }
+  $otherTree = Test-OtherWorktree $record.workspace
+  $drift = @(if (-not $otherTree) { Get-Drift $record.workspace (Get-Workspace @($record.paths)) })
+  $status = if ($otherTree) { 'other_worktree' } elseif ($drift.Count) { 'stale' } elseif ($record.state -eq 'waiting') { 'waiting' } else { 'current' }
   $observation = Get-State $observationFile
   if ($null -ne $observation -and $observation.checkpoint_revision -ne $record.revision) { $observation = $null }
   Show-Result @{ task = $Task; status = $status; drift = $drift; checkpoint = $record; observation = $observation }

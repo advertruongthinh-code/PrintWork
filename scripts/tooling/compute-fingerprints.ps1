@@ -1,5 +1,18 @@
 Set-StrictMode -Version Latest
 
+# Handoff state lives in the main checkout so sessions in other worktrees see each other's tasks.
+# A folder that is not itself a worktree top level (such as a test fixture) keeps its own state.
+function Get-PrintWorkSharedRoot([string]$RootPath) {
+  $top = & git -C $RootPath rev-parse --show-toplevel 2>$null
+  if ($LASTEXITCODE -ne 0 -or -not $top) { return $RootPath }
+  if ([IO.Path]::GetFullPath(([string]$top).Trim()).TrimEnd('\', '/') -ne [IO.Path]::GetFullPath($RootPath).TrimEnd('\', '/')) { return $RootPath }
+  $common = & git -C $RootPath rev-parse --path-format=absolute --git-common-dir 2>$null
+  if ($LASTEXITCODE -ne 0 -or -not $common) { return $RootPath }
+  $common = [IO.Path]::GetFullPath(([string]$common).Trim())
+  if ((Split-Path -Leaf $common) -ne '.git') { return $RootPath }
+  return (Split-Path -Parent $common)
+}
+
 function Get-PrintWorkRelativePath {
   param(
     [Parameter(Mandatory = $true)]

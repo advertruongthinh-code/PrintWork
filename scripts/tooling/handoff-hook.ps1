@@ -208,7 +208,7 @@ if ($session -cnotmatch '^[A-Za-z0-9_-]{1,128}$') {
   return
 }
 $agent = "${Provider}:$session"
-$handoffDir = Join-Path (Join-Path $rootPath '.dev') 'handoff'
+$handoffDir = Join-Path (Join-Path (Get-PrintWorkSharedRoot $rootPath) '.dev') 'handoff'
 $transcriptPath = Resolve-TranscriptPath $payload $Provider $session
 $errorText = Extract-HookErrorText $payload
 $recordEvent = $Event
