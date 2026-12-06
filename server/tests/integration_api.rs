@@ -46,6 +46,13 @@ fn must_some<T>(opt: Option<T>, ctx: &str) -> T {
     }
 }
 
+/// A fresh WebSocket handshake key, so no fixed sample value needs a secret-scanner exemption.
+fn websocket_key() -> String {
+    let mut nonce = [0; 16];
+    must(getrandom::fill(&mut nonce), "generate websocket nonce");
+    base64::Engine::encode(&base64::engine::general_purpose::STANDARD, nonce)
+}
+
 const SID_MANAGER_GROUP: &str = "S-1-5-21-1-2-3-1105";
 const SID_COORDINATOR_GROUP: &str = "S-1-5-21-1-2-3-1106";
 const SID_OPERATOR_GROUP: &str = "S-1-5-21-1-2-3-1107";
@@ -433,7 +440,7 @@ async fn wave7a_multi_listener_zone_peer_ws_and_precedence() {
             .header(header::CONNECTION, "Upgrade")
             .header(header::UPGRADE, "websocket")
             .header("Sec-WebSocket-Version", "13")
-            .header("Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ==") // gitleaks:allow (RFC 6455 sample key)
+            .header("Sec-WebSocket-Key", websocket_key())
             .body(Body::empty()),
         "ws req",
     );
@@ -2800,13 +2807,7 @@ async fn real_tcp_server_health_login_and_dispatch_roundtrip() {
     let order_id = must_some(order["id"].as_i64(), "fixture order ID");
     let revision = must_some(order["revision"].as_i64(), "fixture revision");
 
-    let mut websocket_nonce = [0; 16];
-    must(
-        getrandom::fill(&mut websocket_nonce),
-        "generate websocket nonce",
-    );
-    let websocket_key =
-        base64::Engine::encode(&base64::engine::general_purpose::STANDARD, websocket_nonce);
+    let websocket_key = websocket_key();
     let ws_request = format!(
         "GET /api/events HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Key: {websocket_key}\r\nSec-WebSocket-Version: 13\r\nAuthorization: Bearer {token}\r\nX-PrintWork-Device-Id: pc-rip-01\r\nX-PrintWork-Client-Version: 1.0.0\r\nX-PrintWork-Deployment-Id: {deployment}\r\n\r\n"
     );
