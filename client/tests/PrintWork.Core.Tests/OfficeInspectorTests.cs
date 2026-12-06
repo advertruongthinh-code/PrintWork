@@ -152,6 +152,87 @@ namespace PrintWork.Core.Tests
             Assert.Equal(2L, vm.Detail.OrderId);
         }
 
+        [Fact]
+        public async Task SseMergePreservesUnchangedRowInstancesAndBatchEditSelection()
+        {
+            using var temp = new TempDirScope();
+            int ordersCall = 0;
+            using var handler = new StubHttpHandler((req, _) =>
+            {
+                if (req.RequestUri!.AbsolutePath == "/api/orders")
+                {
+                    ordersCall++;
+                    long rev2 = ordersCall == 1 ? 1L : 2L;
+                    return StubHttpHandler.JsonResponse(HttpStatusCode.OK,
+                        $"{{\"items\":[{{\"id\":1,\"code\":\"PW-1\",\"customer_name\":\"A\",\"status\":\"pending\",\"revision\":1,\"updated_at\":1000,\"nas_status\":{{}}}},{{\"id\":2,\"code\":\"PW-2\",\"customer_name\":\"B\",\"status\":\"pending\",\"revision\":{rev2},\"updated_at\":{rev2 * 1000},\"nas_status\":{{}}}}],\"next_cursor\":null}}");
+                }
+                return StubHttpHandler.JsonResponse(HttpStatusCode.OK, "{\"items\":[]}");
+            });
+            var config = new LocalConfigStore(temp.Path);
+            using var api = new ApiClient(config, "0.8.0", handler);
+            var loc = new TestLocalizationProvider();
+            var vm = new OfficeShellViewModel(api, config, new StubSmbProbe(), loc);
+            await vm.LoadOrdersAsync(resetCursor: true);
+
+            OrderRowItem firstBefore = vm.Orders[0];
+            Assert.True(vm.SetInspectorSelection(new[] { vm.Orders[0], vm.Orders[1] }));
+            Assert.Equal(OrderInspectorMode.BatchEdit, vm.Detail.Mode);
+            Assert.Equal(2, vm.StagedCount);
+
+            await vm.HandleServerEventAsync(new ServerEventMessage { Type = "orders_changed" });
+
+            Assert.Same(firstBefore, vm.Orders[0]);
+            Assert.True(vm.Orders[0].IsStaged);
+            Assert.True(vm.Orders[1].IsStaged);
+            Assert.Equal(2, vm.StagedCount);
+            Assert.Equal(OrderInspectorMode.BatchEdit, vm.Detail.Mode);
+        }
+
+        [Fact]
+        public async Task DirtyInspectorBlockingSetsStatusMessageAndCalendarPagingFollowsNextCursor()
+        {
+            using var temp = new TempDirScope();
+            using var handler = new StubHttpHandler((req, _) =>
+            {
+                if (req.RequestUri!.AbsolutePath == "/api/orders")
+                {
+                    return req.RequestUri.Query.Contains("cursor=p2")
+                        ? StubHttpHandler.JsonResponse(HttpStatusCode.OK, "{\"items\":[{\"id\":2,\"code\":\"PW-2\",\"status\":\"pending\",\"nas_status\":{}}],\"next_cursor\":null}")
+                        : StubHttpHandler.JsonResponse(HttpStatusCode.OK, "{\"items\":[{\"id\":1,\"code\":\"PW-1\",\"status\":\"pending\",\"nas_status\":{}}],\"next_cursor\":\"p2\"}");
+                }
+                if (req.RequestUri.AbsolutePath == "/api/orders/1")
+                {
+                    return StubHttpHandler.JsonResponse(HttpStatusCode.OK, "{\"order\":{\"id\":1,\"customer_name\":\"Saved\",\"revision\":1,\"status\":\"pending\"}}");
+                }
+                return StubHttpHandler.JsonResponse(HttpStatusCode.OK, "{\"items\":[]}");
+            });
+            var config = new LocalConfigStore(temp.Path);
+            using var api = new ApiClient(config, "0.8.0", handler);
+            var loc = new TestLocalizationProvider();
+            var vm = new OfficeShellViewModel(api, config, new StubSmbProbe(), loc);
+
+            await vm.LoadOrdersAsync(resetCursor: true);
+            Assert.Single(vm.Orders);
+            Assert.True(vm.HasMoreOrders);
+
+            vm.SetActiveWorkspaceTab(1);
+            await vm.EnsureAllOrderPagesLoadedAsync();
+            Assert.Equal(2, vm.Orders.Count);
+            Assert.False(vm.HasMoreOrders);
+
+            await vm.SelectOrderAsync(vm.Orders[0]);
+            vm.Detail.CustomerName = "Unsaved";
+            Assert.False(vm.SetInspectorSelection(new[] { vm.Orders[1] }));
+            Assert.Equal(loc.Get(LocalizationKeys.InspectorUnsavedBlocksSelection), vm.StatusMessage);
+
+            vm.DiscardInspectorChanges();
+            await vm.SelectOrderAsync(vm.Orders[0]);
+            Assert.Equal(string.Empty, vm.StatusMessage);
+            vm.Detail.CustomerName = "Unsaved2";
+            await vm.SelectOrderAsync(vm.Orders[1]);
+            Assert.Equal(loc.Get(LocalizationKeys.InspectorUnsavedBlocksSelection), vm.StatusMessage);
+        }
+
         private sealed class DeferredOrderHandler : HttpMessageHandler
         {
             public TaskCompletionSource<HttpResponseMessage> FirstResponse { get; } =

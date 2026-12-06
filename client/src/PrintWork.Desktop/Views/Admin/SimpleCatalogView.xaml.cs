@@ -329,7 +329,15 @@ namespace PrintWork.Desktop.Views.Admin
             DeleteConfirmation.IsEnabled = false;
             try
             {
-                await _vm.DeleteCatalogItemAsync(CatalogKind, item.Id, item.ReadToken, item.DeleteAction);
+                bool deleted = await _vm.DeleteCatalogItemAsync(CatalogKind, item.Id, item.ReadToken, item.DeleteAction);
+                if (!deleted && _vm.TryGetEscalatedSimpleDelete(CatalogKind, item) is SimpleCatalogRecord escalated)
+                {
+                    _pendingDelete = escalated;
+                    DeleteConfirmation.Message = escalated.Name + Environment.NewLine + DesktopLocalizationProvider.Instance.Get("Admin_DeleteHardConfirm");
+                    DeleteConfirmation.Visibility = Visibility.Visible;
+                    DeleteConfirmation.FocusPrimaryInput();
+                    return;
+                }
                 OnDeleteCancelled(this, EventArgs.Empty);
             }
             finally

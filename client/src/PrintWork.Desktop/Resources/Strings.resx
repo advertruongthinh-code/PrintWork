@@ -747,6 +747,7 @@
   <data name="DeliveryPicker_Unscheduled" xml:space="preserve"><value>Chưa đặt</value></data>
   <data name="Inspector_Coordination" xml:space="preserve"><value>Tra cứu &amp; Điều phối</value></data>
   <data name="Inspector_DeliveryBeforeReceived" xml:space="preserve"><value>Ngày giao dự kiến phải từ ngày nhận trở đi.</value></data>
+  <data name="Inspector_UnsavedBlocksSelection" xml:space="preserve"><value>Lệnh đang sửa chưa lưu. Hãy lưu hoặc bỏ thay đổi trước khi chọn lệnh khác.</value></data>
   <data name="Inspector_DimensionsExceedPrinter" xml:space="preserve"><value>Cạnh ngắn của tệp vượt quá khổ in tối đa của máy đã chọn.</value></data>
   <data name="Tab_Calendar" xml:space="preserve"><value>Lịch giao</value></data>
   <data name="Workshop_Title" xml:space="preserve"><value>Xưởng in</value></data>

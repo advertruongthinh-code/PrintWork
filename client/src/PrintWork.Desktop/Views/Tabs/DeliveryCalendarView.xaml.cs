@@ -11,6 +11,7 @@ namespace PrintWork.Desktop.Views.Tabs
     {
         private DeliveryCalendarViewModel? _vm;
         private Func<OrderRowItem, bool>? _canSelectOrder;
+        private Action? _onSelectionBlocked;
         private ListBox? _selectedOrderList;
         private bool _restoringSelection;
 
@@ -21,10 +22,14 @@ namespace PrintWork.Desktop.Views.Tabs
             BuildMonthPickerButtons();
         }
 
-        public void BindViewModel(DeliveryCalendarViewModel viewModel, Func<OrderRowItem, bool>? canSelectOrder = null)
+        public void BindViewModel(
+            DeliveryCalendarViewModel viewModel,
+            Func<OrderRowItem, bool>? canSelectOrder = null,
+            Action? onSelectionBlocked = null)
         {
             _vm = viewModel;
             _canSelectOrder = canSelectOrder;
+            _onSelectionBlocked = onSelectionBlocked;
             DataContext = viewModel;
         }
 
@@ -163,6 +168,7 @@ namespace PrintWork.Desktop.Views.Tabs
                 {
                     _restoringSelection = false;
                 }
+                _onSelectionBlocked?.Invoke();
                 return;
             }
 

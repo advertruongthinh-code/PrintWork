@@ -1,8 +1,10 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
 using System.Net;
+using System.Net.Http;
 using System.Threading.Tasks;
 using System.Xml.Linq;
 using PrintWork.Core.Contracts;
@@ -285,6 +287,109 @@ namespace PrintWork.Core.Tests
             Assert.Contains("class QuickAddRowPresenter : Panel", cs);
             Assert.DoesNotContain("ItemsSource =", cs);
             Assert.DoesNotContain("SelectedItems.Add", cs);
+        }
+
+        [Fact]
+        public async Task AdminCatalogDelete409EscalationUpdatesTokenAndAction()
+        {
+            using var tmp = new TempDirScope();
+            var store = new LocalConfigStore(tmp.Path);
+            string printerDeleteAction = "archived";
+            string printerToken = "tok-v1";
+            int deleteCalls = 0;
+
+            using var handler = new StubHttpHandler((req, _) =>
+            {
+                string path = req.RequestUri!.AbsolutePath;
+                if (req.Method == HttpMethod.Delete && path == "/api/catalogs/printers/1")
+                {
+                    deleteCalls++;
+                    if (deleteCalls == 1)
+                    {
+                        printerDeleteAction = "hard_deleted";
+                        printerToken = "tok-v2";
+                        return StubHttpHandler.JsonResponse(HttpStatusCode.Conflict, "{\"error_code\":\"catalog_conflict\"}");
+                    }
+                    Assert.Contains("expected_token=tok-v2", req.RequestUri.Query);
+                    Assert.Contains("expected_action=hard_deleted", req.RequestUri.Query);
+                    return StubHttpHandler.JsonResponse(HttpStatusCode.OK, "{\"action\":\"hard_deleted\"}");
+                }
+                if (path == "/api/catalogs/printers")
+                {
+                    return StubHttpHandler.JsonResponse(HttpStatusCode.OK,
+                        $"{{\"items\":[{{\"id\":1,\"code\":\"P1\",\"name\":\"Printer 1\",\"max_width_mm\":1600,\"active\":false,\"delete_action\":\"{printerDeleteAction}\",\"read_token\":\"{printerToken}\"}}]}}");
+                }
+                return StubHttpHandler.JsonResponse(HttpStatusCode.OK, "{\"items\":[]}");
+            });
+
+            using var api = new ApiClient(store, "0.8.0", handler);
+            var catalogStore = new CatalogStore();
+            await catalogStore.RefreshAsync(api);
+            var loc = new TestLocalizationProvider();
+            var vm = new AdminCatalogViewModel(api, loc, catalogStore);
+            vm.SetRole("manager");
+
+            PrinterRecord initial = Assert.Single(vm.Printers);
+            Assert.False(await vm.DeleteCatalogItemAsync("printers", initial.Id, initial.ReadToken, initial.DeleteAction));
+            PrinterRecord? escalated = vm.TryGetEscalatedPrinterDelete(initial);
+            Assert.NotNull(escalated);
+            Assert.Equal("hard_deleted", escalated!.DeleteAction);
+            Assert.Equal("tok-v2", escalated.ReadToken);
+
+            Assert.True(await vm.DeleteCatalogItemAsync("printers", escalated.Id, escalated.ReadToken, escalated.DeleteAction));
+            Assert.Equal(2, deleteCalls);
+        }
+
+        [Fact]
+        public void SessionsFilterEngineSupportsCreatedAtLabelAndNetworkZones()
+        {
+            using var tmp = new TempDirScope();
+            using var handler = new StubHttpHandler((_, _) => StubHttpHandler.JsonResponse(HttpStatusCode.OK, "{}"));
+            using var api = new ApiClient(new LocalConfigStore(tmp.Path), "0.8.0", handler);
+            var loc = new TestLocalizationProvider();
+            var vm = new AdminCatalogViewModel(api, loc);
+
+            PrintWork.Core.Filtering.ColumnFilterDescriptor<SessionDisplayItem> createdDesc =
+                vm.SessionsFilterEngine.Descriptors.Single(d => d.ColumnKey == "CreatedAt");
+            Assert.Equal(LocalizationKeys.AdminSessionCreatedAt, createdDesc.HeaderKey);
+            Assert.Contains(vm.SessionsFilterEngine.Descriptors, d => d.ColumnKey == "CreatedNetworkZone");
+            Assert.Contains(vm.SessionsFilterEngine.Descriptors, d => d.ColumnKey == "LastNetworkZone");
+
+            long createdMs = new DateTimeOffset(2026, 12, 2, 1, 5, 0, TimeSpan.Zero).ToUnixTimeMilliseconds();
+            var s1 = new SessionDisplayItem(new SessionRecord
+            {
+                Id = 1, Username = "u1", CreatedAt = createdMs, ExpiresAt = createdMs + 3_600_000,
+                CreatedNetworkZone = "office_lan", LastNetworkZone = "external_internet",
+            }, loc, nowEpochMs: createdMs);
+            var s2 = new SessionDisplayItem(new SessionRecord
+            {
+                Id = 2, Username = "u2", CreatedAt = createdMs, ExpiresAt = createdMs + 3_600_000,
+                CreatedNetworkZone = "workshop_lan", LastNetworkZone = "workshop_lan",
+            }, loc, nowEpochMs: createdMs);
+
+            IReadOnlyList<PrintWork.Core.Filtering.DistinctFilterValue> distinctCreated =
+                vm.SessionsFilterEngine.GetDistinctValuesForColumn(new[] { s1, s2 }, "CreatedAt");
+            Assert.Equal("02/12/2026 08:05 AM", Assert.Single(distinctCreated).DisplayLabel);
+
+            IReadOnlyList<PrintWork.Core.Filtering.DistinctFilterValue> distinctZone =
+                vm.SessionsFilterEngine.GetDistinctValuesForColumn(new[] { s1, s2 }, "LastNetworkZone");
+            vm.SessionsFilterEngine.SetColumnFilter(new PrintWork.Core.Filtering.ColumnFilterCriterion
+            {
+                ColumnKey = "LastNetworkZone",
+                HasChecklistFilter = true,
+                SelectedChecklistValues = new HashSet<string>(StringComparer.Ordinal)
+                {
+                    distinctZone.Single(v => v.DisplayLabel == loc.Get(LocalizationKeys.ZoneExternalInternet)).NormalizedKey,
+                },
+            });
+            Assert.True(vm.SessionsFilterEngine.Matches(s1));
+            Assert.False(vm.SessionsFilterEngine.Matches(s2));
+
+            vm.Sessions.Add(s1);
+            vm.Sessions.Add(s2);
+            vm.SetStagedSessions(new[] { 1L, 2L });
+            Assert.Equal(2, vm.StagedSessionCount);
+            Assert.True(s1.IsStaged && s2.IsStaged);
         }
 
         private static OrderRowItem BuildRow(TestLocalizationProvider loc, long id, string code, long? expectedDeliveryAt)

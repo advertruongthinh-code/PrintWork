@@ -182,6 +182,17 @@ namespace PrintWork.Core.Tests
             Assert.False(string.Equals(labels.SheetSummary, "Summary", StringComparison.Ordinal));
         }
 
+        [Fact]
+        public void FormatVietnamTime_Uses_12h_AmPm()
+        {
+            long amEpochMs = new DateTimeOffset(2026, 12, 1, 17, 30, 0, TimeSpan.Zero).ToUnixTimeMilliseconds();
+            long pmEpochMs = new DateTimeOffset(2026, 12, 2, 7, 15, 0, TimeSpan.Zero).ToUnixTimeMilliseconds();
+
+            Assert.Equal("-", LocalizationKeys.FormatVietnamTime(null));
+            Assert.Equal("02/12/2026 12:30 AM", LocalizationKeys.FormatVietnamTime(amEpochMs));
+            Assert.Equal("02/12/2026 02:15 PM", LocalizationKeys.FormatVietnamTime(pmEpochMs));
+        }
+
         private sealed class DictionaryLocProvider : ILocalizationProvider
         {
             private readonly IReadOnlyDictionary<string, string> _map;
