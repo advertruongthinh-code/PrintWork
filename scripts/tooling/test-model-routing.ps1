@@ -248,6 +248,23 @@ try {
     $blocked = $out -match 'does not declare loaded skill'
     if ($blocked -ne ($case[1] -eq 'block')) { throw "skill disclosure $($case[0]) '$($case[2])': expected $($case[1]), got $out" }
   }
+  # A Skill call that failed loaded nothing, so it needs no disclosure.
+  [IO.File]::WriteAllLines($tx, [string[]]@(
+      (@{ type = 'user'; message = @{ role = 'user'; content = 'go' } } | ConvertTo-Json -Compress -Depth 8),
+      (@{ type = 'assistant'; message = @{ role = 'assistant'; content = @(@{ type = 'tool_use'; id = 'f1'; name = 'Skill'; input = @{ skill = 'no-such-skill' } }) } } | ConvertTo-Json -Compress -Depth 8),
+      (@{ type = 'user'; message = @{ role = 'user'; content = @(@{ type = 'tool_result'; tool_use_id = 'f1'; is_error = $true; content = 'Unknown skill: no-such-skill' }) } } | ConvertTo-Json -Compress -Depth 8)))
+  $payload = @{ hook_event_name = 'Stop'; session_id = 'skill-test'; stop_hook_active = $false; last_assistant_message = 'done'; transcript_path = $tx; testBypassDiskStamps = $true }
+  $out = ($payload | ConvertTo-Json -Compress | & $pwshExe -NoProfile -ExecutionPolicy Bypass -File $gate -Provider claude) | Out-String
+  if ($out -match 'does not declare loaded skill') { throw "a failed Skill call was counted as loaded: $out" }
+  # An error from another tool must not hide a Skill that loaded in the same batch (one transcript line per call).
+  [IO.File]::WriteAllLines($tx, [string[]]@(
+      (@{ type = 'user'; message = @{ role = 'user'; content = 'go' } } | ConvertTo-Json -Compress -Depth 8),
+      (@{ type = 'assistant'; message = @{ role = 'assistant'; content = @(@{ type = 'tool_use'; id = 'p1'; name = 'Bash'; input = @{ command = 'false' } }) } } | ConvertTo-Json -Compress -Depth 8),
+      (@{ type = 'assistant'; message = @{ role = 'assistant'; content = @(@{ type = 'tool_use'; id = 'p2'; name = 'Skill'; input = @{ skill = 'egm:egm-review' } }) } } | ConvertTo-Json -Compress -Depth 8),
+      (@{ type = 'user'; message = @{ role = 'user'; content = @(@{ type = 'tool_result'; tool_use_id = 'p1'; is_error = $true; content = 'exit 1' }) } } | ConvertTo-Json -Compress -Depth 8),
+      (@{ type = 'user'; message = @{ role = 'user'; content = @(@{ type = 'tool_result'; tool_use_id = 'p2'; content = 'ok' }) } } | ConvertTo-Json -Compress -Depth 8)))
+  $out = ($payload | ConvertTo-Json -Compress | & $pwshExe -NoProfile -ExecutionPolicy Bypass -File $gate -Provider claude) | Out-String
+  if ($out -notmatch 'does not declare loaded skill') { throw "a Skill that loaded beside a failing tool was dropped: $out" }
 } finally {
   Remove-Item -LiteralPath $tx -Force -ErrorAction SilentlyContinue
 }

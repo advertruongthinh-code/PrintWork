@@ -505,7 +505,7 @@ function Read-PrintWorkNormalizedTranscript {
                 ($resText -match $errPattern)
               )
               $errTxt = if ($isErr -and $resText) { $resText } else { "" }
-              $toolResultRecs.Add([PSCustomObject]@{ Role = 'tool_result'; Text = ""; ToolCalls = @(); IsError = $isErr; IsHookDenial = $isDenial; ErrorText = $errTxt; McpUnavailable = $isMcpUnavail })
+              $toolResultRecs.Add([PSCustomObject]@{ Role = 'tool_result'; ToolUseId = $(if ($blk.PSObject.Properties['tool_use_id']) { [string]$blk.tool_use_id } else { '' }); Text = ""; ToolCalls = @(); IsError = $isErr; IsHookDenial = $isDenial; ErrorText = $errTxt; McpUnavailable = $isMcpUnavail })
             } elseif ($bType -eq 'text' -and $blk.PSObject.Properties['text']) {
               $userTexts.Add([string]$blk.text)
             }
@@ -529,7 +529,7 @@ function Read-PrintWorkNormalizedTranscript {
             $bType = if ($blk.PSObject.Properties['type']) { [string]$blk.type } else { "" }
             if ($bType -eq 'tool_use' -and $blk.PSObject.Properties['name']) {
               $inp = if ($blk.PSObject.Properties['input']) { $blk.input } else { $null }
-              $tcs.Add([PSCustomObject]@{ Name = [string]$blk.name; Args = $inp })
+              $tcs.Add([PSCustomObject]@{ Name = [string]$blk.name; Args = $inp; Id = $(if ($blk.PSObject.Properties['id']) { [string]$blk.id } else { '' }) })
             } elseif ($bType -eq 'text' -and $blk.PSObject.Properties['text']) {
               $asstTexts.Add([string]$blk.text)
             }

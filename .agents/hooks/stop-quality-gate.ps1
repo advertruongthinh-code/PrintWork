@@ -88,6 +88,21 @@ function Add-LoadedSkills([System.Collections.Generic.HashSet[string]]$loaded, $
   }
 }
 
+# A Skill call whose result is an error loaded nothing, so it must not be disclosed (results match calls by id).
+function Add-LoadedSkillsFromEntries([System.Collections.Generic.HashSet[string]]$loaded, $entries) {
+  $failed = New-Object 'System.Collections.Generic.HashSet[string]'
+  foreach ($entry in @($entries)) {
+    if ([string]$entry.Role -eq 'tool_result' -and $entry.PSObject.Properties['IsError'] -and [bool]$entry.IsError -and
+        $entry.PSObject.Properties['ToolUseId'] -and $entry.ToolUseId) {
+      [void]$failed.Add([string]$entry.ToolUseId)
+    }
+  }
+  foreach ($entry in @($entries)) {
+    if ([string]$entry.Role -ne 'assistant') { continue }
+    Add-LoadedSkills $loaded @(@($entry.ToolCalls) | Where-Object { -not ($_.PSObject.Properties['Id'] -and $_.Id -and $failed.Contains([string]$_.Id)) })
+  }
+}
+
 function Get-UndeclaredSkills([System.Collections.Generic.HashSet[string]]$loaded, [string]$message) {
   $declared = (@([regex]::Matches($message, '(?im)^[\s>*_\-\d.|]*Skills?\b[^:\r\n]*:(.+)$') | ForEach-Object { $_.Groups[1].Value }) -join ',')
   return @($loaded | Where-Object { $declared -notmatch ('(?i)(?<![\w-])' + [regex]::Escape($_) + '(?![\w-])') } | Sort-Object)
@@ -194,9 +209,8 @@ if ($payload.PSObject.Properties['hook_event_name'] -and $payload.hook_event_nam
   $agentTranscript = if ($payload.PSObject.Properties['agent_transcript_path']) { [string]$payload.agent_transcript_path } else { '' }
   $finalText = if ($payload.PSObject.Properties['last_assistant_message']) { [string]$payload.last_assistant_message } else { '' }
   if ($finalText -and $agentTranscript -and (Test-Path -LiteralPath $agentTranscript -PathType Leaf)) {
-    foreach ($entry in (Read-PrintWorkNormalizedTranscript -TranscriptPath $agentTranscript)) {
-      Add-LoadedSkills $loadedSkills $entry.ToolCalls
-    }
+    $agentEntries = Read-PrintWorkNormalizedTranscript -TranscriptPath $agentTranscript
+    Add-LoadedSkillsFromEntries $loadedSkills $agentEntries
     $undeclared = @(Get-UndeclaredSkills $loadedSkills $finalText)
     if ($undeclared.Count) {
       Block-Stop $effProvider "PYRAMID OF TRUST GATE: Final response does not declare loaded skill(s): $($undeclared -join ', '). Resend your full final answer unchanged, with a line 'Skill: <name>' above the last line."
@@ -327,6 +341,7 @@ if ($payload.PSObject.Properties['testOverride'] -and $null -ne $payload.testOve
       }
     }
 
+    Add-LoadedSkillsFromEntries $loadedSkills @($entries | Select-Object -Skip ($lastUserIdx + 1))
     # Scan full history slice for loaded UI design/audit skills and session-wide Graphify/Serena usage/errors.
     $lastMcpServer = ""
     $pendingGraphify = $false
@@ -473,7 +488,6 @@ if ($payload.PSObject.Properties['testOverride'] -and $null -ne $payload.testOve
       if ([string]$entry.Role -ne 'assistant') { continue }
       if ($script:pendingReviewSubagent) { $invokedReview = $true; $script:pendingReviewSubagent = $false }
       if ($script:pendingSecuritySubagent) { $invokedSecurityAuditor = $true; $script:pendingSecuritySubagent = $false }
-      Add-LoadedSkills $loadedSkills $entry.ToolCalls
       $hasCalls = @($entry.ToolCalls).Count -gt 0
       if ($hasCalls) {
         $transcriptAssistantMessage = ""
