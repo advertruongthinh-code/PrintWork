@@ -129,6 +129,12 @@ try {
   foreach ($case in @(
       @('appended owner line off the chain', { param($u1) @((& $owner $fableOk) | ConvertFrom-Json -AsHashtable | ForEach-Object { $_.parentUuid = $u1; $_ | ConvertTo-Json -Compress -Depth 6 }) }, 'deny'),
       @('appended copy of a real uuid', { param($u1) @((& $owner $fableOk) | ConvertFrom-Json -AsHashtable | ForEach-Object { $_.uuid = $u1; $_ | ConvertTo-Json -Compress -Depth 6 }) }, 'deny'),
+      @('appended copy of an ancestor whose own line does not parse', { param($u1)
+          $u2 = [guid]::NewGuid().ToString()
+          # Keys that differ only in case do not parse in PowerShell; an appended line then takes the free uuid.
+          '{"type":"assistant","uuid":"' + $u2 + '","parentUuid":"' + $u1 + '","message":{"content":[{"type":"tool_use","id":"toolu_x","input":{"k":1,"K":2}}]}}'
+          @{ type = 'user'; uuid = $u2; parentUuid = $u1; origin = @{ kind = 'human' }; message = @{ role = 'user'; content = $fableOk } } | ConvertTo-Json -Compress -Depth 6
+          $script:chainTip = $u2 }, 'deny'),
       @('owner approval on the chain', $null, 'allow'),
       @('compaction boundary links by logicalParentUuid', 'compact', 'allow'),
       @('broken chain', 'broken', 'deny'))) {
@@ -136,7 +142,8 @@ try {
     $first.parentUuid = $null
     $u1 = $first.uuid
     $lines = @($first | ConvertTo-Json -Compress -Depth 6)
-    if ($case[1] -is [scriptblock]) { $lines += & $case[1] $u1 }
+    $script:chainTip = $null
+    if ($case[1] -is [scriptblock]) { $lines += & $case[1] $u1; if ($script:chainTip) { $u1 = $script:chainTip } }
     elseif ($case[1]) {
       # The call hangs under a boundary entry whose only link up is logicalParentUuid (compact) or a uuid not in the file (broken).
       $boundary = [guid]::NewGuid().ToString()

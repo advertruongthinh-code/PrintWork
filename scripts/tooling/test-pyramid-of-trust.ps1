@@ -1179,6 +1179,13 @@ try {
     $r = Invoke-HookJson $guard 'gemini' @{ toolCall = @{ name = 'run_command'; args = @{ CommandLine = $case[0] } }; cwd = $wtRepo } -HookRoot $wtRepo
     Assert-Decision $r $case[1] "24e: $($case[2])"
   }
+  # Forms that move to a stamped repo and back, or override git's repo, must not borrow that repo's stamp.
+  foreach ($c in @("(cd `"$wtRepo`"); git commit -m x", "pushd `"$wtRepo`"; popd; git commit -m x", "Push-Location `"$wtRepo`"; Pop-Location; git commit -m x",
+      "false && cd `"$wtRepo`"; git commit -m x", "echo `"; cd '$wtRepo'`"; git commit -m x", "cd `"$wtRepo`" & git commit -m x",
+      "cd `"$wtRepo`" | Out-Null; git commit -m x", "x; builtin cd `"$wtRepo`"; git commit -m x", "x; Microsoft.PowerShell.Management\Set-Location `"$wtRepo`"; git commit -m x", "if (`$false) { cd `"$wtRepo`" }; git commit -m x", "git -C `"$wtRepo`" --git-dir=`"$bareRoot\.git`" commit -m x", "`$env:GIT_DIR='$bareRoot\.git'; git -C `"$wtRepo`" commit -m x")) {
+    $r = Invoke-HookJson $guard 'gemini' @{ toolCall = @{ name = 'run_command'; args = @{ CommandLine = $c } }; cwd = $bareRoot } -HookRoot $bareRoot
+    Assert-Decision $r 'deny' "24f: $c"
+  }
 
   & pwsh -NoProfile -File (Join-Path $rootPath 'scripts\tooling\test-mockup-parity.ps1') -Root $rootPath | Out-Null
   if ($LASTEXITCODE -ne 0) {
