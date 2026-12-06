@@ -1149,7 +1149,646 @@ try {
     throw '23g: test-mockup-parity.ps1 must pass on current repo'
   }
 
-  Write-Output "PASS test-pyramid-of-trust (all 23 adversarial test groups passed)"
+  # 24: Issue #74 pre-tool-guard resolves target worktree for verify-stamp and mixed-commit checks
+  $wtMain = Join-Path $tmpDir 'wt-main'
+  $wtSub = Join-Path $tmpDir 'wt-sub'
+  New-Item -ItemType Directory -Force -Path $wtMain | Out-Null
+  [IO.File]::WriteAllText((Join-Path $wtMain 'README.md'), 'init', [Text.UTF8Encoding]::new($false))
+  & git -C $wtMain init -q
+  & git -C $wtMain -c user.name=t -c user.email=t@t add README.md
+  & git -C $wtMain -c user.name=t -c user.email=t@t commit -q -m init
+  $null = & git -C $wtMain worktree add -q $wtSub -b feat-wt 2>&1
+  if ($LASTEXITCODE -ne 0) { throw '24: failed to create test git worktree' }
+  $writeWtStamp = {
+    param([string]$RepoDir)
+    $stampDir = Join-Path $RepoDir '.dev\runs\latest'
+    New-Item -ItemType Directory -Force -Path $stampDir | Out-Null
+    $fp = Get-PrintWorkVerifyFingerprint $RepoDir
+    $stampJson = @{ status = 'PASS'; scopes = @('All'); skipUiSmoke = $false; verifyFingerprint = $fp } | ConvertTo-Json -Compress
+    [IO.File]::WriteAllText((Join-Path $stampDir 'verify-stamp.json'), $stampJson, [Text.UTF8Encoding]::new($false))
+  }
+  & $writeWtStamp $wtSub
+
+  $r24a = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = "git -C `"$wtSub`" commit -m `"ok`"" } }
+  } -HookRoot $wtMain
+  Assert-Decision $r24a 'allow' '24a: git -C worktree commit with valid worktree verify-stamp must be allowed'
+
+  $r24b = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = "Push-Location `"$wtSub`"; git push origin feat-wt" } }
+  } -HookRoot $wtMain
+  Assert-Decision $r24b 'allow' '24b: Push-Location worktree git push with valid worktree verify-stamp must be allowed'
+
+  $r24c = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = 'git commit -m "ok"' } }
+    cwd      = $wtSub
+  } -HookRoot $wtMain
+  Assert-Decision $r24c 'allow' '24c: git commit with cwd in worktree and valid worktree verify-stamp must be allowed'
+
+  $assertStampDeny = {
+    param($Resp, [string]$Label)
+    Assert-Decision $Resp 'deny' $Label
+    if ([string]$Resp.reason -notmatch 'verify-stamp\.json|too long to check safely') {
+      throw "$Label : expected stamp/timeout denial, got: $($Resp.reason)"
+    }
+  }
+
+  $r24d = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = "git -C `"$wtSub`" commit -m `"a`"; git -C `"$wtMain`" commit -m `"b`"" } }
+  } -HookRoot $wtMain
+  & $assertStampDeny $r24d '24d: chained commit hitting unstamped main checkout must be denied'
+
+  $r24e = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = 'git -C $wtVar commit -m "ok"' } }
+  } -HookRoot $wtSub
+  & $assertStampDeny $r24e '24e: dynamic git -C variable must fail closed'
+
+  $r24c2 = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = "git -C `"$wtSub`" commit -m `"fix: block GIT_DIR spoofing`"" } }
+  } -HookRoot $wtMain
+  Assert-Decision $r24c2 'allow' '24c2: GIT_DIR inside commit -m message must not block stamped worktree'
+
+  New-Item -ItemType Directory -Force -Path (Join-Path $wtSub '.agents\hooks'), (Join-Path $wtSub 'server') | Out-Null
+  [IO.File]::WriteAllText((Join-Path $wtSub '.agents\hooks\a.ps1'), '# hook', [Text.UTF8Encoding]::new($false))
+  [IO.File]::WriteAllText((Join-Path $wtSub 'server\a.rs'), '// rs', [Text.UTF8Encoding]::new($false))
+  & git -C $wtSub add .agents/hooks/a.ps1 server/a.rs
+  & $writeWtStamp $wtSub
+  $r24f = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = "git -C `"$wtSub`" commit -m `"mix`"" } }
+  } -HookRoot $wtMain
+  Assert-Decision $r24f 'deny' '24f: mixed tooling + product commit in worktree must be denied'
+  if ([string]$r24f.reason -notmatch 'mixed git commit') { throw "24f: expected mixed git commit denial, got: $($r24f.reason)" }
+  & git -C $wtSub reset -q
+
+  $r24g = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = "# ; cd `"$wtSub`"`ngit commit -m `"ok`"" } }
+  } -HookRoot $wtMain
+  & $assertStampDeny $r24g '24g: commented cd to stamped worktree must not redirect stamp check'
+
+  $r24h = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = "echo '; cd `"$wtSub`" '; git commit -m `"ok`"" } }
+  } -HookRoot $wtMain
+  & $assertStampDeny $r24h '24h: quoted string containing cd to stamped worktree must not redirect stamp check'
+
+  $r24i = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = "& { Set-Location `"$wtSub`" }; git commit -m `"ok`"" } }
+  } -HookRoot $wtMain
+  & $assertStampDeny $r24i '24i: scriptblock Set-Location before git commit must fail closed'
+
+  $r24j = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = "Push-Location `"$wtSub`"; Pop-Location; git commit -m `"ok`"" } }
+  } -HookRoot $wtMain
+  & $assertStampDeny $r24j '24j: Push-Location then Pop-Location back to unstamped main must be denied'
+
+  $r24k = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = 'cd -; git commit -m "ok"' } }
+  } -HookRoot $wtSub
+  & $assertStampDeny $r24k '24k: cd - must fail closed even when HookRoot has a valid stamp'
+
+  $r24l = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = 'git -C. commit -m "ok"' } }
+  } -HookRoot $wtMain
+  & $assertStampDeny $r24l '24l: glued git -C. in unstamped main must be denied'
+
+  $r24m = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = "git -c `"x= -C $wtSub `" commit -m `"ok`"" } }
+  } -HookRoot $wtMain
+  & $assertStampDeny $r24m '24m: git -c value containing -C must not spoof target worktree'
+
+  $r24n = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = "git -C `"$wtSub`" --git-dir=`"$wtMain/.git`" commit -m `"ok`"" } }
+  } -HookRoot $wtMain
+  & $assertStampDeny $r24n '24n: --git-dir override must fail closed'
+
+  $r24o = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = "git -C `"$wtMain`" ```ncommit -m `"ok`"" } }
+  } -HookRoot $wtSub
+  & $assertStampDeny $r24o '24o: line-continuation git commit targeting unstamped main must be denied'
+
+  $wtExt = Join-Path $tmpDir 'wt-ext'
+  New-Item -ItemType Directory -Force -Path $wtExt | Out-Null
+  [IO.File]::WriteAllText((Join-Path $wtExt 'README.md'), 'ext', [Text.UTF8Encoding]::new($false))
+  & git -C $wtExt init -q
+  & $writeWtStamp $wtExt
+  $r24p = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = "git -C `"$wtExt`" commit -m `"ok`"" } }
+  } -HookRoot $wtMain
+  & $assertStampDeny $r24p '24p: external git repo with its own verify-stamp must be denied'
+
+  $r24r = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = "`$env:GIT_DIR=`"$wtSub`"; git commit -m `"ok`"" } }
+  } -HookRoot $wtMain
+  & $assertStampDeny $r24r '24r: GIT_DIR env override must fail closed'
+
+  $r24s = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = "echo C:\dir\`ngit commit -m `"ok`"" } }
+  } -HookRoot $wtMain
+  & $assertStampDeny $r24s '24s: trailing backslash path on prior line must not hide git commit'
+
+  $r24t = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = "# note \`ngit -C `"$wtMain`" ```ncommit -m `"ok`"" } }
+  } -HookRoot $wtSub
+  & $assertStampDeny $r24t '24t: comment with trailing backslash must not swallow continued git commit targeting unstamped main'
+
+  $r24u1 = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = "if false; then`ncd `"$wtSub`"`nfi`ngit commit -m `"ok`"" } }
+  } -HookRoot $wtMain
+  & $assertStampDeny $r24u1 '24u1: conditional if-block cd must fail closed'
+
+  $r24u2 = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = "cd `"$wtSub`" | true; git commit -m `"ok`"" } }
+  } -HookRoot $wtMain
+  & $assertStampDeny $r24u2 '24u2: piped cd must fail closed'
+
+  $r24u3 = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = "<#`ncd `"$wtSub`"`n#>`ngit commit -m `"ok`"" } }
+  } -HookRoot $wtMain
+  & $assertStampDeny $r24u3 '24u3: block-commented cd must fail closed or stay on unstamped main'
+
+  $r24v = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = "echo C:\dir\`ngit -C `"$wtMain`" ```ncommit -m `"ok`"" } }
+  } -HookRoot $wtSub
+  & $assertStampDeny $r24v '24v: PowerShell trailing backslash on prior line must not hide continued git commit'
+
+  $r24w1 = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = "`$x = Set-Location `"$wtMain`"; git commit -m `"ok`"" } }
+  } -HookRoot $wtSub
+  & $assertStampDeny $r24w1 '24w1: assigned Set-Location must fail closed'
+
+  $r24w2 = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = "builtin cd `"$wtMain`"; git commit -m `"ok`"" } }
+  } -HookRoot $wtSub
+  & $assertStampDeny $r24w2 '24w2: builtin cd must fail closed'
+
+  $watch24x = [Diagnostics.Stopwatch]::StartNew()
+  $r24x = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = (('<#' * 8000) + "`ngit commit -m `"ok`"") } }
+  } -HookRoot $wtSub
+  & $assertStampDeny $r24x '24x: repeated unclosed block comment must fail closed quickly'
+  if ($watch24x.Elapsed.TotalSeconds -gt 10) { throw "24x: guard took $([int]$watch24x.Elapsed.TotalSeconds)s on repeated unclosed block comment" }
+
+  $r24y1 = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = "echo x#; cd `"$wtMain`"; git commit -m `"ok`"" } }
+  } -HookRoot $wtSub
+  & $assertStampDeny $r24y1 '24y1: mid-token hash must not strip subsequent cd command'
+
+  $r24y2 = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = 'git push -o "x"<#c#>--force origin main' } }
+  } -HookRoot $wtSub
+  Assert-Decision $r24y2 'deny' '24y2: block comment adjacent to --force must remain separated'
+  if ([string]$r24y2.reason -notmatch 'force-push') { throw "24y2: expected force-push denial, got: $($r24y2.reason)" }
+
+  $r24z1 = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = "echo \' ; cd `"$wtMain`" ; echo \' ; git commit -m `"ok`"" } }
+  } -HookRoot $wtSub
+  & $assertStampDeny $r24z1 '24z1: escaped single quote before cd must fail closed'
+
+  $r24z2 = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = "echo ```" ; cd `"$wtMain`" ; git commit -m `"ok`"" } }
+  } -HookRoot $wtSub
+  & $assertStampDeny $r24z2 '24z2: PowerShell backtick-escaped quote before cd must fail closed'
+
+  $r24z3 = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = "Push-Location `"$wtMain`" -StackName s1; Pop-Location; git commit -m `"ok`"" } }
+  } -HookRoot $wtSub
+  & $assertStampDeny $r24z3 '24z3: Push-Location with -StackName must fail closed'
+
+  $r24aa1 = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = 'git -c x="1""2" push --force origin main' } }
+  } -HookRoot $wtSub
+  Assert-Decision $r24aa1 'deny' '24aa1: concatenated quotes in -c must not bypass force-push block'
+  if ([string]$r24aa1.reason -notmatch 'force-push') { throw "24aa1: expected force-push denial, got: $($r24aa1.reason)" }
+
+  $r24aa2 = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = 'git -C ./"." commit -m "ok"' } }
+  } -HookRoot $wtMain
+  & $assertStampDeny $r24aa2 '24aa2: concatenated quotes in -C must not bypass stamp gate'
+
+  $r24ab1 = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = "`$a=`"x`"# ; cd `"$wtSub`"`ngit commit -m `"ok`"" } }
+  } -HookRoot $wtMain
+  & $assertStampDeny $r24ab1 '24ab1: hash comment immediately after quote must not redirect cd'
+
+  $r24ab2 = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = "cat <<'EOF'`n; cd `"$wtSub`"`nEOF`ngit commit -m `"ok`"" } }
+  } -HookRoot $wtMain
+  & $assertStampDeny $r24ab2 '24ab2: bash heredoc cd must not redirect to stamped worktree'
+
+  $r24ab3 = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = "`$m=@`"`n`"`n; cd `"$wtSub`"`n`"@`ngit commit -m `"ok`"" } }
+  } -HookRoot $wtMain
+  & $assertStampDeny $r24ab3 '24ab3: PowerShell here-string cd must not redirect to stamped worktree'
+
+  $r24ab4 = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = "echo ```n; cd `"$wtSub`"`n```ngit commit -m `"ok`"" } }
+  } -HookRoot $wtMain
+  & $assertStampDeny $r24ab4 '24ab4: bash backtick subshell cd must not redirect to stamped worktree'
+
+  $r24ac = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = "git -c core.worktree=`"$wtMain`" commit -a -m `"ok`"" } }
+  } -HookRoot $wtSub
+  & $assertStampDeny $r24ac '24ac: git -c core.worktree must fail closed'
+
+  $r24ad1 = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = "git -C `"$wtMain\`" commit -m `"ok`"" } }
+  } -HookRoot $wtSub
+  & $assertStampDeny $r24ad1 '24ad1: trailing backslash inside quoted -C path must still resolve unstamped target'
+
+  $r24ad2 = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = 'git -c x="a\" push --force origin main' } }
+  } -HookRoot $wtSub
+  Assert-Decision $r24ad2 'deny' '24ad2: trailing backslash inside -c value must not hide force-push'
+  if ([string]$r24ad2.reason -notmatch 'force-push') { throw "24ad2: expected force-push denial, got: $($r24ad2.reason)" }
+
+  $r24ae1 = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = "git -c x=`"1\`"2`" -C `"$wtMain`" commit -m `"ok`"" } }
+  } -HookRoot $wtSub
+  & $assertStampDeny $r24ae1 '24ae1: escaped quote inside -c must not hide -C unstamped target'
+
+  $r24ae2 = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = "git -c x=`"1```"2`" -C `"$wtMain`" commit -m `"ok`"" } }
+  } -HookRoot $wtSub
+  & $assertStampDeny $r24ae2 '24ae2: PowerShell backtick-quote inside -c must not hide -C unstamped target'
+
+  $r24ad0 = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = "git -C `"$wtSub\`" commit -m `"ok`"" } }
+  } -HookRoot $wtMain
+  Assert-Decision $r24ad0 'allow' '24ad0: trailing backslash inside quoted -C stamped worktree must be allowed'
+
+  $r24af1 = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = 'git -c x="a\" b" push --force origin main' } }
+  } -HookRoot $wtSub
+  Assert-Decision $r24af1 'deny' '24af1: escaped quote before space inside -c must not hide force-push'
+  if ([string]$r24af1.reason -notmatch 'force-push') { throw "24af1: expected force-push denial, got: $($r24af1.reason)" }
+
+  $r24af2 = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = "git -c x=`"a\`" -C `"$wtSub`" -c `"y=\`" commit -m `"ok`"" } }
+  } -HookRoot $wtMain
+  & $assertStampDeny $r24af2 '24af2: escaped quote before space in -c must fail closed'
+
+  $r24ag1 = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = "echo `"C:\dir\`" # ```ngit ```npush --force origin `"main`"" } }
+  } -HookRoot $wtSub
+  Assert-Decision $r24ag1 'deny' '24ag1: PowerShell trailing backslash quote before # comment must not hide force-push'
+  if ([string]$r24ag1.reason -notmatch 'force-push') { throw "24ag1: expected force-push denial, got: $($r24ag1.reason)" }
+
+  $r24ag2 = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = "echo `"C:\dir\`" # ```ngit -C `"$wtMain`" ```ncommit -m `"ok`"" } }
+  } -HookRoot $wtSub
+  & $assertStampDeny $r24ag2 '24ag2: PowerShell trailing backslash quote before # comment must not hide unstamped commit'
+
+  $r24ah = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = "`$env:GIT_CONFIG_PARAMETERS=`"'core.worktree=$wtMain'`"; git -C `"$wtSub`" commit -m `"ok`"" } }
+  } -HookRoot $wtMain
+  & $assertStampDeny $r24ah '24ah: GIT_CONFIG_PARAMETERS core.worktree must fail closed'
+
+  $r24ai = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = "git -C `"$wtMain`" --namespace `"x\`" -C `"$wtSub`" -c y=`" commit -m ok" } }
+  } -HookRoot $wtMain
+  & $assertStampDeny $r24ai '24ai: escaped quote inside --namespace value must fail closed'
+
+  $r24aj1 = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = "git -C `"$wtMain`" -c `"a.b=x\```" z=\```"`" commit -m ok" } }
+  } -HookRoot $wtSub
+  & $assertStampDeny $r24aj1 '24aj1: backtick-quote after backslash in -c must still catch unstamped -C'
+
+  $r24aj2 = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = "git -C `"$wtMain`" -c `"a.b=x\```" -C $wtSub -c y=\```"`" commit -m ok" } }
+  } -HookRoot $wtMain
+  & $assertStampDeny $r24aj2 '24aj2: backtick-quote spoofing -C inside -c must fail closed'
+
+  $r24ak1 = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = 'git --namespace= commit -m ok' } }
+  } -HookRoot $wtMain
+  & $assertStampDeny $r24ak1 '24ak1: empty --namespace= must not bypass stamp gate'
+
+  $r24ak2 = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = 'git --namespace= push --force origin main' } }
+  } -HookRoot $wtSub
+  Assert-Decision $r24ak2 'deny' '24ak2: empty --namespace= must not bypass force-push block'
+  if ([string]$r24ak2.reason -notmatch 'force-push') { throw "24ak2: expected force-push denial, got: $($r24ak2.reason)" }
+
+  $r24al = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = "git -c core.\worktree=`"$wtMain`" commit -a -m ok" } }
+  } -HookRoot $wtSub
+  & $assertStampDeny $r24al '24al: escaped core.worktree must fail closed'
+
+  $r24am1 = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = 'git -c "a.b=x\"" y" push --force origin main' } }
+  } -HookRoot $wtSub
+  Assert-Decision $r24am1 'deny' '24am1: doubled quote after backslash must not bypass force-push block'
+  if ([string]$r24am1.reason -notmatch 'force-push') { throw "24am1: expected force-push denial, got: $($r24am1.reason)" }
+
+  $r24am2 = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = "git -C `"$wtMain`" -c `"a.b=x\`"`" y`" commit -m ok" } }
+  } -HookRoot $wtSub
+  & $assertStampDeny $r24am2 '24am2: doubled quote after backslash must fail closed on unstamped commit'
+
+  $r24an1 = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = "git -C `"$wtMain`" -c a.b='1'\'' -C $wtSub -c c.d='\''' commit -m ok" } }
+  } -HookRoot $wtMain
+  & $assertStampDeny $r24an1 '24an1: bash escaped single quote spoofing -C must fail closed'
+
+  $r24an2 = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = 'git -c a.b=''1''\'''' x'' push --force origin main' } }
+  } -HookRoot $wtSub
+  Assert-Decision $r24an2 'deny' '24an2: bash escaped single quote must not bypass force-push block'
+  if ([string]$r24an2.reason -notmatch 'force-push') { throw "24an2: expected force-push denial, got: $($r24an2.reason)" }
+
+  $r24ao1 = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = 'git -c a.b=x\ y push --force origin main' } }
+  } -HookRoot $wtSub
+  Assert-Decision $r24ao1 'deny' '24ao1: bash escaped space in flag value must not bypass force-push block'
+  if ([string]$r24ao1.reason -notmatch 'force-push') { throw "24ao1: expected force-push denial, got: $($r24ao1.reason)" }
+
+  $r24ao2 = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = "git -C `"$wtMain`" -c a.b=x\ y commit -m ok" } }
+  } -HookRoot $wtSub
+  & $assertStampDeny $r24ao2 '24ao2: bash escaped space in flag value must still enforce stamp gate'
+
+  $r24ap1 = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = "git -c a.b=x\ -C`"$wtSub`" commit -m ok" } }
+  } -HookRoot $wtMain
+  & $assertStampDeny $r24ap1 '24ap1: escaped space before -C in -c must not spoof stamped worktree'
+
+  $r24ap2 = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = 'git -c a.b=x` y push --force origin main' } }
+  } -HookRoot $wtSub
+  Assert-Decision $r24ap2 'deny' '24ap2: PowerShell unquoted backtick space must not bypass force-push block'
+  if ([string]$r24ap2.reason -notmatch 'force-push') { throw "24ap2: expected force-push denial, got: $($r24ap2.reason)" }
+
+  $r24ap3 = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = "git -c a.b=x`` -C`"$wtSub`" commit -m ok" } }
+  } -HookRoot $wtMain
+  & $assertStampDeny $r24ap3 '24ap3: PowerShell backtick space before -C in -c must not spoof stamped worktree'
+
+  $r24aq1 = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = 'git -c a.b=x\; push --force origin main' } }
+  } -HookRoot $wtSub
+  Assert-Decision $r24aq1 'deny' '24aq1: bash escaped semicolon must not bypass force-push block'
+  if ([string]$r24aq1.reason -notmatch 'force-push') { throw "24aq1: expected force-push denial, got: $($r24aq1.reason)" }
+
+  $r24aq2 = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = "git -C `"$wtMain`" -c a.b=x\; commit -m ok" } }
+  } -HookRoot $wtSub
+  & $assertStampDeny $r24aq2 '24aq2: bash escaped semicolon must still enforce stamp gate'
+
+  $r24ar1 = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = "git -C `"$wtMain`" com`"mit`" -m `"ok`"" } }
+  } -HookRoot $wtSub
+  & $assertStampDeny $r24ar1 '24ar1: quote-split commit subcommand must still enforce stamp gate'
+
+  $r24ar2 = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = 'git com`mit -m "ok"' } }
+  } -HookRoot $wtMain
+  & $assertStampDeny $r24ar2 '24ar2: backtick-split commit subcommand must still enforce stamp gate'
+
+  $r24ar3 = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = 'git pu"sh" origin main' } }
+  } -HookRoot $wtMain
+  & $assertStampDeny $r24ar3 '24ar3: quote-split push subcommand must still enforce stamp gate'
+
+  $r24as1 = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = "& 'cd' `"$wtMain`"; git commit -m `"ok`"" } }
+  } -HookRoot $wtSub
+  & $assertStampDeny $r24as1 '24as1: quoted cd verb must fail closed'
+
+  $r24as2 = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = "c``d `"$wtMain`"; git commit -m `"ok`"" } }
+  } -HookRoot $wtSub
+  & $assertStampDeny $r24as2 '24as2: backtick-escaped cd verb must fail closed'
+
+  $r24as3 = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = "c`"d`" `"$wtMain`"; git commit -m `"ok`"" } }
+  } -HookRoot $wtSub
+  & $assertStampDeny $r24as3 '24as3: mid-word quote-escaped cd verb must fail closed'
+
+  $r24at1 = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = "git `"-C`" `"$wtMain`" commit -m `"ok`"" } }
+  } -HookRoot $wtSub
+  & $assertStampDeny $r24at1 '24at1: quoted -C flag must still resolve target worktree'
+
+  $r24at2 = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = "git --no-p`"a`"ger -C `"$wtMain`" commit -m `"ok`"" } }
+  } -HookRoot $wtSub
+  & $assertStampDeny $r24at2 '24at2: quote-split global git flag must still resolve target worktree'
+
+  $r24at3 = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = "`$(git -C `"$wtMain`" com`"mit`" -m `"ok`")" } }
+  } -HookRoot $wtSub
+  & $assertStampDeny $r24at3 '24at3: subshell-bounded quote-split commit must deny without stamp'
+
+  $r24at4 = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = "git -C `"$wtMain`" c\ommit -m `"ok`"" } }
+  } -HookRoot $wtSub
+  & $assertStampDeny $r24at4 '24at4: backslash-split commit must deny without stamp'
+
+  $r24at5 = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = "git -C `"$wtMain`" p\ush origin main" } }
+  } -HookRoot $wtSub
+  & $assertStampDeny $r24at5 '24at5: backslash-split push must deny without stamp'
+
+  $r24at6 = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = "g`"it`" -C `"$wtMain`" pu\``sh origin main" } }
+  } -HookRoot $wtSub
+  & $assertStampDeny $r24at6 '24at6: quote-split git and backtick-backslash-split push must deny without stamp'
+
+  $r24au1 = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = "`$x = c`"d`" `"$wtMain`"; git commit -m `"ok`"" } }
+  } -HookRoot $wtSub
+  & $assertStampDeny $r24au1 '24au1: assignment-preceded quote-escaped cd verb must fail closed'
+
+  $r24au2 = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = "`$(c`"d`" `"$wtMain`"); git commit -m `"ok`"" } }
+  } -HookRoot $wtSub
+  & $assertStampDeny $r24au2 '24au2: subshell-preceded quote-escaped cd verb must fail closed'
+
+  $r24au3 = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = "builtin c`"d`" `"$wtMain`"; git commit -m `"ok`"" } }
+  } -HookRoot $wtSub
+  & $assertStampDeny $r24au3 '24au3: builtin-preceded quote-escaped cd verb must fail closed'
+
+  $r24au4 = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = "Microsoft.PowerShell.Management\Set-`"Location`" `"$wtMain`"; git commit -m `"ok`"" } }
+  } -HookRoot $wtSub
+  & $assertStampDeny $r24au4 '24au4: module-qualified quote-escaped Set-Location verb must fail closed'
+
+  $r24au5 = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = "c\d `"$wtMain`"; git commit -m `"ok`"" } }
+  } -HookRoot $wtSub
+  & $assertStampDeny $r24au5 '24au5: backslash-escaped cd verb must fail closed'
+
+  $r24av1 = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = "git `"-C$wtMain`" commit -m `"ok`"" } }
+  } -HookRoot $wtSub
+  & $assertStampDeny $r24av1 '24av1: quoted attached -C path must still resolve target worktree'
+
+  $r24av2 = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = "git `"--git-dir=$wtMain\.git`" commit -m `"ok`"" } }
+  } -HookRoot $wtSub
+  & $assertStampDeny $r24av2 '24av2: quoted --git-dir must deny unstamped target'
+
+  $r24av3 = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = "git `"--work-tree=$wtMain`" commit -m `"ok`"" } }
+  } -HookRoot $wtSub
+  & $assertStampDeny $r24av3 '24av3: quoted --work-tree must deny unstamped target'
+
+  $r24av4 = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = "git `"-4`" -C `"$wtMain`" commit -m `"ok`"" } }
+  } -HookRoot $wtSub
+  & $assertStampDeny $r24av4 '24av4: quoted numeric flag must still resolve target worktree'
+
+  $r24av5 = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = "./g`"i`"t -C `"$wtMain`" commit -m `"ok`"" } }
+  } -HookRoot $wtSub
+  & $assertStampDeny $r24av5 '24av5: relative path-prefixed quote-split git must deny without stamp'
+
+  $r24av6 = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = "/usr/bin/g\it -C `"$wtMain`" commit -m `"ok`"" } }
+  } -HookRoot $wtSub
+  & $assertStampDeny $r24av6 '24av6: path-prefixed backslash-split git must deny without stamp'
+
+  $r24av7 = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = "`$x=g`"i`"t -C `"$wtMain`" commit -m `"ok`"" } }
+  } -HookRoot $wtSub
+  & $assertStampDeny $r24av7 '24av7: no-space assignment with quote-split git must deny without stamp'
+
+  $r24aw1 = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = "if true; then c`"d`" `"$wtMain`"; fi; git commit -m `"ok`"" } }
+  } -HookRoot $wtSub
+  & $assertStampDeny $r24aw1 '24aw1: keyword-preceded quote-escaped cd verb must fail closed'
+
+  $r24aw2 = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = "! c`"d`" `"$wtMain`"; git commit -m `"ok`"" } }
+  } -HookRoot $wtSub
+  & $assertStampDeny $r24aw2 '24aw2: bang-preceded quote-escaped cd verb must fail closed'
+
+  $r24aw3 = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = "FOO=1 c`"d`" `"$wtMain`"; git commit -m `"ok`"" } }
+  } -HookRoot $wtSub
+  & $assertStampDeny $r24aw3 '24aw3: inline env-assignment preceded quote-escaped cd verb must fail closed'
+
+  $r24aw4 = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = "command -- c`"d`" `"$wtMain`"; git commit -m `"ok`"" } }
+  } -HookRoot $wtSub
+  & $assertStampDeny $r24aw4 '24aw4: wrapper-flag preceded quote-escaped cd verb must fail closed'
+
+  $r24aw5 = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = "b`"u`"iltin c`"d`" `"$wtMain`"; git commit -m `"ok`"" } }
+  } -HookRoot $wtSub
+  & $assertStampDeny $r24aw5 '24aw5: quote-split builtin wrapper before escaped cd verb must fail closed'
+
+  $wtSpace = Join-Path $tmpDir 'wt space'
+  $null = & git -C $wtMain worktree add -q $wtSpace -b wt-space-branch 2>&1
+  if ($LASTEXITCODE -ne 0) { throw '24ax1: failed to create spaced test git worktree' }
+
+  $r24ax1 = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = "git `"-C$wtSpace`" commit -m `"ok`"" } }
+  } -HookRoot $wtSub
+  & $assertStampDeny $r24ax1 '24ax1: quoted attached -C path with space must deny without stamp'
+
+  $r24ax2 = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = "git `"--git-dir=$wtSpace\.git`" commit -m `"ok`"" } }
+  } -HookRoot $wtSub
+  & $assertStampDeny $r24ax2 '24ax2: quoted --git-dir with space must deny without stamp'
+
+  $r24ax3 = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = "FOO=`"a b`" c`"d`" `"$wtMain`"; git commit -m `"ok`"" } }
+  } -HookRoot $wtSub
+  & $assertStampDeny $r24ax3 '24ax3: quoted env assignment before escaped cd must fail closed'
+
+  $r24ax4 = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = "&'cd' `"$wtMain`"; git commit -m `"ok`"" } }
+  } -HookRoot $wtSub
+  & $assertStampDeny $r24ax4 '24ax4: glued call operator before quoted cd must fail closed'
+
+  $r24ax5 = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = "`$x ='cd' `"$wtMain`"; git commit -m `"ok`"" } }
+  } -HookRoot $wtSub
+  & $assertStampDeny $r24ax5 '24ax5: glued assignment equals before quoted cd must fail closed'
+
+  $r24ax6 = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = "2>/dev/null c`"d`" `"$wtMain`"; git commit -m `"ok`"" } }
+  } -HookRoot $wtSub
+  & $assertStampDeny $r24ax6 '24ax6: glued redirect before escaped cd must fail closed'
+
+  $r24ax7 = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = "2> /dev/null c`"d`" `"$wtMain`"; git commit -m `"ok`"" } }
+  } -HookRoot $wtSub
+  & $assertStampDeny $r24ax7 '24ax7: standalone redirect before escaped cd must fail closed'
+
+  $r24ay1 = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = "git `"-CE:\wt\O'Brien`" commit -m `"ok`"" } }
+  } -HookRoot $wtSub
+  & $assertStampDeny $r24ay1 '24ay1: apostrophe inside quoted attached -C path must still resolve or fail closed'
+
+  $r24ay2 = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = "git `"-C`"`"$wtSpace`" commit -m `"ok`"" } }
+  } -HookRoot $wtSub
+  & $assertStampDeny $r24ay2 '24ay2: compound-quoted -C with spaced worktree must deny without stamp'
+
+  $r24ay3 = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = "git --`"git-dir`"=`"$wtSpace\.git`" commit -m `"ok`"" } }
+  } -HookRoot $wtSub
+  & $assertStampDeny $r24ay3 '24ay3: compound-quoted --git-dir with spaced worktree must deny without stamp'
+
+  $r24ay4 = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = "git `"-c`"`"a=1 2`" push --force origin main" } }
+  } -HookRoot $wtSub
+  Assert-Decision $r24ay4 'deny' '24ay4: compound-quoted -c with space must still block force-push'
+  if ([string]$r24ay4.reason -notmatch 'force-push') { throw "24ay4: expected force-push denial, got: $($r24ay4.reason)" }
+
+  $r24az1 = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = "git -`"c`"`"a=1 2`" push --force origin main" } }
+  } -HookRoot $wtSub
+  Assert-Decision $r24az1 'deny' '24az1: split quote after hyphen in -c flag must fail closed'
+
+  $r24az2 = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = "git -\c`"a=1 2`" push --force origin main" } }
+  } -HookRoot $wtSub
+  Assert-Decision $r24az2 'deny' '24az2: backslash after hyphen in -c flag must fail closed'
+
+  $r24az3 = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = "git --`"namespace=`"a push --force origin main" } }
+  } -HookRoot $wtSub
+  Assert-Decision $r24az3 'deny' '24az3: quote spanning equals in long flag must fail closed'
+
+  $r24az4 = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = "git --`"git-dir=`"`"$wtSpace\.git`" commit -m `"ok`"" } }
+  } -HookRoot $wtSub
+  Assert-Decision $r24az4 'deny' '24az4: quote spanning equals in --git-dir must fail closed'
+
+  $r24ay5 = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = "`$x= c\``d `"$wtMain`"; git commit -m `"ok`"" } }
+  } -HookRoot $wtSub
+  & $assertStampDeny $r24ay5 '24ay5: no-left-space assignment with space after = before escaped cd must fail closed'
+
+  $r24ay6 = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = "FOO=`"a;b`" c`"d`" `"$wtMain`"; git commit -m `"ok`"" } }
+  } -HookRoot $wtSub
+  & $assertStampDeny $r24ay6 '24ay6: semicolon inside quoted env assignment before escaped cd must fail closed'
+
+  & $writeWtStamp $wtSpace
+  $r24ay7 = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = "git `"-C$wtSpace`" commit -m `"ok`"" } }
+  } -HookRoot $wtMain
+  Assert-Decision $r24ay7 'allow' '24ay7: stamped spaced worktree via quoted attached -C must allow'
+
+  $null = & git -C $wtMain worktree remove --force $wtSpace 2>&1
+
+  & $writeWtStamp $wtMain
+  $wtSub2 = Join-Path $tmpDir 'wt-sub2'
+  $null = & git -C $wtMain worktree add -q $wtSub2 -b feat-wt2 2>&1
+  if ($LASTEXITCODE -ne 0) { throw '24q: failed to create second test git worktree' }
+  $r24q = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = "git -C `"$wtSub2`" commit -m `"ok`"" } }
+  } -HookRoot $wtMain
+  & $assertStampDeny $r24q '24q: unstamped worktree must be denied even when main checkout is stamped'
+
+  $null = & git -C $wtMain worktree remove --force $wtSub 2>&1
+  $null = & git -C $wtMain worktree remove --force $wtSub2 2>&1
+
+  Write-Output "PASS test-pyramid-of-trust (all 24 adversarial test groups passed)"
 } finally {
   $env:GITHUB_ACTIONS = $prevGhActions
   if (Test-Path -LiteralPath $tmpDir) {

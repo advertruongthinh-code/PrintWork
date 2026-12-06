@@ -19,6 +19,7 @@ Nơi đăng ký hook: `.claude/settings.json`, `.codex/hooks.json`, `.agents/hoo
 | `Blocked reading local .env secret files.` | Đọc `.env` | Dùng `.env.example` |
 | `Blocked shell command: too long to check safely` | Lệnh dài đến mức luật không kiểm kịp trong 5 giây (hook chạy quá giờ thì không chặn được, nên bị chặn trước) | Tách lệnh, hoặc đưa văn bản dài vào tệp bằng công cụ ghi tệp |
 | `Blocked direct shell access to Kerberos keyta` | Truy cập `*.keytab` | Không đọc; nhờ owner |
+| `Blocked obfuscated git flag: pass standard un` | Cờ Git bị chèn ký tự thoát hoặc dấu nháy bất thường | Dùng cờ Git chuẩn không chèn ký tự thoát |
 
 ## PreToolUse: khảo sát và sửa mã
 
