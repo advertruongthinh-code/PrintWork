@@ -629,7 +629,7 @@ try {
       @{ name = 'edit_file'; args = @{ Path = (Join-Path $rootPath 'scripts\tooling\verify.ps1') } },
       @{ name = 'swarm'; args = @{ action = 'add'; name = 'nas-verifier'; brief = 'Perform an independent code review of verify.ps1 using /ponytail-review' } }
     ) } | ConvertTo-Json -Compress -Depth 6),
-    (@{ source = 'MODEL'; type = 'PLANNER_RESPONSE'; content = 'Status: patched and reviewed.' } | ConvertTo-Json -Compress)
+    (@{ source = 'MODEL'; type = 'PLANNER_RESPONSE'; content = "Status: patched and reviewed.`nSkill: ponytail, ponytail-review, ponytail-audit, code-review-and-quality, security-and-hardening" } | ConvertTo-Json -Compress)
   )
   [IO.File]::WriteAllLines($txSwarmRev, $f3Lines, [Text.UTF8Encoding]::new($false))
   $s20c1 = Invoke-HookJson $stopGate 'gemini' @{
@@ -645,7 +645,7 @@ try {
       @{ name = 'edit_file'; args = @{ Path = (Join-Path $rootPath 'scripts\tooling\verify.ps1') } },
       @{ name = 'swarm'; args = @{ action = 'add'; name = 'security-fix'; brief = 'Implement patch in verify.ps1' } }
     ) } | ConvertTo-Json -Compress -Depth 6),
-    (@{ source = 'MODEL'; type = 'PLANNER_RESPONSE'; content = 'Status: patched.' } | ConvertTo-Json -Compress)
+    (@{ source = 'MODEL'; type = 'PLANNER_RESPONSE'; content = "Status: patched.`nSkill: ponytail, ponytail-review, ponytail-audit, code-review-and-quality, security-and-hardening" } | ConvertTo-Json -Compress)
   )
   [IO.File]::WriteAllLines($txSwarmAuthor, $f3AuthorLines, [Text.UTF8Encoding]::new($false))
   $s20c2 = Invoke-HookJson $stopGate 'gemini' @{
@@ -723,7 +723,7 @@ try {
     (@{ source = 'SYSTEM'; type = 'SYSTEM_MESSAGE'; content = "The following is a <SYSTEM_MESSAGE>:`n<SYSTEM_MESSAGE>`n[Message] sender=system priority=MESSAGE_PRIORITY_HIGH content=[swarm] new board message #30`n</SYSTEM_MESSAGE>" } | ConvertTo-Json -Compress),
     (@{ source = 'SYSTEM'; type = 'SYSTEM_MESSAGE'; content = "The following is a <SYSTEM_MESSAGE>:`n<SYSTEM_MESSAGE>`n[Message] sender=$parentId priority=MESSAGE_PRIORITY_HIGH content=You have just started. Your assignment (recorded on the board as #30 for @s1-author):`nOwn server/src/domain.rs and server/src/events.rs`n</SYSTEM_MESSAGE>" } | ConvertTo-Json -Compress),
     (@{ source = 'MODEL'; tool_calls = @(@{ name = 'edit_file'; args = @{ Path = 'server/src/events.rs' } }) } | ConvertTo-Json -Compress -Depth 6),
-    (@{ source = 'MODEL'; type = 'PLANNER_RESPONSE'; content = '@s1-verifier [ready]' } | ConvertTo-Json -Compress)
+    (@{ source = 'MODEL'; type = 'PLANNER_RESPONSE'; content = "@s1-verifier [ready]`nSkill: ponytail, ponytail-review, ponytail-audit, code-review-and-quality, security-and-hardening" } | ConvertTo-Json -Compress)
   )
   [IO.File]::WriteAllLines($workerTx, $workerLines, [Text.UTF8Encoding]::new($false))
 
@@ -796,7 +796,7 @@ try {
   [IO.File]::WriteAllLines($coordBoardTx, @(
     (@{ source = 'SYSTEM'; type = 'SYSTEM_MESSAGE'; content = "The following is a <SYSTEM_MESSAGE>:`n<SYSTEM_MESSAGE>`n[Message] sender=system priority=MESSAGE_PRIORITY_HIGH content=[swarm] new board message #30`n</SYSTEM_MESSAGE>" } | ConvertTo-Json -Compress),
     (@{ source = 'MODEL'; tool_calls = @(@{ name = 'edit_file'; args = @{ Path = 'server/src/domain.rs' } }) } | ConvertTo-Json -Compress -Depth 5),
-    (@{ source = 'MODEL'; type = 'PLANNER_RESPONSE'; content = 'Done.' } | ConvertTo-Json -Compress)
+    (@{ source = 'MODEL'; type = 'PLANNER_RESPONSE'; content = "Done.`nSkill: ponytail, ponytail-review, ponytail-audit, code-review-and-quality, security-and-hardening" } | ConvertTo-Json -Compress)
   ), [Text.UTF8Encoding]::new($false))
   $r21cCoordStop = Invoke-HookJson $stopGate 'gemini' @{
     terminationReason = 'NO_TOOL_CALL'; fullyIdle = $true; executionNum = 1
@@ -812,7 +812,7 @@ try {
     (@{ source = 'MODEL'; tool_calls = @(@{ name = 'run_command'; args = @{ CommandLine = 'python -m graphify query "blast"' } }) } | ConvertTo-Json -Compress -Depth 5),
     (@{ source = 'MODEL'; type = 'GENERIC'; status = 'DONE'; content = "Command exited with code 1.`nNo module named graphify" } | ConvertTo-Json -Compress),
     (@{ source = 'MODEL'; tool_calls = @(@{ name = 'edit_file'; args = @{ Path = 'server/src/domain.rs' } }) } | ConvertTo-Json -Compress -Depth 5),
-    (@{ source = 'MODEL'; type = 'PLANNER_RESPONSE'; content = 'Done.' } | ConvertTo-Json -Compress)
+    (@{ source = 'MODEL'; type = 'PLANNER_RESPONSE'; content = "Done.`nSkill: ponytail, ponytail-review, ponytail-audit, code-review-and-quality, security-and-hardening" } | ConvertTo-Json -Compress)
   ), [Text.UTF8Encoding]::new($false))
   $r21dFailDom = Invoke-HookJson $guard 'gemini' @{
     conversationId = 'standalone-cli'; transcriptPath = $cliFailTx; cwd = $swRepo
@@ -834,7 +834,7 @@ try {
     (@{ source = 'MODEL'; tool_calls = @(@{ name = 'call_mcp_tool'; args = @{ ServerName = 'serena'; ToolName = 'find_symbol'; Arguments = '{}' } }) } | ConvertTo-Json -Compress -Depth 5),
     (@{ source = 'MODEL'; tool_calls = @(@{ name = 'edit_file'; args = @{ Path = 'server/src/domain.rs' } }) } | ConvertTo-Json -Compress -Depth 5),
     (@{ source = 'MODEL'; tool_calls = @(@{ name = 'invoke_subagent'; args = @{ TypeName = 'code-reviewer' } }) } | ConvertTo-Json -Compress -Depth 5),
-    (@{ source = 'MODEL'; type = 'PLANNER_RESPONSE'; content = 'Done.' } | ConvertTo-Json -Compress)
+    (@{ source = 'MODEL'; type = 'PLANNER_RESPONSE'; content = "Done.`nSkill: ponytail, ponytail-review, ponytail-audit, code-review-and-quality, security-and-hardening" } | ConvertTo-Json -Compress)
   ), [Text.UTF8Encoding]::new($false))
   $r21dOk = Invoke-HookJson $guard 'gemini' @{
     conversationId = 'standalone-cli'; transcriptPath = $cliOkTx; cwd = $swRepo
@@ -857,7 +857,7 @@ try {
     (@{ source = 'MODEL'; type = 'GENERIC'; status = 'ERROR'; content = 'tool list_resources is not allowed in this context' } | ConvertTo-Json -Compress),
     (@{ source = 'MODEL'; tool_calls = @(@{ name = 'edit_file'; args = @{ Path = 'server/src/domain.rs' } }) } | ConvertTo-Json -Compress -Depth 5),
     (@{ source = 'MODEL'; tool_calls = @(@{ name = 'invoke_subagent'; args = @{ TypeName = 'code-reviewer' } }) } | ConvertTo-Json -Compress -Depth 5),
-    (@{ source = 'MODEL'; type = 'PLANNER_RESPONSE'; content = 'Done.' } | ConvertTo-Json -Compress)
+    (@{ source = 'MODEL'; type = 'PLANNER_RESPONSE'; content = "Done.`nSkill: ponytail, ponytail-review, ponytail-audit, code-review-and-quality, security-and-hardening" } | ConvertTo-Json -Compress)
   ), [Text.UTF8Encoding]::new($false))
   $r21e = Invoke-HookJson $guard 'gemini' @{
     conversationId = 'mcp-unavail'; transcriptPath = $mcpUnavailTx; cwd = $swRepo

@@ -462,8 +462,9 @@ function Read-PrintWorkNormalizedTranscript {
       $msg = $obj.message
       $contentVal = if ($msg.PSObject.Properties['content']) { $msg.content } else { $null }
       if ($recType -eq 'user') {
+        $isMeta = [bool]($obj.PSObject.Properties['isMeta'] -and $obj.isMeta)
         if ($contentVal -is [string]) {
-          $records.Add([PSCustomObject]@{ Role = 'user'; Text = $contentVal; ToolCalls = @(); IsError = $false; IsHookDenial = $false; ErrorText = ""; McpUnavailable = $false })
+          $records.Add([PSCustomObject]@{ Role = 'user'; IsMeta = $isMeta; Text = $contentVal; ToolCalls = @(); IsError = $false; IsHookDenial = $false; ErrorText = ""; McpUnavailable = $false })
         } elseif ($null -ne $contentVal) {
           $toolResultRecs = New-Object 'System.Collections.Generic.List[object]'
           $userTexts = New-Object 'System.Collections.Generic.List[string]'
@@ -499,7 +500,7 @@ function Read-PrintWorkNormalizedTranscript {
           if ($toolResultRecs.Count -gt 0) {
             foreach ($tr in $toolResultRecs) { $records.Add($tr) }
           } elseif ($userTexts.Count -gt 0) {
-            $records.Add([PSCustomObject]@{ Role = 'user'; Text = ($userTexts -join "`n"); ToolCalls = @(); IsError = $false; IsHookDenial = $false; ErrorText = ""; McpUnavailable = $false })
+            $records.Add([PSCustomObject]@{ Role = 'user'; IsMeta = $isMeta; Text = ($userTexts -join "`n"); ToolCalls = @(); IsError = $false; IsHookDenial = $false; ErrorText = ""; McpUnavailable = $false })
           }
         }
         continue

@@ -56,6 +56,43 @@ function Normalize-ArgString([object]$rawVal) {
   return $s.Replace('\', '/')
 }
 
+function Add-LoadedSkills([System.Collections.Generic.HashSet[string]]$loaded, $toolCalls) {
+  foreach ($call in @($toolCalls)) {
+    if ($null -eq $call -or -not $call.Name -or $null -eq $call.Args) { continue }
+    if ([string]$call.Name -ceq 'Skill') {
+      if ($call.Args.PSObject.Properties['skill']) { [void]$loaded.Add(([string]$call.Args.skill -replace '^.*:', '')) }
+      continue
+    }
+    $pattern = '(?i:[\\/]skills[\\/])([\w.-]+)(?i:[\\/]SKILL\.md)'
+    $props = @('Path', 'file_path', 'path', 'AbsolutePath')
+    $fromShell = $false
+    if ([string]$call.Name -in @('run_command', 'Bash', 'PowerShell', 'shell', 'exec_command')) {
+      # Only commands that print the file count as loading it; searching it does not.
+      $pattern = '(?m)(?:^|[;&|]\s*)(?:(?i:Get-Content|gc)|cat|type|head|sed)\b[^\r\n]*?([^\s"'';&|]*' + $pattern + ')'
+      $fromShell = $true
+      $props = @('CommandLine', 'command', 'cmd')
+    } elseif ([string]$call.Name -notin @('read_file', 'Read', 'view_file')) { continue }
+    foreach ($prop in $props) {
+      if ($call.Args.PSObject.Properties[$prop] -and [string]$call.Args.$prop -cmatch $pattern) {
+        if (-not $fromShell) {
+          [void]$loaded.Add($Matches[1])
+        } else {
+          $skillFile = $Matches[1]
+          $skillName = $Matches[2]
+          if (-not [IO.Path]::IsPathRooted($skillFile)) { $skillFile = Join-Path $root $skillFile }
+          if (Test-Path -LiteralPath $skillFile -PathType Leaf) { [void]$loaded.Add($skillName) }
+        }
+        break
+      }
+    }
+  }
+}
+
+function Get-UndeclaredSkills([System.Collections.Generic.HashSet[string]]$loaded, [string]$message) {
+  $declared = (@([regex]::Matches($message, '(?im)^[\s>*_\-\d.|]*Skills?\b[^:\r\n]*:(.+)$') | ForEach-Object { $_.Groups[1].Value }) -join ',')
+  return @($loaded | Where-Object { $declared -notmatch ('(?i)(?<![\w-])' + [regex]::Escape($_) + '(?![\w-])') } | Sort-Object)
+}
+
 function Normalize-McpServerName([object]$name) {
   $n = (Normalize-ArgString $name).ToLowerInvariant()
   if ($n -match '(?:^|_)graphify$') { return 'graphify' }
@@ -117,6 +154,7 @@ try {
   Allow-Stop $effProvider
 }
 
+$loadedSkills = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
 $codexReviewDir = ''
 if ($effProvider -eq 'codex' -and $payload.PSObject.Properties['session_id'] -and
     ([string]$payload.session_id -match '^[a-z0-9][a-z0-9_-]{0,127}$')) {
@@ -135,16 +173,33 @@ if ($RecordCodexReview) {
   if ($payload.hook_event_name -eq 'SubagentStart') {
     [void][IO.Directory]::CreateDirectory((Split-Path -Parent $startFile))
     [IO.File]::WriteAllText($startFile, (Get-PrintWorkVerifyFingerprint $root).ToLowerInvariant())
-    Write-Output 'Read ponytail-review/SKILL.md, review the assigned changes, and finish with one plain line: PrintWork-Review: pass or PrintWork-Review: findings. Use findings only after providing your concrete findings.'
+    Write-Output 'Read ponytail-review/SKILL.md, review the assigned changes, and finish with one plain line: PrintWork-Review: pass or PrintWork-Review: findings. Use findings only after providing your concrete findings. Put the line Skill: ponytail-review above it.'
     exit 0
   }
   if ($payload.hook_event_name -eq 'SubagentStop' -and
       $payload.PSObject.Properties['last_assistant_message'] -and
-      (([string]$payload.last_assistant_message).TrimEnd() -match '(?im)^PrintWork-Review: (?:pass|findings)\z') -and
+      (([string]$payload.last_assistant_message).TrimEnd() -match '(?im)^PrintWork-Review: (?:pass|findings)(?:\r?\n[\s>*_\-\d.|]*Skills?\b[^:\r\n]*:.*)*\z') -and
       (Test-Path -LiteralPath $startFile -PathType Leaf)) {
     $reviewFingerprint = (Get-PrintWorkVerifyFingerprint $root).ToLowerInvariant()
     if ([IO.File]::ReadAllText($startFile) -ceq $reviewFingerprint) {
       [void][IO.Directory]::CreateDirectory((Join-Path $codexReviewDir "$reviewFingerprint/$role"))
+    }
+  }
+  Allow-Stop $effProvider
+}
+
+# Subagents are held to skill disclosure only; the other gates belong to the main session.
+if ($payload.PSObject.Properties['hook_event_name'] -and $payload.hook_event_name -eq 'SubagentStop') {
+  if ($payload.PSObject.Properties['stop_hook_active'] -and $payload.stop_hook_active) { Allow-Stop $effProvider }
+  $agentTranscript = if ($payload.PSObject.Properties['agent_transcript_path']) { [string]$payload.agent_transcript_path } else { '' }
+  $finalText = if ($payload.PSObject.Properties['last_assistant_message']) { [string]$payload.last_assistant_message } else { '' }
+  if ($finalText -and $agentTranscript -and (Test-Path -LiteralPath $agentTranscript -PathType Leaf)) {
+    foreach ($entry in (Read-PrintWorkNormalizedTranscript -TranscriptPath $agentTranscript)) {
+      Add-LoadedSkills $loadedSkills $entry.ToolCalls
+    }
+    $undeclared = @(Get-UndeclaredSkills $loadedSkills $finalText)
+    if ($undeclared.Count) {
+      Block-Stop $effProvider "PYRAMID OF TRUST GATE: Final response does not declare loaded skill(s): $($undeclared -join ', '). Resend your full final answer unchanged, with a line 'Skill: <name>' above the last line."
     }
   }
   Allow-Stop $effProvider
@@ -265,6 +320,7 @@ if ($payload.PSObject.Properties['testOverride'] -and $null -ne $payload.testOve
     $lastUserIdx = -1
     for ($i = 0; $i -lt $entries.Count; $i++) {
       if ([string]$entries[$i].Role -eq 'user') {
+        if ($entries[$i].PSObject.Properties['IsMeta'] -and $entries[$i].IsMeta) { continue }
         if ($effProvider -eq 'codex' -and [string]$entries[$i].Text -match '^(PYRAMID OF TRUST GATE:|PrintWork checkpoint due:)') { continue }
         $lastUserIdx = $i
         $lastUserText = [string]$entries[$i].Text
@@ -417,6 +473,7 @@ if ($payload.PSObject.Properties['testOverride'] -and $null -ne $payload.testOve
       if ([string]$entry.Role -ne 'assistant') { continue }
       if ($script:pendingReviewSubagent) { $invokedReview = $true; $script:pendingReviewSubagent = $false }
       if ($script:pendingSecuritySubagent) { $invokedSecurityAuditor = $true; $script:pendingSecuritySubagent = $false }
+      Add-LoadedSkills $loadedSkills $entry.ToolCalls
       $hasCalls = @($entry.ToolCalls).Count -gt 0
       if ($hasCalls) {
         $transcriptAssistantMessage = ""
@@ -618,6 +675,10 @@ if (-not [string]::IsNullOrWhiteSpace($lastAssistantMessage)) {
   $emojiRegex = [regex]'[\uD83C-\uDBFF][\uDC00-\uDFFF]|[\u2600-\u26FF\u2700-\u27BF]'
   if ($emojiRegex.IsMatch($lastAssistantMessage)) {
     $reasons += "Final response contains forbidden emoji characters; rewrite concisely without emoji."
+  }
+  $undeclared = @(Get-UndeclaredSkills $loadedSkills $lastAssistantMessage)
+  if ($undeclared.Count) {
+    $reasons += "Final response does not declare loaded skill(s): $($undeclared -join ', '). Add a line 'Skill: <name>'."
   }
   $normUserText = if (-not [string]::IsNullOrWhiteSpace($lastUserText)) {
     ($lastUserText.Normalize([System.Text.NormalizationForm]::FormD) -replace '\p{Mn}', '' -replace '[\u0110\u0111]', 'd')

@@ -2,6 +2,15 @@
 
 Hệ thống quản lý lệnh sản xuất toàn diện cho hoạt động in: tiếp nhận tệp từ Dropzone dùng chung (không xóa tệp gốc `XuatFile`), điều phối máy in/vật liệu/gia công, đồng bộ tệp giữa hai NAS (`DS923+` văn phòng và `DS918+` xưởng) kèm xem trước ảnh cô lập, cập nhật tiến độ thời gian thực qua SSE/WebSocket, tự chọn tuyến LAN nội bộ hoặc từ xa qua Cloudflare Tunnel, chốt báo cáo & thống kê sản lượng cuối tháng, hỗ trợ giao diện Sáng/Tối VS Code 2026 và trợ giúp ngoại tuyến (`F1`).
 
+## Cài đặt máy cho agent
+
+- Claude Code đọc trực tiếp `AGENTS.md` (không dùng `CLAUDE.md`); bật plugin `cc-plugin-agents-md` với `instructionFiles = claude-md-or-agents-md`.
+- Skill `ui-ux-pro-max` cần junction cục bộ (`.claude/skills/` được gitignore):
+
+```powershell
+New-Item -ItemType Junction -Path .claude\skills\ui-ux-pro-max -Target .agents\skills\ui-ux-pro-max
+```
+
 ## Tính năng chính
 
 - **Điều phối & Dropzone dùng chung:** Kéo thả hoặc chọn nhiều tệp từ `XuatFile`, kiểm tra tương thích khổ máy-vật liệu, phát hành (`FICLONE` sang `SanXuat`) và theo dõi vòng đời lệnh theo 3 vai trò Active Directory (`Quản lý sản xuất`, `Điều phối viên`, `Nhân viên in`).

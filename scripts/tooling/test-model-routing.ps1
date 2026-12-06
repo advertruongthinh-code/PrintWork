@@ -165,6 +165,35 @@ foreach ($tool in 'Read', 'Grep') {
   if ($actual -ne 'deny') { throw "$tool of .env: expected deny, got $actual" }
 }
 
+# Loaded skills must be declared in the final response of the main session and of subagents.
+$tx = Join-Path ([IO.Path]::GetTempPath()) ('pw-skill-' + [guid]::NewGuid().ToString('N') + '.jsonl')
+try {
+  $gate = Join-Path $root '.agents/hooks/stop-quality-gate.ps1'
+  $loads = @(
+    @{ name = 'Skill'; input = @{ skill = 'egm:egm-review' } },
+    @{ name = 'Read'; input = @{ file_path = 'E:\x\.claude\skills\context-engineering\SKILL.md' } })
+  [IO.File]::WriteAllLines($tx, [string[]]@(
+      (@{ type = 'user'; message = @{ role = 'user'; content = 'go' } } | ConvertTo-Json -Compress -Depth 8),
+      (@{ type = 'assistant'; message = @{ role = 'assistant'; content = @($loads | ForEach-Object { @{ type = 'tool_use'; id = 't'; name = $_.name; input = $_.input } }) } } | ConvertTo-Json -Compress -Depth 8),
+      (@{ type = 'user'; isMeta = $true; message = @{ role = 'user'; content = 'skill body' } } | ConvertTo-Json -Compress -Depth 8),
+      (@{ type = 'assistant'; message = @{ role = 'assistant'; content = @(@{ type = 'tool_use'; id = 's'; name = 'Bash'; input = @{ command = 'git diff HEAD -- .claude/skills/impeccable/SKILL.md' } }, @{ type = 'tool_use'; id = 'f'; name = 'Bash'; input = @{ command = 'cd x && cat .claude/skills/zz-made-up/SKILL.md' } }) } } | ConvertTo-Json -Compress -Depth 8)))
+  foreach ($case in @(
+      @('Stop', 'block', 'done'),
+      @('Stop', 'block', 'Skill: egm-review'),
+      @('Stop', 'allow', "Skill: egm-review, context-engineering`ndone"),
+      @('Stop', 'allow', "**Skills used:** egm-review, context-engineering"),
+      @('SubagentStop', 'block', 'done'),
+      @('SubagentStop', 'allow', "done`n**Skill:** context-engineering, egm-review"))) {
+    $payload = @{ hook_event_name = $case[0]; session_id = 'skill-test'; stop_hook_active = $false; last_assistant_message = $case[2]; testBypassDiskStamps = $true }
+    if ($case[0] -eq 'Stop') { $payload.transcript_path = $tx } else { $payload.agent_transcript_path = $tx }
+    $out = ($payload | ConvertTo-Json -Compress | & $pwshExe -NoProfile -ExecutionPolicy Bypass -File $gate -Provider claude) | Out-String
+    $blocked = $out -match 'does not declare loaded skill'
+    if ($blocked -ne ($case[1] -eq 'block')) { throw "skill disclosure $($case[0]) '$($case[2])': expected $($case[1]), got $out" }
+  }
+} finally {
+  Remove-Item -LiteralPath $tx -Force -ErrorAction SilentlyContinue
+}
+
 # issue-check must round-trip Vietnamese text through a gh that writes raw UTF-8 bytes.
 if ($env:OS -eq 'Windows_NT') {
   $fake = Join-Path ([IO.Path]::GetTempPath()) ('pw-gh-' + [guid]::NewGuid().ToString('N'))

@@ -161,7 +161,7 @@ Khi triển khai #43, mỗi lần thật sự chuyển sang Hoàn thành, server
 | Thành phần | Vai trò |
 | --- | --- |
 | PrintWork Server trên DS923+ | Docker container (Rust `axum` + SQLite WAL), xác thực qua Synology Directory Server, quản lý Dropzone, polling trạng thái đồng bộ `DS918+` mỗi 15 giây |
-| DS918+ tại xưởng | Đang vận hành: gia nhập domain DS923+ qua Tailscale, đồng bộ `SanXuat` từ DS923+ qua `rsync`, phục vụ máy xưởng qua SMB (`192.168.1.10`); không chạy PrintWork, không giữ database |
+| DS918+ tại xưởng | Đang vận hành: gia nhập domain DS923+ qua Tailscale, đồng bộ một chiều `SanXuat` từ DS923+ qua Synology Shared Folder Sync trên Tailscale (chạy trên nền `rsync`), DS923+ kiểm trạng thái đồng bộ mỗi 15 giây, phục vụ máy xưởng qua SMB (`192.168.1.10`); không chạy PrintWork, không giữ database |
 | PrintWork Deployer (đã duyệt thiết kế, chưa phát hành) | Công cụ WPF chạy trên máy quản trị (gói `PrintWork-Deployer-<ver>-x64.zip`, cùng khóa ký với gói client): triển khai, nâng cấp, chẩn đoán, sao lưu, khôi phục và xóa PrintWork trên DS923+ (và DS918+ khi cần) qua SSH; ghi `role-mapping.json`. Chỉ nạp gói có `deploy-manifest.json` ký hợp lệ |
 | Client | C# WPF (`.NET Framework 4.8`) qua HTTPS/WebSocket tới server DS923+; mở và theo dõi file qua SMB trên LAN cục bộ; **0 máy trạm văn phòng/xưởng cài Tailscale** (chỉ 2 NAS và máy dev có Tailscale) |
 

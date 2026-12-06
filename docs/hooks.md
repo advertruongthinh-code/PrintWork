@@ -1,6 +1,6 @@
 # Rule của các hook
 
-Mỗi lời chặn của hook có một dòng ở đây: hook chặn gì và làm thế nào cho đúng. Cột "Đoạn chặn" là phần đầu nguyên văn của thông báo. `verify.ps1` báo lỗi khi `pre-tool-guard.ps1` hoặc `stop-quality-gate.ps1` có lời chặn viết sẵn chưa được ghi; lời chặn ghép từ biến và hook bàn giao phải cập nhật tay.
+Mỗi lời chặn của hook có một dòng ở đây: hook chặn gì và làm thế nào cho đúng. Cột "Đoạn chặn" là phần đầu nguyên văn của thông báo. `verify.ps1` báo lỗi khi `pre-tool-guard.ps1` hoặc `stop-quality-gate.ps1` có lời chặn viết sẵn chưa được ghi, hoặc khi hook bàn giao có lời nhắc chưa được ghi.
 
 Nơi đăng ký hook: `.claude/settings.json`, `.codex/hooks.json`, `.agents/hooks.json`, `.githooks/pre-push`.
 
@@ -105,6 +105,7 @@ Thông báo mở đầu bằng `PYRAMID OF TRUST GATE:`.
 | `Deployer UI changed without a matching .dev/r` | Có dấu smoke của Deployer |
 | `Deployer UI changed without loading the UI au` | Đọc skill UI |
 | `Deployer UI changed without inspecting Deploy` | Mở xem ảnh Deployer mới |
+| `Final response does not declare loaded skill(` | Nạp skill nào thì câu trả lời cuối có dòng `Skill: <tên>` (cả subagent Claude, Codex) |
 | `Product, test, or tooling/CI code was modifie` | Đọc `ponytail` mức `ultra` và có review độc lập |
 | `Await a completed independent reviewer for th` | Reviewer kết bằng `PrintWork-Review: pass` hoặc `PrintWork-Review: findings` |
 | `Security-sensitive zone (auth/update/deploy-b` | Vùng nhạy cảm bắt buộc gọi `security-auditor` |
@@ -116,8 +117,10 @@ Thông báo mở đầu bằng `PYRAMID OF TRUST GATE:`.
 | Đoạn chặn | Chặn gì | Làm đúng |
 | --- | --- | --- |
 | `PrintWork checkpoint due:` | Dừng khi việc Mức 1 đang sửa dở chưa khai báo | `handoff.ps1 Save` |
+| `level1-dirty-workspace` | Lý do đi kèm dòng trên | `handoff.ps1 Save` |
+| `PrintWork agent ID:` | Lời nhắc đầu phiên (không chặn): đọc `AGENTS.md`; có việc dở thì chạy `handoff.ps1 Digest` | Làm theo lời nhắc |
 
-Các sự kiện khác của hook này chỉ ghi nhận phiên, không chặn. `stop-quality-gate.ps1 -RecordCodexReview` ghi bằng chứng review của Codex theo `agent_type`.
+Các sự kiện khác của hook này chỉ ghi nhận phiên. `stop-quality-gate.ps1 -RecordCodexReview` ghi bằng chứng review của Codex theo `agent_type`.
 
 ## pre-push (`.githooks/pre-push`)
 
