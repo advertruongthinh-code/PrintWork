@@ -293,7 +293,7 @@ namespace PrintWork.Core.Contracts
                     return parsed.Raw;
                 }
             }
-            return "1.0.0-rc.1";
+            return "0.8.0";
         }
     }
 

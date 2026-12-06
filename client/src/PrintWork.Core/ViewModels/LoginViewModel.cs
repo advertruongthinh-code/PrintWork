@@ -47,7 +47,8 @@ namespace PrintWork.Core.ViewModels
 
             ClientConfig cfg = _configStore.LoadConfig();
             _serverBaseUrl = cfg.ServerBaseUrl;
-            _endpointChoices = _apiClient.Routes.Endpoints.Select(endpoint => new LoginEndpointChoice(endpoint.Id, endpoint.Label)).ToArray();
+            _endpointChoices = _apiClient.Routes.Endpoints.Select(endpoint =>
+                new LoginEndpointChoice(endpoint.Id, LocalizeEndpointLabel(endpoint.Id, endpoint.Label, _loc))).ToArray();
             _selectedEndpointId = _endpointChoices.Any(choice => choice.Id == cfg.SelectedEndpointId)
                 ? cfg.SelectedEndpointId
                 : _endpointChoices.FirstOrDefault()?.Id ?? string.Empty;
@@ -73,6 +74,19 @@ namespace PrintWork.Core.ViewModels
         public event EventHandler<ReleaseManifestResponse?>? MandatoryUpdateTriggered;
 
         public IRelayCommand SaveConnectionCommand { get; }
+
+        public string ClientVersion => _apiClient.ClientVersion;
+
+        public static string LocalizeEndpointLabel(string id, string rawLabel, ILocalizationProvider loc)
+        {
+            return (id, rawLabel) switch
+            {
+                ("lan-office", "NAS Van Phong (10.0.0.10)") => loc.Get(LocalizationKeys.SettingsEndpointOffice) + " (10.0.0.10)",
+                ("lan-workshop", "NAS Xuong (192.168.1.10)") => loc.Get(LocalizationKeys.SettingsEndpointWorkshop) + " (192.168.1.10)",
+                ("public-tunnel", "Tu xa (pw.truongthinhads.vn)") => loc.Get(LocalizationKeys.SettingsEndpointRemote) + " (pw.truongthinhads.vn)",
+                _ => rawLabel,
+            };
+        }
 
         public string ServerBaseUrl
         {
@@ -231,7 +245,7 @@ namespace PrintWork.Core.ViewModels
             ErrorMessage = string.Empty;
             string prior = SelectedEndpointId;
             _endpointChoices = _apiClient.Routes.Endpoints.Select(endpoint =>
-                new LoginEndpointChoice(endpoint.Id, endpoint.Label)).ToArray();
+                new LoginEndpointChoice(endpoint.Id, LocalizeEndpointLabel(endpoint.Id, endpoint.Label, _loc))).ToArray();
             _selectedEndpointId = _endpointChoices.Any(choice => choice.Id == prior)
                 ? prior : _endpointChoices.FirstOrDefault()?.Id ?? string.Empty;
             OnPropertyChanged(nameof(EndpointChoices));
@@ -312,9 +326,10 @@ namespace PrintWork.Core.ViewModels
                 _endpointChoices = _apiClient.Routes.Endpoints.Select(endpoint =>
                 {
                     var probe = result.Probes.FirstOrDefault(entry => entry.Endpoint.Id == endpoint.Id);
+                    string label = LocalizeEndpointLabel(endpoint.Id, endpoint.Label, _loc);
                     return new LoginEndpointChoice(endpoint.Id, probe?.RoundtripMs is long latency
-                        ? _loc.Format(LocalizationKeys.LoginRouteLatency, endpoint.Label, latency)
-                        : endpoint.Label);
+                        ? _loc.Format(LocalizationKeys.LoginRouteLatency, label, latency)
+                        : label);
                 }).ToArray();
                 OnPropertyChanged(nameof(EndpointChoices));
 
