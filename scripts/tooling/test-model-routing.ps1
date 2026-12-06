@@ -102,7 +102,8 @@ try {
 }
 $temp = New-TemporaryFile
 try {
-  $body = [regex]::Unescape('## Ti\u1ebfn \u0111\u1ed9\n- [ ] \u0110\u00e3 r\u00f5 y\u00eau c\u1ea7u\n- [ ] \u0110\u00e3 l\u00e0m xong\n- [x] \u0110\u00e3 ki\u1ec3m v\u00e0 review\n- [ ] \u0110\u00e3 l\u00ean main\n- [ ] B\u1ea1n nghi\u1ec7m thu\n\n## Vi\u1ec7c k\u1ef9 thu\u1eadt\n- [ ] task\n')
+  $body = [regex]::Unescape('## Ti\u1ebfn \u0111\u1ed9\n- [ ] \u0110\u00e3 r\u00f5 y\u00eau c\u1ea7u\n- [ ] \u0110\u00e3 l\u00e0m xong\n- [x] \u0110\u00e3 ki\u1ec3m v\u00e0 review\n- [ ] \u0110\u00e3 l\u00ean main\n- [ ] Owner nghi\u1ec7m thu\n\n## Vi\u1ec7c k\u1ef9 thu\u1eadt\n- [ ] task\n')
+  $legacyBody = $body.Replace('Owner', [regex]::Unescape('B\u1ea1n'))
   [IO.File]::WriteAllText($temp.FullName, $body, [Text.UTF8Encoding]::new($false))
   $file = $temp.FullName.Replace('\', '/')
   foreach ($case in @(
@@ -112,6 +113,7 @@ try {
       @('allow', 'gh issue create --title t --help'),
       @('allow', "gh issue create --title `"Support -F flag`" --body-file `"$file`""),
       @('allow', "gh issue create --title t --body `"$body`""),
+      @('deny', "gh issue create --title t --body `"$legacyBody`""),
       @('deny', 'gh issue create --body-file missing-body.md'),
       @('allow', "rm -f old.txt; gh issue create --body-file `"$file`""),
       @('deny', "cp -f `"$file`" x; gh issue create --body text"),
