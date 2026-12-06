@@ -162,7 +162,8 @@ namespace PrintWork.Desktop.Views
             }
         }
 
-        private void OnSoftUpdateClick(object sender, RoutedEventArgs e) => OnSettingsClick(sender, e);
+        private void OnSoftUpdateClick(object sender, RoutedEventArgs e)
+            => _app.OpenSoftUpdateDialog(this, _vm.AvailableManifest);
 
         private void OnHelpClick(object sender, RoutedEventArgs e)
             => _app.OpenHelpWindow(this, "login", null);

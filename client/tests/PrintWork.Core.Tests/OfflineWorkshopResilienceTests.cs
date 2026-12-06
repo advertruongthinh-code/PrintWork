@@ -483,5 +483,140 @@ namespace PrintWork.Core.Tests
             await vm.SelectOrderAsync(vm.Orders[0]);
             Assert.DoesNotContain(701L, vm.ConflictAlertOrderIds);
         }
+
+        [Fact]
+        public async Task Workshop_ZoneForbidden_PreservesDetail_QueuesOutbox_AndRecoversOnRefresh()
+        {
+            using var tmp = new TempDirScope();
+            var store = new LocalConfigStore(tmp.Path);
+            var loc = new TestLocalizationProvider();
+            var actor = new ActorInfo { Username = "in01", DisplayName = "Tho In 01", RoleCode = "operator" };
+            TrustedEndpointCatalog catalog = TrustedEndpointCatalog.Parse(
+                "{\"catalog_version\":1,\"endpoints\":[" +
+                "{\"id\":\"office\",\"label\":\"Office\",\"origin\":\"https://office.example.test\",\"expected_dns_name\":\"office.example.test\",\"expected_deployment_id\":\"" + DeploymentId + "\",\"pins\":[]}," +
+                "{\"id\":\"workshop\",\"label\":\"Workshop\",\"origin\":\"https://workshop.example.test\",\"expected_dns_name\":\"workshop.example.test\",\"expected_deployment_id\":\"" + DeploymentId + "\",\"pins\":[]}" +
+                "]}");
+
+            bool rejectZone = false;
+            bool workshopAvailable = false;
+            using var handler = new StubHttpHandler((req, _) =>
+            {
+                string host = req.RequestUri!.Host;
+                string path = req.RequestUri.AbsolutePath;
+                if (path == "/api/health")
+                {
+                    if (host == "workshop.example.test" && !workshopAvailable)
+                    {
+                        return new HttpResponseMessage(HttpStatusCode.BadGateway);
+                    }
+                    return StubHttpHandler.JsonResponse(HttpStatusCode.OK, "{\"deployment_id\":\"" + DeploymentId + "\"}");
+                }
+                if (path == "/api/auth/login")
+                {
+                    return StubHttpHandler.JsonResponse(HttpStatusCode.OK,
+                        "{\"deployment_id\":\"" + DeploymentId + "\",\"session_id\":10,\"token\":\"tok-op\",\"expires_at\":4102444800000,\"actor\":{\"username\":\"in01\",\"display_name\":\"Tho In 01\",\"role_code\":\"operator\"}}");
+                }
+                if (rejectZone && host == "office.example.test")
+                {
+                    return StubHttpHandler.JsonResponse(HttpStatusCode.Forbidden,
+                        "{\"error_code\":\"network_zone_forbidden\",\"message\":\"Workshop only\"}");
+                }
+                if (path == "/api/auth/me")
+                {
+                    return StubHttpHandler.JsonResponse(HttpStatusCode.OK,
+                        "{\"session_id\":10,\"username\":\"in01\",\"display_name\":\"Tho In 01\",\"role_code\":\"operator\"}");
+                }
+                if (path == "/api/catalogs/printers" || path == "/api/catalogs/materials" || path == "/api/catalogs/post-processes")
+                {
+                    return StubHttpHandler.JsonResponse(HttpStatusCode.OK, "{\"items\":[]}");
+                }
+                if (path == "/api/orders")
+                {
+                    return StubHttpHandler.JsonResponse(HttpStatusCode.OK,
+                        "{\"items\":[" +
+                        OrderItemJson(501, "PW-2026-000501", "pending", 4, 1, 1700000001000) + "," +
+                        OrderItemJson(502, "PW-2026-000502", "pending", 2, 1, 1700000001000) +
+                        "],\"next_cursor\":null}");
+                }
+                if (path == "/api/orders/501")
+                {
+                    return StubHttpHandler.JsonResponse(HttpStatusCode.OK, OrderDetailJson(501, "PW-2026-000501", "pending", 4, 1, 1700000001000));
+                }
+                return StubHttpHandler.JsonResponse(HttpStatusCode.NotFound, "{}");
+            });
+
+            using var api = new ApiClient(store, "0.8.0", handler, catalog);
+            await api.LoginAsync("in01", "pw", confirmedEndpoint: catalog.Endpoints[0]);
+            var vm = new WorkshopShellViewModel(api, store, new StubSmbProbe(), loc, deploymentId: DeploymentId);
+            await vm.InitializeAsync(actor);
+            await vm.SelectOrderAndMarkSeenAsync(vm.Orders[0]);
+            Assert.Equal(501L, vm.Detail.OrderId);
+
+            // Transition into network_zone_forbidden while workshop LAN is still unreachable.
+            rejectZone = true;
+
+            await vm.SelectOrderAndMarkSeenAsync(vm.Orders[1]);
+            Assert.True(vm.IsWaitingWorkshopRoute);
+            Assert.Equal(502L, vm.Detail.OrderId);
+            Assert.Equal("PW-2026-000502", vm.Detail.CurrentDetail?.Order.Code);
+
+            await vm.SelectOrderAndMarkSeenAsync(vm.Orders[0]);
+            Assert.True(await vm.CompleteSelectedOrderOneClickAsync());
+            Assert.True(vm.IsWaitingWorkshopRoute);
+            Assert.Equal(1, vm.PendingOutboxCount);
+
+            BatchActionReport batch = await vm.BatchCompleteStagedOrdersAsync(new[]
+            {
+                new StagedOrderSnapshot
+                {
+                    OrderId = 502L,
+                    OrderCode = "PW-2026-000502",
+                    CheckedRevision = 2L,
+                    CheckedFileVersion = 1,
+                },
+            });
+            Assert.Empty(batch.UnprocessedIds);
+            Assert.True(vm.IsWaitingWorkshopRoute);
+            Assert.Equal(2, vm.PendingOutboxCount);
+
+            // Once workshop route becomes reachable, manual Refresh recovers immediately without waiting 30s backoff.
+            workshopAvailable = true;
+            await vm.RefreshQueueAsync();
+            Assert.False(vm.IsWaitingWorkshopRoute);
+            Assert.Equal("workshop", api.PinnedSessionEndpoint?.Id);
+        }
+
+        [Fact]
+        public async Task Workshop_RefreshQueueAsync_PaginatesThroughAllNextCursors()
+        {
+            using var tmp = new TempDirScope();
+            var store = new LocalConfigStore(tmp.Path);
+            var loc = new TestLocalizationProvider();
+            var actor = new ActorInfo { Username = "in01", DisplayName = "Tho In 01", RoleCode = "operator" };
+
+            using var handler = new StubHttpHandler((req, _) =>
+            {
+                string path = req.RequestUri!.AbsolutePath;
+                if (path == "/api/orders")
+                {
+                    if (req.RequestUri.Query.Contains("cursor=page2"))
+                    {
+                        return StubHttpHandler.JsonResponse(HttpStatusCode.OK,
+                            "{\"items\":[" + OrderItemJson(202, "PW-2026-000202", "pending", 1, 1) + "],\"next_cursor\":null}");
+                    }
+                    return StubHttpHandler.JsonResponse(HttpStatusCode.OK,
+                        "{\"items\":[" + OrderItemJson(201, "PW-2026-000201", "pending", 1, 1) + "],\"next_cursor\":\"page2\"}");
+                }
+                return StubHttpHandler.JsonResponse(HttpStatusCode.OK, "{\"items\":[]}");
+            });
+
+            using var api = new ApiClient(store, "0.8.0", handler);
+            var vm = new WorkshopShellViewModel(api, store, new StubSmbProbe(), loc, deploymentId: DeploymentId);
+            await vm.InitializeAsync(actor);
+
+            Assert.Equal(2, vm.Orders.Count);
+            Assert.Contains(vm.Orders, o => o.Id == 201L);
+            Assert.Contains(vm.Orders, o => o.Id == 202L);
+        }
     }
 }

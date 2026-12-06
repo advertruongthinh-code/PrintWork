@@ -521,11 +521,40 @@ namespace PrintWork.Core.ViewModels
             StatusMessage = string.Empty;
             try
             {
-                OrderListResponse page = await _apiClient.ListOrdersAsync(new OrderListQuery { Limit = 50 }, ct);
-                if (ct.IsCancellationRequested || !HasCurrentSession)
+                if (IsWaitingWorkshopRoute)
                 {
-                    return;
+                    await _apiClient.RecoverFromNetworkZoneForbiddenAsync(null, ct);
                 }
+
+                var allItems = new List<OrderListItemResponse>();
+                var seenIds = new HashSet<long>();
+                var seenCursors = new HashSet<string>(StringComparer.Ordinal);
+                string? cursor = null;
+                while (true)
+                {
+                    OrderListResponse page = await _apiClient.ListOrdersAsync(new OrderListQuery
+                    {
+                        Limit = 200,
+                        Cursor = cursor,
+                    }, ct);
+                    if (ct.IsCancellationRequested || !HasCurrentSession)
+                    {
+                        return;
+                    }
+                    foreach (OrderListItemResponse item in page.Items)
+                    {
+                        if (seenIds.Add(item.Id))
+                        {
+                            allItems.Add(item);
+                        }
+                    }
+                    if (string.IsNullOrWhiteSpace(page.NextCursor) || !seenCursors.Add(page.NextCursor!))
+                    {
+                        break;
+                    }
+                    cursor = page.NextCursor;
+                }
+
                 IsOfflineMode = false;
                 IsWaitingWorkshopRoute = false;
                 if (_deploymentId is Guid deploymentId && !string.IsNullOrWhiteSpace(_currentActor.Username))
@@ -533,11 +562,11 @@ namespace PrintWork.Core.ViewModels
                     _configStore.SaveOrdersCache(deploymentId, _currentActor.Username, new OrdersCacheSnapshot
                     {
                         CachedAtMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
-                        Items = page.Items,
+                        Items = allItems,
                         CachedOrderDetails = _cachedDetails,
                     });
                 }
-                RebuildOrdersFromItems(page.Items);
+                RebuildOrdersFromItems(allItems);
                 var currentIds = new HashSet<long>(Orders.Select(row => row.Id));
                 foreach (long id in _kanbanFileChecks.Keys.Where(id => !currentIds.Contains(id)).ToArray())
                 {
@@ -642,6 +671,15 @@ namespace PrintWork.Core.ViewModels
                 }
                 Detail.LoadDetail(detail);
             }
+            catch (ApiException ex) when (ApiClient.IsNetworkZoneForbidden(ex))
+            {
+                if (!IsCurrent())
+                {
+                    return;
+                }
+                OnNetworkZoneRejected();
+                Detail.LoadDetail(BuildFallbackOrderDetail(row));
+            }
             catch (Exception ex) when (ApiClient.IsTransientNetworkOrGatewayError(ex))
             {
                 if (!IsCurrent())
@@ -649,25 +687,7 @@ namespace PrintWork.Core.ViewModels
                     return;
                 }
                 IsOfflineMode = true;
-                if (!_cachedDetails.TryGetValue(row.Id, out OrderDetailResponse? fallback) || fallback is null)
-                {
-                    fallback = new OrderDetailResponse
-                    {
-                        Order = row.Source,
-                        FileGeneration = row.Source.FileGeneration,
-                        NasStatus = row.Source.NasStatus,
-                        PostProcessIds = new List<long>(),
-                        FileVersions = new List<OrderFileVersionRecord>(),
-                        Events = new List<OrderEventRecord>(),
-                    };
-                }
-                if (fallback.FileGeneration is null &&
-                    fallback.Order.Revision == row.Revision && fallback.Order.FileVersion == row.FileVersion &&
-                    row.ThumbKey is not null && string.Equals(fallback.Order.ThumbKey, row.ThumbKey, StringComparison.Ordinal))
-                {
-                    fallback.FileGeneration = row.Source.FileGeneration;
-                }
-                Detail.LoadDetail(fallback);
+                Detail.LoadDetail(BuildFallbackOrderDetail(row));
                 StatusMessage = _loc.Get(LocalizationKeys.OfflineBannerTitle);
             }
             catch (Exception ex)
@@ -778,6 +798,19 @@ namespace PrintWork.Core.ViewModels
                         await RefreshQueueAsync(ct);
                         StatusMessage = _loc.Get(LocalizationKeys.MsgCompleted);
                         return true;
+                    }
+                    catch (ApiException ex) when (ApiClient.IsNetworkZoneForbidden(ex))
+                    {
+                        bool queued = EnqueueOfflineComplete(current);
+                        if (queued)
+                        {
+                            OnNetworkZoneRejected();
+                        }
+                        else
+                        {
+                            IsWaitingWorkshopRoute = true;
+                        }
+                        return queued;
                     }
                     catch (Exception ex) when (ApiClient.IsTransientNetworkOrGatewayError(ex))
                     {
@@ -906,6 +939,67 @@ namespace PrintWork.Core.ViewModels
         {
             IsWaitingWorkshopRoute = true;
             StatusMessage = _loc.Get(LocalizationKeys.ErrorNetworkZoneForbiddenWaiting);
+        }
+
+        private OrderDetailResponse BuildFallbackOrderDetail(OrderRowItem row)
+        {
+            if (!_cachedDetails.TryGetValue(row.Id, out OrderDetailResponse? fallback) || fallback is null)
+            {
+                fallback = new OrderDetailResponse
+                {
+                    Order = row.Source,
+                    FileGeneration = row.Source.FileGeneration,
+                    NasStatus = row.Source.NasStatus,
+                    PostProcessIds = new List<long>(),
+                    FileVersions = new List<OrderFileVersionRecord>(),
+                    Events = new List<OrderEventRecord>(),
+                };
+            }
+            if (fallback.FileGeneration is null &&
+                fallback.Order.Revision == row.Revision && fallback.Order.FileVersion == row.FileVersion &&
+                row.ThumbKey is not null && string.Equals(fallback.Order.ThumbKey, row.ThumbKey, StringComparison.Ordinal))
+            {
+                fallback.FileGeneration = row.Source.FileGeneration;
+            }
+            return fallback;
+        }
+
+        private void EnqueueOfflineBatchChunk(
+            List<StagedOrderSnapshot> chunk,
+            long confirmedAtMs,
+            BatchActionReport report)
+        {
+            if (_deploymentId is Guid deploymentId && !string.IsNullOrWhiteSpace(_currentActor.Username))
+            {
+                var nextOutbox = new List<OfflineOutboxItem>(_outbox);
+                foreach (StagedOrderSnapshot s in chunk)
+                {
+                    nextOutbox.Add(new OfflineOutboxItem
+                    {
+                        ClientOpId = "op-" + Guid.NewGuid().ToString("N"),
+                        Username = _currentActor.Username,
+                        OrderId = s.OrderId,
+                        OrderCode = s.OrderCode,
+                        ExpectedRevision = s.CheckedRevision,
+                        ExpectedFileVersion = s.CheckedFileVersion,
+                        ExpectedFileGeneration = s.CheckedManualGeneration,
+                        ClientCompletedAtMs = confirmedAtMs,
+                        QueuedAtMs = confirmedAtMs,
+                        SyncState = OfflineOutboxItem.SyncStatePending,
+                    });
+                }
+                _configStore.SaveOfflineOutbox(deploymentId, _currentActor.Username, nextOutbox);
+                foreach (StagedOrderSnapshot s in chunk)
+                {
+                    _stagedSelections.Remove(s.OrderId);
+                }
+                _outbox = nextOutbox;
+                ReapplyOutboxOverlays();
+                NotifyOutboxProperties();
+                StatusMessage = _loc.Get(LocalizationKeys.MsgOfflineCompleteQueued);
+                return;
+            }
+            report.UnprocessedIds.AddRange(chunk.Select(s => s.OrderId));
         }
 
         private OrdersCacheSnapshot LoadOrdersCache() =>
@@ -1344,42 +1438,15 @@ namespace PrintWork.Core.ViewModels
                             _stagedSelections.Remove(ok.Id);
                         }
                     }
+                    catch (ApiException ex) when (ApiClient.IsNetworkZoneForbidden(ex))
+                    {
+                        EnqueueOfflineBatchChunk(chunk, confirmedAtMs, report);
+                        OnNetworkZoneRejected();
+                    }
                     catch (Exception ex) when (ApiClient.IsTransientNetworkOrGatewayError(ex))
                     {
                         IsOfflineMode = true;
-                        if (_deploymentId is Guid deploymentId && !string.IsNullOrWhiteSpace(_currentActor.Username))
-                        {
-                            var nextOutbox = new List<OfflineOutboxItem>(_outbox);
-                            foreach (StagedOrderSnapshot s in chunk)
-                            {
-                                nextOutbox.Add(new OfflineOutboxItem
-                                {
-                                    ClientOpId = "op-" + Guid.NewGuid().ToString("N"),
-                                    Username = _currentActor.Username,
-                                    OrderId = s.OrderId,
-                                    OrderCode = s.OrderCode,
-                                    ExpectedRevision = s.CheckedRevision,
-                                    ExpectedFileVersion = s.CheckedFileVersion,
-                                    ExpectedFileGeneration = s.CheckedManualGeneration,
-                                    ClientCompletedAtMs = confirmedAtMs,
-                                    QueuedAtMs = confirmedAtMs,
-                                    SyncState = OfflineOutboxItem.SyncStatePending,
-                                });
-                            }
-                            _configStore.SaveOfflineOutbox(deploymentId, _currentActor.Username, nextOutbox);
-                            foreach (StagedOrderSnapshot s in chunk)
-                            {
-                                _stagedSelections.Remove(s.OrderId);
-                            }
-                            _outbox = nextOutbox;
-                            ReapplyOutboxOverlays();
-                            NotifyOutboxProperties();
-                            StatusMessage = _loc.Get(LocalizationKeys.MsgOfflineCompleteQueued);
-                        }
-                        else
-                        {
-                            report.UnprocessedIds.AddRange(chunk.Select(s => s.OrderId));
-                        }
+                        EnqueueOfflineBatchChunk(chunk, confirmedAtMs, report);
                     }
                 }
 

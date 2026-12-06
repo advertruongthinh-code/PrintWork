@@ -12,10 +12,10 @@
         ResizeMode="NoResize">
     <StackPanel Margin="24">
         <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,0,8">
-            <iconPacks:PackIconLucide Kind="ShieldAlert" Width="20" Height="20" Foreground="{DynamicResource StampAlertBrush}" Margin="0,0,8,0" VerticalAlignment="Center" />
-            <TextBlock Text="{res:Loc Key=Update_GateTitle}" FontSize="18" FontWeight="Bold" Foreground="{DynamicResource StampAlertBrush}" />
+            <iconPacks:PackIconLucide x:Name="HeaderIcon" Kind="ShieldAlert" Width="20" Height="20" Foreground="{DynamicResource StampAlertBrush}" Margin="0,0,8,0" VerticalAlignment="Center" />
+            <TextBlock x:Name="HeaderTitleText" Text="{res:Loc Key=Update_GateTitle}" FontSize="18" FontWeight="Bold" Foreground="{DynamicResource StampAlertBrush}" />
         </StackPanel>
-        <TextBlock Text="{res:Loc Key=Update_GateMessage}" TextWrapping="Wrap" Foreground="{DynamicResource InkMutedBrush}" Margin="0,0,0,14" />
+        <TextBlock x:Name="HeaderMessageText" Text="{res:Loc Key=Update_GateMessage}" TextWrapping="Wrap" Foreground="{DynamicResource InkMutedBrush}" Margin="0,0,0,14" />
 
         <Border Style="{StaticResource NotionCardBorder}" Padding="14" Margin="0,0,0,12">
             <Grid>
@@ -47,6 +47,7 @@
 
         <DockPanel LastChildFill="False">
             <Button DockPanel.Dock="Left"
+                    x:Name="CloseBtn"
                     Content="{res:Loc Key=Btn_Close}"
                     Click="OnCloseClick"
                     Margin="0,0,12,0" />
