@@ -511,5 +511,41 @@ namespace PrintWork.Core.Tests
             Assert.Null(state.ActiveUpdateEndpoint);
             Assert.All(state.Probes, p => Assert.Null(p.RoundtripMs));
         }
+
+        [Fact]
+        public void DefaultEndpoints_LocalizeWithVietnameseDiacriticsAndMatchSelection()
+        {
+            using var tmp = new TempDirScope();
+            var store = new LocalConfigStore(tmp.Path);
+            var catalog = new ConfiguredEndpointCatalog(
+                TrustedEndpointCatalog.MergeCatalogs(
+                    TrustedEndpointCatalog.Parse("{\"catalog_version\":1,\"endpoints\":[]}"), null),
+                store);
+            using var handler = new StubHttpHandler((_, _) => new HttpResponseMessage(HttpStatusCode.OK));
+            using var api = new ApiClient(store, "0.8.0", handler, catalog);
+            var loc = new StubVietnameseEndpointLocalization();
+
+            var vm = new LoginViewModel(api, store, new UpdateService(api, store), loc, requireTrustedRoutes: true);
+
+            Assert.Equal("NAS v\u0103n ph\u00F2ng (10.0.0.10)", vm.EndpointChoices[0].Label);
+            Assert.Equal("NAS x\u01B0\u1EDFng (192.168.1.10)", vm.EndpointChoices[1].Label);
+            Assert.Equal("K\u1EBFt n\u1ED1i t\u1EEB xa (pw.truongthinhads.vn)", vm.EndpointChoices[2].Label);
+            Assert.True(vm.TrySelectConfiguredServer("NAS x\u01B0\u1EDFng (192.168.1.10)"));
+            Assert.Equal("lan-workshop", vm.SelectedEndpointId);
+        }
+
+        private sealed class StubVietnameseEndpointLocalization : ILocalizationProvider
+        {
+            public string Get(string key) => key switch
+            {
+                LocalizationKeys.SettingsEndpointOffice => "NAS v\u0103n ph\u00F2ng",
+                LocalizationKeys.SettingsEndpointWorkshop => "NAS x\u01B0\u1EDFng",
+                LocalizationKeys.SettingsEndpointRemote => "K\u1EBFt n\u1ED1i t\u1EEB xa",
+                _ => key,
+            };
+
+            public string Format(string key, params object[] args) =>
+                string.Format(System.Globalization.CultureInfo.InvariantCulture, Get(key), args);
+        }
     }
 }
