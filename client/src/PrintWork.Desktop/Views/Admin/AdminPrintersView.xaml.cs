@@ -562,6 +562,7 @@ namespace PrintWork.Desktop.Views.Admin
                     _pendingDeletePrinter = escalated;
                     DeleteConfirmation.Message = DeleteMessage(escalated.Name, escalated.DeleteAction);
                     DeleteConfirmation.Visibility = Visibility.Visible;
+                    DeleteConfirmation.IsEnabled = true;
                     DeleteConfirmation.FocusPrimaryInput();
                     return;
                 }
@@ -672,6 +673,7 @@ namespace PrintWork.Desktop.Views.Admin
                     _pendingDeleteMaterial = escalated;
                     MaterialDeleteConfirmation.Message = DeleteMessage(escalated.Name, escalated.DeleteAction);
                     MaterialDeleteConfirmation.Visibility = Visibility.Visible;
+                    MaterialDeleteConfirmation.IsEnabled = true;
                     MaterialDeleteConfirmation.FocusPrimaryInput();
                     CompatibilitySaveError.Visibility = Visibility.Collapsed;
                     return;

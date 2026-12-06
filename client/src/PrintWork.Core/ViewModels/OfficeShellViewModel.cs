@@ -2063,84 +2063,75 @@ namespace PrintWork.Core.ViewModels
             }
 
             var incomingIds = new HashSet<long>(page.Items.Select(i => i.Id));
-            for (int i = Orders.Count - 1; i >= 0; i--)
-            {
-                if (!incomingIds.Contains(Orders[i].Id))
-                {
-                    Orders.RemoveAt(i);
-                }
-            }
-
             IReadOnlyDictionary<long, string> ppNames = BuildPostProcessNameMap();
             OrdersMergeStarting?.Invoke(this, EventArgs.Empty);
             try
             {
-            for (int targetIdx = 0; targetIdx < page.Items.Count; targetIdx++)
-            {
-                OrderListItemResponse item = page.Items[targetIdx];
-                bool isAlert = _conflictAlertOrderIds.Contains(item.Id);
-                int existingIdx = -1;
-                for (int j = 0; j < Orders.Count; j++)
+                for (int i = Orders.Count - 1; i >= 0; i--)
                 {
-                    if (Orders[j].Id == item.Id)
+                    if (!incomingIds.Contains(Orders[i].Id))
                     {
-                        existingIdx = j;
-                        break;
-                    }
-                }
-                if (existingIdx >= 0 && Orders[existingIdx].IsUnchangedBy(item, isAlert))
-                {
-                    // Keep the same row instance so DataGrid multi-selection survives SSE refreshes.
-                    if (existingIdx != targetIdx)
-                    {
-                        Orders.Move(existingIdx, targetIdx);
-                    }
-                    continue;
-                }
-                var updatedRow = new OrderRowItem(item, _loc, isAlertHighlighted: isAlert, postProcessNames: ppNames)
-                {
-                    IsStaged = _stagedSelections.ContainsKey(item.Id),
-                };
-
-                int currentIdx = -1;
-                for (int j = 0; j < Orders.Count; j++)
-                {
-                    if (Orders[j].Id == item.Id)
-                    {
-                        currentIdx = j;
-                        break;
+                        Orders.RemoveAt(i);
                     }
                 }
 
-                if (currentIdx >= 0)
+                for (int targetIdx = 0; targetIdx < page.Items.Count; targetIdx++)
                 {
-                    Orders[currentIdx] = updatedRow;
-                    if (currentIdx != targetIdx)
+                    OrderListItemResponse item = page.Items[targetIdx];
+                    bool isAlert = _conflictAlertOrderIds.Contains(item.Id);
+                    int existingIdx = -1;
+                    for (int j = 0; j < Orders.Count; j++)
                     {
-                        Orders.Move(currentIdx, targetIdx);
+                        if (Orders[j].Id == item.Id)
+                        {
+                            existingIdx = j;
+                            break;
+                        }
+                    }
+                    if (existingIdx >= 0 && Orders[existingIdx].IsUnchangedBy(item, isAlert))
+                    {
+                        // Keep the same row instance so DataGrid multi-selection survives SSE refreshes.
+                        if (existingIdx != targetIdx)
+                        {
+                            Orders.Move(existingIdx, targetIdx);
+                        }
+                        continue;
+                    }
+
+                    var updatedRow = new OrderRowItem(item, _loc, isAlertHighlighted: isAlert, postProcessNames: ppNames)
+                    {
+                        IsStaged = _stagedSelections.ContainsKey(item.Id),
+                    };
+
+                    if (existingIdx >= 0)
+                    {
+                        Orders[existingIdx] = updatedRow;
+                        if (existingIdx != targetIdx)
+                        {
+                            Orders.Move(existingIdx, targetIdx);
+                        }
+                    }
+                    else
+                    {
+                        Orders.Insert(Math.Min(targetIdx, Orders.Count), updatedRow);
                     }
                 }
-                else
+
+                _nextCursor = page.NextCursor;
+                HasPendingRemoteUpdates = false;
+                OnPropertyChanged(nameof(HasMoreOrders));
+                NotifyOrderKpis();
+                NotifyHiddenAlertState();
+                NotifyStagingChanged();
+
+                if (selectedId.HasValue)
                 {
-                    Orders.Insert(Math.Min(targetIdx, Orders.Count), updatedRow);
+                    SelectedOrder = Orders.FirstOrDefault(o => o.Id == selectedId.Value);
                 }
-            }
             }
             finally
             {
                 OrdersMerged?.Invoke(this, EventArgs.Empty);
-            }
-
-            _nextCursor = page.NextCursor;
-            HasPendingRemoteUpdates = false;
-            OnPropertyChanged(nameof(HasMoreOrders));
-            NotifyOrderKpis();
-            NotifyHiddenAlertState();
-            NotifyStagingChanged();
-
-            if (selectedId.HasValue)
-            {
-                SelectedOrder = Orders.FirstOrDefault(o => o.Id == selectedId.Value);
             }
         }
 

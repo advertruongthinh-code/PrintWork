@@ -335,6 +335,7 @@ namespace PrintWork.Desktop.Views.Admin
                     _pendingDelete = escalated;
                     DeleteConfirmation.Message = escalated.Name + Environment.NewLine + DesktopLocalizationProvider.Instance.Get("Admin_DeleteHardConfirm");
                     DeleteConfirmation.Visibility = Visibility.Visible;
+                    DeleteConfirmation.IsEnabled = true;
                     DeleteConfirmation.FocusPrimaryInput();
                     return;
                 }

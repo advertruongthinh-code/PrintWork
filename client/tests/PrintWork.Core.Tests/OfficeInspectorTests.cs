@@ -175,9 +175,22 @@ namespace PrintWork.Core.Tests
             await vm.LoadOrdersAsync(resetCursor: true);
 
             OrderRowItem firstBefore = vm.Orders[0];
+            vm.SelectedOrder = vm.Orders[1];
             Assert.True(vm.SetInspectorSelection(new[] { vm.Orders[0], vm.Orders[1] }));
             Assert.Equal(OrderInspectorMode.BatchEdit, vm.Detail.Mode);
             Assert.Equal(2, vm.StagedCount);
+
+            var eventsOrder = new List<string>();
+            vm.OrdersMergeStarting += (_, _) => eventsOrder.Add("start");
+            vm.Orders.CollectionChanged += (_, e) => eventsOrder.Add("collection:" + e.Action);
+            vm.PropertyChanged += (_, e) =>
+            {
+                if (e.PropertyName == nameof(OfficeShellViewModel.SelectedOrder))
+                {
+                    eventsOrder.Add("selected");
+                }
+            };
+            vm.OrdersMerged += (_, _) => eventsOrder.Add("merged");
 
             await vm.HandleServerEventAsync(new ServerEventMessage { Type = "orders_changed" });
 
@@ -186,6 +199,45 @@ namespace PrintWork.Core.Tests
             Assert.True(vm.Orders[1].IsStaged);
             Assert.Equal(2, vm.StagedCount);
             Assert.Equal(OrderInspectorMode.BatchEdit, vm.Detail.Mode);
+            Assert.Equal("start", eventsOrder[0]);
+            Assert.Equal("merged", eventsOrder[eventsOrder.Count - 1]);
+            Assert.Contains("selected", eventsOrder);
+            Assert.True(eventsOrder.IndexOf("selected") < eventsOrder.IndexOf("merged"));
+        }
+
+        [Fact]
+        public async Task SseMergeWrapsRemovalBeforeOrdersMerged()
+        {
+            using var temp = new TempDirScope();
+            int ordersCall = 0;
+            using var handler = new StubHttpHandler((req, _) =>
+            {
+                if (req.RequestUri!.AbsolutePath == "/api/orders")
+                {
+                    ordersCall++;
+                    return ordersCall == 1
+                        ? StubHttpHandler.JsonResponse(HttpStatusCode.OK,
+                            "{\"items\":[{\"id\":1,\"code\":\"PW-1\",\"status\":\"pending\",\"revision\":1,\"updated_at\":1000,\"nas_status\":{}},{\"id\":2,\"code\":\"PW-2\",\"status\":\"pending\",\"revision\":1,\"updated_at\":1000,\"nas_status\":{}}],\"next_cursor\":null}")
+                        : StubHttpHandler.JsonResponse(HttpStatusCode.OK,
+                            "{\"items\":[{\"id\":1,\"code\":\"PW-1\",\"status\":\"pending\",\"revision\":1,\"updated_at\":1000,\"nas_status\":{}}],\"next_cursor\":null}");
+                }
+                return StubHttpHandler.JsonResponse(HttpStatusCode.OK, "{\"items\":[]}");
+            });
+            var config = new LocalConfigStore(temp.Path);
+            using var api = new ApiClient(config, "0.8.0", handler);
+            var loc = new TestLocalizationProvider();
+            var vm = new OfficeShellViewModel(api, config, new StubSmbProbe(), loc);
+            await vm.LoadOrdersAsync(resetCursor: true);
+
+            var eventsOrder = new List<string>();
+            vm.OrdersMergeStarting += (_, _) => eventsOrder.Add("start");
+            vm.Orders.CollectionChanged += (_, e) => eventsOrder.Add("collection:" + e.Action);
+            vm.OrdersMerged += (_, _) => eventsOrder.Add("merged");
+
+            await vm.HandleServerEventAsync(new ServerEventMessage { Type = "orders_changed" });
+
+            Assert.Single(vm.Orders);
+            Assert.Equal(new[] { "start", "collection:Remove", "merged" }, eventsOrder);
         }
 
         [Fact]
