@@ -99,6 +99,11 @@ impl Db {
             "PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;",
         )?;
         let version: i64 = conn.query_row("PRAGMA user_version;", [], |row| row.get(0))?;
+        if version > LATEST_SCHEMA_VERSION {
+            return Err(AppError::validation(format!(
+                "database schema v{version} is newer than supported v{LATEST_SCHEMA_VERSION}"
+            )));
+        }
         if version < 1 {
             conn.execute_batch(INITIAL_SCHEMA_SQL)?;
         }

@@ -154,7 +154,7 @@ Khi triển khai #43, mỗi lần thật sự chuyển sang Hoàn thành, server
 
 - Trước phát hành: điều phối viên sửa tự do, không bắt lý do.
 - Sau phát hành, trước báo cáo: sửa nội dung kèm lý do; quản lý sản xuất được hệ thống ghi lý do.
-- File in bị dọn định kỳ nên đường dẫn có thể chết. Đó là bình thường, không phải lý do xóa lệnh.
+- File in bị dọn định kỳ nên đường dẫn có thể chết. Đó là bình thường, không phải lý do xóa lệnh. Khi chu kỳ dọn (`file_retention_days`, do Quản lý sản xuất cấu hình) xóa hết tệp PrintWork hết hạn trong `SanXuat/<YYYY-MM-DD>/` (qua cơ chế xóa SMB vào thùng rác NAS, không bao giờ xóa trong `#recycle`), server đồng thời dọn các thư mục ngày `YYYY-MM-DD` đã rỗng của những ngày trước hôm nay và vẫn giữ nguyên thư mục thủ công hay thư mục còn tệp.
 
 ## Hạ tầng
 

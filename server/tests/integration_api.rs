@@ -5564,6 +5564,57 @@ async fn s1_catalog_delete_archive_restore_and_report_snapshot_drift() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(del_used["action"], "archived");
 
+    // Newly creating an order with an archived post-process must fail, while keeping existing links on an already-linked order works.
+    let (st_arch_new, _) = h
+        .call_json(
+            "POST",
+            "/api/orders",
+            Some(&boss),
+            Some(json!({
+                "customer_name": "Archived PP Blocked",
+                "performer_username": "in01",
+                "received_date": "2026-12-02",
+                "printer_id": pid,
+                "material_id": mid,
+                "width_mm": 1000,
+                "height_mm": 1000,
+                "quantity": 1,
+                "post_process_ids": [used_id]
+            })),
+        )
+        .await;
+    assert_eq!(st_arch_new, StatusCode::BAD_REQUEST);
+
+    let (_, draft_ok) = h
+        .call_json(
+            "POST",
+            "/api/orders",
+            Some(&boss),
+            Some(json!({
+                "customer_name": "Draft For Archived PP Patch",
+                "performer_username": "in01",
+                "received_date": "2026-12-02",
+                "printer_id": pid,
+                "material_id": mid,
+                "width_mm": 1000,
+                "height_mm": 1000,
+                "quantity": 1,
+                "post_process_ids": [used_id2]
+            })),
+        )
+        .await;
+    let draft_ok_id = must_some(draft_ok["order"]["id"].as_i64(), "draft_ok_id");
+    let draft_ok_rev = must_some(draft_ok["order"]["revision"].as_i64(), "draft_ok_rev");
+    let (st_arch_patch, _) = h
+        .call_json(
+            "PATCH",
+            &format!("/api/orders/{draft_ok_id}"),
+            Some(&boss),
+            Some(json!({ "expected_revision": draft_ok_rev, "post_process_ids": [used_id2, used_id] })),
+        )
+        .await;
+    assert_eq!(st_arch_patch, StatusCode::BAD_REQUEST);
+
     let (_, catalog) = h
         .call_json("GET", "/api/catalogs/post-processes", Some(&boss), None)
         .await;
@@ -5583,4 +5634,174 @@ async fn s1_catalog_delete_archive_restore_and_report_snapshot_drift() {
         .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(restored["active"], true);
+}
+
+#[tokio::test]
+async fn lat2_retention_empty_dirs_done_at_and_server_xlsx() {
+    let h = TestHarness::new(0);
+    let (p1, _p2, m1, _m2) = h.seed_catalogs();
+    let boss = h.login("boss").await;
+    let (_, pp) = h
+        .call_json(
+            "POST",
+            "/api/catalogs/post-processes",
+            Some(&boss),
+            Some(json!({ "name": "Can mang mo", "sort_order": 1 })),
+        )
+        .await;
+    let pp_id = must_some(pp["id"].as_i64(), "pp_id");
+
+    must(
+        std::fs::write(h.dropzone_dir.join("lat2.tif"), b"lat2"),
+        "write dropzone",
+    );
+    let expected_ts: i64 = 1_796_252_400; // 2026-12-03 06:00:00 +07:00
+    let (_, draft) = h
+        .call_json(
+            "POST",
+            "/api/orders/batch-draft",
+            Some(&boss),
+            Some(json!({
+                "dropzone_rel_paths": ["lat2.tif"],
+                "common": {
+                    "customer_name": "Khach Lat2",
+                    "performer_username": "in01",
+                    "received_date": "2026-12-01",
+                    "expected_delivery_at": expected_ts,
+                    "printer_id": p1,
+                    "material_id": m1,
+                    "width_mm": 1000,
+                    "height_mm": 1000,
+                    "quantity": 1,
+                    "post_process_ids": [pp_id]
+                }
+            })),
+        )
+        .await;
+    let oid = must_some(draft["items"][0]["order"]["id"].as_i64(), "oid");
+    let rev1 = must_some(draft["items"][0]["order"]["revision"].as_i64(), "rev1");
+    let (_, pub_res) = h
+        .call_json(
+            "POST",
+            &format!("/api/orders/{oid}/publish"),
+            Some(&boss),
+            Some(json!({ "expected_revision": rev1 })),
+        )
+        .await;
+    let rev2 = must_some(pub_res["order"]["revision"].as_i64(), "rev2");
+    let rel_active =
+        must_some(pub_res["order"]["file_rel_path"].as_str(), "rel_active").to_string();
+    let (_, comp_res) = h
+        .call_json(
+            "POST",
+            &format!("/api/orders/{oid}/complete"),
+            Some(&boss),
+            Some(json!({ "expected_revision": rev2 })),
+        )
+        .await;
+    let rev3 = must_some(comp_res["order"]["revision"].as_i64(), "rev3");
+
+    // 1. Server XLSX includes post_process_names & expected_delivery_at.
+    let (st_x, xlsx_bytes) = h
+        .call_raw(
+            "POST",
+            "/api/exports/xlsx",
+            Some(json!({})),
+            CallOpts::standard(Some(&boss)),
+        )
+        .await;
+    assert_eq!(st_x, StatusCode::OK);
+    let mut archive = must(
+        zip::ZipArchive::new(std::io::Cursor::new(xlsx_bytes)),
+        "open xlsx",
+    );
+    let mut xml_all = String::new();
+    for i in 0..archive.len() {
+        let mut f = must(archive.by_index(i), "zip entry");
+        if must(f.name(), "name").ends_with(".xml") {
+            let _ = f.read_to_string(&mut xml_all);
+        }
+    }
+    assert!(xml_all.contains("PostProcesses"));
+    assert!(xml_all.contains("ExpectedDeliveryAt"));
+    assert!(xml_all.contains("Can mang mo"));
+    assert!(xml_all.contains("03/12/2026 06:00 AM"));
+
+    // 2. Backdating done_at via PATCH /done-at without an aged completion transition event must NOT recycle files early.
+    let (st_s1, _) = h
+        .call_json(
+            "PUT",
+            "/api/admin/settings",
+            Some(&boss),
+            Some(json!({ "file_retention_days": 1 })),
+        )
+        .await;
+    assert_eq!(st_s1, StatusCode::OK);
+    let old_ts = now_ms() - 5 * 86_400_000;
+    let (st_done_edit, _) = h
+        .call_json(
+            "PATCH",
+            &format!("/api/orders/{oid}/done-at"),
+            Some(&boss),
+            Some(json!({ "expected_revision": rev3, "done_at": old_ts })),
+        )
+        .await;
+    assert_eq!(st_done_edit, StatusCode::OK);
+    assert_eq!(
+        must(
+            run_retention_recycle_pass(&h.db, &h.files).await,
+            "no premature delete"
+        ),
+        0
+    );
+    assert!(h.sanxuat_dir.join(&rel_active).is_file());
+
+    // 3. Past empty dated folder cleanup keeps #recycle, non-empty dated dirs, and manual folders intact.
+    must(
+        std::fs::create_dir_all(h.sanxuat_dir.join("2026-11-01")),
+        "empty past dir",
+    );
+    must(
+        std::fs::create_dir_all(h.sanxuat_dir.join("2026-11-02")),
+        "nonempty past dir",
+    );
+    must(
+        std::fs::write(h.sanxuat_dir.join("2026-11-02/manual.tif"), b"m"),
+        "manual file",
+    );
+    must(
+        std::fs::create_dir_all(h.sanxuat_dir.join("#recycle/2026-11-01")),
+        "recycle dir",
+    );
+    must(
+        std::fs::write(h.sanxuat_dir.join("#recycle/2026-11-01/rec.tif"), b"r"),
+        "recycle file",
+    );
+    must(
+        std::fs::create_dir_all(h.sanxuat_dir.join("ManualFolder")),
+        "manual root dir",
+    );
+
+    assert_eq!(
+        must(
+            run_retention_recycle_pass(&h.db, &h.files).await,
+            "empty dir pass"
+        ),
+        0
+    );
+    assert!(!h.sanxuat_dir.join("2026-11-01").exists());
+    assert!(h.sanxuat_dir.join("2026-11-02/manual.tif").is_file());
+    assert!(h.sanxuat_dir.join("#recycle/2026-11-01/rec.tif").is_file());
+    assert!(h.sanxuat_dir.join("ManualFolder").is_dir());
+
+    // 4. Schema guard fails closed when DB user_version > LATEST_SCHEMA_VERSION.
+    let future_db = h._root.path().join("future.db");
+    {
+        let future_conn = must(rusqlite::Connection::open(&future_db), "open future sqlite");
+        must(
+            future_conn.execute_batch("PRAGMA user_version = 99;"),
+            "set future schema",
+        );
+    }
+    assert!(printwork_server::db::Db::open(&future_db).is_err());
 }
