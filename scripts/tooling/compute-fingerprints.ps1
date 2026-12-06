@@ -283,7 +283,7 @@ function Get-PrintWorkSensitiveZone {
   if ($lower -match '^server/(migrations/|src/db/mod\.rs$)') {
     return 'schema'
   }
-  if ($lower -match '^server/src/(auth\.rs|krb5_shim\.c|db/sessions\.rs|routes/mod\.rs)$' -or
+  if ($lower -match '^server/src/(auth\.rs|krb5_shim\.c|role_mapping\.rs|db/sessions\.rs|routes/mod\.rs)$' -or
       $lower -match '^client/src/printwork\.core/services/(certificatepinvalidator|rememberedsessionstore)\.cs$' -or
       $lower -match '^client/src/printwork\.desktop/trusted-endpoints\.json$') {
     return 'auth'
@@ -294,6 +294,9 @@ function Get-PrintWorkSensitiveZone {
   }
   if ($lower -match '^server/src/(routes/orders\.rs|db/orders\.rs|files\.rs)$') {
     return 'order-publish'
+  }
+  if ($lower -match '^client/src/printwork\.core/contracts/apimodels\.cs$') {
+    return 'api-contract'
   }
   if ($lower -match '^server/src/routes/system\.rs$' -or
       $lower -match '^client/src/printwork\.core/services/(trustedupdatekeys|updateservice)\.cs$' -or
@@ -306,6 +309,62 @@ function Get-PrintWorkSensitiveZone {
   }
 
   return ""
+}
+
+# Consequence tier floor for a set of changed files (ADR #83): light, medium or heavy.
+function Get-PrintWorkChangeTier {
+  param([AllowEmptyCollection()][AllowNull()][string[]]$RelPaths)
+
+  if ($null -eq $RelPaths) { return 'heavy' }
+  $tier = 'light'
+  foreach ($p in $RelPaths) {
+    $lower = ($p.Replace('\', '/').Trim() -replace '/+', '/' -replace '^(\./)+', '').ToLowerInvariant()
+    if ([string]::IsNullOrWhiteSpace($lower)) { continue }
+    if ((Get-PrintWorkSensitiveZone $lower) -or
+        $lower -match '^(version|cargo\.(toml|lock)|server/cargo\.toml|crates/[^/]+/cargo\.toml|\.claude/settings(\.local)?\.json|\.agents/hooks\.json|\.codex/hooks\.json)$' -or
+        $lower -match '^\.githooks/') {
+      return 'heavy'
+    }
+    $isLight = ($lower -match '^\.github/issue_template/') -or
+      (($lower -match '\.md$') -and ($lower -notmatch '^(docs/designs/|docs/domain\.md$|\.agents/|\.claude/|\.codex/|\.gemini/)'))
+    if (-not $isLight) { $tier = 'medium' }
+  }
+  return $tier
+}
+
+# Files changed on this branch since it left the remote main: commits, index, working tree and untracked files.
+# The base comes from the remote itself (ls-remote), so rewriting the local origin/main ref cannot hide work.
+# Returns $null when Git or the remote cannot answer, so callers fail closed.
+function Get-PrintWorkBranchChangedFiles {
+  param([Parameter(Mandatory = $true)][string]$RepoRoot)
+
+  $prevPrompt = $env:GIT_TERMINAL_PROMPT
+  $env:GIT_TERMINAL_PROMPT = '0'
+  try {
+    $remote = @(& git -C $RepoRoot ls-remote origin refs/heads/main 2>$null)
+  } finally {
+    $env:GIT_TERMINAL_PROMPT = $prevPrompt
+  }
+  if ($LASTEXITCODE -ne 0 -or $remote.Count -lt 1) { return $null }
+  $remoteSha = ([string]$remote[0] -split '\s+')[0]
+  if ($remoteSha -notmatch '^[0-9a-f]{40,64}$') { return $null }
+  $null = & git -C $RepoRoot cat-file -e "$remoteSha^{commit}" 2>$null
+  if ($LASTEXITCODE -ne 0) { return $null }
+  $base = & git -C $RepoRoot merge-base HEAD $remoteSha 2>$null
+  if ($LASTEXITCODE -ne 0 -or -not $base) { return $null }
+  $base = ([string]$base).Trim()
+  $files = New-Object 'System.Collections.Generic.List[string]'
+  # --no-renames lists both sides of a rename, so moving a sensitive file to a .md path cannot look light.
+  foreach ($gitArgs in @(
+      @('diff', '--name-only', '--no-renames', $base, 'HEAD'),
+      @('diff', '--name-only', '--no-renames', '--cached', $base),
+      @('diff', '--name-only', '--no-renames', $base),
+      @('ls-files', '--others', '--exclude-standard'))) {
+    $out = @(& git -C $RepoRoot -c core.quotePath=false @gitArgs 2>$null)
+    if ($LASTEXITCODE -ne 0) { return $null }
+    foreach ($f in $out) { if ($f) { $files.Add([string]$f) } }
+  }
+  return ,@($files | Sort-Object -Unique)
 }
 
 function Get-PrintWorkApprovedSpecs {

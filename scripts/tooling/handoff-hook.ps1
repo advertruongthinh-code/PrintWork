@@ -346,9 +346,9 @@ if ($Event -eq 'Stop' -and -not $readOnlyTurn) {
         if ($rel -and $rel -notmatch '^\.dev/') { $rel }
       }
     })
-    $dirtySensitive = @($dirtyPaths | Where-Object { (Get-PrintWorkSensitiveZone $_) -ne '' })
-    $dirtyProducts = @($dirtyPaths | Where-Object { $_ -match '^(server/(src|tests|migrations)|crates/|client/(src|tests)/)' })
-    if ($dirtySensitive.Count -gt 0 -or $dirtyProducts.Count -ge 4) {
+    # ADR #83: only heavy-tier files need a covering checkpoint.
+    $dirtySensitive = @($dirtyPaths | Where-Object { (Get-PrintWorkChangeTier @($_)) -eq 'heavy' })
+    if ($dirtySensitive.Count -gt 0) {
       $tasks = @(Get-SafeHandoffTasks $helper $rootPath)
       $coveredSet = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
       $swarmHandoffInfo = if ($transcriptPath -and (Get-Command Get-PrintWorkSwarmParentInfo -ErrorAction SilentlyContinue)) {
@@ -380,8 +380,7 @@ if ($Event -eq 'Stop' -and -not $readOnlyTurn) {
         }
       }
       $uncoveredSens = @($dirtySensitive | Where-Object { -not $coveredSet.Contains($_) })
-      $uncoveredProd = @($dirtyProducts | Where-Object { -not $coveredSet.Contains($_) })
-      if ($uncoveredSens.Count -gt 0 -or $uncoveredProd.Count -ge 4) {
+      if ($uncoveredSens.Count -gt 0) {
         $reminders += 'level1-dirty-workspace [checkpoint required]'
       }
     }
