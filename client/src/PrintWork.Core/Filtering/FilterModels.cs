@@ -178,10 +178,16 @@ namespace PrintWork.Core.Filtering
 
         private static readonly string[] DateTimeFormats =
         {
+            "dd/MM/yyyy hh:mm tt",
+            "d/M/yyyy h:mm tt",
             "dd/MM/yyyy HH:mm",
             "d/M/yyyy H:mm",
+            "dd-MM-yyyy hh:mm tt",
+            "d-M-yyyy h:mm tt",
             "dd-MM-yyyy HH:mm",
             "d-M-yyyy H:mm",
+            "yyyy-MM-dd hh:mm tt",
+            "yyyy-MM-dd h:mm tt",
             "yyyy-MM-dd HH:mm",
             "yyyy-MM-dd H:mm",
         };

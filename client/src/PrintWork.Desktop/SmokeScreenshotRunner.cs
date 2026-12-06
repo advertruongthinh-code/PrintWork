@@ -155,6 +155,10 @@ namespace PrintWork.Desktop
 
                 ThemeManager.ApplyTheme(ThemeMode.Light);
                 WaitWithPump(officeVm.CrossStats.LoadAsync());
+                if (handler.OrderStatisticsRequests == 0)
+                {
+                    throw new InvalidOperationException("Smoke did not query /api/order-statistics.");
+                }
                 adminSubTabs.SelectedItem = adminSubTabs.Items.OfType<TabItem>().Single(tab => tab.Name == "CrossStatsTab");
                 PumpUi();
                 SaveWindowPng(officeWin, Path.Combine(outDir, "office-admin-crossstats-light.png"));
@@ -162,6 +166,22 @@ namespace PrintWork.Desktop
                 ThemeManager.ApplyTheme(ThemeMode.Dark);
                 PumpUi();
                 SaveWindowPng(officeWin, Path.Combine(outDir, "office-admin-crossstats-dark.png"));
+
+                ThemeManager.ApplyTheme(ThemeMode.Light);
+                adminSubTabs.SelectedItem = adminSubTabs.Items.OfType<TabItem>().Single(tab => tab.Name == "PrintersTab");
+                PumpUi();
+                if (FindVisualChildByName<InlineConfirmBar>(officeWin, "DeleteConfirmation") is { } printerConfirm)
+                {
+                    printerConfirm.Message = "Taimes C8 3.2m" + Environment.NewLine + loc.Get("Admin_DeleteArchiveConfirm");
+                    printerConfirm.Visibility = Visibility.Visible;
+                    PumpUi();
+                    SaveWindowPng(officeWin, Path.Combine(outDir, "admin-printers-confirm-light.png"));
+                    ThemeManager.ApplyTheme(ThemeMode.Dark);
+                    PumpUi();
+                    SaveWindowPng(officeWin, Path.Combine(outDir, "admin-printers-confirm-dark.png"));
+                    printerConfirm.Visibility = Visibility.Collapsed;
+                    ThemeManager.ApplyTheme(ThemeMode.Light);
+                }
 
                 ThemeManager.ApplyTheme(ThemeMode.Light);
                 adminSubTabs.SelectedItem = adminSubTabs.Items.OfType<TabItem>().Single(tab => tab.Name == "SystemSessionsTab");
@@ -213,12 +233,15 @@ namespace PrintWork.Desktop
                 }
 
                 officeVm.IsDropzoneOpen = false;
-                officeVm.IsDetailOpen = false;
-                officeVm.NewOrderRow.Open();
-                officeVm.NewOrderRow.CustomerName = "C\u00F4ng ty Minh H\u00F2a";
-                officeVm.NewOrderRow.SelectedPrinterId = 1;
-                officeVm.NewOrderRow.SelectedMaterialId = 10;
-                officeVm.NewOrderRow.PerformerInput = "Th\u1EE3 in 01 (tho01)";
+                if (!officeVm.BeginCreateOrder())
+                {
+                    throw new InvalidOperationException("Smoke could not enter + Tao nhap create-draft mode.");
+                }
+                officeVm.Detail.CustomerName = "C\u00F4ng ty Minh H\u00F2a";
+                officeVm.Detail.SelectedPrinterId = 1;
+                officeVm.Detail.SelectedMaterialId = 10;
+                officeVm.Detail.PerformerUsername = "tho01";
+                officeVm.Detail.PerformerDisplayName = "Th\u1EE3 in 01";
                 officeVm.ClientQuickSearchText = "Tr\u01B0\u1EDDng Th\u1ECBnh";
                 PumpUi();
                 SaveWindowPng(officeWin, Path.Combine(outDir, "office-orders-filtered-newrecord-dark.png"));
@@ -226,9 +249,12 @@ namespace PrintWork.Desktop
                 ThemeManager.ApplyTheme(ThemeMode.Light);
                 PumpUi();
                 SaveWindowPng(officeWin, Path.Combine(outDir, "office-orders-filtered-newrecord-light.png"));
-                officeVm.NewOrderRow.CancelAndCollapse();
+                officeVm.DiscardInspectorChanges();
                 officeVm.ClientQuickSearchText = string.Empty;
-                officeVm.IsDetailOpen = true;
+                if (officeVm.Orders.Count > 0)
+                {
+                    WaitWithPump(officeVm.SelectOrderAsync(officeVm.Orders[0]));
+                }
                 officeWin.Close();
 
                 using (var coordHandler = new SmokeHttpHandler(isCoordinator: true))
@@ -533,6 +559,7 @@ namespace PrintWork.Desktop
             }
 
             public int ForbiddenAdminCount { get; private set; }
+            public int OrderStatisticsRequests { get; private set; }
 
             private static byte[] BuildSampleJpeg()
             {
@@ -581,9 +608,18 @@ namespace PrintWork.Desktop
                 string json;
                 if (path == "/api/order-statistics")
                 {
-                    path = "/api/orders";
+                    if (query.IndexOf("from=", StringComparison.Ordinal) < 0 ||
+                        query.IndexOf("through=", StringComparison.Ordinal) < 0)
+                    {
+                        return Task.FromResult(new HttpResponseMessage(HttpStatusCode.BadRequest)
+                        {
+                            Content = new StringContent("{\"error_code\":\"validation_failed\"}", Encoding.UTF8, "application/json"),
+                        });
+                    }
+                    OrderStatisticsRequests++;
+                    json = "{\"items\":[" + Order102Json + "," + Order105Json + "],\"next_cursor\":null}";
                 }
-                if (path == "/api/orders" && query.IndexOf("status=done", StringComparison.Ordinal) >= 0)
+                else if (path == "/api/orders" && query.IndexOf("status=done", StringComparison.Ordinal) >= 0)
                 {
                     json = "{\"items\":[" + Order102Json + "," + Order105Json + "],\"next_cursor\":null}";
                 }

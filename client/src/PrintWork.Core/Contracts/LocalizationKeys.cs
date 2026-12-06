@@ -190,6 +190,7 @@ namespace PrintWork.Core.Contracts
         public const string DetailReceivedDateShort = "Detail_ReceivedDateShort";
         public const string InspectorDeliveryBeforeReceived = "Inspector_DeliveryBeforeReceived";
         public const string InspectorDimensionsExceedPrinter = "Inspector_DimensionsExceedPrinter";
+        public const string InspectorUnsavedBlocksSelection = "Inspector_UnsavedBlocksSelection";
         public const string DetailPrinter = "Detail_Printer";
         public const string DetailMaterial = "Detail_Material";
         public const string DetailWidth = "Detail_Width";
@@ -760,7 +761,7 @@ namespace PrintWork.Core.Contracts
             }
             System.DateTimeOffset utc = System.DateTimeOffset.FromUnixTimeMilliseconds(epochMs.Value);
             System.DateTimeOffset vn = utc.ToOffset(System.TimeSpan.FromHours(7));
-            return vn.ToString("dd/MM/yyyy HH:mm", CultureInfo.InvariantCulture);
+            return vn.ToString("dd/MM/yyyy hh:mm tt", CultureInfo.InvariantCulture);
         }
     }
 }

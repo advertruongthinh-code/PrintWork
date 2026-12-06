@@ -56,11 +56,11 @@
                 <DataGridTextColumn views:ColumnLayout.Key="Status" Header="{res:Loc Key=Col_Status}"
                                     Binding="{Binding StatusText}" Width="126" ElementStyle="{StaticResource TableTextElementStyle}" />
                 <DataGridTextColumn views:ColumnLayout.Key="ReceivedDate" Header="{res:Loc Key=Col_ReceivedDate}"
-                                    Binding="{Binding ReceivedDateText}" Width="126" ElementStyle="{StaticResource TableTextElementStyle}" />
+                                    Binding="{Binding ReceivedDateText}" SortMemberPath="ReceivedDate" Width="126" ElementStyle="{StaticResource TableTextElementStyle}" />
                 <DataGridTextColumn views:ColumnLayout.Key="DoneAt" Header="{res:Loc Key=Col_DoneAt}"
-                                    Binding="{Binding DoneAtText}" Width="170" ElementStyle="{StaticResource TableTextElementStyle}" />
+                                    Binding="{Binding DoneAtText}" SortMemberPath="DoneAtUtc" Width="170" ElementStyle="{StaticResource TableTextElementStyle}" />
                 <DataGridTextColumn views:ColumnLayout.Key="ExpectedDelivery" Header="{res:Loc Key=Col_ExpectedDelivery}"
-                                    Binding="{Binding ExpectedDeliveryText}" Width="176" ElementStyle="{StaticResource TableTextElementStyle}" />
+                                    Binding="{Binding ExpectedDeliveryText}" SortMemberPath="ExpectedDeliveryAt" Width="176" ElementStyle="{StaticResource TableTextElementStyle}" />
                 <DataGridTextColumn views:ColumnLayout.Key="Printer" Header="{res:Loc Key=Col_Printer}"
                                     Binding="{Binding PrinterDisplay}" Width="130" ElementStyle="{StaticResource TableTextElementStyle}" />
                 <DataGridTextColumn views:ColumnLayout.Key="Material" Header="{res:Loc Key=Col_Material}"
@@ -68,9 +68,9 @@
                 <DataGridTextColumn views:ColumnLayout.Key="PostProcesses" Header="{res:Loc Key=Col_PostProcesses}"
                                     Binding="{Binding PostProcessDisplay}" Width="146" ElementStyle="{StaticResource TableTextElementStyle}" />
                 <DataGridTextColumn views:ColumnLayout.Key="Quantity" Header="{res:Loc Key=Col_Quantity}"
-                                    Binding="{Binding QuantityValue}" Width="95" ElementStyle="{StaticResource TableTextElementStyle}" />
+                                    Binding="{Binding QuantityValue}" SortMemberPath="QuantityValue" Width="95" ElementStyle="{StaticResource NumericCellElementStyle}" />
                 <DataGridTextColumn views:ColumnLayout.Key="AreaM2" Header="{res:Loc Key=Col_AreaM2}"
-                                    Binding="{Binding AreaM2Text}" Width="120" ElementStyle="{StaticResource TableTextElementStyle}" />
+                                    Binding="{Binding AreaM2Text}" SortMemberPath="AreaMm2" Width="120" ElementStyle="{StaticResource NumericCellElementStyle}" />
             </DataGrid.Columns>
         </DataGrid>
     </DockPanel>

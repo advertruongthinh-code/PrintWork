@@ -235,7 +235,7 @@
                       AutomationProperties.Name="{res:Loc Key=Report_SnapshotsList}">
                 <DataGrid.Columns>
                     <DataGridTextColumn views:ColumnLayout.Key="Revision" Header="{res:Loc Key=Report_Revision}" Binding="{Binding RevisionText}" ElementStyle="{StaticResource TableTextElementStyle}" Width="106" />
-                    <DataGridTextColumn views:ColumnLayout.Key="CreatedAt" Header="{res:Loc Key=Report_CreatedAt}" Binding="{Binding CreatedAtText}" ElementStyle="{StaticResource TableTextElementStyle}" Width="138" />
+                    <DataGridTextColumn views:ColumnLayout.Key="CreatedAt" Header="{res:Loc Key=Report_CreatedAt}" Binding="{Binding CreatedAtText}" ElementStyle="{StaticResource TableTextElementStyle}" Width="168" />
                     <DataGridTextColumn views:ColumnLayout.Key="CreatedBy" Header="{res:Loc Key=Report_CreatedBy}" Binding="{Binding CreatedByDisplay}" ElementStyle="{StaticResource TableTextElementStyle}" Width="136" />
                     <DataGridTextColumn views:ColumnLayout.Key="TotalOrders" Header="{res:Loc Key=Report_LiveTotalOrders}" Binding="{Binding TotalOrders}" ElementStyle="{StaticResource NumericCellElementStyle}" Width="212" />
                     <DataGridTextColumn views:ColumnLayout.Key="TotalAreaM2" Header="{res:Loc Key=Report_LiveTotalArea}" Binding="{Binding TotalAreaM2Text}" ElementStyle="{StaticResource NumericCellElementStyle}" Width="150" />

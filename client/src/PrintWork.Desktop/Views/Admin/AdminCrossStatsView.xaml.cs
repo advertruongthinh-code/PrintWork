@@ -16,7 +16,6 @@ namespace PrintWork.Desktop.Views.Admin
 {
     public partial class AdminCrossStatsView : UserControl
     {
-        private readonly HashSet<long> _selectedIds = new();
         private CrossStatsViewModel? _vm;
         private TableFilterController<OrderRowItem>? _filterController;
         private IDisposable? _columnPersistence;
@@ -65,7 +64,6 @@ namespace PrintWork.Desktop.Views.Admin
         private void OnDataContextChanged(object sender, DependencyPropertyChangedEventArgs e)
         {
             Detach();
-            _selectedIds.Clear();
             if (IsLoaded)
             {
                 Attach();
@@ -110,7 +108,7 @@ namespace PrintWork.Desktop.Views.Admin
             FilterStrip.UpdateState(vm.FilterEngine.BuildActiveChips(DesktopLocalizationProvider.Instance),
                 _filterController.VisibleRowCount, _filterController.TotalRowCount, false,
                 vm.FilterEngine.HasActiveFilters, hiddenAlertCount: 0, hiddenCreatedOrderCode: null);
-            if (_selectedIds.Count != 0)
+            if (vm.SelectedIds.Count != 0)
             {
                 _ = Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(RestoreVisibleSelection));
             }
@@ -118,17 +116,18 @@ namespace PrintWork.Desktop.Views.Admin
 
         private void RestoreVisibleSelection()
         {
-            if (_vm is null || _selectedIds.Count == 0)
+            if (_vm is null || _vm.SelectedIds.Count == 0)
             {
                 return;
             }
+            var selected = new HashSet<long>(_vm.SelectedIds);
             _restoringSelection = true;
             try
             {
                 var shown = new HashSet<long>(CrossStatsGrid.SelectedItems.OfType<OrderRowItem>().Select(row => row.Id));
                 foreach (OrderRowItem row in CrossStatsGrid.Items.OfType<OrderRowItem>())
                 {
-                    if (_selectedIds.Contains(row.Id) && shown.Add(row.Id))
+                    if (selected.Contains(row.Id) && shown.Add(row.Id))
                     {
                         CrossStatsGrid.SelectedItems.Add(row);
                     }
@@ -146,22 +145,16 @@ namespace PrintWork.Desktop.Views.Admin
             {
                 return;
             }
-            foreach (OrderRowItem row in e.RemovedItems.OfType<OrderRowItem>())
-            {
-                if (vm.Rows.Contains(row) && vm.FilterEngine.Matches(row))
-                {
-                    _selectedIds.Remove(row.Id);
-                }
-            }
-            foreach (OrderRowItem row in e.AddedItems.OfType<OrderRowItem>())
-            {
-                _selectedIds.Add(row.Id);
-            }
+            var removed = e.RemovedItems.OfType<OrderRowItem>()
+                .Where(row => vm.Rows.Contains(row) && vm.FilterEngine.Matches(row))
+                .Select(row => row.Id);
+            var added = e.AddedItems.OfType<OrderRowItem>().Select(row => row.Id);
+            vm.UpdateSelection(added, removed);
         }
 
         private void OnClearSelectionClick(object sender, RoutedEventArgs e)
         {
-            _selectedIds.Clear();
+            _vm?.ClearSelection();
             CrossStatsGrid.UnselectAll();
         }
 
@@ -178,6 +171,8 @@ namespace PrintWork.Desktop.Views.Admin
         {
             if (_vm is CrossStatsViewModel vm)
             {
+                vm.ClearSelection();
+                CrossStatsGrid.UnselectAll();
                 await vm.LoadAsync();
             }
         }
@@ -197,7 +192,7 @@ namespace PrintWork.Desktop.Views.Admin
                 return;
             }
             string exportedBy = (Window.GetWindow(this)?.DataContext as OfficeShellViewModel)?.CurrentActor.DisplayName ?? string.Empty;
-            FilteredExportDocument? doc = vm.BuildExportDocument(exportedBy, _selectedIds);
+            FilteredExportDocument? doc = vm.BuildExportDocument(exportedBy);
             if (doc is null)
             {
                 return;

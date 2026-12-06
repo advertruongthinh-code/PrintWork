@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Net;
 using System.Text.Json;
@@ -78,6 +79,52 @@ namespace PrintWork.Core.Tests
             Assert.Empty(vm.Rows);
             Assert.Null(vm.BuildExportDocument("QA", Array.Empty<long>()));
             Assert.NotEmpty(vm.StatusMessage);
+        }
+
+        [Fact]
+        public async Task ReloadForNewDateRangeClearsSelectedIdsAndUsesFormattedDateFilters()
+        {
+            using var tmp = new TempDirScope();
+            int loadBatch = 1;
+            using var handler = new StubHttpHandler((_, _) =>
+            {
+                long id = loadBatch == 1 ? 10 : 20;
+                long doneMs = new DateTimeOffset(2026, 12, 2, 7, 15, 0, TimeSpan.Zero).ToUnixTimeMilliseconds();
+                long deliverySec = new DateTimeOffset(2026, 12, 3, 1, 30, 0, TimeSpan.Zero).ToUnixTimeSeconds();
+                var item = new OrderListItemResponse
+                {
+                    Id = id,
+                    Code = "PW-" + id,
+                    CustomerName = "Customer " + id,
+                    ReceivedDate = "2026-12-02",
+                    DoneAt = doneMs,
+                    ExpectedDeliveryAt = deliverySec,
+                };
+                return StubHttpHandler.JsonResponse(HttpStatusCode.OK,
+                    JsonSerializer.Serialize(new OrderListResponse { Items = new[] { item }.ToList(), NextCursor = null }));
+            });
+            using var api = new ApiClient(new LocalConfigStore(tmp.Path), "1.0.0", handler);
+            var vm = new CrossStatsViewModel(api, new CatalogStore(), new TestLocalizationProvider(),
+                () => new DateTimeOffset(2026, 12, 2, 8, 0, 0, TimeSpan.Zero));
+
+            await vm.LoadAsync();
+            vm.SetSelection(new[] { 10L });
+            Assert.Single(vm.SelectedIds);
+
+            IReadOnlyList<DistinctFilterValue> doneValues = vm.FilterEngine.GetDistinctValuesForColumn(vm.Rows, "DoneAt");
+            Assert.Equal("02/12/2026 02:15 PM", Assert.Single(doneValues).DisplayLabel);
+            IReadOnlyList<DistinctFilterValue> deliveryValues = vm.FilterEngine.GetDistinctValuesForColumn(vm.Rows, "ExpectedDelivery");
+            Assert.Equal("03/12/2026 08:30 AM", Assert.Single(deliveryValues).DisplayLabel);
+
+            loadBatch = 2;
+            vm.FromDate = new DateTime(2026, 7, 1);
+            vm.ThroughDate = new DateTime(2026, 9, 30);
+            await vm.LoadAsync();
+
+            Assert.Empty(vm.SelectedIds);
+            FilteredExportDocument? doc = vm.BuildExportDocument("QA");
+            Assert.NotNull(doc);
+            Assert.Equal("PW-20", Assert.Single(doc!.Rows)[0].TextValue);
         }
     }
 }

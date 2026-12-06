@@ -197,6 +197,7 @@ namespace PrintWork.Core.ViewModels
         public long? ExpectedDeliveryAt { get; }
         public string ExpectedDeliveryText => ClientXlsxExporter.FormatExpectedDelivery12h(ExpectedDeliveryAt);
         public string DoneAtText => ViewModelHelpers.FormatDoneAt(Source.DoneAt);
+        public long? DoneAtUtc => Source.DoneAt;
         public long? SeenAtUtc { get; }
         public long? UpdatedAtUtc { get; }
         public EffectiveOrderStatus EffectiveStatus { get; }
@@ -241,6 +242,20 @@ namespace PrintWork.Core.ViewModels
         public string ExtraPostProcessBadge { get; }
         public bool HasExtraPostProcess => ExtraPostProcessCount > 0;
         public bool HasPostProcessChips => PostProcessChips.Count > 0;
+
+        internal bool IsUnchangedBy(OrderListItemResponse s, bool isAlert)
+            => Source.Revision == s.Revision &&
+               Source.UpdatedAt == s.UpdatedAt &&
+               Source.FileVersion == s.FileVersion &&
+               Source.Status == s.Status &&
+               Source.PublishedAt == s.PublishedAt &&
+               Source.SeenAt == s.SeenAt &&
+               Source.DoneAt == s.DoneAt &&
+               Source.NasStatus.Ds923 == s.NasStatus.Ds923 &&
+               Source.NasStatus.Ds918 == s.NasStatus.Ds918 &&
+               Source.LastNetworkZone == s.LastNetworkZone &&
+               (isAlert || !IsAlertHighlighted || (s.PublishedAt.HasValue && s.SeenAt is null && s.Status == "pending")) &&
+               (!isAlert || IsAlertHighlighted);
 
         internal void SetWorkshopReadiness(ILocalizationProvider loc, bool isReady)
         {

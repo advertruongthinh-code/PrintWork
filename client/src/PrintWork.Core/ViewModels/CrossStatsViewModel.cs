@@ -17,6 +17,7 @@ namespace PrintWork.Core.ViewModels
         private readonly CatalogStore _catalog;
         private readonly ILocalizationProvider _loc;
         private readonly Func<DateTimeOffset> _clock;
+        private readonly HashSet<long> _selectedIds = new();
         private CancellationTokenSource? _load;
         private DateTime? _fromDate;
         private DateTime? _throughDate;
@@ -43,10 +44,13 @@ namespace PrintWork.Core.ViewModels
                     new("Code", LocalizationKeys.ColCode, FilterColumnDataType.Text, row => row.Code),
                     new("Customer", LocalizationKeys.ColCustomer, FilterColumnDataType.Text, row => row.CustomerName),
                     new("Status", LocalizationKeys.ColStatus, FilterColumnDataType.Text, row => row.StatusText),
-                    new("ReceivedDate", LocalizationKeys.ColReceivedDate, FilterColumnDataType.Date, row => row.ReceivedDate),
-                    new("DoneAt", LocalizationKeys.ColDoneAt, FilterColumnDataType.Date, row => row.Source.DoneAt),
+                    new("ReceivedDate", LocalizationKeys.ColReceivedDate, FilterColumnDataType.Date, row => row.ReceivedDate,
+                        displaySelector: row => row.ReceivedDateText),
+                    new("DoneAt", LocalizationKeys.ColDoneAt, FilterColumnDataType.Date, row => row.Source.DoneAt,
+                        displaySelector: row => row.DoneAtText),
                     new("ExpectedDelivery", LocalizationKeys.ColExpectedDelivery, FilterColumnDataType.Date,
-                        row => row.ExpectedDeliveryAt.HasValue ? DateTimeOffset.FromUnixTimeSeconds(row.ExpectedDeliveryAt.Value) : (DateTimeOffset?)null),
+                        row => row.ExpectedDeliveryAt.HasValue ? DateTimeOffset.FromUnixTimeSeconds(row.ExpectedDeliveryAt.Value) : (DateTimeOffset?)null,
+                        displaySelector: row => row.ExpectedDeliveryText),
                     new("Printer", LocalizationKeys.ColPrinter, FilterColumnDataType.Text, row => row.PrinterDisplay),
                     new("Material", LocalizationKeys.ColMaterial, FilterColumnDataType.Text, row => row.MaterialDisplay),
                     new("PostProcesses", LocalizationKeys.ColPostProcesses, FilterColumnDataType.Text, row => row.PostProcessDisplay),
@@ -101,6 +105,31 @@ namespace PrintWork.Core.ViewModels
             private set => SetProperty(ref _statusMessage, value);
         }
 
+        public IReadOnlyCollection<long> SelectedIds => _selectedIds;
+
+        public void SetSelection(IEnumerable<long> selectedIds)
+        {
+            _selectedIds.Clear();
+            foreach (long id in selectedIds)
+            {
+                _selectedIds.Add(id);
+            }
+        }
+
+        public void UpdateSelection(IEnumerable<long> addedIds, IEnumerable<long> removedIds)
+        {
+            foreach (long id in removedIds)
+            {
+                _selectedIds.Remove(id);
+            }
+            foreach (long id in addedIds)
+            {
+                _selectedIds.Add(id);
+            }
+        }
+
+        public void ClearSelection() => _selectedIds.Clear();
+
         public void CancelBackgroundWork() => _load?.Cancel();
 
         public async Task LoadAsync(CancellationToken ct = default)
@@ -139,6 +168,7 @@ namespace PrintWork.Core.ViewModels
                 while (!string.IsNullOrEmpty(cursor));
 
                 Dictionary<long, string> postProcesses = _catalog.PostProcesses.ToDictionary(item => item.Id, item => item.Name);
+                _selectedIds.Clear();
                 Rows = rows.Select(row => new OrderRowItem(row, _loc, false, postProcessNames: postProcesses)).ToArray();
                 _appliedFrom = from;
                 _appliedThrough = through;
@@ -163,13 +193,13 @@ namespace PrintWork.Core.ViewModels
             }
         }
 
-        public FilteredExportDocument? BuildExportDocument(string exportedBy, IReadOnlyCollection<long> selectedIds)
+        public FilteredExportDocument? BuildExportDocument(string exportedBy, IReadOnlyCollection<long>? selectedIds = null)
         {
             if (!CanExport)
             {
                 return null;
             }
-            var selected = new HashSet<long>(selectedIds);
+            var selected = new HashSet<long>(selectedIds ?? _selectedIds);
             OrderRowItem[] rows = Rows.Where(row => (selected.Count == 0 || selected.Contains(row.Id)) &&
                 FilterEngine.Matches(row)).ToArray();
             if (rows.Length == 0)
