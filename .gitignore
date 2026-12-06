@@ -88,3 +88,4 @@ goldfish_review_report.md
 
 # Local junction to .agents/skills/ui-ux-pro-max (recreate per machine, see AGENTS.md)
 /.claude/skills/
+/.claude/worktrees/

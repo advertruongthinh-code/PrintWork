@@ -28,7 +28,7 @@ Ký hiệu nơi cưỡng chế: **[G]** `.agents/hooks/pre-tool-guard.ps1`, **[S
 
 **Phải hỏi owner:** xóa thư mục lớn hoặc dữ liệu chưa backup; sửa ngoài repo; cài package, đổi phiên bản tool hoặc model; đổi phạm vi hay quy tắc; dịch vụ tốn tiền.
 
-**Tự làm:** đọc, sửa, build, test trong repo; commit trunk-based và push `main` sau khi verify đạt.
+**Tự làm:** đọc, sửa, build, test trong repo. Mỗi phiên một worktree riêng (Claude: `EnterWorktree`; Codex, Gemini: `git worktree add .claude/worktrees/<tên> -b <nhánh>`, gỡ bằng `git worktree remove` sau merge). Push nhánh, mở PR; trước khi merge gộp `origin/main` mới nhất và chạy lại verify đầy đủ, cần review độc lập và CI đạt; agent tự merge, không bật auto-merge. Worktree bị dọn khi PR merge hoặc đóng, kèm `.dev/` của nó: đưa bằng chứng lên issue hoặc chép vào `.dev/` của checkout chính trước. Trong worktree, `handoff.ps1 Save` chỉ thấy checkpoint của worktree đó, guard Graphify tự miễn vì thiếu `graphify-out/` (vẫn tra Graphify). Audit WPF tốn CPU: báo các phiên khác trước khi chạy verify đầy đủ.
 
 ## 3. Trước khi sửa
 
