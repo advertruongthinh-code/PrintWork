@@ -119,12 +119,31 @@ try {
       }
     }
 
-    # 5. Validate root VERSION file follows SemVer when present.
+    # 5. Validate root VERSION file follows SemVer and matches Cargo.toml and deploy/.env.example.
     $versionFile = Join-Path $root "VERSION"
     if (Test-Path -LiteralPath $versionFile) {
       $ver = ([System.IO.File]::ReadAllText($versionFile)).Trim()
       if ($ver -notmatch '^\d+\.\d+\.\d+(-rc\.\d+)?$') {
         throw "Invalid SemVer in VERSION file: '$ver'"
+      }
+      $baseVer = $ver -replace '-rc\.\d+$', ''
+      $cargoToml = Join-Path $root "Cargo.toml"
+      if (Test-Path -LiteralPath $cargoToml -PathType Leaf) {
+        $cargoRaw = [System.IO.File]::ReadAllText($cargoToml)
+        if ($cargoRaw -notmatch '(?ms)^\[workspace\.package\][^\r\n]*\r?\n(?:(?!\[)[^\r\n]*\r?\n)*?^version\s*=\s*"([^"]+)"') {
+          throw "Cargo.toml is missing [workspace.package] version"
+        } elseif ($Matches[1] -notin @($ver, $baseVer)) {
+          throw "Cargo.toml workspace.package version '$($Matches[1])' must match VERSION '$ver' (or base '$baseVer')"
+        }
+      }
+      $envExample = Join-Path $root "deploy\.env.example"
+      if (Test-Path -LiteralPath $envExample -PathType Leaf) {
+        $envRaw = [System.IO.File]::ReadAllText($envExample)
+        if ($envRaw -notmatch '(?m)^APP_VERSION=([^\r\n#]+)') {
+          throw "deploy/.env.example is missing non-empty APP_VERSION"
+        } elseif ($Matches[1].Trim() -notin @($ver, $baseVer)) {
+          throw "deploy/.env.example APP_VERSION '$($Matches[1].Trim())' must match VERSION '$ver' (or base '$baseVer')"
+        }
       }
     }
 
