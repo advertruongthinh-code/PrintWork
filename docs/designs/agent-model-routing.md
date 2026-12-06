@@ -59,7 +59,8 @@ Owner chốt ngày 2026-12-06: bắt buộc `Model` trên mỗi lệnh gọi, kh
 ## 7. Giới hạn và việc phải kiểm trước khi coi là xong
 
 - Tên trường lấy từ tài liệu (bản tóm tắt) và lịch sử gọi thật. Mỗi hệ phải thử một lệnh gọi thật bị chặn và một lệnh được cho qua.
-- Matcher Claude chưa gồm `Workflow` và `Skill`. Kết quả thử ở #50: agent sinh bởi `agent()` trong workflow chạy mà không qua kiểm routing. Vì vậy Fable qua `Workflow`, hoặc qua `Skill` dạng fork có đặt `model`, chưa bị cổng duyệt chặn.
+- Matcher Claude gồm `Workflow` và `Skill` (#64): chuỗi trong nháy đúng bằng tên model Fable trong script workflow hoặc trong `args`, hoặc `model` Fable trong frontmatter skill (tìm ở `.claude` của checkout cha và của hồ sơ người dùng) phải qua cổng duyệt; công cụ MCP có tham số `model` Fable cũng vậy. Agent con do workflow sinh vẫn không qua kiểm bậc routing (kết quả thử ở #50); workflow dựng tên model theo cách khác, workflow lồng nhau và skill của plugin thì cổng không thấy.
+- Cổng duyệt qua chat tin dòng owner mới nhất trong transcript. #64 chặn các cách ghi transcript phổ biến nhưng chưa kín; hướng sửa triệt để (theo chuỗi `parentUuid`) theo dõi ở #78.
 - Hook `ask` trên Claude Code không hiện hộp hỏi ở chế độ `bypassPermissions` (owner thử, #63), nên Fable dùng cổng duyệt qua chat. Mỗi dòng `duyệt Fable` cho đúng một lần sinh agent hoặc đổi model phiên (`set_session_model`).
 - Chưa tìm ra script tạo hardlink và `.codex/agents/*.toml`. Phải xác định trước khi sửa TOML, vì các thư mục này không được git theo dõi.
 
