@@ -37,6 +37,7 @@ namespace PrintWork.Desktop
         private bool _wakeRequested;
         private TaskbarIcon? _trayIcon;
         private Window? _activeWindow;
+        private UpdateGateWindow? _softUpdateWindow;
         private bool _rememberLogin;
         private long? _currentSessionId;
         private RememberedSession? _currentSession;
@@ -217,7 +218,8 @@ namespace PrintWork.Desktop
             }
             var dlg = new SettingsDialog(
                 _configStore, _updateService, manifest => OpenUpdateGate(manifest), _apiClient,
-                _smbProbe as LocalSmbProbe, _rememberLogin, _currentSessionId.HasValue)
+                _smbProbe as LocalSmbProbe, _rememberLogin, _currentSessionId.HasValue,
+                launchSoftUpdate: manifest => OpenSoftUpdateDialog(owner, manifest))
             {
                 Owner = owner,
             };
@@ -431,20 +433,7 @@ namespace PrintWork.Desktop
                 if (await _apiClient.TryRestoreSessionAsync(saved.Session.Token, saved.DeploymentId,
                     saved.SessionId, saved.CanonicalUsername, saved.ConfirmedCustomOrigin))
                 {
-                    MeResponse? me = null;
-                    try
-                    {
-                        me = await _apiClient.GetMeAsync();
-                    }
-                    catch (ApiException ex) when (ApiClient.IsNetworkZoneForbidden(ex))
-                    {
-                        TrustedEndpoint? recovered = await _apiClient.RecoverFromNetworkZoneForbiddenAsync(
-                            _apiClient.Routes.State.ActiveDataEndpoint?.Origin);
-                        if (recovered is not null)
-                        {
-                            me = await _apiClient.GetMeAsync();
-                        }
-                    }
+                    MeResponse? me = await _apiClient.TryGetMeForStartupRestoreAsync();
 
                     if (me is null)
                     {
@@ -627,9 +616,64 @@ namespace PrintWork.Desktop
                 return;
             }
 
+            if (_softUpdateWindow is not null)
+            {
+                _softUpdateWindow.Close();
+                _softUpdateWindow = null;
+            }
             _ = _eventListener?.StopAsync();
             var win = new UpdateGateWindow(_apiClient, _updateService, preloadedManifest, ExitForUpdateInstaller);
             SwapActiveWindow(win, showWindow: true);
+        }
+
+        public void OpenSoftUpdateDialog(Window? owner, ReleaseManifestResponse? preloadedManifest)
+        {
+            if (_isExitingForUpdate || _apiClient is null || _updateService is null ||
+                _activeWindow is UpdateGateWindow)
+            {
+                return;
+            }
+            if (_softUpdateWindow is not null)
+            {
+                if (_softUpdateWindow.WindowState == WindowState.Minimized)
+                {
+                    _softUpdateWindow.WindowState = WindowState.Normal;
+                }
+                _softUpdateWindow.Activate();
+                return;
+            }
+
+            Window? effectiveOwner = owner is { IsVisible: true }
+                ? owner
+                : (_activeWindow is { IsVisible: true } ? _activeWindow : null);
+            var win = new UpdateGateWindow(
+                _apiClient,
+                _updateService,
+                preloadedManifest,
+                ExitForUpdateInstaller,
+                isMandatory: false)
+            {
+                Owner = effectiveOwner,
+                WindowStartupLocation = effectiveOwner is not null
+                    ? WindowStartupLocation.CenterOwner
+                    : WindowStartupLocation.CenterScreen,
+            };
+            _softUpdateWindow = win;
+            win.Closed += (_, _) =>
+            {
+                if (ReferenceEquals(_softUpdateWindow, win))
+                {
+                    _softUpdateWindow = null;
+                }
+            };
+            if (effectiveOwner is not null)
+            {
+                win.ShowDialog();
+            }
+            else
+            {
+                win.Show();
+            }
         }
 
         private async Task LogoutToLogin()

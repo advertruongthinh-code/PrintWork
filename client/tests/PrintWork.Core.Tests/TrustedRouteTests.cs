@@ -443,5 +443,60 @@ namespace PrintWork.Core.Tests
             "{\"catalog_version\":1,\"endpoints\":[{\"id\":\"trusted\",\"label\":\"Test\"," +
             "\"origin\":\"https://trusted.example.test\",\"expected_dns_name\":\"trusted.example.test\"," +
             "\"expected_deployment_id\":\"" + Deployment + "\",\"pins\":[]}]}");
+
+        [Fact]
+        public void EmptyEmbeddedCatalog_AcceptsMachineCatalog_WithVersionOne_AndPreservesDiagnostics()
+        {
+            TrustedEndpointCatalog emptyEmbedded = TrustedEndpointCatalog.Parse("{\"catalog_version\":1,\"endpoints\":[]}");
+            TrustedEndpointCatalog machineV1 = CreateCatalog();
+
+            TrustedEndpointCatalog merged = TrustedEndpointCatalog.MergeCatalogs(emptyEmbedded, machineV1);
+            Assert.Same(machineV1, merged);
+            Assert.Null(merged.Diagnostic);
+            Assert.Single(merged.Endpoints);
+
+            TrustedEndpointCatalog stillEmpty = TrustedEndpointCatalog.MergeCatalogs(emptyEmbedded, null);
+            Assert.Empty(stillEmpty.Endpoints);
+            Assert.Equal("endpoint_catalog_empty", stillEmpty.Diagnostic);
+
+            TrustedEndpointCatalog rejectedSameVersion = TrustedEndpointCatalog.MergeCatalogs(machineV1, machineV1);
+            Assert.Equal("outdated_or_empty_machine_catalog", rejectedSameVersion.Diagnostic);
+        }
+
+        [Fact]
+        public async Task HealthProbe_Excludes_502_503_404_And_Oversized_From_ActiveUpdateEndpoint()
+        {
+            using var tmp = new TempDirScope();
+            var store = new LocalConfigStore(tmp.Path);
+            TrustedEndpointCatalog catalog = TrustedEndpointCatalog.Parse(
+                "{\"catalog_version\":1,\"endpoints\":[" +
+                "{\"id\":\"bad502\",\"label\":\"Bad 502\",\"origin\":\"https://e502.example.test\",\"expected_dns_name\":\"e502.example.test\",\"expected_deployment_id\":\"" + Deployment + "\",\"pins\":[]}," +
+                "{\"id\":\"bad503\",\"label\":\"Bad 503\",\"origin\":\"https://e503.example.test\",\"expected_dns_name\":\"e503.example.test\",\"expected_deployment_id\":\"" + Deployment + "\",\"pins\":[]}," +
+                "{\"id\":\"bad404\",\"label\":\"Bad 404\",\"origin\":\"https://e404.example.test\",\"expected_dns_name\":\"e404.example.test\",\"expected_deployment_id\":\"" + Deployment + "\",\"pins\":[]}," +
+                "{\"id\":\"huge200\",\"label\":\"Huge 200\",\"origin\":\"https://huge.example.test\",\"expected_dns_name\":\"huge.example.test\",\"expected_deployment_id\":\"" + Deployment + "\",\"pins\":[]}" +
+                "]}");
+
+            using var handler = new StubHttpHandler((request, _) =>
+            {
+                return request.RequestUri!.Host switch
+                {
+                    "e502.example.test" => new HttpResponseMessage(HttpStatusCode.BadGateway),
+                    "e503.example.test" => new HttpResponseMessage(HttpStatusCode.ServiceUnavailable),
+                    "e404.example.test" => new HttpResponseMessage(HttpStatusCode.NotFound),
+                    "huge.example.test" => new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new StringContent(new string('x', 17 * 1024)),
+                    },
+                    _ => new HttpResponseMessage(HttpStatusCode.InternalServerError),
+                };
+            });
+
+            using var api = new ApiClient(store, "0.7.0", handler, catalog);
+            ActiveEndpointState state = await api.RefreshRoutesAsync();
+
+            Assert.Null(state.ActiveDataEndpoint);
+            Assert.Null(state.ActiveUpdateEndpoint);
+            Assert.All(state.Probes, p => Assert.Null(p.RoundtripMs));
+        }
     }
 }

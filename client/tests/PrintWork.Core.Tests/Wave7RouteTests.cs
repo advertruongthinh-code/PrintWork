@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Net;
 using System.Net.Http;
+using System.Net.Sockets;
 using System.Threading;
 using System.Threading.Tasks;
 using PrintWork.Core.Contracts;
@@ -380,6 +381,57 @@ namespace PrintWork.Core.Tests
             public bool OpenInExplorer(string? relPath) => false;
             public Task<bool> OpenInExplorerAsync(string? relPath, CancellationToken ct = default) => Task.FromResult(false);
             public string? BuildUncPath(string? relPath) => null;
+        }
+
+        [Fact]
+        public async Task StartupRestore_TransientGetMeError_ReturnsNull_AndAllowsOfflineOperatorBind_WhileAuthAndUpgradePropagate()
+        {
+            using var tmp = new TempDirScope();
+            var store = new LocalConfigStore(tmp.Path);
+            Guid deploymentId = Guid.Parse(Deployment);
+            HttpStatusCode? forcedMeStatus = null;
+            bool throwSocketOnMe = false;
+
+            using var handler = new StubHttpHandler((request, _) =>
+            {
+                if (request.RequestUri!.AbsolutePath == "/api/health")
+                {
+                    return StubHttpHandler.JsonResponse(HttpStatusCode.OK, "{\"deployment_id\":\"" + Deployment + "\"}");
+                }
+                if (request.RequestUri.AbsolutePath == "/api/auth/me")
+                {
+                    if (throwSocketOnMe)
+                    {
+                        throw new HttpRequestException("down", new SocketException((int)SocketError.ConnectionReset));
+                    }
+                    if (forcedMeStatus.HasValue)
+                    {
+                        return StubHttpHandler.JsonResponse(forcedMeStatus.Value, "{\"error_code\":\"gateway_or_auth\"}");
+                    }
+                }
+                return StubHttpHandler.JsonResponse(HttpStatusCode.OK, "{}");
+            });
+
+            using var api = new ApiClient(store, "0.7.0", handler, CreateDualRouteCatalog());
+            Assert.True(await api.TryRestoreSessionAsync("tok-op", deploymentId, 10L, "in01", null));
+
+            forcedMeStatus = HttpStatusCode.BadGateway;
+            Assert.Null(await api.TryGetMeForStartupRestoreAsync());
+            Assert.True(api.TryBindOfflineSession("tok-op", deploymentId, 10L, "in01", null));
+
+            forcedMeStatus = null;
+            throwSocketOnMe = true;
+            Assert.Null(await api.TryGetMeForStartupRestoreAsync());
+            Assert.True(api.TryBindOfflineSession("tok-op", deploymentId, 10L, "in01", null));
+
+            throwSocketOnMe = false;
+            forcedMeStatus = HttpStatusCode.Unauthorized;
+            ApiException unauthorized = await Assert.ThrowsAsync<ApiException>(() => api.TryGetMeForStartupRestoreAsync());
+            Assert.Equal(HttpStatusCode.Unauthorized, unauthorized.StatusCode);
+
+            forcedMeStatus = (HttpStatusCode)426;
+            ApiException upgrade = await Assert.ThrowsAsync<ApiException>(() => api.TryGetMeForStartupRestoreAsync());
+            Assert.Equal(426, (int)upgrade.StatusCode);
         }
     }
 }

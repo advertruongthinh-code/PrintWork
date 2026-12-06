@@ -1,5 +1,6 @@
 using System;
 using System.Windows;
+using MahApps.Metro.IconPacks;
 using PrintWork.Core.Contracts;
 using PrintWork.Core.Services;
 using PrintWork.Desktop.Resources;
@@ -11,22 +12,46 @@ namespace PrintWork.Desktop.Views
         private readonly ApiClient _apiClient;
         private readonly UpdateService _updateService;
         private readonly Action _exitForInstaller;
+        private readonly bool _isMandatory;
         private ReleaseManifestResponse? _manifest;
 
         public UpdateGateWindow(
             ApiClient apiClient,
             UpdateService updateService,
             ReleaseManifestResponse? preloadedManifest,
-            Action exitForInstaller)
+            Action exitForInstaller,
+            bool isMandatory = true)
         {
             InitializeComponent();
             _apiClient = apiClient;
             _updateService = updateService;
             _manifest = preloadedManifest;
             _exitForInstaller = exitForInstaller;
+            _isMandatory = isMandatory;
 
             CurrentVerText.Text = apiClient.ClientVersion;
+            if (!_isMandatory)
+            {
+                ApplyOptionalModeChrome();
+            }
             Loaded += async (_, _) => await RefreshManifestAsync();
+        }
+
+        public bool IsMandatory => _isMandatory;
+
+        private void ApplyOptionalModeChrome()
+        {
+            ILocalizationProvider loc = DesktopLocalizationProvider.Instance;
+            Title = loc.Get(LocalizationKeys.LoginUpdateNow);
+            HeaderIcon.Kind = PackIconLucideKind.CloudDownload;
+            HeaderIcon.SetResourceReference(ForegroundProperty, "StampAccentBrush");
+            HeaderTitleText.Text = loc.Get(LocalizationKeys.LoginUpdateNow);
+            HeaderTitleText.SetResourceReference(ForegroundProperty, "StampAccentBrush");
+            CloseBtn.Content = loc.Get(LocalizationKeys.BtnCancel);
+            CloseBtn.IsCancel = true;
+            HeaderMessageText.Text = _manifest is null
+                ? loc.Get(LocalizationKeys.BtnCheckUpdate)
+                : loc.Format(LocalizationKeys.LoginSoftUpdateBanner, _manifest.LatestVersion);
         }
 
         private async System.Threading.Tasks.Task RefreshManifestAsync()
@@ -53,6 +78,11 @@ namespace PrintWork.Desktop.Views
             LatestVerText.Text = _manifest.LatestVersion;
             MinVerText.Text = _manifest.MinSupportedVersion;
             ReleaseNotesBox.Text = _manifest.ReleaseNotes;
+            if (!_isMandatory)
+            {
+                HeaderMessageText.Text = DesktopLocalizationProvider.Instance.Format(
+                    LocalizationKeys.LoginSoftUpdateBanner, _manifest.LatestVersion);
+            }
             UpdateBtn.IsEnabled = true;
         }
 
@@ -92,6 +122,11 @@ namespace PrintWork.Desktop.Views
 
         private void OnCloseClick(object sender, RoutedEventArgs e)
         {
+            if (!_isMandatory)
+            {
+                Close();
+                return;
+            }
             Application.Current.Shutdown(0);
         }
     }

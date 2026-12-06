@@ -291,6 +291,38 @@ namespace PrintWork.Core.Services
             return true;
         }
 
+        public Task<MeResponse?> TryGetMeForStartupRestoreAsync(CancellationToken ct = default)
+            => TryGetMeForStartupRestoreCoreAsync(ct);
+
+        private async Task<MeResponse?> TryGetMeForStartupRestoreCoreAsync(CancellationToken ct)
+        {
+            try
+            {
+                return await GetMeAsync(ct).ConfigureAwait(false);
+            }
+            catch (ApiException ex) when (IsNetworkZoneForbidden(ex))
+            {
+                TrustedEndpoint? recovered = await RecoverFromNetworkZoneForbiddenAsync(
+                    Routes.State.ActiveDataEndpoint?.Origin, ct).ConfigureAwait(false);
+                if (recovered is null)
+                {
+                    return null;
+                }
+                try
+                {
+                    return await GetMeAsync(ct).ConfigureAwait(false);
+                }
+                catch (Exception retryEx) when (IsTransientNetworkOrGatewayError(retryEx))
+                {
+                    return null;
+                }
+            }
+            catch (Exception ex) when (IsTransientNetworkOrGatewayError(ex))
+            {
+                return null;
+            }
+        }
+
         public bool TryBindOfflineSession(string token, Guid deploymentId, long sessionId, string username,
             string? confirmedCustomOrigin = null)
         {
@@ -416,10 +448,16 @@ namespace PrintWork.Core.Services
             IProgress<double>? progress = null,
             CancellationToken ct = default)
         {
+            string fileName = Path.GetFileName(downloadUrl);
+            bool hasSupportedExtension =
+                fileName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) ||
+                fileName.EndsWith(".exe", StringComparison.OrdinalIgnoreCase);
             if (!downloadUrl.StartsWith("/api/updates/", StringComparison.Ordinal) ||
-                !string.Equals(downloadUrl, "/api/updates/" + Path.GetFileName(downloadUrl), StringComparison.Ordinal) ||
-                !downloadUrl.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ||
-                downloadUrl.IndexOfAny(new[] { '?', '#', '%', '\\' }) >= 0)
+                fileName.Length <= 4 ||
+                !string.Equals(downloadUrl, "/api/updates/" + fileName, StringComparison.Ordinal) ||
+                !hasSupportedExtension ||
+                downloadUrl.IndexOfAny(new[] { '?', '#', '%', '\\', ':' }) >= 0 ||
+                fileName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
             {
                 throw new InvalidDataException("Invalid update installer path.");
             }

@@ -1,6 +1,8 @@
 using System;
 using System.IO;
 using System.IO.Compression;
+using System.Net;
+using System.Net.Http;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading.Tasks;
@@ -184,6 +186,96 @@ namespace PrintWork.Core.Tests
             Assert.Throws<ArgumentException>(() => UpdateService.BuildPortableSwapScript(4242, @"C:\Temp\stage", @"D:\Apps\""bad"));
             Assert.Throws<ArgumentException>(() => UpdateService.BuildPortableSwapScript(4242, @"C:\Temp\%OS%", @"D:\Apps\PrintWork"));
             Assert.Throws<ArgumentException>(() => UpdateService.BuildPortableSwapScript(4242, @"C:\Temp\stage", "D:\\Apps\nPrintWork"));
+        }
+
+        [Fact]
+        public async Task DownloadUpdateToFileAsync_Allows_Zip_Portable_Packages_And_Blocks_Invalid_Paths_And_Oversized_Payloads()
+        {
+            using var tmp = new TempDirScope();
+            var cfg = new LocalConfigStore(tmp.Path);
+            byte[] zipBytes = Encoding.UTF8.GetBytes("PK-zip-fixture-payload");
+            using var handler = new StubHttpHandler((req, _) =>
+            {
+                if (req.RequestUri!.AbsolutePath == "/api/updates/oversized.zip")
+                {
+                    var oversized = new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new ByteArrayContent(new byte[16]),
+                    };
+                    oversized.Content.Headers.ContentLength = (100L * 1024 * 1024) + 1;
+                    return oversized;
+                }
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new ByteArrayContent(zipBytes),
+                };
+            });
+            using var api = new ApiClient(cfg, "0.7.0", handler);
+
+            string destZip = Path.Combine(tmp.Path, "PrintWork-Portable-0.8.0-x64.zip");
+            await api.DownloadUpdateToFileAsync("/api/updates/PrintWork-Portable-0.8.0-x64.zip", destZip);
+            Assert.Equal(zipBytes, File.ReadAllBytes(destZip));
+
+            string destExe = Path.Combine(tmp.Path, "PrintWork-0.8.0.exe");
+            await api.DownloadUpdateToFileAsync("/api/updates/PrintWork-0.8.0.exe", destExe);
+            Assert.Equal(zipBytes, File.ReadAllBytes(destExe));
+
+            foreach (string invalid in new[]
+            {
+                "/api/updates/.zip",
+                "/api/updates/sub/pkg.zip",
+                "/api/updates/pkg.zip?foo=1",
+                "/api/updates/pkg.zip#frag",
+                "/api/updates/pkg%2e.zip",
+                "/api/updates/pkg.txt",
+                "https://evil.example/pkg.zip",
+            })
+            {
+                await Assert.ThrowsAsync<InvalidDataException>(
+                    () => api.DownloadUpdateToFileAsync(invalid, Path.Combine(tmp.Path, "bad.bin")));
+            }
+
+            await Assert.ThrowsAsync<InvalidDataException>(
+                () => api.DownloadUpdateToFileAsync("/api/updates/oversized.zip", Path.Combine(tmp.Path, "big.zip")));
+        }
+
+        [Fact]
+        public void SoftUpdate_And_MandatoryUpdate_Desktop_Flow_Contracts()
+        {
+            string desktopDir = FindDesktopProjectDir();
+            string gateCs = File.ReadAllText(Path.Combine(desktopDir, "Views", "UpdateGateWindow.xaml.cs"));
+            string settingsCs = File.ReadAllText(Path.Combine(desktopDir, "Views", "SettingsDialog.xaml.cs"));
+            string loginCs = File.ReadAllText(Path.Combine(desktopDir, "Views", "LoginWindow.xaml.cs"));
+            string appCs = File.ReadAllText(Path.Combine(desktopDir, "App.xaml.cs"));
+
+            Assert.Contains("bool isMandatory = true", gateCs, StringComparison.Ordinal);
+            Assert.Contains("if (!_isMandatory)\r\n            {\r\n                Close();\r\n                return;\r\n            }", gateCs.Replace("\r\n", "\n").Replace("\n", "\r\n"), StringComparison.Ordinal);
+            Assert.Contains("UpdateEvaluationStatus.MandatoryUpdateRequired", settingsCs, StringComparison.Ordinal);
+            Assert.Contains("_launchSoftUpdate(res.Manifest)", settingsCs, StringComparison.Ordinal);
+            Assert.Contains("endpoint_catalog_empty", settingsCs, StringComparison.Ordinal);
+            Assert.Contains("OpenSoftUpdateDialog(this, _vm.AvailableManifest)", loginCs, StringComparison.Ordinal);
+            Assert.Contains("public void OpenSoftUpdateDialog(", appCs, StringComparison.Ordinal);
+            Assert.Contains("isMandatory: false", appCs, StringComparison.Ordinal);
+        }
+
+        private static string FindDesktopProjectDir()
+        {
+            var dir = new DirectoryInfo(AppContext.BaseDirectory);
+            while (dir is not null)
+            {
+                string direct = Path.Combine(dir.FullName, "src", "PrintWork.Desktop");
+                if (Directory.Exists(direct))
+                {
+                    return direct;
+                }
+                string nested = Path.Combine(dir.FullName, "client", "src", "PrintWork.Desktop");
+                if (Directory.Exists(nested))
+                {
+                    return nested;
+                }
+                dir = dir.Parent;
+            }
+            throw new DirectoryNotFoundException("Could not locate PrintWork.Desktop directory.");
         }
     }
 }

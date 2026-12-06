@@ -95,6 +95,7 @@ namespace PrintWork.Core.Services
                 diagnostic = "invalid_embedded_catalog";
             }
 
+            TrustedEndpointCatalog? machine = null;
             string programData = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
             if (!string.IsNullOrWhiteSpace(programData))
             {
@@ -112,13 +113,7 @@ namespace PrintWork.Core.Services
                         }
 
                         using var reader = new StreamReader(file);
-                        TrustedEndpointCatalog machine = Parse(reader.ReadToEnd());
-                        if (machine.CatalogVersion > embedded.CatalogVersion && machine.Endpoints.Count != 0)
-                        {
-                            return machine;
-                        }
-
-                        diagnostic = "outdated_or_empty_machine_catalog";
+                        machine = Parse(reader.ReadToEnd());
                     }
                 }
                 catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException ||
@@ -126,6 +121,28 @@ namespace PrintWork.Core.Services
                 {
                     diagnostic = "invalid_machine_catalog";
                 }
+            }
+
+            return MergeCatalogs(embedded, machine, diagnostic);
+        }
+
+        public static TrustedEndpointCatalog MergeCatalogs(
+            TrustedEndpointCatalog embedded,
+            TrustedEndpointCatalog? machine,
+            string? embeddedDiagnostic = null)
+        {
+            string? diagnostic = embeddedDiagnostic;
+            if (machine is not null)
+            {
+                bool versionAllowed = embedded.Endpoints.Count == 0
+                    ? machine.CatalogVersion >= embedded.CatalogVersion
+                    : machine.CatalogVersion > embedded.CatalogVersion;
+                if (versionAllowed && machine.Endpoints.Count != 0)
+                {
+                    return machine;
+                }
+
+                diagnostic = "outdated_or_empty_machine_catalog";
             }
 
             return new TrustedEndpointCatalog(embedded.CatalogVersion, embedded.Endpoints,
@@ -587,16 +604,14 @@ namespace PrintWork.Core.Services
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeout.CancelAfter(TimeSpan.FromMilliseconds(1200));
             var stopwatch = Stopwatch.StartNew();
-            long? roundtrip = null;
             try
             {
                 using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(endpoint.Origin, "/api/health"));
                 using HttpResponseMessage response = await _http.SendAsync(
                     request, HttpCompletionOption.ResponseHeadersRead, timeout.Token).ConfigureAwait(false);
-                roundtrip = stopwatch.ElapsedMilliseconds;
                 if (!response.IsSuccessStatusCode)
                 {
-                    return new EndpointProbeResult(endpoint, roundtrip, null);
+                    return new EndpointProbeResult(endpoint, null, null);
                 }
 
                 using Stream stream = await response.Content.ReadAsStreamAsync().ConfigureAwait(false);
@@ -607,7 +622,7 @@ namespace PrintWork.Core.Services
                 {
                     if (body.Length + read > 16 * 1024)
                     {
-                        return new EndpointProbeResult(endpoint, roundtrip, null);
+                        return new EndpointProbeResult(endpoint, null, null);
                     }
 
                     body.Write(buffer, 0, read);
@@ -615,12 +630,12 @@ namespace PrintWork.Core.Services
 
                 body.Position = 0;
                 HealthResponse? health = await JsonSerializer.DeserializeAsync<HealthResponse>(body, ApiClient.JsonOptions, timeout.Token).ConfigureAwait(false);
-                return new EndpointProbeResult(endpoint, roundtrip, health?.DeploymentId);
+                return new EndpointProbeResult(endpoint, stopwatch.ElapsedMilliseconds, health?.DeploymentId);
             }
             catch (Exception ex) when (ex is HttpRequestException || ex is IOException ||
                 ex is OperationCanceledException || ex is JsonException || ex is WebException)
             {
-                return new EndpointProbeResult(endpoint, roundtrip, null);
+                return new EndpointProbeResult(endpoint, null, null);
             }
         }
     }
