@@ -58,6 +58,12 @@ $cases = @(
   @('gemini', 'allow', (Gemini 'swarm' @{ action = 'add'; name = 's4-verifier'; model = 'gemini-4-neon-high'; brief = $review })),
   @('gemini', 'deny', (Gemini 'swarm' @{ action = 'add'; name = 's4-author' })),
   @('gemini', 'deny', (Gemini 'swarm' @{ action = 'model'; name = 's4-verifier'; model = 'gemini-4-hydrogen-high' })),
+  @('gemini', 'allow', (Gemini 'swarm' @{ action = 'model'; model = 'gemini-4-neon-high' })),
+  @('gemini', 'allow', (Gemini 'swarm' @{ action = 'model'; name = 'coordinator'; model = 'gemini-4-hydrogen-high' })),
+  @('gemini', 'deny', (Gemini 'swarm' @{ action = 'model'; model = 'gemini-4-carbon-high' })),
+  @('gemini', 'deny', (Gemini 'swarm' @{ action = 'model'; name = 's4-verifier'; agent_type = 'coordinator'; model = 'gemini-4-hydrogen-low' })),
+  @('gemini', 'deny', (Gemini 'swarm' @{ action = 'model'; name = 'x:coordinator'; model = 'gemini-4-hydrogen-low' })),
+  @('gemini', 'deny', (Gemini 'swarm' @{ action = 'add'; name = 's4-auditor'; agent_type = 'monitor'; model = 'gemini-4-hydrogen-low' })),
   @('gemini', 'allow', (Gemini 'swarm' @{ action = 'title' }))
 )
 

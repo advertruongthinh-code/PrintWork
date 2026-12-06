@@ -753,7 +753,11 @@ if ($editedSet.Count -gt 0) {
     if ($productEditedSet.Count -ge 1 -and (-not $ponytailSkillLoaded)) {
       $reasons += "Product, test, or tooling/CI code was modified without loading '/ponytail ultra'; read the ponytail SKILL.md before editing or stopping."
     }
-    if ($productEditedSet.Count -ge 1 -and (-not $invokedReview)) {
+    # ADR #83 (owner 2026-12-07): only heavy-tier work needs an independent review; rule and hook files never do.
+    $reviewNeeded = @($productEditedSet | Where-Object {
+        ($_ -notmatch '^(\.agents|\.claude|\.codex|\.gemini|\.githooks)/') -and ((Get-PrintWorkChangeTier @($_)) -eq 'heavy')
+      }).Count -gt 0
+    if ($reviewNeeded -and (-not $invokedReview)) {
       if ($effProvider -eq 'codex') {
         $reasons += 'Await a completed independent reviewer for the current files. The reviewer must end with PrintWork-Review: pass or PrintWork-Review: findings.'
       } else {

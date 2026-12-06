@@ -389,6 +389,113 @@ try {
   }
   Assert-Decision $r17c 'allow' 'Level 1 pre-tool-guard in a linked worktree finds the checkpoint in the main checkout'
 
+  # 17d. ADR #83: heavy-tier files outside sensitive zones (VERSION) still need a covering Level 1 checkpoint.
+  $r17d = Invoke-HookJson $guard 'gemini' @{
+    toolCall      = @{ name = 'edit_file'; args = @{ Path = (Join-Path $l1Root 'VERSION') } }
+    cwd           = $l1Root
+    testMcpSurvey = @{ localGraphify = $false; localSerena = $false; usedGraphify = $true; usedSerena = $true }
+    testLevel1Gate = @{ root = $l1Root; agent = 'gemini:l1test' }
+  }
+  Assert-Decision $r17d 'deny' '17d: VERSION edit without a checkpoint listing it is denied as heavy-tier'
+  if ([string]$r17d.reason -notmatch 'heavy-tier') { throw "17d: denial must name heavy-tier, got: $($r17d.reason)" }
+
+  # 17e. ADR #83: tier floor by path, and branch diff includes committed work so splitting commits cannot lower it.
+  $tierCases = @(
+    @{ Paths = @('AGENTS.md', '.github/ISSUE_TEMPLATE/adr.yml'); Tier = 'light' },
+    @{ Paths = @('docs/hooks.md', '.agents/hooks/pre-tool-guard.ps1'); Tier = 'medium' },
+    @{ Paths = @('docs/designs/x.md'); Tier = 'medium' },
+    @{ Paths = @('.claude/agents/reviewer.md'); Tier = 'medium' },
+    @{ Paths = @('docs/a.md', 'server/src/auth.rs'); Tier = 'heavy' },
+    @{ Paths = @('.claude/settings.json'); Tier = 'heavy' }
+  )
+  foreach ($tc in $tierCases) {
+    $got = Get-PrintWorkChangeTier $tc.Paths
+    if ($got -ne $tc.Tier) { throw "17e: tier of [$($tc.Paths -join ', ')] expected $($tc.Tier), got $got" }
+  }
+  if ((Get-PrintWorkChangeTier $null) -ne 'heavy') { throw '17e: unknown change set must be heavy' }
+  if ($null -ne (Get-PrintWorkBranchChangedFiles $l1Root)) { throw '17e: repo without origin/main must return null (fail closed)' }
+  # Publish HEAD as main on a local bare "origin"; the tier base is read from the remote, not the local ref.
+  $publishMain = {
+    param([string]$repo)
+    $bare = "$repo.origin.git"
+    if (-not (Test-Path -LiteralPath $bare)) {
+      $null = & git init -q --bare $bare 2>&1
+      $null = & git -C $repo remote add origin $bare 2>&1
+    }
+    $null = & git -C $repo push -q origin HEAD:refs/heads/main 2>&1
+  }
+  & $publishMain $l1Root
+  [IO.File]::WriteAllText((Join-Path $l1Root 'server\src\auth.rs'), '// auth v2', [Text.UTF8Encoding]::new($false))
+  $null = & git -C $l1Root -c user.name=t -c user.email=t@t commit -q -am split 2>&1
+  [IO.File]::WriteAllText((Join-Path $l1Root 'notes.md'), 'n', [Text.UTF8Encoding]::new($false))
+  $branchFiles = Get-PrintWorkBranchChangedFiles $l1Root
+  if (($branchFiles -notcontains 'server/src/auth.rs') -or ($branchFiles -notcontains 'notes.md') -or ((Get-PrintWorkChangeTier $branchFiles) -ne 'heavy')) {
+    throw "17e: branch diff must include committed and untracked files, got: $($branchFiles -join ', ')"
+  }
+  $null = & git -C $l1Root update-ref refs/remotes/origin/main HEAD 2>&1
+  $movedRefFiles = Get-PrintWorkBranchChangedFiles $l1Root
+  if ($movedRefFiles -notcontains 'server/src/auth.rs') { throw "17e: moving the local origin/main ref must not hide committed work, got: $($movedRefFiles -join ', ')" }
+  & $publishMain $l1Root
+  Remove-Item -LiteralPath (Join-Path $l1Root 'notes.md')
+  [IO.File]::WriteAllText((Join-Path $l1Root 'server\src\auth.rs'), '// auth v3', [Text.UTF8Encoding]::new($false))
+  $null = & git -C $l1Root add server/src/auth.rs 2>&1
+  $null = & git -C $l1Root restore --worktree --source=HEAD server/src/auth.rs 2>&1
+  $stagedOnlyFiles = Get-PrintWorkBranchChangedFiles $l1Root
+  if ($stagedOnlyFiles -notcontains 'server/src/auth.rs') { throw "17e: staged-only change must be listed, got: $($stagedOnlyFiles -join ', ')" }
+  $null = & git -C $l1Root restore --staged server/src/auth.rs 2>&1
+  $null = & git -C $l1Root mv server/src/auth.rs docs/auth.md 2>&1
+  $renameFiles = Get-PrintWorkBranchChangedFiles $l1Root
+  if ((Get-PrintWorkChangeTier $renameFiles) -ne 'heavy') { throw "17e: renaming a sensitive file to .md must stay heavy, got: $($renameFiles -join ', ')" }
+  New-Item -ItemType Directory -Force -Path (Join-Path $l1Root 'server\migrations') | Out-Null
+  [IO.File]::WriteAllText((Join-Path $l1Root "server\migrations\0099_$([char]0x0111)$([char]0x01A1)n.sql"), 'select 1;', [Text.UTF8Encoding]::new($false))
+  $unicodeFiles = Get-PrintWorkBranchChangedFiles $l1Root
+  if ((Get-PrintWorkChangeTier $unicodeFiles) -ne 'heavy') { throw "17e: untracked non-ASCII migration must be heavy, got: $($unicodeFiles -join ', ')" }
+
+  # 17f. The real commit gate (no injected file list) fails closed to full verify when origin/main is missing.
+  $noOrigin = Join-Path $tmpDir 'tier-no-origin'
+  New-Item -ItemType Directory -Force -Path $noOrigin | Out-Null
+  $null = & git -C $noOrigin init -q 2>&1
+  [IO.File]::WriteAllText((Join-Path $noOrigin 'README.md'), 'r', [Text.UTF8Encoding]::new($false))
+  [IO.File]::WriteAllText((Join-Path $noOrigin 'Cargo.toml'), '[workspace]', [Text.UTF8Encoding]::new($false))
+  [IO.File]::WriteAllText((Join-Path $noOrigin '.gitignore'), '.dev/', [Text.UTF8Encoding]::new($false))
+  $null = & git -C $noOrigin add -A 2>&1
+  $null = & git -C $noOrigin -c user.name=t -c user.email=t@t commit -q -m init 2>&1
+  [IO.File]::WriteAllText((Join-Path $noOrigin 'README.md'), 'r2', [Text.UTF8Encoding]::new($false))
+  New-Item -ItemType Directory -Force -Path (Join-Path $noOrigin '.dev\runs\latest') | Out-Null
+  $noOriginFp = Get-PrintWorkVerifyFingerprint $noOrigin
+  [IO.File]::WriteAllText((Join-Path $noOrigin '.dev\runs\latest\verify-stamp.json'), (@{ status = 'PASS'; verifyFingerprint = $noOriginFp; scopes = @('Repo'); skipUiSmoke = $true } | ConvertTo-Json -Compress), [Text.UTF8Encoding]::new($false))
+  $r17f = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = 'git commit -m "docs: x"' } }
+    cwd = $noOrigin; testStagedFiles = @()
+  } -HookRoot $noOrigin
+  Assert-Decision $r17f 'deny' '17f: commit gate without origin/main must require full verify'
+  & $publishMain $noOrigin
+  $r17g = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = 'git commit -m "docs: x"' } }
+    cwd = $noOrigin; testStagedFiles = @()
+  } -HookRoot $noOrigin
+  Assert-Decision $r17g 'allow' '17g: light README change with origin/main passes with a Repo-only stamp'
+
+  # 17h. ADR #83 owner change: Stop asks for an independent review only for heavy files outside rule/hook paths.
+  $reviewCases = @(
+    @{ Paths = @('scripts/tooling/handoff.ps1'); Want = $false; Label = '17h1: medium tooling edit needs no review' },
+    @{ Paths = @('.agents/hooks/pre-tool-guard.ps1', '.claude/settings.json'); Want = $false; Label = '17h2: hook and hook wiring edits need no review' },
+    @{ Paths = @('VERSION'); Want = $true; Label = '17h3: heavy VERSION edit needs review' }
+  )
+  foreach ($rc in $reviewCases) {
+    $rStop = Invoke-HookJson $stopGate 'gemini' @{
+      terminationReason = 'NO_TOOL_CALL'; fullyIdle = $true; continuationActive = $false; executionNum = 1
+      testOverride = @{
+        editedPaths = $rc.Paths; verifyFresh = $true; stampFresh = $true; uiSkillLoaded = $true; readPngAfterLastUiEdit = $true
+        invokedReview = $false; invokedSecurityAuditor = $true; ponytailSkillLoaded = $true
+        localGraphify = $false; localSerena = $false; usedGraphify = $true; usedSerena = $true
+        assistantMessage = 'Done.'; userMessage = 'go'
+      }
+    }
+    $rReason = if ($rStop.PSObject.Properties['reason']) { [string]$rStop.reason } else { '' }
+    if (($rReason -match 'independent review') -ne $rc.Want) { throw "$($rc.Label): review reason present=$($rReason -match 'independent review'), reason: $rReason" }
+  }
+
   # 18. Stop hook: unresolved/deferred QA findings must reference a real GitHub Issue (#<n>), not just Project #1
   $s18a = Invoke-HookJson $stopGate 'gemini' @{
     terminationReason = 'NO_TOOL_CALL'
@@ -973,6 +1080,24 @@ try {
   }
   Assert-Decision $r22PureProduct 'allow' '22d-prod: Pure product git commit must be allowed'
 
+  # 22t. ADR #83: required verify scopes follow the branch change tier.
+  $tierCommits = @(
+    @{ Files = @('AGENTS.md', 'docs/hooks.md'); Scopes = @('Repo'); Expected = 'allow'; Label = '22t1: light docs commit passes with Repo-only verify' },
+    @{ Files = @('.agents/hooks/pre-tool-guard.ps1', 'scripts/tooling/test-pyramid-of-trust.ps1'); Scopes = @('Repo'); Expected = 'allow'; Label = '22t2: medium tooling commit passes with Repo-only verify' },
+    @{ Files = @('client/src/PrintWork.Core/Services/LocalConfigStore.cs'); Scopes = @('Repo'); Expected = 'deny'; Label = '22t3: medium client commit needs Client verify' },
+    @{ Files = @('client/src/PrintWork.Core/Services/LocalConfigStore.cs'); Scopes = @('Repo', 'Client'); Expected = 'allow'; Label = '22t4: medium client commit passes with Repo+Client verify' },
+    @{ Files = @('VERSION'); Scopes = @('Repo'); Expected = 'deny'; Label = '22t5: heavy commit needs full verify' },
+    @{ Files = $null; Scopes = @('Repo'); Expected = 'deny'; Label = '22t6: unknown change set fails closed to full verify' }
+  )
+  foreach ($tcm in $tierCommits) {
+    $rTier = Invoke-HookJson $guard 'gemini' @{
+      toolCall = @{ name = 'run_command'; args = @{ CommandLine = 'git commit -m "docs: tier"' } }
+      testVerifyFresh = $true; testScopes = $tcm.Scopes; testSkipUiSmoke = $false
+      testStagedFiles = @(); testChangedFiles = $tcm.Files
+    }
+    Assert-Decision $rTier $tcm.Expected $tcm.Label
+  }
+
   $r22NormalCmd = Invoke-HookJson $guard 'gemini' @{
     toolCall = @{ name = 'run_command'; args = @{ CommandLine = 'cargo test --workspace && dotnet test client/PrintWork.sln' } }
   }
@@ -1083,11 +1208,12 @@ try {
     toolCall = @{ name = 'read_file'; args = @{ Path = 'server/src/domain.rs' } }
   } -HookRoot $swRepo
   Assert-Decision $r22ReadOk 'allow' '22h: read_file must NOT be blocked by Level 1 edit gate after 4 edits'
-  $r22EditDeny = Invoke-HookJson $guard 'gemini' @{
+  $r22EditAllow = Invoke-HookJson $guard 'gemini' @{
     conversationId = 'read-l1'; transcriptPath = $fourEditsTx; cwd = $swRepo
     toolCall = @{ name = 'edit_file'; args = @{ Path = 'server/src/config.rs' } }
   } -HookRoot $swRepo
-  Assert-Decision $r22EditDeny 'deny' '22i: 5th edit_file without Level 1 checkpoint must still be denied'
+  # ADR #83 dropped the >= 4 product files rule: a non-sensitive file needs no checkpoint however many were edited.
+  Assert-Decision $r22EditAllow 'allow' '22i: 5th edit_file on a non-sensitive file is allowed without a Level 1 checkpoint'
 
   # 23: Always-on ponytail ultra, ponytail-review, no Gemini 4 Carbon, and Mockup Parity Gate
   $r23Carbon = Invoke-HookJson $guard 'gemini' @{
@@ -1179,6 +1305,24 @@ try {
     $r = Invoke-HookJson $guard 'gemini' @{ toolCall = @{ name = 'run_command'; args = @{ CommandLine = $case[0] } }; cwd = $wtRepo } -HookRoot $wtRepo
     Assert-Decision $r $case[1] "24e: $($case[2])"
   }
+  # The change tier is read in the target repo too: a light hook checkout must not let a heavy worktree pass on a Repo-only stamp.
+  $lightHook = Join-Path $tmpDir 'wt-light-hook'
+  $heavyWt = Join-Path $tmpDir 'wt-heavy-target'
+  foreach ($r in $lightHook, $heavyWt) {
+    New-Item -ItemType Directory -Force -Path $r | Out-Null
+    $null = & git -C $r init -q 2>&1
+    [IO.File]::WriteAllText((Join-Path $r 'README.md'), 'r', [Text.UTF8Encoding]::new($false))
+    [IO.File]::WriteAllText((Join-Path $r 'Cargo.toml'), '[workspace]', [Text.UTF8Encoding]::new($false))
+    [IO.File]::WriteAllText((Join-Path $r '.gitignore'), '.dev/', [Text.UTF8Encoding]::new($false))
+    $null = & git -C $r add -A 2>&1
+    $null = & git -C $r -c user.name=t -c user.email=t@t commit -q -m init 2>&1
+  }
+  & $publishMain $lightHook
+  New-Item -ItemType Directory -Force -Path (Join-Path $heavyWt '.dev\runs\latest') | Out-Null
+  [IO.File]::WriteAllText((Join-Path $heavyWt '.dev\runs\latest\verify-stamp.json'), (@{ status = 'PASS'; verifyFingerprint = (Get-PrintWorkVerifyFingerprint (Resolve-Path $heavyWt).Path); scopes = @('Repo'); skipUiSmoke = $true } | ConvertTo-Json -Compress))
+  $r24g = Invoke-HookJson $guard 'gemini' @{ toolCall = @{ name = 'run_command'; args = @{ CommandLine = "git -C `"$heavyWt`" commit -m x" } }; cwd = $lightHook; testStagedFiles = @() } -HookRoot $lightHook
+  Assert-Decision $r24g 'deny' '24g: the tier of the target repo (no origin, so heavy) decides the stamp scope, not the light hook checkout'
+
   # Forms that move to a stamped repo and back, or override git's repo, must not borrow that repo's stamp.
   foreach ($c in @("(cd `"$wtRepo`"); git commit -m x", "pushd `"$wtRepo`"; popd; git commit -m x", "Push-Location `"$wtRepo`"; Pop-Location; git commit -m x",
       "false && cd `"$wtRepo`"; git commit -m x", "echo `"; cd '$wtRepo'`"; git commit -m x", "cd `"$wtRepo`" & git commit -m x",

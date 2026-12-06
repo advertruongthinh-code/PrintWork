@@ -28,14 +28,17 @@ Ký hiệu nơi cưỡng chế: **[G]** `.agents/hooks/pre-tool-guard.ps1`, **[S
 
 **Phải hỏi owner:** xóa thư mục lớn hoặc dữ liệu chưa backup; sửa ngoài repo; cài package, đổi phiên bản tool hoặc model; đổi phạm vi hay quy tắc; dịch vụ tốn tiền.
 
-**Tự làm:** đọc, sửa, build, test trong repo. Mỗi phiên một worktree riêng (Claude: `EnterWorktree`; Codex, Gemini: `git worktree add .claude/worktrees/<tên> -b <nhánh>` rồi `git worktree lock --reason "<agent> session <tên> (pid <pid>)"`, kể cả worktree `--detach`; pid là của tiến trình agent CLI, không phải shell chạy lệnh). Push nhánh, mở PR; trước khi merge gộp `origin/main` mới nhất và chạy lại verify đầy đủ, cần review độc lập và CI đạt; agent tự merge, không bật auto-merge. Worktree chỉ đọc, QA hoặc chụp ảnh dùng `--detach`, không tạo nhánh. Trong worktree, `handoff.ps1 Save` chỉ thấy checkpoint của worktree đó, guard Graphify tự miễn vì thiếu `graphify-out/` (vẫn tra Graphify). Audit WPF tốn CPU: báo các phiên khác trước khi chạy verify đầy đủ.
+**Tự làm:** đọc, sửa, build, test trong repo. Mỗi phiên một worktree riêng (Claude: `EnterWorktree`; Codex, Gemini: `git worktree add .claude/worktrees/<tên> -b <nhánh>` rồi `git worktree lock --reason "<agent> session <tên> (pid <pid>)"`, kể cả worktree `--detach`; pid là của tiến trình agent CLI, không phải shell chạy lệnh). Push nhánh, mở PR; trước khi merge gộp `origin/main` mới nhất và chạy lại verify theo mức, cần CI đạt (Nặng thêm review độc lập); agent tự merge, không bật auto-merge. Worktree chỉ đọc, QA hoặc chụp ảnh dùng `--detach`, không tạo nhánh. Trong worktree, `handoff.ps1 Save` chỉ thấy checkpoint của worktree đó, guard Graphify tự miễn vì thiếu `graphify-out/` (vẫn tra Graphify). Audit WPF tốn CPU: báo các phiên khác trước khi chạy verify đầy đủ.
 
 **Tự dọn worktree (Claude, Codex, Gemini):** không có gì dọn tự động; agent tạo worktree phải tự dọn mọi worktree mình tạo, kể cả detached và nằm ngoài repo (không cần hỏi owner), ngay khi PR của nó merge hoặc đóng, hoặc khi việc chỉ đọc, QA, chụp ảnh xong. Thứ tự: đưa bằng chứng lên issue hoặc chép vào `.dev/` của checkout chính; worktree còn thay đổi thì `git add -A` rồi `git diff --cached --binary` ra tệp `.patch` ở đó, chỉ sau đó mới dùng `--force`; `git worktree unlock`, `git worktree remove <đường dẫn>` (Claude dùng `ExitWorktree` nếu tự tạo); `git worktree prune`. Nhánh: PR đã merge thì `git branch -D <nhánh>` và `git push origin --delete <nhánh>`; PR đóng không merge thì giữ nhánh remote làm bản lưu, trừ khi đã có PR khác merge thay. Không gỡ worktree của phiên khác (khóa `locked` có pid còn sống). Đầu phiên, gặp worktree hoặc nhánh của mình đã xong mà còn sót thì dọn luôn.
 
 ## 3. Trước khi sửa
 
-- **Mức 0:** dễ revert trong 5 phút, `< 4` tệp sản phẩm, không đổi hợp đồng, không chạm vùng nhạy cảm: làm thẳng.
-- **Mức 1:** `>= 4` tệp sản phẩm, đổi schema, API/WS, cấu hình, hoặc vùng nhạy cảm (auth, schema/migration, giao lệnh/SSE/route, lệnh đã phát hành, update/installer, Deployer, backup/restore, deploy/release): lập plan có rủi ro và hoàn tác, chờ duyệt, `handoff.ps1 Save` trạng thái `working` với `paths` liệt kê tệp đích, `task_source`, `design_spec` đã duyệt trong SITEMAP, `approval`, rồi mới sửa **[G] [H]**. Guard đếm tệp theo cả phiên.
+- **Cửa tiếp nhận** ([agent-intake-tiers.md](docs/designs/agent-intake-tiers.md)): (1) hỏi owner ít nhất 1 câu kiểu `interview-me`, bỏ qua khi lệnh có `làm luôn` hoặc `không phỏng vấn`; (2) khảo sát vùng ảnh hưởng (Graphify cho mã, tìm mọi chỗ xuất hiện cho chữ); (3) báo một dòng `Mức: <Nhẹ|Vừa|Nặng> | Hiểu là: ... | Vùng ảnh hưởng: ...`. Bước 1 và 3 máy không kiểm.
+- Mức theo hậu quả; máy chấm sàn theo tệp thật của cả nhánh, agent chỉ được nâng (nâng khi đổi điều người dùng ở xưởng thấy hoặc làm) **[G]**:
+  - **Nhẹ** (`*.md` ngoài `docs/designs/`, `docs/domain.md`, thư mục cấu hình agent; mẫu issue): `verify.ps1 -Scope Repo`, PR, CI; không cần issue, review, checkpoint.
+  - **Vừa** (hook, tooling, test, mã ngoài vùng nhạy cảm, `docs/designs/*`, `docs/domain.md`): issue, verify theo khu vực bị chạm, PR, CI; không cần review độc lập.
+  - **Nặng** (vùng nhạy cảm: auth, schema/migration, giao lệnh/SSE/route, update/installer, Deployer, deploy/backup/release; `VERSION`, tệp Cargo, tệp nối hook, `.githooks/`; đổi hợp đồng API/WS hoặc hành vi ở xưởng): lập plan có rủi ro và hoàn tác, chờ duyệt, `handoff.ps1 Save` trạng thái `working` với `paths` liệt kê tệp đích, `task_source`, `design_spec` đã duyệt trong SITEMAP, `approval`, rồi mới sửa **[G] [H]**; verify đầy đủ.
 - Sửa `.rs`/`.cs`: tra **Graphify** (kiến trúc, ảnh hưởng) và **Serena** (symbol) trước **[G] [S]**. Chưa tra thì không grep rộng, không đọc nguyên tệp mã lớn, không đọc từ 3 tệp mã; `replace_in_files` phải chỉ tệp cụ thể hoặc `dry_run` **[G]**. Công cụ `Grep` khi chưa tra phải đặt `path` vào thư mục không chứa mã (bỏ trống hoặc gốc repo bị coi là tìm trong mã) **[G]**.
 - Graphify bị chặn vì đồ thị cũ hoặc đang khóa: đợi rồi gọi lại; guard tự làm mới **[G]**. Chỉ chạy semantic extraction khi owner yêu cầu. Không dùng Graphify Cloud.
 - Hook tự miễn khảo sát trên CI/Cloud không có `graphify-out/` hoặc `.serena/project.yml`, hoặc khi MCP/LSP lỗi khởi tạo; CLI `graphify query` được công nhận **[G] [S]**.
@@ -45,14 +48,14 @@ Ký hiệu nơi cưỡng chế: **[G]** `.agents/hooks/pre-tool-guard.ps1`, **[S
 - Tính năng mới, đổi nghiệp vụ, vùng nhạy cảm: EGM (`egm-brainstorm`, `egm-draft`, `egm-review`). Phần lớn skill EGM không tự chạy: dừng trước khi code và nhắc owner gọi. Hỏi theo kiểu `interview-me`, ưu tiên hơn câu hỏi mở của `egm-brainstorm`; tóm tắt phản biện Goldfish thành rủi ro nghiệp vụ để owner duyệt. Chỉ bản đã duyệt vào `docs/designs/` kèm dòng trong SITEMAP. Không dùng `spec-driven-development`.
 - Thi công: bộ `agent-skills` và `ponytail` mức `ultra`; sửa mã, test, tooling hoặc CI thì đọc `ponytail/SKILL.md` **[S]**.
 - Chọn skill theo [docs/skill-routing.md](docs/skill-routing.md). Nạp skill nào (công cụ `Skill` hoặc đọc `SKILL.md`) viết ngay `Skill: <tên>`; câu trả lời cuối của phiên chính và của subagent liệt kê đủ **[S]**.
-- **Gom việc nhỏ:** việc Mức 0 owner không bảo làm ngay thì ghi một ô vào issue "Đợt việc nhỏ <số>" (`level:0`); đủ 5 thì nhắc owner mở đợt, `egm-lite` một lần mỗi đợt. Việc owner ra lệnh trực tiếp thì làm ngay. Không gom Mức 1, vùng nhạy cảm, lỗi chặn vận hành, lỗi bảo mật.
-- Trong đợt gom, Mức 1 tính theo từng việc (mỗi việc một commit trừ khi phải sửa chung); chia đợt thành nhiều phiên vì guard đếm tệp theo phiên.
+- **Gom việc nhỏ:** việc Nhẹ hoặc Vừa owner không bảo làm ngay thì ghi một ô vào issue "Đợt việc nhỏ <số>" (`level:0`); đủ 5 thì nhắc owner mở đợt, `egm-lite` một lần mỗi đợt. Việc owner ra lệnh trực tiếp thì làm ngay sau câu hỏi tiếp nhận. Không gom việc Nặng, vùng nhạy cảm, lỗi chặn vận hành, lỗi bảo mật.
+- Trong đợt gom, mức tính theo từng việc (mỗi việc một commit trừ khi phải sửa chung).
 - Nghiệm thu: review code, bảo mật, test, và `egm-drift-report` đối chiếu living specs.
 - Bỏ qua khi chưa có phần web: `frontend-ui-engineering`, `accessibility-engineering`, `browser-testing-with-devtools`, các auditor web và accessibility.
 
 ## 5. Sinh subagent
 
-- Ghi đúng model và effort theo bậc trong [model-routing.json](scripts/tooling/model-routing.json); lời chặn ghi sẵn giá trị đúng **[G]**. Chỉ nâng bậc bằng dòng `PrintWork-Route: T2|T3 <lý do>` (bắt buộc khi chạm vùng nhạy cảm, Mức 1, hoặc một lỗi còn sau 2 lần sửa). Chi tiết: [agent-model-routing.md](docs/designs/agent-model-routing.md).
+- Ghi đúng model và effort theo bậc trong [model-routing.json](scripts/tooling/model-routing.json); lời chặn ghi sẵn giá trị đúng **[G]**. Chỉ nâng bậc bằng dòng `PrintWork-Route: T2|T3 <lý do>` (bắt buộc khi chạm vùng nhạy cảm, việc Nặng, hoặc một lỗi còn sau 2 lần sửa). Chi tiết: [agent-model-routing.md](docs/designs/agent-model-routing.md).
 - Claude: lên Fable phải được owner duyệt từng lần (tin gần nhất là của owner và có dòng riêng `duyệt Fable`; mỗi dòng duyệt dùng một lần); không dùng `fork` để review hoặc bảo mật **[G]**.
 - Codex: mọi lần sinh có `fork_turns="none"`; thi công bằng `agent_type="worker"`; review phải khai `agent_type` **[G]**.
 - Brief cho review, verify, audit, bảo mật phải yêu cầu `/ponytail-review` **[G]**.
@@ -61,8 +64,8 @@ Ký hiệu nơi cưỡng chế: **[G]** `.agents/hooks/pre-tool-guard.ps1`, **[S
 
 ## 6. Xong việc
 
-- Chạy `pwsh -File scripts/tooling/verify.ps1`, đạt `exit 0`. Commit và push cần dấu verify đầy đủ (Repo, Server, Client, UI smoke trên Windows) khớp nội dung, kể cả khi chỉ sửa tài liệu **[G] [S]**. Không sửa test để né lỗi.
-- Sửa mã, test, tooling, CI, deploy, `VERSION`, tệp Cargo hoặc cấu hình hook: có review độc lập sau lần sửa cuối (`code-reviewer`, `test-engineer`, `security-auditor`; hết quota thì skill review) **[S]**. Reviewer kết bằng `PrintWork-Review: pass` hoặc `findings` (hook kiểm trên Codex). Vùng auth, update, deploy-backup bắt buộc `security-auditor` **[S]**.
+- Chạy `pwsh -File scripts/tooling/verify.ps1`, đạt `exit 0`. Commit và push cần dấu verify khớp nội dung, phạm vi theo mức của cả nhánh: Nhẹ cần Repo; Vừa thêm Server khi chạm `server/`, `crates/` và thêm Client cùng UI smoke trên Windows khi chạm `client/`; Nặng hoặc không xác định được cần đầy đủ **[G] [S]**. Không sửa test để né lỗi.
+- Việc Nặng: có review độc lập sau lần sửa cuối; sửa rule, hook, tệp nối hook không cần review dù ở mức nào (`code-reviewer`, `test-engineer`, `security-auditor`; hết quota thì skill review) **[S]**. Reviewer kết bằng `PrintWork-Review: pass` hoặc `findings` (hook kiểm trên Codex). Vùng auth, update, deploy-backup bắt buộc `security-auditor` **[S]**.
 - Sửa UI Desktop hoặc Deployer: đọc `SKILL.md` của `impeccable` hoặc `ui-ux-pro-max` bằng công cụ đọc tệp, có dấu UI smoke mới, mở xem ảnh PNG mới sau lần sửa cuối và đối chiếu 1:1 với mockup **[S]**.
 - Tooling (`.agents/`, `.codex/`, `.claude/`, `scripts/tooling/`) và mã sản phẩm (`client/`, `server/`, `crates/`) commit riêng; chạy `git add` rồi `git commit` thành hai lệnh **[G]**.
 - `verify.ps1` còn kiểm **[V]**: ba tệp cấu hình hook cùng gọi đủ script; `installer/*.ps1` chạy được trên PowerShell 2.0; SQL migration và `pre-push` dùng LF; không đưa lên repo `docs/STATE.md`, `docs/decisions/`, `docs/reports/`, `docs/operations/`.
@@ -77,7 +80,7 @@ Ký hiệu nơi cưỡng chế: **[G]** `.agents/hooks/pre-tool-guard.ps1`, **[S
 - Issue và PR có nhãn tiếng Anh. Commit ghi `Refs #<n>` hoặc `Closes #<n>`. Chỉ gắn `status:needs-owner` khi việc chỉ owner làm được (máy thật hoặc NAS agent không vào được, mật khẩu, tiền, đăng nhập, mục "Phải hỏi owner") hoặc nghiệm thu Plan; mọi việc khác agent tự làm, tự kiểm.
 - Finding chưa sửa ngay: mở issue `type:bug` hoặc `type:qa`, QA đặt `Stage = QA & Review`, bằng chứng giữ ở `.dev/runs/`; báo cáo còn lỗi phải kèm số issue **[S]**.
 - Đầu phiên hook in bản tổng quan (`handoff.ps1 Overview`: checkpoint mới nhất, phiên khác, việc đang làm, chờ owner, tiếp theo) **[H]**; không viết `STATE.md` tay.
-- Nhận việc: `handoff.ps1 Digest`, `gh issue list --label status:doing`, `git diff --stat`, rồi `handoff.ps1 Resume`. Dừng khi việc Mức 1 đang dở phải `Save` **[H]**. `handoff.ps1 Save` chặn hai task `working` trùng tệp hay vùng nhạy cảm.
+- Nhận việc: `handoff.ps1 Digest`, `gh issue list --label status:doing`, `git diff --stat`, rồi `handoff.ps1 Resume`. Dừng khi việc Nặng đang dở phải `Save` **[H]**. `handoff.ps1 Save` chặn hai task `working` trùng tệp hay vùng nhạy cảm.
 - Ghi nhận phiên là thụ động; không thêm `PreInvocation` hay timer ngắt ngang. Xoay ca qua Git, handoff và issue.
 
 ## 8. Trả lời owner
@@ -85,7 +88,7 @@ Ký hiệu nơi cưỡng chế: **[G]** `.agents/hooks/pre-tool-guard.ps1`, **[S
 - Owner không chuyên kỹ thuật: dùng lời vận hành xưởng và văn phòng; theo `i-have-adhd` (trạng thái trước, tối đa 5 bước, một hành động kế tiếp); `caveman` khi owner gọi.
 - Định dạng `i-have-adhd` không áp vào mã, commit, tài liệu kỹ thuật và brief cho subagent.
 - Mọi câu trả lời cuối tối đa 3200 ký tự, không khối log quá 45 dòng (trừ khi owner xin xem log), không mở đầu rào đón **[S]**.
-- Owner chỉ duyệt sản phẩm cuối. Tự động tối đa: có phương án `(Recommended)` an toàn, dễ hoàn tác thì làm luôn và báo, không hỏi từng bước, không giao owner việc lắt nhắt agent làm được. Gom việc cần owner thành một danh sách ngắn khi nghiệm thu.
+- Owner chỉ duyệt sản phẩm cuối. Tự động tối đa: có phương án `(Recommended)` an toàn, dễ hoàn tác thì làm luôn và báo, không hỏi từng bước (câu hỏi tiếp nhận ở §3 không tính), không giao owner việc lắt nhắt agent làm được. Gom việc cần owner thành một danh sách ngắn khi nghiệm thu.
 - Khi buộc phải hỏi: từng câu một, nêu giả thuyết và phần trăm tin cậy, có phương án và một đề xuất `(Recommended)` kèm lý do.
 - Nhắc owner đổi model hoặc effort khi agent không tự đổi được: `Low` điều phối và chạy gate; `Medium` khảo sát và viết brief; `High` thiết kế, chốt hợp đồng, gỡ lỗi nhiều tầng.
 

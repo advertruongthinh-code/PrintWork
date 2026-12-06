@@ -12,7 +12,7 @@ Nơi đăng ký hook: `.claude/settings.json`, `.codex/hooks.json`, `.agents/hoo
 | `Blocked git reset --hard to prevent accidenta` | `git reset --hard` | Giữ thay đổi, hoặc hỏi owner |
 | `Blocked git push --no-verify; pre-push guard` | Bỏ qua hook pre-push | Chạy push bình thường |
 | `Blocked changing core.hooksPath; ask the owne` | Đổi hoặc gỡ `core.hooksPath` | Hỏi owner |
-| `Blocked git commit/push: .dev/runs/latest/ver` | Commit hoặc push khi chưa verify đầy đủ trên đúng nội dung. Dấu verify và tệp đã stage đọc ở repo mà từng lệnh commit/push nhắm tới: thư mục phiên, đi qua lần lượt các `cd`/`Set-Location`/`Push-Location` đứng trước và các `-C` của lệnh `git` | Chạy `verify.ps1` trong đúng worktree sẽ commit |
+| `Blocked git commit/push: .dev/runs/latest/ver` | Commit hoặc push khi dấu verify thiếu, cũ, hoặc không đủ phạm vi cho mức của cả nhánh (Nhẹ: Repo; Vừa: thêm Server/Client theo khu vực; Nặng hoặc không xác định: đầy đủ). Mức, dấu verify và tệp đã stage đọc ở repo mà từng lệnh commit/push nhắm tới: thư mục phiên, đi qua lần lượt các `cd`/`Set-Location`/`Push-Location` đứng trước và các `-C` của lệnh `git` | Chạy `verify.ps1` với phạm vi lời chặn nêu, trong đúng worktree sẽ commit |
 | `Blocked git commit/push: cannot resolve the r` | Lệnh commit hoặc push nêu thư mục (`git -C`, `cd`) mà hook không tìm ra repo (đường dẫn trong biến), hoặc lệnh có dạng che thư mục thật: `popd`/`Pop-Location`, `--git-dir`, `--work-tree`, `GIT_DIR`, `GIT_WORK_TREE`, hoặc `cd` không phải câu lệnh đầu tiên kết thúc bằng `;`, `&&` hay xuống dòng (gồm `(cd ...)`, `&& cd`, `cd` trong `if` hay hàm, nhiều `cd`). Kiểm này vẫn mềm, chưa bắt: tệp `.git` trỏ `gitdir` sang repo khác, lệnh lồng `bash -c`, và `cd` gián tiếp (`command cd`, `\cd`, `eval "cd ..."`, `VAR=x cd`, `SetLocation()`) | Đặt một `cd` thư mục thật ở đầu lệnh, hoặc dùng `git -C <đường dẫn>` |
 | `Blocked mixed git commit: stage tooling/hook` | Gộp tooling và mã sản phẩm trong một commit | Tách commit; chạy `git add` và `git commit` thành hai lệnh |
 | `Blocked cross-agent CLI invocation: rotate ag` | Agent gọi CLI của agent khác | Xoay ca bằng Git, `handoff.ps1`, Issue |
@@ -25,7 +25,7 @@ Nơi đăng ký hook: `.claude/settings.json`, `.codex/hooks.json`, `.agents/hoo
 
 | Đoạn chặn | Chặn gì | Làm đúng |
 | --- | --- | --- |
-| `Blocked edit on` | Sửa vùng nhạy cảm hoặc Mức 1 khi thiếu checkpoint `working` | Lấy duyệt, rồi `handoff.ps1 Save` |
+| `Blocked edit on` | Sửa tệp mức Nặng (vùng nhạy cảm, `VERSION`, Cargo, tệp nối hook, `.githooks/`) khi thiếu checkpoint `working` liệt kê tệp đó | Lấy duyệt, rồi `handoff.ps1 Save` |
 | `Blocked direct Rust/C# edit on '` | Sửa `.rs`, `.cs` khi chưa tra Graphify và Serena | Tra cả hai trước |
 | `Blocked Rust/C# edit on '` | Như trên, cho đường sửa khác | Tra cả hai trước |
 | `Blocked broad code grep on Rust/C#: query Gra` | Grep rộng trên mã Rust, C# | Dùng Graphify hoặc Serena |
@@ -121,7 +121,7 @@ Thông báo mở đầu bằng `PYRAMID OF TRUST GATE:`.
 
 | Đoạn chặn | Chặn gì | Làm đúng |
 | --- | --- | --- |
-| `PrintWork checkpoint due:` | Dừng khi việc Mức 1 đang sửa dở chưa khai báo | `handoff.ps1 Save` |
+| `PrintWork checkpoint due:` | Dừng khi việc Nặng đang sửa dở chưa khai báo | `handoff.ps1 Save` |
 | `level1-dirty-workspace` | Lý do đi kèm dòng trên | `handoff.ps1 Save` |
 | `PrintWork agent ID:` | Lời nhắc đầu phiên (không chặn): đọc `AGENTS.md`; có việc dở thì chạy `handoff.ps1 Digest` | Làm theo lời nhắc |
 
