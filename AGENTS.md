@@ -51,7 +51,7 @@ Ký hiệu nơi cưỡng chế: **[G]** `.agents/hooks/pre-tool-guard.ps1`, **[S
 ## 5. Sinh subagent
 
 - Ghi đúng model và effort theo bậc trong [model-routing.json](scripts/tooling/model-routing.json); lời chặn ghi sẵn giá trị đúng **[G]**. Chỉ nâng bậc bằng dòng `PrintWork-Route: T2|T3 <lý do>` (bắt buộc khi chạm vùng nhạy cảm, Mức 1, hoặc một lỗi còn sau 2 lần sửa). Chi tiết: [agent-model-routing.md](docs/designs/agent-model-routing.md).
-- Claude: lên Fable phải được owner duyệt từng lần; không dùng `fork` để review hoặc bảo mật **[G]**.
+- Claude: lên Fable phải được owner duyệt từng lần (tin gần nhất là của owner và có dòng riêng `duyệt Fable`; mỗi dòng duyệt dùng một lần); không dùng `fork` để review hoặc bảo mật **[G]**.
 - Codex: mọi lần sinh có `fork_turns="none"`; thi công bằng `agent_type="worker"`; review phải khai `agent_type` **[G]**.
 - Brief cho review, verify, audit, bảo mật phải yêu cầu `/ponytail-review` **[G]**.
 - `/swarm`: Author và Verifier tách ngữ cảnh; Verifier chạy gate và `ui-smoke.ps1`; Coordinator vẫn chịu `verify.ps1` và review cuối. Worker kế thừa khảo sát và checkpoint của Coordinator.

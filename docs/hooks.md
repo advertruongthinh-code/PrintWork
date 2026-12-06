@@ -67,7 +67,7 @@ Bảng bậc ở `scripts/tooling/model-routing.json`, thiết kế ở `docs/de
 | `Blocked Codex model '` | Codex dùng `astra` | Dùng model trong bảng |
 | `Blocked model '` | Gemini 4 Carbon | Dùng model trong bảng |
 | `Blocked review/verification swarm worker` | Brief review thiếu `/ponytail-review` | Thêm vào brief |
-| `Owner approval required:` | Hỏi owner khi lên Fable (không phải chặn) | Owner đồng ý hoặc từ chối |
+| `Blocked Fable escalation without owner approv` | Lên Fable (sinh agent hoặc đổi model phiên) khi tin gần nhất không phải của owner, thiếu dòng riêng `duyệt Fable`, hoặc lời duyệt đó đã dùng một lần | Nêu vai trò và model trong chat, hỏi owner, sinh lại sau khi owner trả lời bằng dòng đó |
 
 Subagent review thiếu `/ponytail-review` trong prompt cũng bị chặn (`Blocked review subagent`).
 

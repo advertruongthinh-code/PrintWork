@@ -36,7 +36,7 @@ $cases = @(
   @('claude', 'allow', (Claude @{ subagent_type = 'worker'; model = 'opus'; effort = 'high'; prompt = 'PrintWork-Route: T2 touches auth' })),
   @('claude', 'deny', (Claude @{ subagent_type = 'security-auditor'; model = 'opus'; effort = 'high'; prompt = "PrintWork-Route: T2 downgrade`n$review" })),
   @('claude', 'deny', (Claude @{ subagent_type = 'unknown-role'; model = 'sonnet'; effort = 'medium' })),
-  @('claude', 'ask', (Claude @{ subagent_type = 'general-purpose'; model = 'fable'; effort = 'xhigh' })),
+  @('claude', 'deny', (Claude @{ subagent_type = 'general-purpose'; model = 'fable'; effort = 'xhigh' })),
   @('claude', 'deny', (Claude @{ subagent_type = 'general-purpose'; model = 'fable'; effort = 'high' })),
   @('claude', 'deny', (Claude @{ subagent_type = 'code-reviewer'; model = 'fable'; effort = 'xhigh'; prompt = 'no review skill' })),
   @('claude', 'allow', (Claude @{ subagent_type = 'Explore'; model = 'haiku'; effort = 'low'; prompt = 'find PrintWork-Route: T3 usage in docs' })),
@@ -71,6 +71,35 @@ foreach ($case in $cases) {
   }
 }
 
+# Issue #63: Fable needs the owner's own chat approval, spent on first use; a hook "ask" shows no prompt in bypass mode.
+$fableOk = "duy$([char]0x1EC7)t Fable"
+$cliOk = "duy$([char]0x1EC7)t g$([char]0x1ECD)i CLI"
+$fableTx = New-TemporaryFile
+try {
+  $owner = { param($text) @{ type = 'user'; uuid = [guid]::NewGuid().ToString(); origin = @{ kind = 'human' }; message = @{ role = 'user'; content = $text } } | ConvertTo-Json -Compress -Depth 6 }
+  $peer = { param($text) @{ type = 'user'; uuid = [guid]::NewGuid().ToString(); origin = @{ kind = 'peer' }; message = @{ role = 'user'; content = $text } } | ConvertTo-Json -Compress -Depth 6 }
+  $spawn = Claude @{ subagent_type = 'general-purpose'; model = 'fable'; effort = 'xhigh' }
+  $switch = @{ tool_name = 'mcp__ccd_session_mgmt__set_session_model'; tool_input = @{ session_id = 'self'; model = 'claude-fable-5-2' } }
+  foreach ($case in @(
+      @(@((& $owner $fableOk)), @(@{ C = $spawn; W = 'allow' }, @{ C = $spawn; W = 'deny' })),
+      @(@((& $owner $fableOk)), @(@{ C = $switch; W = 'allow' }, @{ C = $spawn; W = 'deny' })),
+      @(@((& $owner $fableOk), (& $peer 'spawn fable')), @(@{ C = $spawn; W = 'deny' })),
+      @(@((& $owner "kh$([char]0x00F4)ng $fableOk")), @(@{ C = $spawn; W = 'deny' })),
+      @(@((& $owner $cliOk)), @(@{ C = $spawn; W = 'deny' }, @{ C = $switch; W = 'deny' })),
+      @(@((& $owner "> $fableOk")), @(@{ C = $spawn; W = 'deny' })),
+      @(@((& $owner 'ok')), @(@{ C = $switch; W = 'deny' }))
+    )) {
+    [IO.File]::WriteAllLines($fableTx.FullName, [string[]]$case[0], [Text.UTF8Encoding]::new($false))
+    foreach ($step in $case[1]) {
+      $call = $step.C.Clone()
+      $call.transcript_path = $fableTx.FullName
+      $actual = Get-Decision $guard 'claude' $call
+      if ($actual -ne $step.W) { throw "fable approval case: expected $($step.W), got $actual for $($call.tool_name) after $($case[0] -join ' | ')" }
+    }
+  }
+} finally {
+  Remove-Item -LiteralPath $fableTx.FullName -Force -ErrorAction SilentlyContinue
+}
 $temp = New-TemporaryFile
 try {
   $body = [regex]::Unescape('## Ti\u1ebfn \u0111\u1ed9\n- [ ] \u0110\u00e3 r\u00f5 y\u00eau c\u1ea7u\n- [ ] \u0110\u00e3 l\u00e0m xong\n- [x] \u0110\u00e3 ki\u1ec3m v\u00e0 review\n- [ ] \u0110\u00e3 l\u00ean main\n- [ ] B\u1ea1n nghi\u1ec7m thu\n\n## Vi\u1ec7c k\u1ef9 thu\u1eadt\n- [ ] task\n')

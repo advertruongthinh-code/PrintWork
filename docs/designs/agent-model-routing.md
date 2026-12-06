@@ -39,7 +39,7 @@ Cấm: Codex dùng model astra; mọi hệ dùng Gemini 4 Carbon. Effort là l�
 - Được nâng bậc (tối đa T3) khi brief có dòng `PrintWork-Route: T2 <lý do>` hoặc `T3 <lý do>`. Không bao giờ được hạ bậc.
 - Bắt buộc nâng thi công từ T1 lên T2 khi chạm vùng nhạy cảm hoặc Mức 1.
 - Nâng một bậc khi cùng một lỗi còn sau 2 lần sửa, hoặc advisor mâu thuẫn với bằng chứng mà gọi lại không giải được.
-- T4: hook trả `ask` để owner đồng ý hoặc từ chối từng lần. Hai hệ không có Fable.
+- T4: hook chặn, trừ khi tin gần nhất là của owner và có dòng riêng `duyệt Fable` (`ask` không hiện hộp hỏi ở chế độ `bypassPermissions`). Hai hệ không có Fable.
 - Advisor (Claude Code): T1 dùng advisor opus. Lên advisor fable phải hỏi owner. Owner đổi bằng `/advisor`. Hook không thấy advisor nên đây là hướng dẫn.
 - Hai điều kiện "chạm vùng nhạy cảm" và "lỗi sau 2 lần sửa" do agent tự khai, hook không đếm.
 
@@ -59,8 +59,8 @@ Owner chốt ngày 2026-12-06: bắt buộc `Model` trên mỗi lệnh gọi, kh
 ## 7. Giới hạn và việc phải kiểm trước khi coi là xong
 
 - Tên trường lấy từ tài liệu (bản tóm tắt) và lịch sử gọi thật. Mỗi hệ phải thử một lệnh gọi thật bị chặn và một lệnh được cho qua.
-- Matcher Claude chưa gồm `Workflow` và `Skill`. Chưa rõ agent sinh bởi workflow có qua `PreToolUse` không. Phải thử và ghi kết quả.
-- Hook `ask` trên Claude Code chưa được thử.
+- Matcher Claude chưa gồm `Workflow` và `Skill`. Kết quả thử ở #50: agent sinh bởi `agent()` trong workflow chạy mà không qua kiểm routing. Vì vậy Fable qua `Workflow`, hoặc qua `Skill` dạng fork có đặt `model`, chưa bị cổng duyệt chặn.
+- Hook `ask` trên Claude Code không hiện hộp hỏi ở chế độ `bypassPermissions` (owner thử, #63), nên Fable dùng cổng duyệt qua chat. Mỗi dòng `duyệt Fable` cho đúng một lần sinh agent hoặc đổi model phiên (`set_session_model`).
 - Chưa tìm ra script tạo hardlink và `.codex/agents/*.toml`. Phải xác định trước khi sửa TOML, vì các thư mục này không được git theo dõi.
 
 - Đã thử thật ngày 2026-12-06 trên Claude Code: lệnh `Agent` thiếu `effort` bị chặn, lệnh đủ tham số được cho qua. Codex và Antigravity chưa thử thật.

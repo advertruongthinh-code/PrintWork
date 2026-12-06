@@ -58,7 +58,7 @@ function Write-GuardDecision([string]$effProvider, [string]$decision, [string]$r
 # Phrase the owner types on its own line to approve cross-agent CLI calls until any non-owner message
 # arrives. A hook "ask" is not used: in bypassPermissions mode it shows no prompt, so it would allow silently.
 $ownerCliPhrase = "duy$([char]0x1EC7)t g$([char]0x1ECD)i CLI"
-$ownerCliApproval = '(?im)^\s*' + [regex]::Escape($ownerCliPhrase) + '\s*[.!]*\s*$'
+$ownerFablePhrase = "duy$([char]0x1EC7)t Fable"
 
 function Get-JsonProp([object]$obj, [string]$name) {
   if ($null -ne $obj -and $obj -isnot [string] -and $obj.PSObject.Properties[$name]) { return $obj.$name }
@@ -71,13 +71,16 @@ function Get-LastOwnerMessage([object]$payloadObj) {
   $path = [string](Get-JsonProp $payloadObj 'transcript_path')
   if ([string]::IsNullOrWhiteSpace($path) -or -not (Test-Path -LiteralPath $path -PathType Leaf)) { return $null }
   $last = $null
+  $lastId = ''
   try {
     foreach ($line in [IO.File]::ReadLines($path)) {
       if ($line.IndexOf('"origin"', [StringComparison]::Ordinal) -lt 0) { continue }
+      $lastId = ''
       try { $entry = $line | ConvertFrom-Json -Depth 64 } catch { continue }
       $type = [string](Get-JsonProp $entry 'type')
       if ($type -eq 'user' -and $null -ne (Get-JsonProp $entry 'origin')) {
         if ([string](Get-JsonProp (Get-JsonProp $entry 'origin') 'kind') -ne 'human') { $last = $null; continue }
+        $lastId = [string](Get-JsonProp $entry 'uuid')
         $content = Get-JsonProp (Get-JsonProp $entry 'message') 'content'
         if ($content -is [string]) { $last = $content }
         else { $last = (@($content) | Where-Object { [string](Get-JsonProp $_ 'type') -eq 'text' } | ForEach-Object { [string]$_.text }) -join "`n" }
@@ -85,20 +88,34 @@ function Get-LastOwnerMessage([object]$payloadObj) {
         $att = Get-JsonProp $entry 'attachment'
         $origin = Get-JsonProp $att 'origin'
         if ($null -eq $origin) { continue }
+        $lastId = [string](Get-JsonProp $entry 'uuid')
         $last = if ([string](Get-JsonProp $origin 'kind') -eq 'human' -and [string](Get-JsonProp $att 'type') -eq 'queued_command') { [string](Get-JsonProp $att 'prompt') } else { $null }
       }
     }
   } catch { return $null }
-  return $last
+  if ($null -eq $last) { return $null }
+  return [pscustomobject]@{ Text = $last; Id = $lastId }
 }
 
 # The owner approves in their own words; a quoted line of a reply-with-quote is the agent's text, not theirs.
-function Test-OwnerApprovedAgentCli([object]$payloadObj) {
-  $msg = Get-LastOwnerMessage $payloadObj
-  if ([string]::IsNullOrEmpty($msg)) { return $false }
-  $msg = $msg.Normalize([Text.NormalizationForm]::FormC)
+# With -OneShot the approval is spent on first use: a marker named after the owner's message is created once.
+function Test-OwnerApproved([object]$payloadObj, [string]$phrase, [string]$OneShot = '') {
+  $owner = Get-LastOwnerMessage $payloadObj
+  if ($null -eq $owner -or [string]::IsNullOrEmpty($owner.Text)) { return $false }
+  $msg = $owner.Text.Normalize([Text.NormalizationForm]::FormC)
   $own = @($msg -split '\r?\n' | Where-Object { $_ -notmatch '^\s*(?:>|<!--)' }) -join "`n"
-  return $own -match $ownerCliApproval
+  if ($own -notmatch ('(?im)^\s*' + [regex]::Escape($phrase) + '\s*[.!]*\s*$')) { return $false }
+  if (-not $OneShot) { return $true }
+  if ($owner.Id -notmatch '^[0-9A-Za-z-]{8,64}$') { return $false }
+  try {
+    # The git common dir is shared by every worktree, so one approval cannot be spent once per checkout.
+    $common = & git -C $Root rev-parse --path-format=absolute --git-common-dir 2>$null
+    if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace([string]$common)) { return $false }
+    $dir = Join-Path ([string]$common).Trim() 'printwork-approvals'
+    [void][IO.Directory]::CreateDirectory($dir)
+    ([IO.File]::Open((Join-Path $dir "$OneShot-$($owner.Id)"), [IO.FileMode]::CreateNew)).Dispose()
+    return $true
+  } catch { return $false }
 }
 
 function Unquote-ArgString([object]$rawVal) {
@@ -276,7 +293,7 @@ if ($toolName -in @('', 'Bash', 'PowerShell', 'run_command', 'exec_command', 'sh
   foreach ($rule in $blockedRules) {
     $subject = if ($rule.ContainsKey('Subject')) { $rule.Subject } else { $scanCmd }
     if ($subject -match $rule.Pattern) {
-      if ($rule.ContainsKey('OwnerApproval') -and $effProvider -eq 'claude' -and (Test-OwnerApprovedAgentCli $payload)) { continue }
+      if ($rule.ContainsKey('OwnerApproval') -and $effProvider -eq 'claude' -and (Test-OwnerApproved $payload $ownerCliPhrase)) { continue }
       Write-GuardDecision $effProvider 'deny' $rule.Reason
     }
   }
@@ -516,11 +533,16 @@ if ($isSpawn) {
     }
   }
 
-  if ($askOwner) {
-    @{ hookSpecificOutput = @{ hookEventName = 'PreToolUse'; permissionDecision = 'ask'; permissionDecisionReason = $askOwner } } |
-      ConvertTo-Json -Depth 4 -Compress | Write-Output
-    exit 0
+  # A hook "ask" shows no prompt in bypassPermissions mode, so the owner approves in chat instead.
+  if ($askOwner -and -not (Test-OwnerApproved $payload $ownerFablePhrase -OneShot 'fable')) {
+    Write-GuardDecision $effProvider 'deny' "Blocked Fable escalation without owner approval: $askOwner Ask in chat; spawn only after the owner's newest message has '$ownerFablePhrase' on its own line; one approval allows one spawn."
   }
+}
+
+# Switching a session to Fable is the same escalation as spawning a Fable agent.
+if ($toolName -match 'set_session_model$' -and [string](Get-JsonProp $argsObj 'model') -match '(?i)fable' -and
+    -not (Test-OwnerApproved $payload $ownerFablePhrase -OneShot 'fable')) {
+  Write-GuardDecision $effProvider 'deny' "Blocked Fable escalation without owner approval: switching a session to model '$(Get-JsonProp $argsObj 'model')'. Ask in chat; switch only after the owner's newest message has '$ownerFablePhrase' on its own line; one approval allows one switch."
 }
 
 # 2. 0-token Graphify freshness check and concurrency-safe automatic AST rebuild before any Graphify query.
