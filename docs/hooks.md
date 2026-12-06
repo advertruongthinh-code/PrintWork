@@ -68,7 +68,8 @@ Bảng bậc ở `scripts/tooling/model-routing.json`, thiết kế ở `docs/de
 | `Blocked Codex model '` | Codex dùng `astra` | Dùng model trong bảng |
 | `Blocked model '` | Gemini 4 Carbon | Dùng model trong bảng |
 | `Blocked review/verification swarm worker` | Brief review thiếu `/ponytail-review` | Thêm vào brief |
-| `Blocked Fable escalation without owner approv` | Lên Fable (sinh agent hoặc đổi model phiên) khi tin gần nhất không phải của owner, thiếu dòng riêng `duyệt Fable`, hoặc lời duyệt đó đã dùng một lần | Nêu vai trò và model trong chat, hỏi owner, sinh lại sau khi owner trả lời bằng dòng đó |
+| `Blocked Fable escalation without owner approv` | Lên Fable (sinh agent, công cụ MCP có tham số `model` Fable như đổi model phiên hoặc tạo việc hẹn giờ, `Workflow` có chuỗi trong nháy đúng bằng tên model Fable trong script hoặc trong `args`, `Skill` có `model` Fable trong frontmatter) khi tin gần nhất không phải của owner, thiếu dòng riêng `duyệt Fable`, hoặc lời duyệt đó đã dùng một lần | Nêu vai trò và model trong chat, hỏi owner, sinh lại sau khi owner trả lời bằng dòng đó |
+| `Blocked edit on a session transcript: transcr` | Agent ghi vào tệp lịch sử phiên, nơi ghi lời owner gõ; lệnh shell vừa nhắc đường dẫn tệp đó vừa có lệnh ghi (bỏ qua chuỗi trong nháy đơn không chứa đường dẫn tệp đó) hoặc `>`/`>>` trỏ vào tệp đó cũng bị chặn. Đây là rào an toàn, chưa kín: đường dẫn trong biến, `cd` rồi ghi đường dẫn tương đối, tên 8.3, ghi bằng node/python vẫn lọt (#78) | Chỉ đọc; tách thao tác ghi sang lệnh khác nếu bị chặn nhầm |
 
 Subagent review thiếu `/ponytail-review` trong prompt cũng bị chặn (`Blocked review subagent`).
 

@@ -553,10 +553,72 @@ if ($isSpawn) {
   }
 }
 
-# Switching a session to Fable is the same escalation as spawning a Fable agent.
-if ($toolName -match 'set_session_model$' -and [string](Get-JsonProp $argsObj 'model') -match '(?i)fable' -and
+# Switching a session (or a scheduled task, or any MCP tool) to Fable is the same escalation as spawning a Fable agent.
+if ($toolName -match '^mcp__' -and [string](Get-JsonProp $argsObj 'model') -match '(?i)fable' -and
     -not (Test-OwnerApproved $payload $ownerFablePhrase -OneShot 'fable')) {
-  Write-GuardDecision $effProvider 'deny' "Blocked Fable escalation without owner approval: switching a session to model '$(Get-JsonProp $argsObj 'model')'. Ask in chat; switch only after the owner's newest message has '$ownerFablePhrase' on its own line; one approval allows one switch."
+  Write-GuardDecision $effProvider 'deny' "Blocked Fable escalation without owner approval: $toolName sets model '$(Get-JsonProp $argsObj 'model')'. Ask in chat; run it only after the owner's newest message has '$ownerFablePhrase' on its own line; one approval allows one call."
+}
+
+# A workflow script or a skill can start a Fable agent without an Agent call the routing check sees.
+$namesFable = $false
+if ($toolName -in @('Workflow', 'Skill')) {
+  # Skills and workflows live in .claude of the main checkout (gitignored, so absent in worktrees) or the user profile.
+  $claudeDirs = @(Join-Path $HOME '.claude')
+  for ($d = $root; $d; $d = Split-Path -Parent $d) { $claudeDirs += Join-Path $d '.claude' }
+  $fableModel = '(?i)\bmodel\s*:\s*[^,}\r\n]*fable'
+}
+if ($toolName -eq 'Workflow') {
+  $wfText = [string](Get-JsonProp $argsObj 'script')
+  $wfFiles = @([string](Get-JsonProp $argsObj 'scriptPath'))
+  $wfName = [string](Get-JsonProp $argsObj 'name')
+  if ($wfName -match '^[\w.-]+$') {
+    foreach ($cd in $claudeDirs) { $wfFiles += @(Get-ChildItem -Path (Join-Path $cd "workflows\$wfName.*") -File -ErrorAction SilentlyContinue | ForEach-Object FullName) }
+  }
+  foreach ($wfFile in $wfFiles) {
+    if ($wfFile -and (Test-Path -LiteralPath $wfFile -PathType Leaf)) { $wfText += "`n" + (Get-Content -LiteralPath $wfFile -Raw -ErrorAction SilentlyContinue) }
+  }
+  # A model name can also arrive through args and be read by the script at run time.
+  $argLeaves = New-Object 'System.Collections.Generic.List[string]'
+  $walk = { param($o) if ($o -is [string]) { $argLeaves.Add($o) } elseif ($o -is [System.Management.Automation.PSCustomObject]) { foreach ($p in $o.PSObject.Properties) { & $walk $p.Value } } elseif ($o -is [System.Collections.IEnumerable]) { foreach ($x in $o) { & $walk $x } } }
+  & $walk (Get-JsonProp $argsObj 'args')
+  # A quoted string that is exactly a Fable model name, wherever it is assigned in the script.
+  $namesFable = ($wfText -match '(?i)(["''`])\s*(?:claude-)?fable[-.\w\[\]]*\s*\1') -or @($argLeaves | Where-Object { $_ -match '(?i)^\s*(?:claude-)?fable(?:[-.\d\[\]a-z]*)?\s*$' }).Count -gt 0
+} elseif ($toolName -eq 'Skill') {
+  $skillArg = [string](Get-JsonProp $argsObj 'skill')
+  $skillName = $skillArg -replace '^.*:', ''
+  if ($skillName -match '^[\w.-]+$') {
+    # shortcut: plugin skills (name:skill) are not looked up under plugin caches; add when a plugin skill sets a model.
+    foreach ($cd in $claudeDirs) {
+      foreach ($sf in @(Get-ChildItem -Path (Join-Path $cd "skills\$skillName\SKILL.md"), (Join-Path $cd "skills\synced\*\$skillName\SKILL.md") -File -ErrorAction SilentlyContinue)) {
+        $front = [regex]::Match("$(Get-Content -LiteralPath $sf.FullName -Raw -ErrorAction SilentlyContinue)", '\A\s*---\r?\n([\s\S]*?)\r?\n---')
+        if ($front.Success -and $front.Groups[1].Value -match $fableModel) { $namesFable = $true }
+      }
+    }
+  }
+}
+if ($namesFable -and -not (Test-OwnerApproved $payload $ownerFablePhrase -OneShot 'fable')) {
+  Write-GuardDecision $effProvider 'deny' "Blocked Fable escalation without owner approval: this $toolName call names a Fable model. Ask in chat; run it only after the owner's newest message has '$ownerFablePhrase' on its own line; one approval allows one call."
+}
+
+# The owner-approval gates trust the session transcript, so agents must not write to transcripts.
+$transcriptFile = [string](Get-JsonProp $payload 'transcript_path')
+$transcriptLeaf = if ($transcriptFile) { [regex]::Escape((Split-Path -Leaf $transcriptFile)) } else { '(?!)' }
+$transcriptPath = '(?:\.claude[\\/]+projects[\\/][^\r\n]*?\.jsonl|' + $transcriptLeaf + ')'
+$transcriptRef = '(?i)' + $transcriptPath
+$touchesTranscript = $false
+if ($toolName -in @('edit_file', 'write_file', 'Edit', 'Write', 'MultiEdit', 'NotebookEdit')) {
+  foreach ($pProp in @('Path', 'TargetFile', 'file_path', 'path', 'notebook_path')) {
+    if ([string](Get-JsonProp $argsObj $pProp) -match $transcriptRef) { $touchesTranscript = $true }
+  }
+} elseif ($cmd -match $transcriptRef) {
+  # Write verbs inside single-quoted text (rg 'git rm', jq filters) are search text, unless that text names the transcript.
+  $cmdCode = [regex]::Replace($cmd, "'[^'\r\n]*'", { param($m) if ($m.Value -match $transcriptRef) { $m.Value } else { "''" } })
+  # shortcut: a path in a variable, cd then a relative redirect, 8.3 names, or node/python writes still pass; see docs/hooks.md.
+  $touchesTranscript = ($cmdCode -match '(?i)\b(?:Add-Content|Set-Content|Out-File|Tee-Object|Move-Item|Rename-Item|Remove-Item|New-Item|tee|mv|rm|truncate|sed\s+-i)\b|::(?:Write|Append)All|StreamWriter|OpenWrite|\.Write(?:Line)?\(') -or
+    ($cmd -match ('(?i)(?<![\d&=-])>{1,2}\s*["'']?[^\s"''|;&]*?' + $transcriptPath))
+}
+if ($touchesTranscript) {
+  Write-GuardDecision $effProvider 'deny' 'Blocked edit on a session transcript: transcripts record what the owner typed, so agents may read them but never write to them.'
 }
 
 # 2. 0-token Graphify freshness check and concurrency-safe automatic AST rebuild before any Graphify query.
