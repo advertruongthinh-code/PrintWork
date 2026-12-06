@@ -957,9 +957,13 @@ try {
         if (-not $hookDoc.Contains($prefix)) { throw "docs/hooks.md has no rule for hook refusal: $prefix" }
       }
       # A message built wholly from a variable has no text to check, so it is refused.
-      $variableMessage = [regex]::Match([IO.File]::ReadAllText((Join-Path $root $hook)), '(?m)(?:\$reasons \+= |Block-Stop \$\w+ )(?:"(?:PYRAMID OF TRUST GATE: )?)?\$(?!reason\b)[^\r\n]*')
+      # Exempt only the two calls that pass on text checked above: the guard's rule table and the stop gate's joined $reasons.
+      $variableMessage = [regex]::Match([IO.File]::ReadAllText((Join-Path $root $hook)), '(?m)(?:\$reasons \+= |Block-Stop \$\w+ (?!\$reason\s*$)|Write-GuardDecision \$\w+ ''deny'' (?!\$rule\.Reason\s*$))(?:"(?:PYRAMID OF TRUST GATE: )?)?\$[^\r\n]*')
       if ($variableMessage.Success) { throw "$hook builds a refusal message from a variable, so docs/hooks.md cannot be checked: $($variableMessage.Value)" }
     }
+    # The handoff hook blocks only with its checkpoint message; any other blocking message would skip the docs check.
+    $handoffBlocks = @([regex]::Matches([IO.File]::ReadAllText((Join-Path $root 'scripts/tooling/handoff-hook.ps1')), '(?m)^.*Write-HookResult\b.*-Block\b.*$') | ForEach-Object { $_.Value.Trim() })
+    if ($handoffBlocks.Count -ne 1 -or $handoffBlocks[0] -ne 'Write-HookResult $message -Block:$block') { throw "scripts/tooling/handoff-hook.ps1 has a blocking message other than the checkpoint reminder: $($handoffBlocks -join ' | ')" }
 
     # Antigravity truncates a rule file above 24000 bytes, silently dropping rules.
     if ((Get-Item (Join-Path $root 'AGENTS.md')).Length -gt 20000) { throw 'AGENTS.md exceeds 20000 bytes; move detail to a linked file' }

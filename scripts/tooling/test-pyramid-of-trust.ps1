@@ -926,9 +926,14 @@ try {
   )
   foreach ($case in $cliCases) {
     $tx = Join-Path $tmpDir "cli-approval-$($case.Id).jsonl"
-    [IO.File]::WriteAllLines($tx, [string[]]$case.Lines, [Text.UTF8Encoding]::new($false))
+    # Chain the lines by parentUuid and end with the assistant entry holding this call, as Claude Code writes them (#78).
+    $parent = $null
+    $chained = foreach ($line in $case.Lines) { $e = $line | ConvertFrom-Json -AsHashtable; $e.uuid = [guid]::NewGuid().ToString(); $e.parentUuid = $parent; $parent = $e.uuid; $e | ConvertTo-Json -Compress -Depth 6 }
+    $callId = 'toolu_' + [guid]::NewGuid().ToString('N')
+    $chained = @($chained) + (@{ type = 'assistant'; uuid = [guid]::NewGuid().ToString(); parentUuid = $parent; message = @{ role = 'assistant'; content = @(@{ type = 'tool_use'; id = $callId; name = 'Bash' }) } } | ConvertTo-Json -Compress -Depth 6)
+    [IO.File]::WriteAllLines($tx, [string[]]$chained, [Text.UTF8Encoding]::new($false))
     $resp = Invoke-HookJson $guard 'claude' @{
-      session_id = "cli-$($case.Id)"; transcript_path = $tx; tool_name = 'Bash'; tool_input = @{ command = 'codex exec "check 40"' }
+      session_id = "cli-$($case.Id)"; transcript_path = $tx; tool_use_id = $callId; tool_name = 'Bash'; tool_input = @{ command = 'codex exec "check 40"' }
     }
     Assert-Decision $resp $case.Want "$($case.Id): Claude cross-agent CLI $($case.Label)"
   }
@@ -1144,12 +1149,43 @@ try {
   }
   Assert-Decision $r23StopAllow 'allow' '23f-allow: product/tooling edit with ponytail/SKILL.md read must allow stop'
 
+  # 24. Commit/push from another checkout reads the verify stamp of the target repo (`git -C`, `cd`, or hook cwd), not the hook root (#74).
+  $wtRepo = Join-Path $tmpDir 'wt-stamp'
+  $bareRoot = Join-Path $tmpDir 'wt-hookroot'
+  New-Item -ItemType Directory -Force -Path $wtRepo, $bareRoot | Out-Null
+  & git -C $wtRepo init -q 2>$null | Out-Null
+  & git -C $bareRoot init -q 2>$null | Out-Null
+  New-Item -ItemType Directory -Force -Path (Join-Path $wtRepo '.dev\runs\latest') | Out-Null
+  $wtTop = (Resolve-Path -LiteralPath ((& git -C $wtRepo rev-parse --show-toplevel).Trim())).Path
+  [IO.File]::WriteAllText((Join-Path $wtRepo '.dev\runs\latest\verify-stamp.json'), (@{
+    status = 'PASS'; verifyFingerprint = (Get-PrintWorkVerifyFingerprint $wtTop); scopes = @('All'); skipUiSmoke = $false
+  } | ConvertTo-Json -Compress))
+  $r24a = Invoke-HookJson $guard 'gemini' @{ toolCall = @{ name = 'run_command'; args = @{ CommandLine = "git -C `"$wtRepo`" commit -m x" } }; cwd = $bareRoot } -HookRoot $bareRoot
+  Assert-Decision $r24a 'allow' '24a: git -C <worktree> commit uses the worktree stamp'
+  $r24b = Invoke-HookJson $guard 'gemini' @{ toolCall = @{ name = 'run_command'; args = @{ CommandLine = "cd `"$wtRepo`" && git commit -m x" } }; cwd = $bareRoot } -HookRoot $bareRoot
+  Assert-Decision $r24b 'allow' '24b: cd <worktree> && git commit uses the worktree stamp'
+  $r24c = Invoke-HookJson $guard 'gemini' @{ toolCall = @{ name = 'run_command'; args = @{ CommandLine = 'git commit -m x' } }; cwd = $wtRepo } -HookRoot $bareRoot
+  Assert-Decision $r24c 'allow' '24c: git commit in hook cwd <worktree> uses the worktree stamp'
+  $r24d = Invoke-HookJson $guard 'gemini' @{ toolCall = @{ name = 'run_command'; args = @{ CommandLine = "git -C `"$bareRoot`" commit -m x" } }; cwd = $wtRepo } -HookRoot $wtRepo
+  Assert-Decision $r24d 'deny' '24d: git -C <repo without stamp> commit must deny even when the hook root has a stamp'
+  $bashBare = '/' + $bareRoot.Substring(0, 1).ToLowerInvariant() + $bareRoot.Substring(2).Replace('\', '/')
+  foreach ($case in @(
+      @("cd `"$bareRoot`" && git -C . commit -m x", 'deny', 'absolute cd then -C . targets the unstamped repo'),
+      @("cd '$bashBare' && git commit -m x", 'deny', 'Git Bash /x/ path in cd'),
+      @("cd `"$wtRepo`"; cd `"$bareRoot`"; git commit -m x", 'deny', 'the last of several cd wins'),
+      @("git -C `"$wtRepo`" commit -m x && git -C `"$bareRoot`" push", 'deny', 'every commit/push in the command is checked'),
+      @('cd $w; git commit -m x', 'deny', 'a cd target held in a variable cannot be resolved'),
+      @("cd `"$bareRoot`"; git -C `"$wtRepo`" commit -m x", 'allow', 'an absolute -C after cd'))) {
+    $r = Invoke-HookJson $guard 'gemini' @{ toolCall = @{ name = 'run_command'; args = @{ CommandLine = $case[0] } }; cwd = $wtRepo } -HookRoot $wtRepo
+    Assert-Decision $r $case[1] "24e: $($case[2])"
+  }
+
   & pwsh -NoProfile -File (Join-Path $rootPath 'scripts\tooling\test-mockup-parity.ps1') -Root $rootPath | Out-Null
   if ($LASTEXITCODE -ne 0) {
     throw '23g: test-mockup-parity.ps1 must pass on current repo'
   }
 
-  Write-Output "PASS test-pyramid-of-trust (all 23 adversarial test groups passed)"
+  Write-Output "PASS test-pyramid-of-trust (all 24 adversarial test groups passed)"
 } finally {
   $env:GITHUB_ACTIONS = $prevGhActions
   if (Test-Path -LiteralPath $tmpDir) {

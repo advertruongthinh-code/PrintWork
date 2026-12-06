@@ -559,9 +559,9 @@ Toàn bộ API dùng JSON UTF-8, gắn bearer token sau đăng nhập và sử d
 * **Thay đổi & Lý do:** Bổ sung hướng dẫn build/test cho máy chủ Rust (`cargo`) và client WPF (`.NET Framework 4.8`), quy trình triển khai Docker + tạo `/volume1/Setup/PrintWork/config/krb5.conf` + `DEVICE_KEYS_FILE` + đồng bộ cặp `.exe` và `release-manifest.json` lên `/updates` của `DS923+`, hướng dẫn bật Hyper Backup mã hóa phía máy khách lên Google Drive, và cập nhật bảng liên kết living specs v1.0.
 
 ##### 10. `.github/workflows/ci.yml` (`Create`)
-* **Loại / Phạm vi:** GitHub Actions Continuous Integration gọn nhẹ theo luồng Trunk-Based.
+* **Loại / Phạm vi:** GitHub Actions Continuous Integration gọn nhẹ. Từ ADR #66 (2026-12-06) mỗi phiên làm trên một worktree và nhánh riêng, vào `main` qua Pull Request; không còn push thẳng `main`.
 * **Thay đổi & Lý do:**
-  * `ci.yml` chạy trên mọi push lên `main` và Pull Request: job `repo-and-security` chạy `verify.ps1 -Scope Repo`, quét bí mật `gitleaks` và kiểm cú pháp workflow bằng `actionlint`; kích hoạt theo vùng thay đổi các job Linux `server-linux` (`verify.ps1 -Scope Server`) và `docker-smoke` (build `deploy/Dockerfile` và gọi `/api/health`); gộp vào check **`CI Gate`**. Client WPF Windows được kiểm bằng `verify.ps1` và `ui-smoke.ps1` cục bộ trước khi push `main`, và đóng gói/ký ở release tag.
+  * `ci.yml` chạy trên mọi push lên `main` và Pull Request: job `repo-and-security` chạy `verify.ps1 -Scope Repo`, quét bí mật `gitleaks` và kiểm cú pháp workflow bằng `actionlint`; kích hoạt theo vùng thay đổi các job Linux `server-linux` (`verify.ps1 -Scope Server`) và `docker-smoke` (build `deploy/Dockerfile` và gọi `/api/health`); gộp vào check **`CI Gate`**. Client WPF Windows được kiểm bằng `verify.ps1` và `ui-smoke.ps1` cục bộ trong worktree của phiên trước khi push nhánh và merge PR, và đóng gói/ký ở release tag.
 
 ##### 11. `.github/workflows/release.yml` (`Create`) và `.github/release-checklist.md` (`Create`)
 * **Loại / Phạm vi:** GitHub Actions Release Pipeline và mẫu checklist phát hành tiếng Việt.

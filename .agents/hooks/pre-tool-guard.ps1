@@ -65,36 +65,56 @@ function Get-JsonProp([object]$obj, [string]$name) {
   return $null
 }
 
-# The owner's message, if the newest message with an origin is one the owner typed. A message from
-# another session or a notification after it ends the approval. Any read error counts as none.
+# The owner's message, if the nearest message with an origin above this tool call is one the owner typed.
+# It walks the parentUuid chain up from the entry holding this call's tool_use_id, so a line appended to the
+# end of the transcript is never on it. A message from another session or a notification ends the approval.
+# The first line with a given uuid or tool_use id wins, so an appended copy cannot replace a real ancestor.
+# Any read error, a missing tool_use_id or a broken chain counts as none.
+# shortcut: a line rewritten in the middle of the transcript still passes; needs a signed transcript to close.
 function Get-LastOwnerMessage([object]$payloadObj) {
   $path = [string](Get-JsonProp $payloadObj 'transcript_path')
-  if ([string]::IsNullOrWhiteSpace($path) -or -not (Test-Path -LiteralPath $path -PathType Leaf)) { return $null }
-  $last = $null
-  $lastId = ''
+  $callId = [string](Get-JsonProp $payloadObj 'tool_use_id')
+  if ([string]::IsNullOrWhiteSpace($path) -or [string]::IsNullOrWhiteSpace($callId) -or -not (Test-Path -LiteralPath $path -PathType Leaf)) { return $null }
+  $byUuid = @{}
+  $start = $null
   try {
     foreach ($line in [IO.File]::ReadLines($path)) {
-      if ($line.IndexOf('"origin"', [StringComparison]::Ordinal) -lt 0) { continue }
-      $lastId = ''
       try { $entry = $line | ConvertFrom-Json -Depth 64 } catch { continue }
-      $type = [string](Get-JsonProp $entry 'type')
-      if ($type -eq 'user' -and $null -ne (Get-JsonProp $entry 'origin')) {
-        if ([string](Get-JsonProp (Get-JsonProp $entry 'origin') 'kind') -ne 'human') { $last = $null; continue }
-        $lastId = [string](Get-JsonProp $entry 'uuid')
+      $uuid = [string](Get-JsonProp $entry 'uuid')
+      if ($uuid -and -not $byUuid.ContainsKey($uuid)) { $byUuid[$uuid] = $entry }
+      if ($null -eq $start -and $line.IndexOf($callId, [StringComparison]::Ordinal) -ge 0 -and [string](Get-JsonProp $entry 'type') -eq 'assistant') {
         $content = Get-JsonProp (Get-JsonProp $entry 'message') 'content'
-        if ($content -is [string]) { $last = $content }
-        else { $last = (@($content) | Where-Object { [string](Get-JsonProp $_ 'type') -eq 'text' } | ForEach-Object { [string]$_.text }) -join "`n" }
-      } elseif ($type -eq 'attachment') {
-        $att = Get-JsonProp $entry 'attachment'
-        $origin = Get-JsonProp $att 'origin'
-        if ($null -eq $origin) { continue }
-        $lastId = [string](Get-JsonProp $entry 'uuid')
-        $last = if ([string](Get-JsonProp $origin 'kind') -eq 'human' -and [string](Get-JsonProp $att 'type') -eq 'queued_command') { [string](Get-JsonProp $att 'prompt') } else { $null }
+        if (@($content | Where-Object { [string](Get-JsonProp $_ 'type') -eq 'tool_use' -and [string](Get-JsonProp $_ 'id') -eq $callId }).Count) { $start = $entry }
       }
     }
+    $entry = $start
+    $seen = @{}
+    while ($null -ne $entry) {
+      $uuid = [string](Get-JsonProp $entry 'uuid')
+      if ($seen.ContainsKey($uuid)) { return $null }
+      $seen[$uuid] = $true
+      $type = [string](Get-JsonProp $entry 'type')
+      if ($type -eq 'user' -and $null -ne (Get-JsonProp $entry 'origin')) {
+        if ([string](Get-JsonProp (Get-JsonProp $entry 'origin') 'kind') -ne 'human') { return $null }
+        $content = Get-JsonProp (Get-JsonProp $entry 'message') 'content'
+        $text = if ($content -is [string]) { $content } else { (@($content) | Where-Object { [string](Get-JsonProp $_ 'type') -eq 'text' } | ForEach-Object { [string]$_.text }) -join "`n" }
+        return [pscustomobject]@{ Text = $text; Id = $uuid }
+      }
+      if ($type -eq 'attachment') {
+        $att = Get-JsonProp $entry 'attachment'
+        $origin = Get-JsonProp $att 'origin'
+        if ($null -ne $origin) {
+          if ([string](Get-JsonProp $origin 'kind') -eq 'human' -and [string](Get-JsonProp $att 'type') -eq 'queued_command') { return [pscustomobject]@{ Text = [string](Get-JsonProp $att 'prompt'); Id = $uuid } }
+          return $null
+        }
+      }
+      # A compaction boundary has no parentUuid; logicalParentUuid links it to the conversation before it.
+      $parent = [string](Get-JsonProp $entry 'parentUuid')
+      if (-not $parent) { $parent = [string](Get-JsonProp $entry 'logicalParentUuid') }
+      $entry = if ($parent -and $byUuid.ContainsKey($parent)) { $byUuid[$parent] } else { $null }
+    }
   } catch { return $null }
-  if ($null -eq $last) { return $null }
-  return [pscustomobject]@{ Text = $last; Id = $lastId }
+  return $null
 }
 
 # The owner approves in their own words; a quoted line of a reply-with-quote is the agent's text, not theirs.
@@ -312,11 +332,51 @@ if ($toolName -in @('', 'Bash', 'PowerShell', 'run_command', 'exec_command', 'sh
     }
   }
 
+  # The repository a commit/push acts on: `git -C <dir>`, else a `cd`/`Set-Location`/`Push-Location` before it, else the hook cwd.
+  # A worktree has its own verify stamp and staged files, so they must be read there, not in the checkout that runs the hook.
+  # Every commit/push in the command is checked; each `cd` before it and each `-C` in it apply in order, as the shell and git do.
+  # A directory the hook names but cannot resolve (a variable, a missing path) denies instead of falling back to the hook root.
+  $gitRoots = @()
+  $gitCalls = [regex]::Matches($cmd, "${gitCmdPrefix}(?:commit|push)\b")
+  if ($gitCalls.Count) {
+    $quotedDir = '(?:"([^"]+)"|''([^'']+)''|([^\s;&|)]+))'
+    $start = if ($payload.PSObject.Properties['cwd'] -and $payload.cwd) { [string]$payload.cwd } else { $root }
+    $joinDir = {
+      param([Text.RegularExpressions.Match]$m, [string]$from)
+      $d = @($m.Groups[1].Value, $m.Groups[2].Value, $m.Groups[3].Value | Where-Object { $_ })[0]
+      # Git Bash writes /e/x for E:\x.
+      if ($d -match '^/([a-zA-Z])(/.*)?$') { $d = "$($Matches[1]):$($Matches[2])" }
+      if ([IO.Path]::IsPathRooted($d)) { $d } else { Join-Path $from $d }
+    }
+    foreach ($gitCall in $gitCalls) {
+      $dir = $start
+      $named = $false
+      foreach ($cd in [regex]::Matches($cmd.Substring(0, $gitCall.Index), "(?im)(?:^|[;&|\r\n{(])\s*(?:cd|chdir|Set-Location|Push-Location|sl|pushd)(?:\s+-(?:Literal)?Path)?\s+$quotedDir")) {
+        $dir = & $joinDir $cd $dir
+        $named = $true
+      }
+      foreach ($c in [regex]::Matches($gitCall.Value, "\s-C\s+$quotedDir")) {
+        $dir = & $joinDir $c $dir
+        $named = $true
+      }
+      $top = & git -C $dir rev-parse --show-toplevel 2>$null
+      if ($LASTEXITCODE -eq 0 -and $top) {
+        $gitRoots += (Resolve-Path -LiteralPath ([string]$top).Trim()).Path
+      } elseif ($named) {
+        Write-GuardDecision $effProvider 'deny' "Blocked git commit/push: cannot resolve the repository the command targets; use a literal path in 'git -C' or 'cd'."
+      } else {
+        $gitRoots += $root
+      }
+    }
+    $gitRoots = @($gitRoots | Select-Object -Unique)
+  }
+
   $skipStampCheck = ($payload.PSObject.Properties['skipVerifyStampCheck'] -and ($payload.skipVerifyStampCheck -eq $true))
-  if ((-not $skipStampCheck) -and ($cmd -match "${gitCmdPrefix}(commit|push)\b")) {
+  if ((-not $skipStampCheck) -and $gitCalls.Count) {
+   foreach ($gitRoot in $gitRoots) {
     $verifyOk = $false
-    $needsServer = Test-Path -LiteralPath (Join-Path $root "Cargo.toml")
-    $needsClient = Test-Path -LiteralPath (Join-Path $root "client\PrintWork.sln")
+    $needsServer = Test-Path -LiteralPath (Join-Path $gitRoot "Cargo.toml")
+    $needsClient = Test-Path -LiteralPath (Join-Path $gitRoot "client\PrintWork.sln")
     $isLocalWin = ($env:OS -eq 'Windows_NT') -and ($env:GITHUB_ACTIONS -ne 'true')
 
     if ($payload.PSObject.Properties['testVerifyFresh'] -and ($null -ne $payload.testVerifyFresh)) {
@@ -331,11 +391,11 @@ if ($toolName -in @('', 'Bash', 'PowerShell', 'run_command', 'exec_command', 'sh
       $uiOk = (-not $isLocalWin) -or (-not $skipUi)
       $verifyOk = $fpOk -and $scopeOk -and $uiOk
     } else {
-      $stampFile = Join-Path $root ".dev\runs\latest\verify-stamp.json"
+      $stampFile = Join-Path $gitRoot ".dev\runs\latest\verify-stamp.json"
       if ((Get-Command Get-PrintWorkVerifyFingerprint -ErrorAction SilentlyContinue) -and (Test-Path -LiteralPath $stampFile -PathType Leaf)) {
         try {
           $stampObj = Get-Content -LiteralPath $stampFile -Raw | ConvertFrom-Json
-          $expectedFp = Get-PrintWorkVerifyFingerprint $root
+          $expectedFp = Get-PrintWorkVerifyFingerprint $gitRoot
           $scopes = if ($stampObj.PSObject.Properties['scopes']) { @($stampObj.scopes | ForEach-Object { [string]$_ }) } else { @() }
           $skipUi = if ($stampObj.PSObject.Properties['skipUiSmoke']) { [bool]$stampObj.skipUiSmoke } else { $true }
           $scopeOk = ($scopes -contains 'All') -or (
@@ -358,20 +418,23 @@ if ($toolName -in @('', 'Bash', 'PowerShell', 'run_command', 'exec_command', 'sh
     if (-not $verifyOk) {
       Write-GuardDecision $effProvider 'deny' "Blocked git commit/push: .dev/runs/latest/verify-stamp.json is missing, stale, or incomplete (requires full Repo+Server+Client + UI smoke pass). Run 'pwsh -File scripts/tooling/verify.ps1' first."
     }
+   }
   }
 
   if ($cmd -match "${gitCmdPrefix}commit\b") {
     $stagedFiles = if ($payload.PSObject.Properties['testStagedFiles'] -and $null -ne $payload.testStagedFiles) {
       @($payload.testStagedFiles | ForEach-Object { ([string]$_).Replace('\', '/').Trim() })
     } else {
-      $cFiles = @(& git --literal-pathspecs -C $root -c core.quotePath=false diff --cached --name-only 2>$null | ForEach-Object { ([string]$_).Replace('\', '/').Trim() })
+     foreach ($gitRoot in $gitRoots) {
+      $cFiles = @(& git --literal-pathspecs -C $gitRoot -c core.quotePath=false diff --cached --name-only 2>$null | ForEach-Object { ([string]$_).Replace('\', '/').Trim() })
       if ($cmd -match "${gitCmdPrefix}commit\b[^\r\n]*(?:\s-(?:[a-zA-Z]*a[a-zA-Z]*)\b|\s--all\b)" -or $cmd -match "${gitCmdPrefix}add\b") {
-        $cFiles += @(& git --literal-pathspecs -C $root -c core.quotePath=false diff --name-only 2>$null | ForEach-Object { ([string]$_).Replace('\', '/').Trim() })
+        $cFiles += @(& git --literal-pathspecs -C $gitRoot -c core.quotePath=false diff --name-only 2>$null | ForEach-Object { ([string]$_).Replace('\', '/').Trim() })
         if ($cmd -match "${gitCmdPrefix}add\b") {
-          $cFiles += @(& git --literal-pathspecs -C $root -c core.quotePath=false ls-files --others --exclude-standard 2>$null | ForEach-Object { ([string]$_).Replace('\', '/').Trim() })
+          $cFiles += @(& git --literal-pathspecs -C $gitRoot -c core.quotePath=false ls-files --others --exclude-standard 2>$null | ForEach-Object { ([string]$_).Replace('\', '/').Trim() })
         }
       }
       @($cFiles | Where-Object { $_ } | Select-Object -Unique)
+     }
     }
     $hasToolingStaged = @($stagedFiles | Where-Object { $_ -match '^(\.agents/|\.codex/|\.claude/|scripts/tooling/)' }).Count -gt 0
     $hasProductStaged = @($stagedFiles | Where-Object { $_ -match '^(client/|server/|crates/)' }).Count -gt 0
@@ -542,8 +605,11 @@ if ($isSpawn) {
     }
 
     if ($missingTag) {
-      $label = if ($toolName -eq 'swarm') { 'review/verification swarm worker' } else { 'review subagent' }
-      Write-GuardDecision $effProvider 'deny' "Blocked $label '$role': prompt must require '/ponytail-review' (read ponytail-review/SKILL.md) per owner policy."
+      # Each refusal starts with literal text so verify.ps1 can find its rule in docs/hooks.md.
+      if ($toolName -eq 'swarm') {
+        Write-GuardDecision $effProvider 'deny' "Blocked review/verification swarm worker '$role': prompt must require '/ponytail-review' (read ponytail-review/SKILL.md) per owner policy."
+      }
+      Write-GuardDecision $effProvider 'deny' "Blocked review subagent '$role': prompt must require '/ponytail-review' (read ponytail-review/SKILL.md) per owner policy."
     }
   }
 
