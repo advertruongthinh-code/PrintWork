@@ -93,7 +93,18 @@ try {
   Assert-That ($saved.checkpoint.revision -eq 1) 'First checkpoint must advance the revision'
   Assert-That ($saved.checkpoint.workspace.head -match '^[0-9a-f]{40,64}$' -and $saved.checkpoint.workspace.head -ne $saved.checkpoint.workspace.branch) 'workspace.head must record a full commit SHA distinct from branch'
   $geminiStart = Invoke-Hook gemini SessionStart @{ conversationId = 'smoke' } | ConvertFrom-Json
-  Assert-That ($geminiStart.injectSteps[0].userMessage -match 'gemini:smoke.*test-relay') 'Gemini must expose the checkpoint'
+  Assert-That ($geminiStart.injectSteps[0].userMessage -match '(?s)gemini:smoke.*test-relay') 'Gemini must expose the checkpoint'
+  Assert-That ($geminiStart.injectSteps[0].userMessage -match 'GitHub issues unavailable') 'A repository without GitHub must say issues are unavailable'
+  $issue = { param($n, $title, $labels, $when) @{ number = $n; title = $title; updatedAt = $when; labels = @($labels | ForEach-Object { @{ name = $_ } }) } }
+  $view = (& $script Overview -Root $fixture -Data @{ issues = @(
+        (& $issue 1 'older' @('type:qa') '2026-12-06T10:00:00Z'), (& $issue 2 'newer' @('type:qa') ([datetime]'2027-01-05T10:00:00Z')), (& $issue 3 'broken' @('type:bug') '2025-01-01'),
+        (& $issue 4 'running' @('status:doing') '2026-01-01'), (& $issue 5 'waiting' @('status:needs-owner', 'status:doing') '2026-01-01'),
+        (& $issue 6 'record' @('type:adr') '2026-01-01'), (& $issue 7 'bare' @() '2024-01-01')) } | Out-String) | ConvertFrom-Json
+  Assert-That (($view.next -join '|') -eq '#3 broken|#2 newer|#1 older|#7 bare') 'Overview must list bugs first, then newest, without records or active work'
+  Assert-That (($view.doing -join '|') -eq '#4 running' -and ($view.needs_owner -join '|') -eq '#5 waiting') 'Overview must separate work in progress from work waiting for the owner'
+  $secret = (& $script Overview -Root $fixture -Data @{ issues = @((& $issue 8 ('leak Bearer secret-token-1234567890 ' + ('x' * 300)) @() '2026-01-01')) } | Out-String) | ConvertFrom-Json
+  Assert-That ($secret.next[0] -notmatch 'secret-token' -and $secret.next[0].Length -lt 120) 'Overview must redact and cap issue titles'
+  Assert-That ($view.checkpoints[0].task -eq 'test-relay' -and $view.checkpoints[0].status -eq 'current') 'Overview must report the newest checkpoint with its drift status'
   Invoke-Handoff Save $body -Fails
   Assert-That ((Invoke-Handoff Check).status -eq 'current') 'Failed saves must preserve the previous checkpoint'
 

@@ -74,6 +74,7 @@ Ký hiệu nơi cưỡng chế: **[G]** `.agents/hooks/pre-tool-guard.ps1`, **[S
 - Tick bằng `scripts/tooling/issue-check.ps1` khi có bằng chứng; ô nghiệm thu chỉ tick khi owner đồng ý, kèm comment trích lời và ngày.
 - Issue và PR có nhãn tiếng Anh. Commit ghi `Refs #<n>` hoặc `Closes #<n>`. Cần owner duyệt thì gắn `status:needs-owner`.
 - Finding chưa sửa ngay: mở issue `type:bug` hoặc `type:qa`, QA đặt `Stage = QA & Review`, bằng chứng giữ ở `.dev/runs/`; báo cáo còn lỗi phải kèm số issue **[S]**.
+- Đầu phiên hook in bản tổng quan (`handoff.ps1 Overview`: checkpoint mới nhất, phiên khác, việc đang làm, chờ owner, tiếp theo) **[H]**; không viết `STATE.md` tay.
 - Nhận việc: `handoff.ps1 Digest`, `gh issue list --label status:doing`, `git diff --stat`, rồi `handoff.ps1 Resume`. Dừng khi việc Mức 1 đang dở phải `Save` **[H]**. `handoff.ps1 Save` chặn hai task `working` trùng tệp hay vùng nhạy cảm.
 - Ghi nhận phiên là thụ động; không thêm `PreInvocation` hay timer ngắt ngang. Xoay ca qua Git, handoff và issue.
 

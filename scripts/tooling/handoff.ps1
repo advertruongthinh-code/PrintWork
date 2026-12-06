@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
   [Parameter(Mandatory, Position = 0)]
-  [ValidateSet('Save', 'Refresh', 'Check', 'Resume', 'Tick', 'List', 'Digest')]
+  [ValidateSet('Save', 'Refresh', 'Check', 'Resume', 'Tick', 'List', 'Digest', 'Overview')]
   [string]$Action,
   [ValidatePattern('^[a-z0-9][a-z0-9_-]{0,63}$')]
   [string]$Task,
@@ -233,6 +233,95 @@ if ($Action -eq 'List') {
     }
   }
   Show-Result @{ tasks = $tasks }
+  return
+}
+
+# Open GitHub issues, or $null when there is no GitHub remote or gh fails or is slow.
+function Get-OpenIssues {
+  try {
+    $remote = & git -C $rootPath remote get-url origin 2>$null
+    if ("$remote" -notmatch 'github\.com') { return $null }
+    $start = [Diagnostics.ProcessStartInfo]::new('gh')
+    foreach ($arg in 'issue', 'list', '--state', 'open', '--limit', '100', '--json', 'number,title,labels,updatedAt') { $start.ArgumentList.Add($arg) }
+    $start.WorkingDirectory = $rootPath
+    $start.UseShellExecute = $false
+    $start.RedirectStandardOutput = $true
+    $start.RedirectStandardError = $true
+    $start.StandardOutputEncoding = [Text.UTF8Encoding]::new($false)
+    $process = [Diagnostics.Process]::Start($start)
+    $stdout = $process.StandardOutput.ReadToEndAsync()
+    $null = $process.StandardError.ReadToEndAsync()
+    # The session start hook has a 10s budget in total.
+    if (-not $process.WaitForExit(4000)) { $process.Kill(); return $null }
+    if ($process.ExitCode -ne 0) { return $null }
+    return , @($stdout.Result | ConvertFrom-Json -DateKind String)
+  } catch {
+    return $null
+  }
+}
+
+if ($Action -eq 'Overview') {
+  $records = @()
+  if ([IO.Directory]::Exists($handoffPath)) {
+    foreach ($item in Get-ChildItem -LiteralPath $handoffPath -Directory) {
+      if ($item.Name -cnotmatch '^[a-z0-9][a-z0-9_-]{0,63}$' -or
+          ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { continue }
+      $entry = Read-Checkpoint $item.FullName
+      if ($null -ne $entry) { $records += @{ task = $item.Name; saved = [DateTimeOffset]$entry.saved_utc; entry = $entry } }
+    }
+  }
+  # Only the newest few are checked for drift, so old stale checkpoints cost nothing.
+  $checkpoints = @(foreach ($record in @($records | Sort-Object { $_.saved } -Descending | Select-Object -First 5)) {
+      $entry = $record.entry
+      $status = try {
+        if (@(Get-Drift $entry.workspace (Get-Workspace @($entry.paths))).Count) { 'stale' } else { 'current' }
+      } catch { 'unknown' }
+      [ordered]@{
+        task = $record.task; agent = $entry.agent; state = $entry.state; status = $status
+        saved = $record.saved.ToLocalTime().ToString('MM-dd HH:mm'); next = Protect-PrintWorkSecretText ([string]$entry.next) 140
+      }
+    })
+
+  $sessionsFile = Join-Path $handoffPath 'sessions.json'
+  $sessionState = if ([IO.File]::Exists($sessionsFile)) { Get-State $sessionsFile }
+  $sessions = @(if ($null -ne $sessionState -and $sessionState.ContainsKey('sessions')) {
+      @($sessionState.sessions) | Where-Object { $_.agent -cne $ExcludeAgent -and $_.last_event -cne 'SessionStart' } |
+        Select-Object -First 4 | ForEach-Object { [ordered]@{ agent = $_.agent; last_event = $_.last_event } }
+    })
+
+  $dirty = @(& git --literal-pathspecs -C $rootPath -c core.quotePath=false status --porcelain=v1 --untracked-files=all --no-renames 2>$null |
+      Where-Object { $_.Length -gt 3 -and $_.Substring(3).Trim('"') -notmatch '^\.dev/' })
+
+  $issues = if ($null -ne $Data -and $Data.ContainsKey('issues')) { , @($Data.issues) } else { Get-OpenIssues }
+  $groups = [ordered]@{ doing = @(); needs_owner = @(); next = @() }
+  if ($null -ne $issues) {
+    $rows = @(foreach ($issue in $issues) {
+        $names = @($issue.labels | ForEach-Object { $_.name })
+        [pscustomobject]@{
+          # Titles reach every session start, so redact and cap them like checkpoint notes.
+          text = "#$($issue.number) $(Protect-PrintWorkSecretText ([string]$issue.title) 100)"; names = $names
+          bug = [int]($names -contains 'type:bug'); updated = [DateTimeOffset]$issue.updatedAt
+        }
+      })
+    $rows = @($rows | Sort-Object -Property @{ Expression = 'bug'; Descending = $true }, @{ Expression = 'updated'; Descending = $true })
+    $groups.needs_owner = @($rows | Where-Object { $_.names -contains 'status:needs-owner' } | ForEach-Object text)
+    $groups.doing = @($rows | Where-Object { $_.names -contains 'status:doing' -and $_.names -notcontains 'status:needs-owner' } | ForEach-Object text)
+    $groups.next = @($rows | Where-Object {
+        $_.names -notcontains 'status:doing' -and $_.names -notcontains 'status:needs-owner' -and
+        $_.names -notcontains 'status:blocked' -and $_.names -notcontains 'type:adr'
+      } | ForEach-Object text)
+  }
+
+  Show-Result ([ordered]@{
+      status = 'ok'
+      dirty_files = $dirty.Count
+      checkpoints = $checkpoints
+      sessions = $sessions
+      issues_available = $null -ne $issues
+      doing = $groups.doing
+      needs_owner = $groups.needs_owner
+      next = $groups.next
+    })
   return
 }
 
