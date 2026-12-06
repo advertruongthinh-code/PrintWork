@@ -23,7 +23,7 @@ Ký hiệu nơi cưỡng chế: **[G]** `.agents/hooks/pre-tool-guard.ps1`, **[S
 - Push khi `verify.ps1` chưa đạt **[G] [P]**.
 - Viết mã ứng dụng trước khi owner duyệt design.
 - Emoji, kể cả ký hiệu dấu tích và ngôi sao **[S] [V]**.
-- Gọi CLI của agent khác (`codex exec`, `claude -p`) **[G]**.
+- Gọi CLI của agent khác (`codex exec`, `claude -p`) **[G]**. Riêng Claude: nêu đúng lệnh trong chat, hỏi owner, chỉ chạy khi tin gần nhất là của owner và có dòng riêng `duyệt gọi CLI`.
 - Dùng model `astra` trên Codex hoặc Gemini 4 Carbon, cho cả phiên điều phối lẫn subagent **[G]** (subagent).
 
 **Phải hỏi owner:** xóa thư mục lớn hoặc dữ liệu chưa backup; sửa ngoài repo; cài package, đổi phiên bản tool hoặc model; đổi phạm vi hay quy tắc; dịch vụ tốn tiền.

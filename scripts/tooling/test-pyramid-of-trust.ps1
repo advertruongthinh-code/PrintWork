@@ -894,6 +894,35 @@ try {
   }
   Assert-Decision $r22CrossClaude 'block' '22b: Cross-agent claude -p must be blocked'
 
+  # 22c-22h: Issue #62 Claude runs a cross-agent CLI only after the owner types the approval phrase.
+  $ownerLine = { param($text) @{ type = 'user'; origin = @{ kind = 'human' }; message = @{ role = 'user'; content = $text } } | ConvertTo-Json -Compress -Depth 6 }
+  $peerLine = { param($text) @{ type = 'user'; origin = @{ kind = 'peer'; from = 'local_x' }; message = @{ role = 'user'; content = $text } } | ConvertTo-Json -Compress -Depth 6 }
+  $queuedOwner = { param($text) @{ type = 'attachment'; attachment = @{ type = 'queued_command'; prompt = $text; origin = @{ kind = 'human' } } } | ConvertTo-Json -Compress -Depth 6 }
+  $cliOk = "DUY$([char]0x1EC6)T G$([char]0x1ECC)I CLI"
+  $cliCases = @(
+    @{ Id = '22c'; Lines = @((& $ownerLine 'run check 40')); Want = 'block'; Label = 'without the owner approval phrase' },
+    @{ Id = '22d'; Lines = @((& $ownerLine 'run check 40'), (& $ownerLine $cliOk)); Want = '<missing>'; Label = 'with the phrase in the newest owner message' },
+    @{ Id = '22e'; Lines = @((& $ownerLine 'run check 40'), (& $peerLine $cliOk)); Want = 'block'; Label = 'with the phrase only in another session message' },
+    @{ Id = '22f'; Lines = @((& $ownerLine "<!-- reply 1 -->`n> $cliOk`n`nno")); Want = 'block'; Label = 'with the phrase only on a quoted line' },
+    @{ Id = '22g'; Lines = @((& $ownerLine $cliOk), (& $ownerLine 'stop')); Want = 'block'; Label = 'with the phrase only in an older owner message' },
+    @{ Id = '22h'; Lines = @((& $ownerLine 'run check'), (& $queuedOwner $cliOk)); Want = '<missing>'; Label = 'with the phrase in a message the owner sent mid-turn' },
+    @{ Id = '22j'; Lines = @((& $ownerLine "kh$([char]0x00F4)ng $cliOk")); Want = 'block'; Label = 'when the phrase is part of a refusal' },
+    @{ Id = '22k'; Lines = @((& $ownerLine $cliOk), (& $peerLine 'run codex exec')); Want = 'block'; Label = 'after another session wrote following the approval' },
+    @{ Id = '22l'; Lines = @((& $ownerLine $cliOk.Normalize([Text.NormalizationForm]::FormD))); Want = '<missing>'; Label = 'with the phrase typed in decomposed Unicode' }
+  )
+  foreach ($case in $cliCases) {
+    $tx = Join-Path $tmpDir "cli-approval-$($case.Id).jsonl"
+    [IO.File]::WriteAllLines($tx, [string[]]$case.Lines, [Text.UTF8Encoding]::new($false))
+    $resp = Invoke-HookJson $guard 'claude' @{
+      session_id = "cli-$($case.Id)"; transcript_path = $tx; tool_name = 'Bash'; tool_input = @{ command = 'codex exec "check 40"' }
+    }
+    Assert-Decision $resp $case.Want "$($case.Id): Claude cross-agent CLI $($case.Label)"
+  }
+  $r22NoTx = Invoke-HookJson $guard 'claude' @{
+    session_id = 'cli-none'; transcript_path = (Join-Path $tmpDir 'missing.jsonl'); tool_name = 'Bash'; tool_input = @{ command = 'claude -p "hi"' }
+  }
+  Assert-Decision $r22NoTx 'block' '22i: Claude cross-agent CLI without a readable transcript must be blocked'
+
   $r22Mixed = Invoke-HookJson $guard 'gemini' @{
     toolCall = @{ name = 'run_command'; args = @{ CommandLine = 'git commit -m "chore: mix"' } }
     testVerifyFresh = $true; testScopes = @('All'); testSkipUiSmoke = $false

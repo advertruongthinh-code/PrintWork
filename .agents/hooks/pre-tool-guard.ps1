@@ -55,6 +55,52 @@ function Write-GuardDecision([string]$effProvider, [string]$decision, [string]$r
   exit 0
 }
 
+# Phrase the owner types on its own line to approve cross-agent CLI calls until any non-owner message
+# arrives. A hook "ask" is not used: in bypassPermissions mode it shows no prompt, so it would allow silently.
+$ownerCliPhrase = "duy$([char]0x1EC7)t g$([char]0x1ECD)i CLI"
+$ownerCliApproval = '(?im)^\s*' + [regex]::Escape($ownerCliPhrase) + '\s*[.!]*\s*$'
+
+function Get-JsonProp([object]$obj, [string]$name) {
+  if ($null -ne $obj -and $obj -isnot [string] -and $obj.PSObject.Properties[$name]) { return $obj.$name }
+  return $null
+}
+
+# The owner's message, if the newest message with an origin is one the owner typed. A message from
+# another session or a notification after it ends the approval. Any read error counts as none.
+function Get-LastOwnerMessage([object]$payloadObj) {
+  $path = [string](Get-JsonProp $payloadObj 'transcript_path')
+  if ([string]::IsNullOrWhiteSpace($path) -or -not (Test-Path -LiteralPath $path -PathType Leaf)) { return $null }
+  $last = $null
+  try {
+    foreach ($line in [IO.File]::ReadLines($path)) {
+      if ($line.IndexOf('"origin"', [StringComparison]::Ordinal) -lt 0) { continue }
+      try { $entry = $line | ConvertFrom-Json -Depth 64 } catch { continue }
+      $type = [string](Get-JsonProp $entry 'type')
+      if ($type -eq 'user' -and $null -ne (Get-JsonProp $entry 'origin')) {
+        if ([string](Get-JsonProp (Get-JsonProp $entry 'origin') 'kind') -ne 'human') { $last = $null; continue }
+        $content = Get-JsonProp (Get-JsonProp $entry 'message') 'content'
+        if ($content -is [string]) { $last = $content }
+        else { $last = (@($content) | Where-Object { [string](Get-JsonProp $_ 'type') -eq 'text' } | ForEach-Object { [string]$_.text }) -join "`n" }
+      } elseif ($type -eq 'attachment') {
+        $att = Get-JsonProp $entry 'attachment'
+        $origin = Get-JsonProp $att 'origin'
+        if ($null -eq $origin) { continue }
+        $last = if ([string](Get-JsonProp $origin 'kind') -eq 'human' -and [string](Get-JsonProp $att 'type') -eq 'queued_command') { [string](Get-JsonProp $att 'prompt') } else { $null }
+      }
+    }
+  } catch { return $null }
+  return $last
+}
+
+# The owner approves in their own words; a quoted line of a reply-with-quote is the agent's text, not theirs.
+function Test-OwnerApprovedAgentCli([object]$payloadObj) {
+  $msg = Get-LastOwnerMessage $payloadObj
+  if ([string]::IsNullOrEmpty($msg)) { return $false }
+  $msg = $msg.Normalize([Text.NormalizationForm]::FormC)
+  $own = @($msg -split '\r?\n' | Where-Object { $_ -notmatch '^\s*(?:>|<!--)' }) -join "`n"
+  return $own -match $ownerCliApproval
+}
+
 function Unquote-ArgString([object]$rawVal) {
   if ($null -eq $rawVal) {
     return ""
@@ -224,12 +270,13 @@ if ($toolName -in @('', 'Bash', 'PowerShell', 'run_command', 'exec_command', 'sh
     @{ Pattern = "${gitCmdPrefix}push\b$pushArgs\s--no-verify(?![\w-])"; Reason = 'Blocked git push --no-verify; pre-push guard must run.' },
     @{ Pattern = "(?i)${gitStart}(?:\s+-\S+(?:\s+[^\s-]\S*)?)*?\s+-c\s*[`"']?core\.hooksPath="; Reason = 'Blocked changing core.hooksPath; ask the owner.' },
     @{ Pattern = "${gitCmdPrefix}config\b(?![^\S\r\n]+(?:--get(?:-all)?|get(?:[^\S\r\n]+--all)?)[^\S\r\n]+(?:core\.hooksPath|`"core\.hooksPath`"|'core\.hooksPath')[^\S\r\n]*(?=[;&|\r\n]|$))[^\r\n]*core\.hooksPath"; Reason = 'Blocked changing core.hooksPath; ask the owner.' },
-    @{ Pattern = '(?m)(?:^|[;&|\r\n])\s*&?\s*(?:codex(?:\.exe)?\s+exec|claude(?:\.exe)?\s+(?:-p|--print))\b'; Reason = 'Blocked cross-agent CLI invocation: rotate agents via Git + handoff.ps1 Digest/Resume instead of nesting agent CLIs.' }
+    @{ Pattern = '(?m)(?:^|[;&|\r\n])\s*&?\s*(?:codex(?:\.exe)?\s+exec|claude(?:\.exe)?\s+(?:-p|--print))\b'; OwnerApproval = $true; Reason = $(if ($effProvider -eq 'claude') { "Blocked cross-agent CLI invocation: name the exact command in chat and ask the owner; run it only after the owner's newest message has '$ownerCliPhrase' on its own line." } else { 'Blocked cross-agent CLI invocation: rotate agents via Git + handoff.ps1 Digest/Resume instead of nesting agent CLIs.' }) }
   )
 
   foreach ($rule in $blockedRules) {
     $subject = if ($rule.ContainsKey('Subject')) { $rule.Subject } else { $scanCmd }
     if ($subject -match $rule.Pattern) {
+      if ($rule.ContainsKey('OwnerApproval') -and $effProvider -eq 'claude' -and (Test-OwnerApprovedAgentCli $payload)) { continue }
       Write-GuardDecision $effProvider 'deny' $rule.Reason
     }
   }
