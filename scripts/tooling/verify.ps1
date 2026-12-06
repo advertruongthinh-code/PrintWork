@@ -949,13 +949,16 @@ try {
 
     # Every hook refusal needs a written rule in docs/hooks.md.
     $hookDoc = [IO.File]::ReadAllText((Join-Path $root 'docs/hooks.md'))
-    $refusal = '(?:''(Blocked [^''\r\n$]+)|"(Blocked [^"\r\n$]+)|\$reasons \+= ''([^''\r\n$]+)|\$reasons \+= "([^"\r\n$]+))'
-    foreach ($hook in '.agents/hooks/pre-tool-guard.ps1', '.agents/hooks/stop-quality-gate.ps1') {
+    $refusal = '(?:''(Blocked [^''\r\n$]+)|"(Blocked [^"\r\n$]+)|\$reasons \+= ''([^''\r\n$]+)|\$reasons \+= "([^"\r\n$]+)|Block-Stop \$\w+ "(?:PYRAMID OF TRUST GATE: )?([^"\r\n$]+)|"(PrintWork checkpoint due:[^"\r\n$]*))'
+    foreach ($hook in '.agents/hooks/pre-tool-guard.ps1', '.agents/hooks/stop-quality-gate.ps1', 'scripts/tooling/handoff-hook.ps1') {
       foreach ($match in [regex]::Matches([IO.File]::ReadAllText((Join-Path $root $hook)), $refusal)) {
-        $text = @($match.Groups[1..4] | Where-Object Success)[0].Value
+        $text = @($match.Groups[1..6] | Where-Object Success)[0].Value
         $prefix = $text.Substring(0, [Math]::Min(45, $text.Length)).TrimEnd()
         if (-not $hookDoc.Contains($prefix)) { throw "docs/hooks.md has no rule for hook refusal: $prefix" }
       }
+      # A message built wholly from a variable has no text to check, so it is refused.
+      $variableMessage = [regex]::Match([IO.File]::ReadAllText((Join-Path $root $hook)), '(?m)(?:\$reasons \+= |Block-Stop \$\w+ )(?:"(?:PYRAMID OF TRUST GATE: )?)?\$(?!reason\b)[^\r\n]*')
+      if ($variableMessage.Success) { throw "$hook builds a refusal message from a variable, so docs/hooks.md cannot be checked: $($variableMessage.Value)" }
     }
 
     # Antigravity truncates a rule file above 24000 bytes, silently dropping rules.
