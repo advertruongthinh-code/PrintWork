@@ -4,8 +4,8 @@ Set-StrictMode -Version Latest
 $root = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 $pwshExe = (Get-Process -Id $PID).Path
 
-function Get-Decision([string]$guard, [string]$provider, [hashtable]$payload) {
-  $out = ($payload | ConvertTo-Json -Compress -Depth 8 | & $pwshExe -NoProfile -ExecutionPolicy Bypass -File $guard -Provider $provider) | Out-String
+function Get-Decision([string]$guard, [string]$provider, [hashtable]$payload, [string]$hookRoot = $root) {
+  $out = ($payload | ConvertTo-Json -Compress -Depth 8 | & $pwshExe -NoProfile -ExecutionPolicy Bypass -File $guard -Provider $provider -Root $hookRoot) | Out-String
   if ($LASTEXITCODE -ne 0) { throw "guard exited with $LASTEXITCODE" }
   $r = $out | ConvertFrom-Json
   if ($r.PSObject.Properties['hookSpecificOutput']) { return $r.hookSpecificOutput.permissionDecision }
@@ -80,6 +80,18 @@ try {
   $peer = { param($text) @{ type = 'user'; uuid = [guid]::NewGuid().ToString(); origin = @{ kind = 'peer' }; message = @{ role = 'user'; content = $text } } | ConvertTo-Json -Compress -Depth 6 }
   $spawn = Claude @{ subagent_type = 'general-purpose'; model = 'fable'; effort = 'xhigh' }
   $switch = @{ tool_name = 'mcp__ccd_session_mgmt__set_session_model'; tool_input = @{ session_id = 'self'; model = 'claude-fable-5-2' } }
+  $wfFable = @{ tool_name = 'Workflow'; tool_input = @{ script = "export const meta = {name:'x'}; await agent('hi', { model: 'fable' })" } }
+  $wfPlain = @{ tool_name = 'Workflow'; tool_input = @{ script = "export const meta = {name:'x'}; await agent('hi', { model: 'haiku' })" } }
+  $txWrite = @{ tool_name = 'Write'; tool_input = @{ file_path = $fableTx.FullName; content = '{}' } }
+  $txAppend = @{ tool_name = 'PowerShell'; tool_input = @{ command = "Add-Content -LiteralPath '$($fableTx.FullName)' -Value '{}'" } }
+  $txRedirect = @{ tool_name = 'Bash'; tool_input = @{ command = ("echo '{}' >> ~/.claude/" + 'projects/E--PrintWork/abc.jsonl') } }
+  $txRead = @{ tool_name = 'PowerShell'; tool_input = @{ command = "Get-Content -LiteralPath '$($fableTx.FullName)' -Tail 2 2>&1" } }
+  $txSearch = @{ tool_name = 'Bash'; tool_input = @{ command = "rg 'git rm' '$($fableTx.FullName)'; jq 'select(.n > 1)' '$($fableTx.FullName)'; Copy-Item '$($fableTx.FullName)' .dev/runs/" } }
+  $wfArgs = @{ tool_name = 'Workflow'; tool_input = @{ script = "export const meta = {name:'x'}; await agent('hi', { model: args.m })"; args = @{ m = 'fable' } } }
+  $wfConst = @{ tool_name = 'Workflow'; tool_input = @{ script = "export const meta = {name:'x'}; const M = 'fable'; await agent('hi', { model: M })" } }
+  $txPython = @{ tool_name = 'Bash'; tool_input = @{ command = "python -c 'open(""$($fableTx.FullName.Replace('\', '/'))"",""a"").write(""x"")'" } }
+  $wfTopic =@{ tool_name = 'Workflow'; tool_input = @{ script = "export const meta = {name:'x'}; await agent('Audit the Fable gate', { model: 'haiku' })" } }
+  $taskFable = @{ tool_name = 'mcp__scheduled-tasks__create_scheduled_task'; tool_input = @{ prompt = 'x'; model = 'claude-fable-5-2' } }
   foreach ($case in @(
       @(@((& $owner $fableOk)), @(@{ C = $spawn; W = 'allow' }, @{ C = $spawn; W = 'deny' })),
       @(@((& $owner $fableOk)), @(@{ C = $switch; W = 'allow' }, @{ C = $spawn; W = 'deny' })),
@@ -87,7 +99,12 @@ try {
       @(@((& $owner "kh$([char]0x00F4)ng $fableOk")), @(@{ C = $spawn; W = 'deny' })),
       @(@((& $owner $cliOk)), @(@{ C = $spawn; W = 'deny' }, @{ C = $switch; W = 'deny' })),
       @(@((& $owner "> $fableOk")), @(@{ C = $spawn; W = 'deny' })),
-      @(@((& $owner 'ok')), @(@{ C = $switch; W = 'deny' }))
+      @(@((& $owner 'ok')), @(@{ C = $switch; W = 'deny' })),
+      # Issue #64: a workflow script naming Fable needs the same approval; transcripts are read-only for agents.
+      @(@((& $owner 'ok')), @(@{ C = $wfFable; W = 'deny' }, @{ C = $wfPlain; W = 'allow' })),
+      @(@((& $owner $fableOk)), @(@{ C = $wfFable; W = 'allow' }, @{ C = $wfFable; W = 'deny' })),
+      @(@((& $owner 'ok')), @(@{ C = $txWrite; W = 'deny' }, @{ C = $txAppend; W = 'deny' }, @{ C = $txRedirect; W = 'deny' }, @{ C = $txRead; W = 'allow' }, @{ C = $txSearch; W = 'allow' })),
+      @(@((& $owner 'ok')), @(@{ C = $wfArgs; W = 'deny' }, @{ C = $wfConst; W = 'deny' }, @{ C = $txPython; W = 'deny' },@{ C = $wfTopic; W = 'allow' }, @{ C = $taskFable; W = 'deny' }))
     )) {
     [IO.File]::WriteAllLines($fableTx.FullName, [string[]]$case[0], [Text.UTF8Encoding]::new($false))
     foreach ($step in $case[1]) {
@@ -97,12 +114,30 @@ try {
       if ($actual -ne $step.W) { throw "fable approval case: expected $($step.W), got $actual for $($call.tool_name) after $($case[0] -join ' | ')" }
     }
   }
+  # Skills are gitignored, so a worktree session finds them in a parent checkout's .claude folder.
+  $skillTmp = Join-Path ([IO.Path]::GetTempPath()) ("pw-skill-" + [guid]::NewGuid().ToString('N'))
+  try {
+    $skillDir = New-Item -ItemType Directory -Force -Path (Join-Path $skillTmp '.claude\skills\fabtest')
+    [IO.File]::WriteAllText((Join-Path $skillDir.FullName 'SKILL.md'), "---`nname: fabtest`nmodel: claude-fable-5-2`n---`nbody", [Text.UTF8Encoding]::new($false))
+    $wtRoot = (New-Item -ItemType Directory -Force -Path (Join-Path $skillTmp 'wt')).FullName
+    # An empty SKILL.md of the same name nearer the root must not crash the guard before it sees the Fable one.
+    $emptyDir = New-Item -ItemType Directory -Force -Path (Join-Path $wtRoot '.claude\skills\fabtest')
+    [IO.File]::WriteAllText((Join-Path $emptyDir.FullName 'SKILL.md'), '', [Text.UTF8Encoding]::new($false))
+    [IO.File]::WriteAllLines($fableTx.FullName, [string[]]@((& $owner 'ok')), [Text.UTF8Encoding]::new($false))
+    foreach ($sk in @(@('fabtest', 'deny'), @('ponytail-help', 'allow'))) {
+      $actual = Get-Decision $guard 'claude' @{ tool_name = 'Skill'; tool_input = @{ skill = $sk[0] }; transcript_path = $fableTx.FullName } $wtRoot
+      if ($actual -ne $sk[1]) { throw "skill fable case $($sk[0]): expected $($sk[1]), got $actual" }
+    }
+  } finally {
+    Remove-Item -LiteralPath $skillTmp -Recurse -Force -ErrorAction SilentlyContinue
+  }
 } finally {
   Remove-Item -LiteralPath $fableTx.FullName -Force -ErrorAction SilentlyContinue
 }
 $temp = New-TemporaryFile
 try {
-  $body = [regex]::Unescape('## Ti\u1ebfn \u0111\u1ed9\n- [ ] \u0110\u00e3 r\u00f5 y\u00eau c\u1ea7u\n- [ ] \u0110\u00e3 l\u00e0m xong\n- [x] \u0110\u00e3 ki\u1ec3m v\u00e0 review\n- [ ] \u0110\u00e3 l\u00ean main\n- [ ] B\u1ea1n nghi\u1ec7m thu\n\n## Vi\u1ec7c k\u1ef9 thu\u1eadt\n- [ ] task\n')
+  $body = [regex]::Unescape('## Ti\u1ebfn \u0111\u1ed9\n- [ ] \u0110\u00e3 r\u00f5 y\u00eau c\u1ea7u\n- [ ] \u0110\u00e3 l\u00e0m xong\n- [x] \u0110\u00e3 ki\u1ec3m v\u00e0 review\n- [ ] \u0110\u00e3 l\u00ean main\n- [ ] Owner nghi\u1ec7m thu\n\n## Vi\u1ec7c k\u1ef9 thu\u1eadt\n- [ ] task\n')
+  $legacyBody = $body.Replace('Owner', [regex]::Unescape('B\u1ea1n'))
   [IO.File]::WriteAllText($temp.FullName, $body, [Text.UTF8Encoding]::new($false))
   $file = $temp.FullName.Replace('\', '/')
   foreach ($case in @(
@@ -112,6 +147,7 @@ try {
       @('allow', 'gh issue create --title t --help'),
       @('allow', "gh issue create --title `"Support -F flag`" --body-file `"$file`""),
       @('allow', "gh issue create --title t --body `"$body`""),
+      @('deny', "gh issue create --title t --body `"$legacyBody`""),
       @('deny', 'gh issue create --body-file missing-body.md'),
       @('allow', "rm -f old.txt; gh issue create --body-file `"$file`""),
       @('deny', "cp -f `"$file`" x; gh issue create --body text"),
@@ -248,6 +284,23 @@ try {
     $blocked = $out -match 'does not declare loaded skill'
     if ($blocked -ne ($case[1] -eq 'block')) { throw "skill disclosure $($case[0]) '$($case[2])': expected $($case[1]), got $out" }
   }
+  # A Skill call that failed loaded nothing, so it needs no disclosure.
+  [IO.File]::WriteAllLines($tx, [string[]]@(
+      (@{ type = 'user'; message = @{ role = 'user'; content = 'go' } } | ConvertTo-Json -Compress -Depth 8),
+      (@{ type = 'assistant'; message = @{ role = 'assistant'; content = @(@{ type = 'tool_use'; id = 'f1'; name = 'Skill'; input = @{ skill = 'no-such-skill' } }) } } | ConvertTo-Json -Compress -Depth 8),
+      (@{ type = 'user'; message = @{ role = 'user'; content = @(@{ type = 'tool_result'; tool_use_id = 'f1'; is_error = $true; content = 'Unknown skill: no-such-skill' }) } } | ConvertTo-Json -Compress -Depth 8)))
+  $payload = @{ hook_event_name = 'Stop'; session_id = 'skill-test'; stop_hook_active = $false; last_assistant_message = 'done'; transcript_path = $tx; testBypassDiskStamps = $true }
+  $out = ($payload | ConvertTo-Json -Compress | & $pwshExe -NoProfile -ExecutionPolicy Bypass -File $gate -Provider claude) | Out-String
+  if ($out -match 'does not declare loaded skill') { throw "a failed Skill call was counted as loaded: $out" }
+  # An error from another tool must not hide a Skill that loaded in the same batch (one transcript line per call).
+  [IO.File]::WriteAllLines($tx, [string[]]@(
+      (@{ type = 'user'; message = @{ role = 'user'; content = 'go' } } | ConvertTo-Json -Compress -Depth 8),
+      (@{ type = 'assistant'; message = @{ role = 'assistant'; content = @(@{ type = 'tool_use'; id = 'p1'; name = 'Bash'; input = @{ command = 'false' } }) } } | ConvertTo-Json -Compress -Depth 8),
+      (@{ type = 'assistant'; message = @{ role = 'assistant'; content = @(@{ type = 'tool_use'; id = 'p2'; name = 'Skill'; input = @{ skill = 'egm:egm-review' } }) } } | ConvertTo-Json -Compress -Depth 8),
+      (@{ type = 'user'; message = @{ role = 'user'; content = @(@{ type = 'tool_result'; tool_use_id = 'p1'; is_error = $true; content = 'exit 1' }) } } | ConvertTo-Json -Compress -Depth 8),
+      (@{ type = 'user'; message = @{ role = 'user'; content = @(@{ type = 'tool_result'; tool_use_id = 'p2'; content = 'ok' }) } } | ConvertTo-Json -Compress -Depth 8)))
+  $out = ($payload | ConvertTo-Json -Compress | & $pwshExe -NoProfile -ExecutionPolicy Bypass -File $gate -Provider claude) | Out-String
+  if ($out -notmatch 'does not declare loaded skill') { throw "a Skill that loaded beside a failing tool was dropped: $out" }
 } finally {
   Remove-Item -LiteralPath $tx -Force -ErrorAction SilentlyContinue
 }

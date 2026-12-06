@@ -248,6 +248,7 @@ namespace PrintWork.Core.Services
             }
 
             string? stageDir = null;
+            string? scriptPath = null;
             try
             {
                 await _apiClient.DownloadUpdateToFileAsync(expectedUrl, partPath, progress, ct);
@@ -257,6 +258,7 @@ namespace PrintWork.Core.Services
                     return (false, LocalizationKeys.UpdateIntegrityFailed);
                 }
 
+                ct.ThrowIfCancellationRequested();
                 if (File.Exists(finalPath))
                 {
                     File.Delete(finalPath);
@@ -287,12 +289,13 @@ namespace PrintWork.Core.Services
                     string targetAppDir = string.Equals(baseDir, root, StringComparison.OrdinalIgnoreCase)
                         ? baseDir
                         : baseDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-                    string scriptPath = Path.Combine(
+                    scriptPath = Path.Combine(
                         _configStore.UpdatesDirectory,
                         $"apply-portable-update-{Guid.NewGuid():N}.cmd");
                     string scriptContent = BuildPortableSwapScript(pid, stageDir, targetAppDir);
                     File.WriteAllText(scriptPath, scriptContent, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
 
+                    ct.ThrowIfCancellationRequested();
                     Process.Start(new ProcessStartInfo("cmd.exe", $"/c \"{scriptPath}\"")
                     {
                         UseShellExecute = false,
@@ -302,6 +305,7 @@ namespace PrintWork.Core.Services
                     return (true, null);
                 }
 
+                ct.ThrowIfCancellationRequested();
                 Process.Start(new ProcessStartInfo(finalPath, $"/VERYSILENT /NORESTART /WAITPID={pid}")
                 {
                     UseShellExecute = false,
@@ -312,6 +316,10 @@ namespace PrintWork.Core.Services
             catch
             {
                 TryDeleteFile(partPath);
+                if (scriptPath is not null)
+                {
+                    TryDeleteFile(scriptPath);
+                }
                 if (stageDir is not null)
                 {
                     TryDeleteDirectory(stageDir);

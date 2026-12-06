@@ -17,6 +17,7 @@ namespace PrintWork.Desktop.Views
         private readonly LocalConfigStore _configStore;
         private readonly UpdateService _updateService;
         private readonly Action<ReleaseManifestResponse?> _launchUpdateGate;
+        private readonly Action<ReleaseManifestResponse?> _launchSoftUpdate;
         private readonly LocalSmbProbe? _smbProbe;
         private readonly ApiClient? _api;
         private List<UserEndpointEntry> _endpoints;
@@ -31,12 +32,14 @@ namespace PrintWork.Desktop.Views
             LocalSmbProbe? smbProbe = null,
             bool rememberLogin = false,
             bool hasSession = false,
-            Version? osVersionOverride = null)
+            Version? osVersionOverride = null,
+            Action<ReleaseManifestResponse?>? launchSoftUpdate = null)
         {
             InitializeComponent();
             _configStore = configStore;
             _updateService = updateService;
             _launchUpdateGate = launchUpdateGate;
+            _launchSoftUpdate = launchSoftUpdate ?? launchUpdateGate;
             _api = api;
             _smbProbe = smbProbe;
             if (SystemParameters.WorkArea.Height > 220)
@@ -66,7 +69,8 @@ namespace PrintWork.Desktop.Views
             TrustedTlsText.Text = endpoint is null ? string.Empty : loc.Format(
                 trustedSha is null ? LocalizationKeys.SettingsTlsChainVerified : LocalizationKeys.SettingsTlsPinVerified,
                 endpoint.ExpectedDnsName);
-            if (!string.IsNullOrWhiteSpace(api?.Routes.CatalogDiagnostic))
+            if (!string.IsNullOrWhiteSpace(api?.Routes.CatalogDiagnostic) &&
+                !string.Equals(api!.Routes.CatalogDiagnostic, "endpoint_catalog_empty", StringComparison.Ordinal))
             {
                 TrustedTlsText.Text = string.IsNullOrEmpty(TrustedTlsText.Text)
                     ? loc.Get(LocalizationKeys.SettingsCatalogOverrideRejected)
@@ -412,8 +416,17 @@ namespace PrintWork.Desktop.Views
                     UpdateCheckStatus.Text = $"{loc.Get(LocalizationKeys.UpdateCurrentVersion)}: {res.CurrentVersion}";
                     return;
                 }
-                Close();
-                _launchUpdateGate(res.Manifest);
+                if (res.Status == UpdateEvaluationStatus.MandatoryUpdateRequired)
+                {
+                    Close();
+                    _launchUpdateGate(res.Manifest);
+                    return;
+                }
+                if (res.Status == UpdateEvaluationStatus.SoftUpdateAvailable)
+                {
+                    Close();
+                    _launchSoftUpdate(res.Manifest);
+                }
             }
             catch (Exception ex)
             {

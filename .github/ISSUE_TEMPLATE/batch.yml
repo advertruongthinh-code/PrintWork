@@ -12,7 +12,7 @@ body:
         - [ ] Đã làm xong
         - [ ] Đã kiểm và review
         - [ ] Đã lên main
-        - [ ] Bạn nghiệm thu
+        - [ ] Owner nghiệm thu
     validations:
       required: true
   - type: textarea
