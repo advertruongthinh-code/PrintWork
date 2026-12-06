@@ -36,7 +36,7 @@ namespace PrintWork.Desktop
             {
                 var store = new LocalConfigStore(tempRoot);
                 using var handler = new SmokeHttpHandler();
-                using var api = new ApiClient(store, "1.0.0-rc.1", handler);
+                using var api = new ApiClient(store, "0.8.0", handler);
                 using var events = new SseEventListener(store, api, handler);
                 var thumbByteCache = new ThumbnailByteCacheService(store);
                 using var thumbScheduler = new ThumbnailFetchScheduler(new ApiClientThumbnailTransport(api), thumbByteCache);
@@ -52,7 +52,7 @@ namespace PrintWork.Desktop
                     "{\"catalog_version\":1,\"endpoints\":[{\"id\":\"office\",\"label\":\"LAN V\u0103n ph\u00F2ng\"," +
                     "\"origin\":\"https://nas.local:8443\",\"expected_dns_name\":\"nas.local\"," +
                     "\"expected_deployment_id\":\"" + FixtureDeploymentId + "\",\"pins\":[]}]}");
-                using var loginApi = new ApiClient(store, "1.0.0-rc.1", handler, routes);
+                using var loginApi = new ApiClient(store, "0.8.0", handler, routes);
                 var loginVm = new LoginViewModel(loginApi, store, new UpdateService(loginApi, store), loc, requireTrustedRoutes: true)
                 {
                     Username = "dieuphoi01",
@@ -258,7 +258,7 @@ namespace PrintWork.Desktop
                 officeWin.Close();
 
                 using (var coordHandler = new SmokeHttpHandler(isCoordinator: true))
-                using (var coordApi = new ApiClient(store, "1.0.0-rc.1", coordHandler))
+                using (var coordApi = new ApiClient(store, "0.8.0", coordHandler))
                 using (var coordEvents = new SseEventListener(store, coordApi, coordHandler))
                 {
                     var actorCoord = new ActorInfo { Username = "dieuphoi01", DisplayName = "Tr\u1EA7n Th\u1ECB \u0110i\u1EC1u Ph\u1ED1i", RoleCode = "coordinator" };
@@ -628,7 +628,7 @@ namespace PrintWork.Desktop
                     json = path switch
                     {
                         "/api/health" => "{\"deployment_id\":\"" + FixtureDeploymentId + "\"}",
-                        "/api/version" => "{\"latest_version\":\"1.0.0\",\"min_supported_version\":\"1.0.0-rc.1\",\"filename\":\"PrintWork-Setup-1.0.0-x64.exe\",\"download_url\":\"/api/updates/PrintWork-Setup-1.0.0-x64.exe\",\"sha256\":\"" + new string('a', 64) + "\",\"signature\":\"SIG\",\"release_notes\":\"Demo\"}",
+                        "/api/version" => "{\"latest_version\":\"0.8.0\",\"min_supported_version\":\"0.8.0\",\"filename\":\"PrintWork-Portable-0.8.0-x64.zip\",\"download_url\":\"/api/updates/PrintWork-Portable-0.8.0-x64.zip\",\"sha256\":\"" + new string('a', 64) + "\",\"signature\":\"SIG\",\"release_notes\":\"Demo\"}",
                         "/api/dropzone/files" => "{\"items\":[{\"rel_path\":\"Taimes/banner_tet_2026.tif\",\"size_bytes\":52428800,\"modified_at\":1795300000000,\"state\":\"ready\",\"attached_order_code\":null,\"thumb_key\":\"dz_smoke_01\"},{\"rel_path\":\"Wit/standee_khai_truong.tif\",\"size_bytes\":18874368,\"modified_at\":1795290000000,\"state\":\"stale_gt_7d\",\"attached_order_code\":null,\"thumb_key\":\"dz_smoke_02\"},{\"rel_path\":\"ThietKe01/deleted_by_designer.tif\",\"size_bytes\":0,\"modified_at\":0,\"state\":\"missing\",\"attached_order_code\":null}]}",
                         "/api/catalogs/printers" => "{\"items\":[{\"id\":1,\"code\":\"TAIMES\",\"name\":\"Taimes C8 3.2m\",\"max_width_mm\":3200,\"active\":true,\"sort_order\":1},{\"id\":2,\"code\":\"WIT\",\"name\":\"WitColor 1.6m\",\"max_width_mm\":1600,\"active\":true,\"sort_order\":2}]}",
                         "/api/catalogs/materials" => "{\"items\":[{\"id\":10,\"name\":\"Hiflex 3.2m\",\"active\":true,\"sort_order\":1},{\"id\":11,\"name\":\"Decal PP\",\"active\":true,\"sort_order\":2}]}",
