@@ -468,7 +468,10 @@ if ($isSpawn) {
 
   $askOwner = ''
   foreach ($spec in $specs) {
-    $role = (Get-SpawnField $spec @('TypeName', 'subagent_type', 'agent_type', 'name')).ToLowerInvariant() -replace '^[^:]+:', ''
+    # swarm names its worker only through name; other fields must not pick a lower tier.
+    $role = if ($toolName -eq 'swarm') { (Get-SpawnField $spec @('name')).ToLowerInvariant() } else {
+      (Get-SpawnField $spec @('TypeName', 'subagent_type', 'agent_type', 'name')).ToLowerInvariant() -replace '^[^:]+:', ''
+    }
     if (-not $role -and $effProvider -eq 'claude' -and -not $codexSpawn) { $role = 'general-purpose' }
     $model = (Get-SpawnField $spec @('Model', 'model')).ToLowerInvariant()
     $brief = Get-SpawnField $spec @('Prompt', 'prompt', 'message', 'brief', 'task', 'instructions', 'description')
@@ -482,6 +485,8 @@ if ($isSpawn) {
     if ($effective -match 'carbon') {
       Write-GuardDecision $effProvider 'deny' "Blocked model '$effective': Gemini 4 Carbon is disallowed by owner policy."
     }
+    # swarm action=model without a worker name changes the coordinator itself; the main session model is guidance only.
+    if ($swAction -eq 'model' -and $role -in @('', 'coordinator')) { continue }
     if ($codexSpawn -and $role -in @('implementer', 'coder', 'printwork-author', 'cavecrew-builder')) {
       Write-GuardDecision $effProvider 'deny' "Blocked model routing: use agent_type='worker' instead of implementation role '$role'."
     }
