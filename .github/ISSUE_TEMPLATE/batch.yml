@@ -1,5 +1,5 @@
-name: Đợt việc nhỏ (card gom Mức 0)
-description: Gom việc Mức 0, đủ 5 ô thì mở đợt
+name: Đợt việc nhỏ (card gom việc Nhẹ, Vừa)
+description: Gom việc Nhẹ hoặc Vừa, đủ 5 ô thì mở đợt
 title: "Đợt việc nhỏ "
 labels: ["level:0"]
 body:

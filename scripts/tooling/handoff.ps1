@@ -141,9 +141,8 @@ function Assert-Text($value, [string]$field, [switch]$Optional, [int]$MinLength 
 }
 
 function Assert-Level1Requirements([string[]]$targetPaths, [string]$taskSource, [string]$designSpec, [string]$approvalText) {
-  $sensitiveZones = @($targetPaths | ForEach-Object { Get-PrintWorkSensitiveZone ([string]$_) } | Where-Object { $_ } | Sort-Object -Unique)
-  $productFileCount = @($targetPaths | Where-Object { ([string]$_) -match '^(server/(src|tests|migrations)|crates/|client/(src|tests)/)' }).Count
-  $isLevel1 = ($sensitiveZones.Count -gt 0) -or ($productFileCount -ge 4)
+  # ADR #83: Level 1 requirements apply to heavy-tier work (sensitive zones, VERSION, Cargo, hook wiring).
+  $isLevel1 = (@($targetPaths).Count -gt 0) -and ((Get-PrintWorkChangeTier ([string[]]@($targetPaths))) -eq 'heavy')
   if (-not $isLevel1) { return }
   if (-not $taskSource) {
     throw "Level 1 or sensitive-zone task requires task_source ('gh:<issue>:doing:<assignee>' or 'owner_direct[:note]')"
