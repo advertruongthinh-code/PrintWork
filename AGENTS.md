@@ -70,7 +70,7 @@ Ký hiệu nơi cưỡng chế: **[G]** `.agents/hooks/pre-tool-guard.ps1`, **[S
 ## 7. Issue, backlog, bàn giao
 
 - GitHub là nơi theo dõi: Plan, Slice (Sub-issue), bug, QA, ADR trên Project `#1` `PrintWork Roadmap`; agent tạo, gắn nhãn, đặt `Stage` và `Agent`. Nháp ở `.dev/` (gitignore), không đẩy lên GitHub.
-- Issue theo mẫu `.github/ISSUE_TEMPLATE/`: mục `Tiến độ` (Đã rõ yêu cầu, Đã làm xong, Đã kiểm và review, Đã lên main, Bạn nghiệm thu) và `Việc kỹ thuật`; Slice `level:1` thêm `Tệp sẽ sửa`, `Rủi ro`, `Cách hoàn tác`, `Cách kiểm`. `gh issue create` dùng `--body-file` viết ở lệnh trước, đường dẫn viết thẳng **[G] [V]**.
+- Issue theo mẫu `.github/ISSUE_TEMPLATE/`: mục `Tiến độ` (Đã rõ yêu cầu, Đã làm xong, Đã kiểm và review, Đã lên main, Owner nghiệm thu) và `Việc kỹ thuật`; Slice `level:1` thêm `Tệp sẽ sửa`, `Rủi ro`, `Cách hoàn tác`, `Cách kiểm`. `gh issue create` dùng `--body-file` viết ở lệnh trước, đường dẫn viết thẳng **[G] [V]**.
 - Tick bằng `scripts/tooling/issue-check.ps1` khi có bằng chứng; ô nghiệm thu chỉ tick khi owner đồng ý, kèm comment trích lời và ngày.
 - Issue và PR có nhãn tiếng Anh. Commit ghi `Refs #<n>` hoặc `Closes #<n>`. Cần owner duyệt thì gắn `status:needs-owner`.
 - Finding chưa sửa ngay: mở issue `type:bug` hoặc `type:qa`, QA đặt `Stage = QA & Review`, bằng chứng giữ ở `.dev/runs/`; báo cáo còn lỗi phải kèm số issue **[S]**.
