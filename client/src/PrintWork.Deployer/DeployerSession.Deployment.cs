@@ -29,9 +29,9 @@ namespace PrintWork.Deployer
                 throw new DeployerException(DeployerErrorCode.RoleMappingInvalid, "check the canary role");
             EnvSettings env = Advanced.Settings.Clone();
             NasLayout layout = Layout();
-            if (!MatchesConnectedLayout(layout) || (_tunnelTokenNeeded && env.CloudflareTunnelToken.Length == 0))
+            if (!MatchesConnectedLayout(layout))
             {
-                throw new DeployerException(DeployerErrorCode.ConfigInvalid, "reconnect after changing the home or supply the existing tunnel token");
+                throw new DeployerException(DeployerErrorCode.ConfigInvalid, "reconnect after changing the home");
             }
 
             if (mode.Mode == DeployMode.Bootstrap && (SmbPassword.Length == 0 || WorkshopPassword.Length == 0))
@@ -56,6 +56,10 @@ namespace PrintWork.Deployer
             if (!string.Equals(verified.Manifest.Version, version, StringComparison.Ordinal))
             {
                 throw new DeployerException(DeployerErrorCode.ManifestInvalid, "the signed manifest version differs from the selected release");
+            }
+            if (verified.Manifest.FindPackage("printwork-server-" + version + ".tar.gz")?.MaxSchemaVersion is int packageMaxSchema)
+            {
+                Data.UpdateMaxSchemaVersion(packageMaxSchema);
             }
 
             string threshold = await ReadPackageThresholdAsync(verified, source, ct);
@@ -87,10 +91,28 @@ namespace PrintWork.Deployer
                 "PrintWork-Portable-" + version + "-x64.zip", _installedVersion, _currentManifestThreshold, _currentEnvThreshold,
                 threshold, Advanced.KeepOldMinSupportedVersion, Roles.Entries.Count, canaryRole,
                 mode.Mode == DeployMode.Upgrade ? env.DeploymentId : null, workshop is not null, external is not null);
+            string candidateRoleJson = ConfigGenerator.GenerateRoleMapping(Roles.Entries, DateTime.UtcNow);
+            bool sameRoleMapping = false;
+            if (mode.Mode == DeployMode.Upgrade)
+            {
+                string? existingRoleJson = await new NasShell(ssh, layout, _caps).ReadTextAsync(layout.RoleMappingFile, 1024 * 1024, ct);
+                if (existingRoleJson is not null)
+                {
+                    try
+                    {
+                        sameRoleMapping = RoleMappingFile.Parse(existingRoleJson).CanonicalHash() ==
+                            RoleMappingFile.Parse(candidateRoleJson).CanonicalHash();
+                    }
+                    catch (DeployerException)
+                    {
+                        sameRoleMapping = false;
+                    }
+                }
+            }
             var options = new DeployOperationsOptions
             {
                 Env = env,
-                RoleMappingJson = ConfigGenerator.GenerateRoleMapping(Roles.Entries, DateTime.UtcNow),
+                RoleMappingJson = sameRoleMapping ? null : candidateRoleJson,
                 Secrets = mode.Mode == DeployMode.Bootstrap ? new NasSecrets(SmbPassword, WorkshopPassword) : null,
                 LocalSpoolDir = Path.Combine(_folder, "spool", Guid.NewGuid().ToString("N")),
                 CreatedBy = _nasUser ?? "deployer",

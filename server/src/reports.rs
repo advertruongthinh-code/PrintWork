@@ -39,12 +39,14 @@ pub struct ExportLabels {
     pub col_coordinator: String,
     pub col_printer: String,
     pub col_material: String,
+    pub col_post_processes: String,
     pub col_width_mm: String,
     pub col_height_mm: String,
     pub col_quantity: String,
     pub col_area_m2: String,
     pub col_file_version: String,
     pub col_received_date: String,
+    pub col_expected_delivery: String,
     pub col_completed_at: String,
     pub col_notes: String,
     pub col_network_zone: String,
@@ -64,12 +66,14 @@ impl Default for ExportLabels {
             col_coordinator: "Coordinator".to_string(),
             col_printer: "Printer".to_string(),
             col_material: "Material".to_string(),
+            col_post_processes: "PostProcesses".to_string(),
             col_width_mm: "WidthMm".to_string(),
             col_height_mm: "HeightMm".to_string(),
             col_quantity: "Quantity".to_string(),
             col_area_m2: "AreaM2".to_string(),
             col_file_version: "FileVersion".to_string(),
             col_received_date: "ReceivedDate".to_string(),
+            col_expected_delivery: "ExpectedDeliveryAt".to_string(),
             col_completed_at: "CompletedAt".to_string(),
             col_notes: "Notes".to_string(),
             col_network_zone: "LastNetworkZone".to_string(),
@@ -233,12 +237,14 @@ pub fn generate_xlsx_to_temp_file(
         &labels.col_operator,
         &labels.col_printer,
         &labels.col_material,
+        &labels.col_post_processes,
         &labels.col_width_mm,
         &labels.col_height_mm,
         &labels.col_quantity,
         &labels.col_area_m2,
         &labels.col_file_version,
         &labels.col_received_date,
+        &labels.col_expected_delivery,
         &labels.col_completed_at,
         &labels.col_notes,
     ];
@@ -285,33 +291,47 @@ pub fn generate_xlsx_to_temp_file(
             .write_string(row_idx, 5, sanitize_excel_text(&r.material_name).as_ref())
             .map_err(|e| AppError::internal(format!("xlsx write error: {e}")))?;
         ws_details
-            .write_number(row_idx, 6, r.width_mm as f64)
+            .write_string(
+                row_idx,
+                6,
+                sanitize_excel_text(&r.post_process_names).as_ref(),
+            )
             .map_err(|e| AppError::internal(format!("xlsx write error: {e}")))?;
         ws_details
-            .write_number(row_idx, 7, r.height_mm as f64)
+            .write_number(row_idx, 7, r.width_mm as f64)
             .map_err(|e| AppError::internal(format!("xlsx write error: {e}")))?;
         ws_details
-            .write_number(row_idx, 8, r.quantity as f64)
+            .write_number(row_idx, 8, r.height_mm as f64)
             .map_err(|e| AppError::internal(format!("xlsx write error: {e}")))?;
         ws_details
-            .write_number_with_format(row_idx, 9, r.area_mm2 as f64 / 1_000_000.0, &area_fmt)
+            .write_number(row_idx, 9, r.quantity as f64)
             .map_err(|e| AppError::internal(format!("xlsx write error: {e}")))?;
         ws_details
-            .write_string(row_idx, 10, format!("V{}", r.file_version))
+            .write_number_with_format(row_idx, 10, r.area_mm2 as f64 / 1_000_000.0, &area_fmt)
             .map_err(|e| AppError::internal(format!("xlsx write error: {e}")))?;
         ws_details
-            .write_string(row_idx, 11, sanitize_excel_text(&r.received_date).as_ref())
+            .write_string(row_idx, 11, format!("V{}", r.file_version))
             .map_err(|e| AppError::internal(format!("xlsx write error: {e}")))?;
         ws_details
-            .write_string(row_idx, 12, format_vn_datetime(r.done_at))
+            .write_string(row_idx, 12, sanitize_excel_text(&r.received_date).as_ref())
+            .map_err(|e| AppError::internal(format!("xlsx write error: {e}")))?;
+        let expected_str = r
+            .expected_delivery_at
+            .map(|ts| format_vn_datetime(ts.saturating_mul(1000)))
+            .unwrap_or_default();
+        ws_details
+            .write_string(row_idx, 13, expected_str)
             .map_err(|e| AppError::internal(format!("xlsx write error: {e}")))?;
         ws_details
-            .write_string(row_idx, 13, sanitize_excel_text(&r.notes).as_ref())
+            .write_string(row_idx, 14, format_vn_datetime(r.done_at))
+            .map_err(|e| AppError::internal(format!("xlsx write error: {e}")))?;
+        ws_details
+            .write_string(row_idx, 15, sanitize_excel_text(&r.notes).as_ref())
             .map_err(|e| AppError::internal(format!("xlsx write error: {e}")))?;
         if show_row_zone {
             let zone_label = r.last_network_zone.map(|z| z.display_vi()).unwrap_or("—");
             ws_details
-                .write_string(row_idx, 14, zone_label)
+                .write_string(row_idx, 16, zone_label)
                 .map_err(|e| AppError::internal(format!("xlsx write error: {e}")))?;
         }
     }
@@ -434,12 +454,14 @@ mod tests {
             performer_display_name: "In 01".to_string(),
             printer_name: "Taimes".to_string(),
             material_name: "Hiflex".to_string(),
+            post_process_names: "Can mang".to_string(),
             width_mm: 2000,
             height_mm: 3000,
             quantity: 2,
             area_mm2: 12_000_000,
             file_version: 1,
             received_date: "2026-11-22".to_string(),
+            expected_delivery_at: Some(1_795_300_000),
             done_at: 1_795_300_000_000,
             notes: "ok".to_string(),
             last_network_zone: Some(NetworkZone::OfficeLan),

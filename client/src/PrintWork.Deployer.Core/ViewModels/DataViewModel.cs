@@ -17,8 +17,16 @@ namespace PrintWork.Deployer.Core.ViewModels
         private readonly Func<CancellationToken, Task<IReadOnlyList<BackupEntry>>> _list;
         private readonly Func<CancellationToken, Task> _backUpNow;
         private readonly Func<string> _nasName;
-        private readonly int _maxSchemaVersion;
+        private int _maxSchemaVersion;
         private readonly DateTime _sessionStartUtc;
+
+        public void UpdateMaxSchemaVersion(int maxSchemaVersion)
+        {
+            if (maxSchemaVersion >= 0)
+            {
+                _maxSchemaVersion = maxSchemaVersion;
+            }
+        }
         private string _status = string.Empty;
         private bool _isBusy;
         private bool _listed;

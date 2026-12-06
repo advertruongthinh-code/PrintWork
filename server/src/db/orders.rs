@@ -965,7 +965,7 @@ impl Db {
         let cur_pp = load_order_post_process_ids(&tx, order_id)?;
         let next_pp = match &patch.post_process_ids {
             Some(ids) => {
-                validate_post_process_ids(&tx, ids)?;
+                validate_post_process_ids(&tx, ids, &cur_pp)?;
                 let mut sorted = ids.clone();
                 sorted.sort_unstable();
                 sorted.dedup();
@@ -3608,34 +3608,6 @@ impl Db {
         let mut conn = self.lock()?;
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
 
-        if let Some(ref pp_ids) = input.post_process_ids
-            && matches!(pp_mode, "replace" | "add")
-        {
-            for &pp_id in pp_ids {
-                let active: Option<i64> = tx
-                    .query_row(
-                        "SELECT active FROM post_processes WHERE id = ?1",
-                        params![pp_id],
-                        |r| r.get(0),
-                    )
-                    .optional()?;
-                match active {
-                    None => {
-                        return Err(AppError::new(
-                            ErrorCode::CatalogItemNotFound,
-                            format!("post_process {pp_id} not found"),
-                        ));
-                    }
-                    Some(0) => {
-                        return Err(AppError::validation(format!(
-                            "post_process {pp_id} is inactive"
-                        )));
-                    }
-                    _ => {}
-                }
-            }
-        }
-
         let mut succeeded = Vec::new();
         let mut failed = Vec::new();
 
@@ -3762,6 +3734,7 @@ impl Db {
                                     dedup.push(id);
                                 }
                             }
+                            validate_post_process_ids(tx, &dedup, &cur_pp)?;
                             dedup
                         }
                         "add" => {
@@ -3771,6 +3744,7 @@ impl Db {
                                     merged.push(id);
                                 }
                             }
+                            validate_post_process_ids(tx, &merged, &cur_pp)?;
                             merged
                         }
                         _ => cur_pp
@@ -4161,20 +4135,32 @@ fn statistics_day(value: &str) -> Result<chrono::NaiveDate, AppError> {
     Err(AppError::validation("statistics dates must use YYYY-MM-DD"))
 }
 
-fn validate_post_process_ids(conn: &Connection, ids: &[i64]) -> Result<(), AppError> {
+fn validate_post_process_ids(
+    conn: &Connection,
+    ids: &[i64],
+    allowed_existing_ids: &[i64],
+) -> Result<(), AppError> {
     for id in ids {
-        let exists: Option<i64> = conn
+        let active: Option<bool> = conn
             .query_row(
-                "SELECT id FROM post_processes WHERE id = ?1",
+                "SELECT active FROM post_processes WHERE id = ?1",
                 params![id],
                 |row| row.get(0),
             )
             .optional()?;
-        if exists.is_none() {
-            return Err(AppError::new(
-                ErrorCode::CatalogItemNotFound,
-                format!("post_process {id} not found"),
-            ));
+        match active {
+            None => {
+                return Err(AppError::new(
+                    ErrorCode::CatalogItemNotFound,
+                    format!("post_process {id} not found"),
+                ));
+            }
+            Some(false) if !allowed_existing_ids.contains(id) => {
+                return Err(AppError::validation(format!(
+                    "post_process {id} is inactive"
+                )));
+            }
+            _ => {}
         }
     }
     Ok(())
@@ -4294,7 +4280,7 @@ fn validate_draft_specs(
     }
 
     if let Some(pp) = &input.post_process_ids {
-        validate_post_process_ids(conn, pp)?;
+        validate_post_process_ids(conn, pp, &[])?;
     }
     Ok(area)
 }

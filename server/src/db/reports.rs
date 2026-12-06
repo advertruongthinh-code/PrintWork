@@ -74,12 +74,14 @@ pub struct ExportRow {
     pub performer_display_name: String,
     pub printer_name: String,
     pub material_name: String,
+    pub post_process_names: String,
     pub width_mm: i64,
     pub height_mm: i64,
     pub quantity: i64,
     pub area_mm2: i64,
     pub file_version: i32,
     pub received_date: String,
+    pub expected_delivery_at: Option<i64>,
     pub done_at: i64,
     pub notes: String,
     pub last_network_zone: Option<NetworkZone>,
@@ -243,7 +245,8 @@ impl Db {
                     m.performer_username, m.performer_display_name, m.printer_name,
                     m.material_name, m.width_mm, m.height_mm, m.quantity, m.area_mm2,
                     COALESCE(o.file_version, 1), COALESCE(o.received_date, ''),
-                    m.done_at, COALESCE(o.notes, ''), NULL
+                    m.done_at, COALESCE(o.notes, ''), NULL,
+                    m.post_process_names, o.expected_delivery_at
              FROM monthly_report_items m
              LEFT JOIN orders o ON o.id = m.order_id
              WHERE m.report_id = ?1
@@ -261,7 +264,11 @@ impl Db {
         query: &OrderListQuery,
     ) -> Result<Vec<ExportRow>, AppError> {
         let conn = self.lock()?;
-        let mut clauses: Vec<&str> = vec!["o.deleted_at IS NULL", "o.status = 'done'"];
+        let mut clauses: Vec<&str> = vec![
+            "o.deleted_at IS NULL",
+            "o.status = 'done'",
+            "o.done_at IS NOT NULL",
+        ];
         let mut args: Vec<Value> = Vec::new();
         if let ActorScope::Operator(username) = actor {
             clauses.push("o.performer_username = ?");
@@ -300,12 +307,28 @@ impl Db {
                     COALESCE(o.width_mm, 0), COALESCE(o.height_mm, 0),
                     COALESCE(o.quantity, 0), COALESCE(o.area_mm2, 0),
                     o.file_version, COALESCE(o.received_date, ''),
-                    COALESCE(o.done_at, o.updated_at), COALESCE(o.notes, ''), o.last_network_zone
+                    o.done_at, COALESCE(o.notes, ''), o.last_network_zone,
+                    COALESCE(
+                        (
+                            SELECT group_concat(names.name, ', ')
+                            FROM (
+                                SELECT pp.name AS name
+                                FROM order_post_processes opp
+                                JOIN post_processes pp ON pp.id = opp.post_process_id
+                                WHERE opp.order_id = o.id
+                                ORDER BY pp.name ASC
+                                LIMIT -1
+                            ) AS names
+                        ),
+                        ''
+                    ),
+                    o.expected_delivery_at
              FROM orders o
              LEFT JOIN printers p ON p.id = o.printer_id
              LEFT JOIN materials m ON m.id = o.material_id
              WHERE {}
-             ORDER BY o.done_at ASC, o.id ASC",
+             ORDER BY o.done_at ASC, o.id ASC
+             LIMIT 50000",
             clauses.join(" AND ")
         );
         let mut stmt = conn.prepare(&sql)?;
@@ -412,12 +435,14 @@ fn map_export_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ExportRow> {
         performer_display_name: row.get(4)?,
         printer_name: row.get(5)?,
         material_name: row.get(6)?,
+        post_process_names: row.get(16)?,
         width_mm: row.get(7)?,
         height_mm: row.get(8)?,
         quantity: row.get(9)?,
         area_mm2: row.get(10)?,
         file_version: row.get(11)?,
         received_date: row.get(12)?,
+        expected_delivery_at: row.get(17)?,
         done_at: row.get(13)?,
         notes: row.get(14)?,
         last_network_zone: zone_str.as_deref().and_then(|s| NetworkZone::parse(s).ok()),

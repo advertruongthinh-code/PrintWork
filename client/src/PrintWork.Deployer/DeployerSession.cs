@@ -202,7 +202,6 @@ namespace PrintWork.Deployer
             _connectedVolumeRoot = null;
             _currentManifestThreshold = null;
             _currentEnvThreshold = null;
-            _tunnelTokenNeeded = false;
             _directoryRealm = string.Empty;
             _directoryNetbios = null;
             _rollback = null;
