@@ -71,8 +71,8 @@ Ký hiệu nơi cưỡng chế: **[G]** `.agents/hooks/pre-tool-guard.ps1`, **[S
 
 - GitHub là nơi theo dõi: Plan, Slice (Sub-issue), bug, QA, ADR trên Project `#1` `PrintWork Roadmap`; agent tạo, gắn nhãn, đặt `Stage` và `Agent`. Nháp ở `.dev/` (gitignore), không đẩy lên GitHub.
 - Issue theo mẫu `.github/ISSUE_TEMPLATE/`: mục `Tiến độ` (Đã rõ yêu cầu, Đã làm xong, Đã kiểm và review, Đã lên main, Owner nghiệm thu) và `Việc kỹ thuật`; Slice `level:1` thêm `Tệp sẽ sửa`, `Rủi ro`, `Cách hoàn tác`, `Cách kiểm`. `gh issue create` dùng `--body-file` viết ở lệnh trước, đường dẫn viết thẳng **[G] [V]**.
-- Tick bằng `scripts/tooling/issue-check.ps1` khi có bằng chứng; ô nghiệm thu chỉ tick khi owner đồng ý, kèm comment trích lời và ngày.
-- Issue và PR có nhãn tiếng Anh. Commit ghi `Refs #<n>` hoặc `Closes #<n>`. Cần owner duyệt thì gắn `status:needs-owner`.
+- Tick bằng `scripts/tooling/issue-check.ps1` khi có bằng chứng. Ô `Owner nghiệm thu` chỉ dành cho sản phẩm giao xưởng (Plan, bản phát hành): owner nghiệm thu một lần trên bản cuối, tick kèm comment trích lời và ngày. Issue tooling, hook, ADR, QA nội bộ và Slice con của Plan: agent tự đóng khi đã lên main, có review độc lập và CI đạt, comment `Owner nghiệm thu: gộp vào <Plan hoặc không áp dụng>`.
+- Issue và PR có nhãn tiếng Anh. Commit ghi `Refs #<n>` hoặc `Closes #<n>`. Chỉ gắn `status:needs-owner` khi việc chỉ owner làm được (máy thật hoặc NAS agent không vào được, mật khẩu, tiền, đăng nhập, mục "Phải hỏi owner") hoặc nghiệm thu Plan; mọi việc khác agent tự làm, tự kiểm.
 - Finding chưa sửa ngay: mở issue `type:bug` hoặc `type:qa`, QA đặt `Stage = QA & Review`, bằng chứng giữ ở `.dev/runs/`; báo cáo còn lỗi phải kèm số issue **[S]**.
 - Đầu phiên hook in bản tổng quan (`handoff.ps1 Overview`: checkpoint mới nhất, phiên khác, việc đang làm, chờ owner, tiếp theo) **[H]**; không viết `STATE.md` tay.
 - Nhận việc: `handoff.ps1 Digest`, `gh issue list --label status:doing`, `git diff --stat`, rồi `handoff.ps1 Resume`. Dừng khi việc Mức 1 đang dở phải `Save` **[H]**. `handoff.ps1 Save` chặn hai task `working` trùng tệp hay vùng nhạy cảm.
@@ -83,7 +83,8 @@ Ký hiệu nơi cưỡng chế: **[G]** `.agents/hooks/pre-tool-guard.ps1`, **[S
 - Owner không chuyên kỹ thuật: dùng lời vận hành xưởng và văn phòng; theo `i-have-adhd` (trạng thái trước, tối đa 5 bước, một hành động kế tiếp); `caveman` khi owner gọi.
 - Định dạng `i-have-adhd` không áp vào mã, commit, tài liệu kỹ thuật và brief cho subagent.
 - Mọi câu trả lời cuối tối đa 3200 ký tự, không khối log quá 45 dòng (trừ khi owner xin xem log), không mở đầu rào đón **[S]**.
-- Hỏi từng câu một, nêu giả thuyết và phần trăm tin cậy, có phương án và một đề xuất `(Recommended)` kèm lý do.
+- Owner chỉ duyệt sản phẩm cuối. Tự động tối đa: có phương án `(Recommended)` an toàn, dễ hoàn tác thì làm luôn và báo, không hỏi từng bước, không giao owner việc lắt nhắt agent làm được. Gom việc cần owner thành một danh sách ngắn khi nghiệm thu.
+- Khi buộc phải hỏi: từng câu một, nêu giả thuyết và phần trăm tin cậy, có phương án và một đề xuất `(Recommended)` kèm lý do.
 - Nhắc owner đổi model hoặc effort khi agent không tự đổi được: `Low` điều phối và chạy gate; `Medium` khảo sát và viết brief; `High` thiết kế, chốt hợp đồng, gỡ lỗi nhiều tầng.
 
 ## 9. Ngôn ngữ, phiên bản, CI
