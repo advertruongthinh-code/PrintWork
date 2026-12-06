@@ -431,6 +431,39 @@ try {
   Assert-That ($crossTakeover.checkpoint.revision -eq 9 -and $crossTakeover.checkpoint.previous_agent -eq 'gemini:rotated-account' -and $crossTakeover.checkpoint.agent -eq 'codex:takeover-2') 'Cross-agent Resume must transfer ownership from gemini to codex'
   Assert-That ($crossTakeover.checkpoint.verification[0].result -eq 'stale' -and ($crossTakeover.checkpoint.paths -join ',') -eq ($rotation.checkpoint.paths -join ',')) 'Cross-agent Resume must preserve scope and mark verification stale on drift'
 
+  # Issue #66: a session in a linked worktree keeps handoff state in the main checkout.
+  . (Join-Path $PSScriptRoot 'compute-fingerprints.ps1')
+  Assert-That ([IO.Path]::GetFullPath((Get-PrintWorkSharedRoot $fixture)).TrimEnd('\', '/') -eq [IO.Path]::GetFullPath($fixture).TrimEnd('\', '/')) 'A standalone checkout must keep its own handoff state'
+  $wtRepo = Join-Path ([IO.Path]::GetTempPath()) ('pw-wt-' + [guid]::NewGuid().ToString('N'))
+  try {
+    $null = & git init -q $wtRepo 2>&1
+    [IO.File]::WriteAllText((Join-Path $wtRepo 'notes.md'), "notes`n")
+    $null = & git -C $wtRepo add notes.md 2>&1
+    $null = & git -C $wtRepo -c user.name=t -c user.email=t@t commit -q -m init 2>&1
+    $linked = Join-Path $wtRepo '.claude/worktrees/a'
+    $null = & git -C $wtRepo worktree add -q -b wt-a $linked 2>&1
+    $mainFull = [IO.Path]::GetFullPath($wtRepo).TrimEnd('\', '/')
+    Assert-That (([IO.Path]::GetFullPath((Get-PrintWorkSharedRoot $linked))).TrimEnd('\', '/') -eq $mainFull) 'A linked worktree must use the main checkout for handoff state'
+    Assert-That (([IO.Path]::GetFullPath((Get-PrintWorkSharedRoot $wtRepo))).TrimEnd('\', '/') -eq $mainFull) 'The main checkout must keep its own handoff state'
+    $wtData = { param($agent) @{ agent = $agent; expected_revision = 0; recipient = ''; blocker = ''; approval = ''; reason = 'start'; state = 'working'
+        goal = 'Edit the shared file'; scope = 'One shared file only'; paths = @('notes.md'); done = 'Nothing done yet'; next = 'Edit notes.md now'
+        verification = @(@{ command = 'none'; result = 'not_run'; evidence = '' }) } }
+    $null = & $script Save -Task 'wt-a' -Root $linked -Data (& $wtData 'claude:wt-a')
+    Assert-That (Test-Path -LiteralPath (Join-Path $wtRepo '.dev/handoff/wt-a/checkpoint.json')) 'A checkpoint saved in a linked worktree must land in the main checkout'
+    $collided = $false
+    try { $null = & $script Save -Task 'wt-b' -Root $wtRepo -Data (& $wtData 'claude:wt-b') } catch { $collided = $_.Exception.Message -match 'Path collision' }
+    Assert-That $collided 'A working task in one worktree must block the same path from another checkout'
+    $listed = (& $script List -Root $wtRepo | ConvertFrom-Json).tasks | Where-Object { $_.task -eq 'wt-a' }
+    Assert-That ($null -ne $listed) 'The main checkout must list a task saved from a linked worktree'
+    $otherCheck = & $script Check -Task 'wt-a' -Root $wtRepo | ConvertFrom-Json
+    Assert-That ($otherCheck.status -eq 'other_worktree') "A task from another worktree must report other_worktree, got '$($otherCheck.status)'"
+    $null = & git -C $wtRepo worktree remove $linked 2>&1
+    $null = & $script Save -Task 'wt-b' -Root $wtRepo -Data (& $wtData 'claude:wt-b')
+    Assert-That (Test-Path -LiteralPath (Join-Path $wtRepo '.dev/handoff/wt-b/checkpoint.json')) 'A task from a removed worktree must not block the same path'
+  } finally {
+    if ((Split-Path -Leaf $wtRepo) -match '^pw-wt-[a-f0-9]{32}$') { Remove-Item -LiteralPath $wtRepo -Recurse -Force -ErrorAction SilentlyContinue }
+  }
+
   Write-Output 'PASS handoff lifecycle, quota thresholds, and recovery'
 } finally {
   if (Test-Path -LiteralPath $fixture) {

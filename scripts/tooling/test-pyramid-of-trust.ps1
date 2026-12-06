@@ -375,6 +375,20 @@ try {
   }
   Assert-Decision $r17b 'allow' 'Level 1 pre-tool-guard allows gh:42:doing:advertruongthinh-code'
 
+  # 17c. Issue #66: a session in a linked worktree finds its checkpoint in the main checkout.
+  $null = & git -C $l1Root init -q 2>&1
+  $null = & git -C $l1Root add docs server 2>&1
+  $null = & git -C $l1Root -c user.name=t -c user.email=t@t commit -q -m init 2>&1
+  $l1Linked = Join-Path $l1Root '.claude\worktrees\l1'
+  $null = & git -C $l1Root worktree add -q -b l1-wt $l1Linked 2>&1
+  $r17c = Invoke-HookJson $guard 'gemini' @{
+    toolCall      = @{ name = 'edit_file'; args = @{ Path = (Join-Path $l1Linked 'server\src\auth.rs') } }
+    cwd           = $l1Linked
+    testMcpSurvey = @{ localGraphify = $false; localSerena = $false; usedGraphify = $true; usedSerena = $true }
+    testLevel1Gate = @{ root = $l1Linked; agent = 'gemini:l1test' }
+  }
+  Assert-Decision $r17c 'allow' 'Level 1 pre-tool-guard in a linked worktree finds the checkpoint in the main checkout'
+
   # 18. Stop hook: unresolved/deferred QA findings must reference a real GitHub Issue (#<n>), not just Project #1
   $s18a = Invoke-HookJson $stopGate 'gemini' @{
     terminationReason = 'NO_TOOL_CALL'
@@ -922,6 +936,16 @@ try {
     session_id = 'cli-none'; transcript_path = (Join-Path $tmpDir 'missing.jsonl'); tool_name = 'Bash'; tool_input = @{ command = 'claude -p "hi"' }
   }
   Assert-Decision $r22NoTx 'block' '22i: Claude cross-agent CLI without a readable transcript must be blocked'
+  foreach ($geminiCmd in @('gemini -p "hi"', 'gemini.cmd --prompt "hi"', 'echo hi | gemini', 'npx -y @google/gemini-cli -p hi', '& "C:\Users\x\AppData\Roaming\npm\gemini.cmd" -p hi', 'npx --yes @google/gemini-cli -p hi', '$(gemini -p hi)', 'npm exec @google/gemini-cli -- -p hi', "'C:\Program Files\nodejs\gemini.cmd' -p hi")) {
+    $r22Gemini = Invoke-HookJson $guard 'claude' @{
+      session_id = 'cli-gemini'; transcript_path = (Join-Path $tmpDir 'missing.jsonl'); tool_name = 'Bash'; tool_input = @{ command = $geminiCmd }
+    }
+    Assert-Decision $r22Gemini 'block' "22m: Gemini CLI call '$geminiCmd' without owner approval must be blocked"
+  }
+  $r22GeminiInstall = Invoke-HookJson $guard 'claude' @{
+    session_id = 'cli-gemini'; tool_name = 'Bash'; tool_input = @{ command = 'npm install -g @google/gemini-cli' }
+  }
+  Assert-Decision $r22GeminiInstall '<missing>' '22n: Installing the Gemini CLI is not a cross-agent call'
 
   $r22Mixed = Invoke-HookJson $guard 'gemini' @{
     toolCall = @{ name = 'run_command'; args = @{ CommandLine = 'git commit -m "chore: mix"' } }
