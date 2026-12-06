@@ -720,7 +720,6 @@
   <data name="Settings_EndpointOffice" xml:space="preserve"><value>NAS văn phòng</value></data>
   <data name="Settings_EndpointWorkshop" xml:space="preserve"><value>NAS xưởng</value></data>
   <data name="Settings_EndpointRemote" xml:space="preserve"><value>Kết nối từ xa</value></data>
-  <data name="Login_Masthead" xml:space="preserve"><value>PrintWork</value></data>
   <data name="Err_network_zone_forbidden" xml:space="preserve"><value>Vai trò nhân viên in chỉ được phép truy cập qua tuyến mạng nội bộ xưởng (DS918+).</value></data>
   <data name="Err_network_zone_forbidden_login" xml:space="preserve"><value>Tài khoản nhân viên in chỉ được đăng nhập qua mạng nội bộ xưởng (DS918+). Vui lòng kiểm tra Wi-Fi/LAN xưởng và thử lại.</value></data>
   <data name="Err_network_zone_forbidden_waiting" xml:space="preserve"><value>Đang chờ mạng nội bộ xưởng (DS918+). Dữ liệu ngoại tuyến và hàng đợi hoàn tất vẫn được giữ an toàn.</value></data>
@@ -747,6 +746,7 @@
   <data name="DeliveryPicker_Unscheduled" xml:space="preserve"><value>Chưa đặt</value></data>
   <data name="Inspector_Coordination" xml:space="preserve"><value>Tra cứu &amp; Điều phối</value></data>
   <data name="Inspector_DeliveryBeforeReceived" xml:space="preserve"><value>Ngày giao dự kiến phải từ ngày nhận trở đi.</value></data>
+  <data name="Inspector_UnsavedBlocksSelection" xml:space="preserve"><value>Lệnh đang sửa chưa lưu. Hãy lưu hoặc bỏ thay đổi trước khi chọn lệnh khác.</value></data>
   <data name="Inspector_DimensionsExceedPrinter" xml:space="preserve"><value>Cạnh ngắn của tệp vượt quá khổ in tối đa của máy đã chọn.</value></data>
   <data name="Tab_Calendar" xml:space="preserve"><value>Lịch giao</value></data>
   <data name="Workshop_Title" xml:space="preserve"><value>Xưởng in</value></data>

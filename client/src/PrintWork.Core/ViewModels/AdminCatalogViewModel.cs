@@ -659,6 +659,26 @@ namespace PrintWork.Core.ViewModels
 
         public bool IsReloadedCatalogConflict(string error) => error == _loc.Get("Admin_CatalogConflict");
 
+        public PrinterRecord? TryGetEscalatedPrinterDelete(PrinterRecord previous)
+            => IsReloadedCatalogConflict(StatusMessage) &&
+               !string.Equals(previous.DeleteAction, "hard_deleted", StringComparison.Ordinal) &&
+               _catalogStore.FindPrinter(previous.Id) is { DeleteAction: "hard_deleted" } latest
+                ? latest
+                : null;
+
+        public SimpleCatalogRecord? TryGetEscalatedSimpleDelete(string kind, SimpleCatalogRecord previous)
+        {
+            if (!IsReloadedCatalogConflict(StatusMessage) ||
+                string.Equals(previous.DeleteAction, "hard_deleted", StringComparison.Ordinal))
+            {
+                return null;
+            }
+            SimpleCatalogRecord? latest = string.Equals(kind, "materials", StringComparison.Ordinal)
+                ? _catalogStore.FindMaterial(previous.Id)
+                : _catalogStore.FindPostProcess(previous.Id);
+            return latest is { DeleteAction: "hard_deleted" } ? latest : null;
+        }
+
         private async Task<long?> ReadCompatibilityBeforeMaterialWriteAsync(string kind, CancellationToken ct)
         {
             if (kind != "materials" || _loadedCompatPrinterId is not long printerId ||
@@ -785,6 +805,22 @@ namespace PrintWork.Core.ViewModels
             else
             {
                 _stagedSessionIds.Remove(sessionId);
+            }
+            SyncSessionStagedFlags();
+            NotifySessionStagingChanged();
+        }
+
+        public void SetStagedSessions(IEnumerable<long> activeSessionIds)
+        {
+            var next = new HashSet<long>(activeSessionIds);
+            if (_stagedSessionIds.SetEquals(next))
+            {
+                return;
+            }
+            _stagedSessionIds.Clear();
+            foreach (long id in next)
+            {
+                _stagedSessionIds.Add(id);
             }
             SyncSessionStagedFlags();
             NotifySessionStagingChanged();
@@ -1003,16 +1039,18 @@ namespace PrintWork.Core.ViewModels
             {
                 new("Status", LocalizationKeys.ColStatus, FilterColumnDataType.Text, s => s.StatusText),
                 new("Username", LocalizationKeys.LoginUsername, FilterColumnDataType.Text, s => s.Username),
-                new("DisplayName", LocalizationKeys.DetailPerformerDisplay, FilterColumnDataType.Text, s => s.DisplayName),
+                new("DisplayName", LocalizationKeys.AdminSessionDisplayName, FilterColumnDataType.Text, s => s.DisplayName),
                 new("Role", LocalizationKeys.AdminSessionRole, FilterColumnDataType.Text, s => s.RoleText),
                 new("DeviceId", LocalizationKeys.LoginDeviceId, FilterColumnDataType.Text, s => s.DeviceId),
-                new("CreatedAt", LocalizationKeys.ColReceivedDate, FilterColumnDataType.Date, s => s.CreatedAtMs),
-                new("ExpiresAt", LocalizationKeys.AdminSessionExpiresAt, FilterColumnDataType.Date, s => s.ExpiresAtMs),
+                new("CreatedAt", LocalizationKeys.AdminSessionCreatedAt, FilterColumnDataType.Date, s => s.CreatedAtMs, displaySelector: s => s.CreatedAtText),
+                new("ExpiresAt", LocalizationKeys.AdminSessionExpiresAt, FilterColumnDataType.Date, s => s.ExpiresAtMs, displaySelector: s => s.ExpiresAtText),
                 new("RevokedInfo", LocalizationKeys.ColRevokedInfo, FilterColumnDataType.Text, s => s.RevokedInfoText),
+                new("CreatedNetworkZone", LocalizationKeys.ColCreatedNetworkZone, FilterColumnDataType.Text, s => s.CreatedNetworkZoneLabel),
+                new("LastNetworkZone", LocalizationKeys.ColLastActivityNetworkZone, FilterColumnDataType.Text, s => s.LastNetworkZoneLabel),
             };
             return new TableFilterEngine<SessionDisplayItem>(
                 descriptors,
-                s => new[] { s.Username, s.DisplayName, s.RoleText, s.DeviceId },
+                s => new[] { s.Username, s.DisplayName, s.RoleText, s.DeviceId, s.CreatedNetworkZoneLabel, s.LastNetworkZoneLabel },
                 quickStatusMatcher: null,
                 clock: clock);
         }

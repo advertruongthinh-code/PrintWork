@@ -121,6 +121,10 @@ namespace PrintWork.Desktop.Views
             _vm.SetActiveWorkspaceTab(nextIdx);
             OrdersTabView.Visibility = nextIdx is 0 or 1 ? Visibility.Visible : Visibility.Collapsed;
             OrdersTabView.SetCalendarMode(nextIdx == 1);
+            if (nextIdx == 1 && _vm.HasMoreOrders)
+            {
+                _ = _vm.EnsureAllOrderPagesLoadedAsync();
+            }
         }
 
         private void OnOrdersCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e) => ScheduleCalendarSync();

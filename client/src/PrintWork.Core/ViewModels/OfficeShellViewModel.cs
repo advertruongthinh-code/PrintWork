@@ -134,6 +134,9 @@ namespace PrintWork.Core.ViewModels
 
         public event EventHandler<string>? UrgentAlertArrived;
         public event EventHandler? MonthlyReportDataUpdated;
+        /// <summary>Raised around in-place SSE row merges so the grid can keep its multi-selection.</summary>
+        public event EventHandler? OrdersMergeStarting;
+        public event EventHandler? OrdersMerged;
 
         public IReadOnlyCollection<long> ConflictAlertOrderIds => _conflictAlertOrderIds;
 
@@ -965,7 +968,35 @@ namespace PrintWork.Core.ViewModels
         }
 
         public Task LoadOrdersAsync(bool resetCursor, CancellationToken ct = default)
-            => LoadOrderPageAsync(BuildOrderFilterQuery(resetCursor ? null : _nextCursor), resetCursor, ct);
+            => LoadOrdersInternalAsync(resetCursor, ct);
+
+        private async Task LoadOrdersInternalAsync(bool resetCursor, CancellationToken ct)
+        {
+            await LoadOrderPageAsync(BuildOrderFilterQuery(resetCursor ? null : _nextCursor), resetCursor, ct);
+            if (resetCursor && string.Equals(_headerTitleKey, LocalizationKeys.TabCalendar, StringComparison.Ordinal) && HasMoreOrders)
+            {
+                await EnsureAllOrderPagesLoadedAsync(ct);
+            }
+        }
+
+        public async Task EnsureAllOrderPagesLoadedAsync(CancellationToken ct = default)
+        {
+            var seenCursors = new HashSet<string>(StringComparer.Ordinal);
+            while (!string.IsNullOrWhiteSpace(_nextCursor) && !ct.IsCancellationRequested)
+            {
+                string cursor = _nextCursor!;
+                if (!seenCursors.Add(cursor))
+                {
+                    break;
+                }
+                int beforeCount = Orders.Count;
+                await LoadOrderPageAsync(BuildOrderFilterQuery(cursor), resetCursor: false, ct);
+                if (string.Equals(_nextCursor, cursor, StringComparison.Ordinal) || Orders.Count == beforeCount && !HasMoreOrders)
+                {
+                    break;
+                }
+            }
+        }
 
         private async Task LoadOrderPageAsync(OrderListQuery query, bool resetCursor, CancellationToken ct, bool applyFilters = false)
         {
@@ -990,8 +1021,13 @@ namespace PrintWork.Core.ViewModels
                 }
 
                 IReadOnlyDictionary<long, string> ppNames = BuildPostProcessNameMap();
+                var existingIds = resetCursor ? null : new HashSet<long>(Orders.Select(o => o.Id));
                 foreach (OrderListItemResponse item in page.Items)
                 {
+                    if (existingIds is not null && !existingIds.Add(item.Id))
+                    {
+                        continue;
+                    }
                     Orders.Add(new OrderRowItem(
                         item,
                         _loc,
@@ -1029,7 +1065,12 @@ namespace PrintWork.Core.ViewModels
 
         public bool BeginCreateOrder()
         {
-            if (HasUnsavedInspectorChanges || IsBusy || string.Equals(_currentActor.RoleCode, "operator", StringComparison.Ordinal))
+            if (HasUnsavedInspectorChanges)
+            {
+                NotifyUnsavedInspectorBlocksSelection();
+                return false;
+            }
+            if (IsBusy || string.Equals(_currentActor.RoleCode, "operator", StringComparison.Ordinal))
             {
                 return false;
             }
@@ -1084,8 +1125,16 @@ namespace PrintWork.Core.ViewModels
             }
         }
 
+        public void NotifyUnsavedInspectorBlocksSelection()
+            => StatusMessage = _loc.Get(LocalizationKeys.InspectorUnsavedBlocksSelection);
+
         public async Task SelectOrderAsync(OrderRowItem? row, CancellationToken ct = default)
         {
+            if (HasUnsavedInspectorChanges && row?.Id != Detail.OrderId)
+            {
+                NotifyUnsavedInspectorBlocksSelection();
+                return;
+            }
             if (Detail.IsBatchEdit || HasUnsavedInspectorChanges || (Detail.IsCreating && row is null))
             {
                 return;
@@ -1741,7 +1790,7 @@ namespace PrintWork.Core.ViewModels
                 MetadataRows = new[]
                 {
                     new KeyValuePair<string, string>(_loc.Get(LocalizationKeys.ExportMetaExportedBy), _currentActor.DisplayName),
-                    new KeyValuePair<string, string>(_loc.Get(LocalizationKeys.ExportMetaExportedAt), vnNow.ToString("dd/MM/yyyy HH:mm", CultureInfo.InvariantCulture)),
+                    new KeyValuePair<string, string>(_loc.Get(LocalizationKeys.ExportMetaExportedAt), vnNow.ToString("dd/MM/yyyy hh:mm tt", CultureInfo.InvariantCulture)),
                     new KeyValuePair<string, string>(_loc.Get(LocalizationKeys.ExportMetaSourceTable), _loc.Get(LocalizationKeys.TabOrders)),
                     new KeyValuePair<string, string>(_loc.Get(LocalizationKeys.ExportMetaServerFilters), serverSummary),
                     new KeyValuePair<string, string>(_loc.Get(LocalizationKeys.ExportMetaClientFilters), clientSummary),
@@ -1875,7 +1924,7 @@ namespace PrintWork.Core.ViewModels
                 MetadataRows = new[]
                 {
                     new KeyValuePair<string, string>(_loc.Get(LocalizationKeys.ExportMetaExportedBy), _currentActor.DisplayName),
-                    new KeyValuePair<string, string>(_loc.Get(LocalizationKeys.ExportMetaExportedAt), vnNow.ToString("dd/MM/yyyy HH:mm", CultureInfo.InvariantCulture)),
+                    new KeyValuePair<string, string>(_loc.Get(LocalizationKeys.ExportMetaExportedAt), vnNow.ToString("dd/MM/yyyy hh:mm tt", CultureInfo.InvariantCulture)),
                     new KeyValuePair<string, string>(_loc.Get(LocalizationKeys.ExportMetaSourceTable), _loc.Get(LocalizationKeys.TabReports)),
                     new KeyValuePair<string, string>(_loc.Get(LocalizationKeys.ExportMetaServerFilters), $"year_month={ReportYearMonth}"),
                     new KeyValuePair<string, string>(_loc.Get(LocalizationKeys.ExportMetaClientFilters), clientSummary),
@@ -2014,58 +2063,75 @@ namespace PrintWork.Core.ViewModels
             }
 
             var incomingIds = new HashSet<long>(page.Items.Select(i => i.Id));
-            for (int i = Orders.Count - 1; i >= 0; i--)
-            {
-                if (!incomingIds.Contains(Orders[i].Id))
-                {
-                    Orders.RemoveAt(i);
-                }
-            }
-
             IReadOnlyDictionary<long, string> ppNames = BuildPostProcessNameMap();
-            for (int targetIdx = 0; targetIdx < page.Items.Count; targetIdx++)
+            OrdersMergeStarting?.Invoke(this, EventArgs.Empty);
+            try
             {
-                OrderListItemResponse item = page.Items[targetIdx];
-                bool isAlert = _conflictAlertOrderIds.Contains(item.Id);
-                var updatedRow = new OrderRowItem(item, _loc, isAlertHighlighted: isAlert, postProcessNames: ppNames)
+                for (int i = Orders.Count - 1; i >= 0; i--)
                 {
-                    IsStaged = _stagedSelections.ContainsKey(item.Id),
-                };
-
-                int currentIdx = -1;
-                for (int j = 0; j < Orders.Count; j++)
-                {
-                    if (Orders[j].Id == item.Id)
+                    if (!incomingIds.Contains(Orders[i].Id))
                     {
-                        currentIdx = j;
-                        break;
+                        Orders.RemoveAt(i);
                     }
                 }
 
-                if (currentIdx >= 0)
+                for (int targetIdx = 0; targetIdx < page.Items.Count; targetIdx++)
                 {
-                    Orders[currentIdx] = updatedRow;
-                    if (currentIdx != targetIdx)
+                    OrderListItemResponse item = page.Items[targetIdx];
+                    bool isAlert = _conflictAlertOrderIds.Contains(item.Id);
+                    int existingIdx = -1;
+                    for (int j = 0; j < Orders.Count; j++)
                     {
-                        Orders.Move(currentIdx, targetIdx);
+                        if (Orders[j].Id == item.Id)
+                        {
+                            existingIdx = j;
+                            break;
+                        }
+                    }
+                    if (existingIdx >= 0 && Orders[existingIdx].IsUnchangedBy(item, isAlert))
+                    {
+                        // Keep the same row instance so DataGrid multi-selection survives SSE refreshes.
+                        if (existingIdx != targetIdx)
+                        {
+                            Orders.Move(existingIdx, targetIdx);
+                        }
+                        continue;
+                    }
+
+                    var updatedRow = new OrderRowItem(item, _loc, isAlertHighlighted: isAlert, postProcessNames: ppNames)
+                    {
+                        IsStaged = _stagedSelections.ContainsKey(item.Id),
+                    };
+
+                    if (existingIdx >= 0)
+                    {
+                        Orders[existingIdx] = updatedRow;
+                        if (existingIdx != targetIdx)
+                        {
+                            Orders.Move(existingIdx, targetIdx);
+                        }
+                    }
+                    else
+                    {
+                        Orders.Insert(Math.Min(targetIdx, Orders.Count), updatedRow);
                     }
                 }
-                else
+
+                _nextCursor = page.NextCursor;
+                HasPendingRemoteUpdates = false;
+                OnPropertyChanged(nameof(HasMoreOrders));
+                NotifyOrderKpis();
+                NotifyHiddenAlertState();
+                NotifyStagingChanged();
+
+                if (selectedId.HasValue)
                 {
-                    Orders.Insert(Math.Min(targetIdx, Orders.Count), updatedRow);
+                    SelectedOrder = Orders.FirstOrDefault(o => o.Id == selectedId.Value);
                 }
             }
-
-            _nextCursor = page.NextCursor;
-            HasPendingRemoteUpdates = false;
-            OnPropertyChanged(nameof(HasMoreOrders));
-            NotifyOrderKpis();
-            NotifyHiddenAlertState();
-            NotifyStagingChanged();
-
-            if (selectedId.HasValue)
+            finally
             {
-                SelectedOrder = Orders.FirstOrDefault(o => o.Id == selectedId.Value);
+                OrdersMerged?.Invoke(this, EventArgs.Empty);
             }
         }
 
@@ -2119,6 +2185,7 @@ namespace PrintWork.Core.ViewModels
         {
             if (HasUnsavedInspectorChanges && (selectedRows.Count != 1 || selectedRows.First().Id != Detail.OrderId))
             {
+                NotifyUnsavedInspectorBlocksSelection();
                 return false;
             }
 
@@ -2317,7 +2384,7 @@ namespace PrintWork.Core.ViewModels
                 MetadataRows = new[]
                 {
                     new KeyValuePair<string, string>(_loc.Get(LocalizationKeys.ExportMetaExportedBy), _currentActor.DisplayName),
-                    new KeyValuePair<string, string>(_loc.Get(LocalizationKeys.ExportMetaExportedAt), vnNow.ToString("dd/MM/yyyy HH:mm", CultureInfo.InvariantCulture)),
+                    new KeyValuePair<string, string>(_loc.Get(LocalizationKeys.ExportMetaExportedAt), vnNow.ToString("dd/MM/yyyy hh:mm tt", CultureInfo.InvariantCulture)),
                     new KeyValuePair<string, string>(_loc.Get(LocalizationKeys.ExportMetaSourceTable), _loc.Get(LocalizationKeys.TabOrders)),
                     new KeyValuePair<string, string>(_loc.Get(LocalizationKeys.ExportMetaServerFilters), BuildServerFilterSummary()),
                     new KeyValuePair<string, string>(_loc.Get(LocalizationKeys.ExportMetaClientFilters), "-"),

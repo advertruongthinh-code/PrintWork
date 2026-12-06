@@ -36,7 +36,7 @@ namespace PrintWork.Desktop
             {
                 var store = new LocalConfigStore(tempRoot);
                 using var handler = new SmokeHttpHandler();
-                using var api = new ApiClient(store, "1.0.0-rc.1", handler);
+                using var api = new ApiClient(store, "0.8.0", handler);
                 using var events = new SseEventListener(store, api, handler);
                 var thumbByteCache = new ThumbnailByteCacheService(store);
                 using var thumbScheduler = new ThumbnailFetchScheduler(new ApiClientThumbnailTransport(api), thumbByteCache);
@@ -52,7 +52,7 @@ namespace PrintWork.Desktop
                     "{\"catalog_version\":1,\"endpoints\":[{\"id\":\"office\",\"label\":\"LAN V\u0103n ph\u00F2ng\"," +
                     "\"origin\":\"https://nas.local:8443\",\"expected_dns_name\":\"nas.local\"," +
                     "\"expected_deployment_id\":\"" + FixtureDeploymentId + "\",\"pins\":[]}]}");
-                using var loginApi = new ApiClient(store, "1.0.0-rc.1", handler, routes);
+                using var loginApi = new ApiClient(store, "0.8.0", handler, routes);
                 var loginVm = new LoginViewModel(loginApi, store, new UpdateService(loginApi, store), loc, requireTrustedRoutes: true)
                 {
                     Username = "dieuphoi01",
@@ -155,6 +155,10 @@ namespace PrintWork.Desktop
 
                 ThemeManager.ApplyTheme(ThemeMode.Light);
                 WaitWithPump(officeVm.CrossStats.LoadAsync());
+                if (handler.OrderStatisticsRequests == 0)
+                {
+                    throw new InvalidOperationException("Smoke did not query /api/order-statistics.");
+                }
                 adminSubTabs.SelectedItem = adminSubTabs.Items.OfType<TabItem>().Single(tab => tab.Name == "CrossStatsTab");
                 PumpUi();
                 SaveWindowPng(officeWin, Path.Combine(outDir, "office-admin-crossstats-light.png"));
@@ -162,6 +166,22 @@ namespace PrintWork.Desktop
                 ThemeManager.ApplyTheme(ThemeMode.Dark);
                 PumpUi();
                 SaveWindowPng(officeWin, Path.Combine(outDir, "office-admin-crossstats-dark.png"));
+
+                ThemeManager.ApplyTheme(ThemeMode.Light);
+                adminSubTabs.SelectedItem = adminSubTabs.Items.OfType<TabItem>().Single(tab => tab.Name == "PrintersTab");
+                PumpUi();
+                if (FindVisualChildByName<InlineConfirmBar>(officeWin, "DeleteConfirmation") is { } printerConfirm)
+                {
+                    printerConfirm.Message = "Taimes C8 3.2m" + Environment.NewLine + loc.Get("Admin_DeleteArchiveConfirm");
+                    printerConfirm.Visibility = Visibility.Visible;
+                    PumpUi();
+                    SaveWindowPng(officeWin, Path.Combine(outDir, "admin-printers-confirm-light.png"));
+                    ThemeManager.ApplyTheme(ThemeMode.Dark);
+                    PumpUi();
+                    SaveWindowPng(officeWin, Path.Combine(outDir, "admin-printers-confirm-dark.png"));
+                    printerConfirm.Visibility = Visibility.Collapsed;
+                    ThemeManager.ApplyTheme(ThemeMode.Light);
+                }
 
                 ThemeManager.ApplyTheme(ThemeMode.Light);
                 adminSubTabs.SelectedItem = adminSubTabs.Items.OfType<TabItem>().Single(tab => tab.Name == "SystemSessionsTab");
@@ -213,12 +233,15 @@ namespace PrintWork.Desktop
                 }
 
                 officeVm.IsDropzoneOpen = false;
-                officeVm.IsDetailOpen = false;
-                officeVm.NewOrderRow.Open();
-                officeVm.NewOrderRow.CustomerName = "C\u00F4ng ty Minh H\u00F2a";
-                officeVm.NewOrderRow.SelectedPrinterId = 1;
-                officeVm.NewOrderRow.SelectedMaterialId = 10;
-                officeVm.NewOrderRow.PerformerInput = "Th\u1EE3 in 01 (tho01)";
+                if (!officeVm.BeginCreateOrder())
+                {
+                    throw new InvalidOperationException("Smoke could not enter + Tao nhap create-draft mode.");
+                }
+                officeVm.Detail.CustomerName = "C\u00F4ng ty Minh H\u00F2a";
+                officeVm.Detail.SelectedPrinterId = 1;
+                officeVm.Detail.SelectedMaterialId = 10;
+                officeVm.Detail.PerformerUsername = "tho01";
+                officeVm.Detail.PerformerDisplayName = "Th\u1EE3 in 01";
                 officeVm.ClientQuickSearchText = "Tr\u01B0\u1EDDng Th\u1ECBnh";
                 PumpUi();
                 SaveWindowPng(officeWin, Path.Combine(outDir, "office-orders-filtered-newrecord-dark.png"));
@@ -226,13 +249,16 @@ namespace PrintWork.Desktop
                 ThemeManager.ApplyTheme(ThemeMode.Light);
                 PumpUi();
                 SaveWindowPng(officeWin, Path.Combine(outDir, "office-orders-filtered-newrecord-light.png"));
-                officeVm.NewOrderRow.CancelAndCollapse();
+                officeVm.DiscardInspectorChanges();
                 officeVm.ClientQuickSearchText = string.Empty;
-                officeVm.IsDetailOpen = true;
+                if (officeVm.Orders.Count > 0)
+                {
+                    WaitWithPump(officeVm.SelectOrderAsync(officeVm.Orders[0]));
+                }
                 officeWin.Close();
 
                 using (var coordHandler = new SmokeHttpHandler(isCoordinator: true))
-                using (var coordApi = new ApiClient(store, "1.0.0-rc.1", coordHandler))
+                using (var coordApi = new ApiClient(store, "0.8.0", coordHandler))
                 using (var coordEvents = new SseEventListener(store, coordApi, coordHandler))
                 {
                     var actorCoord = new ActorInfo { Username = "dieuphoi01", DisplayName = "Tr\u1EA7n Th\u1ECB \u0110i\u1EC1u Ph\u1ED1i", RoleCode = "coordinator" };
@@ -533,6 +559,7 @@ namespace PrintWork.Desktop
             }
 
             public int ForbiddenAdminCount { get; private set; }
+            public int OrderStatisticsRequests { get; private set; }
 
             private static byte[] BuildSampleJpeg()
             {
@@ -581,9 +608,18 @@ namespace PrintWork.Desktop
                 string json;
                 if (path == "/api/order-statistics")
                 {
-                    path = "/api/orders";
+                    if (query.IndexOf("from=", StringComparison.Ordinal) < 0 ||
+                        query.IndexOf("through=", StringComparison.Ordinal) < 0)
+                    {
+                        return Task.FromResult(new HttpResponseMessage(HttpStatusCode.BadRequest)
+                        {
+                            Content = new StringContent("{\"error_code\":\"validation_failed\"}", Encoding.UTF8, "application/json"),
+                        });
+                    }
+                    OrderStatisticsRequests++;
+                    json = "{\"items\":[" + Order102Json + "," + Order105Json + "],\"next_cursor\":null}";
                 }
-                if (path == "/api/orders" && query.IndexOf("status=done", StringComparison.Ordinal) >= 0)
+                else if (path == "/api/orders" && query.IndexOf("status=done", StringComparison.Ordinal) >= 0)
                 {
                     json = "{\"items\":[" + Order102Json + "," + Order105Json + "],\"next_cursor\":null}";
                 }
@@ -592,7 +628,7 @@ namespace PrintWork.Desktop
                     json = path switch
                     {
                         "/api/health" => "{\"deployment_id\":\"" + FixtureDeploymentId + "\"}",
-                        "/api/version" => "{\"latest_version\":\"1.0.0\",\"min_supported_version\":\"1.0.0-rc.1\",\"filename\":\"PrintWork-Setup-1.0.0-x64.exe\",\"download_url\":\"/api/updates/PrintWork-Setup-1.0.0-x64.exe\",\"sha256\":\"" + new string('a', 64) + "\",\"signature\":\"SIG\",\"release_notes\":\"Demo\"}",
+                        "/api/version" => "{\"latest_version\":\"0.8.0\",\"min_supported_version\":\"0.8.0\",\"filename\":\"PrintWork-Portable-0.8.0-x64.zip\",\"download_url\":\"/api/updates/PrintWork-Portable-0.8.0-x64.zip\",\"sha256\":\"" + new string('a', 64) + "\",\"signature\":\"SIG\",\"release_notes\":\"Demo\"}",
                         "/api/dropzone/files" => "{\"items\":[{\"rel_path\":\"Taimes/banner_tet_2026.tif\",\"size_bytes\":52428800,\"modified_at\":1795300000000,\"state\":\"ready\",\"attached_order_code\":null,\"thumb_key\":\"dz_smoke_01\"},{\"rel_path\":\"Wit/standee_khai_truong.tif\",\"size_bytes\":18874368,\"modified_at\":1795290000000,\"state\":\"stale_gt_7d\",\"attached_order_code\":null,\"thumb_key\":\"dz_smoke_02\"},{\"rel_path\":\"ThietKe01/deleted_by_designer.tif\",\"size_bytes\":0,\"modified_at\":0,\"state\":\"missing\",\"attached_order_code\":null}]}",
                         "/api/catalogs/printers" => "{\"items\":[{\"id\":1,\"code\":\"TAIMES\",\"name\":\"Taimes C8 3.2m\",\"max_width_mm\":3200,\"active\":true,\"sort_order\":1},{\"id\":2,\"code\":\"WIT\",\"name\":\"WitColor 1.6m\",\"max_width_mm\":1600,\"active\":true,\"sort_order\":2}]}",
                         "/api/catalogs/materials" => "{\"items\":[{\"id\":10,\"name\":\"Hiflex 3.2m\",\"active\":true,\"sort_order\":1},{\"id\":11,\"name\":\"Decal PP\",\"active\":true,\"sort_order\":2}]}",

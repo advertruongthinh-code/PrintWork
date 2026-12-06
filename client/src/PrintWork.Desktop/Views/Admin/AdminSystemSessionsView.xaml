@@ -97,24 +97,11 @@
                   Margin="0"
                   ItemsSource="{Binding Sessions}"
                   IsReadOnly="True"
-                  SelectionMode="Single">
+                  SelectionMode="Extended"
+                  SelectionUnit="FullRow"
+                  controls:ExplorerSelectionBehavior.IsEnabled="True"
+                  SelectionChanged="OnSessionsSelectionChanged">
             <DataGrid.Columns>
-                <DataGridTemplateColumn views:ColumnLayout.Key="Select"
-                                        Width="36"
-                                        CanUserResize="False"
-                                        CanUserReorder="False"
-                                        CanUserSort="False">
-                    <DataGridTemplateColumn.CellTemplate>
-                        <DataTemplate>
-                            <CheckBox IsChecked="{Binding IsStaged, Mode=OneWay}"
-                                      IsEnabled="{Binding IsActive}"
-                                      VerticalAlignment="Center"
-                                      HorizontalAlignment="Center"
-                                      AutomationProperties.Name="{Binding Username}"
-                                      Click="OnSessionStageCheckBoxClick" />
-                        </DataTemplate>
-                    </DataGridTemplateColumn.CellTemplate>
-                </DataGridTemplateColumn>
                 <DataGridTemplateColumn views:ColumnLayout.Key="Status"
                                         Header="{res:Loc Key=Col_Status}"
                                         SortMemberPath="StatusText"
@@ -147,11 +134,13 @@
                 <DataGridTextColumn views:ColumnLayout.Key="CreatedAt"
                                     Header="{res:Loc Key=Admin_SessionCreatedAt}"
                                     Binding="{Binding CreatedAtText}"
-                                    Width="136" />
+                                    SortMemberPath="CreatedAtMs"
+                                    Width="168" />
                 <DataGridTextColumn views:ColumnLayout.Key="ExpiresAt"
                                     Header="{res:Loc Key=Admin_SessionExpiresAt}"
                                     Binding="{Binding ExpiresAtText}"
-                                    Width="128" />
+                                    SortMemberPath="ExpiresAtMs"
+                                    Width="168" />
                 <DataGridTextColumn views:ColumnLayout.Key="RevokedInfo"
                                     Header="{res:Loc Key=Col_RevokedInfo}"
                                     Binding="{Binding RevokedInfoText}"
@@ -159,11 +148,11 @@
                 <DataGridTextColumn views:ColumnLayout.Key="CreatedNetworkZone"
                                     Header="{res:Loc Key=Col_CreatedNetworkZone}"
                                     Binding="{Binding CreatedNetworkZoneLabel}"
-                                    Width="128" />
+                                    Width="150" />
                 <DataGridTextColumn views:ColumnLayout.Key="LastNetworkZone"
                                     Header="{res:Loc Key=Col_LastActivityNetworkZone}"
                                     Binding="{Binding LastNetworkZoneLabel}"
-                                    Width="172" />
+                                    Width="200" />
                 <DataGridTemplateColumn views:ColumnLayout.Key="Action"
                                         Width="112">
                     <DataGridTemplateColumn.CellTemplate>

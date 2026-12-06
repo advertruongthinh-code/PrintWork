@@ -50,7 +50,8 @@ namespace PrintWork.Desktop.Views.Tabs
         internal void BindCalendar(DeliveryCalendarViewModel calendar)
         {
             CalendarTabView.BindViewModel(calendar,
-                order => !HasUnsavedInspectorChanges || _vm?.Detail.OrderId == order.Id);
+                order => !HasUnsavedInspectorChanges || _vm?.Detail.OrderId == order.Id,
+                onSelectionBlocked: () => _vm?.NotifyUnsavedInspectorBlocksSelection());
             CalendarTabView.MoveToolbarTo(CalendarSubbarHost);
         }
 
@@ -59,6 +60,23 @@ namespace PrintWork.Desktop.Views.Tabs
         internal void SetCalendarMode(bool showCalendar)
         {
             _showCalendar = showCalendar;
+            if (showCalendar && _vm is not null)
+            {
+                // Leave BatchEdit cleanly when moving to Delivery Calendar, where multi-row batching is hidden.
+                _vm.ClearStagedSelections();
+                if (OfficeOrdersGrid.SelectedItems.Count > 1)
+                {
+                    _suppressSelectionChanged = true;
+                    try
+                    {
+                        OfficeOrdersGrid.SelectedItem = _vm.SelectedOrder;
+                    }
+                    finally
+                    {
+                        _suppressSelectionChanged = false;
+                    }
+                }
+            }
             Visibility ordersVisibility = showCalendar ? Visibility.Collapsed : Visibility.Visible;
             Visibility calendarVisibility = showCalendar ? Visibility.Visible : Visibility.Collapsed;
             OrdersToolbar.Visibility = ordersVisibility;
@@ -179,6 +197,8 @@ namespace PrintWork.Desktop.Views.Tabs
             _isHooked = true;
             _vm.PropertyChanged += OnVmPropertyChanged;
             _vm.Detail.PropertyChanged += OnDetailPropertyChanged;
+            _vm.OrdersMergeStarting += OnOrdersMergeStarting;
+            _vm.OrdersMerged += OnOrdersMerged;
             ApplyPanelVisibility();
             ApplyTablePresentation();
             SyncFrozenCountPills();
@@ -212,6 +232,8 @@ namespace PrintWork.Desktop.Views.Tabs
             {
                 _vm.PropertyChanged -= OnVmPropertyChanged;
                 _vm.Detail.PropertyChanged -= OnDetailPropertyChanged;
+                _vm.OrdersMergeStarting -= OnOrdersMergeStarting;
+                _vm.OrdersMerged -= OnOrdersMerged;
             }
             OrderThumbPreview.Clear();
             if (_filterController is not null)
@@ -593,6 +615,37 @@ namespace PrintWork.Desktop.Views.Tabs
             if (_vm is not null)
             {
                 await _vm.RefreshPendingUpdatesAsync();
+            }
+        }
+
+        private HashSet<long>? _mergeSelectedIds;
+
+        private void OnOrdersMergeStarting(object? sender, EventArgs e)
+        {
+            _mergeSelectedIds = new HashSet<long>(OfficeOrdersGrid.SelectedItems.OfType<OrderRowItem>().Select(r => r.Id));
+            _suppressSelectionChanged = true;
+        }
+
+        private void OnOrdersMerged(object? sender, EventArgs e)
+        {
+            try
+            {
+                if (_mergeSelectedIds is { Count: > 1 } ids)
+                {
+                    OfficeOrdersGrid.SelectedItems.Clear();
+                    foreach (OrderRowItem row in _vm?.Orders ?? Enumerable.Empty<OrderRowItem>())
+                    {
+                        if (ids.Contains(row.Id))
+                        {
+                            OfficeOrdersGrid.SelectedItems.Add(row);
+                        }
+                    }
+                }
+            }
+            finally
+            {
+                _mergeSelectedIds = null;
+                _suppressSelectionChanged = false;
             }
         }
 

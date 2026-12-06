@@ -640,6 +640,7 @@ namespace PrintWork.Desktop.Views
             "admin.printers" => key is "Code" or "Name",
             "admin.materials" or "admin.postprocesses" => key == "Name",
             "admin.crossstats" => key is "Printer" or "Material",
+            "admin.order-statistics" => key is "Code" or "Printer" or "Material",
             _ => false,
         };
 

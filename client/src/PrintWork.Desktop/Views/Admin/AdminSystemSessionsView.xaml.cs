@@ -18,6 +18,7 @@ namespace PrintWork.Desktop.Views.Admin
         private IDisposable? _columnPersistence;
         private bool _isHooked;
         private bool _isDisposed;
+        private bool _syncingSelection;
 
         public AdminSystemSessionsView()
         {
@@ -123,6 +124,7 @@ namespace PrintWork.Desktop.Views.Admin
                 _vm.SessionsFilterEngine.HasActiveFilters,
                 hiddenAlertCount: 0,
                 hiddenCreatedOrderCode: null);
+            SyncGridSelectionFromVm();
         }
 
         private void OnStripChipRemoveRequested(object? sender, FilterChipSummary chip)
@@ -186,6 +188,7 @@ namespace PrintWork.Desktop.Views.Admin
                  e.PropertyName == nameof(AdminCatalogViewModel.HasStagedSessions)))
             {
                 UpdateBatchRevokeButtonText(_vm);
+                SyncGridSelectionFromVm();
             }
         }
 
@@ -196,11 +199,53 @@ namespace PrintWork.Desktop.Views.Admin
                 vm.StagedSessionCount);
         }
 
-        private void OnSessionStageCheckBoxClick(object sender, RoutedEventArgs e)
+        private void OnSessionsSelectionChanged(object sender, SelectionChangedEventArgs e)
         {
-            if (_vm is not null && (sender as FrameworkElement)?.DataContext is SessionDisplayItem session)
+            if (_syncingSelection || _vm is null || !ReferenceEquals(e.OriginalSource, SessionsGrid))
             {
-                _vm.ToggleStageSession(session.Id);
+                return;
+            }
+            _syncingSelection = true;
+            try
+            {
+                _vm.SetStagedSessions(SessionsGrid.SelectedItems.OfType<SessionDisplayItem>()
+                    .Where(s => s.IsActive)
+                    .Select(s => s.Id));
+            }
+            finally
+            {
+                _syncingSelection = false;
+            }
+        }
+
+        private void SyncGridSelectionFromVm()
+        {
+            if (_syncingSelection || _vm is null)
+            {
+                return;
+            }
+            _syncingSelection = true;
+            try
+            {
+                var desired = _vm.StagedSessionIds;
+                for (int i = SessionsGrid.SelectedItems.Count - 1; i >= 0; i--)
+                {
+                    if (SessionsGrid.SelectedItems[i] is SessionDisplayItem row && !desired.Contains(row.Id))
+                    {
+                        SessionsGrid.SelectedItems.Remove(row);
+                    }
+                }
+                foreach (SessionDisplayItem row in SessionsGrid.Items.OfType<SessionDisplayItem>())
+                {
+                    if (desired.Contains(row.Id) && !SessionsGrid.SelectedItems.Contains(row))
+                    {
+                        SessionsGrid.SelectedItems.Add(row);
+                    }
+                }
+            }
+            finally
+            {
+                _syncingSelection = false;
             }
         }
 

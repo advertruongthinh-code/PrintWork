@@ -27,6 +27,7 @@ namespace PrintWork.Desktop.Views
             ServerRouteCombo.AddHandler(TextBoxBase.TextChangedEvent, new TextChangedEventHandler(OnServerRouteTextChanged));
             DataContext = vm;
             _vm.PropertyChanged += OnViewModelPropertyChanged;
+            VersionText.Text = $"v{vm.ClientVersion}";
             SyncServerRouteCombo();
 
             bool autoSupported = ThemePolicy.IsAutoThemeSupported(Environment.OSVersion.Version);

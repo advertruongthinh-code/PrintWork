@@ -186,6 +186,59 @@ namespace InteractiveAudit
             {
                 win.Close();
             }
+
+            RunOrderStatisticsProtectedColumnsAudit(tempDirectory, assert);
+        }
+
+        private static void RunOrderStatisticsProtectedColumnsAudit(string tempDirectory, Action<bool, string> assert)
+        {
+            var store = new LocalConfigStore(tempDirectory);
+            var grid = new AuditGrid { AutoGenerateColumns = false };
+            var codeCol = new DataGridTextColumn { Header = "Code", Width = 120 };
+            var customerCol = new DataGridTextColumn { Header = "Customer", Width = 140 };
+            var printerCol = new DataGridTextColumn { Header = "Printer", Width = 120 };
+            var materialCol = new DataGridTextColumn { Header = "Material", Width = 120 };
+            ColumnLayout.SetKey(codeCol, "Code");
+            ColumnLayout.SetKey(customerCol, "Customer");
+            ColumnLayout.SetKey(printerCol, "Printer");
+            ColumnLayout.SetKey(materialCol, "Material");
+            grid.Columns.Add(codeCol);
+            grid.Columns.Add(customerCol);
+            grid.Columns.Add(printerCol);
+            grid.Columns.Add(materialCol);
+
+            var anchor = new Button { Content = "StatsColumns" };
+            var panel = new DockPanel();
+            DockPanel.SetDock(anchor, Dock.Top);
+            panel.Children.Add(anchor);
+            panel.Children.Add(grid);
+
+            using IDisposable persistence = DataGridColumnPersistence.Attach(grid, "admin.order-statistics", store);
+            var win = new Window { Content = panel, Width = 540, Height = 220, ShowInTaskbar = false, Left = -32000 };
+            try
+            {
+                win.Show();
+                PumpDispatcher(50);
+                DataGridColumnPersistence.OpenColumnPicker(grid, anchor);
+                PumpDispatcher(50);
+                ContextMenu? menu = anchor.ContextMenu;
+                MenuItem? codeItem = menu?.Items.OfType<MenuItem>().FirstOrDefault(m => string.Equals(m.Header?.ToString(), "Code", StringComparison.Ordinal));
+                MenuItem? printerItem = menu?.Items.OfType<MenuItem>().FirstOrDefault(m => string.Equals(m.Header?.ToString(), "Printer", StringComparison.Ordinal));
+                MenuItem? materialItem = menu?.Items.OfType<MenuItem>().FirstOrDefault(m => string.Equals(m.Header?.ToString(), "Material", StringComparison.Ordinal));
+                MenuItem? customerItem = menu?.Items.OfType<MenuItem>().FirstOrDefault(m => string.Equals(m.Header?.ToString(), "Customer", StringComparison.Ordinal));
+                assert(codeItem is not null && !codeItem.IsEnabled, "admin.order-statistics protects Code column in column picker");
+                assert(printerItem is not null && !printerItem.IsEnabled, "admin.order-statistics protects Printer column in column picker");
+                assert(materialItem is not null && !materialItem.IsEnabled, "admin.order-statistics protects Material column in column picker");
+                assert(customerItem is not null && customerItem.IsEnabled, "admin.order-statistics allows toggling Customer column");
+                if (menu is not null)
+                {
+                    menu.IsOpen = false;
+                }
+            }
+            finally
+            {
+                win.Close();
+            }
         }
 
         private static void RunFrozenQuickAddClipAudit(Action<bool, string> assert)

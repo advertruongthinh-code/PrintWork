@@ -556,7 +556,16 @@ namespace PrintWork.Desktop.Views.Admin
             DeleteConfirmation.IsEnabled = false;
             try
             {
-                await _vm.DeleteCatalogItemAsync("printers", item.Id, item.ReadToken, item.DeleteAction);
+                bool deleted = await _vm.DeleteCatalogItemAsync("printers", item.Id, item.ReadToken, item.DeleteAction);
+                if (!deleted && _vm.TryGetEscalatedPrinterDelete(item) is PrinterRecord escalated)
+                {
+                    _pendingDeletePrinter = escalated;
+                    DeleteConfirmation.Message = DeleteMessage(escalated.Name, escalated.DeleteAction);
+                    DeleteConfirmation.Visibility = Visibility.Visible;
+                    DeleteConfirmation.IsEnabled = true;
+                    DeleteConfirmation.FocusPrimaryInput();
+                    return;
+                }
                 OnDeleteCancelled(this, EventArgs.Empty);
             }
             finally
@@ -659,6 +668,16 @@ namespace PrintWork.Desktop.Views.Admin
             try
             {
                 bool saved = await _vm.DeleteCatalogItemAsync("materials", item.Id, item.ReadToken, item.DeleteAction);
+                if (!saved && _vm.TryGetEscalatedSimpleDelete("materials", item) is SimpleCatalogRecord escalated)
+                {
+                    _pendingDeleteMaterial = escalated;
+                    MaterialDeleteConfirmation.Message = DeleteMessage(escalated.Name, escalated.DeleteAction);
+                    MaterialDeleteConfirmation.Visibility = Visibility.Visible;
+                    MaterialDeleteConfirmation.IsEnabled = true;
+                    MaterialDeleteConfirmation.FocusPrimaryInput();
+                    CompatibilitySaveError.Visibility = Visibility.Collapsed;
+                    return;
+                }
                 CompatibilitySaveError.Text = _vm.StatusMessage;
                 CompatibilitySaveError.Visibility = saved ? Visibility.Collapsed : Visibility.Visible;
                 OnMaterialDeleteCancelled(this, EventArgs.Empty);
