@@ -66,7 +66,7 @@ Ký hiệu nơi cưỡng chế: **[G]** `.agents/hooks/pre-tool-guard.ps1`, **[S
 
 - Chạy `pwsh -File scripts/tooling/verify.ps1`, đạt `exit 0`. Commit và push cần dấu verify khớp nội dung, phạm vi theo mức của cả nhánh: Nhẹ cần Repo; Vừa thêm Server khi chạm `server/`, `crates/` và thêm Client cùng UI smoke trên Windows khi chạm `client/`; Nặng hoặc không xác định được cần đầy đủ **[G] [S]**. Không sửa test để né lỗi.
 - Việc Vừa và Nặng: agent tự gọi review độc lập sau lần sửa cuối (`code-reviewer`, `test-engineer`, `security-auditor`; hết quota thì skill review); vùng auth, update, deploy-backup gọi thêm `security-auditor`. Đây là rule agent tự giữ, hook không chặn. Sửa rule, hook, tệp nối hook không cần review. Reviewer kết bằng `PrintWork-Review: pass` hoặc `findings`.
-- Sửa UI Desktop hoặc Deployer: đọc `SKILL.md` của `impeccable` hoặc `ui-ux-pro-max` bằng công cụ đọc tệp, có dấu UI smoke mới, mở xem ảnh PNG mới sau lần sửa cuối và đối chiếu 1:1 với mockup **[S]**.
+- Sửa UI Desktop hoặc Deployer: đọc `SKILL.md` của `impeccable` bằng công cụ đọc tệp, có dấu UI smoke mới, mở xem ảnh PNG mới sau lần sửa cuối và đối chiếu 1:1 với mockup **[S]**.
 - Tooling (`.agents/`, `.codex/`, `.claude/`, `scripts/tooling/`) và mã sản phẩm (`client/`, `server/`, `crates/`) commit riêng; chạy `git add` rồi `git commit` thành hai lệnh **[G]**.
 - `verify.ps1` còn kiểm **[V]**: ba tệp cấu hình hook cùng gọi đủ script; `installer/*.ps1` chạy được trên PowerShell 2.0; SQL migration và `pre-push` dùng LF; không đưa lên repo `docs/STATE.md`, `docs/decisions/`, `docs/reports/`, `docs/operations/`.
 - Đổi hợp đồng thì cập nhật `domain.md`, `docs/designs/*` cùng lúc. Thay đổi UI hoặc luồng nghiệp vụ kèm bằng chứng chạy thật (test, ảnh).
