@@ -1,6 +1,6 @@
 # Rule của các hook
 
-Mỗi lời chặn của hook có một dòng ở đây: hook chặn gì và làm thế nào cho đúng. Cột "Đoạn chặn" là phần đầu nguyên văn của thông báo. `verify.ps1` báo lỗi khi `pre-tool-guard.ps1` hoặc `stop-quality-gate.ps1` có lời chặn viết sẵn chưa được ghi, hoặc khi hook bàn giao có lời nhắc chưa được ghi.
+Mỗi lời chặn của hook có một dòng ở đây: hook chặn gì và làm thế nào cho đúng. Cột "Đoạn chặn" là phần đầu nguyên văn của thông báo. `verify.ps1` báo lỗi khi `pre-tool-guard.ps1` hoặc `stop-quality-gate.ps1` có lời chặn viết sẵn chưa được ghi, khi hook bàn giao có lời nhắc chưa được ghi, khi lời chặn mở đầu bằng biến (`$reasons +=`, `Block-Stop`, `Write-GuardDecision ... 'deny'`; chỉ miễn `$rule.Reason` và `$reason` đã ghép từ chuỗi viết sẵn), hoặc khi hook bàn giao chặn bằng thông báo khác lời nhắc checkpoint.
 
 Nơi đăng ký hook: `.claude/settings.json`, `.codex/hooks.json`, `.agents/hooks.json`, `.githooks/pre-push`.
 
@@ -68,11 +68,12 @@ Bảng bậc ở `scripts/tooling/model-routing.json`, thiết kế ở `docs/de
 | `Blocked model routing: spawn arguments could` | Tham số gọi không đọc được | Gửi tham số dạng đối tượng |
 | `Blocked Codex model '` | Codex dùng `astra` | Dùng model trong bảng |
 | `Blocked model '` | Gemini 4 Carbon | Dùng model trong bảng |
-| `Blocked review/verification swarm worker` | Brief review thiếu `/ponytail-review` | Thêm vào brief |
+| `Blocked review/verification swarm worker '` | Brief review thiếu `/ponytail-review` | Thêm vào brief |
+| `Blocked review subagent '` | Subagent review thiếu `/ponytail-review` trong prompt | Thêm vào brief |
 | `Blocked Fable escalation without owner approv` | Lên Fable (sinh agent, công cụ MCP có tham số `model` Fable như đổi model phiên hoặc tạo việc hẹn giờ, `Workflow` có chuỗi trong nháy đúng bằng tên model Fable trong script hoặc trong `args`, `Skill` có `model` Fable trong frontmatter) khi tin gần nhất không phải của owner, thiếu dòng riêng `duyệt Fable`, hoặc lời duyệt đó đã dùng một lần | Nêu vai trò và model trong chat, hỏi owner, sinh lại sau khi owner trả lời bằng dòng đó |
-| `Blocked edit on a session transcript: transcr` | Agent ghi vào tệp lịch sử phiên, nơi ghi lời owner gõ; lệnh shell vừa nhắc đường dẫn tệp đó vừa có lệnh ghi (bỏ qua chuỗi trong nháy đơn không chứa đường dẫn tệp đó) hoặc `>`/`>>` trỏ vào tệp đó cũng bị chặn. Đây là rào an toàn, chưa kín: đường dẫn trong biến, `cd` rồi ghi đường dẫn tương đối, tên 8.3, ghi bằng node/python vẫn lọt (#78) | Chỉ đọc; tách thao tác ghi sang lệnh khác nếu bị chặn nhầm |
+| `Blocked edit on a session transcript: transcr` | Agent ghi vào tệp lịch sử phiên, nơi ghi lời owner gõ; lệnh shell vừa nhắc đường dẫn tệp đó vừa có lệnh ghi (bỏ qua chuỗi trong nháy đơn không chứa đường dẫn tệp đó) hoặc `>`/`>>` trỏ vào tệp đó cũng bị chặn. Đây là lớp chặn phụ, chưa kín (đường dẫn trong biến, tên 8.3, node/python vẫn lọt) | Chỉ đọc; tách thao tác ghi sang lệnh khác nếu bị chặn nhầm |
 
-Subagent review thiếu `/ponytail-review` trong prompt cũng bị chặn (`Blocked review subagent`).
+"Tin gần nhất" của `duyệt Fable` và `duyệt gọi CLI` là tin có `origin` gần nhất trên chuỗi `parentUuid` đi ngược từ dòng chứa `tool_use_id` của lệnh gọi hiện tại (#78). Dòng ghi thêm vào cuối tệp lịch sử không nằm trên chuỗi đó, bản sao trùng `uuid` của dòng thật bị bỏ qua. Dòng cha phải nằm trước dòng con trong tệp. Ranh giới nén ngữ cảnh nối tiếp qua `logicalParentUuid`. Dòng trên chuỗi không đọc được, quá 10 giây chưa dò xong, hoặc tệp lịch sử quá 1 GB, thì coi như chưa duyệt. Thiếu `tool_use_id` hoặc đứt chuỗi thì coi như chưa duyệt; subagent có lịch sử riêng nên không dùng được lời duyệt của phiên chính. Giới hạn còn lại: sửa đè một dòng giữa tệp vẫn lọt.
 
 ## PreToolUse: tạo issue
 

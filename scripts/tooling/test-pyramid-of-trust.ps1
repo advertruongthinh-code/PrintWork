@@ -1033,9 +1033,14 @@ try {
   )
   foreach ($case in $cliCases) {
     $tx = Join-Path $tmpDir "cli-approval-$($case.Id).jsonl"
-    [IO.File]::WriteAllLines($tx, [string[]]$case.Lines, [Text.UTF8Encoding]::new($false))
+    # Chain the lines by parentUuid and end with the assistant entry holding this call, as Claude Code writes them (#78).
+    $parent = $null
+    $chained = foreach ($line in $case.Lines) { $e = $line | ConvertFrom-Json -AsHashtable; $e.uuid = [guid]::NewGuid().ToString(); $e.parentUuid = $parent; $parent = $e.uuid; $e | ConvertTo-Json -Compress -Depth 6 }
+    $callId = 'toolu_' + [guid]::NewGuid().ToString('N')
+    $chained = @($chained) + (@{ type = 'assistant'; uuid = [guid]::NewGuid().ToString(); parentUuid = $parent; message = @{ role = 'assistant'; content = @(@{ type = 'tool_use'; id = $callId; name = 'Bash' }) } } | ConvertTo-Json -Compress -Depth 6)
+    [IO.File]::WriteAllLines($tx, [string[]]$chained, [Text.UTF8Encoding]::new($false))
     $resp = Invoke-HookJson $guard 'claude' @{
-      session_id = "cli-$($case.Id)"; transcript_path = $tx; tool_name = 'Bash'; tool_input = @{ command = 'codex exec "check 40"' }
+      session_id = "cli-$($case.Id)"; transcript_path = $tx; tool_use_id = $callId; tool_name = 'Bash'; tool_input = @{ command = 'codex exec "check 40"' }
     }
     Assert-Decision $resp $case.Want "$($case.Id): Claude cross-agent CLI $($case.Label)"
   }

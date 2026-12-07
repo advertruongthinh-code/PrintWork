@@ -65,36 +65,78 @@ function Get-JsonProp([object]$obj, [string]$name) {
   return $null
 }
 
-# The owner's message, if the newest message with an origin is one the owner typed. A message from
-# another session or a notification after it ends the approval. Any read error counts as none.
+# The owner's message, if the nearest message with an origin above this tool call is one the owner typed.
+# It walks the parentUuid chain up from the entry holding this call's tool_use_id, so a line appended to the
+# end of the transcript is never on it. A message from another session or a notification ends the approval.
+# The first line with a given uuid or tool_use id wins and a parent must sit on an earlier line than its child,
+# so an appended copy cannot replace or stand in for a real ancestor, even one whose own line failed to parse.
+# Any read or parse error, a missing tool_use_id, a broken chain or running out of time counts as none.
+# shortcut: a line rewritten in the middle of the transcript still passes; needs a signed transcript to close.
 function Get-LastOwnerMessage([object]$payloadObj) {
   $path = [string](Get-JsonProp $payloadObj 'transcript_path')
-  if ([string]::IsNullOrWhiteSpace($path) -or -not (Test-Path -LiteralPath $path -PathType Leaf)) { return $null }
-  $last = $null
-  $lastId = ''
+  $callId = [string](Get-JsonProp $payloadObj 'tool_use_id')
+  if ([string]::IsNullOrWhiteSpace($path) -or [string]::IsNullOrWhiteSpace($callId) -or -not (Test-Path -LiteralPath $path -PathType Leaf)) { return $null }
+  # A hook past its timeout does not block, so the walk has its own budget and running out counts as no approval.
+  $clock = [Diagnostics.Stopwatch]::StartNew()
+  $budget = [TimeSpan]::FromSeconds(10)
   try {
-    foreach ($line in [IO.File]::ReadLines($path)) {
-      if ($line.IndexOf('"origin"', [StringComparison]::Ordinal) -lt 0) { continue }
-      $lastId = ''
-      try { $entry = $line | ConvertFrom-Json -Depth 64 } catch { continue }
-      $type = [string](Get-JsonProp $entry 'type')
-      if ($type -eq 'user' -and $null -ne (Get-JsonProp $entry 'origin')) {
-        if ([string](Get-JsonProp (Get-JsonProp $entry 'origin') 'kind') -ne 'human') { $last = $null; continue }
-        $lastId = [string](Get-JsonProp $entry 'uuid')
+    # shortcut: a transcript over 1 GB is not read (counts as no approval), keeps memory bounded; raise it if sessions grow that large.
+    if ((Get-Item -LiteralPath $path).Length -gt 1GB) { return $null }
+    # Stream the file under the clock and keep only lines that carry a uuid: a line without one cannot be on the chain.
+    # Lines are indexed by the uuids they mention without parsing them all; a line is parsed only when the walk reaches it,
+    # and its parsed uuid must match, so a line that only quotes a uuid is rejected there.
+    $lines = @{}
+    $byUuid = @{}
+    $startIdx = -1
+    $uuidRx = [regex]'"uuid":"([0-9A-Fa-f-]{8,64})"'
+    $i = -1
+    foreach ($text in [IO.File]::ReadLines($path)) {
+      $i++
+      if (($i % 2000) -eq 0 -and $clock.Elapsed -gt $budget) { return $null }
+      if ($text.IndexOf('"uuid":"', [StringComparison]::Ordinal) -lt 0) { continue }
+      $lines[$i] = $text
+      $n = 0
+      foreach ($m in $uuidRx.Matches($text)) {
+        # One huge line can hold millions of matches, so the clock is checked inside the line too.
+        if ((++$n % 2000) -eq 0 -and $clock.Elapsed -gt $budget) { return $null }
+        if (-not $byUuid.ContainsKey($m.Groups[1].Value)) { $byUuid[$m.Groups[1].Value] = $i }
+      }
+      if ($startIdx -lt 0 -and $text.IndexOf($callId, [StringComparison]::Ordinal) -ge 0) {
+        $entry = $text | ConvertFrom-Json -Depth 64
         $content = Get-JsonProp (Get-JsonProp $entry 'message') 'content'
-        if ($content -is [string]) { $last = $content }
-        else { $last = (@($content) | Where-Object { [string](Get-JsonProp $_ 'type') -eq 'text' } | ForEach-Object { [string]$_.text }) -join "`n" }
-      } elseif ($type -eq 'attachment') {
-        $att = Get-JsonProp $entry 'attachment'
-        $origin = Get-JsonProp $att 'origin'
-        if ($null -eq $origin) { continue }
-        $lastId = [string](Get-JsonProp $entry 'uuid')
-        $last = if ([string](Get-JsonProp $origin 'kind') -eq 'human' -and [string](Get-JsonProp $att 'type') -eq 'queued_command') { [string](Get-JsonProp $att 'prompt') } else { $null }
+        if ([string](Get-JsonProp $entry 'type') -eq 'assistant' -and @($content | Where-Object { [string](Get-JsonProp $_ 'type') -eq 'tool_use' -and [string](Get-JsonProp $_ 'id') -eq $callId }).Count) { $startIdx = $i }
       }
     }
+    $idx = $startIdx
+    while ($idx -ge 0) {
+      if ($clock.Elapsed -gt $budget) { return $null }
+      $entry = $lines[$idx] | ConvertFrom-Json -Depth 64
+      $uuid = [string](Get-JsonProp $entry 'uuid')
+      if (-not $uuid -or $byUuid[$uuid] -ne $idx) { return $null }
+      $type = [string](Get-JsonProp $entry 'type')
+      if ($type -eq 'user' -and $null -ne (Get-JsonProp $entry 'origin')) {
+        if ([string](Get-JsonProp (Get-JsonProp $entry 'origin') 'kind') -ne 'human') { return $null }
+        $content = Get-JsonProp (Get-JsonProp $entry 'message') 'content'
+        $text = if ($content -is [string]) { $content } else { (@($content) | Where-Object { [string](Get-JsonProp $_ 'type') -eq 'text' } | ForEach-Object { [string]$_.text }) -join "`n" }
+        return [pscustomobject]@{ Text = $text; Id = $uuid }
+      }
+      if ($type -eq 'attachment') {
+        $att = Get-JsonProp $entry 'attachment'
+        $origin = Get-JsonProp $att 'origin'
+        if ($null -ne $origin) {
+          if ([string](Get-JsonProp $origin 'kind') -eq 'human' -and [string](Get-JsonProp $att 'type') -eq 'queued_command') { return [pscustomobject]@{ Text = [string](Get-JsonProp $att 'prompt'); Id = $uuid } }
+          return $null
+        }
+      }
+      # A compaction boundary has no parentUuid; logicalParentUuid links it to the conversation before it.
+      $parent = [string](Get-JsonProp $entry 'parentUuid')
+      if (-not $parent) { $parent = [string](Get-JsonProp $entry 'logicalParentUuid') }
+      # A parent is always written before its child; one found on a later line was appended, so the chain breaks there.
+      $next = if ($parent -and $byUuid.ContainsKey($parent)) { $byUuid[$parent] } else { -1 }
+      $idx = if ($next -lt $idx) { $next } else { -1 }
+    }
   } catch { return $null }
-  if ($null -eq $last) { return $null }
-  return [pscustomobject]@{ Text = $last; Id = $lastId }
+  return $null
 }
 
 # The owner approves in their own words; a quoted line of a reply-with-quote is the agent's text, not theirs.
@@ -922,8 +964,11 @@ if ($isSpawn) {
     }
 
     if ($missingTag) {
-      $label = if ($toolName -eq 'swarm') { 'review/verification swarm worker' } else { 'review subagent' }
-      Write-GuardDecision $effProvider 'deny' "Blocked $label '$role': prompt must require '/ponytail-review' (read ponytail-review/SKILL.md) per owner policy."
+      # Each refusal starts with literal text so verify.ps1 can find its rule in docs/hooks.md.
+      if ($toolName -eq 'swarm') {
+        Write-GuardDecision $effProvider 'deny' "Blocked review/verification swarm worker '$role': prompt must require '/ponytail-review' (read ponytail-review/SKILL.md) per owner policy."
+      }
+      Write-GuardDecision $effProvider 'deny' "Blocked review subagent '$role': prompt must require '/ponytail-review' (read ponytail-review/SKILL.md) per owner policy."
     }
   }
 
