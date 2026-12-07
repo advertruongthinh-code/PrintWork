@@ -638,30 +638,49 @@ if ($toolName -in @('', 'Bash', 'PowerShell', 'run_command', 'exec_command', 'sh
         $gitWriteMatches = @(Get-SafeRegexMatches $candidateCmd "$($gp.Prefix)(commit|push)\b" $effProvider)
         foreach ($gm in $gitWriteMatches) {
           $verifyOk = $false
+          $needsServer = Test-Path -LiteralPath (Join-Path $root "Cargo.toml")
+          $needsClient = Test-Path -LiteralPath (Join-Path $root "client\PrintWork.sln")
+          $changeTier = 'heavy'
           $gitRoot = if ($payload.PSObject.Properties['testVerifyFresh'] -and ($null -ne $payload.testVerifyFresh)) {
             $root
           } else {
             Resolve-GitTargetRoot $candidateCmd $gm $root $payloadCwd $gitStart $gp.Val
           }
           if (-not [string]::IsNullOrWhiteSpace($gitRoot)) {
-            $needsServer = Test-Path -LiteralPath (Join-Path $gitRoot "Cargo.toml")
-            $needsClient = Test-Path -LiteralPath (Join-Path $gitRoot "client\PrintWork.sln")
-
-            if ($payload.PSObject.Properties['testVerifyFresh'] -and ($null -ne $payload.testVerifyFresh)) {
-              $fpOk = [bool]$payload.testVerifyFresh
-              $scopes = if ($payload.PSObject.Properties['testScopes']) { @($payload.testScopes | ForEach-Object { [string]$_ }) } else { @('All') }
-              $skipUi = if ($payload.PSObject.Properties['testSkipUiSmoke']) { [bool]$payload.testSkipUiSmoke } else { $false }
-              $scopeOk = ($scopes -contains 'All') -or (
-                ($scopes -contains 'Repo') -and
-                ((-not $needsClient) -or ($scopes -contains 'Client')) -and
-                ((-not $needsServer) -or ($scopes -contains 'Server'))
-              )
-              $uiOk = (-not $isLocalWin) -or (-not $skipUi)
-              $verifyOk = $fpOk -and $scopeOk -and $uiOk
+            $useVerifyCache = (-not ($payload.PSObject.Properties['testVerifyFresh'] -and ($null -ne $payload.testVerifyFresh))) -and (-not $payload.PSObject.Properties['testChangedFiles'])
+            $stampCacheKey = $gitRoot.ToLowerInvariant()
+            if ($useVerifyCache -and $verifyCache.ContainsKey($stampCacheKey)) {
+              $cached = $verifyCache[$stampCacheKey]
+              $verifyOk = $cached.Ok
+              $changeTier = $cached.Tier
+              $needsServer = $cached.Server
+              $needsClient = $cached.Client
             } else {
-              $stampCacheKey = $gitRoot.ToLowerInvariant()
-              if ($verifyCache.ContainsKey($stampCacheKey)) {
-                $verifyOk = $verifyCache[$stampCacheKey]
+              $needsServer = Test-Path -LiteralPath (Join-Path $gitRoot "Cargo.toml")
+              $needsClient = Test-Path -LiteralPath (Join-Path $gitRoot "client\PrintWork.sln")
+              # ADR #83: required verify scopes follow the change tier of the whole branch; unknown means heavy (full verify).
+              $changedFiles = if ($payload.PSObject.Properties['testChangedFiles']) {
+                if ($null -eq $payload.testChangedFiles) { $null } else { [string[]]@($payload.testChangedFiles) }
+              } elseif ((-not $payload.PSObject.Properties['testVerifyFresh']) -and (Get-Command Get-PrintWorkBranchChangedFiles -ErrorAction SilentlyContinue)) {
+                Get-PrintWorkBranchChangedFiles $gitRoot
+              } else { $null }
+              $changeTier = if (Get-Command Get-PrintWorkChangeTier -ErrorAction SilentlyContinue) { Get-PrintWorkChangeTier $changedFiles } else { 'heavy' }
+              if ($changeTier -ne 'heavy') {
+                $needsServer = $needsServer -and (@($changedFiles | Where-Object { $_ -match '^(server|crates)/' }).Count -gt 0)
+                $needsClient = $needsClient -and (@($changedFiles | Where-Object { $_ -match '^client/' }).Count -gt 0)
+              }
+
+              if ($payload.PSObject.Properties['testVerifyFresh'] -and ($null -ne $payload.testVerifyFresh)) {
+                $fpOk = [bool]$payload.testVerifyFresh
+                $scopes = if ($payload.PSObject.Properties['testScopes']) { @($payload.testScopes | ForEach-Object { [string]$_ }) } else { @('All') }
+                $skipUi = if ($payload.PSObject.Properties['testSkipUiSmoke']) { [bool]$payload.testSkipUiSmoke } else { $false }
+                $scopeOk = ($scopes -contains 'All') -or (
+                  ($scopes -contains 'Repo') -and
+                  ((-not $needsClient) -or ($scopes -contains 'Client')) -and
+                  ((-not $needsServer) -or ($scopes -contains 'Server'))
+                )
+                $uiOk = (-not $isLocalWin) -or (-not $needsClient) -or (-not $skipUi)
+                $verifyOk = $fpOk -and $scopeOk -and $uiOk
               } else {
                 $stampFile = Join-Path $gitRoot ".dev\runs\latest\verify-stamp.json"
                 if ((Get-Command Get-PrintWorkVerifyFingerprint -ErrorAction SilentlyContinue) -and (Test-Path -LiteralPath $stampFile -PathType Leaf)) {
@@ -675,7 +694,7 @@ if ($toolName -in @('', 'Bash', 'PowerShell', 'run_command', 'exec_command', 'sh
                       ((-not $needsClient) -or ($scopes -contains 'Client')) -and
                       ((-not $needsServer) -or ($scopes -contains 'Server'))
                     )
-                    $uiOk = (-not $isLocalWin) -or (-not $skipUi)
+                    $uiOk = (-not $isLocalWin) -or (-not $needsClient) -or (-not $skipUi)
                     if (([string]$stampObj.status -eq 'PASS') -and
                         ([string]$stampObj.verifyFingerprint -eq $expectedFp) -and
                         $scopeOk -and $uiOk) {
@@ -685,13 +704,15 @@ if ($toolName -in @('', 'Bash', 'PowerShell', 'run_command', 'exec_command', 'sh
                     $verifyOk = $false
                   }
                 }
-                $verifyCache[$stampCacheKey] = $verifyOk
+                if ($useVerifyCache) {
+                  $verifyCache[$stampCacheKey] = @{ Ok = $verifyOk; Tier = $changeTier; Server = $needsServer; Client = $needsClient }
+                }
               }
             }
           }
 
           if (-not $verifyOk) {
-            Write-GuardDecision $effProvider 'deny' "Blocked git commit/push: .dev/runs/latest/verify-stamp.json is missing, stale, or incomplete (requires full Repo+Server+Client + UI smoke pass). Run 'pwsh -File scripts/tooling/verify.ps1' first."
+            Write-GuardDecision $effProvider 'deny' "Blocked git commit/push: .dev/runs/latest/verify-stamp.json is missing, stale, or incomplete for this $changeTier change (requires Repo$(if ($needsServer) { '+Server' })$(if ($needsClient) { '+Client + UI smoke' }) pass). Run 'pwsh -File scripts/tooling/verify.ps1' first (light changes: '-Scope Repo')."
           }
         }
       }
@@ -822,7 +843,10 @@ if ($isSpawn) {
 
   $askOwner = ''
   foreach ($spec in $specs) {
-    $role = (Get-SpawnField $spec @('TypeName', 'subagent_type', 'agent_type', 'name')).ToLowerInvariant() -replace '^[^:]+:', ''
+    # swarm names its worker only through name; other fields must not pick a lower tier.
+    $role = if ($toolName -eq 'swarm') { (Get-SpawnField $spec @('name')).ToLowerInvariant() } else {
+      (Get-SpawnField $spec @('TypeName', 'subagent_type', 'agent_type', 'name')).ToLowerInvariant() -replace '^[^:]+:', ''
+    }
     if (-not $role -and $effProvider -eq 'claude' -and -not $codexSpawn) { $role = 'general-purpose' }
     $model = (Get-SpawnField $spec @('Model', 'model')).ToLowerInvariant()
     $brief = Get-SpawnField $spec @('Prompt', 'prompt', 'message', 'brief', 'task', 'instructions', 'description')
@@ -836,6 +860,8 @@ if ($isSpawn) {
     if ($effective -match 'carbon') {
       Write-GuardDecision $effProvider 'deny' "Blocked model '$effective': Gemini 4 Carbon is disallowed by owner policy."
     }
+    # swarm action=model without a worker name changes the coordinator itself; the main session model is guidance only.
+    if ($swAction -eq 'model' -and $role -in @('', 'coordinator')) { continue }
     if ($codexSpawn -and $role -in @('implementer', 'coder', 'printwork-author', 'cavecrew-builder')) {
       Write-GuardDecision $effProvider 'deny' "Blocked model routing: use agent_type='worker' instead of implementation role '$role'."
     }
@@ -1289,7 +1315,6 @@ if ($editTargets.Count -gt 0 -or $isCodeRead -or $isCodeGrep) {
   $usedSerena = $isSerenaEdit
   $graphifyErrored = $false
   $serenaErrored = $false
-  $sessionProductEdits = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
   $priorCodeReads = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
 
   if (-not (Get-Command Read-PrintWorkNormalizedTranscript -ErrorAction SilentlyContinue)) {
@@ -1345,20 +1370,9 @@ if ($editTargets.Count -gt 0 -or $isCodeRead -or $isCodeGrep) {
         if ($srv -eq 'graphify') { $pendingGraphify = $true }
         if ($srv -eq 'serena') {
           $pendingSerena = $true
-          $sTool = if ($tcArgs.PSObject.Properties['ToolName']) { Unquote-ArgString $tcArgs.ToolName } else { "" }
-          if ($sTool -in @('replace_content', 'replace_in_files', 'replace_symbol_body', 'insert_after_symbol', 'insert_before_symbol', 'rename_symbol', 'safe_delete_symbol') -and $tcArgs.PSObject.Properties['Arguments']) {
-            $sArgObj = Parse-JsonIfString $tcArgs.Arguments
-            if ($null -ne $sArgObj -and $sArgObj.PSObject.Properties['relative_path']) {
-              $er = Normalize-RepoRelPath ([string]$sArgObj.relative_path) $root
-              if ($er -match '^(server/(src|tests|migrations)|crates/|client/(src|tests)/)') {
-                [void]$sessionProductEdits.Add($er)
-              }
-            }
-          }
         }
       } elseif ($tcName -match '^mcp__(.+?)__(.+)$') {
         $normSrv = Normalize-McpServerName $Matches[1]
-        $sTool = $Matches[2]
         if ($normSrv -eq 'graphify') {
           $lastMcpServerCalled = 'graphify'
           $entryHadMcp = $true
@@ -1367,16 +1381,6 @@ if ($editTargets.Count -gt 0 -or $isCodeRead -or $isCodeGrep) {
           $lastMcpServerCalled = 'serena'
           $entryHadMcp = $true
           $pendingSerena = $true
-          if ($sTool -in @('replace_content', 'replace_in_files', 'replace_symbol_body', 'insert_after_symbol', 'insert_before_symbol', 'rename_symbol', 'safe_delete_symbol') -and $null -ne $tcArgs) {
-            foreach ($sp in @('relative_path', 'RelativePath', 'path')) {
-              if ($tcArgs.PSObject.Properties[$sp]) {
-                $er = Normalize-RepoRelPath ([string]$tcArgs.$sp) $root
-                if ($er -match '^(server/(src|tests|migrations)|crates/|client/(src|tests)/)') {
-                  [void]$sessionProductEdits.Add($er)
-                }
-              }
-            }
-          }
         }
       } elseif ($tcName -in @('list_resources', 'read_resource') -and $null -ne $tcArgs -and $tcArgs.PSObject.Properties['ServerName']) {
         $srv = Normalize-McpServerName $tcArgs.ServerName
@@ -1408,23 +1412,6 @@ if ($editTargets.Count -gt 0 -or $isCodeRead -or $isCodeGrep) {
               }
               break
             }
-          }
-        }
-      } elseif ($tcName -in @('edit_file', 'write_file', 'Edit', 'Write', 'MultiEdit') -and $null -ne $tcArgs) {
-        foreach ($ep in @('Path', 'TargetFile', 'file_path', 'path')) {
-          if ($tcArgs.PSObject.Properties[$ep]) {
-            $er = Normalize-RepoRelPath ([string]$tcArgs.$ep) $root
-            if ($er -match '^(server/(src|tests|migrations)|crates/|client/(src|tests)/)') {
-              [void]$sessionProductEdits.Add($er)
-            }
-          }
-        }
-      } elseif ($tcName -in @('apply_patch', 'ApplyPatch') -and $null -ne $tcArgs) {
-        $recordedCwd = if ($effProvider -eq 'codex' -and $rec.PSObject.Properties['WorkingDirectory']) { $rec.WorkingDirectory } else { '' }
-        foreach ($path in (Get-PatchPaths $tcArgs)) {
-          $er = Normalize-RepoRelPath $path $root $recordedCwd
-          if ($er -match '^(server/(src|tests|migrations)|crates/|client/(src|tests)/)') {
-            [void]$sessionProductEdits.Add($er)
           }
         }
       }
@@ -1582,20 +1569,16 @@ if ($editTargets.Count -gt 0 -or $isCodeRead -or $isCodeGrep) {
   $requiredCpTargets = New-Object 'System.Collections.Generic.List[string]'
   foreach ($et in $editTargets) {
     $relNorm = Normalize-RepoRelPath $et $checkRoot
-    $isProd = $relNorm -match '^(server/(src|tests|migrations)|crates/|client/(src|tests)/)'
-    if ($isProd) {
-      [void]$sessionProductEdits.Add($relNorm)
-    }
+    # ADR #83: heavy-tier files (sensitive zones, VERSION, Cargo, hook wiring) need the Level 1 checkpoint.
     $zone = Get-PrintWorkSensitiveZone $relNorm
+    if (-not $zone -and (Get-PrintWorkChangeTier @($relNorm)) -eq 'heavy') { $zone = 'heavy-tier' }
     if ($zone) {
       if (-not $touchedZones.Contains($zone)) { $touchedZones.Add($zone) }
-      if (-not $requiredCpTargets.Contains($relNorm)) { $requiredCpTargets.Add($relNorm) }
-    } elseif ($isProd) {
       if (-not $requiredCpTargets.Contains($relNorm)) { $requiredCpTargets.Add($relNorm) }
     }
   }
 
-  $requiresLevel1 = ($touchedZones.Count -gt 0) -or ($sessionProductEdits.Count -ge 4)
+  $requiresLevel1 = ($touchedZones.Count -gt 0)
   if (($editTargets.Count -gt 0) -and $requiresLevel1 -and ($env:GITHUB_ACTIONS -ne 'true')) {
     # Checkpoints from every worktree live in the main checkout (see Get-PrintWorkSharedRoot).
     $handoffBase = if (Get-Command Get-PrintWorkSharedRoot -ErrorAction SilentlyContinue) { Get-PrintWorkSharedRoot $checkRoot } else { $checkRoot }
@@ -1652,8 +1635,8 @@ if ($editTargets.Count -gt 0 -or $isCodeRead -or $isCodeGrep) {
     }
 
     if (-not $validCheckpoint) {
-      $zoneDesc = if ($touchedZones.Count -gt 0) { "sensitive zone(s) [$($touchedZones -join ', ')]" } else { "Level 1 scope (>= 4 product files)" }
-      Write-GuardDecision $effProvider 'deny' "Blocked edit on ${zoneDesc}: Level 1 tasks require owner approval, an approved design_spec in docs/designs/SITEMAP.md (or docs/domain.md), task_source ('gh:<issue>:doing:<assignee>' or 'owner_direct'), and an active working checkpoint saved via 'pwsh -File scripts/tooling/handoff.ps1 Save' listing the target file(s)."
+      $zoneDesc = "sensitive zone(s) [$($touchedZones -join ', ')]"
+      Write-GuardDecision $effProvider 'deny' "Blocked edit on ${zoneDesc}: heavy-tier (Level 1) tasks require owner approval, an approved design_spec in docs/designs/SITEMAP.md (or docs/domain.md), task_source ('gh:<issue>:doing:<assignee>' or 'owner_direct'), and an active working checkpoint saved via 'pwsh -File scripts/tooling/handoff.ps1 Save' listing the target file(s)."
     }
   }
 }

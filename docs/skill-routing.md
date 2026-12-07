@@ -25,7 +25,7 @@ Brief giao việc cho subagent nhắc luôn rule này.
 | 7 | Kiểm | Agent Persona kèm ponytail-review |
 
 - Ưu tiên khi mâu thuẫn: lệnh owner, `AGENTS.md`, rồi tầng 2 đến 5.
-- Mỗi bước nạp tối đa 5 skill, không tính i-have-adhd và graphify.
+- Mỗi bước nạp tối đa 20 skill, không tính i-have-adhd và graphify.
 - Logic mới phải có test; ponytail chỉ cắt phần thừa.
 - interview-me và egm-brainstorm: hỏi từng câu, có phương án.
 - incremental-implementation, lean-build, surgical-patch: mỗi việc chọn một.
@@ -55,7 +55,7 @@ Mọi câu hỏi do EGM sinh ra, kể cả finding từ Goldfish, kèm các gi�
 
 ## Loại việc và skill
 
-Chọn tối đa 5 skill mỗi bước từ dòng tương ứng.
+Chọn tối đa 20 skill mỗi bước từ dòng tương ứng.
 
 | Số | Loại việc | Skill |
 | --- | --- | --- |

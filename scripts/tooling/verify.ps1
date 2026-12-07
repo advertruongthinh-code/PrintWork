@@ -481,11 +481,11 @@ try {
           executionNum       = 1
           testOverride       = @{
             editedPaths            = @('client/src/PrintWork.Core/A.cs')
-            verifyFresh            = $true
+            verifyFresh            = $false
             stampFresh             = $true
             uiSkillLoaded          = $true
             readPngAfterLastUiEdit = $true
-            invokedReview          = $false
+            invokedReview          = $true
           }
         }
         Expected = 'continue'
@@ -527,22 +527,24 @@ try {
         Expected = 'continue'
       },
       @{
-        Name     = '1-file product edit without review blocks stop'
+        Name     = 'heavy-tier edit without review is not gated (review is a written rule)'
         Payload  = @{
           terminationReason  = 'NO_TOOL_CALL'
           fullyIdle          = $true
           continuationActive = $false
           executionNum       = 1
           testOverride       = @{
-            editedPaths            = @('client/src/PrintWork.Core/A.cs')
+            editedPaths            = @('client/src/PrintWork.Core/Contracts/ApiModels.cs')
             verifyFresh            = $true
             stampFresh             = $true
             uiSkillLoaded          = $true
             readPngAfterLastUiEdit = $true
             invokedReview          = $false
+            localGraphify          = $false
+            localSerena            = $false
           }
         }
-        Expected = 'continue'
+        Expected = 'allow'
       },
       @{
         Name     = 'desktop ui edit without uiSkillLoaded blocks stop'
@@ -764,20 +766,6 @@ try {
         throw "stop-quality-gate transcript self-test failed to allow after PNG inspection."
       }
 
-      $postReviewEditLine = (@{
-        source     = 'MODEL'
-        tool_calls = @(
-          @{ name = 'edit_file'; args = @{ Path = (Join-Path $root 'client\src\PrintWork.Core\A.cs') } }
-        )
-      } | ConvertTo-Json -Compress -Depth 6)
-      [System.IO.File]::AppendAllLines($tempTranscript, [string[]]@($postReviewEditLine), (New-Object System.Text.UTF8Encoding($false)))
-
-      $txOut3 = (Invoke-LocalHookFixture -Payload $txPayload1 -HookArgs $stopArgs) | Out-String
-      $txResp3 = $txOut3 | ConvertFrom-Json
-      if ($LASTEXITCODE -ne 0 -or ([string]$txResp3.decision -ne 'continue') -or ([string]$txResp3.reason -notmatch 'review')) {
-        throw "stop-quality-gate transcript self-test failed to re-require review after post-review edit."
-      }
-
       # Self-test Claude Code JSONL schema (tool_use / Read / Edit / Agent / mcp__graphify__* / mcp__serena__*).
       $claudeStopArgs = $stopArgs + @('-Provider', 'claude')
       $claudeLines = @(
@@ -790,7 +778,7 @@ try {
               @{ type = 'tool_use'; name = 'Read'; input = @{ file_path = (Join-Path $root '.dev\codex-toolchain\upstream\ponytail\skills\ponytail\SKILL.md') } },
               @{ type = 'tool_use'; name = 'mcp__graphify__graph_stats'; input = @{} },
               @{ type = 'tool_use'; name = 'mcp__serena__get_symbols_overview'; input = @{ relative_path = 'client/src/PrintWork.Core/Services/CatalogStore.cs' } },
-              @{ type = 'tool_use'; name = 'Edit'; input = @{ file_path = (Join-Path $root 'client\src\PrintWork.Core\Services\CatalogStore.cs') } }
+              @{ type = 'tool_use'; name = 'Edit'; input = @{ file_path = (Join-Path $root 'client\src\PrintWork.Core\Contracts\ApiModels.cs') } }
             )
           }
         } | ConvertTo-Json -Compress -Depth 8)
@@ -809,17 +797,12 @@ try {
         throw "pre-tool-guard failed to recognize mcp__graphify__/mcp__serena__ in Claude JSONL transcript: $claudePreOut"
       }
 
-      # Stop blocks Claude transcript because Agent review was not invoked yet.
       $claudeStopPayload = (@{
         session_id           = 'claude-tx'
         transcript_path      = $tempTranscript
         stop_hook_active     = $false
         testBypassDiskStamps = $true
       } | ConvertTo-Json -Compress)
-      $claudeStopOut1 = (Invoke-LocalHookFixture -Payload $claudeStopPayload -HookArgs $claudeStopArgs) | Out-String
-      if ($LASTEXITCODE -ne 0 -or ([string](($claudeStopOut1 | ConvertFrom-Json).decision) -ne 'block')) {
-        throw "stop-quality-gate failed to block missing review in Claude JSONL transcript."
-      }
 
       # Append Claude Agent code-reviewer call and verify Stop allows ({}).
       $claudeRevLine = (@{
@@ -837,104 +820,14 @@ try {
         throw "stop-quality-gate failed to allow Claude JSONL transcript after Agent review: $claudeStopOut2"
       }
 
-      # Self-test Codex rollout JSONL schema (event_msg + response_item custom_tool_call apply_patch).
-      $codexLines = @(
-        (@{ type = 'event_msg'; payload = @{ type = 'user_message'; message = 'patch rust test' } } | ConvertTo-Json -Compress -Depth 8),
-        (@{ type = 'response_item'; payload = @{ type = 'function_call'; name = 'mcp__graphify__graph_stats'; arguments = '{}' } } | ConvertTo-Json -Compress -Depth 8),
-        (@{ type = 'response_item'; payload = @{ type = 'function_call'; name = 'mcp__serena__get_symbols_overview'; arguments = '{"relative_path":"server/tests/integration_api.rs"}' } } | ConvertTo-Json -Compress -Depth 8),
-        (@{ type = 'response_item'; payload = @{ type = 'custom_tool_call'; name = 'apply_patch'; input = "*** Begin Patch`n*** Update File: server/tests/integration_api.rs`n@@`n*** End Patch" } } | ConvertTo-Json -Compress -Depth 8)
-      )
-      [System.IO.File]::WriteAllLines($tempTranscript, $codexLines, (New-Object System.Text.UTF8Encoding($false)))
-      $codexStopPayload = (@{
-        session_id           = 'codex-tx'
-        transcript_path      = $tempTranscript
-        stop_hook_active     = $false
-        testBypassDiskStamps = $true
-      } | ConvertTo-Json -Compress)
-      $codexStopOut = (Invoke-LocalHookFixture -Payload $codexStopPayload -HookArgs $stopArgs) | Out-String
-      $codexStopObj = $codexStopOut | ConvertFrom-Json
-      if ($LASTEXITCODE -ne 0 -or ([string]$codexStopObj.decision -ne 'block') -or ([string]$codexStopObj.reason -notmatch 'review')) {
-        throw "stop-quality-gate failed to enforce review on server/tests apply_patch in Codex JSONL transcript."
-      }
-
+      # Codex reviewers still get the verdict-line instruction; review itself is a written rule (owner 2026-12-07).
+      $reviewEventArgs = $stopArgs + @('-Root', $reviewFixtureRoot, '-Provider', 'codex', '-RecordCodexReview')
       $fixtureTooling = [IO.Directory]::CreateDirectory((Join-Path $reviewFixtureRoot 'scripts/tooling')).FullName
       Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'compute-fingerprints.ps1') -Destination $fixtureTooling
-      $fixtureSource = Join-Path $fixtureTooling 'fixture.ps1'
-      [IO.File]::WriteAllText($fixtureSource, 'before')
-      $reviewStopArgs = $stopArgs + @('-Root', $reviewFixtureRoot)
-      $reviewEventArgs = $reviewStopArgs + @('-Provider', 'codex', '-RecordCodexReview')
-      $reviewStopPayload = @{ session_id = 'codex-review-fixture'; transcript_path = $tempTranscript; testBypassDiskStamps = $true }
-      $reviewEvent = @{ session_id = $reviewStopPayload.session_id; agent_id = 'fixture-reviewer'; agent_type = 'code-reviewer'; hook_event_name = 'SubagentStart' }
-      $reviewLines = @(
-        $codexLines[0]
-        (@{ type = 'response_item'; payload = @{ type = 'function_call'; name = 'Read'; arguments = '{"path":".agents/skills/ponytail/SKILL.md"}' } } | ConvertTo-Json -Compress -Depth 8)
-        (@{ type = 'response_item'; payload = @{ type = 'custom_tool_call'; name = 'apply_patch'; input = '*** Update File: scripts/tooling/fixture.ps1' } } | ConvertTo-Json -Compress -Depth 8)
-        (@{ type = 'response_item'; payload = @{ type = 'function_call'; name = 'spawn_agent'; arguments = '{"agent_type":"code-reviewer"}' } } | ConvertTo-Json -Compress -Depth 8)
-        (@{ type = 'response_item'; payload = @{ type = 'function_call_output'; output = '{"agent_id":"fixture-reviewer"}' } } | ConvertTo-Json -Compress -Depth 8)
-      )
-      [IO.File]::WriteAllLines($tempTranscript, [string[]]$reviewLines)
-      $spawnOnly = (Invoke-LocalHookFixture -Payload ($reviewStopPayload | ConvertTo-Json -Compress) -HookArgs $reviewStopArgs | Out-String) | ConvertFrom-Json
-      if ($spawnOnly.decision -ne 'block' -or $spawnOnly.reason -notmatch 'completed independent reviewer') {
-        throw 'Starting a Codex reviewer must not satisfy the review gate.'
-      }
-      $explorerLines = $reviewLines[0..2] + @(
-        ($reviewLines[3] -replace 'code-reviewer', 'explorer')
-        (@{ type = 'response_item'; payload = @{ type = 'function_call_output'; output = 'tool spawn_agent is not allowed' } } | ConvertTo-Json -Compress -Depth 8)
-        (@{ type = 'response_item'; payload = @{ type = 'function_call'; name = 'Read'; arguments = '{"path":".agents/skills/ponytail-review/SKILL.md"}' } } | ConvertTo-Json -Compress -Depth 8)
-      )
-      [IO.File]::WriteAllLines($tempTranscript, [string[]]$explorerLines)
-      $explorerFailure = (Invoke-LocalHookFixture -Payload ($reviewStopPayload | ConvertTo-Json -Compress) -HookArgs $reviewStopArgs | Out-String) | ConvertFrom-Json
-      if ($explorerFailure.decision -ne 'block' -or $explorerFailure.reason -notmatch 'completed independent reviewer') {
-        throw 'An unrelated Codex subagent error must not qualify for the review fallback.'
-      }
-      [IO.File]::WriteAllLines($tempTranscript, [string[]]$reviewLines)
-      $reviewStopPayload.stop_hook_active = $true
-      [IO.File]::AppendAllLines($tempTranscript, [string[]]@(
-        (@{ type = 'event_msg'; payload = @{ type = 'user_message'; message = $spawnOnly.reason } } | ConvertTo-Json -Compress -Depth 8)
-      ))
-      $continued = (Invoke-LocalHookFixture -Payload ($reviewStopPayload | ConvertTo-Json -Compress) -HookArgs $reviewStopArgs | Out-String) | ConvertFrom-Json
-      if ($continued.continue -ne $false -or $continued.stopReason -notmatch 'completed independent reviewer') {
-        throw 'Codex continuation must recheck edits from before the automatic prompt.'
-      }
+      $reviewEvent = @{ session_id = 'codex-review-fixture'; agent_id = 'fixture-reviewer'; agent_type = 'code-reviewer'; hook_event_name = 'SubagentStart' }
       $start = Invoke-LocalHookFixture -Payload ($reviewEvent | ConvertTo-Json -Compress) -HookArgs $reviewEventArgs | Out-String
       if ($LASTEXITCODE -ne 0 -or $start -notmatch 'PrintWork-Review: pass') { throw 'Codex reviewer did not receive verdict instructions.' }
-      $reviewEvent.hook_event_name = 'SubagentStop'
-      $reviewEvent.last_assistant_message = "No findings.`nPrintWork-Review: pass`n"
-      $null = Invoke-LocalHookFixture -Payload ($reviewEvent | ConvertTo-Json -Compress) -HookArgs $reviewEventArgs
-      $completed = Invoke-LocalHookFixture -Payload ($reviewStopPayload | ConvertTo-Json -Compress) -HookArgs $reviewStopArgs | Out-String
-      if ($LASTEXITCODE -ne 0 -or $completed.Trim() -ne '{}') { throw "Completed Codex review did not satisfy Stop: $completed" }
-      [IO.File]::WriteAllText($fixtureSource, 'changed after review')
-      $null = Invoke-LocalHookFixture -Payload ($reviewEvent | ConvertTo-Json -Compress) -HookArgs $reviewEventArgs
-      $stale = (Invoke-LocalHookFixture -Payload ($reviewStopPayload | ConvertTo-Json -Compress) -HookArgs $reviewStopArgs | Out-String) | ConvertFrom-Json
-      if ($stale.continue -ne $false -or $stale.stopReason -notmatch 'completed independent reviewer') {
-        throw 'Codex review must be invalidated by subsequent edits even if an old reviewer sends another verdict.'
-      }
-
-      $codexPatchArguments = @{ command = "*** Begin Patch`n*** Update File: fixture.md`n*** Move to: ../server/tests/integration_api.rs`n@@`n-previous`n+changed`n*** End Patch" } | ConvertTo-Json -Compress
-      $codexLines[-1] = (@{ type = 'response_item'; payload = @{ type = 'function_call'; name = 'apply_patch'; arguments = $codexPatchArguments } } | ConvertTo-Json -Compress -Depth 8)
-      [System.IO.File]::WriteAllLines($tempTranscript, $codexLines, (New-Object System.Text.UTF8Encoding($false)))
-      $codexNestedStop = $codexStopPayload | ConvertFrom-Json -AsHashtable
-      $codexNestedStop.cwd = Join-Path $root 'docs'
-      $codexMoveStopOut = (Invoke-LocalHookFixture -Payload ($codexNestedStop | ConvertTo-Json -Compress) -HookArgs $stopArgs) | Out-String
-      $codexMoveStopObj = $codexMoveStopOut | ConvertFrom-Json
-      if ($LASTEXITCODE -ne 0 -or ([string]$codexMoveStopObj.decision -ne 'block') -or ([string]$codexMoveStopObj.reason -notmatch 'review')) {
-        throw "stop-quality-gate failed to enforce review on the Codex apply_patch move destination."
-      }
-
-      $pastPatch = "*** Begin Patch`n*** Add File: fixture-a.rs`n+a`n*** Add File: fixture-b.rs`n+b`n*** Add File: fixture-c.rs`n+c`n*** End Patch"
-      [System.IO.File]::WriteAllLines($tempTranscript, [string[]]@(
-        (@{ type = 'turn_context'; payload = @{ cwd = (Join-Path $root 'server/tests') } } | ConvertTo-Json -Compress),
-        (@{ type = 'response_item'; payload = @{ type = 'custom_tool_call'; name = 'apply_patch'; input = $pastPatch } } | ConvertTo-Json -Compress)
-      ), (New-Object System.Text.UTF8Encoding($false)))
-      $nextPatch = @{
-        session_id = 'codex-patch-history'; cwd = $root; transcript_path = $tempTranscript
-        tool_name = 'apply_patch'; tool_input = @{ command = "*** Begin Patch`n*** Add File: server/tests/fixture-d.rs`n+d`n*** End Patch" }
-        testMcpSurvey = @{ localGraphify = $true; localSerena = $true; usedGraphify = $true; usedSerena = $true }
-      } | ConvertTo-Json -Compress -Depth 5
-      $historyResult = (Invoke-LocalHookFixture -Payload $nextPatch -HookArgs $guardArgs | Out-String) | ConvertFrom-Json
-      if ($LASTEXITCODE -ne 0 -or ([string]$historyResult.decision -ne 'block') -or ([string]$historyResult.reason -notmatch 'Level 1')) {
-        throw 'pre-tool-guard must count historical Codex patches from their recorded turn directory.'
-      }
+      # ADR #83 removed the per-session ">= 4 product files" count, so historical patches are no longer counted.
     } finally {
       if (Test-Path -LiteralPath $tempTranscript -PathType Leaf) {
         Remove-Item -LiteralPath $tempTranscript -Force -ErrorAction SilentlyContinue
@@ -950,6 +843,9 @@ try {
 
     & $pwshExe -NoProfile -File (Join-Path $PSScriptRoot 'test-model-routing.ps1')
     if ($LASTEXITCODE -ne 0) { throw 'Agent model routing self-test failed' }
+
+    & $pwshExe -NoProfile -File (Join-Path $PSScriptRoot 'test-pyramid-of-trust.ps1')
+    if ($LASTEXITCODE -ne 0) { throw 'Hook pyramid-of-trust self-test failed' }
 
     # Every UI gate trusts the hidden-desktop runner to pass exit codes and timeouts through.
     if (($env:OS -eq 'Windows_NT') -and ($env:GITHUB_ACTIONS -ne 'true')) {

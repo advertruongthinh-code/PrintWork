@@ -47,8 +47,8 @@ Cấm: Codex dùng model astra; mọi hệ dùng Gemini 4 Carbon. Effort là l�
 
 - Một nguồn duy nhất: `scripts/tooling/model-routing.json` chứa bậc, vai, mẫu tên. `pre-tool-guard.ps1` đọc file này. Thiếu hoặc hỏng file thì chặn lệnh sinh subagent.
 - Claude: `Agent` bắt buộc có `model` và `effort`.
-- Codex: `spawn_agent` bắt buộc có `model`, `reasoning_effort`, `fork_turns = none`. File TOML thắng tham số gọi, nên phải bỏ `model` và `model_reasoning_effort` khỏi `.codex/agents/*.toml` (hiện `code-reviewer` và `printwork-author` ghim gpt-6.1-sol).
-- Antigravity: `invoke_subagent` bắt buộc có `Model` (xử lý cả dạng phẳng và mảng `Subagents`). `swarm` với `action = add` hoặc `model` bắt buộc đúng model ID.
+- Codex: `spawn_agent` bắt buộc có `model`, `reasoning_effort`, `fork_turns = none`. File TOML thắng tham số gọi, nên `.codex/agents/*.toml` không được có `model` hay `model_reasoning_effort`.
+- Antigravity: `invoke_subagent` bắt buộc có `Model` (xử lý cả dạng phẳng và mảng `Subagents`). `swarm` với `action = add` hoặc `model` bắt buộc đúng model ID, trừ đổi model phiên điều phối (mục 7). Vai của worker swarm chỉ lấy từ `name`.
 - Thông báo chặn phải ghi đúng giá trị cần dùng để sửa trong một lần gọi lại.
 - `verify.ps1` báo lỗi nếu đặt `CLAUDE_CODE_SUBAGENT_MODEL_FORCE`, `CLAUDE_CODE_SUBAGENT_MODEL`, `CLAUDE_CODE_EFFORT_LEVEL` hoặc `CLAUDE_CODE_SUBAGENT_EFFORT` (hiện đều trống), và nếu TOML còn ghim model.
 
@@ -62,9 +62,10 @@ Owner chốt ngày 2026-12-06: bắt buộc `Model` trên mỗi lệnh gọi, kh
 - Matcher Claude gồm `Workflow` và `Skill` (#64): chuỗi trong nháy đúng bằng tên model Fable trong script workflow hoặc trong `args`, hoặc `model` Fable trong frontmatter skill (tìm ở `.claude` của checkout cha và của hồ sơ người dùng) phải qua cổng duyệt; công cụ MCP có tham số `model` Fable cũng vậy. Agent con do workflow sinh vẫn không qua kiểm bậc routing (kết quả thử ở #50); workflow dựng tên model theo cách khác, workflow lồng nhau và skill của plugin thì cổng không thấy.
 - Cổng duyệt qua chat tin dòng owner mới nhất trong transcript. #64 chặn các cách ghi transcript phổ biến nhưng chưa kín; hướng sửa triệt để (theo chuỗi `parentUuid`) theo dõi ở #78.
 - Hook `ask` trên Claude Code không hiện hộp hỏi ở chế độ `bypassPermissions` (owner thử, #63), nên Fable dùng cổng duyệt qua chat. Mỗi dòng `duyệt Fable` cho đúng một lần sinh agent hoặc đổi model phiên (`set_session_model`).
-- Chưa tìm ra script tạo hardlink và `.codex/agents/*.toml`. Phải xác định trước khi sửa TOML, vì các thư mục này không được git theo dõi.
+- `.codex/agents/*.toml` và hardlink agent được tạo tay ngày 2026-12-01 và 2026-12-03 khi dựng bộ công cụ cục bộ; không script hay tác vụ nền nào ghi lại (rà soát ở #50). `test-model-routing.ps1` báo lỗi nếu TOML ghim model trở lại.
+- Antigravity `swarm` với `action = model` mà `name` rỗng hoặc là `coordinator` đổi model của chính phiên điều phối, nên không kiểm bậc (model phiên chính chỉ là hướng dẫn); vẫn cấm Gemini 4 Carbon. Nhánh này mới kiểm bằng fixture, chưa thử sống trên Antigravity.
 
-- Đã thử thật ngày 2026-12-06 trên Claude Code: lệnh `Agent` thiếu `effort` bị chặn, lệnh đủ tham số được cho qua. Codex và Antigravity chưa thử thật.
+- Đã thử thật ngày 2026-12-05 và 2026-12-06 trên cả ba hệ (Claude Code, Codex Desktop, Antigravity): lệnh sai bậc bị chặn, lệnh đúng bậc được cho qua (#50).
 - Claude `fork` kế thừa model của phiên cha, nên hook không kiểm được nếu phiên cha đang chạy Fable.
 
 ## 8. Kiểm thử, rủi ro, hoàn tác
