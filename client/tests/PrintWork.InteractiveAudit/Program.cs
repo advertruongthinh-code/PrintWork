@@ -1308,7 +1308,7 @@ namespace InteractiveAudit
             if (mainTabs is not null)
             {
                 mainTabs.SelectedIndex = 3;
-                WaitMsWithPump(150);
+                WaitUntilWithPump(() => FindVisualChild<AdminWorkspaceView>(win) is { IsLoaded: true });
             }
 
             var adminView = FindVisualChild<AdminWorkspaceView>(win);
@@ -1339,7 +1339,7 @@ namespace InteractiveAudit
                         name.Text = "Mimaki JV300";
                         width.Text = "1600";
                         InvokeButton(create);
-                        WaitMsWithPump(150);
+                        WaitUntilWithPump(() => vm.Admin.Printers.Count == beforePrinters + 1 && code.Text.Length == 0);
                         AssertTrue(vm.Admin.Printers.Count == beforePrinters + 1,
                             $"Printer inline create added MIMAKI ({beforePrinters} -> {vm.Admin.Printers.Count})");
                         AssertTrue(code is { IsVisible: true, Text.Length: 0 }, "Printer New Record remains available after saving");
@@ -1360,7 +1360,10 @@ namespace InteractiveAudit
                         var badges = FindVisualChild<ItemsControl>(badgeButton);
                         AssertTrue(badges is { Items.Count: 2 }, "Two compatible materials render as separate badges");
                         InvokeButton(badgeButton);
-                        WaitMsWithPump(100);
+                        WaitUntilWithPump(() =>
+                            picker.IsOpen &&
+                            vm.Admin.SelectedCompatPrinter?.Id == printer.Id &&
+                            FindVisualChildren<CheckBox>(picker.Child).Count(box => box.DataContext is CatalogMaterialChoice) >= 2);
                         AssertTrue(picker.IsOpen && ReferenceEquals(picker.PlacementTarget, badgeButton) &&
                             vm.Admin.SelectedCompatPrinter?.Id == printer.Id, "Material picker opens for the clicked printer");
                         var cancel = printersView.FindName("CancelCompatibilityButton") as Button;
@@ -1376,11 +1379,13 @@ namespace InteractiveAudit
                             PumpUi();
                             AssertTrue(vm.Admin.HasUnsavedCompatChanges, "Toggling a material in the picker prepares an edit");
                             InvokeButton(cancel);
-                            PumpUi();
+                            WaitUntilWithPump(() => !picker.IsOpen && !vm.Admin.HasUnsavedCompatChanges);
                             AssertTrue(!picker.IsOpen && !vm.Admin.HasUnsavedCompatChanges && badges is { Items.Count: 2 },
                                 "Cancel closes the picker and keeps the saved badges");
                             InvokeButton(badgeButton);
-                            WaitMsWithPump(100);
+                            WaitUntilWithPump(() =>
+                                picker.IsOpen &&
+                                FindVisualChildren<CheckBox>(picker.Child).Any(box => box.DataContext is CatalogMaterialChoice && box.IsChecked == true));
                             var save = printersView.FindName("SaveCompatibilityButton") as Button;
                             var selectedChoice = FindVisualChildren<CheckBox>(picker.Child).FirstOrDefault(box =>
                                 box.DataContext is CatalogMaterialChoice && box.IsChecked == true);
@@ -1390,7 +1395,7 @@ namespace InteractiveAudit
                                 selectedChoice.IsChecked = false;
                                 PumpUi();
                                 InvokeButton(save);
-                                WaitMsWithPump(100);
+                                WaitUntilWithPump(() => !picker.IsOpen && !vm.Admin.HasUnsavedCompatChanges && badges is { Items.Count: 1 });
                                 AssertTrue(!picker.IsOpen && !vm.Admin.HasUnsavedCompatChanges && badges is { Items.Count: 1 },
                                     "Saving refreshes the compatible material badge for the edited printer");
                                 vm.Admin.CatalogStore.SetPrinterMaterials(printer.Id, new long[] { 10, 11 });
@@ -1406,7 +1411,7 @@ namespace InteractiveAudit
                     if (materialButton is not null && picker is not null)
                     {
                         InvokeButton(materialButton);
-                        WaitMsWithPump(100);
+                        WaitUntilWithPump(() => picker.IsOpen && printersView.FindName("NewMaterialNameBox") is TextBox { IsVisible: true });
                         var input = printersView.FindName("NewMaterialNameBox") as TextBox;
                         AssertTrue(input is { IsVisible: true }, "Material dropdown has an inline New Record field");
                         if (input is not null)
@@ -1417,7 +1422,9 @@ namespace InteractiveAudit
                             if (create is not null)
                             {
                                 InvokeButton(create);
-                                WaitMsWithPump(100);
+                                WaitUntilWithPump(() =>
+                                    vm.Admin.Materials.Any(m => m.Name == "Audit shared material") &&
+                                    vm.Admin.CompatMaterialChoices.Any(c => c.Name == "Audit shared material" && c.IsSelected));
                                 SimpleCatalogRecord? created = vm.Admin.Materials.FirstOrDefault(m => m.Name == "Audit shared material");
                                 AssertTrue(created is not null && vm.Admin.CompatMaterialChoices.Any(c => c.Id == created.Id && c.IsSelected),
                                     "Created shared material is selected for the clicked printer before saving links");
@@ -1425,6 +1432,7 @@ namespace InteractiveAudit
                                 if (printersView.FindName("CancelCompatibilityButton") is Button cancelCreate)
                                 {
                                     InvokeButton(cancelCreate);
+                                    WaitUntilWithPump(() => !picker.IsOpen && !vm.Admin.HasUnsavedCompatChanges);
                                     AssertTrue(created is not null && vm.Admin.CatalogStore.FindMaterial(created.Id) is not null,
                                         "Canceling unsaved links preserves the independently created shared material");
                                 }
@@ -1447,7 +1455,11 @@ namespace InteractiveAudit
                     if (badgeButton is not null)
                     {
                         InvokeButton(badgeButton);
-                        PumpUi();
+                        WaitUntilWithPump(() => printersView.FindName("CompatibilityPopup") is Popup
+                        {
+                            IsOpen: true,
+                            Child: FrameworkElement { ActualWidth: > 0, ActualHeight: > 0 },
+                        });
                         if (printersView.FindName("CompatibilityPopup") is Popup { IsOpen: true } darkPicker)
                         {
                             SaveWindowPng(win, Path.Combine(outDir, "12-admin-printers-materials-open-dark.png"), darkPicker);
@@ -1507,11 +1519,11 @@ namespace InteractiveAudit
 
                         win.ConfirmDiscardCompatChanges = (_, _) => true;
                         mainTabs.SelectedIndex = 0;
-                        WaitMsWithPump(80);
+                        WaitUntilWithPump(() => mainTabs.SelectedIndex == 0 && !vm.Admin.HasUnsavedCompatChanges);
                         AssertTrue(mainTabs.SelectedIndex == 0 && !vm.Admin.HasUnsavedCompatChanges, "OfficeShellWindow discards compat changes when confirmed");
 
                         mainTabs.SelectedIndex = 3;
-                        WaitMsWithPump(120);
+                        WaitUntilWithPump(() => mainTabs.SelectedIndex == 3 && vm.Admin.CompatMaterialChoices.Count > 0);
                         compatChoice = vm.Admin.CompatMaterialChoices[0];
                         compatChoice.IsSelected = !compatChoice.IsSelected;
                         PumpUi();
@@ -1522,7 +1534,11 @@ namespace InteractiveAudit
                 }
 
                 subTabs.SelectedIndex = 1;
-                WaitMsWithPump(120);
+                WaitUntilWithPump(() =>
+                    subTabs.SelectedIndex == 1 &&
+                    !vm.Admin.HasUnsavedCompatChanges &&
+                    vm.CrossStats.CanExport &&
+                    vm.CrossStats.Rows.Count > 0);
                 AssertTrue(!vm.Admin.HasUnsavedCompatChanges, "AdminWorkspaceView discards compat changes when confirmed");
                 AssertTrue(vm.CrossStats.CanExport && vm.CrossStats.Rows.Count > 0,
                     "Order statistics loads an authorized result before enabling Excel");
@@ -1530,7 +1546,7 @@ namespace InteractiveAudit
                 SaveWindowPng(win, Path.Combine(outDir, "17-admin-cross-stats.png"));
 
                 subTabs.SelectedIndex = 0;
-                WaitMsWithPump(120);
+                WaitUntilWithPump(() => FindVisualChildByName<SimpleCatalogView>(adminView, "PostProcessesView") is { IsVisible: true });
                 var postProcessesView = FindVisualChildByName<SimpleCatalogView>(adminView, "PostProcessesView");
                 var postProcessName = postProcessesView?.FindName("NewNameBox") as TextBox;
                 var postProcessesGrid = postProcessesView?.FindName("CatalogGrid") as DataGrid;
@@ -1540,7 +1556,7 @@ namespace InteractiveAudit
                 SaveWindowPng(win, Path.Combine(outDir, "15-admin-postprocesses.png"));
 
                 subTabs.SelectedIndex = 2;
-                WaitMsWithPump(120);
+                WaitUntilWithPump(() => FindVisualChildByName<AdminSystemSessionsView>(adminView, "SystemSessionsView") is { IsVisible: true });
                 CheckZeroSizedVisibleControls(win, "AdminSubTab.SystemSessions");
                 SaveWindowPng(win, Path.Combine(outDir, "18-admin-system-sessions.png"));
             }
@@ -1561,7 +1577,7 @@ namespace InteractiveAudit
                 if (coordMainTabs is not null)
                 {
                     coordMainTabs.SelectedIndex = 3;
-                    WaitMsWithPump(150);
+                    WaitUntilWithPump(() => FindVisualChild<AdminWorkspaceView>(coordWin) is { IsLoaded: true });
                 }
                 var coordAdminView = FindVisualChild<AdminWorkspaceView>(coordWin);
                 var coordPrintersView = coordAdminView is not null ? FindVisualChildByName<AdminPrintersView>(coordAdminView, "PrintersView") : null;
@@ -1921,6 +1937,18 @@ namespace InteractiveAudit
             {
                 PumpUi();
                 Thread.Sleep(15);
+            }
+            PumpUi();
+        }
+
+        private static void WaitUntilWithPump(Func<bool> condition, int timeoutMs = 2000)
+        {
+            DateTime end = DateTime.UtcNow.AddMilliseconds(timeoutMs);
+            PumpUi();
+            while (!condition() && DateTime.UtcNow < end)
+            {
+                Thread.Sleep(15);
+                PumpUi();
             }
             PumpUi();
         }
