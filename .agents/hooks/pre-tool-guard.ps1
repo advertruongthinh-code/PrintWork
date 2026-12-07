@@ -677,7 +677,7 @@ if ($toolName -in @('', 'Bash', 'PowerShell', 'run_command', 'exec_command', 'sh
     $verifyCache = @{}
     foreach ($candidateCmd in $candidateCmds) {
       foreach ($gp in $gitPrefixes) {
-        $gitWriteMatches = @(Get-SafeRegexMatches $candidateCmd "$($gp.Prefix)(commit|push)\b" $effProvider)
+        $gitWriteMatches = @(Get-SafeRegexMatches $candidateCmd "$($gp.Prefix)(?:commit|push|merge\s+--continue)\b" $effProvider)
         foreach ($gm in $gitWriteMatches) {
           $verifyOk = $false
           $needsServer = Test-Path -LiteralPath (Join-Path $root "Cargo.toml")
@@ -766,32 +766,41 @@ if ($toolName -in @('', 'Bash', 'PowerShell', 'run_command', 'exec_command', 'sh
     foreach ($gp in $gitPrefixes) {
       $gitCommitMatches = @(Get-SafeRegexMatches $candidateCmd "$($gp.Prefix)commit\b" $effProvider)
       foreach ($cm in $gitCommitMatches) {
-        $stagedFiles = if ($payload.PSObject.Properties['testStagedFiles'] -and $null -ne $payload.testStagedFiles) {
-          @($payload.testStagedFiles | ForEach-Object { ([string]$_).Replace('\', '/').Trim() })
+        $isMergeCommit = $false
+        if ($payload.PSObject.Properties['testStagedFiles'] -and $null -ne $payload.testStagedFiles) {
+          $stagedFiles = @($payload.testStagedFiles | ForEach-Object { ([string]$_).Replace('\', '/').Trim() })
         } else {
           $commitRoot = Resolve-GitTargetRoot $candidateCmd $cm $root $payloadCwd $gitStart $gp.Val
           if ([string]::IsNullOrWhiteSpace($commitRoot)) {
             Write-GuardDecision $effProvider 'deny' 'Blocked mixed git commit: stage tooling/hook files and product files (client/server/crates) in separate commits.'
           }
-          $hasAllFlag = @(Get-SafeRegexMatches $candidateCmd "$($gp.Prefix)commit\b[^\r\n]*(?:\s-(?:[a-zA-Z]*a[a-zA-Z]*)\b|\s--all\b)" $effProvider).Count -gt 0
-          $hasGitAdd = @(Get-SafeRegexMatches $candidateCmd "$($gp.Prefix)add\b" $effProvider).Count -gt 0
-          $gitCacheKey = "$($commitRoot.ToLowerInvariant())|$hasAllFlag|$hasGitAdd"
-          if (-not $gitFilesCache.ContainsKey($gitCacheKey)) {
-            $cFiles = @(& git --literal-pathspecs -C $commitRoot -c core.quotePath=false diff --cached --name-only 2>$null | ForEach-Object { ([string]$_).Replace('\', '/').Trim() })
-            if ($hasAllFlag -or $hasGitAdd) {
-              $cFiles += @(& git --literal-pathspecs -C $commitRoot -c core.quotePath=false diff --name-only 2>$null | ForEach-Object { ([string]$_).Replace('\', '/').Trim() })
-              if ($hasGitAdd) {
-                $cFiles += @(& git --literal-pathspecs -C $commitRoot -c core.quotePath=false ls-files --others --exclude-standard 2>$null | ForEach-Object { ([string]$_).Replace('\', '/').Trim() })
-              }
-            }
-            $gitFilesCache[$gitCacheKey] = @($cFiles | Where-Object { $_ } | Select-Object -Unique)
+          $null = & git -C $commitRoot rev-parse --verify -q MERGE_HEAD 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            $isMergeCommit = $true
           }
-          $gitFilesCache[$gitCacheKey]
+          if (-not $isMergeCommit) {
+            $hasAllFlag = @(Get-SafeRegexMatches $candidateCmd "$($gp.Prefix)commit\b[^\r\n]*(?:\s-(?:[a-zA-Z]*a[a-zA-Z]*)\b|\s--all\b)" $effProvider).Count -gt 0
+            $hasGitAdd = @(Get-SafeRegexMatches $candidateCmd "$($gp.Prefix)add\b" $effProvider).Count -gt 0
+            $gitCacheKey = "$($commitRoot.ToLowerInvariant())|$hasAllFlag|$hasGitAdd"
+            if (-not $gitFilesCache.ContainsKey($gitCacheKey)) {
+              $cFiles = @(& git --literal-pathspecs -C $commitRoot -c core.quotePath=false diff --cached --name-only 2>$null | ForEach-Object { ([string]$_).Replace('\', '/').Trim() })
+              if ($hasAllFlag -or $hasGitAdd) {
+                $cFiles += @(& git --literal-pathspecs -C $commitRoot -c core.quotePath=false diff --name-only 2>$null | ForEach-Object { ([string]$_).Replace('\', '/').Trim() })
+                if ($hasGitAdd) {
+                  $cFiles += @(& git --literal-pathspecs -C $commitRoot -c core.quotePath=false ls-files --others --exclude-standard 2>$null | ForEach-Object { ([string]$_).Replace('\', '/').Trim() })
+                }
+              }
+              $gitFilesCache[$gitCacheKey] = @($cFiles | Where-Object { $_ } | Select-Object -Unique)
+            }
+            $stagedFiles = $gitFilesCache[$gitCacheKey]
+          }
         }
-        $hasToolingStaged = @($stagedFiles | Where-Object { $_ -match '^(\.agents/|\.codex/|\.claude/|scripts/tooling/)' }).Count -gt 0
-        $hasProductStaged = @($stagedFiles | Where-Object { $_ -match '^(client/|server/|crates/)' }).Count -gt 0
-        if ($hasToolingStaged -and $hasProductStaged) {
-          Write-GuardDecision $effProvider 'deny' 'Blocked mixed git commit: stage tooling/hook files and product files (client/server/crates) in separate commits.'
+        if (-not $isMergeCommit) {
+          $hasToolingStaged = @($stagedFiles | Where-Object { $_ -match '^(\.agents/|\.codex/|\.claude/|scripts/tooling/)' }).Count -gt 0
+          $hasProductStaged = @($stagedFiles | Where-Object { $_ -match '^(client/|server/|crates/)' }).Count -gt 0
+          if ($hasToolingStaged -and $hasProductStaged) {
+            Write-GuardDecision $effProvider 'deny' 'Blocked mixed git commit: stage tooling/hook files and product files (client/server/crates) in separate commits.'
+          }
         }
       }
     }

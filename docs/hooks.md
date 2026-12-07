@@ -12,8 +12,8 @@ Nơi đăng ký hook: `.claude/settings.json`, `.codex/hooks.json`, `.agents/hoo
 | `Blocked git reset --hard to prevent accidenta` | `git reset --hard` | Giữ thay đổi, hoặc hỏi owner |
 | `Blocked git push --no-verify; pre-push guard` | Bỏ qua hook pre-push | Chạy push bình thường |
 | `Blocked changing core.hooksPath; ask the owne` | Đổi hoặc gỡ `core.hooksPath` | Hỏi owner |
-| `Blocked git commit/push: .dev/runs/latest/ver` | Commit hoặc push khi dấu verify thiếu, cũ, hoặc không đủ phạm vi cho mức của cả nhánh (Nhẹ: Repo; Vừa: thêm Server/Client theo khu vực; Nặng hoặc không xác định: đầy đủ) | Chạy `verify.ps1` với phạm vi lời chặn nêu |
-| `Blocked mixed git commit: stage tooling/hook` | Gộp tooling và mã sản phẩm trong một commit | Tách commit; chạy `git add` và `git commit` thành hai lệnh |
+| `Blocked git commit/push: .dev/runs/latest/ver` | Commit, `git merge --continue` hoặc push khi dấu verify thiếu, cũ, hoặc không đủ phạm vi cho mức của cả nhánh (Nhẹ: Repo; Vừa: thêm Server/Client theo khu vực; Nặng hoặc không xác định: đầy đủ) | Chạy `verify.ps1` với phạm vi lời chặn nêu |
+| `Blocked mixed git commit: stage tooling/hook` | Gộp tooling và mã sản phẩm trong một commit thường (merge commit khi có `MERGE_HEAD` được miễn) | Tách commit; chạy `git add` và `git commit` thành hai lệnh |
 | `Blocked cross-agent CLI invocation: rotate ag` | Agent gọi CLI của agent khác | Xoay ca bằng Git, `handoff.ps1`, Issue |
 | `Blocked cross-agent CLI invocation: name the` | Claude gọi CLI của agent khác khi tin gần nhất không phải của owner hoặc thiếu dòng riêng `duyệt gọi CLI` | Nêu đúng lệnh trong chat, hỏi owner, chạy lại sau khi owner trả lời bằng dòng đó |
 | `Blocked reading local .env secret files.` | Đọc `.env` | Dùng `.env.example` |
