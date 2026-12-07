@@ -1,6 +1,7 @@
 [CmdletBinding()]
 param(
-  [string]$Root = (Join-Path $PSScriptRoot '..\..')
+  [string]$Root = (Join-Path $PSScriptRoot '..\..'),
+  [int]$Chunk = 0
 )
 
 Set-StrictMode -Version Latest
@@ -12,6 +13,27 @@ $stopGate = Join-Path $rootPath '.agents\hooks\stop-quality-gate.ps1'
 $pwshExe = (Get-Process -Id $PID).Path
 $isWin = [Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT
 . (Join-Path $rootPath 'scripts\tooling\compute-fingerprints.ps1')
+
+if ($Chunk -eq 0) {
+  $selfScript = $PSCommandPath
+  $results = 1..6 | ForEach-Object -ThrottleLimit 6 -Parallel {
+    $c = $_
+    $exe = $using:pwshExe
+    $scriptPath = $using:selfScript
+    $rootDir = $using:rootPath
+    $out = & $exe -NoProfile -File $scriptPath -Root $rootDir -Chunk $c 2>&1
+    [PSCustomObject]@{ Chunk = $c; ExitCode = $LASTEXITCODE; Output = ($out | Out-String) }
+  }
+  $failed = @($results | Where-Object { $_.ExitCode -ne 0 })
+  if ($failed.Count -gt 0) {
+    foreach ($f in $failed) {
+      Write-Error "Chunk $($f.Chunk) failed (exit $($f.ExitCode)):`n$($f.Output)"
+    }
+    exit 1
+  }
+  Write-Output "PASS test-pyramid-of-trust (all 26 adversarial test groups passed)"
+  exit 0
+}
 
 $prevGhActions = $env:GITHUB_ACTIONS
 $env:GITHUB_ACTIONS = ''
@@ -41,6 +63,7 @@ $tmpDir = Join-Path ([IO.Path]::GetTempPath()) ("pw_pot_test_" + [guid]::NewGuid
 New-Item -ItemType Directory -Force -Path $tmpDir | Out-Null
 
 try {
+  if ($Chunk -eq 1) {
   # 1. PreToolUse: Serena replace_content on C# without Graphify/Serena must DENY
   $r1 = Invoke-HookJson $guard 'gemini' @{
     toolCall      = @{ name = 'call_mcp_tool'; args = @{ ServerName = 'printwork-toolchain_serena'; ToolName = 'replace_content'; Arguments = @{ relative_path = 'client/src/PrintWork.Core/Services/ApiClient.cs' } } }
@@ -338,7 +361,9 @@ try {
   if ($fp1 -eq $fp2 -or $fp2 -eq $fp3 -or $fp3 -eq $fp4) {
     throw "Verify fingerprint failed to invalidate on server/build.rs, .c, or .h change"
   }
+  }
 
+  if ($Chunk -eq 2) {
   # 17. PreToolUse: Level 1 gh:<issue>:doing:<assignee> allowed, gh:0:doing:... denied
   $l1Root = Join-Path $tmpDir 'l1-gh-test'
   New-Item -ItemType Directory -Force -Path (Join-Path $l1Root 'docs\designs') | Out-Null
@@ -573,7 +598,9 @@ try {
     }
   }
   Assert-Decision $s18f 'allow' 'Stop hook allows inline-backticked GitHub Issue reference'
+  }
 
+  if ($Chunk -eq 3) {
   # 19. handoff-hook.ps1: read-only turn skip & cross-thread stale cascade fix
   $hhRepo = Join-Path $tmpDir 'hh-repo'
   New-Item -ItemType Directory -Force -Path (Join-Path $hhRepo 'server\src') | Out-Null
@@ -1003,7 +1030,9 @@ try {
     toolCall = @{ name = 'read_file'; args = @{ Path = 'server/src/domain.rs' } }
   }
   Assert-Decision $r21eSpoof 'deny' '21e-spoof: Model prose saying not allowed in this context must NOT bypass Graphify/Serena'
+  }
 
+  if ($Chunk -eq 4) {
   # 22: Issue #39 Codex/Antigravity guards (cross-agent CLI, mixed commit, astra block, inherited weak effort, read_file Level 1)
   $r22CrossCodex = Invoke-HookJson $guard 'gemini' @{
     toolCall = @{ name = 'run_command'; args = @{ CommandLine = 'codex exec "hi"' } }
@@ -1193,6 +1222,14 @@ try {
   }
   Assert-Decision $r22DeniedStop 'block' '22g-stop: Hook-denied spawn_agent(code-reviewer, astra) must NOT pass Stop review gate'
 
+  $swRepo = Join-Path $tmpDir 'c4-sw-repo'
+  New-Item -ItemType Directory -Force -Path (Join-Path $swRepo 'server\src'), (Join-Path $swRepo 'graphify-out'), (Join-Path $swRepo '.serena') | Out-Null
+  [IO.File]::WriteAllText((Join-Path $swRepo 'server\src\domain.rs'), "// domain`n", [Text.UTF8Encoding]::new($false))
+  [IO.File]::WriteAllText((Join-Path $swRepo 'server\src\config.rs'), "// config`n", [Text.UTF8Encoding]::new($false))
+  [IO.File]::WriteAllText((Join-Path $swRepo 'graphify-out\graph.json'), '{}', [Text.UTF8Encoding]::new($false))
+  [IO.File]::WriteAllText((Join-Path $swRepo 'graphify-out\.graphify_python'), 'python', [Text.UTF8Encoding]::new($false))
+  [IO.File]::WriteAllText((Join-Path $swRepo '.serena\project.yml'), 'project_name: test', [Text.UTF8Encoding]::new($false))
+
   $fourEditsTx = Join-Path $tmpDir 'four-edits-read.jsonl'
   [IO.File]::WriteAllLines($fourEditsTx, @(
     (@{ source = 'USER'; content = 'survey' } | ConvertTo-Json -Compress),
@@ -1279,7 +1316,9 @@ try {
   if ($LASTEXITCODE -ne 0) {
     throw '23g: test-mockup-parity.ps1 must pass on current repo'
   }
+  }
 
+  if ($Chunk -eq 5) {
   # 24: Issue #74 pre-tool-guard resolves target worktree for verify-stamp and mixed-commit checks
   $wtMain = Join-Path $tmpDir 'wt-main'
   $wtSub = Join-Path $tmpDir 'wt-sub'
@@ -1603,6 +1642,34 @@ try {
     toolCall = @{ name = 'run_command'; args = @{ CommandLine = "git -c core.\worktree=`"$wtMain`" commit -a -m ok" } }
   } -HookRoot $wtSub
   & $assertStampDeny $r24al '24al: escaped core.worktree must fail closed'
+  }
+
+  if ($Chunk -eq 6) {
+  $wtMain = Join-Path $tmpDir 'wt-main'
+  $wtSub = Join-Path $tmpDir 'wt-sub'
+  New-Item -ItemType Directory -Force -Path $wtMain | Out-Null
+  [IO.File]::WriteAllText((Join-Path $wtMain 'README.md'), 'init', [Text.UTF8Encoding]::new($false))
+  & git -C $wtMain init -q
+  & git -C $wtMain -c user.name=t -c user.email=t@t add README.md
+  & git -C $wtMain -c user.name=t -c user.email=t@t commit -q -m init
+  $null = & git -C $wtMain worktree add -q $wtSub -b feat-wt 2>&1
+  if ($LASTEXITCODE -ne 0) { throw '24-c6: failed to create test git worktree' }
+  $writeWtStamp = {
+    param([string]$RepoDir)
+    $stampDir = Join-Path $RepoDir '.dev\runs\latest'
+    New-Item -ItemType Directory -Force -Path $stampDir | Out-Null
+    $fp = Get-PrintWorkVerifyFingerprint $RepoDir
+    $stampJson = @{ status = 'PASS'; scopes = @('All'); skipUiSmoke = $false; verifyFingerprint = $fp } | ConvertTo-Json -Compress
+    [IO.File]::WriteAllText((Join-Path $stampDir 'verify-stamp.json'), $stampJson, [Text.UTF8Encoding]::new($false))
+  }
+  & $writeWtStamp $wtSub
+  $assertStampDeny = {
+    param($Resp, [string]$Label)
+    Assert-Decision $Resp 'deny' $Label
+    if ([string]$Resp.reason -notmatch 'verify-stamp\.json|too long to check safely') {
+      throw "$Label : expected stamp/timeout denial, got: $($Resp.reason)"
+    }
+  }
 
   $r24am1 = Invoke-HookJson $guard 'gemini' @{
     toolCall = @{ name = 'run_command'; args = @{ CommandLine = 'git -c "a.b=x\"" y" push --force origin main' } }
@@ -1970,7 +2037,58 @@ try {
   Assert-Decision $r25d 'deny' '25d: non-merge mixed tooling + product commit must still be denied'
   if ([string]$r25d.reason -notmatch 'mixed git commit') { throw "25d: expected mixed git commit denial, got: $($r25d.reason)" }
 
-  Write-Output "PASS test-pyramid-of-trust (all 25 adversarial test groups passed)"
+  # 26: Pure git push --delete / :branch exempt from verify-stamp; verify.ps1 -ReuseFreshStamp reuses matching stamp
+  $wtPushDel = Join-Path $tmpDir 'wt-push-del'
+  New-Item -ItemType Directory -Force -Path $wtPushDel | Out-Null
+  [IO.File]::WriteAllText((Join-Path $wtPushDel 'README.md'), 'init', [Text.UTF8Encoding]::new($false))
+  & git -C $wtPushDel init -q
+  & git -C $wtPushDel -c user.name=t -c user.email=t@t add README.md
+  & git -C $wtPushDel -c user.name=t -c user.email=t@t commit -q -m init
+
+  $r26a = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = 'git push origin --delete fix/old-branch' } }
+  } -HookRoot $wtPushDel
+  Assert-Decision $r26a 'allow' '26a: git push origin --delete without verify-stamp must allow'
+
+  $r26b = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = 'git push -d origin fix/old-branch' } }
+  } -HookRoot $wtPushDel
+  Assert-Decision $r26b 'allow' '26b: git push -d origin without verify-stamp must allow'
+
+  $r26c = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = 'git push origin :fix/old-branch' } }
+  } -HookRoot $wtPushDel
+  Assert-Decision $r26c 'allow' '26c: git push origin :branch without verify-stamp must allow'
+
+  $r26d = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = 'git push origin main --delete fix/old-branch' } }
+  } -HookRoot $wtPushDel
+  & $assertStampDeny $r26d '26d: mixed push main + --delete without verify-stamp must deny'
+
+  $r26e = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = 'git push origin main' } }
+  } -HookRoot $wtPushDel
+  & $assertStampDeny $r26e '26e: normal git push without verify-stamp must still deny'
+
+  $tmpVerify = Join-Path $tmpDir 'tmp-verify-reuse'
+  New-Item -ItemType Directory -Force -Path (Join-Path $tmpVerify 'scripts\tooling') | Out-Null
+  Copy-Item -LiteralPath (Join-Path $rootPath 'scripts\tooling\verify.ps1') -Destination (Join-Path $tmpVerify 'scripts\tooling\verify.ps1')
+  Copy-Item -LiteralPath (Join-Path $rootPath 'scripts\tooling\compute-fingerprints.ps1') -Destination (Join-Path $tmpVerify 'scripts\tooling\compute-fingerprints.ps1')
+  & git -C $tmpVerify init -q
+  & git -C $tmpVerify -c user.name=t -c user.email=t@t add scripts
+  & git -C $tmpVerify -c user.name=t -c user.email=t@t commit -q -m init
+  $stampDirReuse = Join-Path $tmpVerify '.dev\runs\latest'
+  New-Item -ItemType Directory -Force -Path $stampDirReuse | Out-Null
+  $fpReuse = Get-PrintWorkVerifyFingerprint $tmpVerify
+  $stampReuseJson = @{ status = 'PASS'; scopes = @('Repo'); skipUiSmoke = $true; verifyFingerprint = $fpReuse } | ConvertTo-Json -Compress
+  [IO.File]::WriteAllText((Join-Path $stampDirReuse 'verify-stamp.json'), $stampReuseJson, [Text.UTF8Encoding]::new($false))
+  $reuseOut = & $pwshExe -NoProfile -File (Join-Path $tmpVerify 'scripts\tooling\verify.ps1') -Scope Repo -ReuseFreshStamp 2>&1 | Out-String
+  if ($LASTEXITCODE -ne 0 -or $reuseOut -notmatch 'PASS verify \(reused fresh stamp\)') {
+    throw "26f: expected verify.ps1 -Scope Repo -ReuseFreshStamp to reuse stamp, got exit=$LASTEXITCODE out=$reuseOut"
+  }
+  }
+
+  Write-Output "PASS test-pyramid-of-trust (chunk $Chunk passed)"
 } finally {
   $env:GITHUB_ACTIONS = $prevGhActions
   if (Test-Path -LiteralPath $tmpDir) {

@@ -679,6 +679,14 @@ if ($toolName -in @('', 'Bash', 'PowerShell', 'run_command', 'exec_command', 'sh
       foreach ($gp in $gitPrefixes) {
         $gitWriteMatches = @(Get-SafeRegexMatches $candidateCmd "$($gp.Prefix)(?:commit|push|merge\s+--continue)\b" $effProvider)
         foreach ($gm in $gitWriteMatches) {
+          if ($gm.Value -match '\bpush\b') {
+            $pushTail = (($candidateCmd.Substring($gm.Index + $gm.Length)) -split '[;&|\r\n)]', 2)[0]
+            if ($pushTail -match '^\s*[A-Za-z0-9._/-]+\s+(?:--delete|-d)\s+[A-Za-z0-9._/@-]+(?:\s+[A-Za-z0-9._/@-]+)*(?:\s+(?:2>&1|[12]?>\$null))*\s*$' -or
+                $pushTail -match '^\s*(?:--delete|-d)\s+[A-Za-z0-9._/-]+\s+[A-Za-z0-9._/@-]+(?:\s+[A-Za-z0-9._/@-]+)*(?:\s+(?:2>&1|[12]?>\$null))*\s*$' -or
+                $pushTail -match '^\s*[A-Za-z0-9._/-]+\s+:[A-Za-z0-9._/@-]+(?:\s+:[A-Za-z0-9._/@-]+)*(?:\s+(?:2>&1|[12]?>\$null))*\s*$') {
+              continue
+            }
+          }
           $verifyOk = $false
           $needsServer = Test-Path -LiteralPath (Join-Path $root "Cargo.toml")
           $needsClient = Test-Path -LiteralPath (Join-Path $root "client\PrintWork.sln")
