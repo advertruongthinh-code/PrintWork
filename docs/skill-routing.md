@@ -20,7 +20,7 @@ Brief giao việc cho subagent nhắc luôn rule này.
 | 2 | Thiết kế | EGM kết hợp agent-skills |
 | 3 | Quy trình thi công | agent-skills (caveman khi owner gọi) |
 | 4 | Phong cách code | ponytail ultra |
-| 5 | Chuyên môn theo tệp | impeccable, ui-ux-pro-max, cloudflare, cloudflare-one |
+| 5 | Chuyên môn theo tệp | impeccable, cloudflare, cloudflare-one |
 | 6 | Tra cứu | graphify, Serena |
 | 7 | Kiểm | Agent Persona kèm ponytail-review |
 
@@ -69,7 +69,7 @@ Chọn tối đa 20 skill mỗi bước từ dòng tương ứng.
 | 8 | Refactor | code-simplification, safe-refactor |
 | 9 | Migration, bỏ tính năng | migration, deprecation-and-migration |
 | 10 | Auth, quyền, bí mật | security-and-hardening |
-| 11 | Giao diện WPF | impeccable, ui-ux-pro-max |
+| 11 | Giao diện WPF | impeccable |
 | 12 | Hiệu năng, log | performance-optimization, observability-and-instrumentation |
 | 13 | Cloudflare | cloudflare, cloudflare-one |
 | 14 | Review, QA | ponytail-review, code-review-and-quality, verify-and-stop |

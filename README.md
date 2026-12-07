@@ -5,11 +5,6 @@ Hệ thống quản lý lệnh sản xuất toàn diện cho hoạt động in: 
 ## Cài đặt máy cho agent
 
 - Claude Code đọc trực tiếp `AGENTS.md` (không dùng `CLAUDE.md`); bật plugin `cc-plugin-agents-md` với `instructionFiles = claude-md-or-agents-md`.
-- Skill `ui-ux-pro-max` cần junction cục bộ (`.claude/skills/` được gitignore):
-
-```powershell
-New-Item -ItemType Junction -Path .claude\skills\ui-ux-pro-max -Target .agents\skills\ui-ux-pro-max
-```
 
 ## Tính năng chính
 

@@ -381,7 +381,7 @@ if ($payload.PSObject.Properties['testOverride'] -and $null -ne $payload.testOve
           foreach ($rpProp in @('Path', 'file_path', 'path')) {
             if ($tArgs.PSObject.Properties[$rpProp]) {
               $readPath = Normalize-ArgString $tArgs.$rpProp
-              if ($readPath -match '(impeccable|ui-ux-pro-max)/.*\.md$') {
+              if ($readPath -match 'impeccable/.*\.md$') {
                 $uiSkillLoaded = $true
               }
               if ($readPath -match '(^|[/\\])ponytail[/\\]SKILL\.md$') {

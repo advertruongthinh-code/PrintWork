@@ -8,7 +8,7 @@ Danh mục áp dụng cho Codex, Claude Code và Google Antigravity (App, CLI, V
 | [ponytail](https://github.com/DietrichGebert/ponytail) | Mặc định `ultra` khi làm code. |
 | [i-have-adhd](https://github.com/ayghri/i-have-adhd) | Mặc định khi trao đổi với owner. |
 | [caveman](https://github.com/JuliusBrussee/caveman) | Khi owner gọi. |
-| [impeccable](https://github.com/pbakaus/impeccable) và [ui-ux-pro-max](https://github.com/nextlevelbuilder/ui-ux-pro-max-skill) | Thiết kế và audit giao diện WPF. |
+| [impeccable](https://github.com/pbakaus/impeccable) | Thiết kế và audit giao diện WPF. |
 | [Graphify](https://github.com/Graphify-Labs/graphify) và [Serena](https://github.com/oraios/serena) | Đồ thị AST cục bộ và tra cứu symbol, tham chiếu trước khi sửa Rust hoặc C#. |
 | [rust-analyzer](https://github.com/rust-lang/rust-analyzer) và [Roslyn LSP](https://oraios.github.io/serena/02-usage/050_configuration.html) | LSP Rust và C# qua Serena trên máy phát triển. |
 | [Cloudflare Skills](https://github.com/cloudflare/skills) | Skill chính chủ `cloudflare` và `cloudflare-one` cho tài liệu, thiết kế và rà soát Cloudflare Tunnel, DNS, Zero Trust trong phạm vi PrintWork. |
