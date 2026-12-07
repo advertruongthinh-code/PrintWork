@@ -1919,7 +1919,58 @@ try {
   $null = & git -C $wtMain worktree remove --force $wtSub 2>&1
   $null = & git -C $wtMain worktree remove --force $wtSub2 2>&1
 
-  Write-Output "PASS test-pyramid-of-trust (all 24 adversarial test groups passed)"
+  # 25: Issue #94 merge commit (MERGE_HEAD present) exempt from mixed-commit guard; git merge --continue gated by verify stamp
+  $wtMerge = Join-Path $tmpDir 'wt-merge'
+  New-Item -ItemType Directory -Force -Path $wtMerge | Out-Null
+  [IO.File]::WriteAllText((Join-Path $wtMerge 'README.md'), 'base', [Text.UTF8Encoding]::new($false))
+  & git -C $wtMerge init -q
+  & git -C $wtMerge -c user.name=t -c user.email=t@t add README.md
+  & git -C $wtMerge -c user.name=t -c user.email=t@t commit -q -m init
+  & git -C $wtMerge checkout -q -b feat-merge
+  New-Item -ItemType Directory -Force -Path (Join-Path $wtMerge '.agents\hooks'), (Join-Path $wtMerge 'client') | Out-Null
+  [IO.File]::WriteAllText((Join-Path $wtMerge 'README.md'), 'feat', [Text.UTF8Encoding]::new($false))
+  [IO.File]::WriteAllText((Join-Path $wtMerge '.agents\hooks\m.ps1'), '# hook', [Text.UTF8Encoding]::new($false))
+  [IO.File]::WriteAllText((Join-Path $wtMerge 'client\m.cs'), '// cs', [Text.UTF8Encoding]::new($false))
+  & git -C $wtMerge -c user.name=t -c user.email=t@t add README.md .agents/hooks/m.ps1 client/m.cs
+  & git -C $wtMerge -c user.name=t -c user.email=t@t commit -q -m feat
+  & git -C $wtMerge checkout -q -
+  [IO.File]::WriteAllText((Join-Path $wtMerge 'README.md'), 'main', [Text.UTF8Encoding]::new($false))
+  & git -C $wtMerge -c user.name=t -c user.email=t@t add README.md
+  & git -C $wtMerge -c user.name=t -c user.email=t@t commit -q -m main-change
+  $null = & git -C $wtMerge merge feat-merge 2>&1
+  if ($LASTEXITCODE -eq 0) { throw '25: expected merge conflict to hold MERGE_HEAD' }
+  [IO.File]::WriteAllText((Join-Path $wtMerge 'README.md'), 'merged', [Text.UTF8Encoding]::new($false))
+  & git -C $wtMerge add README.md
+
+  $r25a = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = 'git merge --continue' } }
+  } -HookRoot $wtMerge
+  & $assertStampDeny $r25a '25a: git merge --continue without verify-stamp must be denied'
+
+  & $writeWtStamp $wtMerge
+  $r25b = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = 'git commit -m "merge"' } }
+  } -HookRoot $wtMerge
+  Assert-Decision $r25b 'allow' '25b: merge commit with MERGE_HEAD and mixed staged files must be allowed'
+
+  $r25c = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = 'git merge --continue' } }
+  } -HookRoot $wtMerge
+  Assert-Decision $r25c 'allow' '25c: git merge --continue with valid verify-stamp must be allowed'
+
+  $null = & git -C $wtMerge merge --abort 2>&1
+  New-Item -ItemType Directory -Force -Path (Join-Path $wtMerge '.agents\hooks'), (Join-Path $wtMerge 'client') | Out-Null
+  [IO.File]::WriteAllText((Join-Path $wtMerge '.agents\hooks\m.ps1'), '# hook', [Text.UTF8Encoding]::new($false))
+  [IO.File]::WriteAllText((Join-Path $wtMerge 'client\m.cs'), '// cs', [Text.UTF8Encoding]::new($false))
+  & git -C $wtMerge add .agents/hooks/m.ps1 client/m.cs
+  & $writeWtStamp $wtMerge
+  $r25d = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = 'git commit -m "mix"' } }
+  } -HookRoot $wtMerge
+  Assert-Decision $r25d 'deny' '25d: non-merge mixed tooling + product commit must still be denied'
+  if ([string]$r25d.reason -notmatch 'mixed git commit') { throw "25d: expected mixed git commit denial, got: $($r25d.reason)" }
+
+  Write-Output "PASS test-pyramid-of-trust (all 25 adversarial test groups passed)"
 } finally {
   $env:GITHUB_ACTIONS = $prevGhActions
   if (Test-Path -LiteralPath $tmpDir) {
