@@ -12,14 +12,14 @@ Nơi đăng ký hook: `.claude/settings.json`, `.codex/hooks.json`, `.agents/hoo
 | `Blocked git reset --hard to prevent accidenta` | `git reset --hard` | Giữ thay đổi, hoặc hỏi owner |
 | `Blocked git push --no-verify; pre-push guard` | Bỏ qua hook pre-push | Chạy push bình thường |
 | `Blocked changing core.hooksPath; ask the owne` | Đổi hoặc gỡ `core.hooksPath` | Hỏi owner |
-| `Blocked git commit/push: .dev/runs/latest/ver` | Commit hoặc push khi dấu verify thiếu, cũ, hoặc không đủ phạm vi cho mức của cả nhánh (Nhẹ: Repo; Vừa: thêm Server/Client theo khu vực; Nặng hoặc không xác định: đầy đủ). Mức, dấu verify và tệp đã stage đọc ở repo mà từng lệnh commit/push nhắm tới: thư mục phiên, đi qua lần lượt các `cd`/`Set-Location`/`Push-Location` đứng trước và các `-C` của lệnh `git` | Chạy `verify.ps1` với phạm vi lời chặn nêu, trong đúng worktree sẽ commit |
-| `Blocked git commit/push: cannot resolve the r` | Lệnh commit hoặc push nêu thư mục (`git -C`, `cd`) mà hook không tìm ra repo (đường dẫn trong biến), hoặc lệnh có dạng che thư mục thật: `popd`/`Pop-Location`, `--git-dir`, `--work-tree`, `GIT_DIR`, `GIT_WORK_TREE`, hoặc `cd` không phải câu lệnh đầu tiên kết thúc bằng `;`, `&&` hay xuống dòng (gồm `(cd ...)`, `&& cd`, `cd` trong `if` hay hàm, nhiều `cd`). Kiểm này vẫn mềm, chưa bắt: tệp `.git` trỏ `gitdir` sang repo khác, lệnh lồng `bash -c`, và `cd` gián tiếp (`command cd`, `\cd`, `eval "cd ..."`, `VAR=x cd`, `SetLocation()`) | Đặt một `cd` thư mục thật ở đầu lệnh, hoặc dùng `git -C <đường dẫn>` |
+| `Blocked git commit/push: .dev/runs/latest/ver` | Commit hoặc push khi dấu verify thiếu, cũ, hoặc không đủ phạm vi cho mức của cả nhánh (Nhẹ: Repo; Vừa: thêm Server/Client theo khu vực; Nặng hoặc không xác định: đầy đủ) | Chạy `verify.ps1` với phạm vi lời chặn nêu |
 | `Blocked mixed git commit: stage tooling/hook` | Gộp tooling và mã sản phẩm trong một commit | Tách commit; chạy `git add` và `git commit` thành hai lệnh |
 | `Blocked cross-agent CLI invocation: rotate ag` | Agent gọi CLI của agent khác | Xoay ca bằng Git, `handoff.ps1`, Issue |
 | `Blocked cross-agent CLI invocation: name the` | Claude gọi CLI của agent khác khi tin gần nhất không phải của owner hoặc thiếu dòng riêng `duyệt gọi CLI` | Nêu đúng lệnh trong chat, hỏi owner, chạy lại sau khi owner trả lời bằng dòng đó |
 | `Blocked reading local .env secret files.` | Đọc `.env` | Dùng `.env.example` |
 | `Blocked shell command: too long to check safely` | Lệnh dài đến mức luật không kiểm kịp trong 5 giây (hook chạy quá giờ thì không chặn được, nên bị chặn trước) | Tách lệnh, hoặc đưa văn bản dài vào tệp bằng công cụ ghi tệp |
 | `Blocked direct shell access to Kerberos keyta` | Truy cập `*.keytab` | Không đọc; nhờ owner |
+| `Blocked obfuscated git flag: pass standard un` | Cờ Git bị chèn ký tự thoát hoặc dấu nháy bất thường | Dùng cờ Git chuẩn không chèn ký tự thoát |
 
 ## PreToolUse: khảo sát và sửa mã
 
@@ -73,7 +73,7 @@ Bảng bậc ở `scripts/tooling/model-routing.json`, thiết kế ở `docs/de
 | `Blocked Fable escalation without owner approv` | Lên Fable (sinh agent, công cụ MCP có tham số `model` Fable như đổi model phiên hoặc tạo việc hẹn giờ, `Workflow` có chuỗi trong nháy đúng bằng tên model Fable trong script hoặc trong `args`, `Skill` có `model` Fable trong frontmatter) khi tin gần nhất không phải của owner, thiếu dòng riêng `duyệt Fable`, hoặc lời duyệt đó đã dùng một lần | Nêu vai trò và model trong chat, hỏi owner, sinh lại sau khi owner trả lời bằng dòng đó |
 | `Blocked edit on a session transcript: transcr` | Agent ghi vào tệp lịch sử phiên, nơi ghi lời owner gõ; lệnh shell vừa nhắc đường dẫn tệp đó vừa có lệnh ghi (bỏ qua chuỗi trong nháy đơn không chứa đường dẫn tệp đó) hoặc `>`/`>>` trỏ vào tệp đó cũng bị chặn. Đây là lớp chặn phụ, chưa kín (đường dẫn trong biến, tên 8.3, node/python vẫn lọt) | Chỉ đọc; tách thao tác ghi sang lệnh khác nếu bị chặn nhầm |
 
-"Tin gần nhất" của `duyệt Fable` và `duyệt gọi CLI` là tin có `origin` gần nhất trên chuỗi `parentUuid` đi ngược từ dòng chứa `tool_use_id` của lệnh gọi hiện tại (#78). Dòng ghi thêm vào cuối tệp lịch sử không nằm trên chuỗi đó, bản sao trùng `uuid` của dòng thật bị bỏ qua. Dòng cha phải nằm trước dòng con trong tệp. Ranh giới nén ngữ cảnh nối tiếp qua `logicalParentUuid`. Dòng trên chuỗi không đọc được, hoặc quá 10 giây chưa dò xong, thì coi như chưa duyệt. Thiếu `tool_use_id` hoặc đứt chuỗi thì coi như chưa duyệt; subagent có lịch sử riêng nên không dùng được lời duyệt của phiên chính. Giới hạn còn lại: sửa đè một dòng giữa tệp vẫn lọt.
+"Tin gần nhất" của `duyệt Fable` và `duyệt gọi CLI` là tin có `origin` gần nhất trên chuỗi `parentUuid` đi ngược từ dòng chứa `tool_use_id` của lệnh gọi hiện tại (#78). Dòng ghi thêm vào cuối tệp lịch sử không nằm trên chuỗi đó, bản sao trùng `uuid` của dòng thật bị bỏ qua. Dòng cha phải nằm trước dòng con trong tệp. Ranh giới nén ngữ cảnh nối tiếp qua `logicalParentUuid`. Dòng trên chuỗi không đọc được, quá 10 giây chưa dò xong, hoặc tệp lịch sử quá 1 GB, thì coi như chưa duyệt. Thiếu `tool_use_id` hoặc đứt chuỗi thì coi như chưa duyệt; subagent có lịch sử riêng nên không dùng được lời duyệt của phiên chính. Giới hạn còn lại: sửa đè một dòng giữa tệp vẫn lọt.
 
 ## PreToolUse: tạo issue
 
@@ -111,9 +111,7 @@ Thông báo mở đầu bằng `PYRAMID OF TRUST GATE:`.
 | `Deployer UI changed without loading the UI au` | Đọc skill UI |
 | `Deployer UI changed without inspecting Deploy` | Mở xem ảnh Deployer mới |
 | `Final response does not declare loaded skill(` | Nạp skill nào thì câu trả lời cuối có dòng `Skill: <tên>` (cả subagent Claude, Codex) |
-| `Product, test, or tooling/CI code was modifie` | Đọc `ponytail` mức `ultra` và có review độc lập |
-| `Await a completed independent reviewer for th` | Reviewer kết bằng `PrintWork-Review: pass` hoặc `PrintWork-Review: findings` |
-| `Security-sensitive zone (auth/update/deploy-b` | Vùng nhạy cảm bắt buộc gọi `security-auditor` |
+| `Product, test, or tooling/CI code was modifie` | Đọc `ponytail` mức `ultra` |
 | `Rust/C# code was modified without querying Gr` | Đã tra Graphify |
 | `Rust/C# code was modified without inspecting` | Đã xem hoặc sửa symbol bằng Serena |
 
@@ -125,7 +123,7 @@ Thông báo mở đầu bằng `PYRAMID OF TRUST GATE:`.
 | `level1-dirty-workspace` | Lý do đi kèm dòng trên | `handoff.ps1 Save` |
 | `PrintWork agent ID:` | Lời nhắc đầu phiên (không chặn): đọc `AGENTS.md`; có việc dở thì chạy `handoff.ps1 Digest` | Làm theo lời nhắc |
 
-Các sự kiện khác của hook này chỉ ghi nhận phiên. `stop-quality-gate.ps1 -RecordCodexReview` ghi bằng chứng review của Codex theo `agent_type`.
+Các sự kiện khác của hook này chỉ ghi nhận phiên. `stop-quality-gate.ps1 -RecordCodexReview` nhắc reviewer Codex kết bằng dòng `PrintWork-Review` và ghi bằng chứng; review không còn chặn dừng.
 
 ## pre-push (`.githooks/pre-push`)
 

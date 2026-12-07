@@ -307,9 +307,99 @@ if ($toolName -in @('', 'Bash', 'PowerShell', 'run_command', 'exec_command', 'sh
     -not [string]::IsNullOrWhiteSpace($cmd)) {
   # A command may start a line or statement, a script block, a variable assignment or a subexpression.
   $gitStart = '(?m)(?:^|[;&|\r\n{]|\$[\w:.]+\s*=|[$@]\()\s*&?\s*' + ($executablePattern -f 'git(?:\.exe)?')
-  $gitCmdPrefix = $gitStart + '(?:\s+(?:-[Cc]\s+(?:"[^"]+"|''[^'']+''|\S+)|--[a-z0-9-]+(?:=\S+)?|-[a-zA-Z]))*\s+'
-  # Match the command as written and also with line continuations joined.
-  $scanCmd = $cmd + "`n" + ($cmd -replace '[`\\][ \t]*\r?\n[ \t]*', ' ' -replace '(?<=[\w-])["''](?=[\w-])', '')
+  function Remove-ShellComments([string]$Text, [switch]$PowerShell) {
+    $dq = if ($PowerShell) { '"(?:`.|""|[^"`])*"' } else { '"(?:\\.|`.|[^"\\`])*"' }
+    return [regex]::Replace($Text, "(?ms)'[^']*'|${dq}|<#.*?#>|(?<=^|[\s;&|({]|#>)#[^\r\n]*", {
+      param($m)
+      if ($m.Value.StartsWith('<#')) { return ' ' }
+      if ($m.Value.StartsWith('#')) { return '' }
+      return $m.Value
+    }, [Text.RegularExpressions.RegexOptions]::None, [TimeSpan]::FromSeconds(2))
+  }
+  $gitVal = '(?:[^\s"'';&|\r\n]|"(?:\\(?="(?:\s|$|[;&|]))|\\.|`.|[^"\\`\r\n])*"|''[^''\r\n]*'')+'
+  $gitValBash = '(?:\\[^\r\n]|[^\s"'';&|\\\r\n]|"(?:\\.|`.|[^"\\`\r\n])*"|''[^''\r\n]*'')+'
+  $gitValPs = '(?:`[^\r\n]|[^\s"'';&|`\r\n]|"(?:`.|""|[^"`\r\n])*"|''[^''\r\n]*'')+'
+  # Keep -[Cc]\s+$gitVal and -[a-zA-Z] separate: test-model-routing verifies repeated -c times out fail-closed.
+  function Build-GitCmdPrefix([string]$valPat) {
+    return $gitStart + "(?:\s+(?:-[Cc]\s+$valPat|-[Cc]$valPat|--(?:git-dir|work-tree|namespace|super-prefix|config-env)(?:\s+$valPat|=(?:$valPat)?)|--(?!(?:git-dir|work-tree|namespace|super-prefix|config-env)\b)[a-z0-9-]+(?:=(?:$valPat)?)?|-[a-zA-Z0-9]))*\s+"
+  }
+  $gitCmdPrefix = Build-GitCmdPrefix $gitVal
+  $gitCmdPrefixBash = Build-GitCmdPrefix $gitValBash
+  $gitCmdPrefixPs = Build-GitCmdPrefix $gitValPs
+  # Strip comments outside quotes before joining line continuations so '# note \' cannot swallow the next line.
+  try {
+    $cleanCmd = Remove-ShellComments $cmd
+    $psCleanCmd = Remove-ShellComments $cmd -PowerShell
+  } catch [Text.RegularExpressions.RegexMatchTimeoutException] {
+    Write-GuardDecision $effProvider 'deny' 'Blocked shell command: too long to check safely; split it or move the text into a file.'
+  }
+  $normCmd = $cleanCmd -replace '[`\\][ \t]*\r?\n[ \t]*', ' '
+  $psNormCmd = $psCleanCmd -replace '`[ \t]*\r?\n[ \t]*', ' '
+  $gitPrefixes = @(@{ Prefix = $gitCmdPrefix; Val = $gitVal })
+  if ($cmd.Contains('\"') -or $cmd.Contains("\'") -or ($cmd -match '\\[\s;&|]') -or ($normCmd -match '\\[\s;&|]')) { $gitPrefixes += @{ Prefix = $gitCmdPrefixBash; Val = $gitValBash } }
+  if ($cmd.Contains('`') -or $cmd.Contains('""')) { $gitPrefixes += @{ Prefix = $gitCmdPrefixPs; Val = $gitValPs } }
+  $expandSplitGitTokens = {
+    param([string]$Text)
+    $hasGitLike = $Text -match '(?i)g[\\`"'']*i[\\`"'']*t'
+    return [regex]::Replace($Text, '(?:^|(?<=[\s;&|({<>=]))((?:[A-Za-z0-9_.\\/`=:-]|"(?:\\(?="(?:\s|$|[;&|]))|\\.|`.|[^"\\`\r\n])*"|''[^''\r\n]*'')+)(?=\s|$|[;&|)}<>])', {
+        param($m)
+        $raw = $m.Groups[1].Value
+        if ($raw -notmatch '[\\`"'']') { return $m.Value }
+        if ($hasGitLike) {
+          if ($raw -match '^-[\\`"'']') {
+            $script:obfuscatedGitFlag = $true
+            return $m.Value
+          }
+          if ($raw.StartsWith('--') -and $raw.Contains('=')) {
+            $lhsCheck = $raw.Substring(0, $raw.IndexOf('='))
+            if ((($lhsCheck.Split('"').Count % 2) -eq 0) -or (($lhsCheck.Split("'").Count % 2) -eq 0)) {
+              $script:obfuscatedGitFlag = $true
+              return $m.Value
+            }
+          }
+        }
+        if ($raw -match '^"((?:\\(?="(?:\s|$|[;&|]))|\\.|`.|[^"\\`\r\n])*)"$') {
+          $inner = $Matches[1]
+          if ($inner -match '^(?i:(-[Cc])(.+))$') { return $Matches[1] + '"' + $Matches[2] + '"' }
+          if ($inner -match '^(?i:(--[a-z0-9-]+=))(.*)$') { return $Matches[1] + '"' + $Matches[2] + '"' }
+        } elseif ($raw -match '^''([^''\r\n]*)''$') {
+          $inner = $Matches[1]
+          if ($inner -match '^(?i:(-[Cc])(.+))$') { return $Matches[1] + "'" + $Matches[2] + "'" }
+          if ($inner -match '^(?i:(--[a-z0-9-]+=))(.*)$') { return $Matches[1] + "'" + $Matches[2] + "'" }
+        }
+        if ($raw -match '^(?i:(["'']?-[Cc]["'']?)(["''].+))$') {
+          $flagPart = $Matches[1]
+          $valPart = $Matches[2]
+          if ($flagPart -match '[`"'']') {
+            return ($flagPart -replace '[`"'']', '') + $valPart
+          }
+        }
+        $eqIdx = $raw.IndexOf('=')
+        if ($eqIdx -gt 0) {
+          $lhsRaw = $raw.Substring(0, $eqIdx)
+          if ($lhsRaw -match '[\\`"'']') {
+            $lhs = $lhsRaw -replace '[\\`"'']', ''
+            if ($lhs -match '^(?i:--[a-z0-9-]+)$') { return $lhs + $raw.Substring($eqIdx) }
+          }
+        }
+        $noQ = $raw -replace '[`"'']', ''
+        if ($noQ -match '^(?i:-[Cc]\S+|--(?:git-dir|work-tree|namespace|super-prefix|config-env)=\S*|(?:[^\s"'';&|]*[/\\])?git(?:\.exe)?)$') { return $noQ }
+        $stripped = $raw -replace '[\\`"'']', ''
+        if ($stripped -match '^(?i:(?:[^\s"'';&|]*[/\\])?git(?:\.exe)?|commit|push|add|reset|config|-[0-9a-zA-Z]+|--[a-z0-9-]+)$') { return $stripped }
+        return $m.Value
+      }, [Text.RegularExpressions.RegexOptions]::None, [TimeSpan]::FromSeconds(2))
+  }
+  $script:obfuscatedGitFlag = $false
+  $baseScanCmds = @($cmd, $normCmd, $psNormCmd | Select-Object -Unique)
+  try {
+    $expandedScanCmds = @($baseScanCmds | ForEach-Object { & $expandSplitGitTokens $_ })
+  } catch [Text.RegularExpressions.RegexMatchTimeoutException] {
+    Write-GuardDecision $effProvider 'deny' 'Blocked shell command: too long to check safely; split it or move the text into a file.'
+  }
+  if ($script:obfuscatedGitFlag) {
+    Write-GuardDecision $effProvider 'deny' 'Blocked obfuscated git flag: pass standard unescaped git flags.'
+  }
+  $scanCmd = ((@($cmd, ($normCmd -replace '(?<=[\w-])["''](?=[\w-])', ''), ($psNormCmd -replace '(?<=[\w-])["''](?=[\w-])', '')) + $expandedScanCmds) | Select-Object -Unique) -join "`n"
   # A search pattern such as -Pattern '.env' is text to find, not a file to read.
   $pathCmd = $scanCmd -replace '(?i)-Pattern\s+(?:''[^'']*''|"[^"]*"|\S+)', ''
   $envFile = '(?<![\s"''^]\\)\.env(?!\.example(?![\w.-]))(?![\w-])'
@@ -320,16 +410,18 @@ if ($toolName -in @('', 'Bash', 'PowerShell', 'run_command', 'exec_command', 'sh
   $pushArgs = '(?:[^\r\n;&|"''>]|(?<![\\`])"[^"\r\n\\`#]*"|(?<![\\`])''[^''\r\n\\`#]*''|>(?!&)|>&|&>)*(?:(?:(?<=[\\`])["'']|"(?![^"\r\n\\`#]*")|''(?![^''\r\n\\`#]*''))[^\r\n]*)?'
 
   $blockedRules = @(
-    @{ Pattern = "${gitCmdPrefix}push\b$pushArgs(?:\s[`"']?--force(?:-with-lease)?(?![\w-])|\s[`"']?(?-i:-[a-zA-Z0-9]*f[a-zA-Z0-9]*)(?![\w-])|\s[`"']?\+[^\s+])"; Reason = 'Blocked force-push to preserve pushed Git history.' },
-    @{ Pattern = "${gitCmdPrefix}reset\b[^\r\n;&|]*\s[`"']?--hard\b"; Reason = 'Blocked git reset --hard to prevent accidental data loss.' },
+    foreach ($gp in $gitPrefixes) {
+      @{ Pattern = "$($gp.Prefix)push\b$pushArgs(?:\s[`"']?--force(?:-with-lease)?(?![\w-])|\s[`"']?(?-i:-[a-zA-Z0-9]*f[a-zA-Z0-9]*)(?![\w-])|\s[`"']?\+[^\s+])"; Reason = 'Blocked force-push to preserve pushed Git history.' }
+      @{ Pattern = "$($gp.Prefix)reset\b[^\r\n;&|]*\s[`"']?--hard\b"; Reason = 'Blocked git reset --hard to prevent accidental data loss.' }
+      @{ Pattern = "$($gp.Prefix)push\b$pushArgs\s[`"']?--no-verify(?![\w-])"; Reason = 'Blocked git push --no-verify; pre-push guard must run.' }
+      @{ Pattern = "$($gp.Prefix)config\b(?![^\S\r\n]+(?:--get(?:-all)?|get(?:[^\S\r\n]+--all)?)[^\S\r\n]+(?:core\.hooksPath|`"core\.hooksPath`"|'core\.hooksPath')[^\S\r\n]*(?=[;&|\r\n]|$))[^\r\n]*core\.hooksPath"; Reason = 'Blocked changing core.hooksPath; ask the owner.' }
+    }
     @{ Pattern = '\.keytab\b'; Reason = 'Blocked direct shell access to Kerberos keytab files.' },
     @{ Pattern = '(?i)^(?=[\s\S]*\.env)[\s\S]*?(?:(?:(?<!-Path)(?<!-Item)(?:Get-Content|type(?!:)|cat|more)|(?-i:head|tail))\b|(?:^|(?<=[;&|({\r\n=]))\s*&?\s*' + ($executablePattern -f '(?:head|tail)(?:\.exe)?') + '(?![\w-]))[^\r\n]*(?:^|[\s"''\\/,])\.env(?!\.example(?![\w.-]))(?![\w-])'; Reason = 'Blocked reading local .env secret files.' },
     @{ Pattern = '(?im)(?:^|[;&|\r\n({=])\s*&?\s*(?:gc|sls|Select-String|Import-Csv)\b[^\r\n;|]*?[\s"''\\/,]' + $envFile; Subject = $pathCmd; Reason = 'Blocked reading local .env secret files.' },
     @{ Pattern = '(?i)::ReadAll(?:Text|Lines|Bytes)\(\s*["''][^"''\r\n]*\.env(?!\.example(?![\w.-]))(?![\w-])'; Reason = 'Blocked reading local .env secret files.' },
     @{ Pattern = '(?im)(?:^|[;&|\r\n({=])\s*&?\s*(?:rg|grep|findstr)\b[^\r\n;|&]*[\s"''\\/]' + $envFile + '["'']?\s*(?:$|[;|&>)])'; Reason = 'Blocked reading local .env secret files.' },
-    @{ Pattern = "${gitCmdPrefix}push\b$pushArgs\s[`"']?--no-verify(?![\w-])"; Reason = 'Blocked git push --no-verify; pre-push guard must run.' },
     @{ Pattern = "(?i)${gitStart}(?:\s+-\S+(?:\s+[^\s-]\S*)?)*?\s+-c\s*[`"']?core\.hooksPath="; Reason = 'Blocked changing core.hooksPath; ask the owner.' },
-    @{ Pattern = "${gitCmdPrefix}config\b(?![^\S\r\n]+(?:--get(?:-all)?|get(?:[^\S\r\n]+--all)?)[^\S\r\n]+(?:core\.hooksPath|`"core\.hooksPath`"|'core\.hooksPath')[^\S\r\n]*(?=[;&|\r\n]|$))[^\r\n]*core\.hooksPath"; Reason = 'Blocked changing core.hooksPath; ask the owner.' },
     @{ Pattern = '(?m)(?:^|[;&|\r\n(]|\$\()\s*&?\s*(?:codex(?:\.exe)?\s+exec\b|claude(?:\.exe)?\s+(?:-p|--print)\b|(?:"[^"\r\n]*[\\/]|''[^''\r\n]*[\\/]|["'']?[^\s"'';&|]*[\\/])?gemini(?:\.cmd|\.exe|\.ps1)?["'']?(?=\s|$|\))|(?:npx(?:\s+-\S+)*|npm\s+exec|pnpm\s+dlx|bunx)\s+@google/gemini-cli\b)'; OwnerApproval = $true; Reason = $(if ($effProvider -eq 'claude') { "Blocked cross-agent CLI invocation: name the exact command in chat and ask the owner; run it only after the owner's newest message has '$ownerCliPhrase' on its own line." } else { 'Blocked cross-agent CLI invocation: rotate agents via Git + handoff.ps1 Digest/Resume instead of nesting agent CLIs.' }) }
   )
 
@@ -354,135 +446,354 @@ if ($toolName -in @('', 'Bash', 'PowerShell', 'run_command', 'exec_command', 'sh
     }
   }
 
-  # The repository a commit/push acts on: `git -C <dir>`, else a `cd`/`Set-Location`/`Push-Location` before it, else the hook cwd.
-  # A worktree has its own verify stamp and staged files, so they must be read there, not in the checkout that runs the hook.
-  # Every commit/push in the command is checked; each `cd` before it and each `-C` in it apply in order, as the shell and git do.
-  # A directory the hook names but cannot resolve (a variable, a missing path) denies instead of falling back to the hook root.
-  $gitRoots = @()
-  $gitCalls = [regex]::Matches($cmd, "${gitCmdPrefix}(?:commit|push)\b")
-  # Forms whose real directory the text does not show (subshell, popd, a conditional cd, git-dir overrides) are refused.
-  $cdWord = '(?:cd|chdir|Set-Location|Push-Location|sl|pushd)\b'
-  # A `cd` counts only as the command's first statement, ended by `;`, `&&` or a new line; any other one may never run.
-  # Long forms and `builtin cd` count wherever they appear; a bare `cd` or `sl` only at a statement start, so commit text may say "cd".
-  $cdCount = [regex]::Matches($cmd, "(?im)(?:^|[;&|\r\n{(])\s*$cdWord|(?<![\w-])(?:Set-Location|Push-Location|pushd|chdir)\b|\bbuiltin\s+cd\b").Count
-  $leadCd = $cmd -match "(?i)^\s*$cdWord[^;&|\r\n]*(?:;|&&|\r?\n)"
-  if ($gitCalls.Count -and (($cdCount -gt 1) -or ($cdCount -eq 1 -and -not $leadCd) -or $cmd -match "(?i)\b(?:popd|Pop-Location)\b|--git-dir\b|--work-tree\b|\bGIT_(?:DIR|WORK_TREE)\b")) {
-    Write-GuardDecision $effProvider 'deny' "Blocked git commit/push: cannot resolve the repository the command targets; use a literal path in 'git -C' or 'cd'."
-  }
-  if ($gitCalls.Count) {
-    $quotedDir ='(?:"([^"]+)"|''([^'']+)''|([^\s;&|)]+))'
-    $start = if ($payload.PSObject.Properties['cwd'] -and $payload.cwd) { [string]$payload.cwd } else { $root }
-    $joinDir = {
-      param([Text.RegularExpressions.Match]$m, [string]$from)
-      $d = @($m.Groups[1].Value, $m.Groups[2].Value, $m.Groups[3].Value | Where-Object { $_ })[0]
-      # Git Bash writes /e/x for E:\x.
-      if ($d -match '^/([a-zA-Z])(/.*)?$') { $d = "$($Matches[1]):$($Matches[2])" }
-      if ([IO.Path]::IsPathRooted($d)) { $d } else { Join-Path $from $d }
+  function Get-SafeRegexMatches([string]$Text, [string]$Pattern, [string]$EffProvider) {
+    try {
+      return [regex]::Matches($Text, $Pattern, [Text.RegularExpressions.RegexOptions]::IgnoreCase, [TimeSpan]::FromSeconds(2))
+    } catch [Text.RegularExpressions.RegexMatchTimeoutException] {
+      Write-GuardDecision $EffProvider 'deny' 'Blocked shell command: too long to check safely; split it or move the text into a file.'
     }
-    foreach ($gitCall in $gitCalls) {
-      $dir = $start
-      $named = $false
-      foreach ($cd in [regex]::Matches($cmd.Substring(0, $gitCall.Index), "(?im)(?:^|[;&|\r\n{(])\s*(?:cd|chdir|Set-Location|Push-Location|sl|pushd)(?:\s+-(?:Literal)?Path)?\s+$quotedDir")) {
-        $dir = & $joinDir $cd $dir
-        $named = $true
-      }
-      foreach ($c in [regex]::Matches($gitCall.Value, "\s-C\s+$quotedDir")) {
-        $dir = & $joinDir $c $dir
-        $named = $true
-      }
-      $top = & git -C $dir rev-parse --show-toplevel 2>$null
-      if ($LASTEXITCODE -eq 0 -and $top) {
-        $gitRoots += (Resolve-Path -LiteralPath ([string]$top).Trim()).Path
-      } elseif ($named) {
-        Write-GuardDecision $effProvider 'deny' "Blocked git commit/push: cannot resolve the repository the command targets; use a literal path in 'git -C' or 'cd'."
-      } else {
-        $gitRoots += $root
-      }
-    }
-    $gitRoots = @($gitRoots | Select-Object -Unique)
   }
 
-  $skipStampCheck = ($payload.PSObject.Properties['skipVerifyStampCheck'] -and ($payload.skipVerifyStampCheck -eq $true))
-  if ((-not $skipStampCheck) -and $gitCalls.Count) {
-   foreach ($gitRoot in $gitRoots) {
-    $verifyOk = $false
-    $needsServer = Test-Path -LiteralPath (Join-Path $gitRoot "Cargo.toml")
-    $needsClient = Test-Path -LiteralPath (Join-Path $gitRoot "client\PrintWork.sln")
-    $isLocalWin = ($env:OS -eq 'Windows_NT') -and ($env:GITHUB_ACTIONS -ne 'true')
+  function Resolve-GitTargetRoot([string]$FullCmd, [System.Text.RegularExpressions.Match]$GitMatch, [string]$DefaultRoot, [string]$PayloadCwd, [string]$GitStartPattern, [string]$GitValPattern) {
+    try {
+      $rawPrefix = $FullCmd.Substring(0, $GitMatch.Index)
+      if (($rawPrefix -match '(?i)\b(?:cd|chdir|Set-Location|Push-Location|sl|pushd|Pop-Location|popd)\b') -and
+          ($rawPrefix.Contains('<#') -or $rawPrefix.Contains('\"') -or $rawPrefix.Contains("\'") -or $rawPrefix.Contains('`"') -or $rawPrefix.Contains("`'"))) {
+        return $null
+      }
 
-    # ADR #83: required verify scopes follow the change tier of the whole branch; unknown means heavy (full verify).
-    $changedFiles = if ($payload.PSObject.Properties['testChangedFiles']) {
-      if ($null -eq $payload.testChangedFiles) { $null } else { [string[]]@($payload.testChangedFiles) }
-    } elseif ((-not $payload.PSObject.Properties['testVerifyFresh']) -and (Get-Command Get-PrintWorkBranchChangedFiles -ErrorAction SilentlyContinue)) {
-      Get-PrintWorkBranchChangedFiles $gitRoot
-    } else { $null }
-    $changeTier = if (Get-Command Get-PrintWorkChangeTier -ErrorAction SilentlyContinue) { Get-PrintWorkChangeTier $changedFiles } else { 'heavy' }
-    if ($changeTier -ne 'heavy') {
-      $needsServer = $needsServer -and (@($changedFiles | Where-Object { $_ -match '^(server|crates)/' }).Count -gt 0)
-      $needsClient = $needsClient -and (@($changedFiles | Where-Object { $_ -match '^client/' }).Count -gt 0)
-    }
-
-    if ($payload.PSObject.Properties['testVerifyFresh'] -and ($null -ne $payload.testVerifyFresh)) {
-      $fpOk = [bool]$payload.testVerifyFresh
-      $scopes = if ($payload.PSObject.Properties['testScopes']) { @($payload.testScopes | ForEach-Object { [string]$_ }) } else { @('All') }
-      $skipUi = if ($payload.PSObject.Properties['testSkipUiSmoke']) { [bool]$payload.testSkipUiSmoke } else { $false }
-      $scopeOk = ($scopes -contains 'All') -or (
-        ($scopes -contains 'Repo') -and
-        ((-not $needsClient) -or ($scopes -contains 'Client')) -and
-        ((-not $needsServer) -or ($scopes -contains 'Server'))
-      )
-      $uiOk = (-not $isLocalWin) -or (-not $needsClient) -or (-not $skipUi)
-      $verifyOk = $fpOk -and $scopeOk -and $uiOk
-    } else {
-      $stampFile = Join-Path $gitRoot ".dev\runs\latest\verify-stamp.json"
-      if ((Get-Command Get-PrintWorkVerifyFingerprint -ErrorAction SilentlyContinue) -and (Test-Path -LiteralPath $stampFile -PathType Leaf)) {
-        try {
-          $stampObj = Get-Content -LiteralPath $stampFile -Raw | ConvertFrom-Json
-          $expectedFp = Get-PrintWorkVerifyFingerprint $gitRoot
-          $scopes = if ($stampObj.PSObject.Properties['scopes']) { @($stampObj.scopes | ForEach-Object { [string]$_ }) } else { @() }
-          $skipUi = if ($stampObj.PSObject.Properties['skipUiSmoke']) { [bool]$stampObj.skipUiSmoke } else { $true }
-          $scopeOk = ($scopes -contains 'All') -or (
-            ($scopes -contains 'Repo') -and
-            ((-not $needsClient) -or ($scopes -contains 'Client')) -and
-            ((-not $needsServer) -or ($scopes -contains 'Server'))
-          )
-          $uiOk = (-not $isLocalWin) -or (-not $needsClient) -or (-not $skipUi)
-          if (([string]$stampObj.status -eq 'PASS') -and
-              ([string]$stampObj.verifyFingerprint -eq $expectedFp) -and
-              $scopeOk -and $uiOk) {
-            $verifyOk = $true
+      function Split-ShellSegments([string]$Text, [char[]]$Delims) {
+        $segs = New-Object 'System.Collections.Generic.List[string]'
+        $sb = New-Object 'System.Text.StringBuilder'
+        $inSq = $false
+        $inDq = $false
+        for ($idx = 0; $idx -lt $Text.Length; $idx++) {
+          $ch = $Text[$idx]
+          if ($inSq) {
+            [void]$sb.Append($ch)
+            if ($ch -eq "'") { $inSq = $false }
+            continue
           }
-        } catch {
-          $verifyOk = $false
+          if ($inDq) {
+            [void]$sb.Append($ch)
+            if (($ch -eq '\' -or $ch -eq '`') -and ($idx + 1) -lt $Text.Length) {
+              $idx++
+              [void]$sb.Append($Text[$idx])
+            } elseif ($ch -eq '"') {
+              $inDq = $false
+            }
+            continue
+          }
+          if ($ch -eq "'") {
+            $inSq = $true
+            [void]$sb.Append($ch)
+          } elseif ($ch -eq '"') {
+            $inDq = $true
+            [void]$sb.Append($ch)
+          } elseif ($Delims -contains $ch) {
+            $segs.Add($sb.ToString())
+            $sb.Length = 0
+          } else {
+            [void]$sb.Append($ch)
+          }
+        }
+        if ($sb.Length -gt 0) { $segs.Add($sb.ToString()) }
+        if ($inSq -or $inDq) { return $null }
+        return ,$segs
+      }
+
+      $prefixClean = Remove-ShellComments $rawPrefix
+      $verbRx = '^(?i:cd|chdir|Set-Location|Push-Location|sl|pushd|Pop-Location|popd)$'
+      $quoteSegs = Split-ShellSegments $prefixClean @(';', '&', '|', "`r", "`n", '{', '(', ')')
+      $rawSegs = @($prefixClean -split '[;&|\r\n{()]')
+      $scanSegs = @($(if ($null -ne $quoteSegs) { @($quoteSegs) + $rawSegs } else { $rawSegs }) | Select-Object -Unique)
+      foreach ($seg in $scanSegs) {
+        $toks = @([regex]::Matches($seg, '(?:[^\s"'']|"(?:\\.|`.|[^"\\`])*"|''[^'']*'')+', [Text.RegularExpressions.RegexOptions]::None, [TimeSpan]::FromSeconds(2)) | ForEach-Object { $_.Value })
+        $i = 0
+        $afterWrapper = $false
+        while ($i -lt $toks.Count) {
+          $t = $toks[$i]
+          if ($t -match '^\$[\w:.]+$') {
+            if (($i + 1) -lt $toks.Count) {
+              if ($toks[$i + 1] -eq '=') { $i += 2; continue }
+              if ($toks[$i + 1].StartsWith('=')) { $toks[$i + 1] = $toks[$i + 1].Substring(1); $i++; continue }
+            }
+            break
+          }
+          if ($t -match '^\$[\w:.]+=(.*)$') {
+            if ([string]::IsNullOrEmpty($Matches[1])) { $i++ } else { $toks[$i] = $Matches[1] }
+            continue
+          }
+          if ($t -eq '&' -or $t -eq '.' -or $t -eq '!') { $i++; continue }
+          if ($t -match '^(?:[&!]+|\.(?=[''"`\\A-Za-z_]))(.+)$') { $toks[$i] = $Matches[1]; continue }
+          if ($t -match '^[0-9]*(?:>>?|<&?|>&)$') { $i += 2; continue }
+          if ($t -match '^[0-9]*(?:>>?|<).+') { $i++; continue }
+          if ($t -match '^[A-Za-z_][A-Za-z0-9_]*=') { $i++; continue }
+          if ($afterWrapper -and $t -match '^-') { $i++; continue }
+          $tClean = $t -replace '[\\`"'']', ''
+          if ($tClean -match '^(?i:if|then|else|elif|do)$') { $i++; continue }
+          if ($tClean -match '^(?i:builtin|command|time|exec|env)$') { $afterWrapper = $true; $i++; continue }
+          if ($t -match '[\\`"'']') {
+            $leafClean = ($t -replace '^.*[\\/]', '') -replace '[\\`"'']', ''
+            if (($tClean -match $verbRx) -or ($leafClean -match $verbRx)) { return $null }
+          }
+          break
         }
       }
-    }
+      $tailClean = Remove-ShellComments ($FullCmd.Substring($GitMatch.Index + $GitMatch.Length))
+      $tailCode = [regex]::Replace($tailClean, '''[^'']*''|"(?:\\.|`.|[^"\\`])*"', '""', [Text.RegularExpressions.RegexOptions]::None, [TimeSpan]::FromSeconds(2))
+      if (($prefixClean + "`n" + $GitMatch.Value + "`n" + $tailCode) -match '(?i)\b(?:GIT_DIR|GIT_WORK_TREE|GIT_COMMON_DIR|GIT_CONFIG_PARAMETERS|GIT_CONFIG_COUNT)\b') {
+        return $null
+      }
 
-    if (-not $verifyOk) {
-      Write-GuardDecision $effProvider 'deny' "Blocked git commit/push: .dev/runs/latest/verify-stamp.json is missing, stale, or incomplete for this $changeTier change (requires Repo$(if ($needsServer) { '+Server' })$(if ($needsClient) { '+Client + UI smoke' }) pass). Run 'pwsh -File scripts/tooling/verify.ps1' first (light changes: '-Scope Repo'). Repo: $gitRoot"
+      $redirected = $false
+      $dir = $DefaultRoot
+      if (-not [string]::IsNullOrWhiteSpace($PayloadCwd)) {
+        if (Test-Path -LiteralPath $PayloadCwd -PathType Container) {
+          $dir = (Resolve-Path -LiteralPath $PayloadCwd).Path
+          $redirected = $dir -ine $DefaultRoot
+        } else {
+          return $null
+        }
+      }
+
+      $prefixCode = [regex]::Replace($prefixClean, '''[^'']*''|"(?:\\.|`.|[^"\\`])*"', '""', [Text.RegularExpressions.RegexOptions]::None, [TimeSpan]::FromSeconds(2))
+      if ($prefixCode.Contains('<#')) { return $null }
+      if ($prefixCode -match '(?i)\b(?:cd|chdir|Set-Location|Push-Location|sl|pushd|Pop-Location|popd)\b') {
+        if ($prefixCode -match '[(){}&|#`]|<<|@["'']|<#' -or $prefixCode -match '(?i)\b(?:if|then|else|elif|fi|for|while|until|do|done|case|esac|try|catch|finally|switch|foreach)\b') {
+          return $null
+        }
+        $stmts = Split-ShellSegments $prefixClean @(';', '|', "`r", "`n")
+        if ($null -eq $stmts) { return $null }
+
+        $dirStack = New-Object 'System.Collections.Generic.Stack[string]'
+        foreach ($stmt in $stmts) {
+          $cdMatch = [regex]::Match($stmt, '^\s*(cd|chdir|Set-Location|Push-Location|sl|pushd|Pop-Location|popd)\b(.*)$', [Text.RegularExpressions.RegexOptions]::IgnoreCase)
+          if (-not $cdMatch.Success) {
+            $stmtCode = [regex]::Replace($stmt, '''[^'']*''|"(?:\\.|`.|[^"\\`])*"', '""', [Text.RegularExpressions.RegexOptions]::None, [TimeSpan]::FromSeconds(2))
+            if ($stmtCode -match '(?i)\b(?:cd|chdir|Set-Location|Push-Location|sl|pushd|Pop-Location|popd)\b') { return $null }
+            continue
+          }
+          $verb = $cdMatch.Groups[1].Value.ToLowerInvariant()
+          if ($verb -in @('pop-location', 'popd')) {
+            if (-not [string]::IsNullOrWhiteSpace($cdMatch.Groups[2].Value)) { return $null }
+            if ($dirStack.Count -eq 0) { return $null }
+            $dir = $dirStack.Pop()
+            continue
+          }
+          $tail = $cdMatch.Groups[2].Value.Trim() -replace '(?i)^(?:-(?:LiteralPath|Path)\s+)', ''
+          $tok = [regex]::Match($tail, '^(?:"([^"]*)"|''([^'']*)''|([^\s;&|]+))')
+          if (-not $tok.Success) { return $null }
+          if (-not [string]::IsNullOrWhiteSpace($tail.Substring($tok.Length))) { return $null }
+          $targets = @($tok.Groups[1].Value, $tok.Groups[2].Value, $tok.Groups[3].Value | Where-Object { $_ })
+          if ($targets.Count -eq 0) { return $null }
+          $target = $targets[0]
+          if ([string]::IsNullOrWhiteSpace($target) -or $target.Contains('$') -or $target -eq '-' -or $target -eq '+' -or $target.StartsWith('~')) {
+            return $null
+          }
+          if ($verb -in @('push-location', 'pushd')) { $dirStack.Push($dir) }
+          $next = if ([IO.Path]::IsPathRooted($target)) { $target } else { Join-Path $dir $target }
+          if (-not (Test-Path -LiteralPath $next -PathType Container)) { return $null }
+          $dir = (Resolve-Path -LiteralPath $next).Path
+          $redirected = $true
+        }
+      }
+
+      $flagsText = [regex]::Replace($GitMatch.Value, "^$GitStartPattern", '', [Text.RegularExpressions.RegexOptions]::IgnoreCase)
+      $flagsText = [regex]::Replace($flagsText, '\s*(?:commit|push)\s*$', '', [Text.RegularExpressions.RegexOptions]::IgnoreCase)
+      $hasAmbiguousQuote = { param([string]$s) $s.Contains('\"') -or $s.Contains('`"') -or $s.Contains("\'") -or $s.Contains('""') }
+      $flagTokens = @([regex]::Matches($flagsText, "$GitValPattern|\S+", [Text.RegularExpressions.RegexOptions]::None, [TimeSpan]::FromSeconds(2)) | ForEach-Object { $_.Value })
+      for ($i = 0; $i -lt $flagTokens.Count; $i++) {
+        $tok = $flagTokens[$i]
+        if ($tok -cmatch '^--(?:git-dir|work-tree)(?:=|$)') {
+          return $null
+        }
+        $cfgVal = $null
+        if ($tok -ceq '-c' -or $tok -ceq '--config-env') {
+          $i++
+          if ($i -ge $flagTokens.Count) { return $null }
+          $cfgVal = $flagTokens[$i]
+        } elseif ($tok -cmatch '^(?:-c|--config-env=)(.+)$') {
+          $cfgVal = $Matches[1]
+        }
+        if ($null -ne $cfgVal) {
+          if ((& $hasAmbiguousQuote $cfgVal) -or (($cfgVal -replace '[\\`"'']', '') -match '(?i)\bcore\.(?:worktree|bare)\b')) { return $null }
+          continue
+        }
+        if ($tok -cmatch '^--(?:namespace|super-prefix)$') {
+          $i++
+          if ($i -ge $flagTokens.Count -or (& $hasAmbiguousQuote $flagTokens[$i])) { return $null }
+          continue
+        }
+        $cRaw = $null
+        if ($tok -ceq '-C') {
+          $i++
+          if ($i -ge $flagTokens.Count) { return $null }
+          $cRaw = $flagTokens[$i]
+        } elseif ($tok -cmatch '^-C(.+)$') {
+          $cRaw = $Matches[1]
+        } else {
+          if (& $hasAmbiguousQuote $tok) { return $null }
+        }
+        if ($null -ne $cRaw) {
+          if ($cRaw.Contains('`"') -or $cRaw.Contains("\'") -or $cRaw.Contains('""') -or ($cRaw.Contains('\"') -and ($i + 1) -lt $flagTokens.Count)) { return $null }
+          $cArg = $cRaw
+          if (($cArg.StartsWith('"') -and $cArg.EndsWith('"')) -or ($cArg.StartsWith("'") -and $cArg.EndsWith("'"))) {
+            if ($cArg.Length -lt 2) { return $null }
+            $cArg = $cArg.Substring(1, $cArg.Length - 2)
+          }
+          if ([string]::IsNullOrWhiteSpace($cArg) -or $cArg.Contains('$')) { return $null }
+          $next = if ([IO.Path]::IsPathRooted($cArg)) { $cArg } else { Join-Path $dir $cArg }
+          if (-not (Test-Path -LiteralPath $next -PathType Container)) { return $null }
+          $dir = (Resolve-Path -LiteralPath $next).Path
+          $redirected = $true
+        }
+      }
+
+      $top = & git -C $dir rev-parse --show-toplevel 2>$null
+      if ($LASTEXITCODE -eq 0 -and -not [string]::IsNullOrWhiteSpace([string]$top)) {
+        $defCommon = & git -C $DefaultRoot rev-parse --path-format=absolute --git-common-dir 2>$null
+        if ($LASTEXITCODE -eq 0 -and -not [string]::IsNullOrWhiteSpace([string]$defCommon)) {
+          $dirCommon = & git -C $dir rev-parse --path-format=absolute --git-common-dir 2>$null
+          if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace([string]$dirCommon)) { return $null }
+          if ([IO.Path]::GetFullPath(([string]$dirCommon).Trim()) -ine [IO.Path]::GetFullPath(([string]$defCommon).Trim())) {
+            return $null
+          }
+        }
+        return [IO.Path]::GetFullPath(([string]$top).Trim())
+      }
+      if ($redirected) { return $null }
+      return $DefaultRoot
+    } catch {
+      return $null
     }
-   }
   }
 
-  if ($cmd -match "${gitCmdPrefix}commit\b") {
-    $stagedFiles = if ($payload.PSObject.Properties['testStagedFiles'] -and $null -ne $payload.testStagedFiles) {
-      @($payload.testStagedFiles | ForEach-Object { ([string]$_).Replace('\', '/').Trim() })
-    } else {
-     foreach ($gitRoot in $gitRoots) {
-      $cFiles = @(& git --literal-pathspecs -C $gitRoot -c core.quotePath=false diff --cached --name-only 2>$null | ForEach-Object { ([string]$_).Replace('\', '/').Trim() })
-      if ($cmd -match "${gitCmdPrefix}commit\b[^\r\n]*(?:\s-(?:[a-zA-Z]*a[a-zA-Z]*)\b|\s--all\b)" -or $cmd -match "${gitCmdPrefix}add\b") {
-        $cFiles += @(& git --literal-pathspecs -C $gitRoot -c core.quotePath=false diff --name-only 2>$null | ForEach-Object { ([string]$_).Replace('\', '/').Trim() })
-        if ($cmd -match "${gitCmdPrefix}add\b") {
-          $cFiles += @(& git --literal-pathspecs -C $gitRoot -c core.quotePath=false ls-files --others --exclude-standard 2>$null | ForEach-Object { ([string]$_).Replace('\', '/').Trim() })
+  $payloadCwd = if ($payload.PSObject.Properties['cwd'] -and $payload.cwd) { [string]$payload.cwd } else { '' }
+  $skipStampCheck = ($payload.PSObject.Properties['skipVerifyStampCheck'] -and ($payload.skipVerifyStampCheck -eq $true))
+  $candidateCmds = @($baseScanCmds + $expandedScanCmds | Select-Object -Unique)
+  if (-not $skipStampCheck) {
+    $isLocalWin = ($env:OS -eq 'Windows_NT') -and ($env:GITHUB_ACTIONS -ne 'true')
+    $verifyCache = @{}
+    foreach ($candidateCmd in $candidateCmds) {
+      foreach ($gp in $gitPrefixes) {
+        $gitWriteMatches = @(Get-SafeRegexMatches $candidateCmd "$($gp.Prefix)(commit|push)\b" $effProvider)
+        foreach ($gm in $gitWriteMatches) {
+          $verifyOk = $false
+          $needsServer = Test-Path -LiteralPath (Join-Path $root "Cargo.toml")
+          $needsClient = Test-Path -LiteralPath (Join-Path $root "client\PrintWork.sln")
+          $changeTier = 'heavy'
+          $gitRoot = if ($payload.PSObject.Properties['testVerifyFresh'] -and ($null -ne $payload.testVerifyFresh)) {
+            $root
+          } else {
+            Resolve-GitTargetRoot $candidateCmd $gm $root $payloadCwd $gitStart $gp.Val
+          }
+          if (-not [string]::IsNullOrWhiteSpace($gitRoot)) {
+            $useVerifyCache = (-not ($payload.PSObject.Properties['testVerifyFresh'] -and ($null -ne $payload.testVerifyFresh))) -and (-not $payload.PSObject.Properties['testChangedFiles'])
+            $stampCacheKey = $gitRoot.ToLowerInvariant()
+            if ($useVerifyCache -and $verifyCache.ContainsKey($stampCacheKey)) {
+              $cached = $verifyCache[$stampCacheKey]
+              $verifyOk = $cached.Ok
+              $changeTier = $cached.Tier
+              $needsServer = $cached.Server
+              $needsClient = $cached.Client
+            } else {
+              $needsServer = Test-Path -LiteralPath (Join-Path $gitRoot "Cargo.toml")
+              $needsClient = Test-Path -LiteralPath (Join-Path $gitRoot "client\PrintWork.sln")
+              # ADR #83: required verify scopes follow the change tier of the whole branch; unknown means heavy (full verify).
+              $changedFiles = if ($payload.PSObject.Properties['testChangedFiles']) {
+                if ($null -eq $payload.testChangedFiles) { $null } else { [string[]]@($payload.testChangedFiles) }
+              } elseif ((-not $payload.PSObject.Properties['testVerifyFresh']) -and (Get-Command Get-PrintWorkBranchChangedFiles -ErrorAction SilentlyContinue)) {
+                Get-PrintWorkBranchChangedFiles $gitRoot
+              } else { $null }
+              $changeTier = if (Get-Command Get-PrintWorkChangeTier -ErrorAction SilentlyContinue) { Get-PrintWorkChangeTier $changedFiles } else { 'heavy' }
+              if ($changeTier -ne 'heavy') {
+                $needsServer = $needsServer -and (@($changedFiles | Where-Object { $_ -match '^(server|crates)/' }).Count -gt 0)
+                $needsClient = $needsClient -and (@($changedFiles | Where-Object { $_ -match '^client/' }).Count -gt 0)
+              }
+
+              if ($payload.PSObject.Properties['testVerifyFresh'] -and ($null -ne $payload.testVerifyFresh)) {
+                $fpOk = [bool]$payload.testVerifyFresh
+                $scopes = if ($payload.PSObject.Properties['testScopes']) { @($payload.testScopes | ForEach-Object { [string]$_ }) } else { @('All') }
+                $skipUi = if ($payload.PSObject.Properties['testSkipUiSmoke']) { [bool]$payload.testSkipUiSmoke } else { $false }
+                $scopeOk = ($scopes -contains 'All') -or (
+                  ($scopes -contains 'Repo') -and
+                  ((-not $needsClient) -or ($scopes -contains 'Client')) -and
+                  ((-not $needsServer) -or ($scopes -contains 'Server'))
+                )
+                $uiOk = (-not $isLocalWin) -or (-not $needsClient) -or (-not $skipUi)
+                $verifyOk = $fpOk -and $scopeOk -and $uiOk
+              } else {
+                $stampFile = Join-Path $gitRoot ".dev\runs\latest\verify-stamp.json"
+                if ((Get-Command Get-PrintWorkVerifyFingerprint -ErrorAction SilentlyContinue) -and (Test-Path -LiteralPath $stampFile -PathType Leaf)) {
+                  try {
+                    $stampObj = Get-Content -LiteralPath $stampFile -Raw | ConvertFrom-Json
+                    $expectedFp = Get-PrintWorkVerifyFingerprint $gitRoot
+                    $scopes = if ($stampObj.PSObject.Properties['scopes']) { @($stampObj.scopes | ForEach-Object { [string]$_ }) } else { @() }
+                    $skipUi = if ($stampObj.PSObject.Properties['skipUiSmoke']) { [bool]$stampObj.skipUiSmoke } else { $true }
+                    $scopeOk = ($scopes -contains 'All') -or (
+                      ($scopes -contains 'Repo') -and
+                      ((-not $needsClient) -or ($scopes -contains 'Client')) -and
+                      ((-not $needsServer) -or ($scopes -contains 'Server'))
+                    )
+                    $uiOk = (-not $isLocalWin) -or (-not $needsClient) -or (-not $skipUi)
+                    if (([string]$stampObj.status -eq 'PASS') -and
+                        ([string]$stampObj.verifyFingerprint -eq $expectedFp) -and
+                        $scopeOk -and $uiOk) {
+                      $verifyOk = $true
+                    }
+                  } catch {
+                    $verifyOk = $false
+                  }
+                }
+                if ($useVerifyCache) {
+                  $verifyCache[$stampCacheKey] = @{ Ok = $verifyOk; Tier = $changeTier; Server = $needsServer; Client = $needsClient }
+                }
+              }
+            }
+          }
+
+          if (-not $verifyOk) {
+            Write-GuardDecision $effProvider 'deny' "Blocked git commit/push: .dev/runs/latest/verify-stamp.json is missing, stale, or incomplete for this $changeTier change (requires Repo$(if ($needsServer) { '+Server' })$(if ($needsClient) { '+Client + UI smoke' }) pass). Run 'pwsh -File scripts/tooling/verify.ps1' first (light changes: '-Scope Repo')."
+          }
         }
       }
-      @($cFiles | Where-Object { $_ } | Select-Object -Unique)
-     }
     }
-    $hasToolingStaged = @($stagedFiles | Where-Object { $_ -match '^(\.agents/|\.codex/|\.claude/|scripts/tooling/)' }).Count -gt 0
-    $hasProductStaged = @($stagedFiles | Where-Object { $_ -match '^(client/|server/|crates/)' }).Count -gt 0
-    if ($hasToolingStaged -and $hasProductStaged) {
-      Write-GuardDecision $effProvider 'deny' 'Blocked mixed git commit: stage tooling/hook files and product files (client/server/crates) in separate commits.'
+  }
+
+  $gitFilesCache = @{}
+  foreach ($candidateCmd in $candidateCmds) {
+    foreach ($gp in $gitPrefixes) {
+      $gitCommitMatches = @(Get-SafeRegexMatches $candidateCmd "$($gp.Prefix)commit\b" $effProvider)
+      foreach ($cm in $gitCommitMatches) {
+        $stagedFiles = if ($payload.PSObject.Properties['testStagedFiles'] -and $null -ne $payload.testStagedFiles) {
+          @($payload.testStagedFiles | ForEach-Object { ([string]$_).Replace('\', '/').Trim() })
+        } else {
+          $commitRoot = Resolve-GitTargetRoot $candidateCmd $cm $root $payloadCwd $gitStart $gp.Val
+          if ([string]::IsNullOrWhiteSpace($commitRoot)) {
+            Write-GuardDecision $effProvider 'deny' 'Blocked mixed git commit: stage tooling/hook files and product files (client/server/crates) in separate commits.'
+          }
+          $hasAllFlag = @(Get-SafeRegexMatches $candidateCmd "$($gp.Prefix)commit\b[^\r\n]*(?:\s-(?:[a-zA-Z]*a[a-zA-Z]*)\b|\s--all\b)" $effProvider).Count -gt 0
+          $hasGitAdd = @(Get-SafeRegexMatches $candidateCmd "$($gp.Prefix)add\b" $effProvider).Count -gt 0
+          $gitCacheKey = "$($commitRoot.ToLowerInvariant())|$hasAllFlag|$hasGitAdd"
+          if (-not $gitFilesCache.ContainsKey($gitCacheKey)) {
+            $cFiles = @(& git --literal-pathspecs -C $commitRoot -c core.quotePath=false diff --cached --name-only 2>$null | ForEach-Object { ([string]$_).Replace('\', '/').Trim() })
+            if ($hasAllFlag -or $hasGitAdd) {
+              $cFiles += @(& git --literal-pathspecs -C $commitRoot -c core.quotePath=false diff --name-only 2>$null | ForEach-Object { ([string]$_).Replace('\', '/').Trim() })
+              if ($hasGitAdd) {
+                $cFiles += @(& git --literal-pathspecs -C $commitRoot -c core.quotePath=false ls-files --others --exclude-standard 2>$null | ForEach-Object { ([string]$_).Replace('\', '/').Trim() })
+              }
+            }
+            $gitFilesCache[$gitCacheKey] = @($cFiles | Where-Object { $_ } | Select-Object -Unique)
+          }
+          $gitFilesCache[$gitCacheKey]
+        }
+        $hasToolingStaged = @($stagedFiles | Where-Object { $_ -match '^(\.agents/|\.codex/|\.claude/|scripts/tooling/)' }).Count -gt 0
+        $hasProductStaged = @($stagedFiles | Where-Object { $_ -match '^(client/|server/|crates/)' }).Count -gt 0
+        if ($hasToolingStaged -and $hasProductStaged) {
+          Write-GuardDecision $effProvider 'deny' 'Blocked mixed git commit: stage tooling/hook files and product files (client/server/crates) in separate commits.'
+        }
+      }
     }
   }
 }
