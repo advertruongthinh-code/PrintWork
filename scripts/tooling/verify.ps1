@@ -1,7 +1,8 @@
 [CmdletBinding()]
 param(
   [string[]]$Scope = @('All'),
-  [switch]$SkipUiSmoke
+  [switch]$SkipUiSmoke,
+  [switch]$ReuseFreshStamp
 )
 
 Set-StrictMode -Version Latest
@@ -32,6 +33,29 @@ $root = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot "..\..")).Path
 $pwshExe = (Get-Process -Id $PID).Path
 . (Join-Path $PSScriptRoot "compute-fingerprints.ps1")
 $initialVerifyFp = Get-PrintWorkVerifyFingerprint $root
+$verifyStampPath = Join-Path $root ".dev\runs\latest\verify-stamp.json"
+$verifyStampDir = Split-Path -Parent $verifyStampPath
+if ($ReuseFreshStamp -and (Test-Path -LiteralPath $verifyStampPath -PathType Leaf)) {
+  try {
+    $prevStamp = Get-Content -LiteralPath $verifyStampPath -Raw | ConvertFrom-Json
+    $prevScopes = if ($prevStamp.PSObject.Properties['scopes']) { @($prevStamp.scopes | ForEach-Object { [string]$_ }) } else { @() }
+    $prevSkipUi = if ($prevStamp.PSObject.Properties['skipUiSmoke']) { [bool]$prevStamp.skipUiSmoke } else { $true }
+    $prevScopeOk = ($prevScopes -contains 'All') -or (
+      ((-not $runRepo) -or ($prevScopes -contains 'Repo')) -and
+      ((-not $runServer) -or ($prevScopes -contains 'Server')) -and
+      ((-not $runClient) -or ($prevScopes -contains 'Client'))
+    )
+    $prevUiOk = (-not $runClient) -or $SkipUiSmoke -or (-not $prevSkipUi)
+    if (([string]$prevStamp.status -eq 'PASS') -and
+        ([string]$prevStamp.verifyFingerprint -eq $initialVerifyFp) -and
+        $prevScopeOk -and $prevUiOk) {
+      Write-Output "PASS verify (reused fresh stamp)"
+      exit 0
+    }
+  } catch {
+    # Ignore unreadable prior stamp and run verification normally.
+  }
+}
 $uiSmokePassed = $false
 
 if ($runRepo) {
@@ -1045,8 +1069,6 @@ finally {
   Pop-Location
 }
 
-$verifyStampPath = Join-Path $root ".dev\runs\latest\verify-stamp.json"
-$verifyStampDir = Split-Path -Parent $verifyStampPath
 if (-not (Test-Path -LiteralPath $verifyStampDir)) {
   New-Item -ItemType Directory -Force -Path $verifyStampDir | Out-Null
 }
