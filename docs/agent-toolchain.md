@@ -11,6 +11,5 @@ Danh mục áp dụng cho Codex, Claude Code và Google Antigravity (App, CLI, V
 | [impeccable](https://github.com/pbakaus/impeccable) | Thiết kế và audit giao diện WPF. |
 | [Graphify](https://github.com/Graphify-Labs/graphify) và [Serena](https://github.com/oraios/serena) | Đồ thị AST cục bộ và tra cứu symbol, tham chiếu trước khi sửa Rust hoặc C#. |
 | [rust-analyzer](https://github.com/rust-lang/rust-analyzer) và [Roslyn LSP](https://oraios.github.io/serena/02-usage/050_configuration.html) | LSP Rust và C# qua Serena trên máy phát triển. |
-| [Cloudflare Skills](https://github.com/cloudflare/skills) | Skill chính chủ `cloudflare` và `cloudflare-one` cho tài liệu, thiết kế và rà soát Cloudflare Tunnel, DNS, Zero Trust trong phạm vi PrintWork. |
 | [cloudflared](https://github.com/cloudflare/cloudflared) | Connector Tunnel chính chủ. Phạm vi công cụ AI là đối chiếu phiên bản, đọc tài liệu và kiểm tra cấu hình mẫu hoặc QA được giao. |
 | [Cloudflare API MCP](https://developers.cloudflare.com/agents/model-context-protocol/cloudflare/servers-for-cloudflare/) | Tài liệu và API chính chủ. Việc kết nối tài khoản hoặc thay đổi Tunnel, DNS, Access và production cần owner duyệt theo `AGENTS.md`. |

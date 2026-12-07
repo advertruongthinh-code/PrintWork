@@ -20,7 +20,7 @@ Brief giao việc cho subagent nhắc luôn rule này.
 | 2 | Thiết kế | EGM kết hợp agent-skills |
 | 3 | Quy trình thi công | agent-skills (caveman khi owner gọi) |
 | 4 | Phong cách code | ponytail ultra |
-| 5 | Chuyên môn theo tệp | impeccable, cloudflare, cloudflare-one |
+| 5 | Chuyên môn theo tệp | impeccable |
 | 6 | Tra cứu | graphify, Serena |
 | 7 | Kiểm | Agent Persona kèm ponytail-review |
 
@@ -71,14 +71,13 @@ Chọn tối đa 20 skill mỗi bước từ dòng tương ứng.
 | 10 | Auth, quyền, bí mật | security-and-hardening |
 | 11 | Giao diện WPF | impeccable |
 | 12 | Hiệu năng, log | performance-optimization, observability-and-instrumentation |
-| 13 | Cloudflare | cloudflare, cloudflare-one |
-| 14 | Review, QA | ponytail-review, code-review-and-quality, verify-and-stop |
-| 15 | Audit repo | ponytail-audit, ponytail-debt |
-| 16 | Đối chiếu spec | egm-drift-report |
-| 17 | Commit, CI, release | git-workflow-and-versioning, ci-cd-and-automation, shipping-and-launch |
-| 18 | Tài liệu, ADR | documentation-and-adrs |
-| 19 | Khảo sát kiến trúc | graphify, caveman-explore, egm-bootstrap |
-| 20 | Bàn giao, backlog | using-agent-skills (kèm `handoff.ps1` và `gh`) |
+| 13 | Review, QA | ponytail-review, code-review-and-quality, verify-and-stop |
+| 14 | Audit repo | ponytail-audit, ponytail-debt |
+| 15 | Đối chiếu spec | egm-drift-report |
+| 16 | Commit, CI, release | git-workflow-and-versioning, ci-cd-and-automation, shipping-and-launch |
+| 17 | Tài liệu, ADR | documentation-and-adrs |
+| 18 | Khảo sát kiến trúc | graphify, caveman-explore, egm-bootstrap |
+| 19 | Bàn giao, backlog | using-agent-skills (kèm `handoff.ps1` và `gh`) |
 
 - Chỉ dùng khi owner gọi: các skill caveman còn lại, cavecrew, megacave, ultracave, ponytail-gain, ponytail-help.
 - Không dùng: spec-driven-development, frontend-ui-engineering, accessibility-engineering, browser-testing-with-devtools.
