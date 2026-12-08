@@ -68,14 +68,31 @@ $cases = @(
 )
 
 $guard = Join-Path $root '.agents/hooks/pre-tool-guard.ps1'
-$i = 0
-foreach ($case in $cases) {
-  $i++
-  $actual = Get-Decision $guard $case[0] $case[2]
-  if ($actual -ne $case[1]) {
-    throw "routing case $i ($($case[0])): expected $($case[1]), got $actual for $($case[2] | ConvertTo-Json -Compress -Depth 8)"
+$prepared = for ($idx = 0; $idx -lt $cases.Count; $idx++) {
+  $c = $cases[$idx]
+  [PSCustomObject]@{
+    Index    = $idx + 1
+    Provider = [string]$c[0]
+    Expected = [string]$c[1]
+    Json     = ($c[2] | ConvertTo-Json -Compress -Depth 8)
   }
 }
+$failures = @($prepared | ForEach-Object -ThrottleLimit 6 -Parallel {
+  $item = $_
+  $out = ($item.Json | & $using:pwshExe -NoProfile -ExecutionPolicy Bypass -File $using:guard -Provider $item.Provider -Root $using:root) | Out-String
+  if ($LASTEXITCODE -ne 0) {
+    return "routing case $($item.Index) ($($item.Provider)): guard exited with $LASTEXITCODE"
+  }
+  $r = $out | ConvertFrom-Json
+  $actual = if ($r.PSObject.Properties['hookSpecificOutput']) { $r.hookSpecificOutput.permissionDecision } elseif ($r.PSObject.Properties['decision']) { $r.decision } else { 'allow' }
+  if ($actual -ne $item.Expected) {
+    return "routing case $($item.Index) ($($item.Provider)): expected $($item.Expected), got $actual for $($item.Json)"
+  }
+} | Where-Object { $_ })
+if ($failures.Count -gt 0) {
+  throw ($failures -join "`n")
+}
+$i = $cases.Count
 
 # Issue #63: Fable needs the owner's own chat approval, spent on first use; a hook "ask" shows no prompt in bypass mode.
 $fableOk = "duy$([char]0x1EC7)t Fable"
