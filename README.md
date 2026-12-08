@@ -16,7 +16,8 @@ Hệ thống quản lý lệnh sản xuất toàn diện cho hoạt động in: 
 ## Kiến trúc ngắn gọn
 
 - **Server (`DS923+`, Docker):** Rust (`axum` + SQLite WAL), xác thực AD/Kerberos (`ADVER-TT.LOCAL`), sidecar dựng ảnh xem trước cô lập `printwork-thumbs` (`network_mode: none`), và connector `printwork-cloudflared`.
-- **Client (`Windows 11 / 10 / 7 x64`):** C# WPF (`.NET Framework 4.8`), chạy nhẹ dưới khay hệ thống, giao diện Sáng/Tối VS Code 2026 đạt chuẩn tương phản WCAG 2.2 AA (`>= 4.5:1`).
+- **Client (`Windows 11 / 10 / 7 SP1 x64`):** Lõi C# `.NET Framework 4.8` (`PrintWork.Core`) + **Embedded Web UI** trên `127.0.0.1` (**WebView2** trên Windows 10/11; cửa sổ app trình duyệt `--app=` tương thích Chrome 109 trên Windows 7 SP1; thay thế dần tầng WPF cũ theo từng lát cắt), chạy nhẹ dưới khay hệ thống, giao diện Sáng/Tối VS Code 2026 đạt chuẩn tương phản WCAG 2.2 AA (`>= 4.5:1`).
+- **Deployer v2:** `.NET 8 + WebView2`, dùng chung hệ giao diện HTML/CSS và bộ icon Lucide với Client v2.
 
 ## Tài liệu chuẩn (Living Specs)
 

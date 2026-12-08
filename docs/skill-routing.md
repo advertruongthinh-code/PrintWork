@@ -20,7 +20,7 @@ Brief giao việc cho subagent nhắc luôn rule này.
 | 2 | Thiết kế | EGM kết hợp agent-skills |
 | 3 | Quy trình thi công | agent-skills (caveman khi owner gọi) |
 | 4 | Phong cách code | ponytail ultra |
-| 5 | Chuyên môn theo tệp | impeccable |
+| 5 | Chuyên môn theo tệp | impeccable, frontend-ui-engineering, accessibility-engineering, browser-testing-with-devtools |
 | 6 | Tra cứu | graphify, Serena |
 | 7 | Kiểm | Agent Persona kèm ponytail-review |
 
@@ -69,7 +69,7 @@ Chọn tối đa 20 skill mỗi bước từ dòng tương ứng.
 | 8 | Refactor | code-simplification, safe-refactor |
 | 9 | Migration, bỏ tính năng | migration, deprecation-and-migration |
 | 10 | Auth, quyền, bí mật | security-and-hardening |
-| 11 | Giao diện WPF | impeccable |
+| 11 | Giao diện Web UI (Client & Deployer) | impeccable, frontend-ui-engineering, accessibility-engineering, browser-testing-with-devtools |
 | 12 | Hiệu năng, log | performance-optimization, observability-and-instrumentation |
 | 13 | Review, QA | ponytail-review, code-review-and-quality, verify-and-stop |
 | 14 | Audit repo | ponytail-audit, ponytail-debt |
@@ -80,4 +80,16 @@ Chọn tối đa 20 skill mỗi bước từ dòng tương ứng.
 | 19 | Bàn giao, backlog | using-agent-skills (kèm `handoff.ps1` và `gh`) |
 
 - Chỉ dùng khi owner gọi: các skill caveman còn lại, cavecrew, megacave, ultracave, ponytail-gain, ponytail-help.
-- Không dùng: spec-driven-development, frontend-ui-engineering, accessibility-engineering, browser-testing-with-devtools.
+- Không dùng: spec-driven-development.
+
+## Điều phối chi tiết cho Web UI (Client & Deployer)
+
+Khi làm việc về giao diện HTML/CSS/JS hoặc mockup, đọc `impeccable/SKILL.md` kèm các nhánh trong `reference/` và skill web phù hợp:
+
+| Tình huống UI/UX | Nhánh `impeccable` (`reference/*.md`) | Skill đi kèm |
+| --- | --- | --- |
+| Dựng mockup mới, cấu trúc màn hình | `shape`, `layout`, `typeset`, `colorize` | `frontend-ui-engineering` |
+| Motion kéo thả, chuyển trạng thái | `animate` | `ponytail`, `frontend-ui-engineering` |
+| Kiểm trạng thái biên, Chrome 109 Win7, tương phản | `harden`, `audit`, `critique` | `accessibility-engineering`, `accessibility-auditor`, `web-performance-auditor` |
+| Tinh chỉnh cuối, bỏ thừa trước chốt mockup | `polish`, `distill` | `ponytail` |
+| Kiểm thử tương tác qua `--qa` | `audit` | `browser-testing-with-devtools` |

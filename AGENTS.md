@@ -10,7 +10,8 @@ Ký hiệu nơi cưỡng chế: **[G]** `.agents/hooks/pre-tool-guard.ps1`, **[S
 
 - Quản lý lệnh sản xuất in: điều phối tệp, đồng bộ xưởng thời gian thực, báo cáo tháng. Vai trò theo SID trong `role-mapping.json`: Quản lý sản xuất, Điều phối viên, Nhân viên in.
 - **Server:** Rust `axum` + SQLite WAL, Docker trên NAS DS923+ (DSM 7.3), AD/Kerberos `ADVER-TT.LOCAL`, LDAP GSSAPI cổng 389, không simple bind. Xưởng dùng NAS DS918+ ở LAN khác, nhận `SanXuat` một chiều từ DS923+.
-- **Client:** C# WPF `.NET Framework 4.8`, Portable hoàn toàn trên Windows 11, 10, 7 x64, TLS 1.2, cấu hình và log ở `%LOCALAPPDATA%\PrintWork`; máy trạm không cài Tailscale; tự cập nhật gói `.zip` có SHA-256 và chữ ký RSA, bắt buộc cập nhật bằng HTTP 426.
+- **Client (Desktop v2):** Lõi **C# `.NET Framework 4.8`** (`PrintWork.Core`, mở tệp SMB 1 chạm, `LocalSmbProbe`, dò 3 tuyến ưu tiên LAN `300ms`) kèm tầng giao diện chuyển từ WPF sang **Embedded Web UI** (HTML/CSS/JS phục vụ trên `127.0.0.1`: **WebView2** trên Windows 10/11, cửa sổ app trình duyệt `--app=` tương thích Chrome 109 trên Windows 7 x64, QA tương tác qua `--qa` + Chrome DevTools); Portable hoàn toàn trên Windows 11, 10, 7 x64, TLS 1.2, cấu hình và log ở `%LOCALAPPDATA%\PrintWork`; máy trạm không cài Tailscale; tự cập nhật gói `.zip` có SHA-256 và chữ ký RSA, bắt buộc cập nhật bằng HTTP 426. Tầng WPF cũ trên `main` được thay thế dần theo từng lát cắt đã duyệt mockup và thiết kế EGM.
+- **Deployer v2:** **`.NET 8 + WebView2`**, dùng chung hệ giao diện HTML/CSS và bộ icon **Lucide** với Client v2.
 - Cấm `unwrap()`/`expect()` trong mã production Rust, client bật `Nullable` và coi cảnh báo là lỗi **[V]**; dùng newtype cho đơn vị đo và quyền.
 
 ## 2. Cấm và phải hỏi
@@ -51,7 +52,7 @@ Ký hiệu nơi cưỡng chế: **[G]** `.agents/hooks/pre-tool-guard.ps1`, **[S
 - **Gom việc nhỏ:** việc Nhẹ hoặc Vừa owner không bảo làm ngay thì ghi một ô vào issue "Đợt việc nhỏ <số>" (`level:0`); đủ 5 thì nhắc owner mở đợt, `egm-lite` một lần mỗi đợt. Việc owner ra lệnh trực tiếp thì làm ngay sau câu hỏi tiếp nhận. Không gom việc Nặng, vùng nhạy cảm, lỗi chặn vận hành, lỗi bảo mật.
 - Trong đợt gom, mức tính theo từng việc (mỗi việc một commit trừ khi phải sửa chung).
 - Nghiệm thu: review code, bảo mật, test, và `egm-drift-report` đối chiếu living specs.
-- Bỏ qua khi chưa có phần web: `frontend-ui-engineering`, `accessibility-engineering`, `browser-testing-with-devtools`, các auditor web và accessibility.
+- Phần Web UI (Client v2 & Deployer v2): dùng `frontend-ui-engineering`, `accessibility-engineering`, `browser-testing-with-devtools`, `accessibility-auditor` và `web-performance-auditor` cho giao diện HTML/CSS/JS và kiểm thử Chrome DevTools.
 
 ## 5. Sinh subagent
 
@@ -66,7 +67,7 @@ Ký hiệu nơi cưỡng chế: **[G]** `.agents/hooks/pre-tool-guard.ps1`, **[S
 
 - Chạy `pwsh -File scripts/tooling/verify.ps1`, đạt `exit 0`. Commit và push cần dấu verify khớp nội dung, phạm vi theo mức của cả nhánh: Nhẹ cần Repo; Vừa thêm Server khi chạm `server/`, `crates/` và thêm Client cùng UI smoke trên Windows khi chạm `client/`; Nặng hoặc không xác định được cần đầy đủ **[G] [S]**. Không sửa test để né lỗi.
 - Việc Vừa và Nặng: agent tự gọi review độc lập sau lần sửa cuối (`code-reviewer`, `test-engineer`, `security-auditor`; hết quota thì skill review); vùng auth, update, deploy-backup gọi thêm `security-auditor`. Đây là rule agent tự giữ, hook không chặn. Sửa rule, hook, tệp nối hook không cần review. Reviewer kết bằng `PrintWork-Review: pass` hoặc `findings`.
-- Sửa UI Desktop hoặc Deployer: đọc `SKILL.md` của `impeccable` bằng công cụ đọc tệp, có dấu UI smoke mới, mở xem ảnh PNG mới sau lần sửa cuối và đối chiếu 1:1 với mockup **[S]**.
+- Sửa UI Desktop hoặc Deployer: đọc `SKILL.md` của `impeccable` bằng công cụ đọc tệp, có dấu UI smoke mới, mở xem ảnh PNG mới sau lần sửa cuối và đối chiếu 1:1 với mockup **[S]** (với lát Web UI, kiểm thêm luồng tương tác qua `--qa` + Chrome DevTools).
 - Tooling (`.agents/`, `.codex/`, `.claude/`, `scripts/tooling/`) và mã sản phẩm (`client/`, `server/`, `crates/`) commit riêng; chạy `git add` rồi `git commit` thành hai lệnh **[G]**.
 - `verify.ps1` còn kiểm **[V]**: ba tệp cấu hình hook cùng gọi đủ script; `installer/*.ps1` chạy được trên PowerShell 2.0; SQL migration và `pre-push` dùng LF; không đưa lên repo `docs/STATE.md`, `docs/decisions/`, `docs/reports/`, `docs/operations/`.
 - Đổi hợp đồng thì cập nhật `domain.md`, `docs/designs/*` cùng lúc. Thay đổi UI hoặc luồng nghiệp vụ kèm bằng chứng chạy thật (test, ảnh).
