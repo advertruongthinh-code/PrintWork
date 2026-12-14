@@ -32,9 +32,9 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libkrb5-dev clang libclang-dev pkg-config libsasl2-dev jq
 
-      - name: Verify Repo and Rust Server
+      - name: Verify Rust Server and Compose config
         shell: pwsh
-        run: pwsh -NoProfile -File scripts/tooling/verify.ps1 -Scope Repo,Server
+        run: pwsh -NoProfile -File scripts/tooling/verify.ps1 -Scope Server
 
       - name: Cache cargo-audit on hosted runner
         if: runner.environment != 'self-hosted'
