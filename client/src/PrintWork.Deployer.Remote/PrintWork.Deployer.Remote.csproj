@@ -12,6 +12,7 @@
 
   <ItemGroup>
     <PackageReference Include="SSH.NET" Version="2026.0.1" />
+    <PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
   </ItemGroup>
 
   <ItemGroup>
