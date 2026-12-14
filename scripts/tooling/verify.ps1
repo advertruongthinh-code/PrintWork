@@ -323,20 +323,20 @@ try {
           Expected = 'allow'
         },
         @{
-          Name     = 'Direct C# Level-0 edit without Graphify survey is denied'
+          Name     = 'Direct C# Level-0 edit without Graphify survey is allowed (ADR #106)'
           Payload  = @{
             toolCall      = @{ name = 'edit_file'; args = @{ Path = 'client/src/PrintWork.Core/Services/CatalogStore.cs' } }
             testMcpSurvey = @{ localGraphify = $true; localSerena = $true; usedGraphify = $false; usedSerena = $true }
           }
-          Expected = 'deny'
+          Expected = 'allow'
         },
         @{
-          Name     = 'Direct C# Level-0 edit without Serena survey is denied'
+          Name     = 'Direct C# Level-0 edit without Serena survey is allowed (ADR #106)'
           Payload  = @{
             toolCall      = @{ name = 'edit_file'; args = @{ Path = 'client/src/PrintWork.Core/Services/CatalogStore.cs' } }
             testMcpSurvey = @{ localGraphify = $true; localSerena = $true; usedGraphify = $true; usedSerena = $false }
           }
-          Expected = 'deny'
+          Expected = 'allow'
         },
         @{
           Name     = 'Direct C# Level-0 edit with Graphify + Serena surveys is allowed'
@@ -366,16 +366,14 @@ try {
           ExpectedPermission = 'deny'
         },
         @{
-          Name               = 'Codex apply_patch command requires the Graphify survey'
+          Name               = 'Codex apply_patch on non-sensitive C# file is allowed without Graphify survey (ADR #106)'
           Payload            = @{
             session_id    = 'codex-patch-fixture'
             tool_name     = 'apply_patch'
             tool_input    = @{ command = "*** Begin Patch`n*** Update File: client/src/PrintWork.Core/Services/CatalogStore.cs`n@@`n-previous`n+changed`n*** End Patch" }
             testMcpSurvey = @{ localGraphify = $true; localSerena = $true; usedGraphify = $false; usedSerena = $true }
           }
-          Expected           = 'block'
-          ExpectedPermission = 'deny'
-          ExpectedReason     = 'Graphify MCP first'
+          Expected           = 'allow-empty'
         },
         @{
           Name               = 'Codex apply_patch checks a move destination relative to the session directory'
@@ -669,7 +667,7 @@ try {
         Expected = 'allow'
       },
       @{
-        Name     = 'C# edit without Serena/Graphify usage blocks stop'
+        Name     = 'C# edit without Serena/Graphify usage allows stop (ADR #106)'
         Payload  = @{
           terminationReason  = 'NO_TOOL_CALL'
           fullyIdle          = $true
@@ -688,7 +686,7 @@ try {
             usedSerena             = $false
           }
         }
-        Expected = 'continue'
+        Expected = 'allow'
       }
     )
     foreach ($case in $stopCases) {

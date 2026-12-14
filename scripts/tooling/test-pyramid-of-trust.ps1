@@ -64,54 +64,36 @@ New-Item -ItemType Directory -Force -Path $tmpDir | Out-Null
 
 try {
   if ($Chunk -eq 1) {
-  # 1. PreToolUse: Serena replace_content on C# without Graphify/Serena must DENY
+  # 1-5 (ADR #106): Graphify/Serena are optional aids; raw reads, broad grep, and Rust/C# edits without MCP survey are allowed.
   $r1 = Invoke-HookJson $guard 'gemini' @{
     toolCall      = @{ name = 'call_mcp_tool'; args = @{ ServerName = 'printwork-toolchain_serena'; ToolName = 'replace_content'; Arguments = @{ relative_path = 'client/src/PrintWork.Core/Services/ApiClient.cs' } } }
     cwd           = $rootPath
     testMcpSurvey = @{ localGraphify = $true; localSerena = $true; usedGraphify = $false; usedSerena = $false }
   }
-  Assert-Decision $r1 'deny' 'Serena replace_content without Graphify'
+  Assert-Decision $r1 'allow' 'Serena replace_content without Graphify allowed (ADR #106)'
 
-  # 2. PreToolUse: Full-file raw read of Rust/C# before Graphify/Serena must DENY
   $r2 = Invoke-HookJson $guard 'gemini' @{
     toolCall      = @{ name = 'read_file'; args = @{ Path = (Join-Path $rootPath 'server\src\config.rs') } }
     cwd           = $rootPath
     testMcpSurvey = @{ localGraphify = $true; localSerena = $true; usedGraphify = $false; usedSerena = $false; priorCodeReads = @() }
   }
-  Assert-Decision $r2 'deny' 'Full-file Rust read before Graphify/Serena'
-
-  # 3. PreToolUse: Narrow <=120 line read on 1st file before Graphify/Serena must ALLOW, 3rd file must DENY
-  $r3a = Invoke-HookJson $guard 'gemini' @{
-    toolCall      = @{ name = 'read_file'; args = @{ Path = (Join-Path $rootPath 'server\src\config.rs'); StartLine = 1; EndLine = 60 } }
-    cwd           = $rootPath
-    testMcpSurvey = @{ localGraphify = $true; localSerena = $true; usedGraphify = $false; usedSerena = $false; priorCodeReads = @() }
-  }
-  Assert-Decision $r3a 'allow' 'First narrow Rust read'
+  Assert-Decision $r2 'allow' 'Full-file Rust read without Graphify/Serena allowed (ADR #106)'
 
   $r3b = Invoke-HookJson $guard 'gemini' @{
     toolCall      = @{ name = 'read_file'; args = @{ Path = (Join-Path $rootPath 'server\src\main.rs'); StartLine = 1; EndLine = 60 } }
     cwd           = $rootPath
     testMcpSurvey = @{ localGraphify = $true; localSerena = $true; usedGraphify = $false; usedSerena = $false; priorCodeReads = @('server/src/config.rs', 'server/src/auth.rs') }
   }
-  Assert-Decision $r3b 'deny' 'Third Rust/C# read before Graphify/Serena'
+  Assert-Decision $r3b 'allow' 'Third Rust/C# read without Graphify/Serena allowed (ADR #106)'
 
-  # 4. PreToolUse: Full-file read AFTER Graphify/Serena must ALLOW
-  $r4 = Invoke-HookJson $guard 'gemini' @{
-    toolCall      = @{ name = 'read_file'; args = @{ Path = (Join-Path $rootPath 'server\src\config.rs') } }
-    cwd           = $rootPath
-    testMcpSurvey = @{ localGraphify = $true; localSerena = $true; usedGraphify = $true; usedSerena = $false; priorCodeReads = @() }
-  }
-  Assert-Decision $r4 'allow' 'Rust read after Graphify survey'
-
-  # 5. PreToolUse: Claude broad Grep on server/src AND repo root "." before Graphify/Serena must DENY
   $r5a = Invoke-HookJson $guard 'claude' @{
     tool_name     = 'Grep'
     tool_input    = @{ path = (Join-Path $rootPath 'server\src'); pattern = 'AppConfig' }
     cwd           = $rootPath
     testMcpSurvey = @{ localGraphify = $true; localSerena = $true; usedGraphify = $false; usedSerena = $false }
   }
-  if ([string]$r5a.hookSpecificOutput.permissionDecision -ne 'deny') {
-    throw "Broad Grep on server/src before Graphify/Serena: expected deny"
+  if ($r5a.PSObject.Properties['hookSpecificOutput'] -and [string]$r5a.hookSpecificOutput.permissionDecision -eq 'deny') {
+    throw "Broad Grep on server/src should be allowed (ADR #106)"
   }
 
   $r5b = Invoke-HookJson $guard 'claude' @{
@@ -120,8 +102,8 @@ try {
     cwd           = $rootPath
     testMcpSurvey = @{ localGraphify = $true; localSerena = $true; usedGraphify = $false; usedSerena = $false }
   }
-  if ([string]$r5b.hookSpecificOutput.permissionDecision -ne 'deny') {
-    throw "Broad Grep on repo root '.' before Graphify/Serena: expected deny"
+  if ($r5b.PSObject.Properties['hookSpecificOutput'] -and [string]$r5b.hookSpecificOutput.permissionDecision -eq 'deny') {
+    throw "Broad Grep on repo root '.' should be allowed (ADR #106)"
   }
 
   # 5c. PreToolUse: Multiline git commit without fresh verify-stamp must DENY
@@ -226,18 +208,18 @@ try {
   }
   Assert-Decision $s9 'allow' 'Desktop UI edit with PNG inspection allows stop without forced UI skill'
 
-  # 10. Stop gate: i-have-adhd >3200 chars on non-edit turn and filler opener must block
+  # 10 (ADR #106): Stop gate no longer blocks on >3200 chars or filler pleasantries
   $s10a = Invoke-HookJson $stopGate 'gemini' @{
     terminationReason = 'NO_TOOL_CALL'; fullyIdle = $true; executionNum = 1
     last_assistant_message = ('x' * 3205)
   }
-  Assert-Decision $s10a 'continue' 'Non-edit response >3200 chars'
+  Assert-Decision $s10a 'allow' 'Non-edit response >3200 chars allowed (ADR #106)'
 
   $s10b = Invoke-HookJson $stopGate 'gemini' @{
     terminationReason = 'NO_TOOL_CALL'; fullyIdle = $true; executionNum = 1
     last_assistant_message = "Great question! Here is the answer."
   }
-  Assert-Decision $s10b 'continue' 'Banned filler opener'
+  Assert-Decision $s10b 'allow' 'Filler opener allowed (ADR #106)'
 
   # 11. Stop gate: Deployer screenshotCount matches actual Get-PrintWorkDeployerSmokeFiles count (18, not 16)
   $expectedDeployerCount = @(Get-PrintWorkDeployerSmokeFiles).Count
@@ -287,18 +269,10 @@ try {
     throw "Codex spawn_agent test-engineer with reasoning_effort=low: expected deny"
   }
 
-  # 14. Hook-denied Graphify/Serena calls & errored subagents must NOT satisfy gates or trip errored flags
+  # 14 (ADR #106): Non-sensitive C# edit allowed without Graphify/Serena; errored subagents return valid JSON
   $txDenial = Join-Path $tmpDir 'hook-denial.jsonl'
   $lines14 = @(
-    (@{ type = 'user'; message = @{ role = 'user'; content = 'edit ApiClient.cs' } } | ConvertTo-Json -Compress -Depth 6),
-    (@{ type = 'assistant'; message = @{ role = 'assistant'; content = @(
-      @{ type = 'tool_use'; id = 'g1'; name = 'mcp__printwork-toolchain_graphify__query_graph'; input = @{ question = 'ApiClient' } },
-      @{ type = 'tool_use'; id = 's1'; name = 'mcp__printwork-toolchain_serena__replace_in_files'; input = @{ relative_path = 'client/src/PrintWork.Core/Services' } }
-    ) } } | ConvertTo-Json -Compress -Depth 6),
-    (@{ type = 'user'; message = @{ role = 'user'; content = @(
-      @{ type = 'tool_result'; tool_use_id = 'g1'; is_error = $true; content = @(@{ type = 'text'; text = 'Blocked stale Graphify query: 0-token AST rebuild failed.' }) },
-      @{ type = 'tool_result'; tool_use_id = 's1'; is_error = $true; content = 'Blocked directory-scoped Serena replace_in_files on dir.' }
-    ) } } | ConvertTo-Json -Compress -Depth 6)
+    (@{ type = 'user'; message = @{ role = 'user'; content = 'edit ApiClient.cs' } } | ConvertTo-Json -Compress -Depth 6)
   )
   [IO.File]::WriteAllLines($txDenial, $lines14, [Text.UTF8Encoding]::new($false))
   $r14 = Invoke-HookJson $guard 'claude' @{
@@ -307,8 +281,8 @@ try {
     cwd             = $rootPath
     transcript_path = $txDenial
   }
-  if ([string]$r14.hookSpecificOutput.permissionDecision -ne 'deny') {
-    throw "Denied Graphify/Serena calls must not unlock ApiClient.cs edit"
+  if ($r14.PSObject.Properties['hookSpecificOutput'] -and [string]$r14.hookSpecificOutput.permissionDecision -eq 'deny') {
+    throw "Non-sensitive ApiClient.cs edit should be allowed without Graphify/Serena (ADR #106)"
   }
 
   $txSubErr = Join-Path $tmpDir 'subagent-err.jsonl'
@@ -678,60 +652,15 @@ try {
   }
 
   # 20. Swarm & friction fixes (F1 small-file/denied-read, F2 read-only shell Stop, F3 swarm review, F4 inherited weak model)
-  # 20a (F1): Small .cs file (<=120 lines) raw read allowed; >120-line file denied; denied reads do not poison priorCodeReads; 2 real reads + 3rd denied
+  # 20a (ADR #106): Raw reads of small/large/multiple .cs files are all allowed without Graphify/Serena survey.
   $smallCsRepo = Join-Path $tmpDir 'f1-small-cs'
   New-Item -ItemType Directory -Force -Path (Join-Path $smallCsRepo 'client\src\PrintWork.Core\Services') | Out-Null
-  New-Item -ItemType Directory -Force -Path (Join-Path $smallCsRepo 'graphify-out') | Out-Null
-  New-Item -ItemType Directory -Force -Path (Join-Path $smallCsRepo '.serena') | Out-Null
-  [IO.File]::WriteAllText((Join-Path $smallCsRepo 'graphify-out\graph.json'), '{}', [Text.UTF8Encoding]::new($false))
-  [IO.File]::WriteAllText((Join-Path $smallCsRepo 'graphify-out\.graphify_python'), 'python', [Text.UTF8Encoding]::new($false))
-  [IO.File]::WriteAllText((Join-Path $smallCsRepo '.serena\project.yml'), 'project_name: test', [Text.UTF8Encoding]::new($false))
-  [IO.File]::WriteAllText((Join-Path $smallCsRepo 'client\src\PrintWork.Core\Services\Tiny.cs'), "namespace T { class Tiny {} }`n", [Text.UTF8Encoding]::new($false))
   [IO.File]::WriteAllText((Join-Path $smallCsRepo 'client\src\PrintWork.Core\Services\Big.cs'), ((1..130 | ForEach-Object { "// line $_" }) -join "`n"), [Text.UTF8Encoding]::new($false))
-  $txDeniedReads = Join-Path $tmpDir 'f1-denied-reads.jsonl'
-  $f1Lines = @(
-    (@{ type = 'user'; message = @{ role = 'user'; content = 'inspect Tiny.cs' } } | ConvertTo-Json -Compress -Depth 6),
-    (@{ type = 'assistant'; message = @{ role = 'assistant'; content = @(
-      @{ type = 'tool_use'; id = 'r1'; name = 'read_file'; input = @{ Path = (Join-Path $smallCsRepo 'client\src\PrintWork.Core\Services\A.cs') } },
-      @{ type = 'tool_use'; id = 'r2'; name = 'read_file'; input = @{ Path = (Join-Path $smallCsRepo 'client\src\PrintWork.Core\Services\B.cs') } }
-    ) } } | ConvertTo-Json -Compress -Depth 6),
-    (@{ type = 'user'; message = @{ role = 'user'; content = @(
-      @{ type = 'tool_result'; tool_use_id = 'r1'; is_error = $true; content = 'tool call denied by pre-tool hook: Blocked full-file raw read' },
-      @{ type = 'tool_result'; tool_use_id = 'r2'; is_error = $true; content = 'tool call denied by pre-tool hook: Blocked full-file raw read' }
-    ) } } | ConvertTo-Json -Compress -Depth 6)
-  )
-  [IO.File]::WriteAllLines($txDeniedReads, $f1Lines, [Text.UTF8Encoding]::new($false))
-  $r20a1 = Invoke-HookJson $guard 'gemini' @{
-    toolCall       = @{ name = 'read_file'; args = @{ Path = (Join-Path $smallCsRepo 'client\src\PrintWork.Core\Services\Tiny.cs') } }
-    cwd            = $smallCsRepo
-    transcriptPath = $txDeniedReads
-  } -HookRoot $smallCsRepo
-  Assert-Decision $r20a1 'allow' '20a1 (F1): Small .cs file <=120 lines allowed and denied reads must not poison priorCodeReads'
   $r20a2 = Invoke-HookJson $guard 'gemini' @{
-    toolCall       = @{ name = 'read_file'; args = @{ Path = (Join-Path $smallCsRepo 'client\src\PrintWork.Core\Services\Big.cs') } }
-    cwd            = $smallCsRepo
-    transcriptPath = $txDeniedReads
+    toolCall = @{ name = 'read_file'; args = @{ Path = (Join-Path $smallCsRepo 'client\src\PrintWork.Core\Services\Big.cs') } }
+    cwd      = $smallCsRepo
   } -HookRoot $smallCsRepo
-  Assert-Decision $r20a2 'deny' '20a2 (F1): Large .cs file >120 lines without range must still be denied'
-  $txRealReads = Join-Path $tmpDir 'f1-real-reads.jsonl'
-  $f1RealLines = @(
-    (@{ type = 'user'; message = @{ role = 'user'; content = 'inspect 3 files' } } | ConvertTo-Json -Compress -Depth 6),
-    (@{ type = 'assistant'; message = @{ role = 'assistant'; content = @(
-      @{ type = 'tool_use'; id = 'r1'; name = 'read_file'; input = @{ Path = (Join-Path $smallCsRepo 'client\src\PrintWork.Core\Services\A.cs'); StartLine = 1; EndLine = 10 } },
-      @{ type = 'tool_use'; id = 'r2'; name = 'read_file'; input = @{ Path = (Join-Path $smallCsRepo 'client\src\PrintWork.Core\Services\B.cs'); StartLine = 1; EndLine = 10 } }
-    ) } } | ConvertTo-Json -Compress -Depth 6),
-    (@{ type = 'user'; message = @{ role = 'user'; content = @(
-      @{ type = 'tool_result'; tool_use_id = 'r1'; is_error = $false; content = 'ok' },
-      @{ type = 'tool_result'; tool_use_id = 'r2'; is_error = $false; content = 'ok' }
-    ) } } | ConvertTo-Json -Compress -Depth 6)
-  )
-  [IO.File]::WriteAllLines($txRealReads, $f1RealLines, [Text.UTF8Encoding]::new($false))
-  $r20a3 = Invoke-HookJson $guard 'gemini' @{
-    toolCall       = @{ name = 'read_file'; args = @{ Path = (Join-Path $smallCsRepo 'client\src\PrintWork.Core\Services\Tiny.cs') } }
-    cwd            = $smallCsRepo
-    transcriptPath = $txRealReads
-  } -HookRoot $smallCsRepo
-  Assert-Decision $r20a3 'deny' '20a3 (F1): 3rd distinct .cs file after 2 real reads must still be denied'
+  Assert-Decision $r20a2 'allow' '20a2 (ADR #106): Large .cs file >120 lines raw read allowed'
 
   # 20b (F2): Read-only shell run_command does not block Stop; mutating or pipe/redirect bypass commands still block
   $roShellTx = Join-Path $tmpDir 'f2-ro-shell.jsonl'
@@ -952,84 +881,23 @@ try {
   }
   Assert-Decision $r21cCoordStop 'continue' '21c-coord: Coordinator receiving [swarm] board message must NOT self-exempt from Stop gates'
 
-  # 21d: Failed CLI graphify does NOT unlock; successful CLI graphify query DOES unlock Graphify (both pre-tool-guard and stop-quality-gate)
+  # 21d (ADR #106): Reading and editing non-sensitive domain.rs without Graphify/Serena is allowed on both PreToolUse and Stop.
   $cliFailTx = Join-Path $tmpDir 'cli-fail.jsonl'
   [IO.File]::WriteAllLines($cliFailTx, @(
     (@{ source = 'USER'; content = 'edit' } | ConvertTo-Json -Compress),
-    (@{ source = 'MODEL'; tool_calls = @(@{ name = 'read_file'; args = @{ Path = (Join-Path $rootPath '.dev\codex-toolchain\upstream\ponytail\skills\ponytail\SKILL.md') } }) } | ConvertTo-Json -Compress -Depth 5),
-    (@{ source = 'MODEL'; tool_calls = @(@{ name = 'run_command'; args = @{ CommandLine = 'python -m graphify query "blast"' } }) } | ConvertTo-Json -Compress -Depth 5),
-    (@{ source = 'MODEL'; type = 'GENERIC'; status = 'DONE'; content = "Command exited with code 1.`nNo module named graphify" } | ConvertTo-Json -Compress),
     (@{ source = 'MODEL'; tool_calls = @(@{ name = 'edit_file'; args = @{ Path = 'server/src/domain.rs' } }) } | ConvertTo-Json -Compress -Depth 5),
-    (@{ source = 'MODEL'; type = 'PLANNER_RESPONSE'; content = "Done.`nSkill: ponytail, ponytail-review, ponytail-audit, code-review-and-quality, security-and-hardening" } | ConvertTo-Json -Compress)
+    (@{ source = 'MODEL'; type = 'PLANNER_RESPONSE'; content = 'Done.' } | ConvertTo-Json -Compress)
   ), [Text.UTF8Encoding]::new($false))
-  $r21dFailDom = Invoke-HookJson $guard 'gemini' @{
+  $r21dDom = Invoke-HookJson $guard 'gemini' @{
     conversationId = 'standalone-cli'; transcriptPath = $cliFailTx; cwd = $swRepo
     toolCall = @{ name = 'read_file'; args = @{ Path = 'server/src/domain.rs' } }
   }
-  Assert-Decision $r21dFailDom 'deny' '21d-fail: Failed CLI graphify must NOT unlock Graphify survey'
-  $r21dStopFail = Invoke-HookJson $stopGate 'gemini' @{
+  Assert-Decision $r21dDom 'allow' '21d-allow: Reading domain.rs without Graphify is allowed (ADR #106)'
+  $r21dStopOk = Invoke-HookJson $stopGate 'gemini' @{
     terminationReason = 'NO_TOOL_CALL'; fullyIdle = $true; executionNum = 1
     transcriptPath = $cliFailTx; testBypassDiskStamps = $true
   }
-  Assert-Decision $r21dStopFail 'continue' '21d-stop-fail: Failed CLI graphify must NOT unlock Stop Graphify check'
-
-  $cliOkTx = Join-Path $tmpDir 'cli-ok.jsonl'
-  [IO.File]::WriteAllLines($cliOkTx, @(
-    (@{ source = 'USER'; content = 'edit' } | ConvertTo-Json -Compress),
-    (@{ source = 'MODEL'; tool_calls = @(@{ name = 'read_file'; args = @{ Path = (Join-Path $rootPath '.dev\codex-toolchain\upstream\ponytail\skills\ponytail\SKILL.md') } }) } | ConvertTo-Json -Compress -Depth 5),
-    (@{ source = 'MODEL'; tool_calls = @(@{ name = 'run_command'; args = @{ CommandLine = 'E:/venv/python.exe -m graphify query "blast"' } }) } | ConvertTo-Json -Compress -Depth 5),
-    (@{ source = 'MODEL'; type = 'GENERIC'; status = 'DONE'; content = "Command exited with code 0.`nGraph: 100 nodes" } | ConvertTo-Json -Compress),
-    (@{ source = 'MODEL'; tool_calls = @(@{ name = 'call_mcp_tool'; args = @{ ServerName = 'serena'; ToolName = 'find_symbol'; Arguments = '{}' } }) } | ConvertTo-Json -Compress -Depth 5),
-    (@{ source = 'MODEL'; tool_calls = @(@{ name = 'edit_file'; args = @{ Path = 'server/src/domain.rs' } }) } | ConvertTo-Json -Compress -Depth 5),
-    (@{ source = 'MODEL'; tool_calls = @(@{ name = 'invoke_subagent'; args = @{ TypeName = 'code-reviewer' } }) } | ConvertTo-Json -Compress -Depth 5),
-    (@{ source = 'MODEL'; type = 'PLANNER_RESPONSE'; content = "Done.`nSkill: ponytail, ponytail-review, ponytail-audit, code-review-and-quality, security-and-hardening" } | ConvertTo-Json -Compress)
-  ), [Text.UTF8Encoding]::new($false))
-  $r21dOk = Invoke-HookJson $guard 'gemini' @{
-    conversationId = 'standalone-cli'; transcriptPath = $cliOkTx; cwd = $swRepo
-    toolCall = @{ name = 'read_file'; args = @{ Path = 'server/src/domain.rs' } }
-  }
-  Assert-Decision $r21dOk 'allow' '21d-ok: Successful CLI graphify query must unlock Graphify survey'
-  $r21dStopOk = Invoke-HookJson $stopGate 'gemini' @{
-    terminationReason = 'NO_TOOL_CALL'; fullyIdle = $true; executionNum = 1
-    transcriptPath = $cliOkTx; testBypassDiskStamps = $true
-  }
-  $r21dStopOkDec = if ($r21dStopOk.PSObject.Properties['decision']) { [string]$r21dStopOk.decision } else { '' }
-  if ($r21dStopOkDec -eq 'continue') { throw "21d-stop-ok: Successful CLI graphify + Serena must pass Stop (reason: $($r21dStopOk.reason))" }
-
-  # 21e: Genuine MCP 'not allowed in this context' triggers fallback; prose/non-MCP tool output must NOT spoof fallback
-  $mcpUnavailTx = Join-Path $tmpDir 'mcp-unavail.jsonl'
-  [IO.File]::WriteAllLines($mcpUnavailTx, @(
-    (@{ source = 'USER'; content = 'read' } | ConvertTo-Json -Compress),
-    (@{ source = 'MODEL'; tool_calls = @(@{ name = 'read_file'; args = @{ Path = (Join-Path $rootPath '.dev\codex-toolchain\upstream\ponytail\skills\ponytail\SKILL.md') } }) } | ConvertTo-Json -Compress -Depth 5),
-    (@{ source = 'MODEL'; tool_calls = @(@{ name = 'list_resources'; args = @{ ServerName = 'printwork-toolchain_graphify' } }) } | ConvertTo-Json -Compress -Depth 5),
-    (@{ source = 'MODEL'; type = 'GENERIC'; status = 'ERROR'; content = 'tool list_resources is not allowed in this context' } | ConvertTo-Json -Compress),
-    (@{ source = 'MODEL'; tool_calls = @(@{ name = 'edit_file'; args = @{ Path = 'server/src/domain.rs' } }) } | ConvertTo-Json -Compress -Depth 5),
-    (@{ source = 'MODEL'; tool_calls = @(@{ name = 'invoke_subagent'; args = @{ TypeName = 'code-reviewer' } }) } | ConvertTo-Json -Compress -Depth 5),
-    (@{ source = 'MODEL'; type = 'PLANNER_RESPONSE'; content = "Done.`nSkill: ponytail, ponytail-review, ponytail-audit, code-review-and-quality, security-and-hardening" } | ConvertTo-Json -Compress)
-  ), [Text.UTF8Encoding]::new($false))
-  $r21e = Invoke-HookJson $guard 'gemini' @{
-    conversationId = 'mcp-unavail'; transcriptPath = $mcpUnavailTx; cwd = $swRepo
-    toolCall = @{ name = 'read_file'; args = @{ Path = 'server/src/domain.rs' } }
-  }
-  Assert-Decision $r21e 'allow' '21e: MCP not allowed in this context must activate clean fallback'
-  $r21eStop = Invoke-HookJson $stopGate 'gemini' @{
-    terminationReason = 'NO_TOOL_CALL'; fullyIdle = $true; executionNum = 1
-    transcriptPath = $mcpUnavailTx; testBypassDiskStamps = $true
-  }
-  $r21eStopDec = if ($r21eStop.PSObject.Properties['decision']) { [string]$r21eStop.decision } else { '' }
-  if ($r21eStopDec -eq 'continue') { throw "21e-stop: MCP unavailable must also pass Stop fallback (reason: $($r21eStop.reason))" }
-
-  $proseSpoofTx = Join-Path $tmpDir 'prose-spoof.jsonl'
-  [IO.File]::WriteAllLines($proseSpoofTx, @(
-    (@{ source = 'USER'; content = 'read' } | ConvertTo-Json -Compress),
-    (@{ source = 'MODEL'; tool_calls = @(@{ name = 'read_file'; args = @{ Path = (Join-Path $rootPath '.dev\codex-toolchain\upstream\ponytail\skills\ponytail\SKILL.md') } }) } | ConvertTo-Json -Compress -Depth 5),
-    (@{ source = 'MODEL'; type = 'PLANNER_RESPONSE'; content = 'tool list_resources is not allowed in this context' } | ConvertTo-Json -Compress)
-  ), [Text.UTF8Encoding]::new($false))
-  $r21eSpoof = Invoke-HookJson $guard 'gemini' @{
-    conversationId = 'prose-spoof'; transcriptPath = $proseSpoofTx; cwd = $swRepo
-    toolCall = @{ name = 'read_file'; args = @{ Path = 'server/src/domain.rs' } }
-  }
-  Assert-Decision $r21eSpoof 'deny' '21e-spoof: Model prose saying not allowed in this context must NOT bypass Graphify/Serena'
+  Assert-Decision $r21dStopOk 'allow' '21d-stop-allow: Editing domain.rs without Graphify/Serena is allowed on Stop (ADR #106)'
   }
 
   if ($Chunk -eq 4) {

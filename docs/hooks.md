@@ -26,11 +26,6 @@ Nơi đăng ký hook: `.claude/settings.json`, `.codex/hooks.json`, `.agents/hoo
 | Đoạn chặn | Chặn gì | Làm đúng |
 | --- | --- | --- |
 | `Blocked edit on` | Sửa tệp mức Nặng (vùng nhạy cảm, `VERSION`, Cargo, tệp nối hook, `.githooks/`) khi thiếu checkpoint `working` liệt kê tệp đó | Lấy duyệt, rồi `handoff.ps1 Save` |
-| `Blocked direct Rust/C# edit on '` | Sửa `.rs`, `.cs` khi chưa tra Graphify và Serena | Tra cả hai trước |
-| `Blocked Rust/C# edit on '` | Như trên, cho đường sửa khác | Tra cả hai trước |
-| `Blocked broad code grep on Rust/C#: query Gra` | Grep rộng trên mã Rust, C# | Dùng Graphify hoặc Serena |
-| `Blocked full-file raw read of Rust/C# file '` | Đọc nguyên tệp mã lớn | Xem symbol bằng Serena |
-| `Blocked reading >= 3 Rust/C# files ('` | Đọc từ 3 tệp mã trở lên mà chưa tra | Tra Graphify, Serena |
 | `Blocked unscoped Serena replace_in_files: spe` | Thay hàng loạt không chỉ tệp | Chỉ tệp cụ thể hoặc `dry_run=true` |
 | `Blocked directory-scoped Serena replace_in_fi` | Thay hàng loạt cả thư mục | Chỉ tệp cụ thể |
 
@@ -98,17 +93,12 @@ Thông báo mở đầu bằng `PYRAMID OF TRUST GATE:`.
 | --- | --- |
 | `Final response contains forbidden emoji chara` | Không dùng emoji |
 | `Final response dumps a fenced block exceeding` | Không đổ khối quá 45 dòng |
-| `Final response exceeds 3200 characters (` | Báo cáo tối đa 3200 ký tự |
-| `Final response starts with banned filler plea` | Mở đầu bằng trạng thái hoặc câu trả lời, không rào đón |
 | `Final response reports unresolved/deferred QA` | Lỗi còn tồn phải kèm số issue |
 | `Code or tooling changed without a matching .d` | `verify.ps1` đạt trên nội dung hiện tại |
 | `Desktop UI changed without a matching .dev/ru` | Có dấu UI smoke mới |
 | `Desktop UI changed without inspecting rendere` | Mở xem ảnh PNG mới |
 | `Deployer UI changed without a matching .dev/r` | Có dấu smoke của Deployer |
 | `Deployer UI changed without inspecting Deploy` | Mở xem ảnh Deployer mới |
-| `Final response does not declare loaded skill(` | Nạp skill nào thì câu trả lời cuối có dòng `Skill: <tên>` (cả subagent Claude, Codex) |
-| `Rust/C# code was modified without querying Gr` | Đã tra Graphify |
-| `Rust/C# code was modified without inspecting` | Đã xem hoặc sửa symbol bằng Serena |
 
 ## Hook bàn giao (`scripts/tooling/handoff-hook.ps1`)
 
