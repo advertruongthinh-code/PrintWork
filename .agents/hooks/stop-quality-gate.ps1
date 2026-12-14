@@ -203,19 +203,8 @@ if ($RecordCodexReview) {
   Allow-Stop $effProvider
 }
 
-# Subagents are held to skill disclosure only; the other gates belong to the main session.
+# Owner 2026-12-14 (#106): SubagentStop no longer enforces forced skill disclosure; allow directly.
 if ($payload.PSObject.Properties['hook_event_name'] -and $payload.hook_event_name -eq 'SubagentStop') {
-  if ($payload.PSObject.Properties['stop_hook_active'] -and $payload.stop_hook_active) { Allow-Stop $effProvider }
-  $agentTranscript = if ($payload.PSObject.Properties['agent_transcript_path']) { [string]$payload.agent_transcript_path } else { '' }
-  $finalText = if ($payload.PSObject.Properties['last_assistant_message']) { [string]$payload.last_assistant_message } else { '' }
-  if ($finalText -and $agentTranscript -and (Test-Path -LiteralPath $agentTranscript -PathType Leaf)) {
-    $agentEntries = Read-PrintWorkNormalizedTranscript -TranscriptPath $agentTranscript
-    Add-LoadedSkillsFromEntries $loadedSkills $agentEntries
-    $undeclared = @(Get-UndeclaredSkills $loadedSkills $finalText)
-    if ($undeclared.Count) {
-      Block-Stop $effProvider "PYRAMID OF TRUST GATE: Final response does not declare loaded skill(s): $($undeclared -join ', '). Resend your full final answer unchanged, with a line 'Skill: <name>' above the last line."
-    }
-  }
   Allow-Stop $effProvider
 }
 
@@ -691,10 +680,6 @@ if (-not [string]::IsNullOrWhiteSpace($lastAssistantMessage)) {
   if ($emojiRegex.IsMatch($lastAssistantMessage)) {
     $reasons += "Final response contains forbidden emoji characters; rewrite concisely without emoji."
   }
-  $undeclared = @(Get-UndeclaredSkills $loadedSkills $lastAssistantMessage)
-  if ($undeclared.Count) {
-    $reasons += "Final response does not declare loaded skill(s): $($undeclared -join ', '). Add a line 'Skill: <name>'."
-  }
   $normUserText = if (-not [string]::IsNullOrWhiteSpace($lastUserText)) {
     ($lastUserText.Normalize([System.Text.NormalizationForm]::FormD) -replace '\p{Mn}', '' -replace '[\u0110\u0111]', 'd')
   } else { "" }
@@ -708,12 +693,7 @@ if (-not [string]::IsNullOrWhiteSpace($lastAssistantMessage)) {
       }
     }
   }
-  if ((-not $userAskedRaw) -and $lastAssistantMessage.Length -gt 3200) {
-    $reasons += "Final response exceeds 3200 characters ($($lastAssistantMessage.Length) chars); compress to i-have-adhd style (status up front, <= 5 steps, 1 quick action < 2 min)."
-  }
-  if ($lastAssistantMessage -match '^(?i)\s*(great question|sure,?\s+i''?d be happy|certainly!|of course!)') {
-    $reasons += "Final response starts with banned filler pleasantries; lead directly with status/answer per i-have-adhd."
-  }
+  # Owner 2026-12-14 (#106): dropped 3200-char cap, filler-phrase regex, and Skill: disclosure Stop blocks.
   $fencedStripped = [regex]::Replace($lastAssistantMessage, '(?ms)```.*?```', ' ')
   $strippedMsg = [regex]::Replace($fencedStripped, '`[^`]*`', ' ')
   $normMsg = ($strippedMsg.Normalize([System.Text.NormalizationForm]::FormD) -replace '\p{Mn}', '' -replace '[\u0110\u0111]', 'd')
@@ -746,15 +726,7 @@ if ($editedSet.Count -gt 0) {
       $reasons += "Deployer UI changed without inspecting Deployer PNG screenshots after the last Deployer UI edit; call read_file on deployer-*.png and verify 1:1 mockup/theme parity."
     }
     # Owner 2026-12-07: independent review and security audit are written rules only (AGENTS.md section 6); no Stop gate.
-    # Owner 2026-12-14: no forced ponytail/impeccable skill gate; agents choose skills independently per workflow.
-  }
-  if ($rustOrCsEdited -and ($env:GITHUB_ACTIONS -ne 'true')) {
-    if ($hasLocalGraphify -and (-not $graphifyErrored) -and (-not $usedGraphify)) {
-      $reasons += "Rust/C# code was modified without querying Graphify MCP for architecture/blast radius."
-    }
-    if ($hasLocalSerena -and (-not $serenaErrored) -and (-not $usedSerena)) {
-      $reasons += "Rust/C# code was modified without inspecting or editing symbols via Serena MCP."
-    }
+    # Owner 2026-12-14 (#106): no forced ponytail/impeccable/Graphify/Serena Stop gates; keep deterministic verify/UI evidence checks.
   }
 }
 
