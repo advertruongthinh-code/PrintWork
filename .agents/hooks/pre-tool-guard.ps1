@@ -66,32 +66,40 @@ $ownerCliRevokePhrases = @(
   "h$([char]0x1EE7)y g$([char]0x1ECD)i CLI",
   "kh$([char]0x00F4)ng duy$([char]0x1EC7)t g$([char]0x1ECD)i CLI"
 )
+$ownerSshRootPhrase = "duy$([char]0x1EC7)t SSH root"
+$ownerSshRootRevokePhrase = "d$([char]0x1EEB)ng SSH root"
+$ownerSshRootRevokePhrases = @(
+  "d$([char]0x1EEB)ng SSH root",
+  "t$([char]0x1EAF)t SSH root",
+  "h$([char]0x1EE7)y SSH root",
+  "kh$([char]0x00F4)ng duy$([char]0x1EC7)t SSH root"
+)
 $ownerFablePhrase = "duy$([char]0x1EC7)t Fable"
 
-function Get-CliDirectiveInText([string]$rawText) {
+function Get-OwnerDirectiveInText([string]$rawText, [string]$allowPhrase, [string[]]$revokePhrases) {
   if ([string]::IsNullOrWhiteSpace($rawText)) { return '' }
   $msg = $rawText.Normalize([Text.NormalizationForm]::FormC)
   $ownLines = @($msg -split '\r?\n' | Where-Object { $_ -notmatch '^\s*(?:>|<!--)' })
   $state = ''
   foreach ($ln in $ownLines) {
     $matchedRevoke = $false
-    foreach ($rp in $ownerCliRevokePhrases) {
+    foreach ($rp in $revokePhrases) {
       if ($ln -match ('(?i)^\s*' + [regex]::Escape($rp) + '\s*[.!]*\s*$')) {
         $state = 'deny'
         $matchedRevoke = $true
         break
       }
     }
-    if (-not $matchedRevoke -and $ln -match ('(?i)^\s*' + [regex]::Escape($ownerCliPhrase) + '\s*[.!]*\s*$')) {
+    if (-not $matchedRevoke -and $ln -match ('(?i)^\s*' + [regex]::Escape($allowPhrase) + '\s*[.!]*\s*$')) {
       $state = 'allow'
     }
   }
   return $state
 }
 
-# Conversation-scoped cross-agent CLI approval across Claude, Codex, and Antigravity (ADR #110).
-# Returns $true iff the latest owner directive in this conversation enables CLI calls and no revoke supersedes it.
-function Test-OwnerCliDirective([object]$payloadObj, [string]$providerName) {
+# Conversation-scoped owner approval across Claude, Codex, and Antigravity (ADR #110, ADR #119).
+# Returns $true iff the latest owner directive in this conversation enables the action and no revoke supersedes it.
+function Test-OwnerDirective([object]$payloadObj, [string]$providerName, [string]$allowPhrase, [string[]]$revokePhrases) {
   $path = [string](Get-JsonProp $payloadObj 'transcript_path')
   if ([string]::IsNullOrWhiteSpace($path)) { $path = [string](Get-JsonProp $payloadObj 'transcriptPath') }
   if ([string]::IsNullOrWhiteSpace($path) -and $providerName -eq 'gemini') {
@@ -146,7 +154,7 @@ function Test-OwnerCliDirective([object]$payloadObj, [string]$providerName) {
             $seenOrigin = $true
             $content = Get-JsonProp (Get-JsonProp $entry 'message') 'content'
             $uText = if ($content -is [string]) { $content } else { (@($content) | Where-Object { [string](Get-JsonProp $_ 'type') -eq 'text' } | ForEach-Object { [string]$_.text }) -join "`n" }
-            $dir = Get-CliDirectiveInText $uText
+            $dir = Get-OwnerDirectiveInText $uText $allowPhrase $revokePhrases
             if ($dir -eq 'deny') { return $false }
             if ($dir -eq 'allow') { return $true }
           }
@@ -156,7 +164,7 @@ function Test-OwnerCliDirective([object]$payloadObj, [string]$providerName) {
           if ($null -ne $origin) {
             if ([string](Get-JsonProp $origin 'kind') -eq 'human' -and [string](Get-JsonProp $att 'type') -eq 'queued_command') {
               $seenOrigin = $true
-              $dir = Get-CliDirectiveInText ([string](Get-JsonProp $att 'prompt'))
+              $dir = Get-OwnerDirectiveInText ([string](Get-JsonProp $att 'prompt')) $allowPhrase $revokePhrases
               if ($dir -eq 'deny') { return $false }
               if ($dir -eq 'allow') { return $true }
             } elseif (-not $seenOrigin) {
@@ -183,7 +191,7 @@ function Test-OwnerCliDirective([object]$payloadObj, [string]$providerName) {
         $body = [string](Get-JsonProp $entry 'content')
         $reqMatch = [regex]::Match($body, '(?s)<USER_REQUEST>\r?\n?(.*?)\r?\n?</USER_REQUEST>')
         if ($reqMatch.Success) { $body = $reqMatch.Groups[1].Value }
-        $dir = Get-CliDirectiveInText $body
+        $dir = Get-OwnerDirectiveInText $body $allowPhrase $revokePhrases
         if ($dir -eq 'allow') { $allowed = $true }
         elseif ($dir -eq 'deny') { $allowed = $false }
       }
@@ -200,7 +208,7 @@ function Test-OwnerCliDirective([object]$payloadObj, [string]$providerName) {
         if ([string](Get-JsonProp $entry 'type') -ne 'event_msg') { continue }
         $pl = Get-JsonProp $entry 'payload'
         if ([string](Get-JsonProp $pl 'type') -ne 'user_message') { continue }
-        $dir = Get-CliDirectiveInText ([string](Get-JsonProp $pl 'message'))
+        $dir = Get-OwnerDirectiveInText ([string](Get-JsonProp $pl 'message')) $allowPhrase $revokePhrases
         if ($dir -eq 'allow') { $allowed = $true }
         elseif ($dir -eq 'deny') { $allowed = $false }
       }
@@ -559,6 +567,16 @@ if ($toolName -in @('', 'Bash', 'PowerShell', 'run_command', 'exec_command', 'sh
   # Quoted text with an escape or comment character may not be the pair it looks like, so it is read as plain text.
   $pushArgs = '(?:[^\r\n;&|"''>]|(?<![\\`])"[^"\r\n\\`#]*"|(?<![\\`])''[^''\r\n\\`#]*''|>(?!&)|>&|&>)*(?:(?:(?<=[\\`])["'']|"(?![^"\r\n\\`#]*")|''(?![^''\r\n\\`#]*''))[^\r\n]*)?'
 
+  $envPrefix = '(?:[A-Za-z_][A-Za-z0-9_]*=(?:"[^"\r\n]*"|''[^''\r\n]*''|\S+)\s+|env\s+)*'
+  $sshExe = $executablePattern -f 'ssh(?:\.exe)?'
+  $sudoExe = $executablePattern -f 'sudo(?:\.exe)?'
+  $synopkgExe = $executablePattern -f 'synopkg'
+  $aptExe = $executablePattern -f 'apt(?:-get)?'
+  $wingetExe = $executablePattern -f 'winget(?:\.exe)?'
+  $chocoExe = $executablePattern -f 'choco(?:\.exe)?'
+  $pkgOps = "(?:${synopkgExe}\s+(?:install(?:_from_server)?|uninstall|upgrade(?:all)?)|${aptExe}\s+(?:-\S+\s+)*(?:install|remove|purge|upgrade|dist-upgrade)|${wingetExe}\s+(?:install|uninstall|upgrade)|${chocoExe}\s+(?:install|uninstall|upgrade))\b"
+  $sshRootPattern = "(?m)(?:^|[;&|\r\n(]|\$\()\s*&?\s*${envPrefix}(?:${sshExe}\b[^\r\n;&|]*?(?:\broot@|(?:^|\s)(?:-l\s*root\b|-o\s*[`"']?User\s*[=\s]\s*root\b|[`"']?[a-z0-9_.-]+-root(?=[`"']?(?:\s|$|[;&|])))|(?:^|[\s`"';&|(])${sudoExe}(?=\s|$|[;&|)])|(?:^|[\s`"';&|(])${pkgOps})|${sudoExe}(?=\s|$|[;&|)])|${pkgOps})"
+
   $blockedRules = @(
     foreach ($gp in $gitPrefixes) {
       @{ Pattern = "$($gp.Prefix)push\b$pushArgs(?:\s[`"']?--force(?:-with-lease)?(?![\w-])|\s[`"']?(?-i:-[a-zA-Z0-9]*f[a-zA-Z0-9]*)(?![\w-])|\s[`"']?\+[^\s+])"; Reason = 'Blocked force-push to preserve pushed Git history.' }
@@ -572,7 +590,8 @@ if ($toolName -in @('', 'Bash', 'PowerShell', 'run_command', 'exec_command', 'sh
     @{ Pattern = '(?i)::ReadAll(?:Text|Lines|Bytes)\(\s*["''][^"''\r\n]*\.env(?!\.example(?![\w.-]))(?![\w-])'; Reason = 'Blocked reading local .env secret files.' },
     @{ Pattern = '(?im)(?:^|[;&|\r\n({=])\s*&?\s*(?:rg|grep|findstr)\b[^\r\n;|&]*[\s"''\\/]' + $envFile + '["'']?\s*(?:$|[;|&>)])'; Reason = 'Blocked reading local .env secret files.' },
     @{ Pattern = "(?i)${gitStart}(?:\s+-\S+(?:\s+[^\s-]\S*)?)*?\s+-c\s*[`"']?core\.hooksPath="; Reason = 'Blocked changing core.hooksPath; ask the owner.' },
-    @{ Pattern = '(?m)(?:^|[;&|\r\n(]|\$\()\s*&?\s*(?:codex(?:\.exe)?\s+exec\b|claude(?:\.exe)?\s+(?:-p|--print)\b|(?:"[^"\r\n]*[\\/]|''[^''\r\n]*[\\/]|["'']?[^\s"'';&|]*[\\/])?gemini(?:\.cmd|\.exe|\.ps1)?["'']?(?=\s|$|\))|(?:npx(?:\s+-\S+)*|npm\s+exec|pnpm\s+dlx|bunx)\s+@google/gemini-cli\b)'; OwnerApproval = $true; Reason = "Blocked cross-agent CLI invocation: name the exact command in chat and ask the owner; run it only after the owner sends '$ownerCliPhrase' on its own line in this conversation (valid until '$ownerCliRevokePhrase' or the conversation ends)." }
+    @{ Pattern = '(?m)(?:^|[;&|\r\n(]|\$\()\s*&?\s*(?:codex(?:\.exe)?\s+exec\b|claude(?:\.exe)?\s+(?:-p|--print)\b|(?:"[^"\r\n]*[\\/]|''[^''\r\n]*[\\/]|["'']?[^\s"'';&|]*[\\/])?gemini(?:\.cmd|\.exe|\.ps1)?["'']?(?=\s|$|\))|(?:npx(?:\s+-\S+)*|npm\s+exec|pnpm\s+dlx|bunx)\s+@google/gemini-cli\b)'; OwnerApproval = 'cli'; Reason = "Blocked cross-agent CLI invocation: name the exact command in chat and ask the owner; run it only after the owner sends '$ownerCliPhrase' on its own line in this conversation (valid until '$ownerCliRevokePhrase' or the conversation ends)." },
+    @{ Pattern = $sshRootPattern; OwnerApproval = 'ssh_root'; Reason = "Blocked SSH root, sudo, or system package command: name the exact command in chat and ask the owner; run it only after the owner sends '$ownerSshRootPhrase' on its own line in this conversation (valid until '$ownerSshRootRevokePhrase' or the conversation ends)." }
   )
 
   # A hook that runs past its timeout does not block, so all rules share one time budget and running out denies.
@@ -591,7 +610,11 @@ if ($toolName -in @('', 'Bash', 'PowerShell', 'run_command', 'exec_command', 'sh
       Write-GuardDecision $effProvider 'deny' 'Blocked shell command: too long to check safely; split it or move the text into a file.'
     }
     if ($hit) {
-      if ($rule.ContainsKey('OwnerApproval') -and (Test-OwnerCliDirective $payload $effProvider)) { continue }
+      if ($rule.ContainsKey('OwnerApproval')) {
+        $kind = [string]$rule.OwnerApproval
+        if ($kind -eq 'cli' -and (Test-OwnerDirective $payload $effProvider $ownerCliPhrase $ownerCliRevokePhrases)) { continue }
+        if ($kind -eq 'ssh_root' -and (Test-OwnerDirective $payload $effProvider $ownerSshRootPhrase $ownerSshRootRevokePhrases)) { continue }
+      }
       Write-GuardDecision $effProvider 'deny' $rule.Reason
     }
   }

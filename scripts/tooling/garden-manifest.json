@@ -41,8 +41,7 @@
     "root_entry_docs": [
       "README.md",
       "AGENTS.md",
-      "docs/designs/SITEMAP.md",
-      "docs/agent-ops.md"
+      "docs/designs/SITEMAP.md"
     ]
   },
   "zones": [
@@ -274,7 +273,7 @@
         "scripts/tooling/**"
       ],
       "living_docs": [
-        "docs/agent-ops.md",
+        "AGENTS.md",
         "docs/hooks.md",
         "docs/designs/ci-garden-and-contract-sync.md"
       ],
