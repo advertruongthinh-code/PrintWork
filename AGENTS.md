@@ -1,6 +1,6 @@
 # Quy tắc làm việc cho AI Agent — PrintWork
 
-Áp dụng cho Claude Code, Codex, Antigravity. Đọc thêm khi cần: [README.md](README.md), [docs/domain.md](docs/domain.md) (nghiệp vụ), [docs/designs/SITEMAP.md](docs/designs/SITEMAP.md) (thiết kế đã duyệt), [docs/agent-ops.md](docs/agent-ops.md) (thủ tục worktree, issue, swarm, handoff, CI), [docs/hooks.md](docs/hooks.md) (lời chặn hook).
+Áp dụng cho Claude Code, Codex, Antigravity. Đọc thêm khi cần: [README.md](README.md), [docs/domain.md](docs/domain.md) (nghiệp vụ), [docs/designs/SITEMAP.md](docs/designs/SITEMAP.md) (thiết kế đã duyệt), [docs/hooks.md](docs/hooks.md) (lời chặn hook).
 
 **Ưu tiên khi mâu thuẫn:** lệnh trực tiếp của owner > file này > `domain.md` và living specs > suy luận của agent (phải nói rõ là suy luận).
 
@@ -37,7 +37,7 @@ Dựa theo khuyến nghị chính thức của Graphify và Serena (cưỡng ch�
 
 ## 4. Điều phối công việc: Mức việc, Swarm, Model & Skill (Cưỡng chế mềm)
 
-Tích hợp từ [agent-intake-tiers.md](docs/designs/agent-intake-tiers.md), [skill-routing.md](docs/skill-routing.md) và điểm chuẩn cập nhật **2026-12-14** (`artificialanalysis.ai` v5.0.2 / `livebench.ai` 2.0):
+Tích hợp từ [agent-intake-tiers.md](docs/designs/agent-intake-tiers.md) và điểm chuẩn cập nhật **2026-12-14** (`artificialanalysis.ai` v5.0.2 / `livebench.ai` 2.0):
 - **Gemini 4 Neon** (high/xhigh): AA ~61 | LiveBench **87.4** (#1 tổng thể, Coding **89.7**, Reasoning 89.6, Long Agentic 82.6).
 - **Claude Opus 5.5** (high/xhigh): AA ~58–59 | LiveBench ~83.4 (Coding 87.1, Reasoning **92.2** #1).
 - **GPT-6.2 Sol** (low–xhigh): AA ~55–57 ($2/$10) | **Claude Sonnet 5.5** (med/high): AA ~55 ($2/$10) | **Gemini 4 Hydrogen** (low/high): AA ~51–54 / LB ~77.0 ($1.50/$7.50) | **Claude Haiku** (low).
@@ -102,10 +102,11 @@ work_profiles:
     skills: { standalone: [code-review-and-quality, ponytail-review, egm-drift-report, "pstack:show-me-your-work"] }
 ```
 
-## 5. Xong việc và giao tiếp với owner
+## 5. Vận hành, Xong việc và Giao tiếp với owner
 
-- Chạy `pwsh -File scripts/tooling/verify.ps1` đạt `exit 0` với phạm vi khớp nhánh **[G] [S] [P]**; không sửa test để né lỗi.
-- Sửa UI Desktop hoặc Deployer: có dấu UI smoke mới, mở xem ảnh PNG mới sau lần sửa cuối và đối chiếu 1:1 với mockup **[S]** (Web UI kiểm thêm `--qa` + Chrome DevTools).
-- Tách commit giữa tooling (`.agents/`, `.codex/`, `.claude/`, `scripts/tooling/`) và mã sản phẩm (`client/`, `server/`, `crates/`); chạy `git add` rồi `git commit` thành hai lệnh **[G]**.
-- Đổi hợp đồng thì cập nhật `docs/domain.md`, `docs/designs/*` cùng lúc. Trước thao tác phá hủy: commit, tag, push. Đổi rule cần owner duyệt và issue `type:adr`.
+- **Worktree & PR:** Mỗi phiên một worktree riêng (Claude: `EnterWorktree`; Codex/Antigravity: `git worktree add .claude/worktrees/<tên> -b <nhánh>` + `git worktree lock --reason "<agent> session <tên> (pid <pid>)"`; chỉ đọc/QA dùng `--detach`). Repo tự bật auto-merge cho PR không có nhãn `hold`; trước khi merge gộp `origin/main` mới nhất và verify đạt. PR merge/đóng thì tự dọn (`unlock` -> `remove` -> `prune`, xóa nhánh đã merge; xuất `.patch` ra `.dev/` nếu còn sửa chưa commit).
+- **Issue & Bàn giao:** Theo dõi trên Project `#1` `PrintWork Roadmap`; nháp giữ ở `.dev/`. `gh issue create` dùng `--body-file` viết ở lệnh riêng theo `.github/ISSUE_TEMPLATE/` **[G] [V]**; tick bằng `scripts/tooling/issue-check.ps1`; commit ghi `Refs #<n>` / `Closes #<n>`. `Owner nghiệm thu` chỉ cho Plan/bản phát hành; issue tooling/ADR/Slice con tự đóng kèm comment. Đầu phiên đọc `handoff.ps1 Overview` **[H]**, nhận việc chạy `Digest` + `Resume`, dừng khi việc Nặng đang dở phải `handoff.ps1 Save` **[H]**; không viết `docs/STATE.md`.
+- **Phiên bản, Verify & CI:** `VERSION` tăng `MAJOR` phải nâng `min_supported_version`; `-rc.N` không lên xưởng; image production không dùng `:latest`. Chạy `pwsh -File scripts/tooling/verify.ps1` đạt `exit 0` với phạm vi khớp nhánh **[G] [S] [P]** (kiểm đồng bộ hook, PS 2.0 cho `installer/*.ps1`, LF cho SQL/`pre-push`, cấm `docs/STATE.md`, `docs/decisions/`, `docs/reports/`, `docs/operations/`); không sửa test để né lỗi. Fast CI (`ci.yml`) hỗ trợ PC Windows qua `USE_SELF_HOSTED_WINDOWS`; nightly (`nightly.yml`) hỗ trợ DS918+ qua `USE_SELF_HOSTED_NAS`.
+- **UI & Commit:** Sửa UI Desktop hoặc Deployer phải có dấu UI smoke mới, mở xem ảnh PNG mới sau lần sửa cuối và đối chiếu 1:1 với mockup **[S]** (Web UI kiểm thêm `--qa` + Chrome DevTools). Tách commit giữa tooling (`.agents/`, `.codex/`, `.claude/`, `scripts/tooling/`) và mã sản phẩm (`client/`, `server/`, `crates/`); chạy `git add` rồi `git commit` thành hai lệnh **[G]**.
+- **Hợp đồng & Quy tắc:** Đổi hợp đồng thì cập nhật `docs/domain.md`, `docs/designs/*` cùng lúc. Trước thao tác phá hủy: commit, tag, push. Đổi rule cần owner duyệt và issue `type:adr`.
 - **Trả lời owner:** ngôn ngữ vận hành xưởng/văn phòng, đi thẳng vào trạng thái và hành động kế tiếp, không đổ khối log >45 dòng (trừ khi owner xin) **[S]**, không emoji **[S]**, báo lỗi QA tồn đọng phải kèm `#<issue>` **[S]**. Chủ động làm luôn khi có phương án `(Recommended)` an toàn; khi buộc phải hỏi thì hỏi từng câu một kèm giả thuyết và đề xuất.
