@@ -1054,6 +1054,33 @@ try {
   }
   Assert-Decision $rSshClAllow '<missing>' '22ssh-cl1: Claude allows SSH sudo after owner approval directive'
 
+  # 22ghw: ADR #122 block polling GitHub CLI watchers (gh run watch / gh pr checks --watch / -w) in favor of gh event listen.
+  foreach ($ghBlocked in @(
+    'gh run watch 49243740978 --repo advertruongthinh-code/PrintWork --interval 15',
+    'gh.exe run watch 49243740978',
+    'GH_TOKEN=tok gh run watch 123',
+    'gh pr checks 118 --repo advertruongthinh-code/PrintWork --watch --interval 15',
+    'gh pr checks 118 -w',
+    'echo start; gh pr checks 118 --watch'
+  )) {
+    $rGhDeny = Invoke-HookJson $guard 'gemini' @{
+      toolCall = @{ name = 'run_command'; args = @{ CommandLine = $ghBlocked } }
+    }
+    Assert-Decision $rGhDeny 'deny' "22ghw-deny: polling watcher '$ghBlocked' must be denied"
+  }
+  foreach ($ghAllowed in @(
+    'gh event listen --resource https://github.com/advertruongthinh-code/PrintWork/pull/118 --event com.github.pull_request.check_suite.status.changed.v1,com.github.pull_request.state.changed.v1 --timeout 30m',
+    'gh pr checks 118 --repo advertruongthinh-code/PrintWork',
+    'gh run view 49243740978 --repo advertruongthinh-code/PrintWork',
+    'git commit -m "ADR: block gh run watch and gh pr checks --watch"'
+  )) {
+    $rGhOk = Invoke-HookJson $guard 'claude' @{
+      session_id = 'gh-obs-safe'; tool_name = 'Bash'; tool_input = @{ command = $ghAllowed }
+      testVerifyFresh = $true; testScopes = @('All'); testSkipUiSmoke = $false; testStagedFiles = @()
+    }
+    Assert-Decision $rGhOk '<missing>' "22ghw-safe: observer/one-shot command '$ghAllowed' must not be blocked"
+  }
+
   $r22Mixed = Invoke-HookJson $guard 'gemini' @{
     toolCall = @{ name = 'run_command'; args = @{ CommandLine = 'git commit -m "chore: mix"' } }
     testVerifyFresh = $true; testScopes = @('All'); testSkipUiSmoke = $false
