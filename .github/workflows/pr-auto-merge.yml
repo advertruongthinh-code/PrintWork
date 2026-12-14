@@ -1,0 +1,158 @@
+name: PR Auto-Merge
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, labeled, unlabeled, ready_for_review]
+    branches:
+      - main
+  workflow_run:
+    workflows: ["PrintWork CI"]
+    types: [completed]
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: pr-auto-merge-${{ github.event.pull_request.number || github.event.workflow_run.id }}
+  cancel-in-progress: false
+
+jobs:
+  sync-auto-merge:
+    if: >
+      github.event_name == 'pull_request_target' &&
+      github.event.pull_request.draft == false &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ${{ vars.USE_SELF_HOSTED_WINDOWS == 'true' && fromJSON('["self-hosted", "windows", "fast"]') || 'ubuntu-latest' }}
+    steps:
+      - name: Sync auto-merge state
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          HAS_HOLD: ${{ contains(github.event.pull_request.labels.*.name, 'hold') }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+
+          function Get-CiGatePassed([string]$Repo, [string]$Sha) {
+            $raw = & gh api "repos/${Repo}/commits/${Sha}/check-runs" --jq '[.check_runs[] | select(.name == "CI Gate" and .status == "completed" and .conclusion == "success")] | length' 2>$null
+            if ($LASTEXITCODE -ne 0) { return $false }
+            return ([int]([string]$raw).Trim() -gt 0)
+          }
+
+          $prJson = & gh pr view $env:PR_NUMBER --repo $env:GH_REPO --json autoMergeRequest,mergeStateStatus,files
+          if ($LASTEXITCODE -ne 0) { throw "Failed to inspect PR #$($env:PR_NUMBER)" }
+          $prView = $prJson | ConvertFrom-Json
+
+          if ($env:HAS_HOLD -eq 'true') {
+            if ($null -ne $prView.autoMergeRequest) {
+              Write-Host "PR #$($env:PR_NUMBER) has 'hold' label; disabling native auto-merge."
+              & gh pr merge $env:PR_NUMBER --repo $env:GH_REPO --disable-auto
+              if ($LASTEXITCODE -ne 0) { throw "Failed to disable auto-merge on PR #$($env:PR_NUMBER)" }
+            } else {
+              Write-Host "PR #$($env:PR_NUMBER) has 'hold' label; auto-merge stays disabled."
+            }
+            exit 0
+          }
+
+          $touchesWorkflows = @($prView.files | Where-Object { ([string]$_.path).StartsWith('.github/workflows/') }).Count -gt 0
+          if ($touchesWorkflows) {
+            Write-Host "PR #$($env:PR_NUMBER) modifies .github/workflows/; GITHUB_TOKEN lacks workflows permission, skipping auto-merge."
+            exit 0
+          }
+
+          if (Get-CiGatePassed $env:GH_REPO $env:HEAD_SHA) {
+            Write-Host "CI Gate already passed on $($env:HEAD_SHA); merging PR #$($env:PR_NUMBER)."
+            $out = & gh pr merge $env:PR_NUMBER --repo $env:GH_REPO --squash --delete-branch 2>&1
+            if ($LASTEXITCODE -ne 0) {
+              $text = ($out | Out-String)
+              if ($text -match 'already merged') { exit 0 }
+              throw "Immediate squash merge failed: $text"
+            }
+            exit 0
+          }
+
+          # On GitHub Free private repos without enforced rulesets, mergeStateStatus is CLEAN and gh pr merge --auto
+          # would merge immediately before CI finishes. Only arm --auto when mergeStateStatus is BLOCKED or BEHIND.
+          if ($prView.mergeStateStatus -notin @('BLOCKED', 'BEHIND')) {
+            Write-Host "No active branch protection (mergeStateStatus=$($prView.mergeStateStatus)); workflow_run will merge PR #$($env:PR_NUMBER) after PrintWork CI completes."
+            exit 0
+          }
+
+          Write-Host "Arming native auto-merge for PR #$($env:PR_NUMBER)."
+          $autoOut = & gh pr merge $env:PR_NUMBER --repo $env:GH_REPO --auto --squash --delete-branch 2>&1
+          if ($LASTEXITCODE -eq 0) {
+            Write-Host "Native auto-merge enabled for PR #$($env:PR_NUMBER)."
+            exit 0
+          }
+
+          $autoText = ($autoOut | Out-String).Trim()
+          Write-Host "Native --auto could not be armed ($autoText); workflow_run will merge after PrintWork CI completes."
+
+  merge-after-ci:
+    if: >
+      github.event_name == 'workflow_run' &&
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ${{ vars.USE_SELF_HOSTED_WINDOWS == 'true' && fromJSON('["self-hosted", "windows", "fast"]') || 'ubuntu-latest' }}
+    steps:
+      - name: Merge eligible open PR after CI Gate
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+
+          $gateCount = & gh api "repos/$($env:GH_REPO)/commits/$($env:HEAD_SHA)/check-runs" --jq '[.check_runs[] | select(.name == "CI Gate" and .status == "completed" and .conclusion == "success")] | length'
+          if ($LASTEXITCODE -ne 0 -or [int]([string]$gateCount).Trim() -lt 1) {
+            Write-Host "CI Gate has not succeeded on $($env:HEAD_SHA); skipping merge."
+            exit 0
+          }
+
+          $prsJson = & gh pr list --repo $env:GH_REPO --state open --base main --json number,headRefOid,isDraft,isCrossRepository,labels,autoMergeRequest,files
+          if ($LASTEXITCODE -ne 0) { throw 'Failed to list open pull requests' }
+          $prs = $prsJson | ConvertFrom-Json
+
+          $targets = @($prs | Where-Object { $_.headRefOid -eq $env:HEAD_SHA })
+          if ($targets.Count -eq 0) {
+            Write-Host "No open PR targeting main matches head SHA $($env:HEAD_SHA)."
+            exit 0
+          }
+
+          foreach ($pr in $targets) {
+            if ($pr.isDraft) {
+              Write-Host "PR #$($pr.number) is a draft; skipping."
+              continue
+            }
+            if ($pr.isCrossRepository) {
+              Write-Host "PR #$($pr.number) is from a fork; skipping auto-merge."
+              continue
+            }
+            $hasHold = @($pr.labels | Where-Object { $_.name -eq 'hold' }).Count -gt 0
+            if ($hasHold) {
+              Write-Host "PR #$($pr.number) has 'hold' label; skipping merge."
+              continue
+            }
+            $touchesWorkflows = @($pr.files | Where-Object { ([string]$_.path).StartsWith('.github/workflows/') }).Count -gt 0
+            if ($touchesWorkflows) {
+              Write-Host "PR #$($pr.number) modifies .github/workflows/; GITHUB_TOKEN lacks workflows permission, skipping auto-merge."
+              continue
+            }
+            if ($null -ne $pr.autoMergeRequest) {
+              Write-Host "PR #$($pr.number) already has native auto-merge armed; letting GitHub complete merge."
+              continue
+            }
+
+            Write-Host "Squash-merging PR #$($pr.number) after CI Gate pass."
+            $mergeOut = & gh pr merge $pr.number --repo $env:GH_REPO --squash --delete-branch 2>&1
+            if ($LASTEXITCODE -ne 0) {
+              $msg = ($mergeOut | Out-String)
+              if ($msg -match 'already merged') { continue }
+              throw "Failed to merge PR #$($pr.number): $msg"
+            }
+          }

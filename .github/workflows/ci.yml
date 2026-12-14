@@ -19,10 +19,11 @@ concurrency:
 
 jobs:
   repo-and-security:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.USE_SELF_HOSTED_WINDOWS == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted", "windows", "fast"]') || 'ubuntu-latest' }}
     outputs:
       run_server: ${{ steps.changes.outputs.run_server }}
       run_docker: ${{ steps.changes.outputs.run_docker }}
+      run_client: ${{ steps.changes.outputs.run_client }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -32,7 +33,7 @@ jobs:
 
       - name: Detect changed areas and structural integrity
         id: changes
-        shell: bash
+        shell: pwsh
         env:
           EVENT_NAME: ${{ github.event_name }}
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
@@ -40,124 +41,220 @@ jobs:
           PUSH_BEFORE: ${{ github.event.before }}
           CURRENT_SHA: ${{ github.sha }}
         run: |
-          set -euo pipefail
+          $ErrorActionPreference = 'Stop'
 
           # Prevent silent skips if a directory exists without its build entry point.
-          if [ -d server ] && [ ! -f Cargo.toml ]; then
-            echo "::error::Directory 'server/' exists without root Cargo.toml."
+          if ((Test-Path -LiteralPath 'server' -PathType Container) -and -not (Test-Path -LiteralPath 'Cargo.toml' -PathType Leaf)) {
+            Write-Output "::error::Directory 'server/' exists without root Cargo.toml."
             exit 1
-          fi
-          if [ -d deploy ] && [ ! -f deploy/Dockerfile ]; then
-            echo "::error::Directory 'deploy/' exists without deploy/Dockerfile."
+          }
+          if ((Test-Path -LiteralPath 'deploy' -PathType Container) -and -not (Test-Path -LiteralPath 'deploy/Dockerfile' -PathType Leaf)) {
+            Write-Output "::error::Directory 'deploy/' exists without deploy/Dockerfile."
             exit 1
-          fi
-          if [ -d client ] && [ ! -f client/PrintWork.sln ]; then
-            echo "::error::Directory 'client/' exists without client/PrintWork.sln."
+          }
+          if ((Test-Path -LiteralPath 'client' -PathType Container) -and -not (Test-Path -LiteralPath 'client/PrintWork.sln' -PathType Leaf)) {
+            Write-Output "::error::Directory 'client/' exists without client/PrintWork.sln."
             exit 1
-          fi
-          if [ -d installer ] && [ ! -f installer/win7-prereq-setup.ps1 ]; then
-            echo "::error::Directory 'installer/' exists without installer/win7-prereq-setup.ps1."
+          }
+          if ((Test-Path -LiteralPath 'installer' -PathType Container) -and -not (Test-Path -LiteralPath 'installer/win7-prereq-setup.ps1' -PathType Leaf)) {
+            Write-Output "::error::Directory 'installer/' exists without installer/win7-prereq-setup.ps1."
             exit 1
-          fi
-
-          force_all=false
-          changed_files=""
-          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
-            force_all=true
-          elif [ "$EVENT_NAME" = "pull_request" ]; then
-            changed_files="$(git diff --name-only "${PR_BASE_SHA}...${PR_HEAD_SHA}")"
-          elif [ "$EVENT_NAME" = "push" ]; then
-            if [ -z "$PUSH_BEFORE" ] || [ "$PUSH_BEFORE" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "${PUSH_BEFORE}^{commit}" 2>/dev/null; then
-              force_all=true
-            else
-              changed_files="$(git diff --name-only "$PUSH_BEFORE" "$CURRENT_SHA")"
-            fi
-          fi
-
-          has_match() {
-            local pattern="$1"
-            printf '%s\n' "$changed_files" | grep -Eq "$pattern"
           }
 
-          run_server=false
-          if [ -f Cargo.toml ]; then
-            if [ "$force_all" = true ] || has_match '^(Cargo\.toml|Cargo\.lock|server/|crates/|scripts/tooling/verify\.ps1|scripts/tooling/test-compose-config\.ps1|deploy/docker-compose[^/]*\.yml|deploy/\.env\.example|\.github/workflows/ci\.yml)'; then
-              run_server=true
-            fi
-          fi
+          $forceAll = $false
+          $changedFiles = @()
+          if ($env:EVENT_NAME -eq 'workflow_dispatch') {
+            $forceAll = $true
+          } elseif ($env:EVENT_NAME -eq 'pull_request') {
+            $changedFiles = @(& git diff --name-only "$($env:PR_BASE_SHA)...$($env:PR_HEAD_SHA)" | ForEach-Object { ($_ -replace '\\', '/').Trim() } | Where-Object { $_ })
+            if ($LASTEXITCODE -ne 0) { throw 'git diff failed for pull_request' }
+          } elseif ($env:EVENT_NAME -eq 'push') {
+            $hasValidBefore = $false
+            if (-not [string]::IsNullOrWhiteSpace($env:PUSH_BEFORE) -and $env:PUSH_BEFORE -ne '0000000000000000000000000000000000000000') {
+              & git cat-file -e "$($env:PUSH_BEFORE)^{commit}" 2>$null
+              $hasValidBefore = ($LASTEXITCODE -eq 0)
+            }
+            if (-not $hasValidBefore) {
+              $forceAll = $true
+            } else {
+              $changedFiles = @(& git diff --name-only $env:PUSH_BEFORE $env:CURRENT_SHA | ForEach-Object { ($_ -replace '\\', '/').Trim() } | Where-Object { $_ })
+              if ($LASTEXITCODE -ne 0) { throw 'git diff failed for push' }
+            }
+          }
 
-          run_docker=false
-          if [ -f deploy/Dockerfile ]; then
-            if [ "$force_all" = true ] || has_match '^(Cargo\.toml|Cargo\.lock|server/|crates/|deploy/|\.github/workflows/ci\.yml)'; then
-              run_docker=true
-            fi
-          fi
+          function Test-AreaMatch([string]$Pattern) {
+            return (@($changedFiles | Where-Object { $_ -match $Pattern }).Count -gt 0)
+          }
 
-          {
-            echo "run_server=${run_server}"
-            echo "run_docker=${run_docker}"
-          } >> "$GITHUB_OUTPUT"
+          $runServer = 'false'
+          if (Test-Path -LiteralPath 'Cargo.toml' -PathType Leaf) {
+            if ($forceAll -or (Test-AreaMatch '^(Cargo\.toml|Cargo\.lock|server/|crates/|scripts/tooling/verify\.ps1|scripts/tooling/test-compose-config\.ps1|deploy/docker-compose[^/]*\.yml|deploy/\.env\.example|\.github/workflows/ci\.yml)')) {
+              $runServer = 'true'
+            }
+          }
+
+          $runDocker = 'false'
+          if (Test-Path -LiteralPath 'deploy/Dockerfile' -PathType Leaf) {
+            if ($forceAll -or (Test-AreaMatch '^(Cargo\.toml|Cargo\.lock|server/|crates/|deploy/|\.github/workflows/ci\.yml)')) {
+              $runDocker = 'true'
+            }
+          }
+
+          $runClient = 'false'
+          if (Test-Path -LiteralPath 'client/PrintWork.sln' -PathType Leaf) {
+            if ($forceAll -or (Test-AreaMatch '^(client/|installer/|scripts/tooling/verify\.ps1|scripts/tooling/test-mockup-parity\.ps1|scripts/tooling/ui-smoke\.ps1|\.github/workflows/ci\.yml)')) {
+              $runClient = 'true'
+            }
+          }
+
+          Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value "run_server=$runServer"
+          Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value "run_docker=$runDocker"
+          Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value "run_client=$runClient"
 
       - name: Verify repository conventions
         shell: pwsh
-        run: pwsh -File scripts/tooling/verify.ps1 -Scope Repo
+        run: pwsh -NoProfile -File scripts/tooling/verify.ps1 -Scope Repo
 
       - name: Scan repository and commits for secrets (gitleaks)
-        shell: bash
+        shell: pwsh
         env:
           GITLEAKS_VERSION: "8.30.1"
-          GITLEAKS_SHA256: "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
           EVENT_NAME: ${{ github.event_name }}
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PUSH_BEFORE: ${{ github.event.before }}
           CURRENT_SHA: ${{ github.sha }}
         run: |
-          set -euo pipefail
-          archive="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
-          url="https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/${archive}"
-          curl -fsSL "$url" -o "${RUNNER_TEMP}/${archive}"
-          echo "${GITLEAKS_SHA256}  ${RUNNER_TEMP}/${archive}" | sha256sum --check -
-          mkdir -p "${RUNNER_TEMP}/bin"
-          tar -xzf "${RUNNER_TEMP}/${archive}" -C "${RUNNER_TEMP}/bin" gitleaks
+          $ErrorActionPreference = 'Stop'
+          $ver = $env:GITLEAKS_VERSION
+          if ($IsWindows) {
+            $archive = "gitleaks_${ver}_windows_x64.zip"
+            $expectedSha256 = 'd29144deff3a68aa93ced33dddf84b7fdc26070add4aa0f4513094c8332afc4e'
+            $binName = 'gitleaks.exe'
+          } else {
+            $archive = "gitleaks_${ver}_linux_x64.tar.gz"
+            $expectedSha256 = '551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb'
+            $binName = 'gitleaks'
+          }
 
-          "${RUNNER_TEMP}/bin/gitleaks" dir . --no-banner --redact
+          $cacheBase = if ($env:RUNNER_TOOL_CACHE) { $env:RUNNER_TOOL_CACHE } else { $env:RUNNER_TEMP }
+          $binDir = Join-Path $cacheBase (Join-Path 'gitleaks' $ver)
+          $binPath = Join-Path $binDir $binName
+          if (-not (Test-Path -LiteralPath $binPath -PathType Leaf)) {
+            New-Item -ItemType Directory -Force -Path $binDir | Out-Null
+            $stageDir = Join-Path $env:RUNNER_TEMP ("gitleaks-" + [Guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Force -Path $stageDir | Out-Null
+            try {
+              $archivePath = Join-Path $stageDir $archive
+              $url = "https://github.com/gitleaks/gitleaks/releases/download/v${ver}/${archive}"
+              Invoke-WebRequest -Uri $url -OutFile $archivePath
+              $actual = (Get-FileHash -LiteralPath $archivePath -Algorithm SHA256).Hash.ToLowerInvariant()
+              if ($actual -ne $expectedSha256) {
+                throw "SHA-256 mismatch for ${archive}: expected $expectedSha256, got $actual"
+              }
+              if ($IsWindows) {
+                Expand-Archive -LiteralPath $archivePath -DestinationPath $stageDir -Force
+              } else {
+                & tar -xzf $archivePath -C $stageDir $binName
+                if ($LASTEXITCODE -ne 0) { throw "Failed to extract $archive" }
+              }
+              Copy-Item -LiteralPath (Join-Path $stageDir $binName) -Destination $binPath -Force
+            } finally {
+              Remove-Item -LiteralPath $stageDir -Recurse -Force -ErrorAction SilentlyContinue
+            }
+          }
 
-          if [ "$EVENT_NAME" = "pull_request" ]; then
-            if [ "$PR_BASE_SHA" != "$PR_HEAD_SHA" ]; then
-              "${RUNNER_TEMP}/bin/gitleaks" git . --no-banner --redact --log-opts="${PR_BASE_SHA}..${PR_HEAD_SHA}"
-            fi
-          elif [ "$EVENT_NAME" = "push" ]; then
-            if [ -n "$PUSH_BEFORE" ] && [ "$PUSH_BEFORE" != "0000000000000000000000000000000000000000" ] && git cat-file -e "${PUSH_BEFORE}^{commit}" 2>/dev/null; then
-              if [ "$PUSH_BEFORE" != "$CURRENT_SHA" ]; then
-                "${RUNNER_TEMP}/bin/gitleaks" git . --no-banner --redact --log-opts="${PUSH_BEFORE}..${CURRENT_SHA}"
-              fi
-            else
-              "${RUNNER_TEMP}/bin/gitleaks" git . --no-banner --redact
-            fi
-          else
-            "${RUNNER_TEMP}/bin/gitleaks" git . --no-banner --redact
-          fi
+          & $binPath dir . --no-banner --redact
+          if ($LASTEXITCODE -ne 0) { throw "gitleaks dir scan failed ($LASTEXITCODE)" }
+
+          if ($env:EVENT_NAME -eq 'pull_request') {
+            if ($env:PR_BASE_SHA -ne $env:PR_HEAD_SHA) {
+              & $binPath git . --no-banner --redact --log-opts="$($env:PR_BASE_SHA)..$($env:PR_HEAD_SHA)"
+              if ($LASTEXITCODE -ne 0) { throw "gitleaks pull_request scan failed ($LASTEXITCODE)" }
+            }
+          } elseif ($env:EVENT_NAME -eq 'push') {
+            $validBefore = $false
+            if (-not [string]::IsNullOrWhiteSpace($env:PUSH_BEFORE) -and $env:PUSH_BEFORE -ne '0000000000000000000000000000000000000000') {
+              & git cat-file -e "$($env:PUSH_BEFORE)^{commit}" 2>$null
+              $validBefore = ($LASTEXITCODE -eq 0)
+            }
+            if ($validBefore -and $env:PUSH_BEFORE -ne $env:CURRENT_SHA) {
+              & $binPath git . --no-banner --redact --log-opts="$($env:PUSH_BEFORE)..$($env:CURRENT_SHA)"
+              if ($LASTEXITCODE -ne 0) { throw "gitleaks push scan failed ($LASTEXITCODE)" }
+            } elseif (-not $validBefore) {
+              & $binPath git . --no-banner --redact
+              if ($LASTEXITCODE -ne 0) { throw "gitleaks repository git scan failed ($LASTEXITCODE)" }
+            }
+          } else {
+            & $binPath git . --no-banner --redact
+            if ($LASTEXITCODE -ne 0) { throw "gitleaks repository git scan failed ($LASTEXITCODE)" }
+          }
 
       - name: Lint GitHub Actions workflows (actionlint)
-        shell: bash
+        shell: pwsh
         env:
           ACTIONLINT_VERSION: "1.7.12"
-          ACTIONLINT_SHA256: "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8"
         run: |
-          set -euo pipefail
-          archive="actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
-          url="https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/${archive}"
-          curl -fsSL "$url" -o "${RUNNER_TEMP}/${archive}"
-          echo "${ACTIONLINT_SHA256}  ${RUNNER_TEMP}/${archive}" | sha256sum --check -
-          mkdir -p "${RUNNER_TEMP}/bin"
-          tar -xzf "${RUNNER_TEMP}/${archive}" -C "${RUNNER_TEMP}/bin" actionlint
-          "${RUNNER_TEMP}/bin/actionlint" -color
+          $ErrorActionPreference = 'Stop'
+          $ver = $env:ACTIONLINT_VERSION
+          if ($IsWindows) {
+            $archive = "actionlint_${ver}_windows_amd64.zip"
+            $expectedSha256 = '6e7241b51e6817ea6a047693d8e6fed13b31819c9a0dd6c5a726e1592d22f6e9'
+            $binName = 'actionlint.exe'
+          } else {
+            $archive = "actionlint_${ver}_linux_amd64.tar.gz"
+            $expectedSha256 = '8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8'
+            $binName = 'actionlint'
+          }
+
+          $cacheBase = if ($env:RUNNER_TOOL_CACHE) { $env:RUNNER_TOOL_CACHE } else { $env:RUNNER_TEMP }
+          $binDir = Join-Path $cacheBase (Join-Path 'actionlint' $ver)
+          $binPath = Join-Path $binDir $binName
+          if (-not (Test-Path -LiteralPath $binPath -PathType Leaf)) {
+            New-Item -ItemType Directory -Force -Path $binDir | Out-Null
+            $stageDir = Join-Path $env:RUNNER_TEMP ("actionlint-" + [Guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Force -Path $stageDir | Out-Null
+            try {
+              $archivePath = Join-Path $stageDir $archive
+              $url = "https://github.com/rhysd/actionlint/releases/download/v${ver}/${archive}"
+              Invoke-WebRequest -Uri $url -OutFile $archivePath
+              $actual = (Get-FileHash -LiteralPath $archivePath -Algorithm SHA256).Hash.ToLowerInvariant()
+              if ($actual -ne $expectedSha256) {
+                throw "SHA-256 mismatch for ${archive}: expected $expectedSha256, got $actual"
+              }
+              if ($IsWindows) {
+                Expand-Archive -LiteralPath $archivePath -DestinationPath $stageDir -Force
+              } else {
+                & tar -xzf $archivePath -C $stageDir $binName
+                if ($LASTEXITCODE -ne 0) { throw "Failed to extract $archive" }
+              }
+              Copy-Item -LiteralPath (Join-Path $stageDir $binName) -Destination $binPath -Force
+            } finally {
+              Remove-Item -LiteralPath $stageDir -Recurse -Force -ErrorAction SilentlyContinue
+            }
+          }
+
+          & $binPath -color
+          if ($LASTEXITCODE -ne 0) { throw "actionlint failed ($LASTEXITCODE)" }
+
+  server-windows:
+    runs-on: [self-hosted, windows, fast]
+    needs: repo-and-security
+    if: needs.repo-and-security.outputs.run_server == 'true' && vars.USE_SELF_HOSTED_WINDOWS == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Verify Rust server checks (Windows native fast lane)
+        shell: pwsh
+        run: pwsh -NoProfile -File scripts/tooling/verify.ps1 -Scope Server
 
   server-linux:
     runs-on: ubuntu-latest
     needs: repo-and-security
-    if: needs.repo-and-security.outputs.run_server == 'true'
+    if: needs.repo-and-security.outputs.run_server == 'true' && (!github.event.repository.private || vars.ENABLE_HOSTED_LINUX == 'true')
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -186,12 +283,12 @@ jobs:
 
       - name: Verify Rust server checks
         shell: pwsh
-        run: pwsh -File scripts/tooling/verify.ps1 -Scope Server
+        run: pwsh -NoProfile -File scripts/tooling/verify.ps1 -Scope Server
 
   docker-smoke:
     runs-on: ubuntu-latest
     needs: repo-and-security
-    if: needs.repo-and-security.outputs.run_docker == 'true'
+    if: needs.repo-and-security.outputs.run_docker == 'true' && (!github.event.repository.private || vars.ENABLE_HOSTED_LINUX == 'true')
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -258,41 +355,82 @@ jobs:
           docker logs "$container_name" >&2 || true
           exit 1
 
+  client-windows:
+    runs-on: ${{ vars.USE_SELF_HOSTED_WINDOWS == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted", "windows", "fast"]') || 'windows-latest' }}
+    needs: repo-and-security
+    if: needs.repo-and-security.outputs.run_client == 'true' && (!github.event.repository.private || vars.USE_SELF_HOSTED_WINDOWS == 'true' || vars.ENABLE_HOSTED_WINDOWS == 'true')
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Cache NuGet packages on hosted runner
+        if: vars.USE_SELF_HOSTED_WINDOWS != 'true'
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.nuget/packages
+          key: nuget-win-${{ hashFiles('**/*.csproj', '**/packages.lock.json') }}
+          restore-keys: |
+            nuget-win-
+
+      - name: Verify Windows client build and tests (no Hyper-V)
+        shell: pwsh
+        run: pwsh -NoProfile -File scripts/tooling/verify.ps1 -Scope Client
+
+      - name: Run Windows UI smoke screenshots (interactive self-hosted runner)
+        if: vars.USE_SELF_HOSTED_WINDOWS == 'true' && vars.ENABLE_WINDOWS_UI_SMOKE == 'true'
+        shell: pwsh
+        run: pwsh -NoProfile -File scripts/tooling/ui-smoke.ps1 -SkipBuild
+
+      - name: Upload UI smoke screenshots
+        if: vars.USE_SELF_HOSTED_WINDOWS == 'true' && vars.ENABLE_WINDOWS_UI_SMOKE == 'true' && always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: client-ui-smoke
+          path: .dev/runs/latest/screenshots/*.png
+          retention-days: 3
+          if-no-files-found: ignore
+
   ci-gate:
     name: CI Gate
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.USE_SELF_HOSTED_WINDOWS == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted", "windows", "fast"]') || 'ubuntu-latest' }}
     if: always()
-    needs: [repo-and-security, server-linux, docker-smoke]
+    needs: [repo-and-security, server-windows, server-linux, docker-smoke, client-windows]
     env:
       RES_REPO: ${{ needs.repo-and-security.result }}
-      RES_SERVER: ${{ needs.server-linux.result }}
+      RES_SERVER_WIN: ${{ needs.server-windows.result }}
+      RES_SERVER_LINUX: ${{ needs.server-linux.result }}
       RES_DOCKER: ${{ needs.docker-smoke.result }}
+      RES_CLIENT: ${{ needs.client-windows.result }}
     steps:
       - name: Evaluate pipeline gate and write summary
-        shell: bash
+        shell: pwsh
         run: |
-          set -euo pipefail
+          $ErrorActionPreference = 'Stop'
+          $summary = @(
+            '## PrintWork CI Gate'
+            ''
+            '| Job | Result |'
+            '| --- | --- |'
+            "| repo-and-security | $env:RES_REPO |"
+            "| server-windows | $env:RES_SERVER_WIN |"
+            "| server-linux | $env:RES_SERVER_LINUX |"
+            "| docker-smoke | $env:RES_DOCKER |"
+            "| client-windows | $env:RES_CLIENT |"
+          )
+          Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value ($summary -join "`n")
 
-          {
-            echo "## PrintWork CI Gate"
-            echo ""
-            echo "| Job | Result |"
-            echo "| --- | --- |"
-            echo "| repo-and-security | ${RES_REPO} |"
-            echo "| server-linux | ${RES_SERVER} |"
-            echo "| docker-smoke | ${RES_DOCKER} |"
-          } >> "$GITHUB_STEP_SUMMARY"
-
-          if [ "$RES_REPO" != "success" ]; then
-            echo "::error::repo-and-security failed with result '${RES_REPO}'."
+          if ($env:RES_REPO -ne 'success') {
+            Write-Host "::error::repo-and-security failed with result '$env:RES_REPO'."
             exit 1
-          fi
+          }
 
-          for status in "$RES_SERVER" "$RES_DOCKER"; do
-            if [ "$status" != "success" ] && [ "$status" != "skipped" ]; then
-              echo "::error::Downstream CI check failed with status '${status}'."
+          foreach ($status in @($env:RES_SERVER_WIN, $env:RES_SERVER_LINUX, $env:RES_DOCKER, $env:RES_CLIENT)) {
+            if ($status -ne 'success' -and $status -ne 'skipped') {
+              Write-Host "::error::Downstream CI check failed with status '$status'."
               exit 1
-            fi
-          done
+            }
+          }
 
-          echo "CI Gate passed."
+          Write-Host 'CI Gate passed.'
