@@ -979,6 +979,81 @@ try {
   }
   Assert-Decision $r22GeminiInstall '<missing>' '22n: Installing the Gemini CLI is not a cross-agent call'
 
+  # 22ssh: ADR #119 SSH root, sudo, and system package install owner-approval guard across Claude, Codex, and Antigravity.
+  foreach ($sshBlocked in @(
+    'ssh ds918-local "sudo docker ps"',
+    'ssh ds918-local "echo 1 && /usr/bin/sudo docker ps"',
+    'ssh ds918-local "echo 1; ''sudo'' docker ps"',
+    'ssh root@192.168.1.10 "id"',
+    'C:\Windows\System32\OpenSSH\ssh.exe root@192.168.1.10 "id"',
+    'ssh -l root 192.168.1.10 "id"',
+    'ssh -o User=root 192.168.1.10 "id"',
+    'ssh ds918-root "id"',
+    'ssh ds918-local "/usr/syno/bin/synopkg install_from_server ContainerManager /volume1"',
+    '/usr/bin/sudo apt-get -y install jq',
+    'DEBIAN_FRONTEND=noninteractive apt-get -y install jq',
+    'env sudo docker ps',
+    'winget install Git.Git',
+    'choco install ripgrep'
+  )) {
+    $rSshDeny = Invoke-HookJson $guard 'gemini' @{
+      toolCall = @{ name = 'run_command'; args = @{ CommandLine = $sshBlocked } }
+    }
+    Assert-Decision $rSshDeny 'deny' "22ssh-deny: '$sshBlocked' without owner approval must be denied"
+  }
+  foreach ($sshAllowed in @(
+    'ssh ds918-local "ls -la ~/pw-nas-runner"',
+    'ssh ds918-local "/usr/syno/bin/synopkg list --name"',
+    'git commit -m "ADR: block sudo and synopkg install"'
+  )) {
+    $rSshOk = Invoke-HookJson $guard 'claude' @{
+      session_id = 'ssh-safe'; tool_name = 'Bash'; tool_input = @{ command = $sshAllowed }
+      testVerifyFresh = $true; testScopes = @('All'); testSkipUiSmoke = $false; testStagedFiles = @()
+    }
+    Assert-Decision $rSshOk '<missing>' "22ssh-safe: non-privileged command '$sshAllowed' must not be blocked"
+  }
+  $sshOkPhrase = "duy$([char]0x1EC7)t SSH root"
+  $sshStopPhrase = "d$([char]0x1EEB)ng SSH root"
+  $sshAgTx = Join-Path $tmpDir 'ssh-root-ag.jsonl'
+  [IO.File]::WriteAllLines($sshAgTx, @(
+    (@{ source = 'USER_EXPLICIT'; content = "<USER_REQUEST>`n$sshOkPhrase`n</USER_REQUEST>" } | ConvertTo-Json -Compress),
+    (@{ source = 'USER_EXPLICIT'; content = "<USER_REQUEST>`ncontinue deploying runner`n</USER_REQUEST>" } | ConvertTo-Json -Compress)
+  ), [Text.UTF8Encoding]::new($false))
+  $rSshAgAllow = Invoke-HookJson $guard 'gemini' @{
+    transcriptPath = $sshAgTx; toolCall = @{ name = 'run_command'; args = @{ CommandLine = 'ssh ds918-local "sudo docker compose up -d"' } }
+  }
+  Assert-Decision $rSshAgAllow 'allow' '22ssh-ag1: Antigravity allows SSH sudo after owner approval directive'
+  $rSshNoCrossCli = Invoke-HookJson $guard 'gemini' @{
+    transcriptPath = $sshAgTx; toolCall = @{ name = 'run_command'; args = @{ CommandLine = 'codex exec "hi"' } }
+  }
+  Assert-Decision $rSshNoCrossCli 'deny' '22ssh-iso1: SSH root approval must not unlock cross-agent CLI'
+  [IO.File]::AppendAllLines($sshAgTx, [string[]]@(
+    (@{ source = 'USER_EXPLICIT'; content = "<USER_REQUEST>`n$sshStopPhrase`n</USER_REQUEST>" } | ConvertTo-Json -Compress)
+  ), [Text.UTF8Encoding]::new($false))
+  $rSshAgRevoke = Invoke-HookJson $guard 'gemini' @{
+    transcriptPath = $sshAgTx; toolCall = @{ name = 'run_command'; args = @{ CommandLine = 'ssh ds918-local "sudo docker compose up -d"' } }
+  }
+  Assert-Decision $rSshAgRevoke 'deny' '22ssh-ag2: Antigravity blocks SSH sudo after owner revoke directive'
+  $sshCxTx = Join-Path $tmpDir 'ssh-root-codex.jsonl'
+  [IO.File]::WriteAllLines($sshCxTx, @(
+    (@{ type = 'event_msg'; payload = @{ type = 'user_message'; message = $sshOkPhrase } } | ConvertTo-Json -Compress -Depth 6)
+  ), [Text.UTF8Encoding]::new($false))
+  $rSshCxAllow = Invoke-HookJson $guard 'codex' @{
+    session_id = 'cx-ssh-ok'; transcript_path = $sshCxTx; tool_name = 'Bash'; tool_input = @{ command = 'ssh ds918-local "sudo docker ps"' }
+  }
+  Assert-Decision $rSshCxAllow '<missing>' '22ssh-cx1: Codex allows SSH sudo after owner approval directive'
+  $sshClTx = Join-Path $tmpDir 'ssh-root-claude.jsonl'
+  $sshClU1 = [guid]::NewGuid().ToString()
+  $sshClCall = 'toolu_' + [guid]::NewGuid().ToString('N')
+  [IO.File]::WriteAllLines($sshClTx, @(
+    (@{ type = 'user'; uuid = $sshClU1; parentUuid = $null; origin = @{ kind = 'human' }; message = @{ role = 'user'; content = $sshOkPhrase } } | ConvertTo-Json -Compress -Depth 6),
+    (@{ type = 'assistant'; uuid = [guid]::NewGuid().ToString(); parentUuid = $sshClU1; message = @{ role = 'assistant'; content = @(@{ type = 'tool_use'; id = $sshClCall; name = 'Bash' }) } } | ConvertTo-Json -Compress -Depth 6)
+  ), [Text.UTF8Encoding]::new($false))
+  $rSshClAllow = Invoke-HookJson $guard 'claude' @{
+    session_id = 'cl-ssh-ok'; transcript_path = $sshClTx; tool_use_id = $sshClCall; tool_name = 'Bash'; tool_input = @{ command = 'ssh ds918-local "sudo docker ps"' }
+  }
+  Assert-Decision $rSshClAllow '<missing>' '22ssh-cl1: Claude allows SSH sudo after owner approval directive'
+
   $r22Mixed = Invoke-HookJson $guard 'gemini' @{
     toolCall = @{ name = 'run_command'; args = @{ CommandLine = 'git commit -m "chore: mix"' } }
     testVerifyFresh = $true; testScopes = @('All'); testSkipUiSmoke = $false
