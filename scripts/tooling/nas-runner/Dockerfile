@@ -4,7 +4,7 @@ FROM myoung34/github-runner:2.339.0-ubuntu-noble
 # can align docker.sock group permissions and drop privileges to 'runner' via gosu.
 RUN apt-get update \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-        libkrb5-dev gcc g++ libc6-dev clang libclang-dev pkg-config libsasl2-dev jq curl git ca-certificates apt-transport-https software-properties-common docker-compose-v2 \
+        libkrb5-dev gcc g++ libc6-dev clang libclang-dev pkg-config libsasl2-dev jq curl git ca-certificates apt-transport-https software-properties-common \
     && curl -fsSL https://packages.microsoft.com/config/ubuntu/24.04/packages-microsoft-prod.deb -o /tmp/packages-microsoft-prod.deb \
     && dpkg -i /tmp/packages-microsoft-prod.deb \
     && rm -f /tmp/packages-microsoft-prod.deb \
