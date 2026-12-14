@@ -55,10 +55,160 @@ function Write-GuardDecision([string]$effProvider, [string]$decision, [string]$r
   exit 0
 }
 
-# Phrase the owner types on its own line to approve cross-agent CLI calls until any non-owner message
-# arrives. A hook "ask" is not used: in bypassPermissions mode it shows no prompt, so it would allow silently.
+# Phrases the owner types on their own line to enable/revoke cross-agent CLI calls for the current conversation
+# (valid until superseded by a newer directive or the conversation ends; ADR #110).
+# A hook "ask" is not used: in bypassPermissions mode it shows no prompt, so it would allow silently.
 $ownerCliPhrase = "duy$([char]0x1EC7)t g$([char]0x1ECD)i CLI"
+$ownerCliRevokePhrase = "d$([char]0x1EEB)ng g$([char]0x1ECD)i CLI"
+$ownerCliRevokePhrases = @(
+  "d$([char]0x1EEB)ng g$([char]0x1ECD)i CLI",
+  "t$([char]0x1EAF)t g$([char]0x1ECD)i CLI",
+  "h$([char]0x1EE7)y g$([char]0x1ECD)i CLI",
+  "kh$([char]0x00F4)ng duy$([char]0x1EC7)t g$([char]0x1ECD)i CLI"
+)
 $ownerFablePhrase = "duy$([char]0x1EC7)t Fable"
+
+function Get-CliDirectiveInText([string]$rawText) {
+  if ([string]::IsNullOrWhiteSpace($rawText)) { return '' }
+  $msg = $rawText.Normalize([Text.NormalizationForm]::FormC)
+  $ownLines = @($msg -split '\r?\n' | Where-Object { $_ -notmatch '^\s*(?:>|<!--)' })
+  $state = ''
+  foreach ($ln in $ownLines) {
+    $matchedRevoke = $false
+    foreach ($rp in $ownerCliRevokePhrases) {
+      if ($ln -match ('(?i)^\s*' + [regex]::Escape($rp) + '\s*[.!]*\s*$')) {
+        $state = 'deny'
+        $matchedRevoke = $true
+        break
+      }
+    }
+    if (-not $matchedRevoke -and $ln -match ('(?i)^\s*' + [regex]::Escape($ownerCliPhrase) + '\s*[.!]*\s*$')) {
+      $state = 'allow'
+    }
+  }
+  return $state
+}
+
+# Conversation-scoped cross-agent CLI approval across Claude, Codex, and Antigravity (ADR #110).
+# Returns $true iff the latest owner directive in this conversation enables CLI calls and no revoke supersedes it.
+function Test-OwnerCliDirective([object]$payloadObj, [string]$providerName) {
+  $path = [string](Get-JsonProp $payloadObj 'transcript_path')
+  if ([string]::IsNullOrWhiteSpace($path)) { $path = [string](Get-JsonProp $payloadObj 'transcriptPath') }
+  if ([string]::IsNullOrWhiteSpace($path) -and $providerName -eq 'gemini') {
+    $cid = [string](Get-JsonProp $payloadObj 'conversationId')
+    if ($cid -match '^[0-9A-Fa-f-]{8,64}$') {
+      $cand = Join-Path $HOME (".gemini\antigravity\brain\$cid\.system_generated\logs\transcript.jsonl")
+      if (Test-Path -LiteralPath $cand -PathType Leaf) { $path = $cand }
+    }
+  }
+  if ([string]::IsNullOrWhiteSpace($path) -or -not (Test-Path -LiteralPath $path -PathType Leaf)) { return $false }
+  $clock = [Diagnostics.Stopwatch]::StartNew()
+  $budget = [TimeSpan]::FromSeconds(10)
+  try {
+    if ((Get-Item -LiteralPath $path).Length -gt 1GB) { return $false }
+    if ($providerName -eq 'claude') {
+      $callId = [string](Get-JsonProp $payloadObj 'tool_use_id')
+      if ([string]::IsNullOrWhiteSpace($callId)) { return $false }
+      $lines = @{}
+      $byUuid = @{}
+      $startIdx = -1
+      $uuidRx = [regex]'"uuid":"([0-9A-Fa-f-]{8,64})"'
+      $i = -1
+      foreach ($text in [IO.File]::ReadLines($path)) {
+        $i++
+        if (($i % 2000) -eq 0 -and $clock.Elapsed -gt $budget) { return $false }
+        if ($text.IndexOf('"uuid":"', [StringComparison]::Ordinal) -lt 0) { continue }
+        $lines[$i] = $text
+        $n = 0
+        foreach ($m in $uuidRx.Matches($text)) {
+          if ((++$n % 2000) -eq 0 -and $clock.Elapsed -gt $budget) { return $false }
+          if (-not $byUuid.ContainsKey($m.Groups[1].Value)) { $byUuid[$m.Groups[1].Value] = $i }
+        }
+        if ($startIdx -lt 0 -and $text.IndexOf($callId, [StringComparison]::Ordinal) -ge 0) {
+          $entry = $text | ConvertFrom-Json -Depth 64
+          $content = Get-JsonProp (Get-JsonProp $entry 'message') 'content'
+          if ([string](Get-JsonProp $entry 'type') -eq 'assistant' -and @($content | Where-Object { [string](Get-JsonProp $_ 'type') -eq 'tool_use' -and [string](Get-JsonProp $_ 'id') -eq $callId }).Count) { $startIdx = $i }
+        }
+      }
+      $idx = $startIdx
+      $seenOrigin = $false
+      while ($idx -ge 0) {
+        if ($clock.Elapsed -gt $budget) { return $false }
+        $entry = $lines[$idx] | ConvertFrom-Json -Depth 64
+        $uuid = [string](Get-JsonProp $entry 'uuid')
+        if (-not $uuid -or $byUuid[$uuid] -ne $idx) { return $false }
+        $type = [string](Get-JsonProp $entry 'type')
+        if ($type -eq 'user' -and $null -ne (Get-JsonProp $entry 'origin')) {
+          $kind = [string](Get-JsonProp (Get-JsonProp $entry 'origin') 'kind')
+          if ($kind -ne 'human') {
+            if (-not $seenOrigin) { return $false }
+          } else {
+            $seenOrigin = $true
+            $content = Get-JsonProp (Get-JsonProp $entry 'message') 'content'
+            $uText = if ($content -is [string]) { $content } else { (@($content) | Where-Object { [string](Get-JsonProp $_ 'type') -eq 'text' } | ForEach-Object { [string]$_.text }) -join "`n" }
+            $dir = Get-CliDirectiveInText $uText
+            if ($dir -eq 'deny') { return $false }
+            if ($dir -eq 'allow') { return $true }
+          }
+        } elseif ($type -eq 'attachment') {
+          $att = Get-JsonProp $entry 'attachment'
+          $origin = Get-JsonProp $att 'origin'
+          if ($null -ne $origin) {
+            if ([string](Get-JsonProp $origin 'kind') -eq 'human' -and [string](Get-JsonProp $att 'type') -eq 'queued_command') {
+              $seenOrigin = $true
+              $dir = Get-CliDirectiveInText ([string](Get-JsonProp $att 'prompt'))
+              if ($dir -eq 'deny') { return $false }
+              if ($dir -eq 'allow') { return $true }
+            } elseif (-not $seenOrigin) {
+              return $false
+            }
+          }
+        }
+        $parent = [string](Get-JsonProp $entry 'parentUuid')
+        if (-not $parent) { $parent = [string](Get-JsonProp $entry 'logicalParentUuid') }
+        $next = if ($parent -and $byUuid.ContainsKey($parent)) { $byUuid[$parent] } else { -1 }
+        $idx = if ($next -lt $idx) { $next } else { -1 }
+      }
+      return $false
+    }
+    if ($providerName -eq 'gemini') {
+      $allowed = $false
+      $i = 0
+      foreach ($text in [IO.File]::ReadLines($path)) {
+        if ((++$i % 2000) -eq 0 -and $clock.Elapsed -gt $budget) { return $false }
+        if ($text.IndexOf('USER_EXPLICIT', [StringComparison]::Ordinal) -lt 0) { continue }
+        $entry = $null
+        try { $entry = $text | ConvertFrom-Json -Depth 16 } catch { continue }
+        if ([string](Get-JsonProp $entry 'source') -ne 'USER_EXPLICIT') { continue }
+        $body = [string](Get-JsonProp $entry 'content')
+        $reqMatch = [regex]::Match($body, '(?s)<USER_REQUEST>\r?\n?(.*?)\r?\n?</USER_REQUEST>')
+        if ($reqMatch.Success) { $body = $reqMatch.Groups[1].Value }
+        $dir = Get-CliDirectiveInText $body
+        if ($dir -eq 'allow') { $allowed = $true }
+        elseif ($dir -eq 'deny') { $allowed = $false }
+      }
+      return $allowed
+    }
+    if ($providerName -eq 'codex') {
+      $allowed = $false
+      $i = 0
+      foreach ($text in [IO.File]::ReadLines($path)) {
+        if ((++$i % 2000) -eq 0 -and $clock.Elapsed -gt $budget) { return $false }
+        if ($text.IndexOf('user_message', [StringComparison]::Ordinal) -lt 0) { continue }
+        $entry = $null
+        try { $entry = $text | ConvertFrom-Json -Depth 16 } catch { continue }
+        if ([string](Get-JsonProp $entry 'type') -ne 'event_msg') { continue }
+        $pl = Get-JsonProp $entry 'payload'
+        if ([string](Get-JsonProp $pl 'type') -ne 'user_message') { continue }
+        $dir = Get-CliDirectiveInText ([string](Get-JsonProp $pl 'message'))
+        if ($dir -eq 'allow') { $allowed = $true }
+        elseif ($dir -eq 'deny') { $allowed = $false }
+      }
+      return $allowed
+    }
+  } catch { return $false }
+  return $false
+}
 
 function Get-JsonProp([object]$obj, [string]$name) {
   if ($null -ne $obj -and $obj -isnot [string] -and $obj.PSObject.Properties[$name]) { return $obj.$name }
@@ -422,7 +572,7 @@ if ($toolName -in @('', 'Bash', 'PowerShell', 'run_command', 'exec_command', 'sh
     @{ Pattern = '(?i)::ReadAll(?:Text|Lines|Bytes)\(\s*["''][^"''\r\n]*\.env(?!\.example(?![\w.-]))(?![\w-])'; Reason = 'Blocked reading local .env secret files.' },
     @{ Pattern = '(?im)(?:^|[;&|\r\n({=])\s*&?\s*(?:rg|grep|findstr)\b[^\r\n;|&]*[\s"''\\/]' + $envFile + '["'']?\s*(?:$|[;|&>)])'; Reason = 'Blocked reading local .env secret files.' },
     @{ Pattern = "(?i)${gitStart}(?:\s+-\S+(?:\s+[^\s-]\S*)?)*?\s+-c\s*[`"']?core\.hooksPath="; Reason = 'Blocked changing core.hooksPath; ask the owner.' },
-    @{ Pattern = '(?m)(?:^|[;&|\r\n(]|\$\()\s*&?\s*(?:codex(?:\.exe)?\s+exec\b|claude(?:\.exe)?\s+(?:-p|--print)\b|(?:"[^"\r\n]*[\\/]|''[^''\r\n]*[\\/]|["'']?[^\s"'';&|]*[\\/])?gemini(?:\.cmd|\.exe|\.ps1)?["'']?(?=\s|$|\))|(?:npx(?:\s+-\S+)*|npm\s+exec|pnpm\s+dlx|bunx)\s+@google/gemini-cli\b)'; OwnerApproval = $true; Reason = $(if ($effProvider -eq 'claude') { "Blocked cross-agent CLI invocation: name the exact command in chat and ask the owner; run it only after the owner's newest message has '$ownerCliPhrase' on its own line." } else { 'Blocked cross-agent CLI invocation: rotate agents via Git + handoff.ps1 Digest/Resume instead of nesting agent CLIs.' }) }
+    @{ Pattern = '(?m)(?:^|[;&|\r\n(]|\$\()\s*&?\s*(?:codex(?:\.exe)?\s+exec\b|claude(?:\.exe)?\s+(?:-p|--print)\b|(?:"[^"\r\n]*[\\/]|''[^''\r\n]*[\\/]|["'']?[^\s"'';&|]*[\\/])?gemini(?:\.cmd|\.exe|\.ps1)?["'']?(?=\s|$|\))|(?:npx(?:\s+-\S+)*|npm\s+exec|pnpm\s+dlx|bunx)\s+@google/gemini-cli\b)'; OwnerApproval = $true; Reason = "Blocked cross-agent CLI invocation: name the exact command in chat and ask the owner; run it only after the owner sends '$ownerCliPhrase' on its own line in this conversation (valid until '$ownerCliRevokePhrase' or the conversation ends)." }
   )
 
   # A hook that runs past its timeout does not block, so all rules share one time budget and running out denies.
@@ -441,7 +591,7 @@ if ($toolName -in @('', 'Bash', 'PowerShell', 'run_command', 'exec_command', 'sh
       Write-GuardDecision $effProvider 'deny' 'Blocked shell command: too long to check safely; split it or move the text into a file.'
     }
     if ($hit) {
-      if ($rule.ContainsKey('OwnerApproval') -and $effProvider -eq 'claude' -and (Test-OwnerApproved $payload $ownerCliPhrase)) { continue }
+      if ($rule.ContainsKey('OwnerApproval') -and (Test-OwnerCliDirective $payload $effProvider)) { continue }
       Write-GuardDecision $effProvider 'deny' $rule.Reason
     }
   }
@@ -964,8 +1114,9 @@ if ($namesFable -and -not (Test-OwnerApproved $payload $ownerFablePhrase -OneSho
 
 # The owner-approval gates trust the session transcript, so agents must not write to transcripts.
 $transcriptFile = [string](Get-JsonProp $payload 'transcript_path')
+if ([string]::IsNullOrWhiteSpace($transcriptFile)) { $transcriptFile = [string](Get-JsonProp $payload 'transcriptPath') }
 $transcriptLeaf = if ($transcriptFile) { [regex]::Escape((Split-Path -Leaf $transcriptFile)) } else { '(?!)' }
-$transcriptPath = '(?:\.claude[\\/]+projects[\\/][^\r\n]*?\.jsonl|' + $transcriptLeaf + ')'
+$transcriptPath = '(?:\.claude[\\/]+projects[\\/][^\r\n]*?\.jsonl|\.gemini[\\/]+antigravity[\\/]+brain[\\/][^\r\n]*?\.jsonl|\.codex[\\/]+sessions[\\/][^\r\n]*?\.jsonl|' + $transcriptLeaf + ')'
 $transcriptRef = '(?i)' + $transcriptPath
 $touchesTranscript = $false
 if ($toolName -in @('edit_file', 'write_file', 'Edit', 'Write', 'MultiEdit', 'NotebookEdit')) {

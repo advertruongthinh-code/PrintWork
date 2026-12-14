@@ -22,7 +22,7 @@ Ký hiệu nơi cưỡng chế: **[G]** `.agents/hooks/pre-tool-guard.ps1`, **[S
 - Force-push, `git reset --hard`, `git push --no-verify`, đổi `core.hooksPath` **[G]**; push khi `verify.ps1` chưa đạt **[G] [P]**.
 - Viết mã ứng dụng trước khi owner duyệt design.
 - Emoji, kể cả ký hiệu dấu tích và ngôi sao **[S] [V]**.
-- Gọi CLI agent khác (`codex exec`, `claude -p`, `gemini`) **[G]** (riêng Claude chỉ chạy khi tin gần nhất của owner có dòng riêng `duyệt gọi CLI`).
+- Tự ý gọi CLI agent khác (`codex exec`, `claude -p`, `gemini`) **[G]**: mặc định bị chặn trên cả 3 nền tảng; chỉ được gọi sau khi owner gõ dòng riêng `duyệt gọi CLI` trong hội thoại hiện tại (có hiệu lực suốt hội thoại cho tới khi owner gõ `dừng gọi CLI` / `tắt gọi CLI` / `hủy gọi CLI` / `không duyệt gọi CLI`, hoặc kết thúc hội thoại).
 - Dùng model `astra` (Codex) hoặc Gemini 4 Carbon cho cả điều phối lẫn subagent **[G]**.
 
 **Phải hỏi owner:** xóa thư mục lớn hoặc dữ liệu chưa backup; sửa ngoài repo; cài package, đổi phiên bản tool/model; đổi phạm vi hoặc quy tắc; dịch vụ tốn tiền.
