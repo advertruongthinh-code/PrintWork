@@ -23,6 +23,7 @@ Ký hiệu nơi cưỡng chế: **[G]** `.agents/hooks/pre-tool-guard.ps1`, **[S
 - Viết mã ứng dụng trước khi owner duyệt design.
 - Emoji, kể cả ký hiệu dấu tích và ngôi sao **[S] [V]**.
 - Tự ý gọi CLI agent khác (`codex exec`, `claude -p`, `gemini`) **[G]**: mặc định bị chặn trên cả 3 nền tảng; chỉ được gọi sau khi owner gõ dòng riêng `duyệt gọi CLI` trong hội thoại hiện tại (có hiệu lực suốt hội thoại cho tới khi owner gõ `dừng gọi CLI` / `tắt gọi CLI` / `hủy gọi CLI` / `không duyệt gọi CLI`, hoặc kết thúc hội thoại).
+- Tự ý vào `root`/`sudo` qua SSH (`root@`, `*-root`, `sudo`) hoặc cài/gỡ/nâng cấp gói hệ thống (`synopkg`, `apt`, `winget`, `choco`) **[G]**: mặc định bị chặn trên cả 3 nền tảng; chỉ được chạy sau khi owner gõ dòng riêng `duyệt SSH root` trong hội thoại hiện tại (có hiệu lực suốt hội thoại cho tới khi owner gõ `dừng SSH root` / `tắt SSH root` / `hủy SSH root` / `không duyệt SSH root`, hoặc kết thúc hội thoại). Lệnh SSH thường không có `sudo` (đọc trạng thái/chép tệp qua alias SSH key như `ds918-local`, `ds923-local`) được phép chạy khi phục vụ tác vụ đã duyệt.
 - Tự routing sang `fable`, `carbon` (Gemini 4 Carbon), hoặc `astra` cho cả điều phối lẫn subagent **[G]** (riêng `fable` chỉ chạy khi owner gõ dòng riêng `duyệt Fable`).
 
 **Phải hỏi owner:** xóa thư mục lớn hoặc dữ liệu chưa backup; sửa ngoài repo; cài package, đổi phiên bản tool/model; đổi phạm vi hoặc quy tắc; dịch vụ tốn tiền.
