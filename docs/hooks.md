@@ -50,19 +50,12 @@ Khi gặp các dòng này, đợi đồ thị làm mới rồi gọi lại. Nế
 
 ## PreToolUse: sinh subagent
 
-Bảng bậc ở `scripts/tooling/model-routing.json`, thiết kế ở `docs/designs/agent-model-routing.md`.
+Bậc model và skill routing là cưỡng chế mềm theo bảng matrix trong `AGENTS.md` (ADR #108). Hook chỉ chặn 3 ngưỡng chi phí/chính sách (`astra`, Gemini 4 Carbon, Claude Fable thiếu duyệt) và bảo vệ tệp lịch sử phiên.
 
 | Đoạn chặn | Chặn gì | Làm đúng |
 | --- | --- | --- |
-| `Blocked model routing:` | Model hoặc effort lệch bậc của vai | Dùng đúng giá trị ghi trong lời chặn |
-| `Blocked model routing: swarm` | Swarm worker sai model | Chọn một model trong lời chặn |
-| `Blocked model routing: use agent_type='worker` | Vai thi công Codex có cấu hình cố định | Dùng `agent_type='worker'` |
-| `Blocked model routing: review work needs agen` | Codex review chỉ khai `task_name` | Khai `agent_type` của vai review |
-| `Blocked model routing: review or security wor` | Dùng `fork` để review hoặc bảo mật | Gọi `code-reviewer` hoặc `security-auditor` |
-| `Blocked model routing: scripts/tooling/model-` | Thiếu hoặc hỏng bảng routing | Khôi phục tệp |
-| `Blocked model routing: spawn arguments could` | Tham số gọi không đọc được | Gửi tham số dạng đối tượng |
-| `Blocked Codex model '` | Codex dùng `astra` | Dùng model trong bảng |
-| `Blocked model '` | Gemini 4 Carbon | Dùng model trong bảng |
+| `Blocked Codex model '` | Codex dùng `astra` | Dùng model khác (`gpt-6.2-sol`) |
+| `Blocked model '` | Gemini 4 Carbon | Dùng model khác (`gemini-4-neon` / `gemini-4-hydrogen`) |
 | `Blocked Fable escalation without owner approv` | Lên Fable (sinh agent, công cụ MCP có tham số `model` Fable như đổi model phiên hoặc tạo việc hẹn giờ, `Workflow` có chuỗi trong nháy đúng bằng tên model Fable trong script hoặc trong `args`, `Skill` có `model` Fable trong frontmatter) khi tin gần nhất không phải của owner, thiếu dòng riêng `duyệt Fable`, hoặc lời duyệt đó đã dùng một lần | Nêu vai trò và model trong chat, hỏi owner, sinh lại sau khi owner trả lời bằng dòng đó |
 | `Blocked edit on a session transcript: transcr` | Agent ghi vào tệp lịch sử phiên, nơi ghi lời owner gõ; lệnh shell vừa nhắc đường dẫn tệp đó vừa có lệnh ghi (bỏ qua chuỗi trong nháy đơn không chứa đường dẫn tệp đó) hoặc `>`/`>>` trỏ vào tệp đó cũng bị chặn. Đây là lớp chặn phụ, chưa kín (đường dẫn trong biến, tên 8.3, node/python vẫn lọt) | Chỉ đọc; tách thao tác ghi sang lệnh khác nếu bị chặn nhầm |
 

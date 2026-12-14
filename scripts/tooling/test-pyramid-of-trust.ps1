@@ -114,27 +114,21 @@ try {
   }
   Assert-Decision $r5c 'deny' 'Multiline git.exe commit without verify-stamp'
 
-  # 6. PreToolUse: Subagent & Swarm model routing enforcement
+  # 6 (ADR #108): Subagent & Swarm tier model routing is soft guidance in AGENTS.md; only astra, Carbon, and unapproved Fable are blocked.
   $r6a = Invoke-HookJson $guard 'gemini' @{
     toolCall = @{ name = 'invoke_subagent'; args = @{ TypeName = 'security-auditor'; Model = 'flash' } }
     cwd      = $rootPath
   }
-  Assert-Decision $r6a 'deny' 'High-stakes security-auditor on flash'
-
-  $r6b = Invoke-HookJson $guard 'gemini' @{
-    toolCall = @{ name = 'invoke_subagent'; args = @{ TypeName = 'security-auditor'; Model = 'pro'; Prompt = 'Run /ponytail-review' } }
-    cwd      = $rootPath
-  }
-  Assert-Decision $r6b 'allow' 'High-stakes security-auditor on pro'
+  Assert-Decision $r6a 'allow' 'Soft routing allows security-auditor on flash (ADR #108)'
 
   $r6c = Invoke-HookJson $guard 'gemini' @{
-    toolCall = @{ name = 'swarm'; args = @{ action = 'add'; name = 'verifier'; brief = 'Run security audit with /ponytail-review'; model = 'gemini-4-hydrogen-low' } }
+    toolCall = @{ name = 'swarm'; args = @{ action = 'add'; name = 'verifier'; brief = 'Run security audit'; model = 'gemini-4-hydrogen-low' } }
     cwd      = $rootPath
   }
-  Assert-Decision $r6c 'deny' 'Weak model for verifier swarm worker'
+  Assert-Decision $r6c 'allow' 'Soft routing allows verifier swarm worker on non-banned model (ADR #108)'
 
   $r6d = Invoke-HookJson $guard 'gemini' @{
-    toolCall = @{ name = 'swarm'; args = @{ action = 'add'; name = 'verifier'; brief = 'Run security audit with /ponytail-review'; model = 'gemini-4-neon-high' } }
+    toolCall = @{ name = 'swarm'; args = @{ action = 'add'; name = 'verifier'; brief = 'Run security audit'; model = 'gemini-4-neon-high' } }
     cwd      = $rootPath
   }
   Assert-Decision $r6d 'allow' 'Strong model for verifier swarm worker'
@@ -241,32 +235,23 @@ try {
     throw "Codex apply_patch should return valid JSON without StrictMode crash"
   }
 
-  # 13. PreToolUse: Claude Agent/Task & Codex spawn_agent model routing enforcement
+  # 13 (ADR #108): Claude Agent/Task & Codex spawn_agent tier routing is soft guidance (non-banned models allowed)
   $r13a = Invoke-HookJson $guard 'claude' @{
     tool_name  = 'Agent'
     tool_input = @{ subagent_type = 'security-auditor'; model = 'haiku' }
     cwd        = $rootPath
   }
-  if ([string]$r13a.hookSpecificOutput.permissionDecision -ne 'deny') {
-    throw "Claude Agent security-auditor on haiku: expected deny"
+  if ($r13a.PSObject.Properties['hookSpecificOutput'] -and [string]$r13a.hookSpecificOutput.permissionDecision -eq 'deny') {
+    throw "Claude Agent security-auditor on haiku: expected allow under soft routing (ADR #108)"
   }
 
   $r13b = Invoke-HookJson $guard 'codex' @{
     tool_name  = 'spawn_agent'
-    tool_input = @{ agent_type = 'egm:code-reviewer'; model = 'gpt-5-mini' }
+    tool_input = @{ agent_type = 'egm:code-reviewer'; model = 'gpt-6.2-sol'; reasoning_effort = 'low' }
     cwd        = $rootPath
   }
-  if ([string]$r13b.hookSpecificOutput.permissionDecision -ne 'deny') {
-    throw "Codex spawn_agent code-reviewer on gpt-5-mini: expected deny"
-  }
-
-  $r13c = Invoke-HookJson $guard 'codex' @{
-    tool_name  = 'spawn_agent'
-    tool_input = @{ agent_type = 'test-engineer'; model = 'pro'; reasoning_effort = 'low' }
-    cwd        = $rootPath
-  }
-  if ([string]$r13c.hookSpecificOutput.permissionDecision -ne 'deny') {
-    throw "Codex spawn_agent test-engineer with reasoning_effort=low: expected deny"
+  if ($r13b.PSObject.Properties['hookSpecificOutput'] -and [string]$r13b.hookSpecificOutput.permissionDecision -eq 'deny') {
+    throw "Codex spawn_agent code-reviewer on non-banned model: expected allow under soft routing (ADR #108)"
   }
 
   # 14 (ADR #106): Non-sensitive C# edit allowed without Graphify/Serena; errored subagents return valid JSON
@@ -731,28 +716,19 @@ try {
   }
   Assert-Decision $s20c2 'allow' '20c2 (F3): Swarm author worker allows stop (review/ponytail are written rules only)'
 
-  # 20d (F4): Swarm add omitting model inherits sessionModel; weak inherited models blocked with hook-denial pattern
+  # 20d (ADR #108): Swarm add omitting model inherits sessionModel; non-banned inherited models allowed, banned Carbon still denied.
   $r20d1 = Invoke-HookJson $guard 'gemini' @{
     toolCall     = @{ name = 'swarm'; args = @{ action = 'add'; name = 'verifier'; brief = 'Run security audit' } }
     sessionModel = 'gemini-4-hydrogen-low'
     cwd          = $rootPath
   }
-  Assert-Decision $r20d1 'deny' '20d1 (F4): Swarm verifier inheriting weak sessionModel must be denied'
-  if ([string]$r20d1.reason -notmatch 'Blocked model routing') {
-    throw "20d1 (F4): Denial reason must match compute-fingerprints hookDenyPattern ('Blocked model routing'), got: $($r20d1.reason)"
-  }
-  $r20d1b = Invoke-HookJson $guard 'gemini' @{
-    toolCall     = @{ name = 'swarm'; args = @{ action = 'add'; name = 'verifier'; brief = 'Run security audit' } }
-    sessionModel = 'gemini-2.5-flash'
-    cwd          = $rootPath
-  }
-  Assert-Decision $r20d1b 'deny' '20d1b (F4): Swarm verifier inheriting flash model must be denied'
+  Assert-Decision $r20d1 'allow' '20d1 (ADR #108): Swarm verifier inheriting non-banned sessionModel allowed'
   $r20d2 = Invoke-HookJson $guard 'gemini' @{
-    toolCall     = @{ name = 'swarm'; args = @{ action = 'add'; name = 'verifier'; model = 'gemini-4-neon-high'; brief = 'Run security audit with /ponytail-review' } }
+    toolCall     = @{ name = 'swarm'; args = @{ action = 'add'; name = 'verifier'; model = 'gemini-4-neon-high'; brief = 'Run security audit' } }
     sessionModel = 'gemini-4-neon-medium'
     cwd          = $rootPath
   }
-  Assert-Decision $r20d2 'allow' '20d2 (F4): Swarm verifier with an explicit tier model must be allowed'
+  Assert-Decision $r20d2 'allow' '20d2: Swarm verifier with explicit non-banned model allowed'
 
   # 21. Issue #38: Swarm Worker MCP/Level-1 inheritance, anti-spoofing, CLI graphify, and McpUnavailable fallback
   $swRepo = Join-Path $tmpDir 'swarm-inherit-repo'
@@ -1015,59 +991,13 @@ try {
   }
   Assert-Decision $r22AstraExplicitInherit 'block' '22f-inh: Codex explicit model=inherit in astra session must be blocked'
 
+  # 22g-22k (ADR #108): Codex soft routing allows non-banned models/efforts/roles while still blocking astra above.
   $r22EffortInherit = Invoke-HookJson $guard 'codex' @{
-    session_id = 'cx-eff'; model = 'gpt-5.4'; reasoning_effort = 'low'
+    session_id = 'cx-eff'; model = 'gpt-6.2-sol'; reasoning_effort = 'low'
     tool_name = 'spawn_agent'; tool_input = @{ agent_type = 'code-reviewer' }
   }
-  Assert-Decision $r22EffortInherit 'block' '22g: Inherited low reasoning_effort on code-reviewer must be blocked'
-
-  $workerRouting = @{ agent_type = 'worker'; model = 'gpt-6.2-sol'; reasoning_effort = 'medium'; fork_turns = 'none' }
-  foreach ($tool in @('spawn_agent', 'collaboration.spawn_agent', 'collaboration__spawn_agent', 'Agent', 'Task')) {
-    $rWorker = Invoke-HookJson $guard 'codex' @{
-      session_id = 'cx-worker'; model = 'gpt-6.2-sol'; reasoning_effort = 'low'
-      tool_name = $tool; tool_input = $workerRouting
-    }
-    if ($null -eq $rWorker -or $rWorker.PSObject.Properties['decision']) {
-      throw "22h: Expected an empty Codex allow object for the Sol 6.2 medium worker via $tool"
-    }
-    $rWorkerInherited = Invoke-HookJson $guard 'codex' @{
-      session_id = 'cx-worker'; model = 'gpt-6.2-sol'; reasoning_effort = 'medium'
-      tool_name = $tool; tool_input = @{ agent_type = 'worker' }
-    }
-    Assert-Decision $rWorkerInherited 'block' "22h-inherited: Worker must reject inherited routing via $tool"
-  }
-  foreach ($case in @(
-    @{ name = 'inherited model'; overrides = @{ model = 'inherit' } }
-    @{ name = 'inherited effort'; overrides = @{ reasoning_effort = '' } }
-    @{ name = 'low effort'; overrides = @{ reasoning_effort = 'low' } }
-    @{ name = 'other model'; overrides = @{ model = 'gpt-6.1-sol' } }
-    @{ name = 'full fork'; overrides = @{ fork_turns = 'all' } }
-    @{ name = 'implementer alias'; overrides = @{ agent_type = 'implementer' } }
-    @{ name = 'fixed-model Author role'; overrides = @{ agent_type = 'printwork-author' } }
-  )) {
-    $workerInput = $workerRouting.Clone()
-    foreach ($key in $case.overrides.Keys) { $workerInput[$key] = $case.overrides[$key] }
-    $rWorker = Invoke-HookJson $guard 'codex' @{
-      session_id = 'cx-worker'; model = 'gpt-6.2-sol'; reasoning_effort = 'medium'
-      tool_name = 'spawn_agent'; tool_input = $workerInput
-    }
-    Assert-Decision $rWorker 'block' "22i: Codex worker must reject $($case.name)"
-  }
-  foreach ($route in @(@('explorer', 'low'), @('egm-design', 'xhigh'), @('code-reviewer', 'high'), @('test-engineer', 'high'))) {
-    $persona = $route[0]
-    $rOtherRole = Invoke-HookJson $guard 'codex' @{
-      session_id = 'cx-other-role'; model = 'gpt-6.2-sol'; reasoning_effort = 'high'
-      tool_name = 'spawn_agent'; tool_input = @{ agent_type = $persona; model = 'gpt-6.2-sol'; reasoning_effort = $route[1]; fork_turns = 'none'; message = 'Use ponytail-review for review work.' }
-    }
-    if ($null -eq $rOtherRole -or $rOtherRole.PSObject.Properties['decision']) {
-      throw "22j: Codex worker policy must not change routing for '$persona'"
-    }
-  }
-  $rOtherProvider = Invoke-HookJson $guard 'claude' @{
-    session_id = 'cc-worker'; tool_name = 'Agent'; tool_input = @{ subagent_type = 'worker'; model = 'sonnet'; effort = 'medium' }
-  }
-  if ($null -eq $rOtherProvider -or $rOtherProvider.PSObject.Properties['decision']) {
-    throw '22k: Codex worker policy must not change Claude Worker routing'
+  if ($r22EffortInherit.PSObject.Properties['decision']) {
+    throw '22g (ADR #108): Non-banned inherited model/effort should be allowed under soft routing'
   }
 
   # 22g-stop: Hook-denied Codex spawn_agent(code-reviewer, model=astra) must NOT satisfy Stop review gate

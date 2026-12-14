@@ -852,7 +852,7 @@ if ($issueCreate.Success -and $issueTail -cnotmatch '\s(?:--help|-h)(?:\s|$)') {
   }
 }
 
-# 1b. Script-enforced model/effort routing for subagent and swarm spawns (docs/designs/agent-model-routing.md).
+# 1b. Cost/policy guardrails for subagent and swarm spawns (ADR #108: tier model routing is soft guidance in AGENTS.md).
 function Get-SpawnField([object]$spec, [string[]]$names) {
   foreach ($n in $names) {
     if ($null -ne $spec -and $spec.PSObject.Properties[$n] -and (-not [string]::IsNullOrWhiteSpace([string]$spec.$n))) {
@@ -870,10 +870,6 @@ $spawnArgs = Parse-JsonIfString $argsObj
 $swAction = if ($toolName -eq 'swarm') { (Get-SpawnField $spawnArgs @('action')).ToLowerInvariant() } else { '' }
 $isSpawn = $codexSpawn -or $toolName -in @('invoke_subagent', 'Agent', 'Task') -or $swAction -in @('add', 'model')
 
-if ($isSpawn -and $null -eq $spawnArgs) {
-  Write-GuardDecision $effProvider 'deny' 'Blocked model routing: spawn arguments could not be parsed.'
-}
-
 # transcript_path is sent by real Codex hook calls and not by test fixtures.
 if ($isSpawn -and $effProvider -eq 'codex' -and $payload.PSObject.Properties['transcript_path']) {
   # Evidence that the host really invoked this hook for a spawn: names and argument keys only, never values.
@@ -885,30 +881,19 @@ if ($isSpawn -and $effProvider -eq 'codex' -and $payload.PSObject.Properties['tr
   } catch { }
 }
 
-if ($isSpawn) {
-  try {
-    $routing = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '../../scripts/tooling/model-routing.json')) | ConvertFrom-Json
-    $null = $routing.tiers.T3.claudeModel, $routing.roles.T3, $routing.swarmNames, $routing.codexModel, $routing.defaultTier, $routing.claudeOwnerApproved.model
-  } catch {
-    Write-GuardDecision $effProvider 'deny' 'Blocked model routing: scripts/tooling/model-routing.json is missing or invalid.'
-  }
-
+if ($isSpawn -and $null -ne $spawnArgs) {
   $specs = @()
   if ($toolName -eq 'invoke_subagent' -and $spawnArgs.PSObject.Properties['Subagents']) {
     $specs = @(@(Parse-JsonIfString $spawnArgs.Subagents) | ForEach-Object { Parse-JsonIfString $_ } | Where-Object { $null -ne $_ })
   }
   if ($specs.Count -eq 0) { $specs = @($spawnArgs) }
-  $reviewWords = '(?i)\b(independent\s+(?:code\s+)?review|code\s+review|security\s+(?:review|audit)|verif(?:y|ier|ication|ying)\s+the\s+diff)\b'
 
   $askOwner = ''
   foreach ($spec in $specs) {
-    # swarm names its worker only through name; other fields must not pick a lower tier.
     $role = if ($toolName -eq 'swarm') { (Get-SpawnField $spec @('name')).ToLowerInvariant() } else {
       (Get-SpawnField $spec @('TypeName', 'subagent_type', 'agent_type', 'name')).ToLowerInvariant() -replace '^[^:]+:', ''
     }
-    if (-not $role -and $effProvider -eq 'claude' -and -not $codexSpawn) { $role = 'general-purpose' }
     $model = (Get-SpawnField $spec @('Model', 'model')).ToLowerInvariant()
-    $brief = Get-SpawnField $spec @('Prompt', 'prompt', 'message', 'brief', 'task', 'instructions', 'description')
     $effort = (Get-SpawnField $spec @($(if ($codexSpawn) { 'reasoning_effort' } else { 'effort' }))).ToLowerInvariant()
 
     # Banned models are rejected even when inherited from the session.
@@ -919,58 +904,8 @@ if ($isSpawn) {
     if ($effective -match 'carbon') {
       Write-GuardDecision $effProvider 'deny' "Blocked model '$effective': Gemini 4 Carbon is disallowed by owner policy."
     }
-    # swarm action=model without a worker name changes the coordinator itself; the main session model is guidance only.
-    if ($swAction -eq 'model' -and $role -in @('', 'coordinator')) { continue }
-    if ($codexSpawn -and $role -in @('implementer', 'coder', 'printwork-author', 'cavecrew-builder')) {
-      Write-GuardDecision $effProvider 'deny' "Blocked model routing: use agent_type='worker' instead of implementation role '$role'."
-    }
-    # SubagentStart records review evidence by agent_type, so a review named only through task_name would go untracked.
-    if ($codexSpawn -and -not $role -and (Get-SpawnField $spec @('task_name')) -match '(?i)(?:^|[-_ ])(review|reviewer|verifier|auditor|security[-_ ]audit)(?:$|[-_ 0-9])') {
-      Write-GuardDecision $effProvider 'deny' "Blocked model routing: review work needs agent_type ('code-reviewer', 'security-auditor' or 'test-engineer'), not only task_name. If this is not review work, set agent_type 'explorer' or 'worker'."
-    }
-    # A Claude fork always inherits the parent session and ignores the model parameter.
-    if ($role -eq 'fork' -and -not $codexSpawn) {
-      if ($brief -match $reviewWords) {
-        Write-GuardDecision $effProvider 'deny' 'Blocked model routing: review or security work must not use a fork; spawn code-reviewer or security-auditor with its tier model.'
-      }
-      continue
-    }
-
-    $tier = ''
-    if ($toolName -eq 'swarm') {
-      foreach ($rule in $routing.swarmNames) { if ($role -match $rule.pattern) { $tier = $rule.tier; break } }
-    } else {
-      foreach ($t in @('T0', 'T1', 'T2', 'T3')) { if ($role -in $routing.roles.$t) { $tier = $t; break } }
-    }
-    if (-not $tier) { $tier = $routing.defaultTier }
-    # Escalation only ever raises the tier.
-    if ($brief -cmatch '(?m)^\s*PrintWork-Route:\s*(T[23])[ \t]+\S' -and $Matches[1] -gt $tier) { $tier = $Matches[1] }
-    $want = $routing.tiers.$tier
-    $who = "role '$role' is tier $tier"
-
-    # Owner 2026-12-14: no forced /ponytail-review requirement; agents choose skills per workflow.
-    $also = ''
-
-    if ($codexSpawn) {
-      $fork = (Get-SpawnField $spec @('fork_turns')).ToLowerInvariant()
-      if ($model -ne $routing.codexModel -or $effort -ne $want.codexEffort -or $fork -ne 'none') {
-        Write-GuardDecision $effProvider 'deny' "Blocked model routing: $who; set model='$($routing.codexModel)', reasoning_effort='$($want.codexEffort)', fork_turns='none'.$also"
-      }
-    } elseif ($toolName -eq 'invoke_subagent') {
-      if ($model -ne $want.invoke) {
-        Write-GuardDecision $effProvider 'deny' "Blocked model routing: $who; set Model='$($want.invoke)'.$also"
-      }
-    } elseif ($toolName -eq 'swarm') {
-      if ($model -notin $want.swarm) {
-        Write-GuardDecision $effProvider 'deny' "Blocked model routing: swarm $who; set model to one of: $($want.swarm -join ', ').$also"
-      }
-    } else {
-      $approved = $routing.claudeOwnerApproved
-      if ($model -eq $approved.model -and $effort -eq $approved.effort) {
-        $askOwner = "Owner approval required: escalate '$role' to model '$model' effort '$effort'?"
-      } elseif ($model -ne $want.claudeModel -or $effort -ne $want.claudeEffort) {
-        Write-GuardDecision $effProvider 'deny' "Blocked model routing: $who; set model='$($want.claudeModel)', effort='$($want.claudeEffort)'.$also"
-      }
+    if (-not $codexSpawn -and $toolName -in @('Agent', 'Task') -and $model -match 'fable') {
+      $askOwner = "Owner approval required: escalate '$role' to model '$model' effort '$effort'?"
     }
   }
 
