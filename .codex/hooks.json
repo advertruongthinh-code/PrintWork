@@ -21,6 +21,26 @@
             "timeout": 75
           }
         ]
+      },
+      {
+        "matcher": "Bash|Grep|exec_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "pwsh -NoProfile -ExecutionPolicy Bypass -Command \"& (Join-Path (git rev-parse --show-toplevel) '.agents/hooks/graphify-hook-guard.ps1') -Mode search\"",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "Read|read_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "pwsh -NoProfile -ExecutionPolicy Bypass -Command \"& (Join-Path (git rev-parse --show-toplevel) '.agents/hooks/graphify-hook-guard.ps1') -Mode read\"",
+            "timeout": 10
+          }
+        ]
       }
     ],
     "PostModelRequest": [

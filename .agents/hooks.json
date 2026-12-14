@@ -13,6 +13,20 @@
       }
     ]
   },
+  "printwork-graphify-nudge": {
+    "PreToolUse": [
+      {
+        "matcher": "run_command|read_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "pwsh -NoProfile -ExecutionPolicy Bypass -File ./hooks/graphify-hook-guard.ps1 -Mode gemini",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  },
   "printwork-handoff": {
     "SessionStart": [
       {

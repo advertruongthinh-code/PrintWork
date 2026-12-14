@@ -23,44 +23,89 @@ Ký hiệu nơi cưỡng chế: **[G]** `.agents/hooks/pre-tool-guard.ps1`, **[S
 - Viết mã ứng dụng trước khi owner duyệt design.
 - Emoji, kể cả ký hiệu dấu tích và ngôi sao **[S] [V]**.
 - Tự ý gọi CLI agent khác (`codex exec`, `claude -p`, `gemini`) **[G]**: mặc định bị chặn trên cả 3 nền tảng; chỉ được gọi sau khi owner gõ dòng riêng `duyệt gọi CLI` trong hội thoại hiện tại (có hiệu lực suốt hội thoại cho tới khi owner gõ `dừng gọi CLI` / `tắt gọi CLI` / `hủy gọi CLI` / `không duyệt gọi CLI`, hoặc kết thúc hội thoại).
-- Dùng model `astra` (Codex) hoặc Gemini 4 Carbon cho cả điều phối lẫn subagent **[G]**.
+- Tự routing sang `fable`, `carbon` (Gemini 4 Carbon), hoặc `astra` cho cả điều phối lẫn subagent **[G]** (riêng `fable` chỉ chạy khi owner gõ dòng riêng `duyệt Fable`).
 
 **Phải hỏi owner:** xóa thư mục lớn hoặc dữ liệu chưa backup; sửa ngoài repo; cài package, đổi phiên bản tool/model; đổi phạm vi hoặc quy tắc; dịch vụ tốn tiền.
 
-## 3. Hai mức làm việc và công cụ
+## 3. Khảo sát mã kết hợp Graphify + Serena (Macro -> Micro)
 
-- **Việc thường** (docs, tooling, test, mã ngoài vùng nhạy cảm): tự làm trên worktree riêng, chạy `verify.ps1` đúng phạm vi (Repo; thêm Server khi chạm `server/`/`crates/`; thêm Client + UI smoke trên Windows khi chạm `client/`), mở PR, đợi CI đạt rồi tự merge và dọn worktree.
-- **Vùng nhạy cảm / Nặng** (auth, schema/migration, giao lệnh/SSE/route, update/installer, Deployer, deploy/backup/release, `VERSION`, Cargo, tệp nối hook, `.githooks/`, đổi hợp đồng API/WS hoặc hành vi ở xưởng): lập plan có rủi ro và hoàn tác chờ duyệt; lưu `handoff.ps1 Save` trạng thái `working` liệt kê `paths`, `task_source`, `design_spec` trong SITEMAP và `approval` trước khi sửa **[G] [H]**; chạy `verify.ps1` đầy đủ + 1 lượt review độc lập/bảo mật.
-- **Khảo sát & Skill:** Graphify và Serena là công cụ sẵn có để tra kiến trúc/symbol khi hữu ích (không chặn đọc/tìm tệp). Ba bộ `pstack`, `egm`, `agent-skills` chạy độc lập ở mức workflow, còn các skill đơn lẻ giữa các bộ có thể kết hợp linh hoạt theo bài toán ([docs/skill-routing.md](docs/skill-routing.md)). Chỉ hỏi làm rõ khi yêu cầu thật sự mơ hồ.
+Dựa theo khuyến nghị chính thức của Graphify và Serena (cưỡng chế mềm; bộ `graphify hook-guard` chỉ nhắc nhẹ fail-open, không chặn công cụ):
 
-## 4. Xong việc và giao tiếp với owner
+- **Bước 1 — Macro (Graphify):** Khi `graphify-out/graph.json` tồn tại và cần tìm kiến trúc, callers xuyên tệp hoặc bán kính ảnh hưởng, chạy `query_graph` / `affected` / `shortest_path` / `get_node` (hoặc `get_section` cho mục Markdown) trước khi grep rộng; chỉ đọc `GRAPH_REPORT.md` khi cần nhìn tổng thể.
+- **Bước 2 — Micro (Serena):** Khi đã khoanh được tệp/symbol Rust hoặc C#, ưu tiên đọc và sửa theo cấp symbol thay vì mở cả tệp lớn: `get_symbols_overview` -> `find_symbol` (`include_body=false`, rồi mở `include_body=true` đúng hàm cần) -> `find_referencing_symbols` -> sửa bằng `replace_symbol_body` / `insert_*_symbol` / `rename_symbol`. Gom các lệnh độc lập chạy song song trong 1 lượt; nếu tệp nhỏ hoặc đã đọc nguyên tệp rồi thì không cần gọi lại tool đọc symbol của Serena.
+- **Bước 3 — Đồng bộ sau sửa:** Bộ 4 Git hooks chính hãng của Graphify trong `.githooks/` (`post-commit`, `post-checkout`, `post-merge`, `post-rewrite`) tự cập nhật đồ thị AST-only (0 token) dưới nền; sau khi sửa nhiều tệp mã `.rs`/`.cs` chưa commit, có thể chạy `graphify update .` để làm tươi ngay.
+
+## 4. Điều phối công việc: Mức việc, Swarm, Model & Skill (Cưỡng chế mềm)
+
+Tích hợp từ [agent-intake-tiers.md](docs/designs/agent-intake-tiers.md), [skill-routing.md](docs/skill-routing.md) và điểm chuẩn cập nhật **2026-12-14** (`artificialanalysis.ai` v5.0.2 / `livebench.ai` 2.0):
+- **Gemini 4 Neon** (high/xhigh): AA ~61 | LiveBench **87.4** (#1 tổng thể, Coding **89.7**, Reasoning 89.6, Long Agentic 82.6).
+- **Claude Opus 5.5** (high/xhigh): AA ~58–59 | LiveBench ~83.4 (Coding 87.1, Reasoning **92.2** #1).
+- **GPT-6.2 Sol** (low–xhigh): AA ~55–57 ($2/$10) | **Claude Sonnet 5.5** (med/high): AA ~55 ($2/$10) | **Gemini 4 Hydrogen** (low/high): AA ~51–54 / LB ~77.0 ($1.50/$7.50) | **Claude Haiku** (low).
+- **Skill:** Các bộ dạng workflow (`pstack`, `egm`, `agent-skills`) dùng độc lập theo quy trình của từng bộ; **các skill đơn lẻ giữa các bộ kết hợp linh hoạt** theo bài toán. Chỉ hỏi làm rõ khi yêu cầu thật sự mơ hồ.
+
+```yaml
+tiers:
+  light:
+    when: "*.md thường (ngoài docs/designs/, domain.md, thư mục cấu hình agent), .github/ISSUE_TEMPLATE/*"
+    flow: "worktree -> verify -Scope Repo -> PR -> CI -> tự merge (không cần issue, review, checkpoint, swarm)"
+  medium:
+    when: "mã sản phẩm ngoài vùng nhạy cảm, tooling, hook, test, docs/designs/*, docs/domain.md"
+    flow: "issue -> verify theo khu vực (Repo; +Server khi chạm server/crates; +Client & UI smoke khi chạm client) -> review độc lập (tự giữ; bỏ qua khi sửa rule/hook) -> PR -> CI -> tự merge"
+    swarm: "chỉ mở /swarm nhỏ (author + verifier) khi có >=2 lát cắt độc lập"
+  heavy:
+    when: "auth, role_mapping.rs, ApiModels.cs, migrations/, deploy/, scripts/release/, VERSION, Cargo.*, tệp nối hook, .githooks/, đổi hợp đồng API/WS hoặc hành vi xưởng"
+    flow: "plan có rủi ro & hoàn tác -> owner duyệt -> handoff.ps1 Save [G][H] -> verify đầy đủ -> review độc lập + security-auditor -> PR -> CI"
+    swarm: "khuyến nghị /swarm tách ngữ cảnh (author / verifier / security-auditor), lưu bằng chứng vào .dev/runs/<ts>/"
+```
+
+```yaml
+work_profiles:
+  explore_ci:
+    scope: "Repo, GitHub Actions, Graphify/Serena"
+    tier: light | spawn: "inline hoặc 1 subagent đơn"
+    model: { claude: "haiku (low)", codex: "gpt-6.2-sol (low)", antigravity: "gemini-4-hydrogen-low / flash" }
+    skills: { standalone: [graphify, "pstack:ketchup", caveman] }
+  design_contract:
+    scope: "docs/domain.md, docs/designs/, hợp đồng API/WS/SSE"
+    tier: "medium (nâng heavy nếu đổi hợp đồng/hành vi xưởng)" | spawn: "inline hoặc subagent phản biện"
+    model: { claude: "opus (high-xhigh)", codex: "gpt-6.2-sol (high)", antigravity: "gemini-4-neon-high / pro" }
+    skills: { workflow: "egm | pstack:architect", standalone: [api-and-interface-design, "pstack:interrogate", "pstack:reframe"] }
+  backend_rust:
+    scope: "server/ (axum, SQLite WAL, FICLONE, sync DS923+/DS918+), crates/printwork-thumbs/"
+    tier: medium | spawn: "subagent hoặc /swarm nhỏ (author + verifier)"
+    model: { claude: "sonnet (medium) | lỗi khó: opus (high)", codex: "gpt-6.2-sol (medium-high)", antigravity: "gemini-4-hydrogen-high | gemini-4-neon-high" }
+    skills: { workflow: "agent-skills | pstack", standalone: [test-driven-development, debugging-and-error-recovery, "pstack:blast-radius"] }
+  auth_security_migration:
+    scope: "server/src/auth*, role-mapping.json, migrations/"
+    tier: heavy | spawn: "/swarm (author + security-auditor + verifier)"
+    model: { claude: "opus (xhigh)", codex: "gpt-6.2-sol (xhigh)", antigravity: "gemini-4-neon-xhigh / claude-opus-5-5-high" }
+    skills: { workflow: "agent-skills | pstack", standalone: [security-and-hardening, doubt-driven-development, "pstack:blast-radius"] }
+  client_core_win7:
+    scope: "client/ PrintWork.Core (.NET 4.8), SMB 1 chạm, 3 tuyến LAN/Tunnel, TOFU TLS, installer/*.ps1 (PS 2.0)"
+    tier: medium | spawn: "subagent hoặc /swarm nhỏ"
+    model: { claude: "sonnet (medium) | mạng/Win7: opus (high)", codex: "gpt-6.2-sol (medium-high)", antigravity: "gemini-4-hydrogen-high | gemini-4-neon-high" }
+    skills: { workflow: "agent-skills | pstack", standalone: [incremental-implementation, debugging-and-error-recovery, "pstack:figure-it-out"] }
+  web_ui_client_deployer:
+    scope: "Embedded Web UI Client v2 & Deployer v2 (WebView2, Chrome 109 Win7 --app=, HTML/CSS/Lucide, WCAG 2.2 AA, --qa)"
+    tier: medium | spawn: "author + verifier (chụp UI smoke + đối chiếu PNG 1:1 mockup)"
+    model: { claude: "sonnet (medium) | audit: opus (high)", codex: "gpt-6.2-sol (medium-high)", antigravity: "gemini-4-neon-high / gemini-4-hydrogen-high" }
+    skills: { standalone: [impeccable, frontend-ui-engineering, accessibility-engineering, browser-testing-with-devtools, "pstack:unslop"] }
+  deployer_infra_release:
+    scope: "Deployer .NET 8, Docker DS923+/DS918+, Cloudflare Tunnel, auto-update .zip SHA-256+RSA (HTTP 426), VERSION"
+    tier: heavy | spawn: "/swarm (author + verifier + security-auditor)"
+    model: { claude: "opus (high-xhigh)", codex: "gpt-6.2-sol (high-xhigh)", antigravity: "gemini-4-neon-high-xhigh" }
+    skills: { workflow: "agent-skills | pstack", standalone: [shipping-and-launch, security-and-hardening, ci-cd-and-automation] }
+  review_qa_audit:
+    scope: "Diff PR, ảnh PNG UI smoke, test suite"
+    tier: medium | spawn: "subagent độc lập tách ngữ cảnh với author"
+    model: { claude: "opus (high QA / xhigh bảo mật)", codex: "gpt-6.2-sol (high-xhigh)", antigravity: "gemini-4-neon-high-xhigh" }
+    skills: { standalone: [code-review-and-quality, ponytail-review, egm-drift-report, "pstack:show-me-your-work"] }
+```
+
+## 5. Xong việc và giao tiếp với owner
 
 - Chạy `pwsh -File scripts/tooling/verify.ps1` đạt `exit 0` với phạm vi khớp nhánh **[G] [S] [P]**; không sửa test để né lỗi.
 - Sửa UI Desktop hoặc Deployer: có dấu UI smoke mới, mở xem ảnh PNG mới sau lần sửa cuối và đối chiếu 1:1 với mockup **[S]** (Web UI kiểm thêm `--qa` + Chrome DevTools).
 - Tách commit giữa tooling (`.agents/`, `.codex/`, `.claude/`, `scripts/tooling/`) và mã sản phẩm (`client/`, `server/`, `crates/`); chạy `git add` rồi `git commit` thành hai lệnh **[G]**.
 - Đổi hợp đồng thì cập nhật `docs/domain.md`, `docs/designs/*` cùng lúc. Trước thao tác phá hủy: commit, tag, push. Đổi rule cần owner duyệt và issue `type:adr`.
 - **Trả lời owner:** ngôn ngữ vận hành xưởng/văn phòng, đi thẳng vào trạng thái và hành động kế tiếp, không đổ khối log >45 dòng (trừ khi owner xin) **[S]**, không emoji **[S]**, báo lỗi QA tồn đọng phải kèm `#<issue>` **[S]**. Chủ động làm luôn khi có phương án `(Recommended)` an toàn; khi buộc phải hỏi thì hỏi từng câu một kèm giả thuyết và đề xuất.
-
-## 5. Matrix Model Routing và Skill Routing (Cưỡng chế mềm)
-
-Hook không chặn lệch bậc model hay chọn skill. Agent tự chọn model theo bảng gợi ý dưới đây; **không tự routing sang `fable`, `carbon` (Gemini 4 Carbon), `astra`** (ba model này vẫn bị chặn cứng ở hook **[G]**; riêng `fable` chỉ chạy khi owner gõ dòng `duyệt Fable`). Về skill: các bộ dạng workflow (`pstack`, `egm`, `agent-skills`) dùng độc lập theo quy trình của từng bộ; **các skill đơn lẻ trong các bộ có thể kết hợp linh hoạt với nhau** theo từng bài toán.
-
-**Điểm chuẩn tham chiếu (cập nhật 2026-12-14 từ `artificialanalysis.ai` v5.0.2 & `livebench.ai` 2.0):**
-
-- **Gemini 4 Neon** (high/xhigh): AA ~61 | LiveBench **87.4** (#1 tổng thể, Coding **89.7**, Reasoning 89.6, Long Agentic 82.6) — tối ưu cho agent dài hơi, kiến trúc, review đa tầng.
-- **Claude Opus 5.5** (high/xhigh): AA ~58–59 | LiveBench ~83.4 (Coding 87.1, Reasoning **92.2** #1) — tối ưu cho suy luận sâu, bảo mật, thiết kế hệ thống.
-- **GPT-6.2 Sol** (low/medium/high/xhigh): AA ~55–57 ($2/$10 per 1M) — model chủ lực cho Codex theo mức effort.
-- **Claude Sonnet 5.5** (medium/high): AA ~55 ($2/$10 per 1M) — thi công hàng ngày nhanh, tiết kiệm.
-- **Gemini 4 Hydrogen** (low/high): AA ~51–54 | LiveBench ~77.0 ($1.50/$7.50 per 1M) và **Claude Haiku** (low) — khảo sát nhanh, theo dõi CI, trình duyệt QA, việc cơ học.
-- *(Leo thang đặc biệt: **Claude Fable 5.2** AA ~65 / LiveBench ~84.9 chỉ dùng khi owner gõ `duyệt Fable`.)*
-
-| Nhóm công việc PrintWork | Phạm vi / Tech stack | Claude | Codex (`gpt-6.2-sol`) | Antigravity (`swarm` / `subagent`) | Skill gợi ý (workflow độc lập; skill đơn lẻ có thể kết hợp) |
-| --- | --- | --- | --- | --- | --- |
-| Khảo sát mã, tìm tệp, theo dõi CI/PR, việc cơ học | Repo, GitHub Actions, Graphify/Serena | `haiku` (`low`) | `low` | `gemini-4-hydrogen-low` / `flash` | `graphify`, `pstack:ketchup`, `caveman` |
-| Thiết kế tính năng, đổi nghiệp vụ xưởng/văn phòng, hợp đồng API/WS/SSE | `docs/domain.md`, `docs/designs/`, OpenAPI/SSE/WS | `opus` (`high`–`xhigh`) | `high` | `gemini-4-neon-high` / `pro` | `egm` (`egm-brainstorm`, `egm-draft`, `egm-review`) HOẶC `pstack:architect`, `pstack:interrogate`, `pstack:reframe` HOẶC `agent-skills:api-and-interface-design` |
-| Backend Rust, SQLite WAL, `FICLONE`, đồng bộ DS923+/DS918+, sidecar ảnh | `server/`, `crates/printwork-thumbs/` | `sonnet` (`medium`), lỗi khó dùng `opus` (`high`) | `medium`–`high` | `gemini-4-hydrogen-high` hoặc `gemini-4-neon-high` | `agent-skills:test-driven-development`, `debugging-and-error-recovery` HOẶC `pstack:tdd`, `pstack:blast-radius` |
-| Auth AD/Kerberos (`ADVER-TT.LOCAL`, LDAP GSSAPI 389), phân quyền SID, bảo mật, migration DB | `server/src/auth*`, `role-mapping.json`, `migrations/` | `opus` (`xhigh`) | `xhigh` | `gemini-4-neon-xhigh` / `claude-opus-5-5-high` | `agent-skills:security-and-hardening`, `doubt-driven-development` HOẶC `pstack:blast-radius`, `pstack:principle-fix-root-causes` |
-| Client Desktop C# `.NET Framework 4.8` (SMB 1 chạm, 3 tuyến LAN/Tunnel, TOFU TLS, Win7/10/11 Portable) | `client/src/PrintWork.Core/`, `PrintWork.Desktop/`, `installer/*.ps1` (PS 2.0) | `sonnet` (`medium`), gỡ lỗi mạng/Win7 dùng `opus` (`high`) | `medium`–`high` | `gemini-4-hydrogen-high` hoặc `gemini-4-neon-high` | `agent-skills:incremental-implementation`, `debugging-and-error-recovery` HOẶC `pstack:tdd`, `pstack:figure-it-out` |
-| Embedded Web UI Client v2 & Deployer v2 (WebView2, Chrome 109 Win7 `--app=`, HTML/CSS/Lucide, WCAG 2.2 AA, `--qa` DevTools) | `client/` Web UI, `PrintWork.Deployer/`, đối chiếu mockup | `sonnet` (`medium`) hoặc `opus` (`high`) | `medium`–`high` | `gemini-4-neon-high` / `gemini-4-hydrogen-high` | `impeccable`, `frontend-ui-engineering`, `accessibility-engineering`, `browser-testing-with-devtools` HOẶC `pstack:unslop` |
-| Deployer `.NET 8`, Docker DS923+/DS918+, Cloudflare Tunnel, Auto-update `.zip` SHA-256+RSA (HTTP 426), Backup/Archive | `deploy/`, `scripts/release/`, `PrintWork.Deployer.Core/`, `VERSION` | `opus` (`high`–`xhigh`) | `high`–`xhigh` | `gemini-4-neon-high`–`xhigh` | `agent-skills:shipping-and-launch`, `security-and-hardening`, `ci-cd-and-automation` HOẶC `pstack:principle-make-operations-idempotent` |
-| Review độc lập, QA, Audit hiệu năng/bảo mật, Đóng gói Release | Diff PR, ảnh PNG UI smoke, test suite | `opus` (`high` review/QA, `xhigh` bảo mật) | `high`–`xhigh` | `gemini-4-neon-high`–`xhigh` | `agent-skills:code-review-and-quality`, `ponytail-review`, `egm-drift-report` HOẶC `pstack:show-me-your-work` |
