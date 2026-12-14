@@ -20,50 +20,42 @@ function Cx([string]$role, [string]$effort) {
   Codex @{ agent_type = $role; model = 'gpt-6.2-sol'; reasoning_effort = $effort; fork_turns = 'none'; message = 'ponytail-review' }
 }
 
-$review = 'Run /ponytail-review'
+# ADR #108: tier model routing is soft guidance in AGENTS.md; hard blocks remain only for astra, Gemini 4 Carbon, and Fable without owner approval.
 $cases = @(
-  @('codex', 'deny', @{ tool_name = 'collaborationspawn_agent'; tool_input = @{ agent_type = 'explorer'; reasoning_effort = 'high' } }),
+  @('codex', 'allow', @{ tool_name = 'collaborationspawn_agent'; tool_input = @{ agent_type = 'explorer'; reasoning_effort = 'high' } }),
   @('codex', 'allow', (Codex @{ task_name = 'explore_interactive_audit'; model = 'gpt-6.2-sol'; reasoning_effort = 'high'; fork_turns = 'none' })),
-  @('codex', 'deny', (Codex @{ task_name = 'code_reviewer'; model = 'gpt-6.2-sol'; reasoning_effort = 'high'; fork_turns = 'none'; message = 'ponytail-review' })),
-  @('codex', 'allow', (Codex @{ task_name = 'explore_files'; model = 'gpt-6.2-sol'; reasoning_effort = 'high'; fork_turns = 'none' })),
-  @('gemini', 'deny', (Gemini 'invoke_subagent' 'not json')),
+  @('codex', 'allow', (Codex @{ task_name = 'code_reviewer'; model = 'gpt-6.2-sol'; reasoning_effort = 'high'; fork_turns = 'none' })),
+  @('codex', 'deny', (Codex @{ agent_type = 'worker'; model = 'gpt-6.3-astra'; reasoning_effort = 'high' })),
+  @('gemini', 'allow', (Gemini 'invoke_subagent' 'not json')),
   @('claude', 'allow', (Claude @{ subagent_type = 'Explore'; model = 'haiku'; effort = 'low' })),
   @('claude', 'allow', (Claude @{ model = 'sonnet'; effort = 'medium' })),
   @('claude', 'allow', (Claude @{ subagent_type = 'egm:egm-design'; model = 'opus'; effort = 'xhigh' })),
   @('claude', 'allow', (Claude @{ subagent_type = 'fork' })),
-  @('claude', 'deny', (Claude @{ subagent_type = 'worker'; model = 'sonnet' })),
-  @('claude', 'deny', (Claude @{ subagent_type = 'worker'; model = 'opus'; effort = 'high' })),
-  @('claude', 'allow', (Claude @{ subagent_type = 'worker'; model = 'opus'; effort = 'high'; prompt = 'PrintWork-Route: T2 touches auth' })),
-  @('claude', 'deny', (Claude @{ subagent_type = 'security-auditor'; model = 'opus'; effort = 'high'; prompt = "PrintWork-Route: T2 downgrade`n$review" })),
-  @('claude', 'deny', (Claude @{ subagent_type = 'unknown-role'; model = 'sonnet'; effort = 'medium' })),
+  @('claude', 'allow', (Claude @{ subagent_type = 'worker'; model = 'sonnet' })),
+  @('claude', 'allow', (Claude @{ subagent_type = 'worker'; model = 'opus'; effort = 'high' })),
+  @('claude', 'allow', (Claude @{ subagent_type = 'security-auditor'; model = 'opus'; effort = 'high' })),
+  @('claude', 'allow', (Claude @{ subagent_type = 'unknown-role'; model = 'sonnet'; effort = 'medium' })),
   @('claude', 'deny', (Claude @{ subagent_type = 'general-purpose'; model = 'fable'; effort = 'xhigh' })),
   @('claude', 'deny', (Claude @{ subagent_type = 'general-purpose'; model = 'fable'; effort = 'high' })),
-  @('claude', 'deny', (Claude @{ subagent_type = 'code-reviewer'; model = 'fable'; effort = 'xhigh'; prompt = 'no review skill' })),
-  @('claude', 'allow', (Claude @{ subagent_type = 'Explore'; model = 'haiku'; effort = 'low'; prompt = 'find PrintWork-Route: T3 usage in docs' })),
-  @('claude', 'deny', (Claude @{ subagent_type = 'fork'; prompt = 'Do a security audit of the diff' })),
+  @('claude', 'deny', (Claude @{ subagent_type = 'code-reviewer'; model = 'fable'; effort = 'xhigh' })),
+  @('claude', 'allow', (Claude @{ subagent_type = 'fork'; prompt = 'Do a security audit of the diff' })),
   @('codex', 'allow', (Cx 'explorer' 'low')),
   @('gemini', 'deny', (Gemini 'swarm' '{"action":"add","name":"s1-author","model":"gemini-4-carbon-high"}')),
   @('gemini', 'allow', (Gemini 'invoke_subagent' @{ TypeName = 'egm-style'; Model = 'pro'; Subagents = @() })),
   @('gemini', 'allow', (Gemini 'invoke_subagent' @{ Subagents = @('{"TypeName":"egm-style","Model":"pro"}') })),
   @('codex', 'allow', (Cx 'worker' 'medium')),
   @('codex', 'allow', (Cx 'security-auditor' 'xhigh')),
-  @('codex', 'deny', (Cx 'security-auditor' 'high')),
-  @('codex', 'deny', (Cx 'printwork-author' 'medium')),
-  @('codex', 'deny', (Codex @{ agent_type = 'worker' })),
+  @('codex', 'allow', (Cx 'security-auditor' 'high')),
+  @('codex', 'allow', (Cx 'printwork-author' 'medium')),
+  @('codex', 'allow', (Codex @{ agent_type = 'worker' })),
   @('gemini', 'allow', (Gemini 'invoke_subagent' @{ TypeName = 'research'; Model = 'flash' })),
-  @('gemini', 'deny', (Gemini 'invoke_subagent' @{ TypeName = 'egm-style' })),
-  @('gemini', 'allow', (Gemini 'invoke_subagent' @{ Subagents = @(@{ TypeName = 'egm-style'; Model = 'pro' }) })),
-  @('gemini', 'deny', (Gemini 'invoke_subagent' @{ Subagents = @(@{ TypeName = 'egm-style'; Model = 'pro' }, @{ TypeName = 'research'; Model = 'pro' }) })),
+  @('gemini', 'allow', (Gemini 'invoke_subagent' @{ TypeName = 'egm-style' })),
   @('gemini', 'allow', (Gemini 'swarm' @{ action = 'add'; name = 's4-author'; model = 'claude-sonnet-5-5-medium' })),
-  @('gemini', 'allow', (Gemini 'swarm' @{ action = 'add'; name = 's4-verifier'; model = 'gemini-4-neon-high'; brief = $review })),
-  @('gemini', 'deny', (Gemini 'swarm' @{ action = 'add'; name = 's4-author' })),
-  @('gemini', 'deny', (Gemini 'swarm' @{ action = 'model'; name = 's4-verifier'; model = 'gemini-4-hydrogen-high' })),
+  @('gemini', 'allow', (Gemini 'swarm' @{ action = 'add'; name = 's4-verifier'; model = 'gemini-4-neon-high' })),
+  @('gemini', 'allow', (Gemini 'swarm' @{ action = 'add'; name = 's4-author' })),
+  @('gemini', 'allow', (Gemini 'swarm' @{ action = 'model'; name = 's4-verifier'; model = 'gemini-4-hydrogen-high' })),
   @('gemini', 'allow', (Gemini 'swarm' @{ action = 'model'; model = 'gemini-4-neon-high' })),
-  @('gemini', 'allow', (Gemini 'swarm' @{ action = 'model'; name = 'coordinator'; model = 'gemini-4-hydrogen-high' })),
   @('gemini', 'deny', (Gemini 'swarm' @{ action = 'model'; model = 'gemini-4-carbon-high' })),
-  @('gemini', 'deny', (Gemini 'swarm' @{ action = 'model'; name = 's4-verifier'; agent_type = 'coordinator'; model = 'gemini-4-hydrogen-low' })),
-  @('gemini', 'deny', (Gemini 'swarm' @{ action = 'model'; name = 'x:coordinator'; model = 'gemini-4-hydrogen-low' })),
-  @('gemini', 'deny', (Gemini 'swarm' @{ action = 'add'; name = 's4-auditor'; agent_type = 'monitor'; model = 'gemini-4-hydrogen-low' })),
   @('gemini', 'allow', (Gemini 'swarm' @{ action = 'title' }))
 )
 
@@ -372,14 +364,14 @@ if ($env:OS -eq 'Windows_NT') {
   }
 }
 
-# A guard without its routing table must refuse to spawn.
+# ADR #108: guard no longer depends on scripts/tooling/model-routing.json to allow normal spawns.
 $temp = Join-Path ([IO.Path]::GetTempPath()) ('pw-routing-' + [guid]::NewGuid().ToString('N'))
 try {
   New-Item -ItemType Directory -Force -Path "$temp/.agents/hooks", "$temp/scripts/tooling" | Out-Null
   Copy-Item $guard "$temp/.agents/hooks/"
   Copy-Item (Join-Path $root 'scripts/tooling/compute-fingerprints.ps1') "$temp/scripts/tooling/"
   $actual = Get-Decision "$temp/.agents/hooks/pre-tool-guard.ps1" 'claude' (Claude @{ subagent_type = 'Explore'; model = 'haiku'; effort = 'low' })
-  if ($actual -ne 'deny') { throw "missing routing table: expected deny, got $actual" }
+  if ($actual -ne 'allow') { throw "missing routing table: expected allow under soft routing (ADR #108), got $actual" }
 } finally {
   Remove-Item -LiteralPath $temp -Recurse -Force -ErrorAction SilentlyContinue
 }

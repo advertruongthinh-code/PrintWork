@@ -4,9 +4,10 @@
 
 ## Nguyên tắc chọn skill (cập nhật 2026-12-14)
 
-- Không còn rule bắt buộc kết hợp chéo giữa các bộ skill và không còn hook ép nạp/khai báo skill ở cuối lượt.
-- Ba workflow độc lập:
-  - `pstack`: bộ skill từ `cursor/plugins/pstack` (dùng độc lập theo tài liệu của `pstack`).
-  - `egm`: bộ skill `egm-*` (dùng độc lập cho brainstorm, draft, review, drift-report).
-  - `agent-skills`: bộ skill quy trình kỹ thuật (TDD, review, UI, security, migration...).
-- AI agent tự chọn skill phù hợp dựa trên mô tả (`description`) trong `SKILL.md` của từng bộ skill, hoặc chạy đúng skill khi owner gọi trực tiếp.
+- Không còn rule ép buộc cứng hay hook chặn chọn/khai báo skill.
+- **Bộ skill dạng workflow dùng độc lập** (không ép chạy chéo nhiều quy trình cùng lúc):
+  - `pstack`: bộ workflow từ `cursor/plugins/pstack` (`poteto-mode`, `architect`, `swarm`...).
+  - `egm`: bộ workflow `egm-*` (`egm-brainstorm`, `egm-draft`, `egm-review`, `egm-drift-report`).
+  - `agent-skills`: bộ workflow quy trình kỹ thuật (`planning-and-task-breakdown`, `incremental-implementation`, `shipping-and-launch`...).
+- **Các skill đơn lẻ** trong các bộ (ví dụ `impeccable`, `frontend-ui-engineering`, `accessibility-engineering`, `browser-testing-with-devtools`, `security-and-hardening`, `test-driven-development`, `graphify`, `pstack:blast-radius`, `pstack:reframe`, `ponytail-review`, `caveman`...) **có thể kết hợp linh hoạt với nhau** tùy nhu cầu công việc hoặc lệnh trực tiếp của owner.
+- Xem thêm bảng gợi ý theo nhóm công việc trong [AGENTS.md](../AGENTS.md).
