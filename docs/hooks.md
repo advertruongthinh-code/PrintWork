@@ -68,8 +68,6 @@ Bảng bậc ở `scripts/tooling/model-routing.json`, thiết kế ở `docs/de
 | `Blocked model routing: spawn arguments could` | Tham số gọi không đọc được | Gửi tham số dạng đối tượng |
 | `Blocked Codex model '` | Codex dùng `astra` | Dùng model trong bảng |
 | `Blocked model '` | Gemini 4 Carbon | Dùng model trong bảng |
-| `Blocked review/verification swarm worker '` | Brief review thiếu `/ponytail-review` | Thêm vào brief |
-| `Blocked review subagent '` | Subagent review thiếu `/ponytail-review` trong prompt | Thêm vào brief |
 | `Blocked Fable escalation without owner approv` | Lên Fable (sinh agent, công cụ MCP có tham số `model` Fable như đổi model phiên hoặc tạo việc hẹn giờ, `Workflow` có chuỗi trong nháy đúng bằng tên model Fable trong script hoặc trong `args`, `Skill` có `model` Fable trong frontmatter) khi tin gần nhất không phải của owner, thiếu dòng riêng `duyệt Fable`, hoặc lời duyệt đó đã dùng một lần | Nêu vai trò và model trong chat, hỏi owner, sinh lại sau khi owner trả lời bằng dòng đó |
 | `Blocked edit on a session transcript: transcr` | Agent ghi vào tệp lịch sử phiên, nơi ghi lời owner gõ; lệnh shell vừa nhắc đường dẫn tệp đó vừa có lệnh ghi (bỏ qua chuỗi trong nháy đơn không chứa đường dẫn tệp đó) hoặc `>`/`>>` trỏ vào tệp đó cũng bị chặn. Đây là lớp chặn phụ, chưa kín (đường dẫn trong biến, tên 8.3, node/python vẫn lọt) | Chỉ đọc; tách thao tác ghi sang lệnh khác nếu bị chặn nhầm |
 
@@ -105,13 +103,10 @@ Thông báo mở đầu bằng `PYRAMID OF TRUST GATE:`.
 | `Final response reports unresolved/deferred QA` | Lỗi còn tồn phải kèm số issue |
 | `Code or tooling changed without a matching .d` | `verify.ps1` đạt trên nội dung hiện tại |
 | `Desktop UI changed without a matching .dev/ru` | Có dấu UI smoke mới |
-| `Desktop UI changed without loading the UI aud` | Đọc skill UI |
 | `Desktop UI changed without inspecting rendere` | Mở xem ảnh PNG mới |
 | `Deployer UI changed without a matching .dev/r` | Có dấu smoke của Deployer |
-| `Deployer UI changed without loading the UI au` | Đọc skill UI |
 | `Deployer UI changed without inspecting Deploy` | Mở xem ảnh Deployer mới |
 | `Final response does not declare loaded skill(` | Nạp skill nào thì câu trả lời cuối có dòng `Skill: <tên>` (cả subagent Claude, Codex) |
-| `Product, test, or tooling/CI code was modifie` | Đọc `ponytail` mức `ultra` |
 | `Rust/C# code was modified without querying Gr` | Đã tra Graphify |
 | `Rust/C# code was modified without inspecting` | Đã xem hoặc sửa symbol bằng Serena |
 

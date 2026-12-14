@@ -46,20 +46,17 @@ Ký hiệu nơi cưỡng chế: **[G]** `.agents/hooks/pre-tool-guard.ps1`, **[S
 
 ## 4. Thiết kế và thi công
 
-- Tính năng mới, đổi nghiệp vụ, vùng nhạy cảm: EGM (`egm-brainstorm`, `egm-draft`, `egm-review`). Phần lớn skill EGM không tự chạy: dừng trước khi code và nhắc owner gọi. Hỏi theo kiểu `interview-me`, ưu tiên hơn câu hỏi mở của `egm-brainstorm`; tóm tắt phản biện Goldfish thành rủi ro nghiệp vụ để owner duyệt. Chỉ bản đã duyệt vào `docs/designs/` kèm dòng trong SITEMAP. Không dùng `spec-driven-development`.
-- Thi công: bộ `agent-skills` và `ponytail` mức `ultra`; sửa mã, test, tooling hoặc CI thì đọc `ponytail/SKILL.md` **[S]**.
-- Chọn skill theo [docs/skill-routing.md](docs/skill-routing.md). Nạp skill nào (công cụ `Skill` hoặc đọc `SKILL.md`) viết ngay `Skill: <tên>`; câu trả lời cuối của phiên chính và của subagent liệt kê đủ **[S]**.
-- **Gom việc nhỏ:** việc Nhẹ hoặc Vừa owner không bảo làm ngay thì ghi một ô vào issue "Đợt việc nhỏ <số>" (`level:0`); đủ 5 thì nhắc owner mở đợt, `egm-lite` một lần mỗi đợt. Việc owner ra lệnh trực tiếp thì làm ngay sau câu hỏi tiếp nhận. Không gom việc Nặng, vùng nhạy cảm, lỗi chặn vận hành, lỗi bảo mật.
+- Không còn rule bắt buộc kết hợp chéo các bộ skill; ba bộ `pstack`, `egm` và `agent-skills` là các workflow độc lập. Agent tự chọn skill phù hợp theo mô tả của từng bộ skill hoặc theo lệnh trực tiếp của owner. Chỉ bản thiết kế đã duyệt mới đưa vào `docs/designs/` kèm dòng trong SITEMAP.
+- Công bố skill ([docs/skill-routing.md](docs/skill-routing.md)): nạp skill nào (công cụ `Skill` hoặc đọc `SKILL.md`) viết ngay `Skill: <tên>`; câu trả lời cuối của phiên chính và của subagent liệt kê đủ **[S]**.
+- **Gom việc nhỏ:** việc Nhẹ hoặc Vừa owner không bảo làm ngay thì ghi một ô vào issue "Đợt việc nhỏ <số>" (`level:0`); đủ 5 thì nhắc owner mở đợt. Việc owner ra lệnh trực tiếp thì làm ngay sau câu hỏi tiếp nhận. Không gom việc Nặng, vùng nhạy cảm, lỗi chặn vận hành, lỗi bảo mật.
 - Trong đợt gom, mức tính theo từng việc (mỗi việc một commit trừ khi phải sửa chung).
-- Nghiệm thu: review code, bảo mật, test, và `egm-drift-report` đối chiếu living specs.
-- Phần Web UI (Client v2 & Deployer v2): dùng `frontend-ui-engineering`, `accessibility-engineering`, `browser-testing-with-devtools`, `accessibility-auditor` và `web-performance-auditor` cho giao diện HTML/CSS/JS và kiểm thử Chrome DevTools.
+- Nghiệm thu: review code, bảo mật, test, và đối chiếu living specs khi đổi hợp đồng hoặc nghiệp vụ.
 
 ## 5. Sinh subagent
 
 - Ghi đúng model và effort theo bậc trong [model-routing.json](scripts/tooling/model-routing.json); lời chặn ghi sẵn giá trị đúng **[G]**. Chỉ nâng bậc bằng dòng `PrintWork-Route: T2|T3 <lý do>` (bắt buộc khi chạm vùng nhạy cảm, việc Nặng, hoặc một lỗi còn sau 2 lần sửa). Chi tiết: [agent-model-routing.md](docs/designs/agent-model-routing.md).
 - Claude: lên Fable phải được owner duyệt từng lần (tin gần nhất là của owner và có dòng riêng `duyệt Fable`; mỗi dòng duyệt dùng một lần); không dùng `fork` để review hoặc bảo mật **[G]**.
 - Codex: mọi lần sinh có `fork_turns="none"`; thi công bằng `agent_type="worker"`; review phải khai `agent_type` **[G]**.
-- Brief cho review, verify, audit, bảo mật phải yêu cầu `/ponytail-review` **[G]**.
 - `/swarm`: Author và Verifier tách ngữ cảnh; Verifier chạy gate và `ui-smoke.ps1`; Coordinator vẫn chịu `verify.ps1` và review cuối. Worker kế thừa khảo sát và checkpoint của Coordinator.
 - `/swarm` lưu bằng chứng ở `.dev/runs/<timestamp>/`: log tóm tắt, ảnh PNG thật, sơ đồ Mermaid để owner duyệt dưới 2 phút. Tự đổi model điều phối thì báo trong chat.
 
@@ -67,7 +64,7 @@ Ký hiệu nơi cưỡng chế: **[G]** `.agents/hooks/pre-tool-guard.ps1`, **[S
 
 - Chạy `pwsh -File scripts/tooling/verify.ps1`, đạt `exit 0`. Commit và push cần dấu verify khớp nội dung, phạm vi theo mức của cả nhánh: Nhẹ cần Repo; Vừa thêm Server khi chạm `server/`, `crates/` và thêm Client cùng UI smoke trên Windows khi chạm `client/`; Nặng hoặc không xác định được cần đầy đủ **[G] [S]**. Không sửa test để né lỗi.
 - Việc Vừa và Nặng: agent tự gọi review độc lập sau lần sửa cuối (`code-reviewer`, `test-engineer`, `security-auditor`; hết quota thì skill review); vùng auth, update, deploy-backup gọi thêm `security-auditor`. Đây là rule agent tự giữ, hook không chặn. Sửa rule, hook, tệp nối hook không cần review. Reviewer kết bằng `PrintWork-Review: pass` hoặc `findings`.
-- Sửa UI Desktop hoặc Deployer: đọc `SKILL.md` của `impeccable` bằng công cụ đọc tệp, có dấu UI smoke mới, mở xem ảnh PNG mới sau lần sửa cuối và đối chiếu 1:1 với mockup **[S]** (với lát Web UI, kiểm thêm luồng tương tác qua `--qa` + Chrome DevTools).
+- Sửa UI Desktop hoặc Deployer: có dấu UI smoke mới, mở xem ảnh PNG mới sau lần sửa cuối và đối chiếu 1:1 với mockup **[S]** (với lát Web UI, kiểm thêm luồng tương tác qua `--qa` + Chrome DevTools).
 - Tooling (`.agents/`, `.codex/`, `.claude/`, `scripts/tooling/`) và mã sản phẩm (`client/`, `server/`, `crates/`) commit riêng; chạy `git add` rồi `git commit` thành hai lệnh **[G]**.
 - `verify.ps1` còn kiểm **[V]**: ba tệp cấu hình hook cùng gọi đủ script; `installer/*.ps1` chạy được trên PowerShell 2.0; SQL migration và `pre-push` dùng LF; không đưa lên repo `docs/STATE.md`, `docs/decisions/`, `docs/reports/`, `docs/operations/`.
 - Đổi hợp đồng thì cập nhật `domain.md`, `docs/designs/*` cùng lúc. Thay đổi UI hoặc luồng nghiệp vụ kèm bằng chứng chạy thật (test, ảnh).

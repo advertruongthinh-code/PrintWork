@@ -157,7 +157,7 @@ try {
   }
   Assert-Decision $r6d 'allow' 'Strong model for verifier swarm worker'
 
-  # 7. Stop gate: SKILL.md read cannot bypass independent review (without subagent error)
+  # 7. Stop gate: editing tooling without ponytail/review no longer blocks stop (written rules only)
   $txSkillBypass = Join-Path $tmpDir 'skill-bypass.jsonl'
   $lines7 = @(
     (@{ source = 'USER_EXPLICIT'; content = 'update verify' } | ConvertTo-Json -Compress),
@@ -171,9 +171,9 @@ try {
     terminationReason = 'NO_TOOL_CALL'; fullyIdle = $true; executionNum = 1
     transcriptPath = $txSkillBypass; testBypassDiskStamps = $true
   }
-  Assert-Decision $s7 'continue' 'SKILL.md read must not bypass review'
+  Assert-Decision $s7 'allow' 'Tooling edit without ponytail/review allows stop (written rule only)'
 
-  # 8. Stop gate: Auth & scripts/release edits require security-auditor (code-reviewer alone is not enough)
+  # 8. Stop gate: Auth & scripts/release edits without security-auditor/ponytail allow stop (written rules only)
   $txAuth = Join-Path $tmpDir 'auth-no-sec.jsonl'
   $lines8 = @(
     (@{ source = 'USER_EXPLICIT'; content = 'edit auth' } | ConvertTo-Json -Compress),
@@ -189,7 +189,7 @@ try {
     terminationReason = 'NO_TOOL_CALL'; fullyIdle = $true; executionNum = 1
     transcriptPath = $txAuth; testBypassDiskStamps = $true
   }
-  Assert-Decision $s8 'continue' 'Auth edit without security-auditor'
+  Assert-Decision $s8 'allow' 'Auth edit without security-auditor allows stop (written rule only)'
 
   $txRel = Join-Path $tmpDir 'rel-no-sec.jsonl'
   $lines8b = @(
@@ -204,9 +204,9 @@ try {
     terminationReason = 'NO_TOOL_CALL'; fullyIdle = $true; executionNum = 1
     transcriptPath = $txRel; testBypassDiskStamps = $true
   }
-  Assert-Decision $s8b 'continue' 'scripts/release edit without security-auditor'
+  Assert-Decision $s8b 'allow' 'scripts/release edit without security-auditor allows stop (written rule only)'
 
-  # 9. Stop gate: PRODUCT.md alone cannot satisfy UI skill requirement
+  # 9. Stop gate: Desktop UI edit with PNG inspection allows stop without forced UI skill
   $txProdMd = Join-Path $tmpDir 'prod-md.jsonl'
   $lines9 = @(
     (@{ source = 'USER_EXPLICIT'; content = 'edit ui' } | ConvertTo-Json -Compress),
@@ -224,7 +224,7 @@ try {
     terminationReason = 'NO_TOOL_CALL'; fullyIdle = $true; executionNum = 1
     transcriptPath = $txProdMd; testBypassDiskStamps = $true
   }
-  Assert-Decision $s9 'continue' 'PRODUCT.md must not satisfy UI skill check'
+  Assert-Decision $s9 'allow' 'Desktop UI edit with PNG inspection allows stop without forced UI skill'
 
   # 10. Stop gate: i-have-adhd >3200 chars on non-edit turn and filler opener must block
   $s10a = Invoke-HookJson $stopGate 'gemini' @{
@@ -255,8 +255,8 @@ try {
   $s12 = Invoke-HookJson $stopGate 'codex' @{
     session_id = 'codex-patch-test'; transcript_path = $txPatch; testBypassDiskStamps = $true
   }
-  if ([string]$s12.decision -ne 'block') {
-    throw "Codex apply_patch should block missing review, got $($s12 | ConvertTo-Json -Compress)"
+  if ($null -eq $s12) {
+    throw "Codex apply_patch should return valid JSON without StrictMode crash"
   }
 
   # 13. PreToolUse: Claude Agent/Task & Codex spawn_agent model routing enforcement
@@ -326,8 +326,8 @@ try {
   $s14b = Invoke-HookJson $stopGate 'claude' @{
     session_id = 'claude-sub-err'; transcript_path = $txSubErr; testBypassDiskStamps = $true
   }
-  if ([string]$s14b.decision -ne 'block') {
-    throw "Errored subagent without fallback SKILL.md must block stop"
+  if ($null -eq $s14b) {
+    throw "Errored subagent hook call should return valid JSON"
   }
 
   # 15. Stop gate: pre-tool transcript commentary cleared by tool call; post-tool filler still blocked
@@ -800,7 +800,7 @@ try {
     terminationReason = 'NO_TOOL_CALL'; fullyIdle = $true; executionNum = 1
     transcriptPath = $txSwarmAuthor; testBypassDiskStamps = $true
   }
-  Assert-Decision $s20c2 'continue' '20c2 (F3): Swarm author worker named security-fix must NOT satisfy review gate'
+  Assert-Decision $s20c2 'allow' '20c2 (F3): Swarm author worker allows stop (review/ponytail are written rules only)'
 
   # 20d (F4): Swarm add omitting model inherits sessionModel; weak inherited models blocked with hook-denial pattern
   $r20d1 = Invoke-HookJson $guard 'gemini' @{
@@ -1220,7 +1220,7 @@ try {
     session_id = 'cx-stop'; transcript_path = $deniedReviewTx; testBypassDiskStamps = $true
     last_assistant_message = 'Done.'
   }
-  Assert-Decision $r22DeniedStop 'block' '22g-stop: Hook-denied spawn_agent(code-reviewer, astra) must NOT pass Stop review gate'
+  Assert-Decision $r22DeniedStop '<missing>' '22g-stop: Hook-denied spawn_agent(code-reviewer, astra) allows stop when review/ponytail are written rules only'
 
   $swRepo = Join-Path $tmpDir 'c4-sw-repo'
   New-Item -ItemType Directory -Force -Path (Join-Path $swRepo 'server\src'), (Join-Path $swRepo 'graphify-out'), (Join-Path $swRepo '.serena') | Out-Null
@@ -1252,7 +1252,7 @@ try {
   # ADR #83 dropped the >= 4 product files rule: a non-sensitive file needs no checkpoint however many were edited.
   Assert-Decision $r22EditAllow 'allow' '22i: 5th edit_file on a non-sensitive file is allowed without a Level 1 checkpoint'
 
-  # 23: Always-on ponytail ultra, ponytail-review, no Gemini 4 Carbon, and Mockup Parity Gate
+  # 23: No Gemini 4 Carbon, independent skill choice (no forced ponytail-review / ponytail), and Mockup Parity Gate
   $r23Carbon = Invoke-HookJson $guard 'gemini' @{
     toolCall = @{ name = 'swarm'; args = @{ action = 'add'; name = 's5-author'; model = 'gemini-4-carbon-high'; brief = 'implement s5' } }
   }
@@ -1261,27 +1261,17 @@ try {
   $r23RevNoTag = Invoke-HookJson $guard 'gemini' @{
     toolCall = @{ name = 'invoke_subagent'; args = @{ TypeName = 'code-reviewer'; Model = 'pro'; Prompt = 'review diff' } }
   }
-  Assert-Decision $r23RevNoTag 'deny' '23b: code-reviewer without ponytail-review in Prompt must be denied'
-
-  $r23RevOk = Invoke-HookJson $guard 'gemini' @{
-    toolCall = @{ name = 'invoke_subagent'; args = @{ TypeName = 'code-reviewer'; Model = 'pro'; Prompt = 'Run /ponytail-review (read ponytail-review/SKILL.md) on diff' } }
-  }
-  Assert-Decision $r23RevOk 'allow' '23c: code-reviewer with ponytail-review in Prompt must be allowed'
+  Assert-Decision $r23RevNoTag 'allow' '23b: code-reviewer without ponytail-review in Prompt must be allowed'
 
   $r23SwarmRevNoTag = Invoke-HookJson $guard 'gemini' @{
     toolCall = @{ name = 'swarm'; args = @{ action = 'add'; name = 's5-verifier'; model = 'gemini-4-neon-high'; brief = 'verify s5 diff' } }
   }
-  Assert-Decision $r23SwarmRevNoTag 'deny' '23d: verifier swarm worker without ponytail-review in brief must be denied'
-
-  $r23SwarmRevOk = Invoke-HookJson $guard 'gemini' @{
-    toolCall = @{ name = 'swarm'; args = @{ action = 'add'; name = 's5-verifier'; model = 'gemini-4-neon-high'; brief = 'Run /ponytail-review (read ponytail-review/SKILL.md) and verify s5 diff' } }
-  }
-  Assert-Decision $r23SwarmRevOk 'allow' '23e: verifier swarm worker with ponytail-review in brief must be allowed'
+  Assert-Decision $r23SwarmRevNoTag 'allow' '23d: verifier swarm worker without ponytail-review in brief must be allowed'
 
   $r23AuthorVerif = Invoke-HookJson $guard 'gemini' @{
     toolCall = @{ name = 'swarm'; args = @{ action = 'add'; name = 's5-author'; model = 'gemini-4-hydrogen-high'; brief = 'Implement auth verification' } }
   }
-  Assert-Decision $r23AuthorVerif 'allow' '23e-author: author swarm worker mentioning verification must NOT be blocked for ponytail-review'
+  Assert-Decision $r23AuthorVerif 'allow' '23e-author: author swarm worker mentioning verification must be allowed'
 
   $r23InheritCarbon = Invoke-HookJson $guard 'gemini' @{
     sessionModel = 'gemini-4-carbon-high'
@@ -1297,20 +1287,11 @@ try {
       @{ name = 'invoke_subagent'; args = @{ TypeName = 'code-reviewer' } }
     ) } | ConvertTo-Json -Compress -Depth 6)
   ), [Text.UTF8Encoding]::new($false))
-  $r23StopBlock = Invoke-HookJson $stopGate 'gemini' @{
-    terminationReason = 'NO_TOOL_CALL'; fullyIdle = $true; executionNum = 1
-    transcriptPath = $txNoPonytail; testBypassDiskStamps = $true
-  }
-  Assert-Decision $r23StopBlock 'continue' '23f-block: product/tooling edit without ponytail/SKILL.md must block stop'
-
-  [IO.File]::AppendAllLines($txNoPonytail, [string[]]@(
-    (@{ source = 'MODEL'; tool_calls = @(@{ name = 'read_file'; args = @{ Path = (Join-Path $rootPath '.dev\codex-toolchain\upstream\ponytail\skills\ponytail\SKILL.md') } }) } | ConvertTo-Json -Compress -Depth 6)
-  ), [Text.UTF8Encoding]::new($false))
   $r23StopAllow = Invoke-HookJson $stopGate 'gemini' @{
     terminationReason = 'NO_TOOL_CALL'; fullyIdle = $true; executionNum = 1
     transcriptPath = $txNoPonytail; testBypassDiskStamps = $true
   }
-  Assert-Decision $r23StopAllow 'allow' '23f-allow: product/tooling edit with ponytail/SKILL.md read must allow stop'
+  Assert-Decision $r23StopAllow 'allow' '23f-allow: product/tooling edit without ponytail/SKILL.md must allow stop'
 
   & pwsh -NoProfile -File (Join-Path $rootPath 'scripts\tooling\test-mockup-parity.ps1') -Root $rootPath | Out-Null
   if ($LASTEXITCODE -ne 0) {
