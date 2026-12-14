@@ -91,7 +91,7 @@ Chạy trên `main` (`fetch-depth: 0`) trong job nhẹ của `nightly.yml` (và 
 
 Đầu ra duy nhất: tìm issue đang mở theo marker `<!-- printwork-garden-report -->` (tiêu đề `[CI Garden] Periodic docs & test health report`, nhãn `type:chore`, `stage:drift-check`); cập nhật đè thân issue nếu còn phát hiện (kèm checklist chuẩn của `issue-check.yml`), hoặc tự động đóng issue nếu vườn sạch 100%.
 
-Ghi chú vận hành runner & quan sát PR: trên DS918+, job `nightly-server-linux` chỉ chạy `verify.ps1 -Scope Server` (vì `-Scope Repo` đã chạy nhanh trên PC Windows mỗi PR/push, tránh tốn ~30 phút khởi chạy `pwsh` trên Celeron J3455), `nas-runner` không cài `docker-compose-v2` (đã có sẵn plugin trong base image) và không đặt `cpus:` (kernel 4.4 DSM không hỗ trợ CPU CFS quota). `pr-auto-merge.yml` dùng `pull_request` (`unlabeled`, `ready_for_review`) + `workflow_run` thay cho `pull_request_target`, và agent ưu tiên theo dõi PR bằng `gh event listen` thay vì watcher polling.
+Ghi chú vận hành runner & quan sát PR: trên DS918+, job `nightly-server-linux` chỉ chạy `verify.ps1 -Scope Server` (vì `-Scope Repo` đã chạy nhanh trên PC Windows mỗi PR/push, tránh tốn ~30 phút khởi chạy `pwsh` trên Celeron J3455), `nas-runner` không cài `docker-compose-v2` (đã có sẵn plugin trong base image), thêm `usermod -aG root runner` để user `runner` truy cập được `/var/run/docker.sock` (`GID=0` trên Synology DSM) khi `RUN_AS_ROOT=false`, và không đặt `cpus:` (kernel 4.4 DSM không hỗ trợ CPU CFS quota). `pr-auto-merge.yml` dùng `pull_request` (`unlabeled`, `ready_for_review`) + `workflow_run` thay cho `pull_request_target`, và agent ưu tiên theo dõi PR bằng `gh event listen` thay vì watcher polling.
 
 ## 7. Rủi ro và phương án hoàn tác
 

@@ -17,6 +17,9 @@ $dockerfile = Read-Text 'scripts/tooling/nas-runner/Dockerfile'
 if ($dockerfile -match '\bdocker-compose-v2\b') {
   throw 'scripts/tooling/nas-runner/Dockerfile must not install docker-compose-v2 (conflicts with base image docker-compose-plugin).'
 }
+if ($dockerfile -notmatch 'usermod\s+-aG\s+root\s+runner') {
+  throw 'scripts/tooling/nas-runner/Dockerfile must add runner to root group (GID 0) for Synology DSM docker.sock access.'
+}
 
 # 2. Synology DSM kernel 4.4 lacks CPU CFS quota support; docker-compose.yml must not set cpus:.
 $compose = Read-Text 'scripts/tooling/nas-runner/docker-compose.yml'
