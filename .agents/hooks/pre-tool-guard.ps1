@@ -948,15 +948,8 @@ if ($isSpawn) {
     $want = $routing.tiers.$tier
     $who = "role '$role' is tier $tier"
 
-    $isReview = if ($toolName -eq 'swarm') {
-      $swAction -eq 'add' -and
-      ((($role -match '(?:^|[-_])(verifier|reviewer|auditor|security-auditor)(?:$|[-_0-9])') -and
-        ($role -notmatch '(?:^|[-_])(author|fix|fixer|impl|implementer|builder)(?:$|[-_0-9])')) -or
-       ($brief -match $reviewWords))
-    } else { $role -in @('code-reviewer', 'security-auditor', 'test-engineer') }
-    $missingTag = $isReview -and $brief -notmatch '(?i)ponytail-review'
-    # Name every missing requirement at once so a single retry is enough.
-    $also = if ($missingTag) { " The prompt must also include '/ponytail-review'." } else { '' }
+    # Owner 2026-12-14: no forced /ponytail-review requirement; agents choose skills per workflow.
+    $also = ''
 
     if ($codexSpawn) {
       $fork = (Get-SpawnField $spec @('fork_turns')).ToLowerInvariant()
@@ -978,14 +971,6 @@ if ($isSpawn) {
       } elseif ($model -ne $want.claudeModel -or $effort -ne $want.claudeEffort) {
         Write-GuardDecision $effProvider 'deny' "Blocked model routing: $who; set model='$($want.claudeModel)', effort='$($want.claudeEffort)'.$also"
       }
-    }
-
-    if ($missingTag) {
-      # Each refusal starts with literal text so verify.ps1 can find its rule in docs/hooks.md.
-      if ($toolName -eq 'swarm') {
-        Write-GuardDecision $effProvider 'deny' "Blocked review/verification swarm worker '$role': prompt must require '/ponytail-review' (read ponytail-review/SKILL.md) per owner policy."
-      }
-      Write-GuardDecision $effProvider 'deny' "Blocked review subagent '$role': prompt must require '/ponytail-review' (read ponytail-review/SKILL.md) per owner policy."
     }
   }
 

@@ -736,25 +736,17 @@ if ($editedSet.Count -gt 0) {
     if ($desktopUiEdited -and (-not $stampFresh)) {
       $reasons += "Desktop UI changed without a matching .dev/runs/latest/ui-smoke-stamp.json; run 'pwsh -File scripts/tooling/verify.ps1 -Scope Repo,Client'."
     }
-    if ($desktopUiEdited -and (-not $uiSkillLoaded)) {
-      $reasons += "Desktop UI changed without loading the UI audit skill; read '.agents/skills/impeccable/SKILL.md' and '.agents/skills/impeccable/reference/audit.native.md' before auditing screenshots."
-    }
     if ($desktopUiEdited -and (-not $readPngAfterLastUiEdit)) {
       $reasons += "Desktop UI changed without inspecting rendered PNG screenshots after the last UI edit; call read_file on the rendered screenshots in .dev/runs/latest/screenshots/ and verify 1:1 mockup parity against docs/designs/printwork-v1x-client-ui-overhaul.md."
     }
     if ($deployerUiEdited -and (-not $deployerStampFresh)) {
       $reasons += "Deployer UI changed without a matching .dev/runs/latest/deployer-ui-smoke-stamp.json; run 'pwsh -File scripts/tooling/verify.ps1 -Scope Repo,Client'."
     }
-    if ($deployerUiEdited -and (-not $uiSkillLoaded)) {
-      $reasons += "Deployer UI changed without loading the UI audit skill."
-    }
     if ($deployerUiEdited -and (-not $readDeployerPngAfterLastUiEdit)) {
       $reasons += "Deployer UI changed without inspecting Deployer PNG screenshots after the last Deployer UI edit; call read_file on deployer-*.png and verify 1:1 mockup/theme parity."
     }
-    if ($productEditedSet.Count -ge 1 -and (-not $ponytailSkillLoaded)) {
-      $reasons += "Product, test, or tooling/CI code was modified without loading '/ponytail ultra'; read the ponytail SKILL.md before editing or stopping."
-    }
     # Owner 2026-12-07: independent review and security audit are written rules only (AGENTS.md section 6); no Stop gate.
+    # Owner 2026-12-14: no forced ponytail/impeccable skill gate; agents choose skills independently per workflow.
   }
   if ($rustOrCsEdited -and ($env:GITHUB_ACTIONS -ne 'true')) {
     if ($hasLocalGraphify -and (-not $graphifyErrored) -and (-not $usedGraphify)) {

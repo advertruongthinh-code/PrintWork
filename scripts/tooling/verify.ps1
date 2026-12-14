@@ -571,7 +571,7 @@ try {
         Expected = 'allow'
       },
       @{
-        Name     = 'desktop ui edit without uiSkillLoaded blocks stop'
+        Name     = 'desktop ui edit without uiSkillLoaded allows stop'
         Payload  = @{
           terminationReason  = 'NO_TOOL_CALL'
           fullyIdle          = $true
@@ -586,7 +586,7 @@ try {
             invokedReview          = $true
           }
         }
-        Expected = 'continue'
+        Expected = 'allow'
       },
       @{
         Name     = 'desktop ui edit without png inspection blocks stop'
