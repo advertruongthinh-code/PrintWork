@@ -1,0 +1,275 @@
+name: PrintWork Nightly (NAS)
+
+on:
+  schedule:
+    - cron: '0 19 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly-${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  nightly-server-linux:
+    runs-on: ${{ vars.USE_SELF_HOSTED_NAS == 'true' && fromJSON('["self-hosted", "linux", "nas-ds918"]') || 'ubuntu-latest' }}
+    if: "!github.event.repository.private || vars.USE_SELF_HOSTED_NAS == 'true' || vars.ENABLE_HOSTED_LINUX == 'true'"
+    env:
+      CARGO_BUILD_JOBS: "2"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Install Linux dependencies when running on hosted runner
+        if: runner.environment != 'self-hosted'
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y libkrb5-dev clang libclang-dev pkg-config libsasl2-dev jq
+
+      - name: Verify Repo and Rust Server
+        shell: pwsh
+        run: pwsh -NoProfile -File scripts/tooling/verify.ps1 -Scope Repo,Server
+
+      - name: Cache cargo-audit on hosted runner
+        if: runner.environment != 'self-hosted'
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.cargo/bin/cargo-audit
+          key: cargo-audit-${{ runner.os }}
+
+      - name: Audit Rust dependencies (cargo audit)
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v cargo-audit >/dev/null 2>&1; then
+            cargo install --locked cargo-audit
+          fi
+          cargo audit
+
+      - name: Build Docker images, run server + thumbs smoke, and backup-restore drill
+        if: hashFiles('deploy/Dockerfile') != ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker build -f deploy/Dockerfile -t printwork-server:nightly .
+          docker build -f deploy/Dockerfile.thumbs -t printwork-thumbs:nightly .
+
+          run_tag="pw-nightly-${GITHUB_RUN_ID:-local}"
+          vol_data="${run_tag}-data"
+          vol_backup="${run_tag}-backup"
+          vol_thumbs="${run_tag}-thumbs"
+          vol_xuatfile="${run_tag}-xuatfile"
+          vol_sanxuat="${run_tag}-sanxuat"
+          thumbs_name="${run_tag}-thumbs"
+          srv_name="${run_tag}-server"
+          stage_dir="${RUNNER_TEMP}/pw-nightly-stage"
+          mkdir -p "$stage_dir"
+
+          cleanup() {
+            docker rm -f "$srv_name" "$thumbs_name" >/dev/null 2>&1 || true
+            docker volume rm -f "$vol_data" "$vol_backup" "$vol_thumbs" "$vol_xuatfile" "$vol_sanxuat" >/dev/null 2>&1 || true
+            rm -rf "$stage_dir" >/dev/null 2>&1 || true
+            docker builder prune -f --filter "until=168h" >/dev/null 2>&1 || true
+            docker image prune -f >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+
+          docker volume create "$vol_data" >/dev/null
+          docker volume create "$vol_backup" >/dev/null
+          docker volume create "$vol_thumbs" >/dev/null
+          docker volume create "$vol_xuatfile" >/dev/null
+          docker volume create "$vol_sanxuat" >/dev/null
+
+          printf 'nightly-smoke-placeholder\n' > "${stage_dir}/ds923_smb_secret"
+          printf 'nightly-smoke-placeholder\n' > "${stage_dir}/workshop_probe_secret"
+          cp VERSION "${stage_dir}/VERSION"
+          chmod 0644 "${stage_dir}/ds923_smb_secret" "${stage_dir}/workshop_probe_secret" "${stage_dir}/VERSION"
+
+          app_ver="$(tr -d '\r\n' < VERSION)"
+          deployment_id="$(cat /proc/sys/kernel/random/uuid)"
+
+          # Start isolated thumbnail worker sidecar with zero network access.
+          docker run -d --name "$thumbs_name" \
+            --network none \
+            --read-only \
+            --cap-drop ALL \
+            --security-opt no-new-privileges:true \
+            --memory 256m \
+            --tmpfs /thumbs/tmp:rw,noexec,nosuid,nodev,size=64m,uid=1026,gid=100,mode=0700 \
+            -e DROPZONE_DIR=/mnt/volume1/XuatFile \
+            -e SANXUAT_DIR=/mnt/volume1/SanXuat \
+            -e THUMBS_SOCKET_PATH=/thumbs/ipc/worker.sock \
+            -e THUMBS_TMP_DIR=/thumbs/tmp \
+            -v "${vol_thumbs}:/thumbs/ipc" \
+            -v "${vol_xuatfile}:/mnt/volume1/XuatFile:ro" \
+            -v "${vol_sanxuat}:/mnt/volume1/SanXuat:ro" \
+            printwork-thumbs:nightly
+
+          # Use docker create + docker cp so container bind paths work across docker.sock on Synology NAS.
+          docker create --name "$srv_name" \
+            --memory 512m \
+            -v "${vol_data}:/data" \
+            -v "${vol_backup}:/backup" \
+            -v "${vol_thumbs}:/thumbs/ipc" \
+            -v "${vol_xuatfile}:/mnt/volume1/XuatFile" \
+            -v "${vol_sanxuat}:/mnt/volume1/SanXuat" \
+            -e PUBLIC_LISTEN_ADDR=0.0.0.0:8080 \
+            -e DATA_DIR=/data \
+            -e DROPZONE_DIR=/mnt/volume1/XuatFile \
+            -e SANXUAT_DIR=/mnt/volume1/SanXuat \
+            -e UPDATES_DIR=/updates \
+            -e DS923_SMB_HOST=127.0.0.1 \
+            -e DS923_SMB_USERNAME=printwork-svc \
+            -e DS923_SMB_SECRET_FILE=/secrets/ds923_smb_secret \
+            -e WORKSHOP_TAILSCALE_PROBE_TARGET=127.0.0.1 \
+            -e WORKSHOP_PROBE_USERNAME=printwork-probe \
+            -e WORKSHOP_PROBE_SECRET_FILE=/secrets/workshop_probe_secret \
+            -e AD_REALM=ADVER-TT.LOCAL \
+            -e AD_LDAP_URL=ldap://127.0.0.1:389 \
+            -e AD_BASE_DN=DC=adver-tt,DC=local \
+            -e MIN_SUPPORTED_VERSION="$app_ver" \
+            -e DEPLOYMENT_ID="$deployment_id" \
+            -e VERSION_FILE=/etc/printwork/VERSION \
+            printwork-server:nightly >/dev/null
+
+          docker cp "${stage_dir}/ds923_smb_secret" "${srv_name}:/secrets/ds923_smb_secret"
+          docker cp "${stage_dir}/workshop_probe_secret" "${srv_name}:/secrets/workshop_probe_secret"
+          docker cp "${stage_dir}/VERSION" "${srv_name}:/etc/printwork/VERSION"
+          docker start "$srv_name" >/dev/null
+
+          healthy=false
+          for _ in $(seq 1 20); do
+            if docker exec "$srv_name" curl -fsS http://127.0.0.1:8080/api/health 2>/dev/null |
+              jq -e --arg deployment_id "$deployment_id" '.db_ok == true and .deployment_id == $deployment_id' >/dev/null; then
+              healthy=true
+              break
+            fi
+            sleep 1
+          done
+          if [ "$healthy" != "true" ]; then
+            echo "Nightly Docker health check failed; logs follow:" >&2
+            docker logs "$srv_name" >&2 || true
+            exit 1
+          fi
+
+          if [ "$(docker inspect -f '{{.State.Running}}' "$thumbs_name")" != "true" ]; then
+            echo "Nightly thumbs sidecar is not running; logs follow:" >&2
+            docker logs "$thumbs_name" >&2 || true
+            exit 1
+          fi
+
+          # Verify SQLite WAL backup and restore integrity inside the running server container.
+          docker exec "$srv_name" sqlite3 -cmd ".timeout 5000" /data/printwork.db ".backup '/backup/nightly-drill.db'"
+          quick_check="$(docker exec "$srv_name" sqlite3 -cmd ".timeout 5000" /backup/nightly-drill.db "PRAGMA quick_check;" | tr -d '\r\n')"
+          if [ "$quick_check" != "ok" ]; then
+            echo "SQLite backup quick_check failed: $quick_check" >&2
+            exit 1
+          fi
+          schema_ver="$(docker exec "$srv_name" sqlite3 -cmd ".timeout 5000" /backup/nightly-drill.db "PRAGMA user_version;" | tr -d '\r\n')"
+          if ! [[ "$schema_ver" =~ ^[1-9][0-9]*$ ]]; then
+            echo "Unexpected SQLite schema user_version: $schema_ver" >&2
+            exit 1
+          fi
+          docker exec "$srv_name" sqlite3 -cmd ".timeout 5000" /backup/nightly-restore.db ".restore '/backup/nightly-drill.db'"
+          restore_check="$(docker exec "$srv_name" sqlite3 -cmd ".timeout 5000" /backup/nightly-restore.db "PRAGMA integrity_check;" | tr -d '\r\n')"
+          if [ "$restore_check" != "ok" ]; then
+            echo "SQLite restore integrity_check failed: $restore_check" >&2
+            exit 1
+          fi
+          echo "Nightly Docker smoke + SQLite backup-restore drill passed (schema v${schema_ver})."
+
+  nightly-client-nuget-audit:
+    runs-on: ${{ vars.USE_SELF_HOSTED_WINDOWS == 'true' && fromJSON('["self-hosted", "windows", "fast"]') || 'windows-latest' }}
+    if: "!github.event.repository.private || vars.USE_SELF_HOSTED_WINDOWS == 'true' || vars.ENABLE_HOSTED_WINDOWS == 'true'"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Restore and audit NuGet dependencies
+        if: hashFiles('client/PrintWork.sln') != ''
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & dotnet restore client/PrintWork.sln
+          if ($LASTEXITCODE -ne 0) { throw "dotnet restore failed ($LASTEXITCODE)" }
+
+          $jsonText = (& dotnet list client/PrintWork.sln package --vulnerable --include-transitive --format json) -join "`n"
+          if ($LASTEXITCODE -ne 0) { throw "dotnet list package --vulnerable failed ($LASTEXITCODE)" }
+
+          $report = $jsonText | ConvertFrom-Json
+          if ($report.PSObject.Properties['problems'] -and @($report.problems | Where-Object { $_.level -eq 'error' }).Count -gt 0) {
+            throw ("NuGet vulnerability audit reported error(s): " + (($report.problems | ForEach-Object { $_.text }) -join '; '))
+          }
+          $found = New-Object System.Collections.Generic.List[string]
+          foreach ($proj in @($report.projects)) {
+            foreach ($fw in @($proj.frameworks)) {
+              foreach ($pkg in @($fw.topLevelPackages) + @($fw.transitivePackages)) {
+                if ($null -ne $pkg -and $pkg.PSObject.Properties['vulnerabilities'] -and @($pkg.vulnerabilities).Count -gt 0) {
+                  $found.Add("$($proj.path): $($pkg.id) $($pkg.resolvedVersion)")
+                }
+              }
+            }
+          }
+          if ($found.Count -gt 0) {
+            throw ("Vulnerable NuGet packages detected:`n" + ($found -join "`n"))
+          }
+          Write-Host 'NuGet vulnerability audit passed with 0 vulnerable packages.'
+
+  notify-nightly-failure:
+    if: failure() && github.event_name == 'schedule'
+    needs: [nightly-server-linux, nightly-client-nuget-audit]
+    runs-on: ${{ vars.USE_SELF_HOSTED_WINDOWS == 'true' && fromJSON('["self-hosted", "windows", "fast"]') || (vars.USE_SELF_HOSTED_NAS == 'true' && fromJSON('["self-hosted", "linux", "nas-ds918"]') || 'ubuntu-latest') }}
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Create or update Nightly CI failure issue
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          RES_NAS: ${{ needs.nightly-server-linux.result }}
+          RES_NUGET: ${{ needs.nightly-client-nuget-audit.result }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $issueTitle = '[Nightly CI] Scheduled NAS/audit verification failed'
+          $existing = & gh issue list --repo $env:GH_REPO --state open --label 'type:bug' --search "$issueTitle in:title" --json number,title | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0) { throw 'Failed to search existing nightly issues' }
+
+          $match = @($existing | Where-Object { $_.title -eq $issueTitle }) | Select-Object -First 1
+          $summaryLine = "- Run: $($env:RUN_URL)`n- nightly-server-linux: $($env:RES_NAS)`n- nightly-client-nuget-audit: $($env:RES_NUGET)"
+
+          if ($null -ne $match) {
+            & gh issue comment $match.number --repo $env:GH_REPO --body "Nightly run failed again:`n$summaryLine"
+            if ($LASTEXITCODE -ne 0) { throw "Failed to comment on issue #$($match.number)" }
+          } else {
+            $body = @(
+              'Automated report from scheduled `PrintWork Nightly (NAS)` workflow.'
+              ''
+              $summaryLine
+              ''
+              ([regex]::Unescape('## Ti\u1ebfn \u0111\u1ed9'))
+              ([regex]::Unescape('- [ ] \u0110\u00e3 r\u00f5 y\u00eau c\u1ea7u'))
+              ([regex]::Unescape('- [ ] \u0110\u00e3 l\u00e0m xong'))
+              ([regex]::Unescape('- [ ] \u0110\u00e3 ki\u1ec3m v\u00e0 review'))
+              ([regex]::Unescape('- [ ] \u0110\u00e3 l\u00ean main'))
+              ([regex]::Unescape('- [ ] Owner nghi\u1ec7m thu'))
+              ''
+              ([regex]::Unescape('## Vi\u1ec7c k\u1ef9 thu\u1eadt'))
+              '- [ ] Inspect failing Nightly job logs and reproduce'
+              '- [ ] Fix root cause and verify with verify.ps1'
+            ) -join "`n"
+            $bodyFile = Join-Path $env:RUNNER_TEMP 'nightly-issue-body.md'
+            [IO.File]::WriteAllText($bodyFile, $body, [Text.UTF8Encoding]::new($false))
+            & gh issue create --repo $env:GH_REPO --title $issueTitle --label 'type:bug' --label 'status:backlog' --body-file $bodyFile
+            if ($LASTEXITCODE -ne 0) { throw 'Failed to create Nightly failure issue' }
+          }

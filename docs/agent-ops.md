@@ -8,7 +8,7 @@ Tài liệu tham chiếu chi tiết tách từ [AGENTS.md](../AGENTS.md). Chỉ 
   - Claude: `EnterWorktree`.
   - Codex / Antigravity: `git worktree add .claude/worktrees/<tên> -b <nhánh>` rồi `git worktree lock --reason "<agent> session <tên> (pid <pid>)"`.
   - Worktree chỉ đọc / QA / chụp ảnh dùng `--detach`, không tạo nhánh.
-- Trước khi merge PR: gộp `origin/main` mới nhất, chạy lại `verify.ps1` theo phạm vi, đảm bảo CI đạt (vùng nhạy cảm có thêm 1 lượt review độc lập/bảo mật); agent tự merge, không bật auto-merge.
+- Trước khi merge PR: gộp `origin/main` mới nhất, chạy lại `verify.ps1` theo phạm vi, đảm bảo CI đạt (vùng nhạy cảm có thêm 1 lượt review độc lập/bảo mật); repo tự bật auto-merge cho mọi PR không có nhãn `hold` (qua ruleset `main-ci-gate` khi Public và `workflow_run` sau `PrintWork CI` khi Private miễn phí).
 - **Tự dọn worktree** ngay khi PR merge/đóng hoặc việc chỉ đọc xong (không gỡ worktree `locked` của phiên khác còn sống):
   1. Đưa bằng chứng lên issue hoặc chép vào `.dev/` của checkout chính; nếu còn thay đổi chưa commit thì `git add -A` và xuất `git diff --cached --binary` ra `.patch` trong `.dev/` trước khi `--force`.
   2. `git worktree unlock <đường dẫn>`, `git worktree remove <đường dẫn>`, `git worktree prune`.
@@ -36,4 +36,4 @@ Tài liệu tham chiếu chi tiết tách từ [AGENTS.md](../AGENTS.md). Chỉ 
 
 - `verify.ps1` kiểm tự động **[V]**: đồng bộ 3 tệp cấu hình hook với `docs/hooks.md`; `installer/*.ps1` tương thích PowerShell 2.0; SQL migration và `pre-push` dùng LF; cấm đưa `docs/STATE.md`, `docs/decisions/`, `docs/reports/`, `docs/operations/` lên repo; cấm emoji; Rust không `unwrap()`/`expect()`; C# `Nullable` + warnings-as-errors.
 - Phiên bản tại `VERSION`: `MAJOR` phải nâng `min_supported_version`; `-rc.N` không lên kênh xưởng; image production không dùng `:latest`.
-- Chi tiết CI/release: [.github/workflows/ci.yml](../.github/workflows/ci.yml), [.github/workflows/release.yml](../.github/workflows/release.yml). Client Windows chỉ kiểm đầy đủ tại máy qua `verify.ps1`. Khóa ký release chỉ nạp ở bước ký.
+- Chi tiết CI/release: [.github/workflows/ci.yml](../.github/workflows/ci.yml) (fast CI, hỗ trợ self-hosted PC Windows qua `USE_SELF_HOSTED_WINDOWS`), [.github/workflows/pr-auto-merge.yml](../.github/workflows/pr-auto-merge.yml), [.github/workflows/nightly.yml](../.github/workflows/nightly.yml) (runner DS918+ qua `USE_SELF_HOSTED_NAS`), [.github/workflows/issue-check.yml](../.github/workflows/issue-check.yml), [.github/workflows/release.yml](../.github/workflows/release.yml). Script dựng runner: [setup-windows-runner.ps1](../scripts/tooling/setup-windows-runner.ps1) và [nas-runner](../scripts/tooling/nas-runner/README.md). Khóa ký release chỉ nạp ở bước ký.

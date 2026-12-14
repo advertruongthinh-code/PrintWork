@@ -22,7 +22,10 @@ function Skip-Or-Fail([string]$Reason) {
   exit 0
 }
 
-if (-not $IsLinux) { Skip-Or-Fail 'not running on Linux' }
+if (-not $IsLinux) {
+  Write-Host 'SKIP test-compose-config: not running on Linux'
+  exit 0
+}
 if ($null -eq (Get-Command docker -ErrorAction SilentlyContinue)) { Skip-Or-Fail 'docker not found' }
 & docker compose version *> $null
 if ($LASTEXITCODE -ne 0) { Skip-Or-Fail 'docker compose plugin not available' }
