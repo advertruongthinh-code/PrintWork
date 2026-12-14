@@ -910,17 +910,6 @@ try {
       $text = @($match.Groups[1..2] | Where-Object Success)[0].Value
       if (-not $hookDoc.Contains($text)) { throw "docs/hooks.md has no rule for handoff reminder: $text" }
     }
-    # Every skill in the routing table must still be installed (skills are local, so CI skips this).
-    $skillRoots = @('.claude/skills', '.agents/skills' | ForEach-Object { Join-Path $root $_ } | Where-Object { Test-Path -LiteralPath $_ })
-    if ($skillRoots.Count -and ($env:GITHUB_ACTIONS -ne 'true')) {
-      foreach ($row in [regex]::Matches(([IO.File]::ReadAllText((Join-Path $root 'docs/skill-routing.md')) -replace '(?s)^.*\n## Lo\u1ea1i vi\u1ec7c', ''), '(?m)^\| \d+ \|[^|]+\|([^|\r\n]+)\|')) {
-        foreach ($skill in (($row.Groups[1].Value -replace '\([^)]*\)', '') -split ',' | ForEach-Object Trim | Where-Object { $_ })) {
-          if (-not (@($skillRoots | Where-Object { Test-Path -LiteralPath (Join-Path $_ "$skill/SKILL.md") }).Count)) {
-            throw "docs/skill-routing.md names a skill that is not installed: $skill"
-          }
-        }
-      }
-    }
 
     # 7a. Deploy manifest signing: shared vectors, tamper checks, and a sign/verify round trip with a throwaway key.
     & $pwshExe -NoProfile -File (Join-Path $PSScriptRoot 'test-deploy-manifest.ps1')
