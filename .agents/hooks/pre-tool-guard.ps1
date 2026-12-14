@@ -576,6 +576,8 @@ if ($toolName -in @('', 'Bash', 'PowerShell', 'run_command', 'exec_command', 'sh
   $chocoExe = $executablePattern -f 'choco(?:\.exe)?'
   $pkgOps = "(?:${synopkgExe}\s+(?:install(?:_from_server)?|uninstall|upgrade(?:all)?)|${aptExe}\s+(?:-\S+\s+)*(?:install|remove|purge|upgrade|dist-upgrade)|${wingetExe}\s+(?:install|uninstall|upgrade)|${chocoExe}\s+(?:install|uninstall|upgrade))\b"
   $sshRootPattern = "(?m)(?:^|[;&|\r\n(]|\$\()\s*&?\s*${envPrefix}(?:${sshExe}\b[^\r\n;&|]*?(?:\broot@|(?:^|\s)(?:-l\s*root\b|-o\s*[`"']?User\s*[=\s]\s*root\b|[`"']?[a-z0-9_.-]+-root(?=[`"']?(?:\s|$|[;&|])))|(?:^|[\s`"';&|(])${sudoExe}(?=\s|$|[;&|)])|(?:^|[\s`"';&|(])${pkgOps})|${sudoExe}(?=\s|$|[;&|)])|${pkgOps})"
+  $ghExe = $executablePattern -f 'gh(?:\.exe)?'
+  $ghWatcherPattern = "(?m)(?:^|[;&|\r\n(]|\$\()\s*&?\s*${envPrefix}${ghExe}\s+(?:run\s+watch\b|pr\s+checks\b[^\r\n;&|]*?(?:\s--watch\b|\s-w\b))"
 
   $blockedRules = @(
     foreach ($gp in $gitPrefixes) {
@@ -591,7 +593,8 @@ if ($toolName -in @('', 'Bash', 'PowerShell', 'run_command', 'exec_command', 'sh
     @{ Pattern = '(?im)(?:^|[;&|\r\n({=])\s*&?\s*(?:rg|grep|findstr)\b[^\r\n;|&]*[\s"''\\/]' + $envFile + '["'']?\s*(?:$|[;|&>)])'; Reason = 'Blocked reading local .env secret files.' },
     @{ Pattern = "(?i)${gitStart}(?:\s+-\S+(?:\s+[^\s-]\S*)?)*?\s+-c\s*[`"']?core\.hooksPath="; Reason = 'Blocked changing core.hooksPath; ask the owner.' },
     @{ Pattern = '(?m)(?:^|[;&|\r\n(]|\$\()\s*&?\s*(?:codex(?:\.exe)?\s+exec\b|claude(?:\.exe)?\s+(?:-p|--print)\b|(?:"[^"\r\n]*[\\/]|''[^''\r\n]*[\\/]|["'']?[^\s"'';&|]*[\\/])?gemini(?:\.cmd|\.exe|\.ps1)?["'']?(?=\s|$|\))|(?:npx(?:\s+-\S+)*|npm\s+exec|pnpm\s+dlx|bunx)\s+@google/gemini-cli\b)'; OwnerApproval = 'cli'; Reason = "Blocked cross-agent CLI invocation: name the exact command in chat and ask the owner; run it only after the owner sends '$ownerCliPhrase' on its own line in this conversation (valid until '$ownerCliRevokePhrase' or the conversation ends)." },
-    @{ Pattern = $sshRootPattern; OwnerApproval = 'ssh_root'; Reason = "Blocked SSH root, sudo, or system package command: name the exact command in chat and ask the owner; run it only after the owner sends '$ownerSshRootPhrase' on its own line in this conversation (valid until '$ownerSshRootRevokePhrase' or the conversation ends)." }
+    @{ Pattern = $sshRootPattern; OwnerApproval = 'ssh_root'; Reason = "Blocked SSH root, sudo, or system package command: name the exact command in chat and ask the owner; run it only after the owner sends '$ownerSshRootPhrase' on its own line in this conversation (valid until '$ownerSshRootRevokePhrase' or the conversation ends)." },
+    @{ Pattern = $ghWatcherPattern; Reason = "Blocked polling GitHub CLI watcher: use 'gh event listen' for PR events (or one-shot 'gh pr checks' / 'gh run view') instead of 'gh run watch' or 'gh pr checks --watch'." }
   )
 
   # A hook that runs past its timeout does not block, so all rules share one time budget and running out denies.
