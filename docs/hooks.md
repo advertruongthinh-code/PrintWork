@@ -14,8 +14,7 @@ Nơi đăng ký hook: `.claude/settings.json`, `.codex/hooks.json`, `.agents/hoo
 | `Blocked changing core.hooksPath; ask the owne` | Đổi hoặc gỡ `core.hooksPath` | Hỏi owner |
 | `Blocked git commit/push: .dev/runs/latest/ver` | Commit, `git merge --continue` hoặc push khi dấu verify thiếu, cũ, hoặc không đủ phạm vi cho mức của cả nhánh (Nhẹ: Repo; Vừa: thêm Server/Client theo khu vực; Nặng hoặc không xác định: đầy đủ); xóa nhánh thuần túy (`git push --delete` / `:branch`) được miễn | Chạy `verify.ps1` với phạm vi lời chặn nêu |
 | `Blocked mixed git commit: stage tooling/hook` | Gộp tooling và mã sản phẩm trong một commit thường (merge commit khi có `MERGE_HEAD` được miễn) | Tách commit; chạy `git add` và `git commit` thành hai lệnh |
-| `Blocked cross-agent CLI invocation: rotate ag` | Agent gọi CLI của agent khác | Xoay ca bằng Git, `handoff.ps1`, Issue |
-| `Blocked cross-agent CLI invocation: name the` | Claude gọi CLI của agent khác khi tin gần nhất không phải của owner hoặc thiếu dòng riêng `duyệt gọi CLI` | Nêu đúng lệnh trong chat, hỏi owner, chạy lại sau khi owner trả lời bằng dòng đó |
+| `Blocked cross-agent CLI invocation: name the` | Agent tự ý gọi CLI của agent khác (`codex exec`, `claude -p`, `gemini`) trên Claude, Codex hoặc Antigravity khi chưa có chỉ thị còn hiệu lực trong hội thoại | Nêu rõ lệnh và đợi owner gõ dòng riêng `duyệt gọi CLI` (có hiệu lực suốt hội thoại cho tới khi owner gõ `dừng gọi CLI` / `tắt gọi CLI` / `hủy gọi CLI` / `không duyệt gọi CLI` hoặc mở hội thoại mới) |
 | `Blocked reading local .env secret files.` | Đọc `.env` | Dùng `.env.example` |
 | `Blocked shell command: too long to check safely` | Lệnh dài đến mức luật không kiểm kịp trong 5 giây (hook chạy quá giờ thì không chặn được, nên bị chặn trước) | Tách lệnh, hoặc đưa văn bản dài vào tệp bằng công cụ ghi tệp |
 | `Blocked direct shell access to Kerberos keyta` | Truy cập `*.keytab` | Không đọc; nhờ owner |
@@ -50,23 +49,16 @@ Khi gặp các dòng này, đợi đồ thị làm mới rồi gọi lại. Nế
 
 ## PreToolUse: sinh subagent
 
-Bảng bậc ở `scripts/tooling/model-routing.json`, thiết kế ở `docs/designs/agent-model-routing.md`.
+Bậc model và skill routing là cưỡng chế mềm theo bảng matrix trong `AGENTS.md` (ADR #108). Hook chỉ chặn 3 ngưỡng chi phí/chính sách (`astra`, Gemini 4 Carbon, Claude Fable thiếu duyệt) và bảo vệ tệp lịch sử phiên.
 
 | Đoạn chặn | Chặn gì | Làm đúng |
 | --- | --- | --- |
-| `Blocked model routing:` | Model hoặc effort lệch bậc của vai | Dùng đúng giá trị ghi trong lời chặn |
-| `Blocked model routing: swarm` | Swarm worker sai model | Chọn một model trong lời chặn |
-| `Blocked model routing: use agent_type='worker` | Vai thi công Codex có cấu hình cố định | Dùng `agent_type='worker'` |
-| `Blocked model routing: review work needs agen` | Codex review chỉ khai `task_name` | Khai `agent_type` của vai review |
-| `Blocked model routing: review or security wor` | Dùng `fork` để review hoặc bảo mật | Gọi `code-reviewer` hoặc `security-auditor` |
-| `Blocked model routing: scripts/tooling/model-` | Thiếu hoặc hỏng bảng routing | Khôi phục tệp |
-| `Blocked model routing: spawn arguments could` | Tham số gọi không đọc được | Gửi tham số dạng đối tượng |
-| `Blocked Codex model '` | Codex dùng `astra` | Dùng model trong bảng |
-| `Blocked model '` | Gemini 4 Carbon | Dùng model trong bảng |
+| `Blocked Codex model '` | Codex dùng `astra` | Dùng model khác (`gpt-6.2-sol`) |
+| `Blocked model '` | Gemini 4 Carbon | Dùng model khác (`gemini-4-neon` / `gemini-4-hydrogen`) |
 | `Blocked Fable escalation without owner approv` | Lên Fable (sinh agent, công cụ MCP có tham số `model` Fable như đổi model phiên hoặc tạo việc hẹn giờ, `Workflow` có chuỗi trong nháy đúng bằng tên model Fable trong script hoặc trong `args`, `Skill` có `model` Fable trong frontmatter) khi tin gần nhất không phải của owner, thiếu dòng riêng `duyệt Fable`, hoặc lời duyệt đó đã dùng một lần | Nêu vai trò và model trong chat, hỏi owner, sinh lại sau khi owner trả lời bằng dòng đó |
 | `Blocked edit on a session transcript: transcr` | Agent ghi vào tệp lịch sử phiên, nơi ghi lời owner gõ; lệnh shell vừa nhắc đường dẫn tệp đó vừa có lệnh ghi (bỏ qua chuỗi trong nháy đơn không chứa đường dẫn tệp đó) hoặc `>`/`>>` trỏ vào tệp đó cũng bị chặn. Đây là lớp chặn phụ, chưa kín (đường dẫn trong biến, tên 8.3, node/python vẫn lọt) | Chỉ đọc; tách thao tác ghi sang lệnh khác nếu bị chặn nhầm |
 
-"Tin gần nhất" của `duyệt Fable` và `duyệt gọi CLI` là tin có `origin` gần nhất trên chuỗi `parentUuid` đi ngược từ dòng chứa `tool_use_id` của lệnh gọi hiện tại (#78). Dòng ghi thêm vào cuối tệp lịch sử không nằm trên chuỗi đó, bản sao trùng `uuid` của dòng thật bị bỏ qua. Dòng cha phải nằm trước dòng con trong tệp. Ranh giới nén ngữ cảnh nối tiếp qua `logicalParentUuid`. Dòng trên chuỗi không đọc được, quá 10 giây chưa dò xong, hoặc tệp lịch sử quá 1 GB, thì coi như chưa duyệt. Thiếu `tool_use_id` hoặc đứt chuỗi thì coi như chưa duyệt; subagent có lịch sử riêng nên không dùng được lời duyệt của phiên chính. Giới hạn còn lại: sửa đè một dòng giữa tệp vẫn lọt.
+"Tin gần nhất" của `duyệt Fable` là tin có `origin` gần nhất trên chuỗi `parentUuid` đi ngược từ dòng chứa `tool_use_id` của lệnh gọi hiện tại (#78). Với `duyệt gọi CLI` (#110), chỉ thị tồn tại suốt hội thoại trên cả 3 nền tảng (Claude dò ngược chuỗi `parentUuid` của các tin `human` — vẫn chặn nếu tin kích hoạt mới nhất từ `peer`; Antigravity đọc phần `<USER_REQUEST>` của các dòng `USER_EXPLICIT` để bỏ qua `@[Quote]`/`SYSTEM_MESSAGE`; Codex đọc các `event_msg` `user_message`) cho tới khi gặp chỉ thị thu hồi (`dừng gọi CLI` / `tắt gọi CLI` / `hủy gọi CLI` / `không duyệt gọi CLI`) hoặc kết thúc hội thoại. Dòng ghi thêm off-chain hay trùng `uuid` trên Claude bị từ chối; tệp lịch sử quá 1 GB hoặc đọc quá 10 giây coi như chưa duyệt. Giới hạn còn lại: sửa đè một dòng giữa tệp vẫn lọt.
 
 ## PreToolUse: tạo issue
 

@@ -17,9 +17,8 @@ Tài liệu tham chiếu chi tiết tách từ [AGENTS.md](../AGENTS.md). Chỉ 
 
 ## 2. Subagent, Swarm và Model Routing
 
-- Ghi đúng model và effort theo bảng [model-routing.json](../scripts/tooling/model-routing.json) (**[G]**, chi tiết tại [agent-model-routing.md](designs/agent-model-routing.md)). Chỉ nâng bậc bằng dòng `PrintWork-Route: T2|T3 <lý do>`.
-- Claude: lên Fable cần tin gần nhất của owner có dòng riêng `duyệt Fable` (dùng một lần); không dùng `fork` để review hoặc bảo mật **[G]**.
-- Codex: mọi lần sinh có `fork_turns="none"`; thi công bằng `agent_type="worker"`; review phải khai `agent_type` **[G]**.
+- Chọn model, effort và skill theo bảng matrix **cưỡng chế mềm** trong [AGENTS.md](../AGENTS.md) (ADR #108; hook không còn chặn lệch bậc).
+- Cưỡng chế cứng chỉ giữ 3 lớp bảo vệ chi phí/chính sách **[G]**: cấm `astra` trên Codex, cấm Gemini 4 Carbon trên mọi hệ, và lên Claude Fable cần tin gần nhất của owner có dòng riêng `duyệt Fable` (dùng một lần).
 - `/swarm`: Author và Verifier tách ngữ cảnh; Verifier chạy gate và `ui-smoke.ps1`; Coordinator chịu `verify.ps1` và review cuối; bằng chứng lưu tại `.dev/runs/<timestamp>/`.
 - Nhắc owner đổi effort khi agent không tự đổi được: `Low` (điều phối, chạy gate), `Medium` (khảo sát, viết brief), `High` (thiết kế, chốt hợp đồng, gỡ lỗi nhiều tầng).
 
