@@ -915,9 +915,22 @@ try {
     & $pwshExe -NoProfile -File (Join-Path $PSScriptRoot 'test-deploy-manifest.ps1')
     if ($LASTEXITCODE -ne 0) { throw 'Deploy manifest signing self-test failed' }
 
-    # 7a-2. UI/UX 1:1 Mockup Parity static gate (Desktop + Deployer XAML/token contracts).
+    # 7a-2. UI/UX 1:1 Mockup Parity static gate (Desktop + Deployer XAML/token contracts from garden-manifest.json).
     & $pwshExe -NoProfile -File (Join-Path $PSScriptRoot 'test-mockup-parity.ps1') -Root $root
     if ($LASTEXITCODE -ne 0) { throw 'UI/UX Mockup Parity gate failed' }
+
+    # 7a-3. CI Garden & Contract Sync self-tests and repository contract gate.
+    & $pwshExe -NoProfile -File (Join-Path $PSScriptRoot 'test-garden-sync.tests.ps1')
+    if ($LASTEXITCODE -ne 0) { throw 'CI Garden contract sync self-test failed' }
+    & $pwshExe -NoProfile -File (Join-Path $PSScriptRoot 'audit-garden.tests.ps1')
+    if ($LASTEXITCODE -ne 0) { throw 'CI Garden nightly audit self-test failed' }
+
+    $gardenArgs = @('-NoProfile', '-File', (Join-Path $PSScriptRoot 'test-garden-sync.ps1'), '-Root', $root)
+    if ($env:PRINTWORK_GARDEN_DEFER_DIFF -eq '1') {
+      $gardenArgs += '-SkipDiffCheck'
+    }
+    & $pwshExe @gardenArgs
+    if ($LASTEXITCODE -ne 0) { throw 'CI Garden contract sync gate failed' }
 
     # 7b. Verify installer/*.ps1 preserves Windows PowerShell 2.0 compatibility.
     $installerPsScripts = @($repoFiles | Where-Object { $_ -like 'installer/*.ps1' })

@@ -20,6 +20,10 @@ concurrency:
 jobs:
   repo-and-security:
     runs-on: ${{ vars.USE_SELF_HOSTED_WINDOWS == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted", "windows", "fast"]') || 'ubuntu-latest' }}
+    permissions:
+      contents: read
+      pull-requests: write
+      issues: write
     outputs:
       run_server: ${{ steps.changes.outputs.run_server }}
       run_docker: ${{ steps.changes.outputs.run_docker }}
@@ -102,7 +106,7 @@ jobs:
 
           $runClient = 'false'
           if (Test-Path -LiteralPath 'client/PrintWork.sln' -PathType Leaf) {
-            if ($forceAll -or (Test-AreaMatch '^(client/|installer/|scripts/tooling/verify\.ps1|scripts/tooling/test-mockup-parity\.ps1|scripts/tooling/ui-smoke\.ps1|\.github/workflows/ci\.yml)')) {
+            if ($forceAll -or (Test-AreaMatch '^(client/|installer/|scripts/tooling/verify\.ps1|scripts/tooling/test-mockup-parity\.ps1|scripts/tooling/garden-manifest\.json|scripts/tooling/ui-smoke\.ps1|\.github/workflows/ci\.yml)')) {
               $runClient = 'true'
             }
           }
@@ -113,7 +117,88 @@ jobs:
 
       - name: Verify repository conventions
         shell: pwsh
+        env:
+          PRINTWORK_GARDEN_DEFER_DIFF: "1"
         run: pwsh -NoProfile -File scripts/tooling/verify.ps1 -Scope Repo
+
+      - name: CI Garden contract sync gate
+        if: github.event_name == 'pull_request'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          IS_SAME_REPO_PR: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $prBodyFile = Join-Path $env:RUNNER_TEMP 'garden-pr-body.txt'
+          $prBody = ''
+          $prLabels = ''
+          if (-not [string]::IsNullOrWhiteSpace($env:PR_NUMBER)) {
+            $prJson = & gh pr view $env:PR_NUMBER --repo $env:GH_REPO --json body,labels
+            if ($LASTEXITCODE -eq 0 -and $null -ne $prJson) {
+              $prData = ($prJson -join "`n") | ConvertFrom-Json
+              $prBody = [string]$prData.body
+              $prLabels = (@($prData.labels | ForEach-Object { [string]$_.name }) -join ',')
+            }
+          }
+          [System.IO.File]::WriteAllText($prBodyFile, $prBody, [System.Text.UTF8Encoding]::new($false))
+
+          $resultPath = Join-Path $env:RUNNER_TEMP 'garden-sync-result.json'
+          $syncArgs = @(
+            '-NoProfile', '-File', 'scripts/tooling/test-garden-sync.ps1',
+            '-Root', '.',
+            '-BaseRef', $env:PR_BASE_SHA,
+            '-HeadRef', $env:PR_HEAD_SHA,
+            '-PrBodyFile', $prBodyFile,
+            '-OutputJsonPath', $resultPath
+          )
+          if (-not [string]::IsNullOrWhiteSpace($prLabels)) {
+            $syncArgs += @('-PrLabels', $prLabels)
+          }
+          & pwsh @syncArgs
+          $rc = $LASTEXITCODE
+          if ($rc -eq 0) { exit 0 }
+
+          if ($rc -eq 2 -and $env:IS_SAME_REPO_PR -eq 'true' -and (Test-Path -LiteralPath $resultPath)) {
+            $res = [System.IO.File]::ReadAllText($resultPath) | ConvertFrom-Json
+            & gh pr edit $env:PR_NUMBER --repo $env:GH_REPO --add-label 'hold'
+            if ($LASTEXITCODE -ne 0) {
+              Write-Warning "Could not add 'hold' label to PR #$($env:PR_NUMBER)."
+            }
+
+            $lines = New-Object System.Collections.Generic.List[string]
+            $lines.Add('<!-- printwork-garden-gate -->')
+            $lines.Add('### CI Garden: Owner approval required (`hold` applied)')
+            $lines.Add('')
+            $lines.Add('This PR requested an over-threshold exemption from the doc/test contract sync gate. Auto-merge is blocked via `hold`.')
+            $lines.Add('')
+            foreach ($hr in @($res.hold_requests)) {
+              $lines.Add("- Zone ``$($hr.zone)``: missing ``$($hr.missing -join ', ')`` (changed lines: ``$($hr.changed_lines)``, high_impact: ``$($hr.high_impact)``, add/delete: ``$($hr.add_or_delete)``)")
+              $lines.Add("  - Request reason: $($hr.request_reason)")
+              $lines.Add("  - Expected docs: ``$($hr.living_docs -join ', ')``")
+              $lines.Add("  - Expected tests: ``$($hr.required_tests -join ', ')``")
+            }
+            $lines.Add('')
+            $lines.Add('To proceed: either update the expected docs/tests, or owner adds label `garden-approved`, removes `hold`, and re-runs `PrintWork CI`.')
+            $commentFile = Join-Path $env:RUNNER_TEMP 'garden-gate-comment.md'
+            [System.IO.File]::WriteAllText($commentFile, ($lines -join "`n"), [System.Text.UTF8Encoding]::new($false))
+
+            $commentIds = & gh api "repos/$($env:GH_REPO)/issues/$($env:PR_NUMBER)/comments" --paginate --jq '.[] | select((.body // "") | contains("<!-- printwork-garden-gate -->")) | .id'
+            $existingId = $null
+            if ($LASTEXITCODE -eq 0) {
+              $firstId = @($commentIds | ForEach-Object { ([string]$_).Trim() } | Where-Object { $_ -match '^\d+$' }) | Select-Object -First 1
+              if (-not [string]::IsNullOrWhiteSpace($firstId)) { $existingId = $firstId }
+            }
+            if ($null -ne $existingId) {
+              & gh api -X PATCH "repos/$($env:GH_REPO)/issues/comments/$existingId" -F "body=@$commentFile" | Out-Null
+            } else {
+              & gh pr comment $env:PR_NUMBER --repo $env:GH_REPO --body-file $commentFile | Out-Null
+            }
+          }
+          exit 1
 
       - name: Scan repository and commits for secrets (gitleaks)
         shell: pwsh

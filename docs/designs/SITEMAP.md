@@ -12,10 +12,10 @@ Chỉ mục các tài liệu thiết kế đã duyệt (living specs) của Prin
 | [printwork-v1x-wave7-network-zone-and-columns.md](printwork-v1x-wave7-network-zone-and-columns.md) | approved | 2026-11-28 | Tác giả `advertruongthinh-code`. Slices 7A–7D gồm listener tunnel riêng, chỉ cho nhân viên in vào qua DS918+, lưu nguồn thao tác theo yêu cầu và ẩn/hiện cột DataGrid. |
 | [printwork-v1x-deployer-and-ad-role-mapping.md](printwork-v1x-deployer-and-ad-role-mapping.md) | approved | 2026-11-29 | Tác giả `advertruongthinh-code`. `PrintWork.Deployer` (Bootstrap/Upgrade, ký `deploy-manifest.json`, sao lưu có phiên bản, xóa 3 mức, khôi phục) và phân vai trò AD theo `objectSid` (`role-mapping.json`). Lát 0 đến 5; chủ dự án duyệt ngày 2026-11-29, các bản sửa sau rà soát lại giai đoạn 9 vẫn nằm trong phạm vi đã duyệt. |
 | [printwork-v1x-client-ui-overhaul.md](printwork-v1x-client-ui-overhaul.md) | approved | 2026-12-02 | Tác giả `advertruongthinh-code`. Giai đoạn 1 (Slices S1–S8): Hệ thống thiết kế Claude Code 1:1 pha Brand Cam & Navy (wordmark `PrintWork`, Float `0px` sát mép `Ctrl+B`, nút 3 chế độ, xác nhận tại chỗ), chọn kiểu Explorer + Marquee + `ColumnFilterPopup`, `Dropzone` xóa nhanh, Lịch giao tối giản + `Thống kê ngày`, Xưởng Kanban 4 cột liền khít + nhóm thu gọn + thẻ thích ứng, Danh mục Access, `expected_delivery_at` (12h AM/PM), vá `validate_reason` và hấp thụ `#25`. |
-
 | [printwork-v1x-catalog-and-order-statistics.md](printwork-v1x-catalog-and-order-statistics.md) | approved | 2026-12-05 | Phụ lục S7–S8: danh mục theo Máy in, thời điểm hoàn thành, thống kê và Excel, Lịch Tuần và QA chung (#35, #43, #44, #42, #36). |
 | [agent-model-routing.md](agent-model-routing.md) | approved | 2026-12-06 | Routing model/effort theo vai cho Claude, Gemini, Codex; hook chặn lệch bảng, Fable phải được duyệt. |
 | [agent-intake-tiers.md](agent-intake-tiers.md) | approved | 2026-12-07 | ADR #83: cửa tiếp nhận (làm rõ, khảo sát, báo mức) và mức Nhẹ/Vừa/Nặng theo hậu quả, máy chấm sàn theo tệp thật. |
+| [ci-garden-and-contract-sync.md](ci-garden-and-contract-sync.md) | approved | 2026-12-14 | #116: cơ chế CI Garden & Contract Sync deterministic qua `garden-manifest.json`, đồng bộ local/PR CI, chống lách auto-merge bằng `hold`/`garden-approved`, và Nightly Garden Audit gom 1 Issue duy nhất. |
 
 ## Quy ước
 
