@@ -139,5 +139,15 @@ namespace PrintWork.Deployer.Remote.Tests
             var options = new SshConnectionOptions("127.0.0.1", FreePort(), "sysadmin", "x") { ConnectTimeout = TimeSpan.FromSeconds(3) };
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Connector().ConnectAsync(options, cts.Token));
         }
+
+        [Fact]
+        public void Resolved_bcl_cryptography_assembly_meets_security_baseline()
+        {
+            string dllPath = Path.Combine(AppContext.BaseDirectory, "Microsoft.Bcl.Cryptography.dll");
+            Assert.True(File.Exists(dllPath), $"Expected '{dllPath}' to be deployed with PrintWork.Deployer.Remote.");
+            var info = System.Diagnostics.FileVersionInfo.GetVersionInfo(dllPath);
+            var version = new Version(info.FileMajorPart, info.FileMinorPart, info.FileBuildPart);
+            Assert.True(version >= new Version(10, 0, 16), $"Expected Microsoft.Bcl.Cryptography >= 10.0.16 (GHSA-jhxf-6qff-p2jg), got {version}.");
+        }
     }
 }
