@@ -1,0 +1,479 @@
+{
+  "schema_version": 1,
+  "defaults": {
+    "max_auto_exempt_lines": 30,
+    "allow_auto_exempt_file_add_delete": false,
+    "churn_commits_without_doc_update": 5,
+    "stale_doc_days": 45
+  },
+  "exemptions": {
+    "auto_reasons": [
+      "refactor-only",
+      "internal-bugfix",
+      "formatting-only"
+    ],
+    "approval_label": "garden-approved",
+    "hold_label": "hold"
+  },
+  "unmapped_code_roots": [
+    "server/src/",
+    "server/migrations/",
+    "crates/",
+    "client/src/",
+    "deploy/"
+  ],
+  "doc_integrity": {
+    "scan_files": [
+      "AGENTS.md",
+      "README.md"
+    ],
+    "scan_globs": [
+      "docs/*.md",
+      "docs/designs/*.md"
+    ],
+    "sitemap_path": "docs/designs/SITEMAP.md",
+    "designs_dir": "docs/designs",
+    "valid_sitemap_statuses": [
+      "approved",
+      "implemented",
+      "superseded"
+    ],
+    "root_entry_docs": [
+      "README.md",
+      "AGENTS.md",
+      "docs/designs/SITEMAP.md"
+    ]
+  },
+  "zones": [
+    {
+      "id": "server-orders-catalogs",
+      "code_globs": [
+        "server/src/domain.rs",
+        "server/src/routes/orders.rs",
+        "server/src/routes/catalogs.rs",
+        "server/src/db/orders.rs",
+        "server/src/db/catalogs.rs",
+        "server/src/events.rs",
+        "server/src/reports.rs",
+        "server/src/db/reports.rs"
+      ],
+      "living_docs": [
+        "docs/domain.md",
+        "docs/designs/printwork-v1-rebuild.md",
+        "docs/designs/printwork-v1x-catalog-and-order-statistics.md"
+      ],
+      "required_tests": [
+        "server/tests/integration_api.rs",
+        "server/src/**"
+      ],
+      "high_impact_globs": [
+        "server/src/routes/**",
+        "server/src/domain.rs",
+        "server/Cargo.toml"
+      ],
+      "ci_jobs": [
+        "server-linux",
+        "server-windows"
+      ]
+    },
+    {
+      "id": "server-auth-roles",
+      "code_globs": [
+        "server/src/auth.rs",
+        "server/src/role_mapping.rs",
+        "server/src/krb5_shim.c",
+        "server/src/db/sessions.rs",
+        "server/src/routes/mod.rs",
+        "server/src/routes/system.rs",
+        "server/src/config.rs",
+        "server/src/lib.rs",
+        "server/src/main.rs",
+        "server/src/error.rs"
+      ],
+      "living_docs": [
+        "docs/domain.md",
+        "docs/designs/printwork-v1x-deployer-and-ad-role-mapping.md",
+        "docs/designs/printwork-v1x-wave7-network-zone-and-columns.md"
+      ],
+      "required_tests": [
+        "server/tests/integration_api.rs",
+        "server/tests/fixtures/role_mapping_vectors.json",
+        "server/src/**"
+      ],
+      "high_impact_globs": [
+        "server/src/auth.rs",
+        "server/src/role_mapping.rs",
+        "server/src/krb5_shim.c",
+        "server/src/routes/mod.rs",
+        "server/Cargo.toml"
+      ],
+      "ci_jobs": [
+        "server-linux",
+        "server-windows"
+      ]
+    },
+    {
+      "id": "server-files-thumbs",
+      "code_globs": [
+        "server/src/files.rs",
+        "server/src/nas_probe.rs",
+        "server/src/thumbs.rs",
+        "server/src/db/dropzone.rs",
+        "server/src/db/audit.rs",
+        "crates/printwork-thumbs/**"
+      ],
+      "living_docs": [
+        "docs/domain.md",
+        "docs/designs/printwork-v1-rebuild.md",
+        "docs/designs/printwork-v1x-ux-overhaul.md"
+      ],
+      "required_tests": [
+        "server/tests/integration_api.rs",
+        "server/src/**",
+        "crates/printwork-thumbs/src/**"
+      ],
+      "high_impact_globs": [
+        "server/src/files.rs",
+        "crates/printwork-thumbs/Cargo.toml"
+      ],
+      "ci_jobs": [
+        "server-linux",
+        "server-windows"
+      ]
+    },
+    {
+      "id": "server-db-migrations",
+      "code_globs": [
+        "server/migrations/**",
+        "server/src/db/mod.rs"
+      ],
+      "living_docs": [
+        "docs/domain.md",
+        "docs/designs/printwork-v1-rebuild.md",
+        "docs/designs/printwork-v1x-catalog-and-order-statistics.md"
+      ],
+      "required_tests": [
+        "server/tests/integration_api.rs",
+        "server/src/db/**"
+      ],
+      "high_impact_globs": [
+        "server/migrations/**",
+        "server/src/db/mod.rs"
+      ],
+      "ci_jobs": [
+        "server-linux",
+        "server-windows"
+      ]
+    },
+    {
+      "id": "client-core-contracts",
+      "code_globs": [
+        "client/src/PrintWork.Core/**"
+      ],
+      "living_docs": [
+        "docs/domain.md",
+        "docs/designs/client-ux-upgrade.md",
+        "docs/designs/printwork-v1x-wave6-connectivity-ui.md",
+        "docs/designs/printwork-v1x-wave7-network-zone-and-columns.md"
+      ],
+      "required_tests": [
+        "client/tests/PrintWork.Core.Tests/**"
+      ],
+      "high_impact_globs": [
+        "client/src/PrintWork.Core/Contracts/**",
+        "client/src/PrintWork.Core/*.csproj"
+      ],
+      "ci_jobs": [
+        "client-windows"
+      ]
+    },
+    {
+      "id": "client-desktop-ui",
+      "code_globs": [
+        "client/src/PrintWork.Desktop/**"
+      ],
+      "living_docs": [
+        "docs/designs/printwork-v1x-client-ui-overhaul.md",
+        "docs/designs/printwork-v1x-ux-overhaul.md",
+        "docs/designs/printwork-v1x-wave6-connectivity-ui.md"
+      ],
+      "required_tests": [
+        "client/tests/PrintWork.Core.Tests/**",
+        "client/tests/PrintWork.InteractiveAudit/**",
+        "scripts/tooling/test-mockup-parity.ps1",
+        "scripts/tooling/garden-manifest.json"
+      ],
+      "high_impact_globs": [
+        "client/src/PrintWork.Desktop/Themes/**",
+        "client/src/PrintWork.Desktop/Views/**",
+        "client/src/PrintWork.Desktop/Controls/**",
+        "client/src/PrintWork.Desktop/*.csproj"
+      ],
+      "ci_jobs": [
+        "client-windows",
+        "repo-and-security"
+      ]
+    },
+    {
+      "id": "client-deployer",
+      "code_globs": [
+        "client/src/PrintWork.Deployer/**",
+        "client/src/PrintWork.Deployer.Core/**",
+        "client/src/PrintWork.Deployer.Remote/**"
+      ],
+      "living_docs": [
+        "docs/designs/printwork-v1x-deployer-and-ad-role-mapping.md",
+        "docs/domain.md"
+      ],
+      "required_tests": [
+        "client/tests/PrintWork.Deployer.Core.Tests/**",
+        "client/tests/PrintWork.Deployer.Remote.Tests/**",
+        "client/tests/PrintWork.Deployer.InteractiveAudit/**"
+      ],
+      "high_impact_globs": [
+        "client/src/PrintWork.Deployer.Core/Contracts/**",
+        "client/src/PrintWork.Deployer/Views/**",
+        "client/src/PrintWork.Deployer*/**/*.csproj"
+      ],
+      "ci_jobs": [
+        "client-windows"
+      ]
+    },
+    {
+      "id": "deploy-infra",
+      "code_globs": [
+        "deploy/**",
+        "installer/**"
+      ],
+      "living_docs": [
+        "docs/domain.md",
+        "docs/designs/printwork-v1-rebuild.md",
+        "docs/designs/printwork-v1x-deployer-and-ad-role-mapping.md",
+        "README.md"
+      ],
+      "required_tests": [
+        "scripts/tooling/test-compose-config.ps1",
+        "scripts/tooling/test-deploy-manifest.ps1"
+      ],
+      "high_impact_globs": [
+        "deploy/**",
+        "installer/**"
+      ],
+      "ci_jobs": [
+        "docker-smoke",
+        "repo-and-security"
+      ]
+    },
+    {
+      "id": "ci-tooling",
+      "code_globs": [
+        ".github/workflows/**",
+        ".agents/hooks/**",
+        ".githooks/**",
+        "scripts/tooling/**"
+      ],
+      "living_docs": [
+        "AGENTS.md",
+        "docs/hooks.md",
+        "docs/designs/ci-garden-and-contract-sync.md"
+      ],
+      "required_tests": [
+        "scripts/tooling/test-*.ps1",
+        "scripts/tooling/verify.ps1"
+      ],
+      "high_impact_globs": [
+        ".github/workflows/**",
+        ".agents/hooks/**",
+        ".githooks/**",
+        "scripts/tooling/verify.ps1",
+        "scripts/tooling/garden-manifest.json",
+        "scripts/tooling/test-garden-sync.ps1",
+        "scripts/tooling/test-mockup-parity.ps1",
+        "scripts/tooling/audit-garden.ps1"
+      ],
+      "ci_jobs": [
+        "repo-and-security"
+      ]
+    }
+  ],
+  "ui_baselines": [
+    {
+      "id": "desktop-light-brushes-frozen",
+      "file": "client/src/PrintWork.Desktop/Themes/Light.xaml",
+      "kind": "frozen_brushes",
+      "description": "Light.xaml must define frozen SolidColorBrush resources",
+      "spec_ref": "docs/designs/printwork-v1x-client-ui-overhaul.md"
+    },
+    {
+      "id": "desktop-light-tokens",
+      "file": "client/src/PrintWork.Desktop/Themes/Light.xaml",
+      "kind": "contains_all_literals",
+      "literals": [
+        "#F9F9F9",
+        "#FFFFFF",
+        "#1B365D",
+        "#C24E0E",
+        "#257DE0"
+      ],
+      "description": "Light.xaml must retain approved Claude Code + brand color tokens",
+      "spec_ref": "docs/designs/printwork-v1x-client-ui-overhaul.md"
+    },
+    {
+      "id": "desktop-dark-brushes-frozen",
+      "file": "client/src/PrintWork.Desktop/Themes/Dark.xaml",
+      "kind": "frozen_brushes",
+      "description": "Dark.xaml must define frozen SolidColorBrush resources",
+      "spec_ref": "docs/designs/printwork-v1x-client-ui-overhaul.md"
+    },
+    {
+      "id": "desktop-dark-tokens",
+      "file": "client/src/PrintWork.Desktop/Themes/Dark.xaml",
+      "kind": "contains_all_literals",
+      "literals": [
+        "#0B0B0B",
+        "#141414",
+        "#2D5A9E",
+        "#F0803C",
+        "#257DE0"
+      ],
+      "description": "Dark.xaml must retain approved dark theme + brand color tokens",
+      "spec_ref": "docs/designs/printwork-v1x-client-ui-overhaul.md"
+    },
+    {
+      "id": "desktop-base-styles-primary-button-navy",
+      "file": "client/src/PrintWork.Desktop/Themes/BaseStyles.xaml",
+      "kind": "contains",
+      "pattern": "BrandNavyBrush",
+      "description": "BaseStyles.xaml PrimaryButton must use BrandNavyBrush",
+      "spec_ref": "docs/designs/printwork-v1x-client-ui-overhaul.md"
+    },
+    {
+      "id": "desktop-base-styles-primary-button-ink",
+      "file": "client/src/PrintWork.Desktop/Themes/BaseStyles.xaml",
+      "kind": "contains",
+      "pattern": "BrandNavyInkBrush",
+      "description": "BaseStyles.xaml PrimaryButton must use BrandNavyInkBrush",
+      "spec_ref": "docs/designs/printwork-v1x-client-ui-overhaul.md"
+    },
+    {
+      "id": "desktop-base-styles-splitter-delay",
+      "file": "client/src/PrintWork.Desktop/Themes/BaseStyles.xaml",
+      "kind": "contains",
+      "pattern": "BeginTime=\"0:0:0\\.1\"",
+      "description": "BaseStyles.xaml GridSplitter must use 100ms hover delay",
+      "spec_ref": "docs/designs/printwork-v1x-wave6-connectivity-ui.md"
+    },
+    {
+      "id": "desktop-base-styles-splitter-brush",
+      "file": "client/src/PrintWork.Desktop/Themes/BaseStyles.xaml",
+      "kind": "contains",
+      "pattern": "SplitterActiveBrush",
+      "description": "BaseStyles.xaml GridSplitter must define SplitterActiveBrush",
+      "spec_ref": "docs/designs/printwork-v1x-wave6-connectivity-ui.md"
+    },
+    {
+      "id": "desktop-base-styles-splitter-blue",
+      "file": "client/src/PrintWork.Desktop/Themes/BaseStyles.xaml",
+      "kind": "contains",
+      "pattern": "#257DE0",
+      "description": "BaseStyles.xaml GridSplitter must use #257DE0",
+      "spec_ref": "docs/designs/printwork-v1x-wave6-connectivity-ui.md"
+    },
+    {
+      "id": "desktop-office-topbar-height",
+      "file": "client/src/PrintWork.Desktop/Views/OfficeShellWindow.xaml",
+      "kind": "contains",
+      "pattern": "Height=\"45\"",
+      "description": "OfficeShellWindow.xaml TopBar must be 45px",
+      "spec_ref": "docs/designs/printwork-v1x-client-ui-overhaul.md"
+    },
+    {
+      "id": "desktop-office-wordmark-primary",
+      "file": "client/src/PrintWork.Desktop/Views/OfficeShellWindow.xaml",
+      "kind": "contains",
+      "pattern": "WordmarkPrimaryBrush",
+      "description": "OfficeShellWindow.xaml missing WordmarkPrimaryBrush",
+      "spec_ref": "docs/designs/printwork-v1x-client-ui-overhaul.md"
+    },
+    {
+      "id": "desktop-office-wordmark-accent",
+      "file": "client/src/PrintWork.Desktop/Views/OfficeShellWindow.xaml",
+      "kind": "contains",
+      "pattern": "WordmarkAccentBrush",
+      "description": "OfficeShellWindow.xaml missing WordmarkAccentBrush",
+      "spec_ref": "docs/designs/printwork-v1x-client-ui-overhaul.md"
+    },
+    {
+      "id": "desktop-office-no-ide-activity-bar",
+      "file": "client/src/PrintWork.Desktop/Views/OfficeShellWindow.xaml",
+      "kind": "not_contains",
+      "pattern": "IdeActivityBarTabControl",
+      "description": "OfficeShellWindow.xaml must not reintroduce IdeActivityBarTabControl",
+      "spec_ref": "docs/designs/printwork-v1x-client-ui-overhaul.md"
+    },
+    {
+      "id": "desktop-orders-subbar-host",
+      "file": "client/src/PrintWork.Desktop/Views/Tabs/OrdersWorkspaceView.xaml",
+      "kind": "contains",
+      "pattern": "SubbarHost",
+      "description": "OrdersWorkspaceView.xaml missing SubbarHost",
+      "spec_ref": "docs/designs/printwork-v1x-client-ui-overhaul.md"
+    },
+    {
+      "id": "desktop-orders-subbar-height",
+      "file": "client/src/PrintWork.Desktop/Views/Tabs/OrdersWorkspaceView.xaml",
+      "kind": "contains",
+      "pattern": "Height=\"44\"",
+      "description": "OrdersWorkspaceView.xaml SubbarHost must be 44px",
+      "spec_ref": "docs/designs/printwork-v1x-client-ui-overhaul.md"
+    },
+    {
+      "id": "desktop-orders-no-kpi-cards",
+      "file": "client/src/PrintWork.Desktop/Views/Tabs/OrdersWorkspaceView.xaml",
+      "kind": "not_contains",
+      "pattern": "KpiCardBorder",
+      "description": "OrdersWorkspaceView.xaml must not render KPI cards",
+      "spec_ref": "docs/designs/printwork-v1x-client-ui-overhaul.md"
+    },
+    {
+      "id": "desktop-orders-no-alert-stripe",
+      "file": "client/src/PrintWork.Desktop/Views/Tabs/OrdersWorkspaceView.xaml",
+      "kind": "not_contains",
+      "pattern": "AlertOrderRowStyle",
+      "description": "OrdersWorkspaceView.xaml must not use AlertOrderRowStyle",
+      "spec_ref": "docs/designs/printwork-v1x-client-ui-overhaul.md"
+    },
+    {
+      "id": "desktop-orders-no-quick-add",
+      "file": "client/src/PrintWork.Desktop/Views/Tabs/OrdersWorkspaceView.xaml",
+      "kind": "not_contains",
+      "pattern": "QuickAddRowPresenter",
+      "description": "OrdersWorkspaceView.xaml must not reintroduce QuickAddRowPresenter",
+      "spec_ref": "docs/designs/printwork-v1x-client-ui-overhaul.md"
+    },
+    {
+      "id": "desktop-dropzone-flush-hairline",
+      "file": "client/src/PrintWork.Desktop/Controls/DropzoneExplorerView.xaml",
+      "kind": "not_contains",
+      "pattern": "NotionCardBorder",
+      "description": "DropzoneExplorerView.xaml must use flush hairline splits instead of NotionCardBorder",
+      "spec_ref": "docs/designs/printwork-v1x-client-ui-overhaul.md"
+    },
+    {
+      "id": "deployer-app-light-theme",
+      "file": "client/src/PrintWork.Deployer/App.xaml",
+      "kind": "contains",
+      "pattern": "Themes/Light\\.xaml",
+      "description": "PrintWork.Deployer/App.xaml must load Themes/Light.xaml",
+      "spec_ref": "docs/designs/printwork-v1x-deployer-and-ad-role-mapping.md"
+    },
+    {
+      "id": "deployer-app-deployer-styles",
+      "file": "client/src/PrintWork.Deployer/App.xaml",
+      "kind": "contains",
+      "pattern": "Themes/DeployerStyles\\.xaml",
+      "description": "PrintWork.Deployer/App.xaml must load Themes/DeployerStyles.xaml",
+      "spec_ref": "docs/designs/printwork-v1x-deployer-and-ad-role-mapping.md"
+    }
+  ]
+}
