@@ -23,3 +23,6 @@ RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --no
     && cargo install --locked cargo-audit \
     && mkdir -p /opt/cargo/registry /opt/cargo/git \
     && chmod -R a+rwX /opt/cargo /opt/rustup
+
+# Synology DSM mounts /var/run/docker.sock as root:root (GID 0, 660).
+RUN usermod -aG root runner
