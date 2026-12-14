@@ -89,7 +89,7 @@ work_profiles:
     scope: "Embedded Web UI Client v2 & Deployer v2 (WebView2, Chrome 109 Win7 --app=, HTML/CSS/Lucide, WCAG 2.2 AA, --qa)"
     tier: medium | spawn: "author + verifier (chụp UI smoke + đối chiếu PNG 1:1 mockup)"
     model: { claude: "sonnet (medium) | audit: opus (high)", codex: "gpt-6.2-sol (medium-high)", antigravity: "gemini-4-neon-high / gemini-4-hydrogen-high" }
-    skills: { standalone: [impeccable, frontend-ui-engineering, accessibility-engineering, browser-testing-with-devtools, "pstack:unslop"] }
+    skills: { primary: "impeccable (Operate: mockup HTML/CSS -> implement 1:1)", standalone: [accessibility-engineering, browser-testing-with-devtools, "pstack:unslop (UX copy)"] }
   deployer_infra_release:
     scope: "Deployer .NET 8, Docker DS923+/DS918+, Cloudflare Tunnel, auto-update .zip SHA-256+RSA (HTTP 426), VERSION"
     tier: heavy | spawn: "/swarm (author + verifier + security-auditor)"
