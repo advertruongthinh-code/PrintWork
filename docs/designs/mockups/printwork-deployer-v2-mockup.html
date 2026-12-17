@@ -1,0 +1,1578 @@
+<!DOCTYPE html>
+<html lang="vi" data-theme="light">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>PrintWork Deployer — UI/UX Mockup v2</title>
+<link rel="stylesheet" href="printwork-shared-ui.css" />
+<style>
+  .muted { color: var(--ink-muted); }
+
+  .app-shell {
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+    width: 100%;
+    min-width: 0;
+    overflow: hidden;
+    background: var(--bg-canvas);
+  }
+
+  .topbar {
+    height: 47px;
+    min-height: 47px;
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 12px;
+    background: var(--bg-topbar);
+    border-bottom: 1px solid var(--border-hairline);
+    gap: 12px;
+  }
+  .topbar-left { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1; }
+  .brand { padding-right: 12px; border-right: 1px solid var(--border-hairline); }
+  .brand-role {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--ink-muted);
+    background: var(--bg-input);
+    padding: 2px 7px;
+    border-radius: 4px;
+  }
+
+  .nav-tabs { display: flex; align-items: center; gap: 2px; overflow-x: auto; }
+  .nav-tab {
+    height: 32px; padding: 0 10px; border-radius: 8px; border: none; background: transparent; color: var(--ink-secondary);
+    font-family: inherit; font-size: 13.5px; font-weight: 435; display: flex; align-items: center; justify-content: flex-start;
+    gap: 8px; cursor: pointer; text-align: left; white-space: nowrap; overflow: hidden; flex-shrink: 0;
+    transition: background-color var(--dur-fast) ease, color var(--dur-fast) ease;
+  }
+  .nav-tab:hover { background: var(--fill-ghost-hover); color: var(--ink-primary); }
+  .nav-tab.active { background: var(--fill-sidebar-selected); color: var(--ink-primary); font-weight: 550; }
+  .nav-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--brand-orange);
+    display: none;
+  }
+  .nav-tab.has-pending .nav-dot { display: inline-block; }
+
+  .topbar-right { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+
+  .btn-sm { height: 26px; font-size: 12px; }
+  .btn-ghost { box-shadow: none; background: transparent; color: var(--ink-secondary); }
+  .btn-ghost:hover:not(:disabled) { color: var(--ink-primary); }
+  .search-box { width: 100%; }
+  .toolbar .search-box { height: 30px; }
+
+  /* 1:1 Form Inputs */
+  .field-label {
+    display: block;
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--ink-secondary);
+    margin-bottom: 4px;
+  }
+  .label-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    margin-bottom: 4px;
+  }
+  .label-row .field-label { margin-bottom: 0; }
+
+  .pw-input, .pw-select {
+    width: 100%;
+    height: 30px;
+    padding: 0 8px;
+    border-radius: 8px;
+    border: 1px solid var(--border-hairline);
+    background: var(--bg-input);
+    color: var(--ink-primary);
+    font-size: 12.5px;
+    outline: none;
+  }
+  .pw-input:focus, .pw-select:focus { border-color: var(--focus-blue); background: var(--bg-canvas); }
+  .pw-input.has-error { border-color: var(--danger); }
+  .field-error { margin-top: 4px; font-size: 11.5px; color: var(--danger); }
+  .field-hint { margin-top: 4px; font-size: 11.5px; color: var(--ink-muted); }
+
+  /* Workspace Split Architecture */
+  .workspace { flex: 1; min-height: 0; display: flex; width: 100%; overflow: hidden; }
+  .view { display: none; width: 100%; height: 100%; min-height: 0; }
+  .view.active { display: flex; flex-direction: row; }
+
+  .main-pane {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    background: var(--bg-canvas);
+    overflow: hidden;
+  }
+
+  .left-sidebar {
+    width: 270px;
+    flex-shrink: 0;
+    border-right: 1px solid var(--border-hairline);
+    background: var(--bg-sidebar);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  .right-inspector {
+    width: 280px;
+    flex-shrink: 0;
+    border-left: 1px solid var(--border-hairline);
+    background: var(--bg-sidebar);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  .toolbar, .pane-head {
+    flex-shrink: 0; display: flex; align-items: center; justify-content: space-between; gap: 8px; white-space: nowrap;
+  }
+  .toolbar { min-height: 46px; padding: 8px; background: var(--bg-canvas); }
+  .pane-head { min-height: 47px; padding: 0 10px 0 12px; box-shadow: inset 0 -1px 0 var(--border-line); }
+  .pane-head { background: var(--bg-sidebar); font-size: 12.5px; font-weight: 600; }
+  .toolbar-group { display: flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; }
+  .toolbar-title { font-size: 13.5px; font-weight: 650; color: var(--ink-primary); white-space: nowrap; }
+  .toolbar-meta { font-size: 12px; color: var(--ink-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  .scroll-body { flex: 1; min-height: 0; overflow-y: auto; }
+  .pad-12 { padding: 12px; }
+  .pad-14 { padding: 14px; }
+  .stack-sm > * + * { margin-top: 8px; }
+  .stack-md > * + * { margin-top: 12px; }
+
+  /* 1:1 Client Section Dividers & Stat Boxes */
+  .rp-section {
+    padding: 12px;
+    border-bottom: 1px solid var(--border-hairline);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .rp-section:last-child { border-bottom: none; }
+  .sum-section-title { font-size: 11.5px; font-weight: 600; color: var(--ink-muted); }
+
+  .stats-strip {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 8px;
+    padding: 12px;
+    border-bottom: 1px solid var(--border-hairline);
+    background: var(--bg-sidebar);
+  }
+  .sum-stat-box {
+    padding: 9px 11px;
+    border-radius: 6px;
+    background: var(--bg-canvas);
+    border: 1px solid var(--border-hairline);
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .sum-stat-label { font-size: 11px; color: var(--ink-muted); font-weight: 500; }
+  .sum-stat-val { font-size: 16px; font-weight: 650; color: var(--ink-primary); }
+
+  .kv-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 12.5px;
+    min-width: 0;
+  }
+  .kv-row > :last-child {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .pw-table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 13px; }
+  .pw-table thead th {
+    position: sticky; top: 0; z-index: 4; height: 47px; padding: 0 8px 0 12px;
+    background: var(--bg-canvas); box-shadow: inset 0 -1px 0 0 var(--border-line);
+    border-right: 1px solid var(--gh-cell-line);
+    color: var(--ink-secondary); font-size: 12.5px; font-weight: 600; text-align: left; white-space: nowrap;
+  }
+  .pw-table thead th:last-child { border-right: none; }
+  .pw-table tbody tr { height: 37px; background: var(--bg-canvas); cursor: default; }
+  .pw-table tbody tr:hover { background: var(--bg-subtle); }
+  .pw-table tbody tr.selected { background: var(--sel-bg); }
+  .pw-table tbody td {
+    height: 37px; padding: 0 12px; border-bottom: 1px solid var(--gh-cell-line); border-right: 1px solid var(--gh-cell-line);
+    vertical-align: middle;
+  }
+  .pw-table tbody td:last-child { border-right: none; }
+
+  /* 1:1 Sidebar Filter / Category Rows */
+  .filter-list { display: flex; flex-direction: column; gap: 2px; padding: 8px; }
+  .filter-row {
+    min-height: 32px;
+    padding: 5px 8px;
+    border-radius: 6px;
+    border: none;
+    background: transparent;
+    color: var(--ink-primary);
+    font-family: inherit;
+    font-size: 12.5px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    cursor: pointer;
+    width: 100%;
+    text-align: left;
+    gap: 8px;
+  }
+  .filter-row:hover { background: var(--bg-hover); }
+  .filter-row.active { background: var(--sel-bg); color: var(--focus-blue); font-weight: 600; }
+
+  /* AD Catalog List Items (matching Dropzone .dz-item DNA) */
+  .dz-item {
+    padding: 9px 12px;
+    border-bottom: 1px solid var(--border-hairline);
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+  .dz-item:hover { background: var(--bg-hover); }
+
+  /* Alert Strip (1:1 Inline Bar) */
+  .inline-bar {
+    padding: 8px 12px;
+    border-bottom: 1px solid var(--border-hairline);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    font-size: 12px;
+  }
+  .inline-bar-warn { background: var(--st-sync-bg); color: var(--st-sync-ink); }
+  .inline-bar-ok { background: var(--st-done-bg); color: var(--st-done-ink); }
+  .inline-bar-ready { background: var(--st-ready-bg); color: var(--st-ready-ink); }
+
+  /* Accordion */
+  details.acc {
+    border: 1px solid var(--border-hairline);
+    border-radius: 6px;
+    background: var(--bg-canvas);
+    overflow: hidden;
+  }
+  details.acc summary {
+    padding: 7px 10px;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--ink-secondary);
+    cursor: pointer;
+    list-style: none;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  details.acc summary::-webkit-details-marker { display: none; }
+  details.acc summary:hover { background: var(--bg-hover); }
+  details.acc .acc-body {
+    padding: 7px 10px;
+    border-top: 1px solid var(--border-hairline);
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+
+  /* Deploy 6-Phase List & Log */
+  .phase-item {
+    padding: 7px 10px;
+    border-radius: 6px;
+    border: 1px solid var(--border-hairline);
+    background: var(--bg-canvas);
+    font-size: 12px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .phase-item.running { border-color: var(--focus-blue); background: var(--sel-bg); }
+  .phase-item.done { border-color: var(--success); background: var(--success-bg); color: var(--st-done-ink); }
+
+  .log-console {
+    flex: 1;
+    min-height: 170px;
+    background: var(--bg-canvas);
+    border: 1px solid var(--border-hairline);
+    border-radius: 6px;
+    padding: 9px 10px;
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    line-height: 1.5;
+    color: var(--ink-secondary);
+    overflow-y: auto;
+    white-space: pre-wrap;
+    user-select: text;
+  }
+
+  .statusbar {
+    min-height: 47px;
+    flex-shrink: 0;
+    background: var(--bg-sidebar);
+    border-top: 1px solid var(--border-line);
+    padding: 8px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 11.5px;
+    color: var(--ink-secondary);
+  }
+  .status-left { display: flex; align-items: center; gap: 10px; }
+  .status-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--st-done-ink); }
+
+  /* Modals */
+  .modal-backdrop {
+    padding: 0; border: 0; background: transparent; color: inherit;
+    max-width: calc(100vw - 40px); max-height: calc(100vh - 40px);
+    border-radius: 14px; overflow: visible;
+  }
+  .modal-backdrop::backdrop { background: rgba(0, 0, 0, 0.45); }
+
+  .dialog-shell {
+    background: var(--bg-popover);
+    border: 1px solid var(--border-line);
+    border-radius: 14px;
+    box-shadow: var(--shadow-popover);
+    max-width: 100%; max-height: calc(100vh - 40px); overflow: auto;
+  }
+  .dialog-head {
+    min-height: 47px;
+    padding: 0 14px;
+    background: var(--bg-topbar);
+    border-bottom: 1px solid var(--border-hairline);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 13px;
+    font-weight: 600;
+  }
+
+  .exp-body { display: grid; grid-template-columns: 180px 1fr; height: 245px; }
+  .exp-nav { border-right: 1px solid var(--border-hairline); background: var(--bg-sidebar); padding: 6px; display: flex; flex-direction: column; gap: 2px; }
+  .exp-row {
+    display: grid;
+    grid-template-columns: 1fr 110px 80px;
+    gap: 8px;
+    padding: 7px 12px;
+    border-bottom: 1px solid var(--border-hairline);
+    cursor: pointer;
+    font-size: 12.5px;
+  }
+  .exp-row:hover { background: var(--bg-subtle); }
+  .exp-row.selected { background: var(--sel-bg); }
+  .exp-row.disabled { opacity: 0.45; cursor: default; }
+
+  .pw-wrap { position: relative; display: flex; align-items: center; }
+  .pw-wrap .pw-input { padding-right: 54px; }
+  .pw-toggle {
+    position: absolute;
+    right: 4px;
+    height: 22px;
+    padding: 0 7px;
+    border: none;
+    border-radius: 4px;
+    background: var(--bg-subtle);
+    color: var(--ink-secondary);
+    font-size: 11px;
+    cursor: pointer;
+  }
+</style>
+</head>
+<body>
+<div class="app-shell">
+
+  <header class="topbar">
+    <div class="topbar-left">
+      <div class="brand">
+        <span class="brand-wordmark"><span class="bw-print">Print</span><span class="bw-work">Work</span></span>
+        <span class="brand-role">Deployer</span>
+      </div>
+      <nav class="nav-tabs" id="mainNav" aria-label="Điều hướng Deployer">
+        <button class="nav-tab active" aria-current="page" data-view="dashboard">Tổng quan</button>
+        <button class="nav-tab" data-view="release">Phiên bản &amp; Triển khai <span class="nav-dot"></span></button>
+        <button class="nav-tab" data-view="roles">Phân quyền AD <span class="nav-dot"></span></button>
+        <button class="nav-tab" data-view="settings">Cấu hình nâng cao <span class="nav-dot"></span></button>
+        <button class="nav-tab" data-view="backup">Dữ liệu &amp; Sao lưu</button>
+      </nav>
+    </div>
+
+    <div class="topbar-right">
+      <button class="btn" id="btnSwitchNas" type="button">Đổi NAS</button>
+      <div class="seg-group" role="group" aria-label="Chủ đề">
+        <button class="seg-btn icon-only active" data-theme-set="light" aria-pressed="true" title="Sáng" aria-label="Giao diện sáng">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+        </button>
+        <button class="seg-btn icon-only" data-theme-set="dark" aria-pressed="false" title="Tối" aria-label="Giao diện tối">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+        </button>
+        <button class="seg-btn icon-only" data-theme-set="auto" aria-pressed="false" title="Tự động" aria-label="Theo hệ thống">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/></svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Workspace -->
+  <main class="workspace">
+
+    <!-- VIEW 1: DASHBOARD -->
+    <section class="view active" id="view-dashboard">
+      <div class="main-pane">
+        <div class="toolbar">
+          <div class="toolbar-group">
+            <span class="toolbar-title">Tổng quan máy chủ DS923+</span>
+            <span class="toolbar-meta">ADVER-TT.LOCAL · Docker Stack</span>
+          </div>
+          <div class="toolbar-group">
+            <button class="btn" id="btnRefreshHealth" type="button">Kiểm tra sức khỏe</button>
+            <button class="btn btn-primary" data-jump="release" type="button">Nâng cấp / Triển khai</button>
+          </div>
+        </div>
+
+        <div class="inline-bar inline-bar-warn" id="pendingBanner" style="display:none;">
+          <span><strong>Có thay đổi chờ triển khai:</strong> <span id="pendingSummaryText"></span></span>
+          <button class="btn btn-primary btn-sm" data-jump="release" type="button">Xem &amp; Triển khai</button>
+        </div>
+
+        <div class="scroll-body">
+          <!-- KPI Strip on Sidebar Surface -->
+          <div class="stats-strip">
+            <div class="sum-stat-box">
+              <span class="sum-stat-label">PrintWork Server</span>
+              <span class="sum-stat-val num" id="kpiVersion">v0.8.0-rc.2</span>
+              <div><span class="badge badge-done"><span class="badge-dot"></span>/api/health · Khỏe</span></div>
+            </div>
+            <div class="sum-stat-box">
+              <span class="sum-stat-label">Docker Containers</span>
+              <span class="sum-stat-val num">3 / 3 chạy</span>
+              <span class="muted" style="font-size:11.5px;">server · thumbs · cloudflared</span>
+            </div>
+            <div class="sum-stat-box">
+              <span class="sum-stat-label">Phân quyền AD (SID)</span>
+              <span class="sum-stat-val num" id="kpiRoleCount">4 ánh xạ</span>
+              <div><span class="badge badge-ready"><span class="badge-dot"></span>7 tài khoản hoạt động</span></div>
+            </div>
+            <div class="sum-stat-box">
+              <span class="sum-stat-label">Cloudflare Tunnel</span>
+              <span class="sum-stat-val">Đang chạy</span>
+              <span class="mono muted" style="font-size:11.5px;">pw.truongthinhads.vn</span>
+            </div>
+          </div>
+
+          <!-- Edge-to-Edge PrintWork Container Table -->
+          <div style="padding:8px 12px; border-bottom:1px solid var(--border-hairline); background:var(--bg-sidebar); display:flex; justify-content:space-between; align-items:center;">
+            <strong style="font-size:12.5px;">Trạng thái Container trên DS923+</strong>
+            <span class="mono muted" style="font-size:11.5px;">/volume1/Setup/PrintWork/docker-compose.yml</span>
+          </div>
+          <table class="pw-table">
+            <thead>
+              <tr>
+                <th>Container</th>
+                <th>Image đang chạy</th>
+                <th>Cổng / Hồ sơ</th>
+                <th style="width:140px;">Trạng thái</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td class="mono" style="font-weight:600;">printwork-server</td>
+                <td class="mono">printwork-server:0.8.0-rc.2</td>
+                <td class="mono muted">127.0.0.1:8080 · 100.100.99.123:8080</td>
+                <td><span class="badge badge-done"><span class="badge-dot"></span>Khỏe</span></td>
+              </tr>
+              <tr>
+                <td class="mono" style="font-weight:600;">printwork-thumbs</td>
+                <td class="mono">printwork-thumbs:0.8.0-rc.2</td>
+                <td class="mono muted">thumbs_ipc socket</td>
+                <td><span class="badge badge-done"><span class="badge-dot"></span>Đang chạy</span></td>
+              </tr>
+              <tr>
+                <td class="mono" style="font-weight:600;">printwork-cloudflared</td>
+                <td class="mono">cloudflare/cloudflared:2026.2.0</td>
+                <td class="mono muted">profile: tunnel (pw.truongthinhads.vn)</td>
+                <td><span class="badge badge-done"><span class="badge-dot"></span>Đang chạy</span></td>
+              </tr>
+            </tbody>
+          </table>
+
+          <!-- Recent Operational Events Table (fills main canvas with real signal) -->
+          <div style="padding:8px 12px; border-top:1px solid var(--border-hairline); border-bottom:1px solid var(--border-hairline); background:var(--bg-sidebar); display:flex; justify-content:space-between; align-items:center; margin-top:10px;">
+            <strong style="font-size:12.5px;">Nhật ký sự kiện &amp; triển khai gần đây</strong>
+            <span class="muted" style="font-size:11.5px;">DS923+ Audit Trail</span>
+          </div>
+          <table class="pw-table">
+            <thead>
+              <tr>
+                <th style="width:140px;">Thời gian</th>
+                <th>Sự kiện hệ thống</th>
+                <th>Tuyến / Nguồn</th>
+                <th style="width:140px;">Kết quả</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td class="num muted">07/12 05:02:53</td>
+                <td>Cắt chuyển Stack DS923+ sang <span class="mono">v0.8.0-rc.2</span></td>
+                <td class="mono muted">SSH · Tailscale</td>
+                <td><span class="badge badge-done"><span class="badge-dot"></span>Thành công</span></td>
+              </tr>
+              <tr>
+                <td class="num muted">07/12 04:01:12</td>
+                <td>Tạo bản sao lưu thủ công <span class="mono">printwork-20261207.db</span> (196 KB)</td>
+                <td class="mono muted">DSM Task #9</td>
+                <td><span class="badge badge-done"><span class="badge-dot"></span>quick_check: ok</span></td>
+              </tr>
+              <tr>
+                <td class="num muted">07/12 02:00:01</td>
+                <td>Sao lưu SQLite tự động hằng ngày</td>
+                <td class="mono muted">DSM Task #9</td>
+                <td><span class="badge badge-done"><span class="badge-dot"></span>Hoàn tất</span></td>
+              </tr>
+              <tr>
+                <td class="num muted">06/12 22:58:10</td>
+                <td>Xác minh dấu vân tay SSH <span class="mono">known_hosts</span> DS923+</td>
+                <td class="mono muted">100.100.99.123:2244</td>
+                <td><span class="badge badge-ready"><span class="badge-dot"></span>Tin cậy</span></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Right Inspector Pane (matching Client Detail Pane DNA) -->
+      <aside class="right-inspector">
+        <div class="pane-head">
+          <span>Chi tiết DS923+</span>
+          <span class="badge badge-done"><span class="badge-dot"></span>Trực tuyến</span>
+        </div>
+        <div class="scroll-body">
+          <div class="rp-section">
+            <span class="sum-section-title">Tuyến quản trị hiện tại</span>
+            <div><span class="badge badge-ready" id="dashRouteBadge"><span class="badge-dot"></span>Tailscale · 100.100.99.123</span></div>
+            <span class="muted" style="font-size:12px;">Ngang hàng LAN văn phòng; cho phép triển khai trực tiếp không cảnh báo chặn.</span>
+          </div>
+          <div class="rp-section">
+            <span class="sum-section-title">Thông tin miền &amp; Lưu trữ</span>
+            <div class="kv-row"><span class="muted">Máy chủ NAS</span><strong class="mono">NAS</strong></div>
+            <div class="kv-row"><span class="muted">Miền AD</span><strong class="mono">ADVER-TT.LOCAL</strong></div>
+            <div class="kv-row"><span class="muted">Dropzone</span><span class="mono">/volume1/XuatFile</span></div>
+            <div class="kv-row"><span class="muted">Sản xuất</span><span class="mono">/volume1/SanXuat</span></div>
+            <div class="kv-row"><span class="muted">Cơ sở dữ liệu</span><span class="mono">printwork.db (196 KB)</span></div>
+          </div>
+          <div class="rp-section">
+            <span class="sum-section-title">Xác thực &amp; Sao lưu</span>
+            <div class="kv-row"><span class="muted">Kiểm tra lúc</span><span class="num" id="healthCheckedAt">05:38:12</span></div>
+            <div class="kv-row"><span class="muted">known_hosts</span><span class="badge badge-done"><span class="badge-dot"></span>Khớp DS923+</span></div>
+            <div class="kv-row"><span class="muted">DSM Backup #9</span><span class="badge badge-done"><span class="badge-dot"></span>02:00 hằng ngày</span></div>
+          </div>
+        </div>
+      </aside>
+    </section>
+
+    <!-- VIEW 2: RELEASE & DEPLOY -->
+    <section class="view" id="view-release">
+      <div class="main-pane">
+        <div class="toolbar">
+          <div class="toolbar-group">
+            <span class="toolbar-title">Gói phát hành &amp; Xác minh</span>
+            <span class="badge badge-ready"><span class="badge-dot"></span>Đang chạy: v0.8.0-rc.2</span>
+          </div>
+          <div class="toolbar-group">
+            <div class="seg-group">
+              <button class="seg-btn" id="srcGithubBtn" type="button">GitHub Releases</button>
+              <button class="seg-btn active" id="srcOfflineBtn" type="button">Tệp .zip / Thư mục</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="scroll-body">
+          <div class="rp-section">
+            <div id="offlinePickerBox" class="stack-sm">
+              <div class="label-row">
+                <label class="field-label" for="pkgPathInput">Tệp gói phát hành (.zip) hoặc thư mục tải về</label>
+                <span class="badge badge-draft">Lọc Explorer: *.zip</span>
+              </div>
+              <div style="display:flex; gap:6px;">
+                <input class="pw-input mono" id="pkgPathInput" readonly value="C:\PrintWork-Releases\0.8.0-rc.2\client-artifact\PrintWork-Portable-0.8.0-rc.2-x64.zip" />
+                <button class="btn" id="btnOpenExplorer" type="button">Chọn tệp .zip...</button>
+              </div>
+            </div>
+
+            <div id="githubPickerBox" style="display:none;">
+              <div style="display:flex; align-items:center; gap:10px;">
+                <div style="flex:1;">
+                  <label class="field-label" for="ghVerSelect">Phiên bản từ GitHub Releases</label>
+                  <select class="pw-select" id="ghVerSelect">
+                    <option value="0.8.0-rc.3">v0.8.0-rc.3 (Mới nhất · Prerelease · Đã ký RSA-SHA256)</option>
+                    <option value="0.8.0-rc.2">v0.8.0-rc.2 (Đang chạy trên DS923+)</option>
+                    <option value="0.8.0-rc.1">v0.8.0-rc.1 (Bản cũ hơn)</option>
+                  </select>
+                </div>
+                <label style="display:inline-flex; align-items:center; gap:6px; margin-top:18px;">
+                  <input type="checkbox" checked /> Hiện bản thử nghiệm
+                </label>
+              </div>
+            </div>
+          </div>
+
+          <div class="inline-bar inline-bar-ok">
+            <span id="pkgSummaryTitle"><strong>Sẵn sàng:</strong> v0.8.0-rc.2 · Chế độ nâng cấp an toàn, giữ nguyên printwork.db</span>
+            <span class="badge badge-done"><span class="badge-dot"></span>Hợp lệ</span>
+          </div>
+
+          <div style="display:grid; grid-template-columns:1fr 1fr; border-bottom:1px solid var(--border-hairline);">
+            <div class="rp-section" style="border-bottom:none; border-right:1px solid var(--border-hairline);">
+              <span class="sum-section-title">Đích triển khai</span>
+              <div class="kv-row"><span class="muted">NAS &amp; Tuyến</span><strong id="revTarget">NAS · Tailscale</strong></div>
+              <div class="kv-row"><span class="muted">SSH</span><span class="mono" id="revHost">100.100.99.123:2244</span></div>
+              <div class="kv-row"><span class="muted">Phiên bản</span><strong id="revVerDiff">0.8.0-rc.2 -> 0.8.0-rc.2</strong></div>
+            </div>
+            <div class="rp-section" style="border-bottom:none;">
+              <span class="sum-section-title">Cấu hình áp dụng kèm</span>
+              <div class="kv-row"><span class="muted">Ánh xạ AD</span><strong id="revRoles">4 ánh xạ hợp lệ</strong></div>
+              <div class="kv-row"><span class="muted">Tài khoản thử</span><span class="mono">TruongThinh</span></div>
+              <div class="kv-row"><span class="muted">Cấu hình nâng cao</span><strong id="revSettings">Giữ nguyên giá trị NAS</strong></div>
+            </div>
+          </div>
+
+          <div style="padding:8px 12px; border-bottom:1px solid var(--border-hairline); background:var(--bg-sidebar); display:flex; justify-content:space-between; align-items:center;">
+            <strong style="font-size:12.5px;">Thành phần trong gói đã xác minh (deploy-manifest.json)</strong>
+            <span class="badge badge-done"><span class="badge-dot"></span>RSA-SHA256 hợp lệ</span>
+          </div>
+          <table class="pw-table">
+            <thead>
+              <tr>
+                <th>Tệp thành phần</th>
+                <th>Loại</th>
+                <th>Dung lượng</th>
+                <th>SHA-256</th>
+                <th>Trạng thái</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td class="mono" style="font-weight:600;">printwork-server-0.8.0-rc.2.tar.gz</td>
+                <td>Server Docker</td>
+                <td class="num">68.5 MB</td>
+                <td class="mono muted">f8933c10...a9d9</td>
+                <td><span class="badge badge-done"><span class="badge-dot"></span>Hợp lệ</span></td>
+              </tr>
+              <tr>
+                <td class="mono" style="font-weight:600;">printwork-thumbs-0.8.0-rc.2.tar.gz</td>
+                <td>Thumbs Docker</td>
+                <td class="num">84.6 MB</td>
+                <td class="mono muted">50421465...357f</td>
+                <td><span class="badge badge-done"><span class="badge-dot"></span>Hợp lệ</span></td>
+              </tr>
+              <tr>
+                <td class="mono" style="font-weight:600;">PrintWork-Portable-0.8.0-rc.2-x64.zip</td>
+                <td>Client Portable</td>
+                <td class="num">3.5 MB</td>
+                <td class="mono muted">0c9082a0...c75c</td>
+                <td><span class="badge badge-done"><span class="badge-dot"></span>Hợp lệ</span></td>
+              </tr>
+              <tr>
+                <td class="mono" style="font-weight:600;">PrintWork-Deployer-0.8.0-rc.2-x64.zip</td>
+                <td>Deployer Tool</td>
+                <td class="num">4.3 MB</td>
+                <td class="mono muted">7a91b42d...8e12</td>
+                <td><span class="badge badge-done"><span class="badge-dot"></span>Hợp lệ</span></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Right Pinned Deploy Console -->
+      <aside class="right-inspector" style="width:340px;">
+        <div class="pane-head">
+          <span>Thực thi (6 pha)</span>
+          <div class="toolbar-group">
+            <button class="btn btn-sm" id="btnRollback" type="button">Quay về bản trước</button>
+            <button class="btn btn-primary btn-sm" id="btnStartDeploy" type="button">Triển khai ngay</button>
+          </div>
+        </div>
+        <div class="scroll-body pad-12" style="display:flex; flex-direction:column; gap:10px;">
+          <div class="stack-sm" id="phaseStrip">
+            <div class="phase-item" data-phase="1"><span><strong>P1.</strong> Kết nối SSH &amp; khóa máy chủ</span><span class="muted">Chờ</span></div>
+            <div class="phase-item" data-phase="2"><span><strong>P2.</strong> Xác minh chữ ký gói .zip</span><span class="muted">Chờ</span></div>
+            <div class="phase-item" data-phase="3"><span><strong>P3.</strong> Sao lưu printwork.db</span><span class="muted">Chờ</span></div>
+            <div class="phase-item" data-phase="4"><span><strong>P4.</strong> Nạp image Docker &amp; /updates</span><span class="muted">Chờ</span></div>
+            <div class="phase-item" data-phase="5"><span><strong>P5.</strong> Ghi .env &amp; role-mapping.json</span><span class="muted">Chờ</span></div>
+            <div class="phase-item" data-phase="6"><span><strong>P6.</strong> Khởi động &amp; /api/health</span><span class="muted">Chờ</span></div>
+          </div>
+          <div class="log-console" id="deployLog">Sẵn sàng triển khai. Bấm "Triển khai ngay" để xem tiến trình 6 pha theo thời gian thực.</div>
+        </div>
+      </aside>
+    </section>
+
+    <!-- VIEW 3: AD ROLE MAPPING (3-Pane Edge-to-Edge Client DNA) -->
+    <section class="view" id="view-roles">
+      <aside class="left-sidebar">
+        <div class="pane-head">
+          <span>Danh mục AD (12)</span>
+          <button class="btn btn-ghost btn-sm" id="btnReloadAd" type="button">Làm mới</button>
+        </div>
+        <div style="padding:8px; border-bottom:1px solid var(--border-hairline); background:var(--bg-canvas);">
+          <div class="search-box">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="muted"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+            <input id="adFilterInput" placeholder="Lọc nhanh (ope, ThietKe, KeToan...)" />
+          </div>
+        </div>
+        <div class="scroll-body" id="adCatalogList"></div>
+      </aside>
+
+      <div class="main-pane">
+        <div class="toolbar">
+          <div class="toolbar-group">
+            <span class="toolbar-title">Ánh xạ vai trò hiệu lực (<span id="tblRoleCount">4</span>)</span>
+            <span class="toolbar-meta">Sửa trực tiếp trên từng dòng</span>
+          </div>
+          <div class="toolbar-group">
+            <button class="btn" type="button">Điền từ NAS hiện tại</button>
+            <button class="btn btn-primary" data-jump="release" type="button">Sang Triển khai</button>
+          </div>
+        </div>
+
+        <div class="scroll-body">
+          <table class="pw-table">
+            <thead>
+              <tr>
+                <th>Đối tượng &amp; SID</th>
+                <th style="width:170px;">Vai trò PrintWork</th>
+                <th>Thành viên nhận quyền</th>
+                <th style="width:54px; text-align:right;"></th>
+              </tr>
+            </thead>
+            <tbody id="mappingTableBody"></tbody>
+          </table>
+        </div>
+
+        <!-- Bottom Diagnostics Bar on Sidebar Surface -->
+        <div style="border-top:1px solid var(--border-hairline); background:var(--bg-sidebar); padding:10px 12px;" class="stack-sm">
+          <div style="display:grid; grid-template-columns:230px 1fr; gap:10px; align-items:center;">
+            <div>
+              <label class="field-label" for="designerGroupSelect">Nhóm thiết kế (tùy chọn)</label>
+              <select class="pw-select" id="designerGroupSelect">
+                <option value="Designers">Designers (3 thành viên)</option>
+                <option value="Accountants">Accountants (2 thành viên)</option>
+                <option value="none">Không chỉ định</option>
+              </select>
+            </div>
+            <div class="muted" style="font-size:12px; padding-top:14px;">
+              Nhóm thiết kế chỉ nộp file vào SMB Dropzone, được tính là hợp lệ và không làm nhiễu cảnh báo thiếu quyền.
+            </div>
+          </div>
+
+          <div class="inline-bar inline-bar-warn" style="border:1px solid var(--border-hairline); border-radius:6px;">
+            <span><strong>Cần chú ý (1):</strong> Chưa kiểm tra quyền đọc/ghi SMB và ACL của xưởng trên <strong>DS918+</strong>.</span>
+            <button class="btn btn-sm" id="btnFocusTestLogin" type="button">Kiểm tra ngay</button>
+          </div>
+
+          <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+            <details class="acc">
+              <summary><span>Nhóm thiết kế — Chỉ nộp Dropzone (3)</span><span class="badge badge-done"><span class="badge-dot"></span>Hợp lệ</span></summary>
+              <div class="acc-body">
+                <span class="badge badge-draft">ThietKe01</span>
+                <span class="badge badge-draft">ThietKe02</span>
+                <span class="badge badge-draft">ThietKe03</span>
+              </div>
+            </details>
+            <details class="acc">
+              <summary><span>Tài khoản hệ thống đã ẩn bớt (5)</span><span class="muted">Mở xem</span></summary>
+              <div class="acc-body">
+                <span class="badge badge-draft">krbtgt</span>
+                <span class="badge badge-draft">krbtgt_49442</span>
+                <span class="badge badge-draft">Guest</span>
+                <span class="badge badge-draft">dns-NAS</span>
+                <span class="badge badge-draft">dns-NAS-WS</span>
+              </div>
+            </details>
+          </div>
+        </div>
+      </div>
+
+      <aside class="right-inspector" style="width:295px;">
+        <div class="pane-head">
+          <span>Kiểm tra đăng nhập thử</span>
+          <span class="badge badge-done"><span class="badge-dot"></span>Không xung đột</span>
+        </div>
+        <div class="scroll-body pad-12 stack-md">
+          <span class="muted" style="font-size:12px; display:block;">Mô phỏng xác thực GSSAPI LDAP và quyền SMB/ACL trên DS923+ &amp; DS918+.</span>
+          <div>
+            <label class="field-label" for="testLoginUser">Tài khoản AD đăng nhập thử</label>
+            <input class="pw-input" id="testLoginUser" value="TruongThinh" />
+          </div>
+          <div>
+            <label class="field-label" for="testLoginPass">Mật khẩu tài khoản thử</label>
+            <input class="pw-input" id="testLoginPass" type="password" placeholder="Chỉ dùng dữ liệu mẫu" autocomplete="off" />
+          </div>
+          <button class="btn btn-primary" id="btnRunRoleCheck" type="button" style="width:100%;">Kiểm tra vai trò &amp; quyền thư mục</button>
+          <div class="inline-bar inline-bar-ok" id="testLoginResult" style="border:1px solid var(--border-hairline); border-radius:6px; flex-direction:column; align-items:flex-start; gap:4px;">
+            <strong>Đạt · Quản lý sản xuất</strong>
+            <span style="font-size:12px;"><span class="mono">TruongThinh</span> khớp <span class="mono">Domain Admins</span>. Quyền SMB Dropzone &amp; SanXuat đạt.</span>
+          </div>
+        </div>
+      </aside>
+    </section>
+
+    <!-- VIEW 4: ADVANCED SETTINGS -->
+    <section class="view" id="view-settings">
+      <aside class="left-sidebar" style="width:250px;">
+        <div class="pane-head"><span>Nhóm thiết lập (4)</span></div>
+        <div class="scroll-body filter-list" id="settingsCatNav">
+          <button class="filter-row active" data-sg="g1" type="button"><span>1. Thư mục NAS &amp; Docker</span><span class="muted num">6</span></button>
+          <button class="filter-row" data-sg="g2" type="button"><span>2. Miền Active Directory</span><span class="muted num">4</span></button>
+          <button class="filter-row" data-sg="g3" type="button"><span>3. Mạng, Tailscale &amp; Tunnel</span><span class="muted num">8</span></button>
+          <button class="filter-row" data-sg="g4" type="button"><span>4. Mật khẩu &amp; Phiên bản</span><span class="muted num">4</span></button>
+        </div>
+      </aside>
+
+      <div class="main-pane">
+        <div class="toolbar">
+          <div class="toolbar-group">
+            <span class="toolbar-title">Thiết lập nâng cao DS923+</span>
+            <span class="toolbar-meta">Ô bí mật để trống tự giữ giá trị trên NAS</span>
+          </div>
+          <div class="toolbar-group">
+            <button class="btn" id="btnValidateSettings" type="button">Kiểm tra thiết lập</button>
+            <button class="btn btn-primary" id="btnApplySettings" type="button">Lưu vào bản triển khai tới</button>
+          </div>
+        </div>
+
+        <div class="inline-bar inline-bar-ok" id="settingsSaveBanner" style="display:none;">
+          <span>Thiết lập hợp lệ và đã sẵn sàng áp dụng khi bấm Triển khai.</span>
+          <button class="btn btn-primary btn-sm" data-jump="release" type="button">Sang Triển khai</button>
+        </div>
+
+        <div class="scroll-body">
+          <div class="rp-section" id="sg-g1">
+            <span class="sum-section-title">1. Thư mục NAS &amp; Dịch vụ Docker</span>
+            <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
+              <div><label class="field-label">Thư mục gốc của ổ NAS</label><input class="pw-input mono" value="/volume1" /></div>
+              <div><label class="field-label">Thư mục cài đặt PrintWork</label><input class="pw-input mono" value="/volume1/Setup/PrintWork" /></div>
+              <div><label class="field-label">Thư mục Dropzone (XuatFile)</label><input class="pw-input mono" value="/volume1/XuatFile" /></div>
+              <div><label class="field-label">Thư mục Sản xuất (SanXuat)</label><input class="pw-input mono" value="/volume1/SanXuat" /></div>
+              <div><label class="field-label">UID của dịch vụ</label><input class="pw-input mono" value="1026" /></div>
+              <div><label class="field-label">GID của dịch vụ</label><input class="pw-input mono" value="100" /></div>
+            </div>
+          </div>
+
+          <div class="rp-section" id="sg-g2">
+            <span class="sum-section-title">2. Miền Active Directory (Kerberos / LDAP GSSAPI)</span>
+            <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
+              <div><label class="field-label">Tên miền AD</label><input class="pw-input mono" value="ADVER-TT.LOCAL" /></div>
+              <div><label class="field-label">Base DN</label><input class="pw-input mono" value="OU=BENTRE,DC=adver-tt,DC=local" /></div>
+              <div><label class="field-label">Tên máy chủ AD</label><input class="pw-input mono" value="NAS.adver-tt.local" /></div>
+              <div><label class="field-label">Địa chỉ IP máy chủ AD</label><input class="pw-input mono" value="10.0.0.10" /></div>
+            </div>
+          </div>
+
+          <div class="rp-section" id="sg-g3">
+            <span class="sum-section-title">3. Mạng, Tailscale &amp; Cloudflare Tunnel (#26)</span>
+            <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
+              <div><label class="field-label">Địa chỉ lắng nghe văn phòng</label><input class="pw-input mono" value="127.0.0.1:8080" /></div>
+              <div><label class="field-label">Địa chỉ lắng nghe cho xưởng (Tailscale)</label><input class="pw-input mono" value="100.100.99.123:8080" /></div>
+              <div><label class="field-label">Địa chỉ lắng nghe cho Internet (Tunnel)</label><input class="pw-input mono" value="127.0.0.1:8081" /></div>
+              <div><label class="field-label">Địa chỉ Tailscale proxy xưởng (DS918+)</label><input class="pw-input mono" placeholder="Ví dụ: 100.x.y.z (tùy chọn)" /></div>
+              <div>
+                <div class="label-row">
+                  <label class="field-label">Token Cloudflare Tunnel</label>
+                  <span class="badge badge-done"><span class="badge-dot"></span>Đang lưu · Trống = giữ</span>
+                </div>
+                <input class="pw-input mono" type="password" autocomplete="off" placeholder="Chỉ nhập nếu thay token mới..." />
+              </div>
+              <div><label class="field-label">Dải địa chỉ mạng văn phòng (CIDR)</label><input class="pw-input mono" value="10.0.0.0/24" /></div>
+              <div><label class="field-label">URL HTTPS văn phòng</label><input class="pw-input mono" value="https://lan.truongthinhads.vn" /></div>
+              <div><label class="field-label">URL HTTPS Internet</label><input class="pw-input mono" value="https://pw.truongthinhads.vn" /></div>
+            </div>
+          </div>
+
+          <div class="rp-section" id="sg-g4">
+            <span class="sum-section-title">4. Mật khẩu dịch vụ, Mã triển khai &amp; Phiên bản tối thiểu</span>
+            <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
+              <div>
+                <div class="label-row">
+                  <label class="field-label">Mật khẩu tài khoản SMB dịch vụ</label>
+                  <span class="badge badge-done"><span class="badge-dot"></span>Đã lưu · Trống = giữ</span>
+                </div>
+                <input class="pw-input" type="password" autocomplete="off" placeholder="Để trống nếu không đổi..." />
+              </div>
+              <div>
+                <div class="label-row">
+                  <label class="field-label">Mật khẩu kiểm tra NAS xưởng</label>
+                  <span class="badge badge-done"><span class="badge-dot"></span>Đã lưu · Trống = giữ</span>
+                </div>
+                <input class="pw-input" type="password" autocomplete="off" placeholder="Để trống nếu không đổi..." />
+              </div>
+              <div><label class="field-label">Mã triển khai (DEPLOYMENT_ID)</label><input class="pw-input mono" value="0ce294a0-70ba-401f-848d-87b55d711189" readonly /></div>
+              <div style="display:flex; align-items:center; padding-top:18px;">
+                <label style="display:inline-flex; align-items:center; gap:7px;"><input type="checkbox" checked /> Giữ ngưỡng phiên bản tối thiểu hiện tại</label>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- VIEW 5: DATA & BACKUP -->
+    <section class="view" id="view-backup">
+      <div class="main-pane">
+        <div class="toolbar">
+          <div class="toolbar-group">
+            <span class="toolbar-title">Sao lưu SQLite trên DS923+</span>
+            <span class="toolbar-meta mono">/volume1/Setup/PrintWork/backup</span>
+          </div>
+          <button class="btn btn-primary" id="btnBackupNow" type="button">Tạo bản sao lưu ngay</button>
+        </div>
+
+        <div class="scroll-body">
+          <table class="pw-table">
+            <thead>
+              <tr>
+                <th>Tên tệp sao lưu</th>
+                <th>Thời gian tạo</th>
+                <th>Dung lượng</th>
+                <th>Toàn vẹn</th>
+                <th style="width:170px; text-align:right;">Thao tác</th>
+              </tr>
+            </thead>
+            <tbody id="backupTableBody">
+              <tr>
+                <td class="mono" style="font-weight:600;">printwork-20261207.db</td>
+                <td class="num">07/12/2026 04:01:12</td>
+                <td class="num">196 KB</td>
+                <td><span class="badge badge-done"><span class="badge-dot"></span>quick_check: ok</span></td>
+                <td style="text-align:right;"><button class="btn btn-sm" type="button">Khôi phục</button> <button class="btn btn-sm" type="button">Tải về</button></td>
+              </tr>
+              <tr>
+                <td class="mono" style="font-weight:600;">printwork-20261206.db</td>
+                <td class="num">06/12/2026 02:00:01</td>
+                <td class="num">192 KB</td>
+                <td><span class="badge badge-done"><span class="badge-dot"></span>quick_check: ok</span></td>
+                <td style="text-align:right;"><button class="btn btn-sm" type="button">Khôi phục</button> <button class="btn btn-sm" type="button">Tải về</button></td>
+              </tr>
+              <tr>
+                <td class="mono" style="font-weight:600;">printwork-20261205.db</td>
+                <td class="num">05/12/2026 02:00:01</td>
+                <td class="num">188 KB</td>
+                <td><span class="badge badge-done"><span class="badge-dot"></span>quick_check: ok</span></td>
+                <td style="text-align:right;"><button class="btn btn-sm" type="button">Khôi phục</button> <button class="btn btn-sm" type="button">Tải về</button></td>
+              </tr>
+              <tr>
+                <td class="mono" style="font-weight:600;">printwork-20261204.db</td>
+                <td class="num">04/12/2026 02:00:01</td>
+                <td class="num">184 KB</td>
+                <td><span class="badge badge-done"><span class="badge-dot"></span>quick_check: ok</span></td>
+                <td style="text-align:right;"><button class="btn btn-sm" type="button">Khôi phục</button> <button class="btn btn-sm" type="button">Tải về</button></td>
+              </tr>
+              <tr>
+                <td class="mono" style="font-weight:600;">printwork-20261203.db</td>
+                <td class="num">03/12/2026 02:00:01</td>
+                <td class="num">180 KB</td>
+                <td><span class="badge badge-done"><span class="badge-dot"></span>quick_check: ok</span></td>
+                <td style="text-align:right;"><button class="btn btn-sm" type="button">Khôi phục</button> <button class="btn btn-sm" type="button">Tải về</button></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <aside class="right-inspector">
+        <div class="pane-head">
+          <span>Lịch sao lưu tự động DSM</span>
+          <span class="badge badge-done"><span class="badge-dot"></span>Đang bật</span>
+        </div>
+        <div class="scroll-body">
+          <div class="rp-section">
+            <span class="sum-section-title">Tác vụ #9 · PrintWork Daily DB Backup</span>
+            <span>Chạy lúc <strong>02:00 hằng ngày</strong> qua <span class="mono">sqlite3 .backup</span>.</span>
+            <span class="muted" style="font-size:12px;">Lần chạy gần nhất (07/12/2026) hoàn tất sạch, vượt qua <span class="mono">PRAGMA quick_check</span>.</span>
+          </div>
+          <div class="rp-section">
+            <span class="sum-section-title">Chính sách lưu trữ &amp; An toàn</span>
+            <div class="kv-row"><span class="muted">Lưu giữ</span><strong>7 ngày gần nhất</strong></div>
+            <div class="kv-row"><span class="muted">Trước nâng cấp</span><span class="badge badge-done"><span class="badge-dot"></span>Sao lưu tự động</span></div>
+            <div class="kv-row"><span class="muted">Kiểm tra</span><span class="mono">PRAGMA quick_check</span></div>
+          </div>
+          <div class="rp-section">
+            <span class="sum-section-title">Quy trình khôi phục</span>
+            <span class="muted" style="font-size:12px;">Tạm dừng container server, kiểm tra toàn vẹn tệp sao lưu, thay <span class="mono">printwork.db</span> an toàn và khởi động lại ngay.</span>
+          </div>
+        </div>
+      </aside>
+    </section>
+
+  </main>
+
+  <!-- 1:1 Client Bottom Status Strip -->
+  <footer class="statusbar">
+    <div class="status-left">
+      <span style="display:inline-flex; align-items:center; gap:6px; color:var(--ink-primary);">
+        <span class="status-dot"></span>
+        <span id="statusRouteText">Tailscale · 100.100.99.123</span>
+      </span>
+      <span>|</span>
+      <span>DS923+ (<strong style="color:var(--ink-primary);">NAS</strong>) · <span class="mono">ADVER-TT.LOCAL</span></span>
+      <span>|</span>
+      <span>Server: <strong style="color:var(--ink-primary);">v0.8.0-rc.2</strong></span>
+    </div>
+    <div class="mono">Deployer v2.0 (WebView2 · .NET 8)</div>
+  </footer>
+
+</div>
+
+<!-- Compact Connect Modal Dialog (480px) -->
+<dialog class="modal-backdrop" id="connectModal" aria-labelledby="connModalTitle">
+  <div class="dialog-shell" style="width:480px; max-width:100%;">
+    <div class="dialog-head">
+      <span id="connModalTitle">Kết nối quản trị NAS DS923+</span>
+      <button class="btn btn-ghost btn-sm" id="btnCloseConnect" type="button">Đóng</button>
+    </div>
+    <div style="padding:14px;" class="stack-md">
+      <div>
+        <span class="field-label">Chọn nhanh tuyến quản trị</span>
+        <div class="seg-group" style="width:100%; display:grid; grid-template-columns:1fr 1fr;">
+          <button class="seg-btn" id="presetLan" type="button" style="height:38px; flex-direction:column; gap:1px;">
+            <strong>LAN văn phòng</strong>
+            <span class="mono muted" style="font-size:10.5px;">10.0.0.10:2244</span>
+          </button>
+          <button class="seg-btn active" id="presetTs" type="button" style="height:38px; flex-direction:column; gap:1px;">
+            <strong>Tailscale DS923+</strong>
+            <span class="mono muted" style="font-size:10.5px;">100.100.99.123:2244</span>
+          </button>
+        </div>
+      </div>
+
+      <div style="display:grid; grid-template-columns:2.2fr 1fr; gap:8px;">
+        <div><label class="field-label" for="connHost">Địa chỉ NAS</label><input class="pw-input mono" id="connHost" pattern=".*\S.*" required value="100.100.99.123" /></div>
+        <div><label class="field-label" for="connPort">Cổng SSH</label><input class="pw-input mono" id="connPort" type="number" min="1" max="65535" required value="2244" /></div>
+      </div>
+
+      <div>
+        <label class="field-label" for="connUser">Tài khoản quản trị NAS (SSH cục bộ DSM)</label>
+        <input class="pw-input" id="connUser" value="sysadmin" />
+        <div class="field-error" id="connUserErr" style="display:none;">
+          Tài khoản SSH trên DSM phải là tài khoản cục bộ (sysadmin), không dùng tài khoản AD như TruongThinh.
+        </div>
+      </div>
+
+      <div>
+        <label class="field-label" for="connPass">Mật khẩu quản trị NAS</label>
+        <div class="pw-wrap">
+          <input class="pw-input" id="connPass" type="password" placeholder="Chỉ dùng dữ liệu mẫu" autocomplete="off" />
+          <button class="pw-toggle" type="button" id="togglePw">Hiện</button>
+        </div>
+        <div class="field-hint">Mật khẩu chỉ giữ trong RAM của phiên hiện tại, không lưu ra đĩa.</div>
+      </div>
+
+      <div class="inline-bar" style="border:1px solid var(--border-hairline); border-radius:6px; background:var(--bg-sidebar);">
+        <span>Khóa <span class="mono">known_hosts</span>: <span class="mono muted">SHA256:9xK2p...DS923</span></span>
+        <span class="badge badge-done"><span class="badge-dot"></span>Đã tin cậy</span>
+      </div>
+
+      <div style="display:flex; justify-content:space-between; align-items:center;">
+        <button class="btn btn-ghost btn-sm" id="btnSimUserErr" type="button">Thử lỗi nhập TruongThinh</button>
+        <div style="display:flex; gap:6px;">
+          <button class="btn" id="btnCancelConnect" type="button">Hủy</button>
+          <button class="btn btn-primary" id="btnConnect" type="button">Kết nối DS923+</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</dialog>
+
+<!-- Modern Windows Explorer Modal (.zip filter simulation) -->
+<dialog class="modal-backdrop" id="explorerModal" aria-labelledby="expTitle">
+  <div class="dialog-shell" style="width:740px; max-width:100%;">
+    <div class="dialog-head">
+      <span id="expTitle">Chọn gói phát hành hoặc thư mục PrintWork</span>
+      <button class="btn btn-ghost btn-sm" id="btnCloseExplorer" type="button">Đóng</button>
+    </div>
+    <div style="padding:8px 12px; border-bottom:1px solid var(--border-hairline); background:var(--bg-sidebar); display:flex; align-items:center; gap:8px;">
+      <span class="muted" style="font-size:12px;">Đường dẫn:</span>
+      <input class="pw-input mono" id="expFolderPath" style="flex:1;" value="C:\PrintWork-Releases\0.8.0-rc.2\client-artifact" readonly />
+      <span class="badge badge-ready"><span class="badge-dot"></span>Tự nhận GitHub Actions</span>
+    </div>
+    <div class="exp-body">
+      <div class="exp-nav">
+        <button class="filter-row active" data-folder="qa2" type="button">qa-0.8.0-rc.2</button>
+        <button class="filter-row" data-folder="downloads" type="button">D:\Downloads</button>
+      </div>
+      <div style="overflow-y:auto;" id="expFilesList"></div>
+    </div>
+    <div style="padding:10px 12px; border-top:1px solid var(--border-hairline); background:var(--bg-sidebar); display:flex; align-items:center; gap:8px;">
+      <span class="muted" style="font-size:12px;">Tên tệp:</span>
+      <input class="pw-input mono" id="expSelectedName" style="flex:1;" value="PrintWork-Portable-0.8.0-rc.2-x64.zip" readonly />
+      <select class="pw-select" style="width:185px;">
+        <option>Gói phát hành (*.zip)</option>
+        <option>Tất cả tệp (*.*)</option>
+      </select>
+      <button class="btn btn-primary" id="btnConfirmFile" type="button">Mở</button>
+      <button class="btn" id="btnUseCurrentDir" type="button">Dùng cả thư mục</button>
+    </div>
+  </div>
+</dialog>
+
+<script>
+(function() {
+  const state = {
+    route: 'tailscale',
+    host: '100.100.99.123',
+    port: '2244',
+    pendingChanges: [],
+    adCatalog: [
+      { id: 'ope', name: 'Machine Operators', kind: 'Nhóm', sid: 'S-1-5-21-1111111111-2222222222-3333333333-1115', members: ['tho01', 'tho02', 'tho03'], defaultRole: 'operator' },
+      { id: 'des', name: 'Designers', kind: 'Nhóm', sid: 'S-1-5-21-1111111111-2222222222-3333333333-1116', members: ['ThietKe01', 'ThietKe02', 'ThietKe03'], defaultRole: 'coordinator' },
+      { id: 'adm', name: 'Domain Admins', kind: 'Nhóm', sid: 'S-1-5-21-1111111111-2222222222-3333333333-512', members: ['TruongThinh'], defaultRole: 'manager' },
+      { id: 'acc', name: 'Accountants', kind: 'Nhóm', sid: 'S-1-5-21-1111111111-2222222222-3333333333-1113', members: ['KeToan01', 'KeToan02'], defaultRole: 'coordinator' },
+      { id: 'sal', name: 'Salespeople', kind: 'Nhóm', sid: 'S-1-5-21-1111111111-2222222222-3333333333-1114', members: ['Sale01', 'Sale02'], defaultRole: 'coordinator' },
+      { id: 'u_tt', name: 'TruongThinh', kind: 'Tài khoản', sid: 'S-1-5-21-1111111111-2222222222-3333333333-1104', members: ['TruongThinh'], defaultRole: 'manager' }
+    ],
+    mappings: [
+      { name: 'Domain Admins', kind: 'Nhóm', role: 'manager', sid: 'S-1-5-21-1111111111-2222222222-3333333333-512', members: ['TruongThinh'] },
+      { name: 'Accountants', kind: 'Nhóm', role: 'coordinator', sid: 'S-1-5-21-1111111111-2222222222-3333333333-1113', members: ['KeToan01', 'KeToan02'] },
+      { name: 'Salespeople', kind: 'Nhóm', role: 'coordinator', sid: 'S-1-5-21-1111111111-2222222222-3333333333-1114', members: ['Sale01', 'Sale02'] },
+      { name: 'Machine Operators', kind: 'Nhóm', role: 'operator', sid: 'S-1-5-21-1111111111-2222222222-3333333333-1115', members: ['tho01', 'tho02', 'tho03'] }
+    ]
+  };
+
+  const roleLabels = { manager: 'Quản lý sản xuất', coordinator: 'Điều phối viên', operator: 'Nhân viên in' };
+
+  document.querySelectorAll('[data-theme-set]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const mode = btn.getAttribute('data-theme-set');
+      document.querySelectorAll("[data-theme-set]").forEach(b => {
+        b.classList.toggle("active", b === btn);
+        b.setAttribute("aria-pressed", String(b === btn));
+      });
+      const resolved = mode === 'auto'
+        ? (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
+        : mode;
+      document.documentElement.setAttribute('data-theme', resolved);
+    });
+  });
+
+  function showView(viewId) {
+    document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
+    document.getElementById('view-' + viewId).classList.add('active');
+    document.querySelectorAll('#mainNav .nav-tab').forEach(t => {
+      const current = t.getAttribute("data-view") === viewId;
+      t.classList.toggle("active", current);
+      t.setAttribute("aria-current", current ? "page" : "false");
+    });
+  }
+
+  document.querySelectorAll('#mainNav .nav-tab').forEach(tab => {
+    tab.addEventListener('click', () => showView(tab.getAttribute('data-view')));
+  });
+  document.querySelectorAll('[data-jump]').forEach(btn => {
+    btn.addEventListener('click', () => showView(btn.getAttribute('data-jump')));
+  });
+
+  let draftRoute;
+  document.querySelectorAll("dialog").forEach(dialog => {
+    dialog.addEventListener("keydown", event => {
+      if (event.key !== "Tab") return;
+      const items = Array.from(dialog.querySelectorAll("button, input, select, [tabindex]"))
+        .filter(item => item.tabIndex >= 0 && !item.disabled && item.getClientRects().length);
+      const first = items[0], last = items[items.length - 1];
+      if (!first || document.activeElement !== (event.shiftKey ? first : last)) return;
+      event.preventDefault();
+      (event.shiftKey ? last : first).focus();
+    });
+  });
+
+  function openConnectModal() {
+    selectRoutePreset(state.route);
+    document.getElementById('connHost').value = state.host;
+    document.getElementById('connPort').value = state.port;
+    document.getElementById('connectModal').showModal();
+  }
+  function closeConnectModal() { document.getElementById('connectModal').close(); }
+  document.getElementById('btnSwitchNas').addEventListener('click', openConnectModal);
+  document.getElementById('btnCloseConnect').addEventListener('click', closeConnectModal);
+  document.getElementById('btnCancelConnect').addEventListener('click', closeConnectModal);
+
+  function selectRoutePreset(route) {
+    draftRoute = route;
+    const isLan = route === 'lan';
+    document.getElementById('presetLan').classList.toggle('active', isLan);
+    document.getElementById('presetTs').classList.toggle('active', !isLan);
+    document.getElementById('connHost').value = isLan ? '10.0.0.10' : '100.100.99.123';
+    document.getElementById('connUser').value = 'sysadmin';
+    clearUserError();
+  }
+
+  function clearUserError() {
+    document.getElementById('connUser').classList.remove('has-error');
+    document.getElementById('connUserErr').style.display = 'none';
+  }
+
+  function updateRouteBadges() {
+    const text = state.route === 'lan' ? `LAN văn phòng · ${state.host}` : `Tailscale · ${state.host}`;
+    const dot = document.createElement('span');
+    dot.className = 'badge-dot';
+    document.getElementById('dashRouteBadge').replaceChildren(dot, text);
+    document.getElementById('statusRouteText').textContent = text;
+    document.getElementById('revTarget').textContent = 'NAS · ' + (state.route === 'lan' ? 'LAN văn phòng' : 'Tailscale');
+    document.getElementById('revHost').textContent = state.host + ':' + state.port;
+  }
+
+  document.getElementById('presetLan').addEventListener('click', () => selectRoutePreset('lan'));
+  document.getElementById('presetTs').addEventListener('click', () => selectRoutePreset('tailscale'));
+  document.getElementById('togglePw').addEventListener('click', (e) => {
+    const inp = document.getElementById('connPass');
+    const hidden = inp.type === 'password';
+    inp.type = hidden ? 'text' : 'password';
+    e.target.textContent = hidden ? 'Ẩn' : 'Hiện';
+  });
+  document.getElementById('btnSimUserErr').addEventListener('click', () => {
+    const inp = document.getElementById('connUser');
+    inp.value = 'TruongThinh';
+    inp.classList.add('has-error');
+    document.getElementById('connUserErr').style.display = 'block';
+  });
+  document.getElementById('connUser').addEventListener('input', (e) => {
+    if (e.target.value.trim().toLowerCase() === 'sysadmin') clearUserError();
+  });
+  document.getElementById('btnConnect').addEventListener('click', () => {
+    if (document.getElementById('connUser').value.trim().toLowerCase() !== 'sysadmin') {
+      document.getElementById('connUser').classList.add('has-error');
+      document.getElementById('connUserErr').style.display = 'block';
+      return;
+    }
+    clearUserError();
+    const port = document.getElementById('connPort');
+    const host = document.getElementById('connHost');
+    if (!host.reportValidity() || !port.reportValidity()) return;
+    state.route = draftRoute;
+    state.host = host.value.trim();
+    state.port = port.value;
+    updateRouteBadges();
+    closeConnectModal();
+    showView('dashboard');
+  });
+
+  function markPending(tabView, text) {
+    if (!state.pendingChanges.includes(text)) state.pendingChanges.push(text);
+    const banner = document.getElementById('pendingBanner');
+    banner.style.display = 'flex';
+    document.getElementById('pendingSummaryText').textContent = state.pendingChanges.join(' · ');
+    const tab = document.querySelector(`#mainNav .nav-tab[data-view="${tabView}"]`);
+    if (tab) tab.classList.add('has-pending');
+  }
+
+  document.getElementById('btnRefreshHealth').addEventListener('click', () => {
+    const now = new Date();
+    const pad = n => String(n).padStart(2, '0');
+    document.getElementById('healthCheckedAt').textContent = `${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
+  });
+
+  let offlineVersion = '0.8.0-rc.2';
+  let offlineNote = 'Đã chọn tệp .zip';
+  function selectPackage(version, note) {
+    offlineVersion = version;
+    offlineNote = note;
+    updateReleaseDiff(version, note);
+  }
+
+  document.getElementById('srcOfflineBtn').addEventListener('click', () => {
+    updateReleaseDiff(offlineVersion, offlineNote);
+    document.getElementById('srcOfflineBtn').classList.add('active');
+    document.getElementById('srcGithubBtn').classList.remove('active');
+    document.getElementById('offlinePickerBox').style.display = 'flex';
+    document.getElementById('githubPickerBox').style.display = 'none';
+  });
+  document.getElementById('srcGithubBtn').addEventListener('click', () => {
+    document.getElementById('srcGithubBtn').classList.add('active');
+    document.getElementById('srcOfflineBtn').classList.remove('active');
+    document.getElementById('offlinePickerBox').style.display = 'none';
+    document.getElementById('githubPickerBox').style.display = 'block';
+    updateReleaseDiff(document.getElementById('ghVerSelect').value, 'Từ GitHub Releases');
+  });
+  document.getElementById('ghVerSelect').addEventListener('change', (e) => updateReleaseDiff(e.target.value, 'Từ GitHub Releases'));
+
+  function updateReleaseDiff(ver, srcNote) {
+    document.getElementById('pkgSummaryTitle').innerHTML = `<strong>Sẵn sàng:</strong> v${ver} (${srcNote})`;
+    document.getElementById('revVerDiff').textContent = `0.8.0-rc.2 -> ${ver}`;
+    state.pendingChanges = state.pendingChanges.filter(item => !item.startsWith('Đổi phiên bản sang '));
+    document.querySelector('[data-view="release"]').classList.remove('has-pending');
+    document.getElementById('pendingBanner').style.display = state.pendingChanges.length ? 'flex' : 'none';
+    document.getElementById('pendingSummaryText').textContent = state.pendingChanges.join(' · ');
+    if (ver !== '0.8.0-rc.2') markPending('release', 'Đổi phiên bản sang v' + ver);
+  }
+
+  const explorerFolders = {
+    qa2: {
+      path: 'C:\\PrintWork-Releases\\0.8.0-rc.2\\client-artifact',
+      files: [
+        { name: 'PrintWork-Portable-0.8.0-rc.2-x64.zip', ver: '0.8.0-rc.2', size: '3.5 MB', type: 'Gói .zip', isZip: true },
+        { name: 'PrintWork-Deployer-0.8.0-rc.2-x64.zip', ver: '0.8.0-rc.2', size: '4.3 MB', type: 'Gói .zip', isZip: true },
+        { name: 'printwork-server-0.8.0-rc.2.tar.gz', ver: '0.8.0-rc.2', size: '68.5 MB', type: 'Docker tar.gz', isZip: false },
+        { name: 'release-manifest.json', ver: '-', size: '802 B', type: 'JSON', isZip: false }
+      ]
+    },
+    downloads: {
+      path: 'D:\\Downloads\\PrintWork-0.8.0-rc.3',
+      files: [
+        { name: 'PrintWork-Portable-0.8.0-rc.3-x64.zip', ver: '0.8.0-rc.3', size: '3.6 MB', type: 'Gói .zip', isZip: true },
+        { name: 'PrintWork-Deployer-0.8.0-rc.3-x64.zip', ver: '0.8.0-rc.3', size: '4.3 MB', type: 'Gói .zip', isZip: true },
+        { name: 'deploy-manifest.json', ver: '-', size: '1.8 KB', type: 'JSON', isZip: false }
+      ]
+    }
+  };
+  let activeExpFolder = 'qa2';
+  let chosenZipItem = explorerFolders.qa2.files[0];
+
+  function renderExplorerFiles() {
+    const folder = explorerFolders[activeExpFolder];
+    document.getElementById('expFolderPath').value = folder.path;
+    const container = document.getElementById('expFilesList');
+    container.innerHTML = '';
+    folder.files.forEach(f => {
+      const row = document.createElement('div');
+      row.className = 'exp-row' + (f.isZip ? '' : ' disabled') + (chosenZipItem && chosenZipItem.name === f.name ? ' selected' : '');
+      row.innerHTML = `<span class="mono">${f.name}</span><span class="muted">${f.type}</span><span class="muted num" style="text-align:right;">${f.size}</span>`;
+      if (f.isZip) {
+        row.tabIndex = 0;
+        row.setAttribute('role', 'button');
+        row.setAttribute('aria-pressed', String(row.classList.contains('selected')));
+        row.addEventListener('keydown', event => {
+          if (event.key === ' ' || event.key === 'Enter') {
+            event.preventDefault();
+            row.click();
+          }
+        });
+        row.addEventListener('click', () => {
+          chosenZipItem = f;
+          document.getElementById('expSelectedName').value = f.name;
+          for (const file of container.querySelectorAll('[role="button"]')) {
+            file.classList.toggle('selected', file === row);
+            file.setAttribute('aria-pressed', String(file === row));
+          }
+        });
+        row.addEventListener('dblclick', confirmExplorerChoice);
+      }
+      container.appendChild(row);
+    });
+  }
+
+  function confirmExplorerChoice() {
+    const folder = explorerFolders[activeExpFolder];
+    if (chosenZipItem) {
+      document.getElementById('pkgPathInput').value = folder.path + '\\' + chosenZipItem.name;
+      selectPackage(chosenZipItem.ver, 'Đã chọn tệp .zip');
+    }
+    document.getElementById('explorerModal').close();
+  }
+
+  document.getElementById('btnOpenExplorer').addEventListener('click', () => { renderExplorerFiles(); document.getElementById('explorerModal').showModal(); });
+  document.getElementById('btnCloseExplorer').addEventListener('click', () => document.getElementById('explorerModal').close());
+  document.querySelectorAll('.exp-nav .filter-row').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('.exp-nav .filter-row').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      activeExpFolder = btn.getAttribute('data-folder');
+      chosenZipItem = explorerFolders[activeExpFolder].files[0];
+      document.getElementById('expSelectedName').value = chosenZipItem.name;
+      renderExplorerFiles();
+    });
+  });
+  document.getElementById('btnConfirmFile').addEventListener('click', confirmExplorerChoice);
+  document.getElementById('btnUseCurrentDir').addEventListener('click', () => {
+    const folder = explorerFolders[activeExpFolder];
+    document.getElementById('pkgPathInput').value = folder.path;
+    selectPackage(folder.files[0].ver, 'Quét thư mục tải về');
+    document.getElementById('explorerModal').close();
+  });
+
+  document.getElementById('btnStartDeploy').addEventListener('click', () => {
+    const btn = document.getElementById('btnStartDeploy');
+    const log = document.getElementById('deployLog');
+    const steps = Array.from(document.querySelectorAll('#phaseStrip .phase-item'));
+    steps.forEach(s => { s.classList.remove('running', 'done'); s.lastElementChild.textContent = 'Chờ'; });
+    btn.disabled = true;
+    log.textContent = '[07:25:00] Bắt đầu triển khai qua ' + (state.route === 'lan' ? 'LAN văn phòng' : 'Tailscale') + '...\n';
+    const msgs = [
+      'P1: Đã mở SSH sysadmin@' + state.host + ':' + state.port + ', khóa known_hosts khớp.',
+      'P2: Đã xác minh chữ ký RSA-SHA256 của deploy-manifest.json và gói .zip.',
+      'P3: Đã sao lưu printwork.db (PRAGMA quick_check: ok).',
+      'P4: Đã nạp printwork-server và printwork-thumbs, cập nhật /updates.',
+      'P5: Đã ghi role-mapping.json (' + state.mappings.length + ' ánh xạ) và giữ token Tunnel.',
+      'P6: Container khỏe (3/3). /api/health trả status=ok.'
+    ];
+    let idx = 0;
+    function tick() {
+      if (idx > 0) {
+        steps[idx - 1].classList.replace('running', 'done');
+        steps[idx - 1].lastElementChild.textContent = 'Xong';
+      }
+      if (idx < steps.length) {
+        steps[idx].classList.add('running');
+        steps[idx].lastElementChild.textContent = 'Đang chạy';
+        log.textContent += `[07:25:0${idx + 1}] ${msgs[idx]}\n`;
+        log.scrollTop = log.scrollHeight;
+        idx++;
+        setTimeout(tick, 420);
+      } else {
+        log.textContent += '[07:25:07] HOÀN TẤT TRIỂN KHAI.\n';
+        btn.disabled = false;
+        state.pendingChanges = [];
+        document.getElementById('pendingBanner').style.display = 'none';
+        document.querySelectorAll('#mainNav .nav-tab').forEach(t => t.classList.remove('has-pending'));
+      }
+    }
+    tick();
+  });
+
+  function renderCatalog() {
+    const q = document.getElementById('adFilterInput').value.trim().toLowerCase();
+    const list = document.getElementById('adCatalogList');
+    const mappedSids = new Set(state.mappings.map(m => m.sid));
+    const filtered = state.adCatalog.filter(item =>
+      !q || item.name.toLowerCase().includes(q) || item.members.some(m => m.toLowerCase().includes(q))
+    );
+    list.innerHTML = '';
+    if (filtered.length === 0) {
+      list.innerHTML = '<div class="dz-item"><span class="muted">Không tìm thấy đối tượng phù hợp.</span></div>';
+      return;
+    }
+    filtered.forEach(item => {
+      const exists = mappedSids.has(item.sid);
+      const row = document.createElement('div');
+      row.className = 'dz-item';
+      row.innerHTML = `
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
+          <strong style="font-size:12.5px;">${item.name}</strong>
+          <span class="badge badge-draft">${item.kind} · ${item.members.length}</span>
+        </div>
+        <div class="muted mono" style="font-size:11px;">...${item.sid.slice(-20)}</div>
+        <div style="display:flex; gap:6px;">
+          <select class="pw-select" style="height:26px; font-size:12px; flex:1;" ${exists ? 'disabled' : ''}>
+            <option value="manager" ${item.defaultRole === 'manager' ? 'selected' : ''}>Quản lý sản xuất</option>
+            <option value="coordinator" ${item.defaultRole === 'coordinator' ? 'selected' : ''}>Điều phối viên</option>
+            <option value="operator" ${item.defaultRole === 'operator' ? 'selected' : ''}>Nhân viên in</option>
+          </select>
+          <button class="btn btn-sm ${exists ? '' : 'btn-primary'}" ${exists ? 'disabled' : ''} type="button">${exists ? 'Đã gán' : '+ Gán'}</button>
+        </div>
+      `;
+      if (!exists) {
+        const sel = row.querySelector('select');
+        row.querySelector('button').addEventListener('click', () => {
+          state.mappings.push({ name: item.name, kind: item.kind, role: sel.value, sid: item.sid, members: item.members });
+          markPending('roles', `Cập nhật phân quyền AD (${state.mappings.length} ánh xạ)`);
+          renderMappings();
+          renderCatalog();
+        });
+      }
+      list.appendChild(row);
+    });
+  }
+
+  function renderMappings() {
+    const tbody = document.getElementById('mappingTableBody');
+    tbody.innerHTML = '';
+    state.mappings.forEach((m, idx) => {
+      const tr = document.createElement('tr');
+      tr.innerHTML = `
+        <td>
+          <div><strong>${m.name}</strong> <span class="badge badge-draft" style="margin-left:4px;">${m.kind}</span></div>
+          <div class="muted mono" style="font-size:11px;" title="${m.sid}">...${m.sid.slice(-18)}</div>
+        </td>
+        <td>
+          <select class="pw-select" style="height:28px; font-size:12px;">
+            <option value="manager" ${m.role === 'manager' ? 'selected' : ''}>Quản lý sản xuất</option>
+            <option value="coordinator" ${m.role === 'coordinator' ? 'selected' : ''}>Điều phối viên</option>
+            <option value="operator" ${m.role === 'operator' ? 'selected' : ''}>Nhân viên in</option>
+          </select>
+        </td>
+        <td><span class="muted">${m.members.join(', ')}</span></td>
+        <td style="text-align:right;"><button class="btn btn-danger-ghost btn-sm" type="button">Xóa</button></td>
+      `;
+      tr.querySelector('select').addEventListener('change', (e) => {
+        state.mappings[idx].role = e.target.value;
+        markPending('roles', `Đổi vai trò ${m.name} -> ${roleLabels[e.target.value]}`);
+        updateRoleCounts();
+      });
+      tr.querySelector('button').addEventListener('click', () => {
+        state.mappings.splice(idx, 1);
+        markPending('roles', `Xóa ánh xạ ${m.name}`);
+        renderMappings();
+        renderCatalog();
+      });
+      tbody.appendChild(tr);
+    });
+    updateRoleCounts();
+  }
+
+  function updateRoleCounts() {
+    const total = state.mappings.length;
+    document.getElementById('tblRoleCount').textContent = total;
+    document.getElementById('kpiRoleCount').textContent = total + ' ánh xạ';
+    document.getElementById('revRoles').textContent = total + ' ánh xạ hợp lệ';
+  }
+
+  document.getElementById('adFilterInput').addEventListener('input', renderCatalog);
+  document.getElementById('btnFocusTestLogin').addEventListener('click', () => document.getElementById('testLoginUser').focus());
+  document.getElementById('btnRunRoleCheck').addEventListener('click', () => {
+    const u = document.getElementById('testLoginUser').value.trim() || 'TruongThinh';
+    document.getElementById('testLoginResult').innerHTML = `
+      <strong>Đạt toàn bộ (AD + DS918+ ACL)</strong>
+      <span style="font-size:12px;"><span class="mono">${u}</span> đăng nhập GSSAPI hợp lệ -> <strong>Quản lý sản xuất</strong>. Quyền SMB/ACL đạt.</span>
+    `;
+  });
+
+  document.querySelectorAll('#settingsCatNav .filter-row').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('#settingsCatNav .filter-row').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      const target = document.getElementById('sg-' + btn.getAttribute('data-sg'));
+      if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+  });
+
+  document.getElementById('btnValidateSettings').addEventListener('click', () => {
+    document.getElementById('settingsSaveBanner').style.display = 'flex';
+  });
+  document.getElementById('btnApplySettings').addEventListener('click', () => {
+    document.getElementById('settingsSaveBanner').style.display = 'flex';
+    document.getElementById('revSettings').textContent = 'Có thay đổi cấu hình mới';
+    markPending('settings', 'Cập nhật cấu hình mạng / Tunnel');
+  });
+
+  document.getElementById('btnBackupNow').addEventListener('click', () => {
+    const tbody = document.getElementById('backupTableBody');
+    const row = document.createElement('tr');
+    const now = new Date();
+    const pad = n => String(n).padStart(2, '0');
+    row.innerHTML = `
+      <td class="mono" style="font-weight:600;">printwork-manual-${pad(now.getHours())}${pad(now.getMinutes())}.db</td>
+      <td class="num">07/12/2026 ${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}</td>
+      <td class="num">196 KB</td>
+      <td><span class="badge badge-done"><span class="badge-dot"></span>quick_check: ok</span></td>
+      <td style="text-align:right;"><button class="btn btn-sm" type="button">Khôi phục</button> <button class="btn btn-sm" type="button">Tải về</button></td>
+    `;
+    tbody.prepend(row);
+  });
+
+  renderCatalog();
+  renderMappings();
+  updateRouteBadges();
+})();
+</script>
+</body>
+</html>

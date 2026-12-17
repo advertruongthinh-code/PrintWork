@@ -25,6 +25,8 @@ Hệ thống quản lý lệnh sản xuất toàn diện cho hoạt động in: 
 | --- | --- |
 | [docs/domain.md](docs/domain.md) | Nghiệp vụ, quy trình lệnh, phân quyền và ràng buộc hạ tầng |
 | [docs/designs/SITEMAP.md](docs/designs/SITEMAP.md) | Chỉ mục các tài liệu thiết kế đã duyệt |
+| [DESIGN.md](DESIGN.md) | Quy chuẩn hệ thống thiết kế PrintWork v2 theo mẫu Office đã duyệt |
+| [docs/designs/mockups/README.md](docs/designs/mockups/README.md) | Bộ mockup HTML/CSS tham chiếu đã duyệt cho Client v2 và Deployer v2 |
 | [docs/designs/printwork-v1-rebuild.md](docs/designs/printwork-v1-rebuild.md) | Kiến trúc tổng thể PrintWork v1.0 (`approved`) |
 | [docs/designs/client-ux-upgrade.md](docs/designs/client-ux-upgrade.md) | Nâng cấp UX client: lọc kiểu Access, xuất `.xlsx`, quản trị (`approved`) |
 | [docs/designs/printwork-v1x-ux-overhaul.md](docs/designs/printwork-v1x-ux-overhaul.md) | Phiên làm việc, kênh đẩy, Dropzone/Bảng/Thẻ Xưởng, thao tác hàng loạt (`approved`) |

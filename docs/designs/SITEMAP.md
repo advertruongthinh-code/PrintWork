@@ -28,3 +28,10 @@ Chỉ mục các tài liệu thiết kế đã duyệt (living specs) của Prin
 - **living specs**: tài liệu thiết kế đã duyệt, luôn cập nhật khớp với code thật.
 - **SITEMAP**: bảng chỉ mục các tài liệu thiết kế trong `docs/designs/`.
 - **superseded**: tài liệu thiết kế đã bị bản mới hơn thay thế.
+
+## Quy chuẩn giao diện và mockup tham chiếu
+
+| Tài liệu | Vai trò | Ghi chú |
+| --- | --- | --- |
+| [DESIGN.md](../../DESIGN.md) | Quy chuẩn hệ thống thiết kế PrintWork v2 | Token Sáng/Tối, chữ, bố cục và thành phần chuẩn trích từ mẫu Office |
+| [docs/designs/mockups/README.md](mockups/README.md) | Chỉ mục bộ mockup tham chiếu đã duyệt | Bản đồ màn hình Office, Xưởng, Đăng nhập và Deployer v2 |

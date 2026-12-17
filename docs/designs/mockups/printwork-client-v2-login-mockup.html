@@ -1,0 +1,1434 @@
+<!DOCTYPE html>
+<html lang="vi" data-theme="dark">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>PrintWork Client v2 (Lát 1) — Mockup Đăng nhập &amp; Cài đặt 1 Shell</title>
+<link rel="stylesheet" href="printwork-shared-ui.css" />
+<style>
+  :root {
+    --bg-stage: #f2f2f1;
+    --shadow-focus: inset 0 0 0 1px var(--bg-canvas), 0 0 0 1.5px var(--focus-blue), 0 0 0 4.5px rgba(37, 125, 224, 0.18);
+    --shadow-focus-err: inset 0 0 0 1px var(--danger), 0 0 0 3px var(--danger-bg);
+  }
+  html[data-theme="dark"] { --bg-stage: #0b0b0b; }
+  html, body { min-height: 100%; background: var(--bg-stage); }
+
+  /* Subtle Mockup State Tester Bar (OUTSIDE fixed desktop shell) */
+  .demo-bar {
+    background: var(--bg-topbar);
+    box-shadow: inset 0 -1px 0 0 var(--border-hairline);
+    padding: 7px 14px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    font-size: 12px;
+  }
+  .demo-label { color: var(--ink-muted); font-weight: 500; margin-right: 4px; }
+  .demo-chip {
+    appearance: none;
+    height: 26px;
+    padding: 0 10px;
+    border: none;
+    border-radius: 999px;
+    background: var(--bg-input);
+    box-shadow: inset 0 0 0 1px var(--border-hairline);
+    color: var(--ink-secondary);
+    font-family: inherit;
+    font-size: 11.5px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background-color 120ms var(--ease-snap), color 120ms var(--ease-snap), box-shadow 120ms var(--ease-snap);
+  }
+  .demo-chip:hover { background: var(--fill-ghost-hover); color: var(--ink-primary); }
+  .demo-chip.active {
+    background: var(--fill-ghost-selected);
+    box-shadow: inset 0 0 0 1px var(--border-strong);
+    color: var(--ink-primary);
+    font-weight: 600;
+  }
+
+  .stage {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 26px 16px;
+  }
+
+  /* 1:1 Fixed-Size Single Shell Window (never resizes) */
+  .app-window {
+    width: 440px;
+    height: 454px;
+    max-width: 100%;
+    background: var(--bg-canvas);
+    border: none;
+    border-radius: 16px;
+    box-shadow: var(--shadow-popover);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    position: relative;
+  }
+
+  .topbar {
+    height: 47px;
+    min-height: 47px;
+    padding: 0 16px;
+    background: var(--bg-topbar);
+    box-shadow: inset 0 -1px 0 0 var(--border-hairline);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .brand-group {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    min-width: 0;
+  }
+  .brand-sub {
+    font-size: 12px;
+    color: var(--ink-secondary);
+    font-weight: 435;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .topbar-right { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+
+  .btn-icon svg { width: 15px; height: 15px; display: block; }
+  .theme-seg svg { width: 13.5px; height: 13.5px; display: block; }
+
+  /* Fixed Main Content Container */
+  .shell-body {
+    flex: 1;
+    min-height: 0;
+    position: relative;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .view {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
+
+  /* View 1: Login */
+  .view-login {
+    padding: 16px;
+  }
+
+  .field { margin-bottom: 10px; }
+  .field label {
+    display: block;
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--ink-secondary);
+    margin-bottom: 4px;
+  }
+  .input-ctrl {
+    width: 100%;
+    height: 34px;
+    padding: 0 10px;
+    border: none;
+    border-radius: 8px;
+    background: var(--bg-input);
+    box-shadow: inset 0 0 0 1px var(--border-hairline);
+    color: var(--ink-primary);
+    font-family: inherit;
+    font-size: 13px;
+    outline: none;
+    transition: box-shadow 120ms var(--ease-snap), background-color 120ms var(--ease-snap);
+  }
+  .input-ctrl:hover { box-shadow: inset 0 0 0 1px var(--border-control); }
+  .input-ctrl:focus {
+    background: var(--bg-canvas);
+    box-shadow: var(--shadow-focus);
+  }
+  .input-ctrl.invalid {
+    box-shadow: var(--shadow-focus-err);
+  }
+
+  .pw-wrap { position: relative; }
+  .pw-wrap .input-ctrl { padding-right: 36px; }
+  .pw-toggle {
+    position: absolute;
+    right: 3px;
+    top: 3px;
+    width: 28px;
+    height: 28px;
+    border: none;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--ink-muted);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: background-color 120ms var(--ease-snap), color 120ms var(--ease-snap);
+  }
+  .pw-toggle:hover { background: var(--fill-ghost-hover); color: var(--ink-primary); }
+  .pw-toggle svg { width: 15px; height: 15px; display: block; }
+
+  .remember-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0 0 10px;
+    font-size: 12.5px;
+    color: var(--ink-secondary);
+    user-select: none;
+    cursor: pointer;
+  }
+  .remember-row input {
+    width: 15px;
+    height: 15px;
+    border-radius: 5px;
+    accent-color: var(--btn-primary-bg);
+    margin: 0;
+    cursor: pointer;
+  }
+
+  /* Route Status List */
+  .routes-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 6px;
+  }
+  .routes-head-label {
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--ink-secondary);
+  }
+
+  .btn-icon-outline {
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border: none;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--ink-secondary);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: background-color 120ms var(--ease-snap), color 120ms var(--ease-snap), box-shadow 120ms var(--ease-snap);
+  }
+  .btn-icon-outline:hover:not(:disabled) { background: var(--fill-ghost-hover); color: var(--ink-primary); }
+  .btn-icon-outline:active:not(:disabled) { background: var(--fill-ghost-selected); color: var(--ink-primary); }
+  .btn-icon-outline:focus-visible { outline: none; box-shadow: var(--shadow-focus); }
+  .btn-icon-outline:disabled { opacity: 0.40; cursor: not-allowed; }
+  .btn-icon-outline svg { width: 15px; height: 15px; display: block; }
+
+  @keyframes spin {
+    from { transform: rotate(0deg); }
+    to { transform: rotate(360deg); }
+  }
+  .is-spinning svg { animation: spin 0.8s linear infinite; }
+
+  .route-list-shell {
+    position: relative;
+    border-radius: 12px;
+    overflow: hidden;
+    background: var(--bg-subtle);
+    margin-bottom: 8px;
+  }
+  .route-list-shell::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    box-shadow: inset 0 0 0 1px var(--border-line);
+    pointer-events: none;
+    z-index: 3;
+  }
+  .route-list {
+    max-height: 114px;
+    overflow-y: auto;
+    scrollbar-width: none;
+  }
+  .route-list::-webkit-scrollbar { display: none; }
+
+  .route-scroll-track {
+    position: absolute;
+    top: 7px;
+    bottom: 7px;
+    right: 4px;
+    width: 4px;
+    pointer-events: none;
+    z-index: 4;
+  }
+  .route-scroll-thumb {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 0;
+    border-radius: 999px;
+    background: var(--scroll-thumb);
+    opacity: 0.65;
+    transition: opacity 150ms var(--ease-snap);
+    will-change: transform, height;
+  }
+  .route-list-shell:hover .route-scroll-thumb,
+  .route-list-shell.is-scrolling .route-scroll-thumb {
+    opacity: 1;
+  }
+
+  .settings-body::-webkit-scrollbar {
+    width: 7px;
+  }
+  .settings-body::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  .settings-body::-webkit-scrollbar-thumb {
+    background: var(--scroll-thumb);
+    border-radius: 999px;
+    border: 2px solid transparent;
+    background-clip: content-box;
+  }
+  .settings-body::-webkit-scrollbar-thumb:hover {
+    background: var(--border-strong);
+    border: 2px solid transparent;
+    background-clip: content-box;
+  }
+
+  .route-row {
+    appearance: none;
+    width: 100%;
+    height: 38px;
+    padding: 0 14px 0 12px;
+    border: none;
+    box-shadow: inset 0 -1px 0 0 var(--border-hairline);
+    background: transparent;
+    color: var(--ink-primary);
+    font-family: inherit;
+    font-size: 12.5px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    cursor: pointer;
+    text-align: left;
+    transition: background-color 120ms var(--ease-snap);
+  }
+  .route-row:last-child { box-shadow: none; }
+  .route-row:hover { background: var(--fill-ghost-hover); }
+  .route-row.selected {
+    background: var(--fill-ghost-selected);
+  }
+
+  .route-left {
+    display: flex;
+    align-items: baseline;
+    gap: 7px;
+    min-width: 0;
+  }
+  .route-name {
+    font-weight: 550;
+    color: var(--ink-primary);
+    white-space: nowrap;
+  }
+  .route-host {
+    font-size: 11.5px;
+    color: var(--ink-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .route-right {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 11.5px;
+    font-weight: 500;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+  .route-right svg { width: 14px; height: 14px; display: block; flex-shrink: 0; }
+  .route-right.ok { color: var(--success); }
+  .route-right.warn { color: var(--st-sync-ink); }
+  .route-right.err { color: var(--danger); }
+  .route-right.probing { color: var(--ink-muted); }
+
+  /* Fixed-height inline message slot */
+  .form-err {
+    height: 16px;
+    min-height: 16px;
+    margin-bottom: 6px;
+    font-size: 11.5px;
+    line-height: 16px;
+    font-weight: 500;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    color: transparent;
+  }
+  .form-err.error { color: var(--danger); }
+  .form-err.warn { color: var(--st-sync-ink); }
+  .form-err.ok { color: var(--success); }
+
+  #submitBtn { width: 100%; height: 38px; margin-top: auto; font-size: 13.5px; }
+
+  /* View 2: Inline Server Settings */
+  .sub-head {
+    height: 40px;
+    min-height: 40px;
+    padding: 0 16px;
+    background: var(--bg-canvas);
+    box-shadow: inset 0 -1px 0 0 var(--border-hairline);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .sub-title { font-size: 13px; font-weight: 580; color: var(--ink-primary); }
+
+  .settings-body {
+    flex: 1;
+    min-height: 0;
+    padding: 16px 7px 16px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    overflow-y: auto;
+    scrollbar-gutter: stable;
+  }
+
+  .ep-list {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .ep-card {
+    border: none;
+    border-radius: 12px;
+    padding: 10px 12px;
+    background: var(--bg-subtle);
+    box-shadow: inset 0 0 0 1px var(--border-line);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-shrink: 0;
+    cursor: grab;
+    touch-action: none;
+    user-select: none;
+    will-change: transform;
+    transition: background-color 120ms var(--ease-snap);
+  }
+  .ep-card:hover { background: var(--bg-hover); }
+  .ep-card:active { cursor: grabbing; }
+  .ep-card.is-placeholder {
+    background: transparent;
+    box-shadow: inset 0 0 0 1px var(--border-strong);
+    opacity: 0.40;
+  }
+  .ep-card.is-placeholder > * { opacity: 0; }
+  .ep-card-ghost {
+    position: fixed;
+    z-index: 999;
+    margin: 0;
+    pointer-events: none;
+    background: var(--bg-elevated);
+    box-shadow: var(--shadow-popover);
+    cursor: grabbing;
+    transform-origin: center center;
+  }
+
+  .ep-meta { min-width: 0; flex: 1; }
+  .ep-name {
+    font-size: 12.5px;
+    font-weight: 550;
+    color: var(--ink-primary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .ep-url {
+    font-size: 11px;
+    color: var(--ink-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    margin-top: 2px;
+  }
+  .ep-actions { display: flex; align-items: center; gap: 3px; flex-shrink: 0; }
+  .btn-mini-icon {
+    width: 26px;
+    height: 26px;
+    padding: 0;
+    border: none;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--ink-secondary);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: background-color 120ms var(--ease-snap), color 120ms var(--ease-snap), box-shadow 120ms var(--ease-snap);
+  }
+  .btn-mini-icon svg { width: 14px; height: 14px; display: block; }
+  .btn-mini-icon:hover:not(:disabled) { background: var(--fill-ghost-hover); color: var(--ink-primary); }
+  .btn-mini-icon:focus-visible { outline: none; box-shadow: var(--shadow-focus); }
+  .btn-mini-icon:disabled { opacity: 0.35; cursor: not-allowed; }
+  .btn-mini-icon.danger:hover:not(:disabled) {
+    color: var(--danger);
+    background: var(--danger-bg);
+  }
+  .btn-mini-icon.confirm {
+    background: var(--btn-primary-bg);
+    color: var(--btn-primary-ink);
+    border-radius: 8px;
+  }
+  .btn-mini-icon.confirm:hover {
+    background: var(--btn-primary-hover);
+    color: var(--btn-primary-ink);
+  }
+
+  .ep-form {
+    border: none;
+    border-radius: 12px;
+    padding: 10px 12px;
+    background: var(--bg-elevated);
+    box-shadow: inset 0 0 0 1px var(--border-strong);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-shrink: 0;
+    transition: box-shadow 120ms var(--ease-snap);
+  }
+  .ep-form:focus-within {
+    box-shadow: var(--shadow-focus);
+  }
+  .ep-form.has-error,
+  .ep-form.has-error:focus-within {
+    box-shadow: var(--shadow-focus-err);
+  }
+  .ep-form-fields {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .ep-form-input {
+    width: 100%;
+    border: none;
+    background: transparent;
+    box-shadow: none;
+    border-radius: 0;
+    padding: 0;
+    color: var(--ink-primary);
+    font-family: inherit;
+    outline: none;
+    height: 20px;
+    font-size: 12.5px;
+    font-weight: 550;
+  }
+  .ep-form-input::placeholder {
+    color: var(--ink-muted);
+    font-weight: 400;
+  }
+  .ep-form-input.mono {
+    font-family: var(--font-mono);
+    height: 18px;
+    font-size: 11px;
+    font-weight: 400;
+    color: var(--ink-secondary);
+  }
+  .ep-form-err {
+    margin-top: 2px;
+    font-size: 11px;
+    line-height: 1.3;
+    font-weight: 500;
+    color: var(--danger);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .settings-footer {
+    height: 46px;
+    min-height: 46px;
+    padding: 0 16px;
+    box-shadow: inset 0 1px 0 0 var(--border-hairline);
+    background: var(--bg-canvas);
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+  }
+</style>
+</head>
+<body>
+
+<div class="demo-bar" role="region" aria-label="Thanh giả lập trạng thái mockup">
+  <span class="demo-label">Giả lập:</span>
+  <button type="button" class="demo-chip active" data-scenario="lan-ok">Nội bộ sẵn sàng</button>
+  <button type="button" class="demo-chip" data-scenario="lan-confirm">Chờ xác nhận LAN</button>
+  <button type="button" class="demo-chip" data-scenario="remote-ok">Từ xa</button>
+  <button type="button" class="demo-chip" data-scenario="offline">Ngoại tuyến</button>
+  <button type="button" class="demo-chip" data-scenario="bad-pw">Thử lỗi mật khẩu</button>
+</div>
+
+<main class="stage">
+  <section class="app-window" aria-label="PrintWork Client Lát 1">
+    <!-- Top Header Bar -->
+    <header class="topbar">
+      <div class="brand-group">
+        <div class="brand-wordmark" aria-label="PrintWork">
+          <span class="bw-print">Print</span><span class="bw-work">Work</span>
+        </div>
+        <span class="brand-sub">Quản lý lệnh in</span>
+      </div>
+      <div class="topbar-right">
+        <button type="button" class="btn-icon" id="settingsBtn" aria-expanded="false" aria-controls="settingsView" title="Cài đặt máy chủ" aria-label="Cài đặt máy chủ">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="4" y1="21" x2="4" y2="14"></line><line x1="4" y1="10" x2="4" y2="3"></line>
+            <line x1="12" y1="21" x2="12" y2="12"></line><line x1="12" y1="8" x2="12" y2="3"></line>
+            <line x1="20" y1="21" x2="20" y2="16"></line><line x1="20" y1="12" x2="20" y2="3"></line>
+            <line x1="1" y1="14" x2="7" y2="14"></line><line x1="9" y1="8" x2="15" y2="8"></line>
+            <line x1="17" y1="16" x2="23" y2="16"></line>
+          </svg>
+        </button>
+        <div class="theme-seg seg-group" role="group" aria-label="Chế độ giao diện">
+          <button type="button" class="seg-btn icon-only" data-theme-choice="light" title="Sáng" aria-label="Giao diện sáng">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="4"></circle>
+              <line x1="12" y1="2" x2="12" y2="4"></line><line x1="12" y1="20" x2="12" y2="22"></line>
+              <line x1="4.93" y1="4.93" x2="6.34" y2="6.34"></line><line x1="17.66" y1="17.66" x2="19.07" y2="19.07"></line>
+              <line x1="2" y1="12" x2="4" y2="12"></line><line x1="20" y1="12" x2="22" y2="12"></line>
+              <line x1="6.34" y1="17.66" x2="4.93" y2="19.07"></line><line x1="19.07" y1="4.93" x2="17.66" y2="6.34"></line>
+            </svg>
+          </button>
+          <button type="button" class="seg-btn icon-only active" data-theme-choice="dark" title="Tối" aria-label="Giao diện tối">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+            </svg>
+          </button>
+          <button type="button" class="seg-btn icon-only" data-theme-choice="auto" title="Theo hệ thống" aria-label="Theo hệ thống">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="2" y="3" width="20" height="14" rx="2" ry="2"></rect>
+              <line x1="8" y1="21" x2="16" y2="21"></line><line x1="12" y1="17" x2="12" y2="21"></line>
+            </svg>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Fixed-height Body (switches between Login & Settings inside the 440x454 shell) -->
+    <div class="shell-body">
+      <!-- View 1: Login -->
+      <div class="view view-login" id="loginView">
+        <form id="loginForm" autocomplete="off" novalidate style="display:flex; flex-direction:column; flex:1; min-height:0;">
+          <div class="field">
+            <label for="usernameInput">Tài khoản</label>
+            <input id="usernameInput" class="input-ctrl" type="text" value="TruongThinh" autocomplete="off" />
+          </div>
+
+          <div class="field">
+            <label for="passwordInput">Mật khẩu</label>
+            <div class="pw-wrap">
+              <input id="passwordInput" class="input-ctrl" type="password" placeholder="Chỉ dùng dữ liệu mẫu" autocomplete="off" />
+              <button type="button" class="pw-toggle" id="pwToggle" title="Hiện mật khẩu" aria-label="Hiện mật khẩu">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+                  <circle cx="12" cy="12" r="3"></circle>
+                </svg>
+              </button>
+            </div>
+          </div>
+
+          <label class="remember-row">
+            <input type="checkbox" id="rememberChk" checked />
+            <span>Ghi nhớ đăng nhập</span>
+          </label>
+
+          <div class="routes-head">
+            <span class="routes-head-label">Máy chủ</span>
+            <button type="button" class="btn-icon-outline" id="probeBtn" title="Dò lại máy chủ" aria-label="Dò lại máy chủ">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="23 4 23 10 17 10"></polyline>
+                <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path>
+              </svg>
+            </button>
+          </div>
+
+          <div class="route-list-shell" id="routeListShell">
+            <div class="route-list" id="routeList" role="listbox" aria-label="Danh sách máy chủ"></div>
+            <div class="route-scroll-track" aria-hidden="true">
+              <div class="route-scroll-thumb hidden" id="routeScrollThumb"></div>
+            </div>
+          </div>
+
+          <div class="form-err" id="formMsg" role="alert" aria-live="polite"></div>
+
+          <button type="submit" class="btn btn-primary" id="submitBtn">Đăng nhập</button>
+        </form>
+      </div>
+
+      <!-- View 2: Inline Server Settings (toggled via top #settingsBtn; top-inserted add form + outer-edge scrollbar) -->
+      <div class="view view-settings hidden" id="settingsView">
+        <div class="sub-head">
+          <span class="sub-title">Cài đặt máy chủ</span>
+          <button type="button" class="btn-icon-outline" id="addEpBtn" title="Thêm máy chủ" aria-label="Thêm máy chủ">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="12" y1="5" x2="12" y2="19"></line>
+              <line x1="5" y1="12" x2="19" y2="12"></line>
+            </svg>
+          </button>
+        </div>
+
+        <div class="settings-body">
+          <div class="ep-form hidden" id="epForm">
+            <div class="ep-form-fields">
+              <input type="text" id="epNameInput" aria-label="Tên máy chủ" class="ep-form-input" placeholder="Tên máy chủ" />
+              <input type="text" id="epUrlInput" aria-label="Địa chỉ máy chủ" class="ep-form-input mono" placeholder="Địa chỉ máy chủ" spellcheck="false" autocomplete="off" />
+              <div class="ep-form-err hidden" id="epFormErr" role="alert" aria-live="polite"></div>
+            </div>
+            <div class="ep-actions">
+              <button type="button" class="btn-mini-icon" id="epFormCancel" title="Hủy" aria-label="Hủy">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <line x1="18" y1="6" x2="6" y2="18"></line>
+                  <line x1="6" y1="6" x2="18" y2="18"></line>
+                </svg>
+              </button>
+              <button type="button" class="btn-mini-icon confirm" id="epFormSave" title="Lưu" aria-label="Lưu">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <polyline points="20 6 9 17 4 12"></polyline>
+                </svg>
+              </button>
+            </div>
+          </div>
+
+          <div class="ep-list" id="epList"></div>
+        </div>
+
+        <div class="settings-footer">
+          <button type="button" class="btn btn-primary" id="saveSettingsBtn">Lưu cài đặt</button>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<script>
+  const ICONS = {
+    ok: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>',
+    warn: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>',
+    err: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="15" y1="9" x2="9" y2="15"></line><line x1="9" y1="9" x2="15" y2="15"></line></svg>',
+    probing: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"></polyline><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path></svg>',
+    edit: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path></svg>',
+    del: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path><path d="M10 11v6"></path><path d="M14 11v6"></path></svg>'
+  };
+
+  function isLanHost(host) {
+    if (!host) return false;
+    const h = host.toLowerCase();
+    if (h === "localhost" || h.endsWith(".local")) return true;
+    if (/^(10\.|192\.168\.|127\.|100\.)/.test(h)) return true;
+    const m = /^172\.(\d+)\./.exec(h);
+    if (m) {
+      const oct = parseInt(m[1], 10);
+      return oct >= 16 && oct <= 31;
+    }
+    return false;
+  }
+
+  function extractHost(url) {
+    return url.replace(/^https?:\/\//i, "").split(":")[0].split("/")[0];
+  }
+
+  function normalizeAndValidateEndpointUrl(raw, editingIndex) {
+    const val = (raw || "").trim();
+    if (!val) return { error: "Cần nhập địa chỉ máy chủ." };
+    if (/\s/.test(val)) return { error: "Địa chỉ không được chứa khoảng trắng." };
+
+    const hasScheme = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(val);
+    if (hasScheme && !/^https:\/\//i.test(val)) {
+      return { error: "Chỉ hỗ trợ https://" };
+    }
+    const candidate = hasScheme ? val : ("https://" + val);
+
+    let parsed;
+    try {
+      parsed = new URL(candidate);
+    } catch (err) {
+      return { error: "Địa chỉ máy chủ không hợp lệ." };
+    }
+    if (parsed.protocol !== "https:" || parsed.username || parsed.password || !parsed.hostname) {
+      return { error: "Địa chỉ máy chủ không hợp lệ." };
+    }
+    if (parsed.port) {
+      const portNum = Number(parsed.port);
+      if (!Number.isInteger(portNum) || portNum < 1 || portNum > 65535) {
+        return { error: "Cổng kết nối không hợp lệ." };
+      }
+    }
+
+    const host = parsed.hostname;
+    let validHost = false;
+    if (host.toLowerCase() === "localhost") {
+      validHost = true;
+    } else if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host)) {
+      validHost = host.split(".").every(function (part) {
+        const n = Number(part);
+        return n >= 0 && n <= 255;
+      });
+    } else if (/^[a-zA-Z0-9-]+(\.[a-zA-Z0-9-]+)+$/.test(host)) {
+      validHost = host.split(".").every(function (seg) {
+        return seg.length > 0 && !seg.startsWith("-") && !seg.endsWith("-");
+      });
+    }
+    if (!validHost) {
+      return { error: "Địa chỉ máy chủ không hợp lệ." };
+    }
+
+    const auth = candidate.slice(8).split(/[/?#]/)[0];
+    const hasExplicitPort = /:\d+$/.test(auth);
+    let port = parsed.port;
+    if (!hasExplicitPort && isLanHost(host)) {
+      port = "8443";
+    }
+    const normalizedUrl = "https://" + host + (port && port !== "443" ? (":" + port) : "");
+    const lowerNorm = normalizedUrl.toLowerCase();
+    const isDuplicate = draftEndpoints.some(function (ep, i) {
+      return i !== editingIndex && ep.url.replace(/\/+$/, "").toLowerCase() === lowerNorm;
+    });
+    if (isDuplicate) {
+      return { error: "Địa chỉ này đã tồn tại." };
+    }
+    return {
+      error: null,
+      normalizedUrl: normalizedUrl,
+      host: host,
+      wasTransformed: normalizedUrl.toLowerCase() !== val.toLowerCase()
+    };
+  }
+
+  function deriveEndpointName(host) {
+    if (!host) return "";
+    if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host) || host.toLowerCase() === "localhost" || host.toLowerCase().endsWith(".local")) {
+      return "NAS " + host;
+    }
+    return host;
+  }
+
+  const state = {
+    view: "login",
+    probing: false,
+    selectedId: "nas-office",
+    editingIndex: -1,
+    endpoints: [
+      { id: "nas-office", name: "NAS văn phòng", host: "10.0.0.10", url: "https://10.0.0.10:8443", status: "ok", latency: 18 },
+      { id: "nas-ts", name: "Tailscale VPN", host: "100.88.10.10", url: "https://100.88.10.10:8443", status: "warn", latency: 26 },
+      { id: "remote-cf", name: "Từ xa chính", host: "pw.truongthinhads.vn", url: "https://pw.truongthinhads.vn", status: "ok", latency: 42 },
+      { id: "remote-bak", name: "Từ xa dự phòng", host: "pw-bak.truongthinhads.vn", url: "https://pw-bak.truongthinhads.vn", status: "err", latency: null }
+    ]
+  };
+
+  let draftEndpoints = [];
+
+  const loginView = document.getElementById("loginView");
+  const settingsView = document.getElementById("settingsView");
+  const settingsBtn = document.getElementById("settingsBtn");
+  const saveSettingsBtn = document.getElementById("saveSettingsBtn");
+  const routeListShell = document.getElementById("routeListShell");
+  const routeList = document.getElementById("routeList");
+  const routeScrollThumb = document.getElementById("routeScrollThumb");
+  const probeBtn = document.getElementById("probeBtn");
+  const submitBtn = document.getElementById("submitBtn");
+  const formMsg = document.getElementById("formMsg");
+  const usernameInput = document.getElementById("usernameInput");
+  const passwordInput = document.getElementById("passwordInput");
+  const pwToggle = document.getElementById("pwToggle");
+  const epListEl = document.getElementById("epList");
+  const settingsBody = document.querySelector(".settings-body");
+  const addEpBtn = document.getElementById("addEpBtn");
+  const epForm = document.getElementById("epForm");
+  const epNameInput = document.getElementById("epNameInput");
+  const epUrlInput = document.getElementById("epUrlInput");
+  const epFormErr = document.getElementById("epFormErr");
+  const epFormCancel = document.getElementById("epFormCancel");
+  const epFormSave = document.getElementById("epFormSave");
+
+  function clearEpFormValidation() {
+    epForm.classList.remove("has-error");
+    epFormErr.classList.add("hidden");
+    epFormErr.textContent = "";
+  }
+
+  function closeEpForm() {
+    state.editingIndex = -1;
+    clearEpFormValidation();
+    epForm.classList.add("hidden");
+    if (epForm.parentNode !== settingsBody || epForm.nextElementSibling !== epListEl) {
+      settingsBody.insertBefore(epForm, epListEl);
+    }
+    renderSettingsList();
+  }
+
+  function setFormMessage(kind, text) {
+    formMsg.className = kind ? ("form-err " + kind) : "form-err";
+    formMsg.textContent = text || "";
+  }
+
+  function getSelectedEndpoint() {
+    return state.endpoints.find(function (e) { return e.id === state.selectedId; }) || state.endpoints[0];
+  }
+
+  function routeTitle(ep) {
+    if (ep.status === "probing") return "Đang dò kết nối";
+    if (ep.status === "ok") return "Sẵn sàng (" + ep.latency + " ms)";
+    if (ep.status === "warn") return "Chờ xác nhận chứng chỉ (" + ep.latency + " ms)";
+    return "Ngoại tuyến";
+  }
+
+  function renderRouteList() {
+    routeList.innerHTML = "";
+    state.endpoints.forEach(function (ep) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "route-row" + (ep.id === state.selectedId ? " selected" : "");
+      btn.setAttribute("role", "option");
+      btn.tabIndex = ep.id === state.selectedId ? 0 : -1;
+      btn.addEventListener("keydown", function (e) {
+        let next;
+        if (e.key === "ArrowDown") next = btn.nextElementSibling;
+        else if (e.key === "ArrowUp") next = btn.previousElementSibling;
+        else if (e.key === "Home") next = routeList.firstElementChild;
+        else if (e.key === "End") next = routeList.lastElementChild;
+        else return;
+        e.preventDefault();
+        if (next) next.click();
+      });
+      btn.setAttribute("aria-selected", ep.id === state.selectedId ? "true" : "false");
+
+      const left = document.createElement("span");
+      left.className = "route-left";
+
+      const name = document.createElement("span");
+      name.className = "route-name";
+      name.textContent = ep.name;
+
+      const host = document.createElement("span");
+      host.className = "route-host mono";
+      host.textContent = ep.host;
+
+      left.appendChild(name);
+      left.appendChild(host);
+
+      const right = document.createElement("span");
+      right.className = "route-right num " + ep.status + (ep.status === "probing" ? " is-spinning" : "");
+      right.title = routeTitle(ep);
+      right.innerHTML = ICONS[ep.status] || ICONS.err;
+
+      if (ep.status === "ok" || ep.status === "warn") {
+        const ms = document.createElement("span");
+        ms.textContent = ep.latency + " ms";
+        right.appendChild(ms);
+      }
+
+      btn.appendChild(left);
+      btn.appendChild(right);
+
+      btn.addEventListener("click", function () {
+        state.selectedId = ep.id;
+        renderRouteList();
+        syncSubmitState();
+        routeList.querySelector('[aria-selected="true"]').focus();
+      });
+
+      routeList.appendChild(btn);
+    });
+    syncRouteScrollbar();
+  }
+
+  let scrollHideTimer = null;
+  function syncRouteScrollbar() {
+    const ch = routeList.clientHeight;
+    const sh = routeList.scrollHeight;
+    if (!ch || sh <= ch + 1) {
+      routeScrollThumb.classList.add("hidden");
+      return;
+    }
+    routeScrollThumb.classList.remove("hidden");
+    const trackH = Math.max(20, ch - 14);
+    const thumbH = Math.max(22, Math.round((ch / sh) * trackH));
+    const maxScroll = sh - ch;
+    const maxTop = trackH - thumbH;
+    const top = maxScroll > 0 ? Math.round((routeList.scrollTop / maxScroll) * maxTop) : 0;
+    routeScrollThumb.style.height = thumbH + "px";
+    routeScrollThumb.style.transform = "translate3d(0, " + top + "px, 0)";
+  }
+
+  routeList.addEventListener("scroll", function () {
+    syncRouteScrollbar();
+    routeListShell.classList.add("is-scrolling");
+    clearTimeout(scrollHideTimer);
+    scrollHideTimer = setTimeout(function () {
+      routeListShell.classList.remove("is-scrolling");
+    }, 650);
+  });
+
+  function syncSubmitState() {
+    const ep = getSelectedEndpoint();
+    if (!ep) return;
+
+    if (ep.status === "probing") {
+      submitBtn.disabled = true;
+      setFormMessage("", "");
+      return;
+    }
+
+    if (ep.status === "warn") {
+      submitBtn.disabled = false;
+      setFormMessage("warn", "Chứng chỉ mới: bấm Đăng nhập để xác nhận.");
+      return;
+    }
+
+    if (ep.status === "err") {
+      submitBtn.disabled = true;
+      setFormMessage("error", "Không phản hồi trên tuyến đã chọn.");
+      return;
+    }
+
+    submitBtn.disabled = false;
+    setFormMessage("", "");
+  }
+
+  function switchView(next) {
+    state.view = next;
+    if (next === "settings") {
+      draftEndpoints = state.endpoints.map(function (e) { return Object.assign({}, e); });
+      state.editingIndex = -1;
+      clearEpFormValidation();
+      epForm.classList.add("hidden");
+      settingsBody.insertBefore(epForm, epListEl);
+      loginView.classList.add("hidden");
+      settingsView.classList.remove("hidden");
+      settingsBtn.classList.add("active");
+      settingsBtn.title = "Đóng cài đặt máy chủ";
+      settingsBtn.setAttribute("aria-label", settingsBtn.title);
+      settingsBtn.setAttribute("aria-expanded", String(state.view === "settings"));
+      renderSettingsList();
+    } else {
+      settingsView.classList.add("hidden");
+      loginView.classList.remove("hidden");
+      settingsBtn.classList.remove("active");
+      settingsBtn.title = "Cài đặt máy chủ";
+      settingsBtn.setAttribute("aria-label", settingsBtn.title);
+      settingsBtn.setAttribute("aria-expanded", String(state.view === "settings"));
+      settingsBtn.focus();
+      renderRouteList();
+      syncRouteScrollbar();
+      syncSubmitState();
+    }
+  }
+
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "Escape" && state.view === "settings" && epForm.classList.contains("hidden")) switchView("login");
+  });
+
+  settingsBtn.addEventListener("click", function () {
+    switchView(state.view === "settings" ? "login" : "settings");
+  });
+
+  saveSettingsBtn.addEventListener("click", function () {
+    if (!draftEndpoints.length) return;
+    state.endpoints = draftEndpoints.map(function (e) { return Object.assign({}, e); });
+    if (!state.endpoints.some(function (e) { return e.id === state.selectedId; })) {
+      state.selectedId = state.endpoints[0].id;
+    }
+    switchView("login");
+  });
+
+  function renderSettingsList() {
+    if (epForm.parentNode === epListEl) {
+      settingsBody.insertBefore(epForm, epListEl);
+    }
+    epListEl.innerHTML = "";
+    const isEditingInPlace = state.editingIndex >= 0 && !epForm.classList.contains("hidden");
+
+    draftEndpoints.forEach(function (ep, idx) {
+      if (isEditingInPlace && state.editingIndex === idx) {
+        epListEl.appendChild(epForm);
+        return;
+      }
+
+      const card = document.createElement("div");
+      card.className = "ep-card";
+      card.setAttribute("data-id", ep.id);
+
+      card.innerHTML =
+        '<div class="ep-meta">' +
+          '<div class="ep-name"></div>' +
+          '<div class="ep-url mono"></div>' +
+        '</div>' +
+        '<div class="ep-actions">' +
+          '<button type="button" class="btn-mini-icon" data-act="edit" title="Sửa máy chủ" aria-label="Sửa máy chủ">' + ICONS.edit + '</button>' +
+          '<button type="button" class="btn-mini-icon danger" data-act="del" title="Xóa máy chủ" aria-label="Xóa máy chủ" ' + (draftEndpoints.length <= 1 ? "disabled" : "") + '>' + ICONS.del + '</button>' +
+        '</div>';
+
+      card.querySelector(".ep-name").textContent = ep.name;
+      card.querySelector(".ep-url").textContent = ep.url;
+
+      card.addEventListener("pointerdown", function (ev) {
+        if (state.editingIndex >= 0 || ev.button !== 0 || ev.target.closest(".ep-actions")) return;
+        startCardDrag(ev, card);
+      });
+
+      card.querySelectorAll("[data-act]").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          const act = btn.getAttribute("data-act");
+          if (act === "edit") {
+            state.editingIndex = idx;
+            epNameInput.value = ep.name;
+            epUrlInput.value = ep.url;
+            clearEpFormValidation();
+            epForm.classList.remove("hidden");
+            renderSettingsList();
+            epNameInput.focus();
+          } else if (act === "del" && draftEndpoints.length > 1) {
+            if (state.editingIndex === idx) {
+              state.editingIndex = -1;
+              clearEpFormValidation();
+              epForm.classList.add("hidden");
+            } else if (state.editingIndex > idx) {
+              state.editingIndex -= 1;
+            }
+            draftEndpoints.splice(idx, 1);
+            renderSettingsList();
+          }
+        });
+      });
+
+      epListEl.appendChild(card);
+    });
+  }
+
+  function startCardDrag(downEv, cardEl) {
+    let active = false;
+    let ghost = null;
+    let startRect = null;
+    const startY = downEv.clientY;
+    const startX = downEv.clientX;
+    let offsetY = 0;
+
+    function getCurrentIndex(el) {
+      return Array.prototype.indexOf.call(epListEl.children, el);
+    }
+
+    function onMove(ev) {
+      const dyFromStart = ev.clientY - startY;
+      const dxFromStart = ev.clientX - startX;
+      if (!active) {
+        if (Math.abs(dyFromStart) < 4 && Math.abs(dxFromStart) < 4) return;
+        active = true;
+        startRect = cardEl.getBoundingClientRect();
+        offsetY = ev.clientY - startRect.top;
+
+        ghost = cardEl.cloneNode(true);
+        ghost.className = "ep-card ep-card-ghost";
+        ghost.style.left = startRect.left + "px";
+        ghost.style.top = startRect.top + "px";
+        ghost.style.width = startRect.width + "px";
+        ghost.style.height = startRect.height + "px";
+        ghost.style.transform = "translate3d(0, " + dyFromStart + "px, 0) scale(1.02)";
+        document.body.appendChild(ghost);
+
+        cardEl.classList.add("is-placeholder");
+        document.body.style.userSelect = "none";
+      }
+
+      if (!ghost) return;
+      ghost.style.transform = "translate3d(0, " + dyFromStart + "px, 0) scale(1.02)";
+
+      const ghostCenterY = ev.clientY - offsetY + startRect.height / 2;
+      let cards = Array.prototype.slice.call(epListEl.children);
+      let from = getCurrentIndex(cardEl);
+      let target = from;
+
+      for (let i = 0; i < cards.length; i++) {
+        if (i === from) continue;
+        const r = cards[i].getBoundingClientRect();
+        const mid = r.top + r.height / 2;
+        if (i < from && ghostCenterY < mid) {
+          target = Math.min(target, i);
+        } else if (i > from && ghostCenterY > mid) {
+          target = Math.max(target, i);
+        }
+      }
+
+      if (target !== from) {
+        const beforeTop = new Map();
+        cards.forEach(function (el) {
+          if (el !== cardEl) beforeTop.set(el, el.getBoundingClientRect().top);
+        });
+
+        const moved = draftEndpoints.splice(from, 1)[0];
+        draftEndpoints.splice(target, 0, moved);
+
+        if (target < from) {
+          epListEl.insertBefore(cardEl, cards[target]);
+        } else {
+          epListEl.insertBefore(cardEl, cards[target].nextSibling);
+        }
+
+        cards = Array.prototype.slice.call(epListEl.children);
+        cards.forEach(function (el) {
+          if (el === cardEl) return;
+          const prevY = beforeTop.get(el);
+          const nextY = el.getBoundingClientRect().top;
+          const shift = prevY - nextY;
+          if (shift !== 0) {
+            el.style.transition = "none";
+            el.style.transform = "translate3d(0, " + shift + "px, 0)";
+            void el.offsetHeight;
+            el.style.transition = "transform 180ms cubic-bezier(0.32, 0.72, 0, 1)";
+            el.style.transform = "translate3d(0, 0, 0)";
+          }
+        });
+      }
+    }
+
+    function onUp() {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+      document.body.style.userSelect = "";
+
+      if (!active || !ghost) return;
+      const finalRect = cardEl.getBoundingClientRect();
+      const snapY = finalRect.top - startRect.top;
+      ghost.style.transition = "transform 150ms cubic-bezier(0.32, 0.72, 0, 1), box-shadow 150ms ease";
+      ghost.style.transform = "translate3d(0, " + snapY + "px, 0) scale(1)";
+
+      const ghostRef = ghost;
+      ghost = null;
+      setTimeout(function () {
+        if (ghostRef.parentNode) ghostRef.parentNode.removeChild(ghostRef);
+        renderSettingsList();
+      }, 155);
+    }
+
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+  }
+
+  addEpBtn.addEventListener("click", function () {
+    state.editingIndex = -1;
+    settingsBody.insertBefore(epForm, epListEl);
+    epNameInput.value = "";
+    epUrlInput.value = "";
+    clearEpFormValidation();
+    epForm.classList.remove("hidden");
+    renderSettingsList();
+    settingsBody.scrollTop = 0;
+    epNameInput.focus();
+  });
+
+  epFormCancel.addEventListener("click", closeEpForm);
+
+  epNameInput.addEventListener("input", clearEpFormValidation);
+  epUrlInput.addEventListener("input", clearEpFormValidation);
+  epNameInput.addEventListener("keydown", function (ev) {
+    if (ev.key === "Escape") { ev.preventDefault(); epFormCancel.click(); return; }
+    if (ev.key === "Enter") {
+      ev.preventDefault();
+      if (!epUrlInput.value.trim()) {
+        epUrlInput.focus();
+      } else {
+        epFormSave.click();
+      }
+    }
+  });
+  epUrlInput.addEventListener("keydown", function (ev) {
+    if (ev.key === "Escape") { ev.preventDefault(); epFormCancel.click(); return; }
+    if (ev.key === "Enter") { ev.preventDefault(); epFormSave.click(); }
+  });
+
+  epFormSave.addEventListener("click", function () {
+    const urlCheck = normalizeAndValidateEndpointUrl(epUrlInput.value, state.editingIndex);
+
+    if (urlCheck.error) {
+      epForm.classList.add("has-error");
+      epFormErr.textContent = urlCheck.error;
+      epFormErr.classList.remove("hidden");
+      epUrlInput.focus();
+      return;
+    }
+
+    const name = epNameInput.value.trim() || deriveEndpointName(urlCheck.host);
+    clearEpFormValidation();
+    if (state.editingIndex >= 0) {
+      const target = draftEndpoints[state.editingIndex];
+      target.name = name;
+      target.url = urlCheck.normalizedUrl;
+      target.host = urlCheck.host;
+    } else {
+      draftEndpoints.unshift({
+        id: "ep-" + Date.now(),
+        name: name,
+        host: urlCheck.host,
+        url: urlCheck.normalizedUrl,
+        status: "ok",
+        latency: isLanHost(urlCheck.host) ? 20 : 45
+      });
+    }
+    closeEpForm();
+  });
+
+  pwToggle.addEventListener("click", function () {
+    passwordInput.type = passwordInput.type === "password" ? "text" : "password";
+  });
+
+  usernameInput.addEventListener("input", function () { setFormMessage("", ""); });
+  passwordInput.addEventListener("input", function () { setFormMessage("", ""); });
+
+  probeBtn.addEventListener("click", function () {
+    if (state.probing) return;
+    state.probing = true;
+    probeBtn.disabled = true;
+    probeBtn.classList.add("is-spinning");
+
+    const snapshot = state.endpoints.map(function (e) {
+      return { status: e.status === "probing" ? "ok" : e.status, latency: e.latency };
+    });
+
+    state.endpoints.forEach(function (e) { e.status = "probing"; });
+    renderRouteList();
+    syncSubmitState();
+
+    state.endpoints.forEach(function (e, i) {
+      setTimeout(function () {
+        const prev = snapshot[i];
+        e.status = prev.status;
+        if (prev.status === "ok" || prev.status === "warn") {
+          const base = isLanHost(e.host) ? 16 : 39;
+          e.latency = base + Math.floor(Math.random() * 8);
+        } else {
+          e.latency = null;
+        }
+        renderRouteList();
+
+        const stillProbing = state.endpoints.some(function (x) { return x.status === "probing"; });
+        if (!stillProbing) {
+          state.probing = false;
+          probeBtn.disabled = false;
+          probeBtn.classList.remove("is-spinning");
+          syncSubmitState();
+        }
+      }, 240 + i * 160);
+    });
+  });
+
+  document.getElementById("loginForm").addEventListener("submit", function (e) {
+    e.preventDefault();
+    const ep = getSelectedEndpoint();
+    if (!ep || ep.status === "err") {
+      setFormMessage("error", "Không phản hồi trên tuyến đã chọn.");
+      return;
+    }
+    if (!usernameInput.value.trim() || !passwordInput.value.trim()) {
+      setFormMessage("error", "Cần nhập đủ tài khoản và mật khẩu.");
+      return;
+    }
+    if (ep.status === "warn") {
+      ep.status = "ok";
+      renderRouteList();
+      submitBtn.disabled = false;
+      setFormMessage("ok", "Đã xác nhận chứng chỉ (" + ep.host + ") và đăng nhập.");
+      return;
+    }
+    setFormMessage("ok", "Đăng nhập thành công (" + ep.latency + " ms).");
+  });
+
+  function applyScenario(key) {
+    document.querySelectorAll(".demo-chip").forEach(function (c) {
+      c.classList.toggle("active", c.getAttribute("data-scenario") === key);
+    });
+    if (state.view === "settings") switchView("login");
+
+    if (key === "lan-ok") {
+      if (state.endpoints[0]) { state.endpoints[0].status = "ok"; state.endpoints[0].latency = 18; }
+      if (state.endpoints[1]) { state.endpoints[1].status = "warn"; state.endpoints[1].latency = 26; }
+      if (state.endpoints[2]) { state.endpoints[2].status = "ok"; state.endpoints[2].latency = 42; }
+      if (state.endpoints[3]) { state.endpoints[3].status = "err"; state.endpoints[3].latency = null; }
+      state.selectedId = state.endpoints[0].id;
+      renderRouteList();
+      syncRouteScrollbar();
+      syncSubmitState();
+    } else if (key === "lan-confirm") {
+      if (state.endpoints[0]) { state.endpoints[0].status = "warn"; state.endpoints[0].latency = 21; }
+      if (state.endpoints[1]) { state.endpoints[1].status = "warn"; state.endpoints[1].latency = 26; }
+      if (state.endpoints[2]) { state.endpoints[2].status = "ok"; state.endpoints[2].latency = 44; }
+      if (state.endpoints[3]) { state.endpoints[3].status = "err"; state.endpoints[3].latency = null; }
+      state.selectedId = state.endpoints[0].id;
+      renderRouteList();
+      syncRouteScrollbar();
+      syncSubmitState();
+    } else if (key === "remote-ok") {
+      if (state.endpoints[0]) { state.endpoints[0].status = "err"; state.endpoints[0].latency = null; }
+      if (state.endpoints[1]) { state.endpoints[1].status = "err"; state.endpoints[1].latency = null; }
+      if (state.endpoints[2]) { state.endpoints[2].status = "ok"; state.endpoints[2].latency = 41; }
+      if (state.endpoints[3]) { state.endpoints[3].status = "ok"; state.endpoints[3].latency = 58; }
+      state.selectedId = (state.endpoints[2] || state.endpoints[0]).id;
+      renderRouteList();
+      syncRouteScrollbar();
+      syncSubmitState();
+    } else if (key === "offline") {
+      state.endpoints.forEach(function (e) { e.status = "err"; e.latency = null; });
+      state.selectedId = state.endpoints[0].id;
+      renderRouteList();
+      syncRouteScrollbar();
+      syncSubmitState();
+    } else if (key === "bad-pw") {
+      if (state.endpoints[0]) { state.endpoints[0].status = "ok"; state.endpoints[0].latency = 18; }
+      state.selectedId = state.endpoints[0].id;
+      renderRouteList();
+      submitBtn.disabled = false;
+      setFormMessage("error", "Sai tài khoản hoặc mật khẩu AD.");
+    }
+  }
+
+  document.querySelectorAll(".demo-chip").forEach(function (chip) {
+    chip.addEventListener("click", function () {
+      applyScenario(chip.getAttribute("data-scenario"));
+    });
+  });
+
+  function setTheme(choice) {
+    document.querySelectorAll(".theme-seg button").forEach(function (b) {
+      const selected = b.getAttribute("data-theme-choice") === choice;
+      b.classList.toggle("active", selected);
+      b.setAttribute("aria-pressed", String(selected));
+    });
+    const resolved = choice === "auto"
+      ? (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light")
+      : choice;
+    document.documentElement.setAttribute("data-theme", resolved);
+  }
+  document.querySelectorAll(".theme-seg button").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      setTheme(btn.getAttribute("data-theme-choice"));
+    });
+  });
+
+  setTheme(document.documentElement.dataset.theme);
+  renderRouteList();
+  syncSubmitState();
+</script>
+</body>
+</html>

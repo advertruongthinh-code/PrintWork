@@ -1,0 +1,211 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-18T04:15:00+07:00",
+  "title": "Hệ thống giao diện PrintWork",
+  "extensions": {
+    "colorMeta": {
+      "btn-primary-bg": {
+        "role": "primary",
+        "displayName": "Nền nút chính",
+        "canonical": "#191919",
+        "tonalRamp": ["#0b0b0b", "#191919", "#303030", "#4a4a4a", "#757575", "#a4a4a4", "#d7d7d7", "#efefef"]
+      },
+      "focus-blue": {
+        "role": "accent",
+        "displayName": "Xanh tiêu điểm",
+        "canonical": "#257de0",
+        "tonalRamp": ["#0e3d7e", "#1b55a8", "#2370cd", "#257de0", "#4a96eb", "#6aabf1", "#a9cff9", "#ebf3fc"]
+      },
+      "brand-navy": {
+        "role": "brand",
+        "displayName": "Xanh Navy PrintWork",
+        "canonical": "#1B365D",
+        "tonalRamp": ["#0d1c33", "#142947", "#1B365D", "#2D5A9E", "#3669B5", "#5a86c8", "#96b5e2", "#dce8f8"]
+      },
+      "brand-orange": {
+        "role": "brand",
+        "displayName": "Cam PrintWork",
+        "canonical": "#C24E0E",
+        "tonalRamp": ["#662705", "#9E3E08", "#C24E0E", "#D96625", "#F0803C", "#f5a06d", "#f9c4a3", "#fde8da"]
+      },
+      "bg-canvas": {
+        "role": "neutral",
+        "displayName": "Nền làm việc chính",
+        "canonical": "#ffffff",
+        "tonalRamp": ["#0b0b0b", "#191919", "#1f1f1f", "#303030", "#8a8a8a", "#d9d9d9", "#fafafa", "#ffffff"]
+      },
+      "bg-sidebar": {
+        "role": "neutral",
+        "displayName": "Nền thanh bên",
+        "canonical": "#fafafa",
+        "tonalRamp": ["#141414", "#1f1f1f", "#262626", "#404040", "#858585", "#c8c8c8", "#f0f0f0", "#fafafa"]
+      },
+      "bg-popover": {
+        "role": "neutral",
+        "displayName": "Nền trình đơn nổi",
+        "canonical": "#ffffff",
+        "tonalRamp": ["#191919", "#242424", "#303030", "#454545", "#7a7a7a", "#b8b8b8", "#e8e8e8", "#ffffff"]
+      },
+      "sel-bg": {
+        "role": "selection",
+        "displayName": "Nền dòng đang chọn",
+        "canonical": "#EBF3FC",
+        "tonalRamp": ["#122132", "#1D2F45", "#274160", "#3a608d", "#6c92be", "#a5c3e6", "#d2e5f9", "#EBF3FC"]
+      },
+      "st-draft-ink": {
+        "role": "status",
+        "displayName": "Chữ trạng thái Nháp",
+        "canonical": "rgba(0, 0, 0, 0.60)",
+        "tonalRamp": ["#191919", "#363636", "#555555", "#6e6e6e", "#8e8e8e", "#adadad", "#d4d4d4", "#f0f0f0"]
+      },
+      "st-sync-ink": {
+        "role": "status",
+        "displayName": "Chữ trạng thái Chờ đồng bộ",
+        "canonical": "#9E3E08",
+        "tonalRamp": ["#5a2404", "#7c3206", "#9E3E08", "#c96a0e", "#fbb315", "#fccb58", "#fde29c", "#fef4d6"]
+      },
+      "st-ready-ink": {
+        "role": "status",
+        "displayName": "Chữ trạng thái Sẵn sàng in",
+        "canonical": "#0e3d7e",
+        "tonalRamp": ["#092854", "#0e3d7e", "#1a56ab", "#257de0", "#6aabf1", "#98c6f6", "#c8e1fb", "#ebf3fc"]
+      },
+      "st-done-ink": {
+        "role": "status",
+        "displayName": "Chữ trạng thái Hoàn thành",
+        "canonical": "#006c10",
+        "tonalRamp": ["#003d09", "#00540c", "#006c10", "#109823", "#53c556", "#83d886", "#b6eab8", "#e5f9e6"]
+      },
+      "st-cancel-ink": {
+        "role": "status",
+        "displayName": "Chữ trạng thái Đã hủy",
+        "canonical": "#a42528",
+        "tonalRamp": ["#5e1315", "#801c1f", "#a42528", "#c83839", "#dc3c3d", "#f49090", "#f9bdbd", "#fde6e6"]
+      }
+    },
+    "typographyMeta": {
+      "body": { "displayName": "Nội dung chuẩn", "purpose": "Văn bản, ô bảng dữ liệu và nhãn điều khiển mặc định." },
+      "wordmark": { "displayName": "Nhãn thương hiệu PrintWork", "purpose": "Chỉ dùng cho chữ PrintWork trên thanh đầu trang." },
+      "nav": { "displayName": "Mục điều hướng", "purpose": "Liên kết màn hình trong thanh bên trái." },
+      "nav-current": { "displayName": "Mục điều hướng đang mở", "purpose": "Đánh dấu màn hình hiện tại trong thanh bên." },
+      "table-heading": { "displayName": "Tiêu đề cột bảng", "purpose": "Hàng tiêu đề bảng dữ liệu 47 px." },
+      "button": { "displayName": "Nhãn nút thường", "purpose": "Nút tác vụ và thao tác hàng loạt." },
+      "button-primary": { "displayName": "Nhãn nút chính", "purpose": "Nút hành động chính có nền tương phản cao." },
+      "badge": { "displayName": "Huy hiệu trạng thái", "purpose": "Nhãn trạng thái đơn hàng, số đếm và thẻ gia công." },
+      "search": { "displayName": "Ô tìm kiếm", "purpose": "Ô lọc nhanh trên danh sách đơn giản." },
+      "card-heading": { "displayName": "Tiêu đề thẻ xưởng", "purpose": "Hàng đầu thẻ Kanban dùng để nắm kéo." },
+      "mono": { "displayName": "Chữ đơn cách", "purpose": "Mã lệnh, kích thước, diện tích, đường dẫn SMB và phím tắt." }
+    },
+    "shadows": [
+      { "name": "shadow-popover", "value": "0 0 0 1px rgba(0, 0, 0, 0.08), 0 8px 24px rgba(0, 0, 0, 0.12), 0 2px 6px rgba(0, 0, 0, 0.08)", "purpose": "Trình đơn nổi, bộ chọn lịch và hộp xác nhận (Dark dùng viền inset 5% + bóng sâu)." },
+      { "name": "shadow-float-left", "value": "-8px 0 24px rgba(0, 0, 0, 0.14), -2px 0 6px rgba(0, 0, 0, 0.08)", "purpose": "Ngăn Chi tiết lệnh khi mở nổi bên phải." },
+      { "name": "shadow-float-right", "value": "8px 0 24px rgba(0, 0, 0, 0.14), 2px 0 6px rgba(0, 0, 0, 0.08)", "purpose": "Thanh bên khi mở nổi." },
+      { "name": "shadow-float-top", "value": "0 -8px 24px rgba(0, 0, 0, 0.14), 0 -2px 6px rgba(0, 0, 0, 0.08)", "purpose": "Khay nhập tệp khi mở nổi từ thanh đáy." },
+      { "name": "shadow-toast", "value": "0 8px 20px rgba(0, 0, 0, 0.18)", "purpose": "Thông báo trạng thái nổi." },
+      { "name": "tooltip-shadow", "value": "0 2px 8px rgba(11, 11, 11, 0.18)", "purpose": "Chú thích nổi và gợi ý phím tắt." },
+      { "name": "thumb-shadow", "value": "0 1px 2px rgba(11, 11, 11, 0.08), 0 0 0 1px rgba(0, 0, 0, 0.06)", "purpose": "Nút đang chọn trong cụm chuyển chế độ." }
+    ],
+    "motion": [
+      { "name": "dur-fast", "value": "60ms", "purpose": "Phản hồi di chuột vào thanh chia." },
+      { "name": "dur-snap", "value": "120ms", "purpose": "Chuyển nền nút, hàng và mục trình đơn." },
+      { "name": "dur-base", "value": "200ms", "purpose": "Đóng mở thanh bên và ngăn phụ." },
+      { "name": "ease-snap", "value": "cubic-bezier(0.32, 0.72, 0, 1)", "purpose": "Đường cong chuẩn cho kéo thả FLIP và bật/tắt ngắn." },
+      { "name": "ease-out", "value": "cubic-bezier(0.165, 0.84, 0.44, 1)", "purpose": "Chuyển động đóng mở khung." },
+      { "name": "ease-out-cubic", "value": "cubic-bezier(0.215, 0.61, 0.355, 1)", "purpose": "Hạ độ mờ thanh cuộn nổi." }
+    ],
+    "breakpoints": [
+      { "name": "toolbar-compact", "value": "820px" },
+      { "name": "bottombar-compact", "value": "520px" },
+      { "name": "inspector-stack", "value": "340px" },
+      { "name": "kanban-compact", "value": "340px" },
+      { "name": "office-legacy", "value": "1280px" },
+      { "name": "workshop-legacy", "value": "1366px" }
+    ]
+  },
+  "components": [
+    {
+      "name": "Nút chính",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Nút hành động chính có nền tương phản cao ở cả Sáng và Tối.",
+      "html": "<button class=\"ds-btn-primary\" type=\"button\">Lưu ánh xạ</button>",
+      "css": ".ds-btn-primary { height: 30px; padding: 0 10px; border: 0; border-radius: 8px; background: #191919; color: #ffffff; font-size: 12.5px; font-weight: 550; cursor: pointer; transition: background-color 120ms cubic-bezier(0.32, 0.72, 0, 1); } .ds-btn-primary:hover { background: #3c3c3c; } .ds-btn-primary:focus-visible { outline: 2px solid #257de0; outline-offset: 1px; }"
+    },
+    {
+      "name": "Nút thường",
+      "kind": "button",
+      "refersTo": "button",
+      "description": "Nút tác vụ trung tính trên thanh đáy và thanh công cụ.",
+      "html": "<button class=\"ds-btn\" type=\"button\">Xuất Excel</button>",
+      "css": ".ds-btn { height: 30px; padding: 0 10px; border: 0; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.08); border-radius: 8px; background: rgba(11, 11, 11, 0.05); color: rgba(0, 0, 0, 0.90); font-size: 12.5px; font-weight: 435; cursor: pointer; transition: background-color 120ms cubic-bezier(0.32, 0.72, 0, 1); } .ds-btn:hover { background: rgba(0, 0, 0, 0.05); } .ds-btn:focus-visible { outline: 2px solid #257de0; outline-offset: 1px; }"
+    },
+    {
+      "name": "Nút biểu tượng",
+      "kind": "button",
+      "refersTo": "button-icon",
+      "description": "Nút chỉ dùng biểu tượng Lucide 28 x 28 px.",
+      "html": "<button class=\"ds-btn-icon\" type=\"button\" aria-label=\"Đóng\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M18 6 6 18\"/><path d=\"m6 6 12 12\"/></svg></button>",
+      "css": ".ds-btn-icon { width: 28px; height: 28px; padding: 0; border: 0; border-radius: 8px; background: transparent; color: rgba(0, 0, 0, 0.60); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; } .ds-btn-icon:hover { background: rgba(0, 0, 0, 0.05); color: rgba(0, 0, 0, 0.90); } .ds-btn-icon:focus-visible { outline: 2px solid #257de0; outline-offset: 1px; }"
+    },
+    {
+      "name": "Mục điều hướng thanh bên",
+      "kind": "nav",
+      "refersTo": "nav-current",
+      "description": "Mục điều hướng chính của thanh bên trái cao 32 px.",
+      "html": "<button class=\"ds-nav-item is-active\" type=\"button\">Lệnh sản xuất</button>",
+      "css": ".ds-nav-item { height: 32px; padding: 0 10px; border: 0; border-radius: 8px; background: transparent; color: rgba(0, 0, 0, 0.60); font-size: 13.5px; font-weight: 435; text-align: left; cursor: pointer; } .ds-nav-item:hover { background: rgba(0, 0, 0, 0.05); color: rgba(0, 0, 0, 0.90); } .ds-nav-item.is-active { background: rgba(0, 0, 0, 0.07); color: rgba(0, 0, 0, 0.90); font-weight: 550; } .ds-nav-item:focus-visible { outline: 2px solid #257de0; outline-offset: 1px; }"
+    },
+    {
+      "name": "Thanh lọc lệnh nâng cao",
+      "kind": "input",
+      "refersTo": "filter",
+      "description": "Khung lọc biểu thức kiểu GitHub có thẻ điều kiện.",
+      "html": "<div class=\"ds-filter-box\"><span class=\"ds-filter-chip\">Trạng thái: Sẵn sàng in</span><input class=\"ds-filter-input\" type=\"text\" placeholder=\"Lọc lệnh...\" /></div>",
+      "css": ".ds-filter-box { min-height: 30px; padding: 3px 6px 3px 8px; border-radius: 8px; background: rgba(11, 11, 11, 0.05); display: flex; align-items: center; gap: 6px; } .ds-filter-box:focus-within { outline: 2px solid #257de0; outline-offset: 1px; } .ds-filter-chip { height: 22px; padding: 0 8px; border-radius: 6px; background: rgba(37, 125, 224, 0.12); color: #0e3d7e; font-size: 12px; display: inline-flex; align-items: center; } .ds-filter-input { border: 0; background: transparent; color: rgba(0, 0, 0, 0.90); font-size: 12.5px; outline: none; flex: 1; }"
+    },
+    {
+      "name": "Huy hiệu trạng thái",
+      "kind": "chip",
+      "refersTo": "badge-ready",
+      "description": "Nhãn trạng thái chỉ đọc cao 20 px kèm chấm tròn.",
+      "html": "<span class=\"ds-badge-ready\"><span class=\"ds-badge-dot\"></span>Sẵn sàng in</span>",
+      "css": ".ds-badge-ready { height: 20px; padding: 0 8px; border-radius: 9999px; background: rgba(37, 125, 224, 0.12); color: #0e3d7e; font-size: 11px; font-weight: 600; display: inline-flex; align-items: center; gap: 5px; } .ds-badge-dot { width: 6px; height: 6px; border-radius: 9999px; background: currentColor; }"
+    },
+    {
+      "name": "Thẻ Kanban xưởng",
+      "kind": "card",
+      "refersTo": "card",
+      "description": "Thẻ lệnh trong cột Xưởng in, chỉ kéo từ phần đầu thẻ.",
+      "html": "<article class=\"ds-k-card\"><div class=\"ds-k-head\"><span>16/12 · 04:00 PM</span><span>12.50 m2</span></div><div class=\"ds-k-body\">Bạt Hiflex 3.2m · Taimes</div></article>",
+      "css": ".ds-k-card { border: 1px solid rgba(0, 0, 0, 0.08); border-radius: 8px; background: rgba(0, 0, 0, 0.03); overflow: hidden; } .ds-k-head { padding: 8px 10px 6px; border-bottom: 1px solid rgba(0, 0, 0, 0.08); font-size: 11.5px; font-weight: 600; color: rgba(0, 0, 0, 0.90); display: flex; justify-content: space-between; cursor: grab; } .ds-k-body { padding: 8px 10px; font-size: 12.5px; color: rgba(0, 0, 0, 0.60); }"
+    },
+    {
+      "name": "Trình đơn nổi",
+      "kind": "custom",
+      "refersTo": "popover",
+      "description": "Khung trình đơn nổi bo góc 14 px, mỗi mục cao 28 px.",
+      "html": "<div class=\"ds-popover\"><button class=\"ds-pop-item\" type=\"button\">Mở chi tiết lệnh</button></div>",
+      "css": ".ds-popover { min-width: 196px; padding: 6px; border: 0; border-radius: 14px; background: #ffffff; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.08), 0 8px 24px rgba(0, 0, 0, 0.12), 0 2px 6px rgba(0, 0, 0, 0.08); } .ds-pop-item { width: 100%; height: 28px; padding: 0 8px; border: 0; border-radius: 8px; background: transparent; color: rgba(0, 0, 0, 0.90); font-size: 13px; text-align: left; cursor: pointer; } .ds-pop-item:hover { background: rgba(0, 0, 0, 0.05); } .ds-pop-item:focus-visible { outline: 2px solid #257de0; outline-offset: 1px; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "Bảng lệnh sản xuất",
+    "overview": "Mẫu Office v2 là chuẩn hình ảnh đã duyệt cho toàn bộ PrintWork. Dùng cùng chữ, màu, kích thước điều khiển và phản hồi tương tác cho Đăng nhập, Xưởng, Deployer và mọi cửa sổ PrintWork tự vẽ. Giữ bố cục phù hợp với công việc của từng cửa sổ.",
+    "keyCharacteristics": [
+      "Ưu tiên mã lệnh, phiên bản, hạn giao và trạng thái. Căn số thẳng hàng để đối chiếu nhanh.",
+      "Phân vùng bằng sắc độ nền, đường kẻ mảnh và khoảng đệm đều.",
+      "Dùng nhãn tiếng Việt bên cạnh tín hiệu màu. Tách thao tác xem tệp khỏi thao tác đổi trạng thái."
+    ],
+    "rules": [],
+    "dos": [
+      "Đối chiếu cùng vai trò, cỡ cửa sổ, chế độ màu và trạng thái dữ liệu trước khi so ảnh.",
+      "Thử bàn phím, chuột, tên truy cập, đường dẫn dài và chữ tiếng Việt có dấu ở cả hai chế độ.",
+      "Kiểm tra riêng khi mất mạng, không có dữ liệu, đang chờ, bị từ chối và khi khôi phục được kết nối."
+    ],
+    "donts": [
+      "Không thay nền nút chính bằng màu nhận diện hoặc tô cả dòng bằng màu của nhãn trạng thái.",
+      "Không dùng màu, hiệu ứng khi rê chuột hay chú thích nổi làm tín hiệu duy nhất cho hành động có rủi ro.",
+      "Không dùng số liệu, địa chỉ, danh sách quyền hay kết quả giả lập trong HTML làm cấu hình triển khai."
+    ]
+  }
+}
