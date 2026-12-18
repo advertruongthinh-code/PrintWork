@@ -1,5 +1,5 @@
 name: Plan (EGM + agent-skills)
-description: Tạo Plan cha theo dõi tiến độ 3 chặng EGM -> agent-skills -> Nghiệm thu
+description: Tạo Plan cha theo dõi các lát công việc từ thiết kế đến triển khai
 title: "[Plan] "
 labels: ["type:plan", "status:backlog"]
 body:
@@ -24,18 +24,6 @@ body:
     id: progress
     attributes:
       label: Tiến độ
-      value: |
-        - [ ] Đã rõ yêu cầu
-        - [ ] Đã làm xong
-        - [ ] Đã kiểm và review
-        - [ ] Đã lên main
-        - [ ] Owner nghiệm thu
-    validations:
-      required: true
-  - type: textarea
-    id: tasks
-    attributes:
-      label: Việc kỹ thuật
       value: |
         - [ ] Slice 1: (tạo issue con type:slice và gắn Sub-issue)
         - [ ] verify.ps1 đạt exit 0

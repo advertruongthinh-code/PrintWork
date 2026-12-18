@@ -13,7 +13,7 @@ jobs:
     if: "!github.event.repository.private || vars.USE_SELF_HOSTED_WINDOWS == 'true'"
     runs-on: ${{ vars.USE_SELF_HOSTED_WINDOWS == 'true' && fromJSON('["self-hosted", "windows", "fast"]') || 'ubuntu-latest' }}
     steps:
-      - name: Validate required checklist sections on tracked issue types
+      - name: Validate a single progress checklist on tracked issue types
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -24,14 +24,14 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $labels = @($env:ISSUE_LABELS -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
-          $trackedTypes = @('type:plan', 'type:slice', 'type:bug', 'type:qa', 'type:adr')
+          $trackedTypes = @('type:plan', 'type:slice', 'type:bug', 'type:qa', 'type:adr', 'type:chore')
           if (@($labels | Where-Object { $_ -in $trackedTypes }).Count -eq 0) {
             Write-Host 'Issue does not carry a tracked type label; skipping structure check.'
             exit 0
           }
 
           $body = if ($null -ne $env:ISSUE_BODY) { $env:ISSUE_BODY } else { '' }
-          $requiredHeaders = @('Ti\u1ebfn \u0111\u1ed9', 'Vi\u1ec7c k\u1ef9 thu\u1eadt')
+          $requiredHeaders = @()
           if (($labels -contains 'type:slice') -and ($labels -contains 'level:1')) {
             $requiredHeaders += 'T\u1ec7p s\u1ebd s\u1eeda', 'R\u1ee7i ro', 'C\u00e1ch ho\u00e0n t\u00e1c', 'C\u00e1ch ki\u1ec3m'
           }
@@ -41,19 +41,20 @@ jobs:
               $missing.Add("'## $([regex]::Unescape($hdr))'")
             }
           }
-          $milestones = @(
-            '\u0110\u00e3 r\u00f5 y\u00eau c\u1ea7u',
-            '\u0110\u00e3 l\u00e0m xong',
-            '\u0110\u00e3 ki\u1ec3m v\u00e0 review',
-            '\u0110\u00e3 l\u00ean main',
-            'Owner nghi\u1ec7m thu'
-          )
-          foreach ($ms in $milestones) {
-            if ($body -notmatch ('(?m)^\s*- \[[ xX]\] ' + $ms)) {
-              $missing.Add("'- [ ] $([regex]::Unescape($ms))'")
+          $progressPattern = '(?im)^#{2,3}[ \t]+Ti\u1ebfn \u0111\u1ed9[ \t]*\r?$'
+          $tasks = '(?m)^[ \t]*[-*][ \t]+\[[ xX]\][ \t]+\S'
+          $sections = [regex]::Split($body, $progressPattern)
+          if ($sections.Count -ne 2) {
+            $missing.Add("exactly one '## $([regex]::Unescape('Ti\u1ebfn \u0111\u1ed9'))' section")
+          } else {
+            $parts = $sections[1] -split '(?m)^#{1,3}[ \t]', 2
+            if ($parts[0] -notmatch $tasks -or $sections[0] -match $tasks -or ($parts.Count -gt 1 -and $parts[1] -match $tasks)) {
+              $missing.Add('task checkboxes grouped under the progress heading')
             }
           }
-
+          if ($body -match '(?m)^#{2,3}[ \t]+Vi\u1ec7c k\u1ef9 thu\u1eadt[ \t]*\r?$|^[ \t]*[-*][ \t]+\[[ xX]\][ \t]+Owner nghi\u1ec7m thu\b') {
+            $missing.Add('the single-checklist format (remove the separate technical heading and owner sign-off)')
+          }
           if ($missing.Count -eq 0) {
             Write-Host "Issue #$($env:ISSUE_NUMBER) matches checklist structure."
             exit 0
@@ -66,6 +67,6 @@ jobs:
             exit 0
           }
 
-          $msg = "$marker`nIssue body is missing recommended section(s)/checklist item(s): $($missing -join ', '). See .github/ISSUE_TEMPLATE/."
+          $msg = "$marker`nPlease check the issue format: $($missing -join ', '). See .github/ISSUE_TEMPLATE/."
           & gh issue comment $env:ISSUE_NUMBER --repo $env:GH_REPO --body $msg
           if ($LASTEXITCODE -ne 0) { throw "Failed to comment on issue #$($env:ISSUE_NUMBER)" }

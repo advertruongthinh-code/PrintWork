@@ -389,13 +389,6 @@ $mdLines.Add("- UI baseline parity: ``$(if ($mockupPassed) { 'PASS' } else { 'FA
 $mdLines.Add("- Recent 14-day exemptions: **$($recentExemptions.Count)**")
 $mdLines.Add('')
 $mdLines.Add([regex]::Unescape('## Ti\u1ebfn \u0111\u1ed9'))
-$mdLines.Add([regex]::Unescape('- [ ] \u0110\u00e3 r\u00f5 y\u00eau c\u1ea7u'))
-$mdLines.Add([regex]::Unescape('- [ ] \u0110\u00e3 l\u00e0m xong'))
-$mdLines.Add([regex]::Unescape('- [ ] \u0110\u00e3 ki\u1ec3m v\u00e0 review'))
-$mdLines.Add([regex]::Unescape('- [ ] \u0110\u00e3 l\u00ean main'))
-$mdLines.Add([regex]::Unescape('- [ ] Owner nghi\u1ec7m thu'))
-$mdLines.Add('')
-$mdLines.Add([regex]::Unescape('## Vi\u1ec7c k\u1ef9 thu\u1eadt'))
 
 if (-not $mockupPassed) {
   $mdLines.Add("- [ ] Fix UI baseline parity failure: $mockupSummary")

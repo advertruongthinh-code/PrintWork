@@ -325,13 +325,6 @@ jobs:
               $summaryLine
               ''
               ([regex]::Unescape('## Ti\u1ebfn \u0111\u1ed9'))
-              ([regex]::Unescape('- [ ] \u0110\u00e3 r\u00f5 y\u00eau c\u1ea7u'))
-              ([regex]::Unescape('- [ ] \u0110\u00e3 l\u00e0m xong'))
-              ([regex]::Unescape('- [ ] \u0110\u00e3 ki\u1ec3m v\u00e0 review'))
-              ([regex]::Unescape('- [ ] \u0110\u00e3 l\u00ean main'))
-              ([regex]::Unescape('- [ ] Owner nghi\u1ec7m thu'))
-              ''
-              ([regex]::Unescape('## Vi\u1ec7c k\u1ef9 thu\u1eadt'))
               '- [ ] Inspect failing Nightly job logs and reproduce'
               '- [ ] Fix root cause and verify with verify.ps1'
             ) -join "`n"

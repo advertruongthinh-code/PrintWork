@@ -55,18 +55,6 @@ body:
     attributes:
       label: Tiến độ
       value: |
-        - [ ] Đã rõ yêu cầu
-        - [ ] Đã làm xong
-        - [ ] Đã kiểm và review
-        - [ ] Đã lên main
-        - [ ] Owner nghiệm thu
-    validations:
-      required: true
-  - type: textarea
-    id: tasks
-    attributes:
-      label: Việc kỹ thuật
-      value: |
         - [ ] Tái hiện lỗi và xác định nguyên nhân
         - [ ] Sửa lỗi
         - [ ] Thêm test hoặc rule để lỗi không tái diễn
