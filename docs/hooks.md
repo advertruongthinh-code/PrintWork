@@ -62,6 +62,14 @@ Bậc model và skill routing là cưỡng chế mềm theo bảng matrix trong 
 
 "Tin gần nhất" của `duyệt Fable` là tin có `origin` gần nhất trên chuỗi `parentUuid` đi ngược từ dòng chứa `tool_use_id` của lệnh gọi hiện tại (#78). Với `duyệt gọi CLI` (#110) và `duyệt SSH root` (#119), chỉ thị tồn tại suốt hội thoại trên cả 3 nền tảng (Claude dò ngược chuỗi `parentUuid` của các tin `human` — vẫn chặn nếu tin kích hoạt mới nhất từ `peer`; Antigravity đọc phần `<USER_REQUEST>` của các dòng `USER_EXPLICIT` để bỏ qua `@[Quote]`/`SYSTEM_MESSAGE`; Codex đọc các `event_msg` `user_message`) cho tới khi gặp chỉ thị thu hồi tương ứng (`dừng ...` / `tắt ...` / `hủy ...` / `không duyệt ...`) hoặc kết thúc hội thoại. Dòng ghi thêm off-chain hay trùng `uuid` trên Claude bị từ chối; tệp lịch sử quá 1 GB hoặc đọc quá 10 giây coi như chưa duyệt. Giới hạn còn lại: sửa đè một dòng giữa tệp vẫn lọt.
 
+## Giữ PR bằng nhãn `hold`
+
+Chủ dự án hoặc CI Garden có thể đặt `hold`. Giữ nguyên nhãn khi cập nhật mã hoặc chạy lại CI. Cả agent và workflow đều phải chờ gỡ nhãn trước khi merge. Không tự gỡ nhãn.
+
+Workflow `pr-auto-merge.yml` kiểm tra lại nhãn trực tiếp trên PR khi thêm hoặc gỡ `hold`, khi PR sẵn sàng, khi bật tự merge của GitHub và khi CI thành công. Nếu còn nhãn, workflow hủy yêu cầu tự merge đã bật. Khi hết nhãn, PR phải đang mở, cùng repo, nhắm vào `main`, đã thoát bản nháp và đạt `CI Gate` ở lần CI mới nhất của đúng commit. Workflow đọc nhãn lần cuối ngay trước khi merge và ràng buộc lệnh với SHA đã kiểm tra. PR sửa workflow cần người có quyền merge kiểm tra cùng điều kiện.
+
+Đây là kiểm soát ở agent và GitHub Actions. Người có quyền merge thủ công vẫn phải kiểm tra nhãn. Lệnh merge ràng buộc SHA nhưng không khóa đồng thời nhãn. Thử các tình huống này bằng `pwsh -File scripts/tooling/test-pr-auto-merge.ps1`.
+
 ## PreToolUse: tạo issue
 
 | Đoạn chặn | Chặn gì | Làm đúng |
@@ -70,12 +78,9 @@ Bậc model và skill routing là cưỡng chế mềm theo bảng matrix trong 
 | `Blocked issue creation: write the body file i` | Ghi tệp body và tạo issue trong cùng một lệnh | Tách hai lệnh |
 | `Blocked issue creation: the body (--body-file` | `gh issue create` thiếu checklist chuẩn | Ghi body ra tệp ở một lệnh riêng, đủ mục lời chặn liệt kê, rồi dùng `--body-file` |
 
-Chuẩn checklist:
+Trên PrintWork Roadmap, dùng trường Status để theo dõi trạng thái. Mỗi card chỉ có một checklist dưới tiêu đề `## Tiến độ` hoặc `### Tiến độ`. Mỗi việc có một ô `- [ ]` và nội dung cụ thể. Đánh dấu bằng `scripts/tooling/issue-check.ps1` khi có bằng chứng.
 
-- Mục `Tiến độ`: Đã rõ yêu cầu, Đã làm xong, Đã kiểm và review, Đã lên main, Owner nghiệm thu.
-- Mục `Việc kỹ thuật`: mỗi task một ô.
-- Slice `level:1` thêm `Tệp sẽ sửa`, `Rủi ro`, `Cách hoàn tác`, `Cách kiểm`.
-- Agent tick bằng `scripts/tooling/issue-check.ps1` khi đã có bằng chứng. Ô `Owner nghiệm thu` chỉ tick khi owner nhắn đồng ý, kèm comment trích câu đó và ngày.
+Giữ mô tả, quyết định, rủi ro và các điều kiện phê duyệt thực tế. Gộp đầu việc vào tiến độ chung của card, không tạo thêm checklist kỹ thuật hoặc ô nghiệm thu mặc định. Slice `level:1` vẫn ghi `Tệp sẽ sửa`, `Rủi ro`, `Cách hoàn tác` và `Cách kiểm`.
 
 Hook kiểm lệnh `gh issue create` và `gh issue new` đi qua công cụ shell mà hook được đăng ký. Không bắt được: `gh api`, trang web, lệnh lồng trong `bash -c` hoặc `pwsh -Command`. Đường dẫn kiểu `/tmp/...` không đọc được; dùng đường dẫn tương đối hoặc kiểu Windows. Chữ `gh issue create` đứng sau xuống dòng, `;` hoặc `(` cũng bị coi là lệnh, kể cả trong heredoc hay chuỗi trong ngoặc kép như thông điệp commit.
 

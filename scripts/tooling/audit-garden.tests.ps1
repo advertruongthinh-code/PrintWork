@@ -145,8 +145,9 @@ try {
   if (-not $rep.ui_baseline_passed) {
     throw "Expected ui_baseline_passed = true; got detail: $($rep.ui_baseline_detail)"
   }
-  if ($md -notmatch '<!-- printwork-garden-report -->' -or $md -notmatch [regex]::Unescape('## Ti\u1ebfn \u0111\u1ed9')) {
-    throw 'Expected markdown report to contain marker and tracked checklist header'
+  if ($md -notmatch '<!-- printwork-garden-report -->' -or $md -notmatch '(?m)^## Ti\u1ebfn \u0111\u1ed9\r?\n- \[ \] \S' -or
+      $md -match 'Vi\u1ec7c k\u1ef9 thu\u1eadt|Owner nghi\u1ec7m thu') {
+    throw 'Expected the report marker and a single progress checklist'
   }
 
   # Regression test for relative -Root '.' (Nightly CI calls audit-garden.ps1 -Root '.').

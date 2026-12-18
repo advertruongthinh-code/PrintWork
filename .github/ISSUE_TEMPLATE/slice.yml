@@ -24,18 +24,6 @@ body:
     attributes:
       label: Tiến độ
       value: |
-        - [ ] Đã rõ yêu cầu
-        - [ ] Đã làm xong
-        - [ ] Đã kiểm và review
-        - [ ] Đã lên main
-        - [ ] Owner nghiệm thu
-    validations:
-      required: true
-  - type: textarea
-    id: tasks
-    attributes:
-      label: Việc kỹ thuật
-      value: |
         - [ ] Bước 1: (việc và điều kiện đạt)
         - [ ] Bước 2: (việc và điều kiện đạt)
     validations:

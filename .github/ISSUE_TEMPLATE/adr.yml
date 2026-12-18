@@ -20,18 +20,6 @@ body:
     attributes:
       label: Tiến độ
       value: |
-        - [ ] Đã rõ yêu cầu
-        - [ ] Đã làm xong
-        - [ ] Đã kiểm và review
-        - [ ] Đã lên main
-        - [ ] Owner nghiệm thu
-    validations:
-      required: true
-  - type: textarea
-    id: tasks
-    attributes:
-      label: Việc kỹ thuật
-      value: |
         - [ ] Cập nhật rule hoặc living spec
         - [ ] Thêm check tự động hoặc ghi rõ chỉ ghi văn bản
         - [ ] verify.ps1 đạt exit 0

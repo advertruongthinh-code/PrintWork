@@ -199,8 +199,9 @@ try {
 }
 $temp = New-TemporaryFile
 try {
-  $body = [regex]::Unescape('## Ti\u1ebfn \u0111\u1ed9\n- [ ] \u0110\u00e3 r\u00f5 y\u00eau c\u1ea7u\n- [ ] \u0110\u00e3 l\u00e0m xong\n- [x] \u0110\u00e3 ki\u1ec3m v\u00e0 review\n- [ ] \u0110\u00e3 l\u00ean main\n- [ ] Owner nghi\u1ec7m thu\n\n## Vi\u1ec7c k\u1ef9 thu\u1eadt\n- [ ] task\n')
-  $legacyBody = $body.Replace('Owner', [regex]::Unescape('B\u1ea1n'))
+  $body = [regex]::Unescape('## Ti\u1ebfn \u0111\u1ed9\n- [ ] task\n')
+  $emptySection = $body.Replace('- [ ] task', "## Notes`n- [ ] elsewhere")
+  $legacyBody = [regex]::Unescape('## Vi\u1ec7c k\u1ef9 thu\u1eadt\n- [ ] task\n')
   [IO.File]::WriteAllText($temp.FullName, $body, [Text.UTF8Encoding]::new($false))
   $file = $temp.FullName.Replace('\', '/')
   foreach ($case in @(
@@ -210,7 +211,13 @@ try {
       @('allow', 'gh issue create --title t --help'),
       @('allow', "gh issue create --title `"Support -F flag`" --body-file `"$file`""),
       @('allow', "gh issue create --title t --body `"$body`""),
+      @('allow', "gh issue create --title t --body `"$($body.Replace('## ', '### ').Replace('[ ]', '[x]'))`""),
+      @('deny', "gh issue create --title t --body `"$emptySection`""),
       @('deny', "gh issue create --title t --body `"$legacyBody`""),
+      @('deny', "gh issue create --title t --body `"$body$legacyBody`""),
+      @('deny', "gh issue create --title t --body `"$body$body`""),
+      @('deny', "gh issue create --title t --body `"- [ ] other`n$body`""),
+      @('deny', "gh issue create --title t --body `"$($body.Replace('task', [regex]::Unescape('Owner nghi\u1ec7m thu')))`""),
       @('deny', 'gh issue create --body-file missing-body.md'),
       @('allow', "rm -f old.txt; gh issue create --body-file `"$file`""),
       @('deny', "cp -f `"$file`" x; gh issue create --body text"),
@@ -348,12 +355,12 @@ if ($env:OS -eq 'Windows_NT') {
   $savedPath = $env:PATH
   try {
     $null = New-Item -ItemType Directory -Force -Path $fake
-    $original = [regex]::Unescape('## Ti\u1ebfn \u0111\u1ed9\n- [ ] \u0110\u00e3 l\u00e0m xong\n- [ ] verify')
+    $original = [regex]::Unescape('## Ti\u1ebfn \u0111\u1ed9\n- [ ] Ki\u1ec3m tra b\u1ed9 l\u1ecdc\n- [ ] verify')
     $utf8 = [Text.UTF8Encoding]::new($false)
     [IO.File]::WriteAllText("$fake/view.json", (@{ body = $original; updatedAt = 't' } | ConvertTo-Json -Compress), $utf8)
     [IO.File]::WriteAllText("$fake/gh.cmd", "@echo off`r`nif `"%2`"==`"view`" (type `"%~dp0view.json`") else (copy /y `"%5`" `"%~dp0edited.md`" >nul)`r`n")
     $env:PATH = "$fake;$env:PATH"
-    $item = [regex]::Unescape('\u0110\u00e3 l\u00e0m xong')
+    $item = [regex]::Unescape('Ki\u1ec3m tra b\u1ed9 l\u1ecdc')
     & $pwshExe -NoProfile -File (Join-Path $PSScriptRoot 'issue-check.ps1') -Issue 1 -Item $item | Out-Null
     if ($LASTEXITCODE -ne 0) { throw 'issue-check failed against the fake gh' }
     $edited = [IO.File]::ReadAllText("$fake/edited.md", $utf8)

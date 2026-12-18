@@ -1015,13 +1015,24 @@ if ($issueCreate.Success -and $issueTail -cnotmatch '\s(?:--help|-h)(?:\s|$)') {
   } elseif ($issueTail -cmatch '(?:--body|\s-b)(?:\s+|=)') {
     $issueBody = $issueTail -creplace '^[\s\S]*?(?:--body|\s-b)(?:\s+|=)["'']?', ''
   }
-  $required = @('Ti\u1ebfn \u0111\u1ed9', 'Vi\u1ec7c k\u1ef9 thu\u1eadt')
+  $required = @()
   if ("$cmd`n$issueBody" -match 'type:slice' -and "$cmd`n$issueBody" -match 'level:1\b') {
     $required += 'T\u1ec7p s\u1ebd s\u1eeda', 'R\u1ee7i ro', 'C\u00e1ch ho\u00e0n t\u00e1c', 'C\u00e1ch ki\u1ec3m'
   }
   $missing = @($required | Where-Object { $issueBody -notmatch ('(?m)^#{2,3} ' + $_) } | ForEach-Object { "'## $([regex]::Unescape($_))'" })
-  foreach ($milestone in @('\u0110\u00e3 r\u00f5 y\u00eau c\u1ea7u', '\u0110\u00e3 l\u00e0m xong', '\u0110\u00e3 ki\u1ec3m v\u00e0 review', '\u0110\u00e3 l\u00ean main', 'Owner nghi\u1ec7m thu')) {
-    if ($issueBody -notmatch ('(?m)^\s*- \[[ xX]\] ' + $milestone)) { $missing += "'- [ ] $([regex]::Unescape($milestone))'" }
+  $progressPattern = '(?im)^#{2,3}[ \t]+Ti\u1ebfn \u0111\u1ed9[ \t]*\r?$'
+  $tasks = '(?m)^[ \t]*[-*][ \t]+\[[ xX]\][ \t]+\S'
+  $sections = [regex]::Split($issueBody, $progressPattern)
+  if ($sections.Count -ne 2) {
+    $missing += "exactly one '## $([regex]::Unescape('Ti\u1ebfn \u0111\u1ed9'))' section"
+  } else {
+    $parts = $sections[1] -split '(?m)^#{1,3}[ \t]', 2
+    if ($parts[0] -notmatch $tasks -or $sections[0] -match $tasks -or ($parts.Count -gt 1 -and $parts[1] -match $tasks)) {
+      $missing += 'task checkboxes grouped under the progress heading'
+    }
+  }
+  if ($issueBody -match '(?m)^#{2,3}[ \t]+Vi\u1ec7c k\u1ef9 thu\u1eadt[ \t]*\r?$|^[ \t]*[-*][ \t]+\[[ xX]\][ \t]+Owner nghi\u1ec7m thu\b') {
+    $missing += 'the single-checklist format (remove the separate technical heading and owner sign-off)'
   }
   if ($missing.Count) {
     Write-GuardDecision $effProvider 'deny' "Blocked issue creation: the body (--body-file written beforehand, or --body) is missing $($missing -join ', ')."
