@@ -1,11 +1,11 @@
 # Bộ mockup và quy chuẩn giao diện PrintWork v2
 
-Tài liệu này lập chỉ mục các bản minh họa HTML/CSS tĩnh đã được chủ dự án duyệt cho PrintWork v2 và định rõ ranh giới sử dụng. Tài liệu này chỉ khóa tham chiếu hình thức giao diện (UI/UX); thiết kế kỹ thuật, hợp đồng API và phân quyền vẫn chờ duyệt riêng ở quy trình EGM và ADR `#128`.
+[Office v2](printwork-client-v2-office-mockup.html) là chuẩn hình ảnh chủ dự án đã duyệt cho mọi cửa sổ PrintWork tự vẽ. Đăng nhập và Deployer dùng lại chuẩn này. Chủ dự án đã duyệt [ADR #128](https://github.com/advertruongthinh-code/PrintWork/issues/128) về kiến trúc. Thiết kế kỹ thuật chi tiết vẫn chờ duyệt riêng theo EGM.
 
 ## 1. Nguồn chuẩn hình ảnh đã duyệt
 
 *   **Chuẩn gốc:** [printwork-client-v2-office-mockup.html](printwork-client-v2-office-mockup.html) (SHA-256: `192356ccff4db2223b27399d701df4d4c72aced4ed6ed59e022111e08ba48a28`). Mọi cửa sổ PrintWork tự vẽ phải tuân theo hệ thống token, khoảng đệm, bảng, thanh công cụ, thanh đáy, trình đơn nổi và hộp xác nhận trong bản Office này.
-*   **Quy chuẩn hệ thống thiết kế:** [DESIGN.md](../../../DESIGN.md) và sidecar `.impeccable/design.json` trích xuất trực tiếp các token Sáng/Tối, chữ, bán kính bo, bóng đổ và quy tắc thành phần từ bản Office chuẩn.
+*   **Quy chuẩn hệ thống thiết kế:** [DESIGN.md](../../../DESIGN.md) và [dữ liệu Impeccable](../../../.impeccable/design.json) trích xuất trực tiếp các token Sáng/Tối, chữ, bán kính bo, bóng đổ và quy tắc thành phần từ bản Office chuẩn.
 *   **CSS dùng chung:** [printwork-shared-ui.css](printwork-shared-ui.css) chứa bảng biến màu và kiểu dùng chung cho Đăng nhập và Deployer v2.
 
 ## 2. Bản đồ màn hình và trạng thái
@@ -13,9 +13,20 @@ Tài liệu này lập chỉ mục các bản minh họa HTML/CSS tĩnh đã đ�
 | Tệp / Bề mặt | Phạm vi màn hình và trạng thái | Ghi chú đối chiếu |
 | --- | --- | --- |
 | [printwork-client-v2-office-mockup.html](printwork-client-v2-office-mockup.html) | **Văn phòng (`manager`, `coordinator`):** Lệnh sản xuất (20 cột, bộ lọc nâng cao kiểu GitHub, Khay nhập file in, Chi tiết lệnh), Lịch giao (Tháng nhiều ngày + Tuần 7 cột), Báo cáo & Đóng gói (`Chốt báo cáo tháng`, `Đóng sổ & Lưu trữ (ZIP)`), Danh mục (`Máy in & Vật liệu`, `Gia công`, `Phiên hệ thống`, `Ánh xạ AD`). **Xưởng (`operator`):** Kanban 4 cột và Lịch giao. | Tab `Thống kê lệnh sản xuất` cũ đã hợp nhất vào nút khoảng thời gian trên thanh công cụ `Lệnh sản xuất`. Chức năng `Đóng sổ & Lưu trữ (ZIP)` phụ thuộc API Server ở wave sau (kiểm tra năng lực Server trước khi kích hoạt thật). |
-| [printwork-client-v2-login-mockup.html](printwork-client-v2-login-mockup.html) | **Đăng nhập & Cài đặt tuyến:** 1 shell cố định `440 × 454 px`, chuyển qua lại giữa Đăng nhập và Cài đặt máy chủ (`endpoints`), cụm 3 chế độ Sáng/Tối/Hệ thống, khe thông báo cố định chiều cao. | Kích thước trong HTML là `440 × 454 px` (bản brief phỏng vấn cũ ghi `440 × 416 px`, được theo dõi tại `#128`). Không chứa mật khẩu điền sẵn. |
+| [printwork-client-v2-login-mockup.html](printwork-client-v2-login-mockup.html) | **Đăng nhập & Cài đặt tuyến:** 1 shell cố định `440 × 454 px`, chuyển qua lại giữa Đăng nhập và Cài đặt máy chủ (`endpoints`), cụm 3 chế độ Sáng/Tối/Hệ thống, khe thông báo cố định chiều cao. | Kích thước trong HTML là `440 × 454 px` (thay số đo cũ `440 × 416 px` khi đối chiếu hình ảnh). Không chứa mật khẩu điền sẵn. |
 | [printwork-deployer-v2-mockup.html](printwork-deployer-v2-mockup.html) | **Deployer v2:** Tổng quan DS923+, Phiên bản & Triển khai (6 pha), Phân quyền AD, Dữ liệu & Sao lưu, Nâng cao, hộp thoại Đổi NAS. | Đã đồng bộ nút chính Sáng/Tối, bẫy phím `Tab` và nút Hủy theo chuẩn Office; chỉ dùng dữ liệu giả minh họa. |
 | Bề mặt kế thừa theo [DESIGN.md](../../../DESIGN.md) | Hộp thoại cập nhật bắt buộc HTTP `426`, màn hình trợ giúp ngoại tuyến `F1`, thông báo mất mạng / bị từ chối vùng mạng (`403 network_zone_forbidden`). | Chưa tách tệp HTML riêng trong đợt mockup này; khi triển khai phải dùng đúng token, hộp thoại modal và nút chuẩn của `DESIGN.md`. |
+
+### Các trạng thái cần đối chiếu khi triển khai
+
+| Nơi sử dụng | Cần kiểm tra ngoài trạng thái minh họa |
+| --- | --- |
+| Đăng nhập và chọn tuyến | Đang dò, mất kết nối, chứng chỉ TLS lần đầu hoặc đổi, sai máy chủ, hết phiên và bị từ chối vùng mạng. Phân biệt thao tác thử lại với xác nhận tin cậy. Danh sách tuyến minh họa không quyết định cấu hình máy trạm. |
+| Văn phòng và xưởng | Trống, đang tải, lỗi, thay quyền khi đang xem, xung đột, mất đồng bộ và hàng đợi gửi lại. Kiểm tra cả thông tin tệp, ảnh xem trước, xuất báo cáo và trạng thái qua ngày. |
+| Cập nhật và trợ giúp | Khi HTTP 426 chặn làm việc, kiểm tra tải, lỗi xác minh và thử lại. Kiểm tra F1 khi mất mạng, thông báo và lệnh mở lại từ khay hệ thống. |
+| Deployer | Xác nhận khóa máy chủ SSH, lỗi quyền thư mục, triển khai thử, khôi phục bản sao, quay lui và xác nhận thao tác xóa. Hiển thị đúng NAS, tác động và đường hủy trước thao tác quan trọng. |
+
+Các trạng thái này là danh sách để rà soát. Ba tệp HTML chưa minh họa hết các trường hợp. Với phần chưa có mẫu, dùng cấu trúc gần nhất trong Office và ghi rõ phần cần duyệt khi bổ sung thiết kế.
 
 ## 3. Ranh giới với hộp thoại hệ điều hành Windows
 
@@ -24,6 +35,8 @@ Các thành phần sau do hệ điều hành Windows / `.NET Framework 4.8` (`Pr
 *   Hộp thoại chọn tệp từ `XuatFile` (`OpenFileDialog` nhiều tệp) và hộp thoại lưu báo cáo `.xlsx` (`SaveFileDialog`).
 *   Mở tệp in hoặc thư mục chứa tệp trên SMB qua `explorer.exe /select`.
 *   Biểu tượng chạy nền ở khay hệ thống (`NotifyIcon`) và thông báo trạng thái kết nối.
+
+Windows quản lý khung và thao tác hệ thống. Nội dung do PrintWork cung cấp vẫn dùng thuật ngữ chung. Trình đơn hoặc hộp thoại do PrintWork tự vẽ từ khay hệ thống tuân theo Office.
 
 ## 4. Quy ước dữ liệu minh họa trong HTML
 
@@ -35,3 +48,11 @@ Toàn bộ địa chỉ mạng (`10.0.0.10`, `pw.truongthinhads.vn`, `100.100.99
 2. Mở từng tệp `.html` trực tiếp trong trình duyệt (không cần kết nối NAS), kiểm tra cả hai chế độ Sáng và Tối ở kích thước `1280 × 1024` và `1366 × 768` (riêng Đăng nhập kiểm tra khung `440 × 454 px`).
 3. Kiểm tra thao tác bàn phím (`Tab`, `Enter`, `Esc`), chuyển đổi vai trò trên bản Office và đóng/hủy hộp thoại trên bản Deployer.
 4. Chạy `pwsh -NoProfile -File scripts/tooling/verify.ps1 -Scope Repo` đạt `exit 0`.
+
+## 6. Cập nhật khi mẫu thay đổi
+
+1. Bắt đầu từ bản Office đã duyệt. Ghi lại mã băm và lý do thay đổi. Đọc [PRODUCT.md](../../../PRODUCT.md) để xác định người dùng và công việc, rồi dùng [DESIGN.md](../../../DESIGN.md) để tra màu, chữ, kích thước và hành vi. Nếu hai bản lệch nhau, đối chiếu CSS và trạng thái thật trong Office.
+2. Dùng `impeccable document` để đồng bộ quy chuẩn và [dữ liệu bảng tra](../../../.impeccable/design.json). Dùng `impeccable extract` khi cần tách kiểu hoặc thành phần dùng chung. Giữ quyết định thay đổi trong ADR và cập nhật chỉ mục [SITEMAP](../SITEMAP.md) khi thêm màn hình.
+3. Trong phần YAML của DESIGN.md, khóa có hậu tố `-dark` lưu giá trị Tối của cùng biến CSS. Ví dụ `bg-canvas-dark` đối chiếu với `--bg-canvas` khi Office ở chế độ Tối. Kiểm tra cả độ trong suốt. Dải tám sắc độ trong Impeccable chỉ để xem tương quan màu. Khi dựng giao diện, dùng giá trị gốc, kể cả bóng đổ theo chế độ.
+4. Các ví dụ thành phần độc lập dùng màu dự phòng theo `prefers-color-scheme`. Mở Office để kiểm tra tương tác đầy đủ. Các ngưỡng `min` và `max` trong bảng tra đo chiều rộng vùng chứa theo `@container`. Hai kích thước ở mục 5 dành cho kiểm thử cửa sổ.
+5. Đối chiếu ảnh cùng kích thước, tỷ lệ hiển thị, vai trò, dữ liệu và chủ đề. Lưu kết quả theo issue. Khi sửa ứng dụng, chụp lại UI smoke từ bản chạy thực tế sau lần sửa cuối và so với mẫu. Ghi riêng kết quả Chrome 109, WebView2 và các hộp thoại Windows.
