@@ -66,9 +66,13 @@ Bậc model và skill routing là cưỡng chế mềm theo bảng matrix trong 
 
 Chủ dự án hoặc CI Garden có thể đặt `hold`. Giữ nguyên nhãn khi cập nhật mã hoặc chạy lại CI. Cả agent và workflow đều phải chờ gỡ nhãn trước khi merge. Không tự gỡ nhãn.
 
-Workflow `pr-auto-merge.yml` kiểm tra lại nhãn trực tiếp trên PR khi thêm hoặc gỡ `hold`, khi PR sẵn sàng, khi bật tự merge của GitHub và khi CI thành công. Nếu còn nhãn, workflow hủy yêu cầu tự merge đã bật. Khi hết nhãn, PR phải đang mở, cùng repo, nhắm vào `main`, đã thoát bản nháp và đạt `CI Gate` ở lần CI mới nhất của đúng commit. Workflow đọc nhãn lần cuối ngay trước khi merge và ràng buộc lệnh với SHA đã kiểm tra. PR sửa workflow cần người có quyền merge kiểm tra cùng điều kiện.
+Workflow `pr-auto-merge.yml` kiểm tra lại nhãn trực tiếp trên PR khi thêm hoặc gỡ `hold`, khi PR sẵn sàng, khi bật tự merge của GitHub, khi CI thành công và khi có commit mới lên `main`. Nếu còn nhãn, workflow hủy yêu cầu tự merge đã bật. Khi hết nhãn, PR phải đang mở, cùng repo, nhắm vào `main`, đã thoát bản nháp, đã chứa đỉnh `main` hiện tại và đạt `CI Gate` ở lần CI mới nhất của đúng commit. Mặc định PR đủ điều kiện sẽ tự merge; chỉ `hold` do owner gắn (hoặc nhờ agent gắn) mới chặn, không có nhãn kích hoạt. Workflow đọc nhãn lần cuối ngay trước khi merge và ràng buộc lệnh với SHA đã kiểm tra. PR sửa workflow cần người có quyền merge kiểm tra cùng điều kiện.
 
-Đây là kiểm soát ở agent và GitHub Actions. Người có quyền merge thủ công vẫn phải kiểm tra nhãn. Lệnh merge ràng buộc SHA nhưng không khóa đồng thời nhãn. Thử các tình huống này bằng `pwsh -File scripts/tooling/test-pr-auto-merge.ps1`.
+Điều kiện "đã chứa đỉnh `main`" (`gh api compare/main...<sha>` có `behind_by == 0`) bảo đảm PR không xung đột và cây được merge chính là cây đã qua CI. PR lỗi thời không merge: workflow chỉ ghi một comment có dấu `printwork-behind-main` rồi chờ; người hoặc agent merge `main` vào nhánh (không rebase, không force-push), CI chạy lại và sự kiện kết thúc CI mở lượt merge kế tiếp. Merge bằng `GITHUB_TOKEN` không sinh sự kiện `push`, nên sau mỗi lần merge workflow tự báo các PR còn mở rằng `main` đã đổi.
+
+Cơ chế chạy theo sự kiện (`pull_request`, `workflow_run`, `push`), không dùng `schedule`, vòng chờ hay `gh run watch`; test kiểm điều này.
+
+Đây là kiểm soát ở agent và GitHub Actions. Repo private không bật được branch protection hay rulesets (cần GitHub Pro) và auto-merge gốc không biết nhãn `hold`, nên workflow không bao giờ bật `--auto`. Người có quyền merge thủ công vẫn phải kiểm tra nhãn. Lệnh merge ràng buộc SHA nhưng không khóa đồng thời nhãn. Thử các tình huống này bằng `pwsh -File scripts/tooling/test-pr-auto-merge.ps1`.
 
 ## PreToolUse: tạo issue
 
