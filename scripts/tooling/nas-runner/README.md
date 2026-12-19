@@ -1,6 +1,8 @@
 # Runner Nightly cho Synology DS918+
 
-Container GitHub Actions runner chạy lịch **nightly** (`02:00` giờ Việt Nam, workflow `.github/workflows/nightly.yml`) trên NAS xưởng DS918+. Không dùng cho fast CI mỗi PR để tránh nghẽn RAM/CPU (Celeron J3455) của dịch vụ SMB `SanXuat`.
+Container GitHub Actions runner chạy lịch **nightly** (`02:00` giờ Việt Nam, workflow `.github/workflows/nightly.yml`) trên NAS xưởng DS918+. Ngoài nightly, runner nhận các job nhẹ chỉ gọi `gh` hoặc kiểm cấu trúc: `check-issue-structure` (`issue-check.yml`), `sync-auto-merge` (`pr-auto-merge.yml`) và `notify-nightly-failure` (`nightly.yml`), để các job này không kẹt khi PC Windows tắt. Không dùng cho fast CI nặng mỗi PR (`repo-and-security`, `ci-gate` và các job build/test) để tránh nghẽn RAM/CPU (Celeron J3455) của dịch vụ SMB `SanXuat`; `scripts/tooling/test-nas-runner-config.ps1` kiểm tra ranh giới này.
+
+Runner chỉ chạy một job một lúc, nên job nhẹ có thể phải chờ khi nightly đang chạy (khoảng 7 đến 19 phút quanh `02:00` giờ Việt Nam). Tên runner `ds918-nightly` và nhãn `nightly` giữ nguyên theo lịch sử để không phải đăng ký lại runner.
 
 ## Cài đặt trên DS918+
 
@@ -16,7 +18,7 @@ Container GitHub Actions runner chạy lịch **nightly** (`02:00` giờ Việt 
    ```sh
    docker compose up -d --build
    ```
-5. Bật repository variable `USE_SELF_HOSTED_NAS=true` trên GitHub để điều phối `nightly.yml` về nhãn `self-hosted, linux, nas-ds918`.
+5. Bật repository variable `USE_SELF_HOSTED_NAS=true` trên GitHub để điều phối `nightly.yml` và các job nhẹ nói trên về nhãn `self-hosted, linux, nas-ds918`. Khi biến này tắt, các job nhẹ tự rơi về PC Windows (`USE_SELF_HOSTED_WINDOWS`) rồi `ubuntu-latest`.
 
 ## Ghi chú an toàn
 

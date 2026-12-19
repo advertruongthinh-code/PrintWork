@@ -48,4 +48,39 @@ if ($autoMerge -notmatch '(?m)^\s*workflow_run\s*:') {
   throw '.github/workflows/pr-auto-merge.yml must listen to workflow_run.'
 }
 
+# 5. Light jobs (gh calls, structure checks) prefer the DS918+ runner so they do not stall when the Windows PC is off;
+#    heavy PR jobs must stay off the Celeron J3455 NAS.
+function Get-RunsOn([string]$Text, [string]$Job, [string]$File) {
+  $m = [regex]::Match($Text, '(?ms)^  ' + [regex]::Escape($Job) + ':\s*\r?\n.*?^    runs-on:\s*(?<v>[^\r\n]+)')
+  if (-not $m.Success) { throw "Cannot find job '$Job' runs-on in $File." }
+  return $m.Groups['v'].Value
+}
+
+$lightJobs = @(
+  @{ File = '.github/workflows/issue-check.yml'; Job = 'check-issue-structure' },
+  @{ File = '.github/workflows/pr-auto-merge.yml'; Job = 'sync-auto-merge' },
+  @{ File = '.github/workflows/nightly.yml'; Job = 'notify-nightly-failure' }
+)
+foreach ($item in $lightJobs) {
+  $text = Read-Text $item.File
+  $runsOn = Get-RunsOn $text $item.Job $item.File
+  if ($runsOn -notmatch 'USE_SELF_HOSTED_NAS' -or $runsOn -notmatch 'nas-ds918') {
+    throw "$($item.File): light job '$($item.Job)' must be routed to the DS918+ runner via USE_SELF_HOSTED_NAS."
+  }
+  if ($runsOn.IndexOf('USE_SELF_HOSTED_NAS') -gt $runsOn.IndexOf('USE_SELF_HOSTED_WINDOWS')) {
+    throw "$($item.File): light job '$($item.Job)' must prefer the NAS runner before the Windows runner."
+  }
+}
+$issueCheck = Read-Text '.github/workflows/issue-check.yml'
+if ($issueCheck -notmatch '(?m)^\s+if:.*USE_SELF_HOSTED_NAS') {
+  throw '.github/workflows/issue-check.yml must accept USE_SELF_HOSTED_NAS in its job condition.'
+}
+
+$ci = Read-Text '.github/workflows/ci.yml'
+foreach ($heavy in @('repo-and-security', 'ci-gate', 'client-windows', 'server-windows')) {
+  if ((Get-RunsOn $ci $heavy '.github/workflows/ci.yml') -match 'nas-ds918') {
+    throw ".github/workflows/ci.yml: job '$heavy' must not run on the DS918+ runner (Celeron J3455 is reserved for light jobs and nightly)."
+  }
+}
+
 Write-Output 'PASS test-nas-runner-config'

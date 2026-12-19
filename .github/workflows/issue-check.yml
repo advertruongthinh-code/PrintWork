@@ -10,8 +10,8 @@ permissions:
 
 jobs:
   check-issue-structure:
-    if: "!github.event.repository.private || vars.USE_SELF_HOSTED_WINDOWS == 'true'"
-    runs-on: ${{ vars.USE_SELF_HOSTED_WINDOWS == 'true' && fromJSON('["self-hosted", "windows", "fast"]') || 'ubuntu-latest' }}
+    if: "!github.event.repository.private || vars.USE_SELF_HOSTED_NAS == 'true' || vars.USE_SELF_HOSTED_WINDOWS == 'true'"
+    runs-on: ${{ vars.USE_SELF_HOSTED_NAS == 'true' && fromJSON('["self-hosted", "linux", "nas-ds918"]') || (vars.USE_SELF_HOSTED_WINDOWS == 'true' && fromJSON('["self-hosted", "windows", "fast"]') || 'ubuntu-latest') }}
     steps:
       - name: Validate a single progress checklist on tracked issue types
         shell: pwsh
