@@ -7,7 +7,7 @@
 > | Model (effort) | AA Intelligence v5.1 | Engineering Index | LiveBench 2.0 tổng | Giá (vào/ra mỗi 1M token) |
 > | --- | --- | --- | --- | --- |
 > | Gemini 4 Neon (xhigh) | 59 | 63 | 85.7 | -- |
-> | Claude Opus 5.5 (max) | 55 | 61 | 82.3 | -- |
+> | Claude Opus 5.5 (max) | 55 | 61 | 82.3 | $4 / $20 |
 > | Gemini 4 Helium (xhigh / high / medium / low / minimal) | 55 / 50 / 40 / 25 / 21 | 59 / 55 / 47 / 34 / 29 | 80.9 | $1.50 / $7.50 |
 > | GPT-6.2 Sol (max / xhigh / high / medium / low) | 54 / 52 / 51 / 48 / 36 | 57 (max) | 80.0 | $2 / $10 |
 > | Claude Sonnet 5.5 (max / xhigh / high / medium / low) | 52 / 46 / 38 / 28 / 23 | 55 (max) | 75.4 | $2 / $10 |
@@ -15,7 +15,17 @@
 >
 > AA Intelligence Index v5.1 thấp hơn v5.0.2 khoảng 3 điểm, nên không so trực tiếp với số trước 2026-12-19. Hydrogen (xhigh) đạt AA 50 và LiveBench 75.4. ID Antigravity `gemini-4-helium-low` / `gemini-4-helium-high` đặt theo mẫu ID cũ của Hydrogen, chưa kiểm với danh sách model Antigravity thực tế; hook chỉ chặn Carbon, Astra và Fable nên ID sai không làm hỏng lệnh gọi nhưng phải sửa khi biết ID thật.
 
-> **Cập nhật 2026-12-20 (ADR #146):** Owner quyết định bỏ Claude Sonnet và Claude Haiku khỏi routing tự động. Phía Claude chỉ còn Opus theo effort: T0 `opus low`, T1 `opus medium` (workhorse, gồm `general-purpose`), T2 `opus high`, T3 `opus xhigh`; swarm T1 dùng `claude-opus-5-5-medium` thay `claude-sonnet-5-5-medium`. Owner vẫn được tự chỉ định Sonnet hoặc Haiku; hook không chặn hai model này. Chưa có điểm AA của Opus 5.5 theo từng mức effort (chỉ có mức max).
+> **Cập nhật 2026-12-20 (ADR #146):** Owner quyết định bỏ Claude Sonnet và Claude Haiku khỏi routing tự động. Phía Claude chỉ còn Opus theo effort: T0 `opus low`, T1 `opus medium` (workhorse, gồm `general-purpose`), T2 `opus high`, T3 `opus xhigh`; swarm T1 dùng `claude-opus-5-5-medium` thay `claude-sonnet-5-5-medium`. Owner vẫn được tự chỉ định Sonnet hoặc Haiku; hook không chặn hai model này. Điểm Opus 5.5 theo effort (AA v5.1, lấy ngày 2026-12-20):
+
+| Opus 5.5 effort | AA Intelligence | Chi phí mỗi task AA | Thời gian mỗi task (phút) |
+| --- | --- | --- | --- |
+| max | 55 | $12.22 | 28.8 |
+| xhigh | 54 | $7.40 | 18.8 |
+| high | 48 | $4.17 | 11.3 |
+| medium | 45 | $2.91 | 8.2 |
+| low | 32 | $1.16 | 3.6 |
+
+Giá token $4 / $20 mỗi 1M (vào/ra). Engineering Index theo từng effort chưa lấy được.
 
 Chủ dự án duyệt ngày 2026-12-06. Chưa qua phản biện EGM (owner chọn bỏ qua). Phạm vi: Claude, Gemini (Antigravity), Codex.
 
