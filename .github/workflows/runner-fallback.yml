@@ -6,7 +6,10 @@ name: Runner Fallback
 # there. Nightly switches back to 'hosted' once the month changes. GITHUB_TOKEN cannot write repo variables, so the
 # switch uses the fine-grained token PRINTWORK_RUNNER_MODE_TOKEN (Actions and Variables, this repo only).
 # A CI run that pr-auto-merge dispatched with GITHUB_TOKEN raises no workflow_run event, so its notify-auto-merge job
-# (on the local runners) dispatches this workflow with the run id instead.
+# (on the local runners) dispatches this workflow with the run id instead; its gate check also covers a CI Gate that
+# failed or was cancelled because its runner died.
+# It also re-runs, once, jobs whose local runner died mid-job, so the DS918+ going down does not stall auto-merge;
+# nightly is not watched and only runs on the DS918+.
 
 on:
   workflow_run:
@@ -35,12 +38,13 @@ jobs:
     # switch still need their re-run.
     if: >
       github.event_name == 'workflow_dispatch' ||
-      github.event.workflow_run.conclusion == 'failure' || github.event.workflow_run.conclusion == 'startup_failure'
+      github.event.workflow_run.conclusion == 'failure' || github.event.workflow_run.conclusion == 'startup_failure' ||
+      (github.event.workflow_run.conclusion == 'cancelled' && github.event.workflow_run.name == 'PrintWork CI')
     # Must not need a hosted runner: this runs exactly when hosted minutes are gone.
     runs-on: [self-hosted, printwork-light]
     timeout-minutes: 10
     steps:
-      - name: Switch to local runners when GitHub refused to start hosted jobs
+      - name: Move refused hosted jobs to local runners, re-run jobs that lost a local runner
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -53,6 +57,33 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $repo = "repos/$($env:GH_REPO)"
           if ($env:RUN_ID -notmatch '^\d+$' -or $env:RUN_ATTEMPT -notmatch '^\d+$') { throw 'run_id and run_attempt must be numbers' }
+
+          # Returns $true when the run may be re-run now. gh run rerun refuses a run that is still going, and
+          # notify-auto-merge dispatches this workflow from the last job of its own run, so wait (bounded) for it to
+          # finish. A PR's CI run that a newer run of the same branch replaced must not be re-run: it would rejoin the
+          # CI concurrency group and cancel the newer run.
+          function Test-CanRerun {
+            for ($i = 0; $i -lt 18; $i++) {
+              $run = & gh api "$repo/actions/runs/$($env:RUN_ID)" --jq '{status, name, event, head_branch, workflow_id}' | ConvertFrom-Json
+              if ($LASTEXITCODE -ne 0) { throw "Cannot read run $($env:RUN_ID)" }
+              if ($run.status -eq 'completed') { break }
+              Start-Sleep -Seconds 10
+            }
+            if ($run.status -ne 'completed') {
+              Write-Host "::warning::Run $($env:RUN_ID) has not finished after 3 minutes; not re-running it."
+              return $false
+            }
+            if ($run.name -eq 'PrintWork CI' -and $run.head_branch -ne 'main') {
+              $branch = [uri]::EscapeDataString([string]$run.head_branch)
+              $latest = & gh api "$repo/actions/workflows/$($run.workflow_id)/runs?branch=$branch&per_page=1" --jq '.workflow_runs[0].id'
+              if ($LASTEXITCODE -ne 0) { throw "Cannot read the newest CI run of $($run.head_branch)" }
+              if ("$latest" -ne $env:RUN_ID) {
+                Write-Host "Run $($env:RUN_ID) was replaced by run $latest on $($run.head_branch); not re-running it."
+                return $false
+              }
+            }
+            return $true
+          }
 
           # A refused job failed without a runner or a single step; its annotation names billing, the spending limit
           # or a budget. Any other failure is a real CI result and must not change the runner mode.
@@ -69,7 +100,35 @@ jobs:
             }
           }
           if (!$refused.Count) {
-            Write-Host "Run $($env:RUN_ID) failed for a reason other than hosted minutes; nothing to do."
+            # A local runner that dies mid-job (the DS918+ crashed on 2026-12-20) fails or cancels the job with a
+            # lost-communication or shutdown annotation. Re-run it once: the printwork-light jobs then go to whichever
+            # local machine is up. The runner mode stays as it is, and a second loss is left for a person.
+            $raw = & gh api --paginate "$repo/actions/runs/$($env:RUN_ID)/attempts/$($env:RUN_ATTEMPT)/jobs?per_page=100" --jq '.jobs[] | select((.conclusion == "failure" or .conclusion == "cancelled") and ((.labels // []) | index("self-hosted")) != null) | .id'
+            if ($LASTEXITCODE -ne 0) { throw "Cannot read the jobs of run $($env:RUN_ID)" }
+            $lost = @()
+            foreach ($jobId in @($raw | Where-Object { $_ })) {
+              $notes = (@(& gh api "$repo/check-runs/$jobId/annotations" --jq '.[].message') -join ' ')
+              if ($LASTEXITCODE -ne 0) { throw "Cannot read the annotations of job $jobId" }
+              if ($notes -match '(?i)lost communication with the server|received a shutdown signal') { $lost += $jobId }
+            }
+            if (!$lost.Count) {
+              Write-Host "Run $($env:RUN_ID) failed for a reason other than hosted minutes or a lost runner; nothing to do."
+              exit 0
+            }
+            Write-Host "A local runner was lost during $($lost.Count) job(s) of run $($env:RUN_ID)."
+            if ([int]$env:RUN_ATTEMPT -ge 2) {
+              Write-Host "::warning::Run $($env:RUN_ID) lost its runner again on attempt $($env:RUN_ATTEMPT); not re-running it."
+              exit 0
+            }
+            if ([string]::IsNullOrWhiteSpace($env:MODE_TOKEN)) {
+              Write-Host "::warning::PRINTWORK_RUNNER_MODE_TOKEN is not set. Re-run run $($env:RUN_ID) by hand: gh run rerun $($env:RUN_ID) --failed"
+              exit 0
+            }
+            if (!(Test-CanRerun)) { exit 0 }
+            $env:GH_TOKEN = $env:MODE_TOKEN
+            & gh run rerun $env:RUN_ID --repo $env:GH_REPO --failed
+            if ($LASTEXITCODE -ne 0) { throw "Cannot re-run the failed jobs of run $($env:RUN_ID)" }
+            Write-Host "Re-ran the jobs of run $($env:RUN_ID) that lost their runner."
             exit 0
           }
           Write-Host "GitHub refused to start $($refused.Count) hosted job(s) in run $($env:RUN_ID)."
@@ -79,6 +138,7 @@ jobs:
             Write-Host "::warning::Hosted minutes are used up but PRINTWORK_RUNNER_MODE_TOKEN is not set. Run: gh variable set RUNNER_MODE_SINCE --body $month; gh variable set RUNNER_MODE --body local; then re-run run $($env:RUN_ID)."
             exit 0
           }
+          $saved = $env:GH_TOKEN
           $env:GH_TOKEN = $env:MODE_TOKEN
           if ($env:CURRENT_MODE -ne 'local') {
             & gh variable set RUNNER_MODE_SINCE --repo $env:GH_REPO --body $month
@@ -95,6 +155,9 @@ jobs:
             Write-Host "::warning::Run $($env:RUN_ID) already has $($env:RUN_ATTEMPT) attempts; not re-running it."
             exit 0
           }
+          $env:GH_TOKEN = $saved
+          if (!(Test-CanRerun)) { exit 0 }
+          $env:GH_TOKEN = $env:MODE_TOKEN
           & gh run rerun $env:RUN_ID --repo $env:GH_REPO --failed
           if ($LASTEXITCODE -ne 0) { throw "Cannot re-run the failed jobs of run $($env:RUN_ID)" }
           Write-Host "Re-ran the failed jobs of run $($env:RUN_ID) on the local runners."

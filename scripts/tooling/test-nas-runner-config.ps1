@@ -97,6 +97,10 @@ foreach ($pair in @(@('server-windows', "vars.RUNNER_MODE == 'local'"), @('serve
 foreach ($file in '.github/workflows/ci.yml', '.github/workflows/pr-auto-merge.yml', '.github/workflows/issue-check.yml') {
   if ((Read-Text $file) -match 'USE_SELF_HOSTED_|nas-ds918') { throw "$file must route by RUNNER_MODE, not by USE_SELF_HOSTED_* or the NAS label." }
 }
+# Only nightly may depend on the DS918+ alone; everything else must keep running when it is down.
+foreach ($wf in Get-ChildItem (Join-Path $Root '.github/workflows') -Filter '*.yml' | Where-Object Name -ne 'nightly.yml') {
+  if ([IO.File]::ReadAllText($wf.FullName) -match 'nas-ds918') { throw ".github/workflows/$($wf.Name) must not need the DS918+ runner (nas-ds918); use printwork-light." }
+}
 $fallback = Read-Text '.github/workflows/runner-fallback.yml'
 # Not gated on RUNNER_MODE: runs refused after the first switch still need their re-run. CI runs dispatched with
 # GITHUB_TOKEN raise no workflow_run event, so notify-auto-merge hands them over by workflow_dispatch.
