@@ -99,9 +99,15 @@ function Get-OwnerDirectiveInText([string]$rawText, [string]$allowPhrase, [strin
 
 # Conversation-scoped owner approval across Claude, Codex, and Antigravity (ADR #110, ADR #119).
 # Returns $true iff the latest owner directive in this conversation enables the action and no revoke supersedes it.
+$script:OwnerApprovalWhy = ''
 function Test-OwnerDirective([object]$payloadObj, [string]$providerName, [string]$allowPhrase, [string[]]$revokePhrases) {
+  # Names the branch that refused, so a denial can say why instead of only quoting the phrase.
+  $script:OwnerApprovalWhy = 'no-directive'
   $path = [string](Get-JsonProp $payloadObj 'transcript_path')
   if ([string]::IsNullOrWhiteSpace($path)) { $path = [string](Get-JsonProp $payloadObj 'transcriptPath') }
+  if ([string]::IsNullOrWhiteSpace($path)) { $script:OwnerApprovalWhy = 'no-transcript-path' }
+  elseif (-not (Test-Path -LiteralPath $path -PathType Leaf)) { $script:OwnerApprovalWhy = 'transcript-missing' }
+  elseif ($providerName -eq 'claude' -and [string]::IsNullOrWhiteSpace([string](Get-JsonProp $payloadObj 'tool_use_id'))) { $script:OwnerApprovalWhy = 'no-tool-use-id' }
   if ([string]::IsNullOrWhiteSpace($path) -and $providerName -eq 'gemini') {
     $cid = [string](Get-JsonProp $payloadObj 'conversationId')
     if ($cid -match '^[0-9A-Fa-f-]{8,64}$') {
@@ -117,12 +123,17 @@ function Test-OwnerDirective([object]$payloadObj, [string]$providerName, [string
     if ($providerName -eq 'claude') {
       $callId = [string](Get-JsonProp $payloadObj 'tool_use_id')
       if ([string]::IsNullOrWhiteSpace($callId)) { return $false }
-      $lines = @{}
-      $byUuid = @{}
-      $startIdx = -1
       $uuidRx = [regex]'"uuid":"([0-9A-Fa-f-]{8,64})"'
-      $i = -1
-      foreach ($text in [IO.File]::ReadLines($path)) {
+      $lines = @{}; $byUuid = @{}; $startIdx = -1; $i = -1
+      # The app can write the assistant line holding this tool_use after the hook starts, so the first call of a
+      # message may not be on disk yet. Re-read a few times before concluding the call is missing (issue #144).
+      for ($attempt = 0; $attempt -lt 12 -and $startIdx -lt 0; $attempt++) {
+      if ($attempt -gt 0) { Start-Sleep -Milliseconds 250 }
+      $lines = @{}; $byUuid = @{}; $startIdx = -1; $i = -1
+      # Open shared and dispose on every exit: ReadLines left the file locked after a break, which blocked the app's own append.
+      $rdr = [IO.StreamReader]::new([IO.FileStream]::new($path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]'ReadWrite,Delete'))
+      try {
+      while ($null -ne ($text = $rdr.ReadLine())) {
         $i++
         if (($i % 2000) -eq 0 -and $clock.Elapsed -gt $budget) { return $false }
         if ($text.IndexOf('"uuid":"', [StringComparison]::Ordinal) -lt 0) { continue }
@@ -133,11 +144,16 @@ function Test-OwnerDirective([object]$payloadObj, [string]$providerName, [string
           if (-not $byUuid.ContainsKey($m.Groups[1].Value)) { $byUuid[$m.Groups[1].Value] = $i }
         }
         if ($startIdx -lt 0 -and $text.IndexOf($callId, [StringComparison]::Ordinal) -ge 0) {
-          $entry = $text | ConvertFrom-Json -Depth 64
+          # A line the app is still writing is cut off: stop this pass (not skip the line, a later copy of the id must not
+          # become the start) and let the next pass read it whole.
+          try { $entry = $text | ConvertFrom-Json -Depth 64 } catch { $startIdx = -1; break }
           $content = Get-JsonProp (Get-JsonProp $entry 'message') 'content'
           if ([string](Get-JsonProp $entry 'type') -eq 'assistant' -and @($content | Where-Object { [string](Get-JsonProp $_ 'type') -eq 'tool_use' -and [string](Get-JsonProp $_ 'id') -eq $callId }).Count) { $startIdx = $i }
         }
       }
+      } finally { $rdr.Dispose() }
+      }
+      if ($startIdx -lt 0) { $script:OwnerApprovalWhy = 'tool-call-not-in-transcript'; return $false }
       $idx = $startIdx
       $seenOrigin = $false
       while ($idx -ge 0) {
@@ -177,6 +193,7 @@ function Test-OwnerDirective([object]$payloadObj, [string]$providerName, [string
         $next = if ($parent -and $byUuid.ContainsKey($parent)) { $byUuid[$parent] } else { -1 }
         $idx = if ($next -lt $idx) { $next } else { -1 }
       }
+      $script:OwnerApprovalWhy = 'chain-ended-without-directive'
       return $false
     }
     if ($providerName -eq 'gemini') {
@@ -243,12 +260,16 @@ function Get-LastOwnerMessage([object]$payloadObj) {
     # Stream the file under the clock and keep only lines that carry a uuid: a line without one cannot be on the chain.
     # Lines are indexed by the uuids they mention without parsing them all; a line is parsed only when the walk reaches it,
     # and its parsed uuid must match, so a line that only quotes a uuid is rejected there.
-    $lines = @{}
-    $byUuid = @{}
-    $startIdx = -1
     $uuidRx = [regex]'"uuid":"([0-9A-Fa-f-]{8,64})"'
-    $i = -1
-    foreach ($text in [IO.File]::ReadLines($path)) {
+    $lines = @{}; $byUuid = @{}; $startIdx = -1; $i = -1
+    # The assistant line holding this tool_use can land on disk after the hook starts; re-read briefly (issue #144).
+    for ($attempt = 0; $attempt -lt 12 -and $startIdx -lt 0; $attempt++) {
+    if ($attempt -gt 0) { Start-Sleep -Milliseconds 250 }
+    $lines = @{}; $byUuid = @{}; $startIdx = -1; $i = -1
+    # Open shared and dispose on every exit: ReadLines left the file locked after a break, which blocked the app's own append.
+    $rdr = [IO.StreamReader]::new([IO.FileStream]::new($path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]'ReadWrite,Delete'))
+    try {
+    while ($null -ne ($text = $rdr.ReadLine())) {
       $i++
       if (($i % 2000) -eq 0 -and $clock.Elapsed -gt $budget) { return $null }
       if ($text.IndexOf('"uuid":"', [StringComparison]::Ordinal) -lt 0) { continue }
@@ -260,10 +281,13 @@ function Get-LastOwnerMessage([object]$payloadObj) {
         if (-not $byUuid.ContainsKey($m.Groups[1].Value)) { $byUuid[$m.Groups[1].Value] = $i }
       }
       if ($startIdx -lt 0 -and $text.IndexOf($callId, [StringComparison]::Ordinal) -ge 0) {
-        $entry = $text | ConvertFrom-Json -Depth 64
+        # A line the app is still writing is cut off: stop this pass and let the next pass read it whole.
+        try { $entry = $text | ConvertFrom-Json -Depth 64 } catch { $startIdx = -1; break }
         $content = Get-JsonProp (Get-JsonProp $entry 'message') 'content'
         if ([string](Get-JsonProp $entry 'type') -eq 'assistant' -and @($content | Where-Object { [string](Get-JsonProp $_ 'type') -eq 'tool_use' -and [string](Get-JsonProp $_ 'id') -eq $callId }).Count) { $startIdx = $i }
       }
+    }
+    } finally { $rdr.Dispose() }
     }
     $idx = $startIdx
     while ($idx -ge 0) {
@@ -617,6 +641,7 @@ if ($toolName -in @('', 'Bash', 'PowerShell', 'run_command', 'exec_command', 'sh
         $kind = [string]$rule.OwnerApproval
         if ($kind -eq 'cli' -and (Test-OwnerDirective $payload $effProvider $ownerCliPhrase $ownerCliRevokePhrases)) { continue }
         if ($kind -eq 'ssh_root' -and (Test-OwnerDirective $payload $effProvider $ownerSshRootPhrase $ownerSshRootRevokePhrases)) { continue }
+        Write-GuardDecision $effProvider 'deny' ($rule.Reason + " [approval check: $($script:OwnerApprovalWhy)]")
       }
       Write-GuardDecision $effProvider 'deny' $rule.Reason
     }
