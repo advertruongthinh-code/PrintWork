@@ -459,7 +459,9 @@ function Read-PrintWorkNormalizedTranscript {
     [Parameter(Mandatory = $true)]
     [AllowEmptyString()]
     [string]$TranscriptPath,
-    [int]$TailLines = 800
+    [int]$TailLines = 800,
+    # Lines the caller already picked out of the file at TranscriptPath; parsed instead of the file's tail.
+    [string[]]$Lines
   )
 
   $records = New-Object 'System.Collections.Generic.List[object]'
@@ -467,12 +469,13 @@ function Read-PrintWorkNormalizedTranscript {
   if (-not (Test-PrintWorkSafeTranscriptPath $TranscriptPath)) {
     return ,$records.ToArray()
   }
+  if ($null -eq $Lines) { $Lines = @(Get-Content -LiteralPath $TranscriptPath -Tail $TailLines -Encoding UTF8) }
 
   $errPattern = 'Language server status:\s*error|language server manager is not initialized|not allowed in this context|tool .* is not allowed'
   $mcpUnavailPattern = '(?i)not allowed in this context|tool .* is not allowed'
   $shellFailPattern = '(?m)^(?:Command|Process) exited with code [1-9]\d*\b|No module named graphify'
-  $hookDenyPattern = 'Blocked (?:Graphify query|stale Graphify query|routing high-stakes|unsupported swarm|weak model|Codex model|model|review subagent|review/verification swarm worker|cross-agent CLI|mixed git commit|unscoped Serena|directory-scoped Serena|Rust/C# edit|direct Rust/C# edit|broad code grep|full-file raw read|reading >= 3|edit on |force-push|git reset|direct shell access|reading local \.env|git push|changing core\.hooksPath|git commit/push)'
-  foreach ($line in @(Get-Content -LiteralPath $TranscriptPath -Tail $TailLines -Encoding UTF8)) {
+  $hookDenyPattern = 'Blocked (?:Graphify query|stale Graphify query|routing high-stakes|unsupported swarm|weak model|Codex model|model|review subagent|review/verification swarm worker|cross-agent CLI|mixed git commit|unscoped Serena|directory-scoped Serena|Rust/C# edit|direct Rust/C# edit|broad code grep|full-file raw read|reading >= 3|edit on |code edit|force-push|git reset|direct shell access|reading local \.env|git push|changing core\.hooksPath|git commit/push)'
+  foreach ($line in $Lines) {
     if ([string]::IsNullOrWhiteSpace($line)) { continue }
     $obj = $null
     try {
@@ -526,6 +529,12 @@ function Read-PrintWorkNormalizedTranscript {
       if ($obj.PSObject.Properties['payload'] -and $null -ne $obj.payload -and $obj.payload.PSObject.Properties['cwd']) {
         $codexWorkingDirectory = [string]$obj.payload.cwd
       }
+      continue
+    }
+
+    # Claude Code and Codex write these lines when they compact the conversation; skills loaded before are gone from context.
+    if ($recType -eq 'compacted' -or ($recType -eq 'system' -and $obj.PSObject.Properties['subtype'] -and [string]$obj.subtype -eq 'compact_boundary')) {
+      $records.Add([PSCustomObject]@{ Role = 'compact'; Text = ""; ToolCalls = @(); IsError = $false; IsHookDenial = $false; ErrorText = ""; McpUnavailable = $false })
       continue
     }
 
