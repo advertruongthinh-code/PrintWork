@@ -7,14 +7,18 @@ on:
   workflow_run:
     workflows: ["PrintWork CI"]
     types: [completed]
+  push:
+    branches: [main]
 
 permissions:
   actions: read
   contents: write
   pull-requests: write
 
+# One run at a time: a PR is only merged against the main that this run just read. A pending run replaced by a
+# newer one loses nothing because every run re-evaluates all open PRs.
 concurrency:
-  group: pr-auto-merge-${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha }}
+  group: pr-auto-merge
   cancel-in-progress: false
 
 jobs:
@@ -27,39 +31,71 @@ jobs:
       (github.event_name == 'workflow_run' &&
        github.event.workflow_run.event == 'pull_request' &&
        github.event.workflow_run.conclusion == 'success' &&
-       github.event.workflow_run.head_repository.full_name == github.repository)
+       github.event.workflow_run.head_repository.full_name == github.repository) ||
+      github.event_name == 'push'
     runs-on: ${{ vars.USE_SELF_HOSTED_NAS == 'true' && fromJSON('["self-hosted", "linux", "nas-ds918"]') || (vars.USE_SELF_HOSTED_WINDOWS == 'true' && fromJSON('["self-hosted", "windows", "fast"]') || 'ubuntu-latest') }}
     steps:
-      - name: Reconcile live labels and the latest successful CI attempt
+      - name: Reconcile live labels, branch sync and the latest successful CI attempt
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha }}
         run: |
           $ErrorActionPreference = 'Stop'
+          $repo = "repos/$($env:GH_REPO)"
+          $behindMarker = '<!-- printwork-behind-main -->'
 
-          function Test-MergeCandidate([int]$Number) {
+          # Returns the head SHA of a PR that may still merge, or $null. Read live: labels can change at any time.
+          function Get-MergeCandidate([int]$Number, [string]$ExpectedSha) {
             $raw = & gh pr view $Number --repo $env:GH_REPO --json state,baseRefName,headRefOid,isDraft,isCrossRepository,autoMergeRequest,labels
             if ($LASTEXITCODE -ne 0) { throw "Cannot read PR #$Number" }
             $pr = $raw | ConvertFrom-Json
-            if ($pr.state -ne 'OPEN' -or $pr.baseRefName -ne 'main' -or $pr.isCrossRepository) { return $false }
+            if ($pr.state -ne 'OPEN' -or $pr.baseRefName -ne 'main' -or $pr.isCrossRepository) { return $null }
             if ($null -eq $pr.labels) { throw "Cannot verify labels on PR #$Number" }
-            if (@($pr.labels | Where-Object { $_.name -eq 'hold' }).Count) {
-              if ($null -ne $pr.autoMergeRequest) {
-                & gh pr merge $Number --repo $env:GH_REPO --disable-auto | Out-Null
-                if ($LASTEXITCODE -ne 0) { throw "Cannot disable native auto-merge on PR #$Number" }
-              }
-              Write-Host "PR #$Number is on hold."
-              return $false
+            $held = @($pr.labels | Where-Object { $_.name -eq 'hold' }).Count -gt 0
+            # Native auto-merge ignores hold, sync and workflow rules and this repo has no branch protection to wait on.
+            if ($null -ne $pr.autoMergeRequest) {
+              & gh pr merge $Number --repo $env:GH_REPO --disable-auto | Out-Null
+              if ($LASTEXITCODE -ne 0) { throw "Cannot disable native auto-merge on PR #$Number" }
             }
-            return !$pr.isDraft -and $pr.headRefOid -eq $env:HEAD_SHA
+            if ($held) {
+              Write-Host "PR #$Number is on hold."
+              return $null
+            }
+            if ($pr.isDraft -or ($ExpectedSha -and $pr.headRefOid -ne $ExpectedSha)) { return $null }
+            return [string]$pr.headRefOid
           }
 
-          function Test-CiGate {
-            $repo = "repos/$($env:GH_REPO)"
-            $raw = & gh api "$repo/actions/workflows/ci.yml/runs?event=pull_request&head_sha=$($env:HEAD_SHA)&per_page=1" --jq '.workflow_runs[0] | {id,status,conclusion,run_attempt}'
+          # A rename out of .github/workflows/ also counts, so look at the previous name too.
+          function Test-TouchesWorkflows([int]$Number) {
+            $lines = @(& gh api --paginate "$repo/pulls/$Number/files?per_page=100" --jq '.[] | {filename, previous_filename}')
+            if ($LASTEXITCODE -ne 0) { throw "Cannot check files on PR #$Number" }
+            $hits = @($lines | Where-Object { $_ } | ForEach-Object { $_ | ConvertFrom-Json } |
+              Where-Object { "$($_.filename)" -like '.github/workflows/*' -or "$($_.previous_filename)" -like '.github/workflows/*' })
+            return $hits.Count -gt 0
+          }
+
+          # A head that contains the tip of main cannot conflict and merges the exact tree CI tested.
+          function Test-SyncedWithMain([int]$Number, [string]$Sha) {
+            $behind = & gh api "$repo/compare/main...$Sha" --jq '.behind_by'
+            if ($LASTEXITCODE -ne 0 -or "$behind" -notmatch '^\d+$') { throw "Cannot compare PR #$Number with main" }
+            if ([int]$behind -eq 0) { return $true }
+            Write-Host "PR #$Number is $behind commit(s) behind main."
+            # Only the marker posted by this workflow counts; anyone else quoting it must not silence the notice.
+            $comments = @(& gh api --paginate "$repo/issues/$Number/comments?per_page=100" --jq '.[] | {login: .user.login, body}')
+            if ($LASTEXITCODE -eq 0) {
+              $noted = @($comments | Where-Object { $_ } | ForEach-Object { $_ | ConvertFrom-Json } |
+                Where-Object { $_.login -eq 'github-actions[bot]' -and "$($_.body)".Contains($behindMarker) })
+              if (!$noted.Count) {
+                $null = & gh pr comment $Number --repo $env:GH_REPO --body "$behindMarker`nThis PR is behind main. Merge the latest main into the branch (no rebase, no force-push); CI then runs again and, when it passes and no hold label is set, the merge follows."
+                if ($LASTEXITCODE -ne 0) { Write-Warning "Could not comment on PR #$Number." }
+              }
+            }
+            return $false
+          }
+
+          function Test-CiGate([string]$Sha) {
+            $raw = & gh api "$repo/actions/workflows/ci.yml/runs?event=pull_request&head_sha=$Sha&per_page=1" --jq '.workflow_runs[0] | {id,status,conclusion,run_attempt}'
             if ($LASTEXITCODE -ne 0) { throw 'Cannot read PrintWork CI runs' }
             $run = $raw | ConvertFrom-Json
             if ($run.status -ne 'completed' -or $run.conclusion -ne 'success') { return $false }
@@ -68,28 +104,49 @@ jobs:
             return $gate -eq '1'
           }
 
-          $numbers = @($env:PR_NUMBER)
-          if (!$env:PR_NUMBER) {
-            $raw = & gh pr list --repo $env:GH_REPO --state open --base main --limit 1000 --json number,headRefOid
-            if ($LASTEXITCODE -ne 0) { throw 'Cannot list PRs for this CI run' }
-            $numbers = @($raw | ConvertFrom-Json | Where-Object { $_.headRefOid -eq $env:HEAD_SHA } | ForEach-Object { $_.number })
+          # Returns $true when the PR was merged. CanMerge is $false for the post-merge pass, which only reports staleness.
+          function Invoke-Reconcile([int]$Number, [bool]$CanMerge) {
+            $sha = Get-MergeCandidate $Number ''
+            if (!$sha) { return $false }
+            if (Test-TouchesWorkflows $Number) {
+              Write-Host "PR #$Number changes workflows and needs a merge by a maintainer."
+              return $false
+            }
+            if (!(Test-SyncedWithMain $Number $sha)) { return $false }
+            if (!$CanMerge) { return $false }
+            if (!(Test-CiGate $sha)) {
+              Write-Host "Waiting for CI Gate on $sha."
+              return $false
+            }
+
+            # Re-read hold, head and sync immediately before a SHA-bound merge. Never arm native auto-merge.
+            if (!(Get-MergeCandidate $Number $sha)) { return $false }
+            if (!(Test-SyncedWithMain $Number $sha)) { return $false }
+            $null = & gh pr merge $Number --repo $env:GH_REPO --squash --match-head-commit $sha --delete-branch
+            if ($LASTEXITCODE -ne 0) { throw "Cannot merge PR #$Number at $sha" }
+            return $true
           }
 
+          $raw = & gh pr list --repo $env:GH_REPO --state open --base main --limit 1000 --json number
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot list open PRs' }
+          $numbers = @($raw | ConvertFrom-Json | ForEach-Object { [int]$_.number } | Sort-Object)
+
+          # One failing PR must not hide the others, so errors are collected and raised at the end.
+          $errors = @()
+          $mergedNumber = 0
           foreach ($number in $numbers) {
-            if (!(Test-MergeCandidate $number)) { continue }
-            $workflowFiles = & gh api --paginate "repos/$($env:GH_REPO)/pulls/$number/files?per_page=100" --jq '.[] | select(.filename | startswith(".github/workflows/")) | .filename'
-            if ($LASTEXITCODE -ne 0) { throw "Cannot check files on PR #$number" }
-            if ($workflowFiles) {
-              Write-Host "PR #$number changes workflows and needs a merge by a maintainer."
-              continue
+            try {
+              if (Invoke-Reconcile $number $true) { $mergedNumber = $number; break }
+            } catch {
+              $errors += $_.Exception.Message
             }
-            if (!(Test-CiGate)) {
-              Write-Host "Waiting for CI Gate on $($env:HEAD_SHA)."
-              continue
-            }
-
-            # Never arm native auto-merge. Re-read hold immediately before a SHA-bound merge.
-            if (!(Test-MergeCandidate $number)) { continue }
-            & gh pr merge $number --repo $env:GH_REPO --squash --match-head-commit $env:HEAD_SHA --delete-branch
-            if ($LASTEXITCODE -ne 0) { throw "Cannot merge PR #$number at $($env:HEAD_SHA)" }
           }
+
+          # One merge per run: main moved, so every other PR is now behind. Merges made with GITHUB_TOKEN raise no
+          # push event, so tell them here, comment only.
+          if ($mergedNumber) {
+            foreach ($number in ($numbers | Where-Object { $_ -ne $mergedNumber })) {
+              try { [void](Invoke-Reconcile $number $false) } catch { $errors += $_.Exception.Message }
+            }
+          }
+          if ($errors.Count) { throw ($errors -join '; ') }
