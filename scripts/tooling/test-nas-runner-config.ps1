@@ -29,6 +29,10 @@ if ($compose -match '(?m)^\s*cpus\s*:') {
 if ($compose -notmatch '(?m)^\s*mem_limit\s*:') {
   throw 'scripts/tooling/nas-runner/docker-compose.yml must set mem_limit to protect DS918+ RAM.'
 }
+# DSM stops containers on shutdown like a manual stop, so unless-stopped leaves the runner down after a reboot (#147).
+if ($compose -notmatch '(?m)^\s*restart:\s*always\s*$') {
+  throw 'scripts/tooling/nas-runner/docker-compose.yml must set restart: always so the runner comes back after a DS918+ reboot.'
+}
 
 # 3. Nightly on DS918+ must run -Scope Server (not -Scope Repo,Server) to avoid 30m PowerShell hook overhead on Celeron J3455.
 $nightly = Read-Text '.github/workflows/nightly.yml'
