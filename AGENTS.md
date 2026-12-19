@@ -42,10 +42,10 @@ Dựa theo khuyến nghị chính thức của Graphify và Serena (cưỡng ch�
 
 Tích hợp từ [agent-intake-tiers.md](docs/designs/agent-intake-tiers.md) và điểm chuẩn cập nhật **2026-12-19**: `artificialanalysis.ai` Intelligence Index v5.1 (AA; thấp hơn v5.0.2 khoảng 3 điểm nên không so trực tiếp với số cũ; Eng = Engineering Index trong `#capability-indexes`) / `livebench.ai` 2.0 (LB; phát hành 2026-12-16; điểm AA ghi kèm mức effort, chi tiết ở [agent-model-routing.md](docs/designs/agent-model-routing.md)):
 - **Gemini 4 Neon** (xhigh): AA 59 | Eng 63 | LB **85.7** (#1 tổng thể; Agentic 82.6, Browser Use 95.6, Research 94.5, Reasoning 89.6; Coding 79.0, thua Astra 88.6).
-- **Claude Opus 5.5** (max): AA 55 | Eng 61 | LB 82.3 (Reasoning **92.2** đồng hạng #1, Coding 79.3).
+- **Claude Opus 5.5** (max/xhigh/high/medium/low): AA 55/54/48/45/32 | Eng 61 (max) | LB 82.3 (Reasoning **92.2** đồng hạng #1, Coding 79.3) | $4/$20; chi phí mỗi task AA $12.22/$7.40/$4.17/$2.91/$1.16.
 - **Gemini 4 Helium** (xhigh/high/medium/low): AA 55/50/40/25 | Eng 59/55/47/34 | LB 80.9 (Browser Use 96.1, Reasoning 90.2, Coding 73.8; $1.094/task thành công) | $1.50/$7.50. Thay Hydrogen (xhigh 50).
 - **GPT-6.2 Sol** (max/xhigh/high/medium/low): AA 54/52/51/48/36 | Eng 57 (max) | LB 80.0 (Coding 77.8; $0.570/task thành công) | $2/$10.
-- **Claude Sonnet 5.5** (max/xhigh/high/medium/low): AA 52/46/38/28/23 | Eng 55 (max) | LB 75.4 (Coding 68.7) | $2/$10. **Claude Haiku 5.5** (max/xhigh/high/medium/low): AA 34/31/26/22/17 | Eng 39 (max) | LB 67.5.
+- **Claude Sonnet 5.5 và Haiku 5.5:** không routing tự động (ADR #146; Sonnet medium AA 28, Haiku low AA 17). Phía Claude chỉ routing Opus theo effort, `opus (medium)` là workhorse (gồm `general-purpose`). Owner vẫn được tự chỉ định Sonnet hoặc Haiku; hook không chặn.
 - **Skill:** Các bộ dạng workflow (`pstack`, `egm`, `agent-skills`) dùng độc lập theo quy trình của từng bộ; **các skill đơn lẻ giữa các bộ kết hợp linh hoạt** theo bài toán. Chỉ hỏi làm rõ khi yêu cầu thật sự mơ hồ.
 
 ```yaml
@@ -68,7 +68,7 @@ work_profiles:
   explore_ci:
     scope: "Repo, GitHub Actions, Graphify/Serena"
     tier: light | spawn: "inline hoặc 1 subagent đơn"
-    model: { claude: "haiku (low)", codex: "gpt-6.2-sol (low)", antigravity: "gemini-4-helium-low / flash" }
+    model: { claude: "opus (low)", codex: "gpt-6.2-sol (low)", antigravity: "gemini-4-helium-low / flash" }
     skills: { standalone: [graphify, "pstack:ketchup", caveman] }
   design_contract:
     scope: "docs/domain.md, docs/designs/, hợp đồng API/WS/SSE"
@@ -78,7 +78,7 @@ work_profiles:
   backend_rust:
     scope: "server/ (axum, SQLite WAL, FICLONE, sync DS923+/DS918+), crates/printwork-thumbs/"
     tier: medium | spawn: "subagent hoặc /swarm nhỏ (author + verifier)"
-    model: { claude: "sonnet (medium) | lỗi khó: opus (high)", codex: "gpt-6.2-sol (medium-high)", antigravity: "gemini-4-helium-high | gemini-4-neon-high" }
+    model: { claude: "opus (medium) | lỗi khó: opus (high)", codex: "gpt-6.2-sol (medium-high)", antigravity: "gemini-4-helium-high | gemini-4-neon-high" }
     skills: { workflow: "agent-skills | pstack", standalone: [test-driven-development, debugging-and-error-recovery, "pstack:blast-radius"] }
   auth_security_migration:
     scope: "server/src/auth*, role-mapping.json, migrations/"
@@ -88,12 +88,12 @@ work_profiles:
   client_core_win7:
     scope: "client/ PrintWork.Core (.NET 4.8), SMB 1 chạm, 3 tuyến LAN/Tunnel, TOFU TLS, installer/*.ps1 (PS 2.0)"
     tier: medium | spawn: "subagent hoặc /swarm nhỏ"
-    model: { claude: "sonnet (medium) | mạng/Win7: opus (high)", codex: "gpt-6.2-sol (medium-high)", antigravity: "gemini-4-helium-high | gemini-4-neon-high" }
+    model: { claude: "opus (medium) | mạng/Win7: opus (high)", codex: "gpt-6.2-sol (medium-high)", antigravity: "gemini-4-helium-high | gemini-4-neon-high" }
     skills: { workflow: "agent-skills | pstack", standalone: [incremental-implementation, debugging-and-error-recovery, "pstack:figure-it-out"] }
   web_ui_client_deployer:
     scope: "Embedded Web UI Client v2 & Deployer v2 (WebView2, Chrome 109 Win7 --app=, HTML/CSS/Lucide, WCAG 2.2 AA, --qa)"
     tier: medium | spawn: "author + verifier (chụp UI smoke + đối chiếu PNG 1:1 mockup)"
-    model: { claude: "sonnet (medium) | audit: opus (high)", codex: "gpt-6.2-sol (medium-high)", antigravity: "gemini-4-neon-high / gemini-4-helium-high" }
+    model: { claude: "opus (medium) | audit: opus (high)", codex: "gpt-6.2-sol (medium-high)", antigravity: "gemini-4-neon-high / gemini-4-helium-high" }
     skills: { primary: "impeccable (Operate: mockup HTML/CSS -> implement 1:1)", standalone: [accessibility-engineering, browser-testing-with-devtools, "pstack:unslop (UX copy)"] }
   deployer_infra_release:
     scope: "Deployer .NET 8, Docker DS923+/DS918+, Cloudflare Tunnel, auto-update .zip SHA-256+RSA (HTTP 426), VERSION"
