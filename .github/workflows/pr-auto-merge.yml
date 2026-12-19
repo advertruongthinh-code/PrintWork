@@ -19,9 +19,20 @@ permissions:
   pull-requests: write
 
 # One run at a time: a PR is only merged against the main that this run just read. A pending run replaced by a
-# newer one loses nothing because every run re-evaluates all open PRs.
+# newer one loses nothing because every run re-evaluates all open PRs. A run whose job is skipped must not join the
+# group, or it replaces the pending real run (run 50470026440 did): the group repeats the job condition, which the
+# test keeps identical.
 concurrency:
-  group: pr-auto-merge
+  group: >-
+    ${{ ((github.event_name == 'pull_request' &&
+       github.event.pull_request.head.repo.full_name == github.repository &&
+       (github.event.label.name == 'hold' || github.event.action == 'ready_for_review' ||
+        github.event.action == 'auto_merge_enabled')) ||
+      (github.event_name == 'workflow_run' &&
+       github.event.workflow_run.head_repository.full_name == github.repository &&
+       ((github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success') ||
+        github.event.workflow_run.event == 'workflow_dispatch')) ||
+      github.event_name == 'push' || github.event_name == 'workflow_dispatch') && 'pr-auto-merge' || format('pr-auto-merge-skipped-{0}', github.run_id) }}
   cancel-in-progress: false
 
 jobs:
@@ -37,6 +48,7 @@ jobs:
         github.event.workflow_run.event == 'workflow_dispatch')) ||
       github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     runs-on: ${{ vars.USE_SELF_HOSTED_NAS == 'true' && fromJSON('["self-hosted", "linux", "nas-ds918"]') || (vars.USE_SELF_HOSTED_WINDOWS == 'true' && fromJSON('["self-hosted", "windows", "fast"]') || 'ubuntu-latest') }}
+    timeout-minutes: 15
     steps:
       - name: Reconcile live labels, branch sync and the latest successful CI attempt
         shell: pwsh
@@ -47,7 +59,6 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $repo = "repos/$($env:GH_REPO)"
           $behindMarker = '<!-- printwork-behind-main -->'
-          $updateMarker = '<!-- printwork-update-failed -->'
           $branches = @{}
 
           # Returns the head SHA of a PR that may still merge, or $null. Read live: labels can change at any time.
@@ -72,11 +83,14 @@ jobs:
             return [string]$pr.headRefOid
           }
 
-          # A rename out of .github/workflows/ also counts, so look at the previous name too.
+          # A rename out of .github/workflows/ also counts, so look at the previous name too. GitHub lists at most 3000
+          # files of a PR, so a list that long may hide a workflow change and counts as one.
           function Test-TouchesWorkflows([int]$Number) {
             $lines = @(& gh api --paginate "$repo/pulls/$Number/files?per_page=100" --jq '.[] | {filename, previous_filename}')
             if ($LASTEXITCODE -ne 0) { throw "Cannot check files on PR #$Number" }
-            $hits = @($lines | Where-Object { $_ } | ForEach-Object { $_ | ConvertFrom-Json } |
+            $lines = @($lines | Where-Object { $_ })
+            if ($lines.Count -ge 3000) { return $true }
+            $hits = @($lines | ForEach-Object { $_ | ConvertFrom-Json } |
               Where-Object { "$($_.filename)" -like '.github/workflows/*' -or "$($_.previous_filename)" -like '.github/workflows/*' })
             return $hits.Count -gt 0
           }
@@ -100,20 +114,27 @@ jobs:
             if ($LASTEXITCODE -ne 0) { Write-Warning "Could not comment on PR #$Number." }
           }
 
-          # State of the newest PR run, or run dispatched by this workflow after a branch update, of this exact commit:
-          # success needs the CI Gate job green. A dispatch by anyone else skips the CI Garden gate, so it never counts.
-          # The merge commit pushed after a branch update also raises a pull_request run that waits for approval
-          # (action_required) and never ran: it must not hide the dispatched run behind it.
+          # State of the CI Gate job in the newest PR run, or run this workflow dispatched after a branch update, of this
+          # exact commit.
+          # - Runs are told apart by actor, which stays the original starter when someone re-runs a run.
+          # - A dispatch by anyone else skips the CI Garden gate, so it never counts.
+          # - The merge commit pushed after a branch update makes GitHub add a pull_request run by the bot that never
+          #   runs (action_required, or zero jobs and failure): it must not hide the dispatched run.
+          # - Only the CI Gate job is read, not the run: the run also holds notify-auto-merge, which is still running
+          #   when it starts this workflow.
           function Get-CiState([string]$Sha) {
-            $raw = & gh api "$repo/actions/workflows/ci.yml/runs?head_sha=$Sha&per_page=20" --jq '[.workflow_runs[] | select((.event == "pull_request" or (.event == "workflow_dispatch" and .triggering_actor.login == "github-actions[bot]")) and .conclusion != "action_required")][0] | {id,status,conclusion,run_attempt}'
+            $raw = & gh api "$repo/actions/workflows/ci.yml/runs?head_sha=$Sha&per_page=20" --jq '[.workflow_runs[] | select((.event == "pull_request" and .actor.login != "github-actions[bot]" and .conclusion != "action_required") or (.event == "workflow_dispatch" and .actor.login == "github-actions[bot]"))][0] | {id,run_attempt,status}'
             if ($LASTEXITCODE -ne 0) { throw 'Cannot read PrintWork CI runs' }
             $run = $raw | ConvertFrom-Json
             if ($null -eq $run -or $null -eq $run.id) { return 'none' }
-            if ($run.status -ne 'completed') { return 'pending' }
-            if ($run.conclusion -ne 'success') { return 'failure' }
-            $gate = & gh api "$repo/actions/runs/$($run.id)/attempts/$($run.run_attempt)/jobs" --jq '[.jobs[] | select(.name == "CI Gate" and .conclusion == "success")] | length'
+            $raw = & gh api "$repo/actions/runs/$($run.id)/attempts/$($run.run_attempt)/jobs?per_page=100" --jq '[.jobs[] | select(.name == "CI Gate")][0] | {status,conclusion}'
             if ($LASTEXITCODE -ne 0) { throw 'Cannot read the CI Gate result' }
-            if ($gate -eq '1') { return 'success' }
+            $gate = $raw | ConvertFrom-Json
+            # A finished run without a CI Gate job (an invalid workflow file) failed; otherwise the job is not created
+            # yet, queued or running.
+            if ($null -eq $gate -or $null -eq $gate.status) { return $(if ($run.status -eq 'completed') { 'failure' } else { 'pending' }) }
+            if ($gate.status -ne 'completed') { return 'pending' }
+            if ($gate.conclusion -eq 'success') { return 'success' }
             return 'failure'
           }
 
@@ -157,15 +178,22 @@ jobs:
             if (!$sha -or (Get-BehindBy $Number $sha) -eq 0) { return $false }
             $branch = $branches[$Number]
             $newSha = & gh api -X POST "$repo/merges" -f "base=$branch" -f 'head=main' -f "commit_message=Merge main into $branch (pr-auto-merge)" --jq '.sha'
+            # 204 No Content: someone updated the branch since it was read and their push starts CI. Count it as this
+            # run's update so no second branch queues a CI run behind it.
+            if ($LASTEXITCODE -eq 0 -and [string]::IsNullOrWhiteSpace("$newSha")) {
+              Write-Host "PR #$Number is already up to date with main."
+              return $true
+            }
+            # Notices are keyed by the head they are about, so a later conflict on a new head is reported again.
             if ($LASTEXITCODE -ne 0 -or "$newSha" -notmatch '^[0-9a-f]{40}$') {
               Write-Warning "Could not merge main into PR #$Number."
-              Send-Notice $Number $updateMarker 'This PR is behind main and the automatic branch update failed (a conflict, or main changed workflow files). Merge the latest main into the branch by hand (no rebase, no force-push); CI then runs again and, when it passes and no hold label is set, the merge follows.'
+              Send-Notice $Number "<!-- printwork-update-failed:$sha -->" 'This PR is behind main and the automatic branch update failed (a conflict, or main changed workflow files). Merge the latest main into the branch by hand (no rebase, no force-push); CI then runs again and, when it passes and no hold label is set, the merge follows.'
               return $false
             }
             $null = & gh workflow run ci.yml --repo $env:GH_REPO --ref $branch
             if ($LASTEXITCODE -ne 0) {
               # The PR is now synced with no CI run, which no later run re-dispatches, so say so on the PR.
-              Send-Notice $Number $updateMarker 'Main was merged into this branch but PrintWork CI could not be started. Push a commit to the branch so CI runs (a manual CI dispatch does not count); when it passes and no hold label is set, the merge follows.'
+              Send-Notice $Number "<!-- printwork-ci-start-failed:$newSha -->" 'Main was merged into this branch but PrintWork CI could not be started. Push a commit to the branch so CI runs (a manual CI dispatch does not count); when it passes and no hold label is set, the merge follows.'
               throw "Updated PR #$Number to $newSha but could not start PrintWork CI"
             }
             Write-Host "Merged main into PR #$Number ($newSha) and started PrintWork CI."

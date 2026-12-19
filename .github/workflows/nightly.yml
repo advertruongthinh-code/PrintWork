@@ -15,6 +15,8 @@ concurrency:
 jobs:
   nightly-server-linux:
     runs-on: ${{ vars.USE_SELF_HOSTED_NAS == 'true' && fromJSON('["self-hosted", "linux", "nas-ds918"]') || 'ubuntu-latest' }}
+    # The slowest green run on the DS918+ took 30 min; a hang must not hold the NAS runner for 6 h.
+    timeout-minutes: 90
     if: "!github.event.repository.private || vars.USE_SELF_HOSTED_NAS == 'true' || vars.ENABLE_HOSTED_LINUX == 'true'"
     env:
       CARGO_BUILD_JOBS: "2"
@@ -186,6 +188,7 @@ jobs:
 
   nightly-client-nuget-audit:
     runs-on: ${{ vars.USE_SELF_HOSTED_WINDOWS == 'true' && fromJSON('["self-hosted", "windows", "fast"]') || 'windows-latest' }}
+    timeout-minutes: 20
     if: "!github.event.repository.private || vars.USE_SELF_HOSTED_WINDOWS == 'true' || vars.ENABLE_HOSTED_WINDOWS == 'true'"
     steps:
       - name: Checkout repository
@@ -290,9 +293,12 @@ jobs:
           }
 
   notify-nightly-failure:
-    if: failure() && github.event_name == 'schedule'
+    # A timed-out or cancelled job is as unverified as a failed one, so it opens the same issue. Read the job results:
+    # cancelled() reports a cancelled workflow, not a job stopped by its timeout.
+    if: always() && github.event_name == 'schedule' && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))
     needs: [nightly-server-linux, nightly-client-nuget-audit, nightly-garden-audit]
     runs-on: ${{ vars.USE_SELF_HOSTED_NAS == 'true' && fromJSON('["self-hosted", "linux", "nas-ds918"]') || (vars.USE_SELF_HOSTED_WINDOWS == 'true' && fromJSON('["self-hosted", "windows", "fast"]') || 'ubuntu-latest') }}
+    timeout-minutes: 10
     permissions:
       contents: read
       issues: write

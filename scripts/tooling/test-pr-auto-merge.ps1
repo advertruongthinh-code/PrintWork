@@ -4,9 +4,17 @@ $workflow = Get-Content (Join-Path $PSScriptRoot '../../.github/workflows/pr-aut
 if ($workflow -notmatch '(?m)^    types: \[labeled, unlabeled, ready_for_review, auto_merge_enabled\]' -or
     $workflow -notmatch "github.event.label.name == 'hold'" -or $workflow -notmatch 'workflow_run:' -or
     $workflow -notmatch '(?m)^  push:\r?\n    branches: \[main\]' -or $workflow -match '(?m)^\s*schedule:' -or
-    $workflow -notmatch '(?m)^  group: pr-auto-merge\r?$' -or
+    $workflow -notmatch '(?m)^  cancel-in-progress: false\r?$' -or $workflow -notmatch '(?m)^    timeout-minutes: \d+\r?$' -or
     $workflow -match '(?i)\bStart-Sleep\b|gh run watch|--watch') {
-  throw 'Expected label, CI completion and main push triggers in one serial group without polling'
+  throw 'Expected label, CI completion and main push triggers in one serial group with a timeout and without polling'
+}
+# A run whose job is skipped must not join the serial group, or it evicts the pending real run. The group repeats the
+# job condition, so the two must stay identical.
+$jobIf = [regex]::Match($workflow, '(?ms)^    if: >\r?\n(?<c>.*?)^    runs-on:')
+$group = [regex]::Match($workflow, "(?ms)^  group: >-\r?\n\s*\$\{\{ \((?<c>.*?)\) && 'pr-auto-merge' \|\| format\('pr-auto-merge-skipped-\{0\}', github\.run_id\) \}\}\r?\n  cancel-in-progress")
+if (!$jobIf.Success -or !$group.Success -or
+    (($jobIf.Groups['c'].Value -replace '\s+', ' ').Trim() -ne ($group.Groups['c'].Value -replace '\s+', ' ').Trim())) {
+  throw 'Expected the concurrency group to join pr-auto-merge only under the job condition'
 }
 # A branch update pushes with GITHUB_TOKEN, which starts no CI, so the workflow dispatches CI and must accept that run.
 if ($workflow -notmatch '(?m)^  actions: write\r?$' -or
@@ -16,12 +24,70 @@ if ($workflow -notmatch '(?m)^  actions: write\r?$' -or
   throw 'Expected a merge-only branch update that re-runs CI by workflow_dispatch'
 }
 # A CI run dispatched with GITHUB_TOKEN raises no workflow_run event, so CI hands its end back by dispatching this
-# workflow, on every outcome.
+# workflow, on every outcome and also after a person re-runs it (github.actor stays the bot, triggering_actor does not).
 $ci = Get-Content (Join-Path $PSScriptRoot '../../.github/workflows/ci.yml') -Raw
 if ($workflow -notmatch '(?m)^  workflow_dispatch:' -or $workflow -notmatch "github.event_name == 'workflow_dispatch'" -or
-    $ci -notmatch "(?ms)^  notify-auto-merge:.*?if: always\(\) && github.event_name == 'workflow_dispatch' && github.triggering_actor == 'github-actions\[bot\]'.*?gh workflow run pr-auto-merge\.yml") {
+    $ci -notmatch "(?ms)^  notify-auto-merge:.*?if: always\(\) && github.event_name == 'workflow_dispatch' && github.actor == 'github-actions\[bot\]'.*?gh workflow run pr-auto-merge\.yml") {
   throw 'Expected PrintWork CI to dispatch PR Auto-Merge when a run it dispatched ends'
 }
+# The CI Gate is what the merge trusts: a lane that should have run but was skipped must not pass it.
+$gateScript = [regex]::Match($ci, '(?ms)^  ci-gate:.*?^        run: \|\r?\n(?<s>.*?)(?=^\r?\n?  \S|^  #)')
+if (!$gateScript.Success) { throw 'Cannot find the CI Gate script in ci.yml' }
+$gateFile = Join-Path ([IO.Path]::GetTempPath()) ('pw-ci-gate-' + [guid]::NewGuid().ToString('N') + '.ps1')
+$gateSummary = "$gateFile.md"
+[IO.File]::WriteAllText($gateFile, ($gateScript.Groups['s'].Value -replace '(?m)^          ', ''))
+try {
+  # RUN_SERVER, RUN_DOCKER, RUN_CLIENT, repo, server-windows, server-linux, docker, client -> expected exit code
+  foreach ($gateCase in @(
+      @('false', 'false', 'false', 'success', 'skipped', 'skipped', 'skipped', 'skipped', 0),
+      @('true', 'false', 'false', 'success', 'success', 'skipped', 'skipped', 'skipped', 0),
+      @('true', 'false', 'false', 'success', 'skipped', 'success', 'skipped', 'skipped', 0),
+      @('true', 'false', 'false', 'success', 'skipped', 'skipped', 'skipped', 'skipped', 1),
+      @('false', 'false', 'true', 'success', 'skipped', 'skipped', 'skipped', 'skipped', 1),
+      @('false', 'false', 'true', 'success', 'skipped', 'skipped', 'skipped', 'success', 0),
+      @('false', 'true', 'false', 'success', 'skipped', 'skipped', 'skipped', 'skipped', 0),
+      @('false', 'false', 'false', 'failure', 'skipped', 'skipped', 'skipped', 'skipped', 1),
+      @('true', 'false', 'false', 'success', 'failure', 'success', 'skipped', 'skipped', 1))) {
+    $env:RUN_SERVER, $env:RUN_DOCKER, $env:RUN_CLIENT = $gateCase[0], $gateCase[1], $gateCase[2]
+    $env:RES_REPO, $env:RES_SERVER_WIN, $env:RES_SERVER_LINUX, $env:RES_DOCKER, $env:RES_CLIENT = $gateCase[3..7]
+    $env:GITHUB_STEP_SUMMARY = $gateSummary
+    $null = & pwsh -NoProfile -File $gateFile
+    if ($LASTEXITCODE -ne $gateCase[8]) { throw "CI Gate case $($gateCase[0..7] -join ','): expected exit $($gateCase[8]), got $LASTEXITCODE" }
+  }
+} finally {
+  Remove-Item -LiteralPath $gateFile, $gateSummary -Force -ErrorAction SilentlyContinue
+  foreach ($key in 'RUN_SERVER', 'RUN_DOCKER', 'RUN_CLIENT', 'RES_REPO', 'RES_SERVER_WIN', 'RES_SERVER_LINUX', 'RES_DOCKER', 'RES_CLIENT', 'GITHUB_STEP_SUMMARY') {
+    Remove-Item "Env:$key" -ErrorAction SilentlyContinue
+  }
+}
+
+# Every job has a timeout, so a hung step cannot hold the single Windows runner (or the NAS) for 6 h.
+$repoRoot = Join-Path $PSScriptRoot '../..'
+foreach ($wf in 'ci.yml', 'nightly.yml', 'issue-check.yml', 'pr-auto-merge.yml') {
+  $text = Get-Content (Join-Path $repoRoot ".github/workflows/$wf") -Raw
+  $jobsText = ($text -split '(?m)^jobs:\r?$', 2)[1]
+  foreach ($block in [regex]::Split($jobsText, '(?m)^(?=  [A-Za-z0-9_-]+:\r?$)') | Where-Object { $_ -match '^  [A-Za-z0-9_-]+:' }) {
+    if ($block -notmatch '(?m)^    timeout-minutes: \d+\r?$') { throw "$wf job '$(($block -split ':')[0].Trim())' has no timeout-minutes" }
+  }
+}
+
+# A client build reads files outside client/ (VERSION, compose files, server fixtures). Each must trigger the client
+# lane, or a change to it merges green without the client tests that use it.
+$clientFilter = [regex]::Match($ci, "(?ms)\`$runClient = 'false'.*?Test-AreaMatch '(?<p>[^']+)'").Groups['p'].Value
+if (!$clientFilter) { throw 'Cannot find the client path filter in ci.yml' }
+$clientDir = (Resolve-Path (Join-Path $repoRoot 'client')).Path
+$rootFull = (Resolve-Path $repoRoot).Path
+foreach ($proj in Get-ChildItem $clientDir -Recurse -Include '*.csproj', '*.props', '*.targets' -File) {
+  $projText = Get-Content -LiteralPath $proj.FullName -Raw
+  $refs = @([regex]::Matches($projText, '(?:Include="|\)|'')(?<r>(?:\.\.\\)+[^"'';*]+)') | ForEach-Object { $_.Groups['r'].Value })
+  foreach ($ref in $refs) {
+    $full = [IO.Path]::GetFullPath((Join-Path $proj.DirectoryName $ref))
+    if ($full.StartsWith($clientDir, [StringComparison]::OrdinalIgnoreCase)) { continue }
+    $rel = $full.Substring($rootFull.Length).TrimStart('\', '/') -replace '\\', '/'
+    if ($rel -notmatch $clientFilter) { throw "$($proj.Name) uses $rel, which the client path filter in ci.yml does not cover" }
+  }
+}
+
 $steps = $workflow -split '(?m)^        run: \|\r?\n'
 if ($steps.Count -ne 2) { throw 'Expected a single PR reconciliation script' }
 $run = [scriptblock]::Create($steps[1])
@@ -37,8 +103,8 @@ function gh {
   $global:LASTEXITCODE = 0
   $request = $args -join ' '
   $bot = '{"login":"github-actions[bot]","body":"<!-- printwork-behind-main -->\nbehind"}'
-  $ok = '{"status":"completed","conclusion":"success","run_attempt":2,"id":12}'
-  $red = '{"status":"completed","conclusion":"failure","run_attempt":1,"id":14}'
+  $gateOk = '{"status":"completed","conclusion":"success"}'
+  $gateRed = '{"status":"completed","conclusion":"failure"}'
   switch -Wildcard ($request) {
     'pr list *' { return '[{"number":8},{"number":7}]' }
     'pr view 7 *' {
@@ -69,14 +135,16 @@ function gh {
       if ($case -eq 'compare-failed') { $global:LASTEXITCODE = 1; return }
       $trace.compares7++
       if ($case -eq 'synced-before-update') { return $(if ($trace.compares7 -eq 1) { '3' } else { '0' }) }
-      if ($case -in 'behind','behind-noted','behind-spoofed','behind-green','update-conflict','dispatch-failed','late-hold-update','behind-pending','update-failed-noted') { return '3' }
+      if ($case -in 'behind','behind-noted','behind-spoofed','behind-green','update-conflict','dispatch-failed','late-hold-update',
+          'behind-pending','update-failed-noted','update-failed-old-head','already-synced') { return '3' }
       return '0'
     }
     'api *compare/main...other*' { return $(if ($pr8 -eq 'synced') { '0' } else { '2' }) }
     'api --paginate *issues/7/comments*' {
       if ($case -eq 'behind-noted') { return $bot }
       if ($case -eq 'behind-spoofed') { return '{"login":"someone","body":"<!-- printwork-behind-main -->"}' }
-      if ($case -eq 'update-failed-noted') { return '{"login":"github-actions[bot]","body":"<!-- printwork-update-failed -->\nfailed"}' }
+      if ($case -eq 'update-failed-noted') { return '{"login":"github-actions[bot]","body":"<!-- printwork-update-failed:abc -->\nfailed"}' }
+      if ($case -eq 'update-failed-old-head') { return '{"login":"github-actions[bot]","body":"<!-- printwork-update-failed:old -->\nfailed"}' }
       return
     }
     'api --paginate *issues/8/comments*' { return }
@@ -84,38 +152,43 @@ function gh {
       $trace.comments++
       return 'https://example.test/comment'
     }
-    'pr comment 7 * --body *printwork-update-failed*' {
+    'pr comment 7 * --body *printwork-update-failed:abc -->*' {
       $trace.failNotes++
+      return 'https://example.test/comment'
+    }
+    'pr comment 7 * --body *printwork-ci-start-failed:1111111111111111111111111111111111111111 -->*' {
+      $trace.startNotes++
       return 'https://example.test/comment'
     }
     'api --paginate *pulls/7/files*' {
       if ($case -eq 'workflow') { return '{"filename":".github/workflows/ci.yml","previous_filename":null}' }
       if ($case -eq 'rename') { return '{"filename":"docs/ci.yml","previous_filename":".github/workflows/ci.yml"}' }
+      if ($case -eq 'files-3000') { return @(1..3000 | ForEach-Object { "{`"filename`":`"docs/f$_.md`",`"previous_filename`":null}" }) }
       return '{"filename":"docs/a.md","previous_filename":null}'
     }
     'api --paginate *pulls/8/files*' { return '{"filename":"docs/b.md","previous_filename":null}' }
     'api *workflows/ci.yml/runs*head_sha=abc*' {
-      if ($request -notmatch 'select\(\(\.event == "pull_request" or \(\.event == "workflow_dispatch" and \.triggering_actor\.login == "github-actions\[bot\]"\)\) and \.conclusion != "action_required"\)') {
-        throw 'CI gate must only count PR runs and runs this workflow dispatched, skipping runs that never started'
+      if ($request -notmatch 'select\(\(\.event == "pull_request" and \.actor\.login != "github-actions\[bot\]" and \.conclusion != "action_required"\) or \(\.event == "workflow_dispatch" and \.actor\.login == "github-actions\[bot\]"\)\)') {
+        throw 'CI gate must only count PR runs people started and runs this workflow dispatched'
       }
-      if ($case -in 'pending','behind-pending') { return '{"status":"in_progress","id":12}' }
-      if ($case -in 'behind','behind-noted','behind-spoofed') { return $red }
-      if ($case -eq 'no-ci') { return '{"id":null,"status":null,"conclusion":null,"run_attempt":null}' }
-      return $ok
+      if ($case -eq 'no-ci') { return '{"id":null,"run_attempt":null,"status":null}' }
+      if ($case -in 'pending','behind-pending','gate-not-created','notify-running') { return '{"id":12,"run_attempt":2,"status":"in_progress"}' }
+      return '{"id":12,"run_attempt":2,"status":"completed"}'
     }
-    'api *workflows/ci.yml/runs*head_sha=other*' {
-      if ($pr8 -eq 'red') { return $red }
-      return '{"status":"completed","conclusion":"success","run_attempt":1,"id":13}'
-    }
+    'api *workflows/ci.yml/runs*head_sha=other*' { return '{"id":13,"run_attempt":1,"status":"completed"}' }
     'api *runs/12/attempts/2/jobs*' {
-      if ($case -eq 'gate-failed') { return '0' }
-      return '1'
+      if ($request -notmatch 'select\(\.name == "CI Gate"\)') { throw 'CI gate must read the CI Gate job' }
+      if ($case -in 'pending','behind-pending') { return '{"status":"in_progress","conclusion":null}' }
+      if ($case -in 'gate-not-created','no-gate-job') { return '{"status":null,"conclusion":null}' }
+      if ($case -in 'gate-failed','behind','behind-noted','behind-spoofed') { return $gateRed }
+      return $gateOk
     }
-    'api *runs/13/attempts/1/jobs*' { return '1' }
+    'api *runs/13/attempts/1/jobs*' { return $(if ($pr8 -eq 'red') { $gateRed } else { $gateOk }) }
     'api -X POST *merges*' {
       if ($request -notmatch 'base=(br\d) -f head=main ') { throw "Branch update must merge main into the PR branch: $request" }
       $branch = $Matches[1]
-      if ($case -in 'update-conflict','update-failed-noted' -and $branch -eq 'br7') { $global:LASTEXITCODE = 1; return }
+      if ($case -in 'update-conflict','update-failed-noted','update-failed-old-head' -and $branch -eq 'br7') { $global:LASTEXITCODE = 1; return }
+      if ($case -eq 'already-synced' -and $branch -eq 'br7') { return }
       $trace.updated += $branch
       return ('1' * 40)
     }
@@ -152,8 +225,12 @@ $expected = [ordered]@{
   'fork'              = @{ merges = 0; disabled = 0; comments = 0; failed = $false; updated = 'br8' }
   'workflow'          = @{ merges = 0; disabled = 0; comments = 0; failed = $false; updated = 'br8' }
   'rename'            = @{ merges = 0; disabled = 0; comments = 0; failed = $false; updated = 'br8' }
+  'files-3000'        = @{ merges = 0; disabled = 0; comments = 0; failed = $false; updated = 'br8' }
   'pending'           = @{ merges = 0; disabled = 0; comments = 0; failed = $false; updated = '' }
+  'gate-not-created'  = @{ merges = 0; disabled = 0; comments = 0; failed = $false; updated = '' }
+  'notify-running'    = @{ merges = 1; disabled = 0; comments = 0; failed = $false; updated = 'br8' }
   'gate-failed'       = @{ merges = 0; disabled = 0; comments = 0; failed = $false; updated = 'br8' }
+  'no-gate-job'       = @{ merges = 0; disabled = 0; comments = 0; failed = $false; updated = 'br8' }
   'no-ci'             = @{ merges = 0; disabled = 0; comments = 0; failed = $false; updated = 'br8' }
   'new-head'          = @{ merges = 0; disabled = 0; comments = 0; failed = $false; updated = 'br8' }
   'missing-labels'    = @{ merges = 0; disabled = 0; comments = 0; failed = $true; updated = 'br8' }
@@ -171,9 +248,11 @@ $expected = [ordered]@{
   'late-hold-update'  = @{ merges = 0; disabled = 0; comments = 0; failed = $false; updated = 'br8' }
   'update-conflict'   = @{ merges = 0; disabled = 0; comments = 0; failed = $false; updated = 'br8'; failNotes = 1 }
   'update-failed-noted' = @{ merges = 0; disabled = 0; comments = 0; failed = $false; updated = 'br8' }
+  'update-failed-old-head' = @{ merges = 0; disabled = 0; comments = 0; failed = $false; updated = 'br8'; failNotes = 1 }
+  'already-synced'    = @{ merges = 0; disabled = 0; comments = 0; failed = $false; updated = '' }
   'synced-before-update' = @{ merges = 0; disabled = 0; comments = 0; failed = $false; updated = 'br8' }
   'behind-pending'    = @{ merges = 0; disabled = 0; comments = 0; failed = $false; updated = 'br8' }
-  'dispatch-failed'   = @{ merges = 0; disabled = 0; comments = 0; failed = $true; updated = 'br7'; failNotes = 1 }
+  'dispatch-failed'   = @{ merges = 0; disabled = 0; comments = 0; failed = $true; updated = 'br7'; startNotes = 1 }
 }
 
 try {
@@ -181,18 +260,19 @@ try {
   foreach ($case in $expected.Keys) {
     $want = $expected[$case]
     $pr8 = if ($want.ContainsKey('pr8')) { $want.pr8 } else { 'ready' }
-    $trace = @{ merges = 0; disabled = 0; reads = 0; comments = 0; failNotes = 0; compares7 = 0; updated = @(); dispatched = @() }
+    $trace = @{ merges = 0; disabled = 0; reads = 0; comments = 0; failNotes = 0; startNotes = 0; compares7 = 0; updated = @(); dispatched = @() }
     $failed = $false
     try { & $run 6>$null 3>$null } catch {
       if ($_.Exception.Message -notmatch '^(Cannot (read PR|verify labels|compare PR)|Updated PR #\d+ to)') { throw }
       $failed = $true
     }
     $wantNotes = if ($want.ContainsKey('failNotes')) { $want.failNotes } else { 0 }
+    $wantStart = if ($want.ContainsKey('startNotes')) { $want.startNotes } else { 0 }
     $updated = $trace.updated -join ','
     $dispatchOk = ($trace.dispatched -join ',') -eq $(if ($case -eq 'dispatch-failed') { '' } else { $updated })
     if ($trace.merges -ne $want.merges -or $trace.disabled -ne $want.disabled -or $trace.comments -ne $want.comments -or
         $failed -ne $want.failed -or ($want.merges -and $trace.reads -ne 2) -or $updated -ne $want.updated -or
-        $trace.failNotes -ne $wantNotes -or !$dispatchOk) {
+        $trace.failNotes -ne $wantNotes -or $trace.startNotes -ne $wantStart -or !$dispatchOk) {
       throw "Unexpected merge decision for $case ($($trace | ConvertTo-Json -Compress))"
     }
   }
