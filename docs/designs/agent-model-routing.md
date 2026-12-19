@@ -15,6 +15,8 @@
 >
 > AA Intelligence Index v5.1 thấp hơn v5.0.2 khoảng 3 điểm, nên không so trực tiếp với số trước 2026-12-19. Hydrogen (xhigh) đạt AA 50 và LiveBench 75.4. ID Antigravity `gemini-4-helium-low` / `gemini-4-helium-high` đặt theo mẫu ID cũ của Hydrogen, chưa kiểm với danh sách model Antigravity thực tế; hook chỉ chặn Carbon, Astra và Fable nên ID sai không làm hỏng lệnh gọi nhưng phải sửa khi biết ID thật.
 
+> **Cập nhật 2026-12-20 (ADR #146):** Owner quyết định bỏ Claude Sonnet và Claude Haiku khỏi routing tự động. Phía Claude chỉ còn Opus theo effort: T0 `opus low`, T1 `opus medium` (workhorse, gồm `general-purpose`), T2 `opus high`, T3 `opus xhigh`; swarm T1 dùng `claude-opus-5-5-medium` thay `claude-sonnet-5-5-medium`. Owner vẫn được tự chỉ định Sonnet hoặc Haiku; hook không chặn hai model này. Chưa có điểm AA của Opus 5.5 theo từng mức effort (chỉ có mức max).
+
 Chủ dự án duyệt ngày 2026-12-06. Chưa qua phản biện EGM (owner chọn bỏ qua). Phạm vi: Claude, Gemini (Antigravity), Codex.
 
 ## 1. Mục tiêu và ngoài phạm vi
@@ -27,8 +29,8 @@ Chủ dự án duyệt ngày 2026-12-06. Chưa qua phản biện EGM (owner ch�
 
 | Bậc | Loại việc | Claude (model, effort) | Codex gpt-6.2-sol | Antigravity swarm | Antigravity invoke_subagent |
 | --- | --- | --- | --- | --- | --- |
-| T0 | Tìm kiếm, theo dõi, việc cơ học | haiku, low | low | gemini-4-helium-low | flash |
-| T1 | Thi công theo plan chi tiết, phản biện văn phong | sonnet, medium | medium | gemini-4-helium-high hoặc claude-sonnet-5-5-medium | pro |
+| T0 | Tìm kiếm, theo dõi, việc cơ học | opus, low | low | gemini-4-helium-low | flash |
+| T1 | Thi công theo plan chi tiết, phản biện văn phong | opus, medium | medium | gemini-4-helium-high hoặc claude-opus-5-5-medium | pro |
 | T2 | Review, QA, verifier, thiết kế phương án | opus, high | high | gemini-4-neon-high hoặc claude-opus-5-5-high | pro |
 | T3 | Bảo mật, vùng nhạy cảm, phán quyết EGM | opus, xhigh | xhigh | gemini-4-neon-xhigh hoặc claude-opus-5-5-high | pro |
 | T4 | Leo thang đã được owner duyệt | fable, xhigh | không có | không có | không có |
