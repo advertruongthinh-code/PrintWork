@@ -1,0 +1,29 @@
+{
+  "_note": "Agent adapters for pr-autofix.ps1. Only adapters with enabled=true run. Flags must be proven live by the owner before enabling another agent (AGENTS.md section 2 approval applies per agent).",
+  "routingTier": "T2",
+  "timeoutMinutes": 25,
+  "flakyPatterns": ["24x: guard took"],
+  "agents": {
+    "claude": {
+      "enabled": true,
+      "verifiedLive": false,
+      "exe": "claude",
+      "stdin": true,
+      "args": ["-p", "--permission-mode", "acceptEdits", "--allowedTools", "Read,Edit,Write,Glob,Grep,Bash(pwsh:*),Bash(git status:*),Bash(git diff:*),Bash(cargo:*),Bash(dotnet:*)", "--max-turns", "40", "--model", "{claudeModel}"]
+    },
+    "codex": {
+      "enabled": false,
+      "verifiedLive": false,
+      "exe": "codex",
+      "stdin": true,
+      "args": ["exec", "--sandbox", "workspace-write", "-m", "{codexModel}", "-"]
+    },
+    "gemini": {
+      "enabled": false,
+      "verifiedLive": false,
+      "exe": "gemini",
+      "stdin": true,
+      "args": ["--sandbox", "-p", ""]
+    }
+  }
+}
