@@ -1120,6 +1120,63 @@ try {
   Assert-Decision $rSshNever 'block' '22ssh-cl6: Claude blocks SSH sudo from the tail anchor without an owner approval'
   if ("$($rSshNever.reason)" -notmatch 'approval check: ') { throw '22ssh-cl6: the denial must name the approval-check cause' }
 
+  # 22hold: ADR #150 adding the 'hold' label needs the owner's newest message to carry the phrase; one approval, one call.
+  $holdPhrase = "duy$([char]0x1EC7)t g$([char]0x1EAF)n hold"
+  foreach ($holdCmd in @(
+    'gh pr edit 145 --add-label hold',
+    'gh pr edit 145 --add-label "hold"',
+    'gh issue edit 12 --add-label bug,hold',
+    'gh pr edit 145 --repo o/r --add-label=hold',
+    'gh pr create --title t --body-file b.md --label hold',
+    'gh issue create --title t --body-file b.md -l "type:bug,hold"',
+    'gh api repos/o/r/issues/145/labels -f "labels[]=hold"',
+    'gh api -X POST repos/o/r/issues/145/labels --input labels.json # hold'
+  )) {
+    $rHold = Invoke-HookJson $guard 'gemini' @{ toolCall = @{ name = 'run_command'; args = @{ CommandLine = $holdCmd } } }
+    Assert-Decision $rHold 'deny' "22hold-deny: '$holdCmd' without owner approval must be denied"
+  }
+  foreach ($holdOk in @(
+    'gh pr edit 145 --remove-label hold',
+    'gh pr list --label hold',
+    'gh pr view 145 --json labels',
+    'gh api repos/o/r/issues/145/labels',
+    'gh pr edit 145 --add-label bug',
+    'gh pr edit 145 --add-label holder'
+  )) {
+    $rHoldOk = Invoke-HookJson $guard 'claude' @{
+      session_id = 'hold-safe'; tool_name = 'Bash'; tool_input = @{ command = $holdOk }
+      testVerifyFresh = $true; testScopes = @('All'); testSkipUiSmoke = $false; testStagedFiles = @()
+    }
+    Assert-Decision $rHoldOk '<missing>' "22hold-safe: '$holdOk' is not adding the hold label and must not be blocked"
+  }
+  $holdTx = Join-Path $tmpDir 'hold-claude.jsonl'
+  $holdU1 = [guid]::NewGuid().ToString()
+  $holdCall = 'toolu_' + [guid]::NewGuid().ToString('N')
+  [IO.File]::WriteAllLines($holdTx, @(
+    (@{ type = 'user'; uuid = $holdU1; parentUuid = $null; origin = @{ kind = 'human' }; message = @{ role = 'user'; content = "PR 145 waits for QA`n$holdPhrase" } } | ConvertTo-Json -Compress -Depth 6),
+    (@{ type = 'assistant'; uuid = [guid]::NewGuid().ToString(); parentUuid = $holdU1; message = @{ role = 'assistant'; content = @(@{ type = 'tool_use'; id = $holdCall; name = 'Bash' }) } } | ConvertTo-Json -Compress -Depth 6)
+  ), [Text.UTF8Encoding]::new($false))
+  $rHoldAllow = Invoke-HookJson $guard 'claude' @{
+    session_id = 'hold-ok'; transcript_path = $holdTx; tool_use_id = $holdCall; tool_name = 'Bash'; tool_input = @{ command = 'gh pr edit 145 --add-label hold' }
+  }
+  Assert-Decision $rHoldAllow '<missing>' '22hold-cl1: Claude allows adding hold once after the owner approval'
+  $rHoldAgain = Invoke-HookJson $guard 'claude' @{
+    session_id = 'hold-ok'; transcript_path = $holdTx; tool_use_id = $holdCall; tool_name = 'Bash'; tool_input = @{ command = 'gh pr edit 146 --add-label hold' }
+  }
+  Assert-Decision $rHoldAgain 'block' '22hold-cl2: one approval allows one hold call'
+  $holdTx2 = Join-Path $tmpDir 'hold-claude-old.jsonl'
+  $holdV1 = [guid]::NewGuid().ToString(); $holdV2 = [guid]::NewGuid().ToString()
+  $holdCall2 = 'toolu_' + [guid]::NewGuid().ToString('N')
+  [IO.File]::WriteAllLines($holdTx2, @(
+    (@{ type = 'user'; uuid = $holdV1; parentUuid = $null; origin = @{ kind = 'human' }; message = @{ role = 'user'; content = $holdPhrase } } | ConvertTo-Json -Compress -Depth 6),
+    (@{ type = 'user'; uuid = $holdV2; parentUuid = $holdV1; origin = @{ kind = 'human' }; message = @{ role = 'user'; content = 'merge it now' } } | ConvertTo-Json -Compress -Depth 6),
+    (@{ type = 'assistant'; uuid = [guid]::NewGuid().ToString(); parentUuid = $holdV2; message = @{ role = 'assistant'; content = @(@{ type = 'tool_use'; id = $holdCall2; name = 'Bash' }) } } | ConvertTo-Json -Compress -Depth 6)
+  ), [Text.UTF8Encoding]::new($false))
+  $rHoldOld = Invoke-HookJson $guard 'claude' @{
+    session_id = 'hold-old'; transcript_path = $holdTx2; tool_use_id = $holdCall2; tool_name = 'Bash'; tool_input = @{ command = 'gh pr edit 145 --add-label hold' }
+  }
+  Assert-Decision $rHoldOld 'block' '22hold-cl3: an approval in an older owner message does not carry over'
+
   # 22ghw: ADR #122 block polling GitHub CLI watchers (gh run watch / gh pr checks --watch / -w) in favor of gh event listen.
   foreach ($ghBlocked in @(
     'gh run watch 49243740978 --repo advertruongthinh-code/PrintWork --interval 15',
