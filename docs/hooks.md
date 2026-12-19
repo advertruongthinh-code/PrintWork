@@ -108,6 +108,15 @@ Chọn agent bằng biến repo `AUTOFIX_AGENT` (`claude` mặc định). Chỉ 
 
 Trên PrintWork Roadmap, dùng trường Status để theo dõi trạng thái. Mỗi card chỉ có một checklist dưới tiêu đề `## Tiến độ` hoặc `### Tiến độ`. Mỗi việc có một ô `- [ ]` và nội dung cụ thể. Đánh dấu bằng `scripts/tooling/issue-check.ps1` khi có bằng chứng.
 
+Quy tắc vận hành card (chỉ là rule agent tự giữ, không có hook hay workflow cưỡng chế; owner kiểm bằng cách mở card):
+
+- Tick từng mục ngay khi mục đó có bằng chứng (PR đã merge, `verify.ps1` đạt, owner đã xác nhận), không dồn về cuối và không đợi owner hỏi.
+- Mục làm khác kế hoạch: sửa chữ mục trong issue và comment lý do, rồi mới tick. Việc phát sinh: thêm vào checklist `Tiến độ` trước khi làm, không tạo checklist thứ hai.
+- Không tick mục cần owner (cấp khóa, duyệt, merge tay) khi chưa có xác nhận của owner.
+- PR một phần ghi `Refs #n`; chỉ ghi `Closes #n` khi mọi mục đã tick.
+- Nhận việc thì gắn `status:doing`; đang chờ owner thì đổi sang `status:needs-owner`; xong thì gỡ nhãn trạng thái. Card chỉ đóng khi hết mục.
+- Mỗi báo cáo cho owner kèm trạng thái card dạng `#n: x/y mục`; trước khi báo xong, đối chiếu không còn mục đã xong mà chưa tick.
+
 Giữ mô tả, quyết định, rủi ro và các điều kiện phê duyệt thực tế. Gộp đầu việc vào tiến độ chung của card, không tạo thêm checklist kỹ thuật hoặc ô nghiệm thu mặc định. Slice `level:1` vẫn ghi `Tệp sẽ sửa`, `Rủi ro`, `Cách hoàn tác` và `Cách kiểm`.
 
 Hook kiểm lệnh `gh issue create` và `gh issue new` đi qua công cụ shell mà hook được đăng ký. Không bắt được: `gh api`, trang web, lệnh lồng trong `bash -c` hoặc `pwsh -Command`. Đường dẫn kiểu `/tmp/...` không đọc được; dùng đường dẫn tương đối hoặc kiểu Windows. Chữ `gh issue create` đứng sau xuống dòng, `;` hoặc `(` cũng bị coi là lệnh, kể cả trong heredoc hay chuỗi trong ngoặc kép như thông điệp commit.
