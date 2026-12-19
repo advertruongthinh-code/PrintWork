@@ -100,8 +100,10 @@ jobs:
 
           # State of the newest PR run, or run dispatched by this workflow after a branch update, of this exact commit:
           # success needs the CI Gate job green. A dispatch by anyone else skips the CI Garden gate, so it never counts.
+          # The merge commit pushed after a branch update also raises a pull_request run that waits for approval
+          # (action_required) and never ran: it must not hide the dispatched run behind it.
           function Get-CiState([string]$Sha) {
-            $raw = & gh api "$repo/actions/workflows/ci.yml/runs?head_sha=$Sha&per_page=20" --jq '[.workflow_runs[] | select(.event == "pull_request" or (.event == "workflow_dispatch" and .triggering_actor.login == "github-actions[bot]"))][0] | {id,status,conclusion,run_attempt}'
+            $raw = & gh api "$repo/actions/workflows/ci.yml/runs?head_sha=$Sha&per_page=20" --jq '[.workflow_runs[] | select((.event == "pull_request" or (.event == "workflow_dispatch" and .triggering_actor.login == "github-actions[bot]")) and .conclusion != "action_required")][0] | {id,status,conclusion,run_attempt}'
             if ($LASTEXITCODE -ne 0) { throw 'Cannot read PrintWork CI runs' }
             $run = $raw | ConvertFrom-Json
             if ($null -eq $run -or $null -eq $run.id) { return 'none' }
