@@ -15,8 +15,10 @@ permissions:
   contents: write
   pull-requests: write
 
+# One run at a time: a PR is only merged against the main that this run just read. A pending run replaced by a
+# newer one loses nothing because every run re-evaluates all open PRs.
 concurrency:
-  group: pr-auto-merge-${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha || github.sha }}
+  group: pr-auto-merge
   cancel-in-progress: false
 
 jobs:
@@ -38,8 +40,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha }}
         run: |
           $ErrorActionPreference = 'Stop'
           $repo = "repos/$($env:GH_REPO)"
@@ -52,16 +52,27 @@ jobs:
             $pr = $raw | ConvertFrom-Json
             if ($pr.state -ne 'OPEN' -or $pr.baseRefName -ne 'main' -or $pr.isCrossRepository) { return $null }
             if ($null -eq $pr.labels) { throw "Cannot verify labels on PR #$Number" }
-            if (@($pr.labels | Where-Object { $_.name -eq 'hold' }).Count) {
-              if ($null -ne $pr.autoMergeRequest) {
-                & gh pr merge $Number --repo $env:GH_REPO --disable-auto | Out-Null
-                if ($LASTEXITCODE -ne 0) { throw "Cannot disable native auto-merge on PR #$Number" }
-              }
+            $held = @($pr.labels | Where-Object { $_.name -eq 'hold' }).Count -gt 0
+            # Native auto-merge ignores hold, sync and workflow rules and this repo has no branch protection to wait on.
+            if ($null -ne $pr.autoMergeRequest) {
+              & gh pr merge $Number --repo $env:GH_REPO --disable-auto | Out-Null
+              if ($LASTEXITCODE -ne 0) { throw "Cannot disable native auto-merge on PR #$Number" }
+            }
+            if ($held) {
               Write-Host "PR #$Number is on hold."
               return $null
             }
             if ($pr.isDraft -or ($ExpectedSha -and $pr.headRefOid -ne $ExpectedSha)) { return $null }
             return [string]$pr.headRefOid
+          }
+
+          # A rename out of .github/workflows/ also counts, so look at the previous name too.
+          function Test-TouchesWorkflows([int]$Number) {
+            $lines = @(& gh api --paginate "$repo/pulls/$Number/files?per_page=100" --jq '.[] | {filename, previous_filename}')
+            if ($LASTEXITCODE -ne 0) { throw "Cannot check files on PR #$Number" }
+            $hits = @($lines | Where-Object { $_ } | ForEach-Object { $_ | ConvertFrom-Json } |
+              Where-Object { "$($_.filename)" -like '.github/workflows/*' -or "$($_.previous_filename)" -like '.github/workflows/*' })
+            return $hits.Count -gt 0
           }
 
           # A head that contains the tip of main cannot conflict and merges the exact tree CI tested.
@@ -70,10 +81,15 @@ jobs:
             if ($LASTEXITCODE -ne 0 -or "$behind" -notmatch '^\d+$') { throw "Cannot compare PR #$Number with main" }
             if ([int]$behind -eq 0) { return $true }
             Write-Host "PR #$Number is $behind commit(s) behind main."
-            $noted = & gh api --paginate "$repo/issues/$Number/comments?per_page=100" --jq '.[] | select((.body // "") | contains("<!-- printwork-behind-main -->")) | .id'
-            if ($LASTEXITCODE -eq 0 -and !$noted) {
-              $null = & gh pr comment $Number --repo $env:GH_REPO --body "$behindMarker`nThis PR is behind main, so auto-merge is waiting. Merge the latest main into the branch (no rebase, no force-push); CI then runs again and the merge follows."
-              if ($LASTEXITCODE -ne 0) { Write-Warning "Could not comment on PR #$Number." }
+            # Only the marker posted by this workflow counts; anyone else quoting it must not silence the notice.
+            $comments = @(& gh api --paginate "$repo/issues/$Number/comments?per_page=100" --jq '.[] | {login: .user.login, body}')
+            if ($LASTEXITCODE -eq 0) {
+              $noted = @($comments | Where-Object { $_ } | ForEach-Object { $_ | ConvertFrom-Json } |
+                Where-Object { $_.login -eq 'github-actions[bot]' -and "$($_.body)".Contains($behindMarker) })
+              if (!$noted.Count) {
+                $null = & gh pr comment $Number --repo $env:GH_REPO --body "$behindMarker`nThis PR is behind main. Merge the latest main into the branch (no rebase, no force-push); CI then runs again and, when it passes and no hold label is set, the merge follows."
+                if ($LASTEXITCODE -ne 0) { Write-Warning "Could not comment on PR #$Number." }
+              }
             }
             return $false
           }
@@ -88,58 +104,49 @@ jobs:
             return $gate -eq '1'
           }
 
-          # Returns $true when the PR was merged. CanMerge is $false for the post-merge sweep, which only reports staleness.
-          function Invoke-Reconcile([int]$Number, [string]$EventSha, [bool]$CanMerge) {
-            $sha = Get-MergeCandidate $Number $EventSha
+          # Returns $true when the PR was merged. CanMerge is $false for the post-merge pass, which only reports staleness.
+          function Invoke-Reconcile([int]$Number, [bool]$CanMerge) {
+            $sha = Get-MergeCandidate $Number ''
             if (!$sha) { return $false }
-            if (!(Test-SyncedWithMain $Number $sha)) { return $false }
-            if (!$CanMerge) { return $false }
-            $workflowFiles = & gh api --paginate "$repo/pulls/$Number/files?per_page=100" --jq '.[] | select(.filename | startswith(".github/workflows/")) | .filename'
-            if ($LASTEXITCODE -ne 0) { throw "Cannot check files on PR #$Number" }
-            if ($workflowFiles) {
+            if (Test-TouchesWorkflows $Number) {
               Write-Host "PR #$Number changes workflows and needs a merge by a maintainer."
               return $false
             }
+            if (!(Test-SyncedWithMain $Number $sha)) { return $false }
+            if (!$CanMerge) { return $false }
             if (!(Test-CiGate $sha)) {
               Write-Host "Waiting for CI Gate on $sha."
               return $false
             }
 
-            # Never arm native auto-merge. Re-read hold immediately before a SHA-bound merge.
+            # Re-read hold, head and sync immediately before a SHA-bound merge. Never arm native auto-merge.
             if (!(Get-MergeCandidate $Number $sha)) { return $false }
+            if (!(Test-SyncedWithMain $Number $sha)) { return $false }
             $null = & gh pr merge $Number --repo $env:GH_REPO --squash --match-head-commit $sha --delete-branch
             if ($LASTEXITCODE -ne 0) { throw "Cannot merge PR #$Number at $sha" }
             return $true
           }
 
-          function Get-OpenPullRequests {
-            $raw = & gh pr list --repo $env:GH_REPO --state open --base main --limit 1000 --json number,headRefOid
-            if ($LASTEXITCODE -ne 0) { throw 'Cannot list open PRs' }
-            return @($raw | ConvertFrom-Json)
-          }
+          $raw = & gh pr list --repo $env:GH_REPO --state open --base main --limit 1000 --json number
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot list open PRs' }
+          $numbers = @($raw | ConvertFrom-Json | ForEach-Object { [int]$_.number } | Sort-Object)
 
-          if ($env:PR_NUMBER) {
-            $numbers = @($env:PR_NUMBER)
-          } elseif ($env:HEAD_SHA) {
-            $numbers = @(Get-OpenPullRequests | Where-Object { $_.headRefOid -eq $env:HEAD_SHA } | ForEach-Object { $_.number })
-          } else {
-            $numbers = @(Get-OpenPullRequests | ForEach-Object { $_.number })
-          }
-
-          $processed = @{}
-          $merged = $false
+          # One failing PR must not hide the others, so errors are collected and raised at the end.
+          $errors = @()
+          $mergedNumber = 0
           foreach ($number in $numbers) {
-            $processed[[int]$number] = $true
-            if (Invoke-Reconcile $number $env:HEAD_SHA $true) { $merged = $true }
-          }
-
-          # Merges made with GITHUB_TOKEN raise no push event, so tell the other open PRs that main moved.
-          if ($merged) {
             try {
-              foreach ($other in Get-OpenPullRequests) {
-                if (!$processed.ContainsKey([int]$other.number)) { [void](Invoke-Reconcile $other.number '' $false) }
-              }
+              if (Invoke-Reconcile $number $true) { $mergedNumber = $number; break }
             } catch {
-              Write-Warning "Post-merge staleness sweep failed: $($_.Exception.Message)"
+              $errors += $_.Exception.Message
             }
           }
+
+          # One merge per run: main moved, so every other PR is now behind. Merges made with GITHUB_TOKEN raise no
+          # push event, so tell them here, comment only.
+          if ($mergedNumber) {
+            foreach ($number in ($numbers | Where-Object { $_ -ne $mergedNumber })) {
+              try { [void](Invoke-Reconcile $number $false) } catch { $errors += $_.Exception.Message }
+            }
+          }
+          if ($errors.Count) { throw ($errors -join '; ') }
