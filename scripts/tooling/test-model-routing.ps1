@@ -315,16 +315,25 @@ foreach ($case in @(
 }
 
 # A hook that runs past its timeout does not block, so padded commands must be denied quickly, not scanned forever.
+# The worst cases deliberately run into the guard's 5 s rule budget. Limits scale with a plain call timed just before,
+# so a loaded CI runner (a plain call took 12 s there) slows both alike instead of failing on a fixed wall clock.
+function Get-PaddedLimit {
+  $watch = [Diagnostics.Stopwatch]::StartNew()
+  $null = Get-Decision $guard 'claude' @{ tool_name = 'PowerShell'; tool_input = @{ command = 'git status' }; skipVerifyStampCheck = $true }
+  return 3 * $watch.Elapsed.TotalSeconds + 8
+}
 foreach ($long in ('git push origin main ' + ('>&' * 20000)), ('cat x ' + (' ' * 50000) + ' .env')) {
+  $limit = Get-PaddedLimit
   $watch = [Diagnostics.Stopwatch]::StartNew()
   $null = Get-Decision $guard 'claude' @{ tool_name = 'PowerShell'; tool_input = @{ command = $long }; skipVerifyStampCheck = $true }
-  if ($watch.Elapsed.TotalSeconds -gt 10) { throw "guard took $([int]$watch.Elapsed.TotalSeconds)s on a long command" }
+  if ($watch.Elapsed.TotalSeconds -gt $limit) { throw "guard took $([int]$watch.Elapsed.TotalSeconds)s on a long command (limit $([int]$limit)s)" }
 }
 foreach ($long in (('{git push }' * 8000) + '; git push --force origin main'), (('cat ' * 8000) + ('.envx ' * 4000) + '; Get-Content .env'), ('git' + (' -c' * 40) + ' status')) {
+  $limit = Get-PaddedLimit
   $watch = [Diagnostics.Stopwatch]::StartNew()
   $actual = Get-Decision $guard 'claude' @{ tool_name = 'PowerShell'; tool_input = @{ command = $long }; skipVerifyStampCheck = $true }
-  if ($actual -ne 'deny' -or $watch.Elapsed.TotalSeconds -gt 15) {
-    throw "padded command: expected a quick deny, got $actual after $([int]$watch.Elapsed.TotalSeconds)s"
+  if ($actual -ne 'deny' -or $watch.Elapsed.TotalSeconds -gt $limit) {
+    throw "padded command: expected a quick deny, got $actual after $([int]$watch.Elapsed.TotalSeconds)s (limit $([int]$limit)s)"
   }
 }
 

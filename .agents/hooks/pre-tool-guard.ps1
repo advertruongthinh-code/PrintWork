@@ -509,6 +509,18 @@ if ($toolName -in @('', 'Bash', 'PowerShell', 'run_command', 'exec_command', 'sh
   # A command may start a line or statement, a script block, a variable assignment or a subexpression.
   $gitStart = '(?m)(?:^|[;&|\r\n{]|\$[\w:.]+\s*=|[$@]\()\s*&?\s*' + ($executablePattern -f 'git(?:\.exe)?')
   function Remove-ShellComments([string]$Text, [switch]$PowerShell) {
+    # '<#.*?#>' rescans to the end of the text from every opener that never closes, so many openers after the last
+    # '#>' cost openers x length and push the guard near its regex timeouts on a loaded machine. Such text has no
+    # closing '#>' for them anyway: refuse it in linear time (fail closed) instead of scanning.
+    # Ordinal: a culture-aware search skips '<#' followed by a combining mark, which the regex still sees.
+    $lastClose = $Text.LastIndexOf('#>', [StringComparison]::Ordinal)
+    $open = $Text.IndexOf('<#', [Math]::Max(0, $lastClose), [StringComparison]::Ordinal)
+    $unclosed = 0
+    while ($open -ge 0 -and $unclosed -le 16) {
+      $unclosed++
+      $open = $Text.IndexOf('<#', $open + 2, [StringComparison]::Ordinal)
+    }
+    if ($unclosed -gt 16) { throw [FormatException]::new('PrintWork: unclosed block comments') }
     $dq = if ($PowerShell) { '"(?:`.|""|[^"`])*"' } else { '"(?:\\.|`.|[^"\\`])*"' }
     return [regex]::Replace($Text, "(?ms)'[^']*'|${dq}|<#.*?#>|(?<=^|[\s;&|({]|#>)#[^\r\n]*", {
       param($m)
@@ -533,6 +545,8 @@ if ($toolName -in @('', 'Bash', 'PowerShell', 'run_command', 'exec_command', 'sh
     $psCleanCmd = Remove-ShellComments $cmd -PowerShell
   } catch [Text.RegularExpressions.RegexMatchTimeoutException] {
     Write-GuardDecision $effProvider 'deny' 'Blocked shell command: too long to check safely; split it or move the text into a file.'
+  } catch [FormatException] {
+    Write-GuardDecision $effProvider 'deny' 'Blocked shell command: more than 16 unclosed <# block comments; close them or move the text into a file.'
   }
   $normCmd = $cleanCmd -replace '[`\\][ \t]*\r?\n[ \t]*', ' '
   $psNormCmd = $psCleanCmd -replace '`[ \t]*\r?\n[ \t]*', ' '

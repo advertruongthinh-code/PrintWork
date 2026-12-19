@@ -1541,12 +1541,43 @@ try {
   } -HookRoot $wtSub
   & $assertStampDeny $r24w2 '24w2: builtin cd must fail closed'
 
+  # Time against a plain call made right before it, so a loaded runner slows both alike: an absolute wall clock
+  # failed at 27s on the busy Windows runner while the guard itself was fine.
+  $watch24xBase = [Diagnostics.Stopwatch]::StartNew()
+  $null = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = 'git status' } }
+  } -HookRoot $wtSub
+  $base24x = $watch24xBase.Elapsed.TotalSeconds
   $watch24x = [Diagnostics.Stopwatch]::StartNew()
   $r24x = Invoke-HookJson $guard 'gemini' @{
     toolCall = @{ name = 'run_command'; args = @{ CommandLine = (('<#' * 8000) + "`ngit commit -m `"ok`"") } }
   } -HookRoot $wtSub
-  & $assertStampDeny $r24x '24x: repeated unclosed block comment must fail closed quickly'
-  if ($watch24x.Elapsed.TotalSeconds -gt 10) { throw "24x: guard took $([int]$watch24x.Elapsed.TotalSeconds)s on repeated unclosed block comment" }
+  $took24x = $watch24x.Elapsed.TotalSeconds
+  Assert-Decision $r24x 'deny' '24x: repeated unclosed block comment must fail closed'
+  # The dedicated reason proves the linear pre-check ran, not a regex timeout after a quadratic scan.
+  if ([string]$r24x.reason -notmatch 'unclosed <# block comments') { throw "24x: expected the unclosed block comment denial, got: $($r24x.reason)" }
+  if ($took24x -gt (4 * $base24x + 2)) { throw "24x: guard took $([math]::Round($took24x, 1))s against $([math]::Round($base24x, 1))s for a plain command" }
+
+  # 16 openers stay under the pre-check and go through the normal path, which still fails closed on the stamp.
+  $r24x2 = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = (('<#' * 16) + "`ngit commit -m `"ok`"") } }
+  } -HookRoot $wtSub
+  & $assertStampDeny $r24x2 '24x2: a few unclosed block comments must still fail closed'
+  if ([string]$r24x2.reason -match 'unclosed <# block comments') { throw '24x2: the pre-check must only refuse more than 16 openers' }
+
+  # 17 openers is the first count the pre-check refuses.
+  $r24x3 = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = (('<#' * 17) + "`ngit commit -m `"ok`"") } }
+  } -HookRoot $wtSub
+  Assert-Decision $r24x3 'deny' '24x3: 17 unclosed block comments must fail closed'
+  if ([string]$r24x3.reason -notmatch 'unclosed <# block comments') { throw "24x3: expected the unclosed block comment denial, got: $($r24x3.reason)" }
+
+  # Closed blocks (PowerShell help comments) are never counted, however many there are.
+  $r24x4 = Invoke-HookJson $guard 'gemini' @{
+    toolCall = @{ name = 'run_command'; args = @{ CommandLine = (('<# note #> ' * 20) + "`ngit commit -m `"ok`"") } }
+  } -HookRoot $wtMain
+  & $assertStampDeny $r24x4 '24x4: closed block comments must reach the normal stamp check'
+  if ([string]$r24x4.reason -match 'unclosed <# block comments') { throw '24x4: closed block comments must not count as unclosed' }
 
   $r24y1 = Invoke-HookJson $guard 'gemini' @{
     toolCall = @{ name = 'run_command'; args = @{ CommandLine = "echo x#; cd `"$wtMain`"; git commit -m `"ok`"" } }
