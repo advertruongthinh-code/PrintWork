@@ -2,8 +2,8 @@
   "codexModel": "gpt-6.2-sol",
   "defaultTier": "T2",
   "tiers": {
-    "T0": { "claudeModel": "haiku", "claudeEffort": "low", "codexEffort": "low", "swarm": ["gemini-4-hydrogen-low"], "invoke": "flash" },
-    "T1": { "claudeModel": "sonnet", "claudeEffort": "medium", "codexEffort": "medium", "swarm": ["gemini-4-hydrogen-high", "claude-sonnet-5-5-medium"], "invoke": "pro" },
+    "T0": { "claudeModel": "haiku", "claudeEffort": "low", "codexEffort": "low", "swarm": ["gemini-4-helium-low"], "invoke": "flash" },
+    "T1": { "claudeModel": "sonnet", "claudeEffort": "medium", "codexEffort": "medium", "swarm": ["gemini-4-helium-high", "claude-sonnet-5-5-medium"], "invoke": "pro" },
     "T2": { "claudeModel": "opus", "claudeEffort": "high", "codexEffort": "high", "swarm": ["gemini-4-neon-high", "claude-opus-5-5-high"], "invoke": "pro" },
     "T3": { "claudeModel": "opus", "claudeEffort": "xhigh", "codexEffort": "xhigh", "swarm": ["gemini-4-neon-xhigh", "claude-opus-5-5-high"], "invoke": "pro" }
   },

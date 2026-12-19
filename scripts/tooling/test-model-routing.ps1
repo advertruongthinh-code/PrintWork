@@ -53,7 +53,7 @@ $cases = @(
   @('gemini', 'allow', (Gemini 'swarm' @{ action = 'add'; name = 's4-author'; model = 'claude-sonnet-5-5-medium' })),
   @('gemini', 'allow', (Gemini 'swarm' @{ action = 'add'; name = 's4-verifier'; model = 'gemini-4-neon-high' })),
   @('gemini', 'allow', (Gemini 'swarm' @{ action = 'add'; name = 's4-author' })),
-  @('gemini', 'allow', (Gemini 'swarm' @{ action = 'model'; name = 's4-verifier'; model = 'gemini-4-hydrogen-high' })),
+  @('gemini', 'allow', (Gemini 'swarm' @{ action = 'model'; name = 's4-verifier'; model = 'gemini-4-helium-high' })),
   @('gemini', 'allow', (Gemini 'swarm' @{ action = 'model'; model = 'gemini-4-neon-high' })),
   @('gemini', 'deny', (Gemini 'swarm' @{ action = 'model'; model = 'gemini-4-carbon-high' })),
   @('gemini', 'allow', (Gemini 'swarm' @{ action = 'title' }))
