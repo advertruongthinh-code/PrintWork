@@ -75,6 +75,8 @@ $ownerSshRootRevokePhrases = @(
   "kh$([char]0x00F4)ng duy$([char]0x1EC7)t SSH root"
 )
 $ownerFablePhrase = "duy$([char]0x1EC7)t Fable"
+# The hold label pauses auto-merge; only the owner decides that, one approval per label call (ADR #150).
+$ownerHoldPhrase = "duy$([char]0x1EC7)t g$([char]0x1EAF)n hold"
 
 function Get-OwnerDirectiveInText([string]$rawText, [string]$allowPhrase, [string[]]$revokePhrases) {
   if ([string]::IsNullOrWhiteSpace($rawText)) { return '' }
@@ -635,6 +637,7 @@ if ($toolName -in @('', 'Bash', 'PowerShell', 'run_command', 'exec_command', 'sh
     @{ Pattern = "(?i)${gitStart}(?:\s+-\S+(?:\s+[^\s-]\S*)?)*?\s+-c\s*[`"']?core\.hooksPath="; Reason = 'Blocked changing core.hooksPath; ask the owner.' },
     @{ Pattern = '(?m)(?:^|[;&|\r\n(]|\$\()\s*&?\s*(?:codex(?:\.exe)?\s+exec\b|claude(?:\.exe)?\s+(?:-p|--print)\b|(?:"[^"\r\n]*[\\/]|''[^''\r\n]*[\\/]|["'']?[^\s"'';&|]*[\\/])?gemini(?:\.cmd|\.exe|\.ps1)?["'']?(?=\s|$|\))|(?:npx(?:\s+-\S+)*|npm\s+exec|pnpm\s+dlx|bunx)\s+@google/gemini-cli\b)'; OwnerApproval = 'cli'; Reason = "Blocked cross-agent CLI invocation: name the exact command in chat and ask the owner; run it only after the owner sends '$ownerCliPhrase' on its own line in this conversation (valid until '$ownerCliRevokePhrase' or the conversation ends)." },
     @{ Pattern = $sshRootPattern; OwnerApproval = 'ssh_root'; Reason = "Blocked SSH root, sudo, or system package command: name the exact command in chat and ask the owner; run it only after the owner sends '$ownerSshRootPhrase' on its own line in this conversation (valid until '$ownerSshRootRevokePhrase' or the conversation ends)." },
+    @{ Pattern = '(?m)\bgh(?:\.exe)?["'']?\s+(?:(?:pr|issue)\s+edit\b[^\r\n;&|]*?\s--add-label(?:\s+|=)|(?:pr|issue)\s+create\b[^\r\n;&|]*?\s(?:--label|-l)(?:\s+|=)|api\b[^\r\n;&|]*?labels\b[^\r\n;&|]*?(?:-f|-F|--field|--raw-field|--input|-X\s*(?:POST|PUT|PATCH)|--method\s+(?:POST|PUT|PATCH))\b[^\r\n;&|]*?)["'']?(?:[^\s"'',;&|]*,)*["'']?hold\b'; OwnerApproval = 'hold'; Reason = "Blocked adding the 'hold' label: only the owner decides to pause a merge. Ask in chat; run it only after the owner's newest message has '$ownerHoldPhrase' on its own line; one approval allows one call." },
     @{ Pattern = $ghWatcherPattern; Reason = "Blocked polling GitHub CLI watcher: use 'gh event listen' for PR events (or one-shot 'gh pr checks' / 'gh run view') instead of 'gh run watch' or 'gh pr checks --watch'." }
   )
 
@@ -658,6 +661,11 @@ if ($toolName -in @('', 'Bash', 'PowerShell', 'run_command', 'exec_command', 'sh
         $kind = [string]$rule.OwnerApproval
         if ($kind -eq 'cli' -and (Test-OwnerDirective $payload $effProvider $ownerCliPhrase $ownerCliRevokePhrases)) { continue }
         if ($kind -eq 'ssh_root' -and (Test-OwnerDirective $payload $effProvider $ownerSshRootPhrase $ownerSshRootRevokePhrases)) { continue }
+        if ($kind -eq 'hold') {
+          if ($effProvider -eq 'claude' -and (Test-OwnerApproved $payload $ownerHoldPhrase -OneShot 'hold')) { continue }
+          if ($effProvider -ne 'claude' -and (Test-OwnerDirective $payload $effProvider $ownerHoldPhrase @())) { continue }
+          Write-GuardDecision $effProvider 'deny' $rule.Reason
+        }
         Write-GuardDecision $effProvider 'deny' ($rule.Reason + " [approval check: $($script:OwnerApprovalWhy)]")
       }
       Write-GuardDecision $effProvider 'deny' $rule.Reason
