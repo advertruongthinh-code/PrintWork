@@ -74,6 +74,30 @@ Cơ chế chạy theo sự kiện (`pull_request`, `workflow_run`, `push`), khô
 
 Đây là kiểm soát ở agent và GitHub Actions. Repo private không bật được branch protection hay rulesets (cần GitHub Pro) và auto-merge gốc không biết nhãn `hold`, nên workflow không bao giờ bật `--auto`. Người có quyền merge thủ công vẫn phải kiểm tra nhãn. Lệnh merge ràng buộc SHA nhưng không khóa đồng thời nhãn. Thử các tình huống này bằng `pwsh -File scripts/tooling/test-pr-auto-merge.ps1`.
 
+## Tự sửa PR bằng AI agent (`pr-autofix.yml`)
+
+Mặc định tắt: chỉ chạy khi biến repo `AUTOFIX_ENABLED` là `true` (hoặc khi chạy tay bằng `workflow_dispatch`, mặc định `dry_run`). Chạy theo sự kiện, không polling: CI đỏ trên PR cùng repo, `push` lên `main`, và khi `PR Auto-Merge` chạy xong (merge bằng `GITHUB_TOKEN` không sinh `push`). Không dùng sự kiện review: `pull_request_review` chạy tệp workflow lấy từ chính PR kèm secret, nên phản hồi review được đọc ở lượt kế tiếp (CI đỏ, `push`, auto-merge xong) hoặc khi owner chạy tay `workflow_dispatch`; phản hồi chỉ được xử lý khi CI của commit đầu đã xanh và PR không có `hold`. Mỗi lượt chạy tuần tự (nhóm `concurrency` chung), xét lại mọi PR mở, cập nhật nhánh cho mọi PR lỗi thời và sửa tối đa một PR bằng agent.
+
+Phần phát hiện và mọi giới hạn nằm ở `scripts/tooling/autofix-policy.ps1` (không gọi mạng, có test `test-pr-autofix.ps1`); chỉ việc sửa mã do agent làm.
+
+| Tình huống | Hành động |
+| --- | --- |
+| PR có `hold`, nháp, từ fork, đã đóng | Bỏ qua |
+| Lỗi thời so với `main` | `gh pr update-branch` (merge `main` vào nhánh, không rebase, không force-push, không AI) bằng credential owner cấp |
+| Cập nhật nhánh báo xung đột | Agent giải xung đột; dừng nếu tệp xung đột là tệp test hoặc vùng bảo vệ |
+| CI đỏ trên đúng commit đầu PR | Agent sửa mã theo đoạn log lỗi |
+| Review hoặc bình luận inline mới (chỉ OWNER, MEMBER, COLLABORATOR, mới hơn commit đầu) và CI xanh | Agent xử lý phản hồi |
+| Lỗi trùng mẫu flaky (`flakyPatterns`, hiện có `24x: guard took`) | Dừng, báo owner, không sửa |
+| PR chạm vùng bảo vệ (`.github/`, `.githooks/`, `.agents/`, `scripts/tooling/`, `AGENTS.md`, `VERSION`, Cargo, migrations, deploy, installer, auth, `ApiModels.cs`) khi thiếu nhãn `autofix-approved` | Dừng, báo owner |
+| Đã dùng hết `AUTOFIX_MAX_ATTEMPTS` lần (mặc định 3, tính bằng comment có dấu `printwork-autofix-attempt` của bot) | Dừng, báo owner |
+| Thiếu `PRINTWORK_BOT_TOKEN` hoặc agent chưa bật | Dừng, báo owner |
+
+Dừng nghĩa là gắn `status:needs-owner` và một comment (mỗi lý do và commit một lần). Sau khi agent chạy, script (không tin agent) so index với trạng thái trước khi agent chạy (kể cả khi giải xung đột; đổi tên và xóa tính cả tên cũ) và kiểm: không sửa tệp test, không chạm vùng bảo vệ khi thiếu `autofix-approved`, không còn xung đột, `verify.ps1 -Scope Repo` đạt, `hold` và commit đầu không đổi trong lúc agent chạy, rồi mới commit và đẩy bằng PAT (git chạy không hook, không fsmonitor). Agent và `verify.ps1` chạy không có token trong môi trường; agent chỉ được đọc, sửa, tìm tệp và chạy đúng lệnh `verify.ps1`, không được commit, đẩy hay gọi mạng; nội dung log và review nằm trong khối dữ liệu có hàng rào ngẫu nhiên mỗi lần, không phải lệnh. Rủi ro còn lại: runner chạy trong phiên của owner nên agent về nguyên tắc chạm được hồ sơ người dùng; tệp điều khiển agent trong PR (`CLAUDE.md`, `.mcp.json`, `.cargo/`) thuộc vùng bảo vệ nhưng vẫn do PR cung cấp.
+
+Chọn agent bằng biến repo `AUTOFIX_AGENT` (`claude` mặc định). Chỉ `claude` được bật trong `scripts/tooling/autofix-agents.json`; `codex` và `gemini` chỉ bật sau khi owner xác nhận cờ chạy trực tiếp. Cờ của `claude` cũng chưa được chạy thử trực tiếp: chạy lần đầu bằng `workflow_dispatch` ở chế độ `dry_run`, rồi bật `AUTOFIX_ENABLED` khi có người theo dõi.
+
+Điều kiện trước khi bật: secret `PRINTWORK_BOT_TOKEN` lưu trong Environment `autofix` giới hạn nhánh `main` (workflow chạy mã PR như `ci.yml` không đọc được; fine-grained PAT chỉ cho repo này, quyền Contents và Pull requests ghi; runner `TRUONGTHINHPC` đang chạy trong phiên đăng nhập của owner nên phải online), và owner tự ghi ngoại lệ thường trực vào AGENTS.md mục 2 cho workflow gọi CLI agent. Gỡ: `gh workflow disable pr-autofix.yml` hoặc đặt `AUTOFIX_ENABLED` khác `true`.
+
 ## PreToolUse: tạo issue
 
 | Đoạn chặn | Chặn gì | Làm đúng |
