@@ -122,7 +122,7 @@ try {
   Assert-Decision $r6a 'allow' 'Soft routing allows security-auditor on flash (ADR #108)'
 
   $r6c = Invoke-HookJson $guard 'gemini' @{
-    toolCall = @{ name = 'swarm'; args = @{ action = 'add'; name = 'verifier'; brief = 'Run security audit'; model = 'gemini-4-hydrogen-low' } }
+    toolCall = @{ name = 'swarm'; args = @{ action = 'add'; name = 'verifier'; brief = 'Run security audit'; model = 'gemini-4-helium-low' } }
     cwd      = $rootPath
   }
   Assert-Decision $r6c 'allow' 'Soft routing allows verifier swarm worker on non-banned model (ADR #108)'
@@ -719,7 +719,7 @@ try {
   # 20d (ADR #108): Swarm add omitting model inherits sessionModel; non-banned inherited models allowed, banned Carbon still denied.
   $r20d1 = Invoke-HookJson $guard 'gemini' @{
     toolCall     = @{ name = 'swarm'; args = @{ action = 'add'; name = 'verifier'; brief = 'Run security audit' } }
-    sessionModel = 'gemini-4-hydrogen-low'
+    sessionModel = 'gemini-4-helium-low'
     cwd          = $rootPath
   }
   Assert-Decision $r20d1 'allow' '20d1 (ADR #108): Swarm verifier inheriting non-banned sessionModel allowed'
@@ -1216,7 +1216,7 @@ try {
   Assert-Decision $r23SwarmRevNoTag 'allow' '23d: verifier swarm worker without ponytail-review in brief must be allowed'
 
   $r23AuthorVerif = Invoke-HookJson $guard 'gemini' @{
-    toolCall = @{ name = 'swarm'; args = @{ action = 'add'; name = 's5-author'; model = 'gemini-4-hydrogen-high'; brief = 'Implement auth verification' } }
+    toolCall = @{ name = 'swarm'; args = @{ action = 'add'; name = 's5-author'; model = 'gemini-4-helium-high'; brief = 'Implement auth verification' } }
   }
   Assert-Decision $r23AuthorVerif 'allow' '23e-author: author swarm worker mentioning verification must be allowed'
 
