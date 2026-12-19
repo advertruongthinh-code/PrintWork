@@ -85,11 +85,28 @@ foreach ($dir in @(Get-ChildItem -LiteralPath $skillsDir -Directory | Where-Obje
   $staging = $dir.FullName + '.tmp'
   if (Test-Path -LiteralPath $staging) { Remove-SkillEntry $staging }
   Copy-Item -LiteralPath $target -Destination $staging -Recurse
+  if (-not (@(Get-Content -LiteralPath (Join-Path $target 'SKILL.md') -TotalCount 30) -match '^disable-model-invocation:\s*true')) {
+    # Antigravity scans .agents/skills too and honors this flag, so the copy carries it (the upstream file does not).
+    $copy = Join-Path $staging 'SKILL.md'
+    $body = [IO.File]::ReadAllText($copy)
+    if ($body -notmatch '^---\r?\n') { Remove-SkillEntry $staging; Write-Warning "Skipped $($dir.Name): SKILL.md has no front matter."; continue }
+    [IO.File]::WriteAllText($copy, ([regex]'^---(\r?\n)').Replace($body, '---$1disable-model-invocation: true$1', 1))
+  }
   New-Item -ItemType Directory -Path (Join-Path $staging 'agents') | Out-Null
   [IO.File]::WriteAllText((Join-Path $staging 'agents/openai.yaml'), "# wrapper of: $target`npolicy:`n  allow_implicit_invocation: false`n")
   Remove-SkillEntry $dir.FullName
   Rename-Item -LiteralPath $staging -NewName $dir.Name
   $wrapped++
+}
+
+# Codex also loads the agent-skills plugin's own copy of every skill (agent-skills:<name>), which no wrapper covers,
+# and a project config cannot switch single plugin skills off. The plugin only ships skills that .agents/skills
+# already links, so switch the plugin off in the local Codex config.
+$codexConfig = Join-Path $shared '.codex/config.toml'
+if (Test-Path -LiteralPath $codexConfig -PathType Leaf) {
+  $text = [IO.File]::ReadAllText($codexConfig)
+  $off = [regex]::Replace($text, '(?m)(^\[plugins\."agent-skills@printwork-local"\]\r?\nenabled = )true', '${1}false')
+  if ($off -ne $text) { [IO.File]::WriteAllText($codexConfig, $off) }
 }
 
 # 3. Antigravity: it loads what .agents/skills.json lists and has no owner-only mode, so drop the names there.

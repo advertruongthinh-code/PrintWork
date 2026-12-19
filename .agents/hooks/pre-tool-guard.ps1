@@ -1818,7 +1818,8 @@ if ($editTargets.Count -gt 0 -or $isCodeRead -or $isCodeGrep) {
           $tcName = [string]$tc.Name
           if ($tcName -eq 'Skill') {
             if ([string](Get-JsonProp $tc.Args 'skill') -match '(^|:)ponytail$') { $ponyLoaded = $true }
-          } elseif ($tcName -in @('Read', 'read_file', 'view_file', 'Bash', 'PowerShell', 'shell', 'exec_command', 'run_command')) {
+          } elseif ($tcName -match '^(Read|read_file|view_file|Bash|PowerShell|shell|local_shell|exec_command|run_command|exec)$|__read_file$') {
+            # 'exec' is Codex code mode: one call whose input is a script such as tools.exec_command({cmd:"Get-Content ..."}).
             $argText = try { $tc.Args | ConvertTo-Json -Depth 8 -Compress } catch { '' }
             if ($argText -match 'ponytail[\\/]+SKILL\.md') { $ponyLoaded = $true }
           }
