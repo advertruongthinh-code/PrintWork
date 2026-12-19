@@ -18,7 +18,7 @@ Runner chỉ chạy một job một lúc, nên job nhẹ có thể phải chờ 
    ```sh
    docker compose up -d --build
    ```
-5. Bật repository variable `USE_SELF_HOSTED_NAS=true` trên GitHub để điều phối `nightly.yml` và các job nhẹ nói trên về nhãn `self-hosted, linux, nas-ds918`. Khi biến này tắt, các job nhẹ tự rơi về PC Windows (`USE_SELF_HOSTED_WINDOWS`) rồi `ubuntu-latest`.
+5. Bật repository variable `USE_SELF_HOSTED_NAS=true` trên GitHub để điều phối `nightly.yml` về nhãn `self-hosted, linux, nas-ds918`. Runner đăng ký thêm nhãn chung `printwork-light` (PC Windows cũng có nhãn này) để nhận các job nhẹ khi `RUNNER_MODE=local`; xem mục "Chọn runner" trong `docs/hooks.md`.
 
 ## Ghi chú an toàn
 

@@ -1,0 +1,100 @@
+name: Runner Fallback
+
+# Jobs outside nightly prefer GitHub-hosted runners (repo variable RUNNER_MODE unset or 'hosted'). When the account's
+# Actions minutes or spending limit run out, GitHub refuses to start hosted jobs and the run fails without any step.
+# This workflow, on the local runners, spots that refusal, switches RUNNER_MODE to 'local' and re-runs the failed jobs
+# there. Nightly switches back to 'hosted' once the month changes. GITHUB_TOKEN cannot write repo variables, so the
+# switch uses the fine-grained token PRINTWORK_RUNNER_MODE_TOKEN (Actions and Variables, this repo only).
+# A CI run that pr-auto-merge dispatched with GITHUB_TOKEN raises no workflow_run event, so its notify-auto-merge job
+# (on the local runners) dispatches this workflow with the run id instead.
+
+on:
+  workflow_run:
+    workflows: ["PrintWork CI", "PR Auto-Merge", "Issue Checklist Check"]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Workflow run to check
+        required: true
+      run_attempt:
+        description: Attempt of that run
+        required: true
+
+permissions:
+  actions: read
+  checks: read
+
+concurrency:
+  group: runner-fallback-${{ github.event.workflow_run.id || inputs.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  fall-back-to-local:
+    # Not limited to RUNNER_MODE != 'local': several runs are refused at once, and the ones checked after the first
+    # switch still need their re-run.
+    if: >
+      github.event_name == 'workflow_dispatch' ||
+      github.event.workflow_run.conclusion == 'failure' || github.event.workflow_run.conclusion == 'startup_failure'
+    # Must not need a hosted runner: this runs exactly when hosted minutes are gone.
+    runs-on: [self-hosted, printwork-light]
+    timeout-minutes: 10
+    steps:
+      - name: Switch to local runners when GitHub refused to start hosted jobs
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          MODE_TOKEN: ${{ secrets.PRINTWORK_RUNNER_MODE_TOKEN }}
+          CURRENT_MODE: ${{ vars.RUNNER_MODE }}
+          RUN_ID: ${{ github.event.workflow_run.id || inputs.run_id }}
+          RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt || inputs.run_attempt }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $repo = "repos/$($env:GH_REPO)"
+          if ($env:RUN_ID -notmatch '^\d+$' -or $env:RUN_ATTEMPT -notmatch '^\d+$') { throw 'run_id and run_attempt must be numbers' }
+
+          # A refused job failed without a runner or a single step; its annotation names billing, the spending limit
+          # or a budget. Any other failure is a real CI result and must not change the runner mode.
+          $raw = & gh api --paginate "$repo/actions/runs/$($env:RUN_ID)/attempts/$($env:RUN_ATTEMPT)/jobs?per_page=100" --jq '.jobs[] | select(.conclusion == "failure" and (.runner_name // "") == "" and ((.steps // []) | length) == 0) | .id'
+          if ($LASTEXITCODE -ne 0) { throw "Cannot read the jobs of run $($env:RUN_ID)" }
+          $refused = @()
+          foreach ($jobId in @($raw | Where-Object { $_ })) {
+            $notes = (@(& gh api "$repo/check-runs/$jobId/annotations" --jq '.[].message') -join ' ')
+            if ($LASTEXITCODE -ne 0) { throw "Cannot read the annotations of job $jobId" }
+            if ($notes -match '(?i)spending limit|billing|account payments|included minutes|budget|quota') {
+              $refused += $jobId
+            } else {
+              Write-Host "::warning::Job $jobId never started, for a reason this workflow does not handle: $notes"
+            }
+          }
+          if (!$refused.Count) {
+            Write-Host "Run $($env:RUN_ID) failed for a reason other than hosted minutes; nothing to do."
+            exit 0
+          }
+          Write-Host "GitHub refused to start $($refused.Count) hosted job(s) in run $($env:RUN_ID)."
+
+          $month = (Get-Date).ToUniversalTime().ToString('yyyy-MM')
+          if ([string]::IsNullOrWhiteSpace($env:MODE_TOKEN)) {
+            Write-Host "::warning::Hosted minutes are used up but PRINTWORK_RUNNER_MODE_TOKEN is not set. Run: gh variable set RUNNER_MODE_SINCE --body $month; gh variable set RUNNER_MODE --body local; then re-run run $($env:RUN_ID)."
+            exit 0
+          }
+          $env:GH_TOKEN = $env:MODE_TOKEN
+          if ($env:CURRENT_MODE -ne 'local') {
+            & gh variable set RUNNER_MODE_SINCE --repo $env:GH_REPO --body $month
+            if ($LASTEXITCODE -ne 0) { throw 'Cannot set RUNNER_MODE_SINCE' }
+            & gh variable set RUNNER_MODE --repo $env:GH_REPO --body local
+            if ($LASTEXITCODE -ne 0) { throw 'Cannot set RUNNER_MODE' }
+            Write-Host "RUNNER_MODE is now local (since $month)."
+          }
+
+          # A re-run reads RUNNER_MODE again, so the refused jobs now go to the local runners. Stop after two
+          # attempts so a refusal that is not about minutes cannot loop. Re-run with the token, not GITHUB_TOKEN:
+          # a run started by GITHUB_TOKEN raises no workflow_run event, and pr-auto-merge waits for that event.
+          if ([int]$env:RUN_ATTEMPT -ge 3) {
+            Write-Host "::warning::Run $($env:RUN_ID) already has $($env:RUN_ATTEMPT) attempts; not re-running it."
+            exit 0
+          }
+          & gh run rerun $env:RUN_ID --repo $env:GH_REPO --failed
+          if ($LASTEXITCODE -ne 0) { throw "Cannot re-run the failed jobs of run $($env:RUN_ID)" }
+          Write-Host "Re-ran the failed jobs of run $($env:RUN_ID) on the local runners."

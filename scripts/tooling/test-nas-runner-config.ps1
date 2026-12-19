@@ -52,40 +52,59 @@ if ($autoMerge -notmatch '(?m)^\s*workflow_run\s*:') {
   throw '.github/workflows/pr-auto-merge.yml must listen to workflow_run.'
 }
 
-# 5. Light jobs (gh calls, structure checks) prefer the DS918+ runner so they do not stall when the Windows PC is off;
-#    heavy PR jobs must stay off the Celeron J3455 NAS.
+# 5. Jobs outside nightly prefer GitHub-hosted runners; repo variable RUNNER_MODE=local (set by runner-fallback.yml
+#    when hosted minutes run out) moves them to the local runners. Light local jobs use the printwork-light label that
+#    both the Windows PC and the DS918+ carry, so one machine being off does not stall them. Heavy jobs never run on
+#    the Celeron J3455 NAS.
 function Get-RunsOn([string]$Text, [string]$Job, [string]$File) {
   $m = [regex]::Match($Text, '(?ms)^  ' + [regex]::Escape($Job) + ':\s*\r?\n.*?^    runs-on:\s*(?<v>[^\r\n]+)')
   if (-not $m.Success) { throw "Cannot find job '$Job' runs-on in $File." }
-  return $m.Groups['v'].Value
+  return $m.Groups['v'].Value.Trim()
 }
 
-$lightJobs = @(
-  @{ File = '.github/workflows/issue-check.yml'; Job = 'check-issue-structure' },
-  @{ File = '.github/workflows/pr-auto-merge.yml'; Job = 'sync-auto-merge' },
-  @{ File = '.github/workflows/ci.yml'; Job = 'notify-auto-merge' },
-  @{ File = '.github/workflows/nightly.yml'; Job = 'notify-nightly-failure' }
+if ($compose -notmatch '(?m)^\s*LABELS:\s*\S*\bprintwork-light\b') {
+  throw 'scripts/tooling/nas-runner/docker-compose.yml must register the shared printwork-light label.'
+}
+$actionlintConfig = Read-Text '.github/actionlint.yaml'
+if ($actionlintConfig -notmatch '(?m)^\s*-\s*printwork-light\s*$') { throw '.github/actionlint.yaml must declare the printwork-light label.' }
+
+$lightHosted = "`${{ vars.RUNNER_MODE == 'local' && fromJSON('[`"self-hosted`", `"printwork-light`"]') || 'ubuntu-latest' }}"
+$localOnly = '[self-hosted, printwork-light]'
+$expected = @(
+  @{ File = '.github/workflows/issue-check.yml'; Job = 'check-issue-structure'; RunsOn = $lightHosted },
+  @{ File = '.github/workflows/pr-auto-merge.yml'; Job = 'sync-auto-merge'; RunsOn = $lightHosted },
+  @{ File = '.github/workflows/ci.yml'; Job = 'ci-gate'; RunsOn = $lightHosted },
+  # Fork PRs never reach the local machines, even in local mode.
+  @{ File = '.github/workflows/ci.yml'; Job = 'repo-and-security'; RunsOn = "`${{ vars.RUNNER_MODE == 'local' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('[`"self-hosted`", `"windows`", `"fast`"]') || 'ubuntu-latest' }}" },
+  @{ File = '.github/workflows/ci.yml'; Job = 'client-windows'; RunsOn = "`${{ vars.RUNNER_MODE == 'local' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('[`"self-hosted`", `"windows`", `"fast`"]') || 'windows-latest' }}" },
+  @{ File = '.github/workflows/ci.yml'; Job = 'server-windows'; RunsOn = '[self-hosted, windows, fast]' },
+  # These must run exactly when hosted minutes may be gone, or only on the local machines.
+  @{ File = '.github/workflows/runner-fallback.yml'; Job = 'fall-back-to-local'; RunsOn = $localOnly },
+  @{ File = '.github/workflows/ci.yml'; Job = 'notify-auto-merge'; RunsOn = $localOnly },
+  @{ File = '.github/workflows/nightly.yml'; Job = 'reset-runner-mode'; RunsOn = $localOnly },
+  @{ File = '.github/workflows/nightly.yml'; Job = 'notify-nightly-failure'; RunsOn = $localOnly }
 )
-foreach ($item in $lightJobs) {
-  $text = Read-Text $item.File
-  $runsOn = Get-RunsOn $text $item.Job $item.File
-  if ($runsOn -notmatch 'USE_SELF_HOSTED_NAS' -or $runsOn -notmatch 'nas-ds918') {
-    throw "$($item.File): light job '$($item.Job)' must be routed to the DS918+ runner via USE_SELF_HOSTED_NAS."
-  }
-  if ($runsOn.IndexOf('USE_SELF_HOSTED_NAS') -gt $runsOn.IndexOf('USE_SELF_HOSTED_WINDOWS')) {
-    throw "$($item.File): light job '$($item.Job)' must prefer the NAS runner before the Windows runner."
-  }
+foreach ($item in $expected) {
+  $runsOn = Get-RunsOn (Read-Text $item.File) $item.Job $item.File
+  if ($runsOn -ne $item.RunsOn) { throw "$($item.File): job '$($item.Job)' must use runs-on: $($item.RunsOn) (got $runsOn)." }
 }
-$issueCheck = Read-Text '.github/workflows/issue-check.yml'
-if ($issueCheck -notmatch '(?m)^\s+if:.*USE_SELF_HOSTED_NAS') {
-  throw '.github/workflows/issue-check.yml must accept USE_SELF_HOSTED_NAS in its job condition.'
-}
-
 $ci = Read-Text '.github/workflows/ci.yml'
-foreach ($heavy in @('repo-and-security', 'ci-gate', 'client-windows', 'server-windows')) {
-  if ((Get-RunsOn $ci $heavy '.github/workflows/ci.yml') -match 'nas-ds918') {
-    throw ".github/workflows/ci.yml: job '$heavy' must not run on the DS918+ runner (Celeron J3455 is reserved for light jobs and nightly)."
+foreach ($pair in @(@('server-windows', "vars.RUNNER_MODE == 'local'"), @('server-linux', "vars.RUNNER_MODE != 'local'"), @('docker-smoke', "vars.RUNNER_MODE != 'local'"))) {
+  if ($ci -notmatch ('(?ms)^  ' + $pair[0] + ':\s*\r?\n.*?^    if:[^\r\n]*' + [regex]::Escape($pair[1]))) {
+    throw ".github/workflows/ci.yml: job '$($pair[0])' must run only when $($pair[1])."
   }
+}
+foreach ($file in '.github/workflows/ci.yml', '.github/workflows/pr-auto-merge.yml', '.github/workflows/issue-check.yml') {
+  if ((Read-Text $file) -match 'USE_SELF_HOSTED_|nas-ds918') { throw "$file must route by RUNNER_MODE, not by USE_SELF_HOSTED_* or the NAS label." }
+}
+$fallback = Read-Text '.github/workflows/runner-fallback.yml'
+# Not gated on RUNNER_MODE: runs refused after the first switch still need their re-run. CI runs dispatched with
+# GITHUB_TOKEN raise no workflow_run event, so notify-auto-merge hands them over by workflow_dispatch.
+$notify = [regex]::Match((Read-Text '.github/workflows/ci.yml'), '(?ms)^  notify-auto-merge:.*').Value
+if ($fallback -notmatch 'secrets\.PRINTWORK_RUNNER_MODE_TOKEN' -or $fallback -notmatch 'gh run rerun' -or
+    $fallback -match '(?ms)^    if:[^\r\n]*(\r?\n      [^\r\n]*)*RUNNER_MODE' -or $fallback -notmatch "github\.event\.workflow_run\.conclusion == 'failure'" -or
+    $fallback -notmatch '(?m)^  workflow_dispatch:' -or $notify -notmatch 'gh workflow run runner-fallback\.yml') {
+  throw '.github/workflows/runner-fallback.yml must switch RUNNER_MODE with its token and re-run the refused jobs.'
 }
 
 Write-Output 'PASS test-nas-runner-config'

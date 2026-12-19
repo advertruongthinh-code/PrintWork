@@ -15,7 +15,7 @@ services:
       RUNNER_NAME: ds918-nightly
       RUNNER_WORKDIR: /tmp/runner/work
       RUNNER_SCOPE: repo
-      LABELS: linux,nas-ds918,nightly
+      LABELS: linux,nas-ds918,nightly,printwork-light
       RUN_AS_ROOT: "false"
       DISABLE_AUTO_UPDATE: "true"
       CARGO_BUILD_JOBS: "2"

@@ -882,6 +882,12 @@ try {
     & $pwshExe -NoProfile -File (Join-Path $PSScriptRoot 'test-pr-auto-merge.ps1')
     if ($LASTEXITCODE -ne 0) { throw 'PR hold and CI merge policy tests failed' }
 
+    & $pwshExe -NoProfile -File (Join-Path $PSScriptRoot 'test-runner-fallback.ps1')
+    if ($LASTEXITCODE -ne 0) { throw 'Runner fallback policy tests failed' }
+
+    & $pwshExe -NoProfile -File (Join-Path $PSScriptRoot 'test-nas-runner-config.ps1')
+    if ($LASTEXITCODE -ne 0) { throw 'Runner routing tests failed' }
+
     & $pwshExe -NoProfile -File (Join-Path $PSScriptRoot 'test-pr-autofix.ps1')
     if ($LASTEXITCODE -ne 0) { throw 'PR auto-fix policy tests failed' }
 
