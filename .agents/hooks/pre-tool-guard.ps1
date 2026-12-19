@@ -77,6 +77,9 @@ $ownerSshRootRevokePhrases = @(
 $ownerFablePhrase = "duy$([char]0x1EC7)t Fable"
 # The hold label pauses auto-merge; only the owner decides that, one approval per label call (ADR #150).
 $ownerHoldPhrase = "duy$([char]0x1EC7)t g$([char]0x1EAF)n hold"
+# The owner can switch the ponytail gate off for a conversation and back on (ADR #156).
+$ownerPonytailOffPhrase = "t$([char]0x1EAF)t ponytail"
+$ownerPonytailOnPhrase = "b$([char]0x1EAD)t ponytail"
 
 function Get-OwnerDirectiveInText([string]$rawText, [string]$allowPhrase, [string[]]$revokePhrases) {
   if ([string]::IsNullOrWhiteSpace($rawText)) { return '' }
@@ -1770,6 +1773,65 @@ if ($editTargets.Count -gt 0 -or $isCodeRead -or $isCodeGrep) {
     if (-not $validCheckpoint) {
       $zoneDesc = "sensitive zone(s) [$($touchedZones -join ', ')]"
       Write-GuardDecision $effProvider 'deny' "Blocked edit on ${zoneDesc}: heavy-tier (Level 1) tasks require owner approval, an approved design_spec in docs/designs/SITEMAP.md (or docs/domain.md), task_source ('gh:<issue>:doing:<assignee>' or 'owner_direct'), and an active working checkpoint saved via 'pwsh -File scripts/tooling/handoff.ps1 Save' listing the target file(s)."
+    }
+  }
+
+  # 3c. Ponytail gate (ADR #156): a code edit waits until this agent has loaded ponytail at level ultra.
+  # Evidence is a read of ponytail/SKILL.md (or a Skill call) in the agent's own transcript, after the last compaction.
+  # No transcript (test fixtures) means no gate. Shell writes do not pass through here.
+  $ponyTargets = @($editTargets | Where-Object {
+      ($_ -match '^(client|server|crates|scripts|deploy|\.agents/hooks)/.+\.(rs|cs|ps1|py|js|html|css|sql|sh)$') -or ($_ -match '^\.githooks/')
+    })
+  $ponyTx = $txPath
+  if (-not $ponyTx -and $effProvider -eq 'gemini' -and [string](Get-JsonProp $payload 'conversationId') -match '^[0-9A-Fa-f-]{8,64}$') {
+    # Antigravity may leave the transcript path out; it is at a fixed place per conversation (as in Test-OwnerDirective).
+    $ponyTx = Join-Path $HOME (".gemini\antigravity\brain\$($Matches[0])\.system_generated\logs\transcript.jsonl")
+  }
+  $subagentId = [string](Get-JsonProp $payload 'agent_id')
+  if ($ponyTx -and $effProvider -eq 'claude' -and $subagentId -match '^[A-Za-z0-9_-]{1,128}$') {
+    # Claude keeps a subagent's own transcript at <session>/subagents/agent-<id>.jsonl next to the session file.
+    # When that file is not there, the session transcript is used, so the parent's read counts.
+    $subTx = Join-Path (Join-Path (Join-Path (Split-Path -Parent $ponyTx) ([IO.Path]::GetFileNameWithoutExtension($ponyTx))) 'subagents') "agent-$subagentId.jsonl"
+    if (Test-Path -LiteralPath $subTx -PathType Leaf) { $ponyTx = $subTx }
+  }
+  if ($ponyTargets.Count -gt 0 -and $ponyTx -and (Test-PrintWorkSafeTranscriptPath $ponyTx) -and ($env:GITHUB_ACTIONS -ne 'true')) {
+    # The shared reader only parses the last 800 lines. Scan the whole file for the few lines that can matter (a
+    # mention of ponytail or a compaction mark) and let the shared reader parse just those. A scan that fails or
+    # runs past 10 seconds counts as not loaded; the owner's switch still works then.
+    $ponyLoaded = $false
+    try {
+      $ponyLines = New-Object 'System.Collections.Generic.List[string]'
+      $ponyClock = [Diagnostics.Stopwatch]::StartNew()
+      $ponyReader = [IO.StreamReader]::new([IO.FileStream]::new($ponyTx, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]'ReadWrite,Delete'))
+      try {
+        while ($null -ne ($ponyLine = $ponyReader.ReadLine())) {
+          if ($ponyClock.Elapsed.TotalSeconds -gt 10) { throw 'ponytail scan ran out of time' }
+          if ($ponyLine.IndexOf('ponytail', [StringComparison]::Ordinal) -ge 0 -or $ponyLine.IndexOf('compact_boundary', [StringComparison]::Ordinal) -ge 0 -or
+              $ponyLine.IndexOf('"compacted"', [StringComparison]::Ordinal) -ge 0) { $ponyLines.Add($ponyLine) }
+        }
+      } finally { $ponyReader.Dispose() }
+      $ponyTail = [string[]]@($ponyLines | Select-Object -Last 400)
+      foreach ($rec in (Read-PrintWorkNormalizedTranscript -TranscriptPath $ponyTx -Lines $ponyTail)) {
+        if ($rec.Role -eq 'compact') { $ponyLoaded = $false; continue }
+        foreach ($tc in @($rec.ToolCalls)) {
+          if ($null -eq $tc -or -not $tc.Name -or $null -eq $tc.Args) { continue }
+          $tcName = [string]$tc.Name
+          if ($tcName -eq 'Skill') {
+            if ([string](Get-JsonProp $tc.Args 'skill') -match '(^|:)ponytail$') { $ponyLoaded = $true }
+          } elseif ($tcName -match '^(Read|read_file|view_file|Bash|PowerShell|shell|local_shell|exec_command|run_command|exec)$|__read_file$') {
+            # 'exec' is Codex code mode: one call whose input is a script such as tools.exec_command({cmd:"Get-Content ..."}).
+            $argText = try { $tc.Args | ConvertTo-Json -Depth 8 -Compress } catch { '' }
+            if ($argText -match 'ponytail[\\/]+SKILL\.md') { $ponyLoaded = $true }
+          }
+        }
+      }
+    } catch {
+      $ponyLoaded = $false
+    }
+    if (-not $ponyLoaded -and -not (Test-OwnerDirective $payload $effProvider $ownerPonytailOffPhrase @($ownerPonytailOnPhrase))) {
+      $sharedBase = if (Get-Command Get-PrintWorkSharedRoot -ErrorAction SilentlyContinue) { Get-PrintWorkSharedRoot $root } else { $root }
+      $ponySkill = (Join-Path $sharedBase '.agents/skills/ponytail/SKILL.md').Replace('\', '/')
+      Write-GuardDecision $effProvider 'deny' "Blocked code edit: load ponytail at level ultra first (read $ponySkill and apply level `"ultra`" for the rest of this session; a subagent reads it itself), then retry. The owner can switch this off with '$ownerPonytailOffPhrase' on its own line."
     }
   }
 }

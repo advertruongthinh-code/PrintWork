@@ -257,7 +257,9 @@ try {
   # 14 (ADR #106): Non-sensitive C# edit allowed without Graphify/Serena; errored subagents return valid JSON
   $txDenial = Join-Path $tmpDir 'hook-denial.jsonl'
   $lines14 = @(
-    (@{ type = 'user'; message = @{ role = 'user'; content = 'edit ApiClient.cs' } } | ConvertTo-Json -Compress -Depth 6)
+    (@{ type = 'user'; message = @{ role = 'user'; content = 'edit ApiClient.cs' } } | ConvertTo-Json -Compress -Depth 6),
+    # ADR #156: the ponytail gate needs its skill read before any code edit.
+    (@{ type = 'assistant'; message = @{ role = 'assistant'; content = @(@{ type = 'tool_use'; id = 'pony1'; name = 'Read'; input = @{ file_path = '.agents/skills/ponytail/SKILL.md' } }) } } | ConvertTo-Json -Compress -Depth 6)
   )
   [IO.File]::WriteAllLines($txDenial, $lines14, [Text.UTF8Encoding]::new($false))
   $r14 = Invoke-HookJson $guard 'claude' @{
@@ -775,6 +777,8 @@ try {
   $workerLines = @(
     (@{ source = 'SYSTEM'; type = 'SYSTEM_MESSAGE'; content = "The following is a <SYSTEM_MESSAGE>:`n<SYSTEM_MESSAGE>`n[Message] sender=system priority=MESSAGE_PRIORITY_HIGH content=[swarm] new board message #30`n</SYSTEM_MESSAGE>" } | ConvertTo-Json -Compress),
     (@{ source = 'SYSTEM'; type = 'SYSTEM_MESSAGE'; content = "The following is a <SYSTEM_MESSAGE>:`n<SYSTEM_MESSAGE>`n[Message] sender=$parentId priority=MESSAGE_PRIORITY_HIGH content=You have just started. Your assignment (recorded on the board as #30 for @s1-author):`nOwn server/src/domain.rs and server/src/events.rs`n</SYSTEM_MESSAGE>" } | ConvertTo-Json -Compress),
+    # ADR #156: the worker reads ponytail itself before its first code edit.
+    (@{ source = 'MODEL'; tool_calls = @(@{ name = 'view_file'; args = @{ AbsolutePath = '.agents/skills/ponytail/SKILL.md' } }) } | ConvertTo-Json -Compress -Depth 6),
     (@{ source = 'MODEL'; tool_calls = @(@{ name = 'edit_file'; args = @{ Path = 'server/src/events.rs' } }) } | ConvertTo-Json -Compress -Depth 6),
     (@{ source = 'MODEL'; type = 'PLANNER_RESPONSE'; content = "@s1-verifier [ready]`nSkill: ponytail, ponytail-review, ponytail-audit, code-review-and-quality, security-and-hardening" } | ConvertTo-Json -Compress)
   )
@@ -1305,6 +1309,8 @@ try {
     (@{ source = 'USER'; content = 'survey' } | ConvertTo-Json -Compress),
     (@{ source = 'MODEL'; tool_calls = @(@{ name = 'call_mcp_tool'; args = @{ ServerName = 'graphify'; ToolName = 'query_graph'; Arguments = '{"question":"x"}' } }) } | ConvertTo-Json -Compress -Depth 5),
     (@{ source = 'MODEL'; tool_calls = @(@{ name = 'call_mcp_tool'; args = @{ ServerName = 'serena'; ToolName = 'find_symbol'; Arguments = '{}' } }) } | ConvertTo-Json -Compress -Depth 5),
+    # ADR #156: ponytail is read before the first code edit.
+    (@{ source = 'MODEL'; tool_calls = @(@{ name = 'view_file'; args = @{ AbsolutePath = '.agents/skills/ponytail/SKILL.md' } }) } | ConvertTo-Json -Compress -Depth 5),
     (@{ source = 'MODEL'; tool_calls = @(@{ name = 'edit_file'; args = @{ Path = 'server/src/domain.rs' } }) } | ConvertTo-Json -Compress -Depth 5),
     (@{ source = 'MODEL'; tool_calls = @(@{ name = 'edit_file'; args = @{ Path = 'server/src/events.rs' } }) } | ConvertTo-Json -Compress -Depth 5),
     (@{ source = 'MODEL'; tool_calls = @(@{ name = 'edit_file'; args = @{ Path = 'server/src/error.rs' } }) } | ConvertTo-Json -Compress -Depth 5),
