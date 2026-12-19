@@ -88,8 +88,8 @@ function gh {
     }
     'api --paginate *pulls/8/files*' { return '{"filename":"docs/b.md","previous_filename":null}' }
     'api *workflows/ci.yml/runs*head_sha=abc*' {
-      if ($request -notmatch 'select\(\.event == "pull_request" or \(\.event == "workflow_dispatch" and \.triggering_actor\.login == "github-actions\[bot\]"\)\)') {
-        throw 'CI gate must only count PR runs and runs this workflow dispatched'
+      if ($request -notmatch 'select\(\(\.event == "pull_request" or \(\.event == "workflow_dispatch" and \.triggering_actor\.login == "github-actions\[bot\]"\)\) and \.conclusion != "action_required"\)') {
+        throw 'CI gate must only count PR runs and runs this workflow dispatched, skipping runs that never started'
       }
       if ($case -in 'pending','behind-pending') { return '{"status":"in_progress","id":12}' }
       if ($case -in 'behind','behind-noted','behind-spoofed') { return $red }
