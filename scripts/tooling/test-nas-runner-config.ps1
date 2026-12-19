@@ -63,6 +63,7 @@ function Get-RunsOn([string]$Text, [string]$Job, [string]$File) {
 $lightJobs = @(
   @{ File = '.github/workflows/issue-check.yml'; Job = 'check-issue-structure' },
   @{ File = '.github/workflows/pr-auto-merge.yml'; Job = 'sync-auto-merge' },
+  @{ File = '.github/workflows/ci.yml'; Job = 'notify-auto-merge' },
   @{ File = '.github/workflows/nightly.yml'; Job = 'notify-nightly-failure' }
 )
 foreach ($item in $lightJobs) {

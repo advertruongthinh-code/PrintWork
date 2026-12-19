@@ -9,6 +9,8 @@ on:
     types: [completed]
   push:
     branches: [main]
+  # Started by PrintWork CI when a run this workflow dispatched ends: such a run raises no workflow_run event.
+  workflow_dispatch:
 
 permissions:
   # actions: write re-runs PrintWork CI by workflow_dispatch after a branch update (GITHUB_TOKEN pushes start no CI).
@@ -33,7 +35,7 @@ jobs:
        github.event.workflow_run.head_repository.full_name == github.repository &&
        ((github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success') ||
         github.event.workflow_run.event == 'workflow_dispatch')) ||
-      github.event_name == 'push'
+      github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     runs-on: ${{ vars.USE_SELF_HOSTED_NAS == 'true' && fromJSON('["self-hosted", "linux", "nas-ds918"]') || (vars.USE_SELF_HOSTED_WINDOWS == 'true' && fromJSON('["self-hosted", "windows", "fast"]') || 'ubuntu-latest') }}
     steps:
       - name: Reconcile live labels, branch sync and the latest successful CI attempt
