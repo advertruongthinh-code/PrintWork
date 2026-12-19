@@ -9,7 +9,7 @@
       "verifiedLive": false,
       "exe": "claude",
       "stdin": true,
-      "args": ["-p", "--permission-mode", "acceptEdits", "--allowedTools", "Read,Edit,Write,Glob,Grep,Bash(pwsh:*),Bash(git status:*),Bash(git diff:*),Bash(cargo:*),Bash(dotnet:*)", "--max-turns", "40", "--model", "{claudeModel}"]
+      "args": ["-p", "--permission-mode", "acceptEdits", "--allowedTools", "Read,Edit,Write,Glob,Grep,Bash(pwsh -NoProfile -File scripts/tooling/verify.ps1:*)", "--max-turns", "40", "--model", "{claudeModel}"]
     },
     "codex": {
       "enabled": false,
