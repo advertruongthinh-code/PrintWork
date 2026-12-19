@@ -15,6 +15,13 @@ if ($workflow -notmatch '(?m)^  actions: write\r?$' -or
     $workflow -cmatch '--force|--rebase|pr update-branch|/update-branch') {
   throw 'Expected a merge-only branch update that re-runs CI by workflow_dispatch'
 }
+# A CI run dispatched with GITHUB_TOKEN raises no workflow_run event, so CI hands its end back by dispatching this
+# workflow, on every outcome.
+$ci = Get-Content (Join-Path $PSScriptRoot '../../.github/workflows/ci.yml') -Raw
+if ($workflow -notmatch '(?m)^  workflow_dispatch:' -or $workflow -notmatch "github.event_name == 'workflow_dispatch'" -or
+    $ci -notmatch "(?ms)^  notify-auto-merge:.*?if: always\(\) && github.event_name == 'workflow_dispatch' && github.triggering_actor == 'github-actions\[bot\]'.*?gh workflow run pr-auto-merge\.yml") {
+  throw 'Expected PrintWork CI to dispatch PR Auto-Merge when a run it dispatched ends'
+}
 $steps = $workflow -split '(?m)^        run: \|\r?\n'
 if ($steps.Count -ne 2) { throw 'Expected a single PR reconciliation script' }
 $run = [scriptblock]::Create($steps[1])

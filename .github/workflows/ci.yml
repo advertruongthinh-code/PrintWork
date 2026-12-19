@@ -519,3 +519,23 @@ jobs:
           }
 
           Write-Host 'CI Gate passed.'
+
+  # A run that pr-auto-merge dispatched with GITHUB_TOKEN raises no workflow_run event when it ends, so hand the
+  # result back by dispatching pr-auto-merge (workflow_dispatch is the event GITHUB_TOKEN may still start). Runs on
+  # every outcome so a red or cancelled run also lets the update queue move on.
+  notify-auto-merge:
+    name: Notify PR Auto-Merge
+    runs-on: ${{ vars.USE_SELF_HOSTED_NAS == 'true' && fromJSON('["self-hosted", "linux", "nas-ds918"]') || (vars.USE_SELF_HOSTED_WINDOWS == 'true' && fromJSON('["self-hosted", "windows", "fast"]') || 'ubuntu-latest') }}
+    if: always() && github.event_name == 'workflow_dispatch' && github.triggering_actor == 'github-actions[bot]'
+    needs: [ci-gate]
+    permissions:
+      actions: write
+    steps:
+      - name: Dispatch PR Auto-Merge
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          & gh workflow run pr-auto-merge.yml --repo $env:GH_REPO --ref main
+          if ($LASTEXITCODE -ne 0) { throw 'Could not dispatch PR Auto-Merge' }
