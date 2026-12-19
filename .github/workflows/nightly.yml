@@ -292,7 +292,7 @@ jobs:
   notify-nightly-failure:
     if: failure() && github.event_name == 'schedule'
     needs: [nightly-server-linux, nightly-client-nuget-audit, nightly-garden-audit]
-    runs-on: ${{ vars.USE_SELF_HOSTED_WINDOWS == 'true' && fromJSON('["self-hosted", "windows", "fast"]') || (vars.USE_SELF_HOSTED_NAS == 'true' && fromJSON('["self-hosted", "linux", "nas-ds918"]') || 'ubuntu-latest') }}
+    runs-on: ${{ vars.USE_SELF_HOSTED_NAS == 'true' && fromJSON('["self-hosted", "linux", "nas-ds918"]') || (vars.USE_SELF_HOSTED_WINDOWS == 'true' && fromJSON('["self-hosted", "windows", "fast"]') || 'ubuntu-latest') }}
     permissions:
       contents: read
       issues: write
