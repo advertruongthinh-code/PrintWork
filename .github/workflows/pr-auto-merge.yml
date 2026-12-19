@@ -11,7 +11,8 @@ on:
     branches: [main]
 
 permissions:
-  actions: read
+  # actions: write re-runs PrintWork CI by workflow_dispatch after a branch update (GITHUB_TOKEN pushes start no CI).
+  actions: write
   contents: write
   pull-requests: write
 
@@ -29,9 +30,9 @@ jobs:
        (github.event.label.name == 'hold' || github.event.action == 'ready_for_review' ||
         github.event.action == 'auto_merge_enabled')) ||
       (github.event_name == 'workflow_run' &&
-       github.event.workflow_run.event == 'pull_request' &&
-       github.event.workflow_run.conclusion == 'success' &&
-       github.event.workflow_run.head_repository.full_name == github.repository) ||
+       github.event.workflow_run.head_repository.full_name == github.repository &&
+       ((github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success') ||
+        github.event.workflow_run.event == 'workflow_dispatch')) ||
       github.event_name == 'push'
     runs-on: ${{ vars.USE_SELF_HOSTED_NAS == 'true' && fromJSON('["self-hosted", "linux", "nas-ds918"]') || (vars.USE_SELF_HOSTED_WINDOWS == 'true' && fromJSON('["self-hosted", "windows", "fast"]') || 'ubuntu-latest') }}
     steps:
@@ -44,10 +45,12 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $repo = "repos/$($env:GH_REPO)"
           $behindMarker = '<!-- printwork-behind-main -->'
+          $updateMarker = '<!-- printwork-update-failed -->'
+          $branches = @{}
 
           # Returns the head SHA of a PR that may still merge, or $null. Read live: labels can change at any time.
           function Get-MergeCandidate([int]$Number, [string]$ExpectedSha) {
-            $raw = & gh pr view $Number --repo $env:GH_REPO --json state,baseRefName,headRefOid,isDraft,isCrossRepository,autoMergeRequest,labels
+            $raw = & gh pr view $Number --repo $env:GH_REPO --json state,baseRefName,headRefName,headRefOid,isDraft,isCrossRepository,autoMergeRequest,labels
             if ($LASTEXITCODE -ne 0) { throw "Cannot read PR #$Number" }
             $pr = $raw | ConvertFrom-Json
             if ($pr.state -ne 'OPEN' -or $pr.baseRefName -ne 'main' -or $pr.isCrossRepository) { return $null }
@@ -63,6 +66,7 @@ jobs:
               return $null
             }
             if ($pr.isDraft -or ($ExpectedSha -and $pr.headRefOid -ne $ExpectedSha)) { return $null }
+            $branches[$Number] = [string]$pr.headRefName
             return [string]$pr.headRefOid
           }
 
@@ -76,54 +80,91 @@ jobs:
           }
 
           # A head that contains the tip of main cannot conflict and merges the exact tree CI tested.
-          function Test-SyncedWithMain([int]$Number, [string]$Sha) {
+          function Get-BehindBy([int]$Number, [string]$Sha) {
             $behind = & gh api "$repo/compare/main...$Sha" --jq '.behind_by'
             if ($LASTEXITCODE -ne 0 -or "$behind" -notmatch '^\d+$') { throw "Cannot compare PR #$Number with main" }
-            if ([int]$behind -eq 0) { return $true }
-            Write-Host "PR #$Number is $behind commit(s) behind main."
-            # Only the marker posted by this workflow counts; anyone else quoting it must not silence the notice.
-            $comments = @(& gh api --paginate "$repo/issues/$Number/comments?per_page=100" --jq '.[] | {login: .user.login, body}')
-            if ($LASTEXITCODE -eq 0) {
-              $noted = @($comments | Where-Object { $_ } | ForEach-Object { $_ | ConvertFrom-Json } |
-                Where-Object { $_.login -eq 'github-actions[bot]' -and "$($_.body)".Contains($behindMarker) })
-              if (!$noted.Count) {
-                $null = & gh pr comment $Number --repo $env:GH_REPO --body "$behindMarker`nThis PR is behind main. Merge the latest main into the branch (no rebase, no force-push); CI then runs again and, when it passes and no hold label is set, the merge follows."
-                if ($LASTEXITCODE -ne 0) { Write-Warning "Could not comment on PR #$Number." }
-              }
-            }
-            return $false
+            return [int]$behind
           }
 
-          function Test-CiGate([string]$Sha) {
-            $raw = & gh api "$repo/actions/workflows/ci.yml/runs?event=pull_request&head_sha=$Sha&per_page=1" --jq '.workflow_runs[0] | {id,status,conclusion,run_attempt}'
+          # One comment per marker and PR. Only a comment posted by this workflow counts; anyone else quoting the
+          # marker must not silence the notice.
+          function Send-Notice([int]$Number, [string]$Marker, [string]$Text) {
+            $comments = @(& gh api --paginate "$repo/issues/$Number/comments?per_page=100" --jq '.[] | {login: .user.login, body}')
+            if ($LASTEXITCODE -ne 0) { return }
+            $noted = @($comments | Where-Object { $_ } | ForEach-Object { $_ | ConvertFrom-Json } |
+              Where-Object { $_.login -eq 'github-actions[bot]' -and "$($_.body)".Contains($Marker) })
+            if ($noted.Count) { return }
+            $null = & gh pr comment $Number --repo $env:GH_REPO --body "$Marker`n$Text"
+            if ($LASTEXITCODE -ne 0) { Write-Warning "Could not comment on PR #$Number." }
+          }
+
+          # State of the newest PR run, or run dispatched by this workflow after a branch update, of this exact commit:
+          # success needs the CI Gate job green. A dispatch by anyone else skips the CI Garden gate, so it never counts.
+          function Get-CiState([string]$Sha) {
+            $raw = & gh api "$repo/actions/workflows/ci.yml/runs?head_sha=$Sha&per_page=20" --jq '[.workflow_runs[] | select(.event == "pull_request" or (.event == "workflow_dispatch" and .triggering_actor.login == "github-actions[bot]"))][0] | {id,status,conclusion,run_attempt}'
             if ($LASTEXITCODE -ne 0) { throw 'Cannot read PrintWork CI runs' }
             $run = $raw | ConvertFrom-Json
-            if ($run.status -ne 'completed' -or $run.conclusion -ne 'success') { return $false }
+            if ($null -eq $run -or $null -eq $run.id) { return 'none' }
+            if ($run.status -ne 'completed') { return 'pending' }
+            if ($run.conclusion -ne 'success') { return 'failure' }
             $gate = & gh api "$repo/actions/runs/$($run.id)/attempts/$($run.run_attempt)/jobs" --jq '[.jobs[] | select(.name == "CI Gate" and .conclusion == "success")] | length'
             if ($LASTEXITCODE -ne 0) { throw 'Cannot read the CI Gate result' }
-            return $gate -eq '1'
+            if ($gate -eq '1') { return 'success' }
+            return 'failure'
           }
 
-          # Returns $true when the PR was merged. CanMerge is $false for the post-merge pass, which only reports staleness.
+          # Returns merged, ready (behind main but green, so a branch update is all it needs), behind, pending
+          # (synced and CI still running) or skip. CanMerge is $false for the post-merge pass.
           function Invoke-Reconcile([int]$Number, [bool]$CanMerge) {
             $sha = Get-MergeCandidate $Number ''
-            if (!$sha) { return $false }
+            if (!$sha) { return 'skip' }
             if (Test-TouchesWorkflows $Number) {
               Write-Host "PR #$Number changes workflows and needs a merge by a maintainer."
-              return $false
+              return 'skip'
             }
-            if (!(Test-SyncedWithMain $Number $sha)) { return $false }
-            if (!$CanMerge) { return $false }
-            if (!(Test-CiGate $sha)) {
+            $behind = Get-BehindBy $Number $sha
+            $ci = Get-CiState $sha
+            if ($behind -gt 0) {
+              Write-Host "PR #$Number is $behind commit(s) behind main."
+              if ($ci -eq 'success') { return 'ready' }
+              # Still running: once it passes, a later run updates the branch.
+              if ($ci -eq 'pending') { return 'behind' }
+              Send-Notice $Number $behindMarker 'This PR is behind main and its CI is not green. Merge the latest main into the branch (no rebase, no force-push); CI then runs again and, when it passes and no hold label is set, the merge follows.'
+              return 'behind'
+            }
+            if ($ci -eq 'pending') {
               Write-Host "Waiting for CI Gate on $sha."
-              return $false
+              return 'pending'
             }
+            if (!$CanMerge -or $ci -ne 'success') { return 'skip' }
 
             # Re-read hold, head and sync immediately before a SHA-bound merge. Never arm native auto-merge.
-            if (!(Get-MergeCandidate $Number $sha)) { return $false }
-            if (!(Test-SyncedWithMain $Number $sha)) { return $false }
+            if (!(Get-MergeCandidate $Number $sha)) { return 'skip' }
+            if ((Get-BehindBy $Number $sha) -ne 0) { return 'skip' }
             $null = & gh pr merge $Number --repo $env:GH_REPO --squash --match-head-commit $sha --delete-branch
             if ($LASTEXITCODE -ne 0) { throw "Cannot merge PR #$Number at $sha" }
+            return 'merged'
+          }
+
+          # Merge main into the PR branch (no rebase, no force-push) and re-run CI on the new head. Returns $true when
+          # CI was started. A conflict, or main bringing workflow changes GITHUB_TOKEN may not push, leaves a notice.
+          function Update-Branch([int]$Number) {
+            $sha = Get-MergeCandidate $Number ''
+            if (!$sha -or (Get-BehindBy $Number $sha) -eq 0) { return $false }
+            $branch = $branches[$Number]
+            $newSha = & gh api -X POST "$repo/merges" -f "base=$branch" -f 'head=main' -f "commit_message=Merge main into $branch (pr-auto-merge)" --jq '.sha'
+            if ($LASTEXITCODE -ne 0 -or "$newSha" -notmatch '^[0-9a-f]{40}$') {
+              Write-Warning "Could not merge main into PR #$Number."
+              Send-Notice $Number $updateMarker 'This PR is behind main and the automatic branch update failed (a conflict, or main changed workflow files). Merge the latest main into the branch by hand (no rebase, no force-push); CI then runs again and, when it passes and no hold label is set, the merge follows.'
+              return $false
+            }
+            $null = & gh workflow run ci.yml --repo $env:GH_REPO --ref $branch
+            if ($LASTEXITCODE -ne 0) {
+              # The PR is now synced with no CI run, which no later run re-dispatches, so say so on the PR.
+              Send-Notice $Number $updateMarker 'Main was merged into this branch but PrintWork CI could not be started. Push a commit to the branch so CI runs (a manual CI dispatch does not count); when it passes and no hold label is set, the merge follows.'
+              throw "Updated PR #$Number to $newSha but could not start PrintWork CI"
+            }
+            Write-Host "Merged main into PR #$Number ($newSha) and started PrintWork CI."
             return $true
           }
 
@@ -134,19 +175,43 @@ jobs:
           # One failing PR must not hide the others, so errors are collected and raised at the end.
           $errors = @()
           $mergedNumber = 0
+          $ready = @()
+          $pending = $false
           foreach ($number in $numbers) {
             try {
-              if (Invoke-Reconcile $number $true) { $mergedNumber = $number; break }
+              $state = Invoke-Reconcile $number $true
+              if ($state -eq 'merged') { $mergedNumber = $number; break }
+              if ($state -eq 'ready') { $ready += $number }
+              if ($state -eq 'pending') { $pending = $true }
             } catch {
               $errors += $_.Exception.Message
             }
           }
 
           # One merge per run: main moved, so every other PR is now behind. Merges made with GITHUB_TOKEN raise no
-          # push event, so tell them here, comment only.
+          # push event, so look at them again here, without merging.
           if ($mergedNumber) {
+            $ready = @()
+            $pending = $false
             foreach ($number in ($numbers | Where-Object { $_ -ne $mergedNumber })) {
-              try { [void](Invoke-Reconcile $number $false) } catch { $errors += $_.Exception.Message }
+              try {
+                $state = Invoke-Reconcile $number $false
+                if ($state -eq 'ready') { $ready += $number }
+                if ($state -eq 'pending') { $pending = $true }
+              } catch { $errors += $_.Exception.Message }
+            }
+          }
+
+          # Update at most one green PR per run, lowest number first, and none while a synced PR still waits on CI:
+          # every merge makes the others stale again, so updating them all would only queue throwaway CI runs.
+          if (!$pending) {
+            foreach ($number in $ready) {
+              try {
+                if (Update-Branch $number) { break }
+              } catch {
+                $errors += $_.Exception.Message
+                break
+              }
             }
           }
           if ($errors.Count) { throw ($errors -join '; ') }
