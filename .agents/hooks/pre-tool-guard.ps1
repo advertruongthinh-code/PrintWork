@@ -100,6 +100,21 @@ function Get-OwnerDirectiveInText([string]$rawText, [string]$allowPhrase, [strin
 # Conversation-scoped owner approval across Claude, Codex, and Antigravity (ADR #110, ADR #119).
 # Returns $true iff the latest owner directive in this conversation enables the action and no revoke supersedes it.
 $script:OwnerApprovalWhy = ''
+# Owner decision (#144): when the call's own line is not on disk yet (the app writes the line of the only tool call
+# of a turn after PreToolUse), walk up from the last whole entry instead. That entry is the parent the pending call
+# will chain to. Trade-off accepted by the owner: a line appended to the end becomes the start of the walk, so the
+# anti-forgery guarantee now rests on the transcript-write block below, not on the tool_use anchor alone.
+function Get-TailAnchorIndex([hashtable]$Lines, [hashtable]$ByUuid) {
+  foreach ($k in @($Lines.Keys | Sort-Object -Descending)) {
+    $e = $null
+    try { $e = $Lines[$k] | ConvertFrom-Json -Depth 64 } catch { continue }
+    $u = [string](Get-JsonProp $e 'uuid')
+    if ($u -and $ByUuid.ContainsKey($u) -and $ByUuid[$u] -eq $k) { return [int]$k }
+    return -1
+  }
+  return -1
+}
+
 function Test-OwnerDirective([object]$payloadObj, [string]$providerName, [string]$allowPhrase, [string[]]$revokePhrases) {
   # Names the branch that refused, so a denial can say why instead of only quoting the phrase.
   $script:OwnerApprovalWhy = 'no-directive'
@@ -127,7 +142,7 @@ function Test-OwnerDirective([object]$payloadObj, [string]$providerName, [string
       $lines = @{}; $byUuid = @{}; $startIdx = -1; $i = -1
       # The app can write the assistant line holding this tool_use after the hook starts, so the first call of a
       # message may not be on disk yet. Re-read a few times before concluding the call is missing (issue #144).
-      for ($attempt = 0; $attempt -lt 12 -and $startIdx -lt 0; $attempt++) {
+      for ($attempt = 0; $attempt -lt 4 -and $startIdx -lt 0; $attempt++) {
       if ($attempt -gt 0) { Start-Sleep -Milliseconds 250 }
       $lines = @{}; $byUuid = @{}; $startIdx = -1; $i = -1
       # Open shared and dispose on every exit: ReadLines left the file locked after a break, which blocked the app's own append.
@@ -153,6 +168,7 @@ function Test-OwnerDirective([object]$payloadObj, [string]$providerName, [string
       }
       } finally { $rdr.Dispose() }
       }
+      if ($startIdx -lt 0) { $startIdx = Get-TailAnchorIndex $lines $byUuid }
       if ($startIdx -lt 0) { $script:OwnerApprovalWhy = 'tool-call-not-in-transcript'; return $false }
       $idx = $startIdx
       $seenOrigin = $false
@@ -263,7 +279,7 @@ function Get-LastOwnerMessage([object]$payloadObj) {
     $uuidRx = [regex]'"uuid":"([0-9A-Fa-f-]{8,64})"'
     $lines = @{}; $byUuid = @{}; $startIdx = -1; $i = -1
     # The assistant line holding this tool_use can land on disk after the hook starts; re-read briefly (issue #144).
-    for ($attempt = 0; $attempt -lt 12 -and $startIdx -lt 0; $attempt++) {
+    for ($attempt = 0; $attempt -lt 4 -and $startIdx -lt 0; $attempt++) {
     if ($attempt -gt 0) { Start-Sleep -Milliseconds 250 }
     $lines = @{}; $byUuid = @{}; $startIdx = -1; $i = -1
     # Open shared and dispose on every exit: ReadLines left the file locked after a break, which blocked the app's own append.
@@ -289,6 +305,7 @@ function Get-LastOwnerMessage([object]$payloadObj) {
     }
     } finally { $rdr.Dispose() }
     }
+    if ($startIdx -lt 0) { $startIdx = Get-TailAnchorIndex $lines $byUuid }
     $idx = $startIdx
     while ($idx -ge 0) {
       if ($clock.Elapsed -gt $budget) { return $null }
