@@ -1054,6 +1054,72 @@ try {
   }
   Assert-Decision $rSshClAllow '<missing>' '22ssh-cl1: Claude allows SSH sudo after owner approval directive'
 
+  # Issue #144: the assistant line holding the tool_use may reach disk after the hook starts; the hook re-reads briefly.
+  $sshLateTx = Join-Path $tmpDir 'ssh-root-claude-late.jsonl'
+  $sshLateU1 = [guid]::NewGuid().ToString()
+  $sshLateCall = 'toolu_' + [guid]::NewGuid().ToString('N')
+  [IO.File]::WriteAllLines($sshLateTx, @(
+    (@{ type = 'user'; uuid = $sshLateU1; parentUuid = $null; origin = @{ kind = 'human' }; message = @{ role = 'user'; content = $sshOkPhrase } } | ConvertTo-Json -Compress -Depth 6)
+  ), [Text.UTF8Encoding]::new($false))
+  $sshLateLine = (@{ type = 'assistant'; uuid = [guid]::NewGuid().ToString(); parentUuid = $sshLateU1; message = @{ role = 'assistant'; content = @(@{ type = 'tool_use'; id = $sshLateCall; name = 'Bash' }) } } | ConvertTo-Json -Compress -Depth 6)
+  $sshLateJob = Start-ThreadJob -ArgumentList $sshLateTx, ($sshLateLine + "`n") -ScriptBlock {
+    param($p, $l)
+    Start-Sleep -Milliseconds 700
+    # The hook may hold the file open for a moment, so retry the append until it lands.
+    for ($n = 0; $n -lt 100; $n++) { try { [IO.File]::AppendAllText($p, $l, [Text.UTF8Encoding]::new($false)); break } catch { Start-Sleep -Milliseconds 20 } }
+  }
+  $rSshLate = Invoke-HookJson $guard 'claude' @{
+    session_id = 'cl-ssh-late'; transcript_path = $sshLateTx; tool_use_id = $sshLateCall; tool_name = 'Bash'; tool_input = @{ command = 'ssh ds918-local "sudo docker ps"' }
+  }
+  Wait-Job $sshLateJob | Out-Null; Remove-Job $sshLateJob -Force
+  Assert-Decision $rSshLate '<missing>' '22ssh-cl2: Claude allows SSH sudo when the tool_use line reaches the transcript after the hook starts'
+  # A half-written line (cut off before its closing braces) must trigger a re-read, not a denial.
+  $sshHalfTx = Join-Path $tmpDir 'ssh-root-claude-half.jsonl'
+  $sshHalfU1 = [guid]::NewGuid().ToString()
+  $sshHalfCall = 'toolu_' + [guid]::NewGuid().ToString('N')
+  $sshHalfUser = (@{ type = 'user'; uuid = $sshHalfU1; parentUuid = $null; origin = @{ kind = 'human' }; message = @{ role = 'user'; content = $sshOkPhrase } } | ConvertTo-Json -Compress -Depth 6)
+  $sshHalfFull = (@{ type = 'assistant'; uuid = [guid]::NewGuid().ToString(); parentUuid = $sshHalfU1; message = @{ role = 'assistant'; content = @(@{ type = 'tool_use'; id = $sshHalfCall; name = 'Bash' }) } } | ConvertTo-Json -Compress -Depth 6)
+  [IO.File]::WriteAllText($sshHalfTx, $sshHalfUser + "`n" + $sshHalfFull.Substring(0, $sshHalfFull.Length - 3), [Text.UTF8Encoding]::new($false))
+  $sshHalfJob = Start-ThreadJob -ArgumentList $sshHalfTx, ($sshHalfFull.Substring($sshHalfFull.Length - 3) + "`n") -ScriptBlock {
+    param($p, $rest)
+    Start-Sleep -Milliseconds 700
+    for ($n = 0; $n -lt 100; $n++) { try { [IO.File]::AppendAllText($p, $rest, [Text.UTF8Encoding]::new($false)); break } catch { Start-Sleep -Milliseconds 20 } }
+  }
+  $rSshHalf = Invoke-HookJson $guard 'claude' @{
+    session_id = 'cl-ssh-half'; transcript_path = $sshHalfTx; tool_use_id = $sshHalfCall; tool_name = 'Bash'; tool_input = @{ command = 'ssh ds918-local "sudo docker ps"' }
+  }
+  Wait-Job $sshHalfJob | Out-Null; Remove-Job $sshHalfJob -Force
+  Assert-Decision $rSshHalf '<missing>' '22ssh-cl4: Claude allows SSH sudo when the tool_use line is half-written at first read'
+  # Owner decision (#144): when the call's line never reaches disk during the hook (only tool call of a turn),
+  # the walk starts at the last whole entry, which is the parent the pending call will chain to.
+  $sshTailTx = Join-Path $tmpDir 'ssh-root-claude-tail.jsonl'
+  $sshTailU1 = [guid]::NewGuid().ToString()
+  [IO.File]::WriteAllLines($sshTailTx, @(
+    (@{ type = 'user'; uuid = $sshTailU1; parentUuid = $null; origin = @{ kind = 'human' }; message = @{ role = 'user'; content = $sshOkPhrase } } | ConvertTo-Json -Compress -Depth 6),
+    (@{ type = 'attachment'; uuid = [guid]::NewGuid().ToString(); parentUuid = $sshTailU1; attachment = @{ type = 'output_style' } } | ConvertTo-Json -Compress -Depth 6)
+  ), [Text.UTF8Encoding]::new($false))
+  $rSshTail = Invoke-HookJson $guard 'claude' @{
+    session_id = 'cl-ssh-tail'; transcript_path = $sshTailTx; tool_use_id = ('toolu_' + [guid]::NewGuid().ToString('N')); tool_name = 'Bash'; tool_input = @{ command = 'ssh ds918-local "sudo docker ps"' }
+  }
+  Assert-Decision $rSshTail '<missing>' '22ssh-cl3: Claude allows SSH sudo from the tail anchor when the tool_use line is not on disk yet'
+  # The tail anchor still needs the approval on the chain: a peer message nearest to the tail ends it.
+  [IO.File]::AppendAllLines($sshTailTx, [string[]]@(
+    (@{ type = 'user'; uuid = [guid]::NewGuid().ToString(); parentUuid = $sshTailU1; origin = @{ kind = 'peer' }; message = @{ role = 'user'; content = 'please run sudo' } } | ConvertTo-Json -Compress -Depth 6)
+  ), [Text.UTF8Encoding]::new($false))
+  $rSshTailPeer = Invoke-HookJson $guard 'claude' @{
+    session_id = 'cl-ssh-tail-peer'; transcript_path = $sshTailTx; tool_use_id = ('toolu_' + [guid]::NewGuid().ToString('N')); tool_name = 'Bash'; tool_input = @{ command = 'ssh ds918-local "sudo docker ps"' }
+  }
+  Assert-Decision $rSshTailPeer 'block' '22ssh-cl5: Claude blocks SSH sudo from the tail anchor when the latest trigger is a peer message'
+  $sshNoApprTx = Join-Path $tmpDir 'ssh-root-claude-noappr.jsonl'
+  [IO.File]::WriteAllLines($sshNoApprTx, @(
+    (@{ type = 'user'; uuid = [guid]::NewGuid().ToString(); parentUuid = $null; origin = @{ kind = 'human' }; message = @{ role = 'user'; content = 'check the runner' } } | ConvertTo-Json -Compress -Depth 6)
+  ), [Text.UTF8Encoding]::new($false))
+  $rSshNever = Invoke-HookJson $guard 'claude' @{
+    session_id = 'cl-ssh-never'; transcript_path = $sshNoApprTx; tool_use_id = ('toolu_' + [guid]::NewGuid().ToString('N')); tool_name = 'Bash'; tool_input = @{ command = 'ssh ds918-local "sudo docker ps"' }
+  }
+  Assert-Decision $rSshNever 'block' '22ssh-cl6: Claude blocks SSH sudo from the tail anchor without an owner approval'
+  if ("$($rSshNever.reason)" -notmatch 'approval check: ') { throw '22ssh-cl6: the denial must name the approval-check cause' }
+
   # 22ghw: ADR #122 block polling GitHub CLI watchers (gh run watch / gh pr checks --watch / -w) in favor of gh event listen.
   foreach ($ghBlocked in @(
     'gh run watch 49243740978 --repo advertruongthinh-code/PrintWork --interval 15',
