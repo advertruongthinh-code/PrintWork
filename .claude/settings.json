@@ -93,6 +93,23 @@
       }
     ]
   },
+  "skillOverrides": {
+    "ponytail": "user-invocable-only",
+    "caveman": "user-invocable-only",
+    "graphify": "user-invocable-only",
+    "interview-me": "user-invocable-only",
+    "test-driven-development": "user-invocable-only",
+    "incremental-implementation": "user-invocable-only",
+    "planning-and-task-breakdown": "user-invocable-only",
+    "code-review-and-quality": "user-invocable-only",
+    "code-simplification": "user-invocable-only",
+    "doubt-driven-development": "user-invocable-only",
+    "source-driven-development": "user-invocable-only",
+    "documentation-and-adrs": "user-invocable-only",
+    "deprecation-and-migration": "user-invocable-only",
+    "idea-refine": "user-invocable-only",
+    "performance-optimization": "user-invocable-only"
+  },
   "statusLine": {
     "type": "command",
     "command": "pwsh -NoProfile -ExecutionPolicy Bypass -Command \"& (Join-Path (git rev-parse --show-toplevel) 'scripts/tooling/handoff-hook.ps1') -Provider claude -Event StatusLine\""

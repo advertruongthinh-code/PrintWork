@@ -222,6 +222,9 @@ try {
       }
     }
 
+    # 6c. Owner-only skills stay hidden from the model in the tracked Claude settings (ADR #156).
+    & (Join-Path $PSScriptRoot 'sync-agent-skills.ps1') -Check -Root $root
+
     # 7. Verify versioned .githooks/pre-push (LF) and self-test .agents/hooks/pre-tool-guard.ps1.
     $prePushHook = Join-Path $root ".githooks\pre-push"
     if (-not (Test-Path -LiteralPath $prePushHook -PathType Leaf)) {
@@ -437,6 +440,51 @@ try {
         }
         if ($ec.ContainsKey('ExpectedReason') -and ([string]$eObj.reason -notmatch $ec.ExpectedReason)) {
           throw "pre-tool-guard reason self-test failed for: $($ec.Name)"
+        }
+      }
+
+      # Ponytail gate (ADR #156): a code edit is denied until the agent's own transcript shows ponytail/SKILL.md was read.
+      $ponyDir = Join-Path $l1Fixture 'pony'
+      New-Item -ItemType Directory -Force -Path $ponyDir | Out-Null
+      $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+      $ponyRead = { param([string]$tool, [string]$prop) (@{ type = 'assistant'; message = @{ content = @(@{ type = 'tool_use'; name = $tool; input = @{ $prop = 'E:/x/.agents/skills/ponytail/SKILL.md' } }) } } | ConvertTo-Json -Compress -Depth 8) }
+      $ponyUser = { param([string]$text) (@{ type = 'user'; message = @{ content = $text } } | ConvertTo-Json -Compress -Depth 8) }
+      $ponyTx = @{
+        empty     = @((& $ponyUser 'please fix the bug'))
+        loaded    = @((& $ponyUser 'please fix the bug'), (& $ponyRead 'Read' 'file_path'))
+        compacted = @((& $ponyRead 'Read' 'file_path'), (@{ type = 'system'; subtype = 'compact_boundary'; content = 'Conversation compacted' } | ConvertTo-Json -Compress))
+        codexRead = @((@{ type = 'response_item'; payload = @{ type = 'function_call'; name = 'exec_command'; arguments = (@{ cmd = 'Get-Content E:/x/.agents/skills/ponytail/SKILL.md' } | ConvertTo-Json -Compress) } } | ConvertTo-Json -Compress -Depth 8))
+        codexMode = @((@{ type = 'response_item'; payload = @{ type = 'custom_tool_call'; name = 'exec'; input = 'text(await tools.exec_command({cmd:"Get-Content -Raw .agents/skills/ponytail/SKILL.md"}))' } } | ConvertTo-Json -Compress -Depth 8))
+        codexOff  = @((@{ type = 'event_msg'; payload = @{ type = 'user_message'; message = "t$([char]0x1EAF)t ponytail" } } | ConvertTo-Json -Compress -Depth 8))
+        gemRead   = @((@{ source = 'MODEL'; type = 'PLANNER_RESPONSE'; content = ''; tool_calls = @(@{ name = 'view_file'; args = @{ AbsolutePath = 'E:\x\.agents\skills\ponytail\SKILL.md' } }) } | ConvertTo-Json -Compress -Depth 8))
+        gemEmpty  = @((@{ source = 'USER_EXPLICIT'; content = 'please fix the bug' } | ConvertTo-Json -Compress -Depth 8))
+      }
+      foreach ($k in @($ponyTx.Keys)) {
+        $f = Join-Path $ponyDir "$k.jsonl"
+        [System.IO.File]::WriteAllLines($f, [string[]]$ponyTx[$k], $utf8NoBom)
+        $ponyTx[$k] = $f
+      }
+      $codexPatch = "*** Begin Patch`n*** Update File: server/src/jobs.rs`n@@`n-previous`n+changed`n*** End Patch"
+      $ponyCases = @(
+        @{ Name = 'claude Edit on Rust without ponytail'; Provider = 'claude'; Expected = 'deny'; Payload = @{ session_id = 'p1'; transcript_path = $ponyTx.empty; tool_name = 'Edit'; tool_input = @{ file_path = 'server/src/jobs.rs' } } },
+        @{ Name = 'claude Edit on Rust after reading ponytail'; Provider = 'claude'; Expected = 'allow'; Payload = @{ session_id = 'p1'; transcript_path = $ponyTx.loaded; tool_name = 'Edit'; tool_input = @{ file_path = 'server/src/jobs.rs' } } },
+        @{ Name = 'claude Edit on Rust when the read predates compaction'; Provider = 'claude'; Expected = 'deny'; Payload = @{ session_id = 'p1'; transcript_path = $ponyTx.compacted; tool_name = 'Edit'; tool_input = @{ file_path = 'server/src/jobs.rs' } } },
+        @{ Name = 'claude Edit on Markdown without ponytail'; Provider = 'claude'; Expected = 'allow'; Payload = @{ session_id = 'p1'; transcript_path = $ponyTx.empty; tool_name = 'Edit'; tool_input = @{ file_path = 'README.md' } } },
+        @{ Name = 'claude Serena replace_symbol_body without ponytail'; Provider = 'claude'; Expected = 'deny'; Payload = @{ session_id = 'p1'; transcript_path = $ponyTx.empty; tool_name = 'mcp__serena__replace_symbol_body'; tool_input = @{ relative_path = 'server/src/jobs.rs'; name_path = 'run'; body = 'fn run() {}' } } },
+        @{ Name = 'codex apply_patch on Rust without ponytail'; Provider = 'codex'; Expected = 'deny'; Payload = @{ session_id = 'p2'; transcript_path = $ponyTx.gemEmpty; tool_name = 'apply_patch'; tool_input = @{ command = $codexPatch } } },
+        @{ Name = 'codex apply_patch on Rust after reading ponytail'; Provider = 'codex'; Expected = 'allow'; Payload = @{ session_id = 'p2'; transcript_path = $ponyTx.codexRead; tool_name = 'apply_patch'; tool_input = @{ command = $codexPatch } } },
+        @{ Name = 'codex apply_patch on Rust after reading ponytail in code mode'; Provider = 'codex'; Expected = 'allow'; Payload = @{ session_id = 'p2'; transcript_path = $ponyTx.codexMode; tool_name = 'apply_patch'; tool_input = @{ command = $codexPatch } } },
+        @{ Name = 'codex apply_patch on Rust after the owner switched ponytail off'; Provider = 'codex'; Expected = 'allow'; Payload = @{ session_id = 'p2'; transcript_path = $ponyTx.codexOff; tool_name = 'apply_patch'; tool_input = @{ command = $codexPatch } } },
+        @{ Name = 'gemini edit_file on Rust without ponytail'; Provider = 'gemini'; Expected = 'deny'; Payload = @{ conversationId = 'p3'; transcriptPath = $ponyTx.gemEmpty; toolCall = @{ name = 'edit_file'; args = @{ Path = 'server/src/jobs.rs' } } } },
+        @{ Name = 'gemini edit_file on Rust after reading ponytail'; Provider = 'gemini'; Expected = 'allow'; Payload = @{ conversationId = 'p3'; transcriptPath = $ponyTx.gemRead; toolCall = @{ name = 'edit_file'; args = @{ Path = 'server/src/jobs.rs' } } } }
+      )
+      foreach ($pc in $ponyCases) {
+        $pcArgs = @($guardArgs) + @('-Provider', $pc.Provider)
+        $pcOut = (Invoke-LocalHookFixture -Payload ($pc.Payload | ConvertTo-Json -Depth 6 -Compress) -HookArgs $pcArgs) | Out-String
+        if ($LASTEXITCODE -ne 0) { throw "pre-tool-guard exited with $LASTEXITCODE for ponytail case: $($pc.Name)" }
+        $pcDenied = $pcOut -match 'Blocked code edit: load ponytail'
+        if ($pcDenied -ne ($pc.Expected -eq 'deny')) {
+          throw "pre-tool-guard ponytail self-test failed for: $($pc.Name) (expected $($pc.Expected)): $pcOut"
         }
       }
 

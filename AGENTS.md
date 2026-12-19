@@ -27,6 +27,7 @@ Ký hiệu nơi cưỡng chế: **[G]** `.agents/hooks/pre-tool-guard.ps1`, **[S
 - Dùng watcher polling GitHub CLI (`gh run watch`, `gh pr checks --watch` / `-w`) **[G]**: bắt buộc dùng cơ chế Observer của GitHub CLI (`gh event listen --resource <PR_URL> --event com.github.pull_request.check_suite.status.changed.v1,com.github.pull_request.state.changed.v1 --timeout 30m`) kèm đọc trạng thái 1 lần (`gh pr checks` / `gh run view`).
 - Tự gắn nhãn `hold` cho PR/issue **[G]**: chỉ được gắn sau khi owner gõ dòng riêng `duyệt gắn hold` trong tin mới nhất; mỗi lần duyệt cho một lệnh (ADR #150). Không tự gỡ `hold`.
 - Tự routing sang `fable`, `carbon` (Gemini 4 Carbon), hoặc `astra` cho cả điều phối lẫn subagent **[G]** (riêng `fable` chỉ chạy khi owner gõ dòng riêng `duyệt Fable`).
+- Sửa tệp mã khi chưa nạp `ponytail` mức `ultra` **[G]**: trước lần sửa mã đầu tiên của phiên (và sau mỗi lần nén ngữ cảnh), agent và từng subagent phải đọc `.agents/skills/ponytail/SKILL.md` rồi áp dụng mức `ultra`; owner tắt bằng dòng riêng `tắt ponytail`, bật lại bằng `bật ponytail`.
 
 **Phải hỏi owner:** xóa thư mục lớn hoặc dữ liệu chưa backup; sửa ngoài repo; cài package, đổi phiên bản tool/model; đổi phạm vi hoặc quy tắc; dịch vụ tốn tiền.
 
@@ -46,7 +47,7 @@ Tích hợp từ [agent-intake-tiers.md](docs/designs/agent-intake-tiers.md) và
 - **Gemini 4 Helium** (xhigh/high/medium/low): AA 55/50/40/25 | Eng 59/55/47/34 | LB 80.9 (Browser Use 96.1, Reasoning 90.2, Coding 73.8; $1.094/task thành công) | $1.50/$7.50. Thay Hydrogen (xhigh 50).
 - **GPT-6.2 Sol** (max/xhigh/high/medium/low): AA 54/52/51/48/36 | Eng 57 (max) | LB 80.0 (Coding 77.8; $0.570/task thành công) | $2/$10.
 - **Claude Sonnet 5.5 và Haiku 5.5:** không routing tự động (ADR #146; Sonnet medium AA 28, Haiku low AA 17). Phía Claude chỉ routing Opus theo effort, `opus (medium)` là workhorse (gồm `general-purpose`). Owner vẫn được tự chỉ định Sonnet hoặc Haiku; hook không chặn.
-- **Skill:** Các bộ dạng workflow (`pstack`, `egm`, `agent-skills`) dùng độc lập theo quy trình của từng bộ; **các skill đơn lẻ giữa các bộ kết hợp linh hoạt** theo bài toán. Chỉ hỏi làm rõ khi yêu cầu thật sự mơ hồ.
+- **Skill:** Các bộ dạng workflow (`pstack`, `egm`, `agent-skills`) dùng độc lập theo quy trình của từng bộ; **các skill đơn lẻ giữa các bộ kết hợp linh hoạt** theo bài toán. Chỉ hỏi làm rõ khi yêu cầu thật sự mơ hồ. Skill chỉ-owner-gọi (cờ `disable-model-invocation` của upstream và 15 skill trong `scripts/tooling/sync-agent-skills.ps1` **[V]**, gồm `interview-me`, `test-driven-development`, `code-review-and-quality`, `graphify`, `caveman`) không tự kích theo mô tả: agent chỉ đọc thẳng `SKILL.md` của chúng khi bảng `work_profiles` dưới đây giao đúng loại việc hoặc khi owner gọi tên.
 
 ```yaml
 tiers:
