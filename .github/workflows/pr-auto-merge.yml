@@ -101,7 +101,7 @@ jobs:
             if ($pr.state -ne 'OPEN' -or $pr.baseRefName -ne 'main' -or $pr.isCrossRepository) { return $null }
             if ($null -eq $pr.labels) { throw "Cannot verify labels on PR #$Number" }
             $held = @($pr.labels | Where-Object { $_.name -eq 'hold' }).Count -gt 0
-            # Native auto-merge ignores hold, sync and workflow rules and this repo has no branch protection to wait on.
+            # Native auto-merge ignores hold, sync and workflow rules; the main ruleset only requires CI Gate.
             if ($null -ne $pr.autoMergeRequest) {
               & gh pr merge $Number --repo $env:GH_REPO --disable-auto | Out-Null
               if ($LASTEXITCODE -ne 0) { throw "Cannot disable native auto-merge on PR #$Number" }
