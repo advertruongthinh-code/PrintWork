@@ -203,7 +203,7 @@ try {
       }
     }
 
-    # 6b. Verify Codex and Claude hook configs stay synchronized with pre-tool-guard and stop-quality-gate.
+    # 6b. Verify Codex and Claude hook configs stay synchronized with pre-tool-guard and the handoff hook.
     foreach ($provHookRel in @('.codex/hooks.json', '.claude/settings.json')) {
       $provHookPath = Join-Path $root ($provHookRel.Replace('/', '\'))
       if (-not (Test-Path -LiteralPath $provHookPath -PathType Leaf)) {
@@ -213,9 +213,6 @@ try {
       $null = $provRaw | ConvertFrom-Json
       if ($provRaw -notmatch 'pre-tool-guard\.ps1') {
         throw "$provHookRel must wire .agents/hooks/pre-tool-guard.ps1 in PreToolUse"
-      }
-      if ($provRaw -notmatch 'stop-quality-gate\.ps1') {
-        throw "$provHookRel must wire .agents/hooks/stop-quality-gate.ps1 in Stop"
       }
       if ($provRaw -notmatch 'handoff-hook\.ps1') {
         throw "$provHookRel must wire scripts/tooling/handoff-hook.ps1"
@@ -514,265 +511,6 @@ try {
       }
     }
 
-    $stopGatePath = Join-Path $root ".agents\hooks\stop-quality-gate.ps1"
-    if (-not (Test-Path -LiteralPath $stopGatePath -PathType Leaf)) {
-      throw "Missing agent stop quality gate script: .agents/hooks/stop-quality-gate.ps1"
-    }
-    $stopArgs = @('-NoProfile')
-    if ($env:OS -eq 'Windows_NT') {
-      $stopArgs += @('-ExecutionPolicy', 'Bypass')
-    }
-    $stopArgs += @('-File', $stopGatePath)
-    $stopCases = @(
-      @{
-        Name     = 'executionNum 3 breaks loop'
-        Payload  = @{
-          terminationReason  = 'NO_TOOL_CALL'
-          fullyIdle          = $true
-          continuationActive = $true
-          executionNum       = 3
-          testOverride       = @{
-            editedPaths            = @('client/src/PrintWork.Desktop/Views/LoginWindow.xaml')
-            verifyFresh            = $false
-            stampFresh             = $false
-            uiSkillLoaded          = $false
-            readPngAfterLastUiEdit = $false
-            invokedReview          = $false
-          }
-        }
-        Expected = 'allow'
-      },
-      @{
-        Name     = 'executionNum 1 still enforces missing gates'
-        Payload  = @{
-          terminationReason  = 'NO_TOOL_CALL'
-          fullyIdle          = $true
-          continuationActive = $true
-          executionNum       = 1
-          testOverride       = @{
-            editedPaths            = @('client/src/PrintWork.Core/A.cs')
-            verifyFresh            = $false
-            stampFresh             = $true
-            uiSkillLoaded          = $true
-            readPngAfterLastUiEdit = $true
-            invokedReview          = $true
-          }
-        }
-        Expected = 'continue'
-      },
-      @{
-        Name     = 'fullyIdle false allows waiting'
-        Payload  = @{
-          terminationReason  = 'NO_TOOL_CALL'
-          fullyIdle          = $false
-          continuationActive = $false
-          executionNum       = 1
-          testOverride       = @{
-            editedPaths            = @('client/src/PrintWork.Desktop/Views/LoginWindow.xaml')
-            verifyFresh            = $false
-            stampFresh             = $false
-            uiSkillLoaded          = $false
-            readPngAfterLastUiEdit = $false
-            invokedReview          = $false
-          }
-        }
-        Expected = 'allow'
-      },
-      @{
-        Name     = '1-file code edit without verify-stamp blocks stop'
-        Payload  = @{
-          terminationReason  = 'NO_TOOL_CALL'
-          fullyIdle          = $true
-          continuationActive = $false
-          executionNum       = 1
-          testOverride       = @{
-            editedPaths            = @('client/src/PrintWork.Core/A.cs')
-            verifyFresh            = $false
-            stampFresh             = $true
-            uiSkillLoaded          = $true
-            readPngAfterLastUiEdit = $true
-            invokedReview          = $true
-          }
-        }
-        Expected = 'continue'
-      },
-      @{
-        Name     = 'heavy-tier edit without review is not gated (review is a written rule)'
-        Payload  = @{
-          terminationReason  = 'NO_TOOL_CALL'
-          fullyIdle          = $true
-          continuationActive = $false
-          executionNum       = 1
-          testOverride       = @{
-            editedPaths            = @('client/src/PrintWork.Core/Contracts/ApiModels.cs')
-            verifyFresh            = $true
-            stampFresh             = $true
-            uiSkillLoaded          = $true
-            readPngAfterLastUiEdit = $true
-            invokedReview          = $false
-            localGraphify          = $false
-            localSerena            = $false
-          }
-        }
-        Expected = 'allow'
-      },
-      @{
-        Name     = 'desktop ui edit without uiSkillLoaded allows stop'
-        Payload  = @{
-          terminationReason  = 'NO_TOOL_CALL'
-          fullyIdle          = $true
-          continuationActive = $false
-          executionNum       = 1
-          testOverride       = @{
-            editedPaths            = @('client/src/PrintWork.Desktop/Views/LoginWindow.xaml')
-            verifyFresh            = $true
-            stampFresh             = $true
-            uiSkillLoaded          = $false
-            readPngAfterLastUiEdit = $true
-            invokedReview          = $true
-          }
-        }
-        Expected = 'allow'
-      },
-      @{
-        Name     = 'desktop ui edit without png inspection blocks stop'
-        Payload  = @{
-          terminationReason  = 'NO_TOOL_CALL'
-          fullyIdle          = $true
-          continuationActive = $false
-          executionNum       = 1
-          testOverride       = @{
-            editedPaths            = @('client/src/PrintWork.Desktop/Views/LoginWindow.xaml')
-            verifyFresh            = $true
-            stampFresh             = $true
-            uiSkillLoaded          = $true
-            readPngAfterLastUiEdit = $false
-            invokedReview          = $true
-          }
-        }
-        Expected = 'continue'
-      },
-      @{
-        Name     = 'desktop ui + core edit with all gates satisfied allows stop'
-        Payload  = @{
-          terminationReason  = 'NO_TOOL_CALL'
-          fullyIdle          = $true
-          continuationActive = $false
-          executionNum       = 1
-          testOverride       = @{
-            editedPaths            = @('client/src/PrintWork.Desktop/Views/LoginWindow.xaml', 'client/src/PrintWork.Core/B.cs')
-            verifyFresh            = $true
-            stampFresh             = $true
-            uiSkillLoaded          = $true
-            readPngAfterLastUiEdit = $true
-            invokedReview          = $true
-          }
-        }
-        Expected = 'allow'
-      },
-      @{
-        Name     = 'assistant reply containing emoji blocks stop even with zero file edits'
-        Payload  = @{
-          terminationReason  = 'NO_TOOL_CALL'
-          fullyIdle          = $true
-          continuationActive = $false
-          executionNum       = 1
-          testOverride       = @{
-            editedPaths      = @()
-            assistantMessage = ('Status ready ' + [char]0x26A0)
-          }
-        }
-        Expected = 'continue'
-      },
-      @{
-        Name     = 'assistant reply dumping >45-line raw log block blocks stop'
-        Payload  = @{
-          terminationReason  = 'NO_TOOL_CALL'
-          fullyIdle          = $true
-          continuationActive = $false
-          executionNum       = 1
-          testOverride       = @{
-            editedPaths      = @()
-            userMessage      = 'kiem tra trang thai'
-            assistantMessage = ("Summary:`n``````text`n" + ((1..50 | ForEach-Object { "line $_" }) -join "`n") + "`n``````")
-          }
-        }
-        Expected = 'continue'
-      },
-      @{
-        Name     = 'assistant reply with >45-line block allowed when user requested raw log'
-        Payload  = @{
-          terminationReason  = 'NO_TOOL_CALL'
-          fullyIdle          = $true
-          continuationActive = $false
-          executionNum       = 1
-          testOverride       = @{
-            editedPaths      = @()
-            userMessage      = 'in het raw log cho toi'
-            assistantMessage = ("Log:`n``````text`n" + ((1..50 | ForEach-Object { "line $_" }) -join "`n") + "`n``````")
-          }
-        }
-        Expected = 'allow'
-      },
-      @{
-        Name     = 'C# edit without Serena/Graphify usage allows stop (ADR #106)'
-        Payload  = @{
-          terminationReason  = 'NO_TOOL_CALL'
-          fullyIdle          = $true
-          continuationActive = $false
-          executionNum       = 1
-          testOverride       = @{
-            editedPaths            = @('client/src/PrintWork.Core/B.cs')
-            verifyFresh            = $true
-            stampFresh             = $true
-            uiSkillLoaded          = $true
-            readPngAfterLastUiEdit = $true
-            invokedReview          = $true
-            localGraphify          = $true
-            localSerena            = $true
-            usedGraphify           = $true
-            usedSerena             = $false
-          }
-        }
-        Expected = 'allow'
-      }
-    )
-    foreach ($case in $stopCases) {
-      $payload = ($case.Payload | ConvertTo-Json -Depth 6 -Compress)
-      $out = (Invoke-LocalHookFixture -Payload $payload -HookArgs $stopArgs) | Out-String
-      if ($LASTEXITCODE -ne 0) {
-        throw "stop-quality-gate exited with $LASTEXITCODE for: $($case.Name)"
-      }
-      $actual = [string](($out | ConvertFrom-Json).decision)
-      if ($actual -ne $case.Expected) {
-        throw "stop-quality-gate self-test failed for: $($case.Name) (expected $($case.Expected), got $actual)"
-      }
-    }
-
-    $deployerFixture = @{
-      session_id = 'codex-deployer-ui-fixture'
-      testOverride = @{
-        editedPaths = @('client/src/PrintWork.Deployer/Views/MainWindow.xaml')
-        verifyFresh = $true
-        stampFresh = $true
-        uiSkillLoaded = $true
-        invokedReview = $true
-        readPngAfterLastUiEdit = $true
-        deployerStampFresh = $false
-        readDeployerPngAfterLastUiEdit = $false
-      }
-    }
-    $deployerBlocked = (Invoke-LocalHookFixture -Payload ($deployerFixture | ConvertTo-Json -Depth 5 -Compress) -HookArgs $stopArgs | Out-String) | ConvertFrom-Json
-    if ($deployerBlocked.decision -ne 'block' -or $deployerBlocked.reason -notmatch 'deployer-ui-smoke-stamp' -or $deployerBlocked.reason -notmatch 'Deployer PNG') {
-      throw 'Deployer UI hook accepted Desktop evidence.'
-    }
-    $deployerFixture.testOverride.deployerStampFresh = $true
-    $deployerFixture.testOverride.readDeployerPngAfterLastUiEdit = $true
-    $deployerAllowed = Invoke-LocalHookFixture -Payload ($deployerFixture | ConvertTo-Json -Depth 5 -Compress) -HookArgs $stopArgs | Out-String
-    if ($LASTEXITCODE -ne 0 -or $deployerAllowed.Trim() -ne '{}') {
-      throw 'Deployer UI hook blocked a verified change with inspected Deployer screenshots.'
-    }
-
     $deployerScreens = @(Get-PrintWorkDeployerSmokeFiles)
     if ($deployerScreens.Count -ne 18 -or @($deployerScreens | Sort-Object -Unique).Count -ne 18 -or
         $deployerScreens -notcontains 'deployer-hostkey-dialog-dark.png' -or $deployerScreens -notcontains 'deployer-acl-dialog-light.png') {
@@ -792,52 +530,9 @@ try {
     }
 
     # Self-test real JSONL transcript parsing (without relying on testOverride).
-    $tempTranscript = Join-Path ([System.IO.Path]::GetTempPath()) ("pw-stop-gate-" + [Guid]::NewGuid().ToString("N") + ".jsonl")
-    $reviewFixtureRoot = "$tempTranscript.repo"
+    $tempTranscript = Join-Path ([System.IO.Path]::GetTempPath()) ("pw-guard-tx-" + [Guid]::NewGuid().ToString("N") + ".jsonl")
     try {
-      $jsonlLines = @(
-        (@{ source = 'USER_EXPLICIT'; content = 'edit ui' } | ConvertTo-Json -Compress -Depth 6),
-        (@{
-          source     = 'MODEL'
-          tool_calls = @(
-            @{ name = 'read_file'; args = @{ Path = (Join-Path $root '.dev\codex-toolchain\upstream\ponytail\skills\ponytail\SKILL.md') } },
-            @{ name = 'read_file'; args = @{ Path = (Join-Path $root '.agents\skills\impeccable\SKILL.md') } },
-            @{ name = 'call_mcp_tool'; args = @{ ServerName = 'graphify'; ToolName = 'graph_stats'; Arguments = '{}' } },
-            @{ name = 'call_mcp_tool'; args = @{ ServerName = 'serena'; ToolName = 'get_symbols_overview'; Arguments = '{}' } },
-            @{ name = 'edit_file'; args = @{ Path = (Join-Path $root 'client\src\PrintWork.Desktop\Views\LoginWindow.xaml') } },
-            @{ name = 'invoke_subagent'; args = @{ TypeName = 'code-reviewer' } }
-          )
-        } | ConvertTo-Json -Compress -Depth 6)
-      )
-      [System.IO.File]::WriteAllLines($tempTranscript, $jsonlLines, (New-Object System.Text.UTF8Encoding($false)))
-
-      $txPayload1 = (@{
-        terminationReason    = 'NO_TOOL_CALL'
-        fullyIdle            = $true
-        executionNum         = 1
-        transcriptPath       = $tempTranscript
-        testBypassDiskStamps = $true
-      } | ConvertTo-Json -Compress)
-      $txOut1 = (Invoke-LocalHookFixture -Payload $txPayload1 -HookArgs $stopArgs) | Out-String
-      if ($LASTEXITCODE -ne 0 -or ([string](($txOut1 | ConvertFrom-Json).decision) -ne 'continue')) {
-        throw "stop-quality-gate transcript self-test failed to block missing PNG inspection."
-      }
-
-      $pngReadLine = (@{
-        source     = 'MODEL'
-        tool_calls = @(
-          @{ name = 'read_file'; args = @{ Path = (Join-Path $root '.dev\runs\latest\screenshots\login-light.png') } }
-        )
-      } | ConvertTo-Json -Compress -Depth 6)
-      [System.IO.File]::AppendAllLines($tempTranscript, [string[]]@($pngReadLine), (New-Object System.Text.UTF8Encoding($false)))
-
-      $txOut2 = (Invoke-LocalHookFixture -Payload $txPayload1 -HookArgs $stopArgs) | Out-String
-      if ($LASTEXITCODE -ne 0 -or ([string](($txOut2 | ConvertFrom-Json).decision) -ne 'allow')) {
-        throw "stop-quality-gate transcript self-test failed to allow after PNG inspection."
-      }
-
-      # Self-test Claude Code JSONL schema (tool_use / Read / Edit / Agent / mcp__graphify__* / mcp__serena__*).
-      $claudeStopArgs = $stopArgs + @('-Provider', 'claude')
+      # Self-test Claude Code JSONL schema (tool_use / Read / Edit / mcp__graphify__* / mcp__serena__*).
       $claudeLines = @(
         (@{ type = 'user'; message = @{ role = 'user'; content = 'fix catalog store' } } | ConvertTo-Json -Compress -Depth 8),
         (@{
@@ -866,45 +561,9 @@ try {
       if ($LASTEXITCODE -ne 0 -or $claudePreOut.Trim() -ne '{}') {
         throw "pre-tool-guard failed to recognize mcp__graphify__/mcp__serena__ in Claude JSONL transcript: $claudePreOut"
       }
-
-      $claudeStopPayload = (@{
-        session_id           = 'claude-tx'
-        transcript_path      = $tempTranscript
-        stop_hook_active     = $false
-        testBypassDiskStamps = $true
-      } | ConvertTo-Json -Compress)
-
-      # Append Claude Agent code-reviewer call and verify Stop allows ({}).
-      $claudeRevLine = (@{
-        type    = 'assistant'
-        message = @{
-          role    = 'assistant'
-          content = @(
-            @{ type = 'tool_use'; name = 'Agent'; input = @{ subagent_type = 'code-reviewer' } }
-          )
-        }
-      } | ConvertTo-Json -Compress -Depth 8)
-      [System.IO.File]::AppendAllLines($tempTranscript, [string[]]@($claudeRevLine), (New-Object System.Text.UTF8Encoding($false)))
-      $claudeStopOut2 = (Invoke-LocalHookFixture -Payload $claudeStopPayload -HookArgs $claudeStopArgs) | Out-String
-      if ($LASTEXITCODE -ne 0 -or $claudeStopOut2.Trim() -ne '{}') {
-        throw "stop-quality-gate failed to allow Claude JSONL transcript after Agent review: $claudeStopOut2"
-      }
-
-      # Codex reviewers still get the verdict-line instruction; review itself is a written rule (owner 2026-12-07).
-      $reviewEventArgs = $stopArgs + @('-Root', $reviewFixtureRoot, '-Provider', 'codex', '-RecordCodexReview')
-      $fixtureTooling = [IO.Directory]::CreateDirectory((Join-Path $reviewFixtureRoot 'scripts/tooling')).FullName
-      Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'compute-fingerprints.ps1') -Destination $fixtureTooling
-      $reviewEvent = @{ session_id = 'codex-review-fixture'; agent_id = 'fixture-reviewer'; agent_type = 'code-reviewer'; hook_event_name = 'SubagentStart' }
-      $start = Invoke-LocalHookFixture -Payload ($reviewEvent | ConvertTo-Json -Compress) -HookArgs $reviewEventArgs | Out-String
-      if ($LASTEXITCODE -ne 0 -or $start -notmatch 'PrintWork-Review: pass') { throw 'Codex reviewer did not receive verdict instructions.' }
-      # ADR #83 removed the per-session ">= 4 product files" count, so historical patches are no longer counted.
     } finally {
       if (Test-Path -LiteralPath $tempTranscript -PathType Leaf) {
         Remove-Item -LiteralPath $tempTranscript -Force -ErrorAction SilentlyContinue
-      }
-      if ((Test-Path -LiteralPath $reviewFixtureRoot -PathType Container) -and
-          (Resolve-Path -LiteralPath $reviewFixtureRoot).Path -eq [IO.Path]::GetFullPath($reviewFixtureRoot)) {
-        Remove-Item -LiteralPath $reviewFixtureRoot -Recurse -Force
       }
     }
 
@@ -950,16 +609,16 @@ try {
 
     # Every hook refusal needs a written rule in docs/hooks.md.
     $hookDoc = [IO.File]::ReadAllText((Join-Path $root 'docs/hooks.md'))
-    $refusal = '(?:''(Blocked [^''\r\n$]+)|"(Blocked [^"\r\n$]+)|\$reasons \+= ''([^''\r\n$]+)|\$reasons \+= "([^"\r\n$]+)|Block-Stop \$\w+ "(?:PYRAMID OF TRUST GATE: )?([^"\r\n$]+)|"(PrintWork checkpoint due:[^"\r\n$]*))'
-    foreach ($hook in '.agents/hooks/pre-tool-guard.ps1', '.agents/hooks/stop-quality-gate.ps1', 'scripts/tooling/handoff-hook.ps1') {
+    $refusal = '(?:''(Blocked [^''\r\n$]+)|"(Blocked [^"\r\n$]+)|"(PrintWork checkpoint due:[^"\r\n$]*))'
+    foreach ($hook in '.agents/hooks/pre-tool-guard.ps1', 'scripts/tooling/handoff-hook.ps1') {
       foreach ($match in [regex]::Matches([IO.File]::ReadAllText((Join-Path $root $hook)), $refusal)) {
-        $text = @($match.Groups[1..6] | Where-Object Success)[0].Value
+        $text = @($match.Groups[1..3] | Where-Object Success)[0].Value
         $prefix = $text.Substring(0, [Math]::Min(45, $text.Length)).TrimEnd()
         if (-not $hookDoc.Contains($prefix)) { throw "docs/hooks.md has no rule for hook refusal: $prefix" }
       }
       # A message built wholly from a variable has no text to check, so it is refused.
-      # Exempt only the two calls that pass on text checked above: the guard's rule table and the stop gate's joined $reasons.
-      $variableMessage = [regex]::Match([IO.File]::ReadAllText((Join-Path $root $hook)), '(?m)(?:\$reasons \+= |Block-Stop \$\w+ (?!\$reason\s*$)|Write-GuardDecision \$\w+ ''deny'' (?!\$rule\.Reason\s*$))(?:"(?:PYRAMID OF TRUST GATE: )?)?\$[^\r\n]*')
+      # Exempt only the guard's rule table, whose text is checked above.
+      $variableMessage = [regex]::Match([IO.File]::ReadAllText((Join-Path $root $hook)), '(?m)Write-GuardDecision \$\w+ ''deny'' (?!\$rule\.Reason\s*$)"?\$[^\r\n]*')
       if ($variableMessage.Success) { throw "$hook builds a refusal message from a variable, so docs/hooks.md cannot be checked: $($variableMessage.Value)" }
     }
     # The handoff hook blocks only with its checkpoint message; any other blocking message would skip the docs check.

@@ -1,6 +1,6 @@
 # Rule của các hook
 
-Mỗi lời chặn của hook có một dòng ở đây: hook chặn gì và làm thế nào cho đúng. Cột "Đoạn chặn" là phần đầu nguyên văn của thông báo. `verify.ps1` báo lỗi khi `pre-tool-guard.ps1` hoặc `stop-quality-gate.ps1` có lời chặn viết sẵn chưa được ghi, khi hook bàn giao có lời nhắc chưa được ghi, khi lời chặn mở đầu bằng biến (`$reasons +=`, `Block-Stop`, `Write-GuardDecision ... 'deny'`; chỉ miễn `$rule.Reason` và `$reason` đã ghép từ chuỗi viết sẵn), hoặc khi hook bàn giao chặn bằng thông báo khác lời nhắc checkpoint.
+Mỗi lời chặn của hook có một dòng ở đây: hook chặn gì và làm thế nào cho đúng. Cột "Đoạn chặn" là phần đầu nguyên văn của thông báo. `verify.ps1` báo lỗi khi `pre-tool-guard.ps1` có lời chặn viết sẵn chưa được ghi, khi hook bàn giao có lời nhắc chưa được ghi, khi lời chặn mở đầu bằng biến (`Write-GuardDecision ... 'deny'`; chỉ miễn `$rule.Reason` đã ghép từ chuỗi viết sẵn), hoặc khi hook bàn giao chặn bằng thông báo khác lời nhắc checkpoint.
 
 Nơi đăng ký hook: `.claude/settings.json`, `.codex/hooks.json`, `.agents/hooks.json`, `.githooks/pre-push`.
 
@@ -128,21 +128,6 @@ Giữ mô tả, quyết định, rủi ro và các điều kiện phê duyệt t
 
 Hook kiểm lệnh `gh issue create` và `gh issue new` đi qua công cụ shell mà hook được đăng ký. Không bắt được: `gh api`, trang web, lệnh lồng trong `bash -c` hoặc `pwsh -Command`. Đường dẫn kiểu `/tmp/...` không đọc được; dùng đường dẫn tương đối hoặc kiểu Windows. Chữ `gh issue create` đứng sau xuống dòng, `;` hoặc `(` cũng bị coi là lệnh, kể cả trong heredoc hay chuỗi trong ngoặc kép như thông điệp commit.
 
-## Stop (`.agents/hooks/stop-quality-gate.ps1`)
-
-Thông báo mở đầu bằng `PYRAMID OF TRUST GATE:`.
-
-| Đoạn chặn | Điều kiện để qua |
-| --- | --- |
-| `Final response contains forbidden emoji chara` | Không dùng emoji |
-| `Final response dumps a fenced block exceeding` | Không đổ khối quá 45 dòng |
-| `Final response reports unresolved/deferred QA` | Lỗi còn tồn phải kèm số issue |
-| `Code or tooling changed without a matching .d` | `verify.ps1` đạt trên nội dung hiện tại |
-| `Desktop UI changed without a matching .dev/ru` | Có dấu UI smoke mới |
-| `Desktop UI changed without inspecting rendere` | Mở xem ảnh PNG mới |
-| `Deployer UI changed without a matching .dev/r` | Có dấu smoke của Deployer |
-| `Deployer UI changed without inspecting Deploy` | Mở xem ảnh Deployer mới |
-
 ## Hook bàn giao (`scripts/tooling/handoff-hook.ps1`)
 
 | Đoạn chặn | Chặn gì | Làm đúng |
@@ -151,7 +136,7 @@ Thông báo mở đầu bằng `PYRAMID OF TRUST GATE:`.
 | `level1-dirty-workspace` | Lý do đi kèm dòng trên | `handoff.ps1 Save` |
 | `PrintWork agent ID:` | Lời nhắc đầu phiên (không chặn): đọc `AGENTS.md`; có việc dở thì chạy `handoff.ps1 Digest` | Làm theo lời nhắc |
 
-Các sự kiện khác của hook này chỉ ghi nhận phiên. `stop-quality-gate.ps1 -RecordCodexReview` nhắc reviewer Codex kết bằng dòng `PrintWork-Review` và ghi bằng chứng; review không còn chặn dừng.
+Các sự kiện khác của hook này chỉ ghi nhận phiên. Không còn hook Stop chặn câu trả lời (ADR #162): không emoji, không đổ log quá 45 dòng và báo lỗi QA kèm số issue là rule văn bản trong `AGENTS.md`; bằng chứng UI smoke (ảnh PNG) nằm trong thân PR.
 
 ## pre-push (`.githooks/pre-push`)
 
