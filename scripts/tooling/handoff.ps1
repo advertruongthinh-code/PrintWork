@@ -170,6 +170,39 @@ function Test-OtherWorktree($workspace) {
   return [bool]($tree -and [IO.Path]::GetFullPath($tree).TrimEnd('\', '/') -ne [IO.Path]::GetFullPath($rootPath).TrimEnd('\', '/'))
 }
 
+# The card a checkpoint belongs to: its card field ('#<n>'), else the issue of a 'gh:<n>:' task_source; 0 when none.
+function Get-CheckpointCard($checkpoint) {
+  if ($checkpoint.ContainsKey('card') -and [string]$checkpoint['card'] -match '^#([1-9][0-9]{0,8})$') { return [int]$Matches[1] }
+  if ($checkpoint.ContainsKey('task_source') -and [string]$checkpoint['task_source'] -match '^gh:([1-9][0-9]{0,8}):') { return [int]$Matches[1] }
+  return 0
+}
+
+# Local branch name -> $true when its upstream is gone (GitHub deleted the branch after the merge; seen after
+# git fetch --prune). $null when Git cannot say, so no checkpoint expires on a Git error.
+function Get-BranchStates {
+  try {
+    $states = New-Object 'System.Collections.Generic.Dictionary[string,bool]' ([StringComparer]::Ordinal)
+    foreach ($line in @(Invoke-RepoGit @('for-each-ref', '--format=%(refname:lstrip=2)%09%(upstream:track)', 'refs/heads'))) {
+      $name, $track = ([string]$line) -split "`t", 2
+      if ($name) { $states[$name] = ($track -ceq '[gone]') }
+    }
+    return , $states
+  } catch { return $null }
+}
+
+# Why a checkpoint no longer describes live work, or '' while it still does: its branch was deleted, the branch's
+# upstream is gone, or its card is closed. $openCards is $null when the open issues are unknown or incomplete.
+function Get-CheckpointExpiry($checkpoint, $branches, $openCards) {
+  $branch = try { [string]$checkpoint.workspace.branch } catch { '' }
+  if ($null -ne $branches -and $branch -and $branch -cne 'HEAD') {
+    if (-not $branches.ContainsKey($branch)) { return 'branch_deleted' }
+    if ($branches[$branch]) { return 'branch_gone' }
+  }
+  $card = Get-CheckpointCard $checkpoint
+  if ($card -and $null -ne $openCards -and -not $openCards.Contains($card)) { return 'card_closed' }
+  return ''
+}
+
 function Assert-NoActiveCollision([string]$handoffRoot, [string]$currentTask, [string[]]$targetPaths, [string[]]$targetZones) {
   if (-not [IO.Directory]::Exists($handoffRoot)) { return }
   $pathSet = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
@@ -279,15 +312,29 @@ if ($Action -eq 'Overview') {
       if ($null -ne $entry) { $records += @{ task = $item.Name; saved = [DateTimeOffset]$entry.saved_utc; entry = $entry } }
     }
   }
-  # Only the newest few are checked for drift, so old stale checkpoints cost nothing.
-  $checkpoints = @(foreach ($record in @($records | Sort-Object { $_.saved } -Descending | Select-Object -First 5)) {
+  $issues = if ($null -ne $Data -and $Data.ContainsKey('issues')) { , @($Data.issues) } else { Get-OpenIssues }
+  # gh lists at most 100 open issues: a card missing from a full page may still be open.
+  $openCards = if ($null -ne $issues -and @($issues).Count -lt 100) {
+    $set = New-Object 'System.Collections.Generic.HashSet[int]'
+    foreach ($issue in @($issues)) { [void]$set.Add([int]$issue.number) }
+    , $set
+  } else { $null }
+  $branches = Get-BranchStates
+  # A working checkpoint stays listed whatever its branch or card says: it still holds its paths.
+  $live = @(foreach ($record in @($records | Sort-Object { $_.saved } -Descending)) {
+      if ($record.entry.state -ceq 'working' -or -not (Get-CheckpointExpiry $record.entry $branches $openCards)) { $record }
+    })
+  $expired = $records.Count - $live.Count
+  # Only the newest few live ones are checked for drift, so old checkpoints cost nothing.
+  $checkpoints = @(foreach ($record in @($live | Select-Object -First 5)) {
       $entry = $record.entry
+      $card = Get-CheckpointCard $entry
       $status = try {
         if (Test-OtherWorktree $entry.workspace) { 'other_worktree' }
         elseif (@(Get-Drift $entry.workspace (Get-Workspace @($entry.paths))).Count) { 'stale' } else { 'current' }
       } catch { 'unknown' }
       [ordered]@{
-        task = $record.task; agent = $entry.agent; state = $entry.state; status = $status
+        task = $record.task; card = $(if ($card) { "#$card" } else { '' }); agent = $entry.agent; state = $entry.state; status = $status
         saved = $record.saved.ToLocalTime().ToString('MM-dd HH:mm'); next = Protect-PrintWorkSecretText ([string]$entry.next) 140
       }
     })
@@ -302,7 +349,6 @@ if ($Action -eq 'Overview') {
   $dirty = @(& git --literal-pathspecs -C $rootPath -c core.quotePath=false status --porcelain=v1 --untracked-files=all --no-renames 2>$null |
       Where-Object { $_.Length -gt 3 -and $_.Substring(3).Trim('"') -notmatch '^\.dev/' })
 
-  $issues = if ($null -ne $Data -and $Data.ContainsKey('issues')) { , @($Data.issues) } else { Get-OpenIssues }
   $groups = [ordered]@{ doing = @(); needs_owner = @(); next = @() }
   if ($null -ne $issues) {
     $rows = @(foreach ($issue in $issues) {
@@ -326,6 +372,7 @@ if ($Action -eq 'Overview') {
       status = 'ok'
       dirty_files = $dirty.Count
       checkpoints = $checkpoints
+      expired_checkpoints = $expired
       sessions = $sessions
       issues_available = $null -ne $issues
       doing = $groups.doing
@@ -471,6 +518,7 @@ if ($Action -eq 'Digest') {
   $diffStat = @(if ($LASTEXITCODE -eq 0) { $diffStatRaw | Select-Object -First 40 })
 
   $checkpoints = @()
+  $digestBranches = Get-BranchStates
   if ([IO.Directory]::Exists($handoffPath)) {
     foreach ($item in Get-ChildItem -LiteralPath $handoffPath -Directory) {
       if ($item.Name -cnotmatch '^[a-z0-9][a-z0-9_-]{0,63}$' -or
@@ -488,6 +536,8 @@ if ($Action -eq 'Digest') {
         status = $cpStatus
         revision = $cp.revision
         task_source = if ($cp.ContainsKey('task_source')) { $cp.task_source } else { '' }
+        card = $(if (($cpCard = Get-CheckpointCard $cp)) { "#$cpCard" } else { '' })
+        expired = Get-CheckpointExpiry $cp $digestBranches $null
         design_spec = if ($cp.ContainsKey('design_spec')) { $cp.design_spec } else { '' }
         done = Protect-PrintWorkSecretText ([string]$cp.done) 400
         next = Protect-PrintWorkSecretText ([string]$cp.next) 400
@@ -518,7 +568,7 @@ if ($Action -eq 'Digest') {
     if ($cpItem.task_source -match '^gh:([1-9][0-9]*):') {
       [void]$nextActions.Add("Run: gh issue view $($Matches[1])")
     }
-    if ($cpItem.state -in @('working', 'ready') -and $cpItem.status -ne 'other_worktree') {
+    if ($cpItem.state -in @('working', 'ready') -and $cpItem.status -ne 'other_worktree' -and -not $cpItem.expired) {
       [void]$nextActions.Add("To take over '$($cpItem.task)': '{`"agent`":`"<your_agent>`"}' | pwsh -File scripts/tooling/handoff.ps1 Resume -Task $($cpItem.task)")
     }
   }
@@ -603,6 +653,11 @@ try {
     if (-not $Data.ContainsKey('expected_revision') -or $null -eq $Data['expected_revision']) {
       $Data['expected_revision'] = [int]$record.revision
     }
+    # A new gh task_source moves the card, so the saved card is inherited only when neither is given.
+    if ((-not $Data.ContainsKey('card') -or $null -eq $Data['card']) -and
+        -not ($Data.ContainsKey('task_source') -and [string]$Data['task_source'] -match '^gh:')) {
+      $Data['card'] = if ($record.ContainsKey('card')) { $record['card'] } else { $null }
+    }
     foreach ($inheritKey in @('goal', 'scope', 'done', 'next', 'task_source', 'design_spec', 'state', 'reason', 'verification')) {
       if (-not $Data.ContainsKey($inheritKey) -or $null -eq $Data[$inheritKey]) {
         $Data[$inheritKey] = $record[$inheritKey]
@@ -643,6 +698,19 @@ try {
       } else { '' }
       Assert-Text $taskSource 'task_source' -Optional
       Assert-Text $designSpec 'design_spec' -Optional
+      # A card given now wins, then the issue of a task_source given now, then the card saved before.
+      $card = if ($Data.ContainsKey('card') -and $null -ne $Data['card'] -and ([string]$Data['card']).Trim()) {
+        ([string]$Data['card']).Trim()
+      } elseif ($Data.ContainsKey('task_source') -and [string]$Data['task_source'] -match '^gh:([1-9][0-9]*):') {
+        "#$($Matches[1])"
+      } elseif ($null -ne $record -and $record.ContainsKey('card') -and [string]$record['card']) {
+        [string]$record['card']
+      } elseif ($taskSource -match '^gh:([1-9][0-9]*):') { "#$($Matches[1])" } else { '' }
+      if ($card -cmatch '^[1-9][0-9]*$') { $card = "#$card" }
+      if ($card -and $card -cnotmatch '^#[1-9][0-9]{0,8}$') { throw "Invalid card '$card'; expected '#<issue number>'" }
+      if ($card -and $taskSource -match '^gh:([1-9][0-9]*):' -and $card -cne "#$($Matches[1])") {
+        throw "Card '$card' does not match the issue of task_source '$taskSource'"
+      }
       if ($taskSource -and $taskSource -cnotmatch '^(gh:[1-9][0-9]*:doing:[A-Za-z0-9._@-]{2,64}|notion:[A-Za-z0-9-]{8,64}:doing:[A-Za-z0-9._@-]{2,64}|owner_direct(:[^\r\n]{1,200})?)$') {
         throw "Invalid task_source '$taskSource'; expected 'gh:<issue>:doing:<assignee>' or 'owner_direct[:note]'"
       }
@@ -686,6 +754,7 @@ try {
         state = $Data.state
         reason = $Data.reason
         task_source = $taskSource
+        card = $card
         design_spec = $designSpec
         goal = $Data.goal
         scope = $Data.scope
