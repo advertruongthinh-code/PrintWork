@@ -69,7 +69,7 @@ Bậc model và skill routing là cưỡng chế mềm theo bảng matrix trong 
 | Đoạn chặn | Chặn gì | Làm đúng |
 | --- | --- | --- |
 | `Blocked Codex model '` | Codex dùng `astra` | Dùng model khác (`gpt-6.2-sol`) |
-| `Blocked model '` | Gemini 4 Carbon | Dùng model khác (`gemini-4-neon` / `gemini-4-helium`) |
+| `Blocked model '` | Gemini 4 Carbon | Dùng model khác (`gemini-4-neon` / `gemini-helium`) |
 | `Blocked Fable escalation without owner approv` | Lên Fable (sinh agent, công cụ MCP có tham số `model` Fable như đổi model phiên hoặc tạo việc hẹn giờ, `Workflow` có chuỗi trong nháy đúng bằng tên model Fable trong script hoặc trong `args`, `Skill` có `model` Fable trong frontmatter) khi tin gần nhất không phải của owner, thiếu dòng riêng `duyệt Fable`, hoặc lời duyệt đó đã dùng một lần | Nêu vai trò và model trong chat, hỏi owner, sinh lại sau khi owner trả lời bằng dòng đó |
 | `Blocked edit on a session transcript: transcr` | Agent ghi vào tệp lịch sử phiên, nơi ghi lời owner gõ; lệnh shell vừa nhắc đường dẫn tệp đó vừa có lệnh ghi (bỏ qua chuỗi trong nháy đơn không chứa đường dẫn tệp đó) hoặc `>`/`>>` trỏ vào tệp đó cũng bị chặn. Đây là lớp chặn phụ, chưa kín (đường dẫn trong biến, tên 8.3, node/python vẫn lọt) | Chỉ đọc; tách thao tác ghi sang lệnh khác nếu bị chặn nhầm |
 
