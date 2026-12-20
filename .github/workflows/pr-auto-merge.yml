@@ -149,7 +149,7 @@ jobs:
           # State of the CI Gate job in the newest PR run, or run this workflow dispatched after a branch update, of this
           # exact commit.
           # - Runs are told apart by actor, which stays the original starter when someone re-runs a run.
-          # - A dispatch by anyone else skips the CI Garden gate, so it never counts.
+          # - A dispatch by anyone else skips the PR-only spec sync gate, so it never counts.
           # - The merge commit pushed after a branch update makes GitHub add a pull_request run by the bot that never
           #   runs (action_required, or zero jobs and failure): it must not hide the dispatched run.
           # - Only the CI Gate job is read, not the run: the run also holds notify-auto-merge, which is still running

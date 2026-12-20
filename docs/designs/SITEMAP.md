@@ -15,7 +15,6 @@ Chỉ mục các tài liệu thiết kế đã duyệt (living specs) của Prin
 | [printwork-v1x-catalog-and-order-statistics.md](printwork-v1x-catalog-and-order-statistics.md) | approved | 2026-12-05 | Phụ lục S7–S8: danh mục theo Máy in, thời điểm hoàn thành, thống kê và Excel, Lịch Tuần và QA chung (#35, #43, #44, #42, #36). |
 | [agent-model-routing.md](agent-model-routing.md) | approved | 2026-12-06 | Routing model/effort theo vai cho Claude, Gemini, Codex; hook chặn lệch bảng, Fable phải được duyệt. |
 | [agent-intake-tiers.md](agent-intake-tiers.md) | approved | 2026-12-07 | ADR #83: cửa tiếp nhận (làm rõ, khảo sát, báo mức) và mức Nhẹ/Vừa/Nặng theo hậu quả, máy chấm sàn theo tệp thật. |
-| [ci-garden-and-contract-sync.md](ci-garden-and-contract-sync.md) | approved | 2026-12-14 | #116: cơ chế CI Garden & Contract Sync deterministic qua `garden-manifest.json`, đồng bộ local/PR CI, chống lách auto-merge bằng `hold`/`garden-approved`, và Nightly Garden Audit gom 1 Issue duy nhất. |
 
 ## Quy ước
 

@@ -1,3 +1,12 @@
+---
+source:
+  - server/src/events.rs
+  - server/src/files.rs
+  - server/src/nas_probe.rs
+  - server/src/db/dropzone.rs
+  - server/src/db/audit.rs
+  - deploy/**
+---
 # PrintWork v1.0 — Hệ thống Quản lý Lệnh Sản xuất và Thống kê m² Lý thuyết
 
 * **Tác giả:** advertruongthinh-code
