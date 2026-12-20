@@ -77,6 +77,13 @@ jobs:
         github.event.workflow_run.event == 'workflow_dispatch')) ||
       github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     runs-on: ${{ vars.RUNNER_MODE == 'local' && fromJSON('["self-hosted", "printwork-light"]') || 'ubuntu-latest' }}
+    permissions:
+      actions: write
+      contents: write
+      pull-requests: write
+      # Posts the CI Gate status the main ruleset requires: a run this workflow dispatched is not counted on the PR,
+      # because the bot's own pull_request run on the same commit waits for approval and hides it.
+      statuses: write
     timeout-minutes: 15
     outputs:
       merged: ${{ steps.reconcile.outputs.merged }}
@@ -92,6 +99,7 @@ jobs:
           $repo = "repos/$($env:GH_REPO)"
           $behindMarker = '<!-- printwork-behind-main -->'
           $branches = @{}
+          $ciRuns = @{}
 
           # Returns the head SHA of a PR that may still merge, or $null. Read live: labels can change at any time.
           function Get-MergeCandidate([int]$Number, [string]$ExpectedSha) {
@@ -101,7 +109,7 @@ jobs:
             if ($pr.state -ne 'OPEN' -or $pr.baseRefName -ne 'main' -or $pr.isCrossRepository) { return $null }
             if ($null -eq $pr.labels) { throw "Cannot verify labels on PR #$Number" }
             $held = @($pr.labels | Where-Object { $_.name -eq 'hold' }).Count -gt 0
-            # Native auto-merge ignores hold, sync and workflow rules and this repo has no branch protection to wait on.
+            # Native auto-merge ignores hold, sync and workflow rules.
             if ($null -ne $pr.autoMergeRequest) {
               & gh pr merge $Number --repo $env:GH_REPO --disable-auto | Out-Null
               if ($LASTEXITCODE -ne 0) { throw "Cannot disable native auto-merge on PR #$Number" }
@@ -155,10 +163,11 @@ jobs:
           # - Only the CI Gate job is read, not the run: the run also holds notify-auto-merge, which is still running
           #   when it starts this workflow.
           function Get-CiState([string]$Sha) {
-            $raw = & gh api "$repo/actions/workflows/ci.yml/runs?head_sha=$Sha&per_page=20" --jq '[.workflow_runs[] | select((.event == "pull_request" and .actor.login != "github-actions[bot]" and .conclusion != "action_required") or (.event == "workflow_dispatch" and .actor.login == "github-actions[bot]"))][0] | {id,run_attempt,status}'
+            $raw = & gh api "$repo/actions/workflows/ci.yml/runs?head_sha=$Sha&per_page=20" --jq '[.workflow_runs[] | select((.event == "pull_request" and .actor.login != "github-actions[bot]" and .conclusion != "action_required") or (.event == "workflow_dispatch" and .actor.login == "github-actions[bot]"))][0] | {id,run_attempt,status,event,html_url}'
             if ($LASTEXITCODE -ne 0) { throw 'Cannot read PrintWork CI runs' }
             $run = $raw | ConvertFrom-Json
             if ($null -eq $run -or $null -eq $run.id) { return 'none' }
+            $ciRuns[$Sha] = $run
             $raw = & gh api "$repo/actions/runs/$($run.id)/attempts/$($run.run_attempt)/jobs?per_page=100" --jq '[.jobs[] | select(.name == "CI Gate")][0] | {status,conclusion}'
             if ($LASTEXITCODE -ne 0) { throw 'Cannot read the CI Gate result' }
             $gate = $raw | ConvertFrom-Json
@@ -198,6 +207,23 @@ jobs:
             # Re-read hold, head and sync immediately before a SHA-bound merge. Never arm native auto-merge.
             if (!(Get-MergeCandidate $Number $sha)) { return 'skip' }
             if ((Get-BehindBy $Number $sha) -ne 0) { return 'skip' }
+            # The ruleset on main only sees the CI Gate of PR runs. Attest the dispatched run's green CI Gate on this exact
+            # commit; a PR run's own check needs nothing.
+            $run = $ciRuns[$sha]
+            if ($run.event -eq 'workflow_dispatch') {
+              # Only for the merge commit this workflow made (GitHub-signed, by the bot): a dispatch onto a commit someone
+              # pushed would skip the PR-only gates (spec sync, PR body, history secret scan) that its PR run enforces.
+              $made = & gh api "$repo/commits/$sha" --jq '.author.login == "github-actions[bot]" and .commit.verification.verified and (.commit.message | startswith("Merge main into "))'
+              if ($LASTEXITCODE -ne 0) { throw "Cannot read commit $sha of PR #$Number" }
+              if ("$made" -ne 'true') {
+                Write-Host "PR #$Number head $sha is not a branch update by this workflow; its PR run must pass."
+                return 'skip'
+              }
+              # Read CI again: a newer counted run on this commit replaces the one read above.
+              if ((Get-CiState $sha) -ne 'success' -or $ciRuns[$sha].id -ne $run.id) { return 'skip' }
+              $null = & gh api -X POST "$repo/statuses/$sha" -f state=success -f context='CI Gate' -f "target_url=$($run.html_url)" -f 'description=CI Gate passed in the PrintWork CI run PR Auto-Merge dispatched'
+              if ($LASTEXITCODE -ne 0) { throw "Cannot post the CI Gate status for PR #$Number at $sha" }
+            }
             $null = & gh pr merge $Number --repo $env:GH_REPO --squash --match-head-commit $sha --delete-branch
             if ($LASTEXITCODE -ne 0) { throw "Cannot merge PR #$Number at $sha" }
             return 'merged'

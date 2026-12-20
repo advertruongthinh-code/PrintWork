@@ -17,7 +17,7 @@ if (!$jobIf.Success -or !$group.Success -or
   throw 'Expected the concurrency group to join pr-auto-merge only under the job condition'
 }
 # A branch update pushes with GITHUB_TOKEN, which starts no CI, so the workflow dispatches CI and must accept that run.
-if ($workflow -notmatch '(?m)^  actions: write\r?$' -or
+if ($workflow -notmatch '(?m)^  actions: write\r?$' -or $workflow -notmatch '(?m)^      statuses: write\r?$' -or $workflow -match '(?m)^  statuses:' -or
     # A failed or cancelled dispatched run must also start a pass, or the update queue stalls behind it.
     $workflow -notmatch "\|\|\s+github.event.workflow_run.event == 'workflow_dispatch'\)\)" -or
     $workflow -cmatch '--force|--rebase|pr update-branch|/update-branch') {
@@ -172,8 +172,9 @@ function gh {
         throw 'CI gate must only count PR runs people started and runs this workflow dispatched'
       }
       if ($case -eq 'no-ci') { return '{"id":null,"run_attempt":null,"status":null}' }
-      if ($case -in 'pending','behind-pending','gate-not-created','notify-running') { return '{"id":12,"run_attempt":2,"status":"in_progress"}' }
-      return '{"id":12,"run_attempt":2,"status":"completed"}'
+      if ($case -in 'pending','behind-pending','gate-not-created','notify-running') { return '{"id":12,"run_attempt":2,"status":"in_progress","event":"pull_request"}' }
+      if ($case -in 'dispatched','status-failed','dispatch-on-push') { return '{"id":12,"run_attempt":2,"status":"completed","event":"workflow_dispatch","html_url":"https://example.test/run/12"}' }
+      return '{"id":12,"run_attempt":2,"status":"completed","event":"pull_request"}'
     }
     'api *workflows/ci.yml/runs*head_sha=other*' { return '{"id":13,"run_attempt":1,"status":"completed"}' }
     'api *runs/12/attempts/2/jobs*' {
@@ -184,6 +185,18 @@ function gh {
       return $gateOk
     }
     'api *runs/13/attempts/1/jobs*' { return $(if ($pr8 -eq 'red') { $gateRed } else { $gateOk }) }
+    'api repos/*/commits/abc *' {
+      if ($request -notmatch '\.author\.login == "github-actions\[bot\]" and \.commit\.verification\.verified') { throw 'Status must need a bot-made commit' }
+      return $(if ($case -eq 'dispatch-on-push') { 'false' } else { 'true' })
+    }
+    'api -X POST *statuses/abc *' {
+      if ($request -notmatch '-f state=success -f context=CI Gate -f target_url=https://example\.test/run/12 ') {
+        throw "CI Gate status must name the dispatched run: $request"
+      }
+      if ($case -eq 'status-failed') { $global:LASTEXITCODE = 1; return }
+      $trace.statuses++
+      return
+    }
     'api -X POST *merges*' {
       if ($request -notmatch 'base=(br\d) -f head=main ') { throw "Branch update must merge main into the PR branch: $request" }
       $branch = $Matches[1]
@@ -253,6 +266,9 @@ $expected = [ordered]@{
   'synced-before-update' = @{ merges = 0; disabled = 0; comments = 0; failed = $false; updated = 'br8' }
   'behind-pending'    = @{ merges = 0; disabled = 0; comments = 0; failed = $false; updated = 'br8' }
   'dispatch-failed'   = @{ merges = 0; disabled = 0; comments = 0; failed = $true; updated = 'br7'; startNotes = 1 }
+  'dispatched'        = @{ merges = 1; disabled = 0; comments = 0; failed = $false; updated = 'br8'; statuses = 1 }
+  'dispatch-on-push'  = @{ merges = 0; disabled = 0; comments = 0; failed = $false; updated = 'br8' }
+  'status-failed'     = @{ merges = 0; disabled = 0; comments = 0; failed = $true; updated = 'br8' }
 }
 
 try {
@@ -260,22 +276,23 @@ try {
   foreach ($case in $expected.Keys) {
     $want = $expected[$case]
     $pr8 = if ($want.ContainsKey('pr8')) { $want.pr8 } else { 'ready' }
-    $trace = @{ merges = 0; disabled = 0; reads = 0; comments = 0; failNotes = 0; startNotes = 0; compares7 = 0; updated = @(); dispatched = @() }
+    $trace = @{ statuses = 0; merges = 0; disabled = 0; reads = 0; comments = 0; failNotes = 0; startNotes = 0; compares7 = 0; updated = @(); dispatched = @() }
     $failed = $false
     # The merged output starts the card-merge job: it names the merged PR and is absent when nothing merged.
     $env:GITHUB_OUTPUT = Join-Path ([IO.Path]::GetTempPath()) "pr-auto-merge-output-$PID.txt"
     [IO.File]::WriteAllText($env:GITHUB_OUTPUT, '')
     try { & $run 6>$null 3>$null } catch {
-      if ($_.Exception.Message -notmatch '^(Cannot (read PR|verify labels|compare PR)|Updated PR #\d+ to)') { throw }
+      if ($_.Exception.Message -notmatch '^(Cannot (read PR|verify labels|compare PR|post the CI Gate status)|Updated PR #\d+ to)') { throw }
       $failed = $true
     }
     $wantNotes = if ($want.ContainsKey('failNotes')) { $want.failNotes } else { 0 }
+    $wantStatuses = if ($want.ContainsKey('statuses')) { $want.statuses } else { 0 }
     $wantStart = if ($want.ContainsKey('startNotes')) { $want.startNotes } else { 0 }
     $updated = $trace.updated -join ','
     $dispatchOk = ($trace.dispatched -join ',') -eq $(if ($case -eq 'dispatch-failed') { '' } else { $updated })
     if ($trace.merges -ne $want.merges -or $trace.disabled -ne $want.disabled -or $trace.comments -ne $want.comments -or
         $failed -ne $want.failed -or ($want.merges -and $trace.reads -ne 2) -or $updated -ne $want.updated -or
-        $trace.failNotes -ne $wantNotes -or $trace.startNotes -ne $wantStart -or !$dispatchOk -or
+        $trace.failNotes -ne $wantNotes -or $trace.startNotes -ne $wantStart -or $trace.statuses -ne $wantStatuses -or !$dispatchOk -or
         ([IO.File]::ReadAllText($env:GITHUB_OUTPUT).Trim() -ne $(if ($want.merges) { 'merged=7' } else { '' }))) {
       throw "Unexpected merge decision for $case ($($trace | ConvertTo-Json -Compress))"
     }
