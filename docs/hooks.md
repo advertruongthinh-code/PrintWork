@@ -115,14 +115,23 @@ Chọn agent bằng biến repo `AUTOFIX_AGENT` (`claude` mặc định). Chỉ 
 
 Trên PrintWork Roadmap, dùng trường Status để theo dõi trạng thái. Mỗi card chỉ có một checklist dưới tiêu đề `## Tiến độ` hoặc `### Tiến độ`. Mỗi việc có một ô `- [ ]` và nội dung cụ thể. Đánh dấu bằng `scripts/tooling/issue-check.ps1` khi có bằng chứng.
 
-Quy tắc vận hành card (chỉ là rule agent tự giữ, không có hook hay workflow cưỡng chế; owner kiểm bằng cách mở card):
+Quy tắc vận hành card (rule agent tự giữ; riêng `Card:`/`Done:` và lệnh cấm `Closes` do CI và `card-merge.ps1` cưỡng chế, xem cổng thân PR bên dưới; owner kiểm bằng cách mở card):
 
 - Tick từng mục ngay khi mục đó có bằng chứng (PR đã merge, `verify.ps1` đạt, owner đã xác nhận), không dồn về cuối và không đợi owner hỏi.
 - Mục làm khác kế hoạch: sửa chữ mục trong issue và comment lý do, rồi mới tick. Việc phát sinh: thêm vào checklist `Tiến độ` trước khi làm, không tạo checklist thứ hai.
 - Không tick mục cần owner (cấp khóa, duyệt, merge tay) khi chưa có xác nhận của owner.
-- PR một phần ghi `Refs #n`; chỉ ghi `Closes #n` khi mọi mục đã tick.
+- Commit và PR ghi `Refs #n`, không ghi `Closes`. Mục PR làm xong ghi thành dòng `Done:` trong thân PR; `card-merge.ps1` tick sau merge. Mục làm ngoài PR (cấp khóa, QA tay) vẫn tick bằng `issue-check.ps1`.
 - Nhận việc thì gắn `status:doing`; đang chờ owner thì đổi sang `status:needs-owner`; xong thì gỡ nhãn trạng thái. Card chỉ đóng khi hết mục.
 - Mỗi báo cáo cho owner kèm trạng thái card dạng `#n: x/y mục`; trước khi báo xong, đối chiếu không còn mục đã xong mà chưa tick.
+
+Cổng thân PR và đóng card sau merge (CI cưỡng chế):
+
+| Lỗi bắt đầu bằng | Khi nào | Làm đúng |
+| --- | --- | --- |
+| `closing keyword:` | Tiêu đề PR, thân PR hoặc một commit trên nhánh có `Closes`/`Fixes`/`Resolves` kèm số issue | Tiêu đề và thân PR: sửa thành `Refs #n` rồi chạy lại CI. Commit đã push: không sửa được vì cấm force-push, nên tạo nhánh mới từ `main`, chép thay đổi sang (`git checkout <nhánh-cũ> -- <tệp>`), commit lại với `Refs #n`, mở PR mới và đóng PR cũ |
+| `card:` | PR trên mức Nhẹ thiếu `Card: #n`; card không phải issue đang mở hoặc không đọc được; thiếu dòng `Done:`; một dòng `Done:` khớp 0 hoặc nhiều hơn 1 mục | Sửa thân PR (hoặc chữ mục card) rồi chạy lại CI |
+
+Bước `PR body gate` của `ci.yml` (chỉ trên PR, đọc tiêu đề và thân PR lúc chạy) gọi `test-pr-body.ps1`. Sau merge, job `card-merge` của `pr-auto-merge.yml` gọi `card-merge.ps1`; job chạy sau lần merge của chính workflow và trên mỗi push lên `main` (merge tay), xét mọi PR merge trong 3 ngày gần nhất nên lượt chạy bị GitHub thay trong hàng đợi được lượt sau bù. Card chỉ tự đóng khi có checklist, mọi mục đã tick và mọi dòng `Done:` khớp đúng một mục; còn lại thì comment số mục chưa tick. Comment của bot không chép chữ trong thân PR. Lỗi đọc card chỉ cảnh báo, không làm đỏ `main`; card đã có comment của bot cho PR đó thì bỏ qua, nên chạy lại không đổi gì. Thân PR sửa sau khi CI xanh không được kiểm lại: rủi ro còn lại này được chấp nhận vì chỉ owner và `pr-auto-merge.yml` merge, và card chỉ đóng khi mọi dòng `Done:` khớp mục.
 
 Giữ mô tả, quyết định, rủi ro và các điều kiện phê duyệt thực tế. Gộp đầu việc vào tiến độ chung của card, không tạo thêm checklist kỹ thuật hoặc ô nghiệm thu mặc định. Slice `level:1` vẫn ghi `Tệp sẽ sửa`, `Rủi ro`, `Cách hoàn tác` và `Cách kiểm`.
 

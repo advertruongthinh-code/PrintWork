@@ -92,7 +92,7 @@ $steps = $workflow -split '(?m)^        run: \|\r?\n'
 if ($steps.Count -ne 2) { throw 'Expected a single PR reconciliation script' }
 $run = [scriptblock]::Create($steps[1])
 $original = @{}
-foreach ($key in 'GH_REPO', 'PR_NUMBER', 'HEAD_SHA') {
+foreach ($key in 'GH_REPO', 'PR_NUMBER', 'HEAD_SHA', 'GITHUB_OUTPUT') {
   $original[$key] = [Environment]::GetEnvironmentVariable($key)
 }
 
@@ -262,6 +262,9 @@ try {
     $pr8 = if ($want.ContainsKey('pr8')) { $want.pr8 } else { 'ready' }
     $trace = @{ merges = 0; disabled = 0; reads = 0; comments = 0; failNotes = 0; startNotes = 0; compares7 = 0; updated = @(); dispatched = @() }
     $failed = $false
+    # The merged output starts the card-merge job: it names the merged PR and is absent when nothing merged.
+    $env:GITHUB_OUTPUT = Join-Path ([IO.Path]::GetTempPath()) "pr-auto-merge-output-$PID.txt"
+    [IO.File]::WriteAllText($env:GITHUB_OUTPUT, '')
     try { & $run 6>$null 3>$null } catch {
       if ($_.Exception.Message -notmatch '^(Cannot (read PR|verify labels|compare PR)|Updated PR #\d+ to)') { throw }
       $failed = $true
@@ -272,11 +275,13 @@ try {
     $dispatchOk = ($trace.dispatched -join ',') -eq $(if ($case -eq 'dispatch-failed') { '' } else { $updated })
     if ($trace.merges -ne $want.merges -or $trace.disabled -ne $want.disabled -or $trace.comments -ne $want.comments -or
         $failed -ne $want.failed -or ($want.merges -and $trace.reads -ne 2) -or $updated -ne $want.updated -or
-        $trace.failNotes -ne $wantNotes -or $trace.startNotes -ne $wantStart -or !$dispatchOk) {
+        $trace.failNotes -ne $wantNotes -or $trace.startNotes -ne $wantStart -or !$dispatchOk -or
+        ([IO.File]::ReadAllText($env:GITHUB_OUTPUT).Trim() -ne $(if ($want.merges) { 'merged=7' } else { '' }))) {
       throw "Unexpected merge decision for $case ($($trace | ConvertTo-Json -Compress))"
     }
   }
 } finally {
+  if ($env:GITHUB_OUTPUT -and (Test-Path -LiteralPath $env:GITHUB_OUTPUT)) { Remove-Item -LiteralPath $env:GITHUB_OUTPUT -Force }
   foreach ($key in $original.Keys) { [Environment]::SetEnvironmentVariable($key, $original[$key]) }
 }
 Write-Host "PASS PR hold, CI merge and branch update policy ($($expected.Count) cases)"
