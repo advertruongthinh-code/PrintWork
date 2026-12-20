@@ -209,7 +209,6 @@ function Assert-NoActiveCollision([string]$handoffRoot, [string]$currentTask, [s
   foreach ($p in $targetPaths) { [void]$pathSet.Add($p) }
   $zoneSet = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
   foreach ($z in $targetZones) { if ($z) { [void]$zoneSet.Add($z) } }
-  $branches = Get-BranchStates
 
   foreach ($dir in Get-ChildItem -LiteralPath $handoffRoot -Directory) {
     if ($dir.Name -ceq $currentTask -or $dir.Name -cnotmatch '^[a-z0-9][a-z0-9_-]{0,63}$' -or
@@ -219,8 +218,6 @@ function Assert-NoActiveCollision([string]$handoffRoot, [string]$currentTask, [s
     # A task whose worktree was removed (cleaned up after its PR) cannot hold a lock.
     $otherTree = try { [string]$other.workspace.worktree } catch { '' }
     if ($otherTree -and -not [IO.Directory]::Exists($otherTree)) { continue }
-    # Nor can one whose branch was deleted (Git refuses to delete a branch still checked out somewhere).
-    if ((Get-CheckpointExpiry $other $branches $null) -ceq 'branch_deleted') { continue }
     foreach ($op in @($other.paths)) {
       if ($pathSet.Contains([string]$op)) {
         throw "Path collision with active working task '$($dir.Name)': $op"
@@ -323,8 +320,9 @@ if ($Action -eq 'Overview') {
     , $set
   } else { $null }
   $branches = Get-BranchStates
+  # A working checkpoint stays listed whatever its branch or card says: it still holds its paths.
   $live = @(foreach ($record in @($records | Sort-Object { $_.saved } -Descending)) {
-      if (-not (Get-CheckpointExpiry $record.entry $branches $openCards)) { $record }
+      if ($record.entry.state -ceq 'working' -or -not (Get-CheckpointExpiry $record.entry $branches $openCards)) { $record }
     })
   $expired = $records.Count - $live.Count
   # Only the newest few live ones are checked for drift, so old checkpoints cost nothing.
@@ -710,6 +708,9 @@ try {
       } elseif ($taskSource -match '^gh:([1-9][0-9]*):') { "#$($Matches[1])" } else { '' }
       if ($card -cmatch '^[1-9][0-9]*$') { $card = "#$card" }
       if ($card -and $card -cnotmatch '^#[1-9][0-9]{0,8}$') { throw "Invalid card '$card'; expected '#<issue number>'" }
+      if ($card -and $taskSource -match '^gh:([1-9][0-9]*):' -and $card -cne "#$($Matches[1])") {
+        throw "Card '$card' does not match the issue of task_source '$taskSource'"
+      }
       if ($taskSource -and $taskSource -cnotmatch '^(gh:[1-9][0-9]*:doing:[A-Za-z0-9._@-]{2,64}|notion:[A-Za-z0-9-]{8,64}:doing:[A-Za-z0-9._@-]{2,64}|owner_direct(:[^\r\n]{1,200})?)$') {
         throw "Invalid task_source '$taskSource'; expected 'gh:<issue>:doing:<assignee>' or 'owner_direct[:note]'"
       }
