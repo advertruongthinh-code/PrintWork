@@ -50,6 +50,8 @@ try {
   $null = Invoke-Body 'C# and fix(scope) are not closing keywords' 0 "fix C#8 and fix(hook) parsing`nCard: #9`nDone: Add the parser"
   $out = Invoke-Body 'card URL is not a card line' 1 "Card: https://github.com/other/repo/issues/9`nDone: Add the parser"
   if ($out -notmatch "has no 'Card: #<n>' line") { throw "card URL accepted: $out" }
+  $out = Invoke-Body 'closing keyword in brackets' 1 "feat: parser (Closes #9)`nCard: #9`nDone: Add the parser"
+  if ($out -notmatch 'closing keyword') { throw "bracketed keyword missed: $out" }
   $out = Invoke-Body 'closing keyword in the title' 1 "Fixes #9 parser`n`nCard: #9`nDone: Add the parser"
   if ($out -notmatch 'closing keyword') { throw "title keyword missed: $out" }
   $nfd = "S`u{1EED}a t`u{E0}i li`u{1EC7}u"

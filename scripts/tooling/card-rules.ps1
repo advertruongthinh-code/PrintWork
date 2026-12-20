@@ -11,9 +11,9 @@ function Get-DoneItems([string]$Text) {
   return @([regex]::Matches($Text, '(?m)^Done:[ \t]*(\S.*?)[ \t]*\r?$') | ForEach-Object { $_.Groups[1].Value })
 }
 
-# `Closes #3`, `fixes owner/repo#3` or a closing keyword before an issue URL; not "fixes the #3 bug", fix(hook) or C#8.
+# `Closes #3`, `(fixes owner/repo#3)` or a closing keyword before an issue URL; not "fixes the #3 bug", fix(hook), C#8.
 function Test-ClosingKeyword([string]$Text) {
-  return $Text -match '(?im)(?:^|\s)(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?[ \t]+(?:(?:[\w.-]+/[\w.-]+)?#\d+|https?://\S+/issues/\d+)'
+  return $Text -match '(?im)(?<!\w)(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?[ \t]+(?:(?:[\w.-]+/[\w.-]+)?#\d+|https?://\S+/issues/\d+)'
 }
 
 # Checklist lines of a card body: Index (line number), Ticked, Text (after the box).
