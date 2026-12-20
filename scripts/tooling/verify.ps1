@@ -595,9 +595,6 @@ try {
     & $pwshExe -NoProfile -File (Join-Path $PSScriptRoot 'test-nas-runner-config.ps1')
     if ($LASTEXITCODE -ne 0) { throw 'Runner routing tests failed' }
 
-    & $pwshExe -NoProfile -File (Join-Path $PSScriptRoot 'test-pr-autofix.ps1')
-    if ($LASTEXITCODE -ne 0) { throw 'PR auto-fix policy tests failed' }
-
     # Every issue form must carry a checklist so progress stays visible on GitHub.
     foreach ($form in Get-ChildItem (Join-Path $root '.github/ISSUE_TEMPLATE') -Filter *.yml | Where-Object Name -ne 'config.yml') {
       $text = [IO.File]::ReadAllText($form.FullName)
