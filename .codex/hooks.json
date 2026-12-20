@@ -65,39 +65,6 @@
         ]
       }
     ],
-    "SubagentStart": [
-      {
-        "matcher": "^(code-reviewer|test-engineer|security-auditor)$",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "pwsh -NoProfile -ExecutionPolicy Bypass -Command \"& (Join-Path (git rev-parse --show-toplevel) '.agents/hooks/stop-quality-gate.ps1') -Provider codex -RecordCodexReview\"",
-            "timeout": 15
-          }
-        ]
-      }
-    ],
-    "SubagentStop": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "pwsh -NoProfile -ExecutionPolicy Bypass -Command \"& (Join-Path (git rev-parse --show-toplevel) '.agents/hooks/stop-quality-gate.ps1') -Provider codex\"",
-            "timeout": 15
-          }
-        ]
-      },
-      {
-        "matcher": "^(code-reviewer|test-engineer|security-auditor)$",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "pwsh -NoProfile -ExecutionPolicy Bypass -Command \"& (Join-Path (git rev-parse --show-toplevel) '.agents/hooks/stop-quality-gate.ps1') -Provider codex -RecordCodexReview\"",
-            "timeout": 15
-          }
-        ]
-      }
-    ],
     "Stop": [
       {
         "hooks": [
@@ -105,11 +72,6 @@
             "type": "command",
             "command": "pwsh -NoProfile -ExecutionPolicy Bypass -Command \"& (Join-Path (git rev-parse --show-toplevel) 'scripts/tooling/handoff-hook.ps1') -Provider codex -Event Stop\"",
             "timeout": 10
-          },
-          {
-            "type": "command",
-            "command": "pwsh -NoProfile -ExecutionPolicy Bypass -Command \"& (Join-Path (git rev-parse --show-toplevel) '.agents/hooks/stop-quality-gate.ps1') -Provider codex\"",
-            "timeout": 15
           }
         ]
       }

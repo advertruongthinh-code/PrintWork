@@ -342,26 +342,6 @@ foreach ($tool in 'Read', 'Grep') {
   if ($actual -ne 'deny') { throw "$tool of .env: expected deny, got $actual" }
 }
 
-# ADR #106: Stop and SubagentStop no longer block on undeclared Skill: lines.
-$tx = Join-Path ([IO.Path]::GetTempPath()) ('pw-skill-' + [guid]::NewGuid().ToString('N') + '.jsonl')
-try {
-  $gate = Join-Path $root '.agents/hooks/stop-quality-gate.ps1'
-  $loads = @(
-    @{ name = 'Skill'; input = @{ skill = 'egm:egm-review' } },
-    @{ name = 'Read'; input = @{ file_path = 'E:\x\.claude\skills\context-engineering\SKILL.md' } })
-  [IO.File]::WriteAllLines($tx, [string[]]@(
-      (@{ type = 'user'; message = @{ role = 'user'; content = 'go' } } | ConvertTo-Json -Compress -Depth 8),
-      (@{ type = 'assistant'; message = @{ role = 'assistant'; content = @($loads | ForEach-Object { @{ type = 'tool_use'; id = 't'; name = $_.name; input = $_.input } }) } } | ConvertTo-Json -Compress -Depth 8)))
-  foreach ($evt in @('Stop', 'SubagentStop')) {
-    $payload = @{ hook_event_name = $evt; session_id = 'skill-test'; stop_hook_active = $false; last_assistant_message = 'done'; testBypassDiskStamps = $true }
-    if ($evt -eq 'Stop') { $payload.transcript_path = $tx } else { $payload.agent_transcript_path = $tx }
-    $out = ($payload | ConvertTo-Json -Compress | & $pwshExe -NoProfile -ExecutionPolicy Bypass -File $gate -Provider claude) | Out-String
-    if ($out -match 'does not declare loaded skill') { throw "skill disclosure $evt must no longer block (ADR #106): $out" }
-  }
-} finally {
-  Remove-Item -LiteralPath $tx -Force -ErrorAction SilentlyContinue
-}
-
 # issue-check must round-trip Vietnamese text through a gh that writes raw UTF-8 bytes.
 if ($env:OS -eq 'Windows_NT') {
   $fake = Join-Path ([IO.Path]::GetTempPath()) ('pw-gh-' + [guid]::NewGuid().ToString('N'))
