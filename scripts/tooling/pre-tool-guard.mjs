@@ -699,7 +699,7 @@ export function normalizeTool(name) {
   const m = /^mcp__plugin_([^_]+)_([^_].*?)__(.+)$/.exec(text);
   return m ? `mcp__${m[2]}__${m[3]}` : text;
 }
-const WRITE_TOOLS = /^(Write|Edit|MultiEdit|NotebookEdit|write_file|edit_file|apply_patch|ApplyPatch)$/;
+const WRITE_TOOLS = /^(Write|Edit|MultiEdit|NotebookEdit|write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content|apply_patch|ApplyPatch)$/;
 // Serena tools that write the file named by relative_path.
 const SERENA_WRITE = /^mcp__serena__(replace_symbol_body|insert_after_symbol|insert_before_symbol|rename_symbol|replace_content|replace_in_files|safe_delete_symbol|create_text_file|delete_lines|replace_lines|insert_at_line)$/;
 
@@ -773,7 +773,7 @@ export function tooDeep(value) {
 export function verdict(payload, { branch = /** @type {((dir?: string) => string) | undefined} */ (undefined), lifted = new Set() } = {}) {
   if (tooDeep(payload)) return block('long', `Nested deeper than ${MAX_DEPTH} levels: send flat arguments`);
   const { tool, input } = toolCall(payload);
-  if (CONFIG.broken && !(WRITE_TOOLS.test(tool) && /(^|[\\/])guard-config\.json$/.test(text(input.file_path)))) {
+  if (CONFIG.broken && !(WRITE_TOOLS.test(tool) && /(^|[\\/])guard-config\.json$/.test(text(input.file_path ?? input.Path ?? input.TargetFile)))) {
     return block('config', 'Fix it to a JSON object (an edit of that file is let through)');
   }
   // Arguments parsed from text (call_mcp_tool) are measured again.
@@ -805,7 +805,7 @@ export function verdict(payload, { branch = /** @type {((dir?: string) => string
   // Claude Code `command`, Antigravity `CommandLine`, Codex `cmd` or an argv array, Codex write_stdin `chars`.
   const command = patching ? '' : [input.command, input.CommandLine, input.cmd, input.chars]
     .map((v) => (Array.isArray(v) ? argvCommand(v) : text(v))).filter(Boolean).join('\n');
-  // Antigravity's file tools name the argument `Path`. A Grep glob, and a Glob pattern, name files like a path does.
+  // Antigravity's file tools name the argument `Path`, `TargetFile` (writes) or `AbsolutePath` (view_file). A Grep glob, and a Glob pattern, name files like a path does.
   const searchRoots = [input.path, input.Path].filter(Boolean).map(text);
   // Patch paths are relative to the folder Codex runs the patch in (payload cwd, or the tool's workdir): checked as written
   // and resolved. A shell command can run apply_patch too (Codex intercepts it), so its text is read for patch headers.
@@ -814,13 +814,13 @@ export function verdict(payload, { branch = /** @type {((dir?: string) => string
     : [input.command, input.CommandLine, input.cmd, input.chars].map(text).join('\n');
   const patched = patchPaths(patchText).flatMap((p) => [p, resolve(patchDir, p)]);
   if (patching && !patched.length) return block('patchUnread');
-  const paths = [input.file_path, ...searchRoots, input.notebook_path, input.relative_path, input.glob, tool === 'Glob' ? input.pattern : null, ...patched]
+  const paths = [input.file_path, ...searchRoots, input.TargetFile, input.AbsolutePath, input.notebook_path, input.relative_path, input.glob, tool === 'Glob' ? input.pattern : null, ...patched]
     .filter(Boolean).map(text);
   // Raw lengths first: nothing longer is normalized or matched.
   if (command.length + paths.reduce((sum, p) => sum + p.length, 0) > MAX_INSPECTED) {
     return block('long', `Over ${MAX_INSPECTED} characters: put long content in a file (Write tool) and pass its path`);
   }
-  const targets = SERENA_WRITE.test(tool) ? [text(input.relative_path)] : WRITE_TOOLS.test(tool) && !patching ? [text(input.file_path ?? input.notebook_path ?? input.Path ?? '')] : patched;
+  const targets = SERENA_WRITE.test(tool) ? [text(input.relative_path)] : WRITE_TOOLS.test(tool) && !patching ? [text(input.file_path ?? input.notebook_path ?? input.Path ?? input.TargetFile ?? input.AbsolutePath ?? '')] : patched;
   for (const target of targets) {
     const file = plainPath(slashed(target));
     const hit = PROTECTED.find(([re]) => re.test(file))?.[1] ?? (payload?.transcript_path && file === slashed(text(payload.transcript_path)) ? 'transcript' : null);
@@ -926,7 +926,7 @@ export async function sessionVerdict(payload) {
   // The first edit of a file that is not *.md (Claude Code, Codex write tools).
   const patching = /^(apply_patch|ApplyPatch)$/.test(tool);
   const targets = SERENA_WRITE.test(tool) ? [text(input.relative_path)] : !WRITE_TOOLS.test(tool) ? []
-    : patching ? patchPaths([input.patch, input.input, input.command].map(text).join('\n')) : [text(input.file_path ?? input.notebook_path ?? input.Path ?? '')];
+    : patching ? patchPaths([input.patch, input.input, input.command].map(text).join('\n')) : [text(input.file_path ?? input.notebook_path ?? input.Path ?? input.TargetFile ?? input.AbsolutePath ?? '')];
   // Antigravity names its transcript transcriptPath.
   const transcript = payload?.transcript_path || payload?.transcriptPath;
   if (transcript && targets.some((f) => f && !/\.md$/i.test(f))) {

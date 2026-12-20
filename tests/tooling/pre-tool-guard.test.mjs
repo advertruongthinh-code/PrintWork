@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { CONFIG, decide, sessionVerdict, verdict } from "../../scripts/tooling/pre-tool-guard.mjs";
 
-// PrintWork moves its hook wiring to this guard in phase 2 of card #178; until then the wiring tests wait.
+// The wiring tests run once the hooks call this guard (card #178 phase 2).
 const WIRED = (() => {
   try { return readFileSync(".claude/settings.json", "utf8").includes("pre-tool-guard.mjs"); } catch { return false; }
 })();
@@ -99,7 +99,7 @@ test("a secret path with a trailing separator is still blocked", () => {
   for (const c of ["type C:\\Users\\x\\.claude\\.credentials.json\\", "cat ~/.netrc/"]) assert.ok(bash(c), c);
 });
 
-// The hook has 10 s (.claude/settings.json); a timed-out hook lets the command run. Every rule must decide in linear
+// The hook has 15 s (.claude/settings.json); a timed-out hook lets the command run. Every rule must decide in linear
 // time, and a command past the length cap is refused outright.
 test("a crafted long command is decided within a second: checked below the length cap, blocked above it", () => {
   for (const unit of ["=", ":", "(", "/", "a=", "=a", "git push ", "~", ".", "\\a"]) {
@@ -392,7 +392,7 @@ test("Antigravity call_mcp_tool is unwrapped before the MCP and path rules", () 
 // hooks.md HK1, the Antigravity probe: the hook starts in `.agents/` and fails open.
 test("Antigravity: the hook command starts from .agents/ and the file tools are guarded", { skip: UNWIRED }, async () => {
   const { readFileSync } = await import("node:fs");
-  const [entry] = JSON.parse(readFileSync(".agents/hooks.json", "utf8"))["truongthinh-secret-guard"].PreToolUse;
+  const [entry] = JSON.parse(readFileSync(".agents/hooks.json", "utf8"))["printwork-safety-guard"].PreToolUse;
   const script = entry.hooks[0].command.replace(/^node /, "");
   for (const name of ["run_command", "read_file", "write_file", "edit_file"]) {
     assert.match(name, new RegExp(`^(${entry.matcher})$`));
@@ -404,6 +404,11 @@ test("Antigravity: the hook command starts from .agents/ and the file tools are 
     assert.equal(JSON.parse(result.stdout).decision, "deny", name);
   }
   assert.equal(JSON.parse(run("read_file", { Path: "C:\\repo\\.env.example" }).stdout).decision, "allow");
+  // Antigravity writes name the file TargetFile and view_file names it AbsolutePath (security review, card #178).
+  for (const name of ["view_file", "write_to_file", "replace_file_content"]) assert.match(name, new RegExp(`^(${entry.matcher})$`));
+  assert.equal(JSON.parse(run("view_file", { AbsolutePath: "C:\\repo\\.env" }).stdout).decision, "deny");
+  assert.equal(JSON.parse(run("write_to_file", { TargetFile: "C:\\repo\\.git\\hooks\\pre-push" }).stdout).decision, "deny");
+  assert.equal(JSON.parse(run("replace_file_content", { TargetFile: "C:\\repo\\src\\a.md" }).stdout).decision, "allow");
 });
 
 // cloud-setup.sh copies the guard alone into the user settings: on its own it must still block secret reads.

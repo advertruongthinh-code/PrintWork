@@ -1,8 +1,7 @@
-# Guard parity (card #178): runs the same hook payloads through the PowerShell guard still wired today
-# (.agents/hooks/pre-tool-guard.ps1) and the Node guard that replaces it (scripts/tooling/pre-tool-guard.mjs).
-# guard-parity-cases.json pins both decisions per case, so a change in either guard fails here; a case where the two
-# differ carries its reason (KNOWN: an intended change, STRICTER: Node blocks more, LOOSER: Node allows a call ps1 refused
-# for its own parsing limits, REGRESSION: Node lets through what ps1 blocked). Also checks the Node heavy list.
+# Guard cases (card #178): runs pinned hook payloads through the Node guard (scripts/tooling/pre-tool-guard.mjs).
+# guard-parity-cases.json keeps, per case, the decision of the PowerShell guard it replaced (ps1, removed in phase 2) and
+# the Node decision this test pins; a case where they differ carries its reason (KNOWN: an intended change, STRICTER: Node
+# blocks more, LOOSER: Node allows a call ps1 refused for its own parsing limits). Also checks the Node heavy list.
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 # Both guards answer in UTF-8, and the table quotes Vietnamese owner lines.
@@ -10,7 +9,6 @@ Set-StrictMode -Version Latest
 
 $root = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 $pwshExe = (Get-Process -Id $PID).Path
-$ps1Guard = Join-Path $root '.agents/hooks/pre-tool-guard.ps1'
 $nodeGuard = Join-Path $root 'scripts/tooling/pre-tool-guard.mjs'
 $tmp = (Join-Path ([IO.Path]::GetTempPath()) ('pw-parity-' + [guid]::NewGuid().ToString('N'))).Replace('\', '/')
 $runId = [guid]::NewGuid().ToString('N')
@@ -90,7 +88,7 @@ try {
       if ($with) { foreach ($w in $with.PSObject.Properties) { $payload[$w.Name] = $w.Value } }
     }
     [pscustomobject]@{
-      Index = $i; Name = $c.name; Provider = $c.provider; Ps1Root = Get-Field $c 'ps1Root'
+      Index = $i; Name = $c.name; Provider = $c.provider
       Json = $payload | ConvertTo-Json -Compress -Depth 20; Ps1 = $c.ps1; Node = $c.node; Why = $why
     }
   }
@@ -98,29 +96,20 @@ try {
   $env:GITHUB_ACTIONS = $null
   $env:CLAUDE_PROJECT_DIR = "$tmp/clean"
   $env:CLAUDE_CONFIG_DIR = "$tmp/home/.claude"
-  # ps1: exit 0 and a JSON decision (deny or block means deny). Node: exit 2 (Claude), or a JSON decision (Codex block,
-  # Antigravity deny); anything else with exit 0 is allow.
+  # Node: exit 2 (Claude), or a JSON decision (Codex block, Antigravity deny); anything else with exit 0 is allow.
   $results = @($cases | ForEach-Object -ThrottleLimit 8 -Parallel {
       $c = $_
       Set-Location $using:root
-      $psArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $using:ps1Guard, '-Provider', $c.Provider)
-      if ($c.Ps1Root) { $psArgs += @('-Root', $c.Ps1Root) }
-      $out = ($c.Json | & $using:pwshExe @psArgs 2>$null) | Out-String
-      $ps1 = if ($LASTEXITCODE -ne 0) { "exit $LASTEXITCODE" } else {
-        $o = $out | ConvertFrom-Json
-        if ($o -and $o.PSObject.Properties['decision'] -and $o.decision -in 'deny', 'block') { 'deny' } else { 'allow' }
-      }
       $nodeArgs = @($using:nodeGuard) + @(if ($c.Provider -eq 'codex') { '--provider', 'codex' })
       $out = ($c.Json | & node @nodeArgs 2>$null) | Out-String
       $node = if ($LASTEXITCODE -eq 2) { 'deny' } elseif ($LASTEXITCODE -ne 0) { "exit $LASTEXITCODE" } elseif (-not $out.Trim()) { 'allow' } else {
         $o = $out | ConvertFrom-Json
         if ($o.PSObject.Properties['decision'] -and $o.decision -in 'deny', 'block') { 'deny' } else { 'allow' }
       }
-      $c | Add-Member -NotePropertyName Ps1Got -NotePropertyValue $ps1 -PassThru | Add-Member -NotePropertyName NodeGot -NotePropertyValue $node -PassThru
+      $c | Add-Member -NotePropertyName NodeGot -NotePropertyValue $node -PassThru
     })
 
   $diffs = @(foreach ($r in ($results | Sort-Object Index)) {
-      if ($r.Ps1Got -ne $r.Ps1) { $failures.Add("ps1 '$($r.Name)': expected $($r.Ps1), got $($r.Ps1Got)") }
       if ($r.NodeGot -ne $r.Node) { $failures.Add("node '$($r.Name)': expected $($r.Node), got $($r.NodeGot)") }
       if ($r.Ps1 -ne $r.Node) { [pscustomobject]@{ Name = $r.Name; Ps1 = $r.Ps1; Node = $r.Node; Why = $r.Why } }
     })
@@ -157,7 +146,8 @@ try {
   Write-Output '| Case | ps1 | node | Why |'
   Write-Output '| --- | --- | --- | --- |'
   foreach ($d in $diffs) { Write-Output "| $($d.Name) | $($d.Ps1) | $($d.Node) | $($d.Why) |" }
-  Write-Output "REGRESSION rows: $(@($diffs | Where-Object { $_.Why -like 'REGRESSION:*' }).Count)"
+  $regressions = @($diffs | Where-Object { $_.Why -like 'REGRESSION:*' })
+  if ($regressions.Count) { $failures.Add("REGRESSION rows: $($regressions.Count)") }
 } finally {
   $env:GITHUB_ACTIONS = $savedEnv.GITHUB_ACTIONS
   $env:CLAUDE_PROJECT_DIR = $savedEnv.CLAUDE_PROJECT_DIR

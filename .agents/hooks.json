@@ -2,12 +2,12 @@
   "printwork-safety-guard": {
     "PreToolUse": [
       {
-        "matcher": "run_command|read_file|edit_file|write_file|call_mcp_tool|invoke_subagent|swarm",
+        "matcher": "run_command|read_file|view_file|edit_file|write_file|write_to_file|replace_file_content|multi_replace_file_content|grep_search|find_by_name|call_mcp_tool|mcp_.*|list_resources|read_resource|invoke_subagent|define_subagent|generate_image|swarm",
         "hooks": [
           {
             "type": "command",
-            "command": "pwsh -NoProfile -ExecutionPolicy Bypass -File ./hooks/pre-tool-guard.ps1 -Provider gemini",
-            "timeout": 30
+            "command": "node ../scripts/tooling/pre-tool-guard.mjs",
+            "timeout": 15
           }
         ]
       }

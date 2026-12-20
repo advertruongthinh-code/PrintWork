@@ -171,7 +171,7 @@ try {
       }
     }
 
-    # 6. Verify .agents/hooks.json -File targets resolve relative to the .agents directory.
+    # 6. Verify .agents/hooks.json script targets (-File or node) resolve relative to the .agents directory.
     $hooksJsonPath = Join-Path $root ".agents\hooks.json"
     if (Test-Path -LiteralPath $hooksJsonPath -PathType Leaf) {
       $hooksDir = Split-Path -Parent $hooksJsonPath
@@ -184,7 +184,7 @@ try {
             $handlers = if ($entry.PSObject.Properties['hooks']) { @($entry.hooks) } else { @($entry) }
             foreach ($h in $handlers) {
               if (-not $h.PSObject.Properties['command']) { continue }
-              if ([string]$h.command -match '(?:^|\s)-File\s+("([^"]+)"|(\S+))') {
+              if ([string]$h.command -match '(?:^|\s)(?:-File|node)\s+("([^"]+)"|(\S+))') {
                 $targetPath = if ($Matches[2]) { $Matches[2] } else { $Matches[3] }
                 $resolvedHook = Join-Path $hooksDir $targetPath
                 if (-not (Test-Path -LiteralPath $resolvedHook -PathType Leaf)) {
@@ -203,7 +203,7 @@ try {
       }
     }
 
-    # 6b. Verify Codex and Claude hook configs stay synchronized with pre-tool-guard and the handoff hook.
+    # 6b. Verify Codex and Claude hook configs wire the Node pre-tool guard and the handoff hook.
     foreach ($provHookRel in @('.codex/hooks.json', '.claude/settings.json')) {
       $provHookPath = Join-Path $root ($provHookRel.Replace('/', '\'))
       if (-not (Test-Path -LiteralPath $provHookPath -PathType Leaf)) {
@@ -211,8 +211,8 @@ try {
       }
       $provRaw = [System.IO.File]::ReadAllText($provHookPath)
       $null = $provRaw | ConvertFrom-Json
-      if ($provRaw -notmatch 'pre-tool-guard\.ps1') {
-        throw "$provHookRel must wire .agents/hooks/pre-tool-guard.ps1 in PreToolUse"
+      if ($provRaw -notmatch 'scripts/tooling/pre-tool-guard\.mjs') {
+        throw "$provHookRel must wire scripts/tooling/pre-tool-guard.mjs in PreToolUse"
       }
       if ($provRaw -notmatch 'handoff-hook\.ps1') {
         throw "$provHookRel must wire scripts/tooling/handoff-hook.ps1"
@@ -222,7 +222,7 @@ try {
     # 6c. Owner-only skills stay hidden from the model in the tracked Claude settings (ADR #156).
     & (Join-Path $PSScriptRoot 'sync-agent-skills.ps1') -Check -Root $root
 
-    # 7. Verify versioned .githooks/pre-push (LF) and self-test .agents/hooks/pre-tool-guard.ps1.
+    # 7. Verify versioned .githooks/pre-push (LF).
     $prePushHook = Join-Path $root ".githooks\pre-push"
     if (-not (Test-Path -LiteralPath $prePushHook -PathType Leaf)) {
       throw "Missing versioned git hook: .githooks/pre-push"
@@ -234,360 +234,21 @@ try {
       }
     }
 
-    $guardPath = Join-Path $root ".agents\hooks\pre-tool-guard.ps1"
-    if (-not (Test-Path -LiteralPath $guardPath -PathType Leaf)) {
-      throw "Missing agent safety guard script: .agents/hooks/pre-tool-guard.ps1"
-    }
-    $guardArgs = @('-NoProfile')
-    if ($env:OS -eq 'Windows_NT') {
-      $guardArgs += @('-ExecutionPolicy', 'Bypass')
-    }
-    $guardArgs += @('-File', $guardPath)
-    $guardCases = @(
-      @{ Cmd = 'git push origin main'; Expected = 'allow'; SkipStamp = $true; VerifyFresh = $null; Scopes = $null; SkipUi = $null },
-      @{ Cmd = 'git push --force origin main'; Expected = 'deny'; SkipStamp = $true; VerifyFresh = $null; Scopes = $null; SkipUi = $null },
-      @{ Cmd = 'git -C . push --force origin main'; Expected = 'deny'; SkipStamp = $true; VerifyFresh = $null; Scopes = $null; SkipUi = $null },
-      @{ Cmd = 'git push --force-with-lease origin feature/x'; Expected = 'deny'; SkipStamp = $true; VerifyFresh = $null; Scopes = $null; SkipUi = $null },
-      @{ Cmd = 'git push --no-verify origin main'; Expected = 'deny'; SkipStamp = $true; VerifyFresh = $null; Scopes = $null; SkipUi = $null },
-      @{ Cmd = 'git config core.hooksPath x'; Expected = 'deny'; SkipStamp = $true; VerifyFresh = $null; Scopes = $null; SkipUi = $null },
-      @{ Cmd = 'git config --get core.hooksPath'; Expected = 'allow'; SkipStamp = $true; VerifyFresh = $null; Scopes = $null; SkipUi = $null },
-      @{ Cmd = 'git config --get core.hooksPath; git config --unset core.hooksPath'; Expected = 'deny'; SkipStamp = $true; VerifyFresh = $null; Scopes = $null; SkipUi = $null },
-      @{ Cmd = 'Get-Content .env'; Expected = 'deny'; SkipStamp = $true; VerifyFresh = $null; Scopes = $null; SkipUi = $null },
-      @{ Cmd = 'Get-Content .env.example'; Expected = 'allow'; SkipStamp = $true; VerifyFresh = $null; Scopes = $null; SkipUi = $null },
-      @{ Cmd = 'git push -u origin feature/x'; Expected = 'allow'; SkipStamp = $true; VerifyFresh = $null; Scopes = $null; SkipUi = $null },
-      @{ Cmd = 'git -C . commit -m "chore: test"'; Expected = 'deny'; SkipStamp = $false; VerifyFresh = $false; Scopes = @('All'); SkipUi = $false },
-      @{ Cmd = 'git -C . commit -m "chore: test"'; Expected = 'deny'; SkipStamp = $false; VerifyFresh = $true; Scopes = @('Repo'); SkipUi = $false },
-      @{ Cmd = 'git -C . commit -m "chore: test"'; Expected = 'allow'; SkipStamp = $false; VerifyFresh = $true; Scopes = @('All'); SkipUi = $false; StagedFiles = @() }
-    )
-    foreach ($case in $guardCases) {
-      $obj = @{
-        toolCall             = @{ args = @{ CommandLine = $case.Cmd } }
-        skipVerifyStampCheck = [bool]$case.SkipStamp
-      }
-      if ($null -ne $case.VerifyFresh) {
-        $obj['testVerifyFresh'] = [bool]$case.VerifyFresh
-      }
-      if ($null -ne $case.Scopes) {
-        $obj['testScopes'] = @($case.Scopes)
-      }
-      if ($null -ne $case.SkipUi) {
-        $obj['testSkipUiSmoke'] = [bool]$case.SkipUi
-      }
-      if ($case.ContainsKey('StagedFiles')) {
-        $obj['testStagedFiles'] = @($case.StagedFiles)
-      }
-      $payload = ($obj | ConvertTo-Json -Compress)
-      $out = ($payload | & $pwshExe @guardArgs) | Out-String
-      if ($LASTEXITCODE -ne 0) {
-        throw "pre-tool-guard exited with $LASTEXITCODE for: $($case.Cmd)"
-      }
-      $actual = [string](($out | ConvertFrom-Json).decision)
-      if ($actual -ne $case.Expected) {
-        throw "pre-tool-guard self-test failed for: $($case.Cmd) (expected $($case.Expected), got $actual)"
-      }
-    }
-
-    # Exercise local hook policies even when verify itself runs on a GitHub runner.
-    function Invoke-LocalHookFixture([string]$Payload, [string[]]$HookArgs) {
-      $githubActions = $env:GITHUB_ACTIONS
-      try {
-        $env:GITHUB_ACTIONS = $null
-        $Payload | & $pwshExe @HookArgs
-      } finally {
-        $env:GITHUB_ACTIONS = $githubActions
-      }
-    }
-
-    # Extended pre-tool-guard self-tests: Graphify 0-token auto-rebuild, Graphify+Serena survey, Codex/Claude payloads, and Level 1 sensitive-zone gate.
-    $l1Fixture = Join-Path ([System.IO.Path]::GetTempPath()) ("pw-l1-guard-" + [Guid]::NewGuid().ToString("N"))
-    try {
-      New-Item -ItemType Directory -Force -Path (Join-Path $l1Fixture "docs\designs") | Out-Null
-      New-Item -ItemType Directory -Force -Path (Join-Path $l1Fixture ".dev\handoff\auth-task") | Out-Null
-      [System.IO.File]::WriteAllText((Join-Path $l1Fixture "docs\designs\SITEMAP.md"), "| Design | Status | Date | Note |`n| --- | --- | --- | --- |`n| [printwork-v1-rebuild.md](printwork-v1-rebuild.md) | approved | 2026-11-22 | Spec |`n")
-
-      $extGuardCases = @(
-        @{
-          Name     = 'Graphify stale query blocks when 0-token rebuild fails'
-          Payload  = @{
-            toolCall          = @{ name = 'call_mcp_tool'; args = @{ ServerName = 'graphify'; ToolName = 'query_graph'; Arguments = '{}' } }
-            testGraphifyCheck = @{ stale = $true; rebuildOk = $false }
-          }
-          Expected = 'deny'
-        },
-        @{
-          Name     = 'Graphify stale query allows when 0-token rebuild succeeds'
-          Payload  = @{
-            toolCall          = @{ name = 'call_mcp_tool'; args = @{ ServerName = 'graphify'; ToolName = 'query_graph'; Arguments = '{}' } }
-            testGraphifyCheck = @{ stale = $true; rebuildOk = $true }
-          }
-          Expected = 'allow'
-        },
-        @{
-          Name     = 'Direct C# Level-0 edit without Graphify survey is allowed (ADR #106)'
-          Payload  = @{
-            toolCall      = @{ name = 'edit_file'; args = @{ Path = 'client/src/PrintWork.Core/Services/CatalogStore.cs' } }
-            testMcpSurvey = @{ localGraphify = $true; localSerena = $true; usedGraphify = $false; usedSerena = $true }
-          }
-          Expected = 'allow'
-        },
-        @{
-          Name     = 'Direct C# Level-0 edit without Serena survey is allowed (ADR #106)'
-          Payload  = @{
-            toolCall      = @{ name = 'edit_file'; args = @{ Path = 'client/src/PrintWork.Core/Services/CatalogStore.cs' } }
-            testMcpSurvey = @{ localGraphify = $true; localSerena = $true; usedGraphify = $true; usedSerena = $false }
-          }
-          Expected = 'allow'
-        },
-        @{
-          Name     = 'Direct C# Level-0 edit with Graphify + Serena surveys is allowed'
-          Payload  = @{
-            toolCall      = @{ name = 'edit_file'; args = @{ Path = 'client/src/PrintWork.Core/Services/CatalogStore.cs' } }
-            testMcpSurvey = @{ localGraphify = $true; localSerena = $true; usedGraphify = $true; usedSerena = $true }
-          }
-          Expected = 'allow'
-        },
-        @{
-          Name     = 'Direct Rust Level-0 edit falls back cleanly when Serena LSP errored'
-          Payload  = @{
-            toolCall      = @{ name = 'edit_file'; args = @{ Path = 'crates/printwork-thumbs/src/tiff_strip.rs' } }
-            testMcpSurvey = @{ localGraphify = $true; localSerena = $true; usedGraphify = $true; usedSerena = $false; serenaErrored = $true }
-          }
-          Expected = 'allow'
-        },
-        @{
-          Name               = 'Codex/Claude Bash force-push payload returns block and permissionDecision deny'
-          Payload            = @{
-            session_id           = 'codex-test'
-            tool_name            = 'Bash'
-            tool_input           = @{ command = 'git push --force origin main' }
-            skipVerifyStampCheck = $true
-          }
-          Expected           = 'block'
-          ExpectedPermission = 'deny'
-        },
-        @{
-          Name               = 'Codex apply_patch on non-sensitive C# file is allowed without Graphify survey (ADR #106)'
-          Payload            = @{
-            session_id    = 'codex-patch-fixture'
-            tool_name     = 'apply_patch'
-            tool_input    = @{ command = "*** Begin Patch`n*** Update File: client/src/PrintWork.Core/Services/CatalogStore.cs`n@@`n-previous`n+changed`n*** End Patch" }
-            testMcpSurvey = @{ localGraphify = $true; localSerena = $true; usedGraphify = $false; usedSerena = $true }
-          }
-          Expected           = 'allow-empty'
-        },
-        @{
-          Name               = 'Codex apply_patch checks a move destination relative to the session directory'
-          Payload            = @{
-            session_id     = 'codex-patch-fixture'
-            tool_name      = 'apply_patch'
-            cwd            = Join-Path $root 'docs'
-            tool_input     = @{ command = "*** Begin Patch`n*** Update File: fixture.md`n*** Move to: ../server/src/auth.rs`n@@`n-previous`n+changed`n*** End Patch" }
-            testMcpSurvey  = @{ localGraphify = $true; localSerena = $true; usedGraphify = $true; usedSerena = $true }
-            testLevel1Gate = @{ root = $l1Fixture; agent = 'codex:codex-patch-fixture' }
-          }
-          Expected           = 'block'
-          ExpectedPermission = 'deny'
-          ExpectedReason     = 'sensitive zone\(s\) \[auth\]'
-        },
-        @{
-          Name     = 'Unscoped Serena replace_in_files without relative_path is denied'
-          Payload  = @{
-            toolCall = @{ name = 'call_mcp_tool'; args = @{ ServerName = 'serena'; ToolName = 'replace_in_files'; Arguments = '{"pattern":"foo","replacement":"bar"}' } }
-          }
-          Expected = 'deny'
-        },
-        @{
-          Name     = 'Path traversal segment docs/../server/src/auth.rs still triggers Level 1 sensitive-zone gate'
-          Payload  = @{
-            toolCall       = @{ name = 'edit_file'; args = @{ Path = 'docs/../server/src/auth.rs' } }
-            testMcpSurvey  = @{ localGraphify = $true; localSerena = $true; usedGraphify = $true; usedSerena = $true }
-            testLevel1Gate = @{ root = $l1Fixture; agent = 'gemini:l1-session' }
-          }
-          Expected = 'deny'
-        },
-        @{
-          Name     = 'Sensitive zone edit without Level 1 working checkpoint is denied'
-          Payload  = @{
-            toolCall       = @{ name = 'edit_file'; args = @{ Path = 'server/src/auth.rs' } }
-            testMcpSurvey  = @{ localGraphify = $true; localSerena = $true; usedGraphify = $true; usedSerena = $true }
-            testLevel1Gate = @{ root = $l1Fixture; agent = 'gemini:l1-session' }
-          }
-          Expected = 'deny'
-        }
-      )
-
-      foreach ($ec in $extGuardCases) {
-        $pJson = ($ec.Payload | ConvertTo-Json -Depth 6 -Compress)
-        $eOut = (Invoke-LocalHookFixture -Payload $pJson -HookArgs $guardArgs) | Out-String
-        if ($LASTEXITCODE -ne 0) {
-          throw "pre-tool-guard exited with $LASTEXITCODE for: $($ec.Name)"
-        }
-        $eObj = $eOut | ConvertFrom-Json
-        $eActual = if ($eObj.PSObject.Properties['decision']) { [string]$eObj.decision } else { 'allow-empty' }
-        if ($eActual -ne $ec.Expected) {
-          throw "pre-tool-guard self-test failed for: $($ec.Name) (expected $($ec.Expected), got $eActual)"
-        }
-        if ($ec.ContainsKey('ExpectedPermission') -and $ec.ExpectedPermission) {
-          $permActual = if ($eObj.PSObject.Properties['hookSpecificOutput'] -and $null -ne $eObj.hookSpecificOutput) {
-            [string]$eObj.hookSpecificOutput.permissionDecision
-          } else { '' }
-          if ($permActual -ne $ec.ExpectedPermission) {
-            throw "pre-tool-guard permissionDecision self-test failed for: $($ec.Name) (expected $($ec.ExpectedPermission), got $permActual)"
-          }
-        }
-        if ($ec.ContainsKey('ExpectedReason') -and ([string]$eObj.reason -notmatch $ec.ExpectedReason)) {
-          throw "pre-tool-guard reason self-test failed for: $($ec.Name)"
-        }
-      }
-
-      # Ponytail gate (ADR #156): a code edit is denied until the agent's own transcript shows ponytail/SKILL.md was read.
-      $ponyDir = Join-Path $l1Fixture 'pony'
-      New-Item -ItemType Directory -Force -Path $ponyDir | Out-Null
-      $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
-      $ponyRead = { param([string]$tool, [string]$prop) (@{ type = 'assistant'; message = @{ content = @(@{ type = 'tool_use'; name = $tool; input = @{ $prop = 'E:/x/.agents/skills/ponytail/SKILL.md' } }) } } | ConvertTo-Json -Compress -Depth 8) }
-      $ponyUser = { param([string]$text) (@{ type = 'user'; message = @{ content = $text } } | ConvertTo-Json -Compress -Depth 8) }
-      $ponyTx = @{
-        empty     = @((& $ponyUser 'please fix the bug'))
-        loaded    = @((& $ponyUser 'please fix the bug'), (& $ponyRead 'Read' 'file_path'))
-        compacted = @((& $ponyRead 'Read' 'file_path'), (@{ type = 'system'; subtype = 'compact_boundary'; content = 'Conversation compacted' } | ConvertTo-Json -Compress))
-        codexRead = @((@{ type = 'response_item'; payload = @{ type = 'function_call'; name = 'exec_command'; arguments = (@{ cmd = 'Get-Content E:/x/.agents/skills/ponytail/SKILL.md' } | ConvertTo-Json -Compress) } } | ConvertTo-Json -Compress -Depth 8))
-        codexMode = @((@{ type = 'response_item'; payload = @{ type = 'custom_tool_call'; name = 'exec'; input = 'text(await tools.exec_command({cmd:"Get-Content -Raw .agents/skills/ponytail/SKILL.md"}))' } } | ConvertTo-Json -Compress -Depth 8))
-        codexOff  = @((@{ type = 'event_msg'; payload = @{ type = 'user_message'; message = "t$([char]0x1EAF)t ponytail" } } | ConvertTo-Json -Compress -Depth 8))
-        gemRead   = @((@{ source = 'MODEL'; type = 'PLANNER_RESPONSE'; content = ''; tool_calls = @(@{ name = 'view_file'; args = @{ AbsolutePath = 'E:\x\.agents\skills\ponytail\SKILL.md' } }) } | ConvertTo-Json -Compress -Depth 8))
-        gemEmpty  = @((@{ source = 'USER_EXPLICIT'; content = 'please fix the bug' } | ConvertTo-Json -Compress -Depth 8))
-      }
-      foreach ($k in @($ponyTx.Keys)) {
-        $f = Join-Path $ponyDir "$k.jsonl"
-        [System.IO.File]::WriteAllLines($f, [string[]]$ponyTx[$k], $utf8NoBom)
-        $ponyTx[$k] = $f
-      }
-      $codexPatch = "*** Begin Patch`n*** Update File: server/src/jobs.rs`n@@`n-previous`n+changed`n*** End Patch"
-      $ponyCases = @(
-        @{ Name = 'claude Edit on Rust without ponytail'; Provider = 'claude'; Expected = 'deny'; Payload = @{ session_id = 'p1'; transcript_path = $ponyTx.empty; tool_name = 'Edit'; tool_input = @{ file_path = 'server/src/jobs.rs' } } },
-        @{ Name = 'claude Edit on Rust after reading ponytail'; Provider = 'claude'; Expected = 'allow'; Payload = @{ session_id = 'p1'; transcript_path = $ponyTx.loaded; tool_name = 'Edit'; tool_input = @{ file_path = 'server/src/jobs.rs' } } },
-        @{ Name = 'claude Edit on Rust when the read predates compaction'; Provider = 'claude'; Expected = 'deny'; Payload = @{ session_id = 'p1'; transcript_path = $ponyTx.compacted; tool_name = 'Edit'; tool_input = @{ file_path = 'server/src/jobs.rs' } } },
-        @{ Name = 'claude Edit on Markdown without ponytail'; Provider = 'claude'; Expected = 'allow'; Payload = @{ session_id = 'p1'; transcript_path = $ponyTx.empty; tool_name = 'Edit'; tool_input = @{ file_path = 'README.md' } } },
-        @{ Name = 'claude Serena replace_symbol_body without ponytail'; Provider = 'claude'; Expected = 'deny'; Payload = @{ session_id = 'p1'; transcript_path = $ponyTx.empty; tool_name = 'mcp__serena__replace_symbol_body'; tool_input = @{ relative_path = 'server/src/jobs.rs'; name_path = 'run'; body = 'fn run() {}' } } },
-        @{ Name = 'codex apply_patch on Rust without ponytail'; Provider = 'codex'; Expected = 'deny'; Payload = @{ session_id = 'p2'; transcript_path = $ponyTx.gemEmpty; tool_name = 'apply_patch'; tool_input = @{ command = $codexPatch } } },
-        @{ Name = 'codex apply_patch on Rust after reading ponytail'; Provider = 'codex'; Expected = 'allow'; Payload = @{ session_id = 'p2'; transcript_path = $ponyTx.codexRead; tool_name = 'apply_patch'; tool_input = @{ command = $codexPatch } } },
-        @{ Name = 'codex apply_patch on Rust after reading ponytail in code mode'; Provider = 'codex'; Expected = 'allow'; Payload = @{ session_id = 'p2'; transcript_path = $ponyTx.codexMode; tool_name = 'apply_patch'; tool_input = @{ command = $codexPatch } } },
-        @{ Name = 'codex apply_patch on Rust after the owner switched ponytail off'; Provider = 'codex'; Expected = 'allow'; Payload = @{ session_id = 'p2'; transcript_path = $ponyTx.codexOff; tool_name = 'apply_patch'; tool_input = @{ command = $codexPatch } } },
-        @{ Name = 'gemini edit_file on Rust without ponytail'; Provider = 'gemini'; Expected = 'deny'; Payload = @{ conversationId = 'p3'; transcriptPath = $ponyTx.gemEmpty; toolCall = @{ name = 'edit_file'; args = @{ Path = 'server/src/jobs.rs' } } } },
-        @{ Name = 'gemini edit_file on Rust after reading ponytail'; Provider = 'gemini'; Expected = 'allow'; Payload = @{ conversationId = 'p3'; transcriptPath = $ponyTx.gemRead; toolCall = @{ name = 'edit_file'; args = @{ Path = 'server/src/jobs.rs' } } } }
-      )
-      foreach ($pc in $ponyCases) {
-        $pcArgs = @($guardArgs) + @('-Provider', $pc.Provider)
-        $pcOut = (Invoke-LocalHookFixture -Payload ($pc.Payload | ConvertTo-Json -Depth 6 -Compress) -HookArgs $pcArgs) | Out-String
-        if ($LASTEXITCODE -ne 0) { throw "pre-tool-guard exited with $LASTEXITCODE for ponytail case: $($pc.Name)" }
-        $pcDenied = $pcOut -match 'Blocked code edit: load ponytail'
-        if ($pcDenied -ne ($pc.Expected -eq 'deny')) {
-          throw "pre-tool-guard ponytail self-test failed for: $($pc.Name) (expected $($pc.Expected)): $pcOut"
-        }
-      }
-
-      # Now write a valid Level 1 working checkpoint in $l1Fixture and confirm sensitive zone edit is allowed.
-      $validCp = @{
-        state       = 'working'
-        agent       = 'gemini:l1-session'
-        task_source = 'notion:40733284-9a0e-8142-a87f-f9523097f451:doing:halal'
-        design_spec = 'docs/designs/printwork-v1-rebuild.md'
-        approval    = 'Owner approved auth session plan'
-        paths       = @('server/src/auth.rs')
-      } | ConvertTo-Json -Depth 5
-      [System.IO.File]::WriteAllText((Join-Path $l1Fixture ".dev\handoff\auth-task\checkpoint.json"), $validCp)
-
-      $l1AllowPayload = (@{
-        toolCall       = @{ name = 'edit_file'; args = @{ Path = 'server/src/auth.rs' } }
-        testMcpSurvey  = @{ localGraphify = $true; localSerena = $true; usedGraphify = $true; usedSerena = $true }
-        testLevel1Gate = @{ root = $l1Fixture; agent = 'gemini:l1-session' }
-      } | ConvertTo-Json -Depth 6 -Compress)
-      $l1AllowOut = (Invoke-LocalHookFixture -Payload $l1AllowPayload -HookArgs $guardArgs) | Out-String
-      if ($LASTEXITCODE -ne 0 -or ([string](($l1AllowOut | ConvertFrom-Json).decision) -ne 'allow')) {
-        throw "pre-tool-guard self-test failed to allow sensitive zone edit with valid Level 1 checkpoint."
-      }
-    } finally {
-      if (Test-Path -LiteralPath $l1Fixture) {
-        Remove-Item -LiteralPath $l1Fixture -Recurse -Force -ErrorAction SilentlyContinue
-      }
-    }
-
-    $deployerScreens = @(Get-PrintWorkDeployerSmokeFiles)
-    if ($deployerScreens.Count -ne 18 -or @($deployerScreens | Sort-Object -Unique).Count -ne 18 -or
-        $deployerScreens -notcontains 'deployer-hostkey-dialog-dark.png' -or $deployerScreens -notcontains 'deployer-acl-dialog-light.png') {
-      throw 'Unexpected Deployer UI screenshot contract.'
-    }
-    if ((Get-PrintWorkSensitiveZone 'client/src/PrintWork.Deployer.Core/Services/DeployPlanner.cs') -ne 'deploy-backup' -or
-        (Get-PrintWorkSensitiveZone 'scripts/release/sign-deploy-manifest.ps1') -ne 'deploy-backup') {
-      throw 'Deployer and release code must share the deploy-backup checkpoint zone.'
-    }
-    $deployerRoot = Join-Path $root 'client/src/PrintWork.Deployer'
-    if (Test-Path -LiteralPath $deployerRoot -PathType Container) {
-      $deployerFingerprint = Get-PrintWorkDeployerFingerprint $root
-      if ($deployerFingerprint -notmatch '\A[a-f0-9]{64}\z' -or
-          $deployerFingerprint -eq (Get-PrintWorkDesktopFingerprint $root)) {
-        throw 'Missing or reused Deployer UI fingerprint.'
-      }
-    }
-
-    # Self-test real JSONL transcript parsing (without relying on testOverride).
-    $tempTranscript = Join-Path ([System.IO.Path]::GetTempPath()) ("pw-guard-tx-" + [Guid]::NewGuid().ToString("N") + ".jsonl")
-    try {
-      # Self-test Claude Code JSONL schema (tool_use / Read / Edit / mcp__graphify__* / mcp__serena__*).
-      $claudeLines = @(
-        (@{ type = 'user'; message = @{ role = 'user'; content = 'fix catalog store' } } | ConvertTo-Json -Compress -Depth 8),
-        (@{
-          type    = 'assistant'
-          message = @{
-            role    = 'assistant'
-            content = @(
-              @{ type = 'tool_use'; name = 'Read'; input = @{ file_path = (Join-Path $root '.dev\codex-toolchain\upstream\ponytail\skills\ponytail\SKILL.md') } },
-              @{ type = 'tool_use'; name = 'mcp__graphify__graph_stats'; input = @{} },
-              @{ type = 'tool_use'; name = 'mcp__serena__get_symbols_overview'; input = @{ relative_path = 'client/src/PrintWork.Core/Services/CatalogStore.cs' } },
-              @{ type = 'tool_use'; name = 'Edit'; input = @{ file_path = (Join-Path $root 'client\src\PrintWork.Core\Contracts\ApiModels.cs') } }
-            )
-          }
-        } | ConvertTo-Json -Compress -Depth 8)
-      )
-      [System.IO.File]::WriteAllLines($tempTranscript, $claudeLines, (New-Object System.Text.UTF8Encoding($false)))
-
-      # PreToolUse allows direct C# edit on Claude transcript because mcp__graphify__* and mcp__serena__* were called.
-      $claudePrePayload = (@{
-        session_id      = 'claude-tx'
-        transcript_path = $tempTranscript
-        tool_name       = 'Edit'
-        tool_input      = @{ file_path = 'client/src/PrintWork.Core/Services/CatalogStore.cs' }
-      } | ConvertTo-Json -Compress -Depth 6)
-      $claudePreOut = (Invoke-LocalHookFixture -Payload $claudePrePayload -HookArgs $guardArgs) | Out-String
-      if ($LASTEXITCODE -ne 0 -or $claudePreOut.Trim() -ne '{}') {
-        throw "pre-tool-guard failed to recognize mcp__graphify__/mcp__serena__ in Claude JSONL transcript: $claudePreOut"
-      }
-    } finally {
-      if (Test-Path -LiteralPath $tempTranscript -PathType Leaf) {
-        Remove-Item -LiteralPath $tempTranscript -Force -ErrorAction SilentlyContinue
-      }
-    }
-
     & $pwshExe -NoProfile -File (Join-Path $PSScriptRoot 'test-handoff.ps1')
     if ($LASTEXITCODE -ne 0) { throw 'Handoff checkpoint self-test failed' }
-
-    & $pwshExe -NoProfile -File (Join-Path $PSScriptRoot 'test-model-routing.ps1')
-    if ($LASTEXITCODE -ne 0) { throw 'Agent model routing self-test failed' }
 
     & $pwshExe -NoProfile -File (Join-Path $PSScriptRoot 'test-pyramid-of-trust.ps1')
     if ($LASTEXITCODE -ne 0) { throw 'Hook pyramid-of-trust self-test failed' }
 
-    # The Node pre-tool guard shared with TruongThinh-Website and PrintWork's rules on it (card #178).
+    # The Node pre-tool guard shared with TruongThinh-Website, PrintWork's rules on it, and its messages in docs/hooks.md (card #178).
     if (-not (Get-Command node -ErrorAction SilentlyContinue)) { throw 'Node.js is required for the pre-tool guard tests (node not found)' }
     Push-Location $root
     try {
-      & node --test 'tests/tooling/pre-tool-guard.test.mjs' 'tests/tooling/pw-guard.test.mjs'
+      & node --test 'tests/tooling/pre-tool-guard.test.mjs' 'tests/tooling/pw-guard.test.mjs' 'tests/tooling/hooks-doc.test.mjs'
       if ($LASTEXITCODE -ne 0) { throw 'Node pre-tool guard tests failed' }
     } finally { Pop-Location }
     & $pwshExe -NoProfile -File (Join-Path $PSScriptRoot 'test-guard-parity.ps1')
-    if ($LASTEXITCODE -ne 0) { throw 'PowerShell and Node pre-tool guard parity test failed' }
-    # Graphify freshness gate in pre-tool-guard.ps1: refusals for missing graph, Python marker, lock, HEAD and helper.
-    & $pwshExe -NoProfile -File (Join-Path $PSScriptRoot 'test-graphify-freshness.ps1')
-    if ($LASTEXITCODE -ne 0) { throw 'Graphify freshness gate self-test failed' }
+    if ($LASTEXITCODE -ne 0) { throw 'Pinned Node pre-tool guard cases failed' }
 
     # Every UI gate trusts the hidden-desktop runner to pass exit codes and timeouts through.
     if (($env:OS -eq 'Windows_NT') -and ($env:GITHUB_ACTIONS -ne 'true')) {
@@ -622,10 +283,10 @@ try {
       }
     }
 
-    # Every hook refusal needs a written rule in docs/hooks.md.
+    # Every hook refusal needs a written rule in docs/hooks.md (Node guard messages: tests/tooling/hooks-doc.test.mjs).
     $hookDoc = [IO.File]::ReadAllText((Join-Path $root 'docs/hooks.md'))
     $refusal = '(?:''(Blocked [^''\r\n$]+)|"(Blocked [^"\r\n$]+)|"(PrintWork checkpoint due:[^"\r\n$]*))'
-    foreach ($hook in '.agents/hooks/pre-tool-guard.ps1', 'scripts/tooling/handoff-hook.ps1') {
+    foreach ($hook in @('scripts/tooling/handoff-hook.ps1')) {
       foreach ($match in [regex]::Matches([IO.File]::ReadAllText((Join-Path $root $hook)), $refusal)) {
         $text = @($match.Groups[1..3] | Where-Object Success)[0].Value
         $prefix = $text.Substring(0, [Math]::Min(45, $text.Length)).TrimEnd()

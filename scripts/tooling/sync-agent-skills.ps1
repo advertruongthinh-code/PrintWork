@@ -10,7 +10,7 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'compute-fingerprints.ps1')
 $rootPath = (Resolve-Path -LiteralPath $Root).Path
 
-# Skills that run only when the owner asks for them (ADR #156). The ponytail gate in pre-tool-guard.ps1 is the one
+# Skills that run only when the owner asks for them (ADR #156). The ponytail gate of the guard (HK16) is the one
 # exception: it makes the agent read ponytail before a code edit.
 $ownerOnly = @(
   'ponytail', 'caveman', 'graphify', 'interview-me', 'test-driven-development', 'incremental-implementation',

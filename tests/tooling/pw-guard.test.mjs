@@ -116,6 +116,12 @@ test("PW1: add and commit in one line, and a commit mixing tooling and product f
   git(repo, "add", "server/src/b.rs");
   assert.match(await pwVerdict(bash("git commit -m x", { cwd: repo })) ?? "", /^Blocked PW1 commit: tooling files/);
   assert.match(await pwVerdict(bash(`git -C ${JSON.stringify(repo)} commit -qm x`, { cwd: tmpdir() })) ?? "", /^Blocked PW1 commit: tooling/);
+  // A merge in progress (MERGE_HEAD) commits whatever main brought in, so mixed files pass.
+  git(repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "base");
+  writeFileSync(join(repo, ".git", "MERGE_HEAD"), `${git(repo, "rev-parse", "HEAD").trim()}\n`);
+  for (const f of ["scripts/tooling/a.ps1", "server/src/b.rs"]) writeFileSync(join(repo, f), "y\n");
+  git(repo, "add", "-A");
+  assert.equal(await pwVerdict(bash("git commit --no-edit", { cwd: repo })), null);
 });
 
 test("PW2: root SSH, sudo and package changes are blocked until the owner line, and a revoke ends it", async (t) => {
