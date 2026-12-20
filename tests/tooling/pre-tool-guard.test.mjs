@@ -1,0 +1,553 @@
+// AGENTS.md SSoT: the agent pre-tool guard blocks secret reads and history-destroying Git commands.
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { CONFIG, decide, sessionVerdict, verdict } from "../../scripts/tooling/pre-tool-guard.mjs";
+
+// PrintWork moves its hook wiring to this guard in phase 2 of card #178; until then the wiring tests wait.
+const WIRED = (() => {
+  try { return readFileSync(".claude/settings.json", "utf8").includes("pre-tool-guard.mjs"); } catch { return false; }
+})();
+const UNWIRED = !WIRED && "the hook wiring still runs the PowerShell guard (card #178 phase 2)";
+
+const bash = (command) => verdict({ tool_name: "Bash", tool_input: { command } });
+
+test("blocks secret reads and destructive Git commands", () => {
+  for (const c of ["cat .env", "head -5 src/.env.local", "type .dev.vars", "Get-Content ops\\ad.keytab", "cat ~/.ssh/id_ed25519", "git push --force origin x", "git push -f", "git push --force-with-lease", "git reset --hard HEAD~1", "git commit --no-verify -m x"]) {
+    assert.ok(bash(c), c);
+  }
+  assert.ok(verdict({ tool_name: "Read", tool_input: { file_path: "/repo/.env" } }));
+});
+
+test("allows ordinary work", () => {
+  for (const c of ["cat .env.example", "pnpm qa:docs", "git push -u origin claude/x", "grep -rn environment src", "ls -a", "git reset --soft HEAD~1"]) {
+    assert.equal(bash(c), null, c);
+  }
+  assert.equal(verdict({ tool_name: "Read", tool_input: { file_path: "docs/key-terms.md" } }), null);
+  assert.equal(verdict(null), null);
+});
+
+// Before the tool backup (design 13, plan_notes 12 R1-feas-10): login files, scoped by their parent folder, and the
+// backup folder are secret too.
+test("blocks login files and the tool backup folder, scoped by parent folder", () => {
+  // gh on Windows keeps its login in %APPDATA%\GitHub CLI\hosts.yml; Claude Code and Gemini name theirs .credentials.json
+  // and oauth_creds.json wherever they sit; Git keeps stored passwords in .git-credentials.
+  for (const c of ["cat ~/.claude/.credentials.json", "Get-Content C:\\Users\\x\\.codex\\auth.json", "cat ~/.config/gh/hosts.yml",
+    "type %APPDATA%\\GitHub CLI\\hosts.yml", "Get-Content \"$env:APPDATA/GitHub CLI/hosts.yml\"", "ls ~/.claude/mcp-oauth-cache",
+    "cat E:/TruongThinh-Website-backup-20261206/manifest.json", "dir E:\\TruongThinh-Website-backup-20261206", "cat ~/.config/other/.credentials.json",
+    "cat ~/.gemini/oauth_creds.json", "cat ~/.git-credentials", "dir E:\\TruongThinh-Website-backup-20261129b"]) {
+    assert.ok(bash(c), c);
+  }
+  for (const file of ["C:/Users/x/.claude/.credentials.json", "C:\\Users\\x\\.codex\\auth.json", "/home/u/.config/gh/hosts.yml",
+    "C:\\Users\\x\\AppData\\Roaming\\GitHub CLI\\hosts.yml", "/home/u/.claude/mcp-oauth-tokens.json", "E:/TruongThinh-Website-backup-20261206/manifest.json",
+    "E:\\TruongThinh-Website-backup-20261206\\home\\.claude\\skills\\a\\SKILL.md", "C:/Users/x/.local/share/.credentials.json",
+    "/home/u/.gemini/oauth_creds.json", "/home/u/.git-credentials"]) {
+    assert.ok(verdict({ tool_name: "Read", tool_input: { file_path: file } }), file);
+  }
+  // The backup of 2026-11-29 (before this guard) stays readable: the owner still restores from it.
+  for (const c of ["cat src/worker/auth.mjs", "cat .claude/settings.json", "cat config/hosts.yml", "cat docs/auth.json",
+    "node scripts/tooling/setup/backup.mjs verify 20261206", "git log --oneline", "dir E:\\TruongThinh-Website-backup-20261129",
+    "cat E:/TruongThinh-Website-backup-20261129/home/notes.md"]) {
+    assert.equal(bash(c), null, c);
+  }
+  for (const file of ["src/worker/auth.mjs", ".claude/settings.json", "config/hosts.yml", "docs/auth.json", ".tmp/backup/20261206.manifest.json",
+    "E:/TruongThinh-Website-backup-20261129/home/notes.md", "E:\\TruongThinh-Website-backup-20261129"]) {
+    assert.equal(verdict({ tool_name: "Read", tool_input: { file_path: file } }), null, file);
+  }
+});
+
+// Windows reaches a file by other spellings: an NTFS stream suffix (name::$DATA) or an 8.3 short name (CREDEN~1.JSO).
+test("NTFS stream suffixes and 8.3 short names do not get around the secret names", () => {
+  const read = (file_path) => verdict({ tool_name: "Read", tool_input: { file_path } });
+  for (const file of ["C:\\Users\\x\\.claude\\.credentials.json::$DATA", "C:\\Users\\x\\.codex\\auth.json:hidden", "C:\\Users\\x\\.git-credentials::$DATA",
+    "C:\\Users\\x\\AppData\\Roaming\\GitHub CLI\\hosts.yml::$DATA", "C:\\Users\\x\\.claude\\CREDEN~1.JSO", "C:\\Users\\x\\CODEX~1\\auth.json",
+    "C:\\Users\\x\\.gemini\\OAUTH_~1.JSO", "E:\\repo\\notes.txt:hidden"]) {
+    assert.ok(read(file), file);
+  }
+  for (const c of ["type C:\\Users\\x\\.claude\\.credentials.json::$DATA", "Get-Content 'C:\\Users\\x\\.codex\\auth.json::$DATA'",
+    "type C:\\Users\\x\\.claude\\CREDEN~1.JSO", "type C:\\Users\\x\\CODEX~1\\auth.json", "cat ~/.gemini/oauth_creds.json:x", "type CREDEN~1.JSO"]) {
+    assert.ok(bash(c), c);
+  }
+  // Git revision syntax uses ~N too.
+  for (const c of ["git reset --soft HEAD~1", "git log main~1..main", "git show HEAD~1:src/site/a.js", "git diff origin/main~2", "git log origin/main~1..HEAD"]) {
+    assert.equal(bash(c), null, c);
+  }
+  for (const file of ["C:\\repo\\src\\site\\a.js", "/home/u/repo/docs/a.md", "src/site/a.js"]) assert.equal(read(file), null, file);
+});
+
+// A short name with no extension (ENV~1 is .env, GIT-CR~1 is .git-credentials) reaches a secret as well; Git revisions
+// keep their ~N.
+test("extensionless 8.3 short names in commands are blocked, Git revisions are not", () => {
+  for (const c of ["cat ENV~1", "type GIT-CR~1", "cat NETRC~1", "cat PYPIRC~1", "type CF-TOK~1", "Get-Content \"ENV~1\"", "cat ./ENV~1",
+    "type C:\\Users\\x\\ENV~1"]) {
+    assert.ok(bash(c), c);
+  }
+  for (const c of ["git reset --soft HEAD~1", "git log main~1..main", "git show HEAD~1:src/a.js", "git show abc~1:docs/x", "git log origin/main~1..HEAD",
+    "git diff HEAD~2 HEAD", "git rebase HEAD~3"]) {
+    assert.equal(bash(c), null, c);
+  }
+});
+
+// A trailing separator still opens the same file on Windows.
+test("a secret path with a trailing separator is still blocked", () => {
+  for (const file of ["C:\\Users\\x\\.claude\\.credentials.json\\", "/home/u/.netrc/", "C:/Users/x/.codex/auth.json/"]) {
+    assert.ok(verdict({ tool_name: "Read", tool_input: { file_path: file } }), file);
+  }
+  for (const c of ["type C:\\Users\\x\\.claude\\.credentials.json\\", "cat ~/.netrc/"]) assert.ok(bash(c), c);
+});
+
+// The hook has 10 s (.claude/settings.json); a timed-out hook lets the command run. Every rule must decide in linear
+// time, and a command past the length cap is refused outright.
+test("a crafted long command is decided within a second: checked below the length cap, blocked above it", () => {
+  for (const unit of ["=", ":", "(", "/", "a=", "=a", "git push ", "~", ".", "\\a"]) {
+    for (const length of [60000, 200000]) {
+      const command = unit.repeat(Math.ceil(length / unit.length)).slice(0, length);
+      const start = performance.now();
+      const result = bash(command);
+      const ms = performance.now() - start;
+      assert.ok(ms < 1000, `${JSON.stringify(unit)} x ${length}: ${Math.round(ms)} ms`);
+      if (length > 65536) assert.match(result ?? "", /longer than/, `${JSON.stringify(unit)} x ${length}`);
+    }
+  }
+  assert.match(verdict({ tool_name: "Read", tool_input: { file_path: "a/".repeat(40000) } }) ?? "", /longer than/);
+});
+
+// Windows opens a file by spellings its name does not show: trailing dots or spaces, `.` segments, a trailing separator,
+// an NTFS stream. Every secret name, in every such spelling, as a path and inside a command.
+test("Windows spellings of a secret name are blocked as a path and in a command", () => {
+  const read = (file_path) => verdict({ tool_name: "Read", tool_input: { file_path } });
+  for (const name of [".env", ".git-credentials", ".netrc", "id_rsa", "a.pem", "ENV~1"]) {
+    for (const tail of ["", ".", "..", " ", ". .", "\\.", "/.", "\\", "/", "::$DATA", ":x", "\\.\\", "/./"]) {
+      const spelled = `${name}${tail}`;
+      for (const file of [`C:\\x\\${spelled}`, `/home/u/${spelled}`, `C:\\x\\.\\${spelled}`]) assert.ok(read(file), JSON.stringify(file));
+      for (const c of [`cat ${spelled}`, `type "${spelled}"`, `Get-Content 'C:\\x\\${spelled}'`, `cat ./${spelled}`]) assert.ok(bash(c), JSON.stringify(c));
+    }
+  }
+  // The plain names and Git and package syntax that look alike stay allowed.
+  for (const c of ["cat .env.example", "cat .env.example.", "cat docs/env.md", "ls .", "cd ..", "git diff HEAD~1 -- .", "git log main~1..main",
+    "pnpm add react@~18.2", "pnpm add -D typescript@~5.3", "npm i lodash@~4.17.21", "git show HEAD~1:src/a.js", "node a.mjs --out=dist/."]) {
+    assert.equal(bash(c), null, c);
+  }
+  for (const file of ["docs/key-terms.md", "C:\\repo\\src\\site\\.\\a.js", "/home/u/repo/docs/."]) assert.equal(read(file), null, file);
+});
+
+// PowerShell and environment syntax put a secret path after a ':' in one word (-Path:, $env:USERPROFILE\, \\.\C:\);
+// every ':'-separated piece of a word is read as a path.
+test("a secret path after a ':' inside a command word is blocked", () => {
+  for (const c of ["Get-Content -Path:.env.", "Get-Content -LiteralPath:C:\\x\\.env.", "Get-Content -Path:\"C:\\x\\.env.\"",
+    "Select-String -Path:.env. -Pattern .", "Get-Content $env:USERPROFILE\\.git-credentials.", "gc $env:USERPROFILE\\.claude\\.credentials.json.",
+    "Get-Content \"$env:USERPROFILE\\.netrc.\"", "Get-Content ${env:USERPROFILE}\\.netrc.", "cat \\\\.\\C:\\x\\.env."]) {
+    assert.ok(bash(c), c);
+  }
+  for (const c of ["node a.js:12", "curl https://example.com/a.js", "git show HEAD~1:src/a.js", "git show abc~1:docs/x", "Get-Content -Path:docs\\a.md"]) {
+    assert.equal(bash(c), null, c);
+  }
+});
+
+// The Git rules read the command as written: a later line or a quoted message does not turn into a flag.
+test("force-push, reset --hard and --no-verify are read on the raw command only", () => {
+  for (const c of ["git push origin claude/x\nrm -f tmp", "git commit -m \"--no-verify\"", "git push origin x && rm -f a.txt"]) {
+    assert.equal(bash(c), null, JSON.stringify(c));
+  }
+  for (const c of ["git push -f", "git push --force", "git push origin x --force", "git commit --no-verify -m x", "git reset --hard"]) {
+    assert.ok(bash(c), c);
+  }
+});
+
+// The Git rules read the words of each shell command: quotes removed, line continuations joined, the command ending at a
+// newline, ;, &&, | or a parenthesis. A flag in quotes or glued to a separator is still the flag; a commit message is not.
+test("the Git rules read quote-stripped words of each shell command", () => {
+  const push = ["git", "push"].join(" ");
+  const blocked = [`${push} -f;echo`, `${push} --force&&echo`, `${push} --force|cat`, `(${push} -f)`, `${push} origin x --force;`,
+    `${push} --force-with-lease;ls`, `${push} origin x "--force"`, `${push} "-f"`, `git "push" -f`, "git reset \"--hard\"",
+    "git commit '--no-verify' -m x", `${push} origin x \\\n--force`, `${push} origin x \`\n--force`, `${push} origin x \`\r\n--force`,
+    `${push} --force-with-lease=origin/main`, `${push} -f`, `${push} --force`, "git commit --no-verify -m x", "git reset --hard"];
+  for (const c of blocked) assert.ok(bash(c), JSON.stringify(c));
+  const allowed = [`${push} origin feature\nrm -f tmp`, `${push} origin feature && rm -f tmp`, `${push} origin feature; rm -f tmp`,
+    `${push} origin feature | rm -f tmp`, "git commit -m \"--no-verify\"", `${push} origin feature\nrm -rf -f build`, "git reset --soft HEAD~1"];
+  for (const c of allowed) assert.equal(bash(c), null, JSON.stringify(c));
+});
+
+// A command handed to another shell or runner as one quoted word (bash -c '...', cmd /c "...", ssh host '...') is read
+// as a command line of its own, up to three levels deep; a runner in front (env, sudo, xargs) does not hide git either.
+test("the Git rules read a command wrapped in another shell or runner", () => {
+  const push = ["git", "push"].join(" ");
+  const blocked = [`bash -c '${push} --force origin x'`, "sh -c \"git commit --no-verify -m x\"", "sh -c \"git reset --hard\"",
+    `powershell -Command "${push} -f"`, `pwsh -c '${push} -f'`, `cmd /c "${push} -f"`, `zsh -c '${push} --force'`, `ssh h '${push} -f'`,
+    `env FOO=1 ${push} -f`, `sudo ${push} -f`, `xargs ${push} -f`, `bash -c "sh -c '${push} -f'"`];
+  for (const c of blocked) assert.ok(bash(c), JSON.stringify(c));
+  // A commit message is text, not a command, even when it mentions one: allowed. Pushing main itself is HK3 (hooks-guard.test.mjs).
+  const allowed = [`${push} origin feature\nrm -f tmp`, "git commit -m \"--no-verify\"", `git commit -m "mention ${push} -f in msg"`,
+    "bash -c 'git status'", `sh -c "${push} origin feature && rm -f tmp"`];
+  for (const c of allowed) assert.equal(bash(c), null, JSON.stringify(c));
+});
+
+// A Glob pattern rooted at a drive or the file system root, or reaching one from its path, is a search from there.
+test("a Glob pattern rooted at a drive or root, or reaching one from its path, is blocked", () => {
+  const glob = (input) => verdict({ tool_name: "Glob", tool_input: input, cwd: "E:\\TruongThinh-Website" });
+  for (const input of [{ pattern: "/**/*.js" }, { pattern: "/*" }, { pattern: "\\**" }, { pattern: "C:*" }, { pattern: "C:/**" },
+    { path: "src", pattern: "../../**/*" }]) {
+    assert.ok(glob(input), JSON.stringify(input));
+  }
+  for (const input of [{ path: "src", pattern: "../docs/*.md" }, { pattern: "**/*.mjs" }, { path: "src", pattern: "**/*.js" }]) {
+    assert.equal(glob(input), null, JSON.stringify(input));
+  }
+});
+
+// A search root with `..` is read after folding the `..` (and against the working folder when relative).
+test("Grep and Glob: a search root that reaches a credential or root folder through .. is blocked", () => {
+  const grep = (input) => verdict({ tool_name: "Grep", tool_input: input, cwd: "E:\\TruongThinh-Website" });
+  const glob = (input) => verdict({ tool_name: "Glob", tool_input: input, cwd: "E:\\TruongThinh-Website" });
+  for (const path of ["~/.claude/..", "C:\\Users\\x\\.claude\\..", "..\\..\\..\\..\\..\\..\\..", "../../../..", "C:\\Users\\x\\.aws", "~/.kube",
+    "~/.docker", "~/.azure", "~/.gnupg", "C:\\Users\\x\\src\\..\\.ssh"]) {
+    assert.ok(grep({ pattern: "x", path }), path);
+    assert.ok(glob({ pattern: "**/*", path }), path);
+  }
+  for (const pattern of ["~/.claude/../**/*", "C:/Users/x/**/*", "../../../../../**/*"]) assert.ok(glob({ pattern }), pattern);
+  for (const path of ["src/../docs", "src", "docs/..", "E:\\TruongThinh-Website\\src\\..\\docs"]) assert.equal(grep({ pattern: "x", path }), null, path);
+  for (const pattern of ["src/**/*.mjs", "docs/../src/*.js"]) assert.equal(glob({ pattern }), null, pattern);
+});
+
+// Grep and Glob read many files at once: a glob naming a secret, or a search rooted at a home or credential folder,
+// would print what Read refuses.
+test("Grep and Glob: a secret glob or a search over a credential folder is blocked", () => {
+  const grep = (input) => verdict({ tool_name: "Grep", tool_input: input });
+  for (const input of [{ pattern: ".", glob: ".env" }, { pattern: ".", glob: "*.pem" }, { pattern: ".", glob: "**/.env*" },
+    { pattern: "x", path: "C:\\Users\\x\\.claude" }, { pattern: "x", path: "~/.codex" }, { pattern: "x", path: "/home/u/.config/gh" },
+    { pattern: "x", path: "C:\\Users\\x\\AppData\\Roaming\\GitHub CLI" }, { pattern: "x", path: "C:\\Users\\x" }, { pattern: "x", path: "~" },
+    { pattern: "x", path: "C:\\" }, { pattern: "x", path: "E:\\TruongThinh-Website-backup-20261206" }]) {
+    assert.ok(grep(input), JSON.stringify(input));
+  }
+  assert.ok(verdict({ tool_name: "Glob", tool_input: { pattern: "**/.env" } }));
+  for (const input of [{ pattern: "TODO", path: "src" }, { pattern: "x", glob: "*.mjs" }, { pattern: "x", path: "E:\\TruongThinh-Website\\.claude\\skills" },
+    { pattern: "x", path: ".claude" }, { pattern: "x" }]) {
+    assert.equal(grep(input), null, JSON.stringify(input));
+  }
+  assert.equal(verdict({ tool_name: "Glob", tool_input: { pattern: "**/*.mjs" } }), null);
+});
+
+// One systematic check of every rule against backtracking: runs of the characters the rules care about, alone, mixed,
+// and followed by a secret name, as a path and as a command, below and above the length cap.
+test("pathological input is decided within a second, and a secret after a long run is still blocked", () => {
+  const read = (file_path) => verdict({ tool_name: "Read", tool_input: { file_path } });
+  const units = ["/", "\\", ".", ":", "~", "=", "(", " ", "\t", "'", "\"", "/.", "\\.", ". ", ":~", "=(", "~1", "a/", ".env:", ".pem.", "A~1.", "\\\\?\\", "git push "];
+  for (const unit of units) {
+    for (const length of [30000, 60000, 100000, 200000]) {
+      const run = unit.repeat(Math.ceil(length / unit.length)).slice(0, length);
+      for (const [text, secret] of [[run, false], [`a${run}x`, false], [`${run}/.env`, true], [`.env${run}`, false]]) {
+        for (const [form, decide] of [["path", read], ["command", bash]]) {
+          const start = performance.now();
+          const result = decide(text);
+          const ms = performance.now() - start;
+          const label = `${form} ${JSON.stringify(unit)} x ${length}${secret ? " + /.env" : ""}`;
+          assert.ok(ms < 1000, `${label}: ${Math.round(ms)} ms`);
+          if (secret) assert.ok(result, label);
+        }
+      }
+    }
+  }
+});
+
+// Home-folder files that hold registry or account tokens.
+test("blocks .netrc, .pypirc and ~/.claude.json", () => {
+  for (const c of ["cat ~/.netrc", "type %USERPROFILE%\\_netrc", "cat ~/.pypirc", "cat ~/.claude.json", "Get-Content $HOME\\.claude.json.backup"]) assert.ok(bash(c), c);
+  for (const file of ["/home/u/.netrc", "C:\\Users\\x\\.pypirc", "C:/Users/x/.claude.json"]) assert.ok(verdict({ tool_name: "Read", tool_input: { file_path: file } }), file);
+  assert.equal(bash("cat .claude/settings.json"), null);
+});
+
+test("every command-running tool passes through the guard", { skip: UNWIRED }, async () => {
+  const { readFileSync } = await import("node:fs");
+  const settings = JSON.parse(readFileSync(".claude/settings.json", "utf8"));
+  const guards = settings.hooks.PreToolUse.filter((h) => h.hooks.some((x) => x.command.includes("pre-tool-guard.mjs")));
+  const matchers = guards.map((h) => new RegExp(`^(${h.matcher})$`));
+  // Shell tools of Claude Code on Windows and the desktop app's terminal tool run commands too (PR #1199 review).
+  for (const tool of ["Bash", "PowerShell", "mcp__terminal__run_in_terminal", "Read", "Edit", "Write", "Grep", "Glob"]) {
+    assert.ok(matchers.some((m) => m.test(tool)), tool);
+  }
+  // A Glob call goes through the hook the settings name and is refused there.
+  const globHook = guards.find((g) => new RegExp(`^(${g.matcher})$`).test("Glob"));
+  assert.ok(globHook, "a guard hook matches Glob");
+  const script = globHook.hooks[0].command.match(/"\$CLAUDE_PROJECT_DIR\/([^"]+)"/)[1];
+  for (const tool_input of [{ pattern: "**/.env" }, { pattern: "**/*", path: "~/.claude" }]) {
+    const run = spawnSync(process.execPath, [script], { input: JSON.stringify({ tool_name: "Glob", tool_input }), encoding: "utf8" });
+    assert.equal(run.status, 2, JSON.stringify(tool_input));
+  }
+  // The cloud setup writes the same hooks into ~/.claude/settings.json (tests/tooling/cloud-setup.test.mjs).
+  for (const tool of ["MultiEdit", "mcp__graphify__query_graph", "mcp__serena__find_symbol", "Workflow", "Agent", "Task", "mcp__ccd_session__start_session", "mcp__ccd_session_mgmt__set_session_model", "mcp__ccd_pr__set_auto_merge",
+    "mcp__plugin_probe-mcp_serena__find_symbol", "mcp__plugin_graphify_graphify__query_graph"]) {
+    assert.ok(matchers.some((m) => m.test(tool)), tool);
+  }
+  assert.ok(verdict({ tool_name: "PowerShell", tool_input: { command: "Get-Content .env" } }));
+  assert.ok(verdict({ tool_name: "mcp__terminal__run_in_terminal", tool_input: { command: "git push --force" } }));
+});
+
+test("reads a comma-separated PowerShell path list", () => {
+  assert.ok(verdict({ tool_name: "PowerShell", tool_input: { command: "Get-Content -Path .env,notes.txt" } }), "a comma-separated path list");
+});
+
+test("answers each host in its own format", () => {
+  const run = (payload) => spawnSync(process.execPath, ["scripts/tooling/pre-tool-guard.mjs"], { input: JSON.stringify(payload), encoding: "utf8" });
+  const claude = run({ tool_name: "Bash", tool_input: { command: "cat .env" } });
+  assert.equal(claude.status, 2);
+  assert.match(claude.stderr, /Blocked/);
+  assert.equal(run({ tool_name: "Bash", tool_input: { command: "ls" } }).status, 0);
+  const agy = run({ toolCall: { args: { CommandLine: "git reset --hard" } } });
+  assert.equal(JSON.parse(agy.stdout).decision, "deny");
+});
+
+test("Serena paths pass through the secret check", () => {
+  assert.ok(verdict({ tool_name: "mcp__serena__read_file", tool_input: { relative_path: ".env" } }));
+});
+
+// hooks.md: Claude Code, Codex and Antigravity call the same guard script (owner 2026-12-19, like PrintWork).
+test("every agent host calls the same guard", { skip: UNWIRED }, async () => {
+  const { readFileSync } = await import("node:fs");
+  // Every hook `command` string of a config file that runs the guard.
+  const walk = (v) => (Array.isArray(v) ? v.flatMap(walk) : v && typeof v === "object" ? Object.entries(v).flatMap(([k, x]) => (k === "command" ? [x] : walk(x))) : []);
+  const commands = (file) => walk(JSON.parse(readFileSync(file, "utf8"))).filter((c) => /pre-tool-guard\.mjs/.test(c));
+  for (const file of [".claude/settings.json", ".codex/hooks.json", ".agents/hooks.json"]) assert.ok(commands(file).length, file);
+  assert.ok(commands(".codex/hooks.json").every((c) => c.includes("--provider codex")));
+  // Each host gets the block in its own format from the same script.
+  const run = (payload) => spawnSync(process.execPath, ["scripts/tooling/pre-tool-guard.mjs"], { input: JSON.stringify(payload), encoding: "utf8" });
+  const secret = ["cat", ".env"].join(" ");
+  assert.equal(run({ tool_name: "Bash", tool_input: { command: secret } }).status, 2);
+  assert.equal(JSON.parse(run({ toolCall: { name: "run_command", args: { CommandLine: secret } } }).stdout).decision, "deny");
+  assert.equal(JSON.parse(run({ toolCall: { name: "call_mcp_tool", args: { CommandLine: "ls" } } }).stdout).decision, "allow");
+  const codex = (payload) => spawnSync(process.execPath, ["scripts/tooling/pre-tool-guard.mjs", "--provider", "codex"], { input: JSON.stringify(payload), encoding: "utf8" });
+  const blocked = codex({ tool_name: "Bash", tool_input: { command: secret } });
+  assert.equal(blocked.status, 0, blocked.stderr);
+  const answer = JSON.parse(blocked.stdout);
+  assert.equal(answer.decision, "block");
+  assert.equal(answer.hookSpecificOutput.permissionDecision, "deny");
+  assert.equal(codex({ tool_name: "Bash", tool_input: { command: "ls" } }).stdout, "");
+});
+
+// Codex: shell commands as `cmd` or an argv array, and apply_patch, go through the same rules.
+test("Codex payloads: argv commands, cmd and apply_patch targets", () => {
+  const env = [".", "env"].join("");
+  assert.match(verdict({ tool_name: "exec_command", tool_input: { cmd: "git push --force origin x" } }) ?? "", /^Blocked HK2/);
+  assert.match(verdict({ tool_name: "shell", tool_input: { command: ["bash", "-lc", "git reset --hard"] } }) ?? "", /^Blocked HK2/);
+  assert.match(verdict({ tool_name: "Bash", tool_input: { command: ["gh", "pr", "merge", "12"] } }) ?? "", /^Blocked HK3/);
+  const patch = (file) => ({ tool_name: "apply_patch", tool_input: { command: `*** Begin Patch\n*** Update File: ${file}\n@@\n-a\n+b\n*** End Patch` } });
+  assert.match(verdict(patch(".git/config")) ?? "", /^Blocked HK2/);
+  assert.match(verdict(patch(`src/${env}`)) ?? "", /^Blocked HK1/);
+  assert.match(verdict({ tool_name: "apply_patch", tool_input: "*** Begin Patch\n*** Add File: .git/hooks/pre-push\n+x\n*** End Patch" }) ?? "", /^Blocked HK2/);
+  assert.equal(verdict(patch("src/site/app.js")), null);
+  // Codex applies indented headers, a later file of several, Move to targets and CRLF patches (code review of #1641).
+  const text = (lines) => ({ tool_name: "apply_patch", tool_input: { command: ["*** Begin Patch", ...lines, "*** End Patch"].join("\r\n") } });
+  assert.match(verdict(text(["  *** Update File: .git/config", "@@", "-a", "+b"])) ?? "", /^Blocked HK2/);
+  assert.match(verdict(text(["\t*** Add File: src/" + env, "+x"])) ?? "", /^Blocked HK1/);
+  assert.match(verdict(text(["*** Add File: src/a.js", "+x", "*** Delete File: src/" + env])) ?? "", /^Blocked HK1/);
+  assert.match(verdict(text(["*** Update File: src/a.js", "*** Move to: .git/hooks/pre-push", "@@", "-a", "+b"])) ?? "", /^Blocked HK2/);
+  // A relative path is read from the folder the patch runs in.
+  assert.match(verdict({ ...text(["*** Update File: config", "@@", "-a", "+b"]), cwd: "E:/repo/.git" }) ?? "", /^Blocked HK2/);
+  assert.match(verdict({ tool_name: "apply_patch", cwd: "E:/repo", tool_input: { workdir: ".git", command: "*** Begin Patch\n*** Update File: config\n*** End Patch" } }) ?? "", /^Blocked HK2/);
+  // A command in a later field is still checked when an earlier one is empty.
+  assert.match(verdict({ tool_name: "exec_command", tool_input: { command: "", cmd: "git reset --hard" } }) ?? "", /^Blocked HK2/);
+  // Security review of #1641: a decoy field, a value String() cannot read, argv words with quotes or empty strings,
+  // apply_patch run from the shell, patch text in content, a patch with no header, and write_stdin.
+  assert.match(verdict({ tool_name: "exec_command", tool_input: { command: "ls", cmd: "git reset --hard" } }) ?? "", /^Blocked HK2/);
+  assert.match(verdict({ tool_name: "mcp__github__merge_pull_request", tool_input: { pullNumber: 1, cmd: { toString: 1 } } }) ?? "", /^Blocked HK3/);
+  assert.match(verdict({ tool_name: "mcp__serena__read_file", tool_input: { relative_path: env, cmd: { toString: 1 } } }) ?? "", /^Blocked HK1/);
+  assert.match(verdict({ tool_name: "exec_command", tool_input: { command: ["git", "-c", "x.y='", "commit", "--no-verify"] } }) ?? "", /^Blocked HK2/);
+  assert.match(verdict({ tool_name: "exec_command", tool_input: { command: ["git", "-c", 'x.y="', "commit", "--no-verify", "-m", 'a"b'] } }) ?? "", /^Blocked HK2/);
+  assert.match(verdict({ tool_name: "exec_command", tool_input: { command: ["git", "commit", "--allow-empty-message", "-m", "", "--no-verify"] } }) ?? "", /^Blocked HK2/);
+  // The plain join of argv words is checked too, so a message that reads like a command blocks (the safe direction).
+  assert.match(verdict({ tool_name: "exec_command", tool_input: { command: ["git", "commit", "-m", "fix; git reset --hard"] } }) ?? "", /^Blocked HK2/);
+  assert.match(verdict({ tool_name: "exec_command", tool_input: { command: ["apply_patch", "*** Begin Patch\n*** Update File: .git/config\n*** End Patch"] } }) ?? "", /^Blocked HK2/);
+  assert.match(verdict({ tool_name: "Bash", tool_input: { command: "apply_patch <<'EOF'\n*** Begin Patch\n*** Add File: .git/hooks/pre-push\n+x\n*** End Patch\nEOF" } }) ?? "", /^Blocked HK2/);
+  assert.match(verdict({ tool_name: "apply_patch", tool_input: { content: "*** Begin Patch\n*** Update File: .git/config\n*** End Patch" } }) ?? "", /^Blocked HK2/);
+  assert.match(verdict({ tool_name: "apply_patch", tool_input: { command: "no header here" } }) ?? "", /^Blocked HK2/);
+  assert.match(verdict({ tool_name: "write_stdin", tool_input: { chars: "git reset --hard\n" } }) ?? "", /^Blocked HK2/);
+  // Security recheck: a shell behind env, timeout or sudo, combined flags, a secret read inside it, and deep nesting.
+  for (const argv of [["env", "bash", "-c", "git reset --hard"], ["/usr/bin/env", "bash", "-c", "git reset --hard"], ["timeout", "5", "bash", "-c", "git reset --hard"],
+    ["sudo", "sh", "-c", "git push --force origin x"], ["bash", "-ec", "git reset --hard"], ["bash", "-lic", "git reset --hard"]]) {
+    assert.match(verdict({ tool_name: "exec_command", tool_input: { command: argv } }) ?? "", /^Blocked HK2/, argv.join(" "));
+  }
+  assert.match(verdict({ tool_name: "exec_command", tool_input: { command: ["env", "bash", "-c", `cat ${env}`] } }) ?? "", /^Blocked HK1/);
+  let deep = []; for (let i = 0; i < 20000; i++) deep = [deep];
+  assert.match(verdict({ tool_name: "mcp__serena__read_file", tool_input: { relative_path: "a.txt", cmd: deep } }) ?? "", /^Blocked HK1 guard/);
+  assert.equal(verdict({ tool_name: "Bash", tool_input: { command: 'git commit -m "fix: a; b | c"' } }), null);
+});
+
+// Antigravity wraps MCP tools in call_mcp_tool: the MCP merge rule and the secret path rule see the unwrapped call.
+test("Antigravity call_mcp_tool is unwrapped before the MCP and path rules", () => {
+  const env = [".", "env"].join("");
+  const call = (ServerName, ToolName, Arguments) => ({ toolCall: { name: "call_mcp_tool", args: { ServerName, ToolName, Arguments } } });
+  assert.match(verdict(call("github", "merge_pull_request", "{\"pull_number\": 3}")) ?? "", /^Blocked HK3/);
+  assert.match(verdict(call("serena", "read_file", { relative_path: env })) ?? "", /^Blocked HK1/);
+  assert.equal(verdict(call("serena", "find_symbol", "{\"name_path\": \"x\"}")), null);
+  assert.equal(verdict(call("serena", "find_symbol", "not json")), null);
+  const nested = `{"relative_path":"a.txt","cmd":${"[".repeat(20000)}${"]".repeat(20000)}}`;
+  assert.match(verdict(call("serena", "read_file", nested)) ?? "", /^Blocked HK1 guard/);
+  // Arguments encoded twice, an empty server name, and arguments that are only text still meet the rules.
+  assert.match(verdict(call("serena", "read_file", JSON.stringify(JSON.stringify({ relative_path: env })))) ?? "", /^Blocked HK1/);
+  assert.match(verdict(call("GitHub", "merge_pull_request", {})) ?? "", /^Blocked HK3/);
+  assert.match(verdict(call("", "x", "git reset --hard")) ?? "", /^Blocked HK2/);
+});
+
+// hooks.md HK1, the Antigravity probe: the hook starts in `.agents/` and fails open.
+test("Antigravity: the hook command starts from .agents/ and the file tools are guarded", { skip: UNWIRED }, async () => {
+  const { readFileSync } = await import("node:fs");
+  const [entry] = JSON.parse(readFileSync(".agents/hooks.json", "utf8"))["truongthinh-secret-guard"].PreToolUse;
+  const script = entry.hooks[0].command.replace(/^node /, "");
+  for (const name of ["run_command", "read_file", "write_file", "edit_file"]) {
+    assert.match(name, new RegExp(`^(${entry.matcher})$`));
+  }
+  const run = (name, args) => spawnSync(process.execPath, [script], { cwd: ".agents", input: JSON.stringify({ toolCall: { name, args } }), encoding: "utf8" });
+  for (const name of ["read_file", "write_file", "edit_file"]) {
+    const result = run(name, { Path: "C:\\repo\\.env" });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(JSON.parse(result.stdout).decision, "deny", name);
+  }
+  assert.equal(JSON.parse(run("read_file", { Path: "C:\\repo\\.env.example" }).stdout).decision, "allow");
+});
+
+// cloud-setup.sh copies the guard alone into the user settings: on its own it must still block secret reads.
+test("the guard copied alone, as cloud-setup.sh does, still blocks a secret read and lets edits through", async (t) => {
+  const { mkdtempSync, rmSync, copyFileSync } = await import("node:fs");
+  const { join } = await import("node:path");
+  const { tmpdir } = await import("node:os");
+  const dir = mkdtempSync(join(tmpdir(), "tt-alone-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  copyFileSync("scripts/tooling/pre-tool-guard.mjs", join(dir, "pre-tool-guard.mjs"));
+  const run = (payload) => spawnSync(process.execPath, [join(dir, "pre-tool-guard.mjs")], { input: JSON.stringify(payload), encoding: "utf8", env: { ...process.env, CLAUDE_PROJECT_DIR: dir } });
+  assert.equal(run({ tool_name: "Read", tool_input: { file_path: join(dir, ".env") } }).status, 2);
+  assert.equal(run({ session_id: "s", tool_name: "Edit", tool_input: { file_path: join(dir, "src/site/a.js") }, cwd: dir }).status, 0);
+});
+
+test("HK20: raw git worktree add and move are blocked unless guard-config.json turns HK20 off; listing and removing are not", () => {
+  for (const c of ["git worktree add ../x -b y origin/main", "git -C E:/repo worktree add .claude/worktrees/x", "git worktree move a b"]) {
+    if (CONFIG.modules?.HK20 === false) assert.equal(bash(c), null, c);
+    else assert.match(bash(c) ?? "", /HK20/, c);
+  }
+  for (const c of ["git worktree list", "git worktree remove x", "git worktree prune", "pnpm worktree:new claude/x"]) assert.equal(bash(c), null, c);
+});
+
+// HK21 (owner 2026-12-20): no subagent runs on Fable, Astra or Carbon; no owner line lifts it.
+test("HK21 blocks a banned model asked by a spawn, a Workflow or an agent CLI", () => {
+  const model = (payload) => assert.match(verdict(payload) ?? "", /^Blocked HK21: Fable, Astra and Carbon are blocked for subagents\.$/, JSON.stringify(payload));
+  model({ tool_name: "Agent", tool_input: { subagent_type: "general-purpose", model: "claude-fable-5-2" } });
+  model({ tool_name: "spawn_agent", tool_input: { model: "gpt-6.3-astra" } });
+  model({ tool_name: "collaboration.spawn_agent", tool_input: { model: "GPT-6.3-Astra" } });
+  model({ toolCall: { name: "invoke_subagent", args: { Subagents: [{ Model: "gemini-4-carbon-high" }] } } });
+  model({ tool_name: "Workflow", tool_input: { script: "agent('x', { model: 'claude-fable-5-2' })" } });
+  model({ tool_name: "Workflow", tool_input: { script: "x", args: { opts: { model: "fable" } } } });
+  model({ tool_name: "Workflow", tool_input: { script: "const models = ['claude-opus-5-5', 'claude-fable-5-2'];" } });
+  model({ tool_name: "mcp__ccd_session__start_session", tool_input: { initiation: "user_asked", model: "claude-fable-5-2" } });
+  model({ tool_name: "mcp__ccd_session_mgmt__set_session_model", tool_input: { session_id: "self", model: "claude-fable-5-2" } });
+  for (const c of ["cmd /c codex exec -m gpt-6.3-astra x", "cmd.exe /C claude -p x --model fable"]) assert.match(bash(c) ?? "", /^Blocked HK21/, c);
+  // Paths and file names are no model id.
+  assert.equal(verdict({ tool_name: "Workflow", tool_input: { script: "read('docs/fable.md'); read('notes/carbon/x')" } }), null);
+  for (const c of ["claude -p hi --model fable", "codex exec -m gpt-6.3-astra x", "gemini --model=gemini-4-carbon -p x"]) assert.match(bash(c) ?? "", /^Blocked HK21/, c);
+  for (const payload of [{ tool_name: "Agent", tool_input: { model: "opus" } }, { tool_name: "Agent", tool_input: { subagent_type: "fork", model: "fable" } },
+    { tool_name: "Workflow", tool_input: { script: "agent('write about the carbon cycle and a fable')" } }]) assert.equal(verdict(payload), null, JSON.stringify(payload));
+});
+
+test("HK21 reads the model a spawn would run on: agent file, CLAUDE_CODE_SUBAGENT_MODEL, the parent's for a fork", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "tt-hk21-"));
+  const saved = { CLAUDE_PROJECT_DIR: process.env.CLAUDE_PROJECT_DIR, CLAUDE_CODE_SUBAGENT_MODEL: process.env.CLAUDE_CODE_SUBAGENT_MODEL };
+  t.after(() => {
+    rmSync(dir, { recursive: true, force: true });
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+  process.env.CLAUDE_PROJECT_DIR = dir;
+  delete process.env.CLAUDE_CODE_SUBAGENT_MODEL;
+  mkdirSync(join(dir, ".claude", "agents"), { recursive: true });
+  writeFileSync(join(dir, ".claude", "agents", "pricey.md"), "---\nname: pricey\nmodel: claude-fable-5-2\n---\nbody\n");
+  const transcript = join(dir, "s.jsonl");
+  // The latest turn may be a <synthetic> placeholder: the real model before it counts.
+  const parent = (model) => writeFileSync(transcript, [model, "<synthetic>"].map((m) => JSON.stringify({ type: "assistant", message: { model: m, content: [] } })).join("\n") + "\n");
+  const spawn = async (tool_input) => (await sessionVerdict({ tool_name: "Agent", tool_input, transcript_path: transcript })).block ?? null;
+  parent("claude-opus-5-5");
+  assert.match(await spawn({ subagent_type: "pricey" }) ?? "", /^Blocked HK21/);
+  assert.equal(await spawn({ subagent_type: "pricey", model: "opus" }), null, "the param comes first");
+  assert.equal(await spawn({ subagent_type: "fork" }), null);
+  process.env.CLAUDE_CODE_SUBAGENT_MODEL = "claude-fable-5-2";
+  assert.match(await spawn({ subagent_type: "general-purpose" }) ?? "", /^Blocked HK21/);
+  // Its order against the param is not verified, so a banned value blocks even a spawn that names a model.
+  assert.match(verdict({ tool_name: "Agent", tool_input: { model: "opus" } }) ?? "", /^Blocked HK21/);
+  process.env.CLAUDE_CODE_SUBAGENT_MODEL = "sonnet";
+  assert.equal(await spawn({ subagent_type: "general-purpose" }), null, "a set default is used before the parent's model");
+  delete process.env.CLAUDE_CODE_SUBAGENT_MODEL;
+  parent("claude-fable-5-2");
+  assert.match(await spawn({ subagent_type: "fork", model: "opus" }) ?? "", /^Blocked HK21/, "a fork runs on the parent's model");
+  assert.match(await spawn({ subagent_type: "general-purpose" }) ?? "", /^Blocked HK21/, "no model inherits the parent's");
+  assert.equal(await spawn({ subagent_type: "general-purpose", model: "sonnet" }), null);
+  // A desktop session started as a fork or without a model runs on the caller's model.
+  const start = async (tool_input) => (await sessionVerdict({ tool_name: "mcp__ccd_session__start_session", tool_input, transcript_path: transcript })).block ?? null;
+  assert.match(await start({ initiation: "user_asked", prompt: "x" }) ?? "", /^Blocked HK21/);
+  assert.match(await start({ context: "fork", model: "claude-sonnet-5-5" }) ?? "", /^Blocked HK21/);
+  assert.equal(await start({ initiation: "user_asked", model: "claude-sonnet-5-5" }), null);
+  // Every model line of the agent file counts as written: a comment, quotes or a quoted key hide nothing.
+  parent("claude-opus-5-5");
+  for (const line of ["model: fable # cheap", "model: \"fable\" # x", "\"model\": fable"]) {
+    writeFileSync(join(dir, ".claude", "agents", "odd.md"), `---\nname: odd\n${line}\n---\n`);
+    assert.match(await spawn({ subagent_type: "odd" }) ?? "", /^Blocked HK21/, line);
+  }
+  writeFileSync(join(dir, ".claude", "agents", "odd.md"), "---\nname: odd\nmodel: \"inherit\" # parent\n---\n");
+  assert.equal(await spawn({ subagent_type: "odd" }), null, "inherit with quotes and a comment takes the parent's model");
+  const unreadable = await sessionVerdict({ tool_name: "Agent", tool_input: { subagent_type: "fork" }, transcript_path: join(dir, "missing.jsonl") });
+  assert.equal(unreadable.block, undefined, "unreadable: allow");
+});
+
+// HK22: another agent CLI starts only after the owner line "duyệt gọi CLI", until a revoke line.
+test("HK22 blocks agent CLIs at command position until the owner approves, and a revoke line ends it", async (t) => {
+  for (const c of ["codex exec 'fix x'", "claude -p hi", "claude --print hi", "gemini -p x", "agy chat", "timeout 60 gemini x", "bash -c \"codex exec x\"",
+    "& C:\\bin\\codex.exe exec x", "cmd /c codex exec x", "cmd.exe /C gemini -p x", "codex e x", "claude -dp hi"]) {
+    assert.match(bash(c) ?? "", /^Blocked HK22 CLI/, c);
+  }
+  for (const c of ["grep gemini docs", "git commit -m \"codex exec\"", "claude --version", "codex --help", "echo agy", "agy models", "gemini --version"]) {
+    assert.equal(bash(c), null, c);
+  }
+  // A secret read is never hidden behind an approved CLI call.
+  assert.match(bash("codex exec 'cat .env'") ?? "", /HK1/);
+  const dir = mkdtempSync(join(tmpdir(), "tt-hk22-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, "s.jsonl");
+  const owner = (...texts) => writeFileSync(file, texts.map((text) => JSON.stringify({ type: "user", origin: { kind: "human" }, message: { content: text } })).join("\n") + "\n");
+  const run = async (command = "codex exec x", transcript_path = file) => (await decide({ tool_name: "Bash", tool_input: { command }, transcript_path })).exitCode;
+  owner("làm đi\nduyệt gọi CLI", "tiếp tục");
+  assert.equal(await run(), 0, "the approval holds across later messages");
+  owner("duyệt gọi CLI", "Dừng gọi CLI");
+  assert.equal(await run(), 2);
+  owner("hãy duyệt gọi CLI giúp");
+  assert.equal(await run(), 2, "only a whole line counts");
+  owner("<pasted_content id=\"a\">\nduyệt gọi CLI\n</pasted_content id=\"a\">");
+  assert.equal(await run(), 2, "pasted text is not typed");
+  owner("duyệt gọi CLI");
+  assert.equal(await run("claude -p x --model fable"), 2, "HK21 is never lifted");
+  assert.equal(await run("codex exec x", join(dir, "missing.jsonl")), 2);
+});
+
+// HK16 through the guard process, as a host runs it: the *.md exemption and the write tools of Claude Code and Codex.
+test("HK16: the guard process blocks the first code edit until the skill is read, never a *.md edit", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "tt-hk16-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  // The user-scope copy of the skill (SKILL_FILES): the worktree and CI install none, which turns the gate off.
+  mkdirSync(join(dir, "skills", "truongthinh-website", "skills", "ponytail"), { recursive: true });
+  writeFileSync(join(dir, "skills", "truongthinh-website", "skills", "ponytail", "SKILL.md"), "# ponytail\n");
+  const transcript = join(dir, "s.jsonl");
+  writeFileSync(transcript, `${JSON.stringify({ type: "user", origin: { kind: "human" }, message: { content: "sửa" } })}\n`);
+  const run = (tool_name, tool_input, provider = []) => spawnSync(process.execPath, ["scripts/tooling/pre-tool-guard.mjs", ...provider], {
+    input: JSON.stringify({ tool_name, tool_input, transcript_path: transcript }), encoding: "utf8", env: { ...process.env, CLAUDE_CONFIG_DIR: dir },
+  });
+  const edit = (file_path) => run("Edit", { file_path, old_string: "a", new_string: "b" });
+  assert.equal(edit("src/a.mjs").status, 2);
+  assert.match(edit("src/a.mjs").stderr, /^Blocked HK16 ponytail/);
+  assert.equal(edit("docs/a.md").status, 0);
+  const patch = run("apply_patch", { patch: "*** Begin Patch\n*** Update File: src/a.mjs\n*** End Patch" }, ["--provider", "codex"]);
+  assert.equal(JSON.parse(patch.stdout).decision, "block");
+  writeFileSync(transcript, `${JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", name: "Read", input: { file_path: join(dir, "ponytail", "SKILL.md") } }] } })}\n`, { flag: "a" });
+  assert.equal(edit("src/a.mjs").status, 0);
+  // Codex sends spawn_agent to the guard.
+  if (!WIRED) return;
+  const codex = JSON.parse(readFileSync(".codex/hooks.json", "utf8")).hooks.PreToolUse[0].matcher;
+  assert.match("spawn_agent", new RegExp(`^(${codex})$`));
+});

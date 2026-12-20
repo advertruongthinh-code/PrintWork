@@ -576,6 +576,16 @@ try {
     & $pwshExe -NoProfile -File (Join-Path $PSScriptRoot 'test-pyramid-of-trust.ps1')
     if ($LASTEXITCODE -ne 0) { throw 'Hook pyramid-of-trust self-test failed' }
 
+    # The Node pre-tool guard shared with TruongThinh-Website and PrintWork's rules on it (card #178).
+    if (-not (Get-Command node -ErrorAction SilentlyContinue)) { throw 'Node.js is required for the pre-tool guard tests (node not found)' }
+    Push-Location $root
+    try {
+      & node --test 'tests/tooling/pre-tool-guard.test.mjs' 'tests/tooling/pw-guard.test.mjs'
+      if ($LASTEXITCODE -ne 0) { throw 'Node pre-tool guard tests failed' }
+    } finally { Pop-Location }
+    & $pwshExe -NoProfile -File (Join-Path $PSScriptRoot 'test-guard-parity.ps1')
+    if ($LASTEXITCODE -ne 0) { throw 'PowerShell and Node pre-tool guard parity test failed' }
+
     # Every UI gate trusts the hidden-desktop runner to pass exit codes and timeouts through.
     if (($env:OS -eq 'Windows_NT') -and ($env:GITHUB_ACTIONS -ne 'true')) {
       . (Join-Path $PSScriptRoot 'hidden-desktop.ps1')

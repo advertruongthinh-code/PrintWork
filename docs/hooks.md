@@ -138,6 +138,29 @@ Hook kiểm lệnh `gh issue create` và `gh issue new` đi qua công cụ shell
 
 Các sự kiện khác của hook này chỉ ghi nhận phiên. Không còn hook Stop chặn câu trả lời (ADR #162): không emoji, không đổ log quá 45 dòng và báo lỗi QA kèm số issue là rule văn bản trong `AGENTS.md`; bằng chứng UI smoke (ảnh PNG) nằm trong thân PR.
 
+## Guard Node dùng chung với TruongThinh-Website (`scripts/tooling/pre-tool-guard.mjs`, card #178)
+
+Đợt 1: guard Node đã có trong repo và có test (`tests/tooling/*.test.mjs`, chạy trong `verify.ps1`), nhưng **chưa được nối**. Hook đang chạy vẫn là `pre-tool-guard.ps1` ở trên. Đợt 2 đổi wiring, xóa guard ps1 và viết lại trang này theo mã `HKn`.
+
+Lõi guard chép từ TruongThinh-Website. Phần riêng của PrintWork nằm ở `scripts/tooling/guard-config.json`; thiếu tệp hoặc thiếu khóa thì guard chạy đúng như ở TTw. Các khóa:
+
+- `messages`: chữ riêng cho lời chặn, chỉ nhận khi giữ nguyên mã và chủ đề, ví dụ HK3 nói `pr-auto-merge.yml` thay cho merge-gate. HK21 và HK23 không đổi được chữ.
+- `modules`: `HK20: false` tắt chặn `git worktree add` (PrintWork không có lệnh tạo worktree riêng); `pwRules: true` nạp `scripts/tooling/hooks/pw-rules.mjs`.
+- `heavy`: danh sách tệp mức Nặng cho HK23, giống `Get-PrintWorkChangeTier`, cộng thêm chính các tệp của guard.
+- `handoffGate`: module tìm checkpoint `handoff.ps1` của nhánh (`scripts/tooling/hooks/handoff-gate.mjs`).
+- `handoffSave`: lệnh guard khuyên chạy khi thiếu checkpoint.
+
+| Đoạn chặn | Chặn gì | Làm đúng |
+| --- | --- | --- |
+| `Blocked HK3 hold: only the owner adds the hold label` | Gắn nhãn `hold` bằng `gh pr/issue edit --add-label`, `gh pr/issue create --label`/`-l`, hoặc `gh api .../issues/<n>/labels` | Hỏi owner; chạy sau khi tin mới nhất của owner có dòng riêng `duyệt gắn hold`. Mỗi tin cho một lệnh, và lời duyệt chỉ bị dùng khi lệnh đi qua |
+| `Blocked HK23 handoff: save a handoff note before the first edit of a heavy-tier file` | Sửa tệp mức Nặng khi nhánh chưa có checkpoint `handoff.ps1` (tìm ở `.dev/handoff` của checkout chính) | `handoff.ps1 Save` cho nhánh đó, rồi sửa lại |
+| `Blocked PW1 commit: git add and git commit run as two commands` | `git add` và `git commit` trong cùng một dòng lệnh | Chạy hai lệnh riêng |
+| `Blocked PW1 commit: tooling files and product files` | Một commit có cả tệp tooling (`.agents/`, `.codex/`, `.claude/`, `scripts/tooling/`) lẫn tệp sản phẩm (`client/`, `server/`, `crates/`). Merge commit được miễn | Tách hai commit |
+| `Blocked PW2 root: SSH as root, sudo and system package changes` | SSH `root@`, `-l root`, `-o User=root`, alias `*-root`; `sudo`; cài, gỡ, nâng cấp gói bằng `synopkg`, `apt`, `winget`, `choco` | Nêu lệnh trong chat; chạy sau khi owner gõ dòng riêng `duyệt SSH root` (còn hiệu lực tới khi owner gõ `dừng SSH root`) |
+| `Blocked PW3 watch: polling GitHub watchers are not used` | `gh run watch`, `gh pr checks --watch`/`-w` | Chạy `gh event listen ... --timeout 30m` một lần, rồi đọc `gh pr checks` hoặc `gh run view` một lần |
+| `Blocked PW4 issue: gh issue create needs a body written beforehand` | Thân issue thiếu đúng một mục `Tiến độ` có checkbox, có mục việc kỹ thuật riêng, hoặc tệp body được viết trong cùng dòng lệnh | Viết tệp body ở lệnh riêng theo `.github/ISSUE_TEMPLATE/` |
+| `Blocked PW5 serena: replace_in_files edits one named file` | Serena `replace_in_files` không có `relative_path` hoặc trỏ vào thư mục | Ghi một tệp cụ thể, hoặc đặt `dry_run` |
+
 ## pre-push (`.githooks/pre-push`)
 
 Dùng lại `.dev/runs/latest/verify-stamp.json` nếu còn mới (`-ReuseFreshStamp`); nếu thiếu hoặc cũ thì chạy `verify.ps1 -Scope Repo` trước mỗi lần push.
