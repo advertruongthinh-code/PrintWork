@@ -73,6 +73,7 @@ $localOnly = '[self-hosted, printwork-light]'
 $expected = @(
   @{ File = '.github/workflows/issue-check.yml'; Job = 'check-issue-structure'; RunsOn = $lightHosted },
   @{ File = '.github/workflows/pr-auto-merge.yml'; Job = 'sync-auto-merge'; RunsOn = $lightHosted },
+  @{ File = '.github/workflows/pr-auto-merge.yml'; Job = 'card-merge'; RunsOn = $lightHosted },
   @{ File = '.github/workflows/ci.yml'; Job = 'ci-gate'; RunsOn = $lightHosted },
   # Fork PRs never reach the local machines, even in local mode.
   @{ File = '.github/workflows/ci.yml'; Job = 'repo-and-security'; RunsOn = "`${{ vars.RUNNER_MODE == 'local' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('[`"self-hosted`", `"windows`", `"fast`"]') || 'ubuntu-latest' }}" },

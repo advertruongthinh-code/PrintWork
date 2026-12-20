@@ -593,6 +593,11 @@ try {
     & $pwshExe -NoProfile -File (Join-Path $PSScriptRoot 'test-pr-auto-merge.ps1')
     if ($LASTEXITCODE -ne 0) { throw 'PR hold and CI merge policy tests failed' }
 
+    & $pwshExe -NoProfile -File (Join-Path $PSScriptRoot 'test-pr-body.tests.ps1')
+    if ($LASTEXITCODE -ne 0) { throw 'PR body and card rules self-test failed' }
+    & $pwshExe -NoProfile -File (Join-Path $PSScriptRoot 'card-merge.tests.ps1')
+    if ($LASTEXITCODE -ne 0) { throw 'card-merge self-test failed' }
+
     & $pwshExe -NoProfile -File (Join-Path $PSScriptRoot 'test-runner-fallback.ps1')
     if ($LASTEXITCODE -ne 0) { throw 'Runner fallback policy tests failed' }
 

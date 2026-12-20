@@ -36,6 +36,35 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Tick the card items a merged PR's Done: lines name and close the card when none is left (card-merge.ps1). A merge by
+  # this workflow raises no push event, so its merged output starts this job; a merge by hand arrives as a push to main.
+  # card-merge.ps1 also takes every PR merged in the last days, so a push run GitHub replaced in the queue is caught up by
+  # the next run that merges.
+  # Runs main's own code only and never fails the merge: a card problem is a warning.
+  card-merge:
+    needs: sync-auto-merge
+    if: ${{ !cancelled() && (needs.sync-auto-merge.outputs.merged != '' || github.event_name == 'push') }}
+    runs-on: ${{ vars.RUNNER_MODE == 'local' && fromJSON('["self-hosted", "printwork-light"]') || 'ubuntu-latest' }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: read
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Tick and close cards of merged PRs
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          MERGED: ${{ needs.sync-auto-merge.outputs.merged }}
+        run: pwsh -NoProfile -File scripts/tooling/card-merge.ps1
+
   sync-auto-merge:
     if: >
       (github.event_name == 'pull_request' &&
@@ -49,8 +78,11 @@ jobs:
       github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     runs-on: ${{ vars.RUNNER_MODE == 'local' && fromJSON('["self-hosted", "printwork-light"]') || 'ubuntu-latest' }}
     timeout-minutes: 15
+    outputs:
+      merged: ${{ steps.reconcile.outputs.merged }}
     steps:
       - name: Reconcile live labels, branch sync and the latest successful CI attempt
+        id: reconcile
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -223,6 +255,8 @@ jobs:
           # One merge per run: main moved, so every other PR is now behind. Merges made with GITHUB_TOKEN raise no
           # push event, so look at them again here, without merging.
           if ($mergedNumber) {
+            # The card-merge job ticks this PR's card (a merge with GITHUB_TOKEN raises no push event).
+            if ($env:GITHUB_OUTPUT) { Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value "merged=$mergedNumber" }
             $ready = @()
             $pending = $false
             foreach ($number in ($numbers | Where-Object { $_ -ne $mergedNumber })) {
