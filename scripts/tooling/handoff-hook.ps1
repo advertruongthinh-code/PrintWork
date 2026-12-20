@@ -263,7 +263,7 @@ if ($Event -eq 'SessionStart') {
     $prevTag = if ($null -ne $prevSess) { " (prev: $($prevSess['agent']), $($prevSess['last_event']))" } else { '' }
     Write-HookResult "PrintWork agent ID: $agent. Uncommitted/active work detected$prevTag. Run 'pwsh -File scripts/tooling/handoff.ps1 Digest -ExcludeAgent $agent', check 'gh issue list --label status:doing', and survey changed files with Graphify+Serena before continuing.`n$overview"
   } else {
-    Write-HookResult "PrintWork agent ID: $agent. Read AGENTS.md. Defaults: ponytail ultra for code, i-have-adhd for owner replies, Graphify+Serena before reading/editing Rust/C#, subagent routing (flash/flash_lite for light lookups; pro/inherit for review/security/architecture).`n$overview"
+    Write-HookResult "PrintWork agent ID: $agent. Read AGENTS.md. Defaults: ponytail ultra for code, i-have-adhd for owner replies, Graphify+Serena before reading/editing Rust/C#, subagent routing per AGENTS.md work_profiles.`n$overview"
   }
   return
 }
