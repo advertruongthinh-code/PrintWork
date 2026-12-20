@@ -1,3 +1,9 @@
+---
+source:
+  - client/src/PrintWork.Desktop/**
+  - client/src/PrintWork.Core/Services/DeliveryCalendarProjector.cs
+  - client/src/PrintWork.Core/Services/WorkshopKanbanProjector.cs
+---
 # Đại tu UI/UX PrintWork Client và Hệ thống thiết kế Claude Code 1:1 (Giai đoạn 1)
 
 * **Author:** advertruongthinh-code

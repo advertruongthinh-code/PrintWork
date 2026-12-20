@@ -1,0 +1,182 @@
+{
+  "ui_baselines": [
+    {
+      "id": "desktop-light-brushes-frozen",
+      "file": "client/src/PrintWork.Desktop/Themes/Light.xaml",
+      "kind": "frozen_brushes",
+      "description": "Light.xaml must define frozen SolidColorBrush resources",
+      "spec_ref": "docs/designs/printwork-v1x-client-ui-overhaul.md"
+    },
+    {
+      "id": "desktop-light-tokens",
+      "file": "client/src/PrintWork.Desktop/Themes/Light.xaml",
+      "kind": "contains_all_literals",
+      "literals": [
+        "#F9F9F9",
+        "#FFFFFF",
+        "#1B365D",
+        "#C24E0E",
+        "#257DE0"
+      ],
+      "description": "Light.xaml must retain approved Claude Code + brand color tokens",
+      "spec_ref": "docs/designs/printwork-v1x-client-ui-overhaul.md"
+    },
+    {
+      "id": "desktop-dark-brushes-frozen",
+      "file": "client/src/PrintWork.Desktop/Themes/Dark.xaml",
+      "kind": "frozen_brushes",
+      "description": "Dark.xaml must define frozen SolidColorBrush resources",
+      "spec_ref": "docs/designs/printwork-v1x-client-ui-overhaul.md"
+    },
+    {
+      "id": "desktop-dark-tokens",
+      "file": "client/src/PrintWork.Desktop/Themes/Dark.xaml",
+      "kind": "contains_all_literals",
+      "literals": [
+        "#0B0B0B",
+        "#141414",
+        "#2D5A9E",
+        "#F0803C",
+        "#257DE0"
+      ],
+      "description": "Dark.xaml must retain approved dark theme + brand color tokens",
+      "spec_ref": "docs/designs/printwork-v1x-client-ui-overhaul.md"
+    },
+    {
+      "id": "desktop-base-styles-primary-button-navy",
+      "file": "client/src/PrintWork.Desktop/Themes/BaseStyles.xaml",
+      "kind": "contains",
+      "pattern": "BrandNavyBrush",
+      "description": "BaseStyles.xaml PrimaryButton must use BrandNavyBrush",
+      "spec_ref": "docs/designs/printwork-v1x-client-ui-overhaul.md"
+    },
+    {
+      "id": "desktop-base-styles-primary-button-ink",
+      "file": "client/src/PrintWork.Desktop/Themes/BaseStyles.xaml",
+      "kind": "contains",
+      "pattern": "BrandNavyInkBrush",
+      "description": "BaseStyles.xaml PrimaryButton must use BrandNavyInkBrush",
+      "spec_ref": "docs/designs/printwork-v1x-client-ui-overhaul.md"
+    },
+    {
+      "id": "desktop-base-styles-splitter-delay",
+      "file": "client/src/PrintWork.Desktop/Themes/BaseStyles.xaml",
+      "kind": "contains",
+      "pattern": "BeginTime=\"0:0:0\\.1\"",
+      "description": "BaseStyles.xaml GridSplitter must use 100ms hover delay",
+      "spec_ref": "docs/designs/printwork-v1x-wave6-connectivity-ui.md"
+    },
+    {
+      "id": "desktop-base-styles-splitter-brush",
+      "file": "client/src/PrintWork.Desktop/Themes/BaseStyles.xaml",
+      "kind": "contains",
+      "pattern": "SplitterActiveBrush",
+      "description": "BaseStyles.xaml GridSplitter must define SplitterActiveBrush",
+      "spec_ref": "docs/designs/printwork-v1x-wave6-connectivity-ui.md"
+    },
+    {
+      "id": "desktop-base-styles-splitter-blue",
+      "file": "client/src/PrintWork.Desktop/Themes/BaseStyles.xaml",
+      "kind": "contains",
+      "pattern": "#257DE0",
+      "description": "BaseStyles.xaml GridSplitter must use #257DE0",
+      "spec_ref": "docs/designs/printwork-v1x-wave6-connectivity-ui.md"
+    },
+    {
+      "id": "desktop-office-topbar-height",
+      "file": "client/src/PrintWork.Desktop/Views/OfficeShellWindow.xaml",
+      "kind": "contains",
+      "pattern": "Height=\"45\"",
+      "description": "OfficeShellWindow.xaml TopBar must be 45px",
+      "spec_ref": "docs/designs/printwork-v1x-client-ui-overhaul.md"
+    },
+    {
+      "id": "desktop-office-wordmark-primary",
+      "file": "client/src/PrintWork.Desktop/Views/OfficeShellWindow.xaml",
+      "kind": "contains",
+      "pattern": "WordmarkPrimaryBrush",
+      "description": "OfficeShellWindow.xaml missing WordmarkPrimaryBrush",
+      "spec_ref": "docs/designs/printwork-v1x-client-ui-overhaul.md"
+    },
+    {
+      "id": "desktop-office-wordmark-accent",
+      "file": "client/src/PrintWork.Desktop/Views/OfficeShellWindow.xaml",
+      "kind": "contains",
+      "pattern": "WordmarkAccentBrush",
+      "description": "OfficeShellWindow.xaml missing WordmarkAccentBrush",
+      "spec_ref": "docs/designs/printwork-v1x-client-ui-overhaul.md"
+    },
+    {
+      "id": "desktop-office-no-ide-activity-bar",
+      "file": "client/src/PrintWork.Desktop/Views/OfficeShellWindow.xaml",
+      "kind": "not_contains",
+      "pattern": "IdeActivityBarTabControl",
+      "description": "OfficeShellWindow.xaml must not reintroduce IdeActivityBarTabControl",
+      "spec_ref": "docs/designs/printwork-v1x-client-ui-overhaul.md"
+    },
+    {
+      "id": "desktop-orders-subbar-host",
+      "file": "client/src/PrintWork.Desktop/Views/Tabs/OrdersWorkspaceView.xaml",
+      "kind": "contains",
+      "pattern": "SubbarHost",
+      "description": "OrdersWorkspaceView.xaml missing SubbarHost",
+      "spec_ref": "docs/designs/printwork-v1x-client-ui-overhaul.md"
+    },
+    {
+      "id": "desktop-orders-subbar-height",
+      "file": "client/src/PrintWork.Desktop/Views/Tabs/OrdersWorkspaceView.xaml",
+      "kind": "contains",
+      "pattern": "Height=\"44\"",
+      "description": "OrdersWorkspaceView.xaml SubbarHost must be 44px",
+      "spec_ref": "docs/designs/printwork-v1x-client-ui-overhaul.md"
+    },
+    {
+      "id": "desktop-orders-no-kpi-cards",
+      "file": "client/src/PrintWork.Desktop/Views/Tabs/OrdersWorkspaceView.xaml",
+      "kind": "not_contains",
+      "pattern": "KpiCardBorder",
+      "description": "OrdersWorkspaceView.xaml must not render KPI cards",
+      "spec_ref": "docs/designs/printwork-v1x-client-ui-overhaul.md"
+    },
+    {
+      "id": "desktop-orders-no-alert-stripe",
+      "file": "client/src/PrintWork.Desktop/Views/Tabs/OrdersWorkspaceView.xaml",
+      "kind": "not_contains",
+      "pattern": "AlertOrderRowStyle",
+      "description": "OrdersWorkspaceView.xaml must not use AlertOrderRowStyle",
+      "spec_ref": "docs/designs/printwork-v1x-client-ui-overhaul.md"
+    },
+    {
+      "id": "desktop-orders-no-quick-add",
+      "file": "client/src/PrintWork.Desktop/Views/Tabs/OrdersWorkspaceView.xaml",
+      "kind": "not_contains",
+      "pattern": "QuickAddRowPresenter",
+      "description": "OrdersWorkspaceView.xaml must not reintroduce QuickAddRowPresenter",
+      "spec_ref": "docs/designs/printwork-v1x-client-ui-overhaul.md"
+    },
+    {
+      "id": "desktop-dropzone-flush-hairline",
+      "file": "client/src/PrintWork.Desktop/Controls/DropzoneExplorerView.xaml",
+      "kind": "not_contains",
+      "pattern": "NotionCardBorder",
+      "description": "DropzoneExplorerView.xaml must use flush hairline splits instead of NotionCardBorder",
+      "spec_ref": "docs/designs/printwork-v1x-client-ui-overhaul.md"
+    },
+    {
+      "id": "deployer-app-light-theme",
+      "file": "client/src/PrintWork.Deployer/App.xaml",
+      "kind": "contains",
+      "pattern": "Themes/Light\\.xaml",
+      "description": "PrintWork.Deployer/App.xaml must load Themes/Light.xaml",
+      "spec_ref": "docs/designs/printwork-v1x-deployer-and-ad-role-mapping.md"
+    },
+    {
+      "id": "deployer-app-deployer-styles",
+      "file": "client/src/PrintWork.Deployer/App.xaml",
+      "kind": "contains",
+      "pattern": "Themes/DeployerStyles\\.xaml",
+      "description": "PrintWork.Deployer/App.xaml must load Themes/DeployerStyles.xaml",
+      "spec_ref": "docs/designs/printwork-v1x-deployer-and-ad-role-mapping.md"
+    }
+  ]
+}
