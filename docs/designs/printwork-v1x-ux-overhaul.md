@@ -1,3 +1,10 @@
+---
+source:
+  - server/src/thumbs.rs
+  - crates/printwork-thumbs/**
+  - client/src/PrintWork.Core/Services/RememberedSessionStore.cs
+  - client/src/PrintWork.Core/Services/Thumbnail*.cs
+---
 # Nâng cấp PrintWork v1.x: Dò máy chủ đa mạng, Kênh đẩy Auto SSE/WS, Xem trước tệp in, Bảng/Dropzone Văn phòng & Thẻ Notion Xưởng
 
 * **Tác giả:** advertruongthinh-code

@@ -226,14 +226,12 @@ jobs:
           }
           Write-Host 'NuGet vulnerability audit passed with 0 vulnerable packages.'
 
-  nightly-garden-audit:
+  nightly-stale-docs:
     if: github.event_name == 'workflow_dispatch' || vars.USE_SELF_HOSTED_NAS == 'true' || vars.USE_SELF_HOSTED_WINDOWS == 'true' || !github.event.repository.private
     runs-on: ${{ vars.USE_SELF_HOSTED_NAS == 'true' && fromJSON('["self-hosted", "linux", "nas-ds918"]') || (vars.USE_SELF_HOSTED_WINDOWS == 'true' && fromJSON('["self-hosted", "windows", "fast"]') || 'ubuntu-latest') }}
     timeout-minutes: 10
     permissions:
       contents: read
-      issues: write
-      pull-requests: read
     steps:
       - name: Checkout repository with full history
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -241,62 +239,16 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Run CI Garden health audit and update consolidated issue
+      # Report only, no gate and no issue: docs whose source changed in 5 or more commits since the doc did.
+      - name: Report docs behind their source code
         shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $prsPath = Join-Path $env:RUNNER_TEMP 'recent-merged-prs.json'
-          $prJson = & gh pr list --repo $env:GH_REPO --state merged --limit 30 --json number,title,mergedAt,labels,body
-          if ($LASTEXITCODE -eq 0 -and $null -ne $prJson) {
-            [System.IO.File]::WriteAllText($prsPath, ($prJson -join "`n"), [System.Text.UTF8Encoding]::new($false))
-          } else {
-            $prsPath = ''
-          }
-
-          $auditJson = Join-Path $env:RUNNER_TEMP 'garden-audit.json'
-          $auditMd = Join-Path $env:RUNNER_TEMP 'garden-audit.md'
-          $auditArgs = @('-NoProfile', '-File', 'scripts/tooling/audit-garden.ps1', '-Root', '.', '-OutputJsonPath', $auditJson, '-OutputMarkdownPath', $auditMd)
-          if (-not [string]::IsNullOrWhiteSpace($prsPath)) {
-            $auditArgs += @('-RecentMergedPrsJsonPath', $prsPath)
-          }
-          & pwsh @auditArgs
-          if ($LASTEXITCODE -ne 0) { throw "audit-garden.ps1 failed ($LASTEXITCODE)" }
-
-          $report = [System.IO.File]::ReadAllText($auditJson) | ConvertFrom-Json
-          $issueTitle = '[CI Garden] Periodic docs & test health report'
-          $existingJson = & gh issue list --repo $env:GH_REPO --state open --limit 100 --json number,title,body
-          if ($LASTEXITCODE -ne 0) { throw 'Failed to list open issues for CI Garden report' }
-          $existing = ($existingJson -join "`n") | ConvertFrom-Json
-          $match = @($existing | Where-Object { $_.title -eq $issueTitle -or ([string]$_.body -like '*<!-- printwork-garden-report -->*') }) | Select-Object -First 1
-
-          if ([int]$report.findings_count -gt 0) {
-            if ($null -ne $match) {
-              & gh issue edit $match.number --repo $env:GH_REPO --body-file $auditMd
-              if ($LASTEXITCODE -ne 0) { throw "Failed to update CI Garden issue #$($match.number)" }
-              Write-Host "Updated CI Garden issue #$($match.number) with $($report.findings_count) finding(s)."
-            } else {
-              & gh label create 'type:chore' --repo $env:GH_REPO --color 'ededed' --description 'Tooling, CI and repository maintenance' --force | Out-Null
-              & gh label create 'stage:drift-check' --repo $env:GH_REPO --color 'FEF2C0' --description 'Stage 3: drift verification' --force | Out-Null
-              & gh issue create --repo $env:GH_REPO --title $issueTitle --label 'type:chore' --label 'stage:drift-check' --body-file $auditMd
-              if ($LASTEXITCODE -ne 0) { throw 'Failed to create CI Garden report issue' }
-              Write-Host "Created CI Garden report issue with $($report.findings_count) finding(s)."
-            }
-          } elseif ($null -ne $match) {
-            & gh issue close $match.number --repo $env:GH_REPO --comment 'CI Garden audit passed with 0 actionable findings. Closing automatically.'
-            if ($LASTEXITCODE -ne 0) { throw "Failed to close clean CI Garden issue #$($match.number)" }
-            Write-Host "Closed CI Garden issue #$($match.number) (garden clean)."
-          } else {
-            Write-Host 'CI Garden audit is clean (0 findings); no issue opened.'
-          }
+        run: pwsh -NoProfile -File scripts/tooling/test-spec-sync.ps1 -StaleReport -Min 5 >> $env:GITHUB_STEP_SUMMARY
 
   notify-nightly-failure:
     # A timed-out or cancelled job is as unverified as a failed one, so it opens the same issue. Read the job results:
     # cancelled() reports a cancelled workflow, not a job stopped by its timeout.
     if: always() && github.event_name == 'schedule' && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))
-    needs: [nightly-server-linux, nightly-client-nuget-audit, nightly-garden-audit]
+    needs: [nightly-server-linux, nightly-client-nuget-audit, nightly-stale-docs]
     runs-on: [self-hosted, printwork-light]
     timeout-minutes: 10
     permissions:
@@ -311,7 +263,7 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           RES_NAS: ${{ needs.nightly-server-linux.result }}
           RES_NUGET: ${{ needs.nightly-client-nuget-audit.result }}
-          RES_GARDEN: ${{ needs.nightly-garden-audit.result }}
+          RES_DOCS: ${{ needs.nightly-stale-docs.result }}
         run: |
           $ErrorActionPreference = 'Stop'
           $issueTitle = '[Nightly CI] Scheduled NAS/audit verification failed'
@@ -319,7 +271,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Failed to search existing nightly issues' }
 
           $match = @($existing | Where-Object { $_.title -eq $issueTitle }) | Select-Object -First 1
-          $summaryLine = "- Run: $($env:RUN_URL)`n- nightly-server-linux: $($env:RES_NAS)`n- nightly-client-nuget-audit: $($env:RES_NUGET)`n- nightly-garden-audit: $($env:RES_GARDEN)"
+          $summaryLine = "- Run: $($env:RUN_URL)`n- nightly-server-linux: $($env:RES_NAS)`n- nightly-client-nuget-audit: $($env:RES_NUGET)`n- nightly-stale-docs: $($env:RES_DOCS)"
 
           if ($null -ne $match) {
             & gh issue comment $match.number --repo $env:GH_REPO --body "Nightly run failed again:`n$summaryLine"

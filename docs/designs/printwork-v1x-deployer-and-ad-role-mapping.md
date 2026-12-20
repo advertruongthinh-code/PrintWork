@@ -1,3 +1,14 @@
+---
+source:
+  - server/src/auth.rs
+  - server/src/role_mapping.rs
+  - server/src/krb5_shim.c
+  - server/src/db/sessions.rs
+  - client/src/PrintWork.Deployer/**
+  - client/src/PrintWork.Deployer.Core/**
+  - client/src/PrintWork.Deployer.Remote/**
+  - scripts/release/**
+---
 # PrintWork.Deployer: triển khai NAS và ánh xạ vai trò AD theo SID
 
 *   **Tác giả:** advertruongthinh-code

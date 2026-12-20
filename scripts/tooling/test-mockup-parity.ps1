@@ -7,7 +7,7 @@ $ErrorActionPreference = 'Stop'
 $Root = (Resolve-Path -LiteralPath $Root).Path
 
 if ([string]::IsNullOrWhiteSpace($ManifestPath)) {
-  $ManifestPath = Join-Path $Root 'scripts/tooling/garden-manifest.json'
+  $ManifestPath = Join-Path $Root 'scripts/tooling/ui-baselines.json'
 }
 if (-not (Test-Path -LiteralPath $ManifestPath -PathType Leaf)) {
   throw "Mockup parity check failed: missing manifest '$ManifestPath'."
@@ -34,7 +34,7 @@ function Read-RepoText([string]$RelPath) {
 }
 
 function Format-Violation([object]$Rule, [string]$Detail) {
-  $hint = "If this UI change was intentionally approved by the owner, update baseline '$($Rule.id)' in scripts/tooling/garden-manifest.json AND its spec '$($Rule.spec_ref)' in the same PR."
+  $hint = "If this UI change was intentionally approved by the owner, update baseline '$($Rule.id)' in scripts/tooling/ui-baselines.json AND its spec '$($Rule.spec_ref)' in the same PR."
   return "Mockup parity violation [$($Rule.id)]: $Detail. $hint"
 }
 
@@ -50,7 +50,14 @@ function Assert-AllBrushesFrozen([object]$Rule, [string]$Text) {
   }
 }
 
+$seenIds = New-Object System.Collections.Generic.HashSet[string]([StringComparer]::OrdinalIgnoreCase)
 foreach ($rule in $baselines) {
+  if ([string]::IsNullOrWhiteSpace([string]$rule.id) -or -not $seenIds.Add([string]$rule.id)) {
+    throw "Mockup parity check failed: missing or duplicate ui_baseline id '$($rule.id)'."
+  }
+  if (-not (Test-Path -LiteralPath (Join-Path $Root ([string]$rule.spec_ref)) -PathType Leaf)) {
+    throw "Mockup parity check failed: ui_baseline '$($rule.id)' references missing spec_ref '$($rule.spec_ref)'."
+  }
   $text = Read-RepoText ([string]$rule.file)
   switch ([string]$rule.kind) {
     'frozen_brushes' {
@@ -82,5 +89,5 @@ foreach ($rule in $baselines) {
   }
 }
 
-Write-Output "PASS test-mockup-parity ($($baselines.Count) manifest baselines)"
+Write-Output "PASS test-mockup-parity ($($baselines.Count) baselines)"
 exit 0

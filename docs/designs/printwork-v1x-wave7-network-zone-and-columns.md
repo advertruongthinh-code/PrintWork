@@ -1,3 +1,7 @@
+---
+source:
+  - server/src/config.rs
+---
 # PrintWork Wave 7 — Phân vùng mạng, nguồn thao tác và tùy chọn cột
 
 - **Tác giả** `advertruongthinh-code`
