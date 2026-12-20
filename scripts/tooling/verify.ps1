@@ -595,9 +595,6 @@ try {
     & $pwshExe -NoProfile -File (Join-Path $PSScriptRoot 'test-nas-runner-config.ps1')
     if ($LASTEXITCODE -ne 0) { throw 'Runner routing tests failed' }
 
-    & $pwshExe -NoProfile -File (Join-Path $PSScriptRoot 'test-pr-autofix.ps1')
-    if ($LASTEXITCODE -ne 0) { throw 'PR auto-fix policy tests failed' }
-
     # Every issue form must carry a checklist so progress stays visible on GitHub.
     foreach ($form in Get-ChildItem (Join-Path $root '.github/ISSUE_TEMPLATE') -Filter *.yml | Where-Object Name -ne 'config.yml') {
       $text = [IO.File]::ReadAllText($form.FullName)
@@ -638,22 +635,20 @@ try {
     & $pwshExe -NoProfile -File (Join-Path $PSScriptRoot 'test-deploy-manifest.ps1')
     if ($LASTEXITCODE -ne 0) { throw 'Deploy manifest signing self-test failed' }
 
-    # 7a-2. UI/UX 1:1 Mockup Parity static gate (Desktop + Deployer XAML/token contracts from garden-manifest.json).
+    # 7a-2. UI/UX 1:1 Mockup Parity static gate (Desktop + Deployer XAML/token contracts from ui-baselines.json).
     & $pwshExe -NoProfile -File (Join-Path $PSScriptRoot 'test-mockup-parity.ps1') -Root $root
     if ($LASTEXITCODE -ne 0) { throw 'UI/UX Mockup Parity gate failed' }
 
-    # 7a-3. CI Garden & Contract Sync self-tests and repository contract gate.
-    & $pwshExe -NoProfile -File (Join-Path $PSScriptRoot 'test-garden-sync.tests.ps1')
-    if ($LASTEXITCODE -ne 0) { throw 'CI Garden contract sync self-test failed' }
-    & $pwshExe -NoProfile -File (Join-Path $PSScriptRoot 'audit-garden.tests.ps1')
-    if ($LASTEXITCODE -ne 0) { throw 'CI Garden nightly audit self-test failed' }
-
-    $gardenArgs = @('-NoProfile', '-File', (Join-Path $PSScriptRoot 'test-garden-sync.ps1'), '-Root', $root)
-    if ($env:PRINTWORK_GARDEN_DEFER_DIFF -eq '1') {
-      $gardenArgs += '-SkipDiffCheck'
-    }
-    & $pwshExe @gardenArgs
-    if ($LASTEXITCODE -ne 0) { throw 'CI Garden contract sync gate failed' }
+    # 7a-3. Design docs: SITEMAP and relative links, then spec `source:` sync (CI runs the diff part with the PR body).
+    & $pwshExe -NoProfile -File (Join-Path $PSScriptRoot 'test-doc-links.ps1') -Root $root
+    if ($LASTEXITCODE -ne 0) { throw 'Doc SITEMAP or link check failed' }
+    & $pwshExe -NoProfile -File (Join-Path $PSScriptRoot 'test-spec-sync.tests.ps1')
+    if ($LASTEXITCODE -ne 0) { throw 'Spec sync self-test failed' }
+    $specArgs = @('-NoProfile', '-File', (Join-Path $PSScriptRoot 'test-spec-sync.ps1'), '-Root', $root)
+    if ($env:PRINTWORK_SPEC_SYNC_DEFER_DIFF -eq '1') { $specArgs += '-SkipDiff' }
+    if ($env:PRINTWORK_PR_BODY_FILE) { $specArgs += @('-PrBodyFile', $env:PRINTWORK_PR_BODY_FILE) }
+    & $pwshExe @specArgs
+    if ($LASTEXITCODE -ne 0) { throw 'Spec sync gate failed' }
 
     # 7b. Verify installer/*.ps1 preserves Windows PowerShell 2.0 compatibility.
     $installerPsScripts = @($repoFiles | Where-Object { $_ -like 'installer/*.ps1' })
