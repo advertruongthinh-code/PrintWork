@@ -1,3 +1,10 @@
+---
+source:
+  - server/src/reports.rs
+  - server/src/db/orders.rs
+  - server/src/db/catalogs.rs
+  - server/src/db/reports.rs
+---
 # Danh mục, thời điểm hoàn thành và thống kê lệnh sản xuất
 
 Chủ dự án duyệt ngày 2026-12-05. Phụ lục này cập nhật phần S7–S8 của [đại tu giao diện](printwork-v1x-client-ui-overhaul.md) và quy tắc giữ thời điểm hoàn thành của [thiết kế v1](printwork-v1-rebuild.md). Phạm vi theo dõi tại Plan #28: #35, #43, #44, #42 và #36.

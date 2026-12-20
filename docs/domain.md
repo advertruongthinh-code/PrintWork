@@ -1,3 +1,10 @@
+---
+source:
+  - server/src/domain.rs
+  - server/src/routes/**
+  - server/migrations/**
+  - client/src/PrintWork.Core/Contracts/**
+---
 # Domain PrintWork
 
 PrintWork là hệ thống quản lý lệnh sản xuất cho hoạt động in (tiếp nhận tệp từ Dropzone, điều phối máy in/vật liệu/gia công, đồng bộ tệp hai NAS, cập nhật tiến độ xưởng thời gian thực, chốt báo cáo tháng và thống kê sản lượng). Domain chốt ngày 2026-10-28, cập nhật ngày 2026-10-29 sau phiên brainstorm: mỗi lệnh một file, kích thước nhập tay, ba trạng thái, xóa trực tiếp, báo cáo tháng có mốc chốt.

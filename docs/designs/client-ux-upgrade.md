@@ -1,3 +1,9 @@
+---
+source:
+  - client/src/PrintWork.Core/Filtering/**
+  - client/src/PrintWork.Core/Services/Client*Exporter.cs
+  - client/src/PrintWork.Core/ViewModels/CrossStatsViewModel.cs
+---
 # Nâng cấp PrintWork Client: Lọc kiểu Access, Quản trị danh mục, Dòng New Record và Sắp xếp cột
 
 * **Tác giả:** advertruongthinh-code
