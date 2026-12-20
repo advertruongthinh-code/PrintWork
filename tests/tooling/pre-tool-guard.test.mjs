@@ -393,11 +393,11 @@ test("Antigravity call_mcp_tool is unwrapped before the MCP and path rules", () 
 test("Antigravity: the hook command starts from .agents/ and the file tools are guarded", { skip: UNWIRED }, async () => {
   const { readFileSync } = await import("node:fs");
   const [entry] = JSON.parse(readFileSync(".agents/hooks.json", "utf8"))["printwork-safety-guard"].PreToolUse;
-  const script = entry.hooks[0].command.replace(/^node /, "");
+  const [script, ...flags] = entry.hooks[0].command.replace(/^node /, "").split(" ");
   for (const name of ["run_command", "read_file", "write_file", "edit_file"]) {
     assert.match(name, new RegExp(`^(${entry.matcher})$`));
   }
-  const run = (name, args) => spawnSync(process.execPath, [script], { cwd: ".agents", input: JSON.stringify({ toolCall: { name, args } }), encoding: "utf8" });
+  const run = (name, args) => spawnSync(process.execPath, [script, ...flags], { cwd: ".agents", input: JSON.stringify({ toolCall: { name, args } }), encoding: "utf8" });
   for (const name of ["read_file", "write_file", "edit_file"]) {
     const result = run(name, { Path: "C:\\repo\\.env" });
     assert.equal(result.status, 0, result.stderr);
@@ -683,4 +683,39 @@ test("[chung] owner lines are read from Codex rollouts (event_msg user_message),
   assert.match(await run(file("agent.jsonl", [{ type: "response_item", payload: { type: "message", role: "assistant", content: "duyệt gọi CLI" } }])), /Blocked HK22/);
   const antigravity = file("ag.jsonl", [{ source: "USER_EXPLICIT", content: "<USER_REQUEST>\nduyệt gọi CLI\n</USER_REQUEST>" }]);
   assert.match(await run(antigravity), /Blocked HK22/, "known limit: Antigravity blocks rather than allows");
+});
+// Card #184: a shell command cannot quietly turn the guard off by writing or deleting its files.
+test("HK1 guard: shell writes to the guard, its config, hook wiring and .githooks are blocked; reads and git restores are not", () => {
+  for (const c of ["rm scripts/tooling/guard-config.json", "echo {} > scripts/tooling/guard-config.json", "sed -i s/true/false/ scripts/tooling/guard-config.json",
+    "Remove-Item scripts\\tooling\\hooks\\pw-rules.mjs", "rm .githooks/pre-push", "cp x.json .claude/settings.json", "mv a .codex/hooks.json",
+    "Set-Content .agents/hooks.json '{}'", "rm -f E:/repo/scripts/tooling/pre-tool-guard.mjs"]) {
+    assert.match(bash(c) ?? "", /^Blocked HK1 guard: a shell command writes or deletes/, c);
+  }
+  for (const c of ["cat scripts/tooling/guard-config.json", "git checkout -- .claude/settings.json", "cp .githooks/pre-push /tmp/x", "git diff .codex/hooks.json"]) {
+    assert.equal(bash(c), null, c);
+  }
+  // The Write and Edit tools still reach them (HK23 decides).
+  assert.doesNotMatch(verdict({ tool_name: "Edit", tool_input: { file_path: "scripts/tooling/guard-config.json" } }) ?? "", /HK1 guard/);
+});
+
+test("HK1 guard: with --require-config a missing guard-config.json blocks; a broken one lets only its own repair through", () => {
+  const dir = mkdtempSync(join(tmpdir(), "pw-guard-cfg-"));
+  try {
+    const guard = join(dir, "pre-tool-guard.mjs");
+    writeFileSync(guard, readFileSync("scripts/tooling/pre-tool-guard.mjs"));
+    const run = (input, flags = ["--require-config"]) => spawnSync(process.execPath, [guard, ...flags], { input: JSON.stringify(input), encoding: "utf8" });
+    const ls = { tool_name: "Bash", tool_input: { command: "ls" } };
+    assert.equal(run(ls, []).status, 0, "no flag: a missing config keeps the shared behaviour");
+    const missing = run(ls);
+    assert.equal(missing.status, 2);
+    assert.match(missing.stderr, /^Blocked HK1 guard: scripts\/tooling\/guard-config\.json does not parse or is missing/);
+    assert.equal(run({ tool_name: "Write", tool_input: { file_path: join(dir, "guard-config.json"), content: "{}" } }).status, 0);
+    writeFileSync(join(dir, "guard-config.json"), "not json");
+    assert.equal(run(ls, []).status, 2, "a broken config blocks with or without the flag");
+    const patch = (file) => ({ tool_name: "apply_patch", tool_input: { input: `*** Begin Patch\n*** Update File: ${file}\n@@\n-x\n+y\n*** End Patch` } });
+    assert.equal(run(patch("scripts/tooling/guard-config.json")).status, 0);
+    assert.equal(run(patch("src/a.js")).status, 2);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

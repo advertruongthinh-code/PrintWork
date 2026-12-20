@@ -39,7 +39,8 @@ Tầng: hook agent. Đọc tên tệp trong lệnh và đường dẫn của too
 | `Blocked HK1 secret: a search over a home, credential or root folder can print secret files` | Grep, Glob ở thư mục home, thư mục đăng nhập, gốc ổ | Tìm trong thư mục project |
 | `Blocked HK1 token: the command prints the GitHub token or a stored credential` | `gh auth token`, `gh auth status -t`/`--show-token`, `git credential fill`/`get`, `printenv GH_TOKEN`, `$GH_TOKEN` | `gh auth status` không cờ |
 | `Blocked HK1 guard: the command or path is longer than the guard checks in time` | Lệnh và đường dẫn quá 65.536 ký tự, hoặc tham số lồng quá 50 tầng | Ghi nội dung dài ra tệp, truyền đường dẫn |
-| `Blocked HK1 guard: scripts/tooling/guard-config.json does not parse` | `guard-config.json` có mà không phải object JSON: mọi tool bị chặn, trừ lần sửa chính tệp đó | Sửa tệp thành object JSON |
+| `Blocked HK1 guard: scripts/tooling/guard-config.json does not parse or is missing` | `guard-config.json` không phải object JSON, hoặc vắng khi tệp nối hook truyền `--require-config` (cả 3 tệp nối của PrintWork đều truyền): mọi tool bị chặn, trừ lần sửa chính tệp đó bằng tool ghi hoặc `apply_patch` | Sửa tệp thành object JSON |
+| `Blocked HK1 guard: a shell command writes or deletes the guard, its config, hook wiring or .githooks` | Lệnh shell (`rm`, `cp`/`mv` vào, `sed -i`, chuyển hướng `>`, `Set-Content`, `Remove-Item`...) ghi hoặc xóa `scripts/tooling/pre-tool-guard.mjs`, `guard-config.json`, `scripts/tooling/hooks/`, `.githooks/`, `.claude/settings.json`, `.codex/hooks.json`, `.agents/hooks.json` | Sửa bằng tool Write/Edit (qua HK23); khôi phục bằng `git checkout -- <tệp>` vẫn được |
 
 Guard là lớp phụ, không phải sandbox: chuyển hướng shell (`<.env`), glob (`.en?`), chuỗi ghép, code trong `node -e`/`python -c` không bị thấy.
 
@@ -166,7 +167,7 @@ Tầng: hook agent.
 | Hook | Lỗi thì |
 | --- | --- |
 | Guard (HK1-HK3, HK21, HK22) | Lỗi bên trong guard: cho qua kèm nhắc `Reminder hook error: a session hook failed and let the call through` (mã HK1), ghi `.tmp/hooks/hook-errors.log`. Payload không đọc được: cho qua. Quá 15 giây hoặc `node` không chạy: host cho tool chạy |
-| `guard-config.json` | Hỏng: chặn mọi tool trừ lần sửa chính tệp đó. Vắng: guard chạy như TTw (không PW1-PW5, không luật `hold`, HK20 bật, HK23 cho qua) |
+| `guard-config.json` | Hỏng, hoặc vắng khi nối hook có `--require-config` (PrintWork): chặn mọi tool trừ lần sửa chính tệp đó. Vắng mà không có cờ (TTw): guard chạy như TTw |
 | PW1-PW5 | Module lỗi: cho qua kèm cùng lời nhắc với mã `PW`. Git lỗi trong PW1: cho qua |
 | HK3 `hold`, HK3 visibility, HK22, PW2 | Transcript vắng hoặc không đọc được: giữ chặn |
 | HK11 | Chặn |

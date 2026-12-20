@@ -19,7 +19,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 // HK23 advises).
 export const CONFIG = (() => {
   let raw;
-  try { raw = readFileSync(new URL('./guard-config.json', import.meta.url), 'utf8'); } catch { return {}; }
+  // A repository whose hook wiring passes --require-config treats a missing file as broken (PrintWork, card #184).
+  try { raw = readFileSync(new URL('./guard-config.json', import.meta.url), 'utf8'); } catch { return process.argv.includes('--require-config') ? { broken: true } : {}; }
   try {
     const value = JSON.parse(raw);
     if (value && typeof value === 'object' && !Array.isArray(value)) return value;
@@ -342,7 +343,8 @@ export const MESSAGES = {
   resetHard: 'Blocked HK2 git: git reset --hard discards work',
   merge: 'Blocked HK3 merge: only the owner and merge-gate merge PRs',
   hold: 'Blocked HK3 hold: only the owner adds the hold label',
-  config: 'Blocked HK1 guard: scripts/tooling/guard-config.json does not parse',
+  config: 'Blocked HK1 guard: scripts/tooling/guard-config.json does not parse or is missing',
+  guardFile: 'Blocked HK1 guard: a shell command writes or deletes the guard, its config, hook wiring or .githooks',
   autoMerge: 'Blocked HK3 merge: auto-merge merges without merge-gate',
   pushMain: 'Blocked HK3 merge: pushing main skips the PR and merge-gate',
   visibility: 'Blocked HK3 merge: only the owner changes the repository visibility',
@@ -570,6 +572,11 @@ export const PROTECTED = [
   [/(^|\/)\.git\/(hooks(\/|$)|config(\.worktree)?$)|(^|\/)\.gitconfig$|(^|\/)\.config\/git\/config$/i, 'gitDir'],
   [/(^|\/)\.claude\/projects\/.+\.jsonl$|(^|\/)\.codex\/sessions\/|(^|\/)\.gemini\/antigravity\/brain\/[^/]+\/\.system_generated\//i, 'transcript'],
 ];
+// Files a shell command may not write or delete; the Write and Edit tools still reach them through HK23 (card #184).
+/** @type {Array<[RegExp, string]>} */
+const SHELL_PROTECTED = [
+  [/(^|\/)scripts\/tooling\/(pre-tool-guard\.mjs|guard-config\.json|hooks\/)|(^|\/)\.githooks(\/|$)|(^|\/)(\.claude\/settings\.json|\.codex\/hooks\.json|\.agents\/hooks\.json)$/i, 'guardFile'],
+];
 // The protected path a command writes: through a redirect, or as an argument of a writing command.
 // Owner grants are read from transcripts, so a command that names one next to anything that writes is refused whole.
 // Antigravity keeps its transcript in brain/<id>/.system_generated/; its artifacts beside it stay writable. Interpreter
@@ -589,7 +596,7 @@ function protectedWrite(command) {
     return t !== -1 ? [words[t + 1] ?? ''] : words.slice(1).filter((w) => !w.startsWith('-')).slice(-1);
   };
   const written = [...redirects, ...commandSegments(command).filter(writes).flatMap(targets)].map((p) => plainPath(slashed(p)));
-  return PROTECTED.find(([re]) => written.some((p) => re.test(p)))?.[1] ?? null;
+  return [...PROTECTED, ...SHELL_PROTECTED].find(([re]) => written.some((p) => re.test(p)))?.[1] ?? null;
 }
 
 // The words of every command, wrapped ones first (a quoted word with whitespace after a shell runner, up to WRAP_DEPTH
@@ -773,8 +780,11 @@ export function tooDeep(value) {
 export function verdict(payload, { branch = /** @type {((dir?: string) => string) | undefined} */ (undefined), lifted = new Set() } = {}) {
   if (tooDeep(payload)) return block('long', `Nested deeper than ${MAX_DEPTH} levels: send flat arguments`);
   const { tool, input } = toolCall(payload);
-  if (CONFIG.broken && !(WRITE_TOOLS.test(tool) && /(^|[\\/])guard-config\.json$/.test(text(input.file_path ?? input.Path ?? input.TargetFile)))) {
-    return block('config', 'Fix it to a JSON object (an edit of that file is let through)');
+  // The repair is let through: a write tool, or a Codex patch, whose every target is guard-config.json.
+  const repairs = /^(apply_patch|ApplyPatch)$/.test(tool) ? patchPaths([input.patch, input.input, input.command].map(text).join('\n'))
+    : WRITE_TOOLS.test(tool) ? [text(input.file_path ?? input.Path ?? input.TargetFile)] : [];
+  if (CONFIG.broken && !(repairs.length && repairs.every((f) => /(^|[\\/])guard-config\.json$/.test(f)))) {
+    return block('config', 'Write it back as a JSON object (an edit of that file is let through), or ask the owner to restore it');
   }
   // Arguments parsed from text (call_mcp_tool) are measured again.
   if (tooDeep(input)) return block('long', `Nested deeper than ${MAX_DEPTH} levels: send flat arguments`);
