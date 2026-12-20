@@ -31,13 +31,11 @@ Ký hiệu nơi cưỡng chế: **[G]** `.agents/hooks/pre-tool-guard.ps1`, **[H
 
 **Phải hỏi owner:** xóa thư mục lớn hoặc dữ liệu chưa backup; sửa ngoài repo; cài package, đổi phiên bản tool/model; đổi phạm vi hoặc quy tắc; dịch vụ tốn tiền.
 
-## 3. Khảo sát mã kết hợp Graphify + Serena (Macro -> Micro)
+## 3. Khảo sát mã: Graphify và Serena
 
-Dựa theo khuyến nghị chính thức của Graphify và Serena (cưỡng chế mềm; bộ `graphify hook-guard` chỉ nhắc nhẹ fail-open, không chặn công cụ):
-
-- **Bước 1 — Macro (Graphify):** Khi `graphify-out/graph.json` tồn tại và cần tìm kiến trúc, callers xuyên tệp hoặc bán kính ảnh hưởng, chạy `query_graph` / `affected` / `shortest_path` / `get_node` (hoặc `get_section` cho mục Markdown) trước khi grep rộng; chỉ đọc `GRAPH_REPORT.md` khi cần nhìn tổng thể.
-- **Bước 2 — Micro (Serena):** Khi đã khoanh được tệp/symbol Rust hoặc C#, ưu tiên đọc và sửa theo cấp symbol thay vì mở cả tệp lớn: `get_symbols_overview` -> `find_symbol` (`include_body=false`, rồi mở `include_body=true` đúng hàm cần) -> `find_referencing_symbols` -> sửa bằng `replace_symbol_body` / `insert_*_symbol` / `rename_symbol`. Gom các lệnh độc lập chạy song song trong 1 lượt; nếu tệp nhỏ hoặc đã đọc nguyên tệp rồi thì không cần gọi lại tool đọc symbol của Serena.
-- **Bước 3 — Đồng bộ sau sửa:** Bộ 4 Git hooks chính hãng của Graphify trong `.githooks/` (`post-commit`, `post-checkout`, `post-merge`, `post-rewrite`) tự cập nhật đồ thị AST-only (0 token) dưới nền; sau khi sửa nhiều tệp mã `.rs`/`.cs` chưa commit, có thể chạy `graphify update .` để làm tươi ngay.
+- Tìm kiến trúc, nơi gọi xuyên tệp hoặc bán kính ảnh hưởng: hỏi Graphify trước (MCP `graphify`, hoặc `graphify query`), rồi mới grep rộng.
+- Đọc và sửa Rust/C#: dùng tool symbol của MCP `serena` (`find_symbol`, `find_referencing_symbols`, `replace_symbol_body`); đọc thô chỉ cho chuỗi chính xác hoặc tệp nhỏ.
+- Git hooks của Graphify trong `.githooks/` tự làm tươi đồ thị sau commit; sửa nhiều `.rs`/`.cs` chưa commit thì chạy `graphify update .`.
 
 ## 4. Điều phối công việc: Mức việc, Swarm, Model & Skill (Cưỡng chế mềm)
 

@@ -142,7 +142,8 @@ Các sự kiện khác của hook này chỉ ghi nhận phiên. Không còn hook
 
 Dùng lại `.dev/runs/latest/verify-stamp.json` nếu còn mới (`-ReuseFreshStamp`); nếu thiếu hoặc cũ thì chạy `verify.ps1 -Scope Repo` trước mỗi lần push.
 
-## Hai bộ hook chính hãng của Graphify (ADR #113, không chặn)
+## Git hooks của Graphify (ADR #113, không chặn)
 
-- **Agent hooks (`.agents/hooks/graphify-hook-guard.ps1`, nối tại `.claude/settings.json`, `.agents/hooks.json`, `.codex/hooks.json`):** gọi `python -m graphify hook-guard <search|read|compact|gemini>` ở chế độ mặc định nhắc nhẹ (fail-open, luôn trả `exit 0` nếu thiếu Python/graphify hoặc đồ thị cũ; không bao giờ chặn công cụ).
-- **Git hooks chống stale (`.githooks/post-commit`, `post-checkout`, `post-merge`, `post-rewrite` và merge driver trong `.gitattributes`):** tự động rebuild đồ thị AST-only (0 token) dưới nền sau khi commit, chuyển nhánh, merge hoặc rebase; hàng đợi `.pending_*` chống rớt sự kiện khi đụng khóa.
+Hook nhắc Graphify trước khi grep hoặc đọc tệp đã bỏ (ADR #168); quy tắc Graphify trước, Serena sau nằm ở `AGENTS.md` §3.
+
+Git hooks (`.githooks/post-commit`, `post-checkout`, `post-merge`, `post-rewrite` và merge driver trong `.gitattributes`):** tự động rebuild đồ thị AST-only (0 token) dưới nền sau khi commit, chuyển nhánh, merge hoặc rebase; hàng đợi `.pending_*` chống rớt sự kiện khi đụng khóa.

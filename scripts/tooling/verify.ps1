@@ -576,6 +576,10 @@ try {
     & $pwshExe -NoProfile -File (Join-Path $PSScriptRoot 'test-pyramid-of-trust.ps1')
     if ($LASTEXITCODE -ne 0) { throw 'Hook pyramid-of-trust self-test failed' }
 
+    # Graphify freshness gate in pre-tool-guard.ps1: refusals for missing graph, Python marker, lock, HEAD and helper.
+    & $pwshExe -NoProfile -File (Join-Path $PSScriptRoot 'test-graphify-freshness.ps1')
+    if ($LASTEXITCODE -ne 0) { throw 'Graphify freshness gate self-test failed' }
+
     # Every UI gate trusts the hidden-desktop runner to pass exit codes and timeouts through.
     if (($env:OS -eq 'Windows_NT') -and ($env:GITHUB_ACTIONS -ne 'true')) {
       . (Join-Path $PSScriptRoot 'hidden-desktop.ps1')
