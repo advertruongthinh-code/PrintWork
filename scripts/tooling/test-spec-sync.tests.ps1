@@ -14,7 +14,10 @@ function Set-File([string]$Rel, [string]$Text) {
   [IO.File]::WriteAllText($full, $Text)
 }
 function Invoke-Check([string]$Label, [int]$Want, [string[]]$Extra = @(), [string]$Tool = $script) {
-  $out = & $pwshExe -NoProfile -File $Tool -Root $repo @Extra 2>&1 | Out-String
+  # The message is written on one line: on Linux the default error view wraps and cuts long messages to the console width.
+  $quote = { param($v) if ($v -like '-*') { $v } else { "'" + ($v -replace "'", "''") + "'" } }
+  $call = "& $(& $quote $Tool) -Root $(& $quote $repo) $(($Extra | ForEach-Object { & $quote $_ }) -join ' ')"
+  $out = & $pwshExe -NoProfile -Command "try { $call; exit `$LASTEXITCODE } catch { [Console]::Out.WriteLine(`$_.Exception.Message); exit 1 }" 2>&1 | Out-String
   if ($LASTEXITCODE -ne $Want) { throw "$Label : expected exit $Want, got $LASTEXITCODE`n$out" }
   return $out
 }
