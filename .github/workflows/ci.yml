@@ -24,6 +24,7 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
+      issues: read
       pull-requests: read
     outputs:
       run_server: ${{ steps.changes.outputs.run_server }}
@@ -124,6 +125,30 @@ jobs:
         env:
           PRINTWORK_SPEC_SYNC_DEFER_DIFF: "1"
         run: pwsh -NoProfile -File scripts/tooling/verify.ps1 -Scope Repo
+
+      # Card: and Done: lines and no closing keyword, so card-merge.ps1 can tick and close the card after the merge.
+      - name: PR body gate
+        if: github.event_name == 'pull_request'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+          # Read title and body at run time, so a re-run after editing the PR sees the new text. The title goes first:
+          # a squash merge may use it as the commit message on main.
+          $body = & gh pr view $env:PR_NUMBER --repo $env:GH_REPO --json title,body --jq '.title + "\n\n" + .body'
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot read the PR body' }
+          $bodyFile = Join-Path $env:RUNNER_TEMP 'pr-body-card.txt'
+          [System.IO.File]::WriteAllText($bodyFile, ($body -join "`n"), [System.Text.UTF8Encoding]::new($false))
+          # The checkout is GitHub's merge commit: its first parent is the base the PR is compared with.
+          $parents = @((& git rev-list --parents -n 1 HEAD) -split ' ')
+          $base = if ($parents.Count -ge 3) { 'HEAD^1' } else { $env:PR_BASE_SHA }
+          pwsh -NoProfile -File scripts/tooling/test-pr-body.ps1 -BaseRef $base -PrBodyFile $bodyFile
+          exit $LASTEXITCODE
 
       # The diff part of the spec sync gate needs the PR body (waiver line), so it runs only on pull requests.
       - name: Spec sync gate
