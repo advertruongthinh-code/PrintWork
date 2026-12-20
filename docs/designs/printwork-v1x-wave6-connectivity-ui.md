@@ -1,3 +1,12 @@
+---
+source:
+  - client/src/PrintWork.Core/Services/RouteSelector.cs
+  - client/src/PrintWork.Core/Services/LocalSmbProbe.cs
+  - client/src/PrintWork.Core/Services/CertificatePinValidator.cs
+  - client/src/PrintWork.Core/Services/LocalConfigStore.cs
+  - client/src/PrintWork.Core/Services/SseEventListener.cs
+  - client/src/PrintWork.Core/Services/HelpContentService.cs
+---
 # Đặc tả Wave 6: Kết nối `pw.truongthinhads.vn`, Chủ đề VS Code 2026, GridSplitter và Tài liệu trợ giúp ngoại tuyến
 
 - **Trạng thái:** approved
