@@ -77,7 +77,7 @@ Bậc model và skill routing là cưỡng chế mềm theo bảng matrix trong 
 
 ## Giữ PR bằng nhãn `hold`
 
-Chỉ chủ dự án đặt `hold` (hoặc nhờ agent gắn); không workflow nào tự gắn. Giữ nguyên nhãn khi cập nhật mã hoặc chạy lại CI. Cả agent và workflow đều phải chờ gỡ nhãn trước khi merge. Không tự gỡ nhãn.
+Chỉ chủ dự án đặt `hold` (hoặc nhờ agent gắn); không workflow nào tự gắn. Giữ nguyên nhãn khi cập nhật mã hoặc chạy lại CI. Workflow phải chờ gỡ nhãn trước khi merge; agent không merge PR (HK3, rule tự giữ: chỉ owner và `pr-auto-merge.yml` merge). Không tự gỡ nhãn.
 
 Workflow `pr-auto-merge.yml` kiểm tra lại nhãn trực tiếp trên PR khi thêm hoặc gỡ `hold`, khi PR sẵn sàng, khi bật tự merge của GitHub, khi CI thành công và khi có commit mới lên `main`. Workflow luôn hủy yêu cầu tự merge gốc của GitHub trên PR nó xét (repo không có branch protection nên yêu cầu đó bỏ qua `hold`, đồng bộ và kiểm tra workflow). Khi hết nhãn, PR phải đang mở, cùng repo, nhắm vào `main`, đã thoát bản nháp, đã chứa đỉnh `main` hiện tại và đạt `CI Gate` ở lần CI mới nhất của đúng commit. Mặc định PR đủ điều kiện sẽ tự merge; chỉ `hold` do owner gắn (hoặc nhờ agent gắn) mới chặn, không có nhãn kích hoạt. Workflow đọc nhãn lần cuối ngay trước khi merge và ràng buộc lệnh với SHA đã kiểm tra. PR sửa workflow, kể cả đổi tên tệp ra khỏi `.github/workflows/`, cần người có quyền merge kiểm tra cùng điều kiện.
 

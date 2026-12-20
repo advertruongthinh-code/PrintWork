@@ -18,7 +18,7 @@ Bước 1 và 3 chỉ ghi văn bản, máy không kiểm.
 
 | Mức | Nếu sai thì | Tệp (sàn do máy chấm) | Quy trình |
 | --- | --- | --- | --- |
-| Nhẹ | Sai chữ, sửa trong 1 phút | `*.md` ngoài `docs/designs/`, `docs/domain.md` và các thư mục cấu hình agent (`.agents/`, `.claude/`, `.codex/`, `.gemini/`); `.github/ISSUE_TEMPLATE/*` | Worktree, `verify.ps1 -Scope Repo`, PR, CI, tự merge. Không cần issue, review, checkpoint. |
+| Nhẹ | Sai chữ, sửa trong 1 phút | `*.md` ngoài `docs/designs/`, `docs/domain.md` và các thư mục cấu hình agent (`.agents/`, `.claude/`, `.codex/`, `.gemini/`); `.github/ISSUE_TEMPLATE/*` | Worktree, `verify.ps1 -Scope Repo`, PR, CI, `pr-auto-merge.yml` merge (agent không tự merge). Không cần issue, review, checkpoint. |
 | Vừa | Hỏng build hoặc công cụ, CI báo ngay | Mọi tệp khác không thuộc Nhẹ hay Nặng: hook, tooling, test, mã sản phẩm ngoài vùng nhạy cảm, `docs/designs/*`, `docs/domain.md` | Issue, verify theo khu vực (Repo; thêm Server khi chạm `server/`, `crates/`; thêm Client và UI smoke khi chạm `client/`), review độc lập (rule tự giữ), PR, CI. |
 | Nặng | Xưởng dừng, mất dữ liệu, lộ quyền | Vùng nhạy cảm của `Get-PrintWorkSensitiveZone`; `VERSION`; tệp Cargo; `.claude/settings.json`, `.agents/hooks.json`, `.codex/hooks.json`; `.githooks/` | Quy trình Mức 1: plan, owner duyệt, `handoff.ps1 Save`, verify đầy đủ, review độc lập (`security-auditor` ở auth, update, deploy-backup; rule tự giữ). Rule, hook và tệp nối hook không cần review. |
 
