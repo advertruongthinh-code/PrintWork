@@ -1,3 +1,8 @@
+---
+source:
+  - scripts/tooling/model-routing.json
+  - scripts/tooling/test-model-routing.ps1
+---
 # Routing model và effort cho agent của PrintWork
 
 > **Cập nhật 2026-12-14 (ADR #108):** Đã bỏ cưỡng chế cứng theo bậc trong `pre-tool-guard.ps1`. Model routing và skill routing chuyển sang **cưỡng chế mềm dạng matrix** đặt trực tiếp trong [AGENTS.md](../../AGENTS.md) kèm điểm chuẩn cập nhật từ `artificialanalysis.ai` và `livebench.ai`. Hook chỉ giữ chặn cứng chi phí/chính sách (`astra`, Gemini 4 Carbon, và Claude Fable thiếu `duyệt Fable`). Nội dung bên dưới giữ lại làm lịch sử thiết kế.

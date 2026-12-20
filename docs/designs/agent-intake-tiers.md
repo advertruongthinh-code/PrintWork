@@ -1,3 +1,7 @@
+---
+source:
+  - scripts/tooling/compute-fingerprints.ps1
+---
 # Cửa tiếp nhận yêu cầu và mức hậu quả
 
 Chủ dự án duyệt ngày 2026-12-07 (ADR #83, phương án A). Phạm vi: mọi agent (Claude, Gemini, Codex). Thay cách chia Mức 0 / Mức 1 theo số tệp.
