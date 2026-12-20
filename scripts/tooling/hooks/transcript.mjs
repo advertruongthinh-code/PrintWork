@@ -80,13 +80,19 @@ export const ownerMessageIn = (file) => fromTail(file, (records) => latestOwnerM
 
 // Text the owner pasted is not typed by him.
 const PASTED = /<pasted_content[^>]*>[\s\S]*?<\/pasted_content[^>]*>/g;
+// The text of a message the owner typed, or null: a Claude Code owner record, or a Codex event_msg user_message (only
+// typed input; shape read from a real rollout, 2026-12-20). Antigravity transcripts are not read (docs/hooks.md).
+const ownerText = (record, marked) => (record?.type === 'event_msg' && record.payload?.type === 'user_message'
+  ? (typeof record.payload.message === 'string' ? record.payload.message : null)
+  : isOwnerMessage(record, marked) ? textOf(record).replace(REMINDER, '') : null);
 // Of `lines` (lowercase), the latest one the owner typed as a whole line (any case, spaces around ignored), or null: an
 // owner switch that holds until he types another (HK16 "tắt ponytail", HK22 "duyệt gọi CLI"). Throws when unreadable.
 export const ownerLineIn = (file, lines) => fromTail(file, (records) => {
   const marked = records.some((r) => r?.origin);
   for (let i = records.length - 1; i >= 0; i--) {
-    if (!isOwnerMessage(records[i], marked)) continue;
-    const typed = textOf(records[i]).replace(REMINDER, '').replace(PASTED, '').split('\n').map((l) => l.trim().normalize('NFC').toLowerCase());
+    const said = ownerText(records[i], marked);
+    if (said === null) continue;
+    const typed = said.replace(PASTED, '').split('\n').map((l) => l.trim().normalize('NFC').toLowerCase());
     const found = typed.filter((l) => lines.includes(l)).at(-1);
     if (found) return found;
   }

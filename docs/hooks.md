@@ -150,6 +150,8 @@ Lõi guard chép từ TruongThinh-Website. Phần riêng của PrintWork nằm �
 - `handoffGate`: module tìm checkpoint `handoff.ps1` của nhánh (`scripts/tooling/hooks/handoff-gate.mjs`).
 - `handoffSave`: lệnh guard khuyên chạy khi thiếu checkpoint.
 
+Dòng duyệt của owner (`duyệt gọi CLI`, `duyệt SSH root`, `tắt ponytail`) được đọc từ transcript Claude Code và rollout Codex (`event_msg` `user_message`); giới hạn đã biết: guard chưa đọc transcript Antigravity, nên trên Antigravity guard chặn thay vì cho qua dù owner đã gõ dòng duyệt. HK16 tìm skill ponytail ở checkout chính của repo (thư mục cha của git common dir), không tìm trong worktree, rồi tới thư mục home (`~/.claude/skills`, `~/.agents/skills`); trên GitHub Actions HK16 không chạy.
+
 | Đoạn chặn | Chặn gì | Làm đúng |
 | --- | --- | --- |
 | `Blocked HK3 hold: only the owner adds the hold label` | Gắn nhãn `hold` bằng `gh pr/issue edit --add-label`, `gh pr/issue create --label`/`-l`, hoặc `gh api .../issues/<n>/labels` | Hỏi owner; chạy sau khi tin mới nhất của owner có dòng riêng `duyệt gắn hold`. Mỗi tin cho một lệnh, và lời duyệt chỉ bị dùng khi lệnh đi qua |
@@ -158,7 +160,7 @@ Lõi guard chép từ TruongThinh-Website. Phần riêng của PrintWork nằm �
 | `Blocked PW1 commit: tooling files and product files` | Một commit có cả tệp tooling (`.agents/`, `.codex/`, `.claude/`, `scripts/tooling/`) lẫn tệp sản phẩm (`client/`, `server/`, `crates/`). Merge commit được miễn | Tách hai commit |
 | `Blocked PW2 root: SSH as root, sudo and system package changes` | SSH `root@`, `-l root`, `-o User=root`, alias `*-root`; `sudo`; cài, gỡ, nâng cấp gói bằng `synopkg`, `apt`, `winget`, `choco` | Nêu lệnh trong chat; chạy sau khi owner gõ dòng riêng `duyệt SSH root` (còn hiệu lực tới khi owner gõ `dừng SSH root`) |
 | `Blocked PW3 watch: polling GitHub watchers are not used` | `gh run watch`, `gh pr checks --watch`/`-w` | Chạy `gh event listen ... --timeout 30m` một lần, rồi đọc `gh pr checks` hoặc `gh run view` một lần |
-| `Blocked PW4 issue: gh issue create needs a body written beforehand` | Thân issue thiếu đúng một mục `Tiến độ` có checkbox, có mục việc kỹ thuật riêng, hoặc tệp body được viết trong cùng dòng lệnh | Viết tệp body ở lệnh riêng theo `.github/ISSUE_TEMPLATE/` |
+| `Blocked PW4 issue: gh issue create needs a body written beforehand` | Thân issue thiếu đúng một mục `Tiến độ` có checkbox, có mục việc kỹ thuật riêng, hoặc tệp body được viết trong cùng dòng lệnh; issue `type:slice` + `level:1` thiếu một trong các mục `Tệp sẽ sửa`, `Rủi ro`, `Cách hoàn tác`, `Cách kiểm` | Viết tệp body ở lệnh riêng theo `.github/ISSUE_TEMPLATE/` |
 | `Blocked PW5 serena: replace_in_files edits one named file` | Serena `replace_in_files` không có `relative_path` hoặc trỏ vào thư mục | Ghi một tệp cụ thể, hoặc đặt `dry_run` |
 
 ## pre-push (`.githooks/pre-push`)

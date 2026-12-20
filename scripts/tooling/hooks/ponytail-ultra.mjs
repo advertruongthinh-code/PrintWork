@@ -2,7 +2,8 @@
 // - Claude Code, Codex: pre-tool-guard.mjs calls ponytailVerdict() before a write tool touches a file that is not *.md;
 //   the call is refused until the agent's own transcript shows, after its last compaction, that it read ponytail/SKILL.md
 //   (or called Skill ponytail). Nothing is put in context up front, so work that edits no code spends no tokens on it.
-// - Antigravity: its guard payload has no transcript, so setup.mjs still writes the always-on rule rules/ponytail.md from
+// - Antigravity: gated the same way when its payload names a transcript (transcriptPath, tool_calls records); setup.mjs
+//   still writes the always-on rule rules/ponytail.md from
 //   instructions() (setup/budget.mjs), cut to ultra the way upstream does (filterSkillBodyForMode in
 //   dietrichgebert/ponytail hooks/ponytail-instructions.js).
 // Fails open: no installed SKILL.md, no transcript, a transcript in a shape it does not know, or any error lets the write
@@ -11,7 +12,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { hookMessage } from '../pre-tool-guard.mjs';
+import { hookMessage, mainCheckout, workRoot } from '../pre-tool-guard.mjs';
 import { fromTail, ownerLineIn, ownTranscript, textOf } from './transcript.mjs';
 
 export const MODE = 'ultra';
@@ -21,12 +22,16 @@ export const MESSAGES = {
 };
 export const HEADER = `${MESSAGES.active} ${MODE}`;
 const MODES = ['lite', 'full', 'ultra'];
-// The skill as setup.mjs installs it in the clone this script sits in (Claude Code, then Antigravity and Codex), then in
-// the user-scope plugin of a cloud thread (setup.mjs --cloud).
-export const SKILL_FILES = [
-  ...['.claude/skills/ponytail/SKILL.md', '.agents/skills/ponytail/SKILL.md'].map((path) => fileURLToPath(new URL(`../../../${path}`, import.meta.url))),
-  join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'), 'skills', 'truongthinh-website', 'skills', 'ponytail', 'SKILL.md'),
-];
+// The skill in a checkout (Claude Code, then Antigravity and Codex), then in the home folder, then in the user-scope plugin
+// of a cloud thread (setup.mjs --cloud). PrintWork (owner 2026-12-20): the gate reads the main checkout of the call's
+// repository, never the worktree (skills are gitignored, so a worktree has none).
+export const skillFiles = (root) => {
+  const config = process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude');
+  return [join(root, '.agents', 'skills', 'ponytail', 'SKILL.md'), join(root, '.claude', 'skills', 'ponytail', 'SKILL.md'),
+    join(config, 'skills', 'ponytail', 'SKILL.md'), join(homedir(), '.agents', 'skills', 'ponytail', 'SKILL.md'),
+    join(config, 'skills', 'truongthinh-website', 'skills', 'ponytail', 'SKILL.md')];
+};
+export const SKILL_FILES = skillFiles(fileURLToPath(new URL('../../..', import.meta.url)));
 
 // The skill body for one level: frontmatter dropped, and of the lines keyed by a level name (a `| **lite** |` table row,
 // a `- lite: "..."` worked example) only the ones of that level kept. Every other line stays verbatim.
@@ -65,9 +70,11 @@ export function instructions(files = SKILL_FILES) {
 
 // The tool calls of one transcript record as [tool name, input]: Claude Code assistant tool_use blocks, Codex
 // response_item *_call payloads (name '', input as text; shapes read from a real rollout, 2026-12-20).
+// Antigravity: tool_calls of a model record (name '', arguments as JSON text).
 const callsOf = (r) => (r?.type === 'assistant' && Array.isArray(r.message?.content)
   ? r.message.content.filter((b) => b?.type === 'tool_use').map((b) => [b.name, b.input])
-  : r?.type === 'response_item' && /_call$/.test(String(r.payload?.type)) ? [['', r.payload.input ?? r.payload.arguments]] : []);
+  : r?.type === 'response_item' && /_call$/.test(String(r.payload?.type)) ? [['', r.payload.input ?? r.payload.arguments]]
+    : Array.isArray(r?.tool_calls) ? r.tool_calls.map((c) => ['', JSON.stringify(c?.args ?? '')]) : []);
 const SKILL_PATH = /ponytail[\\/]+SKILL\.md/i;
 // Claude Code: Read of the skill file or Skill ponytail; Codex: any call naming the file (it reads skills through the shell).
 const readsSkill = ([name, input]) => (name === 'Skill' ? /(^|:)ponytail$/.test(String(input?.skill ?? ''))
@@ -83,11 +90,13 @@ export const skillRead = (file) => fromTail(file, (records) => {
     if (typedSkill(records[i]) || callsOf(records[i]).some(readsSkill)) return true;
     if (compaction(records[i])) return false;
   }
-  return records.some((r) => KNOWN.has(r?.type)) ? undefined : null;
+  return records.some((r) => KNOWN.has(r?.type) || typeof r?.source === 'string') ? undefined : null;
 });
 
 // The block for a code edit, or null. Owner lines come from the session transcript (a subagent's file holds none).
-export function ponytailVerdict(payload, files = SKILL_FILES) {
+// Off on GitHub runners, where no agent edits.
+export function ponytailVerdict(payload, files = skillFiles(mainCheckout(workRoot(payload)))) {
+  if (process.env.GITHUB_ACTIONS === 'true') return null;
   const skill = files.find((f) => existsSync(f));
   const own = ownTranscript(payload);
   // A subagent whose own file is not found reads into a file this cannot see: allow rather than lock it out.

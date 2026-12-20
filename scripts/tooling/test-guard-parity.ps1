@@ -17,8 +17,9 @@ $runId = [guid]::NewGuid().ToString('N')
 $utf8 = [Text.UTF8Encoding]::new($false)
 $watch = [Diagnostics.Stopwatch]::StartNew()
 $failures = [Collections.Generic.List[string]]::new()
-# The ps1 Level 1 and ponytail gates are off on GitHub runners; Node keeps its hold markers under CLAUDE_PROJECT_DIR.
-$savedEnv = @{ GITHUB_ACTIONS = $env:GITHUB_ACTIONS; CLAUDE_PROJECT_DIR = $env:CLAUDE_PROJECT_DIR }
+# The ps1 Level 1 and ponytail gates are off on GitHub runners; Node keeps its hold markers under CLAUDE_PROJECT_DIR and
+# finds the ponytail skill of HK16 in the fixture home (CLAUDE_CONFIG_DIR), so the gate runs the same on every machine.
+$savedEnv = @{ GITHUB_ACTIONS = $env:GITHUB_ACTIONS; CLAUDE_PROJECT_DIR = $env:CLAUDE_PROJECT_DIR; CLAUDE_CONFIG_DIR = $env:CLAUDE_CONFIG_DIR }
 
 function Get-Field([object]$Object, [string]$Name) {
   $p = $Object.PSObject.Properties[$Name]
@@ -96,6 +97,7 @@ try {
 
   $env:GITHUB_ACTIONS = $null
   $env:CLAUDE_PROJECT_DIR = "$tmp/clean"
+  $env:CLAUDE_CONFIG_DIR = "$tmp/home/.claude"
   # ps1: exit 0 and a JSON decision (deny or block means deny). Node: exit 2 (Claude), or a JSON decision (Codex block,
   # Antigravity deny); anything else with exit 0 is allow.
   $results = @($cases | ForEach-Object -ThrottleLimit 8 -Parallel {
@@ -117,14 +119,10 @@ try {
       $c | Add-Member -NotePropertyName Ps1Got -NotePropertyValue $ps1 -PassThru | Add-Member -NotePropertyName NodeGot -NotePropertyValue $node -PassThru
     })
 
-  # Node HK16 runs only when its checkout holds a ponytail SKILL.md (gitignored): "deny-if-skill" pins that.
-  $ponytail = ([Uri](Join-Path $root 'scripts/tooling/hooks/ponytail-ultra.mjs')).AbsoluteUri
-  $skill = (& node --input-type=module -e "import { existsSync } from 'node:fs'; const { SKILL_FILES } = await import('$ponytail'); console.log(SKILL_FILES.some((f) => existsSync(f)))") -eq 'true'
   $diffs = @(foreach ($r in ($results | Sort-Object Index)) {
-      $wantNode = if ($r.Node -eq 'deny-if-skill') { if ($skill) { 'deny' } else { 'allow' } } else { $r.Node }
       if ($r.Ps1Got -ne $r.Ps1) { $failures.Add("ps1 '$($r.Name)': expected $($r.Ps1), got $($r.Ps1Got)") }
-      if ($r.NodeGot -ne $wantNode) { $failures.Add("node '$($r.Name)': expected $wantNode, got $($r.NodeGot)") }
-      if ($r.Ps1 -ne $wantNode) { [pscustomobject]@{ Name = $r.Name; Ps1 = $r.Ps1; Node = $wantNode; Why = $r.Why } }
+      if ($r.NodeGot -ne $r.Node) { $failures.Add("node '$($r.Name)': expected $($r.Node), got $($r.NodeGot)") }
+      if ($r.Ps1 -ne $r.Node) { [pscustomobject]@{ Name = $r.Name; Ps1 = $r.Ps1; Node = $r.Node; Why = $r.Why } }
     })
 
   # Heavy list: guard-config.json heavy (as Node reads it) matches Get-PrintWorkChangeTier, plus the guard's own files.
@@ -155,7 +153,7 @@ try {
     if ($nodeHeavy[$i] -ne ($ps1Heavy -or $guardFile)) { $failures.Add("heavy list '$($samples[$i])': ps1 heavy=$ps1Heavy, Node heavy=$($nodeHeavy[$i])") }
   }
 
-  Write-Output "Guard parity: $($cases.Count) cases, $($diffs.Count) decided differently (Node finds a ponytail SKILL.md: $skill)"
+  Write-Output "Guard parity: $($cases.Count) cases, $($diffs.Count) decided differently"
   Write-Output '| Case | ps1 | node | Why |'
   Write-Output '| --- | --- | --- | --- |'
   foreach ($d in $diffs) { Write-Output "| $($d.Name) | $($d.Ps1) | $($d.Node) | $($d.Why) |" }
@@ -163,6 +161,7 @@ try {
 } finally {
   $env:GITHUB_ACTIONS = $savedEnv.GITHUB_ACTIONS
   $env:CLAUDE_PROJECT_DIR = $savedEnv.CLAUDE_PROJECT_DIR
+  $env:CLAUDE_CONFIG_DIR = $savedEnv.CLAUDE_CONFIG_DIR
   Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
 }
 if ($failures.Count -gt 0) {

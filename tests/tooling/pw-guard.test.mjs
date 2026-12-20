@@ -191,3 +191,56 @@ test("HK23: a heavy-tier edit waits for a handoff.ps1 checkpoint of its branch, 
   writeFileSync(join(note, "checkpoint.json"), JSON.stringify({ state: "working", workspace: { branch: "side" } }));
   assert.equal((await edit("server/src/auth.rs", linked)).block, undefined, "a linked worktree reads the main checkout's notes");
 });
+
+// [PW] PW4 as the ps1 guard had it: a type:slice + level:1 issue also carries the Level 1 plan sections.
+test("[PW] PW4: a Level 1 slice issue needs Tệp sẽ sửa, Rủi ro, Cách hoàn tác and Cách kiểm", async (t) => {
+  const dir = tempDir(t, "pw-slice-");
+  const plain = "### Tiến độ\n\n- [ ] Một\n";
+  const full = `## Tệp sẽ sửa\n\nx\n\n## Rủi ro\n\nx\n\n## Cách hoàn tác\n\nx\n\n## Cách kiểm\n\nx\n\n${plain}`;
+  writeFileSync(join(dir, "plain.md"), plain);
+  writeFileSync(join(dir, "full.md"), full);
+  assert.match(bodyProblem(plain, true), /"## Tệp sẽ sửa", "## Rủi ro", "## Cách hoàn tác", "## Cách kiểm"/);
+  assert.equal(bodyProblem(full, true), "");
+  assert.equal(bodyProblem(full.normalize("NFD"), true), "", "a decomposed heading is the same heading");
+  assert.match(await pwVerdict(bash("gh issue create --label type:slice --label level:1 --body-file plain.md", { cwd: dir })) ?? "", /^Blocked PW4 issue.*Cách kiểm/);
+  for (const c of ["gh issue create --label type:slice --label level:1 --body-file full.md", "gh issue create --label type:slice --label level:2 --body-file plain.md",
+    "gh issue create --label level:1 --body-file plain.md"]) {
+    assert.equal(await pwVerdict(bash(c, { cwd: dir })), null, c);
+  }
+});
+
+// [PW] Owner lines of a Codex rollout lift PW2 as they lift HK22.
+test("[PW] PW2: duyệt SSH root in a Codex rollout lifts the block until dừng SSH root", async (t) => {
+  const dir = tempDir(t, "pw-codex-root-");
+  const rollout = (...messages) => {
+    const file = join(dir, `${Math.random().toString(36).slice(2)}.jsonl`);
+    writeFileSync(file, messages.map((message) => JSON.stringify({ type: "event_msg", payload: { type: "user_message", message } })).join("\n") + "\n");
+    return file;
+  };
+  assert.equal(await pwVerdict(bash("ssh ds918-local \"sudo docker ps\"", { transcript_path: rollout("duyệt SSH root", "tiếp") })), null);
+  assert.match(await pwVerdict(bash("sudo ls", { transcript_path: rollout("duyệt SSH root", "dừng SSH root") })) ?? "", /^Blocked PW2 root/);
+});
+
+// [PW] HK16 (owner 2026-12-20): the skill is looked up in the main checkout of the call's repository, never the worktree,
+// then in the home folder; Antigravity edit tools are gated too; GitHub runners skip the gate.
+test("[PW] HK16: the skill is found in the main checkout, Antigravity edits are gated, CI skips the gate", (t) => {
+  const dir = tempDir(t, "pw-hk16-");
+  const repo = join(dir, "repo");
+  mkdirSync(join(repo, ".agents", "skills", "ponytail"), { recursive: true });
+  git(repo, "init", "-q");
+  git(repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "x");
+  writeFileSync(join(repo, ".agents", "skills", "ponytail", "SKILL.md"), "# ponytail\n");
+  const linked = join(dir, "wt");
+  git(repo, "worktree", "add", "-q", "-b", "side", linked);
+  const transcript = join(dir, "t.jsonl");
+  writeFileSync(transcript, `${JSON.stringify({ source: "USER_EXPLICIT", content: "<USER_REQUEST>\nsửa\n</USER_REQUEST>" })}\n`);
+  const run = (env = {}) => spawnSync(process.execPath, ["scripts/tooling/pre-tool-guard.mjs"], {
+    input: JSON.stringify({ toolCall: { name: "edit_file", args: { Path: "src/a.rs" } }, transcriptPath: transcript, cwd: linked }),
+    encoding: "utf8", env: { ...process.env, CLAUDE_CONFIG_DIR: join(dir, "home"), CLAUDE_PROJECT_DIR: linked, GITHUB_ACTIONS: "", ...env },
+  });
+  assert.match(JSON.parse(run().stdout).reason ?? "", /^Blocked HK16 ponytail.*repo[\\/]\.agents[\\/]skills[\\/]ponytail[\\/]SKILL\.md/);
+  assert.equal(JSON.parse(run({ GITHUB_ACTIONS: "true" }).stdout).decision, "allow");
+  const read = { source: "MODEL", type: "PLANNER_RESPONSE", tool_calls: [{ name: "view_file", args: { AbsolutePath: join(repo, ".agents", "skills", "ponytail", "SKILL.md") } }] };
+  writeFileSync(transcript, `${JSON.stringify(read)}\n`, { flag: "a" });
+  assert.equal(JSON.parse(run().stdout).decision, "allow");
+});

@@ -44,7 +44,7 @@ const enabled = (name, fallback) => (typeof CONFIG.modules?.[name] === 'boolean'
 // path or command word to its plain spelling in one pass, and every rule runs on the raw and the normalized text.
 export const BACKUP_PREFIX = 'TruongThinh-Website-backup-';
 export const SECRET_FILE = /(^|[\\/])(\.env(?!\.example$)[^\\/]*|\.dev\.vars[^\\/]*|id_(rsa|ed25519|ecdsa)[^\\/]*|cf-token-admin|[^\\/]+\.(keytab|pem|key|p12|pfx|sqlite3?|db)|\.credentials\.json|oauth_creds\.json|\.git-credentials|[._]netrc|\.pypirc|\.claude\.json[^\\/:]*|\.codex[\\/]auth\.json|(gh|GitHub CLI)[\\/]hosts\.yml)$|(^|[\\/])(mcp-oauth[^\\/]*|TruongThinh-Website-backup-(?!20261129([\\/]|$))[^\\/]*)([\\/]|$)/i;
-const SECRET_WORD = /(^|[\s"'=:\\/(])(\.env(?!\.example\b)(\.[\w-]+)*|\.dev\.vars(\.[\w-]+)*|[\w.-]*\.(keytab|pem|p12|pfx)|id_(rsa|ed25519|ecdsa)\w*|cf-token-admin|\.credentials\.json|oauth_creds\.json|\.git-credentials|[._]netrc|\.pypirc|\.claude\.json(\.[\w-]+)*|\.codex[\\/]auth\.json|(gh|GitHub CLI)[\\/]hosts\.yml)(?=$|[\s"';,|&)<>:\\/])|(^|[\s"'=:\\/(])(mcp-oauth[\w.-]*|TruongThinh-Website-backup-(?!20261129(?=$|[\s"';,|&)<>\\/]))[\w.-]*)(?=$|[\s"';,|&)<>\\/:])/i;
+const SECRET_WORD = /(^|[\s"'=:\\/(])(\.env(?!\.example(?=$|[\s"';,|&)<>:\\/]))(\.[\w-]+)*|\.dev\.vars(\.[\w-]+)*|[\w.-]*\.(keytab|pem|p12|pfx)|id_(rsa|ed25519|ecdsa)\w*|cf-token-admin|\.credentials\.json|oauth_creds\.json|\.git-credentials|[._]netrc|\.pypirc|\.claude\.json(\.[\w-]+)*|\.codex[\\/]auth\.json|(gh|GitHub CLI)[\\/]hosts\.yml)(?=$|[\s"';,|&)<>:\\/])|(^|[\s"'=:\\/(])(mcp-oauth[\w.-]*|TruongThinh-Website-backup-(?!20261129(?=$|[\s"';,|&)<>\\/]))[\w.-]*)(?=$|[\s"';,|&)<>\\/:])/i;
 // Windows reaches any file by other spellings that the names above cannot see: an NTFS stream (a ':' after the drive
 // letter) or an 8.3 short name (CREDEN~1.JSO, CODEX~1). A path in either form is refused whatever it names; scripts
 // that read a path list (setup/backup.mjs) refuse it too.
@@ -192,8 +192,20 @@ const WORD_BREAK = new Set([' ', '\t', '\r', '<', '>', ',', '=', '`']);
 // Heredoc bodies the parser meets are skipped as text; then the runner check runs once on the command without those
 // bodies, and a runner anywhere (cat <<EOF | bash, ( ... ) | sh, source) means a second parse that reads every body. A
 // runner word inside a body (a commit message saying "time") does not count. Two passes at most, both linear.
+// The host shell is not known, so the line is read once per escape dialect it may use and every reading counts: none
+// (cmd), bash (\ escapes, also inside double quotes) and PowerShell (` escapes, <# #> comments). Identical segments are
+// kept once, so a line with no \ or ` is read once.
 function commandSegments(command) {
-  const first = parseSegments(command, true);
+  const dialects = ['', '\\', '`'].filter((e) => !e || command.includes(e) || (e === '`' && command.includes('<#')));
+  if (dialects.length === 1) return dialectSegments(command, '');
+  const seen = new Set();
+  return dialects.flatMap((e) => dialectSegments(command, e)).filter((words) => {
+    const key = words.join('\0');
+    return !seen.has(key) && seen.add(key);
+  });
+}
+function dialectSegments(command, escape) {
+  const first = parseSegments(command, true, escape);
   if (!first.skipped.length) return first.segments;
   let outside = '';
   let from = 0;
@@ -201,9 +213,9 @@ function commandSegments(command) {
     outside += command.slice(from, body.start);
     from = body.after;
   }
-  return hasRunner(outside + command.slice(from)) ? parseSegments(command, false).segments : first.segments;
+  return hasRunner(outside + command.slice(from)) ? parseSegments(command, false, escape).segments : first.segments;
 }
-function parseSegments(command, skipBodies) {
+function parseSegments(command, skipBodies, escape) {
   const segments = [];
   const skipped = [];
   let words = [];
@@ -222,6 +234,8 @@ function parseSegments(command, skipBodies) {
     if (word) words.push(word);
     word = '';
   };
+  // Set once a <# found no #> after it, so the search runs at most once past the last closer (linear).
+  let unclosed = false;
   for (let i = 0; i < command.length; i++) {
     if (skip && i === skip.start) {
       i = skip.after - 1;
@@ -229,14 +243,31 @@ function parseSegments(command, skipBodies) {
       continue;
     }
     const ch = command[i];
+    if (escape === '`' && !quote && !unclosed && ch === '<' && command[i + 1] === '#') {
+      const end = command.indexOf('#>', i + 2);
+      if (end !== -1) {
+        endWord();
+        i = end + 1;
+        continue;
+      }
+      // An unclosed comment stays text: its words are read, which only blocks more.
+      unclosed = true;
+    }
     if (quote) {
-      if (ch === quote) quote = '';
+      if (escape && ch === escape && quote === '"' && (command[i + 1] === '"' || command[i + 1] === escape)) add(command[++i]);
+      else if (ch === quote) quote = '';
       else add(ch);
     } else if ((ch === '\\' || ch === '`') && (command[i + 1] === '\n' || (command[i + 1] === '\r' && command[i + 2] === '\n'))) {
       endWord();
       i += command[i + 1] === '\r' ? 2 : 1;
+    } else if (escape && ch === escape && i + 1 < command.length) {
+      add(command[++i]);
     } else if (ch === '"' || ch === "'") {
       quote = ch;
+    } else if (ch === '&' && (command[i - 1] === '>' || command[i - 1] === '<' || command[i + 1] === '>')) {
+      // A redirect, not a command end: 2>&1, >&2, <&0 (the fd after it is dropped), &> and &>>.
+      endWord();
+      if (command[i + 1] !== '>') while (/[\d-]/.test(command[i + 1] ?? '')) i++;
     } else if (COMMAND_END.has(ch)) {
       endWord();
       if (words.length) segments.push(words);
@@ -244,6 +275,8 @@ function parseSegments(command, skipBodies) {
     } else if (ch === '=' && !option) {
       add(ch);
     } else if (WORD_BREAK.has(ch)) {
+      // The fd number of a redirect (2>x, 2>&1, *>&1 in PowerShell) is no argument: a push must not read it as a refspec.
+      if ((ch === '>' || ch === '<') && (word === '*' || /^\d+$/.test(word))) word = '';
       endWord();
       if (ch === '<' && !skip && skipBodies) {
         heredocs ??= heredocSpans(command);
@@ -418,7 +451,7 @@ function gitHit(args, at, branch) {
         force ||= abbreviates(word, '--force', 5) || abbreviates(word, '--force-with-lease', 8);
         mirror ||= abbreviates(word, '--mirror', 5);
         every ||= word === '--all' || word === '--branches';
-      } else if (/^-[A-Za-z]+$/.test(word)) force ||= word.includes('f');
+      } else if (/^-[A-Za-z0-9]+$/.test(word)) force ||= word.includes('f');
       else positional.push(word);
     }
     const refspecs = positional.slice(1);
@@ -451,11 +484,17 @@ export function ghParts(args, at) {
 const hasHold = (value) => String(value ?? '').split(',').some((label) => label.trim().toLowerCase() === 'hold');
 const HOLD_LINE = 'duyệt gắn hold';
 const HOLD_ADVICE = `Ask in chat; run it only after the owner's newest message has the line "${HOLD_LINE}"; one approval allows one call`;
+// The parser splits an unquoted list (bug,hold, one word in bash) at its commas, so every word after the flag up to the
+// next option counts.
+const holdAfter = (rest, i) => {
+  for (let j = i + 1; j < rest.length && !rest[j].startsWith('-'); j++) if (hasHold(rest[j])) return true;
+  return false;
+};
 function holdHit(area, action, rest) {
   if (area !== 'pr' && area !== 'issue') return false;
-  if (action === 'edit') return rest.some((w, i) => w === '--add-label' && hasHold(rest[i + 1]));
+  if (action === 'edit') return rest.some((w, i) => w === '--add-label' && holdAfter(rest, i));
   if (action !== 'create' && action !== 'new') return false;
-  return rest.some((w, i) => ((w === '--label' || w === '-l') && hasHold(rest[i + 1])) || (/^-l./.test(w) && hasHold(w.slice(2))));
+  return rest.some((w, i) => ((w === '--label' || w === '-l') && holdAfter(rest, i)) || (/^-l./.test(w) && (hasHold(w.slice(2)) || holdAfter(rest, i))));
 }
 function ghHit(args, at) {
   const { area, action, rest, words } = ghParts(args, at);
@@ -529,12 +568,14 @@ const slashed = (text) => String(text).split('\\').join('/');
 /** @type {Array<[RegExp, string]>} */
 export const PROTECTED = [
   [/(^|\/)\.git\/(hooks(\/|$)|config(\.worktree)?$)|(^|\/)\.gitconfig$|(^|\/)\.config\/git\/config$/i, 'gitDir'],
-  [/(^|\/)\.claude\/projects\/.+\.jsonl$|(^|\/)\.codex\/sessions\//i, 'transcript'],
+  [/(^|\/)\.claude\/projects\/.+\.jsonl$|(^|\/)\.codex\/sessions\/|(^|\/)\.gemini\/antigravity\/brain\/[^/]+\/\.system_generated\//i, 'transcript'],
 ];
 // The protected path a command writes: through a redirect, or as an argument of a writing command.
 // Owner grants are read from transcripts, so a command that names one next to anything that writes is refused whole.
-const TRANSCRIPT_DIR = /\.claude[\\/]+projects[\\/]|\.codex[\\/]+sessions[\\/]/i;
-const WRITE_WORD = />|\b(append|write)all\w*|\b(out-file|set-content|add-content|tee|sc|ac|cp|mv|copy|move|copy-item|move-item|dd|sed)\b/i;
+// Antigravity keeps its transcript in brain/<id>/.system_generated/; its artifacts beside it stay writable. Interpreter
+// write APIs (python .write(), node writeFileSync/appendFile, .NET StreamWriter) count as write words.
+const TRANSCRIPT_DIR = /\.claude[\\/]+projects[\\/]|\.codex[\\/]+sessions[\\/]|\.gemini[\\/]+antigravity[\\/]+brain[\\/]+[^\\/\s"']+[\\/]+\.system_generated[\\/]/i;
+const WRITE_WORD = />|\b(append|write)all\w*|\.write\w*\s*\(|appendfile|createwritestream|streamwriter|openwrite|\b(out-file|set-content|add-content|tee|sc|ac|cp|mv|copy|move|copy-item|move-item|dd|sed)\b/i;
 function protectedWrite(command) {
   if (TRANSCRIPT_DIR.test(command) && WRITE_WORD.test(command)) return 'transcript';
   const redirects = [...slashed(command).matchAll(/>{1,2}[ \t]*["']?([^\s"';&|]+)/g)].map((m) => m[1]);
@@ -595,9 +636,15 @@ function commandRuleHit(command, branch, lifted) {
 function agentCliHit(command) {
   let hit = null;
   for (const args of commandArgs(command)) {
-    const at = args.findIndex((w) => !isRunner(w) && !/^(\w+=|-|\d|\/[a-z]$)/i.test(w));
-    const name = baseName(args[at] ?? '').replace(/\.(cmd|ps1|bat)$/, '');
-    const rest = args.slice(at + 1);
+    let at = args.findIndex((w) => !isRunner(w) && !/^(\w+=|-|\d|\/[a-z]$)/i.test(w));
+    let name = baseName(args[at] ?? '').replace(/\.(cmd|ps1|bat)$/, '');
+    // npx [options] <package> and npm exec|x [options] <package> run the package's CLI: @google/gemini-cli@1 is gemini.
+    if (name === 'npx' || (name === 'npm' && (args[at + 1] === 'exec' || args[at + 1] === 'x'))) {
+      at += name === 'npx' ? 1 : 2;
+      while (args[at]?.startsWith('-')) at++;
+      name = baseName(args[at] ?? '').replace(/(.)@.*$/, '$1').replace(/^gemini-cli$/, 'gemini');
+    }
+    const rest = args.slice(at + 1).filter((w) => w !== '--');
     const info = rest.length > 0 && rest.every((w) => CLI_INFO.has(w));
     if (!(((name === 'gemini' || name === 'agy') && !info) || (name === 'claude' && rest.some((w) => w === '--print' || /^-[a-z]*p/i.test(w))) || (name === 'codex' && rest.some((w) => w === 'exec' || w === 'e')))) continue;
     if (rest.some((w, i) => (w === '-m' || w === '--model') && BANNED_MODEL.test(rest[i + 1] ?? ''))) return 'model';
@@ -627,6 +674,13 @@ const SCRIPT_CLONE = resolve(fileURLToPath(new URL('../..', import.meta.url)));
 export const projectRoot = (payload) => process.env.CLAUDE_PROJECT_DIR || gitTop(payload?.cwd) || SCRIPT_CLONE;
 // Where git commands of the payload run: its own repository (a worktree), else the project.
 export const workRoot = (payload) => gitTop(payload?.cwd) || projectRoot(payload);
+// The main checkout of a folder's repository (the parent of its git common dir), where every worktree finds the
+// gitignored skills; the folder itself when it is no repository.
+export function mainCheckout(dir) {
+  try {
+    return dirname(execFileSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd: dir, encoding: 'utf8', timeout: 3000, stdio: ['ignore', 'pipe', 'ignore'] }).trim());
+  } catch { return dir; }
+}
 
 // The current branch of a folder (-C relative to the shell's working folder `cwd`), read only for a push that names no
 // refspec or names HEAD.
@@ -651,6 +705,14 @@ const SERENA_WRITE = /^mcp__serena__(replace_symbol_body|insert_after_symbol|ins
 
 // Any agent-sent value as text without throwing: a JSON object like {"toString":1} breaks String() and a crash lets the
 // call through, so objects become their JSON text and arrays their words (security review of #1641).
+// A JSON object sent as text, parsed; anything else (or `fallback`) when it is no object.
+const parsed = (v, fallback = {}) => {
+  if (typeof v !== 'string') return v;
+  try {
+    const value = JSON.parse(v);
+    return value && typeof value === 'object' && !Array.isArray(value) ? value : fallback;
+  } catch { return fallback; }
+};
 export const text = (v) => (typeof v === 'string' ? v : Array.isArray(v) ? v.map(text).join(' ') : v == null ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v));
 
 // One tool call as { tool, input } whatever the host. Antigravity wraps MCP tools in call_mcp_tool { ServerName, ToolName,
@@ -666,6 +728,8 @@ export function toolCall(payload) {
     for (let i = 0; i < 2 && typeof args === 'string'; i++) { try { args = JSON.parse(args); } catch { break; } }
     input = args && typeof args === 'object' && !Array.isArray(args) ? args : { command: text(args) };
   }
+  // Arguments sent as JSON text (an Antigravity swarm call) are read as the object they hold.
+  if (typeof input === 'string') input = parsed(input, input);
   // Codex apply_patch may send the patch text itself instead of an object.
   if (typeof input === 'string' || Array.isArray(input)) input = { patch: text(input) };
   if (!input || typeof input !== 'object') input = {};
@@ -718,10 +782,18 @@ export function verdict(payload, { branch = /** @type {((dir?: string) => string
   if (/^mcp__.*merge/i.test(tool) && (!/auto_?merge/i.test(tool) || input.enabled !== false)) return block(/auto_?merge/i.test(tool) ? 'autoMerge' : 'merge');
   // HK21: the model a spawn asks for (Claude Agent/Task model, Codex spawn_agent model, Antigravity invoke_subagent Model
   // and Subagents[].Model); a fork ignores it and runs on the parent's model (sessionVerdict). Never lifted.
-  if (SPAWN_TOOLS.test(tool) && input.subagent_type !== 'fork') {
-    const asked = [input.model, input.Model, ...(Array.isArray(input.Subagents) ? input.Subagents.flatMap((s) => [s?.Model, s?.model]) : [])];
-    if (asked.some((m) => BANNED_MODEL.test(text(m)))) return block('model', '');
+  // A spawn that names no model (or inherit, default) runs on the session's: payload model, currentModel or sessionModel
+  // (Codex, Antigravity). The Antigravity swarm tool spawns on add and switches its workers on model.
+  if (SPAWN_TOOLS.test(tool) || (tool === 'swarm' && /^(add|model)$/i.test(text(input.action)))) {
+    const fork = input.subagent_type === 'fork';
+    const subs = Array.isArray(input.Subagents) ? input.Subagents.map((s) => parsed(s)) : [];
+    const asked = fork ? [''] : (subs.length ? subs : [input]).map((s) => text(s?.Model || s?.model).trim());
+    const session = [payload?.model, payload?.currentModel, payload?.sessionModel].map(text);
+    if ((!fork && [input.model, input.Model, ...asked].some((m) => BANNED_MODEL.test(text(m))))
+      || (asked.some((m) => /^(inherit|default)?$/i.test(m)) && session.some((m) => BANNED_MODEL.test(m)))) return block('model', '');
   }
+  // Any MCP tool that sets a model (a scheduled task, a session) is the same escalation.
+  if (/^mcp__/.test(tool) && BANNED_MODEL.test(text(input.model))) return block('model', '');
   // Whether CLAUDE_CODE_SUBAGENT_MODEL beats the model param is not verified (the Agent tool text says no), so a banned
   // value blocks every spawn.
   if ((tool === 'Agent' || tool === 'Task') && BANNED_MODEL.test(process.env.CLAUDE_CODE_SUBAGENT_MODEL ?? '')) {
@@ -795,19 +867,33 @@ export function hookFailed(code, error, payload) {
 
 // The model frontmatter of the agent definition <type>.md, project agents first; '' when none. A plugin agent (plugin:name)
 // is not looked up: it falls back to CLAUDE_CODE_SUBAGENT_MODEL, then the parent's model.
+const CONFIG_DIR = () => process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude');
+// The frontmatter of a Markdown file ('' when it has none), or undefined when the file cannot be read.
+function frontOf(file) {
+  try { return readFileSync(file, 'utf8').replace(/^\uFEFF/, '').match(/^---\r?\n([\s\S]*?)\r?\n---/)?.[1] ?? ''; } catch { return undefined; }
+}
+// The model a frontmatter sets, '' when none. Every model line counts as written (a comment, quotes or a quoted key do
+// not hide a banned name).
+function frontModel(head) {
+  const lines = head.split(/\r?\n/).filter((l) => /^["']?model["']?\s*:/.test(l));
+  const banned = lines.find((l) => BANNED_MODEL.test(l));
+  if (banned) return banned.trim();
+  return (lines[0] ?? '').replace(/^["']?model["']?\s*:/, '').replace(/#.*$/, '').trim().replace(/^["']|["']$/g, '');
+}
 function agentModel(type, root) {
   if (!/^[\w-]+$/.test(type)) return '';
-  for (const dir of [join(root, '.claude', 'agents'), join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'), 'agents')]) {
-    let head;
-    try { head = readFileSync(join(dir, `${type}.md`), 'utf8').replace(/^\uFEFF/, '').match(/^---\r?\n([\s\S]*?)\r?\n---/)?.[1]; } catch { continue; }
-    // Every model line counts as written (a comment, quotes or a quoted key do not hide a banned name).
-    const lines = head?.split(/\r?\n/).filter((l) => /^["']?model["']?\s*:/.test(l)) ?? [];
-    const banned = lines.find((l) => BANNED_MODEL.test(l));
-    if (banned) return banned.trim();
-    const model = (lines[0] ?? '').replace(/^["']?model["']?\s*:/, '').replace(/#.*$/, '').trim().replace(/^["']|["']$/g, '');
+  for (const dir of [join(root, '.claude', 'agents'), join(CONFIG_DIR(), 'agents')]) {
+    const model = frontModel(frontOf(join(dir, `${type}.md`)) ?? '');
     if (model) return model;
   }
   return '';
+}
+// The model of the caller's latest turn, read from its own transcript; '' when unreadable.
+async function parentModel(payload) {
+  try {
+    const { latestModel, ownTranscript } = await import('./hooks/transcript.mjs');
+    return ownTranscript(payload) ? latestModel(ownTranscript(payload)) : '';
+  } catch { return ''; }
 }
 
 // HK11 (Workflow), HK21 for a Claude Code spawn that names no model, HK16 (ponytail) need more than this file: loaded on
@@ -822,22 +908,31 @@ export async function sessionVerdict(payload) {
     const fork = input.subagent_type === 'fork' || input.context === 'fork';
     let model = fork ? '' : text(input.model) || (tool === START_SESSION ? ''
       : agentModel(text(input.subagent_type), projectRoot(payload)) || process.env.CLAUDE_CODE_SUBAGENT_MODEL || '');
-    if (!model || model === 'inherit') {
-      try {
-        const { latestModel, ownTranscript } = await import('./hooks/transcript.mjs');
-        model = ownTranscript(payload) ? latestModel(ownTranscript(payload)) : '';
-      } catch { model = ''; }
-    }
+    if (!model || model === 'inherit') model = await parentModel(payload);
+    if (BANNED_MODEL.test(model)) return { block: block('model', '') };
+  }
+  // A skill runs on: the Skill call's model, else its SKILL.md frontmatter model, else CLAUDE_CODE_SUBAGENT_MODEL, else the
+  // parent's when it runs as a fork (context: fork). SKILL.md is looked up in .claude/skills of the project, of the main
+  // checkout and of the user; a plugin skill (plugin:name) by its name.
+  if (tool === 'Skill') {
+    const name = text(input.skill).split(':').pop() ?? '';
+    const root = workRoot(payload);
+    const head = !/^[\w-]+$/.test(name) ? '' : [join(root, '.claude'), join(mainCheckout(root), '.claude'), CONFIG_DIR()]
+      .map((dir) => frontOf(join(dir, 'skills', name, 'SKILL.md'))).find((h) => h !== undefined) ?? '';
+    let model = text(input.model) || frontModel(head) || process.env.CLAUDE_CODE_SUBAGENT_MODEL || '';
+    if ((!model || model === 'inherit') && /^context\s*:\s*["']?fork\b/m.test(head)) model = await parentModel(payload);
     if (BANNED_MODEL.test(model)) return { block: block('model', '') };
   }
   // The first edit of a file that is not *.md (Claude Code, Codex write tools).
   const patching = /^(apply_patch|ApplyPatch)$/.test(tool);
   const targets = SERENA_WRITE.test(tool) ? [text(input.relative_path)] : !WRITE_TOOLS.test(tool) ? []
-    : patching ? patchPaths([input.patch, input.input, input.command].map(text).join('\n')) : [text(input.file_path ?? input.notebook_path ?? '')];
-  if (payload?.transcript_path && targets.some((f) => f && !/\.md$/i.test(f))) {
+    : patching ? patchPaths([input.patch, input.input, input.command].map(text).join('\n')) : [text(input.file_path ?? input.notebook_path ?? input.Path ?? '')];
+  // Antigravity names its transcript transcriptPath.
+  const transcript = payload?.transcript_path || payload?.transcriptPath;
+  if (transcript && targets.some((f) => f && !/\.md$/i.test(f))) {
     try {
       const { ponytailVerdict } = await import('./hooks/ponytail-ultra.mjs');
-      const reason = ponytailVerdict(payload);
+      const reason = ponytailVerdict({ ...payload, transcript_path: transcript });
       if (reason) return { block: reason };
     } catch { /* HK16 fails open */ }
   }
@@ -928,7 +1023,7 @@ export async function decide(payload, { check = verdict, provider = '' } = {}) {
       note ||= hookFailed('PW', error, payload);
     }
   }
-  if (!reason && payload?.tool_name) reason = (await sessionVerdict(payload)).block ?? null;
+  if (!reason && (payload?.tool_name || payload?.toolCall)) reason = (await sessionVerdict(payload)).block ?? null;
   // A hold approval is spent only by a call that goes through; a used one blocks again.
   if (!reason && spend) {
     try {

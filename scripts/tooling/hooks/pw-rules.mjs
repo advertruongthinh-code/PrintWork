@@ -95,7 +95,11 @@ const PROGRESS = /^#{2,3}[ \t]+tiến độ[ \t]*\r?$/im;
 const TASK = /^[ \t]*[-*][ \t]+\[[ xX]\][ \t]+\S/m;
 const OLD_FORMAT = /^#{2,3}[ \t]+việc kỹ thuật[ \t]*\r?$|^[ \t]*[-*][ \t]+\[[ xX]\][ \t]+owner nghiệm thu/im;
 const WRITER = /(>|\b(set-content|add-content|out-file|tee|cp|mv|copy-item|move-item)\b)/i;
-export function bodyProblem(body) {
+// A type:slice + level:1 issue also needs these sections (the Level 1 plan, as the ps1 guard asked).
+const SLICE_SECTIONS = ['Tệp sẽ sửa', 'Rủi ro', 'Cách hoàn tác', 'Cách kiểm'];
+export function bodyProblem(body, level1Slice = false) {
+  const missing = level1Slice ? SLICE_SECTIONS.filter((s) => !new RegExp(`^#{2,3} ${s}`, 'm').test(body.normalize('NFC'))) : [];
+  if (missing.length) return `a type:slice level:1 issue needs the sections ${missing.map((s) => `"## ${s}"`).join(', ')}`;
   const sections = body.normalize('NFC').split(PROGRESS);
   if (sections.length !== 2) return 'it needs exactly one "### Tiến độ" heading';
   const [inside, ...after] = sections[1].split(/^#{1,3}[ \t]/m);
@@ -122,7 +126,8 @@ function issueHit(command, all, cwd) {
       return block('issue', `Cannot read the body file ${file}; pass the path of a file that exists`);
     }
   }
-  const problem = bodyProblem(body);
+  const labelled = `${command}\n${body}`;
+  const problem = bodyProblem(body, /type:slice/i.test(labelled) && /level:1\b/i.test(labelled));
   return problem ? block('issue', `Follow .github/ISSUE_TEMPLATE: ${problem}`) : null;
 }
 
