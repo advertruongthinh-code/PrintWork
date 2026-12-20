@@ -69,7 +69,7 @@ Bậc model và skill routing là cưỡng chế mềm theo bảng matrix trong 
 | Đoạn chặn | Chặn gì | Làm đúng |
 | --- | --- | --- |
 | `Blocked Codex model '` | Codex dùng `astra` | Dùng model khác (`gpt-6.2-sol`) |
-| `Blocked model '` | Gemini 4 Carbon | Dùng model khác (`gemini-4-neon` / `gemini-4-helium`) |
+| `Blocked model '` | Gemini 4 Carbon | Dùng model khác (`gemini-4-neon` / `gemini-helium`) |
 | `Blocked Fable escalation without owner approv` | Lên Fable (sinh agent, công cụ MCP có tham số `model` Fable như đổi model phiên hoặc tạo việc hẹn giờ, `Workflow` có chuỗi trong nháy đúng bằng tên model Fable trong script hoặc trong `args`, `Skill` có `model` Fable trong frontmatter) khi tin gần nhất không phải của owner, thiếu dòng riêng `duyệt Fable`, hoặc lời duyệt đó đã dùng một lần | Nêu vai trò và model trong chat, hỏi owner, sinh lại sau khi owner trả lời bằng dòng đó |
 | `Blocked edit on a session transcript: transcr` | Agent ghi vào tệp lịch sử phiên, nơi ghi lời owner gõ; lệnh shell vừa nhắc đường dẫn tệp đó vừa có lệnh ghi (bỏ qua chuỗi trong nháy đơn không chứa đường dẫn tệp đó) hoặc `>`/`>>` trỏ vào tệp đó cũng bị chặn. Đây là lớp chặn phụ, chưa kín (đường dẫn trong biến, tên 8.3, node/python vẫn lọt) | Chỉ đọc; tách thao tác ghi sang lệnh khác nếu bị chặn nhầm |
 
@@ -77,7 +77,7 @@ Bậc model và skill routing là cưỡng chế mềm theo bảng matrix trong 
 
 ## Giữ PR bằng nhãn `hold`
 
-Chỉ chủ dự án đặt `hold` (hoặc nhờ agent gắn); không workflow nào tự gắn. Giữ nguyên nhãn khi cập nhật mã hoặc chạy lại CI. Cả agent và workflow đều phải chờ gỡ nhãn trước khi merge. Không tự gỡ nhãn.
+Chỉ chủ dự án đặt `hold` (hoặc nhờ agent gắn); không workflow nào tự gắn. Giữ nguyên nhãn khi cập nhật mã hoặc chạy lại CI. Workflow phải chờ gỡ nhãn trước khi merge; agent không merge PR (HK3, rule tự giữ: chỉ owner và `pr-auto-merge.yml` merge). Không tự gỡ nhãn.
 
 Workflow `pr-auto-merge.yml` kiểm tra lại nhãn trực tiếp trên PR khi thêm hoặc gỡ `hold`, khi PR sẵn sàng, khi bật tự merge của GitHub, khi CI thành công và khi có commit mới lên `main`. Workflow luôn hủy yêu cầu tự merge gốc của GitHub trên PR nó xét (repo không có branch protection nên yêu cầu đó bỏ qua `hold`, đồng bộ và kiểm tra workflow). Khi hết nhãn, PR phải đang mở, cùng repo, nhắm vào `main`, đã thoát bản nháp, đã chứa đỉnh `main` hiện tại và đạt `CI Gate` ở lần CI mới nhất của đúng commit. Mặc định PR đủ điều kiện sẽ tự merge; chỉ `hold` do owner gắn (hoặc nhờ agent gắn) mới chặn, không có nhãn kích hoạt. Workflow đọc nhãn lần cuối ngay trước khi merge và ràng buộc lệnh với SHA đã kiểm tra. PR sửa workflow, kể cả đổi tên tệp ra khỏi `.github/workflows/`, cần người có quyền merge kiểm tra cùng điều kiện.
 

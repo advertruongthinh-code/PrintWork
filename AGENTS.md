@@ -46,17 +46,16 @@ Tích hợp từ [agent-intake-tiers.md](docs/designs/agent-intake-tiers.md) và
 - **Claude Opus 5.5** (max/xhigh/high/medium/low): AA 55/54/48/45/32 | Eng 61 (max) | LB 82.3 (Reasoning **92.2** đồng hạng #1, Coding 79.3) | $4/$20; chi phí mỗi task AA $12.22/$7.40/$4.17/$2.91/$1.16.
 - **Gemini 4 Helium** (xhigh/high/medium/low): AA 55/50/40/25 | Eng 59/55/47/34 | LB 80.9 (Browser Use 96.1, Reasoning 90.2, Coding 73.8; $1.094/task thành công) | $1.50/$7.50. Thay Hydrogen (xhigh 50).
 - **GPT-6.2 Sol** (max/xhigh/high/medium/low): AA 54/52/51/48/36 | Eng 57 (max) | LB 80.0 (Coding 77.8; $0.570/task thành công) | $2/$10.
-- **Claude Sonnet 5.5 và Haiku 5.5:** không routing tự động (ADR #146; Sonnet medium AA 28, Haiku low AA 17). Phía Claude chỉ routing Opus theo effort, `opus (medium)` là workhorse (gồm `general-purpose`). Owner vẫn được tự chỉ định Sonnet hoặc Haiku; hook không chặn.
 - **Skill:** Các bộ dạng workflow (`pstack`, `egm`, `agent-skills`) dùng độc lập theo quy trình của từng bộ; **các skill đơn lẻ giữa các bộ kết hợp linh hoạt** theo bài toán. Chỉ hỏi làm rõ khi yêu cầu thật sự mơ hồ. Skill chỉ-owner-gọi (cờ `disable-model-invocation` của upstream và 15 skill trong `scripts/tooling/sync-agent-skills.ps1` **[V]**, gồm `interview-me`, `test-driven-development`, `code-review-and-quality`, `graphify`, `caveman`) không tự kích theo mô tả: agent chỉ đọc thẳng `SKILL.md` của chúng khi bảng `work_profiles` dưới đây giao đúng loại việc hoặc khi owner gọi tên.
 
 ```yaml
 tiers:
   light:
     when: "*.md thường (ngoài docs/designs/, domain.md, thư mục cấu hình agent), .github/ISSUE_TEMPLATE/*"
-    flow: "worktree -> verify -Scope Repo -> PR -> CI -> tự merge (không cần issue, review, checkpoint, swarm)"
+    flow: "worktree -> verify -Scope Repo -> PR -> CI -> pr-auto-merge.yml merge (không cần issue, review, checkpoint, swarm)"
   medium:
     when: "mã sản phẩm ngoài vùng nhạy cảm, tooling, hook, test, docs/designs/*, docs/domain.md"
-    flow: "issue -> verify theo khu vực (Repo; +Server khi chạm server/crates; +Client & UI smoke khi chạm client) -> review độc lập (tự giữ; bỏ qua khi sửa rule/hook) -> PR -> CI -> tự merge"
+    flow: "issue -> verify theo khu vực (Repo; +Server khi chạm server/crates; +Client & UI smoke khi chạm client) -> review độc lập (tự giữ; bỏ qua khi sửa rule/hook) -> PR -> CI -> pr-auto-merge.yml merge"
     swarm: "chỉ mở /swarm nhỏ (author + verifier) khi có >=2 lát cắt độc lập"
   heavy:
     when: "auth, role_mapping.rs, ApiModels.cs, migrations/, deploy/, scripts/release/, VERSION, Cargo.*, tệp nối hook, .githooks/, đổi hợp đồng API/WS hoặc hành vi xưởng"
@@ -69,17 +68,17 @@ work_profiles:
   explore_ci:
     scope: "Repo, GitHub Actions, Graphify/Serena"
     tier: light | spawn: "inline hoặc 1 subagent đơn"
-    model: { claude: "opus (low)", codex: "gpt-6.2-sol (low)", antigravity: "gemini-4-helium-low / flash" }
+    model: { claude: "opus (low)", codex: "gpt-6.2-sol (low)", antigravity: "gemini-helium-low" }
     skills: { standalone: [graphify, "pstack:ketchup", caveman] }
   design_contract:
     scope: "docs/domain.md, docs/designs/, hợp đồng API/WS/SSE"
     tier: "medium (nâng heavy nếu đổi hợp đồng/hành vi xưởng)" | spawn: "inline hoặc subagent phản biện"
-    model: { claude: "opus (high-xhigh)", codex: "gpt-6.2-sol (high)", antigravity: "gemini-4-neon-high / pro" }
+    model: { claude: "opus (high-xhigh)", codex: "gpt-6.2-sol (high)", antigravity: "gemini-4-neon-high" }
     skills: { workflow: "egm | pstack:architect", standalone: [api-and-interface-design, "pstack:interrogate", "pstack:reframe"] }
   backend_rust:
     scope: "server/ (axum, SQLite WAL, FICLONE, sync DS923+/DS918+), crates/printwork-thumbs/"
     tier: medium | spawn: "subagent hoặc /swarm nhỏ (author + verifier)"
-    model: { claude: "opus (medium) | lỗi khó: opus (high)", codex: "gpt-6.2-sol (medium-high)", antigravity: "gemini-4-helium-high | gemini-4-neon-high" }
+    model: { claude: "opus (medium) | lỗi khó: opus (high)", codex: "gpt-6.2-sol (medium-high)", antigravity: "gemini-helium-high | gemini-4-neon-high" }
     skills: { workflow: "agent-skills | pstack", standalone: [test-driven-development, debugging-and-error-recovery, "pstack:blast-radius"] }
   auth_security_migration:
     scope: "server/src/auth*, role-mapping.json, migrations/"
@@ -89,12 +88,12 @@ work_profiles:
   client_core_win7:
     scope: "client/ PrintWork.Core (.NET 4.8), SMB 1 chạm, 3 tuyến LAN/Tunnel, TOFU TLS, installer/*.ps1 (PS 2.0)"
     tier: medium | spawn: "subagent hoặc /swarm nhỏ"
-    model: { claude: "opus (medium) | mạng/Win7: opus (high)", codex: "gpt-6.2-sol (medium-high)", antigravity: "gemini-4-helium-high | gemini-4-neon-high" }
+    model: { claude: "opus (medium) | mạng/Win7: opus (high)", codex: "gpt-6.2-sol (medium-high)", antigravity: "gemini-helium-high | gemini-4-neon-high" }
     skills: { workflow: "agent-skills | pstack", standalone: [incremental-implementation, debugging-and-error-recovery, "pstack:figure-it-out"] }
   web_ui_client_deployer:
     scope: "Embedded Web UI Client v2 & Deployer v2 (WebView2, Chrome 109 Win7 --app=, HTML/CSS/Lucide, WCAG 2.2 AA, --qa)"
     tier: medium | spawn: "author + verifier (chụp UI smoke + đối chiếu PNG 1:1 mockup)"
-    model: { claude: "opus (medium) | audit: opus (high)", codex: "gpt-6.2-sol (medium-high)", antigravity: "gemini-4-neon-high / gemini-4-helium-high" }
+    model: { claude: "opus (medium) | audit: opus (high)", codex: "gpt-6.2-sol (medium-high)", antigravity: "gemini-4-neon-high / gemini-helium-high" }
     skills: { primary: "impeccable (Operate: mockup HTML/CSS -> implement 1:1)", standalone: [accessibility-engineering, browser-testing-with-devtools, "pstack:unslop (UX copy)"] }
   deployer_infra_release:
     scope: "Deployer .NET 8, Docker DS923+/DS918+, Cloudflare Tunnel, auto-update .zip SHA-256+RSA (HTTP 426), VERSION"
@@ -110,7 +109,7 @@ work_profiles:
 
 ## 5. Vận hành, Xong việc và Giao tiếp với owner
 
-- **Worktree & PR:** Mỗi phiên một worktree riêng (Claude: `EnterWorktree`; Codex/Antigravity: `git worktree add .claude/worktrees/<tên> -b <nhánh>` + `git worktree lock --reason "<agent> session <tên> (pid <pid>)"`; chỉ đọc/QA dùng `--detach`). PR có nhãn `hold` phải chờ gỡ nhãn, kể cả khi CI đã đạt. Không tự gỡ `hold`. Trước khi merge, đồng bộ `origin/main`, verify, kiểm tra CI đúng SHA và đọc lại nhãn hiện tại. Chỉ tự merge khi đủ điều kiện và không còn `hold`. `pr-auto-merge.yml` tự merge theo sự kiện (không polling) khi nhánh đã chứa `main` và CI Gate xanh đúng SHA; PR lỗi thời mà CI đã xanh được workflow tự merge `main` vào nhánh (không rebase, không force-push; mỗi lượt một PR) rồi chạy lại CI bằng `workflow_dispatch`; PR lỗi thời có CI đỏ hoặc cập nhật thất bại chỉ nhận comment, agent hoặc owner tự merge `main` vào nhánh. PR merge/đóng thì tự dọn (`unlock` -> `remove` -> `prune`, xóa nhánh đã merge; xuất `.patch` ra `.dev/` nếu còn sửa chưa commit).
+- **Worktree & PR:** Mỗi phiên một worktree riêng (Claude: `EnterWorktree`; Codex/Antigravity: `git worktree add .claude/worktrees/<tên> -b <nhánh>` + `git worktree lock --reason "<agent> session <tên> (pid <pid>)"`; chỉ đọc/QA dùng `--detach`). PR có nhãn `hold` phải chờ gỡ nhãn, kể cả khi CI đã đạt. Không tự gỡ `hold`. Agent không merge PR, không bật auto-merge và không push thẳng lên `main` (HK3, rule tự giữ): chỉ owner và `pr-auto-merge.yml` merge. `pr-auto-merge.yml` tự merge theo sự kiện (không polling) khi nhánh đã chứa `main` và CI Gate xanh đúng SHA; PR lỗi thời mà CI đã xanh được workflow tự merge `main` vào nhánh (không rebase, không force-push; mỗi lượt một PR) rồi chạy lại CI bằng `workflow_dispatch`; PR lỗi thời có CI đỏ hoặc cập nhật thất bại chỉ nhận comment, agent hoặc owner tự merge `main` vào nhánh. PR merge/đóng thì tự dọn (`unlock` -> `remove` -> `prune`, xóa nhánh đã merge; xuất `.patch` ra `.dev/` nếu còn sửa chưa commit).
 - **Issue & Bàn giao:** Theo dõi trên Project `#1` `PrintWork Roadmap`; nháp giữ ở `.dev/`. `gh issue create` dùng `--body-file` viết ở lệnh riêng theo `.github/ISSUE_TEMPLATE/` **[G] [V]**; tick bằng `scripts/tooling/issue-check.ps1`; commit và PR ghi `Refs #<n>`, không dùng `Closes`/`Fixes`/`Resolves`; thân PR (trừ mức Nhẹ) có `Card: #<n>` và một dòng `Done: <chữ của mục>` cho mỗi mục làm xong, `card-merge.ps1` tick các mục đó và đóng card khi hết mục sau merge (CI kiểm, chi tiết ở [docs/hooks.md](docs/hooks.md)). Mỗi card chỉ có một checklist `Tiến độ` gồm các đầu việc cụ thể của toàn card, không thêm mục việc kỹ thuật riêng hay ô nghiệm thu mặc định. **Vận hành card (rule tự giữ, chi tiết ở [docs/hooks.md](docs/hooks.md)):** tick từng mục ngay khi mục đó có bằng chứng, không dồn về cuối; mục làm khác kế hoạch thì sửa chữ mục và comment lý do rồi mới tick; không tick mục cần owner khi chưa có xác nhận của owner; nhận việc gắn `status:doing`, chờ owner gắn `status:needs-owner`; mỗi báo cáo cho owner kèm trạng thái card `#n: x/y mục`. Issue tooling/ADR/Slice con tự đóng kèm comment khi xong. Đầu phiên đọc `handoff.ps1 Overview` **[H]**, nhận việc chạy `Digest` + `Resume`, dừng khi việc Nặng đang dở phải `handoff.ps1 Save` **[H]**; không viết `docs/STATE.md`.
 - **Phiên bản, Verify & CI:** `VERSION` tăng `MAJOR` phải nâng `min_supported_version`; `-rc.N` không lên xưởng; image production không dùng `:latest`. Chạy `pwsh -File scripts/tooling/verify.ps1` đạt `exit 0` với phạm vi khớp nhánh **[G] [P]** (kiểm đồng bộ hook, PS 2.0 cho `installer/*.ps1`, LF cho SQL/`pre-push`, cấm `docs/STATE.md`, `docs/decisions/`, `docs/reports/`, `docs/operations/`); không sửa test để né lỗi. Job ngoài nightly (`ci.yml`, `pr-auto-merge.yml`, `issue-check.yml`) ưu tiên runner GitHub; khi hết phút Actions, `runner-fallback.yml` đặt biến repo `RUNNER_MODE=local` và chạy lại job trên runner local (job nặng ở PC Windows, job nhẹ ở nhãn chung `printwork-light` của PC và DS918+), nightly trả về `hosted` khi sang tháng. Nightly (`nightly.yml`) luôn chạy local qua `USE_SELF_HOSTED_NAS`/`USE_SELF_HOSTED_WINDOWS`.
 - **UI & Commit:** Sửa UI Desktop hoặc Deployer phải có dấu UI smoke mới, mở xem ảnh PNG mới sau lần sửa cuối, đối chiếu 1:1 với mockup và đưa ảnh vào thân PR làm bằng chứng (Web UI kiểm thêm `--qa` + Chrome DevTools). Tách commit giữa tooling (`.agents/`, `.codex/`, `.claude/`, `scripts/tooling/`) và mã sản phẩm (`client/`, `server/`, `crates/`); chạy `git add` rồi `git commit` thành hai lệnh **[G]**.
