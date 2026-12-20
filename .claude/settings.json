@@ -13,12 +13,12 @@
     ],
     "PreToolUse": [
       {
-        "matcher": "Bash|PowerShell|Read|Grep|Edit|Write|MultiEdit|NotebookEdit|Agent|Task|Workflow|Skill|mcp__.*",
+        "matcher": "Bash|PowerShell|Monitor|Read|Grep|Glob|Edit|Write|MultiEdit|NotebookEdit|Agent|Task|Workflow|Skill|mcp__.*",
         "hooks": [
           {
             "type": "command",
-            "command": "pwsh -NoProfile -ExecutionPolicy Bypass -Command \"& (Join-Path (git rev-parse --show-toplevel) '.agents/hooks/pre-tool-guard.ps1') -Provider claude\"",
-            "timeout": 30
+            "command": "node \"$CLAUDE_PROJECT_DIR/scripts/tooling/pre-tool-guard.mjs\"",
+            "timeout": 15
           }
         ]
       }

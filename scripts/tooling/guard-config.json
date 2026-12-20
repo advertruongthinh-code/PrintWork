@@ -1,0 +1,15 @@
+{
+  "messages": {
+    "merge": "Blocked HK3 merge: only the owner and pr-auto-merge.yml merge PRs",
+    "autoMerge": "Blocked HK3 merge: auto-merge merges without pr-auto-merge.yml",
+    "pushMain": "Blocked HK3 merge: pushing main skips the PR and pr-auto-merge.yml"
+  },
+  "modules": {
+    "HK20": false,
+    "hold": true,
+    "pwRules": true
+  },
+  "heavy": "^(server/(migrations/|src/db/mod\\.rs$|src/(auth\\.rs|krb5_shim\\.c|role_mapping\\.rs|db/sessions\\.rs|routes/mod\\.rs|events\\.rs|routes/orders\\.rs|db/orders\\.rs|files\\.rs|routes/system\\.rs)$|cargo\\.toml$)|client/src/printwork\\.core/(services/(certificatepinvalidator|rememberedsessionstore|sseeventlistener|routeselector|trustedupdatekeys|updateservice)\\.cs|contracts/apimodels\\.cs)$|client/src/printwork\\.desktop/(trusted-endpoints\\.json|views/updategatewindow\\.xaml(\\.cs)?)$|client/src/printwork\\.deployer(\\.[^/]+)?/|installer/|deploy/|scripts/release/|\\.github/workflows/release\\.yml$|version$|cargo\\.(toml|lock)$|crates/[^/]+/cargo\\.toml$|\\.claude/settings(\\.local)?\\.json$|\\.agents/hooks\\.json$|\\.codex/hooks\\.json$|\\.githooks/|scripts/tooling/(pre-tool-guard\\.mjs$|guard-config\\.json$|hooks/))",
+  "handoffGate": "./hooks/handoff-gate.mjs",
+  "handoffSave": "pwsh -File scripts/tooling/handoff.ps1 Save -Task <task> with the checkpoint JSON on stdin (scripts/tooling/README.md)"
+}

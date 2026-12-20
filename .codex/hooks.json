@@ -13,23 +13,12 @@
     ],
     "PreToolUse": [
       {
-        "matcher": "Bash|Read|read_file|Grep|Edit|Write|MultiEdit|apply_patch|ApplyPatch|exec_command|spawn_agent|Agent|Task|collaboration\\.spawn_agent|collaboration__spawn_agent|mcp__.*",
+        "matcher": "Bash|shell|shell_command|exec_command|write_stdin|Read|read_file|Grep|Glob|Edit|Write|MultiEdit|apply_patch|ApplyPatch|.*spawn_agent|Agent|Task|mcp__.*",
         "hooks": [
           {
             "type": "command",
-            "command": "pwsh -NoProfile -ExecutionPolicy Bypass -Command \"& (Join-Path (git rev-parse --show-toplevel) '.agents/hooks/pre-tool-guard.ps1') -Provider codex\"",
-            "timeout": 75
-          }
-        ]
-      }
-    ],
-    "PostModelRequest": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "pwsh -NoProfile -ExecutionPolicy Bypass -Command \"& (Join-Path (git rev-parse --show-toplevel) 'scripts/tooling/handoff-hook.ps1') -Provider codex -Event Failure\"",
-            "timeout": 10
+            "command": "pwsh -NoProfile -ExecutionPolicy Bypass -Command \"node (Join-Path (git rev-parse --show-toplevel) 'scripts/tooling/pre-tool-guard.mjs') --provider codex\"",
+            "timeout": 15
           }
         ]
       }

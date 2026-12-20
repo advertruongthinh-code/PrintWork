@@ -30,8 +30,8 @@ Agent tự nâng mức khi thay đổi làm khác điều người dùng ở xư
 - `Get-PrintWorkBranchChangedFiles` lấy mốc là `main` đọc thẳng từ remote (`git ls-remote`), nên sửa ref `origin/main` cục bộ không giấu được thay đổi. Danh sách là hợp của commit trên nhánh, tệp đã stage, tệp đang sửa và tệp chưa theo dõi, để agent không tách commit để lách. Không đọc được remote hoặc Git lỗi thì trả `$null`; nơi gọi coi là `heavy`.
 - Vùng nhạy cảm thêm `server/src/role_mapping.rs` (auth) và `client/src/PrintWork.Core/Contracts/ApiModels.cs` (`api-contract`).
 - `handoff.ps1 Save` và nhắc nhở của `handoff-hook.ps1` dùng cùng hàm chấm mức.
-- Cổng commit/push của `pre-tool-guard.ps1` đòi phạm vi verify theo mức và khu vực thay vì luôn đầy đủ.
-- Cổng sửa Mức 1 áp cho tệp Nặng; bỏ luật đếm `>= 4` tệp sản phẩm.
+- Phạm vi verify theo mức và khu vực (`pre-push` và CI đòi; cổng commit/push của guard agent đã bỏ ở card #178).
+- Cổng sửa tệp Nặng là HK23 của guard Node (danh sách Nặng ở `scripts/tooling/guard-config.json`, card #178); bỏ luật đếm `>= 4` tệp sản phẩm.
 - Review và audit độc lập là rule agent tự giữ cho Vừa và Nặng; không hook nào chặn vì thiếu review (owner chỉnh ngày 2026-12-07). Rule, hook và tệp nối hook không cần review.
 
 ## 4. Rủi ro và hoàn tác

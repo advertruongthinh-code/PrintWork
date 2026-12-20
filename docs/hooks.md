@@ -1,6 +1,5 @@
 ---
 source:
-  - .agents/hooks/**
   - .agents/hooks.json
   - .claude/settings.json
   - .codex/hooks.json
@@ -10,74 +9,175 @@ source:
 ---
 # Rule của các hook
 
-Mỗi lời chặn của hook có một dòng ở đây: hook chặn gì và làm thế nào cho đúng. Cột "Đoạn chặn" là phần đầu nguyên văn của thông báo. `verify.ps1` báo lỗi khi `pre-tool-guard.ps1` có lời chặn viết sẵn chưa được ghi, khi hook bàn giao có lời nhắc chưa được ghi, khi lời chặn mở đầu bằng biến (`Write-GuardDecision ... 'deny'`; chỉ miễn `$rule.Reason` đã ghép từ chuỗi viết sẵn), hoặc khi hook bàn giao chặn bằng thông báo khác lời nhắc checkpoint.
+Mỗi lời chặn hoặc nhắc của hook có một dòng ở đây: đoạn đầu nguyên văn, chặn gì, làm thế nào cho đúng. Mỗi mục `## HKn:` hoặc `## PWn:` mở đầu bằng `Tầng:`. Lời chặn của guard kết thúc bằng `(docs/hooks.md#<mã>)`, trừ HK21 chỉ báo ba model bị chặn. `tests/tooling/hooks-doc.test.mjs` đỏ khi một lời chặn viết sẵn của guard không có dòng ở đây hoặc một mã không có mục riêng; `verify.ps1` kiểm lời nhắc của hook bàn giao và báo lỗi khi hook bàn giao chặn bằng thông báo khác lời nhắc checkpoint. Thêm hoặc đổi hook thì sửa trang này trong cùng commit.
 
-Nơi đăng ký hook: `.claude/settings.json`, `.codex/hooks.json`, `.agents/hooks.json`, `.githooks/pre-push`.
+Guard agent là `scripts/tooling/pre-tool-guard.mjs`, lõi chép từ TruongThinh-Website (TTw, card #178), module ở `scripts/tooling/hooks/*.mjs`. Phần riêng của PrintWork nằm ở `scripts/tooling/guard-config.json`: `messages` (chữ riêng, chỉ nhận khi giữ nguyên mã và chủ đề; HK3 nói `pr-auto-merge.yml` thay cho `merge-gate`; HK21, HK23, lời lỗi config và lời nhắc lỗi hook không đổi được), `modules` (`hold: true` bật luật nhãn `hold`, `pwRules: true` nạp `hooks/pw-rules.mjs`, `HK20: false` tắt HK20 của TTw nên lời chặn `Blocked HK20 worktree: worktrees are made by pnpm worktree:new under .claude/worktrees` không hiện ở PrintWork), `heavy` (regex tệp mức Nặng cho HK23), `handoffGate` (`hooks/handoff-gate.mjs`), `handoffSave` (lệnh HK23 khuyên chạy). Các mã TTw khác (HK7, HK15, HK19, HK20) không chạy ở PrintWork; `hooks/skill-announce.mjs` (dòng báo `Skill vừa nạp:`) có trong repo nhưng chưa đăng ký.
 
-## PreToolUse: Git và bí mật (`.agents/hooks/pre-tool-guard.ps1`)
+Khác với guard ps1 cũ (`.agents/hooks/pre-tool-guard.ps1`, đã xóa ở card #178 đợt 2): (1) chốt checkpoint Level 1 thành HK23, danh sách tệp Nặng lấy từ `heavy` của `guard-config.json`, và chốt qua khi nhánh có bất kỳ checkpoint nào (không còn đòi checkpoint `working` liệt kê tệp); (2) hook agent bỏ chốt dấu verify khi commit/push, `.githooks/pre-push` **[P]** và CI vẫn đòi `verify.ps1`; (3) bỏ chốt Graphify (đồ thị tươi trước khi truy vấn); (4) guard tự lỗi thì cho qua kèm lời nhắc, trừ HK11 chặn (xem "Khi hook lỗi hoặc vắng"); (5) HK21 không có dòng mở khóa, `duyệt Fable` không còn mở được subagent Fable.
 
-| Đoạn chặn | Chặn gì | Làm đúng |
+## Nơi đăng ký
+
+| Nơi | Hook | Đăng ký ở |
 | --- | --- | --- |
-| `Blocked force-push to preserve pushed Git his` | Sửa lịch sử đã push | Tạo commit mới |
-| `Blocked git reset --hard to prevent accidenta` | `git reset --hard` | Giữ thay đổi, hoặc hỏi owner |
-| `Blocked git push --no-verify; pre-push guard` | Bỏ qua hook pre-push | Chạy push bình thường |
-| `Blocked changing core.hooksPath; ask the owne` | Đổi hoặc gỡ `core.hooksPath` | Hỏi owner |
-| `Blocked git commit/push: .dev/runs/latest/ver` | Commit, `git merge --continue` hoặc push khi dấu verify thiếu, cũ, hoặc không đủ phạm vi cho mức của cả nhánh (Nhẹ: Repo; Vừa: thêm Server/Client theo khu vực; Nặng hoặc không xác định: đầy đủ); xóa nhánh thuần túy (`git push --delete` / `:branch`) được miễn | Chạy `verify.ps1` với phạm vi lời chặn nêu |
-| `Blocked mixed git commit: stage tooling/hook` | Gộp tooling và mã sản phẩm trong một commit thường (merge commit khi có `MERGE_HEAD` được miễn) | Tách commit; chạy `git add` và `git commit` thành hai lệnh |
-| `Blocked cross-agent CLI invocation: name the` | Agent tự ý gọi CLI của agent khác (`codex exec`, `claude -p`, `gemini`) trên Claude, Codex hoặc Antigravity khi chưa có chỉ thị còn hiệu lực trong hội thoại | Nêu rõ lệnh và đợi owner gõ dòng riêng `duyệt gọi CLI` (có hiệu lực suốt hội thoại cho tới khi owner gõ `dừng gọi CLI` / `tắt gọi CLI` / `hủy gọi CLI` / `không duyệt gọi CLI` hoặc mở hội thoại mới) |
-| `Blocked SSH root, sudo, or system package com` | Agent tự ý gọi SSH `root@` / `-l root` / `-o User=root` / `*-root`, leo quyền `sudo`, hoặc cài/gỡ/nâng cấp gói hệ thống (`synopkg`, `apt`, `winget`, `choco`) trên Claude, Codex hoặc Antigravity khi chưa có chỉ thị còn hiệu lực trong hội thoại (giới hạn đã biết: lệnh đẩy qua pipe stdin kiểu `echo "sudo ..." | ssh ...` vẫn thuộc lớp chặn phụ) | Nêu rõ lệnh và đợi owner gõ dòng riêng `duyệt SSH root` (có hiệu lực suốt hội thoại cho tới khi owner gõ `dừng SSH root` / `tắt SSH root` / `hủy SSH root` / `không duyệt SSH root` hoặc mở hội thoại mới) |
-| `Blocked code edit: load ponytail at level ult` | Agent (kể cả subagent Claude, tính theo transcript riêng của nó; không tìm thấy transcript riêng thì tính theo phiên cha) sửa tệp mã trong `client/`, `server/`, `crates/`, `scripts/`, `deploy/`, `.agents/hooks/` (đuôi `.rs .cs .ps1 .py .js .html .css .sql .sh`) hoặc `.githooks/` bằng công cụ sửa tệp, `apply_patch` hoặc công cụ sửa của Serena, khi transcript chưa có lượt đọc `ponytail/SKILL.md` kể từ lần nén ngữ cảnh gần nhất (ADR #156). Giới hạn đã biết: ghi tệp bằng lệnh shell không đi qua chốt này; payload không có transcript thì bỏ qua; chốt chỉ thấy lệnh gọi đọc tệp chứ không kiểm kết quả đọc hay mức `ultra`, nên đây là lời nhắc bắt buộc chứ không chống được agent cố tình lách; owner gõ `/ponytail` không được tính là đã nạp | Đọc tệp `SKILL.md` mà lời chặn nêu, áp dụng mức `ultra` cho phần còn lại của phiên rồi sửa lại. Owner tắt chốt bằng dòng riêng `tắt ponytail` (hiệu lực suốt hội thoại cho tới khi owner gõ `bật ponytail`) |
-| `Blocked adding the 'hold' label: only the own` | Agent gắn nhãn `hold` bằng `gh pr edit`/`gh issue edit` với `--add-label`, `gh pr create`/`gh issue create` với `--label`, hoặc `gh api` ghi nhãn có `hold`, khi tin owner mới nhất chưa có dòng riêng `duyệt gắn hold` (ADR #150). Không chặn đọc nhãn hay `--remove-label` (gỡ `hold` vẫn theo quy tắc agent không tự gỡ). Chốt quét cả văn bản lệnh, nên lệnh chỉ nhắc tới cú pháp gắn `hold` (heredoc, chuỗi) cũng bị chặn; khi đó ghi nội dung ra tệp rồi chạy tệp. Giới hạn đã biết: MCP GitHub, trang web và lệnh lồng trong `bash -c` không bị bắt | Nêu PR/issue và lý do, đợi owner gõ dòng riêng `duyệt gắn hold`; mỗi lần duyệt cho một lệnh (Claude). Codex và Antigravity tính chỉ thị theo hội thoại |
-| `Blocked polling GitHub CLI watcher: use 'gh e` | Agent gọi watcher polling GitHub CLI (`gh run watch`, `gh pr checks --watch` / `-w`) thay cho cơ chế Observer (`#122`) | Dùng `gh event listen --resource <PR_URL> --event com.github.pull_request.check_suite.status.changed.v1,com.github.pull_request.state.changed.v1 --timeout 30m` kèm đọc trạng thái 1 lần (`gh pr checks` / `gh run view`) |
-| `Blocked reading local .env secret files.` | Đọc `.env` | Dùng `.env.example` |
-| `Blocked shell command: more than 16 unclosed <# block comments` | Sau dấu `#>` cuối cùng còn hơn 16 dấu mở `<#` (kể cả nằm trong chuỗi). Không bao giờ đóng được nên chặn ngay, trong thời gian tuyến tính, thay vì quét lại cả lệnh từ mỗi dấu mở | Đóng các khối `<# ... #>`, hoặc đưa văn bản vào tệp bằng công cụ ghi tệp |
-| `Blocked shell command: too long to check safely` | Lệnh dài đến mức luật không kiểm kịp trong 5 giây (hook chạy quá giờ thì không chặn được, nên bị chặn trước) | Tách lệnh, hoặc đưa văn bản dài vào tệp bằng công cụ ghi tệp |
-| `Blocked direct shell access to Kerberos keyta` | Truy cập `*.keytab` | Không đọc; nhờ owner |
-| `Blocked obfuscated git flag: pass standard un` | Cờ Git bị chèn ký tự thoát hoặc dấu nháy bất thường | Dùng cờ Git chuẩn không chèn ký tự thoát |
+| Claude Code | HK1-HK3, HK11, HK16, HK21-HK23, PW1-PW5 | `.claude/settings.json`: `PreToolUse` matcher `Bash|PowerShell|Read|Grep|Glob|Edit|Write|MultiEdit|NotebookEdit|Agent|Task|Workflow|Skill|mcp__.*`, lệnh `node "$CLAUDE_PROJECT_DIR/scripts/tooling/pre-tool-guard.mjs"` (15 giây, chặn bằng exit 2); `SessionStart`, `Stop`, `StopFailure`, `statusLine` gọi `handoff-hook.ps1` |
+| Codex | HK1-HK3, HK16, HK21-HK23, PW1-PW5 | `.codex/hooks.json`: `PreToolUse` (`pre-tool-guard.mjs --provider codex`, 15 giây, trả JSON `decision: block`; đọc `cmd`, lệnh dạng mảng argv, `write_stdin`, tệp trong `apply_patch`, `spawn_agent`); `SessionStart`, `Interrupt`, `Stop` gọi `handoff-hook.ps1`. Chạy khi owner đã trust hook trong Codex |
+| Antigravity | HK1-HK3, HK21-HK23, PW1-PW5; HK16 khi payload có transcript | `.agents/hooks.json`: `printwork-safety-guard` `PreToolUse` (`node ../scripts/tooling/pre-tool-guard.mjs`, 15 giây, trả JSON `decision`); `printwork-handoff` `SessionStart`, `Stop` |
+| Git trên PC | pre-push | `.githooks/pre-push` |
 
-## PreToolUse: khảo sát và sửa mã
+Dòng của owner (`duyệt gắn hold`, `duyệt gọi CLI`, `duyệt SSH root`, `tắt ponytail`, `dùng ultracode`, `đổi repo sang ...`) được đọc từ 16 MB cuối transcript Claude Code và rollout Codex (`event_msg` `user_message`); đoạn dán (`<pasted_content>`) không tính. Guard chưa đọc transcript Antigravity, nên trên Antigravity các luật mở bằng dòng owner vẫn chặn.
 
-| Đoạn chặn | Chặn gì | Làm đúng |
+## HK1: không đọc secret, không in token
+
+Tầng: hook agent. Đọc tên tệp trong lệnh và đường dẫn của tool đọc, sửa, tìm (gồm Serena và `apply_patch`). Tệp bí mật: `.env*` (trừ `.env.example`), `.dev.vars*`, `*.keytab`, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.sqlite`, `*.db`, khóa `id_rsa`/`id_ed25519`/`id_ecdsa`, tệp đăng nhập của Claude, Codex, Gemini, `gh`, `.git-credentials`, `.netrc`, `.pypirc`.
+
+| Lời chặn (đoạn đầu) | Chặn gì | Làm thế nào cho đúng |
 | --- | --- | --- |
-| `Blocked edit on` | Sửa tệp mức Nặng (vùng nhạy cảm, `VERSION`, Cargo, tệp nối hook, `.githooks/`) khi thiếu checkpoint `working` liệt kê tệp đó | Lấy duyệt, rồi `handoff.ps1 Save` |
-| `Blocked unscoped Serena replace_in_files: spe` | Thay hàng loạt không chỉ tệp | Chỉ tệp cụ thể hoặc `dry_run=true` |
-| `Blocked directory-scoped Serena replace_in_fi` | Thay hàng loạt cả thư mục | Chỉ tệp cụ thể |
+| `Blocked HK1 secret: the command names a secret file` | Lệnh nhắc tên tệp bí mật | Không đọc; cần giá trị thì hỏi owner |
+| `Blocked HK1 secret: the command names a file by an 8.3 short name` | Tên ngắn 8.3 (`CREDEN~1.JSO`) che tên tệp bí mật | Dùng đường dẫn dài |
+| `Blocked HK1 secret: secret files are never read by agents` | Tool đọc, sửa, tìm trỏ vào tệp bí mật | Không đọc |
+| `Blocked HK1 secret: an NTFS stream or 8.3 short name can hide a secret file name` | Đường dẫn có stream NTFS hoặc tên ngắn | Dùng đường dẫn dài |
+| `Blocked HK1 secret: a search over a home, credential or root folder can print secret files` | Grep, Glob ở thư mục home, thư mục đăng nhập, gốc ổ | Tìm trong thư mục project |
+| `Blocked HK1 token: the command prints the GitHub token or a stored credential` | `gh auth token`, `gh auth status -t`/`--show-token`, `git credential fill`/`get`, `printenv GH_TOKEN`, `$GH_TOKEN` | `gh auth status` không cờ |
+| `Blocked HK1 guard: the command or path is longer than the guard checks in time` | Lệnh và đường dẫn quá 65.536 ký tự, hoặc tham số lồng quá 50 tầng | Ghi nội dung dài ra tệp, truyền đường dẫn |
+| `Blocked HK1 guard: scripts/tooling/guard-config.json does not parse` | `guard-config.json` có mà không phải object JSON: mọi tool bị chặn, trừ lần sửa chính tệp đó | Sửa tệp thành object JSON |
 
-## PreToolUse: Graphify
+Guard là lớp phụ, không phải sandbox: chuyển hướng shell (`<.env`), glob (`.en?`), chuỗi ghép, code trong `node -e`/`python -c` không bị thấy.
 
-Khi gặp các dòng này, đợi đồ thị làm mới rồi gọi lại. Nếu thiếu tệp hoặc Python, khởi tạo lại Graphify.
+## HK2: không phá lịch sử Git, không tắt Git hook
 
-| Đoạn chặn | Nguyên nhân |
+Tầng: hook agent.
+
+| Lời chặn (đoạn đầu) | Chặn gì | Làm thế nào cho đúng |
+| --- | --- | --- |
+| `Blocked HK2 git: --no-verify skips the Git hooks` | `--no-verify` ở mọi lệnh | Sửa lỗi hook báo rồi chạy lại |
+| `Blocked HK2 git: commit -n skips the Git hooks` | `git commit -n` (kể cả trong cụm cờ) | Như trên |
+| `Blocked HK2 git: changing core.hooksPath turns the Git hooks off` | `git -c core.hooksPath=...`, `git config core.hooksPath <giá trị>`, `--unset` | Hỏi owner; đọc thì được (`git config --get core.hooksPath`) |
+| `Blocked HK2 git: force-push rewrites pushed history` | `-f`, `--force`, `--force-with-lease`, refspec `+nhánh` | Tạo commit mới, merge `main` vào nhánh rồi push thường |
+| `Blocked HK2 git: push --mirror overwrites every remote branch` | `git push --mirror` | Push từng nhánh |
+| `Blocked HK2 git: git reset --hard discards work` | `reset --hard` ở mọi vị trí cờ | Giữ thay đổi, `git reset --soft`, `git restore` từng tệp đã kiểm, hoặc hỏi owner |
+| `Blocked HK2 git: this git config key changes what push, hooks or aliases do` | Ghi `alias.*`, `include.path`, `includeIf.*.path`, `push.default` | Không đổi; cần thì hỏi owner |
+| `Blocked HK2 git: GIT_CONFIG_*, HOME or XDG_CONFIG_HOME swap the config git reads` | Gán `GIT_CONFIG*`, `HOME`, `XDG_CONFIG_HOME` trước lệnh, bằng `export` hoặc `$env:` | Không dùng |
+| `Blocked HK2 git: writing a git config file or under .git/hooks changes the Git hooks` | Ghi vào `.git/hooks/`, `.git/config`, `.git/config.worktree`, `~/.gitconfig`, `~/.config/git/config` bằng tool hoặc lệnh shell | Hook nằm ở `.githooks/`; đọc thì được |
+| `Blocked HK2 git: an apply_patch with no file header the guard can read may write the Git hooks` | `apply_patch` (Codex) không có dòng `*** Add/Update/Delete File:` đọc được | Gửi patch đúng định dạng |
+
+## HK3: không tự gộp PR, không tự gắn `hold`
+
+Tầng: hook agent; `pr-auto-merge.yml` là nơi merge duy nhất. Matcher `mcp__.*` gồm cả tool MCP có chữ `merge`.
+
+| Lời chặn (đoạn đầu) | Chặn gì | Làm thế nào cho đúng |
+| --- | --- | --- |
+| `Blocked HK3 merge: only the owner and pr-auto-merge.yml merge PRs` (chữ gốc của lõi: `Blocked HK3 merge: only the owner and merge-gate merge PRs`) | `gh pr merge` (mọi cờ), `gh api` ghi `pulls/<n>/merge` hoặc `merges`, GraphQL `mergePullRequest`, `mergeBranch`, tool MCP merge | Để `pr-auto-merge.yml` merge khi CI xanh và không có `hold` |
+| `Blocked HK3 merge: auto-merge merges without pr-auto-merge.yml` | GraphQL `enablePullRequestAutoMerge`, `allow_auto_merge=true`, `gh repo edit --enable-auto-merge`, tool bật auto-merge | Không bật; tắt thì được |
+| `Blocked HK3 merge: pushing main skips the PR and pr-auto-merge.yml` | Push có đích `main` (gồm `HEAD`, `@` hoặc không refspec khi đang ở `main`), `--all`, refspec có `*` hoặc `:`; `gh api` ghi ref, nội dung hoặc tên nhánh `main`, `default_branch=` | Push nhánh riêng, mở PR |
+| `Blocked HK3 merge: only the owner changes the repository visibility` | `gh repo edit --visibility`, `gh api` ghi `visibility=`/`private=` | Owner đổi trên GitHub, hoặc tin mới nhất của owner có `đổi repo sang public`/`private` (`hooks/visibility.mjs`) |
+| `Blocked HK3 merge: only merge-gate and Owner gate write the owner-gate status` | `gh api` ghi `statuses/<sha>` với `context=owner-gate` (luật của lõi TTw) | Không ghi |
+| `Blocked HK3 hold: only the owner adds the hold label` | `gh pr/issue edit --add-label`, `gh pr/issue create --label`/`-l`, `gh api .../issues/<n>/labels` có `hold` (ADR #150). Không chặn đọc nhãn hay `--remove-label` | Nêu PR/issue và lý do; chạy sau khi tin mới nhất của owner có dòng riêng `duyệt gắn hold`. Mỗi tin cho một lệnh, lời duyệt chỉ bị dùng khi lệnh đi qua |
+
+## HK11: ultracode chỉ khi owner yêu cầu, không sửa transcript
+
+Tầng: hook agent. Tool `Workflow` qua khi tin gần nhất của owner có cụm `dùng ultracode` (không sau `đừng`, `không`, `chưa`, `chẳng`); quyền hết ở tin owner kế (`hooks/ultracode.mjs`).
+
+| Lời chặn (đoạn đầu) | Chặn gì | Làm thế nào cho đúng |
+| --- | --- | --- |
+| `Blocked HK11 ultracode: the owner's latest message does not say "dùng ultracode"` | Gọi `Workflow` khi tin owner gần nhất không có cụm | Làm không dùng `Workflow`, hoặc xin owner gõ cụm đó |
+| `Blocked HK11 ultracode: the hook could not read the owner's latest message` | Không đọc được transcript hoặc module lỗi | Như trên |
+| `Blocked HK11 transcript: session transcripts are written by Claude Code only` | Ghi vào `~/.claude/projects/**/*.jsonl`, `.codex/sessions/`, thư mục `.system_generated/` của Antigravity hoặc `transcript_path` của phiên | Không sửa transcript; đọc thì được |
+
+## HK16: ponytail khi sửa code
+
+Tầng: hook agent. `hooks/ponytail-ultra.mjs` (ADR #156): lần ghi đầu tiên lên tệp không phải `*.md` bằng `Write`, `Edit`, `MultiEdit`, `NotebookEdit`, `apply_patch` hoặc tool sửa của Serena bị chặn tới khi transcript của chính agent (subagent: `<transcript>/subagents/agent-<id>.jsonl`), sau lần nén ngữ cảnh cuối, có `Read` tệp `ponytail/SKILL.md`, `Skill` `ponytail` hoặc owner gõ `/ponytail` (Codex: lệnh có đường dẫn đó). Skill tìm ở checkout chính (`.agents/skills`, `.claude/skills`), rồi `~/.claude/skills`, `~/.agents/skills`. Owner gõ dòng `tắt ponytail` thì tắt, `bật ponytail` thì bật lại; dòng gần nhất thắng.
+
+| Lời chặn (đoạn đầu) | Chặn gì | Làm thế nào cho đúng |
+| --- | --- | --- |
+| `Blocked HK16 ponytail: read the ponytail skill before the first code edit` | Sửa tệp không phải `*.md` khi chưa đọc skill từ lần nén cuối | Đọc đúng tệp lời chặn ghi, áp dụng mức `ultra`, rồi sửa lại |
+| `PONYTAIL MODE ACTIVE — level:` | Dòng đầu bộ quy tắc ponytail mà module sinh ra (không chặn) | Làm theo ponytail `ultra` |
+
+Lệnh shell ghi tệp (`>`, `Set-Content`) không qua cổng này. Không chạy trên GitHub Actions.
+
+## HK21: subagent không chạy Fable, Astra, Carbon
+
+Tầng: hook agent. Subagent không được chạy model có tên chứa `fable`, `astra`, `carbon` (không phân biệt hoa thường); agent owner tự mở thì được; không có dòng owner nào mở khóa. Model của một lần spawn: tham số `model`; không có thì `model:` trong `.claude/agents/<loại>.md` (repo rồi `~/.claude/agents/`); rồi biến `CLAUDE_CODE_SUBAGENT_MODEL`; rồi model của agent cha (lượt assistant gần nhất trong transcript). `fork` và `model: inherit` lấy model cha.
+
+| Lời chặn (đoạn đầu) | Chặn gì | Làm thế nào cho đúng |
+| --- | --- | --- |
+| `Blocked HK21: Fable, Astra and Carbon are blocked for subagents` | `Agent`, `Task`, `Skill` chạy fork, `spawn_agent` (Codex), `invoke_subagent`/`swarm` (Antigravity), `start_session`, `set_session_model` và tool MCP có `model` cấm; `Workflow` có chuỗi trong nháy trông như mã model cấm; `claude -p`, `codex exec`, `gemini`, `agy` kèm `-m`/`--model` cấm | Lời chặn chỉ báo ba model bị chặn, không gợi ý model khác; chọn model khác |
+
+## HK22: gọi CLI agent khác cần owner duyệt
+
+Tầng: hook agent. Lệnh shell khởi động agent khác ở vị trí lệnh: `codex exec`/`codex e`, `claude -p`/`--print`, `gemini`, `agy` (cả qua `npx`/`npm exec`); chỉ xem thông tin (`--help`, `--version`) thì được. Qua khi owner đã gõ dòng riêng `duyệt gọi CLI`; hết hiệu lực khi owner gõ `dừng gọi CLI`, `tắt gọi CLI`, `hủy gọi CLI` hoặc `không duyệt gọi CLI`. Luật chạy sau mọi luật khác, nên lệnh đã duyệt vẫn bị HK1-HK3, HK21 chặn.
+
+| Lời chặn (đoạn đầu) | Chặn gì | Làm thế nào cho đúng |
+| --- | --- | --- |
+| `Blocked HK22 CLI: starting another agent CLI needs the owner line "duyệt gọi CLI"` | Gọi CLI agent khác khi chưa có dòng duyệt, hoặc có dòng thu hồi mới hơn | Làm trong phiên hiện tại (subagent), hoặc nêu lệnh và xin owner gõ `duyệt gọi CLI` |
+
+## HK23: checkpoint trước khi sửa tệp mức Nặng
+
+Tầng: hook agent. Lần ghi tệp khớp regex `heavy` của `guard-config.json` (vùng nhạy cảm server/client, `migrations/`, `installer/`, `deploy/`, `scripts/release/`, `VERSION`, Cargo, tệp nối hook, `.githooks/`, chính guard và `guard-config.json`) bị chặn khi `.dev/handoff/*/checkpoint.json` của checkout chính không có checkpoint nào có `workspace.branch` trùng nhánh hiện tại (`hooks/handoff-gate.mjs`). Checkout không có `scripts/tooling/handoff.ps1` thì cho qua.
+
+| Lời chặn (đoạn đầu) | Chặn gì | Làm thế nào cho đúng |
+| --- | --- | --- |
+| `Blocked HK23 handoff: save a handoff note before the first edit of a heavy-tier file` | Sửa tệp Nặng khi nhánh chưa có checkpoint; lời chặn ghi `<tệp> is heavy tier and branch <nhánh> has no handoff note` | Lấy duyệt plan (mức Nặng), chạy `pwsh -File scripts/tooling/handoff.ps1 Save -Task <task>` với JSON checkpoint trên stdin ở worktree đó, rồi sửa lại |
+
+## PW1: tách commit tooling và sản phẩm
+
+Tầng: hook agent (`hooks/pw-rules.mjs`, bật bằng `modules.pwRules`).
+
+| Lời chặn (đoạn đầu) | Chặn gì | Làm thế nào cho đúng |
+| --- | --- | --- |
+| `Blocked PW1 commit: git add and git commit run as two commands` | `git add`/`git stage` và `git commit` trong cùng một dòng lệnh | Chạy `git add`, rồi `git commit` thành lệnh riêng |
+| `Blocked PW1 commit: tooling files and product files (client/, server/, crates/) go in separate commits` | Một commit (tính cả `-a`) có tệp tooling (`.agents/`, `.codex/`, `.claude/`, `scripts/tooling/`) lẫn tệp sản phẩm (`client/`, `server/`, `crates/`). Merge commit (có `MERGE_HEAD`) được miễn | Stage và commit từng bên riêng |
+
+## PW2: SSH root, sudo và gói hệ thống cần owner duyệt
+
+Tầng: hook agent.
+
+| Lời chặn (đoạn đầu) | Chặn gì | Làm thế nào cho đúng |
+| --- | --- | --- |
+| `Blocked PW2 root: SSH as root, sudo and system package changes need the owner line "duyệt SSH root"` | `ssh`/`scp` với `root@`, `-l root`, `-o User=root`, alias `*-root`; `sudo`, `doas`, `su`; cài, gỡ, nâng cấp gói bằng `synopkg`, `apt`, `apt-get`, `winget`, `choco` (cả trong lệnh `ssh` chạy) | Nêu lệnh trong chat; chạy sau khi owner gõ dòng riêng `duyệt SSH root` (hiệu lực tới khi owner gõ `dừng SSH root`, `tắt SSH root`, `hủy SSH root` hoặc `không duyệt SSH root`). SSH thường qua alias khóa (`ds918-local`, `ds923-local`) không bị chặn |
+
+## PW3: không dùng watcher polling GitHub
+
+Tầng: hook agent.
+
+| Lời chặn (đoạn đầu) | Chặn gì | Làm thế nào cho đúng |
+| --- | --- | --- |
+| `Blocked PW3 watch: polling GitHub watchers are not used` | `gh run watch`, `gh pr checks --watch`/`-w` (`#122`) | Chạy `gh event listen --resource <PR_URL> --event com.github.pull_request.check_suite.status.changed.v1,com.github.pull_request.state.changed.v1 --timeout 30m` một lần, rồi đọc `gh pr checks` hoặc `gh run view` một lần |
+
+## PW4: `gh issue create` theo mẫu issue
+
+Tầng: hook agent.
+
+| Lời chặn (đoạn đầu) | Chặn gì | Làm thế nào cho đúng |
+| --- | --- | --- |
+| `Blocked PW4 issue: gh issue create needs a body written beforehand with one "Tiến độ" checklist` | Thân issue (`--body-file`/`-F` hoặc `--body`) không có đúng một tiêu đề `### Tiến độ` chứa mọi checkbox, có mục `Việc kỹ thuật` hay ô `Owner nghiệm thu`; issue `type:slice` + `level:1` thiếu `Tệp sẽ sửa`, `Rủi ro`, `Cách hoàn tác`, `Cách kiểm`; tệp body được ghi trong cùng dòng lệnh hoặc không đọc được | Ghi body ra tệp ở một lệnh riêng theo `.github/ISSUE_TEMPLATE/`, rồi `gh issue create --body-file <tệp>` |
+
+Đường dẫn tệp body tính từ `cwd` của lệnh; đường dẫn kiểu `/tmp/...` không đọc được. Không bắt: `gh api`, trang web.
+
+## PW5: Serena `replace_in_files` chỉ một tệp
+
+Tầng: hook agent.
+
+| Lời chặn (đoạn đầu) | Chặn gì | Làm thế nào cho đúng |
+| --- | --- | --- |
+| `Blocked PW5 serena: replace_in_files edits one named file` | Serena `replace_in_files` không có `relative_path`, `.` hoặc trỏ vào thư mục | Ghi một tệp cụ thể, hoặc đặt `dry_run=true` |
+
+## Khi hook lỗi hoặc vắng
+
+| Hook | Lỗi thì |
 | --- | --- |
-| `Blocked stale Graphify query: 0-token AST reb` | Dựng lại đồ thị không thành |
-| `Blocked Graphify query: the local graph is st` | Đồ thị cũ, đang làm mới nền |
-| `Blocked Graphify query: the local graph could` | Không kiểm hoặc làm mới được đồ thị |
-| `Blocked Graphify query: could not acquire the` | Đang có lượt làm mới giữ khóa |
-| `Blocked Graphify query: source or HEAD change` | Mã hoặc HEAD đổi trong lúc làm mới |
-| `Blocked Graphify query: graph.json changed du` | Đồ thị đổi trong lúc kiểm |
-| `Blocked Graphify query: graph.json is missing` | Chưa có đồ thị |
-| `Blocked Graphify query: failed to synchronize` | Không ghi được metadata commit |
-| `Blocked Graphify query: Git HEAD could not be` | Không đọc được HEAD |
-| `Blocked Graphify query: the AST source finger` | Không tính được dấu băm mã |
-| `Blocked Graphify query: the fingerprint helpe` | Không nạp được script dấu băm |
-| `Blocked Graphify query: the local Graphify Py` | Thiếu Python của Graphify hoặc tệp đánh dấu |
-
-## PreToolUse: sinh subagent
-
-Bậc model và skill routing là cưỡng chế mềm theo bảng matrix trong `AGENTS.md` (ADR #108). Hook chỉ chặn 3 ngưỡng chi phí/chính sách (`astra`, Gemini 4 Carbon, Claude Fable thiếu duyệt) và bảo vệ tệp lịch sử phiên.
-
-| Đoạn chặn | Chặn gì | Làm đúng |
-| --- | --- | --- |
-| `Blocked Codex model '` | Codex dùng `astra` | Dùng model khác (`gpt-6.2-sol`) |
-| `Blocked model '` | Gemini 4 Carbon | Dùng model khác (`gemini-4-neon` / `gemini-helium`) |
-| `Blocked Fable escalation without owner approv` | Lên Fable (sinh agent, công cụ MCP có tham số `model` Fable như đổi model phiên hoặc tạo việc hẹn giờ, `Workflow` có chuỗi trong nháy đúng bằng tên model Fable trong script hoặc trong `args`, `Skill` có `model` Fable trong frontmatter) khi tin gần nhất không phải của owner, thiếu dòng riêng `duyệt Fable`, hoặc lời duyệt đó đã dùng một lần | Nêu vai trò và model trong chat, hỏi owner, sinh lại sau khi owner trả lời bằng dòng đó |
-| `Blocked edit on a session transcript: transcr` | Agent ghi vào tệp lịch sử phiên, nơi ghi lời owner gõ; lệnh shell vừa nhắc đường dẫn tệp đó vừa có lệnh ghi (bỏ qua chuỗi trong nháy đơn không chứa đường dẫn tệp đó) hoặc `>`/`>>` trỏ vào tệp đó cũng bị chặn. Đây là lớp chặn phụ, chưa kín (đường dẫn trong biến, tên 8.3, node/python vẫn lọt) | Chỉ đọc; tách thao tác ghi sang lệnh khác nếu bị chặn nhầm |
-
-"Tin gần nhất" của `duyệt Fable` là tin có `origin` gần nhất trên chuỗi `parentUuid` đi ngược từ dòng chứa `tool_use_id` của lệnh gọi hiện tại (#78). Với `duyệt gọi CLI` (#110) và `duyệt SSH root` (#119), chỉ thị tồn tại suốt hội thoại trên cả 3 nền tảng (Claude dò ngược chuỗi `parentUuid` của các tin `human` — vẫn chặn nếu tin kích hoạt mới nhất từ `peer`; Antigravity đọc phần `<USER_REQUEST>` của các dòng `USER_EXPLICIT` để bỏ qua `@[Quote]`/`SYSTEM_MESSAGE`; Codex đọc các `event_msg` `user_message`) cho tới khi gặp chỉ thị thu hồi tương ứng (`dừng ...` / `tắt ...` / `hủy ...` / `không duyệt ...`) hoặc kết thúc hội thoại. Khi đã thấy dòng của lệnh gọi, dòng ghi thêm off-chain hay trùng `uuid` trên Claude bị từ chối; tệp lịch sử quá 1 GB hoặc đọc quá 10 giây coi như chưa duyệt. Giới hạn còn lại: sửa đè một dòng giữa tệp vẫn lọt. Dòng của lệnh gọi đôi khi chưa kịp ghi vào tệp lịch sử khi hook chạy (lệnh đầu tiên của một lượt trả lời), thực tế ứng dụng ghi dòng của lệnh gọi duy nhất trong một lượt sau khi PreToolUse chạy xong. Hook đọc lại tối đa 4 lần cách 250 ms (dòng JSON cụt chỉ làm lượt đọc đó dừng để đọc lại); nếu vẫn không thấy, hook neo vào dòng cuối còn nguyên của tệp (dòng cha mà lệnh gọi sắp ghi sẽ nối vào) rồi đi ngược chuỗi `parentUuid` như thường. Owner chấp nhận đánh đổi này (#144): một dòng ghi thêm vào cuối tệp có thể thành điểm xuất phát, nên chống giả mạo giờ dựa vào chốt cấm agent ghi tệp lịch sử. Tệp được mở ở chế độ chia sẻ rồi đóng ngay để không chặn việc ghi của ứng dụng. Khi từ chối, lý do kèm `[approval check: <mã>]` (`no-transcript-path`, `transcript-missing`, `no-tool-use-id`, `tool-call-not-in-transcript`, `chain-ended-without-directive`, `no-directive`) để biết nhánh nào từ chối.
+| Guard (HK1-HK3, HK21, HK22) | Lỗi bên trong guard: cho qua kèm nhắc `Reminder hook error: a session hook failed and let the call through` (mã HK1), ghi `.tmp/hooks/hook-errors.log`. Payload không đọc được: cho qua. Quá 15 giây hoặc `node` không chạy: host cho tool chạy |
+| `guard-config.json` | Hỏng: chặn mọi tool trừ lần sửa chính tệp đó. Vắng: guard chạy như TTw (không PW1-PW5, không luật `hold`, HK20 bật, HK23 cho qua) |
+| PW1-PW5 | Module lỗi: cho qua kèm cùng lời nhắc với mã `PW`. Git lỗi trong PW1: cho qua |
+| HK3 `hold`, HK3 visibility, HK22, PW2 | Transcript vắng hoặc không đọc được: giữ chặn |
+| HK11 | Chặn |
+| HK16 | Thiếu `SKILL.md`, transcript, dạng transcript lạ hoặc lỗi: cho qua |
+| HK21 | Không đọc được model cha: cho qua; model ghi thẳng trong lệnh gọi vẫn bị chặn |
+| HK23 | Lỗi (git, regex, module): cho qua |
+| Hook bàn giao, pre-push | Xem các mục riêng bên dưới |
 
 ## Giữ PR bằng nhãn `hold`
 
-Chỉ chủ dự án đặt `hold` (hoặc nhờ agent gắn); không workflow nào tự gắn. Giữ nguyên nhãn khi cập nhật mã hoặc chạy lại CI. Workflow phải chờ gỡ nhãn trước khi merge; agent không merge PR (HK3, rule tự giữ: chỉ owner và `pr-auto-merge.yml` merge). Không tự gỡ nhãn.
+Chỉ chủ dự án đặt `hold` (hoặc nhờ agent gắn); không workflow nào tự gắn. Giữ nguyên nhãn khi cập nhật mã hoặc chạy lại CI. Workflow phải chờ gỡ nhãn trước khi merge; agent không merge PR và không tự gắn `hold` (HK3, hook agent chặn: chỉ owner và `pr-auto-merge.yml` merge). Không tự gỡ nhãn.
 
 Workflow `pr-auto-merge.yml` kiểm tra lại nhãn trực tiếp trên PR khi thêm hoặc gỡ `hold`, khi PR sẵn sàng, khi bật tự merge của GitHub, khi CI thành công và khi có commit mới lên `main`. Workflow luôn hủy yêu cầu tự merge gốc của GitHub trên PR nó xét (yêu cầu đó bỏ qua `hold`, đồng bộ và kiểm tra workflow; ruleset `main-ci-gate` của `main` chỉ đòi check `CI Gate`). Khi hết nhãn, PR phải đang mở, cùng repo, nhắm vào `main`, đã thoát bản nháp, đã chứa đỉnh `main` hiện tại và đạt `CI Gate` ở lần CI mới nhất của đúng commit. Mặc định PR đủ điều kiện sẽ tự merge; chỉ `hold` do owner gắn (hoặc nhờ agent gắn) mới chặn, không có nhãn kích hoạt. Workflow đọc nhãn lần cuối ngay trước khi merge và ràng buộc lệnh với SHA đã kiểm tra. PR sửa workflow, kể cả đổi tên tệp ra khỏi `.github/workflows/`, cần người có quyền merge kiểm tra cùng điều kiện.
 
@@ -91,15 +191,9 @@ Cơ chế chạy theo sự kiện (`pull_request`, `workflow_run` của CI chạ
 
 Đây là kiểm soát ở agent và GitHub Actions. Ruleset `main-ci-gate` chỉ đòi `CI Gate`, không biết nhãn `hold` hay điều kiện đồng bộ, và auto-merge gốc cũng vậy, nên workflow không bao giờ bật `--auto`. Repo public: lần CI `pull_request` do bot sinh ra sau khi cập nhật nhánh từng bị giữ `action_required` nên ruleset chặn merge; cài đặt duyệt run của repo đã đổi sang chỉ bắt duyệt người mới dùng GitHub (#182). Người có quyền merge thủ công vẫn phải kiểm tra nhãn. Lệnh merge ràng buộc SHA nhưng không khóa đồng thời nhãn. Thử các tình huống này bằng `pwsh -File scripts/tooling/test-pr-auto-merge.ps1`.
 
-## PreToolUse: tạo issue
+## Card và cổng thân PR
 
-| Đoạn chặn | Chặn gì | Làm đúng |
-| --- | --- | --- |
-| `Blocked issue creation: cannot read body file` | Tệp body không đọc được (sai đường dẫn, biến, stdin, sau `cd`) | Dùng đường dẫn tệp viết thẳng, tính từ thư mục phiên |
-| `Blocked issue creation: write the body file i` | Ghi tệp body và tạo issue trong cùng một lệnh | Tách hai lệnh |
-| `Blocked issue creation: the body (--body-file` | `gh issue create` thiếu checklist chuẩn | Ghi body ra tệp ở một lệnh riêng, đủ mục lời chặn liệt kê, rồi dùng `--body-file` |
-
-Trên PrintWork Roadmap, dùng trường Status để theo dõi trạng thái. Mỗi card chỉ có một checklist dưới tiêu đề `## Tiến độ` hoặc `### Tiến độ`. Mỗi việc có một ô `- [ ]` và nội dung cụ thể. Đánh dấu bằng `scripts/tooling/issue-check.ps1` khi có bằng chứng.
+Thân issue khi tạo do PW4 kiểm. Trên PrintWork Roadmap, dùng trường Status để theo dõi trạng thái. Mỗi card chỉ có một checklist dưới tiêu đề `## Tiến độ` hoặc `### Tiến độ`. Mỗi việc có một ô `- [ ]` và nội dung cụ thể. Đánh dấu bằng `scripts/tooling/issue-check.ps1` khi có bằng chứng.
 
 Quy tắc vận hành card (rule agent tự giữ; riêng `Card:`/`Done:` và lệnh cấm `Closes` do CI và `card-merge.ps1` cưỡng chế, xem cổng thân PR bên dưới; owner kiểm bằng cách mở card):
 
@@ -120,8 +214,6 @@ Cổng thân PR và đóng card sau merge (CI cưỡng chế):
 Bước `PR body gate` của `ci.yml` (chỉ trên PR, đọc tiêu đề và thân PR lúc chạy) gọi `test-pr-body.ps1`. Sau merge, job `card-merge` của `pr-auto-merge.yml` gọi `card-merge.ps1`; job chạy sau lần merge của chính workflow và trên mỗi push lên `main` (merge tay), xét PR vừa merge cùng mọi PR merge trong 3 ngày gần nhất (tìm theo ngày merge). Lượt chạy trên push bị GitHub thay trong hàng đợi (merge tay) được bù ở lượt merge kế tiếp, nên card của PR đó có thể chờ tới lần merge sau; quá 3 ngày không có lần merge nào thì phải tick và đóng card bằng tay. Card chỉ tự đóng khi có checklist, mọi mục đã tick và mọi dòng `Done:` khớp đúng một mục; còn lại thì comment số mục chưa tick. Comment của bot không chép chữ trong thân PR. PR từ fork bị bỏ qua (tác giả fork vẫn sửa được thân PR sau merge), card của nó do owner tick tay. Lỗi đọc card chỉ cảnh báo, không làm đỏ `main`; card đã có comment của bot cho PR đó thì bỏ qua, nên chạy lại không đổi gì. Thân PR sửa sau khi CI xanh không được kiểm lại: rủi ro còn lại này được chấp nhận vì chỉ owner và `pr-auto-merge.yml` merge, và card chỉ đóng khi mọi dòng `Done:` khớp mục.
 
 Giữ mô tả, quyết định, rủi ro và các điều kiện phê duyệt thực tế. Gộp đầu việc vào tiến độ chung của card, không tạo thêm checklist kỹ thuật hoặc ô nghiệm thu mặc định. Slice `level:1` vẫn ghi `Tệp sẽ sửa`, `Rủi ro`, `Cách hoàn tác` và `Cách kiểm`.
-
-Hook kiểm lệnh `gh issue create` và `gh issue new` đi qua công cụ shell mà hook được đăng ký. Không bắt được: `gh api`, trang web, lệnh lồng trong `bash -c` hoặc `pwsh -Command`. Đường dẫn kiểu `/tmp/...` không đọc được; dùng đường dẫn tương đối hoặc kiểu Windows. Chữ `gh issue create` đứng sau xuống dòng, `;` hoặc `(` cũng bị coi là lệnh, kể cả trong heredoc hay chuỗi trong ngoặc kép như thông điệp commit.
 
 ## Đồng bộ spec với code (`scripts/tooling/test-spec-sync.ps1`, ADR #164)
 
@@ -154,6 +246,6 @@ Dùng lại `.dev/runs/latest/verify-stamp.json` nếu còn mới (`-ReuseFreshS
 
 ## Git hooks của Graphify (ADR #113, không chặn)
 
-Hook nhắc Graphify trước khi grep hoặc đọc tệp đã bỏ (ADR #168); quy tắc Graphify trước, Serena sau nằm ở `AGENTS.md` §3.
+Hook agent nhắc hay chặn Graphify đã bỏ (ADR #168, card #178); quy tắc Graphify trước, Serena sau nằm ở `AGENTS.md` §3.
 
 Git hooks (`.githooks/post-commit`, `post-checkout`, `post-merge`, `post-rewrite` và merge driver trong `.gitattributes`):** tự động rebuild đồ thị AST-only (0 token) dưới nền sau khi commit, chuyển nhánh, merge hoặc rebase; hàng đợi `.pending_*` chống rớt sự kiện khi đụng khóa.
