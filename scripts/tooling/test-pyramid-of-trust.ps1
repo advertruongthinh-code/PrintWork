@@ -118,7 +118,7 @@ try {
     toolCall = @{ name = 'invoke_subagent'; args = @{ TypeName = 'security-auditor'; Model = 'gemini-helium-low' } }
     cwd      = $rootPath
   }
-  Assert-Decision $r6a 'allow' 'Soft routing allows security-auditor on flash (ADR #108)'
+  Assert-Decision $r6a 'allow' 'Soft routing allows security-auditor on gemini-helium-low (ADR #108)'
 
   $r6c = Invoke-HookJson $guard 'gemini' @{
     toolCall = @{ name = 'swarm'; args = @{ action = 'add'; name = 'verifier'; brief = 'Run security audit'; model = 'gemini-helium-low' } }
