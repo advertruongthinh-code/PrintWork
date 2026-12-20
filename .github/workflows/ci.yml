@@ -19,7 +19,9 @@ concurrency:
 
 jobs:
   repo-and-security:
-    runs-on: ${{ vars.USE_SELF_HOSTED_WINDOWS == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted", "windows", "fast"]') || 'ubuntu-latest' }}
+    runs-on: ${{ vars.RUNNER_MODE == 'local' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted", "windows", "fast"]') || 'ubuntu-latest' }}
+    # Every job has a timeout: a hung step would otherwise hold the single Windows runner for GitHub's 6 h default.
+    timeout-minutes: 30
     permissions:
       contents: read
       pull-requests: write
@@ -99,14 +101,17 @@ jobs:
 
           $runDocker = 'false'
           if (Test-Path -LiteralPath 'deploy/Dockerfile' -PathType Leaf) {
-            if ($forceAll -or (Test-AreaMatch '^(Cargo\.toml|Cargo\.lock|server/|crates/|deploy/|\.github/workflows/ci\.yml)')) {
+            # deploy/Dockerfile copies VERSION into the image.
+            if ($forceAll -or (Test-AreaMatch '^(Cargo\.toml|Cargo\.lock|VERSION$|server/|crates/|deploy/|\.github/workflows/ci\.yml)')) {
               $runDocker = 'true'
             }
           }
 
           $runClient = 'false'
           if (Test-Path -LiteralPath 'client/PrintWork.sln' -PathType Leaf) {
-            if ($forceAll -or (Test-AreaMatch '^(client/|installer/|scripts/tooling/verify\.ps1|scripts/tooling/test-mockup-parity\.ps1|scripts/tooling/garden-manifest\.json|scripts/tooling/ui-smoke\.ps1|\.github/workflows/ci\.yml)')) {
+            # Client builds read VERSION (Directory.Build.props), embed deploy/docker-compose*.yml (Deployer.Remote) and
+            # test against fixtures linked from server/, deploy/ and scripts/release/ (Deployer.Core.Tests).
+            if ($forceAll -or (Test-AreaMatch '^(client/|installer/|VERSION$|deploy/docker-compose[^/]*\.yml|deploy/\.env\.example|server/migrations/|server/tests/fixtures/|server/src/error\.rs|server/src/routes/(?:mod|system)\.rs|scripts/release/fixtures/|scripts/tooling/verify\.ps1|scripts/tooling/test-mockup-parity\.ps1|scripts/tooling/garden-manifest\.json|scripts/tooling/ui-smoke\.ps1|\.github/workflows/ci\.yml)')) {
               $runClient = 'true'
             }
           }
@@ -324,8 +329,9 @@ jobs:
 
   server-windows:
     runs-on: [self-hosted, windows, fast]
+    timeout-minutes: 45
     needs: repo-and-security
-    if: needs.repo-and-security.outputs.run_server == 'true' && vars.USE_SELF_HOSTED_WINDOWS == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    if: needs.repo-and-security.outputs.run_server == 'true' && vars.RUNNER_MODE == 'local' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -338,8 +344,9 @@ jobs:
 
   server-linux:
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     needs: repo-and-security
-    if: needs.repo-and-security.outputs.run_server == 'true' && (!github.event.repository.private || vars.ENABLE_HOSTED_LINUX == 'true')
+    if: needs.repo-and-security.outputs.run_server == 'true' && vars.RUNNER_MODE != 'local'
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -372,8 +379,9 @@ jobs:
 
   docker-smoke:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     needs: repo-and-security
-    if: needs.repo-and-security.outputs.run_docker == 'true' && (!github.event.repository.private || vars.ENABLE_HOSTED_LINUX == 'true')
+    if: needs.repo-and-security.outputs.run_docker == 'true' && vars.RUNNER_MODE != 'local'
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -441,9 +449,10 @@ jobs:
           exit 1
 
   client-windows:
-    runs-on: ${{ vars.USE_SELF_HOSTED_WINDOWS == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted", "windows", "fast"]') || 'windows-latest' }}
+    runs-on: ${{ vars.RUNNER_MODE == 'local' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted", "windows", "fast"]') || 'windows-latest' }}
+    timeout-minutes: 45
     needs: repo-and-security
-    if: needs.repo-and-security.outputs.run_client == 'true' && (!github.event.repository.private || vars.USE_SELF_HOSTED_WINDOWS == 'true' || vars.ENABLE_HOSTED_WINDOWS == 'true')
+    if: needs.repo-and-security.outputs.run_client == 'true'
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -451,7 +460,7 @@ jobs:
           persist-credentials: false
 
       - name: Cache NuGet packages on hosted runner
-        if: vars.USE_SELF_HOSTED_WINDOWS != 'true'
+        if: vars.RUNNER_MODE != 'local'
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ~/.nuget/packages
@@ -464,12 +473,12 @@ jobs:
         run: pwsh -NoProfile -File scripts/tooling/verify.ps1 -Scope Client
 
       - name: Run Windows UI smoke screenshots (interactive self-hosted runner)
-        if: vars.USE_SELF_HOSTED_WINDOWS == 'true' && vars.ENABLE_WINDOWS_UI_SMOKE == 'true'
+        if: vars.RUNNER_MODE == 'local' && vars.ENABLE_WINDOWS_UI_SMOKE == 'true'
         shell: pwsh
         run: pwsh -NoProfile -File scripts/tooling/ui-smoke.ps1 -SkipBuild
 
       - name: Upload UI smoke screenshots
-        if: vars.USE_SELF_HOSTED_WINDOWS == 'true' && vars.ENABLE_WINDOWS_UI_SMOKE == 'true' && always()
+        if: vars.RUNNER_MODE == 'local' && vars.ENABLE_WINDOWS_UI_SMOKE == 'true' && always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: client-ui-smoke
@@ -479,10 +488,14 @@ jobs:
 
   ci-gate:
     name: CI Gate
-    runs-on: ${{ vars.USE_SELF_HOSTED_WINDOWS == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted", "windows", "fast"]') || 'ubuntu-latest' }}
+    runs-on: ${{ vars.RUNNER_MODE == 'local' && fromJSON('["self-hosted", "printwork-light"]') || 'ubuntu-latest' }}
+    timeout-minutes: 5
     if: always()
     needs: [repo-and-security, server-windows, server-linux, docker-smoke, client-windows]
     env:
+      RUN_SERVER: ${{ needs.repo-and-security.outputs.run_server }}
+      RUN_DOCKER: ${{ needs.repo-and-security.outputs.run_docker }}
+      RUN_CLIENT: ${{ needs.repo-and-security.outputs.run_client }}
       RES_REPO: ${{ needs.repo-and-security.result }}
       RES_SERVER_WIN: ${{ needs.server-windows.result }}
       RES_SERVER_LINUX: ${{ needs.server-linux.result }}
@@ -518,24 +531,51 @@ jobs:
             }
           }
 
+          # A lane is skipped both when its area did not change and when no lane is set up for the runner mode. Only the
+          # first may pass.
+          if ($env:RUN_SERVER -eq 'true' -and $env:RES_SERVER_WIN -ne 'success' -and $env:RES_SERVER_LINUX -ne 'success') {
+            Write-Host '::error::Server files changed but no server lane ran (server-linux on GitHub, server-windows when RUNNER_MODE is local).'
+            exit 1
+          }
+          if ($env:RUN_CLIENT -eq 'true' -and $env:RES_CLIENT -ne 'success') {
+            Write-Host '::error::Client files changed but the client lane did not run.'
+            exit 1
+          }
+          # docker-smoke needs a GitHub-hosted Linux runner, so it does not run when RUNNER_MODE is local; nightly then
+          # builds the image on main.
+          if ($env:RUN_DOCKER -eq 'true' -and $env:RES_DOCKER -ne 'success') {
+            Write-Host '::warning::Docker files changed but docker-smoke did not run (RUNNER_MODE local); the nightly image build is the only check.'
+          }
+
           Write-Host 'CI Gate passed.'
 
   # A run that pr-auto-merge dispatched with GITHUB_TOKEN raises no workflow_run event when it ends, so hand the
   # result back by dispatching pr-auto-merge (workflow_dispatch is the event GITHUB_TOKEN may still start). Runs on
-  # every outcome so a red or cancelled run also lets the update queue move on.
+  # every outcome so a red or cancelled run also lets the update queue move on. github.actor stays the bot when a
+  # person re-runs the run (triggering_actor would change), so a manual re-run also hands its result back.
   notify-auto-merge:
     name: Notify PR Auto-Merge
-    runs-on: ${{ vars.USE_SELF_HOSTED_NAS == 'true' && fromJSON('["self-hosted", "linux", "nas-ds918"]') || (vars.USE_SELF_HOSTED_WINDOWS == 'true' && fromJSON('["self-hosted", "windows", "fast"]') || 'ubuntu-latest') }}
-    if: always() && github.event_name == 'workflow_dispatch' && github.triggering_actor == 'github-actions[bot]'
+    # Local only: when hosted minutes run out the rest of this run is refused, and this job must still report it.
+    runs-on: [self-hosted, printwork-light]
+    timeout-minutes: 5
+    if: always() && github.event_name == 'workflow_dispatch' && github.actor == 'github-actions[bot]'
     needs: [ci-gate]
     permissions:
       actions: write
     steps:
-      - name: Dispatch PR Auto-Merge
+      - name: Dispatch PR Auto-Merge (and Runner Fallback when the gate did not pass)
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          GATE: ${{ needs.ci-gate.result }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
         run: |
+          # This run raises no workflow_run event, so runner-fallback.yml would not see GitHub refusing its jobs.
+          if ($env:GATE -ne 'success') {
+            & gh workflow run runner-fallback.yml --repo $env:GH_REPO --ref main -f "run_id=$($env:RUN_ID)" -f "run_attempt=$($env:RUN_ATTEMPT)"
+            if ($LASTEXITCODE -ne 0) { throw 'Could not dispatch Runner Fallback' }
+          }
           & gh workflow run pr-auto-merge.yml --repo $env:GH_REPO --ref main
           if ($LASTEXITCODE -ne 0) { throw 'Could not dispatch PR Auto-Merge' }

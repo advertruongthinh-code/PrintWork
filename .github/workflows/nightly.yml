@@ -15,6 +15,8 @@ concurrency:
 jobs:
   nightly-server-linux:
     runs-on: ${{ vars.USE_SELF_HOSTED_NAS == 'true' && fromJSON('["self-hosted", "linux", "nas-ds918"]') || 'ubuntu-latest' }}
+    # The slowest green run on the DS918+ took 30 min; a hang must not hold the NAS runner for 6 h.
+    timeout-minutes: 90
     if: "!github.event.repository.private || vars.USE_SELF_HOSTED_NAS == 'true' || vars.ENABLE_HOSTED_LINUX == 'true'"
     env:
       CARGO_BUILD_JOBS: "2"
@@ -186,6 +188,7 @@ jobs:
 
   nightly-client-nuget-audit:
     runs-on: ${{ vars.USE_SELF_HOSTED_WINDOWS == 'true' && fromJSON('["self-hosted", "windows", "fast"]') || 'windows-latest' }}
+    timeout-minutes: 20
     if: "!github.event.repository.private || vars.USE_SELF_HOSTED_WINDOWS == 'true' || vars.ENABLE_HOSTED_WINDOWS == 'true'"
     steps:
       - name: Checkout repository
@@ -290,9 +293,12 @@ jobs:
           }
 
   notify-nightly-failure:
-    if: failure() && github.event_name == 'schedule'
+    # A timed-out or cancelled job is as unverified as a failed one, so it opens the same issue. Read the job results:
+    # cancelled() reports a cancelled workflow, not a job stopped by its timeout.
+    if: always() && github.event_name == 'schedule' && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))
     needs: [nightly-server-linux, nightly-client-nuget-audit, nightly-garden-audit]
-    runs-on: ${{ vars.USE_SELF_HOSTED_NAS == 'true' && fromJSON('["self-hosted", "linux", "nas-ds918"]') || (vars.USE_SELF_HOSTED_WINDOWS == 'true' && fromJSON('["self-hosted", "windows", "fast"]') || 'ubuntu-latest') }}
+    runs-on: [self-hosted, printwork-light]
+    timeout-minutes: 10
     permissions:
       contents: read
       issues: write
@@ -333,3 +339,31 @@ jobs:
             & gh issue create --repo $env:GH_REPO --title $issueTitle --label 'type:bug' --label 'status:backlog' --body-file $bodyFile
             if ($LASTEXITCODE -ne 0) { throw 'Failed to create Nightly failure issue' }
           }
+
+  # Jobs outside nightly prefer GitHub-hosted runners. runner-fallback.yml moves them to the local runners when the
+  # month's hosted minutes run out; once the month changes this puts them back on GitHub.
+  reset-runner-mode:
+    if: github.event_name == 'schedule' && vars.RUNNER_MODE == 'local'
+    runs-on: [self-hosted, printwork-light]
+    timeout-minutes: 5
+    steps:
+      - name: Return to GitHub-hosted runners in a new month
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.PRINTWORK_RUNNER_MODE_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          SINCE: ${{ vars.RUNNER_MODE_SINCE }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $month = (Get-Date).ToUniversalTime().ToString('yyyy-MM')
+          if ($env:SINCE -eq $month) {
+            Write-Host "Hosted minutes ran out this month ($month); staying on local runners."
+            exit 0
+          }
+          if ([string]::IsNullOrWhiteSpace($env:GH_TOKEN)) {
+            Write-Host '::warning::PRINTWORK_RUNNER_MODE_TOKEN is not set. Run: gh variable set RUNNER_MODE --body hosted'
+            exit 0
+          }
+          & gh variable set RUNNER_MODE --repo $env:GH_REPO --body hosted
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot set RUNNER_MODE' }
+          Write-Host "New month ($month): RUNNER_MODE is hosted again."
