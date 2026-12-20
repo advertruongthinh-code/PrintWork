@@ -136,6 +136,8 @@ Hook kiểm lệnh `gh issue create` và `gh issue new` đi qua công cụ shell
 | `level1-dirty-workspace` | Lý do đi kèm dòng trên | `handoff.ps1 Save` |
 | `PrintWork agent ID:` | Lời nhắc đầu phiên (không chặn): đọc `AGENTS.md`; có việc dở thì chạy `handoff.ps1 Digest` | Làm theo lời nhắc |
 
+Checkpoint gắn số card (card #175): `handoff.ps1 Save` nhận `card` (`#<n>` hoặc `<n>`); thiếu thì lấy từ `task_source` dạng `gh:<n>:...` vừa gửi, rồi tới card đã lưu trước đó. Checkpoint hết hạn khi nhánh của nó đã bị xóa, khi upstream của nhánh là `[gone]` (nhánh trên GitHub đã bị xóa, thường là sau khi PR merge; thấy sau `git fetch --prune`), hoặc khi card không còn mở (chỉ xét khi danh sách issue mở đọc được đủ, dưới 100 issue). `Overview` (lời nhắc đầu phiên) ẩn checkpoint hết hạn, ghi số card cạnh tên việc và dòng `Hidden: <n> expired checkpoint(s)`; `Digest` đánh dấu `expired` (chỉ xét nhánh) và không gợi ý `Resume` cho checkpoint đó. Checkpoint `working` có nhánh đã xóa không còn giữ khóa đường dẫn khi `Save`. Thư mục checkpoint cũ không tự xóa.
+
 Các sự kiện khác của hook này chỉ ghi nhận phiên. Không còn hook Stop chặn câu trả lời (ADR #162): không emoji, không đổ log quá 45 dòng và báo lỗi QA kèm số issue là rule văn bản trong `AGENTS.md`; bằng chứng UI smoke (ảnh PNG) nằm trong thân PR.
 
 ## pre-push (`.githooks/pre-push`)

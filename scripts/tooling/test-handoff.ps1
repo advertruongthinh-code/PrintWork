@@ -105,6 +105,46 @@ try {
   $secret = (& $script Overview -Root $fixture -Data @{ issues = @((& $issue 8 ('leak Bearer secret-token-1234567890 ' + ('x' * 300)) @() '2026-01-01')) } | Out-String) | ConvertFrom-Json
   Assert-That ($secret.next[0] -notmatch 'secret-token' -and $secret.next[0].Length -lt 120) 'Overview must redact and cap issue titles'
   Assert-That ($view.checkpoints[0].task -eq 'test-relay' -and $view.checkpoints[0].status -eq 'current') 'Overview must report the newest checkpoint with its drift status'
+  # Card numbers and expiry: a checkpoint of a closed card or of a deleted branch no longer describes live work.
+  $cardBody = $body.Clone(); $cardBody.paths = @('card.md'); $cardBody.card = '175'
+  Assert-That ((Invoke-Handoff Save $cardBody -TaskName 'card-task').checkpoint.card -eq '#175') 'Save must store the card as #<n>'
+  $badCard = $body.Clone(); $badCard.paths = @('card-bad.md'); $badCard.card = 'abc'
+  Invoke-Handoff Save $badCard -Fails -TaskName 'card-bad'
+  $badCard.card = '#1234567890'
+  Invoke-Handoff Save $badCard -Fails -TaskName 'card-bad'
+  $moved = $cardBody.Clone(); $moved.Remove('card'); $moved.expected_revision = 1; $moved.task_source = 'gh:176:doing:alice'
+  Assert-That ((Invoke-Handoff Save $moved -TaskName 'card-task').checkpoint.card -eq '#176') 'A new gh task_source must move the card'
+  $kept = $cardBody.Clone(); $kept.Remove('card'); $kept.expected_revision = 2
+  Assert-That ((Invoke-Handoff Save $kept -TaskName 'card-task').checkpoint.card -eq '#176') 'A save without card or task_source keeps the card'
+  $back = $cardBody.Clone(); $back.expected_revision = 3
+  $null = Invoke-Handoff Save $back -TaskName 'card-task'
+  $openView = (& $script Overview -Root $fixture -Data @{ issues = @((& $issue 175 'card' @('status:doing') '2026-01-01')) } | Out-String) | ConvertFrom-Json
+  Assert-That (@($openView.checkpoints | Where-Object { $_.task -eq 'card-task' -and $_.card -eq '#175' }).Count -eq 1) 'Overview must show the checkpoint of an open card with its number'
+  $closedView = (& $script Overview -Root $fixture -Data @{ issues = @() } | Out-String) | ConvertFrom-Json
+  Assert-That (@($closedView.checkpoints | Where-Object task -eq 'card-task').Count -eq 0 -and $closedView.expired_checkpoints -eq 1) 'Overview must hide the checkpoint of a closed card'
+  $baseBranch = [string](git -C $fixture rev-parse --abbrev-ref HEAD)
+  git -C $fixture switch -q -c merged-branch
+  $branchBody = $body.Clone(); $branchBody.paths = @('branch.md')
+  $null = Invoke-Handoff Save $branchBody -TaskName 'branch-task'
+  git -C $fixture switch -q $baseBranch
+  git -C $fixture branch -q -D merged-branch
+  $reuse = $body.Clone(); $reuse.paths = @('branch.md')
+  $null = Invoke-Handoff Save $reuse -TaskName 'branch-reuse'
+  git -C $fixture switch -q -c pushed-branch
+  git -C $fixture config branch.pushed-branch.remote .
+  git -C $fixture config branch.pushed-branch.merge refs/heads/deleted-upstream
+  $pushedBody = $body.Clone(); $pushedBody.paths = @('pushed.md')
+  $null = Invoke-Handoff Save $pushedBody -TaskName 'pushed-task'
+  git -C $fixture switch -q $baseBranch
+  $goneView = (& $script Overview -Root $fixture -Data @{ issues = @((& $issue 175 'card' @() '2026-01-01')) } | Out-String) | ConvertFrom-Json
+  Assert-That (@($goneView.checkpoints | Where-Object task -eq 'branch-task').Count -eq 0) 'Overview must hide the checkpoint of a deleted branch'
+  Assert-That (@($goneView.checkpoints | Where-Object task -eq 'pushed-task').Count -eq 0 -and $goneView.expired_checkpoints -eq 2) 'Overview must hide the checkpoint of a branch whose upstream is gone'
+  Assert-That (@($goneView.checkpoints | Where-Object task -eq 'card-task').Count -eq 1) 'Overview must keep live checkpoints'
+  $digest = (& $script Digest -Root $fixture -Task 'branch-task' | Out-String) | ConvertFrom-Json
+  Assert-That ($digest.checkpoints[0].expired -eq 'branch_deleted' -and -not (@($digest.next_actions) -match 'Resume -Task branch-task')) 'Digest must mark an expired checkpoint and not offer to resume it'
+  $hookStart = (Invoke-Hook gemini SessionStart @{ conversationId = 'smoke' } | ConvertFrom-Json).injectSteps[0].userMessage
+  Assert-That ($hookStart -match 'card-task #175 \[' -and $hookStart -match 'Hidden: 2 expired checkpoint') 'The session-start overview must show the card and how many checkpoints it hid'
+  foreach ($extra in 'card-task', 'branch-task', 'branch-reuse', 'pushed-task', 'card-bad') { Remove-Item -LiteralPath (Join-Path $fixture ".dev/handoff/$extra") -Recurse -Force -ErrorAction SilentlyContinue }
   Invoke-Handoff Save $body -Fails
   Assert-That ((Invoke-Handoff Check).status -eq 'current') 'Failed saves must preserve the previous checkpoint'
 
