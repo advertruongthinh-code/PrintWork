@@ -3,9 +3,9 @@
   "defaultTier": "T2",
   "tiers": {
     "T0": { "claudeModel": "opus", "claudeEffort": "low", "codexEffort": "low", "swarm": ["gemini-helium-low"] },
-    "T1": { "claudeModel": "opus", "claudeEffort": "medium", "codexEffort": "medium", "swarm": ["gemini-helium-high", "claude-opus-5-5-medium"] },
-    "T2": { "claudeModel": "opus", "claudeEffort": "high", "codexEffort": "high", "swarm": ["gemini-4-neon-high", "claude-opus-5-5-high"] },
-    "T3": { "claudeModel": "opus", "claudeEffort": "xhigh", "codexEffort": "xhigh", "swarm": ["gemini-4-neon-xhigh", "claude-opus-5-5-high"] }
+    "T1": { "claudeModel": "opus", "claudeEffort": "medium", "codexEffort": "medium", "swarm": ["gemini-helium-high", "claude-opus-5-6-medium"] },
+    "T2": { "claudeModel": "opus", "claudeEffort": "high", "codexEffort": "high", "swarm": ["gemini-4-neon-high", "claude-opus-5-6-high"] },
+    "T3": { "claudeModel": "opus", "claudeEffort": "xhigh", "codexEffort": "xhigh", "swarm": ["gemini-4-neon-xhigh", "claude-opus-5-6-high"] }
   },
   "claudeOwnerApproved": { "model": "fable", "effort": "xhigh" },
   "roles": {

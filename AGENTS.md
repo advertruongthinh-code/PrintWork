@@ -39,11 +39,11 @@ Ký hiệu nơi cưỡng chế: **[G]** `scripts/tooling/pre-tool-guard.mjs`, **
 
 ## 4. Điều phối công việc: Mức việc, Swarm, Model & Skill (Cưỡng chế mềm)
 
-Tích hợp từ [agent-intake-tiers.md](docs/designs/agent-intake-tiers.md) và điểm chuẩn cập nhật **2026-12-19**: `artificialanalysis.ai` Intelligence Index v5.1 (AA; thấp hơn v5.0.2 khoảng 3 điểm nên không so trực tiếp với số cũ; Eng = Engineering Index trong `#capability-indexes`) / `livebench.ai` 2.0 (LB; phát hành 2026-12-16; điểm AA ghi kèm mức effort, chi tiết ở [agent-model-routing.md](docs/designs/agent-model-routing.md)):
-- **Gemini 4 Neon** (xhigh): AA 59 | Eng 63 | LB **85.7** (#1 tổng thể; Agentic 82.6, Browser Use 95.6, Research 94.5, Reasoning 89.6; Coding 79.0, thua Astra 88.6).
-- **Claude Opus 5.5** (max/xhigh/high/medium/low): AA 55/54/48/45/32 | Eng 61 (max) | LB 82.3 (Reasoning **92.2** đồng hạng #1, Coding 79.3) | $4/$20; chi phí mỗi task AA $12.22/$7.40/$4.17/$2.91/$1.16.
+Tích hợp từ [agent-intake-tiers.md](docs/designs/agent-intake-tiers.md) và điểm chuẩn cập nhật **2026-12-22**: `artificialanalysis.ai` Intelligence Index v5.1 (AA; thấp hơn v5.0.2 khoảng 3 điểm nên không so trực tiếp với số cũ; Eng = Engineering Index trong `#capability-indexes`) / `livebench.ai` 2.0 (LB; phát hành 2026-12-16; điểm AA ghi kèm mức effort, chi tiết ở [agent-model-routing.md](docs/designs/agent-model-routing.md)):
+- **Gemini 4 Neon** (xhigh/high/medium/low): AA 59/57/51/39 | Eng 63/61/56/46 | LB **85.7** (#1 tổng thể; Agentic 82.6, Browser Use 95.6, Research 94.5, Reasoning 89.6; Coding 79.0, thua Astra 88.6).
+- **Claude Opus 5.6** (xhigh/high/medium/low): AA **62**/61/59/59 | Eng 67/66/64/64 | LB chưa chấm | $4/$20; chi phí mỗi task AA $3.48/$2.20/$1.62/$1.44. Không dùng effort `max` cho Opus 5.6, trần là `xhigh`.
 - **Gemini 4 Helium** (xhigh/high/medium/low): AA 55/50/40/25 | Eng 59/55/47/34 | LB 80.9 (Browser Use 96.1, Reasoning 90.2, Coding 73.8; $1.094/task thành công) | $1.50/$7.50. Thay Hydrogen (xhigh 50).
-- **GPT-6.2 Sol** (max/xhigh/high/medium/low): AA 54/52/51/48/36 | Eng 57 (max) | LB 80.0 (Coding 77.8; $0.570/task thành công) | $2/$10.
+- **GPT-6.2 Sol** (max/xhigh/high/medium/low): AA 54/52/51/48/36 | Eng 57/55/54/51/40 | LB 80.0 (Coding 77.8; $0.570/task thành công) | $2/$10.
 - **Skill:** Các bộ dạng workflow (`pstack`, `egm`, `agent-skills`) dùng độc lập theo quy trình của từng bộ; **các skill đơn lẻ giữa các bộ kết hợp linh hoạt** theo bài toán. Chỉ hỏi làm rõ khi yêu cầu thật sự mơ hồ. Skill chỉ-owner-gọi (cờ `disable-model-invocation` của upstream và 15 skill trong `scripts/tooling/sync-agent-skills.ps1` **[V]**, gồm `interview-me`, `test-driven-development`, `code-review-and-quality`, `graphify`, `caveman`) không tự kích theo mô tả: agent chỉ đọc thẳng `SKILL.md` của chúng khi bảng `work_profiles` dưới đây giao đúng loại việc hoặc khi owner gọi tên.
 
 ```yaml
@@ -81,7 +81,7 @@ work_profiles:
   auth_security_migration:
     scope: "server/src/auth*, role-mapping.json, migrations/"
     tier: heavy | spawn: "/swarm (author + security-auditor + verifier)"
-    model: { claude: "opus (xhigh)", codex: "gpt-6.2-sol (xhigh)", antigravity: "gemini-4-neon-xhigh / claude-opus-5-5-high" }
+    model: { claude: "opus (xhigh)", codex: "gpt-6.2-sol (xhigh)", antigravity: "gemini-4-neon-xhigh / claude-opus-5-6-high" }
     skills: { workflow: "agent-skills | pstack", standalone: [security-and-hardening, doubt-driven-development, "pstack:blast-radius"] }
   client_core_win7:
     scope: "client/ PrintWork.Core (.NET 4.8), SMB 1 chạm, 3 tuyến LAN/Tunnel, TOFU TLS, installer/*.ps1 (PS 2.0)"
