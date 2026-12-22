@@ -246,6 +246,6 @@ Dùng lại `.dev/runs/latest/verify-stamp.json` nếu còn mới (`-ReuseFreshS
 
 ## Git hooks của Graphify (ADR #113, không chặn)
 
-Hook agent nhắc hay chặn Graphify đã bỏ (ADR #168, card #178); quy tắc chọn Graphify hay Serena theo câu hỏi nằm ở `AGENTS.md` §3, lệnh chạy là `scripts/tooling/graphify.ps1`.
+Hook agent nhắc hay chặn Graphify đã bỏ (ADR #168, card #178); quy tắc tìm mã nằm ở `AGENTS.md` §3: `scripts/tooling/uses.mjs` tìm nơi dùng, Serena lọc, Graphify (`scripts/tooling/graphify.ps1`) khám phá. Rule này không có hook cưỡng chế.
 
 Git hooks (`.githooks/post-commit`, `post-checkout`, `post-merge`, `post-rewrite` và merge driver trong `.gitattributes`):** tự động rebuild đồ thị AST-only (0 token) dưới nền sau khi commit, chuyển nhánh, merge hoặc rebase; hàng đợi `.pending_*` chống rớt sự kiện khi đụng khóa.

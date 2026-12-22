@@ -31,12 +31,12 @@ Ký hiệu nơi cưỡng chế: **[G]** `scripts/tooling/pre-tool-guard.mjs`, **
 
 **Phải hỏi owner:** xóa thư mục lớn hoặc dữ liệu chưa backup; sửa ngoài repo; cài package, đổi phiên bản tool/model; đổi phạm vi hoặc quy tắc; dịch vụ tốn tiền.
 
-## 3. Khảo sát mã: Graphify và Serena
+## 3. Khảo sát mã
 
-- Chọn công cụ theo câu hỏi, prompt giao subagent chép mục này ([số đo](scripts/tooling/README.md#graphify-và-serena)). Graphify: `pwsh -File scripts/tooling/graphify.ps1 <lệnh>` (hoặc MCP `graphify`); mã chưa vào `main` thì `git grep`.
-  - Hỏi nhanh hàm X được gọi ở đâu: `callers X`; báo `ambiguous` thì truyền `Class.method` hoặc `FILE:NAME`.
-  - Trước khi đổi chữ ký, đổi tên, xóa, hoặc khi X là kiểu (class, struct, enum): MCP `serena` `find_referencing_symbols`. `callers` gần như không thấy nơi dùng kiểu mà vẫn in "rg agrees". C#: truyền name path đầy đủ có `/` đầu và namespace, ví dụ `/PrintWork.Core.Services/ApiException`; chỉ đưa tên lớp thì hay báo `Found multiple 2 symbols`.
-  - Tệp lớn có gì: `outline FILE` rồi đọc đúng dòng. Khám phá: `query` với một, hai từ khóa, không hỏi cả câu; rồi mới grep rộng.
+- Prompt giao subagent chép mục này ([số đo](scripts/tooling/README.md#tìm-mã)).
+  - X dùng ở đâu: `node scripts/tooling/uses.mjs X [path]` (X là tên trần, không kèm lớp), đọc hết dòng CODE. Tên quá chung thì lọc bằng MCP `serena` `find_referencing_symbols`; C# phải truyền name path đầy đủ có `/` đầu và namespace, ví dụ `/PrintWork.Core.Services/ApiException`, kiểu generic gõ `Tên<T>`.
+  - Đổi tên, đổi chữ ký, xóa: chạy `uses` trước khi sửa, chạy lại với tên cũ sau khi sửa, rồi build và test. Không kết luận "không ai dùng" từ `callers` hay Serena. Mã Rust dưới `cfg(target_os = "linux")` phải build trên Linux (CI).
+  - Chưa biết tên: Graphify `pwsh -File scripts/tooling/graphify.ps1 <lệnh>` (hoặc MCP `graphify`), không thấy mã chưa vào `main`: `query` với một, hai từ khóa, không hỏi cả câu; `outline FILE` rồi đọc đúng dòng; `importers FILE`; `affected X`.
 - Đọc và sửa Rust/C#: tool symbol của `serena` (`find_symbol`, `replace_symbol_body`); đọc thô chỉ cho chuỗi chính xác hoặc tệp nhỏ.
 - Cập nhật skill và MCP dùng chung: chỉ khi owner yêu cầu, bằng `scripts/tooling/update-toolchain.ps1` theo [scripts/tooling/README.md](scripts/tooling/README.md). Không cài lại ở scope user. MCP, skill, subagent của ba app do `sync-agent-skills.ps1` sinh từ `toolchain.lock.json`, không sửa tay; verify báo lệch thì báo owner.
 - Git hooks của Graphify trong `.githooks/` tự làm tươi đồ thị sau commit; sửa nhiều `.rs`/`.cs` chưa commit thì chạy `graphify update .`.

@@ -9,7 +9,7 @@
 3. Chặn ký tự emoji trong toàn bộ file text thuộc phạm vi theo dõi của Git (bao gồm file mới chưa `git add`).
 4. Chặn ký tự tiếng Việt có dấu trong file mã nguồn (`.rs`, `.cs` trừ `*.Designer.cs`, `.xaml`, `.ps1`, `.sql`, ...), yêu cầu tách chuỗi hiển thị giao diện sang `.resx` và viết code/comment/log bằng tiếng Anh.
 5. Kiểm tra chuẩn SemVer (`X.Y.Z` hoặc `X.Y.Z-rc.N`) cho file `VERSION` ở gốc repo (khi có).
-6. Kiểm tra đồng bộ cấu hình hook của cả 3 hệ agent (`.agents/hooks.json`, `.codex/hooks.json`, `.claude/settings.json`) và test guard Node `scripts/tooling/pre-tool-guard.mjs` (`node --test tests/tooling/*.test.mjs`, ca ghim `test-guard-parity.ps1`), kèm `test-handoff.ps1`.
+6. Kiểm tra đồng bộ cấu hình hook của cả 3 hệ agent (`.agents/hooks.json`, `.codex/hooks.json`, `.claude/settings.json`) và test Node của guard `pre-tool-guard.mjs` và lệnh `uses.mjs` (`node --test tests/tooling/*.test.mjs`, ca ghim `test-guard-parity.ps1`), kèm `test-handoff.ps1`.
 7. Chạy cổng kiểm chứng Rust khi có `Cargo.toml`: `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo clippy --workspace --lib --bins -- -D warnings -D clippy::unwrap_used -D clippy::expect_used`, và `cargo test --workspace`.
 8. Chạy cổng kiểm chứng C# `.NET` khi có `.sln` hoặc `.csproj`: `dotnet build --configuration Release` với `TreatWarningsAsErrors=true`, `EnforceCodeStyleInBuild=true`, và `dotnet test --no-build`.
 9. Khi chạy `-Scope Client` (hoặc `All`) trên Windows cục bộ (ngoài GitHub Actions), tự động gọi `ui-smoke.ps1 -SkipBuild` + `PrintWork.InteractiveAudit.exe` (trừ khi truyền `-SkipUiSmoke`) để xuất ảnh chụp thật Light/Dark, kiểm tương tác/binding/cắt chữ tiêu đề cột và ghi dấu SHA-256 vào `.dev/runs/latest/ui-smoke-stamp.json`.
@@ -68,15 +68,42 @@ Owner bấm một lần: Claude duyệt server mới trong `.mcp.json`; Codex tr
 
 Worktree: Claude đọc cấu hình của checkout chính. Codex app chép tệp theo `.worktreeinclude` (theo tài liệu, chưa thử) nhưng bỏ qua liên kết nên thiếu skill; Antigravity không có cách chép. Hai app này nên mở ở checkout chính rồi tạo worktree bằng `git worktree add`.
 
-## Graphify và Serena
+## Tìm mã
+
+Chọn lệnh nào: `AGENTS.md` §3. Cách làm giống TruongThinh-Website: tìm theo chữ để không sót, Serena lọc cho đúng, build và test chốt.
 
 ```powershell
-pwsh -File scripts/tooling/graphify.ps1 callers build_router
-pwsh -File scripts/tooling/graphify.ps1 outline client/src/PrintWork.Core/Services/ApiClient.cs
-pwsh -File scripts/tooling/graphify.ps1 query "thumbnail"
+node scripts/tooling/uses.mjs UnloadImageAsync
+node scripts/tooling/uses.mjs IsRowOpenProperty client/src
 ```
 
-Lệnh chạy trên đồ thị của checkout chính, nên không thấy mã chưa vào `main`. Chọn lệnh nào: `AGENTS.md` §3. Số đo ngày 2026-12-22, Graphify 0.9.132, Serena 2.1.0, số tệp dùng symbol được tìm ra:
+`uses.mjs` nhận tên trần (không kèm `Class.` hay namespace) và in mọi dòng nhắc tới tên đó:
+
+- `CODE`: đọc hết. `[def]` là dòng định nghĩa Rust hoặc C# (trừ enum variant và trường của struct Rust). Quá 150 dòng thì chỉ in số đếm từng tệp: thêm đường dẫn, hoặc lọc bằng Serena.
+- `COMMENTS`: dòng chỉ có comment. Dòng nửa mã nửa comment, `#[...]`, `#if`, `#region` nằm ở `CODE`; dòng giữa một khối comment nhiều dòng cũng nằm ở `CODE`.
+- `DOCS`: tệp `.md`. `[source]` là tài liệu có `source:` trỏ tới tệp định nghĩa tên đó, sửa mã thì xem lại tài liệu này. Đường dẫn chỉ lọc mã và comment, `DOCS` luôn tìm cả repo.
+- Tên C# có đuôi `Property` hoặc `Extension` được tìm thêm dạng bỏ đuôi, chỉ trong `*.xaml` (`IsRowOpenProperty` là `IsRowOpen`, `LocExtension` là `{res:Loc ...}`). Hỏi `IsRowOpen` thì lệnh nhắc chạy thêm `IsRowOpenProperty`.
+- Thấy tệp mới chưa commit, không đọc tệp bị Git ignore.
+- Không thấy: tên ghép lúc chạy, chỗ dùng qua tên khác (`use a as b`, hàm `GetIsRowOpen`/`SetIsRowOpen` của attached property, đuôi `Event` trong XAML). Vì vậy vẫn phải build và test.
+
+Số tệp dùng symbol tìm được, đo ngày 2026-12-22:
+
+| Bộ mẫu | `callers` và Serena gộp lại | `uses.mjs` |
+| --- | --- | --- |
+| 10 ca khó (serde, handler truyền như giá trị, `cfg(linux)`, attached property, event, partial class) | 23/28 | 28/28 |
+| 100 tên lấy mẫu đều (50 Rust, 50 C#) | 316/318 | 318/318 |
+
+Danh sách đúng của 100 tên cũng lập bằng tìm theo chữ, nên hàng đó chỉ cho thấy lệnh không làm rơi tệp; hàng 10 ca khó do một agent độc lập lập. Trong 100 tên có 2 tên quá 150 dòng (`ErrorCode`, `LocalConfigStore`).
+
+### Graphify và Serena
+
+```powershell
+pwsh -File scripts/tooling/graphify.ps1 query "thumbnail"
+pwsh -File scripts/tooling/graphify.ps1 outline client/src/PrintWork.Core/Services/ApiClient.cs
+pwsh -File scripts/tooling/graphify.ps1 importers client/src/PrintWork.Core/Services/ApiClient.cs
+```
+
+Lệnh chạy trên đồ thị của checkout chính, nên không thấy mã chưa vào `main`. `callers` in "rg agrees" cả khi thiếu tệp (6 câu trả lời trong 20 ca khó ở hai repo), nên không dùng để kết luận không ai dùng. Số đo từng công cụ ngày 2026-12-22, Graphify 0.9.132, Serena 2.1.0:
 
 | Câu hỏi | `callers` có `rg` | `callers` không có `rg` | Serena |
 | --- | --- | --- | --- |
