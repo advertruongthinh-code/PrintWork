@@ -34,6 +34,21 @@ source:
 
 Giá token $4 / $20 mỗi 1M (vào/ra). Engineering Index theo từng effort chưa lấy được.
 
+> **Cập nhật 2026-12-22 (ADR #186):** Owner chuyển toàn bộ routing Claude từ Opus 5.5 sang Opus 5.6; ID Antigravity là `claude-opus-5-6-*` (chưa kiểm được Antigravity đã có ID này). Không dùng effort `max` cho Opus 5.6, trần là `xhigh`; effort theo từng bậc giữ nguyên. Điểm AA v5.1 lấy từ `artificialanalysis.ai` ngày 2026-12-22 (`--`: chưa lấy):
+>
+> | Model | Effort | AA Intelligence | Engineering | Strategy & Ops | Phút mỗi task | Chi phí mỗi task |
+> | --- | --- | --- | --- | --- | --- | --- |
+> | Claude Opus 5.6 | max (cấm dùng, chỉ tham khảo) | 65 | 69 | 74 | 26.2 | $11.56 |
+> | Claude Opus 5.6 | xhigh | 62 | 67 | 70 | 8.7 | $3.48 |
+> | Claude Opus 5.6 | high | 61 | 66 | 69 | 5.7 | $2.20 |
+> | Claude Opus 5.6 | medium | 59 | 64 | 68 | 4.6 | $1.62 |
+> | Claude Opus 5.6 | low | 59 | 64 | 66 | 4.2 | $1.44 |
+> | Gemini 4 Neon | xhigh / high / medium / low | 59 / 57 / 51 / 39 | 63 / 61 / 56 / 46 | -- | 20.3 / 13.6 / 7.5 / 3.5 | $7.52 / $4.39 / $2.18 / $1.02 |
+> | Gemini 4 Helium | xhigh / high / medium / low | 55 / 50 / 40 / 25 | 59 / 55 / 47 / 34 | -- | 11.5 / 6.5 / 3.1 / 1.1 | $3.80 / $2.28 / $0.91 / $0.21 |
+> | GPT-6.2 Sol | max / xhigh / high / medium / low | 54 / 52 / 51 / 48 / 36 | 57 / 55 / 54 / 51 / 40 | -- | 11.3 / 6.7 / 5.8 / 4.1 / 2.1 | $1.14 / $0.73 / $0.65 / $0.47 / $0.22 |
+>
+> Giá token Opus 5.6: $4 / $20 mỗi 1M (vào/ra). LiveBench 2.0 (bản 2026-12-16) chưa chấm Opus 5.6.
+
 Chủ dự án duyệt ngày 2026-12-06. Chưa qua phản biện EGM (owner chọn bỏ qua). Phạm vi: Claude, Gemini (Antigravity), Codex.
 
 ## 1. Mục tiêu và ngoài phạm vi
@@ -47,9 +62,9 @@ Chủ dự án duyệt ngày 2026-12-06. Chưa qua phản biện EGM (owner ch�
 | Bậc | Loại việc | Claude (model, effort) | Codex gpt-6.2-sol | Antigravity (swarm, invoke_subagent) |
 | --- | --- | --- | --- | --- |
 | T0 | Tìm kiếm, theo dõi, việc cơ học | opus, low | low | gemini-helium-low |
-| T1 | Thi công theo plan chi tiết, phản biện văn phong | opus, medium | medium | gemini-helium-high hoặc claude-opus-5-5-medium |
-| T2 | Review, QA, verifier, thiết kế phương án | opus, high | high | gemini-4-neon-high hoặc claude-opus-5-5-high |
-| T3 | Bảo mật, vùng nhạy cảm, phán quyết EGM | opus, xhigh | xhigh | gemini-4-neon-xhigh hoặc claude-opus-5-5-high |
+| T1 | Thi công theo plan chi tiết, phản biện văn phong | opus, medium | medium | gemini-helium-high hoặc claude-opus-5-6-medium |
+| T2 | Review, QA, verifier, thiết kế phương án | opus, high | high | gemini-4-neon-high hoặc claude-opus-5-6-high |
+| T3 | Bảo mật, vùng nhạy cảm, phán quyết EGM | opus, xhigh | xhigh | gemini-4-neon-xhigh hoặc claude-opus-5-6-high |
 | T4 | Leo thang đã được owner duyệt | fable, xhigh | không có | không có |
 
 Cấm: Codex dùng model astra; mọi hệ dùng Gemini 4 Carbon. Effort là lựa chọn thiết kế, chưa có benchmark theo từng mức effort.
