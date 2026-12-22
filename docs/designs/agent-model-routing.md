@@ -103,7 +103,7 @@ Cấm: Codex dùng model astra; mọi hệ dùng Gemini 4 Carbon. Effort là l�
 
 ## 6. Antigravity: chỉ dùng hook
 
-Owner chốt ngày 2026-12-06: bắt buộc `Model` trên mỗi lệnh gọi, không ghim trong file agent và không sửa file agent. Quyết định này thay lựa chọn "ghim theo vai" trước đó, vì file agent là hardlink tới bản clone upstream và bộ cập nhật dừng khi nguồn bị sửa local (`update_shared_toolchain.py:81-82`).
+Owner chốt ngày 2026-12-06: bắt buộc `Model` trên mỗi lệnh gọi, không ghim trong file agent và không sửa file agent. Quyết định này thay lựa chọn "ghim theo vai" trước đó, vì file agent là bản chép từ clone upstream và bộ cập nhật (`scripts/tooling/update-toolchain.ps1`) dừng khi nguồn bị sửa local.
 
 ## 7. Giới hạn và việc phải kiểm trước khi coi là xong
 

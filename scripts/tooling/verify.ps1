@@ -221,6 +221,8 @@ try {
 
     # 6c. Owner-only skills stay hidden from the model in the tracked Claude settings (ADR #156).
     & (Join-Path $PSScriptRoot 'sync-agent-skills.ps1') -Check -Root $root
+    & $pwshExe -NoProfile -File (Join-Path $PSScriptRoot 'test-update-toolchain.ps1')
+    if ($LASTEXITCODE -ne 0) { throw 'Toolchain updater self-test failed' }
 
     # 7. Verify versioned .githooks/pre-push (LF).
     $prePushHook = Join-Path $root ".githooks\pre-push"
