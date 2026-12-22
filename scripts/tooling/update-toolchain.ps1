@@ -25,7 +25,7 @@ $packagesPath = Join-Path $rootPath 'scripts/tooling/toolchain-packages.txt'
 # What the last report resolved, so -Update installs exactly the reviewed package list.
 $candidatePath = Join-Path $bundle 'packages-candidate.txt'
 $requested = @('graphifyy>=0.9.97,<1', 'serena-agent>=2.1.0,<3')
-$agentDirs = @('.claude\agents', '.agents\plugins\printwork-toolchain\agents') | ForEach-Object { Join-Path $shared $_ }
+$agentDirs = @('.claude\agents', '.agents\agents') | ForEach-Object { Join-Path $shared $_ }
 
 $lock = Get-Content -Raw -LiteralPath $lockPath | ConvertFrom-Json
 $Only = @($Only | ForEach-Object { $_ -split ',' } | Where-Object { $_ })
@@ -174,6 +174,11 @@ if (-not $Update -and -not $Apply) {
     $changes = @(Compare-Object (Get-Content -LiteralPath $packagesPath) (Get-Content -LiteralPath $candidatePath) | Sort-Object InputObject, SideIndicator)
     if (-not $changes) { Write-Output 'packages are current' }
     foreach ($change in $changes) { Write-Output "packages $(if ($change.SideIndicator -eq '=>') { '+' } else { '-' }) $($change.InputObject)" }
+    if ($lock.PSObject.Properties['mcp']) {
+      $current = $lock.mcp.'chrome-devtools-mcp'
+      $newest = Invoke-Native 'npm' @('view', 'chrome-devtools-mcp', 'version')
+      Write-Output $(if ($newest -eq $current) { 'chrome-devtools-mcp is current' } else { "chrome-devtools-mcp $current -> ${newest}: change toolchain.lock.json, then run sync-agent-skills.ps1" })
+    }
   }
   return
 }
@@ -198,7 +203,7 @@ if ($withPackages) {
 }
 
 # Rebuild the owner-only wrappers from the moved clones, then check what Codex really loads.
-& (Join-Path $PSScriptRoot 'sync-agent-skills.ps1') -Root $rootPath
+try { & (Join-Path $PSScriptRoot 'sync-agent-skills.ps1') -Root $rootPath } catch { $failed += 'sync'; Write-Warning "sync-agent-skills.ps1 stopped half way, run it again: $($_.Exception.Message)" }
 if (Test-Path -LiteralPath (Join-Path $shared '.codex/config.toml')) { Invoke-Probe 'probe-toolchain-codex.py' $runtime }
 if ($failed) { throw "Not updated: $($failed -join ', ')" }
 Write-Output 'PASS toolchain. Restart open agent sessions to load the new version.'

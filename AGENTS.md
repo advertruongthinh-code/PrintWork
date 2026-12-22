@@ -38,7 +38,7 @@ Ký hiệu nơi cưỡng chế: **[G]** `scripts/tooling/pre-tool-guard.mjs`, **
   - Trước khi đổi chữ ký, đổi tên, xóa, hoặc khi X là kiểu (class, struct, enum): MCP `serena` `find_referencing_symbols`. `callers` gần như không thấy nơi dùng kiểu mà vẫn in "rg agrees". C#: truyền name path đầy đủ có `/` đầu và namespace, ví dụ `/PrintWork.Core.Services/ApiException`; chỉ đưa tên lớp thì hay báo `Found multiple 2 symbols`.
   - Tệp lớn có gì: `outline FILE` rồi đọc đúng dòng. Khám phá: `query` với một, hai từ khóa, không hỏi cả câu; rồi mới grep rộng.
 - Đọc và sửa Rust/C#: tool symbol của `serena` (`find_symbol`, `replace_symbol_body`); đọc thô chỉ cho chuỗi chính xác hoặc tệp nhỏ.
-- Cập nhật skill và MCP dùng chung: chỉ khi owner yêu cầu, bằng `scripts/tooling/update-toolchain.ps1` theo [scripts/tooling/README.md](scripts/tooling/README.md). Không cài lại ở scope user.
+- Cập nhật skill và MCP dùng chung: chỉ khi owner yêu cầu, bằng `scripts/tooling/update-toolchain.ps1` theo [scripts/tooling/README.md](scripts/tooling/README.md). Không cài lại ở scope user. MCP, skill, subagent của ba app do `sync-agent-skills.ps1` sinh từ `toolchain.lock.json`, không sửa tay; verify báo lệch thì báo owner.
 - Git hooks của Graphify trong `.githooks/` tự làm tươi đồ thị sau commit; sửa nhiều `.rs`/`.cs` chưa commit thì chạy `graphify update .`.
 
 ## 4. Điều phối công việc: Mức việc, Swarm, Model & Skill (Cưỡng chế mềm)
@@ -97,7 +97,7 @@ work_profiles:
   auth_security_migration:
     scope: "server/src/auth*, role-mapping.json, migrations/"
     tier: heavy | spawn: "/swarm (author + security-auditor + verifier)"
-    model: { claude: "opus (xhigh)", codex: "gpt-6.2-sol (xhigh)", antigravity: "gemini-4-neon-xhigh / claude-opus-5-6-high" }
+    model: { claude: "opus (xhigh)", codex: "gpt-6.2-sol (xhigh)", antigravity: "gemini-4-neon-xhigh" }
     skills: { workflow: "agent-skills | pstack", standalone: [security-and-hardening, doubt-driven-development, deprecation-and-migration, "pstack:blast-radius"] }
   client_core_win7:
     scope: "client/ PrintWork.Core (.NET 4.8), SMB 1 chạm, 3 tuyến LAN/Tunnel, TOFU TLS, installer/*.ps1 (PS 2.0)"

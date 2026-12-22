@@ -26,6 +26,7 @@ foreach ($s in $normalizedScopes) {
 }
 
 $runRepo = ($normalizedScopes -contains 'All') -or ($normalizedScopes -contains 'Repo')
+$toolDrift = $false
 $runServer = ($normalizedScopes -contains 'All') -or ($normalizedScopes -contains 'Server')
 $runClient = ($normalizedScopes -contains 'All') -or ($normalizedScopes -contains 'Client')
 
@@ -221,6 +222,8 @@ try {
 
     # 6c. Owner-only skills stay hidden from the model in the tracked Claude settings (ADR #156).
     & (Join-Path $PSScriptRoot 'sync-agent-skills.ps1') -Check -Root $root
+    # Only a warning, repeated at the end: the machine may follow another branch's lock file.
+    $toolDrift = $LASTEXITCODE -eq 2
     & $pwshExe -NoProfile -File (Join-Path $PSScriptRoot 'test-update-toolchain.ps1')
     if ($LASTEXITCODE -ne 0) { throw 'Toolchain updater self-test failed' }
 
@@ -508,5 +511,6 @@ $verifyStampJson = [PSCustomObject]@{
 } | ConvertTo-Json -Depth 4
 [System.IO.File]::WriteAllText($verifyStampPath, $verifyStampJson, (New-Object System.Text.UTF8Encoding($false)))
 
+if ($toolDrift) { Write-Warning 'Agent tools differ from toolchain.lock.json (listed above): tell the owner, scripts/tooling/README.md says how to fix it' }
 Write-Output "PASS verify"
 exit 0

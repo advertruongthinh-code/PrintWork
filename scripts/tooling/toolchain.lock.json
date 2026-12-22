@@ -2,35 +2,62 @@
   "sources": {
     "egm": {
       "branch": "main",
-      "commit": "636786c9706f999006deaf9d729e50580b3ae885"
+      "commit": "636786c9706f999006deaf9d729e50580b3ae885",
+      "skills": "skills",
+      "except": [
+        "egm"
+      ],
+      "agents": "agents"
     },
     "agent_skills": {
       "branch": "main",
-      "commit": "6d9652ef3c1d10676d2bd61284e66c86cd3c6b41"
+      "commit": "6d9652ef3c1d10676d2bd61284e66c86cd3c6b41",
+      "skills": "skills",
+      "except": [
+        "spec-driven-development"
+      ],
+      "agents": "agents"
     },
     "ponytail": {
       "branch": "main",
-      "commit": "c01848810e995f356b91dfcf5d1d24fa8c5dda67"
+      "commit": "c01848810e995f356b91dfcf5d1d24fa8c5dda67",
+      "skills": "skills",
+      "only": [
+        "ponytail",
+        "ponytail-help",
+        "ponytail-review"
+      ]
     },
     "caveman": {
       "branch": "main",
-      "commit": "c5fea1e0b4f1a619f1c92f0ca5faa78d746bff97"
+      "commit": "c5fea1e0b4f1a619f1c92f0ca5faa78d746bff97",
+      "skills": "skills",
+      "only": [
+        "caveman"
+      ]
     },
     "adhd": {
       "branch": "main",
-      "commit": "658a9d0ff51e087300d864d8fa3569426337f997"
+      "commit": "658a9d0ff51e087300d864d8fa3569426337f997",
+      "skills": "skills"
     },
     "impeccable": {
       "branch": "main",
-      "commit": "863e10a921be9122f24ed11539c09cc093e3e1b6"
+      "commit": "863e10a921be9122f24ed11539c09cc093e3e1b6",
+      "skills": ".agents/skills"
     },
     "graphify": {
       "branch": "v8",
-      "commit": "2229fd5871a460d383406b889fe3ba1f7108a418"
+      "commit": "2229fd5871a460d383406b889fe3ba1f7108a418",
+      "skills": "skills"
     },
     "pstack": {
       "branch": "main",
-      "commit": "0e62c9820c8b4a4b755e5fd3d7942635298fdd4d"
+      "commit": "0e62c9820c8b4a4b755e5fd3d7942635298fdd4d",
+      "skills": "pstack/skills"
     }
+  },
+  "mcp": {
+    "chrome-devtools-mcp": "1.17.0"
   }
 }
