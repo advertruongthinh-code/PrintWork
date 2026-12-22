@@ -41,11 +41,16 @@ Ký hiệu nơi cưỡng chế: **[G]** `scripts/tooling/pre-tool-guard.mjs`, **
 
 ## 4. Điều phối công việc: Mức việc, Swarm, Model & Skill (Cưỡng chế mềm)
 
-Tích hợp từ [agent-intake-tiers.md](docs/designs/agent-intake-tiers.md) và điểm chuẩn cập nhật **2026-12-22**: `artificialanalysis.ai` Intelligence Index v5.1 (AA; thấp hơn v5.0.2 khoảng 3 điểm nên không so trực tiếp với số cũ; Eng = Engineering Index trong `#capability-indexes`) / `livebench.ai` 2.0 (LB; phát hành 2026-12-16; điểm AA ghi kèm mức effort, chi tiết ở [agent-model-routing.md](docs/designs/agent-model-routing.md)):
-- **Gemini 4 Neon** (xhigh/high/medium/low): AA 59/57/51/39 | Eng 63/61/56/46 | LB **85.7** (#1 tổng thể; Agentic 82.6, Browser Use 95.6, Research 94.5, Reasoning 89.6; Coding 79.0, thua Astra 88.6).
-- **Claude Opus 5.6** (xhigh/high/medium/low): AA **62**/61/59/59 | Eng 67/66/64/64 | LB chưa chấm | $4/$20; chi phí mỗi task AA $3.48/$2.20/$1.62/$1.44. Không dùng effort `max` cho Opus 5.6, trần là `xhigh`.
-- **Gemini 4 Helium** (xhigh/high/medium/low): AA 55/50/40/25 | Eng 59/55/47/34 | LB 80.9 (Browser Use 96.1, Reasoning 90.2, Coding 73.8; $1.094/task thành công) | $1.50/$7.50. Thay Hydrogen (xhigh 50).
-- **GPT-6.2 Sol** (max/xhigh/high/medium/low): AA 54/52/51/48/36 | Eng 57/55/54/51/40 | LB 80.0 (Coding 77.8; $0.570/task thành công) | $2/$10.
+Tích hợp từ [agent-intake-tiers.md](docs/designs/agent-intake-tiers.md). Điểm lấy ngày **2026-12-22**, theo thứ tự effort ở cột đầu: AA = Artificial Analysis v5.1, FC = FrontierCode 2.0 (viết mã), CB = CursorBench 4.1 (sửa mã nhiều tệp), LB = LiveBench 2.0 tổng (chỉ chấm một mức). Bảng đủ chỉ số, nguồn và lý do ở [agent-model-routing.md](docs/designs/agent-model-routing.md).
+
+| Model (effort) | AA | FC | CB | LB |
+| --- | --- | --- | --- | --- |
+| Claude Opus 5.6 (max/xhigh/high/medium/low) | 65/62/61/59/59 | 56/58/56/56/56 | 64/61/61/59/59 | 87.4 |
+| Gemini 4 Neon (xhigh/high/medium/low) | 59/57/51/39 | 45/46/38/27 | 65/64/58/46 | 85.7 |
+| Gemini Helium (xhigh/high/medium/low) | 55/50/40/25 | 37/33/22/8 | 57/55/45/29 | 80.9 |
+| GPT-6.2 Sol (max/xhigh/high/medium/low) | 54/52/51/48/36 | 44/40/40/38/33 | 57/54/53/51/38 | 80.0 |
+
+- **Effort:** Opus 5.6 `high` mặc định, `xhigh` cho bảo mật và thiết kế, `low` cho tìm kiếm và việc cơ học, cấm `max`. Sol `high` mặc định, `medium` cho tìm kiếm, trần `xhigh`, không dùng `low`. Neon `high`, `xhigh` cho bảo mật và thiết kế. Helium `low` cho tìm kiếm, `high` cho QA trình duyệt, không viết mã sản phẩm.
 - **Skill:** Các bộ dạng workflow (`pstack`, `egm`, `agent-skills`) dùng độc lập theo quy trình của từng bộ; **các skill đơn lẻ giữa các bộ kết hợp linh hoạt** theo bài toán. Chỉ hỏi làm rõ khi yêu cầu thật sự mơ hồ. Skill chỉ-owner-gọi (cờ `disable-model-invocation` của upstream và 15 skill trong `scripts/tooling/sync-agent-skills.ps1` **[V]**, gồm `interview-me`, `test-driven-development`, `code-review-and-quality`, `graphify`, `caveman`) không tự kích theo mô tả: agent chỉ đọc thẳng `SKILL.md` của chúng khi bảng `work_profiles` dưới đây giao đúng loại việc hoặc khi owner gọi tên.
 
 ```yaml
@@ -68,33 +73,38 @@ work_profiles:
   explore_ci:
     scope: "Repo, GitHub Actions, Graphify/Serena"
     tier: light | spawn: "inline hoặc 1 subagent đơn"
-    model: { claude: "opus (low)", codex: "gpt-6.2-sol (low)", antigravity: "gemini-helium-low" }
-    skills: { standalone: [graphify, "pstack:ketchup", caveman] }
+    model: { claude: "opus (low)", codex: "gpt-6.2-sol (medium)", antigravity: "gemini-helium-low" }
+    skills: { standalone: [graphify, "pstack:how", "pstack:ketchup", caveman] }
+  tooling_ci:
+    scope: "scripts/tooling/, .githooks/, .github/workflows/, tệp nối hook"
+    tier: "medium (nâng heavy nếu chạm tệp nối hook, .githooks/)" | spawn: "inline hoặc subagent"
+    model: { claude: "opus (high)", codex: "gpt-6.2-sol (high)", antigravity: "gemini-4-neon-high" }
+    skills: { standalone: [ci-cd-and-automation, security-and-hardening] }
   design_contract:
     scope: "docs/domain.md, docs/designs/, hợp đồng API/WS/SSE"
     tier: "medium (nâng heavy nếu đổi hợp đồng/hành vi xưởng)" | spawn: "inline hoặc subagent phản biện"
-    model: { claude: "opus (high-xhigh)", codex: "gpt-6.2-sol (high)", antigravity: "gemini-4-neon-high" }
+    model: { claude: "opus (xhigh)", codex: "gpt-6.2-sol (high)", antigravity: "gemini-4-neon-xhigh" }
     skills: { workflow: "egm | pstack:architect", standalone: [api-and-interface-design, "pstack:interrogate", "pstack:reframe"] }
   backend_rust:
     scope: "server/ (axum, SQLite WAL, FICLONE, sync DS923+/DS918+), crates/printwork-thumbs/"
     tier: medium | spawn: "subagent hoặc /swarm nhỏ (author + verifier)"
-    model: { claude: "opus (high) | lỗi khó: opus (xhigh)", codex: "gpt-6.2-sol (medium-high)", antigravity: "gemini-helium-high | gemini-4-neon-high" }
+    model: { claude: "opus (high) | lỗi khó: opus (xhigh)", codex: "gpt-6.2-sol (high)", antigravity: "gemini-4-neon-high" }
     skills: { workflow: "agent-skills | pstack", standalone: [test-driven-development, debugging-and-error-recovery, "pstack:blast-radius"] }
   auth_security_migration:
     scope: "server/src/auth*, role-mapping.json, migrations/"
     tier: heavy | spawn: "/swarm (author + security-auditor + verifier)"
     model: { claude: "opus (xhigh)", codex: "gpt-6.2-sol (xhigh)", antigravity: "gemini-4-neon-xhigh / claude-opus-5-6-high" }
-    skills: { workflow: "agent-skills | pstack", standalone: [security-and-hardening, doubt-driven-development, "pstack:blast-radius"] }
+    skills: { workflow: "agent-skills | pstack", standalone: [security-and-hardening, doubt-driven-development, deprecation-and-migration, "pstack:blast-radius"] }
   client_core_win7:
     scope: "client/ PrintWork.Core (.NET 4.8), SMB 1 chạm, 3 tuyến LAN/Tunnel, TOFU TLS, installer/*.ps1 (PS 2.0)"
     tier: medium | spawn: "subagent hoặc /swarm nhỏ"
-    model: { claude: "opus (high) | lỗi khó: opus (xhigh)", codex: "gpt-6.2-sol (medium-high)", antigravity: "gemini-helium-high | gemini-4-neon-high" }
+    model: { claude: "opus (high) | lỗi khó: opus (xhigh)", codex: "gpt-6.2-sol (high)", antigravity: "gemini-4-neon-high" }
     skills: { workflow: "agent-skills | pstack", standalone: [incremental-implementation, debugging-and-error-recovery, "pstack:figure-it-out"] }
   web_ui_client_deployer:
     scope: "Embedded Web UI Client v2 & Deployer v2 (WebView2, Chrome 109 Win7 --app=, HTML/CSS/Lucide, WCAG 2.2 AA, --qa)"
     tier: medium | spawn: "author + verifier (chụp UI smoke + đối chiếu PNG 1:1 mockup)"
-    model: { claude: "opus (high) | lỗi khó: opus (xhigh)", codex: "gpt-6.2-sol (medium-high)", antigravity: "gemini-4-neon-high / gemini-helium-high" }
-    skills: { primary: "impeccable (Operate: mockup HTML/CSS -> implement 1:1)", standalone: [accessibility-engineering, browser-testing-with-devtools, "pstack:unslop (UX copy)"] }
+    model: { claude: "opus (high) | lỗi khó: opus (xhigh)", codex: "gpt-6.2-sol (high)", antigravity: "gemini-4-neon-high | QA trình duyệt: gemini-helium-high" }
+    skills: { primary: "impeccable (Operate: mockup HTML/CSS -> implement 1:1)", standalone: [frontend-ui-engineering, accessibility-engineering, browser-testing-with-devtools, "pstack:unslop (UX copy)"] }
   deployer_infra_release:
     scope: "Deployer .NET 8, Docker DS923+/DS918+, Cloudflare Tunnel, auto-update .zip SHA-256+RSA (HTTP 426), VERSION"
     tier: heavy | spawn: "/swarm (author + verifier + security-auditor)"
@@ -103,7 +113,7 @@ work_profiles:
   review_qa_audit:
     scope: "Diff PR, ảnh PNG UI smoke, test suite"
     tier: medium | spawn: "subagent độc lập tách ngữ cảnh với author"
-    model: { claude: "opus (high QA / xhigh bảo mật)", codex: "gpt-6.2-sol (high-xhigh)", antigravity: "gemini-4-neon-high-xhigh" }
+    model: { claude: "opus (high QA / xhigh bảo mật)", codex: "gpt-6.2-sol (high-xhigh)", antigravity: "gemini-4-neon-high-xhigh | QA trình duyệt: gemini-helium-high" }
     skills: { standalone: [code-review-and-quality, ponytail-review, egm-drift-report, "pstack:show-me-your-work"] }
 ```
 

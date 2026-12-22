@@ -47,7 +47,34 @@ Giá token $4 / $20 mỗi 1M (vào/ra). Engineering Index theo từng effort ch�
 > | Gemini 4 Helium | xhigh / high / medium / low | 55 / 50 / 40 / 25 | 59 / 55 / 47 / 34 | -- | 11.5 / 6.5 / 3.1 / 1.1 | $3.80 / $2.28 / $0.91 / $0.21 |
 > | GPT-6.2 Sol | max / xhigh / high / medium / low | 54 / 52 / 51 / 48 / 36 | 57 / 55 / 54 / 51 / 40 | -- | 11.3 / 6.7 / 5.8 / 4.1 / 2.1 | $1.14 / $0.73 / $0.65 / $0.47 / $0.22 |
 >
-> Giá token Opus 5.6: $4 / $20 mỗi 1M (vào/ra). LiveBench 2.0 (bản 2026-12-16) chưa chấm Opus 5.6.
+> Giá token Opus 5.6: $4 / $20 mỗi 1M (vào/ra). Điểm LiveBench 2.0 của Opus 5.6 nằm ở mục #191 bên dưới.
+
+> **Cập nhật 2026-12-22 (ADR #191):** Đổi routing theo điểm từng mức effort, khớp với [TruongThinhWebsite PR #1739](https://github.com/advertruongthinh-code/TruongThinhWebsite/pull/1739).
+
+- Claude: `high` mặc định, `xhigh` cho bảo mật và thiết kế, `low` cho tìm kiếm và việc cơ học, cấm `max` (owner). Plan và code-architect chuyển từ T2 sang T3.
+- Sol: `high` mặc định (T1 trước đây `medium`), `medium` cho tìm kiếm (T0 trước đây `low`), không dùng `low`: `low` kém `medium` 12 điểm AA.
+- Antigravity viết mã sản phẩm bằng `gemini-4-neon-high` thay `gemini-helium-high`: FrontierCode 46 so với 33. Thiết kế dùng `gemini-4-neon-xhigh`. Helium giữ cho tìm kiếm (`low`) và QA trình duyệt (`high`, LiveBench Browser 96.1).
+
+Mỗi ô xếp theo thứ tự effort ở cột đầu, lấy ngày 2026-12-22:
+
+| Model (effort) | AA | Phút | $ | Eng | Strat | TB | CB | FC |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Opus 5.6 (max/xhigh/high/medium/low) | 65/62/61/59/59 | 26.1/8.8/5.7/4.6/4.2 | 11.56/3.48/2.20/1.62/1.44 | 69/67/66/64/64 | 74/70/69/68/66 | 73/69/68/66/65 | 64/61/61/59/59 | 56/58/56/56/56 |
+| GPT-6.2 Sol (max/xhigh/high/medium/low) | 54/52/51/48/36 | 11.3/6.7/5.8/4.1/2.1 | 1.14/0.73/0.65/0.47/0.22 | 57/55/54/51/40 | 59/58/57/55/46 | 60/55/58/54/38 | 57/54/53/51/38 | 44/40/40/38/33 |
+| Gemini 4 Neon (xhigh/high/medium/low) | 59/57/51/39 | 20.1/13.5/7.5/3.5 | 7.52/4.39/2.18/1.02 | 63/61/56/46 | 68/66/61/54 | 65/64/55/33 | 65/64/58/46 | 45/46/38/27 |
+| Gemini Helium (xhigh/high/medium/low) | 55/50/40/25 | 11.5/6.6/3.1/1.1 | 3.80/2.28/0.91/0.21 | 59/55/47/34 | 66/62/56/47 | 62/58/39/10 | 57/55/45/29 | 37/33/22/8 |
+
+| LiveBench 2.0 | Tổng | Agentic | Design | Coding | Browser | Data | Research | Reasoning |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Opus 5.6 | 87.4 | 80.0 | 83.8 | 88.5 | 97.4 | 84.9 | 93.4 | 92.1 |
+| GPT-6.2 Sol | 80.0 | 63.6 | 83.8 | 77.8 | 88.2 | 81.1 | 90.1 | 90.6 |
+| Gemini 4 Neon | 85.7 | 82.6 | 81.7 | 79.0 | 95.6 | 85.3 | 94.5 | 89.6 |
+| Gemini Helium | 80.9 | 72.0 | 76.0 | 73.8 | 96.1 | 81.9 | 91.4 | 90.2 |
+
+- AA, Phút, $, Eng, Strat, TB: [Artificial Analysis](https://artificialanalysis.ai/) Intelligence Index v5.1, thời gian và chi phí một task, Engineering Index, Strategy & Ops Index, Terminal-Bench 4.1. Số do phiên điều phối TruongThinhWebsite lấy.
+- CB: [CursorBench 4.1](https://cursor.com/cursorbench), sửa mã nhiều tệp. FC: [FrontierCode 2.0](https://cognition.com/frontiercode) (All reasoning levels), mã đạt mức maintainer chịu gộp. LiveBench: [bản 2026-12-16](https://livebench.ai/), mỗi model một mức effort. Ba trang này đã đối chiếu lại khi viết mục này.
+- Trang LiveBench không ghi mức effort của bốn model này; phiên điều phối ghi là mức cao nhất (Opus, Sol `max`; Neon, Helium `xhigh`), nên điểm LiveBench của Opus không phải điểm ở `high`.
+- Cách đọc: viết mã theo FC, CB rồi Eng; UI theo LiveBench Design; QA trình duyệt theo LiveBench Browser. Chưa thấy trang nào chấm UI hay trình duyệt theo từng effort.
 
 Chủ dự án duyệt ngày 2026-12-06. Chưa qua phản biện EGM (owner chọn bỏ qua). Phạm vi: Claude, Gemini (Antigravity), Codex.
 
@@ -61,13 +88,13 @@ Chủ dự án duyệt ngày 2026-12-06. Chưa qua phản biện EGM (owner ch�
 
 | Bậc | Loại việc | Claude (model, effort) | Codex gpt-6.2-sol | Antigravity (swarm, invoke_subagent) |
 | --- | --- | --- | --- | --- |
-| T0 | Tìm kiếm, theo dõi, việc cơ học | opus, low | low | gemini-helium-low |
-| T1 | Thi công theo plan chi tiết, phản biện văn phong | opus, high | medium | gemini-helium-high hoặc claude-opus-5-6-high |
-| T2 | Review, QA, verifier, thiết kế phương án | opus, high | high | gemini-4-neon-high hoặc claude-opus-5-6-high |
-| T3 | Bảo mật, vùng nhạy cảm, phán quyết EGM | opus, xhigh | xhigh | gemini-4-neon-xhigh hoặc claude-opus-5-6-high |
+| T0 | Tìm kiếm, theo dõi, việc cơ học | opus, low | medium | gemini-helium-low |
+| T1 | Thi công theo plan chi tiết, phản biện văn phong | opus, high | high | gemini-4-neon-high hoặc claude-opus-5-6-high |
+| T2 | Review, QA, verifier (QA trình duyệt trên Antigravity: gemini-helium-high) | opus, high | high | gemini-4-neon-high hoặc claude-opus-5-6-high |
+| T3 | Bảo mật, vùng nhạy cảm, phán quyết EGM, thiết kế phương án (Codex thiết kế: high) | opus, xhigh | xhigh | gemini-4-neon-xhigh hoặc claude-opus-5-6-high |
 | T4 | Leo thang đã được owner duyệt | fable, xhigh | không có | không có |
 
-Cấm: Codex dùng model astra; mọi hệ dùng Gemini 4 Carbon. Effort là lựa chọn thiết kế, chưa có benchmark theo từng mức effort.
+Cấm: Codex dùng model astra; mọi hệ dùng Gemini 4 Carbon. Effort chọn theo điểm từng mức ở mục cập nhật #191.
 
 ## 3. Bảng vai
 
@@ -75,8 +102,8 @@ Cấm: Codex dùng model astra; mọi hệ dùng Gemini 4 Carbon. Effort là l�
 | --- | --- | --- |
 | T0 | Explore, explorer, web-fetch, claude-code-guide, statusline-setup, feature-dev:code-explorer, cavecrew-investigator, research, browser | monitor |
 | T1 | worker, general-purpose, claude, self, cavecrew-builder, egm-structural, egm-style, egm-comprehension | `author`, `*-author`, `fix-*`, `*-fixer`, `*-impl` |
-| T2 | code-reviewer, test-engineer, cavecrew-reviewer, feature-dev:code-reviewer, feature-dev:code-architect, Plan, egm-inventive-catalyst, egm-bootstrap-orchestrator, accessibility-auditor, web-performance-auditor | `*-verifier`, `verifier`, `*-reviewer`, `qa-*` |
-| T3 | security-auditor, egm-design, egm-implementation-readiness, egm-codebase-details, egm-zoom-out, egm-synthesizer | `*-auditor`, tên chứa `secur` |
+| T2 | code-reviewer, test-engineer, cavecrew-reviewer, feature-dev:code-reviewer, egm-inventive-catalyst, egm-bootstrap-orchestrator, accessibility-auditor, web-performance-auditor | `*-verifier`, `verifier`, `*-reviewer`, `qa-*` |
+| T3 | security-auditor, feature-dev:code-architect, Plan, egm-design, egm-implementation-readiness, egm-codebase-details, egm-zoom-out, egm-synthesizer | `*-auditor`, tên chứa `secur` |
 
 - Vai không có trong bảng: coi là T2.
 - Codex: implementer, coder, printwork-author tiếp tục bị chặn, phải dùng `worker`.
