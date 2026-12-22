@@ -53,7 +53,7 @@ Giá token $4 / $20 mỗi 1M (vào/ra). Engineering Index theo từng effort ch�
 
 - Claude: `high` mặc định, `xhigh` cho bảo mật và thiết kế, `low` cho tìm kiếm và việc cơ học, cấm `max` (owner). Plan và code-architect chuyển từ T2 sang T3.
 - Sol: `high` mặc định (T1 trước đây `medium`), `medium` cho tìm kiếm (T0 trước đây `low`), không dùng `low`: `low` kém `medium` 12 điểm AA.
-- Antigravity viết mã sản phẩm bằng `gemini-4-neon-high` thay `gemini-helium-high`: FrontierCode 46 so với 33. Thiết kế dùng `gemini-4-neon-xhigh`. Helium giữ cho tìm kiếm (`low`) và QA trình duyệt (`high`, LiveBench Browser 96.1).
+- Antigravity viết mã sản phẩm bằng `gemini-4-neon-high` thay `gemini-helium-high`: FrontierCode 46 so với 33 (đã thay ở mục #194). Thiết kế dùng `gemini-4-neon-xhigh`. Helium giữ cho tìm kiếm (`low`) và QA trình duyệt (`high`, LiveBench Browser 96.1).
 
 Mỗi ô xếp theo thứ tự effort ở cột đầu, lấy ngày 2026-12-22:
 
@@ -76,6 +76,13 @@ Mỗi ô xếp theo thứ tự effort ở cột đầu, lấy ngày 2026-12-22:
 - Trang LiveBench không ghi mức effort của bốn model này; phiên điều phối ghi là mức cao nhất (Opus, Sol `max`; Neon, Helium `xhigh`), nên điểm LiveBench của Opus không phải điểm ở `high`.
 - Cách đọc: viết mã theo FC, CB rồi Eng; UI theo LiveBench Design; QA trình duyệt theo LiveBench Browser. Chưa thấy trang nào chấm UI hay trình duyệt theo từng effort.
 
+> **Cập nhật 2026-12-22 (ADR #194):** Owner chốt Gemini chạy Orchestrator - Executor, gồm `/swarm`: Neon điều phối và lập plan, Helium thi công. Thay phần "Neon viết mã sản phẩm" của #191.
+
+- Neon `high` (`xhigh` cho thiết kế, bảo mật): lập plan, chia lát không chung tệp, viết brief (tệp, hàm, hành vi, lệnh kiểm), đọc diff và chạy lại lệnh kiểm rồi mới nhận.
+- Helium `xhigh` viết mã: FrontierCode 37 so với 33 ở `high`, chi phí một lượt 1,24 so với 1,11 USD (Neon `high`: 46, 4,38 USD). `high` cho test, QA, tài liệu; `low` cho tìm kiếm.
+- Neon tự làm, không giao Helium: việc mức Nặng (auth, role_mapping, migration, deploy, release, hợp đồng API), secret, guard, UI mới, và lát mà Helium đã sai hai lần. Lý do: Helium `xhigh` vẫn kém Neon `high` 9 điểm FrontierCode.
+- Tên worker: `author`, `fix-*`, `*-fixer`, `*-impl` là Helium `xhigh`; `qa-*` là Helium `high`; `*-verifier`, `*-reviewer`, `*-auditor` là Neon.
+
 Chủ dự án duyệt ngày 2026-12-06. Chưa qua phản biện EGM (owner chọn bỏ qua). Phạm vi: Claude, Gemini (Antigravity), Codex.
 
 ## 1. Mục tiêu và ngoài phạm vi
@@ -89,8 +96,8 @@ Chủ dự án duyệt ngày 2026-12-06. Chưa qua phản biện EGM (owner ch�
 | Bậc | Loại việc | Claude (model, effort) | Codex gpt-6.2-sol | Antigravity (swarm, invoke_subagent) |
 | --- | --- | --- | --- | --- |
 | T0 | Tìm kiếm, theo dõi, việc cơ học | opus, low | medium | gemini-helium-low |
-| T1 | Thi công theo plan chi tiết, phản biện văn phong | opus, high | high | gemini-4-neon-high hoặc claude-opus-5-6-high |
-| T2 | Review, QA, verifier (QA trình duyệt trên Antigravity: gemini-helium-high) | opus, high | high | gemini-4-neon-high hoặc claude-opus-5-6-high |
+| T1 | Thi công theo plan chi tiết, phản biện văn phong | opus, high | high | gemini-helium-xhigh hoặc claude-opus-5-6-high |
+| T2 | Review, QA, verifier (test, QA, tài liệu trên Antigravity: gemini-helium-high) | opus, high | high | gemini-4-neon-high hoặc claude-opus-5-6-high |
 | T3 | Bảo mật, vùng nhạy cảm, phán quyết EGM, thiết kế phương án (Codex thiết kế: high) | opus, xhigh | xhigh | gemini-4-neon-xhigh hoặc claude-opus-5-6-high |
 | T4 | Leo thang đã được owner duyệt | fable, xhigh | không có | không có |
 

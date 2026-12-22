@@ -3,7 +3,7 @@
   "defaultTier": "T2",
   "tiers": {
     "T0": { "claudeModel": "opus", "claudeEffort": "low", "codexEffort": "medium", "swarm": ["gemini-helium-low"] },
-    "T1": { "claudeModel": "opus", "claudeEffort": "high", "codexEffort": "high", "swarm": ["gemini-4-neon-high", "claude-opus-5-6-high"] },
+    "T1": { "claudeModel": "opus", "claudeEffort": "high", "codexEffort": "high", "swarm": ["gemini-helium-xhigh", "claude-opus-5-6-high"] },
     "T2": { "claudeModel": "opus", "claudeEffort": "high", "codexEffort": "high", "swarm": ["gemini-4-neon-high", "claude-opus-5-6-high"] },
     "T3": { "claudeModel": "opus", "claudeEffort": "xhigh", "codexEffort": "xhigh", "swarm": ["gemini-4-neon-xhigh", "claude-opus-5-6-high"] }
   },
@@ -17,7 +17,8 @@
   "swarmNames": [
     { "tier": "T3", "pattern": "auditor|secur" },
     { "tier": "T1", "pattern": "(^|-)author|^fix-|-fixer|-impl" },
-    { "tier": "T2", "pattern": "verifier|reviewer|^qa-" },
+    { "tier": "T2", "pattern": "verifier|reviewer" },
+    { "tier": "T2", "pattern": "^qa-", "swarm": ["gemini-helium-high"] },
     { "tier": "T0", "pattern": "^monitor$" }
   ]
 }

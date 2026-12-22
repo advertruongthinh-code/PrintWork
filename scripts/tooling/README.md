@@ -35,6 +35,26 @@ Chạy khi owner bảo cập nhật, không có lịch tự chạy. Phiên bản
 
 Quay về bản cũ, hoặc đồng bộ máy sau khi kéo `main`: khôi phục hai tệp khóa rồi chạy `update-toolchain.ps1 -Apply`.
 
+## Graphify và Serena
+
+```powershell
+pwsh -File scripts/tooling/graphify.ps1 callers build_router
+pwsh -File scripts/tooling/graphify.ps1 outline client/src/PrintWork.Core/Services/ApiClient.cs
+pwsh -File scripts/tooling/graphify.ps1 query "thumbnail"
+```
+
+Lệnh chạy trên đồ thị của checkout chính, nên không thấy mã chưa vào `main`. Chọn lệnh nào: `AGENTS.md` §3. Số đo ngày 2026-12-22, Graphify 0.9.132, Serena 2.1.0, số tệp dùng symbol được tìm ra:
+
+| Câu hỏi | `callers` có `rg` | `callers` không có `rg` | Serena |
+| --- | --- | --- | --- |
+| Hàm Rust | 47/51 | 40/51 | 47/51 (4 tệp còn lại chỉ trùng chữ) |
+| Hàm C# | 61/72 | 56/72 | 71/72 |
+| Kiểu Rust | 0/65 | | 63/65 |
+| Kiểu C# | 4/117 | | 117/117 với name path đầy đủ |
+
+- `callers` tự đối chiếu bằng `rg`. Máy không cài `rg` riêng, nên script mượn bản đi kèm Antigravity; thiếu thì `callers` in `note: rg cross-check skipped` và bỏ bước đó.
+- `callers` chỉ in `ambiguous`, không in nơi gọi, khi constructor trùng tên lớp hoặc khi đồ thị có thêm một nút `(unknown)` cùng tên (gặp ở `build_router`, `cleanup_stale_data_tmp`). Truyền `ApiException.ApiException` hoặc `server/src/routes/mod.rs:build_router`.
+
 ## Bàn giao giữa các agent
 
 Dùng cùng worktree và cùng mã task qua Gemini, Codex và Claude. Xem các task bằng `pwsh -File scripts/tooling/handoff.ps1 List`. Khi hook đầu phiên chạy, nó báo ID `hệ:phiên` để dùng làm `agent`. Nếu hệ chưa bật hook, đặt một ID phiên ổn định khi chạy lệnh trực tiếp.
