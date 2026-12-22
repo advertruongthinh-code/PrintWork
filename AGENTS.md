@@ -33,8 +33,10 @@ Ký hiệu nơi cưỡng chế: **[G]** `scripts/tooling/pre-tool-guard.mjs`, **
 
 ## 3. Khảo sát mã: Graphify và Serena
 
-- Khám phá vùng mã, kiến trúc: hỏi Graphify trước (MCP `graphify`, hoặc `graphify query`) bằng một, hai từ khóa riêng, không hỏi cả câu; rồi mới grep rộng.
-- Tìm nơi gọi, nơi dùng một symbol: MCP `serena` `find_referencing_symbols`, không dùng Graphify (đồ thị chỉ nối 29% tệp dùng kiểu C#, 52% kiểu Rust). C#: truyền name path đầy đủ có `/` đầu và namespace, ví dụ `/PrintWork.Core.Services/ApiException`; chỉ đưa tên lớp thì hay trùng constructor và báo `Found multiple 2 symbols`.
+- Chọn công cụ theo câu hỏi, prompt giao subagent chép mục này ([số đo](scripts/tooling/README.md#graphify-và-serena)). Graphify: `pwsh -File scripts/tooling/graphify.ps1 <lệnh>` (hoặc MCP `graphify`); mã chưa vào `main` thì `git grep`.
+  - Hỏi nhanh hàm X được gọi ở đâu: `callers X`; báo `ambiguous` thì truyền `Class.method` hoặc `FILE:NAME`.
+  - Trước khi đổi chữ ký, đổi tên, xóa, hoặc khi X là kiểu (class, struct, enum): MCP `serena` `find_referencing_symbols`. `callers` gần như không thấy nơi dùng kiểu mà vẫn in "rg agrees". C#: truyền name path đầy đủ có `/` đầu và namespace, ví dụ `/PrintWork.Core.Services/ApiException`; chỉ đưa tên lớp thì hay báo `Found multiple 2 symbols`.
+  - Tệp lớn có gì: `outline FILE` rồi đọc đúng dòng. Khám phá: `query` với một, hai từ khóa, không hỏi cả câu; rồi mới grep rộng.
 - Đọc và sửa Rust/C#: tool symbol của `serena` (`find_symbol`, `replace_symbol_body`); đọc thô chỉ cho chuỗi chính xác hoặc tệp nhỏ.
 - Cập nhật skill và MCP dùng chung: chỉ khi owner yêu cầu, bằng `scripts/tooling/update-toolchain.ps1` theo [scripts/tooling/README.md](scripts/tooling/README.md). Không cài lại ở scope user.
 - Git hooks của Graphify trong `.githooks/` tự làm tươi đồ thị sau commit; sửa nhiều `.rs`/`.cs` chưa commit thì chạy `graphify update .`.
@@ -50,7 +52,8 @@ Tích hợp từ [agent-intake-tiers.md](docs/designs/agent-intake-tiers.md). Đ
 | Gemini Helium (xhigh/high/medium/low) | 55/50/40/25 | 37/33/22/8 | 57/55/45/29 | 80.9 |
 | GPT-6.2 Sol (max/xhigh/high/medium/low) | 54/52/51/48/36 | 44/40/40/38/33 | 57/54/53/51/38 | 80.0 |
 
-- **Effort:** Opus 5.6 `high` mặc định, `xhigh` cho bảo mật và thiết kế, `low` cho tìm kiếm và việc cơ học, cấm `max`. Sol `high` mặc định, `medium` cho tìm kiếm, trần `xhigh`, không dùng `low`. Neon `high`, `xhigh` cho bảo mật và thiết kế. Helium `low` cho tìm kiếm, `high` cho QA trình duyệt, không viết mã sản phẩm.
+- **Effort:** Opus 5.6 `high` mặc định, `xhigh` cho bảo mật và thiết kế, `low` cho tìm kiếm và việc cơ học, cấm `max`. Sol `high` mặc định, `medium` cho tìm kiếm, trần `xhigh`, không dùng `low`. Neon `high`, `xhigh` cho bảo mật và thiết kế. Helium `xhigh` viết mã, `high` cho test, QA, tài liệu, `low` cho tìm kiếm.
+- **Swarm Gemini** (Orchestrator - Executor, gồm `/swarm`; owner 2026-12-22): Neon điều phối, Helium thi công. Neon lập plan, chia lát không chung tệp, viết brief (tệp, hàm, hành vi, lệnh kiểm), đọc diff và chạy lại lệnh kiểm từng lát rồi mới nhận. Helium làm đúng một lát, thiếu thông tin thì hỏi Neon. Neon tự làm, không giao Helium: việc mức Nặng (auth, role_mapping, migration, deploy, release, hợp đồng API), secret, guard, UI mới, và lát mà Helium đã sai hai lần.
 - **Skill:** Các bộ dạng workflow (`pstack`, `egm`, `agent-skills`) dùng độc lập theo quy trình của từng bộ; **các skill đơn lẻ giữa các bộ kết hợp linh hoạt** theo bài toán. Chỉ hỏi làm rõ khi yêu cầu thật sự mơ hồ. Skill chỉ-owner-gọi (cờ `disable-model-invocation` của upstream và 15 skill trong `scripts/tooling/sync-agent-skills.ps1` **[V]**, gồm `interview-me`, `test-driven-development`, `code-review-and-quality`, `graphify`, `caveman`) không tự kích theo mô tả: agent chỉ đọc thẳng `SKILL.md` của chúng khi bảng `work_profiles` dưới đây giao đúng loại việc hoặc khi owner gọi tên.
 
 ```yaml
@@ -69,6 +72,7 @@ tiers:
 ```
 
 ```yaml
+# antigravity: "A > B" là A điều phối, B thi công
 work_profiles:
   explore_ci:
     scope: "Repo, GitHub Actions, Graphify/Serena"
@@ -88,7 +92,7 @@ work_profiles:
   backend_rust:
     scope: "server/ (axum, SQLite WAL, FICLONE, sync DS923+/DS918+), crates/printwork-thumbs/"
     tier: medium | spawn: "subagent hoặc /swarm nhỏ (author + verifier)"
-    model: { claude: "opus (high) | lỗi khó: opus (xhigh)", codex: "gpt-6.2-sol (high)", antigravity: "gemini-4-neon-high" }
+    model: { claude: "opus (high) | lỗi khó: opus (xhigh)", codex: "gpt-6.2-sol (high)", antigravity: "gemini-4-neon-high > gemini-helium-xhigh" }
     skills: { workflow: "agent-skills | pstack", standalone: [test-driven-development, debugging-and-error-recovery, "pstack:blast-radius"] }
   auth_security_migration:
     scope: "server/src/auth*, role-mapping.json, migrations/"
@@ -98,12 +102,12 @@ work_profiles:
   client_core_win7:
     scope: "client/ PrintWork.Core (.NET 4.8), SMB 1 chạm, 3 tuyến LAN/Tunnel, TOFU TLS, installer/*.ps1 (PS 2.0)"
     tier: medium | spawn: "subagent hoặc /swarm nhỏ"
-    model: { claude: "opus (high) | lỗi khó: opus (xhigh)", codex: "gpt-6.2-sol (high)", antigravity: "gemini-4-neon-high" }
+    model: { claude: "opus (high) | lỗi khó: opus (xhigh)", codex: "gpt-6.2-sol (high)", antigravity: "gemini-4-neon-high > gemini-helium-xhigh" }
     skills: { workflow: "agent-skills | pstack", standalone: [incremental-implementation, debugging-and-error-recovery, "pstack:figure-it-out"] }
   web_ui_client_deployer:
     scope: "Embedded Web UI Client v2 & Deployer v2 (WebView2, Chrome 109 Win7 --app=, HTML/CSS/Lucide, WCAG 2.2 AA, --qa)"
     tier: medium | spawn: "author + verifier (chụp UI smoke + đối chiếu PNG 1:1 mockup)"
-    model: { claude: "opus (high) | lỗi khó: opus (xhigh)", codex: "gpt-6.2-sol (high)", antigravity: "gemini-4-neon-high | QA trình duyệt: gemini-helium-high" }
+    model: { claude: "opus (high) | lỗi khó: opus (xhigh)", codex: "gpt-6.2-sol (high)", antigravity: "gemini-4-neon-high > gemini-helium-xhigh | QA trình duyệt: gemini-helium-high" }
     skills: { primary: "impeccable (Operate: mockup HTML/CSS -> implement 1:1)", standalone: [frontend-ui-engineering, accessibility-engineering, browser-testing-with-devtools, "pstack:unslop (UX copy)"] }
   deployer_infra_release:
     scope: "Deployer .NET 8, Docker DS923+/DS918+, Cloudflare Tunnel, auto-update .zip SHA-256+RSA (HTTP 426), VERSION"
