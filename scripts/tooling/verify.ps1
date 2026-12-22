@@ -249,8 +249,8 @@ try {
     if (-not (Get-Command node -ErrorAction SilentlyContinue)) { throw 'Node.js is required for the pre-tool guard tests (node not found)' }
     Push-Location $root
     try {
-      & node --test 'tests/tooling/pre-tool-guard.test.mjs' 'tests/tooling/pw-guard.test.mjs' 'tests/tooling/hooks-doc.test.mjs'
-      if ($LASTEXITCODE -ne 0) { throw 'Node pre-tool guard tests failed' }
+      & node --test 'tests/tooling/pre-tool-guard.test.mjs' 'tests/tooling/pw-guard.test.mjs' 'tests/tooling/hooks-doc.test.mjs' 'tests/tooling/uses.test.mjs'
+      if ($LASTEXITCODE -ne 0) { throw 'Node tooling tests failed' }
     } finally { Pop-Location }
     & $pwshExe -NoProfile -File (Join-Path $PSScriptRoot 'test-guard-parity.ps1')
     if ($LASTEXITCODE -ne 0) { throw 'Pinned Node pre-tool guard cases failed' }
