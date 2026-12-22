@@ -3,7 +3,7 @@
 // cfg(linux) code (23 of 28 files on 10 hard cases, text search 28; 2026-12-22). Same command as in TruongThinh-Website.
 // node scripts/tooling/uses.mjs <name> [path...]
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -17,7 +17,7 @@ const commentStyle = (file) => (/\.(xaml|html|csproj|props|config|manifest|resx)
 const isComment = ({ file, text }) => commentStyle(file).test(text);
 
 const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-const KEYWORDS = 'class|struct|enum|record|interface|trait|fn|type|const|static(?:\\s+mut)?|function|def';
+const KEYWORDS = 'class|struct|enum|record|interface|trait|fn|type|const|static(?:\\s+mut)?|mod|union|macro_rules!|function|def';
 const MODIFIERS = 'public|private|protected|internal|static|readonly|const|override|virtual|abstract|sealed|async|partial|extern|unsafe|new|event|delegate|required|volatile';
 const NOT_A_TYPE = 'return|await|new|throw|else|do|case|in|is|as|and|or|not|when|where|select|orderby|by|on|equals|out|ref|goto';
 const TYPE = `(?!(?:${NOT_A_TYPE})\\b)(?:[\\w.:]+(?:<.*>)?|\\([^()]*,.*\\))(?:\\[[\\],]*|[?*])*`;
@@ -49,37 +49,54 @@ function byFile(hits) {
   return files;
 }
 
-// { code, comments, docs }: hits { file, line, text, def }; docs are Markdown files { file, lines, owns }, owns = its
-// `source:` globs cover a file that defines the name. Reads tracked and new files, never the ones Git ignores.
+// { code, comments, docs, related }: hits { file, line, text, def }; docs are Markdown files { file, lines, owns }, owns =
+// its `source:` globs cover a file that defines the name; related = NameProperty or NameExtension defined in C#.
+// `paths` narrow code and comments, never docs. Reads tracked and new files, never the ones Git ignores.
 export function findUses(name, { cwd = process.cwd(), paths = [] } = {}) {
   const git = (args) => execFileSync('git', args, { cwd, encoding: 'utf8', maxBuffer: 1 << 28, stdio: ['ignore', 'pipe', 'pipe'] });
   const root = git(['rev-parse', '--show-toplevel']).trim();
-  const short = xamlName(name);
-  let out = '';
-  try {
-    out = git(['grep', '--untracked', '--full-name', '-InwFz', ...[name, short].filter(Boolean).flatMap((s) => ['-e', s]), '--', ...(paths.length ? paths : [':/'])]);
-  } catch (error) {
-    if (error.status !== 1) throw error; // 1 = no match
-  }
-  const full = new RegExp(`(?<!\\w)${escape(name)}(?!\\w)`);
-  const defines = definition(name);
-  const hits = [...out.matchAll(/^([^\0\n]+)\0(\d+)[\0:](.*)$/gm)]
-    .map(([, file, line, text]) => ({ file, line: Number(line), text }))
-    .filter((h) => !short || h.file.endsWith('.xaml') || full.test(h.text));
-  const comments = [], code = [], markdown = [];
-  for (const h of hits) (h.file.endsWith('.md') ? markdown : isComment(h) ? comments : code).push({ ...h, def: defines(h) });
-  const defining = new Set(code.filter((h) => h.def).map((h) => h.file));
-  const docs = [...byFile(markdown)].map(([file, list]) => ({
-    file, lines: list.map((h) => h.line), owns: sourceGlobs(root, file).map(globRegex).some((re) => [...defining].some((d) => re.test(d))),
+  const inPaths = new Set(paths.flatMap((path) => {
+    const files = git(['ls-files', '-coz', '--exclude-standard', '--full-name', '--', path]).split('\0').filter(Boolean);
+    // An empty answer would read as "nobody uses it"; Git paths are case-sensitive on Windows too.
+    if (!files.length) throw new Error(`no file matches the path ${path}`);
+    return files;
   }));
-  return { code, comments, docs };
+  const short = xamlName(name);
+  const longer = ['Property', 'Extension'].map((suffix) => name + suffix);
+  const grep = (...flags) => {
+    try {
+      return git(['grep', ...flags, '--no-color', '--no-column', '--full-name', '-InwFz', ...[name, short, ...longer].filter(Boolean).flatMap((s) => ['-e', s]), '--', ':/']);
+    } catch (error) {
+      if (error.status !== 1) throw error; // 1 = no match
+      return '';
+    }
+  };
+  // Twice: --untracked alone skips a tracked file that matches .gitignore.
+  const lines = [...new Set(`${grep()}${grep('--untracked')}`.split('\n'))].join('\n');
+  const full = new RegExp(`(?<!\\w)${escape(name)}(?!\\w)`);
+  const all = [...lines.matchAll(/^([^\0\n]+)\0(\d+)[\0:](.*)$/gm)].map(([, file, line, text]) => ({ file, line: Number(line), text }));
+  const defines = definition(name);
+  const code = [], comments = [], markdown = [];
+  for (const h of all.filter((h) => full.test(h.text) || (short && h.file.endsWith('.xaml') && new RegExp(`(?<!\\w)${short}(?!\\w)`).test(h.text)))) {
+    (h.file.endsWith('.md') ? markdown : isComment(h) ? comments : code).push({ ...h, def: defines(h) });
+  }
+  const defining = [...new Set(code.filter((h) => h.def).map((h) => h.file))];
+  const docs = [...byFile(markdown)].map(([file, list]) => ({
+    file, lines: list.map((h) => h.line), owns: sourceGlobs(root, file).map(globRegex).some((re) => defining.some((d) => re.test(d))),
+  }));
+  const wanted = (h) => !paths.length || inPaths.has(h.file);
+  const related = longer.filter((s) => all.some((h) => h.file.endsWith('.cs') && !isComment(h) && definition(s)(h)));
+  return { code: code.filter(wanted), comments: comments.filter(wanted), docs, related };
 }
 
-export function report(name, { code, comments, docs }) {
+export function report(name, { code, comments, docs, related }) {
   const files = byFile(code);
   const short = xamlName(name);
   const out = [`CODE ${code.length} lines, ${files.size} files${short ? ` (also ${short} in *.xaml)` : ''}`];
   const long = code.length > MAX_LINES;
+  const bare = name.split(/\.|::|\//).pop();
+  if (!code.length && bare !== name) out.push(`No line has "${name}" as written: search the bare name ${bare}`);
+  if (related.length) out.push(`XAML name of ${related.join(', ')}: run uses on that name too`);
   for (const [file, list] of files) {
     if (long) out.push(`  ${list.some((h) => h.def) ? '[def] ' : ''}${file}: ${list.length}`);
     else out.push(file, ...list.map((h) => `  ${h.line}  ${h.def ? '[def] ' : ''}${h.text.trim().slice(0, 160)}`));
@@ -90,13 +107,11 @@ export function report(name, { code, comments, docs }) {
   return out.join('\n');
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
   const [arg = '', ...paths] = process.argv.slice(2);
   const name = arg.replace(/<.*/, ''); // Foo<T> is written Foo<Bar> where it is used
-  // git grep answers "no match" for a path that does not exist, which reads as "nobody uses it".
-  const missing = paths.filter((path) => !/[*?[:]/.test(path) && !existsSync(path));
-  if (!name || name.startsWith('-') || missing.length) {
-    console.error(missing.length ? `no such path: ${missing.join(', ')}` : 'usage: node scripts/tooling/uses.mjs <name> [path...]');
+  if (!name || name.startsWith('-')) {
+    console.error('usage: node scripts/tooling/uses.mjs <name> [path...]');
     process.exit(2);
   }
   console.log(report(name, findUses(name, { paths })));

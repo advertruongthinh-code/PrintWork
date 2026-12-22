@@ -34,7 +34,7 @@ Ký hiệu nơi cưỡng chế: **[G]** `scripts/tooling/pre-tool-guard.mjs`, **
 ## 3. Khảo sát mã
 
 - Prompt giao subagent chép mục này ([số đo](scripts/tooling/README.md#tìm-mã)).
-  - X dùng ở đâu: `node scripts/tooling/uses.mjs X [path]`, đọc hết dòng CODE. Tên quá chung thì lọc bằng MCP `serena` `find_referencing_symbols`; C# phải truyền name path đầy đủ có `/` đầu và namespace, ví dụ `/PrintWork.Core.Services/ApiException`, kiểu generic gõ `Tên<T>`.
+  - X dùng ở đâu: `node scripts/tooling/uses.mjs X [path]` (X là tên trần, không kèm lớp), đọc hết dòng CODE. Tên quá chung thì lọc bằng MCP `serena` `find_referencing_symbols`; C# phải truyền name path đầy đủ có `/` đầu và namespace, ví dụ `/PrintWork.Core.Services/ApiException`, kiểu generic gõ `Tên<T>`.
   - Đổi tên, đổi chữ ký, xóa: chạy `uses` trước khi sửa, chạy lại với tên cũ sau khi sửa, rồi build và test. Không kết luận "không ai dùng" từ `callers` hay Serena. Mã Rust dưới `cfg(target_os = "linux")` phải build trên Linux (CI).
   - Chưa biết tên: Graphify `pwsh -File scripts/tooling/graphify.ps1 <lệnh>` (hoặc MCP `graphify`), không thấy mã chưa vào `main`: `query` với một, hai từ khóa, không hỏi cả câu; `outline FILE` rồi đọc đúng dòng; `importers FILE`; `affected X`.
 - Đọc và sửa Rust/C#: tool symbol của `serena` (`find_symbol`, `replace_symbol_body`); đọc thô chỉ cho chuỗi chính xác hoặc tệp nhỏ.

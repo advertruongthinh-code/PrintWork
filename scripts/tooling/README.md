@@ -79,10 +79,10 @@ node scripts/tooling/uses.mjs IsRowOpenProperty client/src
 
 `uses.mjs` nhận tên trần (không kèm `Class.` hay namespace) và in mọi dòng nhắc tới tên đó:
 
-- `CODE`: đọc hết. `[def]` là dòng định nghĩa Rust hoặc C#. Quá 150 dòng thì chỉ in số đếm từng tệp: thêm đường dẫn, hoặc lọc bằng Serena.
+- `CODE`: đọc hết. `[def]` là dòng định nghĩa Rust hoặc C# (trừ enum variant và trường của struct Rust). Quá 150 dòng thì chỉ in số đếm từng tệp: thêm đường dẫn, hoặc lọc bằng Serena.
 - `COMMENTS`: dòng chỉ có comment. Dòng nửa mã nửa comment, `#[...]`, `#if`, `#region` nằm ở `CODE`; dòng giữa một khối comment nhiều dòng cũng nằm ở `CODE`.
-- `DOCS`: tệp `.md`. `[source]` là tài liệu có `source:` trỏ tới tệp định nghĩa tên đó, sửa mã thì xem lại tài liệu này.
-- Tên C# có đuôi `Property` hoặc `Extension` được tìm thêm dạng bỏ đuôi, chỉ trong `*.xaml` (`IsRowOpenProperty` là `IsRowOpen`, `LocExtension` là `{res:Loc ...}`).
+- `DOCS`: tệp `.md`. `[source]` là tài liệu có `source:` trỏ tới tệp định nghĩa tên đó, sửa mã thì xem lại tài liệu này. Đường dẫn chỉ lọc mã và comment, `DOCS` luôn tìm cả repo.
+- Tên C# có đuôi `Property` hoặc `Extension` được tìm thêm dạng bỏ đuôi, chỉ trong `*.xaml` (`IsRowOpenProperty` là `IsRowOpen`, `LocExtension` là `{res:Loc ...}`). Hỏi `IsRowOpen` thì lệnh nhắc chạy thêm `IsRowOpenProperty`.
 - Thấy tệp mới chưa commit, không đọc tệp bị Git ignore.
 - Không thấy: tên ghép lúc chạy, chỗ dùng qua tên khác (`use a as b`, hàm `GetIsRowOpen`/`SetIsRowOpen` của attached property, đuôi `Event` trong XAML). Vì vậy vẫn phải build và test.
 
