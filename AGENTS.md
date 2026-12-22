@@ -35,6 +35,7 @@ Ký hiệu nơi cưỡng chế: **[G]** `scripts/tooling/pre-tool-guard.mjs`, **
 
 - Tìm kiến trúc, nơi gọi xuyên tệp hoặc bán kính ảnh hưởng: hỏi Graphify trước (MCP `graphify`, hoặc `graphify query`), rồi mới grep rộng.
 - Đọc và sửa Rust/C#: dùng tool symbol của MCP `serena` (`find_symbol`, `find_referencing_symbols`, `replace_symbol_body`); đọc thô chỉ cho chuỗi chính xác hoặc tệp nhỏ.
+- Cập nhật skill và MCP dùng chung: chỉ khi owner yêu cầu, bằng `scripts/tooling/update-toolchain.ps1` theo [scripts/tooling/README.md](scripts/tooling/README.md). Không cài lại ở scope user.
 - Git hooks của Graphify trong `.githooks/` tự làm tươi đồ thị sau commit; sửa nhiều `.rs`/`.cs` chưa commit thì chạy `graphify update .`.
 
 ## 4. Điều phối công việc: Mức việc, Swarm, Model & Skill (Cưỡng chế mềm)

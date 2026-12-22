@@ -1,0 +1,36 @@
+{
+  "sources": {
+    "egm": {
+      "branch": "main",
+      "commit": "636786c9706f999006deaf9d729e50580b3ae885"
+    },
+    "agent_skills": {
+      "branch": "main",
+      "commit": "6d9652ef3c1d10676d2bd61284e66c86cd3c6b41"
+    },
+    "ponytail": {
+      "branch": "main",
+      "commit": "c01848810e995f356b91dfcf5d1d24fa8c5dda67"
+    },
+    "caveman": {
+      "branch": "main",
+      "commit": "c5fea1e0b4f1a619f1c92f0ca5faa78d746bff97"
+    },
+    "adhd": {
+      "branch": "main",
+      "commit": "658a9d0ff51e087300d864d8fa3569426337f997"
+    },
+    "impeccable": {
+      "branch": "main",
+      "commit": "c65dbb6b6fa75df118629698b53190564d2e7843"
+    },
+    "graphify": {
+      "branch": "v8",
+      "commit": "2229fd5871a460d383406b889fe3ba1f7108a418"
+    },
+    "pstack": {
+      "branch": "main",
+      "commit": "0e62c9820c8b4a4b755e5fd3d7942635298fdd4d"
+    }
+  }
+}

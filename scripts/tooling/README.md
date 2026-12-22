@@ -24,6 +24,17 @@ pwsh -File scripts/tooling/ui-smoke.ps1
 
 Gate đạt khi trả về `exit 0`.
 
+## Cập nhật skill và MCP dùng chung của 3 agent
+
+Chạy khi owner bảo cập nhật, không có lịch tự chạy. Phiên bản nằm trong [toolchain.lock.json](./toolchain.lock.json) (commit của từng bộ skill) và [toolchain-packages.txt](./toolchain-packages.txt) (gói Python của Graphify và Serena).
+
+1. `pwsh -File scripts/tooling/update-toolchain.ps1`: tải thông tin bản mới và báo thay đổi, chưa đổi gì trên máy.
+2. Đọc phần thay đổi của các skill đang dùng qua link so sánh. Tìm chỉ dẫn trái `AGENTS.md`, lệnh tải hoặc chạy mã lạ, skill bị xóa. Bộ nào đáng ngờ thì báo owner và loại ra bằng `-Only`.
+3. `pwsh -File scripts/tooling/update-toolchain.ps1 -Update` (thêm `-Only egm,packages` để nâng một phần): nâng đúng bản đã báo ở bước 1. Bộ nào thiếu skill đang dùng hoặc dò MCP hỏng thì giữ bản cũ, các bộ khác vẫn nâng.
+4. Commit hai tệp khóa qua PR, rồi mở lại các phiên agent đang chạy.
+
+Quay về bản cũ, hoặc đồng bộ máy sau khi kéo `main`: khôi phục hai tệp khóa rồi chạy `update-toolchain.ps1 -Apply`.
+
 ## Bàn giao giữa các agent
 
 Dùng cùng worktree và cùng mã task qua Gemini, Codex và Claude. Xem các task bằng `pwsh -File scripts/tooling/handoff.ps1 List`. Khi hook đầu phiên chạy, nó báo ID `hệ:phiên` để dùng làm `agent`. Nếu hệ chưa bật hook, đặt một ID phiên ổn định khi chạy lệnh trực tiếp.
