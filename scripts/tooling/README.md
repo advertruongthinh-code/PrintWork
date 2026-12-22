@@ -33,7 +33,40 @@ Chạy khi owner bảo cập nhật, không có lịch tự chạy. Phiên bản
 3. `pwsh -File scripts/tooling/update-toolchain.ps1 -Update` (thêm `-Only egm,packages` để nâng một phần): nâng đúng bản đã báo ở bước 1. Bộ nào thiếu skill đang dùng hoặc dò MCP hỏng thì giữ bản cũ, các bộ khác vẫn nâng.
 4. Commit hai tệp khóa qua PR, rồi mở lại các phiên agent đang chạy.
 
+Chrome DevTools MCP: bước 1 chỉ báo bản mới; sửa số bản trong `toolchain.lock.json` rồi chạy `sync-agent-skills.ps1`.
+
 Quay về bản cũ, hoặc đồng bộ máy sau khi kéo `main`: khôi phục hai tệp khóa rồi chạy `update-toolchain.ps1 -Apply`.
+
+## Một bộ tool cho Claude, Codex và Antigravity
+
+[toolchain.lock.json](./toolchain.lock.json) là nguồn duy nhất: bộ skill nào (`skills`, bớt bằng `except` hoặc chọn bằng `only`), subagent nào (`agents`), bản Chrome DevTools MCP nào (`mcp`). [sync-agent-skills.ps1](./sync-agent-skills.ps1) sinh tệp của từng app ở checkout chính; Git bỏ qua các tệp này:
+
+| | Claude desktop | Codex (ChatGPT desktop) | Antigravity (VS Code) |
+| --- | --- | --- | --- |
+| MCP | `.mcp.json` | `.codex/config.toml` | `.agents/mcp_config.json` |
+| Skill | `.claude/skills/` | `.agents/skills/` | `.agents/skills/`, `.agents/skills.json` |
+| Subagent | `.claude/agents/*.md` | `.codex/agents/*.toml` | `.agents/agents/*.md` |
+| Hook (trong Git) | `.claude/settings.json` | `.codex/hooks.json` | `.agents/hooks.json` |
+
+```powershell
+pwsh -File scripts/tooling/sync-agent-skills.ps1 -Check
+pwsh -File scripts/tooling/sync-agent-skills.ps1
+```
+
+`-Check` chỉ báo chỗ lệch (mã thoát 2); không có `-Check` thì sửa, có thể cài lại Chrome DevTools MCP nên chỉ chạy khi owner yêu cầu. `verify.ps1` chạy `-Check` và cảnh báo trước dòng `PASS verify`, không chặn, vì máy có thể đang theo tệp khóa của nhánh khác. Bộ skill lệch commit thì sửa bằng `update-toolchain.ps1 -Apply`.
+
+Sửa tay các tệp trong bảng sẽ bị ghi đè; bản bị thay gần nhất nằm ở `.dev/codex-toolchain/replaced/`. Tệp lạ trong các thư mục trên chỉ bị báo, không bị xóa.
+
+Khác biệt còn lại giữa ba app:
+
+- Serena: mỗi app một `--context` và một `SERENA_HOME`, vì mỗi app có bộ tool sửa tệp riêng.
+- 15 skill chỉ owner gọi: Claude ẩn bằng `skillOverrides`; Codex và Antigravity dùng bản chép có cờ `disable-model-invocation`.
+- Hai plugin Codex `egm` và `agent-skills` của `printwork-local` bị tắt vì chép trùng skill đã có trong `.agents/skills/`.
+- Chrome DevTools MCP dành cho skill `browser-testing-with-devtools` của profile `web_ui_client_deployer`; chạy Chrome ẩn với hồ sơ tạm, không đụng Chrome của owner.
+
+Owner bấm một lần: Claude duyệt server mới trong `.mcp.json`; Codex trust project và trust từng hook; Antigravity trust thư mục, chưa trust thì MCP, hook, subagent bị chặn.
+
+Worktree: Claude đọc cấu hình của checkout chính. Codex app chép tệp theo `.worktreeinclude` (theo tài liệu, chưa thử) nhưng bỏ qua liên kết nên thiếu skill; Antigravity không có cách chép. Hai app này nên mở ở checkout chính rồi tạo worktree bằng `git worktree add`.
 
 ## Graphify và Serena
 

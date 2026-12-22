@@ -83,6 +83,8 @@ Mỗi ô xếp theo thứ tự effort ở cột đầu, lấy ngày 2026-12-22:
 - Neon tự làm, không giao Helium: việc mức Nặng (auth, role_mapping, migration, deploy, release, hợp đồng API), secret, guard, UI mới, và lát mà Helium đã sai hai lần. Lý do: Helium `xhigh` vẫn kém Neon `high` 9 điểm FrontierCode.
 - Tên worker: `author`, `fix-*`, `*-fixer`, `*-impl` là Helium `xhigh`; `qa-*` là Helium `high`; `*-verifier`, `*-reviewer`, `*-auditor` là Neon.
 
+> **Cập nhật 2026-12-22 (ADR #196):** Bỏ `claude-opus-5-6-*` khỏi routing Antigravity. Owner mở danh sách model của Antigravity: có đủ các ID Gemini, Opus chỉ có 5.5. Không thay bằng Opus 5.5 vì yếu hơn Neon (AA `high` 48 so với 57). Routing Claude Code giữ Opus 5.6.
+
 Chủ dự án duyệt ngày 2026-12-06. Chưa qua phản biện EGM (owner chọn bỏ qua). Phạm vi: Claude, Gemini (Antigravity), Codex.
 
 ## 1. Mục tiêu và ngoài phạm vi
@@ -96,9 +98,9 @@ Chủ dự án duyệt ngày 2026-12-06. Chưa qua phản biện EGM (owner ch�
 | Bậc | Loại việc | Claude (model, effort) | Codex gpt-6.2-sol | Antigravity (swarm, invoke_subagent) |
 | --- | --- | --- | --- | --- |
 | T0 | Tìm kiếm, theo dõi, việc cơ học | opus, low | medium | gemini-helium-low |
-| T1 | Thi công theo plan chi tiết, phản biện văn phong | opus, high | high | gemini-helium-xhigh hoặc claude-opus-5-6-high |
-| T2 | Review, QA, verifier (test, QA, tài liệu trên Antigravity: gemini-helium-high) | opus, high | high | gemini-4-neon-high hoặc claude-opus-5-6-high |
-| T3 | Bảo mật, vùng nhạy cảm, phán quyết EGM, thiết kế phương án (Codex thiết kế: high) | opus, xhigh | xhigh | gemini-4-neon-xhigh hoặc claude-opus-5-6-high |
+| T1 | Thi công theo plan chi tiết, phản biện văn phong | opus, high | high | gemini-helium-xhigh |
+| T2 | Review, QA, verifier (test, QA, tài liệu trên Antigravity: gemini-helium-high) | opus, high | high | gemini-4-neon-high |
+| T3 | Bảo mật, vùng nhạy cảm, phán quyết EGM, thiết kế phương án (Codex thiết kế: high) | opus, xhigh | xhigh | gemini-4-neon-xhigh |
 | T4 | Leo thang đã được owner duyệt | fable, xhigh | không có | không có |
 
 Cấm: Codex dùng model astra; mọi hệ dùng Gemini 4 Carbon. Effort chọn theo điểm từng mức ở mục cập nhật #191.
@@ -113,7 +115,7 @@ Cấm: Codex dùng model astra; mọi hệ dùng Gemini 4 Carbon. Effort chọn 
 | T3 | security-auditor, feature-dev:code-architect, Plan, egm-design, egm-implementation-readiness, egm-codebase-details, egm-zoom-out, egm-synthesizer | `*-auditor`, tên chứa `secur` |
 
 - Vai không có trong bảng: coi là T2.
-- Codex: implementer, coder, printwork-author tiếp tục bị chặn, phải dùng `worker`.
+- Codex: việc thi công dùng `worker`. `printwork-author` đã bỏ (ADR #196), Codex có cùng 15 subagent với hai app kia.
 - Codex: việc review (tên có phần riêng là `review`, `reviewer`, `verifier`, `auditor` hoặc `security_audit`) chỉ khai `task_name` mà không có `agent_type` thì bị chặn, vì hook ghi nhận review theo `agent_type`.
 - Claude `fork`: kế thừa phiên cha và bỏ qua `model`, nên không bắt buộc tham số. Cấm dùng fork cho vai review và bảo mật.
 
@@ -145,7 +147,7 @@ Owner chốt ngày 2026-12-06: bắt buộc `Model` trên mỗi lệnh gọi, kh
 - Matcher Claude gồm `Workflow` và `Skill` (#64): chuỗi trong nháy đúng bằng tên model Fable trong script workflow hoặc trong `args`, hoặc `model` Fable trong frontmatter skill (tìm ở `.claude` của checkout cha và của hồ sơ người dùng) phải qua cổng duyệt; công cụ MCP có tham số `model` Fable cũng vậy. Agent con do workflow sinh vẫn không qua kiểm bậc routing (kết quả thử ở #50); workflow dựng tên model theo cách khác, workflow lồng nhau và skill của plugin thì cổng không thấy.
 - Cổng duyệt qua chat tin dòng owner mới nhất trong transcript. #64 chặn các cách ghi transcript phổ biến nhưng chưa kín; hướng sửa triệt để (theo chuỗi `parentUuid`) theo dõi ở #78.
 - Hook `ask` trên Claude Code không hiện hộp hỏi ở chế độ `bypassPermissions` (owner thử, #63), nên Fable dùng cổng duyệt qua chat. Mỗi dòng `duyệt Fable` cho đúng một lần sinh agent hoặc đổi model phiên (`set_session_model`).
-- `.codex/agents/*.toml` và hardlink agent được tạo tay ngày 2026-12-01 và 2026-12-03 khi dựng bộ công cụ cục bộ; không script hay tác vụ nền nào ghi lại (rà soát ở #50). `test-model-routing.ps1` báo lỗi nếu TOML ghim model trở lại.
+- `.codex/agents/*.toml` và các tệp subagent do `scripts/tooling/sync-agent-skills.ps1` sinh ra (ADR #196), không ghim model.
 - Antigravity `swarm` với `action = model` mà `name` rỗng hoặc là `coordinator` đổi model của chính phiên điều phối, nên không kiểm bậc (model phiên chính chỉ là hướng dẫn); vẫn cấm Gemini 4 Carbon. Nhánh này mới kiểm bằng fixture, chưa thử sống trên Antigravity.
 
 - Đã thử thật ngày 2026-12-05 và 2026-12-06 trên cả ba hệ (Claude Code, Codex Desktop, Antigravity): lệnh sai bậc bị chặn, lệnh đúng bậc được cho qua (#50).

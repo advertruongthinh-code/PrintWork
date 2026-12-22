@@ -1,4 +1,4 @@
-# Self-test for update-toolchain.ps1 on throwaway clones: one good update, one that drops a skill we load, and a rollback.
+# Self-test for update-toolchain.ps1 and sync-agent-skills.ps1 on throwaway clones: one good update, one that drops a skill we load, a rollback, and the files of the three apps.
 [CmdletBinding()]
 param()
 Set-StrictMode -Version Latest
@@ -79,6 +79,66 @@ try {
   Write-Text $lockPath (@{ sources = $after } | ConvertTo-Json -Depth 4)
   $fetched = Invoke-Update -Apply -Only good
   Assert ($fetched.Exit -eq 0 -and [string](Git-In $goodClone rev-parse HEAD) -eq $new) "apply fetches a missing commit: $($fetched.Text)"
+
+  # One lock file gives the three apps the same skills, subagents and MCP servers; -Check only reports.
+  $personaText = "---`nname: good-role`ndescription: Checks a `"quoted`" change`n---`n`nBody \ line`n"
+  foreach ($file in 'skills/extra/SKILL.md', 'skills/other/SKILL.md', 'skills/ponytail/SKILL.md') { Write-Text "$goodClone/$file" "---`nname: x`n---`n" }
+  Write-Text "$goodClone/agents/good.md" $personaText
+  Write-Text "$root/.dev/codex-toolchain/node/node_modules/chrome-devtools-mcp/package.json" '{"version":"9.9.9","bin":{"chrome-devtools-mcp":"./cli.js"}}'
+  $appLock = @{ sources = @{ good = @{ branch = 'main'; commit = $new; skills = 'skills'; except = @('extra'); agents = 'agents' } }; mcp = @{ 'chrome-devtools-mcp' = '9.9.9' } }
+  Write-Text $lockPath ($appLock | ConvertTo-Json -Depth 5)
+  $sync = Join-Path $PSScriptRoot 'sync-agent-skills.ps1'
+  function Invoke-Sync { $out = & (Get-Process -Id $PID).Path -NoProfile -File $sync -Root $root @args 2>&1 | Out-String; [pscustomobject]@{ Exit = $LASTEXITCODE; Text = $out } }
+  $generated = '.mcp.json', '.agents/mcp_config.json', '.codex/config.toml', '.agents/skills.json', '.agents/agents/good.md', '.codex/agents/good.toml'
+  $report = Invoke-Sync -Check
+  Assert ($report.Exit -eq 2 -and $report.Text -match 'skills/other is missing' -and $report.Text -match 'bad-skill is not in') "check reports the differences: $($report.Text)"
+  Assert (-not ($generated | Where-Object { Test-Path "$root/$_" }) -and -not (Test-Path "$root/.claude/skills/other")) 'check changes nothing'
+  $synced = Invoke-Sync
+  Assert ($synced.Exit -eq 0 -and -not ($generated | Where-Object { -not (Test-Path "$root/$_") })) "sync writes every app file: $($synced.Text)"
+  foreach ($app in '.claude/skills', '.agents/skills') {
+    Assert ((Test-Path "$root/$app/other/SKILL.md") -and -not (Test-Path "$root/$app/extra")) "$app follows the lock file"
+    Assert (Test-Path "$root/$app/bad-skill") "$app keeps an entry the lock file does not know"
+    (Get-Item "$root/$app/bad-skill").Delete()
+  }
+  foreach ($json in '.mcp.json', '.agents/mcp_config.json') {
+    Assert (((Get-Content -Raw "$root/$json" | ConvertFrom-Json).mcpServers.PSObject.Properties.Name -join ',') -eq 'chrome-devtools,graphify,serena') "$json has the servers"
+  }
+  $toml = Get-Content -Raw "$root/.codex/config.toml"
+  Assert (([regex]::Matches($toml, '(?m)^\[mcp_servers\.([\w-]+)\]') | ForEach-Object { $_.Groups[1].Value }) -join ',' -eq 'chrome-devtools,graphify,serena') "config.toml has the servers: $toml"
+  Assert ((Get-Content -Raw "$root/.codex/agents/good.toml") -eq "name = `"good-role`"`ndescription = `"Checks a \`"quoted\`" change`"`ndeveloper_instructions = `"Body \\ line`"`n") 'the persona becomes TOML'
+  $null = Remove-Item "$root/.claude/agents/bad.md"
+  $clean = Invoke-Sync -Check
+  Assert ($clean.Exit -eq 0) "check passes after a sync: $($clean.Text)"
+  Write-Text "$root/.agents/mcp_config.json" '{}'
+  $edited = Invoke-Sync -Check
+  Assert ($edited.Exit -eq 2 -and $edited.Text -match 'mcp_config.json is missing or differs') "check sees a hand edit: $($edited.Text)"
+  Assert ((Invoke-Sync).Exit -eq 0 -and (Get-Content -Raw "$root/.dev/codex-toolchain/replaced/.agents/mcp_config.json") -eq '{}') 'a replaced file is kept'
+
+  # An owner-only skill is a copy for Codex: a stale copy is renewed, and a copy that is no longer owner-only becomes a link.
+  Assert ((Get-Content -Raw "$root/.agents/skills/ponytail/SKILL.md") -match 'disable-model-invocation: true' -and -not (Get-Item "$root/.agents/skills/ponytail").LinkTarget) 'an owner-only skill is wrapped'
+  Write-Text "$goodClone/skills/ponytail/SKILL.md" "---`nname: ponytail`n---`nnew`n"
+  (Get-Item "$root/.agents/skills/other").Delete()
+  Write-Text "$root/.agents/skills/other/SKILL.md" "---`ndisable-model-invocation: true`nname: x`n---`n"
+  Write-Text "$root/.agents/skills/other/agents/openai.yaml" "# wrapper of: $((Resolve-Path "$goodClone/skills/other").Path)`n"
+  $old = Invoke-Sync -Check
+  Assert ($old.Text -match 'ponytail is an old copy' -and $old.Text -match 'other is a wrapper but should be a link') "check sees old wrappers: $($old.Text)"
+  $renewed = Invoke-Sync
+  Assert ($renewed.Exit -eq 0 -and (Get-Content -Raw "$root/.agents/skills/ponytail/SKILL.md") -match 'new' -and (Get-Item "$root/.agents/skills/other").LinkTarget) "sync renews the wrappers: $($renewed.Text)"
+  $held = [IO.File]::Open("$root/.agents/skills/ponytail/SKILL.md", 'Open', 'Read', 'Read')
+  try { $busy = Invoke-Sync } finally { $held.Dispose() }
+  Assert ($busy.Exit -ne 0 -and (Test-Path "$root/.agents/skills/ponytail/agents/openai.yaml")) "a wrapper in use stays whole: $($busy.Text)"
+
+  # Another branch's lock file, or a persona we cannot read, must not stop -Check (verify runs it before every push).
+  Write-Text "$goodClone/agents/README.md" 'no front matter'
+  $appLock.sources.good.commit = '0' * 40
+  $appLock.sources.absent = @{ branch = 'main'; commit = '1' * 40; skills = 'skills'; agents = 'agents' }
+  Write-Text $lockPath ($appLock | ConvertTo-Json -Depth 5)
+  $foreign = Invoke-Sync -Check
+  Assert ($foreign.Exit -eq 2 -and $foreign.Text -match 'good is not at the commit' -and $foreign.Text -match 'absent is not at the commit' -and $foreign.Text -match 'README.md is skipped') "check survives a foreign lock file: $($foreign.Text)"
+  $null = Git-In $goodClone clean -qfd
+  $null = Git-In $goodClone checkout -q -- .
+  Write-Text $lockPath (@{ sources = $after } | ConvertTo-Json -Depth 4)
+  Remove-Item "$root/.codex", "$root/.agents/skills/other", "$root/.claude/skills/other", "$root/.agents/skills/ponytail", "$root/.claude/skills/ponytail" -Recurse -Force
 
   # Packages: -Update needs the reviewed list; -Apply repairs a swap that died after removing Lib.
   $noReport = Invoke-Update -Update -Only packages

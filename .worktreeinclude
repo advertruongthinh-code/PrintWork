@@ -1,0 +1,3 @@
+# Files Git ignores that the Codex app copies into the worktrees it makes. Skills are left out: most are links, which it skips.
+.codex/config.toml
+.codex/agents/

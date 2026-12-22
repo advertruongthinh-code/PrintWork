@@ -73,8 +73,16 @@ goldfish_review_report.md
 # Standalone desktop tools; outside the PrintWork product and Git lifecycle.
 /scripts/provider-switch/
 
-# Locally installed third-party project agent skills (keep .agents/hooks* tracked)
+# Written per machine by scripts/tooling/sync-agent-skills.ps1 (keep .agents/hooks* tracked)
 .agents/skills/
+.agents/skills.json
+.agents/agents/
+.agents/mcp_config.json
+.agents/plugins/
+.claude/agents/
+.codex/agents/
+.codex/config.toml
+.mcp.json
 
 # Impeccable runtime/local artifacts (keep PRODUCT.md, DESIGN.md, .impeccable/config.json, design.json, surfaces/, critique/ignore.md tracked)
 .impeccable/config.local.json
@@ -86,6 +94,5 @@ goldfish_review_report.md
 .impeccable/audit/*
 
 
-# Local junction to .agents/skills/ui-ux-pro-max (recreate per machine, see AGENTS.md)
 /.claude/skills/
 /.claude/worktrees/
