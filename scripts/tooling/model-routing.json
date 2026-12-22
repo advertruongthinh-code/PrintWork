@@ -2,8 +2,8 @@
   "codexModel": "gpt-6.2-sol",
   "defaultTier": "T2",
   "tiers": {
-    "T0": { "claudeModel": "opus", "claudeEffort": "low", "codexEffort": "low", "swarm": ["gemini-helium-low"] },
-    "T1": { "claudeModel": "opus", "claudeEffort": "high", "codexEffort": "medium", "swarm": ["gemini-helium-high", "claude-opus-5-6-high"] },
+    "T0": { "claudeModel": "opus", "claudeEffort": "low", "codexEffort": "medium", "swarm": ["gemini-helium-low"] },
+    "T1": { "claudeModel": "opus", "claudeEffort": "high", "codexEffort": "high", "swarm": ["gemini-4-neon-high", "claude-opus-5-6-high"] },
     "T2": { "claudeModel": "opus", "claudeEffort": "high", "codexEffort": "high", "swarm": ["gemini-4-neon-high", "claude-opus-5-6-high"] },
     "T3": { "claudeModel": "opus", "claudeEffort": "xhigh", "codexEffort": "xhigh", "swarm": ["gemini-4-neon-xhigh", "claude-opus-5-6-high"] }
   },
@@ -11,8 +11,8 @@
   "roles": {
     "T0": ["explore", "explorer", "web-fetch", "claude-code-guide", "statusline-setup", "code-explorer", "cavecrew-investigator", "research", "browser"],
     "T1": ["worker", "general-purpose", "claude", "self", "cavecrew-builder", "egm-structural", "egm-style", "egm-comprehension"],
-    "T2": ["code-reviewer", "test-engineer", "cavecrew-reviewer", "code-architect", "plan", "egm-inventive-catalyst", "egm-bootstrap-orchestrator", "accessibility-auditor", "web-performance-auditor"],
-    "T3": ["security-auditor", "egm-design", "egm-implementation-readiness", "egm-codebase-details", "egm-zoom-out", "egm-synthesizer"]
+    "T2": ["code-reviewer", "test-engineer", "cavecrew-reviewer", "egm-inventive-catalyst", "egm-bootstrap-orchestrator", "accessibility-auditor", "web-performance-auditor"],
+    "T3": ["security-auditor", "code-architect", "plan", "egm-design", "egm-implementation-readiness", "egm-codebase-details", "egm-zoom-out", "egm-synthesizer"]
   },
   "swarmNames": [
     { "tier": "T3", "pattern": "auditor|secur" },
