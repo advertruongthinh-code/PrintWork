@@ -76,7 +76,7 @@ work_profiles:
   backend_rust:
     scope: "server/ (axum, SQLite WAL, FICLONE, sync DS923+/DS918+), crates/printwork-thumbs/"
     tier: medium | spawn: "subagent hoặc /swarm nhỏ (author + verifier)"
-    model: { claude: "opus (medium) | lỗi khó: opus (high)", codex: "gpt-6.2-sol (medium-high)", antigravity: "gemini-helium-high | gemini-4-neon-high" }
+    model: { claude: "opus (high) | lỗi khó: opus (xhigh)", codex: "gpt-6.2-sol (medium-high)", antigravity: "gemini-helium-high | gemini-4-neon-high" }
     skills: { workflow: "agent-skills | pstack", standalone: [test-driven-development, debugging-and-error-recovery, "pstack:blast-radius"] }
   auth_security_migration:
     scope: "server/src/auth*, role-mapping.json, migrations/"
@@ -86,12 +86,12 @@ work_profiles:
   client_core_win7:
     scope: "client/ PrintWork.Core (.NET 4.8), SMB 1 chạm, 3 tuyến LAN/Tunnel, TOFU TLS, installer/*.ps1 (PS 2.0)"
     tier: medium | spawn: "subagent hoặc /swarm nhỏ"
-    model: { claude: "opus (medium) | mạng/Win7: opus (high)", codex: "gpt-6.2-sol (medium-high)", antigravity: "gemini-helium-high | gemini-4-neon-high" }
+    model: { claude: "opus (high) | lỗi khó: opus (xhigh)", codex: "gpt-6.2-sol (medium-high)", antigravity: "gemini-helium-high | gemini-4-neon-high" }
     skills: { workflow: "agent-skills | pstack", standalone: [incremental-implementation, debugging-and-error-recovery, "pstack:figure-it-out"] }
   web_ui_client_deployer:
     scope: "Embedded Web UI Client v2 & Deployer v2 (WebView2, Chrome 109 Win7 --app=, HTML/CSS/Lucide, WCAG 2.2 AA, --qa)"
     tier: medium | spawn: "author + verifier (chụp UI smoke + đối chiếu PNG 1:1 mockup)"
-    model: { claude: "opus (medium) | audit: opus (high)", codex: "gpt-6.2-sol (medium-high)", antigravity: "gemini-4-neon-high / gemini-helium-high" }
+    model: { claude: "opus (high) | lỗi khó: opus (xhigh)", codex: "gpt-6.2-sol (medium-high)", antigravity: "gemini-4-neon-high / gemini-helium-high" }
     skills: { primary: "impeccable (Operate: mockup HTML/CSS -> implement 1:1)", standalone: [accessibility-engineering, browser-testing-with-devtools, "pstack:unslop (UX copy)"] }
   deployer_infra_release:
     scope: "Deployer .NET 8, Docker DS923+/DS918+, Cloudflare Tunnel, auto-update .zip SHA-256+RSA (HTTP 426), VERSION"

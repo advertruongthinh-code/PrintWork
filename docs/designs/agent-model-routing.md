@@ -34,7 +34,7 @@ source:
 
 Giá token $4 / $20 mỗi 1M (vào/ra). Engineering Index theo từng effort chưa lấy được.
 
-> **Cập nhật 2026-12-22 (ADR #186):** Owner chuyển toàn bộ routing Claude từ Opus 5.5 sang Opus 5.6; ID Antigravity là `claude-opus-5-6-*` (chưa kiểm được Antigravity đã có ID này). Không dùng effort `max` cho Opus 5.6, trần là `xhigh`; effort theo từng bậc giữ nguyên. Điểm AA v5.1 lấy từ `artificialanalysis.ai` ngày 2026-12-22 (`--`: chưa lấy):
+> **Cập nhật 2026-12-22 (ADR #186):** Owner chuyển toàn bộ routing Claude từ Opus 5.5 sang Opus 5.6; ID Antigravity là `claude-opus-5-6-*` (chưa kiểm được Antigravity đã có ID này). Không dùng effort `max` cho Opus 5.6, trần là `xhigh`. Effort mặc định của Opus (T1) nâng từ `medium` lên `high`, lỗi khó lên `xhigh`; T0 `low`, T2 `high`, T3 `xhigh` giữ nguyên, Codex và Gemini không đổi. Điểm AA v5.1 lấy từ `artificialanalysis.ai` ngày 2026-12-22 (`--`: chưa lấy):
 >
 > | Model | Effort | AA Intelligence | Engineering | Strategy & Ops | Phút mỗi task | Chi phí mỗi task |
 > | --- | --- | --- | --- | --- | --- | --- |
@@ -62,7 +62,7 @@ Chủ dự án duyệt ngày 2026-12-06. Chưa qua phản biện EGM (owner ch�
 | Bậc | Loại việc | Claude (model, effort) | Codex gpt-6.2-sol | Antigravity (swarm, invoke_subagent) |
 | --- | --- | --- | --- | --- |
 | T0 | Tìm kiếm, theo dõi, việc cơ học | opus, low | low | gemini-helium-low |
-| T1 | Thi công theo plan chi tiết, phản biện văn phong | opus, medium | medium | gemini-helium-high hoặc claude-opus-5-6-medium |
+| T1 | Thi công theo plan chi tiết, phản biện văn phong | opus, high | medium | gemini-helium-high hoặc claude-opus-5-6-high |
 | T2 | Review, QA, verifier, thiết kế phương án | opus, high | high | gemini-4-neon-high hoặc claude-opus-5-6-high |
 | T3 | Bảo mật, vùng nhạy cảm, phán quyết EGM | opus, xhigh | xhigh | gemini-4-neon-xhigh hoặc claude-opus-5-6-high |
 | T4 | Leo thang đã được owner duyệt | fable, xhigh | không có | không có |
