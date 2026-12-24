@@ -9,7 +9,7 @@ Chủ dự án duyệt ngày 2026-12-07 (ADR #83, phương án A). Phạm vi: m�
 ## 1. Cửa tiếp nhận
 
 1. **Làm rõ:** luôn hỏi ít nhất 1 câu theo `interview-me` (một câu một lần, kèm giả thuyết). Bỏ qua khi lệnh owner có `làm luôn` hoặc `không phỏng vấn`; khi đó chỉ nhắc lại cách hiểu.
-2. **Khảo sát:** tên trong mã, chữ và thuật ngữ tìm mọi chỗ xuất hiện bằng `scripts/tooling/uses.mjs`, kể cả chuỗi trong hook và test; chưa biết tên thì tra Graphify (`AGENTS.md` §3).
+2. **Khảo sát:** tên trong mã, chữ và thuật ngữ tìm mọi chỗ xuất hiện bằng `scripts/tooling/uses.mjs`, kể cả chuỗi trong hook và test; chưa biết tên thì tra Graphify (`AGENTS.md` §3). Yêu cầu làm đổi cam kết cũ thì câu chốt nêu chữ cũ, chữ mới và test đang giữ nó (`AGENTS.md` §5).
 3. **Báo mức** một dòng: `Mức: <Nhẹ|Vừa|Nặng> | Hiểu là: ... | Vùng ảnh hưởng: ...`.
 
 Bước 1 và 3 chỉ ghi văn bản, máy không kiểm.
