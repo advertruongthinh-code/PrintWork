@@ -85,6 +85,17 @@ Mỗi ô xếp theo thứ tự effort ở cột đầu, lấy ngày 2026-12-22:
 
 > **Cập nhật 2026-12-22 (ADR #196):** Bỏ `claude-opus-5-6-*` khỏi routing Antigravity. Owner mở danh sách model của Antigravity: có đủ các ID Gemini, Opus chỉ có 5.5. Không thay bằng Opus 5.5 vì yếu hơn Neon (AA `high` 48 so với 57). Routing Claude Code giữ Opus 5.6.
 
+> **Cập nhật 2026-12-24 (ADR #200):** Owner cho Claude Sonnet 5.6 vào routing, thay phần Sonnet của ADR #146 (Haiku vẫn ngoài routing). Subagent Claude gộp 3-5 việc nhỏ cùng loại. Không thêm hook hay script.
+
+- Sonnet `medium` chỉ nhận việc sửa theo mẫu và chạy test có lệnh kiểm sẵn. Người giao chạy lại lệnh kiểm; sai thì giao Opus `low`. Opus giữ debug, thiết kế, bảo mật, UI mới, review.
+- Không dùng Sonnet trên `medium`: `xhigh` vẫn kém Opus `low` ở AA (57 so với 59), FrontierCode (52 so với 56) và CursorBench (57 so với 59).
+- Thử 10 việc brief rõ: Opus `low` và Sonnet `medium` cùng đạt 10/10, token bằng nhau. Trên gói Max, Sonnet tốn khoảng 0,6 quota Opus cho cùng lượng token (4 lượt Opus tăng hạn mức 5 giờ 4%, 8 lượt Sonnet tăng 5%; ước lượng, đồng hồ chỉ hiện số nguyên).
+- Mỗi subagent khởi động khoảng 64 nghìn token và ghi mới 33 nghìn kể cả khi cache còn nóng, nên gộp việc nhỏ có lợi.
+
+| Sonnet 5.6 | AA | Phút | Eng | Strat | TB | CB | FC |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| xhigh/high/medium/low | 57/54/49/46 | 10.2/5.9/3.5/2.7 | 61/59/54/51 | 66/65/61/60 | 62/57/52/46 | 57/54/51/49 | 52/-/-/- |
+
 Chủ dự án duyệt ngày 2026-12-06. Chưa qua phản biện EGM (owner chọn bỏ qua). Phạm vi: Claude, Gemini (Antigravity), Codex.
 
 ## 1. Mục tiêu và ngoài phạm vi
@@ -97,7 +108,7 @@ Chủ dự án duyệt ngày 2026-12-06. Chưa qua phản biện EGM (owner ch�
 
 | Bậc | Loại việc | Claude (model, effort) | Codex gpt-6.2-sol | Antigravity (swarm, invoke_subagent) |
 | --- | --- | --- | --- | --- |
-| T0 | Tìm kiếm, theo dõi, việc cơ học | opus, low | medium | gemini-helium-low |
+| T0 | Tìm kiếm, theo dõi, việc cơ học | opus, low (sửa theo mẫu, chạy test có lệnh kiểm: sonnet, medium) | medium | gemini-helium-low |
 | T1 | Thi công theo plan chi tiết, phản biện văn phong | opus, high | high | gemini-helium-xhigh |
 | T2 | Review, QA, verifier (test, QA, tài liệu trên Antigravity: gemini-helium-high) | opus, high | high | gemini-4-neon-high |
 | T3 | Bảo mật, vùng nhạy cảm, phán quyết EGM, thiết kế phương án (Codex thiết kế: high) | opus, xhigh | xhigh | gemini-4-neon-xhigh |
