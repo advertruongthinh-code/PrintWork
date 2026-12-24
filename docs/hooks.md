@@ -242,7 +242,13 @@ Các sự kiện khác của hook này chỉ ghi nhận phiên. Không còn hook
 
 ## pre-push (`.githooks/pre-push`)
 
-Dùng lại `.dev/runs/latest/verify-stamp.json` nếu còn mới (`-ReuseFreshStamp`); nếu thiếu hoặc cũ thì chạy `verify.ps1 -Scope Repo` trước mỗi lần push.
+Dùng lại `.dev/runs/latest/verify-stamp.json` nếu còn mới (`-ReuseFreshStamp`); nếu thiếu hoặc cũ thì chạy `verify.ps1 -Scope Repo` trước mỗi lần push. Sau đó `test-push-scope.ps1` chỉ đọc dấu verify: nhánh đổi tệp mà CI sẽ chạy job server hoặc client (mẫu đường dẫn đọc từ `ci.yml`) thì dấu phải còn mới và có phạm vi `Server`, `Client` tương ứng.
+
+| Đoạn chặn | Chặn gì | Làm đúng |
+| --- | --- | --- |
+| `Blocked pre-push: this branch changes` | Nhánh đổi tệp server hoặc client mà chưa có `verify.ps1` đạt cho khu vực đó trên đúng các tệp đang push, hoặc còn tệp khu vực đó chưa commit | Commit, chạy `verify.ps1 -Scope` như lời chặn ghi, rồi push. Máy không chạy được: thêm dòng `Test chưa chạy: <lý do>` vào message của commit cuối, chỉ có hiệu lực khi đó còn là commit cuối; CI vẫn chạy |
+
+Giới hạn: dấu verify không theo dõi tệp ngoài danh sách đuôi trong `compute-fingerprints.ps1`; `verify.ps1` trên Windows không bắt được lỗi chỉ có trên Linux; docker smoke chỉ chạy ở CI.
 
 ## Git hooks của Graphify (ADR #113, không chặn)
 

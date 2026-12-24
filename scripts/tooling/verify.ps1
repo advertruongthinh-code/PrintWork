@@ -270,6 +270,8 @@ try {
 
     & $pwshExe -NoProfile -File (Join-Path $PSScriptRoot 'test-pr-body.tests.ps1')
     if ($LASTEXITCODE -ne 0) { throw 'PR body and card rules self-test failed' }
+    & $pwshExe -NoProfile -File (Join-Path $PSScriptRoot 'test-push-scope.tests.ps1')
+    if ($LASTEXITCODE -ne 0) { throw 'Push scope self-test failed' }
     & $pwshExe -NoProfile -File (Join-Path $PSScriptRoot 'card-merge.tests.ps1')
     if ($LASTEXITCODE -ne 0) { throw 'card-merge self-test failed' }
 
