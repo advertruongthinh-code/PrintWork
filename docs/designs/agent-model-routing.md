@@ -85,7 +85,7 @@ Mỗi ô xếp theo thứ tự effort ở cột đầu, lấy ngày 2026-12-22:
 
 > **Cập nhật 2026-12-22 (ADR #196):** Bỏ `claude-opus-5-6-*` khỏi routing Antigravity. Owner mở danh sách model của Antigravity: có đủ các ID Gemini, Opus chỉ có 5.5. Không thay bằng Opus 5.5 vì yếu hơn Neon (AA `high` 48 so với 57). Routing Claude Code giữ Opus 5.6.
 
-> **Cập nhật 2026-12-24 (ADR #200):** Owner cho Claude Sonnet 5.6 vào routing, thay phần Sonnet của ADR #146 (Haiku vẫn ngoài routing). Subagent Claude gộp 3-5 việc nhỏ cùng loại. Không thêm hook hay script.
+> **Cập nhật 2026-12-24 (ADR #200):** Owner cho Claude Sonnet 5.6 vào routing, thay phần Sonnet của ADR #146 (Haiku vẫn ngoài routing). Subagent Claude gộp 3-5 việc nhỏ cùng loại. Không thêm hook hay script. Từ ngày này bảng điểm chỉ nằm ở tài liệu này, `AGENTS.md` chỉ giữ rule và link.
 
 - Sonnet `medium` chỉ nhận việc sửa theo mẫu và chạy test có lệnh kiểm sẵn. Người giao chạy lại lệnh kiểm; sai thì giao Opus `low`. Opus giữ debug, thiết kế, bảo mật, UI mới, review.
 - Không dùng Sonnet trên `medium`: `xhigh` vẫn kém Opus `low` ở AA (57 so với 59), FrontierCode (52 so với 56) và CursorBench (57 so với 59).
