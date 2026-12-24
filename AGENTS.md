@@ -43,15 +43,7 @@ Ký hiệu nơi cưỡng chế: **[G]** `scripts/tooling/pre-tool-guard.mjs`, **
 
 ## 4. Điều phối công việc: Mức việc, Swarm, Model & Skill (Cưỡng chế mềm)
 
-Nguồn: [intake](docs/designs/agent-intake-tiers.md). Điểm ngày 2026-12-22 (Sonnet 2026-12-24), theo thứ tự effort ở cột đầu: AA = Artificial Analysis v5.1, FC = FrontierCode 2.0 (viết mã), CB = CursorBench 4.1 (sửa mã nhiều tệp). Chỉ số đủ, lý do: [routing](docs/designs/agent-model-routing.md).
-
-| Model (effort) | AA | FC | CB |
-| --- | --- | --- | --- |
-| Opus 5.6 (xhigh/high/medium/low) | 62/61/59/59 | 58/56/56/56 | 61/61/59/59 |
-| Sonnet 5.6 (xhigh/high/medium/low) | 57/54/49/46 | 52/-/-/- | 57/54/51/49 |
-| Gemini 4 Neon (xhigh/high/medium/low) | 59/57/51/39 | 45/46/38/27 | 65/64/58/46 |
-| Gemini Helium (xhigh/high/medium/low) | 55/50/40/25 | 37/33/22/8 | 57/55/45/29 |
-| GPT-6.2 Sol (xhigh/high/medium/low) | 52/51/48/36 | 40/40/38/33 | 54/53/51/38 |
+Nguồn: [intake](docs/designs/agent-intake-tiers.md). Điểm từng model, quota, lý do: [routing](docs/designs/agent-model-routing.md), chỉ đọc khi sửa routing.
 
 - **Effort:** Opus 5.6 `high` mặc định, `xhigh` cho bảo mật, thiết kế, lỗi khó; `low` cho tìm kiếm và việc cơ học, cấm `max`. Sol `high` mặc định, `medium` cho tìm kiếm, trần `xhigh`, không dùng `low`. Neon `high`, `xhigh` cho bảo mật và thiết kế. Helium `xhigh` viết mã, `high` cho test, QA (gồm trình duyệt), tài liệu, `low` cho tìm kiếm.
 - **Subagent Claude** (owner 2026-12-24): gộp 3-5 việc nhỏ cùng loại hoặc cùng vùng tệp vào một subagent, mỗi việc một lệnh kiểm. Sửa theo mẫu, chạy test có lệnh kiểm sẵn: Sonnet 5.6 `medium` (cấm cao hơn); người giao chạy lại lệnh kiểm, việc sai thì giao Opus `low`.
