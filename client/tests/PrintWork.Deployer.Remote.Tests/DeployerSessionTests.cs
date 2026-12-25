@@ -278,6 +278,28 @@ namespace PrintWork.Deployer.Remote.Tests
         }
 
         [Fact]
+        public async Task Going_back_from_a_version_that_works_without_logins_is_asked_separately_and_only_after_no()
+        {
+            _nas.LoginError = "ad_unavailable";
+            using DeployerSession session = Open();
+            await ConnectAsync(session);
+            await DeployAsync(session);
+            string left = _nas.Fingerprint();
+            _answer = false;
+            await session.ResolveRunAsync();
+            Assert.Equal(new[] { "KeepNewVersion", "ReturnInstead" }.Select(k => Resources.LocExtension.Format("ResolveRun_" + k, "1.0.0", "1.1.0")), _asked.Select(a => a.Summary));
+            Assert.Contains(Resources.LocExtension.Get("ReturnHint"), _asked[0].Facts);
+            Assert.All(_asked, a => Assert.Contains(a.Facts, f => f.Contains("ad_unavailable")));
+            Assert.Equal(left, _nas.Fingerprint());
+
+            _asked.Clear();
+            _answer = true;
+            await session.ResolveRunAsync();
+            Assert.Single(_asked);
+            Assert.True(_nas.Running && _nas.Container == "1.1.0");
+        }
+
+        [Fact]
         public async Task Rights_that_the_server_has_not_loaded_are_never_confirmed_and_the_server_keeps_running()
         {
             _nas.LoginError = "ad_unavailable";

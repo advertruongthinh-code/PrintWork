@@ -656,7 +656,7 @@ namespace PrintWork.Deployer.Remote.Tests
         }
 
         [Fact]
-        public async Task A_new_version_where_nobody_can_log_in_is_not_offered_as_working()
+        public async Task A_domain_that_does_not_answer_is_no_reason_to_give_up_the_new_version()
         {
             World w = NewWorld();
             w.Nas.LoginError = "ad_unavailable";
@@ -664,11 +664,15 @@ namespace PrintWork.Deployer.Remote.Tests
             Assert.Equal((DeployPhase.P7, DeployerErrorCode.CanaryFailed), (r.LastPhase, r.Code));
             Assert.Equal("CanaryFailed: the canary login failed: ad_unavailable", w.Unfinished()!.Failure);
 
-            Assert.Equal(RunResolution.ReturnToPrevious, (await w.InspectAsync()).Way);
+            // The server, its database and its identity are fine, so keeping it comes first. Going back is only the owner's second choice.
+            RunInspection refused = await w.InspectAsync();
+            Assert.Equal((RunResolution.KeepNewVersion, false, "ad_unavailable"), (refused.Way, refused.LoginProven, refused.LoginCode));
+            Assert.Equal(RunResolution.ReturnToPrevious, refused.Alternative);
 
             // Without an account to try, the owner may keep it, but is told that nobody proved a login.
             RunInspection untried = await w.InspectAsync(withLogin: false);
             Assert.Equal((RunResolution.KeepNewVersion, false, null), (untried.Way, untried.LoginProven, untried.LoginCode));
+            Assert.Null(untried.Alternative);
 
             // The domain is back: the repeated login is the proof that was missing.
             w.Nas.LoginError = null;
@@ -743,6 +747,82 @@ namespace PrintWork.Deployer.Remote.Tests
         }
 
         [Fact]
+        public async Task The_second_choice_goes_back_although_the_new_version_answers_because_the_owner_knew_that()
+        {
+            World w = NewWorld();
+            w.Nas.LoginError = "ad_unavailable";
+            await w.DeployAsync();
+            RunInspection seen = await w.InspectAsync();
+            seen.Way = seen.Alternative!.Value;
+            await w.ResolveAsync(seen);
+            Assert.True(w.Nas.Running && w.Nas.Container == "1.0.0");
+            Assert.Null(w.Unfinished());
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task A_new_version_that_works_again_before_the_confirmation_is_not_thrown_away(bool noWayBack)
+        {
+            World w = BrokenWorld();
+            await w.DeployAsync();
+            w.Restart();
+            if (noWayBack)
+            {
+                w.Nas.Images.Remove("printwork-server:1.0.0");
+            }
+
+            RunInspection seen = await w.InspectAsync();
+            Assert.Equal(noWayBack ? RunResolution.RetryInstall : RunResolution.ReturnToPrevious, seen.Way);
+            w.Nas.Running = true;
+            w.Nas.LoadedMapping = RightsOf(w.Nas);
+            w.Nas.Db = (w.Nas.Db.Id, 8, 0, "order-1,order-2,order-3");
+            Assert.Equal(DeployerErrorCode.RunChanged, (await Assert.ThrowsAsync<DeployerException>(() => w.ResolveAsync(seen))).Code);
+            Assert.True(w.Nas.Running && w.Nas.Container == "1.1.0");
+            Assert.Equal("order-1,order-2,order-3", w.Nas.Db.Orders);
+            Assert.Equal(RunResolution.KeepNewVersion, (await w.InspectAsync()).Way);
+        }
+
+        [Fact]
+        public async Task An_old_version_somebody_brought_back_before_the_confirmation_is_not_overwritten()
+        {
+            World w = BrokenWorld();
+            await w.DeployAsync();
+            w.Restart();
+            RunInspection seen = await w.InspectAsync();
+            w.Nas.Container = "1.0.0";
+            w.Nas.Running = true;
+            w.Nas.LoadedMapping = RightsOf(w.Nas);
+            w.Nas.Db = (w.Nas.Db.Id, 7, 0, "order-1,order-3");
+            Assert.Equal(DeployerErrorCode.RunChanged, (await Assert.ThrowsAsync<DeployerException>(() => w.ResolveAsync(seen))).Code);
+            Assert.Equal((StatefulNas.DeploymentId, 7, 0, "order-1,order-3"), w.Nas.Db);
+        }
+
+        [Theory]
+        [InlineData("{ broken")]
+        [InlineData(null)]
+        public async Task A_role_mapping_file_that_cannot_be_read_is_no_reason_to_give_up_a_server_that_works(string? file)
+        {
+            World w = NewWorld();
+            w.Nas.LoginError = "ad_unavailable";
+            await w.DeployAsync();
+            w.Nas.LoginError = null;
+            if (file is null)
+            {
+                w.Nas.Nodes.Remove(StatefulNas.Mapping);
+            }
+            else
+            {
+                w.Nas.Put(StatefulNas.Mapping, file, "0640");
+            }
+
+            RunInspection seen = await w.InspectAsync();
+            Assert.Equal((RunResolution.KeepNewVersion, true, true), (seen.Way, seen.RightsNotLoaded, seen.RightsFileInvalid));
+            Assert.Equal(DeployerErrorCode.RightsFileInvalid, (await Assert.ThrowsAsync<DeployerException>(() => w.ResolveAsync(seen))).Code);
+            Assert.True(w.Nas.Running && w.Nas.Container == "1.1.0");
+        }
+
+        [Fact]
         public async Task A_canary_that_lost_its_rights_says_nothing_against_the_new_version()
         {
             World w = NewWorld();
@@ -756,6 +836,7 @@ namespace PrintWork.Deployer.Remote.Tests
             await w.DeployAsync();
             RunInspection seen = await w.InspectAsync();
             Assert.Equal((RunResolution.KeepNewVersion, false, "ad_role_unmapped"), (seen.Way, seen.LoginProven, seen.LoginCode));
+            Assert.Null(seen.Alternative);
         }
 
         [Fact]

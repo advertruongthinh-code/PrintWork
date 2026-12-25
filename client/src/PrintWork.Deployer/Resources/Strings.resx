@@ -276,6 +276,7 @@
   <data name="ResolveRun_ResumePrevious" xml:space="preserve"><value>Deployer sẽ chạy tiếp phiên bản {0} nếu trước đó đang chạy, đưa cấu hình cũ trở lại nếu bản lưu còn tốt và đóng lượt này. Quyền hiện tại được giữ nguyên. PrintWork có thể tạm dừng vài phút.</value></data>
   <data name="ResolveRun_KeepNewVersion" xml:space="preserve"><value>Phiên bản {1} đang chạy. Các quyền khác trước được liệt kê bên dưới; bấm Xác nhận nghĩa là chấp nhận quyền hiện tại. Deployer giữ phiên bản này chạy và đóng lượt triển khai.</value></data>
   <data name="ResolveRun_ReturnToPrevious" xml:space="preserve"><value>Chờ vài phút rồi bấm lại. Nếu vẫn báo lỗi, phiên bản {1} không chạy được: bấm Xác nhận để quay về phiên bản {0} với dữ liệu đã sao lưu trước khi nâng cấp. Lệnh tạo sau thời điểm sao lưu sẽ mất. Quyền hiện tại được giữ nguyên, mọi người phải đăng nhập lại.</value></data>
+  <data name="ResolveRun_ReturnInstead" xml:space="preserve"><value>Phiên bản {1} đang chạy nhưng đăng nhập thử chưa được, có thể do máy chủ miền AD. Chỉ bấm Xác nhận nếu muốn bỏ phiên bản này và quay về phiên bản {0} với dữ liệu đã sao lưu trước khi nâng cấp. Lệnh tạo sau thời điểm sao lưu sẽ mất. Quyền hiện tại được giữ nguyên, mọi người phải đăng nhập lại.</value></data>
   <data name="ResolveRun_RetryInstall" xml:space="preserve"><value>Chờ vài phút rồi bấm lại. Nếu vẫn báo lỗi, bấm Xác nhận để dừng PrintWork, giữ nguyên dữ liệu và đóng lượt này. Sau đó kết nối lại và triển khai một phiên bản đã sửa.</value></data>
   <data name="ResolveRun_StateLost" xml:space="preserve"><value>Nhật ký triển khai trên NAS đã mất hoặc bị thay, nên Deployer không biết còn lượt nào dở. Chỉ xác nhận khi không còn lượt dở và PrintWork đang chạy bình thường. Deployer sẽ tạo lại thư mục nhật ký.</value></data>
   <data name="ResolveRun_NothingInstalled" xml:space="preserve"><value>Lượt cài đặt phiên bản {1} chưa tạo dữ liệu nào trên NAS. Deployer sẽ gỡ phần cài dở và đóng lượt này để có thể cài lại.</value></data>
@@ -285,7 +286,9 @@
   <data name="ResolveRunDone_RetryInstall" xml:space="preserve"><value>Đã đóng lượt. PrintWork đang dừng, dữ liệu được giữ nguyên: kết nối lại rồi triển khai một phiên bản đã sửa.</value></data>
   <data name="StateRecreated" xml:space="preserve"><value>Đã tạo lại thư mục nhật ký. Kết nối lại NAS trước khi thao tác tiếp.</value></data>
   <data name="LoginNotRepeated" xml:space="preserve"><value>Lượt này chưa đăng nhập thử thành công và Deployer chưa thử lại. Đăng nhập thử PrintWork trước khi xác nhận.</value></data>
-  <data name="LoginRefused" xml:space="preserve"><value>Đăng nhập thử lại bị từ chối ({0}). Kiểm tra tài khoản thử trước khi xác nhận.</value></data>
+  <data name="LoginRefused" xml:space="preserve"><value>Đăng nhập thử lại bị từ chối ({0}). Kiểm tra tài khoản thử và máy chủ miền AD trước khi xác nhận.</value></data>
+  <data name="ReturnHint" xml:space="preserve"><value>Muốn quay về phiên bản cũ thì bấm Hủy, Deployer sẽ hỏi riêng.</value></data>
+  <data name="RightsFileInvalid" xml:space="preserve"><value>Tệp ánh xạ vai trò trên NAS bị hỏng hoặc bị mất: chưa ai đăng nhập được cho tới khi sửa tệp này.</value></data>
   <data name="ConfigurationLost" xml:space="preserve"><value>Bản lưu cấu hình cũ bị hỏng nên không đặt lại được. Triển khai lại để ghi cấu hình mới.</value></data>
   <data name="RunTechnical" xml:space="preserve"><value>Thông tin kỹ thuật</value></data>
   <data name="RunId" xml:space="preserve"><value>Mã lượt · {0}</value></data>
@@ -299,6 +302,8 @@
   <data name="Status_DeployStateLost" xml:space="preserve"><value>Nhật ký triển khai trên NAS đã mất hoặc bị thay. Mở tab Dữ liệu và bấm Xử lý lượt triển khai dở.</value></data>
   <data name="Status_RightsChanged" xml:space="preserve"><value>Quyền trên NAS vừa thay đổi. Bấm lại để xem danh sách mới rồi xác nhận.</value></data>
   <data name="Status_RightsNotLoaded" xml:space="preserve"><value>Chưa đóng được lượt: PrintWork đang dùng quyền khác với tệp ánh xạ trên NAS. PrintWork vẫn chạy. Khởi động lại printwork-server trong Container Manager ngoài giờ làm việc rồi bấm lại.</value></data>
+  <data name="Status_RightsFileInvalid" xml:space="preserve"><value>Chưa đóng được lượt: tệp ánh xạ vai trò trên NAS bị hỏng hoặc bị mất. PrintWork vẫn chạy với quyền đã nạp. Đừng khởi động lại PrintWork trước khi sửa tệp này, rồi bấm lại.</value></data>
+  <data name="Status_RunChanged" xml:space="preserve"><value>PrintWork đã chạy lại. Bấm lại để xem cách xử lý mới.</value></data>
   <data name="PendingRunUnread" xml:space="preserve"><value>Không đọc được trạng thái triển khai trên {0}, nên chưa biết có lượt nào còn dở không. Kết nối lại NAS để kiểm tra.</value></data>
   <data name="Status_RoleMappingKept" xml:space="preserve"><value>NAS đã có bảng ánh xạ vai trò. Deployer giữ bảng đó, không dùng các thay đổi ở bước Ánh xạ vai trò.</value></data>
 </root>

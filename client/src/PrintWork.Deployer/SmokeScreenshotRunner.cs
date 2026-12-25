@@ -21,7 +21,7 @@ namespace PrintWork.Deployer
         private static readonly string[] Screens =
         {
             "w1", "w2", "w3", "w4", "advanced", "data", "danger-dialog", "hostkey-dialog", "acl-dialog",
-            "data-down", "resolve-resume", "resolve-keep", "resolve-return", "resolve-retry", "resolve-nothing", "resolve-state-lost",
+            "data-down", "resolve-resume", "resolve-keep", "resolve-return", "resolve-return-instead", "resolve-retry", "resolve-nothing", "resolve-state-lost",
         };
 
         public static int ScreenCount => Screens.Length;
@@ -148,7 +148,8 @@ namespace PrintWork.Deployer
                 first ? null : "1.0.0", "1.1.0", new string('a', 64), "NeedsManualRecovery", started ? "P6" : "P4", started, first ? null : (int?)7, 8, true,
                 first ? null : "printwork-db-1.0.0-s7-20261225T130000Z.sqlite", first ? null : "20261225T130000Z", null, null, 3, "2026-12-25T13:05:00Z",
                 failure: started ? "CanaryFailed: the canary login failed: ad_unavailable" : "StepFailed: docker load failed (exit 1)");
-            var seen = new RunInspection(new string('b', 64), new[]
+            bool instead = screen == "resolve-return-instead";
+            var seen = new RunInspection(new string('b', 64), false, new[]
             {
                 new RoleMappingDifference("Office Dept.", PrintWorkRole.Coordinator, PrintWorkRole.Manager),
                 new RoleMappingDifference("Design Dept.", PrintWorkRole.Operator, null),
@@ -158,13 +159,15 @@ namespace PrintWork.Deployer
                 {
                     "resolve-resume" => RunResolution.ResumePrevious,
                     "resolve-keep" => RunResolution.KeepNewVersion,
-                    "resolve-return" => RunResolution.ReturnToPrevious,
+                    "resolve-return" or "resolve-return-instead" => RunResolution.ReturnToPrevious,
                     "resolve-retry" => RunResolution.RetryInstall,
                     _ => RunResolution.NothingInstalled,
                 },
                 ConfigurationLost = !started,
+                LoginCode = instead || screen == "resolve-keep" ? "ad_unavailable" : null,
+                Alternative = screen == "resolve-keep" ? RunResolution.ReturnToPrevious : null,
             };
-            return DeployerSession.MakeAclConfirmWindow("ResolveRun", LocExtension.Format("ResolveRun_" + seen.Way, run.PreviousVersion ?? string.Empty, run.TargetVersion),
+            return DeployerSession.MakeAclConfirmWindow("ResolveRun", LocExtension.Format("ResolveRun_" + (instead ? "ReturnInstead" : seen.Way.ToString()), run.PreviousVersion ?? string.Empty, run.TargetVersion),
                 DeployerSession.DescribeRun(run, seen).ToArray());
         }
 

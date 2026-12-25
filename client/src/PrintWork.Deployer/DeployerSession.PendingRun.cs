@@ -50,8 +50,15 @@ namespace PrintWork.Deployer
             // Not ConnectedLayout: a first install that stopped halfway is still in Bootstrap mode and has to be closed too.
             await WithDataLockAsync(async (ssh, layout, lease, token) =>
             {
-                using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
-                deadline.CancelAfter(TimeSpan.FromMinutes(2));
+                // The owner has two minutes for each question, counted from the moment it is shown. null: nobody answered in time.
+                bool? Ask(string text, IReadOnlyList<string> facts)
+                {
+                    using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+                    deadline.CancelAfter(TimeSpan.FromMinutes(2));
+                    bool confirmed = _confirm("ResolveRun", text, facts, deadline.Token);
+                    return deadline.IsCancellationRequested ? null : confirmed;
+                }
+
                 DeploymentJournalRecord? run;
                 try
                 {
@@ -59,7 +66,7 @@ namespace PrintWork.Deployer
                 }
                 catch (DeployerException ex) when (ex.Code == DeployerErrorCode.DeployStateLost)
                 {
-                    if (_confirm("ResolveRun", LocExtension.Get("ResolveRun_StateLost"), Array.Empty<string>(), deadline.Token))
+                    if (Ask(LocExtension.Get("ResolveRun_StateLost"), Array.Empty<string>()) == true)
                     {
                         await lease.RenewAsync(token);
                         await new NasShell(ssh, layout, _caps).MakeStateDirectoryAsync(token);
@@ -81,12 +88,19 @@ namespace PrintWork.Deployer
                 RunInspection seen = await recovery.InspectAsync(run, Roles.Canary, token);
                 if (seen.RightsNotLoaded)
                 {
-                    DataFeedback = LocExtension.Status(nameof(DeployerErrorCode.RightsNotLoaded));
+                    DataFeedback = LocExtension.Status(seen.RightsFileInvalid ? nameof(DeployerErrorCode.RightsFileInvalid) : nameof(DeployerErrorCode.RightsNotLoaded));
                     return;
                 }
 
-                if (!_confirm("ResolveRun", LocExtension.Format("ResolveRun_" + seen.Way, run.PreviousVersion ?? string.Empty, run.TargetVersion),
-                    DescribeRun(run, seen).ToArray(), deadline.Token))
+                bool? Choose(string way) => Ask(LocExtension.Format("ResolveRun_" + way, run.PreviousVersion ?? string.Empty, run.TargetVersion), DescribeRun(run, seen).ToArray());
+                bool? answer = Choose(seen.Way.ToString());
+                if (answer == false && seen.Alternative is RunResolution other)
+                {
+                    seen.Way = other;
+                    answer = Choose("ReturnInstead");
+                }
+
+                if (answer != true)
                 {
                     return;
                 }
@@ -143,9 +157,18 @@ namespace PrintWork.Deployer
                 yield return LocExtension.Format("RunBackupTime", taken);
             }
 
-            if (seen.Way == RunResolution.KeepNewVersion && !seen.LoginProven)
+            if (seen.LoginCode is string refused)
             {
-                yield return seen.LoginCode is null ? LocExtension.Get("LoginNotRepeated") : LocExtension.Format("LoginRefused", seen.LoginCode);
+                yield return LocExtension.Format("LoginRefused", refused);
+            }
+            else if (seen.Way == RunResolution.KeepNewVersion && !seen.LoginProven)
+            {
+                yield return LocExtension.Get("LoginNotRepeated");
+            }
+
+            if (seen.Way == RunResolution.KeepNewVersion && seen.Alternative is not null)
+            {
+                yield return LocExtension.Get("ReturnHint");
             }
 
             if (seen.ConfigurationLost)
@@ -157,7 +180,7 @@ namespace PrintWork.Deployer
             {
                 if (seen.Rights is null)
                 {
-                    yield return LocExtension.Get("RightsNotCompared");
+                    yield return LocExtension.Get(seen.RightsFileInvalid ? "RightsFileInvalid" : "RightsNotCompared");
                 }
                 else
                 {
@@ -185,7 +208,6 @@ namespace PrintWork.Deployer
 
         private static string DescribeRight(RoleMappingDifference d) => LocExtension.Format("RightsDifference",
             new string(d.Name.Where(c => !char.IsControl(c)).ToArray()), RoleLabel(d.Before), RoleLabel(d.Now));
-
 
         private static string RoleLabel(PrintWorkRole? role) => LocExtension.Get(role?.ToString() ?? "NoRole");
 
