@@ -424,6 +424,10 @@ try {
       if ($LASTEXITCODE -ne 0) { throw 'UI/UX Mockup Parity gate failed' }
       Invoke-PrintWorkWebUiNodeChecks
     }
+    # The embedded Web UI in a headless Chrome or Edge (CHROME_PATH overrides); a missing browser fails, it never skips.
+    $webUiTests = @(Get-ChildItem -LiteralPath (Join-Path $root 'client/tests/WebUI') -Filter '*.test.mjs' | Sort-Object Name | ForEach-Object { $_.FullName })
+    & node --test @webUiTests
+    if ($LASTEXITCODE -ne 0) { throw 'WebUI browser tests failed' }
     $slnFiles = @($repoFiles | Where-Object { $_ -match '\.sln$' })
     $csprojFiles = @($repoFiles | Where-Object { $_ -match '\.csproj$' })
     if ($slnFiles.Count -gt 0) {
