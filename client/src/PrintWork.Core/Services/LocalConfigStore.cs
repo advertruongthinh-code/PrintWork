@@ -158,6 +158,35 @@ namespace PrintWork.Core.Services
         /// <summary>Column layout of the Web UI tables by table_id; the WPF grids keep using <see cref="ColumnLayouts"/>.</summary>
         [JsonPropertyName("tables")]
         public Dictionary<string, TableLayout> Tables { get; set; } = new();
+
+        // Shell of the Office Web page. Ranges are the drag limits of WebUI/js/views/shell.js.
+        public const string DefaultSidebarMode = "open";
+        public const double DefaultSidebarWidth = 248.0;
+        public const double DefaultInspectorWidth = 364.0;
+        public const double DefaultDropzoneHeight = 164.0;
+
+        [JsonPropertyName("sidebar_mode")]
+        public string SidebarMode { get; set; } = DefaultSidebarMode;
+
+        [JsonPropertyName("sidebar_width")]
+        public double SidebarWidth { get; set; } = DefaultSidebarWidth;
+
+        [JsonPropertyName("inspector_pinned")]
+        public bool InspectorPinned { get; set; } = true;
+
+        [JsonPropertyName("inspector_width")]
+        public double InspectorWidth { get; set; } = DefaultInspectorWidth;
+
+        [JsonPropertyName("dropzone_pinned")]
+        public bool DropzonePinned { get; set; }
+
+        [JsonPropertyName("dropzone_height")]
+        public double DropzoneHeight { get; set; } = DefaultDropzoneHeight;
+
+        public static bool IsSidebarMode(string? value) => value is "open" or "slim" or "shut";
+        public static bool IsSidebarWidth(double value) => value is >= 232.0 and <= 360.0;
+        public static bool IsInspectorWidth(double value) => value is >= 300.0 and <= 540.0;
+        public static bool IsDropzoneHeight(double value) => value is >= 136.0 and <= 360.0;
     }
 
     /// <summary>
@@ -650,6 +679,10 @@ namespace PrintWork.Core.Services
             prefs.DropzoneDockMode = NormalizeChoice(prefs.DropzoneDockMode, UiPreferences.DockModeDocked, UiPreferences.DockModeDocked, UiPreferences.DockModeFloat);
             prefs.DisplayDimUnit = NormalizeChoice(prefs.DisplayDimUnit, UiPreferences.DefaultDimUnit, "mm", "cm", "m");
             prefs.DisplayAreaUnit = NormalizeChoice(prefs.DisplayAreaUnit, UiPreferences.DefaultAreaUnit, "m2", "cm2");
+            prefs.SidebarMode = UiPreferences.IsSidebarMode(prefs.SidebarMode) ? prefs.SidebarMode : UiPreferences.DefaultSidebarMode;
+            prefs.SidebarWidth = UiPreferences.IsSidebarWidth(prefs.SidebarWidth) ? prefs.SidebarWidth : UiPreferences.DefaultSidebarWidth;
+            prefs.InspectorWidth = UiPreferences.IsInspectorWidth(prefs.InspectorWidth) ? prefs.InspectorWidth : UiPreferences.DefaultInspectorWidth;
+            prefs.DropzoneHeight = UiPreferences.IsDropzoneHeight(prefs.DropzoneHeight) ? prefs.DropzoneHeight : UiPreferences.DefaultDropzoneHeight;
             prefs.KanbanSortDirection = NormalizeChoice(prefs.KanbanSortDirection, UiPreferences.SortDescending, UiPreferences.SortAscending, UiPreferences.SortDescending);
             prefs.KanbanGroupBy = NormalizeToken(prefs.KanbanGroupBy, UiPreferences.DefaultKanbanGroupBy);
             prefs.KanbanSortBy = NormalizeToken(prefs.KanbanSortBy, UiPreferences.DefaultKanbanSortBy);
@@ -1512,6 +1545,16 @@ namespace PrintWork.Core.Services
                 {
                     DurableLoadStatus status = ReadBytesDurable(path, raw => (loaded = JsonSerializer.Deserialize<List<DuplicatePendingBatch>>(
                         ProtectedData.Unprotect(raw, DuplicatePendingEntropy, DataProtectionScope.CurrentUser), JsonOptions)) is not null);
+                    if (status == DurableLoadStatus.RecoveredFromBackup && loaded is not null)
+                    {
+                        // The backup is one save older: a batch it calls pending may since have been stopped or settled, so the user decides.
+                        foreach (DuplicatePendingBatch batch in loaded)
+                        {
+                            batch.Status = DuplicatePendingBatch.StatusUncertain;
+                            batch.LastError = "duplicate_pending_unreadable";
+                        }
+                        SavePendingDuplicateBatches(deploymentId, username, loaded);
+                    }
                     if (status != DurableLoadStatus.Unreadable)
                     {
                         return loaded ?? new List<DuplicatePendingBatch>();

@@ -602,6 +602,30 @@ namespace PrintWork.Core.Tests
         }
 
         [Fact]
+        public async Task DuplicateService_FileRecoveredFromBackup_NeverResendsAStoppedBatch()
+        {
+            using var tmp = new TempDirScope();
+            var store = new LocalConfigStore(tmp.Path);
+            using var handler = new StubHttpHandler((_, _) => StubHttpHandler.JsonResponse(HttpStatusCode.Forbidden, "{\"error_code\":\"forbidden_role\",\"message\":\"x\"}"));
+            using var api = new ApiClient(store, "1.0.0", handler);
+            api.SetBearerToken("tok", DeploymentId, 1);
+            await new OfficeDuplicateBatchService(api, store).SubmitAsync("coord1", null, DupSnapshots(1));
+            Assert.Single(handler.Requests);
+
+            // The save before the 403 still calls the batch pending.
+            File.WriteAllBytes(store.GetDuplicatePendingPath(DeploymentId, "coord1"), new byte[] { 1, 2, 3 });
+            var restarted = new LocalConfigStore(tmp.Path);
+            OfficeDuplicateBatchResult replay = await new OfficeDuplicateBatchService(api, restarted).ReplayPendingAsync("coord1");
+            Assert.Single(handler.Requests);
+            foreach (DuplicatePendingBatch batch in replay.Batches.Concat(new LocalConfigStore(tmp.Path).LoadPendingDuplicateBatches(DeploymentId, "coord1")))
+            {
+                Assert.Equal(DuplicatePendingBatch.StatusUncertain, batch.Status);
+                Assert.Equal("duplicate_pending_unreadable", batch.LastError);
+            }
+            Assert.Single(replay.Batches);
+        }
+
+        [Fact]
         public void DuplicateService_ParallelAcknowledges_LoseNoChange()
         {
             using var tmp = new TempDirScope();

@@ -269,7 +269,8 @@ namespace PrintWork.Desktop
             _eventListener.EventReceived += (_, ev) => WhenWebOwnsSession(() => _ = office.HandleServerEventAsync(ev));
             _eventListener.FallbackPollRequested += (_, _) => WhenWebOwnsSession(office.OnFallbackPoll);
             _eventListener.ConnectionStateChanged += (_, state) =>
-                office.SetLive(state is LiveConnectionState.ConnectedSse or LiveConnectionState.ConnectedWs);
+                office.SetLive(state == LiveConnectionState.Connecting ? null : state != LiveConnectionState.Disconnected);
+            _eventListener.DeploymentMismatch += (_, _) => office.OnDeploymentMismatch();
             _eventListener.ServerHelloReceived += (_, hello) => _webHost?.Broadcast(SseEventListener.ServerHelloType,
                 new { latest_version = hello.LatestVersion, min_supported_version = hello.MinSupportedVersion });
             _apiClient.SessionInvalidated += (_, _) => office.EndSession();
@@ -383,7 +384,10 @@ namespace PrintWork.Desktop
             if (!_options.Headless)
             {
                 System.Windows.Forms.Integration.WindowsFormsHost.EnableWindowsFormsInterop();
-                _webWindows = new HostWindowManager(host, _configStore, devTools: _options.Qa);
+                _webWindows = new HostWindowManager(host, _configStore, devTools: _options.Qa)
+                {
+                    HideOnClose = () => _currentSessionId.HasValue && !_isExitingForUpdate,
+                };
                 _webWindows.WebWindowClosedByUser += () =>
                 {
                     // Closing the login window with no session ends the process (section 2 case b).
@@ -965,13 +969,14 @@ namespace PrintWork.Desktop
             }
 
             UpdateTrayTooltip(actor);
+            // The stream of the session before may still be closing: RestartAsync waits for it, Start would be ignored.
             if (UsesWebShell(actor, _webWindows is not null))
             {
                 HandOverToWeb(main: true, startMinimized);
                 if (_webShown)
                 {
                     // Otherwise the 426 gate stays closed to events, or the fallback opened the WPF shell, which starts the stream itself.
-                    _eventListener.Start();
+                    _ = _eventListener.RestartAsync();
                 }
                 return;
             }
@@ -989,7 +994,7 @@ namespace PrintWork.Desktop
                     await vm.InitializeAsync(actor, win.WorkCancellation);
                     if (!win.WorkCancellation.IsCancellationRequested)
                     {
-                        _eventListener.Start();
+                        _ = _eventListener.RestartAsync();
                     }
                 }
                 else
@@ -998,7 +1003,7 @@ namespace PrintWork.Desktop
                     var win = new OfficeShellWindow(vm, _apiClient, _configStore, _eventListener, this, LogoutToLogin, _thumbScheduler, _thumbImageCache);
                     SwapActiveWindow(win, showWindow: !startMinimized || _wakeRequested);
                     await vm.InitializeAsync(actor);
-                    _eventListener.Start();
+                    _ = _eventListener.RestartAsync();
                 }
             }
             catch (Exception ex)
@@ -1090,25 +1095,28 @@ namespace PrintWork.Desktop
             }
         }
 
-        private async Task LogoutToLogin()
+        private Task LogoutToLogin() => LeaveSessionAsync(ClearCurrentLogin, () => ShowLoginWindow(startMinimized: false),
+            StopEventsAsync, () => _apiClient?.LogoutAsync() ?? Task.CompletedTask);
+
+        private Task StopEventsAsync() => _eventListener?.StopAsync() ?? Task.CompletedTask;
+
+        /// <summary>
+        /// The login window opens at once and nothing here runs after the wait: a slow or failed logout belongs to the session that
+        /// ended and must not touch the login form or the next user's session. LogoutAsync clears only its own token.
+        /// </summary>
+        internal static async Task LeaveSessionAsync(Action clear, Action showLogin, params Func<Task>[] endings)
         {
-            ClearCurrentLogin();
-            if (_eventListener is not null)
+            clear();
+            Task rest = Task.WhenAll(Array.ConvertAll(endings, end => end()));
+            showLogin();
+            try
             {
-                await _eventListener.StopAsync();
+                await rest;
             }
-            if (_apiClient is not null)
+            catch (Exception)
             {
-                try
-                {
-                    await _apiClient.LogoutAsync();
-                }
-                catch
-                {
-                    _apiClient.SetBearerToken(null);
-                }
+                // Best effort: the session ends on this machine either way.
             }
-            ShowLoginWindow(startMinimized: false);
         }
 
         private async void HandleSessionInvalidated()
@@ -1119,15 +1127,12 @@ namespace PrintWork.Desktop
             }
             try
             {
-                ClearCurrentLogin();
-                if (_eventListener is not null)
+                await LeaveSessionAsync(ClearCurrentLogin, () =>
                 {
-                    await _eventListener.StopAsync();
-                }
-                _apiClient?.SetBearerToken(null);
-                ILocalizationProvider loc = DesktopLocalizationProvider.Instance;
-                ShowTrayBalloon(loc.Get(LocalizationKeys.TrayUrgentTitle), loc.Get(LocalizationKeys.TraySessionRevoked), BalloonIcon.Warning);
-                ShowLoginWindow(startMinimized: false);
+                    ILocalizationProvider loc = DesktopLocalizationProvider.Instance;
+                    ShowTrayBalloon(loc.Get(LocalizationKeys.TrayUrgentTitle), loc.Get(LocalizationKeys.TraySessionRevoked), BalloonIcon.Warning);
+                    ShowLoginWindow(startMinimized: false);
+                }, StopEventsAsync);
             }
             catch (Exception ex)
             {

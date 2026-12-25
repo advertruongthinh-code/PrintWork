@@ -209,6 +209,47 @@ namespace PrintWork.Core.Tests
         }
 
         [Fact]
+        public async Task Shell_layout_is_kept_per_account_checked_and_reset()
+        {
+            // What WebUI/js/views/shell.js sends after a drag.
+            var shell = new { sidebar_mode = "slim", sidebar_width = 300, inspector_pinned = false, inspector_width = 420.5, dropzone_pinned = true, dropzone_height = 200 };
+            string[] fields = Names(JsonDocument.Parse(JsonSerializer.Serialize(shell)).RootElement);
+            string Values(JsonElement e) => string.Join(" ", fields.Select(f => e.GetProperty(f).GetRawText()));
+            string defaults = Values(await SendAsync("GET", "ui-layout", null, 200));
+            Assert.Equal("164 false true 364 \"open\" 248", defaults);
+
+            string saved = Values(await SendAsync("PUT", "ui-layout", new { patch = shell }, 200));
+            Assert.Equal("200 true false 420.5 \"slim\" 300", saved);
+            foreach (string bad in new[]
+            {
+                "\"sidebar_mode\":\"wide\"", "\"sidebar_width\":231", "\"sidebar_width\":361", "\"inspector_width\":299", "\"inspector_width\":541",
+                "\"dropzone_height\":135", "\"dropzone_height\":361", "\"inspector_pinned\":\"yes\"", "\"sidebar_width\":300,\"dropzone_height\":0", "\"other\":1",
+            })
+            {
+                await SendJsonAsync("PUT", "ui-layout", "{\"patch\":{" + bad + "}}", 400);
+            }
+            await SendAsync("PUT", "ui-layout", new { patch = new { display_dim_unit = "cm" } }, 200);
+
+            SignIn("coordinator", session: 2);
+            Assert.Equal(saved, Values(await SendAsync("GET", "ui-layout", null, 200)));
+            _actor = new ActorInfo { Username = "lan.nt", DisplayName = "QA", RoleCode = "coordinator" };
+            Assert.Equal(defaults, Values(await SendAsync("GET", "ui-layout", null, 200)));
+
+            // A file changed by hand: each bad value falls back alone.
+            SignIn("coordinator", session: 3);
+            string path = _store.GetUiPrefsPath(Deployment, "ha.lt");
+            string text = File.ReadAllText(path);
+            string broken = text.Replace("\"slim\"", "\"wide\"").Replace("\"sidebar_width\": 300", "\"sidebar_width\": 9000");
+            Assert.NotEqual(text, broken);
+            File.WriteAllText(path, broken);
+            Assert.Equal("200 true false 420.5 \"open\" 248", Values(await SendAsync("GET", "ui-layout", null, 200)));
+
+            JsonElement reset = await SendAsync("DELETE", "ui-layout", null, 200);
+            Assert.Equal(defaults, Values(reset));
+            Assert.Equal("cm", reset.GetProperty("display_dim_unit").GetString());
+        }
+
+        [Fact]
         public async Task Layout_reset_keeps_the_units_and_bad_or_late_saves_write_nothing()
         {
             object orders = new { table_id = "orders", patch = new { columns = new[] { new { key = "code", width = 150, visible = true, frozen = true } } } };
@@ -861,6 +902,27 @@ namespace PrintWork.Core.Tests
         }
 
         [Fact]
+        public async Task An_unexpected_error_in_one_row_update_does_not_stop_the_next_ones()
+        {
+            JsonElement row = await FirstRowAsync("ready");
+            bool thrown = false;
+            _bridge.Push += (name, _) =>
+            {
+                if (!thrown && name == "local.refresh")
+                {
+                    thrown = true;
+                    throw new InvalidOperationException("unexpected");
+                }
+            };
+            var changed = new ServerEventMessage { Type = "orders_changed", OrderId = Id(row) };
+            await _bridge.HandleServerEventAsync(changed);
+            Assert.True(thrown);
+            _http.Clear();
+            await _bridge.HandleServerEventAsync(changed);
+            Assert.Contains($"GET /api/orders/{Id(row)}", _http.All());
+        }
+
+        [Fact]
         public async Task Events_without_ids_touch_only_the_dropzone_and_operator_copies_are_dropped()
         {
             await SendAsync("GET", "orders", null, 200);
@@ -947,6 +1009,44 @@ namespace PrintWork.Core.Tests
             _bridge.SetLive(false);
             Assert.Equal(new[] { "online", "offline" }, _pushed.Select(p => p.Data.GetProperty("ds923").GetString()));
             Assert.All(_pushed, p => Assert.Equal("unknown", p.Data.GetProperty("ds918").GetString()));
+        }
+
+        [Fact]
+        public void A_route_to_another_server_group_is_named_until_a_stream_connects()
+        {
+            Assert.True(_bridge.HasSession);
+            _bridge.SetLive(false);
+            _bridge.OnDeploymentMismatch();
+            _bridge.SetLive(null); // the listener keeps trying
+            _bridge.OnStreamOpened(); // a reloaded page hears it too
+            _bridge.SetLive(true);
+            Assert.Equal(new[] { null, "deployment_mismatch", "deployment_mismatch", "deployment_mismatch", null },
+                _pushed.Where(p => p.Name == "local.nas_status").Select(p => p.Data.GetProperty("error").GetString()));
+        }
+
+        [Fact]
+        public void Nas_status_stays_unknown_until_the_first_connection_attempt_of_a_session_ends()
+        {
+            List<string?> Seen()
+            {
+                List<string?> seen = _pushed.Where(p => p.Name == "local.nas_status").Select(p => p.Data.GetProperty("ds923").GetString()).ToList();
+                _pushed.Clear();
+                return seen;
+            }
+            _bridge.OnStreamOpened();
+            _bridge.SetLive(null);
+            _bridge.SetLive(false);
+            _bridge.SetLive(null);
+            _bridge.SetLive(true);
+            _bridge.SetLive(null);
+            Assert.Equal(new[] { "unknown", "unknown", "offline", "offline", "online", "offline" }, Seen());
+
+            // Logout stops the stream; the next login starts without the old red line.
+            _bridge.SetLive(false);
+            SignIn("coordinator", session: 2);
+            _pushed.Clear();
+            _bridge.OnStreamOpened();
+            Assert.Equal(new[] { "unknown" }, Seen());
         }
 
         // ---- --qa --mock ---------------------------------------------------------------------------------------------

@@ -2,13 +2,14 @@
 import { spawn } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve as fullPath } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const BROWSERS = [process.env.CHROME_PATH, "C:/Program Files/Google/Chrome/Application/chrome.exe",
   "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe", "/usr/bin/google-chrome", "/usr/bin/chromium"];
-const KEYS = { Escape: 27, Enter: 13, Tab: 9, " ": 32 };
+const KEYS = { Escape: 27, Enter: 13, Tab: 9, " ": 32, ArrowDown: 40, a: 65 };
+const EXE = "client/src/PrintWork.Desktop/bin/Release/net48/PrintWork.Desktop.exe";
 
 // Resolves with the first capture group once a line of the stream matches.
 function waitLine(child, stream, pattern) {
@@ -23,15 +24,42 @@ function waitLine(child, stream, pattern) {
   });
 }
 
-export async function launch() {
+// The Node harness: serves the page files of the repository with sample data.
+async function startHarness() {
+  const server = spawn(process.execPath, [join(here, "serve.mjs"), "0"], { stdio: ["ignore", "pipe", "inherit"] });
+  return { origin: await waitLine(server, server.stdout, /(http:\/\/127\.0\.0\.1:\d+)/), stop: () => server.kill() };
+}
+
+// The built Desktop on its own mock data, without a window. bootUrl works once. PW_QA_PORTABLE_DIR tests an unpacked package instead.
+export async function startDesktop(actor) {
+  const exe = process.env.PW_QA_PORTABLE_DIR ? fullPath(process.env.PW_QA_PORTABLE_DIR, "PrintWork.Desktop.exe") : fullPath(here, "../../../..", EXE);
+  if (!existsSync(exe)) throw new Error("Built Desktop not found, run: dotnet build client/PrintWork.sln --configuration Release (missing " + exe + ")");
+  const temp = mkdtempSync(join(tmpdir(), "pw-desktop-")); // its data folder goes here, so killing it leaves nothing behind
+  const app = spawn(exe, ["--qa", "--mock", "--headless", "--qa-actor=" + actor], { stdio: ["ignore", "pipe", "inherit"], env: { ...process.env, TEMP: temp, TMP: temp } });
+  const bootUrl = await waitLine(app, app.stdout, /"boot_url":"([^"]+)"/);
+  const stop = async () => {
+    const exited = app.exitCode === null ? new Promise((resolve) => app.once("exit", resolve)) : null;
+    app.kill();
+    await exited;
+    rmSync(temp, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  };
+  return { origin: new URL(bootUrl).origin, bootUrl, stop };
+}
+
+export async function launch(start = startHarness) {
   const exe = BROWSERS.find((p) => p && existsSync(p));
   if (!exe) throw new Error("Chrome or Edge is required; set CHROME_PATH");
-  const server = spawn(process.execPath, [join(here, "serve.mjs"), "0"], { stdio: ["ignore", "pipe", "inherit"] });
   const profile = mkdtempSync(join(tmpdir(), "pw-webui-"));
   const chrome = spawn(exe, ["--headless=new", "--remote-debugging-port=0", "--user-data-dir=" + profile, "--no-first-run",
     "--no-default-browser-check", "--force-color-profile=srgb", "about:blank"], { stdio: ["ignore", "ignore", "pipe"] });
-  const [origin, wsUrl] = await Promise.all([
-    waitLine(server, server.stdout, /(http:\/\/127\.0\.0\.1:\d+)/), waitLine(chrome, chrome.stderr, /listening on (ws:\S+)/)]);
+  let host;
+  let wsUrl;
+  try {
+    [host, wsUrl] = await Promise.all([start(), waitLine(chrome, chrome.stderr, /listening on (ws:\S+)/)]);
+  } catch (e) {
+    chrome.kill();
+    throw e;
+  }
   const ws = new WebSocket(wsUrl);
   await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject; });
   let id = 0;
@@ -48,6 +76,7 @@ export async function launch() {
     ws.send(JSON.stringify({ id, method, params: params || {}, sessionId }));
   });
 
+  // scenario: a page of the harness, or the full address the host gave out.
   async function open(scenario, { width = 440, height = 454, theme = "light", ready = "document.querySelector('.route-row')" } = {}) {
     const { targetId } = await send("Target.createTarget", { url: "about:blank" });
     const { sessionId } = await send("Target.attachToTarget", { targetId, flatten: true });
@@ -61,15 +90,24 @@ export async function launch() {
       },
       async until(expression) {
         for (let i = 0; i < 400; i++) {
-          const r = await cdp("Runtime.evaluate", { expression: "!!(" + expression + ")", returnByValue: true });
+          const r = await cdp("Runtime.evaluate", { expression: "Promise.resolve(" + expression + ").then(Boolean)", awaitPromise: true, returnByValue: true });
           if (r.result.value === true) return;
           await new Promise((resolve) => setTimeout(resolve, 50));
         }
         throw new Error("Timed out: " + expression);
       },
-      async key(key) {
-        const e = { key, code: key === " " ? "Space" : key, windowsVirtualKeyCode: KEYS[key] };
-        await cdp("Input.dispatchKeyEvent", Object.assign({ type: "keyDown", text: key === "Enter" ? "\r" : key === " " ? " " : undefined }, e));
+      async click(selector, count = 1) {
+        await page.until("document.querySelector(" + JSON.stringify(selector) + ")");
+        const at = await page.run((s) => { const r = document.querySelector(s).getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; }, selector);
+        await cdp("Input.dispatchMouseEvent", { type: "mouseMoved", ...at });
+        for (let n = 1; n <= count; n++) {
+          for (const type of ["mousePressed", "mouseReleased"]) await cdp("Input.dispatchMouseEvent", { type, ...at, button: "left", clickCount: n });
+        }
+      },
+      reload: () => cdp("Page.reload"),
+      async key(key, ctrl) {
+        const e = { key, code: key === " " ? "Space" : key, windowsVirtualKeyCode: KEYS[key], modifiers: ctrl ? 2 : 0 };
+        await cdp("Input.dispatchKeyEvent", Object.assign({ type: ctrl ? "rawKeyDown" : "keyDown", text: key === "Enter" ? "\r" : key === " " ? " " : undefined }, e));
         await cdp("Input.dispatchKeyEvent", Object.assign({ type: "keyUp" }, e));
       },
       type: (text) => cdp("Input.insertText", { text }),
@@ -84,8 +122,10 @@ export async function launch() {
     await cdp("Emulation.setFocusEmulationEnabled", { enabled: true });
     // Colours and positions are read right after a change: no transition may be running.
     await cdp("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
-    await cdp("Page.navigate", { url: origin + "/ui/" + scenario + "/?theme=" + theme });
+    const external = scenario.startsWith("http");
+    await cdp("Page.navigate", { url: external ? scenario : host.origin + "/ui/" + scenario + "/?theme=" + theme });
     await page.until(ready);
+    if (external) return page;
     // The update gate never loads the saved theme; elsewhere the click repeats what the settings reply sets.
     await page.run((name) => document.querySelector('[data-theme-choice="' + name + '"]').click(), theme);
     await page.until("document.documentElement.getAttribute('data-theme') === '" + theme + "'");
@@ -97,12 +137,12 @@ export async function launch() {
     send("Browser.close").catch(() => {}); // the socket may drop before the reply arrives, so only the exit is awaited
     await exited;
     ws.close();
-    server.kill();
+    await host.stop();
     try {
       rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
     } catch (e) {
       // A browser child process can hold the profile a little longer; the folder sits in the temp folder.
     }
   }
-  return { open, close };
+  return { open, close, host };
 }
