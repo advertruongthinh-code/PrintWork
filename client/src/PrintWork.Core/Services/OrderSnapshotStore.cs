@@ -25,13 +25,17 @@ namespace PrintWork.Core.Services
 
     public sealed class OrderSnapshotScope
     {
-        private OrderSnapshotScope(DateTime? from, DateTime? through)
+        private OrderSnapshotScope(DateTime? from, DateTime? through, bool isWorkshop = false)
         {
             From = from;
             Through = through;
+            IsWorkshop = isWorkshop;
         }
 
         public static OrderSnapshotScope All { get; } = new(null, null);
+
+        // The operator's working set: the server default of /api/orders (its 30-day window included).
+        public static OrderSnapshotScope Workshop { get; } = new(null, null, isWorkshop: true);
 
         // Office period: both days inclusive, Vietnam calendar days.
         public static OrderSnapshotScope Period(DateTime from, DateTime through)
@@ -45,7 +49,8 @@ namespace PrintWork.Core.Services
 
         public DateTime? From { get; }
         public DateTime? Through { get; }
-        public bool IsAll => From is null;
+        public bool IsWorkshop { get; }
+        public bool IsAll => From is null && !IsWorkshop;
 
         public bool Contains(OrderRecord order)
         {
@@ -109,7 +114,7 @@ namespace PrintWork.Core.Services
         public OrderSnapshot? Snapshot { get; set; }
     }
 
-    // One store per table. Loads the Office order set (period via /api/order-statistics, All via three status streams),
+    // One store per table. Loads one order set (Office period via /api/order-statistics, All via three status streams, Workshop via one),
     // publishes only results that survived the generation, event and session checks, and applies single-row updates.
     public sealed class OrderSnapshotStore
     {
@@ -397,7 +402,9 @@ namespace PrintWork.Core.Services
                     new OrderListQuery { Status = status, Limit = PageLimit, Cursor = cursor }, token))).ToList()
                 : new List<PageStream>
                 {
-                    new((cursor, token) => _api.ListOrderStatisticsAsync(scope.From!.Value, scope.Through!.Value, cursor, token)),
+                    new((cursor, token) => scope.IsWorkshop
+                        ? _api.ListOrdersAsync(new OrderListQuery { Limit = PageLimit, Cursor = cursor }, token)
+                        : _api.ListOrderStatisticsAsync(scope.From!.Value, scope.Through!.Value, cursor, token)),
                 };
             var result = new FetchResult();
             var byIndex = new Dictionary<long, int>();

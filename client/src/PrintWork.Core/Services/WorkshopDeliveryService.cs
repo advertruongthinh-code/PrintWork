@@ -739,7 +739,10 @@ namespace PrintWork.Core.Services
                 {
                     handledOps.Add(opId);
                 }
-                response.Results.Add(MakeResult(ok.Id, opId, WorkshopCompleteResultItem.StatusCompleted));
+                WorkshopCompleteResultItem done = MakeResult(ok.Id, opId, WorkshopCompleteResultItem.StatusCompleted);
+                done.CurrentRevision = ok.Revision;
+                done.CurrentFileVersion = ok.FileVersion;
+                response.Results.Add(done);
             }
 
             foreach (BatchOrderFailed fail in batchResp.Failed)

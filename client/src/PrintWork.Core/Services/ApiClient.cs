@@ -890,6 +890,12 @@ namespace PrintWork.Core.Services
         public Task<AdminDiagnosticsResponse> GetAdminDiagnosticsAsync(CancellationToken ct = default)
             => SendAsync<AdminDiagnosticsResponse>(HttpMethod.Get, "/api/admin/diagnostics", null, includeAuth: true, ct);
 
+        public Task<RoleMappingResponse> GetRoleMappingAsync(CancellationToken ct = default)
+            => SendAsync<RoleMappingResponse>(HttpMethod.Get, "/api/admin/role-mapping", null, includeAuth: true, ct);
+
+        public Task<PutRoleMappingResponse> PutRoleMappingAsync(PutRoleMappingRequest request, CancellationToken ct = default)
+            => SendAsync<PutRoleMappingResponse>(HttpMethod.Put, "/api/admin/role-mapping", request, includeAuth: true, ct);
+
         public Task<BatchOrderResponse> BatchPublishOrdersAsync(BatchRevisionItemsRequest req, CancellationToken ct = default)
             => SendBatchAsync<BatchOrderResponse>("/api/orders/batch/publish", req, ct);
 

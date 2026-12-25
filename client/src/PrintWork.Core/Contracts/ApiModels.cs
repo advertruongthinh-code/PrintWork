@@ -1623,6 +1623,60 @@ namespace PrintWork.Core.Contracts
         public List<SessionRecord> Items { get; set; } = new();
     }
 
+    public sealed class RoleMappingEntryRecord
+    {
+        [JsonPropertyName("sid")]
+        public string Sid { get; set; } = string.Empty;
+
+        [JsonPropertyName("kind")]
+        public string Kind { get; set; } = string.Empty;
+
+        [JsonPropertyName("role")]
+        public string Role { get; set; } = string.Empty;
+
+        [JsonPropertyName("display_name_snapshot")]
+        public string? DisplayNameSnapshot { get; set; }
+    }
+
+    public class RoleMappingResponse
+    {
+        [JsonPropertyName("schema_version")]
+        public int SchemaVersion { get; set; }
+
+        [JsonPropertyName("updated_utc")]
+        public string? UpdatedUtc { get; set; }
+
+        [JsonPropertyName("revision")]
+        public string Revision { get; set; } = string.Empty;
+
+        [JsonPropertyName("hash")]
+        public string Hash { get; set; } = string.Empty;
+
+        [JsonPropertyName("entries")]
+        public List<RoleMappingEntryRecord> Entries { get; set; } = new();
+    }
+
+    public sealed class PutRoleMappingRequest
+    {
+        [JsonPropertyName("schema_version")]
+        public int SchemaVersion { get; set; }
+
+        [JsonPropertyName("expected_revision")]
+        public string ExpectedRevision { get; set; } = string.Empty;
+
+        [JsonPropertyName("entries")]
+        public List<RoleMappingEntryRecord> Entries { get; set; } = new();
+    }
+
+    public sealed class PutRoleMappingResponse : RoleMappingResponse
+    {
+        [JsonPropertyName("reauth_required")]
+        public bool ReauthRequired { get; set; }
+
+        [JsonPropertyName("sessions_revoked")]
+        public int SessionsRevoked { get; set; }
+    }
+
     public sealed class RevokeAllResponse
     {
         [JsonPropertyName("revoked_count")]
