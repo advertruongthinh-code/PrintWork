@@ -23,6 +23,8 @@ namespace PrintWork.Desktop.Services
         private readonly Dictionary<string, Func<Call, Task<LocalResponse>>> _workshopRoutes;
         private readonly Dictionary<long, WorkshopFileReadinessEventArgs> _files = new();
         private readonly object _cacheLock = new();
+        /// <summary>Taken before _lock: attaching one session's scope and detaching another's never interleave.</summary>
+        private readonly object _scopeLock = new();
         /// <summary>Last working set of this account, from the server or its saved copy: with the details, all a completion may pin.</summary>
         private IReadOnlyList<OrderListItemResponse> _boardRows = Array.Empty<OrderListItemResponse>();
         private Dictionary<long, OrderDetailResponse> _details = new();
@@ -79,16 +81,19 @@ namespace PrintWork.Desktop.Services
                 return;
             }
             OrdersCacheSnapshot saved = _store.LoadOrdersCache(deployment, actor.Username);
-            _workshop.AttachScope(deployment, sessionId, actor.Username, _native.WatchedRoot(_store.LoadConfig().WorkshopUncRoot));
-            lock (_lock)
+            lock (_scopeLock)
             {
-                _workshopSession = _session;
-                _workshopDeployment = deployment;
-                _workshopUser = actor.Username;
-                _legacyOutbox = _store.HasLegacyOfflineOutbox(actor.Username);
-                _boardRows = saved.Items ?? new List<OrderListItemResponse>();
-                _details = saved.CachedOrderDetails ?? new Dictionary<long, OrderDetailResponse>();
-                _offline = _waitingRoute = false;
+                _workshop.AttachScope(deployment, sessionId, actor.Username, _native.WatchedRoot(_store.LoadConfig().WorkshopUncRoot));
+                lock (_lock)
+                {
+                    _workshopSession = _session;
+                    _workshopDeployment = deployment;
+                    _workshopUser = actor.Username;
+                    _legacyOutbox = _store.HasLegacyOfflineOutbox(actor.Username);
+                    _boardRows = saved.Items ?? new List<OrderListItemResponse>();
+                    _details = saved.CachedOrderDetails ?? new Dictionary<long, OrderDetailResponse>();
+                    _offline = _waitingRoute = false;
+                }
             }
         }
 
@@ -97,21 +102,24 @@ namespace PrintWork.Desktop.Services
 
         private void CloseWorkshopUnless(string? session)
         {
-            lock (_lock)
+            lock (_scopeLock)
             {
-                if (_workshopSession is null || _workshopSession == session)
+                lock (_lock)
                 {
-                    return;
+                    if (_workshopSession is null || _workshopSession == session)
+                    {
+                        return;
+                    }
+                    _workshopSession = null;
+                    _workshopUser = string.Empty;
+                    _boardRows = Array.Empty<OrderListItemResponse>();
+                    _details = new Dictionary<long, OrderDetailResponse>();
+                    _files.Clear();
+                    _board.Store.Reset();
+                    _watcher = WorkshopWatcherState.Idle;
                 }
-                _workshopSession = null;
-                _workshopUser = string.Empty;
-                _boardRows = Array.Empty<OrderListItemResponse>();
-                _details = new Dictionary<long, OrderDetailResponse>();
-                _files.Clear();
-                _board.Store.Reset();
-                _watcher = WorkshopWatcherState.Idle;
+                _workshop?.DetachScope();
             }
-            _workshop?.DetachScope();
         }
 
         /// <summary>The workshop folder was changed in the settings.</summary>
@@ -238,7 +246,8 @@ namespace PrintWork.Desktop.Services
             }
             lock (_lock)
             {
-                if (!OwnsWorkshop || snap.Generation <= _boardGeneration)
+                // Current is gone once the workshop closed: late rows never reach the next operator.
+                if (!OwnsWorkshop || snap.Generation <= _boardGeneration || !ReferenceEquals(_board.Store.Current, snap))
                 {
                     return;
                 }

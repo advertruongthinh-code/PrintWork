@@ -3,9 +3,11 @@ using System.IO;
 using System.Linq;
 using System.Net;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 using PrintWork.Core.Contracts;
 using PrintWork.Core.Services;
+using PrintWork.Desktop.Services;
 using Xunit;
 
 namespace PrintWork.Core.Tests
@@ -276,6 +278,153 @@ namespace PrintWork.Core.Tests
             List<OfflineOutboxItem> onDisk = new OfflineOutboxService(f.Store, BridgeFixture.Deployment, "an.nv").Snapshot();
             Assert.Equal(new[] { Id(cards[0]), Id(cards[1]) }.OrderBy(id => id), onDisk.Select(i => i.OrderId).OrderBy(id => id));
             Assert.Equal("forbidden_role", await f.ErrorAsync("GET", "workshop/board", null, 403));
+        }
+
+        // ---- leaving, hiding, revocation, 426 ------------------------------------------------------------------------
+
+        private static async Task<JsonElement> QueueOneAsync(BridgeFixture f)
+        {
+            JsonElement card = Pending(await f.SendAsync("GET", "workshop/board", null, 200))[0];
+            f.Away = true;
+            JsonElement queued = Results(await f.SendAsync("POST", $"orders/{Id(card)}/complete", new { expected_revision = Revision(card) }, 200)).Single();
+            Assert.Equal("queued", Text(queued, "status"));
+            f.Away = false;
+            return queued;
+        }
+
+        [Fact]
+        public async Task A_slow_logout_never_touches_the_workshop_or_the_queue_of_the_next_operator()
+        {
+            using var f = new BridgeFixture();
+            f.SignIn("op-1");
+            JsonElement left = await QueueOneAsync(f);
+            var asked = new TaskCompletionSource<bool>();
+            var release = new TaskCompletionSource<bool>();
+            f.Http.Gate = async r =>
+            {
+                if (r.RequestUri.AbsolutePath == "/api/auth/logout")
+                {
+                    asked.TrySetResult(true);
+                    await release.Task;
+                }
+            };
+            f.Reply = r => r.RequestUri.AbsolutePath == "/api/auth/logout"
+                ? StubHttpHandler.JsonResponse(HttpStatusCode.Unauthorized, "{\"error_code\":\"session_revoked\",\"message\":\"x\"}")
+                : null;
+            bool loginSawClosedScope = false;
+            Task leaving = PrintWork.Desktop.App.LeaveSessionAsync(f.ClearLogin, () => loginSawClosedScope = f.Workshop.Outbox is null, () => f.Api.LogoutAsync());
+            await asked.Task;
+            Assert.True(loginSawClosedScope);
+
+            f.SignInAs("binh.tv", "B", "operator");
+            await QueueOneAsync(f);
+            OfflineOutboxService? queue = f.Workshop.Outbox;
+            f.ClearPushed();
+            release.SetResult(true);
+            await leaving;
+            f.Bridge.OnSessionInvalidated();
+
+            Assert.Same(queue, f.Workshop.Outbox);
+            Assert.True(queue!.CanSend);
+            Assert.Equal("binh.tv", queue.Username);
+            Assert.Empty(f.Pushed("session_revoked"));
+            Assert.All(Rows(await f.SendAsync("GET", "workshop/board", null, 200)), r => Assert.Equal("binh.tv", Text(r, "performer_username")));
+            Assert.Equal(1, Count(await f.SendAsync("GET", "workshop/outbox", null, 200), "pending"));
+            Assert.Equal(Text(left, "client_op_id"), new OfflineOutboxService(f.Store, BridgeFixture.Deployment, "an.nv").Snapshot().Single().ClientOpId);
+        }
+
+        [Fact]
+        public async Task Hiding_the_window_keeps_the_queue_owner_and_the_queue_still_goes_out()
+        {
+            using var f = new BridgeFixture();
+            f.SignIn("op-1");
+            await QueueOneAsync(f);
+            OfflineOutboxService? queue = f.Workshop.Outbox;
+            using var host = new LocalWebHost((_, _) => Task.FromResult(LocalResponse.NoContent()), new Dictionary<string, byte[]>(), string.Empty);
+            using var windows = new HostWindowManager(host, f.Store, devTools: false) { HideOnClose = () => f.Bridge.HasSession };
+            // A form installs its own context; without a message loop the awaits below would never come back.
+            SynchronizationContext? context = SynchronizationContext.Current;
+            using var form = new NativeBridgeControllerTests.QuietForm();
+            SynchronizationContext.SetSynchronizationContext(context);
+            Task run = windows.RunWindow(form, host.RegisterWindow(), () => Task.CompletedTask);
+
+            form.Close(); // what the X button does
+            Assert.False(form.IsDisposed);
+            f.Http.Clear();
+            Assert.Same(queue, f.Workshop.Outbox);
+            Assert.True(queue!.CanSend);
+
+            await f.Bridge.HandleServerEventAsync(new ServerEventMessage { Type = "stream_ready" });
+            Assert.Single(f.Http.Paths("POST /api/orders/batch/complete"));
+            Assert.Empty(queue.Snapshot());
+            windows.Close();
+            await run;
+        }
+
+        [Fact]
+        public async Task A_revoked_session_closes_the_workshop_before_anything_else_and_keeps_the_queue_file()
+        {
+            using var f = new BridgeFixture();
+            f.SignIn("op-1");
+            JsonElement queued = await QueueOneAsync(f);
+            bool closedFirst = false;
+            // Subscribed after the bridge, like App's own handler.
+            f.Api.SessionInvalidated += (_, _) => closedFirst = f.Workshop.Outbox is null && !f.Bridge.HasSession;
+            f.Reply = _ => StubHttpHandler.JsonResponse(HttpStatusCode.Unauthorized, "{\"error_code\":\"session_revoked\",\"message\":\"x\"}");
+            await f.SendAsync("GET", "orders/2", null, 401);
+
+            Assert.True(closedFirst);
+            Assert.Single(f.Pushed("session_revoked"));
+            Assert.Equal(Text(queued, "client_op_id"), new OfflineOutboxService(f.Store, BridgeFixture.Deployment, "an.nv").Snapshot().Single().ClientOpId);
+        }
+
+        [Fact]
+        public async Task A_mandatory_update_closes_the_workshop_at_once_and_nothing_is_sent_behind_the_gate()
+        {
+            using var f = new BridgeFixture();
+            f.SignIn("op-1");
+            JsonElement queued = await QueueOneAsync(f);
+            var updates = new UpdateService(f.Api, f.Store);
+            var backend = new CoreBridgeBackend(f.Api, f.Store, updates, () => null, () => { }, office: f.Bridge);
+            f.Http.Clear();
+
+            updates.MarkUpgradeRequired();
+
+            Assert.Null(f.Workshop.Outbox);
+            Assert.True(backend.IsUpdateRequired);
+            await f.Bridge.HandleServerEventAsync(new ServerEventMessage { Type = "stream_ready" });
+            f.Bridge.OnFallbackPoll();
+            Assert.Empty(f.Http.All());
+            Assert.Equal(Text(queued, "client_op_id"), new OfflineOutboxService(f.Store, BridgeFixture.Deployment, "an.nv").Snapshot().Single().ClientOpId);
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task Closing_the_window_with_queued_completions_loses_none_of_them(bool restart)
+        {
+            using var folder = new TempDirScope();
+            string op;
+            using (var f = new BridgeFixture(folder: folder))
+            {
+                f.SignIn("op-1");
+                op = Text(await QueueOneAsync(f), "client_op_id")!;
+                // Chrome --app= closes for real: the document is gone, the process and its session stay in the tray.
+                f.DocumentAlive = false;
+                if (!restart)
+                {
+                    f.Bridge.OnFallbackPoll();
+                    await BridgeFixture.WaitAsync(() => f.Workshop.Outbox!.Snapshot().Count == 0, "queue sent");
+                    Assert.Contains(op, f.Http.Bodies("POST /api/orders/batch/complete").Last());
+                    return;
+                }
+            }
+            using var next = new BridgeFixture(folder: folder);
+            next.SignIn("op-1");
+            Assert.Equal(1, Count(await next.SendAsync("GET", "workshop/outbox", null, 200), "pending"));
+            await next.Bridge.HandleServerEventAsync(new ServerEventMessage { Type = "stream_ready" });
+            Assert.Contains(op, next.Http.Bodies("POST /api/orders/batch/complete").Single());
+            Assert.Empty(next.Workshop.Outbox!.Snapshot());
         }
 
         // ---- offline start, logout -----------------------------------------------------------------------------------

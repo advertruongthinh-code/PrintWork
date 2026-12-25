@@ -285,6 +285,8 @@ namespace PrintWork.Core.Tests
         [InlineData(new[] { "--headless" }, false)]
         [InlineData(new[] { "--qa-actor=coordinator" }, false)]
         [InlineData(new[] { "--qa", "--qa-scenario=office-2000" }, false)]
+        [InlineData(new[] { "--qa", "--qa-actor=coord-1" }, false)]
+        [InlineData(new[] { "--qa", "--mock", "--headless", "--qa-actor=coord-1" }, true)]
         [InlineData(new[] { "--ui-smoke", "out", "--qa" }, false)]
         [InlineData(new[] { "--qa", "--mock", "--minimized", "--headless" }, false)]
         [InlineData(new[] { "--apply-portable-update", "--run-id", "0123456789abcdef0123456789abcdef", "--pipe-in", "1", "--pipe-out", "2", "--webui" }, false)]
@@ -362,6 +364,85 @@ namespace PrintWork.Core.Tests
             Assert.Equal(login, form.Size);
             browser.SetResult(true);
             await run;
+        }
+
+        [Fact]
+        public async Task Closing_the_window_hides_it_while_signed_in_and_only_the_program_destroys_it()
+        {
+            using var tmp = new TempDirScope();
+            using var host = new LocalWebHost((_, _) => Task.FromResult(LocalResponse.NoContent()), new Dictionary<string, byte[]>(), string.Empty);
+            bool signedIn = true;
+            using var windows = new HostWindowManager(host, new LocalConfigStore(tmp.Path), devTools: false) { HideOnClose = () => signedIn };
+            using var form = new QuietForm();
+            var browser = new TaskCompletionSource<bool>();
+            Task run = windows.RunWindow(form, host.RegisterWindow(), () => browser.Task);
+            windows.Activate();
+            Assert.True(form.Asked);
+
+            form.Close(); // what the X button does
+            Assert.False(form.IsDisposed);
+            Assert.False(form.Asked);
+            windows.Activate();
+            Assert.True(form.Asked);
+
+            windows.Close();
+            Assert.True(form.IsDisposed);
+
+            // Without a session the X button closes the login window for real.
+            signedIn = false;
+            using var login = new QuietForm();
+            Task second = windows.RunWindow(login, host.RegisterWindow(), () => browser.Task);
+            login.Close();
+            Assert.True(login.IsDisposed);
+            browser.SetResult(true);
+            await Task.WhenAll(run, second);
+        }
+
+        [Fact]
+        public async Task A_slow_failed_logout_touches_neither_the_next_session_nor_its_page()
+        {
+            using var tmp = new TempDirScope();
+            var store = new LocalConfigStore(tmp.Path);
+            using var asked = new ManualResetEventSlim();
+            using var release = new ManualResetEventSlim();
+            using var api = new ApiClient(store, "1.0.0", new StubHttpHandler((r, _) =>
+            {
+                Assert.Equal("/api/auth/logout", r.RequestUri.AbsolutePath);
+                Assert.Equal("tokA", r.Headers.Authorization.Parameter);
+                asked.Set();
+                release.Wait(TimeSpan.FromSeconds(30));
+                throw new HttpRequestException("connection lost");
+            }));
+            Guid deployment = Guid.NewGuid();
+            api.SetBearerToken("tokA", deployment, 1);
+            using var host = new LocalWebHost((_, _) => Task.FromResult(LocalResponse.NoContent()), new Dictionary<string, byte[]>(), string.Empty);
+            var steps = new List<string>();
+
+            Task leaving = PrintWork.Desktop.App.LeaveSessionAsync(() => steps.Add("clear"), () => steps.Add("login"), () => Task.Run(() => api.LogoutAsync()));
+            Assert.True(asked.Wait(TimeSpan.FromSeconds(30)));
+            // The login window is there while the server still thinks about it.
+            Assert.Equal(new[] { "clear", "login" }, steps);
+            Assert.False(leaving.IsCompleted);
+
+            api.SetBearerToken("tokB", deployment, 2);
+            release.Set();
+            await leaving;
+            Assert.Equal("tokB", api.BearerToken);
+            Assert.Equal(2, steps.Count);
+        }
+
+        /// <summary>Has a window handle but never appears on screen; Asked is the last requested visibility.</summary>
+        internal sealed class QuietForm : System.Windows.Forms.Form
+        {
+            public QuietForm() => CreateHandle();
+
+            public bool Asked { get; private set; }
+
+            protected override void SetVisibleCore(bool value)
+            {
+                Asked = value;
+                base.SetVisibleCore(false);
+            }
         }
 
         [Theory]

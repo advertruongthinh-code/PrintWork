@@ -38,6 +38,8 @@ namespace PrintWork.Desktop.Services
             _policyShareRoots = policyShareRoots ?? (() => LocalSmbProbe.ApprovedShareRoots(api.Routes.Endpoints));
             Office = office;
             _update = new UpdateStatusView { CurrentVersion = api.ClientVersion, CanExit = true };
+            // Before any window reacts: nothing may use an operator's queue file behind the 426 gate.
+            updates.MandatoryUpdateRequired += (_, _) => Office?.CloseWorkshop();
             updates.MandatoryUpdateRequired += (_, _) => SetState(v =>
             {
                 if (v.State is "idle" or "checking" or "up_to_date" or "optional_available" or "manifest_error")

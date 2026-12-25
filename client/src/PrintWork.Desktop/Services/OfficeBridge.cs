@@ -70,6 +70,10 @@ namespace PrintWork.Desktop.Services
         private long _catalogEpoch;
         private long _catalogsReadFor = -1;
         private volatile bool _live;
+        /// <summary>unknown until the first connection attempt of the session ends: a page must not open with a red line.</summary>
+        private volatile string _ds923 = "unknown";
+        /// <summary>Why the link is down when waiting will not help; null otherwise.</summary>
+        private volatile string? _linkError;
         private long _generation;
         private DateTimeOffset _syncLostAt = DateTimeOffset.MinValue;
         private string _session = string.Empty;
@@ -300,8 +304,10 @@ namespace PrintWork.Desktop.Services
             }
         }
 
-        public void SetLive(bool live)
+        /// <summary>Null while a connection is being made: the last known state stays on screen.</summary>
+        public void SetLive(bool? state)
         {
+            bool live = state == true;
             lock (_lock)
             {
                 if (_live && !live)
@@ -309,23 +315,34 @@ namespace PrintWork.Desktop.Services
                     // Events may be missed from here on: exports wait for the next full load.
                     _syncLostAt = _clock();
                 }
+                _ds923 = live ? "online" : state is null && !_live ? _ds923 : "offline";
                 _live = live;
+                _linkError = live ? null : _linkError;
             }
+            AnnounceNasStatus();
+        }
+
+        /// <summary>The route leads to another server group: the page says so until a stream connects again.</summary>
+        public void OnDeploymentMismatch()
+        {
+            _linkError = "deployment_mismatch";
             AnnounceNasStatus();
         }
 
         /// <summary>DS923+ follows the event connection; DS918+ follows the workshop folder watcher, which only an operator session runs.</summary>
         public void AnnounceNasStatus() => Push?.Invoke("local.nas_status", new
         {
-            ds923 = _live ? "online" : "offline",
+            ds923 = _ds923,
             ds918 = _watcher switch { WorkshopWatcherState.Watching => "online", WorkshopWatcherState.Faulted => "offline", _ => "unknown" },
+            error = _linkError,
         });
 
         /// <summary>A page (re)connected its stream: state it may have missed goes out again, first of all that its session is over.</summary>
         public void OnStreamOpened()
         {
+            bool over = CurrentActor() is null;
             AnnounceNasStatus();
-            if (CurrentActor() is null)
+            if (over)
             {
                 PushEvent(new ServerEventMessage { Type = "session_revoked" });
             }
@@ -342,6 +359,15 @@ namespace PrintWork.Desktop.Services
             else if (OwnsWorkshop)
             {
                 _ = PollWorkshopAsync();
+            }
+        }
+
+        /// <summary>The server ended a session. A late signal about an earlier one must not end the session that is signed in now.</summary>
+        public void OnSessionInvalidated()
+        {
+            if (_api.BearerToken is null)
+            {
+                EndSession();
             }
         }
 
@@ -540,15 +566,24 @@ namespace PrintWork.Desktop.Services
                     ids = _touched.ToArray();
                     _touched.Clear();
                 }
-                // Also for a table whose first load is still running: it starts over.
-                foreach (OrderTable table in Tables)
+                try
                 {
-                    table.Store.NoteServerChange();
+                    // Also for a table whose first load is still running: it starts over.
+                    foreach (OrderTable table in Tables)
+                    {
+                        table.Store.NoteServerChange();
+                    }
+                    List<OrderTable> loaded = Tables.Where(t => t.Store.Current is not null).ToList();
+                    if (loaded.Count != 0)
+                    {
+                        await RefreshRowsAsync(ids, loaded).ConfigureAwait(false);
+                    }
                 }
-                List<OrderTable> loaded = Tables.Where(t => t.Store.Current is not null).ToList();
-                if (loaded.Count != 0)
+                catch (Exception ex)
                 {
-                    await RefreshRowsAsync(ids, loaded).ConfigureAwait(false);
+                    // Leaving this loop by an exception would keep _touchRunning set and end row updates for good.
+                    _store.LogWarning($"Order row update failed: {ex.GetType().Name}");
+                    ReloadTables();
                 }
             }
         }
@@ -1344,23 +1379,21 @@ namespace PrintWork.Desktop.Services
 
         // ---- layout ---------------------------------------------------------------------------------------------------
 
-        /// <summary>{table_id?, patch}: columns of one table, or the display units. Answers with the whole layout after the save.</summary>
+        /// <summary>{table_id?, patch}: columns of one table, or display units, shell fields and the Kanban choices. Answers with the whole layout after the save.</summary>
         private LocalResponse PutLayout(Call c)
         {
             LayoutRequest body = Read<LayoutRequest>(c.Request, "patch");
             LayoutPatch patch = body.Patch;
             bool table = body.TableId is not null;
-            if (patch.Kanban is KanbanLayout kanban)
-            {
-                if (table || patch.Columns is not null || !OwnsWorkshop || !kanban.IsValid)
-                {
-                    throw new BridgeException(400, "validation_failed");
-                }
-            }
-            else if (table
-                ? !LayoutTableIds.Contains(body.TableId!) || patch.Columns is null || patch.Columns.Count > TableLayout.MaxColumns
-                : patch.Columns is not null || (patch.DisplayDimUnit is null && patch.DisplayAreaUnit is null) ||
-                    patch.DisplayDimUnit is not (null or "mm" or "cm" or "m") || patch.DisplayAreaUnit is not (null or "m2" or "cm2"))
+            if (table
+                ? !LayoutTableIds.Contains(body.TableId!) || patch.Columns is null || patch.Columns.Count > TableLayout.MaxColumns || patch.Kanban is not null
+                : patch.Columns is not null || !(patch.HasShellOrUnits || patch.Kanban is not null) ||
+                    (patch.Kanban is KanbanLayout kanban && !(OwnsWorkshop && kanban.IsValid)) ||
+                    patch.DisplayDimUnit is not (null or "mm" or "cm" or "m") || patch.DisplayAreaUnit is not (null or "m2" or "cm2") ||
+                    (patch.SidebarMode is string mode && !UiPreferences.IsSidebarMode(mode)) ||
+                    (patch.SidebarWidth is double sidebar && !UiPreferences.IsSidebarWidth(sidebar)) ||
+                    (patch.InspectorWidth is double inspector && !UiPreferences.IsInspectorWidth(inspector)) ||
+                    (patch.DropzoneHeight is double dropzone && !UiPreferences.IsDropzoneHeight(dropzone)))
             {
                 throw new BridgeException(400, "validation_failed");
             }
@@ -1376,6 +1409,12 @@ namespace PrintWork.Desktop.Services
                 patch.Kanban?.CopyTo(prefs);
                 prefs.DisplayDimUnit = patch.DisplayDimUnit ?? prefs.DisplayDimUnit;
                 prefs.DisplayAreaUnit = patch.DisplayAreaUnit ?? prefs.DisplayAreaUnit;
+                prefs.SidebarMode = patch.SidebarMode ?? prefs.SidebarMode;
+                prefs.SidebarWidth = patch.SidebarWidth ?? prefs.SidebarWidth;
+                prefs.InspectorPinned = patch.InspectorPinned ?? prefs.InspectorPinned;
+                prefs.InspectorWidth = patch.InspectorWidth ?? prefs.InspectorWidth;
+                prefs.DropzonePinned = patch.DropzonePinned ?? prefs.DropzonePinned;
+                prefs.DropzoneHeight = patch.DropzoneHeight ?? prefs.DropzoneHeight;
                 if (!scope.TrySave(prefs))
                 {
                     throw new BridgeException(409, "stale_window");
@@ -1391,6 +1430,12 @@ namespace PrintWork.Desktop.Services
             {
                 ["display_dim_unit"] = prefs.DisplayDimUnit,
                 ["display_area_unit"] = prefs.DisplayAreaUnit,
+                ["sidebar_mode"] = prefs.SidebarMode,
+                ["sidebar_width"] = prefs.SidebarWidth,
+                ["inspector_pinned"] = prefs.InspectorPinned,
+                ["inspector_width"] = prefs.InspectorWidth,
+                ["dropzone_pinned"] = prefs.DropzonePinned,
+                ["dropzone_height"] = prefs.DropzoneHeight,
                 ["tables"] = prefs.Tables.ToDictionary(t => t.Key, t => new
                 {
                     columns = t.Value.Columns.Where(x => x.Key != "zone" || c.Actor.RoleCode == "manager").ToList(),
@@ -1435,6 +1480,8 @@ namespace PrintWork.Desktop.Services
                     return;
                 }
                 _session = session;
+                _ds923 = _live ? "online" : "unknown";
+                _linkError = null;
                 _layout?.Close();
                 _layout = deployment is Guid id ? _store.CreateUiLayoutScope(id, username, _store.BeginUiLayoutSession(), 0) : null;
                 Interlocked.Increment(ref _catalogEpoch);
@@ -1572,6 +1619,28 @@ namespace PrintWork.Desktop.Services
 
             [JsonPropertyName("kanban")]
             public KanbanLayout? Kanban { get; set; }
+
+            [JsonPropertyName("sidebar_mode")]
+            public string? SidebarMode { get; set; }
+
+            [JsonPropertyName("sidebar_width")]
+            public double? SidebarWidth { get; set; }
+
+            [JsonPropertyName("inspector_pinned")]
+            public bool? InspectorPinned { get; set; }
+
+            [JsonPropertyName("inspector_width")]
+            public double? InspectorWidth { get; set; }
+
+            [JsonPropertyName("dropzone_pinned")]
+            public bool? DropzonePinned { get; set; }
+
+            [JsonPropertyName("dropzone_height")]
+            public double? DropzoneHeight { get; set; }
+
+            [JsonIgnore]
+            public bool HasShellOrUnits => DisplayDimUnit is not null || DisplayAreaUnit is not null || SidebarMode is not null || SidebarWidth is not null ||
+                InspectorPinned is not null || InspectorWidth is not null || DropzonePinned is not null || DropzoneHeight is not null;
         }
 
         private sealed class DoneAtRequest

@@ -44,7 +44,7 @@ namespace PrintWork.Core.Tests
             Bridge = new OfficeBridge(Api, Store, () => _actor, alerts, new OfficeDuplicateBatchService(Api, Store), _thumbs,
                 DesktopLocalizationProvider.Instance, Native, () => Now, (_, _) => Task.CompletedTask, Workshop);
             Native.WatchedRoot = _ => Folder.Path;
-            Api.SessionInvalidated += (_, _) => Bridge.EndSession();
+            Api.SessionInvalidated += (_, _) => Bridge.OnSessionInvalidated();
             Bridge.Push += (name, data) =>
             {
                 lock (_pushed)
@@ -75,14 +75,26 @@ namespace PrintWork.Core.Tests
         public void SignIn(string actorId, bool open = true)
         {
             QaOrdersFixture.Actor actor = Fixture.Actors[actorId];
-            _actor = new ActorInfo { Username = actor.Username, DisplayName = actor.DisplayName, RoleCode = actor.Role };
-            Http.Server.SignIn(actor.Username, actor.DisplayName, actor.Role, ++_session);
+            SignInAs(actor.Username, actor.DisplayName, actor.Role, open);
+        }
+
+        public void SignInAs(string username, string displayName, string role, bool open = true)
+        {
+            _actor = new ActorInfo { Username = username, DisplayName = displayName, RoleCode = role };
+            Http.Server.SignIn(username, displayName, role, ++_session);
             Api.SetBearerToken("t" + _session, Deployment, _session);
-            _thumbs.ResetScope(Deployment, actor.Username);
+            _thumbs.ResetScope(Deployment, username);
             if (open)
             {
                 Bridge.OpenWorkshop();
             }
+        }
+
+        /// <summary>What App does first when a session ends, before the login window opens.</summary>
+        public void ClearLogin()
+        {
+            _actor = null;
+            Bridge.EndSession();
         }
 
         public List<JsonElement> Pushed(string name)

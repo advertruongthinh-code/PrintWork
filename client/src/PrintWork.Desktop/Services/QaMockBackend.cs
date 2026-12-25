@@ -105,7 +105,7 @@ namespace PrintWork.Desktop.Services
                 {
                     _session = null;
                 }
-                Office.EndSession();
+                Office.OnSessionInvalidated();
             };
             if ((actorId ?? (large ? "coord-1" : scenario == "workshop-queue" ? "op-1" : null)) is string id)
             {

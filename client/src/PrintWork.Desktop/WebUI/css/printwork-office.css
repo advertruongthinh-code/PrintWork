@@ -1366,6 +1366,8 @@ html[data-theme="dark"] .k-finish-badge { background: rgba(45, 90, 158, 0.24); c
 .hidden { display: none !important; }
 
 /* ---------- Lat 2 additions: classes replacing the mockup's inline style attributes (CSP style-src 'self') ---------- */
+/* It lies over the batch bar for 2.6 s and must not take its clicks. */
+.toast { pointer-events: none; }
 .pw-contents { display: contents; }
 .pw-main-nav { display: flex; flex-direction: column; gap: 2px; width: 100%; }
 .pw-scope-lead { display: inline-flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; }
