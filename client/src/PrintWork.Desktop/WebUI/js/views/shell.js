@@ -3,7 +3,7 @@ import { API, $, t, el, call, ico, errorText, store, loadDropzone, loadCatalogs,
 import { initOverlayScrollbars } from "../core/overlay-scrollbars.js";
 import { initTooltips, closePopover, popoverOpen, popTitle, popSep, showToast, requestConfirm } from "../core/confirm-modal.js";
 import { openMenu, menuItem } from "../core/popover-menu.js";
-import { flushLayout, resetLayout } from "../core/ui-layout.js";
+import { saveLayout, flushLayout, resetLayout } from "../core/ui-layout.js";
 import { closeCalendar } from "../core/pw-calendar-widget.js";
 import { initOrders } from "./orders-view.js";
 import { initDropzone } from "./dropzone-dock.js";
@@ -25,7 +25,7 @@ function applyStaticText() {
   });
 }
 
-// Layout state with the mockup defaults (ui-layout persistence is not wired in Lat 2).
+// Layout state with the mockup defaults.
 const layout = {
   tab: "orders",
   sidebarMode: "open",
@@ -37,6 +37,37 @@ const layout = {
   dzBottomH: 164, // panelLayout.dzBottomH of the approved mockup
   rightDockW: 364
 };
+
+// The saved part: field of ui-layout -> [layout field, accepts]. A missing or refused value keeps the default.
+const between = (min, max) => (v) => Number.isFinite(v) && v >= min && v <= max;
+const isFlag = (v) => typeof v === "boolean";
+const SHELL_FIELDS = {
+  sidebar_mode: ["sidebarMode", (v) => ["open", "slim", "shut"].indexOf(v) >= 0],
+  sidebar_width: ["sidebarWidth", between(232, 360)],
+  inspector_pinned: ["inspectorDocked", isFlag],
+  inspector_width: ["rightDockW", between(300, 540)],
+  dropzone_pinned: ["dropzoneDocked", isFlag],
+  dropzone_height: ["dzBottomH", between(136, 360)]
+};
+const SHELL_DEFAULTS = Object.assign({}, layout);
+let savedShell = null; // JSON of the last applied or saved part; null until the account's layout is known
+const shellPatch = () => Object.fromEntries(Object.keys(SHELL_FIELDS).map((k) => [k, layout[SHELL_FIELDS[k][0]]]));
+function applyShellLayout(data) {
+  savedShell = null;
+  Object.keys(SHELL_FIELDS).forEach((k) => {
+    const [field, accepts] = SHELL_FIELDS[k];
+    layout[field] = accepts(data[k]) ? data[k] : SHELL_DEFAULTS[field];
+  });
+  syncSidebar();
+  syncDocks();
+  savedShell = JSON.stringify(shellPatch());
+}
+function saveShell() {
+  const now = JSON.stringify(shellPatch());
+  if (savedShell === null || now === savedShell) return;
+  savedShell = now;
+  saveLayout("shell", () => ({ patch: shellPatch() }));
+}
 
 const darkQuery = window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)") : null;
 let settings = null;
@@ -69,6 +100,7 @@ function syncSidebar() {
   edge.setAttribute("aria-valuenow", String(w));
   edge.classList.toggle("clamp-min", mode === "shut");
   edge.dataset.tip = t(mode === "open" ? "Office_Collapse" : "Office_Expand");
+  saveShell();
 }
 const toggleSidebar = () => { layout.sidebarMode = layout.sidebarMode === "open" ? "slim" : "open"; syncSidebar(); };
 
@@ -188,6 +220,7 @@ function syncDocks() {
     rp.classList.toggle("floating-open", layout.inspectorFloatOpen);
     rp.style.setProperty("width", layout.rightDockW + "px");
   }
+  saveShell();
 }
 
 function toggleInspectorDock() {
@@ -321,6 +354,7 @@ function openAccountMenu(btn, app) {
     closePopover();
     const res = await resetLayout();
     if (!res.ok) { showToast(errorText(res)); return; }
+    applyShellLayout(res.data);
     app.views.orders.applyLayout(res.data);
     showToast(t("Office_LayoutResetDone"));
   };
@@ -380,6 +414,7 @@ async function boot() {
   initDocks();
   $("roleBtn").addEventListener("click", (e) => openAccountMenu(e.currentTarget, app));
   document.querySelectorAll("#mainNav .sb-nav-btn").forEach((b) => b.addEventListener("click", () => switchTab(b.dataset.tab)));
+  applyShellLayout(app.savedLayout);
   switchTab("orders");
 
   document.addEventListener("keydown", (e) => {

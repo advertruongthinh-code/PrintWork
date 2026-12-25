@@ -168,7 +168,11 @@ async function officeApi(req, res, path, url) {
       const body = await readBody(req);
       if (body.table_id) saved.tables[body.table_id] = body.patch; else Object.assign(saved, body.patch);
       layouts.set(office.actor.username, saved);
-    } else if (req.method === "DELETE") saved.tables = {};
+    } else if (req.method === "DELETE") {
+      const kept = { display_dim_unit: saved.display_dim_unit, display_area_unit: saved.display_area_unit, tables: {} };
+      layouts.set(office.actor.username, kept);
+      return send(res, 200, kept);
+    }
     return send(res, 200, saved);
   }
   if (path === "/local/api/catalogs") {

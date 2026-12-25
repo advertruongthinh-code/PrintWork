@@ -8,8 +8,9 @@ export const API = {
   logout: "/local/api/auth/logout", // POST -> 204
   me: "/local/api/auth/me", // GET -> {status, user: {username, display_name, role}, deployment_id}
   settings: "/local/api/settings", // GET / PUT {theme_mode, ...}
-  // GET -> {display_dim_unit, display_area_unit, tables: {orders: {columns: [{key, width, visible, frozen}]}}} of the signed-in account;
-  // PUT {table_id?, patch} -> the same after the save. patch is {columns} with table_id "orders", or {display_dim_unit?, display_area_unit?}.
+  // GET -> {display_dim_unit, display_area_unit, sidebar_mode: open|slim|shut, sidebar_width, inspector_pinned, inspector_width, dropzone_pinned,
+  //   dropzone_height, tables: {orders: {columns: [{key, width, visible, frozen}]}}} of the signed-in account;
+  // PUT {table_id?, patch} -> the same after the save. patch is {columns} with table_id "orders", or any of the other fields without it.
   // DELETE -> defaults for every table, units kept.
   uiLayout: "/local/api/ui-layout",
   orderStatistics: "/local/api/order-statistics", // GET ?from=YYYY-MM-DD&through=YYYY-MM-DD -> WebOrderListResponse {load_id, generation, complete, truncated, unsynced, rows}
