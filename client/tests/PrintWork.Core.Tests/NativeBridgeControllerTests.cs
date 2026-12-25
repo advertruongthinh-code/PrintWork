@@ -398,8 +398,9 @@ namespace PrintWork.Core.Tests
         [Theory]
         [InlineData("coordinator", true)]
         [InlineData("manager", true)]
+        [InlineData("operator", true)]
         [InlineData("operator", false)]
-        public async Task After_a_real_login_the_window_serves_the_office_page_and_operators_go_to_wpf(string role, bool web)
+        public async Task After_a_real_login_the_window_serves_the_app_page_unless_a_wpf_shell_is_open(string role, bool web)
         {
             const string deployment = "77dd6a1d-342f-4ae7-a534-b27334063f13";
             using var tmp = new TempDirScope();
@@ -417,13 +418,19 @@ namespace PrintWork.Core.Tests
             RememberedSession? session = null;
             bool wpfShell = false;
             using var thumbs = new ThumbnailFetchScheduler(new ApiClientThumbnailTransport(api), new ThumbnailByteCacheService(store));
+            using var delivery = new WorkshopDeliveryService(api, store, new StubSmbProbe());
             var office = new OfficeBridge(api, store, () => session?.Session.Actor, new AlertCatchUpService(api),
-                new OfficeDuplicateBatchService(api, store), thumbs, PrintWork.Desktop.Resources.DesktopLocalizationProvider.Instance, new OfficeNative());
+                new OfficeDuplicateBatchService(api, store), thumbs, PrintWork.Desktop.Resources.DesktopLocalizationProvider.Instance,
+                new OfficeNative { WatchedRoot = _ => tmp.Path }, workshop: delivery);
             var backend = new CoreBridgeBackend(api, store, new UpdateService(api, store), () => session, () => { }, () => new string[0], office);
             backend.Authenticated += (s, _) =>
             {
                 session = s;
-                wpfShell = !PrintWork.Desktop.App.UsesWebShell(s.Session.Actor, webWindow: true);
+                wpfShell = !PrintWork.Desktop.App.UsesWebShell(s.Session.Actor, webWindow: web);
+                if (!wpfShell)
+                {
+                    office.OpenWorkshop();
+                }
             };
             using LocalWebHost host = PrintWork.Desktop.App.CreateWebHost(backend, () => wpfShell, new StartupOptions());
             host.Start();
