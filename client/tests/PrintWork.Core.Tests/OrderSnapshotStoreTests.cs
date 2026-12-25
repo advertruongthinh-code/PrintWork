@@ -270,7 +270,7 @@ namespace PrintWork.Core.Tests
 
                 server.Details[2] = new FakeOrder { Id = 2, CreatedAt = 1_000_002, Revision = 5 };
                 server.Details[1] = null;
-                OrderSnapshotUpdate update = await store.RefreshOrdersAsync(new long[] { 2, 1 });
+                OrderSnapshotUpdate update = await RefreshAsync(store, 2, 1);
                 Assert.True(update.Changed);
                 Assert.False(update.NeedsFullReload);
                 Assert.Equal(new long[] { 3, 2 }, update.Snapshot!.Items.Select(o => o.Id).ToArray());
@@ -281,15 +281,18 @@ namespace PrintWork.Core.Tests
 
                 // Completed outside the period: done rows count by done_at, so it leaves the period.
                 server.Details[3] = new FakeOrder { Id = 3, CreatedAt = 1_000_003, Revision = 2, Status = "done", DoneAt = 1_700_000_000_000 };
-                OrderSnapshotUpdate moved = await store.RefreshOrdersAsync(new long[] { 3 });
+                OrderSnapshotUpdate moved = await RefreshAsync(store, 3);
                 Assert.True(moved.NeedsFullReload);
                 Assert.False(moved.Changed);
 
                 // New order inside the period also needs a full reload to keep server order and the cap.
                 server.Details[9] = new FakeOrder { Id = 9, CreatedAt = 1_000_009 };
-                Assert.True((await store.RefreshOrdersAsync(new long[] { 9 })).NeedsFullReload);
+                Assert.True((await RefreshAsync(store, 9)).NeedsFullReload);
             }
         }
+
+        private static async Task<OrderSnapshotUpdate> RefreshAsync(OrderSnapshotStore store, params long[] ids)
+            => store.ApplyOrders(await Task.WhenAll(ids.Select(id => store.ReadOrderAsync(id))));
 
         [Fact]
         public async Task RequestReload_CoalescesBurstIntoOneLoad_AndWaitsFiveSecondsSinceLastFullReload()

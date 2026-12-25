@@ -2605,6 +2605,7 @@ namespace PrintWork.Core.ViewModels
         public async Task<BatchActionReport> BatchDuplicateStagedOrdersAsync(
             string? receivedDate,
             IReadOnlyList<StagedOrderSnapshot>? snapshots = null,
+            Func<IReadOnlyList<long>, bool>? confirmRepeat = null,
             CancellationToken ct = default)
         {
             List<StagedOrderSnapshot> list = (snapshots ?? _stagedSelections.Values.ToList()).ToList();
@@ -2621,7 +2622,19 @@ namespace PrintWork.Core.ViewModels
             IsSubmittingBatch = true;
             try
             {
-                OfficeDuplicateBatchResult result = await _duplicateBatches.SubmitAsync(_currentActor.Username, receivedDate, list, ct);
+                OfficeDuplicateBatchResult result;
+                try
+                {
+                    result = await _duplicateBatches.SubmitAsync(_currentActor.Username, receivedDate, list, allowRepeat: false, ct);
+                }
+                catch (DuplicateInProgressException ex)
+                {
+                    if (confirmRepeat?.Invoke(ex.OrderIds) != true)
+                    {
+                        throw;
+                    }
+                    result = await _duplicateBatches.SubmitAsync(_currentActor.Username, receivedDate, list, allowRepeat: true, ct);
+                }
                 ApplyDuplicateResult(result);
                 report.Succeeded.AddRange(result.Succeeded);
                 report.Failed.AddRange(result.Failed);
@@ -2651,15 +2664,25 @@ namespace PrintWork.Core.ViewModels
             {
                 return;
             }
-            _pendingDuplicateBatches = _duplicateBatches.Load(_currentActor.Username);
-            NotifyPendingDuplicateChanged();
-            if (!_pendingDuplicateBatches.Any(b => string.Equals(b.Status, DuplicatePendingBatch.StatusPending, StringComparison.Ordinal)))
+            OfficeDuplicateBatchResult result;
+            try
             {
+                _pendingDuplicateBatches = _duplicateBatches.Load(_currentActor.Username);
+                NotifyPendingDuplicateChanged();
+                if (!_pendingDuplicateBatches.Any(b => string.Equals(b.Status, DuplicatePendingBatch.StatusPending, StringComparison.Ordinal)))
+                {
+                    return;
+                }
+
+                StatusMessage = _loc.Get(LocalizationKeys.MsgDuplicatePendingChecking);
+                result = await _duplicateBatches.ReplayPendingAsync(_currentActor.Username, ct);
+            }
+            catch (DuplicatePendingUnreadableException ex)
+            {
+                // The shell and its event stream still start; only duplicating stays closed.
+                StatusMessage = ViewModelHelpers.TranslateException(ex, _loc);
                 return;
             }
-
-            StatusMessage = _loc.Get(LocalizationKeys.MsgDuplicatePendingChecking);
-            OfficeDuplicateBatchResult result = await _duplicateBatches.ReplayPendingAsync(_currentActor.Username, ct);
             ApplyDuplicateResult(result);
             if (result.AnyResolved)
             {

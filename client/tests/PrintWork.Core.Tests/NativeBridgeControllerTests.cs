@@ -342,6 +342,129 @@ namespace PrintWork.Core.Tests
             Assert.Single(failures);
         }
 
+        [Fact]
+        public async Task The_open_window_grows_for_the_main_page_and_shrinks_back_for_the_login_page()
+        {
+            using var tmp = new TempDirScope();
+            using var host = new LocalWebHost((_, _) => Task.FromResult(LocalResponse.NoContent()), new Dictionary<string, byte[]>(), string.Empty);
+            using var windows = new HostWindowManager(host, new LocalConfigStore(tmp.Path), devTools: false);
+            using var form = new System.Windows.Forms.Form(); // never shown
+            var browser = new TaskCompletionSource<bool>();
+            Task run = windows.RunWindow(form, host.RegisterWindow(), () => browser.Task);
+
+            windows.SwitchPage(main: false);
+            System.Drawing.Size login = form.Size;
+            Assert.False(form.MaximizeBox);
+            windows.SwitchPage(main: true);
+            Assert.True(form.MaximizeBox);
+            Assert.True(form.Width > login.Width && form.Height > login.Height);
+            windows.SwitchPage(main: false);
+            Assert.Equal(login, form.Size);
+            browser.SetResult(true);
+            await run;
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void Files_dropped_on_the_main_window_reach_the_host_with_full_paths(bool main)
+        {
+            using var tmp = new TempDirScope();
+            using var host = new LocalWebHost((_, _) => Task.FromResult(LocalResponse.NoContent()), new Dictionary<string, byte[]>(), string.Empty);
+            using var windows = new HostWindowManager(host, new LocalConfigStore(tmp.Path), devTools: false);
+            using var form = new DropForm(); // never shown
+            var dropped = new List<string>();
+            windows.FilesDropped += dropped.AddRange;
+            windows.SwitchPage(main);
+            windows.AcceptDrops(form);
+            string[] files = { @"\\nas\XuatFile\a.tif", @"Z:\b.pdf" };
+
+            Assert.Equal(main ? System.Windows.Forms.DragDropEffects.Copy : System.Windows.Forms.DragDropEffects.None, form.Drop(files));
+            Assert.Equal(main ? files : new string[0], dropped);
+        }
+
+        private sealed class DropForm : System.Windows.Forms.Form
+        {
+            public System.Windows.Forms.DragDropEffects Drop(string[] files)
+            {
+                var e = new System.Windows.Forms.DragEventArgs(new System.Windows.Forms.DataObject(System.Windows.Forms.DataFormats.FileDrop, files),
+                    0, 0, 0, System.Windows.Forms.DragDropEffects.Copy, System.Windows.Forms.DragDropEffects.None);
+                OnDragEnter(e);
+                OnDragDrop(e);
+                return e.Effect;
+            }
+        }
+
+        [Theory]
+        [InlineData("coordinator", true)]
+        [InlineData("manager", true)]
+        [InlineData("operator", false)]
+        public async Task After_a_real_login_the_window_serves_the_office_page_and_operators_go_to_wpf(string role, bool web)
+        {
+            const string deployment = "77dd6a1d-342f-4ae7-a534-b27334063f13";
+            using var tmp = new TempDirScope();
+            var store = new LocalConfigStore(tmp.Path);
+            TrustedEndpointCatalog catalog = TrustedEndpointCatalog.Parse(
+                "{\"catalog_version\":1,\"endpoints\":[{\"id\":\"trusted\",\"label\":\"Test\",\"origin\":\"https://trusted.example.test\"," +
+                "\"expected_dns_name\":\"trusted.example.test\",\"expected_deployment_id\":\"" + deployment + "\",\"pins\":[]}]}");
+            using var api = new ApiClient(store, "1.0.0", new StubHttpHandler((r, _) => r.RequestUri.AbsolutePath switch
+            {
+                "/api/health" => StubHttpHandler.JsonResponse(HttpStatusCode.OK, "{\"deployment_id\":\"" + deployment + "\"}"),
+                "/api/auth/login" => StubHttpHandler.JsonResponse(HttpStatusCode.OK, "{\"token\":\"t\",\"session_id\":7,\"deployment_id\":\"" + deployment +
+                    "\",\"expires_at\":1,\"actor\":{\"username\":\"ha.lt\",\"display_name\":\"QA\",\"role_code\":\"" + role + "\"}}"),
+                _ => StubHttpHandler.JsonResponse(HttpStatusCode.NotFound, "{\"error_code\":\"not_found\",\"message\":\"x\"}"),
+            }), catalog);
+            RememberedSession? session = null;
+            bool wpfShell = false;
+            using var thumbs = new ThumbnailFetchScheduler(new ApiClientThumbnailTransport(api), new ThumbnailByteCacheService(store));
+            var office = new OfficeBridge(api, store, () => session?.Session.Actor, new AlertCatchUpService(api),
+                new OfficeDuplicateBatchService(api, store), thumbs, PrintWork.Desktop.Resources.DesktopLocalizationProvider.Instance, new OfficeNative());
+            var backend = new CoreBridgeBackend(api, store, new UpdateService(api, store), () => session, () => { }, () => new string[0], office);
+            backend.Authenticated += (s, _) =>
+            {
+                session = s;
+                wpfShell = !PrintWork.Desktop.App.UsesWebShell(s.Session.Actor, webWindow: true);
+            };
+            using LocalWebHost host = PrintWork.Desktop.App.CreateWebHost(backend, () => wpfShell, new StartupOptions());
+            host.Start();
+            string window = host.RegisterWindow();
+            using var http = new HttpClient(new HttpClientHandler { CookieContainer = new CookieContainer() }) { BaseAddress = new Uri(host.Origin) };
+
+            // The boot URL redirects to /ui/{window_id}/ with the local session cookie.
+            string page = await http.GetStringAsync(host.CreateBootUrl(window));
+            Assert.Contains("js/login.js", page);
+            string Meta(string name) => System.Text.RegularExpressions.Regex.Match(page, "<meta name=\"" + name + "\" content=\"([^\"]*)\">").Groups[1].Value;
+            async Task<JsonElement> LoginAsync(object body)
+            {
+                using var request = new HttpRequestMessage(HttpMethod.Post, "/local/api/auth/login")
+                {
+                    Content = new StringContent(JsonSerializer.Serialize(body), System.Text.Encoding.UTF8, "application/json"),
+                };
+                request.Headers.Add("Origin", host.Origin);
+                request.Headers.ExpectContinue = false;
+                request.Headers.Add(LocalWebHost.TokenHeader, Meta("pw-csrf"));
+                request.Headers.Add(LocalWebHost.WindowHeader, window);
+                request.Headers.Add(LocalWebHost.DocumentHeader, Meta("pw-document"));
+                using HttpResponseMessage response = await http.SendAsync(request);
+                string text = await response.Content.ReadAsStringAsync();
+                Assert.True(response.IsSuccessStatusCode, text);
+                return JsonDocument.Parse(text).RootElement.Clone();
+            }
+            JsonElement probe = await LoginAsync(new { step = "probe", endpoint_id = "trusted" });
+            await LoginAsync(new
+            {
+                step = "credentials", endpoint_id = "trusted", offer_id = probe.GetProperty("offer_id").GetString(), username = "ha.lt", password = "fixture", remember = false,
+            });
+
+            page = await http.GetStringAsync("/ui/" + window + "/");
+            Assert.Equal(web, page.Contains("id=\"ordersTableWrap\""));
+            Assert.Equal(!web, wpfShell);
+            // Logout: the same address shows the login page again.
+            session = null;
+            wpfShell = false;
+            Assert.Contains("js/login.js", await http.GetStringAsync("/ui/" + window + "/"));
+        }
+
         [Theory]
         [InlineData("\"C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe\" --single-argument %1", @"C:\Program Files\Google\Chrome\Application\chrome.exe")]
         [InlineData(@"C:\CocCoc\browser.exe -- ""%1""", @"C:\CocCoc\browser.exe")]

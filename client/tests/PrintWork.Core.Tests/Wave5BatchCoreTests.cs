@@ -6,6 +6,7 @@ using System.Net;
 using System.Net.Http;
 using System.Text;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 using PrintWork.Core.Contracts;
 using PrintWork.Core.Services;
@@ -242,6 +243,17 @@ namespace PrintWork.Core.Tests
             await vm.BatchDuplicateStagedOrdersAsync("2026-11-27", dupSnaps);
             Assert.True(vm.HasPendingDuplicateBatches);
             Assert.False(vm.HasUncertainDuplicateBatches);
+
+            // Same row again after the lost reply: asked first, and "no" makes no second batch.
+            IReadOnlyList<long>? asked = null;
+            await vm.BatchDuplicateStagedOrdersAsync("2026-11-27", dupSnaps, busy =>
+            {
+                asked = busy;
+                return false;
+            });
+            Assert.Equal(new long[] { 2 }, asked);
+            Assert.Single(vm.PendingDuplicateBatches);
+            Assert.Equal("loc:Err_duplicate_in_progress", vm.StatusMessage);
 
             await vm.ReconcilePendingDuplicateBatchesAsync();
             Assert.NotNull(firstDupBytes);
@@ -510,6 +522,122 @@ namespace PrintWork.Core.Tests
             var service = new OfficeDuplicateBatchService(api, store);
             await Assert.ThrowsAnyAsync<Exception>(() => service.SubmitAsync("coord1", null, DupSnapshots(2)));
             Assert.Empty(handler.Requests);
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task DuplicateService_UnreadablePendingFile_IsAnError_SendsNothing_AndKeepsTheBytes(bool held)
+        {
+            using var tmp = new TempDirScope();
+            var store = new LocalConfigStore(tmp.Path);
+            string path = store.GetDuplicatePendingPath(DeploymentId, "coord1");
+            byte[] damaged = { 1, 2, 3, 4 };
+            File.WriteAllBytes(path, damaged);
+            using var handler = new StubHttpHandler((_, _) => StubHttpHandler.JsonResponse(HttpStatusCode.OK, "{\"succeeded\":[],\"failed\":[]}"));
+            using var api = new ApiClient(store, "1.0.0", handler);
+            api.SetBearerToken("tok", DeploymentId, 1);
+            var service = new OfficeDuplicateBatchService(api, store);
+
+            using (held ? File.Open(path, FileMode.Open, FileAccess.Read, FileShare.None) : null)
+            {
+                await Assert.ThrowsAsync<DuplicatePendingUnreadableException>(() => service.SubmitAsync("coord1", null, DupSnapshots(2)));
+                Assert.Throws<DuplicatePendingUnreadableException>(() => service.Acknowledge("coord1", "x"));
+                Assert.Throws<DuplicatePendingUnreadableException>(() => service.Load("coord1"));
+            }
+            Assert.Empty(handler.Requests);
+            // Held by another program: untouched in place. Damaged: kept aside under its quarantine name.
+            string kept = held ? path : Assert.Single(Directory.GetFiles(tmp.Path, "*.corrupt-*"));
+            Assert.Equal(damaged, File.ReadAllBytes(kept));
+        }
+
+        [Fact]
+        public async Task DuplicateService_SessionSwitchDuringTheFirstRequest_LeavesTheRestPendingForTheFirstUser()
+        {
+            using var tmp = new TempDirScope();
+            var store = new LocalConfigStore(tmp.Path);
+            ApiClient? api = null;
+            using var handler = new StubHttpHandler((_, _) =>
+            {
+                api!.SetBearerToken("tokB", DeploymentId, 2);
+                return StubHttpHandler.JsonResponse(HttpStatusCode.OK, "{\"succeeded\":[],\"failed\":[]}");
+            });
+            using (api = new ApiClient(store, "1.0.0", handler))
+            {
+                api.SetBearerToken("tokA", DeploymentId, 1);
+                await new OfficeDuplicateBatchService(api, store).SubmitAsync("coord1", null, DupSnapshots(51));
+                Assert.Single(handler.Requests);
+                Assert.Equal(new long[] { 51 }, Assert.Single(store.LoadPendingDuplicateBatches(DeploymentId, "coord1")).SourceOrderIds);
+            }
+        }
+
+        [Fact]
+        public async Task DuplicateService_SessionSwitchWhileWaitingForTheGate_SendsNothingForTheNextAccount()
+        {
+            using var tmp = new TempDirScope();
+            var store = new LocalConfigStore(tmp.Path);
+            using var entered = new ManualResetEventSlim();
+            using var release = new ManualResetEventSlim();
+            using var handler = new StubHttpHandler((_, _) =>
+            {
+                entered.Set();
+                release.Wait(TimeSpan.FromSeconds(30));
+                // 401 of the old session: it must not stop the new one.
+                return StubHttpHandler.JsonResponse(HttpStatusCode.Unauthorized, "{\"error_code\":\"unauthorized\",\"message\":\"x\"}");
+            });
+            using var api = new ApiClient(store, "1.0.0", handler);
+            api.SetBearerToken("tokA", DeploymentId, 1);
+            var service = new OfficeDuplicateBatchService(api, store);
+            Task first = Task.Run(() => service.SubmitAsync("coord1", null, DupSnapshots(1)));
+            Assert.True(entered.Wait(TimeSpan.FromSeconds(30)));
+            Task waiting = service.SubmitAsync("coord1", null, DupSnapshots(2).Skip(1).ToList());
+            Task replay = service.ReplayPendingAsync("coord1");
+            api.SetBearerToken("tokB", DeploymentId, 2);
+            release.Set();
+            await Task.WhenAll(first, waiting, replay);
+            Assert.Single(handler.Requests);
+            Assert.Equal(2, store.LoadPendingDuplicateBatches(DeploymentId, "coord1").Count);
+            await service.SubmitAsync("coord2", null, DupSnapshots(1));
+            Assert.Equal(2, handler.Requests.Count);
+        }
+
+        [Fact]
+        public void DuplicateService_ParallelAcknowledges_LoseNoChange()
+        {
+            using var tmp = new TempDirScope();
+            var store = new LocalConfigStore(tmp.Path);
+            List<string> ids = Enumerable.Range(1, 60).Select(i => "op" + i).ToList();
+            store.SavePendingDuplicateBatches(DeploymentId, "coord1", ids
+                .Select(id => new DuplicatePendingBatch { BatchOpId = id, Status = DuplicatePendingBatch.StatusUncertain }).ToList());
+            using var api = new ApiClient(store, "1.0.0", new StubHttpHandler((_, _) => throw new InvalidOperationException()));
+            api.SetBearerToken("tok", DeploymentId, 1);
+
+            Parallel.ForEach(ids, new ParallelOptions { MaxDegreeOfParallelism = 8 },
+                id => new OfficeDuplicateBatchService(api, store).Acknowledge("coord1", id));
+            // The backup copy went with the last batch, so nothing settled comes back.
+            Assert.Empty(store.LoadPendingDuplicateBatches(DeploymentId, "coord1"));
+        }
+
+        [Theory]
+        [InlineData(404)]
+        [InlineData(426)]
+        [InlineData(429)]
+        public async Task DuplicateService_UnlistedStatus_KeepsTheBatch_AndReturnsTheFirstResult(int status)
+        {
+            using var tmp = new TempDirScope();
+            var store = new LocalConfigStore(tmp.Path);
+            int calls = 0;
+            using var handler = new StubHttpHandler((_, _) => ++calls == 1
+                ? StubHttpHandler.JsonResponse(HttpStatusCode.OK,
+                    "{\"succeeded\":[{\"id\":900,\"source_id\":1,\"code\":\"PW-900\",\"revision\":1,\"status\":\"pending\",\"file_version\":0}],\"failed\":[]}")
+                : StubHttpHandler.JsonResponse((HttpStatusCode)status, "{\"error_code\":\"some_code\",\"message\":\"x\"}"));
+            using var api = new ApiClient(store, "1.0.0", handler);
+            api.SetBearerToken("tok", DeploymentId, 1);
+
+            OfficeDuplicateBatchResult result = await new OfficeDuplicateBatchService(api, store).SubmitAsync("coord1", null, DupSnapshots(51));
+            Assert.Equal(900, Assert.Single(result.Succeeded).Id);
+            Assert.Equal(DuplicatePendingBatch.StatusPending, Assert.Single(result.Batches).Status);
+            Assert.IsType<ApiException>(result.LastError);
         }
 
         [Theory]

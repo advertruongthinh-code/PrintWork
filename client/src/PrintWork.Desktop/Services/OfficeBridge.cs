@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -34,6 +35,8 @@ namespace PrintWork.Desktop.Services
     {
         /// <summary>Approved cap of concurrent image requests, so slow thumbnails cannot take the 32 connections from REST.</summary>
         public const int MaxConcurrentImages = 6;
+        /// <summary>Orders read at once after an event; all Office PCs hear the same event together.</summary>
+        public const int MaxConcurrentReads = 6;
         private static readonly HashSet<string> LayoutTableIds = new(StringComparer.Ordinal) { "orders" };
         /// <summary>An image waits this long for the server queue, then answers 503 so the browser socket is free again.</summary>
         public static readonly TimeSpan ImageWait = TimeSpan.FromSeconds(5);
@@ -60,7 +63,9 @@ namespace PrintWork.Desktop.Services
         private Task _touchWork = Task.CompletedTask;
         private bool _touchRunning;
         private bool _dropzonePending;
-        private volatile bool _catalogsLoaded;
+        // Moves with every new session and catalog.updated; the catalogs are fresh only when they were read for the current value.
+        private long _catalogEpoch;
+        private long _catalogsReadFor = -1;
         private volatile bool _live;
         private long _generation;
         private DateTimeOffset _syncLostAt = DateTimeOffset.MinValue;
@@ -183,6 +188,10 @@ namespace PrintWork.Desktop.Services
                     _ => new BridgeException(503, "server_unavailable"),
                 };
             }
+            catch (DuplicatePendingUnreadableException)
+            {
+                throw new BridgeException(500, "duplicate_pending_unreadable");
+            }
         }
 
         // ---- server events -------------------------------------------------------------------------------------------
@@ -235,7 +244,7 @@ namespace PrintWork.Desktop.Services
                         RefreshDropzone();
                         break;
                     case "catalog.updated":
-                        _catalogsLoaded = false;
+                        Interlocked.Increment(ref _catalogEpoch);
                         PushEvent(ev);
                         ReloadTables();
                         break;
@@ -264,6 +273,16 @@ namespace PrintWork.Desktop.Services
         /// <summary>DS923+ follows the event connection; DS918+ stays unknown until the Lat 3a workshop folder observer.</summary>
         public void AnnounceNasStatus() =>
             Push?.Invoke("local.nas_status", new { ds923 = _live ? "online" : "offline", ds918 = "unknown" });
+
+        /// <summary>A page (re)connected its stream: state it may have missed goes out again, first of all that its session is over.</summary>
+        public void OnStreamOpened()
+        {
+            AnnounceNasStatus();
+            if (CurrentActor() is null)
+            {
+                PushEvent(new ServerEventMessage { Type = "session_revoked" });
+            }
+        }
 
         /// <summary>15 s fallback poll without a live connection.</summary>
         public void OnFallbackPoll()
@@ -294,13 +313,27 @@ namespace PrintWork.Desktop.Services
 
         private async Task OnStreamReadyAsync(ActorInfo actor, ServerEventMessage ev, CancellationToken ct)
         {
+            string session = _session;
             await _api.GetMeAsync(ct).ConfigureAwait(false);
             ReloadTables();
             RefreshDropzone();
-            OfficeDuplicateBatchResult replay = await _duplicates.ReplayPendingAsync(actor.Username, ct).ConfigureAwait(false);
-            if (replay.AnyResolved || replay.AnyUncertain)
+            var replay = new OfficeDuplicateBatchResult();
+            try
             {
-                PushRefresh("duplicates", Interlocked.Increment(ref _generation));
+                replay = await _duplicates.ReplayPendingAsync(actor.Username, ct).ConfigureAwait(false);
+            }
+            catch (DuplicatePendingUnreadableException ex)
+            {
+                replay.LastError = ex;
+            }
+            if (CurrentActor() is null || _session != session)
+            {
+                // Another account signed in while the replay ran: neither these rows nor the alerts below are its business.
+                return;
+            }
+            if (replay.AnyResolved || replay.LastError is not null)
+            {
+                Push?.Invoke("duplicates", new { succeeded = replay.Succeeded, failed = replay.Failed, last_error = ErrorCodeOf(replay.LastError) });
             }
             // On an error the service keeps its mark and the next stream_ready retries.
             AlertCatchUpResult caught = await _alerts.OnStreamReadyAsync(actor.Username, ev.AlertThroughEventId, ct).ConfigureAwait(false);
@@ -441,41 +474,92 @@ namespace PrintWork.Desktop.Services
                     ids = _touched.ToArray();
                     _touched.Clear();
                 }
+                // Also for a table whose first load is still running: it starts over.
                 foreach (OrderTable table in Tables)
                 {
-                    if (table.Store.Current is null)
-                    {
-                        // A first load may be running: make it start over.
-                        table.Store.NoteServerChange();
-                        continue;
-                    }
-                    try
-                    {
-                        OrderSnapshotUpdate update = await table.Store.RefreshOrdersAsync(ids).ConfigureAwait(false);
-                        if (update.Changed && update.Snapshot is not null)
-                        {
-                            Announce(table, update.Snapshot);
-                        }
-                        if (update.NeedsFullReload)
-                        {
-                            _ = ReloadAsync(table);
-                        }
-                        else
-                        {
-                            lock (_lock)
-                            {
-                                table.CheckedAt = _clock();
-                            }
-                        }
-                    }
-                    catch (Exception ex)
-                    {
-                        _store.LogWarning($"Order row refresh failed: {ex.GetType().Name}");
-                        _ = ReloadAsync(table);
-                    }
+                    table.Store.NoteServerChange();
+                }
+                List<OrderTable> loaded = Tables.Where(t => t.Store.Current is not null).ToList();
+                if (loaded.Count != 0)
+                {
+                    await RefreshRowsAsync(ids, loaded).ConfigureAwait(false);
                 }
             }
         }
+
+        /// <summary>
+        /// Reads each order once for every loaded table. The first rows show at once, later ones in steps of the 500 ms window:
+        /// the page re-reads the whole set after each step.
+        /// </summary>
+        private async Task RefreshRowsAsync(long[] ids, List<OrderTable> tables)
+        {
+            string session = _session;
+            var queue = new Queue<long>(ids);
+            var running = new List<Task<KeyValuePair<long, OrderListItemResponse?>>>();
+            var arrived = new List<KeyValuePair<long, OrderListItemResponse?>>();
+            var reload = new HashSet<OrderTable>();
+            Stopwatch? shown = null;
+            while (queue.Count + running.Count != 0)
+            {
+                while (queue.Count != 0 && running.Count < MaxConcurrentReads)
+                {
+                    running.Add(_all.Store.ReadOrderAsync(queue.Dequeue()));
+                }
+                Task next = Task.WhenAny(running);
+                if (shown is not null && arrived.Count != 0)
+                {
+                    // Rows already read never wait for one slow order.
+                    double left = (OrderSnapshotStore.CoalesceWindow - shown.Elapsed).TotalMilliseconds;
+                    next = Task.WhenAny(next, Task.Delay(Math.Max(0, (int)left)));
+                }
+                await next.ConfigureAwait(false);
+                List<Task<KeyValuePair<long, OrderListItemResponse?>>> done = running.Where(t => t.IsCompleted).ToList();
+                running.RemoveAll(done.Contains);
+                if (done.FirstOrDefault(t => t.Status != TaskStatus.RanToCompletion) is Task failed)
+                {
+                    // Server unreachable: one full reload replaces the reads still waiting.
+                    _store.LogWarning($"Order row refresh failed: {failed.Exception?.InnerException?.GetType().Name}");
+                    queue.Clear();
+                    reload.UnionWith(tables);
+                }
+                if (_session != session)
+                {
+                    return;
+                }
+                arrived.AddRange(done.Where(t => t.Status == TaskStatus.RanToCompletion).Select(t => t.Result));
+                if (shown is not null && shown.Elapsed < OrderSnapshotStore.CoalesceWindow && queue.Count + running.Count != 0)
+                {
+                    continue;
+                }
+                foreach (OrderTable table in tables)
+                {
+                    OrderSnapshotUpdate update = table.Store.ApplyOrders(arrived);
+                    if (update.Changed && update.Snapshot is not null)
+                    {
+                        Announce(table, update.Snapshot);
+                    }
+                    if (update.NeedsFullReload)
+                    {
+                        reload.Add(table);
+                    }
+                }
+                arrived.Clear();
+                shown = Stopwatch.StartNew();
+            }
+            foreach (OrderTable table in tables)
+            {
+                if (reload.Contains(table))
+                {
+                    _ = ReloadAsync(table);
+                    continue;
+                }
+                lock (_lock)
+                {
+                    table.CheckedAt = _clock();
+                }
+            }
+        }
+
 
         private void ReloadTables()
         {
@@ -605,6 +689,7 @@ namespace PrintWork.Desktop.Services
                     IgnoredStale = order.FileVersion != version,
                 });
             }
+            RequireCurrent(c);
             SeenResult seen = await _api.MarkSeenAsync(c.Id, version, c.Ct).ConfigureAwait(false);
             AfterWrite(new[] { c.Id }, dropzone: false);
             return LocalResponse.Json(200, seen);
@@ -688,6 +773,7 @@ namespace PrintWork.Desktop.Services
             }
             if (send.Count != 0)
             {
+                RequireCurrent(c);
                 try
                 {
                     BatchOrderResponse resp = await _api.BatchCompleteOrdersAsync(
@@ -724,9 +810,22 @@ namespace PrintWork.Desktop.Services
             {
                 throw new BridgeException(400, "validation_failed");
             }
-            OfficeDuplicateBatchResult result = await _duplicates.SubmitAsync(c.Actor.Username, body.ReceivedDate,
-                body.Items.Select(i => new StagedOrderSnapshot { OrderId = i.Id, CheckedRevision = i.ExpectedRevision }).ToList(),
-                c.Ct).ConfigureAwait(false);
+            OfficeDuplicateBatchResult result;
+            try
+            {
+                result = await _duplicates.SubmitAsync(c.Actor.Username, body.ReceivedDate,
+                    body.Items.Select(i => new StagedOrderSnapshot { OrderId = i.Id, CheckedRevision = i.ExpectedRevision }).ToList(),
+                    body.AllowRepeat, c.Ct).ConfigureAwait(false);
+            }
+            catch (DuplicateInProgressException ex)
+            {
+                return LocalResponse.Json(409, new
+                {
+                    error_code = ex.Message,
+                    message = LocalizationKeys.ErrorDuplicateInProgress,
+                    order_ids = ex.OrderIds,
+                });
+            }
             AfterWrite(result.Succeeded.Select(s => s.Id), dropzone: false);
             return LocalResponse.Json(200, new
             {
@@ -734,9 +833,17 @@ namespace PrintWork.Desktop.Services
                 failed = result.Failed,
                 batches = PendingBatches(result.Batches),
                 auth_required = result.AuthRequired,
-                last_error_code = result.LastError is null ? null : (result.LastError as ApiException)?.ErrorCode ?? "server_unreachable",
+                last_error_code = ErrorCodeOf(result.LastError),
             });
         }
+
+        private static string? ErrorCodeOf(Exception? error) => error switch
+        {
+            null => null,
+            ApiException api => api.ErrorCode,
+            DuplicatePendingUnreadableException => "duplicate_pending_unreadable",
+            _ => "server_unreachable",
+        };
 
         // The stored payload bytes stay in Core.
         private static List<object> PendingBatches(IEnumerable<DuplicatePendingBatch> batches) => batches.Select(b => (object)new
@@ -753,8 +860,7 @@ namespace PrintWork.Desktop.Services
 
         private async Task<LocalResponse> CatalogsAsync(Call c)
         {
-            await _catalogs.RefreshAsync(_api, c.Ct).ConfigureAwait(false);
-            _catalogsLoaded = true;
+            await ReadCatalogsAsync(force: true, c.Ct).ConfigureAwait(false);
             return LocalResponse.Json(200, new
             {
                 printers = _catalogs.Printers,
@@ -769,19 +875,20 @@ namespace PrintWork.Desktop.Services
             });
         }
 
-        private async Task EnsureCatalogsAsync(CancellationToken ct)
+        private bool CatalogsFresh => Interlocked.Read(ref _catalogsReadFor) == Interlocked.Read(ref _catalogEpoch);
+
+        private Task EnsureCatalogsAsync(CancellationToken ct) => CatalogsFresh ? Task.CompletedTask : ReadCatalogsAsync(force: false, ct);
+
+        private async Task ReadCatalogsAsync(bool force, CancellationToken ct)
         {
-            if (_catalogsLoaded)
-            {
-                return;
-            }
             await _catalogGate.WaitAsync(ct).ConfigureAwait(false);
             try
             {
-                if (!_catalogsLoaded)
+                if (force || !CatalogsFresh)
                 {
+                    long epoch = Interlocked.Read(ref _catalogEpoch);
                     await _catalogs.RefreshAsync(_api, ct).ConfigureAwait(false);
-                    _catalogsLoaded = true;
+                    Interlocked.Exchange(ref _catalogsReadFor, epoch);
                 }
             }
             finally
@@ -808,6 +915,27 @@ namespace PrintWork.Desktop.Services
             {
                 return LocalResponse.NoContent();
             }
+            StageDropzoneFilesResponse staged = await StageLocalFilesAsync(files, root, c.IsCurrent, c.Ct).ConfigureAwait(false);
+            return LocalResponse.Json(200, staged);
+        }
+
+        /// <summary>
+        /// Files dropped on the Web window: the host hands their paths here, the page only hears that the tray changed.
+        /// Null when nobody from the Office is signed in any more.
+        /// </summary>
+        public async Task<StageDropzoneFilesResponse?> DropAsync(IReadOnlyList<string> files, CancellationToken ct = default)
+        {
+            if (!HasSession)
+            {
+                return null;
+            }
+            string session = _session;
+            return await StageLocalFilesAsync(files, _store.LoadConfig().OfficeDropzoneUncRoot, () => HasSession && _session == session, ct).ConfigureAwait(false);
+        }
+
+        private async Task<StageDropzoneFilesResponse> StageLocalFilesAsync(
+            IReadOnlyList<string> files, string root, Func<bool> isCurrent, CancellationToken ct)
+        {
             var accepted = new List<string>();
             var rejected = new List<DropzoneRejectedItem>();
             foreach (string file in files)
@@ -826,12 +954,19 @@ namespace PrintWork.Desktop.Services
                     accepted.Add(rel);
                 }
             }
-            RequireCurrent(c);
+            if (!isCurrent())
+            {
+                throw new BridgeException(409, "stale_window");
+            }
             StageDropzoneFilesResponse staged = accepted.Count != 0
-                ? await _api.StageDropzoneFilesAsync(accepted, c.Ct).ConfigureAwait(false)
-                : new StageDropzoneFilesResponse { Items = (await _api.GetDropzoneFilesAsync(c.Ct).ConfigureAwait(false)).Items };
+                ? await _api.StageDropzoneFilesAsync(accepted, ct).ConfigureAwait(false)
+                : new StageDropzoneFilesResponse { Items = (await _api.GetDropzoneFilesAsync(ct).ConfigureAwait(false)).Items };
             staged.Rejected.AddRange(rejected);
-            return accepted.Count != 0 ? DropzoneChanged(staged) : LocalResponse.Json(200, staged);
+            if (accepted.Count != 0)
+            {
+                DropzoneChanged(staged);
+            }
+            return staged;
         }
 
         private async Task<LocalResponse> OrderImageAsync(Call c)
@@ -971,14 +1106,18 @@ namespace PrintWork.Desktop.Services
             OrderSnapshot snap = Exportable(body.LoadId);
             List<long> ids = ExportIds(body, snap);
             var projector = new WebOrderProjector(me.RoleCode == "manager", _catalogs.PostProcesses.ToDictionary(p => p.Id, p => p.Name));
+            UiPreferences units = _layout!.Load();
             byte[] bytes = ClientXlsxExporter.BuildXlsxBytes(
-                ClientXlsxExporter.BuildOrderSnapshotDocument(snap, ids, body.Columns, projector, _loc, me.DisplayName, _clock()));
+                ClientXlsxExporter.BuildOrderSnapshotDocument(snap, ids, body.Columns, projector, _loc, me.DisplayName, _clock(),
+                    units.DisplayDimUnit, units.DisplayAreaUnit));
 
             string? path = await WithDialogAsync(() => _native.PickSavePath("printwork-orders-filtered.xlsx")).ConfigureAwait(false);
             if (path is null)
             {
                 return LocalResponse.Json(200, new { saved = false });
             }
+            // The dialog asked about overwriting only a file that was there; one that appears later is not ours to replace.
+            bool existed = File.Exists(path);
             Exportable(body.LoadId);
             string temp = path + ".tmp." + Guid.NewGuid().ToString("N");
             try
@@ -991,7 +1130,7 @@ namespace PrintWork.Desktop.Services
                 }
                 RequireCurrent(c);
                 Exportable(body.LoadId);
-                if (File.Exists(path))
+                if (existed && File.Exists(path))
                 {
                     File.Replace(temp, path, null);
                 }
@@ -1009,7 +1148,7 @@ namespace PrintWork.Desktop.Services
             {
                 TryDelete(temp);
             }
-            return LocalResponse.Json(200, new { saved = true, path });
+            return LocalResponse.Json(200, new { saved = true });
         }
 
         private void TryDelete(string path)
@@ -1136,7 +1275,7 @@ namespace PrintWork.Desktop.Services
 
         // ---- session and request helpers -----------------------------------------------------------------------------
 
-        private static bool IsOffice(string role) => role is "manager" or "coordinator";
+        internal static bool IsOffice(string role) => role is "manager" or "coordinator";
 
         private static void RequireCurrent(Call c)
         {
@@ -1168,7 +1307,7 @@ namespace PrintWork.Desktop.Services
                 _session = session;
                 _layout?.Close();
                 _layout = deployment is Guid id ? _store.CreateUiLayoutScope(id, username, _store.BeginUiLayoutSession(), 0) : null;
-                _catalogsLoaded = false;
+                Interlocked.Increment(ref _catalogEpoch);
                 _touched.Clear();
                 _period.Store.Reset();
                 _all.Store.Reset();
@@ -1197,13 +1336,14 @@ namespace PrintWork.Desktop.Services
 
         private static RevisionReasonRequest ReadReason(LocalRequest r) => Read<RevisionReasonRequest>(r, "expected_revision");
 
-        /// <summary>Typed body: a missing or null required field is a 400; fields outside the type are never forwarded.</summary>
+        /// <summary>Typed body: a missing or null required field, or a null in a required list, is a 400; fields outside the type are never forwarded.</summary>
         private static T Read<T>(LocalRequest r, params string[] required)
             where T : class
         {
             using JsonDocument doc = JsonDocument.Parse(r.Body);
             if (doc.RootElement.ValueKind != JsonValueKind.Object ||
-                required.Any(f => !doc.RootElement.TryGetProperty(f, out JsonElement v) || v.ValueKind == JsonValueKind.Null))
+                required.Any(f => !doc.RootElement.TryGetProperty(f, out JsonElement v) || v.ValueKind == JsonValueKind.Null ||
+                    (v.ValueKind == JsonValueKind.Array && v.EnumerateArray().Any(i => i.ValueKind == JsonValueKind.Null))))
             {
                 throw new BridgeException(400, "validation_failed");
             }
@@ -1329,6 +1469,9 @@ namespace PrintWork.Desktop.Services
 
             [JsonPropertyName("items")]
             public List<BatchRevisionItem> Items { get; set; } = new();
+
+            [JsonPropertyName("allow_repeat")]
+            public bool AllowRepeat { get; set; }
         }
 
         private sealed class AcknowledgeRequest

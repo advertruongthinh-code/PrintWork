@@ -19,13 +19,14 @@ using PrintWork.Core.Services;
 namespace PrintWork.Desktop.Services
 {
     /// <summary>
-    /// In-memory /api for --qa --mock: ApiClient, OrderSnapshotStore and the bridge run unchanged on top of OfficeQaDataset, so the
-    /// 2,000 orders travel the real paging path. Nothing leaves the process; timestamps come from the dataset anchor day.
+    /// In-memory /api for --qa --mock: ApiClient, OrderSnapshotStore and the bridge run unchanged on top of a QA dataset, so the
+    /// orders (2,000 of OfficeQaDataset by default) travel the real paging path. Nothing leaves the process; timestamps come from the dataset anchor day.
     /// Rules are only as strict as QA of the page needs: revision, status and a reason on published orders.
     /// </summary>
     internal sealed class QaOfficeServer : HttpMessageHandler
     {
         private static readonly string[] ReasonActions = { "patch", "change-printer", "replace-file", "complete", "reopen", "cancel", "soft-delete" };
+        private readonly Func<OfficeQaDatasetResult> _createData;
         private readonly object _lock = new();
         private OfficeQaDatasetResult _data = new();
         private List<DropzoneFileItem> _dropzone = new();
@@ -33,11 +34,13 @@ namespace PrintWork.Desktop.Services
         private long _nowMs;
         private long _nextId;
 
+        public QaOfficeServer(Func<OfficeQaDatasetResult>? createData = null) => _createData = createData ?? (() => OfficeQaDataset.Generate());
+
         public void SignIn(string username, string displayName, string role, long sessionId)
         {
             lock (_lock)
             {
-                _data = OfficeQaDataset.Generate();
+                _data = _createData();
                 _me = new MeResponse { SessionId = sessionId, Username = username, DisplayName = displayName, RoleCode = role };
                 _nowMs = new DateTimeOffset(OfficeQaDataset.DefaultAnchorDay, TimeSpan.FromHours(7)).AddDays(1).ToUnixTimeMilliseconds();
                 _nextId = _data.Orders.Max(o => o.Id) + 1;
@@ -51,7 +54,7 @@ namespace PrintWork.Desktop.Services
                     o.ThumbKey = ThumbKey(o);
                 }
                 _data.Printers.ForEach(p => p.Active = true);
-                _dropzone = _data.Orders.Where(o => o.PublishedAt is null).Take(4)
+                _dropzone = _data.Orders.Where(o => o.PublishedAt is null && o.DropzoneRelPath is not null).Take(4)
                     .Select(o => DropzoneItem(o.DropzoneRelPath!, "attached", o.Code))
                     .Concat(Enumerable.Range(1, 8).Select(i => DropzoneItem($"QA/poster-{i:00}.tif", i == 8 ? "writing" : "ready", null))).ToList();
             }

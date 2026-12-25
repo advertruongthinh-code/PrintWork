@@ -382,12 +382,72 @@ namespace PrintWork.Core.Tests
             Assert.Equal("pending", pending.GetProperty("status").GetString());
             Assert.False(pending.TryGetProperty("payload_utf8_base64", out _));
 
+            // The user presses again: refused as a whole and nothing is sent.
+            JsonElement again = await SendAsync("POST", "orders/batch/duplicate", new { items = items.Take(2) }, 409);
+            Assert.Equal("duplicate_in_progress", again.GetProperty("error_code").GetString());
+            Assert.Equal("Err_duplicate_in_progress", again.GetProperty("message").GetString());
+            Assert.Equal(new[] { items[0].id }, again.GetProperty("order_ids").EnumerateArray().Select(i => i.GetInt64()));
+            Assert.Equal(3, _http.Bodies("POST /api/orders/batch/duplicate").Count);
+
             _http.Override = null;
             await _bridge.HandleServerEventAsync(new ServerEventMessage { Type = "stream_ready", AlertThroughEventId = 1 });
             Assert.Equal(0, (await SendAsync("GET", "orders/batch/duplicate/pending", null, 200)).GetProperty("batches").GetArrayLength());
             List<string> bodies = _http.Bodies("POST /api/orders/batch/duplicate");
             Assert.Equal(bodies[2], bodies[3]);
-            Assert.Contains(_pushed, p => p.Name == "local.refresh" && p.Data.GetProperty("scope").GetString() == "duplicates");
+            JsonElement outcome = Assert.Single(_pushed, p => p.Name == "duplicates").Data;
+            Assert.Equal(new[] { "failed", "last_error", "succeeded" }, Names(outcome));
+            Assert.Equal(items[0].id, outcome.GetProperty("succeeded")[0].GetProperty("source_id").GetInt64());
+            Assert.Equal(JsonValueKind.Null, outcome.GetProperty("last_error").ValueKind);
+        }
+
+        [Theory]
+        [InlineData("refused", "validation_failed")]
+        [InlineData("unreadable", "duplicate_pending_unreadable")]
+        [InlineData("account switched", null)]
+        public async Task A_replay_tells_the_page_why_a_batch_ended_but_never_the_next_account(string change, string? expected)
+        {
+            JsonElement row = await FirstRowAsync("done");
+            HttpStatusCode reply = HttpStatusCode.ServiceUnavailable;
+            _http.Override = r =>
+            {
+                if (!r.RequestUri.AbsolutePath.EndsWith("/batch/duplicate", StringComparison.Ordinal))
+                {
+                    return null;
+                }
+                if (change == "account switched" && reply != HttpStatusCode.ServiceUnavailable)
+                {
+                    SignIn("coordinator", session: 2);
+                }
+                return StubHttpHandler.JsonResponse(reply, "{\"error_code\":\"validation_failed\",\"message\":\"x\"}");
+            };
+            await SendAsync("POST", "orders/batch/duplicate", new { items = new[] { new { id = Id(row), expected_revision = Revision(row) } } }, 200);
+            reply = (HttpStatusCode)422;
+            if (change == "unreadable")
+            {
+                File.WriteAllBytes(_store.GetDuplicatePendingPath(Deployment, "ha.lt"), new byte[] { 1 });
+                File.WriteAllBytes(_store.GetDuplicatePendingPath(Deployment, "ha.lt") + ".bak", new byte[] { 1 });
+            }
+            await _bridge.HandleServerEventAsync(new ServerEventMessage { Type = "stream_ready", AlertThroughEventId = 1 });
+            List<JsonElement> told = _pushed.Where(p => p.Name == "duplicates").Select(p => p.Data).ToList();
+            if (expected is null)
+            {
+                Assert.Empty(told);
+                Assert.DoesNotContain(_pushed, p => p.Name == "local.refresh" && p.Data.GetProperty("scope").GetString() == "duplicates");
+                return;
+            }
+            Assert.Equal(expected, Assert.Single(told).GetProperty("last_error").GetString());
+        }
+
+        [Fact]
+        public async Task An_explicit_repeat_makes_a_second_batch()
+        {
+            JsonElement row = await FirstRowAsync("done");
+            _http.Override = r => r.RequestUri.AbsolutePath.EndsWith("/batch/duplicate", StringComparison.Ordinal)
+                ? StubHttpHandler.JsonResponse(HttpStatusCode.ServiceUnavailable, "{\"error_code\":\"internal_error\",\"message\":\"x\"}") : null;
+            var items = new[] { new { id = Id(row), expected_revision = Revision(row) } };
+            await SendAsync("POST", "orders/batch/duplicate", new { items }, 200);
+            await SendAsync("POST", "orders/batch/duplicate", new { items }, 409);
+            Assert.Equal(2, (await SendAsync("POST", "orders/batch/duplicate", new { items, allow_repeat = true }, 200)).GetProperty("batches").GetArrayLength());
         }
 
         [Fact]
@@ -407,6 +467,24 @@ namespace PrintWork.Core.Tests
                 (await SendAsync("POST", $"orders/{Id(mine)}/seen", new { expected_file_version = version }, 200)).GetProperty("seen_at").ValueKind);
         }
 
+        [Theory]
+        [InlineData("complete")]
+        [InlineData("seen")]
+        public async Task A_document_replaced_while_the_order_is_read_writes_nothing(string action)
+        {
+            JsonElement row = (await RowsAsync("ready")).First(r => r.GetProperty("performer_username").GetString() == "an.nv" &&
+                r.GetProperty("seenAt_sort").ValueKind == JsonValueKind.Null);
+            _actor!.Username = "an.nv"; // new session: no loaded rows, so both actions read the order first
+            _http.Gate = r =>
+            {
+                _documentAlive &= r.RequestUri.AbsolutePath != $"/api/orders/{Id(row)}";
+                return Task.CompletedTask;
+            };
+            var body = new { expected_revision = Revision(row), expected_file_version = row.GetProperty("file_version").GetInt32() };
+            Assert.Equal("stale_window", (await SendAsync("POST", $"orders/{Id(row)}/{action}", body, 409)).GetProperty("error_code").GetString());
+            Assert.Empty(_http.Paths("POST "));
+        }
+
         // ---- catalogs and dropzone -----------------------------------------------------------------------------------
 
         [Fact]
@@ -419,6 +497,58 @@ namespace PrintWork.Core.Tests
                 Assert.True(catalogs.GetProperty("printers")[0].TryGetProperty(field, out _), field);
             }
             Assert.Equal(new[] { "material_ids", "printer_id", "read_token" }, Names(catalogs.GetProperty("printer_materials")[0]));
+        }
+
+        [Fact]
+        public async Task Catalogs_read_for_the_previous_session_do_not_count_as_fresh_and_reads_take_turns()
+        {
+            int open = 0;
+            int most = 0;
+            bool switched = false;
+            _http.Gate = async r =>
+            {
+                if (r.RequestUri.AbsolutePath != "/api/catalogs/printers")
+                {
+                    return;
+                }
+                most = Math.Max(most, Interlocked.Increment(ref open));
+                await Task.Delay(30);
+                if (!switched)
+                {
+                    switched = true;
+                    SignIn("manager", session: 2);
+                    Assert.True(_bridge.HasSession);
+                }
+                Interlocked.Decrement(ref open);
+            };
+            await SendAsync("GET", "catalogs", null, 200);
+            await SendAsync("GET", "orders", null, 200);
+            Assert.Equal(2, _http.Paths("GET /api/catalogs/printers").Count(p => !p.Contains("/materials")));
+            await Task.WhenAll(SendAsync("GET", "catalogs", null, 200), SendAsync("GET", "catalogs", null, 200));
+            Assert.Equal(1, most);
+        }
+
+        [Fact]
+        public void A_reconnected_page_hears_that_its_session_is_over()
+        {
+            _bridge.OnStreamOpened();
+            Assert.DoesNotContain(_pushed, p => p.Name == "session_revoked");
+            _api.SetBearerToken(null);
+            _bridge.OnStreamOpened();
+            Assert.Single(_pushed, p => p.Name == "session_revoked");
+            Assert.Equal(2, _pushed.Count(p => p.Name == "local.nas_status"));
+        }
+
+        [Theory]
+        [InlineData("orders/batch/complete", "{\"items\":[null]}")]
+        [InlineData("orders/batch/duplicate", "{\"items\":[null]}")]
+        [InlineData("exports/xlsx", "{\"load_id\":\"L\",\"scope\":\"filtered\",\"rows\":[null],\"selected_ids\":[],\"columns\":[\"code\"]}")]
+        public async Task A_null_list_item_is_a_bad_request(string path, string body)
+        {
+            JsonElement list = await SendAsync("GET", "orders", null, 200);
+            JsonElement error = await SendJsonAsync("POST", path, body.Replace("\"L\"", "\"" + list.GetProperty("load_id").GetString() + "\""), 400);
+            Assert.Equal("validation_failed", error.GetProperty("error_code").GetString());
+            Assert.Empty(_http.Paths("POST "));
         }
 
         [Fact]
@@ -439,6 +569,24 @@ namespace PrintWork.Core.Tests
 
             _native.PickFiles = _ => Task.FromResult<IReadOnlyList<string>?>(null);
             await SendAsync("POST", "dropzone/pick", null, 204);
+        }
+
+        [Fact]
+        public async Task Dropped_files_are_staged_by_the_host_and_the_page_gets_no_path()
+        {
+            string root = _store.LoadConfig().OfficeDropzoneUncRoot;
+            StageDropzoneFilesResponse staged = (await _bridge.DropAsync(new[] { root + @"\2026\a.tif", @"C:\Users\qa\private.tif" }))!;
+            Assert.Equal(new[] { "2026/a.tif" }, staged.Added);
+            Assert.Equal("private.tif", Assert.Single(staged.Rejected).RelPath);
+            await WaitForPushAsync("local.refresh", scope: "dropzone");
+            Assert.All(_pushed, p => Assert.DoesNotContain(".tif", p.Data.GetRawText()));
+
+            _http.Clear();
+            SignIn("operator");
+            Assert.Null(await _bridge.DropAsync(new[] { root + @"\2026\b.tif" }));
+            _api.SetBearerToken(null);
+            Assert.Null(await _bridge.DropAsync(new[] { root + @"\2026\b.tif" }));
+            Assert.Empty(_http.All());
         }
 
         // ---- images --------------------------------------------------------------------------------------------------
@@ -558,7 +706,7 @@ namespace PrintWork.Core.Tests
             long[] selected = list.GetProperty("rows").EnumerateArray().Take(3).Select(Id).ToArray();
             JsonElement saved = await SendAsync("POST", "exports/xlsx", Export(list, "selection", selected), 200);
             Assert.True(saved.GetProperty("saved").GetBoolean());
-            Assert.Equal(target, saved.GetProperty("path").GetString());
+            Assert.Equal(new[] { "saved" }, Names(saved));
             Assert.Equal((byte)'P', File.ReadAllBytes(target)[0]);
             Assert.Empty(Directory.GetFiles(_tmp.Path, "*.tmp.*"));
         }
@@ -622,6 +770,26 @@ namespace PrintWork.Core.Tests
         }
 
         [Fact]
+        public async Task A_file_that_appears_after_the_dialog_is_not_overwritten()
+        {
+            JsonElement list = await SendAsync("GET", "orders", null, 200);
+            string target = Path.Combine(_tmp.Path, "new.xlsx");
+            _native.PickSavePath = _ =>
+            {
+                // The next server read is the last look before the file appears.
+                _http.Gate = r =>
+                {
+                    File.WriteAllText(target, "someone else");
+                    return Task.CompletedTask;
+                };
+                return Task.FromResult<string?>(target);
+            };
+            Assert.Equal("export_write_failed", (await SendAsync("POST", "exports/xlsx", Export(list), 500)).GetProperty("error_code").GetString());
+            Assert.Equal("someone else", File.ReadAllText(target));
+            Assert.Empty(Directory.GetFiles(_tmp.Path, "*.tmp.*"));
+        }
+
+        [Fact]
         public async Task Second_dialog_and_locked_target_have_their_own_codes()
         {
             JsonElement list = await SendAsync("GET", "orders", null, 200);
@@ -653,6 +821,43 @@ namespace PrintWork.Core.Tests
             Assert.False(_pushed[1].Data.TryGetProperty("order_id", out _));
             JsonElement again = await SendAsync("GET", "orders", null, 200);
             Assert.Equal(_pushed[0].Data.GetProperty("generation").GetInt64(), again.GetProperty("generation").GetInt64());
+        }
+
+        [Fact]
+        public async Task A_batch_event_reads_each_order_once_for_both_tables_and_shows_rows_as_they_arrive()
+        {
+            await SendAsync("GET", "order-statistics?from=2026-01-01&through=2026-12-31", null, 200);
+            List<long> ids = (await SendAsync("GET", "orders", null, 200)).GetProperty("rows").EnumerateArray().Take(50).Select(Id).ToList();
+            _http.Clear();
+            int open = 0;
+            int most = 0;
+            var last = new TaskCompletionSource<bool>();
+            _http.Gate = async r =>
+            {
+                most = Math.Max(most, Interlocked.Increment(ref open));
+                await (r.RequestUri.AbsolutePath == "/api/orders/" + ids[0] ? last.Task : Task.Delay(5));
+                Interlocked.Decrement(ref open);
+            };
+            Task handled = _bridge.HandleServerEventAsync(new ServerEventMessage { Type = "orders_changed", OrderIds = ids });
+            for (int i = 0; i < 500 && RefreshCount() < 2; i++)
+            {
+                await Task.Delay(10);
+            }
+            // One order is still being read, yet the other 49 are already on screen, in a few steps instead of 49.
+            Assert.False(handled.IsCompleted);
+            Assert.InRange(RefreshCount(), 2, 5);
+            last.SetResult(true);
+            await handled;
+            Assert.Equal(ids.Select(id => "GET /api/orders/" + id).OrderBy(l => l), _http.All().OrderBy(l => l));
+            Assert.InRange(most, 2, OfficeBridge.MaxConcurrentReads);
+
+            int RefreshCount()
+            {
+                lock (_pushed)
+                {
+                    return _pushed.Count(p => p.Name == "local.refresh" && p.Data.GetProperty("scope").GetString() == "orders");
+                }
+            }
         }
 
         [Fact]
@@ -773,6 +978,66 @@ namespace PrintWork.Core.Tests
             Assert.Equal(2000, list.GetProperty("rows").GetArrayLength());
             Assert.Equal(5, list.GetProperty("rows").EnumerateArray().Select(r => r.GetProperty("status").GetString()).Distinct().Count());
             Assert.Contains("\"role\":\"manager\"", (await RunAsync("mgr-1"))[0]);
+        }
+
+        [Fact]
+        public async Task Qa_actor_signs_in_on_the_embedded_fixture_the_filter_suite_uses()
+        {
+            var backend = new QaMockBackend("1.0.0", null, _store, "coord-1");
+            var controller = new NativeBridgeController(backend, (_, _) => true);
+            async Task<JsonElement> Get(string path)
+            {
+                LocalResponse response = await controller.HandleAsync(Request("GET", path, null), CancellationToken.None);
+                Assert.Equal(200, response.Status);
+                return JsonDocument.Parse(response.Body).RootElement.Clone();
+            }
+            byte[] file = File.ReadAllBytes(FixturePath());
+            using var sha = System.Security.Cryptography.SHA256.Create();
+            Assert.Equal(BitConverter.ToString(sha.ComputeHash(file)).Replace("-", "").ToLowerInvariant(), (await Get("qa/fixture")).GetProperty("sha256").GetString());
+            Assert.Equal("ha.lt", (await Get("auth/me")).GetProperty("user").GetProperty("username").GetString());
+
+            // The projected rows give the stored results of the filter cases, not values computed here.
+            List<JsonElement> rows = (await Get("orders")).GetProperty("rows").EnumerateArray().ToList();
+            JsonElement cases = JsonDocument.Parse(file).RootElement.GetProperty("cases");
+            foreach (string status in new[] { "draft", "sync", "ready", "done", "cancelled" })
+            {
+                JsonElement expected = cases.EnumerateArray().Single(c => c.GetProperty("id").GetString() == "status-" + status).GetProperty("expected_ids");
+                Assert.Equal(expected.EnumerateArray().Select(i => i.GetInt64()), rows.Where(r => r.GetProperty("status").GetString() == status).Select(Id));
+            }
+            Assert.Equal(16, rows.Count);
+
+            // Only the QA backend answers the fixture route.
+            await SendAsync("GET", "qa/fixture", null, 404);
+        }
+
+        [Theory]
+        [InlineData(null, null, "missing")]
+        [InlineData("\"schema_version\": 1", "\"schema_version\": 2", "schema_version")]
+        [InlineData("\"todayIso\": \"2026-12-16\"", "\"todayIso\": \"2026-12-17\"", "todayIso")]
+        [InlineData("\"role\": \"operator\"", "\"role\": \"guest\"", "actors")]
+        [InlineData("\"orders\": [", "\"orders\": [{", "json")]
+        public void A_missing_or_broken_fixture_stops_with_a_named_reason(string? from, string? to, string reason)
+        {
+            Stream? stream = null;
+            if (from is not null)
+            {
+                string text = File.ReadAllText(FixturePath());
+                Assert.Contains(from, text);
+                stream = new MemoryStream(Encoding.UTF8.GetBytes(text.Replace(from, to)));
+            }
+            string message = Assert.Throws<InvalidDataException>(() => QaOrdersFixture.Load(stream)).Message;
+            Assert.StartsWith("QA fixture is ", message);
+            Assert.True(reason == "json" || message.Contains(reason), message);
+        }
+
+        private static string FixturePath()
+        {
+            string dir = AppDomain.CurrentDomain.BaseDirectory;
+            while (!File.Exists(Path.Combine(dir, "client", "tests", "fixtures", "gh-filter-orders-fixture.json")))
+            {
+                dir = Path.GetDirectoryName(dir)!;
+            }
+            return Path.Combine(dir, "client", "tests", "fixtures", "gh-filter-orders-fixture.json");
         }
 
         [Fact]

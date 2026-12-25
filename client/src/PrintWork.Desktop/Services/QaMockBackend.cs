@@ -14,9 +14,10 @@ namespace PrintWork.Desktop.Services
     /// <summary>
     /// Synthetic backend for --qa --mock only: no network, no NAS, no saved session. Lat 1 covers the login and
     /// settings flows (first-run LAN certificate and deployment confirmation on 10.0.0.10, remote route ready,
-    /// workshop route hidden). Office routes run the real bridge on QaOfficeServer (OfficeQaDataset, 2,000 orders).
+    /// workshop route hidden). Office routes run the real bridge on QaOfficeServer with the orders of QaOrdersFixture;
+    /// --qa-actor=&lt;actors[].id&gt; starts signed in as that actor, without it the run starts at the login page.
     /// --qa-scenario: update-required (426 gate), update-optional (soft notice), cert-mismatch (changed LAN pin),
-    /// office-2000 (starts signed in as an Office actor, --qa-actor=mgr-1 or coord-1).
+    /// office-2000 (2,000 orders of OfficeQaDataset, starts signed in, coord-1 unless --qa-actor names another Office actor).
     /// </summary>
     internal sealed class QaMockBackend : IBridgeBackend
     {
@@ -24,10 +25,6 @@ namespace PrintWork.Desktop.Services
         private const string MockFingerprint = "5d41402abc4b2a76b9719d911017c592ae2c4f3d1b7e9a8c6f0e2d4b6a8c0e1f";
         private const string MockPinnedFingerprint = "9b74c9897bac770ffc029102a200c5de3a1f6e8d2c4b7a90e1f3d5c7b9a2e4f6";
         public static readonly string[] Scenarios = { "update-required", "update-optional", "cert-mismatch", "office-2000" };
-
-        /// <summary>Same IDs and usernames as the actors of gh-filter-orders-fixture.json.</summary>
-        public static readonly IReadOnlyDictionary<string, (string Username, string Role)> OfficeActors =
-            new Dictionary<string, (string, string)>(StringComparer.Ordinal) { ["coord-1"] = ("ha.lt", "coordinator"), ["mgr-1"] = ("minh.pm", "manager") };
 
         private readonly object _lock = new();
         private readonly string _version;
@@ -38,7 +35,7 @@ namespace PrintWork.Desktop.Services
         private bool _certConfirmed;
         private bool _deploymentConfirmed;
         private AuthResult? _session;
-        private readonly QaOfficeServer _server = new();
+        private readonly QaOfficeServer _server;
         private readonly ApiClient? _api;
         private readonly ThumbnailFetchScheduler? _thumbs;
         private long _sessionId;
@@ -72,8 +69,13 @@ namespace PrintWork.Desktop.Services
             };
             if (store is null)
             {
+                _server = new QaOfficeServer();
                 return;
             }
+            QaOrdersFixture fixture = QaOrdersFixture.LoadEmbedded();
+            FixtureSha256 = fixture.Sha256;
+            bool large = scenario == "office-2000";
+            _server = new QaOfficeServer(large ? null : fixture.CreateDataset);
             _api = new ApiClient(store, version, _server);
             _thumbs = new ThumbnailFetchScheduler(new ApiClientThumbnailTransport(_api), new ThumbnailByteCacheService(store));
             Office = new OfficeBridge(_api, store, CurrentActor, new AlertCatchUpService(_api), new OfficeDuplicateBatchService(_api, store),
@@ -89,12 +91,15 @@ namespace PrintWork.Desktop.Services
                         new[] { "picked-01.tif", "picked-02.pdf", "notes.txt" }.Select(name => root + "\\QA\\" + name).ToArray()),
                     Open = (_, _, _) => Task.FromResult(SmbOpenResult.Opened),
                 });
-            if (scenario == "office-2000")
+            if ((actorId ?? (large ? "coord-1" : null)) is string id)
             {
-                (string username, string role) = OfficeActors[actorId ?? "coord-1"];
-                SignIn(username, "QA " + role, role);
+                QaOrdersFixture.Actor actor = fixture.Actors[id];
+                SignIn(actor.Username, actor.DisplayName, actor.Role);
             }
         }
+
+        /// <summary>Hash of the embedded fixture, so a browser suite can prove it checks the same data it reads from the repo.</summary>
+        public string? FixtureSha256 { get; }
 
         public OfficeBridge? Office { get; }
 

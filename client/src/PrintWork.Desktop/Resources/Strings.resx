@@ -1148,4 +1148,7 @@
   <data name="Err_smb_unreachable" xml:space="preserve"><value>Chưa mở được thư mục mạng. Kiểm tra kết nối tới NAS rồi thử lại.</value></data>
   <data name="Err_export_write_failed" xml:space="preserve"><value>Chưa lưu được tệp Excel. Đóng tệp nếu đang mở hoặc chọn nơi lưu khác.</value></data>
   <data name="Err_dialog_open" xml:space="preserve"><value>Hộp thoại chọn tệp đang mở. Hãy hoàn tất hộp thoại đó trước.</value></data>
+  <data name="Err_duplicate_pending_unreadable" xml:space="preserve"><value>Không đọc được danh sách nhân bản đang chờ trên máy này nên chưa gửi gì. Hãy kiểm tra danh sách lệnh và báo quản trị.</value></data>
+  <data name="Err_duplicate_in_progress" xml:space="preserve"><value>Lệnh đang có lượt nhân bản chưa xong hoặc chưa rõ kết quả nên chưa gửi thêm.</value></data>
+  <data name="Batch_DuplicateRepeatConfirm" xml:space="preserve"><value>{0} lệnh đang có lượt nhân bản chưa xong hoặc chưa rõ kết quả. Nhân bản lần nữa có thể tạo lệnh trùng. Vẫn nhân bản?</value></data>
 </root>
