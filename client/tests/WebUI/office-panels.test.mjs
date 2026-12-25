@@ -1,0 +1,314 @@
+// Office inspector, calendar and tray against the QA harness with real CDP input (spec items 12-13).
+import { test, before, after } from "node:test";
+import assert from "node:assert/strict";
+import { launchChrome, typeText, press, clickSelector } from "./cdp-client.mjs";
+import { startHarness } from "./harness/start.mjs";
+
+let harness;
+let chrome;
+let page;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const q = (sel) => "document.querySelector(" + JSON.stringify(sel) + ")";
+
+before(async () => {
+  harness = await startHarness();
+  chrome = await launchChrome(1440, 900);
+  page = await chrome.newPage();
+});
+after(async () => {
+  if (chrome) await chrome.close();
+  if (harness) harness.stop();
+});
+
+async function waitFor(expr, label) {
+  for (let i = 0; i < 240; i++) {
+    const v = await page.eval(expr);
+    if (v) return v;
+    await sleep(25);
+  }
+  throw new Error("Timed out: " + label);
+}
+const control = (body) => fetch(harness.base + "/qa/control", { method: "POST", body: JSON.stringify(body) }).then((r) => r.json());
+const writes = async () => (await control({})).writes;
+async function boot(actor, theme) {
+  await page.navigate(harness.base + "/office/office2000-" + (actor || "coord-1") + "/?theme=" + (theme || "light"));
+  await waitFor("document.documentElement.dataset.pwBooted === '1' && document.querySelectorAll('#ordersTbody tr[data-row-idx]').length > 4", "boot");
+}
+const headText = () => page.eval(q("#rpHeaderTitle") + ".textContent");
+const rowSel = (idx) => '#ordersTbody tr[data-row-idx="' + idx + '"] td[data-col-key="customer"]';
+// Opens the first visible row with this status badge; returns {id, code}.
+async function openRow(badge) {
+  const r = await page.eval("(() => { const tr = Array.from(document.querySelectorAll('#ordersTbody tr[data-row-idx]')).find((n) => n.querySelector('.badge-" + badge + "')); return { idx: tr.dataset.rowIdx, id: Number(tr.dataset.id), code: tr.querySelector('[data-col-key=\"code\"]').textContent.trim() }; })()");
+  await clickSelector(page, rowSel(r.idx));
+  await waitFor(q("#rpHeaderTitle") + ".textContent.includes(" + JSON.stringify(r.code) + ") && Boolean(" + q("#rpTabPanel") + ")", "detail " + r.code);
+  return r;
+}
+async function setInput(id, text) {
+  await clickSelector(page, "#" + id);
+  await page.eval(q("#" + id) + ".select()");
+  await typeText(page, text);
+}
+const saveDisabled = () => page.eval(q("#rpSaveBtn") + ".disabled");
+const dialogOpen = () => waitFor("!" + q("#pwConfirmModal") + ".classList.contains('hidden')", "dialog");
+async function saveWithReason() {
+  await clickSelector(page, "#rpSaveBtn");
+  await dialogOpen();
+  await clickSelector(page, "#pwConfirmCard .confirm-btns .btn-primary");
+}
+const saved = () => waitFor("/^\u0110\u00e3 l\u01b0u /.test(" + q("#toastMsg") + ".textContent) && " + q("#rpSaveBtn") + ".disabled", "saved");
+
+test("Save sends only the changed fields with revision and reason", async () => {
+  await boot();
+  const { id } = await openRow("ready");
+  assert.equal(await saveDisabled(), true);
+  await setInput("rpCustInput", "Khach moi");
+  await setInput("rpQtyInput", "0");
+  assert.equal(await page.eval(q("#rpSizeErr") + ".classList.contains('hidden')"), false);
+  await clickSelector(page, "#rpSaveBtn");
+  assert.equal((await writes()).length, 0);
+  await setInput("rpQtyInput", "7");
+  await saveWithReason();
+  await saved();
+  assert.equal(await page.eval(q("#rpCustInput") + ".value"), "Khach moi");
+  const w = await writes();
+  assert.equal(w.length, 1);
+  assert.equal(w[0].method + " " + w[0].path, "PATCH /local/api/orders/" + id);
+  assert.deepEqual(Object.keys(w[0].body).sort(), ["customer_name", "expected_revision", "quantity", "reason_code", "reason_text"]);
+  assert.equal(w[0].body.quantity, 7);
+  await waitFor("Array.from(document.querySelectorAll('#ordersTbody tr[data-id=\"" + id + "\"] td')).some((n) => n.textContent === 'Khach moi')", "table row refreshed");
+});
+
+test("A published order changes its printer on its own route, the rest follows on the new revision", async () => {
+  await boot("mgr-1");
+  await openRow("ready");
+  await setInput("rpNoteInput", "ghi chu");
+  await clickSelector(page, "#rpPrinterBtn");
+  await waitFor("document.querySelectorAll('#sharedPopover .pop-item').length === 4", "printer list");
+  await page.eval("Array.from(document.querySelectorAll('#sharedPopover .pop-item:not(.active)')).pop().click()");
+  assert.equal(await page.eval("document.activeElement.id"), "rpPrinterBtn");
+  await clickSelector(page, "#rpSaveBtn"); // a manager gives no reason
+  await saved();
+  const w = await writes();
+  assert.deepEqual(w.map((x) => x.method + " " + x.path.replace(/\d+/, "N")), ["POST /local/api/orders/N/change-printer", "PATCH /local/api/orders/N"]);
+  assert.equal(w[1].body.expected_revision, w[0].body.expected_revision + 1);
+  assert.deepEqual(Object.keys(w[1].body).sort(), ["expected_revision", "notes"]);
+});
+
+test("A late answer for A never replaces B", async () => {
+  await boot();
+  const rows = await page.eval("Array.from(document.querySelectorAll('#ordersTbody tr[data-row-idx]')).slice(0, 2).map((tr) => ({ id: tr.dataset.id, code: tr.querySelector('[data-col-key=\"code\"]').textContent.trim() }))");
+  await control({ faults: { [rows[0].id]: { delay_ms: 500 } } });
+  await clickSelector(page, rowSel(0));
+  await clickSelector(page, rowSel(1));
+  await waitFor("Boolean(" + q("#rpTabPanel") + ")", "B loaded");
+  await sleep(700);
+  assert.ok((await headText()).includes(rows[1].code));
+});
+
+test("A server change while editing is compared and never overwritten", async () => {
+  await boot();
+  const { id } = await openRow("sync");
+  await setInput("rpNoteInput", "sua cua toi");
+  await control({ order: { id, customer_name: "Khach tu may khac" }, event: "orders_changed", data: { order_ids: [id] } });
+  await waitFor("Boolean(" + q("#rpConflict") + ")", "comparison");
+  const shown = await page.eval(q("#rpConflict") + ".textContent");
+  assert.ok(shown.includes("sua cua toi") && shown.includes("Khach tu may khac"));
+  assert.equal(await saveDisabled(), true);
+  assert.equal(await page.eval("document.activeElement.id"), "rpConflict");
+  await clickSelector(page, "#rpKeepMine");
+  assert.deepEqual(await page.eval("[" + q("#rpCustInput") + ".value, " + q("#rpNoteInput") + ".value]"), ["Khach tu may khac", "sua cua toi"]);
+  await saveWithReason();
+  await saved();
+  const w = await writes();
+  assert.equal(w.length, 1);
+  assert.equal(w[0].body.notes, "sua cua toi");
+  assert.equal("customer_name" in w[0].body, false);
+});
+
+test("A 409 on save shows the comparison; taking the server version drops the edit", async () => {
+  await boot("mgr-1");
+  const { id } = await openRow("ready");
+  await setInput("rpNoteInput", "ban cu");
+  await control({ order: { id, note: "ban may chu" } });
+  await clickSelector(page, "#rpSaveBtn");
+  await waitFor("Boolean(" + q("#rpConflict") + ")", "comparison");
+  await clickSelector(page, "#rpUseServer");
+  assert.equal(await page.eval(q("#rpNoteInput") + ".value"), "ban may chu");
+  assert.equal(await saveDisabled(), true);
+});
+
+test("Complete answers 200 with a conflict inside and is not reported as done", async () => {
+  await boot("mgr-1");
+  const { id } = await openRow("ready");
+  await control({ order: { id, note: "vua doi" } });
+  await clickSelector(page, "#rpFooter .btn-success-ghost");
+  await dialogOpen();
+  await clickSelector(page, "#pwConfirmCard .confirm-btns .btn-primary");
+  await waitFor(q("#rpNoteInput") + ".value === 'vua doi'", "reloaded");
+  assert.equal(await page.eval("Boolean(" + q("#rpHeaderTitle .badge-ready") + ")"), true);
+  await clickSelector(page, "#rpFooter .btn-success-ghost");
+  await dialogOpen();
+  await clickSelector(page, "#pwConfirmCard .confirm-btns .btn-primary");
+  await waitFor("Boolean(" + q("#rpHeaderTitle .badge-done") + ")", "completed");
+});
+
+test("The end of a NAS copy is not a conflict and keeps the caret", async () => {
+  await boot();
+  const { id } = await openRow("sync");
+  await setInput("rpNoteInput", "dang go");
+  await control({ order: { id, ds918_status: "ready" }, event: "orders_changed", data: { order_ids: [id] } });
+  await waitFor("Boolean(" + q("#rpHeaderTitle .badge-ready") + ")", "ready badge");
+  assert.equal(await page.eval("Boolean(" + q("#rpConflict") + ")"), false);
+  assert.deepEqual(await page.eval("[" + q("#rpNoteInput") + ".value, document.activeElement.id, document.activeElement.selectionStart]"), ["dang go", "rpNoteInput", 7]);
+});
+
+test("Leaving an edited order asks first", async () => {
+  await boot();
+  const a = await openRow("ready");
+  await setInput("rpNoteInput", "chua luu");
+  await openOther(a.id);
+  await dialogOpen();
+  await press(page, "Escape");
+  assert.ok((await headText()).includes(a.code));
+  assert.equal(await page.eval(q("#rpNoteInput") + ".value"), "chua luu");
+});
+async function openOther(id) {
+  await clickSelector(page, rowSel(await page.eval("Array.from(document.querySelectorAll('#ordersTbody tr[data-row-idx]')).find((tr) => Number(tr.dataset.id) !== " + id + ").dataset.rowIdx")));
+}
+
+test("Details are cleared on delete, 403, 404 and revoke", async () => {
+  const empty = "!" + q("#rpTabPanel") + " && Boolean(" + q("#rpContent .pw-empty-state") + ")";
+  await boot();
+  let o = await openRow("ready");
+  await control({ event: "order_deleted", data: { order_id: o.id } });
+  await waitFor(empty, "deleted");
+  for (const [status, error_code] of [[403, "forbidden_role"], [404, "order_not_found"]]) {
+    await boot();
+    o = await openRow("ready");
+    await setInput("rpNoteInput", "chua luu");
+    await control({ faults: { [o.id]: { status, error_code } }, event: "orders_changed", data: { order_ids: [o.id] } });
+    await waitFor(empty, String(status));
+  }
+  await boot();
+  await openRow("ready");
+  const path = await page.eval("location.pathname");
+  await control({ event: "session_revoked" });
+  await waitFor("document.readyState === 'complete' && !" + q("#rightPanel"), "sign-in page");
+  assert.equal(await page.eval("location.pathname"), path);
+});
+
+test("Read-only fields follow the role and the status", async () => {
+  const controls = () => page.eval("Array.from(document.querySelectorAll('#rpContent input:not([readonly]), #rpContent textarea, #rpContent .prop-val-btn, #rpContent .pp-chip:not(.ro), #rpReplaceFileBtn')).map((n) => n.id)");
+  const zone = () => page.eval(q("#rpTabPanel") + ".textContent.includes('Ngu\u1ed3n thao t\u00e1c')");
+  await boot("op-1");
+  await openRow("ready");
+  assert.deepEqual(await controls(), []);
+  assert.equal(await page.eval("Boolean(" + q("#rpSaveBtn") + ")"), false);
+  assert.ok((await page.eval(q("#rpPathInput") + ".value")).startsWith("\\\\192.168.1.10\\SanXuat\\"));
+  await boot("coord-1");
+  await openRow("draft");
+  assert.ok((await controls()).includes("rpPathInput"));
+  await openRow("cancelled");
+  assert.deepEqual(await controls(), []);
+  await openRow("done");
+  assert.deepEqual(await controls(), ["rpDoneAtBtn"]);
+  await openRow("ready");
+  assert.equal(await zone(), false);
+  const path = await page.eval("[" + q("#rpPathInput") + ".value, " + q("#rpPathInput") + ".readOnly]");
+  assert.match(path[0], /^\\\\10\.0\.0\.10\\SanXuat\\2026-12-\d\d\\PW-2026-\d{6}_v\d\.tif$/);
+  assert.equal(path[1], true);
+  await boot("mgr-1");
+  await openRow("ready");
+  assert.equal(await zone(), true);
+});
+
+test("The delivery date is set by keyboard and sent as UTC+7 seconds", async () => {
+  const inPopover = () => waitFor(q("#sharedPopover") + ".contains(document.activeElement)", "focus in the popover");
+  await boot("mgr-1");
+  await openRow("ready");
+  await page.eval(q("#rpDueBtn") + ".focus()");
+  await press(page, "Enter");
+  await inPopover();
+  await press(page, "Escape");
+  assert.equal(await page.eval("document.activeElement.id"), "rpDueBtn");
+  await press(page, "Enter");
+  await inPopover();
+  await page.eval("(() => { const s = document.querySelectorAll('.pw-moment-sel'); s[0].value = '12'; s[1].value = '0'; s[2].value = '0'; " + q(".pw-moment-ok") + ".focus(); })()");
+  await press(page, "Enter");
+  const shown = await page.eval(q("#rpDueBtn") + ".textContent");
+  assert.match(shown, /12:00 AM$/);
+  await clickSelector(page, "#rpSaveBtn");
+  await saved();
+  const [d, m, y] = shown.slice(0, 10).split("/");
+  assert.equal((await writes())[0].body.expected_delivery_at, Date.parse(y + "-" + m + "-" + d + "T00:00:00+07:00") / 1000);
+});
+
+test("Calendar keeps the selected order and places orders on their UTC+7 day", async () => {
+  await boot();
+  const { id, code } = await openRow("ready");
+  const at = (iso) => Date.parse(iso) / 1000;
+  const other = await page.eval("Array.from(document.querySelectorAll('#ordersTbody tr[data-row-idx]')).slice(0, 8).map((tr) => Number(tr.dataset.id)).filter((x) => x !== " + id + ").slice(0, 3)");
+  await control({ order: { id, expected_delivery_at: at("2027-03-10T00:00:00+07:00") } });
+  await control({ order: { id: other[0], expected_delivery_at: at("2027-03-10T23:59:59+07:00") } });
+  await control({ order: { id: other[1], expected_delivery_at: at("2027-03-11T00:00:00+07:00") } });
+  await control({ order: { id: other[2], expected_delivery_at: null } });
+  await clickSelector(page, '[data-tab="calendar"]');
+  assert.ok((await headText()).includes(code));
+  await waitFor("document.querySelectorAll('#calAgendaTbody tr[data-oid]').length > 0", "calendar loaded");
+  for (let i = 0; i < 3; i++) await clickSelector(page, "#calNextBtn");
+  const idsOn = async (iso) => {
+    await clickSelector(page, '#calDaysGrid [data-iso="' + iso + '"]');
+    return page.eval("Array.from(document.querySelectorAll('#calAgendaTbody tr[data-oid]')).map((n) => Number(n.dataset.oid))");
+  };
+  assert.deepEqual(await idsOn("2027-03-10"), [id, other[0]]);
+  assert.equal(await page.eval(q("#calAgendaTbody tr.selected") + ".dataset.oid"), String(id));
+  assert.deepEqual(await idsOn("2027-03-09"), []);
+  assert.ok((await headText()).includes(code));
+  assert.deepEqual(await idsOn("2027-03-11"), [other[1]]);
+  await waitFor("Boolean(" + q("#calAgendaTbody tr.selected") + ")", "first order of the day selected");
+  // Arrow keys move over the month edge.
+  await clickSelector(page, '#calDaysGrid [data-iso="2027-03-31"]');
+  await press(page, "ArrowDown");
+  assert.equal(await page.eval("document.activeElement.dataset.iso"), "2027-04-07");
+  // No delivery date: on no day, and still open in the inspector when it was selected in the table.
+  await clickSelector(page, '[data-tab="orders"]');
+  await clickSelector(page, rowSel(await page.eval("Array.from(document.querySelectorAll('#ordersTbody tr[data-row-idx]')).find((tr) => Number(tr.dataset.id) === " + other[2] + ").dataset.rowIdx")));
+  await waitFor(q("#rpTabPanel") + " && /Ch\u01b0a \u0111\u1eb7t/.test(" + q("#rpTabPanel") + ".textContent)", "no date");
+  await clickSelector(page, '[data-tab="calendar"]');
+  assert.equal(await page.eval("Boolean(" + q("#rpTabPanel") + ")"), true);
+  assert.equal(await page.eval("document.querySelectorAll('#view-calendar .selected[data-oid]').length"), 0);
+});
+
+test("The tray opens at the mockup height with its first ready file selected and drafts from it", async () => {
+  await boot();
+  await clickSelector(page, "#toggleDropzoneBtn");
+  assert.equal(await page.eval(q("#ordersBottomDock") + ".offsetHeight"), 164);
+  const sel = () => page.eval("Array.from(document.querySelectorAll('#dzList .dz-item')).map((n) => n.getAttribute('aria-selected')).join()");
+  assert.equal(await sel(), "true,false,false");
+  await page.eval(q("#dzList") + ".focus()");
+  await press(page, "ArrowDown");
+  assert.equal(await sel(), "false,true,false");
+  await press(page, "Escape");
+  assert.equal(await sel(), "false,false,false");
+  await press(page, "ArrowDown");
+  await clickSelector(page, "#newOrderBtn");
+  await waitFor(q("#dzList") + ".textContent.includes('\u0110\u00e3 g\u1eafn nh\u00e1p')", "file attached");
+  const w = await writes();
+  assert.deepEqual(w[0].body, { dropzone_rel_paths: ["2026-11/OldFile_Poster_Cu.tif"], common: {} });
+  await waitFor("Array.from(document.querySelectorAll('#ordersTbody tr[data-row-idx]')).some((tr) => tr.dataset.id === '2001')", "draft in the table");
+});
+
+test("Every control in the panels has a name", async () => {
+  const unnamed = () => page.eval("Array.from(document.querySelectorAll('#rightPanel *, #view-calendar *, #dropzoneDrawer *')).filter((n) => /^(BUTTON|INPUT|TEXTAREA|SELECT)$/.test(n.tagName) && n.offsetParent && !n.closest('[aria-hidden]') && !n.textContent.trim() && !n.getAttribute('aria-label') && !(n.labels && n.labels.length)).map((n) => n.id || n.className)");
+  await boot("mgr-1");
+  await openRow("ready");
+  await clickSelector(page, "#toggleDropzoneBtn");
+  assert.deepEqual(await unnamed(), []);
+  await clickSelector(page, '[data-tab="calendar"]');
+  assert.deepEqual(await unnamed(), []);
+  await clickSelector(page, '[data-cal-mode="week"]');
+  await waitFor("Boolean(" + q("#calWeekView .week-item") + ")", "week cards");
+  await page.eval(q("#calWeekView .week-item") + ".focus()");
+  await press(page, "Enter");
+  await waitFor("document.activeElement.classList.contains('week-item') && document.activeElement.getAttribute('aria-pressed') === 'true'", "card opened by keyboard");
+});
