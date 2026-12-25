@@ -7,12 +7,23 @@ import { icon } from "../../assets/lucide-icons.js";
 export const API = {
   me: "/local/api/auth/me", // GET -> {status, user: {username, display_name, role}, deployment_id}
   settings: "/local/api/settings", // GET / PUT {theme_mode, ...}
+  // GET -> {display_dim_unit, display_area_unit, tables: {orders: {columns: [{key, width, visible, frozen}]}}, ...};
+  // PUT {table_id?, patch} -> the full layout. patch is {columns} with table_id "orders", or {display_dim_unit, display_area_unit}.
+  uiLayout: "/local/api/ui-layout",
   orderStatistics: "/local/api/order-statistics", // GET ?from=YYYY-MM-DD&through=YYYY-MM-DD -> WebOrderListResponse {load_id, generation, complete, truncated, unsynced, rows}
   orders: "/local/api/orders", // GET (scope All, 3 merged status streams) -> WebOrderListResponse {load_id, generation, complete, truncated, unsynced, rows}
-  order: (id) => "/local/api/orders/" + encodeURIComponent(id), // GET -> {file_generation, order, post_process_ids, file_versions, events, nas_status}
-  orderAction: (id, action) => "/local/api/orders/" + encodeURIComponent(id) + "/" + action, // POST publish|complete|reopen|cancel|soft-delete|seen {reason_code?, reason_text?, expected_revision}
+  // GET -> {file_generation, order, post_process_ids, file_versions, events, nas_status}
+  // PATCH {expected_revision, customer_name?, performer_username?, performer_display_name?, received_date?, expected_delivery_at? (null clears),
+  //        printer_id? (draft only), material_id?, width_mm?, height_mm?, quantity?, post_process_ids?, notes?, reason_code?, reason_text?} -> same as GET
+  order: (id) => "/local/api/orders/" + encodeURIComponent(id),
+  orderAction: (id, action) => "/local/api/orders/" + encodeURIComponent(id) + "/" + action, // POST publish|complete|reopen|cancel|soft-delete|seen|change-printer {reason_code?, reason_text?, expected_revision, printer_id?}
   orderDelete: (id) => "/local/api/orders/" + encodeURIComponent(id), // DELETE ?expected_revision= (draft only)
-  batch: (action) => "/local/api/orders/batch/" + action, // POST publish|complete|cancel|soft-delete {items: [{id, expected_revision}], reason_code?, reason_text?} -> {results}
+  // POST {items: [{id, expected_revision}] (at most 50, duplicate: any number), reason_code?, reason_text?}
+  //   publish | reopen | cancel | soft-delete | delete-drafts | change-printer {printer_id} | patch-fields {performer_username, performer_display_name}
+  //     -> {succeeded: [{id}], failed: [{id, code, error_code}], unprocessed_ids?}
+  //   duplicate -> {succeeded: [{id, source_id}], failed, batches, auth_required, last_error_code}
+  //   complete -> {results: [{id, status: queued|completed|conflict|rejected, error_code, current_revision}]}
+  batch: (action) => "/local/api/orders/batch/" + action,
   batchDraft: "/local/api/orders/batch-draft", // POST {rel_paths} -> {results}
   catalogs: "/local/api/catalogs", // GET -> {printers, materials, post_processes, printer_materials}
   dropzoneFiles: "/local/api/dropzone/files", // GET -> {items}
@@ -48,6 +59,7 @@ export async function call(method, path, body) {
   if (body !== undefined) {
     headers["Content-Type"] = "application/json";
     init.body = JSON.stringify(body);
+    init.keepalive = method === "PUT"; // a layout save must outlive a window that closes right after the drag
   }
   try {
     const res = await fetch(path, init);
@@ -108,8 +120,19 @@ export const fmtShort = (iso) => (iso ? iso.slice(8, 10) + "/" + iso.slice(5, 7)
 export const fmtDateTime = (ms) => (ms === null || ms === undefined ? "" : fmtDate(isoFromMs(ms)) + " " + time12(ms));
 export const fmtShortTime = (ms) => (ms === null || ms === undefined ? "" : fmtShort(isoFromMs(ms)) + " " + time12(ms));
 export const normalizeSearch = (s) => String(s || "").normalize("NFD").replace(/\p{Mn}/gu, "").replace(/\u0111/g, "d").replace(/\u0110/g, "D").toLowerCase();
-export const fmtArea = (mm2) => ((Number(mm2) || 0) / 1000000).toFixed(2);
-export const fmtAreaUnit = (mm2) => fmtArea(mm2) + " m\u00b2";
+// Display units of the signed-in user (units popover). They change text only: sort, filter and export keep mm and mm2.
+export const units = { dim: "mm", area: "m2" };
+export const areaUnitText = () => (units.area === "cm2" ? "cm\u00b2" : "m\u00b2");
+export const fmtArea = (mm2) => (units.area === "cm2" ? ((Number(mm2) || 0) / 100).toFixed(1) : ((Number(mm2) || 0) / 1000000).toFixed(2));
+export const fmtAreaUnit = (mm2) => fmtArea(mm2) + " " + areaUnitText();
+const MM_PER = { mm: 1, cm: 10, m: 1000 };
+export const mmPerDim = () => MM_PER[units.dim];
+export const fmtDim = (mm) => String(Number((mm / MM_PER[units.dim]).toFixed(units.dim === "m" ? 3 : units.dim === "cm" ? 1 : 0)));
+// Core writes dims as "W x H unit" in the unit the order was entered in; null when it cannot be read.
+export function dimsMm(row) {
+  const m = /^\s*([\d.]+)\s*x\s*([\d.]+)\s*(mm|cm|m)?\s*$/.exec(row.dims || "");
+  return m ? [m[1], m[2]].map((v) => Math.round(Number(v) * MM_PER[m[3] || "mm"])) : null;
+}
 export function addDays(iso, n) {
   return new Date(Date.UTC(+iso.slice(0, 4), +iso.slice(5, 7) - 1, +iso.slice(8, 10) + n)).toISOString().slice(0, 10);
 }
@@ -218,8 +241,8 @@ export function toFilterRow(r) {
     assignee: v(r.assignee),
     area_mm2: v(r.area_sort),
     quantity: v(r.qty),
-    // Core shows "W x H mm"; the engine's dims value is "LxW" without unit.
-    dims: r.dims ? String(r.dims).replace(/\s*(mm|cm|m)$/, "").replace(/\s*x\s*/g, "x") : null,
+    // The engine's dims value is "WxH" in mm without a unit.
+    dims: dimsMm(r) ? dimsMm(r).join("x") : v(r.dims),
     finishes: Array.isArray(r.finishes) ? r.finishes : [],
     received_date: v(r.received_sort),
     expected_delivery_at: v(r.due_sort),

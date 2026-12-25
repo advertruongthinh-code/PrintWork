@@ -1,21 +1,50 @@
-// Windowed GitHub-style table: colgroup + gh-fill-col, frozen columns, multi-sort, resize, row selection.
-// Renders only the rows around the viewport (spec section 7: <= 2,000 rows, P95 <= 16 ms per interaction).
-import { el, ico, clear, t } from "./store.js";
+// Windowed GitHub-style table (spec section 7): multi-sort, group-by, frozen columns, selection, marquee, keyboard grid, one edit row.
+// Rows on screen are patched in place: a cell is written only when its text or class changed (P95 <= 16 ms on 2,000 rows).
+import { el, t } from "./store.js";
+import { createHeader } from "./table-header.js";
 
-const ROW_H = 37; // .pw-table tbody tr height in printwork-office.css
+// Heights of .pw-table tr, .gh-group-row, .gh-group-gap and thead th in printwork-office.css.
+const ROW_H = 37;
+const GROUP_H = 42;
+const GAP_H = 12;
+const HEAD_H = 47;
 const OVERSCAN = 4;
-const COLLATOR = new Intl.Collator("vi"); // localeCompare(.., "vi") per comparison costs ~150 ms on 2,000 rows
+const COLLATOR = new Intl.Collator("vi");
+const GAP = {};
+class Group {
+  constructor(label) {
+    this.label = label;
+    this.rows = [];
+  }
+}
+const isRow = (item) => item !== GAP && !(item instanceof Group);
+const blank = (x) => x === null || x === undefined || x === "";
 
 export function createTable(o) {
-  // o: {wrap, table, thead, tbody, cols (array, mutated in place), rowId, cell(row, col, td), sortValue(row, key),
-  //     label(col), readOnlyCols (Set), onSelect(ids, anchorId), onOpen(row), onHeaderMenu(col, btn), onLayout(), emptyText}
+  // o: {wrap, table, thead, tbody, marquee, cols (array, mutated in place), rowId, cell(row, col) -> {t, c} or {k, c, make(td)},
+  //     sortValue(row, key), groupLabel(row, key), groupNode(group, key, collapsed) -> Node, label(col), readOnlyCols, filteredKeys(),
+  //     onSelect(ids, anchorId, live), onOpen(row, colKey), onHeaderMenu(col, btn), onColumnFilter(col, btn), onGroupMenu(group, btn),
+  //     onSort(), onLayout(), onBeforeChange(), onEditKey(e), emptyText, gridLabel}
   const sel = new Set();
   let anchor = null;
-  let rows = [];
-  let view = [];
+  const cursor = { id: null, col: null }; // id: row id, "head" or a Group
+  let source = [];
+  let matchAt = () => true;
+  let ranks = new Map(); // column key -> Float64Array of sort ranks for source; -1 = blank
+  let order = [];
   let sorts = [];
+  let groupKey = null;
+  const collapsed = new Set();
+  let groups = [];
+  let view = []; // every filtered row in display order, collapsed groups included
+  let items = []; // what the body shows: rows, Group headers, GAP
+  let tops = null; // item offsets when grouped; ungrouped rows sit at i * ROW_H
+  let cols = [];
+  let colsVer = 0; // changes when cells must be rebuilt (columns added, removed or re-ordered)
+  let edit = null; // {id, ent, late}
+  let size = { w: 0, h: 0 };
+  let scrollTop = 0;
   let raf = 0;
-  const visCols = () => o.cols.filter((c) => c.visible);
 
   function mark(name, fn) {
     performance.mark(name + ":start");
@@ -24,349 +53,729 @@ export function createTable(o) {
     performance.measure(name, name + ":start", name + ":end");
   }
 
-  function sortView() {
-    view = rows.slice();
-    if (!sorts.length) return;
-    const blank = (x) => x === null || x === undefined || x === "";
-    // Strings are collated once per distinct value, then compared as ranks (2,000 rows have few distinct values).
-    const keyed = sorts.map((s) => {
-      const raw = view.map((r) => o.sortValue(r, s.key));
-      if (!raw.some((x) => typeof x === "string" && x !== "")) return raw;
-      const uniq = Array.from(new Set(raw.filter((x) => !blank(x)).map(String))).sort(COLLATOR.compare);
-      const rank = new Map(uniq.map((v, i) => [v, i]));
-      return raw.map((x) => (blank(x) ? null : rank.get(String(x))));
-    });
-    const idx = view.map((_, i) => i);
-    idx.sort((a, b) => {
-      for (let k = 0; k < sorts.length; k++) {
-        const x = keyed[k][a];
-        const y = keyed[k][b];
-        if (x === y) continue;
-        if (blank(x)) return 1; // blanks last in both directions
-        if (blank(y)) return -1;
-        const c = x - y;
-        if (c !== 0) return sorts[k].dir === "asc" ? c : -c;
-      }
-      return o.rowId(view[a]) - o.rowId(view[b]);
-    });
-    view = idx.map((i) => view[i]);
-  }
-
-  function frozenOffsets(cols) {
-    let left = 0;
-    let last = null;
-    const map = new Map();
-    cols.forEach((c) => {
-      if (c.frozen) {
-        map.set(c.key, left);
-        left += c.width;
-        last = c.key;
-      }
-    });
-    return { map, last };
-  }
-
-  function syncWidths(cols) {
-    let cg = o.table.querySelector("colgroup");
-    if (!cg) {
-      cg = document.createElement("colgroup");
-      o.table.insertBefore(cg, o.table.firstChild);
+  // ---------- Data: sort ranks, order, groups ----------
+  // Strings are collated once per distinct value and load, then every sort compares numbers.
+  function rank(key) {
+    let r = ranks.get(key);
+    if (r) return r;
+    const raw = source.map((row) => o.sortValue(row, key));
+    let at = null;
+    if (raw.some((x) => typeof x === "string" && x !== "")) {
+      at = new Map(Array.from(new Set(raw.filter((x) => !blank(x)).map(String))).sort(COLLATOR.compare).map((v, i) => [v, i]));
     }
-    clear(cg);
+    r = Float64Array.from(raw, (x) => (blank(x) ? -1 : at ? at.get(String(x)) : Number(x)));
+    ranks.set(key, r);
+    return r;
+  }
+  function warmRanks() {
+    const mine = ranks;
+    const todo = o.cols.filter((c) => c.visible).map((c) => c.key);
+    const step = () => {
+      if (mine !== ranks || !todo.length) return;
+      rank(todo.shift());
+      requestIdleCallback(step);
+    };
+    requestIdleCallback(step);
+  }
+  function sortSource() {
+    order = source.map((_, i) => i);
+    if (!sorts.length) return;
+    const by = sorts.map((s) => rank(s.key));
+    const sign = sorts.map((s) => (s.dir === "asc" ? 1 : -1));
+    order.sort((a, b) => {
+      for (let k = 0; k < by.length; k++) {
+        const x = by[k][a];
+        const y = by[k][b];
+        if (x === y) continue;
+        if (x < 0) return 1; // blanks last in both directions
+        if (y < 0) return -1;
+        return (x - y) * sign[k];
+      }
+      return o.rowId(source[a]) - o.rowId(source[b]);
+    });
+  }
+  function layoutItems() {
+    view = [];
+    for (let i = 0; i < order.length; i++) if (matchAt(order[i])) view.push(source[order[i]]);
+    groups = [];
+    tops = null;
+    items = view;
+    if (groupKey && view.length) {
+      const byLabel = new Map();
+      view.forEach((row) => {
+        const label = o.groupLabel(row, groupKey);
+        let g = byLabel.get(label);
+        if (!g) {
+          g = new Group(label);
+          byLabel.set(label, g);
+          groups.push(g);
+        }
+        g.rows.push(row);
+      });
+      view = [];
+      items = [];
+      groups.forEach((g) => {
+        if (items.length) items.push(GAP);
+        items.push(g);
+        g.rows.forEach((row) => view.push(row));
+        if (!collapsed.has(g.label)) g.rows.forEach((row) => items.push(row));
+      });
+      tops = [0];
+      items.forEach((it, i) => tops.push(tops[i] + (it === GAP ? GAP_H : it instanceof Group ? GROUP_H : ROW_H)));
+    }
+    o.wrap.classList.toggle("is-grouped", groups.length > 0);
+    o.wrap.setAttribute("aria-rowcount", String(items.length + 1));
+  }
+  const top = (i) => (tops ? tops[i] : i * ROW_H);
+  function indexAt(y) {
+    if (!tops) return Math.max(0, Math.min(items.length - 1, Math.floor(y / ROW_H)));
+    let lo = 0;
+    let hi = items.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (tops[mid] <= y) lo = mid; else hi = mid - 1;
+    }
+    return lo;
+  }
+  const indexOfId = (id) => (id === null ? -1 : items.findIndex((it) => isRow(it) && o.rowId(it) === id));
+
+  // ---------- Columns ----------
+  const header = createHeader(o, {
+    info: () => cols,
+    sorts: () => sorts,
+    groupBy: () => groupKey,
+    cursorCol: () => (cursor.id === "head" ? cursor.col : null),
+    rows: () => live.filter((e) => e.row).map((e) => e.tr),
+    changed: (save) => {
+      renderAll();
+      if (save) o.onLayout();
+    }
+  });
+  const colgroup = el("colgroup");
+  const fillCol = el("col");
+  colgroup.appendChild(fillCol);
+  o.table.insertBefore(colgroup, o.table.firstChild);
+  const px = (node, prop, value) => { if (node.style[prop] !== value) node.style[prop] = value; };
+
+  function syncCols() {
+    const frozenFirst = o.cols.filter((c) => c.frozen).concat(o.cols.filter((c) => !c.frozen));
+    o.cols.splice(0, o.cols.length, ...frozenFirst);
+    const prev = cols.map((c) => c.key).join();
+    let left = 0;
+    cols = o.cols.filter((c) => c.visible).map((c, i, vis) => {
+      const picked = (x) => Boolean(x) && header.colSel.has(x.key);
+      const cls = [c.right ? "align-right" : "", c.frozen ? "col-frozen" : "", c.frozen && !(vis[i + 1] && vis[i + 1].frozen) ? "col-frozen-edge" : "",
+        picked(c) ? "col-selected" : "", picked(c) && !picked(vis[i - 1]) ? "col-sel-start" : "", picked(c) && !picked(vis[i + 1]) ? "col-sel-end" : ""];
+      const out = { key: c.key, frozen: Boolean(c.frozen), width: c.width, left, base: cls.filter(Boolean).join(" ") };
+      left += c.width;
+      return out;
+    });
+    if (cols.map((c) => c.key).join() !== prev) colsVer++;
+    o.wrap.setAttribute("aria-colcount", String(cols.length));
+    syncWidths();
+  }
+  function syncWidths() {
+    while (colgroup.childNodes.length - 1 < cols.length) colgroup.insertBefore(el("col"), fillCol);
+    while (colgroup.childNodes.length - 1 > cols.length) colgroup.firstChild.remove();
     let sum = 0;
-    cols.forEach((c) => {
-      const col = document.createElement("col");
-      col.style.setProperty("width", c.width + "px");
-      cg.appendChild(col);
+    cols.forEach((c, i) => {
+      px(colgroup.childNodes[i], "width", c.width + "px");
       sum += c.width;
     });
-    const fill = Math.max(0, o.wrap.clientWidth - sum);
-    const fc = document.createElement("col");
-    fc.style.setProperty("width", fill + "px");
-    cg.appendChild(fc);
-    o.table.style.setProperty("width", sum + fill + "px");
+    const fill = Math.max(0, size.w - sum);
+    px(fillCol, "width", fill + "px");
+    px(o.table, "width", sum + fill + "px");
   }
 
-  function renderHead() {
-    const cols = visCols();
-    syncWidths(cols);
-    const { map, last } = frozenOffsets(cols);
-    const tr = el("tr");
-    cols.forEach((c) => {
-      const si = sorts.findIndex((s) => s.key === c.key);
-      const th = el("th", [c.right ? "align-right" : "", si >= 0 ? "col-sorted" : "", c.frozen ? "col-frozen" : "", c.key === last ? "col-frozen-edge" : ""].join(" ").trim());
-      th.dataset.colKey = c.key;
-      th.style.setProperty("width", c.width + "px");
-      if (c.frozen) th.style.setProperty("left", map.get(c.key) + "px");
-      const inner = el("div", "th-inner");
-      const left = el("span", "th-head-left");
-      if (o.readOnlyCols && o.readOnlyCols.has(c.key)) {
-        const ro = el("span", "col-ro-ico");
-        ro.dataset.tip = t("Office_ReadOnlyColTip");
-        ro.setAttribute("aria-label", t("Office_ReadOnlyCol"));
-        ro.appendChild(ico("lock", 11.5, 2));
-        left.appendChild(ro);
-      }
-      left.appendChild(el("span", "th-label", o.label(c)));
-      const actions = el("span", "th-actions");
-      if (c.frozen) {
-        const pin = el("button", "gh-col-state-btn");
-        pin.type = "button";
-        pin.dataset.colUnfreeze = c.key;
-        pin.dataset.tip = t("Office_FrozenTip");
-        pin.appendChild(ico("pin", 12, 1.9));
-        actions.appendChild(pin);
-      }
-      if (si >= 0) {
-        const st = el("button", "gh-sort-toggle num");
-        st.type = "button";
-        st.dataset.sortFlip = c.key;
-        st.appendChild(ico(sorts[si].dir === "asc" ? "sort-asc" : "sort-desc", 13));
-        st.appendChild(el("span", null, String(si + 1)));
-        actions.appendChild(st);
-      }
-      const menu = el("button", "col-filter-btn" + (si >= 0 ? " active" : ""));
-      menu.type = "button";
-      menu.dataset.cfCol = c.key;
-      menu.dataset.popTrigger = "1";
-      menu.dataset.tip = t("Office_ColumnOptions");
-      menu.setAttribute("aria-label", t("Office_ColumnOptions"));
-      menu.appendChild(ico("ellipsis", 14));
-      actions.appendChild(menu);
-      inner.appendChild(left);
-      inner.appendChild(actions);
-      th.appendChild(inner);
-      const rz = el("span", "col-resizer");
-      rz.dataset.colResize = c.key;
-      th.appendChild(rz);
-      tr.appendChild(th);
-    });
-    tr.appendChild(el("th", "gh-fill-col"));
-    clear(o.thead).appendChild(tr);
-  }
-
-  function spacer(h, span) {
+  // ---------- Body window ----------
+  let live = []; // rendered items [{i, item, row, ver, tr, tds}], contiguous and in DOM order
+  let pinned = null; // {group, tr}: header of the group being scrolled when it left the window, kept so it can stay sticky
+  const spacer = () => {
     const tr = el("tr", "pw-vspacer");
+    tr.setAttribute("role", "presentation");
     const td = el("td");
-    td.colSpan = span;
-    td.style.setProperty("height", h + "px");
+    td.setAttribute("role", "presentation");
     tr.appendChild(td);
-    return tr;
-  }
+    o.tbody.appendChild(tr);
+    return { tr, td };
+  };
+  const above = spacer();
+  const below = spacer();
+  const empty = el("tr", "pw-empty-row");
+  empty.appendChild(el("td", "pw-empty-cell"));
 
-  function renderBody() {
-    mark("pw-table-render", () => {
-      const cols = visCols();
-      const span = cols.length + 1;
-      const frag = document.createDocumentFragment();
-      if (!view.length) {
-        const tr = el("tr");
-        const td = el("td", "pw-empty-cell", o.emptyText());
-        td.colSpan = span;
-        tr.appendChild(td);
-        frag.appendChild(tr);
-      } else {
-        const { map, last } = frozenOffsets(cols);
-        const first = Math.max(0, Math.floor(o.wrap.scrollTop / ROW_H) - OVERSCAN);
-        const count = Math.ceil(o.wrap.clientHeight / ROW_H) + OVERSCAN * 2;
-        const end = Math.min(view.length, first + count);
-        if (first > 0) frag.appendChild(spacer(first * ROW_H, span));
-        for (let i = first; i < end; i++) {
-          const r = view[i];
-          const id = o.rowId(r);
-          const tr = el("tr", sel.has(id) ? "selected" : "");
-          tr.dataset.rowIdx = String(i);
-          tr.dataset.id = String(id);
-          cols.forEach((c) => {
-            const td = el("td", [c.right ? "align-right" : "", c.frozen ? "col-frozen" : "", c.key === last ? "col-frozen-edge" : ""].join(" ").trim());
-            td.dataset.colKey = c.key;
-            if (c.frozen) td.style.setProperty("left", map.get(c.key) + "px");
-            o.cell(r, c, td);
-            tr.appendChild(td);
-          });
-          tr.appendChild(el("td", "gh-fill-spacer"));
-          frag.appendChild(tr);
-        }
-        if (end < view.length) frag.appendChild(spacer((view.length - end) * ROW_H, span));
+  function paint(ent, item, i) {
+    const id = o.rowId(item);
+    const tr = ent.tr;
+    const next = items[i + 1];
+    const isLast = next === undefined || !isRow(next);
+    const onCursor = cursor.id === id;
+    if (ent.i !== i) {
+      tr.setAttribute("data-row-idx", String(i));
+      tr.setAttribute("aria-rowindex", String(i + 2));
+    }
+    if (ent.id !== id) tr.setAttribute("data-id", String(id));
+    ent.i = i;
+    ent.id = id;
+    ent.item = item;
+    markSelected(ent);
+    cols.forEach((c, k) => {
+      const td = ent.tds[k];
+      const hot = onCursor && cursor.col === c.key;
+      const custom = edit && edit.ent === ent && td.pwEdit;
+      const d = custom ? { c: "" } : o.cell(item, c);
+      const cls = c.base + (d.c ? " " + d.c : "") + (isLast && header.colSel.has(c.key) ? " col-sel-bottom" : "") + (hot ? " cell-cursor" : "");
+      if (td.pwCls !== cls) td.className = td.pwCls = cls;
+      if (td.pwHot !== hot) {
+        td.pwHot = hot;
+        if (hot) td.id = "ordersCursorCell"; else td.removeAttribute("id");
       }
-      clear(o.tbody).appendChild(frag);
+      px(td, "left", c.frozen ? c.left + "px" : "");
+      if (custom) return;
+      const key = d.make ? d.k : "t" + d.t;
+      if (td.pwKey === key) return;
+      const plain = !d.make && td.pwKey !== undefined && td.pwKey[0] === "t";
+      td.pwKey = key;
+      if (plain) td.firstChild.data = d.t;
+      else {
+        td.textContent = d.make ? "" : d.t;
+        if (d.make) d.make(td);
+        else if (!td.firstChild) td.appendChild(document.createTextNode(""));
+      }
     });
   }
-
-  // Default auto-fit of the mockup (autoFitTableColumn): header label + controls, or the widest rendered cell.
-  let measureCtx = null;
-  function textPx(text, font) {
-    if (!measureCtx) measureCtx = document.createElement("canvas").getContext("2d");
-    measureCtx.font = font;
-    return Math.ceil(measureCtx.measureText(text).width);
+  function markSelected(ent) {
+    const on = sel.has(ent.id);
+    if (ent.on === on) return;
+    ent.on = on;
+    ent.tr.classList.toggle("selected", on);
+    ent.tr.setAttribute("aria-selected", String(on));
   }
-  function autoFit() {
-    const family = getComputedStyle(o.table).fontFamily;
-    const rowsEls = Array.from(o.tbody.querySelectorAll("tr[data-row-idx]"));
-    o.thead.querySelectorAll("th[data-col-key]").forEach((th) => {
-      const c = o.cols.find((x) => x.key === th.dataset.colKey);
-      if (!c) return;
-      const act = th.querySelector(".th-actions");
-      const label = th.querySelector(".th-label");
-      let w = textPx(label ? label.textContent : "", "600 12.5px " + family) + (th.querySelector(".col-ro-ico") ? 18 : 0) + (act ? act.getBoundingClientRect().width + 10 : 10) + 26;
-      rowsEls.forEach((tr) => {
-        const cell = tr.querySelector('td[data-col-key="' + c.key + '"]');
-        if (!cell) return;
-        const chips = cell.querySelectorAll(".finish-chip");
-        let cw;
-        if (chips.length) {
-          cw = 24 + (chips.length - 1) * 4;
-          chips.forEach((ch) => { cw += ch.getBoundingClientRect().width; });
-        } else {
-          const code = cell.querySelector(".cell-code");
-          cw = textPx(cell.textContent.replace(/\s+/g, " ").trim(), (code ? "650" : "500") + " 13px " + family) + 28 + (cell.querySelector(".badge") ? 30 : 0) + (c === o.cols[0] ? 6 : 0);
+  function newRow() {
+    const tr = el("tr");
+    tr.setAttribute("role", "row");
+    const tds = cols.map((c, k) => {
+      const td = el("td");
+      td.dataset.colKey = c.key;
+      td.setAttribute("role", "gridcell");
+      td.setAttribute("aria-colindex", String(k + 1));
+      if (o.readOnlyCols.has(c.key)) td.setAttribute("aria-readonly", "true");
+      tr.appendChild(td);
+      return td;
+    });
+    const fill = el("td", "gh-fill-spacer");
+    fill.setAttribute("role", "presentation");
+    tr.appendChild(fill);
+    return { tr, tds, row: true, ver: colsVer };
+  }
+  function newOther(item, i) {
+    const tr = el("tr", item === GAP ? "gh-group-gap" : "gh-group-row" + (collapsed.has(item.label) ? " collapsed" : ""));
+    const td = el("td");
+    td.colSpan = cols.length + 1;
+    tr.appendChild(td);
+    if (item === GAP) {
+      tr.setAttribute("role", "presentation");
+      td.setAttribute("role", "presentation");
+    } else {
+      tr.setAttribute("role", "row");
+      tr.setAttribute("aria-rowindex", String(i + 2));
+      tr.setAttribute("aria-expanded", String(!collapsed.has(item.label)));
+      td.setAttribute("role", "gridcell");
+      if (cursor.id instanceof Group && cursor.id.label === item.label) {
+        td.className = "cell-cursor";
+        td.id = "ordersCursorCell";
+      }
+      td.appendChild(o.groupNode(item, groupKey, collapsed.has(item.label)));
+      tr.pwGroup = item;
+    }
+    return { tr, item, i, row: false };
+  }
+  const isEditItem = (item) => edit !== null && isRow(item) && o.rowId(item) === edit.id;
+  // spare: a row that left the window; its cells are patched instead of rebuilt.
+  function mount(i, spare) {
+    const item = items[i];
+    if (!isRow(item)) return newOther(item, i);
+    const ent = isEditItem(item) ? edit.ent : (spare.pop() || newRow());
+    paint(ent, item, i);
+    return ent;
+  }
+  function unmount(ent) {
+    const hadFocus = edit && ent === edit.ent && ent.tr.contains(document.activeElement);
+    ent.tr.remove();
+    if (hadFocus) o.wrap.focus({ preventScroll: true }); // the next key brings the edit row back (see onKey)
+  }
+
+  // sliding: the items did not change, so rows still in the window stay where they are.
+  function renderBody(sliding) {
+    mark("pw-table-render", () => {
+      const total = top(items.length);
+      const bodyH = Math.max(0, size.h - HEAD_H);
+      const y = Math.max(0, Math.min(scrollTop, total - bodyH));
+      const first = items.length ? Math.max(0, indexAt(y) - OVERSCAN) : 0;
+      const end = items.length ? Math.min(items.length, indexAt(y + bodyH) + 1 + OVERSCAN) : 0;
+      const slides = sliding && live.length > 0 && live[0].i < end && live[live.length - 1].i >= first;
+      if (slides) {
+        const spare = [];
+        const gone = [];
+        const drop = (ent) => (ent.row && ent.ver === colsVer && !isEditItem(ent.item) ? spare : gone).push(ent);
+        while (live[0].i < first) drop(live.shift());
+        while (live[live.length - 1].i >= end) drop(live.pop());
+        gone.forEach(unmount);
+        for (let i = live[0].i - 1; i >= first; i--) {
+          const ent = mount(i, spare);
+          o.tbody.insertBefore(ent.tr, live[0].tr);
+          live.unshift(ent);
         }
-        if (cw > w) w = cw;
-      });
-      c.width = Math.max(68, Math.min(780, Math.ceil(w)));
+        for (let i = live[live.length - 1].i + 1; i < end; i++) {
+          const ent = mount(i, spare);
+          o.tbody.insertBefore(ent.tr, below.tr);
+          live.push(ent);
+        }
+        spare.forEach(unmount);
+      } else {
+        const old = live;
+        live = [];
+        for (let i = first; i < end; i++) {
+          const was = old[i - first];
+          if (was && was.row && was.ver === colsVer && isRow(items[i]) && !isEditItem(items[i]) && !(edit && was === edit.ent)) {
+            paint(was, items[i], i);
+            live.push(was);
+            continue;
+          }
+          const ent = mount(i, []);
+          if (!was || was !== ent) o.tbody.insertBefore(ent.tr, was && was.tr.parentNode ? was.tr : below.tr);
+          live.push(ent);
+        }
+        const kept = new Set(live);
+        old.forEach((ent) => { if (!kept.has(ent)) unmount(ent); });
+      }
+      if (items.length) empty.remove();
+      else {
+        empty.firstChild.colSpan = cols.length + 1;
+        empty.firstChild.textContent = o.emptyText();
+        o.tbody.insertBefore(empty, below.tr);
+      }
+      let lead = null;
+      if (tops && items.length) for (let i = indexAt(y); i >= 0 && !lead; i--) if (items[i] instanceof Group) lead = { group: items[i], i };
+      if (pinned && (!lead || lead.i >= first || pinned.group !== lead.group || pinned.ver !== colsVer || pinned.hot !== cursor.id)) {
+        pinned.tr.remove();
+        pinned = null;
+      }
+      if (lead && lead.i < first && !pinned) {
+        pinned = { group: lead.group, tr: newOther(lead.group, lead.i).tr, ver: colsVer, hot: cursor.id };
+        o.tbody.insertBefore(pinned.tr, above.tr);
+      }
+      above.td.colSpan = below.td.colSpan = cols.length + 1;
+      px(above.td, "height", top(first) - (pinned ? GROUP_H : 0) + "px");
+      px(below.td, "height", total - top(end) + "px");
+      if (o.tbody.querySelector("#ordersCursorCell") || cursor.id === "head") o.wrap.setAttribute("aria-activedescendant", "ordersCursorCell");
+      else o.wrap.removeAttribute("aria-activedescendant");
     });
-    renderHead();
-    renderBody();
+  }
+  function renderAll() {
+    syncCols();
+    header.render();
+    renderBody(false);
   }
 
-  function select(ids, anchorId) {
+  // Drops selected rows that the filter or the load no longer shows, so no action can reach a row off the list.
+  function afterItems() {
+    if (!sel.size) return;
+    const shown = new Set(view.map(o.rowId));
+    const before = sel.size;
+    sel.forEach((id) => { if (!shown.has(id)) sel.delete(id); });
+    if (sel.size !== before) o.onSelect(Array.from(sel), anchor, false);
+  }
+
+  // ---------- Selection ----------
+  function select(ids, anchorId, liveDrag) {
     sel.clear();
     ids.forEach((id) => sel.add(id));
     if (anchorId !== undefined) anchor = anchorId;
-    // Selection only flips classes on the rendered window; no body rebuild.
-    o.tbody.querySelectorAll("tr[data-row-idx]").forEach((tr) => tr.classList.toggle("selected", sel.has(o.rowId(view[Number(tr.dataset.rowIdx)]))));
-    o.onSelect(Array.from(sel), anchor);
+    live.forEach((ent) => { if (ent.row) markSelected(ent); });
+    o.onSelect(Array.from(sel), anchor, Boolean(liveDrag));
+  }
+  const idsBetween = (a, b) => items.slice(Math.min(a, b), Math.max(a, b) + 1).filter(isRow).map(o.rowId);
+  const toggled = (id) => (sel.has(id) ? Array.from(sel).filter((x) => x !== id) : Array.from(sel).concat([id]));
+  function clearCols() {
+    if (!header.colSel.size) return;
+    header.colSel.clear();
+    renderAll();
   }
 
-  function indexOfId(id) {
-    for (let i = 0; i < view.length; i++) if (o.rowId(view[i]) === id) return i;
-    return -1;
+  function toggleGroup(label) {
+    o.onBeforeChange();
+    if (collapsed.has(label)) collapsed.delete(label); else collapsed.add(label);
+    layoutItems();
+    renderBody(false);
+    // Folding the group under the sticky header must not jump past the groups after it.
+    const y = top(items.findIndex((it) => it instanceof Group && it.label === label));
+    if (y < scrollTop) setScroll(y);
   }
 
-  o.wrap.addEventListener("scroll", () => {
-    if (!raf) raf = requestAnimationFrame(() => { raf = 0; renderBody(); });
-  }, { passive: true });
-
-  o.tbody.addEventListener("mousedown", (e) => {
+  const INERT = "button, a, input, select, textarea, .gh-group-gap, tr.row-editing";
+  o.wrap.addEventListener("mousedown", (e) => {
+    if (e.button !== 0 || o.thead.contains(e.target) || e.target.closest(INERT)) return;
+    if (e.target.closest(".gh-group-row")) return;
+    clearCols();
     const tr = e.target.closest("tr[data-row-idx]");
-    if (!tr || e.button !== 0) return;
-    const i = Number(tr.dataset.rowIdx);
-    const id = o.rowId(view[i]);
-    if (e.shiftKey && anchor !== null && indexOfId(anchor) >= 0) {
-      const a = indexOfId(anchor);
-      const ids = view.slice(Math.min(a, i), Math.max(a, i) + 1).map(o.rowId);
-      select(ids);
-    } else if (e.ctrlKey || e.metaKey) {
-      const next = new Set(sel);
-      if (next.has(id)) next.delete(id); else next.add(id);
-      select(Array.from(next), id);
-    } else {
-      select([id], id);
-    }
+    if (tr) {
+      const i = Number(tr.dataset.rowIdx);
+      const id = o.rowId(items[i]);
+      const td = e.target.closest("td[data-col-key]");
+      const from = indexOfId(anchor);
+      const wasGroup = cursor.id instanceof Group;
+      cursor.id = id;
+      if (td) cursor.col = td.dataset.colKey;
+      if (e.shiftKey && from >= 0) select(e.ctrlKey || e.metaKey ? Array.from(new Set(Array.from(sel).concat(idsBetween(from, i)))) : idsBetween(from, i));
+      else if (e.ctrlKey || e.metaKey) select(toggled(id), id);
+      else select([id], id);
+      if (wasGroup) renderBody(false);
+      paintCursor();
+    } else select([], null);
     o.wrap.focus({ preventScroll: true });
+    startMarquee(e);
   });
+  // Cursor marks live in cell classes; repaint just the rows on screen.
+  function paintCursor() {
+    live.forEach((ent) => { if (ent.row) paint(ent, ent.item, ent.i); });
+    header.render();
+    if (o.tbody.querySelector("#ordersCursorCell") || cursor.id === "head") o.wrap.setAttribute("aria-activedescendant", "ordersCursorCell");
+  }
+
+  // The marquee works on item offsets, not on DOM rows, so it stays right while the window scrolls under it.
+  function startMarquee(e) {
+    const rect = o.wrap.getBoundingClientRect();
+    const y0 = e.clientY - rect.top + o.wrap.scrollTop - HEAD_H;
+    let x = e.clientX;
+    let y = e.clientY;
+    let timer = 0;
+    let shown = "";
+    const update = () => {
+      const st = o.wrap.scrollTop;
+      const y1 = Math.max(HEAD_H, Math.min(rect.height, y - rect.top)) + st - HEAD_H;
+      const lo = Math.min(y0, y1);
+      const hi = Math.max(y0, y1);
+      const boxTop = Math.max(rect.top + HEAD_H, lo - st + HEAD_H + rect.top);
+      px(o.marquee, "display", "block");
+      px(o.marquee, "left", Math.max(rect.left, Math.min(e.clientX, x)) + "px");
+      px(o.marquee, "width", Math.abs(Math.max(rect.left, Math.min(rect.right, x)) - e.clientX) + "px");
+      px(o.marquee, "top", boxTop + "px");
+      px(o.marquee, "height", Math.max(0, Math.min(rect.bottom, hi - st + HEAD_H + rect.top) - boxTop) + "px");
+      const none = !items.length || lo >= top(items.length);
+      const a = none ? 0 : indexAt(lo);
+      const b = none ? -1 : indexAt(hi);
+      if (shown === a + ":" + b) return;
+      shown = a + ":" + b;
+      const ids = none ? [] : idsBetween(a, b);
+      select(ids, y1 >= y0 ? ids[0] : ids[ids.length - 1], true);
+    };
+    const autoScroll = () => {
+      const dy = y < rect.top + HEAD_H + 16 ? -14 : y > rect.bottom - 16 ? 14 : 0;
+      if (dy) {
+        o.wrap.scrollTop += dy;
+        update();
+      }
+      timer = requestAnimationFrame(autoScroll);
+    };
+    const onMove = (ev) => {
+      if (!timer && Math.hypot(ev.clientX - e.clientX, ev.clientY - e.clientY) < 6) return;
+      x = ev.clientX;
+      y = ev.clientY;
+      update();
+      if (!timer) timer = requestAnimationFrame(autoScroll);
+    };
+    const onUp = () => {
+      document.removeEventListener("mousemove", onMove);
+      document.removeEventListener("mouseup", onUp);
+      if (!timer) return;
+      cancelAnimationFrame(timer);
+      px(o.marquee, "display", "none");
+      o.onSelect(Array.from(sel), anchor, false);
+    };
+    document.addEventListener("mousemove", onMove);
+    document.addEventListener("mouseup", onUp);
+  }
+
   o.tbody.addEventListener("dblclick", (e) => {
+    if (e.target.closest(INERT)) return;
     const tr = e.target.closest("tr[data-row-idx]");
-    if (tr) o.onOpen(view[Number(tr.dataset.rowIdx)]);
+    const td = e.target.closest("td[data-col-key]");
+    if (tr) o.onOpen(items[Number(tr.dataset.rowIdx)], td ? td.dataset.colKey : null);
   });
-  o.wrap.addEventListener("keydown", (e) => {
-    if (e.key !== "ArrowDown" && e.key !== "ArrowUp" && e.key !== "Enter") return;
-    if (e.target !== o.wrap || !view.length) return;
-    e.preventDefault();
-    const cur = anchor === null ? -1 : indexOfId(anchor);
-    if (e.key === "Enter") {
-      if (cur >= 0) o.onOpen(view[cur]);
+  o.tbody.addEventListener("click", (e) => {
+    const tr = e.target.closest(".gh-group-row");
+    if (!tr) return;
+    const menu = e.target.closest("[data-grp-menu]");
+    if (menu) o.onGroupMenu(tr.pwGroup, menu);
+    else toggleGroup(tr.pwGroup.label);
+  });
+
+  // ---------- Keyboard grid: the table is one tab stop; aria-activedescendant names the current cell ----------
+  function cursorIndex() {
+    if (cursor.id === "head") return -1;
+    if (cursor.id instanceof Group) return items.findIndex((it) => it instanceof Group && it.label === cursor.id.label);
+    return indexOfId(cursor.id);
+  }
+  function reveal(i) {
+    if (i >= 0) {
+      const lead = tops && isRow(items[i]) ? GROUP_H : 0;
+      const bodyH = size.h - HEAD_H;
+      if (top(i) - lead < scrollTop) setScroll(top(i) - lead);
+      else if (top(i + 1) > scrollTop + bodyH) setScroll(top(i + 1) - bodyH);
+    }
+    const c = cols.find((x) => x.key === cursor.col);
+    if (!c || c.frozen) return;
+    const frozenW = cols.filter((x) => x.frozen).reduce((s, x) => s + x.width, 0);
+    if (c.left - frozenW < o.wrap.scrollLeft) o.wrap.scrollLeft = c.left - frozenW;
+    else if (c.left + c.width > o.wrap.scrollLeft + size.w) o.wrap.scrollLeft = Math.min(c.left - frozenW, c.left + c.width - size.w);
+  }
+  function setScroll(y) {
+    o.wrap.scrollTop = y;
+    scrollTop = o.wrap.scrollTop;
+  }
+  function moveCursor(i, dir, e) {
+    const prev = cursorIndex();
+    let at = Math.max(-1, Math.min(items.length - 1, i));
+    if (items[at] === GAP) at += dir;
+    const item = items[at];
+    cursor.id = at < 0 ? "head" : item instanceof Group ? item : o.rowId(item);
+    reveal(at);
+    renderBody(!(item instanceof Group) && !(items[prev] instanceof Group));
+    if (at >= 0 && isRow(item) && !e.ctrlKey && !e.metaKey) {
+      const from = indexOfId(anchor);
+      if (e.shiftKey && from >= 0) select(idsBetween(from, at));
+      else select([cursor.id], cursor.id);
+    }
+    paintCursor();
+  }
+  function moveColCursor(dir) {
+    const k = cols.findIndex((c) => c.key === cursor.col);
+    cursor.col = cols[Math.max(0, Math.min(cols.length - 1, k + dir))].key;
+    reveal(-1);
+    paintCursor();
+  }
+  function headKey(e) {
+    const key = cursor.col;
+    const mod = e.ctrlKey || e.metaKey;
+    const dir = e.key === "ArrowLeft" ? -1 : e.key === "ArrowRight" ? 1 : 0;
+    if (dir && mod && e.shiftKey) header.resizeBy(key, dir * 8);
+    else if (dir && mod) {
+      header.move(key, dir);
+      reveal(-1);
+    } else if (dir && e.shiftKey) {
+      if (!header.colSel.size) header.clickCol(key, {});
+      moveColCursor(dir);
+      header.clickCol(cursor.col, { shiftKey: true });
+    } else if (e.key === " ") header.clickCol(key, { ctrlKey: true });
+    else if (mod && e.key.toLowerCase() === "a") header.toggleAll();
+    else if (e.key === "Enter") o.onHeaderMenu(o.cols.find((c) => c.key === key), header.thOf(key).querySelector("[data-cf-col]"));
+    else return false;
+    return true;
+  }
+  function onKey(e) {
+    if (e.target !== o.wrap || e.altKey) return;
+    if (edit) {
+      const i = indexOfId(edit.id);
+      if (e.key === "Tab" || i < 0) return;
+      e.preventDefault();
+      reveal(i);
+      renderBody(true);
+      const f = edit.ent.tr.querySelector("input, button");
+      if (f) f.focus();
       return;
     }
-    const next = Math.max(0, Math.min(view.length - 1, cur + (e.key === "ArrowDown" ? 1 : -1)));
-    const top = next * ROW_H;
-    const headH = o.thead.offsetHeight;
-    if (top < o.wrap.scrollTop) o.wrap.scrollTop = top;
-    else if (top + ROW_H > o.wrap.scrollTop + o.wrap.clientHeight - headH) o.wrap.scrollTop = top + ROW_H - o.wrap.clientHeight + headH;
-    select([o.rowId(view[next])], o.rowId(view[next]));
-  });
+    if (!cols.length) return;
+    if (!cols.some((c) => c.key === cursor.col)) cursor.col = cols[0].key;
+    const at = cursorIndex();
+    const item = items[at];
+    const page = Math.max(1, Math.floor((size.h - HEAD_H) / ROW_H) - 1);
+    const mod = e.ctrlKey || e.metaKey;
+    if (cursor.id === "head" && headKey(e)) { /* handled */ }
+    else if (e.key === "ArrowDown") moveCursor(cursor.id === null ? 0 : at + 1, 1, e);
+    else if (e.key === "ArrowUp") moveCursor(cursor.id === null ? 0 : at - 1, -1, e);
+    else if (e.key === "PageDown") moveCursor(at + page, 1, e);
+    else if (e.key === "PageUp") moveCursor(Math.max(0, at - page), 1, e);
+    else if (e.key === "Home" && mod) moveCursor(0, 1, { shiftKey: e.shiftKey });
+    else if (e.key === "End" && mod) moveCursor(items.length - 1, -1, { shiftKey: e.shiftKey });
+    else if (e.key === "Home") moveColCursor(-cols.length);
+    else if (e.key === "End") moveColCursor(cols.length);
+    else if (item instanceof Group && (e.key === "Enter" || e.key === " " || e.key === (collapsed.has(item.label) ? "ArrowRight" : "ArrowLeft"))) toggleGroup(item.label);
+    else if (item instanceof Group && e.key === "F2") {
+      const ent = live.find((x) => x.item === item) || pinned;
+      if (ent) o.onGroupMenu(item, ent.tr.querySelector("[data-grp-menu]"));
+    } else if (e.key === "ArrowLeft") moveColCursor(-1);
+    else if (e.key === "ArrowRight") moveColCursor(1);
+    else if (e.key === " " && item) select(mod ? toggled(cursor.id) : [cursor.id], cursor.id);
+    else if (mod && e.key.toLowerCase() === "a") select(items.filter(isRow).map(o.rowId), anchor);
+    else if ((e.key === "Enter" || e.key === "F2") && item && isRow(item)) o.onOpen(item, cursor.col);
+    else if (e.key === "Escape" && (sel.size || header.colSel.size)) {
+      clearCols();
+      select([], null);
+    } else return;
+    e.preventDefault();
+  }
+  o.wrap.addEventListener("keydown", onKey);
 
   o.thead.addEventListener("click", (e) => {
-    const unfreeze = e.target.closest("[data-col-unfreeze]");
-    const flip = e.target.closest("[data-sort-flip]");
-    const menu = e.target.closest("[data-cf-col]");
-    if (unfreeze) {
-      const c = o.cols.find((x) => x.key === unfreeze.dataset.colUnfreeze);
-      if (c) c.frozen = false;
-      api.render();
-      o.onLayout();
-    } else if (flip) {
-      const s = sorts.find((x) => x.key === flip.dataset.sortFlip);
-      if (s) s.dir = s.dir === "asc" ? "desc" : "asc";
-      api.resort();
-    } else if (menu) {
-      o.onHeaderMenu(o.cols.find((x) => x.key === menu.dataset.cfCol), menu);
-    }
-  });
-  o.thead.addEventListener("dblclick", (e) => { if (e.target.closest("[data-col-resize]")) { autoFit(); o.onLayout(); } });
-  o.thead.addEventListener("mousedown", (e) => {
-    const rz = e.target.closest("[data-col-resize]");
-    if (!rz) return;
-    e.preventDefault();
-    const c = o.cols.find((x) => x.key === rz.dataset.colResize);
-    const startX = e.clientX;
-    const startW = c.width;
-    rz.classList.add("active");
-    const move = (ev) => {
-      c.width = Math.max(56, Math.round(startW + ev.clientX - startX));
-      renderHead();
-      renderBody();
-    };
-    const up = () => {
-      document.removeEventListener("mousemove", move);
-      document.removeEventListener("mouseup", up);
-      o.onLayout();
-    };
-    document.addEventListener("mousemove", move);
-    document.addEventListener("mouseup", up);
+    const b = e.target.closest("button");
+    if (!b) return;
+    const d = b.dataset;
+    const col = (key) => o.cols.find((c) => c.key === key);
+    if (d.colSelAll) header.toggleAll();
+    else if (d.colUnfreeze) api.setFrozen(d.colUnfreeze, false);
+    else if (d.colFilterFocus) o.onColumnFilter(col(d.colFilterFocus), b);
+    else if (d.colGroupClear) api.setGroup(null);
+    else if (d.sortFlip) api.setSort(d.sortFlip, sorts.find((s) => s.key === d.sortFlip).dir === "asc" ? "desc" : "asc");
+    else if (d.cfCol) o.onHeaderMenu(col(d.cfCol), b);
   });
 
-  if (typeof ResizeObserver === "function") {
-    new ResizeObserver(() => { syncWidths(visCols()); renderBody(); }).observe(o.wrap);
+  o.wrap.addEventListener("scroll", () => {
+    if (!raf) raf = requestAnimationFrame(() => {
+      raf = 0;
+      scrollTop = o.wrap.scrollTop;
+      renderBody(true);
+    });
+  }, { passive: true });
+  new ResizeObserver(() => {
+    size = { w: o.wrap.clientWidth, h: o.wrap.clientHeight };
+    syncWidths();
+    renderBody(true);
+  }).observe(o.wrap);
+
+  o.table.setAttribute("role", "presentation");
+  o.thead.setAttribute("role", "rowgroup");
+  o.tbody.setAttribute("role", "rowgroup");
+  o.wrap.setAttribute("role", "grid");
+  o.wrap.setAttribute("aria-multiselectable", "true");
+  o.wrap.setAttribute("aria-label", o.gridLabel);
+  const help = el("div", "pw-sr-only", t("Office_GridHelp"));
+  help.id = "ordersGridHelp";
+  o.wrap.parentNode.appendChild(help);
+  o.wrap.setAttribute("aria-describedby", help.id);
+
+  function resort() {
+    mark("pw-table-sort", () => {
+      sortSource();
+      layoutItems();
+    });
+    header.render();
+    renderBody(false);
+    o.onSort();
   }
 
   const api = {
-    setRows(next) {
+    // New load or a changed row set. While a row is being edited the rows wait, so typing is never overwritten.
+    setRows(rows, match) {
+      if (edit) {
+        edit.late = [rows, match];
+        return;
+      }
+      source = rows;
+      matchAt = match;
+      ranks = new Map();
       mark("pw-table-sort", () => {
-        rows = next;
-        sortView();
+        sortSource();
+        layoutItems();
       });
-      const live = new Set(view.map(o.rowId));
-      let dropped = false;
-      sel.forEach((id) => { if (!live.has(id)) { sel.delete(id); dropped = true; } });
-      renderBody();
-      if (dropped) o.onSelect(Array.from(sel), anchor);
+      renderBody(false);
+      afterItems();
+      warmRanks();
+    },
+    setMatch(match) {
+      if (edit) {
+        edit.late = [source, match];
+        return;
+      }
+      matchAt = match;
+      mark("pw-table-sort", layoutItems);
+      header.render(); // funnel marks
+      renderBody(false);
+      afterItems();
     },
     render() {
-      renderHead();
-      renderBody();
+      if (o.wrap.clientHeight) size = { w: o.wrap.clientWidth, h: o.wrap.clientHeight };
+      renderAll();
     },
-    resort() {
-      mark("pw-table-sort", sortView);
-      api.render();
-    },
-    setSort(key, dir, additive) {
-      const others = additive ? sorts.filter((s) => s.key !== key) : [];
-      sorts = dir ? others.concat([{ key, dir }]) : others;
-      api.resort();
+    // Mockup setOrderSort: a new column is added as the last sort level, the same direction again removes it.
+    setSort(key, dir) {
+      o.onBeforeChange();
+      const at = sorts.findIndex((s) => s.key === key);
+      if (at < 0) sorts.push({ key, dir });
+      else if (sorts[at].dir === dir) sorts.splice(at, 1);
+      else sorts[at].dir = dir;
+      resort();
     },
     clearSorts() {
+      o.onBeforeChange();
       sorts = [];
-      api.resort();
+      resort();
     },
-    autoFit,
+    setGroup(key) {
+      o.onBeforeChange();
+      groupKey = key;
+      collapsed.clear();
+      resort();
+    },
+    collapse(labels, on) {
+      o.onBeforeChange();
+      (labels || groups.map((g) => g.label)).forEach((l) => { if (on) collapsed.add(l); else collapsed.delete(l); });
+      layoutItems();
+      renderBody(false);
+    },
+    isCollapsed: (label) => collapsed.has(label),
+    setFrozen(key, on) {
+      o.onBeforeChange();
+      o.cols.find((c) => c.key === key).frozen = on;
+      renderAll();
+      o.onLayout();
+    },
+    setVisible(key, on) {
+      o.onBeforeChange();
+      o.cols.find((c) => c.key === key).visible = on;
+      header.colSel.delete(key);
+      renderAll();
+      o.onLayout();
+    },
+    moveCol: header.move,
+    canMoveCol: header.canMove,
+    autoFit: header.autoFit,
+    // Swaps one row for its edit form. editor(colKey) returns the control of an editable cell, or null to keep the value.
+    beginEdit(id, editor) {
+      const i = indexOfId(id);
+      if (i < 0) return null;
+      reveal(i);
+      const ent = newRow();
+      ent.tr.className = "row-editing";
+      cols.forEach((c, k) => {
+        const node = editor(c.key);
+        if (!node) return;
+        ent.tds[k].pwEdit = true;
+        ent.tds[k].appendChild(node);
+      });
+      edit = { id, ent, late: null };
+      renderBody(false);
+      return ent.tr;
+    },
+    endEdit() {
+      if (!edit) return;
+      const { late, ent } = edit;
+      const hadFocus = ent.tr.contains(document.activeElement);
+      edit = null;
+      live = live.filter((e) => e !== ent);
+      ent.tr.remove();
+      renderBody(false);
+      if (hadFocus) o.wrap.focus({ preventScroll: true });
+      if (late) api.setRows(late[0], late[1]);
+    },
     get sorts() { return sorts.slice(); },
+    get groupBy() { return groupKey; },
     get view() { return view; },
     get selected() { return Array.from(sel); },
     select,
     scrollToId(id) {
       const i = indexOfId(id);
-      if (i >= 0) o.wrap.scrollTop = Math.max(0, i * ROW_H - o.wrap.clientHeight / 2);
+      if (i >= 0) setScroll(Math.max(0, top(i) - size.h / 2));
     }
   };
   return api;
