@@ -87,7 +87,7 @@ function readBody(req) {
 }
 
 const DAY = 86400000;
-function resetOffice(dataset, actorId, theme) {
+function resetOffice(dataset, actorId, theme, url) {
   const actor = fixture.actors.find((a) => a.id === actorId) || fixture.actors[1];
   office = {
     dataset,
@@ -96,6 +96,7 @@ function resetOffice(dataset, actorId, theme) {
     today: dataset === "fixture" ? fixture.todayIso : "2026-12-16",
     generation: 1,
     faults: {},
+    update: url && url.searchParams.has("update") ? { state: url.searchParams.get("update"), min_supported_version: "0.9.0", latest_version: "0.9.2", can_retry: true } : {},
     writes: [],
     loads: [],
     dropzone: [
@@ -260,7 +261,7 @@ async function api(req, res, path, url) {
     const handled = await officeApi(req, res, path, url);
     if (handled !== null) return handled;
   }
-  if (path === "/local/api/update/status") return send(res, 200, updateStatus());
+  if (path === "/local/api/update/status") return send(res, 200, Object.assign(updateStatus(), office.update));
   if (path === "/local/api/update/start") return send(res, 200, Object.assign(updateStatus(), { state: "preparing", progress_percent: 42, can_exit: false }));
   if (path === "/local/api/update/check" || path === "/local/api/update/exit") return send(res, 200, updateStatus());
   if (path === "/local/api/auth/resume") return send(res, 200, { status: "unauthenticated" });
@@ -325,6 +326,7 @@ const server = http.createServer(async (req, res) => {
       Object.assign(o, c.order, { revision: (o.revision || 1) + 1 });
     }
     if (c.faults) office.faults = c.faults;
+    if (c.update) office.update = c.update; // fields over GET update/status
     if (c.duplicates) office.duplicates = c.duplicates;
     if (c.event === "session_revoked") office.signedOut = true;
     if (c.event) push(c.event, c.data);
@@ -344,7 +346,7 @@ const server = http.createServer(async (req, res) => {
     return send(res, 200, readFileSync(join(webui, "login.html"), "utf8"), MIME[".html"]);
   }
   if (off) {
-    resetOffice(off[1], off[2], url.searchParams.get("theme"));
+    resetOffice(off[1], off[2], url.searchParams.get("theme"), url);
     documentNo++;
     if (!url.searchParams.has("keepLayout")) layouts.clear();
     if (url.searchParams.has("rows")) office.orders = generateOffice2000(undefined, undefined, Number(url.searchParams.get("rows")));

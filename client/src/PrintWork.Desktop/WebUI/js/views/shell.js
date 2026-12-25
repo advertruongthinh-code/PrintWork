@@ -7,6 +7,7 @@ import { initOrders } from "./orders-view.js";
 import { initDropzone } from "./dropzone-dock.js";
 import { initCalendar } from "./calendar-view.js";
 import { initInspector } from "./inspector-panel.js";
+import { createStatusNotices } from "./status-notices.js";
 
 const ROLE_KEYS = { manager: "Role_manager", coordinator: "Role_coordinator", operator: "Role_operator" };
 
@@ -326,13 +327,20 @@ async function boot() {
   syncSidebar();
   initTooltips();
   initOverlayScrollbars();
+  const app = { layout, syncDocks, pinInspector, views, uncRoots: settings };
+  const status = createStatusNotices(app);
+  await status.readUpdate();
+  if (status.locked()) { // Core refuses every business call; only the update may go on
+    connectEvents({ events: { "local.update_status": status.update }, reconnected: status.readUpdate });
+    return;
+  }
   if (!(await loadIdentity())) return;
 
   const endSession = () => {
     views.inspector.resetSession();
     reopen();
   };
-  const app = { layout, syncDocks, pinInspector, views, endSession, uncRoots: settings };
+  app.endSession = endSession;
   views.inspector = initInspector(app);
   views.dropzone = initDropzone(app);
   views.orders = initOrders(app);
@@ -363,15 +371,25 @@ async function boot() {
     if (loaded && scope !== (loaded === "all_server" ? "orders" : "order-statistics")) return;
     if (generation !== store.snapshotGeneration) views.orders.reload();
   };
-  const stream = connectEvents({
-    rows: (ids) => views.inspector.touched(ids),
-    deleted: (id) => { removeRow(id); views.inspector.touched([id], true); },
-    dropzone: () => loadDropzone(),
-    snapshot: (d) => { if (refresh[d.scope]) refresh[d.scope](d); },
-    reconnected: () => { views.orders.reload(); views.calendar.refresh(); loadDropzone(); views.inspector.touched(null); },
-    revoked: endSession
+  const idsOf = (d) => (Array.isArray(d.order_ids) ? d.order_ids : d.order_id !== undefined ? [d.order_id] : []);
+  connectEvents({
+    events: {
+      orders_changed: (d) => {
+        const ids = idsOf(d);
+        if (ids.length) views.inspector.touched(ids);
+        else if (!d.target_username) loadDropzone();
+      },
+      order_deleted: (d) => { if (d.order_id !== undefined) { removeRow(d.order_id); views.inspector.touched([d.order_id], true); } },
+      order_urgent_alert: (d) => { status.alert(d.order_id, d.alert_kind); views.inspector.touched([d.order_id]); },
+      "local.refresh": (d) => { if (refresh[d.scope]) refresh[d.scope](d); },
+      "local.nas_status": status.nas,
+      "local.update_status": status.update,
+      "server.hello": status.hello,
+      "catalog.updated": () => loadCatalogs(),
+      session_revoked: endSession
+    },
+    reconnected: () => { views.orders.reload(); views.calendar.refresh(); loadDropzone(); views.inspector.touched(null); }
   });
-  if (stream) stream.addEventListener("catalog.updated", () => loadCatalogs());
   document.documentElement.dataset.pwBooted = "1";
 }
 

@@ -991,6 +991,8 @@ namespace PrintWork.Core.Contracts
         public const string OfficeDataUnsynced = "Office_DataUnsynced";
         public const string OfficeIncomplete = "Office_Incomplete";
         public const string OfficeReload = "Office_Reload";
+        public const string OfficeAlertMore = "Office_AlertMore";
+        public const string OfficeNasOffline = "Office_NasOffline";
         public const string SettingsUncInvalid = "Settings_UncInvalid";
 
         public static string NetworkZoneKey(string? zone) => zone switch

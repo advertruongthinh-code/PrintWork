@@ -77,3 +77,58 @@ test("a set cut off at 2,000 orders or out of step says so above the table and t
   await app.click('[data-notice="orders-partial"] button');
   await gone("orders-partial");
 });
+
+const push = (event, data) => app.control({ event, data });
+const click = (key, nth) => app.click('[data-notice="' + key + '"] button:nth-of-type(' + nth + ')');
+const inspector = () => text("#rpHeaderTitle");
+
+test("urgent alerts wait in one line until opened or closed; the change of this page raises none", async () => {
+  await app.open({ rows: 200 });
+  const ready = (await app.orders()).rows.filter((r) => r.status === "ready");
+  await push("order_urgent_alert", { order_id: ready[0].id, alert_kind: "offline_conflict", event_id: 5 });
+  await push("order_urgent_alert", { order_id: ready[1].id, alert_kind: "order_cancelled", event_id: 6 });
+  await app.until(async () => (await notice("alerts") || "").includes(ready[1].code), "newest alert");
+  await click("alerts", 1);
+  await app.until(async () => (await inspector() || "").includes(ready[1].code), "order opened");
+  assert.ok((await notice("alerts")).includes(ready[0].code));
+  await click("alerts", 2);
+  await gone("alerts");
+  // Cancel the open order here, then the server tells every office about it.
+  await app.click("#rpFooter .btn-danger-ghost");
+  await app.until(() => app.eval("!document.getElementById('pwConfirmModal').classList.contains('hidden')"), "confirm");
+  await app.click("#pwConfirmCard .btn-danger");
+  await app.until(async () => (await app.control({})).writes.some((w) => w.path.endsWith("/cancel")), "cancelled");
+  await push("order_urgent_alert", { order_id: ready[1].id, alert_kind: "order_cancelled", event_id: 7 });
+  await push("order_urgent_alert", { order_id: ready[2].id, alert_kind: "printer_changed", event_id: 8 });
+  await shows("alerts");
+  assert.ok(!(await notice("alerts")).includes(ready[1].code));
+});
+
+test("a lost NAS shows until it is back; an optional update can be put off", async () => {
+  await app.open({ rows: 60 });
+  await push("local.nas_status", { ds923: "offline", ds918: "unknown" });
+  assert.match(await shows("nas"), /DS923\+/);
+  await push("local.nas_status", { ds923: "online", ds918: "unknown" });
+  await gone("nas");
+  await push("server.hello", { latest_version: "0.7.9", min_supported_version: "0.7.0" });
+  await push("server.hello", { latest_version: "0.9.2", min_supported_version: "0.7.0" });
+  assert.match(await shows("update"), /0\.9\.2/);
+  await click("update", 2);
+  await gone("update");
+  await push("local.update_status", { state: "optional_available", current_version: "0.8.0", latest_version: "0.9.3" });
+  assert.match(await shows("update"), /0\.9\.3/);
+});
+
+test("a required update covers the page, at the start and in the middle of work", async () => {
+  await app.open({ rows: 60 });
+  await app.control({ update: { state: "required", min_supported_version: "0.9.0", can_retry: true }, faults: { load: { status: 426, error_code: "client_upgrade_required", times: 1 } } });
+  await scope("today");
+  await app.until(() => text("#pwUpdateGate .upd-title"), "gate");
+  assert.equal(await app.eval("document.querySelector('.app-shell').inert && document.getElementById('pwUpdateGate').contains(document.activeElement)"), true);
+  await push("local.update_status", { state: "preparing", progress_percent: 42, can_exit: false });
+  await app.until(async () => /42%/.test(await text("#pwUpdateView")), "progress");
+  await app.page.navigate(app.base + "/office/office2000-coord-1/?theme=light&update=required");
+  await app.until(() => text("#pwUpdateGate .upd-title"), "gate at the start");
+  await push("local.update_status", { state: "preparing", progress_percent: 7, can_exit: false });
+  await app.until(async () => /7%/.test(await text("#pwUpdateView")), "progress at the start");
+});

@@ -34,6 +34,10 @@ export const API = {
   dropzonePick: "/local/api/dropzone/pick", // POST -> {items} after the native OpenFileDialog
   smbOpen: "/local/api/smb/open", // POST {order_id, file_version} -> 204
   exportXlsx: "/local/api/exports/xlsx", // POST {load_id, scope, rows: [{id, revision}], selected_ids, columns} -> {saved, path?}
+  updateStatus: "/local/api/update/status", // GET -> {state, current_version, latest_version, min_supported_version, progress_percent, error_key, can_retry, can_exit}
+  updateCheck: "/local/api/update/check", // POST -> same
+  updateStart: "/local/api/update/start", // POST -> same
+  updateExit: "/local/api/update/exit", // POST
   lifecycleStream: "/local/api/lifecycle/stream" // SSE ?window=&document=
 };
 
@@ -68,13 +72,16 @@ export async function call(method, path, body) {
     init.body = JSON.stringify(body);
     init.keepalive = method === "PUT"; // a layout save must outlive a window that closes right after the drag
   }
+  if (method !== "GET") store.emit("write", { path, body }); // before the request: its event may arrive ahead of the answer
+  let out = { ok: false, status: 0, data: {} };
   try {
     const res = await fetch(path, init);
     const data = res.status === 204 ? {} : await res.json().catch(() => ({}));
-    return { ok: res.ok, status: res.status, data: data || {} };
-  } catch (e) {
-    return { ok: false, status: 0, data: {} };
-  }
+    out = { ok: res.ok, status: res.status, data: data || {} };
+  } catch (e) { /* status 0: the host did not answer */ }
+  if (method !== "GET" && !out.ok) store.emit("write", { path, body, failed: true });
+  if (out.status === 426) store.emit("upgrade-required");
+  return out;
 }
 
 export function errorText(res) {
@@ -285,29 +292,17 @@ export function createCoalescer(run, opts) {
 
 // Lifecycle stream (spec item 12). Core already re-read the touched IDs or coalesced the full reload before it
 // publishes local.refresh {scope, generation}; the Web re-reads the snapshot and refreshes an open detail.
+// handlers: {events: {name: (data) => ...}, reconnected()}
 export function connectEvents(handlers) {
-  if (typeof EventSource === "undefined") return null;
   const q = "?window=" + encodeURIComponent(WINDOW_ID) + "&document=" + encodeURIComponent(DOCUMENT_ID);
   const es = new EventSource(API.lifecycleStream + q);
   const parse = (e) => {
     try { return JSON.parse(e.data || "{}") || {}; } catch (err) { return {}; }
   };
-  es.addEventListener("orders_changed", (e) => {
-    const d = parse(e);
-    const ids = Array.isArray(d.order_ids) ? d.order_ids : (d.order_id !== undefined ? [d.order_id] : []);
-    if (ids.length) handlers.rows(ids);
-    else if (!d.target_username) handlers.dropzone();
-  });
-  es.addEventListener("order_deleted", (e) => {
-    const d = parse(e);
-    if (d.order_id !== undefined) handlers.deleted(d.order_id);
-  });
-  es.addEventListener("local.refresh", (e) => handlers.snapshot(parse(e)));
-  es.addEventListener("session_revoked", () => handlers.revoked());
+  Object.keys(handlers.events).forEach((name) => es.addEventListener(name, (e) => handlers.events[name](parse(e))));
   let wasOpen = false;
   es.onopen = () => {
     if (wasOpen) handlers.reconnected();
     wasOpen = true;
   };
-  return es;
 }

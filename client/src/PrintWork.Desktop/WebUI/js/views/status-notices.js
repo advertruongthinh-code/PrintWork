@@ -1,0 +1,100 @@
+// Server link, urgent alerts and updates on the Office page (spec items 9, 12). Each one stays until it is over or the user acts on it.
+import { API, $, t, call, errorText, store } from "../core/store.js";
+import { setNotice } from "../core/notice-bar.js";
+import { showToast } from "../core/confirm-modal.js";
+import { createUpdateView, softUpdateFromHello } from "./update-view.js";
+
+const ALERT_TEXT = {
+  file_replaced: () => t("Alert_file_replaced"),
+  printer_changed: () => t("Alert_printer_changed"),
+  order_cancelled: () => t("Alert_order_cancelled"),
+  order_reopened: () => t("Alert_order_reopened"),
+  offline_conflict: () => t("Alert_offline_conflict")
+};
+// The server also alerts the office that made the change, without naming it; those are skipped for a minute.
+const ALERT_OF_ACTION = { "replace-file": "file_replaced", "change-printer": "printer_changed", reopen: "order_reopened", cancel: "order_cancelled" };
+const OWN_MS = 60000;
+
+// app: {pinInspector(), views}
+export function createStatusNotices(app) {
+  // ---------- Link to the NAS ----------
+  function nas(d) {
+    const off = [["DS923+", d.ds923], ["DS918+", d.ds918]].filter((x) => x[1] === "offline").map((x) => x[0]).join(", ");
+    setNotice("nas", off ? { danger: true, text: t("Office_NasOffline", off) } : null);
+  }
+
+  // ---------- Urgent alerts: one line, the newest first ----------
+  let alerts = []; // {id, kind}
+  const own = new Map(); // "kind:order id" -> time this page sent the change
+  store.on("write", (w) => {
+    const m = /^\/local\/api\/orders\/(\d+|batch)\/([a-z-]+)$/.exec(w.path);
+    const kind = m && ALERT_OF_ACTION[m[2]];
+    if (!kind) return;
+    (m[1] === "batch" ? w.body.items.map((i) => i.id) : [m[1]]).forEach((id) => {
+      if (w.failed) own.delete(kind + ":" + id); else own.set(kind + ":" + id, Date.now());
+    });
+  });
+  function alert(id, kind) {
+    const key = kind + ":" + id;
+    const mine = Date.now() - (own.get(key) || 0) < OWN_MS;
+    own.delete(key);
+    if (mine || !ALERT_TEXT[kind]) return;
+    alerts = [{ id, kind }].concat(alerts.filter((a) => a.id !== id || a.kind !== kind));
+    renderAlerts();
+  }
+  function renderAlerts() {
+    if (!alerts.length) { setNotice("alerts", null); return; }
+    const { id, kind } = alerts[0];
+    const row = store.rows.find((r) => r.id === id);
+    const next = () => { alerts.shift(); renderAlerts(); };
+    setNotice("alerts", {
+      danger: true, text: (row ? row.code : "#" + id) + ": " + ALERT_TEXT[kind](),
+      detail: alerts.length > 1 ? t("Office_AlertMore", alerts.length - 1) : "",
+      actions: [[t("HiddenAlert_ViewNow"), () => { next(); app.pinInspector(); app.views.inspector.showFor([id]); }], [t("Btn_Close"), next]]
+    });
+  }
+
+  // ---------- Updates: a line for an optional one, the gate for a required or running one ----------
+  let version = "";
+  let required = false;
+  let started = false;
+  let last = null;
+  const gate = $("pwUpdateGate");
+  const view = createUpdateView($("pwUpdateView"), { t, onStart: () => act(API.updateStart), onExit: () => act(API.updateExit), onCheck: () => act(API.updateCheck) });
+  function offer(latest) {
+    setNotice("update", latest ? { text: t("Login_SoftUpdateBanner", latest), actions: [[t("Login_UpdateNow"), () => act(API.updateStart)], [t("Update_Later"), () => offer(null)]] } : null);
+  }
+  function update(s) {
+    if (typeof s.state !== "string") return;
+    last = s;
+    version = s.current_version || version;
+    if (s.state === "required") required = true;
+    const open = required || ["preparing", "ready_to_handoff", "handing_off"].indexOf(s.state) >= 0 || (started && s.state === "checking");
+    const was = !gate.classList.contains("hidden");
+    gate.classList.toggle("hidden", !open);
+    document.querySelector(".app-shell").inert = open;
+    if (open) {
+      view.render(s, required);
+      if (!was) view.focus();
+      return;
+    }
+    if (started && s.state === "failed") showToast(t(s.error_key || "Update_Failed"));
+    started = false;
+    if (s.state === "optional_available") offer(s.latest_version);
+    else if (s.state === "up_to_date") offer(null);
+  }
+  async function act(path) {
+    if (path === API.updateStart) started = true;
+    const res = await call("POST", path);
+    if (res.ok) { update(res.data); return; }
+    if (gate.classList.contains("hidden")) { started = false; showToast(errorText(res)); return; }
+    view.render(Object.assign({}, last, { state: "failed", error_key: res.data.message || "Login_LocalHostUnreachable", can_retry: true }), required);
+  }
+  async function readUpdate() {
+    const res = await call("GET", API.updateStatus);
+    if (res.ok) update(res.data);
+  }
+  store.on("upgrade-required", readUpdate);
+
+  return { nas, alert, update, readUpdate, locked: () => required, hello: (d) => { const latest = softUpdateFromHello(version, d); if (latest) offer(latest); } };
+}
