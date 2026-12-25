@@ -13,7 +13,9 @@ export function setNotice(key, o) {
     if (!old) return;
     const hadFocus = old.contains(document.activeElement);
     old.remove();
-    if (hadFocus) $("ordersTableWrap").focus({ preventScroll: true });
+    // On to the next line, or to the view that is open.
+    const next = hadFocus && [host.querySelector("button"), $("ordersTableWrap"), $("calMonthBtn")].find((n) => n && n.offsetParent);
+    if (next) next.focus({ preventScroll: true });
     return;
   }
   const line = el("div", "pw-notice" + (o.danger ? " is-danger" : ""));
@@ -29,8 +31,10 @@ export function setNotice(key, o) {
     b.addEventListener("click", onClick);
     line.appendChild(b);
   });
+  const at = old ? Array.from(old.querySelectorAll("button")).indexOf(document.activeElement) : -1;
   if (old) old.replaceWith(line);
   else host.insertBefore(line, Array.from(host.children).find((n) => rank(n.dataset.notice) > rank(key)) || null);
+  if (at >= 0 && line.querySelectorAll("button")[at]) line.querySelectorAll("button")[at].focus({ preventScroll: true });
 }
 
 // A set that was cut off or is out of step with the server must not pass for all of it. set: {complete, truncated}

@@ -3,6 +3,7 @@ import { API, $, t, el, ico, clear, call, errorText, store, badge, isOverdue, lo
 import { createTable } from "../core/table-controller.js";
 import { openPopover, closePopover, popoverOpen, popItem, popTitle, popSep, showToast } from "../core/confirm-modal.js";
 import { setNotice, partialNotice } from "../core/notice-bar.js";
+import { openMenu, announce } from "../core/popover-menu.js";
 import { saveLayout as saveLayoutPart } from "../core/ui-layout.js";
 import { openCalendar } from "../core/pw-calendar-widget.js";
 import { ORDER_FILTER_FIELDS, compile, serialize } from "../gh-filter-engine.js";
@@ -397,6 +398,9 @@ export function initOrders(app) {
     const b = el("button", "gh-ac-row");
     b.type = "button";
     b.dataset.acI = String(acActions.length);
+    b.id = "ordersAc" + acActions.length;
+    b.setAttribute("role", "option");
+    b.tabIndex = -1; // the input keeps the focus and names the current row
     acActions.push(act);
     const left = el("span", "gh-ac-left");
     if (iconNode) left.appendChild(iconNode);
@@ -516,8 +520,16 @@ export function initOrders(app) {
       if (sc.childNodes.length) nodes.push(sc);
       else if (cur) nodes.push(el("div", "pw-ac-hint", t("Office_EnterToFilter", cur)));
     }
+    const pop = $("sharedPopover");
     openPopover(box, nodes, {
       markAnchor: false,
+      onClose: () => {
+        delete pop.dataset.popKind;
+        pop.removeAttribute("role");
+        pop.removeAttribute("aria-label");
+        input.setAttribute("aria-expanded", "false");
+        input.removeAttribute("aria-activedescendant");
+      },
       place: (pop) => {
         const r = box.getBoundingClientRect();
         pop.style.setProperty("min-width", "296px");
@@ -525,13 +537,19 @@ export function initOrders(app) {
         pop.style.setProperty("top", r.bottom + 4 + "px");
       }
     });
-    $("sharedPopover").dataset.popKind = "filter-ac";
+    pop.dataset.popKind = "filter-ac";
+    pop.setAttribute("role", "listbox");
+    pop.setAttribute("aria-label", t("Office_FilterPlaceholder"));
+    input.setAttribute("aria-expanded", "true");
+    announce(t("Office_SuggestCount", acActions.length));
   }
   function setAcFocus(i) {
     const rowsEls = $("sharedPopover").querySelectorAll(".gh-ac-row");
     if (!rowsEls.length) return;
     acIdx = (i + rowsEls.length) % rowsEls.length;
     rowsEls.forEach((n, k) => n.classList.toggle("is-focus", k === acIdx));
+    rowsEls.forEach((n, k) => n.setAttribute("aria-selected", String(k === acIdx)));
+    input.setAttribute("aria-activedescendant", rowsEls[acIdx].id);
     rowsEls[acIdx].scrollIntoView({ block: "nearest" });
   }
   const acOpen = () => popoverOpen() && $("sharedPopover").dataset.popKind === "filter-ac";
@@ -556,7 +574,7 @@ export function initOrders(app) {
       } else if (e.key === "Enter") {
         e.preventDefault();
         commitInput();
-      }
+      } else if (acOpen()) closePopover(); // Tab goes on to the next control
     } else if (e.key === "Escape") {
       // Esc cancels the uncommitted text and hands focus back to the table.
       e.preventDefault();
@@ -642,8 +660,8 @@ export function initOrders(app) {
   }
   $("ordersScopeBtn").addEventListener("click", (e) => {
     e.stopPropagation();
-    if (popoverOpen()) { closePopover(); return; }
     const btn = e.currentTarget;
+    if (btn.classList.contains("is-open")) { closePopover(); return; }
     const items = [popTitle(t("Office_Scope"))];
     SCOPES.forEach((s) => {
       const b = scopeBounds(s, store.todayIso, null);
@@ -664,7 +682,7 @@ export function initOrders(app) {
       d.setAttribute("aria-label", t(labelKey));
       d.addEventListener("click", (ev) => {
         ev.stopPropagation();
-        openCalendar(d, range[key], (iso) => { if (iso) { range[key] = iso; d.textContent = fmtDate(iso); } }, { todayIso: store.todayIso });
+        openCalendar(d, range[key], (iso) => { if (iso) { range[key] = iso; d.textContent = fmtDate(iso); } }, { todayIso: store.todayIso, focus: true });
       });
       return d;
     };
@@ -682,7 +700,7 @@ export function initOrders(app) {
     });
     row.appendChild(apply);
     items.push(row);
-    openPopover(btn, items, { minWidth: 280, alignRight: true });
+    openMenu(btn, items, { minWidth: 280, alignRight: true, role: "dialog", arrows: true, label: t("Office_Scope"), focus: ".pop-item.active" });
   });
 
   // ---------- Export ----------

@@ -838,8 +838,8 @@ html[data-theme="dark"] .gh-fchip-op { border-color: rgba(171, 125, 248, 0.32); 
   position: absolute; top: 0; left: 0; bottom: 0; margin: 0; height: 100%; z-index: 50;
   border: none; border-right: 1px solid var(--border-strong); border-radius: 0;
   box-shadow: var(--shadow-float-right);
-  opacity: 0; pointer-events: none; transform: translateX(-14px);
-  transition: opacity 0.18s cubic-bezier(0.1, 1.18, 0, 1), transform 0.18s cubic-bezier(0.32, 0.72, 0, 1);
+  opacity: 0; pointer-events: none; transform: translateX(-14px); visibility: hidden;
+  transition: opacity 0.18s cubic-bezier(0.1, 1.18, 0, 1), transform 0.18s cubic-bezier(0.32, 0.72, 0, 1), visibility 0s 0.18s;
 }
 .dropzone-drawer.floating.slot-bottom {
   left: 0; right: 0; top: auto; bottom: 47px; width: 100% !important; max-width: none !important;
@@ -847,7 +847,7 @@ html[data-theme="dark"] .gh-fchip-op { border-color: rgba(171, 125, 248, 0.32); 
   box-shadow: var(--shadow-float-top); transform: translateY(14px);
 }
 .dropzone-drawer.floating.floating-open,
-.dropzone-drawer.floating.slot-bottom.floating-open { opacity: 1; pointer-events: auto; transform: translate(0, 0); }
+.dropzone-drawer.floating.slot-bottom.floating-open { opacity: 1; pointer-events: auto; transform: translate(0, 0); visibility: visible; transition-delay: 0s; }
 .dropzone-drawer.floating .dz-head { background: var(--bg-elevated); }
 #toggleDropzoneBtn {
   position: relative; z-index: 55; overflow: visible;
@@ -1187,10 +1187,10 @@ html[data-theme="dark"] .k-finish-badge { background: rgba(45, 90, 158, 0.24); c
   position: absolute; top: 0; right: 0; bottom: 0; margin: 0; height: 100%; z-index: 50;
   border: none; border-left: 1px solid var(--border-strong); border-radius: 0;
   box-shadow: var(--shadow-float-left);
-  opacity: 0; pointer-events: none; transform: translateX(14px);
-  transition: opacity 0.18s cubic-bezier(0.1, 1.18, 0, 1), transform 0.18s cubic-bezier(0.32, 0.72, 0, 1);
+  opacity: 0; pointer-events: none; transform: translateX(14px); visibility: hidden;
+  transition: opacity 0.18s cubic-bezier(0.1, 1.18, 0, 1), transform 0.18s cubic-bezier(0.32, 0.72, 0, 1), visibility 0s 0.18s;
 }
-.right-panel.floating.floating-open { opacity: 1; pointer-events: auto; transform: translateX(0); }
+.right-panel.floating.floating-open { opacity: 1; pointer-events: auto; transform: translateX(0); visibility: visible; transition-delay: 0s; }
 .right-panel.floating .rp-header { height: 47px; min-height: 47px; padding: 0 10px 0 12px; }
 .toolbar .inspector-toggle-btn { position: relative; z-index: 55; flex-shrink: 0; }
 .rp-header { height: 47px; min-height: 47px; padding: 0 10px 0 12px; border-bottom: none; box-shadow: inset 0 -1px 0 var(--border-line); display: flex; align-items: center; justify-content: space-between; gap: 6px; }
@@ -1461,7 +1461,8 @@ html[data-theme="dark"] .k-finish-badge { background: rgba(45, 90, 158, 0.24); c
 .pw-grp-btn { width: 26px; height: 26px; }
 .pw-table tbody tr.pw-empty-row:hover { background: transparent; }
 /* The grid keeps DOM focus on the scroll box; the current cell shows it. */
-#ordersTableWrap.kbd-nav:focus { box-shadow: none; }
+#ordersTableWrap:focus { box-shadow: none; }
+#ordersSplitArea.kbd-focus::after { content: ""; position: absolute; inset: 0; z-index: 40; pointer-events: none; outline: 2px solid var(--focus-blue); outline-offset: -2px; }
 #ordersTableWrap.kbd-nav:focus .cell-cursor { box-shadow: inset 0 0 0 2px var(--focus-blue); }
 .pw-col-list { display: flex; flex-direction: column; gap: 2px; max-height: calc(100vh - 140px); overflow-y: auto; }
 .pw-col-list > * { flex-shrink: 0; }

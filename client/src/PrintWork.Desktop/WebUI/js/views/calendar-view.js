@@ -131,6 +131,7 @@ export function initCalendar(app) {
       const b = el("button", "filter-row" + (printerFilter === name ? " active" : ""));
       b.type = "button";
       b.dataset.calPr = name;
+      b.setAttribute("aria-pressed", String(printerFilter === name));
       b.appendChild(el("span", "filter-row-left", name));
       b.appendChild(el("span", "filter-row-right num", fmtArea(m2p) + " m\u00b2"));
       fl.appendChild(b);
@@ -167,8 +168,9 @@ export function initCalendar(app) {
       const fb = el("button", "col-filter-btn" + (agendaSort && agendaSort.key === key ? " active" : ""));
       fb.type = "button";
       fb.dataset.agendaSort = key;
-      fb.dataset.tip = t("Filter_OpenColumn");
-      fb.setAttribute("aria-label", t("Filter_OpenColumn"));
+      fb.dataset.tip = t("Office_AgendaSort", t(labelKey));
+      fb.setAttribute("aria-label", fb.dataset.tip);
+      if (agendaSort && agendaSort.key === key) th.setAttribute("aria-sort", agendaSort.dir === "asc" ? "ascending" : "descending");
       fb.appendChild(ico(agendaSort && agendaSort.key === key ? (agendaSort.dir === "asc" ? "sort-asc" : "sort-desc") : "funnel", 13));
       inner.appendChild(fb);
       th.appendChild(inner);
@@ -221,6 +223,7 @@ export function initCalendar(app) {
       const b = el("button", "cal-st-btn" + (statusFilter === st ? " active" : ""));
       b.type = "button";
       b.dataset.calSt = st;
+      b.setAttribute("aria-pressed", String(statusFilter === st));
       b.dataset.tip = t("Office_FilterStatus", t(STATUS_META[st].key));
       const d = el("span", "badge-dot");
       d.style.setProperty("background", "var(" + STATUS_META[st].ink + ")");
@@ -279,7 +282,8 @@ export function initCalendar(app) {
     const week = mode === "week";
     // Rebuilding the grid keeps the keyboard on the same day, order or filter.
     const at = document.activeElement;
-    const key = at && $("view-calendar").contains(at) ? ["iso", "oid", "calPr", "agendaSort"].filter((k) => at.dataset[k]).map((k) => "[data-" + k.replace(/[A-Z]/g, (c) => "-" + c.toLowerCase()) + '="' + at.dataset[k] + '"]')[0] : null;
+    const mine = (n) => $("view-calendar").contains(n) || $("tb-calendar").contains(n);
+    const key = at && mine(at) ? ["iso", "oid", "calPr", "calSt", "agendaSort"].filter((k) => at.dataset[k]).map((k) => "[data-" + k.replace(/[A-Z]/g, (c) => "-" + c.toLowerCase()) + '="' + at.dataset[k] + '"]')[0] : null;
     $("calSearchWrap").classList.toggle("hidden", !week);
     $("calStatusFilters").classList.toggle("hidden", !week);
     $("calMonthView").classList.toggle("hidden", week);
@@ -291,7 +295,7 @@ export function initCalendar(app) {
     $("calPrevBtn").dataset.tip = t(week ? "Office_PrevWeek" : "Calendar_PrevPeriod");
     $("calNextBtn").dataset.tip = t(week ? "Office_NextWeek" : "Calendar_NextPeriod");
     if (week) renderWeek(); else renderMonth();
-    const back = key && $("view-calendar").querySelector(key);
+    const back = key && Array.from(document.querySelectorAll(key)).find(mine);
     if (back) back.focus();
   }
 

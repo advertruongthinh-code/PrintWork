@@ -1159,6 +1159,8 @@
   <data name="Office_PickWhy_not_found" xml:space="preserve"><value>không còn trong XuatFile</value></data>
   <data name="Office_PickWhy_outside_xuat_file" xml:space="preserve"><value>nằm ngoài XuatFile</value></data>
   <data name="Office_PickWhy_unsupported_extension" xml:space="preserve"><value>không phải tệp in được hỗ trợ</value></data>
+  <data name="Office_AgendaSort" xml:space="preserve"><value>Sắp xếp theo {0}</value></data>
+  <data name="Office_SuggestCount" xml:space="preserve"><value>{0} gợi ý. Dùng phím mũi tên để chọn.</value></data>
   <data name="Err_file_missing" xml:space="preserve"><value>Không tìm thấy tệp tại đường dẫn đã lưu.</value></data>
   <data name="Err_smb_unreachable" xml:space="preserve"><value>Chưa mở được thư mục mạng. Kiểm tra kết nối tới NAS rồi thử lại.</value></data>
   <data name="Err_export_write_failed" xml:space="preserve"><value>Chưa lưu được tệp Excel. Đóng tệp nếu đang mở hoặc chọn nơi lưu khác.</value></data>

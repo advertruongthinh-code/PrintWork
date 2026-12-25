@@ -233,7 +233,8 @@ export function createBatchBar(ctx) {
   // The pending ones need nothing from the user, so they share a line; each uncertain one is checked on its own.
   function showDuplicates(batches) {
     waiting = batches.length;
-    dupKeys.forEach((key) => setNotice(key, null));
+    const open = batches.filter((b) => b.status === "uncertain").map((b) => "dup-" + b.batch_op_id);
+    dupKeys.filter((key) => open.indexOf(key) < 0).forEach((key) => setNotice(key, null));
     const pending = batches.filter((b) => b.status !== "uncertain");
     setNotice("dup-pending", pending.length ? { tab: "orders", text: t("Office_DupPending", pending.length), detail: detailOf(pending) } : null);
     dupKeys = batches.filter((b) => b.status === "uncertain").map((b) => {
