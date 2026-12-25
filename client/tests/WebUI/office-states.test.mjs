@@ -236,3 +236,35 @@ test("an urgent alert stays in sight above every other line on a small window", 
     await app.page.send("Emulation.clearDeviceMetricsOverride");
   }
 });
+
+test("a colleague's alert is shown for an order this page was refused to change", async () => {
+  await app.open({ rows: 60, actor: "mgr-1" });
+  const ready = (await app.orders()).rows.filter((r) => r.status === "ready");
+  await app.click("#ordersSearch");
+  await app.type("trang_thai:ready");
+  await app.key("Enter");
+  await app.eval("(document.getElementById('ordersTableWrap').focus(), true)");
+  await app.key("ArrowDown");
+  await app.key("a", { ctrl: true });
+  await app.control({ order: { id: ready[1].id, note: "changed elsewhere" } });
+  await app.click("#ordBatchStateBtn");
+  await app.click('#sharedPopover [data-batch="cancel"]');
+  await app.click("#pwConfirmCard .btn-danger");
+  await app.until(() => app.eval("document.querySelectorAll('#sharedPopover [data-batch-result=failed]').length === 1"), "one refused");
+  assert.equal(await notice("alerts"), null); // the cancels of this page raise none
+  await push("order_urgent_alert", { order_id: ready[1].id, alert_kind: "order_cancelled", event_id: 9 });
+  assert.ok((await shows("alerts")).includes(ready[1].code));
+
+  // The event overtakes the refusal of a single cancel.
+  await app.open({ rows: 60, actor: "mgr-1" });
+  await app.click("#ordersSearch");
+  await app.type("ma_lenh:" + ready[2].code);
+  await app.key("Enter");
+  await app.click('#ordersTbody tr[data-id="' + ready[2].id + '"] td[data-col-key="customer"]');
+  await app.click("#rpFooter .btn-danger-ghost");
+  await app.control({ faults: { save: { status: 409, error_code: "revision_conflict", times: 1, delay_ms: 600 } } });
+  await app.click("#pwConfirmCard .btn-danger");
+  await app.until(async () => (await app.control({})).writes.some((w) => w.path.endsWith("/cancel")), "cancel sent");
+  await push("order_urgent_alert", { order_id: ready[2].id, alert_kind: "order_cancelled", event_id: 10 });
+  assert.ok((await shows("alerts")).includes(ready[2].code));
+});
