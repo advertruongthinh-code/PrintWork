@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -34,6 +35,8 @@ namespace PrintWork.Desktop.Services
     {
         /// <summary>Approved cap of concurrent image requests, so slow thumbnails cannot take the 32 connections from REST.</summary>
         public const int MaxConcurrentImages = 6;
+        /// <summary>Orders read at once after an event; all Office PCs hear the same event together.</summary>
+        public const int MaxConcurrentReads = 6;
         private static readonly HashSet<string> LayoutTableIds = new(StringComparer.Ordinal) { "orders" };
         /// <summary>An image waits this long for the server queue, then answers 503 so the browser socket is free again.</summary>
         public static readonly TimeSpan ImageWait = TimeSpan.FromSeconds(5);
@@ -459,41 +462,92 @@ namespace PrintWork.Desktop.Services
                     ids = _touched.ToArray();
                     _touched.Clear();
                 }
+                // Also for a table whose first load is still running: it starts over.
                 foreach (OrderTable table in Tables)
                 {
-                    if (table.Store.Current is null)
-                    {
-                        // A first load may be running: make it start over.
-                        table.Store.NoteServerChange();
-                        continue;
-                    }
-                    try
-                    {
-                        OrderSnapshotUpdate update = await table.Store.RefreshOrdersAsync(ids).ConfigureAwait(false);
-                        if (update.Changed && update.Snapshot is not null)
-                        {
-                            Announce(table, update.Snapshot);
-                        }
-                        if (update.NeedsFullReload)
-                        {
-                            _ = ReloadAsync(table);
-                        }
-                        else
-                        {
-                            lock (_lock)
-                            {
-                                table.CheckedAt = _clock();
-                            }
-                        }
-                    }
-                    catch (Exception ex)
-                    {
-                        _store.LogWarning($"Order row refresh failed: {ex.GetType().Name}");
-                        _ = ReloadAsync(table);
-                    }
+                    table.Store.NoteServerChange();
+                }
+                List<OrderTable> loaded = Tables.Where(t => t.Store.Current is not null).ToList();
+                if (loaded.Count != 0)
+                {
+                    await RefreshRowsAsync(ids, loaded).ConfigureAwait(false);
                 }
             }
         }
+
+        /// <summary>
+        /// Reads each order once for every loaded table. The first rows show at once, later ones in steps of the 500 ms window:
+        /// the page re-reads the whole set after each step.
+        /// </summary>
+        private async Task RefreshRowsAsync(long[] ids, List<OrderTable> tables)
+        {
+            string session = _session;
+            var queue = new Queue<long>(ids);
+            var running = new List<Task<KeyValuePair<long, OrderListItemResponse?>>>();
+            var arrived = new List<KeyValuePair<long, OrderListItemResponse?>>();
+            var reload = new HashSet<OrderTable>();
+            Stopwatch? shown = null;
+            while (queue.Count + running.Count != 0)
+            {
+                while (queue.Count != 0 && running.Count < MaxConcurrentReads)
+                {
+                    running.Add(_all.Store.ReadOrderAsync(queue.Dequeue()));
+                }
+                Task next = Task.WhenAny(running);
+                if (shown is not null && arrived.Count != 0)
+                {
+                    // Rows already read never wait for one slow order.
+                    double left = (OrderSnapshotStore.CoalesceWindow - shown.Elapsed).TotalMilliseconds;
+                    next = Task.WhenAny(next, Task.Delay(Math.Max(0, (int)left)));
+                }
+                await next.ConfigureAwait(false);
+                List<Task<KeyValuePair<long, OrderListItemResponse?>>> done = running.Where(t => t.IsCompleted).ToList();
+                running.RemoveAll(done.Contains);
+                if (done.FirstOrDefault(t => t.Status != TaskStatus.RanToCompletion) is Task failed)
+                {
+                    // Server unreachable: one full reload replaces the reads still waiting.
+                    _store.LogWarning($"Order row refresh failed: {failed.Exception?.InnerException?.GetType().Name}");
+                    queue.Clear();
+                    reload.UnionWith(tables);
+                }
+                if (_session != session)
+                {
+                    return;
+                }
+                arrived.AddRange(done.Where(t => t.Status == TaskStatus.RanToCompletion).Select(t => t.Result));
+                if (shown is not null && shown.Elapsed < OrderSnapshotStore.CoalesceWindow && queue.Count + running.Count != 0)
+                {
+                    continue;
+                }
+                foreach (OrderTable table in tables)
+                {
+                    OrderSnapshotUpdate update = table.Store.ApplyOrders(arrived);
+                    if (update.Changed && update.Snapshot is not null)
+                    {
+                        Announce(table, update.Snapshot);
+                    }
+                    if (update.NeedsFullReload)
+                    {
+                        reload.Add(table);
+                    }
+                }
+                arrived.Clear();
+                shown = Stopwatch.StartNew();
+            }
+            foreach (OrderTable table in tables)
+            {
+                if (reload.Contains(table))
+                {
+                    _ = ReloadAsync(table);
+                    continue;
+                }
+                lock (_lock)
+                {
+                    table.CheckedAt = _clock();
+                }
+            }
+        }
+
 
         private void ReloadTables()
         {

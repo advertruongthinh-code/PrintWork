@@ -734,6 +734,43 @@ namespace PrintWork.Core.Tests
         }
 
         [Fact]
+        public async Task A_batch_event_reads_each_order_once_for_both_tables_and_shows_rows_as_they_arrive()
+        {
+            await SendAsync("GET", "order-statistics?from=2026-01-01&through=2026-12-31", null, 200);
+            List<long> ids = (await SendAsync("GET", "orders", null, 200)).GetProperty("rows").EnumerateArray().Take(50).Select(Id).ToList();
+            _http.Clear();
+            int open = 0;
+            int most = 0;
+            var last = new TaskCompletionSource<bool>();
+            _http.Gate = async r =>
+            {
+                most = Math.Max(most, Interlocked.Increment(ref open));
+                await (r.RequestUri.AbsolutePath == "/api/orders/" + ids[0] ? last.Task : Task.Delay(5));
+                Interlocked.Decrement(ref open);
+            };
+            Task handled = _bridge.HandleServerEventAsync(new ServerEventMessage { Type = "orders_changed", OrderIds = ids });
+            for (int i = 0; i < 500 && RefreshCount() < 2; i++)
+            {
+                await Task.Delay(10);
+            }
+            // One order is still being read, yet the other 49 are already on screen, in a few steps instead of 49.
+            Assert.False(handled.IsCompleted);
+            Assert.InRange(RefreshCount(), 2, 5);
+            last.SetResult(true);
+            await handled;
+            Assert.Equal(ids.Select(id => "GET /api/orders/" + id).OrderBy(l => l), _http.All().OrderBy(l => l));
+            Assert.InRange(most, 2, OfficeBridge.MaxConcurrentReads);
+
+            int RefreshCount()
+            {
+                lock (_pushed)
+                {
+                    return _pushed.Count(p => p.Name == "local.refresh" && p.Data.GetProperty("scope").GetString() == "orders");
+                }
+            }
+        }
+
+        [Fact]
         public async Task Events_without_ids_touch_only_the_dropzone_and_operator_copies_are_dropped()
         {
             await SendAsync("GET", "orders", null, 200);

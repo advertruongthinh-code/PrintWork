@@ -212,24 +212,25 @@ namespace PrintWork.Core.Services
             }
         }
 
-        // Re-reads the given IDs and updates rows in place; asks for a full reload only when a row enters or leaves the scope.
-        public async Task<OrderSnapshotUpdate> RefreshOrdersAsync(IEnumerable<long> orderIds, CancellationToken ct = default)
+        // One order as the server has it now; a null value means deleted or no longer visible.
+        public async Task<KeyValuePair<long, OrderListItemResponse?>> ReadOrderAsync(long id, CancellationToken ct = default)
         {
-            NoteServerChange();
-            var update = new OrderSnapshotUpdate();
-            var fresh = new Dictionary<long, OrderListItemResponse?>();
-            foreach (long id in orderIds.Distinct())
+            try
             {
-                try
-                {
-                    OrderDetailResponse detail = await _api.GetOrderDetailAsync(id, ct).ConfigureAwait(false);
-                    fresh[id] = detail.Order.DeletedAt.HasValue ? null : ToListItem(detail);
-                }
-                catch (ApiException ex) when (ex.StatusCode == HttpStatusCode.NotFound || ex.StatusCode == HttpStatusCode.Forbidden)
-                {
-                    fresh[id] = null;
-                }
+                OrderDetailResponse detail = await _api.GetOrderDetailAsync(id, ct).ConfigureAwait(false);
+                return new(id, detail.Order.DeletedAt.HasValue ? null : ToListItem(detail));
             }
+            catch (ApiException ex) when (ex.StatusCode == HttpStatusCode.NotFound || ex.StatusCode == HttpStatusCode.Forbidden)
+            {
+                return new(id, null);
+            }
+        }
+
+        // Updates rows in place; asks for a full reload only when a row enters or leaves the scope.
+        // Call NoteServerChange before reading the orders, so a load already running starts over.
+        public OrderSnapshotUpdate ApplyOrders(IEnumerable<KeyValuePair<long, OrderListItemResponse?>> fresh)
+        {
+            var update = new OrderSnapshotUpdate();
             lock (_lock)
             {
                 OrderSnapshot? snap = _current;
