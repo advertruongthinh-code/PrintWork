@@ -1,9 +1,12 @@
 using System;
 using System.Collections.Generic;
+using System.Net;
+using System.Net.Http;
 using System.Text;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using PrintWork.Core.Services;
 using PrintWork.Desktop.Services;
 using Xunit;
 
@@ -41,6 +44,24 @@ namespace PrintWork.Core.Tests
         {
             var hosts = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "10.0.0.10", "192.168.1.10", "nas-hq.adver-tt.local" };
             Assert.Equal(accepted, CoreBridgeBackend.IsUncRoot(root, hosts));
+        }
+
+        [Fact]
+        public void Settings_accept_hosts_of_the_approved_gpo_shares_and_refuse_others()
+        {
+            using var tmp = new TempDirScope();
+            var store = new LocalConfigStore(tmp.Path);
+            using var api = new ApiClient(store, "1.0.0", new StubHttpHandler((_, _) => new HttpResponseMessage(HttpStatusCode.NotFound)));
+            var backend = new CoreBridgeBackend(api, store, new UpdateService(api, store), () => null, () => { },
+                () => new[] { @"\\nas-hq.adver-tt.local\XuatFile" });
+            SettingsView settings = backend.GetSettings();
+            settings.ThemeMode = "light";
+
+            settings.OfficeDropzoneUncRoot = @"\\nas-hq.adver-tt.local\XuatFile";
+            Assert.Equal(settings.OfficeDropzoneUncRoot, backend.PutSettings(settings).OfficeDropzoneUncRoot);
+            settings.WorkshopUncRoot = @"\\unknown.adver-tt.local\SanXuat";
+            Assert.Equal("validation_failed", Assert.Throws<BridgeException>(() => backend.PutSettings(settings)).Code);
+            Assert.NotEqual(settings.WorkshopUncRoot, store.LoadConfig().WorkshopUncRoot);
         }
 
         [Fact]

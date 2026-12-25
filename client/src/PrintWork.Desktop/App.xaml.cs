@@ -33,6 +33,7 @@ namespace PrintWork.Desktop
         private LocalWebHost? _webHost;
         private HostWindowManager? _webWindows;
         private bool _webLoginShown;
+        private Task _webBrowserExit = Task.CompletedTask;
 
         private Mutex? _singleInstanceMutex;
         private EventWaitHandle? _wakeEvent;
@@ -93,7 +94,7 @@ namespace PrintWork.Desktop
             {
                 // Replacer copy started by PortableUpdateHandoff: no UI, no session lock, no tray.
                 var swap = new PortableSwapService(new LocalConfigStore());
-                int replaceCode = PortableUpdateHandoff.RunChild(options, swap.LoadJournal, (runId, target) => swap.ApplyRun(runId, target));
+                int replaceCode = PortableUpdateHandoff.RunChild(options, swap.InstallRootOf, swap.LoadJournal, (runId, target) => swap.ApplyRun(runId, target));
                 Shutdown(replaceCode);
                 return;
             }
@@ -119,7 +120,7 @@ namespace PrintWork.Desktop
             _configStore = new LocalConfigStore(_qaDataDir);
             var portable = new PortableSwapService(_configStore);
             // A recovery copy the launcher started serves the install its verified journal names.
-            string installRoot = portable.LoadRecoveryJournal(appDir)?.TargetDir ?? UpdateService.FindInstallRoot(appDir);
+            string installRoot = portable.InstallRootOf(appDir);
             string sessionMutexName = @"Local\PrintWorkDesktopSingleInstance" + _instanceSuffix;
             bool otherSession = Mutex.TryOpenExisting(sessionMutexName, out Mutex? running);
             running?.Dispose();
@@ -137,7 +138,7 @@ namespace PrintWork.Desktop
             }
             if (!qaMock && PortableUpdateHandoff.ActiveVersionElsewhere(installRoot, appDir) is string activeExe)
             {
-                // A flat install after its first swap, or an old folder: the version current.json names runs instead.
+                // A flat install after its first swap, an old folder, or a newer flat copy beside it: the selected version runs instead.
                 PortableUpdateHandoff.StartDesktop(activeExe, e.Args);
                 Shutdown(0);
                 return;
@@ -195,7 +196,7 @@ namespace PrintWork.Desktop
                 DesktopLocalizationProvider.Instance.Get(LocalizationKeys.UpdateAvailableTitle),
                 DesktopLocalizationProvider.Instance.Format(LocalizationKeys.LoginSoftUpdateBanner, version))));
             PortableUpdateHandoff.BeforeHandoff = () => Dispatcher.InvokeAsync(CloseForPortableHandoffAsync).Task.Unwrap();
-            PortableUpdateHandoff.HandoffFailed = () => Dispatcher.BeginInvoke(new Action(() => OpenUpdateGate(null)));
+            PortableUpdateHandoff.HandoffFailed = failureKey => Dispatcher.BeginInvoke(new Action(() => OpenUpdateGate(null, failureKey)));
             _apiClient.SessionInvalidated += (_, _) => Dispatcher.BeginInvoke(new Action(HandleSessionInvalidated));
             InitializeTrayIcon();
             if (options.Surface == UiSurface.Web)
@@ -817,7 +818,9 @@ namespace PrintWork.Desktop
             }
         }
 
-        private void OpenUpdateGate(ReleaseManifestResponse? preloadedManifest)
+        private void OpenUpdateGate(ReleaseManifestResponse? preloadedManifest) => OpenUpdateGate(preloadedManifest, failureKey: null);
+
+        private void OpenUpdateGate(ReleaseManifestResponse? preloadedManifest, string? failureKey)
         {
             if (_isExitingForUpdate || _apiClient is null || _updateService is null || _configStore is null)
             {
@@ -836,7 +839,7 @@ namespace PrintWork.Desktop
             _ = _eventListener?.StopAsync();
             _webWindows?.Close();
             _webLoginShown = false;
-            var win = new UpdateGateWindow(_apiClient, _updateService, _configStore, preloadedManifest, ExitForUpdateInstaller);
+            var win = new UpdateGateWindow(_apiClient, _updateService, _configStore, preloadedManifest, ExitForUpdateInstaller, failureKey: failureKey);
             SwapActiveWindow(win, showWindow: true);
         }
 
@@ -999,17 +1002,22 @@ namespace PrintWork.Desktop
             }
         }
 
-        /// <summary>Phase 1 of the Portable handoff: the Web host, its windows and the SSE listener close before the replacer starts.</summary>
+        /// <summary>Phase 1 of the Portable handoff: the Web host, its windows, their WebView2 browser and the SSE listener close before the replacer starts.</summary>
         private async Task CloseForPortableHandoffAsync()
         {
             if (_eventListener is not null)
             {
                 await _eventListener.StopAsync();
             }
-            _webWindows?.Dispose();
-            _webWindows = null;
+            if (_webWindows is not null)
+            {
+                _webBrowserExit = _webWindows.CloseForHandoff();
+                _webWindows = null;
+            }
             _webHost?.Dispose();
             _webHost = null;
+            // Kept in a field: a retry after a timeout waits for the same browser again. StartAsync holds the time limit.
+            await _webBrowserExit;
         }
 
         private void ExitForUpdateInstaller()
