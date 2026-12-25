@@ -102,6 +102,9 @@ namespace PrintWork.Deployer.Remote.Tests
         /// <summary>Runs right after a server start, with the version that started.</summary>
         public Action<string>? OnStart { get; set; }
 
+        /// <summary>The server's answer to every login, as when it cannot reach the domain; null for a normal login.</summary>
+        public string? LoginError { get; set; }
+
         /// <summary>How often a backup file was opened in a way that could write to it.</summary>
         public int WritableBackupOpens { get; private set; }
 
@@ -423,6 +426,10 @@ namespace PrintWork.Deployer.Remote.Tests
                 case "stop":
                     Running = false;
                     return Container is null ? noContainer : FakeSshSession.Ok();
+                case "rm" when Container is not null && a.Last() == ServerId:
+                    Container = null;
+                    Running = false;
+                    return FakeSshSession.Ok();
                 case "restart":
                     if (Container is null)
                     {
@@ -548,6 +555,8 @@ namespace PrintWork.Deployer.Remote.Tests
                     body = "{\"db_ok\":true,\"manifest_ok\":true,\"role_mapping\":{\"loaded\":" + (mapping is null ? "false" : "true") + ",\"entries\":" + count
                         + ",\"hash_prefix\":\"" + (hash.Length > 0 ? hash.Substring(0, 8) : string.Empty) + "\"},\"deployment_id\":\"" + Db.Id + "\",\"server_version\":\"" + Container + "\"}";
                     break;
+                case "/api/auth/login" when LoginError is not null:
+                    return Http(503, "{\"error_code\":\"" + LoginError + "\"}");
                 case "/api/auth/login":
                     PrintWorkRole? role = mapping?.Resolve(new[] { ManagerSid }).Role;
                     if (role is null)

@@ -25,8 +25,6 @@ namespace PrintWork.Deployer.Remote.Nas
         private const string ReleaseManifestName = "release-manifest.json";
         private const int BufferSize = 81920;
 
-        private static readonly string[] StackContainers = { "printwork-server", "printwork-thumbs", "printwork-cloudflared" };
-
         private readonly ISshSession _ssh;
         private readonly IRemoteFileSystem _files;
         private readonly IPackageSource _source;
@@ -407,8 +405,8 @@ namespace PrintWork.Deployer.Remote.Nas
             {
                 _roleMappingWrittenThisRun = await _config.WriteAsync(env, _opts.RoleMappingJson, request.Mode, ct).ConfigureAwait(false);
 
-                IReadOnlyList<string> files = await ComposeFilesAsync(ct).ConfigureAwait(false);
-                CommandResult check = await _ssh.RunAsync(_docker.ComposeConfigQuiet(files, _layout.EnvFile, await ProfileAsync(ct).ConfigureAwait(false)), ct).ConfigureAwait(false);
+                IReadOnlyList<string> files = await _recovery.ComposeFilesAsync(ct).ConfigureAwait(false);
+                CommandResult check = await _ssh.RunAsync(_docker.ComposeConfigQuiet(files, _layout.EnvFile, await _recovery.ProfileAsync(ct).ConfigureAwait(false)), ct).ConfigureAwait(false);
                 if (!check.Succeeded)
                 {
                     throw new DeployerException(DeployerErrorCode.ConfigInvalid, "docker compose rejected the new configuration (exit " + check.ExitCode.ToString(CultureInfo.InvariantCulture) + ")", DeployPhase.P5);
@@ -467,13 +465,13 @@ namespace PrintWork.Deployer.Remote.Nas
             _startRequested = true;
             if (request.Mode == DeployMode.Bootstrap)
             {
-                if ((await ReadProjectContainersAsync(ct).ConfigureAwait(false)).Count != 0)
+                if ((await _recovery.ReadProjectContainersAsync(ct).ConfigureAwait(false)).Count != 0)
                 {
                     throw new DeployerException(DeployerErrorCode.ConfigInvalid, "the bootstrap project already owns containers", DeployPhase.P6);
                 }
             }
 
-            await ComposeUpAsync(DeployPhase.P6, ct).ConfigureAwait(false);
+            await _recovery.ComposeUpAsync(DeployPhase.P6, ct).ConfigureAwait(false);
             await _recovery.WaitForHealthAsync(request.TargetVersion, DeployPhase.P6, ct).ConfigureAwait(false);
         }
 
@@ -612,37 +610,6 @@ namespace PrintWork.Deployer.Remote.Nas
                 ? Array.Empty<RoleMappingDifference>()
                 : await _snapshots.CompareRightsAsync(snapshot.FolderName, ct).ConfigureAwait(false);
 
-        private async Task<IReadOnlyDictionary<string, string>> ReadProjectContainersAsync(CancellationToken ct)
-        {
-            var list = new RemoteCommand(_caps.DockerPath, new[]
-            {
-                "ps", "-a", "--no-trunc", "--filter", "label=com.docker.compose.project.working_dir=" + _layout.Home,
-                "--format", "{{.ID}}|{{.Names}}",
-            }, elevate: _caps.ElevateDocker);
-            CommandResult result = await _ssh.RunAsync(list, ct).ConfigureAwait(false);
-            if (!result.Succeeded)
-            {
-                throw new DeployerException(DeployerErrorCode.StepFailed, "could not verify Bootstrap containers");
-            }
-
-            var found = new Dictionary<string, string>(StringComparer.Ordinal);
-            foreach (string line in result.Stdout.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
-            {
-                string[] fields = line.Split('|');
-                if (fields.Length != 2 || fields[0].Length != 64 || !System.Linq.Enumerable.All(fields[0], Uri.IsHexDigit))
-                {
-                    throw new DeployerException(DeployerErrorCode.StepFailed, "Docker returned an invalid container identity");
-                }
-
-                if (Array.IndexOf(StackContainers, fields[1]) >= 0)
-                {
-                    found.Add(fields[1], fields[0]);
-                }
-            }
-
-            return found;
-        }
-
         public Task RestoreReleaseManifestAsync(DeploySnapshot? snapshot, CancellationToken ct) => _snapshots.RestoreReleaseManifestAsync(snapshot, ct);
 
         public Task CleanTempAsync(CancellationToken ct) => _state.CleanTempAsync(_stamp, ct);
@@ -673,7 +640,8 @@ namespace PrintWork.Deployer.Remote.Nas
             }
             else
             {
-                _journalRecord = _journalRecord.WithUpdate("NeedsManualRecovery", _journalRecord.CompletedPhase, startRequested: _startRequested, utcNow: _utcNow());
+                _journalRecord = _journalRecord.WithUpdate("NeedsManualRecovery", _journalRecord.CompletedPhase, startRequested: _startRequested, utcNow: _utcNow(),
+                    failure: result.Code + ": " + result.Message);
                 await _journal.WriteIntentAsync(_journalRecord, ct).ConfigureAwait(false);
             }
         }
@@ -755,27 +723,6 @@ namespace PrintWork.Deployer.Remote.Nas
 
         private async Task<bool> ImageExistsAsync(string image, CancellationToken ct) =>
             (await _ssh.RunAsync(_docker.ImageExists(image), ct).ConfigureAwait(false)).Succeeded;
-
-        private async Task<IReadOnlyList<string>> ComposeFilesAsync(CancellationToken ct)
-        {
-            var files = new List<string> { _layout.ComposeFile };
-            if (await _shell.ExistsAsync(_layout.ComposeProductionFile, ct).ConfigureAwait(false))
-            {
-                files.Add(_layout.ComposeProductionFile);
-            }
-
-            return files;
-        }
-
-        private async Task ComposeUpAsync(DeployPhase phase, CancellationToken ct)
-        {
-            IReadOnlyList<string> files = await ComposeFilesAsync(ct).ConfigureAwait(false);
-            CommandResult up = await _ssh.RunAsync(_docker.ComposeUp(files, _layout.EnvFile, await ProfileAsync(ct).ConfigureAwait(false)), ct).ConfigureAwait(false);
-            if (!up.Succeeded)
-            {
-                throw new DeployerException(DeployerErrorCode.StepFailed, "docker compose up failed (exit " + up.ExitCode.ToString(CultureInfo.InvariantCulture) + ")", phase);
-            }
-        }
 
         private async Task FetchAsync(DeployRequest request, string name, string remoteFolder, CancellationToken ct)
         {

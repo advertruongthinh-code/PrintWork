@@ -175,12 +175,7 @@ namespace PrintWork.Deployer.Remote.Nas
             }
 
             string folder = _layout.StateFolder(snapshot.FolderName);
-            HashSet<string> saved = await VerifySavedAsync(folder, ct).ConfigureAwait(false);
-            if (!saved.Contains(SavedEnv) || !saved.Contains(SavedCompose))
-            {
-                throw new DeployerException(DeployerErrorCode.StepFailed, "the snapshot has no .env or no compose file");
-            }
-
+            HashSet<string> saved = await VerifyConfigAsync(folder, ct).ConfigureAwait(false);
             await PutBackAsync(folder, SavedEnv, _layout.EnvFile, SecretMode, ct).ConfigureAwait(false);
             await PutBackAsync(folder, SavedCompose, _layout.ComposeFile, ComposeMode, ct).ConfigureAwait(false);
             if (saved.Contains(SavedProduction))
@@ -255,6 +250,21 @@ namespace PrintWork.Deployer.Remote.Nas
             }
 
             return sb.ToString();
+        }
+
+        /// <summary>The snapshot of an earlier run, after every copy was hashed again. Throws when it cannot put the configuration back.</summary>
+        public async Task<DeploySnapshot> OpenAsync(string folderName, CancellationToken ct)
+        {
+            HashSet<string> saved = await VerifyConfigAsync(_layout.StateFolder(folderName), ct).ConfigureAwait(false);
+            return new DeploySnapshot(folderName, null, saved.Contains(SavedRoleMapping), saved.Contains(SavedManifest));
+        }
+
+        private async Task<HashSet<string>> VerifyConfigAsync(string folder, CancellationToken ct)
+        {
+            HashSet<string> saved = await VerifySavedAsync(folder, ct).ConfigureAwait(false);
+            return saved.Contains(SavedEnv) && saved.Contains(SavedCompose)
+                ? saved
+                : throw new DeployerException(DeployerErrorCode.StepFailed, "the snapshot has no .env or no compose file");
         }
 
         // The names the marker lists ("<sha256>  <name>" per line), after every copy was hashed again and matched.

@@ -43,7 +43,8 @@ namespace PrintWork.Deployer.Remote.Nas
             int? roleMappingEntries,
             string updatedUtc,
             string? resolvedBy = null,
-            string? resolution = null)
+            string? resolution = null,
+            string? failure = null)
         {
             RunId = ValidateRunId(runId);
             Mode = mode == "Upgrade" || mode == "Bootstrap"
@@ -71,6 +72,7 @@ namespace PrintWork.Deployer.Remote.Nas
                 : updatedUtc;
             ResolvedBy = resolvedBy;
             Resolution = resolution;
+            Failure = failure;
 
             ValidateConsistency();
         }
@@ -119,6 +121,9 @@ namespace PrintWork.Deployer.Remote.Nas
         /// <summary>How that person closed it (a fixed code, sometimes with a backup name).</summary>
         public string? Resolution { get; }
 
+        /// <summary>Error code and reason of the step this run stopped at; null when it was cut off without a result.</summary>
+        public string? Failure { get; }
+
         /// <summary>
         /// Only Done, a pre-P6 Aborted or a run that a person Resolved is terminal; NeedsManualRecovery or any mid-phase journal blocks subsequent runs.
         /// </summary>
@@ -143,7 +148,8 @@ namespace PrintWork.Deployer.Remote.Nas
             string? roleMappingHash = null,
             int? roleMappingEntries = null,
             DateTime? utcNow = null,
-            string? previousVersion = null)
+            string? previousVersion = null,
+            string? failure = null)
         {
             bool nextStartRequested = StartRequested || (startRequested ?? false);
             return new DeploymentJournalRecord(
@@ -164,7 +170,8 @@ namespace PrintWork.Deployer.Remote.Nas
                 roleMappingRevision ?? RoleMappingRevision,
                 roleMappingHash ?? RoleMappingHash,
                 roleMappingEntries ?? RoleMappingEntries,
-                Time(utcNow ?? DateTime.UtcNow));
+                Time(utcNow ?? DateTime.UtcNow),
+                failure: failure ?? Failure);
         }
 
         /// <summary>The terminal record after a person closed this run. The completed phase and start_requested stay as evidence.</summary>
@@ -172,7 +179,7 @@ namespace PrintWork.Deployer.Remote.Nas
             new DeploymentJournalRecord(
                 RunId, Mode, DeploymentId, PreviousVersion, TargetVersion, PackageChecksum, "Resolved", CompletedPhase, StartRequested,
                 SourceSchemaVersion, TargetSchemaVersion, InitiallyRunning, BackupId, SnapshotFolder, RoleMappingRevision, RoleMappingHash,
-                RoleMappingEntries, Time(utcNow), actor, resolution);
+                RoleMappingEntries, Time(utcNow), actor, resolution, Failure);
 
         private static string Time(DateTime utc) =>
             utc.ToUniversalTime().ToString(ConfigGenerator.RoleMappingTimeFormat, CultureInfo.InvariantCulture);
@@ -204,6 +211,7 @@ namespace PrintWork.Deployer.Remote.Nas
                 w.WriteString("updated_utc", UpdatedUtc);
                 WriteOptionalString(w, "resolved_by", ResolvedBy);
                 WriteOptionalString(w, "resolution", Resolution);
+                WriteOptionalString(w, "failure", Failure);
                 w.WriteEndObject();
             }
 
@@ -263,7 +271,8 @@ namespace PrintWork.Deployer.Remote.Nas
                     OptionalInt(root, "role_mapping_entries"),
                     RequiredString(root, "updated_utc"),
                     OptionalString(root, "resolved_by"),
-                    OptionalString(root, "resolution"));
+                    OptionalString(root, "resolution"),
+                    OptionalString(root, "failure"));
             }
         }
 
@@ -501,7 +510,7 @@ namespace PrintWork.Deployer.Remote.Nas
             if (await _shell.IsStateDirectoryTrustedAsync(ct).ConfigureAwait(false) != true
                 && await _shell.EnvHasValueAsync(_layout.EnvFile, ConfigGenerator.HomeInContainerKey, ct).ConfigureAwait(false))
             {
-                throw new DeployerException(DeployerErrorCode.ConfigInvalid, "deploy-state is missing or was replaced, so an unfinished run cannot be ruled out");
+                throw new DeployerException(DeployerErrorCode.DeployStateLost, "deploy-state is missing or was replaced, so an unfinished run cannot be ruled out");
             }
 
             IReadOnlyList<string> names = await _shell.ListNamesAsync(_layout.DeployStateDir, ct).ConfigureAwait(false);

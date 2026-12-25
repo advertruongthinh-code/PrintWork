@@ -121,7 +121,7 @@ namespace PrintWork.Deployer.Remote.Tests
                 bool upgrade = decision.Mode == DeployMode.Upgrade;
                 string? expected = upgrade ? null : Expected ?? Nas.Text(StatefulNas.Mapping) ?? Candidate;
                 var request = new DeployRequest(decision, _manifest, ServerPkg, ClientPkg, Nas.Container, upgrade ? "1.0.0" : null, null, "1.0.0", false, 3, "manager",
-                    upgrade ? StatefulNas.DeploymentId : null, false, false,
+                    upgrade ? Nas.Db.Id : null, false, false,
                     expected is null ? null : SnapshotService.ComputeRevision(expected), expected is null ? null : RoleMappingFile.Parse(expected).CanonicalHash(), CanarySids);
                 var probe = new NasProbe(Nas);
                 var ops = new DeployOperations(Nas, new SshRemoteFileSystem(Nas), _source, probe, new NoChecks(), new RemoteCapabilities(), Layout, options);
@@ -131,6 +131,12 @@ namespace PrintWork.Deployer.Remote.Tests
 
             public RunRecovery Recovery() =>
                 new RunRecovery(Nas, new SshRemoteFileSystem(Nas), new NasProbe(Nas), new RemoteCapabilities(), Layout, Options());
+
+            public Task<RunInspection> InspectAsync(bool withLogin = true) =>
+                Recovery().InspectAsync(Unfinished()!, withLogin ? new CanaryAccount("qa", "pw") : null, CancellationToken.None);
+
+            public Task ResolveAsync(RunInspection seen) =>
+                Recovery().ResolveAsync(Unfinished()!, seen, "owner@pc", _ => Task.CompletedTask, CancellationToken.None);
 
             public DeploymentJournalRecord? Unfinished() => Nas.Journals().SingleOrDefault(j => !j.IsTerminal);
 
@@ -202,7 +208,7 @@ namespace PrintWork.Deployer.Remote.Tests
             Assert.Equal((DeployOutcome.Failed, DeployPhase.P7, DeployerErrorCode.HealthCheckFailed), (r.Outcome, r.LastPhase, r.Code));
             Assert.Contains("schema v" + reached + " does not match expected target schema v" + packageSchema, r.Message, StringComparison.Ordinal);
             Assert.True(w.Nas.Running && w.Nas.Container == "1.1.0");
-            Assert.Equal(RunResolution.RestoreNeeded, await w.Recovery().InspectAsync(w.Unfinished()!, CancellationToken.None));
+            Assert.Equal(RunResolution.ReturnToPrevious, (await w.InspectAsync()).Way);
         }
 
         [Theory]
@@ -273,36 +279,39 @@ namespace PrintWork.Deployer.Remote.Tests
                     Assert.True(left == w.Nas.Fingerprint(), where + " restart " + restart + " changed the NAS");
                 }
 
-                RunRecovery recovery = w.Recovery();
-                RunResolution way = await recovery.InspectAsync(run, CancellationToken.None);
-                ways.Add(way);
+                RunInspection seen = await w.InspectAsync();
+                ways.Add(seen.Way);
                 Assert.True(left == w.Nas.Fingerprint(), where + ": looking changed the NAS");
                 if (!run.StartRequested)
                 {
-                    Assert.Equal(RunResolution.ResumePrevious, way);
-                    await recovery.ResolveAsync(run, way, "owner@pc", CancellationToken.None);
+                    Assert.Equal(RunResolution.ResumePrevious, seen.Way);
+                    await w.ResolveAsync(seen);
                     Assert.True(w.Nas.Running && w.Nas.Container == "1.0.0", where);
                     Assert.True(before == w.Nas.Text(StatefulNas.Env) + w.Nas.Text(StatefulNas.Compose) + w.Nas.Text(StatefulNas.Production), where + ": configuration");
                     Assert.Equal((StatefulNas.DeploymentId, 7, 0, "order-1"), w.Nas.Db);
                 }
                 else
                 {
-                    // After start_requested the old version never comes back on its own or by this action.
-                    await Assert.ThrowsAsync<DeployerException>(() => recovery.ResolveAsync(run, RunResolution.ResumePrevious, "owner@pc", CancellationToken.None));
+                    // After start_requested the old version never comes back without the backup that belongs to it.
+                    RunResolution way = seen.Way;
+                    seen.Way = RunResolution.ResumePrevious;
+                    await Assert.ThrowsAsync<DeployerException>(() => w.ResolveAsync(seen));
                     Assert.True(left == w.Nas.Fingerprint(), where);
-                    if (way == RunResolution.RestoreNeeded)
-                    {
-                        Assert.NotEqual("1.1.0", w.Nas.Container);
-                        await Assert.ThrowsAsync<DeployerException>(() => recovery.ResolveAsync(run, way, "owner@pc", CancellationToken.None));
-                        Assert.NotNull(w.Unfinished());
-                        continue;
-                    }
-
-                    Assert.Equal(RunResolution.KeepNewVersion, way);
+                    seen.Way = way;
                     int commands = w.Nas.Commands.Count;
-                    await recovery.ResolveAsync(run, way, "owner@pc", CancellationToken.None);
-                    Assert.DoesNotContain(w.Nas.Commands.Skip(commands), c => c.Args.FirstOrDefault() is "stop" or "restart" or "compose");
-                    Assert.True(w.Nas.Running && w.Nas.Container == "1.1.0", where);
+                    await w.ResolveAsync(seen);
+                    if (way == RunResolution.ReturnToPrevious)
+                    {
+                        Assert.True(w.Nas.Running && w.Nas.Container == "1.0.0", where);
+                        Assert.True(before == w.Nas.Text(StatefulNas.Env) + w.Nas.Text(StatefulNas.Compose) + w.Nas.Text(StatefulNas.Production), where + ": configuration");
+                        Assert.Equal((StatefulNas.DeploymentId, 7, 0, "order-1"), w.Nas.Db);
+                    }
+                    else
+                    {
+                        Assert.Equal(RunResolution.KeepNewVersion, way);
+                        Assert.DoesNotContain(w.Nas.Commands.Skip(commands), c => c.Args.FirstOrDefault() is "stop" or "restart" or "compose");
+                        Assert.True(w.Nas.Running && w.Nas.Container == "1.1.0", where);
+                    }
                 }
 
                 Assert.Null(w.Unfinished());
@@ -312,7 +321,7 @@ namespace PrintWork.Deployer.Remote.Tests
                 Assert.True((await w.DeployAsync()).Succeeded, where);
             }
 
-            Assert.Equal(new[] { RunResolution.ResumePrevious, RunResolution.KeepNewVersion, RunResolution.RestoreNeeded }.OrderBy(x => x), ways.OrderBy(x => x));
+            Assert.Equal(new[] { RunResolution.ResumePrevious, RunResolution.KeepNewVersion, RunResolution.ReturnToPrevious }.OrderBy(x => x), ways.OrderBy(x => x));
         }
 
         [Theory]
@@ -409,7 +418,7 @@ namespace PrintWork.Deployer.Remote.Tests
         }
 
         [Fact]
-        public async Task A_role_mapping_changed_while_the_server_was_down_is_never_started_again()
+        public async Task A_role_mapping_changed_while_the_server_was_down_is_started_only_after_the_owner_accepted_it()
         {
             World w = NewWorld();
             w.Nas.Intercept = (index, after) =>
@@ -425,10 +434,277 @@ namespace PrintWork.Deployer.Remote.Tests
             Assert.False(w.Nas.Running);
 
             w.Restart();
-            DeploymentJournalRecord run = w.Unfinished()!;
-            await Assert.ThrowsAsync<DeployerException>(() => w.Recovery().ResolveAsync(run, RunResolution.ResumePrevious, "owner@pc", CancellationToken.None));
+            RunInspection seen = await w.InspectAsync();
+            Assert.Equal(RunResolution.ResumePrevious, seen.Way);
+            Assert.Equal(("Production Dept.", PrintWorkRole.Operator, PrintWorkRole.Manager), (seen.Rights!.Single().Name, seen.Rights!.Single().Before, seen.Rights!.Single().Now));
+
+            // The confirmation counts for the rights on the screen, not for whatever is there a minute later.
+            string accepted = RightsOf(w.Nas);
+            w.Nas.Put(StatefulNas.Mapping, StatefulNas.DefaultMapping.Replace("\"coordinator\"", "\"manager\""), "0640");
+            Assert.Equal(DeployerErrorCode.RightsChanged, (await Assert.ThrowsAsync<DeployerException>(() => w.ResolveAsync(seen))).Code);
             Assert.False(w.Nas.Running);
             Assert.NotNull(w.Unfinished());
+
+            w.Nas.Put(StatefulNas.Mapping, accepted, "0640");
+            await w.ResolveAsync(seen);
+            Assert.True(w.Nas.Running && w.Nas.Container == "1.0.0");
+            Assert.Equal(accepted, w.Nas.LoadedMapping);
+            Assert.Equal("previous-version-resumed;rights=" + SnapshotService.ComputeRevision(accepted) + ";rights-differences=1", w.Nas.Journals().Single().Resolution);
+        }
+
+        [Fact]
+        public async Task A_run_cut_off_while_the_old_server_still_ran_is_closed_with_the_rights_a_manager_saved_since()
+        {
+            World w = NewWorld(8, 9);
+            bool dead = false;
+            w.Nas.Intercept = (index, after) =>
+            {
+                dead |= !after && w.Nas.Commands[index].Args.FirstOrDefault() == "stop";
+                if (dead)
+                {
+                    throw new DeployerException(DeployerErrorCode.ConnectionFailed, "gone");
+                }
+            };
+            await w.DeployAsync();
+            w.Restart();
+            string saved = StatefulNas.DefaultMapping.Replace("\"role\":\"coordinator\"", "\"role\":\"operator\"");
+            w.Nas.SaveMappingOnTheServer(saved);
+            RunInspection seen = await w.InspectAsync();
+            Assert.Equal(RunResolution.ResumePrevious, seen.Way);
+
+            // No copy of the old rights was made yet, and that is said instead of "nothing changed".
+            Assert.Null(seen.Rights);
+            int commands = w.Nas.Commands.Count;
+            await w.ResolveAsync(seen);
+            Assert.DoesNotContain(w.Nas.Commands.Skip(commands), c => c.Args.FirstOrDefault() is "stop" or "restart" or "compose");
+            Assert.Equal(saved, RightsOf(w.Nas));
+            Assert.Null(w.Unfinished());
+        }
+
+        // ---- a new version that does not work ---------------------------------------------------------------
+
+        // The new version migrates, takes an order and then never answers.
+        private World BrokenWorld(int oldSchema = 7, int packageSchema = 8)
+        {
+            World w = NewWorld(oldSchema, packageSchema);
+            w.Nas.OnStart = version =>
+            {
+                if (version == "1.1.0")
+                {
+                    w.Nas.Db = (w.Nas.Db.Id, packageSchema, 0, "order-1,order-2");
+                    w.Nas.Running = false;
+                }
+            };
+            return w;
+        }
+
+        [Theory]
+        [InlineData(7, 8)]
+        [InlineData(8, 9)]
+        [InlineData(9, 9)]
+        public async Task A_new_version_that_does_not_work_goes_back_with_its_backup_and_keeps_the_rights_of_today(int oldSchema, int packageSchema)
+        {
+            World w = BrokenWorld(oldSchema, packageSchema);
+            string before = w.Nas.Text(StatefulNas.Env) + w.Nas.Text(StatefulNas.Compose) + w.Nas.Text(StatefulNas.Production);
+            Assert.Equal(DeployPhase.P6, (await w.DeployAsync()).LastPhase);
+            string today = StatefulNas.DefaultMapping.Replace("\"operator\"", "\"coordinator\"");
+            w.Nas.Put(StatefulNas.Mapping, today, "0640");
+            w.Restart();
+
+            RunInspection seen = await w.InspectAsync();
+            Assert.Equal(RunResolution.ReturnToPrevious, seen.Way);
+            int commands = w.Nas.Commands.Count;
+            await w.ResolveAsync(seen);
+
+            Assert.True(w.Nas.Running && w.Nas.Container == "1.0.0");
+            Assert.Equal((StatefulNas.DeploymentId, oldSchema, 0, "order-1"), w.Nas.Db);
+            Assert.Equal(before, w.Nas.Text(StatefulNas.Env) + w.Nas.Text(StatefulNas.Compose) + w.Nas.Text(StatefulNas.Production));
+            Assert.Equal(today, w.Nas.LoadedMapping);
+
+            // The orders since the backup are not in use any more, but they are not gone.
+            string kept = w.Nas.Nodes.Keys.Single(k => k.Contains("/backup/printwork-db-1.1.0-") && k.EndsWith(".sqlite", StringComparison.Ordinal));
+            Assert.EndsWith("|order-1,order-2", w.Nas.Text(kept), StringComparison.Ordinal);
+            Assert.StartsWith("returned-to-previous;before=" + Path.GetFileName(kept) + ";rights=", w.Nas.Journals().Single().Resolution, StringComparison.Ordinal);
+
+            // Sessions that were revoked since the backup must not come back: revoked in the copy, before it becomes the database.
+            List<RemoteCommand> done = w.Nas.Commands.Skip(commands).ToList();
+            int revoked = done.FindIndex(c => c.Args.Any(a => a.Contains("UPDATE sessions SET revoked_at")));
+            Assert.InRange(revoked, 0, done.FindIndex(c => c.Args.Count > 1 && c.Args[1].Contains("mv -f -- \"$1\" \"$2\"")));
+            Assert.DoesNotContain(w.Nas.Nodes.Keys, k => k.Contains("/data/.restore-"));
+            Assert.Equal(0, w.Nas.WritableBackupOpens);
+            Assert.Null(w.Unfinished());
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task A_return_that_is_cut_off_at_any_command_can_be_finished_and_never_loses_a_database(bool afterTheEffect)
+        {
+            World clean = BrokenWorld();
+            await clean.DeployAsync();
+            clean.Restart();
+            RunInspection plan = await clean.InspectAsync();
+            int first = clean.Nas.Commands.Count;
+            await clean.ResolveAsync(plan);
+            int count = clean.Nas.Commands.Count - first;
+            Assert.True(count > 40, "commands of a return: " + count);
+
+            for (int cut = 0; cut < count; cut++)
+            {
+                World w = BrokenWorld();
+                await w.DeployAsync();
+                w.Restart();
+                RunInspection seen = await w.InspectAsync();
+                int at = w.Nas.Commands.Count + cut;
+                bool dead = false;
+                w.Nas.Intercept = (index, after) =>
+                {
+                    dead |= index == at && after == afterTheEffect;
+                    if (dead)
+                    {
+                        throw new DeployerException(DeployerErrorCode.ConnectionFailed, "gone");
+                    }
+                };
+                string where = "cut at command " + cut + " of " + count + ": " + clean.Nas.Commands[first + cut] + " " + string.Join(" ", clean.Nas.Commands[first + cut].Args.Skip(2).Take(3));
+                await Record.ExceptionAsync(() => w.ResolveAsync(seen));
+                w.Restart();
+                Assert.True(w.Nas.Nodes.Any(n => n.Value.Text.EndsWith("|order-1,order-2", StringComparison.Ordinal)), where + ": the later orders are gone");
+                if (w.Unfinished() is null)
+                {
+                    continue;
+                }
+
+                seen = await w.InspectAsync();
+                Assert.True(seen.Way is RunResolution.ReturnToPrevious or RunResolution.ResumePrevious, where + ": " + seen.Way);
+                bool alreadyBack = seen.Way == RunResolution.ResumePrevious;
+                if (alreadyBack)
+                {
+                    // The old server already works again: what it took since then must survive the second confirmation.
+                    w.Nas.Db = (StatefulNas.DeploymentId, 7, 0, "order-1,order-3");
+                }
+
+                await w.ResolveAsync(seen);
+                Assert.True(w.Nas.Running && w.Nas.Container == "1.0.0", where);
+                Assert.True((StatefulNas.DeploymentId, 7, 0, alreadyBack ? "order-1,order-3" : "order-1") == w.Nas.Db, where + ": " + w.Nas.Db);
+                Assert.Null(w.Unfinished());
+            }
+        }
+
+        [Theory]
+        [InlineData("backup")]
+        [InlineData("descriptor")]
+        [InlineData("configuration")]
+        [InlineData("image")]
+        public async Task Without_a_usable_way_back_the_server_is_stopped_and_a_corrected_version_can_be_deployed_on_the_same_data(string lost)
+        {
+            World w = BrokenWorld();
+            await w.DeployAsync();
+            w.Restart();
+            DeploymentJournalRecord run = w.Unfinished()!;
+            string backup = StatefulNas.Home + "/backup/" + run.BackupId;
+            switch (lost)
+            {
+                case "backup":
+                    w.Nas.Put(backup, w.Nas.Text(backup)!.Replace("order-1", "order-x"), "0640");
+                    break;
+                case "descriptor":
+                    w.Nas.Nodes.Remove(backup + ".json");
+                    break;
+                case "configuration":
+                    w.Nas.Put(StatefulNas.State + "/" + run.SnapshotFolder + "/docker-compose.yml", "tampered", "0600", 0);
+                    break;
+                default:
+                    w.Nas.Images.Remove("printwork-server:1.0.0");
+                    break;
+            }
+
+            RunInspection seen = await w.InspectAsync();
+            Assert.Equal(RunResolution.RetryInstall, seen.Way);
+            await w.ResolveAsync(seen);
+            Assert.False(w.Nas.Running);
+            Assert.Equal("order-1,order-2", w.Nas.Db.Orders);
+
+            w.Nas.OnStart = null;
+            w.Nas.SchemaOf["1.1.0"] = 8;
+            Assert.True((await w.DeployAsync()).Succeeded);
+            Assert.Equal("order-1,order-2", w.Nas.Db.Orders);
+        }
+
+        [Fact]
+        public async Task A_damaged_database_does_not_block_the_way_back_and_its_bytes_are_kept()
+        {
+            World w = BrokenWorld();
+            await w.DeployAsync();
+            w.Restart();
+            RunInspection seen = await w.InspectAsync();
+            w.Nas.Intercept = (index, after) =>
+            {
+                if (!after && w.Nas.Commands[index].Args.Any(a => a.StartsWith(".backup ", StringComparison.Ordinal)))
+                {
+                    w.Nas.FailAt = index;
+                }
+            };
+            await w.ResolveAsync(seen);
+            Assert.True(w.Nas.Running && w.Nas.Container == "1.0.0");
+            string kept = w.Nas.Nodes.Keys.Single(k => k.Contains("/data/.before-restore-"));
+            Assert.EndsWith("|order-1,order-2", w.Nas.Text(kept), StringComparison.Ordinal);
+            Assert.Contains("before=" + Path.GetFileName(kept), w.Nas.Journals().Single().Resolution, StringComparison.Ordinal);
+        }
+
+        [Fact]
+        public async Task A_new_version_where_nobody_can_log_in_is_not_offered_as_working()
+        {
+            World w = NewWorld();
+            w.Nas.LoginError = "ad_unavailable";
+            DeployResult r = await w.DeployAsync();
+            Assert.Equal((DeployPhase.P7, DeployerErrorCode.CanaryFailed), (r.LastPhase, r.Code));
+            Assert.Equal("CanaryFailed: the canary login failed: ad_unavailable", w.Unfinished()!.Failure);
+
+            Assert.Equal(RunResolution.ReturnToPrevious, (await w.InspectAsync()).Way);
+
+            // Without an account to try, the owner may keep it, but is told that nobody proved a login.
+            RunInspection untried = await w.InspectAsync(withLogin: false);
+            Assert.Equal((RunResolution.KeepNewVersion, false, null), (untried.Way, untried.LoginProven, untried.LoginCode));
+
+            // The domain is back: the repeated login is the proof that was missing.
+            w.Nas.LoginError = null;
+            RunInspection proven = await w.InspectAsync();
+            Assert.Equal((RunResolution.KeepNewVersion, true, null), (proven.Way, proven.LoginProven, proven.LoginCode));
+            await w.ResolveAsync(proven);
+            Assert.StartsWith("new-version-kept;login=ok;rights=", w.Nas.Journals().Single().Resolution, StringComparison.Ordinal);
+        }
+
+        [Fact]
+        public async Task A_canary_that_lost_its_rights_says_nothing_against_the_new_version()
+        {
+            World w = NewWorld();
+            w.Nas.OnStart = version =>
+            {
+                if (version == "1.1.0")
+                {
+                    w.Nas.SaveMappingOnTheServer(StatefulNas.DefaultMapping.Replace(StatefulNas.ManagerSid, "S-1-5-21-1-2-3-1009"));
+                }
+            };
+            await w.DeployAsync();
+            RunInspection seen = await w.InspectAsync();
+            Assert.Equal((RunResolution.KeepNewVersion, false, "ad_role_unmapped"), (seen.Way, seen.LoginProven, seen.LoginCode));
+        }
+
+        [Fact]
+        public async Task A_lost_connection_is_never_read_as_a_broken_version()
+        {
+            World w = NewWorld();
+            w.Nas.LoginError = "ad_unavailable";
+            await w.DeployAsync();
+            w.Nas.LoginError = null;
+            w.Nas.Intercept = (index, after) =>
+            {
+                if (w.Nas.Commands[index].Program == "curl")
+                {
+                    throw new DeployerException(DeployerErrorCode.ConnectionFailed, "gone");
+                }
+            };
+            Assert.Equal(DeployerErrorCode.ConnectionFailed, (await Assert.ThrowsAsync<DeployerException>(() => w.InspectAsync())).Code);
         }
 
         [Theory]
@@ -499,10 +775,11 @@ namespace PrintWork.Deployer.Remote.Tests
 
             w.Restart();
             Assert.Equal(DeployerErrorCode.UnfinishedRun, (await w.DeployAsync()).Code);
-            DeploymentJournalRecord run = w.Unfinished()!;
-            Assert.Equal(RunResolution.KeepNewVersion, await w.Recovery().InspectAsync(run, CancellationToken.None));
-            await w.Recovery().ResolveAsync(run, RunResolution.KeepNewVersion, "owner@pc", CancellationToken.None);
-            Assert.Equal("new-version-kept;rights-differences=1", w.Nas.Journals().Single().Resolution);
+            RunInspection seen = await w.InspectAsync();
+            Assert.Equal(RunResolution.KeepNewVersion, seen.Way);
+            Assert.Equal("Office Dept.", Assert.Single(seen.Rights!).Name);
+            await w.ResolveAsync(seen);
+            Assert.Equal("new-version-kept;login=ok;rights=" + SnapshotService.ComputeRevision(changed) + ";rights-differences=1", w.Nas.Journals().Single().Resolution);
             Assert.True(w.Nas.Running);
         }
 
@@ -542,25 +819,64 @@ namespace PrintWork.Deployer.Remote.Tests
             Assert.Equal(config, w.Nas.Text(StatefulNas.Env)! + w.Nas.Text(StatefulNas.Compose));
         }
 
+        private static readonly ModeDecision FirstInstall = new ModeDecision(DeployMode.Bootstrap, DeploymentIdSource.Generate);
+
+        private World EmptyWorld()
+        {
+            World n = NewWorld();
+            n.Nas.Container = null;
+            n.Nas.Running = false;
+            foreach (string path in new[] { StatefulNas.Env, StatefulNas.Compose, StatefulNas.Production, StatefulNas.Mapping, StatefulNas.Database })
+            {
+                n.Nas.Nodes.Remove(path);
+            }
+
+            n.Candidate = StatefulNas.DefaultMapping;
+            return n;
+        }
+
+        [Fact]
+        public async Task A_first_install_that_made_a_database_and_then_failed_is_stopped_and_can_be_deployed_again()
+        {
+            World w = EmptyWorld();
+            w.Nas.OnStart = _ => w.Nas.Running = false;
+            Assert.Equal(DeployPhase.P6, (await w.DeployAsync(FirstInstall)).LastPhase);
+            w.Restart();
+            string id = w.Nas.Db.Id;
+            RunInspection seen = await w.InspectAsync();
+            Assert.Equal(RunResolution.RetryInstall, seen.Way);
+            await w.ResolveAsync(seen);
+            w.Candidate = null;
+            w.Nas.OnStart = null;
+            Assert.True((await w.DeployAsync()).Succeeded);
+            Assert.Equal(id, w.Nas.Db.Id);
+        }
+
+        [Fact]
+        public async Task A_first_install_that_left_containers_but_no_database_takes_them_away_and_can_be_repeated()
+        {
+            World w = EmptyWorld();
+            w.Nas.OnStart = _ =>
+            {
+                w.Nas.Running = false;
+                w.Nas.Nodes.Remove(StatefulNas.Database);
+            };
+            Assert.Equal(DeployPhase.P6, (await w.DeployAsync(FirstInstall)).LastPhase);
+            Assert.Equal("1.1.0", w.Nas.Container);
+            w.Restart();
+            RunInspection seen = await w.InspectAsync();
+            Assert.Equal(RunResolution.NothingInstalled, seen.Way);
+            await w.ResolveAsync(seen);
+            Assert.Null(w.Nas.Container);
+            w.Nas.OnStart = null;
+            w.Candidate = null;
+            Assert.True((await w.DeployAsync(FirstInstall)).Succeeded);
+        }
+
         [Fact]
         public async Task A_first_install_writes_its_mapping_once_and_takes_it_back_when_p5_fails()
         {
-            World Fresh()
-            {
-                World n = NewWorld();
-                n.Nas.Container = null;
-                n.Nas.Running = false;
-                foreach (string path in new[] { StatefulNas.Env, StatefulNas.Compose, StatefulNas.Production, StatefulNas.Mapping, StatefulNas.Database })
-                {
-                    n.Nas.Nodes.Remove(path);
-                }
-
-                n.Candidate = StatefulNas.DefaultMapping;
-                return n;
-            }
-
-            var decision = new ModeDecision(DeployMode.Bootstrap, DeploymentIdSource.Generate);
-            World failing = Fresh();
+            World failing = EmptyWorld();
             failing.Nas.Intercept = (index, after) =>
             {
                 if (!after && failing.Nas.Commands[index].Args.Contains("config"))
@@ -568,12 +884,12 @@ namespace PrintWork.Deployer.Remote.Tests
                     throw new DeployerException(DeployerErrorCode.ConfigInvalid, "compose says no");
                 }
             };
-            Assert.Equal(DeployPhase.P5, (await failing.DeployAsync(decision)).LastPhase);
+            Assert.Equal(DeployPhase.P5, (await failing.DeployAsync(FirstInstall)).LastPhase);
             Assert.Null(failing.Nas.Text(StatefulNas.Mapping));
             Assert.Null(failing.Unfinished());
 
             // A run that never got as far as a container or a database is closed without a restore.
-            World stuck = Fresh();
+            World stuck = EmptyWorld();
             stuck.Nas.Intercept = (index, after) =>
             {
                 if (!after && stuck.Nas.Commands[index].Args.Contains("up"))
@@ -581,10 +897,11 @@ namespace PrintWork.Deployer.Remote.Tests
                     throw new DeployerException(DeployerErrorCode.StepFailed, "port in use");
                 }
             };
-            Assert.Equal(DeployPhase.P6, (await stuck.DeployAsync(decision)).LastPhase);
+            Assert.Equal(DeployPhase.P6, (await stuck.DeployAsync(FirstInstall)).LastPhase);
             stuck.Restart();
-            Assert.Equal(RunResolution.NothingInstalled, await stuck.Recovery().InspectAsync(stuck.Unfinished()!, CancellationToken.None));
-            await stuck.Recovery().ResolveAsync(stuck.Unfinished()!, RunResolution.NothingInstalled, "owner@pc", CancellationToken.None);
+            RunInspection seen = await stuck.InspectAsync();
+            Assert.Equal(RunResolution.NothingInstalled, seen.Way);
+            await stuck.ResolveAsync(seen);
             Assert.Null(stuck.Unfinished());
         }
 
@@ -629,7 +946,7 @@ namespace PrintWork.Deployer.Remote.Tests
             for (int attempt = 1; attempt <= 2; attempt++)
             {
                 DeployResult r = await w.DeployAsync();
-                Assert.Equal((DeployerErrorCode.ConfigInvalid, DeployPhase.P2), (r.Code, r.LastPhase));
+                Assert.Equal((DeployerErrorCode.DeployStateLost, DeployPhase.P2), (r.Code, r.LastPhase));
                 Assert.Equal(left, w.Nas.Fingerprint());
             }
         }
@@ -644,7 +961,7 @@ namespace PrintWork.Deployer.Remote.Tests
 
             // The PrintWork account owns the parent folder, so it could move the real folder away and offer its own.
             w.Nas.Nodes[StatefulNas.State] = new StatefulNas.Node { IsFolder = true, Uid = 1026, Mode = "0700" };
-            Assert.Equal(DeployerErrorCode.ConfigInvalid, (await w.DeployAsync()).Code);
+            Assert.Equal(DeployerErrorCode.DeployStateLost, (await w.DeployAsync()).Code);
 
             World linked = NewWorld();
             linked.Nas.Nodes[StatefulNas.State] = new StatefulNas.Node { IsFolder = true, IsLink = true, Uid = 0, Mode = "0700" };

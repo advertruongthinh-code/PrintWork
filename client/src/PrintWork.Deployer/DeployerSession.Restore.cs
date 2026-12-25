@@ -38,19 +38,17 @@ namespace PrintWork.Deployer
                 var installed = await ReadTargetEnvAsync(ssh, layout, token);
                 EnvSettings env = InstalledService(installed);
 
-                // A confirmed restore is the way out of a run whose new version was started but does not pass. That start may have failed
-                // before compose replaced the old container, or after it removed it; the configuration then already names the new version.
-                DeploymentJournalRecord? run = await FindUnfinishedRunAsync(ssh, layout, token);
-                bool interrupted = run is { StartRequested: true } && env.AppVersion == run.TargetVersion &&
-                    (running is null || running == run.PreviousVersion || running == run.TargetVersion);
-                if (!interrupted && (serverId is null || running != _installedVersion))
+                if (await FindUnfinishedRunAsync(ssh, layout, token) is not null)
+                {
+                    throw new DeployerException(DeployerErrorCode.UnfinishedRun, "an unfinished deployment journal exists; resolve it before restoring");
+                }
+
+                if (serverId is null || running is not string version || version != _installedVersion)
                 {
                     throw new DeployerException(DeployerErrorCode.RestoreBlocked, "the installed version changed or its container is unavailable");
                 }
 
-                string version = interrupted ? env.AppVersion : running ??
-                    throw new DeployerException(DeployerErrorCode.RestoreBlocked, "the installed version is unavailable");
-                if (env.DeploymentId != DeploymentId || env.AppVersion != version || (run?.DeploymentId is string runId && runId != DeploymentId))
+                if (env.DeploymentId != DeploymentId || env.AppVersion != version)
                 {
                     throw new DeployerException(DeployerErrorCode.RestoreBlocked, "the installed identity changed");
                 }
@@ -85,11 +83,6 @@ namespace PrintWork.Deployer
                 await VerifyBackupFileAsync(ssh, layout, entry, token);
                 string restoredId = plan.DeploymentId ??
                     throw new DeployerException(DeployerErrorCode.BackupInvalid, "the backup has no deployment identity");
-                if (run is not null && restoredId != run.DeploymentId)
-                {
-                    throw new DeployerException(DeployerErrorCode.BackupInvalid, "the backup belongs to another deployment than the unfinished run");
-                }
-
                 var docker = new DockerCommands(_caps);
                 string image = "printwork-server:" + version;
                 var fs = new SshRemoteFileSystem(ssh);
@@ -100,11 +93,9 @@ namespace PrintWork.Deployer
                     throw new DeployerException(DeployerErrorCode.BackupInvalid, "the backup holds an unfinished role mapping change");
                 }
 
-                string details = LocExtension.Get("RestoreDetails") + (run is null ? string.Empty :
-                    Environment.NewLine + LocExtension.Get("RestoreForRun") + Environment.NewLine + string.Join(Environment.NewLine, DescribeRun(run)));
                 using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
                 deadline.CancelAfter(TimeSpan.FromMinutes(2));
-                if (!_confirmRestore(plan, details, deadline.Token))
+                if (!_confirmRestore(plan, LocExtension.Get("RestoreDetails"), deadline.Token))
                 {
                     return;
                 }
@@ -122,13 +113,7 @@ namespace PrintWork.Deployer
                 {
                     await RequireOrdinaryPathAsync(ssh, layout.DataDir, "-d", token);
                     await RequireOrdinaryPathAsync(ssh, layout.DatabaseFile, "-f", token);
-                    if (!await shell.CopyAsync(layout.BackupFile(entry.Name), stage, "0600", env.PrintworkUid, env.PrintworkGid, token) ||
-                        !string.Equals(await shell.Sha256Async(stage, token), entry.Descriptor!.Sha256, StringComparison.OrdinalIgnoreCase))
-                    {
-                        throw new DeployerException(DeployerErrorCode.BackupInvalid, "staged backup hash mismatch");
-                    }
-
-                    await PrepareRestoredDatabaseAsync(ssh, docker, layout, env, image, nonce, entry.Descriptor.SchemaVersion, restoredId, token);
+                    await backups.StageBackupAsync(image, entry.Name, entry.Descriptor.Sha256, stage, restoredId, entry.Descriptor.SchemaVersion, token);
                     if (initiallyRunning)
                     {
                         await RunTextAsync(ssh, new RemoteCommand(_caps.DockerPath, new[] { "stop", serverId! }, elevate: _caps.ElevateDocker), token);
@@ -220,14 +205,6 @@ namespace PrintWork.Deployer
                         }
                     }
                 }
-
-                // Only here, after the restored instance passed: a failure to close the run must not undo the restore.
-                if (run is not null)
-                {
-                    await lease.RenewAsync(token);
-                    await MakeRecovery(ssh, layout, run).CloseAsync(run, Actor, "restored:" + entry.Name, token);
-                    await RefreshPendingRunAsync(ssh, layout, Connect.NasName, token);
-                }
             }, ct);
         }, text => DataFeedback = text);
 
@@ -237,27 +214,6 @@ namespace PrintWork.Deployer
             using CancellationTokenRegistration close = deadline.Register(() =>
                 dialog.Dispatcher.BeginInvoke(new Action(() => { if (dialog.IsVisible) dialog.Close(); })));
             return dialog.ShowDialog() == true && !deadline.IsCancellationRequested;
-        }
-
-        private static async Task PrepareRestoredDatabaseAsync(ISshSession ssh, DockerCommands docker, NasLayout layout,
-            EnvSettings env, string image, string nonce, int schema, string deploymentId, CancellationToken ct)
-        {
-            var mounts = new[] { new DockerMount(layout.DataDir, "/data", false) };
-            string path = "/data/.restore-" + nonce + ".sqlite";
-            async Task<string> Query(string sql) => (await RunTextAsync(ssh,
-                docker.Run(image, env.PrintworkUid, env.PrintworkGid, mounts, "sqlite3", "-bail", path, sql), ct)).Trim();
-
-            string actual = await Query("SELECT deployment_id FROM deployment_identity WHERE id = 1;");
-            if (actual != deploymentId || await Query("PRAGMA user_version;") != schema.ToString(CultureInfo.InvariantCulture))
-            {
-                throw new DeployerException(DeployerErrorCode.BackupInvalid, "backup SQLite identity or schema mismatch");
-            }
-
-            await Query("PRAGMA journal_mode=DELETE; " + RestorePlanner.BuildRevokeAllSessionsSql(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), schema));
-            if (await Query("PRAGMA integrity_check;") != "ok")
-            {
-                throw new DeployerException(DeployerErrorCode.BackupInvalid, "restored database did not pass integrity_check");
-            }
         }
 
         private async Task RemoveDatabaseSidecarsAsync(ISshSession ssh, NasShell shell, string database, CancellationToken ct)

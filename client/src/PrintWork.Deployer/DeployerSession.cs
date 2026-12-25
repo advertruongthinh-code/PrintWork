@@ -47,6 +47,9 @@ namespace PrintWork.Deployer
         private bool _disposed;
         private readonly string _currentDeployerVersion;
 
+        /// <summary>Waiting between two health checks; a test does not wait.</summary>
+        internal Func<TimeSpan, CancellationToken, Task> PollDelay { get; set; } = Task.Delay;
+
         public DeployerSession(string folder, Func<Window?> window)
             : this(folder, window, null, null, null, null)
         {

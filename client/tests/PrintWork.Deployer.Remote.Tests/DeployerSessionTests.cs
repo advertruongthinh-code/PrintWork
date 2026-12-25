@@ -9,6 +9,7 @@ using System.Threading.Tasks;
 using PrintWork.Core.Contracts;
 using PrintWork.Deployer.Core.Contracts;
 using PrintWork.Deployer.Core.Services;
+using PrintWork.Deployer.Remote.Nas;
 using Xunit;
 
 namespace PrintWork.Deployer.Remote.Tests
@@ -72,7 +73,10 @@ namespace PrintWork.Deployer.Remote.Tests
             {
                 _asked.Add((details, Array.Empty<string>()));
                 return _answer;
-            });
+            })
+        {
+            PollDelay = (_, __) => Task.CompletedTask,
+        };
 
         private static async Task ConnectAsync(DeployerSession session)
         {
@@ -105,54 +109,138 @@ namespace PrintWork.Deployer.Remote.Tests
         private void AllowRestore() => new SettingsStore(Profile).SaveSettings(new DeployerSettings(
             true, DeployerSettings.DefaultGitHubRepo, DeployerSettings.DefaultSamLdbPath, Array.Empty<string>(), null));
 
-        [Fact]
-        public async Task A_run_whose_new_version_never_started_is_closed_only_by_a_confirmed_restore()
+        // The process that deployed is gone and its lock has run out.
+        private void Restart()
         {
-            AllowRestore();
+            _nas.Intercept = null;
+            _nas.Clock = _nas.Clock.AddMinutes(31);
+        }
+
+        [Fact]
+        public async Task A_new_version_that_never_works_has_a_way_out_with_default_settings_and_a_restore_is_none()
+        {
+            _nas.OnStart = version => _nas.Running = version != "1.1.0";
             using (DeployerSession session = Open())
             {
                 await ConnectAsync(session);
-                bool dead = false;
-                _nas.Intercept = (index, _) =>
-                {
-                    dead |= _nas.Commands[index].Args.Contains("up");
-                    if (dead)
-                    {
-                        throw new DeployerException(DeployerErrorCode.ConnectionFailed, "gone");
-                    }
-                };
                 await DeployAsync(session);
+                Assert.Equal(DeployPhase.P6, session.Review.Result!.LastPhase);
             }
 
-            _nas.Intercept = null;
-            _nas.Clock = _nas.Clock.AddMinutes(31);
-            Assert.Equal(("1.0.0", false), (_nas.Container, _nas.Running));
+            Restart();
+            AllowRestore();
             using DeployerSession next = Open();
             await ConnectAsync(next);
             await PrepareAsync(next);
+            await next.Data.RefreshCommand.ExecuteAsync(null);
             string left = _nas.Fingerprint();
             _answer = true;
-            await next.ResolveRunAsync();
-            Assert.Empty(_asked);
-            Assert.Equal(left, _nas.Fingerprint());
+            await next.RestoreBackupAsync(next.Data.Backups.Single());
+            Assert.Equal(Resources.LocExtension.Status(nameof(DeployerErrorCode.UnfinishedRun)), next.DataFeedback);
 
-            await next.Data.RefreshCommand.ExecuteAsync(null);
-            BackupEntry backup = Assert.Single(next.Data.Backups);
-            string runId = Assert.Single(_nas.Journals()).RunId;
+            // Looking changes nothing; what is lost, and since when, is said before anything happens.
             _answer = false;
-            await next.RestoreBackupAsync(backup);
-            Assert.Contains(runId, Assert.Single(_asked).Summary, StringComparison.Ordinal);
+            await next.ResolveRunAsync();
             Assert.Equal(left, _nas.Fingerprint());
+            (string summary, IReadOnlyList<string> facts) = Assert.Single(_asked);
+            Assert.Contains("L\u1ec7nh t\u1ea1o sau th\u1eddi \u0111i\u1ec3m sao l\u01b0u s\u1ebd m\u1ea5t", summary, StringComparison.Ordinal);
+            Assert.StartsWith("Th\u1eddi \u0111i\u1ec3m sao l\u01b0u", facts[0], StringComparison.Ordinal);
+            int technical = facts.ToList().IndexOf(Resources.LocExtension.Get("RunTechnical"));
+            string runId = _nas.Journals().Single().RunId;
+            Assert.True(technical > 0 && facts.Skip(technical).Any(f => f.Contains(runId)) && !facts.Take(technical).Any(f => f.Contains(runId)));
+            Assert.Contains(facts.Skip(technical), f => f.Contains("HealthCheckFailed"));
 
-            // Snapshot folders and backups are named by the second, and an existing one is refused.
             await Task.Delay(TimeSpan.FromSeconds(1.1));
             _answer = true;
-            await next.RestoreBackupAsync(backup);
+            await next.ResolveRunAsync();
             Assert.True(_nas.Journals().Single().IsTerminal, next.DataFeedback);
-            Assert.Equal("restored:" + backup.Name, _nas.Journals().Single().Resolution);
-            Assert.Equal(("1.1.0", true), (_nas.Container, _nas.Running));
-            Assert.Equal((StatefulNas.DeploymentId, 8, 0, "order-1"), _nas.Db);
+            Assert.True(_nas.Running && _nas.Container == "1.0.0");
             Assert.False(next.HasPendingRun);
+            Assert.Null(next.Package.SelectedVersion);
+        }
+
+        [Fact]
+        public async Task A_first_install_that_left_a_container_but_no_database_can_be_connected_to_and_closed()
+        {
+            foreach (string path in new[] { StatefulNas.Env, StatefulNas.Compose, StatefulNas.Production, StatefulNas.Mapping, StatefulNas.Database })
+            {
+                _nas.Nodes.Remove(path);
+            }
+
+            _nas.Container = "1.1.0";
+            _nas.Running = false;
+            using DeployerSession next = Open();
+            next.Connect.Host = "192.0.2.10";
+            next.Connect.Username = "admin";
+            next.Connect.Password = "pw-not-logged";
+            await next.Connect.ConnectCommand.ExecuteAsync(null);
+            Assert.False(next.Connect.IsConnected, "containers of somebody else must still be refused");
+
+            var run = new DeploymentJournalRecord("0123456789abcdef0123456789abcdef", "Bootstrap", null, null, "1.1.0", new string('a', 64), "NeedsManualRecovery", "P5",
+                true, null, 8, null, null, null, null, null, 3, "2026-12-25T00:00:00Z");
+            _nas.Nodes[StatefulNas.State] = new StatefulNas.Node { IsFolder = true, Mode = "0700" };
+            _nas.Put(StatefulNas.State + "/journal-" + run.RunId + ".json", run.ToJson(), "0600", 0);
+            await ConnectAsync(next);
+            Assert.True(next.HasPendingRun);
+            _answer = true;
+            await next.ResolveRunAsync();
+            Assert.Null(_nas.Container);
+            Assert.False(next.HasPendingRun, next.DataFeedback);
+        }
+
+        [Fact]
+        public async Task A_lost_deploy_state_is_explained_and_made_again_after_a_confirmation()
+        {
+            using (DeployerSession session = Open())
+            {
+                await ConnectAsync(session);
+                await DeployAsync(session);
+            }
+
+            foreach (string path in _nas.Nodes.Keys.Where(k => k.StartsWith(StatefulNas.State, StringComparison.Ordinal)).ToArray())
+            {
+                _nas.Nodes.Remove(path);
+            }
+
+            string text = Resources.LocExtension.Status(nameof(DeployerErrorCode.DeployStateLost));
+            using DeployerSession next = Open();
+            await ConnectAsync(next);
+            Assert.Equal(text, next.PendingRunWarning);
+            await DeployAsync(next);
+            Assert.Equal((DeployPhase.P2, DeployerErrorCode.DeployStateLost), (next.Review.Result!.LastPhase, next.Review.Result.Code!.Value));
+
+            _answer = false;
+            await next.ResolveRunAsync();
+            Assert.DoesNotContain(StatefulNas.State, _nas.Nodes.Keys);
+            _answer = true;
+            await next.ResolveRunAsync();
+            Assert.False(next.HasPendingRun, next.DataFeedback);
+            Assert.Equal((0, "0700"), (_nas.Nodes[StatefulNas.State].Uid, _nas.Nodes[StatefulNas.State].Mode));
+
+            await ConnectAsync(next);
+            await DeployAsync(next);
+            Assert.Equal(DeployOutcome.KeptNewVersion, next.Review.Result!.Outcome);
+        }
+
+        [Fact]
+        public async Task A_kept_version_never_claims_a_login_that_failed_and_says_that_workstations_have_no_update()
+        {
+            _nas.LoginError = "ad_unavailable";
+            using DeployerSession session = Open();
+            await ConnectAsync(session);
+            await DeployAsync(session);
+            Assert.Equal(DeployPhase.P7, session.Review.Result!.LastPhase);
+
+            // The canary of this session is not there after a restart, so the login cannot be repeated.
+            session.Roles.CanaryPassword = string.Empty;
+            _answer = true;
+            await session.ResolveRunAsync();
+            (string summary, IReadOnlyList<string> facts) = Assert.Single(_asked);
+            Assert.DoesNotContain("\u0111\u1ea1t ki\u1ec3m tra", summary, StringComparison.Ordinal);
+            Assert.Equal(Resources.LocExtension.Get("LoginNotRepeated"), facts[0]);
+            Assert.Contains(facts, f => f.Contains("ad_unavailable"));
+            Assert.Equal(Resources.LocExtension.Format("ResolveRunDone_KeepNewVersion", "1.1.0"), session.DataFeedback);
+            Assert.True(_nas.Running && _nas.Container == "1.1.0");
         }
 
         [Fact]
@@ -286,8 +374,7 @@ namespace PrintWork.Deployer.Remote.Tests
             }
 
             Assert.False(_nas.Running);
-            _nas.Intercept = null;
-            _nas.Clock = _nas.Clock.AddMinutes(31);
+            Restart();
             using DeployerSession next = Open();
             await ConnectAsync(next);
             Assert.True(next.HasPendingRun && next.CanResolveRun);

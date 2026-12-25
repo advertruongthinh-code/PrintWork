@@ -181,7 +181,7 @@ namespace PrintWork.Deployer
                     // The container may still be starting.
                 }
 
-                await Task.Delay(TimeSpan.FromSeconds(2), ct);
+                await PollDelay(TimeSpan.FromSeconds(2), ct);
             }
 
             throw new DeployerException(DeployerErrorCode.HealthCheckFailed, "the restored server did not pass health");

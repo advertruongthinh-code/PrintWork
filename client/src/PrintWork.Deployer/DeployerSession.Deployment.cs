@@ -112,6 +112,7 @@ namespace PrintWork.Deployer
                 Secrets = mode.Mode == DeployMode.Bootstrap ? new NasSecrets(SmbPassword, WorkshopPassword) : null,
                 LocalSpoolDir = Path.Combine(_folder, "spool", Guid.NewGuid().ToString("N")),
                 CreatedBy = _nasUser ?? "deployer",
+                Delay = PollDelay,
             };
             var probe = new RunProbe(ssh, _probeHttp, listener, workshop, external, request.DeploymentId, version);
             var fs = new SshRemoteFileSystem(ssh);
