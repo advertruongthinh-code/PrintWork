@@ -8414,6 +8414,18 @@ async fn adr211_late_pc_catches_up_and_reads_never_fail_on_it() {
         sent["delivery_summary"]["sent_at"],
         waiting["delivery_summary"]["sent_at"]
     );
+
+    // A dispatch targets only named PCs with a live session: not the unnamed ones above, not a
+    // signed-out one and not an expired one.
+    let signed_out = Pc::login(&h, "in01", "PC-08").await;
+    signed_out.ok("POST", "/api/auth/logout", None).await;
+    Pc::login(&h, "in01", "PC-09").await;
+    let expire = "UPDATE sessions SET expires_at = 1 WHERE device_id = 'PC-09'";
+    must(raw_db(&h).execute_batch(expire), "expire session");
+    let next = boss.publish("in01", 1, p1, m1).await[0];
+    let targets = boss.detail(next).await["deliveries"].clone();
+    assert_eq!(targets.as_array().map(Vec::len), Some(1), "{targets}");
+    assert_eq!(targets[0]["device_id"], "PC-03");
 }
 
 #[tokio::test]
