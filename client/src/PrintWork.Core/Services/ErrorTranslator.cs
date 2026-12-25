@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Net.Sockets;
@@ -11,6 +12,14 @@ namespace PrintWork.Core.Services
     /// <summary>Maps API and network exceptions to localized text; shared by the WPF view models and the Web bridge.</summary>
     public static class ErrorTranslator
     {
+        /// <summary>What a queue file may keep of a failure: a code, never the text of a server or gateway.</summary>
+        public static string StoredCode(Exception ex) => ex is ApiException { HasServerCode: true } api ? api.ErrorCode : "server_unreachable";
+
+        /// <summary>Text for a stored code; a sentence written by an older version is shown as it is.</summary>
+        public static string TranslateStored(string? stored, ILocalizationProvider loc) =>
+            string.IsNullOrEmpty(stored) ? string.Empty :
+            stored!.All(c => c is (>= 'a' and <= 'z') or '_') ? loc.Get(LocalizationKeys.ErrorKey(stored!)) : stored!;
+
         public static string Translate(Exception ex, ILocalizationProvider loc, string? serverUrl = null)
         {
             if (ex is ApiException apiEx)

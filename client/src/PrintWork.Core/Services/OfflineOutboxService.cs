@@ -159,8 +159,7 @@ namespace PrintWork.Core.Services
         };
 
         /// <summary>Removes synced items and marks rejected ones as conflicts, then persists once.</summary>
-        public OutboxApplyResult ApplyResponse(IReadOnlyList<OfflineOutboxItem> chunk, BatchOrderResponse response,
-            Func<BatchOrderFailed, string> conflictMessage)
+        public OutboxApplyResult ApplyResponse(IReadOnlyList<OfflineOutboxItem> chunk, BatchOrderResponse response)
         {
             lock (_sync)
             {
@@ -182,7 +181,7 @@ namespace PrintWork.Core.Services
                         continue;
                     }
                     item.SyncState = OfflineOutboxItem.SyncStateConflict;
-                    item.LastError = conflictMessage(fail);
+                    item.LastError = fail.ErrorCode;
                     conflicts.Add(item);
                 }
 

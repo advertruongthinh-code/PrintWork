@@ -13,6 +13,13 @@ namespace PrintWork.Core.Tests
         private static readonly Guid Deployment = Guid.Parse("77dd6a1d-342f-4ae7-a534-b27334063f13");
         private static readonly Guid OtherDeployment = Guid.Parse("fb96629e-184d-49ab-ac56-52d26d921e54");
 
+        [Theory]
+        [InlineData("revision_conflict", "loc:Err_revision_conflict")]
+        [InlineData("Lenh da doi", "Lenh da doi")]
+        [InlineData(null, "")]
+        public void A_stored_code_becomes_text_and_a_sentence_of_an_older_file_stays(string? stored, string shown) =>
+            Assert.Equal(shown, ErrorTranslator.TranslateStored(stored, new TestLocalizationProvider()));
+
         [Fact]
         public void The_newest_instance_owns_the_file_and_an_older_copy_can_neither_send_nor_save()
         {
@@ -28,7 +35,7 @@ namespace PrintWork.Core.Tests
             Assert.False(first.TryEnqueue(new[] { Item("op-c", 3, 30) }));
             Assert.Throws<InvalidOperationException>(() => first.Commit(new List<OfflineOutboxItem>()));
             // A reply that arrives late at the old copy changes nothing on disk: the owner replays the same client_op_id.
-            first.ApplyResponse(first.Snapshot(), new BatchOrderResponse { Succeeded = { new BatchOrderSucceeded { Id = 1, ClientOpId = "op-a" } } }, _ => string.Empty);
+            first.ApplyResponse(first.Snapshot(), new BatchOrderResponse { Succeeded = { new BatchOrderSucceeded { Id = 1, ClientOpId = "op-a" } } });
 
             Assert.True(second.CanSend);
             Assert.Equal(new[] { "op-a", "op-b" }, new OfflineOutboxService(store, Deployment, "in01").Snapshot().Select(i => i.ClientOpId));
@@ -153,14 +160,14 @@ namespace PrintWork.Core.Tests
                     new() { Id = 2, ClientOpId = "op-b", StatusCode = 409, ErrorCode = "revision_conflict" },
                     new() { Id = 3, ClientOpId = "op-c", StatusCode = 500, ErrorCode = "internal_error" },
                 },
-            }, fail => "conflict:" + fail.ErrorCode);
+            });
 
             Assert.Equal(new[] { 1L }, result.SyncedOrderIds);
             Assert.Equal(2L, Assert.Single(result.Conflicts).OrderId);
             List<OfflineOutboxItem> stored = new OfflineOutboxService(store, Deployment, "in01").Snapshot();
             Assert.Equal(new[] { "op-b", "op-c" }, stored.Select(i => i.ClientOpId));
             Assert.Equal(OfflineOutboxItem.SyncStateConflict, stored[0].SyncState);
-            Assert.Equal("conflict:revision_conflict", stored[0].LastError);
+            Assert.Equal("revision_conflict", stored[0].LastError);
             Assert.Equal(OfflineOutboxItem.SyncStatePending, stored[1].SyncState);
         }
 

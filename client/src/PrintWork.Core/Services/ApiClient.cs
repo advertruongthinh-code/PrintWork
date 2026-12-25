@@ -20,17 +20,23 @@ namespace PrintWork.Core.Services
 {
     public sealed class ApiException : Exception
     {
-        public ApiException(HttpStatusCode statusCode, string errorCode, string serverMessage)
+        /// <param name="statusCode">HTTP status of the reply.</param>
+        /// <param name="errorCode">Server code, internal_error when there is none.</param>
+        /// <param name="serverMessage">For the log only: it may be the raw page of a gateway.</param>
+        /// <param name="hasServerCode">False when the reply was not the server's error JSON, so somebody in between answered.</param>
+        public ApiException(HttpStatusCode statusCode, string errorCode, string serverMessage, bool hasServerCode = true)
             : base($"{(int)statusCode} {errorCode}: {serverMessage}")
         {
             StatusCode = statusCode;
             ErrorCode = string.IsNullOrWhiteSpace(errorCode) ? "internal_error" : errorCode;
             ServerMessage = serverMessage;
+            HasServerCode = hasServerCode;
         }
 
         public HttpStatusCode StatusCode { get; }
         public string ErrorCode { get; }
         public string ServerMessage { get; }
+        public bool HasServerCode { get; }
     }
 
     public sealed class ApiClient : IDisposable
@@ -1319,6 +1325,7 @@ namespace PrintWork.Core.Services
             string raw = await resp.Content.ReadAsStringAsync();
             string code = (int)resp.StatusCode == 426 ? "client_upgrade_required" : "internal_error";
             string msg = raw;
+            bool hasServerCode = false;
 
             try
             {
@@ -1326,6 +1333,7 @@ namespace PrintWork.Core.Services
                 if (parsed is not null && !string.IsNullOrWhiteSpace(parsed.ErrorCode))
                 {
                     code = parsed.ErrorCode;
+                    hasServerCode = true;
                     msg = string.IsNullOrWhiteSpace(parsed.Message) ? code : parsed.Message;
                 }
             }
@@ -1383,7 +1391,7 @@ namespace PrintWork.Core.Services
                 NetworkZoneRejected?.Invoke(this, msg);
             }
 
-            throw new ApiException(resp.StatusCode, code, msg);
+            throw new ApiException(resp.StatusCode, code, msg, hasServerCode);
         }
 
         private static string BuildOrderQueryString(OrderListQuery q)

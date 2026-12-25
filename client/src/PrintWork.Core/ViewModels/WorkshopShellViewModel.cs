@@ -390,7 +390,7 @@ namespace PrintWork.Core.ViewModels
                 : OutboxSummaryText);
 
         public bool CanDismissSelectedConflict => SelectedConflictOutboxItem is not null;
-        public string SelectedConflictMessage => SelectedConflictOutboxItem?.LastError ?? string.Empty;
+        public string SelectedConflictMessage => ErrorTranslator.TranslateStored(SelectedConflictOutboxItem?.LastError, _loc);
 
         public OrderRowItem? SelectedOrder
         {
@@ -1100,8 +1100,7 @@ namespace PrintWork.Core.ViewModels
                         OfflineOutboxService.BuildRequest(chunk), ct);
                     IsOfflineMode = false;
 
-                    OutboxApplyResult applied = outbox.ApplyResponse(chunk, resp, fail =>
-                        string.IsNullOrWhiteSpace(fail.Message) ? _loc.Get(LocalizationKeys.ErrorKey(fail.ErrorCode)) : fail.Message);
+                    OutboxApplyResult applied = outbox.ApplyResponse(chunk, resp);
                     _outbox = outbox.Snapshot();
                     foreach (long id in applied.SyncedOrderIds)
                     {
@@ -1121,11 +1120,10 @@ namespace PrintWork.Core.ViewModels
                 }
                 catch (Exception ex) when (ApiClient.IsTransientNetworkOrGatewayError(ex))
                 {
-                    string msg = ViewModelHelpers.TranslateException(ex, _loc, _configStore.LoadConfig().ServerBaseUrl);
                     foreach (OfflineOutboxItem item in chunk)
                     {
                         item.RetryCount++;
-                        item.LastError = msg;
+                        item.LastError = ErrorTranslator.StoredCode(ex);
                     }
                     outbox.Commit(_outbox);
                     IsOfflineMode = true;

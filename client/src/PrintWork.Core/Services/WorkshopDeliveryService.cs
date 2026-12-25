@@ -691,7 +691,7 @@ namespace PrintWork.Core.Services
                     foreach (OfflineOutboxItem item in chunk)
                     {
                         item.RetryCount++;
-                        item.LastError = ex.Message;
+                        item.LastError = ErrorTranslator.StoredCode(ex);
                     }
                     TryCommitBestEffort(outbox, outbox.Snapshot());
                     AppendRemaining(items, offset, response, WorkshopCompleteResultItem.StatusQueued, (ex as ApiException)?.ErrorCode);
@@ -724,7 +724,7 @@ namespace PrintWork.Core.Services
             WorkshopCompleteResponse response)
         {
             OutboxApplyResult applied = outbox.ApplyResponse(
-                chunk, batchResp, fail => string.IsNullOrWhiteSpace(fail.Message) ? fail.ErrorCode : fail.Message);
+                chunk, batchResp);
 
             lock (_stateLock)
             {

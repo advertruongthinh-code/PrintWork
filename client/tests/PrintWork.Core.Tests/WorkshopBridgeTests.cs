@@ -247,6 +247,24 @@ namespace PrintWork.Core.Tests
             Assert.Empty(f.Workshop.Outbox!.Snapshot());
         }
 
+        [Theory]
+        [InlineData("<html>nginx 10.1.2.3</html>", "server_unreachable")]
+        [InlineData("{\"error_code\":\"internal_error\",\"message\":\"SQL secret\"}", "internal_error")]
+        public async Task The_queue_keeps_an_error_code_never_the_text_of_a_server_or_gateway(string body, string code)
+        {
+            using var f = new BridgeFixture();
+            f.SignIn("op-1");
+            JsonElement card = Pending(await f.SendAsync("GET", "workshop/board", null, 200))[0];
+            f.Reply = r => r.RequestUri.AbsolutePath == "/api/orders/batch/complete" ? StubHttpHandler.JsonResponse(HttpStatusCode.BadGateway, body) : null;
+            await f.SendAsync("POST", $"orders/{Id(card)}/complete", new { expected_revision = Revision(card) }, 200);
+            Assert.Equal(code, f.Workshop.Outbox!.Snapshot().Single().LastError);
+
+            f.Reply = r => r.RequestUri.AbsolutePath == "/api/orders/batch/complete" ? StubHttpHandler.JsonResponse(HttpStatusCode.OK,
+                "{\"succeeded\":[],\"failed\":[{\"id\":" + Id(card) + ",\"status_code\":409,\"error_code\":\"revision_conflict\",\"message\":\"raw text\"}]}") : null;
+            await f.Workshop.FlushOutboxAsync();
+            Assert.Equal("revision_conflict", f.Workshop.Outbox!.Snapshot().Single().LastError);
+        }
+
         // ---- one owner of the queue file -----------------------------------------------------------------------------
 
         [Fact]
