@@ -1842,3 +1842,6 @@ tr.row-editing .pw-date-btn { height: 26px; min-width: 0; }
 #ordersTable tbody tr:not(.row-editing) > td > .badge { display: flex; width: fit-content; margin-top: 8.5px; }
 #ordersTable tbody tr:not(.row-editing) > td > .finish-chips-cell { display: flex; height: 36px; line-height: normal; }
 .pw-ce-head .ce-head-title svg { color: var(--focus-blue); }
+.orders-dup-line { display: flex; align-items: center; gap: 12px; padding: 8px 12px; font-size: 12.5px; border-bottom: 1px solid var(--border-hairline); box-shadow: inset 3px 0 0 var(--danger); }
+.rp-preview-box { position: relative; }
+.rp-preview-img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: var(--bg-subtle); }

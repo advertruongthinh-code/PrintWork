@@ -1,7 +1,7 @@
 // "Chi tiet lenh": preview + SMB open on top, Info / History tabs below, editable fields, footer actions and Save.
 // Each selection loads GET /local/api/orders/{id}; a response is applied only while id, session and request generation still
 // match. Edits live in a draft over the loaded revision: a newer server revision is compared with it, never overwritten.
-import { API, $, t, el, ico, clear, call, errorText, store, badge, fmtDate, fmtDateTime, fmtShort, fmtAreaUnit, time12, isoFromMs, addDays, loadCatalogs, isOverdue } from "../core/store.js";
+import { API, $, t, el, ico, clear, call, errorText, store, badge, fmtDate, fmtDateTime, fmtShort, fmtAreaUnit, units, dimFromMm, dimToMm, orderImageUrl, time12, isoFromMs, addDays, loadCatalogs, isOverdue } from "../core/store.js";
 import { requestConfirm, showToast, openPopover, closePopover, popItem, popTitle, popSep, REASON_LABEL } from "../core/confirm-modal.js";
 import { openCalendar } from "../core/pw-calendar-widget.js";
 import { nasLabel, zoneLabel } from "./orders-view.js";
@@ -65,8 +65,8 @@ const FIELDS = [
   ["doneAt", "Col_DoneAt", (v) => (v === null ? "" : moment(v))],
   ["printer", "Col_Printer", (v) => (v ? nameOf("printers", v) : "")],
   ["material", "Office_Material", (v) => (v ? nameOf("materials", v) : "")],
-  ["width", "Detail_Width", (v) => v],
-  ["height", "Detail_Height", (v) => v],
+  ["width", "Detail_Width", (v) => dimFromMm(v)],
+  ["height", "Detail_Height", (v) => dimFromMm(v)],
   ["qty", "Detail_Quantity", (v) => v],
   ["finishes", "Col_PostProcesses", (v) => v.map((id) => nameOf("post_processes", id)).join(", ")],
   ["performer", "Col_Performer", (v, d) => d.performerName || v],
@@ -240,6 +240,27 @@ export function initInspector(app) {
     clear(body).appendChild(b);
   }
 
+  // The server's image of the current file covers the drawing once it has loaded; until then, or without one, the drawing stays.
+  let shot = null; // {url, img, retried}: kept across renders, so typing in a field does not load it again
+  function picture(box) {
+    const ord = detail.order;
+    if (!ord.thumb_key || ord.file_version < 1) return;
+    const url = orderImageUrl(ord.id, ord.thumb_key);
+    if (!shot || shot.url !== url) {
+      const img = el("img", "rp-preview-img hidden");
+      img.alt = ""; // the code, customer and size next to it say the same
+      const mine = { url, img, retried: false };
+      shot = mine;
+      img.addEventListener("load", () => img.classList.remove("hidden"));
+      img.addEventListener("error", () => {
+        if (mine.retried) return;
+        mine.retried = true; // one more try after the 2 s the bridge asks for when its queue is full
+        setTimeout(() => { if (shot === mine) img.src = url; }, 2000);
+      });
+      img.src = url;
+    }
+    box.appendChild(shot.img);
+  }
   function preview(ext) {
     const box = el("div", "rp-preview-box");
     box.id = "rpPreviewBox";
@@ -265,11 +286,12 @@ export function initInspector(app) {
     g.appendChild(t2);
     svg.appendChild(g);
     box.appendChild(svg);
+    picture(box);
     box.appendChild(el("span", "mono pw-ext-tag", ext));
     if (detail.order.file_version >= 1) box.addEventListener("click", smbOpen); // mouse shortcut of #rpOpenFileBtn
     return box;
   }
-  const dimsText = () => (draft.width && draft.height ? draft.width + " \u00d7 " + draft.height + " mm" : "\u2014") + (draft.qty ? " \u00b7 " + t("Col_Quantity") + " " + draft.qty : "");
+  const dimsText = () => (draft.width && draft.height ? dimFromMm(draft.width) + " \u00d7 " + dimFromMm(draft.height) + " " + units.dim : "\u2014") + (draft.qty ? " \u00b7 " + t("Col_Quantity") + " " + draft.qty : "");
   const areaText = () => (positive(draft.width) && positive(draft.height) && positive(draft.qty) ? fmtAreaUnit(draft.width * draft.height * draft.qty) : "");
 
   function fileBlock(ro) {
@@ -323,13 +345,14 @@ export function initInspector(app) {
   }
 
   // ---------- Fields ----------
-  function field(tag, cls, id, key, label) {
+  // codec {show, read}: the draft keeps API units while the control shows the display unit.
+  function field(tag, cls, id, key, label, codec) {
     const n = el(tag, cls);
     n.id = id;
     if (tag === "input") n.type = "text";
-    n.value = draft[key];
+    n.value = codec ? codec.show(draft[key]) : draft[key];
     if (label) n.setAttribute("aria-label", label);
-    n.addEventListener("input", () => { draft[key] = n.value; syncState(); });
+    n.addEventListener("input", () => { draft[key] = codec ? codec.read(n.value) : n.value; syncState(); });
     return n;
   }
   function errorRow(id, cls) {
@@ -496,11 +519,12 @@ export function initInspector(app) {
     else {
       const grid = el("div", "dim-grid");
       [["rpWInput", "width", "Detail_Width"], ["rpHInput", "height", "Detail_Height"], null, ["rpQtyInput", "qty", "Detail_Quantity"]].forEach((d) => {
-        if (!d) { grid.appendChild(el("span", "dim-unit-static num", "mm")); return; }
-        const n = field("input", "dim-input num", d[0], d[1], t(d[2]));
+        if (!d) { grid.appendChild(el("span", "dim-unit-static num", units.dim)); return; }
+        const isQty = d[1] === "qty";
+        const n = field("input", "dim-input num", d[0], d[1], t(d[2]), isQty ? null : { show: dimFromMm, read: dimToMm });
         n.type = "number";
-        n.min = "1";
-        n.step = "1";
+        n.min = isQty || units.dim === "mm" ? "1" : "0";
+        n.step = isQty || units.dim === "mm" ? "1" : "any";
         n.setAttribute("aria-describedby", "rpSizeErr");
         grid.appendChild(n);
       });
@@ -899,6 +923,7 @@ export function initInspector(app) {
   // Double-click pins the inspector (spec item 13).
   $("rightPanel").addEventListener("dblclick", (e) => { if (!e.target.closest("button, input, textarea")) app.pinInspector(); });
   store.on("rows", () => { if (ids.length > 1) render(); });
+  store.on("units", () => { if (ids.length) render(); });
   render();
 
   return {

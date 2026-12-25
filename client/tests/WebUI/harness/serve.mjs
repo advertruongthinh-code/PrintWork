@@ -184,6 +184,13 @@ async function officeApi(req, res, path, url) {
     announce(items.map((d) => d.order.id));
     return send(res, 201, { items });
   }
+  if (path.startsWith("/local/api/orders/batch/duplicate/")) {
+    if (req.method === "POST") {
+      const { batch_op_id: id } = await readBody(req);
+      office.duplicates = office.duplicates.filter((b) => b.batch_op_id !== id);
+    }
+    return send(res, 200, { batches: office.duplicates || [] });
+  }
   const batch = /^\/local\/api\/orders\/batch\/(publish|complete|reopen|cancel|soft-delete|delete-drafts|change-printer|patch-fields|duplicate)$/.exec(path);
   if (batch) {
     const body = await readBody(req);
@@ -302,9 +309,17 @@ const server = http.createServer(async (req, res) => {
       Object.assign(o, c.order, { revision: (o.revision || 1) + 1 });
     }
     if (c.faults) office.faults = c.faults;
+    if (c.duplicates) office.duplicates = c.duplicates;
     if (c.event === "session_revoked") office.signedOut = true;
     if (c.event) push(c.event, c.data);
     return send(res, 200, { writes: office.writes });
+  }
+  // img requests: the identity is in the query. A 1x1 PNG stands for the server's image.
+  const image = /^\/local\/api\/orders\/(\d+)\/thumbnail$/.exec(path);
+  if (image) {
+    office.writes.push({ method: "GET", path: path + url.search });
+    if (url.searchParams.get("document") !== documentId() || url.searchParams.get("v") === "broken") return send(res, 503, { error_code: "thumbnail_unavailable", message: "" });
+    return send(res, 200, Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64"), "image/png");
   }
   if (path.startsWith("/local/api/")) return api(req, res, path, url);
   const off = /^\/office\/(office2000|fixture)-([a-z]+-\d)\/$/.exec(path);

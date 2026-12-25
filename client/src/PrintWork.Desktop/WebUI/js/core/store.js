@@ -26,6 +26,8 @@ export const API = {
   //   complete -> {results: [{id, status: queued|completed|conflict|rejected, error_code, current_revision}]}
   batch: (action) => "/local/api/orders/batch/" + action,
   batchDraft: "/local/api/orders/batch-draft", // POST {rel_paths} -> {results}
+  duplicatesPending: "/local/api/orders/batch/duplicate/pending", // GET -> {batches: [{batch_op_id, status: pending|uncertain, created_at_ms, source_order_ids, last_error}]}
+  duplicatesAcknowledge: "/local/api/orders/batch/duplicate/acknowledge", // POST {batch_op_id} -> {batches}
   catalogs: "/local/api/catalogs", // GET -> {printers, materials, post_processes, printer_materials}
   dropzoneFiles: "/local/api/dropzone/files", // GET -> {items}
   dropzoneRemove: "/local/api/dropzone/files/remove", // POST {rel_paths} -> {items}
@@ -53,6 +55,10 @@ export function t(key, ...args) {
   return s.replace(/\{(\d+)\}/g, (m, i) => (args[i] === undefined || args[i] === null ? m : String(args[i])));
 }
 const hasKey = (key) => Object.prototype.hasOwnProperty.call(I18N, key);
+
+// img elements send no headers, so the window and document go in the query (spec section 1). v is the image key of the server.
+export const orderImageUrl = (id, key) => "/local/api/orders/" + encodeURIComponent(id) + "/thumbnail?view=detail&v=" + encodeURIComponent(key) +
+  "&window=" + encodeURIComponent(WINDOW_ID) + "&document=" + encodeURIComponent(DOCUMENT_ID);
 
 export async function call(method, path, body) {
   const headers = { "X-PrintWork-Local-Token": CSRF, "X-PrintWork-Window": WINDOW_ID, "X-PrintWork-Document": DOCUMENT_ID };
@@ -130,6 +136,12 @@ export const fmtAreaUnit = (mm2) => areaNum(mm2) + " " + areaUnitText();
 const MM_PER = { mm: 1, cm: 10, m: 1000 };
 export const mmPerDim = () => MM_PER[units.dim];
 export const fmtDim = (mm) => String(Number((mm / MM_PER[units.dim]).toFixed(units.dim === "m" ? 3 : units.dim === "cm" ? 1 : 0)));
+// Editable text in the display unit <-> text in mm; anything that is not a number passes through for the validation to name.
+export const dimFromMm = (mm) => (String(mm).trim() === "" || !Number.isFinite(Number(mm)) ? String(mm) : fmtDim(Number(mm)));
+export const dimToMm = (shown) => {
+  const v = shown.trim().replace(",", ".");
+  return v === "" || !Number.isFinite(Number(v)) ? shown : String(Number((Number(v) * MM_PER[units.dim]).toFixed(6)));
+};
 // Core writes dims as "W x H unit" in the unit the order was entered in; null when it cannot be read.
 export function dimsMm(row) {
   const m = /^\s*([\d.]+)\s*x\s*([\d.]+)\s*(mm|cm|m)?\s*$/.exec(row.dims || "");

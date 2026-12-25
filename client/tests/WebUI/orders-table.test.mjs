@@ -240,3 +240,39 @@ test("columns and units come back for the same account, and only for it", async 
   await app.open({ rows: 200, actor: "coord-1", keepLayout: true });
   assert.deepEqual((await heads()).slice(0, 4), ["code", "version", "customer", "status"]);
 });
+
+test("the detail follows the unit choice and still edits in mm", async () => {
+  await app.open({ rows: 200, actor: "mgr-1" });
+  const row = (await app.orders()).rows.find((r) => r.status === "ready" && r.printer === "HP Latex 365");
+  await app.click("#ordersSearch");
+  await app.type("ma_lenh:" + row.code);
+  await app.key("Enter");
+  await app.click('#ordersTbody tr[data-id="' + row.id + '"] td[data-col-key="customer"]');
+  const mm = Number(await app.until(() => app.eval("document.getElementById('rpWInput') && document.getElementById('rpWInput').value"), "detail"));
+  await app.click("#unitsBtn");
+  await app.click('#sharedPopover [data-unit="cm"]');
+  await app.key("Escape");
+  assert.equal(Number(await app.eval("document.getElementById('rpWInput').value")), mm / 10);
+  assert.equal(await app.eval("document.querySelector('.dim-unit-static').textContent"), "cm");
+  await app.click("#rpWInput");
+  await app.key("a", { ctrl: true });
+  await app.type("123.5");
+  await app.click("#rpSaveBtn");
+  const sent = await app.until(async () => (await app.control({})).writes.find((w) => w.method === "PATCH"), "saved");
+  assert.equal(sent.body.width_mm, 1235);
+});
+
+test("the server's image covers the drawing; without one the drawing stays", async () => {
+  await app.open({ rows: 200 });
+  const ids = (await app.orders()).rows.filter((r) => r.status === "ready").slice(0, 2).map((r) => r.id);
+  await app.control({ order: { id: ids[0], thumb_key: "k1" } });
+  await app.control({ order: { id: ids[1], thumb_key: "broken" } });
+  await app.click("#ordersSearch");
+  await app.type("trang_thai:ready");
+  await app.key("Enter");
+  await app.click('#ordersTbody tr[data-id="' + ids[0] + '"] td[data-col-key="customer"]');
+  await app.until(() => app.eval("Boolean(document.querySelector('#rpPreviewBox .rp-preview-img:not(.hidden)'))"), "image");
+  await app.click('#ordersTbody tr[data-id="' + ids[1] + '"] td[data-col-key="customer"]');
+  await app.until(async () => (await app.control({})).writes.some((w) => w.path.includes("v=broken")), "image request");
+  assert.equal(await app.eval("Boolean(document.querySelector('#rpPreviewBox svg')) && !document.querySelector('#rpPreviewBox .rp-preview-img:not(.hidden)')"), true);
+});

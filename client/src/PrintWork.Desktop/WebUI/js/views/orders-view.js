@@ -153,6 +153,7 @@ export function initOrders(app) {
     if (["mm", "cm", "m"].indexOf(res.data.display_dim_unit) >= 0) units.dim = res.data.display_dim_unit;
     if (["m2", "cm2"].indexOf(res.data.display_area_unit) >= 0) units.area = res.data.display_area_unit;
     syncUnitsLabel();
+    store.emit("units");
     const saved = res.data.tables && res.data.tables.orders && res.data.tables.orders.columns;
     if (Array.isArray(saved) && saved.length) {
       // Only columns this role may see exist in cols, so a manager's saved zone column never reaches anyone else.
@@ -612,7 +613,7 @@ export function initOrders(app) {
     e.stopPropagation();
     openUnitsPopover(e.currentTarget, () => {
       table.render();
-      app.views.inspector.showFor(selected);
+      store.emit("units");
       putLayout({ patch: { display_dim_unit: units.dim, display_area_unit: units.area } });
     });
   });
@@ -695,7 +696,10 @@ export function initOrders(app) {
 
   async function reload() {
     delete wrap.dataset.loadedScope;
-    layoutReady = layoutReady || loadLayout();
+    if (!layoutReady) {
+      layoutReady = loadLayout();
+      if (!isOperator()) batch.syncDuplicates();
+    }
     await layoutReady;
     const res = await loadOrders(scope === "all_server" ? "all" : scope, custom);
     if (res && !res.ok) showToast(errorText(res));
@@ -723,6 +727,7 @@ export function initOrders(app) {
     }
   });
 
+  store.on("duplicates", batch.syncDuplicates);
   syncScopeLabel();
   renderChips();
   table.render();

@@ -103,3 +103,13 @@ test("operators get no batch bar", async () => {
   await pick("ready");
   assert.equal(await app.eval("document.getElementById('ordersBatchActions').classList.contains('hidden')"), true);
 });
+
+test("a duplicate batch with an unknown outcome shows above the table until the user drops it", async () => {
+  await app.open({ rows: 60 });
+  const batch = { batch_op_id: "op-1", status: "uncertain", created_at_ms: Date.parse("2026-12-16T09:00:00+07:00"), source_order_ids: [1, 2], last_error: "deployment_mismatch", retry_count: 1 };
+  await app.control({ duplicates: [batch, Object.assign({}, batch, { batch_op_id: "op-2", status: "pending" })], event: "local.refresh", data: { scope: "duplicates", generation: 5 } });
+  await app.until(() => app.eval("document.querySelectorAll('.orders-dup-line').length === 1"), "banner");
+  await app.click(".orders-dup-line button");
+  await confirmDialog();
+  await app.until(() => app.eval("document.querySelectorAll('.orders-dup-line').length === 0"), "banner gone");
+});
