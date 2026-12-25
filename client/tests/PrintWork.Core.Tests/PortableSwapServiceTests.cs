@@ -498,6 +498,28 @@ namespace PrintWork.Core.Tests
             Assert.False(Directory.Exists(swap.RunDirectory(journal.RunId)));
         }
 
+        [Theory]
+        [InlineData("recovery\\" + PortableLayout.AppExeName)]
+        [InlineData("package.zip")]
+        public void CleanupBlockedByALockedFileIsFinishedByTheNextOne(string locked)
+        {
+            using var fx = new Fixture();
+            var swap = new PortableSwapService(fx.Store);
+            var (package, manifest) = fx.Package("1.1.0");
+            PortableSwapJournal journal = fx.Begin(swap, manifest);
+            Assert.NotNull(swap.PrepareRecoveryCopy(journal, Path.Combine(fx.Root, "app-1.0.0")));
+            Assert.Equal(PortableSwapPhase.Done, swap.Apply(journal, package, manifest, fx.PublicKey));
+
+            using (new FileStream(Path.Combine(swap.RunDirectory(journal.RunId), locked), FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                swap.CleanupFinishedRuns(fx.Root);
+                Assert.True(Directory.Exists(swap.RunDirectory(journal.RunId)));
+            }
+
+            swap.CleanupFinishedRuns(fx.Root);
+            Assert.False(Directory.Exists(swap.RunDirectory(journal.RunId)));
+        }
+
         [Fact]
         public void RecoveryCopyServesOnlyTheRootInItsVerifiedJournal()
         {

@@ -340,14 +340,33 @@ namespace PrintWork.Core.Services
                 .ToList();
         }
 
-        /// <summary>Deletes run folders that reached done or rolled_back; keeps needs_intervention and the run this process runs from.</summary>
+        /// <summary>
+        /// Deletes run folders that reached done or rolled_back; keeps needs_intervention and the run this process runs from.
+        /// The journal goes last: without it a folder with a locked file would never be found again.
+        /// </summary>
         public void CleanupFinishedRuns(string expectedTargetDir)
         {
             foreach (PortableSwapJournal run in FindRuns(expectedTargetDir).Where(run =>
                 run.CompletedPhase is PortableSwapPhase.Done or PortableSwapPhase.RolledBack &&
                 !string.Equals(NormalizeDir(RecoveryDirectory(run.RunId)), _appDir, StringComparison.OrdinalIgnoreCase)))
             {
-                TryDeleteDirectory(RunDirectory(run.RunId));
+                string dir = RunDirectory(run.RunId);
+                try
+                {
+                    if (Directory.Exists(RecoveryDirectory(run.RunId)))
+                    {
+                        Directory.Delete(RecoveryDirectory(run.RunId), recursive: true);
+                    }
+                    foreach (string file in Directory.GetFiles(dir).Where(file => !Path.GetFileName(file).StartsWith("journal.json", StringComparison.Ordinal)))
+                    {
+                        File.Delete(file);
+                    }
+                    Directory.Delete(dir, recursive: true);
+                }
+                catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+                {
+                    _store.LogWarning($"Finished update run kept because it is in use: {run.RunId}");
+                }
             }
         }
 
