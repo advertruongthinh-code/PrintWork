@@ -18,10 +18,16 @@ const OWN_MS = 60000;
 // app: {pinInspector(), views}
 export function createStatusNotices(app) {
   // ---------- Link to the NAS ----------
+  let nasNow = {};
+  let cached = false; // the board on screen is the copy saved on this machine
   function nas(d) {
-    const off = [["DS923+", d.ds923], ["DS918+", d.ds918]].filter((x) => x[1] === "offline").map((x) => x[0]).join(", ");
-    setNotice("nas", off ? { danger: true, text: t("Office_NasOffline", off) } : null);
+    nasNow = d;
+    const off = [["DS923+", d.ds923], ["DS918+", d.ds918]].filter((x) => x[1] === "offline").map((x) => x[0]);
+    const lost = off.length ? t("Office_NasOffline", off.join(", ")) : "";
+    const working = store.user && store.user.role === "operator" && (cached || d.ds923 === "offline"); // the workshop goes on without DS923+
+    setNotice("nas", working ? { danger: true, text: t("Offline_BannerTitle"), detail: d.ds918 === "offline" ? lost : "" } : lost ? { danger: true, text: lost } : null);
   }
+  const offline = (on) => { cached = on; nas(nasNow); };
 
   // ---------- Stream from the host on this machine ----------
   const link = (up) => setNotice("stream", up ? null : { danger: true, text: t("Office_StreamLost") });
@@ -45,6 +51,7 @@ export function createStatusNotices(app) {
     alerts = [{ id, kind }].concat(alerts.filter((a) => a.id !== id || a.kind !== kind));
     renderAlerts();
   }
+  store.on("opened", (o) => { alerts = alerts.filter((a) => a.id !== o.id); renderAlerts(); });
   function renderAlerts() {
     if (!alerts.length) { setNotice("alerts", null); return; }
     const { id, kind } = alerts[0];
@@ -99,5 +106,5 @@ export function createStatusNotices(app) {
   }
   store.on("upgrade-required", readUpdate);
 
-  return { nas, link, alert, update, readUpdate, locked: () => required, hello: (d) => { const latest = softUpdateFromHello(version, d); if (latest) offer(latest); } };
+  return { nas, offline, link, alert, update, readUpdate, locked: () => required, hello: (d) => { const latest = softUpdateFromHello(version, d); if (latest) offer(latest); } };
 }

@@ -37,6 +37,13 @@ export const API = {
   dropzonePick: "/local/api/dropzone/pick", // POST -> {items} after the native OpenFileDialog
   smbOpen: "/local/api/smb/open", // POST {order_id, file_version} -> 204
   exportXlsx: "/local/api/exports/xlsx", // POST {load_id, scope, rows: [{id, revision}], selected_ids, columns} -> {saved}
+  // Workshop, operator only. GET -> {generation, complete, truncated, unsynced, offline, waiting_workshop_route, watcher: idle|watching|faulted,
+  //   rows: [WebOrderRow without zone, plus printer_id, material_id, updated_at, file_state, urgent, can_complete, outbox: {state, client_op_id, queued_at_ms, last_error} | null],
+  //   outbox: {pending, conflicts, locked, suspended, legacy}, hidden_alert_order_ids, printers}
+  workshopBoard: "/local/api/workshop/board",
+  workshopOutbox: "/local/api/workshop/outbox", // GET -> {pending, conflicts, locked, suspended, legacy, items: [{order_id, order_code, state, client_completed_at_ms, last_error, ...}]}
+  workshopDismiss: (id) => "/local/api/workshop/outbox/" + encodeURIComponent(id) + "/dismiss", // POST -> same as GET
+  help: "/local/api/help", // GET ?screen=&role= -> {initial_chapter_id, chapters: [{id, title, screens, sections: [{heading, body, bullets}]}]}
   updateStatus: "/local/api/update/status", // GET -> {state, current_version, latest_version, min_supported_version, progress_percent, error_key, can_retry, can_exit}
   updateCheck: "/local/api/update/check", // POST -> same
   updateStart: "/local/api/update/start", // POST -> same
@@ -72,7 +79,7 @@ let ended = false;
 export function endSession() {
   if (ended) return;
   ended = true;
-  Object.assign(store, { rows: [], dropzone: [], catalogs: null, loadId: null, user: null });
+  Object.assign(store, { rows: [], lastLoad: null, dropzone: [], catalogs: null, loadId: null, user: null });
   store.emit("session-end");
 }
 const never = new Promise(() => {});
@@ -205,6 +212,7 @@ export const store = {
   rows: [], // WebOrderRow[] of the current load (Core WebOrderListResponse.rows)
   snapshotGeneration: null,
   loadId: null,
+  lastLoad: null, // the whole answer the rows came with
   complete: false,
   truncated: false,
   generation: 0,
@@ -258,12 +266,15 @@ export async function loadOrders(scope, custom) {
   // The rows on screen belong to the period before: no export under the new label.
   if (JSON.stringify(next) !== JSON.stringify(lastScope)) store.loadId = null;
   lastScope = next;
-  const gen = ++store.generation;
   const b = scopeBounds(scope, store.todayIso, custom);
-  const get = () => call("GET", b ? API.orderStatistics + "?from=" + b[0] + "&through=" + b[1] : API.orders);
-  let res = await get();
+  return loadRows(b ? API.orderStatistics + "?from=" + b[0] + "&through=" + b[1] : API.orders);
+}
+export const loadBoard = () => loadRows(API.workshopBoard);
+async function loadRows(path) {
+  const gen = ++store.generation;
+  let res = await call("GET", path);
   // Another change overtook this load in Core: the next read normally gets the result.
-  if (gen === store.generation && res.status === 409 && res.data.error_code === "stale_view") res = await get();
+  if (gen === store.generation && res.status === 409 && res.data.error_code === "stale_view") res = await call("GET", path);
   if (gen !== store.generation) return null;
   if (!res.ok) {
     store.loadId = null;
@@ -271,6 +282,7 @@ export async function loadOrders(scope, custom) {
   }
   const rows = Array.isArray(res.data.rows) ? res.data.rows : [];
   store.rows = rows;
+  store.lastLoad = res.data;
   store.snapshotGeneration = typeof res.data.generation === "number" ? res.data.generation : null;
   store.loadId = res.data.load_id || null;
   store.complete = res.data.complete === true;

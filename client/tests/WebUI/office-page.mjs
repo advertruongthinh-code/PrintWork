@@ -43,6 +43,12 @@ export async function openOffice() {
       await app.click('#sharedPopover [data-scope="all_server"]');
       await app.until(async () => (await app.eval(loaded)) === "all_server", "scope all");
     },
+    // The board of an operator with its cards on screen.
+    async openBoard(q) {
+      errors.length = 0;
+      await page.navigate(base + "/office/office2000-op-1/?" + new URLSearchParams(Object.assign({ theme: "light" }, q)));
+      await app.until(() => app.eval("document.documentElement.dataset.pwBooted === '1' && Boolean(document.querySelector('.k-card'))"), "board");
+    },
     // The box of a selector, or of a JS expression when asExpression is set.
     center: (selector, asExpression) => app.until(() => page.eval("(() => { const n = " + (asExpression ? selector : "document.querySelector(" + JSON.stringify(selector) + ")") +
       "; if (!n) return null; const r = n.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2, left: r.left, top: r.top, bottom: r.bottom }; })()"), selector),
@@ -91,6 +97,7 @@ export async function openOffice() {
       await app.eval("(document.getElementById('ordersTableWrap').scrollTop = " + y + ", new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(true)))))");
     },
     control: async (body) => (await fetch(base + "/qa/control", { method: "POST", body: JSON.stringify(body) })).json(),
+    board: async () => (await fetch(base + "/local/api/workshop/board", { headers: { "X-PrintWork-Local-Token": "qa-csrf" } })).json(),
     orders: async () => (await fetch(base + "/local/api/orders", { headers: { "X-PrintWork-Local-Token": "qa-csrf" } })).json(),
     errors,
     base,

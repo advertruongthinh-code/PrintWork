@@ -19,7 +19,7 @@ function allowed(status, role) {
   const office = role === "manager" || role === "coordinator";
   const coord = role === "coordinator";
   if (status === "draft") return { publish: office, cancel: office, deleteDraft: office };
-  if (status === "sync" || status === "ready") return { complete: office || status === "ready", completeReason: coord, cancel: office, cancelReason: coord, softDelete: office, delReason: coord };
+  if (status === "sync" || status === "ready") return { complete: office, completeReason: coord, cancel: office, cancelReason: coord, softDelete: office, delReason: coord };
   if (status === "done") return { reopen: office, reopenReason: coord, cancel: office, cancelReason: coord, softDelete: office, delReason: coord };
   if (status === "cancelled") return { softDelete: office, delReason: coord };
   return {};
@@ -83,6 +83,9 @@ export function initInspector(app) {
   let reqGen = 0;
   let passive = false;
   let marking = null; // the order object whose seen mark was sent
+  // The board shows Open file and Complete on the card itself, so the panel next to it does not repeat them.
+  const onCard = () => role() === "operator" && app.layout.tab === "kanban" && draft.status === "ready";
+  let shownOn = ""; // the view and the visibility the panel was last drawn for
   const onScreen = () => app.layout.inspectorDocked || app.layout.inspectorFloatOpen;
   const head = $("rpHeaderTitle");
   const body = $("rpContent");
@@ -100,9 +103,14 @@ export function initInspector(app) {
     if (o.file_rel_path) return uncJoin(role() === "operator" ? r.workshop_unc_root : r.office_sanxuat_unc_root, o.file_rel_path);
     return uncJoin(r.office_dropzone_unc_root, o.dropzone_rel_path);
   }
+  // At the workshop the board knows from its own check whether the file is there.
+  function laneOf(d) {
+    const row = role() === "operator" && d.order.status === "pending" ? rowById(d.order.id) || d.row : null;
+    return row ? row.status : statusOf(d);
+  }
   function toDraft(d) {
     const o = d.order;
-    return Object.assign(fields.valuesOf(d), { status: statusOf(d), version: o.file_version || 0, doneAt: o.done_at || null, path: uncOf(o) });
+    return Object.assign(fields.valuesOf(d), { status: laneOf(d), version: o.file_version || 0, doneAt: o.done_at || null, path: uncOf(o) });
   }
   // Takes d as the new base and keeps the user's unsaved fields, except the ones just saved.
   function adopt(d, saved) {
@@ -190,7 +198,9 @@ export function initInspector(app) {
   // Seen mark only when the assignee opens the detail of the version shown (spec item 12); hover or prefetch never writes.
   async function markSeen() {
     const ord = detail.order;
-    if (!store.user || !onScreen() || passive || marking === ord || ord.status !== "pending" || !ord.published_at || ord.seen_at) return;
+    if (!store.user || !onScreen() || passive) return;
+    store.emit("opened", ord); // whatever waited for the user to open this order is dealt with
+    if (marking === ord || ord.status !== "pending" || !ord.published_at || ord.seen_at) return;
     if (ord.performer_username !== store.user.username) return;
     marking = ord;
     const res = await call("POST", API.orderAction(ord.id, "seen"), { expected_file_version: ord.file_version });
@@ -284,10 +294,12 @@ export function initInspector(app) {
     const block = el("div", "rp-file-block");
     block.appendChild(preview((ord.file_rel_path || ord.dropzone_rel_path || "x.tif").split(".").pop().toUpperCase()));
     const sync = el("div", "rp-sync-row");
-    [["DS923+", nas.ds923], ["DS918+", nas.ds918]].forEach(([name, v]) => {
+    const atWorkshop = role() === "operator" && (draft.status === "ready" || draft.status === "sync"); // the board's words and its own check
+    const ds918 = atWorkshop ? (draft.status === "ready" ? "ready" : "syncing") : nas.ds918;
+    [["DS923+", nas.ds923, nasLabel(nas.ds923)], ["DS918+", ds918, atWorkshop ? t(ds918 === "ready" ? "Kanban_FileReady" : "Kanban_FileWaiting") : nasLabel(ds918)]].forEach(([name, v, label]) => {
       const b = el("span", "badge " + (v === "ready" ? "badge-done" : v === "syncing" ? "badge-sync" : "badge-draft"));
       b.appendChild(el("span", "badge-dot"));
-      b.appendChild(el("span", null, name + ": " + nasLabel(v)));
+      b.appendChild(el("span", null, name + ": " + label));
       sync.appendChild(b);
     });
     block.appendChild(sync);
@@ -306,7 +318,7 @@ export function initInspector(app) {
     open.appendChild(el("span", "btn-txt", t("Btn_OpenFile")));
     open.disabled = !(ord.file_version >= 1);
     open.addEventListener("click", smbOpen);
-    fileRow.appendChild(open);
+    if (!onCard()) fileRow.appendChild(open);
     if (!ro && ord.file_version >= 1) {
       const rep = el("button", "btn-icon");
       rep.id = "rpReplaceFileBtn";
@@ -739,7 +751,10 @@ export function initInspector(app) {
       if (action === "delete" || action === "soft-delete") gone(); else refresh();
     };
     if (p.publish) mk("btn-primary", "send-16", "Btn_Publish", act("publish", "Btn_Publish", {}));
-    if (p.complete) mk("btn-success-ghost sec", "check", "Btn_Complete", act("complete", "Btn_Complete", { group: "complete", reason: p.completeReason }));
+    if (role() === "operator") {
+      acts.classList.add("is-wide");
+      if (!onCard() && app.views.kanban && app.views.kanban.canComplete(ord.id)) mk("btn-success-ghost sec", "check", "Btn_Complete", () => app.views.kanban.complete([ord.id]));
+    } else if (p.complete) mk("btn-success-ghost sec", "check", "Btn_Complete", act("complete", "Btn_Complete", { group: "complete", reason: p.completeReason }));
     if (p.reopen) mk("sec", "reopen-16", "Btn_Reopen", act("reopen", "Btn_Reopen", { group: "reopen", reason: p.reopenReason }));
     if (p.cancel) mk("btn-danger-ghost sec", "cancel-16", "Btn_CancelOrder", act("cancel", "Btn_CancelOrder", { danger: true, group: "cancel_delete", reason: p.cancelReason }));
     if (p.deleteDraft) mkIcon("trash-16", "Office_DeleteDraft", act("delete", "Office_DeleteDraft", { danger: true }));
@@ -863,7 +878,14 @@ export function initInspector(app) {
 
   return {
     showFor,
-    shown: () => { if (detail) markSeen(); },
+    shown() {
+      const now = app.layout.tab + ":" + onScreen();
+      if (now === shownOn) return;
+      shownOn = now;
+      if (!detail) return;
+      if (role() === "operator") render();
+      markSeen();
+    },
     dirty: () => dirtyKeys().length > 0,
     currentIds: () => ids.slice(),
     // Event touched these IDs (null = reconnect); refresh or drop the open detail.

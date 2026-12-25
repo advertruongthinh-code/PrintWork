@@ -146,6 +146,25 @@ html[data-theme="dark"] .k-card-header.overdue .k-card-area { color: #FCA5A5; }
 .pw-notices:not([data-tab="archives"]) [data-for="archives"],
 .pw-notices:not([data-tab="catalog"]) [data-for="catalog"] { display: none; }
 .sb-nav-btn .sb-nav-left > [data-icon] { display: inline-flex; flex-shrink: 0; }
+.rp-footer-actions.is-wide { flex: 1; }
+.rp-footer-actions.is-wide .btn { width: 100%; }
+.kanban-col-slim { display: none; flex: 1; width: 100%; border: none; background: transparent; padding: 0; font-family: inherit; flex-direction: column; align-items: center; cursor: pointer; }
+.kanban-col.collapsed .kanban-col-slim { display: flex; }
+.kanban-col.collapsed .kanban-col-head, .kanban-col.collapsed .kanban-col-body { display: none; }
+.kanban-board:focus { outline: none; }
+.kanban-empty { padding: 20px 8px; text-align: center; color: var(--ink-muted); font-size: 12px; }
+.kanban-group-name { white-space: nowrap; }
+.k-card { content-visibility: auto; contain-intrinsic-size: auto 150px; }
+.k-card:focus-visible { outline: 2px solid var(--focus-blue); outline-offset: 1px; }
+.k-card.is-urgent { border-color: var(--danger); box-shadow: inset 3px 0 0 var(--danger); }
+.k-card:focus-within .pin-btn { opacity: 1; }
+.pin-btn.pinned svg { fill: currentColor; }
+.k-card-queue { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 8px; font-size: 12px; color: var(--ink-secondary); }
+.k-card-queue.is-conflict { color: var(--danger); }
+.is-card-dragging, .is-card-dragging * { cursor: grabbing !important; user-select: none; }
+.pw-queue { max-height: 320px; overflow-y: auto; font-size: 12.5px; }
+.pw-queue-line { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-bottom: 1px solid var(--border-hairline); }
+.pw-queue-top { display: flex; align-items: center; gap: 8px; }
 .view-bottom-bar {
   height: auto; min-height: 47px; padding: 8px; border-top: 1px solid var(--border-line);
   background: var(--bg-canvas); display: flex; align-items: center; justify-content: space-between;

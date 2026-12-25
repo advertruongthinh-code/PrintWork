@@ -58,12 +58,6 @@
       "steps": "type the query into #ordersSearch, press Enter, compare row ids in order or error code/offset"
     },
     {
-      "id": "query:me-operator",
-      "kind": "query",
-      "actor": "op-1",
-      "steps": "type the query into #ordersSearch, press Enter, compare row ids in order or error code/offset"
-    },
-    {
       "id": "query:me-coordinator",
       "kind": "query",
       "actor": "coord-1",
@@ -79,12 +73,6 @@
       "id": "query:zone-forbidden-coord",
       "kind": "query",
       "actor": "coord-1",
-      "steps": "type the query into #ordersSearch, press Enter, compare row ids in order or error code/offset"
-    },
-    {
-      "id": "query:zone-forbidden-op",
-      "kind": "query",
-      "actor": "op-1",
       "steps": "type the query into #ordersSearch, press Enter, compare row ids in order or error code/offset"
     },
     {

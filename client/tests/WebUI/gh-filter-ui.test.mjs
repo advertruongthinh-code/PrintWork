@@ -16,8 +16,8 @@ const fixtureBytes = readFileSync(join(repo, "client", "tests", "fixtures", "gh-
 const fixture = JSON.parse(fixtureBytes.toString("utf8"));
 const required = JSON.parse(readFileSync(join(here, "required-cases.json"), "utf8"));
 const expectedIds = (id) => fixture.cases.find((c) => c.id === id).expected_ids;
-// The archive view arrives in Lat 3; its cases run in gh-filter-engine.test.mjs.
-const uiCases = fixture.cases.filter((c) => c.view === "orders");
+// The archive view arrives in Lat 3, and operators have no Orders view; those cases run in gh-filter-engine.test.mjs.
+const uiCases = fixture.cases.filter((c) => c.view === "orders" && c.actor !== "op-1");
 const allIds = fixture.orders.map((o) => o.id);
 
 let harness;

@@ -10,6 +10,7 @@ import { join, extname, normalize, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
 import { PRINTER_MATERIALS, PRINTER_WIDTH_MM, writeOrder, writeBatch } from "./order-writes.mjs";
+import * as workshop from "./workshop.mjs";
 import { projectOrders } from "../../../src/PrintWork.Desktop/WebUI/js/gh-filter-engine.js";
 import { projectOrder, generateOffice2000, detailFor, OFFICE_PRINTERS, OFFICE_MATERIALS, OFFICE_POST } from "./office-data.mjs";
 
@@ -34,6 +35,7 @@ if (fixture.schema_version !== 1 || !/^\d{4}-\d{2}-\d{2}$/.test(fixture.todayIso
   throw new Error("QA fixture is broken: schema_version, todayIso, orders or actors");
 }
 const office2000 = generateOffice2000();
+const helpDocs = JSON.parse(readFileSync(join(repo, "client", "src", "PrintWork.Desktop", "Resources", "help-docs.json"), "utf8"));
 const baseRoutes = JSON.parse(readFileSync(join(here, "routes-mock.json"), "utf8"));
 const port = Number(process.argv[2] || 4917);
 const CSP = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; object-src 'none'";
@@ -44,7 +46,7 @@ let routes = [];
 let revision = 1;
 let settings = null;
 // Office state: source orders (OrderRecord shape), signed-in actor, tray files.
-let office = { dataset: "office2000", actor: null, orders: [], today: "2026-12-16", dropzone: [], generation: 1, faults: {}, writes: [], loads: [] };
+let office = { dataset: "office2000", actor: null, orders: [], today: "2026-12-16", dropzone: [], generation: 1, faults: {}, writes: [], loads: [], urgent: new Set(), saved: null };
 const streams = new Set();
 const layouts = new Map();
 let documentNo = 0; // one id per served page, so a late save of the page before is refused as the host does
@@ -102,6 +104,8 @@ function resetOffice(dataset, actorId, theme, url) {
     update: url && url.searchParams.has("update") ? { state: url.searchParams.get("update"), min_supported_version: "0.9.0", latest_version: "0.9.2", can_retry: true } : {},
     writes: [],
     loads: [],
+    urgent: new Set(), // orders with an alert Core still holds
+    saved: null, // offline: the copy of the orders on the machine
     dropzone: [
       { rel_path: "2026-12/AnKhang_Banner_Tet.tif", size_bytes: 48213504, modified_at: Date.parse("2026-12-16T08:15:00+07:00"), state: "ready", attached_order_code: null, added_at: Date.parse("2026-12-16T08:16:00+07:00"), added_by_display_name: actor.display_name, thumb_key: null },
       { rel_path: "2026-12/MinhDuc_Standee_02.pdf", size_bytes: 9123840, modified_at: Date.parse("2026-12-16T08:22:00+07:00"), state: "ready", attached_order_code: null, added_at: Date.parse("2026-12-16T08:23:00+07:00"), added_by_display_name: actor.display_name, thumb_key: null },
@@ -132,7 +136,7 @@ const ALERT_KIND = { reopen: "order_reopened", cancel: "order_cancelled", "chang
 function announce(ids, action, batch) {
   office.generation++;
   if (office.faults.silent) return;
-  ["order-statistics", "orders"].forEach((scope) => push("local.refresh", { scope, generation: office.generation }));
+  (office.actor.role === "operator" ? ["workshop", "orders"] : ["order-statistics", "orders"]).forEach((scope) => push("local.refresh", { scope, generation: office.generation }));
   const say = (event, list) => { if (list.length) push(event, batch ? { order_id: null, order_ids: list, target_username: null } : { order_id: list[0] }); };
   if (["delete", "delete-drafts", "soft-delete"].includes(action)) {
     say("order_deleted", ids);
@@ -173,6 +177,16 @@ async function officeApi(req, res, path, url) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(from || "") || !/^\d{4}-\d{2}-\d{2}$/.test(through || "") || from > through) return send(res, 400, { error_code: "validation_failed", message: "Err_validation_failed" });
     return send(res, 200, listResponse(office.orders.filter((o) => inPeriod(o, from, through))));
   }
+  if (role === "operator") {
+    const handled = await workshopApi(req, res, path);
+    if (handled !== null) return handled;
+  }
+  if (path === "/local/api/help") {
+    if (url.searchParams.get("role") !== role) return send(res, 403, { error_code: "forbidden_role", message: "Err_forbidden_role" });
+    if (office.faults.help) return send(res, 500, { error_code: "internal_error", message: "Err_internal_error" });
+    office.loads.push(path + url.search);
+    return send(res, 200, workshop.help(helpDocs, url.searchParams.get("screen"), role));
+  }
   if (path === "/local/api/orders" && req.method === "GET") return send(res, 200, listResponse(office.orders, true));
   if (path === "/local/api/ui-layout") {
     // Kept per account across page loads, as LocalConfigStore does.
@@ -205,7 +219,10 @@ async function officeApi(req, res, path, url) {
     return send(res, 200, { removed, skipped_attached: Array.from(drop).filter((p) => !removed.includes(p)), items: office.dropzone });
   }
   if (path === "/local/api/dropzone/pick") return send(res, 204, "");
-  if (path === "/local/api/smb/open") return send(res, 204, "");
+  if (path === "/local/api/smb/open") {
+    office.writes.push({ method: req.method, path, body: await readBody(req) });
+    return send(res, 204, "");
+  }
   if (path === "/local/api/exports/xlsx") {
     office.writes.push({ method: req.method, path, body: await readBody(req) });
     return send(res, 200, { saved: false });
@@ -279,8 +296,56 @@ async function officeApi(req, res, path, url) {
   const seen = /^\/local\/api\/orders\/(\d+)\/seen$/.exec(path);
   if (seen) {
     const o = office.orders.find((x) => x.id === Number(seen[1]));
+    office.writes.push({ method: req.method, path, body: await readBody(req) });
+    office.urgent.delete(o.id);
     o.seen_at = Date.parse(office.today + "T09:00:00+07:00");
     return send(res, 200, { order_id: o.id, file_version: o.file_version, seen_at: o.seen_at, revision: o.revision, ignored_stale: false });
+  }
+  return null;
+}
+
+const tellWorkshop = () => {
+  push("local.outbox", workshop.counts(office));
+  office.generation++;
+  if (!office.faults.silent) ["workshop", "orders"].forEach((scope) => push("local.refresh", { scope, generation: office.generation }));
+};
+async function workshopApi(req, res, path) {
+  if (/^\/local\/api\/(order-statistics|dropzone|reports|admin|archives)/.test(path)) return send(res, 403, { error_code: "forbidden_role", message: "Err_forbidden_role" });
+  if (path === "/local/api/workshop/board") {
+    office.loads.push(path);
+    const load = office.faults.load;
+    if (load && load.status && load.times-- > 0) return send(res, load.status, { error_code: load.error_code, message: "Err_" + load.error_code });
+    return send(res, 200, workshop.board(office));
+  }
+  if (path === "/local/api/workshop/outbox") return send(res, 200, workshop.outbox(office));
+  const gone = /^\/local\/api\/workshop\/outbox\/(\d+)\/dismiss$/.exec(path);
+  if (gone) {
+    office.writes.push({ method: req.method, path });
+    if (!workshop.dismiss(office, Number(gone[1]))) return send(res, 404, { error_code: "not_found", message: "Err_not_found" });
+    tellWorkshop();
+    return send(res, 200, workshop.outbox(office));
+  }
+  if (path === "/local/api/orders" && req.method === "GET") {
+    const rows = workshop.rowsFor(office);
+    return send(res, 200, { load_id: office.saved ? null : "orders-" + office.generation, generation: office.generation, complete: !office.saved, truncated: false, unsynced: Boolean(office.saved), rows });
+  }
+  const done = /^\/local\/api\/orders\/(batch|\d+)\/complete$/.exec(path);
+  if (done) {
+    const body = await readBody(req);
+    office.writes.push({ method: req.method, path, body });
+    const save = office.faults.save;
+    if (save && save.delay_ms) await new Promise((r) => setTimeout(r, save.delay_ms));
+    if (save && save.status) return send(res, save.status, { error_code: save.error_code, message: "Err_" + save.error_code });
+    const items = done[1] === "batch" ? body.items : [{ id: Number(done[1]), expected_revision: body.expected_revision }];
+    if (!Array.isArray(items) || !items.length || items.length > 50) return send(res, 400, { error_code: "validation_failed", message: "Err_validation_failed" });
+    const out = workshop.complete(office, items);
+    tellWorkshop();
+    return send(res, 200, out);
+  }
+  const one = /^\/local\/api\/orders\/(\d+)$/.exec(path);
+  if (one && req.method === "GET" && !office.faults[one[1]]) {
+    const o = workshop.visible(office).find((x) => x.id === Number(one[1]));
+    return o ? send(res, 200, Object.assign(detailFor(o), office.saved ? { offline: true } : {})) : send(res, 404, { error_code: "order_not_found", message: "Err_order_not_found" });
   }
   return null;
 }
@@ -357,6 +422,15 @@ const server = http.createServer(async (req, res) => {
       Object.assign(o, c.order, { revision: (o.revision || 1) + 1 });
     }
     if (c.faults) office.faults = c.faults;
+    if (c.urgent) office.urgent = new Set(c.urgent); // ids
+    if (c.offline === true) office.saved = JSON.parse(JSON.stringify(office.orders));
+    if (c.offline !== undefined) {
+      const lost = c.offline ? [] : workshop.reconnect(office);
+      push("local.nas_status", { ds923: c.offline ? "offline" : "online", ds918: "online" });
+      lost.forEach((id) => push("order_urgent_alert", { order_id: id, alert_kind: "offline_conflict", event_id: id * 100, target_username: office.actor.username }));
+      tellWorkshop();
+    }
+    if (c.workshop) tellWorkshop(); // the server or the file watcher changed something
     if (c.update) office.update = c.update; // fields over GET update/status
     if (c.duplicates) office.duplicates = c.duplicates;
     if (c.event === "session_revoked") office.signedOut = true;
@@ -385,8 +459,9 @@ const server = http.createServer(async (req, res) => {
   if (off) {
     resetOffice(off[1], off[2], url.searchParams.get("theme"), url);
     documentNo++;
-    if (!url.searchParams.has("keepLayout")) layouts.clear();
+    if (!url.searchParams.has("keepLayout")) { layouts.clear(); workshop.clearQueues(); }
     if (url.searchParams.has("rows")) office.orders = generateOffice2000(undefined, undefined, Number(url.searchParams.get("rows")));
+    if (office.actor.role === "operator") workshop.giveWork(office);
     if (/^\d{4}-\d{2}-\d{2}$/.test(url.searchParams.get("today") || "")) office.today = url.searchParams.get("today");
     const html = readFileSync(join(webui, "app.html"), "utf8").replace("<head>", '<head>\n<meta name="pw-csrf" content="qa-csrf">\n<meta name="pw-window" content="0123456789abcdef0123456789abcdef">\n<meta name="pw-document" content="' + documentId() + '">' + (url.searchParams.has("clock") ? "" : '\n<meta name="pw-today" content="' + office.today + '">'));
     return send(res, 200, html, MIME[".html"]);
