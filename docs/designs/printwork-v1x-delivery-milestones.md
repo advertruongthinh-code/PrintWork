@@ -8,6 +8,7 @@ source:
 
 * **Tác giả:** advertruongthinh-code
 * **Trạng thái:** Đã duyệt toàn văn (chủ dự án duyệt [ADR #211](https://github.com/advertruongthinh-code/PrintWork/issues/211) ngày 2026-12-25)
+* **Điều chỉnh sau rà soát, chủ dự án đồng ý ngày 2026-12-25:** mỗi đợt theo dõi tối đa `8` máy của một thợ; bỏ hai chỉ mục riêng của Migration `0009`; chấp nhận giới hạn của `POST /api/orders/{id}/seen` khi có đợt mới cùng phiên bản tệp
 * **Nghiệp vụ:** [docs/domain.md](../domain.md), mục Giao lệnh tới máy xưởng
 * **Mẫu giao diện đã duyệt:** [printwork-client-v2-delivery-mockup.html](mockups/printwork-client-v2-delivery-mockup.html)
 * **Tiến độ:** phần Server (mục 2 đến 4) đã có trong mã. Phần máy trạm (mục 5, 6) là hợp đồng cho Client v2, chưa có trong mã.
