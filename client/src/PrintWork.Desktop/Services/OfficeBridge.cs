@@ -34,6 +34,7 @@ namespace PrintWork.Desktop.Services
     {
         /// <summary>Approved cap of concurrent image requests, so slow thumbnails cannot take the 32 connections from REST.</summary>
         public const int MaxConcurrentImages = 6;
+        private static readonly HashSet<string> LayoutTableIds = new(StringComparer.Ordinal) { "orders" };
         /// <summary>An image waits this long for the server queue, then answers 503 so the browser socket is free again.</summary>
         public static readonly TimeSpan ImageWait = TimeSpan.FromSeconds(5);
         private readonly ApiClient _api;
@@ -64,6 +65,9 @@ namespace PrintWork.Desktop.Services
         private long _generation;
         private DateTimeOffset _syncLostAt = DateTimeOffset.MinValue;
         private string _session = string.Empty;
+        /// <summary>Layout file of the signed-in account; a new session closes the previous one, so a late save cannot reach it.</summary>
+        private volatile UiLayoutScope? _layout;
+        private readonly object _layoutLock = new();
 
         public OfficeBridge(ApiClient api, LocalConfigStore store, Func<ActorInfo?> actor, AlertCatchUpService alerts,
             OfficeDuplicateBatchService duplicates, ThumbnailFetchScheduler thumbs, ILocalizationProvider loc, OfficeNative native,
@@ -132,6 +136,13 @@ namespace PrintWork.Desktop.Services
                 ["POST smb/open"] = c => SmbAsync(c, SmbOpenMode.Open),
                 ["POST smb/reveal"] = c => SmbAsync(c, SmbOpenMode.Reveal),
                 ["POST exports/xlsx"] = ExportAsync,
+                ["GET ui-layout"] = c => Task.FromResult(LayoutReply(c, _layout!.Load())),
+                ["PUT ui-layout"] = c => Task.FromResult(PutLayout(c)),
+                ["DELETE ui-layout"] = c =>
+                {
+                    RequireCurrent(c);
+                    return Task.FromResult(LayoutReply(c, _layout!.ResetLayoutToDefaults() ?? throw new BridgeException(409, "stale_window")));
+                },
             };
         }
 
@@ -1078,6 +1089,51 @@ namespace PrintWork.Desktop.Services
             }
         }
 
+        // ---- layout ---------------------------------------------------------------------------------------------------
+
+        /// <summary>{table_id?, patch}: columns of one table, or the display units. Answers with the whole layout after the save.</summary>
+        private LocalResponse PutLayout(Call c)
+        {
+            LayoutRequest body = Read<LayoutRequest>(c.Request, "patch");
+            LayoutPatch patch = body.Patch;
+            bool table = body.TableId is not null;
+            if (table
+                ? !LayoutTableIds.Contains(body.TableId!) || patch.Columns is null || patch.Columns.Count > TableLayout.MaxColumns
+                : patch.Columns is not null || (patch.DisplayDimUnit is null && patch.DisplayAreaUnit is null) ||
+                    patch.DisplayDimUnit is not (null or "mm" or "cm" or "m") || patch.DisplayAreaUnit is not (null or "m2" or "cm2"))
+            {
+                throw new BridgeException(400, "validation_failed");
+            }
+            RequireCurrent(c);
+            lock (_layoutLock)
+            {
+                UiLayoutScope scope = _layout!;
+                UiPreferences prefs = scope.Load();
+                if (table)
+                {
+                    prefs.Tables[body.TableId!] = new TableLayout { Columns = patch.Columns! };
+                }
+                prefs.DisplayDimUnit = patch.DisplayDimUnit ?? prefs.DisplayDimUnit;
+                prefs.DisplayAreaUnit = patch.DisplayAreaUnit ?? prefs.DisplayAreaUnit;
+                if (!scope.TrySave(prefs))
+                {
+                    throw new BridgeException(409, "stale_window");
+                }
+                return LayoutReply(c, prefs);
+            }
+        }
+
+        /// <summary>A layout a manager saved never offers the zone column to the same account in another role.</summary>
+        private static LocalResponse LayoutReply(Call c, UiPreferences prefs) => LocalResponse.Json(200, new
+        {
+            display_dim_unit = prefs.DisplayDimUnit,
+            display_area_unit = prefs.DisplayAreaUnit,
+            tables = prefs.Tables.ToDictionary(t => t.Key, t => new
+            {
+                columns = t.Value.Columns.Where(x => x.Key != "zone" || c.Actor.RoleCode == "manager").ToList(),
+            }),
+        });
+
         // ---- session and request helpers -----------------------------------------------------------------------------
 
         private static bool IsOffice(string role) => role is "manager" or "coordinator";
@@ -1093,15 +1149,15 @@ namespace PrintWork.Desktop.Services
         /// <summary>Null without a session. A different deployment, session or user drops everything loaded for the previous one.</summary>
         private ActorInfo? CurrentActor()
         {
-            if (_api.BearerToken is null || _actor() is not ActorInfo actor)
+            if (_api.BearerToken is null || _actor() is not ActorInfo actor || _api.SessionDeploymentId is not Guid deployment)
             {
                 return null;
             }
-            Reset($"{_api.SessionDeploymentId}|{_api.SessionId}|{actor.Username}|{actor.RoleCode}");
+            Reset($"{deployment}|{_api.SessionId}|{actor.Username}|{actor.RoleCode}", deployment, actor.Username);
             return actor;
         }
 
-        private void Reset(string session)
+        private void Reset(string session, Guid? deployment = null, string username = "")
         {
             lock (_lock)
             {
@@ -1110,6 +1166,8 @@ namespace PrintWork.Desktop.Services
                     return;
                 }
                 _session = session;
+                _layout?.Close();
+                _layout = deployment is Guid id ? _store.CreateUiLayoutScope(id, username, _store.BeginUiLayoutSession(), 0) : null;
                 _catalogsLoaded = false;
                 _touched.Clear();
                 _period.Store.Reset();
@@ -1206,6 +1264,27 @@ namespace PrintWork.Desktop.Services
             /// <summary>Last time the published rows were known to match the server.</summary>
             public DateTimeOffset CheckedAt { get; set; }
             public DateTimeOffset LoadedAt { get; set; }
+        }
+
+        private sealed class LayoutRequest
+        {
+            [JsonPropertyName("table_id")]
+            public string? TableId { get; set; }
+
+            [JsonPropertyName("patch")]
+            public LayoutPatch Patch { get; set; } = new();
+        }
+
+        private sealed class LayoutPatch
+        {
+            [JsonPropertyName("columns")]
+            public List<TableLayoutColumn>? Columns { get; set; }
+
+            [JsonPropertyName("display_dim_unit")]
+            public string? DisplayDimUnit { get; set; }
+
+            [JsonPropertyName("display_area_unit")]
+            public string? DisplayAreaUnit { get; set; }
         }
 
         private sealed class DoneAtRequest

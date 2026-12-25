@@ -186,6 +186,50 @@ namespace PrintWork.Core.Tests
             Assert.Contains(_pushed, p => p.Name == "session_revoked");
         }
 
+        [Fact]
+        public async Task Layout_is_kept_per_account_and_survives_a_new_session()
+        {
+            var columns = new { columns = new object[] { new { key = "code", width = 9999, visible = true, frozen = true }, new { key = "zone", width = 100, visible = true, frozen = false } } };
+            SignIn("manager");
+            JsonElement saved = await SendAsync("PUT", "ui-layout", new { table_id = "orders", patch = columns }, 200);
+            Assert.Equal(780, saved.GetProperty("tables").GetProperty("orders").GetProperty("columns")[0].GetProperty("width").GetDouble());
+            await SendAsync("PUT", "ui-layout", new { patch = new { display_dim_unit = "cm" } }, 200);
+
+            // Same account as coordinator: same file, without the manager-only column.
+            SignIn("coordinator", session: 2);
+            JsonElement again = await SendAsync("GET", "ui-layout", null, 200);
+            Assert.Equal("cm", again.GetProperty("display_dim_unit").GetString());
+            JsonElement column = Assert.Single(again.GetProperty("tables").GetProperty("orders").GetProperty("columns").EnumerateArray());
+            Assert.Equal("code", column.GetProperty("key").GetString());
+
+            _actor = new ActorInfo { Username = "lan.nt", DisplayName = "QA", RoleCode = "coordinator" };
+            JsonElement other = await SendAsync("GET", "ui-layout", null, 200);
+            Assert.Empty(other.GetProperty("tables").EnumerateObject());
+            Assert.Equal("mm", other.GetProperty("display_dim_unit").GetString());
+        }
+
+        [Fact]
+        public async Task Layout_reset_keeps_the_units_and_bad_or_late_saves_write_nothing()
+        {
+            object orders = new { table_id = "orders", patch = new { columns = new[] { new { key = "code", width = 150, visible = true, frozen = true } } } };
+            await SendAsync("PUT", "ui-layout", orders, 200);
+            await SendAsync("PUT", "ui-layout", new { patch = new { display_area_unit = "cm2" } }, 200);
+            await SendAsync("PUT", "ui-layout", new { patch = new { display_area_unit = "ha" } }, 400);
+            await SendAsync("PUT", "ui-layout", new { patch = new { } }, 400);
+            await SendAsync("PUT", "ui-layout", new { table_id = "../orders", patch = new { columns = Array.Empty<object>() } }, 400);
+            await SendAsync("PUT", "ui-layout", new { table_id = "orders", patch = new { columns = Enumerable.Range(0, 65).Select(i => new { key = "c" + i }) } }, 400);
+
+            JsonElement reset = await SendAsync("DELETE", "ui-layout", null, 200);
+            Assert.Empty(reset.GetProperty("tables").EnumerateObject());
+            Assert.Equal("cm2", reset.GetProperty("display_area_unit").GetString());
+
+            _documentAlive = false;
+            await SendAsync("PUT", "ui-layout", orders, 409);
+            _documentAlive = true;
+            Assert.Empty((await SendAsync("GET", "ui-layout", null, 200)).GetProperty("tables").EnumerateObject());
+            Assert.Empty(_http.All());
+        }
+
         // ---- writes --------------------------------------------------------------------------------------------------
 
         [Theory]

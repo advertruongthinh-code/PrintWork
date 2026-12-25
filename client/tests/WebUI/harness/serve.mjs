@@ -41,6 +41,7 @@ let settings = null;
 // Office state: source orders (OrderRecord shape), signed-in actor, tray files.
 let office = { dataset: "office2000", actor: null, orders: [], today: "2026-12-16", dropzone: [], generation: 1, faults: {}, writes: [] };
 const streams = new Set();
+const layouts = new Map();
 const CERT = { subject: "CN=ds923.adver-tt.local", issuer: "CN=ADVER-TT-CA, DC=adver-tt, DC=local", not_before: "2026-01-05T00:00:00Z", not_after: "2027-01-05T00:00:00Z", fingerprint: "3fa91c0e7b2d4e8a9c11f05b6d2e7a3c84f0b1d29e6a7c5b3d8f2e4a6c9b1d07", previous_fingerprint: null };
 const PINNED = "9b74c9897bac770ffc029102a200c5de3a1f6e8d2c4b7a90e1f3d5c7b9a2e4f6";
 
@@ -124,6 +125,16 @@ async function officeApi(req, res, path, url) {
     return send(res, 200, listResponse(office.orders.filter((o) => inPeriod(o, from, through))));
   }
   if (path === "/local/api/orders" && req.method === "GET") return send(res, 200, listResponse(office.orders));
+  if (path === "/local/api/ui-layout") {
+    // Kept per account across page loads, as LocalConfigStore does.
+    const saved = layouts.get(office.actor.username) || { display_dim_unit: "mm", display_area_unit: "m2", tables: {} };
+    if (req.method === "PUT") {
+      const body = await readBody(req);
+      if (body.table_id) saved.tables[body.table_id] = body.patch; else Object.assign(saved, body.patch);
+      layouts.set(office.actor.username, saved);
+    } else if (req.method === "DELETE") saved.tables = {};
+    return send(res, 200, saved);
+  }
   if (path === "/local/api/catalogs") {
     const names = office.dataset === "fixture" ? null : { printers: OFFICE_PRINTERS, materials: OFFICE_MATERIALS, post_processes: OFFICE_POST };
     if (!names) return send(res, 200, fixture.catalogs);
@@ -247,6 +258,7 @@ const server = http.createServer(async (req, res) => {
       Object.assign(o, c.order, { revision: (o.revision || 1) + 1 });
     }
     if (c.faults) office.faults = c.faults;
+    if (c.resetLayouts) layouts.clear();
     if (c.event) streams.forEach((s) => s.write("event: " + c.event + "\ndata: " + JSON.stringify(c.data || {}) + "\n\n"));
     return send(res, 200, { writes: office.writes });
   }

@@ -154,6 +154,10 @@ namespace PrintWork.Core.Services
 
         [JsonPropertyName("kanban_sort_direction")]
         public string KanbanSortDirection { get; set; } = SortDescending;
+
+        /// <summary>Column layout of the Web UI tables by table_id; the WPF grids keep using <see cref="ColumnLayouts"/>.</summary>
+        [JsonPropertyName("tables")]
+        public Dictionary<string, TableLayout> Tables { get; set; } = new();
     }
 
     /// <summary>
@@ -285,6 +289,30 @@ namespace PrintWork.Core.Services
         public int SchemaVersion { get; set; } = 1;
         [JsonPropertyName("pins")]
         public Dictionary<string, TofuPinEntry> Pins { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    }
+
+    public sealed class TableLayout
+    {
+        public const int MaxColumns = 64;
+
+        [JsonPropertyName("columns")]
+        public List<TableLayoutColumn> Columns { get; set; } = new();
+    }
+
+    /// <summary>One column, in display order.</summary>
+    public sealed class TableLayoutColumn
+    {
+        [JsonPropertyName("key")]
+        public string Key { get; set; } = string.Empty;
+
+        [JsonPropertyName("width")]
+        public double Width { get; set; }
+
+        [JsonPropertyName("visible")]
+        public bool Visible { get; set; }
+
+        [JsonPropertyName("frozen")]
+        public bool Frozen { get; set; }
     }
 
     public sealed class ColumnLayoutEntry
@@ -595,6 +623,17 @@ namespace PrintWork.Core.Services
             prefs.ReportsSnapshotsRowHeight = ClampWidth(prefs.ReportsSnapshotsRowHeight, 60.0, 80.0, 420.0, 106.0);
             prefs.ColumnWidths ??= new Dictionary<string, double>();
             prefs.ColumnLayouts ??= new Dictionary<string, ColumnLayoutEntry>();
+            prefs.Tables ??= new Dictionary<string, TableLayout>();
+            foreach (string id in prefs.Tables.Where(t => t.Value?.Columns is null).Select(t => t.Key).ToList())
+            {
+                prefs.Tables.Remove(id);
+            }
+            foreach (TableLayout table in prefs.Tables.Values)
+            {
+                table.Columns = table.Columns.Where(c => c is not null && !string.IsNullOrEmpty(c.Key) && c.Key.Length <= 32)
+                    .GroupBy(c => c.Key, StringComparer.Ordinal).Select(g => g.First()).Take(TableLayout.MaxColumns).ToList();
+                table.Columns.ForEach(c => c.Width = ClampWidth(c.Width, 1.0, 48.0, 780.0, 120.0));
+            }
             prefs.RecentPerformers ??= new List<RecentPerformerEntry>();
             prefs.FrozenColumnCount = Math.Max(0, Math.Min(3, prefs.FrozenColumnCount));
             prefs.InspectorDockMode = NormalizeChoice(prefs.InspectorDockMode, UiPreferences.DockModeDocked, UiPreferences.DockModeDocked, UiPreferences.DockModeFloat);

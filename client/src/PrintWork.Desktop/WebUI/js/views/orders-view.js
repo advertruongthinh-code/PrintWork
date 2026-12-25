@@ -100,7 +100,7 @@ export function initOrders(app) {
     onColumnFilter: (col, btn) => openColumnFilter(col, btn),
     onGroupMenu: (group, btn) => openGroupMenu(menus, group, btn),
     onSort: syncBarButtons,
-    onLayout: () => {},
+    onLayout: () => saveLayout(),
     onBeforeChange: () => editor.commit()
   });
   const editor = createRowEditor({
@@ -112,7 +112,7 @@ export function initOrders(app) {
   const menus = {
     table, cols, wrap, label: (c) => colLabel(c.key),
     openFilter: (col, btn) => openColumnFilter(col, btn),
-    saveLayout: () => {},
+    saveLayout: () => saveLayout(),
     setVisible: (c, on) => {
       table.setVisible(c.key, on);
       setTokens(tokens); // free text searches the visible columns only
@@ -123,8 +123,52 @@ export function initOrders(app) {
       table.render();
       table.autoFit();
       setTokens(tokens);
+      saveLayout();
     }
   };
+
+  // ---------- Layout of the signed-in account (spec section 4): columns of this table, and the display units ----------
+  let layoutTimer = 0;
+  let saveFailed = false;
+  async function putLayout(body) {
+    const res = await call("PUT", API.uiLayout, body);
+    if (!res.ok && !saveFailed) showToast(t("Office_LayoutSaveFailed")); // once: the next drag would only repeat it
+    saveFailed = !res.ok;
+  }
+  function flushLayout() {
+    if (!layoutTimer) return;
+    clearTimeout(layoutTimer);
+    layoutTimer = 0;
+    putLayout({ table_id: "orders", patch: { columns: cols.map((c) => ({ key: c.key, width: c.width, visible: c.visible, frozen: c.frozen })) } });
+  }
+  function saveLayout() {
+    fitted = true; // the user's widths win over the default auto-fit
+    clearTimeout(layoutTimer);
+    layoutTimer = setTimeout(flushLayout, 160);
+  }
+  window.addEventListener("pagehide", flushLayout);
+  async function loadLayout() {
+    const res = await call("GET", API.uiLayout);
+    if (!res.ok) return;
+    if (["mm", "cm", "m"].indexOf(res.data.display_dim_unit) >= 0) units.dim = res.data.display_dim_unit;
+    if (["m2", "cm2"].indexOf(res.data.display_area_unit) >= 0) units.area = res.data.display_area_unit;
+    syncUnitsLabel();
+    const saved = res.data.tables && res.data.tables.orders && res.data.tables.orders.columns;
+    if (Array.isArray(saved) && saved.length) {
+      // Only columns this role may see exist in cols, so a manager's saved zone column never reaches anyone else.
+      const at = new Map(saved.map((c, i) => [c.key, i]));
+      cols.sort((a, z) => (at.has(a.key) ? at.get(a.key) : 99) - (at.has(z.key) ? at.get(z.key) : 99));
+      cols.forEach((c) => {
+        const s = saved[at.get(c.key)];
+        if (s) Object.assign(c, { width: Number(s.width) || c.width, visible: s.visible === true || c.key === "code", frozen: s.frozen === true });
+      });
+      fitted = true;
+    }
+    table.render();
+    compiled = compileFilter(serialize(tokens));
+  }
+  let fitted = false;
+  let layoutReady = null;
 
   function cellText(r, key) {
     switch (key) {
@@ -569,6 +613,7 @@ export function initOrders(app) {
     openUnitsPopover(e.currentTarget, () => {
       table.render();
       app.views.inspector.showFor(selected);
+      putLayout({ patch: { display_dim_unit: units.dim, display_area_unit: units.area } });
     });
   });
   syncUnitsLabel();
@@ -650,12 +695,13 @@ export function initOrders(app) {
 
   async function reload() {
     delete wrap.dataset.loadedScope;
+    layoutReady = layoutReady || loadLayout();
+    await layoutReady;
     const res = await loadOrders(scope === "all_server" ? "all" : scope, custom);
     if (res && !res.ok) showToast(errorText(res));
     else if (res) wrap.dataset.loadedScope = scope; // read by the QA interaction suite
     return res;
   }
-  let fitted = false;
   // The engine normalizes each cell on first use (50-95 ms for 2,000 rows), so that happens in idle slices, not under the first keystroke.
   function warmFilter() {
     const rows = store.rows;

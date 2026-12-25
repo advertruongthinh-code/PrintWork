@@ -7,8 +7,9 @@ import { icon } from "../../assets/lucide-icons.js";
 export const API = {
   me: "/local/api/auth/me", // GET -> {status, user: {username, display_name, role}, deployment_id}
   settings: "/local/api/settings", // GET / PUT {theme_mode, ...}
-  // GET -> {display_dim_unit, display_area_unit, tables: {orders: {columns: [{key, width, visible, frozen}]}}, ...};
-  // PUT {table_id?, patch} -> the full layout. patch is {columns} with table_id "orders", or {display_dim_unit, display_area_unit}.
+  // GET -> {display_dim_unit, display_area_unit, tables: {orders: {columns: [{key, width, visible, frozen}]}}} of the signed-in account;
+  // PUT {table_id?, patch} -> the same after the save. patch is {columns} with table_id "orders", or {display_dim_unit?, display_area_unit?}.
+  // DELETE -> defaults for every table, units kept.
   uiLayout: "/local/api/ui-layout",
   orderStatistics: "/local/api/order-statistics", // GET ?from=YYYY-MM-DD&through=YYYY-MM-DD -> WebOrderListResponse {load_id, generation, complete, truncated, unsynced, rows}
   orders: "/local/api/orders", // GET (scope All, 3 merged status streams) -> WebOrderListResponse {load_id, generation, complete, truncated, unsynced, rows}

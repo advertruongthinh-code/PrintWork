@@ -34,7 +34,9 @@ export async function openOffice() {
     },
     // q: {actor, rows, ...query}; ends on the scope "all" with every row loaded.
     async open(q) {
-      const { actor, ...rest } = Object.assign({ actor: "coord-1", theme: "light" }, q);
+      const { actor, keepLayout, ...rest } = Object.assign({ actor: "coord-1", theme: "light" }, q);
+      await page.navigate(base + "/qa/blank"); // the page being left flushes its layout first
+      if (!keepLayout) await app.control({ resetLayouts: true });
       errors.length = 0;
       await page.navigate(base + "/office/office2000-" + actor + "/?" + new URLSearchParams(rest));
       const loaded = "document.documentElement.dataset.pwBooted === '1' && document.getElementById('ordersTableWrap').dataset.loadedScope";

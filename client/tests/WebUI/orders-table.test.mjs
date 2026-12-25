@@ -219,3 +219,24 @@ test("units change the text of the area and dimension cells, not the order or th
   await app.key("Escape");
   assert.equal(await app.eval("document.activeElement.id"), "unitsBtn");
 });
+
+test("columns and units come back for the same account, and only for it", async () => {
+  await app.open({ rows: 200, actor: "mgr-1" });
+  await app.menuItem("status", "chevron-left");
+  await app.menuItem("material", "eye-off");
+  await app.menuItem("printer", "pin");
+  await app.click("#unitsBtn");
+  await app.click('#sharedPopover [data-unit="cm2"]');
+  await app.key("Escape");
+  const want = await heads();
+  const widths = () => app.eval("Array.from(document.querySelectorAll('#ordersThead th[data-col-key]')).map((th) => Math.round(th.getBoundingClientRect().width))");
+  const wide = await widths();
+  assert.ok(want.includes("zone"));
+  await new Promise((r) => setTimeout(r, 250)); // debounce
+  await app.open({ rows: 200, actor: "mgr-1", keepLayout: true });
+  assert.deepEqual(await heads(), want);
+  assert.deepEqual(await widths(), wide);
+  assert.ok((await app.eval("document.querySelector('th[data-col-key=\"area\"] .th-label').textContent")).includes("cm\u00b2"));
+  await app.open({ rows: 200, actor: "coord-1", keepLayout: true });
+  assert.deepEqual((await heads()).slice(0, 4), ["code", "version", "customer", "status"]);
+});
