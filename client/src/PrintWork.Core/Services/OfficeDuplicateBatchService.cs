@@ -32,6 +32,8 @@ namespace PrintWork.Core.Services
 
         // One sender per process: WPF and the Web bridge share this gate even with separate instances.
         private static readonly SemaphoreSlim SendGate = new(1, 1);
+        // Held only around one load-modify-save, so Acknowledge never waits for a send and never loses its change to one.
+        private static readonly object FileLock = new();
 
         private readonly ApiClient _api;
         private readonly LocalConfigStore _store;
@@ -93,9 +95,12 @@ namespace PrintWork.Core.Services
                     });
                 }
 
-                List<DuplicatePendingBatch> all = _store.LoadPendingDuplicateBatches(deploymentId, username);
-                all.AddRange(created);
-                _store.SavePendingDuplicateBatches(deploymentId, username, all);
+                lock (FileLock)
+                {
+                    List<DuplicatePendingBatch> all = _store.LoadPendingDuplicateBatches(deploymentId, username);
+                    all.AddRange(created);
+                    _store.SavePendingDuplicateBatches(deploymentId, username, all);
+                }
 
                 await SendAllAsync(deploymentId, username, created, result, ct).ConfigureAwait(false);
                 result.Batches = _store.LoadPendingDuplicateBatches(deploymentId, username);
@@ -140,12 +145,15 @@ namespace PrintWork.Core.Services
             {
                 return new List<DuplicatePendingBatch>();
             }
-            List<DuplicatePendingBatch> current = _store.LoadPendingDuplicateBatches(deploymentId, username);
-            if (current.RemoveAll(b => string.Equals(b.BatchOpId, batchOpId, StringComparison.Ordinal)) > 0)
+            lock (FileLock)
             {
-                _store.SavePendingDuplicateBatches(deploymentId, username, current);
+                List<DuplicatePendingBatch> current = _store.LoadPendingDuplicateBatches(deploymentId, username);
+                if (current.RemoveAll(b => string.Equals(b.BatchOpId, batchOpId, StringComparison.Ordinal)) > 0)
+                {
+                    _store.SavePendingDuplicateBatches(deploymentId, username, current);
+                }
+                return current;
             }
-            return current;
         }
 
         private async Task SendAllAsync(
@@ -202,8 +210,9 @@ namespace PrintWork.Core.Services
                         return;
                     }
                 }
-                catch (Exception ex) when ((ex is ApiException api && (int)api.StatusCode >= 500) || ApiClient.IsTransientNetworkOrGatewayError(ex))
+                catch (Exception ex) when (!ct.IsCancellationRequested)
                 {
+                    // 5xx, network and every status not named above (404, 426, 429): the outcome is open, so the batch stays pending.
                     Update(deploymentId, username, batch.BatchOpId, b =>
                     {
                         b.RetryCount++;
@@ -218,21 +227,24 @@ namespace PrintWork.Core.Services
         // null mutate removes the batch.
         private void Update(Guid deploymentId, string username, string batchOpId, Action<DuplicatePendingBatch>? mutate)
         {
-            List<DuplicatePendingBatch> current = _store.LoadPendingDuplicateBatches(deploymentId, username);
-            DuplicatePendingBatch? target = current.FirstOrDefault(b => string.Equals(b.BatchOpId, batchOpId, StringComparison.Ordinal));
-            if (target is null)
+            lock (FileLock)
             {
-                return;
+                List<DuplicatePendingBatch> current = _store.LoadPendingDuplicateBatches(deploymentId, username);
+                DuplicatePendingBatch? target = current.FirstOrDefault(b => string.Equals(b.BatchOpId, batchOpId, StringComparison.Ordinal));
+                if (target is null)
+                {
+                    return;
+                }
+                if (mutate is null)
+                {
+                    current.Remove(target);
+                }
+                else
+                {
+                    mutate(target);
+                }
+                _store.SavePendingDuplicateBatches(deploymentId, username, current);
             }
-            if (mutate is null)
-            {
-                current.Remove(target);
-            }
-            else
-            {
-                mutate(target);
-            }
-            _store.SavePendingDuplicateBatches(deploymentId, username, current);
         }
 
         private bool IsCurrentUser(string username)

@@ -183,6 +183,10 @@ namespace PrintWork.Desktop.Services
                     _ => new BridgeException(503, "server_unavailable"),
                 };
             }
+            catch (DuplicatePendingUnreadableException)
+            {
+                throw new BridgeException(500, "duplicate_pending_unreadable");
+            }
         }
 
         // ---- server events -------------------------------------------------------------------------------------------

@@ -2651,15 +2651,25 @@ namespace PrintWork.Core.ViewModels
             {
                 return;
             }
-            _pendingDuplicateBatches = _duplicateBatches.Load(_currentActor.Username);
-            NotifyPendingDuplicateChanged();
-            if (!_pendingDuplicateBatches.Any(b => string.Equals(b.Status, DuplicatePendingBatch.StatusPending, StringComparison.Ordinal)))
+            OfficeDuplicateBatchResult result;
+            try
             {
+                _pendingDuplicateBatches = _duplicateBatches.Load(_currentActor.Username);
+                NotifyPendingDuplicateChanged();
+                if (!_pendingDuplicateBatches.Any(b => string.Equals(b.Status, DuplicatePendingBatch.StatusPending, StringComparison.Ordinal)))
+                {
+                    return;
+                }
+
+                StatusMessage = _loc.Get(LocalizationKeys.MsgDuplicatePendingChecking);
+                result = await _duplicateBatches.ReplayPendingAsync(_currentActor.Username, ct);
+            }
+            catch (DuplicatePendingUnreadableException ex)
+            {
+                // The shell and its event stream still start; only duplicating stays closed.
+                StatusMessage = ViewModelHelpers.TranslateException(ex, _loc);
                 return;
             }
-
-            StatusMessage = _loc.Get(LocalizationKeys.MsgDuplicatePendingChecking);
-            OfficeDuplicateBatchResult result = await _duplicateBatches.ReplayPendingAsync(_currentActor.Username, ct);
             ApplyDuplicateResult(result);
             if (result.AnyResolved)
             {

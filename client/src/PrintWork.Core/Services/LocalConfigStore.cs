@@ -336,6 +336,15 @@ namespace PrintWork.Core.Services
 
     public enum DurableLoadStatus { Loaded, Missing, RecoveredFromBackup, Unreadable }
 
+    /// <summary>The file of pending duplicate batches exists but cannot be read; nothing may be sent or saved over it.</summary>
+    public sealed class DuplicatePendingUnreadableException : IOException
+    {
+        public DuplicatePendingUnreadableException()
+            : base("Pending duplicate batches are unreadable.")
+        {
+        }
+    }
+
     public sealed class LocalConfigStore
     {
         private static readonly JsonSerializerOptions JsonOptions = new()
@@ -346,6 +355,7 @@ namespace PrintWork.Core.Services
 
         private readonly object _logLock = new();
         private readonly object _fileLock = new();
+        private readonly HashSet<string> _lostDuplicatePending = new(StringComparer.OrdinalIgnoreCase);
         private readonly Version _osVersion;
         private ClientConfig? _cachedConfig;
 
@@ -1488,27 +1498,31 @@ namespace PrintWork.Core.Services
         public List<OfflineOutboxItem> LoadOfflineOutbox(Guid deploymentId, string username)
             => LoadJsonOrDefault<List<OfflineOutboxItem>>(GetOfflineOutboxPath(deploymentId, username));
 
+        /// <summary>
+        /// Throws <see cref="DuplicatePendingUnreadableException"/> instead of answering "none": the caller would send the same rows again.
+        /// A damaged file is moved aside and its backup tried; without a good backup the scope stays closed until the next start.
+        /// </summary>
         public List<DuplicatePendingBatch> LoadPendingDuplicateBatches(Guid deploymentId, string username)
         {
             string path = GetDuplicatePendingPath(deploymentId, username);
+            List<DuplicatePendingBatch>? loaded = null;
             lock (_fileLock)
             {
-                if (!File.Exists(path))
+                if (!_lostDuplicatePending.Contains(path))
                 {
-                    return new List<DuplicatePendingBatch>();
-                }
-                try
-                {
-                    byte[] protectedBytes = File.ReadAllBytes(path);
-                    byte[] plain = ProtectedData.Unprotect(protectedBytes, DuplicatePendingEntropy, DataProtectionScope.CurrentUser);
-                    string json = Encoding.UTF8.GetString(plain);
-                    return JsonSerializer.Deserialize<List<DuplicatePendingBatch>>(json, JsonOptions) ?? new List<DuplicatePendingBatch>();
-                }
-                catch
-                {
-                    return new List<DuplicatePendingBatch>();
+                    DurableLoadStatus status = ReadBytesDurable(path, raw => (loaded = JsonSerializer.Deserialize<List<DuplicatePendingBatch>>(
+                        ProtectedData.Unprotect(raw, DuplicatePendingEntropy, DataProtectionScope.CurrentUser), JsonOptions)) is not null);
+                    if (status != DurableLoadStatus.Unreadable)
+                    {
+                        return loaded ?? new List<DuplicatePendingBatch>();
+                    }
+                    if (!File.Exists(path))
+                    {
+                        _lostDuplicatePending.Add(path);
+                    }
                 }
             }
+            throw new DuplicatePendingUnreadableException();
         }
 
         public void SavePendingDuplicateBatches(Guid deploymentId, string username, List<DuplicatePendingBatch> items)
@@ -1518,6 +1532,8 @@ namespace PrintWork.Core.Services
             {
                 if (items == null || items.Count == 0)
                 {
+                    // Backup first: left behind alone it would bring settled batches back.
+                    TryDeleteFileNoLock(path + ".bak");
                     TryDeleteFileNoLock(path);
                     return;
                 }

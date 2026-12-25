@@ -36,6 +36,11 @@ namespace PrintWork.Core.Services
                 return string.IsNullOrWhiteSpace(localized) ? apiEx.ServerMessage : localized;
             }
 
+            if (ex is DuplicatePendingUnreadableException)
+            {
+                return loc.Get(LocalizationKeys.ErrorDuplicatePendingUnreadable);
+            }
+
             WebException? webEx = null;
             SocketException? socketEx = null;
             AuthenticationException? authEx = null;
