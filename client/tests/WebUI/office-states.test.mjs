@@ -158,9 +158,9 @@ test("a refused session or a taken-over window empties the page at once, before 
     await app.click('#ordersTbody tr[data-row-idx="0"] td[data-col-key="customer"]');
     await app.until(async () => (await inspector() || "").includes(row.code), "detail");
     await app.control({ faults: { load: { status, error_code, times: 1 } }, signed_out: true, page_delay_ms: 700, event: "local.refresh", data: { scope: "orders", generation: 77 } });
-    await app.until(() => app.eval("!document.getElementById('ordersTable')"), error_code + " emptied");
-    assert.equal(await app.eval("document.body.textContent.includes(" + JSON.stringify(row.code) + ")"), false);
-    await app.until(() => app.eval("Boolean(document.querySelector('input[type=password]'))"), error_code + " sign-in page");
+    const left = await app.until(() => app.eval("document.body && !document.getElementById('ordersTable') ? document.body.textContent + ' ' : ''"), error_code + " emptied");
+    assert.equal(left.includes(row.code), false);
+    await app.until(() => app.eval("document.readyState === 'complete' && Boolean(document.querySelector('input[type=password]'))"), error_code + " sign-in page");
   }
 });
 
