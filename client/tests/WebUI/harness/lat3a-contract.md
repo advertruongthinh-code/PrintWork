@@ -79,13 +79,13 @@ Thân một thẻ `{expected_revision}`; thân lô `{items: [{id, expected_revis
 
 ### `POST /local/api/workshop/outbox/{order_id}/dismiss` (*)
 
-Người dùng bỏ một mục xung đột sau khi đối chiếu. Trả như `GET`. Không có mục xung đột: `404 not_found`. Tệp hàng đợi bị khóa: `409 offline_outbox_locked`.
+Người dùng bỏ một mục xung đột sau khi đối chiếu. Trả như `GET`. `last_error` luôn là mã lỗi, trừ câu chữ còn lại trong tệp của bản cũ. Không có mục xung đột: `404 not_found`. Tệp hàng đợi bị khóa: `409 offline_outbox_locked`.
 
 ### Dùng chung với Văn phòng
 
 `GET /local/api/orders/{id}/thumbnail`, `GET /local/api/catalogs`, `POST /local/api/smb/open`, `POST /local/api/smb/reveal` (chỉ `{order_id, file_version}`, gốc `SanXuat` của xưởng), `GET`, `PUT`, `DELETE /local/api/ui-layout`.
 
-`GET /local/api/ui-layout` có thêm `kanban: {group_by, sort_by, sort_direction, collapsed_columns, collapsed_groups, pinned_order_ids}`. `PUT` nhận `{patch: {kanban: {...}}}` với đủ sáu trường. `group_by`: `none`, `printer`, `material`, `customer`; `sort_by`: `updated_at`, `delivery_at`, `area_m2`; `sort_direction`: `asc`, `desc`. `table_id` nhận thêm `report-items`, `archive-orders`.
+`GET /local/api/ui-layout` của nhân viên in có thêm `kanban: {group_by, sort_by, sort_direction, collapsed_columns, collapsed_groups, pinned_order_ids}`. `PUT` nhận `{patch: {kanban: {...}}}` với đủ sáu trường. `group_by`: `none`, `printer`, `material`, `customer`; `sort_by`: `updated_at`, `delivery_at`, `area_m2`; `sort_direction`: `asc`, `desc`. `table_id` nhận thêm `report-items`, `archive-orders`.
 
 ## 2. Báo cáo (`manager`, `coordinator`)
 
@@ -103,6 +103,8 @@ Người dùng bỏ một mục xung đột sau khi đối chiếu. Trả như `
 ### `POST /local/api/reports/monthly/{year_month}/finalize`
 
 Không thân. `201 {report, items}`. Không gửi lại khi mất phản hồi; đọc lại danh sách. `load_id` cũ hết hiệu lực.
+
+Báo cáo đang mở khi mất kết nối đẩy không thấy thay đổi; kết nối lại thì có `local.refresh` với `scope = reports`.
 
 ### `POST /local/api/reports/monthly/{id}/xlsx`
 
@@ -166,7 +168,7 @@ Trước khi cho sửa, trang nên cảnh báo khi phiên hiện tại đã quá
 | --- | --- | --- |
 | `local.refresh` | `{scope, generation}`; `scope` thêm `workshop`, `reports` | đọc lại `GET workshop/board` hoặc `GET reports/monthly` |
 | `local.outbox` | `{pending, conflicts}` | cập nhật dải hàng đợi |
-| `local.nas_status` | `{ds923, ds918}`: `online`, `offline`, `unknown` | `ds918` có giá trị ở phiên Xưởng |
+| `local.nas_status` | `{ds923, ds918, error}`: `online`, `offline`, `unknown`; `error` là `deployment_mismatch` hoặc null | `ds918` có giá trị ở phiên Xưởng |
 | `order_urgent_alert` | tên trường máy chủ | thông báo; không ghi đã xem |
 | `catalog.updated`, `orders_changed`, `order_deleted`, `session_revoked` | như Lát 2 | như Lát 2 |
 
