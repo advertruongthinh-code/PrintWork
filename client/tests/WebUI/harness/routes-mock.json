@@ -1,0 +1,7 @@
+[
+  { "endpoint_id": "lan-office", "label": "NAS văn phòng", "origin": "https://10.0.0.10:8443", "locked": true, "status": "online", "latency_ms": 18 },
+  { "endpoint_id": "nas-ts", "label": "Tailscale VPN", "origin": "https://100.88.10.10:8443", "locked": false, "status": "pending_lan_cert", "latency_ms": 26 },
+  { "endpoint_id": "public-tunnel", "label": "Từ xa chính", "origin": "https://pw.truongthinhads.vn", "locked": true, "status": "online", "latency_ms": 42 },
+  { "endpoint_id": "remote-bak", "label": "Từ xa dự phòng", "origin": "https://pw-bak.truongthinhads.vn", "locked": false, "status": "offline", "latency_ms": null },
+  { "endpoint_id": "lan-workshop", "label": "NAS xưởng", "origin": "https://192.168.1.10:8443", "locked": true, "status": "offline", "latency_ms": null, "visible": false }
+]
