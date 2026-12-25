@@ -1,7 +1,9 @@
 [CmdletBinding()]
 param(
   [string]$OutDir = ".dev/runs/latest/screenshots",
-  [switch]$SkipBuild
+  [switch]$SkipBuild,
+  # Only the Office Web UI, in headless Chrome: no build, no window, no WPF or Deployer capture.
+  [switch]$WebUi
 )
 
 Set-StrictMode -Version Latest
@@ -10,7 +12,7 @@ $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $desktopExe = Join-Path $root "client\src\PrintWork.Desktop\bin\Release\net48\PrintWork.Desktop.exe"
 
-if (-not $SkipBuild) {
+if (-not $SkipBuild -and -not $WebUi) {
   Write-Output "Building PrintWork.sln (Release) for UI smoke..."
   & dotnet build (Join-Path $root "client\PrintWork.sln") --configuration Release -p:TreatWarningsAsErrors=true -p:EnforceCodeStyleInBuild=true
   if ($LASTEXITCODE -ne 0) {
@@ -18,7 +20,7 @@ if (-not $SkipBuild) {
   }
 }
 
-if (-not (Test-Path -LiteralPath $desktopExe -PathType Leaf)) {
+if (-not $WebUi -and -not (Test-Path -LiteralPath $desktopExe -PathType Leaf)) {
   throw "Missing compiled PrintWork.Desktop.exe at $desktopExe"
 }
 
@@ -27,7 +29,7 @@ $resolvedOutDir = if ([System.IO.Path]::IsPathRooted($OutDir)) { $OutDir } else 
 $resolvedOutDir = $resolvedOutDir.TrimEnd('\', '/')
 New-Item -ItemType Directory -Force -Path $resolvedOutDir | Out-Null
 
-. (Join-Path $PSScriptRoot "hidden-desktop.ps1")
+if (-not $WebUi) { . (Join-Path $PSScriptRoot "hidden-desktop.ps1") }
 
 function Invoke-UiSmoke([string]$Exe, [string]$ErrorFile) {
   $exitCode = Invoke-OnHiddenDesktop $Exe "--ui-smoke `"$resolvedOutDir`"" 45
@@ -46,6 +48,24 @@ function Assert-UiSmokeFiles([string[]]$Names, [datetime]$StartedUtc) {
     }
     Write-Output "[OK] Rendered $path ($($capture.Length) bytes)"
   }
+}
+
+# The capture serves the repository's WebUI files with sample data; PW_QA_CHROME picks another Chrome.
+function Invoke-WebUiSmoke {
+  if (-not (Get-Command node -ErrorAction SilentlyContinue)) { throw 'Node.js is required for the Web UI smoke (node not found)' }
+  $started = [DateTime]::UtcNow
+  & node (Join-Path $root 'client/tests/WebUI/capture-office.mjs') $resolvedOutDir --app-only
+  if ($LASTEXITCODE -ne 0) { throw "Web UI capture failed ($LASTEXITCODE)" }
+  $files = foreach ($screen in @('orders','inspector','inspector-due','inspector-conflict','dropzone-dock','calendar-month','calendar-week')) {
+    foreach ($theme in @('light','dark')) { "webui-$screen-$theme.png" }
+  }
+  Assert-UiSmokeFiles $files $started
+}
+
+if ($WebUi) {
+  Invoke-WebUiSmoke
+  Write-Output "PASS ui-smoke (Web UI)"
+  exit 0
 }
 
 $desktopStarted = [DateTime]::UtcNow
@@ -88,6 +108,7 @@ $expectedFiles = @(
   "workshop-calendar-dark.png"
 )
 Assert-UiSmokeFiles $expectedFiles $desktopStarted
+Invoke-WebUiSmoke
 
 . (Join-Path $PSScriptRoot "compute-fingerprints.ps1")
 $desktopFingerprint = Get-PrintWorkDesktopFingerprint $root
