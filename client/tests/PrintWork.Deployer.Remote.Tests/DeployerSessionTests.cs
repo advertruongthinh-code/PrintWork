@@ -243,6 +243,56 @@ namespace PrintWork.Deployer.Remote.Tests
             Assert.Equal(Resources.LocExtension.Format("PendingRunUnread", "NAS"), other.PendingRunWarning);
         }
 
+        [Theory]
+        [InlineData("{ cut off")]
+        [InlineData("{}")]
+        public async Task A_damaged_journal_is_set_aside_after_a_confirmation_and_nothing_else_is_touched(string damaged)
+        {
+            using (DeployerSession session = Open())
+            {
+                await ConnectAsync(session);
+                await DeployAsync(session);
+            }
+
+            string good = _nas.Nodes.Keys.Single(k => k.StartsWith(StatefulNas.State + "/journal-", StringComparison.Ordinal));
+            string bad = StatefulNas.State + "/journal-0123456789abcdef0123456789abcdef.json";
+            _nas.Put(bad, damaged, "0600", 0);
+            using DeployerSession next = Open();
+            await ConnectAsync(next);
+            Assert.Equal(Resources.LocExtension.Status(nameof(DeployerErrorCode.DeployStateLost)), next.PendingRunWarning);
+            _answer = false;
+            await next.ResolveRunAsync();
+            Assert.Equal(damaged, _nas.Text(bad));
+
+            _answer = true;
+            await next.ResolveRunAsync();
+            Assert.False(next.HasPendingRun, next.DataFeedback);
+            string aside = _nas.Nodes.Keys.Single(k => k.StartsWith(bad + ".unreadable-", StringComparison.Ordinal));
+            Assert.Matches(@"\.unreadable-[0-9]{8}T[0-9]{6}Z\z", aside);
+            Assert.Equal(damaged, _nas.Text(aside));
+            Assert.NotNull(_nas.Text(good));
+        }
+
+        [Fact]
+        public async Task A_journal_that_ssh_did_not_deliver_is_never_set_aside()
+        {
+            using DeployerSession session = Open();
+            await ConnectAsync(session);
+            await DeployAsync(session);
+            string journal = _nas.Nodes.Keys.Single(k => k.StartsWith(StatefulNas.State + "/journal-", StringComparison.Ordinal));
+            _nas.Intercept = (index, after) =>
+            {
+                if (!after && _nas.Commands[index].Args.Any(a => a == journal))
+                {
+                    _nas.FailAt = index;
+                }
+            };
+            _answer = true;
+            await session.ResolveRunAsync();
+            Assert.Empty(_asked);
+            Assert.NotNull(_nas.Text(journal));
+        }
+
         [Fact]
         public async Task A_lost_deploy_state_is_explained_and_made_again_after_a_confirmation()
         {

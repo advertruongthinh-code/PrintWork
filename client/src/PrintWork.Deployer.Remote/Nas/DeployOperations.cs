@@ -692,7 +692,7 @@ namespace PrintWork.Deployer.Remote.Nas
 
         internal static string ServerImage(string version) => ServerImageName + ":" + version;
 
-        private static string ThumbsImage(string version) => ThumbsImageName + ":" + version;
+        internal static string ThumbsImage(string version) => ThumbsImageName + ":" + version;
 
         // The signer names the packages printwork-server-V.tar.gz and printwork-thumbs-V.tar.gz; the thumbs one must be in the signed list too.
         private static string ThumbsPackage(DeployRequest request) => ThumbsImageName + "-" + request.TargetVersion + ".tar.gz";

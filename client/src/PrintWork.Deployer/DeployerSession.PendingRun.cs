@@ -69,7 +69,9 @@ namespace PrintWork.Deployer
                     if (Ask(LocExtension.Get("ResolveRun_StateLost"), Array.Empty<string>()) == true)
                     {
                         await lease.RenewAsync(token);
-                        await new NasShell(ssh, layout, _caps).MakeStateDirectoryAsync(token);
+                        var shell = new NasShell(ssh, layout, _caps);
+                        await shell.MakeStateDirectoryAsync(token);
+                        await new DeploymentJournal(shell, layout).SetAsideDamagedAsync(DateTime.UtcNow, token);
                         await WriteDataLogAsync(ssh, layout, "deploy-state-recreated");
                         await FinishResolveAsync(ssh, layout, LocExtension.Get("StateRecreated"), token);
                     }

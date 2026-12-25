@@ -460,7 +460,6 @@ namespace PrintWork.Deployer.Remote.Nas
         private const int MaxJournalBytes = 64 * 1024;
         private const string JournalPrefix = "journal-";
         private const string JournalSuffix = ".json";
-        private static readonly Regex JournalFilePattern = new Regex(@"\Ajournal-[0-9a-f]{32}\.json\z", RegexOptions.CultureInvariant);
 
         private readonly NasShell _shell;
         private readonly NasLayout _layout;
@@ -482,24 +481,6 @@ namespace PrintWork.Deployer.Remote.Nas
         public Task WriteCompletedAsync(DeploymentJournalRecord record, CancellationToken ct) =>
             WriteDurableAsync(record, ct);
 
-        /// <summary>Reads and validates one run journal; returns null when absent, throws when corrupt or inconsistent.</summary>
-        public async Task<DeploymentJournalRecord?> ReadAsync(string runId, CancellationToken ct)
-        {
-            string? text = await _shell.ReadTextAsync(PathFor(runId), MaxJournalBytes, ct).ConfigureAwait(false);
-            if (text is null)
-            {
-                return null;
-            }
-
-            DeploymentJournalRecord parsed = DeploymentJournalRecord.Parse(text);
-            if (!string.Equals(parsed.RunId, runId, StringComparison.Ordinal))
-            {
-                throw new DeployerException(DeployerErrorCode.StepFailed, "deployment journal run_id does not match its file name");
-            }
-
-            return parsed;
-        }
-
         /// <summary>
         /// Scans deploy-state/ under lock for unfinished journals. Any corrupt, unreadable or inconsistent journal stops the caller
         /// immediately rather than guessing success. So does a deploy-state that is missing or not root's on a NAS whose .env was written
@@ -519,23 +500,13 @@ namespace PrintWork.Deployer.Remote.Nas
             var incomplete = new List<DeploymentJournalRecord>();
             foreach (string name in names)
             {
-                if (!name.StartsWith(JournalPrefix, StringComparison.Ordinal) || !name.EndsWith(JournalSuffix, StringComparison.Ordinal))
+                if (!IsJournalName(name))
                 {
                     continue;
                 }
 
-                if (!JournalFilePattern.IsMatch(name))
-                {
-                    throw new DeployerException(DeployerErrorCode.StepFailed, "unexpected deployment journal file name in deploy-state");
-                }
-
-                string runId = name.Substring(JournalPrefix.Length, 32);
-                DeploymentJournalRecord? record = await ReadAsync(runId, ct).ConfigureAwait(false);
-                if (record is null)
-                {
-                    throw new DeployerException(DeployerErrorCode.StepFailed, "deployment journal disappeared during inspection");
-                }
-
+                DeploymentJournalRecord record = await ReadListedAsync(name, ct).ConfigureAwait(false)
+                    ?? throw new DeployerException(DeployerErrorCode.DeployStateLost, "a deployment journal is damaged, so an unfinished run cannot be ruled out");
                 if (!record.IsTerminal)
                 {
                     incomplete.Add(record);
@@ -543,6 +514,41 @@ namespace PrintWork.Deployer.Remote.Nas
             }
 
             return incomplete;
+        }
+
+        /// <summary>
+        /// Renames every journal that is damaged to (name).unreadable-(UTC time), where nothing looks for it any more. Only for an owner who
+        /// confirmed that no run is open.
+        /// </summary>
+        public async Task SetAsideDamagedAsync(DateTime utcNow, CancellationToken ct)
+        {
+            foreach (string name in await _shell.ListNamesAsync(_layout.DeployStateDir, ct).ConfigureAwait(false))
+            {
+                if (IsJournalName(name) && await ReadListedAsync(name, ct).ConfigureAwait(false) is null)
+                {
+                    string path = _layout.DeployStateDir + "/" + name;
+                    await _shell.MoveAsync(path, path + ".unreadable-" + utcNow.ToString(BackupCatalog.TimeFormat, CultureInfo.InvariantCulture), ct).ConfigureAwait(false);
+                }
+            }
+        }
+
+        private static bool IsJournalName(string name) =>
+            name.StartsWith(JournalPrefix, StringComparison.Ordinal) && name.EndsWith(JournalSuffix, StringComparison.Ordinal);
+
+        // null when the content is no journal of this name. A file that could not be read at all throws: that says nothing about its content.
+        private async Task<DeploymentJournalRecord?> ReadListedAsync(string name, CancellationToken ct)
+        {
+            string text = await _shell.ReadTextAsync(_layout.DeployStateDir + "/" + name, MaxJournalBytes, ct).ConfigureAwait(false)
+                ?? throw new DeployerException(DeployerErrorCode.StepFailed, "deployment journal disappeared during inspection");
+            try
+            {
+                DeploymentJournalRecord parsed = DeploymentJournalRecord.Parse(text);
+                return name == JournalPrefix + parsed.RunId + JournalSuffix ? parsed : null;
+            }
+            catch (DeployerException)
+            {
+                return null;
+            }
         }
 
         private Task WriteDurableAsync(DeploymentJournalRecord record, CancellationToken ct)

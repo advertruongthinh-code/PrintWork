@@ -77,6 +77,8 @@ namespace PrintWork.Deployer.Remote.Nas
     /// </summary>
     public sealed class RunRecovery
     {
+        // Start of the journal's failure once the previous version was started by a resolution and did not work either.
+        private const string PreviousFailed = "previous-version-failed: ";
         private const int MaxRoleMappingBytes = 1024 * 1024;
 
         private static readonly string[] StackContainers = { "printwork-server", "printwork-thumbs", "printwork-cloudflared" };
@@ -129,8 +131,10 @@ namespace PrintWork.Deployer.Remote.Nas
                 return RunResolution.NothingInstalled;
             }
 
+            // Tried once and not working: the same way again would only fail again.
+            bool triedPrevious = run.Failure?.StartsWith(PreviousFailed, StringComparison.Ordinal) == true;
             seen.PreviousAnswered = await HoldsAsync(() => CheckPreviousAsync(run, mustAnswer: true, ct)).ConfigureAwait(false);
-            if (seen.PreviousAnswered || (!run.StartRequested && await HoldsAsync(() => CheckPreviousAsync(run, mustAnswer: false, ct)).ConfigureAwait(false)))
+            if (seen.PreviousAnswered || (!run.StartRequested && !triedPrevious && await HoldsAsync(() => CheckPreviousAsync(run, mustAnswer: false, ct)).ConfigureAwait(false)))
             {
                 seen.ConfigurationLost = !run.StartRequested && run.SnapshotFolder is not null
                     && !await HoldsAsync(() => _snapshots.OpenAsync(run.SnapshotFolder, ct)).ConfigureAwait(false);
@@ -147,7 +151,7 @@ namespace PrintWork.Deployer.Remote.Nas
                 return RunResolution.KeepNewVersion;
             }
 
-            return await HoldsAsync(() => CheckWayBackAsync(run, ct)).ConfigureAwait(false) ? RunResolution.ReturnToPrevious : RunResolution.RetryInstall;
+            return !triedPrevious && await HoldsAsync(() => CheckWayBackAsync(run, ct)).ConfigureAwait(false) ? RunResolution.ReturnToPrevious : RunResolution.RetryInstall;
         }
 
         /// <summary>
@@ -413,12 +417,28 @@ namespace PrintWork.Deployer.Remote.Nas
 
             if (running)
             {
-                await RequireHealthyAsync(version, ct).ConfigureAwait(false);
+                await TryPreviousAsync(run, () => RequireHealthyAsync(version, ct), ct).ConfigureAwait(false);
             }
             else if (start)
             {
                 await keepAlive(ct).ConfigureAwait(false);
-                await StartPreviousAsync(version, run.DeploymentId, run.SourceSchemaVersion, seen.RoleMappingRevision, stopProven: true, ct).ConfigureAwait(false);
+                await TryPreviousAsync(run, () => StartPreviousAsync(version, run.DeploymentId, run.SourceSchemaVersion, seen.RoleMappingRevision, stopProven: true, ct), ct)
+                    .ConfigureAwait(false);
+            }
+        }
+
+        // The journal remembers that the previous version does not work either, so that the next look offers another way.
+        private async Task TryPreviousAsync(DeploymentJournalRecord run, Func<Task> start, CancellationToken ct)
+        {
+            try
+            {
+                await start().ConfigureAwait(false);
+            }
+            catch (DeployerException ex) when (ex.Code == DeployerErrorCode.HealthCheckFailed)
+            {
+                await _journal.WriteIntentAsync(run.WithUpdate("NeedsManualRecovery", run.CompletedPhase, utcNow: _opts.UtcNow(),
+                    failure: PreviousFailed + ex.Message + "; before that: " + (run.Failure ?? "none")), ct).ConfigureAwait(false);
+                throw;
             }
         }
 
@@ -478,6 +498,11 @@ namespace PrintWork.Deployer.Remote.Nas
                 throw new DeployerException(DeployerErrorCode.BackupInvalid, "this run made no backup of a previous version");
             }
 
+            foreach (string image in new[] { DeployOperations.ServerImage(run.PreviousVersion), DeployOperations.ThumbsImage(run.PreviousVersion) })
+            {
+                await RunAsync(_docker.ImageExists(image), "an image of the previous version is not on the NAS any more", ct).ConfigureAwait(false);
+            }
+
             await _snapshots.OpenAsync(run.SnapshotFolder, ct).ConfigureAwait(false);
             return await _backup.VerifyBackupAsync(DeployOperations.ServerImage(run.PreviousVersion), run.BackupId, run.DeploymentId,
                 run.SourceSchemaVersion.Value, ct).ConfigureAwait(false);
@@ -507,7 +532,7 @@ namespace PrintWork.Deployer.Remote.Nas
 
             await keepAlive(ct).ConfigureAwait(false);
             await ComposeUpAsync(DeployPhase.None, ct).ConfigureAwait(false);
-            await RequireHealthyAsync(run.PreviousVersion!, ct).ConfigureAwait(false);
+            await TryPreviousAsync(run, () => RequireHealthyAsync(run.PreviousVersion!, ct), ct).ConfigureAwait(false);
             return kept;
         }
 

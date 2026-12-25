@@ -598,7 +598,8 @@ namespace PrintWork.Deployer.Remote.Tests
         [InlineData("backup")]
         [InlineData("descriptor")]
         [InlineData("configuration")]
-        [InlineData("image")]
+        [InlineData("server image")]
+        [InlineData("thumbs image")]
         public async Task Without_a_usable_way_back_the_server_is_stopped_and_a_corrected_version_can_be_deployed_on_the_same_data(string lost)
         {
             World w = BrokenWorld();
@@ -618,7 +619,7 @@ namespace PrintWork.Deployer.Remote.Tests
                     w.Nas.Put(StatefulNas.State + "/" + run.SnapshotFolder + "/docker-compose.yml", "tampered", "0600", 0);
                     break;
                 default:
-                    w.Nas.Images.Remove("printwork-server:1.0.0");
+                    w.Nas.Images.Remove(lost == "thumbs image" ? "printwork-thumbs:1.0.0" : "printwork-server:1.0.0");
                     break;
             }
 
@@ -632,6 +633,49 @@ namespace PrintWork.Deployer.Remote.Tests
             w.Nas.SchemaOf["1.1.0"] = 8;
             Assert.True((await w.DeployAsync()).Succeeded);
             Assert.Equal("order-1,order-2", w.Nas.Db.Orders);
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public async Task An_old_version_that_does_not_work_either_is_tried_once_and_then_another_way_is_offered(bool started)
+        {
+            World w = started ? BrokenWorld() : NewWorld();
+            if (!started)
+            {
+                w.Nas.Intercept = (index, after) =>
+                {
+                    if (!after && w.Nas.Commands[index].Args.FirstOrDefault() == "load")
+                    {
+                        w.Nas.OnStart = _ => w.Nas.Running = false;
+                        throw new DeployerException(DeployerErrorCode.StepFailed, "load failed");
+                    }
+                };
+            }
+
+            await w.DeployAsync();
+            w.Restart();
+            w.Nas.OnStart = _ => w.Nas.Running = false;
+            RunInspection first = await w.InspectAsync();
+            Assert.Equal(started ? RunResolution.ReturnToPrevious : RunResolution.ResumePrevious, first.Way);
+
+            // Never closed as done while the old server does not answer.
+            Assert.Equal(DeployerErrorCode.HealthCheckFailed, (await Assert.ThrowsAsync<DeployerException>(() => w.ResolveAsync(first))).Code);
+            Assert.StartsWith("previous-version-failed: ", w.Unfinished()!.Failure, StringComparison.Ordinal);
+
+            RunInspection second = await w.InspectAsync();
+            Assert.Equal(RunResolution.RetryInstall, second.Way);
+
+            // Should it come up late after all, it is kept instead of stopped.
+            w.Nas.Running = true;
+            Assert.Equal(DeployerErrorCode.RunChanged, (await Assert.ThrowsAsync<DeployerException>(() => w.ResolveAsync(second))).Code);
+            Assert.Equal(RunResolution.ResumePrevious, (await w.InspectAsync()).Way);
+
+            w.Nas.Running = false;
+            await w.ResolveAsync(second);
+            Assert.Null(w.Unfinished());
+            w.Nas.OnStart = null;
+            Assert.True((await w.DeployAsync()).Succeeded);
         }
 
         [Fact]

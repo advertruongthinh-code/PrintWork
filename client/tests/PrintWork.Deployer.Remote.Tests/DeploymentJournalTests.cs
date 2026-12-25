@@ -53,23 +53,7 @@ namespace PrintWork.Deployer.Remote.Tests
         [Fact]
         public async Task Write_uses_atomic_temp_write_fsync_rename_and_dir_sync_with_no_content_in_argv()
         {
-            var stored = new Dictionary<string, string>(StringComparer.Ordinal);
-            var ssh = new FakeSshSession(c =>
-            {
-                if (c.Program == "sh" && c.Args[1] == NasShell.WriteStateScript)
-                {
-                    stored[c.Args[3]] = c.Stdin ?? string.Empty;
-                    return FakeSshSession.Ok();
-                }
-
-                if (c.Program == "sh" && c.Args.Count > 3 && c.Args[1].StartsWith("[ -e \"$1\" ] || exit 3; head", StringComparison.Ordinal))
-                {
-                    return stored.TryGetValue(c.Args[3], out string? text) ? FakeSshSession.Ok(text) : FakeSshSession.Exit(3);
-                }
-
-                return FakeSshSession.Ok();
-            });
-
+            var ssh = new FakeSshSession(_ => FakeSshSession.Ok());
             DeploymentJournal journal = Journal(ssh);
             DeploymentJournalRecord rec = Sample("P6", "P5", startRequested: true);
             await journal.WriteIntentAsync(rec, CancellationToken.None);
@@ -81,9 +65,8 @@ namespace PrintWork.Deployer.Remote.Tests
             Assert.DoesNotContain(Checksum, string.Join(" ", write.Args), StringComparison.Ordinal);
             Assert.NotNull(write.Stdin);
 
-            DeploymentJournalRecord? loaded = await journal.ReadAsync(RunId, CancellationToken.None);
-            Assert.NotNull(loaded);
-            Assert.Equal(RunId, loaded!.RunId);
+            DeploymentJournalRecord loaded = DeploymentJournalRecord.Parse(write.Stdin!);
+            Assert.Equal(RunId, loaded.RunId);
             Assert.Equal("P6", loaded.IntendedPhase);
             Assert.Equal("P5", loaded.CompletedPhase);
             Assert.True(loaded.StartRequested);

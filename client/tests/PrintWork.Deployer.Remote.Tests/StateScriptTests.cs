@@ -70,7 +70,7 @@ namespace PrintWork.Deployer.Remote.Tests
             await journal.WriteIntentAsync(Record("P3"), CancellationToken.None);
             await journal.WriteCompletedAsync(Record("P4"), CancellationToken.None);
 
-            DeploymentJournalRecord read = (await journal.ReadAsync(Record("P4").RunId, CancellationToken.None))!;
+            DeploymentJournalRecord read = Assert.Single(await journal.FindIncompleteJournalsAsync(CancellationToken.None));
             Assert.Equal(Record("P4").ToJson(), read.ToJson());
             Assert.Equal("journal-" + read.RunId + ".json", Path.GetFileName(Assert.Single(Directory.GetFiles(State))));
 
@@ -90,7 +90,7 @@ namespace PrintWork.Deployer.Remote.Tests
 
             await Assert.ThrowsAsync<DeployerException>(() => journal.WriteCompletedAsync(Record("P4"), CancellationToken.None));
 
-            Assert.Equal("P3", (await journal.ReadAsync(Record("P4").RunId, CancellationToken.None))!.CompletedPhase);
+            Assert.Equal("P3", Assert.Single(await journal.FindIncompleteJournalsAsync(CancellationToken.None)).CompletedPhase);
             Assert.Single(Directory.GetFiles(State));
         }
 
