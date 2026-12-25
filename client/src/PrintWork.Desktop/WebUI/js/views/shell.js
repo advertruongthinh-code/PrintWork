@@ -1,0 +1,328 @@
+// Office shell bootstrap: static text, theme, account, sidebar (open / slim / shut), tabs, docks, shortcuts, lifecycle stream.
+import { API, $, t, call, ico, store, loadDropzone, loadCatalogs, connectEvents, removeRow } from "../core/store.js";
+import { initOverlayScrollbars } from "../core/overlay-scrollbars.js";
+import { initTooltips, closePopover, popoverOpen, showToast } from "../core/confirm-modal.js";
+import { closeCalendar } from "../core/pw-calendar-widget.js";
+import { initOrders } from "./orders-view.js";
+import { initDropzone } from "./dropzone-dock.js";
+import { initCalendar } from "./calendar-view.js";
+import { initInspector } from "./inspector-panel.js";
+
+const ROLE_KEYS = { manager: "Role_manager", coordinator: "Role_coordinator", operator: "Role_operator" };
+
+function applyStaticText() {
+  document.querySelectorAll("[data-i18n]").forEach((n) => { n.textContent = t(n.getAttribute("data-i18n")); });
+  [["data-i18n-aria-label", "aria-label"], ["data-i18n-placeholder", "placeholder"], ["data-i18n-title", "title"]].forEach(([src, dst]) => {
+    document.querySelectorAll("[" + src + "]").forEach((n) => n.setAttribute(dst, t(n.getAttribute(src))));
+  });
+  document.querySelectorAll("[data-i18n-tip]").forEach((n) => { n.dataset.tip = t(n.getAttribute("data-i18n-tip")); });
+  document.querySelectorAll("[data-icon]").forEach((n) => {
+    const size = Number(n.getAttribute("data-icon-size")) || 16;
+    n.insertBefore(ico(n.getAttribute("data-icon"), size, Number(n.getAttribute("data-icon-stroke")) || undefined), n.firstChild);
+  });
+}
+
+// Layout state with the mockup defaults (ui-layout persistence is not wired in Lat 2).
+const layout = {
+  tab: "orders",
+  sidebarMode: "open",
+  sidebarWidth: 248,
+  inspectorDocked: true,
+  inspectorFloatOpen: false,
+  dropzoneDocked: false,
+  dropzoneFloatOpen: false,
+  dzBottomH: 156,
+  rightDockW: 364
+};
+
+const darkQuery = window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)") : null;
+let settings = null;
+let themeMode = "auto";
+function setTheme(mode) {
+  themeMode = mode;
+  document.querySelectorAll("#themeSeg [data-theme-mode]").forEach((b) => {
+    const on = b.dataset.themeMode === mode;
+    b.classList.toggle("active", on);
+    b.setAttribute("aria-pressed", String(on));
+  });
+  const resolved = mode === "auto" ? (darkQuery && darkQuery.matches ? "dark" : "light") : mode;
+  document.documentElement.setAttribute("data-theme", resolved);
+}
+if (darkQuery && darkQuery.addEventListener) darkQuery.addEventListener("change", () => { if (themeMode === "auto") setTheme("auto"); });
+
+function syncSidebar() {
+  const sb = $("pwSidebar");
+  const mode = layout.sidebarMode;
+  sb.classList.toggle("collapsed", mode !== "open");
+  sb.classList.toggle("shut", mode === "shut");
+  const w = mode === "shut" ? 0 : mode === "slim" ? 52 : layout.sidebarWidth;
+  sb.style.setProperty("width", w + "px");
+  $("sbReopenBtn").classList.toggle("hidden", mode !== "shut");
+  const tip = t(mode === "open" ? "Office_SidebarCollapse" : "Office_SidebarExpand");
+  const btn = $("sidebarToggleBtn");
+  btn.dataset.tip = tip;
+  btn.setAttribute("aria-label", tip);
+  const edge = $("sidebarEdge");
+  edge.setAttribute("aria-valuenow", String(w));
+  edge.classList.toggle("clamp-min", mode === "shut");
+  edge.dataset.tip = t(mode === "open" ? "Office_Collapse" : "Office_Expand");
+}
+const toggleSidebar = () => { layout.sidebarMode = layout.sidebarMode === "open" ? "slim" : "open"; syncSidebar(); };
+
+function initSidebar() {
+  $("sidebarToggleBtn").addEventListener("click", toggleSidebar);
+  $("sbReopenBtn").addEventListener("click", () => { layout.sidebarMode = "open"; syncSidebar(); });
+  const edge = $("sidebarEdge");
+  // Detents of the approved mockup: open 232-360, slim 52, shut 0.
+  const detent = (w) => {
+    if (w >= 232) { layout.sidebarMode = "open"; layout.sidebarWidth = Math.min(360, Math.round(w)); }
+    else if (w >= 127) { layout.sidebarMode = "open"; layout.sidebarWidth = 232; }
+    else layout.sidebarMode = w >= 27 ? "slim" : "shut";
+    edge.classList.toggle("clamp-max", w >= 360);
+    syncSidebar();
+  };
+  edge.addEventListener("mousedown", (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const sb = $("pwSidebar");
+    const startX = e.clientX;
+    const startW = layout.sidebarMode === "shut" ? 0 : layout.sidebarMode === "slim" ? 52 : layout.sidebarWidth;
+    let moved = false;
+    sb.classList.add("is-resizing");
+    edge.classList.add("dragging");
+    const move = (ev) => {
+      if (!moved && Math.abs(ev.clientX - startX) >= 4) moved = true;
+      if (moved) detent(startW + ev.clientX - startX);
+    };
+    const up = (ev) => {
+      document.removeEventListener("mousemove", move);
+      document.removeEventListener("mouseup", up);
+      sb.classList.remove("is-resizing");
+      edge.classList.remove("dragging", "clamp-max");
+      if (moved) detent(startW + ev.clientX - startX); else toggleSidebar();
+    };
+    document.addEventListener("mousemove", move);
+    document.addEventListener("mouseup", up);
+  });
+  edge.addEventListener("keydown", (e) => {
+    const step = e.shiftKey ? 32 : 8;
+    if (e.key === "ArrowRight") {
+      if (layout.sidebarMode === "shut") layout.sidebarMode = "slim";
+      else if (layout.sidebarMode === "slim") { layout.sidebarMode = "open"; layout.sidebarWidth = 232; }
+      else layout.sidebarWidth = Math.min(360, layout.sidebarWidth + step);
+    } else if (e.key === "ArrowLeft") {
+      if (layout.sidebarMode === "open") {
+        if (layout.sidebarWidth - step < 232) layout.sidebarMode = "slim"; else layout.sidebarWidth -= step;
+      } else layout.sidebarMode = "shut";
+    } else if (e.key === "Home") layout.sidebarMode = "shut";
+    else if (e.key === "End") { layout.sidebarMode = "open"; layout.sidebarWidth = 360; }
+    else return;
+    e.preventDefault();
+    syncSidebar();
+  });
+}
+
+// Moves the tray between the bottom dock (pinned) and the floating hover-peek slot, and the inspector between the right dock and floating.
+function syncDocks() {
+  const ws = $("workspaceRoot");
+  const dz = $("dropzoneDrawer");
+  const rp = $("rightPanel");
+  const bottomDock = $("ordersBottomDock");
+  const bottomSpl = $("dzBottomSplitter");
+  const rightDock = $("rightDock");
+  const rightSpl = $("rightDockSplitter");
+  const dzBtn = $("toggleDropzoneBtn");
+  dzBtn.classList.toggle("active", layout.dropzoneDocked);
+  dzBtn.dataset.tip = t(layout.dropzoneDocked ? "Office_UnpinDropzone" : "Office_PinDropzone");
+  document.querySelectorAll(".toolbar [data-inspector-toggle]").forEach((b) => {
+    b.classList.toggle("active", layout.inspectorDocked);
+    b.dataset.tip = t(layout.inspectorDocked ? "Office_UnpinInspector" : "Office_PinInspector");
+    b.setAttribute("aria-label", b.dataset.tip);
+  });
+  dz.classList.remove("floating", "floating-open", "slot-bottom", "is-horiz", "hidden");
+  dz.style.removeProperty("height");
+  dz.style.removeProperty("flex");
+  if (layout.tab !== "orders") {
+    if (dz.parentElement !== ws) ws.appendChild(dz);
+    dz.classList.add("hidden");
+    bottomDock.classList.add("hidden");
+    bottomSpl.classList.add("hidden");
+  } else if (layout.dropzoneDocked) {
+    bottomDock.classList.remove("hidden");
+    bottomDock.style.setProperty("height", layout.dzBottomH + "px");
+    if (dz.parentElement !== bottomDock) bottomDock.appendChild(dz);
+    bottomSpl.classList.remove("hidden");
+    dz.classList.add("is-horiz");
+    dz.style.setProperty("flex", "1 1 0");
+  } else {
+    bottomDock.classList.add("hidden");
+    bottomSpl.classList.add("hidden");
+    const view = $("view-orders");
+    if (dz.parentElement !== view) view.appendChild(dz);
+    dz.classList.add("floating", "slot-bottom", "is-horiz");
+    dz.classList.toggle("floating-open", layout.dropzoneFloatOpen);
+    dz.style.setProperty("height", layout.dzBottomH + "px");
+  }
+  rp.classList.remove("hidden", "floating", "floating-open");
+  rp.style.removeProperty("width");
+  rp.style.removeProperty("flex");
+  if (layout.inspectorDocked) {
+    rightDock.classList.remove("hidden");
+    rightDock.style.setProperty("width", layout.rightDockW + "px");
+    if (rp.parentElement !== rightDock) rightDock.appendChild(rp);
+    rightSpl.classList.remove("hidden");
+    rp.style.setProperty("flex", "1 1 0");
+  } else {
+    rightDock.classList.add("hidden");
+    rightSpl.classList.add("hidden");
+    if (rp.parentElement !== ws) ws.appendChild(rp);
+    rp.classList.add("floating");
+    rp.classList.toggle("floating-open", layout.inspectorFloatOpen);
+    rp.style.setProperty("width", layout.rightDockW + "px");
+  }
+}
+
+function toggleInspectorDock() {
+  layout.inspectorDocked = !layout.inspectorDocked;
+  layout.inspectorFloatOpen = false;
+  syncDocks();
+}
+function pinInspector() {
+  layout.inspectorDocked = true;
+  layout.inspectorFloatOpen = false;
+  syncDocks();
+}
+
+// Pointer splitter; dragging toward the start edge grows the pane (right dock, bottom dock).
+function splitter(node, axis, get, set) {
+  node.addEventListener("mousedown", (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const start = axis === "x" ? e.clientX : e.clientY;
+    const base = get();
+    node.classList.add("dragging");
+    const move = (ev) => { set(base - ((axis === "x" ? ev.clientX : ev.clientY) - start)); syncDocks(); };
+    const up = () => {
+      node.classList.remove("dragging");
+      document.removeEventListener("mousemove", move);
+      document.removeEventListener("mouseup", up);
+    };
+    document.addEventListener("mousemove", move);
+    document.addEventListener("mouseup", up);
+  });
+}
+
+function initDocks() {
+  let rpTimer = 0;
+  const openFloat = () => {
+    if (layout.inspectorDocked) return;
+    clearTimeout(rpTimer);
+    layout.inspectorFloatOpen = true;
+    syncDocks();
+  };
+  const closeFloat = () => {
+    if (layout.inspectorDocked) return;
+    clearTimeout(rpTimer);
+    rpTimer = setTimeout(() => {
+      const rp = $("rightPanel");
+      if (rp.matches(":hover") || rp.contains(document.activeElement) || popoverOpen()) return;
+      layout.inspectorFloatOpen = false;
+      syncDocks();
+    }, 240);
+  };
+  document.querySelectorAll("[data-inspector-toggle]").forEach((b) => {
+    b.addEventListener("click", toggleInspectorDock);
+    b.addEventListener("mouseenter", openFloat);
+    b.addEventListener("mouseleave", closeFloat);
+  });
+  $("rightPanel").addEventListener("mouseenter", () => clearTimeout(rpTimer));
+  $("rightPanel").addEventListener("mouseleave", closeFloat);
+  splitter($("rightDockSplitter"), "x", () => layout.rightDockW, (v) => { layout.rightDockW = Math.max(300, Math.min(560, v)); });
+  splitter($("dzBottomSplitter"), "y", () => layout.dzBottomH, (v) => { layout.dzBottomH = Math.max(120, Math.min(360, v)); });
+}
+
+const views = {};
+function switchTab(tab) {
+  layout.tab = tab;
+  document.querySelectorAll("#mainNav .sb-nav-btn").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
+  $("tb-orders").classList.toggle("hidden", tab !== "orders");
+  $("tb-calendar").classList.toggle("hidden", tab !== "calendar");
+  $("view-orders").classList.toggle("hidden", tab !== "orders");
+  $("view-calendar").classList.toggle("hidden", tab !== "calendar");
+  closePopover();
+  syncDocks();
+  if (tab === "calendar") views.calendar.render(); else views.orders.render();
+  views.inspector.showFor(tab === "calendar" ? views.calendar.selectedIds() : views.orders.selectedIds());
+}
+
+async function loadIdentity() {
+  const me = await call("GET", API.me);
+  if (me.status === 401) {
+    window.location.replace("/");
+    return false;
+  }
+  if (!me.ok || !me.data.user) {
+    showToast(t("Err_internal_error"));
+    return false;
+  }
+  store.user = me.data.user;
+  const name = store.user.display_name || store.user.username || "";
+  $("roleUserName").textContent = name;
+  $("roleLabel").textContent = t(ROLE_KEYS[store.user.role] || "Role_coordinator");
+  $("roleAvatar").textContent = name.split(/\s+/).filter(Boolean).slice(-2).map((w) => w[0]).join("").toUpperCase();
+  return true;
+}
+
+async function boot() {
+  applyStaticText();
+  const s = await call("GET", API.settings);
+  if (s.ok && typeof s.data.theme_mode === "string") {
+    settings = s.data;
+    setTheme(s.data.theme_mode);
+  } else setTheme("auto");
+  document.documentElement.classList.add("pw-ready");
+  document.querySelectorAll("#themeSeg [data-theme-mode]").forEach((b) => b.addEventListener("click", () => {
+    const mode = b.dataset.themeMode;
+    setTheme(mode);
+    // Theme is shared with the WPF windows through LocalConfigStore; keep the UNC roots as Core returned them.
+    if (settings && settings.theme_mode !== mode) {
+      settings = Object.assign({}, settings, { theme_mode: mode });
+      call("PUT", API.settings, settings);
+    }
+  }));
+  initSidebar();
+  syncSidebar();
+  initTooltips();
+  initOverlayScrollbars();
+  if (!(await loadIdentity())) return;
+
+  const app = { layout, syncDocks, pinInspector, views };
+  views.inspector = initInspector(app);
+  views.dropzone = initDropzone(app);
+  views.orders = initOrders(app);
+  views.calendar = initCalendar(app);
+  initDocks();
+  document.querySelectorAll("#mainNav .sb-nav-btn").forEach((b) => b.addEventListener("click", () => switchTab(b.dataset.tab)));
+  switchTab("orders");
+
+  document.addEventListener("keydown", (e) => {
+    const k = e.key.toLowerCase();
+    if (e.ctrlKey && k === "b") { e.preventDefault(); toggleSidebar(); }
+    else if (e.ctrlKey && k === "d" && layout.tab === "orders") { e.preventDefault(); views.dropzone.toggleDock(); }
+    else if (e.ctrlKey && k === ".") { e.preventDefault(); toggleInspectorDock(); }
+    else if (e.key === "Escape" && !e.defaultPrevented) { closePopover(); closeCalendar(); }
+  });
+
+  await Promise.all([loadCatalogs(), loadDropzone(), views.orders.reload()]);
+  connectEvents({
+    rows: (ids) => { views.orders.reload(); views.inspector.touched(ids); },
+    deleted: (id) => { removeRow(id); views.inspector.touched([id], true); },
+    dropzone: () => loadDropzone(),
+    snapshot: (d) => { if (d.generation === undefined || d.generation !== store.snapshotGeneration) views.orders.reload(); },
+    reconnected: () => { views.orders.reload(); loadDropzone(); views.inspector.touched(null); },
+    revoked: () => window.location.replace("/")
+  });
+  document.documentElement.dataset.pwBooted = "1";
+}
+
+boot();

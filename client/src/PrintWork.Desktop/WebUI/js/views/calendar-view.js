@@ -1,0 +1,365 @@
+// "Lich giao" Month (heat grid, multi-day selection, summary, agenda) and Week (7 columns of cards) by expected_delivery_at.
+import { API, $, t, el, ico, clear, call, errorText, store, badge, isOverdue, dueIso, addDays, mondayOf, fmtDate, fmtShort, fmtArea, time12, normalizeSearch, STATUS_META } from "../core/store.js";
+import { openCalendar } from "../core/pw-calendar-widget.js";
+import { showToast } from "../core/confirm-modal.js";
+
+const DOW = ["Office_Dow_Mon", "Office_Dow_Tue", "Office_Dow_Wed", "Office_Dow_Thu", "Office_Dow_Fri", "Office_Dow_Sat", "Office_Dow_Sun"];
+// Widths as the mockup's default auto-fit renders them at 1440 px.
+const AGENDA = [["time", "Office_Col_Time", 90], ["code", "Col_Code", 108], ["customer", "Col_Customer", 196], ["printer", "Col_Printer", 109], ["status", "Col_Status", 136], ["area", "Col_AreaM2", 133, true]];
+const AGENDA_SORT = { time: (r) => r.due_sort, code: (r) => r.code, customer: (r) => r.customer || "", printer: (r) => r.printer || "", status: (r) => Object.keys(STATUS_META).indexOf(r.status), area: (r) => r.area_sort || 0 };
+const unprinted = (r) => r.status === "ready" || r.status === "sync";
+
+export function initCalendar(app) {
+  let mode = "month";
+  let year = +store.todayIso.slice(0, 4);
+  let month = +store.todayIso.slice(5, 7) - 1;
+  let dates = new Set([store.todayIso]);
+  let dateAnchor = store.todayIso;
+  let printerFilter = null;
+  let statusFilter = null;
+  let query = "";
+  let selected = [];
+  let agendaSort = null; // {key, dir}
+  // The calendar reads its own All set (by delivery day), independent of the table's statistics period (spec item 13).
+  let rows = [];
+  let loaded = false;
+  let byDay = new Map();
+
+  async function load() {
+    const res = await call("GET", API.orders);
+    if (!res.ok) { showToast(errorText(res)); return; }
+    rows = Array.isArray(res.data.rows) ? res.data.rows : [];
+    byDay = new Map();
+    rows.forEach((r) => {
+      const d = dueIso(r);
+      if (!d) return;
+      if (!byDay.has(d)) byDay.set(d, []);
+      byDay.get(d).push(r);
+    });
+    byDay.forEach((list) => list.sort((a, b) => a.due_sort - b.due_sort));
+    loaded = true;
+    render();
+  }
+
+  function heat(iso) {
+    const m2 = (byDay.get(iso) || []).filter(unprinted).reduce((s, r) => s + (r.area_sort || 0), 0) / 1e6;
+    if (m2 <= 0) return "";
+    return m2 >= 90 ? "heat-4" : m2 >= 30 ? "heat-3" : m2 >= 15 ? "heat-2" : "heat-1";
+  }
+  const sortedDates = () => Array.from(dates).sort();
+  function datesLabel(list) {
+    if (list.length === 1) return fmtDate(list[0]);
+    const contiguous = list.every((d, i) => i === 0 || addDays(list[i - 1], 1) === d);
+    if (contiguous) return t("Office_DateRangeDays", fmtShort(list[0]), fmtDate(list[list.length - 1]), list.length);
+    return t("Office_DatesSelected", list.length, fmtShort(list[0]), fmtShort(list[list.length - 1]));
+  }
+
+  function renderMonth() {
+    $("calMonthLabel").textContent = t("Office_MonthYearFormat", month + 1, year);
+    const grid = clear($("calDaysGrid"));
+    const offset = (new Date(Date.UTC(year, month, 1)).getUTCDay() + 6) % 7;
+    const days = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
+    for (let i = 0; i < offset; i++) {
+      const b = el("button", "cal-day empty");
+      b.tabIndex = -1;
+      grid.appendChild(b);
+    }
+    for (let d = 1; d <= days; d++) {
+      const iso = year + "-" + String(month + 1).padStart(2, "0") + "-" + String(d).padStart(2, "0");
+      const list = byDay.get(iso) || [];
+      const m2 = list.filter(unprinted).reduce((s, r) => s + (r.area_sort || 0), 0);
+      const on = dates.has(iso);
+      const b = el("button", ["cal-day", heat(iso), iso === store.todayIso ? "today" : "", on ? "selected" : ""].join(" ").trim(), String(d));
+      b.type = "button";
+      b.dataset.iso = iso;
+      b.setAttribute("aria-selected", String(on));
+      b.dataset.tip = list.length ? t("Office_DayTip", fmtDate(iso), list.length, fmtArea(m2)) : t("Office_DayTipEmpty", fmtDate(iso));
+      grid.appendChild(b);
+    }
+    const sel = sortedDates();
+    const dayRows = [];
+    sel.forEach((iso) => (byDay.get(iso) || []).forEach((r) => dayRows.push(r)));
+    const total = dayRows.length;
+    const open = dayRows.filter(unprinted);
+    const unprintedM2 = open.reduce((s, r) => s + (r.area_sort || 0), 0);
+    const pct = total ? Math.round((dayRows.filter((r) => r.status === "done").length / total) * 100) : 0;
+
+    const sum = clear($("calDaySummary"));
+    const c1 = el("div", "day-sum-col");
+    c1.appendChild(el("div", "day-sum-title num", datesLabel(sel)));
+    const stats = el("div", "sum-stats");
+    [["Calendar_TotalOrders", String(total)], ["Calendar_UnprintedArea", (unprintedM2 / 1e6).toFixed(1) + " m\u00b2"]].forEach(([k, v]) => {
+      const bx = el("div", "sum-stat-box");
+      bx.appendChild(el("div", "sum-stat-label", t(k)));
+      bx.appendChild(el("div", "sum-stat-val num", v));
+      stats.appendChild(bx);
+    });
+    c1.appendChild(stats);
+    const prog = el("div");
+    const pl = el("div", "pw-progress-label");
+    pl.appendChild(el("span", null, t("Calendar_Progress")));
+    pl.appendChild(el("span", "num", pct + "%"));
+    prog.appendChild(pl);
+    const track = el("div", "progress-track");
+    const fill = el("div", "progress-fill");
+    fill.style.setProperty("width", pct + "%");
+    track.appendChild(fill);
+    prog.appendChild(track);
+    c1.appendChild(prog);
+    const c2 = el("div", "day-sum-col");
+    c2.appendChild(el("div", "sum-section-title", t("Office_PrinterUnprinted")));
+    const fl = el("div", "filter-list");
+    const printers = (store.catalogs && Array.isArray(store.catalogs.printers) ? store.catalogs.printers.filter((p) => p.active !== false).map((p) => p.name) : [])
+      .concat(rows.map((r) => r.printer).filter(Boolean));
+    Array.from(new Set(printers)).forEach((name) => {
+      const m2p = open.filter((r) => r.printer === name).reduce((s, r) => s + (r.area_sort || 0), 0);
+      const b = el("button", "filter-row" + (printerFilter === name ? " active" : ""));
+      b.type = "button";
+      b.dataset.calPr = name;
+      b.appendChild(el("span", "filter-row-left", name));
+      b.appendChild(el("span", "filter-row-right num", fmtArea(m2p) + " m\u00b2"));
+      fl.appendChild(b);
+    });
+    c2.appendChild(fl);
+    sum.appendChild(c1);
+    sum.appendChild(c2);
+
+    const multi = sel.length > 1;
+    const agendaRows = dayRows.filter((r) => !printerFilter || r.printer === printerFilter).sort((a, b) => a.due_sort - b.due_sort);
+    if (agendaSort) {
+      const f = AGENDA_SORT[agendaSort.key];
+      const dir = agendaSort.dir === "asc" ? 1 : -1;
+      agendaRows.sort((a, b) => { const x = f(a); const y = f(b); return (typeof x === "number" ? x - y : String(x).localeCompare(String(y), "vi")) * dir; });
+    }
+    const head = clear($("calAgendaThead"));
+    const table = $("calAgendaTable");
+    let cg = table.querySelector("colgroup");
+    if (!cg) { cg = document.createElement("colgroup"); table.insertBefore(cg, table.firstChild); }
+    clear(cg);
+    const tr = el("tr");
+    let sumW = 0;
+    AGENDA.forEach(([key, labelKey, w, right]) => {
+      const col = document.createElement("col");
+      col.style.setProperty("width", w + "px");
+      cg.appendChild(col);
+      sumW += w;
+      const th = el("th", right ? "align-right" : "");
+      th.dataset.colKey = key;
+      const inner = el("div", "th-inner");
+      inner.appendChild(el("span", "th-label", t(labelKey)));
+      const fb = el("button", "col-filter-btn" + (agendaSort && agendaSort.key === key ? " active" : ""));
+      fb.type = "button";
+      fb.dataset.agendaSort = key;
+      fb.dataset.tip = t("Filter_OpenColumn");
+      fb.setAttribute("aria-label", t("Filter_OpenColumn"));
+      fb.appendChild(ico(agendaSort && agendaSort.key === key ? (agendaSort.dir === "asc" ? "sort-asc" : "sort-desc") : "funnel", 13));
+      inner.appendChild(fb);
+      th.appendChild(inner);
+      tr.appendChild(th);
+    });
+    const fillW = Math.max(0, $("agendaList").clientWidth - sumW);
+    const fc = document.createElement("col");
+    fc.style.setProperty("width", fillW + "px");
+    cg.appendChild(fc);
+    table.style.setProperty("width", sumW + fillW + "px");
+    tr.appendChild(el("th", "gh-fill-col"));
+    head.appendChild(tr);
+    const body = clear($("calAgendaTbody"));
+    if (!agendaRows.length) {
+      const er = el("tr");
+      const td = el("td", "pw-empty-cell", t(multi ? "Office_AgendaEmptyMulti" : "Office_AgendaEmpty"));
+      td.colSpan = AGENDA.length + 1;
+      er.appendChild(td);
+      body.appendChild(er);
+    }
+    agendaRows.forEach((r) => {
+      const row = el("tr", selected.indexOf(r.id) >= 0 ? "selected" : "");
+      row.dataset.oid = String(r.id);
+      const timeText = (multi ? fmtShort(dueIso(r)) + " " : "") + time12(r.due_sort * 1000);
+      row.appendChild(el("td", "num " + (isOverdue(r, store.todayIso) ? "cell-overdue" : "cell-secondary"), timeText));
+      row.appendChild(el("td", "cell-code num", r.code));
+      row.appendChild(el("td", "cell-primary", r.customer || ""));
+      row.appendChild(el("td", "cell-secondary", r.printer || ""));
+      const st = el("td");
+      st.appendChild(badge(r.status));
+      row.appendChild(st);
+      row.appendChild(el("td", "align-right num cell-primary", r.area ? r.area + " m\u00b2" : ""));
+      row.appendChild(el("td", "gh-fill-spacer"));
+      body.appendChild(row);
+    });
+  }
+
+  function renderWeek() {
+    const mon = mondayOf(sortedDates()[0] || store.todayIso);
+    $("calMonthLabel").textContent = t("Office_MonthYearFormat", +mon.slice(5, 7), +mon.slice(0, 4));
+    const week = [];
+    for (let i = 0; i < 7; i++) week.push(addDays(mon, i));
+    const all = [];
+    week.forEach((d) => (byDay.get(d) || []).forEach((r) => all.push(r)));
+    const bar = clear($("calStatusFilters"));
+    ["ready", "sync", "done", "cancelled"].forEach((st) => {
+      const b = el("button", "cal-st-btn" + (statusFilter === st ? " active" : ""));
+      b.type = "button";
+      b.dataset.calSt = st;
+      b.dataset.tip = t("Office_FilterStatus", t(STATUS_META[st].key));
+      const d = el("span", "badge-dot");
+      d.style.setProperty("background", "var(" + STATUS_META[st].ink + ")");
+      b.appendChild(d);
+      b.appendChild(el("span", "cal-st-lbl", t(STATUS_META[st].key)));
+      b.appendChild(el("span", "cal-st-cnt num", String(all.filter((r) => r.status === st).length)));
+      bar.appendChild(b);
+    });
+    const q = normalizeSearch(query.trim());
+    const grid = clear($("calWeekView"));
+    week.forEach((iso, i) => {
+      const items = (byDay.get(iso) || []).filter((r) => (!statusFilter || r.status === statusFilter) && (!printerFilter || r.printer === printerFilter)
+        && (!q || normalizeSearch([r.code, r.customer, r.material, r.printer, r.performer, t(STATUS_META[r.status].key)].join(" ")).includes(q)));
+      const col = el("div", "week-col");
+      const head = el("div", "week-col-head" + (iso === store.todayIso ? " today" : ""));
+      head.appendChild(el("span", null, t(DOW[i]) + " \u00b7 " + fmtShort(iso)));
+      head.appendChild(el("span", "col-count num", String(items.length)));
+      col.appendChild(head);
+      const body = el("div", "week-col-body");
+      items.forEach((r) => {
+        const card = el("div", "week-item" + (selected.indexOf(r.id) >= 0 ? " selected" : ""));
+        card.dataset.oid = String(r.id);
+        const top = el("div", "week-item-top");
+        top.appendChild(el("span", "num" + (isOverdue(r, store.todayIso) ? " overdue" : ""), time12(r.due_sort * 1000)));
+        top.appendChild(badge(r.status));
+        card.appendChild(top);
+        const prod = el("div", "k-card-prod");
+        prod.appendChild(el("div", "k-card-spec-primary", r.printer || ""));
+        prod.appendChild(el("div", "k-card-material", r.material || ""));
+        const line = el("div", "k-card-specs-line");
+        line.appendChild(el("span", "num", (r.dims || "") + (r.qty ? " \u00d7 " + r.qty : "")));
+        line.appendChild(el("span", "week-item-area num", (r.area || "") + " m\u00b2"));
+        prod.appendChild(line);
+        if (r.finishes && r.finishes.length) {
+          const fin = el("div", "k-card-finishes");
+          r.finishes.forEach((f) => fin.appendChild(el("span", "k-finish-badge", f)));
+          prod.appendChild(fin);
+        }
+        card.appendChild(prod);
+        const meta = el("div", "week-item-meta");
+        meta.appendChild(el("span", "k-card-cust", r.customer || ""));
+        card.appendChild(meta);
+        body.appendChild(card);
+      });
+      col.appendChild(body);
+      grid.appendChild(col);
+    });
+  }
+
+  function render() {
+    const week = mode === "week";
+    $("calSearchWrap").classList.toggle("hidden", !week);
+    $("calStatusFilters").classList.toggle("hidden", !week);
+    $("calMonthView").classList.toggle("hidden", week);
+    $("calWeekView").classList.toggle("hidden", !week);
+    document.querySelectorAll("#calModeSeg [data-cal-mode]").forEach((b) => b.classList.toggle("active", b.dataset.calMode === mode));
+    $("calPrevBtn").dataset.tip = t(week ? "Office_PrevWeek" : "Calendar_PrevPeriod");
+    $("calNextBtn").dataset.tip = t(week ? "Office_NextWeek" : "Calendar_NextPeriod");
+    if (week) renderWeek(); else renderMonth();
+  }
+
+  function selectOrders(ids) {
+    selected = ids;
+    render();
+    app.views.inspector.showFor(ids);
+  }
+
+  $("calDaysGrid").addEventListener("click", (e) => {
+    const b = e.target.closest(".cal-day[data-iso]");
+    if (!b) return;
+    const iso = b.dataset.iso;
+    if (e.shiftKey && dateAnchor) {
+      const [a, z] = [dateAnchor, iso].sort();
+      dates = new Set();
+      for (let d = a; d <= z; d = addDays(d, 1)) dates.add(d);
+    } else if (e.ctrlKey || e.metaKey) {
+      if (dates.has(iso) && dates.size > 1) dates.delete(iso); else dates.add(iso);
+      dateAnchor = iso;
+    } else {
+      dates = new Set([iso]);
+      dateAnchor = iso;
+    }
+    render();
+  });
+  $("calDaySummary").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-cal-pr]");
+    if (!b) return;
+    printerFilter = printerFilter === b.dataset.calPr ? null : b.dataset.calPr;
+    render();
+  });
+  $("calAgendaThead").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-agenda-sort]");
+    if (!b) return;
+    const key = b.dataset.agendaSort;
+    agendaSort = !agendaSort || agendaSort.key !== key ? { key, dir: "asc" } : agendaSort.dir === "asc" ? { key, dir: "desc" } : null;
+    render();
+  });
+  $("calAgendaTbody").addEventListener("click", (e) => {
+    const tr = e.target.closest("tr[data-oid]");
+    if (tr) selectOrders([Number(tr.dataset.oid)]);
+  });
+  $("calAgendaTbody").addEventListener("dblclick", (e) => {
+    const tr = e.target.closest("tr[data-oid]");
+    if (tr) { app.pinInspector(); app.views.inspector.showFor([Number(tr.dataset.oid)], { pinned: true }); }
+  });
+  $("calWeekView").addEventListener("click", (e) => {
+    const c = e.target.closest(".week-item[data-oid]");
+    if (c) selectOrders([Number(c.dataset.oid)]);
+  });
+  $("calWeekView").addEventListener("dblclick", (e) => {
+    const c = e.target.closest(".week-item[data-oid]");
+    if (c) { app.pinInspector(); app.views.inspector.showFor([Number(c.dataset.oid)], { pinned: true }); }
+  });
+  $("calStatusFilters").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-cal-st]");
+    if (!b) return;
+    statusFilter = statusFilter === b.dataset.calSt ? null : b.dataset.calSt;
+    render();
+  });
+  document.querySelectorAll("#calModeSeg [data-cal-mode]").forEach((b) => b.addEventListener("click", () => { mode = b.dataset.calMode; render(); }));
+  const step = (n) => {
+    if (mode === "week") {
+      const d = addDays(sortedDates()[0] || store.todayIso, n * 7);
+      dates = new Set([d]);
+      dateAnchor = d;
+      year = +d.slice(0, 4);
+      month = +d.slice(5, 7) - 1;
+    } else {
+      const dt = new Date(Date.UTC(year, month + n, 1));
+      year = dt.getUTCFullYear();
+      month = dt.getUTCMonth();
+    }
+    render();
+  };
+  $("calPrevBtn").addEventListener("click", () => step(-1));
+  $("calNextBtn").addEventListener("click", () => step(1));
+  $("calMonthBtn").addEventListener("click", (e) => {
+    e.stopPropagation();
+    const ym = year + "-" + String(month + 1).padStart(2, "0");
+    openCalendar(e.currentTarget, ym + "-01", (v) => {
+      if (!v) return;
+      year = +v.slice(0, 4);
+      month = +v.slice(5, 7) - 1;
+      if (mode === "week") { dates = new Set([v.length === 7 ? v + "-01" : v]); dateAnchor = sortedDates()[0]; }
+      render();
+    }, { todayIso: store.todayIso, mode: mode === "month" ? "month" : "day" });
+  });
+  const search = $("calSearch");
+  search.addEventListener("input", () => {
+    query = search.value;
+    $("calSearchClear").classList.toggle("hidden", !query);
+    render();
+  });
+  $("calSearchClear").addEventListener("click", () => { search.value = ""; query = ""; $("calSearchClear").classList.add("hidden"); render(); });
+  store.on("rows", () => { if (loaded && app.layout.tab === "calendar") load(); });
+
+  return {
+    render: () => { if (!loaded) load(); render(); },
+    selectedIds: () => selected.slice(),
+    setMode: (m) => { mode = m; render(); }
+  };
+}
