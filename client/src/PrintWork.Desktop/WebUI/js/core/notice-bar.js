@@ -1,7 +1,15 @@
 // Lines between the toolbar and the view for states the user must not miss: lost links, partial data, alerts, unsaved input.
 import { $, el, t } from "./store.js";
 
+<<<<<<< HEAD
 // One line per key; null takes it away. o: {text, detail, tab (route id of the only view that shows it, default all), danger, actions: [[label, onClick], ...]}
+=======
+// The host is only 30vh high: what cannot wait stands first.
+const FIRST = ["alerts", "stream", "nas"];
+const rank = (key) => (FIRST.indexOf(key) < 0 ? FIRST.length : FIRST.indexOf(key));
+
+// One line per key; null takes it away. o: {text, detail, tab ("orders" or "calendar", default both), danger, actions: [[label, onClick], ...]}
+>>>>>>> feat/client-v2-lat3a
 export function setNotice(key, o) {
   const host = $("pwNotices");
   const old = host.querySelector('[data-notice="' + key + '"]');
@@ -26,7 +34,8 @@ export function setNotice(key, o) {
     b.addEventListener("click", onClick);
     line.appendChild(b);
   });
-  if (old) old.replaceWith(line); else host.appendChild(line);
+  if (old) old.replaceWith(line);
+  else host.insertBefore(line, Array.from(host.children).find((n) => rank(n.dataset.notice) > rank(key)) || null);
 }
 
 // A set that was cut off or is out of step with the server must not pass for all of it. set: {complete, truncated}

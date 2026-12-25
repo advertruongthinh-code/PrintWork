@@ -355,6 +355,7 @@ namespace PrintWork.Core.Contracts
         public const string TrayExit = "Tray_Exit";
         public const string TrayUrgentTitle = "Tray_UrgentTitle";
         public const string TraySessionRevoked = "Tray_SessionRevoked";
+        public const string TrayRoleMappingReauth = "Tray_RoleMappingReauth";
 
         public const string ExportMetaRowScopeManualFormat = "ExportMeta_RowScopeManualFormat";
         public const string MsgBatchSummaryFormat = "Msg_BatchSummaryFormat";
@@ -748,6 +749,7 @@ namespace PrintWork.Core.Contracts
         public const string ErrorStaleOffer = "Err_stale_offer";
         public const string ErrorStaleRoutes = "Err_stale_routes";
         public const string ErrorStaleView = "Err_stale_view";
+        public const string ErrorPayloadTooLarge = "Err_payload_too_large";
         public const string ErrorLocalSessionInvalid = "Err_local_session_invalid";
         public const string ErrorLocalOriginRejected = "Err_local_origin_rejected";
         public const string ErrorServerUnreachable = "Err_server_unreachable";

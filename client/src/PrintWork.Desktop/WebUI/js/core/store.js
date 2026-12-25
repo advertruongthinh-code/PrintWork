@@ -103,7 +103,7 @@ export async function call(method, path, body) {
   // Signed out, or another document holds this window: Core serves the page that belongs here now.
   if (out.status === 401 || out.data.error_code === "stale_window") endSession();
   if (ended) return never;
-  if (method !== "GET" && !out.ok) store.emit("write", { path, body, failed: true });
+  if (method !== "GET") store.emit("write", { path, body, done: out.ok, failed: !out.ok, data: out.data });
   if (method !== "GET" && out.data.row) applyRow(out.data.row);
   if (out.status === 426) store.emit("upgrade-required");
   return out;

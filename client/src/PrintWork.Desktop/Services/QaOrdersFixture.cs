@@ -57,7 +57,10 @@ namespace PrintWork.Desktop.Services
                     doc.Orders.Select(o => o.Id).Distinct().Count() != doc.Orders.Count ? "orders" :
                 doc.Orders.Any(o => (o.PrinterId is long p && doc.Catalogs.Printers.All(x => x.Id != p)) ||
                     (o.MaterialId is long m && doc.Catalogs.Materials.All(x => x.Id != m)) ||
-                    o.PostProcessIds.Any(id => doc.Catalogs.PostProcesses.All(x => x.Id != id))) ? "catalogs" : null;
+                    o.PostProcessIds.Any(id => doc.Catalogs.PostProcesses.All(x => x.Id != id))) ? "catalogs" :
+                doc.RoleMapping.Revision.Length == 0 || doc.RoleMapping.Entries.All(e => e.Role != "manager") ? "role_mapping" :
+                doc.Archives.Select(a => a.ArchiveId).Distinct().Count() != doc.Archives.Count ||
+                    doc.Archives.Any(a => a.ArchiveId.Length == 0 || a.Orders.Any(o => !a.Details.ContainsKey(o.Id.ToString(CultureInfo.InvariantCulture)))) ? "archives" : null;
             return broken is null ? new QaOrdersFixture(json, doc.Actors) : throw new InvalidDataException("QA fixture is broken: " + broken + ".");
         }
 
@@ -71,6 +74,25 @@ namespace PrintWork.Desktop.Services
             data.Materials.AddRange(doc.Catalogs.Materials);
             data.PostProcesses.AddRange(doc.Catalogs.PostProcesses);
             return data;
+        }
+
+        public RoleMappingResponse CreateRoleMapping() => Parse(_json).RoleMapping;
+
+        /// <summary>Both synthetic archives: table rows as the page shows orders, plus the full detail and history of each order.</summary>
+        public object CreateArchives(string role)
+        {
+            Document doc = Parse(_json);
+            bool manager = role == "manager";
+            var projector = new WebOrderProjector(manager, doc.Catalogs.PostProcesses.ToDictionary(p => p.Id, p => p.Name));
+            foreach (OrderDetailResponse detail in doc.Archives.SelectMany(a => a.Details.Values).Where(_ => !manager))
+            {
+                detail.Order.LastNetworkZone = null;
+                detail.Events.ForEach(e => e.NetworkZone = null);
+            }
+            return new
+            {
+                archives = doc.Archives.Select(a => new { archive_id = a.ArchiveId, rows = a.Orders.Select(projector.Project).ToList(), details = a.Details }).ToList(),
+            };
         }
 
         private static Document Parse(byte[] json)
@@ -116,6 +138,24 @@ namespace PrintWork.Desktop.Services
 
             [JsonPropertyName("catalogs")]
             public CatalogLists Catalogs { get; set; } = new();
+
+            [JsonPropertyName("role_mapping")]
+            public RoleMappingResponse RoleMapping { get; set; } = new();
+
+            [JsonPropertyName("archives")]
+            public List<Archive> Archives { get; set; } = new();
+        }
+
+        private sealed class Archive
+        {
+            [JsonPropertyName("archive_id")]
+            public string ArchiveId { get; set; } = string.Empty;
+
+            [JsonPropertyName("orders")]
+            public List<OrderListItemResponse> Orders { get; set; } = new();
+
+            [JsonPropertyName("details")]
+            public Dictionary<string, OrderDetailResponse> Details { get; set; } = new();
         }
 
         private sealed class CatalogLists

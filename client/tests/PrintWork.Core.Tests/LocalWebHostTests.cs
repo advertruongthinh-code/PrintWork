@@ -290,6 +290,17 @@ namespace PrintWork.Core.Tests
         [InlineData("POST", "/local/api/orders/batch/duplicate", 128 * 1024)]
         [InlineData("POST", "/local/api/orders/batch/complete", 64 * 1024)]
         [InlineData("GET", "/local/api/exports/xlsx", 0)]
+        [InlineData("POST", "/local/api/reports/monthly/live/export", 256 * 1024)]
+        [InlineData("PUT", "/local/api/admin/role-mapping", 1024 * 1024)]
+        [InlineData("PUT", "/local/api/catalogs/printers/1/materials", 64 * 1024)]
+        [InlineData("POST", "/local/api/reports/monthly/2026-12/finalize", 1024)]
+        [InlineData("POST", "/local/api/reports/monthly/3/xlsx", 1024)]
+        [InlineData("POST", "/local/api/admin/sessions/3/revoke", 1024)]
+        [InlineData("POST", "/local/api/admin/sessions/revoke-all", 1024)]
+        [InlineData("POST", "/local/api/admin/sessions/batch-revoke", 64 * 1024)]
+        [InlineData("POST", "/local/api/workshop/outbox/3/dismiss", 1024)]
+        [InlineData("DELETE", "/local/api/catalogs/printers/1", 1024)]
+        [InlineData("POST", "/local/api/archives/mock", 1024)]
         public void Each_route_has_its_own_body_limit(string method, string path, int limit) =>
             Assert.Equal(limit, LocalWebHost.BodyLimitFor(method, path));
 

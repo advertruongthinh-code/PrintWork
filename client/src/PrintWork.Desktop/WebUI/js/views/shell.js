@@ -467,6 +467,9 @@ function openAccountMenu(btn, app) {
   { minWidth: 256, label: t("Office_AccountMenu") });
 }
 
+// In Chrome --app= a file dropped on the page would open in place of the app.
+["dragover", "drop"].forEach((n) => window.addEventListener(n, (e) => e.preventDefault()));
+
 async function boot() {
   applyStaticText();
   const s = await call("GET", API.settings);
