@@ -356,6 +356,8 @@ namespace PrintWork.Core.Contracts
         public const string TrayUrgentTitle = "Tray_UrgentTitle";
         public const string TraySessionRevoked = "Tray_SessionRevoked";
         public const string TrayRoleMappingReauth = "Tray_RoleMappingReauth";
+        public const string TrayRoleMappingNotSaved = "Tray_RoleMappingNotSaved";
+        public const string TrayRoleMappingUnknown = "Tray_RoleMappingUnknown";
 
         public const string ExportMetaRowScopeManualFormat = "ExportMeta_RowScopeManualFormat";
         public const string MsgBatchSummaryFormat = "Msg_BatchSummaryFormat";

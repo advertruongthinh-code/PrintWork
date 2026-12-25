@@ -374,20 +374,21 @@ namespace PrintWork.Desktop.Services
         /// <summary>Logout, expiry or revocation: the page hears it once and every loaded row is dropped.</summary>
         public void EndSession()
         {
+            bool held;
+            string? reason;
             lock (_lock)
             {
-                if (_session.Length == 0)
+                if (_session.Length == 0 || _endedSession == _session)
                 {
                     return;
                 }
+                _endedSession = _session;
+                held = _signOutHeld = _mappingSave is not null;
+                reason = _signOutReason;
             }
-            if (RoleMappingReauth)
+            if (!held)
             {
-                Push?.Invoke("session_revoked", new { type = "session_revoked", reason = "role_mapping_changed" });
-            }
-            else
-            {
-                PushEvent(new ServerEventMessage { Type = "session_revoked" });
+                PushSignOut(reason);
             }
             Reset(string.Empty);
         }
@@ -1491,8 +1492,13 @@ namespace PrintWork.Desktop.Services
                 _reports.Invalidate();
                 _reportMonth = null;
                 _closedReports = new Dictionary<long, MonthlyReportRecord>();
-                // Read by App after the session ended, so only the next sign-in clears it.
-                RoleMappingReauth &= session.Length == 0;
+                if (session.Length != 0)
+                {
+                    // App reads the reason after the session ended, so only the next sign-in clears it.
+                    _signOutReason = null;
+                    _signOutHeld = false;
+                    _endedSession = string.Empty;
+                }
             }
             CloseWorkshopUnless(session);
         }

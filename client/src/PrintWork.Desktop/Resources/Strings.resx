@@ -368,7 +368,9 @@
   <data name="Tray_Exit" xml:space="preserve"><value>Thoát hoàn toàn</value></data>
   <data name="Tray_UrgentTitle" xml:space="preserve"><value>Thông báo sản xuất PrintWork</value></data>
   <data name="Tray_SessionRevoked" xml:space="preserve"><value>Phiên làm việc của bạn đã bị thu hồi hoặc hết hạn.</value></data>
-  <data name="Tray_RoleMappingReauth" xml:space="preserve"><value>Cần đăng nhập lại sau khi lưu Ánh xạ AD. Đăng nhập rồi mở lại Ánh xạ AD để kiểm tra bản đang áp dụng.</value></data>
+  <data name="Tray_RoleMappingReauth" xml:space="preserve"><value>Đã lưu Ánh xạ AD và đổi quyền. Mọi người cần đăng nhập lại.</value></data>
+  <data name="Tray_RoleMappingNotSaved" xml:space="preserve"><value>Chưa lưu Ánh xạ AD. Chỉ lưu được trong 15 phút sau khi đăng nhập. Hãy đăng nhập lại rồi lưu.</value></data>
+  <data name="Tray_RoleMappingUnknown" xml:space="preserve"><value>Chưa rõ Ánh xạ AD đã lưu hay chưa. Hãy đăng nhập lại và kiểm tra bản đang áp dụng.</value></data>
   <data name="Conn_LiveSse" xml:space="preserve"><value>Trực tuyến (SSE)</value></data>
   <data name="Conn_LiveWs" xml:space="preserve"><value>Trực tuyến (WebSocket)</value></data>
   <data name="Conn_FallbackPoll" xml:space="preserve"><value>Dự phòng (15s)</value></data>

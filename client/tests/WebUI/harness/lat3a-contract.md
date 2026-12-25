@@ -139,7 +139,16 @@ Không thân. Mở hộp lưu của Windows, ghi toàn bộ bản chốt. `200 {
 | `GET /local/api/admin/role-mapping` | | `{schema_version, updated_utc, revision, hash, entries: [{sid, kind, role, display_name_snapshot}]}` |
 | `PUT /local/api/admin/role-mapping` | `{schema_version: 1, expected_revision, entries}` | như `GET` thêm `reauth_required`, `sessions_revoked` |
 
-`PUT` ánh xạ: `409 revision_conflict` (giữ bản sửa để so), `409 role_mapping_drift`, `401 session_revoked`, `403 network_zone_forbidden`. Khi `reauth_required = true`, host tự báo một lần và đưa cửa sổ về Đăng nhập; trang nhận đúng một sự kiện `session_revoked` có thêm `reason: "role_mapping_changed"`, không tự báo thêm. Không tự gửi lại.
+`PUT` ánh xạ: `409 revision_conflict` (giữ bản sửa để so), `409 role_mapping_drift`, `401 session_revoked`, `403 network_zone_forbidden`. Không tự gửi lại. Khi phiên kết thúc cùng một lần lưu, host chờ phản hồi của `PUT` rồi báo đúng một lần ở khay, đưa cửa sổ về Đăng nhập và gửi đúng một sự kiện `session_revoked` có `reason`; trang không tự báo thêm:
+
+| `reason` | Khi nào |
+| --- | --- |
+| `role_mapping_changed` | `200` với `reauth_required = true`: đã lưu, mọi phiên bị thu hồi |
+| `role_mapping_not_saved` | `401`: máy chủ từ chối trước khi ghi, thường vì đăng nhập quá 15 phút |
+| `role_mapping_unknown` | mất phản hồi hoặc lỗi 5xx: đăng nhập lại và kiểm tra bản đang áp dụng |
+| không có | phiên kết thúc vì lý do khác |
+
+Trước khi cho sửa, trang nên cảnh báo khi phiên hiện tại đã quá 15 phút: `created_at` của mục có `id = current_session_id` trong `GET /local/api/admin/sessions`.
 
 ## 5. Lưu trữ ZIP (`manager`, `coordinator`)
 

@@ -1,7 +1,9 @@
 using System.Linq;
+using System.Net;
 using System.Threading;
 using System.Threading.Tasks;
 using PrintWork.Core.Contracts;
+using PrintWork.Core.Services;
 
 namespace PrintWork.Desktop.Services
 {
@@ -10,11 +12,48 @@ namespace PrintWork.Desktop.Services
     {
         private static readonly string[] CatalogKinds = { "printers", "materials", "post-processes" };
 
+        internal const string MappingChanged = "role_mapping_changed";
+        internal const string MappingNotSaved = "role_mapping_not_saved";
+        internal const string MappingUnknown = "role_mapping_unknown";
+        private readonly SemaphoreSlim _mappingGate = new(1, 1);
+        /// <summary>Set while a role mapping save is on its way; its result is the reason a session ended for.</summary>
+        private TaskCompletionSource<string?>? _mappingSave;
+        private string? _signOutReason;
+        private bool _signOutHeld;
+        private string _endedSession = string.Empty;
+
         /// <summary>
-        /// A role mapping save is running or just ended this session. Its reply and the server's revocation arrive in either order;
-        /// both lead to one session_revoked event and one notice of App.
+        /// Why the session ended, null for the usual reasons. The reply of a role mapping save and the server's revocation arrive in either
+        /// order: while the save is on its way this waits, so App and the page say one thing once, and the right one.
         /// </summary>
-        public bool RoleMappingReauth { get; private set; }
+        public Task<string?> SignOutReasonAsync()
+        {
+            lock (_lock)
+            {
+                return _mappingSave?.Task ?? Task.FromResult(_signOutReason);
+            }
+        }
+
+        /// <summary>Tray text for a session the server ended.</summary>
+        internal static string SignOutTextKey(string? reason) => reason switch
+        {
+            MappingChanged => LocalizationKeys.TrayRoleMappingReauth,
+            MappingNotSaved => LocalizationKeys.TrayRoleMappingNotSaved,
+            MappingUnknown => LocalizationKeys.TrayRoleMappingUnknown,
+            _ => LocalizationKeys.TraySessionRevoked,
+        };
+
+        private void PushSignOut(string? reason)
+        {
+            if (reason is null)
+            {
+                PushEvent(new ServerEventMessage { Type = "session_revoked" });
+            }
+            else
+            {
+                Push?.Invoke("session_revoked", new { type = "session_revoked", reason });
+            }
+        }
 
         private void AddAdminRoutes()
         {
@@ -80,7 +119,16 @@ namespace PrintWork.Desktop.Services
                 return LocalResponse.Json(200, await _api.RevokeAllSessionsAsync(c.Ct).ConfigureAwait(false));
             };
             _routes["GET admin/diagnostics"] = async c => LocalResponse.Json(200, await _api.GetAdminDiagnosticsAsync(c.Ct).ConfigureAwait(false));
-            _routes["GET admin/role-mapping"] = async c => LocalResponse.Json(200, await _api.GetRoleMappingAsync(c.Ct).ConfigureAwait(false));
+            _routes["GET admin/role-mapping"] = async c =>
+            {
+                RoleMappingResponse mapping = await _api.GetRoleMappingAsync(c.Ct).ConfigureAwait(false);
+                lock (_lock)
+                {
+                    // Whoever lost the reply of a save has now seen what is in force.
+                    _signOutReason = null;
+                }
+                return LocalResponse.Json(200, mapping);
+            };
             _routes["PUT admin/role-mapping"] = PutRoleMappingAsync;
         }
 
@@ -118,30 +166,68 @@ namespace PrintWork.Desktop.Services
         private async Task<LocalResponse> PutRoleMappingAsync(Call c)
         {
             PutRoleMappingRequest body = Read<PutRoleMappingRequest>(c.Request, "schema_version", "expected_revision", "entries");
-            RequireCurrent(c);
-            string session = _session;
-            RoleMappingReauth = true;
-            PutRoleMappingResponse? saved = null;
+            await _mappingGate.WaitAsync(c.Ct).ConfigureAwait(false);
             try
             {
-                saved = await _api.PutRoleMappingAsync(body, c.Ct).ConfigureAwait(false);
-                return LocalResponse.Json(200, saved);
+                RequireCurrent(c);
+                if (CurrentActor()?.Username != c.Actor.Username)
+                {
+                    // The save before this one ended the session.
+                    throw new BridgeException(401, "session_expired");
+                }
+                return await SaveMappingAsync(body, c.Ct).ConfigureAwait(false);
             }
             finally
             {
-                if (_session == session)
+                _mappingGate.Release();
+            }
+        }
+
+        private async Task<LocalResponse> SaveMappingAsync(PutRoleMappingRequest body, CancellationToken ct)
+        {
+            string session = _session;
+            var save = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+            lock (_lock)
+            {
+                _mappingSave = save;
+            }
+            // Without an answer nobody knows whether the server wrote.
+            string? reason = MappingUnknown;
+            try
+            {
+                PutRoleMappingResponse saved = await _api.PutRoleMappingAsync(body, ct).ConfigureAwait(false);
+                reason = saved.ReauthRequired ? MappingChanged : null;
+                return LocalResponse.Json(200, saved);
+            }
+            catch (ApiException ex) when ((int)ex.StatusCode < 500)
+            {
+                // Every refusal comes before the server writes anything; 401 also ends the session.
+                reason = ex.StatusCode == HttpStatusCode.Unauthorized ? MappingNotSaved : null;
+                throw;
+            }
+            finally
+            {
+                bool held;
+                bool alive;
+                lock (_lock)
                 {
-                    if (saved?.ReauthRequired == true)
-                    {
-                        // The reply came first: end the session here, the server's own event then finds none.
-                        _api.InvalidateSession("session_revoked");
-                        EndSession();
-                    }
-                    else if (_api.BearerToken is not null)
-                    {
-                        RoleMappingReauth = false;
-                    }
+                    held = _signOutHeld && _session.Length == 0;
+                    alive = _session == session;
+                    _signOutHeld = false;
+                    _mappingSave = null;
+                    _signOutReason = held || alive ? reason : _signOutReason;
                 }
+                if (held)
+                {
+                    PushSignOut(reason);
+                }
+                else if (alive && reason == MappingChanged)
+                {
+                    // The reply came first: end the session here, the server's own event then finds none.
+                    _api.InvalidateSession("session_revoked");
+                    EndSession();
+                }
+                save.SetResult(reason);
             }
         }
     }

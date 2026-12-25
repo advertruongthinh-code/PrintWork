@@ -357,7 +357,7 @@ namespace PrintWork.Core.Tests
             Assert.NotEqual(Text(before, "revision"), Text(saved, "revision"));
             Assert.Equal("revision_conflict", await f.ErrorAsync("PUT", "admin/role-mapping", Mapping(before, "Late"), 409));
             Assert.True(f.Bridge.HasSession);
-            Assert.False(f.Bridge.RoleMappingReauth);
+            Assert.Null(await f.Bridge.SignOutReasonAsync());
             Assert.Empty(f.Pushed("session_revoked"));
         }
 
@@ -385,10 +385,77 @@ namespace PrintWork.Core.Tests
             Assert.Equal("role_mapping_changed", Text(Assert.Single(f.Pushed("session_revoked")), "reason"));
             Assert.False(f.Bridge.HasSession);
             // App reads this for its single tray notice; the next sign-in starts clean.
-            Assert.True(f.Bridge.RoleMappingReauth);
+            Assert.Equal(LocalizationKeys.TrayRoleMappingReauth, OfficeBridge.SignOutTextKey(await f.Bridge.SignOutReasonAsync()));
             f.SignIn("coord-1");
             Assert.True(f.Bridge.HasSession);
-            Assert.False(f.Bridge.RoleMappingReauth);
+            Assert.Null(await f.Bridge.SignOutReasonAsync());
+        }
+
+        [Theory]
+        [InlineData("refused", false, "role_mapping_not_saved")]
+        [InlineData("refused", true, "role_mapping_not_saved")]
+        [InlineData("lost", true, "role_mapping_unknown")]
+        public async Task A_save_that_was_refused_or_lost_is_never_announced_as_a_change(string reply, bool eventFirst, string reason)
+        {
+            using BridgeFixture f = Office(out _, "mgr-1");
+            JsonElement before = await f.SendAsync("GET", "admin/role-mapping", null, 200);
+            f.Http.Gate = r =>
+            {
+                if (eventFirst && r.Method == HttpMethod.Put)
+                {
+                    f.Api.InvalidateSession("session_revoked");
+                    Assert.False(f.Bridge.HasSession);
+                    // The reason is not known yet, so nothing is said yet.
+                    Assert.Empty(f.Pushed("session_revoked"));
+                }
+                return Task.CompletedTask;
+            };
+            f.Reply = r => r.Method != HttpMethod.Put ? null : reply == "lost" ? throw new HttpRequestException("lost")
+                : StubHttpHandler.JsonResponse(HttpStatusCode.Unauthorized, "{\"error_code\":\"session_revoked\",\"message\":\"x\"}");
+            await f.SendAsync("PUT", "admin/role-mapping", Mapping(before, "x", addCoordinator: true), reply == "lost" ? 502 : 401);
+
+            Assert.Equal(reason, Text(Assert.Single(f.Pushed("session_revoked")), "reason"));
+            Assert.Equal(reason, await f.Bridge.SignOutReasonAsync());
+            Assert.NotEqual(LocalizationKeys.TrayRoleMappingReauth, OfficeBridge.SignOutTextKey(reason));
+            Assert.False(f.Bridge.HasSession);
+        }
+
+        [Fact]
+        public async Task A_lost_reply_is_remembered_until_the_mapping_was_read_again()
+        {
+            using BridgeFixture f = Office(out _, "mgr-1");
+            JsonElement before = await f.SendAsync("GET", "admin/role-mapping", null, 200);
+            f.Reply = r => r.Method == HttpMethod.Put ? throw new HttpRequestException("lost") : null;
+            await f.SendAsync("PUT", "admin/role-mapping", Mapping(before, "x"), 502);
+            Assert.True(f.Bridge.HasSession);
+            f.Api.InvalidateSession("session_revoked");
+            Assert.Equal("role_mapping_unknown", Text(Assert.Single(f.Pushed("session_revoked")), "reason"));
+
+            f.SignIn("mgr-1");
+            f.ClearPushed();
+            await f.SendAsync("PUT", "admin/role-mapping", Mapping(before, "x"), 502);
+            await f.SendAsync("GET", "admin/role-mapping", null, 200);
+            f.Api.InvalidateSession("session_revoked");
+            Assert.False(Assert.Single(f.Pushed("session_revoked")).TryGetProperty("reason", out _));
+        }
+
+        [Fact]
+        public async Task A_save_that_ends_after_the_next_sign_in_says_nothing_to_that_account()
+        {
+            using BridgeFixture f = Office(out _, "mgr-1");
+            JsonElement before = await f.SendAsync("GET", "admin/role-mapping", null, 200);
+            f.Http.Gate = r =>
+            {
+                if (r.Method == HttpMethod.Put)
+                {
+                    f.ClearLogin();
+                    f.SignIn("coord-1");
+                }
+                return Task.CompletedTask;
+            };
+            await f.SendAsync("PUT", "admin/role-mapping", Mapping(before, "x", addCoordinator: true), 200);
+            Assert.Empty(f.Pushed("session_revoked"));
+            Assert.True(f.Bridge.HasSession);
         }
 
         [Theory]
@@ -404,7 +471,7 @@ namespace PrintWork.Core.Tests
                 : null;
             Assert.Equal(code, await f.ErrorAsync("PUT", "admin/role-mapping", Mapping(before, "x"), status));
             Assert.Single(f.Http.Paths("PUT "));
-            Assert.False(f.Bridge.RoleMappingReauth);
+            Assert.Null(await f.Bridge.SignOutReasonAsync());
         }
 
         // ---- archives and help ---------------------------------------------------------------------------------------

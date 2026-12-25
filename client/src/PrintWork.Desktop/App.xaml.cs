@@ -1142,12 +1142,16 @@ namespace PrintWork.Desktop
             }
             try
             {
+                // A role mapping save on its way decides the text; the bridge already dropped the session's data.
+                string? reason = _officeBridge is null ? null : await _officeBridge.SignOutReasonAsync();
+                if (!_currentSessionId.HasValue || _apiClient?.BearerToken is not null)
+                {
+                    return;
+                }
                 await LeaveSessionAsync(ClearCurrentLogin, () =>
                 {
                     ILocalizationProvider loc = DesktopLocalizationProvider.Instance;
-                    ShowTrayBalloon(loc.Get(LocalizationKeys.TrayUrgentTitle), loc.Get(_officeBridge?.RoleMappingReauth == true
-                        ? LocalizationKeys.TrayRoleMappingReauth
-                        : LocalizationKeys.TraySessionRevoked), BalloonIcon.Warning);
+                    ShowTrayBalloon(loc.Get(LocalizationKeys.TrayUrgentTitle), loc.Get(OfficeBridge.SignOutTextKey(reason)), BalloonIcon.Warning);
                     ShowLoginWindow(startMinimized: false);
                 }, StopEventsAsync);
             }
