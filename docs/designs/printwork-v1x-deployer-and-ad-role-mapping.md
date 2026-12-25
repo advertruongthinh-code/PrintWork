@@ -73,7 +73,7 @@ Giải pháp đề xuất: một ứng dụng giao diện có hai tab (ba tab: `
 *   G9. Tham số hóa `deploy/docker-compose.yml` và `.env.example` (đường dẫn mount cho `printwork-thumbs`; server dùng một gốc volume, `AD_DC_HOST`, `AD_DC_IP`, `NAS_VOLUME_ROOT`, `PRINTWORK_HOME`), bỏ ghi cứng `/volume1`.
 *   G10. Chỉ nâng `min_supported_version` sau khi gói client Portable đã được đẩy lên `/updates/`, manifest mới đã ghi (giữ ngưỡng cũ) và tải thử thành công (khớp `SHA-256` và `RSA-SHA256`). Ở Upgrade có ô tick giữ ngưỡng cũ (Bootstrap không có ô này).
 *   G11. Kiểm tra thật cả hai NAS: health ở các vùng mạng, peer Tailscale, SMB và ACL của `SanXuat`. Khi thiếu cấu hình DSM Reverse Proxy, hiển thị thông số để nhập tay, không tự sửa nginx nội bộ của DSM.
-*   G12. An toàn khi lỗi: khóa triển khai (lockfile) có hạn dùng, sao lưu SQLite (`sqlite3 .backup`) và cấu hình trước khi nâng cấp, quay lui **tự động** khi kiểm tra sau khi chạy (health và canary đăng nhập) lỗi, và nút quay lui thủ công cho lỗi phát hiện muộn hơn.
+*   G12. An toàn khi lỗi: khóa triển khai (lockfile) có hạn dùng, sao lưu SQLite (`sqlite3 .backup`) và cấu hình trước khi nâng cấp, tự chạy lại bản cũ khi lỗi trước P6, không tự quay lui khi kiểm tra sau khi chạy (health và canary đăng nhập) lỗi mà chờ chủ dự án đóng lượt, và nút quay lui thủ công cho lỗi phát hiện muộn hơn.
 *   G13. Bảo mật kết nối: SSH bằng `SSH.NET`, ghim host key lần đầu (TOFU), SSH Jump `DS923+` tới `DS918+`, mật khẩu quản trị chỉ truyền qua stdin hoặc kênh riêng (không qua argv), giảm thời gian tồn tại trong RAM, không ghi vào tệp do Deployer tạo và không ghi log.
 *   G14. Xuất `trusted-endpoints.json` mẫu cho máy trạm.
 *   G15. Sao lưu database có nhãn phiên bản: mỗi bản ghi `app_version`, `schema_version` (`PRAGMA user_version`), `deployment_id`, `SHA-256` và kết quả `integrity_check`; có trên tab `Dữ liệu`, tự chạy trước Upgrade và trước xóa Mức 2 và 3. *(Theo yêu cầu của chủ dự án.)*
@@ -116,11 +116,11 @@ Các quyết định D1 đến D3 và các lựa chọn Q-A đến Q-E của vò
 *   **When**: chủ dự án chọn phiên bản mới và triển khai.
 *   **Then**: Deployer sao lưu SQLite (`pre-upgrade`), chạy phiên bản mới, kiểm tra sau khi chạy đạt, ghi manifest mới giữ ngưỡng cũ, tải thử gói client Portable thành công rồi mới nâng `min_supported_version`. Nếu đây là lần nâng cấp đầu sau khi có cột `role_mapping_hash`, mọi phiên đang đăng nhập bị thu hồi một lần và người dùng đăng nhập lại.
 
-### CUJ 2b: Nâng cấp thất bại và tự quay lui
+### CUJ 2b: Nâng cấp thất bại sau khi chạy bản mới
 
 *   **Given**: như CUJ 2a.
 *   **When**: kiểm tra sau khi chạy (giai đoạn P7) thất bại.
-*   **Then**: Deployer quay lui tự động về image, `.env`, compose cũ từ bản sao lưu ở P3; `release-manifest.json` và `min_supported_version` chưa bị đổi nên máy xưởng không bị `HTTP 426`. Lỗi ở các giai đoạn P8 đến P10 xử lý theo bảng ở mục 5.
+*   **Then**: Deployer không tự quay lui và không dừng server; lượt để mở, cảnh báo hiện mỗi lần mở Deployer cho tới khi chủ dự án đóng lượt (mục 5). `release-manifest.json` và `min_supported_version` chưa bị đổi nên máy xưởng không bị `HTTP 426`. Lỗi ở các giai đoạn P8 đến P10 xử lý theo bảng ở mục 5.
 
 ### CUJ 3: Ánh xạ vai trò AD theo Group/User và chặn xung đột
 
@@ -300,24 +300,26 @@ P1  Kiểm tra (không đổi dữ liệu nghiệp vụ): LAN, SSH, host key, ch
                           tính quyền thư mục (chẩn đoán), bảng ánh xạ vai trò (có manager), 3 gói nền DSM;
                           mỗi SID trong bảng phân giải được trong AD hiện tại (SID mồ côi bị liệt kê kèm
                           display_name_snapshot, chặn nếu không còn manager nào phân giải được);
-                          báo trước nếu lần nâng cấp này thu hồi mọi phiên
+                          báo trước nếu lần nâng cấp này thu hồi mọi phiên; gói server phải khai max_schema_version = 8
+                          (chỉ nhận đường nâng đã thử 7 -> 8 và 8 -> 8); tài khoản canary phải là manager
 P2  Khóa triển khai    : tạo lockfile trên DS923+ (máy, người dùng, giờ, hạn dùng); còn hạn thì dừng
 P3  Sao lưu            : sqlite3 .backup; .env + compose + release-manifest.json + role-mapping.json chép vào
-                          ${PRINTWORK_HOME}/deploy-state/<mốc thời gian>/ (thư mục 0700, tệp 0600, ngoài backup/)
+                          ${PRINTWORK_HOME}/deploy-state/<mốc thời gian>/ (thư mục 0700, tệp 0600, của root, ngoài backup/);
+                          ghi nhật ký lượt trước khi dừng server cũ
 P4  Chuẩn bị           : tải gói về `${PRINTWORK_HOME}/tmp/<mốc thời gian>/` (ngoài /updates; xóa ở cuối hoặc khi lỗi), kiểm SHA-256, docker load; sau đó thử FICLONE và
                           ghi/đọc bằng PRINTWORK_UID trong container tạm từ image vừa nạp (mục 4.3); lỗi thì dừng
                           và gỡ image vừa nạp
-P5  Cấu hình           : ghi role-mapping.json (nếu đổi; tải lên thư mục tạm rồi `install -m 0640 -o UID -g GID`, DC-5), .env, compose;
-                          không đổi MIN_SUPPORTED_VERSION trong .env
+P5  Cấu hình           : ghi role-mapping.json chỉ khi NAS chưa có tệp này (tệp đang có luôn được giữ, tệp lỗi thì dừng;
+                          `install -m 0640 -o UID -g GID`, DC-5), .env, compose; phân giải lại vai trò của tài khoản canary trên
+                          tệp sẽ chạy, không phải manager thì dừng; không đổi MIN_SUPPORTED_VERSION trong .env
 P6  Chạy bản mới       : docker compose up -d --force-recreate với APP_VERSION mới (luôn tạo lại container, kể cả khi
                           chỉ đổi role-mapping.json hoặc cùng phiên bản, để server nạp lại bảng và mã băm mới)
 P7  Kiểm tra sau chạy  : đánh giá theo từng trường của /api/health (không theo status): db_ok, manifest_ok,
                           role_mapping.loaded = true (và entries khớp ở office_lan); canary: đăng nhập thật ở
-                          office_lan bằng tài khoản AD thuộc bảng ánh xạ với vai trò manager hoặc coordinator
-                          (operator bị chặn ở office_lan; chọn ở W3, mật khẩu nhập trong hộp thoại, giữ trong RAM;
+                          office_lan bằng tài khoản AD thuộc bảng ánh xạ với vai trò manager (cần để đọc lại bảng đang nạp
+                          qua GET quản trị; chọn ở W3, mật khẩu nhập trong hộp thoại, giữ trong RAM;
                           header và cách kết nối theo DC-5), kỳ vọng nhận đúng vai trò trong bảng, rồi đăng xuất ngay.
-                          Lỗi -> quay lui tự động về image, .env, compose và role-mapping.json cũ (từ P3; lần
-                          đầu chưa có bản cũ thì xóa tệp vừa ghi), rồi tạo lại container
+                          Lỗi -> không quay lui, server giữ chạy, lượt để mở chờ chủ dự án (mục "Đóng lượt chưa kết thúc")
 P8  Đưa gói client lên : chép gói client Portable vào /updates; ghi release-manifest.json mới (chép từ gói đã ký, kiểm chữ ký với khóa
                           ghim trước khi ghi; chỉ viết lại min_supported_version) GIỮ ngưỡng cũ; ghi nguyên tử
 P9  Tải thử            : tải gói qua /api/updates ở office_lan (bắt buộc); kiểm SHA-256 và RSA-SHA256; workshop_lan và
@@ -330,8 +332,8 @@ P10 Kiểm DS918+, nâng ngưỡng, mở khóa: DS918+ chỉ đọc (SMB/ACL San
 *   Chỉ việc nâng `min_supported_version` gây `HTTP 426`; đổi `latest_version` và `filename` thì không. Vì vậy bước nâng ngưỡng đứng cuối cùng (P10).
 *   Khi yêu cầu không có giá trị Tunnel mới, P5 giữ lại duy nhất dòng `CLOUDFLARE_TUNNEL_TOKEN` hợp lệ của cấu hình hiện tại bằng tệp tạm riêng trên NAS, rồi thay nguyên tử `.env` với quyền `0600`. Giá trị cũ không được trả về máy quản trị. Dòng sai định dạng hoặc lặp làm P5 dừng trước Docker Compose và giữ nguyên `.env` hiện tại. Nếu người vận hành cung cấp giá trị mới, P5 dùng giá trị đã xác thực đó.
 *   Tiêu chí P7 của Bootstrap: `db_ok`, `deployment_id` khớp, `role_mapping.loaded` và canary; `manifest_ok` chỉ bắt buộc sau P8 vì manifest chưa tồn tại trước đó (`health` trả `degraded` khi manifest lỗi, nên Deployer không dựa vào `status`). Canary dùng tài khoản AD nhập mật khẩu một lần như các bí mật khác (G13); lỗi sai thông tin xác thực ở canary được hỏi lại tối đa 3 lần (mỗi lần sai tính vào bộ giới hạn đăng nhập của server và có thể khóa tài khoản AD thật), quá 3 lần thì dừng và báo, không tính là lỗi triển khai.
-*   Chế độ Bootstrap bỏ P3 (không có dữ liệu cũ), thay bằng: tạo cây thư mục, sinh hoặc đọc `DEPLOYMENT_ID` theo bảng trên, ghi mật khẩu SMB lên `/secrets` với quyền chỉ chủ sở hữu đọc, ghi token Cloudflare vào `.env` (quyền `0600`, DC-6), ghi `krb5.conf`. Ngoại lệ: Bootstrap giữ dữ liệu (có SQLite nhưng mất `.env`) vẫn sao lưu SQLite như P3, vì image mới chạy migration trên dữ liệu thật; lỗi ở P6 đến P7 vẫn không quay lui, nhưng bản sao lưu cho phép khôi phục thủ công.
-*   Canary: sai thông tin xác thực (`ad_invalid_credentials`) được hỏi lại tối đa 3 lần, `ad_account_locked` dừng ngay không thử lại, người dùng bỏ qua hộp thoại cũng dừng; cả ba trường hợp này không quay lui, không sang P8, báo chủ dự án (kết quả `CanaryNeedsAttention`). Mọi mã lỗi đăng nhập khác (`ad_role_unmapped`, `ad_role_conflict`, vai trò khác kỳ vọng) là lỗi triển khai và quay lui. Gia hạn khóa trước mỗi lần thử vì hộp thoại mật khẩu có thể mở lâu hơn 30 phút.
+*   Chế độ Bootstrap bỏ P3 (không có dữ liệu cũ), thay bằng: tạo cây thư mục, sinh hoặc đọc `DEPLOYMENT_ID` theo bảng trên, ghi mật khẩu SMB lên `/secrets` với quyền chỉ chủ sở hữu đọc, ghi token Cloudflare vào `.env` (quyền `0600`, DC-6), ghi `krb5.conf`. Ngoại lệ: Bootstrap giữ dữ liệu (có SQLite nhưng mất `.env`) vẫn sao lưu SQLite như P3, vì image mới chạy migration trên dữ liệu thật; lỗi ở P6 đến P7 vẫn không quay lui, nhưng bản sao lưu cho phép khôi phục thủ công. `role-mapping.json` đang có trên NAS được giữ nguyên và P7 đối chiếu với chính tệp đó, không với bảng nhập ở W3.
+*   Canary: sai thông tin xác thực (`ad_invalid_credentials`) được hỏi lại tối đa 3 lần, `ad_account_locked` dừng ngay không thử lại, người dùng bỏ qua hộp thoại cũng dừng; cả ba trường hợp này không quay lui, không sang P8, báo chủ dự án (kết quả `CanaryNeedsAttention`). Mọi mã lỗi đăng nhập khác (`ad_role_unmapped`, `ad_role_conflict`, vai trò khác kỳ vọng) là lỗi triển khai và cũng không quay lui. Gia hạn khóa trước mỗi lần thử vì hộp thoại mật khẩu có thể mở lâu hơn 30 phút.
 *   Khi khóa bị người khác chiếm (`DeployLockLost`) thì dừng ngay, không quay lui, không gỡ khóa, báo `LockLost`; trạng thái cuối được ghi trước khi gỡ khóa, và gỡ khóa lỗi sau một lần chạy thành công chỉ là cảnh báo.
 *   Cùng phiên bản (chạy lại) thì lỗi ở P3 đến P5 không bao giờ gỡ image, vì server đang chạy dùng chính image đó; image chỉ bị gỡ khi lần chạy này vừa nạp mới.
 
@@ -340,8 +342,8 @@ P10 Kiểm DS918+, nâng ngưỡng, mở khóa: DS918+ chỉ đọc (SMB/ACL San
 | Giai đoạn lỗi | Trạng thái còn lại | Hành động |
 | --- | --- | --- |
 | P1 đến P2 | chưa đổi gì | dừng, báo lý do; lockfile mồ côi được gỡ khi quá hạn dùng (mã tiến trình chỉ có nghĩa trên máy ghi nó, nên không dùng để quyết định) |
-| P3 đến P5 | chưa chạy bản mới | dừng, xóa tệp tạm, gỡ image vừa nạp (P4); nếu P5 đã ghi `role-mapping.json` thì khôi phục từ bản P3 (lần đầu chưa có bản cũ thì xóa tệp vừa ghi); cấu hình cũ giữ nguyên |
-| P6 đến P7 | bản mới đã chạy | quay lui tự động về image, `.env`, compose, `role-mapping.json` cũ rồi tạo lại container; không đổi manifest |
+| P3 đến P5 | chưa chạy bản mới | gia hạn khóa trước (mất khóa thì không đụng gì); xóa tệp tạm, gỡ image vừa nạp (P4), đặt lại `.env` và compose từ bản P3 sau khi kiểm lại mã băm, `DEPLOYMENT_ID`, lược đồ, revision và không còn tác nhân ghi; chạy lại server cũ nếu lúc đầu server đang chạy và chờ health đạt. Chỉ khi đó lượt mới đóng là `Aborted`; bước nào lỗi thì lượt để mở là `NeedsManualRecovery` |
+| P6 đến P7 | đã ghi `start_requested`, dữ liệu có thể đã đổi | không quay lui, không dừng server, không đổi manifest; lượt để mở là `NeedsManualRecovery` chờ chủ dự án |
 | P8 | manifest đổi (ghi nguyên tử) hoặc chưa | khôi phục manifest từ bản sao lưu; bản mới giữ chạy, vẫn phục vụ client cũ vì ngưỡng cũ |
 | P9 | tải thử lỗi | khôi phục manifest cũ, báo chủ dự án; không nâng ngưỡng |
 | P10 | `DS918+` kiểm lỗi hoặc nâng ngưỡng lỗi | không nâng (hoặc hạ về ngưỡng cũ bằng ghi nguyên tử); báo chủ dự án; không quay lui server |
@@ -350,13 +352,22 @@ P10 Kiểm DS918+, nâng ngưỡng, mở khóa: DS918+ chỉ đọc (SMB/ACL San
 
 | Giai đoạn lỗi | Hành động |
 | --- | --- |
-| P1 đến P5 | dừng, xóa tệp tạm, gỡ image vừa nạp (P4); chưa có gì chạy |
-| P6 đến P7 | dừng và gỡ container vừa tạo, giữ thư mục dữ liệu để chẩn đoán, không quay lui |
+| P1 đến P5 | dừng, xóa tệp tạm, gỡ image vừa nạp (P4), xóa `role-mapping.json` nếu chính lượt này vừa tạo; chưa có gì chạy |
+| P6 đến P7 | như Upgrade: giữ nguyên container và dữ liệu, lượt để mở chờ chủ dự án |
 | P8 đến P9 | xóa manifest vừa ghi (không có bản cũ), server giữ chạy; báo chủ dự án |
 | P10 | như Upgrade: không nâng ngưỡng, báo chủ dự án |
 
 *   Mọi giai đoạn lỗi đều gỡ khóa triển khai sau khi lưu trạng thái cuối; khóa mồ côi chỉ do tiến trình bị chết và được gỡ theo bảng trên.
-*   Quay lui tự động chỉ ở P7. Nút quay lui thủ công dành cho lỗi phát hiện sau P7 và chỉ quay về phiên bản trước đã sao lưu. Khôi phục SQLite do chủ dự án quyết định thủ công, khi nghi ngờ migration hoặc dữ liệu hỏng. Migration `0006` chỉ thêm cột nên quay lui image cũ không cần khôi phục SQLite; image cũ phải mở được SQLite có `user_version = 6` (kiểm ở E2E-4).
+*   Không có quay lui tự động sau P6 (thay quy tắc cũ "quay lui tự động ở P7", theo mốc M0b của [Client v2](printwork-client-v2-webui.md)). Nút quay lui thủ công chỉ quay về phiên bản trước đã sao lưu, và bị chặn khi còn lượt chưa kết thúc. Khôi phục SQLite do chủ dự án quyết định thủ công, khi nghi ngờ migration hoặc dữ liệu hỏng. Migration `0006` chỉ thêm cột nên quay lui image cũ không cần khôi phục SQLite; image cũ phải mở được SQLite có `user_version = 6` (kiểm ở E2E-4).
+
+**Đóng lượt chưa kết thúc.** Khi `deploy-state/` còn một nhật ký lượt chưa đóng, Deployer chặn Upgrade và Rollback, hiện cảnh báo mỗi lần mở. Nút `Xử lý lượt triển khai dở` ở tab `Dữ liệu` lấy khóa triển khai, hiện pha, bản sao lưu và revision, kiểm lại hiện trạng rồi mới hỏi. Không xác nhận thì không đổi gì. Khi đóng, nhật ký ghi người xử lý và cách xử lý.
+
+| Hiện trạng | Cách đóng duy nhất được mở |
+| --- | --- |
+| Chưa ghi `start_requested` | đặt lại cấu hình P3 và chạy lại bản cũ nếu lúc đầu bản cũ đang chạy |
+| Đã ghi `start_requested`, bản mới đạt kiểm tra lại | giữ bản mới chạy; ghi số quyền còn khác với trước khi nâng cấp |
+| Bootstrap mới, không có database lẫn container | đóng lượt, không đổi gì |
+| Đã ghi `start_requested`, bản mới không đạt | chỉ đóng bằng một lần khôi phục bản sao lưu có xác nhận; bản sao lưu phải cùng `DEPLOYMENT_ID` và không chứa thay đổi quyền đang dở |
 
 ### 5b. Sao lưu database có phiên bản, xóa và khôi phục
 
@@ -389,6 +400,11 @@ P10 Kiểm DS918+, nâng ngưỡng, mở khóa: DS918+ chỉ đọc (SMB/ACL San
 *   Cơ chế này đã cần cho quay lui khi nghi ngờ migration, nên nút khôi phục chỉ đưa cơ chế đó ra giao diện.
 
 **Bản sao cấu hình `deploy-state/`.** `.env` chứa `CLOUDFLARE_TUNNEL_TOKEN` và `backup/` được Hyper Backup chép lên Google Drive, nên bản sao cấu hình của P3 nằm ở `${PRINTWORK_HOME}/deploy-state/`, ngoài `backup/`. Deployer nhắc chủ dự án loại thư mục này khỏi Hyper Backup (không tự kiểm được). Mã băm `role-mapping.json` ghi trong tệp mô tả sao lưu (`role_mapping_sha256`). Chính sách giữ N bản và xóa Mức 1 áp dụng cả cho `deploy-state/`, chỉ tính các thư mục con có tên theo mốc thời gian (không tính `deploy.log` hay `permission-matrix-confirmed.json`). Đây là bản chép duy nhất của `role-mapping.json` và nằm cùng NAS.
+
+*   `deploy-state/` thuộc `root:root 0700`, không chấp nhận liên kết. Server chạy bằng tài khoản sở hữu `${PRINTWORK_HOME}` và mount cả volume, nên compose che thư mục này trong container bằng một `tmpfs` rỗng (`PRINTWORK_HOME_IN_CONTAINER`).
+*   Mọi tệp trong đó được kiểm SHA-256 khi nhận, đồng bộ rồi mới đổi tên. `snapshot.complete` chứa mã băm của từng tệp P3 và được ghi sau cùng; lệch một tệp thì không đặt lại gì.
+*   Phân biệt lần nâng cấp M0b đầu tiên với việc mất `deploy-state/`: `.env` do M0b ghi có dòng `PRINTWORK_HOME_IN_CONTAINER`. Thiếu `deploy-state/` hoặc thư mục không thuộc root mà không có dòng này là NAS chưa từng qua M0b: Deployer tạo thư mục, hoặc chuyển thư mục cũ sang root. Có dòng này thì dừng ở P2. Khi đó, ví dụ sau khi phục hồi NAS từ Hyper Backup, chủ dự án phải xác nhận không còn lượt dở rồi tự tạo lại thư mục rỗng `root:root 0700`.
+*   Bản ký từ chối gói server có `max_schema_version` từ 8 khi `min_deployer_version` dưới `0.8.0`, phiên bản đầu tiên có Deployer M0b (không tính hậu tố `-rc`).
 
 **Nhật ký.** Mọi thao tác sao lưu, xóa, khôi phục ghi nhật ký trên máy quản trị (không chứa bí mật) và trên NAS tại `deploy-state/deploy.log` (DC-6).
 
@@ -429,7 +445,7 @@ P10 Kiểm DS918+, nâng ngưỡng, mở khóa: DS918+ chỉ đọc (SMB/ACL San
 
 | Rủi ro | Tác động | Giảm thiểu | Tham chiếu |
 | --- | --- | --- | --- |
-| Lỗi nửa chừng khi triển khai trên hai NAS | NAS ở trạng thái lẫn lộn | khóa triển khai có hạn dùng, sao lưu P3, quay lui tự động ở P7, bảng lỗi theo giai đoạn | mục 5 |
+| Lỗi nửa chừng khi triển khai trên hai NAS | NAS ở trạng thái lẫn lộn | khóa triển khai có hạn dùng, sao lưu P3, nhật ký lượt, chạy lại bản cũ khi lỗi trước P6, bảng lỗi theo giai đoạn | mục 5 |
 | Gỡ PrintWork Mức 2 rồi Bootstrap: `DEPLOYMENT_ID` lệch giữa `.env` và SQLite | server không khởi động | nhận chế độ theo database, đọc ID từ SQLite | bảng ở mục 5 |
 | Nâng ngưỡng `min_supported_version` quá sớm | máy xưởng bị `HTTP 426` | nâng ở P10 sau khi tải thử, ghi manifest nguyên tử, có thể giữ ngưỡng cũ | mục 5 |
 | Khóa ký dùng chung (D3) bị lộ | giả mạo cả gói client lẫn gói server | bước ký riêng (khóa chỉ nạp ở bước ký, không lọt vào build, test, đóng gói), thẻ tách miền, `sequence`, kế hoạch xoay khóa | D3 |
@@ -801,7 +817,7 @@ Các mục này chốt những quyết định mà người triển khai không 
     1.  **E2E-1:** đăng nhập AD thật bằng mã server (sau Lát 1) qua `tokenGroups` với nhóm lồng nhau; Lát 0 đã đo trước dữ liệu AD (đóng O2 về dữ liệu).
     2.  **E2E-2:** `DS923+` thật: dò AD, bảng ánh xạ, `ad_role_unmapped` và `ad_role_conflict`; mỗi SID trong bảng còn phân giải được (O5).
     3.  **E2E-3:** áp rồi hoàn tác ACL trên thư mục thử, so `synoacltool -get` trước và sau (điều kiện bật nút; Lát 5).
-    4.  **E2E-4:** Upgrade có chủ ý làm hỏng health và canary để kiểm quay lui; Bootstrap có chủ ý làm lỗi ở P7, P8 và P9 để kiểm bảng lỗi riêng; `HTTP 426` không xảy ra khi tải thử thất bại; image cũ mở được SQLite `user_version = 6` sau khi quay lui.
+    4.  **E2E-4:** Upgrade có chủ ý làm lỗi trước P6 để kiểm bản cũ chạy lại, và làm hỏng health và canary để kiểm server không bị dừng, cảnh báo và cách đóng lượt; Bootstrap có chủ ý làm lỗi ở P7, P8 và P9 để kiểm bảng lỗi riêng; `HTTP 426` không xảy ra khi tải thử thất bại; image cũ mở được SQLite `user_version = 6` sau khi quay lui.
     5.  **E2E-5:** sao lưu, kiểm chứng, khôi phục (phiên đã thu hồi không sống lại); xóa Mức 1, 2, 3 trên dữ liệu thử; `DEPLOYMENT_ID` sau Mức 2 rồi Bootstrap, sau Mức 3 và sau khôi phục (Lát 5).
     6.  **E2E-6:** máy xưởng giữ hàng đợi offline vẫn gửi lại được sau khi phiên bị thu hồi; kèm test client tự động trong `client/tests/PrintWork.Core.Tests/OfflineWorkshopResilienceTests.cs` (thêm ca "phiên bị thu hồi rồi đăng nhập lại, hàng đợi còn nguyên").
     7.  **E2E-7:** `DS918+` chỉ được kiểm tra, không bị sửa (O4); host key sau factory reset đi qua luồng ghim lại.
