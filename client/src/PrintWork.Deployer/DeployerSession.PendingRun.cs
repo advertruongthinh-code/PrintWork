@@ -114,11 +114,24 @@ namespace PrintWork.Deployer
 
         private RunRecovery MakeRecovery(ISshSession ssh, NasLayout layout, DeploymentJournalRecord run)
         {
-            EnvSettings env = Advanced.Settings.Clone();
-            string version = run.StartRequested ? run.TargetVersion : run.PreviousVersion ?? run.TargetVersion;
-            var probe = new RunProbe(ssh, _probeHttp, OfficeProbeAddress(env), null, null, run.DeploymentId, version);
-            return new RunRecovery(ssh, new SshRemoteFileSystem(ssh), probe, _caps, layout,
-                new DeployOperationsOptions { Env = env, CreatedBy = _nasUser ?? "deployer", Delay = PollDelay });
+            return new RunRecovery(ssh, new SshRemoteFileSystem(ssh), MakeProbe(ssh, run), _caps, layout,
+                new DeployOperationsOptions { Env = Advanced.Settings.Clone(), CreatedBy = _nasUser ?? "deployer", Delay = PollDelay });
+        }
+
+        private RunProbe MakeProbe(ISshSession ssh, DeploymentJournalRecord run) =>
+            new RunProbe(ssh, _probeHttp, OfficeProbeAddress(Advanced.Settings), null, null, run.DeploymentId,
+                run.StartRequested ? run.TargetVersion : run.PreviousVersion ?? run.TargetVersion);
+
+        private async Task<bool> IsServingAsync(ISshSession ssh, DeploymentJournalRecord run, CancellationToken ct)
+        {
+            try
+            {
+                return (await MakeProbe(ssh, run).GetHealthAsync(NetworkZone.OfficeLan, ct)).DbOk;
+            }
+            catch (DeployerException)
+            {
+                return false;
+            }
         }
 
         /// <summary>The lines under the question: what the owner decides on first, what only support needs last.</summary>
@@ -146,18 +159,19 @@ namespace PrintWork.Deployer
                 {
                     yield return LocExtension.Get("RightsNotCompared");
                 }
-                else if (seen.Rights.Count > 0)
+                else
                 {
-                    yield return LocExtension.Get("RightsHeading");
+                    yield return LocExtension.Get(seen.Rights.Count == 0 ? "RightsSame" : "RightsHeading");
                     foreach (RoleMappingDifference d in seen.Rights)
                     {
                         yield return DescribeRight(d);
                     }
                 }
+
+                yield return string.Empty;
             }
 
             string none = LocExtension.Get("RunNoBackup");
-            yield return string.Empty;
             yield return LocExtension.Get("RunTechnical");
             yield return LocExtension.Format("RunId", run.RunId);
             yield return LocExtension.Format("RunPhase", run.CompletedPhase == "None" ? "P2" : run.CompletedPhase);
@@ -205,8 +219,9 @@ namespace PrintWork.Deployer
                 return;
             }
 
-            string text = LocExtension.Format("PendingRun", run.TargetVersion, nas);
-            if (run.StartRequested)
+            bool serving = await IsServingAsync(ssh, run, ct);
+            string text = LocExtension.Format(serving ? "PendingRun" : "PendingRunDown", run.TargetVersion, nas);
+            if (serving && run.StartRequested)
             {
                 IReadOnlyList<RoleMappingDifference>? rights = await MakeRecovery(ssh, layout, run).CompareRightsAsync(run, ct);
                 if (rights is null)

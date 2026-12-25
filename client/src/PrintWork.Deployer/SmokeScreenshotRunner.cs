@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -8,6 +9,7 @@ using PrintWork.Core.Services;
 using PrintWork.Deployer.Core.Contracts;
 using PrintWork.Deployer.Core.Services;
 using PrintWork.Deployer.Core.ViewModels;
+using PrintWork.Deployer.Remote.Nas;
 using PrintWork.Deployer.Resources;
 using PrintWork.Deployer.Themes;
 using PrintWork.Deployer.Views;
@@ -17,7 +19,10 @@ namespace PrintWork.Deployer
     public static class SmokeScreenshotRunner
     {
         private static readonly string[] Screens =
-            { "w1", "w2", "w3", "w4", "advanced", "data", "danger-dialog", "hostkey-dialog", "acl-dialog" };
+        {
+            "w1", "w2", "w3", "w4", "advanced", "data", "danger-dialog", "hostkey-dialog", "acl-dialog",
+            "data-down", "resolve-resume", "resolve-keep", "resolve-return", "resolve-retry", "resolve-nothing", "resolve-state-lost",
+        };
 
         public static int ScreenCount => Screens.Length;
 
@@ -107,7 +112,17 @@ namespace PrintWork.Deployer
                     new[] { LocExtension.Format("AclPreviewRow", "r-x---a-R-c--", "group:EXAMPLE\\Design:allow:rwxpdDaARWc--:fd--") });
             }
 
-            if (screen == 5)
+            if (screen >= 10)
+            {
+                return MakeResolveDialog(Screens[screen]);
+            }
+
+            if (screen == 9)
+            {
+                session.PendingRunWarning = LocExtension.Format("PendingRunDown", "1.1.0", "nas-office.example.test");
+                screen = 5;
+            }
+            else if (screen == 5)
             {
                 session.PendingRunWarning = LocExtension.Format("PendingRun", "1.1.0", "nas-office.example.test") + " " +
                     LocExtension.Format("PendingRunRights", LocExtension.Format("RightsDifference", "Office Dept.",
@@ -117,6 +132,40 @@ namespace PrintWork.Deployer
             var window = new MainWindow(session);
             window.Preview(screen);
             return window;
+        }
+
+        // One dialog for every way an unfinished run is closed, with the longest list of facts that way can have.
+        private static Window MakeResolveDialog(string screen)
+        {
+            if (screen == "resolve-state-lost")
+            {
+                return DeployerSession.MakeAclConfirmWindow("ResolveRun", LocExtension.Get("ResolveRun_StateLost"), Array.Empty<string>());
+            }
+
+            bool first = screen == "resolve-nothing";
+            bool started = screen != "resolve-resume";
+            var run = new DeploymentJournalRecord("0123456789abcdef0123456789abcdef", first ? "Bootstrap" : "Upgrade", "ead33db8-d1f7-4cd7-aa45-199dd5e9f6aa",
+                first ? null : "1.0.0", "1.1.0", new string('a', 64), "NeedsManualRecovery", started ? "P6" : "P4", started, first ? null : (int?)7, 8, true,
+                first ? null : "printwork-db-1.0.0-s7-20261225T130000Z.sqlite", first ? null : "20261225T130000Z", null, null, 3, "2026-12-25T13:05:00Z",
+                failure: started ? "CanaryFailed: the canary login failed: ad_unavailable" : "StepFailed: docker load failed (exit 1)");
+            var seen = new RunInspection(new string('b', 64), new[]
+            {
+                new RoleMappingDifference("Office Dept.", PrintWorkRole.Coordinator, PrintWorkRole.Manager),
+                new RoleMappingDifference("Design Dept.", PrintWorkRole.Operator, null),
+            })
+            {
+                Way = screen switch
+                {
+                    "resolve-resume" => RunResolution.ResumePrevious,
+                    "resolve-keep" => RunResolution.KeepNewVersion,
+                    "resolve-return" => RunResolution.ReturnToPrevious,
+                    "resolve-retry" => RunResolution.RetryInstall,
+                    _ => RunResolution.NothingInstalled,
+                },
+                ConfigurationLost = !started,
+            };
+            return DeployerSession.MakeAclConfirmWindow("ResolveRun", LocExtension.Format("ResolveRun_" + seen.Way, run.PreviousVersion ?? string.Empty, run.TargetVersion),
+                DeployerSession.DescribeRun(run, seen).ToArray());
         }
 
         private static void Capture(Window window, string path)

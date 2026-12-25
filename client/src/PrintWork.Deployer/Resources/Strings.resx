@@ -221,7 +221,7 @@
   <data name="Status_InvalidDescriptor" xml:space="preserve"><value>Tệp mô tả không hợp lệ</value></data>
   <data name="Status_DescriptorMismatch" xml:space="preserve"><value>Thông tin bản sao không khớp</value></data>
   <data name="Status_IntegrityFailed" xml:space="preserve"><value>Kiểm tra SQLite thất bại</value></data>
-  <data name="Status_RollbackFailed" xml:space="preserve"><value>Quay lui thất bại. Kiểm tra NAS.</value></data>
+  <data name="Status_RollbackFailed" xml:space="preserve"><value>Chưa khôi phục được trạng thái trước nâng cấp. Mở tab Dữ liệu và bấm Xử lý lượt triển khai dở.</value></data>
   <data name="Status_KeptNewVersion" xml:space="preserve"><value>NAS đang giữ phiên bản vừa triển khai.</value></data>
   <data name="Status_CanaryNeedsAttention" xml:space="preserve"><value>Kiểm tra tài khoản đăng nhập thử trước khi tiếp tục.</value></data>
   <data name="Status_LockLost" xml:space="preserve"><value>Đã mất khóa triển khai. Kiểm tra phiên khác trên NAS.</value></data>
@@ -241,7 +241,7 @@
   <data name="WipeDetails" xml:space="preserve"><value>Bản sao đã được kiểm chứng. Hiện có {0} phiên và {1} lệnh chưa hoàn thành. Thao tác này xóa cơ sở dữ liệu. Mã triển khai sẽ đổi khi cài lại, vì vậy các lệnh chưa gửi còn lưu trên máy xưởng có thể bị từ chối.</value></data>
   <data name="WipeDone" xml:space="preserve"><value>Đã xóa cơ sở dữ liệu. Lần cài mới sẽ tạo mã triển khai mới.</value></data>
   <data name="RestoreCanaryRequired" xml:space="preserve"><value>Quay lại bước Ánh xạ vai trò và kiểm tra tài khoản đăng nhập thử trước khi khôi phục.</value></data>
-  <data name="RestoreDetails" xml:space="preserve"><value>PrintWork sẽ tạm dừng. Deployer tạo bản sao trước khi thay dữ liệu, thu hồi các phiên đăng nhập và kiểm tra lại dịch vụ.</value></data>
+  <data name="RestoreDetails" xml:space="preserve"><value>PrintWork sẽ tạm dừng. Deployer tạo bản sao trước khi thay dữ liệu, thu hồi các phiên đăng nhập và kiểm tra lại dịch vụ. Lệnh tạo sau thời điểm sao lưu sẽ mất.</value></data>
   <data name="RestoreDone" xml:space="preserve"><value>Đã khôi phục cơ sở dữ liệu, thu hồi phiên cũ và đăng nhập thử thành công. Kết nối lại NAS trước khi thao tác tiếp.</value></data>
   <data name="PermissionComparisonUnavailable" xml:space="preserve"><value>{0} · Thiếu dữ liệu để tính quyền hiệu lực qua SMB. Kiểm tra thư mục và quyền chia sẻ trong DSM.</value></data>
   <data name="PermissionNoDesignMembers" xml:space="preserve"><value>Chưa có thành viên nhóm thiết kế để đối chiếu.</value></data>
@@ -263,15 +263,17 @@
   <data name="PermissionInferred" xml:space="preserve"><value> · mức chuẩn chờ xác nhận</value></data>
   <data name="LockReleaseWarning" xml:space="preserve"><value>Không xác minh được việc nhả khóa NAS. Kiểm tra các lượt đang chạy trước khi thử lại.</value></data>
   <data name="RestoreCleanupWarning" xml:space="preserve"><value>Có thể còn tệp tạm của lượt khôi phục trên NAS.</value></data>
-  <data name="PendingRun" xml:space="preserve"><value>Lượt triển khai phiên bản {0} trên {1} chưa kết thúc. Mở thẻ Dữ liệu và chọn Xử lý lượt triển khai dở.</value></data>
+  <data name="PendingRun" xml:space="preserve"><value>Lượt triển khai phiên bản {0} trên {1} chưa kết thúc. Mở tab Dữ liệu và bấm Xử lý lượt triển khai dở.</value></data>
+  <data name="PendingRunDown" xml:space="preserve"><value>PrintWork đang DỪNG trên {1}, chưa ai dùng được. Lượt nâng cấp lên {0} chưa xong. Mở tab Dữ liệu và bấm Xử lý lượt triển khai dở.</value></data>
   <data name="PendingRunRights" xml:space="preserve"><value>Máy chủ vẫn đang chạy với quyền hiện tại, có quyền khác với trước khi nâng cấp: {0}. Xử lý sau ca làm việc.</value></data>
   <data name="RightsDifference" xml:space="preserve"><value>{0} (trước: {1}, nay: {2})</value></data>
   <data name="RightsMore" xml:space="preserve"><value> và {0} mục khác</value></data>
   <data name="RightsNotCompared" xml:space="preserve"><value>Chưa đối chiếu được quyền với trước khi nâng cấp.</value></data>
   <data name="RightsHeading" xml:space="preserve"><value>Quyền khác với trước khi nâng cấp:</value></data>
+  <data name="RightsSame" xml:space="preserve"><value>Quyền không đổi so với trước khi nâng cấp.</value></data>
   <data name="NoRole" xml:space="preserve"><value>không có quyền</value></data>
   <data name="ResolveRun" xml:space="preserve"><value>Xử lý lượt triển khai dở</value></data>
-  <data name="ResolveRun_ResumePrevious" xml:space="preserve"><value>Deployer sẽ đưa cấu hình cũ trở lại, chạy tiếp phiên bản {0} nếu trước đó đang chạy và đóng lượt này. Quyền hiện tại được giữ nguyên. PrintWork có thể tạm dừng vài phút.</value></data>
+  <data name="ResolveRun_ResumePrevious" xml:space="preserve"><value>Deployer sẽ chạy tiếp phiên bản {0} nếu trước đó đang chạy, đưa cấu hình cũ trở lại nếu bản lưu còn tốt và đóng lượt này. Quyền hiện tại được giữ nguyên. PrintWork có thể tạm dừng vài phút.</value></data>
   <data name="ResolveRun_KeepNewVersion" xml:space="preserve"><value>Phiên bản {1} đang chạy. Các quyền khác trước được liệt kê bên dưới; bấm Xác nhận nghĩa là chấp nhận quyền hiện tại. Deployer giữ phiên bản này chạy và đóng lượt triển khai.</value></data>
   <data name="ResolveRun_ReturnToPrevious" xml:space="preserve"><value>Chờ vài phút rồi bấm lại. Nếu vẫn báo lỗi, phiên bản {1} không chạy được: bấm Xác nhận để quay về phiên bản {0} với dữ liệu đã sao lưu trước khi nâng cấp. Lệnh tạo sau thời điểm sao lưu sẽ mất. Quyền hiện tại được giữ nguyên, mọi người phải đăng nhập lại.</value></data>
   <data name="ResolveRun_RetryInstall" xml:space="preserve"><value>Chờ vài phút rồi bấm lại. Nếu vẫn báo lỗi, bấm Xác nhận để dừng PrintWork, giữ nguyên dữ liệu và đóng lượt này. Sau đó kết nối lại và triển khai một phiên bản đã sửa.</value></data>
@@ -293,7 +295,7 @@
   <data name="RunNoBackup" xml:space="preserve"><value>chưa có</value></data>
   <data name="RunBackupTime" xml:space="preserve"><value>Thời điểm sao lưu · {0:dd/MM/yyyy HH:mm}</value></data>
   <data name="RunFailure" xml:space="preserve"><value>Lỗi đã ghi · {0}</value></data>
-  <data name="Status_UnfinishedRun" xml:space="preserve"><value>Lượt triển khai trước chưa kết thúc. Mở thẻ Dữ liệu và chọn Xử lý lượt triển khai dở.</value></data>
+  <data name="Status_UnfinishedRun" xml:space="preserve"><value>Lượt triển khai trước chưa kết thúc. Mở tab Dữ liệu và bấm Xử lý lượt triển khai dở.</value></data>
   <data name="Status_DeployStateLost" xml:space="preserve"><value>Nhật ký triển khai trên NAS đã mất hoặc bị thay. Mở tab Dữ liệu và bấm Xử lý lượt triển khai dở.</value></data>
   <data name="Status_RightsChanged" xml:space="preserve"><value>Quyền trên NAS vừa thay đổi. Bấm lại để xem danh sách mới rồi xác nhận.</value></data>
   <data name="Status_RightsNotLoaded" xml:space="preserve"><value>Chưa đóng được lượt: PrintWork đang dùng quyền khác với tệp ánh xạ trên NAS. PrintWork vẫn chạy. Khởi động lại printwork-server trong Container Manager ngoài giờ làm việc rồi bấm lại.</value></data>

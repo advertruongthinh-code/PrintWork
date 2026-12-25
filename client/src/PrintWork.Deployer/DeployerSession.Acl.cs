@@ -400,7 +400,11 @@ namespace PrintWork.Deployer
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto, MaxHeight = 300,
             };
             System.Windows.Automation.AutomationProperties.SetName(details, LocExtension.Get(title));
-            panel.Children.Add(details);
+            if (entries.Count > 0)
+            {
+                panel.Children.Add(details);
+            }
+
             window.Content = panel;
             window.Loaded += (_, _) => cancel.Focus();
             return window;

@@ -53,13 +53,14 @@ namespace PrintWork.Deployer.Core.Tests
         public void The_server_container_cannot_see_the_printwork_home_wherever_it_is()
         {
             string server = Fixture("docker-compose.yml").Replace("\r\n", "\n").Split(new[] { "\n  printwork-thumbs:\n" }, StringSplitOptions.None)[0];
-            Match mask = Regex.Match(server, @"\n    tmpfs:\n(?:\s+#.*\n)*\s+- \$\{" + ConfigGenerator.HomeInContainerKey + @":-(?<path>[^}]+)\}:(?<options>\S+)\n");
-            Assert.True(mask.Success, "the server service must hide PRINTWORK_HOME under an empty tmpfs");
+            Match mask = Regex.Match(server, @"\n    tmpfs:\n(?:\s+#.*\n)*\s+- \$\{" + ConfigGenerator.HomeInContainerKey + @":\?[^}]+\}:(?<options>\S+)\n");
+            Assert.True(mask.Success, "the server service must hide PRINTWORK_HOME under an empty tmpfs, and never guess where it is");
             Assert.Contains("mode=0000", mask.Groups["options"].Value, StringComparison.Ordinal);
 
             EnvSettings s = Env();
-            Assert.Equal(mask.Groups["path"].Value, Parse(ConfigGenerator.GenerateEnv(s))[ConfigGenerator.HomeInContainerKey]);
-            Assert.Equal(mask.Groups["path"].Value, Parse(Fixture("env.example"))[ConfigGenerator.HomeInContainerKey]);
+            const string home = "/mnt/volume1/Setup/PrintWork";
+            Assert.Equal(home, Parse(ConfigGenerator.GenerateEnv(s))[ConfigGenerator.HomeInContainerKey]);
+            Assert.Equal(home, Parse(Fixture("env.example"))[ConfigGenerator.HomeInContainerKey]);
 
             s.NasVolumeRoot = "/volume2";
             s.PrintworkHome = "/volume2/Apps/PrintWork";

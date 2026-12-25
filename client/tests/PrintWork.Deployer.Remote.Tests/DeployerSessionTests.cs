@@ -125,6 +125,10 @@ namespace PrintWork.Deployer.Remote.Tests
                 await ConnectAsync(session);
                 await DeployAsync(session);
                 Assert.Equal(DeployPhase.P6, session.Review.Result!.LastPhase);
+
+                // Nobody can work: that is the first thing the banner says, and nothing about rights in use.
+                Assert.Equal("PrintWork \u0111ang D\u1eeaNG tr\u00ean NAS, ch\u01b0a ai d\u00f9ng \u0111\u01b0\u1ee3c. L\u01b0\u1ee3t n\u00e2ng c\u1ea5p l\u00ean 1.1.0 ch\u01b0a xong. "
+                    + "M\u1edf tab D\u1eef li\u1ec7u v\u00e0 b\u1ea5m X\u1eed l\u00fd l\u01b0\u1ee3t tri\u1ec3n khai d\u1edf.", session.PendingRunWarning);
             }
 
             Restart();
@@ -446,6 +450,7 @@ namespace PrintWork.Deployer.Remote.Tests
             using DeployerSession next = Open();
             await ConnectAsync(next);
             Assert.True(next.HasPendingRun && next.CanResolveRun);
+            Assert.Equal(Resources.LocExtension.Format("PendingRunDown", "1.1.0", "NAS"), next.PendingRunWarning);
             _answer = true;
             await next.ResolveRunAsync();
             Assert.False(next.HasPendingRun, next.DataFeedback);
