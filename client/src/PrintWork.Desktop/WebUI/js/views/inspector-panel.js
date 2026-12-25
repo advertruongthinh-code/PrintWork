@@ -723,7 +723,7 @@ export function initInspector(app) {
       acts.appendChild(b);
     };
     const mkIcon = (iconName, labelKey, action, opts) => {
-      const b = el("button", "btn-icon pw-ico-danger pw-ring");
+      const b = el("button", "btn-icon pw-ring" + (opts.danger ? " pw-ico-danger" : ""));
       b.type = "button";
       b.dataset.act = action;
       b.dataset.tip = t(labelKey);
@@ -736,9 +736,10 @@ export function initInspector(app) {
       if (action === "publish" && !readyToPublish()) return;
       const ok = await requestConfirm({ message: t("Office_ConfirmAction", t(labelKey), ord.code), danger: opts.danger, reasonGroup: opts.group, requireReason: Boolean(opts.reason) });
       if (!ok || !detail || detail.order.id !== ord.id) return;
-      // Publishing sends the order to the workshop, so unsaved edits go in first.
-      if (action === "publish" && dirtyKeys().length && !(await save())) return;
+      // The workshop and the copy get what is on screen, so unsaved edits go in first.
+      if ((action === "publish" || action === "duplicate") && dirtyKeys().length && !(await save())) return;
       const now = detail.order;
+      if (action === "duplicate") { app.views.orders.duplicateOne(now); return; }
       const res = action === "delete"
         ? await call("DELETE", API.order(now.id) + "?expected_revision=" + encodeURIComponent(now.revision))
         : await call("POST", API.orderAction(now.id, action), { expected_revision: now.revision, expected_file_version: now.file_version, reason_code: ok.reason_code, reason_text: ok.reason_text });
@@ -757,6 +758,7 @@ export function initInspector(app) {
     if (p.complete) mk("btn-success-ghost sec", "check", "Btn_Complete", "complete", { group: "complete", reason: p.completeReason });
     if (p.reopen) mk("sec", "reopen-16", "Btn_Reopen", "reopen", { group: "reopen", reason: p.reopenReason });
     if (p.cancel) mk("btn-danger-ghost sec", "cancel-16", "Btn_CancelOrder", "cancel", { danger: true, group: "cancel_delete", reason: p.cancelReason });
+    if (isOffice()) mkIcon("copy", "Batch_Duplicate", "duplicate", {});
     if (p.deleteDraft) mkIcon("trash-16", "Office_DeleteDraft", "delete", { danger: true });
     if (p.softDelete) mkIcon("trash-16", "Btn_SoftDelete", "soft-delete", { danger: true, group: "cancel_delete", reason: p.delReason });
     line.appendChild(acts);

@@ -1150,6 +1150,7 @@
   <data name="Office_PublishSkipped" xml:space="preserve"><value>{0} lệnh khác còn thiếu thông tin và sẽ không được gửi.</value></data>
   <data name="Office_ExportFilterError" xml:space="preserve"><value>Bộ lọc đang gõ có lỗi nên chưa áp dụng. Sửa hoặc xóa điều kiện rồi xuất Excel.</value></data>
   <data name="Office_FilterNotApplied" xml:space="preserve"><value>Bộ lọc này chưa áp dụng, bảng vẫn theo điều kiện trước. Xuất Excel và thao tác hàng loạt tạm khóa.</value></data>
+  <data name="Office_DupWaiting" xml:space="preserve"><value>chưa có kết quả nhân bản, xem dòng báo trên bảng.</value></data>
   <data name="Err_file_missing" xml:space="preserve"><value>Không tìm thấy tệp tại đường dẫn đã lưu.</value></data>
   <data name="Err_smb_unreachable" xml:space="preserve"><value>Chưa mở được thư mục mạng. Kiểm tra kết nối tới NAS rồi thử lại.</value></data>
   <data name="Err_export_write_failed" xml:space="preserve"><value>Chưa lưu được tệp Excel. Đóng tệp nếu đang mở hoặc chọn nơi lưu khác.</value></data>

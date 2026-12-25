@@ -766,6 +766,7 @@ export function initOrders(app) {
     reload,
     applyLayout,
     unsaved: editor.unsaved,
+    duplicateOne: batch.duplicateOne,
     duplicatesReplayed: batch.replayed,
     selectedIds: () => selected.slice(),
     table

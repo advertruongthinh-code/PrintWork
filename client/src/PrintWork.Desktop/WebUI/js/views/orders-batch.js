@@ -30,6 +30,23 @@ export function createBatchBar(ctx) {
   const editable = (r) => r.status === "draft" || open(r); // the server refuses edits to done and cancelled orders
   const codeText = (code) => errorText({ status: 400, data: { error_code: code } });
 
+  // One request. Orders of a duplicate batch without a known result are only sent again after an explicit yes.
+  async function post(action, items, body) {
+    const send = (extra) => call("POST", API.batch(action), Object.assign({ items }, body, extra));
+    const res = await send();
+    if (res.data.error_code !== "duplicate_in_progress") return res;
+    const ids = res.data.order_ids || [];
+    return (await requestConfirm({ message: t("Batch_DuplicateRepeatConfirm", ids.length) + " (" + codesOf(ids) + ")", danger: true })) ? send({ allow_repeat: true }) : res;
+  }
+  // From the detail panel: the batch route too, because it cannot create the copy twice. order: {id, code, revision}
+  async function duplicateOne(order) {
+    const res = await post("duplicate", [{ id: order.id, expected_revision: order.revision }]);
+    syncDuplicates();
+    if (!res.ok) { showToast(errorText(res)); return; }
+    const { state, code } = readOutcome([order], res.data).get(order.id);
+    showToast(state === "ok" ? t("Office_ActionDone", t("Batch_Duplicate"), order.code) : order.code + ": " + (state === "failed" ? codeText(code) : t("Office_DupWaiting")));
+  }
+
   async function run(action, label, picked, o) {
     if (busy || !picked.length) return;
     // A menu opened before a reload still holds the old rows: send the revisions now on screen.
@@ -56,12 +73,7 @@ export function createBatchBar(ctx) {
     for (let at = 0; at < items.length && stopText === null; at += step) {
       if (bar.firstChild) bar.firstChild.textContent = t("Office_BatchRunning", at, items.length);
       const part = items.slice(at, at + step);
-      const send = (extra) => call("POST", API.batch(action), Object.assign({ items: part }, reason, o.fields, extra));
-      let res = await send();
-      if (res.data.error_code === "duplicate_in_progress") {
-        const ids = res.data.order_ids || [];
-        if (await requestConfirm({ message: t("Batch_DuplicateRepeatConfirm", ids.length) + " (" + codesOf(ids) + ")", danger: true })) res = await send({ allow_repeat: true });
-      }
+      const res = await post(action, part, Object.assign({}, reason, o.fields));
       if (res.ok) readOutcome(part, res.data).forEach((v, id) => outcome.set(id, v));
       else {
         stopText = errorText(res);
@@ -238,5 +250,5 @@ export function createBatchBar(ctx) {
     });
   }
 
-  return { render, syncDuplicates, replayed };
+  return { render, syncDuplicates, replayed, duplicateOne };
 }

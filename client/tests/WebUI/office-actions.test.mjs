@@ -135,3 +135,24 @@ test("a refused filter says it is not applied and locks export and batch actions
   await app.key("Enter");
   assert.deepEqual(await locked(), [false, false, false]);
 });
+
+test("one order is duplicated from its panel through the batch route, with the repeat question", async () => {
+  await app.open({ rows: 60 });
+  const row = (await rows()).find((r) => r.status === "done");
+  await openOrder(row);
+  const duplicate = async () => {
+    await app.click('#rpFooter [data-act="duplicate"]');
+    assert.ok((await dialog()).includes(row.code));
+    await app.click("#pwConfirmCard .btn-primary");
+  };
+  await duplicate();
+  await app.until(async () => (await rows()).length === 61, "copy");
+  const sent = (await writes()).filter((w) => w.method === "POST");
+  assert.deepEqual(sent.map((w) => [w.path.split("/orders/")[1], w.body.items]), [["batch/duplicate", [{ id: row.id, expected_revision: row.revision }]]]);
+  assert.ok((await app.eval("document.getElementById('rpHeaderTitle').textContent")).includes(row.code)); // the panel stays on the order
+  await app.control({ duplicates: [{ batch_op_id: "op-9", status: "pending", created_at_ms: Date.parse("2026-12-16T09:00:00+07:00"), source_order_ids: [row.id], last_error: null, retry_count: 0 }] });
+  await duplicate();
+  await app.until(() => app.eval("Boolean(document.querySelector('#pwConfirmCard .btn-danger'))"), "repeat question");
+  await app.key("Escape");
+  assert.equal((await rows()).length, 61);
+});
