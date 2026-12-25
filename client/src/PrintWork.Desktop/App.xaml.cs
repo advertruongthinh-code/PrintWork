@@ -270,6 +270,7 @@ namespace PrintWork.Desktop
             _eventListener.FallbackPollRequested += (_, _) => WhenWebOwnsSession(office.OnFallbackPoll);
             _eventListener.ConnectionStateChanged += (_, state) =>
                 office.SetLive(state == LiveConnectionState.Connecting ? null : state != LiveConnectionState.Disconnected);
+            _eventListener.DeploymentMismatch += (_, _) => office.OnDeploymentMismatch();
             _eventListener.ServerHelloReceived += (_, hello) => _webHost?.Broadcast(SseEventListener.ServerHelloType,
                 new { latest_version = hello.LatestVersion, min_supported_version = hello.MinSupportedVersion });
             _apiClient.SessionInvalidated += (_, _) => office.EndSession();

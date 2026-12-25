@@ -20,7 +20,8 @@ export function createStatusNotices(app) {
   // ---------- Link to the NAS ----------
   function nas(d) {
     const off = [["DS923+", d.ds923], ["DS918+", d.ds918]].filter((x) => x[1] === "offline").map((x) => x[0]).join(", ");
-    setNotice("nas", off ? { danger: true, text: t("Office_NasOffline", off) } : null);
+    const text = d.error ? errorText({ status: 409, data: { error_code: d.error } }) : off && t("Office_NasOffline", off);
+    setNotice("nas", text ? { danger: true, text } : null);
   }
 
   // ---------- Stream from the host on this machine ----------

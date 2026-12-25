@@ -108,7 +108,11 @@ test("a lost NAS shows until it is back; an optional update can be put off", asy
   await app.open({ rows: 60 });
   await push("local.nas_status", { ds923: "offline", ds918: "unknown" });
   assert.match(await shows("nas"), /DS923\+/);
-  await push("local.nas_status", { ds923: "online", ds918: "unknown" });
+  const offline = await notice("nas");
+  await push("local.nas_status", { ds923: "offline", ds918: "unknown", error: "deployment_mismatch" });
+  await app.until(async () => { const now = await notice("nas"); return now && now !== offline; }, "wrong server group named");
+  assert.equal((await notice("nas")).includes("DS923+"), false);
+  await push("local.nas_status", { ds923: "online", ds918: "unknown", error: null });
   await gone("nas");
   await push("server.hello", { latest_version: "0.7.9", min_supported_version: "0.7.0" });
   await push("server.hello", { latest_version: "0.9.2", min_supported_version: "0.7.0" });

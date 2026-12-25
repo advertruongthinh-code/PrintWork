@@ -1012,6 +1012,19 @@ namespace PrintWork.Core.Tests
         }
 
         [Fact]
+        public void A_route_to_another_server_group_is_named_until_a_stream_connects()
+        {
+            Assert.True(_bridge.HasSession);
+            _bridge.SetLive(false);
+            _bridge.OnDeploymentMismatch();
+            _bridge.SetLive(null); // the listener keeps trying
+            _bridge.OnStreamOpened(); // a reloaded page hears it too
+            _bridge.SetLive(true);
+            Assert.Equal(new[] { null, "deployment_mismatch", "deployment_mismatch", "deployment_mismatch", null },
+                _pushed.Where(p => p.Name == "local.nas_status").Select(p => p.Data.GetProperty("error").GetString()));
+        }
+
+        [Fact]
         public void Nas_status_stays_unknown_until_the_first_connection_attempt_of_a_session_ends()
         {
             List<string?> Seen()

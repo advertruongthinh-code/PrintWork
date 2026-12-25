@@ -69,6 +69,8 @@ namespace PrintWork.Desktop.Services
         private volatile bool _live;
         /// <summary>unknown until the first connection attempt of the session ends: a page must not open with a red line.</summary>
         private volatile string _ds923 = "unknown";
+        /// <summary>Why the link is down when waiting will not help; null otherwise.</summary>
+        private volatile string? _linkError;
         private long _generation;
         private DateTimeOffset _syncLostAt = DateTimeOffset.MinValue;
         private string _session = string.Empty;
@@ -271,13 +273,21 @@ namespace PrintWork.Desktop.Services
                 }
                 _ds923 = live ? "online" : state is null && !_live ? _ds923 : "offline";
                 _live = live;
+                _linkError = live ? null : _linkError;
             }
+            AnnounceNasStatus();
+        }
+
+        /// <summary>The route leads to another server group: the page says so until a stream connects again.</summary>
+        public void OnDeploymentMismatch()
+        {
+            _linkError = "deployment_mismatch";
             AnnounceNasStatus();
         }
 
         /// <summary>DS923+ follows the event connection; DS918+ stays unknown until the Lat 3a workshop folder observer.</summary>
         public void AnnounceNasStatus() =>
-            Push?.Invoke("local.nas_status", new { ds923 = _ds923, ds918 = "unknown" });
+            Push?.Invoke("local.nas_status", new { ds923 = _ds923, ds918 = "unknown", error = _linkError });
 
         /// <summary>A page (re)connected its stream: state it may have missed goes out again, first of all that its session is over.</summary>
         public void OnStreamOpened()
@@ -1337,6 +1347,7 @@ namespace PrintWork.Desktop.Services
                 }
                 _session = session;
                 _ds923 = _live ? "online" : "unknown";
+                _linkError = null;
                 _layout?.Close();
                 _layout = deployment is Guid id ? _store.CreateUiLayoutScope(id, username, _store.BeginUiLayoutSession(), 0) : null;
                 Interlocked.Increment(ref _catalogEpoch);
