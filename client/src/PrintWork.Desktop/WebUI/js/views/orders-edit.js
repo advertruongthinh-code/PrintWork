@@ -335,7 +335,7 @@ export function createRowEditor(ctx) {
         ctx.focusTable();
         resolve(choice);
       };
-      [["back", "", t("Office_EditMore")], ["mine", "btn-danger", t("Office_KeepMine")], ["server", "btn-primary", t("Office_UseServer")]].forEach(([id, cls, label]) => {
+      [["back", "", t("Office_EditMore")], ["mine", "btn-danger-ghost", t("Office_KeepMine")], ["server", "btn-primary", t("Office_UseServer")]].forEach(([id, cls, label]) => {
         const b = el("button", "btn " + cls, label);
         b.type = "button";
         b.dataset.conflict = id;
