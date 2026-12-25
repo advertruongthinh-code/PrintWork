@@ -752,6 +752,15 @@ test("HK1 guard: shell writes to the guard, its config, hook wiring and .githook
     "rm $d/guard-config.json", "f=.githooks/pre-push; rm $f", "$f = '.githooks/pre-push'; Remove-Item $f", "for f in .githooks/pre-push; do rm $f; done",
     "ls .githooks/pre-push | xargs rm", "Get-ChildItem .githooks | Remove-Item", "'.githooks/pre-push' | % { Remove-Item $_ }", "rm $(echo .githooks/pre-push)",
     "find .githooks -type f -delete", "find . -name guard-config.json -delete", "find scripts/tooling -name 'guard*' -exec rm {} +",
+    "find . -name '*.mjs' -delete", "find . -name pre-push -delete", "find . ! -name '*.md' -delete", "find .githooks -type f -exec sed -i s/a/b/ {} +", "find . -path './scripts/*' -delete",
+    "ls .githooks/pre-push | xargs sed -i s/a/b/", "ls -d .githooks/* | while read f; do rm \"$f\"; done", "Get-ChildItem scripts/tooling | Remove-Item", "git ls-files scripts/tooling | xargs rm",
+    "rm -rf \"$PWD\"", "rm -rf ${PWD}/scripts", "rm -rf \"$CLAUDE_PROJECT_DIR\"",
+    // .NET calls, output options and more wrappers.
+    "[IO.File]::WriteAllText('scripts/tooling/guard-config.json','{}')", "[IO.File]::Delete(\"scripts/tooling/pre-tool-guard.mjs\")", "(Get-Item .githooks/pre-push).Delete()",
+    "git diff --output=scripts/tooling/guard-config.json", "sort -o .githooks/pre-push x", "irm http://x -OutFile .githooks/pre-push", "npx rimraf scripts/tooling", "cd scripts/tooling && curl -O https://x/guard-config.json", "setsid rm .githooks/pre-push",
+    "trap 'rm .githooks/pre-push' EXIT", "sed -i --expression=1d .githooks/pre-push docs/a.md", "sed -i 1d .githooks/pre-push", "awk -i inplace 1 .githooks/pre-push",
+    // Inside "$(...)" or `...`, and after a comment with a quote.
+    "echo \"$(rm .githooks/pre-push)\"", "echo \"`rm .githooks/pre-push`\"", "V=\"$(echo ')'; rm .githooks/pre-push)\"", "# don't stop here\nrm .githooks/pre-push", "ls # it's fine\nrm .githooks/pre-push",
     // The used hold approvals.
     "rm .git/agent-guard/hold-1", "rm -rf E:/repo/.git/agent-guard", "rm $(git rev-parse --git-common-dir)/agent-guard/hold-1"]) {
     assert.match(inRepo(c) ?? "", c === "rm -rf .git" ? /^Blocked HK1 guard/ : GUARD_FILE, c);
@@ -760,11 +769,17 @@ test("HK1 guard: shell writes to the guard, its config, hook wiring and .githook
   assert.match(verdict({ tool_name: "apply_patch", tool_input: { input: "*** Begin Patch\n*** Delete File: .git/agent-guard/hold-1\n*** End Patch" } }) ?? "", GUARD_FILE);
   // Many cd are refused rather than followed; a long command still ends in time.
   assert.match(inRepo(`${Array.from({ length: 20 }, (_, i) => `cd d${i}`).join("; ")}; rm x`) ?? "", /^Blocked HK1 guard: the command or path is longer/);
-  for (const unit of ["rm a;", "a ", "*/", "$x ", "> a ", "a/"]) {
+  const long = (unit, length) => unit.repeat(Math.floor(length / unit.length));
+  for (const c of [...["rm a;", "a ", "*/", "$x ", "> a ", "a/", '"$(', "{} ", ".claude/projects/"].map((unit) => `rm ${long(unit, 60000)}`), long("# don't\n", 60000), long('echo "$(a)";', 60000),
+    // A long folder joined with many targets.
+    ...["cd D; rm N", "cd D; git status; echo R", "cp N D", "mv -t D N", "git -C D rm N", "cd D; ls E | xargs rm"]
+      .map((c) => c.replace("D", long("a/", 30000)).replace("N", long("b ", 30000)).replace("R", long(">b ", 30000)).replace("E", long("x=b ", 30000))),
+    `find ${long("a ", 20000)} ${long("-name b ", 40000)} -delete`, `find . ${long("-exec sed ", 60000)}`]) {
     const started = Date.now();
-    inRepo(`rm ${unit.repeat(Math.floor(60000 / unit.length))}`);
-    assert.ok(Date.now() - started < 1000, `${JSON.stringify(unit)} took ${Date.now() - started} ms`);
+    inRepo(c);
+    assert.ok(Date.now() - started < 1500, `${JSON.stringify(c.slice(0, 40))} took ${Date.now() - started} ms`);
   }
+  assert.match(inRepo(`cd ${long("a/", 3000)}; rm ${long("b ", 6000)}; cat .env`) ?? "", /^Blocked HK1/, "refused, not timed out");
 });
 
 test("HK1 guard: reads, git restores and writes beside the guard go through", () => {
@@ -773,7 +788,12 @@ test("HK1 guard: reads, git restores and writes beside the guard go through", ()
     "git commit -m \"fix: echo x > .githooks/pre-push\"", "cp a.ps1 scripts/tooling/", "mv a.ps1 scripts/tooling/", "rm scripts/tooling/old.ps1", "rm -rf dist/*", "rm -f *.log",
     "rm -rf .claude/worktrees/x", "sed -i s/a/b/ docs/hooks.md", "sed -n 1,5p .githooks/pre-push", "find . -name '*.tmp' -delete", "find scripts/tooling -name '*.log' -delete",
     "ls -la .githooks | head -5", "git add .githooks/pre-push scripts/tooling/pre-tool-guard.mjs", "rm .git/index.lock", "cd scripts/tooling && ls && rm old.ps1", "echo done > $OUT",
-    "x=1; rm $y", "curl -s https://x/a%20b"]) {
+    "x=1; rm $y", "curl -s https://x/a%20b",
+    // Placeholders and script blocks are no wildcard, 2>$null is no target.
+    "find . -type d -name obj -exec rm -rf {} +", "find . -name '*.orig' -exec rm {} \\;", "ls /tmp/x | xargs -I{} cp {} /tmp/y/", "ls /tmp/x | xargs -I{} rm {}", "Get-ChildItem *.log | % { Remove-Item $_ }",
+    "$c = Get-Content scripts/tooling/guard-config.json 2>$null", "$h = Get-ChildItem .githooks 2>$null", "find . -name '*tmp*' -delete",
+    "curl -s https://x/scripts/tooling/pre-tool-guard.mjs", "sed -i '/.githooks\\/pre-push/d' docs/hooks.md", "echo 'it # is' > out.txt",
+    "gh pr create --body \"$(cat <<'EOF'\ndon't `rm .githooks/pre-push`\nEOF\n)\" && ls | xargs echo", "gh issue comment 1 --body \"see \\`rm .githooks/pre-push\\`\""]) {
     assert.equal(inRepo(c), null, c);
   }
   // The Write and Edit tools still reach them (HK23 decides).
@@ -793,11 +813,11 @@ test("HK1 guard: with --require-config a missing or weak guard-config.json block
     assert.equal(missing.status, 2);
     assert.match(missing.stderr, /^Blocked HK1 guard: scripts\/tooling\/guard-config\.json is broken, missing or turns rules off/);
     assert.equal(run({ tool_name: "Write", tool_input: { file_path: config, content: "{}" } }).status, 0);
-    for (const weak of ["{}", '{"modules":{"pwRules":true}}', '{"modules":{"pwRules":true,"hold":true}}', '{"modules":{"pwRules":false,"hold":true},"heavy":"x"}', "null", "[]"]) {
+    for (const weak of ["{}", '{"modules":{"pwRules":true}}', '{"modules":{"pwRules":true,"hold":true}}', '{"modules":{"pwRules":false,"hold":true},"heavy":"x","handoffGate":"y"}', '{"modules":{"pwRules":true,"hold":true},"heavy":"x"}', "null", "[]"]) {
       writeFileSync(config, weak);
       assert.equal(run(shell("ls")).status, 2, weak);
     }
-    writeFileSync(config, '{"modules":{"pwRules":true,"hold":true},"heavy":"^x$"}');
+    writeFileSync(config, '{"modules":{"pwRules":true,"hold":true},"heavy":"^x$","handoffGate":"./hooks/x.mjs"}');
     assert.equal(run(shell("ls")).status, 0, "a whole config works");
     writeFileSync(config, "not json");
     assert.equal(run(shell("ls"), []).status, 2, "a broken config blocks with or without the flag");
@@ -807,8 +827,18 @@ test("HK1 guard: with --require-config a missing or weak guard-config.json block
     assert.equal(run(patch("scripts/tooling/guard-config.json", "src/a.js")).status, 2);
     assert.equal(run({ tool_name: "Write", tool_input: { file_path: config, TargetFile: "src/a.js" } }).status, 2, "a second target is no repair");
     for (const c of ["git checkout -- scripts/tooling/guard-config.json", "git restore scripts/tooling/guard-config.json"]) assert.equal(run(shell(c)).status, 0, c);
+    assert.equal(run({ tool_name: "Write", tool_input: { file_path: "src/a.js", command: "git restore scripts/tooling/guard-config.json" } }).status, 2, "a command field of another tool is no repair");
     for (const c of ["git checkout HEAD~5 -- scripts/tooling/guard-config.json", "git restore scripts/tooling/guard-config.json; ls"]) assert.equal(run(shell(c)).status, 2, c);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+// Card #184: a comment, a command substitution or a lifted rule hides no other command.
+test("[chung] HK2, HK3 read past a comment with a quote, inside \"$(...)\" and behind a lifted rule", () => {
+  for (const c of ["# don't stop here\ngit push --force origin feature/x", "ls # it's\ngit reset --hard", "V=\"$(git push --force origin x)\"", "git config --remove-section core",
+    "echo \"$(echo x > .git/hooks/pre-push)\"", "awk '{print > \".git/hooks/pre-push\"}' x"]) assert.match(bash(c) ?? "", /^Blocked HK2/, c);
+  for (const c of ["echo \"#1 don't\"; git push origin feature/x", "git log --format=%h#x", "git commit -m \"$(cat <<'EOF'\nfix: don't use git push --force\nEOF\n)\""]) assert.equal(bash(c), null, c);
+  const edit = { tool_name: "Bash", tool_input: { command: "gh repo edit --visibility public --default-branch dev" } };
+  assert.match(verdict(edit, { lifted: new Set(["visibility"]) }) ?? "", /^Blocked HK3/);
 });

@@ -64,16 +64,26 @@ const isTypedCommand = (record) => record?.type === 'user' && !record.isMeta && 
   && (!record.turnOrigin || record.turnOrigin === 'human') && /^\s*<command-name>/.test(textOf(record));
 // Inside the owner's own record these are not his words: harness reminders, text he pasted, and what the app adds about an
 // artifact or a page he has open (others may have written it).
-const WRAP = /<(\/?)(?:system-reminder|pasted_content|artifact-view-context|browser_instruction|ide_\w+)\b/g;
-// One pass: only text outside every wrapper is his; an unclosed wrapper drops the rest.
+const WRAP = /<(\/?)(system-reminder|pasted_content|artifact-view-context|browser_instruction|ide_\w+)\b([^>]{0,200})>?/g;
+// One pass: only text outside every wrapper is his. A wrapper ends at a closing tag with its own name and id, so a tag inside
+// a paste ends nothing; a closing tag too many means a paste closed early, and all text before it is dropped. An unclosed
+// wrapper drops the rest.
 const typedOnly = (text) => {
+  let open = '';
   let depth = 0;
   let from = 0;
   let out = '';
   for (const m of text.matchAll(WRAP)) {
+    const tag = `${m[2]} ${/\bid="([^"]*)"/.exec(m[3])?.[1] ?? ''}`;
     if (!m[1]) {
-      if (!depth++) out += text.slice(from, m.index);
-    } else if (depth && !--depth) from = text.indexOf('>', m.index) + 1 || text.length;
+      if (!depth) {
+        out += text.slice(from, m.index);
+        open = tag;
+      }
+      if (tag === open) depth++;
+    } else if (!depth) out = '';
+    else if (tag !== open || --depth) continue;
+    if (m[1]) from = m.index + m[0].length;
   }
   return depth ? out : out + text.slice(from);
 };
