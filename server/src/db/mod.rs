@@ -1319,9 +1319,9 @@ mod tests {
         let Ok(raw) = Connection::open(&db_path) else {
             panic!("raw open failed");
         };
-        // A foreign table under the same name makes the index creation fail after the orders columns were added.
+        // A clashing column makes the third ALTER fail after the first two went through.
         assert!(
-            raw.execute_batch("CREATE TABLE order_deliveries (x INTEGER);")
+            raw.execute_batch("ALTER TABLE orders ADD COLUMN last_dispatch_reason TEXT;")
                 .is_ok()
         );
         assert!(Db::open(&db_path).is_err());
@@ -1329,7 +1329,10 @@ mod tests {
         assert_eq!(version.ok(), Some(8));
         assert!(raw.prepare("SELECT delivery_seq FROM orders").is_err());
 
-        assert!(raw.execute_batch("DROP TABLE order_deliveries;").is_ok());
+        assert!(
+            raw.execute_batch("ALTER TABLE orders DROP COLUMN last_dispatch_reason;")
+                .is_ok()
+        );
         assert!(Db::open(&db_path).is_ok());
         let version = raw.query_row("PRAGMA user_version;", [], |r| r.get::<_, i64>(0));
         assert_eq!(version.ok(), Some(9));

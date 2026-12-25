@@ -11,6 +11,9 @@ use super::Db;
 use super::orders::{OrderRecord, load_order_row_including_deleted};
 use super::sessions::require_active_session_tx;
 
+/// Device names are self-declared, so one account could otherwise add rows without end.
+const MAX_WAVE_DEVICES: i64 = 8;
+
 const DELIVERY_COLUMNS: &str =
     "id, delivery_id, order_id, delivery_seq, file_version, performer_username, device_id,
     sent_at, received_at, seen_at, seen_queued_offline, superseded_at, last_network_zone";
@@ -83,7 +86,8 @@ pub fn is_unknown_device(device_id: &str) -> bool {
 }
 
 /// Opens the next delivery wave of a published order (no-op on drafts): raises `delivery_seq`, closes the
-/// previous wave and creates one row per PC on which the performer still has a live session.
+/// previous wave and creates one row per PC on which the performer still has a live session, newest first
+/// up to `MAX_WAVE_DEVICES`.
 /// Call it after the caller's own `UPDATE orders`, so the wave carries the new performer and file version.
 pub(super) fn start_delivery_wave_tx(
     tx: &Transaction<'_>,
@@ -108,11 +112,12 @@ pub(super) fn start_delivery_wave_tx(
     }
     let devices = tx
         .prepare(
-            "SELECT DISTINCT device_id FROM sessions
+            "SELECT device_id FROM sessions
              WHERE username = ?1 AND role_code = 'operator' AND revoked_at IS NULL AND expires_at > ?2
-               AND lower(device_id) NOT IN ('unknown', 'pc-unknown')",
+               AND lower(device_id) NOT IN ('unknown', 'pc-unknown')
+             GROUP BY device_id ORDER BY MAX(created_at) DESC, device_id LIMIT ?3",
         )?
-        .query_map(params![performer, now], |row| row.get(0))?
+        .query_map(params![performer, now, MAX_WAVE_DEVICES], |row| row.get(0))?
         .collect::<Result<Vec<String>, _>>()?;
     for device_id in devices {
         insert_delivery_tx(tx, order_id, delivery_seq, file_version, &device_id, now)?;
@@ -161,7 +166,7 @@ fn insert_delivery_tx(
     Ok(())
 }
 
-/// Pending published orders of `username` whose current wave has no row for `device_id`.
+/// Pending published orders of `username` whose current wave has no row for `device_id` and is not full.
 fn missing_deliveries(
     conn: &Connection,
     username: &str,
@@ -175,9 +180,13 @@ fn missing_deliveries(
                AND NOT EXISTS (
                    SELECT 1 FROM order_deliveries d
                    WHERE d.order_id = o.id AND d.delivery_seq = o.delivery_seq AND d.device_id = ?2
-               )",
+               )
+               AND (
+                   SELECT COUNT(*) FROM order_deliveries d
+                   WHERE d.order_id = o.id AND d.delivery_seq = o.delivery_seq
+               ) < ?3",
         )?
-        .query_map(params![username, device_id], |row| {
+        .query_map(params![username, device_id, MAX_WAVE_DEVICES], |row| {
             Ok((row.get(0)?, row.get(1)?, row.get(2)?))
         })?
         .collect::<Result<Vec<_>, _>>()?;

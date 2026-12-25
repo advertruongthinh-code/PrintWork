@@ -8429,6 +8429,71 @@ async fn adr211_late_pc_catches_up_and_reads_never_fail_on_it() {
 }
 
 #[tokio::test]
+async fn adr211_opening_a_detail_first_catches_up_too() {
+    let h = TestHarness::new(0);
+    let (p1, _, m1, _) = h.seed_catalogs();
+    let boss = Pc::login(&h, "boss", "PC-OFFICE").await;
+    let id = boss.publish("in01", 1, p1, m1).await[0];
+    let pc = Pc::login(&h, "in01", "PC-01").await;
+    assert_eq!(pc.detail(id).await["my_delivery"]["state"], "sent");
+}
+
+#[tokio::test]
+async fn adr211_a_wave_holds_at_most_eight_pcs() {
+    let h = TestHarness::new(0);
+    let (p1, _, m1, _) = h.seed_catalogs();
+    let boss = Pc::login(&h, "boss", "PC-OFFICE").await;
+    // Device names are self-declared, so one account can invent any number of them.
+    for device in [
+        "PC-01", "PC-02", "PC-03", "PC-04", "PC-05", "PC-06", "PC-07", "PC-08", "PC-09", "PC-10",
+        "PC-01",
+    ] {
+        Pc::login(&h, "in01", device).await;
+    }
+    // Logins can share a millisecond; the ids give the order without a tie.
+    must(
+        raw_db(&h).execute_batch("UPDATE sessions SET created_at = id"),
+        "order sessions",
+    );
+    let id = boss.publish("in01", 1, p1, m1).await[0];
+    let office = boss.detail(id).await;
+    assert_eq!(office["delivery_summary"]["target_device_count"], 8);
+    // The newest sessions win, and PC-01 signed in again last.
+    let devices: Vec<&str> = must_some(office["deliveries"].as_array(), "deliveries")
+        .iter()
+        .filter_map(|d| d["device_id"].as_str())
+        .collect();
+    assert_eq!(
+        devices,
+        [
+            "PC-01", "PC-04", "PC-05", "PC-06", "PC-07", "PC-08", "PC-09", "PC-10"
+        ]
+    );
+
+    // Catch-up does not grow a full wave; the extra PC works like one without a device name.
+    let extra = Pc::login(&h, "in01", "PC-11").await;
+    let listed = extra.list_item("/api/orders", id).await;
+    assert!(listed["my_delivery"].is_null());
+    assert!(extra.detail(id).await["my_delivery"].is_null());
+    assert_eq!(count_rows(&h, "SELECT COUNT(*) FROM order_deliveries"), 8);
+    let body = Some(json!({ "expected_file_version": 1 }));
+    let seen = extra
+        .ok("POST", &format!("/api/orders/{id}/seen"), body)
+        .await;
+    assert_eq!(seen["newly_marked"], true);
+
+    // Below the limit, catch-up still fills the wave up to it and no further.
+    let empty = boss.publish("in02", 1, p1, m1).await[0];
+    for device in [
+        "PC-21", "PC-22", "PC-23", "PC-24", "PC-25", "PC-26", "PC-27", "PC-28", "PC-29",
+    ] {
+        let pc = Pc::login(&h, "in02", device).await;
+        let mine = pc.detail(empty).await["my_delivery"].clone();
+        assert_eq!(mine.is_null(), device == "PC-29", "{device}");
+    }
+}
+
+#[tokio::test]
 async fn adr211_session_revoked_between_auth_and_write_changes_nothing() {
     for route in ["ack", "list"] {
         let hooks = TestHooks::new();

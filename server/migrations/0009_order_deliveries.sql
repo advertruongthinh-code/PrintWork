@@ -34,10 +34,6 @@ CREATE TABLE IF NOT EXISTS order_deliveries (
     UNIQUE (order_id, delivery_seq, device_id)
 );
 
-CREATE INDEX IF NOT EXISTS idx_order_deliveries_order_wave ON order_deliveries (order_id, delivery_seq);
-CREATE INDEX IF NOT EXISTS idx_order_deliveries_device_active
-    ON order_deliveries (performer_username, device_id) WHERE superseded_at IS NULL;
-
 PRAGMA user_version = 9;
 
 COMMIT;
