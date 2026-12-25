@@ -239,5 +239,34 @@ namespace PrintWork.Core.Tests
             Assert.Contains(chips, c => c.Label.IndexOf(loc.Get(LocalizationKeys.FilterOpToday), StringComparison.Ordinal) >= 0);
             Assert.Contains(chips, c => c.Label.IndexOf(loc.Get(LocalizationKeys.FilterOpIsBlank), StringComparison.Ordinal) >= 0);
         }
+
+        [Fact]
+        public void VietnameseNormalizer_MatchesSharedWebUiFixtureVectors()
+        {
+            string? dir = AppContext.BaseDirectory;
+            string? fixturePath = null;
+            while (!string.IsNullOrEmpty(dir))
+            {
+                string candidate = System.IO.Path.Combine(dir, "client", "tests", "fixtures", "gh-filter-orders-fixture.json");
+                if (System.IO.File.Exists(candidate))
+                {
+                    fixturePath = candidate;
+                    break;
+                }
+                dir = System.IO.Path.GetDirectoryName(dir);
+            }
+
+            Assert.NotNull(fixturePath);
+            using System.Text.Json.JsonDocument doc = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllText(fixturePath!));
+            System.Text.Json.JsonElement vectors = doc.RootElement.GetProperty("normalization_vectors");
+            Assert.True(vectors.GetArrayLength() > 0);
+            foreach (System.Text.Json.JsonElement vec in vectors.EnumerateArray())
+            {
+                System.Text.Json.JsonElement inputEl = vec.GetProperty("input");
+                string? input = inputEl.ValueKind == System.Text.Json.JsonValueKind.Null ? null : inputEl.GetString();
+                string expected = vec.GetProperty("expected").GetString() ?? string.Empty;
+                Assert.Equal(expected, VietnameseTextNormalizer.Normalize(input));
+            }
+        }
     }
 }
