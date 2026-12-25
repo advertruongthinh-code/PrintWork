@@ -886,8 +886,8 @@ namespace PrintWork.Deployer.Core.Tests
             DeployResult r = await s.Run(Req());
             Assert.Equal(DeployOutcome.RollbackFailed, r.Outcome);
 
-            // The old server never starts on a configuration that is only half put back.
-            Assert.DoesNotContain("ResumePreviousAsync", s.Ops.Calls);
+            // The workshop goes on with the old server, whose container does not read the files again; the run stays open for the owner.
+            Assert.Contains("ResumePreviousAsync", s.Ops.Calls);
             Assert.Contains(r.Warnings, w => w.IndexOf("restore config", StringComparison.Ordinal) >= 0);
             Assert.False(s.LockFileExists);
         }

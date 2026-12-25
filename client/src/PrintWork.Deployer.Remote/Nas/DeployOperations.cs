@@ -50,6 +50,7 @@ namespace PrintWork.Deployer.Remote.Nas
         private bool _roleMappingWrittenThisRun;
         private bool _startRequested;
         private bool _stoppedServerInP3;
+        private bool _stopProven;
         private string? _previousVersion;
         private string? _revisionAtStop;
         private DeploymentJournalRecord? _journalRecord;
@@ -218,6 +219,8 @@ namespace PrintWork.Deployer.Remote.Nas
                 {
                     throw new DeployerException(DeployerErrorCode.StepFailed, "could not stop the server container before P3 backup", DeployPhase.P3);
                 }
+
+                _stopProven = true;
 
                 // Read again: until the stop a manager could still save another mapping.
                 _revisionAtStop = await _recovery.ReadRoleMappingRevisionAsync(ct).ConfigureAwait(false);
@@ -601,7 +604,8 @@ namespace PrintWork.Deployer.Remote.Nas
 
             if (_stoppedServerInP3)
             {
-                await _recovery.StartPreviousAsync(_previousVersion!, _revisionAtStop, ct).ConfigureAwait(false);
+                await _recovery.StartPreviousAsync(_previousVersion!, LastSnapshot?.DeploymentId ?? request.DeploymentId, LastSnapshot?.SourceSchemaVersion,
+                    _revisionAtStop, _stopProven, ct).ConfigureAwait(false);
             }
         }
 

@@ -730,6 +730,7 @@ namespace PrintWork.Deployer.Remote.Tests
             Assert.Equal((DeployOutcome.RollbackFailed, DeployPhase.P5), (r.Outcome, r.LastPhase));
             Assert.NotEqual(old, w.Nas.Text(StatefulNas.Compose));
             Assert.DoesNotContain(w.Nas.Commands, c => c.Args.FirstOrDefault() == "restart");
+            Assert.Equal(change == "writer", w.Nas.Running);
             Assert.NotNull(w.Unfinished());
         }
 
@@ -987,7 +988,60 @@ namespace PrintWork.Deployer.Remote.Tests
             DeployResult r = await w.DeployAsync();
             Assert.Equal(DeployOutcome.RollbackFailed, r.Outcome);
             Assert.DoesNotContain(new[] { StatefulNas.Env, StatefulNas.Compose }, p => w.Nas.Text(p) == "tampered");
+
+            // The workshop goes on with the old server: its container keeps the configuration it was made with. The run stays open.
+            Assert.True(w.Nas.Running && w.Nas.Container == "1.0.0");
+            Assert.NotNull(w.Unfinished());
+
+            w.Restart();
+            RunInspection seen = await w.InspectAsync();
+            Assert.Equal((RunResolution.ResumePrevious, true), (seen.Way, seen.ConfigurationLost));
+            int commands = w.Nas.Commands.Count;
+            await w.ResolveAsync(seen);
+            Assert.DoesNotContain(w.Nas.Commands.Skip(commands), c => c.Args.FirstOrDefault() is "stop" or "restart" or "compose");
+            Assert.StartsWith("previous-version-resumed;configuration-not-restored;", w.Nas.Journals().Single().Resolution, StringComparison.Ordinal);
+            Assert.True((await w.DeployAsync()).Succeeded);
+        }
+
+        [Fact]
+        public async Task An_old_server_whose_database_cannot_be_read_from_outside_is_started_because_it_checks_that_itself()
+        {
+            World w = NewWorld();
+            bool failed = false;
+            w.Nas.Intercept = (index, after) =>
+            {
+                if (failed && !after && w.Nas.Commands[index].Args.Any(a => a.Contains("deployment_identity")))
+                {
+                    w.Nas.FailAt = index;
+                }
+
+                if (!after && w.Nas.Commands[index].Args.FirstOrDefault() == "load")
+                {
+                    failed = true;
+                    throw new DeployerException(DeployerErrorCode.StepFailed, "load failed");
+                }
+            };
+            Assert.Equal(DeployOutcome.Failed, (await w.DeployAsync()).Outcome);
+            Assert.True(w.Nas.Running && w.Nas.Container == "1.0.0");
+        }
+
+        [Theory]
+        [InlineData("22222222-2222-4222-8222-222222222222", 7)]
+        [InlineData(StatefulNas.DeploymentId, 8)]
+        public async Task An_old_server_is_never_started_on_a_database_that_was_replaced_while_it_was_down(string id, int schema)
+        {
+            World w = NewWorld();
+            w.Nas.Intercept = (index, after) =>
+            {
+                if (!after && w.Nas.Commands[index].Args.FirstOrDefault() == "load")
+                {
+                    w.Nas.Db = (id, schema, 0, "order-1");
+                    throw new DeployerException(DeployerErrorCode.StepFailed, "load failed");
+                }
+            };
+            Assert.Equal(DeployOutcome.RollbackFailed, (await w.DeployAsync()).Outcome);
             Assert.False(w.Nas.Running);
+            Assert.DoesNotContain(w.Nas.Commands, c => c.Args.FirstOrDefault() == "restart");
             Assert.NotNull(w.Unfinished());
         }
 

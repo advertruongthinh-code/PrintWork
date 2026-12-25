@@ -244,11 +244,30 @@ namespace PrintWork.Deployer.Remote.Nas
             return text is null ? null : SnapshotService.ComputeRevision(text);
         }
 
-        /// <summary>Starts the container that P3 stopped, on the mapping it had then, and returns only once it is healthy.</summary>
-        internal async Task StartPreviousAsync(string version, string? revision, CancellationToken ct)
+        /// <summary>
+        /// Starts the container that P3 stopped and returns only once it is healthy. It stays stopped when the database or the rights are not
+        /// the ones it was stopped with (null values are not known and not compared).
+        /// </summary>
+        internal async Task StartPreviousAsync(string version, string? deploymentId, int? schema, string? revision, bool stopProven, CancellationToken ct)
         {
+            try
+            {
+                await CheckUnchangedAsync(DeployOperations.ServerImage(version), deploymentId, schema, null, mustBeStopped: false, DeployPhase.None, ct).ConfigureAwait(false);
+            }
+            catch (DeployerException ex) when (ex.Code == DeployerErrorCode.BackupInvalid)
+            {
+                // It could not be read, which proves no change. The server itself refuses a foreign or newer database.
+            }
+
             await CheckUnchangedAsync(null, null, null, revision, mustBeStopped: false, DeployPhase.None, ct).ConfigureAwait(false);
-            await RunAsync(_docker.RestartContainer(), "the previous server container did not start", ct).ConfigureAwait(false);
+
+            // Running after a proven stop means that somebody started it. After a lost answer to the stop it may still be going down, and
+            // restart waits for that.
+            if (!stopProven || !await _backup.IsServerRunningAsync(ct).ConfigureAwait(false))
+            {
+                await RunAsync(_docker.RestartContainer(), "the previous server container did not start", ct).ConfigureAwait(false);
+            }
+
             await RequireHealthyAsync(version, ct).ConfigureAwait(false);
         }
 
@@ -353,7 +372,7 @@ namespace PrintWork.Deployer.Remote.Nas
             else if (start)
             {
                 await keepAlive(ct).ConfigureAwait(false);
-                await StartPreviousAsync(version, seen.RoleMappingRevision, ct).ConfigureAwait(false);
+                await StartPreviousAsync(version, run.DeploymentId, run.SourceSchemaVersion, seen.RoleMappingRevision, stopProven: true, ct).ConfigureAwait(false);
             }
         }
 

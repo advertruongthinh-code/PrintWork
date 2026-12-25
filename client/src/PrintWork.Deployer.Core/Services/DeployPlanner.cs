@@ -509,14 +509,11 @@ namespace PrintWork.Deployer.Core.Services
                     if (r.Mode == DeployMode.Upgrade && s.ConfigWriteStarted && s.Snapshot is not null)
                     {
                         DeploySnapshot snap = s.Snapshot;
-                        if (!await TryAsync(s, "restore config", () => _ops.RestoreConfigAsync(r, snap, rt)).ConfigureAwait(false))
-                        {
-                            // The old server must not start on a configuration that is only half put back.
-                            return DeployOutcome.RollbackFailed;
-                        }
+                        ok &= await TryAsync(s, "restore config", () => _ops.RestoreConfigAsync(r, snap, rt)).ConfigureAwait(false);
                     }
 
-                    // P3 stopped the server, so every failure before P6 has to bring it back, with or without a config to restore.
+                    // P3 stopped the server, so every failure before P6 has to bring it back, also when the config could not be put back: its
+                    // container keeps the configuration it was made with, and the run stays open for the owner.
                     await s.Lock!.RenewAsync(rt).ConfigureAwait(false);
                     ok &= await TryAsync(s, "start the previous server", () => _ops.ResumePreviousAsync(r, rt)).ConfigureAwait(false);
                     return ok ? DeployOutcome.Failed : DeployOutcome.RollbackFailed;

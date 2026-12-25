@@ -62,7 +62,8 @@ namespace PrintWork.Deployer.Core.Services.Abstractions
         // Recovery P5 (Upgrade): check that nothing changed since P3 and no writer runs, then put .env and compose back from the snapshot.
         Task RestoreConfigAsync(DeployRequest request, DeploySnapshot snapshot, CancellationToken ct);
 
-        // Recovery P3 to P5, after any config restore: start the server this run stopped and return only once it is healthy again.
+        // Recovery P3 to P5, also after a failed config restore: start the server this run stopped, unless its database or rights changed since,
+        // and return only once it is healthy again.
         // Does nothing when this run stopped nothing; throws when the start of the new version was already requested.
         Task ResumePreviousAsync(DeployRequest request, CancellationToken ct);
 
