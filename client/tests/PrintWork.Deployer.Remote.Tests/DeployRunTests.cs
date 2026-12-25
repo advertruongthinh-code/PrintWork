@@ -418,7 +418,7 @@ namespace PrintWork.Deployer.Remote.Tests
         }
 
         [Fact]
-        public async Task A_role_mapping_changed_while_the_server_was_down_is_started_only_after_the_owner_accepted_it()
+        public async Task Rights_edited_while_the_server_was_down_do_not_keep_it_down_and_stay_open_for_the_owner()
         {
             World w = NewWorld();
             w.Nas.Intercept = (index, after) =>
@@ -430,10 +430,16 @@ namespace PrintWork.Deployer.Remote.Tests
                 }
             };
             DeployResult r = await w.DeployAsync();
+
+            // Owner, 2026-12-25: the workshop works on with the rights of now, and somebody looks at them after the shift.
+            Assert.True(w.Nas.Running && w.Nas.Container == "1.0.0");
+            Assert.Equal(RightsOf(w.Nas), w.Nas.LoadedMapping);
             Assert.Equal(DeployOutcome.RollbackFailed, r.Outcome);
-            Assert.False(w.Nas.Running);
+            Assert.Contains("rights differ for Production Dept.: operator before, manager now", r.Warnings);
+            Assert.Contains(r.Warnings, x => x.Contains("still running with the current rights") && x.Contains("after the shift"));
 
             w.Restart();
+            Assert.Equal(DeployerErrorCode.UnfinishedRun, (await w.DeployAsync()).Code);
             RunInspection seen = await w.InspectAsync();
             Assert.Equal(RunResolution.ResumePrevious, seen.Way);
             Assert.Equal(("Production Dept.", PrintWorkRole.Operator, PrintWorkRole.Manager), (seen.Rights!.Single().Name, seen.Rights!.Single().Before, seen.Rights!.Single().Now));
@@ -442,14 +448,70 @@ namespace PrintWork.Deployer.Remote.Tests
             string accepted = RightsOf(w.Nas);
             w.Nas.Put(StatefulNas.Mapping, StatefulNas.DefaultMapping.Replace("\"coordinator\"", "\"manager\""), "0640");
             Assert.Equal(DeployerErrorCode.RightsChanged, (await Assert.ThrowsAsync<DeployerException>(() => w.ResolveAsync(seen))).Code);
-            Assert.False(w.Nas.Running);
             Assert.NotNull(w.Unfinished());
 
+            // Closing it interrupts nobody: the old configuration is in place already.
             w.Nas.Put(StatefulNas.Mapping, accepted, "0640");
+            int commands = w.Nas.Commands.Count;
             await w.ResolveAsync(seen);
+            Assert.DoesNotContain(w.Nas.Commands.Skip(commands), c => c.Args.FirstOrDefault() is "stop" or "restart" or "compose");
             Assert.True(w.Nas.Running && w.Nas.Container == "1.0.0");
             Assert.Equal(accepted, w.Nas.LoadedMapping);
             Assert.Equal("previous-version-resumed;rights=" + SnapshotService.ComputeRevision(accepted) + ";rights-differences=1", w.Nas.Journals().Single().Resolution);
+        }
+
+        [Fact]
+        public async Task Rights_edited_before_p5_failed_do_not_keep_the_old_configuration_away_either()
+        {
+            World w = NewWorld();
+            string before = w.Nas.Text(StatefulNas.Env) + w.Nas.Text(StatefulNas.Compose) + w.Nas.Text(StatefulNas.Production);
+            string edited = StatefulNas.DefaultMapping.Replace("\"operator\"", "\"coordinator\"");
+            w.Nas.Intercept = (index, after) =>
+            {
+                if (!after && w.Nas.Commands[index].Args.Contains("config"))
+                {
+                    w.Nas.Put(StatefulNas.Mapping, edited, "0640");
+                    throw new DeployerException(DeployerErrorCode.ConfigInvalid, "compose says no");
+                }
+            };
+            Assert.Equal(DeployOutcome.RollbackFailed, (await w.DeployAsync()).Outcome);
+            Assert.True(w.Nas.Running && w.Nas.Container == "1.0.0");
+            Assert.Equal(edited, w.Nas.LoadedMapping);
+            Assert.Equal(before, w.Nas.Text(StatefulNas.Env) + w.Nas.Text(StatefulNas.Compose) + w.Nas.Text(StatefulNas.Production));
+            Assert.NotNull(w.Unfinished());
+        }
+
+        [Theory]
+        [InlineData("{ broken")]
+        [InlineData(null)]
+        public async Task An_old_server_is_never_started_on_a_role_mapping_that_lets_nobody_in(string? file)
+        {
+            World w = NewWorld();
+            w.Nas.Intercept = (index, after) =>
+            {
+                if (!after && w.Nas.Commands[index].Args.FirstOrDefault() == "load")
+                {
+                    w.Nas.Nodes.Remove(StatefulNas.Mapping);
+                    if (file is not null)
+                    {
+                        w.Nas.Put(StatefulNas.Mapping, file, "0640");
+                    }
+
+                    throw new DeployerException(DeployerErrorCode.StepFailed, "load failed");
+                }
+            };
+            Assert.Equal(DeployOutcome.RollbackFailed, (await w.DeployAsync()).Outcome);
+            Assert.False(w.Nas.Running);
+            w.Restart();
+            RunInspection seen = await w.InspectAsync();
+            Assert.Equal((RunResolution.ResumePrevious, true), (seen.Way, seen.RightsFileInvalid));
+            Assert.Equal(DeployerErrorCode.RightsFileInvalid, (await Assert.ThrowsAsync<DeployerException>(() => w.ResolveAsync(seen))).Code);
+            Assert.False(w.Nas.Running);
+
+            w.Nas.Put(StatefulNas.Mapping, StatefulNas.DefaultMapping, "0640");
+            await w.ResolveAsync(await w.InspectAsync());
+            Assert.True(w.Nas.Running);
+            Assert.Null(w.Unfinished());
         }
 
         [Theory]
@@ -978,7 +1040,6 @@ namespace PrintWork.Deployer.Remote.Tests
         [InlineData("writer")]
         [InlineData("identity")]
         [InlineData("schema")]
-        [InlineData("rights")]
         public async Task The_old_configuration_is_not_put_back_when_the_nas_is_no_longer_as_p3_left_it(string change)
         {
             World w = NewWorld();
@@ -989,7 +1050,6 @@ namespace PrintWork.Deployer.Remote.Tests
                 {
                     w.Nas.Running = change == "writer";
                     w.Nas.Db = (change == "identity" ? "22222222-2222-4222-8222-222222222222" : StatefulNas.DeploymentId, change == "schema" ? 8 : 7, 0, "order-1");
-                    w.Nas.Put(StatefulNas.Mapping, change == "rights" ? StatefulNas.DefaultMapping.Replace("\"operator\"", "\"coordinator\"") : StatefulNas.DefaultMapping, "0640");
                     throw new DeployerException(DeployerErrorCode.ConfigInvalid, "compose says no");
                 }
             };

@@ -165,6 +165,11 @@ namespace PrintWork.Deployer.Remote.Nas
                 throw new DeployerException(DeployerErrorCode.RightsChanged, "role-mapping.json changed after the owner saw the rights");
             }
 
+            if (seen.RightsFileInvalid && !seen.PreviousAnswered && seen.Way is RunResolution.ResumePrevious or RunResolution.ReturnToPrevious)
+            {
+                throw new DeployerException(DeployerErrorCode.RightsFileInvalid, "role-mapping.json is missing or invalid, so the old server would let nobody in");
+            }
+
             string how;
             switch (seen.Way)
             {
@@ -278,15 +283,6 @@ namespace PrintWork.Deployer.Remote.Nas
             }
         }
 
-        /// <summary>Throws unless the active role mapping still gives everybody the same role (hash of the permissions; a label may differ). null: not compared.</summary>
-        internal async Task CheckRightsAsync(string? rights, CancellationToken ct)
-        {
-            if (rights is not null && !string.Equals((await ReadRoleMappingAsync(ct).ConfigureAwait(false)).Rights, rights, StringComparison.Ordinal))
-            {
-                throw new DeployerException(DeployerErrorCode.RightsChanged, "the rights changed while the server was down");
-            }
-        }
-
         /// <summary>SHA-256 of the active role-mapping.json; null when there is none.</summary>
         internal async Task<string?> ReadRoleMappingRevisionAsync(CancellationToken ct) => (await ReadRoleMappingAsync(ct).ConfigureAwait(false)).Revision;
 
@@ -311,10 +307,11 @@ namespace PrintWork.Deployer.Remote.Nas
         }
 
         /// <summary>
-        /// Starts the container that P3 stopped and returns only once it is healthy. It stays stopped when the database or the rights are not
-        /// the ones it was stopped with (null values are not known and not compared).
+        /// Starts the container that P3 stopped and returns only once it is healthy. It stays stopped when the database is not the one it was
+        /// stopped with, or when no valid role-mapping.json is there. Rights edited in between do not keep it down (owner, 2026-12-25): then
+        /// the answer is false, and the caller has to tell the owner. null values are not known and not compared.
         /// </summary>
-        internal async Task StartPreviousAsync(string version, string? deploymentId, int? schema, string? rights, bool stopProven, CancellationToken ct)
+        internal async Task<bool> StartPreviousAsync(string version, string? deploymentId, int? schema, string? rights, bool stopProven, CancellationToken ct)
         {
             try
             {
@@ -325,7 +322,8 @@ namespace PrintWork.Deployer.Remote.Nas
                 // It could not be read, which proves no change. The server itself refuses a foreign or newer database.
             }
 
-            await CheckRightsAsync(rights, ct).ConfigureAwait(false);
+            string now = (await ReadRoleMappingAsync(ct).ConfigureAwait(false)).Rights
+                ?? throw new DeployerException(DeployerErrorCode.RightsFileInvalid, "role-mapping.json is missing or invalid, so the server would let nobody in");
 
             // Running after a proven stop means that somebody started it. After a lost answer to the stop it may still be going down, and
             // restart waits for that.
@@ -335,6 +333,7 @@ namespace PrintWork.Deployer.Remote.Nas
             }
 
             await RequireHealthyAsync(version, ct).ConfigureAwait(false);
+            return rights is null || string.Equals(rights, now, StringComparison.Ordinal);
         }
 
         // Bounded by attempts (not by the clock) so a test can run it instantly. Only the right version counts: the old container must not satisfy it.
@@ -415,7 +414,7 @@ namespace PrintWork.Deployer.Remote.Nas
             string version = run.PreviousVersion!;
             bool start = run.InitiallyRunning == true;
             bool running = await _backup.IsServerRunningAsync(ct).ConfigureAwait(false);
-            if (run.SnapshotFolder is not null && !seen.ConfigurationLost)
+            if (run.SnapshotFolder is not null && !seen.ConfigurationLost && !await _snapshots.IsConfigInPlaceAsync(run.SnapshotFolder, ct).ConfigureAwait(false))
             {
                 if (running)
                 {

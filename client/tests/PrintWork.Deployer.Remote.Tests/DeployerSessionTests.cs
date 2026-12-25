@@ -406,7 +406,7 @@ namespace PrintWork.Deployer.Remote.Tests
         }
 
         [Fact]
-        public async Task The_banner_says_when_the_rights_were_edited_while_the_server_was_down()
+        public async Task Rights_edited_while_the_server_was_down_are_shown_like_a_mismatch_at_p7()
         {
             using DeployerSession session = Open();
             await ConnectAsync(session);
@@ -419,8 +419,41 @@ namespace PrintWork.Deployer.Remote.Tests
                 }
             };
             await DeployAsync(session);
+            Assert.True(_nas.Running && _nas.Container == "1.0.0");
+            string changed = Resources.LocExtension.Format("RightsDifference", "Production Dept.", Resources.LocExtension.Get("Operator"), Resources.LocExtension.Get("Manager"));
+            Assert.Equal(Resources.LocExtension.Format("PendingRun", "1.1.0", "NAS") + " " + Resources.LocExtension.Format("PendingRunRights", changed), session.PendingRunWarning);
+
+            Restart();
+            _answer = true;
+            await session.ResolveRunAsync();
+            Assert.Contains(changed, Assert.Single(_asked).Facts);
+            Assert.False(session.HasPendingRun, session.DataFeedback);
+            Assert.True(_nas.Running);
+        }
+
+        [Fact]
+        public async Task A_stopped_server_with_a_broken_rights_file_says_what_has_to_be_repaired()
+        {
+            using DeployerSession session = Open();
+            await ConnectAsync(session);
+            _nas.Intercept = (index, after) =>
+            {
+                if (!after && _nas.Commands[index].Args.FirstOrDefault() == "load")
+                {
+                    _nas.Put(StatefulNas.Mapping, "{ broken", "0640");
+                    throw new DeployerException(DeployerErrorCode.StepFailed, "failed");
+                }
+            };
+            await DeployAsync(session);
             Assert.False(_nas.Running);
-            Assert.EndsWith(" Quy\u1ec1n \u0111\u00e3 b\u1ecb s\u1eeda trong l\u00fac d\u1eebng, c\u1ea7n x\u00e1c nh\u1eadn.", session.PendingRunWarning, StringComparison.Ordinal);
+            string repair = Resources.LocExtension.Get("RightsFileInvalid");
+            Assert.Equal(Resources.LocExtension.Format("PendingRunDown", "1.1.0", "NAS") + " " + repair, session.PendingRunWarning);
+            Restart();
+            _answer = true;
+            await session.ResolveRunAsync();
+            Assert.Empty(_asked);
+            Assert.Equal(repair, session.DataFeedback);
+            Assert.False(_nas.Running);
         }
 
         [Fact]

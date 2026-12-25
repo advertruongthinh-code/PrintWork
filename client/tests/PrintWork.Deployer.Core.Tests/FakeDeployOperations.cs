@@ -169,8 +169,13 @@ namespace PrintWork.Deployer.Core.Tests
         public Task RestoreConfigAsync(DeployRequest request, DeploySnapshot snapshot, CancellationToken ct) =>
             Step(nameof(RestoreConfigAsync), ct);
 
-        public Task ResumePreviousAsync(DeployRequest request, CancellationToken ct) =>
-            Step(nameof(ResumePreviousAsync), ct);
+        public bool ResumedWithSameRights { get; set; } = true;
+
+        public async Task<bool> ResumePreviousAsync(DeployRequest request, CancellationToken ct)
+        {
+            await Step(nameof(ResumePreviousAsync), ct);
+            return ResumedWithSameRights;
+        }
 
         public async Task<RightsComparison?> CompareRightsAsync(DeploySnapshot? snapshot, CancellationToken ct)
         {

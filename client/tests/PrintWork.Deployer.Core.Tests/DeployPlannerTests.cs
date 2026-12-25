@@ -864,6 +864,20 @@ namespace PrintWork.Deployer.Core.Tests
         }
 
         [Fact]
+        public async Task An_old_server_that_runs_again_with_other_rights_leaves_the_run_open_and_names_them()
+        {
+            var s = new Scenario();
+            s.Ops.Fail["LoadImageAsync"] = Boom();
+            s.Ops.ResumedWithSameRights = false;
+            s.Ops.RightsDifferences.Add(new RoleMappingDifference("Office Dept.", PrintWorkRole.Coordinator, PrintWorkRole.Manager));
+            DeployResult r = await s.Run(Req());
+            Assert.Equal((DeployOutcome.RollbackFailed, DeployPhase.P4), (r.Outcome, r.LastPhase));
+            Assert.Equal(DeployOutcome.RollbackFailed, s.Ops.SavedResult!.Outcome);
+            Assert.Contains("rights differ for Office Dept.: coordinator before, manager now", r.Warnings);
+            Assert.Contains("the rights changed while the server was down; it runs with the current ones", r.Warnings);
+        }
+
+        [Fact]
         public async Task A_lock_that_is_lost_while_the_config_is_put_back_never_starts_the_old_server()
         {
             var s = new Scenario();

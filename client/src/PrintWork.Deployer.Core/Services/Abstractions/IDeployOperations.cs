@@ -61,10 +61,10 @@ namespace PrintWork.Deployer.Core.Services.Abstractions
         // Recovery P5 (Upgrade): check that nothing changed since P3 and no writer runs, then put .env and compose back from the snapshot.
         Task RestoreConfigAsync(DeployRequest request, DeploySnapshot snapshot, CancellationToken ct);
 
-        // Recovery P3 to P5, also after a failed config restore: start the server this run stopped, unless its database or rights changed since,
-        // and return only once it is healthy again.
+        // Recovery P3 to P5, also after a failed config restore: start the server this run stopped, unless its database changed since or no valid
+        // role-mapping.json is there, and return only once it is healthy again. false: it runs, but somebody has another role than before the stop.
         // Does nothing when this run stopped nothing; throws when the start of the new version was already requested.
-        Task ResumePreviousAsync(DeployRequest request, CancellationToken ct);
+        Task<bool> ResumePreviousAsync(DeployRequest request, CancellationToken ct);
 
         // P7 failure (read-only): who has another role now than at P3; null without a snapshot. The server keeps running with the current rights
         // (owner, 2026-12-25).

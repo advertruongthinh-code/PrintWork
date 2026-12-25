@@ -266,7 +266,6 @@
   <data name="PendingRun" xml:space="preserve"><value>Lượt triển khai phiên bản {0} trên {1} chưa kết thúc. Mở tab Dữ liệu và bấm Xử lý lượt triển khai dở.</value></data>
   <data name="PendingRunDown" xml:space="preserve"><value>PrintWork đang DỪNG trên {1}, chưa ai dùng được. Lượt nâng cấp lên {0} chưa xong. Mở tab Dữ liệu và bấm Xử lý lượt triển khai dở.</value></data>
   <data name="PendingRunRights" xml:space="preserve"><value>Máy chủ vẫn đang chạy với quyền hiện tại, có quyền khác với trước khi nâng cấp: {0}. Xử lý sau ca làm việc.</value></data>
-  <data name="PendingRunRightsEdited" xml:space="preserve"><value>Quyền đã bị sửa trong lúc dừng, cần xác nhận.</value></data>
   <data name="PendingRunRightsNotLoaded" xml:space="preserve"><value>PrintWork đang dùng quyền khác với tệp ánh xạ trên NAS.</value></data>
   <data name="RightsDifference" xml:space="preserve"><value>{0} (trước: {1}, nay: {2})</value></data>
   <data name="RightsMore" xml:space="preserve"><value> và {0} mục khác</value></data>

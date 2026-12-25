@@ -96,6 +96,12 @@ namespace PrintWork.Deployer
                     return;
                 }
 
+                if (seen.RightsFileInvalid && !seen.PreviousAnswered && seen.Way is RunResolution.ResumePrevious or RunResolution.ReturnToPrevious)
+                {
+                    DataFeedback = LocExtension.Get("RightsFileInvalid");
+                    return;
+                }
+
                 bool? Choose(string way) => Ask(LocExtension.Format("ResolveRun_" + way, run.PreviousVersion ?? string.Empty, run.TargetVersion), DescribeRun(run, seen).ToArray());
                 bool? answer = Choose(seen.Way.ToString());
                 if (answer == false && seen.Alternative is RunResolution other)
@@ -277,7 +283,7 @@ namespace PrintWork.Deployer
             string? inFile = (await recovery.ReadRoleMappingAsync(ct)).Rights;
             if (serving is null)
             {
-                return !run.StartRequested && run.RoleMappingHash is string before && inFile != before ? " " + LocExtension.Get("PendingRunRightsEdited") : string.Empty;
+                return run.PreviousVersion is not null && inFile is null ? " " + LocExtension.Get("RightsFileInvalid") : string.Empty;
             }
 
             if (inFile is null || !serving.HasLoaded(inFile))
@@ -285,7 +291,7 @@ namespace PrintWork.Deployer
                 return " " + LocExtension.Get("PendingRunRightsNotLoaded");
             }
 
-            if (!run.StartRequested)
+            if (!run.StartRequested && (run.RoleMappingHash is null || run.RoleMappingHash == inFile))
             {
                 return string.Empty;
             }

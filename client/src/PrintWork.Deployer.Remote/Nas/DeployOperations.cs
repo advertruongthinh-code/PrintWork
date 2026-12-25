@@ -607,11 +607,10 @@ namespace PrintWork.Deployer.Remote.Nas
 
             string? image = await ResolveServerImageAsync(request, ct).ConfigureAwait(false);
             await _recovery.CheckUnchangedAsync(image, snapshot.DeploymentId, snapshot.SourceSchemaVersion, null, mustBeStopped: true, DeployPhase.P5, ct).ConfigureAwait(false);
-            await _recovery.CheckRightsAsync(_roleMappingWrittenThisRun ? null : snapshot.RoleMappingHash, ct).ConfigureAwait(false);
             await _snapshots.RestoreConfigAsync(snapshot, _roleMappingWrittenThisRun, ct).ConfigureAwait(false);
         }
 
-        public async Task ResumePreviousAsync(DeployRequest request, CancellationToken ct)
+        public async Task<bool> ResumePreviousAsync(DeployRequest request, CancellationToken ct)
         {
             Need(request);
             if (_startRequested)
@@ -619,11 +618,8 @@ namespace PrintWork.Deployer.Remote.Nas
                 throw new DeployerException(DeployerErrorCode.StepFailed, "the previous server must not start after start_requested");
             }
 
-            if (_stoppedServerInP3)
-            {
-                await _recovery.StartPreviousAsync(_previousVersion!, LastSnapshot?.DeploymentId ?? request.DeploymentId, LastSnapshot?.SourceSchemaVersion,
-                    _rightsAtStop, _stopProven, ct).ConfigureAwait(false);
-            }
+            return !_stoppedServerInP3 || await _recovery.StartPreviousAsync(_previousVersion!, LastSnapshot?.DeploymentId ?? request.DeploymentId,
+                LastSnapshot?.SourceSchemaVersion, _rightsAtStop, _stopProven, ct).ConfigureAwait(false);
         }
 
         public async Task<RightsComparison?> CompareRightsAsync(DeploySnapshot? snapshot, CancellationToken ct) =>

@@ -515,7 +515,16 @@ namespace PrintWork.Deployer.Core.Services
                     // P3 stopped the server, so every failure before P6 has to bring it back, also when the config could not be put back: its
                     // container keeps the configuration it was made with, and the run stays open for the owner.
                     await s.Lock!.RenewAsync(rt).ConfigureAwait(false);
-                    ok &= await TryAsync(s, "start the previous server", () => _ops.ResumePreviousAsync(r, rt)).ConfigureAwait(false);
+                    bool sameRights = true;
+                    ok &= await TryAsync(s, "start the previous server", async () => sameRights = await _ops.ResumePreviousAsync(r, rt).ConfigureAwait(false)).ConfigureAwait(false);
+                    if (!sameRights)
+                    {
+                        // Owner decision 2026-12-25: the workshop works on with the current rights, and the run stays open until somebody looked.
+                        ok = false;
+                        s.Warnings.Add("the rights changed while the server was down; it runs with the current ones");
+                        await TryAsync(s, "compare the rights with P3", () => WarnAboutRightsAsync(s, rt)).ConfigureAwait(false);
+                    }
+
                     return ok ? DeployOutcome.Failed : DeployOutcome.RollbackFailed;
 
                 case DeployPhase.P6:

@@ -257,6 +257,24 @@ namespace PrintWork.Deployer.Remote.Nas
             return new DeploySnapshot(folderName, null, saved.Contains(SavedRoleMapping), saved.Contains(SavedManifest));
         }
 
+        /// <summary>True when the configuration on the NAS already is the saved one, so putting it back would only interrupt the server.</summary>
+        public async Task<bool> IsConfigInPlaceAsync(string folderName, CancellationToken ct)
+        {
+            string folder = _layout.StateFolder(folderName);
+            HashSet<string> saved = await VerifyConfigAsync(folder, ct).ConfigureAwait(false);
+            foreach ((string name, string target) in new[] { (SavedEnv, _layout.EnvFile), (SavedCompose, _layout.ComposeFile), (SavedProduction, _layout.ComposeProductionFile) })
+            {
+                bool there = await _shell.ExistsAsync(target, ct).ConfigureAwait(false);
+                if (there != saved.Contains(name)
+                    || (there && await _shell.Sha256Async(target, ct).ConfigureAwait(false) != await _shell.Sha256Async(folder + "/" + name, ct).ConfigureAwait(false)))
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
         private async Task<HashSet<string>> VerifyConfigAsync(string folder, CancellationToken ct)
         {
             HashSet<string> saved = await VerifySavedAsync(folder, ct).ConfigureAwait(false);
