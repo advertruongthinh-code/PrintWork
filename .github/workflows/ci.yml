@@ -30,6 +30,8 @@ jobs:
       run_server: ${{ steps.changes.outputs.run_server }}
       run_docker: ${{ steps.changes.outputs.run_docker }}
       run_client: ${{ steps.changes.outputs.run_client }}
+      webui_stage: ${{ steps.changes.outputs.webui_stage }}
+      webui_required: ${{ steps.changes.outputs.webui_required }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -111,19 +113,47 @@ jobs:
           if (Test-Path -LiteralPath 'client/PrintWork.sln' -PathType Leaf) {
             # Client builds read VERSION (Directory.Build.props), embed deploy/docker-compose*.yml (Deployer.Remote) and
             # test against fixtures linked from server/, deploy/ and scripts/release/ (Deployer.Core.Tests).
-            if ($forceAll -or (Test-AreaMatch '^(client/|installer/|VERSION$|deploy/docker-compose[^/]*\.yml|deploy/\.env\.example|server/migrations/|server/tests/fixtures/|server/src/error\.rs|server/src/routes/(?:mod|system)\.rs|scripts/release/fixtures/|scripts/tooling/verify\.ps1|scripts/tooling/test-mockup-parity\.ps1|scripts/tooling/ui-baselines\.json|scripts/tooling/ui-smoke\.ps1|\.github/workflows/ci\.yml)')) {
+            if ($forceAll -or (Test-AreaMatch '^(client/|installer/|VERSION$|deploy/docker-compose[^/]*\.yml|deploy/\.env\.example|server/migrations/|server/tests/fixtures/|server/src/error\.rs|server/src/routes/(?:mod|system)\.rs|scripts/release/fixtures/|scripts/tooling/verify\.ps1|scripts/tooling/test-mockup-parity\.ps1|scripts/tooling/(?:test-webui-compat|webui-compat-rules)\.mjs|scripts/tooling/ui-baselines\.json|scripts/tooling/ui-smoke\.ps1|\.github/workflows/ci\.yml)')) {
               $runClient = 'true'
             }
           }
 
+          $webuiStage = ''
+          $uiBaselinesPath = 'scripts/tooling/ui-baselines.json'
+          if (Test-Path -LiteralPath $uiBaselinesPath -PathType Leaf) {
+            $uiManifest = [System.IO.File]::ReadAllText($uiBaselinesPath) | ConvertFrom-Json
+            if ($uiManifest.PSObject.Properties['webui_stage']) {
+              $webuiStage = [string]$uiManifest.webui_stage
+            }
+          }
+          $webuiRequired = if ($runClient -eq 'true' -and $webuiStage -in @('2', '3a', '3b')) { 'true' } else { 'false' }
+
           Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value "run_server=$runServer"
           Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value "run_docker=$runDocker"
           Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value "run_client=$runClient"
+          Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value "webui_stage=$webuiStage"
+          Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value "webui_required=$webuiRequired"
+
+      - name: Verify Node.js >= 20 is available
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
+            throw 'Node.js >= 20 is required for WebUI checks (node not found).'
+          }
+          $ver = (& node -p 'process.versions.node.split(".")[0]')
+          if ($LASTEXITCODE -ne 0 -or [int]$ver -lt 20) {
+            throw "Node.js >= 20 is required for WebUI checks (found '$ver')."
+          }
+          Write-Host "Node.js major version: $ver"
 
       - name: Verify repository conventions
         shell: pwsh
         env:
           PRINTWORK_SPEC_SYNC_DEFER_DIFF: "1"
+          # PR base, else the commit before the push. A new branch (all zeros) and a manual run leave it empty: the gate
+          # then uses the merge-base with origin/main. An unreadable commit fails as webui_stage_base_unavailable.
+          WEBUI_STAGE_BASE_REF: ${{ github.event.pull_request.base.sha || (github.event.before != '0000000000000000000000000000000000000000' && github.event.before) || '' }}
         run: pwsh -NoProfile -File scripts/tooling/verify.ps1 -Scope Repo
 
       # Card: and Done: lines and no closing keyword, so card-merge.ps1 can tick and close the card after the merge.
@@ -426,6 +456,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Cache NuGet packages on hosted runner
@@ -437,8 +468,25 @@ jobs:
           restore-keys: |
             nuget-win-
 
+      - name: Verify Node.js >= 20 is available
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
+            throw 'Node.js >= 20 is required for WebUI checks (node not found).'
+          }
+          $ver = (& node -p 'process.versions.node.split(".")[0]')
+          if ($LASTEXITCODE -ne 0 -or [int]$ver -lt 20) {
+            throw "Node.js >= 20 is required for WebUI checks (found '$ver')."
+          }
+          Write-Host "Node.js major version: $ver"
+
       - name: Verify Windows client build and tests (no Hyper-V)
         shell: pwsh
+        env:
+          # PR base, else the commit before the push. A new branch (all zeros) and a manual run leave it empty: the gate
+          # then uses the merge-base with origin/main. An unreadable commit fails as webui_stage_base_unavailable.
+          WEBUI_STAGE_BASE_REF: ${{ github.event.pull_request.base.sha || (github.event.before != '0000000000000000000000000000000000000000' && github.event.before) || '' }}
         run: pwsh -NoProfile -File scripts/tooling/verify.ps1 -Scope Client
 
       - name: Run Windows UI smoke screenshots (interactive self-hosted runner)
@@ -465,6 +513,8 @@ jobs:
       RUN_SERVER: ${{ needs.repo-and-security.outputs.run_server }}
       RUN_DOCKER: ${{ needs.repo-and-security.outputs.run_docker }}
       RUN_CLIENT: ${{ needs.repo-and-security.outputs.run_client }}
+      WEBUI_STAGE: ${{ needs.repo-and-security.outputs.webui_stage }}
+      WEBUI_REQUIRED: ${{ needs.repo-and-security.outputs.webui_required }}
       RES_REPO: ${{ needs.repo-and-security.result }}
       RES_SERVER_WIN: ${{ needs.server-windows.result }}
       RES_SERVER_LINUX: ${{ needs.server-linux.result }}
@@ -508,6 +558,20 @@ jobs:
           }
           if ($env:RUN_CLIENT -eq 'true' -and $env:RES_CLIENT -ne 'success') {
             Write-Host '::error::Client files changed but the client lane did not run.'
+            exit 1
+          }
+          if ($env:WEBUI_STAGE -notin @('0', '1', '2', '3a', '3b')) {
+            Write-Host "::error::Invalid or missing webui_stage '$env:WEBUI_STAGE'."
+            exit 1
+          }
+          # Derived here, not taken from the flag, so a wrong webui_required cannot skip the WebUI receipt.
+          $webuiRequired = $env:RUN_CLIENT -eq 'true' -and $env:WEBUI_STAGE -in @('2', '3a', '3b')
+          if ($env:WEBUI_REQUIRED -ne "$webuiRequired") {
+            Write-Host "::error::webui_required '$env:WEBUI_REQUIRED' does not match webui_stage '$env:WEBUI_STAGE' and run_client '$env:RUN_CLIENT'."
+            exit 1
+          }
+          if ($webuiRequired) {
+            Write-Host "::error::webui_stage '$env:WEBUI_STAGE' requires interactive WebUI test receipt (webui_passed), which must be wired before advancing past stage 1."
             exit 1
           }
           # docker-smoke needs a GitHub-hosted Linux runner, so it does not run when RUNNER_MODE is local; nightly then
