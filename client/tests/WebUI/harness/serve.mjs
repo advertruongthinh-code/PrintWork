@@ -138,7 +138,10 @@ async function officeApi(req, res, path, url) {
   }
   if (path === "/local/api/dropzone/pick") return send(res, 204, "");
   if (path === "/local/api/smb/open") return send(res, 204, "");
-  if (path === "/local/api/exports/xlsx") return send(res, 200, { saved: false });
+  if (path === "/local/api/exports/xlsx") {
+    office.writes.push({ method: req.method, path, body: await readBody(req) });
+    return send(res, 200, { saved: false });
+  }
   const detail = /^\/local\/api\/orders\/(\d+)(?:\/([a-z-]+))?$/.exec(path);
   if (detail && req.method !== "GET" && detail[2] !== "seen") {
     const o = office.orders.find((x) => x.id === Number(detail[1]));
@@ -242,6 +245,7 @@ const server = http.createServer(async (req, res) => {
   const off = /^\/office\/(office2000|fixture)-([a-z]+-\d)\/$/.exec(path);
   if (off) {
     resetOffice(off[1], off[2], url.searchParams.get("theme"));
+    if (url.searchParams.has("rows")) office.orders = generateOffice2000(undefined, undefined, Number(url.searchParams.get("rows")));
     if (/^\d{4}-\d{2}-\d{2}$/.test(url.searchParams.get("today") || "")) office.today = url.searchParams.get("today");
     const html = readFileSync(join(webui, "app.html"), "utf8").replace("<head>", '<head>\n<meta name="pw-csrf" content="qa-csrf">\n<meta name="pw-window" content="0123456789abcdef0123456789abcdef">\n<meta name="pw-document" content="fedcba9876543210fedcba9876543210">\n<meta name="pw-today" content="' + office.today + '">');
     return send(res, 200, html, MIME[".html"]);

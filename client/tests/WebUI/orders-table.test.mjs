@@ -1,0 +1,221 @@
+// Orders table on the QA harness with real CDP input: row window, columns, groups, selection, keyboard, funnel.
+import { test, before, after } from "node:test";
+import assert from "node:assert/strict";
+import { openOffice } from "./office-page.mjs";
+
+let app;
+before(async () => { app = await openOffice(); });
+after(async () => { if (app) await app.close(); });
+
+const WRAP = "document.getElementById('ordersTableWrap')";
+const visibleIds = () => app.eval("Array.from(document.querySelectorAll('#ordersTbody tr[data-row-idx]')).map((tr) => Number(tr.dataset.id))");
+const selectedCount = () => app.eval("Number(document.getElementById('exportOrdersBadge').textContent)");
+const heads = () => app.eval("Array.from(document.querySelectorAll('#ordersThead th[data-col-key]')).map((th) => th.dataset.colKey)");
+const exportBody = async () => {
+  await app.click("#exportOrdersBtn");
+  const writes = await app.until(async () => { const w = (await app.control({})).writes.filter((x) => x.path.endsWith("/exports/xlsx")); return w.length ? w : null; }, "export request");
+  return writes[writes.length - 1].body;
+};
+
+for (const n of [0, 199, 200, 201, 1999, 2000, 2001]) {
+  test("row window with " + n + " orders: the export request equals the table", async () => {
+    await app.open({ rows: n });
+    const shown = Math.min(n, 2000);
+    assert.equal(await app.eval("document.getElementById('ordersFilterBox').dataset.resultCount"), String(shown));
+    assert.equal(await app.eval(WRAP + ".getAttribute('aria-rowcount')"), String(shown + 1));
+    assert.ok((await visibleIds()).length <= 60);
+    assert.equal(await app.eval(WRAP + ".scrollHeight"), await app.eval("Math.max(" + WRAP + ".clientHeight, 47 + " + (shown || 0) + " * 37 + (" + shown + " ? 0 : document.querySelector('.pw-empty-row').offsetHeight))"));
+    if (n === 0) {
+      assert.equal(await app.eval("Boolean(document.querySelector('.pw-empty-cell'))"), true);
+      return;
+    }
+    if (n === 2001) {
+      assert.equal(await app.eval("document.getElementById('exportOrdersBtn').disabled"), true); // cut off at 2,000: export stays locked
+      return;
+    }
+    await app.menu("customer", 0);
+    await app.menu("area", 1);
+    // Walk the whole table once and read every row off the screen.
+    const walked = await app.eval(`(async () => {
+      const w = ${WRAP}; const seen = new Map(); let last = -1;
+      while (w.scrollTop !== last) {
+        last = w.scrollTop;
+        document.querySelectorAll('#ordersTbody tr[data-row-idx]').forEach((tr) => seen.set(Number(tr.dataset.rowIdx), [Number(tr.dataset.id), Number(tr.querySelector('[data-col-key="area"]').textContent)]));
+        w.scrollTop += 500;
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      }
+      return Array.from(seen.keys()).sort((a, b) => a - b).map((i) => seen.get(i));
+    })()`);
+    const body = await exportBody();
+    assert.equal(body.scope, "filtered");
+    assert.deepEqual(walked.map((x) => x[0]), body.rows.map((r) => r.id));
+    assert.equal(new Set(body.rows.map((r) => r.id)).size, shown);
+    const source = new Map((await app.orders()).rows.map((r) => [r.id, r]));
+    const sum = (list) => list.reduce((s, x) => s + x, 0);
+    assert.equal(sum(walked.map((x) => Math.round(x[1] * 100))), sum(body.rows.map((r) => Math.round(source.get(r.id).area_sort / 10000))));
+    body.rows.forEach((r) => assert.equal(r.revision, source.get(r.id).revision));
+  });
+}
+
+test("sort levels add up, flip and clear", async () => {
+  await app.open({ rows: 200 });
+  await app.menu("printer", 0);
+  await app.menu("area", 1);
+  assert.deepEqual(await app.eval("Array.from(document.querySelectorAll('#ordersThead [data-sort-flip]')).map((b) => b.dataset.sortFlip + b.textContent)"), ["printer1", "area2"]);
+  const rows = new Map((await app.orders()).rows.map((r) => [r.id, r]));
+  const order = (await exportBody()).rows.map((r) => rows.get(r.id));
+  for (let i = 1; i < order.length; i++) {
+    const c = order[i - 1].printer.localeCompare(order[i].printer, "vi");
+    assert.ok(c < 0 || (c === 0 && order[i - 1].area_sort >= order[i].area_sort));
+  }
+  await app.click("#ordersClearSorts");
+  assert.equal(await app.eval("document.querySelectorAll('#ordersThead [data-sort-flip]').length"), 0);
+});
+
+test("a contiguous block of columns drags together, with stacked cards; Escape cancels", async () => {
+  await app.open({ rows: 200 });
+  const before = await heads();
+  await app.click('#ordersThead th[data-col-key="customer"] .th-label');
+  await app.click('#ordersThead th[data-col-key="status"] .th-label', { shift: true });
+  assert.equal(await app.eval("document.querySelectorAll('#ordersThead th.col-selected').length"), 2);
+  const from = await app.center('#ordersThead th[data-col-key="status"] .th-label');
+  const to = await app.center('#ordersThead th[data-col-key="version"] .th-label');
+  await app.mouse("mousePressed", from);
+  await app.mouse("mouseMoved", { x: to.x + 10, y: to.y });
+  await app.mouse("mouseMoved", { x: to.x - 40, y: to.y });
+  assert.equal(await app.eval("document.querySelectorAll('.dnd-col-ghost .dnd-col-card').length"), 2);
+  await app.key("Escape");
+  await app.mouse("mouseReleased", to);
+  assert.deepEqual(await heads(), before);
+  await app.mouse("mousePressed", from);
+  await app.mouse("mouseMoved", { x: to.x + 10, y: to.y });
+  await app.mouse("mouseMoved", { x: to.x - 40, y: to.y });
+  await app.mouse("mouseReleased", { x: to.x - 40, y: to.y });
+  assert.deepEqual((await heads()).slice(0, 4), ["code", "customer", "status", "version"]);
+  assert.equal(await app.eval("Boolean(document.querySelector('.dnd-col-ghost, .col-drop-indicator'))"), false);
+});
+
+test("select all columns, resize them together, move and freeze from the menu", async () => {
+  await app.open({ rows: 200 });
+  await app.click(".col-sel-all-btn");
+  assert.equal(await app.eval("Array.from(document.querySelectorAll('#ordersThead th[data-col-key]')).every((th) => th.classList.contains('col-selected') && th.getAttribute('aria-selected') === 'true')"), true);
+  const widths = () => app.eval("Array.from(document.querySelectorAll('#ordersThead th[data-col-key]')).map((th) => Math.round(th.getBoundingClientRect().width))");
+  const was = await widths();
+  const grip = await app.eval("(() => { const r = document.querySelector('th[data-col-key=\"version\"]').getBoundingClientRect(); return { x: r.right - 1, y: r.top + 20 }; })()");
+  await app.drag(grip, { x: grip.x + 30, y: grip.y });
+  assert.deepEqual(await widths(), was.map((w) => w + 30));
+  await app.click(".col-sel-all-btn");
+  await app.menuItem("version", "chevron-right");
+  assert.deepEqual((await heads()).slice(0, 3), ["code", "customer", "version"]);
+  await app.menuItem("printer", "pin");
+  assert.deepEqual((await heads()).slice(0, 2), ["code", "printer"]);
+  // Frozen cells stay put while the rest scrolls.
+  await app.eval("(" + WRAP + ".scrollLeft = 400, new Promise((r) => requestAnimationFrame(() => r(true))))");
+  assert.equal(await app.eval("Math.round(document.querySelector('#ordersTbody td[data-col-key=\"code\"]').getBoundingClientRect().left - " + WRAP + ".getBoundingClientRect().left)"), 0);
+});
+
+test("group-by keeps the current group's header on top while rows scroll under it", async () => {
+  await app.open({ rows: 2000 });
+  await app.menuItem("printer", "rows-2");
+  const groups = await app.eval("document.querySelectorAll('.gh-group-row').length");
+  assert.ok(groups >= 1);
+  assert.equal(await app.eval(WRAP + ".getAttribute('aria-rowcount')"), String(2000 + 4 + 3 + 1));
+  await app.scrollTo(30000);
+  const stuck = await app.eval("(() => { const w = " + WRAP + ".getBoundingClientRect(); const n = document.elementFromPoint(w.left + 60, w.top + 47 + 20).closest('.gh-group-row'); return { title: n.querySelector('.gh-group-title').textContent, top: Math.round(n.firstChild.getBoundingClientRect().top - w.top) }; })()");
+  assert.equal(stuck.top, 47);
+  const row = await app.eval("(() => { const w = " + WRAP + ".getBoundingClientRect(); return document.elementFromPoint(w.left + 60, w.top + 200).closest('tr[data-row-idx]').querySelector('[data-col-key=\"printer\"]').textContent; })()");
+  assert.equal(row, stuck.title);
+  await app.clickAt({ x: (await app.center(WRAP, true)).left + 60, y: (await app.center(WRAP, true)).top + 67 });
+  assert.equal(await app.eval("document.querySelector('.gh-group-row.collapsed .gh-group-title').textContent"), stuck.title);
+  assert.equal(await app.eval(WRAP + ".getAttribute('aria-rowcount')"), String(2000 + 4 + 3 + 1 - 500));
+  assert.equal((await exportBody()).rows.length, 2000); // folding hides rows, it does not filter them
+  await app.click("#ordersClearGroup");
+  assert.equal(await app.eval("document.querySelectorAll('.gh-group-row').length"), 0);
+});
+
+test("shift and marquee selection count rows by index across the scrolled window", async () => {
+  await app.open({ rows: 2000 });
+  await app.click('#ordersTbody tr[data-row-idx="2"] td[data-col-key="customer"]');
+  await app.scrollTo(37 * 1000);
+  await app.click('#ordersTbody tr[data-row-idx="1003"] td[data-col-key="customer"]', { shift: true });
+  assert.equal(await selectedCount(), 1002);
+  await app.scrollTo(0);
+  const a = await app.center('#ordersTbody tr[data-row-idx="4"] td[data-col-key="customer"]');
+  const wrap = await app.center(WRAP, true);
+  await app.mouse("mousePressed", a);
+  await app.mouse("mouseMoved", { x: a.x + 30, y: a.y + 40 });
+  assert.equal(await selectedCount(), 2);
+  await app.mouse("mouseMoved", { x: a.x + 60, y: wrap.bottom - 4 });
+  await app.until(() => app.eval(WRAP + ".scrollTop > 1500"), "auto scroll");
+  await app.mouse("mouseReleased", { x: a.x + 60, y: wrap.bottom - 4 });
+  const got = await exportBody();
+  assert.equal(got.scope, "selection");
+  assert.ok(got.selected_ids.length > 40);
+  assert.deepEqual(got.selected_ids, got.rows.slice(4, 4 + got.selected_ids.length).map((r) => r.id));
+  assert.equal(await app.eval("getComputedStyle(document.getElementById('marqueeBox')).display"), "none");
+});
+
+test("keyboard: grid cursor, range, header row, column move and select all", async () => {
+  await app.open({ rows: 200 });
+  await app.eval("(" + WRAP + ".focus(), true)");
+  const active = () => app.eval("(() => { const n = document.getElementById(" + WRAP + ".getAttribute('aria-activedescendant')); return n ? [n.getAttribute('role'), n.dataset.colKey, n.closest('tr').dataset.rowIdx || 'head'].join(' ') : null; })()");
+  await app.key("ArrowDown");
+  assert.equal(await active(), "gridcell code 0");
+  await app.key("ArrowDown", { shift: true });
+  await app.key("ArrowDown", { shift: true });
+  assert.equal(await selectedCount(), 3);
+  await app.key("End", { ctrl: true });
+  assert.equal(await active(), "gridcell code 199");
+  await app.key("Home", { ctrl: true });
+  await app.key("ArrowRight");
+  await app.key("ArrowUp");
+  assert.equal(await active(), "columnheader version head");
+  await app.key("ArrowRight", { ctrl: true });
+  assert.deepEqual((await heads()).slice(0, 3), ["code", "customer", "version"]);
+  await app.key("Enter");
+  assert.equal(await app.eval("document.getElementById('sharedPopover').getAttribute('role')"), "menu");
+  assert.equal(await app.eval("document.activeElement.getAttribute('role')"), "menuitem");
+  await app.key("Escape");
+  assert.equal(await app.eval("document.activeElement.id"), "ordersTableWrap");
+  await app.key("ArrowDown");
+  await app.key("a", { ctrl: true });
+  assert.equal(await selectedCount(), 200);
+});
+
+test("the funnel lists values, filters exactly, edits its own condition and reports a bad number", async () => {
+  await app.open({ rows: 200 });
+  const count = () => app.eval("Number(document.getElementById('ordersFilterBox').dataset.resultCount)");
+  await app.menuItem("printer", "funnel");
+  assert.equal(await app.eval("document.querySelectorAll('#sharedPopover [data-ce-chk]').length"), 4);
+  await app.click('#sharedPopover [data-ce-chk="Roland VG3"]');
+  await app.click("#sharedPopover .btn-primary");
+  assert.equal(await count(), 50);
+  assert.equal(await app.eval("document.querySelectorAll('th.col-filtered [data-col-filter-focus]').length"), 1);
+  await app.click('[data-col-filter-focus="printer"]');
+  assert.equal(await app.eval("document.querySelector('#sharedPopover [data-ce-chk=\"Roland VG3\"]').checked"), true);
+  await app.click('#sharedPopover [data-ce="mod:neg"]');
+  await app.click("#sharedPopover .btn-primary");
+  assert.equal(await count(), 150);
+  assert.equal(await app.eval("document.querySelectorAll('#ordersFilterChips [data-chip-idx]').length"), 1);
+  await app.menuItem("area", "funnel");
+  await app.click("#sharedPopover .cf-input");
+  await app.type("abc");
+  await app.key("Enter");
+  assert.equal(await app.eval("Boolean(document.querySelector('#sharedPopover [role=\"alert\"]:not(.hidden)'))"), true);
+  assert.equal(await count(), 150);
+});
+
+test("units change the text of the area and dimension cells, not the order or the export", async () => {
+  await app.open({ rows: 200 });
+  await app.menu("area", 1);
+  const area = () => app.eval("document.querySelector('#ordersTbody [data-col-key=\"area\"]').textContent");
+  const m2 = Number(await area());
+  const ids = await visibleIds();
+  await app.click("#unitsBtn");
+  await app.click('#sharedPopover [data-unit="cm2"]');
+  assert.equal(await area(), (m2 * 10000).toFixed(1));
+  assert.deepEqual(await visibleIds(), ids);
+  await app.click('#sharedPopover [data-unit="m2"]');
+  await app.key("Escape");
+  assert.equal(await app.eval("document.activeElement.id"), "unitsBtn");
+});

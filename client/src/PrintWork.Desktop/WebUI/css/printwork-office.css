@@ -1769,8 +1769,8 @@ html[data-theme="dark"] .k-finish-badge { background: rgba(45, 90, 158, 0.24); c
 .pw-grp-btn { width: 26px; height: 26px; }
 .pw-table tbody tr.pw-empty-row:hover { background: transparent; }
 /* The grid keeps DOM focus on the scroll box; the current cell shows it. */
-#ordersTableWrap:focus-visible { box-shadow: none; }
-#ordersTableWrap:focus-visible .cell-cursor { box-shadow: inset 0 0 0 2px var(--focus-blue); }
+#ordersTableWrap.kbd-nav:focus { box-shadow: none; }
+#ordersTableWrap.kbd-nav:focus .cell-cursor { box-shadow: inset 0 0 0 2px var(--focus-blue); }
 .pw-col-list { display: flex; flex-direction: column; gap: 2px; max-height: 60vh; overflow-y: auto; }
 .pw-pin-btn { width: 24px; height: 24px; color: var(--ink-muted); }
 .pw-pin-btn.active { color: var(--focus-blue); }
@@ -1782,3 +1782,13 @@ html[data-theme="dark"] .k-finish-badge { background: rgba(45, 90, 158, 0.24); c
 .pw-check-box.on { border-color: var(--focus-blue); background: var(--sel-bg); }
 .pw-pick-list { max-height: 260px; overflow-y: auto; }
 .popover > .cf-input { margin-bottom: 4px; }
+.pw-ce-wrap { width: 296px; }
+.pw-ce-head { display: flex; justify-content: space-between; align-items: center; padding: 0 2px 4px; border-bottom: 1px solid var(--border-hairline); }
+.pw-ce-ops { display: flex; gap: 4px; flex-wrap: wrap; }
+.pw-ce-wrap .ce-mode-list { margin-bottom: 0; }
+.pw-ce-range { display: grid; grid-template-columns: 1fr auto 1fr; gap: 6px; align-items: center; }
+.pw-ce-dates { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.pw-ce-note { padding: 10px 8px; border-radius: 6px; background: var(--bg-subtle); font-size: 12px; color: var(--ink-secondary); }
+.pw-ce-foot { display: flex; justify-content: space-between; gap: 6px; padding-top: 6px; border-top: 1px solid var(--border-hairline); }
+.pw-ce-right { display: inline-flex; gap: 4px; }
+.pw-btn-26 { height: 26px; font-size: 11.5px; gap: 4px; }

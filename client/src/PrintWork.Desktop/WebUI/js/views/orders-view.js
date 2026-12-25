@@ -4,6 +4,7 @@ import { createTable } from "../core/table-controller.js";
 import { openPopover, closePopover, popoverOpen, popItem, popTitle, popSep, showToast, requestConfirm } from "../core/confirm-modal.js";
 import { openCalendar } from "../core/pw-calendar-widget.js";
 import { ORDER_FILTER_FIELDS, compile, serialize } from "../gh-filter-engine.js";
+import { openFilterEditor } from "./orders-filter-editor.js";
 import { openColumnMenu, openGroupMenu, openColumnPicker, openUnitsPopover, syncUnitsLabel, norm } from "./orders-menus.js";
 
 // Mockup DEFAULT_ORDERS_COLS (order, widths, default visibility).
@@ -38,7 +39,7 @@ function valueCounts(colKey) {
   });
   return counts;
 }
-const valueLabel = (colKey, v) => (colKey === "status" && STATUS_META[v] ? t(STATUS_META[v].key) : colKey === "zone" ? zoneLabel(v) : colKey === "ds923" || colKey === "ds918" ? nasLabel(v) : v);
+const valueLabel = (colKey, v) => (colKey === "status" && STATUS_META[v] ? t(STATUS_META[v].key) : colKey === "zone" ? zoneLabel(v) : colKey === "ds923" || colKey === "ds918" ? nasLabel(v) : colKey === "version" && /^\d+$/.test(v) ? "v" + v : v);
 
 export function initOrders(app) {
   const cols = COLS.map(([key, , width, visible, frozen, right]) => ({ key, width, visible, frozen: Boolean(frozen), right: Boolean(right) }));
@@ -271,7 +272,7 @@ export function initOrders(app) {
             if (i) vals.appendChild(el("span", "gh-fchip-sep", ","));
             const text = serialize([{ kind: "field", mod: "", fieldToken: "", valueType: tk.valueType, values: [v] }]).slice(1);
             const shown = op && text.indexOf(op) === 0 ? text.slice(op.length) : text;
-            vals.appendChild(el("span", /^@/.test(shown) ? "gh-fchip-const" : null, tk.colKey === "status" ? valueLabel("status", v.value) : shown));
+            vals.appendChild(el("span", /^@/.test(shown) ? "gh-fchip-const" : null, v.mode === "exact" ? valueLabel(tk.colKey, v.value) : shown));
           });
           chip.appendChild(vals);
         }
@@ -283,8 +284,18 @@ export function initOrders(app) {
       x.appendChild(ico("x", 11, 2));
       x.addEventListener("click", (e) => { e.stopPropagation(); removeToken(idx); });
       chip.appendChild(x);
+      let clickTimer = 0;
+      if (tk.kind === "field") {
+        chip.dataset.tip = t("Office_ChipTip");
+        chip.addEventListener("click", (e) => {
+          e.stopPropagation();
+          clearTimeout(clickTimer);
+          if (e.detail < 2) clickTimer = setTimeout(() => editFilter(tk.colKey, idx, chip, input), 190); // a double click edits the text instead
+        });
+      }
       chip.addEventListener("dblclick", (e) => {
         e.stopPropagation();
+        clearTimeout(clickTimer);
         input.value = serialize([tk]) + (input.value ? " " + input.value : "");
         removeToken(idx);
         input.focus();
@@ -489,7 +500,7 @@ export function initOrders(app) {
     }
   });
   box.addEventListener("mousedown", (e) => {
-    if (e.target === input || e.target.closest(".gh-bar-actions") || e.target.closest(".gh-fchip-x, .gh-fchip-op")) return;
+    if (e.target === input || e.target.closest(".gh-bar-actions") || e.target.closest(".gh-fchip-x, .gh-fchip-op, .gh-fchip")) return;
     e.preventDefault();
     input.focus();
     openSuggestions();
@@ -519,11 +530,22 @@ export function initOrders(app) {
   });
 
   // ---------- Header menu, columns, scope ----------
-  function openColumnFilter(col) {
-    const f = ORDER_FILTER_FIELDS.find((x) => x.colKey === col.key);
-    input.value = f.token + ":";
-    input.focus();
-    openSuggestions();
+  // The funnel edits the column's condition in the bar, or adds one; there is no second, hidden filter state.
+  function openColumnFilter(col, anchor) {
+    const at = tokens.findIndex((tk) => tk.kind === "field" && tk.colKey === col.key);
+    editFilter(col.key, at, anchor, wrap);
+  }
+  function editFilter(colKey, at, anchor, returnTo) {
+    const field = ORDER_FILTER_FIELDS.find((x) => x.colKey === colKey);
+    openFilterEditor(anchor, {
+      field, returnTo,
+      label: colLabel(colKey),
+      token: at >= 0 ? tokens[at] : null,
+      values: Array.from(field.showValueList ? valueCounts(colKey) : [], ([value, count]) => ({ value, count, label: valueLabel(colKey, value) })).sort((a, b) => a.label.localeCompare(b.label, "vi")),
+      compileOpts: compileOpts(),
+      onApply: (tk) => setTokens(at >= 0 ? tokens.map((x, i) => (i === at ? tk : x)) : tokens.length ? tokens.concat([{ kind: "op", op: "AND" }, tk]) : [tk]),
+      onRemove: () => removeToken(at)
+    });
   }
   $("ordersColsBtn").setAttribute("aria-expanded", "false");
   $("ordersColsBtn").addEventListener("click", (e) => { e.stopPropagation(); openColumnPicker(menus, e.currentTarget); });

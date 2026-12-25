@@ -417,6 +417,7 @@ export function createTable(o) {
   o.wrap.addEventListener("mousedown", (e) => {
     if (e.button !== 0 || o.thead.contains(e.target) || e.target.closest(INERT)) return;
     if (e.target.closest(".gh-group-row")) return;
+    o.wrap.classList.remove("kbd-nav");
     clearCols();
     const tr = e.target.closest("tr[data-row-idx]");
     if (tr) {
@@ -613,6 +614,7 @@ export function createTable(o) {
       clearCols();
       select([], null);
     } else return;
+    o.wrap.classList.add("kbd-nav"); // the cell cursor shows for keyboard users only
     e.preventDefault();
   }
   o.wrap.addEventListener("keydown", onKey);
