@@ -512,7 +512,7 @@ body.pw-login { overflow: hidden; display: flex; flex-direction: column; }
 /* Three SMB roots, as in SettingsDialog (item 8); below the route cards so the mockup's first screen is unchanged */
 .unc-section { display: flex; flex-direction: column; gap: 8px; padding-top: 6px; flex-shrink: 0; }
 .unc-section .field { margin-bottom: 0; }
-.unc-section .input-ctrl { height: 30px; font-size: 11.5px; }
+.unc-section .input-ctrl { height: 30px; font-family: var(--font-mono); font-size: 11.5px; }
 .unc-section .input-ctrl.is-invalid { box-shadow: inset 0 0 0 1px var(--danger); }
 
 .settings-footer {
