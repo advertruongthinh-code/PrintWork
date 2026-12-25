@@ -301,7 +301,7 @@ P1  Kiểm tra (không đổi dữ liệu nghiệp vụ): LAN, SSH, host key, ch
                           mỗi SID trong bảng phân giải được trong AD hiện tại (SID mồ côi bị liệt kê kèm
                           display_name_snapshot, chặn nếu không còn manager nào phân giải được);
                           báo trước nếu lần nâng cấp này thu hồi mọi phiên; gói server phải khai max_schema_version = 8
-                          (chỉ nhận đường nâng đã thử 7 -> 8 và 8 -> 8); tài khoản canary phải là manager
+                          hoặc 9 (đường nâng đã thử: 7 -> 8, 8 -> 8, 7 -> 9, 8 -> 9, 9 -> 9); tài khoản canary phải là manager
 P2  Khóa triển khai    : tạo lockfile trên DS923+ (máy, người dùng, giờ, hạn dùng); còn hạn thì dừng
 P3  Sao lưu            : sqlite3 .backup; .env + compose + release-manifest.json + role-mapping.json chép vào
                           ${PRINTWORK_HOME}/deploy-state/<mốc thời gian>/ (thư mục 0700, tệp 0600, của root, ngoài backup/);
@@ -358,7 +358,7 @@ P10 Kiểm DS918+, nâng ngưỡng, mở khóa: DS918+ chỉ đọc (SMB/ACL San
 | P10 | như Upgrade: không nâng ngưỡng, báo chủ dự án |
 
 *   Mọi giai đoạn lỗi đều gỡ khóa triển khai sau khi lưu trạng thái cuối; khóa mồ côi chỉ do tiến trình bị chết và được gỡ theo bảng trên.
-*   Không có quay lui tự động sau P6 (thay quy tắc cũ "quay lui tự động ở P7", theo mốc M0b của [Client v2](printwork-client-v2-webui.md)). Nút quay lui thủ công chỉ quay về phiên bản trước đã sao lưu, và bị chặn khi còn lượt chưa kết thúc. Khôi phục SQLite do chủ dự án quyết định thủ công, khi nghi ngờ migration hoặc dữ liệu hỏng. Migration `0006` chỉ thêm cột nên quay lui image cũ không cần khôi phục SQLite; image cũ phải mở được SQLite có `user_version = 6` (kiểm ở E2E-4).
+*   Không có quay lui tự động sau P6 (thay quy tắc cũ "quay lui tự động ở P7", theo mốc M0b của [Client v2](printwork-client-v2-webui.md)). Nút quay lui thủ công chỉ quay về phiên bản trước đã sao lưu, và bị chặn khi còn lượt chưa kết thúc hoặc khi lược đồ DB đã cao hơn lược đồ lúc sao lưu. Bản cũ không mở được DB v9: sửa tiến, hoặc khôi phục bản sao lưu đã kiểm chứng khi chủ dự án chấp thuận. Khôi phục SQLite do chủ dự án quyết định thủ công, khi nghi ngờ migration hoặc dữ liệu hỏng. Migration `0006` chỉ thêm cột nên quay lui image cũ không cần khôi phục SQLite; image cũ phải mở được SQLite có `user_version = 6` (kiểm ở E2E-4).
 
 **Đóng lượt chưa kết thúc.** Khi `deploy-state/` còn một nhật ký lượt chưa đóng, Deployer chặn Upgrade và Rollback, hiện cảnh báo mỗi lần mở. Nút `Xử lý lượt triển khai dở` ở tab `Dữ liệu` lấy khóa triển khai, hiện pha, bản sao lưu và revision, kiểm lại hiện trạng rồi mới hỏi. Không xác nhận thì không đổi gì. Khi đóng, nhật ký ghi người xử lý và cách xử lý.
 
@@ -888,6 +888,6 @@ Chi tiết kỹ thuật và kiểm thử nằm tại [printwork-client-v2-webui.
 
 - **Bước đầu bắt buộc chống ghi đè ánh xạ cũ:** Trong `DeployerSession.Deployment.cs`, khi `DeployMode.Upgrade` luôn đặt `DeployOperationsOptions.RoleMappingJson = null` và bỏ phép so `CanonicalHash` (chỉ `Bootstrap` được gửi `candidateRoleJson`). `SnapshotService.RestoreConfigAsync` chỉ đặt lại `role-mapping.json` khi chính lượt đó đã ghi tệp. `DeployChecks` và `ConfigWriter.WriteAsync` từ chối giá trị khác `null` ở chế độ Upgrade.
 - **Nhật ký pha P2–P7 (`DeploymentJournal`):** Ghi bền trạng thái từng pha để phát hiện dừng giữa chừng và đối chiếu khi khởi động lại hai lần, không khôi phục quyền hoặc phiên đã thu hồi.
-- **Phép kiểm bản sao và quyền đang chạy (P3/P7):** Gắn thông tin P3 vào `DeploySnapshot`, đối chiếu `GET /api/admin/role-mapping` bằng `SshCurlServerProbe` / `HttpServerProbe` và `HealthEvaluator` (kiểm cả trường hợp số mục giữ nguyên nhưng quyền đổi), kiểm `max_schema_version = 8` qua `Get-MaxSchemaVersion` và manifest gói.
+- **Phép kiểm bản sao và quyền đang chạy (P3/P7):** Gắn thông tin P3 vào `DeploySnapshot`, đối chiếu `GET /api/admin/role-mapping` bằng `SshCurlServerProbe` / `HttpServerProbe` và `HealthEvaluator` (kiểm cả trường hợp số mục giữ nguyên nhưng quyền đổi), kiểm `max_schema_version` là 8 hoặc 9 qua `Get-MaxSchemaVersion` và manifest gói, và lược đồ DB sau khi chạy bằng đúng số đó.
 - **Điều kiện đưa PUT vào vận hành (mốc M0b):** Không tách bản Server 0a/0b; chỉ đẩy bản Server có `PUT /api/admin/role-mapping` lên NAS thật sau khi issue Deployer đạt toàn bộ mục kiểm thử bản sao cô lập và chủ dự án duyệt cửa sổ bảo trì.
 - **Điểm dừng tự hoàn tác và phục hồi có xác nhận:** Khi lỗi xảy ra sau P6 (đã cho phép ghi dữ liệu mới), không tự động hoàn tác DB để tránh mất lệnh; dừng an toàn và thực hiện quay lui có xác nhận, phục hồi DB riêng kèm đo thời gian dừng.
