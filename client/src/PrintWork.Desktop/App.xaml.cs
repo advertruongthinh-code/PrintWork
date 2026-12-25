@@ -1,9 +1,9 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.Globalization;
 using System.IO;
-using System.Linq;
 using System.Runtime.InteropServices;
 using System.Security.AccessControl;
 using System.Security.Principal;
@@ -19,6 +19,7 @@ using PrintWork.Core.Contracts;
 using PrintWork.Core.Services;
 using PrintWork.Core.ViewModels;
 using PrintWork.Desktop.Resources;
+using PrintWork.Desktop.Services;
 using PrintWork.Desktop.Themes;
 using PrintWork.Desktop.Views;
 
@@ -26,10 +27,13 @@ namespace PrintWork.Desktop
 {
     public partial class App : Application
     {
-        private static readonly string InstanceSuffix =
-            LocalConfigStore.InstanceSuffix(Environment.GetEnvironmentVariable(LocalConfigStore.DataDirEnvironmentVariable));
-
-        private static readonly string SingleInstanceMutexName = @"Local\PrintWorkDesktopSingleInstance" + InstanceSuffix;
+        private string _instanceSuffix = string.Empty;
+        private StartupOptions _options = new();
+        private string? _qaDataDir;
+        private LocalWebHost? _webHost;
+        private HostWindowManager? _webWindows;
+        private bool _webLoginShown;
+        private Task _webBrowserExit = Task.CompletedTask;
 
         private Mutex? _singleInstanceMutex;
         private EventWaitHandle? _wakeEvent;
@@ -78,11 +82,27 @@ namespace PrintWork.Desktop
             Thread.CurrentThread.CurrentCulture = vi;
             Thread.CurrentThread.CurrentUICulture = vi;
 
-            int smokeIdx = Array.FindIndex(e.Args, a => string.Equals(a, "--ui-smoke", StringComparison.OrdinalIgnoreCase));
-            if (smokeIdx >= 0)
+            if (!StartupOptions.TryParse(e.Args, out StartupOptions options, out string flagError))
             {
-                string outDir = (smokeIdx + 1 < e.Args.Length && !string.IsNullOrWhiteSpace(e.Args[smokeIdx + 1]))
-                    ? e.Args[smokeIdx + 1]
+                new LocalConfigStore().LogError($"Invalid command line: {flagError}");
+                Shutdown(2);
+                return;
+            }
+            _options = options;
+
+            if (options.ApplyPortableUpdate)
+            {
+                // Replacer copy started by PortableUpdateHandoff: no UI, no session lock, no tray.
+                var swap = new PortableSwapService(new LocalConfigStore());
+                int replaceCode = PortableUpdateHandoff.RunChild(options, swap.InstallRootOf, swap.LoadJournal, (runId, target) => swap.ApplyRun(runId, target));
+                Shutdown(replaceCode);
+                return;
+            }
+
+            if (options.UiSmoke)
+            {
+                string outDir = !string.IsNullOrWhiteSpace(options.UiSmokeDir)
+                    ? options.UiSmokeDir!
                     : Path.Combine(AppContext.BaseDirectory, "ui-smoke-out");
                 int code = SmokeScreenshotRunner.Run(this, outDir);
                 Shutdown(code);
@@ -90,17 +110,57 @@ namespace PrintWork.Desktop
                 return;
             }
 
-            _singleInstanceMutex = new Mutex(initiallyOwned: true, SingleInstanceMutexName, out bool createdNew);
-            if (!createdNew)
+            // --qa --mock gets its own data folder, browser profile and mutex so a real session on this PC stays untouched.
+            bool qaMock = options.Qa && options.Mock;
+            _qaDataDir = qaMock ? Path.Combine(Path.GetTempPath(), "PrintWork-qa-" + Guid.NewGuid().ToString("N")) : null;
+            _instanceSuffix = LocalConfigStore.InstanceSuffix(
+                _qaDataDir ?? Environment.GetEnvironmentVariable(LocalConfigStore.DataDirEnvironmentVariable));
+
+            string appDir = Path.GetFullPath(AppContext.BaseDirectory).TrimEnd('\\');
+            _configStore = new LocalConfigStore(_qaDataDir);
+            var portable = new PortableSwapService(_configStore);
+            // A recovery copy the launcher started serves the install its verified journal names.
+            string installRoot = portable.InstallRootOf(appDir);
+            string sessionMutexName = @"Local\PrintWorkDesktopSingleInstance" + _instanceSuffix;
+            bool otherSession = Mutex.TryOpenExisting(sessionMutexName, out Mutex? running);
+            running?.Dispose();
+            IReadOnlyList<PortableSwapJournal>? intervention = PortableUpdateHandoff.RecoverAtStartup(installRoot, portable, otherSession);
+            if (intervention is null)
             {
-                WakeOtherInstance();
+                Shutdown(0);
+                return;
+            }
+            if (intervention.Count != 0)
+            {
+                ILocalizationProvider loc = DesktopLocalizationProvider.Instance;
+                MessageBox.Show(loc.Format(LocalizationKeys.UpdateNeedsIntervention, installRoot), loc.Get(LocalizationKeys.AppTitle),
+                    MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+            if (!qaMock && PortableUpdateHandoff.ActiveVersionElsewhere(installRoot, appDir) is string activeExe)
+            {
+                // A flat install after its first swap, an old folder, or a newer flat copy beside it: the selected version runs instead.
+                PortableUpdateHandoff.StartDesktop(activeExe, e.Args);
+                Shutdown(0);
+                return;
+            }
+            _singleInstanceMutex = new Mutex(initiallyOwned: true, sessionMutexName, out bool createdNew);
+            if (!createdNew || PortableUpdateHandoff.IsUpdateLockHeld(installRoot))
+            {
+                if (!createdNew)
+                {
+                    WakeOtherInstance();
+                }
                 _singleInstanceMutex.Dispose();
                 _singleInstanceMutex = null;
                 Shutdown(0);
                 return;
             }
 
-            _configStore = new LocalConfigStore();
+            if (qaMock)
+            {
+                StartQaMock();
+                return;
+            }
             StartWakeListener();
             _sessionStore = new RememberedSessionStore(_configStore);
             _sessionStore.CleanupLegacySessions();
@@ -125,17 +185,103 @@ namespace PrintWork.Desktop
             _updateService = new UpdateService(_apiClient, _configStore);
             _smbProbe = new LocalSmbProbe(_configStore, () => _apiClient?.Routes.State.ActiveDataEndpoint);
             _eventListener = new SseEventListener(_configStore, _apiClient);
+            _updateService.Attach(_eventListener);
             _thumbByteCache = new ThumbnailByteCacheService(_configStore);
             _thumbScheduler = new ThumbnailFetchScheduler(new ApiClientThumbnailTransport(_apiClient), _thumbByteCache);
             _thumbImageCache = new PrintWork.Desktop.Services.WpfThumbnailImageCache();
 
-            _apiClient.UpgradeRequired += (_, _) => Dispatcher.BeginInvoke(new Action(() => OpenUpdateGate(null)));
-            _eventListener.UpgradeRequired += (_, _) => Dispatcher.BeginInvoke(new Action(() => OpenUpdateGate(null)));
+            // One signal for both surfaces: HTTP 426, a hello below the minimum or a mandatory check result.
+            _updateService.MandatoryUpdateRequired += (_, _) => Dispatcher.BeginInvoke(new Action(() => OpenUpdateGate(null)));
+            _updateService.UpdateAvailable += (_, version) => Dispatcher.BeginInvoke(new Action(() => ShowTrayBalloon(
+                DesktopLocalizationProvider.Instance.Get(LocalizationKeys.UpdateAvailableTitle),
+                DesktopLocalizationProvider.Instance.Format(LocalizationKeys.LoginSoftUpdateBanner, version))));
+            PortableUpdateHandoff.BeforeHandoff = () => Dispatcher.InvokeAsync(CloseForPortableHandoffAsync).Task.Unwrap();
+            PortableUpdateHandoff.HandoffFailed = failureKey => Dispatcher.BeginInvoke(new Action(() => OpenUpdateGate(null, failureKey)));
             _apiClient.SessionInvalidated += (_, _) => Dispatcher.BeginInvoke(new Action(HandleSessionInvalidated));
             InitializeTrayIcon();
+            if (options.Surface == UiSurface.Web)
+            {
+                StartCoreWebHost();
+            }
 
-            bool startMinimized = e.Args.Any(a => string.Equals(a, "--minimized", StringComparison.OrdinalIgnoreCase));
-            RestoreLoginOnStartup(startMinimized);
+            RestoreLoginOnStartup(options.Minimized);
+        }
+
+        private void StartCoreWebHost()
+        {
+            if (_apiClient is null || _configStore is null || _updateService is null)
+            {
+                return;
+            }
+            var backend = new CoreBridgeBackend(_apiClient, _configStore, _updateService, () => _currentSession,
+                () => Dispatcher.Invoke(ExitForUpdateInstaller));
+            backend.Authenticated += (session, remember) => Dispatcher.BeginInvoke(new Action(() =>
+            {
+                // Lat 1 keeps the WPF shell after login: the Web login window hands the shared Core session over.
+                _webWindows?.Close();
+                _webHost?.InvalidateAllDocuments();
+                UseSession(session, remember, startMinimized: false);
+            }));
+            backend.LogoutRequested += () => Dispatcher.BeginInvoke(new Action(() => _ = LogoutToLogin()));
+            backend.ExitRequested += () => Dispatcher.BeginInvoke(new Action(() => _ = ExitCompletelyAsync()));
+            StartWebHost(backend);
+        }
+
+        private void StartQaMock()
+        {
+            ShutdownMode = ShutdownMode.OnExplicitShutdown;
+            if (_options.QaScenario is string scenario && Array.IndexOf(QaMockBackend.Scenarios, scenario) < 0)
+            {
+                _configStore?.LogError("Unknown --qa-scenario: " + scenario);
+                Shutdown(2);
+                return;
+            }
+            StartWebHost(new QaMockBackend(AppVersionInfo.GetCurrentVersion(), _options.QaScenario));
+            if (_webHost is not null && _options.Headless)
+            {
+                // Exactly one JSON line on the redirected stdout of the test harness; never printed for a real session.
+                string windowId = _webHost.RegisterWindow();
+                using var stdout = new StreamWriter(Console.OpenStandardOutput(), new System.Text.UTF8Encoding(false));
+                stdout.Write("{\"boot_url\":\"" + _webHost.CreateBootUrl(windowId) + "\"}\n");
+                stdout.Flush();
+                return;
+            }
+            // Closing the QA window exits through the no-session rule wired in StartWebHost.
+            string? failureKey = null;
+            if (_webWindows is null || !_webWindows.TryOpen(out failureKey))
+            {
+                _configStore?.LogError("QA window could not open: " + (failureKey ?? "no host"));
+                Shutdown(1);
+            }
+        }
+
+        private void StartWebHost(IBridgeBackend backend)
+        {
+            if (_configStore is null)
+            {
+                return;
+            }
+            NativeBridgeController? controller = null;
+            var host = new LocalWebHost((request, ct) => controller!.HandleAsync(request, ct),
+                LocalWebHost.LoadEmbeddedWebFiles(typeof(App).Assembly), LocalizationJsBuilder.Build());
+            controller = new NativeBridgeController(backend, host.IsCurrentDocument);
+            backend.UpdateStatusChanged += status => host.Broadcast("local.update_status", status);
+            host.Start();
+            _webHost = host;
+            if (!_options.Headless)
+            {
+                System.Windows.Forms.Integration.WindowsFormsHost.EnableWindowsFormsInterop();
+                _webWindows = new HostWindowManager(host, _configStore, devTools: _options.Qa);
+                _webWindows.WebWindowClosedByUser += () =>
+                {
+                    // Closing the login window with no session ends the process (section 2 case b).
+                    if (!_currentSessionId.HasValue && _activeWindow is null && !_isExitingForUpdate)
+                    {
+                        Shutdown(0);
+                    }
+                };
+                _webWindows.WebWindowFailed += failureKey => Dispatcher.BeginInvoke(new Action(() => FallBackToWpfLogin(failureKey)));
+            }
         }
 
         protected override void OnExit(ExitEventArgs e)
@@ -143,6 +289,8 @@ namespace PrintWork.Desktop
             try
             {
                 StopWakeListener();
+                _webWindows?.Dispose();
+                _webHost?.Dispose();
                 _apiClient?.SetBearerToken(null);
                 _eventListener?.Dispose();
                 _thumbScheduler?.Dispose();
@@ -164,6 +312,17 @@ namespace PrintWork.Desktop
                     }
                     _singleInstanceMutex.Dispose();
                     _singleInstanceMutex = null;
+                }
+                if (_qaDataDir is not null)
+                {
+                    try
+                    {
+                        Directory.Delete(_qaDataDir, recursive: true);
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    {
+                        // WebView2 may still hold the per-run profile for a moment; the folder sits in %TEMP%.
+                    }
                 }
             }
             base.OnExit(e);
@@ -292,7 +451,7 @@ namespace PrintWork.Desktop
             return Icon.ExtractAssociatedIcon(Process.GetCurrentProcess().MainModule?.FileName ?? string.Empty);
         }
 
-        private static string GetWakeEventName(SecurityIdentifier sid) => @"Local\PrintWork_Wake_" + sid.Value + InstanceSuffix;
+        private static string GetWakeEventName(SecurityIdentifier sid, string instanceSuffix) => @"Local\PrintWork_Wake_" + sid.Value + instanceSuffix;
 
         private void StartWakeListener()
         {
@@ -304,7 +463,7 @@ namespace PrintWork.Desktop
 
             var security = new EventWaitHandleSecurity();
             security.AddAccessRule(new EventWaitHandleAccessRule(user, EventWaitHandleRights.FullControl, AccessControlType.Allow));
-            _wakeEvent = new EventWaitHandle(false, EventResetMode.AutoReset, GetWakeEventName(user), out _, security);
+            _wakeEvent = new EventWaitHandle(false, EventResetMode.AutoReset, GetWakeEventName(user, _instanceSuffix), out _, security);
             _wakeRegistration = ThreadPool.RegisterWaitForSingleObject(
                 _wakeEvent, (_, _) => Dispatcher.BeginInvoke(new Action(RestoreActiveWindow)), null, Timeout.Infinite, executeOnlyOnce: false);
         }
@@ -317,7 +476,7 @@ namespace PrintWork.Desktop
             _wakeEvent = null;
         }
 
-        private static void WakeOtherInstance()
+        private void WakeOtherInstance()
         {
             using WindowsIdentity identity = WindowsIdentity.GetCurrent();
             if (identity.User is not SecurityIdentifier user)
@@ -329,7 +488,7 @@ namespace PrintWork.Desktop
             {
                 try
                 {
-                    using EventWaitHandle wake = EventWaitHandle.OpenExisting(GetWakeEventName(user), EventWaitHandleRights.Modify);
+                    using EventWaitHandle wake = EventWaitHandle.OpenExisting(GetWakeEventName(user, _instanceSuffix), EventWaitHandleRights.Modify);
                     using Process current = Process.GetCurrentProcess();
                     foreach (Process instance in Process.GetProcessesByName(current.ProcessName))
                     {
@@ -385,6 +544,11 @@ namespace PrintWork.Desktop
             }
             if (_activeWindow is null)
             {
+                if (_webLoginShown && _webWindows is not null)
+                {
+                    ShowWebLogin();
+                    return;
+                }
                 _wakeRequested = true;
                 return;
             }
@@ -500,6 +664,7 @@ namespace PrintWork.Desktop
 
         private void UseSession(RememberedSession session, bool rememberLogin, bool startMinimized)
         {
+            _webLoginShown = false;
             _thumbImageCache?.Clear();
             _thumbScheduler?.ResetScope(session.DeploymentId, session.CanonicalUsername);
             _currentSession = session;
@@ -538,6 +703,71 @@ namespace PrintWork.Desktop
         }
 
         private void ShowLoginWindow(bool startMinimized)
+        {
+            if (_apiClient is null || _configStore is null || _updateService is null)
+            {
+                return;
+            }
+            if (_webWindows is not null)
+            {
+                // Login or logout: documents of the previous session are dead, the WPF shell closes, the Web login opens.
+                _webHost?.InvalidateAllDocuments();
+                if (_activeWindow is not null)
+                {
+                    _isTransitioningWindow = true;
+                    try
+                    {
+                        _activeWindow.Close();
+                    }
+                    finally
+                    {
+                        _isTransitioningWindow = false;
+                    }
+                    _activeWindow = null;
+                }
+                _webLoginShown = true;
+                if (!startMinimized || _wakeRequested)
+                {
+                    ShowWebLogin();
+                }
+                return;
+            }
+            ShowWpfLoginWindow(startMinimized);
+        }
+
+        private void ShowWebLogin()
+        {
+            _wakeRequested = false;
+            if (_webWindows is null || _webWindows.TryOpen(out string? failureKey))
+            {
+                return;
+            }
+            FallBackToWpfLogin(failureKey ?? LocalizationKeys.HostChromiumMissing);
+        }
+
+        /// <summary>Missing or failed WebView2, no browser or Chromium below 109: say why and keep working in WPF.</summary>
+        private void FallBackToWpfLogin(string failureKey)
+        {
+            if (_webWindows is null)
+            {
+                return;
+            }
+            if (_apiClient is null)
+            {
+                // --qa --mock has no Core for a WPF login.
+                _configStore?.LogError("QA window failed: " + failureKey);
+                Shutdown(1);
+                return;
+            }
+            ILocalizationProvider loc = DesktopLocalizationProvider.Instance;
+            ShowTrayBalloon(loc.Get(LocalizationKeys.AppTitle), loc.Get(failureKey), BalloonIcon.Warning);
+            _webWindows.Dispose();
+            _webWindows = null;
+            _webLoginShown = false;
+            ShowWpfLoginWindow(startMinimized: false);
+        }
+
+        private void ShowWpfLoginWindow(bool startMinimized)
         {
             if (_apiClient is null || _configStore is null || _updateService is null)
             {
@@ -605,9 +835,11 @@ namespace PrintWork.Desktop
             }
         }
 
-        private void OpenUpdateGate(ReleaseManifestResponse? preloadedManifest)
+        private void OpenUpdateGate(ReleaseManifestResponse? preloadedManifest) => OpenUpdateGate(preloadedManifest, failureKey: null);
+
+        private void OpenUpdateGate(ReleaseManifestResponse? preloadedManifest, string? failureKey)
         {
-            if (_isExitingForUpdate || _apiClient is null || _updateService is null)
+            if (_isExitingForUpdate || _apiClient is null || _updateService is null || _configStore is null)
             {
                 return;
             }
@@ -622,13 +854,15 @@ namespace PrintWork.Desktop
                 _softUpdateWindow = null;
             }
             _ = _eventListener?.StopAsync();
-            var win = new UpdateGateWindow(_apiClient, _updateService, preloadedManifest, ExitForUpdateInstaller);
+            _webWindows?.Close();
+            _webLoginShown = false;
+            var win = new UpdateGateWindow(_apiClient, _updateService, _configStore, preloadedManifest, ExitForUpdateInstaller, failureKey: failureKey);
             SwapActiveWindow(win, showWindow: true);
         }
 
         public void OpenSoftUpdateDialog(Window? owner, ReleaseManifestResponse? preloadedManifest)
         {
-            if (_isExitingForUpdate || _apiClient is null || _updateService is null ||
+            if (_isExitingForUpdate || _apiClient is null || _updateService is null || _configStore is null ||
                 _activeWindow is UpdateGateWindow)
             {
                 return;
@@ -655,6 +889,7 @@ namespace PrintWork.Desktop
             var win = new UpdateGateWindow(
                 _apiClient,
                 _updateService,
+                _configStore,
                 preloadedManifest,
                 ExitForUpdateInstaller,
                 isMandatory: false,
@@ -782,6 +1017,24 @@ namespace PrintWork.Desktop
                     _isTransitioningWindow = false;
                 }
             }
+        }
+
+        /// <summary>Phase 1 of the Portable handoff: the Web host, its windows, their WebView2 browser and the SSE listener close before the replacer starts.</summary>
+        private async Task CloseForPortableHandoffAsync()
+        {
+            if (_eventListener is not null)
+            {
+                await _eventListener.StopAsync();
+            }
+            if (_webWindows is not null)
+            {
+                _webBrowserExit = _webWindows.CloseForHandoff();
+                _webWindows = null;
+            }
+            _webHost?.Dispose();
+            _webHost = null;
+            // Kept in a field: a retry after a timeout waits for the same browser again. StartAsync holds the time limit.
+            await _webBrowserExit;
         }
 
         private void ExitForUpdateInstaller()

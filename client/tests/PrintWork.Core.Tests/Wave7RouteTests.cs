@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Net;
 using System.Net.Http;
 using System.Net.Sockets;
@@ -16,6 +17,108 @@ namespace PrintWork.Core.Tests
     public sealed class Wave7RouteTests
     {
         private const string Deployment = "77dd6a1d-342f-4ae7-a534-b27334063f13";
+
+        [Fact]
+        public void OfficeSanXuatRootDefaultsWhenBlankAndSurvivesCloneAndReload()
+        {
+            using var tmp = new TempDirScope();
+            File.WriteAllText(Path.Combine(tmp.Path, "config.json"), "{\"OfficeSanXuatUncRoot\":\"  \"}");
+            Assert.Equal(@"\\10.0.0.10\SanXuat", new LocalConfigStore(tmp.Path).LoadConfig().OfficeSanXuatUncRoot);
+
+            var store = new LocalConfigStore(tmp.Path);
+            ClientConfig cfg = store.LoadConfig();
+            cfg.OfficeSanXuatUncRoot = @"\\nas-hq.adver-tt.local\SanXuat";
+            store.SaveConfig(cfg);
+            Assert.Equal(@"\\nas-hq.adver-tt.local\SanXuat", new LocalConfigStore(tmp.Path).LoadConfig().Clone().OfficeSanXuatUncRoot);
+        }
+
+        [Theory]
+        [InlineData(@"\\nas-hq.adver-tt.local\SanXuat", "RequireMutualAuthentication=1, RequireIntegrity=1", true)]
+        [InlineData(@"\\nas-hq.adver-tt.local\SanXuat\", "RequireIntegrity=1,RequireMutualAuthentication=1", true)]
+        [InlineData(@"\\10.0.0.10\SanXuat", "RequireMutualAuthentication=1, RequireIntegrity=1", false)]
+        [InlineData(@"\\nas-hq\SanXuat", "RequireMutualAuthentication=1, RequireIntegrity=1", false)]
+        [InlineData(@"\\nas-hq.adver-tt.local\XuatFile", "RequireMutualAuthentication=1, RequireIntegrity=1", false)]
+        [InlineData(@"\\nas-hq.adver-tt.local\SanXuat\sub", "RequireMutualAuthentication=1, RequireIntegrity=1", false)]
+        [InlineData(@"\\nas-hq.adver-tt.local\SanXuat", "RequireMutualAuthentication=1", false)]
+        [InlineData(@"\\nas-hq.adver-tt.local\SanXuat", "RequireMutualAuthentication=1, RequireIntegrity=1, RequireIntegrity=0", false)]
+        [InlineData(@"\\nas-hq.adver-tt.local\SanXuat", null, false)]
+        public void OfficeProductionShareNeedsDnsNameAndUncHardening(string configured, string? rule, bool accepted)
+        {
+            string? root = LocalSmbProbe.ValidateHardenedShare(configured, "SanXuat", _ => rule);
+            Assert.Equal(accepted ? @"\\nas-hq.adver-tt.local\SanXuat" : null, root);
+            Assert.Equal("OfficeProduction", LocalSmbProbe.OfficeProductionValue);
+        }
+
+        [Fact]
+        public void VerifiedTargetUsesConfiguredRootAndRejectsEscapes()
+        {
+            var cfg = new ClientConfig { OfficeSanXuatUncRoot = @"\\nas-hq.adver-tt.local\SanXuat\" };
+            VerifiedSmbTarget target = Assert.IsType<VerifiedSmbTarget>(
+                VerifiedSmbTarget.TryCreate(cfg, SmbRootKind.OfficeSanXuat, "2026/12/LSX-1.pdf"));
+            Assert.Equal(@"\\nas-hq.adver-tt.local\SanXuat", target.Root);
+            Assert.Equal(@"\\nas-hq.adver-tt.local\SanXuat\2026\12\LSX-1.pdf", target.FullPath);
+            Assert.Null(VerifiedSmbTarget.TryCreate(cfg, SmbRootKind.OfficeSanXuat, @"..\XuatFile\a.pdf"));
+            Assert.Null(VerifiedSmbTarget.TryCreate(cfg, SmbRootKind.OfficeSanXuat, @"\\evil\share\a.pdf"));
+            Assert.Null(VerifiedSmbTarget.TryCreate(new ClientConfig { WorkshopUncRoot = @"C:\SanXuat" },
+                SmbRootKind.WorkshopSanXuat, "a.pdf"));
+        }
+
+        [Theory]
+        [InlineData("job/run.exe")]
+        [InlineData("job/link.lnk")]
+        [InlineData("job/noext")]
+        [InlineData("job/CON.pdf")]
+        [InlineData("NUL/a.pdf")]
+        [InlineData("job/lpt1 .tif")]
+        [InlineData("job//a.pdf")]
+        [InlineData("job/./a.pdf")]
+        [InlineData("job/../a.pdf")]
+        [InlineData("job/.hidden/a.pdf")]
+        [InlineData("job/a.pdf:evil.pdf")]
+        [InlineData("job./a.pdf")]
+        [InlineData("1/2/3/4/5/6/7/8/9/10/a.pdf")]
+        public void VerifiedTargetRejectsNonPrintFilesReservedNamesAndOddSegments(string relative)
+        {
+            var cfg = new ClientConfig { OfficeSanXuatUncRoot = @"\\nas-hq.adver-tt.local\SanXuat" };
+            Assert.Null(VerifiedSmbTarget.TryCreate(cfg, SmbRootKind.OfficeSanXuat, relative));
+            Assert.Null(LocalSmbProbe.BuildUncPathUnderRoot(cfg.OfficeSanXuatUncRoot, relative));
+        }
+
+        [Theory]
+        [InlineData("a.TIFF")]
+        [InlineData("2026/12/LSX-1.jpeg")]
+        [InlineData("1/2/3/4/5/6/7/8/9/a.png")]
+        [InlineData("CONSOLE/a.pdf")]
+        public void VerifiedTargetAcceptsPrintFilesUnderTheRoot(string relative)
+        {
+            var cfg = new ClientConfig { OfficeSanXuatUncRoot = @"\\nas-hq.adver-tt.local\SanXuat" };
+            Assert.Equal(@"\\nas-hq.adver-tt.local\SanXuat\" + relative.Replace('/', '\\'),
+                VerifiedSmbTarget.TryCreate(cfg, SmbRootKind.OfficeSanXuat, relative)?.FullPath);
+        }
+
+        [Fact]
+        public async Task OpenVerifiedOpensRevealsOrReportsMissingWithoutLeavingTheRoot()
+        {
+            using var tmp = new TempDirScope();
+            string root = Path.Combine(tmp.Path, "SanXuat");
+            Directory.CreateDirectory(Path.Combine(root, "job"));
+            File.WriteAllText(Path.Combine(root, "job", "a.pdf"), "x");
+            var launched = new List<string>();
+            var probe = new LocalSmbProbe(new LocalConfigStore(tmp.Path), null, args => { launched.Add(args); return true; });
+            VerifiedSmbTarget Target(string rel) => new(root, rel, Path.Combine(root, rel));
+
+            Assert.Equal(SmbOpenResult.Opened, await probe.OpenVerifiedAsync(Target(@"job\a.pdf"), SmbOpenMode.Open, CancellationToken.None));
+            Assert.Equal(SmbOpenResult.Opened, await probe.OpenVerifiedAsync(Target(@"job\a.pdf"), SmbOpenMode.Reveal, CancellationToken.None));
+            Assert.Equal(SmbOpenResult.FileMissing, await probe.OpenVerifiedAsync(Target(@"job\b.pdf"), SmbOpenMode.Open, CancellationToken.None));
+            Assert.Equal(SmbOpenResult.Opened, await probe.OpenVerifiedAsync(Target(@"job\b.pdf"), SmbOpenMode.Reveal, CancellationToken.None));
+            Assert.Equal(SmbOpenResult.FileMissing, await probe.OpenVerifiedAsync(Target("c.pdf"), SmbOpenMode.Reveal, CancellationToken.None));
+            Assert.Equal(SmbOpenResult.FileMissing, await probe.OpenVerifiedAsync(Target(@"gone\c.pdf"), SmbOpenMode.Reveal, CancellationToken.None));
+            File.WriteAllText(Path.Combine(root, "job", "run.exe"), "x");
+            Assert.Equal(SmbOpenResult.InvalidPath, await probe.OpenVerifiedAsync(Target(@"job\run.exe"), SmbOpenMode.Open, CancellationToken.None));
+
+            string file = Path.Combine(root, "job", "a.pdf");
+            Assert.Equal(new[] { $"\"{file}\"", $"/select,\"{file}\"", $"\"{Path.Combine(root, "job")}\"" }, launched);
+        }
 
         private static TrustedEndpointCatalog CreateDualRouteCatalog() => TrustedEndpointCatalog.Parse(
             "{\"catalog_version\":1,\"endpoints\":[" +

@@ -37,6 +37,34 @@ namespace PrintWork.Core.Services
             "desktop.ini",
         };
 
+        private static readonly HashSet<string> ReservedDeviceNames = new(StringComparer.OrdinalIgnoreCase)
+        {
+            "CON", "PRN", "AUX", "NUL",
+            "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+            "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+        };
+
+        /// <summary>Rules for a relative SMB file path: segment count, system and reserved names, Windows characters, print extension.</summary>
+        internal static bool IsAllowedRelativeFile(string[] segments)
+        {
+            if (segments.Length == 0 || segments.Length > MaxDropzoneSegments)
+            {
+                return false;
+            }
+            foreach (string seg in segments)
+            {
+                // "." and ".." start with a dot, so IsForbiddenSystemSegment rejects them too.
+                if (seg.Length == 0 || IsForbiddenSystemSegment(seg) || ContainsForbiddenWindowsChar(seg) ||
+                    ReservedDeviceNames.Contains(seg.Split('.')[0].TrimEnd()))
+                {
+                    return false;
+                }
+            }
+            string fileName = segments[segments.Length - 1];
+            int dot = fileName.LastIndexOf('.');
+            return dot > 0 && AllowedExtensions.Contains(fileName.Substring(dot + 1));
+        }
+
         private static class NativeMethods
         {
             [DllImport("mpr.dll", CharSet = CharSet.Unicode, EntryPoint = "WNetGetConnectionW", ExactSpelling = true)]

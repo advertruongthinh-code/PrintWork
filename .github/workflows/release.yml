@@ -326,8 +326,11 @@ jobs:
             Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $stageDir $_.Name) -Recurse -Force
           }
 
-          if (-not (Test-Path -LiteralPath (Join-Path $stageDir 'PrintWork.Desktop.exe') -PathType Leaf)) {
-            throw "Expected PrintWork.Desktop.exe in portable staging directory: $stageDir"
+          # PrintWork.exe is the fixed launcher (Desktop references the Launcher project); a flat install's first swap copies it to the install root.
+          foreach ($entry in @('PrintWork.Desktop.exe', 'PrintWork.exe')) {
+            if (-not (Test-Path -LiteralPath (Join-Path $stageDir $entry) -PathType Leaf)) {
+              throw "Expected $entry in portable staging directory: $stageDir"
+            }
           }
 
           New-Item -ItemType Directory -Force -Path dist | Out-Null

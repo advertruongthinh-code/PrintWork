@@ -343,8 +343,8 @@ impl Contract {
             .keys()
             .filter(|(kind, _)| *kind == "event")
             .collect();
-        // One more than the enum: `stream_ready` opens every stream.
-        if seen.len() != variants.count() + 1 {
+        // Two more than the enum: `server.hello` and `stream_ready` open every stream.
+        if seen.len() != variants.count() + 2 {
             problems.push(format!(
                 "ServerEventType variants not all seen, only {seen:?}"
             ));

@@ -16,6 +16,176 @@ namespace PrintWork.Core.Tests
     public sealed class UpdateServiceTests
     {
         [Fact]
+        public async Task PreparePortableUpdateRejectsUnsignedPackageAndLeavesNoRunFolder()
+        {
+            using var tmp = new TempDirScope();
+            var store = new LocalConfigStore(tmp.Path);
+            byte[] zip;
+            using (var ms = new MemoryStream())
+            {
+                using (var archive = new ZipArchive(ms, ZipArchiveMode.Create, leaveOpen: true))
+                {
+                    using var writer = new StreamWriter(archive.CreateEntry("PrintWork.Desktop.exe").Open());
+                    writer.Write("v1.1.0");
+                }
+                zip = ms.ToArray();
+            }
+            string sha;
+            using (var sha256 = SHA256.Create())
+            {
+                sha = BitConverter.ToString(sha256.ComputeHash(zip)).Replace("-", string.Empty).ToLowerInvariant();
+            }
+            using var handler = new StubHttpHandler((_, _) => new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(zip) });
+            using var api = new ApiClient(store, "1.0.0", handler);
+            var updates = new UpdateService(api, store);
+            var manifest = new ReleaseManifestResponse
+            {
+                LatestVersion = "1.1.0",
+                MinSupportedVersion = "1.0.0",
+                Filename = "PrintWork-Portable-1.1.0-x64.zip",
+                DownloadUrl = "/api/updates/PrintWork-Portable-1.1.0-x64.zip",
+                Sha256 = sha,
+                Signature = Convert.ToBase64String(new byte[384]),
+            };
+
+            var (prepared, error) = await updates.PreparePortableUpdateAsync(manifest);
+
+            Assert.Null(prepared);
+            Assert.Equal(LocalizationKeys.UpdateIntegrityFailed, error);
+            Assert.Empty(Directory.GetDirectories(store.UpdatesDirectory));
+            manifest.LatestVersion = "1.0.0";
+            Assert.Equal(LocalizationKeys.UpdateDowngradeBlocked, (await updates.PreparePortableUpdateAsync(manifest)).ErrorKey);
+        }
+
+        [Fact]
+        public void ServerHelloRaisesSoftSignalOncePerVersionAndNeverLocks()
+        {
+            using var tmp = new TempDirScope();
+            var store = new LocalConfigStore(tmp.Path);
+            using var api = new ApiClient(store, "1.1.0", new StubHttpHandler((_, _) => throw new InvalidOperationException("no network")));
+            var updates = new UpdateService(api, store);
+            var announced = new System.Collections.Generic.List<string>();
+            updates.UpdateAvailable += (_, version) => announced.Add(version);
+
+            Assert.Equal(UpdateEvaluationStatus.SoftUpdateAvailable, updates.ObserveServerHello(new ServerHello("1.2.0", "1.0.0")));
+            Assert.Equal(UpdateEvaluationStatus.SoftUpdateAvailable, updates.ObserveServerHello(new ServerHello("1.2.0", "1.0.0")));
+            Assert.Equal(UpdateEvaluationStatus.UpToDate, updates.ObserveServerHello(new ServerHello("1.1.0", "1.0.0")));
+            Assert.Equal(UpdateEvaluationStatus.ManifestUnavailable, updates.ObserveServerHello(new ServerHello("bad", "1.0.0")));
+            Assert.Equal(UpdateEvaluationStatus.SoftUpdateAvailable, updates.ObserveServerHello(new ServerHello("1.3.0", "1.0.0")));
+
+            Assert.Equal(new[] { "1.2.0", "1.3.0" }, announced);
+            Assert.False(updates.IsMandatoryLocked);
+        }
+
+        [Fact]
+        public async Task MandatoryLockFromHelloOr426SurvivesLaterFailedAndNewerChecks()
+        {
+            using var tmp = new TempDirScope();
+            var store = new LocalConfigStore(tmp.Path);
+            using var handler = new StubHttpHandler((_, _) => StubHttpHandler.JsonResponse(HttpStatusCode.BadGateway, "{}"));
+            using var api = new ApiClient(store, "1.0.0", handler);
+            var updates = new UpdateService(api, store);
+            int lockNotices = 0;
+            updates.MandatoryUpdateRequired += (_, _) => lockNotices++;
+
+            Assert.Equal(UpdateEvaluationStatus.MandatoryUpdateRequired, updates.ObserveServerHello(new ServerHello("2.0.0", "2.0.0")));
+            updates.MarkUpgradeRequired();
+            Assert.Equal(UpdateEvaluationStatus.ManifestUnavailable, (await updates.CheckForUpdatesAsync()).Status);
+            Assert.Equal(UpdateEvaluationStatus.UpToDate, updates.ObserveServerHello(new ServerHello("1.0.0", "1.0.0")));
+
+            Assert.True(updates.IsMandatoryLocked);
+            Assert.Equal(1, lockNotices);
+        }
+
+        [Fact]
+        public async Task ConcurrentChecksFromBothShellsShareOneRequest()
+        {
+            using var tmp = new TempDirScope();
+            var store = new LocalConfigStore(tmp.Path);
+            var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            int requests = 0;
+            using var handler = new StubHttpHandler((_, _) =>
+            {
+                Interlocked.Increment(ref requests);
+                release.Task.Wait(TimeSpan.FromSeconds(5));
+                return StubHttpHandler.JsonResponse(HttpStatusCode.OK,
+                    "{\"latest_version\":\"1.2.0\",\"min_supported_version\":\"1.0.0\"}");
+            });
+            using var api = new ApiClient(store, "1.1.0", handler);
+            var updates = new UpdateService(api, store);
+
+            Task<UpdateEvaluationResult> first = updates.CheckForUpdatesAsync();
+            Task<UpdateEvaluationResult> second = updates.CheckForUpdatesAsync();
+            release.SetResult(true);
+
+            Assert.Same(first, second);
+            Assert.Equal(UpdateEvaluationStatus.SoftUpdateAvailable, (await first).Status);
+            Assert.Equal(1, Volatile.Read(ref requests));
+            await updates.CheckForUpdatesAsync();
+            Assert.Equal(2, Volatile.Read(ref requests));
+        }
+
+        [Theory]
+        [InlineData("{\"type\":\"server.hello\",\"latest_version\":\"1.2.0\",\"min_supported_version\":\"1.0.0\"}", true)]
+        [InlineData("{\"type\":\"server.hello\",\"latest_version\":\"1.2.0\"}", false)]
+        [InlineData("{\"type\":\"stream_ready\",\"latest_version\":\"1.2.0\",\"min_supported_version\":\"1.0.0\"}", false)]
+        [InlineData("{\"type\":\"server.hello\",\"latest_version\":12,\"min_supported_version\":\"1.0.0\"}", false)]
+        [InlineData("not json", false)]
+        public void ServerHelloParserNeedsBothVersionStrings(string json, bool parsed)
+        {
+            ServerHello? hello = SseEventListener.TryParseServerHello(json);
+            Assert.Equal(parsed, hello is not null);
+            if (parsed)
+            {
+                Assert.Equal("1.2.0", hello!.LatestVersion);
+                Assert.Equal("1.0.0", hello.MinSupportedVersion);
+            }
+        }
+
+        [Fact]
+        public async Task EventsStreamHelloReachesUpdateServiceBeforeStreamReady()
+        {
+            using var tmp = new TempDirScope();
+            var store = new LocalConfigStore(tmp.Path);
+            store.SaveConfig(new ClientConfig { ServerBaseUrl = "http://127.0.0.1:1", EventsTransport = "sse" });
+            const string stream =
+                "data: {\"type\":\"server.hello\",\"latest_version\":\"1.4.0\",\"min_supported_version\":\"1.0.0\"}\n\n" +
+                "data: {\"type\":\"stream_ready\"}\n\n";
+            using var handler = new StubHttpHandler((_, _) => new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(stream, Encoding.UTF8, "text/event-stream"),
+            });
+            using var api = new ApiClient(store, "1.1.0", handler);
+            api.SetBearerToken("fixture-session");
+            using var listener = new SseEventListener(store, api, handler);
+            var updates = new UpdateService(api, store);
+            updates.Attach(listener);
+            var announced = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+            updates.UpdateAvailable += (_, version) => announced.TrySetResult(version);
+            var ready = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            listener.EventReceived += (_, message) =>
+            {
+                Assert.NotEqual(SseEventListener.ServerHelloType, message.Type);
+                if (message.Type == "stream_ready")
+                {
+                    ready.TrySetResult(announced.Task.IsCompleted);
+                }
+            };
+
+            listener.Start();
+            try
+            {
+                Assert.Same(ready.Task, await Task.WhenAny(ready.Task, Task.Delay(5000)));
+                Assert.True(await ready.Task);
+                Assert.Equal("1.4.0", await announced.Task);
+            }
+            finally
+            {
+                await listener.StopAsync();
+            }
+        }
+
+        [Fact]
         public void SemVer_Compares_Prerelease_And_Stable_Correctly()
         {
             PrintWorkSemVer rc1 = PrintWorkSemVer.Parse("1.0.0-rc.1");
@@ -175,21 +345,6 @@ namespace PrintWork.Core.Tests
         }
 
         [Fact]
-        public void BuildPortableSwapScript_Contains_PidWait_Robocopy_And_Relaunch()
-        {
-            string script = UpdateService.BuildPortableSwapScript(4242, @"C:\Temp\stage", @"D:\Apps\PrintWork");
-            Assert.Contains("PARENT_PID=4242", script, StringComparison.Ordinal);
-            Assert.Contains("robocopy \"%STAGE_DIR%\" \"%TARGET_DIR%\" /E /R:5 /W:1", script, StringComparison.Ordinal);
-            Assert.Contains("if errorlevel 8 goto copyfailed", script, StringComparison.Ordinal);
-            Assert.Contains("start \"\" \"%TARGET_DIR%\\%APP_EXE%\"", script, StringComparison.Ordinal);
-
-            Assert.Throws<ArgumentOutOfRangeException>(() => UpdateService.BuildPortableSwapScript(0, @"C:\Temp\stage", @"D:\Apps\PrintWork"));
-            Assert.Throws<ArgumentException>(() => UpdateService.BuildPortableSwapScript(4242, @"C:\Temp\stage", @"D:\Apps\""bad"));
-            Assert.Throws<ArgumentException>(() => UpdateService.BuildPortableSwapScript(4242, @"C:\Temp\%OS%", @"D:\Apps\PrintWork"));
-            Assert.Throws<ArgumentException>(() => UpdateService.BuildPortableSwapScript(4242, @"C:\Temp\stage", "D:\\Apps\nPrintWork"));
-        }
-
-        [Fact]
         public async Task DownloadUpdateToFileAsync_Allows_Zip_Portable_Packages_And_Blocks_Invalid_Paths_And_Oversized_Payloads()
         {
             using var tmp = new TempDirScope();
@@ -319,8 +474,8 @@ namespace PrintWork.Core.Tests
             {
                 LatestVersion = "0.8.0",
                 MinSupportedVersion = "0.8.0",
-                Filename = "PrintWork-Portable-0.8.0-x64.zip",
-                DownloadUrl = "/api/updates/PrintWork-Portable-0.8.0-x64.zip",
+                Filename = "PrintWork-Setup-0.8.0-x64.exe",
+                DownloadUrl = "/api/updates/PrintWork-Setup-0.8.0-x64.exe",
                 Sha256 = new string('a', 64),
                 Signature = "c2ln",
             };
