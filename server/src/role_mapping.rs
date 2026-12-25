@@ -9,7 +9,7 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 
 use crate::auth::sha256_hex;
 use crate::domain::RoleCode;
@@ -223,19 +223,67 @@ struct RawEntry {
     display_name_snapshot: Option<String>,
 }
 
-#[derive(Serialize)]
-struct PrettyFile<'a> {
-    schema_version: u32,
-    updated_utc: Option<&'a str>,
-    entries: Vec<PrettyEntry<'a>>,
+/// Writes role-mapping.json byte for byte like Deployer `ConfigGenerator.GenerateRoleMapping`
+/// (`Utf8JsonWriter`, `Indented = true`, default encoder, on Windows): CRLF between lines,
+/// two-space indent, `": "`, entries sorted by SID ordinal, empty label as `null`, final LF.
+fn deployer_json(updated_utc: Option<&str>, entries: &[MappingEntry]) -> String {
+    let mut sorted: Vec<&MappingEntry> = entries.iter().collect();
+    sorted.sort_by(|a, b| a.sid.cmp(&b.sid));
+    let mut out =
+        format!("{{\r\n  \"schema_version\": {MAPPING_SCHEMA_VERSION},\r\n  \"updated_utc\": ");
+    push_json_value(&mut out, updated_utc);
+    out.push_str(",\r\n  \"entries\": [");
+    for (index, entry) in sorted.iter().enumerate() {
+        out.push_str(if index == 0 { "\r\n" } else { ",\r\n" });
+        out.push_str("    {\r\n      \"sid\": ");
+        push_json_value(&mut out, Some(entry.sid.as_str()));
+        out.push_str(",\r\n      \"kind\": ");
+        push_json_value(&mut out, Some(entry.kind.as_str()));
+        out.push_str(",\r\n      \"role\": ");
+        push_json_value(&mut out, Some(entry.role.as_str()));
+        out.push_str(",\r\n      \"display_name_snapshot\": ");
+        let label = entry
+            .display_name_snapshot
+            .as_deref()
+            .filter(|s| !s.is_empty());
+        push_json_value(&mut out, label);
+        out.push_str("\r\n    }");
+    }
+    if !sorted.is_empty() {
+        out.push_str("\r\n  ");
+    }
+    out.push_str("]\r\n}\n");
+    out
 }
 
-#[derive(Serialize)]
-struct PrettyEntry<'a> {
-    sid: &'a str,
-    kind: &'a str,
-    role: &'a str,
-    display_name_snapshot: Option<&'a str>,
+/// JSON string escaping of .NET `JavaScriptEncoder.Default`: printable ASCII stays literal except
+/// quote, ampersand, apostrophe, plus, angle brackets and backtick; backslash, LF, CR, tab,
+/// backspace and form feed use short escapes; everything else is `\uXXXX` (uppercase hex, UTF-16
+/// surrogate pairs above U+FFFF). `None` is `null`.
+fn push_json_value(out: &mut String, text: Option<&str>) {
+    let Some(text) = text else {
+        out.push_str("null");
+        return;
+    };
+    out.push('"');
+    for c in text.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            '\u{8}' => out.push_str("\\b"),
+            '\u{c}' => out.push_str("\\f"),
+            ' '..='~' if !matches!(c, '"' | '&' | '\'' | '+' | '<' | '>' | '`') => out.push(c),
+            _ => {
+                let mut units = [0u16; 2];
+                for unit in c.encode_utf16(&mut units) {
+                    out.push_str(&format!("\\u{unit:04X}"));
+                }
+            }
+        }
+    }
+    out.push('"');
 }
 
 /// Why a set of SIDs did not resolve to exactly one role.
@@ -305,32 +353,10 @@ impl RoleMapping {
         Ok((mapping, revision))
     }
 
-    /// Formats the mapping following Deployer's `ConfigGenerator.GenerateRoleMapping` contract:
-    /// UTF-8 without BOM, keys ordered `schema_version`, `updated_utc`, `entries`, entry keys
-    /// `sid`, `kind`, `role`, `display_name_snapshot`, entries sorted by SID ordinal, empty label
-    /// serialized as `null`, ending with a single LF.
+    /// Formats the mapping byte for byte like Deployer's `ConfigGenerator.GenerateRoleMapping`
+    /// (see `deployer_json`); checked against `tests/fixtures/role_mapping_byte_vectors.json`.
     pub fn to_pretty_json(&self) -> Result<String, RoleMappingError> {
-        let mut sorted: Vec<&MappingEntry> = self.entries.iter().collect();
-        sorted.sort_by(|a, b| a.sid.cmp(&b.sid));
-        let pretty = PrettyFile {
-            schema_version: MAPPING_SCHEMA_VERSION,
-            updated_utc: self.updated_utc.as_deref(),
-            entries: sorted
-                .into_iter()
-                .map(|e| PrettyEntry {
-                    sid: e.sid.as_str(),
-                    kind: e.kind.as_str(),
-                    role: e.role.as_str(),
-                    display_name_snapshot: e
-                        .display_name_snapshot
-                        .as_deref()
-                        .filter(|s| !s.is_empty()),
-                })
-                .collect(),
-        };
-        let mut json = serde_json::to_string_pretty(&pretty)
-            .map_err(|e| RoleMappingError(format!("failed to serialize role mapping: {e}")))?;
-        json.push('\n');
+        let json = deployer_json(self.updated_utc.as_deref(), &self.entries);
         if json.len() > MAX_FILE_BYTES {
             return err("role mapping file is too large");
         }
@@ -350,28 +376,7 @@ impl RoleMapping {
         if entries.len() > MAX_ENTRIES {
             return err("too many role mapping entries");
         }
-        let mut sorted = entries;
-        sorted.sort_by(|a, b| a.sid.cmp(&b.sid));
-        let pretty = PrettyFile {
-            schema_version: MAPPING_SCHEMA_VERSION,
-            updated_utc: Some(updated_utc.as_str()),
-            entries: sorted
-                .iter()
-                .map(|e| PrettyEntry {
-                    sid: e.sid.as_str(),
-                    kind: e.kind.as_str(),
-                    role: e.role.as_str(),
-                    display_name_snapshot: e
-                        .display_name_snapshot
-                        .as_deref()
-                        .filter(|s| !s.is_empty()),
-                })
-                .collect(),
-        };
-        let mut json = serde_json::to_string_pretty(&pretty)
-            .map_err(|e| RoleMappingError(format!("failed to serialize role mapping: {e}")))?;
-        json.push('\n');
-        let bytes = json.into_bytes();
+        let bytes = deployer_json(Some(updated_utc.as_str()), &entries).into_bytes();
         // Run the exact same byte cap and parser used on startup/recovery.
         let (mapping, revision) = Self::from_json_bytes(&bytes)?;
         Ok((mapping, bytes, revision))
@@ -1086,38 +1091,78 @@ mod tests {
         );
     }
 
+    const BYTE_VECTORS: &str = include_str!("../tests/fixtures/role_mapping_byte_vectors.json");
+
+    #[derive(Deserialize)]
+    struct ByteVectorEntry {
+        sid: String,
+        kind: String,
+        role: String,
+        display_name_snapshot: Option<String>,
+    }
+
+    #[derive(Deserialize)]
+    struct ByteVector {
+        name: String,
+        updated_utc: String,
+        entries: Vec<ByteVectorEntry>,
+        expected_hex: String,
+    }
+
     #[test]
-    fn to_pretty_json_matches_deployer_byte_contract_and_roundtrips() {
-        let (mapping, bytes, rev) = must(RoleMapping::from_put_entries(
+    fn put_bytes_match_deployer_byte_vectors_and_roundtrip() {
+        let vectors: Vec<ByteVector> = must(serde_json::from_str(BYTE_VECTORS));
+        assert!(vectors.len() >= 8);
+        for vector in vectors {
+            let entries: Vec<MappingEntry> = vector
+                .entries
+                .iter()
+                .map(|e| MappingEntry {
+                    sid: must(Sid::parse(&e.sid)),
+                    kind: must(EntryKind::parse(&e.kind)),
+                    role: must(RoleCode::parse(&e.role)),
+                    display_name_snapshot: e.display_name_snapshot.clone(),
+                })
+                .collect();
+            let (mapping, bytes, rev) = must(RoleMapping::from_put_entries(
+                vector.updated_utc.clone(),
+                entries.clone(),
+            ));
+            let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+            assert_eq!(hex, vector.expected_hex, "bytes of {}", vector.name);
+            assert_eq!(
+                must(mapping.to_pretty_json()).into_bytes(),
+                bytes,
+                "to_pretty_json of {}",
+                vector.name
+            );
+            assert_eq!(rev, sha256_hex(&bytes));
+            let store = must(RoleMappingStore::from_bytes(&bytes));
+            assert_eq!(store.revision(), Some(rev.as_str()));
+            assert_eq!(store.updated_utc(), Some(vector.updated_utc.as_str()));
+            let mut expected = entries;
+            expected.sort_by(|a, b| a.sid.cmp(&b.sid));
+            assert_eq!(
+                mapping.entries(),
+                expected.as_slice(),
+                "labels of {}",
+                vector.name
+            );
+        }
+    }
+
+    #[test]
+    fn legacy_lf_raw_utf8_file_still_parses_with_the_same_hash() {
+        let legacy = "{\n  \"schema_version\": 1,\n  \"updated_utc\": \"2026-12-25T04:30:00Z\",\n  \"entries\": [\n    {\n      \"sid\": \"S-1-5-21-1-2-3-1104\",\n      \"kind\": \"group\",\n      \"role\": \"manager\",\n      \"display_name_snapshot\": \"Qu\u{1ea3}n \\\"x\\\"\"\n    }\n  ]\n}\n";
+        let (old, old_rev) = must(RoleMapping::from_json_bytes(legacy.as_bytes()));
+        let (new, new_bytes, new_rev) = must(RoleMapping::from_put_entries(
             "2026-12-25T04:30:00Z".to_string(),
-            vec![
-                MappingEntry {
-                    sid: must(Sid::parse("S-1-5-21-1-2-3-99")),
-                    kind: EntryKind::User,
-                    role: RoleCode::Operator,
-                    display_name_snapshot: Some(String::new()),
-                },
-                MappingEntry {
-                    sid: must(Sid::parse("S-1-5-21-1-2-3-1105")),
-                    kind: EntryKind::Group,
-                    role: RoleCode::Manager,
-                    display_name_snapshot: Some("Managers \"HQ\" \\ Team".to_string()),
-                },
-            ],
+            old.entries().to_vec(),
         ));
-        let expected = "{\n  \"schema_version\": 1,\n  \"updated_utc\": \"2026-12-25T04:30:00Z\",\n  \"entries\": [\n    {\n      \"sid\": \"S-1-5-21-1-2-3-1105\",\n      \"kind\": \"group\",\n      \"role\": \"manager\",\n      \"display_name_snapshot\": \"Managers \\\"HQ\\\" \\\\ Team\"\n    },\n    {\n      \"sid\": \"S-1-5-21-1-2-3-99\",\n      \"kind\": \"user\",\n      \"role\": \"operator\",\n      \"display_name_snapshot\": null\n    }\n  ]\n}\n";
-        assert_eq!(must(std::str::from_utf8(&bytes)), expected);
-        assert_eq!(must(mapping.to_pretty_json()), expected);
-        assert_eq!(rev, sha256_hex(expected.as_bytes()));
-        let store = must(RoleMappingStore::from_bytes(&bytes));
-        assert_eq!(store.revision(), Some(rev.as_str()));
-        assert_eq!(store.updated_utc(), Some("2026-12-25T04:30:00Z"));
-        assert_eq!(store.entry_count(), 2);
-        assert_eq!(
-            mapping.entries()[0].display_name_snapshot.as_deref(),
-            Some("Managers \"HQ\" \\ Team")
-        );
-        assert_eq!(mapping.entries()[1].display_name_snapshot, None);
+        assert_eq!(old.entries(), new.entries());
+        assert_eq!(old.canonical_hash(), new.canonical_hash());
+        assert_ne!(old_rev, new_rev);
+        assert!(must(std::str::from_utf8(&new_bytes)).contains("Qu\\u1EA3n \\u0022x\\u0022"));
     }
 
     #[test]
