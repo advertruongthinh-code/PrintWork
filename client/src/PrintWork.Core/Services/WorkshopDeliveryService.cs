@@ -276,6 +276,7 @@ namespace PrintWork.Core.Services
             catch (Exception ex) when (!(ex is OperationCanceledException && ct.IsCancellationRequested))
             {
                 result.OutboxFlushError = ex;
+                _configStore.LogError($"Outbox batch sync error: {ex}");
             }
 
             if (result.OutboxFlush.DeploymentMismatch || result.OutboxFlush.AuthRequired)

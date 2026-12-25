@@ -101,6 +101,7 @@ namespace PrintWork.Core.Services
         private long _generation;
         private long _watcherSeq;
         private long _debounceVersion;
+        private long _timeoutVersion;
         private bool _disposed;
 
         public WorkshopFileObserver(ILocalSmbProbe smbProbe, TimeSpan? debounceWindow = null, TimeSpan? fallbackPollInterval = null)
@@ -298,7 +299,7 @@ namespace PrintWork.Core.Services
                 }
             }
             CancelQuietly(fallbackToCancel);
-            if (emitWatching) WatcherStateChanged?.Invoke(this, new WorkshopWatcherStateChangedEventArgs(WorkshopWatcherState.Watching, null));
+            if (emitWatching) RaiseSafely(WatcherStateChanged, new WorkshopWatcherStateChangedEventArgs(WorkshopWatcherState.Watching, null));
         }
 
         private void FaultWatcher(long generation, long seq, IWorkshopDirectoryWatcher? expectedWatcher, CancellationToken sessionToken, string? error)
@@ -309,10 +310,10 @@ namespace PrintWork.Core.Services
             {
                 bool matches = expectedWatcher is not null ? ReferenceEquals(_watcher, expectedWatcher) : _watcherSeq == seq;
                 if (!_disposed && _generation == generation && matches)
-                { _watcher = null; _state = WorkshopWatcherState.Faulted; emit = true; newFallback = EnsureFallbackLoopLocked(); }
+                { emit = _state != WorkshopWatcherState.Faulted; _watcher = null; _state = WorkshopWatcherState.Faulted; newFallback = EnsureFallbackLoopLocked(); }
             }
-            if (emit) WatcherStateChanged?.Invoke(this, new WorkshopWatcherStateChangedEventArgs(WorkshopWatcherState.Faulted, error));
             if (newFallback is not null) RunBackground(() => RunFallbackLoopAsync(generation, sessionToken, newFallback));
+            if (emit) RaiseSafely(WatcherStateChanged, new WorkshopWatcherStateChangedEventArgs(WorkshopWatcherState.Faulted, error));
         }
 
         private void OnWatcherFileChanged(long generation, IWorkshopDirectoryWatcher source, string? relativePath)
@@ -374,9 +375,9 @@ namespace PrintWork.Core.Services
             }
             CancelQuietly(oldDebounce);
             SafeDispose(brokenWatcher);
-            WatcherStateChanged?.Invoke(this, new WorkshopWatcherStateChangedEventArgs(WorkshopWatcherState.Faulted, ex?.Message));
             if (immediateSnapshots is { Count: > 0 }) RunBackground(() => ProbeSnapshotsAsync(immediateSnapshots, sessionToken, CancellationToken.None));
             if (newFallback is not null) RunBackground(() => RunFallbackLoopAsync(generation, sessionToken, newFallback));
+            RaiseSafely(WatcherStateChanged, new WorkshopWatcherStateChangedEventArgs(WorkshopWatcherState.Faulted, ex?.Message));
         }
 
         private async Task RunFallbackLoopAsync(long generation, CancellationToken sessionToken, CancellationTokenSource fallbackCts)
@@ -392,12 +393,14 @@ namespace PrintWork.Core.Services
                     bool needsWatcher;
                     string? rootPath;
                     List<ProbeSnapshot> snapshots;
+                    long timeoutVersion;
                     lock (_lock)
                     {
                         if (_disposed || _generation != generation || _rootPath is null) break;
                         needsWatcher = _state != WorkshopWatcherState.Watching || _watcher is null;
                         rootPath = _rootPath;
                         snapshots = CollectSnapshotsLocked(null);
+                        timeoutVersion = _timeoutVersion;
                     }
 
                     if (needsWatcher && rootPath is not null) RegisterWatcher(generation, rootPath, sessionToken, forceReplace: false);
@@ -407,7 +410,8 @@ namespace PrintWork.Core.Services
                     lock (_lock)
                     {
                         if (_disposed || _generation != generation || !ReferenceEquals(_fallbackCts, fallbackCts)) break;
-                        if (_state == WorkshopWatcherState.Watching && !hadTimeout) { _rootTimedOut = false; _fallbackCts = null; break; }
+                        if (_state == WorkshopWatcherState.Watching && !hadTimeout && _timeoutVersion == timeoutVersion)
+                        { _rootTimedOut = false; _fallbackCts = null; break; }
                     }
                 }
             }
@@ -439,16 +443,23 @@ namespace PrintWork.Core.Services
                         _sessionId == s.SessionId && string.Equals(_username, s.Username, StringComparison.Ordinal) &&
                         string.Equals(_rootPath, s.RootPath, StringComparison.OrdinalIgnoreCase) &&
                         _orders.TryGetValue(s.Order.OrderId, out ObservedWorkshopOrder? cur) && cur.HasSameFileIdentity(s.Order);
-                    if (isCurrent && result == LocalSmbCheckResult.TimedOut) { hadTimeout = true; _rootTimedOut = true; newFallback = EnsureFallbackLoopLocked(); }
+                    if (isCurrent && result == LocalSmbCheckResult.TimedOut)
+                    { hadTimeout = true; _rootTimedOut = true; _timeoutVersion++; newFallback = EnsureFallbackLoopLocked(); }
                 }
                 if (!isCurrent) continue;
                 if (newFallback is not null) RunBackground(() => RunFallbackLoopAsync(s.Generation, sessionToken, newFallback));
 
-                FileReadinessChanged?.Invoke(this, new WorkshopFileReadinessEventArgs(
+                RaiseSafely(FileReadinessChanged, new WorkshopFileReadinessEventArgs(
                     s.DeploymentId, s.SessionId, s.Username, s.Order.OrderId, s.Order.PrinterId,
                     s.Order.FileRelPath, s.Order.FileVersion, s.Order.FileGeneration, result));
             }
             return hadTimeout;
+        }
+
+        private void RaiseSafely<T>(EventHandler<T>? handler, T args)
+        {
+            try { handler?.Invoke(this, args); }
+            catch (Exception) { } // Isolate subscriber errors so watcher recovery and polling continue.
         }
 
         private List<ProbeSnapshot> CollectSnapshotsLocked(HashSet<long>? orderIdFilter)

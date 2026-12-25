@@ -821,6 +821,11 @@ namespace PrintWork.Core.Tests
             WorkshopStreamReadyResult first = await service.OnStreamReadyAsync("in01", 10);
             Assert.IsType<ApiException>(first.OutboxFlushError);
             Assert.Equal(10, catchUp.GetMark("in01"));
+            string[] logFiles = Directory.Exists(store.LogsDirectory)
+                ? Directory.GetFiles(store.LogsDirectory, "printwork-*.log")
+                : Array.Empty<string>();
+            Assert.NotEmpty(logFiles);
+            Assert.Contains("Outbox batch sync error", File.ReadAllText(logFiles[0]));
 
             WorkshopStreamReadyResult second = await service.OnStreamReadyAsync("in01", 15);
             Assert.Equal(15, catchUp.GetMark("in01"));

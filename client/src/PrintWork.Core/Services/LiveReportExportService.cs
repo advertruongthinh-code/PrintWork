@@ -394,15 +394,12 @@ namespace PrintWork.Core.Services
 
             FilteredExportDocument document = BuildDocument(request!, roleCode, loc, exportedBy);
 
-            // Re-validate around the publish hook so a concurrent reload or logout preserves the destination file.
-            if (beforePublishCheck is not null)
+            // Re-validate immediately before publishing even without a hook so concurrent reloads or logouts preserve the target file.
+            if (beforePublishCheck is not null && !beforePublishCheck(request!.LoadId))
             {
-                if (!beforePublishCheck(request!.LoadId))
-                {
-                    throw new OrderSnapshotException("stale_view");
-                }
-                GetValidSnapshot(request.LoadId, roleCode);
+                throw new OrderSnapshotException("stale_view");
             }
+            GetValidSnapshot(request!.LoadId, roleCode);
 
             if (format == "csv")
             {

@@ -443,6 +443,51 @@ namespace PrintWork.Core.Tests
             Assert.Equal(0.333333, prStats[2].AreaM2, 6);
         }
 
+        [Fact]
+        public async Task Export_WithoutBeforePublishHook_StillRevalidatesSnapshotBeforeWritingFile()
+        {
+            (ApiClient api, TempDirScope tmp, TestLocalizationProvider innerLoc) = CreateHarness(
+                JsonHandler(View("2026-12", Item(1))));
+            using (tmp)
+            using (api)
+            {
+                var svc = new LiveReportExportService(api, () => FixedNow);
+                LiveReportSnapshot snap = (await svc.LoadAsync("2026-12", "manager"))!;
+                string outPath = Path.Combine(tmp.Path, "no-hook.csv");
+                File.WriteAllText(outPath, "keep-me");
+
+                var invalidatingLoc = new InvalidatingLocalizationProvider(innerLoc, svc.Invalidate);
+                AssertStale(
+                    () => svc.Export(Request("csv", snap.LoadId, 1), outPath, "manager", invalidatingLoc, "Mgr"),
+                    outPath);
+            }
+        }
+
+        private sealed class InvalidatingLocalizationProvider : ILocalizationProvider
+        {
+            private readonly ILocalizationProvider _inner;
+            private readonly Action _onFirstGet;
+            private bool _triggered;
+
+            public InvalidatingLocalizationProvider(ILocalizationProvider inner, Action onFirstGet)
+            {
+                _inner = inner;
+                _onFirstGet = onFirstGet;
+            }
+
+            public string Get(string key)
+            {
+                if (!_triggered)
+                {
+                    _triggered = true;
+                    _onFirstGet();
+                }
+                return _inner.Get(key);
+            }
+
+            public string Format(string key, params object[] args) => _inner.Format(key, args);
+        }
+
         private static LiveReportExportRequest Request(string format, string loadId, params long[] orderIds) => new()
         {
             Format = format,

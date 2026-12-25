@@ -720,6 +720,184 @@ namespace PrintWork.Core.Tests
             Assert.Same(task, completed);
         }
 
+        [Fact]
+        public async Task FallbackLoop_ConcurrentTimeoutOnNewOrder_Keeps30sLoopRunningForAnotherTick()
+        {
+            var watcher = new FakeWorkshopWatcher();
+            var delayGate = new DelayGate(TimeSpan.FromSeconds(30));
+            var probeATick1Started = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var releaseProbeATick1 = new TaskCompletionSource<LocalSmbCheckResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var probeBTimedOut = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            int probeACalls = 0;
+
+            using var observer = new WorkshopFileObserver(
+                async (_, relPath, _) =>
+                {
+                    if (relPath == "2026-12-25/PW-A_v1_a.tif")
+                    {
+                        int call = Interlocked.Increment(ref probeACalls);
+                        if (call == 1)
+                        {
+                            return LocalSmbCheckResult.TimedOut;
+                        }
+                        if (call == 2)
+                        {
+                            probeATick1Started.TrySetResult(true);
+                            return await releaseProbeATick1.Task;
+                        }
+                        return LocalSmbCheckResult.Exists;
+                    }
+                    probeBTimedOut.TrySetResult(true);
+                    return LocalSmbCheckResult.TimedOut;
+                },
+                debounceWindow: TimeSpan.FromMilliseconds(20),
+                fallbackPollInterval: TimeSpan.FromSeconds(30),
+                delay: delayGate.DelayAsync,
+                watcherFactory: _ => watcher);
+
+            var watchingTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            observer.WatcherStateChanged += (_, e) =>
+            {
+                if (e.State == WorkshopWatcherState.Watching)
+                {
+                    watchingTcs.TrySetResult(true);
+                }
+            };
+
+            observer.Configure(DeploymentA, 41, "in01", @"\\nas\SanXuat");
+            await WaitForAsync(watchingTcs.Task);
+            observer.SetTrackedOrders(
+                new[] { new ObservedWorkshopOrder(901, "2026-12-25/PW-A_v1_a.tif", 1, "g1") },
+                probeImmediately: false);
+
+            // Initial probe for A times out -> starts 30s fallback loop (tick #1).
+            await observer.ProbeNowAsync();
+            await delayGate.WaitForCallAsync(1);
+            delayGate.ReleaseCall(1);
+            await WaitForAsync(probeATick1Started.Task);
+
+            // While A's tick #1 probe is still in flight, add B whose probe times out.
+            observer.SetTrackedOrders(
+                new[]
+                {
+                    new ObservedWorkshopOrder(901, "2026-12-25/PW-A_v1_a.tif", 1, "g1"),
+                    new ObservedWorkshopOrder(902, "2026-12-25/PW-B_v1_b.tif", 1, "g2"),
+                },
+                probeImmediately: true);
+            await WaitForAsync(probeBTimedOut.Task);
+            await Task.Delay(50);
+
+            // Release A's tick #1 probe as Exists -> loop MUST schedule tick #2 for B's fresh timeout.
+            releaseProbeATick1.TrySetResult(LocalSmbCheckResult.Exists);
+            Task waitTick2 = delayGate.WaitForCallAsync(2);
+            Task completed = await Task.WhenAny(waitTick2, Task.Delay(500));
+            Assert.Same(waitTick2, completed);
+        }
+
+        [Fact]
+        public async Task WatcherStateChanged_ThrowingOnFaulted_StillStarts30sLoopAndRecovers()
+        {
+            var recoveredWatcher = new FakeWorkshopWatcher();
+            bool nasRecovered = false;
+            var delayGate = new DelayGate(TimeSpan.FromSeconds(30));
+            var recoveredTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            using var observer = new WorkshopFileObserver(
+                (_, _, _) => Task.FromResult(LocalSmbCheckResult.Exists),
+                debounceWindow: TimeSpan.FromMilliseconds(20),
+                fallbackPollInterval: TimeSpan.FromSeconds(30),
+                delay: delayGate.DelayAsync,
+                watcherFactory: _ =>
+                {
+                    if (!nasRecovered)
+                    {
+                        throw new DirectoryNotFoundException("NAS down");
+                    }
+                    return recoveredWatcher;
+                });
+
+            observer.WatcherStateChanged += (_, e) =>
+            {
+                if (e.State == WorkshopWatcherState.Faulted)
+                {
+                    throw new InvalidOperationException("Subscriber failed on Faulted");
+                }
+                if (e.State == WorkshopWatcherState.Watching)
+                {
+                    recoveredTcs.TrySetResult(true);
+                }
+            };
+
+            observer.Configure(DeploymentA, 42, "in01", @"\\nas\SanXuat");
+
+            Task waitTick1 = delayGate.WaitForCallAsync(1);
+            Task completedTick = await Task.WhenAny(waitTick1, Task.Delay(500));
+            Assert.Same(waitTick1, completedTick);
+
+            nasRecovered = true;
+            delayGate.ReleaseCall(1);
+            await WaitForAsync(recoveredTcs.Task);
+            Assert.True(recoveredWatcher.IsStarted);
+        }
+
+        [Fact]
+        public async Task FaultWatcher_RepeatedFailuresWhileFaulted_DoesNotReEmitFaultedEvery30s()
+        {
+            var delayGate = new DelayGate(TimeSpan.FromSeconds(30));
+            int faultedEvents = 0;
+            var firstFaulted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            using var observer = new WorkshopFileObserver(
+                (_, _, _) => Task.FromResult(LocalSmbCheckResult.Missing),
+                debounceWindow: TimeSpan.FromMilliseconds(20),
+                fallbackPollInterval: TimeSpan.FromSeconds(30),
+                delay: delayGate.DelayAsync,
+                watcherFactory: _ => throw new DirectoryNotFoundException("NAS still offline"));
+
+            observer.WatcherStateChanged += (_, e) =>
+            {
+                if (e.State == WorkshopWatcherState.Faulted)
+                {
+                    Interlocked.Increment(ref faultedEvents);
+                    firstFaulted.TrySetResult(true);
+                }
+            };
+
+            observer.Configure(DeploymentA, 43, "in01", @"\\nas\SanXuat");
+            await WaitForAsync(firstFaulted.Task);
+            await delayGate.WaitForCallAsync(1);
+            delayGate.ReleaseCall(1);
+            await delayGate.WaitForCallAsync(2);
+
+            Assert.Equal(1, Volatile.Read(ref faultedEvents));
+        }
+
+        [Fact]
+        public async Task PublicConstructor_WithLocalSmbProbe_RoutesToProbeFileUnderRootAsync()
+        {
+            using var tmp = new TempDirScope();
+            var store = new LocalConfigStore(tmp.Path);
+            var probe = new LocalSmbProbe(store);
+            var readiness = new TaskCompletionSource<WorkshopFileReadinessEventArgs>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            using var observer = new WorkshopFileObserver(
+                probe,
+                debounceWindow: TimeSpan.FromMilliseconds(20),
+                fallbackPollInterval: TimeSpan.FromSeconds(30));
+
+            observer.FileReadinessChanged += (_, e) => readiness.TrySetResult(e);
+            // Non-UNC root: ProbeFileUnderRootAsync returns InvalidPath, whereas CheckFileExistsAsync would return Unverified.
+            observer.Configure(DeploymentA, 44, "in01", tmp.Path);
+            observer.SetTrackedOrders(
+                new[] { new ObservedWorkshopOrder(904, "2026-12-25/PW-2026-000904_v1_job.tif", 1, "g1") },
+                probeImmediately: false);
+
+            await observer.ProbeNowAsync();
+            await WaitForAsync(readiness.Task);
+            WorkshopFileReadinessEventArgs ev = await readiness.Task;
+            Assert.Equal(LocalSmbCheckResult.InvalidPath, ev.Result);
+        }
+
         private sealed class FakeWorkshopWatcher : IWorkshopDirectoryWatcher
         {
             public bool IsStarted { get; private set; }
