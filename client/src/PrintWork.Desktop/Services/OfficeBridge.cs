@@ -474,15 +474,24 @@ namespace PrintWork.Desktop.Services
                     ids = _touched.ToArray();
                     _touched.Clear();
                 }
-                // Also for a table whose first load is still running: it starts over.
-                foreach (OrderTable table in Tables)
+                try
                 {
-                    table.Store.NoteServerChange();
+                    // Also for a table whose first load is still running: it starts over.
+                    foreach (OrderTable table in Tables)
+                    {
+                        table.Store.NoteServerChange();
+                    }
+                    List<OrderTable> loaded = Tables.Where(t => t.Store.Current is not null).ToList();
+                    if (loaded.Count != 0)
+                    {
+                        await RefreshRowsAsync(ids, loaded).ConfigureAwait(false);
+                    }
                 }
-                List<OrderTable> loaded = Tables.Where(t => t.Store.Current is not null).ToList();
-                if (loaded.Count != 0)
+                catch (Exception ex)
                 {
-                    await RefreshRowsAsync(ids, loaded).ConfigureAwait(false);
+                    // Leaving this loop by an exception would keep _touchRunning set and end row updates for good.
+                    _store.LogWarning($"Order row update failed: {ex.GetType().Name}");
+                    ReloadTables();
                 }
             }
         }

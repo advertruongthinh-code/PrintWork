@@ -902,6 +902,27 @@ namespace PrintWork.Core.Tests
         }
 
         [Fact]
+        public async Task An_unexpected_error_in_one_row_update_does_not_stop_the_next_ones()
+        {
+            JsonElement row = await FirstRowAsync("ready");
+            bool thrown = false;
+            _bridge.Push += (name, _) =>
+            {
+                if (!thrown && name == "local.refresh")
+                {
+                    thrown = true;
+                    throw new InvalidOperationException("unexpected");
+                }
+            };
+            var changed = new ServerEventMessage { Type = "orders_changed", OrderId = Id(row) };
+            await _bridge.HandleServerEventAsync(changed);
+            Assert.True(thrown);
+            _http.Clear();
+            await _bridge.HandleServerEventAsync(changed);
+            Assert.Contains($"GET /api/orders/{Id(row)}", _http.All());
+        }
+
+        [Fact]
         public async Task Events_without_ids_touch_only_the_dropzone_and_operator_copies_are_dropped()
         {
             await SendAsync("GET", "orders", null, 200);
