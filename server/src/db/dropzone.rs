@@ -9,7 +9,7 @@ use crate::error::AppError;
 
 use super::Db;
 use super::audit::insert_admin_audit_log;
-use super::sessions::touch_session_network_zone_tx;
+use super::sessions::{require_active_session_tx, touch_session_network_zone_tx};
 
 #[derive(Debug, Clone)]
 pub struct StagedDropzoneItem {
@@ -70,6 +70,7 @@ impl Db {
         let mut conn = self.lock()?;
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let now = now_ms();
+        require_active_session_tx(&tx, actor_session_id, now)?;
         let mut added = Vec::new();
         let mut already_present = Vec::new();
         for rel in rel_paths {
@@ -111,6 +112,7 @@ impl Db {
         let mut conn = self.lock()?;
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let now = now_ms();
+        require_active_session_tx(&tx, actor_session_id, now)?;
         let mut removed = Vec::new();
         let mut skipped_attached = Vec::new();
         for rel in rel_paths {

@@ -97,6 +97,7 @@
   <data name="Err_order_not_found" xml:space="preserve"><value>Không tìm thấy lệnh sản xuất.</value></data>
   <data name="Err_catalog_item_not_found" xml:space="preserve"><value>Không tìm thấy mục danh mục hoặc phiên yêu cầu.</value></data>
   <data name="Err_revision_conflict" xml:space="preserve"><value>Lệnh vừa được người khác cập nhật. Vui lòng làm mới rồi thử lại.</value></data>
+  <data name="Err_role_mapping_drift" xml:space="preserve"><value>Tệp ánh xạ AD trên đĩa đã bị thay đổi ngoài ứng dụng. Khởi động lại máy chủ để nạp bản trên đĩa trước khi lưu.</value></data>
   <data name="Err_file_version_conflict" xml:space="preserve"><value>Phiên bản tệp đã thay đổi trên máy chủ.</value></data>
   <data name="Err_offline_complete_conflict" xml:space="preserve"><value>Xung đột đồng bộ offline: lệnh đã được Văn phòng thay đổi, đổi thợ, thay tệp hoặc hủy/xóa.</value></data>
   <data name="Err_roll_width_exceeded" xml:space="preserve"><value>Khổ in vượt quá chiều rộng cuộn tối đa của máy in.</value></data>
