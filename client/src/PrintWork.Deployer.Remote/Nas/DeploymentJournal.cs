@@ -1,0 +1,557 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Threading.Tasks;
+using PrintWork.Deployer.Core.Contracts;
+using PrintWork.Deployer.Core.Services;
+using PrintWork.Deployer.Remote.Commands;
+
+namespace PrintWork.Deployer.Remote.Nas
+{
+    /// <summary>
+    /// Durable per-run state stored in deploy-state/journal-&lt;runId&gt;.json on the NAS.
+    /// Carries identifiers and verification evidence only; never holds credentials, passwords or tokens.
+    /// </summary>
+    public sealed class DeploymentJournalRecord
+    {
+        public const int CurrentSchemaVersion = 1;
+
+        private static readonly Regex RunIdPattern = new Regex(@"\A[0-9a-f]{32}\z", RegexOptions.CultureInvariant);
+        private static readonly Regex Hex64Pattern = new Regex(@"\A[0-9a-f]{64}\z", RegexOptions.CultureInvariant);
+
+        public DeploymentJournalRecord(
+            string runId,
+            string mode,
+            string? deploymentId,
+            string? previousVersion,
+            string targetVersion,
+            string packageChecksum,
+            string intendedPhase,
+            string completedPhase,
+            bool startRequested,
+            int? sourceSchemaVersion,
+            int? targetSchemaVersion,
+            bool? initiallyRunning,
+            string? backupId,
+            string? snapshotFolder,
+            string? roleMappingRevision,
+            string? roleMappingHash,
+            int? roleMappingEntries,
+            string updatedUtc)
+        {
+            RunId = ValidateRunId(runId);
+            Mode = mode == "Upgrade" || mode == "Bootstrap"
+                ? mode
+                : throw new DeployerException(DeployerErrorCode.StepFailed, "invalid deployment journal mode");
+            DeploymentId = deploymentId;
+            PreviousVersion = previousVersion;
+            TargetVersion = string.IsNullOrWhiteSpace(targetVersion)
+                ? throw new DeployerException(DeployerErrorCode.StepFailed, "journal target_version is required")
+                : targetVersion;
+            PackageChecksum = ValidateHex64(packageChecksum, "package_checksum");
+            IntendedPhase = ValidateIntendedPhase(intendedPhase);
+            CompletedPhase = ValidateCompletedPhase(completedPhase);
+            StartRequested = startRequested;
+            SourceSchemaVersion = sourceSchemaVersion;
+            TargetSchemaVersion = targetSchemaVersion;
+            InitiallyRunning = initiallyRunning;
+            BackupId = backupId;
+            SnapshotFolder = snapshotFolder;
+            RoleMappingRevision = roleMappingRevision is null ? null : ValidateHex64(roleMappingRevision, "role_mapping_revision");
+            RoleMappingHash = roleMappingHash is null ? null : ValidateHex64(roleMappingHash, "role_mapping_hash");
+            RoleMappingEntries = roleMappingEntries;
+            UpdatedUtc = string.IsNullOrWhiteSpace(updatedUtc)
+                ? throw new DeployerException(DeployerErrorCode.StepFailed, "journal updated_utc is required")
+                : updatedUtc;
+
+            ValidateConsistency();
+        }
+
+        public int SchemaVersion => CurrentSchemaVersion;
+
+        public string RunId { get; }
+
+        public string Mode { get; }
+
+        public string? DeploymentId { get; }
+
+        public string? PreviousVersion { get; }
+
+        public string TargetVersion { get; }
+
+        public string PackageChecksum { get; }
+
+        public string IntendedPhase { get; }
+
+        public string CompletedPhase { get; }
+
+        public bool StartRequested { get; }
+
+        public int? SourceSchemaVersion { get; }
+
+        public int? TargetSchemaVersion { get; }
+
+        public bool? InitiallyRunning { get; }
+
+        public string? BackupId { get; }
+
+        public string? SnapshotFolder { get; }
+
+        public string? RoleMappingRevision { get; }
+
+        public string? RoleMappingHash { get; }
+
+        public int? RoleMappingEntries { get; }
+
+        public string UpdatedUtc { get; }
+
+        /// <summary>Only Done or pre-P6 Aborted is terminal; NeedsManualRecovery or any mid-phase journal blocks subsequent runs.</summary>
+        public bool IsTerminal =>
+            (string.Equals(CompletedPhase, "Done", StringComparison.Ordinal)
+                && string.Equals(IntendedPhase, "Done", StringComparison.Ordinal))
+            || (!StartRequested
+                && string.Equals(CompletedPhase, "Aborted", StringComparison.Ordinal)
+                && string.Equals(IntendedPhase, "Aborted", StringComparison.Ordinal));
+
+        public DeploymentJournalRecord WithUpdate(
+            string intendedPhase,
+            string completedPhase,
+            bool? startRequested = null,
+            string? deploymentId = null,
+            int? sourceSchemaVersion = null,
+            bool? initiallyRunning = null,
+            string? backupId = null,
+            string? snapshotFolder = null,
+            string? roleMappingRevision = null,
+            string? roleMappingHash = null,
+            int? roleMappingEntries = null,
+            DateTime? utcNow = null)
+        {
+            bool nextStartRequested = StartRequested || (startRequested ?? false);
+            return new DeploymentJournalRecord(
+                RunId,
+                Mode,
+                deploymentId ?? DeploymentId,
+                PreviousVersion,
+                TargetVersion,
+                PackageChecksum,
+                intendedPhase,
+                completedPhase,
+                nextStartRequested,
+                sourceSchemaVersion ?? SourceSchemaVersion,
+                TargetSchemaVersion,
+                initiallyRunning ?? InitiallyRunning,
+                backupId ?? BackupId,
+                snapshotFolder ?? SnapshotFolder,
+                roleMappingRevision ?? RoleMappingRevision,
+                roleMappingHash ?? RoleMappingHash,
+                roleMappingEntries ?? RoleMappingEntries,
+                (utcNow ?? DateTime.UtcNow).ToUniversalTime().ToString(ConfigGenerator.RoleMappingTimeFormat, CultureInfo.InvariantCulture));
+        }
+
+        public string ToJson()
+        {
+            using var ms = new MemoryStream();
+            using (var w = new Utf8JsonWriter(ms, new JsonWriterOptions { Indented = true }))
+            {
+                w.WriteStartObject();
+                w.WriteNumber("schema_version", SchemaVersion);
+                w.WriteString("run_id", RunId);
+                w.WriteString("mode", Mode);
+                WriteOptionalString(w, "deployment_id", DeploymentId);
+                WriteOptionalString(w, "previous_version", PreviousVersion);
+                w.WriteString("target_version", TargetVersion);
+                w.WriteString("package_checksum", PackageChecksum);
+                w.WriteString("intended_phase", IntendedPhase);
+                w.WriteString("completed_phase", CompletedPhase);
+                w.WriteBoolean("start_requested", StartRequested);
+                WriteOptionalInt(w, "source_schema_version", SourceSchemaVersion);
+                WriteOptionalInt(w, "target_schema_version", TargetSchemaVersion);
+                WriteOptionalBool(w, "initially_running", InitiallyRunning);
+                WriteOptionalString(w, "backup_id", BackupId);
+                WriteOptionalString(w, "snapshot_folder", SnapshotFolder);
+                WriteOptionalString(w, "role_mapping_revision", RoleMappingRevision);
+                WriteOptionalString(w, "role_mapping_hash", RoleMappingHash);
+                WriteOptionalInt(w, "role_mapping_entries", RoleMappingEntries);
+                w.WriteString("updated_utc", UpdatedUtc);
+                w.WriteEndObject();
+            }
+
+            return new UTF8Encoding(false).GetString(ms.ToArray()) + "\n";
+        }
+
+        public static DeploymentJournalRecord Parse(string json)
+        {
+            if (string.IsNullOrWhiteSpace(json))
+            {
+                throw new DeployerException(DeployerErrorCode.StepFailed, "deployment journal is empty");
+            }
+
+            JsonDocument doc;
+            try
+            {
+                doc = JsonDocument.Parse(json);
+            }
+            catch (JsonException)
+            {
+                throw new DeployerException(DeployerErrorCode.StepFailed, "deployment journal is not valid JSON");
+            }
+
+            using (doc)
+            {
+                JsonElement root = doc.RootElement;
+                if (root.ValueKind != JsonValueKind.Object)
+                {
+                    throw new DeployerException(DeployerErrorCode.StepFailed, "deployment journal root must be an object");
+                }
+
+                if (!root.TryGetProperty("schema_version", out JsonElement sv)
+                    || sv.ValueKind != JsonValueKind.Number
+                    || !sv.TryGetInt32(out int schema)
+                    || schema != CurrentSchemaVersion)
+                {
+                    throw new DeployerException(DeployerErrorCode.StepFailed, "unsupported deployment journal schema_version");
+                }
+
+                return new DeploymentJournalRecord(
+                    RequiredString(root, "run_id"),
+                    RequiredString(root, "mode"),
+                    OptionalString(root, "deployment_id"),
+                    OptionalString(root, "previous_version"),
+                    RequiredString(root, "target_version"),
+                    RequiredString(root, "package_checksum"),
+                    RequiredString(root, "intended_phase"),
+                    RequiredString(root, "completed_phase"),
+                    RequiredBool(root, "start_requested"),
+                    OptionalInt(root, "source_schema_version"),
+                    OptionalInt(root, "target_schema_version"),
+                    OptionalBool(root, "initially_running"),
+                    OptionalString(root, "backup_id"),
+                    OptionalString(root, "snapshot_folder"),
+                    OptionalString(root, "role_mapping_revision"),
+                    OptionalString(root, "role_mapping_hash"),
+                    OptionalInt(root, "role_mapping_entries"),
+                    RequiredString(root, "updated_utc"));
+            }
+        }
+
+        internal static string ValidateRunId(string runId)
+        {
+            if (runId is null || !RunIdPattern.IsMatch(runId))
+            {
+                throw new DeployerException(DeployerErrorCode.StepFailed, "deployment journal run_id must be 32 lowercase hex characters");
+            }
+
+            return runId;
+        }
+
+        private void ValidateConsistency()
+        {
+            int intendedRank = PhaseRank(IntendedPhase);
+            int completedRank = PhaseRank(CompletedPhase);
+            if (IntendedPhase != "NeedsManualRecovery" && completedRank > intendedRank)
+            {
+                throw new DeployerException(DeployerErrorCode.StepFailed, "deployment journal completed_phase cannot exceed intended_phase");
+            }
+
+            if (StartRequested && IntendedPhase != "NeedsManualRecovery" && intendedRank < PhaseRank("P6"))
+            {
+                throw new DeployerException(DeployerErrorCode.StepFailed, "deployment journal has start_requested set before P6");
+            }
+
+            if (StartRequested && string.Equals(CompletedPhase, "Aborted", StringComparison.Ordinal))
+            {
+                throw new DeployerException(DeployerErrorCode.StepFailed, "deployment journal cannot mark Aborted after start_requested");
+            }
+        }
+
+        private static string ValidateHex64(string value, string field)
+        {
+            if (value is null || !Hex64Pattern.IsMatch(value))
+            {
+                throw new DeployerException(DeployerErrorCode.StepFailed, "deployment journal " + field + " must be 64 lowercase hex characters");
+            }
+
+            return value;
+        }
+
+        private static string ValidateIntendedPhase(string phase) => phase switch
+        {
+            "P2" or "P3" or "P4" or "P5" or "P6" or "P7" or "Done" or "Aborted" or "NeedsManualRecovery" => phase,
+            _ => throw new DeployerException(DeployerErrorCode.StepFailed, "invalid deployment journal intended_phase"),
+        };
+
+        private static string ValidateCompletedPhase(string phase) => phase switch
+        {
+            "None" or "P2" or "P3" or "P4" or "P5" or "P6" or "P7" or "Done" or "Aborted" => phase,
+            _ => throw new DeployerException(DeployerErrorCode.StepFailed, "invalid deployment journal completed_phase"),
+        };
+
+        private static int PhaseRank(string phase) => phase switch
+        {
+            "None" => 0,
+            "P2" => 2,
+            "P3" => 3,
+            "P4" => 4,
+            "P5" => 5,
+            "P6" => 6,
+            "P7" => 7,
+            "Done" => 10,
+            "Aborted" => 10,
+            "NeedsManualRecovery" => 10,
+            _ => -1,
+        };
+
+        private static void WriteOptionalString(Utf8JsonWriter w, string name, string? value)
+        {
+            if (value is null)
+            {
+                w.WriteNull(name);
+            }
+            else
+            {
+                w.WriteString(name, value);
+            }
+        }
+
+        private static void WriteOptionalInt(Utf8JsonWriter w, string name, int? value)
+        {
+            if (value.HasValue)
+            {
+                w.WriteNumber(name, value.Value);
+            }
+            else
+            {
+                w.WriteNull(name);
+            }
+        }
+
+        private static void WriteOptionalBool(Utf8JsonWriter w, string name, bool? value)
+        {
+            if (value.HasValue)
+            {
+                w.WriteBoolean(name, value.Value);
+            }
+            else
+            {
+                w.WriteNull(name);
+            }
+        }
+
+        private static string RequiredString(JsonElement obj, string name)
+        {
+            if (!obj.TryGetProperty(name, out JsonElement v) || v.ValueKind != JsonValueKind.String)
+            {
+                throw new DeployerException(DeployerErrorCode.StepFailed, "deployment journal is missing " + name);
+            }
+
+            return v.GetString() ?? string.Empty;
+        }
+
+        private static string? OptionalString(JsonElement obj, string name)
+        {
+            if (!obj.TryGetProperty(name, out JsonElement v) || v.ValueKind == JsonValueKind.Null)
+            {
+                return null;
+            }
+
+            if (v.ValueKind != JsonValueKind.String)
+            {
+                throw new DeployerException(DeployerErrorCode.StepFailed, "deployment journal field " + name + " must be a string");
+            }
+
+            return v.GetString();
+        }
+
+        private static int? OptionalInt(JsonElement obj, string name)
+        {
+            if (!obj.TryGetProperty(name, out JsonElement v) || v.ValueKind == JsonValueKind.Null)
+            {
+                return null;
+            }
+
+            if (v.ValueKind != JsonValueKind.Number || !v.TryGetInt32(out int n))
+            {
+                throw new DeployerException(DeployerErrorCode.StepFailed, "deployment journal field " + name + " must be an integer");
+            }
+
+            return n;
+        }
+
+        private static bool RequiredBool(JsonElement obj, string name)
+        {
+            if (!obj.TryGetProperty(name, out JsonElement v) || (v.ValueKind != JsonValueKind.True && v.ValueKind != JsonValueKind.False))
+            {
+                throw new DeployerException(DeployerErrorCode.StepFailed, "deployment journal field " + name + " must be a boolean");
+            }
+
+            return v.GetBoolean();
+        }
+
+        private static bool? OptionalBool(JsonElement obj, string name)
+        {
+            if (!obj.TryGetProperty(name, out JsonElement v) || v.ValueKind == JsonValueKind.Null)
+            {
+                return null;
+            }
+
+            if (v.ValueKind != JsonValueKind.True && v.ValueKind != JsonValueKind.False)
+            {
+                throw new DeployerException(DeployerErrorCode.StepFailed, "deployment journal field " + name + " must be a boolean");
+            }
+
+            return v.GetBoolean();
+        }
+    }
+
+    /// <summary>
+    /// Writes and inspects durable P2-P7 deployment journals on the NAS under deploy-state/ using
+    /// atomic temp-write + fsync + rename + parent directory fsync. Never writes credentials.
+    /// </summary>
+    public sealed class DeploymentJournal
+    {
+        private const int MaxJournalBytes = 64 * 1024;
+        private const string JournalPrefix = "journal-";
+        private const string JournalSuffix = ".json";
+        private static readonly Regex JournalFilePattern = new Regex(@"\Ajournal-[0-9a-f]{32}\.json\z", RegexOptions.CultureInvariant);
+
+        private readonly ISshSession _ssh;
+        private readonly NasShell _shell;
+        private readonly NasLayout _layout;
+        private readonly bool _elevate;
+        private readonly int _uid;
+        private readonly int _gid;
+
+        public DeploymentJournal(ISshSession ssh, NasShell shell, NasLayout layout, RemoteCapabilities caps, int uid, int gid)
+        {
+            _ssh = ssh ?? throw new ArgumentNullException(nameof(ssh));
+            _shell = shell ?? throw new ArgumentNullException(nameof(shell));
+            _layout = layout ?? throw new ArgumentNullException(nameof(layout));
+            _elevate = (caps ?? throw new ArgumentNullException(nameof(caps))).ElevateFiles;
+            _uid = uid;
+            _gid = gid;
+        }
+
+        public string PathFor(string runId) =>
+            _layout.DeployStateDir + "/" + JournalPrefix + DeploymentJournalRecord.ValidateRunId(runId) + JournalSuffix;
+
+        /// <summary>Durably writes a phase intent before side effects occur.</summary>
+        public Task WriteIntentAsync(DeploymentJournalRecord record, CancellationToken ct) =>
+            WriteDurableAsync(record, ct);
+
+        /// <summary>Durably writes a phase completion after verifying its outcome.</summary>
+        public Task WriteCompletedAsync(DeploymentJournalRecord record, CancellationToken ct) =>
+            WriteDurableAsync(record, ct);
+
+        /// <summary>Reads and validates one run journal; returns null when absent, throws when corrupt or inconsistent.</summary>
+        public async Task<DeploymentJournalRecord?> ReadAsync(string runId, CancellationToken ct)
+        {
+            string? text = await _shell.ReadTextAsync(PathFor(runId), MaxJournalBytes, ct).ConfigureAwait(false);
+            if (text is null)
+            {
+                return null;
+            }
+
+            DeploymentJournalRecord parsed = DeploymentJournalRecord.Parse(text);
+            if (!string.Equals(parsed.RunId, runId, StringComparison.Ordinal))
+            {
+                throw new DeployerException(DeployerErrorCode.StepFailed, "deployment journal run_id does not match its file name");
+            }
+
+            return parsed;
+        }
+
+        /// <summary>
+        /// Scans deploy-state/ under lock for unfinished journals. Any corrupt, unreadable or inconsistent journal
+        /// stops the caller immediately rather than guessing success.
+        /// </summary>
+        public async Task<IReadOnlyList<DeploymentJournalRecord>> FindIncompleteJournalsAsync(CancellationToken ct)
+        {
+            IReadOnlyList<string> names = await _shell.ListNamesAsync(_layout.DeployStateDir, ct).ConfigureAwait(false);
+            var incomplete = new List<DeploymentJournalRecord>();
+            foreach (string name in names)
+            {
+                if (!name.StartsWith(JournalPrefix, StringComparison.Ordinal) || !name.EndsWith(JournalSuffix, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                if (!JournalFilePattern.IsMatch(name))
+                {
+                    throw new DeployerException(DeployerErrorCode.StepFailed, "unexpected deployment journal file name in deploy-state");
+                }
+
+                string runId = name.Substring(JournalPrefix.Length, 32);
+                DeploymentJournalRecord? record = await ReadAsync(runId, ct).ConfigureAwait(false);
+                if (record is null)
+                {
+                    throw new DeployerException(DeployerErrorCode.StepFailed, "deployment journal disappeared during inspection");
+                }
+
+                if (!record.IsTerminal)
+                {
+                    incomplete.Add(record);
+                }
+            }
+
+            return incomplete;
+        }
+
+        private async Task WriteDurableAsync(DeploymentJournalRecord record, CancellationToken ct)
+        {
+            if (record is null)
+            {
+                throw new ArgumentNullException(nameof(record));
+            }
+
+            await _shell.MakeDirectoryAsync(_layout.DeployStateDir, "0700", _uid, _gid, ct).ConfigureAwait(false);
+
+            string target = PathFor(record.RunId);
+            string json = record.ToJson();
+
+            // Atomic temp-write + file fsync + rename + parent directory fsync. Never places content in argv.
+            const string script =
+                "set -eu\n" +
+                "umask 077\n" +
+                "[ ! -L \"$1\" ] || exit 4\n" +
+                "dir=$(dirname -- \"$1\")\n" +
+                "[ -d \"$dir\" ] && [ ! -L \"$dir\" ] || exit 4\n" +
+                "t=\"$1.pw-jnl.$$\"\n" +
+                "trap 'rm -f -- \"$t\"' 0\n" +
+                "cat > \"$t\"\n" +
+                "chown \"$2:$3\" \"$t\"\n" +
+                "chmod 0600 \"$t\"\n" +
+                "if command -v python3 >/dev/null 2>&1; then\n" +
+                "  python3 -c 'import os,sys; fd=os.open(sys.argv[1],os.O_RDONLY); os.fsync(fd); os.close(fd)' \"$t\"\n" +
+                "else\n" +
+                "  sync \"$t\" 2>/dev/null || sync\n" +
+                "fi\n" +
+                "mv -f -- \"$t\" \"$1\"\n" +
+                "if command -v python3 >/dev/null 2>&1; then\n" +
+                "  python3 -c 'import os,sys; fd=os.open(sys.argv[1],os.O_RDONLY); os.fsync(fd); os.close(fd)' \"$dir\"\n" +
+                "else\n" +
+                "  sync \"$dir\" 2>/dev/null || sync\n" +
+                "fi\n" +
+                "trap - 0\n";
+
+            var args = new[]
+            {
+                "-c", script, "sh", target,
+                Arg.Id(_uid, "uid"), Arg.Id(_gid, "gid"),
+            };
+
+            CommandResult result = await _ssh.RunAsync(new RemoteCommand("sh", args, json, _elevate), ct).ConfigureAwait(false);
+            if (!result.Succeeded)
+            {
+                throw new DeployerException(
+                    DeployerErrorCode.StepFailed,
+                    "deployment journal could not be written and synced durably (exit " + result.ExitCode.ToString(CultureInfo.InvariantCulture) + ")");
+            }
+        }
+    }
+}

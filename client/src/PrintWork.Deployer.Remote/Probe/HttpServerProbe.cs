@@ -94,15 +94,21 @@ namespace PrintWork.Deployer.Remote.Probe
                 }
 
                 (string? token, string? role) = ParseLogin(text);
-
-                // A session that was opened is closed in every case, also when the answer is unusable.
-                await LogoutQuietlyAsync(baseUri, token, ct).ConfigureAwait(false);
-                if (role is null)
+                try
                 {
-                    throw new DeployerException(DeployerErrorCode.CanaryFailed, "the login answer has no role");
-                }
+                    if (role is null)
+                    {
+                        throw new DeployerException(DeployerErrorCode.CanaryFailed, "the login answer has no role");
+                    }
 
-                return new CanaryResult(true, role, null);
+                    return new CanaryResult(true, role, null);
+                }
+                finally
+                {
+                    // A session that was opened is closed in every case, also when the answer is unusable.
+                    using var logoutCts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                    await LogoutQuietlyAsync(baseUri, token, logoutCts.Token).ConfigureAwait(false);
+                }
             }
             catch (HttpRequestException)
             {
@@ -111,6 +117,87 @@ namespace PrintWork.Deployer.Remote.Probe
             catch (TaskCanceledException) when (!ct.IsCancellationRequested)
             {
                 throw new DeployerException(DeployerErrorCode.CanaryFailed, "the server did not answer in time");
+            }
+        }
+
+        public async Task<AdminRoleMappingProbeResult> VerifyAdminRoleMappingAsync(
+            CanaryAccount account,
+            RoleMappingExpectation expectation,
+            CancellationToken ct)
+        {
+            if (account is null)
+            {
+                throw new ArgumentNullException(nameof(account));
+            }
+
+            if (expectation is null)
+            {
+                throw new ArgumentNullException(nameof(expectation));
+            }
+
+            Uri baseUri = BaseOrThrow(NetworkZone.OfficeLan, DeployerErrorCode.CanaryFailed);
+            if (!IsSafeForSecrets(baseUri))
+            {
+                throw new DeployerException(DeployerErrorCode.CanaryFailed, "the canary login needs a loopback or https address");
+            }
+
+            string body = JsonSerializer.Serialize(new { username = account.Username, password = account.Password });
+            string? token = null;
+            try
+            {
+                string? role;
+                using (HttpRequestMessage loginReq = Request(HttpMethod.Post, new Uri(baseUri, "api/auth/login")))
+                {
+                    loginReq.Content = new StringContent(body, Encoding.UTF8, "application/json");
+                    using HttpResponseMessage loginResp = await _http.SendAsync(loginReq, ct).ConfigureAwait(false);
+                    string loginText = await ReadBodyAsync(loginResp, ct).ConfigureAwait(false);
+                    if (!loginResp.IsSuccessStatusCode)
+                    {
+                        return new AdminRoleMappingProbeResult(false, "canary login failed", ErrorCodeOf(loginText) ?? "http_" + (int)loginResp.StatusCode);
+                    }
+
+                    (token, role) = ParseLogin(loginText);
+                }
+
+                if (!string.Equals(role, "manager", StringComparison.Ordinal))
+                {
+                    return new AdminRoleMappingProbeResult(false, "canary account is not a manager", "forbidden_role");
+                }
+
+                if (string.IsNullOrEmpty(token))
+                {
+                    return new AdminRoleMappingProbeResult(false, "login response contained no session token");
+                }
+
+                using HttpRequestMessage getReq = Request(HttpMethod.Get, new Uri(baseUri, "api/admin/role-mapping"));
+                getReq.Headers.TryAddWithoutValidation("Authorization", "Bearer " + token);
+                using HttpResponseMessage getResp = await _http.SendAsync(getReq, ct).ConfigureAwait(false);
+                string getText = await ReadBodyAsync(getResp, ct).ConfigureAwait(false);
+                if (!getResp.IsSuccessStatusCode)
+                {
+                    return new AdminRoleMappingProbeResult(
+                        false,
+                        "admin role-mapping returned HTTP " + (int)getResp.StatusCode,
+                        ErrorCodeOf(getText) ?? "http_" + (int)getResp.StatusCode);
+                }
+
+                return EvaluateAdminRoleMappingResponse(getText, expectation);
+            }
+            catch (HttpRequestException)
+            {
+                throw new DeployerException(DeployerErrorCode.CanaryFailed, "the server could not be reached");
+            }
+            catch (TaskCanceledException) when (!ct.IsCancellationRequested)
+            {
+                throw new DeployerException(DeployerErrorCode.CanaryFailed, "the server did not answer in time");
+            }
+            finally
+            {
+                if (!string.IsNullOrEmpty(token))
+                {
+                    using var logoutCts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                    await LogoutQuietlyAsync(baseUri, token, logoutCts.Token).ConfigureAwait(false);
+                }
             }
         }
 
@@ -250,13 +337,79 @@ namespace PrintWork.Deployer.Remote.Probe
                     entries = n;
                 }
 
+                string? hashPrefix = OptionalString(rm, "hash_prefix");
                 string? deploymentId = OptionalString(root, "deployment_id");
                 string? version = OptionalString(root, "server_version");
-                return new HealthSnapshot(dbOk, manifestOk, loaded, entries, deploymentId, version);
+                return new HealthSnapshot(dbOk, manifestOk, loaded, entries, deploymentId, version, hashPrefix);
             }
             catch (JsonException)
             {
                 throw new DeployerException(DeployerErrorCode.HealthCheckFailed, "health is not valid JSON");
+            }
+        }
+
+        /// <summary>
+        /// Evaluates GET /api/admin/role-mapping against P3/P5 expectations (schema_version, revision, hash, entry count).
+        /// Never returns full entries or secrets in the failure reason.
+        /// </summary>
+        internal static AdminRoleMappingProbeResult EvaluateAdminRoleMappingResponse(string json, RoleMappingExpectation expectation)
+        {
+            if (expectation is null)
+            {
+                throw new ArgumentNullException(nameof(expectation));
+            }
+
+            try
+            {
+                using JsonDocument doc = JsonDocument.Parse(json);
+                JsonElement root = doc.RootElement;
+                if (root.ValueKind != JsonValueKind.Object)
+                {
+                    return new AdminRoleMappingProbeResult(false, "admin role-mapping response is not a JSON object");
+                }
+
+                if (!root.TryGetProperty("schema_version", out JsonElement sv) || sv.ValueKind != JsonValueKind.Number || !sv.TryGetInt32(out int schema) || schema != RoleMappingFile.SchemaVersion)
+                {
+                    return new AdminRoleMappingProbeResult(false, "admin role-mapping schema_version is missing or unsupported");
+                }
+
+                string? revision = OptionalString(root, "revision");
+                if (string.IsNullOrWhiteSpace(revision))
+                {
+                    return new AdminRoleMappingProbeResult(false, "admin role-mapping revision is missing");
+                }
+
+                string? hash = OptionalString(root, "hash");
+                if (string.IsNullOrWhiteSpace(hash))
+                {
+                    return new AdminRoleMappingProbeResult(false, "admin role-mapping hash is missing");
+                }
+
+                if (!root.TryGetProperty("entries", out JsonElement entries) || entries.ValueKind != JsonValueKind.Array)
+                {
+                    return new AdminRoleMappingProbeResult(false, "admin role-mapping entries is missing");
+                }
+
+                if (entries.GetArrayLength() != expectation.ExpectedEntries)
+                {
+                    return new AdminRoleMappingProbeResult(false, "admin role-mapping entry count mismatch");
+                }
+
+                if (!string.Equals(hash, expectation.ExpectedHash, StringComparison.Ordinal))
+                {
+                    return new AdminRoleMappingProbeResult(false, "admin role-mapping permission hash mismatch");
+                }
+
+                if (!string.Equals(revision, expectation.ExpectedRevision, StringComparison.Ordinal))
+                {
+                    return new AdminRoleMappingProbeResult(false, "admin role-mapping revision mismatch");
+                }
+
+                return new AdminRoleMappingProbeResult(true, null);
+            }
+            catch (JsonException)
+            {
+                return new AdminRoleMappingProbeResult(false, "admin role-mapping response is not valid JSON");
             }
         }
 
@@ -311,6 +464,9 @@ namespace PrintWork.Deployer.Remote.Probe
                 using HttpResponseMessage response = await _http.SendAsync(request, ct).ConfigureAwait(false);
             }
             catch (HttpRequestException)
+            {
+            }
+            catch (OperationCanceledException)
             {
             }
         }

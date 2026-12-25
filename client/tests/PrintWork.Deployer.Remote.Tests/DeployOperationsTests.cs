@@ -51,11 +51,22 @@ namespace PrintWork.Deployer.Remote.Tests
                 Home + "/data/role-mapping.json", Home + "/updates/release-manifest.json",
             };
 
-            public HashSet<string> Images { get; } = new HashSet<string>(StringComparer.Ordinal);
+            public HashSet<string> Images { get; } = new HashSet<string>(StringComparer.Ordinal) { "printwork-server:1.0.0" };
 
             public Dictionary<string, string> ShaOf { get; } = new Dictionary<string, string>(StringComparer.Ordinal);
 
             public Dictionary<string, long> SizeOf { get; } = new Dictionary<string, long>(StringComparer.Ordinal);
+
+            public Dictionary<string, string> Journals { get; } = new Dictionary<string, string>(StringComparer.Ordinal);
+
+            public string RoleMappingContent { get; set; } =
+                "{\"schema_version\":1,\"entries\":[{\"sid\":\"S-1-5-21-1-2-3-1001\",\"kind\":\"group\",\"role\":\"manager\"}," +
+                "{\"sid\":\"S-1-5-21-1-2-3-1002\",\"kind\":\"group\",\"role\":\"coordinator\"}," +
+                "{\"sid\":\"S-1-5-21-1-2-3-1003\",\"kind\":\"group\",\"role\":\"operator\"}]}";
+
+            public string SchemaVersion { get; set; } = "7";
+
+            public string PendingIntentCount { get; set; } = "0";
 
             public bool ServerRunning { get; set; } = true;
 
@@ -82,6 +93,42 @@ namespace PrintWork.Deployer.Remote.Tests
 
             public CommandResult Answer(RemoteCommand c)
             {
+                if (c.Program == "install" && c.Args.Count > 0 && c.Args[0] == "-d")
+                {
+                    Existing.Add(c.Args.Last());
+                    return FakeSshSession.Ok();
+                }
+
+                if (c.Program == "sh" && c.Args.Count > 3 && c.Args[1].Contains(".pw-jnl."))
+                {
+                    Journals[c.Args[3]] = c.Stdin ?? string.Empty;
+                    Existing.Add(c.Args[3]);
+                    return FakeSshSession.Ok();
+                }
+
+                if (c.Program == "sh" && c.Args.Count > 3 && c.Args[1].Contains("ls -1A"))
+                {
+                    string dir = c.Args[3].TrimEnd('/') + "/";
+                    var names = Journals.Keys.Where(k => k.StartsWith(dir, StringComparison.Ordinal)).Select(k => k.Substring(dir.Length));
+                    return FakeSshSession.Ok(string.Join("\n", names) + (names.Any() ? "\n" : string.Empty));
+                }
+
+                if (c.Program == "sh" && c.Args.Count > 3 && c.Args[1].Contains("head -c"))
+                {
+                    string path = c.Args[3];
+                    if (Journals.TryGetValue(path, out string? j))
+                    {
+                        return FakeSshSession.Ok(j);
+                    }
+
+                    if (path.EndsWith("role-mapping.json", StringComparison.Ordinal))
+                    {
+                        return Existing.Contains(Home + "/data/role-mapping.json") ? FakeSshSession.Ok(RoleMappingContent) : FakeSshSession.Exit(3);
+                    }
+
+                    return FakeSshSession.Exit(3);
+                }
+
                 if (c.Program == "sh" && c.Args.Count > 3 && c.Args[1].StartsWith("[ -e \"$1\" ] && exit 0", StringComparison.Ordinal))
                 {
                     return Existing.Contains(c.Args[3]) ? FakeSshSession.Ok() : FakeSshSession.Exit(3);
@@ -89,7 +136,13 @@ namespace PrintWork.Deployer.Remote.Tests
 
                 if (c.Program == "sh" && c.Args.Count == 8 && c.Args[1].StartsWith("[ -e \"$4\" ]", StringComparison.Ordinal))
                 {
-                    return Existing.Contains(c.Args[6]) ? FakeSshSession.Ok() : FakeSshSession.Exit(3);
+                    if (!Existing.Contains(c.Args[6]))
+                    {
+                        return FakeSshSession.Exit(3);
+                    }
+
+                    Existing.Add(c.Args[7]);
+                    return FakeSshSession.Ok();
                 }
 
                 if (c.Program == "sh" && c.Args.Count > 1 && c.Args[1].Contains("grep -q"))
@@ -109,8 +162,9 @@ namespace PrintWork.Deployer.Remote.Tests
 
                 if (c.Program == "sqlite3")
                 {
-                    return c.Args.Contains("PRAGMA user_version;") ? FakeSshSession.Ok("7\n")
+                    return c.Args.Contains("PRAGMA user_version;") ? FakeSshSession.Ok(SchemaVersion + "\n")
                         : c.Args.Contains("PRAGMA integrity_check;") ? FakeSshSession.Ok("ok\n")
+                        : c.Args.Any(a => a.Contains("role_mapping_change")) ? FakeSshSession.Ok(PendingIntentCount + "\n")
                         : c.Args.Any(a => a.StartsWith("SELECT deployment_id", StringComparison.Ordinal)) ? FakeSshSession.Ok(DbId + "\n") : FakeSshSession.Ok();
                 }
 
@@ -169,7 +223,15 @@ namespace PrintWork.Deployer.Remote.Tests
                         }
 
                         return FakeSshSession.Ok(ServerRunning ? "true\n" : "false\n");
+                    case "stop":
+                        ServerRunning = false;
+                        return FakeSshSession.Ok();
                     case "compose":
+                        if (c.Args.Contains("up"))
+                        {
+                            ServerRunning = true;
+                        }
+
                         return c.Args.Contains("config") ? FakeSshSession.Exit(ComposeConfigExit) : FakeSshSession.Ok();
                     case "ps":
                         return FakeSshSession.Ok(ProjectContainers);
@@ -180,12 +242,17 @@ namespace PrintWork.Deployer.Remote.Tests
                     default:
                         if (c.Args.Contains("PRAGMA user_version;"))
                         {
-                            return FakeSshSession.Ok("7\n");
+                            return FakeSshSession.Ok(SchemaVersion + "\n");
                         }
 
                         if (c.Args.Contains("PRAGMA integrity_check;"))
                         {
                             return FakeSshSession.Ok("ok\n");
+                        }
+
+                        if (c.Args.Any(a => a.Contains("role_mapping_change")))
+                        {
+                            return FakeSshSession.Ok(PendingIntentCount + "\n");
                         }
 
                         return c.Args.Any(a => a.StartsWith("SELECT deployment_id", StringComparison.Ordinal)) ? FakeSshSession.Ok(DbId + "\n") : FakeSshSession.Ok();
@@ -212,6 +279,11 @@ namespace PrintWork.Deployer.Remote.Tests
             }
 
             public Task<CanaryResult> LoginCanaryAsync(CanaryAccount account, CancellationToken ct) => throw new NotSupportedException();
+
+            public Task<AdminRoleMappingProbeResult> VerifyAdminRoleMappingAsync(
+                CanaryAccount account,
+                RoleMappingExpectation expectation,
+                CancellationToken ct) => throw new NotSupportedException();
 
             public Task<UpdateProbeResult> TryDownloadUpdateAsync(NetworkZone zone, CancellationToken ct) => throw new NotSupportedException();
         }
@@ -253,7 +325,9 @@ namespace PrintWork.Deployer.Remote.Tests
                 string? releaseFilename = null,
                 string spool = "",
                 int maxAttempts = 60,
-                TimeSpan? tick = null)
+                TimeSpan? tick = null,
+                int maxSchema = 8,
+                string? roleMappingOverride = null)
             {
                 Source.Packages[ServerPkg] = Encoding.ASCII.GetBytes("server-package");
                 Source.Packages[ThumbsPkg] = Encoding.ASCII.GetBytes("thumbs-package");
@@ -269,7 +343,7 @@ namespace PrintWork.Deployer.Remote.Tests
 
                 string Entry(string name) => "{\"name\":\"" + name + "\",\"size\":" + Source.Packages[name].Length + ",\"sha256\":\"" + Sha(Source.Packages[name]) + "\"";
                 string json = "{\"schema_version\":1,\"version\":\"1.1.0\",\"sequence\":7,\"min_deployer_version\":\"1.0.0\",\"created_utc\":\"2026-11-29T00:00:00Z\",\"packages\":["
-                    + Entry(ServerPkg) + ",\"max_schema_version\":6}"
+                    + Entry(ServerPkg) + ",\"max_schema_version\":" + maxSchema + "}"
                     + (listThumbs ? "," + Entry(ThumbsPkg) + "}" : string.Empty)
                     + "," + Entry(ClientPkg) + "}," + Entry(ReleaseManifest) + "}],\"signature\":\"AAAA\"}";
                 var verified = new ManifestVerification(DeployManifest.Parse(json), new string('a', 64));
@@ -293,7 +367,7 @@ namespace PrintWork.Deployer.Remote.Tests
                         AdBaseDn = "OU=BENTRE,DC=adver-tt,DC=local",
                         CloudflareTunnelToken = token,
                     },
-                    RoleMappingJson = "{\"entries\":[]}",
+                    RoleMappingJson = roleMappingOverride ?? (mode == DeployMode.Bootstrap ? Nas.RoleMappingContent : null),
                     Secrets = secrets,
                     LocalSpoolDir = spool,
                     UtcNow = () =>
@@ -745,14 +819,21 @@ namespace PrintWork.Deployer.Remote.Tests
         }
 
         [Fact]
-        public async Task An_upgrade_backs_up_the_database_and_snapshots_the_config()
+        public async Task An_upgrade_stops_the_server_backs_up_the_database_and_snapshots_the_config_with_p3_evidence()
         {
             var rig = new Rig();
             DeploySnapshot snap = await rig.Ops.BackUpAsync(rig.Request, CancellationToken.None);
             Assert.Equal("printwork-db-1.0.0-s7-20261129T130000Z.sqlite", snap.BackupFileName);
             Assert.Equal(Stamp, snap.FolderName);
             Assert.True(snap.HadRoleMapping);
-            Assert.Contains(rig.Ssh.Commands, c => c.Program == Docker && c.Args.Count > 0 && c.Args[0] == "exec" && c.Args.Last().StartsWith(".backup", StringComparison.Ordinal));
+            Assert.True(snap.InitiallyRunning);
+            Assert.Equal(Id, snap.DeploymentId);
+            Assert.Equal(7, snap.SourceSchemaVersion);
+            Assert.Equal(SnapshotService.ComputeRevision(rig.Nas.RoleMappingContent), snap.RoleMappingRevision);
+            Assert.Equal(RoleMappingFile.Parse(rig.Nas.RoleMappingContent).CanonicalHash(), snap.RoleMappingHash);
+            Assert.Equal(3, snap.RoleMappingEntries);
+            Assert.Contains(rig.Ssh.Commands, c => c.Program == Docker && c.Args.Count > 0 && c.Args[0] == "stop");
+            Assert.Contains(rig.Ssh.Commands, c => c.Program == Docker && c.Args.Count > 0 && c.Args[0] == "run" && c.Args.Last().StartsWith(".backup", StringComparison.Ordinal));
         }
 
         [Fact]
@@ -774,7 +855,7 @@ namespace PrintWork.Deployer.Remote.Tests
             var rig = new Rig();
             rig.Nas.Images.Add("printwork-server:1.0.0");
             rig.Nas.Images.Add("printwork-thumbs:1.0.0");
-            foreach (string f in new[] { ".env", "docker-compose.yml", "docker-compose.production.yml", "role-mapping.json" })
+            foreach (string f in new[] { ".env", "docker-compose.yml", "docker-compose.production.yml", "role-mapping.json", "snapshot.complete" })
             {
                 rig.Nas.Existing.Add(Home + "/deploy-state/" + Stamp + "/" + f);
             }
@@ -857,6 +938,96 @@ namespace PrintWork.Deployer.Remote.Tests
             await rig.Ops.CheckWorkshopNasAsync(rig.Request, CancellationToken.None);
             Assert.Equal(new[] { "preflight", "probe", "workshop" }, rig.Checks.Calls.ToArray());
             Assert.Empty(rig.Ssh.Commands);
+        }
+
+        // ---- M0b preservation, schema v8, P3-P5 drift, journal & post-P6 stop rule -----------------------
+
+        [Fact]
+        public async Task Upgrade_rejects_package_declaring_max_schema_7_for_db_v8_and_accepts_8_to_8()
+        {
+            var bad = new Rig(maxSchema: 7);
+            bad.Nas.SchemaVersion = "8";
+            DeployerException ex = await Assert.ThrowsAsync<DeployerException>(() => bad.Ops.BackUpAsync(bad.Request, CancellationToken.None));
+            Assert.Equal(DeployerErrorCode.ManifestInvalid, ex.Code);
+            Assert.Contains("max_schema_version (7)", ex.Message, StringComparison.Ordinal);
+
+            var ok = new Rig(maxSchema: 8);
+            ok.Nas.SchemaVersion = "8";
+            DeploySnapshot snap = await ok.Ops.BackUpAsync(ok.Request, CancellationToken.None);
+            Assert.Equal(8, snap.SourceSchemaVersion);
+            await ok.Ops.WriteConfigAsync(ok.Request, snap, CancellationToken.None);
+            Assert.DoesNotContain(WrittenFiles.Of(ok.Ssh), f => f.Target.EndsWith("role-mapping.json", StringComparison.Ordinal));
+        }
+
+        [Fact]
+        public async Task Upgrade_rejects_non_null_role_mapping_json_at_p3_and_p5()
+        {
+            var rig = new Rig(roleMappingOverride: "{\"schema_version\":1,\"entries\":[]}");
+            DeployerException exP3 = await Assert.ThrowsAsync<DeployerException>(() => rig.Ops.BackUpAsync(rig.Request, CancellationToken.None));
+            Assert.Equal(DeployerErrorCode.ConfigInvalid, exP3.Code);
+
+            DeployerException exP5 = await Assert.ThrowsAsync<DeployerException>(() => rig.Ops.WriteConfigAsync(rig.Request, null, CancellationToken.None));
+            Assert.Equal(DeployerErrorCode.ConfigInvalid, exP5.Code);
+        }
+
+        [Fact]
+        public async Task Concurrent_role_mapping_edit_between_p3_and_p5_aborts_p5_before_writing()
+        {
+            var rig = new Rig(maxSchema: 8);
+            DeploySnapshot snap = await rig.Ops.BackUpAsync(rig.Request, CancellationToken.None);
+
+            // Simulate concurrent PUT modifying display_name_snapshot (same count & hash, different revision).
+            rig.Nas.RoleMappingContent = rig.Nas.RoleMappingContent.Replace("1003", "1003") + " ";
+            DeployerException ex = await Assert.ThrowsAsync<DeployerException>(() => rig.Ops.WriteConfigAsync(rig.Request, snap, CancellationToken.None));
+            Assert.Equal(DeployerErrorCode.RoleMappingInvalid, ex.Code);
+            Assert.Contains("changed between P3 and P5", ex.Message, StringComparison.Ordinal);
+        }
+
+        [Fact]
+        public async Task RestoreConfig_and_RollBackToPrevious_are_forbidden_after_start_requested()
+        {
+            var rig = new Rig(maxSchema: 8);
+            DeploySnapshot snap = await rig.Ops.BackUpAsync(rig.Request, CancellationToken.None);
+            await rig.Ops.RecordPhaseAsync(DeployPhase.P6, false, rig.Request, snap, CancellationToken.None);
+
+            DeployerException exRestore = await Assert.ThrowsAsync<DeployerException>(() => rig.Ops.RestoreConfigAsync(rig.Request, snap, CancellationToken.None));
+            Assert.Contains("forbidden after start_requested", exRestore.Message, StringComparison.Ordinal);
+
+            DeployerException exRollback = await Assert.ThrowsAsync<DeployerException>(() => rig.Ops.RollBackToPreviousAsync(rig.Request, snap, CancellationToken.None));
+            Assert.Contains("forbidden after start_requested", exRollback.Message, StringComparison.Ordinal);
+        }
+
+        [Fact]
+        public async Task Unfinished_post_p6_journal_blocks_subsequent_runs_across_restarts()
+        {
+            var rig = new Rig(maxSchema: 8);
+            await rig.Ops.BeginRunAsync(rig.Request, CancellationToken.None);
+            DeploySnapshot snap = await rig.Ops.BackUpAsync(rig.Request, CancellationToken.None);
+            await rig.Ops.RecordPhaseAsync(DeployPhase.P6, false, rig.Request, snap, CancellationToken.None);
+            await rig.Ops.SaveFinalStateAsync(new DeployResult(DeployOutcome.Failed, DeployPhase.P7, DeployerErrorCode.HealthCheckFailed, "bad", null, snap.BackupFileName, null, null), CancellationToken.None);
+
+            // Second and third run attempts (simulating two restarts) both stop at P2 under lock.
+            await Assert.ThrowsAsync<DeployerException>(() => rig.Ops.BeginRunAsync(rig.Request, CancellationToken.None));
+            await Assert.ThrowsAsync<DeployerException>(() => rig.Ops.BeginRunAsync(rig.Request, CancellationToken.None));
+        }
+
+        [Fact]
+        public async Task VerifyPostStart_checks_deployment_id_target_schema_and_on_disk_role_mapping()
+        {
+            var rig = new Rig(maxSchema: 8);
+            DeploySnapshot snap = await rig.Ops.BackUpAsync(rig.Request, CancellationToken.None);
+            rig.Nas.SchemaVersion = "8";
+            rig.Nas.ServerRunning = true;
+            await rig.Ops.VerifyPostStartAsync(rig.Request, snap, CancellationToken.None);
+
+            // Wrong target schema fails P7.
+            rig.Nas.SchemaVersion = "7";
+            await Assert.ThrowsAsync<DeployerException>(() => rig.Ops.VerifyPostStartAsync(rig.Request, snap, CancellationToken.None));
+            rig.Nas.SchemaVersion = "8";
+
+            // Modified role-mapping on disk (same count, changed role) fails P7.
+            rig.Nas.RoleMappingContent = rig.Nas.RoleMappingContent.Replace("\"operator\"", "\"coordinator\"");
+            await Assert.ThrowsAsync<DeployerException>(() => rig.Ops.VerifyPostStartAsync(rig.Request, snap, CancellationToken.None));
         }
     }
 }

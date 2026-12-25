@@ -45,11 +45,16 @@ namespace PrintWork.Deployer.Remote.Nas
         private readonly DbBackupService _backup;
         private readonly ConfigWriter _config;
         private readonly DeployStateService _state;
+        private readonly DeploymentJournal _journal;
         private readonly List<string> _loadedImages = new List<string>();
         private string? _stamp;
         private string? _deploymentId;
         private byte[]? _releaseManifest;
         private bool _bootstrapStartAttempted;
+        private bool _roleMappingWrittenThisRun;
+        private bool _startRequested;
+        private bool _stoppedServerInP3;
+        private DeploymentJournalRecord? _journalRecord;
 
         public DeploySnapshot? LastSnapshot { get; private set; }
 
@@ -86,9 +91,93 @@ namespace PrintWork.Deployer.Remote.Nas
             _backup = new DbBackupService(ssh, _shell, files, layout, _docker, _uid, _gid, _utcNow, _opts.CreatedBy, new HostSqliteCommands(caps));
             _config = new ConfigWriter(files, _shell, layout, _uid, _gid);
             _state = new DeployStateService(_shell, files, layout, _uid, _gid, _utcNow);
+            _journal = new DeploymentJournal(ssh, _shell, layout, caps, _uid, _gid);
         }
 
         public Task<CheckReport> PreflightAsync(DeployRequest request, CancellationToken ct) => _checks.PreflightAsync(Need(request), ct);
+
+        public async Task BeginRunAsync(DeployRequest request, CancellationToken ct)
+        {
+            Need(request);
+            IReadOnlyList<DeploymentJournalRecord> incomplete = await _journal.FindIncompleteJournalsAsync(ct).ConfigureAwait(false);
+            if (incomplete.Count > 0)
+            {
+                throw new DeployerException(
+                    DeployerErrorCode.StepFailed,
+                    "an unfinished deployment journal exists (" + incomplete[0].RunId + "); resolve it before deploying",
+                    DeployPhase.P2);
+            }
+
+            string runId = _opts.RunId ?? Guid.NewGuid().ToString("N");
+            int? targetSchema = request.Verified.Manifest.FindPackage(request.ServerPackageName)?.MaxSchemaVersion;
+            string nowText = _utcNow().ToUniversalTime().ToString(ConfigGenerator.RoleMappingTimeFormat, CultureInfo.InvariantCulture);
+
+            _journalRecord = new DeploymentJournalRecord(
+                runId,
+                request.Mode.ToString(),
+                request.DeploymentId,
+                request.InstalledVersion,
+                request.TargetVersion,
+                request.Verified.PayloadSha256,
+                intendedPhase: "P2",
+                completedPhase: "None",
+                startRequested: false,
+                sourceSchemaVersion: null,
+                targetSchemaVersion: targetSchema,
+                initiallyRunning: null,
+                backupId: null,
+                snapshotFolder: null,
+                roleMappingRevision: request.ExpectedRoleMappingRevision,
+                roleMappingHash: request.ExpectedRoleMappingHash,
+                roleMappingEntries: request.ExpectedRoleMappingEntries,
+                updatedUtc: nowText);
+
+            await _journal.WriteIntentAsync(_journalRecord, ct).ConfigureAwait(false);
+            _journalRecord = _journalRecord.WithUpdate("P2", "P2", utcNow: _utcNow());
+            await _journal.WriteCompletedAsync(_journalRecord, ct).ConfigureAwait(false);
+        }
+
+        public async Task RecordPhaseAsync(DeployPhase phase, bool completed, DeployRequest request, DeploySnapshot? snapshot, CancellationToken ct)
+        {
+            Need(request);
+            if (phase == DeployPhase.P6 && !completed)
+            {
+                _startRequested = true;
+            }
+
+            if (_journalRecord is null)
+            {
+                return;
+            }
+
+            string phaseName = phase.ToString();
+            string nextIntended = completed ? _journalRecord.IntendedPhase : phaseName;
+            string nextCompleted = completed ? phaseName : _journalRecord.CompletedPhase;
+            bool markStartRequested = phase == DeployPhase.P6 && !completed;
+
+            _journalRecord = _journalRecord.WithUpdate(
+                intendedPhase: nextIntended,
+                completedPhase: nextCompleted,
+                startRequested: markStartRequested ? true : (bool?)null,
+                deploymentId: snapshot?.DeploymentId ?? _deploymentId ?? request.DeploymentId,
+                sourceSchemaVersion: snapshot?.SourceSchemaVersion,
+                initiallyRunning: snapshot?.InitiallyRunning,
+                backupId: snapshot?.BackupFileName,
+                snapshotFolder: snapshot?.FolderName,
+                roleMappingRevision: snapshot?.RoleMappingRevision ?? request.ExpectedRoleMappingRevision,
+                roleMappingHash: snapshot?.RoleMappingHash ?? request.ExpectedRoleMappingHash,
+                roleMappingEntries: snapshot?.RoleMappingEntries ?? request.ExpectedRoleMappingEntries,
+                utcNow: _utcNow());
+
+            if (completed)
+            {
+                await _journal.WriteCompletedAsync(_journalRecord, ct).ConfigureAwait(false);
+            }
+            else
+            {
+                await _journal.WriteIntentAsync(_journalRecord, ct).ConfigureAwait(false);
+            }
+        }
 
         public Task<CheckReport> ProbePermissionsAsync(DeployRequest request, CancellationToken ct) => _checks.ProbePermissionsAsync(Need(request), ct);
 
@@ -97,15 +186,59 @@ namespace PrintWork.Deployer.Remote.Nas
         public async Task<DeploySnapshot> BackUpAsync(DeployRequest request, CancellationToken ct)
         {
             Need(request);
+            if (request.Mode == DeployMode.Upgrade && _opts.RoleMappingJson is not null)
+            {
+                throw new DeployerException(DeployerErrorCode.ConfigInvalid, "role-mapping.json cannot be provided in Upgrade mode", DeployPhase.P3);
+            }
+
             string? image = await ResolveServerImageAsync(request, ct).ConfigureAwait(false);
 
             // 0.0.0 labels a backup of a database whose version is unknown (no installed version and no image left to read it from).
             string appVersion = request.InstalledVersion ?? (image is null ? "0.0.0" : TagOf(image));
-            string id = request.DeploymentId ?? await _backup.ReadDeploymentIdAsync(image, ct).ConfigureAwait(false);
-            string? name = await _backup.BackUpAsync(appVersion, id, image, BackupReason.PreUpgrade, ct).ConfigureAwait(false);
+            bool initiallyRunning = image is not null && await _backup.IsServerRunningAsync(ct).ConfigureAwait(false);
+            if (initiallyRunning)
+            {
+                CommandResult stop = await _ssh.RunAsync(_docker.StopContainer(), ct).ConfigureAwait(false);
+                if (!stop.Succeeded || await _backup.IsServerRunningAsync(ct).ConfigureAwait(false))
+                {
+                    throw new DeployerException(DeployerErrorCode.StepFailed, "could not stop the server container before P3 backup", DeployPhase.P3);
+                }
+
+                _stoppedServerInP3 = true;
+            }
+
+            DbBackupVerified? verified = await _backup.BackUpStoppedVerifiedAsync(appVersion, request.DeploymentId, image, BackupReason.PreUpgrade, ct).ConfigureAwait(false);
+            if (verified is null)
+            {
+                if (request.Mode == DeployMode.Upgrade)
+                {
+                    throw new DeployerException(DeployerErrorCode.BackupInvalid, "the database is missing during Upgrade P3 backup", DeployPhase.P3);
+                }
+
+                LastSnapshot = await _snapshots.CaptureAsync(null, false, request.DeploymentId, null, appVersion, initiallyRunning, true, ct).ConfigureAwait(false);
+                return LastSnapshot;
+            }
+
+            ValidateSchemaTransition(request, verified.SchemaVersion, DeployPhase.P3);
 
             // A Bootstrap that keeps a database has lost its .env; the copies of the config are then only taken when they exist.
-            LastSnapshot = await _snapshots.CaptureAsync(name, request.Mode == DeployMode.Upgrade, ct).ConfigureAwait(false);
+            DeploySnapshot snapshot = await _snapshots.CaptureAsync(
+                verified.FileName,
+                requireConfig: request.Mode == DeployMode.Upgrade,
+                verified.DeploymentId,
+                verified.SchemaVersion,
+                appVersion,
+                initiallyRunning,
+                captureRoleMappingEvidence: true,
+                ct).ConfigureAwait(false);
+
+            if (request.Mode == DeployMode.Upgrade && (!snapshot.HadRoleMapping || snapshot.RoleMappingRevision is null || snapshot.RoleMappingHash is null))
+            {
+                throw new DeployerException(DeployerErrorCode.RoleMappingInvalid, "active role-mapping.json is missing or unreadable at P3", DeployPhase.P3);
+            }
+
+            _deploymentId = verified.DeploymentId;
+            LastSnapshot = snapshot;
             return LastSnapshot;
         }
 
@@ -230,13 +363,23 @@ namespace PrintWork.Deployer.Remote.Nas
         public async Task WriteConfigAsync(DeployRequest request, DeploySnapshot? snapshot, CancellationToken ct)
         {
             Need(request);
-            string id = request.DeploymentId ?? _deploymentId
+            if (request.Mode == DeployMode.Upgrade && _opts.RoleMappingJson is not null)
+            {
+                throw new DeployerException(DeployerErrorCode.ConfigInvalid, "role-mapping.json cannot be written during an Upgrade", DeployPhase.P5);
+            }
+
+            if (snapshot is not null)
+            {
+                await ReverifyBeforeWriteAsync(request, snapshot, ct).ConfigureAwait(false);
+            }
+
+            string id = snapshot?.DeploymentId ?? request.DeploymentId ?? _deploymentId
                 ?? throw new DeployerException(DeployerErrorCode.StepFailed, "no DEPLOYMENT_ID is known for the .env", DeployPhase.P5);
             EnvSettings env = _opts.Env.Clone();
             env.AppVersion = request.TargetVersion;
             env.MinSupportedVersion = VersionPolicy.PublishedThreshold(request);
             env.DeploymentId = id;
-            await _config.WriteAsync(env, _opts.RoleMappingJson, ct).ConfigureAwait(false);
+            _roleMappingWrittenThisRun = await _config.WriteAsync(env, _opts.RoleMappingJson, request.Mode, ct).ConfigureAwait(false);
 
             IReadOnlyList<string> files = await ComposeFilesAsync(ct).ConfigureAwait(false);
             CommandResult check = await _ssh.RunAsync(_docker.ComposeConfigQuiet(files, _layout.EnvFile, await ProfileAsync(ct).ConfigureAwait(false)), ct).ConfigureAwait(false);
@@ -249,6 +392,12 @@ namespace PrintWork.Deployer.Remote.Nas
         public async Task StartNewVersionAsync(DeployRequest request, CancellationToken ct)
         {
             Need(request);
+            if (LastSnapshot?.SourceSchemaVersion is int sourceSchema)
+            {
+                ValidateSchemaTransition(request, sourceSchema, DeployPhase.P6);
+            }
+
+            _startRequested = true;
             if (request.Mode == DeployMode.Bootstrap)
             {
                 if ((await ReadProjectContainersAsync(ct).ConfigureAwait(false)).Count != 0)
@@ -261,6 +410,62 @@ namespace PrintWork.Deployer.Remote.Nas
 
             await ComposeUpAsync(DeployPhase.P6, ct).ConfigureAwait(false);
             await WaitForHealthAsync(request.TargetVersion, DeployPhase.P6, ct).ConfigureAwait(false);
+        }
+
+        public async Task VerifyPostStartAsync(DeployRequest request, DeploySnapshot? snapshot, CancellationToken ct)
+        {
+            Need(request);
+            string serverImage = ServerImage(request.TargetVersion);
+            string expectedId = snapshot?.DeploymentId ?? request.DeploymentId ?? _deploymentId
+                ?? throw new DeployerException(DeployerErrorCode.HealthCheckFailed, "no expected DEPLOYMENT_ID is available for P7 verification", DeployPhase.P7);
+
+            string actualId = await _backup.ReadDeploymentIdAsync(serverImage, ct).ConfigureAwait(false);
+            if (!string.Equals(actualId, expectedId, StringComparison.Ordinal))
+            {
+                throw new DeployerException(DeployerErrorCode.HealthCheckFailed, "running database DEPLOYMENT_ID does not match expected deployment", DeployPhase.P7);
+            }
+
+            int actualSchema = await _backup.ReadSchemaVersionAsync(serverImage, ct).ConfigureAwait(false);
+            int? packageMaxSchema = request.Verified.Manifest.FindPackage(request.ServerPackageName)?.MaxSchemaVersion;
+            if (packageMaxSchema is int expectedTargetSchema)
+            {
+                if (actualSchema != expectedTargetSchema)
+                {
+                    throw new DeployerException(
+                        DeployerErrorCode.HealthCheckFailed,
+                        "running database schema v" + actualSchema.ToString(CultureInfo.InvariantCulture)
+                        + " does not match expected target schema v" + expectedTargetSchema.ToString(CultureInfo.InvariantCulture),
+                        DeployPhase.P7);
+                }
+            }
+
+            string? expectedRevision = snapshot?.RoleMappingRevision ?? request.ExpectedRoleMappingRevision;
+            string? expectedHash = snapshot?.RoleMappingHash ?? request.ExpectedRoleMappingHash;
+            int expectedEntries = snapshot?.RoleMappingEntries ?? request.ExpectedRoleMappingEntries;
+
+            string? onDisk = await _shell.ReadTextAsync(_layout.RoleMappingFile, 1024 * 1024, ct).ConfigureAwait(false);
+            if (onDisk is null)
+            {
+                throw new DeployerException(DeployerErrorCode.HealthCheckFailed, "role-mapping.json is missing on disk at P7", DeployPhase.P7);
+            }
+
+            RoleMappingFile parsed = RoleMappingFile.Parse(onDisk);
+            string actualRevision = SnapshotService.ComputeRevision(onDisk);
+            string actualHash = parsed.CanonicalHash();
+            if (parsed.Entries.Count != expectedEntries)
+            {
+                throw new DeployerException(DeployerErrorCode.HealthCheckFailed, "on-disk role-mapping entry count changed before P7", DeployPhase.P7);
+            }
+
+            if (expectedHash is not null && !string.Equals(actualHash, expectedHash, StringComparison.Ordinal))
+            {
+                throw new DeployerException(DeployerErrorCode.HealthCheckFailed, "on-disk role-mapping canonical hash changed before P7", DeployPhase.P7);
+            }
+
+            if (expectedRevision is not null && !string.Equals(actualRevision, expectedRevision, StringComparison.Ordinal))
+            {
+                throw new DeployerException(DeployerErrorCode.HealthCheckFailed, "on-disk role-mapping revision changed before P7", DeployPhase.P7);
+            }
         }
 
         public async Task PublishClientPackageAsync(DeployRequest request, string minSupportedVersion, CancellationToken ct)
@@ -311,11 +516,40 @@ namespace PrintWork.Deployer.Remote.Nas
             }
         }
 
-        public Task RestoreConfigAsync(DeployRequest request, DeploySnapshot snapshot, CancellationToken ct) => _snapshots.RestoreConfigAsync(snapshot, ct);
+        public async Task RestoreConfigAsync(DeployRequest request, DeploySnapshot snapshot, CancellationToken ct)
+        {
+            Need(request);
+            if (_startRequested)
+            {
+                throw new DeployerException(DeployerErrorCode.StepFailed, "automatic config restore is forbidden after start_requested");
+            }
+
+            if (snapshot.RoleMappingRevision is not null && !_roleMappingWrittenThisRun)
+            {
+                string? onDisk = await _shell.ReadTextAsync(_layout.RoleMappingFile, 1024 * 1024, ct).ConfigureAwait(false);
+                if (onDisk is null || !string.Equals(SnapshotService.ComputeRevision(onDisk), snapshot.RoleMappingRevision, StringComparison.Ordinal))
+                {
+                    throw new DeployerException(DeployerErrorCode.RoleMappingInvalid, "role-mapping.json changed before pre-P6 config restore");
+                }
+            }
+
+            await _snapshots.RestoreConfigAsync(snapshot, _roleMappingWrittenThisRun, ct).ConfigureAwait(false);
+
+            if (snapshot.InitiallyRunning && _stoppedServerInP3 && snapshot.PreviousVersion is string previous)
+            {
+                await ComposeUpAsync(DeployPhase.P5, ct).ConfigureAwait(false);
+                await WaitForHealthAsync(previous, DeployPhase.P5, ct).ConfigureAwait(false);
+            }
+        }
 
         public async Task RollBackToPreviousAsync(DeployRequest request, DeploySnapshot snapshot, CancellationToken ct)
         {
             Need(request);
+            if (_startRequested)
+            {
+                throw new DeployerException(DeployerErrorCode.StepFailed, "automatic rollback is forbidden after start_requested");
+            }
+
             string previous = request.InstalledVersion ?? throw new DeployerException(DeployerErrorCode.StepFailed, "the previous version is not known");
 
             // The previous images are checked first: without them the config must not be put back while the new containers still run.
@@ -327,7 +561,7 @@ namespace PrintWork.Deployer.Remote.Nas
                 }
             }
 
-            await _snapshots.RestoreConfigAsync(snapshot, ct).ConfigureAwait(false);
+            await _snapshots.RestoreConfigAsync(snapshot, _roleMappingWrittenThisRun, ct).ConfigureAwait(false);
 
             await ComposeUpAsync(DeployPhase.P7, ct).ConfigureAwait(false);
             await WaitForHealthAsync(previous, DeployPhase.P7, ct).ConfigureAwait(false);
@@ -398,7 +632,95 @@ namespace PrintWork.Deployer.Remote.Nas
 
         public Task CleanTempAsync(CancellationToken ct) => _state.CleanTempAsync(_stamp, ct);
 
-        public Task SaveFinalStateAsync(DeployResult result, CancellationToken ct) => _state.AppendLogAsync(result, ct);
+        public async Task SaveFinalStateAsync(DeployResult result, CancellationToken ct)
+        {
+            await _state.AppendLogAsync(result, ct).ConfigureAwait(false);
+            if (_journalRecord is null)
+            {
+                return;
+            }
+
+            if (result.Succeeded || result.Outcome == DeployOutcome.KeptNewVersion)
+            {
+                _journalRecord = _journalRecord.WithUpdate("Done", "Done", utcNow: _utcNow());
+                await _journal.WriteCompletedAsync(_journalRecord, ct).ConfigureAwait(false);
+            }
+            else if (!_startRequested && result.Outcome == DeployOutcome.Failed)
+            {
+                _journalRecord = _journalRecord.WithUpdate("Aborted", "Aborted", utcNow: _utcNow());
+                await _journal.WriteCompletedAsync(_journalRecord, ct).ConfigureAwait(false);
+            }
+            else
+            {
+                _journalRecord = _journalRecord.WithUpdate("NeedsManualRecovery", _journalRecord.CompletedPhase, startRequested: _startRequested, utcNow: _utcNow());
+                await _journal.WriteIntentAsync(_journalRecord, ct).ConfigureAwait(false);
+            }
+        }
+
+        private async Task ReverifyBeforeWriteAsync(DeployRequest request, DeploySnapshot snapshot, CancellationToken ct)
+        {
+            string? image = await ResolveServerImageAsync(request, ct).ConfigureAwait(false);
+            if (image is not null && await _backup.IsServerRunningAsync(ct).ConfigureAwait(false))
+            {
+                throw new DeployerException(DeployerErrorCode.StepFailed, "server container started unexpectedly before P5 config write", DeployPhase.P5);
+            }
+
+            if (snapshot.DeploymentId is not null)
+            {
+                string currentId = await _backup.ReadDeploymentIdAsync(image, ct).ConfigureAwait(false);
+                if (!string.Equals(currentId, snapshot.DeploymentId, StringComparison.Ordinal))
+                {
+                    throw new DeployerException(DeployerErrorCode.StepFailed, "database DEPLOYMENT_ID changed between P3 and P5", DeployPhase.P5);
+                }
+            }
+
+            if (snapshot.SourceSchemaVersion is int expectedSchema)
+            {
+                int currentSchema = await _backup.ReadSchemaVersionAsync(image, ct).ConfigureAwait(false);
+                if (currentSchema != expectedSchema)
+                {
+                    throw new DeployerException(DeployerErrorCode.StepFailed, "database schema version changed between P3 and P5", DeployPhase.P5);
+                }
+
+                ValidateSchemaTransition(request, currentSchema, DeployPhase.P5);
+            }
+
+            if (snapshot.RoleMappingRevision is not null)
+            {
+                string? onDisk = await _shell.ReadTextAsync(_layout.RoleMappingFile, 1024 * 1024, ct).ConfigureAwait(false);
+                if (onDisk is null || !string.Equals(SnapshotService.ComputeRevision(onDisk), snapshot.RoleMappingRevision, StringComparison.Ordinal))
+                {
+                    throw new DeployerException(DeployerErrorCode.RoleMappingInvalid, "role-mapping.json changed between P3 and P5; reload and retry", DeployPhase.P5);
+                }
+            }
+        }
+
+        private static void ValidateSchemaTransition(DeployRequest request, int sourceSchema, DeployPhase phase)
+        {
+            int? maxSchema = request.Verified.Manifest.FindPackage(request.ServerPackageName)?.MaxSchemaVersion;
+            if (maxSchema is null)
+            {
+                throw new DeployerException(DeployerErrorCode.ManifestInvalid, "server package in manifest has no max_schema_version", phase);
+            }
+
+            if (maxSchema.Value < sourceSchema)
+            {
+                throw new DeployerException(
+                    DeployerErrorCode.ManifestInvalid,
+                    "server package max_schema_version (" + maxSchema.Value.ToString(CultureInfo.InvariantCulture)
+                    + ") cannot run database schema v" + sourceSchema.ToString(CultureInfo.InvariantCulture),
+                    phase);
+            }
+
+            if (!DeployPlanner.IsSupportedSchemaTransition(sourceSchema, maxSchema.Value))
+            {
+                throw new DeployerException(
+                    DeployerErrorCode.ManifestInvalid,
+                    "unsupported schema transition v" + sourceSchema.ToString(CultureInfo.InvariantCulture)
+                    + " to v" + maxSchema.Value.ToString(CultureInfo.InvariantCulture),
+                    phase);
+            }
+        }
 
         private static DeployRequest Need(DeployRequest request) => request ?? throw new ArgumentNullException(nameof(request));
 

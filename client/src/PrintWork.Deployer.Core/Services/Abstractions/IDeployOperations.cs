@@ -15,7 +15,13 @@ namespace PrintWork.Deployer.Core.Services.Abstractions
         // P1 (read-only): LAN, SSH, host key, directory permissions, role-mapping SIDs against AD, DSM base packages.
         Task<CheckReport> PreflightAsync(DeployRequest request, CancellationToken ct);
 
-        // P3 Upgrade (and Bootstrap that keeps an existing database): sqlite backup plus deploy-state copy.
+        // P2 (under lock): inspect DeploymentJournal for unfinished/corrupt runs and record the start of this run.
+        Task BeginRunAsync(DeployRequest request, CancellationToken ct);
+
+        // P3 to P7 (under lock): durably record phase intent (before side effects; P6 sets start_requested=true) or completion.
+        Task RecordPhaseAsync(DeployPhase phase, bool completed, DeployRequest request, DeploySnapshot? snapshot, CancellationToken ct);
+
+        // P3 Upgrade (and Bootstrap that keeps an existing database): stop server, verify DB and sqlite backup, capture P3 snapshot.
         Task<DeploySnapshot> BackUpAsync(DeployRequest request, CancellationToken ct);
 
         // P3 Bootstrap: directory tree, secrets, krb5.conf and DEPLOYMENT_ID; returns the DEPLOYMENT_ID in use.
@@ -31,11 +37,14 @@ namespace PrintWork.Deployer.Core.Services.Abstractions
         // P4: FICLONE and read/write probe in a temporary container from the loaded image.
         Task<CheckReport> ProbePermissionsAsync(DeployRequest request, CancellationToken ct);
 
-        // P5: role-mapping.json (if it changed), .env and compose.
+        // P5: .env and compose (plus role-mapping.json ONLY in Bootstrap; Upgrade rejects non-null RoleMappingJson).
         Task WriteConfigAsync(DeployRequest request, DeploySnapshot? snapshot, CancellationToken ct);
 
         // P6: docker compose up -d --force-recreate. Returns only once the container answers /api/health, or throws after a bounded wait.
         Task StartNewVersionAsync(DeployRequest request, CancellationToken ct);
+
+        // P7: re-verify DB deployment_id, target schema version, and on-disk role-mapping.json revision/hash/entries against P3/P5.
+        Task VerifyPostStartAsync(DeployRequest request, DeploySnapshot? snapshot, CancellationToken ct);
 
         // P8: copy the client package to /updates and write release-manifest.json with the given min_supported_version.
         Task PublishClientPackageAsync(DeployRequest request, string minSupportedVersion, CancellationToken ct);

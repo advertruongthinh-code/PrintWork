@@ -22,7 +22,9 @@ namespace PrintWork.Deployer.Core.Contracts
             string expectedCanaryRole,
             string? deploymentId,
             bool checkWorkshopLan,
-            bool checkExternalInternet)
+            bool checkExternalInternet,
+            string? expectedRoleMappingRevision = null,
+            string? expectedRoleMappingHash = null)
         {
             Decision = decision ?? throw new ArgumentNullException(nameof(decision));
             Verified = verified ?? throw new ArgumentNullException(nameof(verified));
@@ -38,6 +40,8 @@ namespace PrintWork.Deployer.Core.Contracts
             DeploymentId = deploymentId;
             CheckWorkshopLan = checkWorkshopLan;
             CheckExternalInternet = checkExternalInternet;
+            ExpectedRoleMappingRevision = expectedRoleMappingRevision;
+            ExpectedRoleMappingHash = expectedRoleMappingHash;
         }
 
         public ModeDecision Decision { get; }
@@ -78,17 +82,43 @@ namespace PrintWork.Deployer.Core.Contracts
         public bool CheckWorkshopLan { get; }
 
         public bool CheckExternalInternet { get; }
+
+        /// <summary>Expected SHA-256 of role-mapping.json bytes (used for Bootstrap P7 verification when P3 had no prior file).</summary>
+        public string? ExpectedRoleMappingRevision { get; }
+
+        /// <summary>Expected canonical permission hash of role-mapping.json (used for Bootstrap P7 verification).</summary>
+        public string? ExpectedRoleMappingHash { get; }
     }
 
-    /// <summary>What P3 captured so a failed run can go back: names only, never contents.</summary>
+    /// <summary>What P3 captured: identifiers and verification evidence only, never secret contents.</summary>
     public sealed class DeploySnapshot
     {
-        public DeploySnapshot(string folderName, string? backupFileName, bool hadRoleMapping, bool hadReleaseManifest)
+        public DeploySnapshot(
+            string folderName,
+            string? backupFileName,
+            bool hadRoleMapping,
+            bool hadReleaseManifest,
+            string? roleMappingRevision = null,
+            string? roleMappingHash = null,
+            int? roleMappingEntries = null,
+            string? deploymentId = null,
+            int? sourceSchemaVersion = null,
+            string? previousVersion = null,
+            bool initiallyRunning = false,
+            bool isComplete = true)
         {
             FolderName = folderName ?? throw new ArgumentNullException(nameof(folderName));
             BackupFileName = backupFileName;
             HadRoleMapping = hadRoleMapping;
             HadReleaseManifest = hadReleaseManifest;
+            RoleMappingRevision = roleMappingRevision;
+            RoleMappingHash = roleMappingHash;
+            RoleMappingEntries = roleMappingEntries;
+            DeploymentId = deploymentId;
+            SourceSchemaVersion = sourceSchemaVersion;
+            PreviousVersion = previousVersion;
+            InitiallyRunning = initiallyRunning;
+            IsComplete = isComplete;
         }
 
         /// <summary>deploy-state/&lt;timestamp&gt; folder holding .env, compose, release manifest and role mapping copies.</summary>
@@ -97,11 +127,39 @@ namespace PrintWork.Deployer.Core.Contracts
         /// <summary>printwork-db-... file of the database backup, null when there was no database yet.</summary>
         public string? BackupFileName { get; }
 
-        /// <summary>False means rollback must delete the role-mapping.json that P5 wrote.</summary>
+        /// <summary>True when role-mapping.json existed at P3 and was captured in the snapshot folder.</summary>
         public bool HadRoleMapping { get; }
 
         /// <summary>False means rollback must delete the release-manifest.json that P8 wrote.</summary>
         public bool HadReleaseManifest { get; }
+
+        /// <summary>SHA-256 of the exact role-mapping.json bytes captured at P3.</summary>
+        public string? RoleMappingRevision { get; }
+
+        /// <summary>Canonical permission hash of role-mapping.json captured at P3.</summary>
+        public string? RoleMappingHash { get; }
+
+        /// <summary>First 8 lowercase hex characters of RoleMappingHash.</summary>
+        public string? RoleMappingHashPrefix =>
+            RoleMappingHash is not null && RoleMappingHash.Length >= 8 ? RoleMappingHash.Substring(0, 8) : null;
+
+        /// <summary>Number of entries in role-mapping.json captured at P3.</summary>
+        public int? RoleMappingEntries { get; }
+
+        /// <summary>DEPLOYMENT_ID verified from the stopped/backed-up SQLite database at P3.</summary>
+        public string? DeploymentId { get; }
+
+        /// <summary>PRAGMA user_version verified from the stopped/backed-up SQLite database at P3.</summary>
+        public int? SourceSchemaVersion { get; }
+
+        /// <summary>Previous server version captured at P3.</summary>
+        public string? PreviousVersion { get; }
+
+        /// <summary>Whether the server container was running when P3 started.</summary>
+        public bool InitiallyRunning { get; }
+
+        /// <summary>True only when the P3 completion marker was durably written last.</summary>
+        public bool IsComplete { get; }
     }
 
     /// <summary>Result of a check step: errors block the deployment, warnings are only shown.</summary>

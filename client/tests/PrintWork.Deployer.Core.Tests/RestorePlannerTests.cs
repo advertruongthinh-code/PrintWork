@@ -33,6 +33,20 @@ namespace PrintWork.Deployer.Core.Tests
             var e = BackupFactory.Entries((1, BackupReason.Manual, "ok", 7));
             Assert.Equal(RestoreBlockReason.SchemaTooNew, RestorePlanner.Plan(e[0], 6, "NAS-1").Blocks[0].Reason);
             Assert.False(RestorePlanner.Plan(e[0], 7, "NAS-1").IsBlocked);
+
+            var v8 = BackupFactory.Entries((1, BackupReason.Manual, "ok", 8));
+            Assert.Equal(RestoreBlockReason.SchemaTooNew, RestorePlanner.Plan(v8[0], 7, "NAS-1").Blocks[0].Reason);
+            Assert.False(RestorePlanner.Plan(v8[0], 8, "NAS-1").IsBlocked);
+        }
+
+        [Fact]
+        public void Schema_v8_revoke_sql_clears_ad_sids_json_in_the_same_transaction()
+        {
+            string sql = RestorePlanner.BuildRevokeAllSessionsSql(1764000000000, 8);
+            Assert.Contains("SET revoked_at = 1764000000000, revoked_by = 'system:deployer-restore', ad_sids_json = NULL WHERE revoked_at IS NULL;", sql, StringComparison.Ordinal);
+
+            string v7Sql = RestorePlanner.BuildRevokeAllSessionsSql(1764000000000, 7);
+            Assert.DoesNotContain("ad_sids_json", v7Sql, StringComparison.Ordinal);
         }
 
         [Fact]

@@ -5,6 +5,7 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using PrintWork.Deployer.Core.Contracts;
+using PrintWork.Deployer.Core.Services;
 using PrintWork.Deployer.Remote.Commands;
 using PrintWork.Deployer.Remote.Nas;
 using PrintWork.Deployer.Remote.Ssh;
@@ -55,7 +56,7 @@ namespace PrintWork.Deployer.Remote.Tests
         public async Task P5_writes_role_mapping_env_and_both_compose_files_with_the_right_modes()
         {
             FakeSshSession ssh = Nas(null);
-            bool changed = await Writer(ssh).WriteAsync(Env(), "{\"entries\":[]}", CancellationToken.None);
+            bool changed = await Writer(ssh).WriteAsync(Env(), "{\"entries\":[]}", DeployMode.Bootstrap, CancellationToken.None);
             Assert.True(changed);
 
             var files = WrittenFiles.Of(ssh);
@@ -75,7 +76,7 @@ namespace PrintWork.Deployer.Remote.Tests
         public async Task The_env_content_and_secrets_never_appear_in_a_command_line()
         {
             FakeSshSession ssh = Nas(null);
-            await Writer(ssh).WriteAsync(Env(), "{}", CancellationToken.None);
+            await Writer(ssh).WriteAsync(Env(), "{}", DeployMode.Bootstrap, CancellationToken.None);
             Assert.All(ssh.Commands, c =>
             {
                 string line = c.Program + " " + string.Join(" ", c.Args);
@@ -85,11 +86,26 @@ namespace PrintWork.Deployer.Remote.Tests
         }
 
         [Fact]
+        public async Task Upgrade_rejects_non_null_role_mapping_and_allows_null()
+        {
+            FakeSshSession rejected = Nas(null);
+            DeployerException ex = await Assert.ThrowsAsync<DeployerException>(() =>
+                Writer(rejected).WriteAsync(Env(), "{\"entries\":[]}", DeployMode.Upgrade, CancellationToken.None));
+            Assert.Equal(DeployerErrorCode.ConfigInvalid, ex.Code);
+            Assert.Empty(rejected.Commands);
+
+            FakeSshSession allowed = Nas(null);
+            Assert.False(await Writer(allowed).WriteAsync(Env(), null, DeployMode.Upgrade, CancellationToken.None));
+            Assert.DoesNotContain(WrittenFiles.Of(allowed), f => f.Target.EndsWith("role-mapping.json", StringComparison.Ordinal));
+            Assert.Equal(3, WrittenFiles.Of(allowed).Count);
+        }
+
+        [Fact]
         public async Task An_unchanged_role_mapping_is_not_written_again_and_a_missing_one_leaves_the_file_alone()
         {
             const string json = "{\"entries\":[]}";
             FakeSshSession same = Nas(Sha(json));
-            Assert.False(await Writer(same).WriteAsync(Env(), json, CancellationToken.None));
+            Assert.False(await Writer(same).WriteAsync(Env(), json, DeployMode.Bootstrap, CancellationToken.None));
             Assert.DoesNotContain(WrittenFiles.Of(same), f => f.Target.EndsWith("role-mapping.json", StringComparison.Ordinal));
             Assert.Equal(3, WrittenFiles.Of(same).Count);
 
@@ -98,12 +114,12 @@ namespace PrintWork.Deployer.Remote.Tests
             Assert.Equal(new[] { Home + "/data/role-mapping.json", "1026", "100", "0640" }, secure.Args.Skip(3).ToArray());
 
             FakeSshSession none = Nas(null);
-            Assert.False(await Writer(none).WriteAsync(Env(), null, CancellationToken.None));
+            Assert.False(await Writer(none).WriteAsync(Env(), null, DeployMode.Bootstrap, CancellationToken.None));
             Assert.DoesNotContain(none.Commands, c => c.Program == "sha256sum" || (c.Program == "sh" && c.Args[1].StartsWith("[ -e", StringComparison.Ordinal)));
             Assert.Equal(3, WrittenFiles.Of(none).Count);
 
             FakeSshSession different = Nas(Sha("something else"));
-            Assert.True(await Writer(different).WriteAsync(Env(), json, CancellationToken.None));
+            Assert.True(await Writer(different).WriteAsync(Env(), json, DeployMode.Bootstrap, CancellationToken.None));
         }
 
         [Fact]

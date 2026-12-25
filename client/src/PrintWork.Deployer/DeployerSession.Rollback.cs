@@ -8,6 +8,7 @@ using PrintWork.Deployer.Core.Contracts;
 using PrintWork.Deployer.Core.Services;
 using PrintWork.Deployer.Remote.Commands;
 using PrintWork.Deployer.Remote.Nas;
+using PrintWork.Deployer.Remote.Ssh;
 using PrintWork.Deployer.Resources;
 
 namespace PrintWork.Deployer
@@ -69,6 +70,20 @@ namespace PrintWork.Deployer
                 var docker = new DockerCommands(_caps);
                 await RunTextAsync(ssh, docker.ImageExists("printwork-server:" + prior.Version), token);
                 EnvSettings env = await ReadInstalledServiceAsync(ssh, layout, token);
+                var journal = new DeploymentJournal(ssh, shell, layout, _caps, env.PrintworkUid, env.PrintworkGid);
+                if ((await journal.FindIncompleteJournalsAsync(token)).Count > 0)
+                {
+                    throw new DeployerException(DeployerErrorCode.StepFailed, "an unfinished deployment journal exists; resolve it before rolling back");
+                }
+
+                var backups = new DbBackupService(ssh, shell, new SshRemoteFileSystem(ssh), layout, docker,
+                    env.PrintworkUid, env.PrintworkGid, () => DateTime.UtcNow, _nasUser ?? "deployer", new HostSqliteCommands(_caps));
+                int currentSchema = await backups.ReadSchemaVersionAsync("printwork-server:" + prior.CurrentVersion, token);
+                if (prior.Snapshot.SourceSchemaVersion is int priorSchema && currentSchema > priorSchema)
+                {
+                    throw new DeployerException(DeployerErrorCode.RestoreBlocked, "database schema has advanced beyond the previous version; use confirmed database restore instead");
+                }
+
                 var snapshots = new SnapshotService(shell, layout, env.PrintworkUid, env.PrintworkGid, () => DateTime.UtcNow);
                 DeploySnapshot recovery = await snapshots.CaptureAsync(null, token);
                 try
@@ -132,7 +147,7 @@ namespace PrintWork.Deployer
         private static async Task ApplySnapshotAsync(ISshSession ssh, NasShell shell, DockerCommands docker,
             NasLayout layout, SnapshotService snapshots, DeploySnapshot snapshot, CancellationToken ct)
         {
-            await snapshots.RestoreConfigAsync(snapshot, ct);
+            await snapshots.RestoreConfigAsync(snapshot, roleMappingWrittenThisRun: false, ct);
             await snapshots.RestoreReleaseManifestAsync(snapshot, ct);
             await StartCurrentComposeAsync(ssh, shell, docker, layout, ct);
         }

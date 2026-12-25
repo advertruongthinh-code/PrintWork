@@ -87,32 +87,23 @@ namespace PrintWork.Deployer
                 throw new DeployerException(DeployerErrorCode.ConfigInvalid, "office canary requires the NAS loopback listener");
             }
 
+            string? bootstrapRoleJson = mode.Mode == DeployMode.Bootstrap
+                ? ConfigGenerator.GenerateRoleMapping(Roles.Entries, DateTime.UtcNow)
+                : null;
+            string? expectedRoleRevision = bootstrapRoleJson is not null ? SnapshotService.ComputeRevision(bootstrapRoleJson) : null;
+            string? expectedRoleHash = bootstrapRoleJson is not null ? RoleMappingFile.Parse(bootstrapRoleJson).CanonicalHash() : null;
+
             var request = new DeployRequest(mode, verified, "printwork-server-" + version + ".tar.gz",
                 "PrintWork-Portable-" + version + "-x64.zip", _installedVersion, _currentManifestThreshold, _currentEnvThreshold,
                 threshold, Advanced.KeepOldMinSupportedVersion, Roles.Entries.Count, canaryRole,
-                mode.Mode == DeployMode.Upgrade ? env.DeploymentId : null, workshop is not null, external is not null);
-            string candidateRoleJson = ConfigGenerator.GenerateRoleMapping(Roles.Entries, DateTime.UtcNow);
-            bool sameRoleMapping = false;
-            if (mode.Mode == DeployMode.Upgrade)
-            {
-                string? existingRoleJson = await new NasShell(ssh, layout, _caps).ReadTextAsync(layout.RoleMappingFile, 1024 * 1024, ct);
-                if (existingRoleJson is not null)
-                {
-                    try
-                    {
-                        sameRoleMapping = RoleMappingFile.Parse(existingRoleJson).CanonicalHash() ==
-                            RoleMappingFile.Parse(candidateRoleJson).CanonicalHash();
-                    }
-                    catch (DeployerException)
-                    {
-                        sameRoleMapping = false;
-                    }
-                }
-            }
+                mode.Mode == DeployMode.Upgrade ? env.DeploymentId : null, workshop is not null, external is not null,
+                expectedRoleRevision, expectedRoleHash);
+
+            // Mandatory M0b preservation guard: Upgrade ALWAYS passes RoleMappingJson = null; only Bootstrap sends candidateRoleJson.
             var options = new DeployOperationsOptions
             {
                 Env = env,
-                RoleMappingJson = sameRoleMapping ? null : candidateRoleJson,
+                RoleMappingJson = mode.Mode == DeployMode.Upgrade ? null : bootstrapRoleJson,
                 Secrets = mode.Mode == DeployMode.Bootstrap ? new NasSecrets(SmbPassword, WorkshopPassword) : null,
                 LocalSpoolDir = Path.Combine(_folder, "spool", Guid.NewGuid().ToString("N")),
                 CreatedBy = _nasUser ?? "deployer",
@@ -352,6 +343,12 @@ namespace PrintWork.Deployer
 
             public Task<CanaryResult> LoginCanaryAsync(CanaryAccount account, CancellationToken ct) =>
                 OfficeProbe().LoginCanaryAsync(account, ct);
+
+            public Task<AdminRoleMappingProbeResult> VerifyAdminRoleMappingAsync(
+                CanaryAccount account,
+                RoleMappingExpectation expectation,
+                CancellationToken ct) =>
+                OfficeProbe().VerifyAdminRoleMappingAsync(account, expectation, ct);
 
             public Task<UpdateProbeResult> TryDownloadUpdateAsync(NetworkZone zone, CancellationToken ct) =>
                 OfficeProbe().TryDownloadUpdateAsync(zone, ct);

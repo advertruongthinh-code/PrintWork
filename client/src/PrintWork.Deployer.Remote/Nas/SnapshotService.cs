@@ -1,4 +1,7 @@
 using System;
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using PrintWork.Deployer.Core.Contracts;
@@ -17,6 +20,8 @@ namespace PrintWork.Deployer.Remote.Nas
         private const string ComposeMode = "0644";
         private const string RoleMappingMode = "0640";
         private const string ManifestMode = "0644";
+        private const int MaxRoleMappingBytes = 1024 * 1024;
+        private const string CompleteMarkerName = "snapshot.complete";
 
         private readonly NasShell _shell;
         private readonly NasLayout _layout;
@@ -34,15 +39,31 @@ namespace PrintWork.Deployer.Remote.Nas
         }
 
         /// <summary>P3: copies what exists. .env and compose are required (an Upgrade always has them).</summary>
-        public Task<DeploySnapshot> CaptureAsync(string? backupFileName, CancellationToken ct) => CaptureAsync(backupFileName, true, ct);
+        public Task<DeploySnapshot> CaptureAsync(string? backupFileName, CancellationToken ct) =>
+            CaptureAsync(backupFileName, true, null, null, null, false, false, ct);
 
         /// <summary>
         /// P3. With requireConfig false (a Bootstrap that keeps an existing database, whose .env was lost) a missing .env or compose file
         /// is not an error; the snapshot then only carries what exists.
         /// </summary>
-        public async Task<DeploySnapshot> CaptureAsync(string? backupFileName, bool requireConfig, CancellationToken ct)
+        public Task<DeploySnapshot> CaptureAsync(string? backupFileName, bool requireConfig, CancellationToken ct) =>
+            CaptureAsync(backupFileName, requireConfig, null, null, null, false, false, ct);
+
+        /// <summary>
+        /// Full P3 capture: copies config files, optionally verifies and extracts role-mapping revision/hash/entries,
+        /// and records the completion marker last.
+        /// </summary>
+        public async Task<DeploySnapshot> CaptureAsync(
+            string? backupFileName,
+            bool requireConfig,
+            string? deploymentId,
+            int? sourceSchemaVersion,
+            string? previousVersion,
+            bool initiallyRunning,
+            bool captureRoleMappingEvidence,
+            CancellationToken ct)
         {
-            string stamp = _utcNow().ToUniversalTime().ToString(BackupCatalog.TimeFormat, System.Globalization.CultureInfo.InvariantCulture);
+            string stamp = _utcNow().ToUniversalTime().ToString(BackupCatalog.TimeFormat, CultureInfo.InvariantCulture);
             string folder = _layout.StateFolder(stamp);
 
             // deploy-state is made first, owned by the PrintWork account: a parent that install -d creates on its own would belong to root.
@@ -65,8 +86,40 @@ namespace PrintWork.Deployer.Remote.Nas
                 await Copy(_layout.ComposeProductionFile, folder + "/docker-compose.production.yml", ComposeMode, ct).ConfigureAwait(false);
                 bool role = await Copy(_layout.RoleMappingFile, folder + "/role-mapping.json", RoleMappingMode, ct).ConfigureAwait(false);
                 bool manifest = await Copy(_layout.ReleaseManifestFile, folder + "/release-manifest.json", ManifestMode, ct).ConfigureAwait(false);
+
+                string? roleRevision = null;
+                string? roleHash = null;
+                int? roleEntries = null;
+                if (captureRoleMappingEvidence && role)
+                {
+                    string? roleText = await _shell.ReadTextAsync(folder + "/role-mapping.json", MaxRoleMappingBytes, ct).ConfigureAwait(false);
+                    if (roleText is null)
+                    {
+                        throw new DeployerException(DeployerErrorCode.RoleMappingInvalid, "captured role-mapping.json could not be read");
+                    }
+
+                    RoleMappingFile parsed = RoleMappingFile.Parse(roleText);
+                    roleRevision = ComputeRevision(roleText);
+                    roleHash = parsed.CanonicalHash();
+                    roleEntries = parsed.Entries.Count;
+                }
+
+                // Write the completion marker last by copying a verified file marker (or creating marker via Copy/MakeDirectory).
+                await WriteCompleteMarkerAsync(folder, ct).ConfigureAwait(false);
                 complete = true;
-                return new DeploySnapshot(stamp, backupFileName, role, manifest);
+                return new DeploySnapshot(
+                    stamp,
+                    backupFileName,
+                    role,
+                    manifest,
+                    roleRevision,
+                    roleHash,
+                    roleEntries,
+                    deploymentId,
+                    sourceSchemaVersion,
+                    previousVersion,
+                    initiallyRunning,
+                    isComplete: true);
             }
             finally
             {
@@ -78,17 +131,34 @@ namespace PrintWork.Deployer.Remote.Nas
         }
 
         /// <summary>
-        /// Recovery P3 to P5: puts .env, compose and role-mapping.json back. A role-mapping.json that the snapshot did not have is removed.
-        /// Safe to run twice.
+        /// Recovery P3 to P5: puts .env and compose back. Never touches role-mapping.json unless the caller explicitly
+        /// states this exact run wrote it (tracked from ConfigWriter.WriteAsync). Safe to run twice.
         /// </summary>
-        public async Task RestoreConfigAsync(DeploySnapshot snapshot, CancellationToken ct)
+        public Task RestoreConfigAsync(DeploySnapshot snapshot, CancellationToken ct) =>
+            RestoreConfigAsync(snapshot, roleMappingWrittenThisRun: false, ct);
+
+        /// <summary>
+        /// Recovery P3 to P5: puts .env and compose back, and restores/removes role-mapping.json ONLY when
+        /// <paramref name="roleMappingWrittenThisRun"/> is true. Refuses incomplete snapshots. Safe to run twice.
+        /// </summary>
+        public async Task RestoreConfigAsync(DeploySnapshot snapshot, bool roleMappingWrittenThisRun, CancellationToken ct)
         {
             if (snapshot is null)
             {
                 throw new ArgumentNullException(nameof(snapshot));
             }
 
+            if (!snapshot.IsComplete)
+            {
+                throw new DeployerException(DeployerErrorCode.StepFailed, "cannot restore from an incomplete snapshot");
+            }
+
             string folder = _layout.StateFolder(snapshot.FolderName);
+            if (!await _shell.ExistsAsync(folder + "/" + CompleteMarkerName, ct).ConfigureAwait(false))
+            {
+                throw new DeployerException(DeployerErrorCode.StepFailed, "snapshot completion marker is missing; refusing to restore");
+            }
+
             if (!await Copy(folder + "/.env", _layout.EnvFile, SecretMode, ct).ConfigureAwait(false))
             {
                 throw new DeployerException(DeployerErrorCode.StepFailed, "the saved .env is missing");
@@ -105,16 +175,19 @@ namespace PrintWork.Deployer.Remote.Nas
                 await _shell.RemoveFileAsync(_layout.ComposeProductionFile, ct).ConfigureAwait(false);
             }
 
-            if (snapshot.HadRoleMapping)
+            if (roleMappingWrittenThisRun)
             {
-                if (!await Copy(folder + "/role-mapping.json", _layout.RoleMappingFile, RoleMappingMode, ct).ConfigureAwait(false))
+                if (snapshot.HadRoleMapping)
                 {
-                    throw new DeployerException(DeployerErrorCode.StepFailed, "the saved role-mapping.json is missing");
+                    if (!await Copy(folder + "/role-mapping.json", _layout.RoleMappingFile, RoleMappingMode, ct).ConfigureAwait(false))
+                    {
+                        throw new DeployerException(DeployerErrorCode.StepFailed, "the saved role-mapping.json is missing");
+                    }
                 }
-            }
-            else
-            {
-                await _shell.RemoveFileAsync(_layout.RoleMappingFile, ct).ConfigureAwait(false);
+                else
+                {
+                    await _shell.RemoveFileAsync(_layout.RoleMappingFile, ct).ConfigureAwait(false);
+                }
             }
         }
 
@@ -133,6 +206,23 @@ namespace PrintWork.Deployer.Remote.Nas
 
             await _shell.RemoveFileAsync(_layout.ReleaseManifestFile, ct).ConfigureAwait(false);
         }
+
+        public static string ComputeRevision(string utf8Text)
+        {
+            byte[] bytes = new UTF8Encoding(false).GetBytes(utf8Text);
+            using SHA256 sha = SHA256.Create();
+            byte[] hash = sha.ComputeHash(bytes);
+            var sb = new StringBuilder(hash.Length * 2);
+            foreach (byte b in hash)
+            {
+                sb.Append(b.ToString("x2", CultureInfo.InvariantCulture));
+            }
+
+            return sb.ToString();
+        }
+
+        private Task WriteCompleteMarkerAsync(string folder, CancellationToken ct) =>
+            _shell.MakeDirectoryAsync(folder + "/" + CompleteMarkerName, FolderMode, _uid, _gid, ct);
 
         // A half-made snapshot folder is removed on its own short timeout, so a cancelled run does not leave one behind.
         private async Task RemoveQuietlyAsync(string folder)

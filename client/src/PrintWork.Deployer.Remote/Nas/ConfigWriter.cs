@@ -60,14 +60,19 @@ namespace PrintWork.Deployer.Remote.Nas
         }
 
         /// <summary>
-        /// P5. role-mapping.json is written only when its content changed (null means the request carries none, so the file is left alone).
-        /// Returns true when role-mapping.json was written.
+        /// P5. role-mapping.json is rejected in Upgrade mode (must be null) and only written in Bootstrap when content changed.
+        /// Returns true when role-mapping.json was actually written by this call.
         /// </summary>
-        public async Task<bool> WriteAsync(EnvSettings env, string? roleMappingJson, CancellationToken ct)
+        public async Task<bool> WriteAsync(EnvSettings env, string? roleMappingJson, DeployMode mode, CancellationToken ct)
         {
             if (env is null)
             {
                 throw new ArgumentNullException(nameof(env));
+            }
+
+            if (mode == DeployMode.Upgrade && roleMappingJson is not null)
+            {
+                throw new DeployerException(DeployerErrorCode.ConfigInvalid, "role-mapping.json cannot be written during an Upgrade", DeployPhase.P5);
             }
 
             bool roleChanged = false;

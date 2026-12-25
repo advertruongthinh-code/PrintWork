@@ -188,6 +188,170 @@ namespace PrintWork.Deployer.Remote.Nas
             return text;
         }
 
+        /// <summary>Reads PRAGMA user_version from the live database.</summary>
+        public async Task<int> ReadSchemaVersionAsync(string? image, CancellationToken ct)
+        {
+            bool running = image is not null && await IsServerRunningAsync(ct).ConfigureAwait(false);
+            if (image is not null && !running && !await ImageExistsAsync(image, ct).ConfigureAwait(false))
+            {
+                throw new DeployerException(DeployerErrorCode.BackupInvalid, "the server is stopped and its image is not on the NAS, so the database cannot be read");
+            }
+
+            return await SchemaVersionAsync(running, image, ct).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Checks whether an unfinished role_mapping_change intent exists in the database (schema &gt;= 8).
+        /// For schema &lt; 8, the version is verified first before concluding no intent table exists.
+        /// </summary>
+        public async Task<bool> HasPendingRoleMappingIntentAsync(string? image, int schemaVersion, CancellationToken ct)
+        {
+            if (schemaVersion < RestorePlanner.AdSidsSchemaVersion)
+            {
+                return false;
+            }
+
+            bool running = image is not null && await IsServerRunningAsync(ct).ConfigureAwait(false);
+            if (image is not null && !running && !await ImageExistsAsync(image, ct).ConfigureAwait(false))
+            {
+                throw new DeployerException(DeployerErrorCode.BackupInvalid, "the server is stopped and its image is not on the NAS, so the database cannot be read");
+            }
+
+            string raw = (await QueryAsync(running, image, NasLayout.ContainerDatabase, "PRAGMA query_only = ON; SELECT COUNT(*) FROM role_mapping_change;", ct).ConfigureAwait(false)).Trim();
+            if (!int.TryParse(raw, NumberStyles.None, CultureInfo.InvariantCulture, out int count))
+            {
+                throw new DeployerException(DeployerErrorCode.BackupInvalid, "could not read role_mapping_change recovery state from database");
+            }
+
+            return count > 0;
+        }
+
+        /// <summary>
+        /// P3 stopped-server backup: requires the server to be stopped, verifies no pending role_mapping_change intent on schema &gt;= 8,
+        /// backs up via the stopped-server path, reads deployment_id and PRAGMA user_version directly from the backup file in read-only mode,
+        /// compares them with the stopped database and expected deployment_id, and writes the descriptor last from the verified backup values.
+        /// </summary>
+        public async Task<DbBackupVerified?> BackUpStoppedVerifiedAsync(
+            string appVersion,
+            string? expectedDeploymentId,
+            string? image,
+            BackupReason reason,
+            CancellationToken ct)
+        {
+            if (!await _shell.ExistsAsync(_layout.DatabaseFile, ct).ConfigureAwait(false))
+            {
+                return null;
+            }
+
+            if (image is not null)
+            {
+                if (await IsServerRunningAsync(ct).ConfigureAwait(false))
+                {
+                    throw new DeployerException(DeployerErrorCode.BackupInvalid, "the server must be stopped before taking a verified P3 backup");
+                }
+
+                if (!await ImageExistsAsync(image, ct).ConfigureAwait(false))
+                {
+                    throw new DeployerException(DeployerErrorCode.BackupInvalid, "the server is stopped and its image is not on the NAS, so the database cannot be backed up");
+                }
+            }
+
+            int liveSchema = await SchemaVersionAsync(running: false, image, ct).ConfigureAwait(false);
+            string liveId = (await QueryAsync(false, image, NasLayout.ContainerDatabase, "SELECT deployment_id FROM deployment_identity WHERE id = 1;", ct).ConfigureAwait(false)).Trim();
+            if (!DeploymentIdPattern.IsMatch(liveId))
+            {
+                throw new DeployerException(DeployerErrorCode.BackupInvalid, "the stopped database holds no valid DEPLOYMENT_ID");
+            }
+
+            if (!string.IsNullOrWhiteSpace(expectedDeploymentId) && !string.Equals(liveId, expectedDeploymentId, StringComparison.Ordinal))
+            {
+                throw new DeployerException(DeployerErrorCode.BackupInvalid, "the stopped database DEPLOYMENT_ID does not match the expected deployment");
+            }
+
+            if (await HasPendingRoleMappingIntentAsync(image, liveSchema, ct).ConfigureAwait(false))
+            {
+                throw new DeployerException(DeployerErrorCode.BackupInvalid, "unfinished role_mapping_change intent exists in database; let a compatible server recover before upgrading");
+            }
+
+            DateTime now = _utcNow().ToUniversalTime();
+            string name = BackupCatalog.BuildName(appVersion, liveSchema, now);
+            string finalPath = _layout.BackupFile(name);
+            if (await _shell.ExistsAsync(finalPath, ct).ConfigureAwait(false))
+            {
+                throw new DeployerException(DeployerErrorCode.BackupInvalid, "a backup with this name already exists; wait a second and try again");
+            }
+
+            string partialName = name + ".partial";
+            string partialPath = _layout.BackupFile(partialName);
+            string partialInContainer = _layout.ContainerBackupFile(partialName);
+            bool moved = false;
+            bool complete = false;
+            try
+            {
+                if (await _shell.ExistsAsync(partialPath, ct).ConfigureAwait(false))
+                {
+                    await _shell.RemoveFileAsync(partialPath, ct).ConfigureAwait(false);
+                }
+
+                CommandResult made = await _ssh.RunAsync(
+                    image is null
+                        ? _host.Backup(_layout.DatabaseFile, partialPath)
+                        : _docker.BackupStopped(image, _uid, _gid, _layout.DataMounts, NasLayout.ContainerDatabase, partialInContainer),
+                    ct).ConfigureAwait(false);
+                if (!made.Succeeded)
+                {
+                    throw new DeployerException(DeployerErrorCode.BackupInvalid, "the database backup command failed (exit " + made.ExitCode.ToString(CultureInfo.InvariantCulture) + ")");
+                }
+
+                string check = (await QueryAsync(false, image, partialInContainer, "PRAGMA integrity_check;", ct).ConfigureAwait(false)).Trim();
+                if (!string.Equals(check, "ok", StringComparison.Ordinal))
+                {
+                    throw new DeployerException(DeployerErrorCode.BackupInvalid, "the new database backup did not pass the integrity check");
+                }
+
+                // Read schema and deployment_id directly from the backup file itself; never trust the request's ID blindly.
+                string copiedSchemaText = (await QueryAsync(false, image, partialInContainer, "PRAGMA user_version;", ct).ConfigureAwait(false)).Trim();
+                if (!int.TryParse(copiedSchemaText, NumberStyles.None, CultureInfo.InvariantCulture, out int copiedSchema) || copiedSchema != liveSchema)
+                {
+                    throw new DeployerException(DeployerErrorCode.BackupInvalid, "the new database backup has another schema version than the database");
+                }
+
+                string copiedId = (await QueryAsync(false, image, partialInContainer, "SELECT deployment_id FROM deployment_identity WHERE id = 1;", ct).ConfigureAwait(false)).Trim();
+                if (!DeploymentIdPattern.IsMatch(copiedId) || !string.Equals(copiedId, liveId, StringComparison.Ordinal))
+                {
+                    throw new DeployerException(DeployerErrorCode.BackupInvalid, "the new database backup deployment_id does not match the stopped database");
+                }
+
+                await _shell.SecureAsync(partialPath, "0640", _uid, _gid, ct).ConfigureAwait(false);
+                string sha = await _shell.Sha256Async(partialPath, ct).ConfigureAwait(false);
+                long size = await _shell.SizeAsync(partialPath, ct).ConfigureAwait(false);
+                string roleSha = await _shell.ExistsAsync(_layout.RoleMappingFile, ct).ConfigureAwait(false)
+                    ? await _shell.Sha256Async(_layout.RoleMappingFile, ct).ConfigureAwait(false)
+                    : EmptySha256;
+
+                await _shell.MoveAsync(partialPath, finalPath, ct).ConfigureAwait(false);
+                moved = true;
+
+                var descriptor = new BackupDescriptor(appVersion, copiedSchema, copiedId, now, _createdBy, reason, sha, size, "ok", roleSha);
+                await _files.WriteAtomicAsync(
+                    _layout.BackupDir + "/" + BackupCatalog.DescriptorNameFor(name),
+                    new UTF8Encoding(false).GetBytes(descriptor.ToJson() + "\n"),
+                    "0640",
+                    _uid,
+                    _gid,
+                    ct).ConfigureAwait(false);
+                complete = true;
+                return new DbBackupVerified(name, copiedId, copiedSchema, sha, roleSha);
+            }
+            finally
+            {
+                if (!complete)
+                {
+                    await RemoveQuietlyAsync(moved ? finalPath : partialPath).ConfigureAwait(false);
+                }
+            }
+        }
+
         private async Task<bool> ImageExistsAsync(string image, CancellationToken ct)
         {
             CommandResult r = await _ssh.RunAsync(_docker.ImageExists(image), ct).ConfigureAwait(false);
@@ -262,5 +426,28 @@ namespace PrintWork.Deployer.Remote.Nas
             string text = sb.ToString().Trim();
             return text.Length == 0 ? "deployer" : (text.Length > 64 ? text.Substring(0, 64) : text);
         }
+    }
+
+    /// <summary>Verified facts read directly from the backed-up SQLite file during P3.</summary>
+    public sealed class DbBackupVerified
+    {
+        public DbBackupVerified(string fileName, string deploymentId, int schemaVersion, string sha256, string roleMappingSha256)
+        {
+            FileName = fileName;
+            DeploymentId = deploymentId;
+            SchemaVersion = schemaVersion;
+            Sha256 = sha256;
+            RoleMappingSha256 = roleMappingSha256;
+        }
+
+        public string FileName { get; }
+
+        public string DeploymentId { get; }
+
+        public int SchemaVersion { get; }
+
+        public string Sha256 { get; }
+
+        public string RoleMappingSha256 { get; }
     }
 }

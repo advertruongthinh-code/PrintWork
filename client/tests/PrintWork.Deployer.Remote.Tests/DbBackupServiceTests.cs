@@ -33,6 +33,14 @@ namespace PrintWork.Deployer.Remote.Tests
 
             public string Schema { get; set; } = "7";
 
+            public string? CopiedSchema { get; set; }
+
+            public string LiveDeploymentId { get; set; } = Id;
+
+            public string? CopiedDeploymentId { get; set; }
+
+            public string PendingIntentCount { get; set; } = "0";
+
             public string Integrity { get; set; } = "ok";
 
             public int BackupExit { get; set; }
@@ -61,9 +69,20 @@ namespace PrintWork.Deployer.Remote.Tests
                         return FakeSshSession.Ok(Running ? "true\n" : "false\n");
                     }
 
+                    bool isBackupTarget = c.Args.Any(a => a.EndsWith(".partial", StringComparison.Ordinal));
                     if (c.Args.Contains("PRAGMA user_version;"))
                     {
-                        return FakeSshSession.Ok(Schema + "\n");
+                        return FakeSshSession.Ok((isBackupTarget && CopiedSchema is not null ? CopiedSchema : Schema) + "\n");
+                    }
+
+                    if (c.Args.Any(a => a.StartsWith("SELECT deployment_id", StringComparison.Ordinal)))
+                    {
+                        return FakeSshSession.Ok((isBackupTarget && CopiedDeploymentId is not null ? CopiedDeploymentId : LiveDeploymentId) + "\n");
+                    }
+
+                    if (c.Args.Any(a => a.Contains("role_mapping_change")))
+                    {
+                        return FakeSshSession.Ok(PendingIntentCount + "\n");
                     }
 
                     if (c.Args.Contains("PRAGMA integrity_check;"))
@@ -234,6 +253,45 @@ namespace PrintWork.Deployer.Remote.Tests
             // A container that does not exist is not running; any other failure (a refused sudo, for example) is an error, not an answer.
             Assert.False(await Service(new FakeSshSession(_ => FakeSshSession.WithStderr(1, string.Empty, "Error: No such object: printwork-server"))).IsServerRunningAsync(CancellationToken.None));
             await Assert.ThrowsAsync<DeployerException>(() => Service(new FakeSshSession(_ => FakeSshSession.Exit(1))).IsServerRunningAsync(CancellationToken.None));
+        }
+
+        [Fact]
+        public async Task Stopped_verified_backup_reads_deployment_id_and_schema_from_backup_and_checks_v8_intent()
+        {
+            // Running server is rejected on the P3 stopped-server path.
+            var running = new FakeNas { Running = true };
+            await Assert.ThrowsAsync<DeployerException>(() =>
+                Service(new FakeSshSession(running.Answer)).BackUpStoppedVerifiedAsync("1.0.0", Id, "printwork-server:1.0.0", BackupReason.PreUpgrade, CancellationToken.None));
+
+            // Stopped v8 with pending role_mapping_change intent is rejected.
+            var pending = new FakeNas { Running = false, Schema = "8", PendingIntentCount = "1" };
+            DeployerException exIntent = await Assert.ThrowsAsync<DeployerException>(() =>
+                Service(new FakeSshSession(pending.Answer)).BackUpStoppedVerifiedAsync("1.0.0", Id, "printwork-server:1.0.0", BackupReason.PreUpgrade, CancellationToken.None));
+            Assert.Contains("role_mapping_change", exIntent.Message, StringComparison.Ordinal);
+
+            // Stopped v7 does not query role_mapping_change table.
+            var v7 = new FakeNas { Running = false, Schema = "7" };
+            var v7Ssh = new FakeSshSession(v7.Answer);
+            DbBackupVerified? verified7 = await Service(v7Ssh).BackUpStoppedVerifiedAsync("1.0.0", Id, "printwork-server:1.0.0", BackupReason.PreUpgrade, CancellationToken.None);
+            Assert.NotNull(verified7);
+            Assert.Equal(Id, verified7!.DeploymentId);
+            Assert.Equal(7, verified7.SchemaVersion);
+            Assert.DoesNotContain(v7Ssh.Commands, c => c.Args.Any(a => a.Contains("role_mapping_change")));
+
+            // Stopped v8 with 0 pending intent succeeds and writes descriptor from verified backup facts.
+            var v8 = new FakeNas { Running = false, Schema = "8", PendingIntentCount = "0" };
+            var v8Ssh = new FakeSshSession(v8.Answer);
+            DbBackupVerified? verified8 = await Service(v8Ssh).BackUpStoppedVerifiedAsync("1.0.0", Id, "printwork-server:1.0.0", BackupReason.PreUpgrade, CancellationToken.None);
+            Assert.NotNull(verified8);
+            Assert.Equal(8, verified8!.SchemaVersion);
+            Assert.Contains(v8Ssh.Commands, c => c.Args.Any(a => a.Contains("role_mapping_change")));
+
+            // Backup copy with mismatched deployment_id is rejected before descriptor is written.
+            var mismatch = new FakeNas { Running = false, Schema = "8", CopiedDeploymentId = "22222222-2222-4222-8222-222222222222" };
+            var mismatchSsh = new FakeSshSession(mismatch.Answer);
+            await Assert.ThrowsAsync<DeployerException>(() =>
+                Service(mismatchSsh).BackUpStoppedVerifiedAsync("1.0.0", Id, "printwork-server:1.0.0", BackupReason.PreUpgrade, CancellationToken.None));
+            Assert.Empty(WrittenFiles.Of(mismatchSsh));
         }
     }
 }

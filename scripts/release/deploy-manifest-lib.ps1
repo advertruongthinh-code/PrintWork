@@ -68,6 +68,13 @@ function Get-MaxSchemaVersion([string]$MigrationsDir) {
   return $max
 }
 
+# Rejects a server package whose declared max_schema_version is lower than the database schema version (e.g. package 7 for DB v8).
+function Assert-DeployPackageSchemaCompatibility([int]$PackageMaxSchemaVersion, [int]$DatabaseSchemaVersion) {
+  if ($PackageMaxSchemaVersion -lt $DatabaseSchemaVersion) {
+    throw "Server package max_schema_version ($PackageMaxSchemaVersion) does not support database schema v$DatabaseSchemaVersion"
+  }
+}
+
 function ConvertTo-DeploySignature([string]$PrivateKeyPem, [string]$Payload) {
   $rsa = [System.Security.Cryptography.RSA]::Create()
   try {

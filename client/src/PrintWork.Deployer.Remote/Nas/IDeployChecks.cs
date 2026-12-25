@@ -10,7 +10,7 @@ namespace PrintWork.Deployer.Remote.Nas
     /// </summary>
     public interface IDeployChecks
     {
-        /// <summary>P1: LAN, SSH, directory permissions, role-mapping SIDs against AD, DSM base packages.</summary>
+        /// <summary>P1: LAN, SSH, directory permissions, Upgrade role-mapping preservation guard, role-mapping SIDs against AD, DSM base packages.</summary>
         Task<CheckReport> PreflightAsync(DeployRequest request, CancellationToken ct);
 
         /// <summary>P4: FICLONE and read/write probe in a temporary container from the image this run loaded.</summary>

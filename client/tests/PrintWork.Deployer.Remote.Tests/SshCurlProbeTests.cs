@@ -243,5 +243,179 @@ namespace PrintWork.Deployer.Remote.Tests
             var notJson = new FakeSshSession(_ => Http(200, "nope"));
             Assert.False((await Probe(notJson).TryDownloadUpdateAsync(NetworkZone.OfficeLan, CancellationToken.None)).Downloaded);
         }
+
+        // ---- P7 admin GET /api/admin/role-mapping verification ----------------------------------------------
+
+        private const string Rev1 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        private const string Rev2 = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+        private const string Hash1 = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc";
+        private const string Hash2 = "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd";
+
+        private static string AdminRoleMappingJson(string rev = Rev1, string hash = Hash1, int count = 2)
+        {
+            var entries = Enumerable.Range(1, count).Select(i =>
+                "{\"sid\":\"S-1-5-21-1-2-3-" + (1000 + i) + "\",\"kind\":\"group\",\"role\":\"manager\",\"display_name_snapshot\":\"G" + i + "\"}");
+            return "{\"schema_version\":1,\"updated_utc\":\"2026-12-25T00:00:00Z\",\"revision\":\"" + rev + "\",\"hash\":\"" + hash + "\",\"entries\":[" + string.Join(",", entries) + "]}";
+        }
+
+        [Fact]
+        public async Task Admin_role_mapping_probe_passes_on_matching_evidence_keeps_secrets_out_of_argv_and_logs_out()
+        {
+            var ssh = new FakeSshSession(c =>
+            {
+                string url = c.Args.Last();
+                if (url.EndsWith("/api/auth/login", StringComparison.Ordinal)) return Http(200, LoginJson);
+                if (url.EndsWith("/api/admin/role-mapping", StringComparison.Ordinal)) return Http(200, AdminRoleMappingJson());
+                return Http(200, "{}");
+            });
+
+            var exp = new RoleMappingExpectation(Rev1, Hash1, 2);
+            AdminRoleMappingProbeResult r = await Probe(ssh).VerifyAdminRoleMappingAsync(new CanaryAccount("canary", "pw-secret-42"), exp, CancellationToken.None);
+
+            Assert.True(r.Passed);
+            Assert.Null(r.FailureReason);
+            Assert.Equal(3, ssh.Commands.Count);
+            Assert.EndsWith("/api/auth/login", ssh.Commands[0].Args.Last(), StringComparison.Ordinal);
+            Assert.EndsWith("/api/admin/role-mapping", ssh.Commands[1].Args.Last(), StringComparison.Ordinal);
+            Assert.Contains("GET", ssh.Commands[1].Args);
+            Assert.Equal("header = \"Authorization: Bearer tok-123\"\n", ssh.Commands[1].Stdin);
+            Assert.EndsWith("/api/auth/logout", ssh.Commands[2].Args.Last(), StringComparison.Ordinal);
+
+            foreach (RemoteCommand c in ssh.Commands)
+            {
+                string cmdline = c.Program + " " + string.Join(" ", c.Args);
+                Assert.DoesNotContain("pw-secret-42", cmdline, StringComparison.Ordinal);
+                Assert.DoesNotContain("tok-123", cmdline, StringComparison.Ordinal);
+            }
+        }
+
+        [Fact]
+        public async Task Admin_role_mapping_probe_handles_403_and_still_closes_the_session()
+        {
+            var ssh = new FakeSshSession(c =>
+            {
+                string url = c.Args.Last();
+                if (url.EndsWith("/api/auth/login", StringComparison.Ordinal)) return Http(200, LoginJson);
+                if (url.EndsWith("/api/admin/role-mapping", StringComparison.Ordinal)) return Http(403, "{\"error_code\":\"forbidden_role\"}");
+                return Http(200, "{}");
+            });
+
+            AdminRoleMappingProbeResult r = await Probe(ssh).VerifyAdminRoleMappingAsync(
+                new CanaryAccount("canary", "pw-secret-42"), new RoleMappingExpectation(Rev1, Hash1, 2), CancellationToken.None);
+
+            Assert.False(r.Passed);
+            Assert.Equal("forbidden_role", r.ErrorCode);
+            Assert.EndsWith("/api/auth/logout", ssh.Commands.Last().Args.Last(), StringComparison.Ordinal);
+            Assert.DoesNotContain("pw-secret-42", r.FailureReason ?? string.Empty, StringComparison.Ordinal);
+            Assert.DoesNotContain("tok-123", r.FailureReason ?? string.Empty, StringComparison.Ordinal);
+        }
+
+        [Fact]
+        public async Task Admin_role_mapping_probe_rejects_non_manager_canary_without_calling_admin_endpoint_and_logs_out()
+        {
+            var ssh = new FakeSshSession(c =>
+                c.Args.Last().EndsWith("/api/auth/login", StringComparison.Ordinal)
+                    ? Http(200, "{\"token\":\"tok-coord\",\"actor\":{\"username\":\"coord\",\"role_code\":\"coordinator\"}}")
+                    : Http(200, "{}"));
+
+            AdminRoleMappingProbeResult r = await Probe(ssh).VerifyAdminRoleMappingAsync(
+                new CanaryAccount("coord", "pw-secret"), new RoleMappingExpectation(Rev1, Hash1, 2), CancellationToken.None);
+
+            Assert.False(r.Passed);
+            Assert.Equal("forbidden_role", r.ErrorCode);
+            Assert.Equal(2, ssh.Commands.Count);
+            Assert.EndsWith("/api/auth/logout", ssh.Commands[1].Args.Last(), StringComparison.Ordinal);
+        }
+
+        [Theory]
+        [InlineData("{\"schema_version\":1,\"hash\":\"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\",\"entries\":[{},{}]}")]
+        [InlineData("{\"schema_version\":1,\"revision\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"entries\":[{},{}]}")]
+        [InlineData("{\"schema_version\":1,\"revision\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"hash\":\"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\"}")]
+        [InlineData("{\"revision\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"hash\":\"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\",\"entries\":[{},{}]}")]
+        public async Task Admin_role_mapping_probe_fails_on_missing_fields_and_closes_session(string incompleteBody)
+        {
+            var ssh = new FakeSshSession(c =>
+            {
+                string url = c.Args.Last();
+                if (url.EndsWith("/api/auth/login", StringComparison.Ordinal)) return Http(200, LoginJson);
+                if (url.EndsWith("/api/admin/role-mapping", StringComparison.Ordinal)) return Http(200, incompleteBody);
+                return Http(200, "{}");
+            });
+
+            AdminRoleMappingProbeResult r = await Probe(ssh).VerifyAdminRoleMappingAsync(
+                new CanaryAccount("canary", "pw-secret"), new RoleMappingExpectation(Rev1, Hash1, 2), CancellationToken.None);
+
+            Assert.False(r.Passed);
+            Assert.EndsWith("/api/auth/logout", ssh.Commands.Last().Args.Last(), StringComparison.Ordinal);
+        }
+
+        [Fact]
+        public async Task Admin_role_mapping_probe_fails_on_wrong_revision_or_hash_even_with_same_entry_count()
+        {
+            // Same count (2), same hash, different revision (e.g. display_name_snapshot changed).
+            var wrongRevSsh = new FakeSshSession(c =>
+            {
+                string url = c.Args.Last();
+                if (url.EndsWith("/api/auth/login", StringComparison.Ordinal)) return Http(200, LoginJson);
+                if (url.EndsWith("/api/admin/role-mapping", StringComparison.Ordinal)) return Http(200, AdminRoleMappingJson(rev: Rev2, hash: Hash1, count: 2));
+                return Http(200, "{}");
+            });
+            AdminRoleMappingProbeResult r1 = await Probe(wrongRevSsh).VerifyAdminRoleMappingAsync(
+                new CanaryAccount("canary", "pw-secret"), new RoleMappingExpectation(Rev1, Hash1, 2), CancellationToken.None);
+            Assert.False(r1.Passed);
+            Assert.Contains("revision", r1.FailureReason!, StringComparison.Ordinal);
+            Assert.EndsWith("/api/auth/logout", wrongRevSsh.Commands.Last().Args.Last(), StringComparison.Ordinal);
+
+            // Same count (2), changed role -> different hash.
+            var wrongHashSsh = new FakeSshSession(c =>
+            {
+                string url = c.Args.Last();
+                if (url.EndsWith("/api/auth/login", StringComparison.Ordinal)) return Http(200, LoginJson);
+                if (url.EndsWith("/api/admin/role-mapping", StringComparison.Ordinal)) return Http(200, AdminRoleMappingJson(rev: Rev2, hash: Hash2, count: 2));
+                return Http(200, "{}");
+            });
+            AdminRoleMappingProbeResult r2 = await Probe(wrongHashSsh).VerifyAdminRoleMappingAsync(
+                new CanaryAccount("canary", "pw-secret"), new RoleMappingExpectation(Rev1, Hash1, 2), CancellationToken.None);
+            Assert.False(r2.Passed);
+            Assert.Contains("hash", r2.FailureReason!, StringComparison.Ordinal);
+            Assert.EndsWith("/api/auth/logout", wrongHashSsh.Commands.Last().Args.Last(), StringComparison.Ordinal);
+        }
+
+        [Fact]
+        public async Task Admin_role_mapping_probe_attempts_logout_on_disconnect_and_cancel_without_leaking_credentials()
+        {
+            // Disconnect during GET /api/admin/role-mapping (curl exit 7).
+            var disconnected = new FakeSshSession(c =>
+            {
+                string url = c.Args.Last();
+                if (url.EndsWith("/api/auth/login", StringComparison.Ordinal)) return Http(200, LoginJson);
+                if (url.EndsWith("/api/admin/role-mapping", StringComparison.Ordinal)) return FakeSshSession.Exit(7);
+                return Http(200, "{}");
+            });
+            DeployerException ex = await Assert.ThrowsAsync<DeployerException>(() => Probe(disconnected).VerifyAdminRoleMappingAsync(
+                new CanaryAccount("canary", "pw-secret-99"), new RoleMappingExpectation(Rev1, Hash1, 2), CancellationToken.None));
+            Assert.Equal(DeployerErrorCode.CanaryFailed, ex.Code);
+            Assert.DoesNotContain("pw-secret-99", ex.ToString(), StringComparison.Ordinal);
+            Assert.DoesNotContain("tok-123", ex.ToString(), StringComparison.Ordinal);
+            Assert.EndsWith("/api/auth/logout", disconnected.Commands.Last().Args.Last(), StringComparison.Ordinal);
+
+            // Cancellation during GET /api/admin/role-mapping.
+            using var cts = new CancellationTokenSource();
+            var cancelled = new FakeSshSession(c =>
+            {
+                string url = c.Args.Last();
+                if (url.EndsWith("/api/auth/login", StringComparison.Ordinal)) return Http(200, LoginJson);
+                if (url.EndsWith("/api/admin/role-mapping", StringComparison.Ordinal))
+                {
+                    cts.Cancel();
+                    throw new OperationCanceledException(cts.Token);
+                }
+
+                return Http(200, "{}");
+            });
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Probe(cancelled).VerifyAdminRoleMappingAsync(
+                new CanaryAccount("canary", "pw-secret-99"), new RoleMappingExpectation(Rev1, Hash1, 2), cts.Token));
+            Assert.EndsWith("/api/auth/logout", cancelled.Commands.Last().Args.Last(), StringComparison.Ordinal);
+        }
     }
 }

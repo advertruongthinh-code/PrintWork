@@ -7,13 +7,26 @@ namespace PrintWork.Deployer.Core.Tests
     public sealed class HealthEvaluatorTests
     {
         private const string Id = "11111111-2222-4333-8444-555555555555";
+        private const string HashPrefix = "abcd1234";
 
-        private static HealthSnapshot H(bool db = true, bool manifest = true, bool loaded = true, int? entries = 3, string? id = Id, string? version = "1.1.0") =>
-            new HealthSnapshot(db, manifest, loaded, entries, id, version);
+        private static HealthSnapshot H(
+            bool db = true,
+            bool manifest = true,
+            bool loaded = true,
+            int? entries = 3,
+            string? id = Id,
+            string? version = "1.1.0",
+            string? hashPrefix = HashPrefix) =>
+            new HealthSnapshot(db, manifest, loaded, entries, id, version, hashPrefix);
 
-        private static string[] Eval(HealthSnapshot h, DeployMode mode = DeployMode.Upgrade, bool requireManifest = true, string? expectedId = Id)
+        private static string[] Eval(
+            HealthSnapshot h,
+            DeployMode mode = DeployMode.Upgrade,
+            bool requireManifest = true,
+            string? expectedId = Id,
+            string? expectedHashPrefix = HashPrefix)
         {
-            var list = HealthEvaluator.Evaluate(h, mode, "1.1.0", 3, expectedId, requireManifest);
+            var list = HealthEvaluator.Evaluate(h, mode, "1.1.0", 3, expectedId, requireManifest, expectedHashPrefix);
             return System.Linq.Enumerable.ToArray(list);
         }
 
@@ -32,6 +45,35 @@ namespace PrintWork.Deployer.Core.Tests
         public void Each_field_of_an_upgrade_fails_on_its_own(bool db, bool manifest, bool loaded, int? entries, string expected)
         {
             Assert.Equal(new[] { expected }, Eval(H(db, manifest, loaded, entries)));
+        }
+
+        [Fact]
+        public void Same_entry_count_with_changed_role_fails_hash_prefix()
+        {
+            string before = RoleMappingFile.Parse(
+                "{\"schema_version\":1,\"entries\":[{\"sid\":\"S-1-5-21-1-2-3-1001\",\"kind\":\"group\",\"role\":\"manager\"}," +
+                "{\"sid\":\"S-1-5-21-1-2-3-1002\",\"kind\":\"group\",\"role\":\"operator\"}]}").CanonicalHash().Substring(0, 8);
+            string after = RoleMappingFile.Parse(
+                "{\"schema_version\":1,\"entries\":[{\"sid\":\"S-1-5-21-1-2-3-1001\",\"kind\":\"group\",\"role\":\"manager\"}," +
+                "{\"sid\":\"S-1-5-21-1-2-3-1002\",\"kind\":\"group\",\"role\":\"coordinator\"}]}").CanonicalHash().Substring(0, 8);
+            Assert.NotEqual(before, after);
+
+            HealthSnapshot snap = new HealthSnapshot(true, true, true, 2, Id, "1.1.0", after);
+            var failed = HealthEvaluator.Evaluate(snap, DeployMode.Upgrade, "1.1.0", 2, Id, true, before);
+            Assert.Equal(new[] { "role_mapping.hash_prefix" }, System.Linq.Enumerable.ToArray(failed));
+        }
+
+        [Fact]
+        public void Different_entry_count_and_changed_hash_report_both_failures()
+        {
+            HealthSnapshot snap = H(entries: 4, hashPrefix: "deadbeef");
+            Assert.Equal(new[] { "role_mapping.entries", "role_mapping.hash_prefix" }, Eval(snap));
+        }
+
+        [Fact]
+        public void Missing_hash_prefix_fails_when_expected()
+        {
+            Assert.Equal(new[] { "role_mapping.hash_prefix" }, Eval(H(hashPrefix: null)));
         }
 
         [Fact]

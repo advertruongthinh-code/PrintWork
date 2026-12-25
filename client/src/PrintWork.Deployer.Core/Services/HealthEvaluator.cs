@@ -16,7 +16,8 @@ namespace PrintWork.Deployer.Core.Services
             string targetVersion,
             int expectedRoleMappingEntries,
             string? expectedDeploymentId,
-            bool requireManifest)
+            bool requireManifest,
+            string? expectedRoleMappingHashPrefix = null)
         {
             if (health is null)
             {
@@ -42,6 +43,13 @@ namespace PrintWork.Deployer.Core.Services
             if (health.RoleMappingEntries != expectedRoleMappingEntries)
             {
                 failed.Add("role_mapping.entries");
+            }
+
+            if (!string.IsNullOrWhiteSpace(expectedRoleMappingHashPrefix)
+                && (string.IsNullOrWhiteSpace(health.RoleMappingHashPrefix)
+                    || !string.Equals(health.RoleMappingHashPrefix, expectedRoleMappingHashPrefix, StringComparison.Ordinal)))
+            {
+                failed.Add("role_mapping.hash_prefix");
             }
 
             if (!string.Equals(health.Version, targetVersion, StringComparison.Ordinal))

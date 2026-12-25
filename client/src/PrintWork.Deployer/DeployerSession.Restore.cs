@@ -54,6 +54,12 @@ namespace PrintWork.Deployer
                 Uri officeListener = OfficeProbeAddress(env);
 
                 var shell = new NasShell(ssh, layout, _caps);
+                var journal = new DeploymentJournal(ssh, shell, layout, _caps, env.PrintworkUid, env.PrintworkGid);
+                if ((await journal.FindIncompleteJournalsAsync(token)).Count > 0)
+                {
+                    throw new DeployerException(DeployerErrorCode.RestoreBlocked, "an unfinished deployment journal exists; resolve it before restoring");
+                }
+
                 string? roleJson = await shell.ReadTextAsync(layout.RoleMappingFile, 1024 * 1024, token);
                 if (roleJson is null || RoleMappingFile.Parse(roleJson).CanonicalHash() !=
                     RoleMappingFile.Parse(ConfigGenerator.GenerateRoleMapping(Roles.Entries, DateTime.UtcNow)).CanonicalHash())
