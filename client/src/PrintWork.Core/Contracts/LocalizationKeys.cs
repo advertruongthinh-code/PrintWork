@@ -732,6 +732,10 @@ namespace PrintWork.Core.Contracts
         public const string UpdateFailed = "Update_Failed";
         public const string UpdateRetry = "Update_Retry";
         public const string UpdateExit = "Update_Exit";
+        public const string UpdateUnsafeLocation = "Update_UnsafeLocation";
+        public const string UpdateNotApplied = "Update_NotApplied";
+        public const string UpdateParentStillRunning = "Update_ParentStillRunning";
+        public const string UpdateNeedsIntervention = "Update_NeedsIntervention";
         public const string ErrorOfflineOutboxLocked = "Err_offline_outbox_locked";
         public const string HostWebView2Missing = "Host_WebView2Missing";
         public const string HostChromiumMissing = "Host_ChromiumMissing";

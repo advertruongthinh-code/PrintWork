@@ -3,10 +3,13 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
+using Microsoft.Win32.SafeHandles;
 using PrintWork.Core.Contracts;
 
 namespace PrintWork.Core.Services
@@ -80,6 +83,11 @@ namespace PrintWork.Core.Services
         public const string AppExeName = "PrintWork.Desktop.exe";
         public const string AppDirPrefix = "app-";
 
+        /// <summary>Same pattern as the dependency-free launcher (LauncherTarget); a test keeps the two equal.</summary>
+        public const string AppDirPattern = @"^app-\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$";
+
+        private static readonly Regex AppDir = new(AppDirPattern, RegexOptions.CultureInvariant);
+
         public sealed class CurrentPointer
         {
             [JsonPropertyName("format_version")]
@@ -94,11 +102,17 @@ namespace PrintWork.Core.Services
 
         public static string AppDirName(string version) => AppDirPrefix + version;
 
+        /// <summary>Reads current.json, falling back to the .bak copy WriteBytesDurable keeps, like the launcher.</summary>
         public static CurrentPointer? ReadCurrent(string installRoot)
+        {
+            string path = Path.Combine(installRoot, CurrentFileName);
+            return ReadPointer(path) ?? ReadPointer(path + ".bak");
+        }
+
+        private static CurrentPointer? ReadPointer(string path)
         {
             try
             {
-                string path = Path.Combine(installRoot, CurrentFileName);
                 if (!File.Exists(path))
                 {
                     return null;
@@ -126,10 +140,7 @@ namespace PrintWork.Core.Services
         internal static bool IsComplete(string installRoot, string appDir)
             => File.Exists(Path.Combine(installRoot, appDir, AppExeName));
 
-        internal static bool IsAppDirName(string? name)
-            => name is not null && name.StartsWith(AppDirPrefix, StringComparison.Ordinal) && name.Length > AppDirPrefix.Length &&
-               name.Skip(AppDirPrefix.Length).All(ch => char.IsLetterOrDigit(ch) || ch == '.' || ch == '-' || ch == '+') &&
-               !name.Contains("..");
+        internal static bool IsAppDirName(string? name) => name is not null && AppDir.IsMatch(name);
     }
 
     /// <summary>
@@ -218,12 +229,59 @@ namespace PrintWork.Core.Services
                 : Apply(journal, PackagePath(runId), manifest, publicKeyXmlOverride);
         }
 
-        /// <summary>Copies the running Desktop folder outside the target so it can finish or undo a run.</summary>
-        public string PrepareRecoveryCopy(PortableSwapJournal journal, string currentAppDir)
+        /// <summary>
+        /// Copies only the running Desktop's own files (.exe, .dll, .config, also in plain subfolders) outside the target
+        /// so it can finish or undo a run; null when the copy does not match byte for byte.
+        /// </summary>
+        public string? PrepareRecoveryCopy(PortableSwapJournal journal, string currentAppDir)
         {
             string recovery = RecoveryDirectory(journal.RunId);
-            CopyDirectory(currentAppDir, recovery);
-            return recovery;
+            CopyAppFiles(currentAppDir, recovery);
+            bool same = File.Exists(Path.Combine(recovery, PortableLayout.AppExeName)) &&
+                Directory.GetFiles(recovery, "*", SearchOption.AllDirectories).All(copy => string.Equals(
+                    UpdateService.ComputeFileSha256Hex(copy),
+                    UpdateService.ComputeFileSha256Hex(Path.Combine(currentAppDir, copy.Substring(recovery.Length + 1))),
+                    StringComparison.Ordinal));
+            return same ? recovery : null;
+        }
+
+        /// <summary>
+        /// A target must carry a PrintWork marker (flat Desktop exe or current.json) and must not hold, or sit inside,
+        /// the data or updates folder, also when one of them is a junction or symlink into it.
+        /// </summary>
+        public bool IsSafeTarget(string installRoot)
+        {
+            string root = RealPath(installRoot);
+            if (string.Equals(Path.GetPathRoot(root), root, StringComparison.OrdinalIgnoreCase) ||
+                (!File.Exists(Path.Combine(installRoot, PortableLayout.AppExeName)) && PortableLayout.ReadCurrent(installRoot) is null))
+            {
+                return false;
+            }
+            string data = RealPath(_store.BaseDirectory);
+            return !IsInside(data, root) && !IsInside(RealPath(_store.UpdatesDirectory), root) && !IsInside(root, data);
+        }
+
+        /// <summary>The run whose recovery copy runs from <paramref name="appDir"/>; the target comes from its verified journal.</summary>
+        public PortableSwapJournal? LoadRecoveryJournal(string appDir)
+        {
+            string dir = NormalizeDir(appDir);
+            string? runId = Path.GetFileName(Path.GetDirectoryName(dir));
+            if (runId is null || !Guid.TryParseExact(runId, "N", out _) ||
+                !string.Equals(dir, NormalizeDir(RecoveryDirectory(runId)), StringComparison.OrdinalIgnoreCase))
+            {
+                return null;
+            }
+            PortableSwapJournal? raw = null;
+            _store.ReadBytesDurable(Path.Combine(RunDirectory(runId), "journal.json"),
+                bytes => (raw = JsonSerializer.Deserialize<PortableSwapJournal>(bytes, JournalJson)) is not null);
+            try
+            {
+                return raw is null || raw.TargetDir.Length == 0 ? null : LoadJournal(runId, raw.TargetDir);
+            }
+            catch (Exception ex) when (ex is ArgumentException || ex is NotSupportedException || ex is PathTooLongException)
+            {
+                return null;
+            }
         }
 
         public PortableSwapJournal? LoadJournal(string runId, string expectedTargetDir)
@@ -304,47 +362,71 @@ namespace PrintWork.Core.Services
             {
                 return journal.CompletedPhase; // a finished or interrupted run is never replaced again; use Recover
             }
-            if (!Directory.Exists(root) ||
-                !string.Equals(manifest.LatestVersion, journal.NewPackage.Version, StringComparison.Ordinal) ||
-                !string.Equals(manifest.Sha256.Trim(), journal.NewPackage.Sha256, StringComparison.OrdinalIgnoreCase) ||
-                !UpdateService.VerifyPackageIntegrity(packagePath, manifest.LatestVersion, manifest.Sha256, manifest.Signature,
-                    publicKeyXmlOverride))
+            if (!Directory.Exists(root) || !IsSafeTarget(root))
+            {
+                return Finish(journal, PortableSwapPhase.RolledBack);
+            }
+            FileStream package;
+            try
+            {
+                package = new FileStream(packagePath, FileMode.Open, FileAccess.Read, FileShare.Read);
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
             {
                 return Finish(journal, PortableSwapPhase.RolledBack);
             }
 
-            PortableLayout.CurrentPointer? before = PortableLayout.ReadCurrent(root);
-            if (before?.Current == appDir && PortableLayout.IsComplete(root, appDir))
+            // One read-shared handle for verify, extract and the final file check: the package cannot change in between.
+            using (package)
             {
-                return Finish(journal, PortableSwapPhase.Done);
-            }
-
-            try
-            {
-                using (var stream = new FileStream(packagePath, FileMode.Open, FileAccess.Read, FileShare.Read))
+                if (!string.Equals(manifest.LatestVersion, journal.NewPackage.Version, StringComparison.Ordinal) ||
+                    !string.Equals(manifest.Sha256.Trim(), journal.NewPackage.Sha256, StringComparison.OrdinalIgnoreCase) ||
+                    !UpdateService.VerifyPackageStreamIntegrity(package, manifest.LatestVersion, manifest.Sha256, manifest.Signature,
+                        publicKeyXmlOverride))
                 {
-                    if (!UpdateService.ExtractPortablePackageSafe(stream, journal.StagedDir))
+                    return Finish(journal, PortableSwapPhase.RolledBack);
+                }
+
+                PortableLayout.CurrentPointer? before = PortableLayout.ReadCurrent(root);
+                if (before?.Current == appDir && UpdateService.MatchesPackage(package, finalDir))
+                {
+                    return Finish(journal, PortableSwapPhase.Done);
+                }
+
+                try
+                {
+                    if (!UpdateService.ExtractPortablePackageSafe(package, journal.StagedDir))
                     {
                         TryDeleteDirectory(journal.StagedDir);
                         return Finish(journal, PortableSwapPhase.RolledBack);
                     }
-                }
-                Step(journal, PortableSwapPhase.Staged, PortableSwapPhase.NewMoved);
+                    Step(journal, PortableSwapPhase.Staged, PortableSwapPhase.NewMoved);
 
-                if (Directory.Exists(finalDir))
+                    if (Directory.Exists(finalDir))
+                    {
+                        Directory.Move(finalDir, journal.BackupDir);
+                        Step(journal, PortableSwapPhase.OldRenamed, PortableSwapPhase.NewMoved);
+                    }
+
+                    Directory.Move(journal.StagedDir, finalDir);
+                    Step(journal, PortableSwapPhase.NewMoved, PortableSwapPhase.Verified);
+                    if (!UpdateService.MatchesPackage(package, finalDir))
+                    {
+                        Directory.Move(finalDir, journal.StagedDir);
+                        TryDeleteDirectory(journal.StagedDir);
+                        if (Directory.Exists(journal.BackupDir))
+                        {
+                            Directory.Move(journal.BackupDir, finalDir);
+                        }
+                        return Finish(journal, PortableSwapPhase.RolledBack);
+                    }
+                    return SwitchCurrent(journal, before);
+                }
+                catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
                 {
-                    Directory.Move(finalDir, journal.BackupDir);
-                    Step(journal, PortableSwapPhase.OldRenamed, PortableSwapPhase.NewMoved);
+                    _store.LogWarning($"Portable update step failed for run {journal.RunId}: {ex.GetType().Name}");
+                    return Recover(journal);
                 }
-
-                Directory.Move(journal.StagedDir, finalDir);
-                Step(journal, PortableSwapPhase.NewMoved, PortableSwapPhase.Verified);
-                return SwitchCurrent(journal, before);
-            }
-            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
-            {
-                _store.LogWarning($"Portable update step failed for run {journal.RunId}: {ex.GetType().Name}");
-                return Recover(journal);
             }
         }
 
@@ -363,22 +445,24 @@ namespace PrintWork.Core.Services
                         TryDeleteDirectory(journal.StagedDir);
                         return Finish(journal, PortableSwapPhase.RolledBack);
                     case PortableSwapPhase.OldRenamed:
+                        TryDeleteDirectory(journal.StagedDir);
+                        if (Directory.Exists(journal.BackupDir) && NewVersionInPlace(journal))
+                        {
+                            // Power was lost after the new folder moved in but before that step was written.
+                            return SwitchCurrent(journal, PortableLayout.ReadCurrent(root));
+                        }
                         if (!Directory.Exists(finalDir) && Directory.Exists(journal.BackupDir))
                         {
                             Directory.Move(journal.BackupDir, finalDir);
                         }
-                        TryDeleteDirectory(journal.StagedDir);
                         return Finish(journal, Directory.Exists(finalDir) && !Directory.Exists(journal.BackupDir)
                             ? PortableSwapPhase.RolledBack
                             : PortableSwapPhase.NeedsIntervention);
                     case PortableSwapPhase.NewMoved:
                     case PortableSwapPhase.Verified:
-                        if (!PortableLayout.IsComplete(root, appDir))
-                        {
-                            return Finish(journal, PortableSwapPhase.NeedsIntervention);
-                        }
-                        PortableLayout.CurrentPointer? pointer = PortableLayout.ReadCurrent(root);
-                        return pointer?.Current == appDir ? Finish(journal, PortableSwapPhase.Done) : SwitchCurrent(journal, pointer);
+                        return NewVersionInPlace(journal)
+                            ? SwitchCurrent(journal, PortableLayout.ReadCurrent(root))
+                            : Finish(journal, PortableSwapPhase.NeedsIntervention);
                     default:
                         return journal.CompletedPhase;
                 }
@@ -412,15 +496,38 @@ namespace PrintWork.Core.Services
             }
 
             TryDeleteDirectory(journal.BackupDir);
-            foreach (string dir in Directory.GetDirectories(root, PortableLayout.AppDirPrefix + "*"))
+            // Only the version that drops out of current.json history, only a complete Desktop folder, never one in use.
+            string? dropped = before?.Previous;
+            if (dropped is not null && dropped != pointer.Current && dropped != pointer.Previous && PortableLayout.IsComplete(root, dropped))
             {
-                string name = Path.GetFileName(dir);
-                if (name != pointer.Current && name != pointer.Previous && PortableLayout.IsAppDirName(name))
+                string retired = Path.Combine(root, $".{dropped}.del-{journal.RunId}");
+                try
                 {
-                    TryDeleteDirectory(dir);
+                    // A folder with a running exe or open file cannot be renamed, so another session keeps its copy.
+                    Directory.Move(Path.Combine(root, dropped), retired);
+                    TryDeleteDirectory(retired);
+                }
+                catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+                {
+                    _store.LogWarning($"Previous Portable version kept because it is in use: {dropped}");
                 }
             }
             return Finish(journal, PortableSwapPhase.Done);
+        }
+
+        /// <summary>The final folder holds exactly the files of this run's verified package.</summary>
+        private bool NewVersionInPlace(PortableSwapJournal journal)
+        {
+            try
+            {
+                using var package = new FileStream(PackagePath(journal.RunId), FileMode.Open, FileAccess.Read, FileShare.Read);
+                return string.Equals(UpdateService.ComputeStreamSha256Hex(package), journal.NewPackage.Sha256, StringComparison.OrdinalIgnoreCase) &&
+                    UpdateService.MatchesPackage(package, Path.Combine(journal.TargetDir, PortableLayout.AppDirName(journal.NewPackage.Version)));
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+            {
+                return false;
+            }
         }
 
         private void Step(PortableSwapJournal journal, PortableSwapPhase completed, PortableSwapPhase intended)
@@ -460,17 +567,73 @@ namespace PrintWork.Core.Services
             => string.Equals(Path.GetDirectoryName(path), root, StringComparison.OrdinalIgnoreCase) &&
                Path.GetFileName(path).StartsWith(".", StringComparison.Ordinal);
 
-        private static void CopyDirectory(string source, string destination)
+        private static bool IsInside(string path, string dir)
+            => string.Equals(path, dir, StringComparison.OrdinalIgnoreCase) ||
+               path.StartsWith(dir.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+
+        private static void CopyAppFiles(string source, string destination)
         {
-            Directory.CreateDirectory(destination);
-            foreach (string file in Directory.GetFiles(source))
+            foreach (string file in Directory.GetFiles(source).Where(file =>
+                Path.GetExtension(file) is string ext && AppFileExtensions.Contains(ext, StringComparer.OrdinalIgnoreCase)))
             {
+                Directory.CreateDirectory(destination);
                 File.Copy(file, Path.Combine(destination, Path.GetFileName(file)), overwrite: true);
             }
             foreach (string dir in Directory.GetDirectories(source))
             {
-                CopyDirectory(dir, Path.Combine(destination, Path.GetFileName(dir)));
+                string name = Path.GetFileName(dir);
+                // Never follow a junction, and skip version folders, work folders and current.json neighbours of a flat root.
+                if (!name.StartsWith(".", StringComparison.Ordinal) && !PortableLayout.IsAppDirName(name) &&
+                    (File.GetAttributes(dir) & FileAttributes.ReparsePoint) == 0)
+                {
+                    CopyAppFiles(dir, Path.Combine(destination, name));
+                }
             }
+        }
+
+        private static readonly string[] AppFileExtensions = { ".exe", ".dll", ".config" };
+
+        /// <summary>Full path with junctions and symlinks of the deepest existing folder resolved; the lexical path if that fails.</summary>
+        private static string RealPath(string path)
+        {
+            string full = NormalizeDir(path);
+            string existing = full;
+            while (!Directory.Exists(existing))
+            {
+                string? up = Path.GetDirectoryName(existing);
+                if (up is null)
+                {
+                    return full;
+                }
+                existing = up;
+            }
+            using SafeFileHandle handle = NativeMethods.CreateFileW(existing, 0, FileShare.ReadWrite | FileShare.Delete, IntPtr.Zero,
+                FileMode.Open, NativeMethods.FileFlagBackupSemantics, IntPtr.Zero);
+            var buffer = new StringBuilder(1024);
+            int length = handle.IsInvalid ? 0 : NativeMethods.GetFinalPathNameByHandleW(handle, buffer, buffer.Capacity, 0);
+            if (length <= 0 || length >= buffer.Capacity)
+            {
+                return full;
+            }
+            string real = buffer.ToString();
+            real = real.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase) ? @"\\" + real.Substring(8)
+                : real.StartsWith(@"\\?\", StringComparison.Ordinal) ? real.Substring(4)
+                : real;
+            return NormalizeDir(real + full.Substring(existing.TrimEnd(Path.DirectorySeparatorChar).Length));
+        }
+
+        private static class NativeMethods
+        {
+            internal const int FileFlagBackupSemantics = 0x02000000;
+
+            [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true, ExactSpelling = true)]
+            [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+            internal static extern SafeFileHandle CreateFileW(string fileName, int desiredAccess, FileShare shareMode,
+                IntPtr securityAttributes, FileMode creationDisposition, int flagsAndAttributes, IntPtr templateFile);
+
+            [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true, ExactSpelling = true)]
+            [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+            internal static extern int GetFinalPathNameByHandleW(SafeFileHandle file, StringBuilder path, int pathLength, int flags);
         }
 
         private static void TryDeleteDirectory(string path)
