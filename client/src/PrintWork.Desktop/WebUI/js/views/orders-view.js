@@ -749,6 +749,10 @@ export function initOrders(app) {
     }
   });
 
+  store.on("today", () => {
+    compiled = compileFilter(serialize(tokens)); // @today and @week
+    reload();
+  });
   setScope({ scope, custom });
   renderChips();
   table.render();

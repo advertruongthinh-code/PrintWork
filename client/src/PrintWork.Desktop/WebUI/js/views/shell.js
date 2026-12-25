@@ -1,5 +1,5 @@
 // Office shell bootstrap: static text, theme, account, sidebar (open / slim / shut), tabs, docks, shortcuts, lifecycle stream.
-import { API, $, t, call, ico, store, loadDropzone, loadCatalogs, connectEvents, removeRow } from "../core/store.js";
+import { API, $, t, call, ico, store, loadDropzone, loadCatalogs, connectEvents, removeRow, watchDay } from "../core/store.js";
 import { initOverlayScrollbars } from "../core/overlay-scrollbars.js";
 import { initTooltips, closePopover, popoverOpen, showToast } from "../core/confirm-modal.js";
 import { closeCalendar } from "../core/pw-calendar-widget.js";
@@ -391,6 +391,7 @@ async function boot() {
     },
     reconnected: () => { views.orders.reload(); views.calendar.refresh(); loadDropzone(); views.inspector.touched(null); }
   });
+  watchDay();
   document.documentElement.dataset.pwBooted = "1";
 }
 

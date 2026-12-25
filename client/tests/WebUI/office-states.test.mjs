@@ -132,3 +132,21 @@ test("a required update covers the page, at the start and in the middle of work"
   await push("local.update_status", { state: "preparing", progress_percent: 7, can_exit: false });
   await app.until(async () => /7%/.test(await text("#pwUpdateView")), "progress at the start");
 });
+
+test("today moves at midnight UTC+7, and when the window shows again after sleep", async () => {
+  const { identifier } = await app.page.send("Page.addScriptToEvaluateOnNewDocument", {
+    source: "{ const real = Date.now; window.qaShift = Date.parse('2026-12-16T23:59:54+07:00') - real(); Date.now = () => real() + window.qaShift; }"
+  });
+  try {
+    await app.open({ rows: 200, clock: 1 });
+    await scope("today");
+    const asked = (day) => app.until(async () => (await app.control({})).loads.pop().endsWith("?from=" + day + "&through=" + day), "orders of " + day);
+    await asked("2026-12-17");
+    await app.eval("(window.qaShift += 2 * 86400000, document.dispatchEvent(new Event('visibilitychange')), true)");
+    await asked("2026-12-19");
+    await app.click('[data-tab="calendar"]');
+    assert.equal(await app.until(() => app.eval("document.querySelector('.cal-day.today.selected') && document.querySelector('.cal-day.today.selected').dataset.iso"), "calendar day"), "2026-12-19");
+  } finally {
+    await app.page.send("Page.removeScriptToEvaluateOnNewDocument", { identifier });
+  }
+});

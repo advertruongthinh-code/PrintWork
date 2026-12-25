@@ -176,6 +176,7 @@ export function initDropzone(app) {
   drawer.addEventListener("mouseleave", scheduleClose);
 
   store.on("dropzone", render);
+  store.on("today", render);
   render();
   return { render, toggleDock, selected: () => Array.from(sel) };
 }

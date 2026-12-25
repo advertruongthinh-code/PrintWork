@@ -183,9 +183,10 @@ export function badge(status) {
 export const isOverdue = (row, todayIso) => (row.status === "ready" || row.status === "sync") && dueIso(row) !== null && dueIso(row) < todayIso;
 
 const listeners = new Map();
+const QA_DAY = readMeta("pw-today"); // fixed day for the QA harness only
 export const store = {
   user: null, // {username, display_name, role}
-  todayIso: readMeta("pw-today") || isoFromMs(Date.now()), // pw-today: fixed day for the QA harness only
+  todayIso: QA_DAY || isoFromMs(Date.now()),
   rows: [], // WebOrderRow[] of the current load (Core WebOrderListResponse.rows)
   snapshotGeneration: null,
   loadId: null,
@@ -202,6 +203,22 @@ export const store = {
     (listeners.get(evt) || []).forEach((fn) => fn(arg));
   }
 };
+
+// Moves todayIso at midnight UTC+7, and when the page shows again: a timer may be late after sleep. Emits "today" with the day before.
+export function watchDay() {
+  if (QA_DAY) return;
+  let timer = 0;
+  const check = () => {
+    clearTimeout(timer);
+    const now = Date.now();
+    timer = setTimeout(check, 86400000 - ((now + VN_MS) % 86400000) + 50);
+    const was = store.todayIso;
+    store.todayIso = isoFromMs(now);
+    if (store.todayIso !== was) store.emit("today", was);
+  };
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) check(); });
+  check();
+}
 
 // Period scope -> [from, through] (inclusive, UTC+7); null means "All" (merged status streams).
 export function scopeBounds(scope, todayIso, custom) {

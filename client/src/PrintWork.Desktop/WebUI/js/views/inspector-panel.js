@@ -923,7 +923,7 @@ export function initInspector(app) {
   // Double-click pins the inspector (spec item 13).
   $("rightPanel").addEventListener("dblclick", (e) => { if (!e.target.closest("button, input, textarea")) app.pinInspector(); });
   store.on("rows", () => { if (ids.length > 1) render(); });
-  store.on("units", () => { if (ids.length) render(); });
+  ["units", "today"].forEach((evt) => store.on(evt, () => { if (ids.length) render(); }));
   render();
 
   return {

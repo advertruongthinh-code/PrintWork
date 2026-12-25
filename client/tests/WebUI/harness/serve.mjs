@@ -358,7 +358,7 @@ const server = http.createServer(async (req, res) => {
     if (!url.searchParams.has("keepLayout")) layouts.clear();
     if (url.searchParams.has("rows")) office.orders = generateOffice2000(undefined, undefined, Number(url.searchParams.get("rows")));
     if (/^\d{4}-\d{2}-\d{2}$/.test(url.searchParams.get("today") || "")) office.today = url.searchParams.get("today");
-    const html = readFileSync(join(webui, "app.html"), "utf8").replace("<head>", '<head>\n<meta name="pw-csrf" content="qa-csrf">\n<meta name="pw-window" content="0123456789abcdef0123456789abcdef">\n<meta name="pw-document" content="' + documentId() + '">\n<meta name="pw-today" content="' + office.today + '">');
+    const html = readFileSync(join(webui, "app.html"), "utf8").replace("<head>", '<head>\n<meta name="pw-csrf" content="qa-csrf">\n<meta name="pw-window" content="0123456789abcdef0123456789abcdef">\n<meta name="pw-document" content="' + documentId() + '">' + (url.searchParams.has("clock") ? "" : '\n<meta name="pw-today" content="' + office.today + '">'));
     return send(res, 200, html, MIME[".html"]);
   }
   const ui = /^\/ui\/([a-z-]+)\/$/.exec(path);

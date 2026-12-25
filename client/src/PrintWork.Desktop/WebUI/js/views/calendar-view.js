@@ -423,6 +423,17 @@ export function initCalendar(app) {
     if (app.layout.tab === "calendar") load(); else loaded = false;
   }
 
+  store.on("today", (was) => {
+    if (dates.size === 1 && dates.has(was)) { // still on "today": follow it
+      dates = new Set([store.todayIso]);
+      dateAnchor = store.todayIso;
+      year = +dateAnchor.slice(0, 4);
+      month = +dateAnchor.slice(5, 7) - 1;
+    }
+    refresh();
+    if (app.layout.tab === "calendar") render();
+  });
+
   return {
     render: () => { if (!loaded) load(); render(); },
     refresh,
