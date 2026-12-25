@@ -67,6 +67,8 @@ namespace PrintWork.Core.Services
         public string DeviceId { get; set; } = LocalConfigStore.SanitizeDeviceId(Environment.MachineName);
         public string WorkshopUncRoot { get; set; } = @"\\192.168.1.10\SanXuat";
         public string OfficeDropzoneUncRoot { get; set; } = @"\\10.0.0.10\XuatFile";
+        public string OfficeSanXuatUncRoot { get; set; } = DefaultOfficeSanXuatUncRoot;
+        public const string DefaultOfficeSanXuatUncRoot = @"\\10.0.0.10\SanXuat";
         public string EventsTransport { get; set; } = "auto";
         public string SelectedEndpointId { get; set; } = string.Empty;
         public int ConfigSchemaVersion { get; set; }
@@ -82,6 +84,7 @@ namespace PrintWork.Core.Services
                 DeviceId = DeviceId,
                 WorkshopUncRoot = WorkshopUncRoot,
                 OfficeDropzoneUncRoot = OfficeDropzoneUncRoot,
+                OfficeSanXuatUncRoot = OfficeSanXuatUncRoot,
                 EventsTransport = EventsTransport,
                 SelectedEndpointId = SelectedEndpointId,
                 ConfigSchemaVersion = ConfigSchemaVersion,
@@ -361,6 +364,10 @@ namespace PrintWork.Core.Services
                     if (string.IsNullOrWhiteSpace(cfg.OfficeDropzoneUncRoot))
                     {
                         cfg.OfficeDropzoneUncRoot = @"\\10.0.0.10\XuatFile";
+                    }
+                    if (string.IsNullOrWhiteSpace(cfg.OfficeSanXuatUncRoot))
+                    {
+                        cfg.OfficeSanXuatUncRoot = ClientConfig.DefaultOfficeSanXuatUncRoot;
                     }
                     bool upgraded = cfg.ConfigSchemaVersion < 1;
                     if (upgraded)
