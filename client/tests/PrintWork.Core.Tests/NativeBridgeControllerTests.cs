@@ -396,6 +396,39 @@ namespace PrintWork.Core.Tests
             await Task.WhenAll(run, second);
         }
 
+        [Fact]
+        public async Task A_slow_failed_logout_touches_neither_the_next_session_nor_its_page()
+        {
+            using var tmp = new TempDirScope();
+            var store = new LocalConfigStore(tmp.Path);
+            using var asked = new ManualResetEventSlim();
+            using var release = new ManualResetEventSlim();
+            using var api = new ApiClient(store, "1.0.0", new StubHttpHandler((r, _) =>
+            {
+                Assert.Equal("/api/auth/logout", r.RequestUri.AbsolutePath);
+                Assert.Equal("tokA", r.Headers.Authorization.Parameter);
+                asked.Set();
+                release.Wait(TimeSpan.FromSeconds(30));
+                throw new HttpRequestException("connection lost");
+            }));
+            Guid deployment = Guid.NewGuid();
+            api.SetBearerToken("tokA", deployment, 1);
+            using var host = new LocalWebHost((_, _) => Task.FromResult(LocalResponse.NoContent()), new Dictionary<string, byte[]>(), string.Empty);
+            var steps = new List<string>();
+
+            Task leaving = PrintWork.Desktop.App.LeaveSessionAsync(() => steps.Add("clear"), () => steps.Add("login"), () => Task.Run(() => api.LogoutAsync()));
+            Assert.True(asked.Wait(TimeSpan.FromSeconds(30)));
+            // The login window is there while the server still thinks about it.
+            Assert.Equal(new[] { "clear", "login" }, steps);
+            Assert.False(leaving.IsCompleted);
+
+            api.SetBearerToken("tokB", deployment, 2);
+            release.Set();
+            await leaving;
+            Assert.Equal("tokB", api.BearerToken);
+            Assert.Equal(2, steps.Count);
+        }
+
         /// <summary>Has a window handle but never appears on screen; Asked is the last requested visibility.</summary>
         private sealed class QuietForm : System.Windows.Forms.Form
         {
