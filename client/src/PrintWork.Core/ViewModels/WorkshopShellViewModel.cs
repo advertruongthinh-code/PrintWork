@@ -1006,7 +1006,12 @@ namespace PrintWork.Core.ViewModels
                         SyncState = OfflineOutboxItem.SyncStatePending,
                     });
                 }
-                outbox.TryEnqueue(nextOutbox);
+                if (!outbox.TryEnqueue(nextOutbox))
+                {
+                    report.UnprocessedIds.AddRange(chunk.Select(s => s.OrderId));
+                    StatusMessage = _loc.Get(LocalizationKeys.ErrorKey("offline_outbox_locked"));
+                    return;
+                }
                 foreach (StagedOrderSnapshot s in chunk)
                 {
                     _stagedSelections.Remove(s.OrderId);
@@ -1060,7 +1065,11 @@ namespace PrintWork.Core.ViewModels
                 SyncState = OfflineOutboxItem.SyncStatePending,
                 LastError = null,
             };
-            outbox.TryEnqueue(new[] { item });
+            if (!outbox.TryEnqueue(new[] { item }))
+            {
+                StatusMessage = _loc.Get(LocalizationKeys.ErrorKey("offline_outbox_locked"));
+                return false;
+            }
             _outbox = outbox.Snapshot();
             ReapplyOutboxOverlays();
             StatusMessage = _loc.Get(LocalizationKeys.MsgOfflineCompleteQueued);
