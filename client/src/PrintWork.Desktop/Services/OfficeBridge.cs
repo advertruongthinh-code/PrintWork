@@ -915,6 +915,27 @@ namespace PrintWork.Desktop.Services
             {
                 return LocalResponse.NoContent();
             }
+            StageDropzoneFilesResponse staged = await StageLocalFilesAsync(files, root, c.IsCurrent, c.Ct).ConfigureAwait(false);
+            return LocalResponse.Json(200, staged);
+        }
+
+        /// <summary>
+        /// Files dropped on the Web window: the host hands their paths here, the page only hears that the tray changed.
+        /// Null when nobody from the Office is signed in any more.
+        /// </summary>
+        public async Task<StageDropzoneFilesResponse?> DropAsync(IReadOnlyList<string> files, CancellationToken ct = default)
+        {
+            if (!HasSession)
+            {
+                return null;
+            }
+            string session = _session;
+            return await StageLocalFilesAsync(files, _store.LoadConfig().OfficeDropzoneUncRoot, () => HasSession && _session == session, ct).ConfigureAwait(false);
+        }
+
+        private async Task<StageDropzoneFilesResponse> StageLocalFilesAsync(
+            IReadOnlyList<string> files, string root, Func<bool> isCurrent, CancellationToken ct)
+        {
             var accepted = new List<string>();
             var rejected = new List<DropzoneRejectedItem>();
             foreach (string file in files)
@@ -933,12 +954,19 @@ namespace PrintWork.Desktop.Services
                     accepted.Add(rel);
                 }
             }
-            RequireCurrent(c);
+            if (!isCurrent())
+            {
+                throw new BridgeException(409, "stale_window");
+            }
             StageDropzoneFilesResponse staged = accepted.Count != 0
-                ? await _api.StageDropzoneFilesAsync(accepted, c.Ct).ConfigureAwait(false)
-                : new StageDropzoneFilesResponse { Items = (await _api.GetDropzoneFilesAsync(c.Ct).ConfigureAwait(false)).Items };
+                ? await _api.StageDropzoneFilesAsync(accepted, ct).ConfigureAwait(false)
+                : new StageDropzoneFilesResponse { Items = (await _api.GetDropzoneFilesAsync(ct).ConfigureAwait(false)).Items };
             staged.Rejected.AddRange(rejected);
-            return accepted.Count != 0 ? DropzoneChanged(staged) : LocalResponse.Json(200, staged);
+            if (accepted.Count != 0)
+            {
+                DropzoneChanged(staged);
+            }
+            return staged;
         }
 
         private async Task<LocalResponse> OrderImageAsync(Call c)

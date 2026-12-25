@@ -392,8 +392,40 @@ namespace PrintWork.Desktop
                         Shutdown(0);
                     }
                 };
+                _webWindows.FilesDropped += files => _ = StageDroppedFilesAsync(backend.Office, files);
                 _webWindows.WebWindowFailed += failureKey => Dispatcher.BeginInvoke(new Action(() => FallBackToWpf(failureKey)));
             }
+        }
+
+        /// <summary>The page shows the new tray by itself; refused files and errors have no request to answer, so the tray icon tells.</summary>
+        private async Task StageDroppedFilesAsync(OfficeBridge? office, IReadOnlyList<string> files)
+        {
+            if (office is null)
+            {
+                return;
+            }
+            ILocalizationProvider loc = DesktopLocalizationProvider.Instance;
+            string text;
+            try
+            {
+                // Off the UI thread: Explorer waits for the drop, and a mapped drive may take a moment to resolve.
+                StageDropzoneFilesResponse? staged = await Task.Run(() => office.DropAsync(files));
+                if (staged is null || staged.Rejected.Count == 0)
+                {
+                    return;
+                }
+                text = loc.Format(LocalizationKeys.MsgDropzoneStagedSummary, staged.Added.Count, staged.AlreadyPresent.Count, staged.Rejected.Count);
+            }
+            catch (BridgeException)
+            {
+                // Another account signed in meanwhile.
+                return;
+            }
+            catch (Exception ex)
+            {
+                text = ErrorTranslator.Translate(ex, loc);
+            }
+            ShowTrayBalloon(loc.Get(LocalizationKeys.AppTitle), text, BalloonIcon.Warning);
         }
 
         protected override void OnExit(ExitEventArgs e)

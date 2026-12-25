@@ -136,6 +136,9 @@ namespace PrintWork.Desktop.Services
         /// <summary>The user closed the WebView2 window; App decides between tray and exit from the session state.</summary>
         public event Action? WebWindowClosedByUser;
 
+        /// <summary>Files from Explorer dropped on the main page, with full paths; they go to the bridge, never to page script.</summary>
+        public event Action<IReadOnlyList<string>>? FilesDropped;
+
         /// <summary>Owner for Windows dialogs a page asks for; null in Chrome --app= mode.</summary>
         public IWin32Window? DialogOwner => _form;
 
@@ -175,6 +178,20 @@ namespace PrintWork.Desktop.Services
                     (control as Microsoft.Web.WebView2.WinForms.WebView2)?.CoreWebView2?.Navigate(_host.Origin + "/ui/" + _windowId + "/");
                 }
             }
+        }
+
+        /// <summary>WebView2 refuses outside drops (AllowExternalDrop), so Windows offers them to the window around it.</summary>
+        internal void AcceptDrops(Form form)
+        {
+            form.AllowDrop = true;
+            form.DragEnter += (_, e) => e.Effect = _main && e.Data?.GetDataPresent(DataFormats.FileDrop) == true ? DragDropEffects.Copy : DragDropEffects.None;
+            form.DragDrop += (_, e) =>
+            {
+                if (_main && e.Data?.GetData(DataFormats.FileDrop) is string[] files && files.Length != 0)
+                {
+                    FilesDropped?.Invoke(files);
+                }
+            };
         }
 
         private void ApplyLayout(Form form)
@@ -384,6 +401,7 @@ namespace PrintWork.Desktop.Services
             };
             form.Controls.Add(web);
             ApplyLayout(form);
+            AcceptDrops(form);
             form.FormClosed += (_, _) =>
             {
                 web.Dispose();
@@ -409,6 +427,7 @@ namespace PrintWork.Desktop.Services
                     exited.TrySetResult(true); // no browser came up, so no exit event will follow
                     throw;
                 }
+                web.AllowExternalDrop = false;
                 CoreWebView2 core = web.CoreWebView2;
                 core.Settings.AreDevToolsEnabled = _devTools;
                 core.Settings.AreDefaultContextMenusEnabled = _devTools;

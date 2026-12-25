@@ -365,6 +365,37 @@ namespace PrintWork.Core.Tests
         }
 
         [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void Files_dropped_on_the_main_window_reach_the_host_with_full_paths(bool main)
+        {
+            using var tmp = new TempDirScope();
+            using var host = new LocalWebHost((_, _) => Task.FromResult(LocalResponse.NoContent()), new Dictionary<string, byte[]>(), string.Empty);
+            using var windows = new HostWindowManager(host, new LocalConfigStore(tmp.Path), devTools: false);
+            using var form = new DropForm(); // never shown
+            var dropped = new List<string>();
+            windows.FilesDropped += dropped.AddRange;
+            windows.SwitchPage(main);
+            windows.AcceptDrops(form);
+            string[] files = { @"\\nas\XuatFile\a.tif", @"Z:\b.pdf" };
+
+            Assert.Equal(main ? System.Windows.Forms.DragDropEffects.Copy : System.Windows.Forms.DragDropEffects.None, form.Drop(files));
+            Assert.Equal(main ? files : new string[0], dropped);
+        }
+
+        private sealed class DropForm : System.Windows.Forms.Form
+        {
+            public System.Windows.Forms.DragDropEffects Drop(string[] files)
+            {
+                var e = new System.Windows.Forms.DragEventArgs(new System.Windows.Forms.DataObject(System.Windows.Forms.DataFormats.FileDrop, files),
+                    0, 0, 0, System.Windows.Forms.DragDropEffects.Copy, System.Windows.Forms.DragDropEffects.None);
+                OnDragEnter(e);
+                OnDragDrop(e);
+                return e.Effect;
+            }
+        }
+
+        [Theory]
         [InlineData("coordinator", true)]
         [InlineData("manager", true)]
         [InlineData("operator", false)]

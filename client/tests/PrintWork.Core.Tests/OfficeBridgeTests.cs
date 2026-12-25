@@ -571,6 +571,24 @@ namespace PrintWork.Core.Tests
             await SendAsync("POST", "dropzone/pick", null, 204);
         }
 
+        [Fact]
+        public async Task Dropped_files_are_staged_by_the_host_and_the_page_gets_no_path()
+        {
+            string root = _store.LoadConfig().OfficeDropzoneUncRoot;
+            StageDropzoneFilesResponse staged = (await _bridge.DropAsync(new[] { root + @"\2026\a.tif", @"C:\Users\qa\private.tif" }))!;
+            Assert.Equal(new[] { "2026/a.tif" }, staged.Added);
+            Assert.Equal("private.tif", Assert.Single(staged.Rejected).RelPath);
+            await WaitForPushAsync("local.refresh", scope: "dropzone");
+            Assert.All(_pushed, p => Assert.DoesNotContain(".tif", p.Data.GetRawText()));
+
+            _http.Clear();
+            SignIn("operator");
+            Assert.Null(await _bridge.DropAsync(new[] { root + @"\2026\b.tif" }));
+            _api.SetBearerToken(null);
+            Assert.Null(await _bridge.DropAsync(new[] { root + @"\2026\b.tif" }));
+            Assert.Empty(_http.All());
+        }
+
         // ---- images --------------------------------------------------------------------------------------------------
 
         [Fact]
