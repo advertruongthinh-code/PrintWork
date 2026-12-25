@@ -1,0 +1,51 @@
+// Order write routes for the QA harness: the server rules the Office inspector depends on
+// (server/src/db/orders.rs patch_order, change_printer, commit_replace_file, edit_done_at).
+import { OFFICE_PRINTERS, OFFICE_MATERIALS, OFFICE_POST } from "./office-data.mjs";
+
+// Every printer takes every material except Taimes T5 without the last two, so compatibility can be tested.
+export const PRINTER_MATERIALS = OFFICE_PRINTERS.map((_, i) => ({ printer_id: i + 1, material_ids: OFFICE_MATERIALS.map((_m, j) => j + 1).filter((id) => i !== 0 || id <= 4), read_token: "qa-pm" + (i + 1) }));
+export const PRINTER_WIDTH_MM = [3200, 1600, 3200, 5000];
+
+const fail = (status, code) => ({ status, body: { error_code: code, message: "Err_" + code } });
+const REASON_NEEDED = new Set(["edit", "change-printer", "replace-file", "done-at", "complete", "reopen", "cancel", "soft-delete"]);
+
+// Returns null when done, or an error response. o is changed in place.
+export function writeOrder(o, action, body, role) {
+  if (role === "operator" && action !== "complete") return fail(403, "forbidden_role");
+  if (body.expected_revision !== (o.revision || 1)) return fail(409, "revision_conflict");
+  const published = Boolean(o.published_at);
+  if (published && role === "coordinator" && REASON_NEEDED.has(action) && !body.reason_code && !body.reason_text) return fail(400, "reason_required");
+  const pending = o.status === "pending";
+  const fits = (printer, material) => PRINTER_MATERIALS[printer - 1].material_ids.includes(material);
+  const printerId = OFFICE_PRINTERS.indexOf(o.printer_name) + 1;
+  const materialId = OFFICE_MATERIALS.indexOf(o.material_name) + 1;
+  if (action === "edit") {
+    if (!pending) return fail(409, "order_immutable_in_status");
+    if (published && body.printer_id !== undefined) return fail(409, "printer_change_forbidden_after_publish");
+    if (!fits(body.printer_id || printerId, body.material_id || materialId)) return fail(400, "material_incompatible");
+    const map = { customer_name: "customer_name", expected_delivery_at: "expected_delivery_at", width_mm: "width_mm", height_mm: "length_mm", quantity: "quantity", notes: "note", performer_username: "performer_username", performer_display_name: "performer_display_name", manual_file_rel_path: "file_rel_path" };
+    Object.keys(map).forEach((k) => { if (body[k] !== undefined) o[map[k]] = body[k]; });
+    if (body.printer_id) o.printer_name = OFFICE_PRINTERS[body.printer_id - 1];
+    if (body.material_id) o.material_name = OFFICE_MATERIALS[body.material_id - 1];
+    if (body.post_process_ids) o.post_process_names = body.post_process_ids.map((id) => OFFICE_POST[id - 1]);
+    o.area_mm2 = o.width_mm * o.length_mm * o.quantity;
+  } else if (action === "change-printer") {
+    if (!pending || !published) return fail(409, "order_immutable_in_status");
+    if (!fits(body.printer_id, materialId)) return fail(400, "material_incompatible");
+    o.printer_name = OFFICE_PRINTERS[body.printer_id - 1];
+  } else if (action === "replace-file") {
+    if (!pending || !published) return fail(409, "order_immutable_in_status");
+    o.file_version++;
+  } else if (action === "done-at") {
+    if (o.status !== "done") return fail(409, "order_immutable_in_status");
+    o.done_at = body.done_at;
+  } else if (action === "publish") {
+    Object.assign(o, { published_at: Date.parse("2026-12-16T09:00:00+07:00"), file_version: 1, ds923_status: "ready", ds918_status: "syncing" });
+  } else if (action === "complete") {
+    Object.assign(o, { status: "done", done_at: Date.parse("2026-12-16T09:00:00+07:00") });
+  } else if (action === "reopen") o.status = "pending";
+  else if (action === "cancel") o.status = "cancelled";
+  else return fail(404, "not_found");
+  o.revision = (o.revision || 1) + 1;
+  return null;
+}

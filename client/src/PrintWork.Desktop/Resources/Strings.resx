@@ -896,4 +896,148 @@
   <data name="Settings_NetworkFolders" xml:space="preserve"><value>Thư mục mạng</value></data>
   <data name="Settings_OfficeSanXuatUnc" xml:space="preserve"><value>Đường dẫn SMB SanXuat (Văn phòng)</value></data>
   <data name="Settings_UncInvalid" xml:space="preserve"><value>Đường dẫn SMB phải có dạng \\máy\thư mục.</value></data>
+  <data name="Office_AccountMenu" xml:space="preserve"><value>Tài khoản &amp; Bố cục giao diện</value></data>
+  <data name="Office_ActionDone" xml:space="preserve"><value>Đã thực hiện "{0}" cho {1}</value></data>
+  <data name="Office_AddSort" xml:space="preserve"><value>Thêm sắp xếp theo cột này</value></data>
+  <data name="Office_AgendaEmpty" xml:space="preserve"><value>Không có đơn phù hợp trong ngày này.</value></data>
+  <data name="Office_AgendaEmptyMulti" xml:space="preserve"><value>Không có đơn phù hợp trong các ngày đã chọn.</value></data>
+  <data name="Office_BatchConfirm" xml:space="preserve"><value>{0} {1} lệnh đã chọn?</value></data>
+  <data name="Office_BatchStatus" xml:space="preserve"><value>Trạng thái</value></data>
+  <data name="Office_ClearFilters" xml:space="preserve"><value>Xóa toàn bộ lọc</value></data>
+  <data name="Office_ClearSorts" xml:space="preserve"><value>Xóa toàn bộ sắp xếp</value></data>
+  <data name="Office_Col_Area" xml:space="preserve"><value>Diện tích</value></data>
+  <data name="Office_Col_Assignee" xml:space="preserve"><value>Phụ trách</value></data>
+  <data name="Office_Col_Ds918" xml:space="preserve"><value>Đồng bộ DS918+</value></data>
+  <data name="Office_Col_Ds923" xml:space="preserve"><value>Tệp DS923+</value></data>
+  <data name="Office_Col_Due" xml:space="preserve"><value>Giao dự kiến</value></data>
+  <data name="Office_Col_SeenAt" xml:space="preserve"><value>Đã xem tại xưởng</value></data>
+  <data name="Office_Col_Time" xml:space="preserve"><value>Giờ</value></data>
+  <data name="Office_Collapse" xml:space="preserve"><value>Thu gọn</value></data>
+  <data name="Office_ColumnOptions" xml:space="preserve"><value>Tùy chọn cột</value></data>
+  <data name="Office_ConfirmAction" xml:space="preserve"><value>{0}: {1}?</value></data>
+  <data name="Office_ConfirmEnter" xml:space="preserve"><value>Xác nhận (Enter)</value></data>
+  <data name="Office_ConflictField" xml:space="preserve"><value>Mục</value></data>
+  <data name="Office_ConflictMine" xml:space="preserve"><value>Đang sửa</value></data>
+  <data name="Office_ConflictTitle" xml:space="preserve"><value>Lệnh vừa thay đổi trên máy chủ. Hãy so sánh rồi chọn bản cần giữ.</value></data>
+  <data name="Office_CreateDraftTip" xml:space="preserve"><value>Tạo lệnh nháp mới</value></data>
+  <data name="Office_CreateDraftsFromTray" xml:space="preserve"><value>Tạo {0} lệnh nháp từ khay nhập file in</value></data>
+  <data name="Office_CustomerPlaceholder" xml:space="preserve"><value>Tên khách hàng...</value></data>
+  <data name="Office_CustomerRequired" xml:space="preserve"><value>Vui lòng nhập tên khách hàng</value></data>
+  <data name="Office_DateRangeDays" xml:space="preserve"><value>{0} – {1} ({2} ngày)</value></data>
+  <data name="Office_DatesSelected" xml:space="preserve"><value>{0} ngày đã chọn ({1} – {2})</value></data>
+  <data name="Office_DayTip" xml:space="preserve"><value>{0}: {1} đơn · {2} m² chưa in</value></data>
+  <data name="Office_DayTipEmpty" xml:space="preserve"><value>{0}: Không có đơn</value></data>
+  <data name="Office_DeleteDraft" xml:space="preserve"><value>Xóa lệnh nháp</value></data>
+  <data name="Office_DimsQty" xml:space="preserve"><value>Kích thước &amp; SL</value></data>
+  <data name="Office_DiscardConfirm" xml:space="preserve"><value>Có thay đổi chưa lưu. Bỏ thay đổi để chuyển lệnh?</value></data>
+  <data name="Office_Dow_Fri" xml:space="preserve"><value>T6</value></data>
+  <data name="Office_Dow_Mon" xml:space="preserve"><value>T2</value></data>
+  <data name="Office_Dow_Sat" xml:space="preserve"><value>T7</value></data>
+  <data name="Office_Dow_Sun" xml:space="preserve"><value>CN</value></data>
+  <data name="Office_Dow_Thu" xml:space="preserve"><value>T5</value></data>
+  <data name="Office_Dow_Tue" xml:space="preserve"><value>T3</value></data>
+  <data name="Office_Dow_Wed" xml:space="preserve"><value>T4</value></data>
+  <data name="Office_DraftsCreated" xml:space="preserve"><value>Đã tạo {0} lệnh nháp từ khay nhập file in</value></data>
+  <data name="Office_DropzoneTitle" xml:space="preserve"><value>Khay nhập file in</value></data>
+  <data name="Office_DueBeforeReceived" xml:space="preserve"><value>Ngày giao phải từ ngày nhận trở đi.</value></data>
+  <data name="Office_DueDate" xml:space="preserve"><value>Ngày</value></data>
+  <data name="Office_DueTime" xml:space="preserve"><value>Giờ (12h)</value></data>
+  <data name="Office_EmptyOrders" xml:space="preserve"><value>Không có lệnh phù hợp.</value></data>
+  <data name="Office_EmptyTray" xml:space="preserve"><value>Khay nhập file in trống.</value></data>
+  <data name="Office_EnterToFilter" xml:space="preserve"><value>Enter để lọc "{0}"</value></data>
+  <data name="Office_Exclude" xml:space="preserve"><value>Loại trừ</value></data>
+  <data name="Office_Expand" xml:space="preserve"><value>Mở rộng</value></data>
+  <data name="Office_ExpandFilter" xml:space="preserve"><value>Mở rộng khung lọc</value></data>
+  <data name="Office_ExportSaved" xml:space="preserve"><value>Đã xuất Excel</value></data>
+  <data name="Office_ExportTip" xml:space="preserve"><value>Xuất bảng ra Excel</value></data>
+  <data name="Office_ExportTruncated" xml:space="preserve"><value>Tập lệnh vượt 2.000 dòng, không thể xuất Excel. Thu hẹp khoảng thời gian.</value></data>
+  <data name="Office_ExportUnsynced" xml:space="preserve"><value>Dữ liệu đang đồng bộ, chưa thể xuất Excel.</value></data>
+  <data name="Office_FilePath" xml:space="preserve"><value>Đường dẫn tệp</value></data>
+  <data name="Office_FileReplaced" xml:space="preserve"><value>Đã thay tệp ({0} v{1})</value></data>
+  <data name="Office_FilesRemoved" xml:space="preserve"><value>Đã gỡ {0} tệp khỏi khay nhập file in</value></data>
+  <data name="Office_FilterAddPlaceholder" xml:space="preserve"><value>Thêm điều kiện hoặc từ khóa...</value></data>
+  <data name="Office_FilterErrAt" xml:space="preserve"><value>{0} (vị trí {1})</value></data>
+  <data name="Office_FilterErr_bad_escape" xml:space="preserve"><value>Ký tự thoát không hợp lệ</value></data>
+  <data name="Office_FilterErr_bad_operator" xml:space="preserve"><value>Toán tử đặt sai vị trí</value></data>
+  <data name="Office_FilterErr_invalid_date" xml:space="preserve"><value>Ngày không hợp lệ</value></data>
+  <data name="Office_FilterErr_invalid_number" xml:space="preserve"><value>Số không hợp lệ</value></data>
+  <data name="Office_FilterErr_invalid_range" xml:space="preserve"><value>Khoảng giá trị không hợp lệ</value></data>
+  <data name="Office_FilterErr_invalid_value" xml:space="preserve"><value>Giá trị không hợp lệ</value></data>
+  <data name="Office_FilterErr_missing_value" xml:space="preserve"><value>Thiếu giá trị</value></data>
+  <data name="Office_FilterErr_unclosed_quote" xml:space="preserve"><value>Thiếu dấu nháy đóng</value></data>
+  <data name="Office_FilterErr_unknown_field" xml:space="preserve"><value>Không có cột lọc này</value></data>
+  <data name="Office_FilterPlaceholder" xml:space="preserve"><value>Lọc theo cột, giá trị, biểu thức hoặc @me, @today...</value></data>
+  <data name="Office_FilterStatus" xml:space="preserve"><value>Lọc {0}</value></data>
+  <data name="Office_Freeze" xml:space="preserve"><value>Đóng băng cột</value></data>
+  <data name="Office_FrozenTip" xml:space="preserve"><value>Bỏ đóng băng cột</value></data>
+  <data name="Office_HasData" xml:space="preserve"><value>Có dữ liệu</value></data>
+  <data name="Office_HideColumn" xml:space="preserve"><value>Ẩn cột</value></data>
+  <data name="Office_HistEvents" xml:space="preserve"><value>Sự kiện ({0})</value></data>
+  <data name="Office_HistNoEvents" xml:space="preserve"><value>Chưa có sự kiện</value></data>
+  <data name="Office_HistNoVersions" xml:space="preserve"><value>Chưa có phiên bản (lệnh nháp)</value></data>
+  <data name="Office_HistVersions" xml:space="preserve"><value>Phiên bản ({0})</value></data>
+  <data name="Office_ImportFiles" xml:space="preserve"><value>Nhập file in</value></data>
+  <data name="Office_InspectorEmpty" xml:space="preserve"><value>Chọn một lệnh để xem chi tiết.</value></data>
+  <data name="Office_KeepMine" xml:space="preserve"><value>Giữ phần đang sửa</value></data>
+  <data name="Office_Last7Days" xml:space="preserve"><value>7 ngày qua</value></data>
+  <data name="Office_Loading" xml:space="preserve"><value>Đang tải...</value></data>
+  <data name="Office_Material" xml:space="preserve"><value>Vật liệu in</value></data>
+  <data name="Office_Me" xml:space="preserve"><value>Tôi ({0})</value></data>
+  <data name="Office_MonthShortFormat" xml:space="preserve"><value>Thg {0}</value></data>
+  <data name="Office_MonthYearFormat" xml:space="preserve"><value>Tháng {0}/{1}</value></data>
+  <data name="Office_Next7Days" xml:space="preserve"><value>7 ngày tới</value></data>
+  <data name="Office_NextWeek" xml:space="preserve"><value>Tuần sau</value></data>
+  <data name="Office_NoData" xml:space="preserve"><value>Không có dữ liệu</value></data>
+  <data name="Office_None" xml:space="preserve"><value>Không có</value></data>
+  <data name="Office_NotePlaceholder" xml:space="preserve"><value>Ghi chú gia công...</value></data>
+  <data name="Office_OpAnd" xml:space="preserve"><value>Và (kết hợp)</value></data>
+  <data name="Office_OpOr" xml:space="preserve"><value>Hoặc</value></data>
+  <data name="Office_OpenFileExt" xml:space="preserve"><value>Mở tệp ({0})</value></data>
+  <data name="Office_OrderRemoved" xml:space="preserve"><value>Lệnh đang xem đã bị xóa.</value></data>
+  <data name="Office_OtherDate" xml:space="preserve"><value>Ngày khác...</value></data>
+  <data name="Office_Overdue" xml:space="preserve"><value>Quá hạn (trước hôm nay)</value></data>
+  <data name="Office_PathOutsideRoot" xml:space="preserve"><value>Đường dẫn phải nằm trong {0}.</value></data>
+  <data name="Office_PinDropzone" xml:space="preserve"><value>Ghim khay nhập file</value></data>
+  <data name="Office_PinInspector" xml:space="preserve"><value>Ghim chi tiết</value></data>
+  <data name="Office_PrevWeek" xml:space="preserve"><value>Tuần trước</value></data>
+  <data name="Office_PrinterUnprinted" xml:space="preserve"><value>Máy in (m² chưa in)</value></data>
+  <data name="Office_RangeInvalid" xml:space="preserve"><value>Ngày bắt đầu phải trước ngày kết thúc.</value></data>
+  <data name="Office_ReadOnlyCol" xml:space="preserve"><value>Cột chỉ đọc</value></data>
+  <data name="Office_ReadOnlyColTip" xml:space="preserve"><value>Cột chỉ đọc: hệ thống tự cập nhật</value></data>
+  <data name="Office_RemoveCondition" xml:space="preserve"><value>Xóa điều kiện</value></data>
+  <data name="Office_RemoveFile" xml:space="preserve"><value>Gỡ tệp</value></data>
+  <data name="Office_RemoveFilesConfirm" xml:space="preserve"><value>Gỡ {0} tệp khỏi khay nhập file in?</value></data>
+  <data name="Office_ReplaceConfirm" xml:space="preserve"><value>Thay tệp lệnh {0}?</value></data>
+  <data name="Office_ResizeCalendar" xml:space="preserve"><value>Đổi chiều cao lịch</value></data>
+  <data name="Office_ResizeDropzone" xml:space="preserve"><value>Đổi chiều cao khay nhập file</value></data>
+  <data name="Office_ResizeInspector" xml:space="preserve"><value>Đổi độ rộng khung chi tiết</value></data>
+  <data name="Office_SaveConfirm" xml:space="preserve"><value>Lưu thay đổi lệnh đã phát hành {0}?</value></data>
+  <data name="Office_Saved" xml:space="preserve"><value>Đã lưu {0}</value></data>
+  <data name="Office_Scope" xml:space="preserve"><value>Khoảng thời gian</value></data>
+  <data name="Office_Scope_AllDesc" xml:space="preserve"><value>Toàn bộ lệnh trên máy chủ</value></data>
+  <data name="Office_Scope_Custom" xml:space="preserve"><value>Tùy chỉnh ngày</value></data>
+  <data name="Office_Scope_Month" xml:space="preserve"><value>Tháng hiện tại</value></data>
+  <data name="Office_Scope_Quarter" xml:space="preserve"><value>Quý hiện tại</value></data>
+  <data name="Office_Scope_Week" xml:space="preserve"><value>Tuần hiện tại</value></data>
+  <data name="Office_SelectTrayFiles" xml:space="preserve"><value>Chọn tệp trong khay nhập file in để tạo nháp.</value></data>
+  <data name="Office_SelectedOrders" xml:space="preserve"><value>Đã chọn {0} lệnh</value></data>
+  <data name="Office_SidebarCollapse" xml:space="preserve"><value>Thu gọn thanh điều hướng</value></data>
+  <data name="Office_SidebarExpand" xml:space="preserve"><value>Mở rộng thanh điều hướng</value></data>
+  <data name="Office_SidebarOpen" xml:space="preserve"><value>Mở thanh điều hướng</value></data>
+  <data name="Office_SizeInvalid" xml:space="preserve"><value>Kích thước và số lượng phải là số nguyên lớn hơn 0.</value></data>
+  <data name="Office_Status_ready" xml:space="preserve"><value>Sẵn sàng in</value></data>
+  <data name="Office_TabHistory" xml:space="preserve"><value>Lịch sử</value></data>
+  <data name="Office_TabInfo" xml:space="preserve"><value>Thông tin</value></data>
+  <data name="Office_TodayWithDate" xml:space="preserve"><value>Hôm nay ({0})</value></data>
+  <data name="Office_ToggleAndOr" xml:space="preserve"><value>Bấm để chuyển AND / OR</value></data>
+  <data name="Office_TotalArea" xml:space="preserve"><value>Tổng diện tích</value></data>
+  <data name="Office_Unfreeze" xml:space="preserve"><value>Bỏ đóng băng cột</value></data>
+  <data name="Office_Units" xml:space="preserve"><value>Đơn vị hiển thị (mm · m²)</value></data>
+  <data name="Office_UnpinDropzone" xml:space="preserve"><value>Bỏ ghim khay nhập file</value></data>
+  <data name="Office_UnpinInspector" xml:space="preserve"><value>Bỏ ghim chi tiết</value></data>
+  <data name="Office_UseServer" xml:space="preserve"><value>Lấy bản máy chủ</value></data>
+  <data name="Office_VisibleColumns" xml:space="preserve"><value>Cột hiển thị</value></data>
+  <data name="Office_WidthExceeds" xml:space="preserve"><value>Khổ nhỏ nhất ({0} mm) vượt khổ máy {1} ({2} mm).</value></data>
+  <data name="Office_Wildcard" xml:space="preserve"><value>Khớp ký tự đại diện (*)</value></data>
+  <data name="Office_ZoneShort" xml:space="preserve"><value>Nguồn thao tác</value></data>
 </root>

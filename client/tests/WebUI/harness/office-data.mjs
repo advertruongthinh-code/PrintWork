@@ -160,18 +160,20 @@ export function generateOffice2000(seed = 20261225, anchorIso = "2026-12-16", co
 }
 
 // Order detail for GET /local/api/orders/{id} (OrderDetailResponse shape, ApiModels.cs).
+const idOf = (list, name) => list.indexOf(name) + 1 || null;
 export function detailFor(o) {
+  const postIds = (o.post_process_names || []).map((name) => idOf(OFFICE_POST, name)).filter(Boolean);
   const versions = [];
   for (let v = 1; v <= (o.file_version || 0); v++) {
     versions.push({
       id: o.id * 10 + v, order_id: o.id, version_no: v, path_source_type: o.path_source_type || "dropzone",
       file_name: (o.order_code || o.code) + "_v" + v + ".tif",
-      file_rel_path: (o.received_date || "2026-12-16") + "/" + (o.order_code || o.code) + "_v" + v + ".tif",
+      file_rel_path: o.file_rel_path || (o.received_date || "2026-12-16") + "/" + (o.order_code || o.code) + "_v" + v + ".tif",
       published_at: (o.published_at || 0) + (v - 1) * 3600000, published_by_display_name: o.assignee_display_name || null,
       thumb_key: null, last_network_zone: o.last_network_zone || null
     });
   }
-  const events = [{ id: o.id * 100 + 1, order_id: o.id, event_type: "created", actor_username: o.assignee_username || "", actor_display_name: o.assignee_display_name || "", reason_code: null, reason_text: null, before_json: null, after_json: null, created_at: o.created_at || o.published_at || 1797000000000, network_zone: "office_lan" }];
+  const events = [{ id: o.id * 100 + 1, order_id: o.id, event_type: "draft_created", actor_username: o.assignee_username || "", actor_display_name: o.assignee_display_name || "", reason_code: null, reason_text: null, before_json: null, after_json: null, created_at: o.created_at || o.published_at || 1797000000000, network_zone: "office_lan" }];
   if (o.published_at) events.push({ id: o.id * 100 + 2, order_id: o.id, event_type: "published", actor_username: o.assignee_username || "", actor_display_name: o.assignee_display_name || "", reason_code: null, reason_text: null, before_json: null, after_json: null, created_at: o.published_at, network_zone: "office_lan" });
   if (o.done_at) events.push({ id: o.id * 100 + 3, order_id: o.id, event_type: "completed", actor_username: o.performer_username || "", actor_display_name: o.performer_display_name || "", reason_code: null, reason_text: null, before_json: null, after_json: null, created_at: o.done_at, network_zone: "workshop_lan" });
   return {
@@ -181,15 +183,17 @@ export function detailFor(o) {
       assignee_username: o.assignee_username || "", assignee_display_name: o.assignee_display_name || null,
       performer_username: o.performer_username || null, performer_display_name: o.performer_display_name || null,
       received_date: o.received_date || null, expected_delivery_at: o.expected_delivery_at || null,
+      printer_id: idOf(OFFICE_PRINTERS, o.printer_name), material_id: idOf(OFFICE_MATERIALS, o.material_name),
       printer_name: o.printer_name || null, material_name: o.material_name || null,
       width_mm: o.width_mm || null, height_mm: o.length_mm || null, dim_unit: "mm", quantity: o.quantity || null,
       area_mm2: o.area_mm2 || null, notes: o.note || null, file_version: o.file_version || 0,
-      file_rel_path: versions.length ? versions[versions.length - 1].file_rel_path : null,
+      file_rel_path: versions.length ? versions[versions.length - 1].file_rel_path : o.file_rel_path || null,
+      dropzone_rel_path: versions.length || o.file_rel_path ? null : "2026-12/" + (o.order_code || o.code) + ".tif",
       path_source_type: o.path_source_type || "dropzone", published_at: o.published_at || null,
       done_at: o.done_at || null, seen_at: o.seen_at || null, last_network_zone: o.last_network_zone || null,
-      post_process_names: o.post_process_names || []
+      post_process_ids: postIds
     },
-    post_process_ids: [],
+    post_process_ids: postIds,
     file_versions: versions,
     events,
     nas_status: { ds923: o.ds923_status || "", ds918: o.ds918_status || "" }

@@ -42,7 +42,25 @@ export function closePopover() {
   popOnClose = null;
   if (cb) cb();
 }
-// content: Node or Node[]; place(pop) may reposition after layout.
+const focusables = (root) => Array.from(root.querySelectorAll("button, input, select, textarea")).filter((n) => !n.disabled && n.offsetParent !== null);
+// Keyboard inside a popover: arrows move between items, Esc returns to the control that opened it.
+document.addEventListener("keydown", (e) => {
+  const pop = $("sharedPopover");
+  if (!pop || !pop.classList.contains("open") || !pop.contains(e.target)) return;
+  if (e.key === "Escape") {
+    const anchor = popAnchor;
+    e.preventDefault();
+    e.stopPropagation();
+    closePopover();
+    if (anchor && anchor.isConnected) anchor.focus();
+  } else if ((e.key === "ArrowDown" || e.key === "ArrowUp") && e.target.tagName === "BUTTON") {
+    const items = focusables(pop).filter((n) => n.tagName === "BUTTON");
+    const next = items[(items.indexOf(e.target) + (e.key === "ArrowDown" ? 1 : -1) + items.length) % items.length];
+    e.preventDefault();
+    next.focus();
+  }
+});
+// content: Node or Node[]; place(pop) may reposition after layout; focus: true moves focus to the active item.
 export function openPopover(anchor, content, opts) {
   const o = opts || {};
   closePopover();
@@ -52,6 +70,7 @@ export function openPopover(anchor, content, opts) {
   pop.classList.add("open");
   popAnchor = anchor;
   popOnClose = o.onClose || null;
+  if (o.focus) setTimeout(() => { const n = pop.querySelector(".pop-item.active") || focusables(pop)[0]; if (n) n.focus(); }, 0);
   if (anchor && o.markAnchor !== false) anchor.classList.add("is-open");
   if (o.place) {
     o.place(pop);
@@ -76,6 +95,7 @@ export function popItem(label, opts) {
   const o = opts || {};
   const b = el("button", "pop-item" + (o.active ? " active" : ""));
   b.type = "button";
+  if (o.active) b.setAttribute("aria-current", "true");
   const left = el("span", o.desc ? "pop-item-stack" : null);
   left.appendChild(el("span", null, label));
   if (o.desc) left.appendChild(el("span", "pop-item-desc", o.desc));
@@ -152,8 +172,12 @@ export function requestConfirm(cfg) {
       pickBtn = el("button", "pw-cell-pick confirm-reason-pick");
       pickBtn.type = "button";
       pickBtn.dataset.popTrigger = "1";
+      pickBtn.setAttribute("aria-haspopup", "true");
+      pickBtn.setAttribute("aria-label", t("Dialog_ReasonCode"));
+      pickBtn.setAttribute("aria-describedby", "pwConfirmReason");
       const val = el("span", "pw-cell-pick-val");
       const valText = el("span", null, reasonText(picked));
+      valText.id = "pwConfirmReason";
       val.appendChild(valText);
       const chev = el("span", "pw-cell-pick-ico");
       chev.appendChild(ico("chevron-down", 12));
@@ -162,7 +186,9 @@ export function requestConfirm(cfg) {
       input = el("input", "confirm-reason-input" + (picked === "custom" ? "" : " hidden"));
       input.type = "text";
       input.placeholder = t("InlineConfirm_ReasonPlaceholder");
+      input.setAttribute("aria-label", t("Dialog_ReasonText"));
       err = el("div", "confirm-reason-err hidden", t("Dialog_ReasonRequired"));
+      err.setAttribute("role", "alert");
       pickBtn.addEventListener("click", (e) => {
         e.stopPropagation();
         if (popoverOpen()) { closePopover(); return; }
@@ -175,7 +201,7 @@ export function requestConfirm(cfg) {
             closePopover();
             (code === "custom" ? input : pickBtn).focus();
           }
-        })), { minWidth: pickBtn.offsetWidth });
+        })), { minWidth: pickBtn.offsetWidth, focus: true });
       });
       bar.appendChild(pickBtn);
       bar.appendChild(input);
@@ -197,7 +223,7 @@ export function requestConfirm(cfg) {
       modal.classList.add("hidden");
       clear(card);
       modal.removeEventListener("mousedown", onBackdrop);
-      if (prevFocus && prevFocus.focus) prevFocus.focus();
+      if (prevFocus && prevFocus.isConnected && prevFocus.focus) prevFocus.focus();
       resolve(result);
     };
     const submit = () => {
@@ -221,6 +247,12 @@ export function requestConfirm(cfg) {
         e.preventDefault();
         e.stopPropagation();
         if (popoverOpen()) closePopover(); else done(null);
+      } else if (e.key === "Tab") {
+        // The dialog is modal: focus cycles inside it.
+        const items = focusables(bar);
+        const last = items[items.length - 1];
+        if (e.shiftKey && (e.target === items[0] || e.target === bar)) { e.preventDefault(); last.focus(); }
+        else if (!e.shiftKey && e.target === last) { e.preventDefault(); items[0].focus(); }
       }
     });
     setTimeout(() => (pickBtn || bar).focus(), 0);

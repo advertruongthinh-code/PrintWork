@@ -1762,3 +1762,35 @@ html[data-theme="dark"] .k-finish-badge { background: rgba(45, 90, 158, 0.24); c
 
 /* Lat 2: keep table re-layout from invalidating the rest of the shell (P95 <= 16 ms on 2,000 rows). */
 #ordersTableWrap { contain: layout paint; }
+
+/* ---------- Lat 2 inspector, calendar, dropzone ---------- */
+.right-panel .prop-label { overflow: hidden; text-overflow: ellipsis; }
+.pw-pt5 { padding-top: 5px; }
+.pw-err-flush { padding-left: 0; }
+.prop-val-btn .pw-ellipsis { min-width: 0; }
+.prop-val-btn.pw-danger { color: var(--danger); font-weight: 600; }
+.dz-list:focus-visible { box-shadow: none; }
+.dz-list:focus-visible .dz-item.is-anchor { outline: 2px solid var(--focus-blue); outline-offset: -2px; }
+#calAgendaTable tbody tr:focus-visible { outline: 2px solid var(--focus-blue); outline-offset: -2px; }
+.rp-body:focus-visible { box-shadow: inset 0 0 0 2px var(--focus-blue); }
+.pw-empty-state .btn { margin-left: 12px; }
+.pw-pop-scroll { max-height: 260px; overflow-y: auto; }
+.pw-pop-form { padding: 2px 10px 6px; }
+.pw-pop-form .pop-title { padding: 4px 0; }
+.pw-moment-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.pw-moment-exact { display: flex; align-items: center; gap: 4px; padding: 4px 6px; }
+.pw-moment-sel {
+  height: 28px; padding: 0 4px; border-radius: 6px; border: 1px solid var(--border-control);
+  background: var(--bg-canvas); color: var(--ink-primary); font-family: inherit; font-size: 12.5px;
+}
+.pw-moment-ok { margin-left: auto; }
+.pw-conflict {
+  border: 1px solid var(--danger); border-radius: 8px; padding: 10px; margin-bottom: 6px;
+  display: flex; flex-direction: column; gap: 8px; background: var(--bg-canvas);
+}
+.pw-conflict-title { font-size: 12.5px; font-weight: 600; line-height: 1.45; color: var(--danger); }
+.pw-conflict-table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 12px; }
+.pw-conflict-table th, .pw-conflict-table td {
+  padding: 4px 6px; text-align: left; vertical-align: top; overflow-wrap: anywhere; border-bottom: 1px solid var(--border-hairline);
+}
+.pw-conflict-table th { font-weight: 500; color: var(--ink-secondary); }
