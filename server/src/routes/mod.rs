@@ -26,7 +26,7 @@ use crate::error::{AppError, ErrorCode};
 use crate::events::EventHub;
 use crate::files::FileService;
 use crate::nas_probe::NasProbeState;
-use crate::role_mapping::RoleMappingStore;
+use crate::role_mapping::{RoleMappingFs, SharedRoleMappingStore};
 use crate::thumbs::ThumbnailService;
 
 #[derive(Clone)]
@@ -48,7 +48,12 @@ pub struct AppState {
     pub ad_ldap_configured: bool,
     pub ad_realm: String,
     pub trusted_proxy_ips: Arc<Vec<IpAddr>>,
-    pub role_mapping: Arc<RoleMappingStore>,
+    pub role_mapping: SharedRoleMappingStore,
+    pub role_mapping_path: PathBuf,
+    pub role_mapping_fs: Arc<dyn RoleMappingFs>,
+    pub role_mapping_write_lock: Arc<tokio::sync::Mutex<()>>,
+    #[cfg(feature = "test-hooks")]
+    pub test_hooks: Option<Arc<crate::role_mapping::test_hooks::TestHooks>>,
 }
 
 #[derive(Debug, Clone)]
@@ -152,8 +157,12 @@ impl FromRequestParts<AppState> for AuthSession {
         }
         // Sessions granted under another (or no) role mapping are revoked on first use.
         // Fail closed: both hashes must exist and match (an unloaded mapping or a NULL hash revokes).
+        let role_mapping_snapshot = state.role_mapping.current()?;
         let hash_matches = matches!(
-            (state.role_mapping.hash(), record.role_mapping_hash.as_deref()),
+            (
+                role_mapping_snapshot.hash(),
+                record.role_mapping_hash.as_deref()
+            ),
             (Some(loaded), Some(stored)) if loaded == stored
         );
         if !hash_matches {
@@ -178,6 +187,14 @@ impl FromRequestParts<AppState> for AuthSession {
             })?;
         ensure_role_allowed(record.role_code, network_zone)?;
         let scope = ActorScope::from_role_and_username(record.role_code, record.username.clone());
+        #[cfg(feature = "test-hooks")]
+        if let Some(ref hooks) = state.test_hooks
+            && let Err((_kind, err)) = hooks
+                .hit(crate::role_mapping::test_hooks::HookPoint::AfterAuthSession)
+                .await
+        {
+            return Err(err);
+        }
         Ok(Self {
             id: record.id,
             username: record.username,
@@ -346,6 +363,10 @@ pub fn build_router(
         .route(
             "/api/admin/settings",
             get(catalogs::get_settings).put(catalogs::put_settings),
+        )
+        .route(
+            "/api/admin/role-mapping",
+            get(catalogs::get_role_mapping).put(catalogs::put_role_mapping),
         )
         .route("/api/admin/sessions", get(catalogs::list_sessions))
         .route("/api/admin/diagnostics", get(catalogs::get_diagnostics))

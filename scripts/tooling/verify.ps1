@@ -377,7 +377,7 @@ try {
       throw "cargo fmt --all -- --check failed with exit code $LASTEXITCODE."
     }
 
-    & cargo clippy --workspace --all-targets -- -D warnings
+    & cargo clippy --workspace --all-targets --features printwork-server/test-hooks -- -D warnings
     if ($LASTEXITCODE -ne 0) {
       throw "cargo clippy --all-targets failed with exit code $LASTEXITCODE."
     }
@@ -387,9 +387,9 @@ try {
       throw "cargo clippy production unwrap/expect check failed with exit code $LASTEXITCODE."
     }
 
-    & cargo test --workspace
+    & cargo test --workspace --features printwork-server/test-hooks
     if ($LASTEXITCODE -ne 0) {
-      throw "cargo test --workspace failed with exit code $LASTEXITCODE."
+      throw "cargo test --workspace --features printwork-server/test-hooks failed with exit code $LASTEXITCODE."
     }
   }
 
