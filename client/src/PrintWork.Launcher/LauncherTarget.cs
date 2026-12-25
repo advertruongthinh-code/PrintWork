@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Runtime.Serialization;
 using System.Runtime.Serialization.Json;
@@ -32,6 +34,7 @@ namespace PrintWork.Launcher
     /// Picks the Desktop build to start from current.json: {"format_version":1,"current":"app-1.5.0","previous":"app-1.4.0"}.
     /// Same format and choice as Core PortableLayout.ResolveAppDirectory; kept dependency-free because this exe is never
     /// replaced by an update, so it must not load a Core DLL that would drift from the app folders.
+    /// A flat Desktop unzipped by hand next to it wins when it is strictly newer than "current".
     /// Without a usable pointer it starts a flat Desktop next to it, then the recovery copy of an unfinished run for this folder.
     /// </summary>
     internal static class LauncherTarget
@@ -44,12 +47,22 @@ namespace PrintWork.Launcher
 
         private static readonly Regex AppFolder = new(AppFolderPattern, RegexOptions.CultureInvariant);
 
+        // Same versions as Core PrintWorkSemVer; build metadata after "+" is ignored.
+        private static readonly Regex VersionText = new(
+            @"^([0-9]{1,9})\.([0-9]{1,9})\.([0-9]{1,9})(?:-rc\.([0-9]{1,9}))?$", RegexOptions.CultureInvariant);
+
         public static string? Resolve(string baseDir, string dataDir)
         {
+            string flat = Path.Combine(baseDir, DesktopExe);
             string pointerPath = Path.Combine(baseDir, PointerFile);
             CurrentPointer? pointer = Read<CurrentPointer>(pointerPath) is { FormatVersion: 1 } main ? main
                 : Read<CurrentPointer>(pointerPath + ".bak") is { FormatVersion: 1 } backup ? backup
                 : null;
+            if (pointer?.Current is string current && AppFolder.IsMatch(current) && File.Exists(flat) &&
+                IsNewer(FileVersionInfo.GetVersionInfo(flat).ProductVersion, current.Substring("app-".Length)))
+            {
+                return flat;
+            }
             foreach (string? folder in new[] { pointer?.Current, pointer?.Previous })
             {
                 // Only a plain sibling folder name: no rooted path, separator or ".." can redirect the launcher.
@@ -62,8 +75,19 @@ namespace PrintWork.Launcher
                     }
                 }
             }
-            string flat = Path.Combine(baseDir, DesktopExe);
             return File.Exists(flat) ? flat : FindRecoveryCopy(baseDir, dataDir);
+        }
+
+        /// <summary>False when either version is unreadable: the pointer then decides.</summary>
+        internal static bool IsNewer(string? candidate, string? current) =>
+            ParseVersion(candidate) is Version a && ParseVersion(current) is Version b && a > b;
+
+        /// <summary>A release sorts after all of its release candidates.</summary>
+        private static Version? ParseVersion(string? raw)
+        {
+            Match m = VersionText.Match((raw ?? string.Empty).Split('+')[0].Trim());
+            int Part(int group) => int.Parse(m.Groups[group].Value, CultureInfo.InvariantCulture);
+            return m.Success ? new Version(Part(1), Part(2), Part(3), m.Groups[4].Success ? Part(4) : int.MaxValue) : null;
         }
 
         /// <summary>Same folder as Core LocalConfigStore.ResolveBaseDirectory without an explicit override.</summary>

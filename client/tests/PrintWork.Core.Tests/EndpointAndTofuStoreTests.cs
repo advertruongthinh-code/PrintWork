@@ -122,7 +122,7 @@ namespace PrintWork.Core.Tests
         }
 
         [Fact]
-        public void FirstUseTrustNeedsAnIpOrBuiltInHostAndRefusesAnAddressPinnedUnderAnotherName()
+        public void FirstUseTrustNeedsAnIpOrBuiltInHostAndIgnoresPinsUnderOtherNames()
         {
             using var tmp = new TempDirScope();
             var store = new LocalConfigStore(tmp.Path);
@@ -133,11 +133,15 @@ namespace PrintWork.Core.Tests
             Assert.False(store.AllowsFirstUseTrust("nas.internal"));
             Assert.Throws<ArgumentException>(() => store.SaveTofuPin("nas.local:8443", new string('A', 64)));
 
-            // A pin left under a name from before this rule blocks a new first-use pin for the same address.
+            // A pin saved earlier under a DNS name must not block the shipped IP endpoints.
             File.WriteAllText(store.TofuPinsPath,
                 "{\"schema_version\":1,\"pins\":{\"localhost:8443\":{\"cert_sha256\":\"" + new string('A', 64) + "\"}}}");
-            Assert.False(store.AllowsFirstUseTrust("127.0.0.1"));
-            Assert.Throws<ArgumentException>(() => store.SaveTofuPin("127.0.0.1:9443", new string('B', 64)));
+            Assert.True(store.AllowsFirstUseTrust("127.0.0.1"));
+            Assert.True(store.AllowsFirstUseTrust("10.0.0.10"));
+            Assert.False(store.AllowsFirstUseTrust("localhost"));
+            Assert.False(store.AllowsFirstUseTrust("nas.local"));
+            store.SaveTofuPin("127.0.0.1:9443", new string('B', 64));
+            Assert.True(store.TryGetTofuPin("127.0.0.1:9443", out _));
         }
 
         [Fact]

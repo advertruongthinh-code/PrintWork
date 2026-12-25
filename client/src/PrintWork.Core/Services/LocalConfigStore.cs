@@ -1020,7 +1020,7 @@ namespace PrintWork.Core.Services
             }
             if (!AllowsFirstUseTrust(origin.DnsSafeHost))
             {
-                throw new ArgumentException("First-use trust needs an IP address or a built-in endpoint host not pinned under another name.");
+                throw new ArgumentException("First-use trust needs an IP address or a built-in endpoint host.");
             }
             lock (_fileLock)
             {
@@ -1049,44 +1049,13 @@ namespace PrintWork.Core.Services
 
         /// <summary>
         /// Pins are keyed by the literal host, so single-label, .local and .internal names (LLMNR/mDNS, spoofable) never get
-        /// first-use trust unless they are a built-in endpoint; an address already pinned under another name is refused too.
+        /// first-use trust unless they are a built-in endpoint. Runs inside the TLS callback: no name lookup here.
         /// </summary>
         public bool AllowsFirstUseTrust(string host)
         {
             string h = host.Trim().Trim('[', ']');
-            bool known = IPAddress.TryParse(h, out _) || GetDefaultUserEndpoints().Any(e =>
+            return IPAddress.TryParse(h, out _) || GetDefaultUserEndpoints().Any(e =>
                 Uri.TryCreate(e.BaseUrl, UriKind.Absolute, out Uri? u) && string.Equals(u.DnsSafeHost, h, StringComparison.OrdinalIgnoreCase));
-            if (!known)
-            {
-                return false;
-            }
-            IPAddress[] addresses = ResolveQuietly(h);
-            foreach (string key in LoadTofuPins().Pins.Keys)
-            {
-                if (Uri.TryCreate("https://" + key, UriKind.Absolute, out Uri? other) &&
-                    !string.Equals(other.DnsSafeHost, h, StringComparison.OrdinalIgnoreCase) &&
-                    ResolveQuietly(other.DnsSafeHost).Intersect(addresses).Any())
-                {
-                    return false;
-                }
-            }
-            return true;
-        }
-
-        private static IPAddress[] ResolveQuietly(string host)
-        {
-            if (IPAddress.TryParse(host, out IPAddress? ip))
-            {
-                return new[] { ip };
-            }
-            try
-            {
-                return Dns.GetHostAddresses(host);
-            }
-            catch (Exception ex) when (ex is System.Net.Sockets.SocketException || ex is ArgumentException)
-            {
-                return Array.Empty<IPAddress>();
-            }
         }
 
         private static bool IsSha256(string? value) => value is not null && value.Length == 64 && value.All(Uri.IsHexDigit);

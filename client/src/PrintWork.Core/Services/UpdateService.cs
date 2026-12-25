@@ -63,6 +63,12 @@ namespace PrintWork.Core.Services
             _apiClient.UpgradeRequired += (_, _) => MarkUpgradeRequired();
         }
 
+        /// <summary>Test hook: folder the running Desktop is copied from and whose install is updated.</summary>
+        internal string AppDirectory { get; set; } = AppDomain.CurrentDomain.BaseDirectory;
+
+        /// <summary>Test hook: key that signed a fixture package; null means the pinned release key.</summary>
+        internal string? PublicKeyXmlOverride { get; set; }
+
         /// <summary>Soft signal: a newer optional version exists. Raised once per announced version.</summary>
         public event EventHandler<string>? UpdateAvailable;
 
@@ -398,10 +404,10 @@ namespace PrintWork.Core.Services
                 return (null, LocalizationKeys.UpdateIntegrityFailed);
             }
 
-            string appDir = Path.GetFullPath(AppDomain.CurrentDomain.BaseDirectory)
+            string appDir = Path.GetFullPath(AppDirectory)
                 .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-            string installRoot = FindInstallRoot(appDir);
-            var swap = new PortableSwapService(_configStore);
+            var swap = new PortableSwapService(_configStore, appDir);
+            string installRoot = swap.InstallRootOf(appDir);
             if (!swap.IsSafeTarget(installRoot))
             {
                 return (null, LocalizationKeys.UpdateUnsafeLocation);
@@ -419,7 +425,7 @@ namespace PrintWork.Core.Services
                 bool valid;
                 using (var pinned = new FileStream(packagePath, FileMode.Open, FileAccess.Read, FileShare.Read))
                 {
-                    valid = VerifyPackageStreamIntegrity(pinned, manifest.LatestVersion, manifest.Sha256, manifest.Signature) &&
+                    valid = VerifyPackageStreamIntegrity(pinned, manifest.LatestVersion, manifest.Sha256, manifest.Signature, PublicKeyXmlOverride) &&
                         ExtractPortablePackageSafe(pinned, checkDir);
                 }
                 TryDeleteDirectory(checkDir);

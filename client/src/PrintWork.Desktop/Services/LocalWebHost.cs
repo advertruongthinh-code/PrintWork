@@ -295,6 +295,9 @@ namespace PrintWork.Desktop.Services
         /// <summary>Test hook for the listener handle flags.</summary>
         internal Socket ListenerSocket => _listener.Server;
 
+        /// <summary>Test hook for the handle flags of accepted connections.</summary>
+        internal ICollection<TcpClient> AcceptedClients => _clients.Keys;
+
         /// <summary>.NET Framework sockets are inheritable: clear the flag so Chrome, Explorer or the update replacer never hold one.</summary>
         internal static bool MakeNonInheritable(Socket socket) =>
             NativeMethods.SetHandleInformation(socket.Handle, NativeMethods.HandleFlagInherit, 0);

@@ -264,16 +264,52 @@ namespace PrintWork.Core.Tests
         }
 
         [Fact]
-        public void Listener_and_accepted_sockets_are_not_inherited_by_child_processes()
+        public async Task Listener_and_accepted_sockets_are_not_inherited_by_child_processes()
         {
             Assert.True(GetHandleInformation(_host.ListenerSocket.Handle, out uint listenerFlags));
             Assert.Equal(0u, listenerFlags & 1);
-            using var socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
-            Assert.True(GetHandleInformation(socket.Handle, out uint before));
-            Assert.Equal(1u, before & 1);
-            Assert.True(LocalWebHost.MakeNonInheritable(socket));
-            Assert.True(GetHandleInformation(socket.Handle, out uint after));
-            Assert.Equal(0u, after & 1);
+            using var client = new TcpClient("127.0.0.1", _host.Port);
+            for (int i = 0; i < 100 && _host.AcceptedClients.Count == 0; i++)
+            {
+                await Task.Delay(20);
+            }
+            TcpClient accepted = Assert.Single(_host.AcceptedClients);
+            Assert.True(GetHandleInformation(accepted.Client.Handle, out uint acceptedFlags));
+            Assert.Equal(0u, acceptedFlags & 1);
+        }
+
+        [Fact]
+        public async Task Broadcasts_while_streams_open_never_get_ahead_of_the_response_head()
+        {
+            Session s = await LoadPageAsync();
+            byte[] req = Encoding.ASCII.GetBytes("GET " + LocalWebHost.LifecycleStreamPath + "?window=" + s.Window + "&document=" + s.Document +
+                " HTTP/1.1\r\nHost: " + HostHeader + "\r\n" + s.CookieHeader + "\r\nSec-Fetch-Site: same-origin\r\n\r\n");
+            using var stop = new System.Threading.CancellationTokenSource();
+            Task broadcaster = Task.Run(() =>
+            {
+                while (!stop.IsCancellationRequested)
+                {
+                    _host.Broadcast("local.refresh", new Dictionary<string, string> { ["scope"] = "orders" });
+                }
+            });
+            try
+            {
+                for (int i = 0; i < 40; i++)
+                {
+                    using var client = new TcpClient("127.0.0.1", _host.Port);
+                    NetworkStream stream = client.GetStream();
+                    await stream.WriteAsync(req, 0, req.Length);
+                    string text = await ReadUntilAsync(stream, "event: local.refresh");
+                    Assert.StartsWith("HTTP/1.1 200", text);
+                    Assert.True(text.IndexOf("\"state\":\"open\"", StringComparison.Ordinal) is int open and > 0 &&
+                        open < text.IndexOf("event: local.refresh", StringComparison.Ordinal));
+                }
+            }
+            finally
+            {
+                stop.Cancel();
+                await broadcaster;
+            }
         }
 
         [Fact]

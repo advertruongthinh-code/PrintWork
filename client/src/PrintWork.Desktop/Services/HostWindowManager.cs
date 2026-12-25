@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Text.Json.Nodes;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Win32;
@@ -118,6 +119,7 @@ namespace PrintWork.Desktop.Services
         private readonly bool _devTools;
         private Form? _form;
         private string? _windowId;
+        private Task _browserExit = Task.CompletedTask;
 
         public HostWindowManager(LocalWebHost host, LocalConfigStore store, bool devTools)
         {
@@ -175,6 +177,15 @@ namespace PrintWork.Desktop.Services
             }
             _host.Broadcast("local.window", new Dictionary<string, string> { ["state"] = "closed" });
         }
+
+        /// <summary>Update handoff: closes the window; the task ends when every WebView2 browser process it started has exited.</summary>
+        public Task CloseForHandoff()
+        {
+            Close();
+            return _browserExit;
+        }
+
+        internal void TrackBrowser(Task exited) => _browserExit = Task.WhenAll(_browserExit, exited);
 
         public void Dispose() => Close();
 
@@ -339,7 +350,19 @@ namespace PrintWork.Desktop.Services
                 {
                     // Browser data lives under %LOCALAPPDATA%\PrintWork (already split per InstanceSuffix), never in the install folder.
                     CoreWebView2Environment env = await CoreWebView2Environment.CreateAsync(null, Path.Combine(_store.BaseDirectory, "WebView2"));
-                    await web.EnsureCoreWebView2Async(env);
+                    // The task state keeps env alive after the control is gone, or BrowserProcessExited would never arrive.
+                    var exited = new TaskCompletionSource<bool>(env);
+                    env.BrowserProcessExited += (_, _) => exited.TrySetResult(true);
+                    TrackBrowser(exited.Task);
+                    try
+                    {
+                        await web.EnsureCoreWebView2Async(env);
+                    }
+                    catch
+                    {
+                        exited.TrySetResult(true); // no browser came up, so no exit event will follow
+                        throw;
+                    }
                     CoreWebView2 core = web.CoreWebView2;
                     core.Settings.AreDevToolsEnabled = _devTools;
                     core.Settings.AreDefaultContextMenusEnabled = _devTools;

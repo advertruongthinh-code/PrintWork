@@ -44,8 +44,8 @@ namespace PrintWork.Desktop.Services
         /// <summary>Phase 1 set by App: close the Web host, its windows and the SSE listener before the replacer starts.</summary>
         internal static Func<Task>? BeforeHandoff { get; set; }
 
-        /// <summary>Set by App: after phase 1 a failed handoff reopens the 426 screen (retry or exit).</summary>
-        internal static Action? HandoffFailed { get; set; }
+        /// <summary>Set by App: after phase 1 a failed handoff reopens the 426 screen (retry or exit) with this resource key as the reason.</summary>
+        internal static Action<string>? HandoffFailed { get; set; }
 
         /// <summary>
         /// Startup entry, before the session mutex: under the update lock finishes or undoes unfinished runs (a run that
@@ -87,7 +87,7 @@ namespace PrintWork.Desktop.Services
             }
         }
 
-        /// <summary>The Desktop exe current.json selects when it is not this folder: a flat install after its first swap, or an old folder.</summary>
+        /// <summary>The Desktop exe the install selects when it is not this folder: a flat install after its first swap, an old folder, or a newer flat copy.</summary>
         internal static string? ActiveVersionElsewhere(string installRoot, string appDir)
         {
             string? active = PortableLayout.ResolveAppDirectory(installRoot);
@@ -128,9 +128,10 @@ namespace PrintWork.Desktop.Services
         /// <summary>
         /// One update flow for the WPF gate and the Web bridge: an .exe installer runs as before, a Portable .zip is
         /// prepared by Core, then handed to the verified recovery copy. Nothing in the install folder changes here.
+        /// Phase 1 (with the WebView2 browser exit) and the wait for ready share one handoff limit.
         /// </summary>
         public static async Task<(bool Success, string? ErrorKey)> StartAsync(UpdateService updates, LocalConfigStore store,
-            ReleaseManifestResponse manifest, Action exitForUpdate, IProgress<double>? progress, CancellationToken ct)
+            ReleaseManifestResponse manifest, Action exitForUpdate, IProgress<double>? progress, CancellationToken ct, TimeSpan? handoffLimit = null)
         {
             if (!manifest.Filename.Trim().EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
             {
@@ -141,40 +142,56 @@ namespace PrintWork.Desktop.Services
             {
                 return (false, errorKey);
             }
-            HandoffOutcome outcome;
             bool closedForHandoff = false;
+            // Every failure ends below: the Web host and SSE may already be closed, so the 426 screen must come back.
             try
             {
                 ct.ThrowIfCancellationRequested();
+                TimeSpan limit = handoffLimit ?? PortableSwapService.HandoffTimeout;
+                var spent = Stopwatch.StartNew();
                 if (BeforeHandoff is not null)
                 {
                     closedForHandoff = true;
-                    await BeforeHandoff();
+                    Task closing = BeforeHandoff();
+                    if (await Task.WhenAny(closing, Task.Delay(limit)) != closing)
+                    {
+                        throw new TimeoutException("The Web host or its browser did not close in time.");
+                    }
+                    await closing;
                 }
-                outcome = await RunParentAsync(Path.Combine(prepared.RecoveryDirectory, PortableLayout.AppExeName),
-                    prepared.RunId, prepared.Journal.Nonce);
-            }
-            catch (Exception ex) when (ex is Win32Exception or InvalidOperationException or IOException or OperationCanceledException)
-            {
-                store.LogWarning($"Portable update handoff did not start: {ex.GetType().Name}");
-                outcome = HandoffOutcome.ChannelLost;
-            }
-            if (outcome != HandoffOutcome.Committed)
-            {
-                // No commit: the replacer never copies; mark the run rolled back so startup cleanup removes it.
-                new PortableSwapService(store).Recover(prepared.Journal);
-                if (closedForHandoff)
+                TimeSpan left = limit - spent.Elapsed;
+                HandoffOutcome outcome = left <= TimeSpan.Zero ? HandoffOutcome.TimedOut
+                    : await RunParentAsync(Path.Combine(prepared.RecoveryDirectory, PortableLayout.AppExeName),
+                        prepared.RunId, prepared.Journal.Nonce, left);
+                if (outcome == HandoffOutcome.Committed)
                 {
-                    HandoffFailed?.Invoke();
+                    exitForUpdate();
+                    return (true, null);
                 }
-                return (false, LocalizationKeys.UpdateHandoffFailed);
+                store.LogWarning($"Portable update handoff ended without commit: {outcome}");
             }
-            exitForUpdate();
-            return (true, null);
+            catch (Exception ex)
+            {
+                store.LogWarning($"Portable update handoff failed: {ex.GetType().Name}");
+            }
+            try
+            {
+                // Not handed over: mark the run rolled back so the replacer never copies and startup cleanup removes it.
+                new PortableSwapService(store).Recover(prepared.Journal);
+            }
+            catch (Exception ex)
+            {
+                store.LogWarning($"Portable update run was not rolled back: {ex.GetType().Name}");
+            }
+            if (closedForHandoff)
+            {
+                HandoffFailed?.Invoke(LocalizationKeys.UpdateHandoffFailed);
+            }
+            return (false, LocalizationKeys.UpdateHandoffFailed);
         }
 
         /// <summary>Parent side: start the verified recovery copy, wait for a matching ready, then send commit.</summary>
-        private static async Task<HandoffOutcome> RunParentAsync(string recoveryExe, string runId, string nonce)
+        private static async Task<HandoffOutcome> RunParentAsync(string recoveryExe, string runId, string nonce, TimeSpan timeout)
         {
             using var toChild = new AnonymousPipeServerStream(PipeDirection.Out, HandleInheritability.Inheritable);
             using var fromChild = new AnonymousPipeServerStream(PipeDirection.In, HandleInheritability.Inheritable);
@@ -190,7 +207,7 @@ namespace PrintWork.Desktop.Services
             fromChild.DisposeLocalCopyOfClientHandle();
             using var reader = new StreamReader(fromChild, new UTF8Encoding(false));
             using var writer = new StreamWriter(toChild, new UTF8Encoding(false)) { AutoFlush = true, NewLine = "\n" };
-            return await ParentExchangeAsync(reader, writer, runId, nonce, child.Id, child.StartTime.ToUniversalTime(), PortableSwapService.HandoffTimeout)
+            return await ParentExchangeAsync(reader, writer, runId, nonce, child.Id, child.StartTime.ToUniversalTime(), timeout)
                 .ConfigureAwait(false);
         }
 
@@ -230,8 +247,8 @@ namespace PrintWork.Desktop.Services
         /// that parent exited. Done or rolled back restarts through the fixed launcher once the lock is released;
         /// a failure after commit tells the user what to do.
         /// </summary>
-        public static int RunChild(StartupOptions options, Func<string, string, PortableSwapJournal?> readJournal,
-            Func<string, string, PortableSwapPhase> swap)
+        public static int RunChild(StartupOptions options, Func<string, string> installRootOf,
+            Func<string, string, PortableSwapJournal?> readJournal, Func<string, string, PortableSwapPhase> swap)
         {
             using Process self = Process.GetCurrentProcess();
             using Process? parent = OpenParent(self);
@@ -240,7 +257,7 @@ namespace PrintWork.Desktop.Services
             {
                 return ExitWrongParent;
             }
-            string target = UpdateService.FindInstallRoot(Path.GetDirectoryName(parentExe) ?? string.Empty);
+            string target = installRootOf(Path.GetDirectoryName(parentExe) ?? string.Empty);
             PortableSwapJournal? journal = readJournal(options.RunId, target);
             if (journal is null)
             {

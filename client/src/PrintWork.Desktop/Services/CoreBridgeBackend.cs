@@ -19,19 +19,21 @@ namespace PrintWork.Desktop.Services
         private readonly UpdateService _updates;
         private readonly Func<RememberedSession?> _currentSession;
         private readonly Action _exitForInstaller;
+        private readonly Func<IEnumerable<string>> _policyShareRoots;
         private readonly object _routesLock = new();
         private readonly object _updateLock = new();
         private UpdateStatusView _update;
         private ReleaseManifestResponse? _manifest;
 
         public CoreBridgeBackend(ApiClient api, LocalConfigStore store, UpdateService updates,
-            Func<RememberedSession?> currentSession, Action exitForInstaller)
+            Func<RememberedSession?> currentSession, Action exitForInstaller, Func<IEnumerable<string>>? policyShareRoots = null)
         {
             _api = api;
             _store = store;
             _updates = updates;
             _currentSession = currentSession;
             _exitForInstaller = exitForInstaller;
+            _policyShareRoots = policyShareRoots ?? (() => LocalSmbProbe.ApprovedShareRoots(api.Routes.Endpoints));
             _update = new UpdateStatusView { CurrentVersion = api.ClientVersion, CanExit = true };
             updates.MandatoryUpdateRequired += (_, _) => SetState(v =>
             {
@@ -252,10 +254,10 @@ namespace PrintWork.Desktop.Services
                 _ => throw new BridgeException(400, "validation_failed"),
             };
             ClientConfig cfg = _store.LoadConfig();
-            // Roots stay on the NAS hosts: built-in defaults, LAN route hosts and the hosts already configured.
+            // Roots stay on the NAS hosts: built-in defaults, LAN route hosts, the approved GPO shares and the hosts already configured.
             var hosts = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "10.0.0.10", "192.168.1.10" };
             hosts.UnionWith(_api.Routes.Endpoints.Where(e => e.IsLanRoute).Select(e => e.Origin.DnsSafeHost));
-            hosts.UnionWith(new[] { cfg.WorkshopUncRoot, cfg.OfficeDropzoneUncRoot, cfg.OfficeSanXuatUncRoot }
+            hosts.UnionWith(new[] { cfg.WorkshopUncRoot, cfg.OfficeDropzoneUncRoot, cfg.OfficeSanXuatUncRoot }.Concat(_policyShareRoots())
                 .Select(root => (root ?? string.Empty).Trim().Split('\\')).Where(f => f.Length > 2).Select(f => f[2]));
             if (!IsUncRoot(settings.WorkshopUncRoot, hosts) || !IsUncRoot(settings.OfficeDropzoneUncRoot, hosts) ||
                 !IsUncRoot(settings.OfficeSanxuatUncRoot, hosts))
