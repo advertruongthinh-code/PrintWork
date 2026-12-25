@@ -1,0 +1,309 @@
+// Office shell state, bridge calls, SSE coalescing and safe DOM helpers (Lat 2).
+// Spec: docs/designs/printwork-client-v2-webui.md items 12-13. Same header/token/error contract as login.js.
+import { I18N } from "/local/i18n.js";
+import { icon } from "../../assets/lucide-icons.js";
+
+// Every Office endpoint the Web UI calls; NativeBridgeController implements exactly this block (item 12).
+export const API = {
+  me: "/local/api/auth/me", // GET -> {status, user: {username, display_name, role}, deployment_id}
+  settings: "/local/api/settings", // GET / PUT {theme_mode, ...}
+  orderStatistics: "/local/api/order-statistics", // GET ?from=YYYY-MM-DD&through=YYYY-MM-DD -> WebOrderListResponse {load_id, generation, complete, truncated, unsynced, rows}
+  orders: "/local/api/orders", // GET (scope All, 3 merged status streams) -> WebOrderListResponse {load_id, generation, complete, truncated, unsynced, rows}
+  order: (id) => "/local/api/orders/" + encodeURIComponent(id), // GET -> {file_generation, order, post_process_ids, file_versions, events, nas_status}
+  orderAction: (id, action) => "/local/api/orders/" + encodeURIComponent(id) + "/" + action, // POST publish|complete|reopen|cancel|soft-delete|seen {reason_code?, reason_text?, expected_revision}
+  orderDelete: (id) => "/local/api/orders/" + encodeURIComponent(id), // DELETE ?expected_revision= (draft only)
+  batch: (action) => "/local/api/orders/batch/" + action, // POST publish|complete|cancel|soft-delete {items: [{id, expected_revision}], reason_code?, reason_text?} -> {results}
+  batchDraft: "/local/api/orders/batch-draft", // POST {rel_paths} -> {results}
+  catalogs: "/local/api/catalogs", // GET -> {printers, materials, post_processes, printer_materials}
+  dropzoneFiles: "/local/api/dropzone/files", // GET -> {items}
+  dropzoneRemove: "/local/api/dropzone/files/remove", // POST {rel_paths} -> {items}
+  dropzonePick: "/local/api/dropzone/pick", // POST -> {items} after the native OpenFileDialog
+  smbOpen: "/local/api/smb/open", // POST {order_id, file_version} -> 204
+  exportXlsx: "/local/api/exports/xlsx", // POST {load_id, scope, rows: [{id, revision}], selected_ids, columns} -> {saved, path?}
+  lifecycleStream: "/local/api/lifecycle/stream" // SSE ?window=&document=
+};
+
+// Read once into module scope and drop from the DOM (spec section 1).
+function readMeta(name) {
+  if (typeof document === "undefined") return "";
+  const m = document.querySelector('meta[name="' + name + '"]');
+  if (!m) return "";
+  const v = m.getAttribute("content") || "";
+  m.remove();
+  return v;
+}
+const CSRF = readMeta("pw-csrf");
+const WINDOW_ID = readMeta("pw-window");
+const DOCUMENT_ID = readMeta("pw-document");
+
+export function t(key, ...args) {
+  const s = Object.prototype.hasOwnProperty.call(I18N, key) ? String(I18N[key]) : key;
+  return s.replace(/\{(\d+)\}/g, (m, i) => (args[i] === undefined || args[i] === null ? m : String(args[i])));
+}
+const hasKey = (key) => Object.prototype.hasOwnProperty.call(I18N, key);
+
+export async function call(method, path, body) {
+  const headers = { "X-PrintWork-Local-Token": CSRF, "X-PrintWork-Window": WINDOW_ID, "X-PrintWork-Document": DOCUMENT_ID };
+  const init = { method, headers, credentials: "same-origin", cache: "no-store", redirect: "error" };
+  if (body !== undefined) {
+    headers["Content-Type"] = "application/json";
+    init.body = JSON.stringify(body);
+  }
+  try {
+    const res = await fetch(path, init);
+    const data = res.status === 204 ? {} : await res.json().catch(() => ({}));
+    return { ok: res.ok, status: res.status, data: data || {} };
+  } catch (e) {
+    return { ok: false, status: 0, data: {} };
+  }
+}
+
+export function errorText(res) {
+  const d = res.data || {};
+  if (res.status === 0) return t("Login_LocalHostUnreachable");
+  if (d.message && hasKey(d.message)) return t(d.message);
+  // Server error codes are open-ended; only codes with an Err_ string are shown.
+  const errKey = "Err_" + d.error_code;
+  if (d.error_code && hasKey(errKey)) return t(errKey);
+  return t("Err_internal_error");
+}
+
+// ---------- DOM helpers (textContent only, never innerHTML with data) ----------
+export const $ = (id) => document.getElementById(id);
+export function el(tag, className, text) {
+  const n = document.createElement(tag);
+  if (className) n.className = className;
+  if (text !== undefined && text !== null) n.textContent = text;
+  return n;
+}
+export function ico(name, size, strokeWidth) {
+  const s = icon(name, strokeWidth);
+  s.setAttribute("width", String(size || 16));
+  s.setAttribute("height", String(size || 16));
+  return s;
+}
+export function clear(node) {
+  while (node.firstChild) node.removeChild(node.firstChild);
+  return node;
+}
+
+// ---------- Formatting (UTC+7, mockup formats) ----------
+const VN_MS = 7 * 3600 * 1000;
+const pad = (n) => String(n).padStart(2, "0");
+function vnParts(ms) {
+  const d = new Date(ms + VN_MS);
+  return { y: d.getUTCFullYear(), m: d.getUTCMonth() + 1, d: d.getUTCDate(), h: d.getUTCHours(), mi: d.getUTCMinutes() };
+}
+export function isoFromMs(ms) {
+  const p = vnParts(ms);
+  return p.y + "-" + pad(p.m) + "-" + pad(p.d);
+}
+export function time12(ms) {
+  const p = vnParts(ms);
+  const h = p.h % 12 === 0 ? 12 : p.h % 12;
+  return pad(h) + ":" + pad(p.mi) + (p.h < 12 ? " AM" : " PM");
+}
+export const fmtDate = (iso) => (iso ? iso.slice(8, 10) + "/" + iso.slice(5, 7) + "/" + iso.slice(0, 4) : "");
+export const fmtShort = (iso) => (iso ? iso.slice(8, 10) + "/" + iso.slice(5, 7) : "");
+export const fmtDateTime = (ms) => (ms === null || ms === undefined ? "" : fmtDate(isoFromMs(ms)) + " " + time12(ms));
+export const fmtShortTime = (ms) => (ms === null || ms === undefined ? "" : fmtShort(isoFromMs(ms)) + " " + time12(ms));
+export const normalizeSearch = (s) => String(s || "").normalize("NFD").replace(/\p{Mn}/gu, "").replace(/\u0111/g, "d").replace(/\u0110/g, "D").toLowerCase();
+export const fmtArea = (mm2) => ((Number(mm2) || 0) / 1000000).toFixed(2);
+export const fmtAreaUnit = (mm2) => fmtArea(mm2) + " m\u00b2";
+export function addDays(iso, n) {
+  return new Date(Date.UTC(+iso.slice(0, 4), +iso.slice(5, 7) - 1, +iso.slice(8, 10) + n)).toISOString().slice(0, 10);
+}
+export function mondayOf(iso) {
+  const dow = new Date(iso + "T00:00:00Z").getUTCDay();
+  return addDays(iso, -((dow + 6) % 7));
+}
+// due_sort is expected_delivery_at in seconds (spec section 7).
+export const dueIso = (row) => (row.due_sort === null || row.due_sort === undefined ? null : isoFromMs(row.due_sort * 1000));
+
+// ---------- Central state ----------
+export const STATUS_META = {
+  draft: { key: "Status_draft", cls: "badge-draft", ink: "--st-draft-ink" },
+  sync: { key: "Status_pending_sync", cls: "badge-sync", ink: "--st-sync-ink" },
+  ready: { key: "Office_Status_ready", cls: "badge-ready", ink: "--st-ready-ink" },
+  done: { key: "Status_done", cls: "badge-done", ink: "--st-done-ink" },
+  cancelled: { key: "Status_cancelled", cls: "badge-cancelled", ink: "--st-cancel-ink" }
+};
+export function badge(status) {
+  const m = STATUS_META[status] || STATUS_META.draft;
+  const b = el("span", "badge " + m.cls);
+  b.appendChild(el("span", "badge-dot"));
+  b.appendChild(el("span", null, t(m.key)));
+  return b;
+}
+export const isOverdue = (row, todayIso) => (row.status === "ready" || row.status === "sync") && dueIso(row) !== null && dueIso(row) < todayIso;
+
+const listeners = new Map();
+export const store = {
+  user: null, // {username, display_name, role}
+  todayIso: readMeta("pw-today") || isoFromMs(Date.now()), // pw-today: fixed day for the QA harness only
+  rows: [], // WebOrderRow[] of the current load (Core WebOrderListResponse.rows)
+  filterRows: [], // gh-filter-engine view of rows, same index
+  snapshotGeneration: null,
+  unsynced: false,
+  loadId: null,
+  complete: false,
+  truncated: false,
+  generation: 0,
+  catalogs: null,
+  dropzone: [],
+  on(evt, fn) {
+    if (!listeners.has(evt)) listeners.set(evt, []);
+    listeners.get(evt).push(fn);
+  },
+  emit(evt, arg) {
+    (listeners.get(evt) || []).forEach((fn) => fn(arg));
+  }
+};
+
+// Period scope -> [from, through] (inclusive, UTC+7); null means "All" (merged status streams).
+export function scopeBounds(scope, todayIso, custom) {
+  if (scope === "today") return [todayIso, todayIso];
+  if (scope === "current_week") return [mondayOf(todayIso), addDays(mondayOf(todayIso), 6)];
+  const y = +todayIso.slice(0, 4);
+  const m = +todayIso.slice(5, 7);
+  if (scope === "current_month") return [todayIso.slice(0, 8) + "01", new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10)];
+  if (scope === "current_quarter") {
+    const q0 = Math.floor((m - 1) / 3) * 3;
+    return [y + "-" + pad(q0 + 1) + "-01", new Date(Date.UTC(y, q0 + 3, 0)).toISOString().slice(0, 10)];
+  }
+  if (scope === "custom" && custom) return [custom.from, custom.through];
+  return null;
+}
+
+// One load per request generation; a stale response (older generation) is dropped.
+// Core (OrderSnapshotStore) owns single-row refresh and the 500 ms / 5 s reload coalescing; the Web only re-reads its snapshot.
+let lastScope = { scope: "current_week", custom: null };
+export async function loadOrders(scope, custom) {
+  if (scope !== undefined) lastScope = { scope, custom: custom || null };
+  const gen = ++store.generation;
+  const b = scopeBounds(lastScope.scope, store.todayIso, lastScope.custom);
+  const res = await call("GET", b ? API.orderStatistics + "?from=" + b[0] + "&through=" + b[1] : API.orders);
+  if (gen !== store.generation) return null;
+  if (!res.ok) {
+    store.emit("error", res);
+    return res;
+  }
+  const rows = Array.isArray(res.data.rows) ? res.data.rows : [];
+  store.rows = rows;
+  store.filterRows = rows.map(toFilterRow);
+  store.snapshotGeneration = typeof res.data.generation === "number" ? res.data.generation : null;
+  store.loadId = res.data.load_id || null;
+  store.complete = res.data.complete === true;
+  store.truncated = res.data.truncated === true;
+  store.unsynced = res.data.unsynced === true;
+  store.emit("rows", { full: true });
+  return res;
+}
+
+// WebOrderRow carries display text under the column keys and raw values in *_sort. gh-filter-engine.js reads the
+// OrderRecord names first (area_mm2, expected_delivery_at, done_at, seen_at, received_date, file_version), so this
+// adapter feeds it the raw values and keeps the engine's tested semantics. Keys are always present (null, never
+// undefined) so the engine never falls back to display text.
+export function toFilterRow(r) {
+  const v = (x) => (x === undefined ? null : x);
+  return {
+    id: r.id,
+    code: v(r.code),
+    file_version: v(r.version_sort),
+    customer: v(r.customer),
+    filter_status: v(r.status),
+    printer: v(r.printer),
+    material: v(r.material),
+    performer: v(r.performer),
+    assignee: v(r.assignee),
+    area_mm2: v(r.area_sort),
+    quantity: v(r.qty),
+    // Core shows "W x H mm"; the engine's dims value is "LxW" without unit.
+    dims: r.dims ? String(r.dims).replace(/\s*(mm|cm|m)$/, "").replace(/\s*x\s*/g, "x") : null,
+    finishes: Array.isArray(r.finishes) ? r.finishes : [],
+    received_date: v(r.received_sort),
+    expected_delivery_at: v(r.due_sort),
+    done_at: v(r.doneAt_sort),
+    seen_at: v(r.seenAt_sort),
+    ds923_status: v(r.ds923),
+    ds918_status: v(r.ds918),
+    note: v(r.note),
+    last_network_zone: v(r.zone),
+    performer_username: v(r.performer_username),
+    assignee_username: v(r.assignee_username)
+  };
+}
+
+export function removeRow(id) {
+  const idx = store.rows.findIndex((r) => String(r.id) === String(id));
+  if (idx < 0) return;
+  store.rows.splice(idx, 1);
+  store.filterRows.splice(idx, 1);
+  store.loadId = null; // the export snapshot no longer matches what is shown
+  store.emit("rows", { full: false, ids: [id] });
+}
+
+export async function loadDropzone() {
+  const res = await call("GET", API.dropzoneFiles);
+  if (res.ok && Array.isArray(res.data.items)) {
+    store.dropzone = res.data.items;
+    store.emit("dropzone");
+  }
+  return res;
+}
+
+export async function loadCatalogs() {
+  const res = await call("GET", API.catalogs);
+  if (res.ok) store.catalogs = res.data;
+  return res;
+}
+
+// Full reloads coalesce events for windowMs and run at most once per minIntervalMs (owner decision: 500 ms, 5 s).
+export function createCoalescer(run, opts) {
+  const o = Object.assign({ windowMs: 500, minIntervalMs: 5000, now: () => Date.now(), setTimer: setTimeout, clearTimer: clearTimeout }, opts || {});
+  let timer = null;
+  let lastRun = -Infinity;
+  return {
+    request() {
+      if (timer !== null) return;
+      timer = o.setTimer(() => {
+        timer = null;
+        lastRun = o.now();
+        run();
+      }, Math.max(o.windowMs, lastRun + o.minIntervalMs - o.now()));
+    },
+    cancel() {
+      if (timer !== null) o.clearTimer(timer);
+      timer = null;
+    }
+  };
+}
+
+// Lifecycle stream (spec item 12). Core already re-read the touched IDs or coalesced the full reload before it
+// publishes local.refresh {scope, generation}; the Web re-reads the snapshot and refreshes an open detail.
+export function connectEvents(handlers) {
+  if (typeof EventSource === "undefined") return null;
+  const q = "?window=" + encodeURIComponent(WINDOW_ID) + "&document=" + encodeURIComponent(DOCUMENT_ID);
+  const es = new EventSource(API.lifecycleStream + q);
+  const parse = (e) => {
+    try { return JSON.parse(e.data || "{}") || {}; } catch (err) { return {}; }
+  };
+  es.addEventListener("orders_changed", (e) => {
+    const d = parse(e);
+    const ids = Array.isArray(d.order_ids) ? d.order_ids : (d.order_id !== undefined ? [d.order_id] : []);
+    if (ids.length) handlers.rows(ids);
+    else if (!d.target_username) handlers.dropzone();
+  });
+  es.addEventListener("order_deleted", (e) => {
+    const d = parse(e);
+    if (d.order_id !== undefined) handlers.deleted(d.order_id);
+  });
+  es.addEventListener("local.refresh", (e) => handlers.snapshot(parse(e)));
+  es.addEventListener("session_revoked", () => handlers.revoked());
+  let wasOpen = false;
+  es.onopen = () => {
+    if (wasOpen) handlers.reconnected();
+    wasOpen = true;
+  };
+  return es;
+}
