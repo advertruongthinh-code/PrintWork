@@ -67,6 +67,18 @@ export function problems(published, base, form) {
   return p;
 }
 
+// What the server wants before it publishes: every one of these filled in, and a file. path: the file of the order as text.
+export function publishProblems(base, form) {
+  const p = problems(true, base, form);
+  ["performer", "printer", "material"].forEach((k) => { if (!form[k]) p[k] = t("Office_PublishRequired", t(FIELDS[k][0])); });
+  if (!form.received) p.received = t("Office_PublishReceived");
+  if (!form.path) p.path = t("Office_PublishFile");
+  return p;
+}
+// The same for a table row, which has no numbers to check: the labels of what is missing.
+export const missingToPublish = (row) => [[row.customer, "customer"], [row.performer_username, "performer"], [row.received_sort, "received"], [row.printer, "printer"], [row.material, "material"], [row.dims, "size"], [row.qty, "qty"], [row.path_source_type, "path"]]
+  .filter((x) => !x[0]).map((x) => t(x[1] === "size" ? "Col_Dimensions" : x[1] === "path" ? "Office_FilePath" : FIELDS[x[1]][0]));
+
 const PATCH = {
   customer: (v) => ({ customer_name: v.customer.trim() }),
   due: (v) => ({ expected_delivery_at: v.due }),

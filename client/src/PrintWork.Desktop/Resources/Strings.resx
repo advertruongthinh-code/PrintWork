@@ -1142,6 +1142,12 @@
   <data name="Office_LogoutDirty" xml:space="preserve"><value>Có thay đổi chưa lưu. Bỏ thay đổi và đăng xuất?</value></data>
   <data name="Office_StreamLost" xml:space="preserve"><value>Mất liên lạc với PrintWork trên máy này, đang nối lại. Dữ liệu có thể đã cũ.</value></data>
   <data name="Office_ExportEmpty" xml:space="preserve"><value>Bảng không có lệnh nào để xuất Excel.</value></data>
+  <data name="Office_PublishFile" xml:space="preserve"><value>Cần gắn tệp in trước khi phát hành.</value></data>
+  <data name="Office_PublishIncomplete" xml:space="preserve"><value>Lệnh {0} chưa đủ thông tin để phát hành, chưa gửi gì.</value></data>
+  <data name="Office_PublishMissing" xml:space="preserve"><value>Chưa gửi, còn thiếu: {0}</value></data>
+  <data name="Office_PublishReceived" xml:space="preserve"><value>Cần có ngày nhận trước khi phát hành. Sửa ở cột Ngày nhận trong bảng lệnh.</value></data>
+  <data name="Office_PublishRequired" xml:space="preserve"><value>Cần có {0} trước khi phát hành.</value></data>
+  <data name="Office_PublishSkipped" xml:space="preserve"><value>{0} lệnh khác còn thiếu thông tin và sẽ không được gửi.</value></data>
   <data name="Err_file_missing" xml:space="preserve"><value>Không tìm thấy tệp tại đường dẫn đã lưu.</value></data>
   <data name="Err_smb_unreachable" xml:space="preserve"><value>Chưa mở được thư mục mạng. Kiểm tra kết nối tới NAS rồi thử lại.</value></data>
   <data name="Err_export_write_failed" xml:space="preserve"><value>Chưa lưu được tệp Excel. Đóng tệp nếu đang mở hoặc chọn nơi lưu khác.</value></data>

@@ -354,6 +354,9 @@ const server = http.createServer(async (req, res) => {
       const o = office.orders.find((x) => x.id === c.order.id);
       Object.assign(o, c.order, { revision: (o.revision || 1) + 1 });
     }
+    if (c.fill_drafts) office.orders.filter((o) => !o.published_at).forEach((o) => { // ready to publish; the generated drafts have no operator
+      Object.assign(o, { performer_username: "an.nv", performer_display_name: "An", received_date: o.received_date || office.today });
+    });
     if (c.faults) office.faults = c.faults;
     if (c.update) office.update = c.update; // fields over GET update/status
     if (c.duplicates) office.duplicates = c.duplicates;

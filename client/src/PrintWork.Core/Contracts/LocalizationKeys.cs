@@ -1010,6 +1010,12 @@ namespace PrintWork.Core.Contracts
         public const string OfficeLogoutDirty = "Office_LogoutDirty";
         public const string OfficeStreamLost = "Office_StreamLost";
         public const string OfficeExportEmpty = "Office_ExportEmpty";
+        public const string OfficePublishFile = "Office_PublishFile";
+        public const string OfficePublishIncomplete = "Office_PublishIncomplete";
+        public const string OfficePublishMissing = "Office_PublishMissing";
+        public const string OfficePublishReceived = "Office_PublishReceived";
+        public const string OfficePublishRequired = "Office_PublishRequired";
+        public const string OfficePublishSkipped = "Office_PublishSkipped";
         public const string SettingsUncInvalid = "Settings_UncInvalid";
 
         public static string NetworkZoneKey(string? zone) => zone switch

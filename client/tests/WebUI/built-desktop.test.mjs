@@ -96,6 +96,13 @@ test("an inline edit against a changed order shows both versions and keeps the c
 
 test("a batch publishes the selected drafts and clears the selection", async () => {
   const c = expected("status-draft");
+  // The fixture's drafts have gaps, and the page only sends complete ones.
+  for (const id of c.expected_ids) {
+    const { order } = (await api("GET", "orders/" + id)).data;
+    const fill = { performer_username: "an.nv", performer_display_name: "An", received_date: order.received_date || fixture.todayIso };
+    assert.equal((await api("PATCH", "orders/" + id, Object.assign({ expected_revision: order.revision }, fill))).status, 200);
+  }
+  await settled();
   await filter(c.query);
   await count(c.expected_ids.length);
   await page.run(() => document.getElementById("ordersTableWrap").focus());

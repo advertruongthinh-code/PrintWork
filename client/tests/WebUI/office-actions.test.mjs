@@ -64,3 +64,53 @@ test("an action refused because the status moved on reloads the order", async ()
   await app.click("#pwConfirmCard .btn-danger");
   await app.until(() => app.eval("Boolean(document.querySelector('#rpHeaderTitle .badge-done'))"), "reloaded");
 });
+
+const errors = () => app.eval("Object.fromEntries(Array.from(document.querySelectorAll('#rpContent .prop-error:not(.hidden)')).map((n) => [n.id, n.textContent]))");
+test("publishing a draft with gaps marks each one at its field and sends nothing", async () => {
+  await app.open({ rows: 60, actor: "mgr-1" });
+  const row = (await rows()).find((r) => r.status === "draft" && r.printer !== "Mimaki JV100" && r.received);
+  await app.control({ order: { id: row.id, customer_name: null, material_name: null, quantity: null } });
+  await openOrder(row);
+  assert.deepEqual(await errors(), {});
+  await app.click('#rpFooter [data-act="publish"]');
+  const marked = await errors();
+  assert.deepEqual(Object.keys(marked).sort(), ["rpCustErr", "rpMaterialErr", "rpPerformerErr", "rpSizeErr"]);
+  assert.equal(await app.eval("document.activeElement.id"), "rpCustInput");
+  assert.equal(await app.eval("document.getElementById('pwConfirmModal').classList.contains('hidden')"), true);
+  assert.deepEqual(await writes(), []);
+  await app.type("Khach du");
+  assert.equal("rpCustErr" in (await errors()), false); // a filled field loses its mark
+  // Filled in and saved elsewhere: the same button now asks and publishes.
+  await app.control({ fill_drafts: true, order: { id: row.id, customer_name: "Khach du", material_name: "Canvas", quantity: 2 }, event: "orders_changed", data: { order_ids: [row.id] } });
+  await app.until(async () => Object.keys(await errors()).length === 0, "no gaps left");
+  await app.click('#rpFooter [data-act="publish"]');
+  await dialog();
+  await app.click("#pwConfirmCard .btn-primary");
+  await app.until(async () => (await writes()).some((w) => w.path.endsWith("/publish")), "published");
+});
+
+test("a batch leaves incomplete drafts behind and names their gaps", async () => {
+  await app.open({ rows: 60, actor: "mgr-1" });
+  await app.control({ fill_drafts: true });
+  const drafts = (await rows()).filter((r) => r.status === "draft");
+  await app.control({ order: { id: drafts[0].id, performer_username: null, performer_display_name: null, received_date: null } });
+  await app.control({ order: { id: drafts[1].id, path_source_type: null }, event: "local.refresh", data: { scope: "orders", generation: 60 } });
+  await app.until(() => app.eval("import('/js/core/store.js').then(({ store }) => store.rows.some((r) => r.status === 'draft' && r.performer === 'An'))"), "reloaded");
+  await filter("trang_thai:draft");
+  await selectAll();
+  await app.until(() => app.eval("document.getElementById('exportOrdersBadge').textContent === '" + drafts.length + "'"), "selection");
+  await app.click("#ordBatchPublishBtn");
+  await dialog();
+  await app.click("#pwConfirmCard .btn-primary");
+  const lines = await app.until(() => app.eval("(() => { const n = document.querySelectorAll('#sharedPopover [data-batch-result=failed]'); return n.length ? Array.from(n).map((x) => x.textContent) : null; })()"), "result");
+  assert.equal(lines.length, 2);
+  assert.ok(lines.some((x) => x.startsWith(drafts[0].code) && x.includes("Ng\u00e0y nh\u1eadn") && x.includes("Th\u1ee3 in")));
+  assert.ok(lines.some((x) => x.startsWith(drafts[1].code)));
+  const sent = (await writes()).filter((w) => w.path.endsWith("/publish"));
+  assert.deepEqual(sent.map((w) => w.body.items.length), [drafts.length - 2]);
+  // Only incomplete ones left: nothing to confirm, nothing sent.
+  await app.key("Escape");
+  await app.click("#ordBatchPublishBtn");
+  await app.until(() => app.eval("document.querySelectorAll('#sharedPopover [data-batch-result=failed]').length === 2"), "named again");
+  assert.equal((await writes()).filter((w) => w.path.endsWith("/publish")).length, 1);
+});

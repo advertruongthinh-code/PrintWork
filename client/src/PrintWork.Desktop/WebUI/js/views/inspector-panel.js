@@ -69,6 +69,10 @@ const TIMES = [540, 615, 870, 975, 1020]; // quick picks of the mockup, minutes 
 const minutesOf = (ms) => { const d = new Date(ms + 7 * 3600000); return d.getUTCHours() * 60 + d.getUTCMinutes(); };
 const atVn = (iso, minutes) => Date.parse(iso + "T00:00:00+07:00") + minutes * 60000;
 
+// [message row, problem, control]
+const MARKS = [["rpPathErr", "path", "rpPathInput"], ["rpCustErr", "customer", "rpCustInput"], ["rpDueErr", "due", "rpDueBtn"], ["rpReceivedErr", "received", ""], ["rpDoneErr", "done", "rpDoneAtBtn"],
+  ["rpPrinterErr", "printer", "rpPrinterBtn"], ["rpMaterialErr", "material", "rpMaterialBtn"], ["rpSizeErr", "size", "rpWInput"], ["rpPerformerErr", "performer", "rpPerformerBtn"]];
+
 export function initInspector(app) {
   let ids = [];
   let detail = null; // OrderDetailResponse the draft is based on
@@ -79,6 +83,7 @@ export function initInspector(app) {
   let saving = false;
   let missedEvent = false;
   let asking = false;
+  let toPublish = false; // Publish was refused for missing fields: they stay marked until they are filled
   let tab = "info";
   let reqGen = 0;
   const head = $("rpHeaderTitle");
@@ -112,6 +117,7 @@ export function initInspector(app) {
   function discard() {
     reqGen++;
     detail = base = draft = conflict = failure = null;
+    toPublish = false;
   }
 
   async function showFor(nextIds, opts) {
@@ -464,6 +470,7 @@ export function initInspector(app) {
     area.id = "rpAreaReadout";
     hero.appendChild(area);
     b.appendChild(hero);
+    b.appendChild(errorRow("rpCustErr", "pw-err-flush"));
 
     const received = ord.received_date || null;
     const late = isOverdue({ status: draft.status, due_sort: draft.due }, store.todayIso) ? " pw-danger" : "";
@@ -472,6 +479,7 @@ export function initInspector(app) {
     b.appendChild(row(t("Office_Col_Due"), ro ? fixed(dueText, "num" + late) : pick("rpDueBtn", dueText, (btn) => openMoment(btn, draft.due === null ? null : draft.due * 1000, (ms) => ({ due: ms === null ? null : ms / 1000 }), { from: firstDay, fallback: firstDay, clear: true }), "num" + late)));
     b.appendChild(errorRow("rpDueErr"));
     b.appendChild(row(t("Col_ReceivedDate"), fixed(received && fmtDate(received), "num pw-muted")));
+    b.appendChild(errorRow("rpReceivedErr"));
     if (draft.status === "done") {
       const doneText = draft.doneAt ? fmtDateTime(draft.doneAt) : "";
       b.appendChild(row(t("Col_DoneAt"), !isOffice() || conflict ? fixed(doneText, "num") : pick("rpDoneAtBtn", doneText, (btn) => openMoment(btn, draft.doneAt, (ms) => ({ doneAt: ms }), { from: addDays(store.todayIso, -4), fallback: store.todayIso }), "num")));
@@ -481,7 +489,9 @@ export function initInspector(app) {
     const printer = draft.printer ? nameOf("printers", draft.printer) : "";
     const material = draft.material ? nameOf("materials", draft.material) : "";
     b.appendChild(row(t("Col_Printer"), ro ? fixed(printer) : pick("rpPrinterBtn", printer, openPrinters)));
+    b.appendChild(errorRow("rpPrinterErr"));
     b.appendChild(row(t("Office_Material"), ro ? fixed(material) : pick("rpMaterialBtn", material, openMaterials)));
+    b.appendChild(errorRow("rpMaterialErr"));
     if (ro) b.appendChild(row(t("Office_DimsQty"), fixed(dimsText(), "num")));
     else {
       const grid = el("div", "dim-grid");
@@ -520,6 +530,7 @@ export function initInspector(app) {
     b.appendChild(el("div", "rp-section-sep"));
     const performer = draft.performerName || draft.performer;
     b.appendChild(row(t("Col_Performer"), ro ? fixed(performer) : pick("rpPerformerBtn", performer, openPerformers)));
+    b.appendChild(errorRow("rpPerformerErr"));
     b.appendChild(row(t("Kanban_Assignee"), fixed(ord.assignee_display_name || ord.assignee_username, "pw-muted")));
     if (role() === "manager") b.appendChild(row(t("Office_ZoneShort"), fixed(zoneLabel(ord.last_network_zone), "pw-zone")));
     let note = fixed(draft.note, "pw-wrap");
@@ -599,8 +610,8 @@ export function initInspector(app) {
   }
 
   // ---------- Save ----------
-  function problems() {
-    const p = fields.problems(draft.status !== "draft", base, draft);
+  function problems(publishing) {
+    const p = publishing ? fields.publishProblems(base, draft) : fields.problems(draft.status !== "draft", base, draft);
     p.size = p.width || p.height || p.qty;
     const received = detail.order.received_date;
     if (!same(draft.doneAt, base.doneAt) && (draft.doneAt > Date.now() || (received && isoFromMs(draft.doneAt) < received))) p.done = t("Detail_DoneAtOutOfRange");
@@ -679,6 +690,19 @@ export function initInspector(app) {
     openPopover(btn, [popTitle(t(files.length ? "Dialog_SelectReadyFile" : "Office_EmptyTray"))].concat(items.length ? scroller(items) : []), { focus: true, alignRight: true });
   }
 
+  // Every missing field is marked at its place and the first one gets the focus; nothing is sent.
+  function readyToPublish() {
+    toPublish = true;
+    tab = "info";
+    render();
+    const bad = MARKS.find(([id]) => $(id) && $(id).textContent);
+    toPublish = Boolean(bad);
+    if (!bad) return true;
+    showToast(t("Office_PublishIncomplete", detail.order.code));
+    if ($(bad[2])) $(bad[2]).focus();
+    return false;
+  }
+
   function footer() {
     const ord = detail.order;
     const p = allowed(draft.status, role());
@@ -709,6 +733,7 @@ export function initInspector(app) {
       acts.appendChild(b);
     };
     const act = (action, labelKey, opts) => async () => {
+      if (action === "publish" && !readyToPublish()) return;
       const ok = await requestConfirm({ message: t("Office_ConfirmAction", t(labelKey), ord.code), danger: opts.danger, reasonGroup: opts.group, requireReason: Boolean(opts.reason) });
       if (!ok || !detail || detail.order.id !== ord.id) return;
       // Publishing sends the order to the workshop, so unsaved edits go in first.
@@ -762,13 +787,18 @@ export function initInspector(app) {
       s.disabled = !on || saving;
     }
     if ($("rpAreaReadout")) $("rpAreaReadout").textContent = areaText();
-    const p = problems();
-    [["rpPathErr", p.path], ["rpDueErr", p.due], ["rpDoneErr", p.done], ["rpSizeErr", p.size]].forEach(([id, found]) => {
-      const msg = found || "";
+    const p = problems(toPublish && draft.status === "draft");
+    if (!toPublish) p.customer = p.material = ""; // told by the toast of Save
+    MARKS.forEach(([id, key, control]) => {
+      const msg = p[key] || "";
       const n = $(id);
       if (!n) return;
       if (n.textContent !== msg) n.textContent = msg;
       n.classList.toggle("hidden", !msg);
+      const c = $(control);
+      if (!c) return;
+      c.setAttribute("aria-invalid", String(Boolean(msg)));
+      c.setAttribute("aria-describedby", id);
     });
   }
 

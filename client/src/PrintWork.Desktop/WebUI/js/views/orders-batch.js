@@ -1,6 +1,7 @@
 // Batch actions on the right of the Orders bottom bar (mockup renderOrderBatchGroup): one confirm, chunks of 50, a result per row.
 // Only rows the server confirmed lose their selection; refused rows and rows without an answer stay selected.
 import { API, $, t, el, ico, clear, call, errorText, store, fmtDateTime } from "../core/store.js";
+import { missingToPublish } from "../core/order-fields.js";
 import { setNotice } from "../core/notice-bar.js";
 import { closePopover, showToast, requestConfirm, popItem, popTitle, popSep } from "../core/confirm-modal.js";
 import { openMenu } from "../core/popover-menu.js";
@@ -33,17 +34,23 @@ export function createBatchBar(ctx) {
     if (busy || !picked.length) return;
     // A menu opened before a reload still holds the old rows: send the revisions now on screen.
     const now = new Map(store.rows.map((r) => [r.id, r]));
-    const list = picked.map((r) => now.get(r.id) || r);
+    const all = picked.map((r) => now.get(r.id) || r);
+    // The server refuses a draft with an empty required field without naming it, so those are named here and stay behind.
+    const outcome = new Map();
+    if (action === "publish") all.forEach((r) => { const m = missingToPublish(r); if (m.length) outcome.set(r.id, { state: "failed", text: t("Office_PublishMissing", m.join(", ")) }); });
+    const skipped = outcome.size;
+    const list = all.filter((r) => !outcome.has(r.id));
+    if (!list.length) { report(label, all, outcome, null); return; }
     const needsReason = Boolean(o.group) && !ctx.isManager() && (action === "soft-delete" || list.some(published));
     let reason = { reason_code: null, reason_text: null };
     if (o.ask || needsReason) {
-      reason = await requestConfirm({ message: o.message || t("Office_BatchConfirm", label, list.length), danger: o.danger, reasonGroup: o.group, requireReason: needsReason });
+      reason = await requestConfirm({ message: (o.message || t("Office_BatchConfirm", label, list.length)) + (skipped ? " " + t("Office_PublishSkipped", skipped) : ""), danger: o.danger, reasonGroup: o.group, requireReason: needsReason });
       if (!reason) return;
     }
     busy = true;
     render(table.selected);
     const items = list.map((r) => ({ id: r.id, expected_revision: r.revision }));
-    const outcome = new Map(items.map((i) => [i.id, { state: "pending" }]));
+    items.forEach((i) => outcome.set(i.id, { state: "pending" }));
     const step = action === "duplicate" ? items.length : MAX_ITEMS;
     let stopText = null;
     for (let at = 0; at < items.length && stopText === null; at += step) {
@@ -64,8 +71,8 @@ export function createBatchBar(ctx) {
     }
     if (action === "duplicate") syncDuplicates();
     busy = false;
-    table.select(items.filter((i) => outcome.get(i.id).state !== "ok").map((i) => i.id));
-    report(label, list, outcome, stopText);
+    table.select(all.filter((r) => outcome.get(r.id).state !== "ok").map((r) => r.id));
+    report(label, all, outcome, stopText);
     ctx.reload();
   }
 

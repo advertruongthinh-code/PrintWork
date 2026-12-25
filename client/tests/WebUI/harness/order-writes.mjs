@@ -71,6 +71,8 @@ export function writeOrder(o, action, body, role) {
     if (o.status !== "done") return fail(422, "order_immutable_in_status");
     o.done_at = body.done_at;
   } else if (action === "publish") {
+    // has_required_order_fields and the file of server/src/db/orders.rs
+    if (!o.customer_name || !o.performer_username || !o.received_date || !o.printer_name || !o.material_name || !o.width_mm || !o.length_mm || !o.quantity || o.path_source_type === null) return fail(400, "validation_failed");
     Object.assign(o, { published_at: Date.parse("2026-12-16T09:00:00+07:00"), file_version: 1, ds923_status: "ready", ds918_status: "syncing" });
   } else if (action === "complete") {
     Object.assign(o, { status: "done", done_at: Date.parse("2026-12-16T09:00:00+07:00") });

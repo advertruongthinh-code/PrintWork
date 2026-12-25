@@ -25,10 +25,16 @@ const pick = async (status) => {
   await app.key("ArrowDown");
   await app.key("a", { ctrl: true });
 };
+// The generated drafts have no operator, so the server would refuse to publish them.
+const fillDrafts = async () => {
+  await app.control({ fill_drafts: true, event: "local.refresh", data: { scope: "orders", generation: 40 } });
+  await app.until(() => app.eval("import('/js/core/store.js').then(({ store }) => store.rows.some((r) => r.status === 'draft' && r.performer === 'An'))"), "drafts filled");
+};
 const state = async (action) => { await app.click("#ordBatchStateBtn"); await app.click('#sharedPopover [data-batch="' + action + '"]'); };
 
 test("publish goes out in chunks of 50 and clears the selection", async () => {
   await app.open({ rows: 600 });
+  await fillDrafts();
   await pick("draft");
   assert.equal(await selected(), 120);
   await app.click("#ordBatchPublishBtn");
@@ -57,6 +63,7 @@ test("complete: a 200 with a conflict inside keeps just that row selected and na
 
 test("no answer: nothing more is sent and the rows stay selected", async () => {
   await app.open({ rows: 600 });
+  await fillDrafts();
   await pick("draft");
   await app.control({ faults: { batch: 2 } }); // the second batch request fails
   await app.click("#ordBatchPublishBtn");
@@ -68,6 +75,7 @@ test("no answer: nothing more is sent and the rows stay selected", async () => {
 
 test("assign an operator by typing an account; change printer lists the active printers", async () => {
   await app.open({ rows: 60, actor: "mgr-1" });
+  await fillDrafts();
   await pick("draft");
   await app.click("#ordBatchPerformerBtn");
   await app.type("tho.moi");
@@ -121,6 +129,7 @@ test("duplicate batches without a result show above the table; only an uncertain
 
 test("duplicating orders of a waiting batch needs a second, explicit yes", async () => {
   await app.open({ rows: 60 });
+  await fillDrafts();
   await pick("draft");
   const n = (await rows()).length;
   await app.control({ duplicates: [batchOf("op-1", "pending", [(await rows()).find((r) => r.status === "draft").id])] });
@@ -159,6 +168,7 @@ test("a replayed batch names the orders that failed and why; a refused one gives
 
 test("after a reload the batch bar sends the revisions now on screen", async () => {
   await app.open({ rows: 60 });
+  await fillDrafts();
   await pick("draft");
   const one = (await rows()).find((r) => r.status === "draft");
   await app.control({ order: { id: one.id, customer_name: "Khach moi doi" }, event: "local.refresh", data: { scope: "orders", generation: 99 } });
@@ -174,6 +184,7 @@ test("an unreadable list of waiting batches is shown and keeps duplicating close
   await app.open({ rows: 60 });
   await app.control({ faults: { unreadable: true }, event: "duplicates", data: { succeeded: [], failed: [], last_error: "duplicate_pending_unreadable" } });
   await app.until(() => app.eval("Boolean(document.querySelector('[data-notice=dup-unreadable]'))"), "unreadable");
+  await fillDrafts();
   await pick("draft");
   const closed = async () => { await app.click("#ordBatchStateBtn"); const off = await app.eval("document.querySelector('#sharedPopover [data-batch=duplicate]').disabled"); await app.key("Escape"); return off; };
   assert.equal(await closed(), true);
