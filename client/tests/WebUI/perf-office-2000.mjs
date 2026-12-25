@@ -40,7 +40,7 @@ try {
     };
     const input = document.getElementById("ordersSearch");
     const wrap = document.getElementById("ordersTableWrap");
-    const out = { filter: [], clear: [], sort: [], scroll: [], select: [] };
+    const out = { filter: [], clear: [], sort: [], sort5: [], scroll: [], select: [] };
     const queries = ["trang_thai:ready", "may_in:\\"Mimaki JV100\\"", "dien_tich:>5", "khach_hang:*Ha*", "-trang_thai:cancelled", "giao_du_kien:>=@today"];
     for (let i = 0; i < N; i++) {
       input.value = queries[i % queries.length];
@@ -50,12 +50,26 @@ try {
       await frame();
     }
     const keys = ["customer", "area", "due", "printer", "code"];
+    const sortBy = (key, dir) => {
+      document.querySelector('[data-cf-col="' + key + '"]').click();
+      return document.querySelectorAll("#sharedPopover .gh-menu-item")[dir];
+    };
     for (let i = 0; i < N; i++) {
-      document.querySelector('[data-cf-col="' + keys[i % keys.length] + '"]').click();
-      const item = document.querySelectorAll("#sharedPopover .pop-item")[i % 2];
+      const item = sortBy(keys[i % keys.length], i % 2);
       out.sort.push(timed("perf-sort", () => item.click()));
       await frame();
+      document.getElementById("ordersClearSorts").click();
+      await frame();
     }
+    // Worst case: all five levels active, each sample flips one of them.
+    for (const key of keys) { sortBy(key, 0).click(); await frame(); }
+    for (let i = 0; i < N; i++) {
+      const flip = document.querySelectorAll("#ordersThead [data-sort-flip]")[i % 5];
+      out.sort5.push(timed("perf-sort5", () => flip.click()));
+      await frame();
+    }
+    document.getElementById("ordersClearSorts").click();
+    await frame();
     wrap.scrollTop = 0;
     await frame();
     for (let i = 0; i < N; i++) {

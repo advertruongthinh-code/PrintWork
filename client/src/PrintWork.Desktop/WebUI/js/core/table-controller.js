@@ -27,6 +27,7 @@ export function createTable(o) {
   //     onSort(), onLayout(), onBeforeChange(), onEditKey(e), emptyText, gridLabel}
   const sel = new Set();
   let anchor = null;
+  let inHead = false; // the header row still shows the cursor
   const cursor = { id: null, col: null }; // id: row id, "head" or a Group
   let source = [];
   let matchAt = () => true;
@@ -440,7 +441,8 @@ export function createTable(o) {
   // Cursor marks live in cell classes; repaint just the rows on screen.
   function paintCursor() {
     live.forEach((ent) => { if (ent.row) paint(ent, ent.item, ent.i); });
-    header.render();
+    if (inHead || cursor.id === "head") header.render();
+    inHead = cursor.id === "head";
     if (o.tbody.querySelector("#ordersCursorCell") || cursor.id === "head") o.wrap.setAttribute("aria-activedescendant", "ordersCursorCell");
   }
 
