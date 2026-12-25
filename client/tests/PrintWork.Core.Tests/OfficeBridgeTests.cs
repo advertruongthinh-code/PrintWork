@@ -209,6 +209,47 @@ namespace PrintWork.Core.Tests
         }
 
         [Fact]
+        public async Task Shell_layout_is_kept_per_account_checked_and_reset()
+        {
+            // What WebUI/js/views/shell.js sends after a drag.
+            var shell = new { sidebar_mode = "slim", sidebar_width = 300, inspector_pinned = false, inspector_width = 420.5, dropzone_pinned = true, dropzone_height = 200 };
+            string[] fields = Names(JsonDocument.Parse(JsonSerializer.Serialize(shell)).RootElement);
+            string Values(JsonElement e) => string.Join(" ", fields.Select(f => e.GetProperty(f).GetRawText()));
+            string defaults = Values(await SendAsync("GET", "ui-layout", null, 200));
+            Assert.Equal("164 false true 364 \"open\" 248", defaults);
+
+            string saved = Values(await SendAsync("PUT", "ui-layout", new { patch = shell }, 200));
+            Assert.Equal("200 true false 420.5 \"slim\" 300", saved);
+            foreach (string bad in new[]
+            {
+                "\"sidebar_mode\":\"wide\"", "\"sidebar_width\":231", "\"sidebar_width\":361", "\"inspector_width\":299", "\"inspector_width\":541",
+                "\"dropzone_height\":135", "\"dropzone_height\":361", "\"inspector_pinned\":\"yes\"", "\"sidebar_width\":300,\"dropzone_height\":0", "\"other\":1",
+            })
+            {
+                await SendJsonAsync("PUT", "ui-layout", "{\"patch\":{" + bad + "}}", 400);
+            }
+            await SendAsync("PUT", "ui-layout", new { patch = new { display_dim_unit = "cm" } }, 200);
+
+            SignIn("coordinator", session: 2);
+            Assert.Equal(saved, Values(await SendAsync("GET", "ui-layout", null, 200)));
+            _actor = new ActorInfo { Username = "lan.nt", DisplayName = "QA", RoleCode = "coordinator" };
+            Assert.Equal(defaults, Values(await SendAsync("GET", "ui-layout", null, 200)));
+
+            // A file changed by hand: each bad value falls back alone.
+            SignIn("coordinator", session: 3);
+            string path = _store.GetUiPrefsPath(Deployment, "ha.lt");
+            string text = File.ReadAllText(path);
+            string broken = text.Replace("\"slim\"", "\"wide\"").Replace("\"sidebar_width\": 300", "\"sidebar_width\": 9000");
+            Assert.NotEqual(text, broken);
+            File.WriteAllText(path, broken);
+            Assert.Equal("200 true false 420.5 \"open\" 248", Values(await SendAsync("GET", "ui-layout", null, 200)));
+
+            JsonElement reset = await SendAsync("DELETE", "ui-layout", null, 200);
+            Assert.Equal(defaults, Values(reset));
+            Assert.Equal("cm", reset.GetProperty("display_dim_unit").GetString());
+        }
+
+        [Fact]
         public async Task Layout_reset_keeps_the_units_and_bad_or_late_saves_write_nothing()
         {
             object orders = new { table_id = "orders", patch = new { columns = new[] { new { key = "code", width = 150, visible = true, frozen = true } } } };

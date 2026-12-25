@@ -1230,7 +1230,7 @@ namespace PrintWork.Desktop.Services
 
         // ---- layout ---------------------------------------------------------------------------------------------------
 
-        /// <summary>{table_id?, patch}: columns of one table, or the display units. Answers with the whole layout after the save.</summary>
+        /// <summary>{table_id?, patch}: columns of one table, or display units and shell fields. Answers with the whole layout after the save.</summary>
         private LocalResponse PutLayout(Call c)
         {
             LayoutRequest body = Read<LayoutRequest>(c.Request, "patch");
@@ -1238,8 +1238,12 @@ namespace PrintWork.Desktop.Services
             bool table = body.TableId is not null;
             if (table
                 ? !LayoutTableIds.Contains(body.TableId!) || patch.Columns is null || patch.Columns.Count > TableLayout.MaxColumns
-                : patch.Columns is not null || (patch.DisplayDimUnit is null && patch.DisplayAreaUnit is null) ||
-                    patch.DisplayDimUnit is not (null or "mm" or "cm" or "m") || patch.DisplayAreaUnit is not (null or "m2" or "cm2"))
+                : patch.Columns is not null || !patch.HasShellOrUnits ||
+                    patch.DisplayDimUnit is not (null or "mm" or "cm" or "m") || patch.DisplayAreaUnit is not (null or "m2" or "cm2") ||
+                    (patch.SidebarMode is string mode && !UiPreferences.IsSidebarMode(mode)) ||
+                    (patch.SidebarWidth is double sidebar && !UiPreferences.IsSidebarWidth(sidebar)) ||
+                    (patch.InspectorWidth is double inspector && !UiPreferences.IsInspectorWidth(inspector)) ||
+                    (patch.DropzoneHeight is double dropzone && !UiPreferences.IsDropzoneHeight(dropzone)))
             {
                 throw new BridgeException(400, "validation_failed");
             }
@@ -1254,6 +1258,12 @@ namespace PrintWork.Desktop.Services
                 }
                 prefs.DisplayDimUnit = patch.DisplayDimUnit ?? prefs.DisplayDimUnit;
                 prefs.DisplayAreaUnit = patch.DisplayAreaUnit ?? prefs.DisplayAreaUnit;
+                prefs.SidebarMode = patch.SidebarMode ?? prefs.SidebarMode;
+                prefs.SidebarWidth = patch.SidebarWidth ?? prefs.SidebarWidth;
+                prefs.InspectorPinned = patch.InspectorPinned ?? prefs.InspectorPinned;
+                prefs.InspectorWidth = patch.InspectorWidth ?? prefs.InspectorWidth;
+                prefs.DropzonePinned = patch.DropzonePinned ?? prefs.DropzonePinned;
+                prefs.DropzoneHeight = patch.DropzoneHeight ?? prefs.DropzoneHeight;
                 if (!scope.TrySave(prefs))
                 {
                     throw new BridgeException(409, "stale_window");
@@ -1267,6 +1277,12 @@ namespace PrintWork.Desktop.Services
         {
             display_dim_unit = prefs.DisplayDimUnit,
             display_area_unit = prefs.DisplayAreaUnit,
+            sidebar_mode = prefs.SidebarMode,
+            sidebar_width = prefs.SidebarWidth,
+            inspector_pinned = prefs.InspectorPinned,
+            inspector_width = prefs.InspectorWidth,
+            dropzone_pinned = prefs.DropzonePinned,
+            dropzone_height = prefs.DropzoneHeight,
             tables = prefs.Tables.ToDictionary(t => t.Key, t => new
             {
                 columns = t.Value.Columns.Where(x => x.Key != "zone" || c.Actor.RoleCode == "manager").ToList(),
@@ -1425,6 +1441,28 @@ namespace PrintWork.Desktop.Services
 
             [JsonPropertyName("display_area_unit")]
             public string? DisplayAreaUnit { get; set; }
+
+            [JsonPropertyName("sidebar_mode")]
+            public string? SidebarMode { get; set; }
+
+            [JsonPropertyName("sidebar_width")]
+            public double? SidebarWidth { get; set; }
+
+            [JsonPropertyName("inspector_pinned")]
+            public bool? InspectorPinned { get; set; }
+
+            [JsonPropertyName("inspector_width")]
+            public double? InspectorWidth { get; set; }
+
+            [JsonPropertyName("dropzone_pinned")]
+            public bool? DropzonePinned { get; set; }
+
+            [JsonPropertyName("dropzone_height")]
+            public double? DropzoneHeight { get; set; }
+
+            [JsonIgnore]
+            public bool HasShellOrUnits => DisplayDimUnit is not null || DisplayAreaUnit is not null || SidebarMode is not null || SidebarWidth is not null ||
+                InspectorPinned is not null || InspectorWidth is not null || DropzonePinned is not null || DropzoneHeight is not null;
         }
 
         private sealed class DoneAtRequest
