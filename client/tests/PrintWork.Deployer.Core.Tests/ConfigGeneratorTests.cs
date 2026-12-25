@@ -1,7 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Text;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using PrintWork.Core.Services;
 using PrintWork.Deployer.Core.Contracts;
@@ -183,6 +186,29 @@ namespace PrintWork.Deployer.Core.Tests
             Assert.Equal("A \"quoted\" \\ name", parsed.Entries[1].DisplayNameSnapshot);
             Assert.Contains("\"updated_utc\": \"2026-11-29T03:00:00Z\"", json, StringComparison.Ordinal);
             Assert.Equal(parsed.CanonicalHash(), RoleMappingFile.Parse(ConfigGenerator.GenerateRoleMapping(Enumerable.Reverse(entries), new DateTime(2027, 1, 1, 0, 0, 0, DateTimeKind.Utc))).CanonicalHash());
+        }
+
+        [Fact]
+        public void The_role_mapping_bytes_match_the_vectors_the_server_writes()
+        {
+            using JsonDocument doc = TestSupport.LoadFixture("role_mapping_byte_vectors.json");
+            int count = 0;
+            foreach (JsonElement v in doc.RootElement.EnumerateArray())
+            {
+                count++;
+                string name = v.GetProperty("name").GetString()!;
+                Assert.Equal(name + ":" + v.GetProperty("expected_hex").GetString(), name + ":" + RoleMappingHex(v));
+            }
+
+            Assert.True(count >= 8);
+        }
+
+        private static string RoleMappingHex(JsonElement vector)
+        {
+            RoleMappingFile input = RoleMappingFile.Parse("{\"schema_version\":1,\"entries\":" + vector.GetProperty("entries").GetRawText() + "}");
+            DateTime updated = DateTime.ParseExact(vector.GetProperty("updated_utc").GetString()!, "yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal);
+            byte[] bytes = new UTF8Encoding(false).GetBytes(ConfigGenerator.GenerateRoleMapping(input.Entries, updated));
+            return string.Concat(bytes.Select(b => b.ToString("x2", CultureInfo.InvariantCulture)));
         }
 
         [Fact]

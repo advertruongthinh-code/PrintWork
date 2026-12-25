@@ -22,6 +22,7 @@ pub enum ErrorCode {
     OrderNotFound,
     CatalogItemNotFound,
     RevisionConflict,
+    RoleMappingDrift,
     FileVersionConflict,
     OfflineCompleteConflict,
     BatchPayloadMismatch,
@@ -47,7 +48,7 @@ pub enum ErrorCode {
 }
 
 impl ErrorCode {
-    pub const ALL: [Self; 36] = [
+    pub const ALL: [Self; 37] = [
         Self::ValidationFailed,
         Self::FileTooLongOrInvalid,
         Self::DeviceKeyRequired,
@@ -62,6 +63,7 @@ impl ErrorCode {
         Self::OrderNotFound,
         Self::CatalogItemNotFound,
         Self::RevisionConflict,
+        Self::RoleMappingDrift,
         Self::FileVersionConflict,
         Self::OfflineCompleteConflict,
         Self::BatchPayloadMismatch,
@@ -100,6 +102,7 @@ impl ErrorCode {
             | Self::NetworkZoneForbidden => StatusCode::FORBIDDEN,
             Self::OrderNotFound | Self::CatalogItemNotFound => StatusCode::NOT_FOUND,
             Self::RevisionConflict
+            | Self::RoleMappingDrift
             | Self::FileVersionConflict
             | Self::OfflineCompleteConflict
             | Self::BatchPayloadMismatch
@@ -141,6 +144,7 @@ impl ErrorCode {
             Self::OrderNotFound => "order_not_found",
             Self::CatalogItemNotFound => "catalog_item_not_found",
             Self::RevisionConflict => "revision_conflict",
+            Self::RoleMappingDrift => "role_mapping_drift",
             Self::FileVersionConflict => "file_version_conflict",
             Self::OfflineCompleteConflict => "offline_complete_conflict",
             Self::BatchPayloadMismatch => "batch_payload_mismatch",
@@ -289,6 +293,10 @@ mod tests {
         );
         assert_eq!(
             ErrorCode::RevisionConflict.http_status(),
+            StatusCode::CONFLICT
+        );
+        assert_eq!(
+            ErrorCode::RoleMappingDrift.http_status(),
             StatusCode::CONFLICT
         );
         assert_eq!(ErrorCode::AdAccountLocked.http_status(), StatusCode::LOCKED);

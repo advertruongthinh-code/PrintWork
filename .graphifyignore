@@ -25,6 +25,11 @@ TestResults/
 *.pem
 *.key
 
+# Config files that only add key names to the graph (*.xaml stays: dropping it did not improve queries)
+.github/
+*.csproj
+*.sln
+
 # Superseded v0 design spec (avoid polluting v1.0 architecture queries)
 docs/designs/lenh-san-xuat-va-bao-cao.md
 

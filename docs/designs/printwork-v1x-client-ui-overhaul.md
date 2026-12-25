@@ -10,7 +10,7 @@ source:
 * **Status:** Approved
 * **Date:** 2026-12-02
 
-Phạm vi S7–S8 và Lịch Tuần được cập nhật ngày 2026-12-05 trong [phụ lục đã duyệt](printwork-v1x-catalog-and-order-statistics.md).
+Phạm vi S7–S8 và Lịch Tuần được cập nhật ngày 2026-12-05 trong [phụ lục đã duyệt](printwork-v1x-catalog-and-order-statistics.md). Kế hoạch chuyển đổi tầng giao diện sang Embedded Web UI (Client v2, dải phiên bản phát triển `0.x.x` từ `VERSION`, giữ WPF cho tới mốc gỡ `3b`) được đặc tả tại [printwork-client-v2-webui.md](printwork-client-v2-webui.md) (duyệt ngày 2026-12-25, ADR #128).
 
 --------------------------------------------------------------------------------
 

@@ -865,3 +865,13 @@ Các mục này chốt những quyết định mà người triển khai không 
 | Hyper Backup | Công cụ sao lưu của Synology; ở đây chép thư mục `backup/` lên Google Drive. |
 | Mermaid | Ngôn ngữ vẽ sơ đồ bằng văn bản, dùng cho sơ đồ luồng triển khai trong gói bằng chứng. |
 | LanGuard | Kiểm tra phía Deployer rằng máy quản trị đang ở LAN văn phòng (khuyến cáo, không cưỡng chế). |
+
+## Đồng bộ với Client v2 và PUT ánh xạ AD (ADR #128, 2026-12-25)
+
+Chi tiết kỹ thuật và kiểm thử nằm tại [printwork-client-v2-webui.md](printwork-client-v2-webui.md) (mốc `M0b`, tách thành issue riêng có cổng duyệt trước khi thao tác NAS):
+
+- **Bước đầu bắt buộc chống ghi đè ánh xạ cũ:** Trong `DeployerSession.Deployment.cs`, khi `DeployMode.Upgrade` luôn đặt `DeployOperationsOptions.RoleMappingJson = null` và bỏ phép so `CanonicalHash` (chỉ `Bootstrap` được gửi `candidateRoleJson`). `SnapshotService.RestoreConfigAsync` chỉ đặt lại `role-mapping.json` khi chính lượt đó đã ghi tệp. `DeployChecks` và `ConfigWriter.WriteAsync` từ chối giá trị khác `null` ở chế độ Upgrade.
+- **Nhật ký pha P2–P7 (`DeploymentJournal`):** Ghi bền trạng thái từng pha để phát hiện dừng giữa chừng và đối chiếu khi khởi động lại hai lần, không khôi phục quyền hoặc phiên đã thu hồi.
+- **Phép kiểm bản sao và quyền đang chạy (P3/P7):** Gắn thông tin P3 vào `DeploySnapshot`, đối chiếu `GET /api/admin/role-mapping` bằng `SshCurlServerProbe` / `HttpServerProbe` và `HealthEvaluator` (kiểm cả trường hợp số mục giữ nguyên nhưng quyền đổi), kiểm `max_schema_version = 8` qua `Get-MaxSchemaVersion` và manifest gói.
+- **Điều kiện đưa PUT vào vận hành (mốc M0b):** Không tách bản Server 0a/0b; chỉ đẩy bản Server có `PUT /api/admin/role-mapping` lên NAS thật sau khi issue Deployer đạt toàn bộ mục kiểm thử bản sao cô lập và chủ dự án duyệt cửa sổ bảo trì.
+- **Điểm dừng tự hoàn tác và phục hồi có xác nhận:** Khi lỗi xảy ra sau P6 (đã cho phép ghi dữ liệu mới), không tự động hoàn tác DB để tránh mất lệnh; dừng an toàn và thực hiện quay lui có xác nhận, phục hồi DB riêng kèm đo thời gian dừng.

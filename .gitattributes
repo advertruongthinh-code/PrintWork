@@ -18,5 +18,6 @@ LICENSE text eol=lf
 .gitignore text eol=lf
 .gitattributes text eol=lf
 .graphifyignore text eol=lf
+.worktreeinclude text eol=lf
 .githooks/* text eol=lf
 graphify-out/graph.json merge=graphify

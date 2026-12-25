@@ -26,6 +26,7 @@ foreach ($s in $normalizedScopes) {
 }
 
 $runRepo = ($normalizedScopes -contains 'All') -or ($normalizedScopes -contains 'Repo')
+$toolDrift = $false
 $runServer = ($normalizedScopes -contains 'All') -or ($normalizedScopes -contains 'Server')
 $runClient = ($normalizedScopes -contains 'All') -or ($normalizedScopes -contains 'Client')
 
@@ -221,6 +222,10 @@ try {
 
     # 6c. Owner-only skills stay hidden from the model in the tracked Claude settings (ADR #156).
     & (Join-Path $PSScriptRoot 'sync-agent-skills.ps1') -Check -Root $root
+    # Only a warning, repeated at the end: the machine may follow another branch's lock file.
+    $toolDrift = $LASTEXITCODE -eq 2
+    & $pwshExe -NoProfile -File (Join-Path $PSScriptRoot 'test-update-toolchain.ps1')
+    if ($LASTEXITCODE -ne 0) { throw 'Toolchain updater self-test failed' }
 
     # 7. Verify versioned .githooks/pre-push (LF).
     $prePushHook = Join-Path $root ".githooks\pre-push"
@@ -244,8 +249,8 @@ try {
     if (-not (Get-Command node -ErrorAction SilentlyContinue)) { throw 'Node.js is required for the pre-tool guard tests (node not found)' }
     Push-Location $root
     try {
-      & node --test 'tests/tooling/pre-tool-guard.test.mjs' 'tests/tooling/pw-guard.test.mjs' 'tests/tooling/hooks-doc.test.mjs'
-      if ($LASTEXITCODE -ne 0) { throw 'Node pre-tool guard tests failed' }
+      & node --test 'tests/tooling/pre-tool-guard.test.mjs' 'tests/tooling/pw-guard.test.mjs' 'tests/tooling/hooks-doc.test.mjs' 'tests/tooling/uses.test.mjs'
+      if ($LASTEXITCODE -ne 0) { throw 'Node tooling tests failed' }
     } finally { Pop-Location }
     & $pwshExe -NoProfile -File (Join-Path $PSScriptRoot 'test-guard-parity.ps1')
     if ($LASTEXITCODE -ne 0) { throw 'Pinned Node pre-tool guard cases failed' }
@@ -265,6 +270,8 @@ try {
 
     & $pwshExe -NoProfile -File (Join-Path $PSScriptRoot 'test-pr-body.tests.ps1')
     if ($LASTEXITCODE -ne 0) { throw 'PR body and card rules self-test failed' }
+    & $pwshExe -NoProfile -File (Join-Path $PSScriptRoot 'test-push-scope.tests.ps1')
+    if ($LASTEXITCODE -ne 0) { throw 'Push scope self-test failed' }
     & $pwshExe -NoProfile -File (Join-Path $PSScriptRoot 'card-merge.tests.ps1')
     if ($LASTEXITCODE -ne 0) { throw 'card-merge self-test failed' }
 
@@ -370,7 +377,7 @@ try {
       throw "cargo fmt --all -- --check failed with exit code $LASTEXITCODE."
     }
 
-    & cargo clippy --workspace --all-targets -- -D warnings
+    & cargo clippy --workspace --all-targets --features printwork-server/test-hooks -- -D warnings
     if ($LASTEXITCODE -ne 0) {
       throw "cargo clippy --all-targets failed with exit code $LASTEXITCODE."
     }
@@ -380,9 +387,9 @@ try {
       throw "cargo clippy production unwrap/expect check failed with exit code $LASTEXITCODE."
     }
 
-    & cargo test --workspace
+    & cargo test --workspace --features printwork-server/test-hooks
     if ($LASTEXITCODE -ne 0) {
-      throw "cargo test --workspace failed with exit code $LASTEXITCODE."
+      throw "cargo test --workspace --features printwork-server/test-hooks failed with exit code $LASTEXITCODE."
     }
   }
 
@@ -506,5 +513,6 @@ $verifyStampJson = [PSCustomObject]@{
 } | ConvertTo-Json -Depth 4
 [System.IO.File]::WriteAllText($verifyStampPath, $verifyStampJson, (New-Object System.Text.UTF8Encoding($false)))
 
+if ($toolDrift) { Write-Warning 'Agent tools differ from toolchain.lock.json (listed above): tell the owner, scripts/tooling/README.md says how to fix it' }
 Write-Output "PASS verify"
 exit 0
