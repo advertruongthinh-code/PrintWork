@@ -31,7 +31,7 @@ function hold() { held = new Promise((resolve) => { release = () => { held = nul
 const CERT = { subject: "CN=ds923.adver-tt.local", issuer: "CN=ADVER-TT-CA, DC=adver-tt, DC=local", not_before: "2026-01-05T00:00:00Z", not_after: "2027-01-05T00:00:00Z", fingerprint: "3fa91c0e7b2d4e8a9c11f05b6d2e7a3c84f0b1d29e6a7c5b3d8f2e4a6c9b1d07", previous_fingerprint: null };
 const PINNED = "9b74c9897bac770ffc029102a200c5de3a1f6e8d2c4b7a90e1f3d5c7b9a2e4f6";
 
-function resetScenario(name) {
+function resetScenario(name, theme) {
   scenario = name;
   release();
   if (name === "slow-routes") hold();
@@ -41,7 +41,7 @@ function resetScenario(name) {
   if (name === "lan-confirm") Object.assign(routes[0], { status: "pending_lan_cert", latency_ms: null });
   if (name === "cert-mismatch") Object.assign(routes[0], { status: "lan_cert_mismatch", latency_ms: null });
   revision = 1;
-  settings = { workshop_unc_root: "\\\\192.168.1.10\\SanXuat", office_dropzone_unc_root: "\\\\10.0.0.10\\XuatFile", office_sanxuat_unc_root: "\\\\10.0.0.10\\SanXuat", theme_mode: "light" };
+  settings = { workshop_unc_root: "\\\\192.168.1.10\\SanXuat", office_dropzone_unc_root: "\\\\10.0.0.10\\XuatFile", office_sanxuat_unc_root: "\\\\10.0.0.10\\SanXuat", theme_mode: theme };
 }
 
 function updateStatus() {
@@ -125,7 +125,7 @@ const server = http.createServer(async (req, res) => {
   if (path.startsWith("/local/api/")) return api(req, res, path);
   const ui = /^\/ui\/([a-z-]+)\/$/.exec(path);
   if (ui) {
-    resetScenario(ui[1]);
+    resetScenario(ui[1], url.searchParams.get("theme") || "light");
     const html = readFileSync(join(webui, "login.html"), "utf8").replace("<head>", '<head>\n<meta name="pw-csrf" content="qa-csrf">\n<meta name="pw-window" content="0123456789abcdef0123456789abcdef">\n<meta name="pw-document" content="fedcba9876543210fedcba9876543210">');
     return send(res, 200, html, MIME[".html"]);
   }

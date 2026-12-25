@@ -428,7 +428,7 @@ body.pw-login { overflow: hidden; display: flex; flex-direction: column; }
 .route-left { display: flex; align-items: baseline; gap: 7px; min-width: 0; }
 /* The 1 px keeps the antialiased edges of the outer letters, which overflow would cut, without moving the text */
 .route-name { font-weight: 550; color: var(--ink-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin: 0 -1px; padding: 0 1px; }
-.route-host { flex-shrink: 1000; font-size: 11.5px; color: var(--ink-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.route-host { flex-shrink: 100000; font-size: 11.5px; color: var(--ink-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .route-right { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; font-weight: 500; white-space: nowrap; flex-shrink: 0; }
 .route-right svg { width: 14px; height: 14px; display: block; flex-shrink: 0; }
 .route-right.ok { color: var(--success); }
@@ -572,3 +572,14 @@ body.pw-login { overflow: hidden; display: flex; flex-direction: column; }
 .confirm-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 4px; }
 .confirm-note { font-size: 11.5px; color: var(--ink-secondary); }
 .confirm-btns { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin-left: auto; }
+
+/* 200 % zoom (220 x 227 CSS px): wrap instead of cutting buttons and messages; last so it wins over the rules above */
+@media (max-width: 320px) {
+  .topbar { height: auto; flex-wrap: wrap; gap: 4px; padding: 6px 12px; }
+  .brand-sub { display: none; }
+  .update-pill { padding: 0 5px; }
+  .update-pill span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .form-err, .ep-form-err { height: auto; white-space: normal; }
+  .confirm-foot, .confirm-btns { flex-wrap: wrap; }
+  .settings-footer { height: auto; flex-wrap: wrap; padding: 6px 16px; }
+}

@@ -209,6 +209,54 @@ for (const [width, height] of [[440, 454], [220, 227]]) {
   });
 }
 
+test("at 200 % zoom dialogs, messages and the top bar are not cut", async () => {
+  const small = { width: 220, height: 227 };
+  // Selectors whose content is wider than their box, or that leave the window; hidden ones count as missing.
+  const cut = (page, ...selectors) => page.run((list) => list.filter((s) => {
+    const n = document.querySelector(s);
+    if (!n || !n.getClientRects().length) return true;
+    const r = n.getBoundingClientRect();
+    return n.scrollWidth > n.clientWidth || r.left < 0 || r.right > innerWidth;
+  }), selectors);
+
+  const login = await browser.open("lan-confirm", small);
+  await login.until("document.getElementById('formMsg').textContent"); // the certificate hint
+  assert.deepEqual(await cut(login, "#formMsg", ".topbar", ".theme-seg"), []);
+  // The host gives way first: a name that fits on its own is not shortened by a fraction of a pixel.
+  // scrollWidth rounds that fraction away, so compare with the measured text.
+  assert.deepEqual(await login.run(() => Array.from(document.querySelectorAll(".route-name")).filter((n) => {
+    const text = document.createRange(), style = getComputedStyle(n);
+    text.selectNodeContents(n);
+    return n.getBoundingClientRect().width - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) < text.getBoundingClientRect().width;
+  }).map((n) => n.textContent)), []);
+  await login.run(() => { document.getElementById("usernameInput").value = "qa"; document.getElementById("passwordInput").value = "qa"; });
+  await click(login, "#submitBtn");
+  await login.until("document.querySelector('.confirm-note') && document.querySelector('.confirm-note').textContent");
+  assert.deepEqual(await cut(login, "#pwModalCard", ".confirm-foot", ".confirm-btns", ".confirm-btns .btn-primary"), []);
+  await login.close();
+
+  const settings = await openSettings(small);
+  await click(settings, "#addEpBtn");
+  await settings.run(() => document.getElementById("epUrlInput").focus());
+  await settings.type("a b");
+  await settings.key("Enter");
+  assert.deepEqual(await cut(settings, "#epFormErr"), []);
+  await settings.key("Escape");
+  await settings.run(() => { document.getElementById("uncSanXuatInput").value = "x"; });
+  await click(settings, "#saveSettingsBtn");
+  assert.deepEqual(await cut(settings, "#settingsMsg", ".settings-footer", "#saveSettingsBtn"), []);
+  await settings.close();
+
+  const update = await browser.open("soft-update", small);
+  await update.until("!document.getElementById('updatePill').classList.contains('hidden')");
+  assert.deepEqual(await cut(update, ".topbar", ".theme-seg"), []);
+  assert.ok(await update.run(() => {
+    const [logo, pill] = [".brand-wordmark", "#updatePill"].map((s) => document.querySelector(s).getBoundingClientRect());
+    return document.getElementById("updatePill").textContent.length > 0 && (logo.right <= pill.left || logo.bottom <= pill.top);
+  }));
+  await update.close();
+});
+
 test("the move buttons reorder servers from the keyboard, keep focus and are saved", async () => {
   const page = await openSettings();
   const names = () => page.run(() => Array.from(document.querySelectorAll(".ep-name"), (n) => n.textContent));
