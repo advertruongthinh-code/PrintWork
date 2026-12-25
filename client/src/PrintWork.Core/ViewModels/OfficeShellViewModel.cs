@@ -30,8 +30,8 @@ namespace PrintWork.Core.ViewModels
         private readonly HashSet<long> _conflictAlertOrderIds = new();
         private readonly Dictionary<long, StagedOrderSnapshot> _stagedSelections = new();
         private readonly Dictionary<long, OrderRowItem> _stagedRows = new();
-        private readonly HashSet<string> _seenAlertKeys = new(StringComparer.Ordinal);
-        private long? _alertHighWaterEventId;
+        private readonly AlertCatchUpService _alertCatchUp;
+        private readonly OfficeDuplicateBatchService _duplicateBatches;
         private bool _isSubmittingBatch;
         private List<DuplicatePendingBatch> _pendingDuplicateBatches = new();
         private ActorInfo _currentActor = new();
@@ -80,7 +80,9 @@ namespace PrintWork.Core.ViewModels
             ILocalSmbProbe smbProbe,
             ILocalizationProvider loc,
             CatalogStore? catalogStore = null,
-            Func<DateTimeOffset>? clock = null)
+            Func<DateTimeOffset>? clock = null,
+            AlertCatchUpService? alertCatchUp = null,
+            OfficeDuplicateBatchService? duplicateBatches = null)
         {
             _apiClient = apiClient;
             _configStore = configStore;
@@ -88,6 +90,8 @@ namespace PrintWork.Core.ViewModels
             _loc = loc;
             _catalogStore = catalogStore ?? new CatalogStore();
             _clock = clock ?? (() => DateTimeOffset.UtcNow);
+            _alertCatchUp = alertCatchUp ?? new AlertCatchUpService(apiClient);
+            _duplicateBatches = duplicateBatches ?? new OfficeDuplicateBatchService(apiClient, configStore, _clock);
 
             Detail = new OrderDetailViewModel(loc, _clock);
             Admin = new AdminCatalogViewModel(apiClient, loc, _catalogStore, _clock);
@@ -1945,16 +1949,21 @@ namespace PrintWork.Core.ViewModels
                 _deploymentMismatch = false;
                 await RefreshAllOrdersTabAsync(ct);
                 await ReconcilePendingDuplicateBatchesAsync(ct);
-                if (ev.AlertThroughEventId is long through)
+                try
                 {
-                    if (_alertHighWaterEventId is null)
+                    AlertCatchUpResult caught = await _alertCatchUp.OnStreamReadyAsync(_currentActor.Username, ev.AlertThroughEventId, ct);
+                    foreach (OrderAlertEventRecord alert in caught.NewAlerts)
                     {
-                        _alertHighWaterEventId = through;
+                        if (string.Equals(alert.AlertKind, "offline_conflict", StringComparison.Ordinal))
+                        {
+                            _conflictAlertOrderIds.Add(alert.OrderId);
+                            UrgentAlertArrived?.Invoke(this, _loc.Get(LocalizationKeys.AlertKindKey("offline_conflict")));
+                        }
                     }
-                    else if (through > _alertHighWaterEventId.Value)
-                    {
-                        await CatchUpAlertsAsync(_alertHighWaterEventId.Value, through, ct);
-                    }
+                }
+                catch (Exception) when (!ct.IsCancellationRequested)
+                {
+                    // The service keeps the previous mark; the next stream_ready retries.
                 }
                 if (hasGap && string.IsNullOrEmpty(StatusMessage))
                 {
@@ -2014,7 +2023,7 @@ namespace PrintWork.Core.ViewModels
                 {
                     if (ev.EventId.HasValue)
                     {
-                        _seenAlertKeys.Add($"{ev.EventId.Value}:{ev.AlertKind ?? string.Empty}");
+                        _alertCatchUp.TryAcceptLive(_currentActor.Username, ev.EventId.Value, ev.AlertKind);
                     }
                     if (string.Equals(ev.AlertKind, "offline_conflict", StringComparison.Ordinal))
                     {
@@ -2417,7 +2426,7 @@ namespace PrintWork.Core.ViewModels
                     else if (!string.IsNullOrWhiteSpace(row.FileRelPath))
                     {
                         relPath = row.FileRelPath;
-                        root = cfg.WorkshopUncRoot;
+                        root = cfg.OfficeSanXuatUncRoot;
                     }
                     else
                     {
@@ -2433,7 +2442,7 @@ namespace PrintWork.Core.ViewModels
                         continue;
                     }
                     relPath = row.FileRelPath;
-                    root = cfg.WorkshopUncRoot;
+                    root = cfg.OfficeSanXuatUncRoot;
                 }
 
                 string? unc = LocalSmbProbe.BuildUncPathUnderRoot(root, relPath!);
@@ -2604,7 +2613,7 @@ namespace PrintWork.Core.ViewModels
             {
                 return report;
             }
-            if (_apiClient.SessionDeploymentId is not Guid deploymentId || string.IsNullOrWhiteSpace(_currentActor.Username))
+            if (_apiClient.SessionDeploymentId is null || string.IsNullOrWhiteSpace(_currentActor.Username))
             {
                 return report;
             }
@@ -2612,60 +2621,10 @@ namespace PrintWork.Core.ViewModels
             IsSubmittingBatch = true;
             try
             {
-                var createdChunks = new List<DuplicatePendingBatch>();
-                long nowMs = _clock().ToUnixTimeMilliseconds();
-                for (int offset = 0; offset < list.Count; offset += 50)
-                {
-                    List<StagedOrderSnapshot> chunk = list.GetRange(offset, Math.Min(50, list.Count - offset));
-                    string batchOpId = Guid.NewGuid().ToString("D");
-                    var req = new BatchDuplicateItemsRequest
-                    {
-                        BatchOpId = batchOpId,
-                        ReceivedDate = receivedDate,
-                        Items = chunk.Select(s => new BatchDuplicateItem
-                        {
-                            Id = s.OrderId,
-                            ExpectedRevision = s.CheckedRevision,
-                            ClientOpId = Guid.NewGuid().ToString("D"),
-                        }).ToList(),
-                    };
-                    byte[] rawUtf8 = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(req, ApiClient.JsonOptions);
-                    createdChunks.Add(new DuplicatePendingBatch
-                    {
-                        BatchOpId = batchOpId,
-                        CreatedAtMs = nowMs,
-                        PayloadUtf8Base64 = Convert.ToBase64String(rawUtf8),
-                        SourceOrderIds = chunk.Select(s => s.OrderId).ToList(),
-                        Status = DuplicatePendingBatch.StatusPending,
-                    });
-                }
-
-                // Persist atomically + flush to disk BEFORE sending the first HTTP request.
-                List<DuplicatePendingBatch> allPending = _configStore.LoadPendingDuplicateBatches(deploymentId, _currentActor.Username);
-                allPending.AddRange(createdChunks);
-                _configStore.SavePendingDuplicateBatches(deploymentId, _currentActor.Username, allPending);
-                _pendingDuplicateBatches = allPending;
-                NotifyPendingDuplicateChanged();
-
-                foreach (DuplicatePendingBatch pending in createdChunks)
-                {
-                    BatchOrderResponse? resp = await SendPendingDuplicateBatchAsync(deploymentId, pending, ct);
-                    if (resp is not null)
-                    {
-                        report.Succeeded.AddRange(resp.Succeeded);
-                        report.Failed.AddRange(resp.Failed);
-                        foreach (BatchOrderSucceeded ok in resp.Succeeded)
-                        {
-                            if (ok.SourceId.HasValue)
-                            {
-                                _stagedSelections.Remove(ok.SourceId.Value);
-                            }
-                        }
-                    }
-                }
-
-                SyncRowStagedFlags();
-                NotifyStagingChanged();
+                OfficeDuplicateBatchResult result = await _duplicateBatches.SubmitAsync(_currentActor.Username, receivedDate, list, ct);
+                ApplyDuplicateResult(result);
+                report.Succeeded.AddRange(result.Succeeded);
+                report.Failed.AddRange(result.Failed);
                 await RefreshAllOrdersTabAsync(ct);
                 report.SummaryText = string.Format(
                     CultureInfo.InvariantCulture,
@@ -2688,129 +2647,57 @@ namespace PrintWork.Core.ViewModels
 
         public async Task ReconcilePendingDuplicateBatchesAsync(CancellationToken ct = default)
         {
-            if (_apiClient.SessionDeploymentId is not Guid deploymentId || string.IsNullOrWhiteSpace(_currentActor.Username))
+            if (_apiClient.SessionDeploymentId is null || string.IsNullOrWhiteSpace(_currentActor.Username))
             {
                 return;
             }
-            List<DuplicatePendingBatch> loaded = _configStore.LoadPendingDuplicateBatches(deploymentId, _currentActor.Username);
-            _pendingDuplicateBatches = loaded;
+            _pendingDuplicateBatches = _duplicateBatches.Load(_currentActor.Username);
             NotifyPendingDuplicateChanged();
-
-            List<DuplicatePendingBatch> pendingOnly = loaded
-                .Where(b => string.Equals(b.Status, DuplicatePendingBatch.StatusPending, StringComparison.Ordinal))
-                .ToList();
-            if (pendingOnly.Count == 0)
+            if (!_pendingDuplicateBatches.Any(b => string.Equals(b.Status, DuplicatePendingBatch.StatusPending, StringComparison.Ordinal)))
             {
                 return;
             }
 
             StatusMessage = _loc.Get(LocalizationKeys.MsgDuplicatePendingChecking);
-            bool anyResolved = false;
-            foreach (DuplicatePendingBatch batch in pendingOnly)
+            OfficeDuplicateBatchResult result = await _duplicateBatches.ReplayPendingAsync(_currentActor.Username, ct);
+            ApplyDuplicateResult(result);
+            if (result.AnyResolved)
             {
-                if (ct.IsCancellationRequested)
-                {
-                    break;
-                }
-                BatchOrderResponse? resp = await SendPendingDuplicateBatchAsync(deploymentId, batch, ct);
-                if (resp is not null)
-                {
-                    anyResolved = true;
-                    foreach (BatchOrderSucceeded ok in resp.Succeeded)
-                    {
-                        if (ok.SourceId.HasValue)
-                        {
-                            _stagedSelections.Remove(ok.SourceId.Value);
-                        }
-                    }
-                }
-            }
-            if (anyResolved)
-            {
-                SyncRowStagedFlags();
-                NotifyStagingChanged();
                 await RefreshAllOrdersTabAsync(ct);
             }
         }
 
         public void AcknowledgeUncertainDuplicateBatch(string batchOpId)
         {
-            if (_apiClient.SessionDeploymentId is not Guid deploymentId || string.IsNullOrWhiteSpace(_currentActor.Username))
+            if (string.IsNullOrWhiteSpace(_currentActor.Username))
             {
                 return;
             }
-            List<DuplicatePendingBatch> current = _configStore.LoadPendingDuplicateBatches(deploymentId, _currentActor.Username);
-            if (current.RemoveAll(b => string.Equals(b.BatchOpId, batchOpId, StringComparison.Ordinal)) > 0)
-            {
-                _configStore.SavePendingDuplicateBatches(deploymentId, _currentActor.Username, current);
-                _pendingDuplicateBatches = current;
-                NotifyPendingDuplicateChanged();
-            }
+            _pendingDuplicateBatches = _duplicateBatches.Acknowledge(_currentActor.Username, batchOpId);
+            NotifyPendingDuplicateChanged();
         }
 
-        private async Task<BatchOrderResponse?> SendPendingDuplicateBatchAsync(
-            Guid deploymentId,
-            DuplicatePendingBatch batch,
-            CancellationToken ct)
+        private void ApplyDuplicateResult(OfficeDuplicateBatchResult result)
         {
-            byte[] rawUtf8 = Convert.FromBase64String(batch.PayloadUtf8Base64);
-            try
+            _pendingDuplicateBatches = result.Batches;
+            NotifyPendingDuplicateChanged();
+            foreach (BatchOrderSucceeded ok in result.Succeeded)
             {
-                BatchOrderResponse resp = await _apiClient.BatchDuplicateOrdersRawAsync(rawUtf8, ct);
-                RemovePendingDuplicateBatch(deploymentId, batch.BatchOpId);
-                return resp;
-            }
-            catch (ApiException apiEx) when (
-                apiEx.StatusCode == System.Net.HttpStatusCode.BadRequest ||
-                (int)apiEx.StatusCode == 422)
-            {
-                RemovePendingDuplicateBatch(deploymentId, batch.BatchOpId);
-                StatusMessage = ViewModelHelpers.TranslateException(apiEx, _loc);
-                return null;
-            }
-            catch (ApiException apiEx) when (
-                apiEx.StatusCode == System.Net.HttpStatusCode.Conflict &&
-                (string.Equals(apiEx.ErrorCode, "batch_payload_mismatch", StringComparison.Ordinal) ||
-                 string.Equals(apiEx.ErrorCode, "deployment_mismatch", StringComparison.Ordinal)))
-            {
-                List<DuplicatePendingBatch> current = _configStore.LoadPendingDuplicateBatches(deploymentId, _currentActor.Username);
-                DuplicatePendingBatch? target = current.FirstOrDefault(b => string.Equals(b.BatchOpId, batch.BatchOpId, StringComparison.Ordinal));
-                if (target is not null)
+                if (ok.SourceId.HasValue)
                 {
-                    target.Status = DuplicatePendingBatch.StatusUncertain;
-                    target.LastError = ViewModelHelpers.TranslateException(apiEx, _loc);
-                    _configStore.SavePendingDuplicateBatches(deploymentId, _currentActor.Username, current);
-                    _pendingDuplicateBatches = current;
-                    NotifyPendingDuplicateChanged();
+                    _stagedSelections.Remove(ok.SourceId.Value);
                 }
+            }
+            if (result.AnyUncertain)
+            {
                 StatusMessage = _loc.Get(LocalizationKeys.MsgDuplicatePendingUncertain);
-                return null;
             }
-            catch (Exception ex) when (ApiClient.IsTransientNetworkOrGatewayError(ex))
+            else if (result.LastError is Exception error)
             {
-                List<DuplicatePendingBatch> current = _configStore.LoadPendingDuplicateBatches(deploymentId, _currentActor.Username);
-                DuplicatePendingBatch? target = current.FirstOrDefault(b => string.Equals(b.BatchOpId, batch.BatchOpId, StringComparison.Ordinal));
-                if (target is not null)
-                {
-                    target.RetryCount++;
-                    target.LastError = ViewModelHelpers.TranslateException(ex, _loc);
-                    _configStore.SavePendingDuplicateBatches(deploymentId, _currentActor.Username, current);
-                    _pendingDuplicateBatches = current;
-                    NotifyPendingDuplicateChanged();
-                }
-                return null;
+                StatusMessage = ViewModelHelpers.TranslateException(error, _loc);
             }
-        }
-
-        private void RemovePendingDuplicateBatch(Guid deploymentId, string batchOpId)
-        {
-            List<DuplicatePendingBatch> current = _configStore.LoadPendingDuplicateBatches(deploymentId, _currentActor.Username);
-            if (current.RemoveAll(b => string.Equals(b.BatchOpId, batchOpId, StringComparison.Ordinal)) > 0)
-            {
-                _configStore.SavePendingDuplicateBatches(deploymentId, _currentActor.Username, current);
-                _pendingDuplicateBatches = current;
-                NotifyPendingDuplicateChanged();
-            }
+            SyncRowStagedFlags();
+            NotifyStagingChanged();
         }
 
         private Task<BatchActionReport> ExecuteRevisionBatchAsync(
@@ -2900,49 +2787,6 @@ namespace PrintWork.Core.ViewModels
             finally
             {
                 IsSubmittingBatch = false;
-            }
-        }
-
-        private async Task CatchUpAlertsAsync(long afterEventId, long throughEventId, CancellationToken ct)
-        {
-            try
-            {
-                long cursor = afterEventId;
-                while (cursor < throughEventId && !ct.IsCancellationRequested)
-                {
-                    OrderListResponse page = await _apiClient.ListOrdersAsync(new OrderListQuery
-                    {
-                        Limit = 1,
-                        AlertAfterEventId = cursor,
-                        AlertThroughEventId = throughEventId,
-                    }, ct);
-                    if (page.AlertEvents is not null)
-                    {
-                        foreach (OrderAlertEventRecord ev in page.AlertEvents)
-                        {
-                            string key = $"{ev.EventId}:{ev.AlertKind}";
-                            if (_seenAlertKeys.Add(key) &&
-                                string.Equals(ev.AlertKind, "offline_conflict", StringComparison.Ordinal))
-                            {
-                                _conflictAlertOrderIds.Add(ev.OrderId);
-                                UrgentAlertArrived?.Invoke(this, _loc.Get(LocalizationKeys.AlertKindKey("offline_conflict")));
-                            }
-                        }
-                    }
-                    if (page.AlertHasMore == true && page.AlertCursor is long next && next > cursor && next < throughEventId)
-                    {
-                        cursor = next;
-                    }
-                    else
-                    {
-                        _alertHighWaterEventId = throughEventId;
-                        break;
-                    }
-                }
-            }
-            catch
-            {
-                // Preserve previous _alertHighWaterEventId if catch-up is interrupted.
             }
         }
 

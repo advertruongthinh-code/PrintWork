@@ -6,6 +6,7 @@ using System.IO.Compression;
 using System.Linq;
 using System.Text;
 using System.Xml;
+using PrintWork.Core.Contracts;
 using PrintWork.Core.Filtering;
 
 namespace PrintWork.Core.Services
@@ -88,6 +89,117 @@ namespace PrintWork.Core.Services
             }
             return filteredRows;
         }
+
+        // Web table export: rows come from the published snapshot in the order the table shows them (selection or filtered set),
+        // cells use the same WebOrderProjector values as the table, and the area total sums integer mm2 before rounding.
+        public static FilteredExportDocument BuildOrderSnapshotDocument(
+            OrderSnapshot snapshot,
+            IReadOnlyList<long> orderedIds,
+            IReadOnlyList<string> columnKeys,
+            WebOrderProjector projector,
+            ILocalizationProvider loc,
+            string exportedBy,
+            DateTimeOffset now)
+        {
+            if (snapshot.LoadId is null)
+            {
+                throw new OrderSnapshotException("stale_view");
+            }
+            if (columnKeys.Count == 0 ||
+                columnKeys.Distinct(StringComparer.Ordinal).Count() != columnKeys.Count ||
+                columnKeys.Any(k => !WebOrderProjector.ColumnKeys.Contains(k) || (k == "zone" && !projector.IncludeZone)))
+            {
+                throw new OrderSnapshotException("invalid_export_request");
+            }
+            var byId = snapshot.Items.ToDictionary(o => o.Id);
+            if (orderedIds.Distinct().Count() != orderedIds.Count || orderedIds.Any(id => !byId.ContainsKey(id)))
+            {
+                throw new OrderSnapshotException("invalid_export_request");
+            }
+
+            long totalMm2 = 0;
+            var rows = new List<IReadOnlyList<FilteredExportCell>>(orderedIds.Count);
+            foreach (long id in orderedIds)
+            {
+                OrderListItemResponse src = byId[id];
+                totalMm2 += src.AreaMm2 ?? 0;
+                WebOrderRow row = projector.Project(src);
+                rows.Add(columnKeys.Select(k => OrderCell(row, k, loc)).ToArray());
+            }
+            return new FilteredExportDocument
+            {
+                Columns = columnKeys.Select(k => k is "area" or "qty"
+                    ? new FilteredExportColumn(loc.Get(OrderColumnHeaderKey(k)), isNumeric: true)
+                    : new FilteredExportColumn(loc.Get(OrderColumnHeaderKey(k)))).ToArray(),
+                Rows = rows,
+                MetadataRows = new[]
+                {
+                    new KeyValuePair<string, string>(loc.Get(LocalizationKeys.ExportMetaExportedBy), exportedBy),
+                    new KeyValuePair<string, string>(loc.Get(LocalizationKeys.ExportMetaExportedAt),
+                        now.ToOffset(FilterValueHelper.VietnamOffset).ToString("dd/MM/yyyy hh:mm tt", CultureInfo.InvariantCulture)),
+                    new KeyValuePair<string, string>(loc.Get(LocalizationKeys.ExportMetaSourceTable), loc.Get(LocalizationKeys.TabOrders)),
+                    new KeyValuePair<string, string>(loc.Get(LocalizationKeys.ExportMetaRowScope), $"{orderedIds.Count} / {snapshot.Items.Count}"),
+                    new KeyValuePair<string, string>(loc.Get(LocalizationKeys.ExportMetaTotalAreaM2), WebOrderProjector.FormatAreaM2(totalMm2)),
+                },
+            };
+        }
+
+        private static FilteredExportCell OrderCell(WebOrderRow row, string key, ILocalizationProvider loc) => key switch
+        {
+            "code" => FilteredExportCell.Text(row.Code),
+            "version" => FilteredExportCell.Text(row.Version ?? loc.Get(LocalizationKeys.StatusDraft)),
+            "customer" => FilteredExportCell.Text(row.Customer),
+            "status" => FilteredExportCell.Text(loc.Get(StatusGroupKey(row.Status))),
+            "printer" => FilteredExportCell.Text(row.Printer),
+            "material" => FilteredExportCell.Text(row.Material),
+            "performer" => FilteredExportCell.Text(row.Performer),
+            "area" => FilteredExportCell.Number(row.AreaSort.HasValue ? row.AreaSort.Value / 1_000_000m : null),
+            "due" => FilteredExportCell.Text(row.Due),
+            "seenAt" => FilteredExportCell.Text(row.SeenAt),
+            "zone" => FilteredExportCell.Text(loc.Get(LocalizationKeys.NetworkZoneKey(row.Zone))),
+            "received" => FilteredExportCell.Text(row.Received),
+            "doneAt" => FilteredExportCell.Text(row.DoneAt),
+            "dims" => FilteredExportCell.Text(row.Dims),
+            "qty" => FilteredExportCell.Number(row.Qty, isInteger: true),
+            "finishes" => FilteredExportCell.Text(string.Join(", ", row.Finishes)),
+            "assignee" => FilteredExportCell.Text(row.Assignee),
+            "ds923" => FilteredExportCell.Text(loc.Get(LocalizationKeys.NasStateKey(row.Ds923))),
+            "ds918" => FilteredExportCell.Text(loc.Get(LocalizationKeys.NasStateKey(row.Ds918))),
+            _ => FilteredExportCell.Text(row.Note),
+        };
+
+        private static string StatusGroupKey(string group) => group switch
+        {
+            "draft" => LocalizationKeys.StatusDraft,
+            "sync" => LocalizationKeys.KanbanSync,
+            "ready" => LocalizationKeys.KanbanReady,
+            "done" => LocalizationKeys.KanbanDone,
+            _ => LocalizationKeys.KanbanCancelled,
+        };
+
+        private static string OrderColumnHeaderKey(string key) => key switch
+        {
+            "code" => LocalizationKeys.ColCode,
+            "version" => LocalizationKeys.ColFileVersion,
+            "customer" => LocalizationKeys.ColCustomer,
+            "status" => LocalizationKeys.ColStatus,
+            "printer" => LocalizationKeys.ColPrinter,
+            "material" => LocalizationKeys.ColMaterial,
+            "performer" => LocalizationKeys.ColPerformer,
+            "area" => LocalizationKeys.ColAreaM2,
+            "due" => LocalizationKeys.ColExpectedDelivery,
+            "seenAt" => LocalizationKeys.ColSeenAt,
+            "zone" => LocalizationKeys.ColLastNetworkZone,
+            "received" => LocalizationKeys.ColReceivedDate,
+            "doneAt" => LocalizationKeys.ColDoneAt,
+            "dims" => LocalizationKeys.ColDimensions,
+            "qty" => LocalizationKeys.ColQuantity,
+            "finishes" => LocalizationKeys.ColPostProcesses,
+            "assignee" => LocalizationKeys.ColAssignee,
+            "ds923" => LocalizationKeys.ColDs923,
+            "ds918" => LocalizationKeys.ColDs918,
+            _ => LocalizationKeys.ExcelColNotes,
+        };
 
         public static void Export(FilteredExportDocument document, string outputPath)
         {

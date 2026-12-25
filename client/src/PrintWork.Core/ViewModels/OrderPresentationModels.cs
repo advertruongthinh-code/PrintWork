@@ -299,7 +299,7 @@ namespace PrintWork.Core.ViewModels
             };
         }
 
-        private static string FormatDimensions(OrderRecord r)
+        internal static string FormatDimensions(OrderRecord r)
         {
             if (!r.WidthMm.HasValue || !r.HeightMm.HasValue)
             {

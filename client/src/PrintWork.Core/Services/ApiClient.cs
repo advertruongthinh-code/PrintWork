@@ -832,8 +832,9 @@ namespace PrintWork.Core.Services
                 $"{CatalogItemPath(kind, id)}?expected_token={Uri.EscapeDataString(expectedToken)}&expected_action={Uri.EscapeDataString(expectedAction)}",
                 null, includeAuth: true, ct);
 
-        public Task RestoreCatalogItemAsync(string kind, long id, CancellationToken ct = default)
-            => SendAsync<JsonElement>(PatchMethod, CatalogItemPath(kind, id), new UpdateCatalogPayload { Active = true }, includeAuth: true, ct);
+        public Task RestoreCatalogItemAsync(string kind, long id, string expectedToken, CancellationToken ct = default)
+            => SendAsync<JsonElement>(PatchMethod, CatalogItemPath(kind, id),
+                new UpdateCatalogPayload { ExpectedToken = expectedToken, Active = true }, includeAuth: true, ct);
 
         private static string CatalogItemPath(string kind, long id)
             => kind is "printers" or "materials" or "post-processes"

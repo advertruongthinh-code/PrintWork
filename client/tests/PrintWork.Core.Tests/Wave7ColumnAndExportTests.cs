@@ -392,6 +392,88 @@ namespace PrintWork.Core.Tests
             Assert.True(s1.IsStaged && s2.IsStaged);
         }
 
+        private static OrderListItemResponse WebSource(long id, long? areaMm2, string status = "pending", long? publishedAt = 1, string ds918 = "ready")
+            => new()
+            {
+                Id = id,
+                Code = $"PW-{id}",
+                Status = status,
+                PublishedAt = publishedAt,
+                FileVersion = publishedAt is null ? 0 : 2,
+                AreaMm2 = areaMm2,
+                Quantity = 3,
+                WidthMm = 1000,
+                HeightMm = 2000,
+                ReceivedDate = "2026-12-14",
+                ExpectedDeliveryAt = 1797390000,
+                SeenAt = 1797213600000,
+                LastNetworkZone = "office_lan",
+                AssigneeUsername = "ha.lt",
+                AssigneeDisplayName = "Ha",
+                PostProcessIds = new List<long> { 7, 8 },
+                NasStatus = new DualNasStatus { Ds923 = "ready", Ds918 = ds918 },
+            };
+
+        [Fact]
+        public void WebOrderProjectorMatchesWpfRowTextAndHidesZoneOutsideManager()
+        {
+            var loc = new TestLocalizationProvider();
+            OrderListItemResponse src = WebSource(1, 4_800_000);
+            var names = new Dictionary<long, string> { [7] = "Lam" };
+            var wpf = new OrderRowItem(src, loc, isAlertHighlighted: false, postProcessNames: names);
+
+            WebOrderRow row = new WebOrderProjector(includeZone: false, names).Project(src);
+            Assert.Equal(wpf.AreaM2Text, row.Area);
+            Assert.Equal(4_800_000, row.AreaSort);
+            Assert.Equal(wpf.ReceivedDateText, row.Received);
+            Assert.Equal("2026-12-14", row.ReceivedSort);
+            Assert.Equal(wpf.ExpectedDeliveryText, row.Due);
+            Assert.Equal(wpf.SeenAtText, row.SeenAt);
+            Assert.Equal(wpf.DimensionsText, row.Dims);
+            Assert.Equal(wpf.AllPostProcessChips, row.Finishes);
+            Assert.Equal("V2", row.Version);
+            Assert.Equal("ready", row.Status);
+            Assert.Null(row.Zone);
+            Assert.DoesNotContain("\"zone\"", System.Text.Json.JsonSerializer.Serialize(row));
+            Assert.Equal("office_lan", new WebOrderProjector(includeZone: true).Project(src).Zone);
+
+            Assert.Equal("draft", WebOrderProjector.StatusGroup(WebSource(2, 1, publishedAt: null), "ready"));
+            Assert.Equal("sync", WebOrderProjector.StatusGroup(WebSource(3, 1), "syncing"));
+            Assert.Equal("done", WebOrderProjector.StatusGroup(WebSource(4, 1, status: "done"), "syncing"));
+            Assert.Equal("cancelled", WebOrderProjector.StatusGroup(WebSource(5, 1, status: "cancelled"), "ready"));
+        }
+
+        [Fact]
+        public void SnapshotExportKeepsTableOrderSumsIntegerAreaAndRejectsStaleOrForeignRows()
+        {
+            var loc = new TestLocalizationProvider();
+            var snapshot = new OrderSnapshot(OrderSnapshotScope.All, 7,
+                new List<OrderListItemResponse> { WebSource(1, 1_000_001), WebSource(2, 1_000_001), WebSource(3, null) },
+                truncated: false, unsynced: false);
+            var projector = new WebOrderProjector(includeZone: false);
+            var columns = new[] { "code", "area", "status" };
+
+            FilteredExportDocument doc = ClientXlsxExporter.BuildOrderSnapshotDocument(
+                snapshot, new long[] { 3, 1, 2 }, columns, projector, loc, "Ha", DateTimeOffset.FromUnixTimeSeconds(0));
+            Assert.Equal(new[] { "PW-3", "PW-1", "PW-2" }, doc.Rows.Select(r => r[0].TextValue).ToArray());
+            Assert.Equal(1.000001m, doc.Rows[1][1].NumericValue);
+            Assert.Null(doc.Rows[0][1].NumericValue);
+            Assert.Equal("loc:" + LocalizationKeys.KanbanReady, doc.Rows[0][2].TextValue);
+            Assert.Contains(doc.MetadataRows, kv => kv.Key == "loc:" + LocalizationKeys.ExportMetaTotalAreaM2 && kv.Value == "2.00");
+            Assert.Contains(doc.MetadataRows, kv => kv.Key == "loc:" + LocalizationKeys.ExportMetaRowScope && kv.Value == "3 / 3");
+
+            Assert.Equal("invalid_export_request", Assert.Throws<OrderSnapshotException>(() => ClientXlsxExporter.BuildOrderSnapshotDocument(
+                snapshot, new long[] { 1, 99 }, columns, projector, loc, "Ha", DateTimeOffset.FromUnixTimeSeconds(0))).ErrorCode);
+            Assert.Equal("invalid_export_request", Assert.Throws<OrderSnapshotException>(() => ClientXlsxExporter.BuildOrderSnapshotDocument(
+                snapshot, new long[] { 1, 1 }, columns, projector, loc, "Ha", DateTimeOffset.FromUnixTimeSeconds(0))).ErrorCode);
+            Assert.Equal("invalid_export_request", Assert.Throws<OrderSnapshotException>(() => ClientXlsxExporter.BuildOrderSnapshotDocument(
+                snapshot, new long[] { 1 }, new[] { "code", "zone" }, projector, loc, "Ha", DateTimeOffset.FromUnixTimeSeconds(0))).ErrorCode);
+
+            var truncated = new OrderSnapshot(OrderSnapshotScope.All, 8, snapshot.Items, truncated: true, unsynced: false);
+            Assert.Equal("stale_view", Assert.Throws<OrderSnapshotException>(() => ClientXlsxExporter.BuildOrderSnapshotDocument(
+                truncated, new long[] { 1 }, columns, projector, loc, "Ha", DateTimeOffset.FromUnixTimeSeconds(0))).ErrorCode);
+        }
+
         private static OrderRowItem BuildRow(TestLocalizationProvider loc, long id, string code, long? expectedDeliveryAt)
         {
             return new OrderRowItem(
