@@ -798,4 +798,97 @@
   <data name="Calendar_EmptyDay" xml:space="preserve"><value>Không có đơn giao dự kiến trong ngày này.</value></data>
   <data name="Calendar_PrevPeriod" xml:space="preserve"><value>Kỳ trước</value></data>
   <data name="Calendar_NextPeriod" xml:space="preserve"><value>Kỳ sau</value></data>
+  <data name="Login_BrandSub" xml:space="preserve"><value>Quản lý lệnh in</value></data>
+  <data name="Login_Account" xml:space="preserve"><value>Tài khoản</value></data>
+  <data name="Login_ShowPassword" xml:space="preserve"><value>Hiện mật khẩu</value></data>
+  <data name="Login_HidePassword" xml:space="preserve"><value>Ẩn mật khẩu</value></data>
+  <data name="Login_Remember" xml:space="preserve"><value>Ghi nhớ đăng nhập</value></data>
+  <data name="Login_Servers" xml:space="preserve"><value>Máy chủ</value></data>
+  <data name="Login_ServerList" xml:space="preserve"><value>Danh sách máy chủ</value></data>
+  <data name="Login_ProbeAgain" xml:space="preserve"><value>Dò lại máy chủ</value></data>
+  <data name="Login_ServerSettings" xml:space="preserve"><value>Cài đặt máy chủ</value></data>
+  <data name="Login_CloseServerSettings" xml:space="preserve"><value>Đóng cài đặt máy chủ</value></data>
+  <data name="Login_NeedCredentials" xml:space="preserve"><value>Cần nhập đủ tài khoản và mật khẩu.</value></data>
+  <data name="Login_RouteUnreachable" xml:space="preserve"><value>Không phản hồi trên tuyến đã chọn.</value></data>
+  <data name="Login_CertPendingHint" xml:space="preserve"><value>Chứng chỉ mới: bấm Đăng nhập để xác nhận.</value></data>
+  <data name="Login_DeploymentPendingHint" xml:space="preserve"><value>Máy chủ mới: bấm Đăng nhập để xác nhận.</value></data>
+  <data name="Login_CertMismatchHint" xml:space="preserve"><value>Chứng chỉ máy chủ đã thay đổi: bấm Đăng nhập để xem.</value></data>
+  <data name="Login_DeploymentMismatch" xml:space="preserve"><value>Máy chủ trả về mã triển khai khác bản đã tin cậy.</value></data>
+  <data name="Login_StaleOffer" xml:space="preserve"><value>Xác nhận đã hết hạn. Bấm Đăng nhập để thử lại.</value></data>
+  <data name="Login_Success" xml:space="preserve"><value>Đăng nhập thành công.</value></data>
+  <data name="Login_SuccessFormat" xml:space="preserve"><value>Đăng nhập thành công ({0} ms).</value></data>
+  <data name="Login_LocalHostUnreachable" xml:space="preserve"><value>Mất kết nối với PrintWork trên máy này.</value></data>
+  <data name="Route_Probing" xml:space="preserve"><value>Đang dò kết nối</value></data>
+  <data name="Route_Ready" xml:space="preserve"><value>Sẵn sàng</value></data>
+  <data name="Route_CertPending" xml:space="preserve"><value>Chờ xác nhận chứng chỉ</value></data>
+  <data name="Route_DeploymentPending" xml:space="preserve"><value>Chờ xác nhận máy chủ</value></data>
+  <data name="Route_CertMismatch" xml:space="preserve"><value>Chứng chỉ đã thay đổi</value></data>
+  <data name="Route_DeploymentMismatch" xml:space="preserve"><value>Sai mã triển khai</value></data>
+  <data name="Route_Offline" xml:space="preserve"><value>Ngoại tuyến</value></data>
+  <data name="Settings_ServerName" xml:space="preserve"><value>Tên máy chủ</value></data>
+  <data name="Settings_ServerAddress" xml:space="preserve"><value>Địa chỉ máy chủ</value></data>
+  <data name="Settings_EditServer" xml:space="preserve"><value>Sửa máy chủ</value></data>
+  <data name="Settings_DeleteServer" xml:space="preserve"><value>Xóa máy chủ</value></data>
+  <data name="Settings_Locked" xml:space="preserve"><value>Máy chủ do quản trị viên cấu hình</value></data>
+  <data name="Settings_SaveSettings" xml:space="preserve"><value>Lưu cài đặt</value></data>
+  <data name="Settings_UrlRequired" xml:space="preserve"><value>Cần nhập địa chỉ máy chủ.</value></data>
+  <data name="Settings_UrlNoSpaces" xml:space="preserve"><value>Địa chỉ không được chứa khoảng trắng.</value></data>
+  <data name="Settings_UrlHttpsOnly" xml:space="preserve"><value>Chỉ hỗ trợ https://</value></data>
+  <data name="Settings_UrlInvalid" xml:space="preserve"><value>Địa chỉ máy chủ không hợp lệ.</value></data>
+  <data name="Settings_UrlBadPort" xml:space="preserve"><value>Cổng kết nối không hợp lệ.</value></data>
+  <data name="Settings_UrlDuplicate" xml:space="preserve"><value>Địa chỉ này đã tồn tại.</value></data>
+  <data name="Settings_DerivedNasNameFormat" xml:space="preserve"><value>NAS {0}</value></data>
+  <data name="Settings_StaleRoutes" xml:space="preserve"><value>Danh sách máy chủ vừa đổi ở cửa sổ khác. Đã nạp lại.</value></data>
+  <data name="Theme_Group" xml:space="preserve"><value>Chế độ giao diện</value></data>
+  <data name="Theme_System" xml:space="preserve"><value>Theo hệ thống</value></data>
+  <data name="Theme_LightAria" xml:space="preserve"><value>Giao diện sáng</value></data>
+  <data name="Theme_DarkAria" xml:space="preserve"><value>Giao diện tối</value></data>
+  <data name="Cert_Title" xml:space="preserve"><value>Xác nhận chứng chỉ máy chủ</value></data>
+  <data name="Cert_IntroFormat" xml:space="preserve"><value>Lần đầu kết nối tới {0}. Đối chiếu dấu SHA-256 với quản trị viên trước khi tin cậy.</value></data>
+  <data name="Cert_Server" xml:space="preserve"><value>Máy chủ</value></data>
+  <data name="Cert_Subject" xml:space="preserve"><value>Chủ thể</value></data>
+  <data name="Cert_Issuer" xml:space="preserve"><value>Bên cấp</value></data>
+  <data name="Cert_Validity" xml:space="preserve"><value>Hiệu lực</value></data>
+  <data name="Cert_Fingerprint" xml:space="preserve"><value>SHA-256</value></data>
+  <data name="Cert_Trust" xml:space="preserve"><value>Tin cậy và tiếp tục</value></data>
+  <data name="Cert_CancelEsc" xml:space="preserve"><value>Hủy (Esc)</value></data>
+  <data name="Cert_ExpiresFormat" xml:space="preserve"><value>Hết hạn sau {0} giây</value></data>
+  <data name="Cert_MismatchTitle" xml:space="preserve"><value>Chứng chỉ máy chủ đã thay đổi</value></data>
+  <data name="Cert_MismatchIntro" xml:space="preserve"><value>Dấu chứng chỉ không khớp bản đã ghi nhận. Chưa thể đăng nhập; báo quản trị viên kiểm tra.</value></data>
+  <data name="Cert_PinnedFingerprint" xml:space="preserve"><value>Dấu đã ghi nhận</value></data>
+  <data name="Cert_ObservedFingerprint" xml:space="preserve"><value>Dấu hiện tại</value></data>
+  <data name="Deploy_Title" xml:space="preserve"><value>Xác nhận máy chủ PrintWork</value></data>
+  <data name="Deploy_IntroFormat" xml:space="preserve"><value>Máy chủ {0} chưa được ghi nhận trên máy này. Đối chiếu mã triển khai với quản trị viên.</value></data>
+  <data name="Deploy_Id" xml:space="preserve"><value>Mã triển khai</value></data>
+  <data name="Deploy_Confirm" xml:space="preserve"><value>Xác nhận và tiếp tục</value></data>
+  <data name="Update_AvailablePill" xml:space="preserve"><value>Có bản mới</value></data>
+  <data name="Update_AvailableTitle" xml:space="preserve"><value>Đã có phiên bản mới</value></data>
+  <data name="Update_Later" xml:space="preserve"><value>Để sau</value></data>
+  <data name="Update_Checking" xml:space="preserve"><value>Đang kiểm tra phiên bản...</value></data>
+  <data name="Update_Ready" xml:space="preserve"><value>Sẵn sàng tải bản cập nhật.</value></data>
+  <data name="Update_Preparing" xml:space="preserve"><value>Đang tải và kiểm tra gói cập nhật</value></data>
+  <data name="Update_ReadyToHandoff" xml:space="preserve"><value>Gói đã kiểm tra xong, chuẩn bị khởi động lại.</value></data>
+  <data name="Update_HandingOff" xml:space="preserve"><value>Đang đóng PrintWork để thay bản mới.</value></data>
+  <data name="Update_Failed" xml:space="preserve"><value>Cập nhật chưa thành công.</value></data>
+  <data name="Update_Retry" xml:space="preserve"><value>Thử lại</value></data>
+  <data name="Update_Exit" xml:space="preserve"><value>Thoát</value></data>
+  <data name="Err_offline_outbox_locked" xml:space="preserve"><value>Không đọc được hàng đợi lệnh chờ trên máy này. Đã khóa thêm lệnh mới cho tài khoản này; hãy báo quản trị kiểm tra.</value></data>
+  <data name="Host_WebView2Missing" xml:space="preserve"><value>Máy này chưa có Microsoft Edge WebView2 Runtime nên PrintWork mở giao diện cũ. Hãy báo quản trị cài WebView2.</value></data>
+  <data name="Host_ChromiumMissing" xml:space="preserve"><value>Không tìm thấy Chrome hoặc Edge để mở giao diện mới nên PrintWork mở giao diện cũ.</value></data>
+  <data name="Host_ChromiumTooOld" xml:space="preserve"><value>Chrome hoặc Edge trên máy này cũ hơn bản 109 nên PrintWork mở giao diện cũ. Hãy cập nhật trình duyệt.</value></data>
+  <data name="Err_stale_window" xml:space="preserve"><value>Cửa sổ này đã cũ. Hãy đóng rồi mở lại PrintWork.</value></data>
+  <data name="Err_stale_offer" xml:space="preserve"><value>Xác nhận đã hết hạn. Hãy thử lại từ đầu.</value></data>
+  <data name="Err_stale_routes" xml:space="preserve"><value>Danh sách máy chủ vừa thay đổi ở nơi khác. Hãy xem lại rồi lưu lần nữa.</value></data>
+  <data name="Err_stale_view" xml:space="preserve"><value>Dữ liệu đang xem đã thay đổi. Hãy tải lại rồi thử lại.</value></data>
+  <data name="Err_local_session_invalid" xml:space="preserve"><value>Phiên làm việc trên máy này đã hết hiệu lực. Hãy mở lại PrintWork.</value></data>
+  <data name="Err_local_origin_rejected" xml:space="preserve"><value>Yêu cầu bị từ chối vì không đến từ cửa sổ PrintWork.</value></data>
+  <data name="Err_server_unreachable" xml:space="preserve"><value>Không kết nối được máy chủ. Hãy kiểm tra mạng rồi thử lại.</value></data>
+  <data name="Err_server_unavailable" xml:space="preserve"><value>Máy chủ đang tạm ngừng phục vụ. Hãy thử lại sau ít phút.</value></data>
+  <data name="Err_not_found" xml:space="preserve"><value>Không tìm thấy mục được yêu cầu.</value></data>
+  <data name="Err_not_implemented" xml:space="preserve"><value>Chức năng này chưa có trong phiên bản hiện tại.</value></data>
+  <data name="Err_method_not_allowed" xml:space="preserve"><value>Thao tác này không được hỗ trợ.</value></data>
+  <data name="Update_HandoffFailed" xml:space="preserve"><value>Chưa chuyển được sang bản mới. PrintWork vẫn chạy bản hiện tại; hãy thử lại.</value></data>
+  <data name="Settings_NetworkFolders" xml:space="preserve"><value>Thư mục mạng</value></data>
+  <data name="Settings_OfficeSanXuatUnc" xml:space="preserve"><value>Đường dẫn SMB SanXuat (Văn phòng)</value></data>
+  <data name="Settings_UncInvalid" xml:space="preserve"><value>Đường dẫn SMB phải có dạng \\máy\thư mục.</value></data>
 </root>
