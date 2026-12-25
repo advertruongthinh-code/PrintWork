@@ -140,6 +140,11 @@ const documentId = () => String(documentNo).padStart(32, "0");
 async function officeApi(req, res, path, url) {
   const role = office.actor ? office.actor.role : "coordinator";
   if (path === "/local/api/auth/me") return send(res, 200, { status: "authenticated", user: { username: office.actor.username, display_name: office.actor.display_name, role }, deployment_id: "0b1e7f7a-6a3d-4c55-9a51-2f8f0c3d9e11" });
+  if (path === "/local/api/auth/logout") {
+    office.writes.push({ method: req.method, path });
+    office.signedOut = true;
+    return send(res, 204, "");
+  }
   if (path === "/local/api/qa/fixture") return send(res, 200, { sha256: createHash("sha256").update(fixtureBytes).digest("hex"), dataset: office.dataset, today: office.today });
   // faults.load: {status, error_code, times, delay_ms} for the two list routes; faults.unsynced marks their answers.
   if (path === "/local/api/order-statistics" || (path === "/local/api/orders" && req.method === "GET")) {

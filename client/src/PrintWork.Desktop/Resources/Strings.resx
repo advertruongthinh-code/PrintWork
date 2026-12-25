@@ -1137,6 +1137,11 @@
   <data name="Office_DropInput" xml:space="preserve"><value>Bỏ nội dung</value></data>
   <data name="Office_ReopenEdit" xml:space="preserve"><value>Mở lại để sửa</value></data>
   <data name="Office_UnsavedRow" xml:space="preserve"><value>Lệnh {0} chưa lưu, nội dung đã nhập vẫn còn.</value></data>
+  <data name="Office_AccountTitle" xml:space="preserve"><value>Tài khoản đăng nhập</value></data>
+  <data name="Office_LayoutReset" xml:space="preserve"><value>Đặt lại bố cục mặc định</value></data>
+  <data name="Office_LayoutResetDone" xml:space="preserve"><value>Đã đặt lại bố cục mặc định.</value></data>
+  <data name="Office_LayoutTitle" xml:space="preserve"><value>Bố cục giao diện</value></data>
+  <data name="Office_LogoutDirty" xml:space="preserve"><value>Có thay đổi chưa lưu. Bỏ thay đổi và đăng xuất?</value></data>
   <data name="Err_file_missing" xml:space="preserve"><value>Không tìm thấy tệp tại đường dẫn đã lưu.</value></data>
   <data name="Err_smb_unreachable" xml:space="preserve"><value>Chưa mở được thư mục mạng. Kiểm tra kết nối tới NAS rồi thử lại.</value></data>
   <data name="Err_export_write_failed" xml:space="preserve"><value>Chưa lưu được tệp Excel. Đóng tệp nếu đang mở hoặc chọn nơi lưu khác.</value></data>

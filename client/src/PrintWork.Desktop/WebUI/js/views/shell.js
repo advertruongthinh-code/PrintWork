@@ -1,7 +1,9 @@
 // Office shell bootstrap: static text, theme, account, sidebar (open / slim / shut), tabs, docks, shortcuts, lifecycle stream.
-import { API, $, t, call, ico, store, loadDropzone, loadCatalogs, connectEvents, removeRow, watchDay } from "../core/store.js";
+import { API, $, t, el, call, ico, errorText, store, loadDropzone, loadCatalogs, connectEvents, removeRow, watchDay } from "../core/store.js";
 import { initOverlayScrollbars } from "../core/overlay-scrollbars.js";
-import { initTooltips, closePopover, popoverOpen, showToast } from "../core/confirm-modal.js";
+import { initTooltips, closePopover, popoverOpen, popTitle, popSep, showToast, requestConfirm } from "../core/confirm-modal.js";
+import { openMenu, menuItem } from "../core/popover-menu.js";
+import { flushLayout, resetLayout } from "../core/ui-layout.js";
 import { closeCalendar } from "../core/pw-calendar-widget.js";
 import { initOrders } from "./orders-view.js";
 import { initDropzone } from "./dropzone-dock.js";
@@ -306,6 +308,34 @@ async function loadIdentity() {
   return true;
 }
 
+// Account menu of the mockup. The layout saves itself, so there is no save entry; the mockup's role switch is a demo.
+function openAccountMenu(btn, app) {
+  if (btn.classList.contains("is-open")) { closePopover(); return; }
+  const who = el("div", "pop-item active");
+  const name = el("span", "pop-item-stack");
+  name.appendChild(el("span", null, $("roleUserName").textContent));
+  name.appendChild(el("span", "pop-user-sub", $("roleLabel").textContent));
+  who.appendChild(name);
+  who.appendChild(ico("check", 13, 2));
+  const reset = async () => {
+    closePopover();
+    const res = await resetLayout();
+    if (!res.ok) { showToast(errorText(res)); return; }
+    app.views.orders.applyLayout(res.data);
+    showToast(t("Office_LayoutResetDone"));
+  };
+  const logout = async () => {
+    closePopover();
+    if (app.views.inspector.dirty() && !(await requestConfirm({ message: t("Office_LogoutDirty"), danger: true }))) return;
+    await flushLayout();
+    const res = await call("POST", API.logout);
+    if (res.ok) app.endSession(); else showToast(errorText(res));
+  };
+  openMenu(btn, [popTitle(t("Office_AccountTitle")), who, popSep(), popTitle(t("Office_LayoutTitle")),
+    menuItem("rotate-ccw", t("Office_LayoutReset"), { onClick: reset }), popSep(), menuItem("log-out", t("Btn_Logout"), { onClick: logout })],
+  { minWidth: 256, label: t("Office_AccountMenu") });
+}
+
 async function boot() {
   applyStaticText();
   const s = await call("GET", API.settings);
@@ -334,7 +364,9 @@ async function boot() {
     connectEvents({ events: { "local.update_status": status.update }, reconnected: status.readUpdate });
     return;
   }
-  if (!(await loadIdentity())) return;
+  const [signedIn, saved] = await Promise.all([loadIdentity(), call("GET", API.uiLayout)]);
+  if (!signedIn) return;
+  app.savedLayout = saved.data;
 
   const endSession = () => {
     views.inspector.resetSession();
@@ -346,6 +378,7 @@ async function boot() {
   views.orders = initOrders(app);
   views.calendar = initCalendar(app);
   initDocks();
+  $("roleBtn").addEventListener("click", (e) => openAccountMenu(e.currentTarget, app));
   document.querySelectorAll("#mainNav .sb-nav-btn").forEach((b) => b.addEventListener("click", () => switchTab(b.dataset.tab)));
   switchTab("orders");
 

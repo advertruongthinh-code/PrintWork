@@ -928,6 +928,7 @@ export function initInspector(app) {
 
   return {
     showFor,
+    dirty: () => dirtyKeys().length > 0,
     currentIds: () => ids.slice(),
     // Event touched these IDs (null = reconnect); refresh or drop the open detail.
     touched(changed, deleted) {

@@ -3,6 +3,7 @@ import { API, $, t, el, ico, clear, call, errorText, store, badge, isOverdue, lo
 import { createTable } from "../core/table-controller.js";
 import { openPopover, closePopover, popoverOpen, popItem, popTitle, popSep, showToast, requestConfirm } from "../core/confirm-modal.js";
 import { setNotice, partialNotice } from "../core/notice-bar.js";
+import { saveLayout as saveLayoutPart } from "../core/ui-layout.js";
 import { openCalendar } from "../core/pw-calendar-widget.js";
 import { ORDER_FILTER_FIELDS, compile, serialize } from "../gh-filter-engine.js";
 import { createBatchBar } from "./orders-batch.js";
@@ -121,8 +122,7 @@ export function initOrders(app) {
       setTokens(tokens); // free text searches the visible columns only
     },
     resetColumns: () => {
-      cols.sort((a, b) => COLS.findIndex((x) => x[0] === a.key) - COLS.findIndex((x) => x[0] === b.key));
-      cols.forEach((c) => { const d = COLS.find((x) => x[0] === c.key); c.visible = d[3]; c.width = d[2]; c.frozen = Boolean(d[4]); });
+      defaultColumns();
       table.render();
       table.autoFit();
       setTokens(tokens);
@@ -131,33 +131,23 @@ export function initOrders(app) {
   };
 
   // ---------- Layout of the signed-in account (spec section 4): columns of this table, and the display units ----------
-  let layoutTimer = 0;
-  let saveFailed = false;
-  async function putLayout(body) {
-    const res = await call("PUT", API.uiLayout, body);
-    if (!res.ok && !saveFailed) showToast(t("Office_LayoutSaveFailed")); // once: the next drag would only repeat it
-    saveFailed = !res.ok;
-  }
-  function flushLayout() {
-    if (!layoutTimer) return;
-    clearTimeout(layoutTimer);
-    layoutTimer = 0;
-    putLayout({ table_id: "orders", patch: { columns: cols.map((c) => ({ key: c.key, width: c.width, visible: c.visible, frozen: c.frozen })) } });
+  function defaultColumns() {
+    cols.sort((a, b) => COLS.findIndex((x) => x[0] === a.key) - COLS.findIndex((x) => x[0] === b.key));
+    cols.forEach((c) => { const d = COLS.find((x) => x[0] === c.key); c.visible = d[3]; c.width = d[2]; c.frozen = Boolean(d[4]); });
   }
   function saveLayout() {
     fitted = true; // the user's widths win over the default auto-fit
-    clearTimeout(layoutTimer);
-    layoutTimer = setTimeout(flushLayout, 160);
+    saveLayoutPart("orders", () => ({ table_id: "orders", patch: { columns: cols.map((c) => ({ key: c.key, width: c.width, visible: c.visible, frozen: c.frozen })) } }));
   }
-  window.addEventListener("pagehide", flushLayout);
-  async function loadLayout() {
-    const res = await call("GET", API.uiLayout);
-    if (!res.ok) return;
-    if (["mm", "cm", "m"].indexOf(res.data.display_dim_unit) >= 0) units.dim = res.data.display_dim_unit;
-    if (["m2", "cm2"].indexOf(res.data.display_area_unit) >= 0) units.area = res.data.display_area_unit;
+  // data: the reply of ui-layout; columns without a saved entry keep the defaults.
+  function applyLayout(data) {
+    if (["mm", "cm", "m"].indexOf(data.display_dim_unit) >= 0) units.dim = data.display_dim_unit;
+    if (["m2", "cm2"].indexOf(data.display_area_unit) >= 0) units.area = data.display_area_unit;
     syncUnitsLabel();
     store.emit("units");
-    const saved = res.data.tables && res.data.tables.orders && res.data.tables.orders.columns;
+    defaultColumns();
+    fitted = false;
+    const saved = data.tables && data.tables.orders && data.tables.orders.columns;
     if (Array.isArray(saved) && saved.length) {
       // Only columns this role may see exist in cols, so a manager's saved zone column never reaches anyone else.
       const at = new Map(saved.map((c, i) => [c.key, i]));
@@ -169,10 +159,15 @@ export function initOrders(app) {
       fitted = true;
     }
     table.render();
-    compiled = compileFilter(serialize(tokens));
+    setTokens(tokens); // free text searches the visible columns only
+    fitOnce();
   }
   let fitted = false;
-  let layoutReady = null;
+  function fitOnce() {
+    if (fitted || !store.rows.length || wrap.offsetParent === null) return;
+    fitted = true;
+    table.autoFit();
+  }
 
   function cellText(r, key) {
     switch (key) {
@@ -617,7 +612,7 @@ export function initOrders(app) {
     openUnitsPopover(e.currentTarget, () => {
       table.render();
       store.emit("units");
-      putLayout({ patch: { display_dim_unit: units.dim, display_area_unit: units.area } });
+      saveLayoutPart("units", () => ({ patch: { display_dim_unit: units.dim, display_area_unit: units.area } }));
     });
   });
   syncUnitsLabel();
@@ -700,11 +695,6 @@ export function initOrders(app) {
 
   async function reload() {
     delete wrap.dataset.loadedScope;
-    if (!layoutReady) {
-      layoutReady = loadLayout();
-      if (!isOperator()) batch.syncDuplicates();
-    }
-    await layoutReady;
     const want = { scope, custom };
     const loading = loadOrders(scope === "all_server" ? "all" : scope, custom);
     syncExportBadge();
@@ -743,10 +733,7 @@ export function initOrders(app) {
     partialNotice("orders", store, reload);
     applyFilter(true);
     warmFilter();
-    if (!fitted && store.rows.length && wrap.offsetParent !== null) {
-      fitted = true;
-      table.autoFit();
-    }
+    fitOnce();
   });
 
   store.on("today", () => {
@@ -755,10 +742,12 @@ export function initOrders(app) {
   });
   setScope({ scope, custom });
   renderChips();
-  table.render();
+  applyLayout(app.savedLayout);
+  if (!isOperator()) batch.syncDuplicates();
   return {
     render: () => table.render(),
     reload,
+    applyLayout,
     syncDuplicates: batch.syncDuplicates,
     duplicatesReplayed: batch.replayed,
     selectedIds: () => selected.slice(),

@@ -1001,6 +1001,11 @@ namespace PrintWork.Core.Contracts
         public const string OfficeDropInput = "Office_DropInput";
         public const string OfficeReopenEdit = "Office_ReopenEdit";
         public const string OfficeUnsavedRow = "Office_UnsavedRow";
+        public const string OfficeAccountTitle = "Office_AccountTitle";
+        public const string OfficeLayoutReset = "Office_LayoutReset";
+        public const string OfficeLayoutResetDone = "Office_LayoutResetDone";
+        public const string OfficeLayoutTitle = "Office_LayoutTitle";
+        public const string OfficeLogoutDirty = "Office_LogoutDirty";
         public const string SettingsUncInvalid = "Settings_UncInvalid";
 
         public static string NetworkZoneKey(string? zone) => zone switch

@@ -5,6 +5,7 @@ import { icon } from "../../assets/lucide-icons.js";
 
 // Every Office endpoint the Web UI calls; NativeBridgeController implements exactly this block (item 12).
 export const API = {
+  logout: "/local/api/auth/logout", // POST -> 204
   me: "/local/api/auth/me", // GET -> {status, user: {username, display_name, role}, deployment_id}
   settings: "/local/api/settings", // GET / PUT {theme_mode, ...}
   // GET -> {display_dim_unit, display_area_unit, tables: {orders: {columns: [{key, width, visible, frozen}]}}} of the signed-in account;
