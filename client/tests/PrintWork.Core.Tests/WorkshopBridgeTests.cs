@@ -230,6 +230,23 @@ namespace PrintWork.Core.Tests
             Assert.Equal("not_found", await f.ErrorAsync("POST", $"workshop/outbox/{Id(card)}/dismiss", null, 404));
         }
 
+        [Fact]
+        public async Task In_a_network_known_to_be_wrong_a_completion_is_refused_not_queued()
+        {
+            using var f = new BridgeFixture();
+            f.SignIn("op-1");
+            List<JsonElement> cards = Pending(await f.SendAsync("GET", "workshop/board", null, 200));
+            f.Bridge.OnNetworkZoneRejected();
+            f.Http.Clear();
+
+            List<JsonElement> results = Results(await f.SendAsync("POST", "orders/batch/complete",
+                Batch((Id(cards[0]), Revision(cards[0])), (Id(cards[1]), Revision(cards[1]))), 200));
+
+            Assert.All(results, r => Assert.Equal(("rejected", "network_zone_forbidden"), (Text(r, "status"), Text(r, "error_code"))));
+            Assert.Empty(f.Http.Paths("POST "));
+            Assert.Empty(f.Workshop.Outbox!.Snapshot());
+        }
+
         // ---- one owner of the queue file -----------------------------------------------------------------------------
 
         [Fact]
@@ -340,16 +357,7 @@ namespace PrintWork.Core.Tests
             f.SignIn("op-1");
             await QueueOneAsync(f);
             OfflineOutboxService? queue = f.Workshop.Outbox;
-            using var host = new LocalWebHost((_, _) => Task.FromResult(LocalResponse.NoContent()), new Dictionary<string, byte[]>(), string.Empty);
-            using var windows = new HostWindowManager(host, f.Store, devTools: false) { HideOnClose = () => f.Bridge.HasSession };
-            // A form installs its own context; without a message loop the awaits below would never come back.
-            SynchronizationContext? context = SynchronizationContext.Current;
-            using var form = new NativeBridgeControllerTests.QuietForm();
-            SynchronizationContext.SetSynchronizationContext(context);
-            Task run = windows.RunWindow(form, host.RegisterWindow(), () => Task.CompletedTask);
-
-            form.Close(); // what the X button does
-            Assert.False(form.IsDisposed);
+            CloseWithX(f);
             f.Http.Clear();
             Assert.Same(queue, f.Workshop.Outbox);
             Assert.True(queue!.CanSend);
@@ -357,8 +365,28 @@ namespace PrintWork.Core.Tests
             await f.Bridge.HandleServerEventAsync(new ServerEventMessage { Type = "stream_ready" });
             Assert.Single(f.Http.Paths("POST /api/orders/batch/complete"));
             Assert.Empty(queue.Snapshot());
-            windows.Close();
-            await run;
+        }
+
+        /// <summary>
+        /// The X button of a signed-in window. No await in here: the form belongs to this thread, and closing it from another one waits for a
+        /// message loop that a test does not have.
+        /// </summary>
+        private static void CloseWithX(BridgeFixture f)
+        {
+            SynchronizationContext? context = SynchronizationContext.Current;
+            try
+            {
+                using var host = new LocalWebHost((_, _) => Task.FromResult(LocalResponse.NoContent()), new Dictionary<string, byte[]>(), string.Empty);
+                using var windows = new HostWindowManager(host, f.Store, devTools: false) { HideOnClose = () => f.Bridge.HasSession };
+                using var form = new NativeBridgeControllerTests.QuietForm();
+                _ = windows.RunWindow(form, host.RegisterWindow(), () => Task.CompletedTask);
+                form.Close();
+                Assert.False(form.IsDisposed);
+            }
+            finally
+            {
+                SynchronizationContext.SetSynchronizationContext(context);
+            }
         }
 
         [Fact]

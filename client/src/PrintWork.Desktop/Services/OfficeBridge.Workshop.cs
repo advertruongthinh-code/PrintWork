@@ -424,6 +424,18 @@ namespace PrintWork.Desktop.Services
             {
                 throw new BridgeException(400, "validation_failed");
             }
+            if (!await HasWorkshopRouteAsync(c.Ct).ConfigureAwait(false))
+            {
+                return LocalResponse.Json(200, new
+                {
+                    results = items.Select(i => new WorkshopCompleteResultItem
+                    {
+                        Id = i.Id,
+                        Status = WorkshopCompleteResultItem.StatusRejected,
+                        ErrorCode = "network_zone_forbidden",
+                    }).ToList(),
+                });
+            }
             var results = new Dictionary<long, WorkshopCompleteResultItem>();
             var verified = new List<OrderDetailResponse>();
             foreach (BatchRevisionItem item in items)
@@ -487,6 +499,29 @@ namespace PrintWork.Desktop.Services
                 _ = TouchAsync(results.Values.Where(r => r.Status != WorkshopCompleteResultItem.StatusQueued).Select(r => r.Id).ToList());
             }
             return LocalResponse.Json(200, new { results = items.Select(i => results[i.Id]).ToList() });
+        }
+
+        /// <summary>False in a network the server refused, after one try to find a route it accepts: there a completion is neither sent nor queued.</summary>
+        private async Task<bool> HasWorkshopRouteAsync(CancellationToken ct)
+        {
+            if (!_waitingRoute && !_workshop!.IsWaitingWorkshopRoute)
+            {
+                return true;
+            }
+            try
+            {
+                if (await _api.RecoverFromNetworkZoneForbiddenAsync(null, ct).ConfigureAwait(false) is null)
+                {
+                    return false;
+                }
+            }
+            catch (Exception ex) when (IsAway(ex))
+            {
+                return false;
+            }
+            _waitingRoute = false;
+            _workshop!.OnWorkshopRouteRecovered();
+            return true;
         }
 
         private LocalResponse DismissConflict(Call c)

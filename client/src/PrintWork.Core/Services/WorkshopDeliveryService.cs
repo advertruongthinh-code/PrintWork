@@ -178,6 +178,12 @@ namespace PrintWork.Core.Services
             _fileObserver.Configure(deploymentId, sessionId, username, workshopUncRoot);
         }
 
+        /// <summary>A route that serves the workshop was found again, before the next stream_ready says so.</summary>
+        public void OnWorkshopRouteRecovered()
+        {
+            lock (_stateLock) { _isWaitingWorkshopRoute = false; }
+        }
+
         public void UpdateObservedOrders(IEnumerable<ObservedWorkshopOrder> orders, bool probeImmediately = true)
             => _fileObserver.SetTrackedOrders(orders, probeImmediately);
 
