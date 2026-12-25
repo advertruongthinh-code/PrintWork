@@ -1,6 +1,5 @@
 using System;
 using System.Diagnostics;
-using System.Globalization;
 using System.IO;
 using System.IO.Compression;
 using System.Security.Cryptography;
@@ -315,11 +314,10 @@ namespace PrintWork.Core.Services
                 return (false, LocalizationKeys.UpdateDowngradeBlocked);
             }
 
+            // Installer .exe only; a Portable .zip goes through PreparePortableUpdateAsync and the two-phase handoff.
             string safeFileName = Path.GetFileName(manifest.Filename.Trim());
-            bool isZip = safeFileName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase);
-            bool isExe = safeFileName.EndsWith(".exe", StringComparison.OrdinalIgnoreCase);
             if (string.IsNullOrWhiteSpace(safeFileName) ||
-                (!isZip && !isExe) ||
+                !safeFileName.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ||
                 !string.Equals(safeFileName, manifest.Filename.Trim(), StringComparison.Ordinal))
             {
                 return (false, LocalizationKeys.UpdateIntegrityFailed);
@@ -339,8 +337,6 @@ namespace PrintWork.Core.Services
                 File.Delete(partPath);
             }
 
-            string? stageDir = null;
-            string? scriptPath = null;
             try
             {
                 await _apiClient.DownloadUpdateToFileAsync(expectedUrl, partPath, progress, ct);
@@ -365,38 +361,6 @@ namespace PrintWork.Core.Services
                 }
 
                 int pid = Process.GetCurrentProcess().Id;
-                if (isZip)
-                {
-                    stageDir = Path.Combine(
-                        _configStore.UpdatesDirectory,
-                        $"staging-{manifest.LatestVersion}-{Guid.NewGuid():N}");
-                    if (!ExtractPortablePackageSafe(pinnedStream, stageDir))
-                    {
-                        TryDeleteDirectory(stageDir);
-                        return (false, LocalizationKeys.UpdateIntegrityFailed);
-                    }
-
-                    string baseDir = Path.GetFullPath(AppDomain.CurrentDomain.BaseDirectory);
-                    string? root = Path.GetPathRoot(baseDir);
-                    string targetAppDir = string.Equals(baseDir, root, StringComparison.OrdinalIgnoreCase)
-                        ? baseDir
-                        : baseDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-                    scriptPath = Path.Combine(
-                        _configStore.UpdatesDirectory,
-                        $"apply-portable-update-{Guid.NewGuid():N}.cmd");
-                    string scriptContent = BuildPortableSwapScript(pid, stageDir, targetAppDir);
-                    File.WriteAllText(scriptPath, scriptContent, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
-
-                    ct.ThrowIfCancellationRequested();
-                    Process.Start(new ProcessStartInfo("cmd.exe", $"/c \"{scriptPath}\"")
-                    {
-                        UseShellExecute = false,
-                        CreateNoWindow = true,
-                    });
-                    requestAppExit();
-                    return (true, null);
-                }
-
                 ct.ThrowIfCancellationRequested();
                 Process.Start(new ProcessStartInfo(finalPath, $"/VERYSILENT /NORESTART /WAITPID={pid}")
                 {
@@ -408,14 +372,6 @@ namespace PrintWork.Core.Services
             catch
             {
                 TryDeleteFile(partPath);
-                if (scriptPath is not null)
-                {
-                    TryDeleteFile(scriptPath);
-                }
-                if (stageDir is not null)
-                {
-                    TryDeleteDirectory(stageDir);
-                }
                 throw;
             }
         }
@@ -550,61 +506,6 @@ namespace PrintWork.Core.Services
             }
 
             return File.Exists(Path.Combine(stageDir, "PrintWork.Desktop.exe"));
-        }
-
-        public static string BuildPortableSwapScript(
-            int parentPid,
-            string stageDir,
-            string targetAppDir,
-            string exeName = "PrintWork.Desktop.exe")
-        {
-            if (parentPid <= 0)
-            {
-                throw new ArgumentOutOfRangeException(nameof(parentPid), "Parent PID must be positive.");
-            }
-            ValidateBatchPathValue(stageDir, nameof(stageDir));
-            ValidateBatchPathValue(targetAppDir, nameof(targetAppDir));
-            ValidateBatchPathValue(exeName, nameof(exeName));
-
-            string pidText = parentPid.ToString(CultureInfo.InvariantCulture);
-            var sb = new StringBuilder();
-            sb.AppendLine("@echo off");
-            sb.AppendLine("setlocal");
-            sb.Append("set \"PARENT_PID=").Append(pidText).AppendLine("\"");
-            sb.Append("set \"STAGE_DIR=").Append(stageDir).AppendLine("\"");
-            sb.Append("set \"TARGET_DIR=").Append(targetAppDir).AppendLine("\"");
-            sb.Append("set \"APP_EXE=").Append(exeName).AppendLine("\"");
-            sb.AppendLine("set /a WAIT_COUNT=0");
-            sb.AppendLine(":waitloop");
-            sb.AppendLine("tasklist /FI \"PID eq %PARENT_PID%\" 2>nul | find \"%PARENT_PID%\" >nul");
-            sb.AppendLine("if errorlevel 1 goto copyfiles");
-            sb.AppendLine("set /a WAIT_COUNT+=1");
-            sb.AppendLine("if %WAIT_COUNT% GEQ 15 goto copyfiles");
-            sb.AppendLine("ping -n 2 127.0.0.1 >nul");
-            sb.AppendLine("goto waitloop");
-            sb.AppendLine(":copyfiles");
-            sb.AppendLine("robocopy \"%STAGE_DIR%\" \"%TARGET_DIR%\" /E /R:5 /W:1 /NFL /NDL /NJH /NJS /NP >nul");
-            sb.AppendLine("if errorlevel 8 goto copyfailed");
-            sb.AppendLine("start \"\" \"%TARGET_DIR%\\%APP_EXE%\"");
-            sb.AppendLine("rmdir /s /q \"%STAGE_DIR%\" >nul 2>&1");
-            sb.AppendLine("del /f /q \"%~f0\" >nul 2>&1");
-            sb.AppendLine("goto :eof");
-            sb.AppendLine(":copyfailed");
-            sb.AppendLine("start \"\" \"%TARGET_DIR%\\%APP_EXE%\"");
-            sb.AppendLine("del /f /q \"%~f0\" >nul 2>&1");
-            return sb.ToString();
-        }
-
-        private static void ValidateBatchPathValue(string value, string paramName)
-        {
-            if (string.IsNullOrWhiteSpace(value))
-            {
-                throw new ArgumentException("Value cannot be null or whitespace.", paramName);
-            }
-            if (value.IndexOfAny(['"', '\r', '\n', '%']) >= 0)
-            {
-                throw new ArgumentException("Value contains unsafe batch characters.", paramName);
-            }
         }
 
         private static void TryDeleteDirectory(string path)

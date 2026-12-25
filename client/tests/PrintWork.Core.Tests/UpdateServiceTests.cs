@@ -345,21 +345,6 @@ namespace PrintWork.Core.Tests
         }
 
         [Fact]
-        public void BuildPortableSwapScript_Contains_PidWait_Robocopy_And_Relaunch()
-        {
-            string script = UpdateService.BuildPortableSwapScript(4242, @"C:\Temp\stage", @"D:\Apps\PrintWork");
-            Assert.Contains("PARENT_PID=4242", script, StringComparison.Ordinal);
-            Assert.Contains("robocopy \"%STAGE_DIR%\" \"%TARGET_DIR%\" /E /R:5 /W:1", script, StringComparison.Ordinal);
-            Assert.Contains("if errorlevel 8 goto copyfailed", script, StringComparison.Ordinal);
-            Assert.Contains("start \"\" \"%TARGET_DIR%\\%APP_EXE%\"", script, StringComparison.Ordinal);
-
-            Assert.Throws<ArgumentOutOfRangeException>(() => UpdateService.BuildPortableSwapScript(0, @"C:\Temp\stage", @"D:\Apps\PrintWork"));
-            Assert.Throws<ArgumentException>(() => UpdateService.BuildPortableSwapScript(4242, @"C:\Temp\stage", @"D:\Apps\""bad"));
-            Assert.Throws<ArgumentException>(() => UpdateService.BuildPortableSwapScript(4242, @"C:\Temp\%OS%", @"D:\Apps\PrintWork"));
-            Assert.Throws<ArgumentException>(() => UpdateService.BuildPortableSwapScript(4242, @"C:\Temp\stage", "D:\\Apps\nPrintWork"));
-        }
-
-        [Fact]
         public async Task DownloadUpdateToFileAsync_Allows_Zip_Portable_Packages_And_Blocks_Invalid_Paths_And_Oversized_Payloads()
         {
             using var tmp = new TempDirScope();
@@ -489,8 +474,8 @@ namespace PrintWork.Core.Tests
             {
                 LatestVersion = "0.8.0",
                 MinSupportedVersion = "0.8.0",
-                Filename = "PrintWork-Portable-0.8.0-x64.zip",
-                DownloadUrl = "/api/updates/PrintWork-Portable-0.8.0-x64.zip",
+                Filename = "PrintWork-Setup-0.8.0-x64.exe",
+                DownloadUrl = "/api/updates/PrintWork-Setup-0.8.0-x64.exe",
                 Sha256 = new string('a', 64),
                 Signature = "c2ln",
             };

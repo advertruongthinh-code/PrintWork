@@ -91,10 +91,9 @@ namespace PrintWork.Desktop
             if (options.ApplyPortableUpdate)
             {
                 // Replacer copy started by PortableUpdateHandoff: no UI, no session lock, no tray.
-                int replaceCode = PortableUpdateHandoff.RunChildAsync(options,
-                    // CORE-API-PENDING(lane B, item 9): PortableSwapService journal reader (content_sha256 checked) and swap step.
-                    readJournal: _ => null,
-                    swap: (_, _) => Task.FromResult(false)).GetAwaiter().GetResult();
+                var swap = new PortableSwapService(new LocalConfigStore());
+                int replaceCode = PortableUpdateHandoff.RunChildAsync(options, swap.LoadJournal, (runId, target) => swap.ApplyRun(runId, target))
+                    .GetAwaiter().GetResult();
                 Shutdown(replaceCode);
                 return;
             }
@@ -116,13 +115,14 @@ namespace PrintWork.Desktop
             _instanceSuffix = LocalConfigStore.InstanceSuffix(
                 _qaDataDir ?? Environment.GetEnvironmentVariable(LocalConfigStore.DataDirEnvironmentVariable));
 
-            if (PortableUpdateHandoff.IsUpdateLockHeld(AppContext.BaseDirectory))
+            string installRoot = UpdateService.FindInstallRoot(Path.GetFullPath(AppContext.BaseDirectory).TrimEnd('\\'));
+            if (PortableUpdateHandoff.IsUpdateLockHeld(installRoot))
             {
                 Shutdown(0);
                 return;
             }
             _singleInstanceMutex = new Mutex(initiallyOwned: true, @"Local\PrintWorkDesktopSingleInstance" + _instanceSuffix, out bool createdNew);
-            if (!createdNew || PortableUpdateHandoff.IsUpdateLockHeld(AppContext.BaseDirectory))
+            if (!createdNew || PortableUpdateHandoff.IsUpdateLockHeld(installRoot))
             {
                 if (!createdNew)
                 {
@@ -135,6 +135,7 @@ namespace PrintWork.Desktop
             }
 
             _configStore = new LocalConfigStore(_qaDataDir);
+            new PortableSwapService(_configStore).CleanupFinishedRuns(installRoot);
             if (qaMock)
             {
                 StartQaMock();
@@ -164,6 +165,7 @@ namespace PrintWork.Desktop
             _updateService = new UpdateService(_apiClient, _configStore);
             _smbProbe = new LocalSmbProbe(_configStore, () => _apiClient?.Routes.State.ActiveDataEndpoint);
             _eventListener = new SseEventListener(_configStore, _apiClient);
+            _updateService.Attach(_eventListener);
             _thumbByteCache = new ThumbnailByteCacheService(_configStore);
             _thumbScheduler = new ThumbnailFetchScheduler(new ApiClientThumbnailTransport(_apiClient), _thumbByteCache);
             _thumbImageCache = new PrintWork.Desktop.Services.WpfThumbnailImageCache();
@@ -186,12 +188,8 @@ namespace PrintWork.Desktop
             {
                 return;
             }
-            var backend = new CoreBridgeBackend(_apiClient, _configStore, _updateService, () => _currentSession, ExitForUpdateInstaller);
-            _apiClient.UpgradeRequired += (_, _) => backend.LatchUpdateRequired();
-            if (_eventListener is not null)
-            {
-                _eventListener.UpgradeRequired += (_, _) => backend.LatchUpdateRequired();
-            }
+            var backend = new CoreBridgeBackend(_apiClient, _configStore, _updateService, () => _currentSession,
+                () => Dispatcher.Invoke(ExitForUpdateInstaller));
             backend.Authenticated += (session, remember) => Dispatcher.BeginInvoke(new Action(() =>
             {
                 // Lat 1 keeps the WPF shell after login: the Web login window hands the shared Core session over.
@@ -714,7 +712,7 @@ namespace PrintWork.Desktop
             }
             // Missing WebView2 Runtime, no browser or Chromium below 109: say why and keep working in WPF.
             ILocalizationProvider loc = DesktopLocalizationProvider.Instance;
-            ShowTrayBalloon(loc.Get(LocalizationKeys.AppTitle), loc.Get(failureKey ?? HostWindowManager.BrowserMissingKey), BalloonIcon.Warning);
+            ShowTrayBalloon(loc.Get(LocalizationKeys.AppTitle), loc.Get(failureKey ?? LocalizationKeys.HostChromiumMissing), BalloonIcon.Warning);
             _webWindows.Dispose();
             _webWindows = null;
             _webLoginShown = false;
@@ -791,7 +789,7 @@ namespace PrintWork.Desktop
 
         private void OpenUpdateGate(ReleaseManifestResponse? preloadedManifest)
         {
-            if (_isExitingForUpdate || _apiClient is null || _updateService is null)
+            if (_isExitingForUpdate || _apiClient is null || _updateService is null || _configStore is null)
             {
                 return;
             }
@@ -808,13 +806,13 @@ namespace PrintWork.Desktop
             _ = _eventListener?.StopAsync();
             _webWindows?.Close();
             _webLoginShown = false;
-            var win = new UpdateGateWindow(_apiClient, _updateService, preloadedManifest, ExitForUpdateInstaller);
+            var win = new UpdateGateWindow(_apiClient, _updateService, _configStore, preloadedManifest, ExitForUpdateInstaller);
             SwapActiveWindow(win, showWindow: true);
         }
 
         public void OpenSoftUpdateDialog(Window? owner, ReleaseManifestResponse? preloadedManifest)
         {
-            if (_isExitingForUpdate || _apiClient is null || _updateService is null ||
+            if (_isExitingForUpdate || _apiClient is null || _updateService is null || _configStore is null ||
                 _activeWindow is UpdateGateWindow)
             {
                 return;
@@ -841,6 +839,7 @@ namespace PrintWork.Desktop
             var win = new UpdateGateWindow(
                 _apiClient,
                 _updateService,
+                _configStore,
                 preloadedManifest,
                 ExitForUpdateInstaller,
                 isMandatory: false,

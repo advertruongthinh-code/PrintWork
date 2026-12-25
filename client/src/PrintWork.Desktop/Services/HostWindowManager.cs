@@ -111,10 +111,6 @@ namespace PrintWork.Desktop.Services
         public const int LoginCssWidth = 440;
         public const int LoginCssHeight = 454;
 
-        // CORE-API-PENDING(lane B): LocalizationKeys constants for these Strings.resx entries; until then Get() echoes the key.
-        public const string WebView2MissingKey = "Host_WebView2Missing";
-        public const string BrowserMissingKey = "Host_ChromiumMissing";
-        public const string BrowserTooOldKey = "Host_ChromiumTooOld";
 
         private readonly LocalWebHost _host;
         private readonly LocalConfigStore _store;
@@ -226,13 +222,13 @@ namespace PrintWork.Desktop.Services
             {
                 if (string.IsNullOrEmpty(CoreWebView2Environment.GetAvailableBrowserVersionString()))
                 {
-                    failureKey = WebView2MissingKey;
+                    failureKey = LocalizationKeys.HostWebView2Missing;
                     return false;
                 }
             }
             catch (WebView2RuntimeNotFoundException)
             {
-                failureKey = WebView2MissingKey;
+                failureKey = LocalizationKeys.HostWebView2Missing;
                 return false;
             }
 
@@ -294,14 +290,14 @@ namespace PrintWork.Desktop.Services
             string? browser = FindChromium();
             if (browser is null)
             {
-                failureKey = BrowserMissingKey;
+                failureKey = LocalizationKeys.HostChromiumMissing;
                 return false;
             }
             FileVersionInfo version = FileVersionInfo.GetVersionInfo(browser);
             _store.LogInfo($"Win7 browser {Path.GetFileName(browser)} {version.FileVersion}");
             if (!IsSupportedChromium(browser))
             {
-                failureKey = BrowserTooOldKey;
+                failureKey = LocalizationKeys.HostChromiumTooOld;
                 return false;
             }
 
@@ -333,7 +329,7 @@ namespace PrintWork.Desktop.Services
             {
                 _store.LogError($"Win7 browser start failed: {ex.GetType().Name}");
                 _host.UnregisterWindow(windowId);
-                failureKey = BrowserMissingKey;
+                failureKey = LocalizationKeys.HostChromiumMissing;
                 return false;
             }
             _windowId = windowId;

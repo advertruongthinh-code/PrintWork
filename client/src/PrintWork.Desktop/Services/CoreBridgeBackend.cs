@@ -14,8 +14,6 @@ namespace PrintWork.Desktop.Services
     /// <summary>Production bridge backend: calls the Core services App.xaml.cs owns, no state of its own besides the update view.</summary>
     internal sealed class CoreBridgeBackend : IBridgeBackend
     {
-        private const string OfficeSanXuatDefaultRoot = @"\\10.0.0.10\SanXuat";
-
         private readonly ApiClient _api;
         private readonly LocalConfigStore _store;
         private readonly UpdateService _updates;
@@ -25,7 +23,6 @@ namespace PrintWork.Desktop.Services
         private readonly object _updateLock = new();
         private UpdateStatusView _update;
         private ReleaseManifestResponse? _manifest;
-        private bool _updateRequired;
 
         public CoreBridgeBackend(ApiClient api, LocalConfigStore store, UpdateService updates,
             Func<RememberedSession?> currentSession, Action exitForInstaller)
@@ -36,6 +33,22 @@ namespace PrintWork.Desktop.Services
             _currentSession = currentSession;
             _exitForInstaller = exitForInstaller;
             _update = new UpdateStatusView { CurrentVersion = api.ClientVersion, CanExit = true };
+            updates.MandatoryUpdateRequired += (_, _) => SetState(v =>
+            {
+                if (v.State is "idle" or "checking" or "up_to_date" or "optional_available" or "manifest_error")
+                {
+                    v.State = "required";
+                }
+            });
+            // server.hello soft signal: only a reminder; starting still needs a manifest from update/check.
+            updates.UpdateAvailable += (_, version) => SetState(v =>
+            {
+                if (v.State is "idle" or "up_to_date")
+                {
+                    v.State = "optional_available";
+                    v.LatestVersion = version;
+                }
+            });
         }
 
         public event Action<UpdateStatusView>? UpdateStatusChanged;
@@ -47,32 +60,10 @@ namespace PrintWork.Desktop.Services
 
         public event Action? ExitRequested;
 
-        public bool IsUpdateRequired
-        {
-            get
-            {
-                lock (_updateLock)
-                {
-                    return _updateRequired;
-                }
-            }
-        }
+        /// <summary>UpdateService holds the process-lifetime 426 / below-minimum lock for both UIs.</summary>
+        public bool IsUpdateRequired => _updates.IsMandatoryLocked;
 
         public string RoutesRevision => ComputeRevision(_store.LoadUserEndpoints());
-
-        /// <summary>HTTP 426 from ApiClient or SseEventListener: the lock stays for the life of the process.</summary>
-        public void LatchUpdateRequired()
-        {
-            lock (_updateLock)
-            {
-                _updateRequired = true;
-                if (_update.State is "idle" or "checking" or "up_to_date" or "optional_available" or "manifest_error")
-                {
-                    _update.State = "required";
-                }
-            }
-            PublishUpdate();
-        }
 
         public async Task<RoutesView> GetRoutesAsync(CancellationToken ct)
         {
@@ -162,13 +153,17 @@ namespace PrintWork.Desktop.Services
             TrustedEndpoint endpoint = Find(endpointId);
             EndpointProbeResult? probe = state.Probes.FirstOrDefault(p => p.Endpoint.Id == endpointId);
             string status = StatusOf(endpoint, probe);
+            ObservedLanCertificate? cert = _api.GetPendingLanCertificateDetails(endpoint) ?? _api.GetLanCertificateMismatch(endpoint);
             return new ProbeOutcome
             {
                 Status = status == RouteStatus.Online ? "ready" : status,
                 Origin = endpoint.Origin.GetLeftPart(UriPartial.Authority),
-                // CORE-API-PENDING(lane B, item 8): subject, issuer and expiry of the pending LAN certificate,
-                // and the old/new pins for lan_cert_mismatch; ApiClient exposes only the digest today.
-                Fingerprint = _api.GetPendingLanCertificate(endpoint),
+                Fingerprint = cert?.CertSha256,
+                PreviousFingerprint = cert?.PinnedSha256,
+                Subject = cert?.Subject,
+                Issuer = cert?.Issuer,
+                NotBefore = cert?.NotBeforeUtc.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture),
+                NotAfter = cert?.NotAfterUtc.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture),
                 DeploymentId = probe?.ObservedDeploymentId,
             };
         }
@@ -197,7 +192,7 @@ namespace PrintWork.Desktop.Services
             }
             catch (ApiException ex) when ((int)ex.StatusCode == 426)
             {
-                LatchUpdateRequired();
+                _updates.MarkUpgradeRequired();
                 throw;
             }
             var session = new RememberedSession
@@ -242,8 +237,7 @@ namespace PrintWork.Desktop.Services
             {
                 WorkshopUncRoot = cfg.WorkshopUncRoot,
                 OfficeDropzoneUncRoot = cfg.OfficeDropzoneUncRoot,
-                // CORE-API-PENDING(lane B, item 8): ClientConfig.OfficeSanXuatUncRoot.
-                OfficeSanxuatUncRoot = OfficeSanXuatDefaultRoot,
+                OfficeSanxuatUncRoot = cfg.OfficeSanXuatUncRoot,
                 ThemeMode = _store.LoadUiPreferences().ThemeMode.ToString().ToLowerInvariant(),
             };
         }
@@ -262,14 +256,10 @@ namespace PrintWork.Desktop.Services
             {
                 throw new BridgeException(400, "validation_failed");
             }
-            if (!string.Equals(settings.OfficeSanxuatUncRoot.Trim(), OfficeSanXuatDefaultRoot, StringComparison.OrdinalIgnoreCase))
-            {
-                // CORE-API-PENDING(lane B, item 8): persist ClientConfig.OfficeSanXuatUncRoot; refuse rather than drop it.
-                throw new BridgeException(501, "not_implemented");
-            }
             ClientConfig cfg = _store.LoadConfig();
             cfg.WorkshopUncRoot = settings.WorkshopUncRoot.Trim();
             cfg.OfficeDropzoneUncRoot = settings.OfficeDropzoneUncRoot.Trim();
+            cfg.OfficeSanXuatUncRoot = settings.OfficeSanxuatUncRoot.Trim();
             _store.SaveConfig(cfg);
             UiPreferences prefs = _store.LoadUiPreferences();
             prefs.ThemeMode = theme;
@@ -300,12 +290,8 @@ namespace PrintWork.Desktop.Services
             lock (_updateLock)
             {
                 _manifest = result.Manifest ?? _manifest;
-                if (result.Status == UpdateEvaluationStatus.MandatoryUpdateRequired)
-                {
-                    _updateRequired = true;
-                }
                 // A later manifest error never lifts a 426 or below-minimum lock.
-                _update.State = _updateRequired ? "required" : result.Status switch
+                _update.State = _updates.IsMandatoryLocked ? "required" : result.Status switch
                 {
                     UpdateEvaluationStatus.UpToDate => "up_to_date",
                     UpdateEvaluationStatus.SoftUpdateAvailable => "optional_available",
@@ -362,9 +348,7 @@ namespace PrintWork.Desktop.Services
             (bool ok, string? errorKey) result;
             try
             {
-                // CORE-API-PENDING(lane B, item 9): the two-phase Portable flow (prepare, PortableUpdateHandoff, PortableSwapService)
-                // replaces this call; until then the existing UpdateService path runs unchanged for both UIs.
-                result = await _updates.DownloadVerifyAndLaunchInstallerAsync(manifest, _exitForInstaller, progress, CancellationToken.None);
+                result = await PortableUpdateHandoff.StartAsync(_updates, _store, manifest, _exitForInstaller, progress, CancellationToken.None);
             }
             catch (Exception ex)
             {
@@ -382,11 +366,24 @@ namespace PrintWork.Desktop.Services
 
         private void PublishUpdate() => UpdateStatusChanged?.Invoke(GetUpdateStatus());
 
+        private void SetState(Action<UpdateStatusView> change)
+        {
+            lock (_updateLock)
+            {
+                change(_update);
+            }
+            PublishUpdate();
+        }
+
         private TrustedEndpoint Find(string endpointId) =>
             _api.Routes.Endpoints.FirstOrDefault(e => e.Id == endpointId) ?? throw new BridgeException(404, "not_found");
 
         private string StatusOf(TrustedEndpoint endpoint, EndpointProbeResult? probe)
         {
+            if (_api.GetLanCertificateMismatch(endpoint) is not null)
+            {
+                return RouteStatus.LanCertMismatch;
+            }
             if (_api.GetPendingLanCertificate(endpoint) is not null)
             {
                 return RouteStatus.PendingLanCert;

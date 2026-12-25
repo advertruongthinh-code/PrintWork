@@ -17,21 +17,21 @@ namespace PrintWork.Launcher
         [DataMember(Name = "current")]
         public string? Current { get; set; }
 
-        [DataMember(Name = "recovery")]
-        public string? Recovery { get; set; }
+        [DataMember(Name = "previous")]
+        public string? Previous { get; set; }
     }
 
     /// <summary>
-    /// Picks the Desktop build to start from current.json: {"format_version":1,"current":"app-1.5.0","recovery":"app-1.4.0"}.
-    /// The updater writes the new app-&lt;version&gt; folder beside the old one and swaps current.json atomically,
-    /// so a power cut never leaves the launcher pointing at a missing folder.
+    /// Picks the Desktop build to start from current.json: {"format_version":1,"current":"app-1.5.0","previous":"app-1.4.0"}.
+    /// Same format and choice as Core PortableLayout.ResolveAppDirectory; kept dependency-free because this exe is never
+    /// replaced by an update, so it must not load a Core DLL that would drift from the app folders.
     /// </summary>
     internal static class LauncherTarget
     {
         public const string PointerFile = "current.json";
         public const string DesktopExe = "PrintWork.Desktop.exe";
 
-        private static readonly Regex AppFolder = new(@"^app-\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$", RegexOptions.CultureInvariant);
+        private static readonly Regex AppFolder = new(@"^app-\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$", RegexOptions.CultureInvariant);
 
         public static string? Resolve(string baseDir)
         {
@@ -50,7 +50,7 @@ namespace PrintWork.Launcher
             {
                 return null;
             }
-            foreach (string? folder in new[] { pointer.Current, pointer.Recovery })
+            foreach (string? folder in new[] { pointer.Current, pointer.Previous })
             {
                 // Only a plain sibling folder name: no rooted path, separator or ".." can redirect the launcher.
                 if (folder is not null && AppFolder.IsMatch(folder))

@@ -67,6 +67,8 @@ namespace PrintWork.Desktop.Services
         public string? PreviousFingerprint { get; set; }
         public string? Subject { get; set; }
         public string? Issuer { get; set; }
+        /// <summary>UTC, yyyy-MM-ddTHH:mm:ssZ.</summary>
+        public string? NotBefore { get; set; }
         public string? NotAfter { get; set; }
         public Guid? DeploymentId { get; set; }
     }
@@ -333,6 +335,7 @@ namespace PrintWork.Desktop.Services
                 {
                     ["subject"] = probe.Subject,
                     ["issuer"] = probe.Issuer,
+                    ["not_before"] = probe.NotBefore,
                     ["not_after"] = probe.NotAfter,
                     ["fingerprint"] = probe.Fingerprint,
                     ["previous_fingerprint"] = probe.PreviousFingerprint,

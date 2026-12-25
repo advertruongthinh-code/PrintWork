@@ -5,27 +5,15 @@ using System.Globalization;
 using System.IO;
 using System.IO.Pipes;
 using System.Runtime.InteropServices;
-using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using PrintWork.Core.Contracts;
+using PrintWork.Core.Services;
 
 namespace PrintWork.Desktop.Services
 {
-    /// <summary>What the replacer reads from UpdatesDirectory/&lt;run_id&gt;/journal.json before talking to its parent.</summary>
-    internal sealed class HandoffJournal
-    {
-        public HandoffJournal(string nonce, string targetDir)
-        {
-            Nonce = nonce;
-            TargetDir = targetDir;
-        }
-
-        public string Nonce { get; }
-        public string TargetDir { get; }
-    }
-
     internal enum HandoffOutcome
     {
         Committed,
@@ -35,14 +23,11 @@ namespace PrintWork.Desktop.Services
     }
 
     /// <summary>
-    /// Parent/replacer handoff of section 2: two anonymous pipes, one JSON line each way (ready, commit), 15 s for the
-    /// handoff and 15 s for the parent to exit. The replacer never copies before commit and before the verified parent exited.
+    /// Parent/replacer handoff of section 2: two anonymous pipes, one JSON line each way (ready, commit), with the
+    /// Core PortableSwapService handoff and parent-exit timeouts. The replacer never copies before commit and before the verified parent exited.
     /// </summary>
     internal static class PortableUpdateHandoff
     {
-        public static readonly TimeSpan HandoffTimeout = TimeSpan.FromSeconds(15);
-        public static readonly TimeSpan ParentExitTimeout = TimeSpan.FromSeconds(15);
-
         public const int ExitOk = 0;
         public const int ExitNoJournal = 3;
         public const int ExitLockBusy = 4;
@@ -51,24 +36,10 @@ namespace PrintWork.Desktop.Services
         public const int ExitParentAlive = 7;
         public const int ExitSwapFailed = 8;
 
-        /// <summary>Local\PrintWorkUpdate_ plus the first 16 hex chars of SHA-256 over the lower-cased target path.</summary>
-        public static string UpdateLockName(string targetDir)
-        {
-            string normalized = Path.GetFullPath(targetDir).TrimEnd('\\').ToLowerInvariant();
-            using var sha = SHA256.Create();
-            byte[] hash = sha.ComputeHash(Encoding.UTF8.GetBytes(normalized));
-            var sb = new StringBuilder(@"Local\PrintWorkUpdate_");
-            for (int i = 0; i < 8; i++)
-            {
-                sb.Append(hash[i].ToString("x2", CultureInfo.InvariantCulture));
-            }
-            return sb.ToString();
-        }
-
         /// <summary>Normal startups call this before and after taking the session mutex; a held lock means a replace is running.</summary>
-        public static bool IsUpdateLockHeld(string targetDir)
+        public static bool IsUpdateLockHeld(string installRoot)
         {
-            using var mutex = new Mutex(false, UpdateLockName(targetDir));
+            using var mutex = new Mutex(false, PortableSwapService.UpdateLockName(installRoot));
             try
             {
                 if (!mutex.WaitOne(0))
@@ -84,8 +55,46 @@ namespace PrintWork.Desktop.Services
             return false;
         }
 
+        /// <summary>
+        /// One update flow for the WPF gate and the Web bridge: an .exe installer runs as before, a Portable .zip is
+        /// prepared by Core, then handed to the verified recovery copy. Nothing in the install folder changes here.
+        /// </summary>
+        public static async Task<(bool Success, string? ErrorKey)> StartAsync(UpdateService updates, LocalConfigStore store,
+            ReleaseManifestResponse manifest, Action exitForUpdate, IProgress<double>? progress, CancellationToken ct)
+        {
+            if (!manifest.Filename.Trim().EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+            {
+                return await updates.DownloadVerifyAndLaunchInstallerAsync(manifest, exitForUpdate, progress, ct);
+            }
+            (PreparedPortableUpdate? prepared, string? errorKey) = await updates.PreparePortableUpdateAsync(manifest, progress, ct);
+            if (prepared is null)
+            {
+                return (false, errorKey);
+            }
+            HandoffOutcome outcome;
+            try
+            {
+                ct.ThrowIfCancellationRequested();
+                outcome = await RunParentAsync(Path.Combine(prepared.RecoveryDirectory, PortableLayout.AppExeName),
+                    prepared.RunId, prepared.Journal.Nonce);
+            }
+            catch (Exception ex) when (ex is Win32Exception or InvalidOperationException or IOException or OperationCanceledException)
+            {
+                store.LogWarning($"Portable update handoff did not start: {ex.GetType().Name}");
+                outcome = HandoffOutcome.ChannelLost;
+            }
+            if (outcome != HandoffOutcome.Committed)
+            {
+                // No commit: the replacer never copies; mark the run rolled back so startup cleanup removes it.
+                new PortableSwapService(store).Recover(prepared.Journal);
+                return (false, LocalizationKeys.UpdateHandoffFailed);
+            }
+            exitForUpdate();
+            return (true, null);
+        }
+
         /// <summary>Parent side: start the verified recovery copy, wait for a matching ready, then send commit.</summary>
-        public static async Task<HandoffOutcome> RunParentAsync(string recoveryExe, string runId, string nonce)
+        private static async Task<HandoffOutcome> RunParentAsync(string recoveryExe, string runId, string nonce)
         {
             using var toChild = new AnonymousPipeServerStream(PipeDirection.Out, HandleInheritability.Inheritable);
             using var fromChild = new AnonymousPipeServerStream(PipeDirection.In, HandleInheritability.Inheritable);
@@ -101,7 +110,7 @@ namespace PrintWork.Desktop.Services
             fromChild.DisposeLocalCopyOfClientHandle();
             using var reader = new StreamReader(fromChild, new UTF8Encoding(false));
             using var writer = new StreamWriter(toChild, new UTF8Encoding(false)) { AutoFlush = true, NewLine = "\n" };
-            return await ParentExchangeAsync(reader, writer, runId, nonce, child.Id, child.StartTime.ToUniversalTime(), HandoffTimeout)
+            return await ParentExchangeAsync(reader, writer, runId, nonce, child.Id, child.StartTime.ToUniversalTime(), PortableSwapService.HandoffTimeout)
                 .ConfigureAwait(false);
         }
 
@@ -136,58 +145,74 @@ namespace PrintWork.Desktop.Services
         }
 
         /// <summary>
-        /// Replacer entry (--apply-portable-update). Runs before any UI or session lock. <paramref name="swap"/> is the
-        /// Core replace-and-restore step; it only runs after commit and after the verified parent exited.
+        /// Replacer entry (--apply-portable-update). Runs before any UI or session lock. The target is the verified
+        /// parent's install root and must match the journal; <paramref name="swap"/> runs only after commit and after
+        /// that parent exited. Done or rolled back restarts through the fixed launcher once the lock is released.
         /// </summary>
-        public static async Task<int> RunChildAsync(StartupOptions options, Func<string, HandoffJournal?> readJournal,
-            Func<string, HandoffJournal, Task<bool>> swap)
+        public static async Task<int> RunChildAsync(StartupOptions options, Func<string, string, PortableSwapJournal?> readJournal,
+            Func<string, string, PortableSwapPhase> swap)
         {
-            HandoffJournal? journal = readJournal(options.RunId);
+            using Process self = Process.GetCurrentProcess();
+            using Process? parent = OpenParent(self);
+            string? parentExe = ParentExe(parent);
+            if (parent is null || parentExe is null)
+            {
+                return ExitWrongParent;
+            }
+            string target = UpdateService.FindInstallRoot(Path.GetDirectoryName(parentExe) ?? string.Empty);
+            PortableSwapJournal? journal = readJournal(options.RunId, target);
             if (journal is null)
             {
                 return ExitNoJournal;
             }
-            using var updateLock = new Mutex(false, UpdateLockName(journal.TargetDir));
-            bool owned;
-            try
+            PortableSwapPhase phase;
+            using (var updateLock = new Mutex(false, PortableSwapService.UpdateLockName(journal.TargetDir)))
             {
-                owned = updateLock.WaitOne(0);
-            }
-            catch (AbandonedMutexException)
-            {
-                owned = true;
-            }
-            if (!owned)
-            {
-                return ExitLockBusy;
-            }
-            try
-            {
-                using Process self = Process.GetCurrentProcess();
-                using Process? parent = OpenVerifiedParent(self, journal.TargetDir);
-                if (parent is null)
+                bool owned;
+                try
                 {
-                    return ExitWrongParent;
+                    owned = updateLock.WaitOne(0);
                 }
-                using var fromParent = new AnonymousPipeClientStream(PipeDirection.In, options.PipeIn);
-                using var toParent = new AnonymousPipeClientStream(PipeDirection.Out, options.PipeOut);
-                using var reader = new StreamReader(fromParent, new UTF8Encoding(false));
-                using var writer = new StreamWriter(toParent, new UTF8Encoding(false)) { AutoFlush = true, NewLine = "\n" };
-                if (!await ChildExchangeAsync(reader, writer, options.RunId, journal.Nonce, self.Id,
-                    self.StartTime.ToUniversalTime(), HandoffTimeout).ConfigureAwait(false))
+                catch (AbandonedMutexException)
                 {
-                    return ExitNoCommit;
+                    owned = true;
                 }
-                if (!parent.WaitForExit((int)ParentExitTimeout.TotalMilliseconds) || !parent.HasExited)
+                if (!owned)
                 {
-                    return ExitParentAlive;
+                    return ExitLockBusy;
                 }
-                return await swap(options.RunId, journal).ConfigureAwait(false) ? ExitOk : ExitSwapFailed;
+                try
+                {
+                    using var fromParent = new AnonymousPipeClientStream(PipeDirection.In, options.PipeIn);
+                    using var toParent = new AnonymousPipeClientStream(PipeDirection.Out, options.PipeOut);
+                    using var reader = new StreamReader(fromParent, new UTF8Encoding(false));
+                    using var writer = new StreamWriter(toParent, new UTF8Encoding(false)) { AutoFlush = true, NewLine = "\n" };
+                    if (!await ChildExchangeAsync(reader, writer, options.RunId, journal.Nonce, self.Id,
+                        self.StartTime.ToUniversalTime(), PortableSwapService.HandoffTimeout).ConfigureAwait(false))
+                    {
+                        return ExitNoCommit;
+                    }
+                    if (!parent.WaitForExit((int)PortableSwapService.ParentExitTimeout.TotalMilliseconds) || !parent.HasExited)
+                    {
+                        return ExitParentAlive;
+                    }
+                    phase = swap(options.RunId, journal.TargetDir);
+                }
+                finally
+                {
+                    updateLock.ReleaseMutex();
+                }
             }
-            finally
+            if (phase is PortableSwapPhase.Done or PortableSwapPhase.RolledBack &&
+                File.Exists(Path.Combine(journal.TargetDir, PortableLayout.LauncherFileName)))
             {
-                updateLock.ReleaseMutex();
+                using Process? _ = Process.Start(new ProcessStartInfo(Path.Combine(journal.TargetDir, PortableLayout.LauncherFileName))
+                {
+                    UseShellExecute = false,
+                    WorkingDirectory = journal.TargetDir,
+                });
             }
+            return phase == PortableSwapPhase.Done ? ExitOk : ExitSwapFailed;
         }
 
         internal static async Task<bool> ChildExchangeAsync(TextReader fromParent, TextWriter toParent,
@@ -249,8 +274,8 @@ namespace PrintWork.Desktop.Services
         private static string? Str(JsonElement element, string name) =>
             element.TryGetProperty(name, out JsonElement v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
 
-        /// <summary>The parent must predate us and run from the journal's target directory; PID reuse fails the start-time check.</summary>
-        private static Process? OpenVerifiedParent(Process self, string targetDir)
+        /// <summary>The parent must predate us; PID reuse fails the start-time check. Its folder decides the target.</summary>
+        private static Process? OpenParent(Process self)
         {
             Process? parent = null;
             try
@@ -261,10 +286,7 @@ namespace PrintWork.Desktop.Services
                     return null;
                 }
                 parent = Process.GetProcessById(info.InheritedFromUniqueProcessId.ToInt32());
-                string? parentExe = parent.MainModule?.FileName;
-                if (parent.StartTime > self.StartTime || parentExe is null ||
-                    !string.Equals(Path.GetFullPath(Path.GetDirectoryName(parentExe) ?? string.Empty).TrimEnd('\\'),
-                        Path.GetFullPath(targetDir).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
+                if (parent.StartTime > self.StartTime)
                 {
                     parent.Dispose();
                     return null;
@@ -274,6 +296,18 @@ namespace PrintWork.Desktop.Services
             catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or Win32Exception)
             {
                 parent?.Dispose();
+                return null;
+            }
+        }
+
+        private static string? ParentExe(Process? parent)
+        {
+            try
+            {
+                return parent?.MainModule?.FileName;
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or Win32Exception)
+            {
                 return null;
             }
         }
