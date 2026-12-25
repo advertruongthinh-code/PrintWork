@@ -364,6 +364,52 @@ namespace PrintWork.Core.Tests
             await run;
         }
 
+        [Fact]
+        public async Task Closing_the_window_hides_it_while_signed_in_and_only_the_program_destroys_it()
+        {
+            using var tmp = new TempDirScope();
+            using var host = new LocalWebHost((_, _) => Task.FromResult(LocalResponse.NoContent()), new Dictionary<string, byte[]>(), string.Empty);
+            bool signedIn = true;
+            using var windows = new HostWindowManager(host, new LocalConfigStore(tmp.Path), devTools: false) { HideOnClose = () => signedIn };
+            using var form = new QuietForm();
+            var browser = new TaskCompletionSource<bool>();
+            Task run = windows.RunWindow(form, host.RegisterWindow(), () => browser.Task);
+            windows.Activate();
+            Assert.True(form.Asked);
+
+            form.Close(); // what the X button does
+            Assert.False(form.IsDisposed);
+            Assert.False(form.Asked);
+            windows.Activate();
+            Assert.True(form.Asked);
+
+            windows.Close();
+            Assert.True(form.IsDisposed);
+
+            // Without a session the X button closes the login window for real.
+            signedIn = false;
+            using var login = new QuietForm();
+            Task second = windows.RunWindow(login, host.RegisterWindow(), () => browser.Task);
+            login.Close();
+            Assert.True(login.IsDisposed);
+            browser.SetResult(true);
+            await Task.WhenAll(run, second);
+        }
+
+        /// <summary>Has a window handle but never appears on screen; Asked is the last requested visibility.</summary>
+        private sealed class QuietForm : System.Windows.Forms.Form
+        {
+            public QuietForm() => CreateHandle();
+
+            public bool Asked { get; private set; }
+
+            protected override void SetVisibleCore(bool value)
+            {
+                Asked = value;
+                base.SetVisibleCore(false);
+            }
+        }
+
         [Theory]
         [InlineData(true)]
         [InlineData(false)]

@@ -384,7 +384,10 @@ namespace PrintWork.Desktop
             if (!_options.Headless)
             {
                 System.Windows.Forms.Integration.WindowsFormsHost.EnableWindowsFormsInterop();
-                _webWindows = new HostWindowManager(host, _configStore, devTools: _options.Qa);
+                _webWindows = new HostWindowManager(host, _configStore, devTools: _options.Qa)
+                {
+                    HideOnClose = () => _currentSessionId.HasValue && !_isExitingForUpdate,
+                };
                 _webWindows.WebWindowClosedByUser += () =>
                 {
                     // Closing the login window with no session ends the process (section 2 case b).

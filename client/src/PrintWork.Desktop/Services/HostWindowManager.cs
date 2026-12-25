@@ -136,6 +136,12 @@ namespace PrintWork.Desktop.Services
         /// <summary>The user closed the WebView2 window; App decides between tray and exit from the session state.</summary>
         public event Action? WebWindowClosedByUser;
 
+        /// <summary>
+        /// True while closing by the user only hides the window, as the WPF shells do: unsaved input stays and the page keeps hearing
+        /// events. Chrome --app= closes for real, there is no way to keep it.
+        /// </summary>
+        public Func<bool>? HideOnClose { get; set; }
+
         /// <summary>Files from Explorer dropped on the main page, with full paths; they go to the bridge, never to page script.</summary>
         public event Action<IReadOnlyList<string>>? FilesDropped;
 
@@ -454,6 +460,15 @@ namespace PrintWork.Desktop.Services
         {
             _form = form;
             _windowId = windowId;
+            form.FormClosing += (_, e) =>
+            {
+                // Form.Close() reports UserClosing too, but the program always lets go of the form first.
+                if (e.CloseReason == CloseReason.UserClosing && ReferenceEquals(_form, form) && HideOnClose?.Invoke() == true)
+                {
+                    e.Cancel = true;
+                    form.Hide();
+                }
+            };
             try
             {
                 await start();
