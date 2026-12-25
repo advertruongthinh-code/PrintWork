@@ -438,7 +438,7 @@ export function initOrders(app) {
     acIdx = -1;
     const nodes = [];
     const mSpec = cur.match(/^(no|has):(\S*)$/i);
-    const mVal = cur.match(/^(-?)([a-z0-9_]+):((?:(?:"[^"]*"|[^\s,]+)\s*,\s*)*)("[^"]*|[^\s",]*)$/i);
+    const mVal = cur.match(/^(-?)([a-z0-9_]+):((?:(?:=?"[^"]*"|[^\s,]+)\s*,\s*)*)("[^"]*|[^\s",]*)$/i);
     if (mSpec) {
       const mod = mSpec[1].toLowerCase();
       const p = norm(mSpec[2]);
@@ -452,9 +452,10 @@ export function initOrders(app) {
       const f = fields.find((x) => x.token === mVal[2].toLowerCase());
       const prevRaw = mVal[3] || "";
       const partial = norm((mVal[4] || "").replace(/^"/, ""));
-      const prev = new Set(prevRaw.split(",").map((x) => norm(x.replace(/"/g, "").trim())).filter(Boolean));
-      const quote = (v) => (/[\s,"]/.test(v) ? "\"" + v.replace(/"/g, "\\\"") + "\"" : v);
-      const pick = (v, space) => replace((neg ? "-" : "") + f.token + ":" + prevRaw + quote(v) + (space === false ? "" : " "));
+      const prev = new Set(prevRaw.split(",").map((x) => norm(x.replace(/["=]/g, "").trim())).filter(Boolean));
+      // A name is picked whole: "Decal 30" must not bring "Decal 300", and brackets need the quotes. Keys and versions are whole already.
+      const exact = (v) => (labels[f.colKey] || f.colKey === "version" ? v : "=\"" + v.replace(/[\\"]/g, "\\$&") + "\"");
+      const pick = (v, space) => replace((neg ? "-" : "") + f.token + ":" + prevRaw + v + (space === false ? "" : " "));
       const presets = [];
       if (f.meRoles && store.user && f.meRoles.indexOf(store.user.role) >= 0) presets.push([ico("user-check", 15), t("Office_Me", store.user.display_name || store.user.username), "@me", () => pick("@me")]);
       if (f.valueType === "date") {
@@ -479,7 +480,7 @@ export function initOrders(app) {
       const shownPresets = presets.filter((p) => !partial || norm(p[1]).includes(partial) || String(p[2]).toLowerCase().includes(partial));
       const title = popTitle((neg ? t("Office_Exclude") + " \u00b7 " : "") + colLabel(f.colKey));
       nodes.push(title);
-      const valRows = vals.map((v) => acRow(f.colKey === "status" ? dot(v) : ico("f-" + f.colKey, 15), valueLabel(f.colKey, v), null, () => pick(v), counts.get(v)));
+      const valRows = vals.map((v) => acRow(f.colKey === "status" ? dot(v) : ico("f-" + f.colKey, 15), valueLabel(f.colKey, v), null, () => pick(exact(v)), counts.get(v)));
       const presetRows = shownPresets.map((p) => acRow(p[0], p[1], p[2], p[3]));
       if (presetRows.length && valRows.length) {
         const pinned = el("div", "gh-ac-pinned");

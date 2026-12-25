@@ -302,12 +302,17 @@ function applyRow(row) {
   store.emit("rows");
 }
 
+// An answer that was asked for before the tray last changed is dropped, or it would bring a removed file back.
+let trayGen = 0;
+export function setTray(items) {
+  trayGen++;
+  store.dropzone = items;
+  store.emit("dropzone");
+}
 export async function loadDropzone() {
+  const gen = ++trayGen;
   const res = await call("GET", API.dropzoneFiles);
-  if (res.ok && Array.isArray(res.data.items)) {
-    store.dropzone = res.data.items;
-    store.emit("dropzone");
-  }
+  if (gen === trayGen && res.ok && Array.isArray(res.data.items)) setTray(res.data.items);
   return res;
 }
 

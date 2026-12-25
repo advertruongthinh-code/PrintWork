@@ -196,7 +196,11 @@ async function officeApi(req, res, path, url) {
     const mk = (list, p) => list.map((name, i) => ({ id: i + 1, name, active: true, read_token: p + (i + 1), delete_action: "archive" }));
     return send(res, 200, { printers: mk(names.printers, "qa-p").map((p, i) => Object.assign(p, { max_width_mm: PRINTER_WIDTH_MM[i] })), materials: mk(names.materials, "qa-m"), post_processes: mk(names.post_processes, "qa-pp"), printer_materials: PRINTER_MATERIALS });
   }
-  if (path === "/local/api/dropzone/files" && req.method === "GET") return send(res, 200, { items: office.dropzone });
+  if (path === "/local/api/dropzone/files" && req.method === "GET") {
+    const items = office.dropzone; // read before the delay, so a delayed answer is really an old one
+    if (office.faults.tray) await new Promise((r) => setTimeout(r, office.faults.tray.delay_ms));
+    return send(res, 200, { items });
+  }
   if (path === "/local/api/dropzone/files/remove") {
     const body = await readBody(req);
     const drop = new Set(Array.isArray(body.rel_paths) ? body.rel_paths : []);
@@ -214,6 +218,7 @@ async function officeApi(req, res, path, url) {
   if (path === "/local/api/orders/batch-draft") {
     const body = await readBody(req);
     office.writes.push({ method: req.method, path, body });
+    if (office.faults.draft) await new Promise((r) => setTimeout(r, office.faults.draft.delay_ms));
     if (!Array.isArray(body.dropzone_rel_paths) || !body.common) return send(res, 400, { error_code: "validation_failed", message: "Err_validation_failed" });
     const items = body.dropzone_rel_paths.map((rel) => {
       const id = Math.max(...office.orders.map((o) => o.id)) + 1;
