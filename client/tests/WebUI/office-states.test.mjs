@@ -280,7 +280,7 @@ test("a file dropped on the page is ignored: neither the Office nor the sign-in 
     await app.eval("(window.qaHere = true, window.addEventListener('drop', (e) => { window.qaDrop = e.defaultPrevented; }), true)");
     const data = { items: [], files: [file], dragOperationsMask: 1 };
     for (const type of ["dragEnter", "dragOver", "drop"]) await app.page.send("Input.dispatchDragEvent", { type, x: 600, y: 300, data });
-    await new Promise((r) => setTimeout(r, 400));
+    await app.until(() => app.eval("window.qaDrop !== undefined"), "the drop reached the page");
     assert.deepEqual(await app.eval("[window.qaHere === true, window.qaDrop, location.protocol]"), [true, true, "http:"]);
   };
   await app.open({ rows: 60 });

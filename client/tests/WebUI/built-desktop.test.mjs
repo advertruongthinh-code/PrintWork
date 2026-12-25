@@ -117,6 +117,21 @@ test("a batch publishes the selected drafts and clears the selection", async () 
   await filter("");
 });
 
+test("only cancelled orders can be soft-deleted: the panel offers it there alone, and the bridge refuses it elsewhere", async () => {
+  const { rows } = (await api("GET", "orders")).data;
+  for (const status of ["ready", "done", "cancelled"]) {
+    const row = rows.find((r) => r.status === status);
+    await filter("ma_lenh:=" + row.code);
+    await page.click('#ordersTbody tr[data-id="' + row.id + '"] td[data-col-key="code"]');
+    await page.until("document.getElementById('rpFooter') && document.getElementById('rpHeaderTitle').textContent.includes('" + row.code + "')");
+    assert.equal(await page.run(() => Boolean(document.querySelector('#rpFooter [data-act="soft-delete"]'))), status === "cancelled", status);
+    if (status === "cancelled") continue;
+    const res = await api("POST", "orders/" + row.id + "/soft-delete", { expected_revision: row.revision, reason_code: "duplicate_order", reason_text: null });
+    assert.deepEqual([res.ok, res.data.error_code], [false, "order_immutable_in_status"]);
+  }
+  await filter("");
+});
+
 test("the layout is saved by the bridge and comes back after a reload", async () => {
   await page.click("#sidebarToggleBtn");
   await page.click("#toggleDropzoneBtn");
