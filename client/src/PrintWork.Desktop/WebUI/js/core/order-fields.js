@@ -1,0 +1,109 @@
+// The editable order, shared by the inline row and the detail panel: values read from a detail, the server's limits on them
+// and the requests that save a change. Sizes and quantity are text in mm and pieces, due is epoch seconds.
+import { API, t, call, store, isoFromMs, fmtDate, fmtDateTime, dimFromMm } from "./store.js";
+
+const text = (v) => (v === null || v === undefined ? "" : String(v));
+export const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+export const catalog = (kind) => (store.catalogs && store.catalogs[kind]) || [];
+export const nameOf = (kind, id) => { const it = catalog(kind).find((x) => x.id === id); return it ? it.name : id ? "#" + id : ""; };
+export function fits(printerId, materialId) {
+  const m = catalog("printer_materials").find((x) => x.printer_id === printerId);
+  return !m || !m.material_ids || m.material_ids.indexOf(materialId) >= 0;
+}
+export const materialsFor = (printerId) => catalog("materials").filter((m) => m.active !== false && fits(printerId, m.id));
+// As in the mockup: a material the new printer cannot take is replaced, in plain sight, by the first one it can.
+export function withPrinter(printerId, materialId) {
+  const ok = materialsFor(printerId);
+  return { printer: printerId, material: ok.length && !ok.some((m) => m.id === materialId) ? ok[0].id : materialId };
+}
+
+export function valuesOf(d) {
+  const o = d.order;
+  return {
+    customer: text(o.customer_name), due: o.expected_delivery_at === undefined ? null : o.expected_delivery_at, received: text(o.received_date),
+    printer: o.printer_id || null, material: o.material_id || null, width: text(o.width_mm), height: text(o.height_mm), qty: text(o.quantity),
+    finishes: (d.post_process_ids || []).slice().sort((a, b) => a - b),
+    performer: text(o.performer_username), performerName: text(o.performer_display_name), note: text(o.notes)
+  };
+}
+// The user's input for these fields over newer server values; the others follow the server.
+export function keepInput(theirs, form, keys) {
+  const out = Object.assign({}, theirs);
+  keys.forEach((k) => { out[k] = form[k]; });
+  if (keys.indexOf("performer") >= 0) out.performerName = form.performerName;
+  return out;
+}
+
+// key -> [label, text for people]
+export const FIELDS = {
+  customer: ["Col_Customer", (v) => v.customer],
+  due: ["Office_Col_Due", (v) => (v.due === null ? t("DeliveryPicker_Unscheduled") : fmtDateTime(v.due * 1000))],
+  received: ["Col_ReceivedDate", (v) => fmtDate(v.received)],
+  printer: ["Col_Printer", (v) => nameOf("printers", v.printer)],
+  material: ["Office_Material", (v) => nameOf("materials", v.material)],
+  width: ["Detail_Width", (v) => dimFromMm(v.width)],
+  height: ["Detail_Height", (v) => dimFromMm(v.height)],
+  qty: ["Detail_Quantity", (v) => v.qty],
+  finishes: ["Col_PostProcesses", (v) => v.finishes.map((id) => nameOf("post_processes", id)).join(", ")],
+  performer: ["Col_Performer", (v) => v.performerName || v.performer],
+  note: ["Detail_Notes", (v) => v.note]
+};
+export const changedKeys = (keys, base, form) => keys.filter((k) => !same(form[k], base[k]));
+
+export const positive = (v) => /^[1-9]\d{0,8}$/.test(v);
+// Field -> message, for what the server would refuse or quietly not save.
+export function problems(published, base, form) {
+  const p = {};
+  const moved = (k) => !same(form[k], base[k]);
+  if (!form.customer.trim() && (published || base.customer)) p.customer = t("Office_CustomerRequired");
+  if (form.due !== null && form.received && isoFromMs(form.due * 1000) < form.received) p.due = t("Office_DueBeforeReceived");
+  // The server keeps the old value for a missing number, so an emptied field must not look saved.
+  ["width", "height", "qty"].forEach((k) => { if (!positive(form[k]) && (published || moved(k))) p[k] = t("Office_SizeInvalid"); });
+  const pr = catalog("printers").find((x) => x.id === form.printer);
+  const narrow = Math.min(Number(form.width), Number(form.height));
+  if (!p.width && !p.height && pr && pr.max_width_mm && narrow > pr.max_width_mm) p.width = t("Office_WidthExceeds", narrow, pr.name, pr.max_width_mm);
+  // As the server: a published order keeps an old pair until one side of it changes.
+  if ((!published || moved("printer") || moved("material")) && form.printer && form.material && !fits(form.printer, form.material)) p.material = t("Err_material_incompatible");
+  return p;
+}
+
+const PATCH = {
+  customer: (v) => ({ customer_name: v.customer.trim() }),
+  due: (v) => ({ expected_delivery_at: v.due }),
+  received: (v) => ({ received_date: v.received }),
+  printer: (v) => ({ printer_id: v.printer }),
+  material: (v) => ({ material_id: v.material }),
+  width: (v) => ({ width_mm: Number(v.width) }),
+  height: (v) => ({ height_mm: Number(v.height) }),
+  qty: (v) => ({ quantity: Number(v.qty) }),
+  finishes: (v) => ({ post_process_ids: v.finishes }),
+  performer: (v) => ({ performer_username: v.performer, performer_display_name: v.performerName || v.performer }),
+  note: (v) => ({ notes: v.note }),
+  path: (v) => ({ manual_file_rel_path: v.relPath })
+};
+// [method, url, body, keys] in the order the server accepts. A published order changes its printer on its own route.
+export function saveRequests(id, published, base, form, keys) {
+  const apart = published && keys.indexOf("printer") >= 0;
+  const out = [];
+  const fields = keys.filter((k) => PATCH[k] && !(apart && k === "printer"));
+  if (fields.length) out.push(["PATCH", API.order(id), Object.assign({}, ...fields.map((k) => PATCH[k](form))), fields]);
+  if (apart) {
+    const pr = catalog("printers").find((x) => x.id === form.printer) || {};
+    const takesSaved = fits(form.printer, base.material) && !(pr.max_width_mm && Math.min(Number(base.width), Number(base.height)) > pr.max_width_mm);
+    // The server checks printer, material and size after each request, so the printer goes first only if it takes the saved values.
+    out[takesSaved ? "unshift" : "push"](["POST", API.orderAction(id, "change-printer"), { printer_id: form.printer }, ["printer"]]);
+  }
+  if (keys.indexOf("doneAt") >= 0) out.push(["PATCH", API.orderAction(id, "done-at"), { done_at: form.doneAt }, ["doneAt"]]);
+  return out;
+}
+// One after the other, each on the revision the one before returned; onSaved(detail, keys) after each. The refused answer, or null.
+export async function sendRequests(list, revision, reason, onSaved) {
+  let at = revision;
+  for (const [method, url, body, keys] of list) {
+    const res = await call(method, url, Object.assign({ expected_revision: at }, body, reason));
+    if (!res.ok) return res;
+    at = res.data.order.revision;
+    onSaved(res.data, keys);
+  }
+  return null;
+}

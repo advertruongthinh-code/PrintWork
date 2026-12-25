@@ -1,6 +1,7 @@
 // Inline edit of one Orders row (mockup startInlineOrderEdit). The form starts from the order detail, every write carries the revision
 // that was read, and a 409 shows both versions: nothing is overwritten until the user picks one.
-import { API, $, t, el, ico, call, errorText, store, fmtDate, isoFromMs, fmtDim, mmPerDim, loadCatalogs } from "../core/store.js";
+import { API, $, t, el, ico, call, errorText, store, fmtDate, isoFromMs, dimFromMm, dimToMm, loadCatalogs } from "../core/store.js";
+import { FIELDS, same, catalog, materialsFor, withPrinter, valuesOf, keepInput, changedKeys, problems, saveRequests, sendRequests } from "../core/order-fields.js";
 import { setNotice } from "../core/notice-bar.js";
 import { closePopover, showToast, requestConfirm } from "../core/confirm-modal.js";
 import { openMenu } from "../core/popover-menu.js";
@@ -11,33 +12,8 @@ const VN_SEC = 7 * 3600;
 const NO_DUE_TIME = 17 * 3600; // 05:00 PM, the mockup's default delivery time
 const dueAt = (iso, before) => Date.UTC(+iso.slice(0, 4), +iso.slice(5, 7) - 1, +iso.slice(8, 10)) / 1000 - VN_SEC + (before === null ? NO_DUE_TIME : (before + VN_SEC) % 86400);
 const dueIsoOf = (sec) => (sec === null ? "" : isoFromMs(sec * 1000));
-const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-const catalog = (kind) => (store.catalogs && store.catalogs[kind]) || [];
-const nameOf = (kind, id) => { const x = catalog(kind).find((c) => c.id === id); return x ? x.name : ""; };
-
-// Editable values in API units (mm, epoch seconds, catalog ids).
-function valuesOf(d) {
-  const o = d.order;
-  return {
-    customer: o.customer_name || "", printer: o.printer_id, material: o.material_id,
-    performer: { username: o.performer_username || "", name: o.performer_display_name || o.performer_username || "" },
-    size: [o.width_mm, o.height_mm], qty: o.quantity, due: o.expected_delivery_at, received: o.received_date || "",
-    finishes: (d.post_process_ids || []).slice().sort((a, b) => a - b), note: o.notes || ""
-  };
-}
-// field -> [column, API fields, text for the cell and the comparison]
-const FIELDS = {
-  customer: ["customer", (v) => ({ customer_name: v }), (v) => v],
-  printer: ["printer", (v) => ({ printer_id: v }), (v) => nameOf("printers", v)],
-  material: ["material", (v) => ({ material_id: v }), (v) => nameOf("materials", v)],
-  performer: ["performer", (v) => ({ performer_username: v.username, performer_display_name: v.name }), (v) => v.name],
-  size: ["dims", (v) => ({ width_mm: v[0], height_mm: v[1] }), (v) => v.map((x) => (x === null ? "" : fmtDim(x))).join("\u00d7")],
-  qty: ["qty", (v) => ({ quantity: v }), (v) => (v === null ? "" : String(v))],
-  due: ["due", (v) => ({ expected_delivery_at: v }), (v) => fmtDate(dueIsoOf(v))],
-  received: ["received", (v) => ({ received_date: v }), (v) => fmtDate(v)],
-  finishes: ["finishes", (v) => ({ post_process_ids: v }), (v) => v.map((id) => nameOf("post_processes", id)).join(", ")],
-  note: ["note", (v) => ({ notes: v }), (v) => v]
-};
+const KEYS = Object.keys(FIELDS);
+const columnOf = (key) => (key === "width" || key === "height" ? "dims" : key);
 
 // ctx: {table, label(colKey), isManager(), focusTable(), onSaved(id), onStale(id): the row on screen is behind the server}
 export function createRowEditor(ctx) {
@@ -61,14 +37,14 @@ export function createRowEditor(ctx) {
     i.addEventListener("input", () => onInput(i.value.trim()));
     return i;
   }
-  const number = (field, value, aria, scale, onInput) => {
-    const i = input(field, value, aria, (v) => onInput(v ? Number(v.replace(",", ".")) * scale : null));
+  const number = (field, value, aria, onInput) => {
+    const i = input(field, value, aria, onInput);
     i.classList.add("num");
     i.inputMode = "decimal";
     return i;
   };
   function pick(field, open) {
-    const label = ctx.label(FIELDS[field][0]);
+    const label = ctx.label(field);
     const b = control("pw-cell-pick is-edit", field, label);
     b.setAttribute("aria-haspopup", "true");
     const text = el("span");
@@ -79,18 +55,13 @@ export function createRowEditor(ctx) {
     b.appendChild(val);
     b.appendChild(chev);
     b.pwSync = () => {
-      text.textContent = FIELDS[field][2](cur.form[field]);
+      text.textContent = FIELDS[field][1](cur.form);
       b.setAttribute("aria-label", label + ": " + text.textContent);
     };
     b.addEventListener("click", (e) => { e.stopPropagation(); open(b, label); });
     return b;
   }
   const resync = () => cur.tr.querySelectorAll(".pw-cell-pick").forEach((b) => b.pwSync());
-  const fits = (printerId, materialId) => {
-    const m = catalog("printer_materials").find((x) => x.printer_id === printerId);
-    return !m || !m.material_ids || m.material_ids.indexOf(materialId) >= 0;
-  };
-  const materialsFor = (printerId) => catalog("materials").filter((m) => m.active !== false && fits(printerId, m.id));
 
   function openFinishes(anchor, label) {
     const list = el("div", "pw-pick-list");
@@ -111,7 +82,7 @@ export function createRowEditor(ctx) {
     openMenu(anchor, list, { role: "dialog", arrows: true, label });
   }
   function dateCell(field, isoOf, set) {
-    const label = ctx.label(FIELDS[field][0]);
+    const label = ctx.label(field);
     const b = control("pw-date-btn num", field, label);
     const text = el("span");
     b.appendChild(text);
@@ -142,15 +113,12 @@ export function createRowEditor(ctx) {
   const EDITORS = {
     customer: (label) => input("customer", cur.form.customer, label, (v) => { cur.form.customer = v; }),
     note: (label) => input("note", cur.form.note, label, (v) => { cur.form.note = v; }),
-    qty: (label) => number("qty", FIELDS.qty[2](cur.form.qty), label, 1, (v) => { cur.form.qty = v; }),
+    qty: (label) => number("qty", cur.form.qty, label, (v) => { cur.form.qty = v; }),
     dims: () => {
       const box = el("div", "pw-edit-pair");
-      [t("Detail_Width"), t("Detail_Height")].forEach((label, i) => {
+      ["width", "height"].forEach((key, i) => {
         if (i) box.appendChild(el("span", "pw-muted", "x"));
-        const mm = cur.form.size[i];
-        box.appendChild(number("size" + i, mm === null ? "" : fmtDim(mm), label, mmPerDim(), (v) => {
-          cur.form.size = cur.form.size.map((old, k) => (k === i ? (v === null ? null : Math.round(v)) : old));
-        }));
+        box.appendChild(number(key, dimFromMm(cur.form[key]), t(FIELDS[key][0]), (v) => { cur.form[key] = dimToMm(v); }));
       });
       return box;
     },
@@ -159,10 +127,7 @@ export function createRowEditor(ctx) {
     printer: () => pick("printer", (b, label) => openPicker(b, activePrinters().map((p) => ({ value: p.id, label: printerLabel(p) })), {
       current: cur.form.printer, label,
       onPick: (x) => {
-        cur.form.printer = x.value;
-        // As in the mockup: a material the new printer cannot take is replaced, in plain sight, by the first one it can.
-        const ok = materialsFor(x.value);
-        if (ok.length && !ok.some((m) => m.id === cur.form.material)) cur.form.material = ok[0].id;
+        Object.assign(cur.form, withPrinter(x.value, cur.form.material));
         resync();
       }
     })),
@@ -170,7 +135,7 @@ export function createRowEditor(ctx) {
       current: cur.form.material, label, onPick: (x) => { cur.form.material = x.value; resync(); }
     })),
     performer: () => pick("performer", (b, label) => openPicker(b, performerOptions(), {
-      current: cur.form.performer.username, label, free: t("Office_OtherPerformer"), onPick: (x) => { cur.form.performer = { username: x.value, name: x.label }; resync(); }
+      current: cur.form.performer, label, free: t("Office_OtherPerformer"), onPick: (x) => { Object.assign(cur.form, { performer: x.value, performerName: x.label }); resync(); }
     })),
     finishes: () => pick("finishes", openFinishes)
   };
@@ -238,32 +203,17 @@ export function createRowEditor(ctx) {
   }
 
   // ---------- Save ----------
-  function problem(s, changed) {
-    const f = s.form;
-    const bad = (n) => !Number.isInteger(n) || n <= 0;
-    if (s.published && !f.customer) return ["customer", t("Office_CustomerRequired")];
-    if (changed.indexOf("size") >= 0 && f.size.some(bad)) return ["size", t("Office_SizeInvalid")];
-    if (changed.indexOf("qty") >= 0 && bad(f.qty)) return ["qty", t("Office_SizeInvalid")];
-    if (f.due !== null && f.received && dueIsoOf(f.due) < f.received) return ["due", t("Office_DueBeforeReceived")];
-    const p = catalog("printers").find((x) => x.id === f.printer);
-    const narrow = Math.min(f.size[0], f.size[1]);
-    if (p && p.max_width_mm && narrow > p.max_width_mm) return ["size", t("Office_WidthExceeds", narrow, p.name, p.max_width_mm)];
-    // As the server: a published order keeps an old pair until one side of it changes.
-    const pairMatters = !s.published || changed.indexOf("printer") >= 0 || changed.indexOf("material") >= 0;
-    if (pairMatters && f.printer && f.material && !fits(f.printer, f.material)) return ["material", t("Err_material_incompatible")];
-    return null;
-  }
   // Closes the form at once; a refused or failed save opens it again with the same input.
   async function commit() {
     if (!cur) return;
     const s = close();
-    const changed = Object.keys(FIELDS).filter((f) => !same(s.form[f], s.base[f]));
+    const changed = changedKeys(KEYS, s.base, s.form);
     if (!changed.length) return;
-    const bad = problem(s, changed);
+    const bad = Object.entries(problems(s.published, s.base, s.form))[0];
     if (bad) {
       showToast(bad[1]);
       // After the click that ended the edit has done its own work on the table.
-      setTimeout(() => reopen(Object.assign(s, { col: FIELDS[bad[0]][0] }), bad[1]), 0);
+      setTimeout(() => reopen(Object.assign(s, { col: columnOf(bad[0]) }), bad[1]), 0);
       return;
     }
     let reason = { reason_code: null, reason_text: null };
@@ -276,31 +226,24 @@ export function createRowEditor(ctx) {
     }
     await send(s, changed, reason);
   }
-  async function send(s, changed, reason) {
-    // The server takes a printer change on a published order only through change-printer.
-    const printerApart = s.published && changed.indexOf("printer") >= 0;
-    const fields = changed.filter((f) => !(printerApart && f === "printer"));
-    let revision = s.revision;
-    if (fields.length) {
-      const res = await call("PATCH", API.order(s.id), Object.assign({ expected_revision: revision }, reason, ...fields.map((f) => FIELDS[f][1](s.form[f]))));
-      if (!res.ok) { failed(s, changed, reason, res); return; }
-      revision = res.data.order.revision;
-    }
-    if (printerApart) {
-      const res = await call("POST", API.orderAction(s.id, "change-printer"), Object.assign({ expected_revision: revision, printer_id: s.form.printer }, reason));
-      if (!res.ok && !fields.length) { failed(s, changed, reason, res); return; }
-      if (!res.ok) {
-        showToast(t("Office_EditPartial", s.code, errorText(res)));
-        ctx.onSaved(s.id);
-        return;
-      }
-    }
-    showToast(t("Office_Saved", s.code));
-    ctx.onSaved(s.id);
+  // Takes d as the new base; the fields in mine keep the input.
+  function rebase(s, d, mine) {
+    const theirs = valuesOf(d);
+    Object.assign(s, { revision: d.order.revision, base: theirs, published: Boolean(d.order.published_at), form: keepInput(theirs, s.form, mine) });
   }
-  function failed(s, changed, reason, res) {
+  async function send(s, changed, reason) {
+    let left = changed;
+    const res = await sendRequests(saveRequests(s.id, s.published, s.base, s.form, changed), s.revision, reason, (d, keys) => {
+      left = left.filter((k) => keys.indexOf(k) < 0);
+      rebase(s, d, left);
+    });
+    if (left.length < changed.length) ctx.onSaved(s.id);
+    if (res) failed(s, left, reason, res, left.length < changed.length);
+    else showToast(t("Office_Saved", s.code));
+  }
+  function failed(s, changed, reason, res, partly) {
     if (res.status === 409 && res.data.error_code === "revision_conflict") { conflict(s, changed, reason); return; }
-    const why = errorText(res);
+    const why = partly ? t("Office_EditPartial", s.code, errorText(res)) : errorText(res);
     showToast(why);
     if (res.status === 403 || res.status === 404 || res.status === 409) ctx.onStale(s.id);
     else reopen(s, why);
@@ -314,11 +257,8 @@ export function createRowEditor(ctx) {
       ctx.onStale(s.id);
       return;
     }
-    const theirs = valuesOf(res.data);
-    const choice = await askConflict(s, changed, theirs);
-    Object.assign(s, { revision: res.data.order.revision, base: theirs, published: Boolean(res.data.order.published_at) });
-    // Fields this user did not touch always follow the server.
-    s.form = Object.assign({}, theirs, Object.fromEntries(changed.map((f) => [f, s.form[f]])));
+    const choice = await askConflict(s, changed, valuesOf(res.data));
+    rebase(s, res.data, changed);
     if (choice === "mine") { await send(s, changed, reason); return; }
     if (choice === "back") reopen(s);
     ctx.onStale(s.id);
@@ -345,7 +285,7 @@ export function createRowEditor(ctx) {
         table.appendChild(tr);
       };
       line(true, [t("Office_ConflictField"), t("Office_ConflictMine"), t("Cert_Server")]);
-      changed.forEach((f) => line(false, [ctx.label(FIELDS[f][0]), FIELDS[f][2](s.form[f]), FIELDS[f][2](theirs[f])]));
+      changed.forEach((f) => line(false, [t(FIELDS[f][0]), FIELDS[f][1](s.form), FIELDS[f][1](theirs)]));
       bar.appendChild(table);
       const btns = el("div", "confirm-btns");
       const done = (choice) => {

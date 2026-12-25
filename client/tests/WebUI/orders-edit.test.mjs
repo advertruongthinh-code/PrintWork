@@ -96,10 +96,10 @@ test("a published order needs a reason, and its printer goes through change-prin
   await app.click("#pwConfirmCard .btn-primary");
   const sent = await app.until(async () => { const w = await writes(); return w.length === 2 ? w : null; }, "two writes");
   assert.deepEqual(sent.map((w) => [w.method, w.path.split("/").pop(), w.body.expected_revision, w.body.reason_code]), [
-    ["PATCH", String(row.id), row.revision, "printer_maintenance_switch"], ["POST", "change-printer", row.revision + 1, "printer_maintenance_switch"]
-  ]);
-  assert.equal("printer_id" in sent[0].body, false);
-  assert.equal(sent[1].body.printer_id, 3);
+    ["POST", "change-printer", row.revision, "printer_maintenance_switch"], ["PATCH", String(row.id), row.revision + 1, "printer_maintenance_switch"]
+  ]); // the new printer takes the saved material and size, so it goes first
+  assert.equal(sent[0].body.printer_id, 3);
+  assert.equal("printer_id" in sent[1].body, false);
 });
 
 test("typing survives a refresh and scrolling out of the window; a click outside saves", async () => {
@@ -165,4 +165,27 @@ test("the saved row shows at once, from the answer of the save", async () => {
   await new Promise((r) => setTimeout(r, 300));
   assert.equal(await app.eval("document.querySelector('" + cell(row.id, "customer") + "').textContent"), "Hien ngay");
   assert.equal(await app.eval("document.getElementById('exportOrdersBtn').disabled"), true); // until Core announces the new snapshot
+});
+
+const CATALOGS = {
+  printers: [{ id: 1, name: "P1", max_width_mm: 1600 }, { id: 2, name: "P2", max_width_mm: 3200 }],
+  materials: [{ id: 1, name: "M1" }, { id: 5, name: "M5" }],
+  printer_materials: [{ printer_id: 1, material_ids: [1] }, { printer_id: 2, material_ids: [1, 5] }]
+};
+test("printer and material change in the order the server accepts, and both editors share the limits", async () => {
+  await app.open({ rows: 60 });
+  const out = await app.eval(`(async () => {
+    const f = await import("/js/core/order-fields.js");
+    const { store } = await import("/js/core/store.js");
+    store.catalogs = ${JSON.stringify(CATALOGS)};
+    const base = f.valuesOf({ order: { customer_name: "A", printer_id: 1, material_id: 1, width_mm: 1500, height_mm: 900, quantity: 2, received_date: "2026-12-16" }, post_process_ids: [] });
+    const routes = (from, change) => { const form = Object.assign({}, from, change); return f.saveRequests(7, true, from, form, f.changedKeys(Object.keys(f.FIELDS), from, form)).map((r) => r[1].split("/").pop()); };
+    const wide = Object.assign({}, base, { printer: 2, width: "2000", height: "1900" });
+    return {
+      printerFirst: routes(base, { printer: 2, material: 5 }), // the old printer cannot take the new material
+      sizeFirst: routes(wide, { printer: 1, width: "1500" }), // the new printer cannot take the old size
+      bad: Object.keys(f.problems(true, base, Object.assign({}, base, { customer: " ", qty: "0", due: Date.parse("2026-12-15T10:00:00+07:00") / 1000, material: 5 })))
+    };
+  })()`);
+  assert.deepEqual(out, { printerFirst: ["change-printer", "7"], sizeFirst: ["7", "change-printer"], bad: ["customer", "due", "qty", "material"] });
 });

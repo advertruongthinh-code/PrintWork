@@ -1069,7 +1069,7 @@
   <data name="Office_DimUnit" xml:space="preserve"><value>Đơn vị kích thước</value></data>
   <data name="Office_DragReorder" xml:space="preserve"><value>Kéo để đổi thứ tự</value></data>
   <data name="Office_EditMore" xml:space="preserve"><value>Sửa tiếp</value></data>
-  <data name="Office_EditPartial" xml:space="preserve"><value>Đã lưu {0}, riêng máy in chưa đổi được: {1}</value></data>
+  <data name="Office_EditPartial" xml:space="preserve"><value>Lệnh {0} mới lưu được một phần: {1}</value></data>
   <data name="Office_FilterByValue" xml:space="preserve"><value>Lọc theo giá trị…</value></data>
   <data name="Office_FilterErr_unquoted_paren" xml:space="preserve"><value>Chữ có dấu ngoặc tròn phải đặt trong ngoặc kép, ví dụ "Decal (mờ)".</value></data>
   <data name="Office_FilterTitle" xml:space="preserve"><value>Lọc: {0}</value></data>

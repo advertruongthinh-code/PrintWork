@@ -4,6 +4,7 @@
 import { API, $, t, el, ico, clear, call, errorText, store, badge, fmtDate, fmtDateTime, fmtShort, fmtAreaUnit, units, dimFromMm, dimToMm, orderImageUrl, time12, isoFromMs, addDays, loadCatalogs, isOverdue } from "../core/store.js";
 import { requestConfirm, showToast, openPopover, closePopover, popItem, popTitle, popSep, REASON_LABEL } from "../core/confirm-modal.js";
 import { openCalendar } from "../core/pw-calendar-widget.js";
+import * as fields from "../core/order-fields.js";
 import { nasLabel, zoneLabel } from "./orders-view.js";
 
 const SVG = "http://www.w3.org/2000/svg";
@@ -40,10 +41,7 @@ const EVENT_LABEL = {
 };
 
 // ---------- Editable model ----------
-const catalog = (kind) => (store.catalogs && Array.isArray(store.catalogs[kind]) ? store.catalogs[kind] : []);
-const itemOf = (kind, id) => catalog(kind).find((x) => x.id === id);
-const nameOf = (kind, id) => { const it = itemOf(kind, id); return it ? it.name : "#" + id; };
-const materialsOf = (printerId) => { const m = catalog("printer_materials").find((x) => x.printer_id === printerId); return m && Array.isArray(m.material_ids) ? m.material_ids : []; };
+const { same, catalog, nameOf, positive } = fields;
 
 // WebOrderProjector.StatusGroup.
 function statusOf(d) {
@@ -54,30 +52,19 @@ function statusOf(d) {
 }
 const uncJoin = (root, rel) => (rel ? String(root || "").replace(/\\+$/, "") + "\\" + rel.replace(/\//g, "\\") : "");
 const text = (v) => (v === null || v === undefined ? "" : String(v));
-const moment = (ms) => fmtDate(isoFromMs(ms)) + " " + time12(ms);
 
-// [draft key, label key, display]. status and version are compared but never edited here.
-const FIELDS = [
-  ["status", "Col_Status", (v) => badge(v).textContent],
-  ["version", "Col_FileVersion", (v) => "v" + v],
-  ["customer", "Col_Customer", (v) => v],
-  ["due", "Office_Col_Due", (v) => (v === null ? t("DeliveryPicker_Unscheduled") : moment(v * 1000))],
-  ["doneAt", "Col_DoneAt", (v) => (v === null ? "" : moment(v))],
-  ["printer", "Col_Printer", (v) => (v ? nameOf("printers", v) : "")],
-  ["material", "Office_Material", (v) => (v ? nameOf("materials", v) : "")],
-  ["width", "Detail_Width", (v) => dimFromMm(v)],
-  ["height", "Detail_Height", (v) => dimFromMm(v)],
-  ["qty", "Detail_Quantity", (v) => v],
-  ["finishes", "Col_PostProcesses", (v) => v.map((id) => nameOf("post_processes", id)).join(", ")],
-  ["performer", "Col_Performer", (v, d) => d.performerName || v],
-  ["note", "Detail_Notes", (v) => v],
-  ["path", "Office_FilePath", (v) => v]
-];
-const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+// status and version are compared but never edited here; neither is the received date.
+const FIELDS = Object.assign({
+  status: ["Col_Status", (v) => badge(v.status).textContent],
+  version: ["Col_FileVersion", (v) => "v" + v.version]
+}, fields.FIELDS, {
+  doneAt: ["Col_DoneAt", (v) => (v.doneAt === null ? "" : fmtDateTime(v.doneAt))],
+  path: ["Office_FilePath", (v) => v.path]
+});
+const KEYS = Object.keys(FIELDS);
 // The NAS copy finishing (sync to ready) is not somebody else's edit.
 const stage = (v) => (v === "ready" ? "sync" : v);
 const differs = (k, a, b) => (k === "status" ? stage(a.status) !== stage(b.status) : !same(a[k], b[k]));
-const positive = (v) => /^[1-9]\d{0,8}$/.test(v);
 const TIMES = [540, 615, 870, 975, 1020]; // quick picks of the mockup, minutes after midnight
 const minutesOf = (ms) => { const d = new Date(ms + 7 * 3600000); return d.getUTCHours() * 60 + d.getUTCMinutes(); };
 const atVn = (iso, minutes) => Date.parse(iso + "T00:00:00+07:00") + minutes * 60000;
@@ -101,7 +88,7 @@ export function initInspector(app) {
   const roots = () => app.uncRoots || {};
   const role = () => (store.user ? store.user.role : "");
   const isOffice = () => role() === "manager" || role() === "coordinator";
-  const dirtyKeys = () => (draft ? FIELDS.map((f) => f[0]).filter((k) => !same(draft[k], base[k])) : []);
+  const dirtyKeys = () => (draft ? fields.changedKeys(KEYS, base, draft) : []);
   // Server rule (patch_order): only pending orders take field edits; a done order only takes its completion time.
   const canEdit = (d) => isOffice() && d.order.status === "pending";
 
@@ -112,25 +99,14 @@ export function initInspector(app) {
   }
   function toDraft(d) {
     const o = d.order;
-    return {
-      status: statusOf(d), version: o.file_version || 0, customer: text(o.customer_name),
-      due: o.expected_delivery_at === undefined ? null : o.expected_delivery_at, doneAt: o.done_at || null,
-      printer: o.printer_id || null, material: o.material_id || null,
-      width: text(o.width_mm), height: text(o.height_mm), qty: text(o.quantity),
-      finishes: (d.post_process_ids || []).slice().sort((a, b) => a - b),
-      performer: text(o.performer_username), performerName: text(o.performer_display_name),
-      note: text(o.notes), path: uncOf(o)
-    };
+    return Object.assign(fields.valuesOf(d), { status: statusOf(d), version: o.file_version || 0, doneAt: o.done_at || null, path: uncOf(o) });
   }
   // Takes d as the new base and keeps the user's unsaved fields, except the ones just saved.
   function adopt(d, saved) {
     const keep = dirtyKeys().filter((k) => !saved || saved.indexOf(k) < 0);
-    const mine = draft;
     detail = d;
     base = toDraft(d);
-    draft = toDraft(d);
-    keep.forEach((k) => { draft[k] = mine[k]; });
-    if (keep.indexOf("performer") >= 0) draft.performerName = mine.performerName;
+    draft = fields.keepInput(base, draft, keep);
     conflict = null;
   }
   function discard() {
@@ -180,7 +156,7 @@ export function initInspector(app) {
     const d = await fetchDetail(ids[0]);
     if (!d || d.order.revision < (conflict || detail).order.revision) return;
     const theirs = toDraft(d);
-    const changedThere = FIELDS.some((f) => differs(f[0], theirs, base));
+    const changedThere = KEYS.some((k) => differs(k, theirs, base));
     const mineLeft = dirtyKeys().filter((k) => !same(draft[k], theirs[k]));
     if (mineLeft.length && changedThere) {
       conflict = d;
@@ -397,18 +373,13 @@ export function initInspector(app) {
     if (!store.catalogs) await loadCatalogs();
     const items = catalog("printers").filter((p) => p.active !== false || p.id === draft.printer).map((p) => popItem(p.name + (p.max_width_mm ? " (" + p.max_width_mm / 1000 + "m)" : ""), {
       active: p.id === draft.printer,
-      onClick: () => {
-        const ok = materialsOf(p.id);
-        const first = catalog("materials").find((m) => m.active !== false && ok.indexOf(m.id) >= 0);
-        choose("rpPrinterBtn", { printer: p.id, material: first && ok.indexOf(draft.material) < 0 ? first.id : draft.material });
-      }
+      onClick: () => choose("rpPrinterBtn", fields.withPrinter(p.id, draft.material))
     }));
     openPopover(btn, scroller(items.length ? items : [popTitle(t("Office_None"))]), { focus: true, minWidth: btn.offsetWidth });
   }
   async function openMaterials(btn) {
     if (!store.catalogs) await loadCatalogs();
-    const ok = draft.printer ? materialsOf(draft.printer) : catalog("materials").map((m) => m.id);
-    const items = catalog("materials").filter((m) => m.active !== false && ok.indexOf(m.id) >= 0).map((m) => popItem(m.name, { active: m.id === draft.material, onClick: () => choose("rpMaterialBtn", { material: m.id }) }));
+    const items = fields.materialsFor(draft.printer).map((m) => popItem(m.name, { active: m.id === draft.material, onClick: () => choose("rpMaterialBtn", { material: m.id }) }));
     openPopover(btn, scroller(items.length ? items : [popTitle(t("Office_None"))]), { focus: true, minWidth: btn.offsetWidth });
   }
   // shortcut: operators known from the loaded orders plus free entry, until a bridge route lists AD operators.
@@ -496,13 +467,13 @@ export function initInspector(app) {
 
     const received = ord.received_date || null;
     const late = isOverdue({ status: draft.status, due_sort: draft.due }, store.todayIso) ? " pw-danger" : "";
-    const dueText = draft.due === null ? t("DeliveryPicker_Unscheduled") : moment(draft.due * 1000);
+    const dueText = draft.due === null ? t("DeliveryPicker_Unscheduled") : fmtDateTime(draft.due * 1000);
     const firstDay = received && received > store.todayIso ? received : store.todayIso;
     b.appendChild(row(t("Office_Col_Due"), ro ? fixed(dueText, "num" + late) : pick("rpDueBtn", dueText, (btn) => openMoment(btn, draft.due === null ? null : draft.due * 1000, (ms) => ({ due: ms === null ? null : ms / 1000 }), { from: firstDay, fallback: firstDay, clear: true }), "num" + late)));
     b.appendChild(errorRow("rpDueErr"));
     b.appendChild(row(t("Col_ReceivedDate"), fixed(received && fmtDate(received), "num pw-muted")));
     if (draft.status === "done") {
-      const doneText = draft.doneAt ? moment(draft.doneAt) : "";
+      const doneText = draft.doneAt ? fmtDateTime(draft.doneAt) : "";
       b.appendChild(row(t("Col_DoneAt"), !isOffice() || conflict ? fixed(doneText, "num") : pick("rpDoneAtBtn", doneText, (btn) => openMoment(btn, draft.doneAt, (ms) => ({ doneAt: ms }), { from: addDays(store.todayIso, -4), fallback: store.todayIso }), "num")));
       b.appendChild(errorRow("rpDoneErr"));
     }
@@ -600,13 +571,14 @@ export function initInspector(app) {
     thead.appendChild(hr);
     table.appendChild(thead);
     const tb = el("tbody");
-    FIELDS.filter((f) => differs(f[0], draft, theirs)).forEach(([k, labelKey, show]) => {
+    KEYS.filter((k) => differs(k, draft, theirs)).forEach((k) => {
+      const [labelKey, show] = FIELDS[k];
       const tr = el("tr");
       const th = el("th", null, t(labelKey));
       th.scope = "row";
       tr.appendChild(th);
-      tr.appendChild(el("td", same(draft[k], base[k]) ? "pw-muted" : "pw-strong", show(draft[k], draft) || "\u2014"));
-      tr.appendChild(el("td", same(theirs[k], base[k]) ? "pw-muted" : "pw-strong", show(theirs[k], theirs) || "\u2014"));
+      tr.appendChild(el("td", same(draft[k], base[k]) ? "pw-muted" : "pw-strong", show(draft) || "\u2014"));
+      tr.appendChild(el("td", same(theirs[k], base[k]) ? "pw-muted" : "pw-strong", show(theirs) || "\u2014"));
       tb.appendChild(tr);
     });
     table.appendChild(tb);
@@ -628,17 +600,10 @@ export function initInspector(app) {
 
   // ---------- Save ----------
   function problems() {
-    const p = { due: "", done: "", size: "", path: "" };
+    const p = fields.problems(draft.status !== "draft", base, draft);
+    p.size = p.width || p.height || p.qty;
     const received = detail.order.received_date;
-    const sizes = [draft.width, draft.height, draft.qty];
-    const published = draft.status !== "draft";
-    if (draft.due !== null && received && isoFromMs(draft.due * 1000) < received) p.due = t("Office_DueBeforeReceived");
     if (!same(draft.doneAt, base.doneAt) && (draft.doneAt > Date.now() || (received && isoFromMs(draft.doneAt) < received))) p.done = t("Detail_DoneAtOutOfRange");
-    const pr = itemOf("printers", draft.printer);
-    const narrow = Math.min(Number(draft.width), Number(draft.height));
-    // The server keeps the old value for a missing number, so an emptied field must not look saved.
-    if (["width", "height", "qty"].some((k, i) => !positive(sizes[i]) && (published || !same(draft[k], base[k])))) p.size = t("Office_SizeInvalid");
-    else if (pr && pr.max_width_mm && narrow > pr.max_width_mm) p.size = t("Office_WidthExceeds", narrow, pr.name, pr.max_width_mm);
     if (!same(draft.path, base.path) && relPath() === null) p.path = t("Office_PathOutsideRoot", text(roots().office_sanxuat_unc_root));
     return p;
   }
@@ -649,43 +614,14 @@ export function initInspector(app) {
     if (p.toLowerCase().indexOf(root.toLowerCase()) === 0) return p.slice(root.length).replace(/\\/g, "/") || null;
     return !p || p[0] === "\\" || p[1] === ":" ? null : p.replace(/\\/g, "/");
   }
-  const PATCH = {
-    customer: () => ({ customer_name: draft.customer.trim() }),
-    due: () => ({ expected_delivery_at: draft.due }),
-    printer: () => ({ printer_id: draft.printer }),
-    material: () => ({ material_id: draft.material }),
-    width: () => ({ width_mm: Number(draft.width) }),
-    height: () => ({ height_mm: Number(draft.height) }),
-    qty: () => ({ quantity: Number(draft.qty) }),
-    finishes: () => ({ post_process_ids: draft.finishes }),
-    performer: () => ({ performer_username: draft.performer, performer_display_name: draft.performerName || draft.performer }),
-    note: () => ({ notes: draft.note }),
-    path: () => ({ manual_file_rel_path: relPath() })
-  };
-  // Requests for the changed fields: [method, url, body, draft keys]. A published order changes its printer on its own route.
-  function requests(keys) {
-    const id = detail.order.id;
-    const published = draft.status !== "draft";
-    const out = [];
-    const patchKeys = keys.filter((k) => PATCH[k] && !(published && k === "printer"));
-    if (patchKeys.length) out.push(["PATCH", API.order(id), Object.assign({}, ...patchKeys.map((k) => PATCH[k]())), patchKeys]);
-    if (published && keys.indexOf("printer") >= 0) {
-      const pr = itemOf("printers", draft.printer) || {};
-      const fitsNow = materialsOf(draft.printer).indexOf(base.material) >= 0 && !(pr.max_width_mm && Math.min(Number(base.width), Number(base.height)) > pr.max_width_mm);
-      // The server checks printer, material and size after each request, so the printer goes first only if it takes the saved values.
-      out[fitsNow ? "unshift" : "push"](["POST", API.orderAction(id, "change-printer"), { printer_id: draft.printer }, ["printer"]]);
-    }
-    if (keys.indexOf("doneAt") >= 0) out.push(["PATCH", API.orderAction(id, "done-at"), { done_at: draft.doneAt }, ["doneAt"]]);
-    return out;
-  }
   async function save() {
     const keys = dirtyKeys();
     if (!keys.length || saving || conflict) return false;
     const p = problems();
-    const first = p.path || p.due || p.done || p.size;
+    const first = p.path || p.due || p.done || p.size || p.material;
     if (first) { showToast(first); return false; }
-    if (!draft.customer.trim() && (base.customer || draft.status !== "draft")) {
-      showToast(t("Office_CustomerRequired"));
+    if (p.customer) {
+      showToast(p.customer);
       if ($("rpCustInput")) $("rpCustInput").focus();
       return false;
     }
@@ -699,7 +635,8 @@ export function initInspector(app) {
       if (!ok || conflict || !detail || detail.order.id !== id) return false;
       reason = group === "done_at" ? { reason_text: ok.reason_text } : ok;
     }
-    const failed = await write(requests(dirtyKeys()), reason);
+    const form = Object.assign({ relPath: relPath() }, draft);
+    const failed = await write(fields.saveRequests(id, draft.status !== "draft", base, form, dirtyKeys()), reason);
     if (!failed) showToast(t("Office_Saved", code));
     return !failed;
   }
@@ -708,17 +645,9 @@ export function initInspector(app) {
     const id = detail.order.id;
     const gen = ++reqGen; // an older GET must not land on top of the write
     const here = () => gen === reqGen && detail && detail.order.id === id;
-    let revision = detail.order.revision;
-    let failed = null;
     saving = true;
     syncState();
-    for (const [method, url, payload, keys] of list) {
-      const res = await call(method, url, Object.assign({ expected_revision: revision }, payload, reason));
-      if (!res.ok) { failed = res; break; }
-      if (!res.data.order) { missedEvent = true; break; }
-      revision = res.data.order.revision;
-      if (here()) adopt(res.data, keys);
-    }
+    const failed = await fields.sendRequests(list, detail.order.revision, reason, (d, keys) => { if (here()) adopt(d, keys); });
     saving = false;
     const again = missedEvent;
     missedEvent = false;
@@ -784,7 +713,7 @@ export function initInspector(app) {
       if (action === "publish" && dirtyKeys().length && !(await save())) return;
       const now = detail.order;
       const res = action === "delete"
-        ? await call("DELETE", API.orderDelete(now.id) + "?expected_revision=" + encodeURIComponent(now.revision))
+        ? await call("DELETE", API.order(now.id) + "?expected_revision=" + encodeURIComponent(now.revision))
         : await call("POST", API.orderAction(now.id, action), { expected_revision: now.revision, expected_file_version: now.file_version, reason_code: ok.reason_code, reason_text: ok.reason_text });
       // Complete goes through the batch route: 200 with one result, also for a conflict or a refusal.
       const one = res.ok && Array.isArray(res.data.results) ? res.data.results[0] : null;
@@ -832,7 +761,8 @@ export function initInspector(app) {
     }
     if ($("rpAreaReadout")) $("rpAreaReadout").textContent = areaText();
     const p = problems();
-    [["rpPathErr", p.path], ["rpDueErr", p.due], ["rpDoneErr", p.done], ["rpSizeErr", p.size]].forEach(([id, msg]) => {
+    [["rpPathErr", p.path], ["rpDueErr", p.due], ["rpDoneErr", p.done], ["rpSizeErr", p.size]].forEach(([id, found]) => {
+      const msg = found || "";
       const n = $(id);
       if (!n) return;
       if (n.textContent !== msg) n.textContent = msg;

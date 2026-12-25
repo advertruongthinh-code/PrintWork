@@ -1,4 +1,4 @@
-// Office shell state, bridge calls, SSE coalescing and safe DOM helpers (Lat 2).
+// Office shell state, bridge calls, lifecycle events and safe DOM helpers (Lat 2).
 // Spec: docs/designs/printwork-client-v2-webui.md items 12-13. Same header/token/error contract as login.js.
 import { I18N } from "/local/i18n.js";
 import { icon } from "../../assets/lucide-icons.js";
@@ -16,11 +16,11 @@ export const API = {
   orderStatistics: "/local/api/order-statistics", // GET ?from=YYYY-MM-DD&through=YYYY-MM-DD -> WebOrderListResponse {load_id, generation, complete, truncated, unsynced, rows}
   orders: "/local/api/orders", // GET (scope All, 3 merged status streams) -> WebOrderListResponse {load_id, generation, complete, truncated, unsynced, rows}
   // GET -> {file_generation, order, post_process_ids, file_versions, events, nas_status}
+  // DELETE ?expected_revision= -> 204 (draft only)
   // PATCH {expected_revision, customer_name?, performer_username?, performer_display_name?, received_date?, expected_delivery_at? (null clears),
   //        printer_id? (draft only), material_id?, width_mm?, height_mm?, quantity?, post_process_ids?, notes?, reason_code?, reason_text?} -> same as GET, plus row: the WebOrderRow after the save (so do the actions below)
   order: (id) => "/local/api/orders/" + encodeURIComponent(id),
   orderAction: (id, action) => "/local/api/orders/" + encodeURIComponent(id) + "/" + action, // POST publish|complete|reopen|cancel|soft-delete|seen|change-printer {reason_code?, reason_text?, expected_revision, printer_id?}
-  orderDelete: (id) => "/local/api/orders/" + encodeURIComponent(id), // DELETE ?expected_revision= (draft only)
   // POST {items: [{id, expected_revision}] (at most 50, duplicate: any number), reason_code?, reason_text?}
   //   publish | reopen | cancel | soft-delete | delete-drafts | change-printer {printer_id} | patch-fields {performer_username, performer_display_name}
   //     -> {succeeded: [{id}], failed: [{id, code, error_code}], unprocessed_ids?}
@@ -150,7 +150,6 @@ export function time12(ms) {
 export const fmtDate = (iso) => (iso ? iso.slice(8, 10) + "/" + iso.slice(5, 7) + "/" + iso.slice(0, 4) : "");
 export const fmtShort = (iso) => (iso ? iso.slice(8, 10) + "/" + iso.slice(5, 7) : "");
 export const fmtDateTime = (ms) => (ms === null || ms === undefined ? "" : fmtDate(isoFromMs(ms)) + " " + time12(ms));
-export const fmtShortTime = (ms) => (ms === null || ms === undefined ? "" : fmtShort(isoFromMs(ms)) + " " + time12(ms));
 export const normalizeSearch = (s) => String(s || "").normalize("NFD").replace(/\p{Mn}/gu, "").replace(/\u0111/g, "d").replace(/\u0110/g, "D").toLowerCase();
 // Display units of the signed-in user (units popover). They change text only: sort, filter and export keep mm and mm2.
 export const units = { dim: "mm", area: "m2" };
@@ -159,7 +158,6 @@ export const fmtArea = (mm2) => ((Number(mm2) || 0) / 1000000).toFixed(2); // al
 export const areaNum = (mm2) => (units.area === "cm2" ? ((Number(mm2) || 0) / 100).toFixed(1) : fmtArea(mm2));
 export const fmtAreaUnit = (mm2) => areaNum(mm2) + " " + areaUnitText();
 const MM_PER = { mm: 1, cm: 10, m: 1000 };
-export const mmPerDim = () => MM_PER[units.dim];
 export const fmtDim = (mm) => String(Number((mm / MM_PER[units.dim]).toFixed(units.dim === "m" ? 3 : units.dim === "cm" ? 1 : 0)));
 // Editable text in the display unit <-> text in mm; anything that is not a number passes through for the validation to name.
 export const dimFromMm = (mm) => (String(mm).trim() === "" || !Number.isFinite(Number(mm)) ? String(mm) : fmtDim(Number(mm)));
@@ -311,27 +309,6 @@ export async function loadCatalogs() {
   const res = await call("GET", API.catalogs);
   if (res.ok) store.catalogs = res.data;
   return res;
-}
-
-// Full reloads coalesce events for windowMs and run at most once per minIntervalMs (owner decision: 500 ms, 5 s).
-export function createCoalescer(run, opts) {
-  const o = Object.assign({ windowMs: 500, minIntervalMs: 5000, now: () => Date.now(), setTimer: setTimeout, clearTimer: clearTimeout }, opts || {});
-  let timer = null;
-  let lastRun = -Infinity;
-  return {
-    request() {
-      if (timer !== null) return;
-      timer = o.setTimer(() => {
-        timer = null;
-        lastRun = o.now();
-        run();
-      }, Math.max(o.windowMs, lastRun + o.minIntervalMs - o.now()));
-    },
-    cancel() {
-      if (timer !== null) o.clearTimer(timer);
-      timer = null;
-    }
-  };
 }
 
 // Lifecycle stream (spec item 12). Core already re-read the touched IDs or coalesced the full reload before it

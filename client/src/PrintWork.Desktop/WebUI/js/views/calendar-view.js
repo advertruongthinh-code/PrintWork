@@ -436,7 +436,6 @@ export function initCalendar(app) {
 
   return {
     render: () => { if (!loaded) load(); render(); },
-    refresh,
-    setMode: (m) => { mode = m; render(); }
+    refresh
   };
 }
