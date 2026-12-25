@@ -138,7 +138,12 @@ try {
   $old = Join-Path $work 'migrations-7'
   New-Item -ItemType Directory -Path $old | Out-Null
   [IO.File]::WriteAllText((Join-Path $old '0007.sql'), 'PRAGMA user_version = 7;')
+  $next = Join-Path $work 'migrations-9'
+  New-Item -ItemType Directory -Path $next | Out-Null
+  [IO.File]::WriteAllText((Join-Path $next '0009.sql'), 'PRAGMA user_version = 9;')
   foreach ($case in @(
+      @{ min = '0.7.9'; migrations = $next; signed = $false },
+      @{ min = '0.8.0'; migrations = $next; signed = $true },
       @{ min = '0.7.9'; migrations = ''; signed = $false },
       @{ min = '0.8.0-rc.1'; migrations = ''; signed = $true },
       @{ min = '0.8.0'; migrations = ''; signed = $true },
