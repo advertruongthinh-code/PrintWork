@@ -71,11 +71,13 @@ function Get-MaxSchemaVersion([string]$MigrationsDir) {
 # First version whose Deployer keeps role-mapping.json and a run journal (milestone M0b). No release before it carried a Deployer.
 $script:FirstJournalingDeployerVersion = '0.8.0'
 
-# A server with schema 8 lets managers edit the role mapping, and a Deployer older than M0b would overwrite it. Release candidates of
-# the first M0b version are already built from that code, so only MAJOR.MINOR.PATCH is compared.
-function Assert-DeployerFloor([string]$MinDeployerVersion, [int]$MaxSchemaVersion) {
-  if ($MaxSchemaVersion -ge 8 -and [version]($MinDeployerVersion -replace '-rc\..*$') -lt [version]$script:FirstJournalingDeployerVersion) {
-    throw "min_deployer_version $MinDeployerVersion is below $($script:FirstJournalingDeployerVersion), the first Deployer that can install schema $MaxSchemaVersion"
+# A server with schema 8 lets managers edit the role mapping, and a Deployer older than M0b would overwrite it. Candidates of that version
+# were packaged before M0b, so a candidate only counts while it is itself the release being signed.
+function Assert-DeployerFloor([string]$MinDeployerVersion, [int]$MaxSchemaVersion, [string]$Version) {
+  $floor = $script:FirstJournalingDeployerVersion
+  if ($Version -like "$floor-rc.*") { $floor = $Version }
+  if ($MaxSchemaVersion -ge 8 -and [semver]$MinDeployerVersion -lt [semver]$floor) {
+    throw "min_deployer_version $MinDeployerVersion is below $floor, the first Deployer that can install schema $MaxSchemaVersion"
   }
 }
 
