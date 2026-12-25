@@ -24,6 +24,8 @@ namespace PrintWork.Deployer.Remote.Nas
         private static readonly Regex HashPattern = new Regex(@"\A[0-9a-f]{64}\z", RegexOptions.CultureInvariant);
         private static readonly Regex RestoreStagePattern = new Regex(@"\A\.(?:before-)?restore-[0-9a-f]{32}\.sqlite\z", RegexOptions.CultureInvariant);
 
+        private const string RootId = "0";
+
         private readonly ISshSession _ssh;
         private readonly NasLayout _layout;
         private readonly bool _elevate;
@@ -48,14 +50,103 @@ namespace PrintWork.Deployer.Remote.Nas
             Require(r, "the folder could not be created");
         }
 
-        /// <summary>Copies a file on the NAS (via a temporary name, then rename). False when the source does not exist.</summary>
-        public async Task<bool> CopyAsync(string source, string target, string mode, int uid, int gid, CancellationToken ct)
+        // cd pins the folder first, so an account that owns the parent cannot swap in a link between the check and the chown.
+        internal const string MakeStateScript =
+            "set -eu\n" +
+            "umask 077\n" +
+            "[ -e \"$1\" ] || [ -L \"$1\" ] || mkdir \"$1\"\n" +
+            "cd \"$1\"\n" +
+            "[ \"$(pwd -P)\" = \"$1\" ] || exit 4\n" +
+            "chown \"$2:$3\" .\n" +
+            "chmod 0700 .\n";
+
+        internal const string StateTrustScript =
+            "[ -e \"$1\" ] || [ -L \"$1\" ] || exit 3\n" +
+            "[ -d \"$1\" ] && [ ! -L \"$1\" ] && [ \"$(stat -c '%u %a' \"$1\")\" = '0 700' ] || exit 5\n";
+
+        /// <summary>
+        /// Creates or takes over deploy-state as root:root 0700. The server container runs as the PrintWork account and can write the volume,
+        /// so a journal or snapshot that account owns could be forged.
+        /// </summary>
+        public async Task MakeStateDirectoryAsync(CancellationToken ct) =>
+            Require(await ShAsync(MakeStateScript, new[] { _layout.DeployStateDir, RootId, RootId }, ct).ConfigureAwait(false), "deploy-state could not be secured");
+
+        /// <summary>True when deploy-state belongs to root alone, false when it does not (an older Deployer made it), null when it is missing.</summary>
+        public async Task<bool?> IsStateDirectoryTrustedAsync(CancellationToken ct)
         {
-            string from = Inside(source);
-            string to = Inside(target);
-            // The temporary name carries the shell's process id and is removed first, so a name planted by another account is never written through.
-            const string script = "[ -e \"$4\" ] || exit 3; t=\"$5.pw-inst.$$\"; rm -f \"$t\"; install -m \"$1\" -o \"$2\" -g \"$3\" \"$4\" \"$t\" && mv -f \"$t\" \"$5\" || { rm -f \"$t\"; exit 1; }";
-            CommandResult r = await ShAsync(script, new[] { Mode(mode), Arg.Id(uid, "uid"), Arg.Id(gid, "gid"), from, to }, ct).ConfigureAwait(false);
+            CommandResult r = await ShAsync(StateTrustScript, new[] { _layout.DeployStateDir }, ct).ConfigureAwait(false);
+            if (r.ExitCode == 3)
+            {
+                return null;
+            }
+
+            if (r.ExitCode != 5)
+            {
+                Require(r, "deploy-state could not be checked");
+            }
+
+            return r.Succeeded;
+        }
+
+        // The hash is checked before the rename: a connection that drops halfway ends the input early and would look like a complete file.
+        internal const string WriteStateScript =
+            "set -eu\n" +
+            "umask 077\n" +
+            "[ ! -L \"$1\" ] || exit 4\n" +
+            "dir=$(dirname \"$1\")\n" +
+            "[ -d \"$dir\" ] && [ ! -L \"$dir\" ] || exit 4\n" +
+            "t=$(mktemp \"$dir/.pw-state.XXXXXXXX\")\n" +
+            "trap 'rm -f \"$t\"' 0\n" +
+            "trap 'exit 1' HUP INT TERM\n" +
+            "cat > \"$t\"\n" +
+            "h=$(sha256sum < \"$t\")\n" +
+            "[ \"${h%% *}\" = \"$2\" ] || exit 5\n" +
+            "chown \"$3:$4\" \"$t\"\n" +
+            "chmod 0600 \"$t\"\n" +
+            "sync \"$t\"\n" +
+            "mv -fT \"$t\" \"$1\"\n" +
+            "sync \"$dir\"\n";
+
+        /// <summary>
+        /// Durably replaces one file in deploy-state (root:root 0600): content only over stdin, checked, synced, renamed, folder synced.
+        /// Never creates the folder, because a missing one is evidence that must survive.
+        /// </summary>
+        public async Task WriteStateFileAsync(string path, string content, CancellationToken ct)
+        {
+            string target = Inside(path);
+            if (!target.StartsWith(_layout.DeployStateDir + "/", StringComparison.Ordinal))
+            {
+                throw Outside();
+            }
+
+            var args = new[] { "-c", WriteStateScript, "sh", target, SnapshotService.ComputeRevision(content), RootId, RootId };
+            CommandResult r = await _ssh.RunAsync(new RemoteCommand("sh", args, content, _elevate), ct).ConfigureAwait(false);
+            Require(r, "the state file could not be written and synced durably");
+        }
+
+        // A link as the source is refused: the PrintWork account can write /data and could make root copy any file of the NAS.
+        internal const string CopyScript =
+            "set -eu\n" +
+            "[ -e \"$4\" ] || [ -L \"$4\" ] || exit 3\n" +
+            "[ -f \"$4\" ] && [ ! -L \"$4\" ] || exit 4\n" +
+            "t=$(mktemp \"$5.pw-inst.XXXXXXXX\")\n" +
+            "trap 'rm -f \"$t\"' 0\n" +
+            "install -m \"$1\" -o \"$2\" -g \"$3\" \"$4\" \"$t\"\n" +
+            "sync \"$t\"\n" +
+            "mv -fT \"$t\" \"$5\"\n" +
+            "sync \"$(dirname \"$5\")\"\n";
+
+        /// <summary>Copies a file on the NAS durably (temporary name, sync, rename, sync). False when the source does not exist.</summary>
+        public Task<bool> CopyAsync(string source, string target, string mode, int uid, int gid, CancellationToken ct) =>
+            CopyAsync(source, target, Mode(mode), Arg.Id(uid, "uid"), Arg.Id(gid, "gid"), ct);
+
+        /// <summary>The same copy into deploy-state: root:root 0600, whatever the source allows.</summary>
+        public Task<bool> CopyToStateAsync(string source, string target, CancellationToken ct) =>
+            CopyAsync(source, target, "0600", RootId, RootId, ct);
+
+        private async Task<bool> CopyAsync(string source, string target, string mode, string uid, string gid, CancellationToken ct)
+        {
+            CommandResult r = await ShAsync(CopyScript, new[] { mode, uid, gid, Inside(source), Inside(target) }, ct).ConfigureAwait(false);
             if (r.ExitCode == 3)
             {
                 return false;
@@ -130,13 +221,13 @@ namespace PrintWork.Deployer.Remote.Nas
         }
 
         /// <summary>
-        /// Creates a new private folder as the SSH account itself (no sudo), so it is owned by that account and a name planted earlier
-        /// (a link, a folder made by someone else) is refused instead of being used.
+        /// Creates a new private folder as the SSH account itself (no sudo) or as root, so it is owned by that account and a name planted
+        /// earlier (a link, a folder made by someone else) is refused instead of being used.
         /// </summary>
-        public async Task MakeNewFolderAsync(string path, string mode, CancellationToken ct)
+        public async Task MakeNewFolderAsync(string path, string mode, CancellationToken ct, bool asRoot = false)
         {
             var args = new List<string> { "-c", "mkdir -m \"$1\" \"$2\"", "sh", Mode(mode), Inside(path) };
-            CommandResult r = await _ssh.RunAsync(new RemoteCommand("sh", args, null, false), ct).ConfigureAwait(false);
+            CommandResult r = await _ssh.RunAsync(new RemoteCommand("sh", args, null, asRoot && _elevate), ct).ConfigureAwait(false);
             Require(r, "the folder could not be created (it may already exist)");
         }
 
@@ -195,8 +286,8 @@ index($0, assignment) == 1 { exit 4 }
 END { if (new_count != 1) exit 4 }
 ' ""$old"" - > ""$stage"" || exit 4
 chown ""$2:$3"" ""$stage"" && chmod 0600 ""$stage"" &&
-    [ ! -L ""$1"" ] && { [ ! -e ""$1"" ] || [ -f ""$1"" ]; } &&
-    mv -f -- ""$stage"" ""$1"" || exit 4";
+    [ ! -L ""$1"" ] && { [ ! -e ""$1"" ] || [ -f ""$1"" ]; } && sync ""$stage"" &&
+    mv -f -- ""$stage"" ""$1"" && sync ""$(dirname ""$1"")"" || exit 4";
             string[] args = { "-c", script.Replace("\r\n", "\n"), "sh", Inside(_layout.EnvFile), Arg.Id(uid, "uid"), Arg.Id(gid, "gid") };
             CommandResult result = await _ssh.RunAsync(new RemoteCommand("sh", args, environment, elevate: true), ct).ConfigureAwait(false);
             if (!result.Succeeded)
@@ -206,10 +297,17 @@ chown ""$2:$3"" ""$stage"" && chmod 0600 ""$stage"" &&
             }
         }
 
-        /// <summary>Moves a file inside the PrintWork folder; refuses to replace an existing target.</summary>
+        internal const string MoveScript =
+            "set -eu\n" +
+            "[ ! -e \"$2\" ] && [ ! -L \"$2\" ] || exit 4\n" +
+            "[ -d \"$1\" ] || sync \"$1\"\n" +
+            "mv -T \"$1\" \"$2\"\n" +
+            "sync \"$(dirname \"$2\")\"\n";
+
+        /// <summary>Moves a file durably inside the PrintWork folder; refuses to replace an existing target.</summary>
         public async Task MoveAsync(string source, string target, CancellationToken ct)
         {
-            CommandResult r = await ShAsync("[ ! -e \"$2\" ] || exit 4; mv \"$1\" \"$2\"", new[] { Inside(source), Inside(target) }, ct).ConfigureAwait(false);
+            CommandResult r = await ShAsync(MoveScript, new[] { Inside(source), Inside(target) }, ct).ConfigureAwait(false);
             if (r.ExitCode == 4)
             {
                 throw new DeployerException(DeployerErrorCode.StepFailed, "the target file already exists");
@@ -234,10 +332,12 @@ chown ""$2:$3"" ""$stage"" && chmod 0600 ""$stage"" &&
             Require(result, "the staged database could not replace the current database");
         }
 
-        /// <summary>Sets owner and mode of an existing file.</summary>
+        internal const string SecureScript = "[ -f \"$1\" ] && [ ! -L \"$1\" ] || exit 4; chown -h \"$2:$3\" \"$1\" && chmod \"$4\" \"$1\"";
+
+        /// <summary>Sets owner and mode of an existing file. A link is refused: root would change the file it points to.</summary>
         public async Task SecureAsync(string path, string mode, int uid, int gid, CancellationToken ct)
         {
-            CommandResult r = await ShAsync("chown \"$2:$3\" \"$1\" && chmod \"$4\" \"$1\"", new[] { Inside(path), Arg.Id(uid, "uid"), Arg.Id(gid, "gid"), Mode(mode) }, ct).ConfigureAwait(false);
+            CommandResult r = await ShAsync(SecureScript, new[] { Inside(path), Arg.Id(uid, "uid"), Arg.Id(gid, "gid"), Mode(mode) }, ct).ConfigureAwait(false);
             Require(r, "the file owner and mode could not be set");
         }
 

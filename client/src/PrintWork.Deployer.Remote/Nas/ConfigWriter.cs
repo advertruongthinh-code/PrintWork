@@ -78,19 +78,15 @@ namespace PrintWork.Deployer.Remote.Nas
             bool roleChanged = false;
             if (roleMappingJson is not null)
             {
-                byte[] role = Utf8(roleMappingJson);
-                string newHash = Sha256Hex(role);
-                bool same = await _shell.ExistsAsync(_layout.RoleMappingFile, ct).ConfigureAwait(false)
-                    && string.Equals(await _shell.Sha256Async(_layout.RoleMappingFile, ct).ConfigureAwait(false), newHash, StringComparison.Ordinal);
-                if (!same)
+                if (await _shell.ExistsAsync(_layout.RoleMappingFile, ct).ConfigureAwait(false))
                 {
-                    await _files.WriteAtomicAsync(_layout.RoleMappingFile, role, "0640", _uid, _gid, ct).ConfigureAwait(false);
-                    roleChanged = true;
+                    // An existing file holds the rights the server really uses: keep it, only put owner and mode right.
+                    await _shell.SecureAsync(_layout.RoleMappingFile, "0640", _uid, _gid, ct).ConfigureAwait(false);
                 }
                 else
                 {
-                    // Same content: only make sure the owner and mode are the ones the server needs.
-                    await _shell.SecureAsync(_layout.RoleMappingFile, "0640", _uid, _gid, ct).ConfigureAwait(false);
+                    await _files.WriteAtomicAsync(_layout.RoleMappingFile, Utf8(roleMappingJson), "0640", _uid, _gid, ct).ConfigureAwait(false);
+                    roleChanged = true;
                 }
             }
 
@@ -122,10 +118,12 @@ namespace PrintWork.Deployer.Remote.Nas
                 await _shell.MakeDirectoryAsync(dir, "0750", _uid, _gid, ct).ConfigureAwait(false);
             }
 
-            foreach (string dir in new[] { _layout.SecretsDir, _layout.DeployStateDir, _layout.TmpDir })
+            foreach (string dir in new[] { _layout.SecretsDir, _layout.TmpDir })
             {
                 await _shell.MakeDirectoryAsync(dir, "0700", _uid, _gid, ct).ConfigureAwait(false);
             }
+
+            await _shell.MakeStateDirectoryAsync(ct).ConfigureAwait(false);
 
             await _files.WriteAtomicAsync(_layout.Krb5File, Utf8(ConfigGenerator.GenerateKrb5Conf(realm, dcHost)), "0644", _uid, _gid, ct).ConfigureAwait(false);
             if (secrets.SmbPassword is not null)
@@ -140,17 +138,5 @@ namespace PrintWork.Deployer.Remote.Nas
         }
 
         private static byte[] Utf8(string text) => new UTF8Encoding(false).GetBytes(text);
-
-        private static string Sha256Hex(byte[] data)
-        {
-            using var sha = System.Security.Cryptography.SHA256.Create();
-            var sb = new StringBuilder();
-            foreach (byte b in sha.ComputeHash(data))
-            {
-                sb.Append(b.ToString("x2", System.Globalization.CultureInfo.InvariantCulture));
-            }
-
-            return sb.ToString();
-        }
     }
 }

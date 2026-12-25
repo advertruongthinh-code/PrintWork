@@ -60,7 +60,25 @@ namespace PrintWork.Deployer.Remote.Commands
         public RemoteCommand SqliteQueryStopped(string image, int uid, int gid, IReadOnlyList<DockerMount> mounts, string dbPathInContainer, string sql) =>
             Run(image, uid, gid, mounts, "sqlite3", Arg.AbsolutePath(dbPathInContainer, "database"), Arg.Text(sql, "sql"));
 
+        /// <summary>
+        /// The sqlite3 name of a finished database copy, opened so that nothing is ever written: a copy keeps the WAL flag of the live
+        /// database, and a plain open would create -wal and -shm files next to it.
+        /// </summary>
+        public static string ReadOnlyDatabase(string dbPath) => "file:" + Arg.AbsolutePath(dbPath, "database") + "?mode=ro&immutable=1";
+
+        /// <summary>One sqlite3 statement against a backup file in the running container, read-only.</summary>
+        public RemoteCommand BackupQueryRunning(string backupInContainer, string sql) =>
+            Docker("exec", Arg.Name(_caps.ContainerName, "container"), "sqlite3", ReadOnlyDatabase(backupInContainer), Arg.Text(sql, "sql"));
+
+        /// <summary>One sqlite3 statement against a backup file from a throwaway container that mounts only the backup folder, read-only.</summary>
+        public RemoteCommand BackupQueryStopped(string image, int uid, int gid, DockerMount backupMount, string backupInContainer, string sql) =>
+            Run(image, uid, gid, new[] { new DockerMount(backupMount.HostPath, backupMount.ContainerPath, true) }, "sqlite3",
+                ReadOnlyDatabase(backupInContainer), Arg.Text(sql, "sql"));
+
         public RemoteCommand StopContainer() => Docker("stop", Arg.Name(_caps.ContainerName, "container"));
+
+        /// <summary>Starts the existing container again; restart also waits for a stop that is still running on the NAS after its command was cut off.</summary>
+        public RemoteCommand RestartContainer() => Docker("restart", Arg.Name(_caps.ContainerName, "container"));
 
         public RemoteCommand RemoveContainer() => Docker("rm", "-f", Arg.Name(_caps.ContainerName, "container"));
 

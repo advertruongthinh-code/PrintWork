@@ -24,7 +24,8 @@ namespace PrintWork.Deployer.Core.Contracts
             bool checkWorkshopLan,
             bool checkExternalInternet,
             string? expectedRoleMappingRevision = null,
-            string? expectedRoleMappingHash = null)
+            string? expectedRoleMappingHash = null,
+            IReadOnlyList<string>? canarySids = null)
         {
             Decision = decision ?? throw new ArgumentNullException(nameof(decision));
             Verified = verified ?? throw new ArgumentNullException(nameof(verified));
@@ -42,6 +43,7 @@ namespace PrintWork.Deployer.Core.Contracts
             CheckExternalInternet = checkExternalInternet;
             ExpectedRoleMappingRevision = expectedRoleMappingRevision;
             ExpectedRoleMappingHash = expectedRoleMappingHash;
+            CanarySids = canarySids ?? Array.Empty<string>();
         }
 
         public ModeDecision Decision { get; }
@@ -73,8 +75,11 @@ namespace PrintWork.Deployer.Core.Contracts
 
         public int ExpectedRoleMappingEntries { get; }
 
-        /// <summary>Role the canary account must receive (manager or coordinator; operator is blocked on office_lan).</summary>
+        /// <summary>Role the canary account must receive: manager, the only role that may read GET /api/admin/role-mapping in P7.</summary>
         public string ExpectedCanaryRole { get; }
+
+        /// <summary>The canary account's own and group SIDs read from AD; P5 resolves its role again with them on the mapping that will run.</summary>
+        public IReadOnlyList<string> CanarySids { get; }
 
         /// <summary>DEPLOYMENT_ID for Upgrade; null for Bootstrap, where the preparation step returns it.</summary>
         public string? DeploymentId { get; }
