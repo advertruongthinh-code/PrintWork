@@ -1771,7 +1771,8 @@ html[data-theme="dark"] .k-finish-badge { background: rgba(45, 90, 158, 0.24); c
 /* The grid keeps DOM focus on the scroll box; the current cell shows it. */
 #ordersTableWrap.kbd-nav:focus { box-shadow: none; }
 #ordersTableWrap.kbd-nav:focus .cell-cursor { box-shadow: inset 0 0 0 2px var(--focus-blue); }
-.pw-col-list { display: flex; flex-direction: column; gap: 2px; max-height: 60vh; overflow-y: auto; }
+.pw-col-list { display: flex; flex-direction: column; gap: 2px; max-height: calc(100vh - 140px); overflow-y: auto; }
+.pw-col-list > * { flex-shrink: 0; }
 .pw-pin-btn { width: 24px; height: 24px; color: var(--ink-muted); }
 .pw-pin-btn.active { color: var(--focus-blue); }
 .col-pick-toggle:disabled { cursor: not-allowed; }
@@ -1808,3 +1809,4 @@ tr.row-editing .pw-date-btn { height: 26px; min-width: 0; }
 #ordersTable tbody tr:not(.row-editing) > td[data-col-key] { vertical-align: top; line-height: 36px; }
 #ordersTable tbody tr:not(.row-editing) > td > .badge { display: flex; width: fit-content; margin-top: 8.5px; }
 #ordersTable tbody tr:not(.row-editing) > td > .finish-chips-cell { display: flex; height: 36px; line-height: normal; }
+.pw-ce-head .ce-head-title svg { color: var(--focus-blue); }

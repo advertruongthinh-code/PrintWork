@@ -231,7 +231,9 @@ export function createRowEditor(ctx) {
     const p = catalog("printers").find((x) => x.id === f.printer);
     const narrow = Math.min(f.size[0], f.size[1]);
     if (p && p.max_width_mm && narrow > p.max_width_mm) return ["size", t("Office_WidthExceeds", narrow, p.name, p.max_width_mm)];
-    if (f.printer && f.material && !fits(f.printer, f.material)) return ["material", t("Err_material_incompatible")];
+    // As the server: a published order keeps an old pair until one side of it changes.
+    const pairMatters = !s.published || changed.indexOf("printer") >= 0 || changed.indexOf("material") >= 0;
+    if (pairMatters && f.printer && f.material && !fits(f.printer, f.material)) return ["material", t("Err_material_incompatible")];
     return null;
   }
   // Closes the form at once; a refused or failed save opens it again with the same input.

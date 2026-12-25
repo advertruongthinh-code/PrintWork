@@ -36,6 +36,7 @@ export async function openOffice() {
     async open(q) {
       const { actor, keepLayout, ...rest } = Object.assign({ actor: "coord-1", theme: "light" }, q);
       await page.navigate(base + "/qa/blank"); // the page being left flushes its layout first
+      await sleep(100);
       if (!keepLayout) await app.control({ resetLayouts: true });
       errors.length = 0;
       await page.navigate(base + "/office/office2000-" + actor + "/?" + new URLSearchParams(rest));
@@ -95,6 +96,7 @@ export async function openOffice() {
     control: async (body) => (await fetch(base + "/qa/control", { method: "POST", body: JSON.stringify(body) })).json(),
     orders: async () => (await fetch(base + "/local/api/orders", { headers: { "X-PrintWork-Local-Token": "qa-csrf" } })).json(),
     errors,
+    base,
     async close() {
       await chrome.close();
       harness.kill();

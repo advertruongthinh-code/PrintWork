@@ -79,7 +79,7 @@ export function openColumnPicker(ctx, anchor) {
       row.dataset.pcolRow = c.key;
       const grip = el("span", "col-pick-grip");
       grip.dataset.tip = t("Office_DragReorder");
-      grip.appendChild(glyph("grip", 13, 2));
+      grip.appendChild(glyph("grip", 13, 3));
       const tg = el("button", "col-pick-toggle");
       tg.type = "button";
       tg.dataset.pcol = c.key;
