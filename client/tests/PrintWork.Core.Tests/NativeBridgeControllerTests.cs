@@ -360,6 +360,7 @@ namespace PrintWork.Core.Tests
 
             public string RoutesRevision => _inner.RoutesRevision;
             public bool IsUpdateRequired => true;
+            public OfficeBridge? Office => _inner.Office;
             public Task<RoutesView> GetRoutesAsync(CancellationToken ct) => _inner.GetRoutesAsync(ct);
             public Task<RoutesView> PutRoutesAsync(string expectedRevision, IReadOnlyList<RouteEdit> routes, CancellationToken ct) => _inner.PutRoutesAsync(expectedRevision, routes, ct);
             public Task<ProbeOutcome> ProbeAsync(string endpointId, CancellationToken ct) => _inner.ProbeAsync(endpointId, ct);

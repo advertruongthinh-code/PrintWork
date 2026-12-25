@@ -1,0 +1,441 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Imaging;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Net;
+using System.Net.Http;
+using System.Net.Http.Headers;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Threading;
+using System.Threading.Tasks;
+using PrintWork.Core.Contracts;
+using PrintWork.Core.Services;
+
+namespace PrintWork.Desktop.Services
+{
+    /// <summary>
+    /// In-memory /api for --qa --mock: ApiClient, OrderSnapshotStore and the bridge run unchanged on top of OfficeQaDataset, so the
+    /// 2,000 orders travel the real paging path. Nothing leaves the process; timestamps come from the dataset anchor day.
+    /// Rules are only as strict as QA of the page needs: revision, status and a reason on published orders.
+    /// </summary>
+    internal sealed class QaOfficeServer : HttpMessageHandler
+    {
+        private static readonly string[] ReasonActions = { "patch", "change-printer", "replace-file", "complete", "reopen", "cancel", "soft-delete" };
+        private readonly object _lock = new();
+        private OfficeQaDatasetResult _data = new();
+        private List<DropzoneFileItem> _dropzone = new();
+        private MeResponse _me = new();
+        private long _nowMs;
+        private long _nextId;
+
+        public void SignIn(string username, string displayName, string role, long sessionId)
+        {
+            lock (_lock)
+            {
+                _data = OfficeQaDataset.Generate();
+                _me = new MeResponse { SessionId = sessionId, Username = username, DisplayName = displayName, RoleCode = role };
+                _nowMs = new DateTimeOffset(OfficeQaDataset.DefaultAnchorDay, TimeSpan.FromHours(7)).AddDays(1).ToUnixTimeMilliseconds();
+                _nextId = _data.Orders.Max(o => o.Id) + 1;
+                foreach (OrderListItemResponse o in _data.Orders)
+                {
+                    if (o.PublishedAt is null)
+                    {
+                        o.PathSourceType = "dropzone";
+                    }
+                    o.LastNetworkZone = role == "manager" ? o.LastNetworkZone : null;
+                    o.ThumbKey = ThumbKey(o);
+                }
+                _data.Printers.ForEach(p => p.Active = true);
+                _dropzone = _data.Orders.Where(o => o.PublishedAt is null).Take(4)
+                    .Select(o => DropzoneItem(o.DropzoneRelPath!, "attached", o.Code))
+                    .Concat(Enumerable.Range(1, 8).Select(i => DropzoneItem($"QA/poster-{i:00}.tif", i == 8 ? "writing" : "ready", null))).ToList();
+            }
+        }
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            string body = request.Content is null ? string.Empty : await request.Content.ReadAsStringAsync().ConfigureAwait(false);
+            string[] path = request.RequestUri.AbsolutePath.Substring("/api/".Length).Split('/');
+            Dictionary<string, string> query = request.RequestUri.Query.TrimStart('?').Split('&').Select(p => p.Split('='))
+                .Where(p => p.Length == 2).ToDictionary(p => p[0], p => Uri.UnescapeDataString(p[1]));
+            lock (_lock)
+            {
+                try
+                {
+                    return Route(request.Method.Method, path, query, body.Length == 0 ? new JsonObject() : JsonNode.Parse(body)!.AsObject());
+                }
+                catch (BridgeException ex)
+                {
+                    return Json(ex.Status, new ApiErrorResponse { ErrorCode = ex.Code, Message = ex.Code });
+                }
+            }
+        }
+
+        private HttpResponseMessage Route(string method, string[] path, Dictionary<string, string> query, JsonObject body)
+        {
+            switch (method + " " + string.Join("/", path))
+            {
+                case "GET auth/me":
+                    return Json(200, _me);
+                case "GET orders":
+                    return Page(_data.Orders.Where(o => !query.TryGetValue("status", out string? s) || o.Status == s), query);
+                case "GET order-statistics":
+                    OrderSnapshotScope period = OrderSnapshotScope.Period(Day(query["from"]), Day(query["through"]));
+                    return Page(_data.Orders.Where(period.Contains), query);
+                case "GET catalogs/printers":
+                    return Json(200, new CatalogListResponse<PrinterRecord> { Items = _data.Printers });
+                case "GET catalogs/materials":
+                    return Json(200, new CatalogListResponse<SimpleCatalogRecord> { Items = _data.Materials });
+                case "GET catalogs/post-processes":
+                    return Json(200, new CatalogListResponse<SimpleCatalogRecord> { Items = _data.PostProcesses });
+                case "GET dropzone/files":
+                    return Json(200, new DropzoneFilesResponse { Items = _dropzone });
+                case "POST dropzone/files":
+                    return Stage(Strings(body, "rel_paths"));
+                case "POST dropzone/files/remove":
+                    return Unstage(Strings(body, "rel_paths"));
+                case "GET dropzone/files/thumbnail":
+                    return Image(query["v"]);
+                case "POST orders":
+                    return Json(201, DetailOf(Create(body, "manual", (string?)body["file_rel_path"])));
+                case "POST orders/batch-draft":
+                    JsonObject common = body["common"]!.AsObject();
+                    return Json(201, new BatchDraftResponse
+                    {
+                        Items = Strings(body, "dropzone_rel_paths").Select(rel => DetailOf(Create(common, "dropzone", rel))).ToList(),
+                    });
+            }
+            if (path.Length == 4 && path[0] == "catalogs" && path[3] == "materials")
+            {
+                return Json(200, new PrinterMaterialsPayload { ReadToken = "qa-pm" + path[2], MaterialIds = _data.Materials.Select(m => m.Id).ToList() });
+            }
+            if (path.Length == 3 && path[0] == "orders" && path[1] == "batch")
+            {
+                return Batch(path[2], body);
+            }
+            if (path[0] != "orders" || path.Length is < 2 or > 3)
+            {
+                throw new BridgeException(404, "not_found");
+            }
+            OrderListItemResponse order = Find(long.Parse(path[1], CultureInfo.InvariantCulture));
+            string action = path.Length == 3 ? path[2] : method switch { "PATCH" => "patch", "DELETE" => "delete", _ => "detail" };
+            switch (action)
+            {
+                case "detail":
+                    return Json(200, DetailOf(order));
+                case "thumbnail":
+                    return Image(query["v"]);
+                case "duplicate":
+                    return Json(201, DetailOf(Duplicate(order, null)));
+                case "delete":
+                    body["expected_revision"] = long.Parse(query["expected_revision"], CultureInfo.InvariantCulture);
+                    break;
+                case "seen":
+                    order.SeenAt ??= Tick();
+                    return Json(200, new SeenResult { OrderId = order.Id, FileVersion = order.FileVersion, SeenAt = order.SeenAt, Revision = order.Revision });
+            }
+            Apply(action, order, (long?)body["expected_revision"] ?? 0, body);
+            return Json(200, DetailOf(order));
+        }
+
+        private HttpResponseMessage Batch(string action, JsonObject body)
+        {
+            JsonArray items = body["items"]!.AsArray();
+            if (items.Count is 0 or > 50)
+            {
+                throw new BridgeException(400, "validation_failed");
+            }
+            var response = new BatchOrderResponse();
+            foreach (JsonNode? item in items)
+            {
+                long id = (long)item!["id"]!;
+                string? op = (string?)item["client_op_id"];
+                try
+                {
+                    OrderListItemResponse order = Find(id);
+                    long revision = (long)item["expected_revision"]!;
+                    if (action == "duplicate")
+                    {
+                        RequireRevision(order, revision);
+                        order = Duplicate(order, (string?)body["received_date"]);
+                    }
+                    else
+                    {
+                        Apply(action switch { "patch-fields" => "patch", "delete-drafts" => "delete", _ => action }, order, revision, body);
+                    }
+                    response.Succeeded.Add(new BatchOrderSucceeded
+                    {
+                        Id = order.Id,
+                        Code = order.Code,
+                        Revision = order.Revision,
+                        Status = order.Status,
+                        FileVersion = order.FileVersion,
+                        SourceId = action == "duplicate" ? id : null,
+                        ClientOpId = op,
+                    });
+                }
+                catch (BridgeException ex)
+                {
+                    response.Failed.Add(new BatchOrderFailed { Id = id, StatusCode = ex.Status, ErrorCode = ex.Code, Message = ex.Code, ClientOpId = op });
+                }
+            }
+            return Json(200, response);
+        }
+
+        private void Apply(string action, OrderListItemResponse order, long revision, JsonObject body)
+        {
+            RequireRevision(order, revision);
+            bool published = order.PublishedAt is not null;
+            if (published && ReasonActions.Contains(action) && string.IsNullOrEmpty((string?)body["reason_code"]))
+            {
+                throw new BridgeException(400, "validation_failed");
+            }
+            bool allowed = action switch
+            {
+                "publish" => !published && order.Status == "pending",
+                "delete" => !published,
+                "replace-file" or "complete" => published && order.Status == "pending",
+                "patch" or "change-printer" or "cancel" => order.Status == "pending",
+                "reopen" => order.Status != "pending",
+                "done-at" => order.Status == "done",
+                "soft-delete" => true,
+                _ => throw new BridgeException(404, "not_found"),
+            };
+            if (!allowed)
+            {
+                throw new BridgeException(409, "order_immutable_in_status");
+            }
+            switch (action)
+            {
+                case "patch":
+                case "change-printer":
+                    CopyFields(order, body);
+                    break;
+                case "publish":
+                case "replace-file":
+                    order.FileVersion++;
+                    order.PublishedAt ??= Tick();
+                    order.FileRelPath = $"{OfficeQaDataset.DefaultAnchorDay:yyyy-MM-dd}/{order.Code}_v{order.FileVersion}_qa.tif";
+                    order.FileGeneration = $"qa-gen-{order.Id}-{order.FileVersion}";
+                    order.PathSourceType = "dropzone";
+                    order.SeenAt = null;
+                    order.ThumbKey = ThumbKey(order);
+                    order.NasStatus = new DualNasStatus { Ds923 = "ready", Ds918 = "syncing" };
+                    break;
+                case "complete":
+                    order.Status = "done";
+                    order.DoneAt = Tick();
+                    break;
+                case "done-at":
+                    order.DoneAt = (long)body["done_at"]!;
+                    break;
+                case "reopen":
+                    order.Status = "pending";
+                    order.DoneAt = null;
+                    break;
+                case "cancel":
+                    order.Status = "cancelled";
+                    break;
+                default:
+                    _data.Orders.Remove(order);
+                    break;
+            }
+            order.Revision++;
+            order.UpdatedAt = Tick();
+        }
+
+        private OrderListItemResponse Create(JsonObject fields, string source, string? relPath)
+        {
+            long now = Tick();
+            var order = new OrderListItemResponse
+            {
+                Id = _nextId,
+                Code = $"PW-{OfficeQaDataset.DefaultAnchorDay.Year}-{_nextId:000000}",
+                AssigneeUsername = _me.Username,
+                AssigneeDisplayName = _me.DisplayName,
+                PathSourceType = source,
+                DropzoneRelPath = source == "dropzone" ? relPath : null,
+                FileRelPath = source == "manual" ? relPath : null,
+                FileGeneration = source == "manual" ? $"qa-gen-{_nextId}" : null,
+                Revision = 1,
+                CreatedAt = now,
+                UpdatedAt = now,
+                NasStatus = new DualNasStatus { Ds923 = "in_dropzone" },
+            };
+            _nextId++;
+            order.ThumbKey = ThumbKey(order);
+            CopyFields(order, fields);
+            _data.Orders.Insert(0, order);
+            if (_dropzone.Find(f => f.RelPath == order.DropzoneRelPath) is DropzoneFileItem file)
+            {
+                file.State = "attached";
+                file.AttachedOrderCode = order.Code;
+            }
+            return order;
+        }
+
+        private OrderListItemResponse Duplicate(OrderListItemResponse source, string? receivedDate)
+        {
+            JsonObject fields = JsonSerializer.SerializeToNode(source)!.AsObject();
+            fields["received_date"] = receivedDate ?? source.ReceivedDate;
+            return Create(fields, source.PathSourceType ?? "dropzone", null);
+        }
+
+        /// <summary>Copies the draft fields a request sends; names and area follow the IDs and sizes.</summary>
+        private void CopyFields(OrderListItemResponse order, JsonObject body)
+        {
+            DraftInput d = body.Deserialize<DraftInput>() ?? new DraftInput();
+            order.CustomerName = d.CustomerName ?? order.CustomerName;
+            order.PerformerUsername = d.PerformerUsername ?? order.PerformerUsername;
+            order.PerformerDisplayName = d.PerformerDisplayName ?? order.PerformerDisplayName;
+            order.ReceivedDate = d.ReceivedDate ?? order.ReceivedDate;
+            order.ExpectedDeliveryAt = body.ContainsKey("expected_delivery_at") ? d.ExpectedDeliveryAt : order.ExpectedDeliveryAt;
+            order.PrinterId = d.PrinterId ?? order.PrinterId;
+            order.MaterialId = d.MaterialId ?? order.MaterialId;
+            order.WidthMm = d.WidthMm ?? order.WidthMm;
+            order.HeightMm = d.HeightMm ?? order.HeightMm;
+            order.Quantity = d.Quantity ?? order.Quantity;
+            order.Notes = d.Notes ?? order.Notes;
+            order.PostProcessIds = d.PostProcessIds ?? order.PostProcessIds;
+            order.AreaMm2 = order.WidthMm * order.HeightMm * order.Quantity;
+            PrinterRecord? printer = _data.Printers.Find(p => p.Id == order.PrinterId);
+            order.PrinterCode = printer?.Code;
+            order.PrinterName = printer?.Name;
+            order.MaterialName = _data.Materials.Find(m => m.Id == order.MaterialId)?.Name;
+        }
+
+        private HttpResponseMessage Stage(List<string> paths)
+        {
+            var response = new StageDropzoneFilesResponse
+            {
+                AlreadyPresent = paths.Where(p => _dropzone.Any(f => f.RelPath == p)).ToList(),
+            };
+            response.Added = paths.Except(response.AlreadyPresent).ToList();
+            _dropzone.InsertRange(0, response.Added.Select(p => DropzoneItem(p, "ready", null)));
+            response.Items = _dropzone;
+            return Json(200, response);
+        }
+
+        private HttpResponseMessage Unstage(List<string> paths)
+        {
+            var response = new RemoveDropzoneFilesResponse
+            {
+                SkippedAttached = _dropzone.Where(f => paths.Contains(f.RelPath) && f.State == "attached").Select(f => f.RelPath).ToList(),
+            };
+            response.Removed = _dropzone.Select(f => f.RelPath).Intersect(paths).Except(response.SkippedAttached).ToList();
+            _dropzone.RemoveAll(f => response.Removed.Contains(f.RelPath));
+            response.Items = _dropzone;
+            return Json(200, response);
+        }
+
+        private DropzoneFileItem DropzoneItem(string relPath, string state, string? orderCode) => new()
+        {
+            RelPath = relPath,
+            SizeBytes = 4_194_304,
+            ModifiedAt = _nowMs - 3_600_000,
+            State = state,
+            AttachedOrderCode = orderCode,
+            AddedAt = _nowMs - 1_800_000,
+            AddedByDisplayName = _me.DisplayName,
+            ThumbKey = "qa-dz-" + unchecked((uint)Hash(relPath)).ToString(CultureInfo.InvariantCulture),
+        };
+
+        private static OrderDetailResponse DetailOf(OrderListItemResponse o)
+        {
+            var detail = new OrderDetailResponse { Order = o, FileGeneration = o.FileGeneration, PostProcessIds = o.PostProcessIds, NasStatus = o.NasStatus };
+            void Event(string type, string username, string displayName, long at) => detail.Events.Add(new OrderEventRecord
+            {
+                Id = o.Id * 10 + detail.Events.Count,
+                OrderId = o.Id,
+                EventType = type,
+                ActorUsername = username,
+                ActorDisplayName = displayName,
+                CreatedAt = at,
+            });
+            Event("draft_created", o.AssigneeUsername, o.AssigneeDisplayName, o.CreatedAt);
+            if (o.PublishedAt is long published)
+            {
+                Event("published", o.AssigneeUsername, o.AssigneeDisplayName, published);
+                detail.FileVersions.Add(new OrderFileVersionRecord
+                {
+                    Id = o.Id,
+                    OrderId = o.Id,
+                    VersionNo = o.FileVersion,
+                    PathSourceType = o.PathSourceType ?? "dropzone",
+                    FileName = Path.GetFileName(o.FileRelPath ?? string.Empty),
+                    FileRelPath = o.FileRelPath ?? string.Empty,
+                    PublishedAt = published,
+                    PublishedByDisplayName = o.AssigneeDisplayName,
+                    ThumbKey = o.ThumbKey,
+                });
+            }
+            if (o.DoneAt is long done)
+            {
+                Event("completed", o.PerformerUsername ?? o.AssigneeUsername, o.PerformerDisplayName ?? o.AssigneeDisplayName, done);
+            }
+            else if (o.Status == "cancelled")
+            {
+                Event("cancelled", o.AssigneeUsername, o.AssigneeDisplayName, o.UpdatedAt);
+            }
+            return detail;
+        }
+
+        private static HttpResponseMessage Page(IEnumerable<OrderListItemResponse> rows, Dictionary<string, string> query)
+        {
+            int offset = query.TryGetValue("cursor", out string? cursor) ? int.Parse(cursor, CultureInfo.InvariantCulture) : 0;
+            int limit = int.Parse(query["limit"], CultureInfo.InvariantCulture);
+            List<OrderListItemResponse> page = rows.Skip(offset).Take(limit + 1).ToList();
+            return Json(200, new OrderListResponse
+            {
+                Items = page.Take(limit).ToList(),
+                NextCursor = page.Count > limit ? (offset + limit).ToString(CultureInfo.InvariantCulture) : null,
+            });
+        }
+
+        private OrderListItemResponse Find(long id) => _data.Orders.Find(o => o.Id == id) ?? throw new BridgeException(404, "order_not_found");
+
+        private static void RequireRevision(OrderRecord order, long revision)
+        {
+            if (order.Revision != revision)
+            {
+                throw new BridgeException(409, "revision_conflict");
+            }
+        }
+
+        private long Tick() => _nowMs += 1000;
+
+        private static string ThumbKey(OrderRecord o) => $"qa-{o.Id}-{o.FileVersion}";
+
+        private static DateTime Day(string value) => DateTime.ParseExact(value, "yyyy-MM-dd", CultureInfo.InvariantCulture);
+
+        private static List<string> Strings(JsonObject body, string name) => body[name]!.AsArray().Select(n => (string)n!).ToList();
+
+        private static int Hash(string value) => value.Aggregate(17, (h, c) => unchecked(h * 31 + c));
+
+        /// <summary>A flat colour per key is enough to see which image belongs to which order.</summary>
+        private static HttpResponseMessage Image(string key)
+        {
+            int hash = Hash(key);
+            using var bitmap = new Bitmap(320, 240);
+            using (Graphics g = Graphics.FromImage(bitmap))
+            {
+                g.Clear(Color.FromArgb(96 + (hash & 0x7F), 96 + ((hash >> 7) & 0x7F), 96 + ((hash >> 14) & 0x7F)));
+            }
+            using var stream = new MemoryStream();
+            bitmap.Save(stream, ImageFormat.Jpeg);
+            var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(stream.ToArray()) };
+            response.Content.Headers.ContentType = new MediaTypeHeaderValue("image/jpeg");
+            return response;
+        }
+
+        private static HttpResponseMessage Json<T>(int status, T payload) => new((HttpStatusCode)status)
+        {
+            Content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json"),
+        };
+    }
+}

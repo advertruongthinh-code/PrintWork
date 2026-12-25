@@ -131,6 +131,8 @@ namespace PrintWork.Desktop.Services
         /// <summary>The user closed the WebView2 window; App decides between tray and exit from the session state.</summary>
         public event Action? WebWindowClosedByUser;
 
+        /// <summary>Owner for Windows dialogs a page asks for; null in Chrome --app= mode.</summary>
+        public IWin32Window? DialogOwner => _form;
 
         public bool TryOpen(out string? failureKey)
         {

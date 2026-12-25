@@ -88,6 +88,10 @@ namespace PrintWork.Desktop.Services
         public const int MaxConnections = 32;
         public const int MaxHeaderBytes = 16 * 1024;
         public const int MaxJsonBodyBytes = 64 * 1024;
+        /// <summary>100 dropzone paths of about 250 UTF-16 units at 3 UTF-8 bytes each, or 2,000 rows to duplicate at about 45 bytes.</summary>
+        public const int MaxPathListBodyBytes = 128 * 1024;
+        /// <summary>Excel export: 2,000 {id, revision} pairs of about 40 bytes, 2,000 selected IDs and the 20 column keys.</summary>
+        public const int MaxExportBodyBytes = 256 * 1024;
         public static readonly TimeSpan RequestReadTimeout = TimeSpan.FromSeconds(10);
         public static readonly TimeSpan IdleTimeout = TimeSpan.FromSeconds(60);
         public static readonly TimeSpan BootCodeLifetime = TimeSpan.FromSeconds(30);
@@ -149,6 +153,12 @@ namespace PrintWork.Desktop.Services
         /// <summary>Embedded HTML served at /ui/{window_id}/; Lat 1 serves login.html, Lat 2 switches by session.</summary>
         public Func<string, string> PageSelector { get; set; } = _ => "login.html";
 
+        /// <summary>--qa only: pages carry pw-qa (performance marks) and, on synthetic data, pw-today (the dataset's fixed day).</summary>
+        public bool QaPages { get; set; }
+        public DateTime? QaToday { get; set; }
+
+        /// <summary>A page connected its lifecycle stream: state events it missed while loading can be sent again.</summary>
+        public event Action? StreamOpened;
 
         public static IReadOnlyDictionary<string, byte[]> LoadEmbeddedWebFiles(Assembly assembly)
         {
@@ -506,7 +516,7 @@ namespace PrintWork.Desktop.Services
                 return fetchSite is null or "none" or "same-origin" ? null : LocalResponse.Error(403, "local_origin_rejected");
             }
 
-            if (p.Method is not ("GET" or "POST" or "PUT" or "DELETE"))
+            if (p.Method is not ("GET" or "POST" or "PUT" or "PATCH" or "DELETE"))
             {
                 return LocalResponse.Error(405, "method_not_allowed");
             }
@@ -519,10 +529,9 @@ namespace PrintWork.Desktop.Services
                 return LocalResponse.Error(403, "local_origin_rejected");
             }
 
-            bool isStream = p.Method == "GET" && p.Path == LifecycleStreamPath;
-            if (isStream)
+            if (p.Method == "GET" && (p.Path == LifecycleStreamPath || OfficeBridge.IsImagePath(p.Path)))
             {
-                // EventSource cannot send headers: require Sec-Fetch-Site, else a verified Origin or Referer.
+                // EventSource and img cannot send headers: require Sec-Fetch-Site, else a verified Origin or Referer.
                 if (fetchSite is null && origins.Count == 0 && referers.Count == 0)
                 {
                     return LocalResponse.Error(403, "local_origin_rejected");
@@ -646,7 +655,9 @@ namespace PrintWork.Desktop.Services
             }
             string metas = "<meta name=\"pw-csrf\" content=\"" + _csrfToken + "\">" +
                 "<meta name=\"pw-window\" content=\"" + windowId + "\">" +
-                "<meta name=\"pw-document\" content=\"" + documentId + "\">";
+                "<meta name=\"pw-document\" content=\"" + documentId + "\">" +
+                (QaPages ? "<meta name=\"pw-qa\" content=\"1\">" : string.Empty) +
+                (QaToday is DateTime day ? "<meta name=\"pw-today\" content=\"" + day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + "\">" : string.Empty);
             text = text.Insert(head + "<head>".Length, metas);
             return new LocalResponse(200, "text/html; charset=utf-8", Encoding.UTF8.GetBytes(text));
         }
@@ -689,6 +700,7 @@ namespace PrintWork.Desktop.Services
                 return;
             }
             superseded?.Close();
+            StreamOpened?.Invoke();
             try
             {
                 while (!sse.IsClosed && !_stop.IsCancellationRequested)
@@ -816,9 +828,15 @@ namespace PrintWork.Desktop.Services
             return sb.ToString();
         }
 
-        /// <summary>Only /local/api writes carry a body, all small JSON; pages, statics and GETs take none.</summary>
+        /// <summary>Only /local/api writes carry a body, small JSON unless the route is listed here; pages, statics and GETs take none.</summary>
         internal static int BodyLimitFor(string method, string path) =>
-            method != "GET" && path.StartsWith("/local/api/", StringComparison.Ordinal) ? MaxJsonBodyBytes : 0;
+            method == "GET" || !path.StartsWith("/local/api/", StringComparison.Ordinal) ? 0 : path switch
+            {
+                "/local/api/exports/xlsx" => MaxExportBodyBytes,
+                "/local/api/dropzone/files" or "/local/api/dropzone/files/remove" or "/local/api/orders/batch-draft" or
+                    "/local/api/orders/batch/duplicate" => MaxPathListBodyBytes,
+                _ => MaxJsonBodyBytes,
+            };
 
         private static string? MimeFor(string path)
         {
@@ -838,6 +856,7 @@ namespace PrintWork.Desktop.Services
         private static string ReasonPhrase(int status) => status switch
         {
             200 => "OK",
+            201 => "Created",
             202 => "Accepted",
             204 => "No Content",
             302 => "Found",
@@ -848,6 +867,7 @@ namespace PrintWork.Desktop.Services
             405 => "Method Not Allowed",
             409 => "Conflict",
             413 => "Payload Too Large",
+            422 => "Unprocessable Entity",
             426 => "Upgrade Required",
             431 => "Request Header Fields Too Large",
             501 => "Not Implemented",

@@ -896,4 +896,8 @@
   <data name="Settings_NetworkFolders" xml:space="preserve"><value>Thư mục mạng</value></data>
   <data name="Settings_OfficeSanXuatUnc" xml:space="preserve"><value>Đường dẫn SMB SanXuat (Văn phòng)</value></data>
   <data name="Settings_UncInvalid" xml:space="preserve"><value>Đường dẫn SMB phải có dạng \\máy\thư mục.</value></data>
+  <data name="Err_file_missing" xml:space="preserve"><value>Không tìm thấy tệp tại đường dẫn đã lưu.</value></data>
+  <data name="Err_smb_unreachable" xml:space="preserve"><value>Chưa mở được thư mục mạng. Kiểm tra kết nối tới NAS rồi thử lại.</value></data>
+  <data name="Err_export_write_failed" xml:space="preserve"><value>Chưa lưu được tệp Excel. Đóng tệp nếu đang mở hoặc chọn nơi lưu khác.</value></data>
+  <data name="Err_dialog_open" xml:space="preserve"><value>Hộp thoại chọn tệp đang mở. Hãy hoàn tất hộp thoại đó trước.</value></data>
 </root>

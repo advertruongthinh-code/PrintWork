@@ -26,7 +26,7 @@ namespace PrintWork.Desktop.Services
         private ReleaseManifestResponse? _manifest;
 
         public CoreBridgeBackend(ApiClient api, LocalConfigStore store, UpdateService updates,
-            Func<RememberedSession?> currentSession, Action exitForInstaller, Func<IEnumerable<string>>? policyShareRoots = null)
+            Func<RememberedSession?> currentSession, Action exitForInstaller, Func<IEnumerable<string>>? policyShareRoots = null, OfficeBridge? office = null)
         {
             _api = api;
             _store = store;
@@ -34,6 +34,7 @@ namespace PrintWork.Desktop.Services
             _currentSession = currentSession;
             _exitForInstaller = exitForInstaller;
             _policyShareRoots = policyShareRoots ?? (() => LocalSmbProbe.ApprovedShareRoots(api.Routes.Endpoints));
+            Office = office;
             _update = new UpdateStatusView { CurrentVersion = api.ClientVersion, CanExit = true };
             updates.MandatoryUpdateRequired += (_, _) => SetState(v =>
             {
@@ -52,6 +53,8 @@ namespace PrintWork.Desktop.Services
                 }
             });
         }
+
+        public OfficeBridge? Office { get; }
 
         public event Action<UpdateStatusView>? UpdateStatusChanged;
 

@@ -1,0 +1,868 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Net;
+using System.Net.Http;
+using System.Text;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+using PrintWork.Core.Contracts;
+using PrintWork.Core.Services;
+using PrintWork.Desktop.Resources;
+using PrintWork.Desktop.Services;
+using Xunit;
+
+namespace PrintWork.Core.Tests
+{
+    public sealed class OfficeBridgeTests : IDisposable
+    {
+        private static readonly Guid Deployment = Guid.Parse("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee");
+
+        private readonly TempDirScope _tmp = new();
+        private readonly LocalConfigStore _store;
+        private readonly RecordingHandler _http = new();
+        private readonly ApiClient _api;
+        private readonly OfficeNative _native = new();
+        private readonly OfficeBridge _bridge;
+        private readonly ThumbnailFetchScheduler _thumbs;
+        private readonly AlertCatchUpService _alerts;
+        private readonly List<(string Name, JsonElement Data)> _pushed = new();
+        private ActorInfo? _actor;
+        private DateTimeOffset _now = new(2026, 12, 25, 1, 0, 0, TimeSpan.Zero);
+        private Func<TimeSpan, Task> _delay = _ => Task.CompletedTask;
+        private bool _documentAlive = true;
+
+        public OfficeBridgeTests()
+        {
+            _store = new LocalConfigStore(_tmp.Path);
+            _api = new ApiClient(_store, "1.0.0", _http);
+            _thumbs = new ThumbnailFetchScheduler(new ApiClientThumbnailTransport(_api), new ThumbnailByteCacheService(_store));
+            _alerts = new AlertCatchUpService(_api);
+            _bridge = new OfficeBridge(_api, _store, () => _actor, _alerts, new OfficeDuplicateBatchService(_api, _store), _thumbs,
+                DesktopLocalizationProvider.Instance, _native, () => _now, (span, _) => _delay(span));
+            _bridge.Push += (name, data) =>
+            {
+                lock (_pushed)
+                {
+                    _pushed.Add((name, JsonDocument.Parse(JsonSerializer.Serialize(data, data.GetType(), LocalResponse.JsonOptions)).RootElement.Clone()));
+                }
+            };
+            SignIn("coordinator");
+        }
+
+        public void Dispose()
+        {
+            _thumbs.Dispose();
+            _api.Dispose();
+            _tmp.Dispose();
+        }
+
+        // ---- lists and detail ----------------------------------------------------------------------------------------
+
+        [Fact]
+        public async Task All_orders_come_through_the_three_paged_status_streams_with_the_web_row_contract()
+        {
+            JsonElement list = await SendAsync("GET", "orders", null, 200);
+
+            Assert.Equal(new[] { "complete", "generation", "load_id", "rows", "truncated", "unsynced" }, Names(list));
+            Assert.True(list.GetProperty("complete").GetBoolean());
+            Assert.StartsWith("orders-", list.GetProperty("load_id").GetString());
+            List<JsonElement> rows = list.GetProperty("rows").EnumerateArray().ToList();
+            Assert.Equal(2000, rows.Select(r => r.GetProperty("id").GetInt64()).Distinct().Count());
+            foreach (string field in WebOrderProjector.ColumnKeys.Where(k => k != "zone").Concat(new[]
+            {
+                "id", "revision", "file_version", "file_generation", "path_source_type", "performer_username", "assignee_username",
+            }))
+            {
+                Assert.True(rows[0].TryGetProperty(field, out _), field);
+            }
+            Assert.All(rows, r => Assert.False(r.TryGetProperty("zone", out _)));
+            List<string> reads = _http.Paths("GET /api/orders?");
+            Assert.All(reads, p => Assert.Contains("limit=200", p));
+            foreach (string status in new[] { "pending", "done", "cancelled" })
+            {
+                Assert.Contains(reads, p => p.Contains("status=" + status));
+            }
+        }
+
+        [Fact]
+        public async Task Only_a_manager_gets_the_zone_column()
+        {
+            SignIn("manager");
+            JsonElement list = await SendAsync("GET", "orders", null, 200);
+            Assert.Contains(list.GetProperty("rows").EnumerateArray(), r => r.TryGetProperty("zone", out _));
+        }
+
+        [Fact]
+        public async Task Period_goes_to_order_statistics_and_bad_days_are_refused()
+        {
+            JsonElement list = await SendAsync("GET", "order-statistics?from=2026-12-14&through=2026-12-20", null, 200);
+            Assert.StartsWith("order-statistics-", list.GetProperty("load_id").GetString());
+            Assert.NotEqual(0, list.GetProperty("rows").GetArrayLength());
+            Assert.Empty(_http.Paths("GET /api/orders?"));
+            Assert.All(_http.Paths("GET /api/order-statistics"), p => Assert.DoesNotContain("status", p));
+
+            await SendAsync("GET", "order-statistics?from=2026-12-14", null, 400);
+            await SendAsync("GET", "order-statistics?from=14/12/2026&through=2026-12-20", null, 400);
+            await SendAsync("GET", "order-statistics?from=2026-12-20&through=2026-12-14", null, 400);
+        }
+
+        [Fact]
+        public async Task Calendar_all_set_leaves_the_table_period_exportable()
+        {
+            JsonElement period = await SendAsync("GET", "order-statistics?from=2026-12-14&through=2026-12-20", null, 200);
+            await SendAsync("GET", "orders", null, 200);
+            string target = Path.Combine(_tmp.Path, "week.xlsx");
+            _native.PickSavePath = _ => Task.FromResult<string?>(target);
+            Assert.True((await SendAsync("POST", "exports/xlsx", Export(period), 200)).GetProperty("saved").GetBoolean());
+        }
+
+        [Fact]
+        public async Task Re_reads_within_five_seconds_come_from_memory()
+        {
+            await SendAsync("GET", "orders", null, 200);
+            int loads = _http.Paths("GET /api/orders?").Count;
+            _now = _now.AddSeconds(4);
+            await SendAsync("GET", "orders", null, 200);
+            Assert.Equal(loads, _http.Paths("GET /api/orders?").Count);
+            _now = _now.AddSeconds(2);
+            await SendAsync("GET", "orders", null, 200);
+            Assert.True(_http.Paths("GET /api/orders?").Count > loads);
+        }
+
+        [Fact]
+        public async Task Detail_is_the_server_record_plus_its_table_row()
+        {
+            JsonElement row = await FirstRowAsync("ready");
+            JsonElement detail = await SendAsync("GET", "orders/" + Id(row), null, 200);
+            Assert.Equal(new[] { "events", "file_generation", "file_versions", "nas_status", "order", "post_process_ids", "row" }, Names(detail));
+            Assert.Equal(row.GetRawText(), detail.GetProperty("row").GetRawText());
+            JsonElement missing = await SendAsync("GET", "orders/999999", null, 404);
+            Assert.Equal("order_not_found", missing.GetProperty("error_code").GetString());
+            Assert.Equal("Err_order_not_found", missing.GetProperty("message").GetString());
+        }
+
+        // ---- rights --------------------------------------------------------------------------------------------------
+
+        [Theory]
+        [InlineData("GET", "orders")]
+        [InlineData("GET", "orders/1")]
+        [InlineData("POST", "orders/1/publish")]
+        [InlineData("POST", "orders/batch/complete")]
+        [InlineData("GET", "dropzone/files")]
+        [InlineData("POST", "smb/open")]
+        [InlineData("POST", "exports/xlsx")]
+        [InlineData("GET", "orders/1/thumbnail")]
+        public async Task Without_an_office_session_nothing_reaches_the_server(string method, string path)
+        {
+            SignIn("operator");
+            Assert.Equal("forbidden_role", (await SendAsync(method, path, new { }, 403)).GetProperty("error_code").GetString());
+            _api.SetBearerToken(null);
+            Assert.Equal("session_expired", (await SendAsync(method, path, new { }, 401)).GetProperty("error_code").GetString());
+            Assert.Empty(_http.All());
+        }
+
+        [Fact]
+        public async Task Unlisted_paths_and_methods_are_never_proxied()
+        {
+            await SendAsync("GET", "orders/0", null, 404);
+            await SendAsync("GET", "orders/1/../../admin/settings", null, 404);
+            await SendAsync("GET", "admin/settings", null, 404);
+            await SendAsync("GET", "reports/monthly", null, 404);
+            await SendAsync("PUT", "orders/1", new { }, 405);
+            await SendAsync("GET", "exports/xlsx", null, 405);
+            Assert.Empty(_http.All());
+        }
+
+        [Fact]
+        public async Task A_new_session_never_sees_rows_or_load_ids_of_the_previous_one()
+        {
+            JsonElement list = await SendAsync("GET", "orders", null, 200);
+            SignIn("manager", session: 2);
+            await SendAsync("POST", "exports/xlsx", Export(list), 409);
+            _bridge.EndSession();
+            Assert.Contains(_pushed, p => p.Name == "session_revoked");
+        }
+
+        // ---- writes --------------------------------------------------------------------------------------------------
+
+        [Theory]
+        [InlineData("draft", "PATCH", "", "{\"expected_revision\":R,\"customer_name\":\"QA\"}", 200, "customer", "QA")]
+        [InlineData("draft", "POST", "/publish", "{\"expected_revision\":R,\"expected_file_version\":0}", 200, "status", "sync")]
+        [InlineData("ready", "POST", "/change-printer", "{\"expected_revision\":R,\"printer_id\":2,\"reason_code\":\"printer_load_balance\"}", 200, "printer", "Mimaki JV100")]
+        [InlineData("ready", "POST", "/replace-file", "{\"expected_revision\":R,\"dropzone_rel_path\":\"QA/poster-01.tif\",\"reason_code\":\"customer_file_updated\"}", 200, "status", "sync")]
+        [InlineData("ready", "POST", "/cancel", "{\"expected_revision\":R,\"reason_code\":\"customer_cancelled\"}", 200, "status", "cancelled")]
+        [InlineData("cancelled", "POST", "/reopen", "{\"expected_revision\":R,\"reason_code\":\"data_entry_correction\"}", 200, "status", "ready")]
+        [InlineData("done", "PATCH", "/done-at", "{\"expected_revision\":R,\"done_at\":1797300000000}", 200, "status", "done")]
+        public async Task Single_writes_answer_with_the_new_row_and_refresh_only_that_order(
+            string status, string method, string suffix, string body, int expected, string field, string value)
+        {
+            JsonElement row = await FirstRowAsync(status);
+            int loads = _http.Paths("GET /api/orders?").Count;
+            JsonElement changed = await SendJsonAsync(method, "orders/" + Id(row) + suffix, body.Replace("R", Revision(row).ToString()), expected);
+            if (field != "status" || value != "ready")
+            {
+                Assert.Equal(value, changed.GetProperty("row").GetProperty(field).GetString());
+            }
+            Assert.Equal(Revision(row) + 1, Revision(changed.GetProperty("row")));
+
+            await WaitForPushAsync("local.refresh", scope: "orders");
+            JsonElement after = (await SendAsync("GET", "orders", null, 200)).GetProperty("rows").EnumerateArray().Single(r => Id(r) == Id(row));
+            Assert.Equal(Revision(row) + 1, Revision(after));
+            Assert.Equal(loads, _http.Paths("GET /api/orders?").Count);
+
+            JsonElement stale = await SendJsonAsync(method, "orders/" + Id(row) + suffix, body.Replace("R", Revision(row).ToString()), 409);
+            Assert.Equal("revision_conflict", stale.GetProperty("error_code").GetString());
+        }
+
+        [Fact]
+        public async Task Patch_forwards_only_known_fields_and_keeps_null_apart_from_missing()
+        {
+            JsonElement row = await FirstRowAsync("draft");
+            string path = "orders/" + Id(row);
+            await SendJsonAsync("PATCH", path, "{\"expected_revision\":" + Revision(row) + ",\"expected_delivery_at\":null,\"status\":\"done\"}", 200);
+            await SendJsonAsync("PATCH", path, "{\"expected_revision\":" + (Revision(row) + 1) + ",\"notes\":\"x\"}", 200);
+            List<string> sent = _http.Bodies("PATCH /api/" + path);
+            Assert.Contains("\"expected_delivery_at\":null", sent[0]);
+            Assert.DoesNotContain("status", sent[0]);
+            Assert.DoesNotContain("expected_delivery_at", sent[1]);
+        }
+
+        [Fact]
+        public async Task Create_duplicate_and_drafts_answer_201_and_deletes_answer_204()
+        {
+            Assert.Equal("QA", (await SendAsync("POST", "orders", new { customer_name = "QA", file_rel_path = "a/b.tif" }, 201))
+                .GetProperty("order").GetProperty("customer_name").GetString());
+            JsonElement drafts = await SendAsync("POST", "orders/batch-draft",
+                new { dropzone_rel_paths = new[] { "QA/poster-01.tif", "QA/poster-02.tif" }, common = new { customer_name = "X" } }, 201);
+            Assert.Equal(2, drafts.GetProperty("items").GetArrayLength());
+            await SendAsync("POST", "orders/batch-draft", new { rel_paths = new[] { "QA/poster-01.tif" } }, 400);
+
+            JsonElement draft = await FirstRowAsync("draft");
+            await SendAsync("POST", $"orders/{Id(draft)}/duplicate", null, 201);
+            await SendAsync("DELETE", $"orders/{Id(draft)}", null, 400);
+            await SendAsync("DELETE", $"orders/{Id(draft)}?expected_revision={Revision(draft)}", null, 204);
+            JsonElement ready = await FirstRowAsync("ready");
+            await SendAsync("POST", $"orders/{Id(ready)}/soft-delete", new { expected_revision = Revision(ready), reason_code = "duplicate_order" }, 204);
+            await SendAsync("POST", $"orders/{Id(ready)}/cancel", new { reason_code = "customer_cancelled" }, 400);
+        }
+
+        [Fact]
+        public async Task Complete_goes_through_the_batch_route_with_the_file_generation_core_loaded()
+        {
+            JsonElement row = await FirstRowAsync("ready");
+            // The page's own file version is ignored: the pinned values are those of the loaded row.
+            JsonElement result = (await SendAsync("POST", $"orders/{Id(row)}/complete",
+                new { expected_revision = Revision(row), expected_file_version = 99, reason_code = "late_completion_cover" }, 200)).GetProperty("results")[0];
+            Assert.Equal(new[] { "client_op_id", "current_file_version", "current_revision", "error_code", "id", "status" }, Names(result));
+            Assert.Equal("completed", result.GetProperty("status").GetString());
+            Assert.Equal(Revision(row) + 1, result.GetProperty("current_revision").GetInt64());
+
+            Assert.Empty(_http.Paths($"POST /api/orders/{Id(row)}/complete"));
+            JsonElement sent = JsonDocument.Parse(_http.Bodies("POST /api/orders/batch/complete").Single()).RootElement.GetProperty("items")[0];
+            Assert.Equal(row.GetProperty("file_version").GetInt32(), sent.GetProperty("expected_file_version").GetInt32());
+            Assert.Equal(row.GetProperty("file_generation").GetString(), sent.GetProperty("expected_file_generation").GetString());
+            Assert.False(sent.TryGetProperty("client_op_id", out _));
+        }
+
+        [Fact]
+        public async Task Batch_complete_reports_each_item_and_keeps_the_server_limit()
+        {
+            List<JsonElement> ready = await RowsAsync("ready");
+            JsonElement results = (await SendAsync("POST", "orders/batch/complete", new
+            {
+                reason_code = "late_completion_cover",
+                items = new[]
+                {
+                    new { id = Id(ready[0]), expected_revision = Revision(ready[0]) },
+                    new { id = Id(ready[1]), expected_revision = Revision(ready[1]) + 5 },
+                    new { id = 999999L, expected_revision = 1L },
+                },
+            }, 200)).GetProperty("results");
+            Assert.Equal(new[] { "completed", "conflict", "rejected" }, results.EnumerateArray().Select(r => r.GetProperty("status").GetString()));
+            Assert.Equal(new[] { null, "revision_conflict", "order_not_found" }, results.EnumerateArray().Select(r => r.GetProperty("error_code").GetString()));
+
+            var tooMany = ready.Take(51).Select(r => new { id = Id(r), expected_revision = Revision(r) }).ToArray();
+            await SendAsync("POST", "orders/batch/complete", new { items = tooMany }, 400);
+            await SendAsync("POST", "orders/batch/complete", new { items = new[] { tooMany[0], tooMany[0] } }, 400);
+            await SendAsync("POST", "orders/batch/complete", new { items = Array.Empty<object>() }, 400);
+        }
+
+        [Fact]
+        public async Task Manual_order_without_a_generation_is_rejected_before_sending()
+        {
+            _http.Override = r => r.RequestUri.AbsolutePath == "/api/orders/7"
+                ? StubHttpHandler.JsonResponse(HttpStatusCode.OK, "{\"order\":{\"id\":7,\"revision\":3,\"file_version\":1,\"path_source_type\":\"manual\"}}")
+                : null;
+            JsonElement result = (await SendAsync("POST", "orders/7/complete", new { expected_revision = 3 }, 200)).GetProperty("results")[0];
+            Assert.Equal("rejected", result.GetProperty("status").GetString());
+            Assert.Equal("file_missing_for_operation", result.GetProperty("error_code").GetString());
+            Assert.Empty(_http.Paths("POST /api/orders/batch/complete"));
+        }
+
+        [Theory]
+        [InlineData("publish", "draft", "{\"items\":I}")]
+        [InlineData("cancel", "ready", "{\"items\":I,\"reason_code\":\"customer_cancelled\"}")]
+        [InlineData("reopen", "done", "{\"items\":I,\"reason_code\":\"data_entry_correction\"}")]
+        [InlineData("soft-delete", "ready", "{\"items\":I,\"reason_code\":\"duplicate_order\"}")]
+        [InlineData("delete-drafts", "draft", "{\"items\":I}")]
+        [InlineData("change-printer", "draft", "{\"items\":I,\"printer_id\":3}")]
+        [InlineData("patch-fields", "draft", "{\"items\":I,\"customer_name\":\"Z\",\"draft_only\":true}")]
+        public async Task Batch_writes_keep_the_server_reply(string action, string status, string body)
+        {
+            List<JsonElement> rows = await RowsAsync(status);
+            string items = $"[{{\"id\":{Id(rows[0])},\"expected_revision\":{Revision(rows[0])}}},{{\"id\":{Id(rows[1])},\"expected_revision\":999}}]";
+            JsonElement reply = await SendJsonAsync("POST", "orders/batch/" + action, body.Replace("I", items), 200);
+            Assert.Equal(Id(rows[0]), reply.GetProperty("succeeded")[0].GetProperty("id").GetInt64());
+            Assert.Equal("revision_conflict", reply.GetProperty("failed")[0].GetProperty("error_code").GetString());
+            await SendJsonAsync("POST", "orders/batch/" + action, "{}", 400);
+        }
+
+        [Fact]
+        public async Task Duplicates_are_split_by_fifty_and_a_lost_reply_stays_pending_until_replayed()
+        {
+            List<JsonElement> rows = await RowsAsync("done");
+            var items = rows.Take(51).Select(r => new { id = Id(r), expected_revision = Revision(r) }).ToArray();
+            JsonElement reply = await SendAsync("POST", "orders/batch/duplicate", new { received_date = "2026-12-16", items }, 200);
+            Assert.Equal(51, reply.GetProperty("succeeded").GetArrayLength());
+            Assert.Equal(0, reply.GetProperty("batches").GetArrayLength());
+            Assert.Equal(2, _http.Bodies("POST /api/orders/batch/duplicate").Count);
+
+            _http.Override = r => r.RequestUri.AbsolutePath.EndsWith("/batch/duplicate", StringComparison.Ordinal)
+                ? StubHttpHandler.JsonResponse(HttpStatusCode.ServiceUnavailable, "{\"error_code\":\"internal_error\",\"message\":\"x\"}") : null;
+            JsonElement lost = await SendAsync("POST", "orders/batch/duplicate", new { items = items.Take(1) }, 200);
+            Assert.Equal("internal_error", lost.GetProperty("last_error_code").GetString());
+            JsonElement pending = (await SendAsync("GET", "orders/batch/duplicate/pending", null, 200)).GetProperty("batches")[0];
+            Assert.Equal("pending", pending.GetProperty("status").GetString());
+            Assert.False(pending.TryGetProperty("payload_utf8_base64", out _));
+
+            _http.Override = null;
+            await _bridge.HandleServerEventAsync(new ServerEventMessage { Type = "stream_ready", AlertThroughEventId = 1 });
+            Assert.Equal(0, (await SendAsync("GET", "orders/batch/duplicate/pending", null, 200)).GetProperty("batches").GetArrayLength());
+            List<string> bodies = _http.Bodies("POST /api/orders/batch/duplicate");
+            Assert.Equal(bodies[2], bodies[3]);
+            Assert.Contains(_pushed, p => p.Name == "local.refresh" && p.Data.GetProperty("scope").GetString() == "duplicates");
+        }
+
+        [Fact]
+        public async Task Seen_is_written_only_for_the_performer_of_a_pending_published_order()
+        {
+            JsonElement other = await FirstRowAsync("ready");
+            await SendAsync("POST", $"orders/{Id(other)}/seen", new { expected_file_version = 1 }, 403);
+            Assert.Empty(_http.Bodies($"POST /api/orders/{Id(other)}/seen"));
+
+            _actor!.Username = "an.nv";
+            JsonElement mine = (await RowsAsync("ready")).First(r => r.GetProperty("performer_username").GetString() == "an.nv" &&
+                r.GetProperty("seenAt_sort").ValueKind == JsonValueKind.Null);
+            int version = mine.GetProperty("file_version").GetInt32();
+            Assert.True((await SendAsync("POST", $"orders/{Id(mine)}/seen", new { expected_file_version = version + 1 }, 200)).GetProperty("ignored_stale").GetBoolean());
+            Assert.Empty(_http.Bodies($"POST /api/orders/{Id(mine)}/seen"));
+            Assert.Equal(JsonValueKind.Number,
+                (await SendAsync("POST", $"orders/{Id(mine)}/seen", new { expected_file_version = version }, 200)).GetProperty("seen_at").ValueKind);
+        }
+
+        // ---- catalogs and dropzone -----------------------------------------------------------------------------------
+
+        [Fact]
+        public async Task Catalogs_merge_the_four_lists_with_their_tokens()
+        {
+            JsonElement catalogs = await SendAsync("GET", "catalogs", null, 200);
+            Assert.Equal(new[] { "materials", "post_processes", "printer_materials", "printers" }, Names(catalogs));
+            foreach (string field in new[] { "id", "read_token", "delete_action" })
+            {
+                Assert.True(catalogs.GetProperty("printers")[0].TryGetProperty(field, out _), field);
+            }
+            Assert.Equal(new[] { "material_ids", "printer_id", "read_token" }, Names(catalogs.GetProperty("printer_materials")[0]));
+        }
+
+        [Fact]
+        public async Task Picked_files_are_checked_staged_and_returned_as_items()
+        {
+            _native.PickFiles = root => Task.FromResult<IReadOnlyList<string>?>(new[]
+            {
+                root + @"\2026\a.tif", root + @"\2026\A.TIF", @"\\10.0.0.10\SanXuat\b.tif", root + @"\#recycle\c.tif", root + @"\notes.txt",
+            });
+            JsonElement picked = await SendAsync("POST", "dropzone/pick", null, 200);
+            Assert.Equal(new[] { "2026/a.tif" }, picked.GetProperty("added").EnumerateArray().Select(p => p.GetString()));
+            Assert.Equal(new[] { "outside_xuat_file", "forbidden_system_segment", "unsupported_extension" },
+                picked.GetProperty("rejected").EnumerateArray().Select(p => p.GetProperty("reason").GetString()));
+            Assert.Contains(picked.GetProperty("items").EnumerateArray(), i => i.GetProperty("rel_path").GetString() == "2026/a.tif");
+
+            JsonElement removed = await SendAsync("POST", "dropzone/files/remove", new { rel_paths = new[] { "2026/a.tif" } }, 200);
+            Assert.DoesNotContain(removed.GetProperty("items").EnumerateArray(), i => i.GetProperty("rel_path").GetString() == "2026/a.tif");
+
+            _native.PickFiles = _ => Task.FromResult<IReadOnlyList<string>?>(null);
+            await SendAsync("POST", "dropzone/pick", null, 204);
+        }
+
+        // ---- images --------------------------------------------------------------------------------------------------
+
+        [Fact]
+        public async Task Order_image_uses_the_loaded_key_and_the_seventh_parallel_image_is_told_to_retry()
+        {
+            List<JsonElement> rows = await RowsAsync("ready");
+            LocalResponse one = await RawAsync("GET", $"orders/{Id(rows[0])}/thumbnail", null);
+            Assert.Equal(200, one.Status);
+            Assert.Equal("image/jpeg", one.ContentType);
+            Assert.Equal(new byte[] { 0xFF, 0xD8 }, one.Body.Take(2).ToArray());
+
+            var gate = new TaskCompletionSource<bool>();
+            _http.Gate = r => r.RequestUri.AbsolutePath.EndsWith("/thumbnail", StringComparison.Ordinal) ? gate.Task : Task.CompletedTask;
+            List<Task<LocalResponse>> six = rows.Skip(1).Take(OfficeBridge.MaxConcurrentImages)
+                .Select(r => RawAsync("GET", $"orders/{Id(r)}/thumbnail", null)).ToList();
+            LocalResponse seventh = await RawAsync("GET", $"orders/{Id(rows[8])}/thumbnail", null);
+            Assert.Equal(503, seventh.Status);
+            Assert.Contains("thumbnail_queue_full", Encoding.UTF8.GetString(seventh.Body));
+            Assert.Contains(seventh.ExtraHeaders, h => h.Key == "Retry-After");
+            gate.SetResult(true);
+            Assert.All(await Task.WhenAll(six), r => Assert.Equal(200, r.Status));
+            Assert.Equal(200, (await RawAsync("GET", $"orders/{Id(rows[8])}/thumbnail", null)).Status);
+        }
+
+        [Fact]
+        public async Task Dropzone_image_needs_a_path_and_a_key()
+        {
+            Assert.Equal(200, (await RawAsync("GET", "dropzone/files/thumbnail?rel_path=QA/poster-01.tif&v=qa-dz-1&view=detail", null)).Status);
+            await SendAsync("GET", "dropzone/files/thumbnail?rel_path=QA/poster-01.tif", null, 400);
+            await SendAsync("GET", "dropzone/files/thumbnail?rel_path=QA/poster-01.tif&v=../x", null, 404);
+        }
+
+        // ---- SMB -----------------------------------------------------------------------------------------------------
+
+        [Theory]
+        [InlineData("manual", "a/b.tif", null, true, @"\\10.0.0.10\SanXuat\a\b.tif")]
+        [InlineData("manual", "1/2/3/4/5/b.tif", null, true, @"\\10.0.0.10\SanXuat\1\2\3\4\5\b.tif")]
+        [InlineData("manual", "b.tif", null, true, null)]
+        [InlineData("manual", "1/2/3/4/5/6/b.tif", null, true, null)]
+        [InlineData("manual", "../b.tif", null, true, null)]
+        [InlineData("manual", "a/b.exe", null, true, null)]
+        [InlineData("dropzone", "2026-12-16/PW-1_v2_x.tif", null, true, @"\\10.0.0.10\SanXuat\2026-12-16\PW-1_v2_x.tif")]
+        [InlineData("dropzone", "2026-12-16/PW-1_v1_x.tif", null, true, null)]
+        [InlineData("dropzone", "2026-12-16/sub/PW-1_v2_x.tif", null, true, null)]
+        [InlineData("dropzone", null, "khach/in.pdf", false, @"\\10.0.0.10\XuatFile\khach\in.pdf")]
+        [InlineData("dropzone", null, "1/2/3/4/5/6/7/8/9/10/in.pdf", false, null)]
+        [InlineData("dropzone", null, "CON.tif", false, null)]
+        [InlineData(null, "a/b.tif", null, true, null)]
+        public void Smb_target_follows_the_record_source(string? source, string? file, string? dropzone, bool published, string? expected)
+        {
+            var order = new OrderRecord
+            {
+                Code = "PW-1", FileVersion = 2, PathSourceType = source, FileRelPath = file, DropzoneRelPath = dropzone, PublishedAt = published ? 1 : null,
+            };
+            Assert.Equal(expected, OfficeBridge.ResolveTarget(new ClientConfig(), order)?.FullPath);
+        }
+
+        [Theory]
+        [InlineData(160, true)]
+        [InlineData(161, false)]
+        public void Managed_file_path_stops_at_160_utf16_units(int length, bool accepted)
+        {
+            const string prefix = "2026-12-16/PW-1_v2_";
+            string rel = prefix + new string('x', length - "SanXuat/".Length - prefix.Length - 4) + ".tif";
+            var order = new OrderRecord { Code = "PW-1", FileVersion = 2, PathSourceType = "dropzone", FileRelPath = rel, PublishedAt = 1 };
+            Assert.Equal(accepted, OfficeBridge.ResolveTarget(new ClientConfig(), order) is not null);
+        }
+
+        [Fact]
+        public async Task Smb_open_takes_the_path_from_the_record_and_maps_every_result()
+        {
+            JsonElement row = await FirstRowAsync("ready");
+            var opened = new List<string>();
+            SmbOpenResult result = SmbOpenResult.Opened;
+            _native.Open = (target, mode, _) =>
+            {
+                opened.Add(mode + " " + target.FullPath);
+                return Task.FromResult(result);
+            };
+            var body = new { order_id = Id(row), file_version = row.GetProperty("file_version").GetInt32() };
+            await SendAsync("POST", "smb/open", body, 204);
+            Assert.StartsWith(@"Open \\10.0.0.10\SanXuat\", opened.Single());
+            await SendAsync("POST", "smb/reveal", body, 204);
+            Assert.StartsWith("Reveal ", opened[1]);
+            await SendAsync("POST", "smb/open", new { rel_path = "QA/poster-01.tif" }, 204);
+            Assert.Equal(@"Open \\10.0.0.10\XuatFile\QA\poster-01.tif", opened[2]);
+
+            result = SmbOpenResult.FileMissing;
+            Assert.Equal("file_missing", (await SendAsync("POST", "smb/open", body, 404)).GetProperty("error_code").GetString());
+            result = SmbOpenResult.SmbUnreachable;
+            Assert.Equal("smb_unreachable", (await SendAsync("POST", "smb/open", body, 503)).GetProperty("error_code").GetString());
+
+            opened.Clear();
+            Assert.Equal("file_version_conflict", (await SendAsync("POST", "smb/open",
+                new { body.order_id, file_version = body.file_version + 1 }, 409)).GetProperty("error_code").GetString());
+            await SendAsync("POST", "smb/open", new { rel_path = "QA/not-staged.tif" }, 404);
+            await SendAsync("POST", "smb/open", new { rel_path = "QA/poster-01.tif", body.order_id }, 400);
+            await SendAsync("POST", "smb/open", new { }, 400);
+            _documentAlive = false;
+            Assert.Equal("stale_window", (await SendAsync("POST", "smb/open", body, 409)).GetProperty("error_code").GetString());
+            Assert.Empty(opened);
+        }
+
+        // ---- Excel export --------------------------------------------------------------------------------------------
+
+        [Fact]
+        public async Task Export_writes_the_selection_and_reports_a_cancelled_dialog()
+        {
+            JsonElement list = await SendAsync("GET", "orders", null, 200);
+            Assert.False((await SendAsync("POST", "exports/xlsx", Export(list), 200)).GetProperty("saved").GetBoolean());
+
+            string target = Path.Combine(_tmp.Path, "orders.xlsx");
+            File.WriteAllText(target, "old");
+            _native.PickSavePath = _ => Task.FromResult<string?>(target);
+            long[] selected = list.GetProperty("rows").EnumerateArray().Take(3).Select(Id).ToArray();
+            JsonElement saved = await SendAsync("POST", "exports/xlsx", Export(list, "selection", selected), 200);
+            Assert.True(saved.GetProperty("saved").GetBoolean());
+            Assert.Equal(target, saved.GetProperty("path").GetString());
+            Assert.Equal((byte)'P', File.ReadAllBytes(target)[0]);
+            Assert.Empty(Directory.GetFiles(_tmp.Path, "*.tmp.*"));
+        }
+
+        [Fact]
+        public async Task Export_refuses_bad_requests_before_any_dialog()
+        {
+            JsonElement list = await SendAsync("GET", "orders", null, 200);
+            _native.PickSavePath = _ => throw new InvalidOperationException("dialog must stay closed");
+            long first = Id(list.GetProperty("rows")[0]);
+            await SendAsync("POST", "exports/xlsx", Export(list, "selection"), 400);
+            await SendAsync("POST", "exports/xlsx", Export(list, "selection", 999999), 400);
+            await SendAsync("POST", "exports/xlsx", Export(list, "filtered", first), 400);
+            await SendAsync("POST", "exports/xlsx", Export(list, columns: new[] { "code", "nope" }), 400);
+            await SendAsync("POST", "exports/xlsx", Export(list, columns: new[] { "code", "zone" }), 403);
+            string loadId = list.GetProperty("load_id").GetString()!;
+            var row = new { id = first, revision = Revision(list.GetProperty("rows")[0]) };
+            object Body(string id, params object[] rows) => new { load_id = id, scope = "filtered", rows, selected_ids = Array.Empty<long>(), columns = new[] { "code" } };
+            await SendAsync("POST", "exports/xlsx", Body(loadId), 400);
+            await SendAsync("POST", "exports/xlsx", Body(loadId, row, row), 400);
+            Assert.Equal("stale_view", (await SendAsync("POST", "exports/xlsx", Body(loadId, new { row.id, revision = row.revision + 1 }), 409)).GetProperty("error_code").GetString());
+            await SendAsync("POST", "exports/xlsx", Body("orders-999", row), 409);
+            await SendAsync("POST", "exports/xlsx", Body("1", row), 409);
+        }
+
+        [Theory]
+        [InlineData("order changed", 409, "stale_view")]
+        [InlineData("page reloaded", 409, "stale_window")]
+        [InlineData("connection lost", 409, "stale_view")]
+        [InlineData("role changed", 403, "forbidden_role")]
+        public async Task Anything_that_changes_while_the_dialog_is_open_leaves_the_target_untouched(string change, int status, string code)
+        {
+            JsonElement list = await SendAsync("GET", "orders", null, 200);
+            _bridge.SetLive(true);
+            string target = Path.Combine(_tmp.Path, "orders.xlsx");
+            File.WriteAllText(target, "old");
+            _native.PickSavePath = async _ =>
+            {
+                _now = _now.AddSeconds(1);
+                switch (change)
+                {
+                    case "order changed":
+                        await _bridge.HandleServerEventAsync(new ServerEventMessage { Type = "orders_changed", OrderId = Id(list.GetProperty("rows")[0]) });
+                        break;
+                    case "page reloaded":
+                        _documentAlive = false;
+                        break;
+                    case "connection lost":
+                        _bridge.SetLive(false);
+                        break;
+                    default:
+                        _http.Server.SignIn("ha.lt", "QA", "operator", 1);
+                        break;
+                }
+                return target;
+            };
+            JsonElement error = await SendAsync("POST", "exports/xlsx", Export(list), status);
+            Assert.Equal(code, error.GetProperty("error_code").GetString());
+            Assert.Equal("old", File.ReadAllText(target));
+            Assert.Empty(Directory.GetFiles(_tmp.Path, "*.tmp.*"));
+        }
+
+        [Fact]
+        public async Task Second_dialog_and_locked_target_have_their_own_codes()
+        {
+            JsonElement list = await SendAsync("GET", "orders", null, 200);
+            string target = Path.Combine(_tmp.Path, "locked.xlsx");
+            File.WriteAllText(target, "old");
+            _native.PickSavePath = async _ =>
+            {
+                Assert.Equal("dialog_open", (await SendAsync("POST", "dropzone/pick", null, 409)).GetProperty("error_code").GetString());
+                return target;
+            };
+            using (File.Open(target, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                Assert.Equal("export_write_failed", (await SendAsync("POST", "exports/xlsx", Export(list), 500)).GetProperty("error_code").GetString());
+            }
+            Assert.Equal("old", File.ReadAllText(target));
+        }
+
+        // ---- events --------------------------------------------------------------------------------------------------
+
+        [Fact]
+        public async Task Event_with_ids_re_reads_only_those_orders_and_reaches_the_page_after_the_rows()
+        {
+            JsonElement row = await FirstRowAsync("ready");
+            _http.Clear();
+            await _bridge.HandleServerEventAsync(new ServerEventMessage { Type = "orders_changed", OrderIds = new List<long> { Id(row) } });
+            Assert.Equal(new[] { $"GET /api/orders/{Id(row)}" }, _http.All());
+            Assert.Equal(new[] { "local.refresh", "orders_changed" }, _pushed.Select(p => p.Name));
+            Assert.Equal("orders", _pushed[0].Data.GetProperty("scope").GetString());
+            Assert.False(_pushed[1].Data.TryGetProperty("order_id", out _));
+            JsonElement again = await SendAsync("GET", "orders", null, 200);
+            Assert.Equal(_pushed[0].Data.GetProperty("generation").GetInt64(), again.GetProperty("generation").GetInt64());
+        }
+
+        [Fact]
+        public async Task Events_without_ids_touch_only_the_dropzone_and_operator_copies_are_dropped()
+        {
+            await SendAsync("GET", "orders", null, 200);
+            _http.Clear();
+            var window = new TaskCompletionSource<bool>();
+            _delay = span =>
+            {
+                Assert.Equal(OrderSnapshotStore.CoalesceWindow, span);
+                return window.Task;
+            };
+            await _bridge.HandleServerEventAsync(new ServerEventMessage { Type = "orders_changed", TargetUsername = "an.nv" });
+            Assert.Empty(_pushed);
+            for (int i = 0; i < 20; i++)
+            {
+                await _bridge.HandleServerEventAsync(new ServerEventMessage { Type = "orders_changed" });
+            }
+            window.SetResult(true);
+            await WaitForPushAsync("local.refresh");
+            Assert.Equal("dropzone", Assert.Single(_pushed, p => p.Name == "local.refresh").Data.GetProperty("scope").GetString());
+            Assert.Empty(_http.All());
+        }
+
+        [Fact]
+        public async Task A_burst_of_reload_requests_makes_one_full_load_five_seconds_after_the_last()
+        {
+            await SendAsync("GET", "orders", null, 200);
+            int perLoad = _http.Paths("GET /api/orders?").Count;
+            _http.Clear();
+            var spans = new List<TimeSpan>();
+            var window = new TaskCompletionSource<bool>();
+            _delay = span =>
+            {
+                lock (spans)
+                {
+                    spans.Add(span);
+                }
+                return window.Task;
+            };
+            for (int i = 0; i < 10; i++)
+            {
+                _bridge.OnFallbackPoll();
+            }
+            window.SetResult(true);
+            await WaitForPushAsync("local.refresh", scope: "orders");
+            Assert.Equal(perLoad, _http.Paths("GET /api/orders?").Count);
+            Assert.Contains(OrderSnapshotStore.MinFullReloadInterval, spans);
+        }
+
+        [Fact]
+        public async Task Deleted_orders_leave_the_rows_without_a_server_read()
+        {
+            JsonElement row = await FirstRowAsync("draft");
+            _http.Clear();
+            await _bridge.HandleServerEventAsync(new ServerEventMessage { Type = "order_deleted", OrderId = Id(row) });
+            Assert.DoesNotContain((await SendAsync("GET", "orders", null, 200)).GetProperty("rows").EnumerateArray(), r => Id(r) == Id(row));
+            Assert.Empty(_http.All());
+            Assert.Contains(_pushed, p => p.Name == "order_deleted");
+        }
+
+        [Fact]
+        public async Task Missed_offline_conflicts_arrive_once_however_they_come()
+        {
+            _http.Override = r => r.RequestUri.Query.Contains("alert_after_event_id")
+                ? StubHttpHandler.JsonResponse(HttpStatusCode.OK, "{\"items\":[],\"alert_has_more\":false,\"alert_events\":[" +
+                    "{\"event_id\":11,\"order_id\":5,\"alert_kind\":\"offline_conflict\"},{\"event_id\":12,\"order_id\":6,\"alert_kind\":\"offline_conflict\"}," +
+                    "{\"event_id\":13,\"order_id\":7,\"alert_kind\":\"file_replaced\"}]}")
+                : null;
+            Task Ready(long through) => _bridge.HandleServerEventAsync(new ServerEventMessage { Type = "stream_ready", AlertThroughEventId = through });
+            await Ready(10);
+            var live = new ServerEventMessage { Type = "order_urgent_alert", EventId = 11, OrderId = 5, AlertKind = "offline_conflict" };
+            await _bridge.HandleServerEventAsync(live);
+            await _bridge.HandleServerEventAsync(live);
+            await Ready(13);
+            await Ready(13);
+            Assert.Equal(new long[] { 11, 12 }, _pushed.Where(p => p.Name == "order_urgent_alert").Select(p => p.Data.GetProperty("event_id").GetInt64()));
+            // The WPF shell shares the service: it would see the same alerts as already delivered.
+            Assert.False(_alerts.TryAcceptLive("ha.lt", 12, "offline_conflict"));
+        }
+
+        [Fact]
+        public void Nas_status_follows_the_event_connection()
+        {
+            _bridge.SetLive(true);
+            _bridge.SetLive(false);
+            Assert.Equal(new[] { "online", "offline" }, _pushed.Select(p => p.Data.GetProperty("ds923").GetString()));
+            Assert.All(_pushed, p => Assert.Equal("unknown", p.Data.GetProperty("ds918").GetString()));
+        }
+
+        // ---- --qa --mock ---------------------------------------------------------------------------------------------
+
+        [Fact]
+        public async Task Office_2000_starts_signed_in_and_is_identical_on_every_run()
+        {
+            async Task<string[]> RunAsync(string actor)
+            {
+                using var dir = new TempDirScope();
+                var backend = new QaMockBackend("1.0.0", "office-2000", new LocalConfigStore(dir.Path), actor);
+                var controller = new NativeBridgeController(backend, (_, _) => true);
+                async Task<string> Get(string path)
+                {
+                    LocalResponse response = await controller.HandleAsync(Request("GET", path, null), CancellationToken.None);
+                    Assert.Equal(200, response.Status);
+                    return Encoding.UTF8.GetString(response.Body);
+                }
+                return new[]
+                {
+                    await Get("auth/me"), await Get("orders"), await Get("order-statistics?from=2026-12-14&through=2026-12-20"),
+                    await Get("orders/17"), await Get("dropzone/files"), await Get("catalogs"),
+                };
+            }
+            string[] first = await RunAsync("coord-1");
+            Assert.Equal(first, await RunAsync("coord-1"));
+            JsonElement list = JsonDocument.Parse(first[1]).RootElement;
+            Assert.True(list.GetProperty("complete").GetBoolean());
+            Assert.Equal(2000, list.GetProperty("rows").GetArrayLength());
+            Assert.Equal(5, list.GetProperty("rows").EnumerateArray().Select(r => r.GetProperty("status").GetString()).Distinct().Count());
+            Assert.Contains("\"role\":\"manager\"", (await RunAsync("mgr-1"))[0]);
+        }
+
+        [Fact]
+        public async Task Mock_login_opens_the_office_routes_and_logout_closes_them()
+        {
+            var backend = new QaMockBackend("1.0.0", null, _store);
+            var controller = new NativeBridgeController(backend, (_, _) => true);
+            async Task<int> Status() => (await controller.HandleAsync(Request("GET", "dropzone/files", null), CancellationToken.None)).Status;
+            Assert.Equal(401, await Status());
+            await backend.LoginAsync("public-tunnel", "qa.office", "x", false, CancellationToken.None);
+            Assert.Equal(200, await Status());
+            await backend.LogoutAsync(CancellationToken.None);
+            Assert.Equal(401, await Status());
+        }
+
+        // ---- helpers -------------------------------------------------------------------------------------------------
+
+        private void SignIn(string role, long session = 1)
+        {
+            _actor = new ActorInfo { Username = "ha.lt", DisplayName = "QA", RoleCode = role };
+            _http.Server.SignIn("ha.lt", "QA", role, session);
+            _api.SetBearerToken("t" + session, Deployment, session);
+            _thumbs.ResetScope(Deployment, "ha.lt");
+        }
+
+        private static long Id(JsonElement row) => row.GetProperty("id").GetInt64();
+
+        private static long Revision(JsonElement row) => row.GetProperty("revision").GetInt64();
+
+        private static string[] Names(JsonElement e) => e.EnumerateObject().Select(p => p.Name).OrderBy(n => n, StringComparer.Ordinal).ToArray();
+
+        private async Task<List<JsonElement>> RowsAsync(string status) =>
+            (await SendAsync("GET", "orders", null, 200)).GetProperty("rows").EnumerateArray().Where(r => r.GetProperty("status").GetString() == status).ToList();
+
+        private async Task<JsonElement> FirstRowAsync(string status) => (await RowsAsync(status))[0];
+
+        private static object Export(JsonElement list, string scope = "filtered", params long[] selected) => Export(list, new[] { "code", "area", "due" }, scope, selected);
+
+        private static object Export(JsonElement list, string[] columns, string scope = "filtered", params long[] selected) => new
+        {
+            load_id = list.GetProperty("load_id").GetString(),
+            scope,
+            rows = list.GetProperty("rows").EnumerateArray().Select(r => new { id = Id(r), revision = Revision(r) }).ToArray(),
+            selected_ids = selected,
+            columns,
+        };
+
+        private async Task WaitForPushAsync(string name, string? scope = null)
+        {
+            for (int i = 0; i < 500; i++)
+            {
+                lock (_pushed)
+                {
+                    if (_pushed.Any(p => p.Name == name && (scope is null || p.Data.GetProperty("scope").GetString() == scope)))
+                    {
+                        return;
+                    }
+                }
+                await Task.Delay(10);
+            }
+            Assert.Fail("No " + name + " event.");
+        }
+
+        private Task<JsonElement> SendAsync(string method, string path, object? body, int status) =>
+            SendJsonAsync(method, path, body is null ? null : JsonSerializer.Serialize(body), status);
+
+        private async Task<JsonElement> SendJsonAsync(string method, string path, string? body, int status)
+        {
+            LocalResponse response = await RawAsync(method, path, body);
+            Assert.True(status == response.Status,
+                $"{method} {path}: {response.Status} {Encoding.UTF8.GetString(response.Body, 0, Math.Min(300, response.Body.Length))}");
+            return response.Body.Length == 0 ? default : JsonDocument.Parse(response.Body).RootElement.Clone();
+        }
+
+        private async Task<LocalResponse> RawAsync(string method, string path, string? body)
+        {
+            var backend = new CoreBridgeBackend(_api, _store, new UpdateService(_api, _store), () => null, () => { }, office: _bridge);
+            return await new NativeBridgeController(backend, (_, _) => _documentAlive).HandleAsync(Request(method, path, body), CancellationToken.None);
+        }
+
+        private static LocalRequest Request(string method, string path, string? body)
+        {
+            string[] parts = path.Split('?');
+            Dictionary<string, string> query = parts.Length == 1 ? new() : parts[1].Split('&').Select(p => p.Split('=')).ToDictionary(p => p[0], p => p[1]);
+            return new LocalRequest(method, "/local/api/" + parts[0], query, new List<KeyValuePair<string, string>>(), Encoding.UTF8.GetBytes(body ?? string.Empty));
+        }
+
+        /// <summary>QaOfficeServer plus a request log, an optional canned reply and an optional gate.</summary>
+        private sealed class RecordingHandler : DelegatingHandler
+        {
+            private readonly List<(string Line, string Body)> _requests = new();
+
+            public RecordingHandler()
+                : base(new QaOfficeServer())
+            {
+            }
+
+            public QaOfficeServer Server => (QaOfficeServer)InnerHandler;
+            public Func<HttpRequestMessage, HttpResponseMessage?>? Override { get; set; }
+            public Func<HttpRequestMessage, Task>? Gate { get; set; }
+
+            public List<string> All() => Lines(_ => true).Select(r => r.Line).ToList();
+            public List<string> Paths(string prefix) => Lines(l => l.StartsWith(prefix, StringComparison.Ordinal)).Select(r => r.Line).ToList();
+            public List<string> Bodies(string line) => Lines(l => l == line).Select(r => r.Body).ToList();
+
+            public void Clear()
+            {
+                lock (_requests)
+                {
+                    _requests.Clear();
+                }
+            }
+
+            protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            {
+                string body = request.Content is null ? string.Empty : await request.Content.ReadAsStringAsync();
+                lock (_requests)
+                {
+                    _requests.Add((request.Method + " " + request.RequestUri.PathAndQuery, body));
+                }
+                if (Gate is not null)
+                {
+                    await Gate(request);
+                }
+                return Override?.Invoke(request) ?? await base.SendAsync(request, cancellationToken);
+            }
+
+            private List<(string Line, string Body)> Lines(Func<string, bool> match)
+            {
+                lock (_requests)
+                {
+                    return _requests.Where(r => match(r.Line)).ToList();
+                }
+            }
+        }
+    }
+}

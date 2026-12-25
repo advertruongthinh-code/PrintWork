@@ -249,6 +249,50 @@ namespace PrintWork.Core.Tests
             Assert.Equal("{\"a\":1}", Encoding.UTF8.GetString(_lastBody));
         }
 
+        [Fact]
+        public async Task Image_get_needs_same_origin_proof_and_a_live_document_instead_of_the_token()
+        {
+            Session s = await LoadPageAsync();
+            foreach (string path in new[] { "/local/api/orders/12/thumbnail", "/local/api/dropzone/files/thumbnail" })
+            {
+                string image = "GET " + path + "?v=k&window=" + s.Window + "&document=";
+                Assert.Equal(200, (await SendAsync(image + s.Document, "Host: " + HostHeader, s.CookieHeader, "Sec-Fetch-Site: same-origin")).Status);
+                Assert.Equal(200, (await SendAsync(image + s.Document, "Host: " + HostHeader, s.CookieHeader, "Referer: " + _host.Origin + "/ui/x/")).Status);
+                Assert.Equal(403, (await SendAsync(image + s.Document, "Host: " + HostHeader, s.CookieHeader)).Status);
+                Assert.Equal(403, (await SendAsync(image + s.Document, "Host: " + HostHeader, s.CookieHeader, "Sec-Fetch-Site: cross-site")).Status);
+                Assert.Equal(401, (await SendAsync(image + s.Document, "Host: " + HostHeader, "Sec-Fetch-Site: same-origin")).Status);
+                Assert.Equal(409, (await SendAsync(image + new string('a', 32), "Host: " + HostHeader, s.CookieHeader, "Sec-Fetch-Site: same-origin")).Status);
+            }
+            // Only images drop the token: the order itself does not.
+            Assert.Equal(403, (await SendAsync("GET /local/api/orders/12?window=" + s.Window + "&document=" + s.Document,
+                "Host: " + HostHeader, s.CookieHeader, "Sec-Fetch-Site: same-origin")).Status);
+        }
+
+        [Fact]
+        public async Task Patch_and_delete_carry_the_same_write_checks()
+        {
+            Session s = await LoadPageAsync();
+            string origin = "Origin: " + _host.Origin;
+            foreach (string method in new[] { "PATCH", "DELETE" })
+            {
+                string line = method + " /local/api/orders/12";
+                Assert.Equal(200, (await SendAsync(line, s.ApiHeaders(extra: origin))).Status);
+                Assert.Equal(403, (await SendAsync(line, s.ApiHeaders())).Status);
+                Assert.Equal(403, (await SendAsync(line, s.ApiHeaders(token: null, extra: origin))).Status);
+                Assert.Equal(409, (await SendAsync(line, s.ApiHeaders(document: new string('a', 32), extra: origin))).Status);
+            }
+        }
+
+        [Theory]
+        [InlineData("POST", "/local/api/exports/xlsx", 256 * 1024)]
+        [InlineData("POST", "/local/api/dropzone/files", 128 * 1024)]
+        [InlineData("POST", "/local/api/orders/batch-draft", 128 * 1024)]
+        [InlineData("POST", "/local/api/orders/batch/duplicate", 128 * 1024)]
+        [InlineData("POST", "/local/api/orders/batch/complete", 64 * 1024)]
+        [InlineData("GET", "/local/api/exports/xlsx", 0)]
+        public void Each_route_has_its_own_body_limit(string method, string path, int limit) =>
+            Assert.Equal(limit, LocalWebHost.BodyLimitFor(method, path));
+
         [Theory]
         [InlineData("cross-site")]
         [InlineData("same-site")]
