@@ -887,7 +887,8 @@ function protectedWrite(command, cwd) {
     const sets = piped || (substituted && args.feeds) || args.includes('=') || args.includes('in');
     // A bare listing (ls -A | xargs rm, git ls-files | xargs rm) hands on the whole folder.
     const listed = args.filter((w) => !w.startsWith('-')).map(baseName).join(' ');
-    const untracked = args.some(isGit) && args.some((w) => /^(-[a-z]*[od][a-z]*|--others|--deleted)$/.test(w));
+    const untracked = args.some(isGit) && args.some((w) => /^(-[a-z]*[od][a-z]*|--others|--deleted)$/.test(w))
+      && !args.some((w) => /^(-[a-z]*c[a-z]*|--cached)$/.test(w));
     if (folders && !untracked && /^(ls|dir|gci|get-childitem|git ls-files)$/.test(listed) && hit('.', true)) return 'guardFile';
     for (const w of args) {
       const value = /^\$?[\w:]+=(.+)$/.exec(w)?.[1] ?? (sets ? w : '');
@@ -1181,9 +1182,9 @@ export function verdict(payload, { branch = /** @type {((dir?: string) => string
     const hit = PROTECTED.find(([re]) => re.test(file))?.[1] ?? (payload?.transcript_path && file === slashed(text(payload.transcript_path)) ? 'transcript' : null);
     if (hit) return block(hit, hit === 'guardFile' ? GUARD_ADVICE : ASK);
   }
+  if (isLong(command)) return block('long', 'Split the command into shorter ones');
   const commands = command ? [command, normalizeCommand(command)] : [];
   const cwd = String(payload?.cwd || process.env.CLAUDE_PROJECT_DIR || process.cwd());
-  if (isLong(command)) return block('long', 'Split the command into shorter ones');
   const agentCli = command ? agentCliHit(command) : null;
   if (agentCli === 'model') return block('model', '');
   const rule = command ? commandRuleHit(command, branch ?? currentBranch(payload), lifted, cwd) : null;
