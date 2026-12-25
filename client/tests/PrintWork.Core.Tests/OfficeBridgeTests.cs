@@ -963,6 +963,66 @@ namespace PrintWork.Core.Tests
         }
 
         [Fact]
+        public async Task Qa_actor_signs_in_on_the_embedded_fixture_the_filter_suite_uses()
+        {
+            var backend = new QaMockBackend("1.0.0", null, _store, "coord-1");
+            var controller = new NativeBridgeController(backend, (_, _) => true);
+            async Task<JsonElement> Get(string path)
+            {
+                LocalResponse response = await controller.HandleAsync(Request("GET", path, null), CancellationToken.None);
+                Assert.Equal(200, response.Status);
+                return JsonDocument.Parse(response.Body).RootElement.Clone();
+            }
+            byte[] file = File.ReadAllBytes(FixturePath());
+            using var sha = System.Security.Cryptography.SHA256.Create();
+            Assert.Equal(BitConverter.ToString(sha.ComputeHash(file)).Replace("-", "").ToLowerInvariant(), (await Get("qa/fixture")).GetProperty("sha256").GetString());
+            Assert.Equal("ha.lt", (await Get("auth/me")).GetProperty("user").GetProperty("username").GetString());
+
+            // The projected rows give the stored results of the filter cases, not values computed here.
+            List<JsonElement> rows = (await Get("orders")).GetProperty("rows").EnumerateArray().ToList();
+            JsonElement cases = JsonDocument.Parse(file).RootElement.GetProperty("cases");
+            foreach (string status in new[] { "draft", "sync", "ready", "done", "cancelled" })
+            {
+                JsonElement expected = cases.EnumerateArray().Single(c => c.GetProperty("id").GetString() == "status-" + status).GetProperty("expected_ids");
+                Assert.Equal(expected.EnumerateArray().Select(i => i.GetInt64()), rows.Where(r => r.GetProperty("status").GetString() == status).Select(Id));
+            }
+            Assert.Equal(16, rows.Count);
+
+            // Only the QA backend answers the fixture route.
+            await SendAsync("GET", "qa/fixture", null, 404);
+        }
+
+        [Theory]
+        [InlineData(null, null, "missing")]
+        [InlineData("\"schema_version\": 1", "\"schema_version\": 2", "schema_version")]
+        [InlineData("\"todayIso\": \"2026-12-16\"", "\"todayIso\": \"2026-12-17\"", "todayIso")]
+        [InlineData("\"role\": \"operator\"", "\"role\": \"guest\"", "actors")]
+        [InlineData("\"orders\": [", "\"orders\": [{", "json")]
+        public void A_missing_or_broken_fixture_stops_with_a_named_reason(string? from, string? to, string reason)
+        {
+            Stream? stream = null;
+            if (from is not null)
+            {
+                string text = File.ReadAllText(FixturePath());
+                Assert.Contains(from, text);
+                stream = new MemoryStream(Encoding.UTF8.GetBytes(text.Replace(from, to)));
+            }
+            string message = Assert.Throws<InvalidDataException>(() => QaOrdersFixture.Load(stream)).Message;
+            Assert.StartsWith("QA fixture is ", message);
+            Assert.True(reason == "json" || message.Contains(reason), message);
+        }
+
+        private static string FixturePath()
+        {
+            string dir = AppDomain.CurrentDomain.BaseDirectory;
+            while (!File.Exists(Path.Combine(dir, "client", "tests", "fixtures", "gh-filter-orders-fixture.json")))
+            {
+                dir = Path.GetDirectoryName(dir)!;
+            }
+            return Path.Combine(dir, "client", "tests", "fixtures", "gh-filter-orders-fixture.json");
+        }
+
+        [Fact]
         public async Task Mock_login_opens_the_office_routes_and_logout_closes_them()
         {
             var backend = new QaMockBackend("1.0.0", null, _store);

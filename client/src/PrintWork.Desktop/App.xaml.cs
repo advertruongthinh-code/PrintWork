@@ -304,14 +304,27 @@ namespace PrintWork.Desktop
         private void StartQaMock()
         {
             ShutdownMode = ShutdownMode.OnExplicitShutdown;
+            QaOrdersFixture fixture;
+            try
+            {
+                fixture = QaOrdersFixture.LoadEmbedded();
+            }
+            catch (InvalidDataException ex)
+            {
+                _configStore?.LogError(ex.Message);
+                Shutdown(1);
+                return;
+            }
             if ((_options.QaScenario is string scenario && Array.IndexOf(QaMockBackend.Scenarios, scenario) < 0) ||
-                (_options.QaScenario == "office-2000" && _options.QaActor is string actor && !QaMockBackend.OfficeActors.ContainsKey(actor)))
+                (_options.QaActor is string id && (!fixture.Actors.TryGetValue(id, out QaOrdersFixture.Actor? actor) ||
+                    (_options.QaScenario == "office-2000" && !OfficeBridge.IsOffice(actor.Role)))))
             {
                 _configStore?.LogError("Unknown --qa-scenario or --qa-actor: " + _options.QaScenario + " " + _options.QaActor);
                 Shutdown(2);
                 return;
             }
-            StartWebHost(new QaMockBackend(AppVersionInfo.GetCurrentVersion(), _options.QaScenario, _configStore, _options.QaActor));
+            var backend = new QaMockBackend(AppVersionInfo.GetCurrentVersion(), _options.QaScenario, _configStore, _options.QaActor);
+            StartWebHost(backend);
             if (_webHost is not null && _options.Headless)
             {
                 // Exactly one JSON line on the redirected stdout of the test harness; never printed for a real session.
@@ -323,7 +336,7 @@ namespace PrintWork.Desktop
             }
             // Closing the QA window exits through the no-session rule wired in StartWebHost.
             string? failureKey = null;
-            if (_webHost is not null && _options.QaScenario == "office-2000")
+            if (backend.Office?.HasSession == true)
             {
                 _webWindows?.SwitchPage(main: true);
             }

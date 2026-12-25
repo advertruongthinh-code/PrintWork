@@ -205,6 +205,10 @@ namespace PrintWork.Desktop.Services
                         {
                             return handled;
                         }
+                        if (r.Method == "GET" && r.Path == "/local/api/qa/fixture" && _backend is QaMockBackend { FixtureSha256: string sha256 })
+                        {
+                            return LocalResponse.Json(200, new { sha256 });
+                        }
                         return KnownPaths.Contains(r.Path)
                             ? LocalResponse.Error(405, "method_not_allowed")
                             : LocalResponse.Error(404, "not_found");
