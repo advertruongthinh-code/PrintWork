@@ -151,15 +151,17 @@ test("today moves at midnight UTC+7, and when the window shows again after sleep
   }
 });
 
-test("a refused session or a taken-over window empties the page at once, before the sign-in page arrives", async () => {
+test("a refused session or a taken-over window empties the page even when the sign-in page does not come", async () => {
   for (const [status, error_code] of [[401, "session_expired"], [401, "session_revoked"], [409, "stale_window"]]) {
     await app.open({ rows: 60 });
     const row = (await app.orders()).rows[0];
     await app.click('#ordersTbody tr[data-row-idx="0"] td[data-col-key="customer"]');
     await app.until(async () => (await inspector() || "").includes(row.code), "detail");
-    await app.control({ faults: { load: { status, error_code, times: 1 } }, signed_out: true, page_delay_ms: 700, event: "local.refresh", data: { scope: "orders", generation: 77 } });
-    const left = await app.until(() => app.eval("document.body && !document.getElementById('ordersTable') ? document.body.textContent + ' ' : ''"), error_code + " emptied");
+    await app.control({ faults: { load: { status, error_code, times: 1 } }, signed_out: true, event: "local.refresh", data: { scope: "orders", generation: 77 } });
+    const left = await app.until(() => text("body > .pw-empty-state"), error_code + " emptied");
+    assert.equal(await app.eval("document.body.textContent"), left); // the note is all that is left
     assert.equal(left.includes(row.code), false);
+    await app.click("body > .pw-empty-state .btn");
     await app.until(() => app.eval("document.readyState === 'complete' && Boolean(document.querySelector('input[type=password]'))"), error_code + " sign-in page");
   }
 });

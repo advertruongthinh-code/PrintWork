@@ -358,7 +358,7 @@ const server = http.createServer(async (req, res) => {
     if (c.update) office.update = c.update; // fields over GET update/status
     if (c.duplicates) office.duplicates = c.duplicates;
     if (c.event === "session_revoked") office.signedOut = true;
-    if (c.signed_out) Object.assign(office, { signedOut: true, pageDelay: c.page_delay_ms });
+    if (c.signed_out) Object.assign(office, { signedOut: true, noPage: true }); // the first load after it brings nothing
     if (c.drop_streams) streams.forEach((s) => s.destroy());
     if (c.event) push(c.event, c.data);
     return send(res, 200, { writes: office.writes, loads: office.loads });
@@ -373,8 +373,10 @@ const server = http.createServer(async (req, res) => {
   if (path.startsWith("/local/api/")) return api(req, res, path, url);
   const off = /^\/office\/(office2000|fixture)-([a-z]+-\d)\/$/.exec(path);
   if (off && office.signedOut) {
-    if (office.pageDelay) await new Promise((r) => setTimeout(r, office.pageDelay));
-    office.pageDelay = 0;
+    if (office.noPage) {
+      office.noPage = false;
+      return send(res, 204, ""); // the browser keeps the old document on screen
+    }
     office.signedOut = false;
     return send(res, 200, readFileSync(join(webui, "login.html"), "utf8"), MIME[".html"]);
   }
