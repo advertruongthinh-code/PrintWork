@@ -1,6 +1,7 @@
 // States the user must not miss on the Office page: failed and partial loads, lost links, alerts, a new day, the end of the session.
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
+import { fileURLToPath } from "node:url";
 import { openOffice } from "./office-page.mjs";
 
 let app;
@@ -267,4 +268,20 @@ test("a colleague's alert is shown for an order this page was refused to change"
   await app.until(async () => (await app.control({})).writes.some((w) => w.path.endsWith("/cancel")), "cancel sent");
   await push("order_urgent_alert", { order_id: ready[2].id, alert_kind: "order_cancelled", event_id: 10 });
   assert.ok((await shows("alerts")).includes(ready[2].code));
+});
+
+test("a file dropped on the page is ignored: neither the Office nor the sign-in page gives way to it", async () => {
+  const file = fileURLToPath(import.meta.url);
+  const drop = async () => {
+    await app.eval("(window.qaHere = true, window.addEventListener('drop', (e) => { window.qaDrop = e.defaultPrevented; }), true)");
+    const data = { items: [], files: [file], dragOperationsMask: 1 };
+    for (const type of ["dragEnter", "dragOver", "drop"]) await app.page.send("Input.dispatchDragEvent", { type, x: 600, y: 300, data });
+    await new Promise((r) => setTimeout(r, 400));
+    assert.deepEqual(await app.eval("[window.qaHere === true, window.qaDrop, location.protocol]"), [true, true, "http:"]);
+  };
+  await app.open({ rows: 60 });
+  await drop();
+  await app.page.navigate(app.base + "/ui/lan-ok/");
+  await app.until(() => app.eval("document.readyState === 'complete'"), "sign-in page");
+  await drop();
 });
