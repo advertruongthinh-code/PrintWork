@@ -222,6 +222,23 @@ namespace PrintWork.Core.Tests
         }
 
         [Fact]
+        public async Task Qa_mock_adds_renames_and_deletes_servers_like_core()
+        {
+            string revision = (await SendAsync("GET", "/local/api/routes", null, 200)).GetProperty("revision").GetString()!;
+            var added = new { endpoint_id = "custom-1", label = "New", origin = "https://new.adver-tt.local:8443" };
+            var office = new { endpoint_id = "lan-office", label = "Office 2", origin = "https://10.0.0.10:8443" };
+
+            JsonElement saved = await SendAsync("PUT", "/local/api/routes", new { expected_revision = revision, routes = new[] { added, office } }, 200);
+
+            JsonElement read = await SendAsync("GET", "/local/api/routes", null, 200);
+            Assert.Equal(new[] { "custom-1:New", "lan-office:Office 2" }, read.GetProperty("routes").EnumerateArray()
+                .Select(r => r.GetProperty("endpoint_id").GetString() + ":" + r.GetProperty("label").GetString()));
+            revision = saved.GetProperty("revision").GetString()!;
+            await SendAsync("PUT", "/local/api/routes", new { expected_revision = revision, routes = new[] { added, added } }, 400);
+            await SendAsync("PUT", "/local/api/routes", new { expected_revision = revision, routes = new[] { added }.Take(0) }, 400);
+        }
+
+        [Fact]
         public async Task Settings_round_trip_three_unc_roots_and_reject_bad_theme()
         {
             JsonElement settings = await SendAsync("GET", "/local/api/settings", null, 200);

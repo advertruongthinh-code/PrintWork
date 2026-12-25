@@ -123,3 +123,30 @@ test("at 200 % zoom the login view scrolls to a full-height server list and the 
   assert.equal(await normal.run(() => { const v = document.querySelector("#loginView"); return v.scrollHeight - v.clientHeight; }), 0);
   await normal.close();
 });
+
+const savedRoutes = async (page) => {
+  await click(page, "#saveSettingsBtn");
+  await page.until("document.getElementById('settingsView').classList.contains('hidden')");
+  await page.until("!document.getElementById('submitBtn').disabled");
+  return page.run(() => Array.from(document.querySelectorAll(".route-row"), (r) => r.querySelector(".route-name").textContent + " " + r.querySelector(".route-host").textContent));
+};
+
+test("servers can be added, edited and deleted, then saved together", async () => {
+  const page = await openSettings();
+  await click(page, "#addEpBtn");
+  await page.type("May moi");
+  await page.key("Enter");
+  await page.type("may-moi.local");
+  await page.key("Enter");
+  await click(page, '.ep-card:nth-child(3) [data-action="edit"]');
+  await page.run(() => document.getElementById("epNameInput").select());
+  await page.type("VPN 2");
+  await click(page, "#epFormSave");
+  await click(page, '.ep-card:nth-child(5) [data-action="delete"]');
+  const rows = await savedRoutes(page);
+  assert.equal(rows.length, 4);
+  assert.equal(rows[0], "May moi may-moi.local");
+  assert.equal(rows[2], "VPN 2 100.88.10.10");
+  assert.equal(rows.some((r) => r.includes("pw-bak")), false);
+  await page.close();
+});
