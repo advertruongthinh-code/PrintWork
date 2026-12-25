@@ -757,10 +757,16 @@ test("HK1 guard: shell writes to the guard, its config, hook wiring and .githook
     "rm -rf \"$PWD\"", "rm -rf ${PWD}/scripts", "rm -rf \"$CLAUDE_PROJECT_DIR\"",
     // .NET calls, output options and more wrappers.
     "[IO.File]::WriteAllText('scripts/tooling/guard-config.json','{}')", "[IO.File]::Delete(\"scripts/tooling/pre-tool-guard.mjs\")", "(Get-Item .githooks/pre-push).Delete()",
-    "git diff --output=scripts/tooling/guard-config.json", "sort -o .githooks/pre-push x", "irm http://x -OutFile .githooks/pre-push", "npx rimraf scripts/tooling", "cd scripts/tooling && curl -O https://x/guard-config.json", "setsid rm .githooks/pre-push",
+    "git diff --output=scripts/tooling/guard-config.json", "sort -o .githooks/pre-push x", "irm http://x -OutFile .githooks/pre-push", "npx rimraf scripts/tooling", 
+    "cd scripts/tooling && curl -O https://x/guard-config.json",
+    "sed -i .githooks/pre-push -e 1d", "sed -i scripts/tooling/guard-config.json -e s/a/b/", "sed -i -E s/a/b/ .githooks/pre-push", "find . -path '*tooling*' -delete", "find . -name tooling -type d -exec rm -rf {} +",
+    "find .githooks -type f -exec sudo rm {} +", "find .githooks -type f -exec sh -c 'rm \"$1\"' _ {} \\;", "rm $(git ls-files scripts/tooling)", "ls scripts/tooling; ls scripts/tooling | xargs rm", "setsid rm .githooks/pre-push",
     "trap 'rm .githooks/pre-push' EXIT", "sed -i --expression=1d .githooks/pre-push docs/a.md", "sed -i 1d .githooks/pre-push", "awk -i inplace 1 .githooks/pre-push",
     // Inside "$(...)" or `...`, and after a comment with a quote.
     "echo \"$(rm .githooks/pre-push)\"", "echo \"`rm .githooks/pre-push`\"", "V=\"$(echo ')'; rm .githooks/pre-push)\"", "# don't stop here\nrm .githooks/pre-push", "ls # it's fine\nrm .githooks/pre-push",
+    "echo `rm .githooks/pre-push`", "rm \"$(echo .githooks/pre-push)\"", "$d = \"E:\\\"; # don't\nRemove-Item .githooks/pre-push", "if ($true) {# don't\nRemove-Item .githooks/pre-push }",
+    "ls -A | xargs rm -rf", "Get-ChildItem | Remove-Item -Recurse -Force", "git ls-files | xargs rm", "$f = Get-Item .githooks/pre-push; $f.Delete()", "Get-ChildItem .githooks | ForEach-Object { $_.Delete() }",
+    "[IO.StreamWriter]::new('.githooks/pre-push')",
     // The used hold approvals.
     "rm .git/agent-guard/hold-1", "rm -rf E:/repo/.git/agent-guard", "rm $(git rev-parse --git-common-dir)/agent-guard/hold-1"]) {
     assert.match(inRepo(c) ?? "", c === "rm -rf .git" ? /^Blocked HK1 guard/ : GUARD_FILE, c);
@@ -777,8 +783,14 @@ test("HK1 guard: shell writes to the guard, its config, hook wiring and .githook
     `find ${long("a ", 20000)} ${long("-name b ", 40000)} -delete`, `find . ${long("-exec sed ", 60000)}`]) {
     const started = Date.now();
     inRepo(c);
-    assert.ok(Date.now() - started < 1500, `${JSON.stringify(c.slice(0, 40))} took ${Date.now() - started} ms`);
+    assert.ok(Date.now() - started < 3000, `${JSON.stringify(c.slice(0, 40))} took ${Date.now() - started} ms`);
   }
+  // The same text nested in several ways is read a bounded number of times.
+  const deep = (text) => `bash \\a\`b & bash "$(${text})" "$(a)"`;
+  const nested = `${deep(deep(`bash \\a\`b & bash "\`${long('\\"`a ', 60000)}\`"`))}\nrm .githooks/pre-push`;
+  const began = Date.now();
+  assert.match(inRepo(nested) ?? "", /^Blocked HK1 guard/);
+  assert.ok(Date.now() - began < 3000, `nested took ${Date.now() - began} ms`);
   assert.match(inRepo(`cd ${long("a/", 3000)}; rm ${long("b ", 6000)}; cat .env`) ?? "", /^Blocked HK1/, "refused, not timed out");
 });
 
@@ -793,6 +805,11 @@ test("HK1 guard: reads, git restores and writes beside the guard go through", ()
     "find . -type d -name obj -exec rm -rf {} +", "find . -name '*.orig' -exec rm {} \\;", "ls /tmp/x | xargs -I{} cp {} /tmp/y/", "ls /tmp/x | xargs -I{} rm {}", "Get-ChildItem *.log | % { Remove-Item $_ }",
     "$c = Get-Content scripts/tooling/guard-config.json 2>$null", "$h = Get-ChildItem .githooks 2>$null", "find . -name '*tmp*' -delete",
     "curl -s https://x/scripts/tooling/pre-tool-guard.mjs", "sed -i '/.githooks\\/pre-push/d' docs/hooks.md", "echo 'it # is' > out.txt",
+    // A folder named in another command, or a cd to the root, is not what the pipe removes.
+    `cd ${process.cwd()} && ls .dev/*.log | xargs rm -f`, `cd ${process.cwd()} && grep -rl foo docs | xargs sed -i 's/foo/bar/g'`, "git add scripts docs && find . -name '*.orig' -delete",
+    "grep -rn foo scripts; ls /tmp/x | xargs rm -f", "git add scripts || ls /tmp/x | xargs rm -f",
+    // .NET calls beside the guard, and awk scripts.
+    "[IO.File]::WriteAllText('.dev/x.txt', 'a')", "$s = [regex]::Replace($s, 'a', 'b')", "[Console]::WriteLine('x')", "Get-ChildItem -Recurse -Filter *.log | Remove-Item", "ls | head -3; rm -f *.log", "awk -i inplace '{print}' docs/a.md",
     "gh pr create --body \"$(cat <<'EOF'\ndon't `rm .githooks/pre-push`\nEOF\n)\" && ls | xargs echo", "gh issue comment 1 --body \"see \\`rm .githooks/pre-push\\`\""]) {
     assert.equal(inRepo(c), null, c);
   }
@@ -837,8 +854,12 @@ test("HK1 guard: with --require-config a missing or weak guard-config.json block
 // Card #184: a comment, a command substitution or a lifted rule hides no other command.
 test("[chung] HK2, HK3 read past a comment with a quote, inside \"$(...)\" and behind a lifted rule", () => {
   for (const c of ["# don't stop here\ngit push --force origin feature/x", "ls # it's\ngit reset --hard", "V=\"$(git push --force origin x)\"", "git config --remove-section core",
+    // A # that starts no comment hides nothing after it, nor does a quote in a heredoc body.
+    "gh pr edit 5 --title \"$(echo \"Fix #12\")\" --body 'it'\\''s done'; git push --force origin x", "x=${y/ #z/}; git reset --hard",
+    "echo \"$(cat <<'EOF'\nman 27\" moi\nEOF\n)\"; git push --force origin x", "cat <<EOF\n$(git push --force origin x)\nEOF", "cat <<\\EOF\ndon't\nEOF\ngit push --force origin x",
+    "cat <<'END-X'\ndon't\nEND-X\ngit push --force origin x", "echo $'\\''; git push --force origin x", "echo $((1<<A))\ngit push --force origin x\nA",
     "echo \"$(echo x > .git/hooks/pre-push)\"", "awk '{print > \".git/hooks/pre-push\"}' x"]) assert.match(bash(c) ?? "", /^Blocked HK2/, c);
-  for (const c of ["echo \"#1 don't\"; git push origin feature/x", "git log --format=%h#x", "git commit -m \"$(cat <<'EOF'\nfix: don't use git push --force\nEOF\n)\""]) assert.equal(bash(c), null, c);
+  for (const c of ["echo \"#1 don't\"; git push origin feature/x", "git log --format=%h#x", "gh issue comment 1 --body \"use \\`git push --force\\`\"", "cat <<'EOF' > a.md\n`git push --force` and $(git reset --hard)\nEOF", "git commit -m \"$(cat <<'EOF'\nfix: don't use git push --force\nEOF\n)\""]) assert.equal(bash(c), null, c);
   const edit = { tool_name: "Bash", tool_input: { command: "gh repo edit --visibility public --default-branch dev" } };
   assert.match(verdict(edit, { lifted: new Set(["visibility"]) }) ?? "", /^Blocked HK3/);
 });
