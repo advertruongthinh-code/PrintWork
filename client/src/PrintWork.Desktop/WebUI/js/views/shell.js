@@ -277,6 +277,7 @@ function switchTab(tab) {
   $("tb-calendar").classList.toggle("hidden", tab !== "calendar");
   $("view-orders").classList.toggle("hidden", tab !== "orders");
   $("view-calendar").classList.toggle("hidden", tab !== "calendar");
+  $("pwNotices").dataset.tab = tab;
   closePopover();
   syncDocks();
   // The inspector keeps the selected order across tabs; the calendar highlights the same one.

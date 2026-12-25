@@ -42,7 +42,7 @@ let routes = [];
 let revision = 1;
 let settings = null;
 // Office state: source orders (OrderRecord shape), signed-in actor, tray files.
-let office = { dataset: "office2000", actor: null, orders: [], today: "2026-12-16", dropzone: [], generation: 1, faults: {}, writes: [] };
+let office = { dataset: "office2000", actor: null, orders: [], today: "2026-12-16", dropzone: [], generation: 1, faults: {}, writes: [], loads: [] };
 const streams = new Set();
 const layouts = new Map();
 let documentNo = 0; // one id per served page, so a late save of the page before is refused as the host does
@@ -97,6 +97,7 @@ function resetOffice(dataset, actorId, theme) {
     generation: 1,
     faults: {},
     writes: [],
+    loads: [],
     dropzone: [
       { rel_path: "2026-12/AnKhang_Banner_Tet.tif", size_bytes: 48213504, modified_at: Date.parse("2026-12-16T08:15:00+07:00"), state: "ready", attached_order_code: null, added_at: Date.parse("2026-12-16T08:16:00+07:00"), added_by_display_name: actor.display_name, thumb_key: null },
       { rel_path: "2026-12/MinhDuc_Standee_02.pdf", size_bytes: 9123840, modified_at: Date.parse("2026-12-16T08:22:00+07:00"), state: "ready", attached_order_code: null, added_at: Date.parse("2026-12-16T08:23:00+07:00"), added_by_display_name: actor.display_name, thumb_key: null },
@@ -115,7 +116,9 @@ function listResponse(orders, all) {
     if (office.actor.role !== "manager") delete row.zone;
     return row;
   });
-  return { load_id: truncated ? null : (all ? "orders-" : "order-statistics-") + office.generation, generation: office.generation, complete: !truncated, truncated, unsynced: false, rows };
+  const unsynced = Boolean(office.faults.unsynced);
+  const complete = !truncated && !unsynced;
+  return { load_id: complete ? (all ? "orders-" : "order-statistics-") + office.generation : null, generation: office.generation, complete, truncated, unsynced, rows };
 }
 const push = (event, data) => streams.forEach((s) => s.write("event: " + event + "\ndata: " + JSON.stringify(data || {}) + "\n\n"));
 // Same order as OfficeBridge: new rows first (local.refresh per scope), then the server event.
@@ -136,6 +139,13 @@ async function officeApi(req, res, path, url) {
   const role = office.actor ? office.actor.role : "coordinator";
   if (path === "/local/api/auth/me") return send(res, 200, { status: "authenticated", user: { username: office.actor.username, display_name: office.actor.display_name, role }, deployment_id: "0b1e7f7a-6a3d-4c55-9a51-2f8f0c3d9e11" });
   if (path === "/local/api/qa/fixture") return send(res, 200, { sha256: createHash("sha256").update(fixtureBytes).digest("hex"), dataset: office.dataset, today: office.today });
+  // faults.load: {status, error_code, times, delay_ms} for the two list routes; faults.unsynced marks their answers.
+  if (path === "/local/api/order-statistics" || (path === "/local/api/orders" && req.method === "GET")) {
+    office.loads.push(path + url.search);
+    const load = office.faults.load;
+    if (load && load.delay_ms) await new Promise((r) => setTimeout(r, load.delay_ms));
+    if (load && load.status && load.times-- > 0) return send(res, load.status, { error_code: load.error_code, message: "Err_" + load.error_code });
+  }
   if (path === "/local/api/order-statistics") {
     const from = url.searchParams.get("from");
     const through = url.searchParams.get("through");
@@ -318,7 +328,7 @@ const server = http.createServer(async (req, res) => {
     if (c.duplicates) office.duplicates = c.duplicates;
     if (c.event === "session_revoked") office.signedOut = true;
     if (c.event) push(c.event, c.data);
-    return send(res, 200, { writes: office.writes });
+    return send(res, 200, { writes: office.writes, loads: office.loads });
   }
   // img requests: the identity is in the query. A 1x1 PNG stands for the server's image.
   const image = /^\/local\/api\/orders\/(\d+)\/thumbnail$/.exec(path);

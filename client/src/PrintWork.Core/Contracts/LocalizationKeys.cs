@@ -982,6 +982,9 @@ namespace PrintWork.Core.Contracts
         public const string OfficeUnitMm = "Office_Unit_mm";
         public const string OfficeUnitsTip = "Office_UnitsTip";
         public const string OfficeValuePlaceholder = "Office_ValuePlaceholder";
+        public const string OfficeCalendarLoadFailed = "Office_CalendarLoadFailed";
+        public const string OfficeLoadFailed = "Office_LoadFailed";
+        public const string OfficeLoadKept = "Office_LoadKept";
         public const string SettingsUncInvalid = "Settings_UncInvalid";
 
         public static string NetworkZoneKey(string? zone) => zone switch

@@ -1,7 +1,7 @@
 // "Lich giao" Month (heat grid, multi-day selection, summary, agenda) and Week (7 columns of cards) by expected_delivery_at.
 import { API, $, t, el, ico, clear, call, errorText, store, badge, isOverdue, dueIso, addDays, mondayOf, fmtDate, fmtShort, fmtArea, time12, normalizeSearch, STATUS_META } from "../core/store.js";
 import { openCalendar } from "../core/pw-calendar-widget.js";
-import { showToast } from "../core/confirm-modal.js";
+import { setNotice } from "../core/notice-bar.js";
 
 const DOW = ["Office_Dow_Mon", "Office_Dow_Tue", "Office_Dow_Wed", "Office_Dow_Thu", "Office_Dow_Fri", "Office_Dow_Sat", "Office_Dow_Sun"];
 // Widths as the mockup's default auto-fit renders them at 1440 px.
@@ -31,7 +31,11 @@ export function initCalendar(app) {
     const gen = ++loadGen;
     const res = await call("GET", API.orders);
     if (gen !== loadGen) return;
-    if (!res.ok) { showToast(errorText(res)); return; }
+    if (!res.ok) {
+      setNotice("calendar-load", { tab: "calendar", danger: true, text: t("Office_CalendarLoadFailed"), detail: errorText(res), actions: [[t("Update_Retry"), load]] });
+      return;
+    }
+    setNotice("calendar-load", null);
     rows = Array.isArray(res.data.rows) ? res.data.rows : [];
     generation = res.data.generation;
     byDay = new Map();

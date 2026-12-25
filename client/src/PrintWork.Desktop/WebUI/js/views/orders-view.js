@@ -2,6 +2,7 @@
 import { API, $, t, el, ico, clear, call, errorText, store, badge, isOverdue, loadOrders, scopeBounds, fmtDate, areaNum, fmtAreaUnit, fmtDim, dimsMm, units, areaUnitText, STATUS_META } from "../core/store.js";
 import { createTable } from "../core/table-controller.js";
 import { openPopover, closePopover, popoverOpen, popItem, popTitle, popSep, showToast, requestConfirm } from "../core/confirm-modal.js";
+import { setNotice } from "../core/notice-bar.js";
 import { openCalendar } from "../core/pw-calendar-widget.js";
 import { ORDER_FILTER_FIELDS, compile, serialize } from "../gh-filter-engine.js";
 import { createBatchBar } from "./orders-batch.js";
@@ -51,6 +52,8 @@ export function initOrders(app) {
   let tokens = [];
   let scope = "current_week";
   let custom = null;
+  let shown = null; // {scope, custom} of the rows on screen
+  let loadError = "";
   let selected = [];
   let acActions = [];
   let acIdx = -1;
@@ -67,7 +70,7 @@ export function initOrders(app) {
     gridLabel: t("Tab_Orders"),
     filteredKeys: () => new Set(tokens.filter((tk) => tk.kind === "field").map((tk) => tk.colKey)),
     readOnlyCols: READ_ONLY,
-    emptyText: () => t("Office_EmptyOrders"),
+    emptyText: () => loadError || t("Office_EmptyOrders"),
     sortValue: (r, key) => {
       if (key === "area") return r.area_sort;
       if (key === "due") return r.due_sort;
@@ -619,8 +622,10 @@ export function initOrders(app) {
   });
   syncUnitsLabel();
 
-  function syncScopeLabel() {
-    $("ordersScopeLabel").textContent = scope === "custom" && custom ? fmtDate(custom.from) + " \u2013 " + fmtDate(custom.through) : t(SCOPE_KEYS[scope]);
+  const scopeText = (p) => (p.scope === "custom" ? fmtDate(p.custom.from) + " \u2013 " + fmtDate(p.custom.through) : t(SCOPE_KEYS[p.scope]));
+  function setScope(p) {
+    ({ scope, custom } = p);
+    $("ordersScopeLabel").textContent = scopeText(p);
   }
   $("ordersScopeBtn").addEventListener("click", (e) => {
     e.stopPropagation();
@@ -632,7 +637,7 @@ export function initOrders(app) {
       const item = popItem(t(SCOPE_KEYS[s]), {
         active: scope === s,
         desc: b ? (b[0] === b[1] ? fmtDate(b[0]) : fmtDate(b[0]) + " \u2013 " + fmtDate(b[1])) : t("Office_Scope_AllDesc"),
-        onClick: () => { closePopover(); scope = s; syncScopeLabel(); reload(); }
+        onClick: () => { closePopover(); setScope({ scope: s, custom }); reload(); }
       });
       item.dataset.scope = s;
       items.push(item);
@@ -658,10 +663,8 @@ export function initOrders(app) {
     apply.addEventListener("click", (ev) => {
       ev.stopPropagation();
       if (range.from > range.through) { showToast(t("Office_RangeInvalid")); return; }
-      custom = { from: range.from, through: range.through };
-      scope = "custom";
       closePopover();
-      syncScopeLabel();
+      setScope({ scope: "custom", custom: { from: range.from, through: range.through } });
       reload();
     });
     row.appendChild(apply);
@@ -692,6 +695,7 @@ export function initOrders(app) {
     });
     if (!res.ok) showToast(errorText(res));
     else if (res.data.saved) showToast(t("Office_ExportSaved"));
+    if (res.status === 409) reload(); // stale_view: the table is behind Core
   });
 
   async function reload() {
@@ -701,10 +705,26 @@ export function initOrders(app) {
       if (!isOperator()) batch.syncDuplicates();
     }
     await layoutReady;
-    const res = await loadOrders(scope === "all_server" ? "all" : scope, custom);
-    if (res && !res.ok) showToast(errorText(res));
-    else if (res) wrap.dataset.loadedScope = scope; // read by the QA interaction suite
-    return res;
+    const want = { scope, custom };
+    const loading = loadOrders(scope === "all_server" ? "all" : scope, custom);
+    syncExportBadge();
+    const res = await loading;
+    if (!res) return;
+    if (res.ok) {
+      shown = want;
+      wrap.dataset.loadedScope = scope; // read by the QA interaction suite
+      setNotice("orders-load", null);
+      return;
+    }
+    loadError = errorText(res);
+    if (shown) setScope(shown); // the label always names the rows under it
+    else table.render();
+    syncExportBadge();
+    setNotice("orders-load", {
+      tab: "orders", danger: true, text: t("Office_LoadFailed", scopeText(want)),
+      detail: loadError + (shown ? " " + t("Office_LoadKept", scopeText(shown)) : ""),
+      actions: [[t("Update_Retry"), () => { setScope(want); reload(); }]]
+    });
   }
   // The engine normalizes each cell on first use (50-95 ms for 2,000 rows), so that happens in idle slices, not under the first keystroke.
   function warmFilter() {
@@ -719,6 +739,7 @@ export function initOrders(app) {
     requestIdleCallback(slice);
   }
   store.on("rows", () => {
+    loadError = "";
     applyFilter(true);
     warmFilter();
     if (!fitted && store.rows.length && wrap.offsetParent !== null) {
@@ -728,7 +749,7 @@ export function initOrders(app) {
   });
 
   store.on("duplicates", batch.syncDuplicates);
-  syncScopeLabel();
+  setScope({ scope, custom });
   renderChips();
   table.render();
   return {

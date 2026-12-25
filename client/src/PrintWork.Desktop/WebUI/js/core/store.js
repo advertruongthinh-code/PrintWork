@@ -215,13 +215,19 @@ export function scopeBounds(scope, todayIso, custom) {
 // Core (OrderSnapshotStore) owns single-row refresh and the 500 ms / 5 s reload coalescing; the Web only re-reads its snapshot.
 let lastScope = { scope: "current_week", custom: null };
 export async function loadOrders(scope, custom) {
-  if (scope !== undefined) lastScope = { scope, custom: custom || null };
+  const next = { scope, custom: custom || null };
+  // The rows on screen belong to the period before: no export under the new label.
+  if (JSON.stringify(next) !== JSON.stringify(lastScope)) store.loadId = null;
+  lastScope = next;
   const gen = ++store.generation;
-  const b = scopeBounds(lastScope.scope, store.todayIso, lastScope.custom);
-  const res = await call("GET", b ? API.orderStatistics + "?from=" + b[0] + "&through=" + b[1] : API.orders);
+  const b = scopeBounds(scope, store.todayIso, custom);
+  const get = () => call("GET", b ? API.orderStatistics + "?from=" + b[0] + "&through=" + b[1] : API.orders);
+  let res = await get();
+  // Another change overtook this load in Core: the next read normally gets the result.
+  if (gen === store.generation && res.status === 409 && res.data.error_code === "stale_view") res = await get();
   if (gen !== store.generation) return null;
   if (!res.ok) {
-    store.emit("error", res);
+    store.loadId = null;
     return res;
   }
   const rows = Array.isArray(res.data.rows) ? res.data.rows : [];

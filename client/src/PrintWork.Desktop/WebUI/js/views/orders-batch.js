@@ -1,6 +1,7 @@
 // Batch actions on the right of the Orders bottom bar (mockup renderOrderBatchGroup): one confirm, chunks of 50, a result per row.
 // Only rows the server confirmed lose their selection; refused rows and rows without an answer stay selected.
 import { API, $, t, el, ico, clear, call, errorText, store, fmtDateTime } from "../core/store.js";
+import { setNotice } from "../core/notice-bar.js";
 import { closePopover, showToast, requestConfirm, popItem, popTitle, popSep } from "../core/confirm-modal.js";
 import { openMenu } from "../core/popover-menu.js";
 import { activePrinters, printerLabel, performerOptions, openPicker } from "./orders-menus.js";
@@ -171,33 +172,25 @@ export function createBatchBar(ctx) {
     const res = await call("GET", API.duplicatesPending);
     if (res.ok) showDuplicates(res.data.batches || []);
   }
-  function showDuplicates(batches) {
-    let host = $("ordersDuplicates");
-    if (!host) {
-      host = el("div");
-      host.id = "ordersDuplicates";
-      host.setAttribute("role", "status");
-      $("ordersSplitArea").parentNode.insertBefore(host, $("ordersSplitArea"));
-    }
-    clear(host);
+  function codesOf(ids) {
     const codes = new Map(store.rows.map((r) => [r.id, r.code]));
-    batches.filter((b) => b.status === "uncertain").forEach((b) => {
-      const line = el("div", "orders-dup-line");
-      const ids = b.source_order_ids || [];
-      const text = el("div", "pw-grow");
-      text.appendChild(el("div", null, t("Msg_DuplicatePendingUncertain")));
-      text.appendChild(el("div", "pw-muted num", fmtDateTime(b.created_at_ms) + " \u00b7 " + ids.slice(0, 5).map((id) => codes.get(id) || "#" + id).join(", ") + (ids.length > 5 ? " +" + (ids.length - 5) : "")));
-      line.appendChild(text);
-      const drop = el("button", "btn", t("Batch_AcknowledgeUncertainDup"));
-      drop.type = "button";
-      drop.addEventListener("click", async () => {
-        if (!(await requestConfirm({ message: t("Batch_AcknowledgeUncertainDup") + "?" }))) return;
-        const res = await call("POST", API.duplicatesAcknowledge, { batch_op_id: b.batch_op_id });
-        if (res.ok) showDuplicates(res.data.batches || []);
-        else showToast(errorText(res));
+    return ids.slice(0, 5).map((id) => codes.get(id) || "#" + id).join(", ") + (ids.length > 5 ? " +" + (ids.length - 5) : "");
+  }
+  let dupKeys = [];
+  function showDuplicates(batches) {
+    dupKeys.forEach((key) => setNotice(key, null));
+    dupKeys = batches.filter((b) => b.status === "uncertain").map((b) => {
+      setNotice("dup-" + b.batch_op_id, {
+        tab: "orders", danger: true, text: t("Msg_DuplicatePendingUncertain"),
+        detail: fmtDateTime(b.created_at_ms) + " \u00b7 " + codesOf(b.source_order_ids || []),
+        actions: [[t("Batch_AcknowledgeUncertainDup"), async () => {
+          if (!(await requestConfirm({ message: t("Batch_AcknowledgeUncertainDup") + "?" }))) return;
+          const res = await call("POST", API.duplicatesAcknowledge, { batch_op_id: b.batch_op_id });
+          if (res.ok) showDuplicates(res.data.batches || []);
+          else showToast(errorText(res));
+        }]]
       });
-      line.appendChild(drop);
-      host.appendChild(line);
+      return "dup-" + b.batch_op_id;
     });
   }
 
