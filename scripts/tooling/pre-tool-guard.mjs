@@ -200,14 +200,17 @@ const WORD_BREAK = new Set([' ', '\t', '\r', '<', '>', ',', '=', '`']);
 // The host shell is not known, so the line is read once per escape dialect it may use and every reading counts: none
 // (cmd), bash (\ escapes, also inside double quotes) and PowerShell (` escapes, <# #> comments). With a # in it, the last two
 // read it twice: a line ends at a # comment, so a quote in one (# don't) hides no command, and it does not, so a # that is
-// none ("$(echo "Fix #12")") hides none either. Identical segments are kept once, so a line with no \, ` or # is read once.
+// none ("$(echo "Fix #12")") hides none either. With a "$( )", `...` or $' in it, each of these is read twice as well: `whole`
+// takes the inside as one piece, and the other reading holds when the end of that piece was guessed wrong. Identical segments are kept once, so a line with no \, ` or # is read once.
 // `to` of a segment holds the files its redirects write; `feeds` is set when its output goes on (a pipe, the end of a $( )).
 /** @typedef {string[] & { to?: string[], feeds?: boolean }} Words */
 /** @returns {Words[] & { subs?: Set<string>, readings?: number }} `subs`: the commands inside a quoted "$(...)" or `...` */
 function commandSegments(command) {
   const hash = command.includes('#');
+  const nested = command.includes("$'") || (command.includes('"') && (command.includes('$(') || command.includes('`')));
   const readings = ['', '\\', '`'].filter((e) => !e || hash || command.includes(e) || (e === '\\' && /[<>]&|&>|`/.test(command)))
-    .flatMap((e) => (e && hash ? [[e, false], [e, true]] : [[e, false]])).map(([e, comments]) => dialectSegments(command, e, comments));
+    .flatMap((e) => (e && hash ? [[e, false], [e, true]] : [[e, false]]))
+    .flatMap(([e, comments]) => (nested ? [true, false] : [false]).map((whole) => dialectSegments(command, e, comments, whole)));
   const seen = new Set();
   /** @type {Words[] & { subs?: Set<string>, readings?: number }} */
   const segments = readings.length === 1 ? readings[0].segments : readings.flatMap((r) => r.segments).filter((words) => {
@@ -218,8 +221,8 @@ function commandSegments(command) {
   segments.readings = readings.length;
   return segments;
 }
-function dialectSegments(command, escape, comments) {
-  const first = parseSegments(command, true, escape, comments);
+function dialectSegments(command, escape, comments, whole) {
+  const first = parseSegments(command, true, escape, comments, whole);
   if (!first.skipped.length) return first;
   let outside = '';
   let from = 0;
@@ -227,7 +230,7 @@ function dialectSegments(command, escape, comments) {
     outside += command.slice(from, body.start);
     from = body.after;
   }
-  return hasRunner(outside + command.slice(from)) ? parseSegments(command, false, escape, comments) : first;
+  return hasRunner(outside + command.slice(from)) ? parseSegments(command, false, escape, comments, whole) : first;
 }
 // Whether an odd number of \ stands before a character.
 function isEscaped(command, at) {
@@ -259,7 +262,7 @@ function substitutionAt(command, i, heredoc) {
   return { text: command.slice(start, end), end };
 }
 const startsSubstitution = (command, i) => command[i] === '`' || (command[i] === '$' && command[i + 1] === '(');
-function parseSegments(command, skipBodies, escape, comments) {
+function parseSegments(command, skipBodies, escape, comments, whole) {
   /** @type {Words[]} */
   const segments = [];
   const skipped = [];
@@ -341,7 +344,7 @@ function parseSegments(command, skipBodies, escape, comments) {
       continue;
     }
     // Read as a command of its own, and kept whole in the word: its quotes are not the ones around it.
-    if (quote === '"' && startsSubstitution(command, i) && (escape === '`' ? ch === '$' && command[i - 1] !== '`' : !isEscaped(command, i))) {
+    if (whole && quote === '"' && startsSubstitution(command, i) && (escape === '`' ? ch === '$' && command[i - 1] !== '`' : !isEscaped(command, i))) {
       const sub = substitutionAt(command, i, heredocAtIndex);
       subs.push(sub.text);
       add(command.slice(i, sub.end + 1));
@@ -361,7 +364,7 @@ function parseSegments(command, skipBodies, escape, comments) {
       literal = true;
     } else if (ch === '"' || ch === "'") {
       quote = ch;
-      ansi = ch === "'" && escape === '\\' && command[i - 1] === '$';
+      ansi = whole && ch === "'" && escape === '\\' && command[i - 1] === '$';
       literal = true;
     } else if (escape && ch === '&' && (command[i - 1] === '>' || command[i - 1] === '<' || command[i + 1] === '>')) {
       // A redirect, not a command end, for bash and PowerShell; cmd may end the command there, so the plain reading does: 2>&1, >&2, <&0 (the fd after it is dropped), &> and &>>.
@@ -396,7 +399,10 @@ function parseSegments(command, skipBodies, escape, comments) {
   endSegment();
   return { segments, skipped, subs };
 }
-const commandWords = (command) => commandSegments(command).flat();
+const commandWords = (command) => {
+  const segments = commandSegments(command);
+  return [...segments, ...[...segments.subs].flatMap((inner) => commandSegments(inner))].flat();
+};
 // The command again with every word in its plain spellings, quoted when one holds a space.
 const normalizeCommand = (command) => commandWords(command).flatMap(plainPieces)
   .map((word) => (/\s/.test(word) ? `"${word}"` : word)).join(' ');
@@ -734,11 +740,12 @@ function isFindWrite(words) {
   return WRITERS.has(baseName(rest[0])) || isInPlace(rest) || (isRunner(rest[0]) && rest.some((w) => w.split(/\s+/).some((x) => WRITERS.has(baseName(x)))));
 }
 // find looks in every folder below its roots, so a name pattern counts when it fits a guard file or folder wherever it is.
+let hookFiles;
 function fitsGuard(pattern) {
   const parts = pattern.toLowerCase().split('/').filter((part) => part && !/^[.*]+$/.test(part));
-  const inside = ['scripts/tooling/hooks', '.githooks'].flatMap((dir) => { try { return readdirSync(new URL(`../../${dir}`, import.meta.url)); } catch { return []; } });
+  hookFiles ??= ['scripts/tooling/hooks', '.githooks'].flatMap((dir) => { try { return readdirSync(new URL(`../../${dir}`, import.meta.url)); } catch { return []; } });
   // The folders on the way count too, but for the first (scripts), which holds more than the guard.
-  return !parts.length || parts.some((part) => [...GUARD_PATHS.flatMap(({ want }) => (want.length > 1 ? want.slice(1) : want)), ...inside].some((name) => segmentIs(part, name)));
+  return !parts.length || parts.some((part) => [...GUARD_PATHS.flatMap(({ want }) => (want.length > 1 ? want.slice(1) : want)), ...hookFiles].some((name) => segmentIs(part, name)));
 }
 /** @param {Words} args */
 function commandFiles(args) {
@@ -793,12 +800,14 @@ function commandFiles(args) {
   else if (writer) writes = files;
   // From a pipe: no file named (xargs rm, xargs sed -i s/a/b/), $_ or {}. A .NET call has its path in the next command. The
   // {} of a find comes from its own roots.
-  const piped = writer && !find && (!files.length || words.some((w) => NET_WRITE.test(w) || /^\$_?$|^\$_\.|\{\}|\$\(|`/.test(w)));
+  const piped = writer && !find && (!files.length || words.some((w) => NET_WRITE.test(w) || /^\$_?$|^\$_\.|\{\}/.test(w)));
+  // A target from $( ) comes from the commands whose output goes on.
+  const substituted = writer && !find && words.some((w) => /\$\(|`/.test(w));
   // git diff --output=x, sort -o x.
   const out = words.findIndex((w) => w === '--output' || (w === '-o' && name === 'sort'));
   if (out !== -1 && words[out + 1]) writes = [...writes, words[out + 1]];
   if (args.to) writes = [...writes, ...args.to];
-  return writer || writes.length ? { writes, removes, piped } : null;
+  return writer || writes.length ? { writes, removes, piped, substituted } : null;
 }
 // The protected path a command writes: through a redirect, or as an argument of a writing command.
 // Owner grants are read from transcripts, so a command that names one next to anything that writes is refused whole.
@@ -870,14 +879,16 @@ function protectedWrite(command, cwd) {
   // taken as that target; from a pipe, a folder that holds one is too.
   const variable = files.some((f) => f?.writes && [...f.writes, ...f.removes].some((path) => /[$%]/.test(path) && !isNull(path)));
   const piped = files.some((f) => f?.piped) || (variable && all.some((args) => args.some((w) => /^(read|mapfile|readarray)$/.test(w))));
-  if (!piped && !variable) return null;
+  const substituted = files.some((f) => f?.substituted);
+  if (!piped && !variable && !substituted) return null;
   for (const [i, args] of all.entries()) {
     // Of a folder, only what is handed on (ls x | xargs rm) counts: the ones a command removes itself are judged above.
-    const folders = piped && args.feeds && !files[i]?.removes?.length;
-    const sets = piped || args.includes('=') || args.includes('in');
+    const folders = (piped || substituted) && args.feeds && !files[i]?.removes?.length;
+    const sets = piped || (substituted && args.feeds) || args.includes('=') || args.includes('in');
     // A bare listing (ls -A | xargs rm, git ls-files | xargs rm) hands on the whole folder.
     const listed = args.filter((w) => !w.startsWith('-')).map(baseName).join(' ');
-    if (folders && /^(ls|dir|gci|get-childitem|git ls-files)$/.test(listed) && hit('.', true)) return 'guardFile';
+    const untracked = args.some(isGit) && args.some((w) => /^(-[a-z]*[od][a-z]*|--others|--deleted)$/.test(w));
+    if (folders && !untracked && /^(ls|dir|gci|get-childitem|git ls-files)$/.test(listed) && hit('.', true)) return 'guardFile';
     for (const w of args) {
       const value = /^\$?[\w:]+=(.+)$/.exec(w)?.[1] ?? (sets ? w : '');
       // {}, -I{}, a script block, a .NET type and an address name no file.
@@ -891,9 +902,9 @@ function protectedWrite(command, cwd) {
 }
 
 // The words of every command, wrapped ones first (a "$(...)", and a quoted word with whitespace, a redirect or a command end after a shell runner, up to WRAP_DEPTH
-// levels, so each character is read at most WRAP_DEPTH + 1 times). The message of a git subcommand that takes one
+// levels and MAX_READ characters). The message of a git subcommand that takes one
 // (-m, -F, --file, and a cluster ending in m or F such as -am) is left out.
-const WRAP_DEPTH = 3;
+const WRAP_DEPTH = 10;
 // Reading nested commands again and again could outlast the hook: over this many characters, or deeper, the command is
 // refused (isLong).
 const MAX_READ = 1e6;

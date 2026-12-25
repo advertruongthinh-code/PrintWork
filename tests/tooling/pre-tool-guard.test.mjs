@@ -17,7 +17,7 @@ const UNWIRED = !WIRED && "the hook wiring still runs the PowerShell guard (card
 const bash = (command) => verdict({ tool_name: "Bash", tool_input: { command } }, { branch: () => "feature/x" });
 
 test("blocks secret reads and destructive Git commands", () => {
-  for (const c of ["cat .env", "head -5 src/.env.local", "type .dev.vars", "Get-Content ops\\ad.keytab", "cat ~/.ssh/id_ed25519", "git push --force origin x", "git push -f", "git push --force-with-lease", "git reset --hard HEAD~1", "git commit --no-verify -m x"]) {
+  for (const c of ["cat .env", 'echo "$(cat ".en""v")"', "head -5 src/.env.local", "type .dev.vars", "Get-Content ops\\ad.keytab", "cat ~/.ssh/id_ed25519", "git push --force origin x", "git push -f", "git push --force-with-lease", "git reset --hard HEAD~1", "git commit --no-verify -m x"]) {
     assert.ok(bash(c), c);
   }
   assert.ok(verdict({ tool_name: "Read", tool_input: { file_path: "/repo/.env" } }));
@@ -810,6 +810,8 @@ test("HK1 guard: reads, git restores and writes beside the guard go through", ()
     "grep -rn foo scripts; ls /tmp/x | xargs rm -f", "git add scripts || ls /tmp/x | xargs rm -f",
     // .NET calls beside the guard, and awk scripts.
     "[IO.File]::WriteAllText('.dev/x.txt', 'a')", "$s = [regex]::Replace($s, 'a', 'b')", "[Console]::WriteLine('x')", "Get-ChildItem -Recurse -Filter *.log | Remove-Item", "ls | head -3; rm -f *.log", "awk -i inplace '{print}' docs/a.md",
+    "git ls-files -o --exclude-standard | xargs rm -f", "git ls-files --deleted | xargs git rm", "git add .githooks/pre-push && rm -f \"$(cat .dev/tmpname)\"",
+    "D=\"$(cd \"$(dirname \"$(dirname \"$(readlink -f \"$0\")\")\")\" && pwd)\"",
     "gh pr create --body \"$(cat <<'EOF'\ndon't `rm .githooks/pre-push`\nEOF\n)\" && ls | xargs echo", "gh issue comment 1 --body \"see \\`rm .githooks/pre-push\\`\""]) {
     assert.equal(inRepo(c), null, c);
   }
@@ -857,7 +859,10 @@ test("[chung] HK2, HK3 read past a comment with a quote, inside \"$(...)\" and b
     // A # that starts no comment hides nothing after it, nor does a quote in a heredoc body.
     "gh pr edit 5 --title \"$(echo \"Fix #12\")\" --body 'it'\\''s done'; git push --force origin x", "x=${y/ #z/}; git reset --hard",
     "echo \"$(cat <<'EOF'\nman 27\" moi\nEOF\n)\"; git push --force origin x", "cat <<EOF\n$(git push --force origin x)\nEOF", "cat <<\\EOF\ndon't\nEOF\ngit push --force origin x",
-    "cat <<'END-X'\ndon't\nEND-X\ngit push --force origin x", "echo $'\\''; git push --force origin x", "echo $((1<<A))\ngit push --force origin x\nA",
+    "cat <<'END-X'\ndon't\nEND-X\ngit push --force origin x", "echo $'\\''; git push --force origin x",
+    // Where a "$(...)" ends is a guess: a wrong one hides nothing after it.
+    "V=\"$(\n  # it's here\n  git status\n)\"\necho \"$V\"\ngit push --force origin x", "echo \"$(echo a # (\n)\"; git push --force origin x", "echo \"$(echo $'\\'')\"; git push --force origin x",
+    "echo \"$(cat <<\"E F\"\nit's\nE F\n)\"; git push --force origin x", "Write-Output \"$(Get-Item C:\\)\"; git push --force origin x", "echo \\$'\\' \\\"; git push --force origin x", "echo $((1<<A))\ngit push --force origin x\nA",
     "echo \"$(echo x > .git/hooks/pre-push)\"", "awk '{print > \".git/hooks/pre-push\"}' x"]) assert.match(bash(c) ?? "", /^Blocked HK2/, c);
   for (const c of ["echo \"#1 don't\"; git push origin feature/x", "git log --format=%h#x", "gh issue comment 1 --body \"use \\`git push --force\\`\"", "cat <<'EOF' > a.md\n`git push --force` and $(git reset --hard)\nEOF", "git commit -m \"$(cat <<'EOF'\nfix: don't use git push --force\nEOF\n)\""]) assert.equal(bash(c), null, c);
   const edit = { tool_name: "Bash", tool_input: { command: "gh repo edit --visibility public --default-branch dev" } };
