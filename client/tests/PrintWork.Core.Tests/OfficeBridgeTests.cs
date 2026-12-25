@@ -407,6 +407,24 @@ namespace PrintWork.Core.Tests
                 (await SendAsync("POST", $"orders/{Id(mine)}/seen", new { expected_file_version = version }, 200)).GetProperty("seen_at").ValueKind);
         }
 
+        [Theory]
+        [InlineData("complete")]
+        [InlineData("seen")]
+        public async Task A_document_replaced_while_the_order_is_read_writes_nothing(string action)
+        {
+            JsonElement row = (await RowsAsync("ready")).First(r => r.GetProperty("performer_username").GetString() == "an.nv" &&
+                r.GetProperty("seenAt_sort").ValueKind == JsonValueKind.Null);
+            _actor!.Username = "an.nv"; // new session: no loaded rows, so both actions read the order first
+            _http.Gate = r =>
+            {
+                _documentAlive &= r.RequestUri.AbsolutePath != $"/api/orders/{Id(row)}";
+                return Task.CompletedTask;
+            };
+            var body = new { expected_revision = Revision(row), expected_file_version = row.GetProperty("file_version").GetInt32() };
+            Assert.Equal("stale_window", (await SendAsync("POST", $"orders/{Id(row)}/{action}", body, 409)).GetProperty("error_code").GetString());
+            Assert.Empty(_http.Paths("POST "));
+        }
+
         // ---- catalogs and dropzone -----------------------------------------------------------------------------------
 
         [Fact]

@@ -6,6 +6,7 @@ using System.Net;
 using System.Net.Http;
 using System.Text;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 using PrintWork.Core.Contracts;
 using PrintWork.Core.Services;
@@ -537,6 +538,56 @@ namespace PrintWork.Core.Tests
             // Held by another program: untouched in place. Damaged: kept aside under its quarantine name.
             string kept = held ? path : Assert.Single(Directory.GetFiles(tmp.Path, "*.corrupt-*"));
             Assert.Equal(damaged, File.ReadAllBytes(kept));
+        }
+
+        [Fact]
+        public async Task DuplicateService_SessionSwitchDuringTheFirstRequest_LeavesTheRestPendingForTheFirstUser()
+        {
+            using var tmp = new TempDirScope();
+            var store = new LocalConfigStore(tmp.Path);
+            ApiClient? api = null;
+            using var handler = new StubHttpHandler((_, _) =>
+            {
+                api!.SetBearerToken("tokB", DeploymentId, 2);
+                return StubHttpHandler.JsonResponse(HttpStatusCode.OK, "{\"succeeded\":[],\"failed\":[]}");
+            });
+            using (api = new ApiClient(store, "1.0.0", handler))
+            {
+                api.SetBearerToken("tokA", DeploymentId, 1);
+                await new OfficeDuplicateBatchService(api, store).SubmitAsync("coord1", null, DupSnapshots(51));
+                Assert.Single(handler.Requests);
+                Assert.Equal(new long[] { 51 }, Assert.Single(store.LoadPendingDuplicateBatches(DeploymentId, "coord1")).SourceOrderIds);
+            }
+        }
+
+        [Fact]
+        public async Task DuplicateService_SessionSwitchWhileWaitingForTheGate_SendsNothingForTheNextAccount()
+        {
+            using var tmp = new TempDirScope();
+            var store = new LocalConfigStore(tmp.Path);
+            using var entered = new ManualResetEventSlim();
+            using var release = new ManualResetEventSlim();
+            using var handler = new StubHttpHandler((_, _) =>
+            {
+                entered.Set();
+                release.Wait(TimeSpan.FromSeconds(30));
+                // 401 of the old session: it must not stop the new one.
+                return StubHttpHandler.JsonResponse(HttpStatusCode.Unauthorized, "{\"error_code\":\"unauthorized\",\"message\":\"x\"}");
+            });
+            using var api = new ApiClient(store, "1.0.0", handler);
+            api.SetBearerToken("tokA", DeploymentId, 1);
+            var service = new OfficeDuplicateBatchService(api, store);
+            Task first = Task.Run(() => service.SubmitAsync("coord1", null, DupSnapshots(1)));
+            Assert.True(entered.Wait(TimeSpan.FromSeconds(30)));
+            Task waiting = service.SubmitAsync("coord1", null, DupSnapshots(2).Skip(1).ToList());
+            Task replay = service.ReplayPendingAsync("coord1");
+            api.SetBearerToken("tokB", DeploymentId, 2);
+            release.Set();
+            await Task.WhenAll(first, waiting, replay);
+            Assert.Single(handler.Requests);
+            Assert.Equal(2, store.LoadPendingDuplicateBatches(DeploymentId, "coord1").Count);
+            await service.SubmitAsync("coord2", null, DupSnapshots(1));
+            Assert.Equal(2, handler.Requests.Count);
         }
 
         [Fact]

@@ -609,6 +609,7 @@ namespace PrintWork.Desktop.Services
                     IgnoredStale = order.FileVersion != version,
                 });
             }
+            RequireCurrent(c);
             SeenResult seen = await _api.MarkSeenAsync(c.Id, version, c.Ct).ConfigureAwait(false);
             AfterWrite(new[] { c.Id }, dropzone: false);
             return LocalResponse.Json(200, seen);
@@ -692,6 +693,7 @@ namespace PrintWork.Desktop.Services
             }
             if (send.Count != 0)
             {
+                RequireCurrent(c);
                 try
                 {
                     BatchOrderResponse resp = await _api.BatchCompleteOrdersAsync(
