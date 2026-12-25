@@ -28,7 +28,7 @@ Chủ dự án duyệt ngày 2026-12-05. Phụ lục này cập nhật phần S7
 - Thay Thống kê chéo cho Điều phối viên và Quản lý ở Văn phòng. Mặc định quý hiện tại, chọn khoảng ngày và dùng bộ lọc trên tiêu đề cột. Tính từ đầu ngày đầu kỳ đến trước đầu ngày tiếp theo sau ngày cuối, theo giờ Việt Nam.
 - Bảng có mọi trạng thái thuộc phạm vi xem. Lệnh đang Hoàn thành lọc theo `done_at`. Trạng thái khác lọc theo ngày nhận, dù có `done_at` cũ. Lệnh thiếu mốc tương ứng không vào khoảng lọc. Trang Báo cáo & Chốt tháng giữ nghiệp vụ riêng.
 - Excel xuất theo ID được chọn giao với tập kết quả còn hợp lệ. Nếu chưa chọn dòng nào, xuất hết tập đã lọc kể cả ngoài trang đã tải. Nếu đã chọn nhưng không còn dòng hợp lệ, báo để người dùng chọn lại. Bảng và Excel dùng chung quyền truy cập, điều kiện lọc và quy tắc tìm kiếm trên toàn tập.
-- `GET /api/order-statistics?from=YYYY-MM-DD&through=YYYY-MM-DD` chỉ dành cho vai trò Văn phòng, dùng phân trang `limit`/`cursor` cùng cấu trúc trả về của danh sách lệnh. Client tải đủ các trang trước khi cho xuất Excel. Các API danh sách lệnh và báo cáo tháng hiện có giữ hợp đồng riêng.
+- `GET /api/order-statistics?from=YYYY-MM-DD&through=YYYY-MM-DD` chỉ dành cho vai trò Văn phòng, dùng phân trang `limit`/`cursor` cùng cấu trúc trả về của danh sách lệnh, gồm cả `delivery_seq`, `last_dispatched_at` và `delivery_summary` của [giao lệnh ba mốc](printwork-v1x-delivery-milestones.md). Client tải đủ các trang trước khi cho xuất Excel. Các API danh sách lệnh và báo cáo tháng hiện có giữ hợp đồng riêng.
 
 ## Lịch Tuần (#42) và nghiệm thu (#36)
 

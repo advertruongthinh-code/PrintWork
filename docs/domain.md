@@ -137,11 +137,13 @@ Khi triển khai #43, mỗi lần thật sự chuyển sang Hoàn thành, server
 ## Giao lệnh tới máy xưởng
 
 - Mỗi máy client tự gửi định danh máy (`X-PrintWork-Device-Id`, lấy mặc định từ tên máy Windows) khi đăng nhập và đồng bộ; không yêu cầu nhân viên nhập khóa thiết bị hay mã thiết bị thủ công. Server bảo vệ tài khoản AD bằng giới hạn tần suất hai tầng trên RAM (`5` lần sai/tài khoản trong `15` phút và `20` lần sai/IP trong `15` phút).
-- Bản giao đi tới mọi máy đang hoạt động của nhân viên phụ trách.
-- Ba mốc: đã gửi, đã nhận, đã xem. Đã nhận là client xác nhận tự động; đã xem là khi nhân viên mở chi tiết.
+- Bản giao đi tới mọi máy đang hoạt động của nhân viên phụ trách. Máy đang hoạt động là máy còn phiên đăng nhập của người đó (phiên 12 giờ, gồm cả máy đã tắt trong ca). Máy đăng nhập sau tự nhận các lệnh đang chờ in. Chưa có máy nào đăng nhập thì Văn phòng thấy `Chờ máy xưởng` (`waiting_device`).
+- Ba mốc, ghi riêng cho từng máy: đã gửi, đã nhận, đã xem. Đã nhận là client xác nhận tự động; đã xem là khi nhân viên mở chi tiết. Hai máy mà mới một máy nhận thì hiện `Đã nhận (máy) 1/2`; `Đã xem` chỉ cần một máy mở chi tiết.
+- Trên lệnh đã phát hành, thay tệp, đổi máy in, mở lại, đổi thợ hoặc sửa thông số in mở một **đợt giao** mới; dấu của đợt trước không còn tính. Sửa khách hàng, ngày nhận, ngày giao dự kiến hoặc ghi chú giữ nguyên đợt giao và dấu xem. Hoàn thành không đóng đợt hiện hành.
 - Đã nhận không phải bằng chứng người đã thấy; giao diện phải ghi rõ đây là trạng thái máy.
-- Kênh đẩy là WebSocket, có fallback long-poll. Ping 25 giây để phân biệt máy offline với kết nối bị cắt.
-- Máy offline thì lệnh chưa gửi nằm trong hàng đợi trên chính máy xưởng và được gửi bù khi nối lại (sau khi phiên bị thu hồi thì máy đăng nhập lại rồi gửi tiếp); mỗi ack idempotent theo command ID. Server không đếm được hàng đợi này.
+- Kênh đẩy là `Auto (SSE <-> WebSocket)`, nhịp giữ kết nối và Ping `25` giây để phân biệt máy offline với kết nối bị cắt, tín hiệu tới trong `<= 5` giây khi ổn định. Khi cả hai kênh đẩy lỗi, máy hỏi lại danh sách mỗi `15` giây; không dùng long-poll.
+- Máy offline thì lệnh chưa gửi nằm trong hàng đợi trên chính máy xưởng và được gửi bù khi nối lại (sau khi phiên bị thu hồi thì máy đăng nhập lại rồi gửi tiếp). Mỗi ack giao lệnh idempotent trực tiếp theo cặp `(delivery_id, milestone)`, không cần command ID vì `delivery_id` là mã duy nhất theo lệnh, đợt giao và máy. Dấu đã nhận không lưu trên máy: nối lại thì máy tự gửi theo trạng thái Server trả. Dấu đã xem được lưu bền; gửi bù thì giờ xem là giờ máy chủ nhận được, kèm chữ `gửi bù`. Lỗi gửi dấu không chặn thao tác Hoàn thành. Server không đếm được hàng đợi này.
+- Hợp đồng đầy đủ và điều kiện kiểm thử nằm trong [thiết kế giao lệnh ba mốc](designs/printwork-v1x-delivery-milestones.md) (ADR #211, duyệt ngày 2026-12-25).
 - **Theo dõi đồng bộ file tại xưởng (Observer):** Client máy xưởng cấu hình đường dẫn thư mục máy in trên NAS xưởng (ví dụ `\\192.168.1.10\SanXuat\Taimes`) và dùng Observer (`FileSystemWatcher` kết hợp kiểm tra dự phòng định kỳ/khi có lệnh, bỏ qua file tạm `rsync`) để biết file in từ DS923+ đã đồng bộ về DS918+ hay chưa, hiển thị trạng thái `Chờ đồng bộ về DS918+` hoặc `File đã sẵn sàng`. Trên Client v2, việc theo dõi này giao cho `WorkshopDeliveryService` trong `PrintWork.Core`; chu kỳ dò dự phòng chờ chủ dự án duyệt.
 
 ## Tiếp nhận file thiết kế (Dropzone)

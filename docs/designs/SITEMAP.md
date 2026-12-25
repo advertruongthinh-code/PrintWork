@@ -16,6 +16,7 @@ Chỉ mục các tài liệu thiết kế đã duyệt (living specs) của Prin
 | [agent-model-routing.md](agent-model-routing.md) | approved | 2026-12-06 | Routing model/effort theo vai cho Claude, Gemini, Codex; hook chặn lệch bảng, Fable phải được duyệt. |
 | [agent-intake-tiers.md](agent-intake-tiers.md) | approved | 2026-12-07 | ADR #83: cửa tiếp nhận (làm rõ, khảo sát, báo mức) và mức Nhẹ/Vừa/Nặng theo hậu quả, máy chấm sàn theo tệp thật. |
 | [printwork-client-v2-webui.md](printwork-client-v2-webui.md) | approved | 2026-12-25 | Tác giả: `advertruongthinh-code` — Client v2 (lõi `.NET 4.8` + Embedded Web UI `127.0.0.1`, WebView2 Win10/11 & Chrome 109 Win7), mở rộng RBAC Danh mục cho Điều phối viên, `GET/PUT /api/admin/role-mapping` (`office_lan`), Migration `0008`, bộ lọc nâng cao kiểu GitHub & cổng CI (ADR #128, Lát 0–3b). |
+| [printwork-v1x-delivery-milestones.md](printwork-v1x-delivery-milestones.md) | approved | 2026-12-25 | Tác giả: `advertruongthinh-code` — Giao lệnh ba mốc theo từng máy xưởng (đã gửi, đã nhận, đã xem): Migration `0009`, `POST /api/deliveries/ack`, quy tắc gửi bù của Client v2, [mẫu Lệnh tới xưởng](mockups/printwork-client-v2-delivery-mockup.html) và ma trận `T01`–`T13` cho mốc M3a (ADR #211). |
 
 ## Quy ước
 
