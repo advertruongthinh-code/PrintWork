@@ -7,6 +7,8 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\PrintWork.Core\PrintWork.Core.csproj" />
+    <ProjectReference Include="..\..\src\PrintWork.Desktop\PrintWork.Desktop.csproj" />
+    <ProjectReference Include="..\..\src\PrintWork.Launcher\PrintWork.Launcher.csproj" />
   </ItemGroup>
 
   <ItemGroup>
