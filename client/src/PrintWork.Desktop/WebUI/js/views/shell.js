@@ -283,10 +283,13 @@ function switchTab(tab) {
   if (tab === "calendar") views.calendar.render(); else views.orders.render();
 }
 
+// The page lives at /ui/{window_id}/; Core serves the sign-in page there once the session is gone. "/" is a 404.
+const reopen = () => window.location.replace(window.location.pathname);
+
 async function loadIdentity() {
   const me = await call("GET", API.me);
   if (me.status === 401) {
-    window.location.replace("/");
+    reopen();
     return false;
   }
   if (!me.ok || !me.data.user) {
@@ -326,7 +329,7 @@ async function boot() {
 
   const endSession = () => {
     views.inspector.resetSession();
-    window.location.replace("/");
+    reopen();
   };
   const app = { layout, syncDocks, pinInspector, views, endSession, uncRoots: settings };
   views.inspector = initInspector(app);
@@ -346,14 +349,28 @@ async function boot() {
   });
 
   await Promise.all([loadCatalogs(), loadDropzone(), views.orders.reload()]);
-  connectEvents({
-    rows: (ids) => { views.orders.reload(); views.inspector.touched(ids); },
+  // Core announces new rows as local.refresh {scope, generation}, one scope per loaded set: the table reads "orders" when it
+  // shows all periods and "order-statistics" otherwise, the calendar always reads "orders".
+  const refresh = {
+    orders: (d) => { reloadTable("orders", d.generation); views.calendar.refresh(d.generation); },
+    "order-statistics": (d) => reloadTable("order-statistics", d.generation),
+    dropzone: () => loadDropzone(),
+    duplicates: () => store.emit("duplicates")
+  };
+  const reloadTable = (scope, generation) => {
+    const loaded = $("ordersTableWrap").dataset.loadedScope; // absent while a load runs: read again to be safe
+    if (loaded && scope !== (loaded === "all_server" ? "orders" : "order-statistics")) return;
+    if (generation !== store.snapshotGeneration) views.orders.reload();
+  };
+  const stream = connectEvents({
+    rows: (ids) => views.inspector.touched(ids),
     deleted: (id) => { removeRow(id); views.inspector.touched([id], true); },
     dropzone: () => loadDropzone(),
-    snapshot: (d) => { if (d.generation === undefined || d.generation !== store.snapshotGeneration) views.orders.reload(); },
-    reconnected: () => { views.orders.reload(); loadDropzone(); views.inspector.touched(null); },
+    snapshot: (d) => { if (refresh[d.scope]) refresh[d.scope](d); },
+    reconnected: () => { views.orders.reload(); views.calendar.refresh(); loadDropzone(); views.inspector.touched(null); },
     revoked: endSession
   });
+  if (stream) stream.addEventListener("catalog.updated", () => loadCatalogs());
   document.documentElement.dataset.pwBooted = "1";
 }
 

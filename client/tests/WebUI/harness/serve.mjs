@@ -9,7 +9,7 @@ import { readFileSync, existsSync } from "node:fs";
 import { join, extname, normalize, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
-import { PRINTER_MATERIALS, PRINTER_WIDTH_MM, writeOrder } from "./order-writes.mjs";
+import { PRINTER_MATERIALS, PRINTER_WIDTH_MM, writeOrder, writeBatch } from "./order-writes.mjs";
 import { projectOrder, generateOffice2000, detailFor, OFFICE_PRINTERS, OFFICE_MATERIALS, OFFICE_POST } from "./office-data.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -84,19 +84,27 @@ function resetOffice(dataset, actorId, theme) {
     faults: {},
     writes: [],
     dropzone: [
-      { rel_path: "XuatFile/2026-12/AnKhang_Banner_Tet.tif", size_bytes: 48213504, modified_at: Date.parse("2026-12-16T08:15:00+07:00"), state: "ready", attached_order_code: null, added_at: Date.parse("2026-12-16T08:16:00+07:00"), added_by_display_name: actor.display_name, thumb_key: null },
-      { rel_path: "XuatFile/2026-12/MinhDuc_Standee_02.pdf", size_bytes: 9123840, modified_at: Date.parse("2026-12-16T08:22:00+07:00"), state: "ready", attached_order_code: null, added_at: Date.parse("2026-12-16T08:23:00+07:00"), added_by_display_name: actor.display_name, thumb_key: null },
-      { rel_path: "XuatFile/2026-11/OldFile_Poster_Cu.tif", size_bytes: 30408704, modified_at: Date.parse("2026-11-24T10:05:00+07:00"), state: "stale_gt_7d", attached_order_code: null, added_at: Date.parse("2026-11-24T10:06:00+07:00"), added_by_display_name: actor.display_name, thumb_key: null }
+      { rel_path: "2026-12/AnKhang_Banner_Tet.tif", size_bytes: 48213504, modified_at: Date.parse("2026-12-16T08:15:00+07:00"), state: "ready", attached_order_code: null, added_at: Date.parse("2026-12-16T08:16:00+07:00"), added_by_display_name: actor.display_name, thumb_key: null },
+      { rel_path: "2026-12/MinhDuc_Standee_02.pdf", size_bytes: 9123840, modified_at: Date.parse("2026-12-16T08:22:00+07:00"), state: "ready", attached_order_code: null, added_at: Date.parse("2026-12-16T08:23:00+07:00"), added_by_display_name: actor.display_name, thumb_key: null },
+      { rel_path: "2026-11/OldFile_Poster_Cu.tif", size_bytes: 30408704, modified_at: Date.parse("2026-11-24T10:05:00+07:00"), state: "stale_gt_7d", attached_order_code: null, added_at: Date.parse("2026-11-24T10:06:00+07:00"), added_by_display_name: actor.display_name, thumb_key: null }
     ]
   };
   settings = { workshop_unc_root: "\\\\192.168.1.10\\SanXuat", office_dropzone_unc_root: "\\\\10.0.0.10\\XuatFile", office_sanxuat_unc_root: "\\\\10.0.0.10\\SanXuat", theme_mode: theme === "dark" ? "dark" : "light" };
 }
 
 // WebOrderListResponse for a set of source orders (Core caps at 2,000 unique IDs; load_id only when complete).
-function listResponse(orders) {
+function listResponse(orders, all) {
   const truncated = orders.length > 2000;
   const rows = orders.slice(0, 2000).map((o) => projectOrder(o, office.actor.role === "manager"));
-  return { load_id: truncated ? null : "qa-load-" + office.generation, generation: office.generation, complete: !truncated, truncated, unsynced: false, rows };
+  return { load_id: truncated ? null : (all ? "orders-" : "order-statistics-") + office.generation, generation: office.generation, complete: !truncated, truncated, unsynced: false, rows };
+}
+const push = (event, data) => streams.forEach((s) => s.write("event: " + event + "\ndata: " + JSON.stringify(data || {}) + "\n\n"));
+// Same order as OfficeBridge: new rows first (local.refresh per scope), then the server event.
+function announce(ids, removed) {
+  office.generation++;
+  ["order-statistics", "orders"].forEach((scope) => push("local.refresh", { scope, generation: office.generation }));
+  if (removed) ids.forEach((id) => push("order_deleted", { order_id: id }));
+  else push("orders_changed", { order_ids: ids });
 }
 // Period rule of spec section 7: done by done_at day, other statuses by received_date (UTC+7).
 function inPeriod(o, from, through) {
@@ -114,7 +122,7 @@ async function officeApi(req, res, path, url) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(from || "") || !/^\d{4}-\d{2}-\d{2}$/.test(through || "") || from > through) return send(res, 400, { error_code: "validation_failed", message: "Err_validation_failed" });
     return send(res, 200, listResponse(office.orders.filter((o) => inPeriod(o, from, through))));
   }
-  if (path === "/local/api/orders" && req.method === "GET") return send(res, 200, listResponse(office.orders));
+  if (path === "/local/api/orders" && req.method === "GET") return send(res, 200, listResponse(office.orders, true));
   if (path === "/local/api/catalogs") {
     const names = office.dataset === "fixture" ? null : { printers: OFFICE_PRINTERS, materials: OFFICE_MATERIALS, post_processes: OFFICE_POST };
     if (!names) return send(res, 200, fixture.catalogs);
@@ -125,24 +133,55 @@ async function officeApi(req, res, path, url) {
   if (path === "/local/api/dropzone/files/remove") {
     const body = await readBody(req);
     const drop = new Set(Array.isArray(body.rel_paths) ? body.rel_paths : []);
-    office.dropzone = office.dropzone.filter((f) => !drop.has(f.rel_path));
-    return send(res, 200, { items: office.dropzone });
+    const removed = office.dropzone.filter((f) => drop.has(f.rel_path) && f.state !== "attached").map((f) => f.rel_path);
+    office.dropzone = office.dropzone.filter((f) => !removed.includes(f.rel_path));
+    push("local.refresh", { scope: "dropzone", generation: ++office.generation });
+    return send(res, 200, { removed, skipped_attached: Array.from(drop).filter((p) => !removed.includes(p)), items: office.dropzone });
   }
   if (path === "/local/api/dropzone/pick") return send(res, 204, "");
   if (path === "/local/api/smb/open") return send(res, 204, "");
   if (path === "/local/api/exports/xlsx") return send(res, 200, { saved: false });
+  if (path === "/local/api/orders/batch-draft") {
+    const body = await readBody(req);
+    office.writes.push({ method: req.method, path, body });
+    if (!Array.isArray(body.dropzone_rel_paths) || !body.common) return send(res, 400, { error_code: "validation_failed", message: "Err_validation_failed" });
+    const items = body.dropzone_rel_paths.map((rel) => {
+      const id = Math.max(...office.orders.map((o) => o.id)) + 1;
+      const o = { id, order_code: "PW-2026-" + String(id).padStart(6, "0"), status: "pending", published_at: null, file_version: 0, revision: 1, received_date: office.today, assignee_username: office.actor.username, assignee_display_name: office.actor.display_name, dropzone_rel_path: rel, ds923_status: "in_dropzone", ds918_status: "probe_unavailable", created_at: Date.parse(office.today + "T09:00:00+07:00") };
+      office.orders.unshift(o);
+      Object.assign(office.dropzone.find((f) => f.rel_path === rel) || {}, { state: "attached", attached_order_code: o.order_code });
+      return detailFor(o);
+    });
+    announce(items.map((d) => d.order.id));
+    return send(res, 201, { items });
+  }
+  const batch = /^\/local\/api\/orders\/batch\/(publish|complete|reopen|cancel|soft-delete|delete-drafts)$/.exec(path);
+  if (batch) {
+    const body = await readBody(req);
+    office.writes.push({ method: req.method, path, body });
+    const out = writeBatch(office.orders, batch[1] === "delete-drafts" ? "delete" : batch[1], body, role);
+    const gone = office.orders.filter((o) => o.deleted).map((o) => o.id);
+    office.orders = office.orders.filter((o) => !o.deleted);
+    announce(gone.length ? gone : body.items.map((i) => i.id), gone.length > 0);
+    return send(res, 200, out);
+  }
   const detail = /^\/local\/api\/orders\/(\d+)(?:\/([a-z-]+))?$/.exec(path);
   if (detail && req.method !== "GET" && detail[2] !== "seen") {
     const o = office.orders.find((x) => x.id === Number(detail[1]));
     const body = await readBody(req);
     office.writes.push({ method: req.method, path, body });
     if (!o) return send(res, 404, { error_code: "order_not_found", message: "Err_order_not_found" });
-    if (detail[2] === "soft-delete" || req.method === "DELETE") {
-      office.orders.splice(office.orders.indexOf(o), 1);
-      return send(res, 200, { status: "ok" });
+    if (detail[2] === "complete") {
+      const out = writeBatch(office.orders, "complete", Object.assign({ items: [{ id: o.id, expected_revision: body.expected_revision }] }, { reason_code: body.reason_code, reason_text: body.reason_text }), role);
+      if (out.results[0].status === "completed") announce([o.id]);
+      return send(res, 200, out);
     }
-    const failed = writeOrder(o, detail[2] || "edit", body, role);
-    return failed ? send(res, failed.status, failed.body) : send(res, 200, detailFor(o));
+    if (req.method === "DELETE") body.expected_revision = Number(url.searchParams.get("expected_revision"));
+    const failed = writeOrder(o, req.method === "DELETE" ? "delete" : detail[2] || "edit", body, role);
+    if (failed) return send(res, failed.status, failed.body);
+    if (o.deleted) office.orders.splice(office.orders.indexOf(o), 1);
+    announce([o.id], o.deleted);
+    return o.deleted ? send(res, 204, "") : send(res, 200, detailFor(o));
   }
   if (detail && !detail[2] && req.method === "GET") {
     const fault = office.faults[detail[1]] || {};
@@ -153,7 +192,12 @@ async function officeApi(req, res, path, url) {
     if (fault.status) return send(res, fault.status, { error_code: fault.error_code, message: "Err_" + fault.error_code });
     return o ? send(res, 200, detailFor(o)) : send(res, 404, { error_code: "not_found", message: "Err_not_found" });
   }
-  if (/^\/local\/api\/orders\/(\d+)\/seen$/.test(path)) return send(res, 200, { status: "ok" });
+  const seen = /^\/local\/api\/orders\/(\d+)\/seen$/.exec(path);
+  if (seen) {
+    const o = office.orders.find((x) => x.id === Number(seen[1]));
+    o.seen_at = Date.parse(office.today + "T09:00:00+07:00");
+    return send(res, 200, { order_id: o.id, file_version: o.file_version, seen_at: o.seen_at, revision: o.revision, ignored_stale: false });
+  }
   return null;
 }
 
@@ -227,11 +271,16 @@ const server = http.createServer(async (req, res) => {
       Object.assign(o, c.order, { revision: (o.revision || 1) + 1 });
     }
     if (c.faults) office.faults = c.faults;
-    if (c.event) streams.forEach((s) => s.write("event: " + c.event + "\ndata: " + JSON.stringify(c.data || {}) + "\n\n"));
+    if (c.event === "session_revoked") office.signedOut = true;
+    if (c.event) push(c.event, c.data);
     return send(res, 200, { writes: office.writes });
   }
   if (path.startsWith("/local/api/")) return api(req, res, path, url);
   const off = /^\/office\/(office2000|fixture)-([a-z]+-\d)\/$/.exec(path);
+  if (off && office.signedOut) {
+    office.signedOut = false;
+    return send(res, 200, readFileSync(join(webui, "login.html"), "utf8"), MIME[".html"]);
+  }
   if (off) {
     resetOffice(off[1], off[2], url.searchParams.get("theme"));
     const html = readFileSync(join(webui, "app.html"), "utf8").replace("<head>", '<head>\n<meta name="pw-csrf" content="qa-csrf">\n<meta name="pw-window" content="0123456789abcdef0123456789abcdef">\n<meta name="pw-document" content="fedcba9876543210fedcba9876543210">\n<meta name="pw-today" content="' + office.today + '">');

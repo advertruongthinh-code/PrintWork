@@ -703,7 +703,6 @@ export function initInspector(app) {
     saving = false;
     const again = missedEvent;
     missedEvent = false;
-    app.views.orders.reload();
     if (!here()) return failed;
     render();
     if (failed && failed.status === 401) app.endSession();
@@ -769,9 +768,14 @@ export function initInspector(app) {
       const res = action === "delete"
         ? await call("DELETE", API.orderDelete(now.id) + "?expected_revision=" + encodeURIComponent(now.revision))
         : await call("POST", API.orderAction(now.id, action), { expected_revision: now.revision, expected_file_version: now.file_version, reason_code: ok.reason_code, reason_text: ok.reason_text });
-      if (!res.ok) { showToast(errorText(res)); if (res.status === 409) refresh(); return; }
+      // Complete goes through the batch route: 200 with one result, also for a conflict or a refusal.
+      const one = res.ok && Array.isArray(res.data.results) ? res.data.results[0] : null;
+      if (!res.ok || (one && one.status !== "completed")) {
+        showToast(errorText(one ? { status: 409, data: { error_code: one.error_code } } : res));
+        if (one || res.status === 409) refresh();
+        return;
+      }
       showToast(t("Office_ActionDone", t(labelKey), now.code));
-      app.views.orders.reload();
       if (!detail || detail.order.id !== now.id) return;
       if (action === "delete" || action === "soft-delete") gone(); else refresh();
     };

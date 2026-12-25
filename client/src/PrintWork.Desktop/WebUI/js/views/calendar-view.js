@@ -24,6 +24,7 @@ export function initCalendar(app) {
   let loaded = false;
   let byDay = new Map();
   let loadGen = 0;
+  let generation = null; // Core snapshot the rows came from
   const selected = () => app.views.inspector.currentIds();
 
   async function load() {
@@ -32,6 +33,7 @@ export function initCalendar(app) {
     if (gen !== loadGen) return;
     if (!res.ok) { showToast(errorText(res)); return; }
     rows = Array.isArray(res.data.rows) ? res.data.rows : [];
+    generation = res.data.generation;
     byDay = new Map();
     rows.forEach((r) => {
       const d = dueIso(r);
@@ -410,10 +412,14 @@ export function initCalendar(app) {
   });
   $("calSearchClear").addEventListener("click", () => { search.value = ""; query = ""; $("calSearchClear").classList.add("hidden"); render(); });
   // Off screen the set is only marked stale; opening the tab loads it again.
-  store.on("rows", () => { if (loaded && app.layout.tab === "calendar") load(); else loaded = false; });
+  function refresh(next) {
+    if (!loaded || (next !== undefined && next === generation)) return;
+    if (app.layout.tab === "calendar") load(); else loaded = false;
+  }
 
   return {
     render: () => { if (!loaded) load(); render(); },
+    refresh,
     setMode: (m) => { mode = m; render(); }
   };
 }

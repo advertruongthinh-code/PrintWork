@@ -1,4 +1,4 @@
-// "Khay nhap file in": 156 px bottom tray, pinned or hover-peek, multi-select, remove, batch draft from selection.
+// "Khay nhap file in": 164 px bottom tray, pinned or hover-peek, multi-select, remove, batch draft from selection.
 import { API, $, t, el, clear, call, errorText, store, loadDropzone, isoFromMs, time12, fmtShort } from "../core/store.js";
 import { showToast, requestConfirm } from "../core/confirm-modal.js";
 
@@ -124,14 +124,16 @@ export function initDropzone(app) {
     if (!res.ok) { showToast(errorText(res)); return; }
     sel.clear();
     if (Array.isArray(res.data.items)) { store.dropzone = res.data.items; render(); } else await loadDropzone();
-    showToast(t("Office_FilesRemoved", paths.length));
+    // Files attached to a draft stay in the tray (skipped_attached).
+    const removed = Array.isArray(res.data.removed) ? res.data.removed.length : paths.length;
+    showToast(removed ? t("Office_FilesRemoved", removed) : t("Dropzone_attached"));
   }
   $("dzDeleteBtn").addEventListener("click", removeSelected);
 
   // Native OpenFileDialog through Core (spec section 4); WebView2 drops arrive from the host with full UNC paths.
   async function pick() {
     const res = await call("POST", API.dropzonePick);
-    if (!res.ok) { if (res.status !== 204) showToast(errorText(res)); return; }
+    if (!res.ok) { showToast(errorText(res)); return; }
     if (Array.isArray(res.data.items)) { store.dropzone = res.data.items; render(); }
   }
   $("dzList").addEventListener("dblclick", (e) => { if (!e.target.closest(".dz-item")) pick(); });
@@ -139,12 +141,11 @@ export function initDropzone(app) {
   $("newOrderBtn").addEventListener("click", async () => {
     if (!sel.size) { showToast(t("Office_SelectTrayFiles")); return; }
     const paths = Array.from(sel);
-    const res = await call("POST", API.batchDraft, { rel_paths: paths });
+    const res = await call("POST", API.batchDraft, { dropzone_rel_paths: paths, common: {} });
     if (!res.ok) { showToast(errorText(res)); return; }
     sel.clear();
     await loadDropzone();
-    app.views.orders.reload();
-    showToast(t("Office_DraftsCreated", paths.length));
+    showToast(t("Office_DraftsCreated", Array.isArray(res.data.items) ? res.data.items.length : paths.length));
   });
 
   function openFloat() {
