@@ -1,4 +1,5 @@
 ---
+status: planned
 source:
   - server/src/role_mapping.rs
   - server/src/routes/catalogs.rs
