@@ -153,3 +153,16 @@ test("a save that fails after another row was opened keeps its input and offers 
   await app.until(() => app.eval("document.querySelector('" + cell(a.id, "customer") + "').textContent === 'Khach giu lai'"), "saved");
   assert.equal(await app.eval("Boolean(" + line + ")"), false);
 });
+
+test("the saved row shows at once, from the answer of the save", async () => {
+  await app.open({ rows: 60 });
+  const row = await draftOnScreen();
+  await edit(row.id, "customer");
+  await retype("Hien ngay");
+  await app.control({ faults: { silent: true, load: { delay_ms: 3000 } } }); // no event, and the list answers late
+  await app.key("Enter");
+  await app.until(async () => (await writes()).length === 1, "saved");
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(await app.eval("document.querySelector('" + cell(row.id, "customer") + "').textContent"), "Hien ngay");
+  assert.equal(await app.eval("document.getElementById('exportOrdersBtn').disabled"), true); // until Core announces the new snapshot
+});

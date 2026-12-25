@@ -123,13 +123,25 @@ function listResponse(orders, all) {
   return { load_id: complete ? (all ? "orders-" : "order-statistics-") + office.generation : null, generation: office.generation, complete, truncated, unsynced, rows };
 }
 const push = (event, data) => streams.forEach((s) => s.write("event: " + event + "\ndata: " + JSON.stringify(data || {}) + "\n\n"));
-// Same order as OfficeBridge: new rows first (local.refresh per scope), then the server event.
-function announce(ids, removed) {
+const ALERT_KIND = { reopen: "order_reopened", cancel: "order_cancelled", "change-printer": "printer_changed", "replace-file": "file_replaced" };
+// Same order as OfficeBridge: new rows first (local.refresh per scope), then the server events in the shapes of
+// server/src/routes/orders.rs: a batch names its orders in order_ids with a null order_id, a published order that is reopened,
+// cancelled, moved or given a new file raises one alert each.
+function announce(ids, action, batch) {
   office.generation++;
+  if (office.faults.silent) return;
   ["order-statistics", "orders"].forEach((scope) => push("local.refresh", { scope, generation: office.generation }));
-  if (removed) ids.forEach((id) => push("order_deleted", { order_id: id }));
-  else push("orders_changed", { order_ids: ids });
+  const say = (event, list) => { if (list.length) push(event, batch ? { order_id: null, order_ids: list, target_username: null } : { order_id: list[0] }); };
+  if (["delete", "delete-drafts", "soft-delete"].includes(action)) {
+    say("order_deleted", ids);
+    if (batch && action === "soft-delete") say("orders_changed", ids);
+    return;
+  }
+  const loud = ALERT_KIND[action] ? ids.filter((id) => office.orders.find((o) => o.id === id).published_at) : [];
+  loud.forEach((id) => push("order_urgent_alert", { order_id: id, alert_kind: ALERT_KIND[action], event_id: id * 100 + office.generation, target_username: null }));
+  say("orders_changed", ids.filter((id) => !loud.includes(id)));
 }
+const reply = (o) => Object.assign(detailFor(o), { row: listResponse([o]).rows[0] });
 // Period rule of spec section 7: done by done_at day, other statuses by received_date (UTC+7).
 function inPeriod(o, from, through) {
   const day = o.status === "done" && o.done_at ? new Date(o.done_at + 7 * 3600000).toISOString().slice(0, 10) : o.received_date;
@@ -207,7 +219,7 @@ async function officeApi(req, res, path, url) {
       Object.assign(office.dropzone.find((f) => f.rel_path === rel) || {}, { state: "attached", attached_order_code: o.order_code });
       return detailFor(o);
     });
-    announce(items.map((d) => d.order.id));
+    announce(items.map((d) => d.order.id), "draft", true);
     return send(res, 201, { items });
   }
   if (path.startsWith("/local/api/orders/batch/duplicate/")) {
@@ -227,9 +239,8 @@ async function officeApi(req, res, path, url) {
     if (again.length) return send(res, 409, { error_code: "duplicate_in_progress", message: "Err_duplicate_in_progress", order_ids: again });
     const out = writeBatch(office.orders, batch[1], body, role);
     if (!out) return send(res, 400, { error_code: "validation_failed", message: "Err_validation_failed" });
-    const gone = office.orders.filter((o) => o.deleted).map((o) => o.id);
     office.orders = office.orders.filter((o) => !o.deleted);
-    announce(gone.length ? gone : body.items.map((i) => i.id), gone.length > 0);
+    announce((out.succeeded || out.results.filter((r) => r.status === "completed")).map((x) => x.id), batch[1], true);
     return send(res, 200, out);
   }
   const detail = /^\/local\/api\/orders\/(\d+)(?:\/([a-z-]+))?$/.exec(path);
@@ -243,15 +254,15 @@ async function officeApi(req, res, path, url) {
     if (!o) return send(res, 404, { error_code: "order_not_found", message: "Err_order_not_found" });
     if (detail[2] === "complete") {
       const out = writeBatch(office.orders, "complete", Object.assign({ items: [{ id: o.id, expected_revision: body.expected_revision }] }, { reason_code: body.reason_code, reason_text: body.reason_text }), role);
-      if (out.results[0].status === "completed") announce([o.id]);
+      if (out.results[0].status === "completed") announce([o.id], "complete", true);
       return send(res, 200, out);
     }
     if (req.method === "DELETE") body.expected_revision = Number(url.searchParams.get("expected_revision"));
     const failed = writeOrder(o, req.method === "DELETE" ? "delete" : detail[2] || "edit", body, role);
     if (failed) return send(res, failed.status, failed.body);
     if (o.deleted) office.orders.splice(office.orders.indexOf(o), 1);
-    announce([o.id], o.deleted);
-    return o.deleted ? send(res, 204, "") : send(res, 200, detailFor(o));
+    announce([o.id], req.method === "DELETE" ? "delete" : detail[2] || "edit", false);
+    return o.deleted ? send(res, 204, "") : send(res, 200, reply(o));
   }
   if (detail && !detail[2] && req.method === "GET") {
     const fault = office.faults[detail[1]] || {};

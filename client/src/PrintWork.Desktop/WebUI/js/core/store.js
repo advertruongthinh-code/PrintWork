@@ -17,7 +17,7 @@ export const API = {
   orders: "/local/api/orders", // GET (scope All, 3 merged status streams) -> WebOrderListResponse {load_id, generation, complete, truncated, unsynced, rows}
   // GET -> {file_generation, order, post_process_ids, file_versions, events, nas_status}
   // PATCH {expected_revision, customer_name?, performer_username?, performer_display_name?, received_date?, expected_delivery_at? (null clears),
-  //        printer_id? (draft only), material_id?, width_mm?, height_mm?, quantity?, post_process_ids?, notes?, reason_code?, reason_text?} -> same as GET
+  //        printer_id? (draft only), material_id?, width_mm?, height_mm?, quantity?, post_process_ids?, notes?, reason_code?, reason_text?} -> same as GET, plus row: the WebOrderRow after the save (so do the actions below)
   order: (id) => "/local/api/orders/" + encodeURIComponent(id),
   orderAction: (id, action) => "/local/api/orders/" + encodeURIComponent(id) + "/" + action, // POST publish|complete|reopen|cancel|soft-delete|seen|change-printer {reason_code?, reason_text?, expected_revision, printer_id?}
   orderDelete: (id) => "/local/api/orders/" + encodeURIComponent(id), // DELETE ?expected_revision= (draft only)
@@ -36,7 +36,7 @@ export const API = {
   dropzoneRemove: "/local/api/dropzone/files/remove", // POST {rel_paths} -> {items}
   dropzonePick: "/local/api/dropzone/pick", // POST -> {items} after the native OpenFileDialog
   smbOpen: "/local/api/smb/open", // POST {order_id, file_version} -> 204
-  exportXlsx: "/local/api/exports/xlsx", // POST {load_id, scope, rows: [{id, revision}], selected_ids, columns} -> {saved, path?}
+  exportXlsx: "/local/api/exports/xlsx", // POST {load_id, scope, rows: [{id, revision}], selected_ids, columns} -> {saved}
   updateStatus: "/local/api/update/status", // GET -> {state, current_version, latest_version, min_supported_version, progress_percent, error_key, can_retry, can_exit}
   updateCheck: "/local/api/update/check", // POST -> same
   updateStart: "/local/api/update/start", // POST -> same
@@ -97,6 +97,7 @@ export async function call(method, path, body) {
   if (out.status === 401 || out.data.error_code === "stale_window") endSession();
   if (ended) return never;
   if (method !== "GET" && !out.ok) store.emit("write", { path, body, failed: true });
+  if (method !== "GET" && out.data.row) applyRow(out.data.row);
   if (out.status === 426) store.emit("upgrade-required");
   return out;
 }
@@ -276,16 +277,25 @@ export async function loadOrders(scope, custom) {
   store.loadId = res.data.load_id || null;
   store.complete = res.data.complete === true;
   store.truncated = res.data.truncated === true;
-  store.emit("rows", { full: true });
+  store.emit("rows");
   return res;
 }
 
-export function removeRow(id) {
-  const idx = store.rows.findIndex((r) => String(r.id) === String(id));
-  if (idx < 0) return;
-  store.rows.splice(idx, 1);
-  store.loadId = null; // the export snapshot no longer matches what is shown
-  store.emit("rows", { full: false, ids: [id] });
+// Both leave the export locked until Core announces the snapshot that has the change.
+export function removeRows(ids) {
+  const left = store.rows.filter((r) => ids.indexOf(r.id) < 0);
+  if (left.length === store.rows.length) return;
+  store.rows = left;
+  store.loadId = null;
+  store.emit("rows");
+}
+// The row a save returned: shown at once, unless Core already announced this revision or a newer one.
+function applyRow(row) {
+  const old = store.rows.find((r) => r.id === row.id);
+  if (!old || old.revision >= row.revision) return;
+  store.rows = store.rows.map((r) => (r === old ? row : r));
+  store.loadId = null;
+  store.emit("rows");
 }
 
 export async function loadDropzone() {

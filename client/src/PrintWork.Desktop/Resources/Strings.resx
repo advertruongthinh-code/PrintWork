@@ -1143,6 +1143,7 @@
   <data name="Office_LayoutTitle" xml:space="preserve"><value>Bố cục giao diện</value></data>
   <data name="Office_LogoutDirty" xml:space="preserve"><value>Có thay đổi chưa lưu. Bỏ thay đổi và đăng xuất?</value></data>
   <data name="Office_StreamLost" xml:space="preserve"><value>Mất liên lạc với PrintWork trên máy này, đang nối lại. Dữ liệu có thể đã cũ.</value></data>
+  <data name="Office_ExportEmpty" xml:space="preserve"><value>Bảng không có lệnh nào để xuất Excel.</value></data>
   <data name="Err_file_missing" xml:space="preserve"><value>Không tìm thấy tệp tại đường dẫn đã lưu.</value></data>
   <data name="Err_smb_unreachable" xml:space="preserve"><value>Chưa mở được thư mục mạng. Kiểm tra kết nối tới NAS rồi thử lại.</value></data>
   <data name="Err_export_write_failed" xml:space="preserve"><value>Chưa lưu được tệp Excel. Đóng tệp nếu đang mở hoặc chọn nơi lưu khác.</value></data>

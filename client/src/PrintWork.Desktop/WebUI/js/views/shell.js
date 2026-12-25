@@ -1,5 +1,5 @@
 // Office shell bootstrap: static text, theme, account, sidebar (open / slim / shut), tabs, docks, shortcuts, lifecycle stream.
-import { API, $, t, el, clear, call, ico, errorText, store, loadDropzone, loadCatalogs, connectEvents, removeRow, watchDay, endSession } from "../core/store.js";
+import { API, $, t, el, clear, call, ico, errorText, store, loadDropzone, loadCatalogs, connectEvents, removeRows, watchDay, endSession } from "../core/store.js";
 import { initOverlayScrollbars } from "../core/overlay-scrollbars.js";
 import { initTooltips, closePopover, popoverOpen, popTitle, popSep, showToast, requestConfirm } from "../core/confirm-modal.js";
 import { openMenu, menuItem } from "../core/popover-menu.js";
@@ -440,7 +440,7 @@ async function boot() {
     if (loaded && scope !== (loaded === "all_server" ? "orders" : "order-statistics")) return;
     if (generation !== store.snapshotGeneration) views.orders.reload();
   };
-  const idsOf = (d) => (Array.isArray(d.order_ids) ? d.order_ids : d.order_id !== undefined ? [d.order_id] : []);
+  const idsOf = (d) => (Array.isArray(d.order_ids) ? d.order_ids : d.order_id ? [d.order_id] : []); // a batch sends order_ids and a null order_id
   connectEvents({
     events: {
       orders_changed: (d) => {
@@ -448,7 +448,7 @@ async function boot() {
         if (ids.length) views.inspector.touched(ids);
         else if (!d.target_username) loadDropzone();
       },
-      order_deleted: (d) => { if (d.order_id !== undefined) { removeRow(d.order_id); views.inspector.touched([d.order_id], true); } },
+      order_deleted: (d) => { removeRows(idsOf(d)); views.inspector.touched(idsOf(d), true); },
       order_urgent_alert: (d) => { status.alert(d.order_id, d.alert_kind); views.inspector.touched([d.order_id]); },
       "local.refresh": (d) => { if (refresh[d.scope]) refresh[d.scope](d); },
       duplicates: (d) => views.orders.duplicatesReplayed(d),

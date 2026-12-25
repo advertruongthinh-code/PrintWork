@@ -153,7 +153,13 @@ export function initTooltips() {
 
 // ---------- Confirm modal ----------
 // cfg: {message, danger, reasonGroup, requireReason}. Resolves {reason_code, reason_text} or null when cancelled.
+// One dialog at a time: a second question waits for the answer to the first.
+let asked = Promise.resolve();
 export function requestConfirm(cfg) {
+  asked = asked.then(() => ask(cfg));
+  return asked;
+}
+function ask(cfg) {
   return new Promise((resolve) => {
     closePopover();
     const modal = $("pwConfirmModal");

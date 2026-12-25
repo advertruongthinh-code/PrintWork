@@ -29,8 +29,11 @@ export function createBatchBar(ctx) {
   const editable = (r) => r.status === "draft" || open(r); // the server refuses edits to done and cancelled orders
   const codeText = (code) => errorText({ status: 400, data: { error_code: code } });
 
-  async function run(action, label, list, o) {
-    if (busy || !list.length) return;
+  async function run(action, label, picked, o) {
+    if (busy || !picked.length) return;
+    // A menu opened before a reload still holds the old rows: send the revisions now on screen.
+    const now = new Map(store.rows.map((r) => [r.id, r]));
+    const list = picked.map((r) => now.get(r.id) || r);
     const needsReason = Boolean(o.group) && !ctx.isManager() && list.some(published);
     let reason = { reason_code: null, reason_text: null };
     if (o.ask || needsReason) {
@@ -119,6 +122,7 @@ export function createBatchBar(ctx) {
     const show = rows.length >= 2;
     bar.classList.toggle("hidden", !show);
     $("ordersLeftActions").classList.toggle("is-compact-for-batch", show);
+    const focused = bar.contains(document.activeElement) ? document.activeElement.id : "";
     clear(bar);
     if (!show) return;
     const count = el("span", "orders-batch-count num", t("Batch_SelectedCountFormat", rows.length));
@@ -168,6 +172,7 @@ export function createBatchBar(ctx) {
     x.appendChild(ico("x", 14, 2));
     x.addEventListener("click", () => { table.select([], null); ctx.wrap.focus({ preventScroll: true }); });
     bar.appendChild(x);
+    if (focused) $(focused).focus();
   }
 
   // Duplicate batches without a known result (spec item 13). pending: Core sends the same bytes again after the next reconnect.

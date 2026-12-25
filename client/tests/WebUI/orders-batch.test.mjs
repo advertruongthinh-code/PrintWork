@@ -154,3 +154,16 @@ test("a replayed batch names the orders that failed and why; a refused one gives
   await app.control({ event: "duplicates", data: { succeeded: [], failed: [], last_error: "batch_payload_mismatch" } });
   await app.until(result, "refused batch");
 });
+
+test("after a reload the batch bar sends the revisions now on screen", async () => {
+  await app.open({ rows: 60 });
+  await pick("draft");
+  const one = (await rows()).find((r) => r.status === "draft");
+  await app.control({ order: { id: one.id, customer_name: "Khach moi doi" }, event: "local.refresh", data: { scope: "orders", generation: 99 } });
+  await app.until(() => app.eval("document.getElementById('ordersTbody').textContent.includes('Khach moi doi')"), "reloaded");
+  await app.click("#ordBatchPublishBtn");
+  await confirmDialog();
+  const [sent] = await sentBatches(1);
+  assert.equal(sent.body.items.find((i) => i.id === one.id).expected_revision, one.revision + 1);
+  await app.until(async () => (await selected()) === 0, "all published");
+});

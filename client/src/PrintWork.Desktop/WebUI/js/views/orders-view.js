@@ -110,7 +110,8 @@ export function initOrders(app) {
   const editor = createRowEditor({
     table, label: colLabel, isManager,
     focusTable: () => wrap.focus({ preventScroll: true }),
-    onSaved: (id) => { reload(); app.views.inspector.touched([id]); }
+    onSaved: (id) => app.views.inspector.touched([id]), // the row itself came with the answer
+    onStale: (id) => { reload(); app.views.inspector.touched([id]); }
   });
   const batch = createBatchBar({ bar: $("ordersBatchActions"), table, wrap, reload, isManager, isOperator });
   const menus = {
@@ -674,11 +675,10 @@ export function initOrders(app) {
     badgeEl.textContent = String(n);
     badgeEl.classList.toggle("hidden", n <= 0);
     const btn = $("exportOrdersBtn");
-    btn.disabled = !store.loadId;
-    btn.dataset.tip = t(store.loadId ? "Office_ExportTip" : store.truncated ? "Office_ExportTruncated" : "Office_ExportUnsynced");
+    btn.disabled = !store.loadId || !table.view.length;
+    btn.dataset.tip = t(store.loadId ? (table.view.length ? "Office_ExportTip" : "Office_ExportEmpty") : store.truncated ? "Office_ExportTruncated" : "Office_ExportUnsynced");
   }
   $("exportOrdersBtn").addEventListener("click", async () => {
-    if (!store.loadId) return;
     const view = table.view;
     const sel = new Set(selected);
     const res = await call("POST", API.exportXlsx, {
@@ -732,6 +732,7 @@ export function initOrders(app) {
     loadError = "";
     partialNotice("orders", store, reload);
     applyFilter(true);
+    batch.render(selected);
     warmFilter();
     fitOnce();
   });

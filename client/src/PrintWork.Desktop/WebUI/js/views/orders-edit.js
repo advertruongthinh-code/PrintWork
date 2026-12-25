@@ -39,7 +39,7 @@ const FIELDS = {
   note: ["note", (v) => ({ notes: v }), (v) => v]
 };
 
-// ctx: {table, label(colKey), isManager(), focusTable(), onSaved(id)}
+// ctx: {table, label(colKey), isManager(), focusTable(), onSaved(id), onStale(id): the row on screen is behind the server}
 export function createRowEditor(ctx) {
   let cur = null; // {id, code, published, revision, base, form, col, tr}
   let turn = 0;
@@ -302,7 +302,7 @@ export function createRowEditor(ctx) {
     if (res.status === 409 && res.data.error_code === "revision_conflict") { conflict(s, changed, reason); return; }
     const why = errorText(res);
     showToast(why);
-    if (res.status === 403 || res.status === 404 || res.status === 409) ctx.onSaved(s.id);
+    if (res.status === 403 || res.status === 404 || res.status === 409) ctx.onStale(s.id);
     else reopen(s, why);
   }
 
@@ -311,7 +311,7 @@ export function createRowEditor(ctx) {
     const res = await call("GET", API.order(s.id));
     if (!res.ok || res.data.order.status !== "pending") {
       showToast(res.ok ? t("Err_order_immutable_in_status") : errorText(res));
-      ctx.onSaved(s.id);
+      ctx.onStale(s.id);
       return;
     }
     const theirs = valuesOf(res.data);
@@ -321,7 +321,7 @@ export function createRowEditor(ctx) {
     s.form = Object.assign({}, theirs, Object.fromEntries(changed.map((f) => [f, s.form[f]])));
     if (choice === "mine") { await send(s, changed, reason); return; }
     if (choice === "back") reopen(s);
-    ctx.onSaved(s.id);
+    ctx.onStale(s.id);
   }
   function askConflict(s, changed, theirs) {
     return new Promise((resolve) => {

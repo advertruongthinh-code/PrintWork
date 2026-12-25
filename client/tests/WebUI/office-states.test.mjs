@@ -170,3 +170,36 @@ test("a broken event stream shows until it is back, also when the host refused i
   await shows("stream");
   await gone("stream");
 });
+
+test("a batch delete event takes its orders out of the table and closes the open one", async () => {
+  await app.open({ rows: 60 });
+  await app.click('#ordersTbody tr[data-row-idx="0"] td[data-col-key="customer"]');
+  await app.until(() => app.eval("Boolean(document.getElementById('rpTabPanel'))"), "detail");
+  const ids = await app.eval("Array.from(document.querySelectorAll('#ordersTbody tr[data-row-idx]')).slice(0, 2).map((tr) => Number(tr.dataset.id))");
+  await push("order_deleted", { order_id: null, order_ids: ids, target_username: null });
+  await app.until(async () => (await count()) === 58, "rows gone");
+  assert.equal(await app.eval("Boolean(document.getElementById('rpTabPanel'))"), false);
+});
+
+test("an empty table cannot be exported", async () => {
+  await app.open({ rows: 60 });
+  assert.equal(await exportOff(), false);
+  await app.click("#ordersSearch");
+  await app.type("khong-co-lenh-nay");
+  await app.key("Enter");
+  assert.equal(await count(), 0);
+  assert.equal(await exportOff(), true);
+});
+
+test("a second question waits for the answer to the first", async () => {
+  await app.open({ rows: 60 });
+  await app.eval("(window.qaAnswers = [], import('/js/core/confirm-modal.js').then((m) => ['mot', 'hai'].forEach((x) => m.requestConfirm({ message: x }).then((a) => window.qaAnswers.push([x, Boolean(a)])))), true)");
+  const asks = (m) => app.until(async () => (await text("#pwConfirmMsg")) === m, "question " + m);
+  await asks("mot");
+  await app.click("#pwConfirmCard .btn-primary");
+  await asks("hai");
+  await app.until(() => app.eval("document.getElementById('pwConfirmModal').contains(document.activeElement)"), "focus in the dialog");
+  await app.key("Escape");
+  await app.until(() => app.eval("window.qaAnswers.length === 2"), "both answered");
+  assert.deepEqual(await app.eval("window.qaAnswers"), [["mot", true], ["hai", false]]);
+});
