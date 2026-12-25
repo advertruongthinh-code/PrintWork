@@ -426,8 +426,9 @@ body.pw-login { overflow: hidden; display: flex; flex-direction: column; }
 .route-row:hover { background: var(--fill-ghost-hover); }
 .route-row.selected { background: var(--fill-ghost-selected); }
 .route-left { display: flex; align-items: baseline; gap: 7px; min-width: 0; }
-.route-name { font-weight: 550; color: var(--ink-primary); white-space: nowrap; }
-.route-host { font-size: 11.5px; color: var(--ink-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* The 1 px keeps the antialiased edges of the outer letters, which overflow would cut, without moving the text */
+.route-name { font-weight: 550; color: var(--ink-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin: 0 -1px; padding: 0 1px; }
+.route-host { flex-shrink: 1000; font-size: 11.5px; color: var(--ink-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .route-right { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; font-weight: 500; white-space: nowrap; flex-shrink: 0; }
 .route-right svg { width: 14px; height: 14px; display: block; flex-shrink: 0; }
 .route-right.ok { color: var(--success); }

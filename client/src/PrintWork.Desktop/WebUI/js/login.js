@@ -71,6 +71,12 @@ const el = (tag, className, text) => {
   if (text !== undefined) n.textContent = text;
   return n;
 };
+// Text that CSS may shorten: the tooltip keeps the full value readable.
+const clipped = (tag, className, text) => {
+  const n = el(tag, className, text);
+  n.title = text;
+  return n;
+};
 
 const ui = {
   loginView: $("loginView"), settingsView: $("settingsView"), updateView: $("updateView"),
@@ -188,7 +194,7 @@ function renderRouteList() {
     btn.setAttribute("aria-selected", String(selected));
     btn.tabIndex = selected ? 0 : -1;
     const left = el("span", "route-left");
-    left.append(el("span", "route-name", r.label), el("span", "route-host mono", hostOf(r.origin)));
+    left.append(clipped("span", "route-name", r.label), clipped("span", "route-host mono", hostOf(r.origin)));
     const right = el("span", "route-right num " + kind + (kind === "probing" ? " is-spinning" : ""));
     right.title = routeTitle(r);
     right.appendChild(icon(KIND_ICON[kind], 1.9));
@@ -602,7 +608,7 @@ function renderSettingsList() {
     if (editingInPlace && state.editingIndex === idx) { ui.epList.appendChild(ui.epForm); return; }
     const card = el("div", "ep-card");
     const meta = el("div", "ep-meta");
-    meta.append(el("div", "ep-name", r.label), el("div", "ep-url mono", r.origin));
+    meta.append(clipped("div", "ep-name", r.label), clipped("div", "ep-url mono", r.origin));
     const actions = el("div", "ep-actions");
     const edit = miniButton("edit", "square-pen", t(r.locked ? "Settings_Locked" : "Settings_EditServer"), "", r.locked);
     const del = miniButton("delete", "trash-2", t(r.locked ? "Settings_Locked" : "Settings_DeleteServer"), "danger", r.locked || state.draft.length <= 1);

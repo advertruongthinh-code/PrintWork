@@ -188,6 +188,27 @@ test("a server list that changed after Settings opened makes the save stale inst
   await page.close();
 });
 
+for (const [width, height] of [[440, 454], [220, 227]]) {
+  test("a 63-character server name stops before the status icon at " + width + " px and stays readable", async () => {
+    const page = await openSettings({ width, height });
+    const name = "M".repeat(63);
+    await click(page, '.ep-card:nth-child(2) [data-action="edit"]');
+    await page.run(() => document.getElementById("epNameInput").select());
+    await page.type(name);
+    await click(page, "#epFormSave");
+    assert.equal(await page.run(() => document.querySelector(".ep-card:nth-child(2) .ep-name").title), name);
+    await savedRoutes(page);
+    const row = await page.run(() => {
+      const r = document.querySelector(".route-row:nth-child(2)"), n = r.querySelector(".route-name");
+      return { gap: r.querySelector(".route-right").getBoundingClientRect().left - n.getBoundingClientRect().right, title: n.title, text: r.textContent };
+    });
+    assert.ok(row.gap >= 0, "gap " + row.gap);
+    assert.equal(row.title, name);
+    assert.ok(row.text.includes(name));
+    await page.close();
+  });
+}
+
 test("the move buttons reorder servers from the keyboard, keep focus and are saved", async () => {
   const page = await openSettings();
   const names = () => page.run(() => Array.from(document.querySelectorAll(".ep-name"), (n) => n.textContent));
