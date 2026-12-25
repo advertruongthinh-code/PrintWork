@@ -20,7 +20,7 @@ export const API = {
   // PATCH {expected_revision, customer_name?, performer_username?, performer_display_name?, received_date?, expected_delivery_at? (null clears),
   //        printer_id? (draft only), material_id?, width_mm?, height_mm?, quantity?, post_process_ids?, notes?, reason_code?, reason_text?} -> same as GET, plus row: the WebOrderRow after the save (so do the actions below)
   order: (id) => "/local/api/orders/" + encodeURIComponent(id),
-  orderAction: (id, action) => "/local/api/orders/" + encodeURIComponent(id) + "/" + action, // POST publish|complete|reopen|cancel|soft-delete|seen|change-printer {reason_code?, reason_text?, expected_revision, printer_id?}
+  orderAction: (id, action) => "/local/api/orders/" + encodeURIComponent(id) + "/" + action, // POST publish|complete|reopen|cancel|soft-delete|change-printer {reason_code?, reason_text?, expected_revision, printer_id?}
   // POST {items: [{id, expected_revision}] (at most 50, duplicate: any number), reason_code?, reason_text?}
   //   publish | reopen | cancel | soft-delete | delete-drafts | change-printer {printer_id} | patch-fields {performer_username, performer_display_name}
   //     -> {succeeded: [{id}], failed: [{id, code, error_code}], unprocessed_ids?}

@@ -245,10 +245,11 @@ async function officeApi(req, res, path, url) {
     return send(res, 200, out);
   }
   const detail = /^\/local\/api\/orders\/(\d+)(?:\/([a-z-]+))?$/.exec(path);
-  if (detail && req.method !== "GET" && detail[2] !== "seen") {
+  if (detail && req.method !== "GET") {
     const o = office.orders.find((x) => x.id === Number(detail[1]));
     const body = await readBody(req);
     office.writes.push({ method: req.method, path, body });
+    if (detail[2] === "seen") return send(res, 403, { error_code: "forbidden_role", message: "Err_forbidden_role" }); // operators only, as the server
     const save = office.faults.save; // {status, error_code, times, delay_ms} for single-order writes
     if (save && save.delay_ms) await new Promise((r) => setTimeout(r, save.delay_ms));
     if (save && save.status && save.times-- > 0) return send(res, save.status, { error_code: save.error_code, message: "Err_" + save.error_code });
@@ -273,12 +274,6 @@ async function officeApi(req, res, path, url) {
     if (fault.delay_ms) await new Promise((r) => setTimeout(r, fault.delay_ms));
     if (fault.status) return send(res, fault.status, { error_code: fault.error_code, message: "Err_" + fault.error_code });
     return o ? send(res, 200, detailFor(o)) : send(res, 404, { error_code: "not_found", message: "Err_not_found" });
-  }
-  const seen = /^\/local\/api\/orders\/(\d+)\/seen$/.exec(path);
-  if (seen) {
-    const o = office.orders.find((x) => x.id === Number(seen[1]));
-    o.seen_at = Date.parse(office.today + "T09:00:00+07:00");
-    return send(res, 200, { order_id: o.id, file_version: o.file_version, seen_at: o.seen_at, revision: o.revision, ignored_stale: false });
   }
   return null;
 }

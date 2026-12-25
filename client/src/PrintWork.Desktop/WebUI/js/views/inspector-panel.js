@@ -153,7 +153,6 @@ export function initInspector(app) {
     failure = null;
     adopt(d);
     render();
-    markSeen();
   }
   // The order on screen may have changed on the server.
   async function refresh() {
@@ -180,15 +179,6 @@ export function initInspector(app) {
     closePopover();
     render();
     if (message) showToast(message);
-  }
-
-  // Seen mark only when the assignee opens the detail of the version shown (spec item 12); hover or prefetch never writes.
-  async function markSeen() {
-    const ord = detail.order;
-    if (!store.user || ord.status !== "pending" || !ord.published_at || ord.seen_at) return;
-    if (ord.performer_username !== store.user.username) return;
-    const res = await call("POST", API.orderAction(ord.id, "seen"), { expected_file_version: ord.file_version });
-    if (res.ok && detail && detail.order === ord) refresh();
   }
 
   function renderEmpty() {

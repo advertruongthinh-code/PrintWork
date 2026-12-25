@@ -156,3 +156,13 @@ test("one order is duplicated from its panel through the batch route, with the r
   await app.key("Escape");
   assert.equal((await rows()).length, 61);
 });
+
+test("the Office never marks an order as seen, not even one assigned to the reader", async () => {
+  await app.open({ rows: 60 });
+  const me = await app.eval("import('/js/core/store.js').then(({ store }) => store.user.username)");
+  const row = (await rows()).find((r) => r.status === "ready");
+  await app.control({ order: { id: row.id, performer_username: me, seen_at: null } });
+  await openOrder(row);
+  await new Promise((r) => setTimeout(r, 200)); // a request would leave right after the detail
+  assert.deepEqual(await writes(), []);
+});
