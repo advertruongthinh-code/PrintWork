@@ -289,3 +289,20 @@ test("a file dropped on the page is ignored: neither the Office nor the sign-in 
   await app.until(() => app.eval("document.readyState === 'complete'"), "sign-in page");
   await drop();
 });
+
+test("missing catalogs are told once with a retry, and no number stands in for a name", async () => {
+  await app.open({ rows: 60, catalogsDown: 1 });
+  await shows("catalogs");
+  await app.click('#ordersTbody tr[data-row-idx="0"] td[data-col-key="customer"]');
+  await app.until(() => app.eval("Boolean(document.getElementById('rpTabPanel'))"), "detail");
+  assert.doesNotMatch(await text("#rpTabPanel"), /#\d/);
+  assert.equal(await app.eval("document.querySelectorAll('[data-notice=catalogs]').length"), 1);
+  await click("catalogs", 1);
+  await app.until(() => app.eval("document.getElementById('pwToast').classList.contains('show')"), "still down");
+  assert.ok(await notice("catalogs"));
+  await app.control({ catalogs_down: false });
+  await click("catalogs", 1);
+  await gone("catalogs");
+  await app.until(() => app.eval("document.querySelector('#ordersTbody tr[data-row-idx=\"0\"] td[data-col-key=\"printer\"]').textContent !== '\\u2014'"), "names back in the table");
+  await app.until(() => app.eval("/Taimes|Mimaki|Roland|HP/.test(document.getElementById('rpTabPanel').textContent)"), "names back in the detail");
+});

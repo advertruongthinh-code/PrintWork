@@ -1,5 +1,5 @@
 // Server link, urgent alerts and updates on the Office page (spec items 9, 12). Each one stays until it is over or the user acts on it.
-import { API, $, t, call, errorText, store } from "../core/store.js";
+import { API, $, t, call, errorText, store, loadCatalogs } from "../core/store.js";
 import { setNotice } from "../core/notice-bar.js";
 import { showToast } from "../core/confirm-modal.js";
 import { createUpdateView, softUpdateFromHello } from "./update-view.js";
@@ -27,6 +27,19 @@ export function createStatusNotices(app) {
 
   // ---------- Stream from the host on this machine ----------
   const link = (up) => setNotice("stream", up ? null : { danger: true, text: t("Office_StreamLost") });
+
+  // ---------- Names from the catalogs ----------
+  store.on("catalogs", (known) => {
+    store.namesMissing = !known;
+    setNotice("catalogs", known ? null : { text: t("Office_CatalogsDown"), actions: [[t("Update_Retry"), retryCatalogs]] });
+  });
+  async function retryCatalogs() {
+    const res = await loadCatalogs();
+    if (!res.ok) { showToast(errorText(res)); return; }
+    app.views.orders.reload();
+    app.views.calendar.refresh();
+    app.views.inspector.touched(null);
+  }
 
   // ---------- Urgent alerts: one line, the newest first ----------
   let alerts = []; // {id, kind}

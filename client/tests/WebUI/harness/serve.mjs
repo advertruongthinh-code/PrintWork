@@ -95,7 +95,7 @@ function resetOffice(dataset, actorId, theme, url) {
     orders: dataset === "fixture" ? fixture.orders.map((o) => Object.assign({}, o)) : office2000.map((o) => Object.assign({}, o)),
     today: dataset === "fixture" ? fixture.todayIso : "2026-12-16",
     generation: 1,
-    faults: {},
+    faults: { catalogs: Boolean(url) && url.searchParams.has("catalogsDown") },
     duplicates: [],
     update: url && url.searchParams.has("update") ? { state: url.searchParams.get("update"), min_supported_version: "0.9.0", latest_version: "0.9.2", can_retry: true } : {},
     writes: [],
@@ -120,7 +120,9 @@ function listResponse(orders, all) {
   });
   const unsynced = Boolean(office.faults.unsynced);
   const complete = !truncated && !unsynced;
-  return { load_id: complete ? (all ? "orders-" : "order-statistics-") + office.generation : null, generation: office.generation, complete, truncated, unsynced, rows };
+  const names = office.faults.catalogs ? { catalogs_unavailable: true } : {};
+  if (office.faults.catalogs) rows.forEach((r) => Object.assign(r, { printer: null, material: null, finishes: [] }));
+  return { ...names, load_id: complete ? (all ? "orders-" : "order-statistics-") + office.generation : null, generation: office.generation, complete, truncated, unsynced, rows };
 }
 const push = (event, data) => streams.forEach((s) => s.write("event: " + event + "\ndata: " + JSON.stringify(data || {}) + "\n\n"));
 const ALERT_KIND = { reopen: "order_reopened", cancel: "order_cancelled", "change-printer": "printer_changed", "replace-file": "file_replaced" };
@@ -141,7 +143,7 @@ function announce(ids, action, batch) {
   loud.forEach((id) => push("order_urgent_alert", { order_id: id, alert_kind: ALERT_KIND[action], event_id: id * 100 + office.generation, target_username: null }));
   say("orders_changed", ids.filter((id) => !loud.includes(id)));
 }
-const reply = (o) => Object.assign(detailFor(o), { row: listResponse([o]).rows[0] });
+const reply = (o) => Object.assign(detailFor(o), office.faults.catalogs ? { catalogs_unavailable: true } : {}, { row: listResponse([o]).rows[0] });
 // Period rule of spec section 7: done by done_at day, other statuses by received_date (UTC+7).
 function inPeriod(o, from, through) {
   const day = o.status === "done" && o.done_at ? new Date(o.done_at + 7 * 3600000).toISOString().slice(0, 10) : o.received_date;
@@ -188,6 +190,7 @@ async function officeApi(req, res, path, url) {
     return send(res, 200, saved);
   }
   if (path === "/local/api/catalogs") {
+    if (office.faults.catalogs) return send(res, 503, { error_code: "server_unavailable", message: "Err_server_unavailable" });
     const names = office.dataset === "fixture" ? null : { printers: OFFICE_PRINTERS, materials: OFFICE_MATERIALS, post_processes: OFFICE_POST };
     if (!names) return send(res, 200, fixture.catalogs);
     const mk = (list, p) => list.map((name, i) => ({ id: i + 1, name, active: true, read_token: p + (i + 1), delete_action: "archive" }));
@@ -273,7 +276,7 @@ async function officeApi(req, res, path, url) {
     const o = found && JSON.parse(JSON.stringify(found));
     if (fault.delay_ms) await new Promise((r) => setTimeout(r, fault.delay_ms));
     if (fault.status) return send(res, fault.status, { error_code: fault.error_code, message: "Err_" + fault.error_code });
-    return o ? send(res, 200, detailFor(o)) : send(res, 404, { error_code: "not_found", message: "Err_not_found" });
+    return o ? send(res, 200, reply(o)) : send(res, 404, { error_code: "not_found", message: "Err_not_found" });
   }
   return null;
 }
@@ -349,6 +352,7 @@ const server = http.createServer(async (req, res) => {
       const o = office.orders.find((x) => x.id === c.order.id);
       Object.assign(o, c.order, { revision: (o.revision || 1) + 1 });
     }
+    if (c.catalogs_down !== undefined) office.faults.catalogs = c.catalogs_down;
     if (c.fill_drafts) office.orders.filter((o) => !o.published_at).forEach((o) => { // ready to publish; the generated drafts have no operator
       Object.assign(o, { performer_username: "an.nv", performer_display_name: "An", received_date: o.received_date || office.today });
     });

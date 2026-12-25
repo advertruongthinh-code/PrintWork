@@ -503,7 +503,7 @@ export function initInspector(app) {
     chips.setAttribute("role", "group");
     chips.setAttribute("aria-label", t("Col_PostProcesses"));
     const known = catalog("post_processes").filter((p) => draft.finishes.indexOf(p.id) >= 0 || (!ro && p.active !== false)).map((p) => p.id);
-    known.concat(draft.finishes.filter((id) => known.indexOf(id) < 0)).forEach((id) => {
+    known.forEach((id) => { // an id without a name cannot be shown; it stays in the draft
       const on = draft.finishes.indexOf(id) >= 0;
       if (ro) { chips.appendChild(el("span", "pp-chip active ro", nameOf("post_processes", id))); return; }
       const c = el("button", "pp-chip" + (on ? " active" : ""), nameOf("post_processes", id));

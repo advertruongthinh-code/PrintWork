@@ -5,7 +5,7 @@ import { API, t, call, store, isoFromMs, fmtDate, fmtDateTime, dimFromMm } from 
 const text = (v) => (v === null || v === undefined ? "" : String(v));
 export const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 export const catalog = (kind) => (store.catalogs && store.catalogs[kind]) || [];
-export const nameOf = (kind, id) => { const it = catalog(kind).find((x) => x.id === id); return it ? it.name : id ? "#" + id : ""; };
+export const nameOf = (kind, id) => { const it = catalog(kind).find((x) => x.id === id); return it ? it.name : ""; }; // "" also while the catalogs cannot be read
 export function fits(printerId, materialId) {
   const m = catalog("printer_materials").find((x) => x.printer_id === printerId);
   return !m || !m.material_ids || m.material_ids.indexOf(materialId) >= 0;
@@ -44,7 +44,7 @@ export const FIELDS = {
   width: ["Detail_Width", (v) => dimFromMm(v.width)],
   height: ["Detail_Height", (v) => dimFromMm(v.height)],
   qty: ["Detail_Quantity", (v) => v.qty],
-  finishes: ["Col_PostProcesses", (v) => v.finishes.map((id) => nameOf("post_processes", id)).join(", ")],
+  finishes: ["Col_PostProcesses", (v) => v.finishes.map((id) => nameOf("post_processes", id)).filter(Boolean).join(", ")],
   performer: ["Col_Performer", (v) => v.performerName || v.performer],
   note: ["Detail_Notes", (v) => v.note]
 };
@@ -76,7 +76,7 @@ export function publishProblems(base, form) {
   return p;
 }
 // The same for a table row, which has no numbers to check: the labels of what is missing.
-export const missingToPublish = (row) => [[row.customer, "customer"], [row.performer_username, "performer"], [row.received_sort, "received"], [row.printer, "printer"], [row.material, "material"], [row.dims, "size"], [row.qty, "qty"], [row.path_source_type, "path"]]
+export const missingToPublish = (row) => [[row.customer, "customer"], [row.performer_username, "performer"], [row.received_sort, "received"], [row.printer || store.namesMissing, "printer"], [row.material || store.namesMissing, "material"], [row.dims, "size"], [row.qty, "qty"], [row.path_source_type, "path"]]
   .filter((x) => !x[0]).map((x) => t(x[1] === "size" ? "Col_Dimensions" : x[1] === "path" ? "Office_FilePath" : FIELDS[x[1]][0]));
 
 const PATCH = {

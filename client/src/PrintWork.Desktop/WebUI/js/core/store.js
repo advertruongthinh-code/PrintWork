@@ -13,7 +13,7 @@ export const API = {
   // PUT {table_id?, patch} -> the same after the save. patch is {columns} with table_id "orders", or any of the other fields without it.
   // DELETE -> defaults for every table, units kept.
   uiLayout: "/local/api/ui-layout",
-  orderStatistics: "/local/api/order-statistics", // GET ?from=YYYY-MM-DD&through=YYYY-MM-DD -> WebOrderListResponse {load_id, generation, complete, truncated, unsynced, rows}
+  orderStatistics: "/local/api/order-statistics", // GET ?from=YYYY-MM-DD&through=YYYY-MM-DD -> WebOrderListResponse {load_id, generation, complete, truncated, unsynced, catalogs_unavailable?, rows}
   orders: "/local/api/orders", // GET (scope All, 3 merged status streams) -> WebOrderListResponse {load_id, generation, complete, truncated, unsynced, rows}
   // GET -> {file_generation, order, post_process_ids, file_versions, events, nas_status}
   // DELETE ?expected_revision= -> 204 (draft only)
@@ -98,6 +98,7 @@ export async function call(method, path, body) {
   if (ended) return never;
   if (method !== "GET") store.emit("write", { path, body, done: out.ok, failed: !out.ok, data: out.data });
   if (method !== "GET" && out.data.row) applyRow(out.data.row);
+  if (out.data.catalogs_unavailable) store.emit("catalogs", false);
   if (out.status === 426) store.emit("upgrade-required");
   return out;
 }
@@ -212,6 +213,7 @@ export const store = {
   truncated: false,
   generation: 0,
   catalogs: null,
+  namesMissing: false, // Core could not read the catalogs: rows and details may lack printer, material and finish names
   dropzone: [],
   on(evt, fn) {
     if (!listeners.has(evt)) listeners.set(evt, []);
@@ -278,6 +280,7 @@ export async function loadOrders(scope, custom) {
   store.loadId = res.data.load_id || null;
   store.complete = res.data.complete === true;
   store.truncated = res.data.truncated === true;
+  if (!res.data.catalogs_unavailable) store.emit("catalogs", true);
   store.emit("rows");
   return res;
 }
@@ -310,7 +313,10 @@ export async function loadDropzone() {
 
 export async function loadCatalogs() {
   const res = await call("GET", API.catalogs);
-  if (res.ok) store.catalogs = res.data;
+  if (res.ok) {
+    store.catalogs = res.data;
+    store.emit("catalogs", true);
+  }
   return res;
 }
 
