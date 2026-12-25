@@ -784,6 +784,27 @@ namespace PrintWork.Deployer.Remote.Tests
             Assert.True(w.Nas.Running);
         }
 
+        [Fact]
+        public async Task A_role_mapping_file_the_server_has_not_loaded_is_reported_and_blocks_the_confirmation()
+        {
+            World w = NewWorld();
+            w.Nas.OnStart = version =>
+            {
+                if (version == "1.1.0")
+                {
+                    // Written past the server, which goes on with the old rights.
+                    w.Nas.Put(StatefulNas.Mapping, StatefulNas.DefaultMapping.Replace("\"operator\"", "\"coordinator\""), "0640");
+                }
+            };
+            DeployResult r = await w.DeployAsync();
+            Assert.Contains("the server has loaded other rights than role-mapping.json on the NAS holds", r.Warnings);
+            RunInspection seen = await w.InspectAsync();
+            Assert.Equal((RunResolution.KeepNewVersion, true), (seen.Way, seen.RightsNotLoaded));
+            Assert.Equal(DeployerErrorCode.RightsNotLoaded, (await Assert.ThrowsAsync<DeployerException>(() => w.ResolveAsync(seen))).Code);
+            Assert.True(w.Nas.Running);
+            Assert.NotNull(w.Unfinished());
+        }
+
         // ---- bootstrap -----------------------------------------------------------------------------------
 
         [Fact]
@@ -953,11 +974,15 @@ namespace PrintWork.Deployer.Remote.Tests
         }
 
         [Fact]
-        public async Task A_deploy_state_of_an_older_deployer_is_taken_over_once_and_a_replaced_one_stops_the_run()
+        public async Task A_deploy_state_of_an_older_deployer_is_moved_aside_unread_and_a_replaced_one_stops_the_run()
         {
             World w = NewWorld();
             w.Nas.Nodes[StatefulNas.State] = new StatefulNas.Node { IsFolder = true, Uid = 1026, Mode = "0700" };
+            var planted = new DeploymentJournalRecord("0123456789abcdef0123456789abcdef", "Upgrade", StatefulNas.DeploymentId, "1.0.0", "1.1.0", new string('a', 64),
+                "NeedsManualRecovery", "P5", true, 7, 8, true, "planted.sqlite", "20261224T000000Z", null, null, 3, "2026-12-24T00:00:00Z");
+            w.Nas.Put(StatefulNas.State + "/journal-" + planted.RunId + ".json", planted.ToJson());
             Assert.True((await w.DeployAsync()).Succeeded);
+            Assert.Equal(StatefulNas.State + ".before-", w.Nas.Nodes.Keys.Single(k => k.EndsWith(planted.RunId + ".json", StringComparison.Ordinal)).Substring(0, StatefulNas.State.Length + 8));
             Assert.Equal((0, "0700"), (w.Nas.Nodes[StatefulNas.State].Uid, w.Nas.Nodes[StatefulNas.State].Mode));
 
             // The PrintWork account owns the parent folder, so it could move the real folder away and offer its own.
@@ -966,8 +991,8 @@ namespace PrintWork.Deployer.Remote.Tests
 
             World linked = NewWorld();
             linked.Nas.Nodes[StatefulNas.State] = new StatefulNas.Node { IsFolder = true, IsLink = true, Uid = 0, Mode = "0700" };
-            Assert.False((await linked.DeployAsync()).Succeeded);
-            Assert.True(linked.Nas.Running);
+            Assert.True((await linked.DeployAsync()).Succeeded);
+            Assert.False(linked.Nas.Nodes[StatefulNas.State].IsLink);
         }
 
         [Theory]

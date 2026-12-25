@@ -559,15 +559,26 @@ namespace PrintWork.Deployer.Core.Services
         // Owner decision 2026-12-25: a rights mismatch never stops the server, so the warning has to say what differs and that it is still open.
         private async Task WarnAboutRightsAsync(Run s, CancellationToken rt)
         {
-            IReadOnlyList<RoleMappingDifference> changed = await _ops.CompareRightsAsync(s.Snapshot, rt).ConfigureAwait(false);
-            foreach (RoleMappingDifference d in changed)
+            RightsComparison? rights = await _ops.CompareRightsAsync(s.Snapshot, rt).ConfigureAwait(false);
+            if (rights is null)
+            {
+                return;
+            }
+
+            foreach (RoleMappingDifference d in rights.Differences)
             {
                 s.Warnings.Add("rights differ for " + Clean(d.Name) + ": " + RoleText(d.Before) + " before, " + RoleText(d.Now) + " now");
             }
 
-            if (changed.Count > 0)
+            if (rights.Differences.Count > 0)
             {
                 s.Warnings.Add("the server is still running with the current rights; handle the difference after the shift, then close this run");
+            }
+
+            // The list describes the file. What counts is what the server loaded, and somebody may have changed the file since.
+            if (!(await _probe.GetHealthAsync(NetworkZone.OfficeLan, rt).ConfigureAwait(false)).HasLoaded(rights.CurrentHash))
+            {
+                s.Warnings.Add("the server has loaded other rights than role-mapping.json on the NAS holds");
             }
         }
 

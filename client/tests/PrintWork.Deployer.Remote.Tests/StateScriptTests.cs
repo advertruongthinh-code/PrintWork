@@ -15,8 +15,9 @@ using Xunit;
 namespace PrintWork.Deployer.Remote.Tests
 {
     /// <summary>
-    /// Runs the NAS scripts in a real sh (the one that comes with Git for Windows), quoted exactly as they go over SSH. Only sync is
-    /// replaced: Windows cannot sync a file that is open for reading, and a test has to be able to make it fail.
+    /// Runs the NAS scripts in a real sh (the one that comes with Git for Windows), quoted exactly as they go over SSH. Two tools are
+    /// replaced: sync, which Windows refuses for a file that is open for reading and which a test has to make fail, and stat, because
+    /// nothing belongs to root here: a folder is root's 0700 unless it holds a file named .foreign.
     /// </summary>
     public sealed class StateScriptTests : IDisposable
     {
@@ -34,6 +35,8 @@ namespace PrintWork.Deployer.Remote.Tests
             Directory.CreateDirectory(tools);
             File.WriteAllText(Path.Combine(tools, "sync"),
                 "#!/bin/sh\necho \"$1\" >> '" + Posix(Path.Combine(_root, "synced")) + "'\n[ ! -e '" + Posix(Path.Combine(_root, "sync-fails")) + "' ]\n");
+            File.WriteAllText(Path.Combine(tools, "stat"),
+                "#!/bin/sh\nu=0; [ ! -e \"$3/.foreign\" ] || u=1026\n[ \"$2\" = %u ] && echo $u || echo \"$u 700\"\n");
             _ssh = new LocalShell(tools);
             _layout = new NasLayout(Posix(_home), Posix(Path.Combine(_root, "volume")));
             _shell = new NasShell(_ssh, _layout, new RemoteCapabilities());
@@ -73,8 +76,8 @@ namespace PrintWork.Deployer.Remote.Tests
 
             // Each write syncs the new file under its temporary name first and the folder after the rename.
             Assert.Equal(4, Synced.Length);
-            Assert.StartsWith(_layout.DeployStateDir + "/.pw-state.", Synced[0], StringComparison.Ordinal);
-            Assert.Equal(_layout.DeployStateDir, Synced[1]);
+            Assert.StartsWith(".pw-state.", Synced[0], StringComparison.Ordinal);
+            Assert.Equal(".", Synced[1]);
         }
 
         [Fact]
@@ -110,10 +113,55 @@ namespace PrintWork.Deployer.Remote.Tests
             string elsewhere = Path.Combine(_root, "elsewhere");
             Directory.CreateDirectory(elsewhere);
             await _ssh.LinkAsync(Posix(elsewhere), _layout.DeployStateDir);
-            await Assert.ThrowsAsync<DeployerException>(() => _shell.MakeStateDirectoryAsync(CancellationToken.None));
             await Assert.ThrowsAsync<DeployerException>(() => new DeploymentJournal(_shell, _layout).WriteIntentAsync(Record("P3"), CancellationToken.None));
             Assert.False(await _shell.IsStateDirectoryTrustedAsync(CancellationToken.None));
+            await _shell.MakeStateDirectoryAsync(CancellationToken.None);
+            Assert.True(await _shell.IsStateDirectoryTrustedAsync(CancellationToken.None));
             Assert.Empty(Directory.GetFileSystemEntries(elsewhere));
+        }
+
+        [Fact]
+        public async Task A_deploy_state_of_another_account_is_moved_aside_and_nothing_in_it_is_taken_over()
+        {
+            Directory.CreateDirectory(State);
+            File.WriteAllText(Path.Combine(State, ".foreign"), string.Empty);
+            File.WriteAllText(Path.Combine(State, "journal-planted.json"), "planted");
+            await Assert.ThrowsAsync<DeployerException>(() => new DeploymentJournal(_shell, _layout).WriteIntentAsync(Record("P3"), CancellationToken.None));
+            Assert.Equal(2, Directory.GetFiles(State).Length);
+
+            await _shell.MakeStateDirectoryAsync(CancellationToken.None);
+            Assert.Empty(Directory.GetFileSystemEntries(State));
+            string aside = Assert.Single(Directory.GetDirectories(_home, "deploy-state.before-*"));
+            Assert.Matches(@"deploy-state\.before-[0-9]{8}T[0-9]{6}Z\z", aside);
+            Assert.Equal("planted", File.ReadAllText(Path.Combine(aside, "journal-planted.json")));
+
+            // Root's own folder stays where it is.
+            await _shell.WriteStateFileAsync(_layout.DeployLogFile, "line\n", CancellationToken.None);
+            await _shell.MakeStateDirectoryAsync(CancellationToken.None);
+            Assert.Equal("line\n", File.ReadAllText(Path.Combine(State, "deploy.log")));
+            Assert.Single(Directory.GetDirectories(_home, "deploy-state.before-*"));
+        }
+
+        [Fact]
+        public async Task A_folder_that_is_slipped_in_after_the_move_is_not_taken_for_roots()
+        {
+            Directory.CreateDirectory(State);
+            File.WriteAllText(Path.Combine(State, ".foreign"), string.Empty);
+            File.WriteAllText(Path.Combine(_root, "tools", "mv"), "#!/bin/sh\n/usr/bin/mv \"$@\"\nmkdir '" + _layout.DeployStateDir + "'\n: > '" + _layout.DeployStateDir + "/.foreign'\n");
+            await Assert.ThrowsAsync<DeployerException>(() => _shell.MakeStateDirectoryAsync(CancellationToken.None));
+        }
+
+        [Fact]
+        public async Task A_source_that_becomes_a_link_after_it_was_checked_is_not_followed()
+        {
+            string victim = Path.Combine(_root, "victim");
+            File.WriteAllText(victim, "secret");
+            string source = Posix(_home) + "/source";
+            File.WriteAllText(Path.Combine(_home, "source"), "own");
+            File.WriteAllText(Path.Combine(_root, "tools", "mktemp"), "#!/bin/sh\nrm -f '" + source + "'\nln -s '" + Posix(victim) + "' '" + source + "'\nexec /usr/bin/mktemp \"$@\"\n");
+            await Assert.ThrowsAsync<DeployerException>(() => _shell.CopyAsync(source, Posix(_home) + "/copy", "0640", 1026, 100, CancellationToken.None));
+            Assert.False(File.Exists(Path.Combine(_home, "copy")));
+            Assert.Equal("secret", File.ReadAllText(victim));
         }
 
         [Fact]

@@ -199,8 +199,7 @@ namespace PrintWork.Deployer
 
         private async Task WriteDataLogAsync(ISshSession ssh, NasLayout layout, string code)
         {
-            var log = new AdminLog(System.IO.Path.Combine(_folder, "logs"), () => DateTime.UtcNow);
-            bool local = log.Write("INFO", code);
+            bool local = MakeLog().Write("INFO", code);
             using var audit = new CancellationTokenSource(TimeSpan.FromSeconds(10));
             const string append = """
                 set -eu

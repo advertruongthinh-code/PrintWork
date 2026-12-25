@@ -211,9 +211,13 @@ namespace PrintWork.Deployer.Remote.Tests
             Nodes.TryGetValue(a[0], out Node? first);
             if (script == NasShell.MakeStateScript)
             {
-                if (first is not null && (first.IsLink || !first.IsFolder))
+                if (first is not null && (first.IsLink || !first.IsFolder || first.Uid != int.Parse(a[1], CultureInfo.InvariantCulture)))
                 {
-                    return FakeSshSession.Exit(4);
+                    foreach (string path in Nodes.Keys.Where(k => k == a[0] || k.StartsWith(a[0] + "/", StringComparison.Ordinal)).ToArray())
+                    {
+                        Nodes[a[0] + ".before-" + Clock.ToString("yyyyMMdd'T'HHmmss'Z'", CultureInfo.InvariantCulture) + path.Substring(a[0].Length)] = Nodes[path];
+                        Nodes.Remove(path);
+                    }
                 }
 
                 Nodes[a[0]] = new Node { IsFolder = true, Mode = "0700", Uid = int.Parse(a[1], CultureInfo.InvariantCulture) };
@@ -229,7 +233,7 @@ namespace PrintWork.Deployer.Remote.Tests
             if (script == NasShell.WriteStateScript)
             {
                 byte[] bytes = new UTF8Encoding(false).GetBytes(c.Stdin!);
-                if (first?.IsLink == true || !Nodes.TryGetValue(Parent(a[0]), out Node? dir) || !dir.IsFolder || dir.IsLink)
+                if (first?.IsLink == true || !Nodes.TryGetValue(Parent(a[0]), out Node? dir) || !dir.IsFolder || dir.IsLink || dir.Uid != 0 || dir.Mode != "0700")
                 {
                     return FakeSshSession.Exit(4);
                 }

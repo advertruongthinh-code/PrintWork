@@ -45,6 +45,9 @@ namespace PrintWork.Deployer.Remote.Nas
         /// <summary>Who has another role than before the run; null when that could not be compared.</summary>
         public IReadOnlyList<RoleMappingDifference>? Rights { get; }
 
+        /// <summary>The running server has loaded other rights than the file holds, so the list above is not what is in use.</summary>
+        public bool RightsNotLoaded { get; internal set; }
+
         /// <summary>A login on the new version worked, in P7 or just now.</summary>
         public bool LoginProven { get; internal set; }
 
@@ -148,6 +151,11 @@ namespace PrintWork.Deployer.Remote.Nas
                 case RunResolution.KeepNewVersion:
                     // Without the canary: the login was judged when the owner looked, and every try counts against the account.
                     await CheckNewVersionAsync(run, seen, null, ct).ConfigureAwait(false);
+                    if (seen.RightsNotLoaded)
+                    {
+                        throw new DeployerException(DeployerErrorCode.RightsNotLoaded, "the server has loaded other rights than role-mapping.json holds");
+                    }
+
                     how = "new-version-kept;login=" + (seen.LoginProven ? "ok" : seen.LoginCode ?? "not-repeated");
                     break;
                 case RunResolution.ReturnToPrevious:
@@ -199,7 +207,7 @@ namespace PrintWork.Deployer.Remote.Nas
 
             try
             {
-                return await _snapshots.CompareRightsAsync(run.SnapshotFolder, ct).ConfigureAwait(false);
+                return (await _snapshots.CompareRightsAsync(run.SnapshotFolder, ct).ConfigureAwait(false)).Differences;
             }
             catch (DeployerException ex) when (ex.Code != DeployerErrorCode.ConnectionFailed)
             {
@@ -388,6 +396,8 @@ namespace PrintWork.Deployer.Remote.Nas
 
             await CheckUnchangedAsync(DeployOperations.ServerImage(run.TargetVersion), run.DeploymentId, run.TargetSchemaVersion, null,
                 mustBeStopped: false, DeployPhase.None, ct).ConfigureAwait(false);
+            string? mapping = await _shell.ReadTextAsync(_layout.RoleMappingFile, MaxRoleMappingBytes, ct).ConfigureAwait(false);
+            seen.RightsNotLoaded = mapping is null || !health.HasLoaded(RoleMappingFile.Parse(mapping).CanonicalHash());
             if (run.CompletedPhase == "P7")
             {
                 seen.LoginProven = true;

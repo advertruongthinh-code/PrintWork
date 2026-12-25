@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using PrintWork.Deployer.Core.Contracts;
@@ -67,8 +66,9 @@ namespace PrintWork.Deployer.Core.Services.Abstractions
         // Does nothing when this run stopped nothing; throws when the start of the new version was already requested.
         Task ResumePreviousAsync(DeployRequest request, CancellationToken ct);
 
-        // P7 failure (read-only): who has another role now than at P3. The server keeps running with the current rights (owner, 2026-12-25).
-        Task<IReadOnlyList<RoleMappingDifference>> CompareRightsAsync(DeploySnapshot? snapshot, CancellationToken ct);
+        // P7 failure (read-only): who has another role now than at P3; null without a snapshot. The server keeps running with the current rights
+        // (owner, 2026-12-25).
+        Task<RightsComparison?> CompareRightsAsync(DeploySnapshot? snapshot, CancellationToken ct);
 
         // Recovery P8 to P9: restore release-manifest.json from the snapshot, or delete it when there was none (snapshot null or HadReleaseManifest false).
         Task RestoreReleaseManifestAsync(DeploySnapshot? snapshot, CancellationToken ct);

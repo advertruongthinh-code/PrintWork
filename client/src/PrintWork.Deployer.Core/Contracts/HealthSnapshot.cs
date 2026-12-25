@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 
 namespace PrintWork.Deployer.Core.Contracts
 {
@@ -37,6 +38,25 @@ namespace PrintWork.Deployer.Core.Contracts
 
         /// <summary>First 8 lowercase hex characters of the server's loaded role-mapping canonical hash (office_lan only).</summary>
         public string? RoleMappingHashPrefix { get; }
+
+        /// <summary>True when the server says that it has loaded the role mapping with this canonical hash.</summary>
+        public bool HasLoaded(string canonicalHash) =>
+            !string.IsNullOrEmpty(RoleMappingHashPrefix) && canonicalHash.StartsWith(RoleMappingHashPrefix, StringComparison.Ordinal);
+    }
+
+    /// <summary>The role-mapping.json on the NAS against the one captured at P3.</summary>
+    public sealed class RightsComparison
+    {
+        public RightsComparison(IReadOnlyList<RoleMappingDifference> differences, string currentHash)
+        {
+            Differences = differences;
+            CurrentHash = currentHash;
+        }
+
+        public IReadOnlyList<RoleMappingDifference> Differences { get; }
+
+        /// <summary>Canonical hash of the file, to hold against what the running server has loaded.</summary>
+        public string CurrentHash { get; }
     }
 
     /// <summary>Expected P3/P5 role-mapping evidence verified against GET /api/admin/role-mapping in P7.</summary>

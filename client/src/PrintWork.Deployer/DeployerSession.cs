@@ -39,6 +39,7 @@ namespace PrintWork.Deployer
         private readonly Func<RestorePlan, string, CancellationToken, bool> _confirmRestore;
         private ISshSession? _ssh;
         private string? _nasUser;
+        private string _nasPassword = string.Empty;
         private string? _installedVersion;
         private string _packageFolder = string.Empty;
         private string _packageFeedback = string.Empty;
@@ -200,6 +201,7 @@ namespace PrintWork.Deployer
                 (_ssh as IDisposable)?.Dispose();
                 _ssh = ssh;
                 _nasUser = input.Username;
+                _nasPassword = input.Password;
                 UpdateGroups(groups);
                 return hostname;
             }
@@ -225,6 +227,7 @@ namespace PrintWork.Deployer
         {
             (_ssh as IDisposable)?.Dispose();
             _ssh = null;
+            _nasPassword = string.Empty;
             _mode = null;
             _installedVersion = null;
             _connectedHome = null;

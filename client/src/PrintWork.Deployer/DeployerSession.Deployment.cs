@@ -132,7 +132,7 @@ namespace PrintWork.Deployer
                 captureResult: (result, token) => RecordRollbackTargetAsync(operations, request, result, ssh, layout, token));
 
             _store.RecordManifest(verified.Manifest.Sequence, verified.PayloadSha256);
-            var log = new AdminLog(Path.Combine(_folder, "logs"), () => DateTime.UtcNow);
+            AdminLog log = MakeLog();
             using var progressLog = new ProgressLog(progress, log);
             if (HasPermissionWarnings && PermissionsAcknowledged)
             {
@@ -142,9 +142,18 @@ namespace PrintWork.Deployer
             {
                 progressLog.Report("RoleMappingKept");
             }
-            DeployResult result = await planner.RunAsync(request, (attempt, token) =>
-                attempt == 1 ? Task.FromResult<CanaryAccount?>(canary) : AskCanaryAgainAsync(canary.Username, attempt, token),
-                ct, progressLog);
+            DeployResult result = await planner.RunAsync(request, async (attempt, token) =>
+            {
+                CanaryAccount? account = attempt == 1 ? canary : await AskCanaryAgainAsync(canary.Username, attempt, token);
+                log.AddSecret(account?.Password ?? string.Empty);
+                return account;
+            }, ct, progressLog);
+            if (!result.Succeeded && result.LastPhase >= DeployPhase.P2)
+            {
+                // Before anything else can fail: the run may still be open. What the NAS says below is more exact and replaces this.
+                SavePendingRun(Connect.NasName, LocExtension.Format("PendingRun", version, Connect.NasName));
+            }
+
             foreach (string warning in result.Warnings)
             {
                 log.Write("WARN", warning);
@@ -184,6 +193,18 @@ namespace PrintWork.Deployer
             }
 
             return result;
+        }
+
+        /// <summary>The log of this PC, which masks every password this session knows.</summary>
+        internal AdminLog MakeLog()
+        {
+            var log = new AdminLog(Path.Combine(_folder, "logs"), () => DateTime.UtcNow);
+            foreach (string secret in new[] { _nasPassword, SmbPassword, WorkshopPassword, Roles.CanaryPassword })
+            {
+                log.AddSecret(secret);
+            }
+
+            return log;
         }
 
         private async Task<ModeDecision> ReadModeAsync(ISshSession ssh, NasLayout layout, CancellationToken ct)

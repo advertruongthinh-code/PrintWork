@@ -50,23 +50,27 @@ namespace PrintWork.Deployer.Remote.Nas
             Require(r, "the folder could not be created");
         }
 
-        // cd pins the folder first, so an account that owns the parent cannot swap in a link between the check and the chown.
+        // cd pins the folder before its owner is checked, so an account that owns the parent cannot swap in its own. The five digits of
+        // 00700 also clear a setgid bit inherited from the parent.
         internal const string MakeStateScript =
             "set -eu\n" +
             "umask 077\n" +
-            "[ -e \"$1\" ] || [ -L \"$1\" ] || mkdir \"$1\"\n" +
+            "if [ -L \"$1\" ] || { [ -e \"$1\" ] && { [ ! -d \"$1\" ] || [ \"$(stat -c %u \"$1\")\" != \"$2\" ]; }; }; then\n" +
+            "    mv -T \"$1\" \"$1.before-$(date -u +%Y%m%dT%H%M%SZ)\"\n" +
+            "fi\n" +
+            "[ -d \"$1\" ] || mkdir \"$1\"\n" +
             "cd \"$1\"\n" +
-            "[ \"$(pwd -P)\" = \"$1\" ] || exit 4\n" +
+            "[ \"$(pwd -P)\" = \"$1\" ] && [ \"$(stat -c %u .)\" = \"$2\" ] || exit 4\n" +
             "chown \"$2:$3\" .\n" +
-            "chmod 0700 .\n";
+            "chmod 00700 .\n";
 
         internal const string StateTrustScript =
             "[ -e \"$1\" ] || [ -L \"$1\" ] || exit 3\n" +
             "[ -d \"$1\" ] && [ ! -L \"$1\" ] && [ \"$(stat -c '%u %a' \"$1\")\" = '0 700' ] || exit 5\n";
 
         /// <summary>
-        /// Creates or takes over deploy-state as root:root 0700. The server container runs as the PrintWork account and can write the volume,
-        /// so a journal or snapshot that account owns could be forged.
+        /// Creates deploy-state as root:root 0700. The server container runs as the PrintWork account and can write the volume, so whatever
+        /// lies in a folder that is not root's could be forged: such a folder is moved to deploy-state.before-(UTC time), never taken over.
         /// </summary>
         public async Task MakeStateDirectoryAsync(CancellationToken ct) =>
             Require(await ShAsync(MakeStateScript, new[] { _layout.DeployStateDir, RootId, RootId }, ct).ConfigureAwait(false), "deploy-state could not be secured");
@@ -88,14 +92,16 @@ namespace PrintWork.Deployer.Remote.Nas
             return r.Succeeded;
         }
 
+        // Relative names inside the folder that was checked, so one that is swapped in meanwhile is not written to.
         // The hash is checked before the rename: a connection that drops halfway ends the input early and would look like a complete file.
         internal const string WriteStateScript =
             "set -eu\n" +
             "umask 077\n" +
-            "[ ! -L \"$1\" ] || exit 4\n" +
             "dir=$(dirname \"$1\")\n" +
-            "[ -d \"$dir\" ] && [ ! -L \"$dir\" ] || exit 4\n" +
-            "t=$(mktemp \"$dir/.pw-state.XXXXXXXX\")\n" +
+            "n=$(basename \"$1\")\n" +
+            "cd \"$dir\"\n" +
+            "[ \"$(pwd -P)\" = \"$dir\" ] && [ \"$(stat -c '%u %a' .)\" = '0 700' ] && [ ! -L \"$n\" ] || exit 4\n" +
+            "t=$(mktemp .pw-state.XXXXXXXX)\n" +
             "trap 'rm -f \"$t\"' 0\n" +
             "trap 'exit 1' HUP INT TERM\n" +
             "cat > \"$t\"\n" +
@@ -104,8 +110,8 @@ namespace PrintWork.Deployer.Remote.Nas
             "chown \"$3:$4\" \"$t\"\n" +
             "chmod 0600 \"$t\"\n" +
             "sync \"$t\"\n" +
-            "mv -fT \"$t\" \"$1\"\n" +
-            "sync \"$dir\"\n";
+            "mv -fT \"$t\" \"$n\"\n" +
+            "sync .\n";
 
         /// <summary>
         /// Durably replaces one file in deploy-state (root:root 0600): content only over stdin, checked, synced, renamed, folder synced.
@@ -124,14 +130,19 @@ namespace PrintWork.Deployer.Remote.Nas
             Require(r, "the state file could not be written and synced durably");
         }
 
-        // A link as the source is refused: the PrintWork account can write /data and could make root copy any file of the NAS.
+        // A link as the source is refused: the PrintWork account can write /data and could make root copy any file of the NAS. cp -P copies
+        // a link that appears after the check as a link, which the second check then refuses.
         internal const string CopyScript =
             "set -eu\n" +
+            "umask 077\n" +
             "[ -e \"$4\" ] || [ -L \"$4\" ] || exit 3\n" +
             "[ -f \"$4\" ] && [ ! -L \"$4\" ] || exit 4\n" +
             "t=$(mktemp \"$5.pw-inst.XXXXXXXX\")\n" +
             "trap 'rm -f \"$t\"' 0\n" +
-            "install -m \"$1\" -o \"$2\" -g \"$3\" \"$4\" \"$t\"\n" +
+            "cp -P --remove-destination \"$4\" \"$t\"\n" +
+            "[ -f \"$t\" ] && [ ! -L \"$t\" ] || exit 4\n" +
+            "chown -h \"$2:$3\" \"$t\"\n" +
+            "chmod \"$1\" \"$t\"\n" +
             "sync \"$t\"\n" +
             "mv -fT \"$t\" \"$5\"\n" +
             "sync \"$(dirname \"$5\")\"\n";

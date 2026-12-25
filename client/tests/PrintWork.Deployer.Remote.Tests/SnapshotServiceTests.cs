@@ -176,10 +176,12 @@ namespace PrintWork.Deployer.Remote.Tests
         {
             var nas = new StatefulNas();
             DeploySnapshot snap = await Capture(nas);
-            Assert.Empty(await Service(nas).CompareRightsAsync(snap.FolderName, CancellationToken.None));
+            Assert.Empty((await Service(nas).CompareRightsAsync(snap.FolderName, CancellationToken.None)).Differences);
 
             nas.SaveMappingOnTheServer(StatefulNas.DefaultMapping.Replace("\"operator\"", "\"manager\""));
-            RoleMappingDifference d = Assert.Single(await Service(nas).CompareRightsAsync(snap.FolderName, CancellationToken.None));
+            RightsComparison rights = await Service(nas).CompareRightsAsync(snap.FolderName, CancellationToken.None);
+            Assert.Equal(RoleMappingFile.Parse(nas.LoadedMapping!).CanonicalHash(), rights.CurrentHash);
+            RoleMappingDifference d = Assert.Single(rights.Differences);
             Assert.Equal(("Production Dept.", PrintWorkRole.Operator, PrintWorkRole.Manager), (d.Name, d.Before, d.Now));
 
             nas.Nodes.Remove(StatefulNas.Mapping);

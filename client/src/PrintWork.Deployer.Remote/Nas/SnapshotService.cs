@@ -220,22 +220,20 @@ namespace PrintWork.Deployer.Remote.Nas
         }
 
         /// <summary>Who has another role in the active role-mapping.json than in the one captured at P3. Read-only.</summary>
-        public async Task<IReadOnlyList<RoleMappingDifference>> CompareRightsAsync(string folderName, CancellationToken ct)
+        public async Task<RightsComparison> CompareRightsAsync(string folderName, CancellationToken ct)
         {
             string folder = _layout.StateFolder(folderName);
-            if (!(await VerifySavedAsync(folder, ct).ConfigureAwait(false)).Contains(SavedRoleMapping))
-            {
-                return Array.Empty<RoleMappingDifference>();
-            }
-
-            string? before = await _shell.ReadTextAsync(folder + "/" + SavedRoleMapping, MaxRoleMappingBytes, ct).ConfigureAwait(false);
+            string? before = (await VerifySavedAsync(folder, ct).ConfigureAwait(false)).Contains(SavedRoleMapping)
+                ? await _shell.ReadTextAsync(folder + "/" + SavedRoleMapping, MaxRoleMappingBytes, ct).ConfigureAwait(false)
+                : null;
             string? now = await _shell.ReadTextAsync(_layout.RoleMappingFile, MaxRoleMappingBytes, ct).ConfigureAwait(false);
             if (before is null || now is null)
             {
                 throw new DeployerException(DeployerErrorCode.RoleMappingInvalid, "role-mapping.json is missing, so the rights could not be compared");
             }
 
-            return RoleMappingFile.Parse(before).DifferencesTo(RoleMappingFile.Parse(now));
+            RoleMappingFile current = RoleMappingFile.Parse(now);
+            return new RightsComparison(RoleMappingFile.Parse(before).DifferencesTo(current), current.CanonicalHash());
         }
 
         public static string ComputeRevision(string utf8Text)

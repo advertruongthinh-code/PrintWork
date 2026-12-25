@@ -189,6 +189,57 @@ namespace PrintWork.Deployer.Remote.Tests
         }
 
         [Fact]
+        public async Task The_log_masks_every_password_of_the_session_should_one_ever_be_in_a_message()
+        {
+            using DeployerSession session = Open();
+            await ConnectAsync(session);
+            session.Roles.CanaryPassword = "canary-not-logged";
+            session.SmbPassword = "smb-not-logged";
+            session.WorkshopPassword = "workshop-not-logged";
+            session.MakeLog().Write("WARN", "sudo pw-not-logged, canary-not-logged, smb-not-logged, workshop-not-logged");
+            Assert.Contains(" WARN sudo ***, ***, ***, ***\n", Log, StringComparison.Ordinal);
+        }
+
+        [Fact]
+        public async Task A_run_whose_state_cannot_be_read_afterwards_still_leaves_a_warning_on_this_pc()
+        {
+            using (DeployerSession session = Open())
+            {
+                await ConnectAsync(session);
+                bool dead = false;
+                _nas.Intercept = (index, after) =>
+                {
+                    dead |= after && _nas.Commands[index].Args.Contains("up");
+                    if (dead)
+                    {
+                        throw new DeployerException(DeployerErrorCode.ConnectionFailed, "gone");
+                    }
+                };
+                await DeployAsync(session);
+                Assert.True(session.HasPendingRun);
+            }
+
+            using (DeployerSession offline = Open())
+            {
+                Assert.Contains("1.1.0", offline.PendingRunWarning, StringComparison.Ordinal);
+            }
+
+            // A PC without that memory at least says that it does not know.
+            File.Delete(Path.Combine(Profile, "pending-run.txt"));
+            Restart();
+            _nas.Intercept = (index, after) =>
+            {
+                if (!after && _nas.Commands[index].Args.Any(a => a.Contains("/journal-")))
+                {
+                    _nas.FailAt = index;
+                }
+            };
+            using DeployerSession other = Open();
+            await ConnectAsync(other);
+            Assert.Equal(Resources.LocExtension.Format("PendingRunUnread", "NAS"), other.PendingRunWarning);
+        }
+
+        [Fact]
         public async Task A_lost_deploy_state_is_explained_and_made_again_after_a_confirmation()
         {
             using (DeployerSession session = Open())
@@ -220,6 +271,23 @@ namespace PrintWork.Deployer.Remote.Tests
             await ConnectAsync(next);
             await DeployAsync(next);
             Assert.Equal(DeployOutcome.KeptNewVersion, next.Review.Result!.Outcome);
+        }
+
+        [Fact]
+        public async Task Rights_that_the_server_has_not_loaded_are_never_confirmed_and_the_server_keeps_running()
+        {
+            _nas.LoginError = "ad_unavailable";
+            using DeployerSession session = Open();
+            await ConnectAsync(session);
+            await DeployAsync(session);
+            _nas.LoginError = null;
+            _nas.Put(StatefulNas.Mapping, StatefulNas.DefaultMapping.Replace("\"operator\"", "\"manager\""), "0640");
+            _answer = true;
+            await session.ResolveRunAsync();
+            Assert.Empty(_asked);
+            Assert.Equal(Resources.LocExtension.Status(nameof(DeployerErrorCode.RightsNotLoaded)), session.DataFeedback);
+            Assert.True(_nas.Running);
+            Assert.False(_nas.Journals().Single().IsTerminal);
         }
 
         [Fact]
@@ -345,7 +413,7 @@ namespace PrintWork.Deployer.Remote.Tests
                 _answer = true;
                 await closing.ResolveRunAsync();
                 Assert.False(closing.HasPendingRun);
-                Assert.StartsWith("admin@", _nas.Journals().Single().ResolvedBy, StringComparison.Ordinal);
+                Assert.Equal("admin@" + Environment.MachineName + " (" + Environment.UserName + ")", _nas.Journals().Single().ResolvedBy);
             }
 
             Assert.DoesNotContain(_nas.Commands.Skip(before), c => c.Args.FirstOrDefault() is "stop" or "restart" or "compose");

@@ -296,5 +296,7 @@
   <data name="Status_UnfinishedRun" xml:space="preserve"><value>Lượt triển khai trước chưa kết thúc. Mở thẻ Dữ liệu và chọn Xử lý lượt triển khai dở.</value></data>
   <data name="Status_DeployStateLost" xml:space="preserve"><value>Nhật ký triển khai trên NAS đã mất hoặc bị thay. Mở tab Dữ liệu và bấm Xử lý lượt triển khai dở.</value></data>
   <data name="Status_RightsChanged" xml:space="preserve"><value>Quyền trên NAS vừa thay đổi. Bấm lại để xem danh sách mới rồi xác nhận.</value></data>
+  <data name="Status_RightsNotLoaded" xml:space="preserve"><value>Chưa đóng được lượt: PrintWork đang dùng quyền khác với tệp ánh xạ trên NAS. PrintWork vẫn chạy. Khởi động lại printwork-server trong Container Manager ngoài giờ làm việc rồi bấm lại.</value></data>
+  <data name="PendingRunUnread" xml:space="preserve"><value>Không đọc được trạng thái triển khai trên {0}, nên chưa biết có lượt nào còn dở không. Kết nối lại NAS để kiểm tra.</value></data>
   <data name="Status_RoleMappingKept" xml:space="preserve"><value>NAS đã có bảng ánh xạ vai trò. Deployer giữ bảng đó, không dùng các thay đổi ở bước Ánh xạ vai trò.</value></data>
 </root>

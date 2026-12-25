@@ -609,9 +609,9 @@ namespace PrintWork.Deployer.Remote.Nas
             }
         }
 
-        public async Task<IReadOnlyList<RoleMappingDifference>> CompareRightsAsync(DeploySnapshot? snapshot, CancellationToken ct) =>
+        public async Task<RightsComparison?> CompareRightsAsync(DeploySnapshot? snapshot, CancellationToken ct) =>
             snapshot is null
-                ? Array.Empty<RoleMappingDifference>()
+                ? null
                 : await _snapshots.CompareRightsAsync(snapshot.FolderName, ct).ConfigureAwait(false);
 
         public Task RestoreReleaseManifestAsync(DeploySnapshot? snapshot, CancellationToken ct) => _snapshots.RestoreReleaseManifestAsync(snapshot, ct);

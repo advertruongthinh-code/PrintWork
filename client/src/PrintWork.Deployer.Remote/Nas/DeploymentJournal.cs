@@ -504,13 +504,15 @@ namespace PrintWork.Deployer.Remote.Nas
         /// Scans deploy-state/ under lock for unfinished journals. Any corrupt, unreadable or inconsistent journal stops the caller
         /// immediately rather than guessing success. So does a deploy-state that is missing or not root's on a NAS whose .env was written
         /// by a Deployer that keeps journals: its history is gone. Without that .env line no journal was ever kept here (first upgrade).
+        /// A folder that is not root's is never read, because anybody could have put a journal there.
         /// </summary>
         public async Task<IReadOnlyList<DeploymentJournalRecord>> FindIncompleteJournalsAsync(CancellationToken ct)
         {
-            if (await _shell.IsStateDirectoryTrustedAsync(ct).ConfigureAwait(false) != true
-                && await _shell.EnvHasValueAsync(_layout.EnvFile, ConfigGenerator.HomeInContainerKey, ct).ConfigureAwait(false))
+            if (await _shell.IsStateDirectoryTrustedAsync(ct).ConfigureAwait(false) != true)
             {
-                throw new DeployerException(DeployerErrorCode.DeployStateLost, "deploy-state is missing or was replaced, so an unfinished run cannot be ruled out");
+                return await _shell.EnvHasValueAsync(_layout.EnvFile, ConfigGenerator.HomeInContainerKey, ct).ConfigureAwait(false)
+                    ? throw new DeployerException(DeployerErrorCode.DeployStateLost, "deploy-state is missing or was replaced, so an unfinished run cannot be ruled out")
+                    : Array.Empty<DeploymentJournalRecord>();
             }
 
             IReadOnlyList<string> names = await _shell.ListNamesAsync(_layout.DeployStateDir, ct).ConfigureAwait(false);

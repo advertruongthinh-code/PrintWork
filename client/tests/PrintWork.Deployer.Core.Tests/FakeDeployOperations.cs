@@ -172,10 +172,10 @@ namespace PrintWork.Deployer.Core.Tests
         public Task ResumePreviousAsync(DeployRequest request, CancellationToken ct) =>
             Step(nameof(ResumePreviousAsync), ct);
 
-        public async Task<IReadOnlyList<RoleMappingDifference>> CompareRightsAsync(DeploySnapshot? snapshot, CancellationToken ct)
+        public async Task<RightsComparison?> CompareRightsAsync(DeploySnapshot? snapshot, CancellationToken ct)
         {
             await Step(nameof(CompareRightsAsync), ct);
-            return RightsDifferences;
+            return snapshot is null ? null : new RightsComparison(RightsDifferences, DefaultRoleHash);
         }
 
         public async Task RestoreReleaseManifestAsync(DeploySnapshot? snapshot, CancellationToken ct)

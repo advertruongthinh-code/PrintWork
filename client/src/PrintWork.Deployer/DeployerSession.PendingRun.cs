@@ -37,7 +37,7 @@ namespace PrintWork.Deployer
         // First line: the NAS it belongs to. The rest: the text that was shown.
         private string PendingRunFile => Path.Combine(_folder, "pending-run.txt");
 
-        private string Actor => (_nasUser ?? "deployer") + "@" + Environment.MachineName;
+        private string Actor => (_nasUser ?? "deployer") + "@" + Environment.MachineName + " (" + Environment.UserName + ")";
 
         public Task ResolveRunAsync() => RunAdminActionAsync(async ct =>
         {
@@ -79,6 +79,12 @@ namespace PrintWork.Deployer
 
                 RunRecovery recovery = MakeRecovery(ssh, layout, run);
                 RunInspection seen = await recovery.InspectAsync(run, Roles.Canary, token);
+                if (seen.RightsNotLoaded)
+                {
+                    DataFeedback = LocExtension.Status(nameof(DeployerErrorCode.RightsNotLoaded));
+                    return;
+                }
+
                 if (!_confirm("ResolveRun", LocExtension.Format("ResolveRun_" + seen.Way, run.PreviousVersion ?? string.Empty, run.TargetVersion),
                     DescribeRun(run, seen).ToArray(), deadline.Token))
                 {
@@ -184,7 +190,12 @@ namespace PrintWork.Deployer
             }
             catch (DeployerException)
             {
-                // What cannot be read proves nothing: an earlier warning stays.
+                // What cannot be read proves nothing: an earlier warning stays, and without one the owner learns that nothing is known.
+                if (!HasPendingRun)
+                {
+                    SavePendingRun(nas, LocExtension.Format("PendingRunUnread", nas));
+                }
+
                 return;
             }
 
