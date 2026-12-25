@@ -108,7 +108,8 @@ namespace PrintWork.Core.Tests
 
             using var api = new ApiClient(store, "1.0.0", handler);
             api.SetBearerToken("tok", DeploymentId, 1);
-            using var service = new WorkshopDeliveryService(api, store, new StubSmbProbe(), clock: () => FixedNow);
+            var catchUp = new AlertCatchUpService(api);
+            using var service = new WorkshopDeliveryService(api, store, new StubSmbProbe(), alertCatchUp: catchUp, clock: () => FixedNow);
             service.AttachScope(DeploymentId, 1, "in01");
 
             WorkshopStreamReadyResult init = await service.OnStreamReadyAsync("in01", 10);
@@ -116,7 +117,7 @@ namespace PrintWork.Core.Tests
             Assert.Equal(new[] { "me", "flush" }, callOrder);
             Assert.Single(init.OutboxFlush.Results);
             Assert.Equal(WorkshopCompleteResultItem.StatusCompleted, init.OutboxFlush.Results[0].Status);
-            Assert.Equal(10, service.AlertCatchUp.GetMark("in01"));
+            Assert.Equal(10, catchUp.GetMark("in01"));
 
             // Live alert event 11 is accepted once and deduped on repeat and during catch-up.
             Assert.True(service.TryAcceptLiveAlert("in01", 11, "file_replaced", 501));
@@ -129,7 +130,7 @@ namespace PrintWork.Core.Tests
             Assert.Equal(new long[] { 502 }, reconnect.NewUrgentOrderIds);
             Assert.Contains(501L, service.UrgentAlertOrderIds);
             Assert.Contains(502L, service.UrgentAlertOrderIds);
-            Assert.Equal(15, service.AlertCatchUp.GetMark("in01"));
+            Assert.Equal(15, catchUp.GetMark("in01"));
             Assert.Contains("limit=1", handler.Requests.Last(r => r.PathAndQuery.Contains("alert_after_event_id")).PathAndQuery);
         }
 
@@ -162,16 +163,17 @@ namespace PrintWork.Core.Tests
             using var api = new ApiClient(store, "1.0.0", handler);
             api.SetBearerToken("tok", DeploymentId, 1);
 
-            using var service = new WorkshopDeliveryService(api, store, new StubSmbProbe(), clock: () => FixedNow);
+            var catchUp = new AlertCatchUpService(api);
+            using var service = new WorkshopDeliveryService(api, store, new StubSmbProbe(), alertCatchUp: catchUp, clock: () => FixedNow);
             service.AttachScope(DeploymentId, 1, "in01");
             await service.OnStreamReadyAsync("in01", 10);
 
             await Assert.ThrowsAsync<AlertCatchUpException>(() => service.OnStreamReadyAsync("in01", 20));
-            Assert.Equal(10, service.AlertCatchUp.GetMark("in01"));
+            Assert.Equal(10, catchUp.GetMark("in01"));
 
             WorkshopStreamReadyResult retry = await service.OnStreamReadyAsync("in01", 20);
             Assert.Equal(new long[] { 501, 502 }, retry.NewUrgentOrderIds);
-            Assert.Equal(20, service.AlertCatchUp.GetMark("in01"));
+            Assert.Equal(20, catchUp.GetMark("in01"));
 
             // WorkshopShellViewModel uses AlertCatchUpService and preserves the mark on stall.
             var vmCatchUp = new AlertCatchUpService(api);
@@ -230,8 +232,8 @@ namespace PrintWork.Core.Tests
             service.AttachScope(DeploymentId, 1, "in01");
 
             // 1. Single-card online completion goes through POST /api/orders/batch/complete, never /api/orders/{id}/complete.
-            WorkshopCompleteResponse single = await service.CompleteSingleOrderAsync(
-                Detail(701, "PW-701", revision: 5, fileVersion: 1, pathSourceType: "manual", fileGeneration: "gen-old-a"),
+            WorkshopCompleteResponse single = await service.CompleteOrdersBatchAsync(
+                new[] { Detail(701, "PW-701", revision: 5, fileVersion: 1, pathSourceType: "manual", fileGeneration: "gen-old-a") },
                 "in01");
 
             Assert.DoesNotContain(recorded, r => r.Path == "/api/orders/701/complete");
@@ -265,8 +267,8 @@ namespace PrintWork.Core.Tests
 
             // 2. Offline replay preserves pinned expected_file_generation and client_op_id when revision is unchanged.
             returnOfflineOnce = true;
-            WorkshopCompleteResponse queued = await service.CompleteSingleOrderAsync(
-                Detail(702, "PW-702", revision: 5, fileVersion: 1, pathSourceType: "manual", fileGeneration: "gen-old-b"),
+            WorkshopCompleteResponse queued = await service.CompleteOrdersBatchAsync(
+                new[] { Detail(702, "PW-702", revision: 5, fileVersion: 1, pathSourceType: "manual", fileGeneration: "gen-old-b") },
                 "in01");
             WorkshopCompleteResultItem queuedRes = Assert.Single(queued.Results);
             Assert.Equal(WorkshopCompleteResultItem.StatusQueued, queuedRes.Status);
@@ -353,194 +355,197 @@ namespace PrintWork.Core.Tests
         }
 
         [Fact]
-        public async Task CompleteOrdersBatch_HandlesDeploymentMismatch_Unauthorized_ZoneForbidden_Transient_Manual_Locked_AndTls()
+        public async Task CompleteOrdersBatch_DeploymentMismatch_MapsRejectedAndKeepsPending()
         {
-            // 1. 409 deployment_mismatch maps rejected and preserves pending outbox.
-            using (var tmp = new TempDirScope())
+            using var tmp = new TempDirScope();
+            var store = new LocalConfigStore(tmp.Path);
+            using var handler = new StubHttpHandler((_, _) =>
+                StubHttpHandler.JsonResponse(HttpStatusCode.Conflict, "{\"error_code\":\"deployment_mismatch\",\"message\":\"mismatch\"}"));
+            using var api = new ApiClient(store, "1.0.0", handler);
+            api.SetBearerToken("tok", DeploymentId, 1);
+            using var service = new WorkshopDeliveryService(api, store, new StubSmbProbe(), clock: () => FixedNow);
+            service.AttachScope(DeploymentId, 1, "in01");
+
+            WorkshopCompleteResponse resp = await service.CompleteOrdersBatchAsync(new[] { Detail(101) }, "in01");
+            Assert.True(resp.DeploymentMismatch);
+            Assert.True(service.HasDeploymentMismatch);
+            Assert.Equal(WorkshopCompleteResultItem.StatusRejected, Assert.Single(resp.Results).Status);
+            Assert.Equal("deployment_mismatch", resp.Results[0].ErrorCode);
+            Assert.Equal(OfflineOutboxItem.SyncStatePending, Assert.Single(service.Outbox!.Snapshot()).SyncState);
+        }
+
+        [Fact]
+        public async Task CompleteOrdersBatch_ManualMissingFileGeneration_RejectsWithoutEnqueueOrSend()
+        {
+            using var tmp = new TempDirScope();
+            var store = new LocalConfigStore(tmp.Path);
+            using var handler = new StubHttpHandler((_, _) => throw new InvalidOperationException("Should not send"));
+            using var api = new ApiClient(store, "1.0.0", handler);
+            api.SetBearerToken("tok", DeploymentId, 1);
+            using var service = new WorkshopDeliveryService(api, store, new StubSmbProbe(), clock: () => FixedNow);
+            service.AttachScope(DeploymentId, 1, "in01");
+
+            WorkshopCompleteResponse resp = await service.CompleteOrdersBatchAsync(
+                new[] { Detail(102, pathSourceType: "manual", fileGeneration: null) }, "in01");
+            Assert.Equal(WorkshopCompleteResultItem.StatusRejected, Assert.Single(resp.Results).Status);
+            Assert.Equal("validation_failed", resp.Results[0].ErrorCode);
+            Assert.Empty(service.Outbox!.Snapshot());
+            Assert.Empty(handler.Requests);
+        }
+
+        [Fact]
+        public async Task CompleteOrdersBatch_LockedOutbox_RejectsWithoutSend()
+        {
+            using var tmp = new TempDirScope();
+            var store = new LocalConfigStore(tmp.Path);
+            string path = store.GetOfflineOutboxPath(DeploymentId, "in01");
+            File.WriteAllText(path, "[{\"broken\":");
+            File.WriteAllText(path + ".bak", "{");
+            using var handler = new StubHttpHandler((_, _) => throw new InvalidOperationException("Should not send"));
+            using var api = new ApiClient(store, "1.0.0", handler);
+            api.SetBearerToken("tok", DeploymentId, 1);
+            using var service = new WorkshopDeliveryService(api, store, new StubSmbProbe(), clock: () => FixedNow);
+            service.AttachScope(DeploymentId, 1, "in01");
+
+            WorkshopCompleteResponse resp = await service.CompleteOrdersBatchAsync(new[] { Detail(103) }, "in01");
+            Assert.Equal(WorkshopCompleteResultItem.StatusRejected, Assert.Single(resp.Results).Status);
+            Assert.Equal("offline_outbox_locked", resp.Results[0].ErrorCode);
+            Assert.Empty(handler.Requests);
+        }
+
+        [Fact]
+        public async Task CompleteOrdersBatch_TlsError_RollsBackAndThrows()
+        {
+            using var tmp = new TempDirScope();
+            var store = new LocalConfigStore(tmp.Path);
+            using var handler = new StubHttpHandler((_, _) =>
+                throw new HttpRequestException("TLS failed", new AuthenticationException("cert mismatch")));
+            using var api = new ApiClient(store, "1.0.0", handler);
+            api.SetBearerToken("tok", DeploymentId, 1);
+            using var service = new WorkshopDeliveryService(api, store, new StubSmbProbe(), clock: () => FixedNow);
+            service.AttachScope(DeploymentId, 1, "in01");
+
+            await Assert.ThrowsAsync<HttpRequestException>(() => service.CompleteOrdersBatchAsync(new[] { Detail(104) }, "in01"));
+            Assert.Empty(service.Outbox!.Snapshot());
+            Assert.Empty(store.LoadOfflineOutbox(DeploymentId, "in01"));
+        }
+
+        [Fact]
+        public async Task CompleteOrdersBatch_Unauthorized_SuspendsUntilStreamReadyResumesSameScope()
+        {
+            using var tmp = new TempDirScope();
+            var store = new LocalConfigStore(tmp.Path);
+            bool unauthorized = true;
+            int completeCalls = 0;
+            using var handler = new StubHttpHandler((req, _) =>
             {
-                var store = new LocalConfigStore(tmp.Path);
-                using var handler = new StubHttpHandler((_, _) =>
-                    StubHttpHandler.JsonResponse(HttpStatusCode.Conflict, "{\"error_code\":\"deployment_mismatch\",\"message\":\"mismatch\"}"));
-                using var api = new ApiClient(store, "1.0.0", handler);
-                api.SetBearerToken("tok", DeploymentId, 1);
-                using var service = new WorkshopDeliveryService(api, store, new StubSmbProbe(), clock: () => FixedNow);
-                service.AttachScope(DeploymentId, 1, "in01");
-
-                WorkshopCompleteResponse resp = await service.CompleteSingleOrderAsync(Detail(101), "in01");
-                Assert.True(resp.DeploymentMismatch);
-                Assert.True(service.HasDeploymentMismatch);
-                Assert.Equal(WorkshopCompleteResultItem.StatusRejected, Assert.Single(resp.Results).Status);
-                Assert.Equal("deployment_mismatch", resp.Results[0].ErrorCode);
-                Assert.Equal(OfflineOutboxItem.SyncStatePending, Assert.Single(service.Outbox!.Snapshot()).SyncState);
-            }
-
-            // 2. Manual order missing file_generation is rejected without enqueue or HTTP send.
-            using (var tmp = new TempDirScope())
-            {
-                var store = new LocalConfigStore(tmp.Path);
-                using var handler = new StubHttpHandler((_, _) => throw new InvalidOperationException("Should not send"));
-                using var api = new ApiClient(store, "1.0.0", handler);
-                api.SetBearerToken("tok", DeploymentId, 1);
-                using var service = new WorkshopDeliveryService(api, store, new StubSmbProbe(), clock: () => FixedNow);
-                service.AttachScope(DeploymentId, 1, "in01");
-
-                WorkshopCompleteResponse resp = await service.CompleteSingleOrderAsync(
-                    Detail(102, pathSourceType: "manual", fileGeneration: null), "in01");
-                Assert.Equal(WorkshopCompleteResultItem.StatusRejected, Assert.Single(resp.Results).Status);
-                Assert.Equal("validation_failed", resp.Results[0].ErrorCode);
-                Assert.Empty(service.Outbox!.Snapshot());
-                Assert.Empty(handler.Requests);
-            }
-
-            // 3. Corrupt locked outbox rejects immediately without HTTP send.
-            using (var tmp = new TempDirScope())
-            {
-                var store = new LocalConfigStore(tmp.Path);
-                string path = store.GetOfflineOutboxPath(DeploymentId, "in01");
-                File.WriteAllText(path, "[{\"broken\":");
-                File.WriteAllText(path + ".bak", "{");
-                using var handler = new StubHttpHandler((_, _) => throw new InvalidOperationException("Should not send"));
-                using var api = new ApiClient(store, "1.0.0", handler);
-                api.SetBearerToken("tok", DeploymentId, 1);
-                using var service = new WorkshopDeliveryService(api, store, new StubSmbProbe(), clock: () => FixedNow);
-                service.AttachScope(DeploymentId, 1, "in01");
-
-                WorkshopCompleteResponse resp = await service.CompleteSingleOrderAsync(Detail(103), "in01");
-                Assert.Equal(WorkshopCompleteResultItem.StatusRejected, Assert.Single(resp.Results).Status);
-                Assert.Equal("offline_outbox_locked", resp.Results[0].ErrorCode);
-                Assert.Empty(handler.Requests);
-            }
-
-            // 4. TLS error rolls back newly-enqueued item and throws.
-            using (var tmp = new TempDirScope())
-            {
-                var store = new LocalConfigStore(tmp.Path);
-                using var handler = new StubHttpHandler((_, _) =>
-                    throw new HttpRequestException("TLS failed", new AuthenticationException("cert mismatch")));
-                using var api = new ApiClient(store, "1.0.0", handler);
-                api.SetBearerToken("tok", DeploymentId, 1);
-                using var service = new WorkshopDeliveryService(api, store, new StubSmbProbe(), clock: () => FixedNow);
-                service.AttachScope(DeploymentId, 1, "in01");
-
-                await Assert.ThrowsAsync<HttpRequestException>(() => service.CompleteSingleOrderAsync(Detail(104), "in01"));
-                Assert.Empty(service.Outbox!.Snapshot());
-                Assert.Empty(store.LoadOfflineOutbox(DeploymentId, "in01"));
-            }
-
-            // 5. 401 suspends outbox and blocks flush until stream_ready resumes the same scope.
-            using (var tmp = new TempDirScope())
-            {
-                var store = new LocalConfigStore(tmp.Path);
-                bool unauthorized = true;
-                int completeCalls = 0;
-                using var handler = new StubHttpHandler((req, _) =>
+                if (req.RequestUri!.AbsolutePath == "/api/orders/batch/complete")
                 {
-                    if (req.RequestUri!.AbsolutePath == "/api/orders/batch/complete")
-                    {
-                        completeCalls++;
-                        return unauthorized
-                            ? StubHttpHandler.JsonResponse(HttpStatusCode.Unauthorized, "{\"error_code\":\"session_revoked\",\"message\":\"revoked\"}")
-                            : StubHttpHandler.JsonResponse(HttpStatusCode.OK, "{\"succeeded\":[{\"id\":105,\"revision\":3,\"status\":\"done\",\"file_version\":1}],\"failed\":[]}");
-                    }
-                    if (req.RequestUri.AbsolutePath == "/api/auth/me")
-                    {
-                        return StubHttpHandler.JsonResponse(HttpStatusCode.OK, MeJson());
-                    }
-                    return StubHttpHandler.JsonResponse(HttpStatusCode.OK, "{\"items\":[]}");
-                });
-                using var api = new ApiClient(store, "1.0.0", handler);
-                api.SetBearerToken("tok", DeploymentId, 1);
-                using var service = new WorkshopDeliveryService(api, store, new StubSmbProbe(), clock: () => FixedNow);
-                service.AttachScope(DeploymentId, 1, "in01");
-
-                WorkshopCompleteResponse resp = await service.CompleteSingleOrderAsync(Detail(105), "in01");
-                Assert.True(resp.AuthRequired);
-                Assert.True(service.Outbox!.IsSuspended);
-                Assert.Equal(WorkshopCompleteResultItem.StatusQueued, Assert.Single(resp.Results).Status);
-                Assert.Single(service.Outbox.Snapshot());
-
-                // Flush does nothing while suspended.
-                await service.FlushOutboxAsync();
-                Assert.Equal(1, completeCalls);
-
-                // Wrong deployment cannot resume.
-                Assert.False(service.Outbox.Resume(OtherDeploymentId, "in01"));
-
-                // Re-authenticated same session resumes via OnStreamReadyAsync and flushes.
-                unauthorized = false;
-                api.SetBearerToken("tok-new", DeploymentId, 1);
-                WorkshopStreamReadyResult resumed = await service.OnStreamReadyAsync("in01", 1);
-                Assert.Equal(2, completeCalls);
-                Assert.Equal(WorkshopCompleteResultItem.StatusCompleted, Assert.Single(resumed.OutboxFlush.Results).Status);
-                Assert.Empty(service.Outbox.Snapshot());
-            }
-
-            // 6. Transient error persists durably BEFORE send and keeps same client_op_id for replay.
-            using (var tmp = new TempDirScope())
-            {
-                var store = new LocalConfigStore(tmp.Path);
-                int persistedCountAtSend = -1;
-                var sentOps = new List<string>();
-                bool failNetwork = true;
-                using var handler = new StubHttpHandler((_, body) =>
+                    completeCalls++;
+                    return unauthorized
+                        ? StubHttpHandler.JsonResponse(HttpStatusCode.Unauthorized, "{\"error_code\":\"session_revoked\",\"message\":\"revoked\"}")
+                        : StubHttpHandler.JsonResponse(HttpStatusCode.OK, "{\"succeeded\":[{\"id\":105,\"revision\":3,\"status\":\"done\",\"file_version\":1}],\"failed\":[]}");
+                }
+                if (req.RequestUri.AbsolutePath == "/api/auth/me")
                 {
-                    if (persistedCountAtSend < 0)
-                    {
-                        persistedCountAtSend = store.LoadOfflineOutbox(DeploymentId, "in01").Count;
-                    }
-                    using JsonDocument doc = JsonDocument.Parse(body);
-                    string op = doc.RootElement.GetProperty("items")[0].GetProperty("client_op_id").GetString()!;
-                    sentOps.Add(op);
-                    if (failNetwork)
-                    {
-                        return StubHttpHandler.JsonResponse(HttpStatusCode.BadGateway, "{}");
-                    }
-                    return StubHttpHandler.JsonResponse(HttpStatusCode.OK,
-                        $"{{\"succeeded\":[{{\"id\":106,\"client_op_id\":\"{op}\",\"revision\":3,\"status\":\"done\",\"file_version\":1}}],\"failed\":[]}}");
-                });
-                using var api = new ApiClient(store, "1.0.0", handler);
-                api.SetBearerToken("tok", DeploymentId, 1);
-                using var service = new WorkshopDeliveryService(api, store, new StubSmbProbe(), clock: () => FixedNow);
-                service.AttachScope(DeploymentId, 1, "in01");
+                    return StubHttpHandler.JsonResponse(HttpStatusCode.OK, MeJson());
+                }
+                return StubHttpHandler.JsonResponse(HttpStatusCode.OK, "{\"items\":[]}");
+            });
+            using var api = new ApiClient(store, "1.0.0", handler);
+            api.SetBearerToken("tok", DeploymentId, 1);
+            using var service = new WorkshopDeliveryService(api, store, new StubSmbProbe(), clock: () => FixedNow);
+            service.AttachScope(DeploymentId, 1, "in01");
 
-                WorkshopCompleteResponse queued = await service.CompleteSingleOrderAsync(Detail(106), "in01");
-                Assert.Equal(1, persistedCountAtSend);
-                Assert.True(queued.IsOffline);
-                Assert.Equal(WorkshopCompleteResultItem.StatusQueued, Assert.Single(queued.Results).Status);
+            WorkshopCompleteResponse resp = await service.CompleteOrdersBatchAsync(new[] { Detail(105) }, "in01");
+            Assert.True(resp.AuthRequired);
+            Assert.True(service.Outbox!.IsSuspended);
+            Assert.Equal(WorkshopCompleteResultItem.StatusQueued, Assert.Single(resp.Results).Status);
+            Assert.Single(service.Outbox.Snapshot());
 
-                failNetwork = false;
-                WorkshopCompleteResponse replayed = await service.FlushOutboxAsync();
-                Assert.Equal(WorkshopCompleteResultItem.StatusCompleted, Assert.Single(replayed.Results).Status);
-                Assert.Equal(2, sentOps.Count);
-                Assert.Equal(sentOps[0], sentOps[1]);
-            }
+            // Flush does nothing while suspended.
+            await service.FlushOutboxAsync();
+            Assert.Equal(1, completeCalls);
 
-            // 7. 403 network_zone_forbidden keeps pending and flags waiting workshop route.
-            using (var tmp = new TempDirScope())
+            // Wrong deployment cannot resume.
+            Assert.False(service.Outbox.Resume(OtherDeploymentId, "in01"));
+
+            // Re-authenticated same session resumes via OnStreamReadyAsync and flushes.
+            unauthorized = false;
+            api.SetBearerToken("tok-new", DeploymentId, 1);
+            WorkshopStreamReadyResult resumed = await service.OnStreamReadyAsync("in01", 1);
+            Assert.Equal(2, completeCalls);
+            Assert.Equal(WorkshopCompleteResultItem.StatusCompleted, Assert.Single(resumed.OutboxFlush.Results).Status);
+            Assert.Empty(service.Outbox.Snapshot());
+        }
+
+        [Fact]
+        public async Task CompleteOrdersBatch_TransientError_PersistsBeforeSendAndReplaysSameClientOpId()
+        {
+            using var tmp = new TempDirScope();
+            var store = new LocalConfigStore(tmp.Path);
+            int persistedCountAtSend = -1;
+            var sentOps = new List<string>();
+            bool failNetwork = true;
+            using var handler = new StubHttpHandler((_, body) =>
             {
-                var store = new LocalConfigStore(tmp.Path);
-                using var handler = new StubHttpHandler((_, _) =>
-                    StubHttpHandler.JsonResponse(HttpStatusCode.Forbidden, "{\"error_code\":\"network_zone_forbidden\",\"message\":\"workshop only\"}"));
-                using var api = new ApiClient(store, "1.0.0", handler);
-                api.SetBearerToken("tok", DeploymentId, 1);
-                using var service = new WorkshopDeliveryService(api, store, new StubSmbProbe(), clock: () => FixedNow);
-                service.AttachScope(DeploymentId, 1, "in01");
+                if (persistedCountAtSend < 0)
+                {
+                    persistedCountAtSend = store.LoadOfflineOutbox(DeploymentId, "in01").Count;
+                }
+                using JsonDocument doc = JsonDocument.Parse(body);
+                string op = doc.RootElement.GetProperty("items")[0].GetProperty("client_op_id").GetString()!;
+                sentOps.Add(op);
+                if (failNetwork)
+                {
+                    return StubHttpHandler.JsonResponse(HttpStatusCode.BadGateway, "{}");
+                }
+                return StubHttpHandler.JsonResponse(HttpStatusCode.OK,
+                    $"{{\"succeeded\":[{{\"id\":106,\"client_op_id\":\"{op}\",\"revision\":3,\"status\":\"done\",\"file_version\":1}}],\"failed\":[]}}");
+            });
+            using var api = new ApiClient(store, "1.0.0", handler);
+            api.SetBearerToken("tok", DeploymentId, 1);
+            using var service = new WorkshopDeliveryService(api, store, new StubSmbProbe(), clock: () => FixedNow);
+            service.AttachScope(DeploymentId, 1, "in01");
 
-                WorkshopCompleteResponse resp = await service.CompleteSingleOrderAsync(Detail(107), "in01");
-                Assert.True(resp.NetworkZoneForbidden);
-                Assert.True(service.IsWaitingWorkshopRoute);
-                Assert.Equal(WorkshopCompleteResultItem.StatusQueued, Assert.Single(resp.Results).Status);
-                Assert.Equal(OfflineOutboxItem.SyncStatePending, Assert.Single(service.Outbox!.Snapshot()).SyncState);
+            WorkshopCompleteResponse queued = await service.CompleteOrdersBatchAsync(new[] { Detail(106) }, "in01");
+            Assert.Equal(1, persistedCountAtSend);
+            Assert.True(queued.IsOffline);
+            Assert.Equal(WorkshopCompleteResultItem.StatusQueued, Assert.Single(queued.Results).Status);
 
-                // While known to be outside workshop_lan, new completions are rejected immediately without enqueuing.
-                int requestsBeforeKnownWrongZone = handler.Requests.Count;
-                WorkshopCompleteResponse blocked = await service.CompleteSingleOrderAsync(Detail(108), "in01");
-                WorkshopCompleteResultItem blockedItem = Assert.Single(blocked.Results);
-                Assert.Equal(WorkshopCompleteResultItem.StatusRejected, blockedItem.Status);
-                Assert.Equal("network_zone_forbidden", blockedItem.ErrorCode);
-                Assert.Equal(requestsBeforeKnownWrongZone, handler.Requests.Count);
-                Assert.Single(service.Outbox.Snapshot());
-            }
+            failNetwork = false;
+            WorkshopCompleteResponse replayed = await service.FlushOutboxAsync();
+            Assert.Equal(WorkshopCompleteResultItem.StatusCompleted, Assert.Single(replayed.Results).Status);
+            Assert.Equal(2, sentOps.Count);
+            Assert.Equal(sentOps[0], sentOps[1]);
+        }
+
+        [Fact]
+        public async Task CompleteOrdersBatch_NetworkZoneForbidden_KeepsPendingAndRejectsNewWhileWaitingRoute()
+        {
+            using var tmp = new TempDirScope();
+            var store = new LocalConfigStore(tmp.Path);
+            using var handler = new StubHttpHandler((_, _) =>
+                StubHttpHandler.JsonResponse(HttpStatusCode.Forbidden, "{\"error_code\":\"network_zone_forbidden\",\"message\":\"workshop only\"}"));
+            using var api = new ApiClient(store, "1.0.0", handler);
+            api.SetBearerToken("tok", DeploymentId, 1);
+            using var service = new WorkshopDeliveryService(api, store, new StubSmbProbe(), clock: () => FixedNow);
+            service.AttachScope(DeploymentId, 1, "in01");
+
+            WorkshopCompleteResponse resp = await service.CompleteOrdersBatchAsync(new[] { Detail(107) }, "in01");
+            Assert.True(resp.NetworkZoneForbidden);
+            Assert.True(service.IsWaitingWorkshopRoute);
+            Assert.Equal(WorkshopCompleteResultItem.StatusQueued, Assert.Single(resp.Results).Status);
+            Assert.Equal(OfflineOutboxItem.SyncStatePending, Assert.Single(service.Outbox!.Snapshot()).SyncState);
+
+            // While known to be outside workshop_lan, new completions are rejected immediately without enqueuing.
+            int requestsBeforeKnownWrongZone = handler.Requests.Count;
+            WorkshopCompleteResponse blocked = await service.CompleteOrdersBatchAsync(new[] { Detail(108) }, "in01");
+            WorkshopCompleteResultItem blockedItem = Assert.Single(blocked.Results);
+            Assert.Equal(WorkshopCompleteResultItem.StatusRejected, blockedItem.Status);
+            Assert.Equal("network_zone_forbidden", blockedItem.ErrorCode);
+            Assert.Equal(requestsBeforeKnownWrongZone, handler.Requests.Count);
+            Assert.Single(service.Outbox.Snapshot());
         }
 
         [Fact]
@@ -635,6 +640,245 @@ namespace PrintWork.Core.Tests
                 new WorkshopObserverScope(DeploymentId, 2, "in01"),
                 new Dictionary<string, string> { ["P1"] = printerDir });
             observer.Dispose();
+        }
+
+        [Fact]
+        public async Task WorkshopShellViewModel_StreamReadyCatchUp502_DoesNotThrow_KeepsMark_AndSetsStatusMessage()
+        {
+            using var tmp = new TempDirScope();
+            var store = new LocalConfigStore(tmp.Path);
+            using var handler = new StubHttpHandler((req, _) =>
+            {
+                string path = req.RequestUri!.AbsolutePath;
+                if (path == "/api/auth/me")
+                {
+                    return StubHttpHandler.JsonResponse(HttpStatusCode.OK, MeJson());
+                }
+                if (path == "/api/orders" && req.RequestUri.Query.Contains("alert_after_event_id"))
+                {
+                    return StubHttpHandler.JsonResponse(HttpStatusCode.BadGateway, "{\"error_code\":\"bad_gateway\",\"message\":\"upstream failed\"}");
+                }
+                return StubHttpHandler.JsonResponse(HttpStatusCode.OK, "{\"items\":[]}");
+            });
+
+            using var api = new ApiClient(store, "1.0.0", handler);
+            api.SetBearerToken("tok", DeploymentId, 1);
+            var catchUp = new AlertCatchUpService(api);
+            var vm = new WorkshopShellViewModel(
+                api,
+                store,
+                new StubSmbProbe(),
+                new TestLocalizationProvider(),
+                clock: () => FixedNow,
+                deploymentId: DeploymentId,
+                alertCatchUp: catchUp);
+            await vm.InitializeAsync(new ActorInfo { Username = "in01", DisplayName = "In 01", RoleCode = "operator" });
+
+            await vm.HandleServerEventAsync(new ServerEventMessage { Type = "stream_ready", AlertThroughEventId = 10 });
+            Assert.Equal(10, catchUp.GetMark("in01"));
+
+            await vm.HandleServerEventAsync(new ServerEventMessage { Type = "stream_ready", AlertThroughEventId = 15 });
+            Assert.Equal(10, catchUp.GetMark("in01"));
+            Assert.False(string.IsNullOrWhiteSpace(vm.StatusMessage));
+        }
+
+        [Fact]
+        public async Task FlushOutboxAsync_TokenChangedToDifferentScope_MakesZeroHttpCalls_AndKeepsPending()
+        {
+            using var tmp = new TempDirScope();
+            var store = new LocalConfigStore(tmp.Path);
+            store.SaveOfflineOutbox(DeploymentId, "in01", new List<OfflineOutboxItem>
+            {
+                new()
+                {
+                    ClientOpId = "op-scope-1",
+                    Username = "in01",
+                    OrderId = 601,
+                    OrderCode = "PW-601",
+                    ExpectedRevision = 1,
+                    ExpectedFileVersion = 1,
+                    ClientCompletedAtMs = 1766630000000,
+                    QueuedAtMs = 1766630000000,
+                    SyncState = OfflineOutboxItem.SyncStatePending,
+                },
+            });
+
+            using var handler = new StubHttpHandler((_, _) =>
+                StubHttpHandler.JsonResponse(HttpStatusCode.OK, "{\"succeeded\":[],\"failed\":[]}"));
+            using var api = new ApiClient(store, "1.0.0", handler);
+            api.SetBearerToken("tok-1", DeploymentId, 1);
+            using var service = new WorkshopDeliveryService(api, store, new StubSmbProbe(), clock: () => FixedNow);
+            service.AttachScope(DeploymentId, 1, "in01");
+
+            api.SetBearerToken("tok-other", OtherDeploymentId, 2);
+            await service.FlushOutboxAsync();
+            Assert.Empty(handler.Requests);
+            Assert.Equal(OfflineOutboxItem.SyncStatePending, Assert.Single(service.Outbox!.Snapshot()).SyncState);
+
+            api.SetBearerToken("tok-2", DeploymentId, 2);
+            await service.FlushOutboxAsync();
+            Assert.Empty(handler.Requests);
+            Assert.Equal(OfflineOutboxItem.SyncStatePending, Assert.Single(service.Outbox!.Snapshot()).SyncState);
+        }
+
+        [Fact]
+        public async Task FlushOutboxAsync_TokenChangedMidBatch_StopsBeforeSecondChunk_AndKeepsRemainingPending()
+        {
+            using var tmp = new TempDirScope();
+            var store = new LocalConfigStore(tmp.Path);
+            var items = Enumerable.Range(1, 51)
+                .Select(i => new OfflineOutboxItem
+                {
+                    ClientOpId = $"op-batch-{i}",
+                    Username = "in01",
+                    OrderId = 700 + i,
+                    OrderCode = $"PW-{700 + i}",
+                    ExpectedRevision = 1,
+                    ExpectedFileVersion = 1,
+                    ClientCompletedAtMs = 1766630000000 + i,
+                    QueuedAtMs = 1766630000000 + i,
+                    SyncState = OfflineOutboxItem.SyncStatePending,
+                })
+                .ToList();
+            store.SaveOfflineOutbox(DeploymentId, "in01", items);
+
+            ApiClient? apiRef = null;
+            using var handler = new StubHttpHandler((_, body) =>
+            {
+                using JsonDocument reqDoc = JsonDocument.Parse(body);
+                string succeededJson = string.Join(
+                    ",",
+                    reqDoc.RootElement.GetProperty("items")
+                        .EnumerateArray()
+                        .Select(el =>
+                        {
+                            long id = el.GetProperty("id").GetInt64();
+                            string opId = el.GetProperty("client_op_id").GetString()!;
+                            return $"{{\"id\":{id},\"client_op_id\":\"{opId}\",\"revision\":2,\"status\":\"done\",\"file_version\":1}}";
+                        }));
+                apiRef!.SetBearerToken("tok-2", DeploymentId, 2);
+                return StubHttpHandler.JsonResponse(HttpStatusCode.OK, $"{{\"succeeded\":[{succeededJson}],\"failed\":[]}}");
+            });
+
+            using var api = new ApiClient(store, "1.0.0", handler);
+            apiRef = api;
+            api.SetBearerToken("tok-1", DeploymentId, 1);
+            using var service = new WorkshopDeliveryService(api, store, new StubSmbProbe(), clock: () => FixedNow);
+            service.AttachScope(DeploymentId, 1, "in01");
+
+            await service.FlushOutboxAsync();
+            Assert.Single(handler.Requests);
+            OfflineOutboxItem remaining = Assert.Single(service.Outbox!.Snapshot());
+            Assert.Equal(751L, remaining.OrderId);
+            Assert.Equal(OfflineOutboxItem.SyncStatePending, remaining.SyncState);
+        }
+
+        [Fact]
+        public async Task OnStreamReadyAsync_OutboxFlushReturns400_StillSetsAlertMark_AndNextReconnectCatchesUpAlerts()
+        {
+            using var tmp = new TempDirScope();
+            var store = new LocalConfigStore(tmp.Path);
+            store.SaveOfflineOutbox(DeploymentId, "in01", new List<OfflineOutboxItem>
+            {
+                new()
+                {
+                    ClientOpId = "op-400-1",
+                    Username = "in01",
+                    OrderId = 511,
+                    OrderCode = "PW-511",
+                    ExpectedRevision = 1,
+                    ExpectedFileVersion = 1,
+                    ClientCompletedAtMs = 1766630000000,
+                    QueuedAtMs = 1766630000000,
+                    SyncState = OfflineOutboxItem.SyncStatePending,
+                },
+            });
+
+            using var handler = new StubHttpHandler((req, _) =>
+            {
+                string path = req.RequestUri!.AbsolutePath;
+                if (path == "/api/auth/me")
+                {
+                    return StubHttpHandler.JsonResponse(HttpStatusCode.OK, MeJson());
+                }
+                if (path == "/api/orders/batch/complete")
+                {
+                    return StubHttpHandler.JsonResponse(HttpStatusCode.BadRequest, "{\"error_code\":\"validation_failed\",\"message\":\"bad\"}");
+                }
+                if (path == "/api/orders" && req.RequestUri.Query.Contains("alert_after_event_id=10"))
+                {
+                    return StubHttpHandler.JsonResponse(HttpStatusCode.OK, AlertPageJson(12, 512, "file_replaced", 12, false));
+                }
+                return StubHttpHandler.JsonResponse(HttpStatusCode.OK, "{\"items\":[]}");
+            });
+
+            using var api = new ApiClient(store, "1.0.0", handler);
+            api.SetBearerToken("tok", DeploymentId, 1);
+            var catchUp = new AlertCatchUpService(api);
+            using var service = new WorkshopDeliveryService(api, store, new StubSmbProbe(), alertCatchUp: catchUp, clock: () => FixedNow);
+            service.AttachScope(DeploymentId, 1, "in01");
+
+            WorkshopStreamReadyResult first = await service.OnStreamReadyAsync("in01", 10);
+            Assert.IsType<ApiException>(first.OutboxFlushError);
+            Assert.Equal(10, catchUp.GetMark("in01"));
+
+            WorkshopStreamReadyResult second = await service.OnStreamReadyAsync("in01", 15);
+            Assert.Equal(15, catchUp.GetMark("in01"));
+            Assert.Equal(new long[] { 12 }, second.Alerts.NewAlerts.Select(a => a.EventId).ToArray());
+        }
+
+        [Fact]
+        public async Task FlushOutboxAsync_SuccessfulFlush_ClearsIsWaitingWorkshopRoute()
+        {
+            using var tmp = new TempDirScope();
+            var store = new LocalConfigStore(tmp.Path);
+            bool forbidZone = true;
+            using var handler = new StubHttpHandler((_, body) =>
+            {
+                if (forbidZone)
+                {
+                    return StubHttpHandler.JsonResponse(HttpStatusCode.Forbidden, "{\"error_code\":\"network_zone_forbidden\",\"message\":\"workshop only\"}");
+                }
+                using JsonDocument reqDoc = JsonDocument.Parse(body);
+                string opId = reqDoc.RootElement.GetProperty("items")[0].GetProperty("client_op_id").GetString()!;
+                return StubHttpHandler.JsonResponse(HttpStatusCode.OK,
+                    $"{{\"succeeded\":[{{\"id\":109,\"client_op_id\":\"{opId}\",\"revision\":3,\"status\":\"done\",\"file_version\":1}}],\"failed\":[]}}");
+            });
+
+            using var api = new ApiClient(store, "1.0.0", handler);
+            api.SetBearerToken("tok", DeploymentId, 1);
+            using var service = new WorkshopDeliveryService(api, store, new StubSmbProbe(), clock: () => FixedNow);
+            service.AttachScope(DeploymentId, 1, "in01");
+
+            await service.CompleteOrdersBatchAsync(new[] { Detail(109) }, "in01");
+            Assert.True(service.IsWaitingWorkshopRoute);
+
+            forbidZone = false;
+            await service.FlushOutboxAsync();
+            Assert.False(service.IsWaitingWorkshopRoute);
+        }
+
+        [Fact]
+        public async Task MarkSeenAsync_RequiresAttachedActiveScopeAndMatchingSession()
+        {
+            using var tmp = new TempDirScope();
+            var store = new LocalConfigStore(tmp.Path);
+            using var handler = new StubHttpHandler((_, _) =>
+                StubHttpHandler.JsonResponse(HttpStatusCode.OK, "{\"order_id\":810,\"file_version\":1,\"seen_at\":1766640000000,\"revision\":3,\"ignored_stale\":false}"));
+
+            using var api = new ApiClient(store, "1.0.0", handler);
+            api.SetBearerToken("tok-1", DeploymentId, 1);
+            using var service = new WorkshopDeliveryService(api, store, new StubSmbProbe(), clock: () => FixedNow);
+
+            SeenResult? unattached = await service.MarkSeenAsync(Detail(810, fileVersion: 1, seenAt: null), "in01", 1);
+            Assert.Null(unattached);
+            Assert.Empty(handler.Requests);
+
+            service.AttachScope(DeploymentId, 1, "in01");
+            api.SetBearerToken("tok-2", DeploymentId, 2);
+            SeenResult? wrongSession = await service.MarkSeenAsync(Detail(810, fileVersion: 1, seenAt: null), "in01", 1);
+            Assert.Null(wrongSession);
+            Assert.Empty(handler.Requests);
         }
     }
 }

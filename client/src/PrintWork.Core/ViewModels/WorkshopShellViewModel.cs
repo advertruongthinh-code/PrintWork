@@ -911,7 +911,7 @@ namespace PrintWork.Core.ViewModels
                             UrgentAlertArrived?.Invoke(this, msg);
                         }
                     }
-                    catch (AlertCatchUpException)
+                    catch (Exception ex) when (!(ex is OperationCanceledException && ct.IsCancellationRequested))
                     {
                         StatusMessage = _loc.Get(LocalizationKeys.ConnCheckOrdersAfterGap);
                     }

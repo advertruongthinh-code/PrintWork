@@ -65,7 +65,6 @@ namespace PrintWork.Core.Services
         public string? Scope { get; set; }
         public IReadOnlyList<long> OrderIds { get; set; } = Array.Empty<long>();
         public IReadOnlyList<long>? SelectedIds { get; set; }
-        public string? ClientFilterSummary { get; set; }
     }
 
     // Manages immutable monthly live-report snapshots bound to load_id, session and role,
@@ -109,31 +108,6 @@ namespace PrintWork.Core.Services
             return latest.HasPostFinalizeChanges
                 ? ReportReconciliationState.HasDivergence
                 : ReportReconciliationState.Matched;
-        }
-
-        public LiveReportSnapshot Capture(MonthlyReportsView view, string roleCode)
-        {
-            if (view is null)
-            {
-                throw new ArgumentNullException(nameof(view));
-            }
-            if (string.IsNullOrWhiteSpace(roleCode))
-            {
-                throw new ArgumentException("Role code is required.", nameof(roleCode));
-            }
-
-            string normalizedRole = roleCode.Trim();
-            string yearMonth = (view.YearMonth ?? string.Empty).Trim();
-            Guid? deployment = _api.SessionDeploymentId;
-            long? session = _api.SessionId;
-
-            lock (_lock)
-            {
-                long generation = ++_generation;
-                LiveReportSnapshot snapshot = CreateSnapshot(generation, yearMonth, deployment, session, normalizedRole, view);
-                _current = snapshot;
-                return snapshot;
-            }
         }
 
         // Clears Current immediately so switching months or reloading cannot export the prior snapshot while in flight.
@@ -312,8 +286,7 @@ namespace PrintWork.Core.Services
                 snapshot.IncludeZone,
                 loc,
                 exportedBy,
-                _clock(),
-                request.ClientFilterSummary);
+                _clock());
         }
 
         public static FilteredExportDocument BuildDocument(
@@ -409,34 +382,27 @@ namespace PrintWork.Core.Services
             string exportedBy,
             Func<string, bool>? beforePublishCheck = null)
         {
-            if (request is null)
-            {
-                throw new OrderSnapshotException("invalid_export_request");
-            }
             if (string.IsNullOrWhiteSpace(destinationPath))
             {
                 throw new ArgumentException("Destination path is required.", nameof(destinationPath));
             }
-            if (loc is null)
-            {
-                throw new ArgumentNullException(nameof(loc));
-            }
-
-            string format = (request.Format ?? string.Empty).Trim().ToLowerInvariant();
+            string format = (request?.Format ?? string.Empty).Trim().ToLowerInvariant();
             if (format is not ("csv" or "xlsx"))
             {
                 throw new OrderSnapshotException("invalid_export_request");
             }
 
-            FilteredExportDocument document = BuildDocument(request, roleCode, loc, exportedBy);
+            FilteredExportDocument document = BuildDocument(request!, roleCode, loc, exportedBy);
 
-            // Re-validate before and after the publish hook so a concurrent reload or logout preserves the destination file.
-            GetValidSnapshot(request.LoadId, roleCode);
-            if (beforePublishCheck is not null && !beforePublishCheck(request.LoadId))
+            // Re-validate around the publish hook so a concurrent reload or logout preserves the destination file.
+            if (beforePublishCheck is not null)
             {
-                throw new OrderSnapshotException("stale_view");
+                if (!beforePublishCheck(request!.LoadId))
+                {
+                    throw new OrderSnapshotException("stale_view");
+                }
+                GetValidSnapshot(request.LoadId, roleCode);
             }
-            GetValidSnapshot(request.LoadId, roleCode);
 
             if (format == "csv")
             {
@@ -493,9 +459,9 @@ namespace PrintWork.Core.Services
             MonthlyReportsView view)
         {
             IReadOnlyList<ReportSnapshotItem> items = Array.AsReadOnly(
-                (view.LiveItems ?? new List<ReportSnapshotItem>()).Select(CloneItem).ToArray());
+                view.LiveItems?.ToArray() ?? Array.Empty<ReportSnapshotItem>());
             IReadOnlyList<MonthlyReportRecord> reports = Array.AsReadOnly(
-                (view.Reports ?? new List<MonthlyReportRecord>()).Select(CloneReport).ToArray());
+                view.Reports?.ToArray() ?? Array.Empty<MonthlyReportRecord>());
             ReportReconciliationState reconciliation = EvaluateReconciliation(reports);
 
             return new LiveReportSnapshot(
@@ -510,39 +476,5 @@ namespace PrintWork.Core.Services
                 reports,
                 reconciliation);
         }
-
-        private static ReportSnapshotItem CloneItem(ReportSnapshotItem src) => new()
-        {
-            OrderId = src.OrderId,
-            OrderCode = src.OrderCode,
-            CustomerName = src.CustomerName,
-            AssigneeUsername = src.AssigneeUsername,
-            AssigneeDisplayName = src.AssigneeDisplayName,
-            PerformerUsername = src.PerformerUsername,
-            PerformerDisplayName = src.PerformerDisplayName,
-            PrinterCode = src.PrinterCode,
-            PrinterName = src.PrinterName,
-            MaterialName = src.MaterialName,
-            WidthMm = src.WidthMm,
-            HeightMm = src.HeightMm,
-            Quantity = src.Quantity,
-            AreaMm2 = src.AreaMm2,
-            DoneAt = src.DoneAt,
-            LastNetworkZone = src.LastNetworkZone,
-        };
-
-        private static MonthlyReportRecord CloneReport(MonthlyReportRecord src) => new()
-        {
-            Id = src.Id,
-            YearMonth = src.YearMonth,
-            RevisionNo = src.RevisionNo,
-            CreatedByUsername = src.CreatedByUsername,
-            CreatedByDisplayName = src.CreatedByDisplayName,
-            TotalOrders = src.TotalOrders,
-            TotalAreaMm2 = src.TotalAreaMm2,
-            HasPostFinalizeChanges = src.HasPostFinalizeChanges,
-            CreatedAt = src.CreatedAt,
-            NetworkZone = src.NetworkZone,
-        };
     }
 }

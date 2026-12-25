@@ -101,6 +101,26 @@ namespace PrintWork.Core.Services
             }
         }
 
+        /// <summary>Atomically removes conflict entries for one order and persists; returns false if locked or none matched.</summary>
+        public bool TryDismissConflict(long orderId)
+        {
+            lock (_sync)
+            {
+                if (IsLocked)
+                {
+                    return false;
+                }
+                var next = _items.Where(item => !(item.OrderId == orderId &&
+                    string.Equals(item.SyncState, OfflineOutboxItem.SyncStateConflict, StringComparison.Ordinal))).ToList();
+                if (next.Count == _items.Count)
+                {
+                    return false;
+                }
+                PersistNoLock(next);
+                return true;
+            }
+        }
+
         public void Suspend() => IsSuspended = true;
 
         public bool Resume(Guid deploymentId, string username)

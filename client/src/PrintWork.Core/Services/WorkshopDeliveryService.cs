@@ -17,30 +17,17 @@ namespace PrintWork.Core.Services
         public const string StatusConflict = "conflict";
         public const string StatusRejected = "rejected";
 
-        [JsonPropertyName("id")]
-        public long Id { get; set; }
-
-        [JsonPropertyName("client_op_id")]
-        public string? ClientOpId { get; set; }
-
-        [JsonPropertyName("status")]
-        public string Status { get; set; } = string.Empty;
-
-        [JsonPropertyName("error_code")]
-        public string? ErrorCode { get; set; }
-
-        [JsonPropertyName("current_revision")]
-        public long? CurrentRevision { get; set; }
-
-        [JsonPropertyName("current_file_version")]
-        public int? CurrentFileVersion { get; set; }
+        [JsonPropertyName("id")] public long Id { get; set; }
+        [JsonPropertyName("client_op_id")] public string? ClientOpId { get; set; }
+        [JsonPropertyName("status")] public string Status { get; set; } = string.Empty;
+        [JsonPropertyName("error_code")] public string? ErrorCode { get; set; }
+        [JsonPropertyName("current_revision")] public long? CurrentRevision { get; set; }
+        [JsonPropertyName("current_file_version")] public int? CurrentFileVersion { get; set; }
     }
 
     public sealed class WorkshopCompleteResponse
     {
-        [JsonPropertyName("results")]
-        public List<WorkshopCompleteResultItem> Results { get; set; } = new();
-
+        [JsonPropertyName("results")] public List<WorkshopCompleteResultItem> Results { get; set; } = new();
         public bool AuthRequired { get; set; }
         public bool NetworkZoneForbidden { get; set; }
         public bool DeploymentMismatch { get; set; }
@@ -51,6 +38,7 @@ namespace PrintWork.Core.Services
     {
         public MeResponse? Me { get; set; }
         public WorkshopCompleteResponse OutboxFlush { get; set; } = new();
+        public Exception? OutboxFlushError { get; set; }
         public AlertCatchUpResult Alerts { get; set; } = new();
         public List<long> NewUrgentOrderIds { get; } = new();
     }
@@ -95,17 +83,8 @@ namespace PrintWork.Core.Services
             }
 
             _alertCatchUp = alertCatchUp ?? new AlertCatchUpService(apiClient);
-            if (fileObserver is null)
-            {
-                _fileObserver = new WorkshopFileObserver(smbProbe!);
-                _ownsFileObserver = true;
-            }
-            else
-            {
-                _fileObserver = fileObserver;
-                _ownsFileObserver = false;
-            }
-
+            _fileObserver = fileObserver ?? new WorkshopFileObserver(smbProbe!);
+            _ownsFileObserver = fileObserver is null;
             _clock = clock ?? (() => DateTimeOffset.UtcNow);
             _fileObserver.FileReadinessChanged += OnFileReadinessChanged;
             _fileObserver.WatcherStateChanged += OnWatcherStateChanged;
@@ -114,51 +93,24 @@ namespace PrintWork.Core.Services
         public event EventHandler<WorkshopFileReadinessEventArgs>? FileReadinessChanged;
         public event EventHandler<WorkshopWatcherStateChangedEventArgs>? WatcherStateChanged;
 
-        public AlertCatchUpService AlertCatchUp => _alertCatchUp;
-        public WorkshopFileObserver FileObserver => _fileObserver;
-
         public OfflineOutboxService? Outbox
         {
-            get
-            {
-                lock (_stateLock)
-                {
-                    return _outbox;
-                }
-            }
+            get { lock (_stateLock) { return _outbox; } }
         }
 
         public IReadOnlyCollection<long> UrgentAlertOrderIds
         {
-            get
-            {
-                lock (_stateLock)
-                {
-                    return _urgentAlertOrderIds.ToArray();
-                }
-            }
+            get { lock (_stateLock) { return _urgentAlertOrderIds.ToArray(); } }
         }
 
         public bool HasDeploymentMismatch
         {
-            get
-            {
-                lock (_stateLock)
-                {
-                    return _hasDeploymentMismatch;
-                }
-            }
+            get { lock (_stateLock) { return _hasDeploymentMismatch; } }
         }
 
         public bool IsWaitingWorkshopRoute
         {
-            get
-            {
-                lock (_stateLock)
-                {
-                    return _isWaitingWorkshopRoute;
-                }
-            }
+            get { lock (_stateLock) { return _isWaitingWorkshopRoute; } }
         }
 
         public void AttachScope(
@@ -269,7 +221,6 @@ namespace PrintWork.Core.Services
             var result = new WorkshopStreamReadyResult();
             MeResponse me = await _api.GetMeAsync(ct).ConfigureAwait(false);
             result.Me = me;
-
             if (string.IsNullOrWhiteSpace(username))
             {
                 return result;
@@ -288,15 +239,10 @@ namespace PrintWork.Core.Services
             OfflineOutboxService? outbox;
             lock (_stateLock)
             {
-                if (_disposed)
-                {
-                    return result;
-                }
-
-                if (_outbox is not null &&
-                    (_deploymentId != apiDeploymentId ||
-                     _sessionId != apiSessionId ||
-                     !string.Equals(_username, trimmedUsername, StringComparison.OrdinalIgnoreCase)))
+                if (_disposed ||
+                    (_outbox is not null &&
+                     (_deploymentId != apiDeploymentId || _sessionId != apiSessionId ||
+                      !string.Equals(_username, trimmedUsername, StringComparison.OrdinalIgnoreCase))))
                 {
                     return result;
                 }
@@ -311,8 +257,16 @@ namespace PrintWork.Core.Services
                 outbox.Resume(apiDeploymentId, me.Username);
             }
 
-            // Flush valid queued completions before advancing the alert mark.
-            result.OutboxFlush = await FlushOutboxAsync(ct).ConfigureAwait(false);
+            // Flush valid queued completions before advancing the alert mark; non-auth/non-mismatch errors do not block alerts.
+            try
+            {
+                result.OutboxFlush = await FlushOutboxAsync(ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (!(ex is OperationCanceledException && ct.IsCancellationRequested))
+            {
+                result.OutboxFlushError = ex;
+            }
+
             if (result.OutboxFlush.DeploymentMismatch || result.OutboxFlush.AuthRequired)
             {
                 return result;
@@ -321,7 +275,6 @@ namespace PrintWork.Core.Services
             AlertCatchUpResult caught = await _alertCatchUp
                 .OnStreamReadyAsync(trimmedUsername, alertThroughEventId, ct)
                 .ConfigureAwait(false);
-
             if (_api.SessionDeploymentId != apiDeploymentId || _api.SessionId != apiSessionId)
             {
                 return result;
@@ -329,8 +282,7 @@ namespace PrintWork.Core.Services
 
             lock (_stateLock)
             {
-                if (_outbox is not null &&
-                    (_deploymentId != apiDeploymentId || _sessionId != apiSessionId))
+                if (_outbox is not null && (_deploymentId != apiDeploymentId || _sessionId != apiSessionId))
                 {
                     return result;
                 }
@@ -355,10 +307,7 @@ namespace PrintWork.Core.Services
 
             if (orderId.HasValue)
             {
-                lock (_stateLock)
-                {
-                    _urgentAlertOrderIds.Add(orderId.Value);
-                }
+                lock (_stateLock) { _urgentAlertOrderIds.Add(orderId.Value); }
             }
 
             return true;
@@ -367,41 +316,17 @@ namespace PrintWork.Core.Services
         public IReadOnlyList<long> GetHiddenUrgentAlertIds(IEnumerable<long> visibleOrderIds)
         {
             var visible = new HashSet<long>(visibleOrderIds ?? Enumerable.Empty<long>());
-            lock (_stateLock)
-            {
-                return _urgentAlertOrderIds.Where(id => !visible.Contains(id)).ToList();
-            }
+            lock (_stateLock) { return _urgentAlertOrderIds.Where(id => !visible.Contains(id)).ToList(); }
         }
 
         public void ClearUrgentAlert(long orderId)
         {
-            lock (_stateLock)
-            {
-                _urgentAlertOrderIds.Remove(orderId);
-            }
-        }
-
-        public Task<WorkshopCompleteResponse> CompleteSingleOrderAsync(
-            OrderDetailResponse verifiedDetail,
-            string currentUsername,
-            string? reasonCode = null,
-            string? reasonText = null,
-            CancellationToken ct = default)
-        {
-            if (verifiedDetail is null)
-            {
-                throw new ArgumentNullException(nameof(verifiedDetail));
-            }
-
-            // Always route single-card completion through a 1-item batch so manual file_generation is checked.
-            return CompleteOrdersBatchAsync(new[] { verifiedDetail }, currentUsername, reasonCode, reasonText, ct);
+            lock (_stateLock) { _urgentAlertOrderIds.Remove(orderId); }
         }
 
         public async Task<WorkshopCompleteResponse> CompleteOrdersBatchAsync(
             IReadOnlyList<OrderDetailResponse> verifiedDetails,
             string currentUsername,
-            string? reasonCode = null,
-            string? reasonText = null,
             CancellationToken ct = default)
         {
             var response = new WorkshopCompleteResponse();
@@ -431,13 +356,7 @@ namespace PrintWork.Core.Services
 
                 string trimmedUser = (currentUsername ?? string.Empty).Trim();
                 string? scopeError = ValidateActiveScope(
-                    outbox,
-                    deploymentId,
-                    sessionId,
-                    scopeUser,
-                    deploymentMismatch,
-                    waitingWorkshopRoute,
-                    trimmedUser);
+                    outbox, deploymentId, sessionId, scopeUser, deploymentMismatch, waitingWorkshopRoute, trimmedUser);
 
                 long nowMs = _clock().ToUnixTimeMilliseconds();
                 Dictionary<long, OfflineOutboxItem> existingByOrderId = BuildExistingOutboxMap(outbox);
@@ -454,51 +373,49 @@ namespace PrintWork.Core.Services
                     OrderRecord order = detail.Order;
                     if (scopeError is not null)
                     {
-                        response.Results.Add(Rejected(order.Id, null, scopeError));
+                        response.Results.Add(MakeResult(order.Id, null, WorkshopCompleteResultItem.StatusRejected, scopeError));
                         continue;
                     }
 
                     if (!string.Equals(order.Status, "pending", StringComparison.Ordinal))
                     {
-                        response.Results.Add(Rejected(order.Id, null, "order_immutable_in_status"));
+                        response.Results.Add(MakeResult(order.Id, null, WorkshopCompleteResultItem.StatusRejected, "order_immutable_in_status"));
                         continue;
                     }
 
                     if (!order.PublishedAt.HasValue || order.FileVersion < 1)
                     {
-                        response.Results.Add(Rejected(order.Id, null, "validation_failed"));
+                        response.Results.Add(MakeResult(order.Id, null, WorkshopCompleteResultItem.StatusRejected, "validation_failed"));
                         continue;
                     }
 
                     if (!string.Equals(order.PerformerUsername?.Trim(), outbox!.Username, StringComparison.OrdinalIgnoreCase))
                     {
-                        response.Results.Add(Rejected(order.Id, null, "forbidden_role"));
+                        response.Results.Add(MakeResult(order.Id, null, WorkshopCompleteResultItem.StatusRejected, "forbidden_role"));
                         continue;
                     }
 
                     if (string.Equals(order.PathSourceType, "manual", StringComparison.OrdinalIgnoreCase) &&
                         string.IsNullOrWhiteSpace(detail.FileGeneration))
                     {
-                        response.Results.Add(Rejected(order.Id, null, "validation_failed"));
+                        response.Results.Add(MakeResult(order.Id, null, WorkshopCompleteResultItem.StatusRejected, "validation_failed"));
                         continue;
                     }
 
                     if (existingByOrderId.TryGetValue(order.Id, out OfflineOutboxItem? existing))
                     {
                         bool isConflict = string.Equals(existing.SyncState, OfflineOutboxItem.SyncStateConflict, StringComparison.Ordinal);
-                        response.Results.Add(new WorkshopCompleteResultItem
-                        {
-                            Id = order.Id,
-                            ClientOpId = existing.ClientOpId,
-                            Status = isConflict ? WorkshopCompleteResultItem.StatusConflict : WorkshopCompleteResultItem.StatusQueued,
-                            ErrorCode = isConflict ? "offline_complete_conflict" : null,
-                        });
+                        response.Results.Add(MakeResult(
+                            order.Id,
+                            existing.ClientOpId,
+                            isConflict ? WorkshopCompleteResultItem.StatusConflict : WorkshopCompleteResultItem.StatusQueued,
+                            isConflict ? "offline_complete_conflict" : null));
                         continue;
                     }
 
                     if (plannedByOrderId.TryGetValue(order.Id, out OfflineOutboxItem? duplicate))
                     {
-                        response.Results.Add(Queued(order.Id, duplicate.ClientOpId, null));
+                        response.Results.Add(MakeResult(order.Id, duplicate.ClientOpId, WorkshopCompleteResultItem.StatusQueued));
                         continue;
                     }
 
@@ -536,7 +453,7 @@ namespace PrintWork.Core.Services
                     string err = outbox!.IsLocked ? "offline_outbox_locked" : "internal_error";
                     foreach (OfflineOutboxItem item in toEnqueue)
                     {
-                        response.Results.Add(Rejected(item.OrderId, item.ClientOpId, err));
+                        response.Results.Add(MakeResult(item.OrderId, item.ClientOpId, WorkshopCompleteResultItem.StatusRejected, err));
                     }
                     return response;
                 }
@@ -545,12 +462,12 @@ namespace PrintWork.Core.Services
                 {
                     foreach (OfflineOutboxItem item in toEnqueue)
                     {
-                        response.Results.Add(Rejected(item.OrderId, item.ClientOpId, "offline_outbox_locked"));
+                        response.Results.Add(MakeResult(item.OrderId, item.ClientOpId, WorkshopCompleteResultItem.StatusRejected, "offline_outbox_locked"));
                     }
                     return response;
                 }
 
-                await SendChunksAsync(outbox!, toEnqueue, reasonCode, reasonText, rollbackOnNonTransientError: true, response, ct)
+                await SendChunksAsync(outbox!, deploymentId!.Value, sessionId!.Value, scopeUser!, toEnqueue, true, response, ct)
                     .ConfigureAwait(false);
                 return response;
             }
@@ -567,14 +484,20 @@ namespace PrintWork.Core.Services
             try
             {
                 OfflineOutboxService? outbox;
+                Guid? deploymentId;
+                long? sessionId;
+                string? scopeUser;
                 bool deploymentMismatch;
                 lock (_stateLock)
                 {
                     outbox = _outbox;
+                    deploymentId = _deploymentId;
+                    sessionId = _sessionId;
+                    scopeUser = _username;
                     deploymentMismatch = _hasDeploymentMismatch;
                 }
 
-                if (deploymentMismatch || outbox is not { CanSend: true })
+                if (deploymentMismatch || outbox is not { CanSend: true } || !HasCurrentScope(deploymentId, sessionId, scopeUser))
                 {
                     return response;
                 }
@@ -585,7 +508,7 @@ namespace PrintWork.Core.Services
                     return response;
                 }
 
-                await SendChunksAsync(outbox, pending, reasonCode: null, reasonText: null, rollbackOnNonTransientError: false, response, ct)
+                await SendChunksAsync(outbox, deploymentId!.Value, sessionId!.Value, scopeUser!, pending, false, response, ct)
                     .ConfigureAwait(false);
                 return response;
             }
@@ -597,26 +520,21 @@ namespace PrintWork.Core.Services
 
         public bool DismissConflict(long orderId)
         {
+            OfflineOutboxService? outbox;
+            lock (_stateLock) { outbox = _outbox; }
+            if (outbox is null || !outbox.TryDismissConflict(orderId))
+            {
+                return false;
+            }
+
             lock (_stateLock)
             {
-                if (_outbox is not { IsLocked: false } outbox)
+                if (ReferenceEquals(_outbox, outbox))
                 {
-                    return false;
+                    _urgentAlertOrderIds.Remove(orderId);
                 }
-
-                List<OfflineOutboxItem> items = outbox.Snapshot();
-                int removed = items.RemoveAll(o =>
-                    o.OrderId == orderId &&
-                    string.Equals(o.SyncState, OfflineOutboxItem.SyncStateConflict, StringComparison.Ordinal));
-                if (removed == 0)
-                {
-                    return false;
-                }
-
-                outbox.Commit(items);
-                _urgentAlertOrderIds.Remove(orderId);
-                return true;
             }
+            return true;
         }
 
         public async Task<SeenResult?> MarkSeenAsync(
@@ -631,14 +549,20 @@ namespace PrintWork.Core.Services
             }
 
             string trimmedUser = currentUsername.Trim();
+            Guid? deploymentId;
+            long? sessionId;
+            string? scopeUser;
             lock (_stateLock)
             {
-                if (_username is not null &&
-                    (!string.Equals(_username, trimmedUser, StringComparison.OrdinalIgnoreCase) ||
-                     _api.SessionDeploymentId != _deploymentId))
-                {
-                    return null;
-                }
+                deploymentId = _deploymentId;
+                sessionId = _sessionId;
+                scopeUser = _username;
+            }
+
+            if (!HasCurrentScope(deploymentId, sessionId, scopeUser) ||
+                !string.Equals(scopeUser, trimmedUser, StringComparison.OrdinalIgnoreCase))
+            {
+                return null;
             }
 
             OrderRecord order = verifiedDetail.Order;
@@ -657,34 +581,56 @@ namespace PrintWork.Core.Services
             {
                 lock (_stateLock)
                 {
-                    _urgentAlertOrderIds.Remove(order.Id);
+                    if (_deploymentId == deploymentId && _sessionId == sessionId)
+                    {
+                        _urgentAlertOrderIds.Remove(order.Id);
+                    }
                 }
             }
-
             return seen;
         }
 
         private async Task SendChunksAsync(
             OfflineOutboxService outbox,
+            Guid deploymentId,
+            long sessionId,
+            string scopeUser,
             List<OfflineOutboxItem> items,
-            string? reasonCode,
-            string? reasonText,
             bool rollbackOnNonTransientError,
             WorkshopCompleteResponse response,
             CancellationToken ct)
         {
             for (int offset = 0; offset < items.Count; offset += OfflineOutboxService.BatchSize)
             {
+                bool scopeChanged;
+                lock (_stateLock)
+                {
+                    scopeChanged = _disposed || _hasDeploymentMismatch || !ReferenceEquals(_outbox, outbox) ||
+                                   _deploymentId != deploymentId || _sessionId != sessionId ||
+                                   !string.Equals(_username, scopeUser, StringComparison.OrdinalIgnoreCase);
+                }
+
+                if (scopeChanged || !outbox.CanSend || !HasCurrentScope(deploymentId, sessionId, scopeUser))
+                {
+                    AppendRemaining(items, offset, response, WorkshopCompleteResultItem.StatusQueued, "session_revoked");
+                    break;
+                }
+
                 List<OfflineOutboxItem> chunk = items.GetRange(
-                    offset,
-                    Math.Min(OfflineOutboxService.BatchSize, items.Count - offset));
+                    offset, Math.Min(OfflineOutboxService.BatchSize, items.Count - offset));
                 BatchCompleteItemsRequest request = OfflineOutboxService.BuildRequest(chunk);
-                request.ReasonCode = reasonCode;
-                request.ReasonText = reasonText;
 
                 try
                 {
                     BatchOrderResponse batchResp = await _api.BatchCompleteOrdersAsync(request, ct).ConfigureAwait(false);
+                    lock (_stateLock)
+                    {
+                        if (_deploymentId == deploymentId && _sessionId == sessionId)
+                        {
+                            _isWaitingWorkshopRoute = false;
+                        }
+                    }
+
                     ApplyChunkResponse(outbox, chunk, batchResp, response);
                 }
                 catch (ApiException ex) when (ex.StatusCode == HttpStatusCode.Conflict &&
@@ -692,9 +638,11 @@ namespace PrintWork.Core.Services
                 {
                     lock (_stateLock)
                     {
-                        _hasDeploymentMismatch = true;
+                        if (_deploymentId == deploymentId && _sessionId == sessionId)
+                        {
+                            _hasDeploymentMismatch = true;
+                        }
                     }
-
                     response.DeploymentMismatch = true;
                     AppendRemaining(items, offset, response, WorkshopCompleteResultItem.StatusRejected, "deployment_mismatch");
                     break;
@@ -710,9 +658,11 @@ namespace PrintWork.Core.Services
                 {
                     lock (_stateLock)
                     {
-                        _isWaitingWorkshopRoute = true;
+                        if (_deploymentId == deploymentId && _sessionId == sessionId)
+                        {
+                            _isWaitingWorkshopRoute = true;
+                        }
                     }
-
                     response.NetworkZoneForbidden = true;
                     AppendRemaining(items, offset, response, WorkshopCompleteResultItem.StatusQueued, ex.ErrorCode);
                     break;
@@ -720,15 +670,13 @@ namespace PrintWork.Core.Services
                 catch (Exception ex) when (IsTransientOrServerError(ex))
                 {
                     response.IsOffline = true;
-                    string? errorCode = (ex as ApiException)?.ErrorCode;
                     foreach (OfflineOutboxItem item in chunk)
                     {
                         item.RetryCount++;
                         item.LastError = ex.Message;
                     }
-
                     TryCommitBestEffort(outbox, outbox.Snapshot());
-                    AppendRemaining(items, offset, response, WorkshopCompleteResultItem.StatusQueued, errorCode);
+                    AppendRemaining(items, offset, response, WorkshopCompleteResultItem.StatusQueued, (ex as ApiException)?.ErrorCode);
                     break;
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -741,14 +689,11 @@ namespace PrintWork.Core.Services
                     if (rollbackOnNonTransientError)
                     {
                         // Never silently queue newly submitted items on TLS or other non-transient failures.
-                        var rollbackIds = new HashSet<string>(
-                            items.Skip(offset).Select(i => i.ClientOpId),
-                            StringComparer.Ordinal);
+                        var rollbackIds = new HashSet<string>(items.Skip(offset).Select(i => i.ClientOpId), StringComparer.Ordinal);
                         List<OfflineOutboxItem> remaining = outbox.Snapshot();
                         remaining.RemoveAll(i => rollbackIds.Contains(i.ClientOpId));
                         TryCommitBestEffort(outbox, remaining);
                     }
-
                     throw;
                 }
             }
@@ -761,40 +706,33 @@ namespace PrintWork.Core.Services
             WorkshopCompleteResponse response)
         {
             OutboxApplyResult applied = outbox.ApplyResponse(
-                chunk,
-                batchResp,
-                fail => string.IsNullOrWhiteSpace(fail.Message) ? fail.ErrorCode : fail.Message);
+                chunk, batchResp, fail => string.IsNullOrWhiteSpace(fail.Message) ? fail.ErrorCode : fail.Message);
 
             lock (_stateLock)
             {
-                foreach (long syncedId in applied.SyncedOrderIds)
+                if (ReferenceEquals(_outbox, outbox))
                 {
-                    _urgentAlertOrderIds.Remove(syncedId);
+                    foreach (long syncedId in applied.SyncedOrderIds)
+                    {
+                        _urgentAlertOrderIds.Remove(syncedId);
+                    }
                 }
             }
 
             var handledOps = new HashSet<string>(StringComparer.Ordinal);
             foreach (BatchOrderSucceeded ok in batchResp.Succeeded)
             {
-                OfflineOutboxItem? item = chunk.FirstOrDefault(o => o.OrderId == ok.Id && MatchesOp(o, ok.ClientOpId));
-                string? opId = ok.ClientOpId ?? item?.ClientOpId;
+                string? opId = ok.ClientOpId ?? chunk.FirstOrDefault(o => o.OrderId == ok.Id && MatchesOp(o, ok.ClientOpId))?.ClientOpId;
                 if (opId is not null)
                 {
                     handledOps.Add(opId);
                 }
-
-                response.Results.Add(new WorkshopCompleteResultItem
-                {
-                    Id = ok.Id,
-                    ClientOpId = opId,
-                    Status = WorkshopCompleteResultItem.StatusCompleted,
-                });
+                response.Results.Add(MakeResult(ok.Id, opId, WorkshopCompleteResultItem.StatusCompleted));
             }
 
             foreach (BatchOrderFailed fail in batchResp.Failed)
             {
-                OfflineOutboxItem? item = chunk.FirstOrDefault(o => o.OrderId == fail.Id && MatchesOp(o, fail.ClientOpId));
-                string? opId = fail.ClientOpId ?? item?.ClientOpId;
+                string? opId = fail.ClientOpId ?? chunk.FirstOrDefault(o => o.OrderId == fail.Id && MatchesOp(o, fail.ClientOpId))?.ClientOpId;
                 if (opId is not null)
                 {
                     handledOps.Add(opId);
@@ -806,37 +744,35 @@ namespace PrintWork.Core.Services
                     status = WorkshopCompleteResultItem.StatusConflict;
                     lock (_stateLock)
                     {
-                        _urgentAlertOrderIds.Add(fail.Id);
+                        if (ReferenceEquals(_outbox, outbox))
+                        {
+                            _urgentAlertOrderIds.Add(fail.Id);
+                        }
                     }
-                }
-                else if (fail.StatusCode >= 500)
-                {
-                    status = WorkshopCompleteResultItem.StatusQueued;
                 }
                 else
                 {
-                    status = WorkshopCompleteResultItem.StatusRejected;
+                    status = fail.StatusCode >= 500
+                        ? WorkshopCompleteResultItem.StatusQueued
+                        : WorkshopCompleteResultItem.StatusRejected;
                 }
 
-                response.Results.Add(new WorkshopCompleteResultItem
-                {
-                    Id = fail.Id,
-                    ClientOpId = opId,
-                    Status = status,
-                    ErrorCode = fail.ErrorCode,
-                    CurrentRevision = fail.Conflict?.CurrentRevision,
-                    CurrentFileVersion = fail.Conflict?.CurrentFileVersion,
-                });
+                response.Results.Add(MakeResult(fail.Id, opId, status, fail.ErrorCode, fail.Conflict));
             }
 
             foreach (OfflineOutboxItem item in chunk)
             {
                 if (!handledOps.Contains(item.ClientOpId))
                 {
-                    response.Results.Add(Queued(item.OrderId, item.ClientOpId, null));
+                    response.Results.Add(MakeResult(item.OrderId, item.ClientOpId, WorkshopCompleteResultItem.StatusQueued));
                 }
             }
         }
+
+        private bool HasCurrentScope(Guid? deploymentId, long? sessionId, string? username)
+            => deploymentId is Guid dep && sessionId is long sid && !string.IsNullOrWhiteSpace(username) &&
+               _api.SessionDeploymentId == dep && _api.SessionId == sid &&
+               (_api.CurrentUsername is null || string.Equals(_api.CurrentUsername, username, StringComparison.OrdinalIgnoreCase));
 
         private string? ValidateActiveScope(
             OfflineOutboxService? outbox,
@@ -851,33 +787,23 @@ namespace PrintWork.Core.Services
             {
                 return "session_revoked";
             }
-
             if (deploymentMismatch || (_api.SessionDeploymentId.HasValue && _api.SessionDeploymentId != outbox.DeploymentId))
             {
                 return "deployment_mismatch";
             }
-
-            if (_api.SessionDeploymentId is null || _api.SessionId != sessionId || outbox.IsSuspended)
+            if (!HasCurrentScope(deploymentId, sessionId, scopeUser) || outbox.IsSuspended)
             {
                 return "session_revoked";
             }
-
             if (waitingWorkshopRoute)
             {
                 return "network_zone_forbidden";
             }
-
             if (!string.Equals(currentUsername, outbox.Username, StringComparison.OrdinalIgnoreCase))
             {
                 return "forbidden_role";
             }
-
-            if (outbox.IsLocked)
-            {
-                return "offline_outbox_locked";
-            }
-
-            return null;
+            return outbox.IsLocked ? "offline_outbox_locked" : null;
         }
 
         private static Dictionary<long, OfflineOutboxItem> BuildExistingOutboxMap(OfflineOutboxService? outbox)
@@ -897,7 +823,6 @@ namespace PrintWork.Core.Services
                     map[item.OrderId] = item;
                 }
             }
-
             return map;
         }
 
@@ -910,15 +835,24 @@ namespace PrintWork.Core.Services
         {
             for (int i = offset; i < items.Count; i++)
             {
-                response.Results.Add(new WorkshopCompleteResultItem
-                {
-                    Id = items[i].OrderId,
-                    ClientOpId = items[i].ClientOpId,
-                    Status = status,
-                    ErrorCode = errorCode,
-                });
+                response.Results.Add(MakeResult(items[i].OrderId, items[i].ClientOpId, status, errorCode));
             }
         }
+
+        private static WorkshopCompleteResultItem MakeResult(
+            long id,
+            string? clientOpId,
+            string status,
+            string? errorCode = null,
+            BatchConflictInfo? conflict = null) => new()
+            {
+                Id = id,
+                ClientOpId = clientOpId,
+                Status = status,
+                ErrorCode = errorCode,
+                CurrentRevision = conflict?.CurrentRevision,
+                CurrentFileVersion = conflict?.CurrentFileVersion,
+            };
 
         private static bool IsConflictErrorCode(int statusCode, string? errorCode)
             => statusCode == 409 &&
@@ -932,24 +866,6 @@ namespace PrintWork.Core.Services
         private static bool MatchesOp(OfflineOutboxItem item, string? clientOpId)
             => string.IsNullOrWhiteSpace(clientOpId) ||
                string.Equals(item.ClientOpId, clientOpId, StringComparison.Ordinal);
-
-        private static WorkshopCompleteResultItem Rejected(long id, string? clientOpId, string errorCode)
-            => new()
-            {
-                Id = id,
-                ClientOpId = clientOpId,
-                Status = WorkshopCompleteResultItem.StatusRejected,
-                ErrorCode = errorCode,
-            };
-
-        private static WorkshopCompleteResultItem Queued(long id, string? clientOpId, string? errorCode)
-            => new()
-            {
-                Id = id,
-                ClientOpId = clientOpId,
-                Status = WorkshopCompleteResultItem.StatusQueued,
-                ErrorCode = errorCode,
-            };
 
         private void TryCommitBestEffort(OfflineOutboxService outbox, List<OfflineOutboxItem> items)
         {

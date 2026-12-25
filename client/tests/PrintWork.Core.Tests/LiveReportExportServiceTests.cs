@@ -71,6 +71,21 @@ namespace PrintWork.Core.Tests
             return (api, tmp, new TestLocalizationProvider());
         }
 
+        private static async Task<(LiveReportExportService Service, LiveReportSnapshot Snapshot)> LoadSnapshotAsync(
+            ApiClient api,
+            MonthlyReportsView view,
+            string roleCode)
+        {
+            var svc = new LiveReportExportService(api, () => FixedNow);
+            return (svc, (await svc.LoadAsync(view.YearMonth, roleCode))!);
+        }
+
+        private static StubHttpHandler JsonHandler(MonthlyReportsView view)
+        {
+            string json = JsonSerializer.Serialize(view, ApiClient.JsonOptions);
+            return new StubHttpHandler((_, _) => StubHttpHandler.JsonResponse(HttpStatusCode.OK, json));
+        }
+
         [Fact]
         public async Task LoadAsync_And_Invalidation_Reject_Stale_LoadId_And_Preserve_Destination()
         {
@@ -114,16 +129,16 @@ namespace PrintWork.Core.Tests
                 api.SetBearerToken("tok", DeploymentA, 11);
                 AssertStale(() => svc.Export(Request("csv", dec.LoadId, 3), outPath, "manager", loc, "Mgr"), outPath);
 
-                // Recapture under session 11, then change deployment ID.
-                LiveReportSnapshot re = svc.Capture(View("2026-12", Item(3)), "manager");
+                // Reload under session 11, then change deployment ID.
+                LiveReportSnapshot re = (await svc.LoadAsync("2026-12", "manager"))!;
                 api.SetBearerToken("tok", DeploymentB, 11);
-                AssertStale(() => svc.Export(Request("csv", re.LoadId, 3), outPath, "manager", loc, "Mgr"), outPath);
+                AssertStale(() => svc.Export(Request("csv", re.LoadId, re.Items[0].OrderId), outPath, "manager", loc, "Mgr"), outPath);
 
                 // Explicit Invalidate() clears Current and rejects export.
-                LiveReportSnapshot active = svc.Capture(View("2026-12", Item(4)), "manager");
+                LiveReportSnapshot active = (await svc.LoadAsync("2026-12", "manager"))!;
                 svc.Invalidate();
                 Assert.Null(svc.Current);
-                AssertStale(() => svc.Export(Request("csv", active.LoadId, 4), outPath, "manager", loc, "Mgr"), outPath);
+                AssertStale(() => svc.Export(Request("csv", active.LoadId, active.Items[0].OrderId), outPath, "manager", loc, "Mgr"), outPath);
             }
         }
 
@@ -143,9 +158,13 @@ namespace PrintWork.Core.Tests
                 {
                     apiRef!.SetBearerToken("tok2", DeploymentB, 99);
                 }
-                else
+                else if (scenario == 2)
                 {
                     return StubHttpHandler.JsonResponse(HttpStatusCode.Forbidden, "{\"error_code\":\"forbidden\",\"message\":\"no\"}");
+                }
+                else if (scenario == 3)
+                {
+                    return StubHttpHandler.JsonResponse(HttpStatusCode.OK, JsonSerializer.Serialize(View("2026-12", Item(1)), ApiClient.JsonOptions));
                 }
                 return StubHttpHandler.JsonResponse(HttpStatusCode.OK, "{\"year_month\":\"2026-12\",\"reports\":[],\"live_items\":[]}");
             });
@@ -163,46 +182,24 @@ namespace PrintWork.Core.Tests
                 Assert.Null(await svc.LoadAsync("2026-12", "manager"));
                 Assert.Null(svc.Current);
 
+                scenario = 3;
+                Assert.NotNull(await svc.LoadAsync("2026-12", "manager"));
                 scenario = 2;
-                svc.Capture(View("2026-12", Item(1)), "manager");
                 await Assert.ThrowsAsync<ApiException>(() => svc.LoadAsync("2026-12", "manager"));
                 Assert.Null(svc.Current);
             }
         }
 
         [Fact]
-        public void Capture_ClonesItems_SoCallerMutationDoesNotLeak()
+        public async Task ResolveExportItems_Handles_Ordering_Selection_Scope_And_InvalidRequests()
         {
-            (ApiClient api, TempDirScope tmp, _) = CreateHarness();
+            MonthlyReportsView view = View("2026-12", Item(1), Item(2), Item(3));
+            using var handler = JsonHandler(view);
+            (ApiClient api, TempDirScope tmp, _) = CreateHarness(handler);
             using (tmp)
             using (api)
             {
-                MonthlyReportsView view = View("2026-12", Item(1, customer: "Original"));
-                view.Reports.Add(new MonthlyReportRecord { Id = 1, RevisionNo = 1, HasPostFinalizeChanges = false });
-                var svc = new LiveReportExportService(api, () => FixedNow);
-
-                LiveReportSnapshot snap = svc.Capture(view, "coordinator");
-                view.LiveItems[0].CustomerName = "Mutated";
-                view.LiveItems.Add(Item(2));
-                view.Reports[0].HasPostFinalizeChanges = true;
-
-                Assert.Single(snap.Items);
-                Assert.Equal("Original", snap.Items[0].CustomerName);
-                Assert.Equal(ReportReconciliationState.Matched, snap.ReconciliationState);
-                Assert.False(snap.Reports[0].HasPostFinalizeChanges);
-                Assert.False(snap.IncludeZone);
-            }
-        }
-
-        [Fact]
-        public void ResolveExportItems_Handles_Ordering_Selection_Scope_And_InvalidRequests()
-        {
-            (ApiClient api, TempDirScope tmp, _) = CreateHarness();
-            using (tmp)
-            using (api)
-            {
-                var svc = new LiveReportExportService(api, () => FixedNow);
-                LiveReportSnapshot snap = svc.Capture(View("2026-12", Item(1), Item(2), Item(3)), "coordinator");
+                (_, LiveReportSnapshot snap) = await LoadSnapshotAsync(api, view, "coordinator");
 
                 // Reordered order_ids are preserved verbatim.
                 Assert.Equal(
@@ -240,14 +237,15 @@ namespace PrintWork.Core.Tests
         }
 
         [Fact]
-        public void Export_BeforePublishCheck_False_And_InvalidFormat_Preserve_Destination()
+        public async Task Export_BeforePublishCheck_False_And_InvalidFormat_Preserve_Destination()
         {
-            (ApiClient api, TempDirScope tmp, TestLocalizationProvider loc) = CreateHarness();
+            MonthlyReportsView view = View("2026-12", Item(1));
+            using var handler = JsonHandler(view);
+            (ApiClient api, TempDirScope tmp, TestLocalizationProvider loc) = CreateHarness(handler);
             using (tmp)
             using (api)
             {
-                var svc = new LiveReportExportService(api, () => FixedNow);
-                LiveReportSnapshot snap = svc.Capture(View("2026-12", Item(1)), "manager");
+                (LiveReportExportService svc, LiveReportSnapshot snap) = await LoadSnapshotAsync(api, view, "manager");
                 string outPath = Path.Combine(tmp.Path, "existing.xlsx");
                 File.WriteAllText(outPath, "original");
 
@@ -266,22 +264,21 @@ namespace PrintWork.Core.Tests
         }
 
         [Fact]
-        public void Export_Csv_And_Xlsx_EnforceRoleZone_Bom_FormulaEscaping_And_IntegerMm2Sum()
+        public async Task Export_Csv_And_Xlsx_EnforceRoleZone_Bom_FormulaEscaping_And_IntegerMm2Sum()
         {
-            (ApiClient api, TempDirScope tmp, TestLocalizationProvider loc) = CreateHarness();
+            // Three 333,333 mm2 items sum to 999,999 mm2 -> 1.00 m2 (not 0.33 * 3 = 0.99).
+            MonthlyReportsView view = View(
+                "2026-12",
+                Item(1, code: "PW-1", areaMm2: 333_333, qty: 2, customer: "  =SUM(A1)", zone: "office_lan"),
+                Item(2, code: "PW-2", areaMm2: 333_333, qty: 1, customer: "", performer: "", printer: "Wit", widthMm: 0, heightMm: 0, zone: null),
+                Item(3, code: "PW-3", areaMm2: 333_333, qty: 3, customer: "Khach C", zone: "workshop_lan"));
+            using var handler = JsonHandler(view);
+            (ApiClient api, TempDirScope tmp, TestLocalizationProvider loc) = CreateHarness(handler);
             using (tmp)
             using (api)
             {
-                var svc = new LiveReportExportService(api, () => FixedNow);
-                // Three 333,333 mm2 items sum to 999,999 mm2 -> 1.00 m2 (not 0.33 * 3 = 0.99).
-                MonthlyReportsView view = View(
-                    "2026-12",
-                    Item(1, code: "PW-1", areaMm2: 333_333, qty: 2, customer: "  =SUM(A1)", zone: "office_lan"),
-                    Item(2, code: "PW-2", areaMm2: 333_333, qty: 1, customer: "", performer: "", printer: "Wit", widthMm: 0, heightMm: 0, zone: null),
-                    Item(3, code: "PW-3", areaMm2: 333_333, qty: 3, customer: "Khach C", zone: "workshop_lan"));
-
                 // Coordinator export: no LastNetworkZone column.
-                LiveReportSnapshot coordSnap = svc.Capture(view, "coordinator");
+                (LiveReportExportService svc, LiveReportSnapshot coordSnap) = await LoadSnapshotAsync(api, view, "coordinator");
                 string csvPath = Path.Combine(tmp.Path, "coord.csv");
                 svc.Export(new LiveReportExportRequest
                 {
@@ -304,16 +301,17 @@ namespace PrintWork.Core.Tests
                 Assert.Contains("\"'-" + "\"", lines[3]);
 
                 // Manager export: includes LastNetworkZone column, numeric cells, integer-summed total in metadata.
-                LiveReportSnapshot mgrSnap = svc.Capture(view, "manager");
+                LiveReportSnapshot mgrSnap = (await svc.LoadAsync(view.YearMonth, "manager"))!;
                 string xlsxPath = Path.Combine(tmp.Path, "mgr.xlsx");
+                File.WriteAllText(xlsxPath, "stale-xlsx");
                 svc.Export(new LiveReportExportRequest
                 {
                     Format = "xlsx",
                     LoadId = mgrSnap.LoadId,
                     Scope = "filtered",
                     OrderIds = new long[] { 3, 1, 2 },
-                    ClientFilterSummary = "printer=all",
                 }, xlsxPath, "manager", loc, "Mgr");
+                Assert.Empty(Directory.GetFiles(tmp.Path, "*.tmp.*"));
 
                 using var zip = ZipFile.OpenRead(xlsxPath);
                 XDocument sheet1 = LoadXml(zip, "xl/worksheets/sheet1.xml");
@@ -335,26 +333,32 @@ namespace PrintWork.Core.Tests
                 var meta = sheet2.Descendants(NsMain + "row")
                     .ToDictionary(r => CellText(r, 0), r => CellText(r, 1));
                 Assert.Equal("year_month=2026-12", meta[loc.Get(LocalizationKeys.ExportMetaServerFilters)]);
-                Assert.Equal("printer=all", meta[loc.Get(LocalizationKeys.ExportMetaClientFilters)]);
+                Assert.Equal("'-", meta[loc.Get(LocalizationKeys.ExportMetaClientFilters)]);
                 Assert.Equal("3 / 3", meta[loc.Get(LocalizationKeys.ExportMetaRowScope)]);
                 Assert.Equal("1.00", meta[loc.Get(LocalizationKeys.ExportMetaTotalAreaM2)]);
                 Assert.Equal("'-", meta[loc.Get(LocalizationKeys.ExportMetaTruncatedNote)]);
+
+                // Static overload retains optional clientFilterSummary for WPF.
+                FilteredExportDocument wpfDoc = LiveReportExportService.BuildDocument(
+                    mgrSnap.Items, mgrSnap.Items.Count, mgrSnap.YearMonth, mgrSnap.IncludeZone, loc, "Mgr", FixedNow, "printer=all");
+                Assert.Equal(
+                    "printer=all",
+                    wpfDoc.MetadataRows.Single(kv => kv.Key == loc.Get(LocalizationKeys.ExportMetaClientFilters)).Value);
             }
         }
 
         [Fact]
-        public void Capture_Handles_ReportSnapshotItem_Without_Revision_Or_Optional_Fields()
+        public async Task LoadAsync_Handles_ReportSnapshotItem_Without_Revision_Or_Optional_Fields()
         {
-            const string rawItem = "{\"order_id\":7,\"order_code\":\"PW-7\",\"quantity\":1,\"area_mm2\":500000,\"done_at\":1796146200000}";
-            ReportSnapshotItem item = JsonSerializer.Deserialize<ReportSnapshotItem>(rawItem, ApiClient.JsonOptions)!;
-            Assert.Equal(7, item.OrderId);
-
-            (ApiClient api, TempDirScope tmp, TestLocalizationProvider loc) = CreateHarness();
+            const string rawJson = "{\"year_month\":\"2026-12\",\"reports\":[],\"live_items\":[{\"order_id\":7,\"order_code\":\"PW-7\",\"quantity\":1,\"area_mm2\":500000,\"done_at\":1796146200000}]}";
+            using var handler = new StubHttpHandler((_, _) => StubHttpHandler.JsonResponse(HttpStatusCode.OK, rawJson));
+            (ApiClient api, TempDirScope tmp, TestLocalizationProvider loc) = CreateHarness(handler);
             using (tmp)
             using (api)
             {
                 var svc = new LiveReportExportService(api, () => FixedNow);
-                LiveReportSnapshot snap = svc.Capture(View("2026-12", item), "manager");
+                LiveReportSnapshot snap = (await svc.LoadAsync("2026-12", "manager"))!;
+                Assert.Equal(7, snap.Items[0].OrderId);
                 FilteredExportDocument doc = svc.BuildDocument(Request("xlsx", snap.LoadId, 7), "manager", loc, "Mgr");
                 Assert.Single(doc.Rows);
                 Assert.Equal("PW-7", doc.Rows[0][0].TextValue);

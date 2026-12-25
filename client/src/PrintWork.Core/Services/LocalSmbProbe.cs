@@ -341,18 +341,7 @@ namespace PrintWork.Core.Services
                 return LocalSmbCheckResult.Unverified;
             }
 
-            if (BuildUncPathUnderRoot(unc, relPath) is not string path)
-            {
-                return LocalSmbCheckResult.InvalidPath;
-            }
-            TimeSpan effectiveBudget = timeout.HasValue && timeout.Value < ProbeBudget ? timeout.Value : ProbeBudget;
-            bool? exists = await ProbeWithinBudgetAsync(_ => Task.FromResult(File.Exists(path)), effectiveBudget, ct);
-            if (!exists.HasValue)
-            {
-                return LocalSmbCheckResult.TimedOut;
-            }
-
-            return exists.Value ? LocalSmbCheckResult.Exists : LocalSmbCheckResult.Missing;
+            return await ProbeFileUnderRootAsync(unc, relPath, timeout, ct).ConfigureAwait(false);
         }
 
         private static async Task<bool?> ProbeWithinBudgetAsync(
