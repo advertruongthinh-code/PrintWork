@@ -25,6 +25,7 @@ const SORTS = {
 };
 const DEFAULTS = { group_by: "none", sort_by: "updated_at", sort_direction: "desc", collapsed_columns: [], collapsed_groups: [], pinned_order_ids: [] };
 const MAX_ITEMS = 50; // per request, as the server
+const MAX_SAVED = 200; // pins or folded groups that Core keeps; the oldest go first
 const DRAG_PX = 5;
 // Cards drawn per column at first, more than fill it (a card is over 100 px high); the next ones follow while it scrolls.
 const page = () => Math.max(12, Math.ceil(window.innerHeight / 100));
@@ -64,7 +65,7 @@ export function initKanban(app) {
   const stop = {}; // lane -> id of the card that takes the Tab key
 
   const byId = (id) => store.rows.find((r) => r.id === id);
-  const isPinned = (id) => prefs.pinned_order_ids.indexOf(String(id)) >= 0;
+  const isPinned = (id) => prefs.pinned_order_ids.indexOf(id) >= 0;
   const canComplete = (r) => Boolean(r) && r.status === "ready" && r.can_complete === true && !queue.locked && !busy.has(r.id);
   const isUrgent = (r) => raised.has(r.id) || (r.urgent === true && opened.get(r.id) !== r.revision);
   const picks = () => {
@@ -75,7 +76,7 @@ export function initKanban(app) {
   // ---------- Layout of the account ----------
   function applyLayout(data) {
     const k = data.kanban || {};
-    Object.keys(DEFAULTS).forEach((key) => { prefs[key] = Array.isArray(DEFAULTS[key]) ? (Array.isArray(k[key]) ? k[key].map(String) : []) : k[key] || DEFAULTS[key]; });
+    Object.keys(DEFAULTS).forEach((key) => { prefs[key] = Array.isArray(DEFAULTS[key]) ? (Array.isArray(k[key]) ? k[key].slice() : []) : k[key] || DEFAULTS[key]; });
     if (!GROUPS[prefs.group_by]) prefs.group_by = DEFAULTS.group_by;
     if (!SORTS[prefs.sort_by]) prefs.sort_by = DEFAULTS.sort_by;
     if (LANES.every((x) => prefs.collapsed_columns.indexOf(x) >= 0)) prefs.collapsed_columns = LANES.filter((x) => x !== "ready");
@@ -84,7 +85,7 @@ export function initKanban(app) {
   const save = () => saveLayout("kanban", () => ({ patch: { kanban: Object.assign({}, prefs) } }));
   function toggle(key, value) {
     const list = prefs[key];
-    prefs[key] = list.indexOf(value) >= 0 ? list.filter((x) => x !== value) : list.concat(value);
+    prefs[key] = list.indexOf(value) >= 0 ? list.filter((x) => x !== value) : list.concat(value).slice(-MAX_SAVED);
     render();
     save();
   }
@@ -239,7 +240,7 @@ export function initKanban(app) {
   function sorted(rows) {
     const value = SORTS[prefs.sort_by][2];
     const dir = prefs.sort_direction === "asc" ? 1 : -1;
-    const pinAt = new Map(prefs.pinned_order_ids.map((id, i) => [Number(id), i]));
+    const pinAt = new Map(prefs.pinned_order_ids.map((id, i) => [id, i]));
     const at = (r) => (pinAt.has(r.id) ? pinAt.get(r.id) : Infinity);
     return rows.sort((a, b) => {
       const [pa, pb] = [at(a), at(b)];
@@ -575,7 +576,7 @@ export function initKanban(app) {
       setNotice("kanban-load", null);
       setNotice("kanban-route", meta.waiting_workshop_route ? { danger: true, text: t("Err_network_zone_forbidden_waiting") } : null);
       setNotice("kanban-watcher", meta.watcher === "faulted" ? { tab: "kanban", text: t("Kanban_WatcherFaulted") } : null);
-      partialNotice("kanban", meta.offline ? { complete: true } : meta, reload); // offline is said once, in the line about the connection
+      partialNotice("kanban", meta.offline || meta.waiting_workshop_route ? { complete: true } : meta, reload); // the line about the connection already says it
       renderQueue();
       tellChanges();
     }
@@ -625,7 +626,7 @@ export function initKanban(app) {
     const act = e.target.closest("[data-act]");
     if (act) {
       const id = Number(act.dataset.id);
-      if (act.dataset.act === "pin") toggle("pinned_order_ids", String(id));
+      if (act.dataset.act === "pin") toggle("pinned_order_ids", id);
       else if (act.dataset.act === "file") openFile(id);
       else if (act.dataset.act === "dismiss") dismiss(id, byId(id).code);
       else complete([id]);
@@ -673,8 +674,8 @@ export function initKanban(app) {
   // Two pinned cards of one column change places.
   function movePin(r, target, after) {
     if (!target || !isPinned(r.id) || !isPinned(target.id) || r.status !== target.status) return;
-    const rest = prefs.pinned_order_ids.filter((x) => x !== String(r.id));
-    rest.splice(rest.indexOf(String(target.id)) + (after ? 1 : 0), 0, String(r.id));
+    const rest = prefs.pinned_order_ids.filter((x) => x !== r.id);
+    rest.splice(rest.indexOf(target.id) + (after ? 1 : 0), 0, r.id);
     prefs.pinned_order_ids = rest;
     render();
     save();

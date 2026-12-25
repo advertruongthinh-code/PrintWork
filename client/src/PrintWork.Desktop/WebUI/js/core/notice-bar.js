@@ -1,15 +1,11 @@
 // Lines between the toolbar and the view for states the user must not miss: lost links, partial data, alerts, unsaved input.
 import { $, el, t } from "./store.js";
 
-<<<<<<< HEAD
-// One line per key; null takes it away. o: {text, detail, tab (route id of the only view that shows it, default all), danger, actions: [[label, onClick], ...]}
-=======
 // The host is only 30vh high: what cannot wait stands first.
-const FIRST = ["alerts", "stream", "nas"];
+const FIRST = ["alerts", "kanban-hidden", "stream", "nas", "outbox-locked"];
 const rank = (key) => (FIRST.indexOf(key) < 0 ? FIRST.length : FIRST.indexOf(key));
 
-// One line per key; null takes it away. o: {text, detail, tab ("orders" or "calendar", default both), danger, actions: [[label, onClick], ...]}
->>>>>>> feat/client-v2-lat3a
+// One line per key; null takes it away. o: {text, detail, tab (route id of the only view that shows it, default all), danger, actions: [[label, onClick], ...]}
 export function setNotice(key, o) {
   const host = $("pwNotices");
   const old = host.querySelector('[data-notice="' + key + '"]');

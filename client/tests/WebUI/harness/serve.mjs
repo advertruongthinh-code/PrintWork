@@ -194,6 +194,10 @@ async function officeApi(req, res, path, url) {
     if (req.method === "PUT") {
       if (req.headers["x-printwork-document"] !== documentId()) return send(res, 409, { error_code: "stale_window", message: "Err_stale_window" });
       const body = await readBody(req);
+      const k = body.patch && body.patch.kanban; // the types of KanbanLayout in OfficeBridge.Workshop.cs
+      if (k && !(["group_by", "sort_by", "sort_direction"].every((x) => typeof k[x] === "string") && ["collapsed_columns", "collapsed_groups"].every((x) => k[x].every((v) => typeof v === "string")) && k.pinned_order_ids.every(Number.isInteger))) {
+        return send(res, 400, { error_code: "validation_failed", message: "Err_validation_failed" });
+      }
       if (body.table_id) saved.tables[body.table_id] = body.patch; else Object.assign(saved, body.patch);
       layouts.set(office.actor.username, saved);
     } else if (req.method === "DELETE") {

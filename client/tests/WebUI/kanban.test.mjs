@@ -73,7 +73,7 @@ test("grouping, sorting, folding and pins are applied and come back with the acc
   await app.openBoard({ rows: 60, keepLayout: true });
   assert.equal(await app.eval("document.querySelector('[data-col=\"cancelled\"]').classList.contains('collapsed') && document.querySelector('[data-col=\"ready\"] .kanban-group').classList.contains('collapsed')"), true);
   const saved = (await app.eval("fetch('/local/api/ui-layout', { headers: { 'X-PrintWork-Local-Token': 'qa-csrf' } }).then((r) => r.json())")).kanban;
-  assert.deepEqual([saved.group_by, saved.sort_by, saved.sort_direction, saved.pinned_order_ids], ["printer", "area_m2", "asc", [String(last)]]);
+  assert.deepEqual([saved.group_by, saved.sort_by, saved.sort_direction, saved.pinned_order_ids], ["printer", "area_m2", "asc", [last]]);
   // Three columns can fold, the last one stays.
   await app.click('[data-col="sync"] .kanban-col-head [data-fold]');
   await app.click('[data-col="done"] .kanban-col-head [data-fold]');
