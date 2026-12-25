@@ -344,7 +344,7 @@ P10 Kiểm DS918+, nâng ngưỡng, mở khóa: DS918+ chỉ đọc (SMB/ACL San
 | Giai đoạn lỗi | Trạng thái còn lại | Hành động |
 | --- | --- | --- |
 | P1 đến P2 | chưa đổi gì | dừng, báo lý do; lockfile mồ côi được gỡ khi quá hạn dùng (mã tiến trình chỉ có nghĩa trên máy ghi nó, nên không dùng để quyết định) |
-| P3 đến P5 | chưa chạy bản mới | gia hạn khóa trước (mất khóa thì không đụng gì); xóa tệp tạm, gỡ image vừa nạp (P4), đặt lại `.env` và compose từ bản P3 sau khi kiểm lại mã băm, `DEPLOYMENT_ID`, lược đồ, revision và không còn tác nhân ghi; chạy lại server cũ nếu lúc đầu server đang chạy và chờ health đạt. Chỉ khi đó lượt mới đóng là `Aborted`; bước nào lỗi thì lượt để mở là `NeedsManualRecovery`. Không đặt lại được cấu hình thì vẫn chạy lại server cũ để xưởng làm việc tiếp, vì container cũ giữ cấu hình lúc được tạo. Server cũ chỉ ở trạng thái dừng khi `DEPLOYMENT_ID`, lược đồ hoặc quyền đã đổi trong lúc dừng |
+| P3 đến P5 | chưa chạy bản mới | gia hạn khóa trước (mất khóa thì không đụng gì); xóa tệp tạm, gỡ image vừa nạp (P4), đặt lại `.env` và compose từ bản P3 sau khi kiểm lại mã băm, `DEPLOYMENT_ID`, lược đồ và không còn tác nhân ghi; chạy lại server cũ nếu lúc đầu server đang chạy và chờ health đạt. Chỉ khi đó lượt mới đóng là `Aborted`; bước nào lỗi thì lượt để mở là `NeedsManualRecovery`. Không đặt lại được cấu hình thì vẫn chạy lại server cũ để xưởng làm việc tiếp, vì container cũ giữ cấu hình lúc được tạo. Quyền bị sửa trong lúc dừng thì server cũ vẫn chạy lại với quyền hiện tại, lượt để mở. Server cũ chỉ ở trạng thái dừng khi `DEPLOYMENT_ID` hoặc lược đồ đã đổi, hoặc khi `role-mapping.json` hỏng hay mất |
 | P6 đến P7 | đã ghi `start_requested`, dữ liệu có thể đã đổi | không quay lui, không dừng server, không đổi manifest; lượt để mở là `NeedsManualRecovery` chờ chủ dự án |
 | P8 | manifest đổi (ghi nguyên tử) hoặc chưa | khôi phục manifest từ bản sao lưu; bản mới giữ chạy, vẫn phục vụ client cũ vì ngưỡng cũ |
 | P9 | tải thử lỗi | khôi phục manifest cũ, báo chủ dự án; không nâng ngưỡng |
@@ -373,7 +373,7 @@ P10 Kiểm DS918+, nâng ngưỡng, mở khóa: DS918+ chỉ đọc (SMB/ACL San
 | Cài mới chưa có database và lượt đó không có bản sao lưu | gỡ container và `role-mapping.json` do chính lượt đó tạo (tệp đã được sửa sau đó thì giữ), đóng lượt. Deployer cho kết nối tới NAS này khi lượt đó còn mở |
 
 *   Quyền server đang nạp (`hash_prefix` của health) khác tệp trên NAS thì không cho đóng, báo rõ cả trong cảnh báo và để server chạy tiếp. Khởi động lại `printwork-server` để nạp tệp rồi xử lý lại. Tệp bị hỏng hoặc mất thì không được khởi động lại trước khi sửa tệp, vì server sẽ không cho ai đăng nhập. Upgrade cũng không dừng server khi tệp ánh xạ hỏng.
-*   Server cũ đang dừng chỉ bị giữ lại khi có người đổi vai trò; chỉ sửa nhãn thì vẫn được chạy lại. Khi bị giữ lại, cảnh báo nói quyền đã bị sửa trong lúc dừng.
+*   Quyền bị sửa trong lúc server cũ dừng không giữ server lại (chủ dự án quyết ngày 2026-12-25): server cũ chạy ngay với quyền hiện tại, lượt để mở, cảnh báo và hộp xử lý nêu từng tên cùng vai trò trước và nay. Chỉ sửa nhãn thì không tính là đổi quyền. Đóng lượt không dừng server khi cấu hình cũ đã ở đúng chỗ.
 *   Nhật ký lượt không đọc được nội dung được xử lý như mất nhật ký: sau khi chủ dự án xác nhận, tệp đó được đổi tên thành `<tên>.unreadable-<giờ UTC>`. Lỗi đọc qua SSH không bao giờ được coi là nhật ký hỏng.
 *   Mất kết nối trong lúc kiểm không bao giờ được hiểu là bản mới hỏng.
 
