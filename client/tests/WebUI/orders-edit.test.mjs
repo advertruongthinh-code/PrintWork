@@ -103,8 +103,9 @@ test("a published order needs a reason, and its printer goes through change-prin
 });
 
 test("typing survives a refresh and scrolling out of the window; a click outside saves", async () => {
-  await app.open({ rows: 300 });
-  const row = await draftOnScreen();
+  await app.open({ rows: 200, actor: "mgr-1" }); // no reason dialog for a manager
+  const ids = await app.eval("Array.from(document.querySelectorAll('#ordersTbody tr[data-row-idx]')).slice(0, 17).map((tr) => Number(tr.dataset.id))");
+  const row = (await app.orders()).rows.find((r) => ids.includes(r.id) && r.printer !== "Taimes T5" && ["draft", "sync", "ready"].includes(r.status));
   await edit(row.id, "customer");
   await retype("Dang go");
   await app.control({ order: { id: (await rowsBy("done"))[0].id, customer_name: "Khac" }, event: "local.refresh", data: { scope: "orders", generation: 99 } });

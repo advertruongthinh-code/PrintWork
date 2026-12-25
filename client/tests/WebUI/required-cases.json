@@ -310,6 +310,24 @@
       "steps": "type the query into #ordersSearch, press Enter, compare row ids in order or error code/offset"
     },
     {
+      "id": "query:label-status-part-of-hidden-key",
+      "kind": "query",
+      "actor": "coord-1",
+      "steps": "type the query into #ordersSearch, press Enter, compare row ids in order or error code/offset"
+    },
+    {
+      "id": "query:label-status-part-of-key-only",
+      "kind": "query",
+      "actor": "coord-1",
+      "steps": "type the query into #ordersSearch, press Enter, compare row ids in order or error code/offset"
+    },
+    {
+      "id": "query:label-status-whole-key-any-case",
+      "kind": "query",
+      "actor": "coord-1",
+      "steps": "type the query into #ordersSearch, press Enter, compare row ids in order or error code/offset"
+    },
+    {
       "id": "query:label-status-exact-or-key",
       "kind": "query",
       "actor": "coord-1",
@@ -718,6 +736,24 @@
       "steps": "type the query into #ordersSearch, press Enter, compare row ids in order or error code/offset"
     },
     {
+      "id": "query:field-dims-cm",
+      "kind": "query",
+      "actor": "coord-1",
+      "steps": "type the query into #ordersSearch, press Enter, compare row ids in order or error code/offset"
+    },
+    {
+      "id": "query:field-dims-m",
+      "kind": "query",
+      "actor": "coord-1",
+      "steps": "type the query into #ordersSearch, press Enter, compare row ids in order or error code/offset"
+    },
+    {
+      "id": "query:field-dims-not-converted-to-mm",
+      "kind": "query",
+      "actor": "coord-1",
+      "steps": "type the query into #ordersSearch, press Enter, compare row ids in order or error code/offset"
+    },
+    {
       "id": "query:field-ds923",
       "kind": "query",
       "actor": "coord-1",
@@ -772,6 +808,12 @@
       "steps": "type the query into #ordersSearch, press Enter, compare row ids in order or error code/offset"
     },
     {
+      "id": "query:paren-quoted-free-text",
+      "kind": "query",
+      "actor": "coord-1",
+      "steps": "type the query into #ordersSearch, press Enter, compare row ids in order or error code/offset"
+    },
+    {
       "id": "query:err-paren-before-field",
       "kind": "query",
       "actor": "coord-1",
@@ -791,6 +833,12 @@
     },
     {
       "id": "query:err-paren-negated",
+      "kind": "query",
+      "actor": "coord-1",
+      "steps": "type the query into #ordersSearch, press Enter, compare row ids in order or error code/offset"
+    },
+    {
+      "id": "query:err-paren-free-text",
       "kind": "query",
       "actor": "coord-1",
       "steps": "type the query into #ordersSearch, press Enter, compare row ids in order or error code/offset"

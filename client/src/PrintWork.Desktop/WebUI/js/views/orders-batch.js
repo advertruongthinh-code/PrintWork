@@ -1,0 +1,169 @@
+// Batch actions on the right of the Orders bottom bar (mockup renderOrderBatchGroup): one confirm, chunks of 50, a result per row.
+// Only rows the server confirmed lose their selection; refused rows and rows without an answer stay selected.
+import { API, $, t, el, ico, clear, call, errorText, store } from "../core/store.js";
+import { closePopover, showToast, requestConfirm, popItem, popTitle, popSep } from "../core/confirm-modal.js";
+import { openMenu } from "../core/popover-menu.js";
+import { activePrinters, printerLabel, performerOptions, openPicker } from "./orders-menus.js";
+
+const MAX_ITEMS = 50; // MAX_ORDER_BATCH_ITEMS of the server; Core splits only the duplicate route itself
+
+// One shape for the three replies: Map(id -> {state: "ok" | "failed" | "pending", code}).
+function readOutcome(items, data) {
+  const out = new Map(items.map((i) => [i.id, { state: "pending", code: data.last_error_code || null }]));
+  const set = (id, state, code) => { if (out.has(id)) out.set(id, { state, code: code || null }); };
+  (data.succeeded || []).forEach((x) => set(x.source_id || x.id, "ok"));
+  (data.failed || []).forEach((x) => set(x.id, "failed", x.error_code));
+  (data.results || []).forEach((x) => set(x.id, x.status === "completed" ? "ok" : x.status === "queued" ? "pending" : "failed", x.error_code));
+  return out;
+}
+
+// ctx: {bar, table, wrap, reload(), isManager(), isOperator()}
+export function createBatchBar(ctx) {
+  const { bar, table } = ctx;
+  let busy = false;
+  let rows = [];
+
+  const published = (r) => r.version_sort > 0;
+  const open = (r) => r.status === "sync" || r.status === "ready";
+  const editable = (r) => r.status === "draft" || open(r); // the server refuses edits to done and cancelled orders
+  const codeText = (code) => errorText({ status: 400, data: { error_code: code } });
+
+  async function run(action, label, list, o) {
+    if (busy || !list.length) return;
+    const needsReason = Boolean(o.group) && !ctx.isManager() && list.some(published);
+    let reason = { reason_code: null, reason_text: null };
+    if (o.ask || needsReason) {
+      reason = await requestConfirm({ message: o.message || t("Office_BatchConfirm", label, list.length), danger: o.danger, reasonGroup: o.group, requireReason: needsReason });
+      if (!reason) return;
+    }
+    busy = true;
+    render(table.selected);
+    const items = list.map((r) => ({ id: r.id, expected_revision: r.revision }));
+    const outcome = new Map(items.map((i) => [i.id, { state: "pending" }]));
+    const step = action === "duplicate" ? items.length : MAX_ITEMS;
+    let stopText = null;
+    for (let at = 0; at < items.length && stopText === null; at += step) {
+      if (bar.firstChild) bar.firstChild.textContent = t("Office_BatchRunning", at, items.length);
+      const part = items.slice(at, at + step);
+      const res = await call("POST", API.batch(action), Object.assign({ items: part }, reason, o.fields));
+      if (res.ok) readOutcome(part, res.data).forEach((v, id) => outcome.set(id, v));
+      else {
+        stopText = errorText(res);
+        // 4xx: refused as a whole. No answer or 5xx: unknown, so the rows stay pending and nothing more is sent.
+        if (res.status >= 400 && res.status < 500) part.forEach((i) => outcome.set(i.id, { state: "failed", text: stopText }));
+      }
+    }
+    busy = false;
+    table.select(items.filter((i) => outcome.get(i.id).state !== "ok").map((i) => i.id));
+    report(label, list, outcome, stopText);
+    ctx.reload();
+  }
+
+  function report(label, list, outcome, stopText) {
+    const of = (state) => list.filter((r) => outcome.get(r.id).state === state);
+    const [ok, failed, pending] = [of("ok"), of("failed"), of("pending")];
+    const summary = t("Msg_BatchSummaryFormat", ok.length, failed.length);
+    if (!failed.length && !pending.length) { showToast(label + ". " + summary); return; }
+    const box = el("div", "orders-batch-result");
+    box.appendChild(el("div", "pw-strong", summary));
+    const body = el("div", "pw-pick-list");
+    body.tabIndex = 0; // scrolls by keyboard
+    body.setAttribute("role", "group");
+    body.setAttribute("aria-label", summary);
+    const line = (r, cls, text) => {
+      const n = el("div", "orders-batch-line");
+      n.dataset.batchResult = outcome.get(r.id).state;
+      n.appendChild(el("span", "num pw-strong", r.code));
+      n.appendChild(el("span", cls, text));
+      body.appendChild(n);
+    };
+    failed.forEach((r) => { const x = outcome.get(r.id); line(r, "pw-danger", x.text || codeText(x.code)); });
+    pending.forEach((r) => {
+      const why = outcome.get(r.id).code ? codeText(outcome.get(r.id).code) : stopText;
+      line(r, "pw-muted", t("Office_BatchResultPending") + (why ? " (" + why + ")" : ""));
+    });
+    ok.forEach((r) => line(r, "pw-muted", t("Office_BatchResultOk")));
+    box.appendChild(body);
+    openMenu($("ordersBottomBar"), [popTitle(t("Office_BatchResultTitle", label)), box, popSep(), popItem(t("Btn_Close"), { onClick: closePopover })],
+      { role: "dialog", label: t("Office_BatchResultTitle", label), alignRight: true, minWidth: 340, markAnchor: false, returnTo: ctx.wrap });
+  }
+
+  function statusMenu(btn) {
+    if (btn.classList.contains("is-open")) { closePopover(); return; }
+    const item = (label, list, action, o) => {
+      if (!list.length) return null;
+      const b = popItem(label, { count: list.length, onClick: () => { closePopover(); run(action, label, list, Object.assign({ ask: true }, o)); } });
+      b.dataset.batch = action;
+      if (o.danger) b.classList.add("pw-ico-danger");
+      return b;
+    };
+    openMenu(btn, [
+      item(t("Btn_Complete"), rows.filter(open), "complete", { group: "complete" }),
+      item(t("Btn_Reopen"), rows.filter((r) => r.status === "done"), "reopen", { group: "reopen" }),
+      item(t("Batch_Duplicate"), rows, "duplicate", {}),
+      popSep(),
+      item(t("Btn_CancelOrder"), rows.filter((r) => r.status !== "cancelled"), "cancel", { group: "cancel_delete", danger: true }),
+      item(t("Office_BatchDeleteDrafts"), rows.filter((r) => r.status === "draft"), "delete-drafts", { danger: true }),
+      item(t("Btn_SoftDelete"), rows.filter(published), "soft-delete", { group: "cancel_delete", danger: true })
+    ].filter(Boolean), { minWidth: 200, alignRight: true, label: t("Office_BatchStatusTip") });
+  }
+
+  function render(ids) {
+    const picked = new Set(ids);
+    rows = picked.size >= 2 && !ctx.isOperator() ? store.rows.filter((r) => picked.has(r.id)) : [];
+    const show = rows.length >= 2;
+    bar.classList.toggle("hidden", !show);
+    $("ordersLeftActions").classList.toggle("is-compact-for-batch", show);
+    clear(bar);
+    if (!show) return;
+    const count = el("span", "orders-batch-count num", t("Batch_SelectedCountFormat", rows.length));
+    count.setAttribute("role", "status");
+    bar.appendChild(count);
+    const mk = (id, cls, iconName, label, tip, list, act, popup) => {
+      const b = el("button", "btn adaptive-btn" + cls);
+      b.type = "button";
+      b.id = id;
+      b.dataset.tip = tip;
+      b.setAttribute("aria-label", label);
+      if (popup) {
+        b.dataset.popTrigger = "1";
+        b.setAttribute("aria-haspopup", "true");
+        b.setAttribute("aria-expanded", "false");
+      }
+      const icon = el("span", "btn-ico");
+      icon.appendChild(ico(iconName, 14, 1.6));
+      b.appendChild(icon);
+      b.appendChild(el("span", "btn-txt", label));
+      b.disabled = busy || !list.length;
+      b.addEventListener("click", (e) => { e.stopPropagation(); act(b); });
+      bar.appendChild(b);
+    };
+    const drafts = rows.filter((r) => r.status === "draft");
+    const live = rows.filter(editable);
+    mk("ordBatchPublishBtn", " btn-primary", "send-16", t("Btn_Publish"), t("Office_BatchPublishTip"), drafts, () => run("publish", t("Btn_Publish"), drafts, { ask: true }));
+    mk("ordBatchPerformerBtn", "", "user-16", t("Office_BatchPerformer"), t("Office_BatchPerformerTip"), live, (b) => openPicker(b, performerOptions(), {
+      alignRight: true, label: t("Office_BatchPerformerTip"), free: t("Office_OtherPerformer"),
+      onPick: (x) => run("patch-fields", t("Office_BatchPerformer"), live, {
+        group: "edit", message: t("Office_BatchPerformerConfirm", x.label, live.length), fields: { performer_username: x.value, performer_display_name: x.label }
+      })
+    }), true);
+    mk("ordBatchPrinterBtn", "", "pen-16", t("Office_BatchPrinter"), t("Office_BatchPrinterTip"), live, (b) => openPicker(b, activePrinters().map((p) => ({ value: p.id, label: printerLabel(p), name: p.name })), {
+      alignRight: true, label: t("Office_BatchPrinterTip"),
+      onPick: (x) => run("change-printer", t("Office_BatchPrinter"), live, {
+        group: "change_printer", message: t("Office_BatchChangePrinterConfirm", x.name, live.length), fields: { printer_id: x.value }
+      })
+    }), true);
+    mk("ordBatchStateBtn", "", "list-16", t("Col_Status"), t("Office_BatchStatusTip"), rows, statusMenu, true);
+    const x = el("button", "btn-icon");
+    x.type = "button";
+    x.id = "ordBatchClearBtn";
+    x.disabled = busy;
+    x.dataset.tip = t("Office_BatchClearTip", rows.length);
+    x.setAttribute("aria-label", x.dataset.tip);
+    x.appendChild(ico("x", 14, 2));
+    x.addEventListener("click", () => { table.select([], null); ctx.wrap.focus({ preventScroll: true }); });
+    bar.appendChild(x);
+  }
+
+  return { render };
+}

@@ -9,6 +9,7 @@ import { readFileSync, existsSync } from "node:fs";
 import { join, extname, normalize, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
+import { runBatch } from "./order-batches.mjs";
 import { PRINTER_MATERIALS, PRINTER_WIDTH_MM, writeOrder } from "./order-writes.mjs";
 import { projectOrders } from "../../../src/PrintWork.Desktop/WebUI/js/gh-filter-engine.js";
 import { projectOrder, generateOffice2000, detailFor, OFFICE_PRINTERS, OFFICE_MATERIALS, OFFICE_POST } from "./office-data.mjs";
@@ -141,6 +142,14 @@ async function officeApi(req, res, path, url) {
   if (path === "/local/api/exports/xlsx") {
     office.writes.push({ method: req.method, path, body: await readBody(req) });
     return send(res, 200, { saved: false });
+  }
+  const batch = /^\/local\/api\/orders\/batch\/([a-z-]+)$/.exec(path);
+  if (batch) {
+    const body = await readBody(req);
+    office.writes.push({ method: req.method, path, body });
+    if (office.faults.batch && office.faults.batch-- === 1) return send(res, 503, { error_code: "server_unavailable", message: "Err_server_unavailable" });
+    const reply = runBatch(office.orders, batch[1], body, role);
+    return send(res, reply.status, reply.body);
   }
   const detail = /^\/local\/api\/orders\/(\d+)(?:\/([a-z-]+))?$/.exec(path);
   if (detail && req.method !== "GET" && detail[2] !== "seen") {

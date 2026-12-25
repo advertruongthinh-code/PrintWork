@@ -28,6 +28,7 @@
   "Office_EditMore": "Sửa tiếp",
   "Office_EditPartial": "Đã lưu {0}, riêng máy in chưa đổi được: {1}",
   "Office_FilterByValue": "Lọc theo giá trị…",
+  "Office_FilterErr_unquoted_paren": "Chữ có dấu ngoặc tròn phải đặt trong ngoặc kép, ví dụ \"Decal (mờ)\".",
   "Office_FilterTitle": "Lọc: {0}",
   "Office_FilteredTip": "Đang lọc theo cột này — bấm để sửa",
   "Office_FindHas": "Tìm lệnh có giá trị {0}",

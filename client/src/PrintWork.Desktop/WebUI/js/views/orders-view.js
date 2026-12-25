@@ -4,6 +4,7 @@ import { createTable } from "../core/table-controller.js";
 import { openPopover, closePopover, popoverOpen, popItem, popTitle, popSep, showToast, requestConfirm } from "../core/confirm-modal.js";
 import { openCalendar } from "../core/pw-calendar-widget.js";
 import { ORDER_FILTER_FIELDS, compile, serialize } from "../gh-filter-engine.js";
+import { createBatchBar } from "./orders-batch.js";
 import { createRowEditor } from "./orders-edit.js";
 import { openFilterEditor } from "./orders-filter-editor.js";
 import { openColumnMenu, openGroupMenu, openColumnPicker, openUnitsPopover, syncUnitsLabel, norm } from "./orders-menus.js";
@@ -29,7 +30,7 @@ export const nasLabel = (v) => (v && NAS_KEYS[v] ? t(NAS_KEYS[v]) : v || "\u2014
 export const zoneLabel = (v) => (v && ZONE_KEYS[v] ? t(ZONE_KEYS[v]) : v || "\u2014");
 const SCOPES = ["today", "current_week", "current_month", "current_quarter", "all_server"];
 const SCOPE_KEYS = { today: "FilterOp_Today", current_week: "Office_Scope_Week", current_month: "Office_Scope_Month", current_quarter: "Office_Scope_Quarter", all_server: "Filter_All", custom: "Office_Scope_Custom" };
-const ERR_KEYS = ["bad_escape", "bad_operator", "invalid_date", "invalid_number", "invalid_range", "invalid_value", "missing_value", "unclosed_quote", "unknown_field"];
+const ERR_KEYS = ["bad_escape", "bad_operator", "invalid_date", "invalid_number", "invalid_range", "invalid_value", "missing_value", "unclosed_quote", "unknown_field", "unquoted_paren"];
 
 // Distinct filter values of one field with their row counts (raw keys, as the filter engine compares them).
 function valueCounts(colKey) {
@@ -85,7 +86,7 @@ export function initOrders(app) {
     groupNode,
     onSelect: (ids, anchorId, live) => {
       selected = ids;
-      renderBatchBar();
+      batch.render(ids);
       syncExportBadge();
       if (!live) app.views.inspector.showFor(ids);
     },
@@ -107,6 +108,7 @@ export function initOrders(app) {
     focusTable: () => wrap.focus({ preventScroll: true }),
     onSaved: (id) => { reload(); app.views.inspector.touched([id]); }
   });
+  const batch = createBatchBar({ bar: $("ordersBatchActions"), table, wrap, reload, isManager, isOperator });
   const menus = {
     table, cols, wrap, label: (c) => colLabel(c.key),
     openFilter: (col, btn) => openColumnFilter(col, btn),
@@ -621,67 +623,7 @@ export function initOrders(app) {
     openPopover(btn, items, { minWidth: 280, alignRight: true });
   });
 
-  // ---------- Batch bar, export ----------
-  function renderBatchBar() {
-    const bar = clear($("ordersBatchActions"));
-    const show = selected.length >= 2 && !isOperator();
-    bar.classList.toggle("hidden", !show);
-    if (!show) return;
-    const picked = new Set(selected);
-    const rows = store.rows.filter((r) => picked.has(r.id));
-    bar.appendChild(el("span", "orders-batch-count num", t("Batch_SelectedCountFormat", rows.length)));
-    const mk = (cls, iconName, labelKey, fn, disabled) => {
-      const b = el("button", "btn " + cls);
-      b.type = "button";
-      b.appendChild(ico(iconName, 14, 1.6));
-      b.appendChild(el("span", null, t(labelKey)));
-      b.disabled = Boolean(disabled);
-      b.addEventListener("click", fn);
-      bar.appendChild(b);
-      return b;
-    };
-    const drafts = rows.filter((r) => r.status === "draft");
-    mk("btn-primary", "send-16", "Batch_Publish", () => runBatch("publish", drafts, null), !drafts.length);
-    mk("", "list-16", "Col_Status", (e) => {
-      e.stopPropagation();
-      const live = rows.filter((r) => r.status === "sync" || r.status === "ready");
-      const open = rows.filter((r) => r.status !== "cancelled");
-      openPopover(e.currentTarget, [
-        popItem(t("Btn_Complete"), { onClick: () => { closePopover(); runBatch("complete", live, "complete"); } }),
-        popItem(t("Btn_CancelOrder"), { onClick: () => { closePopover(); runBatch("cancel", open, "cancel_delete"); } }),
-        popItem(t("Btn_SoftDelete"), { onClick: () => { closePopover(); runBatch("soft-delete", rows.filter((r) => r.status !== "draft"), "cancel_delete"); } })
-      ], { minWidth: 180 });
-    });
-    const x = el("button", "btn-icon");
-    x.type = "button";
-    x.dataset.tip = t("Statistics_ClearSelection");
-    x.setAttribute("aria-label", t("Statistics_ClearSelection"));
-    x.appendChild(ico("x-16", 14, 1.6));
-    x.addEventListener("click", () => table.select([]));
-    bar.appendChild(x);
-  }
-
-  async function runBatch(action, rows, reasonGroup) {
-    if (!rows.length) return;
-    const ok = await requestConfirm({
-      message: t("Office_BatchConfirm", t(action === "publish" ? "Batch_Publish" : action === "complete" ? "Btn_Complete" : action === "cancel" ? "Btn_CancelOrder" : "Btn_SoftDelete"), rows.length),
-      danger: action === "cancel" || action === "soft-delete",
-      reasonGroup,
-      requireReason: Boolean(reasonGroup)
-    });
-    if (!ok) return;
-    const res = await call("POST", API.batch(action), {
-      items: rows.map((r) => ({ id: r.id, expected_revision: r.revision })),
-      reason_code: ok.reason_code,
-      reason_text: ok.reason_text
-    });
-    if (!res.ok) { showToast(errorText(res)); return; }
-    const results = Array.isArray(res.data.results) ? res.data.results : [];
-    const okCount = results.filter((r) => r.status === "completed" || r.status === "ok" || r.status === "queued").length;
-    showToast(t("Msg_BatchSummaryFormat", okCount, results.length - okCount));
-    reload();
-  }
-
+  // ---------- Export ----------
   function syncExportBadge() {
     const n = selected.length;
     const badgeEl = $("exportOrdersBadge");
@@ -714,8 +656,21 @@ export function initOrders(app) {
     return res;
   }
   let fitted = false;
+  // The engine normalizes each cell on first use (50-95 ms for 2,000 rows), so that happens in idle slices, not under the first keystroke.
+  function warmFilter() {
+    const rows = store.rows;
+    const probe = compileFilter("\"\u0001\"");
+    let at = 0;
+    const slice = (idle) => {
+      if (rows !== store.rows) return;
+      while (at < rows.length && idle.timeRemaining() > 2) probe.matches(rows[at++]);
+      if (at < rows.length) requestIdleCallback(slice);
+    };
+    requestIdleCallback(slice);
+  }
   store.on("rows", () => {
     applyFilter(true);
+    warmFilter();
     if (!fitted && store.rows.length && wrap.offsetParent !== null) {
       fitted = true;
       table.autoFit();

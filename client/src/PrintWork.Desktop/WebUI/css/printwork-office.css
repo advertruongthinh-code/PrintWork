@@ -1799,3 +1799,6 @@ tr.row-editing .pw-date-btn { height: 26px; min-width: 0; }
 .orders-conflict-table th, .orders-conflict-table td { padding: 6px 8px; text-align: left; border-bottom: 1px solid var(--border-hairline); overflow-wrap: anywhere; }
 .orders-conflict-table th { font-weight: 600; color: var(--ink-secondary); }
 #ordersConflict .pw-modal-card { max-width: 520px; }
+.orders-batch-result { width: 340px; padding: 2px 10px 6px; font-size: 12.5px; }
+.orders-batch-line { display: flex; gap: 10px; padding: 4px 0; border-bottom: 1px solid var(--border-hairline); }
+.orders-batch-line > :last-child { flex: 1; font-weight: 400; }
