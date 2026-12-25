@@ -51,15 +51,17 @@ const SHELL_FIELDS = {
 };
 const SHELL_DEFAULTS = Object.assign({}, layout);
 let savedShell = null; // JSON of the last applied or saved part; null until the account's layout is known
-const shellPatch = () => Object.fromEntries(Object.keys(SHELL_FIELDS).map((k) => [k, layout[SHELL_FIELDS[k][0]]]));
+const shellPatch = () => { const of = Object.assign({}, layout, wide); return Object.fromEntries(Object.keys(SHELL_FIELDS).map((k) => [k, of[SHELL_FIELDS[k][0]]])); };
 function applyShellLayout(data) {
   savedShell = null;
+  wide = null;
   Object.keys(SHELL_FIELDS).forEach((k) => {
     const [field, accepts] = SHELL_FIELDS[k];
     layout[field] = accepts(data[k]) ? data[k] : SHELL_DEFAULTS[field];
   });
   syncSidebar();
   syncDocks();
+  fitWidth();
   savedShell = JSON.stringify(shellPatch());
 }
 function saveShell() {
@@ -171,10 +173,11 @@ function syncDocks() {
   dzBtn.classList.toggle("active", layout.dropzoneDocked);
   dzBtn.dataset.tip = t(layout.dropzoneDocked ? "Office_UnpinDropzone" : "Office_PinDropzone");
   document.querySelectorAll(".toolbar [data-inspector-toggle]").forEach((b) => {
-    b.classList.toggle("active", layout.inspectorDocked);
+    const shown = layout.inspectorDocked || (Boolean(wide) && layout.inspectorFloatOpen);
+    b.classList.toggle("active", shown);
     b.dataset.tip = t(layout.inspectorDocked ? "Office_UnpinInspector" : "Office_PinInspector");
     b.setAttribute("aria-label", b.dataset.tip);
-    b.setAttribute("aria-pressed", String(layout.inspectorDocked));
+    b.setAttribute("aria-pressed", String(shown));
   });
   dzBtn.setAttribute("aria-pressed", String(layout.dropzoneDocked));
   rightSpl.setAttribute("aria-valuenow", String(layout.rightDockW));
@@ -223,14 +226,38 @@ function syncDocks() {
   saveShell();
 }
 
+// Below 900 px (200 % zoom on a 1366 px screen) the docked detail and the open sidebar leave no room for the table: the sidebar
+// goes slim and the detail lies over the table while it is open. The user's own layout comes back with the width and is not saved over.
+const narrow = window.matchMedia("(max-width: 900px)");
+let wide = null; // {sidebarMode, inspectorDocked, dropzoneDocked} while narrow
+function fitWidth() {
+  if (narrow.matches === Boolean(wide)) return;
+  if (narrow.matches) {
+    wide = { sidebarMode: layout.sidebarMode, inspectorDocked: layout.inspectorDocked, dropzoneDocked: layout.dropzoneDocked };
+    Object.assign(layout, { sidebarMode: layout.sidebarMode === "open" ? "slim" : layout.sidebarMode, inspectorDocked: false, dropzoneDocked: false });
+  } else {
+    Object.assign(layout, wide);
+    wide = null;
+  }
+  layout.inspectorFloatOpen = false;
+  syncSidebar();
+  syncDocks();
+}
+narrow.addEventListener("change", fitWidth);
+
 function toggleInspectorDock() {
+  if (wide) {
+    layout.inspectorFloatOpen = !layout.inspectorFloatOpen;
+    syncDocks();
+    return;
+  }
   layout.inspectorDocked = !layout.inspectorDocked;
   layout.inspectorFloatOpen = false;
   syncDocks();
 }
 function pinInspector() {
-  layout.inspectorDocked = true;
-  layout.inspectorFloatOpen = false;
+  layout.inspectorDocked = !wide;
+  layout.inspectorFloatOpen = Boolean(wide);
   syncDocks();
 }
 
@@ -272,13 +299,13 @@ function splitter(node, axis, sign, label, min, max, get, set) {
 function initDocks() {
   let rpTimer = 0;
   const openFloat = () => {
-    if (layout.inspectorDocked) return;
+    if (layout.inspectorDocked || wide) return; // narrow: only the button opens and closes it
     clearTimeout(rpTimer);
     layout.inspectorFloatOpen = true;
     syncDocks();
   };
   const closeFloat = () => {
-    if (layout.inspectorDocked) return;
+    if (layout.inspectorDocked || wide) return;
     clearTimeout(rpTimer);
     rpTimer = setTimeout(() => {
       const rp = $("rightPanel");

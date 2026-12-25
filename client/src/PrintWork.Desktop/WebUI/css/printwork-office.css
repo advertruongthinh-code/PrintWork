@@ -1508,6 +1508,12 @@ tr.row-editing .pw-date-btn { height: 26px; min-width: 0; }
 .pw-notice { display: flex; align-items: center; gap: 12px; padding: 8px 12px; font-size: 12.5px; border-bottom: 1px solid var(--border-hairline); box-shadow: inset 3px 0 0 var(--st-sync-ink); }
 .pw-notice.is-danger { box-shadow: inset 3px 0 0 var(--danger); }
 .rp-preview-box { position: relative; }
+/* At 200 % zoom the drawing gives its height to the fields; the button below it opens the file. */
+@media (max-height: 560px) {
+  .rp-preview-box { display: none; }
+}
+/* Above the bottom bar (52), which hid Save and the order actions. */
+.right-panel.floating { z-index: 53; }
 .rp-preview-img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: var(--bg-subtle); }
 /* Update gate of js/views/update-view.js, the same rules as in printwork-shared-ui.css. */
 .pw-upd-card { padding: 16px; }
