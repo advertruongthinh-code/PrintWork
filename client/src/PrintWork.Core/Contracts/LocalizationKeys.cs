@@ -83,6 +83,7 @@ namespace PrintWork.Core.Contracts
         public const string CalendarByPrinterRemaining = "Calendar_ByPrinterRemaining";
         public const string KanbanSync = "Kanban_Sync";
         public const string KanbanReady = "Kanban_Ready";
+        public const string KanbanAssignee = "Kanban_Assignee";
         public const string KanbanDone = "Kanban_Done";
         public const string KanbanCancelled = "Kanban_Cancelled";
         public const string KanbanAscending = "Kanban_Ascending";

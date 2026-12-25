@@ -1066,14 +1066,18 @@ namespace PrintWork.Desktop.Services
             OrderSnapshot snap = Exportable(body.LoadId);
             List<long> ids = ExportIds(body, snap);
             var projector = new WebOrderProjector(me.RoleCode == "manager", _catalogs.PostProcesses.ToDictionary(p => p.Id, p => p.Name));
+            UiPreferences units = _layout!.Load();
             byte[] bytes = ClientXlsxExporter.BuildXlsxBytes(
-                ClientXlsxExporter.BuildOrderSnapshotDocument(snap, ids, body.Columns, projector, _loc, me.DisplayName, _clock()));
+                ClientXlsxExporter.BuildOrderSnapshotDocument(snap, ids, body.Columns, projector, _loc, me.DisplayName, _clock(),
+                    units.DisplayDimUnit, units.DisplayAreaUnit));
 
             string? path = await WithDialogAsync(() => _native.PickSavePath("printwork-orders-filtered.xlsx")).ConfigureAwait(false);
             if (path is null)
             {
                 return LocalResponse.Json(200, new { saved = false });
             }
+            // The dialog asked about overwriting only a file that was there; one that appears later is not ours to replace.
+            bool existed = File.Exists(path);
             Exportable(body.LoadId);
             string temp = path + ".tmp." + Guid.NewGuid().ToString("N");
             try
@@ -1086,7 +1090,7 @@ namespace PrintWork.Desktop.Services
                 }
                 RequireCurrent(c);
                 Exportable(body.LoadId);
-                if (File.Exists(path))
+                if (existed && File.Exists(path))
                 {
                     File.Replace(temp, path, null);
                 }
@@ -1104,7 +1108,7 @@ namespace PrintWork.Desktop.Services
             {
                 TryDelete(temp);
             }
-            return LocalResponse.Json(200, new { saved = true, path });
+            return LocalResponse.Json(200, new { saved = true });
         }
 
         private void TryDelete(string path)

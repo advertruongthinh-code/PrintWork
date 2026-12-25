@@ -474,6 +474,33 @@ namespace PrintWork.Core.Tests
                 truncated, new long[] { 1 }, columns, projector, loc, "Ha", DateTimeOffset.FromUnixTimeSeconds(0))).ErrorCode);
         }
 
+        [Fact]
+        public void SnapshotExportUsesTheTextsHeadersAndDisplayUnitsOfTheWebTable()
+        {
+            var loc = new TestLocalizationProvider();
+            OrderListItemResponse sync = WebSource(1, 2_500_000);
+            (sync.WidthMm, sync.HeightMm, sync.DimUnit) = (2500, 1000, "m");
+            sync.NasStatus.Ds918 = "syncing";
+            OrderListItemResponse draft = WebSource(2, null, publishedAt: null);
+            var snapshot = new OrderSnapshot(OrderSnapshotScope.All, 7, new List<OrderListItemResponse> { sync, draft }, truncated: false, unsynced: false);
+            FilteredExportDocument Build(params string[] columns) => ClientXlsxExporter.BuildOrderSnapshotDocument(
+                snapshot, new long[] { 1, 2 }, columns, new WebOrderProjector(includeZone: true), loc, "Ha", DateTimeOffset.FromUnixTimeSeconds(0), "cm", "cm2");
+
+            FilteredExportDocument doc = Build("status", "version", "area", "dims");
+            Assert.Equal(new[] { "loc:Status_pending_sync", "v2", null, "250\u00d7100 cm" }, doc.Rows[0].Select(c => c.TextValue));
+            Assert.Equal(25_000m, doc.Rows[0][2].NumericValue);
+            Assert.Equal(new[] { "loc:Status_draft", "\u2014" }, doc.Rows[1].Take(2).Select(c => c.TextValue));
+            Assert.Equal("loc:Office_AreaColUnit:loc:Kpi_TotalAreaShort|cm\u00b2", doc.Columns[2].Header);
+
+            // Same header keys as the table itself.
+            string js = File.ReadAllText(Path.Combine(FindDesktopDir(), "WebUI", "js", "views", "orders-view.js"));
+            foreach (string key in WebOrderProjector.ColumnKeys.Where(k => k != "area"))
+            {
+                string label = System.Text.RegularExpressions.Regex.Match(js, "\\[\"" + key + "\", \"([A-Za-z0-9_]+)\"").Groups[1].Value;
+                Assert.Equal("loc:" + label, Build(key).Columns[0].Header);
+            }
+        }
+
         private static OrderRowItem BuildRow(TestLocalizationProvider loc, long id, string code, long? expectedDeliveryAt)
         {
             return new OrderRowItem(

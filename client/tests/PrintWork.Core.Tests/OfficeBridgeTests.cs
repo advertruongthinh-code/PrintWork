@@ -636,7 +636,7 @@ namespace PrintWork.Core.Tests
             long[] selected = list.GetProperty("rows").EnumerateArray().Take(3).Select(Id).ToArray();
             JsonElement saved = await SendAsync("POST", "exports/xlsx", Export(list, "selection", selected), 200);
             Assert.True(saved.GetProperty("saved").GetBoolean());
-            Assert.Equal(target, saved.GetProperty("path").GetString());
+            Assert.Equal(new[] { "saved" }, Names(saved));
             Assert.Equal((byte)'P', File.ReadAllBytes(target)[0]);
             Assert.Empty(Directory.GetFiles(_tmp.Path, "*.tmp.*"));
         }
@@ -696,6 +696,26 @@ namespace PrintWork.Core.Tests
             JsonElement error = await SendAsync("POST", "exports/xlsx", Export(list), status);
             Assert.Equal(code, error.GetProperty("error_code").GetString());
             Assert.Equal("old", File.ReadAllText(target));
+            Assert.Empty(Directory.GetFiles(_tmp.Path, "*.tmp.*"));
+        }
+
+        [Fact]
+        public async Task A_file_that_appears_after_the_dialog_is_not_overwritten()
+        {
+            JsonElement list = await SendAsync("GET", "orders", null, 200);
+            string target = Path.Combine(_tmp.Path, "new.xlsx");
+            _native.PickSavePath = _ =>
+            {
+                // The next server read is the last look before the file appears.
+                _http.Gate = r =>
+                {
+                    File.WriteAllText(target, "someone else");
+                    return Task.CompletedTask;
+                };
+                return Task.FromResult<string?>(target);
+            };
+            Assert.Equal("export_write_failed", (await SendAsync("POST", "exports/xlsx", Export(list), 500)).GetProperty("error_code").GetString());
+            Assert.Equal("someone else", File.ReadAllText(target));
             Assert.Empty(Directory.GetFiles(_tmp.Path, "*.tmp.*"));
         }
 
