@@ -9,7 +9,7 @@ use crate::domain::{ActorScope, NetworkZone, now_ms};
 use crate::error::{AppError, ErrorCode};
 
 use super::orders::OrderListQuery;
-use super::sessions::touch_session_network_zone_tx;
+use super::sessions::{require_active_session_tx, touch_session_network_zone_tx};
 use super::{Db, escape_like};
 
 #[derive(Debug, Clone, Serialize)]
@@ -141,6 +141,8 @@ impl Db {
         let (start_ms, end_ms) = crate::domain::vn_month_bounds_ms(year_month)?;
         let mut conn = self.lock()?;
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let now = now_ms();
+        require_active_session_tx(&tx, actor_session_id, now)?;
         let items = query_done_rows_in_range(&tx, start_ms, end_ms)?;
 
         let prev_rev: Option<i64> = tx.query_row(
@@ -154,7 +156,6 @@ impl Db {
         for item in &items {
             total_area_mm2 = total_area_mm2.saturating_add(item.area_mm2);
         }
-        let now = now_ms();
         tx.execute(
             "INSERT INTO monthly_reports (
                 year_month, revision_no, created_by_username, created_by_display_name,

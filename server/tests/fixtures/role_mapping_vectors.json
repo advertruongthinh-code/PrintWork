@@ -203,5 +203,88 @@
     ],
     "expected": "operator",
     "canonical_hash": "b28d0abe61e6c9fcf2bbae6bd614e0ad23be003da1c30760a3cef07273cab3e0"
+  },
+  {
+    "name": "broad_sids_exact_set",
+    "entries": [
+      {
+        "sid": "S-1-5-21-111-222-333-1105",
+        "kind": "group",
+        "role": "manager"
+      },
+      {
+        "sid": "S-1-1-0",
+        "kind": "group",
+        "role": "operator"
+      },
+      {
+        "sid": "S-1-5-11",
+        "kind": "group",
+        "role": "operator"
+      },
+      {
+        "sid": "S-1-5-32-545",
+        "kind": "group",
+        "role": "operator"
+      },
+      {
+        "sid": "S-1-5-21-111-222-333-513",
+        "kind": "group",
+        "role": "operator"
+      },
+      {
+        "sid": "S-1-5-21-111-222-333-514",
+        "kind": "group",
+        "role": "operator"
+      }
+    ],
+    "sids": [
+      "S-1-5-21-111-222-333-513"
+    ],
+    "expected": "operator",
+    "canonical_hash": "aeca99a2795931290de2baf37420cb4d347afa74c71dcbed904fedfcafcf0414",
+    "broad_sids": [
+      "S-1-1-0",
+      "S-1-5-11",
+      "S-1-5-32-545",
+      "S-1-5-21-111-222-333-513",
+      "S-1-5-21-111-222-333-514"
+    ]
+  },
+  {
+    "name": "broad_sids_near_miss_not_broad",
+    "entries": [
+      {
+        "sid": "S-1-5-21-111-222-333-1105",
+        "kind": "group",
+        "role": "manager"
+      },
+      {
+        "sid": "S-1-5-21-111-222-333-512",
+        "kind": "group",
+        "role": "coordinator"
+      },
+      {
+        "sid": "S-1-5-21-111-222-333-515",
+        "kind": "group",
+        "role": "operator"
+      },
+      {
+        "sid": "S-1-5-21-111-222-333-1513",
+        "kind": "group",
+        "role": "operator"
+      },
+      {
+        "sid": "S-1-5-32-544",
+        "kind": "group",
+        "role": "coordinator"
+      }
+    ],
+    "sids": [
+      "S-1-5-21-111-222-333-512"
+    ],
+    "expected": "coordinator",
+    "canonical_hash": "4ba8138888d3ad41f1ec3a15f12c3c3385cbcb5a071b1161cd8865614a2229cc",
+    "broad_sids": []
   }
 ]

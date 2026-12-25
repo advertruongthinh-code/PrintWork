@@ -5,6 +5,7 @@ pub mod catalogs;
 pub mod dropzone;
 pub mod orders;
 pub mod reports;
+pub mod role_mapping_change;
 pub mod sessions;
 
 use std::collections::BTreeMap;
@@ -29,6 +30,10 @@ pub use orders::{
 pub use reports::{
     ExportRow, MonthlyReportDetail, MonthlyReportRecord, MonthlyReportsView, ReportSnapshotItem,
 };
+pub use role_mapping_change::{
+    RoleMappingChangePhase, RoleMappingChangeRecord, RoleMappingCommitInput,
+    RoleMappingHistoryRecord, RoleMappingRecoveryOutcome, recover_role_mapping_change,
+};
 pub use sessions::SessionRecord;
 
 const INITIAL_SCHEMA_SQL: &str = include_str!("../../migrations/0001_initial_schema.sql");
@@ -42,9 +47,11 @@ const ROLE_MAPPING_HASH_MIGRATION_SQL: &str =
     include_str!("../../migrations/0006_sessions_role_mapping_hash.sql");
 const EXPECTED_DELIVERY_MIGRATION_SQL: &str =
     include_str!("../../migrations/0007_expected_delivery_and_catalog_lifecycle.sql");
+const SESSIONS_AD_SIDS_MIGRATION_SQL: &str =
+    include_str!("../../migrations/0008_sessions_ad_sids.sql");
 
 /// Highest `PRAGMA user_version` set by the migrations in `server/migrations/`.
-pub const LATEST_SCHEMA_VERSION: i64 = 7;
+pub const LATEST_SCHEMA_VERSION: i64 = 8;
 
 #[derive(Debug, Clone)]
 pub struct PendingRecycleEntry {
@@ -56,6 +63,33 @@ pub struct PendingRecycleEntry {
     pub attempts: i64,
     pub last_error: Option<String>,
     pub created_at: i64,
+    pub hold_reason: Option<String>,
+}
+
+/// Temporarily switches the locked SQLite connection to `PRAGMA synchronous = FULL` and always
+/// restores `NORMAL` on drop (both `Ok` and `Err` paths) before `Db::lock()` is released.
+/// Must only be constructed when no SQLite transaction is open on `conn`.
+pub(crate) struct SynchronousFullGuard<'a> {
+    conn: &'a mut Connection,
+}
+
+impl<'a> SynchronousFullGuard<'a> {
+    pub(crate) fn enter(conn: &'a mut Connection) -> Result<Self, AppError> {
+        conn.execute_batch("PRAGMA synchronous = FULL;")?;
+        Ok(Self { conn })
+    }
+
+    pub(crate) fn conn(&mut self) -> &mut Connection {
+        self.conn
+    }
+}
+
+impl Drop for SynchronousFullGuard<'_> {
+    fn drop(&mut self) {
+        if let Err(err) = self.conn.execute_batch("PRAGMA synchronous = NORMAL;") {
+            tracing::error!(error = %err, "failed to restore PRAGMA synchronous = NORMAL");
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -125,6 +159,9 @@ impl Db {
         if version < 7 {
             conn.execute_batch(EXPECTED_DELIVERY_MIGRATION_SQL)?;
         }
+        if version < 8 {
+            conn.execute_batch(SESSIONS_AD_SIDS_MIGRATION_SQL)?;
+        }
         let dep_str = deployment_id.to_string();
         let existing: Option<String> = rusqlite::OptionalExtension::optional(conn.query_row(
             "SELECT deployment_id FROM deployment_identity WHERE id = 1",
@@ -164,7 +201,16 @@ impl Db {
         kind: &str,
         source_identity: Option<&str>,
     ) -> Result<i64, AppError> {
-        let conn = self.lock()?;
+        let mut conn = self.lock()?;
+        if kind == "publish_intent" {
+            let mut sync_guard = SynchronousFullGuard::enter(&mut conn)?;
+            sync_guard.conn().execute(
+                "INSERT INTO pending_recycle_paths (order_id, file_rel_path, kind, source_identity, created_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![order_id, file_rel_path, kind, source_identity, crate::domain::now_ms()],
+            )?;
+            return Ok(sync_guard.conn().last_insert_rowid());
+        }
         conn.execute(
             "INSERT INTO pending_recycle_paths (order_id, file_rel_path, kind, source_identity, created_at)
              VALUES (?1, ?2, ?3, ?4, ?5)",
@@ -173,10 +219,46 @@ impl Db {
         Ok(conn.last_insert_rowid())
     }
 
+    pub fn set_pending_recycle_hold_reason(&self, id: i64, reason: &str) -> Result<(), AppError> {
+        let conn = self.lock()?;
+        conn.execute(
+            "UPDATE pending_recycle_paths SET hold_reason = ?1 WHERE id = ?2",
+            params![reason, id],
+        )?;
+        Ok(())
+    }
+
+    pub fn is_file_held_in_pending_recycle(&self, file_rel_path: &str) -> Result<bool, AppError> {
+        let conn = self.lock()?;
+        let count: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM pending_recycle_paths
+             WHERE file_rel_path = ?1 AND hold_reason IS NOT NULL",
+            params![file_rel_path],
+            |row| row.get(0),
+        )?;
+        Ok(count > 0)
+    }
+
+    pub fn verify_deployment_id(&self, expected: uuid::Uuid) -> Result<(), AppError> {
+        let conn = self.lock()?;
+        let stored: Option<String> = rusqlite::OptionalExtension::optional(conn.query_row(
+            "SELECT deployment_id FROM deployment_identity WHERE id = 1",
+            [],
+            |row| row.get(0),
+        ))?;
+        if stored.as_deref() != Some(expected.to_string().as_str()) {
+            return Err(AppError::new(
+                ErrorCode::DeploymentMismatch,
+                "deployment_id does not match database deployment_identity",
+            ));
+        }
+        Ok(())
+    }
+
     pub fn list_pending_recycle_paths(&self) -> Result<Vec<PendingRecycleEntry>, AppError> {
         let conn = self.lock()?;
         let mut stmt = conn.prepare(
-            "SELECT id, order_id, file_rel_path, kind, source_identity, attempts, last_error, created_at
+            "SELECT id, order_id, file_rel_path, kind, source_identity, attempts, last_error, created_at, hold_reason
              FROM pending_recycle_paths
              ORDER BY created_at ASC, id ASC",
         )?;
@@ -191,6 +273,7 @@ impl Db {
                     attempts: row.get(5)?,
                     last_error: row.get(6)?,
                     created_at: row.get(7)?,
+                    hold_reason: row.get(8)?,
                 })
             })?
             .collect::<Result<Vec<_>, _>>()?;
@@ -342,23 +425,42 @@ pub(crate) fn escape_like(raw: &str) -> String {
 mod tests {
     use super::*;
     use crate::domain::{
-        ActorScope, MutationOrigin, NetworkZone, ReasonCode, now_ms, vn_year_from_ms,
+        ActorScope, MutationOrigin, NetworkZone, ReasonCode, RoleCode, now_ms, vn_year_from_ms,
         vn_year_month_from_ms,
     };
 
+    pub(crate) fn seed_test_session(db: &Db) -> i64 {
+        let tok = format!("test-tok-{}", uuid::Uuid::new_v4().simple());
+        let Ok(s) = db.create_session(
+            &tok,
+            "admin",
+            "Admin",
+            RoleCode::Manager,
+            "dev-test",
+            NetworkZone::OfficeLan,
+            "test-hash",
+            Some(r#"["S-1-5-21-1-2-3-1105"]"#),
+        ) else {
+            panic!("failed to create test session");
+        };
+        s.id
+    }
+
     pub(crate) fn seed_catalog(db: &Db) -> (i64, i64) {
+        let sid = seed_test_session(db);
         let Ok(printer) = db.create_printer(
             "TAIMES",
             "Taimes C8",
             3200,
             1,
             "admin",
-            0,
+            sid,
             NetworkZone::OfficeLan,
         ) else {
             panic!("failed to create printer");
         };
-        let Ok(material) = db.create_material("Hiflex 3.2m", 1, "admin", 0, NetworkZone::OfficeLan)
+        let Ok(material) =
+            db.create_material("Hiflex 3.2m", 1, "admin", sid, NetworkZone::OfficeLan)
         else {
             panic!("failed to create material");
         };
@@ -366,7 +468,7 @@ mod tests {
             printer.id,
             &[material.id],
             "admin",
-            0,
+            sid,
             NetworkZone::OfficeLan,
         ) {
             panic!("failed to link printer material: {e}");
@@ -379,12 +481,13 @@ mod tests {
         let Ok(db) = Db::open_in_memory() else {
             panic!("db open failed");
         };
+        let sid = seed_test_session(&db);
         let Ok(days) = db.get_file_retention_days() else {
             panic!("retention read failed");
         };
         assert_eq!(days, 14);
         assert!(
-            db.set_file_retention_days(0, "admin", 0, NetworkZone::OfficeLan)
+            db.set_file_retention_days(0, "admin", sid, NetworkZone::OfficeLan)
                 .is_ok()
         );
         let Ok(updated) = db.get_file_retention_days() else {
@@ -444,6 +547,7 @@ mod tests {
         assert_eq!(staged.len(), 1);
         assert_eq!(staged[0].rel_path, "ThietKe01/banner.tif");
 
+        let sid = seed_test_session(&db);
         let Ok((added, dup)) = db.add_dropzone_items(
             &[
                 "ThietKe01/banner.tif".to_string(),
@@ -451,7 +555,7 @@ mod tests {
             ],
             "coord1",
             "Coord One",
-            0,
+            sid,
             NetworkZone::OfficeLan,
         ) else {
             panic!("add_dropzone_items failed");
@@ -465,7 +569,7 @@ mod tests {
                 "ThietKe01/poster.tif".to_string(),
             ],
             "coord1",
-            0,
+            sid,
             NetworkZone::OfficeLan,
         ) else {
             panic!("remove_dropzone_items failed");
@@ -494,12 +598,13 @@ mod tests {
         };
         assert_eq!(synced, 1);
 
+        let sid = seed_test_session(&db);
         let Ok(created) = db.create_manual_draft(
             "coord1",
             "Coord One",
             &DraftInput::default(),
             Some("2026-11-22/manual.tif"),
-            MutationOrigin::for_test(NetworkZone::OfficeLan),
+            MutationOrigin::new(sid, NetworkZone::OfficeLan),
         ) else {
             panic!("create manual draft failed");
         };
@@ -515,7 +620,8 @@ mod tests {
             panic!("db open failed");
         };
         let (pid, mid) = seed_catalog(&db);
-        let origin = MutationOrigin::for_test(NetworkZone::OfficeLan);
+        let sid = seed_test_session(&db);
+        let origin = MutationOrigin::new(sid, NetworkZone::OfficeLan);
         let Ok(draft) = db.create_manual_draft(
             "coord1",
             "Coord One",
@@ -548,7 +654,7 @@ mod tests {
         };
         let rev_after_pub = pub_detail.order.revision;
         let op = ActorScope::Operator("in01".to_string());
-        let ws_origin = MutationOrigin::for_test(NetworkZone::WorkshopLan);
+        let ws_origin = MutationOrigin::new(sid, NetworkZone::WorkshopLan);
         let Ok(seen) = db.mark_seen(draft.order.id, &op, 1, ws_origin) else {
             panic!("seen failed");
         };
@@ -590,7 +696,8 @@ mod tests {
             panic!("db open failed");
         };
         let (pid, mid) = seed_catalog(&db);
-        let origin = MutationOrigin::for_test(NetworkZone::OfficeLan);
+        let sid = seed_test_session(&db);
+        let origin = MutationOrigin::new(sid, NetworkZone::OfficeLan);
         let Ok(draft) = db.create_manual_draft(
             "coord1",
             "Coord One",
@@ -629,7 +736,7 @@ mod tests {
             pub_order.order.revision,
             None,
             None,
-            MutationOrigin::for_test(NetworkZone::WorkshopLan),
+            MutationOrigin::new(sid, NetworkZone::WorkshopLan),
         ) else {
             panic!("complete failed");
         };
@@ -638,7 +745,7 @@ mod tests {
         };
         let ym = vn_year_month_from_ms(done_at);
         let Ok(snap) =
-            db.finalize_monthly_report(&ym, "coord1", "Coord One", 0, NetworkZone::WorkshopLan)
+            db.finalize_monthly_report(&ym, "coord1", "Coord One", sid, NetworkZone::WorkshopLan)
         else {
             panic!("finalize failed");
         };
@@ -655,7 +762,7 @@ mod tests {
             done_order.order.revision,
             Some(ReasonCode::DataEntryCorrection),
             None,
-            MutationOrigin::for_test(NetworkZone::ExternalInternet),
+            MutationOrigin::new(sid, NetworkZone::ExternalInternet),
         ) {
             panic!("reopen failed: {e}");
         }
@@ -692,6 +799,7 @@ mod tests {
             assert_eq!(v_after, LATEST_SCHEMA_VERSION);
         }
 
+        let sid = seed_test_session(&db);
         let Ok(draft) = db.create_manual_draft(
             "coord1",
             "Coord One",
@@ -700,7 +808,7 @@ mod tests {
                 ..Default::default()
             },
             None,
-            MutationOrigin::for_test(NetworkZone::OfficeLan),
+            MutationOrigin::new(sid, NetworkZone::OfficeLan),
         ) else {
             panic!("create draft failed");
         };
@@ -727,7 +835,7 @@ mod tests {
             &coord,
             "Coord One",
             draft.order.revision,
-            MutationOrigin::for_test(NetworkZone::OfficeLan),
+            MutationOrigin::new(sid, NetworkZone::OfficeLan),
         );
         assert!(err.is_err());
         assert!(db.list_deletion_audit_logs().unwrap_or_default().is_empty());
@@ -852,12 +960,13 @@ mod tests {
         assert_eq!(legacy.order.last_network_zone, None);
 
         let (pid, mid) = seed_catalog(&db);
+        let sid = seed_test_session(&db);
         let count_before = db.list_admin_audit_logs().unwrap_or_default().len();
         assert_eq!(count_before, 3); // create_printer, create_material, update_printer_materials
 
         // No-op updates must not add audit rows.
         assert!(
-            db.set_printer_materials(pid, &[mid], "boss", 0, NetworkZone::ExternalInternet)
+            db.set_printer_materials(pid, &[mid], "boss", sid, NetworkZone::ExternalInternet)
                 .is_ok()
         );
         assert!(
@@ -868,17 +977,17 @@ mod tests {
                 Some(true),
                 Some(1),
                 "boss",
-                0,
+                sid,
                 NetworkZone::ExternalInternet,
             )
             .is_ok()
         );
         assert!(
-            db.set_file_retention_days(7, "boss", 0, NetworkZone::ExternalInternet)
+            db.set_file_retention_days(7, "boss", sid, NetworkZone::ExternalInternet)
                 .is_ok()
         );
         assert!(
-            db.set_file_retention_days(7, "boss", 0, NetworkZone::ExternalInternet)
+            db.set_file_retention_days(7, "boss", sid, NetworkZone::ExternalInternet)
                 .is_ok()
         );
         // First set_file_retention_days(7) changes 14 -> 7, second is a no-op.
@@ -886,5 +995,243 @@ mod tests {
         assert_eq!(logs.len(), 4);
         assert_eq!(logs[0].action_type, "update_setting");
         assert_eq!(logs[0].network_zone, NetworkZone::ExternalInternet);
+    }
+
+    #[test]
+    fn v7_to_v8_migration_adds_nullable_ad_sids_json_column() {
+        let Ok(dir) = tempfile::tempdir() else {
+            panic!("tempdir failed");
+        };
+        let db_path = dir.path().join("v7.db");
+        let dep_id = uuid::Uuid::new_v4();
+
+        // Build a v7 database on disk with one legacy session and one pending_recycle_paths row.
+        {
+            let Ok(raw) = Connection::open(&db_path) else {
+                panic!("raw open failed");
+            };
+            for sql in [
+                INITIAL_SCHEMA_SQL,
+                DROPZONE_INBOX_MIGRATION_SQL,
+                DELETION_AUDIT_LOG_MIGRATION_SQL,
+                DUPLICATE_BATCH_RECEIPTS_MIGRATION_SQL,
+                NETWORK_ZONE_MIGRATION_SQL,
+                ROLE_MAPPING_HASH_MIGRATION_SQL,
+                EXPECTED_DELIVERY_MIGRATION_SQL,
+            ] {
+                assert!(raw.execute_batch(sql).is_ok());
+            }
+            assert!(
+                raw.execute(
+                    "INSERT INTO deployment_identity (id, deployment_id, created_at) VALUES (1, ?1, 1000)",
+                    params![dep_id.to_string()],
+                )
+                .is_ok()
+            );
+            assert!(
+                raw.execute(
+                    "INSERT INTO sessions (token_hash, username, display_name, role_code, device_id, created_at, expires_at, role_mapping_hash)
+                     VALUES ('v7-sess', 'boss', 'Boss', 'manager', 'dev', 1000, 9999999999999, 'hash-v7')",
+                    [],
+                )
+                .is_ok()
+            );
+            assert!(
+                raw.execute(
+                    "INSERT INTO pending_recycle_paths (order_id, file_rel_path, kind, created_at)
+                     VALUES (1, '2026-12-25/PW-2026-000001_v1_a.tif', 'publish_intent', 1000)",
+                    [],
+                )
+                .is_ok()
+            );
+            let v_before: i64 = raw
+                .query_row("PRAGMA user_version;", [], |row| row.get(0))
+                .unwrap_or(-1);
+            assert_eq!(v_before, 7);
+        }
+
+        // Open once to migrate v7 -> v8, then reopen to confirm v8 -> v8 is idempotent.
+        for _ in 0..2 {
+            let Ok(db) = Db::open_with_deployment(&db_path, dep_id) else {
+                panic!("open_with_deployment v8 failed");
+            };
+            let Ok(Some(sess)) = db.get_session_by_token_hash("v7-sess") else {
+                panic!("legacy v7 session missing");
+            };
+            assert_eq!(sess.ad_sids_json, None);
+            assert_eq!(sess.role_mapping_hash.as_deref(), Some("hash-v7"));
+
+            let Ok(pending) = db.list_pending_recycle_paths() else {
+                panic!("pending recycle unreadable");
+            };
+            assert_eq!(pending.len(), 1);
+            assert_eq!(pending[0].hold_reason, None);
+
+            let Ok(version) = db.lock().and_then(|conn| {
+                conn.query_row("PRAGMA user_version;", [], |row| row.get::<_, i64>(0))
+                    .map_err(AppError::from)
+            }) else {
+                panic!("user_version unreadable");
+            };
+            assert_eq!(version, 8);
+        }
+
+        // Verify schema constraints on role_mapping_change and rejection of schema > 8.
+        {
+            let Ok(db) = Db::open_with_deployment(&db_path, dep_id) else {
+                panic!("reopen v8 failed");
+            };
+            let Ok(conn) = db.lock() else {
+                panic!("lock failed");
+            };
+            // Single-slot id = 1 and closed phase CHECK constraints.
+            assert!(
+                conn.execute(
+                    "INSERT INTO role_mapping_change (id, operation_id, old_revision, new_revision, phase)
+                     VALUES (2, 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'r1', 'r2', 'prepared')",
+                    [],
+                )
+                .is_err()
+            );
+            assert!(
+                conn.execute(
+                    "INSERT INTO role_mapping_change (id, operation_id, old_revision, new_revision, phase)
+                     VALUES (1, 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'r1', 'r2', 'invalid')",
+                    [],
+                )
+                .is_err()
+            );
+            assert!(conn.execute_batch("PRAGMA user_version = 9;").is_ok());
+        }
+        assert!(Db::open_with_deployment(&db_path, dep_id).is_err());
+    }
+
+    #[test]
+    fn failed_v7_to_v8_migration_rolls_back_atomically_and_retries_cleanly() {
+        let Ok(dir) = tempfile::tempdir() else {
+            panic!("tempdir failed");
+        };
+        let db_path = dir.path().join("v7-fail.db");
+        let dep_id = uuid::Uuid::new_v4();
+        {
+            let Ok(raw) = Connection::open(&db_path) else {
+                panic!("raw open failed");
+            };
+            for sql in [
+                INITIAL_SCHEMA_SQL,
+                DROPZONE_INBOX_MIGRATION_SQL,
+                DELETION_AUDIT_LOG_MIGRATION_SQL,
+                DUPLICATE_BATCH_RECEIPTS_MIGRATION_SQL,
+                NETWORK_ZONE_MIGRATION_SQL,
+                ROLE_MAPPING_HASH_MIGRATION_SQL,
+                EXPECTED_DELIVERY_MIGRATION_SQL,
+            ] {
+                assert!(raw.execute_batch(sql).is_ok());
+            }
+            // Pre-add hold_reason so the final ALTER inside 0008 fails mid-transaction.
+            assert!(
+                raw.execute(
+                    "ALTER TABLE pending_recycle_paths ADD COLUMN hold_reason TEXT NULL;",
+                    [],
+                )
+                .is_ok()
+            );
+        }
+
+        // The real open path must fail and leave no half-applied 0008 schema behind.
+        assert!(Db::open_with_deployment(&db_path, dep_id).is_err());
+        {
+            let Ok(fresh) = Connection::open(&db_path) else {
+                panic!("fresh open failed");
+            };
+            let version: i64 = fresh
+                .query_row("PRAGMA user_version;", [], |row| row.get(0))
+                .unwrap_or(-1);
+            assert_eq!(version, 7);
+            let change_table_count: i64 = fresh
+                .query_row(
+                    "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'role_mapping_change'",
+                    [],
+                    |row| row.get(0),
+                )
+                .unwrap_or(-1);
+            assert_eq!(change_table_count, 0);
+            assert!(fresh.prepare("SELECT ad_sids_json FROM sessions").is_err());
+
+            // Recreate a clean v7 pending_recycle_paths so the retry can succeed.
+            assert!(
+                fresh
+                    .execute_batch(
+                        "DROP TABLE pending_recycle_paths;
+                         CREATE TABLE pending_recycle_paths (
+                             id INTEGER PRIMARY KEY AUTOINCREMENT,
+                             order_id INTEGER NOT NULL,
+                             file_rel_path TEXT NOT NULL,
+                             kind TEXT NOT NULL CHECK (kind IN ('publish_intent', 'cancel_recycle')),
+                             source_identity TEXT,
+                             attempts INTEGER NOT NULL DEFAULT 0,
+                             last_error TEXT,
+                             created_at INTEGER NOT NULL
+                         );"
+                    )
+                    .is_ok()
+            );
+        }
+
+        let Ok(db) = Db::open_with_deployment(&db_path, dep_id) else {
+            panic!("retry migration to v8 should succeed");
+        };
+        drop(db);
+        let Ok(fresh) = Connection::open(&db_path) else {
+            panic!("fresh open after retry failed");
+        };
+        let v_final: i64 = fresh
+            .query_row("PRAGMA user_version;", [], |row| row.get(0))
+            .unwrap_or(-1);
+        assert_eq!(v_final, 8);
+    }
+
+    #[test]
+    fn synchronous_full_guard_restores_normal_on_ok_and_err() {
+        let Ok(db) = Db::open_in_memory() else {
+            panic!("db open failed");
+        };
+        // publish_intent insert uses FULL transiently and restores NORMAL (1).
+        assert!(
+            db.enqueue_pending_recycle(
+                1,
+                "2026-12-25/PW-2026-000001_v1_a.tif",
+                "publish_intent",
+                Some("id1")
+            )
+            .is_ok()
+        );
+        let Ok(sync_after_ok) = db.lock().and_then(|conn| {
+            conn.query_row("PRAGMA synchronous;", [], |row| row.get::<_, i64>(0))
+                .map_err(AppError::from)
+        }) else {
+            panic!("pragma read failed");
+        };
+        assert_eq!(sync_after_ok, 1); // NORMAL = 1
+
+        // Invalid insert under SynchronousFullGuard also restores NORMAL.
+        {
+            let Ok(mut conn) = db.lock() else {
+                panic!("lock failed");
+            };
+            let res: Result<(), AppError> = (|| {
+                let mut g = SynchronousFullGuard::enter(&mut conn)?;
+                let during: i64 = g
+                    .conn()
+                    .query_row("PRAGMA synchronous;", [], |row| row.get(0))?;
+                assert_eq!(during, 2); // FULL = 2
+                Err(AppError::internal("simulated error"))
+            })();
+            assert!(res.is_err());
+            let after: i64 = conn
+                .query_row("PRAGMA synchronous;", [], |row| row.get(0))
+                .unwrap_or(-1);
+            assert_eq!(after, 1);
+        }
     }
 }

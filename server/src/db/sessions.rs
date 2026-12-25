@@ -4,7 +4,7 @@ use rusqlite::{OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 
 use crate::domain::{NetworkZone, RoleCode, now_ms};
-use crate::error::AppError;
+use crate::error::{AppError, ErrorCode};
 
 use super::Db;
 use super::audit::insert_admin_audit_log;
@@ -27,6 +27,45 @@ pub struct SessionRecord {
     /// Hash of the role mapping that granted this session; never serialized to API clients.
     #[serde(default, skip_serializing)]
     pub role_mapping_hash: Option<String>,
+    /// Effective AD SIDs captured at login as JSON array of strings; cleared on revoke/logout
+    /// and never serialized to API clients.
+    #[serde(default, skip_serializing)]
+    pub ad_sids_json: Option<String>,
+}
+
+/// Verifies inside an already-open `BEGIN IMMEDIATE` write transaction that the actor session
+/// still exists, has not been revoked, and has not expired. Must be called before the first write.
+pub(crate) fn require_active_session_tx(
+    tx: &Transaction<'_>,
+    session_id: i64,
+    now_ms: i64,
+) -> Result<(), AppError> {
+    let row: Option<(i64, Option<i64>)> = tx
+        .query_row(
+            "SELECT expires_at, revoked_at FROM sessions WHERE id = ?1",
+            params![session_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    let Some((expires_at, revoked_at)) = row else {
+        return Err(AppError::new(
+            ErrorCode::SessionRevoked,
+            "session not found or revoked",
+        ));
+    };
+    if revoked_at.is_some() {
+        return Err(AppError::new(
+            ErrorCode::SessionRevoked,
+            "session has been revoked",
+        ));
+    }
+    if now_ms >= expires_at {
+        return Err(AppError::new(
+            ErrorCode::SessionExpired,
+            "session has expired",
+        ));
+    }
+    Ok(())
 }
 
 pub(crate) fn touch_session_network_zone_tx(
@@ -40,6 +79,39 @@ pub(crate) fn touch_session_network_zone_tx(
         params![zone.as_str(), session_id],
     )?;
     Ok(())
+}
+
+/// Revokes all active sessions inside the caller's write transaction, clears `ad_sids_json`,
+/// logs one `revoke_session` admin audit row per newly revoked session, and returns their IDs.
+pub(crate) fn revoke_all_sessions_in_tx(
+    tx: &Transaction<'_>,
+    actor_username: &str,
+    audit_zone: NetworkZone,
+    affected_count: Option<i64>,
+    now: i64,
+) -> Result<Vec<i64>, AppError> {
+    let revoked = {
+        let mut statement = tx.prepare(
+            "UPDATE sessions SET revoked_at = ?1, revoked_by = ?2, ad_sids_json = NULL
+             WHERE revoked_at IS NULL RETURNING id",
+        )?;
+        statement
+            .query_map(params![now, actor_username], |row| row.get(0))?
+            .collect::<Result<Vec<i64>, _>>()?
+    };
+    for &sid in &revoked {
+        insert_admin_audit_log(
+            tx,
+            actor_username,
+            "revoke_session",
+            "session",
+            &sid.to_string(),
+            audit_zone,
+            affected_count,
+            now,
+        )?;
+    }
+    Ok(revoked)
 }
 
 impl Db {
@@ -65,6 +137,7 @@ impl Db {
         device_id: &str,
         network_zone: NetworkZone,
         role_mapping_hash: &str,
+        ad_sids_json: Option<&str>,
     ) -> Result<SessionRecord, AppError> {
         let now = now_ms();
         let expires_at = now + role_code.session_ttl_ms();
@@ -73,8 +146,9 @@ impl Db {
         conn.execute(
             "INSERT INTO sessions (
                 token_hash, username, display_name, role_code, device_id,
-                created_at, expires_at, created_network_zone, last_network_zone, role_mapping_hash
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                created_at, expires_at, created_network_zone, last_network_zone,
+                role_mapping_hash, ad_sids_json
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
             params![
                 token_hash,
                 username,
@@ -85,7 +159,8 @@ impl Db {
                 expires_at,
                 zone_str,
                 zone_str,
-                role_mapping_hash
+                role_mapping_hash,
+                ad_sids_json
             ],
         )?;
         let id = conn.last_insert_rowid();
@@ -102,7 +177,30 @@ impl Db {
             created_network_zone: Some(network_zone),
             last_network_zone: Some(network_zone),
             role_mapping_hash: Some(role_mapping_hash.to_string()),
+            ad_sids_json: ad_sids_json.map(str::to_string),
         })
+    }
+
+    pub fn get_session_by_id(&self, session_id: i64) -> Result<Option<SessionRecord>, AppError> {
+        let conn = self.lock()?;
+        let row = conn
+            .query_row(
+                "SELECT id, username, display_name, role_code, device_id, created_at, expires_at,
+                        revoked_at, revoked_by, created_network_zone, last_network_zone,
+                        role_mapping_hash, ad_sids_json
+                 FROM sessions WHERE id = ?1",
+                params![session_id],
+                map_session_row,
+            )
+            .optional();
+        match row {
+            Ok(row) => Ok(row),
+            Err(rusqlite::Error::InvalidColumnType(..)) => {
+                tracing::warn!("session row has an invalid role_code; treating it as absent");
+                Ok(None)
+            }
+            Err(error) => Err(error.into()),
+        }
     }
 
     pub fn get_session_by_token_hash(
@@ -114,7 +212,7 @@ impl Db {
             .query_row(
                 "SELECT id, username, display_name, role_code, device_id, created_at, expires_at,
                         revoked_at, revoked_by, created_network_zone, last_network_zone,
-                        role_mapping_hash
+                        role_mapping_hash, ad_sids_json
                  FROM sessions WHERE token_hash = ?1",
                 params![token_hash],
                 map_session_row,
@@ -136,7 +234,7 @@ impl Db {
         let mut stmt = conn.prepare(
             "SELECT id, username, display_name, role_code, device_id, created_at, expires_at,
                     revoked_at, revoked_by, created_network_zone, last_network_zone,
-                    role_mapping_hash
+                    role_mapping_hash, ad_sids_json
              FROM sessions ORDER BY id DESC LIMIT 200",
         )?;
         let mut rows = Vec::new();
@@ -152,7 +250,8 @@ impl Db {
         Ok(rows)
     }
 
-    /// Revokes one session whose role mapping hash no longer matches the loaded mapping.
+    /// Revokes one session whose role mapping hash no longer matches the loaded mapping
+    /// (or whose stored AD SIDs are missing/corrupt during role-mapping PUT).
     /// Returns true only for the call that actually revoked it, so concurrent stale requests
     /// write one audit row in total.
     pub fn revoke_session_stale_mapping(&self, session_id: i64) -> Result<bool, AppError> {
@@ -161,7 +260,7 @@ impl Db {
         let mut conn = self.lock()?;
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let changed = tx.execute(
-            "UPDATE sessions SET revoked_at = ?1, revoked_by = ?2
+            "UPDATE sessions SET revoked_at = ?1, revoked_by = ?2, ad_sids_json = NULL
              WHERE id = ?3 AND revoked_at IS NULL",
             params![now, ACTOR, session_id],
         )?;
@@ -192,7 +291,7 @@ impl Db {
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let changed = tx.execute(
             "UPDATE sessions
-             SET revoked_at = ?1, revoked_by = ?2, last_network_zone = ?3
+             SET revoked_at = ?1, revoked_by = ?2, last_network_zone = ?3, ad_sids_json = NULL
              WHERE id = ?4 AND revoked_at IS NULL",
             params![now, actor_username, zone.as_str(), session_id],
         )?;
@@ -210,6 +309,7 @@ impl Db {
         let now = now_ms();
         let mut conn = self.lock()?;
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        require_active_session_tx(&tx, actor_session_id, now)?;
         let existing: Option<Option<i64>> = tx
             .query_row(
                 "SELECT revoked_at FROM sessions WHERE id = ?1",
@@ -222,7 +322,7 @@ impl Db {
         };
         if revoked_at.is_none() {
             tx.execute(
-                "UPDATE sessions SET revoked_at = ?1, revoked_by = ?2
+                "UPDATE sessions SET revoked_at = ?1, revoked_by = ?2, ad_sids_json = NULL
                  WHERE id = ?3 AND revoked_at IS NULL",
                 params![now, actor_username, session_id],
             )?;
@@ -251,28 +351,9 @@ impl Db {
         let now = now_ms();
         let mut conn = self.lock()?;
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let revoked = {
-            let mut statement = tx.prepare(
-                "UPDATE sessions SET revoked_at = ?1, revoked_by = ?2
-                 WHERE revoked_at IS NULL RETURNING id",
-            )?;
-            statement
-                .query_map(params![now, actor_username], |row| row.get(0))?
-                .collect::<Result<Vec<i64>, _>>()?
-        };
+        require_active_session_tx(&tx, actor_session_id, now)?;
+        let revoked = revoke_all_sessions_in_tx(&tx, actor_username, zone, None, now)?;
         if !revoked.is_empty() {
-            for &sid in &revoked {
-                insert_admin_audit_log(
-                    &tx,
-                    actor_username,
-                    "revoke_session",
-                    "session",
-                    &sid.to_string(),
-                    zone,
-                    None,
-                    now,
-                )?;
-            }
             touch_session_network_zone_tx(&tx, actor_session_id, zone)?;
         }
         tx.commit()?;
@@ -306,6 +387,7 @@ impl Db {
         let now = now_ms();
         let mut conn = self.lock()?;
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        require_active_session_tx(&tx, actor_session_id, now)?;
         let mut succeeded = Vec::new();
         let mut failed = Vec::new();
         let mut newly_revoked = Vec::new();
@@ -333,7 +415,8 @@ impl Db {
                 }
                 Some(None) => {
                     tx.execute(
-                        "UPDATE sessions SET revoked_at = ?1, revoked_by = ?2 WHERE id = ?3 AND revoked_at IS NULL",
+                        "UPDATE sessions SET revoked_at = ?1, revoked_by = ?2, ad_sids_json = NULL
+                         WHERE id = ?3 AND revoked_at IS NULL",
                         params![now, actor_username, session_id],
                     )?;
                     insert_admin_audit_log(
@@ -403,6 +486,7 @@ fn map_session_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<SessionRecord> {
             .as_deref()
             .and_then(|s| NetworkZone::parse(s).ok()),
         role_mapping_hash: row.get(11)?,
+        ad_sids_json: row.get(12)?,
     })
 }
 
@@ -410,11 +494,33 @@ fn map_session_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<SessionRecord> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn revoke_all_returns_only_newly_revoked_sessions() {
+    fn open_db() -> Db {
         let Ok(db) = Db::open_in_memory() else {
             panic!("failed to open test database");
         };
+        db
+    }
+
+    fn seed_actor(db: &Db, token: &str) -> i64 {
+        let Ok(s) = db.create_session(
+            token,
+            "manager",
+            "Manager",
+            RoleCode::Manager,
+            "dev-mgr",
+            NetworkZone::OfficeLan,
+            "hash-1",
+            Some(r#"["S-1-5-21-1-2-3-1105"]"#),
+        ) else {
+            panic!("failed to create actor session");
+        };
+        s.id
+    }
+
+    #[test]
+    fn revoke_all_returns_only_newly_revoked_sessions_and_clears_ad_sids() {
+        let db = open_db();
+        let actor_id = seed_actor(&db, "mgr-tok");
         let Ok(prior) = db.create_session(
             "a",
             "prior",
@@ -423,6 +529,7 @@ mod tests {
             "device-a",
             NetworkZone::WorkshopLan,
             "hash-1",
+            Some(r#"["S-1-5-21-1-2-3-1107"]"#),
         ) else {
             panic!("failed to create prior session");
         };
@@ -434,22 +541,30 @@ mod tests {
             "device-b",
             NetworkZone::WorkshopLan,
             "hash-1",
+            Some(r#"["S-1-5-21-1-2-3-1107"]"#),
         ) else {
             panic!("failed to create active session");
         };
         assert!(matches!(
-            db.revoke_session(prior.id, "original-manager", 0, NetworkZone::OfficeLan),
+            db.revoke_session(
+                prior.id,
+                "original-manager",
+                actor_id,
+                NetworkZone::OfficeLan
+            ),
             Ok(true)
         ));
 
-        assert!(matches!(
-            db.revoke_all_sessions("manager", 0, NetworkZone::ExternalInternet),
-            Ok(ids) if ids == vec![active.id]
-        ));
-        assert!(matches!(
-            db.revoke_all_sessions("manager", 0, NetworkZone::ExternalInternet),
-            Ok(ids) if ids.is_empty()
-        ));
+        let Ok(revoked) =
+            db.revoke_all_sessions("manager", actor_id, NetworkZone::ExternalInternet)
+        else {
+            panic!("revoke_all_sessions failed");
+        };
+        assert_eq!(revoked, vec![actor_id, active.id]);
+        // Calling revoke_all_sessions with the now-revoked actor session returns SessionRevoked.
+        let again = db.revoke_all_sessions("manager", actor_id, NetworkZone::ExternalInternet);
+        assert_eq!(again.err().map(|e| e.code), Some(ErrorCode::SessionRevoked));
+
         let Ok(Some(prior)) = db.get_session_by_token_hash("a") else {
             panic!("prior session not found");
         };
@@ -458,16 +573,11 @@ mod tests {
         };
         assert_eq!(prior.revoked_by.as_deref(), Some("original-manager"));
         assert_eq!(active.revoked_by.as_deref(), Some("manager"));
+        assert_eq!(prior.ad_sids_json, None);
+        assert_eq!(active.ad_sids_json, None);
         // Revoking another user's session must not alter the target session's last_network_zone.
         assert_eq!(prior.last_network_zone, Some(NetworkZone::WorkshopLan));
         assert_eq!(active.last_network_zone, Some(NetworkZone::WorkshopLan));
-    }
-
-    fn open_db() -> Db {
-        let Ok(db) = Db::open_in_memory() else {
-            panic!("failed to open test database");
-        };
-        db
     }
 
     fn insert_session_with_invalid_role(db: &Db, token_hash: &str) {
@@ -484,7 +594,7 @@ mod tests {
     }
 
     #[test]
-    fn create_session_stores_role_mapping_hash_and_hides_it_in_json() {
+    fn create_session_stores_role_mapping_hash_and_ad_sids_and_hides_both_in_json() {
         let db = open_db();
         let Ok(created) = db.create_session(
             "t1",
@@ -494,19 +604,36 @@ mod tests {
             "dev",
             NetworkZone::OfficeLan,
             "abc123",
+            Some(r#"["S-1-5-21-1-2-3-500","S-1-5-21-1-2-3-1105"]"#),
         ) else {
             panic!("create_session failed");
         };
         assert_eq!(created.role_mapping_hash.as_deref(), Some("abc123"));
+        assert_eq!(
+            created.ad_sids_json.as_deref(),
+            Some(r#"["S-1-5-21-1-2-3-500","S-1-5-21-1-2-3-1105"]"#)
+        );
         let Ok(Some(read)) = db.get_session_by_token_hash("t1") else {
             panic!("session not found");
         };
         assert_eq!(read.role_mapping_hash.as_deref(), Some("abc123"));
+        assert_eq!(read.ad_sids_json, created.ad_sids_json);
         let Ok(json) = serde_json::to_string(&read) else {
             panic!("serialize failed");
         };
         assert!(!json.contains("role_mapping_hash"));
         assert!(!json.contains("abc123"));
+        assert!(!json.contains("ad_sids_json"));
+        assert!(!json.contains("S-1-5-21-1-2-3-500"));
+
+        assert!(matches!(
+            db.self_logout_session(read.id, "boss", NetworkZone::OfficeLan),
+            Ok(true)
+        ));
+        let Ok(Some(after_logout)) = db.get_session_by_id(read.id) else {
+            panic!("session missing after logout");
+        };
+        assert_eq!(after_logout.ad_sids_json, None);
     }
 
     #[test]
@@ -522,6 +649,7 @@ mod tests {
             "dev",
             NetworkZone::OfficeLan,
             "h",
+            None,
         ) else {
             panic!("create_session failed");
         };
@@ -533,7 +661,7 @@ mod tests {
     }
 
     #[test]
-    fn stale_mapping_revocation_runs_once_and_audits_once() {
+    fn stale_mapping_revocation_runs_once_clears_sids_and_audits_once() {
         let db = open_db();
         let Ok(session) = db.create_session(
             "t2",
@@ -543,6 +671,7 @@ mod tests {
             "dev",
             NetworkZone::OfficeLan,
             "old",
+            Some(r#"["S-1-5-21-1-2-3-1106"]"#),
         ) else {
             panic!("create_session failed");
         };
@@ -558,6 +687,7 @@ mod tests {
             panic!("session not found");
         };
         assert!(read.revoked_at.is_some());
+        assert_eq!(read.ad_sids_json, None);
         assert_eq!(
             read.revoked_by.as_deref(),
             Some("system:role-mapping-change")
@@ -572,5 +702,62 @@ mod tests {
         assert_eq!(ours.len(), 1);
         assert_eq!(ours[0].network_zone, NetworkZone::OfficeLan);
         assert_eq!(ours[0].affected_count, Some(1));
+    }
+
+    #[test]
+    fn require_active_session_tx_distinguishes_active_revoked_and_expired() {
+        let db = open_db();
+        let Ok(active) = db.create_session(
+            "active",
+            "boss",
+            "Boss",
+            RoleCode::Manager,
+            "dev",
+            NetworkZone::OfficeLan,
+            "h",
+            None,
+        ) else {
+            panic!("create_session failed");
+        };
+        let Ok(mut conn) = db.lock() else {
+            panic!("lock failed");
+        };
+        let Ok(tx) = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        else {
+            panic!("tx failed");
+        };
+        assert!(require_active_session_tx(&tx, active.id, active.expires_at - 1).is_ok());
+        assert_eq!(
+            require_active_session_tx(&tx, active.id, active.expires_at)
+                .err()
+                .map(|e| e.code),
+            Some(ErrorCode::SessionExpired)
+        );
+        assert_eq!(
+            require_active_session_tx(&tx, 0, active.created_at)
+                .err()
+                .map(|e| e.code),
+            Some(ErrorCode::SessionRevoked)
+        );
+        drop(tx);
+        drop(conn);
+
+        assert!(matches!(
+            db.revoke_session_stale_mapping(active.id),
+            Ok(true)
+        ));
+        let Ok(mut conn) = db.lock() else {
+            panic!("lock failed");
+        };
+        let Ok(tx) = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        else {
+            panic!("tx failed");
+        };
+        assert_eq!(
+            require_active_session_tx(&tx, active.id, active.created_at)
+                .err()
+                .map(|e| e.code),
+            Some(ErrorCode::SessionRevoked)
+        );
     }
 }

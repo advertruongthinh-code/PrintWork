@@ -259,6 +259,132 @@ namespace PrintWork.Core.Tests
             Assert.Contains("broken pipe", genericMsg, StringComparison.Ordinal);
         }
 
+        [Fact]
+        public async Task RealTcp_AdminPut_Passes_Body_ErrorCode_Through_For_Conflict_Drift_And_SessionRevoked()
+        {
+            int port = GetFreeLoopbackPort();
+            string baseUrl = $"http://127.0.0.1:{port}";
+
+            using var tmp = new TempDirScope();
+            var store = new LocalConfigStore(tmp.Path);
+            store.SaveConfig(new ClientConfig
+            {
+                ServerBaseUrl = baseUrl,
+                DeviceId = "pc-put-err-01",
+            });
+
+            using var listener = new HttpListener();
+            listener.Prefixes.Add(baseUrl + "/");
+            listener.Start();
+
+            int putAttempt = 0;
+            using var serverCts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            Task serverLoop = Task.Run(async () =>
+            {
+                while (!serverCts.IsCancellationRequested && listener.IsListening)
+                {
+                    HttpListenerContext ctx;
+                    try
+                    {
+                        ctx = await listener.GetContextAsync();
+                    }
+                    catch
+                    {
+                        break;
+                    }
+
+                    _ = Task.Run(async () =>
+                    {
+                        string path = ctx.Request.Url?.AbsolutePath ?? "/";
+                        if (path == "/api/auth/login")
+                        {
+                            await WriteJsonAsync(
+                                ctx.Response,
+                                200,
+                                "{\"token\":\"mgr-put-tok\",\"expires_at\":1800000000000,\"actor\":{\"username\":\"boss\",\"display_name\":\"Boss\",\"role_code\":\"manager\"}}");
+                            return;
+                        }
+                        if (ctx.Request.HttpMethod == "PUT" && path == "/api/admin/settings")
+                        {
+                            int n = Interlocked.Increment(ref putAttempt);
+                            if (n == 1)
+                            {
+                                await WriteJsonAsync(
+                                    ctx.Response,
+                                    409,
+                                    "{\"error_code\":\"revision_conflict\",\"message\":\"role mapping revision changed\"}");
+                                return;
+                            }
+                            if (n == 2)
+                            {
+                                await WriteJsonAsync(
+                                    ctx.Response,
+                                    409,
+                                    "{\"error_code\":\"role_mapping_drift\",\"message\":\"role mapping file drifted on disk\"}");
+                                return;
+                            }
+                            await WriteJsonAsync(
+                                ctx.Response,
+                                401,
+                                "{\"error_code\":\"session_revoked\",\"message\":\"session lacks valid AD SIDs\"}");
+                            return;
+                        }
+
+                        await WriteJsonAsync(ctx.Response, 404, "{\"error_code\":\"catalog_item_not_found\",\"message\":\"not found\"}");
+                    });
+                }
+            });
+
+            using var localTransport = new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false };
+            using var api = new ApiClient(store, "1.0.0-rc.1", localTransport);
+            string? invalidatedCode = null;
+            api.SessionInvalidated += (_, code) => invalidatedCode = code;
+
+            try
+            {
+                LoginResponse login = await api.LoginAsync("boss", "secret", serverCts.Token);
+                Assert.Equal("mgr-put-tok", login.Token);
+                Assert.Equal("mgr-put-tok", api.BearerToken);
+
+                ApiException revEx = await Assert.ThrowsAsync<ApiException>(
+                    () => api.PutAdminSettingsAsync(7, serverCts.Token));
+                Assert.Equal(HttpStatusCode.Conflict, revEx.StatusCode);
+                Assert.Equal("revision_conflict", revEx.ErrorCode);
+                Assert.Equal("mgr-put-tok", api.BearerToken);
+                Assert.Null(invalidatedCode);
+
+                ApiException driftEx = await Assert.ThrowsAsync<ApiException>(
+                    () => api.PutAdminSettingsAsync(7, serverCts.Token));
+                Assert.Equal(HttpStatusCode.Conflict, driftEx.StatusCode);
+                Assert.Equal("role_mapping_drift", driftEx.ErrorCode);
+                Assert.Contains("role_mapping_drift", ServerCodes.ErrorCodes);
+                Assert.Equal("Err_role_mapping_drift", LocalizationKeys.ErrorKey(driftEx.ErrorCode));
+                Assert.Equal("mgr-put-tok", api.BearerToken);
+                Assert.Null(invalidatedCode);
+
+                ApiException revokedEx = await Assert.ThrowsAsync<ApiException>(
+                    () => api.PutAdminSettingsAsync(7, serverCts.Token));
+                Assert.Equal(HttpStatusCode.Unauthorized, revokedEx.StatusCode);
+                Assert.Equal("session_revoked", revokedEx.ErrorCode);
+                Assert.Null(api.BearerToken);
+                Assert.Equal("session_revoked", invalidatedCode);
+            }
+            finally
+            {
+                serverCts.Cancel();
+                listener.Stop();
+                listener.Close();
+                try
+                {
+                    await serverLoop;
+                }
+                catch
+                {
+                    // Ignore listener teardown cancellation.
+                }
+            }
+        }
+
         private static async Task WriteJsonAsync(HttpListenerResponse resp, int statusCode, string json)
         {
             byte[] bytes = Encoding.UTF8.GetBytes(json);

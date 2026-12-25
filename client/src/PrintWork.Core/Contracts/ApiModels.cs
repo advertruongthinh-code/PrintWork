@@ -25,6 +25,7 @@ namespace PrintWork.Core.Contracts
             "order_not_found",
             "catalog_item_not_found",
             "revision_conflict",
+            "role_mapping_drift",
             "file_version_conflict",
             "offline_complete_conflict",
             "batch_payload_mismatch",

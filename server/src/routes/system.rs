@@ -52,6 +52,7 @@ pub async fn health(
         Err(e) => (false, Some(e.message)),
     };
     let office = network_zone == NetworkZone::OfficeLan;
+    let rm_snapshot = state.role_mapping.current().ok();
     let status = if db_ok && manifest_ok {
         "ok"
     } else {
@@ -66,10 +67,13 @@ pub async fn health(
         server_version: state.server_version,
         deployment_id: state.deployment_id.to_string(),
         role_mapping: RoleMappingHealth {
-            loaded: state.role_mapping.is_loaded(),
-            entries: office.then(|| state.role_mapping.entry_count()),
+            loaded: rm_snapshot.as_ref().is_some_and(|s| s.is_loaded()),
+            entries: office.then(|| rm_snapshot.as_ref().map_or(0, |s| s.entry_count())),
             hash_prefix: if office {
-                state.role_mapping.hash_prefix().map(str::to_string)
+                rm_snapshot
+                    .as_ref()
+                    .and_then(|s| s.hash_prefix())
+                    .map(str::to_string)
             } else {
                 None
             },
@@ -180,12 +184,21 @@ pub async fn login(
     };
 
     state.rate_limiter.clear(&client_ip, &username);
-    let resolved = state.role_mapping.resolve(&ad_user.sids).inspect_err(|err| {
+    let _rm_guard = state.role_mapping_write_lock.lock().await;
+    let rm_snapshot = state.role_mapping.current()?;
+    let resolved = rm_snapshot.resolve(&ad_user.sids).inspect_err(|err| {
         tracing::warn!(code = err.code.as_str(), username = %username, zone = network_zone.as_str(), "role resolution failed");
     })?;
     ensure_role_allowed(resolved.role, network_zone)?;
     let raw_token = generate_session_token()?;
     let token_hash = sha256_hex(raw_token.as_bytes());
+    let sid_strs: Vec<&str> = ad_user
+        .sids
+        .iter()
+        .map(crate::role_mapping::Sid::as_str)
+        .collect();
+    let ad_sids_json = serde_json::to_string(&sid_strs)
+        .map_err(|e| AppError::internal(format!("failed to serialize session SIDs: {e}")))?;
     let session = state.db.create_session(
         &token_hash,
         &ad_user.username,
@@ -194,7 +207,9 @@ pub async fn login(
         &device_id,
         network_zone,
         &resolved.hash,
+        Some(&ad_sids_json),
     )?;
+    drop(_rm_guard);
 
     Ok(Json(LoginResponse {
         token: raw_token,

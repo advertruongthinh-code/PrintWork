@@ -11,7 +11,7 @@ use crate::domain::{Mm, NetworkZone, now_ms};
 use crate::error::{AppError, ErrorCode};
 
 use super::audit::insert_admin_audit_log;
-use super::sessions::touch_session_network_zone_tx;
+use super::sessions::{require_active_session_tx, touch_session_network_zone_tx};
 use super::{Db, is_unique_violation};
 
 const DEFAULT_RETENTION_DAYS: i64 = 14;
@@ -88,6 +88,7 @@ impl Db {
         let now = now_ms();
         let mut conn = self.lock()?;
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        require_active_session_tx(&tx, actor_session_id, now)?;
         let existing: Option<(String, Option<String>)> = tx
             .query_row(
                 "SELECT value, network_zone FROM app_settings WHERE key = 'file_retention_days'",
@@ -164,6 +165,7 @@ impl Db {
         let now = now_ms();
         let mut conn = self.lock()?;
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        require_active_session_tx(&tx, actor_session_id, now)?;
         if let Err(e) = tx.execute(
             "INSERT INTO printers (code, name, max_width_mm, active, sort_order, created_at)
              VALUES (?1, ?2, ?3, 1, ?4, ?5)",
@@ -209,6 +211,7 @@ impl Db {
     ) -> Result<PrinterRecord, AppError> {
         let mut conn = self.lock()?;
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        require_active_session_tx(&tx, actor_session_id, now_ms())?;
         let record = update_printer_tx(
             &tx,
             id,
@@ -245,6 +248,7 @@ impl Db {
     ) -> Result<SimpleCatalogRecord, AppError> {
         let mut conn = self.lock()?;
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        require_active_session_tx(&tx, actor_session_id, now_ms())?;
         let rec = create_simple_catalog(
             &tx,
             "materials",
@@ -272,6 +276,7 @@ impl Db {
     ) -> Result<SimpleCatalogRecord, AppError> {
         let mut conn = self.lock()?;
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        require_active_session_tx(&tx, actor_session_id, now_ms())?;
         let rec = update_simple_catalog(
             &tx,
             "materials",
@@ -309,6 +314,7 @@ impl Db {
     ) -> Result<SimpleCatalogRecord, AppError> {
         let mut conn = self.lock()?;
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        require_active_session_tx(&tx, actor_session_id, now_ms())?;
         let rec = create_simple_catalog(
             &tx,
             "post_processes",
@@ -336,6 +342,7 @@ impl Db {
     ) -> Result<SimpleCatalogRecord, AppError> {
         let mut conn = self.lock()?;
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        require_active_session_tx(&tx, actor_session_id, now_ms())?;
         let rec = update_simple_catalog(
             &tx,
             "post_processes",
@@ -374,6 +381,7 @@ impl Db {
     ) -> Result<Vec<i64>, AppError> {
         let mut conn = self.lock()?;
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        require_active_session_tx(&tx, actor_session_id, now_ms())?;
         let result = set_printer_materials_tx(
             &tx,
             printer_id,
@@ -523,6 +531,7 @@ impl Db {
     ) -> Result<CatalogDeleteResult, AppError> {
         let mut conn = self.lock()?;
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        require_active_session_tx(&tx, actor_session_id, now_ms())?;
         let result = delete_catalog_item_tx(&tx, kind, id, actor_username, actor_session_id, zone)?;
         tx.commit()?;
         Ok(result)
@@ -929,6 +938,7 @@ impl Db {
     ) -> Result<(Value, bool), AppError> {
         let mut conn = self.lock()?;
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        require_active_session_tx(&tx, actor_session_id, now_ms())?;
         let before = catalog_item_snapshot(&tx, kind, id)?;
         check_catalog_token(&before, expected)?;
         let (table, target, _) = catalog_table(kind)?;
@@ -977,6 +987,7 @@ impl Db {
     ) -> Result<(CatalogDeleteResult, bool), AppError> {
         let mut conn = self.lock()?;
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        require_active_session_tx(&tx, actor_session_id, now_ms())?;
         let before = catalog_item_snapshot(&tx, kind, id)?;
         check_catalog_token(&before, expected)?;
         if before["delete_action"] != json!(expected_action) {
@@ -1009,6 +1020,7 @@ impl Db {
     ) -> Result<(Value, bool), AppError> {
         let mut conn = self.lock()?;
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        require_active_session_tx(&tx, actor_session_id, now_ms())?;
         let before = printer_materials_snapshot(&tx, printer_id)?;
         check_catalog_token(&before, expected)?;
         set_printer_materials_tx(
@@ -1029,14 +1041,25 @@ impl Db {
 #[cfg(test)]
 mod concurrency_tests {
     use super::*;
+    use crate::domain::RoleCode;
 
     const ZONE: NetworkZone = NetworkZone::OfficeLan;
 
-    fn setup() -> Result<(Db, i64, i64), AppError> {
+    fn setup() -> Result<(Db, i64, i64, i64), AppError> {
         let db = Db::open_in_memory()?;
-        let printer = db.create_printer("P1", "Printer", 3200, 0, "boss", 0, ZONE)?;
-        let material = db.create_material("Material", 0, "boss", 0, ZONE)?;
-        Ok((db, printer.id, material.id))
+        let sess = db.create_session(
+            "cat-test-tok",
+            "boss",
+            "Boss",
+            RoleCode::Manager,
+            "dev",
+            ZONE,
+            "h",
+            None,
+        )?;
+        let printer = db.create_printer("P1", "Printer", 3200, 0, "boss", sess.id, ZONE)?;
+        let material = db.create_material("Material", 0, "boss", sess.id, ZONE)?;
+        Ok((db, printer.id, material.id, sess.id))
     }
 
     fn read_token(value: &Value) -> Result<&str, AppError> {
@@ -1057,7 +1080,7 @@ mod concurrency_tests {
 
     #[test]
     fn stale_updates_and_change_then_revert_are_rejected() -> Result<(), AppError> {
-        let (db, printer, _) = setup()?;
+        let (db, printer, _, sid) = setup()?;
         let original = db.catalog_item_snapshot("printers", printer)?;
         let unchanged = db.update_catalog_checked(
             "printers",
@@ -1065,7 +1088,7 @@ mod concurrency_tests {
             read_token(&original)?,
             &CatalogUpdate::default(),
             "boss",
-            0,
+            sid,
             ZONE,
         )?;
         assert!(!unchanged.1);
@@ -1078,7 +1101,7 @@ mod concurrency_tests {
                 ..Default::default()
             },
             "boss",
-            0,
+            sid,
             ZONE,
         )?;
         assert!(changed.1);
@@ -1088,7 +1111,7 @@ mod concurrency_tests {
             read_token(&original)?,
             &CatalogUpdate::default(),
             "boss",
-            0,
+            sid,
             ZONE,
         ));
         let reverted = db.update_catalog_checked(
@@ -1100,7 +1123,7 @@ mod concurrency_tests {
                 ..Default::default()
             },
             "boss",
-            0,
+            sid,
             ZONE,
         )?;
         assert_ne!(original["read_token"], reverted.0["read_token"]);
@@ -1113,7 +1136,7 @@ mod concurrency_tests {
                 ..Default::default()
             },
             "boss",
-            0,
+            sid,
             ZONE,
         ));
         Ok(())
@@ -1121,8 +1144,8 @@ mod concurrency_tests {
 
     #[test]
     fn delete_reconfirms_action_and_restore_keeps_identity_and_links() -> Result<(), AppError> {
-        let (db, printer, material) = setup()?;
-        db.set_printer_materials(printer, &[material], "boss", 0, ZONE)?;
+        let (db, printer, material, sid) = setup()?;
+        db.set_printer_materials(printer, &[material], "boss", sid, ZONE)?;
         let linked = db.catalog_item_snapshot("materials", material)?;
         assert_eq!(linked["delete_action"], "archived");
         assert_conflict(db.delete_catalog_checked(
@@ -1131,7 +1154,7 @@ mod concurrency_tests {
             read_token(&linked)?,
             CatalogDeleteAction::HardDeleted,
             "boss",
-            0,
+            sid,
             ZONE,
         ));
         let archived = db.delete_catalog_checked(
@@ -1140,7 +1163,7 @@ mod concurrency_tests {
             read_token(&linked)?,
             CatalogDeleteAction::Archived,
             "boss",
-            0,
+            sid,
             ZONE,
         )?;
         assert!(archived.1);
@@ -1152,7 +1175,7 @@ mod concurrency_tests {
             read_token(&snapshot)?,
             CatalogDeleteAction::Archived,
             "boss",
-            0,
+            sid,
             ZONE,
         )?;
         assert!(!noop.1);
@@ -1165,7 +1188,7 @@ mod concurrency_tests {
                 ..Default::default()
             },
             "boss",
-            0,
+            sid,
             ZONE,
         ));
         let restored = db.update_catalog_checked(
@@ -1177,19 +1200,19 @@ mod concurrency_tests {
                 ..Default::default()
             },
             "boss",
-            0,
+            sid,
             ZONE,
         )?;
         assert_eq!(restored.0["id"], material);
         assert_eq!(restored.0["active"], true);
-        db.set_printer_materials(printer, &[], "boss", 0, ZONE)?;
+        db.set_printer_materials(printer, &[], "boss", sid, ZONE)?;
         assert_conflict(db.delete_catalog_checked(
             "materials",
             material,
             read_token(&restored.0)?,
             CatalogDeleteAction::Archived,
             "boss",
-            0,
+            sid,
             ZONE,
         ));
         let unlinked = db.catalog_item_snapshot("materials", material)?;
@@ -1200,7 +1223,7 @@ mod concurrency_tests {
             read_token(&unlinked)?,
             CatalogDeleteAction::HardDeleted,
             "boss",
-            0,
+            sid,
             ZONE,
         )?;
         assert_eq!(deleted.0.action, CatalogDeleteAction::HardDeleted);
@@ -1210,14 +1233,14 @@ mod concurrency_tests {
     #[test]
     fn compatibility_preserves_archived_links_and_rejects_new_inactive_links()
     -> Result<(), AppError> {
-        let (db, printer, material) = setup()?;
+        let (db, printer, material, sid) = setup()?;
         let initial = db.printer_materials_snapshot(printer)?;
         let linked = db.set_printer_materials_checked(
             printer,
             &[material],
             read_token(&initial)?,
             "boss",
-            0,
+            sid,
             ZONE,
         )?;
         assert!(linked.1);
@@ -1226,7 +1249,7 @@ mod concurrency_tests {
             &[],
             read_token(&initial)?,
             "boss",
-            0,
+            sid,
             ZONE,
         ));
         let material_snapshot = db.catalog_item_snapshot("materials", material)?;
@@ -1236,7 +1259,7 @@ mod concurrency_tests {
             read_token(&material_snapshot)?,
             CatalogDeleteAction::Archived,
             "boss",
-            0,
+            sid,
             ZONE,
         )?;
         assert_conflict(db.set_printer_materials_checked(
@@ -1244,7 +1267,7 @@ mod concurrency_tests {
             &[material],
             read_token(&linked.0)?,
             "boss",
-            0,
+            sid,
             ZONE,
         ));
         let archived_link = db.printer_materials_snapshot(printer)?;
@@ -1253,7 +1276,7 @@ mod concurrency_tests {
             &[material],
             read_token(&archived_link)?,
             "boss",
-            0,
+            sid,
             ZONE,
         )?;
         assert!(!noop.1);
@@ -1262,7 +1285,7 @@ mod concurrency_tests {
             &[],
             read_token(&archived_link)?,
             "boss",
-            0,
+            sid,
             ZONE,
         )?;
         let rejected = db.set_printer_materials_checked(
@@ -1270,7 +1293,7 @@ mod concurrency_tests {
             &[material],
             read_token(&removed.0)?,
             "boss",
-            0,
+            sid,
             ZONE,
         );
         assert!(matches!(
@@ -1280,7 +1303,7 @@ mod concurrency_tests {
                 ..
             })
         ));
-        let active = db.create_material("Active", 0, "boss", 0, ZONE)?;
+        let active = db.create_material("Active", 0, "boss", sid, ZONE)?;
         let printer_snapshot = db.catalog_item_snapshot("printers", printer)?;
         db.update_catalog_checked(
             "printers",
@@ -1291,7 +1314,7 @@ mod concurrency_tests {
                 ..Default::default()
             },
             "boss",
-            0,
+            sid,
             ZONE,
         )?;
         let snapshot = db.printer_materials_snapshot(printer)?;
@@ -1301,7 +1324,7 @@ mod concurrency_tests {
                 &[active.id],
                 read_token(&snapshot)?,
                 "boss",
-                0,
+                sid,
                 ZONE
             )
             .is_err()
@@ -1312,7 +1335,7 @@ mod concurrency_tests {
 
     #[test]
     fn competing_writes_accept_only_one_read_token() -> Result<(), AppError> {
-        let (db, printer, _) = setup()?;
+        let (db, printer, _, sid) = setup()?;
         let initial = db.catalog_item_snapshot("printers", printer)?;
         let expected = read_token(&initial)?.to_string();
         let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
@@ -1333,7 +1356,7 @@ mod concurrency_tests {
                             ..Default::default()
                         },
                         "boss",
-                        0,
+                        sid,
                         ZONE,
                     )
                 })
