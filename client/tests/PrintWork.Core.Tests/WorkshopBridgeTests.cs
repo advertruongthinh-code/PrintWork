@@ -579,6 +579,33 @@ namespace PrintWork.Core.Tests
             Assert.False(Rows(await f.SendAsync("GET", "workshop/board", null, 200)).Single(r => Id(r) == 2).GetProperty("urgent").GetBoolean());
         }
 
+        [Theory]
+        [InlineData(5)]
+        [InlineData(999)]
+        public async Task An_opened_alert_stays_gone_for_orders_the_server_no_longer_marks_as_seen(long orderId)
+        {
+            using var f = new BridgeFixture();
+            f.SignIn("op-1");
+            await f.SendAsync("GET", "workshop/board", null, 200);
+            ServerEventMessage Alert(long eventId) => new() { Type = "order_urgent_alert", OrderId = orderId, EventId = eventId, AlertKind = "file_replaced" };
+            async Task<bool> RaisedAsync()
+            {
+                JsonElement board = await f.SendAsync("GET", "workshop/board", null, 200);
+                return Rows(board).Any(r => r.GetProperty("urgent").GetBoolean()) || board.GetProperty("hidden_alert_order_ids").GetArrayLength() != 0;
+            }
+            await f.Bridge.HandleServerEventAsync(Alert(40));
+            Assert.True(await RaisedAsync());
+
+            await f.SendAsync("POST", $"orders/{orderId}/seen", new { expected_file_version = 1 }, orderId == 5 ? 200 : 404);
+            Assert.False(await RaisedAsync());
+            Assert.Empty(f.Http.Paths("POST "));
+            // The dismissal holds for that event; the next one is news again.
+            await f.Bridge.HandleServerEventAsync(Alert(40));
+            Assert.False(await RaisedAsync());
+            await f.Bridge.HandleServerEventAsync(Alert(41));
+            Assert.True(await RaisedAsync());
+        }
+
         [Fact]
         public async Task Operator_events_without_ids_reload_the_board()
         {

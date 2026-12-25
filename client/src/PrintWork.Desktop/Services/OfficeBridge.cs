@@ -777,10 +777,28 @@ namespace PrintWork.Desktop.Services
         private async Task<LocalResponse> SeenAsync(Call c)
         {
             int version = Read<SeenRequest>(c.Request, "expected_file_version").ExpectedFileVersion;
-            OrderRecord order = (await _api.GetOrderDetailAsync(c.Id, c.Ct).ConfigureAwait(false)).Order;
+            if (!IsOffice(c.Actor.RoleCode) && _boardRows.FirstOrDefault(o => o.Id == c.Id) is { Status: not "pending" } over)
+            {
+                return AlertOpened(c, over);
+            }
+            OrderRecord order;
+            try
+            {
+                order = (await _api.GetOrderDetailAsync(c.Id, c.Ct).ConfigureAwait(false)).Order;
+            }
+            catch (ApiException ex) when (ex.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.Forbidden)
+            {
+                // No longer this operator's order: the alert has nothing left to point at.
+                _workshop?.ClearUrgentAlert(c.Id);
+                throw;
+            }
             if (!string.Equals(order.PerformerUsername, c.Actor.Username, StringComparison.OrdinalIgnoreCase))
             {
                 throw new BridgeException(403, "forbidden_role");
+            }
+            if (order.Status != "pending" && !IsOffice(c.Actor.RoleCode))
+            {
+                return AlertOpened(c, order);
             }
             if (order.Status != "pending" || order.PublishedAt is null)
             {
@@ -805,6 +823,17 @@ namespace PrintWork.Desktop.Services
             SeenResult seen = await _api.MarkSeenAsync(c.Id, version, c.Ct).ConfigureAwait(false);
             AfterWrite(new[] { c.Id }, dropzone: false);
             return LocalResponse.Json(200, seen);
+        }
+
+        /// <summary>
+        /// The server marks only pending orders as seen. For a finished one the alert ends on this machine alone; AlertCatchUpService knows its
+        /// event ID, so only a new event raises it again.
+        /// </summary>
+        private LocalResponse AlertOpened(Call c, OrderRecord order)
+        {
+            RequireCurrent(c);
+            _workshop?.ClearUrgentAlert(order.Id);
+            return LocalResponse.Json(200, new SeenResult { OrderId = order.Id, FileVersion = order.FileVersion, SeenAt = order.SeenAt, Revision = order.Revision });
         }
 
         private async Task<LocalResponse> BatchAsync<T>(Call c, Func<T, CancellationToken, Task<BatchOrderResponse>> send, bool dropzone = false)

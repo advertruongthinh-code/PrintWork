@@ -180,6 +180,17 @@ test("opening a card marks it seen; pointing, picking a day, a hidden panel and 
   await gone("alerts"); // opened, so nothing is left to say
 });
 
+test("opening a finished order tells Core only while its alert is up", async () => {
+  await app.openBoard({ rows: 60 });
+  const [raised, quiet] = (await board("done")).map((r) => r.id);
+  await app.control({ urgent: [raised], event: "order_urgent_alert", data: { order_id: raised, alert_kind: "file_replaced", event_id: 11 }, workshop: true });
+  await app.until(() => app.eval("Boolean(document.querySelector('" + card(raised) + ".is-urgent'))"), "urgent card");
+  await tap(card(quiet) + " .k-card-material");
+  await tap(card(raised) + " .k-card-material");
+  await app.until(async () => (await writes("/seen")).length > 0, "opened");
+  assert.deepEqual((await writes("/seen")).map((w) => Number(w.path.split("/")[4])), [raised]);
+});
+
 test("the panel is read-only for operators and does not repeat the buttons of the card", async () => {
   await app.openBoard({ rows: 60 });
   const id = (await cards("ready"))[0];

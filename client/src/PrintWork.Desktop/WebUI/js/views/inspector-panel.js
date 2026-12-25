@@ -200,8 +200,8 @@ export function initInspector(app) {
     const ord = detail.order;
     if (!store.user || !onScreen() || passive) return;
     store.emit("opened", ord); // whatever waited for the user to open this order is dealt with
-    if (marking === ord || ord.status !== "pending" || !ord.published_at) return;
-    if (ord.seen_at && !(rowById(ord.id) || {}).urgent) return; // seen before; with an alert Core still wants to know that it was opened
+    if (marking === ord || !ord.published_at) return;
+    if ((ord.status !== "pending" || ord.seen_at) && !(rowById(ord.id) || {}).urgent) return; // over or seen before; with an alert Core still wants to know that it was opened
     if (ord.performer_username !== store.user.username) return;
     marking = ord;
     const res = await call("POST", API.orderAction(ord.id, "seen"), { expected_file_version: ord.file_version });

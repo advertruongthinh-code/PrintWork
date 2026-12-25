@@ -58,7 +58,7 @@ Như Lát 2 (chi tiết máy chủ kèm `row`), thêm `offline: true` khi lấy 
 
 ### `POST /local/api/orders/{id}/seen`
 
-Thân `{expected_file_version}`. Chỉ gửi khi người dùng chủ động mở chi tiết. Trả `{order_id, file_version, seen_at, revision, ignored_stale}`; `ignored_stale = true` thì tải lại. Xóa dấu cảnh báo của lệnh.
+Thân `{expected_file_version}`. Chỉ gửi khi người dùng chủ động mở chi tiết. Trả `{order_id, file_version, seen_at, revision, ignored_stale}`; `ignored_stale = true` thì tải lại. Xóa dấu cảnh báo của lệnh. Lệnh đã hoàn thành hoặc đã hủy mà còn `urgent` cũng gửi: host chỉ bỏ dấu trên máy này, không gọi máy chủ, trả `200`; cùng sự kiện đó không báo lại, sự kiện mới thì báo.
 
 ### `POST /local/api/orders/{id}/complete` và `POST /local/api/orders/batch/complete`
 
