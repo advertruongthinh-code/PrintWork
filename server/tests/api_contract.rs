@@ -425,6 +425,7 @@ async fn run_scenario() -> Contract {
         "spare.tif",
         "v2.tif",
         "v3.tif",
+        "v4.tif",
         "batch0.tif",
         "batch1.tif",
     ] {
@@ -767,6 +768,38 @@ async fn run_scenario() -> Contract {
         body,
     )
     .await;
+
+    // An order with only the required fields that nobody opened and the workshop NAS was not probed for.
+    let body = with(&min, json!({ "file_rel_path": "Khach/min.tif" }));
+    let unseen = c.call(&boss, "POST", "/api/orders", body).await;
+    let order = format!("/api/orders/{}", id_of(&unseen["order"]));
+    let mut rev = unseen["order"]["revision"].clone();
+    for (method, action, extra) in [
+        ("POST", "/publish", json!({})),
+        ("POST", "/complete", json!({})),
+        (
+            "PATCH",
+            "/done-at",
+            json!({ "done_at": DONE_AT, "reason_code": null }),
+        ),
+        ("POST", "/reopen", json!({})),
+        (
+            "POST",
+            "/replace-file",
+            json!({ "dropzone_rel_path": "v4.tif" }),
+        ),
+        ("PATCH", "", json!({ "received_date": "2020-01-03" })),
+        ("POST", "/cancel", json!({})),
+    ] {
+        let mut body = with(&with(&reason, json!({ "expected_revision": rev })), extra);
+        if let Some(body) = body.as_object_mut() {
+            body.retain(|_, value| !value.is_null());
+        }
+        let reply = c
+            .call(&boss, method, &format!("{order}{action}"), body)
+            .await;
+        rev = reply["order"]["revision"].clone();
+    }
 
     // Each batch call has one success, one stale draft and one missing order.
     for (who, file) in [(&boss, "batch0.tif"), (&coord, "batch1.tif")] {
