@@ -131,6 +131,8 @@ namespace PrintWork.Desktop.Services
         /// <summary>The user closed the WebView2 window; App decides between tray and exit from the session state.</summary>
         public event Action? WebWindowClosedByUser;
 
+        /// <summary>WebView2 failed after <see cref="TryOpen"/> returned true; carries the resource key and App falls back to the WPF login.</summary>
+        public event Action<string>? WebWindowFailed;
 
         public bool TryOpen(out string? failureKey)
         {
@@ -336,51 +338,85 @@ namespace PrintWork.Desktop.Services
             form.FormClosed += (_, _) =>
             {
                 web.Dispose();
-                if (ReferenceEquals(_form, form))
+                if (Forget(form))
                 {
-                    _form = null;
-                    _windowId = null;
-                    _host.UnregisterWindow(windowId);
                     WebWindowClosedByUser?.Invoke();
                 }
             };
-            form.Load += async (_, _) =>
+            form.Load += async (_, _) => await RunWindow(form, windowId, async () =>
             {
+                // Browser data lives under %LOCALAPPDATA%\PrintWork (already split per InstanceSuffix), never in the install folder.
+                CoreWebView2Environment env = await CoreWebView2Environment.CreateAsync(null, Path.Combine(_store.BaseDirectory, "WebView2"));
+                // The task state keeps env alive after the control is gone, or BrowserProcessExited would never arrive.
+                var exited = new TaskCompletionSource<bool>(env);
+                env.BrowserProcessExited += (_, _) => exited.TrySetResult(true);
+                TrackBrowser(exited.Task);
                 try
                 {
-                    // Browser data lives under %LOCALAPPDATA%\PrintWork (already split per InstanceSuffix), never in the install folder.
-                    CoreWebView2Environment env = await CoreWebView2Environment.CreateAsync(null, Path.Combine(_store.BaseDirectory, "WebView2"));
-                    // The task state keeps env alive after the control is gone, or BrowserProcessExited would never arrive.
-                    var exited = new TaskCompletionSource<bool>(env);
-                    env.BrowserProcessExited += (_, _) => exited.TrySetResult(true);
-                    TrackBrowser(exited.Task);
-                    try
-                    {
-                        await web.EnsureCoreWebView2Async(env);
-                    }
-                    catch
-                    {
-                        exited.TrySetResult(true); // no browser came up, so no exit event will follow
-                        throw;
-                    }
-                    CoreWebView2 core = web.CoreWebView2;
-                    core.Settings.AreDevToolsEnabled = _devTools;
-                    core.Settings.AreDefaultContextMenusEnabled = _devTools;
-                    core.Settings.IsStatusBarEnabled = false;
-                    core.NavigationStarting += (_, e) => e.Cancel = !IsHostUrl(e.Uri);
-                    core.FrameNavigationStarting += (_, e) => e.Cancel = !IsHostUrl(e.Uri);
-                    core.NewWindowRequested += (_, e) => e.Handled = true;
-                    core.Navigate(_host.CreateBootUrl(windowId));
+                    await web.EnsureCoreWebView2Async(env);
                 }
-                catch (Exception ex)
+                catch
                 {
-                    _store.LogError($"WebView2 start failed: {ex.GetType().Name}");
-                    form.Close();
+                    exited.TrySetResult(true); // no browser came up, so no exit event will follow
+                    throw;
                 }
-            };
+                CoreWebView2 core = web.CoreWebView2;
+                core.Settings.AreDevToolsEnabled = _devTools;
+                core.Settings.AreDefaultContextMenusEnabled = _devTools;
+                core.Settings.IsStatusBarEnabled = false;
+                core.NavigationStarting += (_, e) => e.Cancel = !IsHostUrl(e.Uri);
+                core.FrameNavigationStarting += (_, e) => e.Cancel = !IsHostUrl(e.Uri);
+                core.NewWindowRequested += (_, e) => e.Handled = true;
+                core.ProcessFailed += (_, e) =>
+                {
+                    if (e.ProcessFailedKind == CoreWebView2ProcessFailedKind.BrowserProcessExited)
+                    {
+                        // The control must not be disposed inside its own event.
+                        form.BeginInvoke(new Action(() => Fail(form, nameof(CoreWebView2ProcessFailedKind.BrowserProcessExited))));
+                    }
+                };
+                core.Navigate(_host.CreateBootUrl(windowId));
+            });
+            form.Show();
+            return true;
+        }
+
+        /// <summary>Starts the browser of a window already on screen; a failure closes it and reports it, never as a close by the user.</summary>
+        internal async Task RunWindow(Form form, string windowId, Func<Task> start)
+        {
             _form = form;
             _windowId = windowId;
-            form.Show();
+            try
+            {
+                await start();
+            }
+            catch (Exception ex)
+            {
+                Fail(form, ex.GetType().Name);
+            }
+        }
+
+        private void Fail(Form form, string reason)
+        {
+            _store.LogError($"WebView2 failed: {reason}");
+            bool current = Forget(form);
+            form.Close();
+            if (current)
+            {
+                WebWindowFailed?.Invoke(LocalizationKeys.HostWebView2Failed);
+            }
+        }
+
+        /// <summary>False when the window was already closed by the program or replaced.</summary>
+        private bool Forget(Form form)
+        {
+            if (!ReferenceEquals(_form, form))
+            {
+                return false;
+            }
+            _host.UnregisterWindow(_windowId!);
+            _form = null;
+            _windowId = null;
             return true;
         }
 

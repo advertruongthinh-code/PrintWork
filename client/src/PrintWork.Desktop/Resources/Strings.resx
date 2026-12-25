@@ -879,6 +879,7 @@
   <data name="Update_NeedsIntervention" xml:space="preserve"><value>Không xác định được bản PrintWork hoàn chỉnh sau lần cập nhật dở. Hãy giải nén lại gói Portable đã ký vào thư mục {0}. Nếu gói cùng phiên bản với bản bị hỏng, hãy xóa thêm hai tệp current.json và current.json.bak trong thư mục đó rồi mở lại PrintWork. Nếu vẫn lỗi, liên hệ quản trị.</value></data>
   <data name="Err_offline_outbox_locked" xml:space="preserve"><value>Không đọc được hàng đợi lệnh chờ trên máy này. Đã khóa thêm lệnh mới cho tài khoản này; hãy báo quản trị kiểm tra.</value></data>
   <data name="Host_WebView2Missing" xml:space="preserve"><value>Máy này chưa có Microsoft Edge WebView2 Runtime nên PrintWork mở giao diện cũ. Hãy báo quản trị cài WebView2.</value></data>
+  <data name="Host_WebView2Failed" xml:space="preserve"><value>Microsoft Edge WebView2 trên máy này bị lỗi nên PrintWork mở giao diện cũ. Nếu còn lặp lại, hãy báo quản trị.</value></data>
   <data name="Host_ChromiumMissing" xml:space="preserve"><value>Không tìm thấy Chrome hoặc Edge để mở giao diện mới nên PrintWork mở giao diện cũ.</value></data>
   <data name="Host_ChromiumTooOld" xml:space="preserve"><value>Chrome hoặc Edge trên máy này cũ hơn bản 109 nên PrintWork mở giao diện cũ. Hãy cập nhật trình duyệt.</value></data>
   <data name="Err_stale_window" xml:space="preserve"><value>Cửa sổ này đã cũ. Hãy đóng rồi mở lại PrintWork.</value></data>

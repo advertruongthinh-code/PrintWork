@@ -6,6 +6,7 @@ using System.Text;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using PrintWork.Core.Contracts;
 using PrintWork.Core.Services;
 using PrintWork.Desktop.Services;
 using Xunit;
@@ -264,6 +265,38 @@ namespace PrintWork.Core.Tests
             Assert.Equal(UiSurface.Wpf, plain.Surface);
             Assert.True(HostWindowManager.IsWin7(new Version(6, 1, 7601)));
             Assert.False(HostWindowManager.IsWin7(new Version(6, 2, 9200)));
+        }
+
+        [Fact]
+        public async Task WebView2_failing_after_the_window_opened_reports_a_failure_not_a_close_by_the_user()
+        {
+            using var tmp = new TempDirScope();
+            using var host = new LocalWebHost((_, _) => Task.FromResult(LocalResponse.NoContent()), new Dictionary<string, byte[]>(), string.Empty);
+            using var windows = new HostWindowManager(host, new LocalConfigStore(tmp.Path), devTools: false);
+            var failures = new List<string>();
+            int closedByUser = 0;
+            windows.WebWindowFailed += failures.Add;
+            windows.WebWindowClosedByUser += () => closedByUser++;
+            using var form = new System.Windows.Forms.Form(); // never shown
+            var browser = new TaskCompletionSource<bool>();
+
+            Task run = windows.RunWindow(form, host.RegisterWindow(), () => browser.Task);
+            Assert.Empty(failures);
+            browser.SetException(new System.Runtime.InteropServices.COMException("browser gone"));
+            await run;
+
+            Assert.Equal(new[] { LocalizationKeys.HostWebView2Failed }, failures);
+            Assert.Equal(0, closedByUser);
+            Assert.True(form.IsDisposed);
+
+            // A window the program closed first stays silent.
+            using var second = new System.Windows.Forms.Form();
+            var late = new TaskCompletionSource<bool>();
+            run = windows.RunWindow(second, host.RegisterWindow(), () => late.Task);
+            windows.Close();
+            late.SetException(new System.Runtime.InteropServices.COMException("closed"));
+            await run;
+            Assert.Single(failures);
         }
 
         [Theory]

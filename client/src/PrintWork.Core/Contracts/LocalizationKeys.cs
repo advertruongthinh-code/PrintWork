@@ -738,6 +738,7 @@ namespace PrintWork.Core.Contracts
         public const string UpdateNeedsIntervention = "Update_NeedsIntervention";
         public const string ErrorOfflineOutboxLocked = "Err_offline_outbox_locked";
         public const string HostWebView2Missing = "Host_WebView2Missing";
+        public const string HostWebView2Failed = "Host_WebView2Failed";
         public const string HostChromiumMissing = "Host_ChromiumMissing";
         public const string HostChromiumTooOld = "Host_ChromiumTooOld";
         public const string ErrorStaleWindow = "Err_stale_window";

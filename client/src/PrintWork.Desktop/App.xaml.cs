@@ -280,6 +280,7 @@ namespace PrintWork.Desktop
                         Shutdown(0);
                     }
                 };
+                _webWindows.WebWindowFailed += failureKey => Dispatcher.BeginInvoke(new Action(() => FallBackToWpfLogin(failureKey)));
             }
         }
 
@@ -741,9 +742,25 @@ namespace PrintWork.Desktop
             {
                 return;
             }
-            // Missing WebView2 Runtime, no browser or Chromium below 109: say why and keep working in WPF.
+            FallBackToWpfLogin(failureKey ?? LocalizationKeys.HostChromiumMissing);
+        }
+
+        /// <summary>Missing or failed WebView2, no browser or Chromium below 109: say why and keep working in WPF.</summary>
+        private void FallBackToWpfLogin(string failureKey)
+        {
+            if (_webWindows is null)
+            {
+                return;
+            }
+            if (_apiClient is null)
+            {
+                // --qa --mock has no Core for a WPF login.
+                _configStore?.LogError("QA window failed: " + failureKey);
+                Shutdown(1);
+                return;
+            }
             ILocalizationProvider loc = DesktopLocalizationProvider.Instance;
-            ShowTrayBalloon(loc.Get(LocalizationKeys.AppTitle), loc.Get(failureKey ?? LocalizationKeys.HostChromiumMissing), BalloonIcon.Warning);
+            ShowTrayBalloon(loc.Get(LocalizationKeys.AppTitle), loc.Get(failureKey), BalloonIcon.Warning);
             _webWindows.Dispose();
             _webWindows = null;
             _webLoginShown = false;
