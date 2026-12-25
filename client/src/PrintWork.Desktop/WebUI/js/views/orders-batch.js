@@ -192,7 +192,7 @@ export function createBatchBar(ctx) {
   // Core sent waiting batches again: {succeeded, failed, last_error}. A batch that failed for now stays in the list with its reason.
   async function replayed(d) {
     const [ok, failed] = [d.succeeded || [], d.failed || []];
-    const before = dupKeys.length;
+    const before = waiting;
     const left = await syncDuplicates();
     const refused = !failed.length && d.last_error && left && (!left.length || left.length < before); // the whole batch was dropped
     if (failed.length || refused) {
@@ -207,15 +207,20 @@ export function createBatchBar(ctx) {
     const codes = new Map(store.rows.map((r) => [r.id, r.code]));
     return ids.slice(0, 5).map((id) => codes.get(id) || "#" + id).join(", ") + (ids.length > 5 ? " +" + (ids.length - 5) : "");
   }
+  let waiting = 0; // batches in the list, pending and uncertain
   let dupKeys = [];
+  const detailOf = (list) => [fmtDateTime(Math.min(...list.map((b) => b.created_at_ms))), codesOf(list.flatMap((b) => b.source_order_ids || []))]
+    .concat(Array.from(new Set(list.map((b) => b.last_error).filter(Boolean)), codeText)).join(" \u00b7 ");
+  // The pending ones need nothing from the user, so they share a line; each uncertain one is checked on its own.
   function showDuplicates(batches) {
+    waiting = batches.length;
     dupKeys.forEach((key) => setNotice(key, null));
-    dupKeys = batches.map((b) => {
-      const uncertain = b.status === "uncertain";
+    const pending = batches.filter((b) => b.status !== "uncertain");
+    setNotice("dup-pending", pending.length ? { tab: "orders", text: t("Office_DupPending", pending.length), detail: detailOf(pending) } : null);
+    dupKeys = batches.filter((b) => b.status === "uncertain").map((b) => {
       setNotice("dup-" + b.batch_op_id, {
-        tab: "orders", danger: uncertain, text: t(uncertain ? "Msg_DuplicatePendingUncertain" : "Office_DupPending"),
-        detail: [fmtDateTime(b.created_at_ms), codesOf(b.source_order_ids || []), b.last_error ? codeText(b.last_error) : ""].filter(Boolean).join(" \u00b7 "),
-        actions: uncertain && [[t("Batch_AcknowledgeUncertainDup"), async () => {
+        tab: "orders", danger: true, text: t("Msg_DuplicatePendingUncertain"), detail: detailOf([b]),
+        actions: [[t("Batch_AcknowledgeUncertainDup"), async () => {
           if (!(await requestConfirm({ message: t("Batch_AcknowledgeUncertainDup") + "?" }))) return;
           const res = await call("POST", API.duplicatesAcknowledge, { batch_op_id: b.batch_op_id });
           if (res.ok) showDuplicates(res.data.batches);

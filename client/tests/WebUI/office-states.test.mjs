@@ -218,3 +218,21 @@ test("the host can make the Office and the sign-in page load again", async () =>
   await app.page.navigate(app.base + "/ui/lan-ok/");
   await reloaded("sign-in page");
 });
+
+test("an urgent alert stays in sight above every other line on a small window", async () => {
+  await app.page.send("Emulation.setDeviceMetricsOverride", { width: 1008, height: 601, deviceScaleFactor: 1, mobile: false });
+  try {
+    await app.open({ rows: 60 });
+    const waiting = Array.from({ length: 12 }, (_, i) => ({ batch_op_id: "op-" + i, status: "pending", created_at_ms: Date.parse("2026-12-16T09:00:00+07:00"), source_order_ids: [i + 1], last_error: "server_unreachable", retry_count: 1 }));
+    await app.control({ duplicates: waiting.concat(["a", "b", "c", "d"].map((x, i) => Object.assign({}, waiting[0], { batch_op_id: "op-" + x, status: "uncertain", source_order_ids: [20 + i] }))), event: "duplicates", data: { succeeded: [], failed: [], last_error: "server_unreachable" } });
+    await app.until(() => app.eval("document.querySelectorAll('[data-notice^=dup-]').length === 5"), "one line for all waiting batches, one per uncertain batch");
+    assert.match(await notice("dup-pending"), /12/);
+    await push("local.nas_status", { ds923: "offline", ds918: "unknown" });
+    await push("order_urgent_alert", { order_id: 5, alert_kind: "offline_conflict", event_id: 5 });
+    await shows("alerts");
+    assert.deepEqual(await app.eval("Array.from(document.querySelectorAll('#pwNotices [data-notice]')).slice(0, 2).map((n) => n.dataset.notice)"), ["alerts", "nas"]);
+    assert.equal(await app.eval("(() => { const n = document.querySelector('[data-notice=alerts]'); const r = n.getBoundingClientRect(); return [r.top + 2, r.bottom - 2].every((y) => n.contains(document.elementFromPoint(r.left + 20, y))); })()"), true);
+  } finally {
+    await app.page.send("Emulation.clearDeviceMetricsOverride");
+  }
+});
