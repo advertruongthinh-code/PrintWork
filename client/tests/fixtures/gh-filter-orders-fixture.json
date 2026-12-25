@@ -24,509 +24,978 @@
   "orders": [
     {
       "id": 1,
-      "order_code": "PW-001",
-      "file_version": 0,
-      "status": "pending",
-      "published_at": null,
-      "ds923_status": "ready",
-      "ds918_status": "none",
-      "ds918_synced": false,
+      "code": "PW-001",
       "customer_name": "Công ty TNHH Đại Nam",
-      "printer_name": "Taimes T5",
-      "material_name": "Bạt Hiflex",
-      "performer_display_name": null,
-      "performer_username": null,
-      "assignee_display_name": "Lê Thu Hà",
       "assignee_username": "ha.lt",
-      "length_mm": 1000,
-      "width_mm": 1000,
-      "quantity": 1,
-      "area_mm2": 1000001,
-      "post_process_names": [
-        "Đục khoen"
-      ],
+      "assignee_display_name": "Lê Thu Hà",
+      "performer_username": null,
+      "performer_display_name": null,
       "received_date": "2026-12-16",
       "expected_delivery_at": 1797390000,
-      "done_at": null,
+      "printer_id": 1,
+      "printer_code": "TAIMES",
+      "printer_name": "Taimes T5",
+      "material_id": 1,
+      "material_name": "Bạt Hiflex",
+      "width_mm": 101,
+      "height_mm": 9901,
+      "quantity": 1,
+      "area_mm2": 1000001,
+      "dim_unit": "mm",
+      "area_unit": "m2",
+      "path_source_type": "dropzone",
+      "dropzone_rel_path": "PW-001.tif",
+      "pending_dropzone_cleanup_path": null,
+      "file_rel_path": null,
+      "file_version": 0,
+      "published_at": null,
+      "file_published_at": null,
+      "status": "pending",
       "seen_at": null,
-      "note": "in màu gấp",
-      "last_network_zone": "office_lan"
+      "done_at": null,
+      "deleted_at": null,
+      "notes": "in màu gấp",
+      "post_process_ids": [
+        1
+      ],
+      "thumb_key": null,
+      "last_network_zone": "office_lan",
+      "revision": 1,
+      "created_at": 1796000000000,
+      "updated_at": 1796000000000,
+      "nas_status": {
+        "ds923": "in_dropzone",
+        "ds918": "in_dropzone",
+        "ds918_checked_at": null
+      }
     },
     {
       "id": 2,
-      "order_code": "PW-002",
-      "file_version": 1,
-      "status": "pending",
-      "published_at": 1797213600000,
-      "ds923_status": "ready",
-      "ds918_status": "pending",
-      "ds918_synced": false,
+      "code": "PW-002",
       "customer_name": "Cty An Phát",
-      "printer_name": "Mimaki JV100",
-      "material_name": "Decal PP",
-      "performer_display_name": "Nguyễn Văn An",
-      "performer_username": "an.nv",
-      "assignee_display_name": "Phạm Minh",
       "assignee_username": "minh.pm",
-      "length_mm": 2000,
-      "width_mm": 1200,
-      "quantity": 2,
-      "area_mm2": 4800000,
-      "post_process_names": [
-        "Cán mờ",
-        "Bế demi"
-      ],
+      "assignee_display_name": "Phạm Minh",
+      "performer_username": "an.nv",
+      "performer_display_name": "Nguyễn Văn An",
       "received_date": "2026-12-14",
       "expected_delivery_at": 1797353999,
-      "done_at": null,
+      "printer_id": 2,
+      "printer_code": "MIMAKI",
+      "printer_name": "Mimaki JV100",
+      "material_id": 2,
+      "material_name": "Decal PP",
+      "width_mm": 2000,
+      "height_mm": 1200,
+      "quantity": 2,
+      "area_mm2": 4800000,
+      "dim_unit": "mm",
+      "area_unit": "m2",
+      "path_source_type": "dropzone",
+      "dropzone_rel_path": null,
+      "pending_dropzone_cleanup_path": null,
+      "file_rel_path": "2026/12/PW-002.tif",
+      "file_version": 1,
+      "published_at": 1797213600000,
+      "file_published_at": 1797213600000,
+      "status": "pending",
       "seen_at": null,
-      "note": "giao buổi sáng",
-      "last_network_zone": "office_lan"
+      "done_at": null,
+      "deleted_at": null,
+      "notes": "giao buổi sáng",
+      "post_process_ids": [
+        2,
+        3
+      ],
+      "thumb_key": null,
+      "last_network_zone": "office_lan",
+      "revision": 2,
+      "created_at": 1795999940000,
+      "updated_at": 1797213600000,
+      "nas_status": {
+        "ds923": "ready",
+        "ds918": "syncing",
+        "ds918_checked_at": 1797386400000
+      }
     },
     {
       "id": 3,
-      "order_code": "PW-003",
-      "file_version": 1,
-      "status": "pending",
-      "published_at": 1797296400000,
-      "ds923_status": "ready",
-      "ds918_status": "synced",
-      "ds918_synced": true,
+      "code": "PW-003",
       "customer_name": "Shop Minh Đức",
-      "printer_name": "Taimes T5",
-      "material_name": "Bạt 3M",
-      "performer_display_name": "Nguyễn Văn An",
-      "performer_username": "an.nv",
-      "assignee_display_name": "Lê Thu Hà",
       "assignee_username": "ha.lt",
-      "length_mm": 3000,
-      "width_mm": 1000,
-      "quantity": 1,
-      "area_mm2": 3000000,
-      "post_process_names": [],
+      "assignee_display_name": "Lê Thu Hà",
+      "performer_username": "an.nv",
+      "performer_display_name": "Nguyễn Văn An",
       "received_date": "2026-12-15",
       "expected_delivery_at": 1797354000,
-      "done_at": null,
+      "printer_id": 1,
+      "printer_code": "TAIMES",
+      "printer_name": "Taimes T5",
+      "material_id": 3,
+      "material_name": "Bạt 3M",
+      "width_mm": 3000,
+      "height_mm": 1000,
+      "quantity": 1,
+      "area_mm2": 3000000,
+      "dim_unit": "mm",
+      "area_unit": "m2",
+      "path_source_type": "dropzone",
+      "dropzone_rel_path": null,
+      "pending_dropzone_cleanup_path": null,
+      "file_rel_path": "2026/12/PW-003.tif",
+      "file_version": 1,
+      "published_at": 1797296400000,
+      "file_published_at": 1797296400000,
+      "status": "pending",
       "seen_at": 1797384600000,
-      "note": "màu \"đậm\" 100% *chuẩn*",
-      "last_network_zone": "workshop_lan"
+      "done_at": null,
+      "deleted_at": null,
+      "notes": "màu \"đậm\" 100% *chuẩn*",
+      "post_process_ids": [],
+      "thumb_key": null,
+      "last_network_zone": "workshop_lan",
+      "revision": 2,
+      "created_at": 1795999880000,
+      "updated_at": 1797384600000,
+      "nas_status": {
+        "ds923": "ready",
+        "ds918": "ready",
+        "ds918_checked_at": 1797386400000
+      }
     },
     {
       "id": 4,
-      "order_code": "PW-004",
-      "file_version": 2,
-      "status": "done",
-      "published_at": 1797127200000,
-      "ds923_status": "ready",
-      "ds918_status": "synced",
-      "ds918_synced": true,
+      "code": "PW-004",
       "customer_name": "Ngân hàng Đông Á",
-      "printer_name": "UV Cuộn",
-      "material_name": "Backlit Film",
-      "performer_display_name": "Trần Bình",
-      "performer_username": "binh.tv",
-      "assignee_display_name": "Phạm Minh",
       "assignee_username": "minh.pm",
-      "length_mm": 2500,
-      "width_mm": 1000,
-      "quantity": 3,
-      "area_mm2": 7500000,
-      "post_process_names": [
-        "Đục khoen",
-        "Gấp mép"
-      ],
+      "assignee_display_name": "Phạm Minh",
+      "performer_username": "binh.tv",
+      "performer_display_name": "Trần Bình",
       "received_date": "2026-12-13",
       "expected_delivery_at": 1797242400,
+      "printer_id": 3,
+      "printer_code": "UVROLL",
+      "printer_name": "UV Cuộn",
+      "material_id": 4,
+      "material_name": "Backlit Film",
+      "width_mm": 2500,
+      "height_mm": 1000,
+      "quantity": 3,
+      "area_mm2": 7500000,
+      "dim_unit": "mm",
+      "area_unit": "m2",
+      "path_source_type": "dropzone",
+      "dropzone_rel_path": null,
+      "pending_dropzone_cleanup_path": null,
+      "file_rel_path": "2026/12/PW-004.tif",
+      "file_version": 2,
+      "published_at": 1797127200000,
+      "file_published_at": 1797127200000,
+      "status": "done",
+      "seen_at": 1797353940000,
       "done_at": 1797354000000,
-      "seen_at": 1797235200000,
-      "note": "  ",
-      "last_network_zone": "workshop_lan"
+      "deleted_at": null,
+      "notes": "  ",
+      "post_process_ids": [
+        1,
+        4
+      ],
+      "thumb_key": null,
+      "last_network_zone": "workshop_lan",
+      "revision": 3,
+      "created_at": 1795999820000,
+      "updated_at": 1797354000000,
+      "nas_status": {
+        "ds923": "ready",
+        "ds918": "ready",
+        "ds918_checked_at": 1797386400000
+      }
     },
     {
       "id": 5,
-      "order_code": "PW-005",
-      "file_version": 1,
-      "status": "done",
-      "published_at": 1796868000000,
-      "ds923_status": "missing",
-      "ds918_status": "missing",
-      "ds918_synced": false,
+      "code": "PW-005",
       "customer_name": "Quán Phở Hà Nội",
-      "printer_name": "Mimaki JV100",
-      "material_name": "Decal trong",
-      "performer_display_name": "Nguyễn Văn An",
-      "performer_username": "an.nv",
-      "assignee_display_name": "Lê Thu Hà",
       "assignee_username": "ha.lt",
-      "length_mm": 1000,
-      "width_mm": 500,
-      "quantity": 4,
-      "area_mm2": 2000000,
-      "post_process_names": [
-        "Cán bóng"
-      ],
+      "assignee_display_name": "Lê Thu Hà",
+      "performer_username": "an.nv",
+      "performer_display_name": "Nguyễn Văn An",
       "received_date": "2026-12-10",
       "expected_delivery_at": null,
-      "done_at": 1797353999000,
+      "printer_id": 2,
+      "printer_code": "MIMAKI",
+      "printer_name": "Mimaki JV100",
+      "material_id": 5,
+      "material_name": "Decal trong",
+      "width_mm": 1000,
+      "height_mm": 500,
+      "quantity": 4,
+      "area_mm2": 2000000,
+      "dim_unit": "mm",
+      "area_unit": "m2",
+      "path_source_type": "dropzone",
+      "dropzone_rel_path": null,
+      "pending_dropzone_cleanup_path": null,
+      "file_rel_path": "2026/12/PW-005.tif",
+      "file_version": 1,
+      "published_at": 1796868000000,
+      "file_published_at": 1796868000000,
+      "status": "done",
       "seen_at": 1796954400000,
-      "note": null,
-      "last_network_zone": "workshop_lan"
+      "done_at": 1797353999000,
+      "deleted_at": null,
+      "notes": null,
+      "post_process_ids": [
+        5
+      ],
+      "thumb_key": null,
+      "last_network_zone": "workshop_lan",
+      "revision": 2,
+      "created_at": 1795999760000,
+      "updated_at": 1797353999000,
+      "nas_status": {
+        "ds923": "cleaned_or_missing",
+        "ds918": "cleaned_or_missing",
+        "ds918_checked_at": 1797386400000
+      }
     },
     {
       "id": 6,
-      "order_code": "PW-006",
-      "file_version": 0,
-      "status": "cancelled",
-      "published_at": null,
-      "ds923_status": "none",
-      "ds918_status": "none",
-      "ds918_synced": false,
+      "code": "PW-006",
       "customer_name": "Công ty Sao Việt",
-      "printer_name": "Taimes T5",
-      "material_name": "Bạt Hiflex",
-      "performer_display_name": null,
-      "performer_username": null,
-      "assignee_display_name": "Phạm Minh",
       "assignee_username": "minh.pm",
-      "length_mm": 1000,
-      "width_mm": 1000,
-      "quantity": 0,
-      "area_mm2": 0,
-      "post_process_names": [],
+      "assignee_display_name": "Phạm Minh",
+      "performer_username": null,
+      "performer_display_name": null,
       "received_date": null,
       "expected_delivery_at": null,
-      "done_at": null,
+      "printer_id": 1,
+      "printer_code": "TAIMES",
+      "printer_name": "Taimes T5",
+      "material_id": 1,
+      "material_name": "Bạt Hiflex",
+      "width_mm": 1000,
+      "height_mm": 1000,
+      "quantity": 0,
+      "area_mm2": 0,
+      "dim_unit": "mm",
+      "area_unit": "m2",
+      "path_source_type": "dropzone",
+      "dropzone_rel_path": "PW-006.tif",
+      "pending_dropzone_cleanup_path": null,
+      "file_rel_path": null,
+      "file_version": 0,
+      "published_at": null,
+      "file_published_at": null,
+      "status": "cancelled",
       "seen_at": null,
-      "note": "khách hủy sớm",
-      "last_network_zone": "external_internet"
+      "done_at": null,
+      "deleted_at": null,
+      "notes": "khách hủy sớm",
+      "post_process_ids": [],
+      "thumb_key": null,
+      "last_network_zone": "external_internet",
+      "revision": 1,
+      "created_at": 1795999700000,
+      "updated_at": 1795999700000,
+      "nas_status": {
+        "ds923": "in_dropzone",
+        "ds918": "in_dropzone",
+        "ds918_checked_at": null
+      }
     },
     {
       "id": 7,
-      "order_code": "PW-007",
-      "file_version": 1,
-      "status": "pending",
-      "published_at": 1797559200000,
-      "ds923_status": "ready",
-      "ds918_status": "synced",
-      "ds918_synced": true,
+      "code": "PW-007",
       "customer_name": "Trường Tiểu Học Nguyễn Du",
-      "printer_name": "UV Phẳng",
-      "material_name": "Formex 5mm",
-      "performer_display_name": "Trần Bình",
-      "performer_username": "binh.tv",
-      "assignee_display_name": "Lê Thu Hà",
       "assignee_username": "ha.lt",
-      "length_mm": 1200,
-      "width_mm": 800,
-      "quantity": 5,
-      "area_mm2": 4800000,
-      "post_process_names": [
-        "Cắt CNC"
-      ],
+      "assignee_display_name": "Lê Thu Hà",
+      "performer_username": "binh.tv",
+      "performer_display_name": "Trần Bình",
       "received_date": "2026-12-20",
       "expected_delivery_at": 1797757200,
-      "done_at": null,
+      "printer_id": 4,
+      "printer_code": "UVFLAT",
+      "printer_name": "UV Phẳng",
+      "material_id": 6,
+      "material_name": "Formex 5mm",
+      "width_mm": 1200,
+      "height_mm": 800,
+      "quantity": 5,
+      "area_mm2": 4800000,
+      "dim_unit": "mm",
+      "area_unit": "m2",
+      "path_source_type": "dropzone",
+      "dropzone_rel_path": null,
+      "pending_dropzone_cleanup_path": null,
+      "file_rel_path": "2026/12/PW-007.tif",
+      "file_version": 1,
+      "published_at": 1797559200000,
+      "file_published_at": 1797559200000,
+      "status": "pending",
       "seen_at": null,
-      "note": "chốt chủ nhật",
-      "last_network_zone": "office_lan"
+      "done_at": null,
+      "deleted_at": null,
+      "notes": "chốt chủ nhật",
+      "post_process_ids": [
+        6
+      ],
+      "thumb_key": null,
+      "last_network_zone": "office_lan",
+      "revision": 2,
+      "created_at": 1795999640000,
+      "updated_at": 1797559200000,
+      "nas_status": {
+        "ds923": "ready",
+        "ds918": "ready",
+        "ds918_checked_at": 1797386400000
+      }
     },
     {
       "id": 8,
-      "order_code": "PW-008",
-      "file_version": 1,
-      "status": "pending",
-      "published_at": 1797040800000,
-      "ds923_status": "ready",
-      "ds918_status": "synced",
-      "ds918_synced": true,
+      "code": "PW-008",
       "customer_name": "Bệnh viện Hòa Hảo",
-      "printer_name": "Taimes T5",
-      "material_name": "Canvas",
-      "performer_display_name": "Nguyễn Văn An",
-      "performer_username": "an.nv",
-      "assignee_display_name": "Phạm Minh",
       "assignee_username": "minh.pm",
-      "length_mm": 1500,
-      "width_mm": 1000,
-      "quantity": 2,
-      "area_mm2": 3000000,
-      "post_process_names": [
-        "Đóng khung"
-      ],
+      "assignee_display_name": "Phạm Minh",
+      "performer_username": "an.nv",
+      "performer_display_name": "Nguyễn Văn An",
       "received_date": "2026-12-21",
       "expected_delivery_at": 1797818400,
-      "done_at": null,
+      "printer_id": 1,
+      "printer_code": "TAIMES",
+      "printer_name": "Taimes T5",
+      "material_id": 7,
+      "material_name": "Canvas",
+      "width_mm": 1500,
+      "height_mm": 1000,
+      "quantity": 2,
+      "area_mm2": 3000000,
+      "dim_unit": "mm",
+      "area_unit": "m2",
+      "path_source_type": "dropzone",
+      "dropzone_rel_path": null,
+      "pending_dropzone_cleanup_path": null,
+      "file_rel_path": "2026/12/PW-008.tif",
+      "file_version": 1,
+      "published_at": 1797040800000,
+      "file_published_at": 1797040800000,
+      "status": "pending",
       "seen_at": null,
-      "note": "tuần sau",
-      "last_network_zone": "office_lan"
+      "done_at": null,
+      "deleted_at": null,
+      "notes": "tuần sau",
+      "post_process_ids": [
+        7
+      ],
+      "thumb_key": null,
+      "last_network_zone": "office_lan",
+      "revision": 2,
+      "created_at": 1795999580000,
+      "updated_at": 1797040800000,
+      "nas_status": {
+        "ds923": "ready",
+        "ds918": "ready",
+        "ds918_checked_at": 1797386400000
+      }
     },
     {
       "id": 9,
-      "order_code": "PW-009",
-      "file_version": 3,
-      "status": "done",
-      "published_at": 1796090400000,
-      "ds923_status": "ready",
-      "ds918_status": "synced",
-      "ds918_synced": true,
+      "code": "PW-009",
       "customer_name": "Siêu thị Co.opmart",
-      "printer_name": "UV Cuộn",
-      "material_name": "Bạt 3M",
-      "performer_display_name": "Trần Bình",
-      "performer_username": "binh.tv",
-      "assignee_display_name": "Lê Thu Hà",
       "assignee_username": "ha.lt",
-      "length_mm": 4000,
-      "width_mm": 1500,
-      "quantity": 2,
-      "area_mm2": 12000000,
-      "post_process_names": [
-        "Đục khoen",
-        "Nối biên"
-      ],
+      "assignee_display_name": "Lê Thu Hà",
+      "performer_username": "binh.tv",
+      "performer_display_name": "Trần Bình",
       "received_date": "2026-12-01",
       "expected_delivery_at": 1796443200,
+      "printer_id": 3,
+      "printer_code": "UVROLL",
+      "printer_name": "UV Cuộn",
+      "material_id": 3,
+      "material_name": "Bạt 3M",
+      "width_mm": 4000,
+      "height_mm": 1500,
+      "quantity": 2,
+      "area_mm2": 12000000,
+      "dim_unit": "mm",
+      "area_unit": "m2",
+      "path_source_type": "dropzone",
+      "dropzone_rel_path": null,
+      "pending_dropzone_cleanup_path": null,
+      "file_rel_path": "2026/12/PW-009.tif",
+      "file_version": 3,
+      "published_at": 1796090400000,
+      "file_published_at": 1796090400000,
+      "status": "done",
+      "seen_at": 1796187900000,
       "done_at": 1797224400000,
-      "seen_at": 1796180400000,
-      "note": "xuất hóa đơn",
-      "last_network_zone": "workshop_lan"
+      "deleted_at": null,
+      "notes": "xuất hóa đơn",
+      "post_process_ids": [
+        1,
+        8
+      ],
+      "thumb_key": null,
+      "last_network_zone": "workshop_lan",
+      "revision": 4,
+      "created_at": 1795999520000,
+      "updated_at": 1797224400000,
+      "nas_status": {
+        "ds923": "ready",
+        "ds918": "ready",
+        "ds918_checked_at": 1797386400000
+      }
     },
     {
       "id": 10,
-      "order_code": "PW-010",
-      "file_version": 0,
-      "status": "pending",
-      "published_at": null,
-      "ds923_status": "none",
-      "ds918_status": "none",
-      "ds918_synced": false,
+      "code": "PW-010",
       "customer_name": "Cửa hàng Điện Máy Xanh",
-      "printer_name": "Mimaki JV100",
-      "material_name": "Decal PP",
-      "performer_display_name": null,
-      "performer_username": null,
-      "assignee_display_name": "Phạm Minh",
       "assignee_username": "minh.pm",
-      "length_mm": 1000,
-      "width_mm": 1000,
-      "quantity": 10,
-      "area_mm2": 10000000,
-      "post_process_names": [
-        "Cán mờ"
-      ],
+      "assignee_display_name": "Phạm Minh",
+      "performer_username": null,
+      "performer_display_name": null,
       "received_date": "2026-12-16",
       "expected_delivery_at": 1797580800,
-      "done_at": null,
+      "printer_id": 2,
+      "printer_code": "MIMAKI",
+      "printer_name": "Mimaki JV100",
+      "material_id": 2,
+      "material_name": "Decal PP",
+      "width_mm": 1000,
+      "height_mm": 1000,
+      "quantity": 10,
+      "area_mm2": 10000000,
+      "dim_unit": "mm",
+      "area_unit": "m2",
+      "path_source_type": "manual",
+      "dropzone_rel_path": null,
+      "pending_dropzone_cleanup_path": null,
+      "file_rel_path": "2026/12/PW-010.tif",
+      "file_version": 0,
+      "published_at": null,
+      "file_published_at": null,
+      "status": "pending",
       "seen_at": null,
-      "note": "prefix test in màu đẹp",
-      "last_network_zone": "office_lan"
+      "done_at": null,
+      "deleted_at": null,
+      "notes": "prefix test in màu đẹp",
+      "post_process_ids": [
+        2
+      ],
+      "thumb_key": null,
+      "last_network_zone": "office_lan",
+      "revision": 1,
+      "created_at": 1795999460000,
+      "updated_at": 1795999460000,
+      "nas_status": {
+        "ds923": "ready",
+        "ds918": "probe_unavailable",
+        "ds918_checked_at": null
+      }
     },
     {
       "id": 11,
-      "order_code": "PW-011",
-      "file_version": 1,
-      "status": "pending",
-      "published_at": 1797381000000,
-      "ds923_status": "ready",
-      "ds918_status": "pending",
-      "ds918_synced": false,
+      "code": "PW-011",
       "customer_name": "Đoàn Thanh Niên",
-      "printer_name": "Taimes T5",
-      "material_name": "Bạt Hiflex",
-      "performer_display_name": "Nguyễn Văn An",
-      "performer_username": "an.nv",
-      "assignee_display_name": "Lê Thu Hà",
       "assignee_username": "ha.lt",
-      "length_mm": 5000,
-      "width_mm": 2000,
-      "quantity": 1,
-      "area_mm2": 10000000,
-      "post_process_names": [
-        "Đục khoen"
-      ],
+      "assignee_display_name": "Lê Thu Hà",
+      "performer_username": "an.nv",
+      "performer_display_name": "Nguyễn Văn An",
       "received_date": "2026-12-16",
       "expected_delivery_at": 1797418800,
-      "done_at": null,
+      "printer_id": 1,
+      "printer_code": "TAIMES",
+      "printer_name": "Taimes T5",
+      "material_id": 1,
+      "material_name": "Bạt Hiflex",
+      "width_mm": 5000,
+      "height_mm": 2000,
+      "quantity": 1,
+      "area_mm2": 10000000,
+      "dim_unit": "mm",
+      "area_unit": "m2",
+      "path_source_type": "dropzone",
+      "dropzone_rel_path": null,
+      "pending_dropzone_cleanup_path": null,
+      "file_rel_path": "2026/12/PW-011.tif",
+      "file_version": 1,
+      "published_at": 1797381000000,
+      "file_published_at": 1797381000000,
+      "status": "pending",
       "seen_at": null,
-      "note": "siêu tốc in màu",
-      "last_network_zone": "external_internet"
+      "done_at": null,
+      "deleted_at": null,
+      "notes": "siêu tốc in màu",
+      "post_process_ids": [
+        1
+      ],
+      "thumb_key": null,
+      "last_network_zone": "external_internet",
+      "revision": 2,
+      "created_at": 1795999400000,
+      "updated_at": 1797381000000,
+      "nas_status": {
+        "ds923": "ready",
+        "ds918": "syncing",
+        "ds918_checked_at": 1797386400000
+      }
     },
     {
       "id": 12,
-      "order_code": "PW-012",
-      "file_version": 1,
-      "status": "cancelled",
-      "published_at": 1797303600000,
-      "ds923_status": "missing",
-      "ds918_status": "missing",
-      "ds918_synced": false,
+      "code": "PW-012",
       "customer_name": "Quán Cà Phê Đen Đá",
-      "printer_name": "UV Phẳng",
-      "material_name": "Mica 3mm",
-      "performer_display_name": "Trần Bình",
-      "performer_username": "binh.tv",
-      "assignee_display_name": "Phạm Minh",
       "assignee_username": "minh.pm",
-      "length_mm": 800,
-      "width_mm": 600,
-      "quantity": 3,
-      "area_mm2": 1440000,
-      "post_process_names": [
-        "Cắt CNC",
-        "Uốn"
-      ],
+      "assignee_display_name": "Phạm Minh",
+      "performer_username": "binh.tv",
+      "performer_display_name": "Trần Bình",
       "received_date": "2026-12-15",
       "expected_delivery_at": 1797487200,
-      "done_at": null,
+      "printer_id": 4,
+      "printer_code": "UVFLAT",
+      "printer_name": "UV Phẳng",
+      "material_id": 8,
+      "material_name": "Mica 3mm",
+      "width_mm": 800,
+      "height_mm": 600,
+      "quantity": 3,
+      "area_mm2": 1440000,
+      "dim_unit": "mm",
+      "area_unit": "m2",
+      "path_source_type": "dropzone",
+      "dropzone_rel_path": null,
+      "pending_dropzone_cleanup_path": null,
+      "file_rel_path": "2026/12/PW-012.tif",
+      "file_version": 1,
+      "published_at": 1797303600000,
+      "file_published_at": 1797303600000,
+      "status": "cancelled",
       "seen_at": null,
-      "note": "trùng đơn",
-      "last_network_zone": "office_lan"
+      "done_at": null,
+      "deleted_at": null,
+      "notes": "trùng đơn",
+      "post_process_ids": [
+        6,
+        9
+      ],
+      "thumb_key": null,
+      "last_network_zone": "office_lan",
+      "revision": 2,
+      "created_at": 1795999340000,
+      "updated_at": 1797303600000,
+      "nas_status": {
+        "ds923": "cleaned_or_missing",
+        "ds918": "cleaned_or_missing",
+        "ds918_checked_at": 1797386400000
+      }
     },
     {
       "id": 13,
-      "order_code": "PW-013",
-      "file_version": 1,
-      "status": "pending",
-      "published_at": 1797382800000,
-      "ds923_status": "ready",
-      "ds918_status": "synced",
-      "ds918_synced": true,
+      "code": "PW-013",
       "customer_name": "Nhà sách Fahasa",
-      "printer_name": "Mimaki JV100",
-      "material_name": "Decal mờ",
-      "performer_display_name": "Nguyễn Văn An",
-      "performer_username": "an.nv",
-      "assignee_display_name": "Lê Thu Hà",
       "assignee_username": "ha.lt",
-      "length_mm": 1000,
-      "width_mm": 1000,
-      "quantity": 1,
-      "area_mm2": 1000000,
-      "post_process_names": [
-        "Bế demi"
-      ],
+      "assignee_display_name": "Lê Thu Hà",
+      "performer_username": "an.nv",
+      "performer_display_name": "Nguyễn Văn An",
       "received_date": "2026-12-16",
       "expected_delivery_at": 1797656400,
-      "done_at": null,
+      "printer_id": 2,
+      "printer_code": "MIMAKI",
+      "printer_name": "Mimaki JV100",
+      "material_id": 9,
+      "material_name": "Decal mờ",
+      "width_mm": 1000,
+      "height_mm": 1000,
+      "quantity": 1,
+      "area_mm2": 1000000,
+      "dim_unit": "mm",
+      "area_unit": "m2",
+      "path_source_type": "dropzone",
+      "dropzone_rel_path": null,
+      "pending_dropzone_cleanup_path": null,
+      "file_rel_path": "2026/12/PW-013.tif",
+      "file_version": 1,
+      "published_at": 1797382800000,
+      "file_published_at": 1797382800000,
+      "status": "pending",
       "seen_at": 1797386400000,
-      "note": "in màu",
-      "last_network_zone": "workshop_lan"
+      "done_at": null,
+      "deleted_at": null,
+      "notes": "in màu",
+      "post_process_ids": [
+        3
+      ],
+      "thumb_key": null,
+      "last_network_zone": "workshop_lan",
+      "revision": 2,
+      "created_at": 1795999280000,
+      "updated_at": 1797386400000,
+      "nas_status": {
+        "ds923": "ready",
+        "ds918": "ready",
+        "ds918_checked_at": 1797386400000
+      }
     },
     {
       "id": 14,
-      "order_code": "PW-014",
-      "file_version": 2,
-      "status": "pending",
-      "published_at": 1797235200000,
-      "ds923_status": "ready",
-      "ds918_status": "synced",
-      "ds918_synced": true,
+      "code": "PW-014",
       "customer_name": "Công ty Đức Thành",
-      "printer_name": "Taimes T5",
-      "material_name": "Bạt Hiflex",
-      "performer_display_name": "Trần Bình",
-      "performer_username": "binh.tv",
-      "assignee_display_name": "Phạm Minh",
       "assignee_username": "minh.pm",
-      "length_mm": 2000,
-      "width_mm": 1000,
-      "quantity": 1,
-      "area_mm2": 2000000,
-      "post_process_names": [
-        "Gấp mép"
-      ],
+      "assignee_display_name": "Phạm Minh",
+      "performer_username": "binh.tv",
+      "performer_display_name": "Trần Bình",
       "received_date": "2026-12-14",
       "expected_delivery_at": 1797472800,
-      "done_at": null,
+      "printer_id": 1,
+      "printer_code": "TAIMES",
+      "printer_name": "Taimes T5",
+      "material_id": 1,
+      "material_name": "Bạt Hiflex",
+      "width_mm": 2000,
+      "height_mm": 1000,
+      "quantity": 1,
+      "area_mm2": 2000000,
+      "dim_unit": "mm",
+      "area_unit": "m2",
+      "path_source_type": "dropzone",
+      "dropzone_rel_path": null,
+      "pending_dropzone_cleanup_path": null,
+      "file_rel_path": "2026/12/PW-014.tif",
+      "file_version": 2,
+      "published_at": 1797235200000,
+      "file_published_at": 1797235200000,
+      "status": "pending",
       "seen_at": null,
-      "note": "treo trước cổng",
-      "last_network_zone": "office_lan"
+      "done_at": null,
+      "deleted_at": null,
+      "notes": "treo trước cổng",
+      "post_process_ids": [
+        4
+      ],
+      "thumb_key": null,
+      "last_network_zone": "office_lan",
+      "revision": 3,
+      "created_at": 1795999220000,
+      "updated_at": 1797235200000,
+      "nas_status": {
+        "ds923": "ready",
+        "ds918": "ready",
+        "ds918_checked_at": 1797386400000
+      }
     },
     {
       "id": 15,
-      "order_code": "PW-015",
-      "file_version": 1,
-      "status": "done",
-      "published_at": 1796691600000,
-      "ds923_status": "ready",
-      "ds918_status": "synced",
-      "ds918_synced": true,
+      "code": "PW-015",
       "customer_name": "Tiệm Bánh Bảo Ngọc",
-      "printer_name": "Mimaki JV100",
-      "material_name": "Decal sữa",
-      "performer_display_name": "Nguyễn Văn An",
-      "performer_username": "an.nv",
-      "assignee_display_name": "Lê Thu Hà",
       "assignee_username": "ha.lt",
-      "length_mm": 600,
-      "width_mm": 400,
-      "quantity": 10,
-      "area_mm2": 2400000,
-      "post_process_names": [
-        "Cán bóng",
-        "Bế demi"
-      ],
+      "assignee_display_name": "Lê Thu Hà",
+      "performer_username": "an.nv",
+      "performer_display_name": "Nguyễn Văn An",
       "received_date": "2026-12-08",
       "expected_delivery_at": 1796871600,
+      "printer_id": 2,
+      "printer_code": "MIMAKI",
+      "printer_name": "Mimaki JV100",
+      "material_id": 10,
+      "material_name": "Decal sữa",
+      "width_mm": 600,
+      "height_mm": 400,
+      "quantity": 10,
+      "area_mm2": 2400000,
+      "dim_unit": "mm",
+      "area_unit": "m2",
+      "path_source_type": "dropzone",
+      "dropzone_rel_path": null,
+      "pending_dropzone_cleanup_path": null,
+      "file_rel_path": "2026/12/PW-015.tif",
+      "file_version": 1,
+      "published_at": 1796691600000,
+      "file_published_at": 1796691600000,
+      "status": "done",
+      "seen_at": 1796749500000,
       "done_at": 1796806800000,
-      "seen_at": 1796702400000,
-      "note": "a,b,c",
-      "last_network_zone": "workshop_lan"
+      "deleted_at": null,
+      "notes": "a,b,c",
+      "post_process_ids": [
+        5,
+        3
+      ],
+      "thumb_key": null,
+      "last_network_zone": "workshop_lan",
+      "revision": 2,
+      "created_at": 1795999160000,
+      "updated_at": 1796806800000,
+      "nas_status": {
+        "ds923": "ready",
+        "ds918": "ready",
+        "ds918_checked_at": 1797386400000
+      }
     },
     {
       "id": 16,
-      "order_code": "PW-016",
-      "file_version": 0,
-      "status": "pending",
-      "published_at": null,
-      "ds923_status": "ready",
-      "ds918_status": "none",
-      "ds918_synced": false,
+      "code": "PW-016",
       "customer_name": "Đồ Gỗ Hoàng Anh",
-      "printer_name": "UV Cuộn",
-      "material_name": "Canvas",
-      "performer_display_name": null,
-      "performer_username": null,
-      "assignee_display_name": "Lê Thu Hà",
       "assignee_username": "ha.lt",
-      "length_mm": 1200,
-      "width_mm": 900,
-      "quantity": 2,
-      "area_mm2": 2160000,
-      "post_process_names": [
-        "Đóng khung"
-      ],
+      "assignee_display_name": "Lê Thu Hà",
+      "performer_username": null,
+      "performer_display_name": null,
       "received_date": "2026-12-13",
       "expected_delivery_at": null,
-      "done_at": null,
+      "printer_id": 3,
+      "printer_code": "UVROLL",
+      "printer_name": "UV Cuộn",
+      "material_id": 7,
+      "material_name": "Canvas",
+      "width_mm": 1200,
+      "height_mm": 900,
+      "quantity": 2,
+      "area_mm2": 2160000,
+      "dim_unit": "mm",
+      "area_unit": "m2",
+      "path_source_type": "dropzone",
+      "dropzone_rel_path": "PW-016.tif",
+      "pending_dropzone_cleanup_path": null,
+      "file_rel_path": null,
+      "file_version": 0,
+      "published_at": null,
+      "file_published_at": null,
+      "status": "pending",
       "seen_at": null,
-      "note": "alpha beta gamma",
-      "last_network_zone": "external_internet"
+      "done_at": null,
+      "deleted_at": null,
+      "notes": "alpha beta gamma",
+      "post_process_ids": [
+        7
+      ],
+      "thumb_key": null,
+      "last_network_zone": "external_internet",
+      "revision": 1,
+      "created_at": 1795999100000,
+      "updated_at": 1795999100000,
+      "nas_status": {
+        "ds923": "in_dropzone",
+        "ds918": "in_dropzone",
+        "ds918_checked_at": null
+      }
     }
   ],
   "catalogs": {
     "printers": [
       {
-        "id": 1,
-        "name": "Taimes T5",
         "read_token": "r1",
-        "delete_action": "archive"
+        "delete_action": "archive",
+        "id": 1,
+        "code": "TAIMES",
+        "name": "Taimes T5",
+        "max_width_mm": 5000,
+        "active": true,
+        "sort_order": 1,
+        "created_at": 1796000000000
+      },
+      {
+        "read_token": "r2",
+        "delete_action": "archive",
+        "id": 2,
+        "code": "MIMAKI",
+        "name": "Mimaki JV100",
+        "max_width_mm": 5000,
+        "active": true,
+        "sort_order": 2,
+        "created_at": 1796000000000
+      },
+      {
+        "read_token": "r3",
+        "delete_action": "archive",
+        "id": 3,
+        "code": "UVROLL",
+        "name": "UV Cuộn",
+        "max_width_mm": 5000,
+        "active": true,
+        "sort_order": 3,
+        "created_at": 1796000000000
+      },
+      {
+        "read_token": "r4",
+        "delete_action": "archive",
+        "id": 4,
+        "code": "UVFLAT",
+        "name": "UV Phẳng",
+        "max_width_mm": 5000,
+        "active": true,
+        "sort_order": 4,
+        "created_at": 1796000000000
       }
     ],
     "materials": [
       {
+        "read_token": "m1",
+        "delete_action": "archive",
         "id": 1,
         "name": "Bạt Hiflex",
-        "read_token": "m1",
-        "delete_action": "hard_delete"
+        "active": true,
+        "sort_order": 1,
+        "created_at": 1796000000000
+      },
+      {
+        "read_token": "m2",
+        "delete_action": "hard_delete",
+        "id": 2,
+        "name": "Decal PP",
+        "active": true,
+        "sort_order": 2,
+        "created_at": 1796000000000
+      },
+      {
+        "read_token": "m3",
+        "delete_action": "archive",
+        "id": 3,
+        "name": "Bạt 3M",
+        "active": true,
+        "sort_order": 3,
+        "created_at": 1796000000000
+      },
+      {
+        "read_token": "m4",
+        "delete_action": "archive",
+        "id": 4,
+        "name": "Backlit Film",
+        "active": true,
+        "sort_order": 4,
+        "created_at": 1796000000000
+      },
+      {
+        "read_token": "m5",
+        "delete_action": "archive",
+        "id": 5,
+        "name": "Decal trong",
+        "active": true,
+        "sort_order": 5,
+        "created_at": 1796000000000
+      },
+      {
+        "read_token": "m6",
+        "delete_action": "archive",
+        "id": 6,
+        "name": "Formex 5mm",
+        "active": true,
+        "sort_order": 6,
+        "created_at": 1796000000000
+      },
+      {
+        "read_token": "m7",
+        "delete_action": "archive",
+        "id": 7,
+        "name": "Canvas",
+        "active": true,
+        "sort_order": 7,
+        "created_at": 1796000000000
+      },
+      {
+        "read_token": "m8",
+        "delete_action": "archive",
+        "id": 8,
+        "name": "Mica 3mm",
+        "active": true,
+        "sort_order": 8,
+        "created_at": 1796000000000
+      },
+      {
+        "read_token": "m9",
+        "delete_action": "archive",
+        "id": 9,
+        "name": "Decal mờ",
+        "active": true,
+        "sort_order": 9,
+        "created_at": 1796000000000
+      },
+      {
+        "read_token": "m10",
+        "delete_action": "archive",
+        "id": 10,
+        "name": "Decal sữa",
+        "active": true,
+        "sort_order": 10,
+        "created_at": 1796000000000
       }
     ],
     "post_processes": [
       {
+        "read_token": "p1",
+        "delete_action": "archive",
         "id": 1,
         "name": "Đục khoen",
-        "read_token": "p1",
-        "delete_action": "archive"
+        "active": true,
+        "sort_order": 1,
+        "created_at": 1796000000000
+      },
+      {
+        "read_token": "p2",
+        "delete_action": "archive",
+        "id": 2,
+        "name": "Cán mờ",
+        "active": true,
+        "sort_order": 2,
+        "created_at": 1796000000000
+      },
+      {
+        "read_token": "p3",
+        "delete_action": "archive",
+        "id": 3,
+        "name": "Bế demi",
+        "active": true,
+        "sort_order": 3,
+        "created_at": 1796000000000
+      },
+      {
+        "read_token": "p4",
+        "delete_action": "archive",
+        "id": 4,
+        "name": "Gấp mép",
+        "active": true,
+        "sort_order": 4,
+        "created_at": 1796000000000
+      },
+      {
+        "read_token": "p5",
+        "delete_action": "archive",
+        "id": 5,
+        "name": "Cán bóng",
+        "active": true,
+        "sort_order": 5,
+        "created_at": 1796000000000
+      },
+      {
+        "read_token": "p6",
+        "delete_action": "archive",
+        "id": 6,
+        "name": "Cắt CNC",
+        "active": true,
+        "sort_order": 6,
+        "created_at": 1796000000000
+      },
+      {
+        "read_token": "p7",
+        "delete_action": "archive",
+        "id": 7,
+        "name": "Đóng khung",
+        "active": true,
+        "sort_order": 7,
+        "created_at": 1796000000000
+      },
+      {
+        "read_token": "p8",
+        "delete_action": "archive",
+        "id": 8,
+        "name": "Nối biên",
+        "active": true,
+        "sort_order": 8,
+        "created_at": 1796000000000
+      },
+      {
+        "read_token": "p9",
+        "delete_action": "archive",
+        "id": 9,
+        "name": "Uốn",
+        "active": true,
+        "sort_order": 9,
+        "created_at": 1796000000000
       }
     ],
     "printer_materials": [
@@ -536,6 +1005,34 @@
         "read_token": "pm1"
       }
     ]
+  },
+  "labels": {
+    "status": {
+      "draft": "Nháp",
+      "sync": "Chờ đồng bộ",
+      "ready": "Sẵn sàng in",
+      "done": "Hoàn thành",
+      "cancelled": "Đã hủy"
+    },
+    "zone": {
+      "office_lan": "Văn phòng",
+      "workshop_lan": "Xưởng",
+      "external_internet": "Internet ngoài"
+    },
+    "ds923": {
+      "in_dropzone": "Còn ở Dropzone",
+      "syncing": "Chờ đồng bộ",
+      "ready": "Sẵn sàng",
+      "cleaned_or_missing": "Đã dọn / Không thấy",
+      "probe_unavailable": "Không kiểm tra được"
+    },
+    "ds918": {
+      "in_dropzone": "Còn ở Dropzone",
+      "syncing": "Chờ đồng bộ",
+      "ready": "Sẵn sàng",
+      "cleaned_or_missing": "Đã dọn / Không thấy",
+      "probe_unavailable": "Không kiểm tra được"
+    }
   },
   "sessions": [
     {
@@ -574,7 +1071,84 @@
   "monthly": {
     "year_month": "2026-12",
     "reports": [],
-    "live_items": [],
+    "live_items": [
+      {
+        "order_id": 15,
+        "order_code": "PW-015",
+        "customer_name": "Tiệm Bánh Bảo Ngọc",
+        "assignee_username": "ha.lt",
+        "assignee_display_name": "Lê Thu Hà",
+        "performer_username": "an.nv",
+        "performer_display_name": "Nguyễn Văn An",
+        "printer_code": "MIMAKI",
+        "printer_name": "Mimaki JV100",
+        "material_name": "Decal sữa",
+        "post_process_names": "Cán bóng, Bế demi",
+        "width_mm": 600,
+        "height_mm": 400,
+        "quantity": 10,
+        "area_mm2": 2400000,
+        "done_at": 1796806800000,
+        "last_network_zone": "workshop_lan"
+      },
+      {
+        "order_id": 9,
+        "order_code": "PW-009",
+        "customer_name": "Siêu thị Co.opmart",
+        "assignee_username": "ha.lt",
+        "assignee_display_name": "Lê Thu Hà",
+        "performer_username": "binh.tv",
+        "performer_display_name": "Trần Bình",
+        "printer_code": "UVROLL",
+        "printer_name": "UV Cuộn",
+        "material_name": "Bạt 3M",
+        "post_process_names": "Đục khoen, Nối biên",
+        "width_mm": 4000,
+        "height_mm": 1500,
+        "quantity": 2,
+        "area_mm2": 12000000,
+        "done_at": 1797224400000,
+        "last_network_zone": "workshop_lan"
+      },
+      {
+        "order_id": 5,
+        "order_code": "PW-005",
+        "customer_name": "Quán Phở Hà Nội",
+        "assignee_username": "ha.lt",
+        "assignee_display_name": "Lê Thu Hà",
+        "performer_username": "an.nv",
+        "performer_display_name": "Nguyễn Văn An",
+        "printer_code": "MIMAKI",
+        "printer_name": "Mimaki JV100",
+        "material_name": "Decal trong",
+        "post_process_names": "Cán bóng",
+        "width_mm": 1000,
+        "height_mm": 500,
+        "quantity": 4,
+        "area_mm2": 2000000,
+        "done_at": 1797353999000,
+        "last_network_zone": "workshop_lan"
+      },
+      {
+        "order_id": 4,
+        "order_code": "PW-004",
+        "customer_name": "Ngân hàng Đông Á",
+        "assignee_username": "minh.pm",
+        "assignee_display_name": "Phạm Minh",
+        "performer_username": "binh.tv",
+        "performer_display_name": "Trần Bình",
+        "printer_code": "UVROLL",
+        "printer_name": "UV Cuộn",
+        "material_name": "Backlit Film",
+        "post_process_names": "Đục khoen, Gấp mép",
+        "width_mm": 2500,
+        "height_mm": 1000,
+        "quantity": 3,
+        "area_mm2": 7500000,
+        "done_at": 1797354000000,
+        "last_network_zone": "workshop_lan"
+      }
+    ],
     "live_total_orders": 4,
     "live_total_area_mm2": 23900000
   },
@@ -584,22 +1158,239 @@
       "orders": [
         {
           "id": 101,
-          "order_code": "PW-101",
-          "customer_name": "Khách Gói A"
+          "code": "PW-101",
+          "customer_name": "Khách Gói A",
+          "assignee_username": "ha.lt",
+          "assignee_display_name": "Lê Thu Hà",
+          "performer_username": "binh.tv",
+          "performer_display_name": "Trần Bình",
+          "received_date": "2026-12-01",
+          "expected_delivery_at": 1796443200,
+          "printer_id": 3,
+          "printer_code": "UVROLL",
+          "printer_name": "UV Cuộn",
+          "material_id": 3,
+          "material_name": "Bạt 3M",
+          "width_mm": 4000,
+          "height_mm": 1500,
+          "quantity": 2,
+          "area_mm2": 12000000,
+          "dim_unit": "mm",
+          "area_unit": "m2",
+          "path_source_type": "dropzone",
+          "dropzone_rel_path": null,
+          "pending_dropzone_cleanup_path": null,
+          "file_rel_path": "2026/12/PW-009.tif",
+          "file_version": 3,
+          "published_at": 1796090400000,
+          "file_published_at": 1796090400000,
+          "status": "done",
+          "seen_at": 1796187900000,
+          "done_at": 1797224400000,
+          "deleted_at": null,
+          "notes": "from A",
+          "post_process_ids": [
+            1,
+            8
+          ],
+          "thumb_key": null,
+          "last_network_zone": "workshop_lan",
+          "revision": 3,
+          "created_at": 1795999520000,
+          "updated_at": 1797224400000,
+          "nas_status": {
+            "ds923": "ready",
+            "ds918": "ready",
+            "ds918_checked_at": 1797386400000
+          }
+        },
+        {
+          "id": 102,
+          "code": "PW-102",
+          "customer_name": "Khách Gói C",
+          "assignee_username": "ha.lt",
+          "assignee_display_name": "Lê Thu Hà",
+          "performer_username": "an.nv",
+          "performer_display_name": "Nguyễn Văn An",
+          "received_date": "2026-12-08",
+          "expected_delivery_at": 1796871600,
+          "printer_id": 2,
+          "printer_code": "MIMAKI",
+          "printer_name": "Mimaki JV100",
+          "material_id": 10,
+          "material_name": "Decal sữa",
+          "width_mm": 600,
+          "height_mm": 400,
+          "quantity": 10,
+          "area_mm2": 2400000,
+          "dim_unit": "mm",
+          "area_unit": "m2",
+          "path_source_type": "dropzone",
+          "dropzone_rel_path": null,
+          "pending_dropzone_cleanup_path": null,
+          "file_rel_path": "2026/12/PW-015.tif",
+          "file_version": 1,
+          "published_at": 1796691600000,
+          "file_published_at": 1796691600000,
+          "status": "done",
+          "seen_at": 1796749500000,
+          "done_at": 1796806800000,
+          "deleted_at": null,
+          "notes": "only in A",
+          "post_process_ids": [
+            5,
+            3
+          ],
+          "thumb_key": null,
+          "last_network_zone": "workshop_lan",
+          "revision": 3,
+          "created_at": 1795999160000,
+          "updated_at": 1796806800000,
+          "nas_status": {
+            "ds923": "ready",
+            "ds918": "ready",
+            "ds918_checked_at": 1797386400000
+          }
         }
       ],
       "details": {
         "101": {
           "order": {
             "id": 101,
-            "customer_name": "Khách Gói A"
+            "code": "PW-101",
+            "customer_name": "Khách Gói A",
+            "assignee_username": "ha.lt",
+            "assignee_display_name": "Lê Thu Hà",
+            "performer_username": "binh.tv",
+            "performer_display_name": "Trần Bình",
+            "received_date": "2026-12-01",
+            "expected_delivery_at": 1796443200,
+            "printer_id": 3,
+            "printer_code": "UVROLL",
+            "printer_name": "UV Cuộn",
+            "material_id": 3,
+            "material_name": "Bạt 3M",
+            "width_mm": 4000,
+            "height_mm": 1500,
+            "quantity": 2,
+            "area_mm2": 12000000,
+            "dim_unit": "mm",
+            "area_unit": "m2",
+            "path_source_type": "dropzone",
+            "dropzone_rel_path": null,
+            "pending_dropzone_cleanup_path": null,
+            "file_rel_path": "2026/12/PW-009.tif",
+            "file_version": 3,
+            "published_at": 1796090400000,
+            "file_published_at": 1796090400000,
+            "status": "done",
+            "seen_at": 1796187900000,
+            "done_at": 1797224400000,
+            "deleted_at": null,
+            "notes": "from A",
+            "post_process_ids": [
+              1,
+              8
+            ],
+            "thumb_key": null,
+            "last_network_zone": "workshop_lan",
+            "revision": 3,
+            "created_at": 1795999520000,
+            "updated_at": 1797224400000
           },
+          "post_process_ids": [
+            1,
+            8
+          ],
+          "file_versions": [],
           "events": [
             {
-              "type": "created",
-              "note": "from A"
+              "id": 1010,
+              "order_id": 101,
+              "event_type": "created",
+              "actor_username": "ha.lt",
+              "actor_display_name": "Lê Thu Hà",
+              "reason_code": null,
+              "reason_text": "from A",
+              "before_json": null,
+              "after_json": null,
+              "created_at": 1795999520000
             }
-          ]
+          ],
+          "nas_status": {
+            "ds923": "ready",
+            "ds918": "ready",
+            "ds918_checked_at": 1797386400000
+          }
+        },
+        "102": {
+          "order": {
+            "id": 102,
+            "code": "PW-102",
+            "customer_name": "Khách Gói C",
+            "assignee_username": "ha.lt",
+            "assignee_display_name": "Lê Thu Hà",
+            "performer_username": "an.nv",
+            "performer_display_name": "Nguyễn Văn An",
+            "received_date": "2026-12-08",
+            "expected_delivery_at": 1796871600,
+            "printer_id": 2,
+            "printer_code": "MIMAKI",
+            "printer_name": "Mimaki JV100",
+            "material_id": 10,
+            "material_name": "Decal sữa",
+            "width_mm": 600,
+            "height_mm": 400,
+            "quantity": 10,
+            "area_mm2": 2400000,
+            "dim_unit": "mm",
+            "area_unit": "m2",
+            "path_source_type": "dropzone",
+            "dropzone_rel_path": null,
+            "pending_dropzone_cleanup_path": null,
+            "file_rel_path": "2026/12/PW-015.tif",
+            "file_version": 1,
+            "published_at": 1796691600000,
+            "file_published_at": 1796691600000,
+            "status": "done",
+            "seen_at": 1796749500000,
+            "done_at": 1796806800000,
+            "deleted_at": null,
+            "notes": "only in A",
+            "post_process_ids": [
+              5,
+              3
+            ],
+            "thumb_key": null,
+            "last_network_zone": "workshop_lan",
+            "revision": 3,
+            "created_at": 1795999160000,
+            "updated_at": 1796806800000
+          },
+          "post_process_ids": [
+            5,
+            3
+          ],
+          "file_versions": [],
+          "events": [
+            {
+              "id": 1020,
+              "order_id": 102,
+              "event_type": "created",
+              "actor_username": "ha.lt",
+              "actor_display_name": "Lê Thu Hà",
+              "reason_code": null,
+              "reason_text": "only in A",
+              "before_json": null,
+              "after_json": null,
+              "created_at": 1795999160000
+            }
+          ],
+          "nas_status": {
+            "ds923": "ready",
+            "ds918": "ready",
+            "ds918_checked_at": 1797386400000
+          }
         }
       }
     },
@@ -608,22 +1399,122 @@
       "orders": [
         {
           "id": 101,
-          "order_code": "PW-101",
-          "customer_name": "Khách Gói B"
+          "code": "PW-101",
+          "customer_name": "Khách Gói B",
+          "assignee_username": "ha.lt",
+          "assignee_display_name": "Lê Thu Hà",
+          "performer_username": "binh.tv",
+          "performer_display_name": "Trần Bình",
+          "received_date": "2026-12-01",
+          "expected_delivery_at": 1796443200,
+          "printer_id": 3,
+          "printer_code": "UVROLL",
+          "printer_name": "UV Cuộn",
+          "material_id": 3,
+          "material_name": "Bạt 3M",
+          "width_mm": 4000,
+          "height_mm": 1500,
+          "quantity": 2,
+          "area_mm2": 12000000,
+          "dim_unit": "mm",
+          "area_unit": "m2",
+          "path_source_type": "dropzone",
+          "dropzone_rel_path": null,
+          "pending_dropzone_cleanup_path": null,
+          "file_rel_path": "2026/12/PW-009.tif",
+          "file_version": 3,
+          "published_at": 1796090400000,
+          "file_published_at": 1796090400000,
+          "status": "done",
+          "seen_at": 1796187900000,
+          "done_at": 1797224400000,
+          "deleted_at": null,
+          "notes": "from B",
+          "post_process_ids": [
+            1,
+            8
+          ],
+          "thumb_key": null,
+          "last_network_zone": "workshop_lan",
+          "revision": 3,
+          "created_at": 1795999520000,
+          "updated_at": 1797224400000,
+          "nas_status": {
+            "ds923": "ready",
+            "ds918": "ready",
+            "ds918_checked_at": 1797386400000
+          }
         }
       ],
       "details": {
         "101": {
           "order": {
             "id": 101,
-            "customer_name": "Khách Gói B"
+            "code": "PW-101",
+            "customer_name": "Khách Gói B",
+            "assignee_username": "ha.lt",
+            "assignee_display_name": "Lê Thu Hà",
+            "performer_username": "binh.tv",
+            "performer_display_name": "Trần Bình",
+            "received_date": "2026-12-01",
+            "expected_delivery_at": 1796443200,
+            "printer_id": 3,
+            "printer_code": "UVROLL",
+            "printer_name": "UV Cuộn",
+            "material_id": 3,
+            "material_name": "Bạt 3M",
+            "width_mm": 4000,
+            "height_mm": 1500,
+            "quantity": 2,
+            "area_mm2": 12000000,
+            "dim_unit": "mm",
+            "area_unit": "m2",
+            "path_source_type": "dropzone",
+            "dropzone_rel_path": null,
+            "pending_dropzone_cleanup_path": null,
+            "file_rel_path": "2026/12/PW-009.tif",
+            "file_version": 3,
+            "published_at": 1796090400000,
+            "file_published_at": 1796090400000,
+            "status": "done",
+            "seen_at": 1796187900000,
+            "done_at": 1797224400000,
+            "deleted_at": null,
+            "notes": "from B",
+            "post_process_ids": [
+              1,
+              8
+            ],
+            "thumb_key": null,
+            "last_network_zone": "workshop_lan",
+            "revision": 3,
+            "created_at": 1795999520000,
+            "updated_at": 1797224400000
           },
+          "post_process_ids": [
+            1,
+            8
+          ],
+          "file_versions": [],
           "events": [
             {
-              "type": "created",
-              "note": "from B"
+              "id": 1011,
+              "order_id": 101,
+              "event_type": "created",
+              "actor_username": "ha.lt",
+              "actor_display_name": "Lê Thu Hà",
+              "reason_code": null,
+              "reason_text": "from B",
+              "before_json": null,
+              "after_json": null,
+              "created_at": 1795999520000
             }
-          ]
+          ],
+          "nas_status": {
+            "ds923": "ready",
+            "ds918": "ready",
+            "ds918_checked_at": 1797386400000
+          }
         }
       }
     }
@@ -1000,7 +1891,7 @@
       "id": "printer-material-ds",
       "view": "orders",
       "actor": "coord-1",
-      "query": "vat_lieu:\"Bạt\" tep_ds923:ready dong_bo_ds918:synced",
+      "query": "vat_lieu:\"Bạt\" tep_ds923:ready dong_bo_ds918:ready",
       "expected_ids": [
         3,
         9,
@@ -1162,6 +2053,1094 @@
       "query": "ghi_chu:\"a\\qb\"",
       "expected_error": "bad_escape",
       "offset": 10
+    },
+    {
+      "id": "cuj2-on-2026-12-15",
+      "view": "orders",
+      "actor": "coord-1",
+      "todayIso": "2026-12-15",
+      "query": "trang_thai:\"Sẵn sàng in\" dien_tich:>2.5 -may_in:Mimaki ngay_nhan:@today",
+      "expected_ids": [
+        3
+      ]
+    },
+    {
+      "id": "cuj2-no-match-on-fixture-day",
+      "view": "orders",
+      "actor": "coord-1",
+      "query": "trang_thai:\"Sẵn sàng in\" dien_tich:>2.5 -may_in:Mimaki ngay_nhan:@today",
+      "expected_ids": []
+    },
+    {
+      "id": "label-status-contains-folded",
+      "view": "orders",
+      "actor": "coord-1",
+      "query": "trang_thai:\"da huy\"",
+      "expected_ids": [
+        6,
+        12
+      ]
+    },
+    {
+      "id": "label-status-exact-or-key",
+      "view": "orders",
+      "actor": "coord-1",
+      "query": "trang_thai:=\"Hoàn thành\",draft",
+      "expected_ids": [
+        1,
+        4,
+        5,
+        9,
+        10,
+        15,
+        16
+      ]
+    },
+    {
+      "id": "label-status-negated",
+      "view": "orders",
+      "actor": "coord-1",
+      "query": "-trang_thai:\"Sẵn sàng in\"",
+      "expected_ids": [
+        1,
+        2,
+        4,
+        5,
+        6,
+        9,
+        10,
+        11,
+        12,
+        15,
+        16
+      ]
+    },
+    {
+      "id": "label-ds918",
+      "view": "orders",
+      "actor": "coord-1",
+      "query": "dong_bo_ds918:\"Chờ đồng bộ\"",
+      "expected_ids": [
+        2,
+        11
+      ]
+    },
+    {
+      "id": "label-ds923",
+      "view": "orders",
+      "actor": "coord-1",
+      "query": "tep_ds923:\"Đã dọn\"",
+      "expected_ids": [
+        5,
+        12
+      ]
+    },
+    {
+      "id": "label-zone",
+      "view": "orders",
+      "actor": "mgr-1",
+      "query": "nguon:\"Xưởng\"",
+      "expected_ids": [
+        3,
+        4,
+        5,
+        9,
+        13,
+        15
+      ]
+    },
+    {
+      "id": "free-text-status-label",
+      "view": "orders",
+      "actor": "coord-1",
+      "query": "\"Sẵn sàng in\"",
+      "expected_ids": [
+        3,
+        7,
+        8,
+        13,
+        14
+      ]
+    },
+    {
+      "id": "free-text-ignores-status-key",
+      "view": "orders",
+      "actor": "coord-1",
+      "query": "cancelled",
+      "expected_ids": []
+    },
+    {
+      "id": "free-text-zone-label-manager",
+      "view": "orders",
+      "actor": "mgr-1",
+      "query": "internet",
+      "expected_ids": [
+        6,
+        11,
+        16
+      ]
+    },
+    {
+      "id": "free-text-zone-label-hidden",
+      "view": "orders",
+      "actor": "coord-1",
+      "query": "internet",
+      "expected_ids": []
+    },
+    {
+      "id": "free-text-area-display",
+      "view": "orders",
+      "actor": "coord-1",
+      "query": "12.00",
+      "expected_ids": [
+        9
+      ]
+    },
+    {
+      "id": "free-text-version",
+      "view": "orders",
+      "actor": "coord-1",
+      "query": "v3",
+      "expected_ids": [
+        9
+      ]
+    },
+    {
+      "id": "free-text-date-display",
+      "view": "orders",
+      "actor": "coord-1",
+      "query": "20/12/2026",
+      "expected_ids": [
+        7
+      ]
+    },
+    {
+      "id": "free-text-dims",
+      "view": "orders",
+      "actor": "coord-1",
+      "query": "800x600",
+      "expected_ids": [
+        12
+      ]
+    },
+    {
+      "id": "free-text-finishes-printer-customer",
+      "view": "orders",
+      "actor": "coord-1",
+      "query": "uốn",
+      "expected_ids": [
+        4,
+        7,
+        9,
+        12,
+        16
+      ]
+    },
+    {
+      "id": "area-range",
+      "view": "orders",
+      "actor": "coord-1",
+      "query": "dien_tich:2..3",
+      "expected_ids": [
+        3,
+        5,
+        8,
+        14,
+        15,
+        16
+      ]
+    },
+    {
+      "id": "area-lt",
+      "view": "orders",
+      "actor": "coord-1",
+      "query": "dien_tich:<2",
+      "expected_ids": [
+        1,
+        6,
+        12,
+        13
+      ]
+    },
+    {
+      "id": "area-le",
+      "view": "orders",
+      "actor": "coord-1",
+      "query": "dien_tich:<=2",
+      "expected_ids": [
+        1,
+        5,
+        6,
+        12,
+        13,
+        14
+      ]
+    },
+    {
+      "id": "area-gt",
+      "view": "orders",
+      "actor": "coord-1",
+      "query": "dien_tich:>7.5",
+      "expected_ids": [
+        9,
+        10,
+        11
+      ]
+    },
+    {
+      "id": "area-ge",
+      "view": "orders",
+      "actor": "coord-1",
+      "query": "dien_tich:>=7.5",
+      "expected_ids": [
+        4,
+        9,
+        10,
+        11
+      ]
+    },
+    {
+      "id": "area-eq",
+      "view": "orders",
+      "actor": "coord-1",
+      "query": "dien_tich:=3",
+      "expected_ids": [
+        3,
+        8
+      ]
+    },
+    {
+      "id": "qty-range",
+      "view": "orders",
+      "actor": "coord-1",
+      "query": "so_luong:2..4",
+      "expected_ids": [
+        2,
+        4,
+        5,
+        8,
+        9,
+        12,
+        16
+      ]
+    },
+    {
+      "id": "qty-lt",
+      "view": "orders",
+      "actor": "coord-1",
+      "query": "so_luong:<2",
+      "expected_ids": [
+        1,
+        3,
+        6,
+        11,
+        13,
+        14
+      ]
+    },
+    {
+      "id": "qty-le",
+      "view": "orders",
+      "actor": "coord-1",
+      "query": "so_luong:<=2",
+      "expected_ids": [
+        1,
+        2,
+        3,
+        6,
+        8,
+        9,
+        11,
+        13,
+        14,
+        16
+      ]
+    },
+    {
+      "id": "qty-gt",
+      "view": "orders",
+      "actor": "coord-1",
+      "query": "so_luong:>4",
+      "expected_ids": [
+        7,
+        10,
+        15
+      ]
+    },
+    {
+      "id": "qty-ge",
+      "view": "orders",
+      "actor": "coord-1",
+      "query": "so_luong:>=4",
+      "expected_ids": [
+        5,
+        7,
+        10,
+        15
+      ]
+    },
+    {
+      "id": "qty-list",
+      "view": "orders",
+      "actor": "coord-1",
+      "query": "so_luong:1,3",
+      "expected_ids": [
+        1,
+        3,
+        4,
+        11,
+        12,
+        13,
+        14
+      ]
+    },
+    {
+      "id": "received-range",
+      "view": "orders",
+      "actor": "coord-1",
+      "query": "ngay_nhan:2026-12-13..2026-12-15",
+      "expected_ids": [
+        2,
+        3,
+        4,
+        12,
+        14,
+        16
+      ]
+    },
+    {
+      "id": "received-lt",
+      "view": "orders",
+      "actor": "coord-1",
+      "query": "ngay_nhan:<2026-12-14",
+      "expected_ids": [
+        4,
+        5,
+        9,
+        15,
+        16
+      ]
+    },
+    {
+      "id": "received-le",
+      "view": "orders",
+      "actor": "coord-1",
+      "query": "ngay_nhan:<=2026-12-14",
+      "expected_ids": [
+        2,
+        4,
+        5,
+        9,
+        14,
+        15,
+        16
+      ]
+    },
+    {
+      "id": "received-gt",
+      "view": "orders",
+      "actor": "coord-1",
+      "query": "ngay_nhan:>2026-12-15",
+      "expected_ids": [
+        1,
+        7,
+        8,
+        10,
+        11,
+        13
+      ]
+    },
+    {
+      "id": "received-ge",
+      "view": "orders",
+      "actor": "coord-1",
+      "query": "ngay_nhan:>=2026-12-15",
+      "expected_ids": [
+        1,
+        3,
+        7,
+        8,
+        10,
+        11,
+        12,
+        13
+      ]
+    },
+    {
+      "id": "received-eq",
+      "view": "orders",
+      "actor": "coord-1",
+      "query": "ngay_nhan:=2026-12-14",
+      "expected_ids": [
+        2,
+        14
+      ]
+    },
+    {
+      "id": "received-today-range",
+      "view": "orders",
+      "actor": "coord-1",
+      "query": "ngay_nhan:@today-2..@today",
+      "expected_ids": [
+        1,
+        2,
+        3,
+        10,
+        11,
+        12,
+        13,
+        14
+      ]
+    },
+    {
+      "id": "week-on-a-sunday",
+      "view": "orders",
+      "actor": "coord-1",
+      "todayIso": "2026-12-20",
+      "query": "ngay_nhan:@week",
+      "expected_ids": [
+        1,
+        2,
+        3,
+        7,
+        10,
+        11,
+        12,
+        13,
+        14
+      ]
+    },
+    {
+      "id": "week-on-the-monday-after",
+      "view": "orders",
+      "actor": "coord-1",
+      "todayIso": "2026-12-21",
+      "query": "ngay_nhan:@week",
+      "expected_ids": [
+        8
+      ]
+    },
+    {
+      "id": "week-on-the-sunday-before",
+      "view": "orders",
+      "actor": "coord-1",
+      "todayIso": "2026-12-13",
+      "query": "ngay_nhan:@week",
+      "expected_ids": [
+        4,
+        5,
+        15,
+        16
+      ]
+    },
+    {
+      "id": "due-overdue",
+      "view": "orders",
+      "actor": "coord-1",
+      "query": "giao_du_kien:<@today",
+      "expected_ids": [
+        2,
+        4,
+        9,
+        15
+      ]
+    },
+    {
+      "id": "due-range",
+      "view": "orders",
+      "actor": "coord-1",
+      "query": "giao_du_kien:2026-12-16..2026-12-17",
+      "expected_ids": [
+        1,
+        3,
+        11,
+        12,
+        14
+      ]
+    },
+    {
+      "id": "done-ge",
+      "view": "orders",
+      "actor": "coord-1",
+      "query": "hoan_thanh:>=2026-12-14",
+      "expected_ids": [
+        4,
+        5,
+        9
+      ]
+    },
+    {
+      "id": "done-lt",
+      "view": "orders",
+      "actor": "coord-1",
+      "query": "hoan_thanh:<2026-12-14",
+      "expected_ids": [
+        15
+      ]
+    },
+    {
+      "id": "done-negated-keeps-missing",
+      "view": "orders",
+      "actor": "coord-1",
+      "query": "-hoan_thanh:>=2026-12-14",
+      "expected_ids": [
+        1,
+        2,
+        3,
+        6,
+        7,
+        8,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16
+      ]
+    },
+    {
+      "id": "glob-start-end",
+      "view": "orders",
+      "actor": "coord-1",
+      "query": "ghi_chu:in*gấp",
+      "expected_ids": [
+        1
+      ]
+    },
+    {
+      "id": "glob-contains-both",
+      "view": "orders",
+      "actor": "coord-1",
+      "query": "ghi_chu:*in*màu*",
+      "expected_ids": [
+        1,
+        10,
+        11,
+        13
+      ]
+    },
+    {
+      "id": "glob-prefix-is-anchored",
+      "view": "orders",
+      "actor": "coord-1",
+      "query": "ghi_chu:in*đẹp",
+      "expected_ids": []
+    },
+    {
+      "id": "glob-middle",
+      "view": "orders",
+      "actor": "coord-1",
+      "query": "ghi_chu:al*be*ma",
+      "expected_ids": [
+        16
+      ]
+    },
+    {
+      "id": "glob-middle-out-of-order",
+      "view": "orders",
+      "actor": "coord-1",
+      "query": "ghi_chu:al*gam*beta*",
+      "expected_ids": []
+    },
+    {
+      "id": "glob-parts-do-not-overlap",
+      "view": "orders",
+      "actor": "coord-1",
+      "query": "ma_lenh:PW-00*001",
+      "expected_ids": []
+    },
+    {
+      "id": "glob-customer",
+      "view": "orders",
+      "actor": "coord-1",
+      "query": "khach_hang:cong*nam",
+      "expected_ids": [
+        1
+      ]
+    },
+    {
+      "id": "has-performer",
+      "view": "orders",
+      "actor": "coord-1",
+      "query": "has:tho_in",
+      "expected_ids": [
+        2,
+        3,
+        4,
+        5,
+        7,
+        8,
+        9,
+        11,
+        12,
+        13,
+        14,
+        15
+      ]
+    },
+    {
+      "id": "has-note",
+      "view": "orders",
+      "actor": "coord-1",
+      "query": "has:ghi_chu",
+      "expected_ids": [
+        1,
+        2,
+        3,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16
+      ]
+    },
+    {
+      "id": "has-done",
+      "view": "orders",
+      "actor": "coord-1",
+      "query": "has:hoan_thanh",
+      "expected_ids": [
+        4,
+        5,
+        9,
+        15
+      ]
+    },
+    {
+      "id": "has-seen",
+      "view": "orders",
+      "actor": "coord-1",
+      "query": "has:da_xem_xuong",
+      "expected_ids": [
+        3,
+        4,
+        5,
+        9,
+        13,
+        15
+      ]
+    },
+    {
+      "id": "has-finishes",
+      "view": "orders",
+      "actor": "coord-1",
+      "query": "has:gia_cong",
+      "expected_ids": [
+        1,
+        2,
+        4,
+        5,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16
+      ]
+    },
+    {
+      "id": "no-due",
+      "view": "orders",
+      "actor": "coord-1",
+      "query": "no:giao_du_kien",
+      "expected_ids": [
+        5,
+        6,
+        16
+      ]
+    },
+    {
+      "id": "no-performer",
+      "view": "orders",
+      "actor": "coord-1",
+      "query": "no:tho_in",
+      "expected_ids": [
+        1,
+        6,
+        10,
+        16
+      ]
+    },
+    {
+      "id": "no-version-zero-is-data",
+      "view": "orders",
+      "actor": "coord-1",
+      "query": "no:phien_ban",
+      "expected_ids": []
+    },
+    {
+      "id": "seen-just-after-midnight-vn",
+      "view": "orders",
+      "actor": "coord-1",
+      "query": "da_xem_xuong:\"09/12/2026 12:05 AM\"",
+      "expected_ids": [
+        15
+      ]
+    },
+    {
+      "id": "seen-just-before-midnight-vn",
+      "view": "orders",
+      "actor": "coord-1",
+      "query": "da_xem_xuong:\"15/12/2026 11:59 PM\"",
+      "expected_ids": [
+        4
+      ]
+    },
+    {
+      "id": "seen-just-after-noon-vn",
+      "view": "orders",
+      "actor": "coord-1",
+      "query": "da_xem_xuong:\"12:05 PM\"",
+      "expected_ids": [
+        9
+      ]
+    },
+    {
+      "id": "field-printer",
+      "view": "orders",
+      "actor": "coord-1",
+      "query": "may_in:\"uv phẳng\"",
+      "expected_ids": [
+        7,
+        12
+      ]
+    },
+    {
+      "id": "field-material",
+      "view": "orders",
+      "actor": "coord-1",
+      "query": "vat_lieu:canvas",
+      "expected_ids": [
+        8,
+        16
+      ]
+    },
+    {
+      "id": "field-performer",
+      "view": "orders",
+      "actor": "coord-1",
+      "query": "tho_in:\"Trần Bình\"",
+      "expected_ids": [
+        4,
+        7,
+        9,
+        12,
+        14
+      ]
+    },
+    {
+      "id": "field-performer-negated-keeps-missing",
+      "view": "orders",
+      "actor": "coord-1",
+      "query": "-tho_in:\"Nguyễn Văn An\"",
+      "expected_ids": [
+        1,
+        4,
+        6,
+        7,
+        9,
+        10,
+        12,
+        14,
+        16
+      ]
+    },
+    {
+      "id": "field-assignee",
+      "view": "orders",
+      "actor": "coord-1",
+      "query": "phu_trach:\"lê thu hà\"",
+      "expected_ids": [
+        1,
+        3,
+        5,
+        7,
+        9,
+        11,
+        13,
+        15,
+        16
+      ]
+    },
+    {
+      "id": "field-customer",
+      "view": "orders",
+      "actor": "coord-1",
+      "query": "khach_hang:\"cà phê\"",
+      "expected_ids": [
+        12
+      ]
+    },
+    {
+      "id": "field-code",
+      "view": "orders",
+      "actor": "coord-1",
+      "query": "ma_lenh:=pw-007",
+      "expected_ids": [
+        7
+      ]
+    },
+    {
+      "id": "field-dims-as-shown",
+      "view": "orders",
+      "actor": "coord-1",
+      "query": "kich_thuoc:\"1000×500 mm\"",
+      "expected_ids": [
+        5
+      ]
+    },
+    {
+      "id": "field-dims-as-typed",
+      "view": "orders",
+      "actor": "coord-1",
+      "query": "kich_thuoc:1000x500",
+      "expected_ids": [
+        5
+      ]
+    },
+    {
+      "id": "field-ds923",
+      "view": "orders",
+      "actor": "coord-1",
+      "query": "tep_ds923:in_dropzone",
+      "expected_ids": [
+        1,
+        6,
+        16
+      ]
+    },
+    {
+      "id": "field-ds918",
+      "view": "orders",
+      "actor": "coord-1",
+      "query": "dong_bo_ds918:cleaned_or_missing",
+      "expected_ids": [
+        5,
+        12
+      ]
+    },
+    {
+      "id": "field-version-list",
+      "view": "orders",
+      "actor": "coord-1",
+      "query": "phien_ban:v1,3",
+      "expected_ids": [
+        2,
+        3,
+        5,
+        7,
+        8,
+        9,
+        11,
+        12,
+        13,
+        15
+      ]
+    },
+    {
+      "id": "me-manager",
+      "view": "orders",
+      "actor": "mgr-1",
+      "query": "phu_trach:@me",
+      "expected_ids": [
+        2,
+        4,
+        6,
+        8,
+        10,
+        12,
+        14
+      ]
+    },
+    {
+      "id": "me-quoted-is-text",
+      "view": "orders",
+      "actor": "coord-1",
+      "query": "phu_trach:\"@me\"",
+      "expected_ids": []
+    },
+    {
+      "id": "and-implicit",
+      "view": "orders",
+      "actor": "coord-1",
+      "query": "taimes canvas",
+      "expected_ids": [
+        8
+      ]
+    },
+    {
+      "id": "and-explicit",
+      "view": "orders",
+      "actor": "coord-1",
+      "query": "taimes AND canvas",
+      "expected_ids": [
+        8
+      ]
+    },
+    {
+      "id": "or-lowercase",
+      "view": "orders",
+      "actor": "coord-1",
+      "query": "fahasa or canvas",
+      "expected_ids": [
+        8,
+        13,
+        16
+      ]
+    },
+    {
+      "id": "paren-quoted-is-text",
+      "view": "orders",
+      "actor": "coord-1",
+      "query": "ghi_chu:\"(abc)\"",
+      "expected_ids": []
+    },
+    {
+      "id": "err-paren-before-field",
+      "view": "orders",
+      "actor": "coord-1",
+      "query": "(trang_thai:draft)",
+      "expected_error": "bad_operator",
+      "offset": 0
+    },
+    {
+      "id": "err-paren-group",
+      "view": "orders",
+      "actor": "coord-1",
+      "query": "trang_thai:draft (may_in:uv OR may_in:taimes)",
+      "expected_error": "bad_operator",
+      "offset": 17
+    },
+    {
+      "id": "err-paren-in-value",
+      "view": "orders",
+      "actor": "coord-1",
+      "query": "ghi_chu:a(b)",
+      "expected_error": "bad_operator",
+      "offset": 9
+    },
+    {
+      "id": "err-paren-negated",
+      "view": "orders",
+      "actor": "coord-1",
+      "query": "-(fahasa)",
+      "expected_error": "bad_operator",
+      "offset": 1
+    },
+    {
+      "id": "err-first-error-wins",
+      "view": "orders",
+      "actor": "coord-1",
+      "query": "fahasa AND OR customer:x",
+      "expected_error": "bad_operator",
+      "offset": 11
+    },
+    {
+      "id": "err-range-reversed-date",
+      "view": "orders",
+      "actor": "coord-1",
+      "query": "ngay_nhan:2026-12-15..2026-12-13",
+      "expected_error": "invalid_range",
+      "offset": 10
+    },
+    {
+      "id": "err-area-too-many-decimals",
+      "view": "orders",
+      "actor": "coord-1",
+      "query": "dien_tich:1.1234567",
+      "expected_error": "invalid_number",
+      "offset": 10
+    },
+    {
+      "id": "err-qty-decimal",
+      "view": "orders",
+      "actor": "coord-1",
+      "query": "so_luong:1.5",
+      "expected_error": "invalid_number",
+      "offset": 9
+    },
+    {
+      "id": "err-version-text",
+      "view": "orders",
+      "actor": "coord-1",
+      "query": "phien_ban:abc",
+      "expected_error": "invalid_value",
+      "offset": 10
+    },
+    {
+      "id": "err-week-with-operator",
+      "view": "orders",
+      "actor": "coord-1",
+      "query": "ngay_nhan:>@week",
+      "expected_error": "invalid_date",
+      "offset": 11
+    },
+    {
+      "id": "err-operator-without-value",
+      "view": "orders",
+      "actor": "coord-1",
+      "query": "dien_tich:>",
+      "expected_error": "missing_value",
+      "offset": 11
+    },
+    {
+      "id": "err-trailing-comma",
+      "view": "orders",
+      "actor": "coord-1",
+      "query": "trang_thai:draft,",
+      "expected_error": "missing_value",
+      "offset": 17
+    },
+    {
+      "id": "archive-a-duplicate-101",
+      "view": "archive",
+      "archive_id": "arc-a",
+      "actor": "coord-1",
+      "query": "khach_hang:\"Gói A\"",
+      "expected_ids": [
+        101
+      ],
+      "expected_detail": {
+        "customer_name": "Khách Gói A",
+        "event_reasons": [
+          "from A"
+        ]
+      }
+    },
+    {
+      "id": "archive-b-duplicate-101",
+      "view": "archive",
+      "archive_id": "arc-b",
+      "actor": "coord-1",
+      "query": "ma_lenh:PW-101",
+      "expected_ids": [
+        101
+      ],
+      "expected_detail": {
+        "customer_name": "Khách Gói B",
+        "event_reasons": [
+          "from B"
+        ]
+      }
+    },
+    {
+      "id": "archive-b-does-not-see-a",
+      "view": "archive",
+      "archive_id": "arc-b",
+      "actor": "coord-1",
+      "query": "khach_hang:\"Gói A\" OR ma_lenh:PW-102",
+      "expected_ids": []
     }
   ]
 }

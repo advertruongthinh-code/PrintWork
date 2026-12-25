@@ -5,6 +5,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { checkSource } from './webui-compat-rules.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const STAGE_ORDER = ['0', '1', '2', '3a', '3b'];
@@ -37,39 +38,6 @@ const REQUIRED_BY_STAGE = {
   ],
   '3b': [],
 };
-
-const JS_FORBIDDEN = [
-  { re: /\bObject\.groupBy\s*\(/, reason: 'Object.groupBy is unavailable in Chrome 109' },
-  { re: /\bMap\.groupBy\s*\(/, reason: 'Map.groupBy is unavailable in Chrome 109' },
-  { re: /\bPromise\.withResolvers\s*\(/, reason: 'Promise.withResolvers is unavailable in Chrome 109' },
-  { re: /\.(?:toSorted|toReversed|toSpliced|findLast|findLastIndex)\s*\(/, reason: 'ES2023 Array method is unavailable in Chrome 109' },
-  { re: /\.(?:union|intersection|difference|symmetricDifference)\s*\(/, reason: 'ES2025 Set method is unavailable in Chrome 109' },
-  { re: /\bnew\s+RegExp\s*\([^)]*,\s*['"][^'"]*v[^'"]*['"]\s*\)/, reason: 'RegExp /v flag is unavailable in Chrome 109' },
-  { re: /\.innerHTML\s*(?:\+?=)/, reason: 'dynamic innerHTML assignment is forbidden (use textContent/DOM APIs)' },
-  { re: /\[\s*['"]innerHTML['"]\s*\]\s*(?:\+?=)/, reason: 'bracket innerHTML assignment is forbidden (use textContent/DOM APIs)' },
-  { re: /\.outerHTML\s*(?:\+?=)/, reason: 'dynamic outerHTML assignment is forbidden' },
-  { re: /\.insertAdjacentHTML\s*\(/, reason: 'insertAdjacentHTML is forbidden' },
-  { re: /\bdocument\.write(?:ln)?\s*\(/, reason: 'document.write is forbidden' },
-  { re: /\beval\s*\(/, reason: 'eval is forbidden under CSP' },
-  { re: /\bnew\s+Function\s*\(/, reason: 'Function constructor is forbidden under CSP' },
-];
-
-const CSS_FORBIDDEN = [
-  { re: /:has\s*\(/, reason: 'CSS :has() requires Chrome 105+ with incomplete support; avoid in Chrome 109 WebUI' },
-  { re: /\b\d+(?:\.\d+)?[dls]v[hw]\b/, reason: 'dvh/svh/lvh viewport units are unavailable or unstable in Chrome 109' },
-  { re: /^\s*&(?:\s|\.|#|:|\[)/m, reason: 'native CSS nesting is unavailable in Chrome 109' },
-  { re: /\bcolor-mix\s*\(/i, reason: 'color-mix() is unavailable in Chrome 109' },
-  { re: /\boklch\s*\(/i, reason: 'oklch() is unavailable in Chrome 109' },
-  { re: /\b(?:rgb|hsl|hwb|lab|lch|oklab|oklch)\(\s*from\s+/i, reason: 'CSS relative color syntax is unavailable in Chrome 109' },
-  { re: /@scope\b/i, reason: '@scope is unavailable in Chrome 109' },
-  { re: /\bscrollbar-gutter\s*:\s*stable\b/i, reason: 'scrollbar-gutter: stable has layout regressions on older Chromium' },
-];
-
-const HTML_FORBIDDEN = [
-  { re: /<script(?![^>]*\s+src\s*=)[^>]*>/i, reason: 'inline <script> is forbidden under CSP' },
-  { re: /(?<![-\w])on[a-z]+\s*=/i, reason: 'inline event handler attribute is forbidden under CSP' },
-  { re: /javascript\s*:/i, reason: 'javascript: URL is forbidden under CSP' },
-];
 
 function parseArgs(argv) {
   let root = path.resolve(__dirname, '../..');
@@ -187,14 +155,8 @@ function main() {
     if (!['.js', '.mjs', '.css', '.html'].includes(ext)) continue;
     scanned++;
     const rel = path.relative(root, full).replace(/\\/g, '/');
-    const text = fs.readFileSync(full, 'utf8');
-
-    const rules = ext === '.css' ? CSS_FORBIDDEN : (ext === '.html' ? HTML_FORBIDDEN : JS_FORBIDDEN);
-    for (const rule of rules) {
-      if (rule.re.test(text)) {
-        errors.push(rel + ': ' + rule.reason);
-      }
-    }
+    const { code: text, reasons } = checkSource(ext, fs.readFileSync(full, 'utf8'));
+    errors.push(...reasons.map((reason) => rel + ': ' + reason));
 
     if (ext === '.js' || ext === '.mjs') {
       const tRe = /\bt\(\s*['"]([^'"]+)['"]/g;
