@@ -81,7 +81,7 @@ Thợ không còn phụ trách lệnh, hoặc lệnh đã xóa, nhận `null` �
 
 `POST /api/orders/{id}/seen` giữ nguyên hợp đồng HTTP cho máy trạm cũ và ghi luôn mốc xem của máy đang gọi, kể cả khi lệnh đã có dấu xem từ máy khác. Lần đầu lệnh được xem thì phát sự kiện như trước; các lần chỉ ghi thêm mốc của máy thì chỉ báo Văn phòng.
 
-**Giới hạn đã chấp nhận.** Yêu cầu này chỉ mang phiên bản tệp, không mang đợt giao. Nếu máy trạm cũ gửi `seen` ngay trước khi có đợt mới cùng phiên bản tệp (đổi máy in, mở lại, sửa thông số) và yêu cầu tới sau, đợt mới có thể bị ghi là đã xem. Máy trạm mới dùng `POST /api/deliveries/ack` nên không gặp trường hợp này.
+**Giới hạn đã chấp nhận.** Yêu cầu này chỉ mang phiên bản tệp, không mang đợt giao. Nếu máy trạm cũ gửi `seen` ngay trước khi có đợt mới cùng phiên bản tệp (đổi máy in, mở lại, sửa thông số) và yêu cầu tới sau, đợt mới có thể bị ghi là đã xem. Máy trạm mới có `my_delivery` dùng `POST /api/deliveries/ack` nên không gặp; máy không có `my_delivery` (ngoài giới hạn `8` máy hoặc tên máy không hợp lệ) vẫn có thể gặp.
 
 ## 4. Dữ liệu trên các tuyến đọc lệnh
 
