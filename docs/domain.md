@@ -137,7 +137,7 @@ Khi triển khai #43, mỗi lần thật sự chuyển sang Hoàn thành, server
 ## Giao lệnh tới máy xưởng
 
 - Mỗi máy client tự gửi định danh máy (`X-PrintWork-Device-Id`, lấy mặc định từ tên máy Windows) khi đăng nhập và đồng bộ; không yêu cầu nhân viên nhập khóa thiết bị hay mã thiết bị thủ công. Server bảo vệ tài khoản AD bằng giới hạn tần suất hai tầng trên RAM (`5` lần sai/tài khoản trong `15` phút và `20` lần sai/IP trong `15` phút).
-- Bản giao đi tới mọi máy đang hoạt động của nhân viên phụ trách. Máy đang hoạt động là máy còn phiên đăng nhập của người đó (phiên 12 giờ, gồm cả máy đã tắt trong ca). Máy đăng nhập sau tự nhận các lệnh đang chờ in. Chưa có máy nào đăng nhập thì Văn phòng thấy `Chờ máy xưởng` (`waiting_device`).
+- Bản giao đi tới mọi máy đang hoạt động của nhân viên phụ trách. Máy đang hoạt động là máy còn phiên đăng nhập của người đó (phiên 12 giờ, gồm cả máy đã tắt trong ca). Máy đăng nhập sau tự nhận các lệnh đang chờ in. Mỗi đợt giao ghi mốc cho tối đa 8 máy. Chưa có máy nào đăng nhập thì Văn phòng thấy `Chờ máy xưởng` (`waiting_device`).
 - Ba mốc, ghi riêng cho từng máy: đã gửi, đã nhận, đã xem. Đã nhận là client xác nhận tự động; đã xem là khi nhân viên mở chi tiết. Hai máy mà mới một máy nhận thì hiện `Đã nhận (máy) 1/2`; `Đã xem` chỉ cần một máy mở chi tiết.
 - Trên lệnh đã phát hành, thay tệp, đổi máy in, mở lại, đổi thợ hoặc sửa thông số in mở một **đợt giao** mới; dấu của đợt trước không còn tính. Sửa khách hàng, ngày nhận, ngày giao dự kiến hoặc ghi chú giữ nguyên đợt giao và dấu xem. Hoàn thành không đóng đợt hiện hành.
 - Đã nhận không phải bằng chứng người đã thấy; giao diện phải ghi rõ đây là trạng thái máy.

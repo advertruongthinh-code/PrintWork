@@ -26,6 +26,7 @@ Phương án đã loại: long-poll giữ kết nối, vì xưởng chỉ có v�
 
 * `orders` thêm `delivery_seq` (số đợt giao, `0` khi là Nháp), `last_dispatched_at` và `last_dispatch_reason`.
 * `order_deliveries` giữ một dòng cho mỗi `(order_id, delivery_seq, device_id)`: `delivery_id` (UUID duy nhất), `file_version`, `performer_username`, `sent_at`, `received_at`, `seen_at`, `seen_queued_offline`, `superseded_at`, `superseded_reason`, `last_network_zone`. Cơ sở dữ liệu từ chối `device_id` là `unknown` hoặc `PC-UNKNOWN`, không phân biệt hoa thường.
+* Bảng chỉ có hai chỉ mục sinh từ ràng buộc `UNIQUE` (`delivery_id` và bộ ba trên). Hai chỉ mục riêng trong bản ADR đã duyệt (`idx_order_deliveries_order_wave`, `idx_order_deliveries_device_active`) đã bỏ khi rà soát ngày 2026-12-25: cái đầu trùng phần đầu của ràng buộc `UNIQUE`, cái sau không truy vấn nào dùng (kiểm bằng `EXPLAIN QUERY PLAN`).
 * Trạng thái một máy suy từ mốc giờ, không lưu riêng: `superseded`, rồi `seen`, `received`, `sent`.
 * Khi nâng cấp, mọi lệnh đã phát hành nhận `delivery_seq = 1`, `last_dispatched_at` lấy `file_published_at`, thiếu thì lấy `published_at`. Dấu `seen_at` cũ giữ nguyên, không gán cho máy nào.
 
@@ -43,6 +44,7 @@ Phương án đã loại: long-poll giữ kết nối, vì xưởng chỉ có v�
 | Đổi thợ in (đơn lẻ, hàng loạt) | `reassigned` |
 
 * Mỗi đợt mới đóng các dòng đợt cũ (`superseded_at`, `superseded_reason`) và tạo dòng cho mọi máy đang hoạt động của thợ, trong cùng giao dịch với thao tác và sau khi kiểm phiên.
+* **Mỗi đợt có tối đa `8` máy** (`MAX_WAVE_DEVICES`), vì tên máy là nhãn tự khai và một tài khoản có thể khai tên tùy ý. Lúc giao, Server lấy `8` máy có phiên đăng nhập mới nhất. Đợt đã đủ `8` máy thì không tạo bù thêm. Máy ngoài giới hạn vẫn đọc và làm lệnh bình thường, nhận `my_delivery = null` và ghi dấu xem qua `POST /api/orders/{id}/seen`.
 * Hủy lệnh đóng dòng với lý do `cancelled`. Xóa mềm luôn đi sau hủy nên đổi lý do của các dòng đó thành `soft_deleted`, giữ nguyên `superseded_at`.
 * Sửa khách hàng, ngày nhận, ngày giao dự kiến hoặc ghi chú giữ nguyên đợt giao và dấu xem. Hoàn thành không đóng đợt hiện hành.
 * **Tạo bù:** khi máy xưởng gọi `GET /api/orders` hoặc `GET /api/orders/{id}`, Server tạo dòng còn thiếu cho máy đó trên các lệnh đang chờ in của thợ. Lỗi cơ sở dữ liệu lúc tạo bù chỉ ghi log và vẫn trả danh sách. Phiên bị thu hồi hoặc hết hạn vẫn trả `401`.
@@ -79,6 +81,8 @@ Thợ không còn phụ trách lệnh, hoặc lệnh đã xóa, nhận `null` �
 
 `POST /api/orders/{id}/seen` giữ nguyên hợp đồng HTTP cho máy trạm cũ và ghi luôn mốc xem của máy đang gọi, kể cả khi lệnh đã có dấu xem từ máy khác. Lần đầu lệnh được xem thì phát sự kiện như trước; các lần chỉ ghi thêm mốc của máy thì chỉ báo Văn phòng.
 
+**Giới hạn đã chấp nhận.** Yêu cầu này chỉ mang phiên bản tệp, không mang đợt giao. Nếu máy trạm cũ gửi `seen` ngay trước khi có đợt mới cùng phiên bản tệp (đổi máy in, mở lại, sửa thông số) và yêu cầu tới sau, đợt mới có thể bị ghi là đã xem. Máy trạm mới dùng `POST /api/deliveries/ack` nên không gặp trường hợp này.
+
 ## 4. Dữ liệu trên các tuyến đọc lệnh
 
 `GET /api/orders`, `GET /api/order-statistics` và `GET /api/orders/{id}` có thêm `delivery_seq`, `last_dispatched_at`, `delivery_summary`, `my_delivery`; riêng chi tiết có thêm `deliveries[]`. Ở chi tiết, `delivery_seq` và `last_dispatched_at` nằm trong `order`, ba trường còn lại nằm ở gốc. Các thao tác trả chi tiết lệnh dùng cùng cấu trúc.
@@ -105,14 +109,14 @@ Thợ không còn phụ trách lệnh, hoặc lệnh đã xóa, nhận `null` �
   "sent_at": 1798190000000, "received_at": null, "seen_at": null, "seen_queued_offline": false }
 ```
 
-`my_delivery = null` khi máy không có mã hợp lệ, hoặc khi máy đăng nhập sau lúc lệnh đã Hoàn thành hay đã hủy.
+`my_delivery = null` khi máy không có mã hợp lệ, khi đợt giao đã đủ `8` máy khác, hoặc khi máy đăng nhập sau lúc lệnh đã Hoàn thành hay đã hủy.
 
 ## 5. Quy tắc cho máy xưởng (Client v2)
 
 * **`received` không lưu đĩa.** Lệnh có `my_delivery.state == "sent"` thì `WorkshopDeliveryService` gửi ack `received`. Nối lại thì Server trả lại `sent` nếu chưa ghi nhận.
 * **`seen` lưu bền** trong `SeenAckOutboxService` (tệp tách theo người, máy và cụm). Ghi mục trước khi gửi. Chỉ lần gửi ngay đầu tiên khi đang trực tuyến mang `queued_offline = false`; mọi lần gửi lại mang `true`. Xét `my_delivery.seen_at`, không xét `orders.seen_at`, để máy thứ hai vẫn gửi dấu riêng.
 * **Xóa mục** chỉ theo `results[]` (`applied`, `already_applied`, `ignored_stale`, hoặc `rejected` kèm ghi log). Cả yêu cầu nhận `404`, `5xx` hoặc hết giờ thì giữ mục. Gặp `401`, `403 network_zone_forbidden`, `409 deployment_mismatch`, `426` thì tạm dừng hàng đợi, giữ nguyên tệp.
-* **Phản hồi không có `my_delivery`** (Server cũ hoặc máy không có mã): dùng `ApiClient.MarkSeenAsync` cho lệnh đó, không giữ cờ theo phiên.
+* **Phản hồi không có `my_delivery`** (Server cũ, máy không có mã hoặc máy ngoài giới hạn `8` máy): dùng `ApiClient.MarkSeenAsync` cho lệnh đó, không giữ cờ theo phiên.
 * **Thứ tự khi nối lại:** kiểm phiên và vùng mạng; xả `seen`; đọc danh sách chờ in rồi ack `received`; xả hàng đợi Hoàn thành; nạp bù cảnh báo. Lỗi ack không chặn Hoàn thành.
 
 ## 6. Giao diện và chuỗi
