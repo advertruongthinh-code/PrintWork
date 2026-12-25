@@ -18,9 +18,9 @@ const EP = {
 
 // 20-column schema matching Orders, with seenAt hidden by default (spec section 7) and zone manager-only.
 const ARCH_ORDER_COLS = [
-  ["code", "Col_Code", 122, true, true], ["version", "Col_FileVersion", 84, true], ["customer", "Col_Customer", 164, true],
+  ["code", "Col_Code", 146, true, true], ["version", "Col_FileVersion", 108, true], ["customer", "Col_Customer", 164, true],
   ["status", "Col_Status", 122, true], ["printer", "Col_Printer", 128, true], ["material", "Col_Material", 154, true],
-  ["performer", "Col_Performer", 118, true], ["area", "Kpi_TotalAreaShort", 120, true, false, true], ["due", "Office_Col_Due", 128, true],
+  ["performer", "Col_Performer", 118, true], ["area", "Kpi_TotalAreaShort", 140, true, false, true], ["due", "Office_Col_Due", 128, true],
   ["seenAt", "Office_Col_SeenAt", 144, false], ["zone", "Col_LastNetworkZone", 148, true], ["received", "Col_ReceivedDate", 102, false],
   ["doneAt", "Col_DoneAt", 152, false], ["dims", "Col_Dimensions", 128, false], ["qty", "Detail_Quantity", 86, false, false, true],
   ["finishes", "Col_PostProcesses", 156, false], ["assignee", "Kanban_Assignee", 118, false], ["ds923", "Office_Col_Ds923", 118, false],

@@ -813,7 +813,7 @@ export function initCatalogAdmin(app) {
       { key: "p_name", label: t("Admin_PrinterName"), width: 200 },
       { key: "p_width", label: t("Admin_PrinterMaxWidth"), width: 132, right: true },
       { key: "p_status", label: t("Admin_StatusCol"), width: 118 },
-      { key: "p_mats", label: t("Admin_CompatibleMaterials"), width: 290 }
+      { key: "p_mats", label: t("Admin_CompatibleMaterials"), width: 420 }
     ];
     const all = printers();
     const getVal = (p, k) => {
@@ -1104,12 +1104,12 @@ export function initCatalogAdmin(app) {
     zb.appendChild(revAll);
 
     const cols = [
-      { key: "s0", label: t("Admin_SessionAccount"), width: 200 },
+      { key: "s0", label: t("Admin_SessionAccount"), width: 260 },
       { key: "s1", label: t("Admin_SessionRole"), width: 145 },
       { key: "s2", label: t("Admin_SessionDevice"), width: 145 },
-      { key: "s3", label: t("Col_CreatedNetworkZone"), width: 132 },
-      { key: "s4", label: t("Col_LastActivityNetworkZone"), width: 132 },
-      { key: "s5", label: t("Admin_SessionExpiresAt"), width: 150 }
+      { key: "s3", label: t("Col_CreatedNetworkZone"), width: 148 },
+      { key: "s4", label: t("Col_LastActivityNetworkZone"), width: 168 },
+      { key: "s5", label: t("Admin_SessionExpiresAt"), width: 160 }
     ];
     const getVal = (s, k) => {
       if (k === "s0") return (s.display_name || "") + " (" + (s.username || "") + ")";

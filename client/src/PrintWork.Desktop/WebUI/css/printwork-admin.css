@@ -667,3 +667,26 @@ html[data-theme="dark"] .rep-chart-fill.is-printer { background: var(--st-ready-
 
 #repItemsTableWrap,
 #archTableWrap { contain: layout paint; }
+
+/* Stretch admin & summary tables to full viewport width via the trailing fill spacer without squeezing fixed columns */
+#prTable,
+#ppTable,
+#catTable,
+#repSnapTable,
+#archListTable {
+  width: max-content;
+  min-width: 100%;
+}
+#prTable th.gh-fill-spacer,
+#prTable td.gh-fill-spacer,
+#ppTable th.gh-fill-spacer,
+#ppTable td.gh-fill-spacer,
+#catTable th.gh-fill-spacer,
+#catTable td.gh-fill-spacer,
+#repSnapTable th.gh-fill-spacer,
+#repSnapTable td.gh-fill-spacer,
+#archListTable th.gh-fill-spacer,
+#archListTable td.gh-fill-spacer {
+  width: 100%;
+  min-width: 16px;
+}

@@ -20,12 +20,12 @@ const EP = {
 
 // Columns available on ReportSnapshotItem (spec section 7 & 15; seenAt hidden/absent, zone manager-only).
 const REPORT_COLS = [
-  ["code", "Col_Code", 122, true, true],
+  ["code", "Col_Code", 146, true, true],
   ["customer", "Col_Customer", 168, true],
   ["printer", "Col_Printer", 132, true],
   ["material", "Col_Material", 154, true],
   ["performer", "Col_Performer", 128, true],
-  ["area", "Kpi_TotalAreaShort", 120, true, false, true],
+  ["area", "Kpi_TotalAreaShort", 140, true, false, true],
   ["dims", "Col_Dimensions", 128, true],
   ["qty", "Detail_Quantity", 84, true, false, true],
   ["finishes", "Col_PostProcesses", 150, false],
@@ -39,7 +39,7 @@ const colLabel = (key) => t(LABEL_KEY[key] || key);
 const headLabel = (c) => (c.key === "area" ? t("Office_AreaColUnit", colLabel("area"), areaUnitText()) : colLabel(c.key));
 const ZONE_KEYS = { office_lan: "Zone_office_lan", workshop_lan: "Zone_workshop_lan", external_internet: "Zone_external_internet" };
 const ERR_KEYS = ["bad_escape", "bad_operator", "invalid_date", "invalid_number", "invalid_range", "invalid_value", "missing_value", "unclosed_quote", "unknown_field", "unquoted_paren"];
-const SPLIT_DIRS = ["top", "right", "bottom", "left"];
+const SPLIT_DIRS = ["bottom", "right", "top", "left"];
 
 // Pure chart grouping matching LiveReportExportService.BuildOperatorAreaStats / BuildPrinterAreaStats:
 // trim ends, blank -> "-", group OrdinalIgnoreCase, sum integer mm2 before unit conversion, sort descending.
@@ -368,7 +368,7 @@ export function initReports(app) {
   let acIdx = -1;
   let snapSort = null;
   let snapFilters = {};
-  const layoutState = { snapOpen: true, splitDir: "top", snapSize: 184 };
+  const layoutState = { snapOpen: true, splitDir: "bottom", snapSize: 184 };
 
   const input = $("repItemsSearch");
   const box = $("repItemsFilterBox");
