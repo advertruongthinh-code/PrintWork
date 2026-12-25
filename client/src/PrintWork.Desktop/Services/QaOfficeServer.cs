@@ -23,7 +23,7 @@ namespace PrintWork.Desktop.Services
     /// orders (2,000 of OfficeQaDataset by default) travel the real paging path. Nothing leaves the process; timestamps come from the dataset anchor day.
     /// Rules are only as strict as QA of the page needs: revision, status and a reason on published orders.
     /// </summary>
-    internal sealed class QaOfficeServer : HttpMessageHandler
+    internal sealed partial class QaOfficeServer : HttpMessageHandler
     {
         private static readonly string[] ReasonActions = { "patch", "change-printer", "replace-file", "complete", "reopen", "cancel", "soft-delete" };
         private readonly Func<OfficeQaDatasetResult> _createData;
@@ -34,7 +34,29 @@ namespace PrintWork.Desktop.Services
         private long _nowMs;
         private long _nextId;
 
-        public QaOfficeServer(Func<OfficeQaDatasetResult>? createData = null) => _createData = createData ?? (() => OfficeQaDataset.Generate());
+        public QaOfficeServer(Func<OfficeQaDatasetResult>? createData = null, QaOrdersFixture? fixture = null)
+        {
+            _createData = createData ?? (() => OfficeQaDataset.Generate());
+            _fixture = fixture;
+        }
+
+        /// <summary>The workshop NAS of the mock: it holds the files the dataset calls ready on DS918+.</summary>
+        public bool HasWorkshopFile(string? relPath)
+        {
+            lock (_lock)
+            {
+                return _data.Orders.Any(o => o.FileRelPath == relPath && o.NasStatus.Ds918 == "ready");
+            }
+        }
+
+        /// <summary>IDs of the signed-in operator's pending orders, smallest first.</summary>
+        public List<OrderListItemResponse> PendingOfUser()
+        {
+            lock (_lock)
+            {
+                return Visible().Where(o => o.Status == "pending").OrderBy(o => o.Id).ToList();
+            }
+        }
 
         public void SignIn(string username, string displayName, string role, long sessionId)
         {
@@ -44,8 +66,23 @@ namespace PrintWork.Desktop.Services
                 _me = new MeResponse { SessionId = sessionId, Username = username, DisplayName = displayName, RoleCode = role };
                 _nowMs = new DateTimeOffset(OfficeQaDataset.DefaultAnchorDay, TimeSpan.FromHours(7)).AddDays(1).ToUnixTimeMilliseconds();
                 _nextId = _data.Orders.Max(o => o.Id) + 1;
+                if (role == "operator" && _data.Orders.All(o => o.PerformerUsername != username) &&
+                    _data.Orders.Find(o => o.PublishedAt is not null && o.PerformerUsername is not null)?.PerformerUsername is string other)
+                {
+                    // The mock login accounts own no orders of the dataset: they take over the first performer's.
+                    foreach (OrderListItemResponse o in _data.Orders.Where(o => o.PerformerUsername == other))
+                    {
+                        o.PerformerUsername = username;
+                        o.PerformerDisplayName = displayName;
+                    }
+                }
                 foreach (OrderListItemResponse o in _data.Orders)
                 {
+                    if (o.PublishedAt is not null && o.PathSourceType == "dropzone")
+                    {
+                        // The path shape the server builds; anything else is refused before Explorer.
+                        o.FileRelPath = $"{OfficeQaDataset.DefaultAnchorDay:yyyy-MM-dd}/{o.Code}_v{o.FileVersion}_qa.tif";
+                    }
                     if (o.PublishedAt is null)
                     {
                         o.PathSourceType = "dropzone";
@@ -54,6 +91,7 @@ namespace PrintWork.Desktop.Services
                     o.ThumbKey = ThumbKey(o);
                 }
                 _data.Printers.ForEach(p => p.Active = true);
+                ResetManagement();
                 _dropzone = _data.Orders.Where(o => o.PublishedAt is null && o.DropzoneRelPath is not null).Take(4)
                     .Select(o => DropzoneItem(o.DropzoneRelPath!, "attached", o.Code))
                     .Concat(Enumerable.Range(1, 8).Select(i => DropzoneItem($"QA/poster-{i:00}.tif", i == 8 ? "writing" : "ready", null))).ToList();
@@ -79,14 +117,23 @@ namespace PrintWork.Desktop.Services
             }
         }
 
+        /// <summary>Like the server: an operator sees only published orders of their own.</summary>
+        private IEnumerable<OrderListItemResponse> Visible() => _me.RoleCode == "operator"
+            ? _data.Orders.Where(o => o.PublishedAt is not null && o.PerformerUsername == _me.Username)
+            : _data.Orders;
+
         private HttpResponseMessage Route(string method, string[] path, Dictionary<string, string> query, JsonObject body)
         {
+            if (Management(method, path, query, body) is HttpResponseMessage reply)
+            {
+                return reply;
+            }
             switch (method + " " + string.Join("/", path))
             {
                 case "GET auth/me":
                     return Json(200, _me);
                 case "GET orders":
-                    return Page(_data.Orders.Where(o => !query.TryGetValue("status", out string? s) || o.Status == s), query);
+                    return Page(Visible().Where(o => !query.TryGetValue("status", out string? s) || o.Status == s), query);
                 case "GET order-statistics":
                     OrderSnapshotScope period = OrderSnapshotScope.Period(Day(query["from"]), Day(query["through"]));
                     return Page(_data.Orders.Where(period.Contains), query);
@@ -112,10 +159,6 @@ namespace PrintWork.Desktop.Services
                     {
                         Items = Strings(body, "dropzone_rel_paths").Select(rel => DetailOf(Create(common, "dropzone", rel))).ToList(),
                     });
-            }
-            if (path.Length == 4 && path[0] == "catalogs" && path[3] == "materials")
-            {
-                return Json(200, new PrinterMaterialsPayload { ReadToken = "qa-pm" + path[2], MaterialIds = _data.Materials.Select(m => m.Id).ToList() });
             }
             if (path.Length == 3 && path[0] == "orders" && path[1] == "batch")
             {
@@ -162,6 +205,11 @@ namespace PrintWork.Desktop.Services
                 {
                     OrderListItemResponse order = Find(id);
                     long revision = (long)item["expected_revision"]!;
+                    if (action == "complete" && (((int?)item["expected_file_version"] is int version && version != order.FileVersion) ||
+                        (order.PathSourceType == "manual" && (string?)item["expected_file_generation"] != order.FileGeneration)))
+                    {
+                        throw new BridgeException(409, "file_version_conflict");
+                    }
                     if (action == "duplicate")
                     {
                         RequireRevision(order, revision);
@@ -194,7 +242,8 @@ namespace PrintWork.Desktop.Services
         {
             RequireRevision(order, revision);
             bool published = order.PublishedAt is not null;
-            if (published && ReasonActions.Contains(action) && string.IsNullOrEmpty((string?)body["reason_code"]))
+            // An operator completes their own order without a reason.
+            if (published && ReasonActions.Contains(action) && !(action == "complete" && _me.RoleCode == "operator") && string.IsNullOrEmpty((string?)body["reason_code"]))
             {
                 throw new BridgeException(400, "validation_failed");
             }
@@ -213,6 +262,7 @@ namespace PrintWork.Desktop.Services
             {
                 throw new BridgeException(409, "order_immutable_in_status");
             }
+            long? doneBefore = order.DoneAt;
             switch (action)
             {
                 case "patch":
@@ -250,6 +300,8 @@ namespace PrintWork.Desktop.Services
             }
             order.Revision++;
             order.UpdatedAt = Tick();
+            MarkReports(doneBefore);
+            MarkReports(order.DoneAt);
         }
 
         private OrderListItemResponse Create(JsonObject fields, string source, string? relPath)
@@ -400,7 +452,7 @@ namespace PrintWork.Desktop.Services
             });
         }
 
-        private OrderListItemResponse Find(long id) => _data.Orders.Find(o => o.Id == id) ?? throw new BridgeException(404, "order_not_found");
+        private OrderListItemResponse Find(long id) => Visible().FirstOrDefault(o => o.Id == id) ?? throw new BridgeException(404, "order_not_found");
 
         private static void RequireRevision(OrderRecord order, long revision)
         {
