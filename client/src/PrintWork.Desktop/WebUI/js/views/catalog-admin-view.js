@@ -50,7 +50,8 @@ export function permissionsChanged(saved, draft) {
 
 const roleText = (r) => t(ROLE_KEYS[r] || r);
 const kindText = (k) => t(k === "group" ? "Admin_AdKindGroup" : "Admin_AdKindUser");
-const delActionText = (a) => t(a === "hard_delete" || a === "delete" ? "Admin_DeleteActionHard" : "Admin_DeleteActionArchive");
+const isHardDelete = (a) => a === "hard_deleted" || a === "hard_delete" || a === "delete";
+const delActionText = (a) => t(isHardDelete(a) ? "Admin_DeleteActionHard" : "Admin_DeleteActionArchive");
 
 function ensureDom() {
   const view = $("view-catalog");
@@ -497,7 +498,7 @@ export function initCatalogAdmin(app) {
 
     async function toggleMaterialActive(mat) {
       if (mat.active) {
-        const res = await call("DELETE", EP.catalogDelete("materials", mat.id, mat.read_token, mat.delete_action || "archive"));
+        const res = await call("DELETE", EP.catalogDelete("materials", mat.id, mat.read_token, mat.delete_action || "archived"));
         if (handlePermError(res)) return;
         if (res.status === 409) {
           await loadCatalogs();
@@ -744,7 +745,7 @@ export function initCatalogAdmin(app) {
 
   async function deleteCatalogItems(kind, items, selSet, redraw) {
     if (!items.length) return;
-    const anyHard = items.some((x) => x.delete_action === "hard_delete" || x.delete_action === "delete");
+    const anyHard = items.some((x) => isHardDelete(x.delete_action));
     const msg = items.length === 1
       ? t(anyHard ? "Admin_DeleteHardConfirm" : "Admin_DeleteArchiveConfirm")
       : t("Office_BatchConfirm", t("Admin_DeleteOrArchive"), items.length);
@@ -752,7 +753,7 @@ export function initCatalogAdmin(app) {
     if (!ok) return;
     let done = 0;
     for (const item of items) {
-      const act = item.delete_action || "archive";
+      const act = item.delete_action || "archived";
       const res = await call("DELETE", EP.catalogDelete(kind, item.id, item.read_token, act));
       if (handlePermError(res)) return;
       if (res.status === 409) {
@@ -1185,7 +1186,7 @@ export function initCatalogAdmin(app) {
   async function loadRoleMapping(preserveDraft) {
     if (!isManager()) return;
     const gen = ++adGen;
-    const res = await call("GET", EP.roleMapping);
+    const [res, sesRes] = await Promise.all([call("GET", EP.roleMapping), call("GET", EP.sessions)]);
     if (gen !== adGen) return;
     if (handlePermError(res)) return;
     if (!res.ok) { showToast(errorText(res)); return; }
@@ -1193,6 +1194,13 @@ export function initCatalogAdmin(app) {
     adDriftBlocked = false;
     setNotice("admin-zone", null);
     setNotice("admin-drift", null);
+    if (sesRes.ok && sesRes.data) {
+      activeByZone = sesRes.data.active_by_zone || activeByZone;
+      const curId = sesRes.data.current_session_id;
+      const cur = (sesRes.data.items || []).find((s) => s.id === curId);
+      const stale = Boolean(cur && cur.created_at && Date.now() - Number(cur.created_at) > 15 * 60 * 1000);
+      setNotice("admin-session-age", stale ? { tab: "catalog", text: t("Admin_AdSessionAgeWarn") } : null);
+    }
     adRevision = res.data.revision || "";
     adSaved = hydrateEntries(res.data.entries || []);
     if (!preserveDraft) {
@@ -1237,7 +1245,8 @@ export function initCatalogAdmin(app) {
     const payload = { schema_version: 1, expected_revision: adRevision, entries: stripKeys(adDraft) };
     const res = await call("PUT", EP.roleMapping, payload);
     if (handlePermError(res)) return;
-    if (res.status === 0) {
+    if (res.status === 401) return; // Host emits one session_revoked event (role_mapping_not_saved); do not double-toast.
+    if (res.status === 0 || res.status >= 500) {
       setNotice("admin-net", { tab: "catalog", danger: true, text: t("Admin_AdNetworkUnknown") });
       return;
     }
@@ -1276,10 +1285,8 @@ export function initCatalogAdmin(app) {
     adDirty = false;
     clearConflict();
     // When reauth_required is true, the host/SSE delivers a single session_revoked transition; do not toast or retry.
-    if (!res.data.reauth_required) {
-      showToast(t("Admin_AdSavedLabelOnly"));
-      renderAdMapping();
-    }
+    if (!res.data.reauth_required) showToast(t("Admin_AdSavedLabelOnly"));
+    renderAdMapping();
   }
 
   function openAdPick(anchor, options, current, onPick) {
@@ -1669,6 +1676,7 @@ export function initCatalogAdmin(app) {
     Object.keys(catFilters).forEach((k) => delete catFilters[k]);
     catSort = null;
     clearConflict();
+    if (subTab !== "ad_mapping") setNotice("admin-session-age", null);
     if (subTab === "catalogs") {
       if (!store.catalogs) loadCatalogs().then(render); else render();
     } else if (subTab === "sessions") {
@@ -1688,6 +1696,15 @@ export function initCatalogAdmin(app) {
     }
   }
 
+  store.on("catalog.updated", () => {
+    if (subTab === "catalogs") loadCatalogs().then(render);
+  });
+  store.on("layout", applyLayout);
+  store.on("reconnected", () => {
+    if (subTab === "catalogs") loadCatalogs().then(render);
+    else if (subTab === "sessions" && sessionsLoaded) loadSessions();
+    else if (subTab === "ad_mapping" && adLoaded) loadRoleMapping(adDirty);
+  });
   store.on("session-end", () => {
     sesGen++;
     adGen++;
@@ -1706,7 +1723,13 @@ export function initCatalogAdmin(app) {
   if (app && app.savedLayout) applyLayout(app.savedLayout);
 
   return {
-    render,
+    render: (sub) => {
+      if (sub) setSubTab(sub);
+      else if (!store.catalogs && subTab === "catalogs") loadCatalogs().then(render);
+      else if (subTab === "sessions" && !sessionsLoaded && isManager()) { render(); loadSessions(); }
+      else if (subTab === "ad_mapping" && !adLoaded && isManager()) { render(); loadRoleMapping(adDirty); }
+      else render();
+    },
     setSubTab,
     reload: async () => {
       if (subTab === "catalogs") { await loadCatalogs(); render(); }

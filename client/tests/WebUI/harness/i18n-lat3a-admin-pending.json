@@ -83,6 +83,7 @@
   "Admin_AdOfficeLanRequired": "Quản trị ánh xạ AD chỉ được phép qua mạng nội bộ Văn phòng (office_lan).",
   "Admin_AdConflictTitle": "Ánh xạ AD vừa thay đổi trên máy chủ. Hãy so sánh rồi xác nhận lại.",
   "Admin_AdNetworkUnknown": "Mất kết nối khi lưu ánh xạ AD. Không tự gửi lại — hãy đăng nhập lại và đọc lại bảng ánh xạ.",
+  "Admin_AdSessionAgeWarn": "Phiên đăng nhập hiện tại đã quá 15 phút; máy chủ có thể từ chối lưu ánh xạ và yêu cầu đăng nhập lại.",
   "Admin_AdRemovedRows": "Đã xóa {0} dòng ánh xạ (bấm Lưu ánh xạ AD để áp dụng).",
   "Admin_AdAddedRow": "Đã thêm ánh xạ {0} (bấm Lưu ánh xạ AD để áp dụng).",
   "Admin_AdEmpty": "Chưa có mục ánh xạ AD nào.",

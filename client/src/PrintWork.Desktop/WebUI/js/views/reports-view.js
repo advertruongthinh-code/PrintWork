@@ -198,6 +198,18 @@ function ensureDom() {
     bar.appendChild(grp);
     tb.insertBefore(bar, tb.firstChild);
   }
+  if (tb && !tb.querySelector("[data-inspector-toggle]")) {
+    const tail = el("div", "toolbar-group");
+    const tog = el("button", "btn-icon inspector-toggle-btn active");
+    tog.type = "button";
+    tog.dataset.inspectorToggle = "1";
+    tog.dataset.kbd = "Ctrl+.";
+    tog.dataset.tip = t("Office_UnpinInspector");
+    tog.setAttribute("aria-label", t("Office_UnpinInspector"));
+    tog.appendChild(ico("panel-right", 15));
+    tail.appendChild(tog);
+    tb.appendChild(tail);
+  }
 
   const view = $("view-reports");
   if (view && !$("repMonthlyView")) {
@@ -1372,12 +1384,23 @@ export function initReports(app) {
     syncActionButtons();
   }
 
+  const inspBtn = $("tb-reports") && $("tb-reports").querySelector("[data-inspector-toggle]");
+  if (inspBtn && app && app.layout && app.syncDocks) {
+    inspBtn.addEventListener("click", () => {
+      app.layout.inspectorDocked = !app.layout.inspectorDocked;
+      app.layout.inspectorFloatOpen = false;
+      app.syncDocks();
+    });
+  }
   store.on("units", () => {
     renderKpis();
     renderCharts();
     renderSnapshots();
     table.render();
   });
+  store.on("layout", applyLayout);
+  store.on("local.refresh", (d) => { if (d && d.scope === "reports" && wrap.dataset.loadedMonth) reload(); });
+  store.on("reconnected", () => { if (wrap.dataset.loadedMonth) reload(); });
   store.on("session-end", () => {
     loadGen++;
     loadId = null;

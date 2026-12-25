@@ -990,6 +990,7 @@ export function initArchives(app) {
   store.on("units", () => {
     if (supported === true) render();
   });
+  store.on("layout", applyLayout);
   store.on("session-end", () => {
     loadGen++;
     supported = null;
