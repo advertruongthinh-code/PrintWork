@@ -514,6 +514,24 @@ namespace PrintWork.Deployer.Remote.Tests
             Assert.Null(w.Unfinished());
         }
 
+        [Fact]
+        public async Task Going_back_waits_until_the_rights_file_is_repaired_and_touches_nothing_before()
+        {
+            World w = BrokenWorld();
+            await w.DeployAsync();
+            w.Restart();
+            w.Nas.Put(StatefulNas.Mapping, "{ broken", "0640");
+            string left = w.Nas.Fingerprint();
+            RunInspection seen = await w.InspectAsync();
+            Assert.Equal((RunResolution.ReturnToPrevious, true), (seen.Way, seen.RightsFileInvalid));
+            Assert.Equal(DeployerErrorCode.RightsFileInvalid, (await Assert.ThrowsAsync<DeployerException>(() => w.ResolveAsync(seen))).Code);
+            Assert.Equal(left, w.Nas.Fingerprint());
+
+            w.Nas.Put(StatefulNas.Mapping, StatefulNas.DefaultMapping, "0640");
+            await w.ResolveAsync(await w.InspectAsync());
+            Assert.True(w.Nas.Running && w.Nas.Container == "1.0.0");
+        }
+
         [Theory]
         [InlineData("load")]
         [InlineData("config")]
