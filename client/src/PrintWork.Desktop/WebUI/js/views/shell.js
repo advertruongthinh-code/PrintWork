@@ -1,15 +1,29 @@
-// Office shell bootstrap: static text, theme, account, sidebar (open / slim / shut), tabs, docks, shortcuts, lifecycle stream.
-import { API, $, t, el, clear, call, ico, errorText, store, loadDropzone, loadCatalogs, connectEvents, removeRows, watchDay, endSession } from "../core/store.js";
+// Shell bootstrap for the Office and the Workshop: static text, theme, account, sidebar (open / slim / shut), views by role, docks, shortcuts, lifecycle stream.
+import { API, $, t, el, clear, call, ico, errorText, store, units, loadDropzone, loadCatalogs, connectEvents, removeRows, watchDay, endSession } from "../core/store.js";
 import { initOverlayScrollbars } from "../core/overlay-scrollbars.js";
 import { initTooltips, closePopover, popoverOpen, popTitle, popSep, showToast, requestConfirm } from "../core/confirm-modal.js";
 import { openMenu, menuItem } from "../core/popover-menu.js";
 import { saveLayout, flushLayout, resetLayout } from "../core/ui-layout.js";
 import { closeCalendar } from "../core/pw-calendar-widget.js";
+import { openUnitsPopover, syncUnitsLabel } from "./orders-menus.js";
 import { initOrders } from "./orders-view.js";
 import { initDropzone } from "./dropzone-dock.js";
 import { initCalendar } from "./calendar-view.js";
 import { initInspector } from "./inspector-panel.js";
 import { createStatusNotices } from "./status-notices.js";
+import { setNotice } from "../core/notice-bar.js";
+
+// The views that load on first use, by route id (data-tab in app.html). Each mount function takes app, as initOrders does, fills #tb-<id> and
+// #view-<id>, and returns {render(sub)}: called each time the view opens, sub being the data-sub of the sidebar entry. A view follows the
+// server with store.on(<lifecycle event name>, (data) => ...), and store.on("reconnected", ...) after a gap. Help is a dialog over the open view.
+const LAZY_VIEWS = {
+  kanban: () => import("./kanban-view.js").then((m) => m.initKanban),
+  reports: () => import("./reports-view.js").then((m) => m.initReports),
+  archives: () => import("./archives-view.js").then((m) => m.initArchives),
+  catalog: () => import("./catalog-admin-view.js").then((m) => m.initCatalogAdmin),
+  help: () => import("./help-view.js").then((m) => m.initHelp)
+};
+const NO_INSPECTOR = ["catalog", "archives"]; // archives shows its packages' own details
 
 const ROLE_KEYS = { manager: "Role_manager", coordinator: "Role_coordinator", operator: "Role_operator" };
 
@@ -27,7 +41,9 @@ function applyStaticText() {
 
 // Layout state with the mockup defaults.
 const layout = {
-  tab: "orders",
+  tab: "",
+  sub: "",
+  navOpen: { reports: true, catalog: true },
   sidebarMode: "open",
   sidebarWidth: 248,
   inspectorDocked: true,
@@ -58,6 +74,10 @@ function applyShellLayout(data) {
     const [field, accepts] = SHELL_FIELDS[k];
     layout[field] = accepts(data[k]) ? data[k] : SHELL_DEFAULTS[field];
   });
+  if (["mm", "cm", "m"].indexOf(data.display_dim_unit) >= 0) units.dim = data.display_dim_unit;
+  if (["m2", "cm2"].indexOf(data.display_area_unit) >= 0) units.area = data.display_area_unit;
+  syncUnitsLabel();
+  store.emit("units");
   syncSidebar();
   syncDocks();
   savedShell = JSON.stringify(shellPatch());
@@ -100,6 +120,7 @@ function syncSidebar() {
   edge.setAttribute("aria-valuenow", String(w));
   edge.classList.toggle("clamp-min", mode === "shut");
   edge.dataset.tip = t(mode === "open" ? "Office_Collapse" : "Office_Expand");
+  syncNav();
   saveShell();
 }
 const toggleSidebar = () => { layout.sidebarMode = layout.sidebarMode === "open" ? "slim" : "open"; syncSidebar(); };
@@ -170,6 +191,7 @@ function syncDocks() {
   const dzBtn = $("toggleDropzoneBtn");
   dzBtn.classList.toggle("active", layout.dropzoneDocked);
   dzBtn.dataset.tip = t(layout.dropzoneDocked ? "Office_UnpinDropzone" : "Office_PinDropzone");
+  const hasInspector = NO_INSPECTOR.indexOf(layout.tab) < 0;
   document.querySelectorAll(".toolbar [data-inspector-toggle]").forEach((b) => {
     b.classList.toggle("active", layout.inspectorDocked);
     b.dataset.tip = t(layout.inspectorDocked ? "Office_UnpinInspector" : "Office_PinInspector");
@@ -206,7 +228,9 @@ function syncDocks() {
   rp.classList.remove("hidden", "floating", "floating-open");
   rp.style.removeProperty("width");
   rp.style.removeProperty("flex");
-  if (layout.inspectorDocked) {
+  if (!hasInspector) {
+    [rightDock, rightSpl, rp].forEach((n) => n.classList.add("hidden"));
+  } else if (layout.inspectorDocked) {
     rightDock.classList.remove("hidden");
     rightDock.style.setProperty("width", layout.rightDockW + "px");
     if (rp.parentElement !== rightDock) rightDock.appendChild(rp);
@@ -220,6 +244,7 @@ function syncDocks() {
     rp.classList.toggle("floating-open", layout.inspectorFloatOpen);
     rp.style.setProperty("width", layout.rightDockW + "px");
   }
+  if (views.inspector) views.inspector.shown();
   saveShell();
 }
 
@@ -302,22 +327,86 @@ function initDocks() {
   });
 }
 
+// ---------- Views ----------
 const views = {};
-function switchTab(tab) {
+const isOffice = () => store.user.role !== "operator";
+const opening = {}; // route id -> the load under way
+function openView(id, app) {
+  if (!opening[id]) opening[id] = LAZY_VIEWS[id]().then((mount) => { views[id] = mount(app); return views[id]; });
+  return opening[id];
+}
+async function switchTab(app, tab, sub) {
   layout.tab = tab;
-  document.querySelectorAll("#mainNav .sb-nav-btn").forEach((b) => {
-    b.classList.toggle("active", b.dataset.tab === tab);
-    if (b.dataset.tab === tab) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
-  });
-  $("tb-orders").classList.toggle("hidden", tab !== "orders");
-  $("tb-calendar").classList.toggle("hidden", tab !== "calendar");
-  $("view-orders").classList.toggle("hidden", tab !== "orders");
-  $("view-calendar").classList.toggle("hidden", tab !== "calendar");
+  layout.sub = sub || "";
+  document.querySelectorAll("#subbarHost > .toolbar").forEach((n) => n.classList.toggle("hidden", n.id !== "tb-" + tab));
+  document.querySelectorAll("#mainPane > section").forEach((n) => n.classList.toggle("hidden", n.id !== "view-" + tab));
   $("pwNotices").dataset.tab = tab;
   closePopover();
+  syncNav();
   syncDocks();
   // The inspector keeps the selected order across tabs; the calendar highlights the same one.
-  if (tab === "calendar") views.calendar.render(); else views.orders.render();
+  try {
+    const view = views[tab] || await openView(tab, app);
+    if (layout.tab === tab) view.render(layout.sub);
+    setNotice("view-load", null);
+  } catch (e) {
+    setNotice("view-load", { tab, danger: true, text: t("Shell_ViewLoadFailed"), actions: [[t("Office_Reload"), () => window.location.reload()]] });
+    console.error(e);
+  }
+}
+
+// ---------- Navigation: entries by role, and the tree of Reports and Catalog ----------
+const isOpen = (b) => b.dataset.tab === layout.tab && (b.dataset.sub || "") === layout.sub;
+const subButtons = (group) => Array.from(group.querySelectorAll(".sb-sub-btn"));
+function limitNavToRole() {
+  document.querySelectorAll("#mainNav [data-roles]").forEach((n) => { if (n.dataset.roles.split(" ").indexOf(store.user.role) < 0) n.remove(); });
+  document.querySelectorAll("#mainNav .sb-tree-group").forEach((g) => g.classList.toggle("is-leaf", subButtons(g).length < 2));
+  $("mainNav").classList.remove("hidden");
+}
+function syncNav() {
+  const mark = (b, on) => {
+    b.classList.toggle("active", on);
+    if (on) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
+  };
+  document.querySelectorAll("#mainNav > .sb-nav-btn").forEach((b) => mark(b, isOpen(b)));
+  document.querySelectorAll("#mainNav .sb-tree-group").forEach((g) => {
+    const open = layout.navOpen[g.dataset.treeGroup];
+    const subs = subButtons(g);
+    const current = subs.find(isOpen);
+    const showsSubs = open && layout.sidebarMode === "open" && !g.classList.contains("is-leaf");
+    const main = g.querySelector(".sb-nav-btn");
+    subs.forEach((b) => mark(b, b === current && showsSubs));
+    mark(main, Boolean(current) && !showsSubs);
+    main.classList.toggle("has-active-child", Boolean(current) && showsSubs);
+    g.dataset.expanded = String(open);
+    const chev = g.querySelector(".sb-tree-chev");
+    chev.dataset.tip = t(open ? "Office_Collapse" : "Office_Expand");
+    chev.setAttribute("aria-expanded", String(open));
+    chev.setAttribute("aria-label", chev.dataset.tip + ": " + main.dataset.tip);
+  });
+}
+function initNav(app) {
+  limitNavToRole();
+  $("mainNav").addEventListener("click", (e) => {
+    const b = e.target.closest("button");
+    if (!b) return;
+    const group = b.closest(".sb-tree-group");
+    if (b.classList.contains("sb-tree-chev")) {
+      layout.navOpen[group.dataset.treeGroup] = !layout.navOpen[group.dataset.treeGroup];
+      syncNav();
+      return;
+    }
+    const isGroup = group && b.classList.contains("sb-nav-btn");
+    const target = isGroup ? subButtons(group).find(isOpen) || subButtons(group)[0] : b;
+    if (isGroup) layout.navOpen[group.dataset.treeGroup] = true;
+    switchTab(app, target.dataset.tab, target.dataset.sub);
+    // The slim sidebar has no room for the tree: its entries open as a menu.
+    if (isGroup && layout.sidebarMode === "slim" && !group.classList.contains("is-leaf")) {
+      openMenu(b, [popTitle(b.dataset.tip)].concat(subButtons(group).map((x) => menuItem(null, x.dataset.tip, {
+        checked: isOpen(x), onClick: () => { closePopover(); switchTab(app, x.dataset.tab, x.dataset.sub); }
+      }))), { minWidth: 210, label: b.dataset.tip });
+    }
+  });
 }
 
 // The page lives at /ui/{window_id}/; Core serves the sign-in page there once the session is gone. "/" is a 404.
@@ -361,7 +450,7 @@ function openAccountMenu(btn, app) {
     const res = await resetLayout();
     if (!res.ok) { showToast(errorText(res)); return; }
     applyShellLayout(res.data);
-    app.views.orders.applyLayout(res.data);
+    store.emit("layout", res.data);
     showToast(t("Office_LayoutResetDone"));
   };
   const logout = async () => {
@@ -372,7 +461,8 @@ function openAccountMenu(btn, app) {
     if (res.ok) endSession(); else showToast(errorText(res));
   };
   openMenu(btn, [popTitle(t("Office_AccountTitle")), who, popSep(), popTitle(t("Office_LayoutTitle")),
-    menuItem("rotate-ccw", t("Office_LayoutReset"), { onClick: reset }), popSep(), menuItem("log-out", t("Btn_Logout"), { onClick: logout })],
+    menuItem("rotate-ccw", t("Office_LayoutReset"), { onClick: reset }), popSep(),
+    menuItem("circle-help", t("Help_ButtonTooltip"), { onClick: () => { closePopover(); app.openHelp(); } }), menuItem("log-out", t("Btn_Logout"), { onClick: logout })],
   { minWidth: 256, label: t("Office_AccountMenu") });
 }
 
@@ -398,6 +488,11 @@ async function boot() {
   initTooltips();
   initOverlayScrollbars();
   const app = { layout, syncDocks, pinInspector, views, uncRoots: settings };
+  app.openTab = (tab, sub) => switchTab(app, tab, sub);
+  app.openHelp = async () => {
+    const from = document.activeElement; // the module may still be loading when the focus moves
+    try { (await openView("help", app)).render(from); } catch (e) { showToast(t("Shell_ViewLoadFailed")); }
+  };
   const status = createStatusNotices(app);
   await status.readUpdate();
   if (status.locked()) { // Core refuses every business call; only the update may go on
@@ -408,58 +503,76 @@ async function boot() {
   if (!signedIn) return;
   app.savedLayout = saved.data;
 
+  const office = isOffice();
+  initNav(app);
   views.inspector = initInspector(app);
-  views.dropzone = initDropzone(app);
-  views.orders = initOrders(app);
+  if (office) {
+    views.dropzone = initDropzone(app);
+    views.orders = initOrders(app);
+  }
   views.calendar = initCalendar(app);
   initDocks();
   $("roleBtn").addEventListener("click", (e) => openAccountMenu(e.currentTarget, app));
-  document.querySelectorAll("#mainNav .sb-nav-btn").forEach((b) => b.addEventListener("click", () => switchTab(b.dataset.tab)));
+  $("unitsBtn").setAttribute("aria-expanded", "false");
+  $("unitsBtn").addEventListener("click", (e) => {
+    e.stopPropagation();
+    openUnitsPopover(e.currentTarget, () => {
+      store.emit("units");
+      saveLayout("units", () => ({ patch: { display_dim_unit: units.dim, display_area_unit: units.area } }));
+    });
+  });
   applyShellLayout(app.savedLayout);
-  switchTab("orders");
+  const home = office ? "orders" : "kanban"; // the view that loads store.rows
+  await switchTab(app, home);
 
   document.addEventListener("keydown", (e) => {
     const k = e.key.toLowerCase();
     if (e.ctrlKey && k === "b") { e.preventDefault(); toggleSidebar(); }
     else if (e.ctrlKey && k === "d" && layout.tab === "orders") { e.preventDefault(); views.dropzone.toggleDock(); }
-    else if (e.ctrlKey && k === ".") { e.preventDefault(); toggleInspectorDock(); }
+    else if (e.ctrlKey && k === ".") { e.preventDefault(); if (NO_INSPECTOR.indexOf(layout.tab) < 0) toggleInspectorDock(); }
+    else if (e.key === "F1") { e.preventDefault(); app.openHelp(); }
     else if (e.key === "Escape" && !e.defaultPrevented) { closePopover(); closeCalendar(); }
   });
 
-  await Promise.all([loadCatalogs(), loadDropzone(), views.orders.reload()]);
+  const reloadRows = () => views[home] && views[home].reload(); // absent when its module did not load
+  const reloadTray = () => office && loadDropzone();
+  await Promise.all([loadCatalogs(), reloadTray(), reloadRows()]);
   // Core announces new rows as local.refresh {scope, generation}, one scope per loaded set: the table reads "orders" when it
-  // shows all periods and "order-statistics" otherwise, the calendar always reads "orders".
+  // shows all periods and "order-statistics" otherwise, the board and the calendar always read "orders".
   const refresh = {
     orders: (d) => { reloadTable("orders", d.generation); views.calendar.refresh(d.generation); },
     "order-statistics": (d) => reloadTable("order-statistics", d.generation),
-    dropzone: () => loadDropzone()
+    dropzone: reloadTray
   };
   const reloadTable = (scope, generation) => {
-    const loaded = $("ordersTableWrap").dataset.loadedScope; // absent while a load runs: read again to be safe
+    const loaded = office ? $("ordersTableWrap").dataset.loadedScope : "all_server"; // absent while a load runs: read again to be safe
     if (loaded && scope !== (loaded === "all_server" ? "orders" : "order-statistics")) return;
-    if (generation !== store.snapshotGeneration) views.orders.reload();
+    if (generation !== store.snapshotGeneration) reloadRows();
   };
   const idsOf = (d) => (Array.isArray(d.order_ids) ? d.order_ids : d.order_id ? [d.order_id] : []); // a batch sends order_ids and a null order_id
-  connectEvents({
-    events: {
-      orders_changed: (d) => {
-        const ids = idsOf(d);
-        if (ids.length) views.inspector.touched(ids);
-        else if (!d.target_username) loadDropzone();
-      },
-      order_deleted: (d) => { removeRows(idsOf(d)); views.inspector.touched(idsOf(d), true); },
-      order_urgent_alert: (d) => { status.alert(d.order_id, d.alert_kind); views.inspector.touched([d.order_id]); },
-      "local.window": (d) => { if (d.state === "reload") window.location.replace(window.location.pathname); }, // app mode: Core serves another page here now
-      "local.refresh": (d) => { if (refresh[d.scope]) refresh[d.scope](d); },
-      duplicates: (d) => views.orders.duplicatesReplayed(d),
-      "local.nas_status": status.nas,
-      "local.update_status": status.update,
-      "server.hello": status.hello,
-      "catalog.updated": () => loadCatalogs(),
-      session_revoked: endSession
+  const events = {
+    orders_changed: (d) => {
+      const ids = idsOf(d);
+      if (ids.length) views.inspector.touched(ids);
+      else if (!d.target_username) reloadTray();
     },
+    order_deleted: (d) => { removeRows(idsOf(d)); views.inspector.touched(idsOf(d), true); },
+    order_urgent_alert: (d) => { status.alert(d.order_id, d.alert_kind); views.inspector.touched([d.order_id]); },
+    "local.window": (d) => { if (d.state === "reload") window.location.replace(window.location.pathname); }, // app mode: Core serves another page here now
+    "local.refresh": (d) => { if (refresh[d.scope]) refresh[d.scope](d); },
+    duplicates: (d) => { if (office) views.orders.duplicatesReplayed(d); },
+    "local.outbox": () => {},
+    "local.nas_status": status.nas,
+    "local.update_status": status.update,
+    "server.hello": status.hello,
+    "catalog.updated": () => loadCatalogs(),
+    session_revoked: endSession
+  };
+  connectEvents({
+    // The shell first, then every view that listens.
+    events: Object.fromEntries(Object.keys(events).map((name) => [name, (d) => { events[name](d); store.emit(name, d); }])),
     link: status.link,
-    reconnected: () => { views.orders.reload(); views.calendar.refresh(); loadDropzone(); views.inspector.touched(null); }
+    reconnected: () => { reloadRows(); views.calendar.refresh(); reloadTray(); views.inspector.touched(null); store.emit("reconnected"); }
   });
   watchDay();
   document.documentElement.dataset.pwBooted = "1";

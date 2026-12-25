@@ -8,6 +8,9 @@ const here = dirname(fileURLToPath(import.meta.url));
 const desktop = join(here, "..", "..", "src", "PrintWork.Desktop");
 const resx = readFileSync(join(desktop, "Resources", "Strings.resx"), "utf8");
 const keys = new Set(Array.from(resx.matchAll(/<data name="([^"]+)"/g), (m) => m[1]));
+// Texts of a lane that Strings.resx does not have yet; the harness loads the same files.
+const harness = join(here, "harness");
+readdirSync(harness).filter((n) => /^i18n-.+-pending\.json$/.test(n)).forEach((n) => Object.keys(JSON.parse(readFileSync(join(harness, n), "utf8"))).forEach((k) => keys.add(k)));
 
 // Any literal that starts like a Strings.resx key counts, so keys kept in tables are checked too.
 const literal = new RegExp("[\"']((?:" + Array.from(new Set(Array.from(keys, (k) => k.split("_")[0]))).join("|") + ")_[A-Za-z0-9_]*[A-Za-z0-9])[\"']", "g");

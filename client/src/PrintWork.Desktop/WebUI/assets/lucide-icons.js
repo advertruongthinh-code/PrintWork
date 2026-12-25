@@ -129,7 +129,15 @@ const ICONS = {
   ],
   "rotate-ccw": [["path", { d: "M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" }], ["path", { d: "M3 3v5h5" }]],
   "log-out": [["path", { d: "m16 17 5-5-5-5" }], ["path", { d: "M21 12H9" }], ["path", { d: "M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" }]],
-  "circle-arrow-up": [["circle", { cx: "12", cy: "12", r: "10" }], ["path", { d: "m16 12-4-4-4 4" }], ["path", { d: "M12 16V8" }]]
+  "circle-arrow-up": [["circle", { cx: "12", cy: "12", r: "10" }], ["path", { d: "m16 12-4-4-4 4" }], ["path", { d: "M12 16V8" }]],
+  // Lat 3a, from the same mockup: Workshop and Reports in the sidebar, the sort direction, the column chevron and the pin of the board.
+  "square-kanban": [["rect", { width: "18", height: "18", x: "3", y: "3", rx: "2" }], ["path", { d: "M8 7v7" }], ["path", { d: "M12 7v4" }], ["path", { d: "M16 7v9" }]],
+  "chart-column": [["path", { d: "M3 3v18h18" }], ["path", { d: "M18 17V9" }], ["path", { d: "M13 17V5" }], ["path", { d: "M8 17v-3" }]],
+  "down-16": { viewBox: "0 0 16 16", children: [["path", { d: "M8 3v10M4.5 9.5L8 13l3.5-3.5" }]] },
+  "up-16": { viewBox: "0 0 16 16", children: [["path", { d: "M8 13V3M4.5 6.5L8 3l3.5 3.5" }]] },
+  "chevron-left-16": { viewBox: "0 0 16 16", children: [["path", { d: "M10 3.5L5.5 8 10 12.5" }]] },
+  "pin-16": { viewBox: "0 0 16 16", children: [["path", { d: "M5.5 2.5h5l-.8 4.2 2 2v1.3H8.6V14l-.6.8-.6-.8V10H4.3V8.7l2-2-.8-4.2z" }]] },
+  "circle-help": [["circle", { cx: "12", cy: "12", r: "10" }], ["path", { d: "M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3" }], ["path", { d: "M12 17h.01" }]]
 };
 
 // Returns a new decorative <svg>; stroke width follows the approved mockup (1.8, status icons 1.9).

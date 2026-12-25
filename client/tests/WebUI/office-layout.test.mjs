@@ -29,7 +29,7 @@ test("signing out asks about unsaved input, tells Core and leaves the page", asy
   await app.click('#ordersTbody tr[data-id="' + row.id + '"] td[data-col-key="customer"]');
   await app.click("#rpCustInput");
   await app.type("chua luu");
-  const logout = async () => { await app.click("#roleBtn"); await app.eval("(document.querySelectorAll('#sharedPopover .gh-menu-item')[1].click(), true)"); };
+  const logout = async () => { await app.click("#roleBtn"); await app.eval("(Array.from(document.querySelectorAll('#sharedPopover .gh-menu-item')).pop().click(), true)"); };
   await logout();
   await app.until(() => app.eval("!document.getElementById('pwConfirmModal').classList.contains('hidden')"), "question");
   await app.key("Escape");

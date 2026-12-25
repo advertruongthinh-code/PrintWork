@@ -18,7 +18,7 @@ function readOutcome(items, data) {
   return out;
 }
 
-// ctx: {bar, table, wrap, reload(), isManager(), isOperator()}
+// ctx: {bar, table, wrap, reload(), isManager()}
 export function createBatchBar(ctx) {
   const { bar, table } = ctx;
   let busy = false;
@@ -121,7 +121,7 @@ export function createBatchBar(ctx) {
 
   function render(ids) {
     const picked = new Set(ids);
-    rows = picked.size >= 2 && !ctx.isOperator() ? store.rows.filter((r) => picked.has(r.id)) : [];
+    rows = picked.size >= 2 ? store.rows.filter((r) => picked.has(r.id)) : [];
     const show = rows.length >= 2;
     bar.classList.toggle("hidden", !show);
     $("ordersLeftActions").classList.toggle("is-compact-for-batch", show);
