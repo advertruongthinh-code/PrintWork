@@ -31,6 +31,10 @@ use crate::nas_probe::DualNasStatus;
 use crate::reports::{
     ExportLabels, ExportMode, generate_xlsx_to_temp_file, stream_temp_xlsx_response,
 };
+use crate::routes::deliveries::{
+    DeliveryView, DeviceDelivery, catch_up_deliveries, device_deliveries,
+    publish_office_delivery_changed,
+};
 use crate::routes::{AppState, AuthSession};
 use crate::thumbs::{
     ThumbnailFetchOutcome, ThumbnailFetchRequest, ThumbnailSource, draft_manual_thumb_key,
@@ -290,6 +294,8 @@ pub async fn remove_dropzone_files(
 pub struct OrderListItemResponse {
     #[serde(flatten)]
     pub order: OrderRecord,
+    #[serde(flatten)]
+    pub delivery: DeliveryView,
     pub nas_status: DualNasStatus,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub file_generation: Option<String>,
@@ -381,9 +387,10 @@ pub async fn list_orders(
             ));
         }
     };
+    catch_up_deliveries(&state, &auth)?;
     let page = state.db.list_orders(&auth.scope, &query)?;
     Ok(Json(OrderListResponse {
-        items: order_list_items(&state, &auth.scope, page.items),
+        items: order_list_items(&state, &auth, page.items),
         next_cursor: page.next_cursor,
         alert_events: catchup.as_ref().map(|c| c.events.clone()),
         alert_cursor: catchup.as_ref().and_then(|c| c.alert_cursor),
@@ -413,7 +420,7 @@ pub async fn list_order_statistics(
         query.cursor,
     )?;
     Ok(Json(OrderListResponse {
-        items: order_list_items(&state, &auth.scope, page.items),
+        items: order_list_items(&state, &auth, page.items),
         next_cursor: page.next_cursor,
         alert_events: None,
         alert_cursor: None,
@@ -423,19 +430,20 @@ pub async fn list_order_statistics(
 
 fn order_list_items(
     state: &AppState,
-    scope: &ActorScope,
+    auth: &AuthSession,
     orders: Vec<OrderRecord>,
 ) -> Vec<OrderListItemResponse> {
     orders
         .into_iter()
         .map(|mut order| {
             let file_generation = attach_order_file_metadata(state, &mut order);
-            strip_order_for_scope(&mut order, scope);
+            strip_order_for_scope(&mut order, &auth.scope);
             let nas_status =
                 state
                     .nas_probe
                     .get_for_order(order.id, order.published_at, order.path_source_type);
             OrderListItemResponse {
+                delivery: DeliveryView::new(&order, auth),
                 order,
                 nas_status,
                 file_generation,
@@ -448,12 +456,19 @@ fn order_list_items(
 pub struct OrderDetailResponse {
     #[serde(flatten)]
     pub detail: OrderDetailRecord,
+    #[serde(flatten)]
+    pub delivery: DeliveryView,
+    pub deliveries: Vec<DeviceDelivery>,
     pub nas_status: DualNasStatus,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub file_generation: Option<String>,
 }
 
-fn attach_nas_status(state: &AppState, mut detail: OrderDetailRecord) -> OrderDetailResponse {
+fn attach_nas_status(
+    state: &AppState,
+    auth: &AuthSession,
+    mut detail: OrderDetailRecord,
+) -> OrderDetailResponse {
     let file_generation = attach_order_file_metadata(state, &mut detail.order);
     let order_id = detail.order.id;
     let deleted = detail.order.deleted_at.is_some();
@@ -480,6 +495,8 @@ fn attach_nas_status(state: &AppState, mut detail: OrderDetailRecord) -> OrderDe
         detail.order.path_source_type,
     );
     OrderDetailResponse {
+        delivery: DeliveryView::new(&detail.order, auth),
+        deliveries: device_deliveries(&detail.order, &auth.scope),
         detail,
         nas_status,
         file_generation,
@@ -491,9 +508,10 @@ pub async fn get_order(
     auth: AuthSession,
     Path(id): Path<i64>,
 ) -> Result<Json<OrderDetailResponse>, AppError> {
+    catch_up_deliveries(&state, &auth)?;
     let mut detail = state.db.get_order_detail(id, &auth.scope)?;
     strip_detail_for_scope(&mut detail, &auth.scope);
-    Ok(Json(attach_nas_status(&state, detail)))
+    Ok(Json(attach_nas_status(&state, &auth, detail)))
 }
 
 #[derive(Debug, Deserialize)]
@@ -548,7 +566,7 @@ pub async fn create_batch_draft(
         .into_iter()
         .map(|mut d| {
             strip_detail_for_scope(&mut d, &auth.scope);
-            attach_nas_status(&state, d)
+            attach_nas_status(&state, &auth, d)
         })
         .collect();
     Ok((StatusCode::CREATED, Json(BatchDraftResponse { items })))
@@ -589,7 +607,7 @@ pub async fn create_manual_order(
     strip_detail_for_scope(&mut created, &auth.scope);
     Ok((
         StatusCode::CREATED,
-        Json(attach_nas_status(&state, created)),
+        Json(attach_nas_status(&state, &auth, created)),
     ))
 }
 
@@ -620,7 +638,7 @@ pub async fn duplicate_order(
     strip_detail_for_scope(&mut created, &auth.scope);
     Ok((
         StatusCode::CREATED,
-        Json(attach_nas_status(&state, created)),
+        Json(attach_nas_status(&state, &auth, created)),
     ))
 }
 
@@ -653,7 +671,7 @@ pub async fn patch_order(
         });
     }
     strip_detail_for_scope(&mut result.detail, &auth.scope);
-    Ok(Json(attach_nas_status(&state, result.detail)))
+    Ok(Json(attach_nas_status(&state, &auth, result.detail)))
 }
 
 #[derive(Debug, Deserialize)]
@@ -806,7 +824,7 @@ pub async fn publish_order(
     .map_err(|e| AppError::internal(format!("publish task failed: {e}")))??;
 
     strip_detail_for_scope(&mut detail, &auth.scope);
-    Ok(Json(attach_nas_status(&state, detail)))
+    Ok(Json(attach_nas_status(&state, &auth, detail)))
 }
 
 fn handle_transfer_error(
@@ -993,7 +1011,7 @@ pub async fn replace_file(
     .map_err(|e| AppError::internal(format!("replace-file task failed: {e}")))??;
 
     strip_detail_for_scope(&mut detail, &auth.scope);
-    Ok(Json(attach_nas_status(&state, detail)))
+    Ok(Json(attach_nas_status(&state, &auth, detail)))
 }
 
 pub async fn change_printer(
@@ -1024,7 +1042,7 @@ pub async fn change_printer(
         network_zone: Some(auth.network_zone),
     });
     strip_detail_for_scope(&mut detail, &auth.scope);
-    Ok(Json(attach_nas_status(&state, detail)))
+    Ok(Json(attach_nas_status(&state, &auth, detail)))
 }
 
 #[derive(Debug, Deserialize)]
@@ -1057,6 +1075,8 @@ pub async fn mark_seen(
             alert_kind: None,
             network_zone: Some(auth.network_zone),
         });
+    } else if result.device_marked {
+        publish_office_delivery_changed(&state, vec![id], auth.network_zone);
     }
     Ok(Json(result))
 }
@@ -1118,7 +1138,7 @@ pub async fn complete_order(
                 network_zone: Some(auth.network_zone),
             });
             strip_detail_for_scope(&mut detail, &auth.scope);
-            Ok(Json(attach_nas_status(&state, *detail)))
+            Ok(Json(attach_nas_status(&state, &auth, *detail)))
         }
         CompleteOrderOutcome::OfflineConflict {
             order_id,
@@ -1181,7 +1201,7 @@ pub async fn edit_done_at(
         network_zone: Some(auth.network_zone),
     });
     strip_detail_for_scope(&mut detail, &auth.scope);
-    Ok(Json(attach_nas_status(&state, detail)))
+    Ok(Json(attach_nas_status(&state, &auth, detail)))
 }
 
 pub async fn reopen_order(
@@ -1213,7 +1233,7 @@ pub async fn reopen_order(
         network_zone: Some(auth.network_zone),
     });
     strip_detail_for_scope(&mut detail, &auth.scope);
-    Ok(Json(attach_nas_status(&state, detail)))
+    Ok(Json(attach_nas_status(&state, &auth, detail)))
 }
 
 pub async fn cancel_order(
@@ -1261,7 +1281,7 @@ pub async fn cancel_order(
         network_zone: Some(auth.network_zone),
     });
     strip_detail_for_scope(&mut res.detail, &auth.scope);
-    Ok(Json(attach_nas_status(&state, res.detail)))
+    Ok(Json(attach_nas_status(&state, &auth, res.detail)))
 }
 
 pub async fn soft_delete(

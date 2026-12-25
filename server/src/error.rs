@@ -19,8 +19,10 @@ pub enum ErrorCode {
     AdRoleConflict,
     ForbiddenRole,
     NetworkZoneForbidden,
+    DeliveryDeviceMismatch,
     OrderNotFound,
     CatalogItemNotFound,
+    DeliveryNotFound,
     RevisionConflict,
     RoleMappingDrift,
     FileVersionConflict,
@@ -48,7 +50,7 @@ pub enum ErrorCode {
 }
 
 impl ErrorCode {
-    pub const ALL: [Self; 37] = [
+    pub const ALL: [Self; 39] = [
         Self::ValidationFailed,
         Self::FileTooLongOrInvalid,
         Self::DeviceKeyRequired,
@@ -60,8 +62,10 @@ impl ErrorCode {
         Self::AdRoleConflict,
         Self::ForbiddenRole,
         Self::NetworkZoneForbidden,
+        Self::DeliveryDeviceMismatch,
         Self::OrderNotFound,
         Self::CatalogItemNotFound,
+        Self::DeliveryNotFound,
         Self::RevisionConflict,
         Self::RoleMappingDrift,
         Self::FileVersionConflict,
@@ -99,8 +103,11 @@ impl ErrorCode {
             Self::AdRoleUnmapped
             | Self::AdRoleConflict
             | Self::ForbiddenRole
-            | Self::NetworkZoneForbidden => StatusCode::FORBIDDEN,
-            Self::OrderNotFound | Self::CatalogItemNotFound => StatusCode::NOT_FOUND,
+            | Self::NetworkZoneForbidden
+            | Self::DeliveryDeviceMismatch => StatusCode::FORBIDDEN,
+            Self::OrderNotFound | Self::CatalogItemNotFound | Self::DeliveryNotFound => {
+                StatusCode::NOT_FOUND
+            }
             Self::RevisionConflict
             | Self::RoleMappingDrift
             | Self::FileVersionConflict
@@ -141,8 +148,10 @@ impl ErrorCode {
             Self::AdRoleConflict => "ad_role_conflict",
             Self::ForbiddenRole => "forbidden_role",
             Self::NetworkZoneForbidden => "network_zone_forbidden",
+            Self::DeliveryDeviceMismatch => "delivery_device_mismatch",
             Self::OrderNotFound => "order_not_found",
             Self::CatalogItemNotFound => "catalog_item_not_found",
+            Self::DeliveryNotFound => "delivery_not_found",
             Self::RevisionConflict => "revision_conflict",
             Self::RoleMappingDrift => "role_mapping_drift",
             Self::FileVersionConflict => "file_version_conflict",
@@ -300,6 +309,14 @@ mod tests {
             StatusCode::CONFLICT
         );
         assert_eq!(ErrorCode::AdAccountLocked.http_status(), StatusCode::LOCKED);
+        assert_eq!(
+            ErrorCode::DeliveryNotFound.http_status(),
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(
+            ErrorCode::DeliveryDeviceMismatch.http_status(),
+            StatusCode::FORBIDDEN
+        );
         assert_eq!(
             ErrorCode::AuthRateLimited.http_status(),
             StatusCode::TOO_MANY_REQUESTS

@@ -2,6 +2,7 @@
 
 pub mod audit;
 pub mod catalogs;
+pub mod deliveries;
 pub mod dropzone;
 pub mod orders;
 pub mod reports;
@@ -18,6 +19,10 @@ use crate::domain::is_valid_yyyy_mm_dd;
 use crate::error::{AppError, ErrorCode};
 
 pub use catalogs::{PrinterRecord, SimpleCatalogRecord};
+pub use deliveries::{
+    DeliveryAckItem, DeliveryAckResult, DeliveryAckStatus, DeliveryMilestone, DeliveryRecord,
+    is_unknown_device,
+};
 pub use dropzone::StagedDropzoneItem;
 pub use orders::{
     AlertCatchupPage, BatchCompleteItem, BatchConflictInfo, BatchDuplicateItem, BatchOrderFailed,
@@ -49,9 +54,11 @@ const EXPECTED_DELIVERY_MIGRATION_SQL: &str =
     include_str!("../../migrations/0007_expected_delivery_and_catalog_lifecycle.sql");
 const SESSIONS_AD_SIDS_MIGRATION_SQL: &str =
     include_str!("../../migrations/0008_sessions_ad_sids.sql");
+const ORDER_DELIVERIES_MIGRATION_SQL: &str =
+    include_str!("../../migrations/0009_order_deliveries.sql");
 
 /// Highest `PRAGMA user_version` set by the migrations in `server/migrations/`.
-pub const LATEST_SCHEMA_VERSION: i64 = 8;
+pub const LATEST_SCHEMA_VERSION: i64 = 9;
 
 #[derive(Debug, Clone)]
 pub struct PendingRecycleEntry {
@@ -161,6 +168,9 @@ impl Db {
         }
         if version < 8 {
             conn.execute_batch(SESSIONS_AD_SIDS_MIGRATION_SQL)?;
+        }
+        if version < 9 {
+            conn.execute_batch(ORDER_DELIVERIES_MIGRATION_SQL)?;
         }
         let dep_str = deployment_id.to_string();
         let existing: Option<String> = rusqlite::OptionalExtension::optional(conn.query_row(
@@ -1050,10 +1060,10 @@ mod tests {
             assert_eq!(v_before, 7);
         }
 
-        // Open once to migrate v7 -> v8, then reopen to confirm v8 -> v8 is idempotent.
+        // Open once to migrate v7 -> latest, then reopen to confirm it is idempotent.
         for _ in 0..2 {
             let Ok(db) = Db::open_with_deployment(&db_path, dep_id) else {
-                panic!("open_with_deployment v8 failed");
+                panic!("open_with_deployment latest failed");
             };
             let Ok(Some(sess)) = db.get_session_by_token_hash("v7-sess") else {
                 panic!("legacy v7 session missing");
@@ -1073,10 +1083,10 @@ mod tests {
             }) else {
                 panic!("user_version unreadable");
             };
-            assert_eq!(version, 8);
+            assert_eq!(version, LATEST_SCHEMA_VERSION);
         }
 
-        // Verify schema constraints on role_mapping_change and rejection of schema > 8.
+        // Verify schema constraints on role_mapping_change and rejection of a newer schema.
         {
             let Ok(db) = Db::open_with_deployment(&db_path, dep_id) else {
                 panic!("reopen v8 failed");
@@ -1101,7 +1111,13 @@ mod tests {
                 )
                 .is_err()
             );
-            assert!(conn.execute_batch("PRAGMA user_version = 9;").is_ok());
+            assert!(
+                conn.execute_batch(&format!(
+                    "PRAGMA user_version = {};",
+                    LATEST_SCHEMA_VERSION + 1
+                ))
+                .is_ok()
+            );
         }
         assert!(Db::open_with_deployment(&db_path, dep_id).is_err());
     }
@@ -1179,7 +1195,7 @@ mod tests {
         }
 
         let Ok(db) = Db::open_with_deployment(&db_path, dep_id) else {
-            panic!("retry migration to v8 should succeed");
+            panic!("retry migration from v7 should succeed");
         };
         drop(db);
         let Ok(fresh) = Connection::open(&db_path) else {
@@ -1188,7 +1204,135 @@ mod tests {
         let v_final: i64 = fresh
             .query_row("PRAGMA user_version;", [], |row| row.get(0))
             .unwrap_or(-1);
-        assert_eq!(v_final, 8);
+        assert_eq!(v_final, LATEST_SCHEMA_VERSION);
+    }
+
+    /// A database file at an older schema with one order per case that migration 0009 must tell apart.
+    fn create_db_before_deliveries(path: &Path, version: usize) {
+        let migrations = [
+            INITIAL_SCHEMA_SQL,
+            DROPZONE_INBOX_MIGRATION_SQL,
+            DELETION_AUDIT_LOG_MIGRATION_SQL,
+            DUPLICATE_BATCH_RECEIPTS_MIGRATION_SQL,
+            NETWORK_ZONE_MIGRATION_SQL,
+            ROLE_MAPPING_HASH_MIGRATION_SQL,
+            EXPECTED_DELIVERY_MIGRATION_SQL,
+            SESSIONS_AD_SIDS_MIGRATION_SQL,
+        ];
+        let Ok(raw) = Connection::open(path) else {
+            panic!("raw open failed");
+        };
+        for sql in &migrations[..version] {
+            assert!(raw.execute_batch(sql).is_ok());
+        }
+        assert!(
+            raw.execute_batch(
+                "INSERT INTO orders (code, assignee_username, assignee_display_name, performer_username, file_version,
+                                     published_at, file_published_at, seen_at, status, revision, created_at, updated_at) VALUES
+                 ('DRAFT',          'c', 'C', 'in01', 0, NULL, NULL, NULL, 'pending',   1, 1, 1),
+                 ('PENDING-SEEN',   'c', 'C', 'in01', 2, 100,  200,  250,  'pending',   3, 1, 1),
+                 ('PENDING-NO-FPA', 'c', 'C', 'in01', 1, 100,  NULL, NULL, 'pending',   2, 1, 1),
+                 ('DONE-SEEN',      'c', 'C', 'in01', 1, 100,  100,  150,  'done',      3, 1, 1),
+                 ('DONE-UNSEEN',    'c', 'C', 'in01', 1, 100,  100,  NULL, 'done',      3, 1, 1),
+                 ('CANCELLED-SEEN', 'c', 'C', 'in01', 1, 100,  100,  150,  'cancelled', 3, 1, 1);",
+            )
+            .is_ok()
+        );
+    }
+
+    #[test]
+    fn v7_and_v8_databases_migrate_to_v9_with_one_wave_per_published_order() {
+        for start in [7, 8] {
+            let Ok(dir) = tempfile::tempdir() else {
+                panic!("tempdir failed");
+            };
+            let db_path = dir.path().join("old.db");
+            create_db_before_deliveries(&db_path, start);
+
+            // The second open is v9 -> v9: it must not open another wave.
+            for _ in 0..2 {
+                let Ok(db) = Db::open(&db_path) else {
+                    panic!("open v{start} failed");
+                };
+                let rows = db.lock().and_then(|conn| {
+                    conn.prepare(
+                        "SELECT code, delivery_seq, last_dispatched_at, last_dispatch_reason, seen_at, revision
+                         FROM orders ORDER BY id",
+                    )?
+                    .query_map([], |r| {
+                        Ok((
+                            r.get::<_, String>(0)?,
+                            r.get::<_, i64>(1)?,
+                            r.get::<_, Option<i64>>(2)?,
+                            r.get::<_, Option<String>>(3)?,
+                            r.get::<_, Option<i64>>(4)?,
+                            r.get::<_, i64>(5)?,
+                        ))
+                    })?
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(AppError::from)
+                });
+                let expected: Vec<_> = [
+                    ("DRAFT", 0, None, None, 1),
+                    ("PENDING-SEEN", 1, Some(200), Some(250), 3),
+                    ("PENDING-NO-FPA", 1, Some(100), None, 2),
+                    ("DONE-SEEN", 1, Some(100), Some(150), 3),
+                    ("DONE-UNSEEN", 1, Some(100), None, 3),
+                    ("CANCELLED-SEEN", 1, Some(100), Some(150), 3),
+                ]
+                .into_iter()
+                .map(|(code, seq, sent, seen, rev)| (code.to_string(), seq, sent, None, seen, rev))
+                .collect();
+                assert_eq!(rows.ok(), Some(expected), "from v{start}");
+                let counts = db.lock().and_then(|conn| {
+                    conn.query_row(
+                        "SELECT (SELECT COUNT(*) FROM order_deliveries), (SELECT user_version FROM pragma_user_version)",
+                        [],
+                        |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)),
+                    )
+                    .map_err(AppError::from)
+                });
+                assert_eq!(counts.ok(), Some((0, 9)));
+            }
+
+            let Ok(conn) = Connection::open(&db_path) else {
+                panic!("reopen failed");
+            };
+            for (device, allowed) in [("PC-01", true), ("PC-Unknown", false), ("unknown", false)] {
+                let inserted = conn.execute(
+                    "INSERT INTO order_deliveries (delivery_id, order_id, delivery_seq, file_version, performer_username, device_id, sent_at)
+                     VALUES (?1, 2, 1, 2, 'in01', ?1, 300)",
+                    params![device],
+                );
+                assert_eq!(inserted.is_ok(), allowed, "{device}");
+            }
+        }
+    }
+
+    #[test]
+    fn failed_v8_to_v9_migration_rolls_back_atomically_and_retries_cleanly() {
+        let Ok(dir) = tempfile::tempdir() else {
+            panic!("tempdir failed");
+        };
+        let db_path = dir.path().join("v8-fail.db");
+        create_db_before_deliveries(&db_path, 8);
+        let Ok(raw) = Connection::open(&db_path) else {
+            panic!("raw open failed");
+        };
+        // A foreign table under the same name makes the index creation fail after the orders columns were added.
+        assert!(
+            raw.execute_batch("CREATE TABLE order_deliveries (x INTEGER);")
+                .is_ok()
+        );
+        assert!(Db::open(&db_path).is_err());
+        let version = raw.query_row("PRAGMA user_version;", [], |r| r.get::<_, i64>(0));
+        assert_eq!(version.ok(), Some(8));
+        assert!(raw.prepare("SELECT delivery_seq FROM orders").is_err());
+
+        assert!(raw.execute_batch("DROP TABLE order_deliveries;").is_ok());
+        assert!(Db::open(&db_path).is_ok());
+        let version = raw.query_row("PRAGMA user_version;", [], |r| r.get::<_, i64>(0));
+        assert_eq!(version.ok(), Some(9));
     }
 
     #[test]
