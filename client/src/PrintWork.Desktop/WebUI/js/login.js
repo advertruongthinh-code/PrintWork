@@ -814,7 +814,9 @@ function bind() {
   if (darkQuery) darkQuery.addEventListener("change", () => { if (state.theme === "auto") setTheme("auto"); });
   ui.settingsBtn.addEventListener("click", () => (state.view === "settings" ? closeSettings() : openSettings()));
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && state.view === "settings" && ui.epForm.classList.contains("hidden")) closeSettings();
+    // One handler closes only the innermost layer; dialogs stop the key before it gets here.
+    if (e.key !== "Escape" || state.view !== "settings") return;
+    if (ui.epForm.classList.contains("hidden")) closeSettings(); else closeEpForm();
   });
   ui.form.addEventListener("submit", onSubmit);
   ui.probeBtn.addEventListener("click", probeAgain);
@@ -847,11 +849,9 @@ function bind() {
   ui.epUrl.addEventListener("input", clearEpError);
   Object.keys(ui.unc).forEach((k) => ui.unc[k].addEventListener("input", () => ui.unc[k].classList.remove("is-invalid")));
   ui.epName.addEventListener("keydown", (e) => {
-    if (e.key === "Escape") { e.preventDefault(); closeEpForm(); return; }
     if (e.key === "Enter") { e.preventDefault(); if (ui.epUrl.value.trim()) saveEpForm(); else ui.epUrl.focus(); }
   });
   ui.epUrl.addEventListener("keydown", (e) => {
-    if (e.key === "Escape") { e.preventDefault(); closeEpForm(); return; }
     if (e.key === "Enter") { e.preventDefault(); saveEpForm(); }
   });
   ui.saveSettings.addEventListener("click", saveSettings);

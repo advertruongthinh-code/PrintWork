@@ -1,5 +1,5 @@
 // Test-only mock of the Desktop loopback host for Web UI QA screenshots. Not shipped.
-// Usage: node client/tests/WebUI/harness/serve.mjs [port]  then open http://127.0.0.1:<port>/ui/<scenario>/
+// Usage: node client/tests/WebUI/harness/serve.mjs [port, 0 = any]  then open http://127.0.0.1:<port>/ui/<scenario>/
 // Scenarios: mockup, lan-ok, lan-confirm, cert-mismatch, soft-update, update-required, update-progress.
 // Same wire shapes as NativeBridgeController; the dictionary is read from the real Strings.resx.
 import http from "node:http";
@@ -104,7 +104,7 @@ async function api(req, res, path) {
   return send(res, 404, { error_code: "not_found", message: "" });
 }
 
-http.createServer(async (req, res) => {
+const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, "http://127.0.0.1");
   const path = url.pathname;
   if (path === "/local/i18n.js") return send(res, 200, "export const I18N = " + dict + ";\n", MIME[".js"]);
@@ -132,4 +132,4 @@ http.createServer(async (req, res) => {
   const file = normalize(join(webui, path));
   if (!file.startsWith(webui) || !MIME[extname(file)] || !existsSync(file)) return send(res, 404, "", "text/plain");
   return send(res, 200, readFileSync(file), MIME[extname(file)]);
-}).listen(port, "127.0.0.1", () => console.log("http://127.0.0.1:" + port + "/ui/lan-ok/"));
+}).listen(port, "127.0.0.1", () => console.log("http://127.0.0.1:" + server.address().port + "/ui/lan-ok/"));
