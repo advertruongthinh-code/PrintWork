@@ -597,9 +597,9 @@ namespace PrintWork.Core.Tests
         public async Task HiddenUrgentAlerts_AndFileObserverDelegation_WorkAndDisposeCleanly()
         {
             using var tmp = new TempDirScope();
-            string printerDir = Path.Combine(tmp.Path, "Printer1");
-            Directory.CreateDirectory(printerDir);
-            string targetFile = Path.Combine(printerDir, "PW-901_v1.tif");
+            string printerDir = Path.Combine(tmp.Path, "SanXuat");
+            Directory.CreateDirectory(Path.Combine(printerDir, "2026-12-25"));
+            string targetFile = Path.Combine(printerDir, "2026-12-25", "PW-2026-000901_v1_job.tif");
             File.WriteAllText(targetFile, "ready");
 
             var store = new LocalConfigStore(tmp.Path);
@@ -618,7 +618,9 @@ namespace PrintWork.Core.Tests
 
             var observer = new WorkshopFileObserver(
                 (root, relPath, _) => Task.FromResult(
-                    File.Exists(Path.Combine(root, relPath)) ? LocalSmbCheckResult.Exists : LocalSmbCheckResult.Missing),
+                    File.Exists(Path.Combine(root, relPath.Replace('/', Path.DirectorySeparatorChar)))
+                        ? LocalSmbCheckResult.Exists
+                        : LocalSmbCheckResult.Missing),
                 debounceWindow: TimeSpan.FromMilliseconds(20),
                 fallbackPollInterval: TimeSpan.FromSeconds(30));
 
@@ -627,8 +629,8 @@ namespace PrintWork.Core.Tests
                 var readyInjected = new TaskCompletionSource<WorkshopFileReadinessEventArgs>(TaskCreationOptions.RunContinuationsAsynchronously);
                 injected.FileReadinessChanged += (_, e) => readyInjected.TrySetResult(e);
                 injected.AttachScope(DeploymentId, 1, "in01");
-                injected.ConfigurePrinterRoots(new Dictionary<string, string> { ["P1"] = printerDir });
-                injected.UpdateObservedOrders(new[] { new ObservedWorkshopOrder(901, "P1", "PW-901_v1.tif", 1, "g1") });
+                injected.ConfigureWorkshopRoot(printerDir);
+                injected.UpdateObservedOrders(new[] { new ObservedWorkshopOrder(901, "2026-12-25/PW-2026-000901_v1_job.tif", 1, "g1") });
 
                 Task completed = await Task.WhenAny(readyInjected.Task, Task.Delay(3000));
                 Assert.Same(readyInjected.Task, completed);
@@ -636,9 +638,7 @@ namespace PrintWork.Core.Tests
             }
 
             // Injected observer is not disposed by WorkshopDeliveryService.Dispose().
-            observer.Configure(
-                new WorkshopObserverScope(DeploymentId, 2, "in01"),
-                new Dictionary<string, string> { ["P1"] = printerDir });
+            observer.Configure(DeploymentId, 2, "in01", printerDir);
             observer.Dispose();
         }
 

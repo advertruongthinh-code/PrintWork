@@ -1,132 +1,54 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Linq;
 using System.Security;
 using System.Threading;
 using System.Threading.Tasks;
 
 namespace PrintWork.Core.Services
 {
-    public sealed class WorkshopObserverScope : IEquatable<WorkshopObserverScope>
+    public sealed class ObservedWorkshopOrder
     {
-        public WorkshopObserverScope(Guid deploymentId, long sessionId, string username)
+        public ObservedWorkshopOrder(long orderId, string fileRelPath, int fileVersion, string? fileGeneration = null, long? printerId = null)
         {
-            if (deploymentId == Guid.Empty)
-            {
-                throw new ArgumentException("Deployment ID must not be empty.", nameof(deploymentId));
-            }
-            if (sessionId <= 0)
-            {
-                throw new ArgumentOutOfRangeException(nameof(sessionId), "Session ID must be positive.");
-            }
-            if (string.IsNullOrWhiteSpace(username))
-            {
-                throw new ArgumentException("Username must not be empty.", nameof(username));
-            }
+            if (string.IsNullOrWhiteSpace(fileRelPath)) throw new ArgumentException("File relative path must not be empty.", nameof(fileRelPath));
+            OrderId = orderId;
+            FileRelPath = fileRelPath.Trim();
+            FileVersion = fileVersion;
+            FileGeneration = fileGeneration;
+            PrinterId = printerId;
+        }
 
-            DeploymentId = deploymentId;
-            SessionId = sessionId;
-            Username = username.Trim().ToLowerInvariant();
+        public long OrderId { get; }
+        public string FileRelPath { get; }
+        public int FileVersion { get; }
+        public string? FileGeneration { get; }
+        public long? PrinterId { get; }
+
+        internal bool HasSameFileIdentity(ObservedWorkshopOrder other) =>
+            OrderId == other.OrderId && string.Equals(FileRelPath, other.FileRelPath, StringComparison.Ordinal) &&
+            FileVersion == other.FileVersion && string.Equals(FileGeneration, other.FileGeneration, StringComparison.Ordinal) &&
+            PrinterId == other.PrinterId;
+    }
+
+    public enum WorkshopWatcherState { Idle = 0, Watching = 1, Faulted = 2 }
+
+    public sealed class WorkshopFileReadinessEventArgs : EventArgs
+    {
+        public WorkshopFileReadinessEventArgs(
+            Guid deploymentId, long sessionId, string username, long orderId, long? printerId,
+            string fileRelPath, int fileVersion, string? fileGeneration, LocalSmbCheckResult result)
+        {
+            DeploymentId = deploymentId; SessionId = sessionId; Username = username;
+            OrderId = orderId; PrinterId = printerId; FileRelPath = fileRelPath;
+            FileVersion = fileVersion; FileGeneration = fileGeneration; Result = result;
         }
 
         public Guid DeploymentId { get; }
         public long SessionId { get; }
         public string Username { get; }
-
-        public bool Equals(WorkshopObserverScope? other)
-        {
-            return other is not null &&
-                DeploymentId == other.DeploymentId &&
-                SessionId == other.SessionId &&
-                string.Equals(Username, other.Username, StringComparison.Ordinal);
-        }
-
-        public override bool Equals(object? obj) => Equals(obj as WorkshopObserverScope);
-
-        public override int GetHashCode()
-        {
-            unchecked
-            {
-                int hash = DeploymentId.GetHashCode();
-                hash = (hash * 397) ^ SessionId.GetHashCode();
-                hash = (hash * 397) ^ StringComparer.Ordinal.GetHashCode(Username);
-                return hash;
-            }
-        }
-    }
-
-    public sealed class ObservedWorkshopOrder
-    {
-        public ObservedWorkshopOrder(
-            long orderId,
-            string printerKey,
-            string fileRelPath,
-            int fileVersion,
-            string? fileGeneration = null)
-        {
-            if (string.IsNullOrWhiteSpace(printerKey))
-            {
-                throw new ArgumentException("Printer key must not be empty.", nameof(printerKey));
-            }
-            if (string.IsNullOrWhiteSpace(fileRelPath))
-            {
-                throw new ArgumentException("File relative path must not be empty.", nameof(fileRelPath));
-            }
-
-            OrderId = orderId;
-            PrinterKey = printerKey.Trim();
-            FileRelPath = fileRelPath.Trim();
-            FileVersion = fileVersion;
-            FileGeneration = fileGeneration;
-        }
-
         public long OrderId { get; }
-        public string PrinterKey { get; }
-        public string FileRelPath { get; }
-        public int FileVersion { get; }
-        public string? FileGeneration { get; }
-
-        internal bool HasSameFileIdentity(ObservedWorkshopOrder other)
-        {
-            return OrderId == other.OrderId &&
-                string.Equals(PrinterKey, other.PrinterKey, StringComparison.OrdinalIgnoreCase) &&
-                string.Equals(FileRelPath, other.FileRelPath, StringComparison.Ordinal) &&
-                FileVersion == other.FileVersion &&
-                string.Equals(FileGeneration, other.FileGeneration, StringComparison.Ordinal);
-        }
-    }
-
-    public enum WorkshopWatcherState
-    {
-        Idle = 0,
-        Watching = 1,
-        Faulted = 2,
-    }
-
-    public sealed class WorkshopFileReadinessEventArgs : EventArgs
-    {
-        public WorkshopFileReadinessEventArgs(
-            WorkshopObserverScope scope,
-            long orderId,
-            string printerKey,
-            string fileRelPath,
-            int fileVersion,
-            string? fileGeneration,
-            LocalSmbCheckResult result)
-        {
-            Scope = scope;
-            OrderId = orderId;
-            PrinterKey = printerKey;
-            FileRelPath = fileRelPath;
-            FileVersion = fileVersion;
-            FileGeneration = fileGeneration;
-            Result = result;
-        }
-
-        public WorkshopObserverScope Scope { get; }
-        public long OrderId { get; }
-        public string PrinterKey { get; }
+        public long? PrinterId { get; }
         public string FileRelPath { get; }
         public int FileVersion { get; }
         public string? FileGeneration { get; }
@@ -136,30 +58,22 @@ namespace PrintWork.Core.Services
 
     public sealed class WorkshopWatcherStateChangedEventArgs : EventArgs
     {
-        public WorkshopWatcherStateChangedEventArgs(string printerKey, WorkshopWatcherState state, string? errorMessage)
-        {
-            PrinterKey = printerKey;
-            State = state;
-            ErrorMessage = errorMessage;
-        }
-
-        public string PrinterKey { get; }
+        public WorkshopWatcherStateChangedEventArgs(WorkshopWatcherState state, string? errorMessage)
+        { State = state; ErrorMessage = errorMessage; }
         public WorkshopWatcherState State { get; }
         public string? ErrorMessage { get; }
     }
 
-    internal interface IPrinterDirectoryWatcher : IDisposable
+    internal interface IWorkshopDirectoryWatcher : IDisposable
     {
-        string RootPath { get; }
         event Action<string?>? FileChanged;
         event Action<Exception?>? ErrorOccurred;
         void Start();
     }
 
     /// <summary>
-    /// Watches configured workshop printer directories via FileSystemWatcher, ignores rsync temp files,
-    /// coalesces bursts, verifies paths via LocalSmbProbe, and runs a 30-second fallback poll only while
-    /// at least one watcher is faulted.
+    /// Watches the single recursive workshop SanXuat root via FileSystemWatcher, ignores rsync temp files,
+    /// coalesces bursts, verifies paths via LocalSmbProbe, and runs a 30-second fallback poll while faulted or timed out.
     /// </summary>
     public sealed class WorkshopFileObserver : IDisposable
     {
@@ -170,1115 +84,459 @@ namespace PrintWork.Core.Services
         private readonly TimeSpan _debounceWindow;
         private readonly TimeSpan _fallbackPollInterval;
         private readonly Func<TimeSpan, CancellationToken, Task> _delay;
-        private readonly Func<string, IPrinterDirectoryWatcher> _watcherFactory;
-
+        private readonly Func<string, IWorkshopDirectoryWatcher> _watcherFactory;
         private readonly object _lock = new();
-        private readonly Dictionary<string, RootEntry> _roots = new(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<long, ObservedWorkshopOrder> _orders = new();
 
-        private WorkshopObserverScope? _scope;
-        private ScopedCts? _sessionCts;
+        private Guid _deploymentId;
+        private long _sessionId;
+        private string? _username;
+        private string? _rootPath;
+        private IWorkshopDirectoryWatcher? _watcher;
+        private WorkshopWatcherState _state;
+        private bool _rootTimedOut;
+        private CancellationTokenSource? _sessionCts;
+        private CancellationTokenSource? _debounceCts;
         private CancellationTokenSource? _fallbackCts;
-        private bool _fallbackLoopActive;
         private long _generation;
+        private long _watcherSeq;
+        private long _debounceVersion;
         private bool _disposed;
 
-        public WorkshopFileObserver(
-            ILocalSmbProbe smbProbe,
-            TimeSpan? debounceWindow = null,
-            TimeSpan? fallbackPollInterval = null)
+        public WorkshopFileObserver(ILocalSmbProbe smbProbe, TimeSpan? debounceWindow = null, TimeSpan? fallbackPollInterval = null)
             : this(
                 smbProbe is LocalSmbProbe concrete
                     ? (Func<string, string, CancellationToken, Task<LocalSmbCheckResult>>)((root, relPath, ct) =>
                         concrete.ProbeFileUnderRootAsync(root, relPath, null, ct))
-                    : (smbProbe is null
+                    : smbProbe is null
                         ? throw new ArgumentNullException(nameof(smbProbe))
-                        : (_, relPath, ct) => smbProbe.CheckFileExistsAsync(relPath, null, ct)),
-                debounceWindow,
-                fallbackPollInterval,
-                delay: null,
-                watcherFactory: null)
-        {
-        }
-
-        public WorkshopFileObserver(
-            Func<string, string, CancellationToken, Task<LocalSmbCheckResult>> probeFileAsync,
-            TimeSpan? debounceWindow = null,
-            TimeSpan? fallbackPollInterval = null,
-            Func<TimeSpan, CancellationToken, Task>? delay = null)
-            : this(probeFileAsync, debounceWindow, fallbackPollInterval, delay, watcherFactory: null)
-        {
-        }
+                        : (_, relPath, ct) => smbProbe.CheckFileExistsAsync(relPath, null, ct),
+                debounceWindow, fallbackPollInterval, delay: null, watcherFactory: null)
+        { }
 
         internal WorkshopFileObserver(
             Func<string, string, CancellationToken, Task<LocalSmbCheckResult>> probeFileAsync,
-            TimeSpan? debounceWindow,
-            TimeSpan? fallbackPollInterval,
-            Func<TimeSpan, CancellationToken, Task>? delay,
-            Func<string, IPrinterDirectoryWatcher>? watcherFactory)
+            TimeSpan? debounceWindow = null,
+            TimeSpan? fallbackPollInterval = null,
+            Func<TimeSpan, CancellationToken, Task>? delay = null,
+            Func<string, IWorkshopDirectoryWatcher>? watcherFactory = null)
         {
             _probeFileAsync = probeFileAsync ?? throw new ArgumentNullException(nameof(probeFileAsync));
             _debounceWindow = debounceWindow ?? DefaultDebounceWindow;
             _fallbackPollInterval = fallbackPollInterval ?? DefaultFallbackPollInterval;
-            if (_debounceWindow < TimeSpan.Zero)
-            {
-                throw new ArgumentOutOfRangeException(nameof(debounceWindow), "Debounce window cannot be negative.");
-            }
-            if (_fallbackPollInterval <= TimeSpan.Zero)
-            {
-                throw new ArgumentOutOfRangeException(nameof(fallbackPollInterval), "Fallback poll interval must be positive.");
-            }
-
+            if (_debounceWindow < TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(debounceWindow), "Debounce window cannot be negative.");
+            if (_fallbackPollInterval <= TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(fallbackPollInterval), "Fallback poll interval must be positive.");
             _delay = delay ?? Task.Delay;
-            _watcherFactory = watcherFactory ?? (root => new OsFileSystemPrinterWatcher(root));
+            _watcherFactory = watcherFactory ?? (root => new OsFileSystemWorkshopWatcher(root));
         }
 
         public event EventHandler<WorkshopFileReadinessEventArgs>? FileReadinessChanged;
         public event EventHandler<WorkshopWatcherStateChangedEventArgs>? WatcherStateChanged;
 
-        public bool IsFallbackPollingActive
+        public void Configure(Guid deploymentId, long sessionId, string username, string? rootPath)
         {
-            get
-            {
-                lock (_lock)
-                {
-                    return !_disposed && _fallbackLoopActive;
-                }
-            }
-        }
+            if (deploymentId == Guid.Empty) throw new ArgumentException("Deployment ID must not be empty.", nameof(deploymentId));
+            if (sessionId <= 0) throw new ArgumentOutOfRangeException(nameof(sessionId), "Session ID must be positive.");
+            if (string.IsNullOrWhiteSpace(username)) throw new ArgumentException("Username must not be empty.", nameof(username));
 
-        public IReadOnlyDictionary<string, WorkshopWatcherState> GetWatcherStates()
-        {
-            lock (_lock)
-            {
-                var snapshot = new Dictionary<string, WorkshopWatcherState>(StringComparer.OrdinalIgnoreCase);
-                foreach (RootEntry entry in _roots.Values)
-                {
-                    snapshot[entry.PrinterKey] = entry.State;
-                }
-                return snapshot;
-            }
-        }
-
-        public void Configure(WorkshopObserverScope scope, IReadOnlyDictionary<string, string> printerRoots)
-        {
-            if (scope is null)
-            {
-                throw new ArgumentNullException(nameof(scope));
-            }
-            if (printerRoots is null)
-            {
-                throw new ArgumentNullException(nameof(printerRoots));
-            }
-
-            List<IPrinterDirectoryWatcher> oldWatchers;
-            ScopedCts? oldSessionCts;
-            CancellationTokenSource? oldFallbackCts;
-            CancellationTokenSource? newFallbackCts = null;
+            string normalizedUsername = username.Trim().ToLowerInvariant();
+            string? normalizedRoot = NormalizeRootPath(rootPath);
+            (IWorkshopDirectoryWatcher? Watcher, CancellationTokenSource? Session, CancellationTokenSource? Debounce, CancellationTokenSource? Fallback) old;
+            CancellationToken sessionToken;
             long generation;
-            var stateEvents = new List<WorkshopWatcherStateChangedEventArgs>();
-            var toStart = new List<(RootEntry Entry, IPrinterDirectoryWatcher Watcher)>();
-
-            var validRoots = new List<KeyValuePair<string, string>>();
-            foreach (KeyValuePair<string, string> pair in printerRoots)
-            {
-                if (!string.IsNullOrWhiteSpace(pair.Key) && !string.IsNullOrWhiteSpace(pair.Value))
-                {
-                    string normalizedRoot = NormalizeRootPath(pair.Value);
-                    if (normalizedRoot.Length > 0)
-                    {
-                        validRoots.Add(new KeyValuePair<string, string>(pair.Key.Trim(), normalizedRoot));
-                    }
-                }
-            }
+            List<ProbeSnapshot>? existingOrders = null;
 
             lock (_lock)
             {
-                if (_disposed)
-                {
-                    throw new ObjectDisposedException(nameof(WorkshopFileObserver));
-                }
+                if (_disposed) throw new ObjectDisposedException(nameof(WorkshopFileObserver));
+                bool scopeChanged = _deploymentId != deploymentId || _sessionId != sessionId ||
+                    !string.Equals(_username, normalizedUsername, StringComparison.Ordinal);
 
-                (oldWatchers, oldSessionCts, oldFallbackCts) = TeardownLocked(clearOrders: !scope.Equals(_scope));
-                _scope = scope;
-                _sessionCts = new ScopedCts();
+                old = TeardownLocked(clearOrders: scopeChanged);
+                _deploymentId = deploymentId;
+                _sessionId = sessionId;
+                _username = normalizedUsername;
+                _rootPath = normalizedRoot;
+                _sessionCts = new CancellationTokenSource();
+                sessionToken = _sessionCts.Token;
                 generation = ++_generation;
-
-                foreach (KeyValuePair<string, string> pair in validRoots)
-                {
-                    _roots[pair.Key] = new RootEntry(pair.Key, pair.Value);
-                }
+                if (normalizedRoot is not null && _orders.Count > 0) existingOrders = CollectSnapshotsLocked(null);
             }
 
-            CancelAndDisposeOld(oldWatchers, oldSessionCts, oldFallbackCts);
-
-            bool hasFaulted = false;
-            foreach (KeyValuePair<string, string> pair in validRoots)
-            {
-                IPrinterDirectoryWatcher? watcher = null;
-                string? errorMessage = null;
-                try
-                {
-                    watcher = _watcherFactory(pair.Value);
-                    IPrinterDirectoryWatcher captured = watcher;
-                    captured.FileChanged += path => OnWatcherFileChanged(generation, pair.Key, captured, path);
-                    captured.ErrorOccurred += ex => OnWatcherError(generation, pair.Key, captured, ex);
-                }
-                catch (Exception ex) when (IsRecoverableWatcherException(ex))
-                {
-                    errorMessage = ex.Message;
-                    SafeDispose(watcher);
-                    watcher = null;
-                }
-
-                bool registered = false;
-                lock (_lock)
-                {
-                    if (!_disposed && _generation == generation && _roots.TryGetValue(pair.Key, out RootEntry? entry))
-                    {
-                        if (watcher is not null)
-                        {
-                            entry.Watcher = watcher;
-                            entry.State = WorkshopWatcherState.Watching;
-                            toStart.Add((entry, watcher));
-                            registered = true;
-                        }
-                        else
-                        {
-                            entry.State = WorkshopWatcherState.Faulted;
-                            hasFaulted = true;
-                            stateEvents.Add(new WorkshopWatcherStateChangedEventArgs(pair.Key, WorkshopWatcherState.Faulted, errorMessage));
-                        }
-                    }
-                }
-
-                if (!registered && watcher is not null)
-                {
-                    SafeDispose(watcher);
-                }
-            }
-
-            foreach ((RootEntry entry, IPrinterDirectoryWatcher watcher) in toStart)
-            {
-                try
-                {
-                    watcher.Start();
-                    lock (_lock)
-                    {
-                        if (!_disposed && _generation == generation && ReferenceEquals(entry.Watcher, watcher))
-                        {
-                            stateEvents.Add(new WorkshopWatcherStateChangedEventArgs(entry.PrinterKey, WorkshopWatcherState.Watching, null));
-                        }
-                    }
-                }
-                catch (Exception ex) when (IsRecoverableWatcherException(ex))
-                {
-                    SafeDispose(watcher);
-                    lock (_lock)
-                    {
-                        if (!_disposed && _generation == generation && ReferenceEquals(entry.Watcher, watcher))
-                        {
-                            entry.Watcher = null;
-                            entry.State = WorkshopWatcherState.Faulted;
-                            hasFaulted = true;
-                            stateEvents.Add(new WorkshopWatcherStateChangedEventArgs(entry.PrinterKey, WorkshopWatcherState.Faulted, ex.Message));
-                        }
-                    }
-                }
-            }
-
-            ScopedCts? loopSessionCts = null;
-            if (hasFaulted)
-            {
-                lock (_lock)
-                {
-                    if (!_disposed && _generation == generation && !_fallbackLoopActive && HasFaultedRootLocked())
-                    {
-                        newFallbackCts = StartFallbackLoopLocked(out loopSessionCts);
-                    }
-                }
-            }
-
-            EmitStateChanges(stateEvents);
-
-            if (newFallbackCts is not null && loopSessionCts is not null)
-            {
-                RunBackground(() => RunFallbackLoopAsync(generation, loopSessionCts, newFallbackCts));
-            }
+            Cleanup(old);
+            if (normalizedRoot is null) return;
+            RunBackground(() => { RegisterWatcher(generation, normalizedRoot, sessionToken, forceReplace: false); return Task.CompletedTask; });
+            if (existingOrders is { Count: > 0 }) RunBackground(() => ProbeSnapshotsAsync(existingOrders, sessionToken, CancellationToken.None));
         }
 
         public void SetTrackedOrders(IEnumerable<ObservedWorkshopOrder> orders, bool probeImmediately = true)
         {
-            if (orders is null)
-            {
-                throw new ArgumentNullException(nameof(orders));
-            }
-
+            if (orders is null) throw new ArgumentNullException(nameof(orders));
             List<ProbeSnapshot>? toProbe = null;
-            ScopedCts? sessionCts = null;
+            CancellationToken sessionToken = default;
 
             lock (_lock)
             {
-                if (_disposed)
-                {
-                    throw new ObjectDisposedException(nameof(WorkshopFileObserver));
-                }
-
+                if (_disposed) throw new ObjectDisposedException(nameof(WorkshopFileObserver));
                 var nextOrders = new Dictionary<long, ObservedWorkshopOrder>();
-                var changedOrderIds = new HashSet<long>();
+                var changedIds = new HashSet<long>();
                 foreach (ObservedWorkshopOrder order in orders)
                 {
-                    if (order is null)
-                    {
-                        continue;
-                    }
-
+                    if (order is null) continue;
                     nextOrders[order.OrderId] = order;
-                    if (!_orders.TryGetValue(order.OrderId, out ObservedWorkshopOrder? existing) ||
-                        !existing.HasSameFileIdentity(order))
-                    {
-                        changedOrderIds.Add(order.OrderId);
-                    }
+                    if (!_orders.TryGetValue(order.OrderId, out ObservedWorkshopOrder? existing) || !existing.HasSameFileIdentity(order))
+                        changedIds.Add(order.OrderId);
                 }
 
                 _orders.Clear();
-                foreach (KeyValuePair<long, ObservedWorkshopOrder> pair in nextOrders)
+                foreach (KeyValuePair<long, ObservedWorkshopOrder> pair in nextOrders) _orders[pair.Key] = pair.Value;
+                if (probeImmediately && _rootPath is not null && _sessionCts is not null && changedIds.Count > 0)
                 {
-                    _orders[pair.Key] = pair.Value;
-                }
-
-                if (probeImmediately && _scope is not null && changedOrderIds.Count > 0 && _sessionCts is not null && _sessionCts.TryAcquire())
-                {
-                    sessionCts = _sessionCts;
-                    toProbe = CollectSnapshotsLocked(null, changedOrderIds);
-                    if (toProbe.Count == 0)
-                    {
-                        sessionCts.Release();
-                        sessionCts = null;
-                    }
+                    sessionToken = _sessionCts.Token;
+                    toProbe = CollectSnapshotsLocked(changedIds);
                 }
             }
 
-            if (toProbe is not null && sessionCts is not null)
-            {
-                RunBackground(() => ProbeSnapshotsAndReleaseAsync(toProbe, sessionCts, CancellationToken.None));
-            }
+            if (toProbe is { Count: > 0 }) RunBackground(() => ProbeSnapshotsAsync(toProbe, sessionToken, CancellationToken.None));
         }
 
-        public void TrackOrder(ObservedWorkshopOrder order, bool probeImmediately = true)
-        {
-            if (order is null)
-            {
-                throw new ArgumentNullException(nameof(order));
-            }
-
-            List<ProbeSnapshot>? toProbe = null;
-            ScopedCts? sessionCts = null;
-
-            lock (_lock)
-            {
-                if (_disposed)
-                {
-                    throw new ObjectDisposedException(nameof(WorkshopFileObserver));
-                }
-
-                bool changed = !_orders.TryGetValue(order.OrderId, out ObservedWorkshopOrder? existing) ||
-                    !existing.HasSameFileIdentity(order);
-                _orders[order.OrderId] = order;
-
-                if (probeImmediately && changed && _scope is not null && _sessionCts is not null && _sessionCts.TryAcquire())
-                {
-                    sessionCts = _sessionCts;
-                    toProbe = CollectSnapshotsLocked(null, new HashSet<long> { order.OrderId });
-                    if (toProbe.Count == 0)
-                    {
-                        sessionCts.Release();
-                        sessionCts = null;
-                    }
-                }
-            }
-
-            if (toProbe is not null && sessionCts is not null)
-            {
-                RunBackground(() => ProbeSnapshotsAndReleaseAsync(toProbe, sessionCts, CancellationToken.None));
-            }
-        }
-
-        public void UntrackOrder(long orderId)
-        {
-            lock (_lock)
-            {
-                _orders.Remove(orderId);
-            }
-        }
-
-        public async Task ProbeNowAsync(string? printerKey = null, CancellationToken ct = default)
+        public Task ProbeNowAsync(CancellationToken ct = default)
         {
             List<ProbeSnapshot> snapshots;
-            ScopedCts? sessionCts = null;
-            HashSet<string>? keyFilter = null;
-            if (printerKey is not null)
-            {
-                if (string.IsNullOrWhiteSpace(printerKey))
-                {
-                    return;
-                }
-                keyFilter = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { printerKey.Trim() };
-            }
-
+            CancellationToken sessionToken;
             lock (_lock)
             {
-                if (_disposed || _scope is null || _sessionCts is null || !_sessionCts.TryAcquire())
-                {
-                    return;
-                }
-
-                sessionCts = _sessionCts;
-                snapshots = CollectSnapshotsLocked(keyFilter, orderIdFilter: null);
+                if (_disposed || _rootPath is null || _sessionCts is null || _orders.Count == 0) return Task.CompletedTask;
+                sessionToken = _sessionCts.Token;
+                snapshots = CollectSnapshotsLocked(null);
             }
-
-            await ProbeSnapshotsAndReleaseAsync(snapshots, sessionCts, ct).ConfigureAwait(false);
+            return ProbeSnapshotsAsync(snapshots, sessionToken, ct);
         }
 
         public async Task NotifySmbReconnectedAsync(CancellationToken ct = default)
         {
             long generation;
-            lock (_lock)
-            {
-                if (_disposed || _scope is null)
-                {
-                    return;
-                }
-
-                generation = _generation;
-            }
-
-            await TryRecoverFaultedWatchersAsync(generation, probeAffectedRoots: false, ct).ConfigureAwait(false);
-            await ProbeNowAsync(printerKey: null, ct).ConfigureAwait(false);
-        }
-
-        public void Reset()
-        {
-            List<IPrinterDirectoryWatcher> oldWatchers;
-            ScopedCts? oldSessionCts;
-            CancellationTokenSource? oldFallbackCts;
-
-            lock (_lock)
-            {
-                if (_disposed)
-                {
-                    return;
-                }
-
-                (oldWatchers, oldSessionCts, oldFallbackCts) = TeardownLocked(clearOrders: true);
-                _scope = null;
-                _generation++;
-            }
-
-            CancelAndDisposeOld(oldWatchers, oldSessionCts, oldFallbackCts);
-        }
-
-        public void Dispose()
-        {
-            List<IPrinterDirectoryWatcher> oldWatchers;
-            ScopedCts? oldSessionCts;
-            CancellationTokenSource? oldFallbackCts;
-
-            lock (_lock)
-            {
-                if (_disposed)
-                {
-                    return;
-                }
-
-                _disposed = true;
-                (oldWatchers, oldSessionCts, oldFallbackCts) = TeardownLocked(clearOrders: true);
-                _scope = null;
-                _generation++;
-            }
-
-            CancelAndDisposeOld(oldWatchers, oldSessionCts, oldFallbackCts);
-        }
-
-        private void OnWatcherFileChanged(long generation, string printerKey, IPrinterDirectoryWatcher source, string? fullPath)
-        {
             string rootPath;
-            CancellationTokenSource? debounceCts = null;
-            CancellationTokenSource? oldDebounceCts;
-            ScopedCts? sessionCts = null;
-            long debounceVersion;
-
+            CancellationToken sessionToken;
             lock (_lock)
             {
-                if (_disposed || _generation != generation ||
-                    !_roots.TryGetValue(printerKey, out RootEntry? entry) ||
-                    !ReferenceEquals(entry.Watcher, source))
-                {
-                    return;
-                }
-
-                rootPath = entry.RootPath;
-                if (LocalSmbProbe.IsIgnoredRsyncTempName(GetRelativeOrFileName(rootPath, fullPath)))
-                {
-                    return;
-                }
-
-                if (_sessionCts is null || !_sessionCts.TryAcquire())
-                {
-                    return;
-                }
-
-                sessionCts = _sessionCts;
-                oldDebounceCts = entry.DebounceCts;
-                debounceCts = new CancellationTokenSource();
-                debounceVersion = ++entry.DebounceVersion;
-                entry.DebounceCts = debounceCts;
+                if (_disposed || _rootPath is null || _sessionCts is null) return;
+                generation = _generation; rootPath = _rootPath; sessionToken = _sessionCts.Token;
             }
-
-            CancelQuietly(oldDebounceCts);
-            RunBackground(() => DebouncedProbeAsync(generation, printerKey, debounceVersion, sessionCts, debounceCts));
+            await Task.Run(() => RegisterWatcher(generation, rootPath, sessionToken, forceReplace: true), ct).ConfigureAwait(false);
+            await ProbeNowAsync(ct).ConfigureAwait(false);
         }
 
-        private async Task DebouncedProbeAsync(
-            long generation,
-            string printerKey,
-            long debounceVersion,
-            ScopedCts sessionCts,
-            CancellationTokenSource debounceCts)
+        public void Reset() => ClearState(markDisposed: false);
+        public void Dispose() => ClearState(markDisposed: true);
+
+        private void ClearState(bool markDisposed)
+        {
+            (IWorkshopDirectoryWatcher? Watcher, CancellationTokenSource? Session, CancellationTokenSource? Debounce, CancellationTokenSource? Fallback) old;
+            lock (_lock)
+            {
+                if (_disposed) return;
+                if (markDisposed) _disposed = true;
+                old = TeardownLocked(clearOrders: true);
+                _deploymentId = Guid.Empty; _sessionId = 0; _username = null; _rootPath = null; _generation++;
+            }
+            Cleanup(old);
+        }
+
+        private void RegisterWatcher(long generation, string rootPath, CancellationToken sessionToken, bool forceReplace)
+        {
+            IWorkshopDirectoryWatcher? oldWatcher = null;
+            long seq;
+            lock (_lock)
+            {
+                if (_disposed || _generation != generation || !string.Equals(_rootPath, rootPath, StringComparison.OrdinalIgnoreCase)) return;
+                if (forceReplace) { oldWatcher = _watcher; _watcher = null; }
+                seq = ++_watcherSeq;
+            }
+            SafeDispose(oldWatcher);
+
+            IWorkshopDirectoryWatcher? watcher = null;
+            try
+            {
+                watcher = _watcherFactory(rootPath);
+                IWorkshopDirectoryWatcher captured = watcher;
+                captured.FileChanged += relPath => OnWatcherFileChanged(generation, captured, relPath);
+                captured.ErrorOccurred += ex => OnWatcherError(generation, captured, ex);
+            }
+            catch (Exception ex) when (IsRecoverableWatcherException(ex))
+            {
+                SafeDispose(watcher);
+                FaultWatcher(generation, seq, expectedWatcher: null, sessionToken, ex.Message);
+                return;
+            }
+
+            bool installed = false;
+            lock (_lock)
+            {
+                if (!_disposed && _generation == generation && _watcherSeq == seq)
+                { oldWatcher = _watcher; _watcher = watcher; _state = WorkshopWatcherState.Watching; installed = true; }
+            }
+            if (!installed) { SafeDispose(watcher); return; }
+            SafeDispose(oldWatcher);
+
+            try { watcher.Start(); }
+            catch (Exception ex) when (IsRecoverableWatcherException(ex))
+            {
+                SafeDispose(watcher);
+                FaultWatcher(generation, seq, expectedWatcher: watcher, sessionToken, ex.Message);
+                return;
+            }
+
+            CancellationTokenSource? fallbackToCancel = null;
+            bool emitWatching = false;
+            lock (_lock)
+            {
+                if (!_disposed && _generation == generation && ReferenceEquals(_watcher, watcher))
+                {
+                    emitWatching = true;
+                    if (!_rootTimedOut) { fallbackToCancel = _fallbackCts; _fallbackCts = null; }
+                }
+            }
+            CancelQuietly(fallbackToCancel);
+            if (emitWatching) WatcherStateChanged?.Invoke(this, new WorkshopWatcherStateChangedEventArgs(WorkshopWatcherState.Watching, null));
+        }
+
+        private void FaultWatcher(long generation, long seq, IWorkshopDirectoryWatcher? expectedWatcher, CancellationToken sessionToken, string? error)
+        {
+            CancellationTokenSource? newFallback = null;
+            bool emit = false;
+            lock (_lock)
+            {
+                bool matches = expectedWatcher is not null ? ReferenceEquals(_watcher, expectedWatcher) : _watcherSeq == seq;
+                if (!_disposed && _generation == generation && matches)
+                { _watcher = null; _state = WorkshopWatcherState.Faulted; emit = true; newFallback = EnsureFallbackLoopLocked(); }
+            }
+            if (emit) WatcherStateChanged?.Invoke(this, new WorkshopWatcherStateChangedEventArgs(WorkshopWatcherState.Faulted, error));
+            if (newFallback is not null) RunBackground(() => RunFallbackLoopAsync(generation, sessionToken, newFallback));
+        }
+
+        private void OnWatcherFileChanged(long generation, IWorkshopDirectoryWatcher source, string? relativePath)
+        {
+            CancellationTokenSource? oldDebounce;
+            CancellationTokenSource debounceCts;
+            CancellationToken sessionToken;
+            long debounceVersion;
+            lock (_lock)
+            {
+                if (_disposed || _generation != generation || !ReferenceEquals(_watcher, source) || _sessionCts is null) return;
+                if (LocalSmbProbe.IsIgnoredRsyncTempName(relativePath)) return;
+                sessionToken = _sessionCts.Token;
+                oldDebounce = _debounceCts;
+                debounceCts = new CancellationTokenSource();
+                debounceVersion = ++_debounceVersion;
+                _debounceCts = debounceCts;
+            }
+            CancelQuietly(oldDebounce);
+            RunBackground(() => DebouncedProbeAsync(generation, debounceVersion, sessionToken, debounceCts));
+        }
+
+        private async Task DebouncedProbeAsync(long generation, long debounceVersion, CancellationToken sessionToken, CancellationTokenSource debounceCts)
         {
             List<ProbeSnapshot>? snapshots = null;
             try
             {
-                using var linked = CancellationTokenSource.CreateLinkedTokenSource(sessionCts.Token, debounceCts.Token);
-                if (_debounceWindow > TimeSpan.Zero)
-                {
-                    await _delay(_debounceWindow, linked.Token).ConfigureAwait(false);
-                }
-
+                using var linked = CancellationTokenSource.CreateLinkedTokenSource(sessionToken, debounceCts.Token);
+                if (_debounceWindow > TimeSpan.Zero) await _delay(_debounceWindow, linked.Token).ConfigureAwait(false);
                 lock (_lock)
                 {
-                    if (_disposed || _generation != generation ||
-                        !_roots.TryGetValue(printerKey, out RootEntry? entry) ||
-                        !ReferenceEquals(entry.DebounceCts, debounceCts) ||
-                        entry.DebounceVersion != debounceVersion)
-                    {
-                        return;
-                    }
-
-                    entry.DebounceCts = null;
-                    if (sessionCts.TryAcquire())
-                    {
-                        snapshots = CollectSnapshotsLocked(
-                            new HashSet<string>(StringComparer.OrdinalIgnoreCase) { printerKey },
-                            orderIdFilter: null);
-                    }
+                    if (_disposed || _generation != generation || !ReferenceEquals(_debounceCts, debounceCts) || _debounceVersion != debounceVersion) return;
+                    _debounceCts = null;
+                    snapshots = CollectSnapshotsLocked(null);
                 }
             }
-            catch (OperationCanceledException)
-            {
-                return;
-            }
-            finally
-            {
-                debounceCts.Dispose();
-                sessionCts.Release();
-            }
+            catch (OperationCanceledException) { return; }
+            finally { debounceCts.Dispose(); }
 
-            if (snapshots is not null)
-            {
-                await ProbeSnapshotsAndReleaseAsync(snapshots, sessionCts, CancellationToken.None).ConfigureAwait(false);
-            }
+            if (snapshots is { Count: > 0 }) await ProbeSnapshotsAsync(snapshots, sessionToken, CancellationToken.None).ConfigureAwait(false);
         }
 
-        private void OnWatcherError(long generation, string printerKey, IPrinterDirectoryWatcher source, Exception? ex)
+        private void OnWatcherError(long generation, IWorkshopDirectoryWatcher source, Exception? ex)
         {
-            IPrinterDirectoryWatcher? brokenWatcher;
-            CancellationTokenSource? oldDebounceCts;
-            CancellationTokenSource? newFallbackCts = null;
-            ScopedCts? loopSessionCts = null;
-            ScopedCts? immediateProbeCts = null;
+            IWorkshopDirectoryWatcher? brokenWatcher;
+            CancellationTokenSource? oldDebounce;
+            CancellationTokenSource? newFallback;
+            CancellationToken sessionToken;
             List<ProbeSnapshot>? immediateSnapshots = null;
-
             lock (_lock)
             {
-                if (_disposed || _generation != generation ||
-                    !_roots.TryGetValue(printerKey, out RootEntry? entry) ||
-                    !ReferenceEquals(entry.Watcher, source))
-                {
-                    return;
-                }
-
-                brokenWatcher = entry.Watcher;
-                entry.Watcher = null;
-                oldDebounceCts = entry.DebounceCts;
-                entry.DebounceCts = null;
-                entry.DebounceVersion++;
-                entry.State = WorkshopWatcherState.Faulted;
-
-                if (!_fallbackLoopActive)
-                {
-                    newFallbackCts = StartFallbackLoopLocked(out loopSessionCts);
-                }
-
-                if (_scope is not null && _sessionCts is not null && _sessionCts.TryAcquire())
-                {
-                    immediateProbeCts = _sessionCts;
-                    immediateSnapshots = CollectSnapshotsLocked(
-                        new HashSet<string>(StringComparer.OrdinalIgnoreCase) { printerKey },
-                        orderIdFilter: null);
-                    if (immediateSnapshots.Count == 0)
-                    {
-                        immediateProbeCts.Release();
-                        immediateProbeCts = null;
-                    }
-                }
+                if (_disposed || _generation != generation || !ReferenceEquals(_watcher, source) || _sessionCts is null) return;
+                brokenWatcher = _watcher; _watcher = null; _watcherSeq++;
+                oldDebounce = _debounceCts; _debounceCts = null; _debounceVersion++;
+                _state = WorkshopWatcherState.Faulted;
+                sessionToken = _sessionCts.Token;
+                newFallback = EnsureFallbackLoopLocked();
+                if (_rootPath is not null && _orders.Count > 0) immediateSnapshots = CollectSnapshotsLocked(null);
             }
-
-            CancelQuietly(oldDebounceCts);
+            CancelQuietly(oldDebounce);
             SafeDispose(brokenWatcher);
-            EmitStateChanges(new[]
-            {
-                new WorkshopWatcherStateChangedEventArgs(printerKey, WorkshopWatcherState.Faulted, ex?.Message),
-            });
-
-            if (immediateSnapshots is not null && immediateProbeCts is not null)
-            {
-                RunBackground(() => ProbeSnapshotsAndReleaseAsync(immediateSnapshots, immediateProbeCts, CancellationToken.None));
-            }
-
-            if (newFallbackCts is not null && loopSessionCts is not null)
-            {
-                RunBackground(() => RunFallbackLoopAsync(generation, loopSessionCts, newFallbackCts));
-            }
+            WatcherStateChanged?.Invoke(this, new WorkshopWatcherStateChangedEventArgs(WorkshopWatcherState.Faulted, ex?.Message));
+            if (immediateSnapshots is { Count: > 0 }) RunBackground(() => ProbeSnapshotsAsync(immediateSnapshots, sessionToken, CancellationToken.None));
+            if (newFallback is not null) RunBackground(() => RunFallbackLoopAsync(generation, sessionToken, newFallback));
         }
 
-        private async Task RunFallbackLoopAsync(long generation, ScopedCts sessionCts, CancellationTokenSource fallbackCts)
+        private async Task RunFallbackLoopAsync(long generation, CancellationToken sessionToken, CancellationTokenSource fallbackCts)
         {
             try
             {
-                using var linked = CancellationTokenSource.CreateLinkedTokenSource(sessionCts.Token, fallbackCts.Token);
+                using var linked = CancellationTokenSource.CreateLinkedTokenSource(sessionToken, fallbackCts.Token);
                 while (!linked.Token.IsCancellationRequested)
                 {
                     await _delay(_fallbackPollInterval, linked.Token).ConfigureAwait(false);
-                    if (linked.Token.IsCancellationRequested)
+                    if (linked.Token.IsCancellationRequested) break;
+
+                    bool needsWatcher;
+                    string? rootPath;
+                    List<ProbeSnapshot> snapshots;
+                    lock (_lock)
                     {
-                        break;
+                        if (_disposed || _generation != generation || _rootPath is null) break;
+                        needsWatcher = _state != WorkshopWatcherState.Watching || _watcher is null;
+                        rootPath = _rootPath;
+                        snapshots = CollectSnapshotsLocked(null);
                     }
 
-                    await TryRecoverFaultedWatchersAsync(generation, probeAffectedRoots: true, linked.Token).ConfigureAwait(false);
+                    if (needsWatcher && rootPath is not null) RegisterWatcher(generation, rootPath, sessionToken, forceReplace: false);
+                    // Unlinked from fallbackCts so RegisterWatcher canceling fallbackCts on recovery still runs this probe.
+                    bool hadTimeout = snapshots.Count > 0 && await ProbeSnapshotsAsync(snapshots, sessionToken, CancellationToken.None).ConfigureAwait(false);
 
                     lock (_lock)
                     {
-                        if (_disposed || _generation != generation || !HasFaultedRootLocked())
-                        {
-                            if (ReferenceEquals(_fallbackCts, fallbackCts))
-                            {
-                                _fallbackLoopActive = false;
-                                _fallbackCts = null;
-                            }
-                            break;
-                        }
+                        if (_disposed || _generation != generation || !ReferenceEquals(_fallbackCts, fallbackCts)) break;
+                        if (_state == WorkshopWatcherState.Watching && !hadTimeout) { _rootTimedOut = false; _fallbackCts = null; break; }
                     }
                 }
             }
-            catch (OperationCanceledException)
-            {
-                // Expected when all faulted watchers recover or the observer resets/disposes.
-            }
+            catch (OperationCanceledException) { }
             finally
             {
-                lock (_lock)
-                {
-                    if (ReferenceEquals(_fallbackCts, fallbackCts))
-                    {
-                        _fallbackLoopActive = false;
-                        _fallbackCts = null;
-                    }
-                }
+                lock (_lock) { if (ReferenceEquals(_fallbackCts, fallbackCts)) _fallbackCts = null; }
                 fallbackCts.Dispose();
-                sessionCts.Release();
             }
         }
 
-        private async Task TryRecoverFaultedWatchersAsync(long generation, bool probeAffectedRoots, CancellationToken ct)
+        private async Task<bool> ProbeSnapshotsAsync(List<ProbeSnapshot> snapshots, CancellationToken sessionToken, CancellationToken callerCt)
         {
-            var faulted = new List<(string PrinterKey, string RootPath)>();
-            lock (_lock)
+            if (snapshots.Count == 0) return false;
+            bool hadTimeout = false;
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(sessionToken, callerCt);
+            foreach (ProbeSnapshot s in snapshots)
             {
-                if (_disposed || _generation != generation)
-                {
-                    return;
-                }
+                if (linked.Token.IsCancellationRequested) return hadTimeout;
+                LocalSmbCheckResult result;
+                try { result = await _probeFileAsync(s.RootPath, s.Order.FileRelPath, linked.Token).ConfigureAwait(false); }
+                catch (OperationCanceledException) when (linked.Token.IsCancellationRequested) { return hadTimeout; }
 
-                foreach (RootEntry entry in _roots.Values)
-                {
-                    if (entry.State == WorkshopWatcherState.Faulted)
-                    {
-                        faulted.Add((entry.PrinterKey, entry.RootPath));
-                    }
-                }
-
-                if (faulted.Count == 0)
-                {
-                    StopFallbackLoopLocked();
-                    return;
-                }
-            }
-
-            var affectedKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            var stateEvents = new List<WorkshopWatcherStateChangedEventArgs>();
-            CancellationTokenSource? fallbackToCancel = null;
-
-            foreach ((string printerKey, string rootPath) in faulted)
-            {
-                ct.ThrowIfCancellationRequested();
-                affectedKeys.Add(printerKey);
-
-                IPrinterDirectoryWatcher? watcher = null;
-                try
-                {
-                    watcher = _watcherFactory(rootPath);
-                    IPrinterDirectoryWatcher captured = watcher;
-                    captured.FileChanged += path => OnWatcherFileChanged(generation, printerKey, captured, path);
-                    captured.ErrorOccurred += ex => OnWatcherError(generation, printerKey, captured, ex);
-                }
-                catch (Exception ex) when (IsRecoverableWatcherException(ex))
-                {
-                    SafeDispose(watcher);
-                    continue;
-                }
-
-                bool installed = false;
+                CancellationTokenSource? newFallback = null;
+                bool isCurrent;
                 lock (_lock)
                 {
-                    if (!_disposed && _generation == generation &&
-                        _roots.TryGetValue(printerKey, out RootEntry? entry) &&
-                        string.Equals(entry.RootPath, rootPath, StringComparison.OrdinalIgnoreCase) &&
-                        entry.State == WorkshopWatcherState.Faulted)
-                    {
-                        entry.Watcher = watcher;
-                        entry.State = WorkshopWatcherState.Watching;
-                        installed = true;
-                    }
+                    isCurrent = !_disposed && _generation == s.Generation && _deploymentId == s.DeploymentId &&
+                        _sessionId == s.SessionId && string.Equals(_username, s.Username, StringComparison.Ordinal) &&
+                        string.Equals(_rootPath, s.RootPath, StringComparison.OrdinalIgnoreCase) &&
+                        _orders.TryGetValue(s.Order.OrderId, out ObservedWorkshopOrder? cur) && cur.HasSameFileIdentity(s.Order);
+                    if (isCurrent && result == LocalSmbCheckResult.TimedOut) { hadTimeout = true; _rootTimedOut = true; newFallback = EnsureFallbackLoopLocked(); }
                 }
+                if (!isCurrent) continue;
+                if (newFallback is not null) RunBackground(() => RunFallbackLoopAsync(s.Generation, sessionToken, newFallback));
 
-                if (!installed)
-                {
-                    SafeDispose(watcher);
-                    continue;
-                }
-
-                try
-                {
-                    watcher.Start();
-                    lock (_lock)
-                    {
-                        if (!_disposed && _generation == generation &&
-                            _roots.TryGetValue(printerKey, out RootEntry? entry) &&
-                            ReferenceEquals(entry.Watcher, watcher))
-                        {
-                            stateEvents.Add(new WorkshopWatcherStateChangedEventArgs(printerKey, WorkshopWatcherState.Watching, null));
-                            if (!HasFaultedRootLocked() && fallbackToCancel is null)
-                            {
-                                fallbackToCancel = StopFallbackLoopLocked();
-                            }
-                        }
-                    }
-                }
-                catch (Exception ex) when (IsRecoverableWatcherException(ex))
-                {
-                    SafeDispose(watcher);
-                    lock (_lock)
-                    {
-                        if (!_disposed && _generation == generation &&
-                            _roots.TryGetValue(printerKey, out RootEntry? entry) &&
-                            ReferenceEquals(entry.Watcher, watcher))
-                        {
-                            entry.Watcher = null;
-                            entry.State = WorkshopWatcherState.Faulted;
-                        }
-                    }
-                }
+                FileReadinessChanged?.Invoke(this, new WorkshopFileReadinessEventArgs(
+                    s.DeploymentId, s.SessionId, s.Username, s.Order.OrderId, s.Order.PrinterId,
+                    s.Order.FileRelPath, s.Order.FileVersion, s.Order.FileGeneration, result));
             }
-
-            CancelQuietly(fallbackToCancel);
-            EmitStateChanges(stateEvents);
-
-            if (probeAffectedRoots && affectedKeys.Count > 0)
-            {
-                List<ProbeSnapshot> snapshots;
-                ScopedCts? sessionCts = null;
-                lock (_lock)
-                {
-                    if (_disposed || _generation != generation || _sessionCts is null || !_sessionCts.TryAcquire())
-                    {
-                        return;
-                    }
-                    sessionCts = _sessionCts;
-                    snapshots = CollectSnapshotsLocked(affectedKeys, orderIdFilter: null);
-                }
-
-                await ProbeSnapshotsAndReleaseAsync(snapshots, sessionCts, CancellationToken.None).ConfigureAwait(false);
-            }
+            return hadTimeout;
         }
 
-        private async Task ProbeSnapshotsAndReleaseAsync(
-            List<ProbeSnapshot> snapshots,
-            ScopedCts sessionCts,
-            CancellationToken callerCt)
-        {
-            try
-            {
-                if (snapshots.Count == 0)
-                {
-                    return;
-                }
-
-                using var linked = CancellationTokenSource.CreateLinkedTokenSource(sessionCts.Token, callerCt);
-                foreach (ProbeSnapshot snapshot in snapshots)
-                {
-                    if (linked.Token.IsCancellationRequested)
-                    {
-                        return;
-                    }
-
-                    LocalSmbCheckResult result;
-                    try
-                    {
-                        result = await _probeFileAsync(snapshot.RootPath, snapshot.Order.FileRelPath, linked.Token).ConfigureAwait(false);
-                    }
-                    catch (OperationCanceledException) when (linked.Token.IsCancellationRequested)
-                    {
-                        return;
-                    }
-
-                    if (!IsSnapshotStillCurrent(snapshot))
-                    {
-                        continue;
-                    }
-
-                    FileReadinessChanged?.Invoke(
-                        this,
-                        new WorkshopFileReadinessEventArgs(
-                            snapshot.Scope,
-                            snapshot.Order.OrderId,
-                            snapshot.PrinterKey,
-                            snapshot.Order.FileRelPath,
-                            snapshot.Order.FileVersion,
-                            snapshot.Order.FileGeneration,
-                            result));
-                }
-            }
-            finally
-            {
-                sessionCts.Release();
-            }
-        }
-
-        private bool IsSnapshotStillCurrent(ProbeSnapshot snapshot)
-        {
-            lock (_lock)
-            {
-                return !_disposed &&
-                    _generation == snapshot.Generation &&
-                    _scope is not null &&
-                    _scope.Equals(snapshot.Scope) &&
-                    _roots.TryGetValue(snapshot.PrinterKey, out RootEntry? currentRoot) &&
-                    string.Equals(currentRoot.RootPath, snapshot.RootPath, StringComparison.OrdinalIgnoreCase) &&
-                    _orders.TryGetValue(snapshot.Order.OrderId, out ObservedWorkshopOrder? currentOrder) &&
-                    currentOrder.HasSameFileIdentity(snapshot.Order);
-            }
-        }
-
-        private List<ProbeSnapshot> CollectSnapshotsLocked(HashSet<string>? keyFilter, HashSet<long>? orderIdFilter)
+        private List<ProbeSnapshot> CollectSnapshotsLocked(HashSet<long>? orderIdFilter)
         {
             var snapshots = new List<ProbeSnapshot>();
-            if (_scope is null)
-            {
-                return snapshots;
-            }
-
+            if (_rootPath is null || _username is null) return snapshots;
             foreach (ObservedWorkshopOrder order in _orders.Values)
             {
-                if (orderIdFilter is not null && !orderIdFilter.Contains(order.OrderId))
-                {
-                    continue;
-                }
-                if (keyFilter is not null && !keyFilter.Contains(order.PrinterKey))
-                {
-                    continue;
-                }
-                if (_roots.TryGetValue(order.PrinterKey, out RootEntry? root))
-                {
-                    snapshots.Add(new ProbeSnapshot(_scope, _generation, root.PrinterKey, root.RootPath, order));
-                }
+                if (orderIdFilter is null || orderIdFilter.Contains(order.OrderId))
+                    snapshots.Add(new ProbeSnapshot(_deploymentId, _sessionId, _username, _generation, _rootPath, order));
             }
-
             return snapshots;
         }
 
-        private (List<IPrinterDirectoryWatcher> Watchers, ScopedCts? SessionCts, CancellationTokenSource? FallbackCts)
-            TeardownLocked(bool clearOrders)
+        private (IWorkshopDirectoryWatcher?, CancellationTokenSource?, CancellationTokenSource?, CancellationTokenSource?) TeardownLocked(bool clearOrders)
         {
-            var watchers = new List<IPrinterDirectoryWatcher>();
-            foreach (RootEntry entry in _roots.Values)
-            {
-                if (entry.Watcher is not null)
-                {
-                    watchers.Add(entry.Watcher);
-                    entry.Watcher = null;
-                }
-                CancelQuietly(entry.DebounceCts);
-                entry.DebounceCts = null;
-                entry.DebounceVersion++;
-            }
-            _roots.Clear();
-
-            if (clearOrders)
-            {
-                _orders.Clear();
-            }
-
-            CancellationTokenSource? oldFallback = StopFallbackLoopLocked();
-            ScopedCts? oldSession = _sessionCts;
-            _sessionCts = null;
-            return (watchers, oldSession, oldFallback);
-        }
-
-        private CancellationTokenSource? StartFallbackLoopLocked(out ScopedCts? loopSessionCts)
-        {
-            if (_sessionCts is null || !_sessionCts.TryAcquire())
-            {
-                loopSessionCts = null;
-                return null;
-            }
-
-            loopSessionCts = _sessionCts;
-            _fallbackLoopActive = true;
-            _fallbackCts = new CancellationTokenSource();
-            return _fallbackCts;
-        }
-
-        private CancellationTokenSource? StopFallbackLoopLocked()
-        {
-            _fallbackLoopActive = false;
-            CancellationTokenSource? old = _fallbackCts;
-            _fallbackCts = null;
+            var old = (_watcher, _sessionCts, _debounceCts, _fallbackCts);
+            _watcher = null; _watcherSeq++; _state = WorkshopWatcherState.Idle; _rootTimedOut = false;
+            _debounceCts = null; _debounceVersion++; _fallbackCts = null; _sessionCts = null;
+            if (clearOrders) _orders.Clear();
             return old;
         }
 
-        private bool HasFaultedRootLocked() => _roots.Values.Any(entry => entry.State == WorkshopWatcherState.Faulted);
+        private CancellationTokenSource? EnsureFallbackLoopLocked() =>
+            _disposed || _sessionCts is null || _fallbackCts is not null ? null : (_fallbackCts = new CancellationTokenSource());
 
-        private void EmitStateChanges(IEnumerable<WorkshopWatcherStateChangedEventArgs> events)
+        private static string? NormalizeRootPath(string? rawRoot)
         {
-            foreach (WorkshopWatcherStateChangedEventArgs ev in events)
-            {
-                WatcherStateChanged?.Invoke(this, ev);
-            }
+            if (string.IsNullOrWhiteSpace(rawRoot)) return null;
+            string trimmed = rawRoot!.Trim();
+            if (trimmed.Length >= 2 && trimmed.Length <= 3 && trimmed[1] == ':') return trimmed;
+            string normalized = trimmed.TrimEnd('\\', '/');
+            return normalized.Length == 0 ? null : normalized;
         }
 
-        private static string GetRelativeOrFileName(string rootPath, string? fullPath)
+        private static bool IsRecoverableWatcherException(Exception ex) =>
+            ex is IOException || ex is UnauthorizedAccessException || ex is ArgumentException ||
+            ex is NotSupportedException || ex is SecurityException;
+
+        private static void Cleanup((IWorkshopDirectoryWatcher? Watcher, CancellationTokenSource? Session, CancellationTokenSource? Debounce, CancellationTokenSource? Fallback) old)
         {
-            if (string.IsNullOrWhiteSpace(fullPath))
-            {
-                return string.Empty;
-            }
-
-            string candidate = fullPath!.Trim();
-            string normalizedRoot = NormalizeRootPath(rootPath);
-            if (normalizedRoot.Length > 0 &&
-                candidate.Length > normalizedRoot.Length &&
-                candidate.StartsWith(normalizedRoot, StringComparison.OrdinalIgnoreCase) &&
-                (candidate[normalizedRoot.Length] == '\\' || candidate[normalizedRoot.Length] == '/'))
-            {
-                return candidate.Substring(normalizedRoot.Length + 1);
-            }
-
-            return Path.IsPathRooted(candidate) ? Path.GetFileName(candidate) : candidate;
-        }
-
-        private static string NormalizeRootPath(string rawRoot)
-        {
-            string trimmed = rawRoot.Trim();
-            if (trimmed.Length <= 3 && trimmed.Length >= 2 && trimmed[1] == ':')
-            {
-                return trimmed;
-            }
-            return trimmed.TrimEnd('\\', '/');
-        }
-
-        private static bool IsRecoverableWatcherException(Exception ex)
-        {
-            return ex is IOException ||
-                ex is UnauthorizedAccessException ||
-                ex is ArgumentException ||
-                ex is NotSupportedException ||
-                ex is SecurityException;
-        }
-
-        private static void CancelAndDisposeOld(
-            List<IPrinterDirectoryWatcher> oldWatchers,
-            ScopedCts? oldSessionCts,
-            CancellationTokenSource? oldFallbackCts)
-        {
-            CancelQuietly(oldFallbackCts);
-            oldSessionCts?.CancelAndRelease();
-            foreach (IPrinterDirectoryWatcher watcher in oldWatchers)
-            {
-                SafeDispose(watcher);
-            }
+            CancelQuietly(old.Fallback); CancelQuietly(old.Debounce); CancelQuietly(old.Session); SafeDispose(old.Watcher);
         }
 
         private static void CancelQuietly(CancellationTokenSource? cts)
         {
-            if (cts is null)
-            {
-                return;
-            }
-            try
-            {
-                cts.Cancel();
-            }
-            catch (ObjectDisposedException)
-            {
-                // The owning async task already exited and disposed this token source.
-            }
+            if (cts is null) return;
+            try { cts.Cancel(); } catch (ObjectDisposedException) { }
         }
 
         private static void SafeDispose(IDisposable? disposable)
         {
-            if (disposable is null)
-            {
-                return;
-            }
-            try
-            {
-                disposable.Dispose();
-            }
-            catch (Exception)
-            {
-                // Disposing a faulted FileSystemWatcher can fail after SMB disconnect.
-            }
+            if (disposable is null) return;
+            try { disposable.Dispose(); } catch (Exception) { } // Faulted FileSystemWatcher can fail on SMB disconnect.
         }
 
-        private static void RunBackground(Func<Task> work)
-        {
+        private static void RunBackground(Func<Task> work) =>
             _ = Task.Run(async () =>
             {
-                try
-                {
-                    await work().ConfigureAwait(false);
-                }
-                catch (OperationCanceledException)
-                {
-                    // Expected on Configure, Reset, or Dispose.
-                }
-                catch (Exception)
-                {
-                    // Avoid unobserved exceptions from background watcher/poll tasks.
-                }
+                try { await work().ConfigureAwait(false); }
+                catch (OperationCanceledException) { }
+                catch (Exception) { } // Avoid unobserved exceptions from background watcher/poll tasks.
             });
-        }
 
         private readonly struct ProbeSnapshot
         {
-            public ProbeSnapshot(
-                WorkshopObserverScope scope,
-                long generation,
-                string printerKey,
-                string rootPath,
-                ObservedWorkshopOrder order)
-            {
-                Scope = scope;
-                Generation = generation;
-                PrinterKey = printerKey;
-                RootPath = rootPath;
-                Order = order;
-            }
-
-            public WorkshopObserverScope Scope { get; }
+            public ProbeSnapshot(Guid deploymentId, long sessionId, string username, long generation, string rootPath, ObservedWorkshopOrder order)
+            { DeploymentId = deploymentId; SessionId = sessionId; Username = username; Generation = generation; RootPath = rootPath; Order = order; }
+            public Guid DeploymentId { get; }
+            public long SessionId { get; }
+            public string Username { get; }
             public long Generation { get; }
-            public string PrinterKey { get; }
             public string RootPath { get; }
             public ObservedWorkshopOrder Order { get; }
         }
 
-        private sealed class RootEntry
-        {
-            public RootEntry(string printerKey, string rootPath)
-            {
-                PrinterKey = printerKey;
-                RootPath = rootPath;
-                State = WorkshopWatcherState.Idle;
-            }
-
-            public string PrinterKey { get; }
-            public string RootPath { get; }
-            public WorkshopWatcherState State { get; set; }
-            public IPrinterDirectoryWatcher? Watcher { get; set; }
-            public CancellationTokenSource? DebounceCts { get; set; }
-            public long DebounceVersion { get; set; }
-        }
-
-        // Defers CancellationTokenSource.Dispose until every in-flight probe/delay finishes (avoids ObjectDisposedException on net48).
-        private sealed class ScopedCts
-        {
-            private readonly CancellationTokenSource _cts = new();
-            private int _activeUsers = 1;
-
-            public CancellationToken Token => _cts.Token;
-
-            public bool TryAcquire()
-            {
-                while (true)
-                {
-                    int current = Volatile.Read(ref _activeUsers);
-                    if (current == 0)
-                    {
-                        return false;
-                    }
-                    if (Interlocked.CompareExchange(ref _activeUsers, current + 1, current) == current)
-                    {
-                        return true;
-                    }
-                }
-            }
-
-            public void CancelAndRelease()
-            {
-                _cts.Cancel();
-                Release();
-            }
-
-            public void Release()
-            {
-                if (Interlocked.Decrement(ref _activeUsers) == 0)
-                {
-                    _cts.Dispose();
-                }
-            }
-        }
-
-        private sealed class OsFileSystemPrinterWatcher : IPrinterDirectoryWatcher
+        private sealed class OsFileSystemWorkshopWatcher : IWorkshopDirectoryWatcher
         {
             private readonly FileSystemWatcher _watcher;
             private int _disposed;
 
-            public OsFileSystemPrinterWatcher(string rootPath)
+            public OsFileSystemWorkshopWatcher(string rootPath)
             {
-                if (!Directory.Exists(rootPath))
-                {
-                    throw new DirectoryNotFoundException($"Printer directory does not exist: {rootPath}");
-                }
-
-                RootPath = rootPath;
+                if (!Directory.Exists(rootPath)) throw new DirectoryNotFoundException($"Workshop root directory does not exist: {rootPath}");
                 _watcher = new FileSystemWatcher(rootPath)
                 {
                     IncludeSubdirectories = true,
-                    NotifyFilter = NotifyFilters.FileName |
-                        NotifyFilters.LastWrite |
-                        NotifyFilters.Size |
-                        NotifyFilters.CreationTime,
+                    NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite | NotifyFilters.Size | NotifyFilters.CreationTime,
                 };
                 _watcher.Created += OnFsEvent;
                 _watcher.Changed += OnFsEvent;
@@ -1286,64 +544,28 @@ namespace PrintWork.Core.Services
                 _watcher.Error += OnError;
             }
 
-            public string RootPath { get; }
             public event Action<string?>? FileChanged;
             public event Action<Exception?>? ErrorOccurred;
-
-            public void Start()
-            {
-                if (Volatile.Read(ref _disposed) != 0)
-                {
-                    return;
-                }
-                _watcher.EnableRaisingEvents = true;
-            }
+            public void Start() { if (Volatile.Read(ref _disposed) == 0) _watcher.EnableRaisingEvents = true; }
 
             public void Dispose()
             {
-                if (Interlocked.Exchange(ref _disposed, 1) != 0)
-                {
-                    return;
-                }
-
-                _watcher.Created -= OnFsEvent;
-                _watcher.Changed -= OnFsEvent;
-                _watcher.Renamed -= OnRenamed;
-                _watcher.Error -= OnError;
-                try
-                {
-                    _watcher.EnableRaisingEvents = false;
-                }
-                catch (ObjectDisposedException)
-                {
-                    // Already disposed.
-                }
+                if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+                _watcher.Created -= OnFsEvent; _watcher.Changed -= OnFsEvent; _watcher.Renamed -= OnRenamed; _watcher.Error -= OnError;
+                try { _watcher.EnableRaisingEvents = false; } catch (ObjectDisposedException) { }
                 _watcher.Dispose();
             }
 
-            private void OnFsEvent(object sender, FileSystemEventArgs e)
+            // NTFS emits directory Changed events (no extension) when child temp files change under IncludeSubdirectories.
+            private void RaiseIfFileEvent(string? relativePath)
             {
-                if (Volatile.Read(ref _disposed) == 0)
-                {
-                    FileChanged?.Invoke(e.FullPath);
-                }
+                if (Volatile.Read(ref _disposed) == 0 && !string.IsNullOrEmpty(Path.GetExtension(relativePath)))
+                    FileChanged?.Invoke(relativePath);
             }
 
-            private void OnRenamed(object sender, RenamedEventArgs e)
-            {
-                if (Volatile.Read(ref _disposed) == 0)
-                {
-                    FileChanged?.Invoke(e.FullPath);
-                }
-            }
-
-            private void OnError(object sender, ErrorEventArgs e)
-            {
-                if (Volatile.Read(ref _disposed) == 0)
-                {
-                    ErrorOccurred?.Invoke(e.GetException());
-                }
-            }
+            private void OnFsEvent(object sender, FileSystemEventArgs e) => RaiseIfFileEvent(e.Name);
+            private void OnRenamed(object sender, RenamedEventArgs e) => RaiseIfFileEvent(e.Name);
+            private void OnError(object sender, ErrorEventArgs e) { if (Volatile.Read(ref _disposed) == 0) ErrorOccurred?.Invoke(e.GetException()); }
         }
     }
 }

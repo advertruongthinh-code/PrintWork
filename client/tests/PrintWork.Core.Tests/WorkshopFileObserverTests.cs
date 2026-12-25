@@ -1,8 +1,6 @@
 using System;
 using System.Collections.Concurrent;
-using System.Collections.Generic;
 using System.IO;
-using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using PrintWork.Core.Services;
@@ -16,15 +14,20 @@ namespace PrintWork.Core.Tests
         private static readonly Guid DeploymentB = Guid.Parse("88ee7b2e-4530-4bf8-b645-c38445174024");
 
         [Fact]
-        public async Task RealFileSystemWatcher_IgnoresRsyncTempFiles_AndProbesRenamedFinalFile()
+        public async Task RealFileSystemWatcher_SingleRoot_IgnoresRsyncTempFiles_AndProbesDateAndManualSubfolders()
         {
             using var tmp = new TempDirScope();
-            string printerDir = Path.Combine(tmp.Path, "Taimes");
-            Directory.CreateDirectory(printerDir);
-            Directory.CreateDirectory(Path.Combine(printerDir, "#recycle"));
+            string sanXuatDir = Path.Combine(tmp.Path, "SanXuat");
+            string dateDir = Path.Combine(sanXuatDir, "2026-12-25");
+            string manualDir = Path.Combine(sanXuatDir, "Taimes");
+            Directory.CreateDirectory(dateDir);
+            Directory.CreateDirectory(manualDir);
+            Directory.CreateDirectory(Path.Combine(sanXuatDir, "#recycle"));
 
             int probeCalls = 0;
-            var readyTcs = new TaskCompletionSource<WorkshopFileReadinessEventArgs>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var watchingTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var readyEvents = new ConcurrentDictionary<long, WorkshopFileReadinessEventArgs>();
+            var bothReadyTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
 
             using var observer = new WorkshopFileObserver(
                 (root, relPath, _) =>
@@ -36,52 +39,81 @@ namespace PrintWork.Core.Tests
                 debounceWindow: TimeSpan.FromMilliseconds(100),
                 fallbackPollInterval: TimeSpan.FromSeconds(30));
 
-            observer.FileReadinessChanged += (_, e) => readyTcs.TrySetResult(e);
-            observer.Configure(
-                new WorkshopObserverScope(DeploymentA, 10, "in01"),
-                new Dictionary<string, string> { ["T1"] = printerDir });
+            observer.WatcherStateChanged += (_, e) =>
+            {
+                if (e.State == WorkshopWatcherState.Watching)
+                {
+                    watchingTcs.TrySetResult(true);
+                }
+            };
+            observer.FileReadinessChanged += (_, e) =>
+            {
+                if (e.IsReady)
+                {
+                    readyEvents[e.OrderId] = e;
+                    if (readyEvents.ContainsKey(101) && readyEvents.ContainsKey(102))
+                    {
+                        bothReadyTcs.TrySetResult(true);
+                    }
+                }
+            };
+
+            observer.Configure(DeploymentA, 10, "IN01", sanXuatDir);
+            await WaitForAsync(watchingTcs.Task);
             observer.SetTrackedOrders(
-                new[] { new ObservedWorkshopOrder(101, "T1", "PW-001_v1.tif", 1, "gen-1") },
+                new[]
+                {
+                    new ObservedWorkshopOrder(101, "2026-12-25/PW-2026-000001_v1_banner.tif", 1, "gen-1", printerId: 1),
+                    new ObservedWorkshopOrder(102, "Taimes/x.tif", 1, "gen-2", printerId: 2),
+                },
                 probeImmediately: false);
 
-            // Rsync temp files, Office lock files, and NAS system folders must never trigger a probe.
-            string rsyncTemp = Path.Combine(printerDir, ".PW-001_v1.tif.a1b2c3");
-            File.WriteAllText(rsyncTemp, "partial");
-            File.WriteAllText(Path.Combine(printerDir, "PW-001.tif.tmp"), "tmp");
-            File.WriteAllText(Path.Combine(printerDir, "PW-001.tif.part"), "part");
-            File.WriteAllText(Path.Combine(printerDir, "~$PW-001.tif"), "lock");
-            File.WriteAllText(Path.Combine(printerDir, "#recycle", "PW-001_v1.tif"), "trash");
+            // Rsync temp files, Office locks, and NAS system folders in subdirectories must never trigger a probe.
+            string dateTemp = Path.Combine(dateDir, ".PW-2026-000001_v1_banner.tif.a1b2c3");
+            string manualTemp = Path.Combine(manualDir, ".x.tif.999");
+            File.WriteAllText(dateTemp, "partial");
+            File.WriteAllText(manualTemp, "partial");
+            File.WriteAllText(Path.Combine(dateDir, "PW-2026-000001.tif.tmp"), "tmp");
+            File.WriteAllText(Path.Combine(manualDir, "x.tif.part"), "part");
+            File.WriteAllText(Path.Combine(dateDir, "~$PW-2026-000001.tif"), "lock");
+            File.WriteAllText(Path.Combine(sanXuatDir, "#recycle", "PW-2026-000001_v1_banner.tif"), "trash");
 
             await Task.Delay(450);
             Assert.Equal(0, Volatile.Read(ref probeCalls));
-            Assert.False(readyTcs.Task.IsCompleted);
+            Assert.Empty(readyEvents);
 
-            // Final rsync rename triggers a coalesced probe and emits readiness.
-            string finalFile = Path.Combine(printerDir, "PW-001_v1.tif");
-            File.Move(rsyncTemp, finalFile);
+            // Final rsync renames in both date and manual subfolders trigger readiness.
+            File.Move(dateTemp, Path.Combine(dateDir, "PW-2026-000001_v1_banner.tif"));
+            File.Move(manualTemp, Path.Combine(manualDir, "x.tif"));
 
-            Task completed = await Task.WhenAny(readyTcs.Task, Task.Delay(5000));
-            Assert.Same(readyTcs.Task, completed);
+            await WaitForAsync(bothReadyTcs.Task, timeoutMs: 5000);
 
-            WorkshopFileReadinessEventArgs ev = await readyTcs.Task;
-            Assert.Equal(101, ev.OrderId);
-            Assert.Equal("T1", ev.PrinterKey);
-            Assert.Equal("PW-001_v1.tif", ev.FileRelPath);
-            Assert.Equal(1, ev.FileVersion);
-            Assert.Equal("gen-1", ev.FileGeneration);
-            Assert.Equal(LocalSmbCheckResult.Exists, ev.Result);
-            Assert.True(ev.IsReady);
-            Assert.Equal(1, Volatile.Read(ref probeCalls));
-            Assert.False(observer.IsFallbackPollingActive);
+            WorkshopFileReadinessEventArgs evDate = readyEvents[101];
+            Assert.Equal(DeploymentA, evDate.DeploymentId);
+            Assert.Equal(10, evDate.SessionId);
+            Assert.Equal("in01", evDate.Username);
+            Assert.Equal(1, evDate.PrinterId);
+            Assert.Equal("2026-12-25/PW-2026-000001_v1_banner.tif", evDate.FileRelPath);
+            Assert.Equal(1, evDate.FileVersion);
+            Assert.Equal("gen-1", evDate.FileGeneration);
+            Assert.Equal(LocalSmbCheckResult.Exists, evDate.Result);
+            Assert.True(evDate.IsReady);
+
+            WorkshopFileReadinessEventArgs evManual = readyEvents[102];
+            Assert.Equal(2, evManual.PrinterId);
+            Assert.Equal("Taimes/x.tif", evManual.FileRelPath);
+            Assert.Equal("gen-2", evManual.FileGeneration);
+            Assert.True(evManual.IsReady);
         }
 
         [Fact]
         public async Task HealthyWatcher_DoesNotStartFallbackPoll_AndCoalescesBurst()
         {
-            var fakeWatcher = new FakePrinterWatcher(@"\\nas\SanXuat\Taimes");
+            var fakeWatcher = new FakeWorkshopWatcher();
             var recordedDelays = new ConcurrentQueue<TimeSpan>();
-            var probeCount = 0;
+            var watchingTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var readyTcs = new TaskCompletionSource<WorkshopFileReadinessEventArgs>(TaskCreationOptions.RunContinuationsAsynchronously);
+            int probeCount = 0;
 
             using var observer = new WorkshopFileObserver(
                 (_, _, _) =>
@@ -98,42 +130,48 @@ namespace PrintWork.Core.Tests
                 },
                 watcherFactory: _ => fakeWatcher);
 
+            observer.WatcherStateChanged += (_, e) =>
+            {
+                if (e.State == WorkshopWatcherState.Watching)
+                {
+                    watchingTcs.TrySetResult(true);
+                }
+            };
             observer.FileReadinessChanged += (_, e) => readyTcs.TrySetResult(e);
-            observer.Configure(
-                new WorkshopObserverScope(DeploymentA, 11, "in01"),
-                new Dictionary<string, string> { ["T1"] = @"\\nas\SanXuat\Taimes" });
+
+            observer.Configure(DeploymentA, 11, "in01", @"\\nas\SanXuat");
+            await WaitForAsync(watchingTcs.Task);
             observer.SetTrackedOrders(
-                new[] { new ObservedWorkshopOrder(201, "T1", "job.tif", 1, "g1") },
+                new[] { new ObservedWorkshopOrder(201, "2026-12-25/job.tif", 1, "g1", printerId: 5) },
                 probeImmediately: false);
 
-            Assert.Equal(WorkshopWatcherState.Watching, observer.GetWatcherStates()["T1"]);
-            Assert.False(observer.IsFallbackPollingActive);
             Assert.DoesNotContain(TimeSpan.FromSeconds(30), recordedDelays);
 
-            // Burst of 5 valid events coalesces into a single probe pass.
             for (int i = 0; i < 5; i++)
             {
-                fakeWatcher.RaiseFileChanged(@"\\nas\SanXuat\Taimes\job.tif");
+                fakeWatcher.RaiseFileChanged(@"2026-12-25\job.tif");
             }
 
-            Task completed = await Task.WhenAny(readyTcs.Task, Task.Delay(3000));
-            Assert.Same(readyTcs.Task, completed);
+            await WaitForAsync(readyTcs.Task);
             Assert.Equal(1, Volatile.Read(ref probeCount));
-            Assert.False(observer.IsFallbackPollingActive);
             Assert.DoesNotContain(TimeSpan.FromSeconds(30), recordedDelays);
         }
 
         [Fact]
         public async Task BufferOverflowError_TransitionsToFaulted_PollsOn30sTick_RecoversAndStopsLoop()
         {
-            var watcher1 = new FakePrinterWatcher(@"\\nas\SanXuat\Taimes");
-            var watcher2 = new FakePrinterWatcher(@"\\nas\SanXuat\Taimes");
+            var watcher1 = new FakeWorkshopWatcher();
+            var watcher2 = new FakeWorkshopWatcher();
             int factoryCalls = 0;
             bool nasRecovered = false;
 
             var delayGate = new DelayGate(TimeSpan.FromSeconds(30));
             var stateEvents = new ConcurrentQueue<WorkshopWatcherStateChangedEventArgs>();
             var probes = new ConcurrentQueue<string>();
+            var watching1 = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var faultedTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var recoveredTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var readyAfterRecovery = new TaskCompletionSource<WorkshopFileReadinessEventArgs>(TaskCreationOptions.RunContinuationsAsynchronously);
 
             using var observer = new WorkshopFileObserver(
                 (_, relPath, _) =>
@@ -158,45 +196,25 @@ namespace PrintWork.Core.Tests
                     return watcher2;
                 });
 
-            observer.WatcherStateChanged += (_, e) => stateEvents.Enqueue(e);
-            observer.Configure(
-                new WorkshopObserverScope(DeploymentA, 12, "in01"),
-                new Dictionary<string, string> { ["T1"] = @"\\nas\SanXuat\Taimes" });
-            observer.SetTrackedOrders(
-                new[] { new ObservedWorkshopOrder(301, "T1", "banner.tif", 2, "g2") },
-                probeImmediately: false);
-
-            Assert.Equal(WorkshopWatcherState.Watching, observer.GetWatcherStates()["T1"]);
-            Assert.False(observer.IsFallbackPollingActive);
-
-            // Simulate buffer overflow.
-            watcher1.RaiseError(new InternalBufferOverflowException("Buffer overflow"));
-
-            Assert.True(watcher1.IsDisposed);
-            Assert.Equal(WorkshopWatcherState.Faulted, observer.GetWatcherStates()["T1"]);
-            Assert.True(observer.IsFallbackPollingActive);
-
-            // Wait for tick #1 (30s fallback poll).
-            await delayGate.WaitForCallAsync(1);
-            int probesBeforeTick1 = probes.Count;
-            delayGate.ReleaseCall(1);
-
-            // Still faulted after tick #1, so tick #2 is scheduled and probe ran.
-            await delayGate.WaitForCallAsync(2);
-            Assert.Equal(WorkshopWatcherState.Faulted, observer.GetWatcherStates()["T1"]);
-            Assert.True(observer.IsFallbackPollingActive);
-            Assert.True(probes.Count > probesBeforeTick1);
-
-            // Recover NAS and release tick #2 -> re-registers watcher, probes, stops 30s loop.
-            var recoveredTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             observer.WatcherStateChanged += (_, e) =>
             {
+                stateEvents.Enqueue(e);
                 if (e.State == WorkshopWatcherState.Watching)
                 {
-                    recoveredTcs.TrySetResult(true);
+                    if (!watching1.Task.IsCompleted)
+                    {
+                        watching1.TrySetResult(true);
+                    }
+                    else
+                    {
+                        recoveredTcs.TrySetResult(true);
+                    }
+                }
+                else if (e.State == WorkshopWatcherState.Faulted)
+                {
+                    faultedTcs.TrySetResult(true);
                 }
             };
-            var readyAfterRecovery = new TaskCompletionSource<WorkshopFileReadinessEventArgs>(TaskCreationOptions.RunContinuationsAsynchronously);
             observer.FileReadinessChanged += (_, e) =>
             {
                 if (e.IsReady)
@@ -205,222 +223,168 @@ namespace PrintWork.Core.Tests
                 }
             };
 
+            observer.Configure(DeploymentA, 12, "in01", @"\\nas\SanXuat");
+            await WaitForAsync(watching1.Task);
+            observer.SetTrackedOrders(
+                new[] { new ObservedWorkshopOrder(301, "2026-12-25/banner.tif", 2, "g2") },
+                probeImmediately: false);
+
+            watcher1.RaiseError(new InternalBufferOverflowException("Buffer overflow"));
+            await WaitForAsync(faultedTcs.Task);
+            Assert.True(watcher1.IsDisposed);
+
+            await delayGate.WaitForCallAsync(1);
+            int probesBeforeTick1 = probes.Count;
+            delayGate.ReleaseCall(1);
+
+            await delayGate.WaitForCallAsync(2);
+            Assert.True(probes.Count > probesBeforeTick1);
+
             nasRecovered = true;
             delayGate.ReleaseCall(2);
 
-            Task gotWatching = await Task.WhenAny(recoveredTcs.Task, Task.Delay(3000));
-            Assert.Same(recoveredTcs.Task, gotWatching);
-            Task gotReady = await Task.WhenAny(readyAfterRecovery.Task, Task.Delay(3000));
-            Assert.Same(readyAfterRecovery.Task, gotReady);
-
-            Assert.Equal(WorkshopWatcherState.Watching, observer.GetWatcherStates()["T1"]);
-            Assert.False(observer.IsFallbackPollingActive);
+            await WaitForAsync(recoveredTcs.Task);
+            await WaitForAsync(readyAfterRecovery.Task);
             Assert.True(watcher2.IsStarted);
-            await Task.Delay(100);
+
+            await Task.Delay(150);
             Assert.Equal(2, delayGate.CallCount);
-            Assert.Contains(stateEvents, e => e.State == WorkshopWatcherState.Faulted && e.PrinterKey == "T1");
-            Assert.Contains(stateEvents, e => e.State == WorkshopWatcherState.Watching && e.PrinterKey == "T1");
+            Assert.Contains(stateEvents, e => e.State == WorkshopWatcherState.Faulted);
+            Assert.Contains(stateEvents, e => e.State == WorkshopWatcherState.Watching);
         }
 
         [Fact]
-        public async Task MissingRootOnStartup_StartsFaulted_AndRecoversOnReconnectAndOn30sTick()
+        public async Task MissingRootOnConfigure_StartsFaulted_PollsOn30sTick_RecoversWhenDirectoryAppears()
         {
             using var tmp = new TempDirScope();
-            string missingDirA = Path.Combine(tmp.Path, "PrinterA");
+            string missingRoot = Path.Combine(tmp.Path, "SanXuatMissing");
+            var delayGate = new DelayGate(TimeSpan.FromSeconds(30));
+            var faultedTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var recoveredTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var readyTcs = new TaskCompletionSource<WorkshopFileReadinessEventArgs>(TaskCreationOptions.RunContinuationsAsynchronously);
 
-            using (var observer = new WorkshopFileObserver(
-                (root, relPath, _) =>
-                {
-                    string file = Path.Combine(root, relPath);
-                    return Task.FromResult(File.Exists(file) ? LocalSmbCheckResult.Exists : LocalSmbCheckResult.Missing);
-                },
-                debounceWindow: TimeSpan.FromMilliseconds(50),
-                fallbackPollInterval: TimeSpan.FromSeconds(30)))
-            {
-                observer.FileReadinessChanged += (_, e) =>
-                {
-                    if (e.IsReady)
-                    {
-                        readyTcs.TrySetResult(e);
-                    }
-                };
-                observer.Configure(
-                    new WorkshopObserverScope(DeploymentA, 13, "in01"),
-                    new Dictionary<string, string> { ["PA"] = missingDirA });
-                observer.SetTrackedOrders(
-                    new[] { new ObservedWorkshopOrder(401, "PA", "PW-002_v1.tif", 1, "g1") },
-                    probeImmediately: false);
-
-                Assert.Equal(WorkshopWatcherState.Faulted, observer.GetWatcherStates()["PA"]);
-                Assert.True(observer.IsFallbackPollingActive);
-
-                Directory.CreateDirectory(missingDirA);
-                File.WriteAllText(Path.Combine(missingDirA, "PW-002_v1.tif"), "ready");
-
-                await observer.NotifySmbReconnectedAsync();
-
-                Assert.Equal(WorkshopWatcherState.Watching, observer.GetWatcherStates()["PA"]);
-                Assert.False(observer.IsFallbackPollingActive);
-                Task gotReady = await Task.WhenAny(readyTcs.Task, Task.Delay(3000));
-                Assert.Same(readyTcs.Task, gotReady);
-            }
-
-            // Also verify automatic recovery via the 30s fallback tick without NotifySmbReconnectedAsync.
-            string missingDirB = Path.Combine(tmp.Path, "PrinterB");
-            var delayGate = new DelayGate(TimeSpan.FromSeconds(30));
-            using (var observer = new WorkshopFileObserver(
-                (root, relPath, _) =>
-                {
-                    string file = Path.Combine(root, relPath);
-                    return Task.FromResult(File.Exists(file) ? LocalSmbCheckResult.Exists : LocalSmbCheckResult.Missing);
-                },
-                debounceWindow: TimeSpan.FromMilliseconds(50),
-                fallbackPollInterval: TimeSpan.FromSeconds(30),
-                delay: delayGate.DelayAsync,
-                watcherFactory: null))
-            {
-                observer.Configure(
-                    new WorkshopObserverScope(DeploymentA, 14, "in01"),
-                    new Dictionary<string, string> { ["PB"] = missingDirB });
-
-                Assert.Equal(WorkshopWatcherState.Faulted, observer.GetWatcherStates()["PB"]);
-                Assert.True(observer.IsFallbackPollingActive);
-
-                await delayGate.WaitForCallAsync(1);
-                var recoveredTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-                observer.WatcherStateChanged += (_, e) =>
-                {
-                    if (e.PrinterKey == "PB" && e.State == WorkshopWatcherState.Watching)
-                    {
-                        recoveredTcs.TrySetResult(true);
-                    }
-                };
-
-                Directory.CreateDirectory(missingDirB);
-                delayGate.ReleaseCall(1);
-
-                Task gotWatching = await Task.WhenAny(recoveredTcs.Task, Task.Delay(3000));
-                Assert.Same(recoveredTcs.Task, gotWatching);
-                Assert.Equal(WorkshopWatcherState.Watching, observer.GetWatcherStates()["PB"]);
-                Assert.False(observer.IsFallbackPollingActive);
-            }
-        }
-
-        [Fact]
-        public async Task ReconfigureRoot_DisposesOldWatcher_AndDropsOldRootEventsAndLateProbes()
-        {
-            var watcherA = new FakePrinterWatcher(@"\\nas\SanXuat\RootA");
-            var watcherB = new FakePrinterWatcher(@"\\nas\SanXuat\RootB");
-            var oldProbeStarted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-            var releaseOldProbe = new TaskCompletionSource<LocalSmbCheckResult>(TaskCreationOptions.RunContinuationsAsynchronously);
-            var events = new ConcurrentQueue<WorkshopFileReadinessEventArgs>();
-            var probedRoots = new ConcurrentQueue<string>();
-
             using var observer = new WorkshopFileObserver(
-                (root, _, _) =>
+                (root, relPath, _) =>
                 {
-                    probedRoots.Enqueue(root);
-                    if (root.EndsWith("RootA", StringComparison.OrdinalIgnoreCase))
-                    {
-                        oldProbeStarted.TrySetResult(true);
-                        return releaseOldProbe.Task;
-                    }
-                    return Task.FromResult(LocalSmbCheckResult.Exists);
+                    string file = Path.Combine(root, relPath.Replace('/', Path.DirectorySeparatorChar));
+                    return Task.FromResult(File.Exists(file) ? LocalSmbCheckResult.Exists : LocalSmbCheckResult.Missing);
                 },
-                debounceWindow: TimeSpan.FromMilliseconds(20),
+                debounceWindow: TimeSpan.FromMilliseconds(50),
                 fallbackPollInterval: TimeSpan.FromSeconds(30),
-                delay: (span, ct) => Task.Delay(span, ct),
-                watcherFactory: root => root.EndsWith("RootA", StringComparison.OrdinalIgnoreCase) ? watcherA : watcherB);
+                delay: delayGate.DelayAsync);
 
-            observer.FileReadinessChanged += (_, e) => events.Enqueue(e);
-            var scope = new WorkshopObserverScope(DeploymentA, 15, "in01");
-            observer.Configure(scope, new Dictionary<string, string> { ["T1"] = @"\\nas\SanXuat\RootA" });
+            observer.WatcherStateChanged += (_, e) =>
+            {
+                if (e.State == WorkshopWatcherState.Faulted)
+                {
+                    faultedTcs.TrySetResult(true);
+                }
+                else if (e.State == WorkshopWatcherState.Watching)
+                {
+                    recoveredTcs.TrySetResult(true);
+                }
+            };
+            observer.FileReadinessChanged += (_, e) =>
+            {
+                if (e.IsReady)
+                {
+                    readyTcs.TrySetResult(e);
+                }
+            };
+
+            observer.Configure(DeploymentA, 14, "in01", missingRoot);
             observer.SetTrackedOrders(
-                new[] { new ObservedWorkshopOrder(501, "T1", "job.tif", 1, "g1") },
+                new[] { new ObservedWorkshopOrder(401, "2026-12-25/PW-002_v1.tif", 1, "g1") },
                 probeImmediately: false);
 
-            Task oldProbeTask = observer.ProbeNowAsync("T1");
-            await oldProbeStarted.Task;
+            await WaitForAsync(faultedTcs.Task);
+            await delayGate.WaitForCallAsync(1);
 
-            // Reconfigure T1 from RootA to RootB.
-            observer.Configure(scope, new Dictionary<string, string> { ["T1"] = @"\\nas\SanXuat\RootB" });
-            Assert.True(watcherA.IsDisposed);
+            Directory.CreateDirectory(Path.Combine(missingRoot, "2026-12-25"));
+            File.WriteAllText(Path.Combine(missingRoot, "2026-12-25", "PW-002_v1.tif"), "ready");
+            delayGate.ReleaseCall(1);
 
-            // Late event from RootA watcher must be ignored.
-            int rootACountBefore = probedRoots.Count(r => r.EndsWith("RootA", StringComparison.OrdinalIgnoreCase));
-            watcherA.RaiseFileChanged(@"\\nas\SanXuat\RootA\job.tif");
-            await Task.Delay(120);
-            Assert.Equal(rootACountBefore, probedRoots.Count(r => r.EndsWith("RootA", StringComparison.OrdinalIgnoreCase)));
-
-            // Late probe completion from RootA must NOT emit FileReadinessChanged.
-            releaseOldProbe.TrySetResult(LocalSmbCheckResult.Exists);
-            await oldProbeTask;
-            Assert.Empty(events);
-
-            // Events on RootB work normally.
-            var rootBReady = new TaskCompletionSource<WorkshopFileReadinessEventArgs>(TaskCreationOptions.RunContinuationsAsynchronously);
-            observer.FileReadinessChanged += (_, e) => rootBReady.TrySetResult(e);
-            watcherB.RaiseFileChanged(@"\\nas\SanXuat\RootB\job.tif");
-            Task gotB = await Task.WhenAny(rootBReady.Task, Task.Delay(3000));
-            Assert.Same(rootBReady.Task, gotB);
-            Assert.Contains(probedRoots, r => r.EndsWith("RootB", StringComparison.OrdinalIgnoreCase));
+            await WaitForAsync(recoveredTcs.Task);
+            await WaitForAsync(readyTcs.Task);
+            await Task.Delay(150);
+            Assert.Equal(1, delayGate.CallCount);
         }
 
         [Theory]
         [InlineData("version")]
         [InlineData("generation")]
         [InlineData("relpath")]
-        [InlineData("untrack")]
-        [InlineData("session")]
-        [InlineData("deployment")]
+        [InlineData("printerId")]
+        [InlineData("removed")]
+        [InlineData("sessionId")]
+        [InlineData("deploymentId")]
+        [InlineData("rootPath")]
         [InlineData("reset")]
-        public async Task LateProbeResult_IsDiscardedWhenOrderOrScopeChanges(string mutation)
+        public async Task StaleProbeResults_AreDiscardedWhenOrderIdentityOrScopeChanges(string mutation)
         {
             var probeStarted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var releaseProbe = new TaskCompletionSource<LocalSmbCheckResult>(TaskCreationOptions.RunContinuationsAsynchronously);
             var emitted = new ConcurrentQueue<WorkshopFileReadinessEventArgs>();
 
             using var observer = new WorkshopFileObserver(
-                (_, _, _) =>
+                (root, _, _) =>
                 {
-                    probeStarted.TrySetResult(true);
-                    return releaseProbe.Task;
+                    if (root.EndsWith("SanXuatA", StringComparison.OrdinalIgnoreCase))
+                    {
+                        probeStarted.TrySetResult(true);
+                        return releaseProbe.Task;
+                    }
+
+                    // Reconfiguring rootPath with the same scope triggers an immediate probe on the new root.
+                    return Task.FromResult(LocalSmbCheckResult.Missing);
                 },
                 debounceWindow: TimeSpan.FromMilliseconds(20),
                 fallbackPollInterval: TimeSpan.FromSeconds(30),
                 delay: (span, ct) => Task.Delay(span, ct),
-                watcherFactory: root => new FakePrinterWatcher(root));
+                watcherFactory: _ => new FakeWorkshopWatcher());
 
             observer.FileReadinessChanged += (_, e) => emitted.Enqueue(e);
-            var roots = new Dictionary<string, string> { ["T1"] = @"\\nas\SanXuat\Taimes" };
-            observer.Configure(new WorkshopObserverScope(DeploymentA, 20, "in01"), roots);
+            observer.Configure(DeploymentA, 20, "in01", @"\\nas\SanXuatA");
             observer.SetTrackedOrders(
-                new[] { new ObservedWorkshopOrder(601, "T1", "job.tif", 1, "gen-1") },
+                new[] { new ObservedWorkshopOrder(601, "2026-12-25/job.tif", 1, "gen-1", printerId: 1) },
                 probeImmediately: false);
 
-            Task probeTask = observer.ProbeNowAsync("T1");
-            await probeStarted.Task;
+            Task probeTask = observer.ProbeNowAsync();
+            await WaitForAsync(probeStarted.Task);
 
             switch (mutation)
             {
                 case "version":
-                    observer.TrackOrder(new ObservedWorkshopOrder(601, "T1", "job.tif", 2, "gen-1"), probeImmediately: false);
+                    observer.SetTrackedOrders(
+                        new[] { new ObservedWorkshopOrder(601, "2026-12-25/job.tif", 2, "gen-1", printerId: 1) },
+                        probeImmediately: false);
                     break;
                 case "generation":
-                    observer.TrackOrder(new ObservedWorkshopOrder(601, "T1", "job.tif", 1, "gen-2"), probeImmediately: false);
+                    observer.SetTrackedOrders(
+                        new[] { new ObservedWorkshopOrder(601, "2026-12-25/job.tif", 1, "gen-2", printerId: 1) },
+                        probeImmediately: false);
                     break;
                 case "relpath":
-                    observer.TrackOrder(new ObservedWorkshopOrder(601, "T1", "job-new.tif", 1, "gen-1"), probeImmediately: false);
+                    observer.SetTrackedOrders(
+                        new[] { new ObservedWorkshopOrder(601, "2026-12-25/job-new.tif", 1, "gen-1", printerId: 1) },
+                        probeImmediately: false);
                     break;
-                case "untrack":
-                    observer.UntrackOrder(601);
+                case "printerId":
+                    observer.SetTrackedOrders(
+                        new[] { new ObservedWorkshopOrder(601, "2026-12-25/job.tif", 1, "gen-1", printerId: 2) },
+                        probeImmediately: false);
                     break;
-                case "session":
-                    observer.Configure(new WorkshopObserverScope(DeploymentA, 21, "in01"), roots);
+                case "removed":
+                    observer.SetTrackedOrders(Array.Empty<ObservedWorkshopOrder>(), probeImmediately: false);
                     break;
-                case "deployment":
-                    observer.Configure(new WorkshopObserverScope(DeploymentB, 20, "in01"), roots);
+                case "sessionId":
+                    observer.Configure(DeploymentA, 21, "in01", @"\\nas\SanXuatA");
+                    break;
+                case "deploymentId":
+                    observer.Configure(DeploymentB, 20, "in01", @"\\nas\SanXuatA");
+                    break;
+                case "rootPath":
+                    observer.Configure(DeploymentA, 20, "in01", @"\\nas\SanXuatB");
                     break;
                 case "reset":
                     observer.Reset();
@@ -430,7 +394,298 @@ namespace PrintWork.Core.Tests
             releaseProbe.TrySetResult(LocalSmbCheckResult.Exists);
             await probeTask;
 
-            Assert.Empty(emitted);
+            if (mutation == "rootPath")
+            {
+                Assert.DoesNotContain(emitted, e => e.Result == LocalSmbCheckResult.Exists);
+            }
+            else
+            {
+                Assert.Empty(emitted);
+            }
+        }
+
+        [Fact]
+        public async Task TimedOut_Enables30sFallbackLoop_AndReprobesToExistsWithoutFileEvent()
+        {
+            var fakeWatcher = new FakeWorkshopWatcher();
+            var delayGate = new DelayGate(TimeSpan.FromSeconds(30));
+            var watchingTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var firstEventTcs = new TaskCompletionSource<WorkshopFileReadinessEventArgs>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var existsEventTcs = new TaskCompletionSource<WorkshopFileReadinessEventArgs>(TaskCreationOptions.RunContinuationsAsynchronously);
+            int probeCalls = 0;
+
+            using var observer = new WorkshopFileObserver(
+                (_, _, _) =>
+                {
+                    int call = Interlocked.Increment(ref probeCalls);
+                    return Task.FromResult(call == 1 ? LocalSmbCheckResult.TimedOut : LocalSmbCheckResult.Exists);
+                },
+                debounceWindow: TimeSpan.FromMilliseconds(20),
+                fallbackPollInterval: TimeSpan.FromSeconds(30),
+                delay: delayGate.DelayAsync,
+                watcherFactory: _ => fakeWatcher);
+
+            observer.WatcherStateChanged += (_, e) =>
+            {
+                if (e.State == WorkshopWatcherState.Watching)
+                {
+                    watchingTcs.TrySetResult(true);
+                }
+            };
+            observer.FileReadinessChanged += (_, e) =>
+            {
+                firstEventTcs.TrySetResult(e);
+                if (e.Result == LocalSmbCheckResult.Exists)
+                {
+                    existsEventTcs.TrySetResult(e);
+                }
+            };
+
+            observer.Configure(DeploymentA, 30, "in01", @"\\nas\SanXuat");
+            await WaitForAsync(watchingTcs.Task);
+            observer.SetTrackedOrders(
+                new[] { new ObservedWorkshopOrder(701, "2026-12-25/PW-2026-000001_v1_banner.tif", 1, "g1") },
+                probeImmediately: false);
+
+            await observer.ProbeNowAsync();
+            await WaitForAsync(firstEventTcs.Task);
+            Assert.Equal(LocalSmbCheckResult.TimedOut, (await firstEventTcs.Task).Result);
+
+            await delayGate.WaitForCallAsync(1);
+            delayGate.ReleaseCall(1);
+
+            await WaitForAsync(existsEventTcs.Task);
+            Assert.Equal(LocalSmbCheckResult.Exists, (await existsEventTcs.Task).Result);
+
+            await Task.Delay(150);
+            Assert.Equal(1, delayGate.CallCount);
+        }
+
+        [Fact]
+        public async Task Configure_RootChangedWithSameScope_ProbesTrackedOrdersImmediatelyWithoutFileEvent()
+        {
+            var watcherA = new FakeWorkshopWatcher();
+            var existsEventTcs = new TaskCompletionSource<WorkshopFileReadinessEventArgs>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var watchingA = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            using var observer = new WorkshopFileObserver(
+                (root, _, _) => Task.FromResult(
+                    root.EndsWith("SanXuatB", StringComparison.OrdinalIgnoreCase)
+                        ? LocalSmbCheckResult.Exists
+                        : LocalSmbCheckResult.Missing),
+                debounceWindow: TimeSpan.FromMilliseconds(20),
+                fallbackPollInterval: TimeSpan.FromSeconds(30),
+                delay: (span, ct) => Task.Delay(span, ct),
+                watcherFactory: root => root.EndsWith("SanXuatA", StringComparison.OrdinalIgnoreCase) ? watcherA : new FakeWorkshopWatcher());
+
+            observer.WatcherStateChanged += (_, e) =>
+            {
+                if (e.State == WorkshopWatcherState.Watching)
+                {
+                    watchingA.TrySetResult(true);
+                }
+            };
+            observer.FileReadinessChanged += (_, e) =>
+            {
+                if (e.Result == LocalSmbCheckResult.Exists)
+                {
+                    existsEventTcs.TrySetResult(e);
+                }
+            };
+
+            observer.Configure(DeploymentA, 31, "in01", @"\\nas\SanXuatA");
+            await WaitForAsync(watchingA.Task);
+            observer.SetTrackedOrders(
+                new[] { new ObservedWorkshopOrder(702, "Taimes/x.tif", 1, "g1") },
+                probeImmediately: false);
+
+            observer.Configure(DeploymentA, 31, "in01", @"\\nas\SanXuatB");
+            Assert.True(watcherA.IsDisposed);
+
+            await WaitForAsync(existsEventTcs.Task);
+            Assert.Equal(LocalSmbCheckResult.Exists, (await existsEventTcs.Task).Result);
+        }
+
+        [Fact]
+        public async Task NotifySmbReconnectedAsync_RecreatesHealthyWatcherAndProbes()
+        {
+            var watcher1 = new FakeWorkshopWatcher();
+            var watcher2 = new FakeWorkshopWatcher();
+            var watchingTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            int factoryCalls = 0;
+            int probeCalls = 0;
+
+            using var observer = new WorkshopFileObserver(
+                (_, _, _) =>
+                {
+                    Interlocked.Increment(ref probeCalls);
+                    return Task.FromResult(LocalSmbCheckResult.Exists);
+                },
+                debounceWindow: TimeSpan.FromMilliseconds(20),
+                fallbackPollInterval: TimeSpan.FromSeconds(30),
+                delay: (span, ct) => Task.Delay(span, ct),
+                watcherFactory: _ => Interlocked.Increment(ref factoryCalls) == 1 ? watcher1 : watcher2);
+
+            observer.WatcherStateChanged += (_, e) =>
+            {
+                if (e.State == WorkshopWatcherState.Watching)
+                {
+                    watchingTcs.TrySetResult(true);
+                }
+            };
+
+            observer.Configure(DeploymentA, 32, "in01", @"\\nas\SanXuat");
+            await WaitForAsync(watchingTcs.Task);
+            observer.SetTrackedOrders(
+                new[] { new ObservedWorkshopOrder(703, "2026-12-25/PW-2026-000001_v1_banner.tif", 1, "g1") },
+                probeImmediately: false);
+
+            await observer.NotifySmbReconnectedAsync();
+
+            Assert.True(watcher1.IsDisposed);
+            Assert.True(watcher2.IsStarted);
+            Assert.Equal(2, Volatile.Read(ref factoryCalls));
+            Assert.True(Volatile.Read(ref probeCalls) >= 1);
+        }
+
+        [Fact]
+        public async Task Configure_SlowWatcherFactory_ReturnsImmediatelyWithoutBlockingCaller()
+        {
+            using var factoryGate = new ManualResetEventSlim(false);
+            var factoryExited = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var watchingTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            using var observer = new WorkshopFileObserver(
+                (_, _, _) => Task.FromResult(LocalSmbCheckResult.Exists),
+                debounceWindow: TimeSpan.FromMilliseconds(20),
+                fallbackPollInterval: TimeSpan.FromSeconds(30),
+                delay: (span, ct) => Task.Delay(span, ct),
+                watcherFactory: _ =>
+                {
+                    try
+                    {
+                        factoryGate.Wait(TimeSpan.FromSeconds(5));
+                        return new FakeWorkshopWatcher();
+                    }
+                    finally
+                    {
+                        factoryExited.TrySetResult(true);
+                    }
+                });
+
+            observer.WatcherStateChanged += (_, e) =>
+            {
+                if (e.State == WorkshopWatcherState.Watching)
+                {
+                    watchingTcs.TrySetResult(true);
+                }
+            };
+
+            Task? configureTask = null;
+            try
+            {
+                configureTask = Task.Run(() => observer.Configure(DeploymentA, 33, "in01", @"\\nas\SanXuat"));
+                await WaitForAsync(configureTask, timeoutMs: 400);
+                Assert.False(factoryExited.Task.IsCompleted);
+
+                factoryGate.Set();
+                await WaitForAsync(watchingTcs.Task);
+            }
+            finally
+            {
+                factoryGate.Set();
+                Task cleanup = configureTask is null ? factoryExited.Task : Task.WhenAll(configureTask, factoryExited.Task);
+                await Task.WhenAny(cleanup, Task.Delay(1000));
+            }
+        }
+
+        [Fact]
+        public async Task ResetAndDispose_Stop30sFallbackLoopAndDisposeWatcher()
+        {
+            var watcher1 = new FakeWorkshopWatcher();
+            var watcher2 = new FakeWorkshopWatcher();
+            int factoryCalls = 0;
+            var delayGate = new DelayGate(TimeSpan.FromSeconds(30));
+            var watching1 = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var watching2 = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            var observer = new WorkshopFileObserver(
+                (_, _, _) => Task.FromResult(LocalSmbCheckResult.TimedOut),
+                debounceWindow: TimeSpan.FromMilliseconds(20),
+                fallbackPollInterval: TimeSpan.FromSeconds(30),
+                delay: delayGate.DelayAsync,
+                watcherFactory: _ => Interlocked.Increment(ref factoryCalls) == 1 ? watcher1 : watcher2);
+
+            observer.WatcherStateChanged += (_, e) =>
+            {
+                if (e.State == WorkshopWatcherState.Watching)
+                {
+                    if (!watching1.Task.IsCompleted)
+                    {
+                        watching1.TrySetResult(true);
+                    }
+                    else
+                    {
+                        watching2.TrySetResult(true);
+                    }
+                }
+            };
+
+            // Reset stops active fallback loop and disposes watcher.
+            observer.Configure(DeploymentA, 40, "in01", @"\\nas\SanXuat");
+            await WaitForAsync(watching1.Task);
+            observer.SetTrackedOrders(new[] { new ObservedWorkshopOrder(801, "2026-12-25/job.tif", 1) }, probeImmediately: false);
+            await observer.ProbeNowAsync();
+            await delayGate.WaitForCallAsync(1);
+
+            observer.Reset();
+            Assert.True(watcher1.IsDisposed);
+            Assert.True(await delayGate.WaitForCanceledAsync(1));
+
+            // Dispose stops active fallback loop and disposes watcher.
+            observer.Configure(DeploymentA, 41, "in01", @"\\nas\SanXuat");
+            await WaitForAsync(watching2.Task);
+            observer.SetTrackedOrders(new[] { new ObservedWorkshopOrder(802, "Taimes/job.tif", 1) }, probeImmediately: false);
+            await observer.ProbeNowAsync();
+            await delayGate.WaitForCallAsync(2);
+
+            observer.Dispose();
+            Assert.True(watcher2.IsDisposed);
+            Assert.True(await delayGate.WaitForCanceledAsync(2));
+            await Task.Delay(100);
+            Assert.Equal(2, delayGate.CallCount);
+        }
+
+        [Theory]
+        [InlineData("2026-12-25/PW-2026-000001_v1_banner.tif", @"\\192.168.1.10\SanXuat\2026-12-25\PW-2026-000001_v1_banner.tif")]
+        [InlineData("2026-11-22/PW-2026-000001_v1__CON.tif", @"\\192.168.1.10\SanXuat\2026-11-22\PW-2026-000001_v1__CON.tif")]
+        [InlineData("Taimes/x.tif", @"\\192.168.1.10\SanXuat\Taimes\x.tif")]
+        public async Task LocalSmbProbe_AcceptsDateAndManualPathsUnderSanXuat(string relPath, string expectedUnc)
+        {
+            const string root = @"\\192.168.1.10\SanXuat";
+            Assert.Equal(expectedUnc, LocalSmbProbe.BuildUncPathUnderRoot(root, relPath));
+
+            using var tmp = new TempDirScope();
+            var probe = new LocalSmbProbe(new LocalConfigStore(tmp.Path));
+            LocalSmbCheckResult result = await probe.ProbeFileUnderRootAsync(root, relPath, timeout: TimeSpan.Zero);
+            Assert.NotEqual(LocalSmbCheckResult.InvalidPath, result);
+            Assert.Equal(LocalSmbCheckResult.TimedOut, result);
+        }
+
+        [Theory]
+        [InlineData(@"C:\SanXuat", "2026/PW-001.tif")]
+        [InlineData(@"\\192.168.1.10\SanXuat", @"..\XuatFile\PW-001.tif")]
+        [InlineData(@"\\192.168.1.10\SanXuat", "job/CON.tif")]
+        [InlineData(@"\\192.168.1.10\SanXuat", "job/PW-001.rsync-tmp")]
+        [InlineData(@"\\192.168.1.10\SanXuat", "#recycle/PW-001.tif")]
+        [InlineData(@"\\192.168.1.10\SanXuat", "@eaDir/PW-001.tif")]
+        [InlineData(@"\\192.168.1.10\SanXuat", "")]
+        [InlineData(null, "PW-001.tif")]
+        public async Task ProbeFileUnderRootAsync_RejectsInvalidPaths(string? rootUnc, string? relPath)
+        {
+            using var tmp = new TempDirScope();
+            var probe = new LocalSmbProbe(new LocalConfigStore(tmp.Path));
+            Assert.Equal(LocalSmbCheckResult.InvalidPath, await probe.ProbeFileUnderRootAsync(rootUnc, relPath));
         }
 
         [Theory]
@@ -459,43 +714,14 @@ namespace PrintWork.Core.Tests
             Assert.Equal(expectedIgnored, LocalSmbProbe.IsIgnoredRsyncTempName(input));
         }
 
-        [Theory]
-        [InlineData(@"C:\SanXuat", "2026/PW-001.tif")]
-        [InlineData(@"\\nas\SanXuat", @"..\XuatFile\PW-001.tif")]
-        [InlineData(@"\\nas\SanXuat", "job/CON.tif")]
-        [InlineData(@"\\nas\SanXuat", "job/PW-001.rsync-tmp")]
-        [InlineData(@"\\nas\SanXuat", "#recycle/PW-001.tif")]
-        [InlineData(@"\\nas\SanXuat", "@eaDir/PW-001.tif")]
-        [InlineData(@"\\nas\SanXuat", "")]
-        [InlineData(null, "PW-001.tif")]
-        public async Task ProbeFileUnderRootAsync_RejectsInvalidPaths(string? rootUnc, string? relPath)
+        private static async Task WaitForAsync(Task task, int timeoutMs = 3000)
         {
-            using var tmp = new TempDirScope();
-            var probe = new LocalSmbProbe(new LocalConfigStore(tmp.Path));
-            LocalSmbCheckResult result = await probe.ProbeFileUnderRootAsync(rootUnc, relPath);
-            Assert.Equal(LocalSmbCheckResult.InvalidPath, result);
+            Task completed = await Task.WhenAny(task, Task.Delay(timeoutMs));
+            Assert.Same(task, completed);
         }
 
-        [Fact]
-        public async Task ProbeFileUnderRootAsync_ReturnsTimedOutOnZeroBudgetForValidUncPath()
+        private sealed class FakeWorkshopWatcher : IWorkshopDirectoryWatcher
         {
-            using var tmp = new TempDirScope();
-            var probe = new LocalSmbProbe(new LocalConfigStore(tmp.Path));
-            LocalSmbCheckResult result = await probe.ProbeFileUnderRootAsync(
-                @"\\nas.invalid\SanXuat\Taimes",
-                "2026-12-25/PW-001_v1.tif",
-                timeout: TimeSpan.Zero);
-            Assert.Equal(LocalSmbCheckResult.TimedOut, result);
-        }
-
-        private sealed class FakePrinterWatcher : IPrinterDirectoryWatcher
-        {
-            public FakePrinterWatcher(string rootPath)
-            {
-                RootPath = rootPath;
-            }
-
-            public string RootPath { get; }
             public bool IsStarted { get; private set; }
             public bool IsDisposed { get; private set; }
             public event Action<string?>? FileChanged;
@@ -503,7 +729,7 @@ namespace PrintWork.Core.Tests
 
             public void Start() => IsStarted = true;
 
-            public void RaiseFileChanged(string? fullPath) => FileChanged?.Invoke(fullPath);
+            public void RaiseFileChanged(string? relativePath) => FileChanged?.Invoke(relativePath);
 
             public void RaiseError(Exception? ex) => ErrorOccurred?.Invoke(ex);
 
@@ -515,6 +741,7 @@ namespace PrintWork.Core.Tests
             private readonly TimeSpan _gatedInterval;
             private readonly ConcurrentDictionary<int, TaskCompletionSource<bool>> _waits = new();
             private readonly ConcurrentDictionary<int, TaskCompletionSource<bool>> _releases = new();
+            private readonly ConcurrentDictionary<int, TaskCompletionSource<bool>> _canceled = new();
             private int _callCount;
 
             public DelayGate(TimeSpan gatedInterval)
@@ -537,30 +764,38 @@ namespace PrintWork.Core.Tests
                 TaskCompletionSource<bool> release = _releases.GetOrAdd(
                     index,
                     _ => new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously));
+                TaskCompletionSource<bool> canceled = _canceled.GetOrAdd(
+                    index,
+                    _ => new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously));
 
                 if (ct.CanBeCanceled)
                 {
-                    ct.Register(() => release.TrySetCanceled(ct));
+                    ct.Register(() =>
+                    {
+                        canceled.TrySetResult(true);
+                        release.TrySetCanceled(ct);
+                    });
                 }
                 return release.Task;
             }
 
-            public async Task WaitForCallAsync(int callNumber)
-            {
-                TaskCompletionSource<bool> wait = _waits.GetOrAdd(
+            public async Task WaitForCallAsync(int callNumber) =>
+                await WaitForAsync(_waits.GetOrAdd(
                     callNumber,
-                    _ => new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously));
-                Task completed = await Task.WhenAny(wait.Task, Task.Delay(3000));
-                Assert.Same(wait.Task, completed);
+                    _ => new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously)).Task);
+
+            public async Task<bool> WaitForCanceledAsync(int callNumber)
+            {
+                Task task = _canceled.GetOrAdd(
+                    callNumber,
+                    _ => new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously)).Task;
+                return ReferenceEquals(await Task.WhenAny(task, Task.Delay(3000)), task);
             }
 
-            public void ReleaseCall(int callNumber)
-            {
+            public void ReleaseCall(int callNumber) =>
                 _releases.GetOrAdd(
                     callNumber,
-                    _ => new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously))
-                    .TrySetResult(true);
-            }
+                    _ => new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously)).TrySetResult(true);
         }
     }
 }

@@ -117,9 +117,21 @@ namespace PrintWork.Core.Services
             Guid deploymentId,
             long sessionId,
             string username,
-            IReadOnlyDictionary<string, string>? printerRoots = null)
+            string? workshopUncRoot = null)
         {
-            var observerScope = new WorkshopObserverScope(deploymentId, sessionId, username);
+            if (deploymentId == Guid.Empty)
+            {
+                throw new ArgumentException("Deployment ID must not be empty.", nameof(deploymentId));
+            }
+            if (sessionId <= 0)
+            {
+                throw new ArgumentOutOfRangeException(nameof(sessionId), "Session ID must be positive.");
+            }
+            if (string.IsNullOrWhiteSpace(username))
+            {
+                throw new ArgumentException("Username must not be empty.", nameof(username));
+            }
+
             string trimmedUsername = username.Trim();
             var outbox = new OfflineOutboxService(_configStore, deploymentId, trimmedUsername);
 
@@ -135,9 +147,9 @@ namespace PrintWork.Core.Services
                 _urgentAlertOrderIds.Clear();
             }
 
-            if (printerRoots is not null)
+            if (!string.IsNullOrWhiteSpace(workshopUncRoot))
             {
-                _fileObserver.Configure(observerScope, printerRoots);
+                _fileObserver.Configure(deploymentId, sessionId, trimmedUsername, workshopUncRoot);
             }
             else
             {
@@ -145,26 +157,25 @@ namespace PrintWork.Core.Services
             }
         }
 
-        public void ConfigurePrinterRoots(IReadOnlyDictionary<string, string> printerRoots)
+        public void ConfigureWorkshopRoot(string? workshopUncRoot)
         {
-            if (printerRoots is null)
-            {
-                throw new ArgumentNullException(nameof(printerRoots));
-            }
-
-            WorkshopObserverScope scope;
+            Guid deploymentId;
+            long sessionId;
+            string username;
             lock (_stateLock)
             {
                 ThrowIfDisposed();
-                if (_deploymentId is not Guid deploymentId || _sessionId is not long sessionId || _username is null)
+                if (_deploymentId is not Guid dep || _sessionId is not long sid || _username is null)
                 {
                     throw new InvalidOperationException("No active workshop scope.");
                 }
 
-                scope = new WorkshopObserverScope(deploymentId, sessionId, _username);
+                deploymentId = dep;
+                sessionId = sid;
+                username = _username;
             }
 
-            _fileObserver.Configure(scope, printerRoots);
+            _fileObserver.Configure(deploymentId, sessionId, username, workshopUncRoot);
         }
 
         public void UpdateObservedOrders(IEnumerable<ObservedWorkshopOrder> orders, bool probeImmediately = true)
