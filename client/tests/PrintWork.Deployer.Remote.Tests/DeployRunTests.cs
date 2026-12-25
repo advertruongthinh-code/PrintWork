@@ -68,10 +68,11 @@ namespace PrintWork.Deployer.Remote.Tests
             private readonly FakePackageSource _source = new FakePackageSource();
             private readonly ManifestVerification _manifest;
 
-            public World(string spool, int oldSchema = 7)
+            public World(string spool, int oldSchema = 7, int packageSchema = 8)
             {
                 _spool = spool;
                 Nas = new StatefulNas(oldSchema);
+                Nas.SchemaOf["1.1.0"] = packageSchema;
                 _source.Packages[ServerPkg] = Encoding.ASCII.GetBytes("server-package");
                 _source.Packages[ThumbsPkg] = Encoding.ASCII.GetBytes("thumbs-package");
                 _source.Packages[ClientPkg] = Encoding.ASCII.GetBytes("client-package");
@@ -80,7 +81,7 @@ namespace PrintWork.Deployer.Remote.Tests
                 string Entry(string name) => "{\"name\":\"" + name + "\",\"size\":" + _source.Packages[name].Length + ",\"sha256\":\"" + StatefulNas.Sha(_source.Packages[name]) + "\"";
                 _manifest = new ManifestVerification(DeployManifest.Parse(
                     "{\"schema_version\":1,\"version\":\"1.1.0\",\"sequence\":7,\"min_deployer_version\":\"0.8.0\",\"created_utc\":\"2026-12-25T00:00:00Z\",\"packages\":["
-                    + Entry(ServerPkg) + ",\"max_schema_version\":8}," + Entry(ThumbsPkg) + "}," + Entry(ClientPkg) + "}," + Entry(ReleaseManifest) + "}],\"signature\":\"AAAA\"}"),
+                    + Entry(ServerPkg) + ",\"max_schema_version\":" + packageSchema + "}," + Entry(ThumbsPkg) + "}," + Entry(ClientPkg) + "}," + Entry(ReleaseManifest) + "}],\"signature\":\"AAAA\"}"),
                     new string('a', 64));
             }
 
@@ -141,7 +142,7 @@ namespace PrintWork.Deployer.Remote.Tests
             }
         }
 
-        private World NewWorld(int oldSchema = 7) => new World(_spool, oldSchema);
+        private World NewWorld(int oldSchema = 7, int packageSchema = 8) => new World(_spool, oldSchema, packageSchema);
 
         private static int LastCommandOfP7(StatefulNas nas) =>
             nas.Commands.FindIndex(c => c.Stdin is not null && c.Stdin.Contains("\"completed_phase\": \"P7\""));
@@ -151,17 +152,21 @@ namespace PrintWork.Deployer.Remote.Tests
         // ---- whole runs ----------------------------------------------------------------------------------
 
         [Theory]
-        [InlineData(7)]
-        [InlineData(8)]
-        public async Task An_upgrade_7_to_8_and_8_to_8_succeeds_and_keeps_rights_data_and_a_closed_root_only_journal(int oldSchema)
+        [InlineData(7, 8)]
+        [InlineData(8, 8)]
+        [InlineData(7, 9)]
+        [InlineData(8, 9)]
+        [InlineData(9, 9)]
+        public async Task An_upgrade_on_every_supported_schema_path_succeeds_and_keeps_rights_data_and_a_closed_root_only_journal(int oldSchema, int packageSchema)
         {
-            World w = NewWorld(oldSchema);
+            World w = NewWorld(oldSchema, packageSchema);
             DeployResult r = await w.DeployAsync();
 
             Assert.Equal(DeployOutcome.Succeeded, r.Outcome);
             Assert.True(w.Nas.Running);
             Assert.Equal("1.1.0", w.Nas.Container);
-            Assert.Equal((StatefulNas.DeploymentId, 8, 0, "order-1"), w.Nas.Db);
+            Assert.Equal((StatefulNas.DeploymentId, packageSchema, 0, "order-1"), w.Nas.Db);
+            Assert.Equal((oldSchema, packageSchema), (w.Nas.Journals().Single().SourceSchemaVersion, w.Nas.Journals().Single().TargetSchemaVersion));
             Assert.Equal(StatefulNas.DefaultMapping, RightsOf(w.Nas));
             Assert.Equal("Done", Assert.Single(w.Nas.Journals()).CompletedPhase);
             Assert.All(w.Nas.Nodes.Where(n => n.Key.StartsWith(StatefulNas.State, StringComparison.Ordinal)), n => Assert.Equal(0, n.Value.Uid));
@@ -170,14 +175,58 @@ namespace PrintWork.Deployer.Remote.Tests
             Assert.False(w.Nas.Nodes.ContainsKey(StatefulNas.LockFile));
         }
 
+        [Theory]
+        [InlineData(9, 8)]
+        [InlineData(10, 9)]
+        [InlineData(6, 8)]
+        [InlineData(6, 9)]
+        public async Task A_database_without_a_supported_path_to_the_package_keeps_its_old_server(int oldSchema, int packageSchema)
+        {
+            World w = NewWorld(oldSchema, packageSchema);
+            DeployResult r = await w.DeployAsync();
+            Assert.Equal((DeployOutcome.Failed, DeployPhase.P3, DeployerErrorCode.ManifestInvalid), (r.Outcome, r.LastPhase, r.Code));
+            Assert.True(w.Nas.Running && w.Nas.Container == "1.0.0");
+            Assert.Equal((StatefulNas.DeploymentId, oldSchema, 0, "order-1"), w.Nas.Db);
+            Assert.Null(w.Unfinished());
+        }
+
+        [Theory]
+        [InlineData(7, 8, 7)]
+        [InlineData(7, 9, 8)]
+        [InlineData(8, 9, 8)]
+        public async Task P7_does_not_pass_a_server_that_left_the_database_below_the_schema_of_its_package(int oldSchema, int packageSchema, int reached)
+        {
+            World w = NewWorld(oldSchema, packageSchema);
+            w.Nas.SchemaOf["1.1.0"] = reached;
+            DeployResult r = await w.DeployAsync();
+            Assert.Equal((DeployOutcome.Failed, DeployPhase.P7, DeployerErrorCode.HealthCheckFailed), (r.Outcome, r.LastPhase, r.Code));
+            Assert.Contains("schema v" + reached + " does not match expected target schema v" + packageSchema, r.Message, StringComparison.Ordinal);
+            Assert.True(w.Nas.Running && w.Nas.Container == "1.1.0");
+            Assert.Equal(RunResolution.RestoreNeeded, await w.Recovery().InspectAsync(w.Unfinished()!, CancellationToken.None));
+        }
+
+        [Theory]
+        [InlineData(8)]
+        [InlineData(9)]
+        public async Task An_unfinished_role_mapping_change_in_the_database_stops_the_run_at_p3(int oldSchema)
+        {
+            World w = NewWorld(oldSchema, 9);
+            w.Nas.Db = (StatefulNas.DeploymentId, oldSchema, 1, "order-1");
+            DeployResult r = await w.DeployAsync();
+            Assert.Equal((DeployOutcome.Failed, DeployPhase.P3), (r.Outcome, r.LastPhase));
+            Assert.True(w.Nas.Running && w.Nas.Container == "1.0.0");
+        }
+
         // ---- every command from P2 to P7 -----------------------------------------------------------------
 
         [Theory]
-        [InlineData(false)]
-        [InlineData(true)]
-        public async Task A_crash_at_any_command_from_p2_to_p7_leaves_a_state_that_two_restarts_never_change_and_one_confirmation_closes(bool afterTheEffect)
+        [InlineData(false, 8)]
+        [InlineData(true, 8)]
+        [InlineData(false, 9)]
+        [InlineData(true, 9)]
+        public async Task A_crash_at_any_command_from_p2_to_p7_leaves_a_state_that_two_restarts_never_change_and_one_confirmation_closes(bool afterTheEffect, int packageSchema)
         {
-            World clean = NewWorld();
+            World clean = NewWorld(7, packageSchema);
             Assert.True((await clean.DeployAsync()).Succeeded);
             int last = LastCommandOfP7(clean.Nas);
             Assert.True(last > 80, "commands up to P7: " + last);
@@ -185,7 +234,7 @@ namespace PrintWork.Deployer.Remote.Tests
             var ways = new HashSet<RunResolution>();
             for (int cut = 0; cut <= last; cut++)
             {
-                World w = NewWorld();
+                World w = NewWorld(7, packageSchema);
                 string before = w.Nas.Text(StatefulNas.Env) + w.Nas.Text(StatefulNas.Compose) + w.Nas.Text(StatefulNas.Production);
                 bool dead = false;
                 int at = cut;

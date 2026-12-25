@@ -20,15 +20,21 @@ namespace PrintWork.Deployer.Core.Services
         public const string InvalidCredentialsCode = "ad_invalid_credentials";
         public const string AccountLockedCode = "ad_account_locked";
 
+        /// <summary>Highest SQLite schema this Deployer can install. Raise it only together with tests for every path to the new schema.</summary>
+        public const int MaxSupportedSchema = 9;
+
+        // The server must have GET /api/admin/role-mapping (schema 8), or P7 could only fail after the start.
+        private const int MinPackageSchema = 8;
+        private const int MinSourceSchema = 7;
+
         /// <summary>
-        /// Explicit set of tested SQLite schema transitions (source -> server package max_schema_version).
-        /// Knowing only max_schema_version is not enough: downgrades (e.g. DB v8 with package v7) and untested jumps are rejected.
+        /// Upgrade paths from the database schema to the max_schema_version of the server package: 7 or later, up to the package's own.
+        /// One start may run several migrations. A package older than the database is never allowed.
         /// </summary>
         public static bool IsSupportedSchemaTransition(int sourceSchemaVersion, int targetMaxSchemaVersion) =>
-            Array.IndexOf(TestedSchemaTransitions, (sourceSchemaVersion, targetMaxSchemaVersion)) >= 0;
+            IsSupportedPackageSchema(targetMaxSchemaVersion) && sourceSchemaVersion >= MinSourceSchema && sourceSchemaVersion <= targetMaxSchemaVersion;
 
-        // Every target must serve GET /api/admin/role-mapping (schema 8), or P7 could only fail after the start.
-        private static readonly (int Source, int Target)[] TestedSchemaTransitions = { (7, 8), (8, 8) };
+        private static bool IsSupportedPackageSchema(int maxSchemaVersion) => maxSchemaVersion >= MinPackageSchema && maxSchemaVersion <= MaxSupportedSchema;
 
         private static readonly Regex ServerCodeRegex = new Regex(@"\A[a-z_]{1,40}\z", RegexOptions.CultureInvariant);
 
@@ -295,12 +301,12 @@ namespace PrintWork.Deployer.Core.Services
                 throw new DeployerException(DeployerErrorCode.ManifestPackageMismatch, "the manifest does not list both the server and the client package", DeployPhase.P1);
             }
 
-            if (server.MaxSchemaVersion is null)
+            if (server.MaxSchemaVersion is not int packageSchema)
             {
                 throw new DeployerException(DeployerErrorCode.ManifestInvalid, "server package in manifest has no max_schema_version", DeployPhase.P1);
             }
 
-            if (!Array.Exists(TestedSchemaTransitions, t => t.Target == server.MaxSchemaVersion))
+            if (!IsSupportedPackageSchema(packageSchema))
             {
                 throw new DeployerException(DeployerErrorCode.ManifestInvalid, "this Deployer has no tested upgrade path to the schema of the server package", DeployPhase.P1);
             }

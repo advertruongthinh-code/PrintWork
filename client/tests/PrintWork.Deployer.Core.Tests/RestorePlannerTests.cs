@@ -37,6 +37,11 @@ namespace PrintWork.Deployer.Core.Tests
             var v8 = BackupFactory.Entries((1, BackupReason.Manual, "ok", 8));
             Assert.Equal(RestoreBlockReason.SchemaTooNew, RestorePlanner.Plan(v8[0], 7, "NAS-1").Blocks[0].Reason);
             Assert.False(RestorePlanner.Plan(v8[0], 8, "NAS-1").IsBlocked);
+            Assert.False(RestorePlanner.Plan(v8[0], 9, "NAS-1").IsBlocked);
+
+            var v9 = BackupFactory.Entries((1, BackupReason.Manual, "ok", 9));
+            Assert.Equal(RestoreBlockReason.SchemaTooNew, RestorePlanner.Plan(v9[0], 8, "NAS-1").Blocks[0].Reason);
+            Assert.False(RestorePlanner.Plan(v9[0], 9, "NAS-1").IsBlocked);
         }
 
         [Fact]

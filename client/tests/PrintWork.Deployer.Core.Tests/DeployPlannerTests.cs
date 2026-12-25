@@ -460,7 +460,7 @@ namespace PrintWork.Deployer.Core.Tests
         [InlineData(null)]
         [InlineData(6)]
         [InlineData(7)]
-        [InlineData(9)]
+        [InlineData(DeployPlanner.MaxSupportedSchema + 1)]
         public async Task A_package_without_a_tested_upgrade_path_is_stopped_at_p1_before_the_server_is_touched(int? maxSchema)
         {
             foreach (DeployMode mode in new[] { DeployMode.Upgrade, DeployMode.Bootstrap })
@@ -473,6 +473,15 @@ namespace PrintWork.Deployer.Core.Tests
                 Assert.Empty(s.Ops.Calls);
                 Assert.Empty(s.Nas.Files);
             }
+        }
+
+        [Theory]
+        [InlineData(8)]
+        [InlineData(9)]
+        public async Task A_package_with_schema_8_or_9_is_deployed(int maxSchema)
+        {
+            Assert.Equal(DeployOutcome.Succeeded, (await new Scenario().Run(Req(maxSchema: maxSchema))).Outcome);
+            Assert.Equal(DeployOutcome.Succeeded, (await new Scenario().Run(Req(DeployMode.Bootstrap, installed: null, current: null, maxSchema: maxSchema))).Outcome);
         }
 
         [Fact]
@@ -616,15 +625,13 @@ namespace PrintWork.Deployer.Core.Tests
         }
 
         [Fact]
-        public void Schema_transition_policy_supports_7_to_8_and_8_to_8_and_rejects_7_for_db_v8()
+        public void Exactly_five_schema_paths_are_supported()
         {
-            Assert.True(DeployPlanner.IsSupportedSchemaTransition(7, 8));
-            Assert.True(DeployPlanner.IsSupportedSchemaTransition(8, 8));
-            Assert.False(DeployPlanner.IsSupportedSchemaTransition(7, 7));
-            Assert.False(DeployPlanner.IsSupportedSchemaTransition(0, 8));
-            Assert.False(DeployPlanner.IsSupportedSchemaTransition(8, 7));
-            Assert.False(DeployPlanner.IsSupportedSchemaTransition(8, 6));
-            Assert.False(DeployPlanner.IsSupportedSchemaTransition(5, 8));
+            var supported = from source in Enumerable.Range(0, 13)
+                            from package in Enumerable.Range(0, 13)
+                            where DeployPlanner.IsSupportedSchemaTransition(source, package)
+                            select (source, package);
+            Assert.Equal(new[] { (7, 8), (7, 9), (8, 8), (8, 9), (9, 9) }, supported);
         }
 
         [Fact]
