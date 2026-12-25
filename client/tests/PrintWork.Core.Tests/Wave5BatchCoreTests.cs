@@ -244,6 +244,17 @@ namespace PrintWork.Core.Tests
             Assert.True(vm.HasPendingDuplicateBatches);
             Assert.False(vm.HasUncertainDuplicateBatches);
 
+            // Same row again after the lost reply: asked first, and "no" makes no second batch.
+            IReadOnlyList<long>? asked = null;
+            await vm.BatchDuplicateStagedOrdersAsync("2026-11-27", dupSnaps, busy =>
+            {
+                asked = busy;
+                return false;
+            });
+            Assert.Equal(new long[] { 2 }, asked);
+            Assert.Single(vm.PendingDuplicateBatches);
+            Assert.Equal("loc:Err_duplicate_in_progress", vm.StatusMessage);
+
             await vm.ReconcilePendingDuplicateBatchesAsync();
             Assert.NotNull(firstDupBytes);
             Assert.Equal(firstDupBytes, secondDupBytes);

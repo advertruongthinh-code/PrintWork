@@ -2605,6 +2605,7 @@ namespace PrintWork.Core.ViewModels
         public async Task<BatchActionReport> BatchDuplicateStagedOrdersAsync(
             string? receivedDate,
             IReadOnlyList<StagedOrderSnapshot>? snapshots = null,
+            Func<IReadOnlyList<long>, bool>? confirmRepeat = null,
             CancellationToken ct = default)
         {
             List<StagedOrderSnapshot> list = (snapshots ?? _stagedSelections.Values.ToList()).ToList();
@@ -2621,7 +2622,19 @@ namespace PrintWork.Core.ViewModels
             IsSubmittingBatch = true;
             try
             {
-                OfficeDuplicateBatchResult result = await _duplicateBatches.SubmitAsync(_currentActor.Username, receivedDate, list, ct);
+                OfficeDuplicateBatchResult result;
+                try
+                {
+                    result = await _duplicateBatches.SubmitAsync(_currentActor.Username, receivedDate, list, allowRepeat: false, ct);
+                }
+                catch (DuplicateInProgressException ex)
+                {
+                    if (confirmRepeat?.Invoke(ex.OrderIds) != true)
+                    {
+                        throw;
+                    }
+                    result = await _duplicateBatches.SubmitAsync(_currentActor.Username, receivedDate, list, allowRepeat: true, ct);
+                }
                 ApplyDuplicateResult(result);
                 report.Succeeded.AddRange(result.Succeeded);
                 report.Failed.AddRange(result.Failed);

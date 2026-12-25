@@ -41,6 +41,11 @@ namespace PrintWork.Core.Services
                 return loc.Get(LocalizationKeys.ErrorDuplicatePendingUnreadable);
             }
 
+            if (ex is DuplicateInProgressException)
+            {
+                return loc.Get(LocalizationKeys.ErrorDuplicateInProgress);
+            }
+
             WebException? webEx = null;
             SocketException? socketEx = null;
             AuthenticationException? authEx = null;

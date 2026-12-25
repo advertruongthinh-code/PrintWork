@@ -24,6 +24,18 @@ namespace PrintWork.Core.Services
         public Exception? LastError { get; set; }
     }
 
+    /// <summary>Some of the rows already sit in a pending or uncertain batch; nothing was saved or sent.</summary>
+    public sealed class DuplicateInProgressException : Exception
+    {
+        public DuplicateInProgressException(IReadOnlyList<long> orderIds)
+            : base("duplicate_in_progress")
+        {
+            OrderIds = orderIds;
+        }
+
+        public IReadOnlyList<long> OrderIds { get; }
+    }
+
     // Office duplicate batches shared by WPF and Web. Each batch (at most MaxItemsPerBatch rows) is serialized once,
     // persisted with DPAPI per deployment and user before the first send, and replayed with the same bytes.
     public sealed class OfficeDuplicateBatchService
@@ -53,10 +65,12 @@ namespace PrintWork.Core.Services
                 : new List<DuplicatePendingBatch>();
 
         // Persists new batches before any HTTP call; a failed save throws and nothing is sent.
+        // A new batch gets new operation IDs, so the server cannot tell a repeat from a retry: allowRepeat is the user's explicit yes.
         public async Task<OfficeDuplicateBatchResult> SubmitAsync(
             string username,
             string? receivedDate,
             IReadOnlyList<StagedOrderSnapshot> items,
+            bool allowRepeat = false,
             CancellationToken ct = default)
         {
             var result = new OfficeDuplicateBatchResult();
@@ -96,6 +110,11 @@ namespace PrintWork.Core.Services
             lock (FileLock)
             {
                 List<DuplicatePendingBatch> all = _store.LoadPendingDuplicateBatches(deploymentId, username);
+                List<long> busy = items.Select(s => s.OrderId).Intersect(all.SelectMany(b => b.SourceOrderIds)).ToList();
+                if (busy.Count != 0 && !allowRepeat)
+                {
+                    throw new DuplicateInProgressException(busy);
+                }
                 all.AddRange(created);
                 _store.SavePendingDuplicateBatches(deploymentId, username, all);
             }

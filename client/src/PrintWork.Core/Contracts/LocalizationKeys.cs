@@ -759,6 +759,8 @@ namespace PrintWork.Core.Contracts
         public const string ErrorExportWriteFailed = "Err_export_write_failed";
         public const string ErrorDialogOpen = "Err_dialog_open";
         public const string ErrorDuplicatePendingUnreadable = "Err_duplicate_pending_unreadable";
+        public const string ErrorDuplicateInProgress = "Err_duplicate_in_progress";
+        public const string BatchDuplicateRepeatConfirm = "Batch_DuplicateRepeatConfirm";
         public const string UpdateHandoffFailed = "Update_HandoffFailed";
         public const string SettingsNetworkFolders = "Settings_NetworkFolders";
         public const string SettingsOfficeSanXuatUnc = "Settings_OfficeSanXuatUnc";

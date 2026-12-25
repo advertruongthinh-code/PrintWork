@@ -730,9 +730,22 @@ namespace PrintWork.Desktop.Services
             {
                 throw new BridgeException(400, "validation_failed");
             }
-            OfficeDuplicateBatchResult result = await _duplicates.SubmitAsync(c.Actor.Username, body.ReceivedDate,
-                body.Items.Select(i => new StagedOrderSnapshot { OrderId = i.Id, CheckedRevision = i.ExpectedRevision }).ToList(),
-                c.Ct).ConfigureAwait(false);
+            OfficeDuplicateBatchResult result;
+            try
+            {
+                result = await _duplicates.SubmitAsync(c.Actor.Username, body.ReceivedDate,
+                    body.Items.Select(i => new StagedOrderSnapshot { OrderId = i.Id, CheckedRevision = i.ExpectedRevision }).ToList(),
+                    body.AllowRepeat, c.Ct).ConfigureAwait(false);
+            }
+            catch (DuplicateInProgressException ex)
+            {
+                return LocalResponse.Json(409, new
+                {
+                    error_code = ex.Message,
+                    message = LocalizationKeys.ErrorDuplicateInProgress,
+                    order_ids = ex.OrderIds,
+                });
+            }
             AfterWrite(result.Succeeded.Select(s => s.Id), dropzone: false);
             return LocalResponse.Json(200, new
             {
@@ -1335,6 +1348,9 @@ namespace PrintWork.Desktop.Services
 
             [JsonPropertyName("items")]
             public List<BatchRevisionItem> Items { get; set; } = new();
+
+            [JsonPropertyName("allow_repeat")]
+            public bool AllowRepeat { get; set; }
         }
 
         private sealed class AcknowledgeRequest

@@ -382,12 +382,31 @@ namespace PrintWork.Core.Tests
             Assert.Equal("pending", pending.GetProperty("status").GetString());
             Assert.False(pending.TryGetProperty("payload_utf8_base64", out _));
 
+            // The user presses again: refused as a whole and nothing is sent.
+            JsonElement again = await SendAsync("POST", "orders/batch/duplicate", new { items = items.Take(2) }, 409);
+            Assert.Equal("duplicate_in_progress", again.GetProperty("error_code").GetString());
+            Assert.Equal("Err_duplicate_in_progress", again.GetProperty("message").GetString());
+            Assert.Equal(new[] { items[0].id }, again.GetProperty("order_ids").EnumerateArray().Select(i => i.GetInt64()));
+            Assert.Equal(3, _http.Bodies("POST /api/orders/batch/duplicate").Count);
+
             _http.Override = null;
             await _bridge.HandleServerEventAsync(new ServerEventMessage { Type = "stream_ready", AlertThroughEventId = 1 });
             Assert.Equal(0, (await SendAsync("GET", "orders/batch/duplicate/pending", null, 200)).GetProperty("batches").GetArrayLength());
             List<string> bodies = _http.Bodies("POST /api/orders/batch/duplicate");
             Assert.Equal(bodies[2], bodies[3]);
             Assert.Contains(_pushed, p => p.Name == "local.refresh" && p.Data.GetProperty("scope").GetString() == "duplicates");
+        }
+
+        [Fact]
+        public async Task An_explicit_repeat_makes_a_second_batch()
+        {
+            JsonElement row = await FirstRowAsync("done");
+            _http.Override = r => r.RequestUri.AbsolutePath.EndsWith("/batch/duplicate", StringComparison.Ordinal)
+                ? StubHttpHandler.JsonResponse(HttpStatusCode.ServiceUnavailable, "{\"error_code\":\"internal_error\",\"message\":\"x\"}") : null;
+            var items = new[] { new { id = Id(row), expected_revision = Revision(row) } };
+            await SendAsync("POST", "orders/batch/duplicate", new { items }, 200);
+            await SendAsync("POST", "orders/batch/duplicate", new { items }, 409);
+            Assert.Equal(2, (await SendAsync("POST", "orders/batch/duplicate", new { items, allow_repeat = true }, 200)).GetProperty("batches").GetArrayLength());
         }
 
         [Fact]
