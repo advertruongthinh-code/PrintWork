@@ -548,6 +548,7 @@ namespace PrintWork.Deployer.Remote.Tests
             await clean.ResolveAsync(plan);
             int count = clean.Nas.Commands.Count - first;
             Assert.True(count > 40, "commands of a return: " + count);
+            int backAgain = 0;
 
             for (int cut = 0; cut < count; cut++)
             {
@@ -574,20 +575,23 @@ namespace PrintWork.Deployer.Remote.Tests
                     continue;
                 }
 
-                seen = await w.InspectAsync();
-                Assert.True(seen.Way is RunResolution.ReturnToPrevious or RunResolution.ResumePrevious, where + ": " + seen.Way);
-                bool alreadyBack = seen.Way == RunResolution.ResumePrevious;
+                // The old server already works again: what it took since then must survive the second confirmation.
+                bool alreadyBack = w.Nas.Running && w.Nas.Container == "1.0.0";
                 if (alreadyBack)
                 {
-                    // The old server already works again: what it took since then must survive the second confirmation.
+                    backAgain++;
                     w.Nas.Db = (StatefulNas.DeploymentId, 7, 0, "order-1,order-3");
                 }
 
+                seen = await w.InspectAsync();
+                Assert.True(seen.Way == (alreadyBack ? RunResolution.ResumePrevious : RunResolution.ReturnToPrevious), where + ": " + seen.Way);
                 await w.ResolveAsync(seen);
                 Assert.True(w.Nas.Running && w.Nas.Container == "1.0.0", where);
                 Assert.True((StatefulNas.DeploymentId, 7, 0, alreadyBack ? "order-1,order-3" : "order-1") == w.Nas.Db, where + ": " + w.Nas.Db);
                 Assert.Null(w.Unfinished());
             }
+
+            Assert.True(backAgain > 0, "no cut hit a return that had already started the old server");
         }
 
         [Theory]
