@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Fixed launcher PrintWork.exe: sits next to current.json and the app-<version> folders, never replaced by an update. -->
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <OutputType>WinExe</OutputType>
+    <AssemblyName>PrintWork</AssemblyName>
+    <RootNamespace>PrintWork.Launcher</RootNamespace>
+    <NeutralLanguage>vi</NeutralLanguage>
+    <ApplicationIcon>..\PrintWork.Desktop\Assets\printwork.ico</ApplicationIcon>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Reference Include="System.Runtime.Serialization" />
+    <Reference Include="System.Windows.Forms" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="PrintWork.Core.Tests" />
+  </ItemGroup>
+</Project>
