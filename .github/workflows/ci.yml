@@ -94,7 +94,7 @@ jobs:
 
           $runServer = 'false'
           if (Test-Path -LiteralPath 'Cargo.toml' -PathType Leaf) {
-            if ($forceAll -or (Test-AreaMatch '^(Cargo\.toml|Cargo\.lock|server/|crates/|scripts/tooling/verify\.ps1|scripts/tooling/test-compose-config\.ps1|deploy/docker-compose[^/]*\.yml|deploy/\.env\.example|\.github/workflows/ci\.yml)')) {
+            if ($forceAll -or (Test-AreaMatch '^(Cargo\.toml|Cargo\.lock|server/|crates/|contracts/api/|scripts/tooling/verify\.ps1|scripts/tooling/test-compose-config\.ps1|deploy/docker-compose[^/]*\.yml|deploy/\.env\.example|\.github/workflows/ci\.yml)')) {
               $runServer = 'true'
             }
           }
@@ -111,7 +111,7 @@ jobs:
           if (Test-Path -LiteralPath 'client/PrintWork.sln' -PathType Leaf) {
             # Client builds read VERSION (Directory.Build.props), embed deploy/docker-compose*.yml (Deployer.Remote) and
             # test against fixtures linked from server/, deploy/ and scripts/release/ (Deployer.Core.Tests).
-            if ($forceAll -or (Test-AreaMatch '^(client/|installer/|VERSION$|deploy/docker-compose[^/]*\.yml|deploy/\.env\.example|server/migrations/|server/tests/fixtures/|server/src/error\.rs|server/src/routes/(?:mod|system)\.rs|scripts/release/fixtures/|scripts/tooling/verify\.ps1|scripts/tooling/test-mockup-parity\.ps1|scripts/tooling/ui-baselines\.json|scripts/tooling/ui-smoke\.ps1|\.github/workflows/ci\.yml)')) {
+            if ($forceAll -or (Test-AreaMatch '^(client/|installer/|contracts/api/|VERSION$|deploy/docker-compose[^/]*\.yml|deploy/\.env\.example|server/migrations/|server/tests/fixtures/|server/src/error\.rs|server/src/routes/(?:mod|system)\.rs|scripts/release/fixtures/|scripts/tooling/verify\.ps1|scripts/tooling/test-mockup-parity\.ps1|scripts/tooling/ui-baselines\.json|scripts/tooling/ui-smoke\.ps1|\.github/workflows/ci\.yml)')) {
               $runClient = 'true'
             }
           }
