@@ -58,7 +58,7 @@
       "sections": [
         {
           "heading": "Xem thẻ lệnh & Mở tệp in trên NAS xưởng",
-          "body": "Chuyển đổi giữa chế độ Thẻ và Bảng ở góc trên phải danh sách. Chọn lệnh cần in để xem ảnh xem trước và kiểm tra trạng thái đồng bộ file trên DS918+.",
+          "body": "Chọn lệnh cần in trên màn hình xưởng để xem ảnh xem trước và kiểm tra tệp đã đồng bộ về DS918+ chưa.",
           "bullets": [
             "Bấm 'Mở tệp' để mở trực tiếp tệp in từ thư mục chia sẻ tại xưởng (192.168.1.10).",
             "Các lệnh mới phát hành hoặc vừa cập nhật phiên bản sẽ hiển thị thẻ cảnh báo để tránh in nhầm bản cũ."
@@ -68,7 +68,7 @@
           "heading": "Xác nhận Hoàn thành & Chế độ ngoại tuyến",
           "body": "Sau khi in xong, bấm 'Hoàn thành' (hoặc chọn nhiều lệnh để Hoàn thành hàng loạt). Nếu mạng Internet tới văn phòng tạm gián đoạn, thao tác sẽ được xếp hàng đồng bộ tự động ngay khi có kết nối lại.",
           "bullets": [
-            "Không tắt đột ngột khi thanh trạng thái đang báo 'Chờ đồng bộ'.",
+            "Lệnh báo 'Chờ đồng bộ' hoặc 'Chờ gửi Hoàn thành' đã được lưu trên máy này và chưa tới máy chủ. Giữ PrintWork mở để gửi khi có mạng.",
             "Kiểm tra kỹ ghi chú gia công sau in (cán màng, đóng khoen...) trước khi bấm Hoàn thành."
           ]
         }

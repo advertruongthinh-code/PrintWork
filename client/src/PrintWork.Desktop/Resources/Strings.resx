@@ -34,6 +34,7 @@
   <data name="Status_done" xml:space="preserve"><value>Hoàn thành</value></data>
   <data name="Status_cancelled" xml:space="preserve"><value>Đã hủy</value></data>
   <data name="Status_pending_sync" xml:space="preserve"><value>Chờ đồng bộ</value></data>
+  <data name="Status_offline_queued" xml:space="preserve"><value>Chờ gửi Hoàn thành</value></data>
   <data name="Status_offline_conflict" xml:space="preserve"><value>Xung đột offline</value></data>
 
   <data name="Role_manager" xml:space="preserve"><value>Quản lý sản xuất</value></data>
@@ -790,6 +791,31 @@
   <data name="Kanban_ConfirmMissingBatch" xml:space="preserve"><value>Chưa xác minh được tệp trên DS918+ cho một số lệnh. Vẫn hoàn thành {0} lệnh?</value></data>
   <data name="Kanban_ConfirmBatch" xml:space="preserve"><value>Xác nhận hoàn thành {0} lệnh?</value></data>
   <data name="Kanban_StaleOrder" xml:space="preserve"><value>Lệnh vừa thay đổi. Hãy kiểm tra lại trước khi hoàn thành.</value></data>
+  <data name="Nav_Reports" xml:space="preserve"><value>Báo cáo &amp; Đóng gói</value></data>
+  <data name="Nav_Archives" xml:space="preserve"><value>Đóng sổ &amp; Lưu trữ (ZIP)</value></data>
+  <data name="Nav_Sessions" xml:space="preserve"><value>Phiên hệ thống</value></data>
+  <data name="Nav_AdMapping" xml:space="preserve"><value>Ánh xạ AD</value></data>
+  <data name="Shell_ViewLoadFailed" xml:space="preserve"><value>Chưa mở được màn hình này. Hãy nạp lại trang.</value></data>
+  <data name="Kanban_FileWaiting" xml:space="preserve"><value>Chờ đồng bộ về DS918+</value></data>
+  <data name="Kanban_FileReady" xml:space="preserve"><value>File đã sẵn sàng</value></data>
+  <data name="Kanban_NoGroup" xml:space="preserve"><value>Không nhóm</value></data>
+  <data name="Kanban_ByMaterial" xml:space="preserve"><value>Theo vật liệu in</value></data>
+  <data name="Kanban_ByCustomer" xml:space="preserve"><value>Theo khách hàng</value></data>
+  <data name="Kanban_ByUpdated" xml:space="preserve"><value>Cập nhật mới</value></data>
+  <data name="Kanban_OrderTip" xml:space="preserve"><value>Thứ tự: {0}</value></data>
+  <data name="Kanban_KeyHelp" xml:space="preserve"><value>Phím mũi tên để đi giữa các thẻ, Enter để mở chi tiết, phím cách để chọn nhiều thẻ, Alt và mũi tên lên hoặc xuống để đổi chỗ thẻ ghim.</value></data>
+  <data name="Kanban_PinMoved" xml:space="preserve"><value>Đã cập nhật thứ tự thẻ ghim</value></data>
+  <data name="Kanban_CompleteConfirm" xml:space="preserve"><value>Hoàn thành {0} lệnh? Thợ in không thể hoàn tác.</value></data>
+  <data name="Kanban_CompleteTip" xml:space="preserve"><value>Hoàn thành {0} lệnh</value></data>
+  <data name="Kanban_CompletedToast" xml:space="preserve"><value>Đã hoàn thành {0} lệnh</value></data>
+  <data name="Kanban_DismissShort" xml:space="preserve"><value>Đã kiểm tra</value></data>
+  <data name="Kanban_DismissConfirm" xml:space="preserve"><value>Bỏ lần hoàn thành đã lưu của lệnh {0}? Trạng thái lệnh trên máy chủ không đổi.</value></data>
+  <data name="Kanban_ViewQueue" xml:space="preserve"><value>Xem hàng đợi</value></data>
+  <data name="Kanban_QueueTitle" xml:space="preserve"><value>Hàng đợi hoàn thành trên máy này</value></data>
+  <data name="Kanban_QueueEmpty" xml:space="preserve"><value>Hàng đợi trống.</value></data>
+  <data name="Kanban_AlertNotListed" xml:space="preserve"><value>Có {0} lệnh cảnh báo không còn trong danh sách của bạn.</value></data>
+  <data name="Kanban_LoadFailed" xml:space="preserve"><value>Chưa tải được danh sách lệnh xưởng.</value></data>
+  <data name="Kanban_WatcherFaulted" xml:space="preserve"><value>Chưa theo dõi được thư mục SanXuat trên DS918+. Trạng thái tệp có thể cập nhật chậm.</value></data>
   <data name="Calendar_Today" xml:space="preserve"><value>Hôm nay</value></data>
   <data name="Calendar_Month" xml:space="preserve"><value>Tháng</value></data>
   <data name="Calendar_Week" xml:space="preserve"><value>Tuần</value></data>

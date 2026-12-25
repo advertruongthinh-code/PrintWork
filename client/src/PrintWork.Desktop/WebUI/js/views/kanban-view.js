@@ -189,7 +189,7 @@ export function initKanban(app) {
     ref.appendChild(el("span", "k-card-cust", r.customer || ""));
     body.appendChild(ref);
 
-    const state = outbox ? t(outbox.state === "conflict" ? "Status_offline_conflict" : "Status_pending_sync") : "";
+    const state = outbox ? t(outbox.state === "conflict" ? "Status_offline_conflict" : "Status_offline_queued") : "";
     if (outbox) {
       const row = el("div", "k-card-queue" + (outbox.state === "conflict" ? " is-conflict" : ""));
       row.appendChild(el("span", "badge " + (outbox.state === "conflict" ? "badge-cancelled" : "badge-sync"), state));
@@ -464,7 +464,7 @@ export function initKanban(app) {
     } else {
       const line = {
         completed: () => ["ok", "pw-muted", t("Office_BatchResultOk")],
-        queued: () => ["queued", "pw-muted", t("Status_pending_sync")],
+        queued: () => ["queued", "pw-muted", t("Status_offline_queued")],
         pending: () => ["pending", "pw-muted", t("Office_BatchResultPending") + (noAnswer ? " (" + noAnswer + ")" : "")]
       };
       const rank = ["conflict", "rejected", "pending", "queued", "completed"];
@@ -501,7 +501,7 @@ export function initKanban(app) {
       const text = el("div", "pw-grow");
       const top = el("div", "pw-queue-top");
       top.appendChild(el("span", "num pw-strong", x.order_code));
-      top.appendChild(el("span", "badge " + (conflict ? "badge-cancelled" : "badge-sync"), t(conflict ? "Status_offline_conflict" : "Status_pending_sync")));
+      top.appendChild(el("span", "badge " + (conflict ? "badge-cancelled" : "badge-sync"), t(conflict ? "Status_offline_conflict" : "Status_offline_queued")));
       text.appendChild(top);
       text.appendChild(el("div", "num pw-muted", fmtDateTime(x.client_completed_at_ms)));
       if (x.last_error) text.appendChild(el("div", conflict ? "pw-danger" : "pw-muted", reasonText(x.last_error)));

@@ -76,6 +76,7 @@ namespace PrintWork.Core.Contracts
 
         public const string StatusDraft = "Status_draft";
         public const string StatusPendingSync = "Status_pending_sync";
+        public const string StatusOfflineQueued = "Status_offline_queued";
         public const string StatusOfflineConflict = "Status_offline_conflict";
 
         public const string TabOrders = "Tab_Orders";
@@ -95,6 +96,31 @@ namespace PrintWork.Core.Contracts
         public const string KanbanConfirmMissingBatch = "Kanban_ConfirmMissingBatch";
         public const string KanbanConfirmBatch = "Kanban_ConfirmBatch";
         public const string KanbanStaleOrder = "Kanban_StaleOrder";
+        public const string NavReports = "Nav_Reports";
+        public const string NavArchives = "Nav_Archives";
+        public const string NavSessions = "Nav_Sessions";
+        public const string NavAdMapping = "Nav_AdMapping";
+        public const string ShellViewLoadFailed = "Shell_ViewLoadFailed";
+        public const string KanbanFileWaiting = "Kanban_FileWaiting";
+        public const string KanbanFileReady = "Kanban_FileReady";
+        public const string KanbanNoGroup = "Kanban_NoGroup";
+        public const string KanbanByMaterial = "Kanban_ByMaterial";
+        public const string KanbanByCustomer = "Kanban_ByCustomer";
+        public const string KanbanByUpdated = "Kanban_ByUpdated";
+        public const string KanbanOrderTip = "Kanban_OrderTip";
+        public const string KanbanKeyHelp = "Kanban_KeyHelp";
+        public const string KanbanPinMoved = "Kanban_PinMoved";
+        public const string KanbanCompleteConfirm = "Kanban_CompleteConfirm";
+        public const string KanbanCompleteTip = "Kanban_CompleteTip";
+        public const string KanbanCompletedToast = "Kanban_CompletedToast";
+        public const string KanbanDismissShort = "Kanban_DismissShort";
+        public const string KanbanDismissConfirm = "Kanban_DismissConfirm";
+        public const string KanbanViewQueue = "Kanban_ViewQueue";
+        public const string KanbanQueueTitle = "Kanban_QueueTitle";
+        public const string KanbanQueueEmpty = "Kanban_QueueEmpty";
+        public const string KanbanAlertNotListed = "Kanban_AlertNotListed";
+        public const string KanbanLoadFailed = "Kanban_LoadFailed";
+        public const string KanbanWatcherFaulted = "Kanban_WatcherFaulted";
         public const string TabReports = "Tab_Reports";
         public const string TabAdmin = "Tab_Admin";
 
