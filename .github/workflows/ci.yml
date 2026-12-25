@@ -113,7 +113,7 @@ jobs:
           if (Test-Path -LiteralPath 'client/PrintWork.sln' -PathType Leaf) {
             # Client builds read VERSION (Directory.Build.props), embed deploy/docker-compose*.yml (Deployer.Remote) and
             # test against fixtures linked from server/, deploy/ and scripts/release/ (Deployer.Core.Tests).
-            if ($forceAll -or (Test-AreaMatch '^(client/|installer/|VERSION$|deploy/docker-compose[^/]*\.yml|deploy/\.env\.example|server/migrations/|server/tests/fixtures/|server/src/error\.rs|server/src/routes/(?:mod|system)\.rs|scripts/release/fixtures/|scripts/tooling/verify\.ps1|scripts/tooling/test-mockup-parity\.ps1|scripts/tooling/(?:test-webui-compat|webui-compat-rules)\.mjs|scripts/tooling/ui-baselines\.json|scripts/tooling/ui-smoke\.ps1|\.github/workflows/ci\.yml)')) {
+            if ($forceAll -or (Test-AreaMatch '^(client/|installer/|VERSION$|deploy/docker-compose[^/]*\.yml|deploy/\.env\.example|server/migrations/|server/tests/fixtures/|server/src/error\.rs|server/src/routes/(?:mod|system)\.rs|scripts/release/fixtures/|scripts/tooling/verify\.ps1|scripts/tooling/test-mockup-parity\.ps1|scripts/tooling/(?:test-webui-compat|webui-compat-rules|webui-receipt)\.mjs|scripts/tooling/ui-baselines\.json|scripts/tooling/ui-smoke\.ps1|\.github/workflows/ci\.yml)')) {
               $runClient = 'true'
             }
           }
@@ -452,6 +452,8 @@ jobs:
     timeout-minutes: 45
     needs: repo-and-security
     if: needs.repo-and-security.outputs.run_client == 'true'
+    outputs:
+      webui_passed: ${{ steps.verify.outputs.webui_passed }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -482,6 +484,7 @@ jobs:
           Write-Host "Node.js major version: $ver"
 
       - name: Verify Windows client build and tests (no Hyper-V)
+        id: verify
         shell: pwsh
         env:
           # PR base, else the commit before the push. A new branch (all zeros) and a manual run leave it empty: the gate
@@ -515,6 +518,7 @@ jobs:
       RUN_CLIENT: ${{ needs.repo-and-security.outputs.run_client }}
       WEBUI_STAGE: ${{ needs.repo-and-security.outputs.webui_stage }}
       WEBUI_REQUIRED: ${{ needs.repo-and-security.outputs.webui_required }}
+      WEBUI_PASSED: ${{ needs.client-windows.outputs.webui_passed }}
       RES_REPO: ${{ needs.repo-and-security.result }}
       RES_SERVER_WIN: ${{ needs.server-windows.result }}
       RES_SERVER_LINUX: ${{ needs.server-linux.result }}
@@ -570,8 +574,9 @@ jobs:
             Write-Host "::error::webui_required '$env:WEBUI_REQUIRED' does not match webui_stage '$env:WEBUI_STAGE' and run_client '$env:RUN_CLIENT'."
             exit 1
           }
-          if ($webuiRequired) {
-            Write-Host "::error::webui_stage '$env:WEBUI_STAGE' requires interactive WebUI test receipt (webui_passed), which must be wired before advancing past stage 1."
+          # verify.ps1 writes it only after every browser test and every id of required-cases.json ran and passed.
+          if ($webuiRequired -and $env:WEBUI_PASSED -cne 'true') {
+            Write-Host "::error::webui_stage '$env:WEBUI_STAGE' requires the WebUI test receipt from client-windows, got webui_passed '$env:WEBUI_PASSED'."
             exit 1
           }
           # docker-smoke needs a GitHub-hosted Linux runner, so it does not run when RUNNER_MODE is local; nightly then
