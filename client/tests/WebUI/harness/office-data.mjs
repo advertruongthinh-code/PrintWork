@@ -81,8 +81,8 @@ function splitMix(seed) {
   };
 }
 
-const CUSTOMERS = ["C\u00f4ng ty TNHH \u0110\u1ea1i Nam", "Cty An Ph\u00e1t", "Shop Minh \u0110\u1ee9c", "Nh\u00e0 s\u00e1ch H\u1ed3ng H\u00e0", "Qu\u00e1n c\u00e0 ph\u00ea S\u00e1ng", "Tr\u01b0\u1eddng THPT L\u00ea L\u1ee3i",
-  "Ng\u00e2n h\u00e0ng Vi\u1ec7t \u00c1", "Si\u00eau th\u1ecb B\u00ecnh Minh", "Kh\u00e1ch s\u1ea1n S\u00f4ng H\u00e0n", "Studio \u00c1nh D\u01b0\u01a1ng", "Ph\u00f2ng kh\u00e1m Thi\u1ec7n T\u00e2m", "Nh\u00e0 h\u00e0ng Bi\u1ec3n \u0110\u00f4ng"];
+const CUSTOMERS = ["C\u00f4ng ty TNHH \u0110\u1ea1i Nam", "Cty An Ph\u00e1t", "Shop Minh \u0110\u1ee9c", "Nh\u00e0 s\u00e1ch H\u1ed3ng H\u1ebfn", "Qu\u00e1n c\u00e0 ph\u00ea S\u00e1ng", "Tr\u01b0\u1eddng THPT L\u00ea L\u1ee5a",
+  "Ng\u00e2n h\u00e0ng Vi\u1ec7t \u00d3", "Si\u00eau th\u1ecb B\u00ecnh Minh", "Kh\u00e1ch s\u1ea1n S\u00f4ng H\u1ebfu", "Studio \u00c1nh D\u01b0\u01a1ng", "Ph\u00f2ng kh\u00e1m Thi\u1ec7n T\u00e2m", "Nh\u00e0 h\u00e0ng Bi\u1ec3n \u0110\u00f4ng"];
 const ASSIGNEES = [["ha.lt", "L\u00ea Thu H\u00e0"], ["minh.pm", "Ph\u1ea1m Minh"], ["lan.nt", "Nguy\u1ec5n Th\u1ecb Lan"]];
 const PERFORMERS = [["an.nv", "Nguy\u1ec5n V\u0103n An"], ["binh.tq", "Tr\u1ea7n Qu\u1ed1c B\u00ecnh"], ["cuong.lv", "L\u00ea V\u0103n C\u01b0\u1eddng"]];
 const GROUPS = ["draft", "sync", "ready", "done", "cancelled"];
