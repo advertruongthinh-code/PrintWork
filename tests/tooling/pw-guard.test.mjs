@@ -74,6 +74,9 @@ test("HK3 hold: blocked until the owner's newest message has the line, then once
   const granted = owner(dir, "ok\nDuyệt gắn hold\n");
   assert.equal((await decide(bash("gh pr edit 5 --add-label hold", { transcript_path: granted }))).exitCode, 0);
   assert.equal((await decide(bash("gh pr edit 6 --add-label hold", { transcript_path: granted }))).exitCode, 2, "one approval, one call");
+  const elsewhere = tempDir(t, "pw-hold-other-");
+  git(elsewhere, "init", "-q");
+  assert.equal((await decide(bash("gh pr edit 6 -R o/r --add-label hold", { transcript_path: granted, cwd: elsewhere }))).exitCode, 2, "nor again from another repository");
   const other = owner(dir, "duyệt gắn hold");
   const mixed = await decide(bash("gh pr edit 5 --add-label hold; cat .env", { transcript_path: other }));
   assert.match(mixed.stderr, /^Blocked HK1 secret/, "a lifted hold hides no other rule");
