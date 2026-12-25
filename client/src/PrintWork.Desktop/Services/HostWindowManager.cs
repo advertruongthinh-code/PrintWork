@@ -89,7 +89,7 @@ namespace PrintWork.Desktop.Services
                 options.WebUi && options.LegacyWpf ? "--webui with --legacy-wpf" :
                 !options.Qa && (options.Mock || options.Headless || options.QaScenario is not null || options.QaActor is not null)
                     ? "--mock, --headless, --qa-scenario and --qa-actor need --qa" :
-                options.QaScenario is not null && !options.Mock ? "--qa-scenario needs --qa --mock" :
+                (options.QaScenario ?? options.QaActor) is not null && !options.Mock ? "--qa-scenario and --qa-actor need --qa --mock" :
                 options.UiSmoke && options.Qa ? "--ui-smoke with --qa flags" :
                 options.ApplyPortableUpdate && general != 0 ? "--apply-portable-update with other flags" :
                 options.ApplyPortableUpdate && !Guid.TryParseExact(options.RunId, "N", out _) ? "--apply-portable-update needs --run-id <guid-N>" :

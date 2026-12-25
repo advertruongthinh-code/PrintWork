@@ -285,6 +285,8 @@ namespace PrintWork.Core.Tests
         [InlineData(new[] { "--headless" }, false)]
         [InlineData(new[] { "--qa-actor=coordinator" }, false)]
         [InlineData(new[] { "--qa", "--qa-scenario=office-2000" }, false)]
+        [InlineData(new[] { "--qa", "--qa-actor=coord-1" }, false)]
+        [InlineData(new[] { "--qa", "--mock", "--headless", "--qa-actor=coord-1" }, true)]
         [InlineData(new[] { "--ui-smoke", "out", "--qa" }, false)]
         [InlineData(new[] { "--qa", "--mock", "--minimized", "--headless" }, false)]
         [InlineData(new[] { "--apply-portable-update", "--run-id", "0123456789abcdef0123456789abcdef", "--pipe-in", "1", "--pipe-out", "2", "--webui" }, false)]
