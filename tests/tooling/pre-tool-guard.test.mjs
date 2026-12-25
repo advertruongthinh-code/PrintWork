@@ -765,7 +765,7 @@ test("HK1 guard: shell writes to the guard, its config, hook wiring and .githook
     // Inside "$(...)" or `...`, and after a comment with a quote.
     "echo \"$(rm .githooks/pre-push)\"", "echo \"`rm .githooks/pre-push`\"", "V=\"$(echo ')'; rm .githooks/pre-push)\"", "# don't stop here\nrm .githooks/pre-push", "ls # it's fine\nrm .githooks/pre-push",
     "echo `rm .githooks/pre-push`", "rm \"$(echo .githooks/pre-push)\"", "$d = \"E:\\\"; # don't\nRemove-Item .githooks/pre-push", "if ($true) {# don't\nRemove-Item .githooks/pre-push }",
-    "ls -A | xargs rm -rf", "Get-ChildItem | Remove-Item -Recurse -Force", "git ls-files | xargs rm", "$f = Get-Item .githooks/pre-push; $f.Delete()", "Get-ChildItem .githooks | ForEach-Object { $_.Delete() }",
+    "ls -A | xargs rm -rf", "Get-ChildItem | Remove-Item -Recurse -Force", "git ls-files | xargs rm", "git ls-files -co | xargs rm", "$f = Get-Item .githooks/pre-push; $f.Delete()", "Get-ChildItem .githooks | ForEach-Object { $_.Delete() }",
     "[IO.StreamWriter]::new('.githooks/pre-push')",
     // The used hold approvals.
     "rm .git/agent-guard/hold-1", "rm -rf E:/repo/.git/agent-guard", "rm $(git rev-parse --git-common-dir)/agent-guard/hold-1"]) {
