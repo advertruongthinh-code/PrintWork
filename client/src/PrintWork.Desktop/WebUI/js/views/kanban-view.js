@@ -26,6 +26,9 @@ const SORTS = {
 const DEFAULTS = { group_by: "none", sort_by: "updated_at", sort_direction: "desc", collapsed_columns: [], collapsed_groups: [], pinned_order_ids: [] };
 const MAX_ITEMS = 50; // per request, as the server
 const DRAG_PX = 5;
+// Cards drawn per column at first, more than fill it (a card is over 100 px high); the next ones follow while it scrolls.
+const page = () => Math.max(12, Math.ceil(window.innerHeight / 100));
+const NEAR_PX = 600;
 
 const searchText = new WeakMap(); // row -> normalized text
 function textOf(r) {
@@ -51,6 +54,13 @@ export function initKanban(app) {
   const opened = new Map(); // order id -> revision whose detail the operator opened: its alert is dealt with
   const raised = new Set(); // alerts that arrived since the last load
   const cards = new Map(); // order id -> {sig, node}
+  const limit = {}; // lane -> number of cards drawn
+  const scrolled = new Set(); // lanes away from their top; setting scrollTop costs a layout even when it is 0
+  const firstPage = () => {
+    LANES.forEach((key) => { limit[key] = page(); });
+    scrolled.forEach((key) => { lanes[key].body.scrollTop = 0; });
+    scrolled.clear();
+  };
   const stop = {}; // lane -> id of the card that takes the Tab key
 
   const byId = (id) => store.rows.find((r) => r.id === id);
@@ -241,7 +251,8 @@ export function initKanban(app) {
       return (x - y) * dir;
     });
   }
-  function groupNode(lane, name, list) {
+  // room: how many cards may still be drawn in this column.
+  function groupNode(lane, name, list, room) {
     const key = groupKey(lane, name);
     const folded = prefs.collapsed_groups.indexOf(key) >= 0;
     const g = el("div", "kanban-group" + (folded ? " collapsed" : ""));
@@ -259,12 +270,12 @@ export function initKanban(app) {
     h.appendChild(el("span", "kanban-group-meta num", fmtAreaUnit(list.reduce((s, r) => s + (r.area_sort || 0), 0))));
     g.appendChild(h);
     const body = el("div", "kanban-group-body");
-    if (!folded) list.forEach((r) => body.appendChild(cardOf(r)));
+    if (!folded) list.slice(0, room).forEach((r) => body.appendChild(cardOf(r)));
     g.appendChild(body);
     return { node: g, shown: folded ? [] : list };
   }
 
-  let laneRows = {}; // lane -> rows on screen, in order
+  let laneRows = {}; // lane -> rows of the open groups in order, drawn or a scroll away
   function render() {
     if (app.layout.tab !== "kanban") return; // drawn when the tab opens
     const at = board.contains(document.activeElement) ? document.activeElement : null;
@@ -288,7 +299,7 @@ export function initKanban(app) {
       let nodes;
       if (!list.length) nodes = [el("div", "kanban-empty", failed || (before ? t("Office_EmptyOrders") : t("Office_Loading")))];
       else if (prefs.group_by === "none") {
-        nodes = list.map(cardOf);
+        nodes = list.slice(0, limit[key]).map(cardOf);
         laneRows[key] = list;
       } else {
         const groups = new Map(); // names that differ only in case are one group
@@ -298,10 +309,12 @@ export function initKanban(app) {
           if (!groups.has(k)) groups.set(k, { name, rows: [] });
           groups.get(k).rows.push(r);
         });
-        nodes = Array.from(groups.values(), (g) => {
-          const made = groupNode(key, g.name, g.rows);
+        nodes = [];
+        groups.forEach((g) => {
+          const room = limit[key] - laneRows[key].length;
+          const made = room > 0 ? groupNode(key, g.name, g.rows, room) : { shown: prefs.collapsed_groups.indexOf(groupKey(key, g.name)) >= 0 ? [] : g.rows };
           laneRows[key].push(...made.shown);
-          return made.node;
+          if (made.node) nodes.push(made.node);
         });
       }
       const old = ui.body.childNodes;
@@ -313,7 +326,10 @@ export function initKanban(app) {
     selected.forEach((id) => { if (!shown.has(id)) selected.delete(id); }); // never act on a card that is not on screen
     if (selected.size && new Set(Array.from(selected, (id) => byId(id).status)).size > 1) selected.clear(); // a selection stays in one column
     renderSelection();
-    LANES.forEach((key) => { if (!laneRows[key].some((r) => r.id === stop[key])) setStop(key, laneRows[key].length ? laneRows[key][0].id : null); else setStop(key, stop[key]); });
+    LANES.forEach((key) => {
+      const drawn = laneRows[key].slice(0, limit[key]);
+      setStop(key, drawn.some((r) => r.id === stop[key]) ? stop[key] : drawn.length ? drawn[0].id : null);
+    });
     renderHidden(shown);
     if (focus && !(at.isConnected && document.activeElement === at)) restoreFocus(focus);
   }
@@ -330,6 +346,24 @@ export function initKanban(app) {
     stop[lane] = id;
     set(id, 0);
   }
+  // Draws the column at least as far as this card and returns its node.
+  function drawTo(r) {
+    const at = laneRows[r.status].indexOf(r);
+    if (at >= limit[r.status]) { limit[r.status] = at + page(); render(); }
+    return cards.get(r.id).node;
+  }
+  LANES.forEach((key) => lanes[key].body.addEventListener("scroll", (e) => {
+    const b = e.currentTarget;
+    scrolled.add(key);
+    if (laneRows[key].length <= limit[key] || b.scrollTop + b.clientHeight < b.scrollHeight - NEAR_PX) return;
+    limit[key] += page();
+    render();
+  }));
+  window.addEventListener("resize", () => { // a taller column must still fill
+    if (LANES.every((key) => limit[key] >= page())) return;
+    LANES.forEach((key) => { limit[key] = Math.max(limit[key], page()); });
+    render();
+  });
   function renderSelection() {
     const on = picks();
     cards.forEach((c, id) => {
@@ -516,8 +550,8 @@ export function initKanban(app) {
     prefs.collapsed_groups = prefs.collapsed_groups.filter((x) => x !== groupKey(r.status, has));
     setQuery("");
     save();
+    const node = drawTo(laneRows[r.status].find((x) => x.id === r.id));
     setStop(r.status, r.id);
-    const node = cards.get(r.id).node;
     node.scrollIntoView({ block: "center", inline: "nearest" });
     node.focus({ preventScroll: true });
   }
@@ -614,7 +648,7 @@ export function initKanban(app) {
     const r = byId(Number(e.target.dataset.oid));
     const list = laneRows[r.status];
     const at = list.indexOf(r);
-    const go = (x) => { if (x) { setStop(x.status, x.id); cards.get(x.id).node.focus(); } return x; };
+    const go = (x) => { if (x) { const n = drawTo(x); setStop(x.status, x.id); n.focus(); } return x; };
     if (e.key === "Enter") openPinned(r.id);
     else if (e.key === " ") pick(r.id, { ctrlKey: true });
     else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
@@ -718,7 +752,7 @@ export function initKanban(app) {
 
   // ---------- Toolbar ----------
   const radio = (label, on, onClick) => {
-    const b = popItem(label, { active: on, onClick: () => { closePopover(); onClick(); syncToolbar(); render(); save(); } });
+    const b = popItem(label, { active: on, onClick: () => { closePopover(); onClick(); syncToolbar(); firstPage(); render(); save(); } });
     b.setAttribute("role", "menuitemradio");
     b.setAttribute("aria-checked", String(on));
     return b;
@@ -730,18 +764,20 @@ export function initKanban(app) {
   });
   menu("kanbanGroupBtn", () => Object.keys(GROUPS).map((k) => radio(GROUPS[k][1](), prefs.group_by === k, () => { prefs.group_by = k; })));
   menu("kanbanSortBtn", () => Object.keys(SORTS).map((k) => radio(SORTS[k][1](), prefs.sort_by === k, () => { prefs.sort_by = k; prefs.sort_direction = k === "delivery_at" ? "asc" : "desc"; })));
-  $("kanbanSortDirBtn").addEventListener("click", () => { prefs.sort_direction = prefs.sort_direction === "asc" ? "desc" : "asc"; syncToolbar(); render(); save(); });
+  $("kanbanSortDirBtn").addEventListener("click", () => { prefs.sort_direction = prefs.sort_direction === "asc" ? "desc" : "asc"; syncToolbar(); firstPage(); render(); save(); });
   const search = $("kanbanSearch");
   function setQuery(q) {
     query = q;
     if (search.value !== q) search.value = q;
     $("kanbanSearchClear").classList.toggle("hidden", !q);
+    firstPage();
     render();
   }
   search.addEventListener("input", () => setQuery(search.value));
   search.addEventListener("keydown", (e) => { if (e.key === "Escape" && query) { e.preventDefault(); setQuery(""); } });
   $("kanbanSearchClear").addEventListener("click", () => { setQuery(""); search.focus(); });
 
+  firstPage();
   applyLayout(app.savedLayout);
   return { render, reload, complete, canComplete: (id) => canComplete(byId(id)), pending: () => queue.pending };
 }

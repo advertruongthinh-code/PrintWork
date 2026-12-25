@@ -7,9 +7,11 @@ const queueOf = (office) => { if (!ownQueue.has(office.actor.username)) ownQueue
 export const clearQueues = () => ownQueue.clear();
 
 // The generated set names no performer before a file is ready; the server would not list those orders for an operator.
-export function giveWork(office) {
+// cards: exactly that many orders on the board.
+export function giveWork(office, cards) {
   let i = 0;
   office.orders.forEach((o) => { if (o.published_at && !o.performer_username && i++ % 3 === 0) Object.assign(o, { performer_username: office.actor.username, performer_display_name: office.actor.display_name }); });
+  if (cards) visible(office).slice(cards).forEach((o) => { o.performer_username = "binh.tq"; });
 }
 // What this machine can see: the server's orders, or the copy saved when the connection broke.
 export const visible = (office) => (office.saved || office.orders).filter((o) => o.published_at && o.performer_username === office.actor.username);

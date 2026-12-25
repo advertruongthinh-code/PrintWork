@@ -14,13 +14,13 @@ const gone = (key) => app.until(async () => (await notice(key)) === null, "no no
 const cards = (lane) => app.eval("Array.from(document.querySelectorAll('[data-col=\"" + lane + "\"] .k-card')).map((n) => Number(n.dataset.oid))");
 const card = (id) => '.k-card[data-oid="' + id + '"]';
 const act = (id, name) => '[data-act="' + name + '"][data-id="' + id + '"]';
-const tap = async (sel, mods) => { await app.eval("(document.querySelector(" + JSON.stringify(sel) + ").scrollIntoView({ block: 'nearest' }), true)"); await app.click(sel, mods); };
+const tap = async (sel, mods) => { await app.eval("(document.querySelector(" + JSON.stringify(sel) + ").scrollIntoView({ block: 'center' }), new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(true)))))"); await app.click(sel, mods); };
 const writes = async (end) => (await app.control({})).writes.filter((w) => w.path.endsWith(end));
 const board = async (lane) => (await app.board()).rows.filter((r) => r.status === lane);
 const toast = () => app.eval("document.getElementById('toastMsg').textContent");
 const inLane = (id, lane) => app.until(async () => (await cards(lane)).includes(id), id + " in " + lane);
 const confirmed = async () => {
-  await app.until(() => app.eval("!document.getElementById('pwConfirmModal').classList.contains('hidden')"), "question");
+  await app.until(() => app.eval("document.getElementById('pwConfirmModal').contains(document.activeElement)"), "question");
   await app.click("#pwConfirmCard .confirm-btns .btn:last-child");
 };
 // Presses a card at its header and lets go over the middle of a column.
@@ -134,7 +134,7 @@ test("completing without a drag: the card's button, the keyboard and the batch b
   await app.key("Tab");
   assert.deepEqual(await app.eval("[document.activeElement.dataset.act, document.activeElement.dataset.id]"), ["done", String(ids[3])]);
   await app.key("Enter");
-  await app.until(() => app.eval("!document.getElementById('pwConfirmModal').classList.contains('hidden')"), "question by keyboard");
+  await app.until(() => app.eval("document.getElementById('pwConfirmModal').contains(document.activeElement)"), "question by keyboard");
   await app.key("Escape");
   await app.until(() => app.eval("document.activeElement.dataset.act === 'done'"), "focus back on the button");
 });
@@ -251,7 +251,7 @@ test("offline: a dragged card waits, survives closing the app and goes out when 
   // Signing out with orders waiting asks first.
   await app.click("#roleBtn");
   await app.eval("(Array.from(document.querySelectorAll('#sharedPopover .gh-menu-item')).pop().click(), true)");
-  await app.until(() => app.eval("!document.getElementById('pwConfirmModal').classList.contains('hidden')"), "question");
+  await app.until(() => app.eval("document.getElementById('pwConfirmModal').contains(document.activeElement)"), "question");
   await app.key("Escape");
   await app.control({ offline: false });
   await inLane(id, "done");
@@ -334,6 +334,29 @@ test("a refused board takes the orders away; a failed one can be read again", as
   await app.control({ faults: { load: { status: 403, error_code: "forbidden_role", times: 1 } }, workshop: true });
   await shows("kanban-load");
   assert.equal(await app.eval("document.querySelectorAll('.k-card').length"), 0);
+});
+
+test("a long column draws its next cards while it scrolls, and End reaches the last one", async () => {
+  await app.openBoard({ rows: 2000, cards: 500 });
+  const total = Number(await text('[data-col="ready"] .col-count'));
+  const drawn = (await cards("ready")).length;
+  assert.ok(total > 100 && drawn < total);
+  await app.eval("(document.querySelector('[data-col=\"ready\"] .kanban-col-body').scrollTop = 1e6, true)");
+  await app.until(async () => (await cards("ready")).length > drawn, "more cards");
+  await app.eval("document.querySelector('[data-col=\"ready\"] .k-card[tabindex=\"0\"]').focus()");
+  await app.key("End");
+  assert.equal((await cards("ready")).length, total);
+  const ids = await cards("ready");
+  assert.equal(Number(await app.eval("document.activeElement.dataset.oid")), ids[total - 1]);
+  // The whole column in one go: 50 orders per request, every order once.
+  await tap(card(ids[0]) + " .k-card-material");
+  await tap(card(ids[total - 1]) + " .k-card-material", { shift: true });
+  await app.click("#kanbanBulkDoneBtn");
+  await confirmed();
+  await app.until(async () => (await text('[data-col="ready"] .col-count')) === "0", "all done");
+  const sent = (await writes("/batch/complete")).map((w) => w.body.items.map((i) => i.id));
+  assert.ok(sent.every((x) => x.length <= 50));
+  assert.deepEqual(sent.flat(), ids);
 });
 
 test("the workshop calendar shows the same orders by month and week", async () => {
