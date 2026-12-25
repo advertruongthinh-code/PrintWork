@@ -28,6 +28,12 @@ const REQUIRED_BY_STAGE = {
     'client/src/PrintWork.Desktop/WebUI/js/core/store.js',
     'client/src/PrintWork.Desktop/WebUI/js/core/table-controller.js',
     'client/tests/WebUI/gh-filter-ui.test.mjs',
+    'client/tests/WebUI/orders-table.test.mjs',
+    'client/tests/WebUI/orders-edit.test.mjs',
+    'client/tests/WebUI/orders-batch.test.mjs',
+    'client/tests/WebUI/office-panels.test.mjs',
+    'client/tests/WebUI/office-states.test.mjs',
+    'client/tests/WebUI/office-layout.test.mjs',
     'client/tests/WebUI/required-cases.json',
   ],
   '3a': [

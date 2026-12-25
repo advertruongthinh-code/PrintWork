@@ -1,6 +1,9 @@
 // Samples for scripts/tooling/webui-compat-rules.mjs: each bad one must be refused, each good one must pass.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { checkSource } from '../../scripts/tooling/webui-compat-rules.mjs';
@@ -124,3 +127,25 @@ for (const ext of Object.keys(BAD)) {
     for (const source of GOOD[ext]) assert.deepEqual(checkSource(ext, source).reasons, [], source);
   });
 }
+
+test('stage 2 refuses a tree without one of the Office browser suites', () => {
+  const root = mkdtempSync(join(tmpdir(), 'pw-stage-'));
+  const git = (...args) => assert.equal(spawnSync('git', ['-C', root, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-c', 'core.hooksPath=', ...args]).status, 0, args[0]);
+  try {
+    mkdirSync(join(root, 'scripts/tooling'), { recursive: true });
+    mkdirSync(join(root, 'client/src/PrintWork.Desktop/Resources'), { recursive: true });
+    writeFileSync(join(root, 'scripts/tooling/ui-baselines.json'), '{"webui_stage":"2"}');
+    writeFileSync(join(root, 'client/src/PrintWork.Desktop/Resources/Strings.resx'), '<root/>');
+    git('init', '-q');
+    git('add', '-A');
+    git('commit', '-q', '-m', 'base');
+    const gate = fileURLToPath(new URL('../../scripts/tooling/test-webui-compat.mjs', import.meta.url));
+    const run = spawnSync(process.execPath, [gate, '--root', root, '--base-ref', 'HEAD'], { encoding: 'utf8' });
+    assert.equal(run.status, 1);
+    const missing = ['orders-table', 'orders-edit', 'orders-batch', 'office-panels', 'office-states', 'office-layout']
+      .filter((name) => !run.stderr.includes('stage 2: client/tests/WebUI/' + name + '.test.mjs'));
+    assert.deepEqual(missing, []);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
