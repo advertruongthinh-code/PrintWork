@@ -570,6 +570,32 @@ namespace PrintWork.Core.Tests
         }
 
         [Fact]
+        public async Task Unreadable_catalogs_never_hide_the_rows_or_a_finished_save()
+        {
+            bool down = true;
+            _http.Override = r => down && r.RequestUri.AbsolutePath.StartsWith("/api/catalogs/", StringComparison.Ordinal)
+                ? StubHttpHandler.JsonResponse(HttpStatusCode.ServiceUnavailable, "{\"error_code\":\"internal_error\",\"message\":\"x\"}") : null;
+            JsonElement list = await SendAsync("GET", "orders", null, 200);
+            Assert.True(list.GetProperty("catalogs_unavailable").GetBoolean());
+            JsonElement row = list.GetProperty("rows").EnumerateArray().First(r => r.GetProperty("status").GetString() == "draft" && r.GetProperty("finishes").GetArrayLength() != 0);
+            Assert.StartsWith("#", row.GetProperty("finishes")[0].GetString());
+
+            JsonElement saved = await SendAsync("PATCH", "orders/" + Id(row), new { expected_revision = Revision(row), customer_name = "QA" }, 200);
+            Assert.True(saved.GetProperty("catalogs_unavailable").GetBoolean());
+            Assert.Equal("QA", saved.GetProperty("row").GetProperty("customer").GetString());
+            Assert.Equal(Revision(row) + 1, Revision(saved.GetProperty("row")));
+            Assert.True((await SendAsync("GET", "orders/" + Id(row), null, 200)).GetProperty("catalogs_unavailable").GetBoolean());
+
+            // The page's retry: once the catalogs read again, the names are back and the field is gone.
+            await SendAsync("GET", "catalogs", null, 503);
+            down = false;
+            await SendAsync("GET", "catalogs", null, 200);
+            list = await SendAsync("GET", "orders", null, 200);
+            Assert.False(list.TryGetProperty("catalogs_unavailable", out _));
+            Assert.DoesNotContain(list.GetProperty("rows").EnumerateArray().SelectMany(r => r.GetProperty("finishes").EnumerateArray()), f => f.GetString()!.StartsWith("#"));
+        }
+
+        [Fact]
         public void A_reconnected_page_hears_that_its_session_is_over()
         {
             _bridge.OnStreamOpened();
