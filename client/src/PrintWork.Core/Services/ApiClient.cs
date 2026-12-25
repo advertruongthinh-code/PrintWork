@@ -205,12 +205,20 @@ namespace PrintWork.Core.Services
             System.Security.Cryptography.X509Certificates.X509Chain? chain)
         {
             _untrustedRoots.TryRemove(endpoint, out _);
-            return CertificatePinValidator.ValidateCertificate(endpoint, cert, chain,
+            bool trusted = CertificatePinValidator.ValidateCertificate(endpoint, cert, chain,
                 _catalog is ConfiguredEndpointCatalog ? _configStore : null,
                 _catalog is ConfiguredEndpointCatalog
-                    ? (target, observed) => _pendingLanCertificates[target] = observed
+                    // A background handshake never replaces the first-use offer the user may be reading; a mismatch always wins.
+                    ? (target, observed) => _pendingLanCertificates.AddOrUpdate(target, observed,
+                        (_, existing) => existing.IsMismatch || observed.IsMismatch ? observed : existing)
                     : (Action<TrustedEndpoint, ObservedLanCertificate>?)null,
                 target => _untrustedRoots.TryAdd(target, 0));
+            if (trusted)
+            {
+                // The route is trusted again (pin matched): an old offer or lan_cert_mismatch is stale.
+                _pendingLanCertificates.TryRemove(endpoint, out _);
+            }
+            return trusted;
         }
 
         public bool HasUntrustedPublicRoot(TrustedEndpoint endpoint) => _untrustedRoots.ContainsKey(endpoint);

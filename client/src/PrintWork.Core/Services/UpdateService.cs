@@ -211,7 +211,7 @@ namespace PrintWork.Core.Services
             return ComputeStreamSha256Hex(stream);
         }
 
-        private static string ComputeStreamSha256Hex(Stream stream)
+        internal static string ComputeStreamSha256Hex(Stream stream)
         {
             if (stream.CanSeek)
             {
@@ -247,7 +247,7 @@ namespace PrintWork.Core.Services
                 publicKeyXmlOverride);
         }
 
-        private static bool VerifyPackageStreamIntegrity(
+        internal static bool VerifyPackageStreamIntegrity(
             Stream stream,
             string expectedVersion,
             string expectedSha256,
@@ -402,6 +402,10 @@ namespace PrintWork.Core.Services
                 .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
             string installRoot = FindInstallRoot(appDir);
             var swap = new PortableSwapService(_configStore);
+            if (!swap.IsSafeTarget(installRoot))
+            {
+                return (null, LocalizationKeys.UpdateUnsafeLocation);
+            }
             PortableSwapJournal journal = swap.BeginRun(installRoot,
                 new PortablePackageInfo { Version = current.Raw },
                 new PortablePackageInfo { Version = manifest.LatestVersion, Sha256 = manifest.Sha256.Trim().ToLowerInvariant() });
@@ -427,7 +431,12 @@ namespace PrintWork.Core.Services
 
                 ct.ThrowIfCancellationRequested();
                 swap.SaveManifest(journal.RunId, manifest);
-                string recovery = swap.PrepareRecoveryCopy(journal, appDir);
+                string? recovery = swap.PrepareRecoveryCopy(journal, appDir);
+                if (recovery is null)
+                {
+                    TryDeleteDirectory(runDir);
+                    return (null, LocalizationKeys.UpdateIntegrityFailed);
+                }
                 return (new PreparedPortableUpdate(journal, packagePath, recovery, manifest), null);
             }
             catch
@@ -506,6 +515,43 @@ namespace PrintWork.Core.Services
             }
 
             return File.Exists(Path.Combine(stageDir, "PrintWork.Desktop.exe"));
+        }
+
+        /// <summary>True when every file of the package exists under <paramref name="dir"/> with the same bytes.</summary>
+        internal static bool MatchesPackage(Stream zipStream, string dir)
+        {
+            if (!File.Exists(Path.Combine(dir, PortableLayout.AppExeName)))
+            {
+                return false;
+            }
+            zipStream.Position = 0;
+            try
+            {
+                using var archive = new ZipArchive(zipStream, ZipArchiveMode.Read, leaveOpen: true);
+                foreach (ZipArchiveEntry entry in archive.Entries)
+                {
+                    if (entry.FullName.EndsWith("/", StringComparison.Ordinal) || entry.FullName.EndsWith("\\", StringComparison.Ordinal))
+                    {
+                        continue;
+                    }
+                    string path = Path.Combine(dir, entry.FullName.Replace('/', Path.DirectorySeparatorChar));
+                    if (!File.Exists(path))
+                    {
+                        return false;
+                    }
+                    using Stream packed = entry.Open();
+                    using var onDisk = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+                    if (!string.Equals(ComputeStreamSha256Hex(packed), ComputeStreamSha256Hex(onDisk), StringComparison.Ordinal))
+                    {
+                        return false;
+                    }
+                }
+                return true;
+            }
+            catch (InvalidDataException)
+            {
+                return false;
+            }
         }
 
         private static void TryDeleteDirectory(string path)

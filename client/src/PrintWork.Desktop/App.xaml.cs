@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.Globalization;
@@ -92,8 +93,7 @@ namespace PrintWork.Desktop
             {
                 // Replacer copy started by PortableUpdateHandoff: no UI, no session lock, no tray.
                 var swap = new PortableSwapService(new LocalConfigStore());
-                int replaceCode = PortableUpdateHandoff.RunChildAsync(options, swap.LoadJournal, (runId, target) => swap.ApplyRun(runId, target))
-                    .GetAwaiter().GetResult();
+                int replaceCode = PortableUpdateHandoff.RunChild(options, swap.LoadJournal, (runId, target) => swap.ApplyRun(runId, target));
                 Shutdown(replaceCode);
                 return;
             }
@@ -115,13 +115,34 @@ namespace PrintWork.Desktop
             _instanceSuffix = LocalConfigStore.InstanceSuffix(
                 _qaDataDir ?? Environment.GetEnvironmentVariable(LocalConfigStore.DataDirEnvironmentVariable));
 
-            string installRoot = UpdateService.FindInstallRoot(Path.GetFullPath(AppContext.BaseDirectory).TrimEnd('\\'));
-            if (PortableUpdateHandoff.IsUpdateLockHeld(installRoot))
+            string appDir = Path.GetFullPath(AppContext.BaseDirectory).TrimEnd('\\');
+            _configStore = new LocalConfigStore(_qaDataDir);
+            var portable = new PortableSwapService(_configStore);
+            // A recovery copy the launcher started serves the install its verified journal names.
+            string installRoot = portable.LoadRecoveryJournal(appDir)?.TargetDir ?? UpdateService.FindInstallRoot(appDir);
+            string sessionMutexName = @"Local\PrintWorkDesktopSingleInstance" + _instanceSuffix;
+            bool otherSession = Mutex.TryOpenExisting(sessionMutexName, out Mutex? running);
+            running?.Dispose();
+            IReadOnlyList<PortableSwapJournal>? intervention = PortableUpdateHandoff.RecoverAtStartup(installRoot, portable, otherSession);
+            if (intervention is null)
             {
                 Shutdown(0);
                 return;
             }
-            _singleInstanceMutex = new Mutex(initiallyOwned: true, @"Local\PrintWorkDesktopSingleInstance" + _instanceSuffix, out bool createdNew);
+            if (intervention.Count != 0)
+            {
+                ILocalizationProvider loc = DesktopLocalizationProvider.Instance;
+                MessageBox.Show(loc.Format(LocalizationKeys.UpdateNeedsIntervention, installRoot), loc.Get(LocalizationKeys.AppTitle),
+                    MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+            if (!qaMock && PortableUpdateHandoff.ActiveVersionElsewhere(installRoot, appDir) is string activeExe)
+            {
+                // A flat install after its first swap, or an old folder: the version current.json names runs instead.
+                PortableUpdateHandoff.StartDesktop(activeExe, e.Args);
+                Shutdown(0);
+                return;
+            }
+            _singleInstanceMutex = new Mutex(initiallyOwned: true, sessionMutexName, out bool createdNew);
             if (!createdNew || PortableUpdateHandoff.IsUpdateLockHeld(installRoot))
             {
                 if (!createdNew)
@@ -134,8 +155,6 @@ namespace PrintWork.Desktop
                 return;
             }
 
-            _configStore = new LocalConfigStore(_qaDataDir);
-            new PortableSwapService(_configStore).CleanupFinishedRuns(installRoot);
             if (qaMock)
             {
                 StartQaMock();
@@ -170,8 +189,13 @@ namespace PrintWork.Desktop
             _thumbScheduler = new ThumbnailFetchScheduler(new ApiClientThumbnailTransport(_apiClient), _thumbByteCache);
             _thumbImageCache = new PrintWork.Desktop.Services.WpfThumbnailImageCache();
 
-            _apiClient.UpgradeRequired += (_, _) => Dispatcher.BeginInvoke(new Action(() => OpenUpdateGate(null)));
-            _eventListener.UpgradeRequired += (_, _) => Dispatcher.BeginInvoke(new Action(() => OpenUpdateGate(null)));
+            // One signal for both surfaces: HTTP 426, a hello below the minimum or a mandatory check result.
+            _updateService.MandatoryUpdateRequired += (_, _) => Dispatcher.BeginInvoke(new Action(() => OpenUpdateGate(null)));
+            _updateService.UpdateAvailable += (_, version) => Dispatcher.BeginInvoke(new Action(() => ShowTrayBalloon(
+                DesktopLocalizationProvider.Instance.Get(LocalizationKeys.UpdateAvailableTitle),
+                DesktopLocalizationProvider.Instance.Format(LocalizationKeys.LoginSoftUpdateBanner, version))));
+            PortableUpdateHandoff.BeforeHandoff = () => Dispatcher.InvokeAsync(CloseForPortableHandoffAsync).Task.Unwrap();
+            PortableUpdateHandoff.HandoffFailed = () => Dispatcher.BeginInvoke(new Action(() => OpenUpdateGate(null)));
             _apiClient.SessionInvalidated += (_, _) => Dispatcher.BeginInvoke(new Action(HandleSessionInvalidated));
             InitializeTrayIcon();
             if (options.Surface == UiSurface.Web)
@@ -973,6 +997,19 @@ namespace PrintWork.Desktop
                     _isTransitioningWindow = false;
                 }
             }
+        }
+
+        /// <summary>Phase 1 of the Portable handoff: the Web host, its windows and the SSE listener close before the replacer starts.</summary>
+        private async Task CloseForPortableHandoffAsync()
+        {
+            if (_eventListener is not null)
+            {
+                await _eventListener.StopAsync();
+            }
+            _webWindows?.Dispose();
+            _webWindows = null;
+            _webHost?.Dispose();
+            _webHost = null;
         }
 
         private void ExitForUpdateInstaller()

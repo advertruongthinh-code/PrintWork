@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
+using System.Text.Json.Nodes;
 using System.Windows.Forms;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Win32;
@@ -182,7 +183,10 @@ namespace PrintWork.Desktop.Services
         internal static bool IsSupportedChromium(string exePath) =>
             FileVersionInfo.GetVersionInfo(exePath).FileMajorPart >= MinimumChromiumMajor;
 
-        /// <summary>Chrome then Edge from App Paths, then the standard install folders. Registry commands are never run through a shell.</summary>
+        /// <summary>
+        /// Chrome then Edge from App Paths, then the standard install folders, then the default browser when it has the Chromium
+        /// layout. Registry commands are never run through a shell: only the parsed executable path is used.
+        /// </summary>
         internal static string? FindChromium()
         {
             foreach (string exe in new[] { "chrome.exe", "msedge.exe" })
@@ -208,7 +212,80 @@ namespace PrintWork.Desktop.Services
                     }
                 }
             }
-            return null;
+            return DefaultChromiumBrowser();
+        }
+
+        private static string? DefaultChromiumBrowser()
+        {
+            try
+            {
+                using RegistryKey? choice = Registry.CurrentUser.OpenSubKey(
+                    @"Software\Microsoft\Windows\Shell\Associations\UrlAssociations\http\UserChoice");
+                using RegistryKey? command = choice?.GetValue("ProgId") is string progId && progId.Length != 0
+                    ? Registry.ClassesRoot.OpenSubKey(progId + @"\shell\open\command")
+                    : null;
+                string? exe = ExeFromCommand(command?.GetValue(null) as string);
+                return exe is not null && IsPlainExistingExe(exe, Path.GetFileName(exe)) &&
+                    HasChromiumLayout(exe, FileVersionInfo.GetVersionInfo(exe).FileVersion) ? exe : null;
+            }
+            catch (Exception ex) when (ex is ArgumentException || ex is IOException || ex is System.Security.SecurityException ||
+                ex is UnauthorizedAccessException)
+            {
+                return null;
+            }
+        }
+
+        /// <summary>Executable path at the start of a registry open command, quoted or not; null when it is not an .exe.</summary>
+        internal static string? ExeFromCommand(string? command)
+        {
+            string c = (command ?? string.Empty).Trim();
+            string exe;
+            if (c.StartsWith("\"", StringComparison.Ordinal))
+            {
+                int close = c.IndexOf('"', 1);
+                exe = close > 0 ? c.Substring(1, close - 1) : string.Empty;
+            }
+            else
+            {
+                int dot = c.IndexOf(".exe", StringComparison.OrdinalIgnoreCase);
+                exe = dot >= 0 ? c.Substring(0, dot + 4) : string.Empty;
+            }
+            return exe.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? exe : null;
+        }
+
+        /// <summary>Chromium installs keep a folder named after the exact FileVersion beside the exe; Firefox and IE do not.</summary>
+        internal static bool HasChromiumLayout(string exePath, string? fileVersion) =>
+            !string.IsNullOrEmpty(fileVersion) && fileVersion!.IndexOfAny(Path.GetInvalidFileNameChars()) < 0 &&
+            Directory.Exists(Path.Combine(Path.GetDirectoryName(exePath) ?? string.Empty, fileVersion));
+
+        /// <summary>The --app profile must never offer to save or autofill the AD password typed into the login page.</summary>
+        internal static void DisablePasswordManager(string profileDir)
+        {
+            string path = Path.Combine(profileDir, "Default", "Preferences");
+            JsonObject root;
+            try
+            {
+                root = JsonNode.Parse(File.ReadAllText(path)) as JsonObject ?? new JsonObject();
+            }
+            catch (Exception ex) when (ex is IOException || ex is System.Text.Json.JsonException)
+            {
+                root = new JsonObject();
+            }
+            root["credentials_enable_service"] = false;
+            Section(root, "profile")["password_manager_enabled"] = false;
+            Section(root, "autofill")["profile_enabled"] = false;
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(path, root.ToJsonString());
+        }
+
+        private static JsonObject Section(JsonObject root, string name)
+        {
+            if (root[name] is not JsonObject section)
+            {
+                section = new JsonObject();
+                root[name] = section;
+            }
+            return section;
         }
 
         private static bool IsPlainExistingExe(string path, string exe) =>
@@ -323,6 +400,7 @@ namespace PrintWork.Desktop.Services
             };
             try
             {
+                DisablePasswordManager(profile);
                 using Process? _ = Process.Start(psi);
             }
             catch (Exception ex)

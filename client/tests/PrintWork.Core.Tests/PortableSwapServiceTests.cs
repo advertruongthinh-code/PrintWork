@@ -1,11 +1,16 @@
 using System;
+using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
+using System.Threading;
 using PrintWork.Core.Contracts;
 using PrintWork.Core.Services;
+using PrintWork.Desktop.Services;
+using PrintWork.Launcher;
 using Xunit;
 
 namespace PrintWork.Core.Tests
@@ -20,6 +25,7 @@ namespace PrintWork.Core.Tests
         {
             private readonly TempDirScope _tmp = new();
             private readonly RSACryptoServiceProvider _rsa = new(3072, new CspParameters(24)) { PersistKeyInCsp = false };
+            private readonly Dictionary<string, string> _packages = new();
 
             public Fixture(bool launcherLayout = true)
             {
@@ -43,6 +49,7 @@ namespace PrintWork.Core.Tests
 
             public LocalConfigStore Store { get; }
             public string Root { get; }
+            public string Temp => _tmp.Path;
             public string PublicKey { get; }
 
             public (string Package, ReleaseManifestResponse Manifest) Package(string version, bool tamper = false)
@@ -55,6 +62,20 @@ namespace PrintWork.Core.Tests
                     Write(zip, PortableLayout.LauncherFileName, "launcher-" + version);
                     Write(zip, "vi/PrintWork.Desktop.resources.dll", "res");
                 }
+                return Sign(path, version, tamper);
+            }
+
+            /// <summary>Zips a folder the way release.yml packs the Portable build.</summary>
+            public (string Package, ReleaseManifestResponse Manifest) PackageFromDirectory(string dir, string version)
+            {
+                string path = Path.Combine(_tmp.Path, $"PrintWork-Portable-{version}-x64.zip");
+                ZipFile.CreateFromDirectory(dir, path, CompressionLevel.Fastest, includeBaseDirectory: false);
+                return Sign(path, version, tamper: false);
+            }
+
+            private (string Package, ReleaseManifestResponse Manifest) Sign(string path, string version, bool tamper)
+            {
+                _packages[version] = path;
                 string sha = UpdateService.ComputeFileSha256Hex(path);
                 byte[] signature = _rsa.SignData(Encoding.UTF8.GetBytes($"{version}:{sha}"), CryptoConfig.MapNameToOID("SHA256")!);
                 if (tamper)
@@ -70,9 +91,23 @@ namespace PrintWork.Core.Tests
                 });
             }
 
+            /// <summary>Starts a run with its package in the run folder, where the replacer and startup recovery read it.</summary>
             public PortableSwapJournal Begin(PortableSwapService swap, ReleaseManifestResponse manifest)
-                => swap.BeginRun(Root, new PortablePackageInfo { Version = "1.0.0" },
+            {
+                PortableSwapJournal journal = swap.BeginRun(Root, new PortablePackageInfo { Version = "1.0.0" },
                     new PortablePackageInfo { Version = manifest.LatestVersion, Sha256 = manifest.Sha256 });
+                File.Copy(_packages[manifest.LatestVersion], swap.PackagePath(journal.RunId), overwrite: true);
+                return journal;
+            }
+
+            public IReadOnlyList<PortableSwapJournal>? Startup(bool otherSessionAlive = false)
+                => PortableUpdateHandoff.RecoverAtStartup(Root, new PortableSwapService(Store), otherSessionAlive);
+
+            public void AddVersionFolder(string name)
+            {
+                Directory.CreateDirectory(Path.Combine(Root, name));
+                File.WriteAllText(Path.Combine(Root, name, PortableLayout.AppExeName), name);
+            }
 
             public string? ActiveExeText()
             {
@@ -125,7 +160,7 @@ namespace PrintWork.Core.Tests
             var swap = new PortableSwapService(fx.Store);
             var (package, manifest) = fx.Package("1.1.0");
             PortableSwapJournal journal = fx.Begin(swap, manifest);
-            File.Copy(package, swap.PackagePath(journal.RunId));
+            File.Copy(package, swap.PackagePath(journal.RunId), overwrite: true);
             swap.SaveManifest(journal.RunId, manifest);
 
             Assert.Equal(PortableSwapPhase.NeedsIntervention, swap.ApplyRun("../" + journal.RunId, fx.Root, fx.PublicKey));
@@ -157,11 +192,11 @@ namespace PrintWork.Core.Tests
         }
 
         [Theory]
-        [InlineData(PortableSwapPhase.Staged, PortableSwapPhase.RolledBack, "v1.0.0")]
-        [InlineData(PortableSwapPhase.NewMoved, PortableSwapPhase.Done, "v1.1.0")]
-        [InlineData(PortableSwapPhase.Verified, PortableSwapPhase.Done, "v1.1.0")]
-        public void PowerLossAfterEachStepLeavesARunnableVersionAndRecoveryIsIdempotent(
-            PortableSwapPhase lossAfter, PortableSwapPhase recovered, string activeAfterRecovery)
+        [InlineData(PortableSwapPhase.Staged, "v1.0.0")]
+        [InlineData(PortableSwapPhase.NewMoved, "v1.1.0")]
+        [InlineData(PortableSwapPhase.Verified, "v1.1.0")]
+        public void PowerLossAfterEachStepLeavesARunnableVersionAndStartupRecoveryIsIdempotent(
+            PortableSwapPhase lossAfter, string activeAfterRecovery)
         {
             using var fx = new Fixture();
             var swap = new PortableSwapService(fx.Store) { AfterStep = phase => { if (phase == lossAfter) throw new SimulatedPowerLoss(); } };
@@ -170,12 +205,11 @@ namespace PrintWork.Core.Tests
 
             Assert.Throws<SimulatedPowerLoss>(() => swap.Apply(journal, package, manifest, fx.PublicKey));
             Assert.NotNull(fx.ActiveExeText());
+            Assert.Equal(lossAfter, Assert.Single(new PortableSwapService(fx.Store).FindRuns(fx.Root)).CompletedPhase);
 
-            var restarted = new PortableSwapService(fx.Store);
-            PortableSwapJournal reloaded = Assert.Single(restarted.FindRuns(fx.Root));
-            Assert.Equal(lossAfter, reloaded.CompletedPhase);
-            Assert.Equal(recovered, restarted.Recover(reloaded));
-            Assert.Equal(recovered, restarted.Recover(restarted.LoadJournal(journal.RunId, fx.Root)!));
+            Assert.Empty(fx.Startup()!);
+            Assert.Empty(fx.Startup()!);
+            Assert.False(Directory.Exists(swap.RunDirectory(journal.RunId)));
 
             Assert.Equal(activeAfterRecovery, fx.ActiveExeText());
             Assert.Empty(fx.LeftoverWorkDirs());
@@ -196,7 +230,7 @@ namespace PrintWork.Core.Tests
             PortableSwapJournal journal = fx.Begin(swap, manifest);
 
             Assert.Throws<SimulatedPowerLoss>(() => swap.Apply(journal, package, manifest, fx.PublicKey));
-            Assert.Equal(PortableSwapPhase.RolledBack, new PortableSwapService(fx.Store).Recover(swap.LoadJournal(journal.RunId, fx.Root)!));
+            Assert.Empty(fx.Startup()!);
 
             Assert.True(File.Exists(Path.Combine(fx.Root, "app-1.1.0", "partial.dll")));
             Assert.Equal("v1.0.0", fx.ActiveExeText());
@@ -247,6 +281,232 @@ namespace PrintWork.Core.Tests
             Assert.Equal("launcher-1.1.0", File.ReadAllText(Path.Combine(fx.Root, PortableLayout.LauncherFileName)));
             Assert.Null(PortableLayout.ReadCurrent(fx.Root)!.Previous);
             Assert.Equal("v1.1.0", fx.ActiveExeText());
+        }
+
+        [Fact]
+        public void StartupFinishesARunCutAfterTheNewFolderMovedInButBeforeThatStepWasWritten()
+        {
+            using var fx = new Fixture();
+            fx.AddVersionFolder("app-1.1.0");
+            var swap = new PortableSwapService(fx.Store)
+            {
+                AfterStep = phase => { if (phase == PortableSwapPhase.OldRenamed) throw new SimulatedPowerLoss(); },
+            };
+            var (package, manifest) = fx.Package("1.1.0");
+            PortableSwapJournal journal = fx.Begin(swap, manifest);
+            Assert.Throws<SimulatedPowerLoss>(() => swap.Apply(journal, package, manifest, fx.PublicKey));
+            Directory.Move(journal.StagedDir, Path.Combine(fx.Root, "app-1.1.0"));
+
+            Assert.Empty(fx.Startup()!);
+
+            Assert.Equal("v1.1.0", fx.ActiveExeText());
+            Assert.Equal("app-1.0.0", PortableLayout.ReadCurrent(fx.Root)!.Previous);
+            Assert.Empty(fx.LeftoverWorkDirs());
+        }
+
+        [Fact]
+        public void StartupReportsARunItCannotFinishAndKeepsItsFolder()
+        {
+            using var fx = new Fixture();
+            var swap = new PortableSwapService(fx.Store) { AfterStep = phase => { if (phase == PortableSwapPhase.NewMoved) throw new SimulatedPowerLoss(); } };
+            var (package, manifest) = fx.Package("1.1.0");
+            PortableSwapJournal journal = fx.Begin(swap, manifest);
+            Assert.Throws<SimulatedPowerLoss>(() => swap.Apply(journal, package, manifest, fx.PublicKey));
+            File.WriteAllText(Path.Combine(fx.Root, "app-1.1.0", "vi", "PrintWork.Desktop.resources.dll"), "damaged");
+
+            PortableSwapJournal reported = Assert.Single(fx.Startup()!);
+
+            Assert.Equal(journal.RunId, reported.RunId);
+            Assert.Equal(PortableSwapPhase.NeedsIntervention, swap.LoadJournal(journal.RunId, fx.Root)!.CompletedPhase);
+            Assert.True(Directory.Exists(swap.RunDirectory(journal.RunId)));
+            Assert.Equal("v1.0.0", fx.ActiveExeText());
+            Assert.Empty(fx.Startup()!); // reported once, when it turned needs_intervention
+        }
+
+        [Fact]
+        public void StartupLeavesAPreparedRunToALiveSessionAndNeverRecoversUnderAHeldLock()
+        {
+            using var fx = new Fixture();
+            var swap = new PortableSwapService(fx.Store);
+            var (_, manifest) = fx.Package("1.1.0");
+            PortableSwapJournal journal = fx.Begin(swap, manifest);
+
+            Assert.Empty(fx.Startup(otherSessionAlive: true)!);
+            Assert.Equal(PortableSwapPhase.None, swap.LoadJournal(journal.RunId, fx.Root)!.CompletedPhase);
+
+            using var held = new ManualResetEventSlim();
+            using var release = new ManualResetEventSlim();
+            var holder = new Thread(() =>
+            {
+                using var m = new Mutex(true, PortableSwapService.UpdateLockName(fx.Root));
+                held.Set();
+                release.Wait();
+                m.ReleaseMutex();
+            });
+            holder.Start();
+            held.Wait();
+            try
+            {
+                Assert.Null(fx.Startup());
+            }
+            finally
+            {
+                release.Set();
+                holder.Join();
+            }
+
+            Assert.Empty(fx.Startup()!);
+            Assert.False(Directory.Exists(swap.RunDirectory(journal.RunId)));
+        }
+
+        [Fact]
+        public void FlatInstallFromTheReleaseLayoutSwapsToAWorkingLauncherLayout()
+        {
+            using var fx = new Fixture(launcherLayout: false);
+            // The real Desktop build output, staged as release.yml does: top files without .pdb/.xml, plus subfolders.
+            string testOut = AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\');
+            string config = Path.GetFileName(Path.GetDirectoryName(testOut))!;
+            string desktopOut = Path.GetFullPath(Path.Combine(testOut, "..", "..", "..", "..", "..", "src", "PrintWork.Desktop", "bin", config, "net48"));
+            string stage = Path.Combine(fx.Temp, "stage");
+            foreach (string file in Directory.GetFiles(desktopOut).Where(f => Path.GetExtension(f) is not ".pdb" and not ".xml"))
+            {
+                Directory.CreateDirectory(stage);
+                File.Copy(file, Path.Combine(stage, Path.GetFileName(file)));
+            }
+            foreach (string dir in Directory.GetDirectories(desktopOut, "*", SearchOption.AllDirectories))
+            {
+                Directory.CreateDirectory(Path.Combine(stage, dir.Substring(desktopOut.Length + 1)));
+            }
+            foreach (string file in Directory.GetFiles(desktopOut, "*", SearchOption.AllDirectories).Where(f => Path.GetDirectoryName(f) != desktopOut))
+            {
+                File.Copy(file, Path.Combine(stage, file.Substring(desktopOut.Length + 1)));
+            }
+            foreach (string file in Directory.GetFiles(stage))
+            {
+                File.Copy(file, Path.Combine(fx.Root, Path.GetFileName(file)), overwrite: true);
+            }
+            Assert.True(File.Exists(Path.Combine(stage, PortableLayout.LauncherFileName)), "the package must carry the fixed launcher");
+            var swap = new PortableSwapService(fx.Store);
+            var (package, manifest) = fx.PackageFromDirectory(stage, "1.1.0");
+
+            Assert.Equal(PortableSwapPhase.Done, swap.Apply(fx.Begin(swap, manifest), package, manifest, fx.PublicKey));
+
+            string newExe = Path.Combine(fx.Root, "app-1.1.0", PortableLayout.AppExeName);
+            Assert.Equal(File.ReadAllBytes(Path.Combine(stage, PortableLayout.LauncherFileName)),
+                File.ReadAllBytes(Path.Combine(fx.Root, PortableLayout.LauncherFileName)));
+            Assert.Equal(newExe, LauncherTarget.Resolve(fx.Root, fx.Store.BaseDirectory));
+            // The old flat Desktop the user's shortcut still starts hands off; the new one runs.
+            Assert.Equal(newExe, PortableUpdateHandoff.ActiveVersionElsewhere(fx.Root, fx.Root));
+            Assert.Null(PortableUpdateHandoff.ActiveVersionElsewhere(fx.Root, Path.Combine(fx.Root, "app-1.1.0")));
+        }
+
+        [Fact]
+        public void DataFolderInsideTheTargetOrJunctionedIntoItIsRefused()
+        {
+            using var fx = new Fixture();
+            Assert.True(new PortableSwapService(fx.Store).IsSafeTarget(fx.Root));
+            Assert.False(new PortableSwapService(new LocalConfigStore(Path.Combine(fx.Root, "data"))).IsSafeTarget(fx.Root));
+
+            string inner = Path.Combine(fx.Root, "inner");
+            string link = Path.Combine(fx.Temp, "linked-data");
+            Directory.CreateDirectory(inner);
+            using (Process mklink = Process.Start(new ProcessStartInfo("cmd.exe", $"/c mklink /J \"{link}\" \"{inner}\"")
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+            })!)
+            {
+                mklink.WaitForExit();
+            }
+            Assert.True(Directory.Exists(link));
+            var junctioned = new PortableSwapService(new LocalConfigStore(link));
+            Assert.False(junctioned.IsSafeTarget(fx.Root));
+
+            var (package, manifest) = fx.Package("1.1.0");
+            Assert.Equal(PortableSwapPhase.RolledBack, junctioned.Apply(fx.Begin(junctioned, manifest), package, manifest, fx.PublicKey));
+            Assert.Equal("v1.0.0", fx.ActiveExeText());
+            Directory.Delete(link);
+        }
+
+        [Fact]
+        public void RootWithoutAPrintWorkMarkerIsRefused()
+        {
+            using var fx = new Fixture(launcherLayout: false);
+            File.Delete(Path.Combine(fx.Root, PortableLayout.AppExeName));
+            Assert.False(new PortableSwapService(fx.Store).IsSafeTarget(fx.Root));
+        }
+
+        [Fact]
+        public void RecoveryCopyTakesOnlyTheRunningAppFiles()
+        {
+            using var fx = new Fixture(launcherLayout: false);
+            File.WriteAllText(Path.Combine(fx.Root, "PrintWork.Core.dll"), "core");
+            File.WriteAllText(Path.Combine(fx.Root, "PrintWork.Desktop.exe.config"), "cfg");
+            File.WriteAllText(Path.Combine(fx.Root, "notes.txt"), "user");
+            Directory.CreateDirectory(Path.Combine(fx.Root, "runtimes", "win-x64", "native"));
+            File.WriteAllText(Path.Combine(fx.Root, "runtimes", "win-x64", "native", "WebView2Loader.dll"), "native");
+            Directory.CreateDirectory(Path.Combine(fx.Root, "app-data"));
+            File.WriteAllText(Path.Combine(fx.Root, "app-data", "plan.txt"), "user");
+            fx.AddVersionFolder("app-0.9.0");
+            var swap = new PortableSwapService(fx.Store);
+            var (_, manifest) = fx.Package("1.1.0");
+
+            string recovery = swap.PrepareRecoveryCopy(fx.Begin(swap, manifest), fx.Root)!;
+
+            Assert.Equal(new[] { "PrintWork.Core.dll", "PrintWork.Desktop.exe", "PrintWork.Desktop.exe.config", @"runtimes\win-x64\native\WebView2Loader.dll" },
+                Directory.GetFiles(recovery, "*", SearchOption.AllDirectories).Select(f => f.Substring(recovery.Length + 1)).OrderBy(f => f, StringComparer.Ordinal));
+        }
+
+        [Fact]
+        public void SwitchRetiresOnlyTheVersionLeavingHistoryAndKeepsUserAndBusyFolders()
+        {
+            using var fx = new Fixture();
+            fx.AddVersionFolder("app-0.9.0");
+            fx.AddVersionFolder("app-0.8.0");
+            Directory.CreateDirectory(Path.Combine(fx.Root, "app-data"));
+            File.WriteAllText(Path.Combine(fx.Root, PortableLayout.CurrentFileName), "{\"format_version\":1,\"current\":\"app-1.0.0\",\"previous\":\"app-0.9.0\"}");
+            var swap = new PortableSwapService(fx.Store);
+            var (package, manifest) = fx.Package("1.1.0");
+
+            Assert.Equal(PortableSwapPhase.Done, swap.Apply(fx.Begin(swap, manifest), package, manifest, fx.PublicKey));
+
+            Assert.False(Directory.Exists(Path.Combine(fx.Root, "app-0.9.0")));
+            Assert.True(Directory.Exists(Path.Combine(fx.Root, "app-0.8.0")));
+            Assert.True(Directory.Exists(Path.Combine(fx.Root, "app-data")));
+            Assert.Empty(fx.LeftoverWorkDirs());
+
+            // Another session still runs app-1.0.0 when it leaves history: its folder stays.
+            var (package2, manifest2) = fx.Package("1.2.0");
+            using (new FileStream(Path.Combine(fx.Root, "app-1.0.0", PortableLayout.AppExeName), FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                Assert.Equal(PortableSwapPhase.Done, swap.Apply(fx.Begin(swap, manifest2), package2, manifest2, fx.PublicKey));
+            }
+            Assert.Equal("v1.0.0", File.ReadAllText(Path.Combine(fx.Root, "app-1.0.0", PortableLayout.AppExeName)));
+            Assert.Equal("app-1.1.0", PortableLayout.ReadCurrent(fx.Root)!.Previous);
+            Assert.Empty(fx.LeftoverWorkDirs());
+        }
+
+        [Fact]
+        public void ExtractedFilesThatDifferFromThePackageNeverBecomeCurrent()
+        {
+            using var fx = new Fixture();
+            var swap = new PortableSwapService(fx.Store)
+            {
+                AfterStep = phase =>
+                {
+                    if (phase == PortableSwapPhase.NewMoved)
+                    {
+                        File.WriteAllText(Path.Combine(fx.Root, "app-1.1.0", PortableLayout.AppExeName), "swapped");
+                    }
+                },
+            };
+            var (package, manifest) = fx.Package("1.1.0");
+
+            Assert.Equal(PortableSwapPhase.RolledBack, swap.Apply(fx.Begin(swap, manifest), package, manifest, fx.PublicKey));
+
+            Assert.Equal("app-1.0.0", PortableLayout.ReadCurrent(fx.Root)!.Current);
+            Assert.False(Directory.Exists(Path.Combine(fx.Root, "app-1.1.0")));
+            Assert.Empty(fx.LeftoverWorkDirs());
         }
 
         [Fact]

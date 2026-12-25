@@ -105,6 +105,11 @@ namespace PrintWork.Core.Services
         /// </summary>
         public async Task<SmbOpenResult> OpenVerifiedAsync(VerifiedSmbTarget target, SmbOpenMode mode, CancellationToken ct)
         {
+            // Explorer runs whatever it opens: recheck the print-file rules right before handing it the path.
+            if (CanonicalFileUnderRoot(target.Root, target.RelativePath.Replace('/', '\\')) is null)
+            {
+                return SmbOpenResult.InvalidPath;
+            }
             string file = target.FullPath;
             string? parent = Path.GetDirectoryName(file);
             bool parentUnderRoot = parent is not null &&
@@ -139,36 +144,8 @@ namespace PrintWork.Core.Services
             }
         }
 
-        public string? BuildUncPath(string? relPath)
-        {
-            if (string.IsNullOrWhiteSpace(relPath))
-            {
-                return null;
-            }
-
-            string trimmedRel = relPath!.Trim();
-            if (trimmedRel.StartsWith("\\", StringComparison.Ordinal) ||
-                trimmedRel.StartsWith("/", StringComparison.Ordinal) ||
-                trimmedRel.Contains("..") ||
-                trimmedRel.Contains(":") ||
-                trimmedRel.IndexOfAny(Path.GetInvalidPathChars()) >= 0)
-            {
-                return null;
-            }
-
-            string normalized = trimmedRel.Normalize().Replace('/', '\\').TrimStart('\\');
-            if (normalized.Length == 0)
-            {
-                return null;
-            }
-
-            string root = _configStore.LoadConfig().WorkshopUncRoot.Trim().TrimEnd('\\');
-            if (string.IsNullOrEmpty(root) || !root.StartsWith(@"\\", StringComparison.Ordinal))
-            {
-                return null;
-            }
-            return $"{root}\\{normalized}";
-        }
+        public string? BuildUncPath(string? relPath) =>
+            BuildUncPathUnderRoot(_configStore.LoadConfig().WorkshopUncRoot, relPath);
 
         public static string? BuildUncPathUnderRoot(string? rootUnc, string? relPath)
         {
@@ -176,29 +153,32 @@ namespace PrintWork.Core.Services
             {
                 return null;
             }
-
-            string trimmedRel = relPath!.Trim();
-            if (trimmedRel.StartsWith("\\", StringComparison.Ordinal) ||
-                trimmedRel.StartsWith("/", StringComparison.Ordinal) ||
-                trimmedRel.Contains("..") ||
-                trimmedRel.Contains(":") ||
-                trimmedRel.IndexOfAny(Path.GetInvalidPathChars()) >= 0)
-            {
-                return null;
-            }
-
-            string normalized = trimmedRel.Normalize().Replace('/', '\\').TrimStart('\\');
-            if (normalized.Length == 0)
-            {
-                return null;
-            }
-
             string root = rootUnc!.Trim().TrimEnd('\\');
-            if (string.IsNullOrEmpty(root) || !root.StartsWith(@"\\", StringComparison.Ordinal))
+            return root.StartsWith(@"\\", StringComparison.Ordinal)
+                ? CanonicalFileUnderRoot(root, relPath!.Trim().Normalize().Replace('/', '\\'))
+                : null;
+        }
+
+        /// <summary>root\relative after Path.GetFullPath when the relative part passes the file rules and stays canonical under root; else null.</summary>
+        internal static string? CanonicalFileUnderRoot(string root, string relative)
+        {
+            if (!DropzonePathResolver.IsAllowedRelativeFile(relative.Split('\\')))
             {
                 return null;
             }
-            return $"{root}\\{normalized}";
+            try
+            {
+                // GetFullPath folds dot segments, trailing dots and spaces: any difference means the input was not canonical.
+                string full = Path.GetFullPath(root + "\\" + relative);
+                return string.Equals(full, Path.GetFullPath(root).TrimEnd('\\') + "\\" + relative, StringComparison.Ordinal)
+                    ? full
+                    : null;
+            }
+            catch (Exception ex) when (ex is ArgumentException || ex is NotSupportedException ||
+                ex is PathTooLongException || ex is SecurityException)
+            {
+                return null;
+            }
         }
 
         public async Task<SmbDiscoveryResult> DiscoverSharesAsync(TrustedEndpoint? endpoint, CancellationToken ct = default)
@@ -301,7 +281,10 @@ namespace PrintWork.Core.Services
                 return LocalSmbCheckResult.Unverified;
             }
 
-            string path = unc + "\\" + relPath!.Trim().Normalize().Replace('/', '\\');
+            if (BuildUncPathUnderRoot(unc, relPath) is not string path)
+            {
+                return LocalSmbCheckResult.InvalidPath;
+            }
             TimeSpan effectiveBudget = timeout.HasValue && timeout.Value < ProbeBudget ? timeout.Value : ProbeBudget;
             bool? exists = await ProbeWithinBudgetAsync(_ => Task.FromResult(File.Exists(path)), effectiveBudget, ct);
             if (!exists.HasValue)

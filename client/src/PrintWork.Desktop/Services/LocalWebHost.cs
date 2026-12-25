@@ -6,6 +6,7 @@ using System.IO;
 using System.Net;
 using System.Net.Sockets;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -31,7 +32,7 @@ namespace PrintWork.Desktop.Services
         public string Path { get; }
         public IReadOnlyDictionary<string, string> Query { get; }
         public IReadOnlyList<KeyValuePair<string, string>> Headers { get; }
-        public byte[] Body { get; }
+        public byte[] Body { get; internal set; }
         public string WindowId { get; internal set; } = string.Empty;
         public string DocumentId { get; internal set; } = string.Empty;
 
@@ -86,7 +87,7 @@ namespace PrintWork.Desktop.Services
     {
         public const int MaxConnections = 32;
         public const int MaxHeaderBytes = 16 * 1024;
-        public const int MaxBodyBytes = 4 * 1024 * 1024;
+        public const int MaxJsonBodyBytes = 64 * 1024;
         public static readonly TimeSpan RequestReadTimeout = TimeSpan.FromSeconds(10);
         public static readonly TimeSpan IdleTimeout = TimeSpan.FromSeconds(60);
         public static readonly TimeSpan BootCodeLifetime = TimeSpan.FromSeconds(30);
@@ -114,6 +115,7 @@ namespace PrintWork.Desktop.Services
         private readonly ConcurrentDictionary<string, (string WindowId, DateTime ExpiresUtc)> _bootCodes = new(StringComparer.Ordinal);
         private readonly object _windowsLock = new();
         private readonly Dictionary<string, WindowLease> _windows = new(StringComparer.Ordinal);
+        private readonly ConcurrentDictionary<TcpClient, byte> _clients = new();
         private int _disposed;
 
         public LocalWebHost(
@@ -173,6 +175,7 @@ namespace PrintWork.Desktop.Services
         public void Start()
         {
             _listener.Start(MaxConnections);
+            MakeNonInheritable(_listener.Server);
             Port = ((IPEndPoint)_listener.LocalEndpoint).Port;
             _ = AcceptLoopAsync();
         }
@@ -204,8 +207,16 @@ namespace PrintWork.Desktop.Services
         /// <summary>One-shot boot URL for a registered window; the code lives 30 s and is removed on first use.</summary>
         public string CreateBootUrl(string windowId)
         {
+            DateTime now = DateTime.UtcNow;
+            foreach (KeyValuePair<string, (string WindowId, DateTime ExpiresUtc)> old in _bootCodes)
+            {
+                if (old.Value.ExpiresUtc < now)
+                {
+                    _bootCodes.TryRemove(old.Key, out _);
+                }
+            }
             string code = NewSecretHex();
-            _bootCodes[code] = (windowId, DateTime.UtcNow + BootCodeLifetime);
+            _bootCodes[code] = (windowId, now + BootCodeLifetime);
             return Origin + "/boot?code=" + code;
         }
 
@@ -262,6 +273,10 @@ namespace PrintWork.Desktop.Services
             }
         }
 
+        /// <summary>
+        /// Stop API (update handoff, exit): closes the listener, every SSE stream and every accepted socket before it returns,
+        /// so no port or socket handle outlives the host. Idempotent.
+        /// </summary>
         public void Dispose()
         {
             if (Interlocked.Exchange(ref _disposed, 1) != 0)
@@ -271,6 +286,27 @@ namespace PrintWork.Desktop.Services
             _stop.Cancel();
             _listener.Stop();
             InvalidateAllDocuments();
+            foreach (TcpClient client in _clients.Keys)
+            {
+                client.Close();
+            }
+        }
+
+        /// <summary>Test hook for the listener handle flags.</summary>
+        internal Socket ListenerSocket => _listener.Server;
+
+        /// <summary>.NET Framework sockets are inheritable: clear the flag so Chrome, Explorer or the update replacer never hold one.</summary>
+        internal static bool MakeNonInheritable(Socket socket) =>
+            NativeMethods.SetHandleInformation(socket.Handle, NativeMethods.HandleFlagInherit, 0);
+
+        private static class NativeMethods
+        {
+            internal const uint HandleFlagInherit = 1;
+
+            [DllImport("kernel32.dll", SetLastError = true)]
+            [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+            [return: MarshalAs(UnmanagedType.Bool)]
+            internal static extern bool SetHandleInformation(IntPtr handle, uint mask, uint flags);
         }
 
         private async Task AcceptLoopAsync()
@@ -291,11 +327,18 @@ namespace PrintWork.Desktop.Services
                     continue;
                 }
 
+                MakeNonInheritable(client.Client);
                 if (!_slots.Wait(0))
                 {
                     // Over the cap: refuse fast so a page opening many slow sockets cannot starve REST.
                     client.Close();
                     continue;
+                }
+                _clients[client] = 0;
+                if (_stop.IsCancellationRequested)
+                {
+                    // Dispose ran between accept and registration and did not see this socket.
+                    client.Close();
                 }
                 _ = Task.Run(async () =>
                 {
@@ -306,6 +349,7 @@ namespace PrintWork.Desktop.Services
                     finally
                     {
                         client.Close();
+                        _clients.TryRemove(client, out _);
                         _slots.Release();
                     }
                 });
@@ -320,13 +364,15 @@ namespace PrintWork.Desktop.Services
             while (!_stop.IsCancellationRequested)
             {
                 ParsedRequest? parsed;
+                DateTime deadline;
                 try
                 {
                     if (!await reader.WaitForDataAsync(IdleTimeout, _stop.Token).ConfigureAwait(false))
                     {
                         return;
                     }
-                    parsed = await reader.ReadAsync(RequestReadTimeout, _stop.Token).ConfigureAwait(false);
+                    deadline = DateTime.UtcNow + RequestReadTimeout;
+                    parsed = await reader.ReadHeadAsync(deadline, _stop.Token).ConfigureAwait(false);
                 }
                 catch (HttpFramingException ex)
                 {
@@ -344,11 +390,39 @@ namespace PrintWork.Desktop.Services
                 }
 
                 bool sse = parsed.Method == "GET" && parsed.Path == LifecycleStreamPath;
+                // Host, cookie and Origin are judged on the headers alone: a rejected request never gets its body read.
                 LocalResponse? rejection = CheckRequest(parsed, out LocalRequest request);
-                if (rejection is null && sse)
+                if (rejection is null && parsed.ContentLength > BodyLimitFor(parsed.Method, parsed.Path))
                 {
-                    await ServeLifecycleStreamAsync(stream, request).ConfigureAwait(false);
+                    rejection = LocalResponse.Error(413, "payload_too_large");
+                }
+                if (rejection is not null && parsed.ContentLength > 0)
+                {
+                    await WriteResponseAsync(stream, rejection, close: true).ConfigureAwait(false);
+                    await DrainAsync(client, stream).ConfigureAwait(false);
                     return;
+                }
+                if (rejection is null)
+                {
+                    byte[]? body;
+                    try
+                    {
+                        body = await reader.ReadBodyAsync(parsed.ContentLength, deadline, _stop.Token).ConfigureAwait(false);
+                    }
+                    catch (Exception)
+                    {
+                        return;
+                    }
+                    if (body is null)
+                    {
+                        return;
+                    }
+                    request.Body = body;
+                    if (sse)
+                    {
+                        await ServeLifecycleStreamAsync(stream, request).ConfigureAwait(false);
+                        return;
+                    }
                 }
 
                 LocalResponse response;
@@ -394,7 +468,7 @@ namespace PrintWork.Desktop.Services
         /// <summary>Section 1 matrix. Returns null when the request may be routed.</summary>
         private LocalResponse? CheckRequest(ParsedRequest p, out LocalRequest request)
         {
-            request = new LocalRequest(p.Method, p.Path, p.Query, p.Headers, p.Body);
+            request = new LocalRequest(p.Method, p.Path, p.Query, p.Headers, Array.Empty<byte>());
             List<string> hosts = request.HeaderValues("Host");
             if (hosts.Count != 1 || !string.Equals(hosts[0], "127.0.0.1:" + Port.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal))
             {
@@ -424,10 +498,9 @@ namespace PrintWork.Desktop.Services
                 {
                     return LocalResponse.Error(405, "method_not_allowed");
                 }
-                // Top-level navigations arrive as "none" (host-opened) or "same-origin" (location.replace).
-                bool navigationOk = fetchSite is null or "none" or "same-origin";
-                bool isPage = p.Path == "/boot" || p.Path.StartsWith("/ui/", StringComparison.Ordinal);
-                return isPage && !navigationOk ? LocalResponse.Error(403, "local_origin_rejected") : null;
+                // Navigations arrive as "none" (host-opened) or "same-origin"; statics and i18n load same-origin.
+                // Any other site, another 127.0.0.1 port ("same-site") included, is refused.
+                return fetchSite is null or "none" or "same-origin" ? null : LocalResponse.Error(403, "local_origin_rejected");
             }
 
             if (p.Method is not ("GET" or "POST" or "PUT" or "DELETE"))
@@ -585,10 +658,20 @@ namespace PrintWork.Desktop.Services
         private async Task ServeLifecycleStreamAsync(NetworkStream network, LocalRequest r)
         {
             var sse = new SseStream(network);
+            var head = new StringBuilder();
+            head.Append("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream; charset=utf-8\r\nConnection: close\r\n");
+            AppendSecurityHeaders(head);
+            head.Append("\r\n");
+            // The stream is published only after its head: a Broadcast must never write ahead of "HTTP/1.1 200".
+            if (!await sse.WriteAsync(head.ToString() + "retry: 3000\n\nevent: local.window\ndata: {\"state\":\"open\"}\n\n").ConfigureAwait(false))
+            {
+                return;
+            }
             SseStream? superseded = null;
             bool current;
             lock (_windowsLock)
             {
+                // CheckRequest saw a live document; a reload since then makes this stream stale before it is published.
                 current = _windows.TryGetValue(r.WindowId, out WindowLease? lease) && lease.DocumentId == r.DocumentId;
                 if (current)
                 {
@@ -599,18 +682,12 @@ namespace PrintWork.Desktop.Services
             }
             if (!current)
             {
-                await WriteResponseAsync(network, LocalResponse.Error(409, "stale_window"), close: true).ConfigureAwait(false);
+                sse.Close();
                 return;
             }
             superseded?.Close();
-
-            var head = new StringBuilder();
-            head.Append("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream; charset=utf-8\r\nConnection: close\r\n");
-            AppendSecurityHeaders(head);
-            head.Append("\r\n");
             try
             {
-                await sse.WriteAsync(head.ToString() + "retry: 3000\n\nevent: local.window\ndata: {\"state\":\"open\"}\n\n").ConfigureAwait(false);
                 while (!sse.IsClosed && !_stop.IsCancellationRequested)
                 {
                     await Task.WhenAny(Task.Delay(SseHeartbeat, _stop.Token), sse.Closed).ConfigureAwait(false);
@@ -639,6 +716,7 @@ namespace PrintWork.Desktop.Services
             sb.Append("X-Content-Type-Options: nosniff\r\n");
             sb.Append("Cache-Control: no-store\r\n");
             sb.Append("Cross-Origin-Opener-Policy: same-origin\r\n");
+            sb.Append("Cross-Origin-Resource-Policy: same-origin\r\n");
         }
 
         private static async Task WriteResponseAsync(Stream stream, LocalResponse response, bool close)
@@ -735,6 +813,10 @@ namespace PrintWork.Desktop.Services
             return sb.ToString();
         }
 
+        /// <summary>Only /local/api writes carry a body, all small JSON; pages, statics and GETs take none.</summary>
+        internal static int BodyLimitFor(string method, string path) =>
+            method != "GET" && path.StartsWith("/local/api/", StringComparison.Ordinal) ? MaxJsonBodyBytes : 0;
+
         private static string? MimeFor(string path)
         {
             string ext = Path.GetExtension(path).ToLowerInvariant();
@@ -828,7 +910,7 @@ namespace PrintWork.Desktop.Services
             public string Path { get; set; } = string.Empty;
             public Dictionary<string, string> Query { get; } = new(StringComparer.Ordinal);
             public List<KeyValuePair<string, string>> Headers { get; } = new();
-            public byte[] Body { get; set; } = Array.Empty<byte>();
+            public int ContentLength { get; set; }
         }
 
         private sealed class HttpFramingException : Exception
@@ -844,7 +926,7 @@ namespace PrintWork.Desktop.Services
             public string Code { get; }
         }
 
-        /// <summary>Minimal HTTP/1.1 reader: Content-Length bodies only, header block capped at 16 KB, body at 4 MB.</summary>
+        /// <summary>Minimal HTTP/1.1 reader: Content-Length bodies only, header block capped at 16 KB; the caller sets the body limit.</summary>
         private sealed class RequestReader
         {
             private readonly Stream _stream;
@@ -852,6 +934,7 @@ namespace PrintWork.Desktop.Services
             private readonly byte[] _buffer = new byte[MaxHeaderBytes + 1];
             private int _start;
             private int _end;
+            private int _scan;
 
             public RequestReader(Stream stream, TcpClient client)
             {
@@ -866,9 +949,8 @@ namespace PrintWork.Desktop.Services
                 return HasBufferedBytes || await FillAsync(timeout, stop).ConfigureAwait(false);
             }
 
-            public async Task<ParsedRequest?> ReadAsync(TimeSpan timeout, CancellationToken stop)
+            public async Task<ParsedRequest?> ReadHeadAsync(DateTime deadline, CancellationToken stop)
             {
-                DateTime deadline = DateTime.UtcNow + timeout;
                 int headerEnd;
                 while ((headerEnd = IndexOfHeaderEnd()) < 0)
                 {
@@ -924,10 +1006,13 @@ namespace PrintWork.Desktop.Services
                 {
                     throw new HttpFramingException(400, "bad_request");
                 }
-                if (length > MaxBodyBytes)
-                {
-                    throw new HttpFramingException(413, "payload_too_large");
-                }
+                request.ContentLength = length;
+                return request;
+            }
+
+            /// <summary>Reads a body the caller already checked against the route limit; null when the deadline passes first.</summary>
+            public async Task<byte[]?> ReadBodyAsync(int length, DateTime deadline, CancellationToken stop)
+            {
                 var body = new byte[length];
                 int copied = 0;
                 while (copied < length)
@@ -941,8 +1026,7 @@ namespace PrintWork.Desktop.Services
                     _start += n;
                     copied += n;
                 }
-                request.Body = body;
-                return request;
+                return body;
             }
 
             private static TimeSpan Remaining(DateTime deadline)
@@ -951,15 +1035,18 @@ namespace PrintWork.Desktop.Services
                 return left > TimeSpan.Zero ? left : TimeSpan.Zero;
             }
 
+            /// <summary>Resumes where the last scan stopped, so a header sent byte by byte costs linear time.</summary>
             private int IndexOfHeaderEnd()
             {
-                for (int i = _start; i + 3 < _end; i++)
+                int i = Math.Max(_scan, _start);
+                for (; i + 3 < _end; i++)
                 {
                     if (_buffer[i] == '\r' && _buffer[i + 1] == '\n' && _buffer[i + 2] == '\r' && _buffer[i + 3] == '\n')
                     {
                         return i;
                     }
                 }
+                _scan = i;
                 return -1;
             }
 
@@ -971,12 +1058,13 @@ namespace PrintWork.Desktop.Services
                 }
                 if (_start == _end)
                 {
-                    _start = _end = 0;
+                    _start = _end = _scan = 0;
                 }
                 else if (_end == _buffer.Length)
                 {
                     Buffer.BlockCopy(_buffer, _start, _buffer, 0, _end - _start);
                     _end -= _start;
+                    _scan = Math.Max(0, _scan - _start);
                     _start = 0;
                 }
                 // NetworkStream on .NET Framework ignores the token, so the timeout closes the socket instead.

@@ -1,9 +1,11 @@
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.IO.Pipes;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
@@ -11,6 +13,8 @@ using System.Threading;
 using System.Threading.Tasks;
 using PrintWork.Core.Contracts;
 using PrintWork.Core.Services;
+using PrintWork.Desktop.Resources;
+using PrintWork.Launcher;
 
 namespace PrintWork.Desktop.Services
 {
@@ -35,6 +39,72 @@ namespace PrintWork.Desktop.Services
         public const int ExitNoCommit = 6;
         public const int ExitParentAlive = 7;
         public const int ExitSwapFailed = 8;
+        public const int ExitNeedsIntervention = 9;
+
+        /// <summary>Phase 1 set by App: close the Web host, its windows and the SSE listener before the replacer starts.</summary>
+        internal static Func<Task>? BeforeHandoff { get; set; }
+
+        /// <summary>Set by App: after phase 1 a failed handoff reopens the 426 screen (retry or exit).</summary>
+        internal static Action? HandoffFailed { get; set; }
+
+        /// <summary>
+        /// Startup entry, before the session mutex: under the update lock finishes or undoes unfinished runs (a run that
+        /// is only prepared, when no other session may still hand it off), then deletes finished run folders.
+        /// Null when a replacer holds the lock; otherwise the runs this call left in needs_intervention.
+        /// </summary>
+        internal static IReadOnlyList<PortableSwapJournal>? RecoverAtStartup(string installRoot, PortableSwapService swap, bool otherSessionAlive)
+        {
+            using var updateLock = new Mutex(false, PortableSwapService.UpdateLockName(installRoot));
+            try
+            {
+                if (!updateLock.WaitOne(0))
+                {
+                    return null;
+                }
+            }
+            catch (AbandonedMutexException)
+            {
+                // A replacer died holding the lock; we own it now and its journal decides.
+            }
+            try
+            {
+                var intervention = new List<PortableSwapJournal>();
+                foreach (PortableSwapJournal run in swap.FindRuns(installRoot).Where(run =>
+                    run.CompletedPhase is PortableSwapPhase.Staged or PortableSwapPhase.OldRenamed or PortableSwapPhase.NewMoved or PortableSwapPhase.Verified ||
+                    (run.CompletedPhase == PortableSwapPhase.None && !otherSessionAlive)))
+                {
+                    if (swap.Recover(run) == PortableSwapPhase.NeedsIntervention)
+                    {
+                        intervention.Add(run);
+                    }
+                }
+                swap.CleanupFinishedRuns(installRoot);
+                return intervention;
+            }
+            finally
+            {
+                updateLock.ReleaseMutex();
+            }
+        }
+
+        /// <summary>The Desktop exe current.json selects when it is not this folder: a flat install after its first swap, or an old folder.</summary>
+        internal static string? ActiveVersionElsewhere(string installRoot, string appDir)
+        {
+            string? active = PortableLayout.ResolveAppDirectory(installRoot);
+            return active is null || string.Equals(Path.GetFullPath(active).TrimEnd('\\'), Path.GetFullPath(appDir).TrimEnd('\\'),
+                StringComparison.OrdinalIgnoreCase) ? null : Path.Combine(active, PortableLayout.AppExeName);
+        }
+
+        /// <summary>Starts a Desktop exe with this process's arguments unchanged.</summary>
+        internal static void StartDesktop(string exe, IEnumerable<string> args)
+        {
+            using Process? _ = Process.Start(new ProcessStartInfo(exe)
+            {
+                UseShellExecute = false,
+                Arguments = LauncherTarget.JoinArguments(args),
+                WorkingDirectory = Path.GetDirectoryName(exe) ?? string.Empty,
+            });
+        }
 
         /// <summary>Normal startups call this before and after taking the session mutex; a held lock means a replace is running.</summary>
         public static bool IsUpdateLockHeld(string installRoot)
@@ -72,9 +142,15 @@ namespace PrintWork.Desktop.Services
                 return (false, errorKey);
             }
             HandoffOutcome outcome;
+            bool closedForHandoff = false;
             try
             {
                 ct.ThrowIfCancellationRequested();
+                if (BeforeHandoff is not null)
+                {
+                    closedForHandoff = true;
+                    await BeforeHandoff();
+                }
                 outcome = await RunParentAsync(Path.Combine(prepared.RecoveryDirectory, PortableLayout.AppExeName),
                     prepared.RunId, prepared.Journal.Nonce);
             }
@@ -87,6 +163,10 @@ namespace PrintWork.Desktop.Services
             {
                 // No commit: the replacer never copies; mark the run rolled back so startup cleanup removes it.
                 new PortableSwapService(store).Recover(prepared.Journal);
+                if (closedForHandoff)
+                {
+                    HandoffFailed?.Invoke();
+                }
                 return (false, LocalizationKeys.UpdateHandoffFailed);
             }
             exitForUpdate();
@@ -147,9 +227,10 @@ namespace PrintWork.Desktop.Services
         /// <summary>
         /// Replacer entry (--apply-portable-update). Runs before any UI or session lock. The target is the verified
         /// parent's install root and must match the journal; <paramref name="swap"/> runs only after commit and after
-        /// that parent exited. Done or rolled back restarts through the fixed launcher once the lock is released.
+        /// that parent exited. Done or rolled back restarts through the fixed launcher once the lock is released;
+        /// a failure after commit tells the user what to do.
         /// </summary>
-        public static async Task<int> RunChildAsync(StartupOptions options, Func<string, string, PortableSwapJournal?> readJournal,
+        public static int RunChild(StartupOptions options, Func<string, string, PortableSwapJournal?> readJournal,
             Func<string, string, PortableSwapPhase> swap)
         {
             using Process self = Process.GetCurrentProcess();
@@ -165,54 +246,83 @@ namespace PrintWork.Desktop.Services
             {
                 return ExitNoJournal;
             }
-            PortableSwapPhase phase;
-            using (var updateLock = new Mutex(false, PortableSwapService.UpdateLockName(journal.TargetDir)))
+            int code = RunLocked(options, journal, self.Id, self.StartTime.ToUniversalTime(),
+                () => parent.WaitForExit((int)PortableSwapService.ParentExitTimeout.TotalMilliseconds) && parent.HasExited, swap);
+            ILocalizationProvider loc = DesktopLocalizationProvider.Instance;
+            string? notice = code switch
             {
-                bool owned;
-                try
+                ExitSwapFailed => loc.Get(LocalizationKeys.UpdateNotApplied),
+                ExitNoCommit when parent.HasExited => loc.Get(LocalizationKeys.UpdateNotApplied),
+                ExitParentAlive => loc.Get(LocalizationKeys.UpdateParentStillRunning),
+                ExitNeedsIntervention => loc.Format(LocalizationKeys.UpdateNeedsIntervention, journal.TargetDir),
+                _ => null,
+            };
+            if (notice is not null)
+            {
+                System.Windows.MessageBox.Show(notice, loc.Get(LocalizationKeys.AppTitle),
+                    System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Warning);
+            }
+            if (code is ExitOk or ExitSwapFailed || (code == ExitNoCommit && parent.HasExited))
+            {
+                string? exe = new[]
                 {
-                    owned = updateLock.WaitOne(0);
-                }
-                catch (AbandonedMutexException)
+                    Path.Combine(journal.TargetDir, PortableLayout.LauncherFileName),
+                    PortableLayout.ResolveAppDirectory(journal.TargetDir) is string dir ? Path.Combine(dir, PortableLayout.AppExeName) : null,
+                    Path.Combine(journal.TargetDir, PortableLayout.AppExeName),
+                }.FirstOrDefault(File.Exists);
+                if (exe is not null)
                 {
-                    owned = true;
+                    StartDesktop(exe, Array.Empty<string>());
                 }
-                if (!owned)
+            }
+            return code;
+        }
+
+        /// <summary>
+        /// Lock, ready/commit, parent exit and swap on the calling thread only: a Mutex must be released by the thread
+        /// that acquired it, so nothing here may resume on another thread.
+        /// </summary>
+        internal static int RunLocked(StartupOptions options, PortableSwapJournal journal, int selfPid, DateTime selfStartUtc,
+            Func<bool> parentExited, Func<string, string, PortableSwapPhase> swap)
+        {
+            using var updateLock = new Mutex(false, PortableSwapService.UpdateLockName(journal.TargetDir));
+            try
+            {
+                if (!updateLock.WaitOne(0))
                 {
                     return ExitLockBusy;
                 }
-                try
-                {
-                    using var fromParent = new AnonymousPipeClientStream(PipeDirection.In, options.PipeIn);
-                    using var toParent = new AnonymousPipeClientStream(PipeDirection.Out, options.PipeOut);
-                    using var reader = new StreamReader(fromParent, new UTF8Encoding(false));
-                    using var writer = new StreamWriter(toParent, new UTF8Encoding(false)) { AutoFlush = true, NewLine = "\n" };
-                    if (!await ChildExchangeAsync(reader, writer, options.RunId, journal.Nonce, self.Id,
-                        self.StartTime.ToUniversalTime(), PortableSwapService.HandoffTimeout).ConfigureAwait(false))
-                    {
-                        return ExitNoCommit;
-                    }
-                    if (!parent.WaitForExit((int)PortableSwapService.ParentExitTimeout.TotalMilliseconds) || !parent.HasExited)
-                    {
-                        return ExitParentAlive;
-                    }
-                    phase = swap(options.RunId, journal.TargetDir);
-                }
-                finally
-                {
-                    updateLock.ReleaseMutex();
-                }
             }
-            if (phase is PortableSwapPhase.Done or PortableSwapPhase.RolledBack &&
-                File.Exists(Path.Combine(journal.TargetDir, PortableLayout.LauncherFileName)))
+            catch (AbandonedMutexException)
             {
-                using Process? _ = Process.Start(new ProcessStartInfo(Path.Combine(journal.TargetDir, PortableLayout.LauncherFileName))
-                {
-                    UseShellExecute = false,
-                    WorkingDirectory = journal.TargetDir,
-                });
+                // A replacer died holding the lock; we own it now.
             }
-            return phase == PortableSwapPhase.Done ? ExitOk : ExitSwapFailed;
+            try
+            {
+                using var fromParent = new AnonymousPipeClientStream(PipeDirection.In, options.PipeIn);
+                using var toParent = new AnonymousPipeClientStream(PipeDirection.Out, options.PipeOut);
+                using var reader = new StreamReader(fromParent, new UTF8Encoding(false));
+                using var writer = new StreamWriter(toParent, new UTF8Encoding(false)) { AutoFlush = true, NewLine = "\n" };
+                if (!ChildExchangeAsync(reader, writer, options.RunId, journal.Nonce, selfPid, selfStartUtc, PortableSwapService.HandoffTimeout)
+                    .GetAwaiter().GetResult())
+                {
+                    return ExitNoCommit;
+                }
+                if (!parentExited())
+                {
+                    return ExitParentAlive;
+                }
+                return swap(options.RunId, journal.TargetDir) switch
+                {
+                    PortableSwapPhase.Done => ExitOk,
+                    PortableSwapPhase.RolledBack => ExitSwapFailed,
+                    _ => ExitNeedsIntervention,
+                };
+            }
+            finally
+            {
+                updateLock.ReleaseMutex();
+            }
         }
 
         internal static async Task<bool> ChildExchangeAsync(TextReader fromParent, TextWriter toParent,

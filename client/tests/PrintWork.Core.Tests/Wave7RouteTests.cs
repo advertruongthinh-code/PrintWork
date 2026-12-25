@@ -63,6 +63,39 @@ namespace PrintWork.Core.Tests
                 SmbRootKind.WorkshopSanXuat, "a.pdf"));
         }
 
+        [Theory]
+        [InlineData("job/run.exe")]
+        [InlineData("job/link.lnk")]
+        [InlineData("job/noext")]
+        [InlineData("job/CON.pdf")]
+        [InlineData("NUL/a.pdf")]
+        [InlineData("job/lpt1 .tif")]
+        [InlineData("job//a.pdf")]
+        [InlineData("job/./a.pdf")]
+        [InlineData("job/../a.pdf")]
+        [InlineData("job/.hidden/a.pdf")]
+        [InlineData("job/a.pdf:evil.pdf")]
+        [InlineData("job./a.pdf")]
+        [InlineData("1/2/3/4/5/6/7/8/9/10/a.pdf")]
+        public void VerifiedTargetRejectsNonPrintFilesReservedNamesAndOddSegments(string relative)
+        {
+            var cfg = new ClientConfig { OfficeSanXuatUncRoot = @"\\nas-hq.adver-tt.local\SanXuat" };
+            Assert.Null(VerifiedSmbTarget.TryCreate(cfg, SmbRootKind.OfficeSanXuat, relative));
+            Assert.Null(LocalSmbProbe.BuildUncPathUnderRoot(cfg.OfficeSanXuatUncRoot, relative));
+        }
+
+        [Theory]
+        [InlineData("a.TIFF")]
+        [InlineData("2026/12/LSX-1.jpeg")]
+        [InlineData("1/2/3/4/5/6/7/8/9/a.png")]
+        [InlineData("CONSOLE/a.pdf")]
+        public void VerifiedTargetAcceptsPrintFilesUnderTheRoot(string relative)
+        {
+            var cfg = new ClientConfig { OfficeSanXuatUncRoot = @"\\nas-hq.adver-tt.local\SanXuat" };
+            Assert.Equal(@"\\nas-hq.adver-tt.local\SanXuat\" + relative.Replace('/', '\\'),
+                VerifiedSmbTarget.TryCreate(cfg, SmbRootKind.OfficeSanXuat, relative)?.FullPath);
+        }
+
         [Fact]
         public async Task OpenVerifiedOpensRevealsOrReportsMissingWithoutLeavingTheRoot()
         {
@@ -80,6 +113,8 @@ namespace PrintWork.Core.Tests
             Assert.Equal(SmbOpenResult.Opened, await probe.OpenVerifiedAsync(Target(@"job\b.pdf"), SmbOpenMode.Reveal, CancellationToken.None));
             Assert.Equal(SmbOpenResult.FileMissing, await probe.OpenVerifiedAsync(Target("c.pdf"), SmbOpenMode.Reveal, CancellationToken.None));
             Assert.Equal(SmbOpenResult.FileMissing, await probe.OpenVerifiedAsync(Target(@"gone\c.pdf"), SmbOpenMode.Reveal, CancellationToken.None));
+            File.WriteAllText(Path.Combine(root, "job", "run.exe"), "x");
+            Assert.Equal(SmbOpenResult.InvalidPath, await probe.OpenVerifiedAsync(Target(@"job\run.exe"), SmbOpenMode.Open, CancellationToken.None));
 
             string file = Path.Combine(root, "job", "a.pdf");
             Assert.Equal(new[] { $"\"{file}\"", $"/select,\"{file}\"", $"\"{Path.Combine(root, "job")}\"" }, launched);

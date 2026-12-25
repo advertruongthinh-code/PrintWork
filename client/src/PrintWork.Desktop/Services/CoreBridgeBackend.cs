@@ -251,12 +251,17 @@ namespace PrintWork.Desktop.Services
                 "auto" => ThemeMode.Auto,
                 _ => throw new BridgeException(400, "validation_failed"),
             };
-            if (!IsUncRoot(settings.WorkshopUncRoot) || !IsUncRoot(settings.OfficeDropzoneUncRoot) ||
-                !IsUncRoot(settings.OfficeSanxuatUncRoot))
+            ClientConfig cfg = _store.LoadConfig();
+            // Roots stay on the NAS hosts: built-in defaults, LAN route hosts and the hosts already configured.
+            var hosts = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "10.0.0.10", "192.168.1.10" };
+            hosts.UnionWith(_api.Routes.Endpoints.Where(e => e.IsLanRoute).Select(e => e.Origin.DnsSafeHost));
+            hosts.UnionWith(new[] { cfg.WorkshopUncRoot, cfg.OfficeDropzoneUncRoot, cfg.OfficeSanXuatUncRoot }
+                .Select(root => (root ?? string.Empty).Trim().Split('\\')).Where(f => f.Length > 2).Select(f => f[2]));
+            if (!IsUncRoot(settings.WorkshopUncRoot, hosts) || !IsUncRoot(settings.OfficeDropzoneUncRoot, hosts) ||
+                !IsUncRoot(settings.OfficeSanxuatUncRoot, hosts))
             {
                 throw new BridgeException(400, "validation_failed");
             }
-            ClientConfig cfg = _store.LoadConfig();
             cfg.WorkshopUncRoot = settings.WorkshopUncRoot.Trim();
             cfg.OfficeDropzoneUncRoot = settings.OfficeDropzoneUncRoot.Trim();
             cfg.OfficeSanXuatUncRoot = settings.OfficeSanxuatUncRoot.Trim();
@@ -405,11 +410,13 @@ namespace PrintWork.Desktop.Services
             DeploymentId = deployment.ToString("D"),
         };
 
-        private static bool IsUncRoot(string value)
+        /// <summary>\\host\share[\dir...] on an allowed host; WebDAV forms (@SSL, @port, DavWWWRoot) and dot segments are refused.</summary>
+        internal static bool IsUncRoot(string value, ISet<string> allowedHosts)
         {
-            string trimmed = value.Trim();
-            return trimmed.StartsWith(@"\\", StringComparison.Ordinal) && !trimmed.Contains("..") &&
-                Uri.TryCreate(trimmed, UriKind.Absolute, out Uri? uri) && uri.IsUnc;
+            string[] fields = value.Trim().TrimEnd('\\').Split('\\');
+            return fields.Length >= 4 && fields[0].Length == 0 && fields[1].Length == 0 && allowedHosts.Contains(fields[2]) &&
+                fields.Skip(2).All(f => f.Length != 0 && f != "." && f != ".." && f.IndexOfAny(new[] { '@', ':', '/' }) < 0 &&
+                    !string.Equals(f, "DavWWWRoot", StringComparison.OrdinalIgnoreCase));
         }
 
         private static string ComputeRevision(IEnumerable<UserEndpointEntry> entries)

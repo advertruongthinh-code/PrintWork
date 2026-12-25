@@ -12,6 +12,8 @@
 
   <ItemGroup>
     <ProjectReference Include="..\PrintWork.Core\PrintWork.Core.csproj" />
+    <!-- Ships the fixed launcher PrintWork.exe in the Portable package next to PrintWork.Desktop.exe; also shares its argument quoting. -->
+    <ProjectReference Include="..\PrintWork.Launcher\PrintWork.Launcher.csproj" />
   </ItemGroup>
 
   <ItemGroup>

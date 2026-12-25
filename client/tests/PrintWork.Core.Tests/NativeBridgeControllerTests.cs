@@ -24,6 +24,25 @@ namespace PrintWork.Core.Tests
             _bridge = new NativeBridgeController(_backend, (_, _) => _documentAlive, () => _now);
         }
 
+        [Theory]
+        [InlineData(@"\\10.0.0.10\SanXuat", true)]
+        [InlineData(@"\\NAS-HQ.adver-tt.local\XuatFile\", true)]
+        [InlineData(@"\\192.168.1.10\SanXuat\2026", true)]
+        [InlineData(@"\\evil.example\SanXuat", false)]
+        [InlineData(@"\\10.0.0.10@SSL\DavWWWRoot\SanXuat", false)]
+        [InlineData(@"\\10.0.0.10@443\SanXuat", false)]
+        [InlineData(@"\\10.0.0.10\DavWWWRoot", false)]
+        [InlineData(@"\\10.0.0.10", false)]
+        [InlineData(@"\\10.0.0.10\SanXuat\..\XuatFile", false)]
+        [InlineData(@"\\10.0.0.10\\SanXuat", false)]
+        [InlineData(@"\\?\UNC\10.0.0.10\SanXuat", false)]
+        [InlineData(@"C:\SanXuat", false)]
+        public void Smb_roots_must_stay_on_the_allowed_nas_hosts(string root, bool accepted)
+        {
+            var hosts = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "10.0.0.10", "192.168.1.10", "nas-hq.adver-tt.local" };
+            Assert.Equal(accepted, CoreBridgeBackend.IsUncRoot(root, hosts));
+        }
+
         [Fact]
         public async Task First_login_on_office_lan_walks_certificate_deployment_then_credentials()
         {
@@ -224,6 +243,46 @@ namespace PrintWork.Core.Tests
             Assert.Equal(UiSurface.Wpf, plain.Surface);
             Assert.True(HostWindowManager.IsWin7(new Version(6, 1, 7601)));
             Assert.False(HostWindowManager.IsWin7(new Version(6, 2, 9200)));
+        }
+
+        [Theory]
+        [InlineData("\"C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe\" --single-argument %1", @"C:\Program Files\Google\Chrome\Application\chrome.exe")]
+        [InlineData(@"C:\CocCoc\browser.exe -- ""%1""", @"C:\CocCoc\browser.exe")]
+        [InlineData("\"C:\\x\\chrome.exe", null)]
+        [InlineData("rundll32.dll,OpenURL %1", null)]
+        [InlineData(null, null)]
+        public void Default_browser_command_yields_only_the_executable(string? command, string? exe)
+        {
+            Assert.Equal(exe, HostWindowManager.ExeFromCommand(command));
+        }
+
+        [Fact]
+        public void Default_browser_needs_the_chromium_version_folder()
+        {
+            using var tmp = new TempDirScope();
+            string exe = System.IO.Path.Combine(tmp.Path, "browser.exe");
+            System.IO.Directory.CreateDirectory(System.IO.Path.Combine(tmp.Path, "109.0.5414.120"));
+            Assert.True(HostWindowManager.HasChromiumLayout(exe, "109.0.5414.120"));
+            Assert.False(HostWindowManager.HasChromiumLayout(exe, "115.0.2"));
+            Assert.False(HostWindowManager.HasChromiumLayout(exe, null));
+        }
+
+        [Fact]
+        public void App_profile_preferences_turn_off_password_saving_and_keep_other_settings()
+        {
+            using var tmp = new TempDirScope();
+            string prefs = System.IO.Path.Combine(tmp.Path, "Default", "Preferences");
+            HostWindowManager.DisablePasswordManager(tmp.Path);
+            System.IO.File.WriteAllText(prefs, "{\"profile\":{\"name\":\"x\",\"password_manager_enabled\":true},\"browser\":{\"a\":1}}");
+
+            HostWindowManager.DisablePasswordManager(tmp.Path);
+
+            JsonElement root = JsonDocument.Parse(System.IO.File.ReadAllText(prefs)).RootElement;
+            Assert.False(root.GetProperty("credentials_enable_service").GetBoolean());
+            Assert.False(root.GetProperty("profile").GetProperty("password_manager_enabled").GetBoolean());
+            Assert.Equal("x", root.GetProperty("profile").GetProperty("name").GetString());
+            Assert.False(root.GetProperty("autofill").GetProperty("profile_enabled").GetBoolean());
+            Assert.Equal(1, root.GetProperty("browser").GetProperty("a").GetInt32());
         }
 
         [Fact]

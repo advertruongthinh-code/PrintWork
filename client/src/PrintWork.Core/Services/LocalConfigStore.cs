@@ -1018,6 +1018,10 @@ namespace PrintWork.Core.Services
             {
                 throw new ArgumentException("Host and certificate SHA-256 are required.");
             }
+            if (!AllowsFirstUseTrust(origin.DnsSafeHost))
+            {
+                throw new ArgumentException("First-use trust needs an IP address or a built-in endpoint host not pinned under another name.");
+            }
             lock (_fileLock)
             {
                 TofuPinStore store = LoadTofuPins();
@@ -1040,6 +1044,48 @@ namespace PrintWork.Core.Services
                     };
                 }
                 WriteJson(TofuPinsPath, store);
+            }
+        }
+
+        /// <summary>
+        /// Pins are keyed by the literal host, so single-label, .local and .internal names (LLMNR/mDNS, spoofable) never get
+        /// first-use trust unless they are a built-in endpoint; an address already pinned under another name is refused too.
+        /// </summary>
+        public bool AllowsFirstUseTrust(string host)
+        {
+            string h = host.Trim().Trim('[', ']');
+            bool known = IPAddress.TryParse(h, out _) || GetDefaultUserEndpoints().Any(e =>
+                Uri.TryCreate(e.BaseUrl, UriKind.Absolute, out Uri? u) && string.Equals(u.DnsSafeHost, h, StringComparison.OrdinalIgnoreCase));
+            if (!known)
+            {
+                return false;
+            }
+            IPAddress[] addresses = ResolveQuietly(h);
+            foreach (string key in LoadTofuPins().Pins.Keys)
+            {
+                if (Uri.TryCreate("https://" + key, UriKind.Absolute, out Uri? other) &&
+                    !string.Equals(other.DnsSafeHost, h, StringComparison.OrdinalIgnoreCase) &&
+                    ResolveQuietly(other.DnsSafeHost).Intersect(addresses).Any())
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        private static IPAddress[] ResolveQuietly(string host)
+        {
+            if (IPAddress.TryParse(host, out IPAddress? ip))
+            {
+                return new[] { ip };
+            }
+            try
+            {
+                return Dns.GetHostAddresses(host);
+            }
+            catch (Exception ex) when (ex is System.Net.Sockets.SocketException || ex is ArgumentException)
+            {
+                return Array.Empty<IPAddress>();
             }
         }
 
