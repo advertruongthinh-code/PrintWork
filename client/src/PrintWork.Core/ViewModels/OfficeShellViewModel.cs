@@ -612,22 +612,10 @@ namespace PrintWork.Core.ViewModels
         public string DivergenceTone => HasAnyPostFinalizeDivergence ? "conflict" : "done";
 
         public IReadOnlyList<ChartBucket> BuildOperatorAreaStats()
-        {
-            return LiveReportItems
-                .GroupBy(i => string.IsNullOrWhiteSpace(i.PerformerDisplay) ? "-" : i.PerformerDisplay.Trim(), StringComparer.OrdinalIgnoreCase)
-                .Select(g => new ChartBucket(g.Key, g.Sum(x => x.AreaMm2) / 1_000_000.0, g.Count()))
-                .OrderByDescending(b => b.AreaM2)
-                .ToList();
-        }
+            => LiveReportExportService.BuildOperatorAreaStats(LiveReportItems.Select(i => i.Source));
 
         public IReadOnlyList<ChartBucket> BuildPrinterAreaStats()
-        {
-            return LiveReportItems
-                .GroupBy(i => string.IsNullOrWhiteSpace(i.PrinterName) ? "-" : i.PrinterName.Trim(), StringComparer.OrdinalIgnoreCase)
-                .Select(g => new ChartBucket(g.Key, g.Sum(x => x.AreaMm2) / 1_000_000.0, g.Count()))
-                .OrderByDescending(b => b.AreaM2)
-                .ToList();
-        }
+            => LiveReportExportService.BuildPrinterAreaStats(LiveReportItems.Select(i => i.Source));
 
         private void NotifyOrderKpis()
         {
@@ -1874,69 +1862,21 @@ namespace PrintWork.Core.ViewModels
 
         private FilteredExportDocument BuildLiveReportExport(IEnumerable<ReportSnapshotDisplayItem>? visibleRows)
         {
-            List<ReportSnapshotDisplayItem> exportRows = (visibleRows ?? LiveReportItems.Where(LiveReportFilterEngine.Matches)).ToList();
-            decimal totalArea = exportRows.Sum(r => r.AreaM2Decimal);
-            DateTimeOffset vnNow = _clock().ToOffset(FilterValueHelper.VietnamOffset);
-
-            var columnList = new List<FilteredExportColumn>
-            {
-                new FilteredExportColumn(_loc.Get(LocalizationKeys.ColCode)),
-                new FilteredExportColumn(_loc.Get(LocalizationKeys.ColDoneAt)),
-                new FilteredExportColumn(_loc.Get(LocalizationKeys.ColPerformer)),
-                new FilteredExportColumn(_loc.Get(LocalizationKeys.ColPrinter)),
-                new FilteredExportColumn(_loc.Get(LocalizationKeys.ColCustomer)),
-                new FilteredExportColumn(_loc.Get(LocalizationKeys.ColMaterial)),
-                new FilteredExportColumn(_loc.Get(LocalizationKeys.ColDimensions)),
-                new FilteredExportColumn(_loc.Get(LocalizationKeys.ColQuantity), isNumeric: true),
-                new FilteredExportColumn(_loc.Get(LocalizationKeys.ColAreaM2), isNumeric: true),
-            };
-            if (IsManager)
-            {
-                columnList.Add(new FilteredExportColumn(_loc.Get(LocalizationKeys.ColLastNetworkZone)));
-            }
-            FilteredExportColumn[] columns = columnList.ToArray();
-
-            var rows = new List<IReadOnlyList<FilteredExportCell>>(exportRows.Count);
-            foreach (ReportSnapshotDisplayItem r in exportRows)
-            {
-                var cells = new List<FilteredExportCell>
-                {
-                    FilteredExportCell.Text(r.OrderCode),
-                    FilteredExportCell.Text(r.DoneAtText),
-                    FilteredExportCell.Text(r.PerformerDisplay),
-                    FilteredExportCell.Text(r.PrinterName),
-                    FilteredExportCell.Text(r.CustomerName),
-                    FilteredExportCell.Text(r.MaterialName),
-                    FilteredExportCell.Text(r.DimensionsText),
-                    FilteredExportCell.Number(r.Quantity, isInteger: true),
-                    FilteredExportCell.Number(r.AreaM2Decimal),
-                };
-                if (IsManager)
-                {
-                    cells.Add(FilteredExportCell.Text(r.LastNetworkZoneLabel));
-                }
-                rows.Add(cells.ToArray());
-            }
-
+            List<ReportSnapshotItem> exportRows = (visibleRows ?? LiveReportItems.Where(LiveReportFilterEngine.Matches))
+                .Select(r => r.Source)
+                .ToList();
             IReadOnlyList<FilterChipSummary> chips = LiveReportFilterEngine.BuildActiveChips(_loc);
             string clientSummary = BuildClientFilterSummary(LiveReportFilterEngine.QuickSearchText, LiveReportFilterEngine.QuickStatusFilter, chips);
 
-            return new FilteredExportDocument
-            {
-                Columns = columns,
-                Rows = rows,
-                MetadataRows = new[]
-                {
-                    new KeyValuePair<string, string>(_loc.Get(LocalizationKeys.ExportMetaExportedBy), _currentActor.DisplayName),
-                    new KeyValuePair<string, string>(_loc.Get(LocalizationKeys.ExportMetaExportedAt), vnNow.ToString("dd/MM/yyyy hh:mm tt", CultureInfo.InvariantCulture)),
-                    new KeyValuePair<string, string>(_loc.Get(LocalizationKeys.ExportMetaSourceTable), _loc.Get(LocalizationKeys.TabReports)),
-                    new KeyValuePair<string, string>(_loc.Get(LocalizationKeys.ExportMetaServerFilters), $"year_month={ReportYearMonth}"),
-                    new KeyValuePair<string, string>(_loc.Get(LocalizationKeys.ExportMetaClientFilters), clientSummary),
-                    new KeyValuePair<string, string>(_loc.Get(LocalizationKeys.ExportMetaRowScope), $"{exportRows.Count} / {LiveReportItems.Count}"),
-                    new KeyValuePair<string, string>(_loc.Get(LocalizationKeys.ExportMetaTotalAreaM2), totalArea.ToString("0.00", CultureInfo.InvariantCulture)),
-                    new KeyValuePair<string, string>(_loc.Get(LocalizationKeys.ExportMetaTruncatedNote), "-"),
-                },
-            };
+            return LiveReportExportService.BuildDocument(
+                exportRows,
+                LiveReportItems.Count,
+                ReportYearMonth,
+                IsManager,
+                _loc,
+                _currentActor.DisplayName,
+                _clock(),
+                clientSummary);
         }
 
         public async Task HandleServerEventAsync(ServerEventMessage ev, CancellationToken ct = default)

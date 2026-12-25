@@ -141,5 +141,34 @@ namespace PrintWork.Core.Tests
             Assert.Equal("conflict:revision_conflict", stored[0].LastError);
             Assert.Equal(OfflineOutboxItem.SyncStatePending, stored[1].SyncState);
         }
+
+        [Fact]
+        public void TryDismissConflict_RemovesOnlyTargetConflictAtomically_AndRespectsLock()
+        {
+            using var tmp = new TempDirScope();
+            var store = new LocalConfigStore(tmp.Path);
+            var outbox = new OfflineOutboxService(store, Deployment, "in01");
+            OfflineOutboxItem conflict1 = Item("op-1c", 1, 10);
+            conflict1.SyncState = OfflineOutboxItem.SyncStateConflict;
+            OfflineOutboxItem pending1 = Item("op-1p", 1, 20);
+            OfflineOutboxItem conflict2 = Item("op-2c", 2, 30);
+            conflict2.SyncState = OfflineOutboxItem.SyncStateConflict;
+            Assert.True(outbox.TryEnqueue(new[] { conflict1, pending1, conflict2 }));
+
+            Assert.False(outbox.TryDismissConflict(999));
+            Assert.True(outbox.TryDismissConflict(1));
+            Assert.False(outbox.TryDismissConflict(1));
+
+            List<string> remaining = new OfflineOutboxService(store, Deployment, "in01").Snapshot()
+                .Select(i => i.ClientOpId).ToList();
+            Assert.Equal(new[] { "op-1p", "op-2c" }, remaining);
+
+            string lockedPath = store.GetOfflineOutboxPath(OtherDeployment, "in01");
+            File.WriteAllText(lockedPath, "[{\"client_op_id\":");
+            File.WriteAllText(lockedPath + ".bak", "{");
+            var locked = new OfflineOutboxService(store, OtherDeployment, "in01");
+            Assert.True(locked.IsLocked);
+            Assert.False(locked.TryDismissConflict(1));
+        }
     }
 }

@@ -227,12 +227,25 @@ namespace PrintWork.Core.Services
 
             byte[] bytes = BuildXlsxBytes(document);
             string tmpPath = $"{outputPath}.tmp.{Guid.NewGuid():N}";
-            File.WriteAllBytes(tmpPath, bytes);
-            if (File.Exists(outputPath))
+            try
             {
-                File.Delete(outputPath);
+                File.WriteAllBytes(tmpPath, bytes);
+                if (File.Exists(outputPath))
+                {
+                    File.Replace(tmpPath, outputPath, destinationBackupFileName: null);
+                }
+                else
+                {
+                    File.Move(tmpPath, outputPath);
+                }
             }
-            File.Move(tmpPath, outputPath);
+            finally
+            {
+                if (File.Exists(tmpPath))
+                {
+                    File.Delete(tmpPath);
+                }
+            }
         }
 
         public static byte[] BuildXlsxBytes(FilteredExportDocument document)

@@ -142,7 +142,7 @@ Khi triển khai #43, mỗi lần thật sự chuyển sang Hoàn thành, server
 - Đã nhận không phải bằng chứng người đã thấy; giao diện phải ghi rõ đây là trạng thái máy.
 - Kênh đẩy là WebSocket, có fallback long-poll. Ping 25 giây để phân biệt máy offline với kết nối bị cắt.
 - Máy offline thì lệnh chưa gửi nằm trong hàng đợi trên chính máy xưởng và được gửi bù khi nối lại (sau khi phiên bị thu hồi thì máy đăng nhập lại rồi gửi tiếp); mỗi ack idempotent theo command ID. Server không đếm được hàng đợi này.
-- **Theo dõi đồng bộ file tại xưởng (Observer):** Client máy xưởng cấu hình đường dẫn thư mục máy in trên NAS xưởng (ví dụ `\\192.168.1.10\SanXuat\Taimes`) và dùng Observer (`FileSystemWatcher` kết hợp kiểm tra dự phòng định kỳ/khi có lệnh, bỏ qua file tạm `rsync`) để biết file in từ DS923+ đã đồng bộ về DS918+ hay chưa, hiển thị trạng thái `Chờ đồng bộ về DS918+` hoặc `File đã sẵn sàng`. Trên Client v2, việc theo dõi này giao cho `WorkshopDeliveryService` trong `PrintWork.Core`; chu kỳ dò dự phòng chờ chủ dự án duyệt.
+- **Theo dõi đồng bộ file tại xưởng (Observer):** Client máy xưởng cấu hình đường dẫn thư mục gốc `SanXuat` trên NAS xưởng (`WorkshopUncRoot`, ví dụ `\\192.168.1.10\SanXuat`) và dùng một `FileSystemWatcher` đệ quy (vì Server lưu tệp theo ngày `YYYY-MM-DD/`, còn đường dẫn thủ công cũng tính từ gốc `SanXuat`) kết hợp kiểm tra dự phòng khi nhận lệnh, sau khi nối lại SMB và định kỳ mỗi 30 giây chỉ khi watcher hoặc gốc đang lỗi (bỏ qua file tạm `rsync`) để biết file in từ DS923+ đã đồng bộ về DS918+ hay chưa, hiển thị trạng thái `Chờ đồng bộ về DS918+` hoặc `File đã sẵn sàng`. Trên Client v2, việc theo dõi này giao cho `WorkshopDeliveryService` trong `PrintWork.Core`.
 
 ## Tiếp nhận file thiết kế (Dropzone)
 
