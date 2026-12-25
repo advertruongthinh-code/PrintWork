@@ -2,10 +2,10 @@
 import { $, el, t } from "./store.js";
 
 // The host is only 30vh high: what cannot wait stands first.
-const FIRST = ["alerts", "stream", "nas"];
+const FIRST = ["alerts", "kanban-hidden", "stream", "nas", "outbox-locked"];
 const rank = (key) => (FIRST.indexOf(key) < 0 ? FIRST.length : FIRST.indexOf(key));
 
-// One line per key; null takes it away. o: {text, detail, tab ("orders" or "calendar", default both), danger, actions: [[label, onClick], ...]}
+// One line per key; null takes it away. o: {text, detail, tab (route id of the only view that shows it, default all), danger, actions: [[label, onClick], ...]}
 export function setNotice(key, o) {
   const host = $("pwNotices");
   const old = host.querySelector('[data-notice="' + key + '"]');
@@ -13,7 +13,8 @@ export function setNotice(key, o) {
     if (!old) return;
     const hadFocus = old.contains(document.activeElement);
     old.remove();
-    if (hadFocus) $("ordersTableWrap").focus({ preventScroll: true });
+    const next = hadFocus && document.querySelector('#mainPane > section:not(.hidden) [tabindex="0"]');
+    if (next) next.focus({ preventScroll: true });
     return;
   }
   const line = el("div", "pw-notice" + (o.danger ? " is-danger" : ""));

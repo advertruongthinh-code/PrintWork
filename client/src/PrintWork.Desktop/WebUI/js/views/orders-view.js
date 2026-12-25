@@ -9,7 +9,7 @@ import { ORDER_FILTER_FIELDS, compile, serialize } from "../gh-filter-engine.js"
 import { createBatchBar } from "./orders-batch.js";
 import { createRowEditor } from "./orders-edit.js";
 import { openFilterEditor } from "./orders-filter-editor.js";
-import { openColumnMenu, openGroupMenu, openColumnPicker, openUnitsPopover, syncUnitsLabel, norm } from "./orders-menus.js";
+import { openColumnMenu, openGroupMenu, openColumnPicker, norm } from "./orders-menus.js";
 
 // Mockup DEFAULT_ORDERS_COLS (order, widths, default visibility).
 const COLS = [
@@ -48,7 +48,6 @@ const valueLabel = (colKey, v) => (colKey === "status" && STATUS_META[v] ? t(STA
 export function initOrders(app) {
   const cols = COLS.map(([key, , width, visible, frozen, right]) => ({ key, width, visible, frozen: Boolean(frozen), right: Boolean(right) }));
   const isManager = () => store.user && store.user.role === "manager";
-  const isOperator = () => store.user && store.user.role === "operator";
   if (!isManager()) cols.splice(cols.findIndex((c) => c.key === "zone"), 1);
   let tokens = [];
   let scope = "current_week";
@@ -113,7 +112,7 @@ export function initOrders(app) {
     onSaved: (id) => app.views.inspector.touched([id]), // the row itself came with the answer
     onStale: (id) => { reload(); app.views.inspector.touched([id]); }
   });
-  const batch = createBatchBar({ bar: $("ordersBatchActions"), table, wrap, reload, isManager, isOperator });
+  const batch = createBatchBar({ bar: $("ordersBatchActions"), table, wrap, reload, isManager });
   const menus = {
     table, cols, wrap, label: (c) => colLabel(c.key),
     openFilter: (col, btn) => openColumnFilter(col, btn),
@@ -131,7 +130,7 @@ export function initOrders(app) {
     }
   };
 
-  // ---------- Layout of the signed-in account (spec section 4): columns of this table, and the display units ----------
+  // ---------- Layout of the signed-in account (spec section 4): columns of this table ----------
   function defaultColumns() {
     cols.sort((a, b) => COLS.findIndex((x) => x[0] === a.key) - COLS.findIndex((x) => x[0] === b.key));
     cols.forEach((c) => { const d = COLS.find((x) => x[0] === c.key); c.visible = d[3]; c.width = d[2]; c.frozen = Boolean(d[4]); });
@@ -142,10 +141,6 @@ export function initOrders(app) {
   }
   // data: the reply of ui-layout; columns without a saved entry keep the defaults.
   function applyLayout(data) {
-    if (["mm", "cm", "m"].indexOf(data.display_dim_unit) >= 0) units.dim = data.display_dim_unit;
-    if (["m2", "cm2"].indexOf(data.display_area_unit) >= 0) units.area = data.display_area_unit;
-    syncUnitsLabel();
-    store.emit("units");
     defaultColumns();
     fitted = false;
     const saved = data.tables && data.tables.orders && data.tables.orders.columns;
@@ -609,17 +604,6 @@ export function initOrders(app) {
   $("ordersColsBtn").setAttribute("aria-expanded", "false");
   $("ordersColsBtn").addEventListener("click", (e) => { e.stopPropagation(); openColumnPicker(menus, e.currentTarget); });
 
-  $("unitsBtn").setAttribute("aria-expanded", "false");
-  $("unitsBtn").addEventListener("click", (e) => {
-    e.stopPropagation();
-    openUnitsPopover(e.currentTarget, () => {
-      table.render();
-      store.emit("units");
-      saveLayoutPart("units", () => ({ patch: { display_dim_unit: units.dim, display_area_unit: units.area } }));
-    });
-  });
-  syncUnitsLabel();
-
   const scopeText = (p) => (p.scope === "custom" ? fmtDate(p.custom.from) + " \u2013 " + fmtDate(p.custom.through) : t(SCOPE_KEYS[p.scope]));
   function setScope(p) {
     ({ scope, custom } = p);
@@ -743,14 +727,15 @@ export function initOrders(app) {
     compiled = compileFilter(serialize(tokens)); // @today and @week
     reload();
   });
+  store.on("units", () => table.render());
+  store.on("layout", applyLayout);
   setScope({ scope, custom });
   renderChips();
   applyLayout(app.savedLayout);
-  if (!isOperator()) batch.syncDuplicates();
+  batch.syncDuplicates();
   return {
     render: () => table.render(),
     reload,
-    applyLayout,
     duplicatesReplayed: batch.replayed,
     selectedIds: () => selected.slice(),
     table

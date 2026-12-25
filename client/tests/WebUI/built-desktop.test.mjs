@@ -131,7 +131,11 @@ test("the layout is saved by the bridge and comes back after a reload", async ()
 
 test("signing out shows the sign-in page and closes the bridge", async () => {
   await page.click("#roleBtn");
-  await page.run(() => { document.querySelectorAll("#sharedPopover .gh-menu-item")[1].click(); });
+  // By its text: the menu gained the help entry in Lat 3a.
+  await page.run(async () => {
+    const { t } = await import("/js/core/store.js");
+    Array.from(document.querySelectorAll("#sharedPopover .gh-menu-item")).find((b) => b.textContent.includes(t("Btn_Logout"))).click();
+  });
   await page.until("document.readyState === 'complete' && document.querySelector('.route-row') && !document.getElementById('ordersTable')");
   // Even with the tokens of a freshly served page there is no session behind the Office routes.
   const res = await page.run(async () => {

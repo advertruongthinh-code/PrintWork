@@ -6,7 +6,7 @@ import { launchChrome } from "./cdp-client.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const CODES = { Enter: 13, Escape: 27, Tab: 9, " ": 32, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, Home: 36, End: 35, PageUp: 33, PageDown: 34, F2: 113 };
+const CODES = { Enter: 13, Escape: 27, Tab: 9, " ": 32, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, Home: 36, End: 35, PageUp: 33, PageDown: 34, F1: 112, F2: 113 };
 
 export async function openOffice() {
   const harness = spawn(process.execPath, [join(here, "harness", "serve.mjs"), "0"], { stdio: ["ignore", "pipe", "inherit"] });
@@ -42,6 +42,12 @@ export async function openOffice() {
       await app.click("#ordersScopeBtn");
       await app.click('#sharedPopover [data-scope="all_server"]');
       await app.until(async () => (await app.eval(loaded)) === "all_server", "scope all");
+    },
+    // The board of an operator with its cards on screen.
+    async openBoard(q) {
+      errors.length = 0;
+      await page.navigate(base + "/office/office2000-op-1/?" + new URLSearchParams(Object.assign({ theme: "light" }, q)));
+      await app.until(() => app.eval("document.documentElement.dataset.pwBooted === '1' && Boolean(document.querySelector('.k-card'))"), "board");
     },
     // The box of a selector, or of a JS expression when asExpression is set.
     center: (selector, asExpression) => app.until(() => page.eval("(() => { const n = " + (asExpression ? selector : "document.querySelector(" + JSON.stringify(selector) + ")") +
@@ -91,6 +97,7 @@ export async function openOffice() {
       await app.eval("(document.getElementById('ordersTableWrap').scrollTop = " + y + ", new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(true)))))");
     },
     control: async (body) => (await fetch(base + "/qa/control", { method: "POST", body: JSON.stringify(body) })).json(),
+    board: async () => (await fetch(base + "/local/api/workshop/board", { headers: { "X-PrintWork-Local-Token": "qa-csrf" } })).json(),
     orders: async () => (await fetch(base + "/local/api/orders", { headers: { "X-PrintWork-Local-Token": "qa-csrf" } })).json(),
     errors,
     base,

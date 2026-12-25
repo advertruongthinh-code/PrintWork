@@ -18,7 +18,28 @@ function readOutcome(items, data) {
   return out;
 }
 
-// ctx: {bar, table, wrap, reload(), isManager(), isOperator()}
+// One line per order that a batch touched. lines: [{code, state, cls, text}]; o: {anchor, returnTo}
+export function showOutcome(label, summary, lines, o) {
+  const box = el("div", "orders-batch-result");
+  box.appendChild(el("div", "pw-strong", summary));
+  const body = el("div", "pw-pick-list");
+  body.tabIndex = 0; // scrolls by keyboard
+  body.setAttribute("role", "group");
+  body.setAttribute("aria-label", summary);
+  lines.forEach((x) => {
+    const n = el("div", "orders-batch-line");
+    n.dataset.batchResult = x.state;
+    n.appendChild(el("span", "num pw-strong", x.code));
+    n.appendChild(el("span", x.cls, x.text));
+    body.appendChild(n);
+  });
+  box.appendChild(body);
+  const title = t("Office_BatchResultTitle", label);
+  openMenu(o.anchor, [popTitle(title), box, popSep(), popItem(t("Btn_Close"), { onClick: closePopover })],
+    { role: "dialog", label: title, alignRight: true, minWidth: 340, markAnchor: false, returnTo: o.returnTo });
+}
+
+// ctx: {bar, table, wrap, reload(), isManager()}
 export function createBatchBar(ctx) {
   const { bar, table } = ctx;
   let busy = false;
@@ -74,28 +95,15 @@ export function createBatchBar(ctx) {
     const [ok, failed, pending] = [of("ok"), of("failed"), of("pending")];
     const summary = t("Msg_BatchSummaryFormat", ok.length, failed.length);
     if (!failed.length && !pending.length) { showToast(label + ". " + summary); return; }
-    const box = el("div", "orders-batch-result");
-    box.appendChild(el("div", "pw-strong", summary));
-    const body = el("div", "pw-pick-list");
-    body.tabIndex = 0; // scrolls by keyboard
-    body.setAttribute("role", "group");
-    body.setAttribute("aria-label", summary);
-    const line = (r, cls, text) => {
-      const n = el("div", "orders-batch-line");
-      n.dataset.batchResult = outcome.get(r.id).state;
-      n.appendChild(el("span", "num pw-strong", r.code));
-      n.appendChild(el("span", cls, text));
-      body.appendChild(n);
-    };
+    const lines = [];
+    const line = (r, cls, text) => lines.push({ code: r.code, state: outcome.get(r.id).state, cls, text });
     failed.forEach((r) => { const x = outcome.get(r.id); line(r, "pw-danger", x.text || codeText(x.code)); });
     pending.forEach((r) => {
       const why = outcome.get(r.id).code ? codeText(outcome.get(r.id).code) : stopText;
       line(r, "pw-muted", t("Office_BatchResultPending") + (why ? " (" + why + ")" : ""));
     });
     ok.forEach((r) => line(r, "pw-muted", t("Office_BatchResultOk")));
-    box.appendChild(body);
-    openMenu($("ordersBottomBar"), [popTitle(t("Office_BatchResultTitle", label)), box, popSep(), popItem(t("Btn_Close"), { onClick: closePopover })],
-      { role: "dialog", label: t("Office_BatchResultTitle", label), alignRight: true, minWidth: 340, markAnchor: false, returnTo: ctx.wrap });
+    showOutcome(label, summary, lines, { anchor: $("ordersBottomBar"), returnTo: ctx.wrap });
   }
 
   function statusMenu(btn) {
@@ -121,7 +129,7 @@ export function createBatchBar(ctx) {
 
   function render(ids) {
     const picked = new Set(ids);
-    rows = picked.size >= 2 && !ctx.isOperator() ? store.rows.filter((r) => picked.has(r.id)) : [];
+    rows = picked.size >= 2 ? store.rows.filter((r) => picked.has(r.id)) : [];
     const show = rows.length >= 2;
     bar.classList.toggle("hidden", !show);
     $("ordersLeftActions").classList.toggle("is-compact-for-batch", show);

@@ -1,0 +1,376 @@
+// The operator's board on the QA harness: real pointer and key events, the offline queue, conflicts and alerts (spec item 15).
+import { test, before, after } from "node:test";
+import assert from "node:assert/strict";
+import { openOffice } from "./office-page.mjs";
+
+let app;
+before(async () => { app = await openOffice(); });
+after(async () => { if (app) await app.close(); });
+
+const text = (sel) => app.eval("(() => { const n = document.querySelector(" + JSON.stringify(sel) + "); return n && n.offsetParent ? n.textContent : null; })()");
+const notice = (key) => text('[data-notice="' + key + '"]');
+const shows = (key) => app.until(() => notice(key), "notice " + key);
+const gone = (key) => app.until(async () => (await notice(key)) === null, "no notice " + key);
+const cards = (lane) => app.eval("Array.from(document.querySelectorAll('[data-col=\"" + lane + "\"] .k-card')).map((n) => Number(n.dataset.oid))");
+const card = (id) => '.k-card[data-oid="' + id + '"]';
+const act = (id, name) => '[data-act="' + name + '"][data-id="' + id + '"]';
+const tap = async (sel, mods) => { await app.eval("(document.querySelector(" + JSON.stringify(sel) + ").scrollIntoView({ block: 'center' }), new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(true)))))"); await app.click(sel, mods); };
+const writes = async (end) => (await app.control({})).writes.filter((w) => w.path.endsWith(end));
+const board = async (lane) => (await app.board()).rows.filter((r) => r.status === lane);
+const toast = () => app.eval("document.getElementById('toastMsg').textContent");
+const inLane = (id, lane) => app.until(async () => (await cards(lane)).includes(id), id + " in " + lane);
+const confirmed = async () => {
+  await app.until(() => app.eval("document.getElementById('pwConfirmModal').contains(document.activeElement)"), "question");
+  await app.click("#pwConfirmCard .confirm-btns .btn:last-child");
+};
+// Presses a card at its header and lets go over the middle of a column.
+async function dragTo(id, lane) {
+  const from = await app.center(card(id) + " .k-card-due-text");
+  await app.drag(from, await app.center('[data-col="' + lane + '"]'));
+}
+const wide = () => app.key(".", { ctrl: true }); // without the panel all four columns fit
+// Every day of the month on screen, one after the other: the grid is drawn again after each click.
+const eachDay = (ctrl) => app.eval("(() => { const n = document.querySelectorAll('.cal-day[data-iso]').length; for (let i = 0; i < n; i++) document.querySelectorAll('.cal-day[data-iso]')[i].dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: " + ctrl + " && i > 0 })); return true; })()");
+const outcome = () => app.until(() => app.eval("(() => { const l = Array.from(document.querySelectorAll('[data-batch-result]')); return l.length ? l.map((n) => [n.dataset.batchResult, n.textContent]) : null; })()"), "result per order");
+
+test("four columns with their orders; operators have the workshop screens only", async () => {
+  await app.openBoard({ rows: 60 });
+  for (const lane of ["sync", "ready", "done", "cancelled"]) {
+    const want = (await board(lane)).map((r) => r.id).sort();
+    assert.ok(want.length);
+    assert.deepEqual((await cards(lane)).sort(), want, lane);
+    assert.equal(await text('[data-col="' + lane + '"] .col-count'), String(want.length));
+  }
+  assert.deepEqual(await app.eval("Array.from(document.querySelectorAll('#mainNav button')).map((b) => b.dataset.tab)"), ["calendar", "kanban"]);
+  const loads = (await app.control({})).loads;
+  assert.ok(!loads.some((l) => /order-statistics|dropzone/.test(l)));
+  await app.key("d", { ctrl: true }); // the tray is not theirs
+  assert.equal(await app.eval("document.getElementById('dropzoneDrawer').offsetParent"), null);
+  assert.deepEqual(app.errors, []);
+});
+
+test("grouping, sorting, folding and pins are applied and come back with the account", async () => {
+  await app.openBoard({ rows: 60 });
+  await wide();
+  const rows = await board("ready");
+  const byArea = (dir) => rows.slice().sort((a, b) => (a.area_sort - b.area_sort) * dir || a.id - b.id).map((r) => r.id);
+  await app.click("#kanbanSortBtn");
+  await app.eval("(document.querySelectorAll('#sharedPopover .pop-item')[2].click(), true)");
+  assert.deepEqual(await cards("ready"), byArea(-1));
+  await app.click("#kanbanSortDirBtn");
+  assert.deepEqual(await cards("ready"), byArea(1));
+  const last = byArea(1).pop();
+  await tap(act(last, "pin"));
+  assert.equal((await cards("ready"))[0], last);
+  await app.click("#kanbanGroupBtn");
+  await app.eval("(document.querySelectorAll('#sharedPopover .pop-item')[1].click(), true)");
+  const names = new Set(rows.map((r) => r.printer));
+  assert.equal(await app.eval("document.querySelectorAll('[data-col=\"ready\"] .kanban-group').length"), names.size);
+  await app.click('[data-col="ready"] .kanban-group-hdr');
+  assert.equal(await app.eval("document.querySelector('[data-col=\"ready\"] .kanban-group .kanban-group-body').childElementCount"), 0);
+  await app.click('[data-fold="cancelled"]');
+  await new Promise((r) => setTimeout(r, 300)); // debounce
+  await app.openBoard({ rows: 60, keepLayout: true });
+  assert.equal(await app.eval("document.querySelector('[data-col=\"cancelled\"]').classList.contains('collapsed') && document.querySelector('[data-col=\"ready\"] .kanban-group').classList.contains('collapsed')"), true);
+  const saved = (await app.eval("fetch('/local/api/ui-layout', { headers: { 'X-PrintWork-Local-Token': 'qa-csrf' } }).then((r) => r.json())")).kanban;
+  assert.deepEqual([saved.group_by, saved.sort_by, saved.sort_direction, saved.pinned_order_ids], ["printer", "area_m2", "asc", [last]]);
+  // Three columns can fold, the last one stays.
+  await app.click('[data-col="sync"] .kanban-col-head [data-fold]');
+  await app.click('[data-col="done"] .kanban-col-head [data-fold]');
+  assert.equal(await app.eval("document.querySelector('[data-col=\"ready\"] .kanban-col-head [data-fold]').disabled"), true);
+  await app.click('[data-col="cancelled"] .kanban-col-slim');
+  assert.equal(await app.eval("document.querySelector('[data-col=\"cancelled\"]').classList.contains('collapsed')"), false);
+});
+
+test("only the header drags, and only from Ready to Done", async () => {
+  await app.openBoard({ rows: 60 });
+  await wide();
+  const [a, b] = await cards("ready");
+  await app.drag(await app.center(card(a) + " .k-card-material"), await app.center('[data-col="done"]'));
+  assert.equal((await writes("/complete")).length, 0);
+  assert.equal(await app.eval("document.getElementById('pwConfirmModal').classList.contains('hidden')"), true);
+  await dragTo(a, "cancelled");
+  assert.ok(await toast());
+  await dragTo((await cards("sync"))[0], "done"); // a card without its file does not move
+  assert.equal((await writes("/complete")).length, 0);
+  // Escape in the middle of a drag leaves everything as it was.
+  const from = await app.center(card(b) + " .k-card-due-text");
+  await app.mouse("mouseMoved", from);
+  await app.mouse("mousePressed", from);
+  await app.mouse("mouseMoved", await app.center('[data-col="done"]'));
+  assert.equal(await app.eval("document.querySelector('[data-col=\"done\"]').classList.contains('drop-valid') && Boolean(document.querySelector('.dnd-col-ghost'))"), true);
+  await app.key("Escape");
+  await app.mouse("mouseReleased", from);
+  assert.equal(await app.eval("document.querySelector('.dnd-col-ghost, .drop-valid')"), null);
+  await dragTo(b, "done");
+  await confirmed();
+  await inLane(b, "done");
+  assert.deepEqual((await writes("/complete")).map((w) => w.path), ["/local/api/orders/" + b + "/complete"]);
+  assert.equal((await writes("/seen")).length, 0); // moving a card is not opening it
+});
+
+test("completing without a drag: the card's button, the keyboard and the batch bar", async () => {
+  await app.openBoard({ rows: 120 });
+  const ids = await cards("ready");
+  await tap(act(ids[0], "done"));
+  await confirmed();
+  await inLane(ids[0], "done");
+  // Arrows walk the column, Space collects cards, the bar completes them.
+  await app.eval("document.querySelector('" + card(ids[1]) + "').focus()");
+  await app.key(" ");
+  await app.key("ArrowDown", { shift: true });
+  await app.until(async () => /2/.test(await text("#kanbanBatchActions .orders-batch-count") || ""), "two picked");
+  assert.equal(await app.eval("document.querySelector('" + act(ids[1], "done") + "').disabled"), true); // the bar has the button now
+  await app.click("#kanbanBulkDoneBtn");
+  await confirmed();
+  await inLane(ids[2], "done");
+  const sent = (await writes("/batch/complete"))[0].body.items;
+  assert.deepEqual(sent.map((i) => i.id), [ids[1], ids[2]]);
+  assert.ok(sent.every((i) => Number.isInteger(i.expected_revision)));
+  // One card per column takes Tab, with its buttons.
+  assert.equal(await app.eval("document.querySelectorAll('[data-col=\"ready\"] .k-card[tabindex=\"0\"]').length"), 1);
+  await app.eval("document.querySelector('" + card(ids[3]) + "').focus()");
+  await app.key("Tab");
+  await app.key("Tab");
+  await app.key("Tab");
+  assert.deepEqual(await app.eval("[document.activeElement.dataset.act, document.activeElement.dataset.id]"), ["done", String(ids[3])]);
+  await app.key("Enter");
+  await app.until(() => app.eval("document.getElementById('pwConfirmModal').contains(document.activeElement)"), "question by keyboard");
+  await app.key("Escape");
+  await app.until(() => app.eval("document.activeElement.dataset.act === 'done'"), "focus back on the button");
+});
+
+test("pinned cards change places by drag and with Alt and the arrows", async () => {
+  await app.openBoard({ rows: 120 });
+  const ids = await cards("ready");
+  for (const id of ids.slice(0, 3)) await tap(act(id, "pin"));
+  const at = async (id) => (await cards("ready")).indexOf(id);
+  const target = await app.center(card(ids[1]));
+  await app.drag(await app.center(card(ids[0]) + " .k-card-due-text"), { x: target.x, y: target.bottom - 6 });
+  assert.deepEqual((await cards("ready")).slice(0, 3), [ids[1], ids[0], ids[2]]);
+  await app.eval("document.querySelector('" + card(ids[2]) + "').focus()");
+  await app.key("ArrowUp", { alt: true });
+  assert.equal(await at(ids[2]), 1);
+  assert.equal(await app.eval("document.activeElement.dataset.oid"), String(ids[2]));
+});
+
+test("opening a card marks it seen; pointing, picking a day, a hidden panel and alerts do not", async () => {
+  await app.openBoard({ rows: 400 });
+  const unseen = (await board("ready")).filter((r) => !r.seenAt).map((r) => r.id);
+  const seen = async () => (await writes("/seen")).map((w) => Number(w.path.split("/")[4]));
+  await app.mouse("mouseMoved", await app.center(card(unseen[0])));
+  await app.control({ urgent: [unseen[0]], event: "order_urgent_alert", data: { order_id: unseen[0], alert_kind: "file_replaced", event_id: 9 } });
+  await shows("alerts");
+  await app.click('[data-tab="calendar"]');
+  await app.until(() => app.eval("Boolean(document.querySelector('.cal-day.today'))"), "calendar");
+  await eachDay(false); // the panel follows the day
+  await app.until(() => app.eval("Boolean(document.getElementById('rpTabPanel'))"), "detail of a day");
+  await app.click('[data-tab="kanban"]');
+  assert.deepEqual(await seen(), []);
+  await app.key(".", { ctrl: true }); // panel away
+  await tap(card(unseen[1]) + " .k-card-material");
+  await new Promise((r) => setTimeout(r, 200));
+  assert.deepEqual(await seen(), []);
+  await app.key(".", { ctrl: true });
+  await app.until(async () => (await seen()).length === 1, "seen once the panel shows");
+  assert.deepEqual(await seen(), [unseen[1]]);
+  assert.deepEqual((await writes("/seen"))[0].body, { expected_file_version: (await app.board()).rows.find((r) => r.id === unseen[1]).file_version });
+  await tap(card(unseen[0]) + " .k-card-material");
+  await app.until(async () => (await seen()).includes(unseen[0]), "seen");
+  await gone("alerts"); // opened, so nothing is left to say
+});
+
+test("the panel is read-only for operators and does not repeat the buttons of the card", async () => {
+  await app.openBoard({ rows: 60 });
+  const id = (await cards("ready"))[0];
+  await tap(card(id) + " .k-card-material");
+  await app.until(() => app.eval("Boolean(document.getElementById('rpTabPanel'))"), "detail");
+  assert.deepEqual(await app.eval("Array.from(document.querySelectorAll('#rpContent input:not([readonly]), #rpContent textarea, #rpContent .prop-val-btn, #rpContent .pp-chip:not(.ro), #rpReplaceFileBtn, #rpSaveBtn, #rpOpenFileBtn, #rpFooter .btn')).map((n) => n.id || n.className)"), []);
+  assert.ok((await app.eval("document.getElementById('rpPathInput').value")).startsWith("\\\\192.168.1.10\\SanXuat\\"));
+  assert.match(await text(".rp-sync-row"), /DS918\+: File \u0111\u00e3 s\u1eb5n s\u00e0ng/);
+  await app.click('[data-tab="calendar"]'); // no cards there: the panel has them
+  await app.until(() => app.eval("Boolean(document.getElementById('rpOpenFileBtn')) && document.querySelectorAll('#rpFooter .btn').length === 1"), "buttons in the panel");
+  await app.click("#rpFooter .btn");
+  await confirmed();
+  await app.until(async () => (await writes("/complete")).length === 1, "completed from the panel");
+});
+
+test("a file that arrives moves the card and is said; an unreadable folder is not taken for a missing file", async () => {
+  await app.openBoard({ rows: 60 });
+  const [a, b] = await cards("sync");
+  await app.control({ order: { id: a, file_state: "exists" }, workshop: true });
+  await inLane(a, "ready");
+  const code = (await app.board()).rows.find((r) => r.id === a).code;
+  await app.until(async () => (await toast()).startsWith(code + ": File \u0111\u00e3 s\u1eb5n s\u00e0ng"), "said");
+  await app.control({ order: { id: b, file_state: "timed_out" }, faults: { watcher: "faulted" }, workshop: true });
+  await shows("kanban-watcher");
+  await app.until(() => text(card(b) + " .k-card-queue"), "state on the card");
+  await tap(act(a, "file"));
+  assert.equal((await writes("/smb/open")).length, 1);
+});
+
+test("an alert the filter hides is still announced and can be brought back", async () => {
+  await app.openBoard({ rows: 120 });
+  const rows = await board("ready");
+  const r = rows.find((x) => !x.seenAt) || rows[0];
+  await app.click("#kanbanSearch");
+  await app.type("khong-co-lenh-nay");
+  await app.until(async () => (await cards("ready")).length === 0, "filtered");
+  await app.control({ urgent: [r.id], event: "order_urgent_alert", data: { order_id: r.id, alert_kind: "file_replaced", event_id: 5 } });
+  assert.match(await shows("kanban-hidden"), /1/);
+  assert.ok((await shows("alerts")).includes(r.code));
+  await app.click('[data-notice="kanban-hidden"] button');
+  await app.until(async () => (await app.eval("document.activeElement.dataset.oid")) === String(r.id), "card in focus");
+  assert.equal(await notice("kanban-hidden"), null);
+  assert.equal(await app.eval("document.querySelector('" + card(r.id) + "').classList.contains('is-urgent')"), true);
+  assert.equal((await writes("/seen")).length, 0); // brought back is not opened
+  // Folded columns hide it as well.
+  await app.click('[data-col="ready"] .kanban-col-head [data-fold]');
+  await shows("kanban-hidden");
+  await app.click('[data-notice="kanban-hidden"] button');
+  await app.key("Enter");
+  await app.until(async () => !(await app.eval("document.querySelector('" + card(r.id) + "').classList.contains('is-urgent')")), "dealt with");
+  // An order that is no longer on the list.
+  await app.control({ urgent: [999999], workshop: true });
+  await shows("kanban-gone");
+});
+
+test("offline: a dragged card waits, survives closing the app and goes out when the server answers", async () => {
+  await app.openBoard({ rows: 60 });
+  const id = (await cards("ready"))[0];
+  await app.control({ offline: true });
+  await shows("nas");
+  await dragTo(id, "done");
+  await confirmed();
+  await app.until(() => text(card(id) + " .badge-sync"), "waiting mark");
+  assert.ok((await cards("ready")).includes(id)); // not done before the server says so
+  assert.equal(await app.eval("document.querySelector('" + act(id, "done") + "')"), null);
+  assert.match(await shows("outbox"), /1/);
+  // Closed and opened again.
+  await app.page.navigate(app.base + "/office/office2000-op-1/?theme=light&rows=60&keepLayout=1");
+  await app.until(() => text(card(id) + " .badge-sync"), "still waiting");
+  // Signing out with orders waiting asks first.
+  await app.click("#roleBtn");
+  await app.eval("(Array.from(document.querySelectorAll('#sharedPopover .gh-menu-item')).pop().click(), true)");
+  await app.until(() => app.eval("document.getElementById('pwConfirmModal').contains(document.activeElement)"), "question");
+  await app.key("Escape");
+  await app.control({ offline: false });
+  await inLane(id, "done");
+  await gone("outbox");
+  await gone("nas");
+  await app.until(async () => /1/.test(await toast()), "said how many went out");
+});
+
+test("a new file version before the resend is a conflict, never done", async () => {
+  await app.openBoard({ rows: 60 });
+  const id = (await cards("ready"))[0];
+  await app.control({ offline: true });
+  await app.until(() => notice("nas"), "offline");
+  await tap(act(id, "done"));
+  await confirmed();
+  await app.until(() => text(card(id) + " .badge-sync"), "waiting");
+  const before = (await app.board()).rows.find((r) => r.id === id);
+  await app.control({ order: { id, file_version: before.file_version + 1 } });
+  await app.control({ offline: false });
+  await app.until(() => text(card(id) + " .k-card-queue.is-conflict"), "conflict on the card");
+  assert.ok((await cards("ready")).includes(id));
+  assert.equal((await cards("done")).includes(id), false);
+  await shows("alerts");
+  assert.match(await shows("outbox"), /1/);
+  // The list names it; only the operator takes it away.
+  await app.click('[data-notice="outbox"] button');
+  await app.until(() => text('[data-queue="' + id + '"] .pw-danger'), "reason in the list");
+  await app.click('[data-queue="' + id + '"] .btn:last-child');
+  await confirmed();
+  await gone("outbox");
+  await app.until(() => app.eval("Boolean(document.querySelector('" + act(id, "done") + "'))"), "can be completed again");
+  assert.equal((await writes("/dismiss")).length, 1);
+});
+
+test("a mixed batch names each order; lost rights leave the card", async () => {
+  await app.openBoard({ rows: 120 });
+  const ids = (await cards("ready")).slice(0, 3);
+  await tap(card(ids[0]) + " .k-card-material");
+  await tap(card(ids[1]) + " .k-card-material", { ctrl: true });
+  await tap(card(ids[2]) + " .k-card-material", { ctrl: true });
+  const r = (await app.board()).rows.find((x) => x.id === ids[1]);
+  await app.control({ faults: { rights: ids[2], silent: true }, order: { id: ids[1], file_version: r.file_version + 1 } }); // the page does not know yet
+  await app.click("#kanbanBulkDoneBtn");
+  await confirmed();
+  const lines = await outcome();
+  assert.deepEqual(lines.map((l) => l[0]).sort(), ["completed", "conflict", "rejected"].map((s) => (s === "completed" ? "ok" : s)).sort());
+  await inLane(ids[0], "done");
+  assert.ok((await cards("ready")).includes(ids[1]) && (await cards("ready")).includes(ids[2]));
+  assert.deepEqual((await app.board()).outbox.conflicts, 2);
+});
+
+test("a queue that cannot be saved keeps the card and says why; a locked one closes completing", async () => {
+  await app.openBoard({ rows: 60 });
+  const id = (await cards("ready"))[0];
+  await app.control({ faults: { queue: "write" } });
+  await tap(act(id, "done"));
+  await confirmed();
+  assert.equal((await outcome())[0][0], "rejected");
+  await app.key("Escape");
+  assert.ok((await cards("ready")).includes(id));
+  assert.equal(await app.eval("document.querySelector('" + act(id, "done") + "').disabled"), false);
+  await app.control({ faults: { queue: "locked" }, workshop: true });
+  await shows("outbox-locked");
+  assert.equal(await app.eval("document.querySelector('" + act(id, "done") + "').disabled"), true);
+  // No answer at all: nothing is claimed.
+  await app.control({ faults: { save: { status: 503, error_code: "server_unavailable" } }, workshop: true });
+  await gone("outbox-locked");
+  await tap(act(id, "done"));
+  await confirmed();
+  assert.equal((await outcome())[0][0], "pending");
+});
+
+test("a refused board takes the orders away; a failed one can be read again", async () => {
+  await app.openBoard({ rows: 60 });
+  await app.control({ faults: { load: { status: 503, error_code: "server_unavailable", times: 1 } }, workshop: true });
+  await shows("kanban-load");
+  assert.ok((await cards("ready")).length);
+  await app.click('[data-notice="kanban-load"] button');
+  await gone("kanban-load");
+  await app.control({ faults: { load: { status: 403, error_code: "forbidden_role", times: 1 } }, workshop: true });
+  await shows("kanban-load");
+  assert.equal(await app.eval("document.querySelectorAll('.k-card').length"), 0);
+});
+
+test("a long column draws its next cards while it scrolls, and End reaches the last one", async () => {
+  await app.openBoard({ rows: 2000, cards: 500 });
+  const total = Number(await text('[data-col="ready"] .col-count'));
+  const drawn = (await cards("ready")).length;
+  assert.ok(total > 100 && drawn < total);
+  await app.eval("(document.querySelector('[data-col=\"ready\"] .kanban-col-body').scrollTop = 1e6, true)");
+  await app.until(async () => (await cards("ready")).length > drawn, "more cards");
+  await app.eval("document.querySelector('[data-col=\"ready\"] .k-card[tabindex=\"0\"]').focus()");
+  await app.key("End");
+  assert.equal((await cards("ready")).length, total);
+  const ids = await cards("ready");
+  assert.equal(Number(await app.eval("document.activeElement.dataset.oid")), ids[total - 1]);
+  // The whole column in one go: 50 orders per request, every order once.
+  await tap(card(ids[0]) + " .k-card-material");
+  await tap(card(ids[total - 1]) + " .k-card-material", { shift: true });
+  await app.click("#kanbanBulkDoneBtn");
+  await confirmed();
+  await app.until(async () => (await text('[data-col="ready"] .col-count')) === "0", "all done");
+  const sent = (await writes("/batch/complete")).map((w) => w.body.items.map((i) => i.id));
+  assert.ok(sent.every((x) => x.length <= 50));
+  assert.deepEqual(sent.flat(), ids);
+});
+
+test("the workshop calendar shows the same orders by month and week", async () => {
+  await app.openBoard({ rows: 400 });
+  await app.click('[data-tab="calendar"]');
+  await app.until(() => app.eval("Boolean(document.querySelector('.cal-day.today'))"), "month");
+  const own = new Set((await app.board()).rows.map((r) => r.id));
+  await eachDay(true);
+  const listed = await app.until(() => app.eval("(() => { const l = Array.from(document.querySelectorAll('#calAgendaTbody tr[data-oid]')).map((n) => Number(n.dataset.oid)); return l.length ? l : null; })()"), "agenda");
+  assert.ok(listed.every((id) => own.has(id)));
+  await app.click('[data-cal-mode="week"]');
+  assert.equal(await app.eval("document.querySelectorAll('.week-col').length"), 7);
+  await app.control({ offline: true });
+  await shows("calendar-partial");
+  assert.deepEqual(app.errors, []);
+});

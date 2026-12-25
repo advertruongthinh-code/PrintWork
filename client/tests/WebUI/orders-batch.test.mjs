@@ -98,12 +98,6 @@ test("duplicate, cancel, soft delete and delete drafts reach their own routes", 
   }
 });
 
-test("operators get no batch bar", async () => {
-  await app.open({ rows: 60, actor: "op-1" });
-  await pick("ready");
-  assert.equal(await app.eval("document.getElementById('ordersBatchActions').classList.contains('hidden')"), true);
-});
-
 const dup = (n) => "document.querySelectorAll('[data-notice^=dup-op]').length === " + n;
 const batchOf = (id, status, ids, last_error) => ({ batch_op_id: id, status, created_at_ms: Date.parse("2026-12-16T09:00:00+07:00"), source_order_ids: ids, last_error: last_error || null, retry_count: 1 });
 
