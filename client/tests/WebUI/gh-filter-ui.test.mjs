@@ -16,6 +16,8 @@ const fixtureBytes = readFileSync(join(repo, "client", "tests", "fixtures", "gh-
 const fixture = JSON.parse(fixtureBytes.toString("utf8"));
 const required = JSON.parse(readFileSync(join(here, "required-cases.json"), "utf8"));
 const expectedIds = (id) => fixture.cases.find((c) => c.id === id).expected_ids;
+// The archive view arrives in Lat 3; its cases run in gh-filter-engine.test.mjs.
+const uiCases = fixture.cases.filter((c) => c.view === "orders");
 const allIds = fixture.orders.map((o) => o.id);
 
 let harness;
@@ -56,15 +58,20 @@ async function waitFor(expr, label, timeoutMs) {
 }
 
 // Opens the actor's Orders view on the whole fixture (scope "all") with an empty filter.
-async function openActor(actor) {
-  if (pageActor !== actor) {
-    await page.navigate(base + "/office/fixture-" + actor + "/?theme=light");
+async function openActor(actor, todayIso) {
+  const session = actor + "@" + (todayIso || fixture.todayIso);
+  if (pageActor !== session) {
+    await page.navigate(base + "/office/fixture-" + actor + "/?theme=light&today=" + (todayIso || fixture.todayIso));
     await waitFor("document.documentElement.dataset.pwBooted === '1' && Boolean(document.getElementById('ordersTableWrap').dataset.loadedScope)", "boot");
     await clickSelector(page, "#ordersScopeBtn");
     await waitFor("Boolean(document.querySelector('#sharedPopover [data-scope=\"all_server\"]'))", "scope popover");
     await clickSelector(page, "#sharedPopover [data-scope=\"all_server\"]");
     await waitFor("document.getElementById('ordersTableWrap').dataset.loadedScope === 'all_server'", "scope all");
-    pageActor = actor;
+    // Free text searches visible columns, and the fixture expects all of them.
+    await clickSelector(page, "#ordersColsBtn");
+    await page.eval("(document.querySelectorAll('#sharedPopover [data-pcol][aria-pressed=\"false\"]').forEach((b) => document.querySelector('#sharedPopover [data-pcol=\"' + b.dataset.pcol + '\"]').click()), true)");
+    await press(page, "Escape");
+    pageActor = session;
   }
   await focusInput();
   await press(page, "Escape");
@@ -98,9 +105,9 @@ test("fixture-sha256: the harness serves the same fixture bytes", async () => {
   passed.add("fixture-sha256");
 });
 
-for (const c of fixture.cases) {
+for (const c of uiCases) {
   test("query:" + c.id + " (" + c.actor + ")", async () => {
-    await openActor(c.actor);
+    await openActor(c.actor, c.todayIso);
     if (c.query) await commit(c.query);
     if (c.expected_error) {
       await waitFor("Boolean(document.getElementById('ordersFilterBox').dataset.errorCode)", c.id + " error");
@@ -205,6 +212,6 @@ test("error-then-recover", async () => {
 
 test("required-cases.json ids equal the executed and passed ids", () => {
   const want = required.cases.map((c) => c.id).sort();
-  for (const c of fixture.cases) assert.ok(want.indexOf("query:" + c.id) >= 0, "required-cases.json misses query:" + c.id);
+  for (const c of uiCases) assert.ok(want.indexOf("query:" + c.id) >= 0, "required-cases.json misses query:" + c.id);
   assert.deepEqual(Array.from(passed).sort(), want);
 });

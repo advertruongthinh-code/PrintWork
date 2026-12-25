@@ -66,6 +66,7 @@ export function openMenu(anchor, nodes, opts) {
     const next = e.key === "ArrowDown" ? at + 1 : e.key === "ArrowUp" ? at - 1 : typing ? null : e.key === "Home" ? 0 : e.key === "End" ? list.length - 1 : null;
     if (next === null) return;
     e.preventDefault();
+    e.stopPropagation();
     list[(next + list.length) % list.length].focus();
   };
   openPopover(anchor, nodes, Object.assign({}, o, {

@@ -1,23 +1,26 @@
 // "Lenh san xuat" view: 20-column windowed table, GitHub-style filter bar (gh-filter-engine.js), scope, columns, batch bar, export.
-import { API, $, t, el, ico, clear, call, errorText, store, badge, isOverdue, loadOrders, scopeBounds, fmtDate, STATUS_META } from "../core/store.js";
+import { API, $, t, el, ico, clear, call, errorText, store, badge, isOverdue, loadOrders, scopeBounds, fmtDate, areaNum, fmtAreaUnit, fmtDim, dimsMm, units, areaUnitText, STATUS_META } from "../core/store.js";
 import { createTable } from "../core/table-controller.js";
 import { openPopover, closePopover, popoverOpen, popItem, popTitle, popSep, showToast, requestConfirm } from "../core/confirm-modal.js";
 import { openCalendar } from "../core/pw-calendar-widget.js";
-import { ORDER_FILTER_FIELDS, compile, serialize, normalizeVietnamese } from "../gh-filter-engine.js";
+import { ORDER_FILTER_FIELDS, compile, serialize } from "../gh-filter-engine.js";
+import { openColumnMenu, openGroupMenu, openColumnPicker, openUnitsPopover, syncUnitsLabel, norm } from "./orders-menus.js";
 
 // Mockup DEFAULT_ORDERS_COLS (order, widths, default visibility).
 const COLS = [
   ["code", "Col_Code", 122, true, true], ["version", "Col_FileVersion", 84, true], ["customer", "Col_Customer", 164, true],
   ["status", "Col_Status", 122, true], ["printer", "Col_Printer", 128, true], ["material", "Col_Material", 154, true],
-  ["performer", "Col_Performer", 118, true], ["area", "Office_Col_Area", 120, true, false, true], ["due", "Office_Col_Due", 128, true],
+  ["performer", "Col_Performer", 118, true], ["area", "Kpi_TotalAreaShort", 120, true, false, true], ["due", "Office_Col_Due", 128, true],
   ["seenAt", "Office_Col_SeenAt", 144, true], ["zone", "Col_LastNetworkZone", 148, true], ["received", "Col_ReceivedDate", 102, false],
   ["doneAt", "Col_DoneAt", 152, false], ["dims", "Col_Dimensions", 128, false], ["qty", "Detail_Quantity", 86, false, false, true],
-  ["finishes", "Col_PostProcesses", 156, false], ["assignee", "Office_Col_Assignee", 118, false], ["ds923", "Office_Col_Ds923", 118, false],
+  ["finishes", "Col_PostProcesses", 156, false], ["assignee", "Kanban_Assignee", 118, false], ["ds923", "Office_Col_Ds923", 118, false],
   ["ds918", "Office_Col_Ds918", 128, false], ["note", "Detail_Notes", 180, false]
 ];
 const READ_ONLY = new Set(["code", "version", "area", "doneAt", "assignee", "ds923", "ds918", "seenAt", "zone"]);
 const LABEL_KEY = Object.fromEntries(COLS.map((c) => [c[0], c[1]]));
 export const colLabel = (key) => t(LABEL_KEY[key] || key);
+// The header names the area unit; the filter bar and the menus use the plain column name.
+const headLabel = (c) => (c.key === "area" ? t("Office_AreaColUnit", colLabel("area"), areaUnitText()) : colLabel(c.key));
 const ZONE_KEYS = { office_lan: "Zone_office_lan", workshop_lan: "Zone_workshop_lan", external_internet: "Zone_external_internet" };
 const NAS_KEYS = { in_dropzone: "Nas_in_dropzone", syncing: "Nas_syncing", ready: "Nas_ready", cleaned_or_missing: "Nas_cleaned_or_missing", probe_unavailable: "Nas_probe_unavailable" };
 export const nasLabel = (v) => (v && NAS_KEYS[v] ? t(NAS_KEYS[v]) : v || "\u2014");
@@ -26,12 +29,14 @@ const SCOPES = ["today", "current_week", "current_month", "current_quarter", "al
 const SCOPE_KEYS = { today: "FilterOp_Today", current_week: "Office_Scope_Week", current_month: "Office_Scope_Month", current_quarter: "Office_Scope_Quarter", all_server: "Filter_All", custom: "Office_Scope_Custom" };
 const ERR_KEYS = ["bad_escape", "bad_operator", "invalid_date", "invalid_number", "invalid_range", "invalid_value", "missing_value", "unclosed_quote", "unknown_field"];
 
-// Raw per-field values for the suggestion list (WebOrderRow keeps display text under the column keys).
-function fieldValues(row, colKey) {
-  if (colKey === "version") return row.version_sort > 0 ? ["v" + row.version_sort] : ["0"];
-  if (colKey === "finishes") return row.finishes || [];
-  const v = row[colKey];
-  return v === null || v === undefined || v === "" ? [] : [String(v)];
+// Distinct filter values of one field with their row counts (raw keys, as the filter engine compares them).
+function valueCounts(colKey) {
+  const counts = new Map();
+  store.rows.forEach((r) => {
+    const v = colKey === "version" ? "v" + r.version_sort : r[colKey];
+    (Array.isArray(v) ? v : [v]).forEach((x) => { if (x !== null && x !== undefined && x !== "") counts.set(String(x), (counts.get(String(x)) || 0) + 1); });
+  });
+  return counts;
 }
 const valueLabel = (colKey, v) => (colKey === "status" && STATUS_META[v] ? t(STATUS_META[v].key) : colKey === "zone" ? zoneLabel(v) : colKey === "ds923" || colKey === "ds918" ? nasLabel(v) : v);
 
@@ -49,10 +54,15 @@ export function initOrders(app) {
   const input = $("ordersSearch");
   const box = $("ordersFilterBox");
 
+  const wrap = $("ordersTableWrap");
+  const statusKeys = Object.keys(STATUS_META);
+
   const table = createTable({
-    wrap: $("ordersTableWrap"), table: $("ordersTable"), thead: $("ordersThead"), tbody: $("ordersTbody"), cols,
+    wrap, table: $("ordersTable"), thead: $("ordersThead"), tbody: $("ordersTbody"), marquee: $("marqueeBox"), cols,
     rowId: (r) => r.id,
-    label: (c) => colLabel(c.key),
+    label: headLabel,
+    gridLabel: t("Tab_Orders"),
+    filteredKeys: () => new Set(tokens.filter((tk) => tk.kind === "field").map((tk) => tk.colKey)),
     readOnlyCols: READ_ONLY,
     emptyText: () => t("Office_EmptyOrders"),
     sortValue: (r, key) => {
@@ -64,85 +74,131 @@ export function initOrders(app) {
       if (key === "version") return r.version_sort;
       if (key === "qty") return r.qty;
       if (key === "finishes") return (r.finishes || []).join(", ");
-      if (key === "status") return Object.keys(STATUS_META).indexOf(r.status);
+      if (key === "status") return statusKeys.indexOf(r.status);
+      if (key === "dims") return dimsMm(r) ? dimsMm(r)[0] * dimsMm(r)[1] : null;
       return r[key] === undefined ? null : r[key];
     },
-    cell: renderCell,
-    onSelect: (ids) => {
+    cell: cellOf,
+    groupLabel: (r, key) => cellText(r, key) || t("Filter_BlankItem"),
+    groupNode,
+    onSelect: (ids, anchorId, live) => {
       selected = ids;
       renderBatchBar();
       syncExportBadge();
-      app.views.inspector.showFor(ids);
+      if (!live) app.views.inspector.showFor(ids);
     },
     onOpen: (row) => { app.pinInspector(); app.views.inspector.showFor([row.id], { pinned: true }); },
-    onHeaderMenu: openHeaderMenu,
-    onLayout: () => {}
+    onHeaderMenu: (col, btn) => openColumnMenu(menus, col, btn),
+    onColumnFilter: (col, btn) => openColumnFilter(col, btn),
+    onGroupMenu: (group, btn) => openGroupMenu(menus, group, btn),
+    onSort: syncBarButtons,
+    onLayout: () => {},
+    onBeforeChange: () => {}
   });
-
-  function renderCell(r, c, td) {
-    const muted = (text, cls) => { td.className += " " + (cls || "cell-muted"); td.textContent = text; };
-    switch (c.key) {
-      case "code": td.appendChild(el("span", "cell-code num", r.code)); break;
-      case "version": td.className += " num " + (r.version_sort > 0 ? "cell-secondary" : "cell-muted"); td.textContent = r.version_sort > 0 ? "v" + r.version_sort : "\u2014"; break;
-      case "customer": muted(r.customer || "", "cell-primary"); break;
-      case "status": td.appendChild(badge(r.status)); break;
-      case "printer": case "material": case "performer": case "assignee": muted(r[c.key] || "\u2014", "cell-secondary"); break;
-      case "area": muted(r.area || "", "num cell-primary"); break;
-      case "due": muted(r.due || "", "num " + (isOverdue(r, store.todayIso) ? "cell-overdue" : "cell-muted")); break;
-      case "received": muted(r.received || "\u2014", "num cell-muted"); break;
-      case "doneAt": muted(r.doneAt || "\u2014", "num cell-muted"); break;
-      case "seenAt": muted(r.seenAt || "\u2014", "num cell-muted"); break;
-      case "dims": muted(r.dims || "\u2014", "num cell-secondary"); break;
-      case "qty": muted(r.qty === null || r.qty === undefined ? "" : String(r.qty), "num cell-primary"); break;
-      case "finishes":
-        if (r.finishes && r.finishes.length) {
-          const box2 = el("div", "finish-chips-cell");
-          r.finishes.forEach((f) => box2.appendChild(el("span", "finish-chip", f)));
-          td.appendChild(box2);
-        } else td.appendChild(el("span", "cell-muted", "\u2014"));
-        break;
-      case "ds923": case "ds918": muted(nasLabel(r[c.key]), "cell-secondary"); break;
-      case "zone": muted(zoneLabel(r.zone), "cell-secondary"); break;
-      case "note": muted(r.note || "\u2014"); break;
-      default: break;
+  const menus = {
+    table, cols, wrap, label: (c) => colLabel(c.key),
+    openFilter: (col, btn) => openColumnFilter(col, btn),
+    saveLayout: () => {},
+    setVisible: (c, on) => {
+      table.setVisible(c.key, on);
+      setTokens(tokens); // free text searches the visible columns only
+    },
+    resetColumns: () => {
+      cols.sort((a, b) => COLS.findIndex((x) => x[0] === a.key) - COLS.findIndex((x) => x[0] === b.key));
+      cols.forEach((c) => { const d = COLS.find((x) => x[0] === c.key); c.visible = d[3]; c.width = d[2]; c.frozen = Boolean(d[4]); });
+      table.render();
+      table.autoFit();
+      setTokens(tokens);
     }
+  };
+
+  function cellText(r, key) {
+    switch (key) {
+      case "version": return r.version_sort > 0 ? "v" + r.version_sort : "\u2014";
+      case "status": return t(STATUS_META[r.status].key);
+      case "area": return r.area_sort === null || r.area_sort === undefined ? "" : areaNum(r.area_sort);
+      case "dims": return dimsMm(r) ? dimsMm(r).map(fmtDim).join("\u00d7") + " " + units.dim : r.dims || "";
+      case "qty": return r.qty === null || r.qty === undefined ? "" : String(r.qty);
+      case "finishes": return (r.finishes || []).join(", ");
+      case "ds923": case "ds918": return nasLabel(r[key]);
+      case "zone": return zoneLabel(r.zone);
+      default: return r[key] || "";
+    }
+  }
+  const CELL_CLASS = {
+    code: "cell-code num", customer: "cell-primary", printer: "cell-secondary", material: "cell-secondary", performer: "cell-secondary", assignee: "cell-secondary",
+    area: "num cell-primary", received: "num cell-muted", doneAt: "num cell-muted", seenAt: "num cell-muted", dims: "num cell-secondary", qty: "num cell-primary",
+    ds923: "cell-secondary", ds918: "cell-secondary", zone: "cell-secondary", note: "cell-muted"
+  };
+  const DASHED = new Set(["printer", "material", "performer", "assignee", "received", "doneAt", "seenAt", "dims", "note"]);
+  function cellOf(r, c) {
+    if (c.key === "status") return { k: "s" + r.status, make: (td) => td.appendChild(badge(r.status)) };
+    if (c.key === "finishes" && r.finishes && r.finishes.length) {
+      return {
+        k: "f" + r.finishes.join("\n"),
+        make: (td) => {
+          const chips = el("div", "finish-chips-cell");
+          r.finishes.forEach((f) => chips.appendChild(el("span", "finish-chip", f)));
+          td.appendChild(chips);
+        }
+      };
+    }
+    const text = cellText(r, c.key);
+    if (c.key === "finishes") return { t: "\u2014", c: "cell-muted" };
+    if (c.key === "version") return { t: text, c: "num " + (r.version_sort > 0 ? "cell-secondary" : "cell-muted") };
+    if (c.key === "due") return { t: text, c: "num " + (isOverdue(r, store.todayIso) ? "cell-overdue" : "cell-muted") };
+    return { t: text || (DASHED.has(c.key) ? "\u2014" : ""), c: CELL_CLASS[c.key] };
+  }
+
+  function groupNode(group, key, folded) {
+    const box2 = el("div", "gh-group-sticky");
+    const mk = (attr, iconName, tip) => {
+      const b = el("button", "btn-icon pw-grp-btn");
+      b.type = "button";
+      b.tabIndex = -1; // reached with the grid's arrow keys; Enter folds, F2 opens the group menu
+      b.dataset[attr] = "1";
+      b.dataset.tip = tip;
+      b.setAttribute("aria-label", tip + ": " + group.label);
+      b.appendChild(ico(iconName, 14));
+      box2.appendChild(b);
+      return b;
+    };
+    const chev = mk("grpToggle", "chevron-down", t(folded ? "Office_GroupExpand" : "Office_GroupCollapse"));
+    chev.firstChild.classList.add("gh-group-chev");
+    const ring = el("span", "gh-group-ring");
+    const st = key === "status" ? STATUS_META[group.rows[0].status].ink : null;
+    ring.style.setProperty("border-color", "var(" + (st || "--focus-blue") + ")");
+    ring.style.setProperty("background", "var(" + (st ? st.replace("-ink", "-bg") : "--sel-bg") + ")");
+    box2.appendChild(ring);
+    box2.appendChild(el("span", "gh-group-title", group.label));
+    box2.appendChild(el("span", "gh-group-count num", String(group.rows.length)));
+    box2.appendChild(el("span", "gh-group-desc num", fmtAreaUnit(group.rows.reduce((sum, r) => sum + (r.area_sort || 0), 0))));
+    mk("grpMenu", "ellipsis", t("Office_GroupMenu")).dataset.popTrigger = "1";
+    return box2;
   }
 
   // ---------- Filtering ----------
-  const compileOpts = () => ({
-    todayIso: store.todayIso,
-    actor: store.user,
-    visibleFields: cols.filter((c) => c.visible).map((c) => c.key)
-  });
-  // The single gh-filter-engine call site: compile options plus the WebOrderRow projection (store.filterRows,
-  // built by store.toFilterRow). Rewire here once the engine projects WebOrderRow itself.
-  function compileFilter(query) {
-    const res = compile(query, compileOpts());
-    if (!res.ok) return res;
-    return { ok: true, tokens: res.tokens, matchAt: (i) => res.matches(store.filterRows[i]) };
-  }
-  // Recompiles the committed chips; a set that no longer compiles (e.g. a column was hidden) shows all rows.
-  function recompile() {
-    compiled = compileFilter(serialize(tokens));
-    if (!compiled.ok) compiled = compileFilter("");
-  }
+  // People search and see the labels; the engine maps them to the row's keys.
+  const labels = {
+    status: Object.fromEntries(statusKeys.map((k) => [k, t(STATUS_META[k].key)])),
+    zone: Object.fromEntries(Object.keys(ZONE_KEYS).map((k) => [k, zoneLabel(k)])),
+    ds923: Object.fromEntries(Object.keys(NAS_KEYS).map((k) => [k, nasLabel(k)])),
+    ds918: Object.fromEntries(Object.keys(NAS_KEYS).map((k) => [k, nasLabel(k)]))
+  };
+  const compileOpts = () => ({ todayIso: store.todayIso, actor: store.user, labels, visibleFields: cols.filter((c) => c.visible).map((c) => c.key) });
+  const compileFilter = (query) => compile(query, compileOpts());
   let compiled = compileFilter("");
-  function applyFilter() {
-    performance.mark("pw-filter:start");
-    const src = store.rows;
-    const out = [];
-    for (let i = 0; i < src.length; i++) if (compiled.matchAt(i)) out.push(src[i]);
-    performance.mark("pw-filter:end");
-    performance.measure("pw-filter", "pw-filter:start", "pw-filter:end");
-    table.setRows(out);
-    box.dataset.resultCount = String(out.length);
+  const matchAt = (i) => compiled.matches(store.rows[i]);
+  function applyFilter(newRows) {
+    if (newRows) table.setRows(store.rows, matchAt); else table.setMatch(matchAt);
+    box.dataset.resultCount = String(table.view.length);
     syncExportBadge();
   }
   function setTokens(next) {
     tokens = next;
-    recompile();
+    compiled = compileFilter(serialize(tokens));
     renderChips();
-    applyFilter();
+    applyFilter(false);
   }
 
   function showFilterError(code, offset) {
@@ -237,7 +293,11 @@ export function initOrders(app) {
     });
     input.placeholder = t(tokens.length ? "Office_FilterAddPlaceholder" : "Office_FilterPlaceholder");
     $("ordersSearchClear").classList.toggle("hidden", !tokens.length && !input.value);
+    syncBarButtons();
+  }
+  function syncBarButtons() {
     $("ordersClearSorts").classList.toggle("hidden", !table.sorts.length);
+    clearGroup.classList.toggle("hidden", !table.groupBy);
   }
   function removeToken(idx) {
     const next = tokens.slice();
@@ -252,7 +312,6 @@ export function initOrders(app) {
     const vis = new Set(cols.filter((c) => c.visible).map((c) => c.key));
     return ORDER_FILTER_FIELDS.filter((f) => vis.has(f.colKey) && (!f.managerOnly || isManager()));
   };
-  const norm = (s) => normalizeVietnamese(String(s || "")).toLowerCase();
   function acRow(iconNode, label, syntax, act, trailing) {
     const b = el("button", "gh-ac-row");
     b.type = "button";
@@ -321,10 +380,10 @@ export function initOrders(app) {
         presets.push([ico("calendar", 15), t("Office_TodayWithDate", fmtDate(store.todayIso)), "@today", () => pick("@today")]);
         presets.push([ico("calendar", 15), t("Office_Scope_Week"), "@week", () => pick("@week")]);
         presets.push([ico("calendar", 15), t("Office_Overdue"), "<@today", () => pick("<@today")]);
-        presets.push([ico("move-horizontal", 15), t("Office_Last7Days"), ">=@today-7", () => pick(">=@today-7")]);
+        presets.push([ico("move-horizontal", 15), t("FilterOp_Last7Days"), ">=@today-7", () => pick(">=@today-7")]);
         presets.push([ico("move-horizontal", 15), t("Office_Next7Days"), "@today..@today+7", () => pick("@today..@today+7")]);
       } else if (f.valueType === "number") {
-        [[">10", "hash"], [">=15", "hash"], ["<10", "hash"], ["<=20", "hash"], ["10..30", "move-horizontal"], ["20..*", "move-horizontal"]]
+        [[">10", "hash"], [">=15", "hash"], ["<10", "hash"], ["<=20", "hash"], ["10..30", "move-horizontal"]]
           .forEach(([sym, ic]) => presets.push([ico(ic, 15), sym, sym, () => pick(sym)]));
       } else if (f.valueType === "text") {
         presets.push([ico("text", 15), t("Office_Wildcard"), "*", () => pick("*", false)]);
@@ -333,8 +392,7 @@ export function initOrders(app) {
         presets.push([ico("circle-slash", 15), t("Office_NoData"), "no:" + f.token, () => replace("no:" + f.token + " ")]);
         presets.push([ico("type", 15), t("Office_HasData"), "has:" + f.token, () => replace("has:" + f.token + " ")]);
       }
-      const counts = new Map();
-      if (f.showValueList) store.rows.forEach((r) => fieldValues(r, f.colKey).forEach((v) => counts.set(v, (counts.get(v) || 0) + 1)));
+      const counts = f.showValueList ? valueCounts(f.colKey) : new Map();
       const vals = Array.from(counts.keys()).filter((v) => !prev.has(norm(v)) && (!partial || norm(v).includes(partial) || norm(valueLabel(f.colKey, v)).includes(partial)))
         .sort((a, b) => String(valueLabel(f.colKey, a)).localeCompare(String(valueLabel(f.colKey, b)), "vi"));
       const shownPresets = presets.filter((p) => !partial || norm(p[1]).includes(partial) || String(p[2]).toLowerCase().includes(partial));
@@ -443,7 +501,15 @@ export function initOrders(app) {
     closePopover();
     setTokens([]);
   });
-  $("ordersClearSorts").addEventListener("click", (e) => { e.stopPropagation(); table.clearSorts(); renderChips(); });
+  $("ordersClearSorts").addEventListener("click", (e) => { e.stopPropagation(); table.clearSorts(); });
+  const clearGroup = el("button", "gh-bar-clear-btn hidden");
+  clearGroup.type = "button";
+  clearGroup.id = "ordersClearGroup";
+  clearGroup.dataset.tip = t("Office_ClearGroup");
+  clearGroup.setAttribute("aria-label", clearGroup.dataset.tip);
+  clearGroup.appendChild(ico("list-x", 13));
+  clearGroup.addEventListener("click", (e) => { e.stopPropagation(); table.setGroup(null); });
+  $("ordersClearSorts").parentNode.insertBefore(clearGroup, $("ordersClearSorts"));
   $("ordersFilterExpandBtn").addEventListener("click", (e) => {
     e.stopPropagation();
     const on = !box.classList.contains("is-expanded");
@@ -453,56 +519,24 @@ export function initOrders(app) {
   });
 
   // ---------- Header menu, columns, scope ----------
-  function openHeaderMenu(col, btn) {
-    const sorted = table.sorts.find((s) => s.key === col.key);
-    const items = [
-      popItem(t("Filter_SortAscending"), { active: sorted && sorted.dir === "asc", onClick: () => { closePopover(); table.setSort(col.key, "asc", false); renderChips(); } }),
-      popItem(t("Filter_SortDescending"), { active: sorted && sorted.dir === "desc", onClick: () => { closePopover(); table.setSort(col.key, "desc", false); renderChips(); } }),
-      popItem(t("Office_AddSort"), { onClick: () => { closePopover(); table.setSort(col.key, "asc", true); renderChips(); } }),
-      popSep(),
-      popItem(t(col.frozen ? "Office_Unfreeze" : "Office_Freeze"), { onClick: () => { closePopover(); col.frozen = !col.frozen; table.render(); } }),
-      popItem(t("Office_HideColumn"), { onClick: () => { closePopover(); col.visible = false; table.render(); } })
-    ];
+  function openColumnFilter(col) {
     const f = ORDER_FILTER_FIELDS.find((x) => x.colKey === col.key);
-    if (f && (!f.managerOnly || isManager())) {
-      items.push(popItem(t("Filter_OpenColumn"), { onClick: () => { closePopover(); input.value = f.token + ":"; input.focus(); openSuggestions(); } }));
-    }
-    openPopover(btn, items, { minWidth: 200 });
+    input.value = f.token + ":";
+    input.focus();
+    openSuggestions();
   }
+  $("ordersColsBtn").setAttribute("aria-expanded", "false");
+  $("ordersColsBtn").addEventListener("click", (e) => { e.stopPropagation(); openColumnPicker(menus, e.currentTarget); });
 
-  $("ordersColsBtn").addEventListener("click", (e) => {
+  $("unitsBtn").setAttribute("aria-expanded", "false");
+  $("unitsBtn").addEventListener("click", (e) => {
     e.stopPropagation();
-    if (popoverOpen()) { closePopover(); return; }
-    const build = () => {
-      const list = [popTitle(t("Office_VisibleColumns"))];
-      cols.forEach((c) => {
-        const b = popItem(colLabel(c.key), {
-          onClick: () => {
-            if (c.key === "code") return;
-            c.visible = !c.visible;
-            table.render();
-            recompile();
-            applyFilter();
-            openPopover($("ordersColsBtn"), build(), { minWidth: 220, alignRight: true });
-          }
-        });
-        b.disabled = c.key === "code";
-        const chk = el("span", "pw-col-check");
-        if (c.visible) chk.appendChild(ico("check", 13, 2));
-        b.insertBefore(chk, b.firstChild);
-        list.push(b);
-      });
-      list.push(popSep(), popItem(t("Filter_ResetDefaultColumns"), {
-        onClick: () => {
-          cols.forEach((c) => { const d = COLS.find((x) => x[0] === c.key); c.visible = d[3]; c.width = d[2]; c.frozen = Boolean(d[4]); });
-          table.render();
-          closePopover();
-        }
-      }));
-      return list;
-    };
-    openPopover(e.currentTarget, build(), { minWidth: 220, alignRight: true });
+    openUnitsPopover(e.currentTarget, () => {
+      table.render();
+      app.views.inspector.showFor(selected);
+    });
   });
+  syncUnitsLabel();
 
   function syncScopeLabel() {
     $("ordersScopeLabel").textContent = scope === "custom" && custom ? fmtDate(custom.from) + " \u2013 " + fmtDate(custom.through) : t(SCOPE_KEYS[scope]);
@@ -560,7 +594,8 @@ export function initOrders(app) {
     const show = selected.length >= 2 && !isOperator();
     bar.classList.toggle("hidden", !show);
     if (!show) return;
-    const rows = selected.map((id) => store.rows.find((r) => r.id === id)).filter(Boolean);
+    const picked = new Set(selected);
+    const rows = store.rows.filter((r) => picked.has(r.id));
     bar.appendChild(el("span", "orders-batch-count num", t("Batch_SelectedCountFormat", rows.length)));
     const mk = (cls, iconName, labelKey, fn, disabled) => {
       const b = el("button", "btn " + cls);
@@ -574,7 +609,7 @@ export function initOrders(app) {
     };
     const drafts = rows.filter((r) => r.status === "draft");
     mk("btn-primary", "send-16", "Batch_Publish", () => runBatch("publish", drafts, null), !drafts.length);
-    mk("", "list-16", "Office_BatchStatus", (e) => {
+    mk("", "list-16", "Col_Status", (e) => {
       e.stopPropagation();
       const live = rows.filter((r) => r.status === "sync" || r.status === "ready");
       const open = rows.filter((r) => r.status !== "cancelled");
@@ -639,7 +674,6 @@ export function initOrders(app) {
   });
 
   async function reload() {
-    const wrap = $("ordersTableWrap");
     delete wrap.dataset.loadedScope;
     const res = await loadOrders(scope === "all_server" ? "all" : scope, custom);
     if (res && !res.ok) showToast(errorText(res));
@@ -648,9 +682,8 @@ export function initOrders(app) {
   }
   let fitted = false;
   store.on("rows", () => {
-    recompile();
-    applyFilter();
-    if (!fitted && store.rows.length && $("ordersTableWrap").offsetParent !== null) {
+    applyFilter(true);
+    if (!fitted && store.rows.length && wrap.offsetParent !== null) {
       fitted = true;
       table.autoFit();
     }

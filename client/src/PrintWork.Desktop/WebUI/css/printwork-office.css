@@ -1762,3 +1762,23 @@ html[data-theme="dark"] .k-finish-badge { background: rgba(45, 90, 158, 0.24); c
 
 /* Lat 2: keep table re-layout from invalidating the rest of the shell (P95 <= 16 ms on 2,000 rows). */
 #ordersTableWrap { contain: layout paint; }
+
+/* ---------- Lat 2 Orders table (issue #209) ---------- */
+.pw-sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.pw-grow { flex: 1; min-width: 0; }
+.pw-grp-btn { width: 26px; height: 26px; }
+.pw-table tbody tr.pw-empty-row:hover { background: transparent; }
+/* The grid keeps DOM focus on the scroll box; the current cell shows it. */
+#ordersTableWrap:focus-visible { box-shadow: none; }
+#ordersTableWrap:focus-visible .cell-cursor { box-shadow: inset 0 0 0 2px var(--focus-blue); }
+.pw-col-list { display: flex; flex-direction: column; gap: 2px; max-height: 60vh; overflow-y: auto; }
+.pw-pin-btn { width: 24px; height: 24px; color: var(--ink-muted); }
+.pw-pin-btn.active { color: var(--focus-blue); }
+.col-pick-toggle:disabled { cursor: not-allowed; }
+.pw-check-box {
+  width: 15px; height: 15px; border-radius: 4px; border: 1px solid var(--border-control); color: var(--focus-blue);
+  display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
+}
+.pw-check-box.on { border-color: var(--focus-blue); background: var(--sel-bg); }
+.pw-pick-list { max-height: 260px; overflow-y: auto; }
+.popover > .cf-input { margin-bottom: 4px; }

@@ -123,8 +123,9 @@ export const normalizeSearch = (s) => String(s || "").normalize("NFD").replace(/
 // Display units of the signed-in user (units popover). They change text only: sort, filter and export keep mm and mm2.
 export const units = { dim: "mm", area: "m2" };
 export const areaUnitText = () => (units.area === "cm2" ? "cm\u00b2" : "m\u00b2");
-export const fmtArea = (mm2) => (units.area === "cm2" ? ((Number(mm2) || 0) / 100).toFixed(1) : ((Number(mm2) || 0) / 1000000).toFixed(2));
-export const fmtAreaUnit = (mm2) => fmtArea(mm2) + " " + areaUnitText();
+export const fmtArea = (mm2) => ((Number(mm2) || 0) / 1000000).toFixed(2); // always m2
+export const areaNum = (mm2) => (units.area === "cm2" ? ((Number(mm2) || 0) / 100).toFixed(1) : fmtArea(mm2));
+export const fmtAreaUnit = (mm2) => areaNum(mm2) + " " + areaUnitText();
 const MM_PER = { mm: 1, cm: 10, m: 1000 };
 export const mmPerDim = () => MM_PER[units.dim];
 export const fmtDim = (mm) => String(Number((mm / MM_PER[units.dim]).toFixed(units.dim === "m" ? 3 : units.dim === "cm" ? 1 : 0)));
@@ -147,7 +148,7 @@ export const dueIso = (row) => (row.due_sort === null || row.due_sort === undefi
 export const STATUS_META = {
   draft: { key: "Status_draft", cls: "badge-draft", ink: "--st-draft-ink" },
   sync: { key: "Status_pending_sync", cls: "badge-sync", ink: "--st-sync-ink" },
-  ready: { key: "Office_Status_ready", cls: "badge-ready", ink: "--st-ready-ink" },
+  ready: { key: "Kanban_Ready", cls: "badge-ready", ink: "--st-ready-ink" },
   done: { key: "Status_done", cls: "badge-done", ink: "--st-done-ink" },
   cancelled: { key: "Status_cancelled", cls: "badge-cancelled", ink: "--st-cancel-ink" }
 };
@@ -165,7 +166,6 @@ export const store = {
   user: null, // {username, display_name, role}
   todayIso: readMeta("pw-today") || isoFromMs(Date.now()), // pw-today: fixed day for the QA harness only
   rows: [], // WebOrderRow[] of the current load (Core WebOrderListResponse.rows)
-  filterRows: [], // gh-filter-engine view of rows, same index
   snapshotGeneration: null,
   unsynced: false,
   loadId: null,
@@ -213,7 +213,6 @@ export async function loadOrders(scope, custom) {
   }
   const rows = Array.isArray(res.data.rows) ? res.data.rows : [];
   store.rows = rows;
-  store.filterRows = rows.map(toFilterRow);
   store.snapshotGeneration = typeof res.data.generation === "number" ? res.data.generation : null;
   store.loadId = res.data.load_id || null;
   store.complete = res.data.complete === true;
@@ -223,45 +222,10 @@ export async function loadOrders(scope, custom) {
   return res;
 }
 
-// WebOrderRow carries display text under the column keys and raw values in *_sort. gh-filter-engine.js reads the
-// OrderRecord names first (area_mm2, expected_delivery_at, done_at, seen_at, received_date, file_version), so this
-// adapter feeds it the raw values and keeps the engine's tested semantics. Keys are always present (null, never
-// undefined) so the engine never falls back to display text.
-export function toFilterRow(r) {
-  const v = (x) => (x === undefined ? null : x);
-  return {
-    id: r.id,
-    code: v(r.code),
-    file_version: v(r.version_sort),
-    customer: v(r.customer),
-    filter_status: v(r.status),
-    printer: v(r.printer),
-    material: v(r.material),
-    performer: v(r.performer),
-    assignee: v(r.assignee),
-    area_mm2: v(r.area_sort),
-    quantity: v(r.qty),
-    // The engine's dims value is "WxH" in mm without a unit.
-    dims: dimsMm(r) ? dimsMm(r).join("x") : v(r.dims),
-    finishes: Array.isArray(r.finishes) ? r.finishes : [],
-    received_date: v(r.received_sort),
-    expected_delivery_at: v(r.due_sort),
-    done_at: v(r.doneAt_sort),
-    seen_at: v(r.seenAt_sort),
-    ds923_status: v(r.ds923),
-    ds918_status: v(r.ds918),
-    note: v(r.note),
-    last_network_zone: v(r.zone),
-    performer_username: v(r.performer_username),
-    assignee_username: v(r.assignee_username)
-  };
-}
-
 export function removeRow(id) {
   const idx = store.rows.findIndex((r) => String(r.id) === String(id));
   if (idx < 0) return;
   store.rows.splice(idx, 1);
-  store.filterRows.splice(idx, 1);
   store.loadId = null; // the export snapshot no longer matches what is shown
   store.emit("rows", { full: false, ids: [id] });
 }

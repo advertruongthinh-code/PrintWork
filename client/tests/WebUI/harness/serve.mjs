@@ -9,6 +9,8 @@ import { readFileSync, existsSync } from "node:fs";
 import { join, extname, normalize, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
+import { PRINTER_MATERIALS, PRINTER_WIDTH_MM, writeOrder } from "./order-writes.mjs";
+import { projectOrders } from "../../../src/PrintWork.Desktop/WebUI/js/gh-filter-engine.js";
 import { projectOrder, generateOffice2000, detailFor, OFFICE_PRINTERS, OFFICE_MATERIALS, OFFICE_POST } from "./office-data.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -17,9 +19,9 @@ const webui = join(repo, "client", "src", "PrintWork.Desktop", "WebUI");
 const mockups = join(repo, "docs", "designs", "mockups");
 const resx = readFileSync(join(repo, "client", "src", "PrintWork.Desktop", "Resources", "Strings.resx"), "utf8");
 const XML_ENTITIES = { "&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": '"', "&apos;": "'" };
-// Lat 2 keys not yet in Strings.resx come from a test-only pending dictionary (resx wins once a key lands there).
-const pending = JSON.parse(readFileSync(join(here, "i18n-lat2-pending.json"), "utf8"));
-const dict = JSON.stringify(Object.assign({}, pending, Object.fromEntries(Array.from(
+// Keys on their way into Strings.resx come from test-only pending dictionaries (resx wins once a key lands there).
+const pendingKeys = ["i18n-lat2-pending.json", "i18n-lat2-table-pending.json"].filter((f) => existsSync(join(here, f))).map((f) => JSON.parse(readFileSync(join(here, f), "utf8")));
+const dict = JSON.stringify(Object.assign({}, ...pendingKeys, ...pendingKeys.map((d) => d.from_inspector_branch), Object.fromEntries(Array.from(
   resx.matchAll(/<data name="([^"]+)"[^>]*>\s*<value>([\s\S]*?)<\/value>/g),
   (m) => [m[1], m[2].replace(/&(amp|lt|gt|quot|apos);/g, (e) => XML_ENTITIES[e])]))));
 const fixturePath = join(repo, "client", "tests", "fixtures", "gh-filter-orders-fixture.json");
@@ -36,7 +38,8 @@ let routes = [];
 let revision = 1;
 let settings = null;
 // Office state: source orders (OrderRecord shape), signed-in actor, tray files.
-let office = { dataset: "office2000", actor: null, orders: [], today: "2026-12-16", dropzone: [], generation: 1 };
+let office = { dataset: "office2000", actor: null, orders: [], today: "2026-12-16", dropzone: [], generation: 1, faults: {}, writes: [] };
+const streams = new Set();
 const CERT = { subject: "CN=ds923.adver-tt.local", issuer: "CN=ADVER-TT-CA, DC=adver-tt, DC=local", not_before: "2026-01-05T00:00:00Z", not_after: "2027-01-05T00:00:00Z", fingerprint: "3fa91c0e7b2d4e8a9c11f05b6d2e7a3c84f0b1d29e6a7c5b3d8f2e4a6c9b1d07", previous_fingerprint: null };
 const PINNED = "9b74c9897bac770ffc029102a200c5de3a1f6e8d2c4b7a90e1f3d5c7b9a2e4f6";
 
@@ -81,6 +84,8 @@ function resetOffice(dataset, actorId, theme) {
     orders: dataset === "fixture" ? fixture.orders.map((o) => Object.assign({}, o)) : office2000.map((o) => Object.assign({}, o)),
     today: dataset === "fixture" ? fixture.todayIso : "2026-12-16",
     generation: 1,
+    faults: {},
+    writes: [],
     dropzone: [
       { rel_path: "XuatFile/2026-12/AnKhang_Banner_Tet.tif", size_bytes: 48213504, modified_at: Date.parse("2026-12-16T08:15:00+07:00"), state: "ready", attached_order_code: null, added_at: Date.parse("2026-12-16T08:16:00+07:00"), added_by_display_name: actor.display_name, thumb_key: null },
       { rel_path: "XuatFile/2026-12/MinhDuc_Standee_02.pdf", size_bytes: 9123840, modified_at: Date.parse("2026-12-16T08:22:00+07:00"), state: "ready", attached_order_code: null, added_at: Date.parse("2026-12-16T08:23:00+07:00"), added_by_display_name: actor.display_name, thumb_key: null },
@@ -93,7 +98,12 @@ function resetOffice(dataset, actorId, theme) {
 // WebOrderListResponse for a set of source orders (Core caps at 2,000 unique IDs; load_id only when complete).
 function listResponse(orders) {
   const truncated = orders.length > 2000;
-  const rows = orders.slice(0, 2000).map((o) => projectOrder(o, office.actor.role === "manager"));
+  const rows = orders.slice(0, 2000).map((o) => {
+    if (office.dataset !== "fixture") return projectOrder(o, office.actor.role === "manager");
+    const row = Object.assign(projectOrders([o], fixture.catalogs)[0], { file_version: o.file_version, file_generation: null, path_source_type: o.path_source_type });
+    if (office.actor.role !== "manager") delete row.zone;
+    return row;
+  });
   return { load_id: truncated ? null : "qa-load-" + office.generation, generation: office.generation, complete: !truncated, truncated, unsynced: false, rows };
 }
 // Period rule of spec section 7: done by done_at day, other statuses by received_date (UTC+7).
@@ -117,7 +127,7 @@ async function officeApi(req, res, path, url) {
     const names = office.dataset === "fixture" ? null : { printers: OFFICE_PRINTERS, materials: OFFICE_MATERIALS, post_processes: OFFICE_POST };
     if (!names) return send(res, 200, fixture.catalogs);
     const mk = (list, p) => list.map((name, i) => ({ id: i + 1, name, active: true, read_token: p + (i + 1), delete_action: "archive" }));
-    return send(res, 200, { printers: mk(names.printers, "qa-p"), materials: mk(names.materials, "qa-m"), post_processes: mk(names.post_processes, "qa-pp"), printer_materials: [] });
+    return send(res, 200, { printers: mk(names.printers, "qa-p").map((p, i) => Object.assign(p, { max_width_mm: PRINTER_WIDTH_MM[i] })), materials: mk(names.materials, "qa-m"), post_processes: mk(names.post_processes, "qa-pp"), printer_materials: PRINTER_MATERIALS });
   }
   if (path === "/local/api/dropzone/files" && req.method === "GET") return send(res, 200, { items: office.dropzone });
   if (path === "/local/api/dropzone/files/remove") {
@@ -129,9 +139,26 @@ async function officeApi(req, res, path, url) {
   if (path === "/local/api/dropzone/pick") return send(res, 204, "");
   if (path === "/local/api/smb/open") return send(res, 204, "");
   if (path === "/local/api/exports/xlsx") return send(res, 200, { saved: false });
-  const detail = /^\/local\/api\/orders\/(\d+)$/.exec(path);
-  if (detail && req.method === "GET") {
+  const detail = /^\/local\/api\/orders\/(\d+)(?:\/([a-z-]+))?$/.exec(path);
+  if (detail && req.method !== "GET" && detail[2] !== "seen") {
     const o = office.orders.find((x) => x.id === Number(detail[1]));
+    const body = await readBody(req);
+    office.writes.push({ method: req.method, path, body });
+    if (!o) return send(res, 404, { error_code: "order_not_found", message: "Err_order_not_found" });
+    if (detail[2] === "soft-delete" || req.method === "DELETE") {
+      office.orders.splice(office.orders.indexOf(o), 1);
+      return send(res, 200, { status: "ok" });
+    }
+    const failed = writeOrder(o, detail[2] || "edit", body, role);
+    return failed ? send(res, failed.status, failed.body) : send(res, 200, detailFor(o));
+  }
+  if (detail && !detail[2] && req.method === "GET") {
+    const fault = office.faults[detail[1]] || {};
+    // The body is fixed before the delay, so a delayed answer is really an old one.
+    const found = office.orders.find((x) => x.id === Number(detail[1]));
+    const o = found && JSON.parse(JSON.stringify(found));
+    if (fault.delay_ms) await new Promise((r) => setTimeout(r, fault.delay_ms));
+    if (fault.status) return send(res, fault.status, { error_code: fault.error_code, message: "Err_" + fault.error_code });
     return o ? send(res, 200, detailFor(o)) : send(res, 404, { error_code: "not_found", message: "Err_not_found" });
   }
   if (/^\/local\/api\/orders\/(\d+)\/seen$/.test(path)) return send(res, 200, { status: "ok" });
@@ -195,13 +222,27 @@ const server = http.createServer(async (req, res) => {
     res.write(": open\n\n");
     if (scenario === "soft-update") res.write("event: server.hello\ndata: " + JSON.stringify({ latest_version: "0.9.2", min_supported_version: "0.7.0" }) + "\n\n");
     const hb = setInterval(() => res.write(": hb\n\n"), 15000);
-    req.on("close", () => clearInterval(hb));
+    streams.add(res);
+    req.on("close", () => { clearInterval(hb); streams.delete(res); });
     return;
+  }
+  // Test driver only: {order: {id, ...fields}} edits an order as another user, {faults: {id: {status, error_code, delay_ms}}}
+  // shapes detail responses, {event, data} pushes a lifecycle event. Answers with the writes received so far.
+  if (path === "/qa/control") {
+    const c = await readBody(req);
+    if (c.order) {
+      const o = office.orders.find((x) => x.id === c.order.id);
+      Object.assign(o, c.order, { revision: (o.revision || 1) + 1 });
+    }
+    if (c.faults) office.faults = c.faults;
+    if (c.event) streams.forEach((s) => s.write("event: " + c.event + "\ndata: " + JSON.stringify(c.data || {}) + "\n\n"));
+    return send(res, 200, { writes: office.writes });
   }
   if (path.startsWith("/local/api/")) return api(req, res, path, url);
   const off = /^\/office\/(office2000|fixture)-([a-z]+-\d)\/$/.exec(path);
   if (off) {
     resetOffice(off[1], off[2], url.searchParams.get("theme"));
+    if (/^\d{4}-\d{2}-\d{2}$/.test(url.searchParams.get("today") || "")) office.today = url.searchParams.get("today");
     const html = readFileSync(join(webui, "app.html"), "utf8").replace("<head>", '<head>\n<meta name="pw-csrf" content="qa-csrf">\n<meta name="pw-window" content="0123456789abcdef0123456789abcdef">\n<meta name="pw-document" content="fedcba9876543210fedcba9876543210">\n<meta name="pw-today" content="' + office.today + '">');
     return send(res, 200, html, MIME[".html"]);
   }
