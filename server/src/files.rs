@@ -41,6 +41,18 @@ pub struct DropzoneFileItem {
 
 pub type BeforeRenameHook = Box<dyn FnOnce(Option<String>) -> Result<(), AppError> + Send>;
 
+const AMBIGUOUS_RENAME_PREFIX: &str = "ambiguous rename outcome: ";
+
+/// Rename failed without proof the temp file stayed unrenamed. Sole producer of the marker read by
+/// `is_ambiguous_rename`: the spec keeps `FileBackend` and the `AppError` fields unchanged.
+pub fn ambiguous_rename_error(detail: impl std::fmt::Display) -> AppError {
+    AppError::internal(format!("{AMBIGUOUS_RENAME_PREFIX}{detail}"))
+}
+
+pub fn is_ambiguous_rename(err: &AppError) -> bool {
+    err.code == ErrorCode::InternalError && err.message.starts_with(AMBIGUOUS_RENAME_PREFIX)
+}
+
 pub trait FileBackend: Send + Sync {
     fn transfer_dropzone_to_sanxuat<'a>(
         &'a self,
@@ -259,8 +271,11 @@ impl FileBackend for SmbFicloneBackend {
             let dst_rel_smb = validate_smb_quoted_path(sanxuat_rel)?;
             let cmd = format!("rename \"{tmp_rel_smb}\" \"{dst_rel_smb}\"");
             if let Err(err) = self.run_smbclient("SanXuat", &cmd).await {
-                let _ = fs::remove_file(&tmp_path);
-                return Err(err);
+                let proved_unrenamed = fs::remove_file(&tmp_path).is_ok() && !dst_path.exists();
+                if proved_unrenamed {
+                    return Err(err);
+                }
+                return Err(ambiguous_rename_error(err));
             }
             Ok(())
         })
@@ -318,6 +333,10 @@ pub struct LocalTestFileBackend {
     pub dropzone_dir: PathBuf,
     pub sanxuat_dir: PathBuf,
     pub recycled_paths: Mutex<Vec<String>>,
+    #[cfg(feature = "test-hooks")]
+    pub test_hooks: Option<Arc<crate::role_mapping::test_hooks::TestHooks>>,
+    #[cfg(feature = "test-hooks")]
+    ambiguous_rename_next: std::sync::atomic::AtomicBool,
 }
 
 impl LocalTestFileBackend {
@@ -326,7 +345,26 @@ impl LocalTestFileBackend {
             dropzone_dir,
             sanxuat_dir,
             recycled_paths: Mutex::new(Vec::new()),
+            #[cfg(feature = "test-hooks")]
+            test_hooks: None,
+            #[cfg(feature = "test-hooks")]
+            ambiguous_rename_next: std::sync::atomic::AtomicBool::new(false),
         }
+    }
+
+    #[cfg(feature = "test-hooks")]
+    pub fn with_test_hooks(
+        mut self,
+        hooks: Arc<crate::role_mapping::test_hooks::TestHooks>,
+    ) -> Self {
+        self.test_hooks = Some(hooks);
+        self
+    }
+
+    #[cfg(feature = "test-hooks")]
+    pub fn set_ambiguous_rename_next(&self, value: bool) {
+        self.ambiguous_rename_next
+            .store(value, std::sync::atomic::Ordering::SeqCst);
     }
 
     pub fn recycled(&self) -> Vec<String> {
@@ -384,9 +422,31 @@ impl FileBackend for LocalTestFileBackend {
                 let _ = fs::remove_file(&tmp_path);
                 return Err(err);
             }
-            if let Err(e) = fs::rename(&tmp_path, &dst) {
+            #[cfg(feature = "test-hooks")]
+            if let Some(ref hooks) = self.test_hooks
+                && let Err((_kind, err)) = hooks
+                    .hit(crate::role_mapping::test_hooks::HookPoint::BeforeSmbRename)
+                    .await
+            {
                 let _ = fs::remove_file(&tmp_path);
-                return Err(AppError::internal(format!("local file rename failed: {e}")));
+                return Err(err);
+            }
+            #[cfg(feature = "test-hooks")]
+            if self
+                .ambiguous_rename_next
+                .swap(false, std::sync::atomic::Ordering::SeqCst)
+            {
+                let _ = fs::rename(&tmp_path, &dst);
+                return Err(ambiguous_rename_error("simulated smb timeout"));
+            }
+            if let Err(e) = fs::rename(&tmp_path, &dst) {
+                let proved_unrenamed = fs::remove_file(&tmp_path).is_ok() && !dst.exists();
+                if proved_unrenamed {
+                    return Err(AppError::internal(format!("local file rename failed: {e}")));
+                }
+                return Err(ambiguous_rename_error(format_args!(
+                    "local file rename failed: {e}"
+                )));
             }
             Ok(())
         })
@@ -722,7 +782,20 @@ pub async fn run_pending_recycle_pass(
     }
     let mut recycled = 0;
     for entry in entries {
+        if entry.hold_reason.is_some() {
+            tracing::warn!(
+                pending_id = entry.id,
+                order_id = entry.order_id,
+                path = %entry.file_rel_path,
+                hold_reason = entry.hold_reason.as_deref().unwrap_or(""),
+                "skipping held pending recycle entry; manager intervention required"
+            );
+            continue;
+        }
         let _guard = files.transfer_lock.lock().await;
+        if db.is_file_held_in_pending_recycle(&entry.file_rel_path)? {
+            continue;
+        }
         if !is_printwork_dated_path(&entry.file_rel_path) {
             db.delete_pending_recycle_path(entry.id)?;
             continue;
@@ -788,6 +861,9 @@ pub async fn run_old_version_recycle_pass(
             continue;
         }
         let _guard = files.transfer_lock.lock().await;
+        if db.is_file_held_in_pending_recycle(&cand.file_rel_path)? {
+            continue;
+        }
         if files
             .backend
             .move_sanxuat_to_recycle(&cand.file_rel_path)
@@ -810,6 +886,9 @@ pub async fn run_retention_recycle_pass(db: &Db, files: &FileService) -> Result<
     let mut recycled = 0;
     for rel_path in candidates {
         let _guard = files.transfer_lock.lock().await;
+        if db.is_file_held_in_pending_recycle(&rel_path)? {
+            continue;
+        }
         if files
             .backend
             .move_sanxuat_to_recycle(&rel_path)

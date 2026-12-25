@@ -21,7 +21,7 @@ use super::audit::{
     insert_deletion_audit_log, insert_event, insert_event_with_op, load_order_events,
 };
 use super::reports::{flag_post_finalize_changes, flag_post_finalize_changes_for_order};
-use super::sessions::touch_session_network_zone_tx;
+use super::sessions::{require_active_session_tx, touch_session_network_zone_tx};
 use super::{Db, check_revision, clean_opt_text, escape_like};
 
 const THIRTY_DAYS_MS: i64 = 30 * 24 * 3600 * 1000;
@@ -399,9 +399,10 @@ impl Db {
 
         let mut conn = self.lock()?;
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let now = now_ms();
+        require_active_session_tx(&tx, origin.session_id, now)?;
         validate_draft_specs(&tx, common, true)?;
 
-        let now = now_ms();
         let mut created_ids = Vec::with_capacity(normalized_paths.len());
         for dz_path in normalized_paths {
             let attached: Option<i64> = tx
@@ -487,8 +488,9 @@ impl Db {
         };
         let mut conn = self.lock()?;
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        validate_draft_specs(&tx, input, true)?;
         let now = now_ms();
+        require_active_session_tx(&tx, origin.session_id, now)?;
+        validate_draft_specs(&tx, input, true)?;
         let code = allocate_order_code(&tx, now)?;
         let source_type = parsed_manual.as_ref().map(|_| PathSourceType::Manual);
         let rel_str = parsed_manual.as_ref().map(|p| p.as_str());
@@ -537,6 +539,7 @@ impl Db {
     ) -> Result<OrderDetailRecord, AppError> {
         let mut conn = self.lock()?;
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        require_active_session_tx(&tx, origin.session_id, now_ms())?;
         let src = load_order_row(&tx, source_order_id)?;
         validate_catalog_pair(&tx, src.printer_id, src.material_id)?;
         let pp_ids = load_order_post_process_ids(&tx, source_order_id)?;
@@ -835,6 +838,7 @@ impl Db {
         }
         let mut conn = self.lock()?;
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        require_active_session_tx(&tx, origin.session_id, now_ms())?;
         let cur = load_order_row(&tx, order_id)?;
         check_revision(cur.revision, patch.expected_revision)?;
 
@@ -1143,6 +1147,7 @@ impl Db {
     ) -> Result<OrderDetailRecord, AppError> {
         let mut conn = self.lock()?;
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        require_active_session_tx(&tx, origin.session_id, now_ms())?;
         let cur = load_order_row(&tx, order_id)?;
         check_revision(cur.revision, expected_revision)?;
         if cur.status != OrderStatus::Pending || cur.published_at.is_some() {
@@ -1320,6 +1325,7 @@ impl Db {
     ) -> Result<OrderDetailRecord, AppError> {
         let mut conn = self.lock()?;
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        require_active_session_tx(&tx, origin.session_id, now_ms())?;
         let cur = load_order_row(&tx, order_id)?;
         check_revision(cur.revision, expected_revision)?;
         if cur.status != OrderStatus::Pending || cur.file_version < 1 {
@@ -1428,6 +1434,7 @@ impl Db {
 
         let mut conn = self.lock()?;
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        require_active_session_tx(&tx, origin.session_id, now_ms())?;
         let cur = load_order_row(&tx, order_id)?;
         check_revision(cur.revision, input.expected_revision)?;
         if cur.status != OrderStatus::Pending || cur.file_version < 1 {
@@ -1509,6 +1516,7 @@ impl Db {
     ) -> Result<SeenResult, AppError> {
         let mut conn = self.lock()?;
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        require_active_session_tx(&tx, origin.session_id, now_ms())?;
         let cur = load_order_row(&tx, order_id)?;
         match actor {
             ActorScope::Operator(username) => {
@@ -1618,6 +1626,7 @@ impl Db {
 
         let mut conn = self.lock()?;
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        require_active_session_tx(&tx, origin.session_id, now_ms())?;
 
         if let Some((ref op_id, ref meta)) = validated_op {
             let existing: Option<(String, i64, String)> = tx
@@ -1885,6 +1894,7 @@ impl Db {
     ) -> Result<OrderDetailRecord, AppError> {
         let mut conn = self.lock()?;
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        require_active_session_tx(&tx, origin.session_id, now_ms())?;
         if !actor.is_office() {
             return Err(AppError::new(
                 ErrorCode::ForbiddenRole,
@@ -1989,6 +1999,7 @@ impl Db {
         )?;
         let mut conn = self.lock()?;
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        require_active_session_tx(&tx, origin.session_id, now_ms())?;
         let cur = load_order_row(&tx, order_id)?;
         check_revision(cur.revision, expected_revision)?;
         if cur.status != OrderStatus::Done {
@@ -2046,6 +2057,7 @@ impl Db {
         }
         let mut conn = self.lock()?;
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        require_active_session_tx(&tx, origin.session_id, now_ms())?;
         let cur = load_order_row(&tx, order_id)?;
         check_revision(cur.revision, expected_revision)?;
         if cur.status == OrderStatus::Cancelled {
@@ -2141,6 +2153,7 @@ impl Db {
         )?;
         let mut conn = self.lock()?;
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        require_active_session_tx(&tx, origin.session_id, now_ms())?;
         let cur = load_order_row(&tx, order_id)?;
         check_revision(cur.revision, expected_revision)?;
         if cur.status != OrderStatus::Cancelled {
@@ -2189,6 +2202,7 @@ impl Db {
         }
         let mut conn = self.lock()?;
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        require_active_session_tx(&tx, origin.session_id, now_ms())?;
         let mut cur = load_order_row(&tx, order_id)?;
         check_revision(cur.revision, expected_revision)?;
 
@@ -2266,6 +2280,7 @@ impl Db {
     ) -> Result<BatchOrderResponse, AppError> {
         let mut conn = self.lock()?;
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        require_active_session_tx(&tx, origin.session_id, now_ms())?;
         let mut succeeded = Vec::new();
         let mut failed = Vec::new();
 
@@ -2758,6 +2773,7 @@ impl Db {
         )?;
         let mut conn = self.lock()?;
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        require_active_session_tx(&tx, origin.session_id, now_ms())?;
         let mut succeeded = Vec::new();
         let mut failed = Vec::new();
 
@@ -2857,6 +2873,7 @@ impl Db {
         }
         let mut conn = self.lock()?;
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        require_active_session_tx(&tx, origin.session_id, now_ms())?;
         let mut succeeded = Vec::new();
         let mut failed = Vec::new();
 
@@ -2973,6 +2990,7 @@ impl Db {
         }
         let mut conn = self.lock()?;
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        require_active_session_tx(&tx, origin.session_id, now_ms())?;
         let mut succeeded = Vec::new();
         let mut failed = Vec::new();
 
@@ -3100,6 +3118,7 @@ impl Db {
         )?;
         let mut conn = self.lock()?;
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        require_active_session_tx(&tx, origin.session_id, now_ms())?;
         let mut succeeded = Vec::new();
         let mut failed = Vec::new();
 
@@ -3202,6 +3221,7 @@ impl Db {
 
         let mut conn = self.lock()?;
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        require_active_session_tx(&tx, origin.session_id, now_ms())?;
         let existing: Option<(String, String)> = tx
             .query_row(
                 "SELECT payload_sha256, response_json FROM duplicate_batch_receipts
@@ -3380,6 +3400,7 @@ impl Db {
         }
         let mut conn = self.lock()?;
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        require_active_session_tx(&tx, origin.session_id, now_ms())?;
         let printer_row: Option<(i64, i64)> = tx
             .query_row(
                 "SELECT max_width_mm, active FROM printers WHERE id = ?1",
@@ -3607,6 +3628,7 @@ impl Db {
 
         let mut conn = self.lock()?;
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        require_active_session_tx(&tx, origin.session_id, now_ms())?;
 
         let mut succeeded = Vec::new();
         let mut failed = Vec::new();
@@ -4847,6 +4869,18 @@ mod tests {
         let Ok(db) = Db::open_in_memory() else {
             panic!("db open failed");
         };
+        let Ok(sess) = db.create_session(
+            "orders-cursor-tok",
+            "coord1",
+            "Coord One",
+            RoleCode::Coordinator,
+            "dev",
+            NetworkZone::OfficeLan,
+            "h",
+            None,
+        ) else {
+            panic!("create_session failed");
+        };
         for i in 1..=5 {
             if let Err(e) = db.create_manual_draft(
                 "coord1",
@@ -4856,7 +4890,7 @@ mod tests {
                     ..Default::default()
                 },
                 Some("2026/11/file.tif"),
-                MutationOrigin::for_test(NetworkZone::OfficeLan),
+                MutationOrigin::new(sess.id, NetworkZone::OfficeLan),
             ) {
                 panic!("draft {i} failed: {e}");
             }
