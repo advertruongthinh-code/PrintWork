@@ -696,6 +696,7 @@ export function createTable(o) {
       afterItems();
     },
     render() {
+      o.onBeforeChange();
       if (o.wrap.clientHeight) size = { w: o.wrap.clientWidth, h: o.wrap.clientHeight };
       renderAll();
     },

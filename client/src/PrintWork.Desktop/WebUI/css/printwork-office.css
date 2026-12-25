@@ -1792,3 +1792,10 @@ html[data-theme="dark"] .k-finish-badge { background: rgba(45, 90, 158, 0.24); c
 .pw-ce-foot { display: flex; justify-content: space-between; gap: 6px; padding-top: 6px; border-top: 1px solid var(--border-hairline); }
 .pw-ce-right { display: inline-flex; gap: 4px; }
 .pw-btn-26 { height: 26px; font-size: 11.5px; gap: 4px; }
+.pw-edit-pair { display: flex; align-items: center; gap: 4px; }
+.pw-edit-pair > .inline-edit-inp { min-width: 0; }
+tr.row-editing .pw-date-btn { height: 26px; min-width: 0; }
+.orders-conflict-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.orders-conflict-table th, .orders-conflict-table td { padding: 6px 8px; text-align: left; border-bottom: 1px solid var(--border-hairline); overflow-wrap: anywhere; }
+.orders-conflict-table th { font-weight: 600; color: var(--ink-secondary); }
+#ordersConflict .pw-modal-card { max-width: 520px; }

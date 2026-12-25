@@ -4,6 +4,7 @@ import { createTable } from "../core/table-controller.js";
 import { openPopover, closePopover, popoverOpen, popItem, popTitle, popSep, showToast, requestConfirm } from "../core/confirm-modal.js";
 import { openCalendar } from "../core/pw-calendar-widget.js";
 import { ORDER_FILTER_FIELDS, compile, serialize } from "../gh-filter-engine.js";
+import { createRowEditor } from "./orders-edit.js";
 import { openFilterEditor } from "./orders-filter-editor.js";
 import { openColumnMenu, openGroupMenu, openColumnPicker, openUnitsPopover, syncUnitsLabel, norm } from "./orders-menus.js";
 
@@ -88,13 +89,23 @@ export function initOrders(app) {
       syncExportBadge();
       if (!live) app.views.inspector.showFor(ids);
     },
-    onOpen: (row) => { app.pinInspector(); app.views.inspector.showFor([row.id], { pinned: true }); },
+    // Double click or Enter pins the detail and, where the order can still change, edits the row at that cell.
+    onOpen: (row, colKey) => {
+      app.pinInspector();
+      app.views.inspector.showFor([row.id], { pinned: true });
+      if (editor.canEdit(row)) editor.start(row, READ_ONLY.has(colKey) ? "customer" : colKey);
+    },
     onHeaderMenu: (col, btn) => openColumnMenu(menus, col, btn),
     onColumnFilter: (col, btn) => openColumnFilter(col, btn),
     onGroupMenu: (group, btn) => openGroupMenu(menus, group, btn),
     onSort: syncBarButtons,
     onLayout: () => {},
-    onBeforeChange: () => {}
+    onBeforeChange: () => editor.commit()
+  });
+  const editor = createRowEditor({
+    table, label: colLabel, isManager,
+    focusTable: () => wrap.focus({ preventScroll: true }),
+    onSaved: (id) => { reload(); app.views.inspector.touched([id]); }
   });
   const menus = {
     table, cols, wrap, label: (c) => colLabel(c.key),

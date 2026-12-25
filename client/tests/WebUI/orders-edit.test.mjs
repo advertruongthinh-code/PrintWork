@@ -1,0 +1,134 @@
+// Inline edit on the QA harness: revision sent, 409 shown and never overwritten silently, typing kept across scroll and refresh.
+import { test, before, after } from "node:test";
+import assert from "node:assert/strict";
+import { openOffice } from "./office-page.mjs";
+
+let app;
+before(async () => { app = await openOffice(); });
+after(async () => { if (app) await app.close(); });
+
+const cell = (id, col) => '#ordersTbody tr[data-id="' + id + '"] td[data-col-key="' + col + '"]';
+const rowsBy = async (status) => (await app.orders()).rows.filter((r) => r.status === status);
+// Not on Taimes T5: the harness gives that printer materials it cannot take.
+const draftOnScreen = async () => {
+  const ids = await app.eval("Array.from(document.querySelectorAll('#ordersTbody tr[data-row-idx]')).slice(0, 17).map((tr) => Number(tr.dataset.id))");
+  return (await rowsBy("draft")).find((r) => r.printer !== "Taimes T5" && ids.includes(r.id));
+};
+const writes = async () => (await app.control({})).writes.filter((w) => !w.path.endsWith("/exports/xlsx"));
+const edit = async (id, col) => {
+  await app.dblclick(cell(id, col));
+  await app.until(() => app.eval("Boolean(document.querySelector('tr.row-editing') && document.querySelector('tr.row-editing').contains(document.activeElement))"), "edit row");
+};
+const retype = async (text) => { await app.key("a", { ctrl: true }); await app.type(text); };
+
+test("a draft saves on Enter with the revision that was read, only the changed field", async () => {
+  await app.open({ rows: 60 });
+  const row = await draftOnScreen();
+  await edit(row.id, "customer");
+  assert.equal(await app.eval("document.activeElement.dataset.editField"), "customer");
+  await retype("Khach moi");
+  await app.key("Enter");
+  await app.until(() => app.eval("document.querySelector('" + cell(row.id, "customer") + "').textContent === 'Khach moi'"), "saved text");
+  assert.deepEqual((await writes()).map((w) => [w.method, w.body]), [["PATCH", { expected_revision: row.revision, reason_code: null, reason_text: null, customer_name: "Khach moi" }]]);
+  assert.equal(await app.eval("document.activeElement.id"), "ordersTableWrap");
+});
+
+test("Escape drops the input, read-only columns carry the lock, done orders do not open", async () => {
+  await app.open({ rows: 60 });
+  const row = await draftOnScreen();
+  await edit(row.id, "code"); // read-only cell: the edit starts at the customer instead
+  assert.equal(await app.eval("document.activeElement.dataset.editField"), "customer");
+  assert.equal(await app.eval("document.querySelectorAll('tr.row-editing td[data-col-key=\"code\"] input, tr.row-editing td[data-col-key=\"area\"] input').length"), 0);
+  await retype("x");
+  await app.key("Escape");
+  assert.equal(await app.eval("document.querySelector('tr.row-editing')"), null);
+  assert.equal(await app.eval("document.querySelector('" + cell(row.id, "customer") + "').textContent"), row.customer);
+  assert.equal(await app.eval("document.querySelectorAll('#ordersThead .col-ro-ico').length"), 4); // code, version, area, seenAt
+  await app.dblclick(cell((await rowsBy("done"))[0].id, "customer"));
+  await new Promise((r) => setTimeout(r, 200));
+  assert.equal(await app.eval("document.querySelector('tr.row-editing')"), null);
+  assert.deepEqual(await writes(), []);
+});
+
+test("409: both versions are shown; the server's stays unless the user keeps theirs", async () => {
+  for (const choice of ["server", "mine", "back"]) {
+    await app.open({ rows: 60 });
+    const row = await draftOnScreen();
+    await edit(row.id, "customer");
+    await retype("Cua toi");
+    await app.control({ order: { id: row.id, customer_name: "Cua nguoi khac", note: "ghi chu moi" } });
+    await app.key("Enter");
+    const shown = await app.until(async () => { const x = await app.eval("Array.from(document.querySelectorAll('#ordersConflict td')).map((n) => n.textContent)"); return x.length ? x : null; }, "conflict rows");
+    assert.deepEqual(shown, ["Cua toi", "Cua nguoi khac"]);
+    assert.equal((await writes()).length, 1);
+    assert.equal(await app.eval("document.activeElement.dataset.conflict"), "server");
+    if (choice === "back") {
+      await app.key("Escape");
+      await app.until(() => app.eval("document.activeElement.dataset.editField === 'customer'"), "form again");
+      assert.equal(await app.eval("document.activeElement.value"), "Cua toi");
+      assert.equal((await writes()).length, 1);
+      continue;
+    }
+    await app.click('#ordersConflict [data-conflict="' + choice + '"]');
+    const want = choice === "mine" ? "Cua toi" : "Cua nguoi khac";
+    await app.until(() => app.eval("document.querySelector('" + cell(row.id, "customer") + "').textContent === '" + want + "'"), want);
+    const sent = await writes();
+    assert.equal(sent.length, choice === "mine" ? 2 : 1);
+    if (choice === "mine") {
+      assert.equal(sent[1].body.expected_revision, row.revision + 1);
+      assert.equal("notes" in sent[1].body, false); // the other user's note is not touched
+    }
+  }
+});
+
+test("a published order needs a reason, and its printer goes through change-printer", async () => {
+  await app.open({ rows: 60 });
+  const row = (await rowsBy("sync")).find((r) => r.printer !== "Roland VG3");
+  await edit(row.id, "customer");
+  await retype("Khach B");
+  await app.click('tr.row-editing [data-edit-field="printer"]');
+  await app.click('#sharedPopover [data-pick="3"]');
+  assert.equal(await app.eval("document.querySelector('tr.row-editing [data-edit-field=\"printer\"]').textContent"), "Roland VG3");
+  await app.click('tr.row-editing [data-edit-field="customer"]');
+  await app.key("Enter");
+  await app.until(() => app.eval("!document.getElementById('pwConfirmModal').classList.contains('hidden')"), "reason dialog");
+  assert.equal((await writes()).length, 0);
+  await app.click("#pwConfirmCard .btn-primary");
+  const sent = await app.until(async () => { const w = await writes(); return w.length === 2 ? w : null; }, "two writes");
+  assert.deepEqual(sent.map((w) => [w.method, w.path.split("/").pop(), w.body.expected_revision, w.body.reason_code]), [
+    ["PATCH", String(row.id), row.revision, "printer_maintenance_switch"], ["POST", "change-printer", row.revision + 1, "printer_maintenance_switch"]
+  ]);
+  assert.equal("printer_id" in sent[0].body, false);
+  assert.equal(sent[1].body.printer_id, 3);
+});
+
+test("typing survives a refresh and scrolling out of the window; a click outside saves", async () => {
+  await app.open({ rows: 300 });
+  const row = await draftOnScreen();
+  await edit(row.id, "customer");
+  await retype("Dang go");
+  await app.control({ order: { id: (await rowsBy("done"))[0].id, customer_name: "Khac" }, event: "local.refresh", data: { scope: "orders", generation: 99 } });
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(await app.eval("document.activeElement.value"), "Dang go");
+  await app.scrollTo(5000);
+  assert.equal(await app.eval("document.querySelector('tr.row-editing')"), null);
+  await app.key("ArrowDown"); // any key brings the row back
+  assert.equal(await app.eval("document.querySelector('tr.row-editing [data-edit-field=\"customer\"]').value"), "Dang go");
+  await app.click("#ordersClearSorts, #appMainCol .orders-bottom-bar");
+  await app.until(async () => (await writes()).length === 1, "saved by the click");
+});
+
+test("a wrong size is refused before any request and the form stays", async () => {
+  await app.open({ rows: 60 });
+  await app.click("#ordersColsBtn");
+  await app.click('#sharedPopover [data-pcol="qty"]');
+  await app.key("Escape");
+  const row = await draftOnScreen();
+  await app.eval("(document.querySelector('th[data-col-key=\"qty\"]').scrollIntoView({ inline: 'center', block: 'nearest' }), true)");
+  await edit(row.id, "qty");
+  await retype("0");
+  await app.key("Enter");
+  await app.until(() => app.eval("Boolean(document.activeElement) && document.activeElement.dataset.editField === 'qty'"), "form kept");
+  assert.equal(await app.eval("document.getElementById('pwToast').classList.contains('show')"), true);
+  assert.deepEqual(await writes(), []);
+});
