@@ -144,6 +144,10 @@ namespace PrintWork.Core.Services
                 {
                     return true;
                 }
+                if (pinStore?.AllowsFirstUseTrust(endpoint.Origin.DnsSafeHost) != true)
+                {
+                    return false;
+                }
                 // Self-signed and internal-CA (Synology/AD) LAN certificates both go to the TOFU offer.
                 observeLanCertificate?.Invoke(endpoint, new ObservedLanCertificate(leaf, digest, null));
                 return false;

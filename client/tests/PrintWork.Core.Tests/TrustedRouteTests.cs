@@ -461,6 +461,32 @@ namespace PrintWork.Core.Tests
             Assert.False(api.ConfirmLanCertificate(endpoint, mismatch.CertSha256));
         }
 
+        [Fact]
+        public void BackgroundHandshakeKeepsTheOfferAndAPinnedMatchClearsAStaleMismatch()
+        {
+            using var tmp = new TempDirScope();
+            var store = new LocalConfigStore(tmp.Path);
+            var catalog = new ConfiguredEndpointCatalog(
+                TrustedEndpointCatalog.Parse("{\"catalog_version\":1,\"endpoints\":[]}"), store);
+            using var api = new ApiClient(store, "1.0.0", endpointCatalog: catalog);
+            TrustedEndpoint endpoint = Assert.Single(catalog.Endpoints, e => e.Origin.Host == "10.0.0.10");
+            using RSA caKey = RSA.Create(2048);
+            using X509Certificate2 ca = CreateInternalCa(caKey);
+            using X509Certificate2 first = CreateLanLeaf("10.0.0.10", ca, caKey);
+            using X509Certificate2 second = CreateLanLeaf("10.0.0.10", ca, caKey);
+            string firstDigest = CertificatePinValidator.ComputeCertificateSha256Hex(first);
+
+            Assert.False(api.ValidateRouteCertificate(endpoint, first, null));
+            Assert.False(api.ValidateRouteCertificate(endpoint, second, null));
+            Assert.Equal(firstDigest, api.GetPendingLanCertificate(endpoint));
+
+            Assert.True(api.ConfirmLanCertificate(endpoint, firstDigest));
+            Assert.False(api.ValidateRouteCertificate(endpoint, second, null));
+            Assert.NotNull(api.GetLanCertificateMismatch(endpoint));
+            Assert.True(api.ValidateRouteCertificate(endpoint, first, null));
+            Assert.Null(api.GetLanCertificateMismatch(endpoint));
+        }
+
         [Theory]
         [InlineData("00000000-0000-0000-0000-000000000000")]
         [InlineData("11111111-1111-1111-1111-111111111111")]

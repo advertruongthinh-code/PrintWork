@@ -4,6 +4,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Net.Sockets;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
@@ -16,6 +17,7 @@ namespace PrintWork.Core.Tests
     {
         private readonly LocalWebHost _host;
         private readonly List<string> _apiCalls = new();
+        private byte[] _lastBody = Array.Empty<byte>();
 
         public LocalWebHostTests()
         {
@@ -31,6 +33,7 @@ namespace PrintWork.Core.Tests
                 lock (_apiCalls)
                 {
                     _apiCalls.Add(r.Method + " " + r.Path);
+                    _lastBody = r.Body;
                 }
                 return Task.FromResult(LocalResponse.Json(200, new Dictionary<string, string> { ["ok"] = "1" }));
             }, files, "export const I18N = {};\n");
@@ -214,6 +217,80 @@ namespace PrintWork.Core.Tests
         }
 
         [Fact]
+        public async Task Rejected_headers_are_answered_before_the_body_arrives()
+        {
+            Session s = await LoadPageAsync();
+            var timer = System.Diagnostics.Stopwatch.StartNew();
+            RawResponse wrongHost = await SendRawAsync("POST /local/api/auth/logout HTTP/1.1\r\nHost: localhost\r\n" +
+                "Content-Length: 1000\r\n\r\n");
+            Assert.Equal(403, wrongHost.Status);
+            RawResponse noCookie = await SendRawAsync("POST /local/api/auth/logout HTTP/1.1\r\n" +
+                string.Join("\r\n", s.ApiHeaders(cookie: false, extra: "Origin: " + _host.Origin)) + "\r\nContent-Length: 1000\r\n\r\n");
+            Assert.Equal(401, noCookie.Status);
+            Assert.True(timer.Elapsed < LocalWebHost.RequestReadTimeout);
+            Assert.Empty(_apiCalls);
+        }
+
+        [Fact]
+        public async Task Bodies_over_the_route_limit_are_refused_unread_and_small_json_reaches_the_bridge()
+        {
+            Session s = await LoadPageAsync();
+            string headers = string.Join("\r\n", s.ApiHeaders(extra: "Origin: " + _host.Origin));
+            RawResponse big = await SendRawAsync("POST /local/api/auth/logout HTTP/1.1\r\n" + headers +
+                "\r\nContent-Length: " + (LocalWebHost.MaxJsonBodyBytes + 1).ToString(CultureInfo.InvariantCulture) + "\r\n\r\n");
+            Assert.Equal(413, big.Status);
+            Assert.Equal(413, (await SendRawAsync("GET /css/printwork-shared-ui.css HTTP/1.1\r\nHost: " + HostHeader +
+                "\r\nContent-Length: 5\r\n\r\n")).Status);
+            Assert.Empty(_apiCalls);
+
+            RawResponse ok = await SendRawAsync("POST /local/api/auth/logout HTTP/1.1\r\n" + headers +
+                "\r\nContent-Length: 7\r\n\r\n{\"a\":1}");
+            Assert.Equal(200, ok.Status);
+            Assert.Equal("{\"a\":1}", Encoding.UTF8.GetString(_lastBody));
+        }
+
+        [Theory]
+        [InlineData("cross-site")]
+        [InlineData("same-site")]
+        public async Task Statics_and_i18n_refuse_other_sites_and_carry_corp(string site)
+        {
+            foreach (string path in new[] { "/css/printwork-shared-ui.css", "/local/i18n.js" })
+            {
+                RawResponse ok = await SendAsync("GET " + path, "Host: " + HostHeader, "Sec-Fetch-Site: same-origin");
+                Assert.Equal(200, ok.Status);
+                Assert.Equal("same-origin", ok.Header("Cross-Origin-Resource-Policy"));
+                Assert.Equal(403, (await SendAsync("GET " + path, "Host: " + HostHeader, "Sec-Fetch-Site: " + site)).Status);
+            }
+        }
+
+        [Fact]
+        public void Listener_and_accepted_sockets_are_not_inherited_by_child_processes()
+        {
+            Assert.True(GetHandleInformation(_host.ListenerSocket.Handle, out uint listenerFlags));
+            Assert.Equal(0u, listenerFlags & 1);
+            using var socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+            Assert.True(GetHandleInformation(socket.Handle, out uint before));
+            Assert.Equal(1u, before & 1);
+            Assert.True(LocalWebHost.MakeNonInheritable(socket));
+            Assert.True(GetHandleInformation(socket.Handle, out uint after));
+            Assert.Equal(0u, after & 1);
+        }
+
+        [Fact]
+        public async Task Dispose_closes_the_listener_and_open_connections()
+        {
+            using var idle = new TcpClient("127.0.0.1", _host.Port);
+            await Task.Delay(200);
+            _host.Dispose();
+            Assert.True(await ReadsToEndAsync(idle.GetStream()));
+            Assert.ThrowsAny<SocketException>(() => new TcpClient("127.0.0.1", _host.Port).Dispose());
+        }
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool GetHandleInformation(IntPtr handle, out uint flags);
+
+        [Fact]
         public void I18n_module_is_ascii_and_holds_the_resx_strings()
         {
             string js = LocalizationJsBuilder.Build();
@@ -240,17 +317,22 @@ namespace PrintWork.Core.Tests
         private static string Meta(string html, string name) =>
             Regex.Match(html, "<meta name=\"" + name + "\" content=\"([0-9a-f]+)\">").Groups[1].Value;
 
-        private async Task<RawResponse> SendAsync(string requestLine, params string[] headers)
+        private Task<RawResponse> SendAsync(string requestLine, params string[] headers)
         {
-            using var client = new TcpClient("127.0.0.1", _host.Port);
-            NetworkStream stream = client.GetStream();
             var sb = new StringBuilder(requestLine + " HTTP/1.1\r\n");
             foreach (string h in headers.Where(h => h.Length != 0))
             {
                 sb.Append(h).Append("\r\n");
             }
             sb.Append("Content-Length: 0\r\n\r\n");
-            byte[] bytes = Encoding.ASCII.GetBytes(sb.ToString());
+            return SendRawAsync(sb.ToString());
+        }
+
+        private async Task<RawResponse> SendRawAsync(string raw)
+        {
+            using var client = new TcpClient("127.0.0.1", _host.Port);
+            NetworkStream stream = client.GetStream();
+            byte[] bytes = Encoding.ASCII.GetBytes(raw);
             await stream.WriteAsync(bytes, 0, bytes.Length);
             string head = await ReadUntilAsync(stream, "\r\n\r\n");
             int split = head.IndexOf("\r\n\r\n", StringComparison.Ordinal);
