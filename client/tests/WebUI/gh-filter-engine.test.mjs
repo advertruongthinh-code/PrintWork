@@ -61,6 +61,7 @@ test('projectOrders maps the API order JSON to the row the page receives', () =>
     doneAt: '15/12/2026 11:59 PM', doneAt_sort: 1797353999000, seenAt: '11/12/2026 09:00 AM', seenAt_sort: 1796954400000,
     ds923: 'cleaned_or_missing', ds918: 'cleaned_or_missing', note: null, zone: 'workshop_lan',
   });
+  assert.deepEqual([rows[4], rows[13], rows[7]].map((row) => row.dims), ['1000\u00d7500 mm', '200\u00d7100 cm', '1.5\u00d71 m']);
   assert.equal(rows[0].version, null);
   assert.equal(rows[0].due, '16/12/2026 10:00 AM');
 

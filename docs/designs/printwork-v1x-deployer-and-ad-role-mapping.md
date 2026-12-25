@@ -3,6 +3,7 @@ source:
   - server/src/auth.rs
   - server/src/role_mapping.rs
   - server/src/krb5_shim.c
+  - server/src/db/role_mapping_change.rs
   - server/src/db/sessions.rs
   - client/src/PrintWork.Deployer/**
   - client/src/PrintWork.Deployer.Core/**

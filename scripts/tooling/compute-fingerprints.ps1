@@ -129,6 +129,7 @@ function Get-PrintWorkVerifyFingerprint {
     (Join-Path (Join-Path (Join-Path $RepoRoot 'crates') 'printwork-thumbs') 'src'),
     (Join-Path (Join-Path $RepoRoot 'scripts') 'tooling'),
     (Join-Path (Join-Path $RepoRoot 'scripts') 'release'),
+    (Join-Path (Join-Path $RepoRoot 'tests') 'tooling'),
     (Join-Path (Join-Path $RepoRoot '.agents') 'hooks'),
     (Join-Path $RepoRoot '.githooks'),
     (Join-Path $RepoRoot 'installer')
