@@ -279,7 +279,7 @@ namespace PrintWork.Core.Tests
         [InlineData("ready", "POST", "/change-printer", "{\"expected_revision\":R,\"printer_id\":2,\"reason_code\":\"printer_load_balance\"}", 200, "printer", "Mimaki JV100")]
         [InlineData("ready", "POST", "/replace-file", "{\"expected_revision\":R,\"dropzone_rel_path\":\"QA/poster-01.tif\",\"reason_code\":\"customer_file_updated\"}", 200, "status", "sync")]
         [InlineData("ready", "POST", "/cancel", "{\"expected_revision\":R,\"reason_code\":\"customer_cancelled\"}", 200, "status", "cancelled")]
-        [InlineData("cancelled", "POST", "/reopen", "{\"expected_revision\":R,\"reason_code\":\"data_entry_correction\"}", 200, "status", "ready")]
+        [InlineData("done", "POST", "/reopen", "{\"expected_revision\":R,\"reason_code\":\"data_entry_correction\"}", 200, "status", "ready")]
         [InlineData("done", "PATCH", "/done-at", "{\"expected_revision\":R,\"done_at\":1797300000000}", 200, "status", "done")]
         public async Task Single_writes_answer_with_the_new_row_and_refresh_only_that_order(
             string status, string method, string suffix, string body, int expected, string field, string value)
@@ -329,9 +329,9 @@ namespace PrintWork.Core.Tests
             await SendAsync("POST", $"orders/{Id(draft)}/duplicate", null, 201);
             await SendAsync("DELETE", $"orders/{Id(draft)}", null, 400);
             await SendAsync("DELETE", $"orders/{Id(draft)}?expected_revision={Revision(draft)}", null, 204);
-            JsonElement ready = await FirstRowAsync("ready");
-            await SendAsync("POST", $"orders/{Id(ready)}/soft-delete", new { expected_revision = Revision(ready), reason_code = "duplicate_order" }, 204);
-            await SendAsync("POST", $"orders/{Id(ready)}/cancel", new { reason_code = "customer_cancelled" }, 400);
+            JsonElement cancelled = await FirstRowAsync("cancelled");
+            await SendAsync("POST", $"orders/{Id(cancelled)}/soft-delete", new { expected_revision = Revision(cancelled), reason_code = "duplicate_order" }, 204);
+            await SendAsync("POST", $"orders/{Id(await FirstRowAsync("ready"))}/cancel", new { reason_code = "customer_cancelled" }, 400);
         }
 
         [Fact]
@@ -391,7 +391,7 @@ namespace PrintWork.Core.Tests
         [InlineData("publish", "draft", "{\"items\":I}")]
         [InlineData("cancel", "ready", "{\"items\":I,\"reason_code\":\"customer_cancelled\"}")]
         [InlineData("reopen", "done", "{\"items\":I,\"reason_code\":\"data_entry_correction\"}")]
-        [InlineData("soft-delete", "ready", "{\"items\":I,\"reason_code\":\"duplicate_order\"}")]
+        [InlineData("soft-delete", "cancelled", "{\"items\":I,\"reason_code\":\"duplicate_order\"}")]
         [InlineData("delete-drafts", "draft", "{\"items\":I}")]
         [InlineData("change-printer", "draft", "{\"items\":I,\"printer_id\":3}")]
         [InlineData("patch-fields", "draft", "{\"items\":I,\"customer_name\":\"Z\",\"draft_only\":true}")]
@@ -1156,14 +1156,90 @@ namespace PrintWork.Core.Tests
             Assert.True(reason == "json" || message.Contains(reason), message);
         }
 
-        private static string FixturePath()
+        private static string FixturePath() => Path.Combine(RepoRoot(), "client", "tests", "fixtures", "gh-filter-orders-fixture.json");
+
+        private static string RepoRoot()
         {
             string dir = AppDomain.CurrentDomain.BaseDirectory;
-            while (!File.Exists(Path.Combine(dir, "client", "tests", "fixtures", "gh-filter-orders-fixture.json")))
+            while (!Directory.Exists(Path.Combine(dir, "client", "tests", "fixtures")))
             {
                 dir = Path.GetDirectoryName(dir)!;
             }
-            return Path.Combine(dir, "client", "tests", "fixtures", "gh-filter-orders-fixture.json");
+            return dir;
+        }
+
+        // Expected codes per state (draft, published, done, cancelled), read from server/src/db/orders.rs. "asked" is a coordinator
+        // without a reason, "free" a coordinator with one or a manager without. The last column is the refusal text of that rule in the
+        // server source: when it changes there, this row has to be read again.
+        [Theory]
+        [InlineData("publish", "ok 409 409 409", "ok 409 409 409", "order is already published or not pending")]
+        [InlineData("delete", "ok 409 409 409", "ok 409 409 409", "only unpublished pending v0 drafts without version or report dependencies can be hard-deleted")]
+        [InlineData("patch", "ok 400 409 409", "ok ok 409 409", "cannot edit done or cancelled order")]
+        [InlineData("replace-file", "400 400 400 400", "409 ok 409 409", "replace-file requires a published pending order")]
+        [InlineData("change-printer", "400 400 400 400", "409 ok 409 409", "change-printer requires a published pending order")]
+        [InlineData("complete", "409 400 409 409", "409 ok 409 409", "only published pending orders can be completed")]
+        [InlineData("done-at", "409 409 ok 409", "409 409 ok 409", "only done orders can edit completion time")]
+        [InlineData("reopen", "400 400 400 400", "409 409 ok 409", "only done orders can be reopened")]
+        [InlineData("cancel", "ok 400 400 409", "ok ok ok 409", "order is already cancelled")]
+        [InlineData("soft-delete", "400 400 400 400", "409 409 409 ok", "only cancelled orders can be soft-deleted")]
+        [InlineData("batch/publish", "ok 409 409 409", "ok 409 409 409", "order is already published or not pending")]
+        [InlineData("batch/delete-drafts", "ok 409 409 409", "ok 409 409 409", "only unpublished pending v0 drafts without version or report dependencies can be hard-deleted")]
+        [InlineData("batch/patch-fields", "ok 400 409 409", "ok ok 409 409", "cannot edit done or cancelled order")]
+        [InlineData("batch/change-printer", "ok 400 409 409", "ok ok 409 409", "change-printer requires a pending order")]
+        [InlineData("batch/complete", "409 400 ok 409", "409 ok ok 409", "cannot complete unpublished draft order")]
+        [InlineData("batch/reopen", "400 400 400 400", "409 409 ok 409", "only done orders can be reopened")]
+        [InlineData("batch/cancel", "ok 400 400 409", "ok ok ok 409", "order is already cancelled")]
+        [InlineData("batch/soft-delete", "400 400 400 400", "409 409 409 ok", "only cancelled orders can be soft-deleted")]
+        public async Task Qa_server_answers_each_action_like_the_real_one(string action, string asked, string free, string serverText)
+        {
+            Assert.Contains("\"" + serverText + "\"", File.ReadAllText(Path.Combine(RepoRoot(), "server", "src", "db", "orders.rs")));
+
+            async Task<string> CodesAsync(string role, bool reason)
+            {
+                var codes = new List<string>();
+                foreach (Func<OrderListItemResponse, bool> state in new Func<OrderListItemResponse, bool>[]
+                {
+                    o => o.Status == "pending" && o.PublishedAt is null, o => o.Status == "pending" && o.PublishedAt is not null, o => o.Status == "done", o => o.Status == "cancelled",
+                })
+                {
+                    var server = new QaOfficeServer();
+                    server.SignIn("ha.lt", "QA", role, 1);
+                    using var http = new HttpClient(server) { BaseAddress = new Uri("http://qa.test") };
+                    OrderListItemResponse order = OfficeQaDataset.Generate().Orders.First(state);
+                    bool batch = action.StartsWith("batch/", StringComparison.Ordinal);
+                    var body = new Dictionary<string, object?>
+                    {
+                        ["expected_revision"] = order.Revision, ["customer_name"] = "QA", ["dropzone_rel_path"] = "QA/poster-01.tif", ["done_at"] = 1797300000000,
+                        ["reason_code"] = reason ? "data_entry_correction" : null,
+                        ["items"] = new[] { new { id = order.Id, expected_revision = order.Revision, expected_file_version = order.FileVersion } },
+                    };
+                    if (action.EndsWith("change-printer", StringComparison.Ordinal))
+                    {
+                        body["printer_id"] = 2;
+                    }
+                    string path = "/api/orders/" + (batch ? action : action is "patch" or "delete" ? $"{order.Id}?expected_revision={order.Revision}" : $"{order.Id}/{action}");
+                    using var request = new HttpRequestMessage(new HttpMethod(action switch { "patch" or "done-at" => "PATCH", "delete" => "DELETE", _ => "POST" }), path)
+                    {
+                        Content = new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json"),
+                    };
+                    using HttpResponseMessage response = await http.SendAsync(request);
+                    JsonElement reply = JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement;
+                    JsonElement error = batch && response.IsSuccessStatusCode ? reply.GetProperty("failed").EnumerateArray().FirstOrDefault() : reply;
+                    int status = !batch || !response.IsSuccessStatusCode ? (int)response.StatusCode : error.ValueKind == JsonValueKind.Undefined ? 200 : error.GetProperty("status_code").GetInt32();
+                    codes.Add(status == 200 ? "ok" : status.ToString());
+                    string? expected = status switch { 200 => null, 400 => "validation_failed", 403 => "forbidden_role", _ => "order_immutable_in_status" };
+                    Assert.Equal(expected, status == 200 ? null : error.GetProperty("error_code").GetString());
+                }
+                return string.Join(" ", codes);
+            }
+
+            Assert.Equal(asked, await CodesAsync("coordinator", reason: false));
+            Assert.Equal(free, await CodesAsync("coordinator", reason: true));
+            Assert.Equal(free, await CodesAsync("manager", reason: false));
+            if (!action.EndsWith("complete", StringComparison.Ordinal))
+            {
+                Assert.Equal("403 403 403 403", await CodesAsync("operator", reason: true));
+            }
         }
 
         [Fact]
