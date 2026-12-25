@@ -114,6 +114,8 @@ namespace PrintWork.Desktop.Services
     {
         string RoutesRevision { get; }
         bool IsUpdateRequired { get; }
+        /// <summary>Lat 2 Office routes and events; null when this backend has none.</summary>
+        OfficeBridge? Office { get; }
         event Action<UpdateStatusView>? UpdateStatusChanged;
         Task<RoutesView> GetRoutesAsync(CancellationToken ct);
         Task<RoutesView> PutRoutesAsync(string expectedRevision, IReadOnlyList<RouteEdit> routes, CancellationToken ct);
@@ -198,6 +200,11 @@ namespace PrintWork.Desktop.Services
                         _backend.RequestExit();
                         return LocalResponse.NoContent();
                     default:
+                        if (_backend.Office is OfficeBridge office && await office.HandleAsync(r,
+                            () => _isCurrentDocument(r.WindowId, r.DocumentId), ct) is LocalResponse handled)
+                        {
+                            return handled;
+                        }
                         return KnownPaths.Contains(r.Path)
                             ? LocalResponse.Error(405, "method_not_allowed")
                             : LocalResponse.Error(404, "not_found");

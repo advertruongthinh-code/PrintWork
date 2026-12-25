@@ -25,13 +25,14 @@ namespace PrintWork.Desktop.Services
         private ReleaseManifestResponse? _manifest;
 
         public CoreBridgeBackend(ApiClient api, LocalConfigStore store, UpdateService updates,
-            Func<RememberedSession?> currentSession, Action exitForInstaller)
+            Func<RememberedSession?> currentSession, Action exitForInstaller, OfficeBridge? office = null)
         {
             _api = api;
             _store = store;
             _updates = updates;
             _currentSession = currentSession;
             _exitForInstaller = exitForInstaller;
+            Office = office;
             _update = new UpdateStatusView { CurrentVersion = api.ClientVersion, CanExit = true };
             updates.MandatoryUpdateRequired += (_, _) => SetState(v =>
             {
@@ -50,6 +51,8 @@ namespace PrintWork.Desktop.Services
                 }
             });
         }
+
+        public OfficeBridge? Office { get; }
 
         public event Action<UpdateStatusView>? UpdateStatusChanged;
 
