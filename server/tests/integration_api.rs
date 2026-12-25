@@ -2615,6 +2615,55 @@ async fn deployment_guard_preserves_legacy_clients_and_blocks_other_clusters() {
 }
 
 #[tokio::test]
+async fn sse_connect_sends_server_hello_with_manifest_versions_first() {
+    let h = TestHarness::new(0);
+    must(
+        std::fs::write(
+            h.updates_dir.join("release-manifest.json"),
+            json!({
+                "latest_version": "1.3.0",
+                "min_supported_version": "1.0.0",
+                "filename": "PrintWork-Portable-1.3.0-x64.zip",
+                "sha256": "a".repeat(64),
+                "signature": "SIG==",
+                "release_notes": "Notes"
+            })
+            .to_string(),
+        ),
+        "write manifest",
+    );
+    let token = h.login("in01").await;
+    let request = must(
+        Request::builder()
+            .uri("/api/events")
+            .header(header::AUTHORIZATION, format!("Bearer {token}"))
+            .header("X-PrintWork-Client-Version", "1.0.0")
+            .body(Body::empty()),
+        "SSE request",
+    );
+    let sse = must(h.router.clone().oneshot(request).await, "SSE response");
+    assert_eq!(sse.status(), StatusCode::OK);
+    let mut body = sse.into_body();
+    let mut next_event = async || -> Value {
+        let frame = must(must_some(body.frame().await, "SSE frame"), "SSE payload");
+        let data = must_some(frame.data_ref(), "SSE data");
+        let line = must(std::str::from_utf8(data), "SSE UTF-8");
+        let payload = must_some(line.strip_prefix("data: "), "SSE data prefix");
+        must(serde_json::from_str(payload.trim()), "SSE JSON")
+    };
+    let hello = next_event().await;
+    assert_eq!(
+        hello,
+        json!({
+            "type": "server.hello",
+            "latest_version": "1.3.0",
+            "min_supported_version": "1.0.0"
+        })
+    );
+    assert_eq!(next_event().await["type"], "stream_ready");
+}
+
+#[tokio::test]
 async fn diagnostics_counts_sse_connections_and_requires_manager_role() {
     let h = TestHarness::new(0);
     let manager = h.login("boss").await;

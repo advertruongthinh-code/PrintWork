@@ -15,7 +15,7 @@ use crate::auth::{
 use crate::config::{is_safe_installer_filename, read_release_manifest};
 use crate::domain::{NetworkZone, RoleCode};
 use crate::error::{AppError, ErrorCode};
-use crate::events::events_response;
+use crate::events::{events_response, server_hello_json};
 use crate::routes::{
     AppState, AuthSession, ClientPeerAddr, VerifiedDeviceId, catalogs::publish_session_revoked,
     ensure_role_allowed, verify_deployment_header,
@@ -272,5 +272,9 @@ pub async fn events(
         state.deployment_id,
         alert_through_event_id,
         receiver,
+        // A missing manifest skips the hello; GET /api/version and the 426 gate still apply.
+        read_release_manifest(&state.updates_dir)
+            .ok()
+            .map(|m| server_hello_json(&m.latest_version, &m.min_supported_version)),
     ))
 }
