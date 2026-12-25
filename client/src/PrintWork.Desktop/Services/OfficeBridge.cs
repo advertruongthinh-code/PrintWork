@@ -1231,7 +1231,7 @@ namespace PrintWork.Desktop.Services
 
         // ---- session and request helpers -----------------------------------------------------------------------------
 
-        private static bool IsOffice(string role) => role is "manager" or "coordinator";
+        internal static bool IsOffice(string role) => role is "manager" or "coordinator";
 
         private static void RequireCurrent(Call c)
         {

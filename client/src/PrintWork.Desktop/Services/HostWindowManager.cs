@@ -102,7 +102,7 @@ namespace PrintWork.Desktop.Services
     }
 
     /// <summary>
-    /// Opens the Web login window: WebView2 in a WinForms Form on Windows 8+, Chrome or Edge --app= (Chromium 109+) on Win7.
+    /// Opens the Web window (login or Office main): WebView2 in a WinForms Form on Windows 8+, Chrome or Edge --app= (Chromium 109+) on Win7.
     /// Any failure returns a resource key and App falls back to the WPF login. Lat 1 to 3a: App keeps the tray.
     /// </summary>
     internal sealed class HostWindowManager : IDisposable
@@ -112,13 +112,18 @@ namespace PrintWork.Desktop.Services
         public const int MinimumChromiumMajor = 109;
         public const int LoginCssWidth = 440;
         public const int LoginCssHeight = 454;
-
+        /// <summary>Same start and minimum size as the WPF Office shell.</summary>
+        public const int MainWidth = 1240;
+        public const int MainHeight = 860;
+        public const int MainMinWidth = 1024;
+        public const int MainMinHeight = 640;
 
         private readonly LocalWebHost _host;
         private readonly LocalConfigStore _store;
         private readonly bool _devTools;
         private Form? _form;
         private string? _windowId;
+        private bool _main;
         private Task _browserExit = Task.CompletedTask;
 
         public HostWindowManager(LocalWebHost host, LocalConfigStore store, bool devTools)
@@ -147,6 +152,50 @@ namespace PrintWork.Desktop.Services
             }
             // A Chrome window cannot be focused from here; reopening asks the browser for a new window with a fresh lease.
             return IsWin7(Environment.OSVersion.Version) ? TryOpenChromium(out failureKey) : TryOpenWebView2(out failureKey);
+        }
+
+        /// <summary>
+        /// After login or logout the host serves another page at /ui/{id}/: every loaded document dies, an open window takes the size of
+        /// that page and loads it. Chrome --app= cannot be driven from here, so its page is told to reload itself.
+        /// </summary>
+        public void SwitchPage(bool main)
+        {
+            _main = main;
+            if (_form is null && _windowId is not null)
+            {
+                _host.Broadcast("local.window", new Dictionary<string, string> { ["state"] = "reload" });
+            }
+            _host.InvalidateAllDocuments();
+            if (_form is not null)
+            {
+                ApplyLayout(_form);
+                foreach (Control control in _form.Controls)
+                {
+                    // Null while the browser starts: its boot URL then loads the new page anyway.
+                    (control as Microsoft.Web.WebView2.WinForms.WebView2)?.CoreWebView2?.Navigate(_host.Origin + "/ui/" + _windowId + "/");
+                }
+            }
+        }
+
+        private void ApplyLayout(Form form)
+        {
+            float scale = form.DeviceDpi / 96f;
+            Size Scaled(int width, int height) => new((int)Math.Round(width * scale), (int)Math.Round(height * scale));
+            Rectangle area = Screen.FromControl(form).WorkingArea;
+            Size Fit(Size size) => new(Math.Min(size.Width, area.Width), Math.Min(size.Height, area.Height));
+            form.WindowState = FormWindowState.Normal;
+            form.FormBorderStyle = _main ? FormBorderStyle.Sizable : FormBorderStyle.FixedSingle;
+            form.MaximizeBox = _main;
+            form.MinimumSize = _main ? Fit(Scaled(MainMinWidth, MainMinHeight)) : Size.Empty;
+            if (_main)
+            {
+                form.Size = Fit(Scaled(MainWidth, MainHeight));
+            }
+            else
+            {
+                form.ClientSize = Scaled(LoginCssWidth, LoginCssHeight);
+            }
+            form.Location = new Point(area.X + (area.Width - form.Width) / 2, area.Y + (area.Height - form.Height) / 2);
         }
 
         public void Activate()
@@ -330,14 +379,11 @@ namespace PrintWork.Desktop.Services
             var form = new Form
             {
                 Text = DesktopLocalizationProvider.Instance.Get(LocalizationKeys.AppTitle),
-                FormBorderStyle = FormBorderStyle.FixedSingle,
-                MaximizeBox = false,
-                StartPosition = FormStartPosition.CenterScreen,
+                StartPosition = FormStartPosition.Manual,
                 ShowIcon = false,
             };
             form.Controls.Add(web);
-            float scale = form.DeviceDpi / 96f;
-            form.ClientSize = new Size((int)Math.Round(LoginCssWidth * scale), (int)Math.Round(LoginCssHeight * scale));
+            ApplyLayout(form);
             form.FormClosed += (_, _) =>
             {
                 web.Dispose();
@@ -451,8 +497,8 @@ namespace PrintWork.Desktop.Services
                 scale = g.DpiX / 96f;
             }
             // shortcut: fixed frame allowance for the --app title bar and borders, measure per DPI on the Win7 rig before 3a.
-            int width = (int)Math.Round((LoginCssWidth + 16) * scale);
-            int height = (int)Math.Round((LoginCssHeight + 39) * scale);
+            int width = (int)Math.Round((_main ? MainWidth : LoginCssWidth + 16) * scale);
+            int height = (int)Math.Round((_main ? MainHeight : LoginCssHeight + 39) * scale);
             string profile = Path.Combine(_store.BaseDirectory, "AppProfile");
             var psi = new ProcessStartInfo(browser)
             {

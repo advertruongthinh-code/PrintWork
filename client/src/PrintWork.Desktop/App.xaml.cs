@@ -32,7 +32,8 @@ namespace PrintWork.Desktop
         private string? _qaDataDir;
         private LocalWebHost? _webHost;
         private HostWindowManager? _webWindows;
-        private bool _webLoginShown;
+        /// <summary>The Web window is the current surface, open or closed to the tray.</summary>
+        private bool _webShown;
         private Task _webBrowserExit = Task.CompletedTask;
 
         private Mutex? _singleInstanceMutex;
@@ -230,21 +231,27 @@ namespace PrintWork.Desktop
             var backend = new CoreBridgeBackend(_apiClient, _configStore, _updateService, () => _currentSession,
                 () => Dispatcher.Invoke(ExitForUpdateInstaller), office: _officeBridge);
             ConnectOfficeEvents(_officeBridge);
-            backend.Authenticated += (session, remember) => Dispatcher.BeginInvoke(new Action(() =>
+            backend.Authenticated += (session, remember) =>
+                Dispatcher.BeginInvoke(new Action(() => UseSession(session, remember, startMinimized: false)));
+            // Same tray notice as the WPF Office shell: the Web window may be closed to the tray.
+            _officeBridge.Push += (name, data) =>
             {
-                // Lat 1 keeps the WPF shell after login: the Web login window hands the shared Core session over.
-                _webWindows?.Close();
-                _webHost?.InvalidateAllDocuments();
-                UseSession(session, remember, startMinimized: false);
-            }));
+                if (name == "order_urgent_alert" && data is System.Text.Json.JsonElement alert &&
+                    alert.TryGetProperty("alert_kind", out System.Text.Json.JsonElement kind) && kind.GetString() == "offline_conflict")
+                {
+                    ILocalizationProvider loc = DesktopLocalizationProvider.Instance;
+                    Dispatcher.BeginInvoke(new Action(() => ShowTrayBalloon(
+                        loc.Get(LocalizationKeys.TrayUrgentTitle), loc.Get(LocalizationKeys.AlertKindKey("offline_conflict")), BalloonIcon.Warning)));
+                }
+            };
             backend.LogoutRequested += () => Dispatcher.BeginInvoke(new Action(() => _ = LogoutToLogin()));
             backend.ExitRequested += () => Dispatcher.BeginInvoke(new Action(() => _ = ExitCompletelyAsync()));
             StartWebHost(backend);
         }
 
         /// <summary>
-        /// Server events reach the bridge only while no WPF shell is open. Until the Web shell takes over the main window, --webui still
-        /// hands the session to WPF after login (Lat 1) and that shell stays the one consumer.
+        /// Server events reach the bridge only while no WPF shell is open: the shell of an operator, or of an Office user after the
+        /// Web window failed, stays the one consumer.
         /// </summary>
         private void ConnectOfficeEvents(OfficeBridge office)
         {
@@ -316,6 +323,10 @@ namespace PrintWork.Desktop
             }
             // Closing the QA window exits through the no-session rule wired in StartWebHost.
             string? failureKey = null;
+            if (_webHost is not null && _options.QaScenario == "office-2000")
+            {
+                _webWindows?.SwitchPage(main: true);
+            }
             if (_webWindows is null || !_webWindows.TryOpen(out failureKey))
             {
                 _configStore?.LogError("QA window could not open: " + (failureKey ?? "no host"));
@@ -323,20 +334,16 @@ namespace PrintWork.Desktop
             }
         }
 
-        private void StartWebHost(IBridgeBackend backend)
+        /// <summary>The loopback host with its bridge. app.html needs an Office session no WPF shell holds; everyone else gets login.html.</summary>
+        internal static LocalWebHost CreateWebHost(IBridgeBackend backend, Func<bool> wpfShellOpen, StartupOptions options)
         {
-            if (_configStore is null)
-            {
-                return;
-            }
             NativeBridgeController? controller = null;
             IReadOnlyDictionary<string, byte[]> files = LocalWebHost.LoadEmbeddedWebFiles(typeof(App).Assembly);
             var host = new LocalWebHost((request, ct) => controller!.HandleAsync(request, ct), files, LocalizationJsBuilder.Build())
             {
-                // An open WPF shell owns the session: its page stays the login page.
-                PageSelector = _ => _activeWindow is null && backend.Office?.HasSession == true && files.ContainsKey("app.html") ? "app.html" : "login.html",
-                QaPages = _options.Qa,
-                QaToday = _options.Mock ? OfficeQaDataset.DefaultAnchorDay : null,
+                PageSelector = _ => !wpfShellOpen() && backend.Office?.HasSession == true && files.ContainsKey("app.html") ? "app.html" : "login.html",
+                QaPages = options.Qa,
+                QaToday = options.Mock ? OfficeQaDataset.DefaultAnchorDay : null,
             };
             controller = new NativeBridgeController(backend, host.IsCurrentDocument);
             backend.UpdateStatusChanged += status => host.Broadcast("local.update_status", status);
@@ -345,6 +352,19 @@ namespace PrintWork.Desktop
                 office.Push += host.Broadcast;
                 host.StreamOpened += office.AnnounceNasStatus;
             }
+            return host;
+        }
+
+        /// <summary>Under --webui an Office user stays in the Web window; operators keep the WPF Workshop shell until Lat 3a.</summary>
+        internal static bool UsesWebShell(ActorInfo actor, bool webWindow) => webWindow && OfficeBridge.IsOffice(actor.RoleCode);
+
+        private void StartWebHost(IBridgeBackend backend)
+        {
+            if (_configStore is null)
+            {
+                return;
+            }
+            LocalWebHost host = CreateWebHost(backend, () => _activeWindow is not null, _options);
             host.Start();
             _webHost = host;
             if (!_options.Headless)
@@ -359,7 +379,7 @@ namespace PrintWork.Desktop
                         Shutdown(0);
                     }
                 };
-                _webWindows.WebWindowFailed += failureKey => Dispatcher.BeginInvoke(new Action(() => FallBackToWpfLogin(failureKey)));
+                _webWindows.WebWindowFailed += failureKey => Dispatcher.BeginInvoke(new Action(() => FallBackToWpf(failureKey)));
             }
         }
 
@@ -448,7 +468,7 @@ namespace PrintWork.Desktop
             _configStore.SaveUiPreferences(prefs);
         }
 
-        public bool OpenSettingsModal(Window owner)
+        public bool OpenSettingsModal(Window? owner)
         {
             if (_configStore is null || _updateService is null)
             {
@@ -489,7 +509,8 @@ namespace PrintWork.Desktop
             settingsItem.Click += (_, _) =>
             {
                 RestoreActiveWindow();
-                if (_activeWindow is not null)
+                // The Web login page has its own settings; the signed-in Web window uses this dialog.
+                if (_activeWindow is not null || (_webShown && _currentSessionId.HasValue))
                 {
                     OpenSettingsModal(_activeWindow);
                 }
@@ -623,9 +644,9 @@ namespace PrintWork.Desktop
             }
             if (_activeWindow is null)
             {
-                if (_webLoginShown && _webWindows is not null)
+                if (_webShown && _webWindows is not null)
                 {
-                    ShowWebLogin();
+                    ShowWebWindow();
                     return;
                 }
                 _wakeRequested = true;
@@ -743,7 +764,6 @@ namespace PrintWork.Desktop
 
         private void UseSession(RememberedSession session, bool rememberLogin, bool startMinimized)
         {
-            _webLoginShown = false;
             _thumbImageCache?.Clear();
             _thumbScheduler?.ResetScope(session.DeploymentId, session.CanonicalUsername);
             _currentSession = session;
@@ -789,43 +809,53 @@ namespace PrintWork.Desktop
             }
             if (_webWindows is not null)
             {
-                // Login or logout: documents of the previous session are dead, the WPF shell closes, the Web login opens.
-                _webHost?.InvalidateAllDocuments();
-                if (_activeWindow is not null)
-                {
-                    _isTransitioningWindow = true;
-                    try
-                    {
-                        _activeWindow.Close();
-                    }
-                    finally
-                    {
-                        _isTransitioningWindow = false;
-                    }
-                    _activeWindow = null;
-                }
-                _webLoginShown = true;
-                if (!startMinimized || _wakeRequested)
-                {
-                    ShowWebLogin();
-                }
+                HandOverToWeb(main: false, startMinimized);
                 return;
             }
             ShowWpfLoginWindow(startMinimized);
         }
 
-        private void ShowWebLogin()
+        /// <summary>Login, logout or restore: the WPF shell closes, documents of the previous session die, the Web window shows its new page.</summary>
+        private void HandOverToWeb(bool main, bool startMinimized)
+        {
+            if (_activeWindow is UpdateGateWindow)
+            {
+                // The 426 gate opened meanwhile and keeps the screen.
+                return;
+            }
+            if (_activeWindow is not null)
+            {
+                _isTransitioningWindow = true;
+                try
+                {
+                    _activeWindow.Close();
+                }
+                finally
+                {
+                    _isTransitioningWindow = false;
+                }
+                _activeWindow = null;
+            }
+            _webShown = true;
+            _webWindows?.SwitchPage(main);
+            if (!startMinimized || _wakeRequested)
+            {
+                ShowWebWindow();
+            }
+        }
+
+        private void ShowWebWindow()
         {
             _wakeRequested = false;
             if (_webWindows is null || _webWindows.TryOpen(out string? failureKey))
             {
                 return;
             }
-            FallBackToWpfLogin(failureKey ?? LocalizationKeys.HostChromiumMissing);
+            FallBackToWpf(failureKey ?? LocalizationKeys.HostChromiumMissing);
         }
 
         /// <summary>Missing or failed WebView2, no browser or Chromium below 109: say why and keep working in WPF.</summary>
-        private void FallBackToWpfLogin(string failureKey)
+        private void FallBackToWpf(string failureKey)
         {
             if (_webWindows is null)
             {
@@ -833,7 +863,7 @@ namespace PrintWork.Desktop
             }
             if (_apiClient is null)
             {
-                // --qa --mock has no Core for a WPF login.
+                // --qa --mock has no Core for a WPF window.
                 _configStore?.LogError("QA window failed: " + failureKey);
                 Shutdown(1);
                 return;
@@ -842,7 +872,12 @@ namespace PrintWork.Desktop
             ShowTrayBalloon(loc.Get(LocalizationKeys.AppTitle), loc.Get(failureKey), BalloonIcon.Warning);
             _webWindows.Dispose();
             _webWindows = null;
-            _webLoginShown = false;
+            _webShown = false;
+            if (_currentSession is RememberedSession session)
+            {
+                OpenShellForActor(session.Session.Actor);
+                return;
+            }
             ShowWpfLoginWindow(startMinimized: false);
         }
 
@@ -885,6 +920,19 @@ namespace PrintWork.Desktop
             }
 
             UpdateTrayTooltip(actor);
+            if (UsesWebShell(actor, _webWindows is not null))
+            {
+                HandOverToWeb(main: true, startMinimized);
+                if (_webShown)
+                {
+                    // Otherwise the 426 gate stays closed to events, or the fallback opened the WPF shell, which starts the stream itself.
+                    _eventListener.Start();
+                }
+                return;
+            }
+            _webShown = false;
+            _webWindows?.Close();
+            _webHost?.InvalidateAllDocuments();
             ILocalizationProvider loc = DesktopLocalizationProvider.Instance;
             try
             {
@@ -934,7 +982,7 @@ namespace PrintWork.Desktop
             }
             _ = _eventListener?.StopAsync();
             _webWindows?.Close();
-            _webLoginShown = false;
+            _webShown = false;
             var win = new UpdateGateWindow(_apiClient, _updateService, _configStore, preloadedManifest, ExitForUpdateInstaller, failureKey: failureKey);
             SwapActiveWindow(win, showWindow: true);
         }
@@ -1051,9 +1099,10 @@ namespace PrintWork.Desktop
                 workshop.CancelPendingWork();
             }
             SetRememberLogin(false);
-            _officeBridge?.EndSession();
             _currentSession = null;
             _currentSessionId = null;
+            // The page reloads on this event and must already find no session.
+            _officeBridge?.EndSession();
             UpdateTrayTooltip(null);
         }
 
