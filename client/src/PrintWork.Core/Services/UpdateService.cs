@@ -26,6 +26,27 @@ namespace PrintWork.Core.Services
         public ReleaseManifestResponse? Manifest { get; set; }
     }
 
+    public sealed class PreparedPortableUpdate
+    {
+        internal PreparedPortableUpdate(PortableSwapJournal journal, string packagePath, string recoveryDirectory,
+            ReleaseManifestResponse manifest)
+        {
+            Journal = journal;
+            PackagePath = packagePath;
+            RecoveryDirectory = recoveryDirectory;
+            Manifest = manifest;
+        }
+
+        public PortableSwapJournal Journal { get; }
+        public string RunId => Journal.RunId;
+        public string InstallRoot => Journal.TargetDir;
+        public string PackagePath { get; }
+
+        /// <summary>Verified copy of the running Desktop, started with <c>--apply-portable-update</c>.</summary>
+        public string RecoveryDirectory { get; }
+        public ReleaseManifestResponse Manifest { get; }
+    }
+
     public sealed class UpdateService
     {
         private const int MinimumRsaKeySizeBits = 3072;
@@ -397,6 +418,77 @@ namespace PrintWork.Core.Services
                 }
                 throw;
             }
+        }
+
+        /// <summary>
+        /// Preparation phase of the two-phase Portable update: downloads and verifies the signed package into
+        /// <c>UpdatesDirectory/&lt;run_id&gt;/</c>, test-extracts it, copies the running Desktop to
+        /// <c>recovery/</c> and writes the journal. Nothing in the install folder changes here.
+        /// </summary>
+        public async Task<(PreparedPortableUpdate? Prepared, string? ErrorKey)> PreparePortableUpdateAsync(
+            ReleaseManifestResponse manifest, IProgress<double>? progress = null, CancellationToken ct = default)
+        {
+            string safeFileName = Path.GetFileName(manifest.Filename.Trim());
+            if (!PrintWorkSemVer.TryParse(_apiClient.ClientVersion, out PrintWorkSemVer? current) || current is null ||
+                !PrintWorkSemVer.TryParse(manifest.LatestVersion, out PrintWorkSemVer? target) || target is null ||
+                target <= current)
+            {
+                return (null, LocalizationKeys.UpdateDowngradeBlocked);
+            }
+            if (!safeFileName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) ||
+                !string.Equals(safeFileName, manifest.Filename.Trim(), StringComparison.Ordinal) ||
+                !string.Equals(manifest.DownloadUrl.Trim(), $"/api/updates/{safeFileName}", StringComparison.Ordinal))
+            {
+                return (null, LocalizationKeys.UpdateIntegrityFailed);
+            }
+
+            string appDir = Path.GetFullPath(AppDomain.CurrentDomain.BaseDirectory)
+                .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            string installRoot = FindInstallRoot(appDir);
+            var swap = new PortableSwapService(_configStore);
+            PortableSwapJournal journal = swap.BeginRun(installRoot,
+                new PortablePackageInfo { Version = current.Raw },
+                new PortablePackageInfo { Version = manifest.LatestVersion, Sha256 = manifest.Sha256.Trim().ToLowerInvariant() });
+            string runDir = swap.RunDirectory(journal.RunId);
+            string packagePath = swap.PackagePath(journal.RunId);
+            string checkDir = Path.Combine(runDir, "check");
+            try
+            {
+                await _apiClient.DownloadUpdateToFileAsync($"/api/updates/{safeFileName}", packagePath + ".part", progress, ct);
+                File.Move(packagePath + ".part", packagePath);
+                bool valid;
+                using (var pinned = new FileStream(packagePath, FileMode.Open, FileAccess.Read, FileShare.Read))
+                {
+                    valid = VerifyPackageStreamIntegrity(pinned, manifest.LatestVersion, manifest.Sha256, manifest.Signature) &&
+                        ExtractPortablePackageSafe(pinned, checkDir);
+                }
+                TryDeleteDirectory(checkDir);
+                if (!valid)
+                {
+                    TryDeleteDirectory(runDir);
+                    return (null, LocalizationKeys.UpdateIntegrityFailed);
+                }
+
+                ct.ThrowIfCancellationRequested();
+                swap.SaveManifest(journal.RunId, manifest);
+                string recovery = swap.PrepareRecoveryCopy(journal, appDir);
+                return (new PreparedPortableUpdate(journal, packagePath, recovery, manifest), null);
+            }
+            catch
+            {
+                TryDeleteDirectory(runDir);
+                throw;
+            }
+        }
+
+        /// <summary>The fixed-launcher root when running from <c>app-&lt;version&gt;</c>, else the flat app folder.</summary>
+        public static string FindInstallRoot(string appDir)
+        {
+            string? parent = Path.GetDirectoryName(appDir);
+            return parent is not null && PortableLayout.IsAppDirName(Path.GetFileName(appDir)) &&
+                File.Exists(Path.Combine(parent, PortableLayout.CurrentFileName))
+                ? parent
+                : appDir;
         }
 
         public static bool ExtractPortablePackageSafe(Stream zipStream, string stageDir)

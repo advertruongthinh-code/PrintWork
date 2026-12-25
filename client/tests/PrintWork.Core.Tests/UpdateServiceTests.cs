@@ -16,6 +16,48 @@ namespace PrintWork.Core.Tests
     public sealed class UpdateServiceTests
     {
         [Fact]
+        public async Task PreparePortableUpdateRejectsUnsignedPackageAndLeavesNoRunFolder()
+        {
+            using var tmp = new TempDirScope();
+            var store = new LocalConfigStore(tmp.Path);
+            byte[] zip;
+            using (var ms = new MemoryStream())
+            {
+                using (var archive = new ZipArchive(ms, ZipArchiveMode.Create, leaveOpen: true))
+                {
+                    using var writer = new StreamWriter(archive.CreateEntry("PrintWork.Desktop.exe").Open());
+                    writer.Write("v1.1.0");
+                }
+                zip = ms.ToArray();
+            }
+            string sha;
+            using (var sha256 = SHA256.Create())
+            {
+                sha = BitConverter.ToString(sha256.ComputeHash(zip)).Replace("-", string.Empty).ToLowerInvariant();
+            }
+            using var handler = new StubHttpHandler((_, _) => new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(zip) });
+            using var api = new ApiClient(store, "1.0.0", handler);
+            var updates = new UpdateService(api, store);
+            var manifest = new ReleaseManifestResponse
+            {
+                LatestVersion = "1.1.0",
+                MinSupportedVersion = "1.0.0",
+                Filename = "PrintWork-Portable-1.1.0-x64.zip",
+                DownloadUrl = "/api/updates/PrintWork-Portable-1.1.0-x64.zip",
+                Sha256 = sha,
+                Signature = Convert.ToBase64String(new byte[384]),
+            };
+
+            var (prepared, error) = await updates.PreparePortableUpdateAsync(manifest);
+
+            Assert.Null(prepared);
+            Assert.Equal(LocalizationKeys.UpdateIntegrityFailed, error);
+            Assert.Empty(Directory.GetDirectories(store.UpdatesDirectory));
+            manifest.LatestVersion = "1.0.0";
+            Assert.Equal(LocalizationKeys.UpdateDowngradeBlocked, (await updates.PreparePortableUpdateAsync(manifest)).ErrorKey);
+        }
+
+        [Fact]
         public void ServerHelloRaisesSoftSignalOncePerVersionAndNeverLocks()
         {
             using var tmp = new TempDirScope();
