@@ -304,6 +304,31 @@ namespace PrintWork.Core.Tests
             Assert.Empty(fx.LeftoverWorkDirs());
         }
 
+        [Theory]
+        [InlineData(FileShare.Read, PortableSwapPhase.Staged, "v1.0.0")]
+        [InlineData(FileShare.None, PortableSwapPhase.Staged, "v1.0.0")]
+        [InlineData(FileShare.Read, PortableSwapPhase.NewMoved, "v1.1.0")]
+        [InlineData(FileShare.None, PortableSwapPhase.NewMoved, "v1.1.0")]
+        public void StartupLeavesARunWhoseJournalAnotherProgramHoldsAndFinishesItNextTime(FileShare share, PortableSwapPhase lossAfter, string active)
+        {
+            using var fx = new Fixture();
+            var swap = new PortableSwapService(fx.Store) { AfterStep = phase => { if (phase == lossAfter) throw new SimulatedPowerLoss(); } };
+            var (package, manifest) = fx.Package("1.1.0");
+            PortableSwapJournal journal = fx.Begin(swap, manifest);
+            Assert.Throws<SimulatedPowerLoss>(() => swap.Apply(journal, package, manifest, fx.PublicKey));
+
+            using (new FileStream(Path.Combine(swap.RunDirectory(journal.RunId), "journal.json"), FileMode.Open, FileAccess.Read, share))
+            {
+                Assert.Empty(fx.Startup()!);
+            }
+
+            Assert.Empty(Directory.GetFiles(swap.RunDirectory(journal.RunId), "*.corrupt-*"));
+            Assert.Equal(lossAfter, swap.LoadJournal(journal.RunId, fx.Root)!.CompletedPhase);
+            Assert.Empty(fx.Startup()!);
+            Assert.False(Directory.Exists(swap.RunDirectory(journal.RunId)));
+            Assert.Equal(active, fx.ActiveExeText());
+        }
+
         [Fact]
         public void StartupReportsARunItCannotFinishAndKeepsItsFolder()
         {

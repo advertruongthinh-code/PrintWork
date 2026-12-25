@@ -1504,6 +1504,7 @@ namespace PrintWork.Core.Services
         /// <summary>
         /// Reads a durable file. A file that is empty or fails <paramref name="accept"/> is renamed to
         /// <c>&lt;path&gt;.corrupt-&lt;utc&gt;</c> and the <c>.bak</c> copy is tried; contents are never logged.
+        /// A file another program still holds after a short retry is Unreadable for now: neither moved aside nor replaced by its backup.
         /// </summary>
         public DurableLoadStatus ReadBytesDurable(string path, Func<byte[], bool> accept)
         {
@@ -1514,21 +1515,29 @@ namespace PrintWork.Core.Services
                 {
                     return DurableLoadStatus.Missing;
                 }
-                if (File.Exists(path))
+                try
                 {
-                    if (TryAcceptNoLock(path, accept))
+                    if (File.Exists(path))
                     {
-                        return DurableLoadStatus.Loaded;
+                        if (TryAcceptNoLock(path, accept))
+                        {
+                            return DurableLoadStatus.Loaded;
+                        }
+                        string quarantine = $"{path}.corrupt-{DateTime.UtcNow:yyyyMMdd'T'HHmmssfff'Z'}";
+                        RetryWhileBusy(() => File.Move(path, quarantine));
+                        LogWarning($"Unreadable local file moved aside: {Path.GetFileName(quarantine)}");
                     }
-                    string quarantine = $"{path}.corrupt-{DateTime.UtcNow:yyyyMMdd'T'HHmmssfff'Z'}";
-                    File.Move(path, quarantine);
-                    LogWarning($"Unreadable local file moved aside: {Path.GetFileName(quarantine)}");
+                    if (File.Exists(backup) && TryAcceptNoLock(backup, accept))
+                    {
+                        WriteBytesAtomicFlushedNoLock(path, File.ReadAllBytes(backup));
+                        LogWarning($"Local file restored from backup: {Path.GetFileName(path)}");
+                        return DurableLoadStatus.RecoveredFromBackup;
+                    }
                 }
-                if (File.Exists(backup) && TryAcceptNoLock(backup, accept))
+                catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
                 {
-                    WriteBytesAtomicFlushedNoLock(path, File.ReadAllBytes(backup));
-                    LogWarning($"Local file restored from backup: {Path.GetFileName(path)}");
-                    return DurableLoadStatus.RecoveredFromBackup;
+                    LogWarning($"Local file is held by another program: {Path.GetFileName(path)}");
+                    return DurableLoadStatus.Unreadable;
                 }
                 LogWarning($"Local file and backup are unreadable: {Path.GetFileName(path)}");
                 return DurableLoadStatus.Unreadable;
@@ -1537,15 +1546,35 @@ namespace PrintWork.Core.Services
 
         private static bool TryAcceptNoLock(string path, Func<byte[], bool> accept)
         {
+            byte[] raw = Array.Empty<byte>();
+            RetryWhileBusy(() => raw = File.ReadAllBytes(path));
             try
             {
-                byte[] raw = File.ReadAllBytes(path);
                 return raw.Length != 0 && accept(raw);
             }
             catch (Exception ex) when (ex is IOException || ex is JsonException || ex is CryptographicException ||
                 ex is UnauthorizedAccessException || ex is NotSupportedException || ex is ArgumentException)
             {
                 return false;
+            }
+        }
+
+        /// <summary>ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION or ERROR_UNABLE_TO_REMOVE_REPLACED: antivirus or backup holds the file.</summary>
+        internal static bool IsBusy(Exception ex) => ex is IOException && (ex.HResult & 0xFFFF) is 32 or 33 or 1175;
+
+        private static void RetryWhileBusy(Action action)
+        {
+            for (int attempt = 1; ; attempt++)
+            {
+                try
+                {
+                    action();
+                    return;
+                }
+                catch (IOException ex) when (IsBusy(ex) && attempt < 4)
+                {
+                    Thread.Sleep(100);
+                }
             }
         }
 
@@ -1562,7 +1591,7 @@ namespace PrintWork.Core.Services
             {
                 if (File.Exists(path))
                 {
-                    File.Replace(tmpPath, path, path + ".bak");
+                    RetryWhileBusy(() => File.Replace(tmpPath, path, path + ".bak"));
                 }
                 else
                 {

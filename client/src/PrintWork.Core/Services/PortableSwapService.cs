@@ -454,9 +454,13 @@ namespace PrintWork.Core.Services
             }
         }
 
-        /// <summary>Completes or undoes an interrupted run from its journal; safe to run repeatedly.</summary>
+        /// <summary>
+        /// Completes or undoes an interrupted run from its journal; safe to run repeatedly. While another program holds
+        /// one of its files the run stays unfinished and the unchanged phase is returned; the next start continues it.
+        /// </summary>
         public PortableSwapPhase Recover(PortableSwapJournal journal)
         {
+            PortableSwapPhase before = journal.CompletedPhase;
             string root = journal.TargetDir;
             string appDir = PortableLayout.AppDirName(journal.NewPackage.Version);
             string finalDir = Path.Combine(root, appDir);
@@ -494,7 +498,18 @@ namespace PrintWork.Core.Services
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
             {
                 _store.LogWarning($"Portable update recovery failed for run {journal.RunId}: {ex.GetType().Name}");
-                return Finish(journal, PortableSwapPhase.NeedsIntervention);
+                if (LocalConfigStore.IsBusy(ex))
+                {
+                    return before;
+                }
+                try
+                {
+                    return Finish(journal, PortableSwapPhase.NeedsIntervention);
+                }
+                catch (Exception save) when (save is IOException || save is UnauthorizedAccessException)
+                {
+                    return before; // the journal itself cannot be written now
+                }
             }
         }
 
