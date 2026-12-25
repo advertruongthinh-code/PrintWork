@@ -301,7 +301,8 @@ P1  Kiểm tra (không đổi dữ liệu nghiệp vụ): LAN, SSH, host key, ch
                           mỗi SID trong bảng phân giải được trong AD hiện tại (SID mồ côi bị liệt kê kèm
                           display_name_snapshot, chặn nếu không còn manager nào phân giải được);
                           báo trước nếu lần nâng cấp này thu hồi mọi phiên; gói server phải khai max_schema_version = 8
-                          hoặc 9 (đường nâng đã thử: 7 -> 8, 8 -> 8, 7 -> 9, 8 -> 9, 9 -> 9); tài khoản canary phải là manager
+                          hoặc 9 (đường nâng được nhận: 7 -> 8, 8 -> 8, 7 -> 9, 8 -> 9, 9 -> 9; lược đồ 9 mới kiểm trên NAS giả);
+                          tài khoản canary phải là manager
 P2  Khóa triển khai    : tạo lockfile trên DS923+ (máy, người dùng, giờ, hạn dùng); còn hạn thì dừng
 P3  Sao lưu            : sqlite3 .backup; .env + compose + release-manifest.json + role-mapping.json chép vào
                           ${PRINTWORK_HOME}/deploy-state/<mốc thời gian>/ (thư mục 0700, tệp 0600, của root, ngoài backup/);
@@ -342,7 +343,7 @@ P10 Kiểm DS918+, nâng ngưỡng, mở khóa: DS918+ chỉ đọc (SMB/ACL San
 | Giai đoạn lỗi | Trạng thái còn lại | Hành động |
 | --- | --- | --- |
 | P1 đến P2 | chưa đổi gì | dừng, báo lý do; lockfile mồ côi được gỡ khi quá hạn dùng (mã tiến trình chỉ có nghĩa trên máy ghi nó, nên không dùng để quyết định) |
-| P3 đến P5 | chưa chạy bản mới | gia hạn khóa trước (mất khóa thì không đụng gì); xóa tệp tạm, gỡ image vừa nạp (P4), đặt lại `.env` và compose từ bản P3 sau khi kiểm lại mã băm, `DEPLOYMENT_ID`, lược đồ, revision và không còn tác nhân ghi; chạy lại server cũ nếu lúc đầu server đang chạy và chờ health đạt. Chỉ khi đó lượt mới đóng là `Aborted`; bước nào lỗi thì lượt để mở là `NeedsManualRecovery` |
+| P3 đến P5 | chưa chạy bản mới | gia hạn khóa trước (mất khóa thì không đụng gì); xóa tệp tạm, gỡ image vừa nạp (P4), đặt lại `.env` và compose từ bản P3 sau khi kiểm lại mã băm, `DEPLOYMENT_ID`, lược đồ, revision và không còn tác nhân ghi; chạy lại server cũ nếu lúc đầu server đang chạy và chờ health đạt. Chỉ khi đó lượt mới đóng là `Aborted`; bước nào lỗi thì lượt để mở là `NeedsManualRecovery`. Không đặt lại được cấu hình thì vẫn chạy lại server cũ để xưởng làm việc tiếp, vì container cũ giữ cấu hình lúc được tạo. Server cũ chỉ ở trạng thái dừng khi `DEPLOYMENT_ID`, lược đồ hoặc quyền đã đổi trong lúc dừng |
 | P6 đến P7 | đã ghi `start_requested`, dữ liệu có thể đã đổi | không quay lui, không dừng server, không đổi manifest; lượt để mở là `NeedsManualRecovery` chờ chủ dự án |
 | P8 | manifest đổi (ghi nguyên tử) hoặc chưa | khôi phục manifest từ bản sao lưu; bản mới giữ chạy, vẫn phục vụ client cũ vì ngưỡng cũ |
 | P9 | tải thử lỗi | khôi phục manifest cũ, báo chủ dự án; không nâng ngưỡng |
@@ -360,14 +361,18 @@ P10 Kiểm DS918+, nâng ngưỡng, mở khóa: DS918+ chỉ đọc (SMB/ACL San
 *   Mọi giai đoạn lỗi đều gỡ khóa triển khai sau khi lưu trạng thái cuối; khóa mồ côi chỉ do tiến trình bị chết và được gỡ theo bảng trên.
 *   Không có quay lui tự động sau P6 (thay quy tắc cũ "quay lui tự động ở P7", theo mốc M0b của [Client v2](printwork-client-v2-webui.md)). Nút quay lui thủ công chỉ quay về phiên bản trước đã sao lưu, và bị chặn khi còn lượt chưa kết thúc hoặc khi lược đồ DB đã cao hơn lược đồ lúc sao lưu. Bản cũ không mở được DB v9: sửa tiến, hoặc khôi phục bản sao lưu đã kiểm chứng khi chủ dự án chấp thuận. Khôi phục SQLite do chủ dự án quyết định thủ công, khi nghi ngờ migration hoặc dữ liệu hỏng. Migration `0006` chỉ thêm cột nên quay lui image cũ không cần khôi phục SQLite; image cũ phải mở được SQLite có `user_version = 6` (kiểm ở E2E-4).
 
-**Đóng lượt chưa kết thúc.** Khi `deploy-state/` còn một nhật ký lượt chưa đóng, Deployer chặn Upgrade và Rollback, hiện cảnh báo mỗi lần mở. Nút `Xử lý lượt triển khai dở` ở tab `Dữ liệu` lấy khóa triển khai, hiện pha, bản sao lưu và revision, kiểm lại hiện trạng rồi mới hỏi. Không xác nhận thì không đổi gì. Khi đóng, nhật ký ghi người xử lý và cách xử lý.
+**Đóng lượt chưa kết thúc.** Khi `deploy-state/` còn một nhật ký lượt chưa đóng, Deployer chặn Upgrade, Rollback và Khôi phục, hiện cảnh báo mỗi lần mở. Server không trả lời thì cảnh báo nói trước hết là PrintWork đang dừng. Nút `Xử lý lượt triển khai dở` ở tab `Dữ liệu` lấy khóa triển khai, kiểm lại hiện trạng rồi mới hỏi. Mỗi hiện trạng có đúng một cách đóng, nên không lượt nào bị kẹt. Không xác nhận thì không đổi gì. Xác nhận chỉ có hiệu lực với đúng danh sách quyền đang hiện: tệp ánh xạ đổi sau đó thì phải xem lại. Khi đóng, nhật ký ghi người xử lý (tài khoản NAS, máy, người dùng Windows), cách xử lý và revision quyền đã chấp nhận.
 
-| Hiện trạng | Cách đóng duy nhất được mở |
+| Hiện trạng | Cách đóng |
 | --- | --- |
-| Chưa ghi `start_requested` | đặt lại cấu hình P3 và chạy lại bản cũ nếu lúc đầu bản cũ đang chạy |
-| Đã ghi `start_requested`, bản mới đạt kiểm tra lại | giữ bản mới chạy; ghi số quyền còn khác với trước khi nâng cấp |
-| Bootstrap mới, không có database lẫn container | đóng lượt, không đổi gì |
-| Đã ghi `start_requested`, bản mới không đạt | chỉ đóng bằng một lần khôi phục bản sao lưu có xác nhận; bản sao lưu phải cùng `DEPLOYMENT_ID` và không chứa thay đổi quyền đang dở |
+| Bản cũ và database của nó còn nguyên, chưa ghi `start_requested` | đặt lại cấu hình P3 nếu bản lưu còn tốt, chạy lại bản cũ nếu lúc đầu bản cũ đang chạy; quyền hiện tại được giữ |
+| Bản mới đang chạy, health đạt | giữ bản mới chạy. Đăng nhập thử lại nếu P7 chưa đạt và có tài khoản thử, nếu không thì nói rõ là chưa thử lại. Sau khi đóng, nhắc triển khai lại vì P8 đến P10 bị bỏ qua và máy trạm chưa nhận bản mới |
+| Bản mới không hoạt động, bản sao lưu và cấu hình P3 còn tốt | quay về bản cũ: sao lưu database hiện tại, đặt lại database và cấu hình P3, thu hồi mọi phiên, giữ `role-mapping.json` hiện tại, chạy bản cũ. Báo trước là lệnh tạo sau thời điểm sao lưu sẽ mất. Bị ngắt giữa chừng thì làm lại được |
+| Bản mới không hoạt động và không còn đường về bản cũ, hoặc cài mới đã có database | dừng PrintWork, giữ dữ liệu, đóng lượt để triển khai một phiên bản đã sửa |
+| Cài mới chưa có database | gỡ container của chính lượt đó, đóng lượt. Deployer cho kết nối tới NAS này khi lượt đó còn mở |
+
+*   Quyền server đang nạp (`hash_prefix` của health) khác tệp trên NAS thì không cho đóng, báo rõ và để server chạy tiếp. Khởi động lại `printwork-server` để nạp tệp rồi xử lý lại.
+*   Mất kết nối trong lúc kiểm không bao giờ được hiểu là bản mới hỏng.
 
 ### 5b. Sao lưu database có phiên bản, xóa và khôi phục
 
@@ -403,8 +408,8 @@ P10 Kiểm DS918+, nâng ngưỡng, mở khóa: DS918+ chỉ đọc (SMB/ACL San
 
 *   `deploy-state/` thuộc `root:root 0700`, không chấp nhận liên kết. Server chạy bằng tài khoản sở hữu `${PRINTWORK_HOME}` và mount cả volume, nên compose che thư mục này trong container bằng một `tmpfs` rỗng (`PRINTWORK_HOME_IN_CONTAINER`).
 *   Mọi tệp trong đó được kiểm SHA-256 khi nhận, đồng bộ rồi mới đổi tên. `snapshot.complete` chứa mã băm của từng tệp P3 và được ghi sau cùng; lệch một tệp thì không đặt lại gì.
-*   Phân biệt lần nâng cấp M0b đầu tiên với việc mất `deploy-state/`: `.env` do M0b ghi có dòng `PRINTWORK_HOME_IN_CONTAINER`. Thiếu `deploy-state/` hoặc thư mục không thuộc root mà không có dòng này là NAS chưa từng qua M0b: Deployer tạo thư mục, hoặc chuyển thư mục cũ sang root. Có dòng này thì dừng ở P2. Khi đó, ví dụ sau khi phục hồi NAS từ Hyper Backup, chủ dự án phải xác nhận không còn lượt dở rồi tự tạo lại thư mục rỗng `root:root 0700`.
-*   Bản ký từ chối gói server có `max_schema_version` từ 8 khi `min_deployer_version` dưới `0.8.0`, phiên bản đầu tiên có Deployer M0b (không tính hậu tố `-rc`).
+*   Phân biệt lần nâng cấp M0b đầu tiên với việc mất `deploy-state/`: `.env` do M0b ghi có dòng `PRINTWORK_HOME_IN_CONTAINER`. Thiếu `deploy-state/` hoặc thư mục không thuộc root mà không có dòng này là NAS chưa từng qua M0b: Deployer tạo thư mục mới. Thư mục cũ không thuộc root không được đọc hay nhận lại, mà được dời sang `deploy-state.before-<giờ UTC>`, vì tài khoản chạy server có thể đã đặt nhật ký giả vào đó. Bản xác nhận ma trận quyền nằm trong thư mục cũ nên phải xác nhận lại. Có dòng này thì dừng ở P2 với mã lỗi `DeployStateLost`. Khi đó, ví dụ sau khi phục hồi NAS từ Hyper Backup, chủ dự án bấm `Xử lý lượt triển khai dở` và xác nhận không còn lượt dở để Deployer tạo lại thư mục.
+*   Bản ký từ chối gói server có `max_schema_version` từ 8 khi `min_deployer_version` dưới `0.8.0`, phiên bản đầu tiên có Deployer M0b. So theo SemVer đầy đủ, vì các bản `0.8.0-rc` đầu được đóng gói trước M0b. Riêng khi ký một bản `0.8.0-rc.N`, `min_deployer_version` phải từ chính bản đó trở lên.
 
 **Nhật ký.** Mọi thao tác sao lưu, xóa, khôi phục ghi nhật ký trên máy quản trị (không chứa bí mật) và trên NAS tại `deploy-state/deploy.log` (DC-6).
 
