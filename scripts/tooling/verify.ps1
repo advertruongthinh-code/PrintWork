@@ -43,8 +43,8 @@ function Invoke-PrintWorkWebUiNodeChecks {
   try {
     & node 'scripts/tooling/test-webui-compat.mjs'
     if ($LASTEXITCODE -ne 0) { throw 'WebUI compatibility gate failed' }
-    & node --test 'client/tests/WebUI/gh-filter-engine.test.mjs'
-    if ($LASTEXITCODE -ne 0) { throw 'WebUI filter engine unit tests failed' }
+    & node --test 'tests/tooling/webui-compat-rules.test.mjs' 'client/tests/WebUI/gh-filter-engine.test.mjs'
+    if ($LASTEXITCODE -ne 0) { throw 'WebUI compatibility rule samples or filter engine unit tests failed' }
   } finally { Pop-Location }
 }
 

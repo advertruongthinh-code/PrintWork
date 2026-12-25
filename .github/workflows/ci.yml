@@ -113,7 +113,7 @@ jobs:
           if (Test-Path -LiteralPath 'client/PrintWork.sln' -PathType Leaf) {
             # Client builds read VERSION (Directory.Build.props), embed deploy/docker-compose*.yml (Deployer.Remote) and
             # test against fixtures linked from server/, deploy/ and scripts/release/ (Deployer.Core.Tests).
-            if ($forceAll -or (Test-AreaMatch '^(client/|installer/|VERSION$|deploy/docker-compose[^/]*\.yml|deploy/\.env\.example|server/migrations/|server/tests/fixtures/|server/src/error\.rs|server/src/routes/(?:mod|system)\.rs|scripts/release/fixtures/|scripts/tooling/verify\.ps1|scripts/tooling/test-mockup-parity\.ps1|scripts/tooling/test-webui-compat\.mjs|scripts/tooling/ui-baselines\.json|scripts/tooling/ui-smoke\.ps1|\.github/workflows/ci\.yml)')) {
+            if ($forceAll -or (Test-AreaMatch '^(client/|installer/|VERSION$|deploy/docker-compose[^/]*\.yml|deploy/\.env\.example|server/migrations/|server/tests/fixtures/|server/src/error\.rs|server/src/routes/(?:mod|system)\.rs|scripts/release/fixtures/|scripts/tooling/verify\.ps1|scripts/tooling/test-mockup-parity\.ps1|scripts/tooling/(?:test-webui-compat|webui-compat-rules)\.mjs|scripts/tooling/ui-baselines\.json|scripts/tooling/ui-smoke\.ps1|\.github/workflows/ci\.yml)')) {
               $runClient = 'true'
             }
           }
@@ -151,18 +151,10 @@ jobs:
         shell: pwsh
         env:
           PRINTWORK_SPEC_SYNC_DEFER_DIFF: "1"
-          EVENT_NAME: ${{ github.event_name }}
-          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          PUSH_BEFORE: ${{ github.event.before }}
-        run: |
-          $ErrorActionPreference = 'Stop'
-          if ($env:EVENT_NAME -eq 'pull_request') {
-            $env:WEBUI_STAGE_BASE_REF = $env:PR_BASE_SHA
-          } elseif ($env:EVENT_NAME -eq 'push' -and $env:PUSH_BEFORE -and $env:PUSH_BEFORE -ne '0000000000000000000000000000000000000000') {
-            & git cat-file -e "$($env:PUSH_BEFORE)^{commit}" 2>$null
-            if ($LASTEXITCODE -eq 0) { $env:WEBUI_STAGE_BASE_REF = $env:PUSH_BEFORE }
-          }
-          pwsh -NoProfile -File scripts/tooling/verify.ps1 -Scope Repo
+          # PR base, else the commit before the push. A new branch (all zeros) and a manual run leave it empty: the gate
+          # then uses the merge-base with origin/main. An unreadable commit fails as webui_stage_base_unavailable.
+          WEBUI_STAGE_BASE_REF: ${{ github.event.pull_request.base.sha || (github.event.before != '0000000000000000000000000000000000000000' && github.event.before) || '' }}
+        run: pwsh -NoProfile -File scripts/tooling/verify.ps1 -Scope Repo
 
       # Card: and Done: lines and no closing keyword, so card-merge.ps1 can tick and close the card after the merge.
       - name: PR body gate
@@ -480,16 +472,6 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $ver = (& node -p 'process.versions.node.split(".")[0]')
-          if ($LASTEXITCODE -ne 0 -or [int]$ver -lt 20) {
-            throw "Node.js >= 20 is required for WebUI checks (found '$ver')."
-          }
-          Write-Host "Node.js major version: $ver"
-
-      - name: Verify Node.js >= 20 is available
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
           if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
             throw 'Node.js >= 20 is required for WebUI checks (node not found).'
           }
@@ -502,18 +484,10 @@ jobs:
       - name: Verify Windows client build and tests (no Hyper-V)
         shell: pwsh
         env:
-          EVENT_NAME: ${{ github.event_name }}
-          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          PUSH_BEFORE: ${{ github.event.before }}
-        run: |
-          $ErrorActionPreference = 'Stop'
-          if ($env:EVENT_NAME -eq 'pull_request') {
-            $env:WEBUI_STAGE_BASE_REF = $env:PR_BASE_SHA
-          } elseif ($env:EVENT_NAME -eq 'push' -and $env:PUSH_BEFORE -and $env:PUSH_BEFORE -ne '0000000000000000000000000000000000000000') {
-            & git cat-file -e "$($env:PUSH_BEFORE)^{commit}" 2>$null
-            if ($LASTEXITCODE -eq 0) { $env:WEBUI_STAGE_BASE_REF = $env:PUSH_BEFORE }
-          }
-          pwsh -NoProfile -File scripts/tooling/verify.ps1 -Scope Client
+          # PR base, else the commit before the push. A new branch (all zeros) and a manual run leave it empty: the gate
+          # then uses the merge-base with origin/main. An unreadable commit fails as webui_stage_base_unavailable.
+          WEBUI_STAGE_BASE_REF: ${{ github.event.pull_request.base.sha || (github.event.before != '0000000000000000000000000000000000000000' && github.event.before) || '' }}
+        run: pwsh -NoProfile -File scripts/tooling/verify.ps1 -Scope Client
 
       - name: Run Windows UI smoke screenshots (interactive self-hosted runner)
         if: vars.RUNNER_MODE == 'local' && vars.ENABLE_WINDOWS_UI_SMOKE == 'true'
@@ -590,7 +564,13 @@ jobs:
             Write-Host "::error::Invalid or missing webui_stage '$env:WEBUI_STAGE'."
             exit 1
           }
-          if ($env:WEBUI_REQUIRED -eq 'true') {
+          # Derived here, not taken from the flag, so a wrong webui_required cannot skip the WebUI receipt.
+          $webuiRequired = $env:RUN_CLIENT -eq 'true' -and $env:WEBUI_STAGE -in @('2', '3a', '3b')
+          if ($env:WEBUI_REQUIRED -ne "$webuiRequired") {
+            Write-Host "::error::webui_required '$env:WEBUI_REQUIRED' does not match webui_stage '$env:WEBUI_STAGE' and run_client '$env:RUN_CLIENT'."
+            exit 1
+          }
+          if ($webuiRequired) {
             Write-Host "::error::webui_stage '$env:WEBUI_STAGE' requires interactive WebUI test receipt (webui_passed), which must be wired before advancing past stage 1."
             exit 1
           }
