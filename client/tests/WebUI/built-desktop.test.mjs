@@ -1,0 +1,144 @@
+// The Office page as the built PrintWork.Desktop.exe serves it: real loopback host, bridge and Core on the embedded fixture.
+// The other suites run on harness/serve.mjs, which can drift from the bridge; this one fails without the built exe, it never skips.
+import { test, before, after } from "node:test";
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { launch, startDesktop } from "./harness/browser.mjs";
+
+const read = (path) => readFileSync(new URL(path, import.meta.url));
+const fixtureBytes = read("../fixtures/gh-filter-orders-fixture.json");
+const fixture = JSON.parse(fixtureBytes.toString("utf8"));
+const required = JSON.parse(read("./required-cases.json").toString("utf8")).cases.map((c) => c.id);
+const BOOTED = "document.documentElement.dataset.pwBooted === '1' && document.getElementById('ordersTableWrap').dataset.loadedScope";
+
+let browser;
+let page;
+before(async () => { browser = await launch(() => startDesktop("coord-1")); });
+after(async () => { if (browser) await browser.close(); });
+
+const count = (n) => page.until("document.getElementById('ordersFilterBox').dataset.resultCount === '" + n + "'");
+const rowIds = () => page.run(() => Array.from(document.querySelectorAll("#ordersTbody tr[data-row-idx]")).map((tr) => Number(tr.dataset.id)));
+// The page's own client: same cookie, token and document as its buttons use.
+const api = (method, path, body) => page.run(async (m, p, b) => (await import("/js/core/store.js")).call(m, "/local/api/" + p, b === null ? undefined : b), method, path, body === undefined ? null : body);
+const saveFailed = () => page.run(async () => { const { t } = await import("/js/core/store.js"); return document.getElementById("toastMsg").textContent === t("Office_LayoutSaveFailed"); });
+async function allOrders() {
+  await page.click("#ordersScopeBtn");
+  await page.click('#sharedPopover [data-scope="all_server"]');
+  await page.until(BOOTED + " === 'all_server'");
+}
+async function filter(query) {
+  if (await page.run(() => !document.getElementById("ordersSearchClear").classList.contains("hidden"))) await page.click("#ordersSearchClear");
+  if (!query) return;
+  await page.click("#ordersSearch");
+  await page.type(query);
+  await page.key("Enter");
+}
+// The bridge announces rows after a write: wait until the page shows its latest set, or a click can land on a bar being redrawn.
+const settled = () => page.until("(async () => { const { store, call } = await import('/js/core/store.js'); const now = await call('GET', '/local/api/orders'); return now.data.generation === store.snapshotGeneration; })()");
+const expected = (id) => {
+  assert.ok(required.includes("query:" + id), "not a required case: " + id);
+  return fixture.cases.find((c) => c.id === id);
+};
+
+test("the boot address opens the Office page signed in, once", async () => {
+  page = await browser.open(browser.host.bootUrl, { width: 1440, height: 900, ready: BOOTED });
+  const actor = fixture.actors.find((a) => a.id === "coord-1");
+  assert.equal(await page.run(() => document.getElementById("roleUserName").textContent), actor.display_name);
+  const me = await api("GET", "auth/me");
+  assert.deepEqual([me.status, me.data.user.username, me.data.user.role], [200, actor.username, actor.role]);
+  assert.equal((await fetch(browser.host.bootUrl, { redirect: "manual" })).status, 403);
+});
+
+test("the exe carries the fixture of this repository", async () => {
+  assert.equal((await api("GET", "qa/fixture")).data.sha256, createHash("sha256").update(fixtureBytes).digest("hex"));
+});
+
+test("the table shows every order and one filter gives its stored result", async () => {
+  await allOrders();
+  await count(fixture.orders.length);
+  assert.deepEqual(await rowIds(), fixture.orders.map((o) => o.id));
+  const c = expected("status-ready");
+  await filter(c.query);
+  await count(c.expected_ids.length);
+  assert.deepEqual(await rowIds(), c.expected_ids);
+});
+
+test("nothing to export: the button is off and the bridge refuses the request", async () => {
+  await filter("khong-co-lenh-nay");
+  await count(0);
+  assert.equal(await page.run(() => document.getElementById("exportOrdersBtn").disabled), true);
+  const { data } = await api("GET", "orders");
+  const res = await api("POST", "exports/xlsx", { load_id: data.load_id, scope: "filtered", rows: [], selected_ids: [], columns: ["code"] });
+  assert.deepEqual([res.status, res.data.error_code], [400, "validation_failed"]);
+  await filter("");
+});
+
+test("an inline edit against a changed order shows both versions and keeps the choice", async () => {
+  const row = (await api("GET", "orders")).data.rows.find((r) => r.status === "draft");
+  const cell = '#ordersTbody tr[data-id="' + row.id + '"] td[data-col-key="customer"]';
+  await page.click(cell, 2);
+  await page.until("document.activeElement.dataset.editField === 'customer'");
+  await page.key("a", true);
+  await page.type("Cua toi");
+  const other = await api("PATCH", "orders/" + row.id, { expected_revision: row.revision, customer_name: "Cua nguoi khac" });
+  assert.equal(other.status, 200);
+  await page.key("Enter");
+  await page.until("document.querySelectorAll('#ordersConflict td').length");
+  assert.deepEqual(await page.run(() => Array.from(document.querySelectorAll("#ordersConflict td")).map((n) => n.textContent)), ["Cua toi", "Cua nguoi khac"]);
+  await page.click('#ordersConflict [data-conflict="mine"]');
+  await page.until("!document.getElementById('ordersConflict')");
+  await page.until("document.querySelector('" + cell + "').textContent === 'Cua toi'");
+  const saved = (await api("GET", "orders/" + row.id)).data.order;
+  assert.deepEqual([saved.customer_name, saved.revision], ["Cua toi", row.revision + 2]);
+  await settled();
+});
+
+test("a batch publishes the selected drafts and clears the selection", async () => {
+  const c = expected("status-draft");
+  await filter(c.query);
+  await count(c.expected_ids.length);
+  await page.run(() => document.getElementById("ordersTableWrap").focus());
+  await page.key("ArrowDown");
+  await page.key("a", true);
+  await page.until("document.getElementById('exportOrdersBadge').textContent === '" + c.expected_ids.length + "'");
+  await page.click("#ordBatchPublishBtn");
+  await page.click("#pwConfirmCard .btn-primary");
+  await page.until("document.getElementById('exportOrdersBadge').textContent === '0'");
+  const { rows } = (await api("GET", "orders")).data;
+  assert.deepEqual(c.expected_ids.map((id) => rows.find((r) => r.id === id).version_sort), c.expected_ids.map(() => 1));
+  await filter("");
+});
+
+test("the layout is saved by the bridge and comes back after a reload", async () => {
+  await page.click("#sidebarToggleBtn");
+  await page.click("#toggleDropzoneBtn");
+  const want = { sidebar_mode: "slim", dropzone_pinned: true };
+  for (let i = 0; i < 40; i++) {
+    const { data } = await api("GET", "ui-layout");
+    if (Object.keys(want).every((k) => data[k] === want[k])) break;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  assert.equal(await saveFailed(), false);
+  await page.run(() => { document.documentElement.dataset.old = "1"; });
+  await page.reload();
+  await page.until("!document.documentElement.dataset.old && " + BOOTED);
+  const { data } = await api("GET", "ui-layout");
+  assert.deepEqual([data.sidebar_mode, data.dropzone_pinned], ["slim", true]);
+  assert.equal(await page.run(() => document.getElementById("pwSidebar").classList.contains("collapsed")), true);
+  await page.until("document.getElementById('ordersBottomDock').getBoundingClientRect().height === " + data.dropzone_height);
+});
+
+test("signing out shows the sign-in page and closes the bridge", async () => {
+  await page.click("#roleBtn");
+  await page.run(() => { document.querySelectorAll("#sharedPopover .gh-menu-item")[1].click(); });
+  await page.until("document.readyState === 'complete' && document.querySelector('.route-row') && !document.getElementById('ordersTable')");
+  // Even with the tokens of a freshly served page there is no session behind the Office routes.
+  const res = await page.run(async () => {
+    const doc = new DOMParser().parseFromString(await (await fetch(location.pathname)).text(), "text/html");
+    const meta = (name) => doc.querySelector('meta[name="' + name + '"]').content;
+    const reply = await fetch("/local/api/orders", { headers: { "X-PrintWork-Local-Token": meta("pw-csrf"), "X-PrintWork-Window": meta("pw-window"), "X-PrintWork-Document": meta("pw-document") } });
+    return [reply.status, (await reply.json()).error_code];
+  });
+  assert.deepEqual(res, [401, "session_expired"]);
+});
