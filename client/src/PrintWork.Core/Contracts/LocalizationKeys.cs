@@ -1029,6 +1029,8 @@ namespace PrintWork.Core.Contracts
         public const string OfficePickWhyUnsupportedExtension = "Office_PickWhy_unsupported_extension";
         public const string OfficeAgendaSort = "Office_AgendaSort";
         public const string OfficeSuggestCount = "Office_SuggestCount";
+        public const string OfficeCalendarFilter = "Office_CalendarFilter";
+        public const string OfficeCalendarFilterClear = "Office_CalendarFilterClear";
         public const string SettingsUncInvalid = "Settings_UncInvalid";
 
         public static string NetworkZoneKey(string? zone) => zone switch

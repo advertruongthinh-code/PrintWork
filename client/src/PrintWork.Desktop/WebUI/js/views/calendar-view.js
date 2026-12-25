@@ -57,6 +57,7 @@ export function initCalendar(app) {
     if (m2 <= 0) return "";
     return m2 >= 90 ? "heat-4" : m2 >= 30 ? "heat-3" : m2 >= 15 ? "heat-2" : "heat-1";
   }
+  const ofPrinter = (r) => !printerFilter || r.printer === printerFilter;
   const sortedDates = () => Array.from(dates).sort();
   function datesLabel(list) {
     if (list.length === 1) return fmtDate(list[0]);
@@ -94,10 +95,12 @@ export function initCalendar(app) {
     const sel = sortedDates();
     const dayRows = [];
     sel.forEach((iso) => (byDay.get(iso) || []).forEach((r) => dayRows.push(r)));
-    const total = dayRows.length;
+    // The totals follow the chosen printer like the list below them; the printer list keeps every printer to choose from.
+    const counted = dayRows.filter(ofPrinter);
+    const total = counted.length;
     const open = dayRows.filter(unprinted);
-    const unprintedM2 = open.reduce((s, r) => s + (r.area_sort || 0), 0);
-    const pct = total ? Math.round((dayRows.filter((r) => r.status === "done").length / total) * 100) : 0;
+    const unprintedM2 = counted.filter(unprinted).reduce((s, r) => s + (r.area_sort || 0), 0);
+    const pct = total ? Math.round((counted.filter((r) => r.status === "done").length / total) * 100) : 0;
 
     const sum = clear($("calDaySummary"));
     const c1 = el("div", "day-sum-col");
@@ -141,7 +144,7 @@ export function initCalendar(app) {
     sum.appendChild(c2);
 
     const multi = sel.length > 1;
-    const agendaRows = dayRows.filter((r) => !printerFilter || r.printer === printerFilter).sort((a, b) => a.due_sort - b.due_sort);
+    const agendaRows = counted.slice().sort((a, b) => a.due_sort - b.due_sort);
     if (agendaSort) {
       const f = AGENDA_SORT[agendaSort.key];
       const dir = agendaSort.dir === "asc" ? 1 : -1;
@@ -216,8 +219,10 @@ export function initCalendar(app) {
     $("calMonthLabel").textContent = t("Office_MonthYearFormat", +mon.slice(5, 7), +mon.slice(0, 4));
     const week = [];
     for (let i = 0; i < 7; i++) week.push(addDays(mon, i));
+    const q = normalizeSearch(query.trim());
+    const listed = (r) => ofPrinter(r) && (!q || normalizeSearch([r.code, r.customer, r.material, r.printer, r.performer, t(STATUS_META[r.status].key)].join(" ")).includes(q));
     const all = [];
-    week.forEach((d) => (byDay.get(d) || []).forEach((r) => all.push(r)));
+    week.forEach((d) => (byDay.get(d) || []).filter(listed).forEach((r) => all.push(r)));
     const bar = clear($("calStatusFilters"));
     ["ready", "sync", "done", "cancelled"].forEach((st) => {
       const b = el("button", "cal-st-btn" + (statusFilter === st ? " active" : ""));
@@ -232,11 +237,9 @@ export function initCalendar(app) {
       b.appendChild(el("span", "cal-st-cnt num", String(all.filter((r) => r.status === st).length)));
       bar.appendChild(b);
     });
-    const q = normalizeSearch(query.trim());
     const grid = clear($("calWeekView"));
     week.forEach((iso, i) => {
-      const items = (byDay.get(iso) || []).filter((r) => (!statusFilter || r.status === statusFilter) && (!printerFilter || r.printer === printerFilter)
-        && (!q || normalizeSearch([r.code, r.customer, r.material, r.printer, r.performer, t(STATUS_META[r.status].key)].join(" ")).includes(q)));
+      const items = (byDay.get(iso) || []).filter((r) => (!statusFilter || r.status === statusFilter) && listed(r));
       const col = el("div", "week-col");
       const head = el("div", "week-col-head" + (iso === store.todayIso ? " today" : ""));
       head.appendChild(el("span", null, t(DOW[i]) + " \u00b7 " + fmtShort(iso)));
@@ -294,6 +297,10 @@ export function initCalendar(app) {
     });
     $("calPrevBtn").dataset.tip = t(week ? "Office_PrevWeek" : "Calendar_PrevPeriod");
     $("calNextBtn").dataset.tip = t(week ? "Office_NextWeek" : "Calendar_NextPeriod");
+    const chip = $("calPrinterChip");
+    chip.classList.toggle("hidden", !printerFilter);
+    $("calPrinterChipText").textContent = printerFilter ? t("Office_CalendarFilter", printerFilter) : "";
+    chip.setAttribute("aria-label", printerFilter ? t("Office_CalendarFilterClear", printerFilter) : "");
     if (week) renderWeek(); else renderMonth();
     const back = key && Array.from(document.querySelectorAll(key)).find(mine);
     if (back) back.focus();
@@ -357,6 +364,13 @@ export function initCalendar(app) {
     printerFilter = printerFilter === b.dataset.calPr ? null : b.dataset.calPr;
     render();
   });
+  function clearPrinter() {
+    printerFilter = null;
+    render();
+    $("calMonthBtn").focus(); // the chip is gone
+  }
+  $("calPrinterChip").addEventListener("click", clearPrinter);
+  $("calPrinterChip").addEventListener("keydown", (e) => { if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); clearPrinter(); } });
   $("calAgendaThead").addEventListener("click", (e) => {
     const b = e.target.closest("[data-agenda-sort]");
     if (!b) return;
