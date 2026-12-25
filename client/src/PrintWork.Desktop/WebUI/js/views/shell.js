@@ -364,7 +364,7 @@ async function boot() {
     orders: (d) => { reloadTable("orders", d.generation); views.calendar.refresh(d.generation); },
     "order-statistics": (d) => reloadTable("order-statistics", d.generation),
     dropzone: () => loadDropzone(),
-    duplicates: () => store.emit("duplicates")
+    duplicates: () => views.orders.syncDuplicates()
   };
   const reloadTable = (scope, generation) => {
     const loaded = $("ordersTableWrap").dataset.loadedScope; // absent while a load runs: read again to be safe
@@ -382,6 +382,7 @@ async function boot() {
       order_deleted: (d) => { if (d.order_id !== undefined) { removeRow(d.order_id); views.inspector.touched([d.order_id], true); } },
       order_urgent_alert: (d) => { status.alert(d.order_id, d.alert_kind); views.inspector.touched([d.order_id]); },
       "local.refresh": (d) => { if (refresh[d.scope]) refresh[d.scope](d); },
+      duplicates: (d) => views.orders.duplicatesReplayed(d),
       "local.nas_status": status.nas,
       "local.update_status": status.update,
       "server.hello": status.hello,

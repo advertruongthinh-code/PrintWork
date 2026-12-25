@@ -104,12 +104,53 @@ test("operators get no batch bar", async () => {
   assert.equal(await app.eval("document.getElementById('ordersBatchActions').classList.contains('hidden')"), true);
 });
 
-test("a duplicate batch with an unknown outcome shows above the table until the user drops it", async () => {
+const dup = (n) => "document.querySelectorAll('[data-notice^=dup-op]').length === " + n;
+const batchOf = (id, status, ids, last_error) => ({ batch_op_id: id, status, created_at_ms: Date.parse("2026-12-16T09:00:00+07:00"), source_order_ids: ids, last_error: last_error || null, retry_count: 1 });
+
+test("duplicate batches without a result show above the table; only an uncertain one can be dropped", async () => {
   await app.open({ rows: 60 });
-  const batch = { batch_op_id: "op-1", status: "uncertain", created_at_ms: Date.parse("2026-12-16T09:00:00+07:00"), source_order_ids: [1, 2], last_error: "deployment_mismatch", retry_count: 1 };
-  await app.control({ duplicates: [batch, Object.assign({}, batch, { batch_op_id: "op-2", status: "pending" })], event: "local.refresh", data: { scope: "duplicates", generation: 5 } });
-  await app.until(() => app.eval("document.querySelectorAll('[data-notice^=dup-]').length === 1"), "banner");
-  await app.click('[data-notice^="dup-"] button');
+  await app.control({ duplicates: [batchOf("op-1", "uncertain", [1, 2], "deployment_mismatch"), batchOf("op-2", "pending", [3])], event: "local.refresh", data: { scope: "duplicates", generation: 5 } });
+  await app.until(() => app.eval(dup(2)), "banner");
+  assert.equal(await app.eval("document.querySelectorAll('[data-notice=dup-op-2] button').length"), 0);
+  await app.click("[data-notice=dup-op-1] button");
   await confirmDialog();
-  await app.until(() => app.eval("document.querySelectorAll('[data-notice^=dup-]').length === 0"), "banner gone");
+  await app.until(() => app.eval(dup(1)), "dropped");
+});
+
+test("duplicating orders of a waiting batch needs a second, explicit yes", async () => {
+  await app.open({ rows: 60 });
+  await pick("draft");
+  const n = (await rows()).length;
+  await app.control({ duplicates: [batchOf("op-1", "pending", [(await rows()).find((r) => r.status === "draft").id])] });
+  const message = () => app.eval("document.getElementById('pwConfirmMsg') && document.getElementById('pwConfirmMsg').textContent");
+  for (const yes of [false, true]) {
+    const before = (await batches()).length;
+    await state("duplicate");
+    const first = await app.until(message, "first question");
+    await app.click("#pwConfirmCard .btn-primary");
+    await app.until(async () => { const m = await message(); return m && m !== first; }, "second question");
+    assert.equal((await batches()).length, before + 1);
+    if (!yes) {
+      await app.key("Escape");
+      await app.until(() => app.eval("document.querySelectorAll('#sharedPopover [data-batch-result=failed]').length === 12"), "refused");
+      assert.equal((await rows()).length, n);
+      await app.key("Escape");
+      continue;
+    }
+    await app.click("#pwConfirmCard .btn-danger");
+    const sent = await sentBatches(before + 2);
+    assert.deepEqual(sent.slice(-2).map((w) => w.body.allow_repeat), [undefined, true]);
+    await app.until(async () => (await rows()).length === n + 12, "duplicated");
+  }
+});
+
+test("a replayed batch names the orders that failed and why; a refused one gives its reason", async () => {
+  await app.open({ rows: 60 });
+  const result = () => app.eval("document.querySelector('[data-notice=dup-result]') && document.querySelector('[data-notice=dup-result]').textContent");
+  await app.control({ event: "duplicates", data: { succeeded: [{ id: 90, source_id: 1 }], failed: [{ id: 2, code: "PW-2026-000002", error_code: "revision_conflict" }], last_error: null } });
+  assert.match(await app.until(result, "failed replay"), /PW-2026-000002: \S/);
+  await app.click("[data-notice=dup-result] button");
+  assert.equal(await result(), null);
+  await app.control({ event: "duplicates", data: { succeeded: [], failed: [], last_error: "batch_payload_mismatch" } });
+  await app.until(result, "refused batch");
 });

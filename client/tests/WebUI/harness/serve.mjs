@@ -96,6 +96,7 @@ function resetOffice(dataset, actorId, theme, url) {
     today: dataset === "fixture" ? fixture.todayIso : "2026-12-16",
     generation: 1,
     faults: {},
+    duplicates: [],
     update: url && url.searchParams.has("update") ? { state: url.searchParams.get("update"), min_supported_version: "0.9.0", latest_version: "0.9.2", can_retry: true } : {},
     writes: [],
     loads: [],
@@ -212,6 +213,9 @@ async function officeApi(req, res, path, url) {
     const body = await readBody(req);
     office.writes.push({ method: req.method, path, body });
     if (office.faults.batch && office.faults.batch-- === 1) return send(res, 503, { error_code: "server_unavailable", message: "Err_server_unavailable" });
+    const waiting = new Set((office.duplicates || []).flatMap((b) => b.source_order_ids));
+    const again = batch[1] === "duplicate" && !body.allow_repeat ? body.items.map((i) => i.id).filter((id) => waiting.has(id)) : [];
+    if (again.length) return send(res, 409, { error_code: "duplicate_in_progress", message: "Err_duplicate_in_progress", order_ids: again });
     const out = writeBatch(office.orders, batch[1], body, role);
     if (!out) return send(res, 400, { error_code: "validation_failed", message: "Err_validation_failed" });
     const gone = office.orders.filter((o) => o.deleted).map((o) => o.id);

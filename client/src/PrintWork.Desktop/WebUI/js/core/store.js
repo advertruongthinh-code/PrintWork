@@ -22,7 +22,8 @@ export const API = {
   // POST {items: [{id, expected_revision}] (at most 50, duplicate: any number), reason_code?, reason_text?}
   //   publish | reopen | cancel | soft-delete | delete-drafts | change-printer {printer_id} | patch-fields {performer_username, performer_display_name}
   //     -> {succeeded: [{id}], failed: [{id, code, error_code}], unprocessed_ids?}
-  //   duplicate -> {succeeded: [{id, source_id}], failed, batches, auth_required, last_error_code}
+  //   duplicate {allow_repeat?} -> {succeeded: [{id, source_id}], failed, batches, auth_required, last_error_code};
+  //     409 duplicate_in_progress {order_ids} while an earlier batch with these orders has no known result, unless allow_repeat is true
   //   complete -> {results: [{id, status: queued|completed|conflict|rejected, error_code, current_revision}]}
   batch: (action) => "/local/api/orders/batch/" + action,
   batchDraft: "/local/api/orders/batch-draft", // POST {rel_paths} -> {results}

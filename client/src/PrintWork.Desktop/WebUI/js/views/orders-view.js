@@ -749,13 +749,14 @@ export function initOrders(app) {
     }
   });
 
-  store.on("duplicates", batch.syncDuplicates);
   setScope({ scope, custom });
   renderChips();
   table.render();
   return {
     render: () => table.render(),
     reload,
+    syncDuplicates: batch.syncDuplicates,
+    duplicatesReplayed: batch.replayed,
     selectedIds: () => selected.slice(),
     table
   };
