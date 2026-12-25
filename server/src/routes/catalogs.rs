@@ -20,6 +20,9 @@ use crate::role_mapping::{
 };
 use crate::routes::{AppState, AuthSession, require_deployment_header};
 
+/// Role-mapping PUT needs a login this recent, so the session SIDs reflect current AD groups.
+const ROLE_MAPPING_PUT_MAX_SESSION_AGE_MS: i64 = 15 * 60 * 1000;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum CatalogKind {
     Printers,
@@ -668,7 +671,18 @@ async fn put_role_mapping_locked(
         ));
     }
 
-    // Precedence 3: stored session AD SIDs check -> 401 session_revoked (even for label-only PUT).
+    // Precedence 3: login older than 15 minutes -> 401 session_revoked; re-login re-reads AD groups.
+    if now_ms() - session.created_at > ROLE_MAPPING_PUT_MAX_SESSION_AGE_MS {
+        if state.db.revoke_session_stale_mapping(session.id)? {
+            publish_session_revoked(&state, session.id);
+        }
+        return Err(AppError::new(
+            ErrorCode::SessionRevoked,
+            "role mapping changes need a fresh sign-in",
+        ));
+    }
+
+    // Precedence 4: stored session AD SIDs check -> 401 session_revoked (even for label-only PUT).
     let Some(actor_sids) = parse_stored_session_sids(session.ad_sids_json.as_deref()) else {
         tracing::warn!(
             session_id = session.id,
@@ -683,7 +697,7 @@ async fn put_role_mapping_locked(
         ));
     };
 
-    // Precedence 4: payload validation -> 400 validation_failed (all rejections before disk/DB intent).
+    // Precedence 5: payload validation -> 400 validation_failed (all rejections before disk/DB intent).
     if body.schema_version != MAPPING_SCHEMA_VERSION {
         return Err(AppError::validation(format!(
             "unsupported schema_version {}",

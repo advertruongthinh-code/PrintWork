@@ -6919,6 +6919,92 @@ fn label_only_put_body(rev: &str, label: &str) -> Value {
 }
 
 #[tokio::test]
+async fn lat0_role_mapping_put_requires_login_within_15_minutes() {
+    let (h, office) = new_office_harness_with_hooks(None, None, standard_role_mapping_pairs());
+    let dep = h.deployment_id.to_string();
+    let conn = must(
+        rusqlite::Connection::open(h._root.path().join("printwork.db")),
+        "open db",
+    );
+    let age_session = |token: &str, minutes: i64| {
+        must(
+            conn.execute(
+                "UPDATE sessions SET created_at = created_at - ?1 WHERE token_hash = ?2",
+                rusqlite::params![
+                    minutes * 60 * 1000,
+                    printwork_server::auth::sha256_hex(token.as_bytes())
+                ],
+            ),
+            "age session",
+        );
+    };
+    let old = must_some(
+        login_via(&office, "boss", "secret").await.1["token"].as_str(),
+        "old",
+    )
+    .to_string();
+    let recent = must_some(
+        login_via(&office, "boss", "secret").await.1["token"].as_str(),
+        "recent",
+    )
+    .to_string();
+    age_session(&old, 16);
+    age_session(&recent, 14);
+
+    // GET is not gated by login age.
+    let (st_get, rm0) = send(&office, "GET", "/api/admin/role-mapping", Some(&old), None).await;
+    assert_eq!(st_get, StatusCode::OK, "{rm0}");
+    let rev0 = must_some(rm0["revision"].as_str(), "rev0").to_string();
+    let disk0 = must(std::fs::read(&h.role_mapping_path), "disk before");
+
+    let (st, val) = send_with_dep(
+        &office,
+        "PUT",
+        "/api/admin/role-mapping",
+        Some(&old),
+        Some(&dep),
+        Some(label_only_put_body(&rev0, "Old Session")),
+    )
+    .await;
+    assert_eq!(st, StatusCode::UNAUTHORIZED, "{val}");
+    assert_eq!(val["error_code"], "session_revoked");
+    let revoked: Option<i64> = must(
+        conn.query_row(
+            "SELECT revoked_at FROM sessions WHERE token_hash = ?1",
+            [printwork_server::auth::sha256_hex(old.as_bytes())],
+            |r| r.get(0),
+        ),
+        "read old session",
+    );
+    assert!(revoked.is_some());
+    assert_eq!(
+        must(std::fs::read(&h.role_mapping_path), "disk after"),
+        disk0
+    );
+    let (_, rm_after) = send(
+        &office,
+        "GET",
+        "/api/admin/role-mapping",
+        Some(&recent),
+        None,
+    )
+    .await;
+    assert_eq!(rm_after["revision"], rev0);
+    assert!(must(h.db.list_role_mapping_history(), "history").is_empty());
+
+    let (st_ok, val_ok) = send_with_dep(
+        &office,
+        "PUT",
+        "/api/admin/role-mapping",
+        Some(&recent),
+        Some(&dep),
+        Some(label_only_put_body(&rev0, "Recent Session")),
+    )
+    .await;
+    assert_eq!(st_ok, StatusCode::OK, "{val_ok}");
+}
+
+#[tokio::test]
 async fn lat0_role_mapping_put_recovers_leftover_committed_intent_without_restart() {
     let hooks = TestHooks::new();
     let (h, office) = new_office_harness_with_hooks(
