@@ -482,6 +482,23 @@ namespace PrintWork.Core.Tests
         }
 
         [Fact]
+        public void StartupKeepsAFinishedRunWhileAnotherSessionMayRunFromItsRecoveryCopy()
+        {
+            using var fx = new Fixture();
+            var swap = new PortableSwapService(fx.Store);
+            var (package, manifest) = fx.Package("1.1.0");
+            PortableSwapJournal journal = fx.Begin(swap, manifest);
+            string recovery = swap.PrepareRecoveryCopy(journal, Path.Combine(fx.Root, "app-1.0.0"))!;
+            Assert.Equal(PortableSwapPhase.Done, swap.Apply(journal, package, manifest, fx.PublicKey));
+
+            Assert.Empty(fx.Startup(otherSessionAlive: true, appDir: fx.Root)!);
+            Assert.True(File.Exists(Path.Combine(recovery, PortableLayout.AppExeName)));
+
+            Assert.Empty(fx.Startup(otherSessionAlive: false, appDir: fx.Root)!);
+            Assert.False(Directory.Exists(swap.RunDirectory(journal.RunId)));
+        }
+
+        [Fact]
         public void RecoveryCopyServesOnlyTheRootInItsVerifiedJournal()
         {
             using var fx = new Fixture();
