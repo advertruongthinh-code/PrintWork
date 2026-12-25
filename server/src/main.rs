@@ -10,7 +10,7 @@ use tracing_subscriber::EnvFilter;
 
 use printwork_server::auth::{AdAuthenticator, LoginRateLimiter};
 use printwork_server::config::{AppConfig, load_secret_file, read_release_manifest};
-use printwork_server::db::Db;
+use printwork_server::db::{Db, recover_role_mapping_change};
 use printwork_server::domain::{NetworkZone, now_ms};
 use printwork_server::events::EventHub;
 use printwork_server::files::{
@@ -18,6 +18,9 @@ use printwork_server::files::{
     run_pending_dropzone_cleanup, run_pending_recycle_pass, run_retention_recycle_pass,
 };
 use printwork_server::nas_probe::{NasProbeState, WorkshopProbeClient};
+use printwork_server::role_mapping::{
+    RoleMappingFs, RoleMappingStore, SharedRoleMappingStore, StdRoleMappingFs,
+};
 use printwork_server::routes::{AppState, build_router};
 
 #[tokio::main]
@@ -50,6 +53,33 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let cleaned_data_tmp = cleanup_stale_data_tmp(&tmp_dir, Duration::from_secs(0))?;
 
     let db = Db::open_with_deployment(&cfg.data_dir.join("printwork.db"), cfg.deployment_id)?;
+
+    // Startup step 2: recover any pending role_mapping_change BEFORE cleanup passes and serving.
+    let role_mapping_fs: Arc<dyn RoleMappingFs> = Arc::new(StdRoleMappingFs);
+    let role_mapping = SharedRoleMappingStore::new(RoleMappingStore::empty());
+    match recover_role_mapping_change(
+        &db,
+        &cfg.role_mapping_file,
+        role_mapping_fs.as_ref(),
+        &role_mapping,
+    ) {
+        Ok(outcome) => {
+            let snap = role_mapping.current().ok();
+            tracing::info!(
+                ?outcome,
+                loaded = snap.as_ref().is_some_and(|s| s.is_loaded()),
+                entries = snap.as_ref().map_or(0, |s| s.entry_count()),
+                "role mapping startup recovery completed"
+            );
+        }
+        Err(err) => {
+            tracing::error!(
+                error = %err,
+                "role mapping recovery failed; starting fail-closed until restored via Deployer"
+            );
+        }
+    }
+
     if let Err(err) = read_release_manifest(&cfg.updates_dir) {
         tracing::warn!(error = %err, "release manifest invalid or missing; server starting in degraded mode");
     }
@@ -149,15 +179,6 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         cfg.v_cleanup_buffer_secs,
     );
 
-    let role_mapping = Arc::new(printwork_server::role_mapping::RoleMappingStore::load(
-        &cfg.role_mapping_file,
-    ));
-    tracing::info!(
-        loaded = role_mapping.is_loaded(),
-        entries = role_mapping.entry_count(),
-        "role mapping startup state"
-    );
-
     let state = AppState {
         db,
         files,
@@ -177,6 +198,11 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         ad_realm: cfg.ad_realm,
         trusted_proxy_ips: Arc::new(cfg.trusted_proxy_ips),
         role_mapping,
+        role_mapping_path: cfg.role_mapping_file,
+        role_mapping_fs,
+        role_mapping_write_lock: Arc::new(tokio::sync::Mutex::new(())),
+        #[cfg(feature = "test-hooks")]
+        test_hooks: None,
     };
 
     let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
