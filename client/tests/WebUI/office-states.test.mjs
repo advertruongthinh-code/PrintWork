@@ -150,3 +150,23 @@ test("today moves at midnight UTC+7, and when the window shows again after sleep
     await app.page.send("Page.removeScriptToEvaluateOnNewDocument", { identifier });
   }
 });
+
+test("a refused session or a taken-over window empties the page at once, before the sign-in page arrives", async () => {
+  for (const [status, error_code] of [[401, "session_expired"], [401, "session_revoked"], [409, "stale_window"]]) {
+    await app.open({ rows: 60 });
+    const row = (await app.orders()).rows[0];
+    await app.click('#ordersTbody tr[data-row-idx="0"] td[data-col-key="customer"]');
+    await app.until(async () => (await inspector() || "").includes(row.code), "detail");
+    await app.control({ faults: { load: { status, error_code, times: 1 } }, signed_out: true, page_delay_ms: 700, event: "local.refresh", data: { scope: "orders", generation: 77 } });
+    await app.until(() => app.eval("!document.getElementById('ordersTable')"), error_code + " emptied");
+    assert.equal(await app.eval("document.body.textContent.includes(" + JSON.stringify(row.code) + ")"), false);
+    await app.until(() => app.eval("Boolean(document.querySelector('input[type=password]'))"), error_code + " sign-in page");
+  }
+});
+
+test("a broken event stream shows until it is back, also when the host refused it once", async () => {
+  await app.open({ rows: 60 });
+  await app.control({ faults: { stream: 1 }, drop_streams: true });
+  await shows("stream");
+  await gone("stream");
+});

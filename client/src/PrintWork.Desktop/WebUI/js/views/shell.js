@@ -1,5 +1,5 @@
 // Office shell bootstrap: static text, theme, account, sidebar (open / slim / shut), tabs, docks, shortcuts, lifecycle stream.
-import { API, $, t, el, call, ico, errorText, store, loadDropzone, loadCatalogs, connectEvents, removeRow, watchDay } from "../core/store.js";
+import { API, $, t, el, clear, call, ico, errorText, store, loadDropzone, loadCatalogs, connectEvents, removeRow, watchDay, endSession } from "../core/store.js";
 import { initOverlayScrollbars } from "../core/overlay-scrollbars.js";
 import { initTooltips, closePopover, popoverOpen, popTitle, popSep, showToast, requestConfirm } from "../core/confirm-modal.js";
 import { openMenu, menuItem } from "../core/popover-menu.js";
@@ -321,14 +321,20 @@ function switchTab(tab) {
 }
 
 // The page lives at /ui/{window_id}/; Core serves the sign-in page there once the session is gone. "/" is a 404.
-const reopen = () => window.location.replace(window.location.pathname);
+// The old page is emptied first: it stays on screen when the host does not answer.
+store.on("session-end", () => {
+  const reopen = () => window.location.replace(window.location.pathname);
+  const again = el("button", "btn", t("Office_Reload"));
+  again.type = "button";
+  again.addEventListener("click", reopen);
+  const note = el("div", "pw-empty-state", t("Err_session_expired"));
+  note.appendChild(again);
+  clear(document.body).appendChild(note);
+  reopen();
+});
 
 async function loadIdentity() {
   const me = await call("GET", API.me);
-  if (me.status === 401) {
-    reopen();
-    return false;
-  }
   if (!me.ok || !me.data.user) {
     showToast(t("Err_internal_error"));
     return false;
@@ -363,7 +369,7 @@ function openAccountMenu(btn, app) {
     if (app.views.inspector.dirty() && !(await requestConfirm({ message: t("Office_LogoutDirty"), danger: true }))) return;
     await flushLayout();
     const res = await call("POST", API.logout);
-    if (res.ok) app.endSession(); else showToast(errorText(res));
+    if (res.ok) endSession(); else showToast(errorText(res));
   };
   openMenu(btn, [popTitle(t("Office_AccountTitle")), who, popSep(), popTitle(t("Office_LayoutTitle")),
     menuItem("rotate-ccw", t("Office_LayoutReset"), { onClick: reset }), popSep(), menuItem("log-out", t("Btn_Logout"), { onClick: logout })],
@@ -395,18 +401,13 @@ async function boot() {
   const status = createStatusNotices(app);
   await status.readUpdate();
   if (status.locked()) { // Core refuses every business call; only the update may go on
-    connectEvents({ events: { "local.update_status": status.update }, reconnected: status.readUpdate });
+    connectEvents({ events: { "local.update_status": status.update }, link: status.link, reconnected: status.readUpdate });
     return;
   }
   const [signedIn, saved] = await Promise.all([loadIdentity(), call("GET", API.uiLayout)]);
   if (!signedIn) return;
   app.savedLayout = saved.data;
 
-  const endSession = () => {
-    views.inspector.resetSession();
-    reopen();
-  };
-  app.endSession = endSession;
   views.inspector = initInspector(app);
   views.dropzone = initDropzone(app);
   views.orders = initOrders(app);
@@ -457,6 +458,7 @@ async function boot() {
       "catalog.updated": () => loadCatalogs(),
       session_revoked: endSession
     },
+    link: status.link,
     reconnected: () => { views.orders.reload(); views.calendar.refresh(); loadDropzone(); views.inspector.touched(null); }
   });
   watchDay();

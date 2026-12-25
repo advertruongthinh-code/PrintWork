@@ -94,7 +94,6 @@ export function initInspector(app) {
   let asking = false;
   let tab = "info";
   let reqGen = 0;
-  let sessionGen = 0;
   const head = $("rpHeaderTitle");
   const body = $("rpContent");
 
@@ -145,25 +144,22 @@ export function initInspector(app) {
     if (dirtyKeys().length && !same(next, ids)) {
       if (asking) return;
       asking = true;
-      const sess = sessionGen;
       const ok = await requestConfirm({ message: t("Office_DiscardConfirm"), danger: true });
       asking = false;
-      if (!ok || sess !== sessionGen) return;
+      if (!ok) return;
     }
     discard();
     ids = next;
     if (ids.length === 1) load(ids[0]); else render();
   }
 
-  // One GET bound to the selected ID, the session and the request; null when any of them moved on.
+  // One GET bound to the selected ID and the request; null when either moved on. A closed session never answers (store.js).
   async function fetchDetail(id) {
     const gen = ++reqGen;
-    const sess = sessionGen;
     const res = await call("GET", API.order(id));
-    if (gen !== reqGen || sess !== sessionGen || ids.length !== 1 || ids[0] !== id) return null;
+    if (gen !== reqGen || ids.length !== 1 || ids[0] !== id) return null;
     if (res.ok && res.data.order) return res.data;
-    if (res.status === 401) app.endSession();
-    else if (res.status === 403 || res.status === 404) gone(errorText(res));
+    if (res.status === 403 || res.status === 404) gone(errorText(res));
     else if (detail) showToast(errorText(res));
     else { failure = errorText(res); render(); }
     return null;
@@ -699,9 +695,8 @@ export function initInspector(app) {
     if (draft.status !== "draft" && role() === "coordinator") {
       // done-at takes a written reason only (server EditDoneAtRequest).
       const group = keys.indexOf("doneAt") >= 0 ? "done_at" : keys.indexOf("printer") >= 0 ? "change_printer" : "edit";
-      const sess = sessionGen;
       const ok = await requestConfirm({ message: t("Office_SaveConfirm", code), requireReason: true, reasonGroup: group });
-      if (!ok || sess !== sessionGen || conflict || !detail || detail.order.id !== id) return false;
+      if (!ok || conflict || !detail || detail.order.id !== id) return false;
       reason = group === "done_at" ? { reason_text: ok.reason_text } : ok;
     }
     const failed = await write(requests(dirtyKeys()), reason);
@@ -711,9 +706,8 @@ export function initInspector(app) {
   // Sends the requests in order, each on the revision the previous one returned. Returns the failed response or null.
   async function write(list, reason) {
     const id = detail.order.id;
-    const sess = sessionGen;
     const gen = ++reqGen; // an older GET must not land on top of the write
-    const here = () => gen === reqGen && sess === sessionGen && detail && detail.order.id === id;
+    const here = () => gen === reqGen && detail && detail.order.id === id;
     let revision = detail.order.revision;
     let failed = null;
     saving = true;
@@ -730,8 +724,7 @@ export function initInspector(app) {
     missedEvent = false;
     if (!here()) return failed;
     render();
-    if (failed && failed.status === 401) app.endSession();
-    else if (failed && (failed.status === 403 || failed.status === 404)) refresh(); // the reload tells whether it is still ours to see
+    if (failed && (failed.status === 403 || failed.status === 404)) refresh(); // the reload tells whether it is still ours to see
     else if (again || (failed && failed.status === 409)) await refresh();
     if (failed && !conflict) showToast(errorText(failed));
     return failed;
@@ -935,7 +928,6 @@ export function initInspector(app) {
       if (ids.length !== 1) return;
       if (changed && changed.map(String).indexOf(String(ids[0])) < 0) return;
       if (deleted) gone(t("Office_OrderRemoved")); else refresh();
-    },
-    resetSession() { sessionGen++; gone(); }
+    }
   };
 }

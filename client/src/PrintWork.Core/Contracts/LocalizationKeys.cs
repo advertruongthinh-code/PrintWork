@@ -1006,6 +1006,7 @@ namespace PrintWork.Core.Contracts
         public const string OfficeLayoutResetDone = "Office_LayoutResetDone";
         public const string OfficeLayoutTitle = "Office_LayoutTitle";
         public const string OfficeLogoutDirty = "Office_LogoutDirty";
+        public const string OfficeStreamLost = "Office_StreamLost";
         public const string SettingsUncInvalid = "Settings_UncInvalid";
 
         public static string NetworkZoneKey(string? zone) => zone switch

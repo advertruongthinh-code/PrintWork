@@ -23,6 +23,9 @@ export function createStatusNotices(app) {
     setNotice("nas", off ? { danger: true, text: t("Office_NasOffline", off) } : null);
   }
 
+  // ---------- Stream from the host on this machine ----------
+  const link = (up) => setNotice("stream", up ? null : { danger: true, text: t("Office_StreamLost") });
+
   // ---------- Urgent alerts: one line, the newest first ----------
   let alerts = []; // {id, kind}
   const own = new Map(); // "kind:order id" -> time this page sent the change
@@ -96,5 +99,5 @@ export function createStatusNotices(app) {
   }
   store.on("upgrade-required", readUpdate);
 
-  return { nas, alert, update, readUpdate, locked: () => required, hello: (d) => { const latest = softUpdateFromHello(version, d); if (latest) offer(latest); } };
+  return { nas, link, alert, update, readUpdate, locked: () => required, hello: (d) => { const latest = softUpdateFromHello(version, d); if (latest) offer(latest); } };
 }

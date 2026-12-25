@@ -324,6 +324,7 @@ const server = http.createServer(async (req, res) => {
   const path = url.pathname;
   if (path === "/local/i18n.js") return send(res, 200, "export const I18N = " + dict + ";\n", MIME[".js"]);
   if (path === "/local/api/lifecycle/stream") {
+    if (office.faults.stream-- > 0) return send(res, 503, { error_code: "server_unavailable" }); // the browser gives up on this one
     res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-store" });
     res.write(": open\n\n");
     if (scenario === "soft-update") res.write("event: server.hello\ndata: " + JSON.stringify({ latest_version: "0.9.2", min_supported_version: "0.7.0" }) + "\n\n");
@@ -345,6 +346,8 @@ const server = http.createServer(async (req, res) => {
     if (c.update) office.update = c.update; // fields over GET update/status
     if (c.duplicates) office.duplicates = c.duplicates;
     if (c.event === "session_revoked") office.signedOut = true;
+    if (c.signed_out) Object.assign(office, { signedOut: true, pageDelay: c.page_delay_ms });
+    if (c.drop_streams) streams.forEach((s) => s.destroy());
     if (c.event) push(c.event, c.data);
     return send(res, 200, { writes: office.writes, loads: office.loads });
   }
@@ -358,6 +361,8 @@ const server = http.createServer(async (req, res) => {
   if (path.startsWith("/local/api/")) return api(req, res, path, url);
   const off = /^\/office\/(office2000|fixture)-([a-z]+-\d)\/$/.exec(path);
   if (off && office.signedOut) {
+    if (office.pageDelay) await new Promise((r) => setTimeout(r, office.pageDelay));
+    office.pageDelay = 0;
     office.signedOut = false;
     return send(res, 200, readFileSync(join(webui, "login.html"), "utf8"), MIME[".html"]);
   }

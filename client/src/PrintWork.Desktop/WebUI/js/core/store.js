@@ -67,7 +67,18 @@ const hasKey = (key) => Object.prototype.hasOwnProperty.call(I18N, key);
 export const orderImageUrl = (id, key) => "/local/api/orders/" + encodeURIComponent(id) + "/thumbnail?view=detail&v=" + encodeURIComponent(key) +
   "&window=" + encodeURIComponent(WINDOW_ID) + "&document=" + encodeURIComponent(DOCUMENT_ID);
 
+// Once the session is over nothing may land on the page again: rows go, and every open or later call stays unanswered.
+let ended = false;
+export function endSession() {
+  if (ended) return;
+  ended = true;
+  Object.assign(store, { rows: [], dropzone: [], catalogs: null, loadId: null, user: null });
+  store.emit("session-end");
+}
+const never = new Promise(() => {});
+
 export async function call(method, path, body) {
+  if (ended) return never;
   const headers = { "X-PrintWork-Local-Token": CSRF, "X-PrintWork-Window": WINDOW_ID, "X-PrintWork-Document": DOCUMENT_ID };
   const init = { method, headers, credentials: "same-origin", cache: "no-store", redirect: "error" };
   if (body !== undefined) {
@@ -82,6 +93,9 @@ export async function call(method, path, body) {
     const data = res.status === 204 ? {} : await res.json().catch(() => ({}));
     out = { ok: res.ok, status: res.status, data: data || {} };
   } catch (e) { /* status 0: the host did not answer */ }
+  // Signed out, or another document holds this window: Core serves the page that belongs here now.
+  if (out.status === 401 || out.data.error_code === "stale_window") endSession();
+  if (ended) return never;
   if (method !== "GET" && !out.ok) store.emit("write", { path, body, failed: true });
   if (out.status === 426) store.emit("upgrade-required");
   return out;
@@ -312,17 +326,31 @@ export function createCoalescer(run, opts) {
 
 // Lifecycle stream (spec item 12). Core already re-read the touched IDs or coalesced the full reload before it
 // publishes local.refresh {scope, generation}; the Web re-reads the snapshot and refreshes an open detail.
-// handlers: {events: {name: (data) => ...}, reconnected()}
+// handlers: {events: {name: (data) => ...}, link(up), reconnected()}
 export function connectEvents(handlers) {
   const q = "?window=" + encodeURIComponent(WINDOW_ID) + "&document=" + encodeURIComponent(DOCUMENT_ID);
-  const es = new EventSource(API.lifecycleStream + q);
   const parse = (e) => {
     try { return JSON.parse(e.data || "{}") || {}; } catch (err) { return {}; }
   };
-  Object.keys(handlers.events).forEach((name) => es.addEventListener(name, (e) => handlers.events[name](parse(e))));
+  let es = null;
   let wasOpen = false;
-  es.onopen = () => {
-    if (wasOpen) handlers.reconnected();
-    wasOpen = true;
+  const open = () => {
+    if (ended) return;
+    es = new EventSource(API.lifecycleStream + q);
+    Object.keys(handlers.events).forEach((name) => es.addEventListener(name, (e) => handlers.events[name](parse(e))));
+    es.onopen = () => {
+      handlers.link(true);
+      if (wasOpen) handlers.reconnected();
+      wasOpen = true;
+    };
+    es.onerror = () => {
+      if (ended) return;
+      handlers.link(false);
+      if (es.readyState !== EventSource.CLOSED) return; // the browser retries by itself
+      // Refused by the host, so the browser gave up: the call tells whether the session is over, otherwise try again.
+      call("GET", API.me).then(() => setTimeout(open, 3000));
+    };
   };
+  store.on("session-end", () => es.close());
+  open();
 }
