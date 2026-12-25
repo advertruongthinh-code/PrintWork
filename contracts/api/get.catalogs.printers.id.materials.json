@@ -1,0 +1,9 @@
+{
+  "endpoint": "GET /api/catalogs/printers/{id}/materials",
+  "response": {
+    "material_ids": [
+      "integer"
+    ],
+    "read_token": "string"
+  }
+}

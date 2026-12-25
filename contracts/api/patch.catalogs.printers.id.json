@@ -1,0 +1,14 @@
+{
+  "endpoint": "PATCH /api/catalogs/printers/{id}",
+  "response": {
+    "active": "boolean",
+    "code": "string",
+    "created_at": "integer",
+    "delete_action": "string",
+    "id": "integer",
+    "max_width_mm": "integer",
+    "name": "string",
+    "read_token": "string",
+    "sort_order": "integer"
+  }
+}

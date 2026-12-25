@@ -1,0 +1,14 @@
+{
+  "event": "order_urgent_alert",
+  "response": {
+    "alert_kind": "string",
+    "event_id": "integer",
+    "file_version": "integer",
+    "network_zone?": "string",
+    "old_performer_username|null": "string",
+    "order_id": "integer",
+    "session_id|null": "null",
+    "target_username": "string",
+    "type": "string"
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "endpoint": "GET /api/admin/diagnostics",
+  "response": {
+    "active_sse_connections": "integer",
+    "active_ws_connections": "integer",
+    "ad_ldap_configured": "boolean",
+    "ad_realm": "string",
+    "deployment_id": "string",
+    "nas_last_probe_ms|null": "integer",
+    "nas_state": "string",
+    "server_version": "string",
+    "thumbs_cache_bytes|null": "integer",
+    "thumbs_status": "string"
+  }
+}

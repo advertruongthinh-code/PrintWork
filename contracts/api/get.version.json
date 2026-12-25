@@ -1,0 +1,12 @@
+{
+  "endpoint": "GET /api/version",
+  "response": {
+    "download_url": "string",
+    "filename": "string",
+    "latest_version": "string",
+    "min_supported_version": "string",
+    "release_notes": "string",
+    "sha256": "string",
+    "signature": "string"
+  }
+}

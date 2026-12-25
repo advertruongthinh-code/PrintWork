@@ -1,0 +1,12 @@
+{
+  "event": "session_revoked",
+  "response": {
+    "alert_kind|null": "null",
+    "file_version|null": "null",
+    "old_performer_username|null": "null",
+    "order_id|null": "null",
+    "session_id": "integer",
+    "target_username|null": "null",
+    "type": "string"
+  }
+}
