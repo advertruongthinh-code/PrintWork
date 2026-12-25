@@ -126,7 +126,8 @@ test("group-by keeps the current group's header on top while rows scroll under i
   const row = await app.eval("(() => { const w = " + WRAP + ".getBoundingClientRect(); return document.elementFromPoint(w.left + 60, w.top + 200).closest('tr[data-row-idx]').querySelector('[data-col-key=\"printer\"]').textContent; })()");
   assert.equal(row, stuck.title);
   await app.clickAt({ x: (await app.center(WRAP, true)).left + 60, y: (await app.center(WRAP, true)).top + 67 });
-  assert.equal(await app.eval("document.querySelector('.gh-group-row.collapsed .gh-group-title').textContent"), stuck.title);
+  // Folding also scrolls up to the header, and the rows there are drawn on the next frame.
+  assert.equal(await app.until(() => app.eval("(() => { const n = document.querySelector('.gh-group-row.collapsed .gh-group-title'); return n && n.textContent; })()"), "folded group"), stuck.title);
   assert.equal(await app.eval(WRAP + ".getAttribute('aria-rowcount')"), String(2000 + 4 + 3 + 1 - 500));
   assert.equal((await exportBody()).rows.length, 2000); // folding hides rows, it does not filter them
   await app.click("#ordersClearGroup");
