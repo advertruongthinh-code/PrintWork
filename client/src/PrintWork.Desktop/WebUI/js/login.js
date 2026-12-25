@@ -71,6 +71,12 @@ const el = (tag, className, text) => {
   if (text !== undefined) n.textContent = text;
   return n;
 };
+// Text that CSS may shorten: the tooltip keeps the full value readable.
+const clipped = (tag, className, text) => {
+  const n = el(tag, className, text);
+  n.title = text;
+  return n;
+};
 
 const ui = {
   loginView: $("loginView"), settingsView: $("settingsView"), updateView: $("updateView"),
@@ -86,7 +92,7 @@ const ui = {
 
 const state = {
   view: "login", theme: "auto", routes: [], revision: null, selectedId: null, probing: false, busy: false,
-  authenticated: false, draft: [], editingIndex: -1, settings: null,
+  authenticated: false, draft: [], draftRevision: null, editingIndex: -1, settings: null,
   update: null, updateRequired: false, userStartedUpdate: false, currentVersion: null, softVersion: null
 };
 
@@ -188,7 +194,7 @@ function renderRouteList() {
     btn.setAttribute("aria-selected", String(selected));
     btn.tabIndex = selected ? 0 : -1;
     const left = el("span", "route-left");
-    left.append(el("span", "route-name", r.label), el("span", "route-host mono", hostOf(r.origin)));
+    left.append(clipped("span", "route-name", r.label), clipped("span", "route-host mono", hostOf(r.origin)));
     const right = el("span", "route-right num " + kind + (kind === "probing" ? " is-spinning" : ""));
     right.title = routeTitle(r);
     right.appendChild(icon(KIND_ICON[kind], 1.9));
@@ -240,7 +246,8 @@ const BLOCKING = ["probing", "offline", "deployment_mismatch"];
 function syncControls() {
   const r = selectedRoute();
   ui.probeBtn.disabled = state.busy || state.probing;
-  ui.settingsBtn.disabled = state.busy;
+  // Settings edits a copy of the server list: without a loaded list, saving would replace it.
+  ui.settingsBtn.disabled = state.busy || !state.revision;
   ui.submit.disabled = state.authenticated || state.busy || !r || BLOCKING.includes(r.status);
 }
 
@@ -565,6 +572,7 @@ function fillUncInputs() {
 
 function openSettings() {
   state.draft = state.routes.map((r) => ({ endpoint_id: r.endpoint_id, label: r.label, origin: r.origin, locked: !!r.locked }));
+  state.draftRevision = state.revision; // a list that arrives later must make the save stale, not pass for this draft
   fillUncInputs();
   state.editingIndex = -1;
   clearEpError();
@@ -600,7 +608,7 @@ function renderSettingsList() {
     if (editingInPlace && state.editingIndex === idx) { ui.epList.appendChild(ui.epForm); return; }
     const card = el("div", "ep-card");
     const meta = el("div", "ep-meta");
-    meta.append(el("div", "ep-name", r.label), el("div", "ep-url mono", r.origin));
+    meta.append(clipped("div", "ep-name", r.label), clipped("div", "ep-url mono", r.origin));
     const actions = el("div", "ep-actions");
     const edit = miniButton("edit", "square-pen", t(r.locked ? "Settings_Locked" : "Settings_EditServer"), "", r.locked);
     const del = miniButton("delete", "trash-2", t(r.locked ? "Settings_Locked" : "Settings_DeleteServer"), "danger", r.locked || state.draft.length <= 1);
@@ -740,9 +748,10 @@ async function saveSettings() {
   if (bad) { setSettingsMsg("error", t("Settings_UncInvalid")); bad.focus(); return; }
   ui.saveSettings.disabled = true;
   const res = await call("PUT", API.routes, {
-    expected_revision: state.revision,
+    expected_revision: state.draftRevision,
     routes: state.draft.map((r) => ({ endpoint_id: r.endpoint_id, label: r.label, origin: r.origin }))
   });
+  if (res.ok) state.draftRevision = res.data.revision; // the draft is what was just saved, should the folders fail below
   const saved = res.ok ? await putSettings(Object.assign(unc, { theme_mode: state.theme })) : null;
   ui.saveSettings.disabled = false;
   ui.saveSettings.focus();

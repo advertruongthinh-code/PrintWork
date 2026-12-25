@@ -231,20 +231,31 @@ namespace PrintWork.Core.Services
         /// <summary>
         /// Entry for the replacer started with <c>--apply-portable-update --run-id</c>: the target comes from the
         /// verified journal and must equal <paramref name="expectedTargetDir"/> (the parent's folder), never from arguments.
+        /// While another program holds the journal, returns the phase reached; startup recovery continues from the file.
         /// </summary>
         public PortableSwapPhase ApplyRun(string runId, string expectedTargetDir, string? publicKeyXmlOverride = null)
         {
             PortableSwapJournal? journal = Guid.TryParseExact(runId, "N", out _) ? LoadJournal(runId, expectedTargetDir) : null;
             if (journal is null)
             {
-                return PortableSwapPhase.NeedsIntervention;
+                return Guid.TryParseExact(runId, "N", out _) && LocalConfigStore.IsHeld(Path.Combine(RunDirectory(runId), "journal.json"))
+                    ? PortableSwapPhase.None
+                    : PortableSwapPhase.NeedsIntervention;
             }
             ReleaseManifestResponse? manifest = null;
             _store.ReadBytesDurable(Path.Combine(RunDirectory(runId), "manifest.json"),
                 raw => (manifest = JsonSerializer.Deserialize<ReleaseManifestResponse>(raw)) is not null);
-            return manifest is null
-                ? Finish(journal, PortableSwapPhase.RolledBack)
-                : Apply(journal, PackagePath(runId), manifest, publicKeyXmlOverride);
+            try
+            {
+                return manifest is null
+                    ? Finish(journal, PortableSwapPhase.RolledBack)
+                    : Apply(journal, PackagePath(runId), manifest, publicKeyXmlOverride);
+            }
+            catch (IOException ex) when (LocalConfigStore.IsBusy(ex))
+            {
+                _store.LogWarning($"Portable update journal is held for run {runId}");
+                return journal.CompletedPhase;
+            }
         }
 
         /// <summary>

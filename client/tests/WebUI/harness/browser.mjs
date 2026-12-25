@@ -84,8 +84,9 @@ export async function launch() {
     await cdp("Emulation.setFocusEmulationEnabled", { enabled: true });
     // Colours and positions are read right after a change: no transition may be running.
     await cdp("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
-    await cdp("Page.navigate", { url: origin + "/ui/" + scenario + "/" });
+    await cdp("Page.navigate", { url: origin + "/ui/" + scenario + "/?theme=" + theme });
     await page.until(ready);
+    // The update gate never loads the saved theme; elsewhere the click repeats what the settings reply sets.
     await page.run((name) => document.querySelector('[data-theme-choice="' + name + '"]').click(), theme);
     await page.until("document.documentElement.getAttribute('data-theme') === '" + theme + "'");
     return page;
@@ -97,7 +98,11 @@ export async function launch() {
     await exited;
     ws.close();
     server.kill();
-    rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    try {
+      rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    } catch (e) {
+      // A browser child process can hold the profile a little longer; the folder sits in the temp folder.
+    }
   }
   return { open, close };
 }

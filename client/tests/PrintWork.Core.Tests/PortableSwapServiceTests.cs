@@ -7,6 +7,7 @@ using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
+using System.Threading.Tasks;
 using PrintWork.Core.Contracts;
 using PrintWork.Core.Services;
 using PrintWork.Desktop.Services;
@@ -327,6 +328,55 @@ namespace PrintWork.Core.Tests
             Assert.Empty(fx.Startup()!);
             Assert.False(Directory.Exists(swap.RunDirectory(journal.RunId)));
             Assert.Equal(active, fx.ActiveExeText());
+        }
+
+        [Theory]
+        [InlineData(FileShare.Read, PortableSwapPhase.NewMoved, "v1.1.0")]
+        [InlineData(FileShare.None, PortableSwapPhase.NewMoved, "v1.1.0")]
+        [InlineData(FileShare.Read, PortableSwapPhase.None, "v1.0.0")]
+        [InlineData(FileShare.None, PortableSwapPhase.None, "v1.0.0")]
+        public async Task JournalHeldDuringTheSwapRestartsWithoutAMessageAndStartupFinishes(FileShare share, PortableSwapPhase heldAfter, string active)
+        {
+            using var fx = new Fixture();
+            FileStream? held = null;
+            string runId = string.Empty;
+            var swap = new PortableSwapService(fx.Store);
+            void Hold() => held = new FileStream(Path.Combine(swap.RunDirectory(runId), "journal.json"), FileMode.Open, FileAccess.Read, share);
+            swap.AfterStep = phase => { if (phase == heldAfter) Hold(); };
+            var (_, manifest) = fx.Package("1.1.0");
+            PortableSwapJournal journal = fx.Begin(swap, manifest);
+            runId = journal.RunId;
+            swap.SaveManifest(runId, manifest);
+            int code;
+            try
+            {
+                code = await PortableUpdateHandoffTests.RunReplacerAsync(journal, (id, target) =>
+                {
+                    if (heldAfter == PortableSwapPhase.None)
+                    {
+                        Hold();
+                    }
+                    return swap.ApplyRun(id, target, fx.PublicKey);
+                });
+                Assert.False(PortableUpdateHandoff.IsUpdateLockHeld(fx.Root));
+            }
+            finally
+            {
+                held?.Dispose();
+            }
+
+            Assert.Equal((null, true), PortableUpdateHandoff.AfterReplace(code, parentExited: true));
+            Assert.Empty(fx.Startup()!);
+            Assert.Equal(active, fx.ActiveExeText());
+            Assert.False(Directory.Exists(swap.RunDirectory(runId)));
+        }
+
+        [Fact]
+        public void OnlyARealInterventionStopsTheReplacerWithAMessage()
+        {
+            Assert.Equal((LocalizationKeys.UpdateNeedsIntervention, false), PortableUpdateHandoff.AfterReplace(PortableUpdateHandoff.ExitNeedsIntervention, true));
+            Assert.Equal((LocalizationKeys.UpdateNotApplied, true), PortableUpdateHandoff.AfterReplace(PortableUpdateHandoff.ExitSwapFailed, true));
+            Assert.Equal((null, false), PortableUpdateHandoff.AfterReplace(PortableUpdateHandoff.ExitNoCommit, false));
         }
 
         [Fact]

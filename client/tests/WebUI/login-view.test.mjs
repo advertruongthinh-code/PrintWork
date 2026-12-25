@@ -155,6 +155,108 @@ test("servers can be added, edited and deleted, then saved together", async () =
   await page.close();
 });
 
+test("Settings opens only once the server list has loaded, and saving then keeps every server", async () => {
+  const page = await browser.open("slow-routes", { ready: "document.documentElement.classList.contains('pw-ready')" });
+  assert.equal(await page.run(() => document.getElementById("settingsBtn").disabled), true);
+  await click(page, "#settingsBtn");
+  assert.equal(await shown(page, "settingsView"), false);
+  await page.run(() => fetch("/qa/release").then(() => null));
+  await page.until("!document.getElementById('settingsBtn').disabled");
+  const before = await page.run(() => document.querySelectorAll(".route-row").length);
+  await click(page, "#settingsBtn");
+  assert.equal((await savedRoutes(page)).length, before);
+  await page.close();
+});
+
+test("a server list that changed after Settings opened makes the save stale instead of overwriting it", async () => {
+  const page = await browser.open("lan-ok");
+  await page.run(() => fetch("/qa/hold").then(() => null));
+  await click(page, "#probeBtn");
+  await click(page, "#settingsBtn");
+  // Another window adds a server, then the held list arrives with the newer revision.
+  await page.run(async () => {
+    const headers = { "X-PrintWork-Local-Token": "qa-csrf", "Content-Type": "application/json" };
+    const routes = [{ endpoint_id: "other", label: "Other window", origin: "https://other.local:8443" }];
+    await fetch("/local/api/routes", { method: "PUT", headers, body: JSON.stringify({ expected_revision: "r1", routes }) });
+    await fetch("/qa/release");
+  });
+  await page.until("!document.getElementById('probeBtn').disabled");
+  await click(page, "#saveSettingsBtn");
+  await page.until("document.getElementById('settingsMsg').textContent");
+  assert.equal(await shown(page, "settingsView"), true);
+  assert.deepEqual(await page.run(() => Array.from(document.querySelectorAll(".ep-name"), (n) => n.textContent)), ["Other window"]);
+  await page.close();
+});
+
+for (const [width, height] of [[440, 454], [220, 227]]) {
+  test("a 63-character server name stops before the status icon at " + width + " px and stays readable", async () => {
+    const page = await openSettings({ width, height });
+    const name = "M".repeat(63);
+    await click(page, '.ep-card:nth-child(2) [data-action="edit"]');
+    await page.run(() => document.getElementById("epNameInput").select());
+    await page.type(name);
+    await click(page, "#epFormSave");
+    assert.equal(await page.run(() => document.querySelector(".ep-card:nth-child(2) .ep-name").title), name);
+    await savedRoutes(page);
+    const row = await page.run(() => {
+      const r = document.querySelector(".route-row:nth-child(2)"), n = r.querySelector(".route-name");
+      return { gap: r.querySelector(".route-right").getBoundingClientRect().left - n.getBoundingClientRect().right, title: n.title, text: r.textContent };
+    });
+    assert.ok(row.gap >= 0, "gap " + row.gap);
+    assert.equal(row.title, name);
+    assert.ok(row.text.includes(name));
+    await page.close();
+  });
+}
+
+test("at 200 % zoom dialogs, messages and the top bar are not cut", async () => {
+  const small = { width: 220, height: 227 };
+  // Selectors whose content is wider than their box, or that leave the window; hidden ones count as missing.
+  const cut = (page, ...selectors) => page.run((list) => list.filter((s) => {
+    const n = document.querySelector(s);
+    if (!n || !n.getClientRects().length) return true;
+    const r = n.getBoundingClientRect();
+    return n.scrollWidth > n.clientWidth || r.left < 0 || r.right > innerWidth;
+  }), selectors);
+
+  const login = await browser.open("lan-confirm", small);
+  await login.until("document.getElementById('formMsg').textContent"); // the certificate hint
+  assert.deepEqual(await cut(login, "#formMsg", ".topbar", ".theme-seg"), []);
+  // The host gives way first: a name that fits on its own is not shortened by a fraction of a pixel.
+  // scrollWidth rounds that fraction away, so compare with the measured text.
+  assert.deepEqual(await login.run(() => Array.from(document.querySelectorAll(".route-name")).filter((n) => {
+    const text = document.createRange(), style = getComputedStyle(n);
+    text.selectNodeContents(n);
+    return n.getBoundingClientRect().width - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) < text.getBoundingClientRect().width;
+  }).map((n) => n.textContent)), []);
+  await login.run(() => { document.getElementById("usernameInput").value = "qa"; document.getElementById("passwordInput").value = "qa"; });
+  await click(login, "#submitBtn");
+  await login.until("document.querySelector('.confirm-note') && document.querySelector('.confirm-note').textContent");
+  assert.deepEqual(await cut(login, "#pwModalCard", ".confirm-foot", ".confirm-btns", ".confirm-btns .btn-primary"), []);
+  await login.close();
+
+  const settings = await openSettings(small);
+  await click(settings, "#addEpBtn");
+  await settings.run(() => document.getElementById("epUrlInput").focus());
+  await settings.type("a b");
+  await settings.key("Enter");
+  assert.deepEqual(await cut(settings, "#epFormErr"), []);
+  await settings.key("Escape");
+  await settings.run(() => { document.getElementById("uncSanXuatInput").value = "x"; });
+  await click(settings, "#saveSettingsBtn");
+  assert.deepEqual(await cut(settings, "#settingsMsg", ".settings-footer", "#saveSettingsBtn"), []);
+  await settings.close();
+
+  const update = await browser.open("soft-update", small);
+  await update.until("!document.getElementById('updatePill').classList.contains('hidden')");
+  assert.deepEqual(await cut(update, ".topbar", ".theme-seg"), []);
+  assert.ok(await update.run(() => {
+    const [logo, pill] = [".brand-wordmark", "#updatePill"].map((s) => document.querySelector(s).getBoundingClientRect());
+    return document.getElementById("updatePill").textContent.length > 0 && (logo.right <= pill.left || logo.bottom <= pill.top);
+  }));
+  await update.close();
+});
+
 test("the move buttons reorder servers from the keyboard, keep focus and are saved", async () => {
   const page = await openSettings();
   const names = () => page.run(() => Array.from(document.querySelectorAll(".ep-name"), (n) => n.textContent));

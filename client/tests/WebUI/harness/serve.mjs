@@ -1,6 +1,6 @@
 // Test-only mock of the Desktop loopback host for Web UI QA screenshots. Not shipped.
 // Usage: node client/tests/WebUI/harness/serve.mjs [port, 0 = any]  then open http://127.0.0.1:<port>/ui/<scenario>/
-// Scenarios: mockup, lan-ok, lan-confirm, cert-mismatch, soft-update, update-required, update-progress.
+// Scenarios: slow-routes (GET routes waits for /qa/release; /qa/hold starts holding in any scenario), mockup, lan-ok, lan-confirm, cert-mismatch, soft-update, update-required, update-progress.
 // Office (Lat 2): /office/<dataset>-<actor>/?theme=light|dark with dataset office2000 (OfficeQaDataset seed 20261225)
 // or fixture (client/tests/fixtures/gh-filter-orders-fixture.json) and actor mgr-1 | coord-1 | op-1. Port 0 picks a free port.
 // Same wire shapes as NativeBridgeController; the dictionary is read from the real Strings.resx.
@@ -46,18 +46,23 @@ let office = { dataset: "office2000", actor: null, orders: [], today: "2026-12-1
 const streams = new Set();
 const layouts = new Map();
 let documentNo = 0; // one id per served page, so a late save of the page before is refused as the host does
+let held = null; // while set, GET routes waits for it
+let release = () => {};
+function hold() { held = new Promise((resolve) => { release = () => { held = null; resolve(); }; }); }
 const CERT = { subject: "CN=ds923.adver-tt.local", issuer: "CN=ADVER-TT-CA, DC=adver-tt, DC=local", not_before: "2026-01-05T00:00:00Z", not_after: "2027-01-05T00:00:00Z", fingerprint: "3fa91c0e7b2d4e8a9c11f05b6d2e7a3c84f0b1d29e6a7c5b3d8f2e4a6c9b1d07", previous_fingerprint: null };
 const PINNED = "9b74c9897bac770ffc029102a200c5de3a1f6e8d2c4b7a90e1f3d5c7b9a2e4f6";
 
-function resetScenario(name) {
+function resetScenario(name, theme) {
   scenario = name;
+  release();
+  if (name === "slow-routes") hold();
   routes = baseRoutes.map((r) => Object.assign({}, r));
   // "mockup" reproduces the mockup's four sample rows exactly, for pixel comparison only.
   if (name === "mockup") routes = routes.slice(0, 4).map((r) => Object.assign(r, { locked: false }));
   if (name === "lan-confirm") Object.assign(routes[0], { status: "pending_lan_cert", latency_ms: null });
   if (name === "cert-mismatch") Object.assign(routes[0], { status: "lan_cert_mismatch", latency_ms: null });
   revision = 1;
-  settings = { workshop_unc_root: "\\\\192.168.1.10\\SanXuat", office_dropzone_unc_root: "\\\\10.0.0.10\\XuatFile", office_sanxuat_unc_root: "\\\\10.0.0.10\\SanXuat", theme_mode: "light" };
+  settings = { workshop_unc_root: "\\\\192.168.1.10\\SanXuat", office_dropzone_unc_root: "\\\\10.0.0.10\\XuatFile", office_sanxuat_unc_root: "\\\\10.0.0.10\\SanXuat", theme_mode: theme };
 }
 
 function updateStatus() {
@@ -256,7 +261,7 @@ async function api(req, res, path, url) {
     settings = body;
     return send(res, 200, settings);
   }
-  if (path === "/local/api/routes" && req.method === "GET") return send(res, 200, { revision: "r" + revision, routes });
+  if (path === "/local/api/routes" && req.method === "GET") { await held; return send(res, 200, { revision: "r" + revision, routes }); }
   if (path === "/local/api/routes" && req.method === "PUT") {
     const body = await readBody(req);
     if (body.expected_revision !== "r" + revision) return send(res, 409, { error_code: "stale_routes", message: "" });
@@ -300,6 +305,7 @@ const server = http.createServer(async (req, res) => {
     req.on("close", () => { clearInterval(hb); streams.delete(res); });
     return;
   }
+  if (path === "/qa/hold" || path === "/qa/release") { if (path === "/qa/hold") hold(); else release(); return send(res, 204, ""); }
   // Test driver only: {order: {id, ...fields}} edits an order as another user, {faults: {id: {status, error_code, delay_ms}}}
   // shapes detail responses, {event, data} pushes a lifecycle event. Answers with the writes received so far.
   if (path === "/qa/control") {
@@ -339,7 +345,7 @@ const server = http.createServer(async (req, res) => {
   const ui = /^\/ui\/([a-z-]+)\/$/.exec(path);
   if (ui) {
     office.actor = null;
-    resetScenario(ui[1]);
+    resetScenario(ui[1], url.searchParams.get("theme") || "light");
     const html = readFileSync(join(webui, "login.html"), "utf8").replace("<head>", '<head>\n<meta name="pw-csrf" content="qa-csrf">\n<meta name="pw-window" content="0123456789abcdef0123456789abcdef">\n<meta name="pw-document" content="fedcba9876543210fedcba9876543210">');
     return send(res, 200, html, MIME[".html"]);
   }
