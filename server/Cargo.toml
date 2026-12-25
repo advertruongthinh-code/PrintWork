@@ -13,6 +13,7 @@ test-hooks = []
 
 [[test]]
 name = "integration_api"
+path = "tests/integration_api.rs"
 required-features = ["test-hooks"]
 
 [dependencies]
