@@ -170,6 +170,14 @@ function formatVnDay(iso) {
   return iso.slice(8) + '/' + iso.slice(5, 7) + '/' + iso.slice(0, 4);
 }
 
+const MM_PER_UNIT = { mm: 1, cm: 10, m: 1000 };
+
+function formatDims(order) {
+  if (order.width_mm === null || order.height_mm === null) return null;
+  const perUnit = MM_PER_UNIT[order.dim_unit];
+  return String(order.width_mm / perUnit) + '\u00d7' + String(order.height_mm / perUnit) + ' ' + order.dim_unit;
+}
+
 // The only place that reads API field names: items of GET /api/orders plus catalogs.post_processes -> filter rows.
 export function projectOrders(orders, catalogs) {
   const finishNames = new Map(catalogs.post_processes.map((p) => [p.id, p.name]));
@@ -193,9 +201,7 @@ export function projectOrders(orders, catalogs) {
       area: o.area_mm2 === null ? null : (Math.round(o.area_mm2 / 10000) / 100).toFixed(2),
       area_sort: o.area_mm2,
       qty: o.quantity,
-      dims: o.width_mm === null || o.height_mm === null
-        ? null
-        : String(o.width_mm) + '\u00d7' + String(o.height_mm) + ' mm',
+      dims: formatDims(o),
       finishes: o.post_process_ids.map((id) => finishNames.get(id) || '#' + String(id)),
       received: received === null ? null : formatVnDay(received),
       received_sort: received,
@@ -382,7 +388,7 @@ function readValueSegments(str, start, stopAtComma) {
       while (i < len) {
         const uc = str[i];
         if (/\s/.test(uc) || uc === '"') break;
-        if (uc === '(' || uc === ')') return makeError('bad_operator', i);
+        if (uc === '(' || uc === ')') return makeError('unquoted_paren', i);
         if (stopAtComma && uc === ',') break;
         if (uc === '\\') {
           if (i + 1 >= len) return makeError('bad_escape', i);
@@ -567,8 +573,10 @@ function evalFieldToken(row, token, labels) {
     }
     const byKey = labels.get(token.colKey);
     const label = byKey && byKey.get(value);
-    return normalizedCells(row, cellsOf(row), token.colKey).some((norm) => matchTextItem(norm, item)) ||
-      (label !== undefined && matchTextItem(label, item));
+    const norms = normalizedCells(row, cellsOf(row), token.colKey);
+    if (label === undefined) return norms.some((norm) => matchTextItem(norm, item));
+    // The key is hidden, so only the whole key counts: "an" must not match "cancelled".
+    return norms[0] === item.norm || matchTextItem(label, item);
   });
 
   return token.mod === 'neg' ? !matched : matched;
@@ -628,7 +636,7 @@ function parseTokens(query, options) {
       const rawPrefix = headChunk.slice(0, firstColon);
       if (rawPrefix === '') return makeError('bad_operator', start);
       const paren = rawPrefix.search(/[()]/);
-      if (paren >= 0) return makeError('bad_operator', start + paren);
+      if (paren >= 0) return makeError('unquoted_paren', start + paren);
       const isNeg = rawPrefix.startsWith('-');
       const nameRaw = isNeg ? rawPrefix.slice(1) : rawPrefix;
       const nameLower = nameRaw.toLowerCase();
