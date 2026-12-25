@@ -304,6 +304,31 @@ namespace PrintWork.Core.Tests
             Assert.Empty(fx.LeftoverWorkDirs());
         }
 
+        [Theory]
+        [InlineData(FileShare.Read, PortableSwapPhase.Staged, "v1.0.0")]
+        [InlineData(FileShare.None, PortableSwapPhase.Staged, "v1.0.0")]
+        [InlineData(FileShare.Read, PortableSwapPhase.NewMoved, "v1.1.0")]
+        [InlineData(FileShare.None, PortableSwapPhase.NewMoved, "v1.1.0")]
+        public void StartupLeavesARunWhoseJournalAnotherProgramHoldsAndFinishesItNextTime(FileShare share, PortableSwapPhase lossAfter, string active)
+        {
+            using var fx = new Fixture();
+            var swap = new PortableSwapService(fx.Store) { AfterStep = phase => { if (phase == lossAfter) throw new SimulatedPowerLoss(); } };
+            var (package, manifest) = fx.Package("1.1.0");
+            PortableSwapJournal journal = fx.Begin(swap, manifest);
+            Assert.Throws<SimulatedPowerLoss>(() => swap.Apply(journal, package, manifest, fx.PublicKey));
+
+            using (new FileStream(Path.Combine(swap.RunDirectory(journal.RunId), "journal.json"), FileMode.Open, FileAccess.Read, share))
+            {
+                Assert.Empty(fx.Startup()!);
+            }
+
+            Assert.Empty(Directory.GetFiles(swap.RunDirectory(journal.RunId), "*.corrupt-*"));
+            Assert.Equal(lossAfter, swap.LoadJournal(journal.RunId, fx.Root)!.CompletedPhase);
+            Assert.Empty(fx.Startup()!);
+            Assert.False(Directory.Exists(swap.RunDirectory(journal.RunId)));
+            Assert.Equal(active, fx.ActiveExeText());
+        }
+
         [Fact]
         public void StartupReportsARunItCannotFinishAndKeepsItsFolder()
         {
@@ -454,6 +479,45 @@ namespace PrintWork.Core.Tests
             Assert.All(before, file => Assert.True(File.Exists(file), file));
             Assert.Equal(fx.Root, new PortableSwapService(fx.Store).LoadRecoveryJournal(swap.RecoveryDirectory(own))!.TargetDir);
             Assert.Equal(swap.RunDirectory(own), Assert.Single(Directory.GetDirectories(fx.Store.UpdatesDirectory)));
+        }
+
+        [Fact]
+        public void StartupKeepsAFinishedRunWhileAnotherSessionMayRunFromItsRecoveryCopy()
+        {
+            using var fx = new Fixture();
+            var swap = new PortableSwapService(fx.Store);
+            var (package, manifest) = fx.Package("1.1.0");
+            PortableSwapJournal journal = fx.Begin(swap, manifest);
+            string recovery = swap.PrepareRecoveryCopy(journal, Path.Combine(fx.Root, "app-1.0.0"))!;
+            Assert.Equal(PortableSwapPhase.Done, swap.Apply(journal, package, manifest, fx.PublicKey));
+
+            Assert.Empty(fx.Startup(otherSessionAlive: true, appDir: fx.Root)!);
+            Assert.True(File.Exists(Path.Combine(recovery, PortableLayout.AppExeName)));
+
+            Assert.Empty(fx.Startup(otherSessionAlive: false, appDir: fx.Root)!);
+            Assert.False(Directory.Exists(swap.RunDirectory(journal.RunId)));
+        }
+
+        [Theory]
+        [InlineData("recovery\\" + PortableLayout.AppExeName)]
+        [InlineData("package.zip")]
+        public void CleanupBlockedByALockedFileIsFinishedByTheNextOne(string locked)
+        {
+            using var fx = new Fixture();
+            var swap = new PortableSwapService(fx.Store);
+            var (package, manifest) = fx.Package("1.1.0");
+            PortableSwapJournal journal = fx.Begin(swap, manifest);
+            Assert.NotNull(swap.PrepareRecoveryCopy(journal, Path.Combine(fx.Root, "app-1.0.0")));
+            Assert.Equal(PortableSwapPhase.Done, swap.Apply(journal, package, manifest, fx.PublicKey));
+
+            using (new FileStream(Path.Combine(swap.RunDirectory(journal.RunId), locked), FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                swap.CleanupFinishedRuns(fx.Root);
+                Assert.True(Directory.Exists(swap.RunDirectory(journal.RunId)));
+            }
+
+            swap.CleanupFinishedRuns(fx.Root);
+            Assert.False(Directory.Exists(swap.RunDirectory(journal.RunId)));
         }
 
         [Fact]

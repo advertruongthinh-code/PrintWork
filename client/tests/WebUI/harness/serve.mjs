@@ -1,5 +1,5 @@
 // Test-only mock of the Desktop loopback host for Web UI QA screenshots. Not shipped.
-// Usage: node client/tests/WebUI/harness/serve.mjs [port]  then open http://127.0.0.1:<port>/ui/<scenario>/
+// Usage: node client/tests/WebUI/harness/serve.mjs [port, 0 = any]  then open http://127.0.0.1:<port>/ui/<scenario>/
 // Scenarios: mockup, lan-ok, lan-confirm, cert-mismatch, soft-update, update-required, update-progress.
 // Office (Lat 2): /office/<dataset>-<actor>/?theme=light|dark with dataset office2000 (OfficeQaDataset seed 20261225)
 // or fixture (client/tests/fixtures/gh-filter-orders-fixture.json) and actor mgr-1 | coord-1 | op-1. Port 0 picks a free port.

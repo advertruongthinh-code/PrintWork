@@ -523,23 +523,43 @@ function newEndpointId() {
   return "custom-" + Array.prototype.map.call(bytes, (b) => ("0" + b.toString(16)).slice(-2)).join("");
 }
 
+// Ties a bad field to its message for screen readers; no message id clears it.
+function markInvalid(input, messageId) {
+  if (messageId) { input.setAttribute("aria-invalid", "true"); input.setAttribute("aria-describedby", messageId); }
+  else { input.removeAttribute("aria-invalid"); input.removeAttribute("aria-describedby"); }
+}
+function markUnc(input, invalid) {
+  input.classList.toggle("is-invalid", invalid);
+  markInvalid(input, invalid ? "settingsMsg" : null);
+}
+
 function clearEpError() {
+  markInvalid(ui.epUrl, null);
   ui.epForm.classList.remove("has-error");
   ui.epErr.classList.add("hidden");
   ui.epErr.textContent = "";
 }
 
+// The list is rebuilt on every change: put focus back on the card, or on Add when the card has no usable button.
+function focusCard(index, action) {
+  const card = ui.epList.children[index];
+  const button = card && (card.querySelector('[data-action="' + action + '"]:not(:disabled)') || card.querySelector("button:not(:disabled)"));
+  (button || ui.addEpBtn).focus();
+}
+
 function closeEpForm() {
+  const index = state.editingIndex;
   state.editingIndex = -1;
   clearEpError();
   ui.epForm.classList.add("hidden");
   renderSettingsList();
+  focusCard(index, "edit");
 }
 
 function fillUncInputs() {
   Object.keys(ui.unc).forEach((k) => {
     ui.unc[k].value = state.settings ? state.settings[k] || "" : "";
-    ui.unc[k].classList.remove("is-invalid");
+    markUnc(ui.unc[k], false);
   });
 }
 
@@ -561,11 +581,12 @@ function closeSettings() {
   syncSubmitState();
 }
 
-function miniButton(iconName, labelKey, extraClass, disabled) {
+function miniButton(action, iconName, label, extraClass, disabled) {
   const b = el("button", "btn-mini-icon" + (extraClass ? " " + extraClass : ""));
   b.type = "button";
-  b.title = t(labelKey);
-  b.setAttribute("aria-label", t(labelKey));
+  b.setAttribute("data-action", action);
+  b.title = label;
+  b.setAttribute("aria-label", label);
   b.disabled = disabled;
   b.appendChild(icon(iconName));
   return b;
@@ -581,9 +602,16 @@ function renderSettingsList() {
     const meta = el("div", "ep-meta");
     meta.append(el("div", "ep-name", r.label), el("div", "ep-url mono", r.origin));
     const actions = el("div", "ep-actions");
-    const lockedKey = r.locked ? "Settings_Locked" : null;
-    const edit = miniButton("square-pen", lockedKey || "Settings_EditServer", "", r.locked);
-    const del = miniButton("trash-2", lockedKey || "Settings_DeleteServer", "danger", r.locked || state.draft.length <= 1);
+    const edit = miniButton("edit", "square-pen", t(r.locked ? "Settings_Locked" : "Settings_EditServer"), "", r.locked);
+    const del = miniButton("delete", "trash-2", t(r.locked ? "Settings_Locked" : "Settings_DeleteServer"), "danger", r.locked || state.draft.length <= 1);
+    // Keyboard and single-click way to do what dragging the card does; like dragging, off while a card is being edited.
+    const up = miniButton("up", "chevron-down", t("Settings_MoveUpFormat", r.label), "", editingInPlace || idx === 0);
+    const down = miniButton("down", "chevron-down", t("Settings_MoveDownFormat", r.label), "", editingInPlace || idx === state.draft.length - 1);
+    [[up, idx - 1, "up"], [down, idx + 1, "down"]].forEach(([button, target, action]) => button.addEventListener("click", () => {
+      state.draft.splice(target, 0, state.draft.splice(idx, 1)[0]);
+      renderSettingsList();
+      focusCard(target, action);
+    }));
     edit.addEventListener("click", () => {
       state.editingIndex = idx;
       ui.epName.value = r.label;
@@ -599,8 +627,9 @@ function renderSettingsList() {
       else if (state.editingIndex > idx) state.editingIndex -= 1;
       state.draft.splice(idx, 1);
       renderSettingsList();
+      focusCard(Math.min(idx, state.draft.length - 1), "delete");
     });
-    actions.append(edit, del);
+    actions.append(up, down, edit, del);
     card.append(meta, actions);
     card.addEventListener("pointerdown", (ev) => {
       if (state.editingIndex >= 0 || ev.button !== 0 || ev.target.closest(".ep-actions")) return;
@@ -685,12 +714,13 @@ function saveEpForm() {
     ui.epForm.classList.add("has-error");
     ui.epErr.textContent = t(check.error);
     ui.epErr.classList.remove("hidden");
+    markInvalid(ui.epUrl, "epFormErr");
     ui.epUrl.focus();
     return;
   }
   const label = ui.epName.value.trim() || deriveName(check.host);
   if (state.editingIndex >= 0) Object.assign(state.draft[state.editingIndex], { label, origin: check.origin });
-  else state.draft.unshift({ endpoint_id: newEndpointId(), label, origin: check.origin, locked: false });
+  else { state.draft.unshift({ endpoint_id: newEndpointId(), label, origin: check.origin, locked: false }); state.editingIndex = 0; }
   closeEpForm();
 }
 
@@ -704,7 +734,7 @@ async function saveSettings() {
   Object.keys(ui.unc).forEach((k) => {
     unc[k] = ui.unc[k].value.trim();
     const invalid = !UNC_ROOT.test(unc[k]) || unc[k].indexOf("..") >= 0;
-    ui.unc[k].classList.toggle("is-invalid", invalid);
+    markUnc(ui.unc[k], invalid);
     if (invalid && !bad) bad = ui.unc[k];
   });
   if (bad) { setSettingsMsg("error", t("Settings_UncInvalid")); bad.focus(); return; }
@@ -715,6 +745,7 @@ async function saveSettings() {
   });
   const saved = res.ok ? await putSettings(Object.assign(unc, { theme_mode: state.theme })) : null;
   ui.saveSettings.disabled = false;
+  ui.saveSettings.focus();
   if (res.ok && saved && saved.ok) {
     closeSettings();
     await loadRoutes();
@@ -750,7 +781,7 @@ function applyUpdateStatus(s) {
     else updateView.render(s, state.updateRequired);
     return;
   }
-  if (state.view === "update") { showView("login"); syncSubmitState(); }
+  if (state.view === "update") { showView("login"); syncSubmitState(); ui.username.focus(); }
   if (state.userStartedUpdate && s.state === "failed") setMsg("error", t(s.error_key || "Update_Failed"));
   state.userStartedUpdate = false;
   syncUpdatePill();
@@ -814,7 +845,9 @@ function bind() {
   if (darkQuery) darkQuery.addEventListener("change", () => { if (state.theme === "auto") setTheme("auto"); });
   ui.settingsBtn.addEventListener("click", () => (state.view === "settings" ? closeSettings() : openSettings()));
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && state.view === "settings" && ui.epForm.classList.contains("hidden")) closeSettings();
+    // One handler closes only the innermost layer; dialogs stop the key before it gets here.
+    if (e.key !== "Escape" || state.view !== "settings") return;
+    if (ui.epForm.classList.contains("hidden")) closeSettings(); else closeEpForm();
   });
   ui.form.addEventListener("submit", onSubmit);
   ui.probeBtn.addEventListener("click", probeAgain);
@@ -845,13 +878,11 @@ function bind() {
   ui.epSave.addEventListener("click", saveEpForm);
   ui.epName.addEventListener("input", clearEpError);
   ui.epUrl.addEventListener("input", clearEpError);
-  Object.keys(ui.unc).forEach((k) => ui.unc[k].addEventListener("input", () => ui.unc[k].classList.remove("is-invalid")));
+  Object.keys(ui.unc).forEach((k) => ui.unc[k].addEventListener("input", () => markUnc(ui.unc[k], false)));
   ui.epName.addEventListener("keydown", (e) => {
-    if (e.key === "Escape") { e.preventDefault(); closeEpForm(); return; }
     if (e.key === "Enter") { e.preventDefault(); if (ui.epUrl.value.trim()) saveEpForm(); else ui.epUrl.focus(); }
   });
   ui.epUrl.addEventListener("keydown", (e) => {
-    if (e.key === "Escape") { e.preventDefault(); closeEpForm(); return; }
     if (e.key === "Enter") { e.preventDefault(); saveEpForm(); }
   });
   ui.saveSettings.addEventListener("click", saveSettings);

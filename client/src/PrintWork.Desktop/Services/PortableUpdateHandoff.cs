@@ -49,7 +49,8 @@ namespace PrintWork.Desktop.Services
 
         /// <summary>
         /// Startup entry, before the session mutex: under the update lock finishes or undoes unfinished runs (a run that
-        /// is only prepared, when no other session may still hand it off), then deletes finished run folders.
+        /// is only prepared, when no other session may still hand it off), then deletes finished run folders unless another
+        /// session is alive: it may run from the recovery copy inside one of them.
         /// Null when a replacer holds the lock; otherwise the runs this call left in needs_intervention.
         /// </summary>
         internal static IReadOnlyList<PortableSwapJournal>? RecoverAtStartup(string installRoot, PortableSwapService swap, bool otherSessionAlive)
@@ -78,7 +79,10 @@ namespace PrintWork.Desktop.Services
                         intervention.Add(run);
                     }
                 }
-                swap.CleanupFinishedRuns(installRoot);
+                if (!otherSessionAlive)
+                {
+                    swap.CleanupFinishedRuns(installRoot);
+                }
                 return intervention;
             }
             finally

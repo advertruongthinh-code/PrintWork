@@ -1,0 +1,272 @@
+// Behaviour of login.html in a real headless browser against the mock host in harness/serve.mjs.
+import { after, before, test } from "node:test";
+import assert from "node:assert/strict";
+import { launch } from "./harness/browser.mjs";
+
+let browser;
+before(async () => { browser = await launch(); });
+after(() => browser.close());
+
+const click = (page, selector) => page.run((s) => { const n = document.querySelector(s); n.focus(); n.click(); }, selector);
+const shown = (page, id) => page.run((i) => !document.getElementById(i).classList.contains("hidden"), id);
+
+async function openSettings(options) {
+  const page = await browser.open("lan-ok", options);
+  await click(page, "#settingsBtn");
+  return page;
+}
+
+test("Esc closes only the innermost layer of Settings and keeps the drafts", async () => {
+  const page = await openSettings();
+  await click(page, ".ep-card:nth-child(4) .danger");
+  for (const field of ["#epNameInput", "#epUrlInput", "#epFormSave"]) {
+    await click(page, '.ep-card:nth-child(2) [data-action="edit"]');
+    await page.run((s) => document.querySelector(s).focus(), field);
+    await page.key("Escape");
+    assert.equal(await shown(page, "epForm"), false, field);
+    assert.equal(await shown(page, "settingsView"), true, field);
+    assert.equal(await page.run(() => document.querySelectorAll(".ep-card").length), 4, field);
+  }
+  await page.key("Escape");
+  assert.equal(await shown(page, "settingsView"), false);
+  await page.close();
+});
+
+// "action:server name" of the focused card button, else the element id.
+const focused = (page) => page.run(() => {
+  const a = document.activeElement;
+  const card = a.closest(".ep-card");
+  return card ? a.getAttribute("data-action") + ":" + card.querySelector(".ep-name").textContent : a.id || a.tagName;
+});
+const aria = (page, id) => page.run((i) => {
+  const n = document.getElementById(i);
+  const d = n.getAttribute("aria-describedby");
+  return [n.getAttribute("aria-invalid"), d, d ? document.getElementById(d).textContent.length > 0 : false];
+}, id);
+
+test("focus stays on the server cards after save, cancel and delete", async () => {
+  const page = await openSettings();
+  await click(page, "#addEpBtn");
+  await page.type("May moi");
+  await page.key("Enter");
+  await page.type("may-moi.local");
+  await page.key("Enter");
+  assert.equal(await focused(page), "edit:May moi");
+
+  await page.key("Enter");
+  assert.equal(await focused(page), "epNameInput");
+  await click(page, "#epFormCancel");
+  assert.equal(await focused(page), "edit:May moi");
+
+  await click(page, "#addEpBtn");
+  await page.key("Escape");
+  assert.equal(await focused(page), "addEpBtn");
+
+  await click(page, '.ep-card:nth-child(5) [data-action="edit"]');
+  await page.key("Escape");
+  const name = (await focused(page)).slice("edit:".length);
+  await click(page, '.ep-card:nth-child(1) [data-action="delete"]'); // the next card is locked: its first usable button takes focus
+  assert.equal(await focused(page), "down:" + await page.run(() => document.querySelector(".ep-name").textContent));
+  await click(page, '.ep-card:nth-child(4) [data-action="edit"]');
+  await page.key("Escape");
+  assert.equal(await focused(page), "edit:" + name);
+  await page.close();
+});
+
+test("bad address and SMB fields point to their message until they change", async () => {
+  const page = await openSettings();
+  await click(page, "#addEpBtn");
+  await page.run(() => document.getElementById("epUrlInput").focus());
+  await page.type("http://bad");
+  await page.key("Enter");
+  assert.deepEqual(await aria(page, "epUrlInput"), ["true", "epFormErr", true]);
+  await page.type("x");
+  assert.deepEqual(await aria(page, "epUrlInput"), [null, null, false]);
+  await page.key("Escape");
+
+  await page.run(() => { const n = document.getElementById("uncSanXuatInput"); n.focus(); n.select(); });
+  await page.type("C:/SanXuat");
+  await click(page, "#saveSettingsBtn");
+  assert.deepEqual(await aria(page, "uncSanXuatInput"), ["true", "settingsMsg", true]);
+  assert.equal(await focused(page), "uncSanXuatInput");
+  await page.type("x");
+  assert.deepEqual(await aria(page, "uncSanXuatInput"), [null, null, false]);
+  await page.close();
+});
+
+test("starting an update keeps focus inside the update view", async () => {
+  const page = await browser.open("update-required", { ready: "document.activeElement.classList.contains('btn-primary')" });
+  await page.key("Enter");
+  await page.until("document.querySelector('.upd-progress:not(.hidden)')");
+  assert.equal(await focused(page), "updTitle");
+  await page.close();
+});
+
+test("at 200 % zoom the login view scrolls to a full-height server list and the submit button", async () => {
+  const page = await browser.open("lan-ok", { width: 220, height: 227 });
+  const measure = (selector) => page.run((s) => {
+    const n = document.querySelector(s);
+    n.scrollIntoView({ block: "center" });
+    const r = n.getBoundingClientRect();
+    const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    return { height: r.height, reachable: r.top >= 47 && r.bottom <= innerHeight && !!hit && n.contains(hit) };
+  }, selector);
+  assert.deepEqual(await measure("#routeList"), { height: 114, reachable: true });
+  assert.deepEqual(await measure("#submitBtn"), { height: 38, reachable: true });
+  await page.close();
+
+  const update = await browser.open("update-required", { width: 220, height: 227, ready: "document.querySelector('.upd-actions')" });
+  assert.equal(await update.run(() => {
+    document.querySelector("#updateView").scrollTop = 0;
+    return document.querySelector(".upd-head").getBoundingClientRect().top >= 47;
+  }), true);
+  await update.close();
+
+  // The normal window size needs no scrolling, so no scrollbar may appear.
+  const normal = await browser.open("lan-ok");
+  assert.equal(await normal.run(() => { const v = document.querySelector("#loginView"); return v.scrollHeight - v.clientHeight; }), 0);
+  await normal.close();
+});
+
+const savedRoutes = async (page) => {
+  await click(page, "#saveSettingsBtn");
+  await page.until("document.getElementById('settingsView').classList.contains('hidden')");
+  await page.until("!document.getElementById('submitBtn').disabled");
+  return page.run(() => Array.from(document.querySelectorAll(".route-row"), (r) => r.querySelector(".route-name").textContent + " " + r.querySelector(".route-host").textContent));
+};
+
+test("servers can be added, edited and deleted, then saved together", async () => {
+  const page = await openSettings();
+  await click(page, "#addEpBtn");
+  await page.type("May moi");
+  await page.key("Enter");
+  await page.type("may-moi.local");
+  await page.key("Enter");
+  await click(page, '.ep-card:nth-child(3) [data-action="edit"]');
+  await page.run(() => document.getElementById("epNameInput").select());
+  await page.type("VPN 2");
+  await click(page, "#epFormSave");
+  await click(page, '.ep-card:nth-child(5) [data-action="delete"]');
+  const rows = await savedRoutes(page);
+  assert.equal(rows.length, 4);
+  assert.equal(rows[0], "May moi may-moi.local");
+  assert.equal(rows[2], "VPN 2 100.88.10.10");
+  assert.equal(rows.some((r) => r.includes("pw-bak")), false);
+  await page.close();
+});
+
+test("the move buttons reorder servers from the keyboard, keep focus and are saved", async () => {
+  const page = await openSettings();
+  const names = () => page.run(() => Array.from(document.querySelectorAll(".ep-name"), (n) => n.textContent));
+  const [first, second, ...rest] = await names();
+  const state = (action, n) => page.run((a, i) => {
+    const b = document.querySelector(".ep-card:nth-child(" + i + ') [data-action="' + a + '"]');
+    return [b.disabled, b.getAttribute("aria-label")];
+  }, action, n);
+  assert.equal((await state("up", 1))[0], true);
+  assert.equal((await state("down", 5))[0], true);
+  const [disabled, label] = await state("down", 1);
+  assert.equal(disabled, false);
+  assert.ok(label.includes(first), label);
+
+  await page.run(() => document.querySelector('.ep-card:nth-child(2) [data-action="down"]').focus());
+  await page.key("Enter");
+  assert.deepEqual(await names(), [first, rest[0], second, ...rest.slice(1)]);
+  assert.equal(await focused(page), "down:" + second);
+  await page.key(" ");
+  await page.key("Enter");
+  assert.deepEqual(await names(), [first, ...rest, second]);
+  assert.equal(await focused(page), "up:" + second); // at the end "down" is disabled, focus stays on the card
+  const rows = await savedRoutes(page);
+  assert.ok(rows[rows.length - 1].startsWith(second), rows.join());
+  await page.close();
+});
+
+test("dragging a server card still reorders", async () => {
+  const page = await openSettings();
+  const order = await page.run(async () => {
+    const card = document.querySelector(".ep-card"), r = card.getBoundingClientRect();
+    const fire = (type, y) => (type === "pointerdown" ? card : window).dispatchEvent(new PointerEvent(type, { bubbles: true, button: 0, clientX: r.left + 20, clientY: y }));
+    fire("pointerdown", r.top + 10);
+    fire("pointermove", r.top + 20);
+    fire("pointermove", r.top + 10 + r.height + 30);
+    fire("pointerup", r.top + 10 + r.height + 30);
+    const moved = card.querySelector(".ep-name").textContent;
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    return Array.from(document.querySelectorAll(".ep-name"), (n) => n.textContent).indexOf(moved);
+  });
+  assert.equal(order, 1);
+  await page.close();
+});
+
+// Every visible text below 4.5:1 (WCAG 1.4.3) as "ratio text"; disabled controls are exempt.
+const lowContrast = (page, root) => page.run((selector) => {
+  const rgba = (c) => { const v = c.match(/[\d.]+/g).map(Number); return v.length === 3 ? [...v, 1] : v; };
+  const over = (top, under, alpha) => [0, 1, 2].map((i) => top[i] * alpha + under[i] * (1 - alpha));
+  const luminance = (c) => {
+    const [r, g, b] = c.map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const low = [];
+  function check(n, color, text) {
+    if (n.closest(":disabled") || n.closest(".hidden") || !n.getClientRects().length) return;
+    let bg = [255, 255, 255], opacity = 1;
+    for (const a of (function chain(e) { return e ? [...chain(e.parentElement), e] : []; })(n)) {
+      const style = getComputedStyle(a), layer = rgba(style.backgroundColor);
+      bg = over(layer, bg, layer[3]);
+      opacity *= Number(style.opacity);
+    }
+    const fg = rgba(color), l = [luminance(over(fg, bg, fg[3] * opacity)), luminance(bg)].sort((x, y) => y - x);
+    const ratio = (l[0] + 0.05) / (l[1] + 0.05);
+    if (fg[3] > 0 && ratio < 4.5) low.push(ratio.toFixed(2) + " " + text);
+  }
+  const scope = document.querySelector(selector);
+  const walker = document.createTreeWalker(scope, NodeFilter.SHOW_TEXT);
+  let seen = 0;
+  while (walker.nextNode()) {
+    const text = walker.currentNode.data.trim(), n = walker.currentNode.parentElement;
+    if (text) { seen++; check(n, getComputedStyle(n).color, text); }
+  }
+  scope.querySelectorAll("input").forEach((n) => {
+    if (n.placeholder) check(n, getComputedStyle(n, "::placeholder").color, n.placeholder);
+    check(n, getComputedStyle(n).color, n.id);
+  });
+  return seen ? low : ["no text found"];
+}, root);
+
+for (const theme of ["light", "dark"]) {
+  test("all text on Login, Settings and the dialogs reaches 4.5:1, " + theme, async () => {
+    const login = await browser.open("lan-ok", { theme });
+    assert.deepEqual(await lowContrast(login, "body"), []);
+    await login.run(() => document.querySelectorAll(".route-right").forEach((n) => { n.className = "route-right num probing"; }));
+    assert.deepEqual(await lowContrast(login, "#routeList"), []);
+    await click(login, "#settingsBtn");
+    await click(login, "#addEpBtn");
+    assert.deepEqual(await lowContrast(login, "body"), []);
+    await login.run(() => document.getElementById("epUrlInput").focus());
+    await login.type("http://bad");
+    await login.key("Enter");
+    assert.deepEqual(await lowContrast(login, "body"), []);
+    await login.close();
+
+    for (const scenario of ["lan-confirm", "cert-mismatch", "soft-update"]) {
+      const page = await browser.open(scenario, { theme });
+      if (scenario === "soft-update") {
+        await page.until("!document.getElementById('updatePill').classList.contains('hidden')");
+        assert.deepEqual(await lowContrast(page, "body"), []);
+        await click(page, "#updatePill");
+      } else {
+        await page.run(() => { document.getElementById("usernameInput").value = "qa"; document.getElementById("passwordInput").value = "qa"; });
+        await click(page, "#submitBtn");
+      }
+      await page.until("!document.getElementById('pwModal').classList.contains('hidden')");
+      assert.deepEqual(await lowContrast(page, "#pwModalCard"), [], scenario);
+      await page.close();
+    }
+    for (const scenario of ["update-required", "update-progress"]) {
+      const page = await browser.open(scenario, { theme, ready: "document.querySelector('.upd-actions')" });
+      assert.deepEqual(await lowContrast(page, "body"), [], scenario);
+      await page.close();
+    }
+  });
+}

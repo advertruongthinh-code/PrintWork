@@ -6,6 +6,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using PrintWork.Core.Contracts;
 using PrintWork.Core.Services;
+using PrintWork.Core.ViewModels;
 using PrintWork.Desktop.Resources;
 
 namespace PrintWork.Desktop.Services
@@ -155,7 +156,7 @@ namespace PrintWork.Desktop.Services
                     view.Routes.Add(new RouteView
                     {
                         EndpointId = r.EndpointId,
-                        Label = r.Label,
+                        Label = LoginViewModel.LocalizeEndpointLabel(r.EndpointId, r.Label, DesktopLocalizationProvider.Instance),
                         Origin = r.Origin,
                         Hidden = r.Hidden,
                         Status = status,
@@ -174,8 +175,9 @@ namespace PrintWork.Desktop.Services
                 {
                     throw new BridgeException(409, "stale_routes");
                 }
-                if (routes.Count != _routes.Count || routes.Select(r => r.EndpointId).Distinct().Count() != routes.Count ||
-                    routes.Any(r => _routes.All(x => x.EndpointId != r.EndpointId) || !r.Origin.StartsWith("https://", StringComparison.Ordinal)))
+                if (routes.Count == 0 || routes.Count > LocalConfigStore.MaxUserEndpoints ||
+                    routes.Select(r => r.EndpointId).Distinct().Count() != routes.Count ||
+                    routes.Any(r => r.EndpointId.Length == 0 || r.Label.Trim().Length == 0 || !r.Origin.StartsWith("https://", StringComparison.Ordinal)))
                 {
                     throw new BridgeException(400, "validation_failed");
                 }
@@ -184,7 +186,7 @@ namespace PrintWork.Desktop.Services
                     EndpointId = r.EndpointId,
                     Label = r.Label,
                     Origin = r.Origin,
-                    Hidden = _routes.First(x => x.EndpointId == r.EndpointId).Hidden,
+                    Hidden = _routes.Any(x => x.EndpointId == r.EndpointId && x.Hidden),
                 }).ToList();
                 _revision++;
             }
