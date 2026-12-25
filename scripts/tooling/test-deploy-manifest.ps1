@@ -134,6 +134,22 @@ try {
   Assert-That ($msg -match 'Self-verification failed') "wrong failure for pinned key mismatch: $msg"
   Assert-That (-not (Test-Path -LiteralPath $bad)) 'no manifest may be written after a failed self-verification'
 
+  # A schema 8 server must not be offered to a Deployer older than M0b; schema 7 and a release candidate of the first M0b version may be signed.
+  $old = Join-Path $work 'migrations-7'
+  New-Item -ItemType Directory -Path $old | Out-Null
+  [IO.File]::WriteAllText((Join-Path $old '0007.sql'), 'PRAGMA user_version = 7;')
+  foreach ($case in @(
+      @{ min = '0.7.9'; migrations = ''; signed = $false },
+      @{ min = '0.8.0-rc.1'; migrations = ''; signed = $true },
+      @{ min = '0.8.0'; migrations = ''; signed = $true },
+      @{ min = '0.7.9'; migrations = $old; signed = $true })) {
+    $floor = Join-Path $work 'floor-manifest.json'
+    $msg = (& $pwshExe -NoProfile -File $signScript -DistDir $dist -Version $ver -Sequence '42' -MinDeployerVersion $case.min -MigrationsDir $case.migrations -OutputPath $floor -TrustedKeysFile $trusted -PrivateKeyEnvVar PW_TEST_SIGNING_KEY *>&1 | Out-String)
+    Assert-That (($LASTEXITCODE -eq 0) -eq $case.signed) "min_deployer_version $($case.min) with migrations '$($case.migrations)': $msg"
+    Assert-That ((Test-Path -LiteralPath $floor) -eq $case.signed) "wrong manifest state for min_deployer_version $($case.min)"
+    if (-not $case.signed) { Assert-That ($msg -match 'is below 0\.8\.0') "wrong failure for an old min_deployer_version: $msg" }
+  }
+
   # A missing server package or missing key is an error.
   Remove-Item -LiteralPath (Join-Path $dist "printwork-server-$ver.tar.gz")
   $msg = (& $pwshExe -NoProfile -File $signScript -DistDir $dist -Version $ver -Sequence '42' -OutputPath $bad -TrustedKeysFile $trusted -PrivateKeyEnvVar PW_TEST_SIGNING_KEY *>&1 | Out-String)

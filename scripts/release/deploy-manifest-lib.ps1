@@ -68,6 +68,17 @@ function Get-MaxSchemaVersion([string]$MigrationsDir) {
   return $max
 }
 
+# First version whose Deployer keeps role-mapping.json and a run journal (milestone M0b). No release before it carried a Deployer.
+$script:FirstJournalingDeployerVersion = '0.8.0'
+
+# A server with schema 8 lets managers edit the role mapping, and a Deployer older than M0b would overwrite it. Release candidates of
+# the first M0b version are already built from that code, so only MAJOR.MINOR.PATCH is compared.
+function Assert-DeployerFloor([string]$MinDeployerVersion, [int]$MaxSchemaVersion) {
+  if ($MaxSchemaVersion -ge 8 -and [version]($MinDeployerVersion -replace '-rc\..*$') -lt [version]$script:FirstJournalingDeployerVersion) {
+    throw "min_deployer_version $MinDeployerVersion is below $($script:FirstJournalingDeployerVersion), the first Deployer that can install schema $MaxSchemaVersion"
+  }
+}
+
 # Rejects a server package whose declared max_schema_version is lower than the database schema version (e.g. package 7 for DB v8).
 function Assert-DeployPackageSchemaCompatibility([int]$PackageMaxSchemaVersion, [int]$DatabaseSchemaVersion) {
   if ($PackageMaxSchemaVersion -lt $DatabaseSchemaVersion) {
