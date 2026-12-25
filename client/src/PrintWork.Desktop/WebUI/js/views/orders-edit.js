@@ -1,6 +1,7 @@
 // Inline edit of one Orders row (mockup startInlineOrderEdit). The form starts from the order detail, every write carries the revision
 // that was read, and a 409 shows both versions: nothing is overwritten until the user picks one.
 import { API, $, t, el, ico, call, errorText, store, fmtDate, isoFromMs, fmtDim, mmPerDim, loadCatalogs } from "../core/store.js";
+import { setNotice } from "../core/notice-bar.js";
 import { closePopover, showToast, requestConfirm } from "../core/confirm-modal.js";
 import { openMenu } from "../core/popover-menu.js";
 import { openCalendar, closeCalendar } from "../core/pw-calendar-widget.js";
@@ -179,7 +180,11 @@ export function createRowEditor(ctx) {
     turn++;
     cur = state;
     cur.tr = ctx.table.beginEdit(cur.id, (colKey) => (EDITORS[colKey] ? EDITORS[colKey](ctx.label(colKey)) : null));
-    if (!cur.tr) { cur = null; return; } // filtered out or deleted meanwhile
+    if (!cur.tr) { // filtered out or deleted meanwhile
+      cur = null;
+      if (!same(state.form, state.base)) keep(state);
+      return;
+    }
     resync();
     cur.tr.addEventListener("keydown", (e) => {
       if (e.key === "Escape") cancel();
@@ -194,6 +199,18 @@ export function createRowEditor(ctx) {
       first.focus({ preventScroll: true });
       if (first.select) first.select();
     }
+  }
+  // The form of a failed save comes back in place; while another row is open it waits in a line that names its order.
+  function reopen(s, why) {
+    if (cur) keep(s, why); else begin(s);
+  }
+  function keep(s, why) {
+    const key = "unsaved-" + s.id;
+    const act = (fn) => () => { setNotice(key, null); fn(); };
+    setNotice(key, {
+      tab: "orders", danger: true, text: t("Office_UnsavedRow", s.code), detail: why,
+      actions: [[t("Office_ReopenEdit"), act(() => { commit(); begin(s); })], [t("Office_DropInput"), act(() => {})]]
+    });
   }
   async function start(row, colKey) {
     if (cur && cur.id === row.id) return;
@@ -246,14 +263,14 @@ export function createRowEditor(ctx) {
     if (bad) {
       showToast(bad[1]);
       // After the click that ended the edit has done its own work on the table.
-      setTimeout(() => { if (!cur) begin(Object.assign(s, { col: FIELDS[bad[0]][0] })); }, 0);
+      setTimeout(() => reopen(Object.assign(s, { col: FIELDS[bad[0]][0] }), bad[1]), 0);
       return;
     }
     let reason = { reason_code: null, reason_text: null };
     if (s.published && !ctx.isManager()) {
       reason = await requestConfirm({ message: t("Office_SaveConfirm", s.code), reasonGroup: changed.indexOf("printer") >= 0 ? "change_printer" : "edit", requireReason: true });
       if (!reason) {
-        if (!cur) begin(s);
+        reopen(s);
         return;
       }
     }
@@ -283,9 +300,10 @@ export function createRowEditor(ctx) {
   }
   function failed(s, changed, reason, res) {
     if (res.status === 409 && res.data.error_code === "revision_conflict") { conflict(s, changed, reason); return; }
-    showToast(errorText(res));
+    const why = errorText(res);
+    showToast(why);
     if (res.status === 403 || res.status === 404 || res.status === 409) ctx.onSaved(s.id);
-    else if (!cur) begin(s);
+    else reopen(s, why);
   }
 
   // ---------- Conflict ----------
@@ -302,7 +320,7 @@ export function createRowEditor(ctx) {
     // Fields this user did not touch always follow the server.
     s.form = Object.assign({}, theirs, Object.fromEntries(changed.map((f) => [f, s.form[f]])));
     if (choice === "mine") { await send(s, changed, reason); return; }
-    if (choice === "back" && !cur) begin(s);
+    if (choice === "back") reopen(s);
     ctx.onSaved(s.id);
   }
   function askConflict(s, changed, theirs) {

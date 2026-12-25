@@ -228,6 +228,9 @@ async function officeApi(req, res, path, url) {
     const o = office.orders.find((x) => x.id === Number(detail[1]));
     const body = await readBody(req);
     office.writes.push({ method: req.method, path, body });
+    const save = office.faults.save; // {status, error_code, times, delay_ms} for single-order writes
+    if (save && save.delay_ms) await new Promise((r) => setTimeout(r, save.delay_ms));
+    if (save && save.status && save.times-- > 0) return send(res, save.status, { error_code: save.error_code, message: "Err_" + save.error_code });
     if (!o) return send(res, 404, { error_code: "order_not_found", message: "Err_order_not_found" });
     if (detail[2] === "complete") {
       const out = writeBatch(office.orders, "complete", Object.assign({ items: [{ id: o.id, expected_revision: body.expected_revision }] }, { reason_code: body.reason_code, reason_text: body.reason_text }), role);

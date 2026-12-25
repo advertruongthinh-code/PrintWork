@@ -998,6 +998,9 @@ namespace PrintWork.Core.Contracts
         public const string OfficeDupRefused = "Office_DupRefused";
         public const string OfficeDupRepeatConfirm = "Office_DupRepeatConfirm";
         public const string OfficeDupReplayed = "Office_DupReplayed";
+        public const string OfficeDropInput = "Office_DropInput";
+        public const string OfficeReopenEdit = "Office_ReopenEdit";
+        public const string OfficeUnsavedRow = "Office_UnsavedRow";
         public const string SettingsUncInvalid = "Settings_UncInvalid";
 
         public static string NetworkZoneKey(string? zone) => zone switch

@@ -1134,6 +1134,9 @@
   <data name="Office_DupRefused" xml:space="preserve"><value>Máy chủ từ chối lô nhân bản đang chờ, chưa tạo lệnh nào.</value></data>
   <data name="Office_DupRepeatConfirm" xml:space="preserve"><value>Lô nhân bản trước của {0} chưa rõ kết quả. Nhân bản lại có thể tạo lệnh trùng. Vẫn nhân bản?</value></data>
   <data name="Office_DupReplayed" xml:space="preserve"><value>Gửi lại lô nhân bản: tạo được {0} lệnh, lỗi {1} lệnh.</value></data>
+  <data name="Office_DropInput" xml:space="preserve"><value>Bỏ nội dung</value></data>
+  <data name="Office_ReopenEdit" xml:space="preserve"><value>Mở lại để sửa</value></data>
+  <data name="Office_UnsavedRow" xml:space="preserve"><value>Lệnh {0} chưa lưu, nội dung đã nhập vẫn còn.</value></data>
   <data name="Err_file_missing" xml:space="preserve"><value>Không tìm thấy tệp tại đường dẫn đã lưu.</value></data>
   <data name="Err_smb_unreachable" xml:space="preserve"><value>Chưa mở được thư mục mạng. Kiểm tra kết nối tới NAS rồi thử lại.</value></data>
   <data name="Err_export_write_failed" xml:space="preserve"><value>Chưa lưu được tệp Excel. Đóng tệp nếu đang mở hoặc chọn nơi lưu khác.</value></data>

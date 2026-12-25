@@ -133,3 +133,23 @@ test("a wrong size is refused before any request and the form stays", async () =
   assert.equal(await app.eval("document.getElementById('pwToast').classList.contains('show')"), true);
   assert.deepEqual(await writes(), []);
 });
+
+test("a save that fails after another row was opened keeps its input and offers it again by order code", async () => {
+  await app.open({ rows: 60, actor: "mgr-1" });
+  const ids = await app.eval("Array.from(document.querySelectorAll('#ordersTbody tr[data-row-idx]')).slice(0, 14).map((tr) => Number(tr.dataset.id))");
+  const [a, b] = (await app.orders()).rows.filter((r) => ["draft", "sync", "ready"].includes(r.status) && ["Roland VG3", "HP Latex 365"].includes(r.printer) && ids.includes(r.id));
+  const line = "document.querySelector('[data-notice=unsaved-" + a.id + "]')";
+  await edit(a.id, "customer");
+  await retype("Khach giu lai");
+  await app.control({ faults: { save: { status: 503, error_code: "server_unavailable", times: 1, delay_ms: 700 } } });
+  await app.dblclick(cell(b.id, "customer"));
+  await app.until(() => app.eval("Boolean(document.querySelector('tr.row-editing [data-edit-field=customer]')) && document.querySelector('tr.row-editing').textContent.includes('" + b.code + "')"), "second row open");
+  await app.until(() => app.eval("Boolean(" + line + ")"), "unsaved line");
+  assert.ok((await app.eval(line + ".textContent")).includes(a.code));
+  assert.ok((await app.eval("document.querySelector('tr.row-editing').textContent")).includes(b.code)); // the open form is left alone
+  await app.click("[data-notice=unsaved-" + a.id + "] button");
+  await app.until(() => app.eval("document.activeElement.dataset.editField === 'customer' && document.activeElement.value === 'Khach giu lai'"), "input is back");
+  await app.key("Enter");
+  await app.until(() => app.eval("document.querySelector('" + cell(a.id, "customer") + "').textContent === 'Khach giu lai'"), "saved");
+  assert.equal(await app.eval("Boolean(" + line + ")"), false);
+});
