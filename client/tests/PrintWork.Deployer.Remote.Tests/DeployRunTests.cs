@@ -506,6 +506,13 @@ namespace PrintWork.Deployer.Remote.Tests
 
             // No copy of the old rights was made yet, and that is said instead of "nothing changed".
             Assert.Null(seen.Rights);
+
+            // Running alone closes nothing: the old server has to answer with a sound database.
+            w.Nas.DbOk = false;
+            Assert.Equal(DeployerErrorCode.HealthCheckFailed, (await Assert.ThrowsAsync<DeployerException>(() => w.ResolveAsync(seen))).Code);
+            Assert.NotNull(w.Unfinished());
+            w.Nas.DbOk = true;
+            seen = await w.InspectAsync();
             int commands = w.Nas.Commands.Count;
             await w.ResolveAsync(seen);
             Assert.DoesNotContain(w.Nas.Commands.Skip(commands), c => c.Args.FirstOrDefault() is "stop" or "restart" or "compose");
@@ -537,8 +544,14 @@ namespace PrintWork.Deployer.Remote.Tests
         public async Task A_new_version_that_does_not_work_goes_back_with_its_backup_and_keeps_the_rights_of_today(int oldSchema, int packageSchema)
         {
             World w = BrokenWorld(oldSchema, packageSchema);
-            string before = w.Nas.Text(StatefulNas.Env) + w.Nas.Text(StatefulNas.Compose) + w.Nas.Text(StatefulNas.Production);
+            const string manifest = StatefulNas.Home + "/updates/release-manifest.json";
+            string before = w.Nas.Text(StatefulNas.Env) + w.Nas.Text(StatefulNas.Compose) + w.Nas.Text(StatefulNas.Production) + w.Nas.Text(manifest);
             Assert.Equal(DeployPhase.P6, (await w.DeployAsync()).LastPhase);
+
+            // Left by the new version, or by a run that was cut off in P8.
+            w.Nas.Put(StatefulNas.Database + "-wal", StatefulNas.DeploymentId + "|" + packageSchema + "|0|order-of-the-log", "0640");
+            w.Nas.Put(StatefulNas.Database + "-shm", "index of the log", "0640");
+            w.Nas.Put(manifest, "{\"latest_version\":\"1.1.0\",\"min_supported_version\":\"1.0.0\"}", "0644");
             string today = StatefulNas.DefaultMapping.Replace("\"operator\"", "\"coordinator\"");
             w.Nas.Put(StatefulNas.Mapping, today, "0640");
             w.Restart();
@@ -550,7 +563,8 @@ namespace PrintWork.Deployer.Remote.Tests
 
             Assert.True(w.Nas.Running && w.Nas.Container == "1.0.0");
             Assert.Equal((StatefulNas.DeploymentId, oldSchema, 0, "order-1"), w.Nas.Db);
-            Assert.Equal(before, w.Nas.Text(StatefulNas.Env) + w.Nas.Text(StatefulNas.Compose) + w.Nas.Text(StatefulNas.Production));
+            Assert.Equal(before, w.Nas.Text(StatefulNas.Env) + w.Nas.Text(StatefulNas.Compose) + w.Nas.Text(StatefulNas.Production) + w.Nas.Text(manifest));
+            Assert.DoesNotContain(w.Nas.Nodes.Keys, k => k.StartsWith(StatefulNas.Database + "-", StringComparison.Ordinal));
             Assert.Equal(today, w.Nas.LoadedMapping);
 
             // The orders since the backup are not in use any more, but they are not gone.

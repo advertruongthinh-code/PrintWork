@@ -491,6 +491,13 @@ namespace PrintWork.Deployer.Remote.Tests
 
         private void Start()
         {
+            // SQLite replays a log that lies next to the database, whichever database that is.
+            if (Text(Database + "-wal") is string log)
+            {
+                Put(Database, log, "0640");
+                Nodes.Remove(Database + "-wal");
+            }
+
             int schema = SchemaOf[Container!];
             if (Text(Database) is null)
             {
