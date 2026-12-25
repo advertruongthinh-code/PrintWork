@@ -150,3 +150,75 @@ test("servers can be added, edited and deleted, then saved together", async () =
   assert.equal(rows.some((r) => r.includes("pw-bak")), false);
   await page.close();
 });
+
+// Every visible text below 4.5:1 (WCAG 1.4.3) as "ratio text"; disabled controls are exempt.
+const lowContrast = (page, root) => page.run((selector) => {
+  const rgba = (c) => { const v = c.match(/[\d.]+/g).map(Number); return v.length === 3 ? [...v, 1] : v; };
+  const over = (top, under, alpha) => [0, 1, 2].map((i) => top[i] * alpha + under[i] * (1 - alpha));
+  const luminance = (c) => {
+    const [r, g, b] = c.map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const low = [];
+  function check(n, color, text) {
+    if (n.closest(":disabled") || n.closest(".hidden") || !n.getClientRects().length) return;
+    let bg = [255, 255, 255], opacity = 1;
+    for (const a of (function chain(e) { return e ? [...chain(e.parentElement), e] : []; })(n)) {
+      const style = getComputedStyle(a), layer = rgba(style.backgroundColor);
+      bg = over(layer, bg, layer[3]);
+      opacity *= Number(style.opacity);
+    }
+    const fg = rgba(color), l = [luminance(over(fg, bg, fg[3] * opacity)), luminance(bg)].sort((x, y) => y - x);
+    const ratio = (l[0] + 0.05) / (l[1] + 0.05);
+    if (fg[3] > 0 && ratio < 4.5) low.push(ratio.toFixed(2) + " " + text);
+  }
+  const scope = document.querySelector(selector);
+  const walker = document.createTreeWalker(scope, NodeFilter.SHOW_TEXT);
+  let seen = 0;
+  while (walker.nextNode()) {
+    const text = walker.currentNode.data.trim(), n = walker.currentNode.parentElement;
+    if (text) { seen++; check(n, getComputedStyle(n).color, text); }
+  }
+  scope.querySelectorAll("input").forEach((n) => {
+    if (n.placeholder) check(n, getComputedStyle(n, "::placeholder").color, n.placeholder);
+    check(n, getComputedStyle(n).color, n.id);
+  });
+  return seen ? low : ["no text found"];
+}, root);
+
+for (const theme of ["light", "dark"]) {
+  test("all text on Login, Settings and the dialogs reaches 4.5:1, " + theme, async () => {
+    const login = await browser.open("lan-ok", { theme });
+    assert.deepEqual(await lowContrast(login, "body"), []);
+    await login.run(() => document.querySelectorAll(".route-right").forEach((n) => { n.className = "route-right num probing"; }));
+    assert.deepEqual(await lowContrast(login, "#routeList"), []);
+    await click(login, "#settingsBtn");
+    await click(login, "#addEpBtn");
+    assert.deepEqual(await lowContrast(login, "body"), []);
+    await login.run(() => document.getElementById("epUrlInput").focus());
+    await login.type("http://bad");
+    await login.key("Enter");
+    assert.deepEqual(await lowContrast(login, "body"), []);
+    await login.close();
+
+    for (const scenario of ["lan-confirm", "cert-mismatch", "soft-update"]) {
+      const page = await browser.open(scenario, { theme });
+      if (scenario === "soft-update") {
+        await page.until("!document.getElementById('updatePill').classList.contains('hidden')");
+        assert.deepEqual(await lowContrast(page, "body"), []);
+        await click(page, "#updatePill");
+      } else {
+        await page.run(() => { document.getElementById("usernameInput").value = "qa"; document.getElementById("passwordInput").value = "qa"; });
+        await click(page, "#submitBtn");
+      }
+      await page.until("!document.getElementById('pwModal').classList.contains('hidden')");
+      assert.deepEqual(await lowContrast(page, "#pwModalCard"), [], scenario);
+      await page.close();
+    }
+    for (const scenario of ["update-required", "update-progress"]) {
+      const page = await browser.open(scenario, { theme, ready: "document.querySelector('.upd-actions')" });
+      assert.deepEqual(await lowContrast(page, "body"), [], scenario);
+      await page.close();
+    }
+  });
+}

@@ -613,6 +613,7 @@ Lát 0 là việc mức Nặng theo `AGENTS.md` §4: lập kế hoạch rủi ro
 | Cửa sổ gộp và trần tần suất nạp lại toàn tập | mục 12 | Đã duyệt 2026-12-25: gộp sự kiện trong 500 ms, nạp lại toàn tập tối đa 1 lần mỗi 5 giây; cập nhật từng dòng vẫn hiện ngay | Không chặn |
 | Chu kỳ dò dự phòng thư mục máy in | mục 12 | Đã duyệt 2026-12-25: 30 giây, chỉ dò khi watcher lỗi hoặc sau khi nối lại SMB, dừng khi watcher chạy lại | Không chặn |
 | Chỉ báo đối soát theo bản chốt mới nhất thay cho hành vi WPF | mục 15 | Đã duyệt 2026-12-25: theo bản chốt mới nhất, ghi rõ khác biệt khi so WPF và Web ở 3a | Không chặn |
+| Độ tương phản chữ ở Đăng nhập và Cài đặt | mục 10 | Đã duyệt 2026-12-25: địa chỉ máy chủ, đếm ngược hộp xác nhận, chữ gợi ý và số đo khi đang dò dùng `--ink-secondary` để đạt 4,5:1; giữ nguyên giá trị `--ink-muted` | Không chặn |
 | Hợp đồng giao lệnh ba mốc | mục 12 | issue riêng | Mốc M3a |
 
 #### Lát 0 · Dữ liệu, quyền và kiểm thử

@@ -82,6 +82,8 @@ export async function launch() {
     };
     await cdp("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
     await cdp("Emulation.setFocusEmulationEnabled", { enabled: true });
+    // Colours and positions are read right after a change: no transition may be running.
+    await cdp("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
     await cdp("Page.navigate", { url: origin + "/ui/" + scenario + "/" });
     await page.until(ready);
     await page.run((name) => document.querySelector('[data-theme-choice="' + name + '"]').click(), theme);
