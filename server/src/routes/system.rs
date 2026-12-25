@@ -263,6 +263,13 @@ pub async fn events(
     let _ = state
         .db
         .touch_session_network_zone(auth.id, auth.network_zone);
+    // A missing manifest skips the hello; GET /api/version and the 426 gate still apply.
+    let updates_dir = state.updates_dir.clone();
+    let hello = tokio::task::spawn_blocking(move || read_release_manifest(&updates_dir))
+        .await
+        .ok()
+        .and_then(Result::ok)
+        .map(|m| server_hello_json(&m.latest_version, &m.min_supported_version));
     Ok(events_response(
         &state.events,
         auth.id,
@@ -272,9 +279,6 @@ pub async fn events(
         state.deployment_id,
         alert_through_event_id,
         receiver,
-        // A missing manifest skips the hello; GET /api/version and the 426 gate still apply.
-        read_release_manifest(&state.updates_dir)
-            .ok()
-            .map(|m| server_hello_json(&m.latest_version, &m.min_supported_version)),
+        hello,
     ))
 }
