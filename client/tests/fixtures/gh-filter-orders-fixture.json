@@ -165,7 +165,7 @@
     {
       "id": 4,
       "code": "PW-004",
-      "customer_name": "Ngân hàng Đông Á",
+      "customer_name": "Ngân hàng Đồng Ó",
       "assignee_username": "minh.pm",
       "assignee_display_name": "Phạm Minh",
       "performer_username": "binh.tv",
@@ -305,7 +305,7 @@
     {
       "id": 7,
       "code": "PW-007",
-      "customer_name": "Trường Tiểu Học Nguyễn Du",
+      "customer_name": "Trường Tiểu Học Nguyễn Dẻ",
       "assignee_username": "ha.lt",
       "assignee_display_name": "Lê Thu Hà",
       "performer_username": "binh.tv",
@@ -352,7 +352,7 @@
     {
       "id": 8,
       "code": "PW-008",
-      "customer_name": "Bệnh viện Hòa Hảo",
+      "customer_name": "Bệnh viện Hòa Thảo",
       "assignee_username": "minh.pm",
       "assignee_display_name": "Phạm Minh",
       "performer_username": "an.nv",
@@ -399,7 +399,7 @@
     {
       "id": 9,
       "code": "PW-009",
-      "customer_name": "Siêu thị Co.opmart",
+      "customer_name": "Siêu thị La.nimart",
       "assignee_username": "ha.lt",
       "assignee_display_name": "Lê Thu Hà",
       "performer_username": "binh.tv",
@@ -447,7 +447,7 @@
     {
       "id": 10,
       "code": "PW-010",
-      "customer_name": "Cửa hàng Điện Máy Xanh",
+      "customer_name": "Cửa hàng Điện Máy Nhum",
       "assignee_username": "minh.pm",
       "assignee_display_name": "Phạm Minh",
       "performer_username": null,
@@ -494,7 +494,7 @@
     {
       "id": 11,
       "code": "PW-011",
-      "customer_name": "Đoàn Thanh Niên",
+      "customer_name": "Đoàn Kịch Niễng",
       "assignee_username": "ha.lt",
       "assignee_display_name": "Lê Thu Hà",
       "performer_username": "an.nv",
@@ -589,7 +589,7 @@
     {
       "id": 13,
       "code": "PW-013",
-      "customer_name": "Nhà sách Fahasa",
+      "customer_name": "Nhà sách Mivaru",
       "assignee_username": "ha.lt",
       "assignee_display_name": "Lê Thu Hà",
       "performer_username": "an.nv",
@@ -683,7 +683,7 @@
     {
       "id": 15,
       "code": "PW-015",
-      "customer_name": "Tiệm Bánh Bảo Ngọc",
+      "customer_name": "Tiệm Bánh Bảo Nghé",
       "assignee_username": "ha.lt",
       "assignee_display_name": "Lê Thu Hà",
       "performer_username": "an.nv",
@@ -731,7 +731,7 @@
     {
       "id": 16,
       "code": "PW-016",
-      "customer_name": "Đồ Gỗ Hoàng Anh",
+      "customer_name": "Đồ Gỗ Hoàng Sim",
       "assignee_username": "ha.lt",
       "assignee_display_name": "Lê Thu Hà",
       "performer_username": null,
@@ -1075,7 +1075,7 @@
       {
         "order_id": 15,
         "order_code": "PW-015",
-        "customer_name": "Tiệm Bánh Bảo Ngọc",
+        "customer_name": "Tiệm Bánh Bảo Nghé",
         "assignee_username": "ha.lt",
         "assignee_display_name": "Lê Thu Hà",
         "performer_username": "an.nv",
@@ -1094,7 +1094,7 @@
       {
         "order_id": 9,
         "order_code": "PW-009",
-        "customer_name": "Siêu thị Co.opmart",
+        "customer_name": "Siêu thị La.nimart",
         "assignee_username": "ha.lt",
         "assignee_display_name": "Lê Thu Hà",
         "performer_username": "binh.tv",
@@ -1132,7 +1132,7 @@
       {
         "order_id": 4,
         "order_code": "PW-004",
-        "customer_name": "Ngân hàng Đông Á",
+        "customer_name": "Ngân hàng Đồng Ó",
         "assignee_username": "minh.pm",
         "assignee_display_name": "Phạm Minh",
         "performer_username": "binh.tv",
@@ -3051,7 +3051,7 @@
       "id": "or-lowercase",
       "view": "orders",
       "actor": "coord-1",
-      "query": "fahasa or canvas",
+      "query": "mivaru or canvas",
       "expected_ids": [
         8,
         13,
@@ -3100,7 +3100,7 @@
       "id": "err-paren-negated",
       "view": "orders",
       "actor": "coord-1",
-      "query": "-(fahasa)",
+      "query": "-(mivaru)",
       "expected_error": "unquoted_paren",
       "offset": 1
     },
@@ -3116,7 +3116,7 @@
       "id": "err-first-error-wins",
       "view": "orders",
       "actor": "coord-1",
-      "query": "fahasa AND OR customer:x",
+      "query": "mivaru AND OR customer:x",
       "expected_error": "bad_operator",
       "offset": 11
     },
