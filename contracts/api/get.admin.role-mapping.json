@@ -1,0 +1,17 @@
+{
+  "endpoint": "GET /api/admin/role-mapping",
+  "response": {
+    "entries": [
+      {
+        "display_name_snapshot|null": "string",
+        "kind": "string",
+        "role": "string",
+        "sid": "string"
+      }
+    ],
+    "hash": "string",
+    "revision": "string",
+    "schema_version": "integer",
+    "updated_utc|null": "string"
+  }
+}

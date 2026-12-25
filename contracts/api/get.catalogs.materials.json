@@ -1,0 +1,16 @@
+{
+  "endpoint": "GET /api/catalogs/materials",
+  "response": {
+    "items": [
+      {
+        "active": "boolean",
+        "created_at": "integer",
+        "delete_action": "string",
+        "id": "integer",
+        "name": "string",
+        "read_token": "string",
+        "sort_order": "integer"
+      }
+    ]
+  }
+}

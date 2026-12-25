@@ -94,9 +94,7 @@ export const skillRead = (file) => fromTail(file, (records) => {
 });
 
 // The block for a code edit, or null. Owner lines come from the session transcript (a subagent's file holds none).
-// Off on GitHub runners, where no agent edits.
 export function ponytailVerdict(payload, files = skillFiles(mainCheckout(workRoot(payload)))) {
-  if (process.env.GITHUB_ACTIONS === 'true') return null;
   const skill = files.find((f) => existsSync(f));
   const own = ownTranscript(payload);
   // A subagent whose own file is not found reads into a file this cannot see: allow rather than lock it out.
