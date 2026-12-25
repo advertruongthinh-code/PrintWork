@@ -113,15 +113,16 @@ pub fn is_broad_sid(sid: &str) -> bool {
 }
 
 /// Validates and normalizes `display_name_snapshot` submitted via `PUT /api/admin/role-mapping`.
-/// Control characters and strings exceeding 128 Unicode scalars are rejected; blank labels normalize to `None`.
+/// Control (Cc) and format (Cf) characters and strings exceeding 128 Unicode scalars are rejected;
+/// blank labels normalize to `None`.
 pub fn validate_display_name_for_put(
     raw: Option<&str>,
 ) -> Result<Option<String>, RoleMappingError> {
     let Some(text) = raw else {
         return Ok(None);
     };
-    if text.chars().any(char::is_control) {
-        return err("display_name_snapshot must not contain control characters");
+    if text.chars().any(|c| c.is_control() || is_format_char(c)) {
+        return err("display_name_snapshot must not contain control or format characters");
     }
     if text.chars().count() > MAX_DISPLAY_NAME_SCALARS {
         return err(format!(
@@ -132,6 +133,34 @@ pub fn validate_display_name_for_put(
         return Ok(None);
     }
     Ok(Some(text.to_string()))
+}
+
+/// Unicode general category Cf (Unicode 15.1), e.g. zero-width and bidi override characters.
+fn is_format_char(c: char) -> bool {
+    matches!(
+        c,
+        '\u{00AD}'
+            | '\u{0600}'..='\u{0605}'
+            | '\u{061C}'
+            | '\u{06DD}'
+            | '\u{070F}'
+            | '\u{0890}'..='\u{0891}'
+            | '\u{08E2}'
+            | '\u{180E}'
+            | '\u{200B}'..='\u{200F}'
+            | '\u{202A}'..='\u{202E}'
+            | '\u{2060}'..='\u{2064}'
+            | '\u{2066}'..='\u{206F}'
+            | '\u{FEFF}'
+            | '\u{FFF9}'..='\u{FFFB}'
+            | '\u{110BD}'
+            | '\u{110CD}'
+            | '\u{13430}'..='\u{1343F}'
+            | '\u{1BCA0}'..='\u{1BCA3}'
+            | '\u{1D173}'..='\u{1D17A}'
+            | '\u{E0001}'
+            | '\u{E0020}'..='\u{E007F}'
+    )
 }
 
 fn parse_decimal(text: &str) -> Option<u64> {
@@ -592,7 +621,6 @@ pub trait RoleMappingFs: Send + Sync {
         bytes: &[u8],
         template_path: &Path,
     ) -> Result<(), RoleMappingError>;
-    fn copy_old(&self, src: &Path, dst: &Path) -> Result<(), RoleMappingError>;
     fn fsync_file(&self, path: &Path) -> Result<(), RoleMappingError>;
     fn rename(&self, from: &Path, to: &Path) -> Result<(), RoleMappingError>;
     fn sync_dir(&self, dir: &Path) -> Result<(), RoleMappingError>;
@@ -656,11 +684,6 @@ impl RoleMappingFs for StdRoleMappingFs {
         file.sync_all()
             .map_err(|e| RoleMappingError(format!("cannot fsync role mapping temp file: {e}")))?;
         Ok(())
-    }
-
-    fn copy_old(&self, src: &Path, dst: &Path) -> Result<(), RoleMappingError> {
-        let bytes = self.read(src)?;
-        self.write_new(dst, &bytes, src)
     }
 
     fn fsync_file(&self, path: &Path) -> Result<(), RoleMappingError> {
@@ -835,7 +858,6 @@ pub mod test_hooks {
     pub enum FsOp {
         Read,
         WriteNew,
-        CopyOld,
         FsyncFile,
         Rename,
         SyncDir,
@@ -887,11 +909,6 @@ pub mod test_hooks {
         ) -> Result<(), RoleMappingError> {
             self.check(FsOp::WriteNew)?;
             self.inner.write_new(path, bytes, template_path)
-        }
-
-        fn copy_old(&self, src: &Path, dst: &Path) -> Result<(), RoleMappingError> {
-            self.check(FsOp::CopyOld)?;
-            self.inner.copy_old(src, dst)
         }
 
         fn fsync_file(&self, path: &Path) -> Result<(), RoleMappingError> {
@@ -1126,6 +1143,30 @@ mod tests {
         assert!(validate_display_name_for_put(Some("line1\nline2")).is_err());
         assert!(validate_display_name_for_put(Some("tab\there")).is_err());
         assert!(validate_display_name_for_put(Some("nul\0byte")).is_err());
+        for format_char in [
+            '\u{00AD}',
+            '\u{200B}',
+            '\u{200F}',
+            '\u{202A}',
+            '\u{202E}',
+            '\u{2066}',
+            '\u{2069}',
+            '\u{FEFF}',
+            '\u{E0001}',
+        ] {
+            let label = format!("Mana{format_char}gers");
+            assert!(
+                validate_display_name_for_put(Some(&label)).is_err(),
+                "format char U+{:04X} must be rejected",
+                format_char as u32
+            );
+        }
+        assert_eq!(
+            must(validate_display_name_for_put(Some(
+                "Qu\u{1EA3}n l\u{00FD} s\u{1EA3}n xu\u{1EA5}t"
+            ))),
+            Some("Qu\u{1EA3}n l\u{00FD} s\u{1EA3}n xu\u{1EA5}t".to_string())
+        );
         assert_eq!(must(validate_display_name_for_put(Some(""))), None);
         assert_eq!(must(validate_display_name_for_put(Some("   "))), None);
         assert_eq!(must(validate_display_name_for_put(None)), None);

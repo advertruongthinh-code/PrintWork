@@ -260,7 +260,7 @@ namespace PrintWork.Core.Tests
         }
 
         [Fact]
-        public async Task RealTcp_Put_Maps_RevisionConflict_RoleMappingDrift_And_SessionRevoked()
+        public async Task RealTcp_AdminPut_Passes_Body_ErrorCode_Through_For_Conflict_Drift_And_SessionRevoked()
         {
             int port = GetFreeLoopbackPort();
             string baseUrl = $"http://127.0.0.1:{port}";

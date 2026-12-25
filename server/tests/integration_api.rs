@@ -6906,6 +6906,147 @@ async fn lat0_role_mapping_crash_and_fault_recovery_matrix() {
     }
 }
 
+fn label_only_put_body(rev: &str, label: &str) -> Value {
+    json!({
+        "schema_version": 1,
+        "expected_revision": rev,
+        "entries": [
+            { "sid": SID_MANAGER_GROUP, "kind": "group", "role": "manager", "display_name_snapshot": label },
+            { "sid": SID_COORDINATOR_GROUP, "kind": "group", "role": "coordinator", "display_name_snapshot": null },
+            { "sid": SID_OPERATOR_GROUP, "kind": "group", "role": "operator", "display_name_snapshot": null }
+        ]
+    })
+}
+
+#[tokio::test]
+async fn lat0_role_mapping_put_recovers_leftover_committed_intent_without_restart() {
+    let hooks = TestHooks::new();
+    let (h, office) = new_office_harness_with_hooks(
+        Some(Arc::clone(&hooks)),
+        None,
+        standard_role_mapping_pairs(),
+    );
+    let dep = h.deployment_id.to_string();
+    let boss = must_some(
+        login_via(&office, "boss", "secret").await.1["token"].as_str(),
+        "boss",
+    )
+    .to_string();
+    let (_, rm0) = send(&office, "GET", "/api/admin/role-mapping", Some(&boss), None).await;
+    let rev0 = must_some(rm0["revision"].as_str(), "rev0").to_string();
+
+    // Committed intent stays behind, as when its delete fails after commit.
+    hooks.crash_at(HookPoint::BeforeCleanup);
+    let (st1, _) = send_with_dep(
+        &office,
+        "PUT",
+        "/api/admin/role-mapping",
+        Some(&boss),
+        Some(&dep),
+        Some(label_only_put_body(&rev0, "First")),
+    )
+    .await;
+    assert_eq!(st1, StatusCode::INTERNAL_SERVER_ERROR);
+    let pending = must_some(must(h.db.get_role_mapping_change(), "intent"), "intent");
+    assert_eq!(pending.phase, RoleMappingChangePhase::Committed);
+    let (_, rm1) = send(&office, "GET", "/api/admin/role-mapping", Some(&boss), None).await;
+    let rev1 = must_some(rm1["revision"].as_str(), "rev1").to_string();
+    assert_eq!(rev1, pending.new_revision);
+
+    let (st2, res2) = send_with_dep(
+        &office,
+        "PUT",
+        "/api/admin/role-mapping",
+        Some(&boss),
+        Some(&dep),
+        Some(label_only_put_body(&rev1, "Second")),
+    )
+    .await;
+    assert_eq!(st2, StatusCode::OK, "{res2}");
+    assert!(must(h.db.get_role_mapping_change(), "intent cleared").is_none());
+    let disk = must(std::fs::read(&h.role_mapping_path), "read disk");
+    assert_eq!(
+        res2["revision"],
+        printwork_server::auth::sha256_hex(&disk).as_str()
+    );
+    assert_eq!(must(h.db.list_role_mapping_history(), "history").len(), 2);
+    let leftovers = must(std::fs::read_dir(h._root.path()), "list dir")
+        .filter_map(Result::ok)
+        .filter(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            name.starts_with("role-mapping.json.")
+                && (name.ends_with(".old") || name.ends_with(".new"))
+        })
+        .count();
+    assert_eq!(leftovers, 0);
+}
+
+#[tokio::test]
+async fn lat0_role_mapping_put_aborts_with_drift_when_disk_changes_before_rename() {
+    let hooks = TestHooks::new();
+    let (h, office) = new_office_harness_with_hooks(
+        Some(Arc::clone(&hooks)),
+        None,
+        standard_role_mapping_pairs(),
+    );
+    let dep = h.deployment_id.to_string();
+    let boss = must_some(
+        login_via(&office, "boss", "secret").await.1["token"].as_str(),
+        "boss",
+    )
+    .to_string();
+    let (_, rm0) = send(&office, "GET", "/api/admin/role-mapping", Some(&boss), None).await;
+    let rev0 = must_some(rm0["revision"].as_str(), "rev0").to_string();
+
+    let gate = hooks.pause_at(HookPoint::BeforeRename);
+    let office_cl = office.clone();
+    let boss_cl = boss.clone();
+    let dep_cl = dep.clone();
+    let body = label_only_put_body(&rev0, "Never Written");
+    let put = tokio::spawn(async move {
+        send_with_dep(
+            &office_cl,
+            "PUT",
+            "/api/admin/role-mapping",
+            Some(&boss_cl),
+            Some(&dep_cl),
+            Some(body),
+        )
+        .await
+    });
+    gate.wait_reached().await;
+    // Backup must hold the bytes checked against RAM, not a later disk read.
+    let intent = must_some(must(h.db.get_role_mapping_change(), "intent"), "intent");
+    let old_bak = must(
+        printwork_server::role_mapping::temp_old_path(&h.role_mapping_path, &intent.operation_id),
+        "old_bak",
+    );
+    let original = must(std::fs::read(&h.role_mapping_path), "original");
+    assert_eq!(must(std::fs::read(&old_bak), "read backup"), original);
+    let edited = mapping_json_from_pairs(&[
+        (SID_MANAGER_GROUP, "group", "manager"),
+        (SID_COORDINATOR_GROUP, "group", "coordinator"),
+    ]);
+    must(
+        std::fs::write(&h.role_mapping_path, edited.as_bytes()),
+        "edit disk",
+    );
+    gate.release();
+
+    let (st, val) = must(put.await, "put task");
+    assert_eq!(st, StatusCode::CONFLICT, "{val}");
+    assert_eq!(val["error_code"], "role_mapping_drift");
+    assert_eq!(
+        must(std::fs::read(&h.role_mapping_path), "disk after"),
+        edited.as_bytes()
+    );
+    assert!(must(h.db.get_role_mapping_change(), "intent cleared").is_none());
+    assert!(!old_bak.exists());
+    let (_, rm_after) = send(&office, "GET", "/api/admin/role-mapping", Some(&boss), None).await;
+    assert_eq!(rm_after["revision"], rev0);
+    assert!(must(h.db.list_role_mapping_history(), "history").is_empty());
+}
+
 #[tokio::test]
 async fn lat0_after_auth_session_race_across_write_families() {
     // Helper: pause a coordinator write at AfterAuthSession, run permission-changing PUT,

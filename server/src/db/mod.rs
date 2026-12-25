@@ -1108,72 +1108,86 @@ mod tests {
 
     #[test]
     fn failed_v7_to_v8_migration_rolls_back_atomically_and_retries_cleanly() {
-        let Ok(raw) = Connection::open_in_memory() else {
-            panic!("raw open failed");
+        let Ok(dir) = tempfile::tempdir() else {
+            panic!("tempdir failed");
         };
-        for sql in [
-            INITIAL_SCHEMA_SQL,
-            DROPZONE_INBOX_MIGRATION_SQL,
-            DELETION_AUDIT_LOG_MIGRATION_SQL,
-            DUPLICATE_BATCH_RECEIPTS_MIGRATION_SQL,
-            NETWORK_ZONE_MIGRATION_SQL,
-            ROLE_MAPPING_HASH_MIGRATION_SQL,
-            EXPECTED_DELIVERY_MIGRATION_SQL,
-        ] {
-            assert!(raw.execute_batch(sql).is_ok());
+        let db_path = dir.path().join("v7-fail.db");
+        let dep_id = uuid::Uuid::new_v4();
+        {
+            let Ok(raw) = Connection::open(&db_path) else {
+                panic!("raw open failed");
+            };
+            for sql in [
+                INITIAL_SCHEMA_SQL,
+                DROPZONE_INBOX_MIGRATION_SQL,
+                DELETION_AUDIT_LOG_MIGRATION_SQL,
+                DUPLICATE_BATCH_RECEIPTS_MIGRATION_SQL,
+                NETWORK_ZONE_MIGRATION_SQL,
+                ROLE_MAPPING_HASH_MIGRATION_SQL,
+                EXPECTED_DELIVERY_MIGRATION_SQL,
+            ] {
+                assert!(raw.execute_batch(sql).is_ok());
+            }
+            // Pre-add hold_reason so the final ALTER inside 0008 fails mid-transaction.
+            assert!(
+                raw.execute(
+                    "ALTER TABLE pending_recycle_paths ADD COLUMN hold_reason TEXT NULL;",
+                    [],
+                )
+                .is_ok()
+            );
         }
-        // Pre-add hold_reason on pending_recycle_paths so the final ALTER inside 0008 fails mid-tx.
-        assert!(
-            raw.execute(
-                "ALTER TABLE pending_recycle_paths ADD COLUMN hold_reason TEXT NULL;",
-                [],
-            )
-            .is_ok()
-        );
-        // Running 0008 must fail AND roll back the entire transaction (no half-applied schema!).
-        assert!(raw.execute_batch(SESSIONS_AD_SIDS_MIGRATION_SQL).is_err());
-        let _ = raw.execute_batch("ROLLBACK;");
-        let version: i64 = raw
-            .query_row("PRAGMA user_version;", [], |row| row.get(0))
-            .unwrap_or(-1);
-        assert_eq!(version, 7);
-        // Because 0008 rolled back, role_mapping_change must not exist and ad_sids_json must not exist.
-        let change_table_count: i64 = raw
-            .query_row(
-                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'role_mapping_change'",
-                [],
-                |row| row.get(0),
-            )
-            .unwrap_or(-1);
-        assert_eq!(change_table_count, 0);
-        assert!(raw.prepare("SELECT ad_sids_json FROM sessions").is_err());
 
-        // Drop the conflicting column (recreate clean pending_recycle_paths as in v7) and retry.
-        assert!(
-            raw.execute_batch(
-                "DROP TABLE pending_recycle_paths;
-                 CREATE TABLE pending_recycle_paths (
-                     id INTEGER PRIMARY KEY AUTOINCREMENT,
-                     order_id INTEGER NOT NULL,
-                     file_rel_path TEXT NOT NULL,
-                     kind TEXT NOT NULL CHECK (kind IN ('publish_intent', 'cancel_recycle')),
-                     source_identity TEXT,
-                     attempts INTEGER NOT NULL DEFAULT 0,
-                     last_error TEXT,
-                     created_at INTEGER NOT NULL
-                 );"
-            )
-            .is_ok()
-        );
-        let Ok(db) = Db::init_connection(raw) else {
+        // The real open path must fail and leave no half-applied 0008 schema behind.
+        assert!(Db::open_with_deployment(&db_path, dep_id).is_err());
+        {
+            let Ok(fresh) = Connection::open(&db_path) else {
+                panic!("fresh open failed");
+            };
+            let version: i64 = fresh
+                .query_row("PRAGMA user_version;", [], |row| row.get(0))
+                .unwrap_or(-1);
+            assert_eq!(version, 7);
+            let change_table_count: i64 = fresh
+                .query_row(
+                    "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'role_mapping_change'",
+                    [],
+                    |row| row.get(0),
+                )
+                .unwrap_or(-1);
+            assert_eq!(change_table_count, 0);
+            assert!(fresh.prepare("SELECT ad_sids_json FROM sessions").is_err());
+
+            // Recreate a clean v7 pending_recycle_paths so the retry can succeed.
+            assert!(
+                fresh
+                    .execute_batch(
+                        "DROP TABLE pending_recycle_paths;
+                         CREATE TABLE pending_recycle_paths (
+                             id INTEGER PRIMARY KEY AUTOINCREMENT,
+                             order_id INTEGER NOT NULL,
+                             file_rel_path TEXT NOT NULL,
+                             kind TEXT NOT NULL CHECK (kind IN ('publish_intent', 'cancel_recycle')),
+                             source_identity TEXT,
+                             attempts INTEGER NOT NULL DEFAULT 0,
+                             last_error TEXT,
+                             created_at INTEGER NOT NULL
+                         );"
+                    )
+                    .is_ok()
+            );
+        }
+
+        let Ok(db) = Db::open_with_deployment(&db_path, dep_id) else {
             panic!("retry migration to v8 should succeed");
         };
-        let Ok(v_final) = db.lock().and_then(|conn| {
-            conn.query_row("PRAGMA user_version;", [], |row| row.get::<_, i64>(0))
-                .map_err(AppError::from)
-        }) else {
-            panic!("user_version unreadable");
+        drop(db);
+        let Ok(fresh) = Connection::open(&db_path) else {
+            panic!("fresh open after retry failed");
         };
+        let v_final: i64 = fresh
+            .query_row("PRAGMA user_version;", [], |row| row.get(0))
+            .unwrap_or(-1);
         assert_eq!(v_final, 8);
     }
 

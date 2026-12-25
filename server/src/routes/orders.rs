@@ -818,7 +818,7 @@ fn handle_transfer_error(
     let Some(iid) = intent_id else {
         return;
     };
-    let ambiguous = err.message.contains("ambiguous rename")
+    let ambiguous = crate::files::is_ambiguous_rename(err)
         || inspect_file_identity(&state.sanxuat_dir, target_rel)
             .map_or(true, |ident| ident.is_some());
     if ambiguous {

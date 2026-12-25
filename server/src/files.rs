@@ -41,6 +41,18 @@ pub struct DropzoneFileItem {
 
 pub type BeforeRenameHook = Box<dyn FnOnce(Option<String>) -> Result<(), AppError> + Send>;
 
+const AMBIGUOUS_RENAME_PREFIX: &str = "ambiguous rename outcome: ";
+
+/// Rename failed without proof the temp file stayed unrenamed. Sole producer of the marker read by
+/// `is_ambiguous_rename`: the spec keeps `FileBackend` and the `AppError` fields unchanged.
+pub fn ambiguous_rename_error(detail: impl std::fmt::Display) -> AppError {
+    AppError::internal(format!("{AMBIGUOUS_RENAME_PREFIX}{detail}"))
+}
+
+pub fn is_ambiguous_rename(err: &AppError) -> bool {
+    err.code == ErrorCode::InternalError && err.message.starts_with(AMBIGUOUS_RENAME_PREFIX)
+}
+
 pub trait FileBackend: Send + Sync {
     fn transfer_dropzone_to_sanxuat<'a>(
         &'a self,
@@ -263,9 +275,7 @@ impl FileBackend for SmbFicloneBackend {
                 if proved_unrenamed {
                     return Err(err);
                 }
-                return Err(AppError::internal(format!(
-                    "ambiguous rename outcome: {err}"
-                )));
+                return Err(ambiguous_rename_error(err));
             }
             Ok(())
         })
@@ -427,17 +437,15 @@ impl FileBackend for LocalTestFileBackend {
                 .swap(false, std::sync::atomic::Ordering::SeqCst)
             {
                 let _ = fs::rename(&tmp_path, &dst);
-                return Err(AppError::internal(
-                    "ambiguous rename outcome: simulated smb timeout",
-                ));
+                return Err(ambiguous_rename_error("simulated smb timeout"));
             }
             if let Err(e) = fs::rename(&tmp_path, &dst) {
                 let proved_unrenamed = fs::remove_file(&tmp_path).is_ok() && !dst.exists();
                 if proved_unrenamed {
                     return Err(AppError::internal(format!("local file rename failed: {e}")));
                 }
-                return Err(AppError::internal(format!(
-                    "ambiguous rename outcome: local file rename failed: {e}"
+                return Err(ambiguous_rename_error(format_args!(
+                    "local file rename failed: {e}"
                 )));
             }
             Ok(())

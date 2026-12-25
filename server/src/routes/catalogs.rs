@@ -563,6 +563,17 @@ async fn hit_hook(
     Ok(())
 }
 
+fn role_mapping_drift(state: &AppState) -> AppError {
+    tracing::warn!(
+        path = %state.role_mapping_path.display(),
+        "role-mapping.json on disk differs from in-memory snapshot; keeping RAM snapshot"
+    );
+    AppError::new(
+        ErrorCode::RoleMappingDrift,
+        "role mapping file on disk changed outside PrintWork; restart container to reload",
+    )
+}
+
 async fn put_role_mapping_locked(
     state: AppState,
     auth: AuthSession,
@@ -573,7 +584,6 @@ async fn put_role_mapping_locked(
     let _rm_guard = state.role_mapping_write_lock.lock().await;
 
     // Re-verify actor session, role, zone, deployment, and active mapping hash after acquiring locks.
-    let current_store = state.role_mapping.current()?;
     let Some(session) = state.db.get_session_by_id(auth.id)? else {
         return Err(AppError::new(
             ErrorCode::SessionRevoked,
@@ -606,6 +616,17 @@ async fn put_role_mapping_locked(
     }
     state.db.verify_deployment_id(state.deployment_id)?;
 
+    // A leftover intent (e.g. committed but its delete failed) would block every PUT until restart.
+    if state.db.get_role_mapping_change()?.is_some() {
+        recover_role_mapping_change(
+            &state.db,
+            &state.role_mapping_path,
+            state.role_mapping_fs.as_ref(),
+            &state.role_mapping,
+        )?;
+    }
+    let current_store = state.role_mapping.current()?;
+
     let hash_matches = matches!(
         (current_store.hash(), session.role_mapping_hash.as_deref()),
         (Some(loaded), Some(stored)) if loaded == stored
@@ -631,25 +652,11 @@ async fn put_role_mapping_locked(
         ));
     };
 
-    if state.db.get_role_mapping_change()?.is_some() {
-        return Err(AppError::new(
-            ErrorCode::AdUnavailable,
-            "unfinished role mapping change requires recovery",
-        ));
-    }
-
     // Precedence 1: disk vs RAM drift -> 409 role_mapping_drift (keep serving RAM snapshot).
     let disk_bytes = match state.role_mapping_fs.read(&state.role_mapping_path) {
         Ok(bytes) if sha256_hex(&bytes) == current_revision => bytes,
         Ok(_) | Err(_) => {
-            tracing::warn!(
-                path = %state.role_mapping_path.display(),
-                "role-mapping.json on disk differs from in-memory snapshot; keeping RAM snapshot"
-            );
-            return Err(AppError::new(
-                ErrorCode::RoleMappingDrift,
-                "role mapping file on disk changed outside PrintWork; restart container to reload",
-            ));
+            return Err(role_mapping_drift(&state));
         }
     };
 
@@ -723,6 +730,9 @@ async fn put_role_mapping_locked(
         RoleMapping::from_put_entries(updated_utc, validated_entries)
             .map_err(|e| AppError::validation(e.0))?;
     let new_hash = new_mapping.canonical_hash();
+    // Built before any write so nothing after the DB commit can fail outside recovery.
+    let new_store = RoleMappingStore::from_bytes(&new_bytes)
+        .map_err(|e| AppError::internal(format!("validated role mapping failed reload: {e}")))?;
 
     // Self-lockout guard: actor's effective SIDs must still resolve to Manager.
     if new_mapping.resolve_role(&actor_sids) != Ok(RoleCode::Manager) {
@@ -731,7 +741,7 @@ async fn put_role_mapping_locked(
         ));
     }
 
-    let old_json = String::from_utf8(disk_bytes).map_err(|e| {
+    let old_json = String::from_utf8(disk_bytes.clone()).map_err(|e| {
         AppError::internal(format!("existing role mapping is not valid UTF-8: {e}"))
     })?;
     let new_json = String::from_utf8(new_bytes.clone()).map_err(|e| {
@@ -754,10 +764,11 @@ async fn put_role_mapping_locked(
         let _ = fs_ops.remove(&new_path);
     };
 
-    // Phase A: stage old backup and new file in the same directory, synced before DB intent.
+    // Phase A: stage old backup (from the bytes checked against RAM) and new file in the same
+    // directory, synced before DB intent.
     if let Err(err) = state
         .role_mapping_fs
-        .copy_old(&state.role_mapping_path, &old_path)
+        .write_new(&old_path, &disk_bytes, &state.role_mapping_path)
         .and_then(|()| state.role_mapping_fs.fsync_file(&old_path))
         .and_then(|()| {
             state
@@ -833,6 +844,17 @@ async fn put_role_mapping_locked(
             crate::role_mapping::test_hooks::HookFaultKind::Crash => err,
             crate::role_mapping::test_hooks::HookFaultKind::Fail => recover_on_err(err, &[]),
         });
+    }
+
+    // Nothing is committed yet: on drift drop the intent and temps, leave disk and RAM untouched.
+    let still_old = state
+        .role_mapping_fs
+        .read(&state.role_mapping_path)
+        .is_ok_and(|bytes| sha256_hex(&bytes) == current_revision);
+    if !still_old {
+        state.db.delete_role_mapping_change(&operation_id)?;
+        cleanup_pre_intent(state.role_mapping_fs.as_ref());
+        return Err(role_mapping_drift(&state));
     }
 
     if let Err(err) = state
@@ -929,8 +951,6 @@ async fn put_role_mapping_locked(
     }
 
     // Phase E: publish immutable RAM snapshot, broadcast session revocations, clear intent, remove temps.
-    let new_store = RoleMappingStore::from_bytes(&new_bytes)
-        .map_err(|e| AppError::internal(format!("validated role mapping failed reload: {e}")))?;
     if let Err(err) = state.role_mapping.replace(new_store) {
         return Err(recover_on_err(err, &revoked_ids));
     }
