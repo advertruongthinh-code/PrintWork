@@ -50,13 +50,25 @@ try {
       @('true', 'false', 'false', 'success', 'failure', 'success', 'skipped', 'skipped', 1))) {
     $env:RUN_SERVER, $env:RUN_DOCKER, $env:RUN_CLIENT = $gateCase[0], $gateCase[1], $gateCase[2]
     $env:RES_REPO, $env:RES_SERVER_WIN, $env:RES_SERVER_LINUX, $env:RES_DOCKER, $env:RES_CLIENT = $gateCase[3..7]
+    $env:WEBUI_STAGE = '0'
+    $env:WEBUI_REQUIRED = 'false'
     $env:GITHUB_STEP_SUMMARY = $gateSummary
     $null = & pwsh -NoProfile -File $gateFile
     if ($LASTEXITCODE -ne $gateCase[8]) { throw "CI Gate case $($gateCase[0..7] -join ','): expected exit $($gateCase[8]), got $LASTEXITCODE" }
   }
+  foreach ($webCase in @(
+      @('', 'false', 1),
+      @('2', 'true', 1))) {
+    $env:RUN_SERVER, $env:RUN_DOCKER, $env:RUN_CLIENT = 'false', 'false', 'true'
+    $env:RES_REPO, $env:RES_SERVER_WIN, $env:RES_SERVER_LINUX, $env:RES_DOCKER, $env:RES_CLIENT = 'success', 'skipped', 'skipped', 'skipped', 'success'
+    $env:WEBUI_STAGE, $env:WEBUI_REQUIRED = $webCase[0], $webCase[1]
+    $env:GITHUB_STEP_SUMMARY = $gateSummary
+    $null = & pwsh -NoProfile -File $gateFile
+    if ($LASTEXITCODE -ne $webCase[2]) { throw "CI Gate webui case $($webCase[0..1] -join ','): expected exit $($webCase[2]), got $LASTEXITCODE" }
+  }
 } finally {
   Remove-Item -LiteralPath $gateFile, $gateSummary -Force -ErrorAction SilentlyContinue
-  foreach ($key in 'RUN_SERVER', 'RUN_DOCKER', 'RUN_CLIENT', 'RES_REPO', 'RES_SERVER_WIN', 'RES_SERVER_LINUX', 'RES_DOCKER', 'RES_CLIENT', 'GITHUB_STEP_SUMMARY') {
+  foreach ($key in 'RUN_SERVER', 'RUN_DOCKER', 'RUN_CLIENT', 'RES_REPO', 'RES_SERVER_WIN', 'RES_SERVER_LINUX', 'RES_DOCKER', 'RES_CLIENT', 'WEBUI_STAGE', 'WEBUI_REQUIRED', 'GITHUB_STEP_SUMMARY') {
     Remove-Item "Env:$key" -ErrorAction SilentlyContinue
   }
 }

@@ -1,4 +1,5 @@
 {
+  "webui_stage": "0",
   "ui_baselines": [
     {
       "id": "desktop-light-brushes-frozen",
