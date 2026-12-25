@@ -368,7 +368,7 @@
       "height_mm": 1000,
       "quantity": 2,
       "area_mm2": 3000000,
-      "dim_unit": "mm",
+      "dim_unit": "m",
       "area_unit": "m2",
       "path_source_type": "dropzone",
       "dropzone_rel_path": null,
@@ -652,7 +652,7 @@
       "height_mm": 1000,
       "quantity": 1,
       "area_mm2": 2000000,
-      "dim_unit": "mm",
+      "dim_unit": "cm",
       "area_unit": "m2",
       "path_source_type": "dropzone",
       "dropzone_rel_path": null,
@@ -2082,6 +2082,40 @@
       ]
     },
     {
+      "id": "label-status-part-of-hidden-key",
+      "view": "orders",
+      "actor": "coord-1",
+      "query": "trang_thai:an",
+      "expected_ids": [
+        3,
+        4,
+        5,
+        7,
+        8,
+        9,
+        13,
+        14,
+        15
+      ]
+    },
+    {
+      "id": "label-status-part-of-key-only",
+      "view": "orders",
+      "actor": "coord-1",
+      "query": "trang_thai:cel",
+      "expected_ids": []
+    },
+    {
+      "id": "label-status-whole-key-any-case",
+      "view": "orders",
+      "actor": "coord-1",
+      "query": "trang_thai:CANCELLED",
+      "expected_ids": [
+        6,
+        12
+      ]
+    },
+    {
       "id": "label-status-exact-or-key",
       "view": "orders",
       "actor": "coord-1",
@@ -2910,6 +2944,31 @@
       ]
     },
     {
+      "id": "field-dims-cm",
+      "view": "orders",
+      "actor": "coord-1",
+      "query": "kich_thuoc:\"200 x 100 cm\"",
+      "expected_ids": [
+        14
+      ]
+    },
+    {
+      "id": "field-dims-m",
+      "view": "orders",
+      "actor": "coord-1",
+      "query": "kich_thuoc:1.5x1",
+      "expected_ids": [
+        8
+      ]
+    },
+    {
+      "id": "field-dims-not-converted-to-mm",
+      "view": "orders",
+      "actor": "coord-1",
+      "query": "kich_thuoc:2000x1000",
+      "expected_ids": []
+    },
+    {
       "id": "field-ds923",
       "view": "orders",
       "actor": "coord-1",
@@ -3007,11 +3066,18 @@
       "expected_ids": []
     },
     {
+      "id": "paren-quoted-free-text",
+      "view": "orders",
+      "actor": "coord-1",
+      "query": "\"Decal (mờ)\"",
+      "expected_ids": []
+    },
+    {
       "id": "err-paren-before-field",
       "view": "orders",
       "actor": "coord-1",
       "query": "(trang_thai:draft)",
-      "expected_error": "bad_operator",
+      "expected_error": "unquoted_paren",
       "offset": 0
     },
     {
@@ -3019,7 +3085,7 @@
       "view": "orders",
       "actor": "coord-1",
       "query": "trang_thai:draft (may_in:uv OR may_in:taimes)",
-      "expected_error": "bad_operator",
+      "expected_error": "unquoted_paren",
       "offset": 17
     },
     {
@@ -3027,7 +3093,7 @@
       "view": "orders",
       "actor": "coord-1",
       "query": "ghi_chu:a(b)",
-      "expected_error": "bad_operator",
+      "expected_error": "unquoted_paren",
       "offset": 9
     },
     {
@@ -3035,8 +3101,16 @@
       "view": "orders",
       "actor": "coord-1",
       "query": "-(fahasa)",
-      "expected_error": "bad_operator",
+      "expected_error": "unquoted_paren",
       "offset": 1
+    },
+    {
+      "id": "err-paren-free-text",
+      "view": "orders",
+      "actor": "coord-1",
+      "query": "Decal (mờ)",
+      "expected_error": "unquoted_paren",
+      "offset": 6
     },
     {
       "id": "err-first-error-wins",
