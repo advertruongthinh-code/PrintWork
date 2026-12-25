@@ -13,6 +13,7 @@ Lỗi luôn là `{error_code, message}`, `message = "Err_" + error_code`. Lỗi 
 | 405 | `method_not_allowed` | sai phương thức |
 | 409 | `stale_window`, `stale_view` | tài liệu cũ, bản nạp cũ |
 | 413 | `payload_too_large` | thân vượt trần |
+| 426 | `client_upgrade_required` | bản bắt buộc cập nhật |
 | 502, 503 | `server_unreachable`, `server_unavailable` | mất kết nối |
 
 Mục ghi (*) là đường do cầu nối đặt vì đặc tả không nêu tên đường.
@@ -119,7 +120,7 @@ Không thân. Mở hộp lưu của Windows, ghi toàn bộ bản chốt. `200 {
 | --- | --- | --- |
 | `POST /local/api/catalogs/{kind}` | `{code, name, max_width_mm, sort_order}`; `code`, `max_width_mm` chỉ của máy in | `201` mục mới |
 | `PATCH /local/api/catalogs/{kind}/{id}` | `{expected_token, name?, max_width_mm?, active?, sort_order?}`; khôi phục là `active: true` | `200` mục |
-| `DELETE /local/api/catalogs/{kind}/{id}?expected_token=&expected_action=` | `expected_action` là `delete_action` đã xác nhận | `200 {action, id}` |
+| `DELETE /local/api/catalogs/{kind}/{id}?expected_token=&expected_action=` | `expected_action` là `delete_action` đã xác nhận: `archived` hoặc `hard_deleted` | `200 {action, id}` |
 | `PUT /local/api/catalogs/printers/{id}/materials` | `{material_ids, expected_token}`, mã của riêng ma trận | `200 {read_token, material_ids}` |
 
 `409 revision_conflict` thì đọc lại `GET /local/api/catalogs` và xác nhận lại. `404 catalog_item_not_found`.
@@ -148,7 +149,7 @@ Không thân. Mở hộp lưu của Windows, ghi toàn bộ bản chốt. `200 {
 
 ## 6. Trợ giúp
 
-`GET /local/api/help?screen=<id>&role=<role>` trả `{initial_chapter_id, chapters: [{id, title, screens, sections: [{heading, body, bullets}]}]}`, chỉ gồm chương của vai trò. `screen`: `login`, `settings`, `office-orders`, `office-reports`, `office-admin`, `workshop`, `help`. `role` khác vai trò của phiên: `403`. Chưa đăng nhập chỉ đọc được `login` và `settings`, nếu không `401`.
+`GET /local/api/help?screen=<id>&role=<role>` trả `{initial_chapter_id, chapters: [{id, title, screens, sections: [{heading, body, bullets}]}]}`, chỉ gồm chương của vai trò. `screen`: `login`, `settings`, `office-orders`, `office-reports`, `office-admin`, `workshop`, `help`. `role` khác vai trò của phiên: `403`. Màn hình của vai trò khác thì `initial_chapter_id` là chương đầu được đọc. Chưa đăng nhập chỉ đọc được `login` và `settings`, nếu không `401`.
 
 ## 7. Sự kiện trên `/local/api/lifecycle/stream`
 
@@ -163,3 +164,7 @@ Không thân. Mở hộp lưu của Windows, ghi toàn bộ bản chốt. `200 {
 ## 8. Dữ liệu `--qa --mock`
 
 `--qa-actor=mgr-1 | coord-1 | op-1`. Dữ liệu lấy từ `client/tests/fixtures/gh-filter-orders-fixture.json`, giống nhau ở mọi lượt chạy.
+
+- `2026-12` chưa chốt; chốt trong lượt chạy rồi sửa một lệnh hoàn thành thì thành `has_divergence`. `2026-11` có hai bản chốt, chỉ bản cũ mang `has_post_finalize_changes`, nên là `matched`.
+- `--qa-scenario=workshop-queue` vào thẳng `op-1` với một mục `pending_sync`, một mục `conflict` và một cảnh báo.
+- `PUT` ánh xạ chỉ đổi nhãn thì giữ phiên; đổi `sid`, `kind` hoặc `role` thì `reauth_required = true` và kết thúc phiên.

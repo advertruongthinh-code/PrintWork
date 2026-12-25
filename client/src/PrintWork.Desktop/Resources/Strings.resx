@@ -368,6 +368,7 @@
   <data name="Tray_Exit" xml:space="preserve"><value>Thoát hoàn toàn</value></data>
   <data name="Tray_UrgentTitle" xml:space="preserve"><value>Thông báo sản xuất PrintWork</value></data>
   <data name="Tray_SessionRevoked" xml:space="preserve"><value>Phiên làm việc của bạn đã bị thu hồi hoặc hết hạn.</value></data>
+  <data name="Tray_RoleMappingReauth" xml:space="preserve"><value>Cần đăng nhập lại sau khi lưu Ánh xạ AD. Đăng nhập rồi mở lại Ánh xạ AD để kiểm tra bản đang áp dụng.</value></data>
   <data name="Conn_LiveSse" xml:space="preserve"><value>Trực tuyến (SSE)</value></data>
   <data name="Conn_LiveWs" xml:space="preserve"><value>Trực tuyến (WebSocket)</value></data>
   <data name="Conn_FallbackPoll" xml:space="preserve"><value>Dự phòng (15s)</value></data>
@@ -888,6 +889,7 @@
   <data name="Err_stale_offer" xml:space="preserve"><value>Xác nhận đã hết hạn. Hãy thử lại từ đầu.</value></data>
   <data name="Err_stale_routes" xml:space="preserve"><value>Danh sách máy chủ vừa thay đổi ở nơi khác. Hãy xem lại rồi lưu lần nữa.</value></data>
   <data name="Err_stale_view" xml:space="preserve"><value>Dữ liệu đang xem đã thay đổi. Hãy tải lại rồi thử lại.</value></data>
+  <data name="Err_payload_too_large" xml:space="preserve"><value>Yêu cầu quá lớn nên không gửi được. Chọn ít dòng hơn rồi thử lại.</value></data>
   <data name="Err_local_session_invalid" xml:space="preserve"><value>Phiên làm việc trên máy này đã hết hiệu lực. Hãy mở lại PrintWork.</value></data>
   <data name="Err_local_origin_rejected" xml:space="preserve"><value>Yêu cầu bị từ chối vì không đến từ cửa sổ PrintWork.</value></data>
   <data name="Err_server_unreachable" xml:space="preserve"><value>Không kết nối được máy chủ. Hãy kiểm tra mạng rồi thử lại.</value></data>

@@ -278,6 +278,7 @@ namespace PrintWork.Desktop.Services
             cfg.OfficeDropzoneUncRoot = settings.OfficeDropzoneUncRoot.Trim();
             cfg.OfficeSanXuatUncRoot = settings.OfficeSanxuatUncRoot.Trim();
             _store.SaveConfig(cfg);
+            Office?.WorkshopRootChanged();
             UiPreferences prefs = _store.LoadUiPreferences();
             prefs.ThemeMode = theme;
             _store.SaveUiPreferences(prefs);
