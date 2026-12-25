@@ -19,7 +19,7 @@ function readOutcome(items, data) {
   return out;
 }
 
-// ctx: {bar, table, wrap, reload(), isManager(), isOperator()}
+// ctx: {bar, table, wrap, reload(), isManager(), isOperator(), locked()}
 export function createBatchBar(ctx) {
   const { bar, table } = ctx;
   let busy = false;
@@ -153,7 +153,7 @@ export function createBatchBar(ctx) {
       icon.appendChild(ico(iconName, 14, 1.6));
       b.appendChild(icon);
       b.appendChild(el("span", "btn-txt", label));
-      b.disabled = busy || !list.length;
+      b.disabled = busy || !list.length || ctx.locked();
       b.addEventListener("click", (e) => { e.stopPropagation(); act(b); });
       bar.appendChild(b);
     };

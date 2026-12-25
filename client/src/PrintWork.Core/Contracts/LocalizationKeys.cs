@@ -1016,6 +1016,8 @@ namespace PrintWork.Core.Contracts
         public const string OfficePublishReceived = "Office_PublishReceived";
         public const string OfficePublishRequired = "Office_PublishRequired";
         public const string OfficePublishSkipped = "Office_PublishSkipped";
+        public const string OfficeExportFilterError = "Office_ExportFilterError";
+        public const string OfficeFilterNotApplied = "Office_FilterNotApplied";
         public const string SettingsUncInvalid = "Settings_UncInvalid";
 
         public static string NetworkZoneKey(string? zone) => zone switch

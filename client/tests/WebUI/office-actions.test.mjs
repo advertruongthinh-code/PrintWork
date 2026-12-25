@@ -114,3 +114,24 @@ test("a batch leaves incomplete drafts behind and names their gaps", async () =>
   await app.until(() => app.eval("document.querySelectorAll('#sharedPopover [data-batch-result=failed]').length === 2"), "named again");
   assert.equal((await writes()).filter((w) => w.path.endsWith("/publish")).length, 1);
 });
+
+test("a refused filter says it is not applied and locks export and batch actions until it is fixed or dropped", async () => {
+  await app.open({ rows: 60 });
+  await filter("trang_thai:ready");
+  await selectAll();
+  const locked = () => app.eval("[document.getElementById('exportOrdersBtn').disabled, document.getElementById('ordBatchStateBtn').disabled, Boolean(document.querySelector('[data-notice=\"orders-filter\"]'))]");
+  assert.deepEqual(await locked(), [false, false, false]);
+  const bad = async () => { await app.click("#ordersSearch"); await app.type("dien_tich:abc"); await app.key("Enter"); };
+  await bad();
+  assert.deepEqual(await locked(), [true, true, true]);
+  assert.equal(await app.eval("document.getElementById('ordersFilterBox').dataset.resultCount"), "12"); // the condition before it
+  await app.type("d");
+  assert.deepEqual(await locked(), [true, true, true]); // typing on is not a fix yet
+  await app.key("Escape");
+  assert.deepEqual(await locked(), [false, false, false]);
+  await bad();
+  await app.key("a", { ctrl: true });
+  await app.type("dien_tich:>0");
+  await app.key("Enter");
+  assert.deepEqual(await locked(), [false, false, false]);
+});

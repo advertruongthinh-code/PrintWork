@@ -113,7 +113,7 @@ export function initOrders(app) {
     onSaved: (id) => app.views.inspector.touched([id]), // the row itself came with the answer
     onStale: (id) => { reload(); app.views.inspector.touched([id]); }
   });
-  const batch = createBatchBar({ bar: $("ordersBatchActions"), table, wrap, reload, isManager, isOperator });
+  const batch = createBatchBar({ bar: $("ordersBatchActions"), table, wrap, reload, isManager, isOperator, locked: () => notApplied });
   const menus = {
     table, cols, wrap, label: (c) => colLabel(c.key),
     openFilter: (col, btn) => openColumnFilter(col, btn),
@@ -271,6 +271,15 @@ export function initOrders(app) {
     line.appendChild(el("span", null, t("Office_FilterErrAt", msg, offset + 1)));
     openPopover(box, line, { minWidth: box.offsetWidth, markAnchor: false });
   }
+  // From a refused query until it is fixed or dropped the table still shows the condition before it: nothing may leave on it.
+  let notApplied = false;
+  function setNotApplied(on) {
+    if (on === notApplied) return;
+    notApplied = on;
+    setNotice("orders-filter", on ? { tab: "orders", danger: true, text: t("Office_FilterNotApplied") } : null);
+    syncExportBadge();
+    batch.render(selected);
+  }
   function clearFilterError() {
     box.classList.remove("is-error");
     delete box.dataset.errorCode;
@@ -280,7 +289,7 @@ export function initOrders(app) {
   // Commits the typed text: whole query (chips + input) recompiles; error offset is reported within the input.
   function commitInput() {
     const typed = input.value.trim();
-    if (!typed) { closePopover(); return; }
+    if (!typed) { setNotApplied(false); closePopover(); return; }
     const head = serialize(tokens);
     const res = compileFilter(head ? head + " " + typed : typed);
     if (!res.ok) {
@@ -288,9 +297,11 @@ export function initOrders(app) {
       const raw = input.value;
       const lead = raw.length - raw.trimStart().length;
       showFilterError(res.code, Math.max(0, res.offset - base + lead));
+      setNotApplied(true);
       return;
     }
     clearFilterError();
+    setNotApplied(false);
     input.value = "";
     closePopover();
     setTokens(res.tokens);
@@ -527,6 +538,7 @@ export function initOrders(app) {
   input.addEventListener("focus", () => { if (!popoverOpen()) openSuggestions(); });
   input.addEventListener("input", () => {
     clearFilterError();
+    if (!input.value) setNotApplied(false);
     $("ordersSearchClear").classList.toggle("hidden", !tokens.length && !input.value);
     openSuggestions();
   });
@@ -550,6 +562,7 @@ export function initOrders(app) {
       e.stopPropagation();
       input.value = "";
       clearFilterError();
+      setNotApplied(false);
       closePopover();
       $("ordersSearchClear").classList.toggle("hidden", !tokens.length);
       $("ordersTableWrap").focus({ preventScroll: true });
@@ -568,6 +581,7 @@ export function initOrders(app) {
     e.stopPropagation();
     input.value = "";
     clearFilterError();
+    setNotApplied(false);
     closePopover();
     setTokens([]);
   });
@@ -677,8 +691,8 @@ export function initOrders(app) {
     badgeEl.textContent = String(n);
     badgeEl.classList.toggle("hidden", n <= 0);
     const btn = $("exportOrdersBtn");
-    btn.disabled = !store.loadId || !table.view.length;
-    btn.dataset.tip = t(store.loadId ? (table.view.length ? "Office_ExportTip" : "Office_ExportEmpty") : store.truncated ? "Office_ExportTruncated" : "Office_ExportUnsynced");
+    btn.disabled = notApplied || !store.loadId || !table.view.length;
+    btn.dataset.tip = t(notApplied ? "Office_ExportFilterError" : store.loadId ? (table.view.length ? "Office_ExportTip" : "Office_ExportEmpty") : store.truncated ? "Office_ExportTruncated" : "Office_ExportUnsynced");
   }
   $("exportOrdersBtn").addEventListener("click", async () => {
     const view = table.view;
