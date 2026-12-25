@@ -127,14 +127,27 @@ namespace PrintWork.Core.Services
             }
         }
 
-        /// <summary>Folder the launcher should start: current if complete, else previous, else null (show recovery).</summary>
+        /// <summary>
+        /// Folder the launcher should start: the root itself when a flat Desktop unzipped there by hand is strictly newer than
+        /// current, else current if complete, else previous, else null (show recovery).
+        /// </summary>
         public static string? ResolveAppDirectory(string installRoot)
         {
             CurrentPointer? pointer = ReadCurrent(installRoot);
             return pointer is null ? null
+                : IsFlatNewer(installRoot, pointer.Current) ? installRoot
                 : IsComplete(installRoot, pointer.Current) ? Path.Combine(installRoot, pointer.Current)
                 : pointer.Previous is not null && IsComplete(installRoot, pointer.Previous) ? Path.Combine(installRoot, pointer.Previous)
                 : null;
+        }
+
+        private static bool IsFlatNewer(string installRoot, string currentAppDir)
+        {
+            string flat = Path.Combine(installRoot, AppExeName);
+            return File.Exists(flat) &&
+                PrintWorkSemVer.TryParse((FileVersionInfo.GetVersionInfo(flat).ProductVersion ?? string.Empty).Split('+')[0], out PrintWorkSemVer? candidate) &&
+                PrintWorkSemVer.TryParse(currentAppDir.Substring(AppDirPrefix.Length).Split('+')[0], out PrintWorkSemVer? current) &&
+                candidate! > current!;
         }
 
         internal static bool IsComplete(string installRoot, string appDir)
@@ -156,9 +169,14 @@ namespace PrintWork.Core.Services
 
         private readonly LocalConfigStore _store;
 
-        public PortableSwapService(LocalConfigStore store)
+        private readonly string _appDir;
+
+        /// <param name="store">Owner of the updates folder.</param>
+        /// <param name="appDir">Folder this process runs from; defaults to the running executable's folder.</param>
+        public PortableSwapService(LocalConfigStore store, string? appDir = null)
         {
             _store = store;
+            _appDir = NormalizeDir(appDir ?? AppDomain.CurrentDomain.BaseDirectory);
         }
 
         /// <summary>Test hook: runs after each persisted step to simulate power loss.</summary>
@@ -246,20 +264,25 @@ namespace PrintWork.Core.Services
         }
 
         /// <summary>
-        /// A target must carry a PrintWork marker (flat Desktop exe or current.json) and must not hold, or sit inside,
-        /// the data or updates folder, also when one of them is a junction or symlink into it.
+        /// A target must carry a PrintWork marker (flat Desktop exe or current.json), or be the existing root named by the verified
+        /// journal of the recovery copy this process runs from. It must not hold, or sit inside, the data or updates folder,
+        /// also when one of them is a junction or symlink into it.
         /// </summary>
         public bool IsSafeTarget(string installRoot)
         {
             string root = RealPath(installRoot);
             if (string.Equals(Path.GetPathRoot(root), root, StringComparison.OrdinalIgnoreCase) ||
-                (!File.Exists(Path.Combine(installRoot, PortableLayout.AppExeName)) && PortableLayout.ReadCurrent(installRoot) is null))
+                (!File.Exists(Path.Combine(installRoot, PortableLayout.AppExeName)) && PortableLayout.ReadCurrent(installRoot) is null &&
+                    !(Directory.Exists(installRoot) && string.Equals(LoadRecoveryJournal(_appDir)?.TargetDir, NormalizeDir(installRoot), StringComparison.OrdinalIgnoreCase))))
             {
                 return false;
             }
             string data = RealPath(_store.BaseDirectory);
             return !IsInside(data, root) && !IsInside(RealPath(_store.UpdatesDirectory), root) && !IsInside(root, data);
         }
+
+        /// <summary>The install a Desktop in <paramref name="appDir"/> serves; a recovery copy serves the root in its verified journal.</summary>
+        public string InstallRootOf(string appDir) => LoadRecoveryJournal(appDir)?.TargetDir ?? UpdateService.FindInstallRoot(appDir);
 
         /// <summary>The run whose recovery copy runs from <paramref name="appDir"/>; the target comes from its verified journal.</summary>
         public PortableSwapJournal? LoadRecoveryJournal(string appDir)
@@ -317,11 +340,12 @@ namespace PrintWork.Core.Services
                 .ToList();
         }
 
-        /// <summary>Deletes run folders that reached done or rolled_back; keeps needs_intervention.</summary>
+        /// <summary>Deletes run folders that reached done or rolled_back; keeps needs_intervention and the run this process runs from.</summary>
         public void CleanupFinishedRuns(string expectedTargetDir)
         {
             foreach (PortableSwapJournal run in FindRuns(expectedTargetDir).Where(run =>
-                run.CompletedPhase is PortableSwapPhase.Done or PortableSwapPhase.RolledBack))
+                run.CompletedPhase is PortableSwapPhase.Done or PortableSwapPhase.RolledBack &&
+                !string.Equals(NormalizeDir(RecoveryDirectory(run.RunId)), _appDir, StringComparison.OrdinalIgnoreCase)))
             {
                 TryDeleteDirectory(RunDirectory(run.RunId));
             }

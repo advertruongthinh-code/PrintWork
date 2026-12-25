@@ -27,7 +27,8 @@ namespace PrintWork.Desktop.Views
             ReleaseManifestResponse? preloadedManifest,
             Action exitForInstaller,
             bool isMandatory = true,
-            Action<ReleaseManifestResponse?>? onMandatoryUpdateRequired = null)
+            Action<ReleaseManifestResponse?>? onMandatoryUpdateRequired = null,
+            string? failureKey = null)
         {
             InitializeComponent();
             _apiClient = apiClient;
@@ -39,6 +40,7 @@ namespace PrintWork.Desktop.Views
             _onMandatoryUpdateRequired = onMandatoryUpdateRequired;
 
             CurrentVerText.Text = apiClient.ClientVersion;
+            StatusText.Text = failureKey is null ? string.Empty : DesktopLocalizationProvider.Instance.Get(failureKey);
             if (!_isMandatory)
             {
                 ApplyOptionalModeChrome();

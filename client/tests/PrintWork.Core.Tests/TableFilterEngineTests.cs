@@ -1,8 +1,13 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
+using System.Reflection;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using PrintWork.Core.Contracts;
 using PrintWork.Core.Filtering;
+using PrintWork.Core.Services;
 using Xunit;
 
 namespace PrintWork.Core.Tests
@@ -240,33 +245,76 @@ namespace PrintWork.Core.Tests
             Assert.Contains(chips, c => c.Label.IndexOf(loc.Get(LocalizationKeys.FilterOpIsBlank), StringComparison.Ordinal) >= 0);
         }
 
+        private static JsonDocument LoadWebUiFixture()
+        {
+            string? dir = AppContext.BaseDirectory;
+            while (!string.IsNullOrEmpty(dir))
+            {
+                string candidate = Path.Combine(dir, "client", "tests", "fixtures", "gh-filter-orders-fixture.json");
+                if (File.Exists(candidate))
+                {
+                    return JsonDocument.Parse(File.ReadAllText(candidate));
+                }
+                dir = Path.GetDirectoryName(dir);
+            }
+            throw new FileNotFoundException("gh-filter-orders-fixture.json");
+        }
+
         [Fact]
         public void VietnameseNormalizer_MatchesSharedWebUiFixtureVectors()
         {
-            string? dir = AppContext.BaseDirectory;
-            string? fixturePath = null;
-            while (!string.IsNullOrEmpty(dir))
-            {
-                string candidate = System.IO.Path.Combine(dir, "client", "tests", "fixtures", "gh-filter-orders-fixture.json");
-                if (System.IO.File.Exists(candidate))
-                {
-                    fixturePath = candidate;
-                    break;
-                }
-                dir = System.IO.Path.GetDirectoryName(dir);
-            }
-
-            Assert.NotNull(fixturePath);
-            using System.Text.Json.JsonDocument doc = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllText(fixturePath!));
-            System.Text.Json.JsonElement vectors = doc.RootElement.GetProperty("normalization_vectors");
+            using JsonDocument doc = LoadWebUiFixture();
+            JsonElement vectors = doc.RootElement.GetProperty("normalization_vectors");
             Assert.True(vectors.GetArrayLength() > 0);
-            foreach (System.Text.Json.JsonElement vec in vectors.EnumerateArray())
+            foreach (JsonElement vec in vectors.EnumerateArray())
             {
-                System.Text.Json.JsonElement inputEl = vec.GetProperty("input");
-                string? input = inputEl.ValueKind == System.Text.Json.JsonValueKind.Null ? null : inputEl.GetString();
+                JsonElement inputEl = vec.GetProperty("input");
+                string? input = inputEl.ValueKind == JsonValueKind.Null ? null : inputEl.GetString();
                 string expected = vec.GetProperty("expected").GetString() ?? string.Empty;
                 Assert.Equal(expected, VietnameseTextNormalizer.Normalize(input));
             }
+        }
+
+        [Fact]
+        public void WebUiFixtureOrders_AreExactOrderListJson()
+        {
+            using JsonDocument doc = LoadWebUiFixture();
+            JsonElement root = doc.RootElement;
+            // file_generation is the only field the server leaves out when it has no value for a manager.
+            string[] fields = typeof(OrderListItemResponse).GetProperties()
+                .Select(p => p.GetCustomAttribute<JsonPropertyNameAttribute>()!.Name)
+                .Where(name => name != "file_generation")
+                .OrderBy(name => name, StringComparer.Ordinal)
+                .ToArray();
+            string[] nasStates = { "in_dropzone", "syncing", "ready", "cleaned_or_missing", "probe_unavailable" };
+            var finishIds = new HashSet<long>(
+                root.GetProperty("catalogs").GetProperty("post_processes").EnumerateArray().Select(p => p.GetProperty("id").GetInt64()));
+
+            List<JsonElement> orders = root.GetProperty("orders").EnumerateArray()
+                .Concat(root.GetProperty("archives").EnumerateArray().SelectMany(a => a.GetProperty("orders").EnumerateArray()))
+                .ToList();
+            Assert.True(orders.Count > 16);
+            foreach (JsonElement json in orders)
+            {
+                Assert.Equal(fields, json.EnumerateObject().Select(p => p.Name).OrderBy(name => name, StringComparer.Ordinal));
+                OrderListItemResponse order = json.Deserialize<OrderListItemResponse>(ApiClient.JsonOptions)!;
+                Assert.StartsWith("PW-", order.Code, StringComparison.Ordinal);
+                Assert.Contains(order.Status, new[] { "pending", "done", "cancelled" });
+                Assert.Contains(order.NasStatus.Ds923, nasStates);
+                Assert.Contains(order.NasStatus.Ds918, nasStates);
+                Assert.Equal(order.WidthMm * order.HeightMm * order.Quantity, order.AreaMm2);
+                Assert.Subset(finishIds, new HashSet<long>(order.PostProcessIds));
+            }
+        }
+
+        [Fact]
+        public void WebUiFixtureMonthly_TotalsMatchItsLiveItems()
+        {
+            using JsonDocument doc = LoadWebUiFixture();
+            MonthlyReportsView monthly = doc.RootElement.GetProperty("monthly").Deserialize<MonthlyReportsView>(ApiClient.JsonOptions)!;
+            Assert.Equal(new long[] { 15, 9, 5, 4 }, monthly.LiveItems.Select(i => i.OrderId));
+            Assert.Equal(monthly.LiveItems.Count, monthly.LiveTotalOrders);
+            Assert.Equal(monthly.LiveItems.Sum(i => i.AreaMm2), monthly.LiveTotalAreaMm2);
         }
     }
 }

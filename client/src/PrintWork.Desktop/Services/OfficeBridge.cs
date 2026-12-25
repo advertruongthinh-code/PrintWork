@@ -1,0 +1,1300 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Net;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
+using System.Threading;
+using System.Threading.Tasks;
+using PrintWork.Core.Contracts;
+using PrintWork.Core.Services;
+using PrintWork.Core.ViewModels;
+
+namespace PrintWork.Desktop.Services
+{
+    /// <summary>Windows dialogs and Explorer behind the bridge; App runs them on the UI thread, --qa --mock answers without a window.</summary>
+    internal sealed class OfficeNative
+    {
+        /// <summary>Suggested file name in, chosen .xlsx path out (overwrite already confirmed), null when cancelled.</summary>
+        public Func<string, Task<string?>> PickSavePath { get; set; } = _ => Task.FromResult<string?>(null);
+        /// <summary>Initial folder in, chosen files out, null when cancelled.</summary>
+        public Func<string, Task<IReadOnlyList<string>?>> PickFiles { get; set; } = _ => Task.FromResult<IReadOnlyList<string>?>(null);
+        public Func<VerifiedSmbTarget, SmbOpenMode, CancellationToken, Task<SmbOpenResult>> Open { get; set; } =
+            (_, _, _) => Task.FromResult(SmbOpenResult.SmbUnreachable);
+    }
+
+    /// <summary>
+    /// Lat 2 Office routes of /local/api (spec item 12) and the server event relay. LocalWebHost already ran the section 1 checks;
+    /// rights, reason codes and batch limits stay with the server. Operators are refused here until the Workshop routes of Lat 3a.
+    /// </summary>
+    internal sealed class OfficeBridge
+    {
+        /// <summary>Approved cap of concurrent image requests, so slow thumbnails cannot take the 32 connections from REST.</summary>
+        public const int MaxConcurrentImages = 6;
+        /// <summary>An image waits this long for the server queue, then answers 503 so the browser socket is free again.</summary>
+        public static readonly TimeSpan ImageWait = TimeSpan.FromSeconds(5);
+        private readonly ApiClient _api;
+        private readonly LocalConfigStore _store;
+        private readonly Func<ActorInfo?> _actor;
+        private readonly AlertCatchUpService _alerts;
+        private readonly OfficeDuplicateBatchService _duplicates;
+        private readonly ThumbnailFetchScheduler _thumbs;
+        private readonly ILocalizationProvider _loc;
+        private readonly OfficeNative _native;
+        private readonly Func<DateTimeOffset> _clock;
+        private readonly Func<TimeSpan, CancellationToken, Task> _delay;
+        private readonly Dictionary<string, Func<Call, Task<LocalResponse>>> _routes;
+        // One loaded set per route: the table reads its period while the calendar keeps its own All set.
+        private readonly OrderTable _period;
+        private readonly OrderTable _all;
+        private readonly CatalogStore _catalogs = new();
+        private readonly SemaphoreSlim _catalogGate = new(1, 1);
+        private readonly SemaphoreSlim _images = new(MaxConcurrentImages, MaxConcurrentImages);
+        private readonly SemaphoreSlim _dialog = new(1, 1);
+        private readonly object _lock = new();
+        private readonly HashSet<long> _touched = new();
+        private Task _touchWork = Task.CompletedTask;
+        private bool _touchRunning;
+        private bool _dropzonePending;
+        private volatile bool _catalogsLoaded;
+        private volatile bool _live;
+        private long _generation;
+        private DateTimeOffset _syncLostAt = DateTimeOffset.MinValue;
+        private string _session = string.Empty;
+
+        public OfficeBridge(ApiClient api, LocalConfigStore store, Func<ActorInfo?> actor, AlertCatchUpService alerts,
+            OfficeDuplicateBatchService duplicates, ThumbnailFetchScheduler thumbs, ILocalizationProvider loc, OfficeNative native,
+            Func<DateTimeOffset>? clock = null, Func<TimeSpan, CancellationToken, Task>? delay = null)
+        {
+            _api = api;
+            _store = store;
+            _actor = actor;
+            _alerts = alerts;
+            _duplicates = duplicates;
+            _thumbs = thumbs;
+            _loc = loc;
+            _native = native;
+            _clock = clock ?? (() => DateTimeOffset.UtcNow);
+            _delay = delay ?? Task.Delay;
+            _period = new OrderTable("order-statistics", new OrderSnapshotStore(api, _clock, _delay));
+            _all = new OrderTable("orders", new OrderSnapshotStore(api, _clock, _delay));
+            _routes = new Dictionary<string, Func<Call, Task<LocalResponse>>>(StringComparer.Ordinal)
+            {
+                ["GET orders"] = c => TableAsync(_all, OrderSnapshotScope.All, c.Ct),
+                ["GET order-statistics"] = c => TableAsync(_period, PeriodOf(c.Request), c.Ct),
+                ["GET orders/{id}"] = async c => await DetailAsync(200, await _api.GetOrderDetailAsync(c.Id, c.Ct), c.Ct),
+                ["POST orders"] = c => WriteAsync(c, 201, _api.CreateManualOrderAsync(Read<CreateManualOrderRequest>(c.Request), c.Ct)),
+                ["POST orders/batch-draft"] = CreateDraftsAsync,
+                ["PATCH orders/{id}"] = c => WriteAsync(c, 200, _api.PatchOrderAsync(c.Id, Read<OrderPatchRequest>(c.Request, "expected_revision"), c.Ct)),
+                ["DELETE orders/{id}"] = c => DeleteAsync(c, _api.DeleteDraftOrderAsync(c.Id, RevisionQuery(c.Request), c.Ct)),
+                ["PATCH orders/{id}/done-at"] = EditDoneAtAsync,
+                ["POST orders/{id}/publish"] = c => WriteAsync(c, 200,
+                    _api.PublishOrderAsync(c.Id, Read<PublishRequest>(c.Request, "expected_revision").ExpectedRevision, c.Ct)),
+                ["POST orders/{id}/duplicate"] = c => WriteAsync(c, 201, _api.DuplicateOrderAsync(c.Id, c.Ct)),
+                ["POST orders/{id}/replace-file"] = c => WriteAsync(c, 200,
+                    _api.ReplaceFileAsync(c.Id, Read<ReplaceFileRequest>(c.Request, "expected_revision", "dropzone_rel_path"), c.Ct), dropzone: true),
+                ["POST orders/{id}/change-printer"] = c => WriteAsync(c, 200,
+                    _api.ChangePrinterAsync(c.Id, Read<ChangePrinterRequest>(c.Request, "expected_revision", "printer_id"), c.Ct)),
+                ["POST orders/{id}/complete"] = CompleteOneAsync,
+                ["POST orders/{id}/reopen"] = c => WriteAsync(c, 200, _api.ReopenOrderAsync(c.Id, ReadReason(c.Request), c.Ct)),
+                ["POST orders/{id}/cancel"] = c => WriteAsync(c, 200, _api.CancelOrderAsync(c.Id, ReadReason(c.Request), c.Ct)),
+                ["POST orders/{id}/soft-delete"] = c => DeleteAsync(c, _api.SoftDeleteOrderAsync(c.Id, ReadReason(c.Request), c.Ct)),
+                ["POST orders/{id}/seen"] = SeenAsync,
+                ["POST orders/batch/publish"] = c => BatchAsync<BatchRevisionItemsRequest>(c, _api.BatchPublishOrdersAsync),
+                ["POST orders/batch/complete"] = CompleteBatchAsync,
+                ["POST orders/batch/reopen"] = c => BatchAsync<BatchRevisionItemsRequest>(c, _api.BatchReopenOrdersAsync),
+                ["POST orders/batch/cancel"] = c => BatchAsync<BatchRevisionItemsRequest>(c, _api.BatchCancelOrdersAsync),
+                ["POST orders/batch/delete-drafts"] = c => BatchAsync<BatchRevisionItemsRequest>(c, _api.BatchDeleteDraftOrdersAsync, dropzone: true),
+                ["POST orders/batch/soft-delete"] = c => BatchAsync<BatchRevisionItemsRequest>(c, _api.BatchSoftDeleteOrdersAsync),
+                ["POST orders/batch/change-printer"] = c => BatchAsync<BatchChangePrinterRequest>(c, _api.BatchChangePrinterOrdersAsync),
+                ["POST orders/batch/patch-fields"] = c => BatchAsync<BatchPatchFieldsRequest>(c, _api.BatchPatchOrderFieldsAsync),
+                ["POST orders/batch/duplicate"] = DuplicateBatchAsync,
+                ["GET orders/batch/duplicate/pending"] = c => Task.FromResult(
+                    LocalResponse.Json(200, new { batches = PendingBatches(_duplicates.Load(c.Actor.Username)) })),
+                ["POST orders/batch/duplicate/acknowledge"] = c => Task.FromResult(LocalResponse.Json(200, new
+                {
+                    batches = PendingBatches(_duplicates.Acknowledge(c.Actor.Username,
+                        Read<AcknowledgeRequest>(c.Request, "batch_op_id").BatchOpId)),
+                })),
+                ["GET orders/{id}/thumbnail"] = OrderImageAsync,
+                ["GET dropzone/files"] = async c => LocalResponse.Json(200, await _api.GetDropzoneFilesAsync(c.Ct)),
+                ["POST dropzone/files"] = async c => DropzoneChanged(await _api.StageDropzoneFilesAsync(
+                    Read<StageDropzoneFilesRequest>(c.Request, "rel_paths").RelPaths, c.Ct)),
+                ["POST dropzone/files/remove"] = async c => DropzoneChanged(await _api.RemoveDropzoneFilesAsync(
+                    Read<RemoveDropzoneFilesRequest>(c.Request, "rel_paths").RelPaths, c.Ct)),
+                ["GET dropzone/files/thumbnail"] = c => ImageAsync(c, new ThumbnailRequest(Query(c.Request, "v"),
+                    ThumbnailTargetKind.Dropzone, PriorityOf(c.Request), relPath: Query(c.Request, "rel_path"))),
+                ["POST dropzone/pick"] = PickAsync,
+                ["GET catalogs"] = CatalogsAsync,
+                ["POST smb/open"] = c => SmbAsync(c, SmbOpenMode.Open),
+                ["POST smb/reveal"] = c => SmbAsync(c, SmbOpenMode.Reveal),
+                ["POST exports/xlsx"] = ExportAsync,
+            };
+        }
+
+        /// <summary>Event name and payload for /local/api/lifecycle/stream.</summary>
+        public event Action<string, object>? Push;
+
+        public bool HasSession => CurrentActor() is ActorInfo actor && IsOffice(actor.RoleCode);
+
+        /// <summary>Image GETs come from img elements: no custom headers, window and document in the query (section 1).</summary>
+        public static bool IsImagePath(string path) =>
+            path == "/local/api/dropzone/files/thumbnail" || Template(path, out _) == "orders/{id}/thumbnail";
+
+        /// <summary>Null when the path is not an Office route. <paramref name="isCurrent"/> tells whether the calling document still holds the window.</summary>
+        public async Task<LocalResponse?> HandleAsync(LocalRequest r, Func<bool> isCurrent, CancellationToken ct)
+        {
+            string template = Template(r.Path, out long id);
+            if (!_routes.TryGetValue(r.Method + " " + template, out Func<Call, Task<LocalResponse>>? route))
+            {
+                return _routes.Keys.Any(k => k.Substring(k.IndexOf(' ') + 1) == template)
+                    ? LocalResponse.Error(405, "method_not_allowed")
+                    : null;
+            }
+            ActorInfo actor = CurrentActor() ?? throw new BridgeException(401, "session_expired");
+            if (!IsOffice(actor.RoleCode))
+            {
+                throw new BridgeException(403, "forbidden_role");
+            }
+            try
+            {
+                return await route(new Call(r, id, actor, isCurrent, ct)).ConfigureAwait(false);
+            }
+            catch (OrderSnapshotException ex)
+            {
+                throw ex.ErrorCode switch
+                {
+                    "stale_view" => new BridgeException(409, "stale_view"),
+                    "invalid_export_request" => new BridgeException(400, "validation_failed"),
+                    _ => new BridgeException(503, "server_unavailable"),
+                };
+            }
+        }
+
+        // ---- server events -------------------------------------------------------------------------------------------
+
+        /// <summary>Call only while the Web shell owns the session, so a WPF shell and the page never both handle one alert.</summary>
+        public async Task HandleServerEventAsync(ServerEventMessage ev, CancellationToken ct = default)
+        {
+            if (CurrentActor() is not ActorInfo actor || !IsOffice(actor.RoleCode))
+            {
+                return;
+            }
+            try
+            {
+                List<long> ids = (ev.OrderIds ?? new List<long>()).Concat(ev.OrderId is long one ? new[] { one } : Array.Empty<long>())
+                    .Distinct().ToList();
+                switch (ev.Type)
+                {
+                    case "stream_ready":
+                        await OnStreamReadyAsync(actor, ev, ct).ConfigureAwait(false);
+                        break;
+                    case "orders_changed" when ids.Count == 0:
+                        // Without IDs: a dropzone change, or the operator copy of an event that already carried the IDs.
+                        if (ev.TargetUsername is null)
+                        {
+                            PushEvent(ev);
+                            RefreshDropzone();
+                        }
+                        break;
+                    case "order_urgent_alert":
+                        if (ev.EventId is not long eventId || _alerts.TryAcceptLive(actor.Username, eventId, ev.AlertKind))
+                        {
+                            PushEvent(ev);
+                        }
+                        await TouchAsync(ids).ConfigureAwait(false);
+                        break;
+                    case "orders_changed":
+                        // Rows first: a page that re-reads on this event then gets them from memory.
+                        await TouchAsync(ids).ConfigureAwait(false);
+                        PushEvent(ev);
+                        break;
+                    case "order_deleted":
+                        foreach (OrderTable table in Tables)
+                        {
+                            if (table.Store.RemoveOrders(ids) is OrderSnapshot snap)
+                            {
+                                Announce(table, snap);
+                            }
+                        }
+                        PushEvent(ev);
+                        RefreshDropzone();
+                        break;
+                    case "catalog.updated":
+                        _catalogsLoaded = false;
+                        PushEvent(ev);
+                        ReloadTables();
+                        break;
+                }
+            }
+            catch (Exception ex)
+            {
+                _store.LogWarning($"Office bridge event {ev.Type} failed: {ex.GetType().Name}");
+            }
+        }
+
+        public void SetLive(bool live)
+        {
+            lock (_lock)
+            {
+                if (_live && !live)
+                {
+                    // Events may be missed from here on: exports wait for the next full load.
+                    _syncLostAt = _clock();
+                }
+                _live = live;
+            }
+            AnnounceNasStatus();
+        }
+
+        /// <summary>DS923+ follows the event connection; DS918+ stays unknown until the Lat 3a workshop folder observer.</summary>
+        public void AnnounceNasStatus() =>
+            Push?.Invoke("local.nas_status", new { ds923 = _live ? "online" : "offline", ds918 = "unknown" });
+
+        /// <summary>15 s fallback poll without a live connection.</summary>
+        public void OnFallbackPoll()
+        {
+            if (CurrentActor() is ActorInfo actor && IsOffice(actor.RoleCode))
+            {
+                ReloadTables();
+                RefreshDropzone();
+            }
+        }
+
+        /// <summary>Logout, expiry or revocation: the page hears it once and every loaded row is dropped.</summary>
+        public void EndSession()
+        {
+            lock (_lock)
+            {
+                if (_session.Length == 0)
+                {
+                    return;
+                }
+            }
+            PushEvent(new ServerEventMessage { Type = "session_revoked" });
+            Reset(string.Empty);
+        }
+
+        /// <summary>Server field names, absent fields left out.</summary>
+        private void PushEvent(ServerEventMessage ev) => Push?.Invoke(ev.Type, JsonSerializer.SerializeToElement(ev, ApiClient.JsonOptions));
+
+        private async Task OnStreamReadyAsync(ActorInfo actor, ServerEventMessage ev, CancellationToken ct)
+        {
+            await _api.GetMeAsync(ct).ConfigureAwait(false);
+            ReloadTables();
+            RefreshDropzone();
+            OfficeDuplicateBatchResult replay = await _duplicates.ReplayPendingAsync(actor.Username, ct).ConfigureAwait(false);
+            if (replay.AnyResolved || replay.AnyUncertain)
+            {
+                PushRefresh("duplicates", Interlocked.Increment(ref _generation));
+            }
+            // On an error the service keeps its mark and the next stream_ready retries.
+            AlertCatchUpResult caught = await _alerts.OnStreamReadyAsync(actor.Username, ev.AlertThroughEventId, ct).ConfigureAwait(false);
+            foreach (OrderAlertEventRecord alert in caught.NewAlerts.Where(a => a.AlertKind == "offline_conflict"))
+            {
+                PushEvent(new ServerEventMessage
+                {
+                    Type = "order_urgent_alert",
+                    OrderId = alert.OrderId,
+                    EventId = alert.EventId,
+                    AlertKind = alert.AlertKind,
+                    FileVersion = alert.FileVersion,
+                    NetworkZone = alert.NetworkZone,
+                });
+            }
+        }
+
+        // ---- order tables --------------------------------------------------------------------------------------------
+
+        private OrderTable[] Tables => new[] { _period, _all };
+
+        private async Task<LocalResponse> TableAsync(OrderTable table, OrderSnapshotScope scope, CancellationToken ct)
+        {
+            await EnsureCatalogsAsync(ct).ConfigureAwait(false);
+            lock (_lock)
+            {
+                table.Wanted = scope;
+            }
+            OrderSnapshot? snap = Recent(table, scope);
+            for (int attempt = 0; snap is null && attempt < 3 && SameScope(table.Wanted, scope); attempt++)
+            {
+                // Null: a single-row update or an event reload overtook this load; another period chosen meanwhile ends the loop.
+                bool shared = SameScope(table.Store.Current?.Scope, OrderSnapshotScope.All);
+                snap = await SharedLoadAsync(table, scope, ct).ConfigureAwait(false);
+                if (snap is not null)
+                {
+                    if (shared)
+                    {
+                        // Table and calendar may both show the All set: the other one holds a load_id that just died.
+                        Announce(table, snap);
+                    }
+                    MarkLoaded(table, snap);
+                }
+            }
+            if (snap is null)
+            {
+                throw CurrentActor() is null ? new BridgeException(401, "session_expired") : new BridgeException(409, "stale_view");
+            }
+            WebOrderListResponse web = snap.ToWeb(Projector());
+            web.LoadId = web.LoadId is null ? null : table.Id + "-" + web.LoadId;
+            return LocalResponse.Json(200, web);
+        }
+
+        /// <summary>
+        /// The page re-reads after local.refresh: a snapshot published within the approved 5 s reload interval is served from memory,
+        /// which also caps full server loads at one per 5 s whatever the page asks.
+        /// </summary>
+        private OrderSnapshot? Recent(OrderTable table, OrderSnapshotScope scope)
+        {
+            lock (_lock)
+            {
+                return table.Store.Current is OrderSnapshot snap && !snap.Unsynced && SameScope(snap.Scope, scope) &&
+                    snap.Generation == table.Published && _clock() - table.CheckedAt < OrderSnapshotStore.MinFullReloadInterval
+                    ? snap
+                    : null;
+            }
+        }
+
+        private Task<OrderSnapshot?> SharedLoadAsync(OrderTable table, OrderSnapshotScope scope, CancellationToken ct)
+        {
+            lock (_lock)
+            {
+                if (table.Loading is { IsCompleted: false } running && SameScope(table.LoadingScope, scope))
+                {
+                    return running;
+                }
+                table.LoadingScope = scope;
+                return table.Loading = Task.Run(() => table.Store.LoadAsync(scope, ct), ct);
+            }
+        }
+
+        private static bool SameScope(OrderSnapshotScope? a, OrderSnapshotScope? b) =>
+            a is not null && b is not null && a.From == b.From && a.Through == b.Through;
+
+        private void MarkLoaded(OrderTable table, OrderSnapshot snap)
+        {
+            lock (_lock)
+            {
+                table.LoadedAt = _clock();
+                table.CheckedAt = table.LoadedAt;
+                table.Published = Math.Max(table.Published, snap.Generation);
+            }
+        }
+
+        private void Announce(OrderTable table, OrderSnapshot snap)
+        {
+            lock (_lock)
+            {
+                if (snap.Generation <= table.Published)
+                {
+                    return;
+                }
+                table.Published = snap.Generation;
+                table.CheckedAt = _clock();
+            }
+            PushRefresh(table.Id, snap.Generation);
+        }
+
+        private void PushRefresh(string scope, long generation) => Push?.Invoke("local.refresh", new { scope, generation });
+
+        /// <summary>Re-reads single orders at once; IDs that arrive while a read runs are merged into the next pass.</summary>
+        private Task TouchAsync(IEnumerable<long> ids)
+        {
+            lock (_lock)
+            {
+                _touched.UnionWith(ids);
+                if (_touched.Count != 0 && !_touchRunning)
+                {
+                    _touchRunning = true;
+                    _touchWork = Task.Run(RefreshTouchedAsync);
+                }
+                return _touchWork;
+            }
+        }
+
+        private async Task RefreshTouchedAsync()
+        {
+            while (true)
+            {
+                long[] ids;
+                lock (_lock)
+                {
+                    if (_touched.Count == 0)
+                    {
+                        _touchRunning = false;
+                        return;
+                    }
+                    ids = _touched.ToArray();
+                    _touched.Clear();
+                }
+                foreach (OrderTable table in Tables)
+                {
+                    if (table.Store.Current is null)
+                    {
+                        // A first load may be running: make it start over.
+                        table.Store.NoteServerChange();
+                        continue;
+                    }
+                    try
+                    {
+                        OrderSnapshotUpdate update = await table.Store.RefreshOrdersAsync(ids).ConfigureAwait(false);
+                        if (update.Changed && update.Snapshot is not null)
+                        {
+                            Announce(table, update.Snapshot);
+                        }
+                        if (update.NeedsFullReload)
+                        {
+                            _ = ReloadAsync(table);
+                        }
+                        else
+                        {
+                            lock (_lock)
+                            {
+                                table.CheckedAt = _clock();
+                            }
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        _store.LogWarning($"Order row refresh failed: {ex.GetType().Name}");
+                        _ = ReloadAsync(table);
+                    }
+                }
+            }
+        }
+
+        private void ReloadTables()
+        {
+            foreach (OrderTable table in Tables)
+            {
+                _ = ReloadAsync(table);
+            }
+        }
+
+        /// <summary>OrderSnapshotStore coalesces these: 500 ms window, one full load per 5 s and table.</summary>
+        private async Task ReloadAsync(OrderTable table)
+        {
+            table.Store.NoteServerChange();
+            try
+            {
+                for (int attempt = 0; attempt < 3 && table.Store.Current is not null; attempt++)
+                {
+                    if (await table.Store.RequestReloadAsync().ConfigureAwait(false) is OrderSnapshot snap)
+                    {
+                        Announce(table, snap);
+                        MarkLoaded(table, snap);
+                        return;
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                _store.LogWarning($"Order reload failed: {ex.GetType().Name}");
+            }
+        }
+
+        private void RefreshDropzone()
+        {
+            lock (_lock)
+            {
+                if (_dropzonePending)
+                {
+                    return;
+                }
+                _dropzonePending = true;
+            }
+            _ = PushDropzoneAsync();
+        }
+
+        private async Task PushDropzoneAsync()
+        {
+            await _delay(OrderSnapshotStore.CoalesceWindow, CancellationToken.None).ConfigureAwait(false);
+            lock (_lock)
+            {
+                _dropzonePending = false;
+            }
+            PushRefresh("dropzone", Interlocked.Increment(ref _generation));
+        }
+
+        // ---- order reads and writes ----------------------------------------------------------------------------------
+
+        private async Task<LocalResponse> WriteAsync(Call c, int status, Task<OrderDetailResponse> send, bool dropzone = false)
+        {
+            OrderDetailResponse detail = await send.ConfigureAwait(false);
+            AfterWrite(new[] { c.Id, detail.Order.Id }.Where(id => id > 0), dropzone);
+            return await DetailAsync(status, detail, c.Ct).ConfigureAwait(false);
+        }
+
+        private async Task<LocalResponse> DeleteAsync(Call c, Task send)
+        {
+            await send.ConfigureAwait(false);
+            AfterWrite(new[] { c.Id }, dropzone: true);
+            return LocalResponse.NoContent();
+        }
+
+        /// <summary>Connected, the server echoes this write as an event; without a live stream the rows are re-read here.</summary>
+        private void AfterWrite(IEnumerable<long> ids, bool dropzone)
+        {
+            if (!_live)
+            {
+                _ = TouchAsync(ids);
+            }
+            if (dropzone)
+            {
+                RefreshDropzone();
+            }
+        }
+
+        /// <summary>The server detail plus "row", the projected table row, so the page can replace one line without the list.</summary>
+        private async Task<LocalResponse> DetailAsync(int status, OrderDetailResponse detail, CancellationToken ct)
+        {
+            await EnsureCatalogsAsync(ct).ConfigureAwait(false);
+            JsonObject json = JsonSerializer.SerializeToNode(detail, LocalResponse.JsonOptions)!.AsObject();
+            json["row"] = JsonSerializer.SerializeToNode(Projector().Project(OrderSnapshotStore.ToListItem(detail)), LocalResponse.JsonOptions);
+            return LocalResponse.Json(status, json);
+        }
+
+        private async Task<LocalResponse> CreateDraftsAsync(Call c)
+        {
+            BatchDraftResponse created = await _api.CreateBatchDraftAsync(
+                Read<BatchDraftRequest>(c.Request, "dropzone_rel_paths", "common"), c.Ct).ConfigureAwait(false);
+            AfterWrite(created.Items.Select(i => i.Order.Id), dropzone: true);
+            return LocalResponse.Json(201, created);
+        }
+
+        private Task<LocalResponse> EditDoneAtAsync(Call c)
+        {
+            DoneAtRequest body = Read<DoneAtRequest>(c.Request, "expected_revision", "done_at");
+            return WriteAsync(c, 200, _api.EditDoneAtAsync(c.Id, body.ExpectedRevision, body.DoneAt, body.ReasonText, c.Ct));
+        }
+
+        private async Task<LocalResponse> SeenAsync(Call c)
+        {
+            int version = Read<SeenRequest>(c.Request, "expected_file_version").ExpectedFileVersion;
+            OrderRecord order = (await _api.GetOrderDetailAsync(c.Id, c.Ct).ConfigureAwait(false)).Order;
+            if (!string.Equals(order.PerformerUsername, c.Actor.Username, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new BridgeException(403, "forbidden_role");
+            }
+            if (order.Status != "pending" || order.PublishedAt is null)
+            {
+                throw new BridgeException(409, "order_immutable_in_status");
+            }
+            if (order.SeenAt is not null || order.FileVersion != version)
+            {
+                return LocalResponse.Json(200, new SeenResult
+                {
+                    OrderId = order.Id,
+                    FileVersion = order.FileVersion,
+                    SeenAt = order.SeenAt,
+                    Revision = order.Revision,
+                    IgnoredStale = order.FileVersion != version,
+                });
+            }
+            SeenResult seen = await _api.MarkSeenAsync(c.Id, version, c.Ct).ConfigureAwait(false);
+            AfterWrite(new[] { c.Id }, dropzone: false);
+            return LocalResponse.Json(200, seen);
+        }
+
+        private async Task<LocalResponse> BatchAsync<T>(Call c, Func<T, CancellationToken, Task<BatchOrderResponse>> send, bool dropzone = false)
+            where T : class
+        {
+            BatchOrderResponse resp = await send(Read<T>(c.Request, "items"), c.Ct).ConfigureAwait(false);
+            AfterWrite(resp.Succeeded.Select(s => s.Id), dropzone);
+            return LocalResponse.Json(200, resp);
+        }
+
+        private Task<LocalResponse> CompleteOneAsync(Call c)
+        {
+            CompleteRequest body = Read<CompleteRequest>(c.Request, "expected_revision");
+            return CompleteAsync(c, new[] { new BatchRevisionItem { Id = c.Id, ExpectedRevision = body.ExpectedRevision } },
+                body.ReasonCode, body.ReasonText);
+        }
+
+        private Task<LocalResponse> CompleteBatchAsync(Call c)
+        {
+            BatchRevisionItemsRequest body = Read<BatchRevisionItemsRequest>(c.Request, "items");
+            return CompleteAsync(c, body.Items, body.ReasonCode, body.ReasonText);
+        }
+
+        /// <summary>
+        /// Always the batch route: it alone checks the generation of a manual file. File version and generation come from the rows Core
+        /// loaded, not from the page. Office sends no client_op_id: the server would log a plain conflict as an offline conflict alert.
+        /// </summary>
+        private async Task<LocalResponse> CompleteAsync(Call c, IReadOnlyList<BatchRevisionItem> items, string? reasonCode, string? reasonText)
+        {
+            if (items.Count is 0 or > OfficeDuplicateBatchService.MaxItemsPerBatch)
+            {
+                // Same limit as the server batch, checked first because a row outside the loaded table costs one read.
+                throw new BridgeException(400, "validation_failed");
+            }
+            var results = new Dictionary<long, CompleteResult>();
+            var send = new List<BatchCompleteItem>();
+            foreach (BatchRevisionItem item in items)
+            {
+                if (results.ContainsKey(item.Id))
+                {
+                    throw new BridgeException(400, "validation_failed");
+                }
+                var result = new CompleteResult { Id = item.Id, Status = "rejected" };
+                results.Add(item.Id, result);
+                OrderListItemResponse order;
+                try
+                {
+                    order = Tables.Select(t => t.Store.Current?.Items.FirstOrDefault(o => o.Id == item.Id))
+                            .FirstOrDefault(o => o?.Revision == item.ExpectedRevision) ??
+                        OrderSnapshotStore.ToListItem(await _api.GetOrderDetailAsync(item.Id, c.Ct).ConfigureAwait(false));
+                }
+                catch (ApiException ex) when (ex.StatusCode == HttpStatusCode.NotFound)
+                {
+                    result.ErrorCode = ex.ErrorCode;
+                    continue;
+                }
+                result.CurrentRevision = order.Revision;
+                result.CurrentFileVersion = order.FileVersion;
+                if (order.Revision != item.ExpectedRevision)
+                {
+                    result.Status = "conflict";
+                    result.ErrorCode = "revision_conflict";
+                }
+                else if (order.PathSourceType == "manual" && string.IsNullOrWhiteSpace(order.FileGeneration))
+                {
+                    result.ErrorCode = "file_missing_for_operation";
+                }
+                else
+                {
+                    send.Add(new BatchCompleteItem
+                    {
+                        Id = item.Id,
+                        ExpectedRevision = item.ExpectedRevision,
+                        ExpectedFileVersion = order.FileVersion,
+                        ExpectedFileGeneration = order.FileGeneration,
+                    });
+                }
+            }
+            if (send.Count != 0)
+            {
+                try
+                {
+                    BatchOrderResponse resp = await _api.BatchCompleteOrdersAsync(
+                        new BatchCompleteItemsRequest { Items = send, ReasonCode = reasonCode, ReasonText = reasonText }, c.Ct).ConfigureAwait(false);
+                    foreach (BatchOrderSucceeded ok in resp.Succeeded)
+                    {
+                        CompleteResult result = results[ok.Id];
+                        result.Status = "completed";
+                        result.CurrentRevision = ok.Revision;
+                        result.CurrentFileVersion = ok.FileVersion;
+                    }
+                    foreach (BatchOrderFailed fail in resp.Failed)
+                    {
+                        CompleteResult result = results[fail.Id];
+                        result.Status = fail.StatusCode == 409 ? "conflict" : "rejected";
+                        result.ErrorCode = fail.ErrorCode;
+                        result.CurrentRevision = fail.Conflict?.CurrentRevision ?? result.CurrentRevision;
+                        result.CurrentFileVersion = fail.Conflict?.CurrentFileVersion ?? result.CurrentFileVersion;
+                    }
+                    AfterWrite(resp.Succeeded.Select(s => s.Id), dropzone: false);
+                }
+                catch (ApiException ex) when (ex.StatusCode == HttpStatusCode.Conflict && ex.ErrorCode == "deployment_mismatch")
+                {
+                    send.ForEach(i => results[i.Id].ErrorCode = ex.ErrorCode);
+                }
+            }
+            return LocalResponse.Json(200, new { results = items.Select(i => results[i.Id]).ToList() });
+        }
+
+        private async Task<LocalResponse> DuplicateBatchAsync(Call c)
+        {
+            DuplicateRequest body = Read<DuplicateRequest>(c.Request, "items");
+            if (body.Items.Count == 0 || body.Items.Select(i => i.Id).Distinct().Count() != body.Items.Count)
+            {
+                throw new BridgeException(400, "validation_failed");
+            }
+            OfficeDuplicateBatchResult result = await _duplicates.SubmitAsync(c.Actor.Username, body.ReceivedDate,
+                body.Items.Select(i => new StagedOrderSnapshot { OrderId = i.Id, CheckedRevision = i.ExpectedRevision }).ToList(),
+                c.Ct).ConfigureAwait(false);
+            AfterWrite(result.Succeeded.Select(s => s.Id), dropzone: false);
+            return LocalResponse.Json(200, new
+            {
+                succeeded = result.Succeeded,
+                failed = result.Failed,
+                batches = PendingBatches(result.Batches),
+                auth_required = result.AuthRequired,
+                last_error_code = result.LastError is null ? null : (result.LastError as ApiException)?.ErrorCode ?? "server_unreachable",
+            });
+        }
+
+        // The stored payload bytes stay in Core.
+        private static List<object> PendingBatches(IEnumerable<DuplicatePendingBatch> batches) => batches.Select(b => (object)new
+        {
+            batch_op_id = b.BatchOpId,
+            status = b.Status,
+            created_at_ms = b.CreatedAtMs,
+            source_order_ids = b.SourceOrderIds,
+            last_error = b.LastError,
+            retry_count = b.RetryCount,
+        }).ToList();
+
+        // ---- catalogs, dropzone, images ------------------------------------------------------------------------------
+
+        private async Task<LocalResponse> CatalogsAsync(Call c)
+        {
+            await _catalogs.RefreshAsync(_api, c.Ct).ConfigureAwait(false);
+            _catalogsLoaded = true;
+            return LocalResponse.Json(200, new
+            {
+                printers = _catalogs.Printers,
+                materials = _catalogs.Materials,
+                post_processes = _catalogs.PostProcesses,
+                printer_materials = _catalogs.PrinterMaterials.Select(p => new
+                {
+                    printer_id = p.Key,
+                    material_ids = p.Value,
+                    read_token = _catalogs.GetPrinterMaterialsReadToken(p.Key),
+                }).ToList(),
+            });
+        }
+
+        private async Task EnsureCatalogsAsync(CancellationToken ct)
+        {
+            if (_catalogsLoaded)
+            {
+                return;
+            }
+            await _catalogGate.WaitAsync(ct).ConfigureAwait(false);
+            try
+            {
+                if (!_catalogsLoaded)
+                {
+                    await _catalogs.RefreshAsync(_api, ct).ConfigureAwait(false);
+                    _catalogsLoaded = true;
+                }
+            }
+            finally
+            {
+                _catalogGate.Release();
+            }
+        }
+
+        private WebOrderProjector Projector() => new(_actor()?.RoleCode == "manager", _catalogs.PostProcesses.ToDictionary(p => p.Id, p => p.Name));
+
+        private LocalResponse DropzoneChanged(object response)
+        {
+            RefreshDropzone();
+            ReloadTables();
+            return LocalResponse.Json(200, response);
+        }
+
+        /// <summary>Native dialog, then the picked files are staged; the reply is the server's stage reply. 204 when cancelled.</summary>
+        private async Task<LocalResponse> PickAsync(Call c)
+        {
+            string root = _store.LoadConfig().OfficeDropzoneUncRoot;
+            IReadOnlyList<string>? files = await WithDialogAsync(() => _native.PickFiles(root)).ConfigureAwait(false);
+            if (files is null)
+            {
+                return LocalResponse.NoContent();
+            }
+            var accepted = new List<string>();
+            var rejected = new List<DropzoneRejectedItem>();
+            foreach (string file in files)
+            {
+                if (!DropzonePathResolver.TryResolve(file, root, out string rel, out DropzonePathRejectionReason reason))
+                {
+                    // File name only: the page never needs a local path.
+                    rejected.Add(new DropzoneRejectedItem
+                    {
+                        RelPath = file.Substring(file.LastIndexOf('\\') + 1),
+                        Reason = JsonNamingPolicy.SnakeCaseLower.ConvertName(reason.ToString()),
+                    });
+                }
+                else if (!accepted.Contains(rel, StringComparer.OrdinalIgnoreCase))
+                {
+                    accepted.Add(rel);
+                }
+            }
+            RequireCurrent(c);
+            StageDropzoneFilesResponse staged = accepted.Count != 0
+                ? await _api.StageDropzoneFilesAsync(accepted, c.Ct).ConfigureAwait(false)
+                : new StageDropzoneFilesResponse { Items = (await _api.GetDropzoneFilesAsync(c.Ct).ConfigureAwait(false)).Items };
+            staged.Rejected.AddRange(rejected);
+            return accepted.Count != 0 ? DropzoneChanged(staged) : LocalResponse.Json(200, staged);
+        }
+
+        private async Task<LocalResponse> OrderImageAsync(Call c)
+        {
+            c.Request.Query.TryGetValue("v", out string? key);
+            int? version = null;
+            if (c.Request.Query.TryGetValue("version", out string? raw))
+            {
+                version = int.TryParse(raw, NumberStyles.None, CultureInfo.InvariantCulture, out int v) ? v : throw new BridgeException(400, "validation_failed");
+            }
+            if (string.IsNullOrEmpty(key))
+            {
+                // Table rows carry no thumbnail key: use the current file's key from the loaded rows, else from the server.
+                OrderRecord order = Tables.Select(t => t.Store.Current?.Items.FirstOrDefault(o => o.Id == c.Id)).FirstOrDefault(o => o is not null) ??
+                    (await _api.GetOrderDetailAsync(c.Id, c.Ct).ConfigureAwait(false)).Order;
+                key = order.ThumbKey;
+            }
+            return await ImageAsync(c, new ThumbnailRequest(key ?? string.Empty, ThumbnailTargetKind.Order, PriorityOf(c.Request),
+                orderId: c.Id, fileVersion: version)).ConfigureAwait(false);
+        }
+
+        private static ThumbnailPriority PriorityOf(LocalRequest r) =>
+            r.Query.TryGetValue("view", out string? view) && view == "detail" ? ThumbnailPriority.Detail : ThumbnailPriority.Grid;
+
+        private async Task<LocalResponse> ImageAsync(Call c, ThumbnailRequest request)
+        {
+            if (!_images.Wait(0))
+            {
+                return RetryLater("thumbnail_queue_full");
+            }
+            try
+            {
+                using var wait = CancellationTokenSource.CreateLinkedTokenSource(c.Ct);
+                wait.CancelAfter(ImageWait);
+                ThumbnailResult image = await _thumbs.FetchAsync(request, wait.Token).ConfigureAwait(false);
+                return image.State switch
+                {
+                    ThumbnailLoadState.Ready => new LocalResponse(200, "image/jpeg", image.Bytes ?? Array.Empty<byte>()),
+                    ThumbnailLoadState.Missing => LocalResponse.Error(404, "not_found"),
+                    ThumbnailLoadState.KeyChanged => LocalResponse.Error(409, "thumbnail_key_changed"),
+                    ThumbnailLoadState.Unsupported => LocalResponse.Error(422, "thumbnail_unsupported_format"),
+                    ThumbnailLoadState.Failed => LocalResponse.Error(422, "thumbnail_decode_failed"),
+                    ThumbnailLoadState.Unavailable => RetryLater("thumbnail_unavailable"),
+                    _ => RetryLater("thumbnail_queue_full"),
+                };
+            }
+            finally
+            {
+                _images.Release();
+            }
+        }
+
+        private static LocalResponse RetryLater(string code)
+        {
+            LocalResponse response = LocalResponse.Error(503, code);
+            response.ExtraHeaders.Add(new KeyValuePair<string, string>("Retry-After", "2"));
+            return response;
+        }
+
+        // ---- SMB open and Excel export -------------------------------------------------------------------------------
+
+        private async Task<LocalResponse> SmbAsync(Call c, SmbOpenMode mode)
+        {
+            SmbRequest body = Read<SmbRequest>(c.Request);
+            ClientConfig config = _store.LoadConfig();
+            VerifiedSmbTarget? target;
+            if (body.OrderId is long orderId && body.FileVersion is int version && body.RelPath is null)
+            {
+                OrderRecord order = (await _api.GetOrderDetailAsync(orderId, c.Ct).ConfigureAwait(false)).Order;
+                if (order.DeletedAt is not null)
+                {
+                    throw new BridgeException(404, "order_not_found");
+                }
+                if (order.FileVersion != version)
+                {
+                    throw new BridgeException(409, "file_version_conflict");
+                }
+                target = ResolveTarget(config, order);
+            }
+            else if (body.OrderId is null && body.FileVersion is null && body.RelPath is string rel)
+            {
+                DropzoneFilesResponse files = await _api.GetDropzoneFilesAsync(c.Ct).ConfigureAwait(false);
+                if (files.Items.All(f => !string.Equals(f.RelPath, rel, StringComparison.Ordinal)))
+                {
+                    throw new BridgeException(404, "not_found");
+                }
+                target = VerifiedSmbTarget.TryCreate(config, SmbRootKind.OfficeDropzone, rel);
+            }
+            else
+            {
+                throw new BridgeException(400, "validation_failed");
+            }
+            if (target is null)
+            {
+                throw new BridgeException(400, "file_too_long_or_invalid");
+            }
+            RequireCurrent(c);
+            return await _native.Open(target, mode, c.Ct).ConfigureAwait(false) switch
+            {
+                SmbOpenResult.Opened => LocalResponse.NoContent(),
+                SmbOpenResult.FileMissing => LocalResponse.Error(404, "file_missing"),
+                SmbOpenResult.InvalidPath => LocalResponse.Error(400, "file_too_long_or_invalid"),
+                _ => LocalResponse.Error(503, "smb_unreachable"),
+            };
+        }
+
+        /// <summary>Section 4 source rules on top of the shared path rules of VerifiedSmbTarget; null when the record's path does not fit them.</summary>
+        internal static VerifiedSmbTarget? ResolveTarget(ClientConfig config, OrderRecord order)
+        {
+            const int maxPath = 260;
+            const int maxManagedPath = 160;
+            string rel = (order.FileRelPath ?? string.Empty).Trim().Replace('\\', '/');
+            string[] parts = rel.Split('/');
+            VerifiedSmbTarget? target = order.PathSourceType switch
+            {
+                "manual" when parts.Length is >= 2 and <= 6 && config.WorkshopUncRoot.Trim().TrimEnd('\\').Length + 1 + rel.Length < maxPath =>
+                    VerifiedSmbTarget.TryCreate(config, SmbRootKind.OfficeSanXuat, rel),
+                "dropzone" when order.PublishedAt is null =>
+                    VerifiedSmbTarget.TryCreate(config, SmbRootKind.OfficeDropzone, order.DropzoneRelPath),
+                "dropzone" when parts.Length == 2 && ("SanXuat/" + rel).Length <= maxManagedPath &&
+                    parts[1].StartsWith(FormattableString.Invariant($"{order.Code}_v{order.FileVersion}_"), StringComparison.Ordinal) =>
+                    VerifiedSmbTarget.TryCreate(config, SmbRootKind.OfficeSanXuat, rel),
+                _ => null,
+            };
+            return target is not null && target.FullPath.Length < maxPath ? target : null;
+        }
+
+        private async Task<LocalResponse> ExportAsync(Call c)
+        {
+            ExportRequest body = Read<ExportRequest>(c.Request, "load_id", "scope", "rows", "selected_ids", "columns");
+            MeResponse me = await RequireServerOfficeAsync(c.Ct).ConfigureAwait(false);
+            if (me.RoleCode != "manager" && body.Columns.Contains("zone"))
+            {
+                throw new BridgeException(403, "forbidden_role");
+            }
+            await EnsureCatalogsAsync(c.Ct).ConfigureAwait(false);
+            OrderSnapshot snap = Exportable(body.LoadId);
+            List<long> ids = ExportIds(body, snap);
+            var projector = new WebOrderProjector(me.RoleCode == "manager", _catalogs.PostProcesses.ToDictionary(p => p.Id, p => p.Name));
+            byte[] bytes = ClientXlsxExporter.BuildXlsxBytes(
+                ClientXlsxExporter.BuildOrderSnapshotDocument(snap, ids, body.Columns, projector, _loc, me.DisplayName, _clock()));
+
+            string? path = await WithDialogAsync(() => _native.PickSavePath("printwork-orders-filtered.xlsx")).ConfigureAwait(false);
+            if (path is null)
+            {
+                return LocalResponse.Json(200, new { saved = false });
+            }
+            Exportable(body.LoadId);
+            string temp = path + ".tmp." + Guid.NewGuid().ToString("N");
+            try
+            {
+                File.WriteAllBytes(temp, bytes);
+                // Last look right before the file appears: same role on the server, same document, same loaded rows.
+                if ((await RequireServerOfficeAsync(c.Ct).ConfigureAwait(false)).RoleCode != me.RoleCode)
+                {
+                    throw new BridgeException(403, "forbidden_role");
+                }
+                RequireCurrent(c);
+                Exportable(body.LoadId);
+                if (File.Exists(path))
+                {
+                    File.Replace(temp, path, null);
+                }
+                else
+                {
+                    File.Move(temp, path);
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                _store.LogWarning($"Order export could not be written: {ex.GetType().Name}");
+                throw new BridgeException(500, "export_write_failed");
+            }
+            finally
+            {
+                TryDelete(temp);
+            }
+            return LocalResponse.Json(200, new { saved = true, path });
+        }
+
+        private void TryDelete(string path)
+        {
+            try
+            {
+                File.Delete(path);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                _store.LogWarning($"Order export temp file stays behind: {ex.GetType().Name}");
+            }
+        }
+
+        private OrderSnapshot Exportable(string loadId)
+        {
+            OrderTable table = Tables.FirstOrDefault(t => loadId.StartsWith(t.Id + "-", StringComparison.Ordinal)) ??
+                throw new BridgeException(409, "stale_view");
+            lock (_lock)
+            {
+                if (table.LoadedAt < _syncLostAt)
+                {
+                    throw new BridgeException(409, "stale_view");
+                }
+            }
+            return table.Store.GetExportable(loadId.Substring(table.Id.Length + 1));
+        }
+
+        private static List<long> ExportIds(ExportRequest body, OrderSnapshot snap)
+        {
+            Dictionary<long, long> revisions = snap.Items.ToDictionary(o => o.Id, o => o.Revision);
+            var rows = new HashSet<long>();
+            foreach (ExportRow row in body.Rows)
+            {
+                if (!rows.Add(row.Id) || !revisions.TryGetValue(row.Id, out long revision))
+                {
+                    throw new BridgeException(400, "validation_failed");
+                }
+                if (revision != row.Revision)
+                {
+                    throw new BridgeException(409, "stale_view");
+                }
+            }
+            var selected = new HashSet<long>(body.SelectedIds);
+            bool valid = body.Scope switch
+            {
+                "filtered" => selected.Count == 0,
+                "selection" => selected.Count != 0 && selected.Count == body.SelectedIds.Count && selected.IsSubsetOf(rows),
+                _ => false,
+            };
+            if (!valid || rows.Count == 0)
+            {
+                throw new BridgeException(400, "validation_failed");
+            }
+            return body.Rows.Select(r => r.Id).Where(id => selected.Count == 0 || selected.Contains(id)).ToList();
+        }
+
+        private async Task<MeResponse> RequireServerOfficeAsync(CancellationToken ct)
+        {
+            MeResponse me = await _api.GetMeAsync(ct).ConfigureAwait(false);
+            return IsOffice(me.RoleCode) ? me : throw new BridgeException(403, "forbidden_role");
+        }
+
+        private async Task<T> WithDialogAsync<T>(Func<Task<T>> show)
+        {
+            if (!_dialog.Wait(0))
+            {
+                throw new BridgeException(409, "dialog_open");
+            }
+            try
+            {
+                return await show().ConfigureAwait(false);
+            }
+            finally
+            {
+                _dialog.Release();
+            }
+        }
+
+        // ---- session and request helpers -----------------------------------------------------------------------------
+
+        private static bool IsOffice(string role) => role is "manager" or "coordinator";
+
+        private static void RequireCurrent(Call c)
+        {
+            if (!c.IsCurrent())
+            {
+                throw new BridgeException(409, "stale_window");
+            }
+        }
+
+        /// <summary>Null without a session. A different deployment, session or user drops everything loaded for the previous one.</summary>
+        private ActorInfo? CurrentActor()
+        {
+            if (_api.BearerToken is null || _actor() is not ActorInfo actor)
+            {
+                return null;
+            }
+            Reset($"{_api.SessionDeploymentId}|{_api.SessionId}|{actor.Username}|{actor.RoleCode}");
+            return actor;
+        }
+
+        private void Reset(string session)
+        {
+            lock (_lock)
+            {
+                if (_session == session)
+                {
+                    return;
+                }
+                _session = session;
+                _catalogsLoaded = false;
+                _touched.Clear();
+                _period.Store.Reset();
+                _all.Store.Reset();
+            }
+        }
+
+        private static OrderSnapshotScope PeriodOf(LocalRequest r)
+        {
+            DateTime from = Day(r, "from");
+            DateTime through = Day(r, "through");
+            return through >= from ? OrderSnapshotScope.Period(from, through) : throw new BridgeException(400, "validation_failed");
+        }
+
+        private static DateTime Day(LocalRequest r, string name) =>
+            DateTime.TryParseExact(Query(r, name), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out DateTime day)
+                ? day
+                : throw new BridgeException(400, "validation_failed");
+
+        private static long RevisionQuery(LocalRequest r) =>
+            long.TryParse(Query(r, "expected_revision"), NumberStyles.None, CultureInfo.InvariantCulture, out long revision) && revision > 0
+                ? revision
+                : throw new BridgeException(400, "validation_failed");
+
+        private static string Query(LocalRequest r, string name) =>
+            r.Query.TryGetValue(name, out string? value) && value.Length != 0 ? value : throw new BridgeException(400, "validation_failed");
+
+        private static RevisionReasonRequest ReadReason(LocalRequest r) => Read<RevisionReasonRequest>(r, "expected_revision");
+
+        /// <summary>Typed body: a missing or null required field is a 400; fields outside the type are never forwarded.</summary>
+        private static T Read<T>(LocalRequest r, params string[] required)
+            where T : class
+        {
+            using JsonDocument doc = JsonDocument.Parse(r.Body);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object ||
+                required.Any(f => !doc.RootElement.TryGetProperty(f, out JsonElement v) || v.ValueKind == JsonValueKind.Null))
+            {
+                throw new BridgeException(400, "validation_failed");
+            }
+            return doc.RootElement.Deserialize<T>() ?? throw new BridgeException(400, "validation_failed");
+        }
+
+        /// <summary>"/local/api/orders/12/publish" to "orders/{id}/publish" and 12.</summary>
+        private static string Template(string path, out long id)
+        {
+            const string prefix = "/local/api/";
+            id = 0;
+            if (!path.StartsWith(prefix, StringComparison.Ordinal))
+            {
+                return string.Empty;
+            }
+            string[] parts = path.Substring(prefix.Length).Split('/');
+            if (parts.Length > 1 && parts[0] == "orders" &&
+                long.TryParse(parts[1], NumberStyles.None, CultureInfo.InvariantCulture, out long parsed) && parsed > 0)
+            {
+                id = parsed;
+                parts[1] = "{id}";
+            }
+            return string.Join("/", parts);
+        }
+
+        private sealed class Call
+        {
+            public Call(LocalRequest request, long id, ActorInfo actor, Func<bool> isCurrent, CancellationToken ct)
+            {
+                Request = request;
+                Id = id;
+                Actor = actor;
+                IsCurrent = isCurrent;
+                Ct = ct;
+            }
+
+            public LocalRequest Request { get; }
+            public long Id { get; }
+            public ActorInfo Actor { get; }
+            public Func<bool> IsCurrent { get; }
+            public CancellationToken Ct { get; }
+        }
+
+        private sealed class OrderTable
+        {
+            public OrderTable(string id, OrderSnapshotStore store)
+            {
+                Id = id;
+                Store = store;
+            }
+
+            public string Id { get; }
+            public OrderSnapshotStore Store { get; }
+            public OrderSnapshotScope? Wanted { get; set; }
+            public OrderSnapshotScope? LoadingScope { get; set; }
+            public Task<OrderSnapshot?>? Loading { get; set; }
+            public long Published { get; set; }
+            /// <summary>Last time the published rows were known to match the server.</summary>
+            public DateTimeOffset CheckedAt { get; set; }
+            public DateTimeOffset LoadedAt { get; set; }
+        }
+
+        private sealed class DoneAtRequest
+        {
+            [JsonPropertyName("expected_revision")]
+            public long ExpectedRevision { get; set; }
+
+            [JsonPropertyName("done_at")]
+            public long DoneAt { get; set; }
+
+            [JsonPropertyName("reason_text")]
+            public string? ReasonText { get; set; }
+        }
+
+        private sealed class CompleteRequest
+        {
+            [JsonPropertyName("expected_revision")]
+            public long ExpectedRevision { get; set; }
+
+            [JsonPropertyName("reason_code")]
+            public string? ReasonCode { get; set; }
+
+            [JsonPropertyName("reason_text")]
+            public string? ReasonText { get; set; }
+        }
+
+        private sealed class CompleteResult
+        {
+            public long Id { get; set; }
+            public string? ClientOpId { get; set; }
+            /// <summary>completed, conflict or rejected; queued arrives with the Workshop outbox in Lat 3a.</summary>
+            public string Status { get; set; } = string.Empty;
+            public string? ErrorCode { get; set; }
+            public long? CurrentRevision { get; set; }
+            public int? CurrentFileVersion { get; set; }
+        }
+
+        private sealed class DuplicateRequest
+        {
+            [JsonPropertyName("received_date")]
+            public string? ReceivedDate { get; set; }
+
+            [JsonPropertyName("items")]
+            public List<BatchRevisionItem> Items { get; set; } = new();
+        }
+
+        private sealed class AcknowledgeRequest
+        {
+            [JsonPropertyName("batch_op_id")]
+            public string BatchOpId { get; set; } = string.Empty;
+        }
+
+        private sealed class SmbRequest
+        {
+            [JsonPropertyName("order_id")]
+            public long? OrderId { get; set; }
+
+            [JsonPropertyName("file_version")]
+            public int? FileVersion { get; set; }
+
+            [JsonPropertyName("rel_path")]
+            public string? RelPath { get; set; }
+        }
+
+        private sealed class ExportRow
+        {
+            [JsonPropertyName("id")]
+            public long Id { get; set; }
+
+            [JsonPropertyName("revision")]
+            public long Revision { get; set; }
+        }
+
+        private sealed class ExportRequest
+        {
+            [JsonPropertyName("load_id")]
+            public string LoadId { get; set; } = string.Empty;
+
+            [JsonPropertyName("scope")]
+            public string Scope { get; set; } = string.Empty;
+
+            [JsonPropertyName("rows")]
+            public List<ExportRow> Rows { get; set; } = new();
+
+            [JsonPropertyName("selected_ids")]
+            public List<long> SelectedIds { get; set; } = new();
+
+            [JsonPropertyName("columns")]
+            public List<string> Columns { get; set; } = new();
+        }
+    }
+}

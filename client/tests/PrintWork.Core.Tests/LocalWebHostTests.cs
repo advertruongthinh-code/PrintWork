@@ -249,6 +249,50 @@ namespace PrintWork.Core.Tests
             Assert.Equal("{\"a\":1}", Encoding.UTF8.GetString(_lastBody));
         }
 
+        [Fact]
+        public async Task Image_get_needs_same_origin_proof_and_a_live_document_instead_of_the_token()
+        {
+            Session s = await LoadPageAsync();
+            foreach (string path in new[] { "/local/api/orders/12/thumbnail", "/local/api/dropzone/files/thumbnail" })
+            {
+                string image = "GET " + path + "?v=k&window=" + s.Window + "&document=";
+                Assert.Equal(200, (await SendAsync(image + s.Document, "Host: " + HostHeader, s.CookieHeader, "Sec-Fetch-Site: same-origin")).Status);
+                Assert.Equal(200, (await SendAsync(image + s.Document, "Host: " + HostHeader, s.CookieHeader, "Referer: " + _host.Origin + "/ui/x/")).Status);
+                Assert.Equal(403, (await SendAsync(image + s.Document, "Host: " + HostHeader, s.CookieHeader)).Status);
+                Assert.Equal(403, (await SendAsync(image + s.Document, "Host: " + HostHeader, s.CookieHeader, "Sec-Fetch-Site: cross-site")).Status);
+                Assert.Equal(401, (await SendAsync(image + s.Document, "Host: " + HostHeader, "Sec-Fetch-Site: same-origin")).Status);
+                Assert.Equal(409, (await SendAsync(image + new string('a', 32), "Host: " + HostHeader, s.CookieHeader, "Sec-Fetch-Site: same-origin")).Status);
+            }
+            // Only images drop the token: the order itself does not.
+            Assert.Equal(403, (await SendAsync("GET /local/api/orders/12?window=" + s.Window + "&document=" + s.Document,
+                "Host: " + HostHeader, s.CookieHeader, "Sec-Fetch-Site: same-origin")).Status);
+        }
+
+        [Fact]
+        public async Task Patch_and_delete_carry_the_same_write_checks()
+        {
+            Session s = await LoadPageAsync();
+            string origin = "Origin: " + _host.Origin;
+            foreach (string method in new[] { "PATCH", "DELETE" })
+            {
+                string line = method + " /local/api/orders/12";
+                Assert.Equal(200, (await SendAsync(line, s.ApiHeaders(extra: origin))).Status);
+                Assert.Equal(403, (await SendAsync(line, s.ApiHeaders())).Status);
+                Assert.Equal(403, (await SendAsync(line, s.ApiHeaders(token: null, extra: origin))).Status);
+                Assert.Equal(409, (await SendAsync(line, s.ApiHeaders(document: new string('a', 32), extra: origin))).Status);
+            }
+        }
+
+        [Theory]
+        [InlineData("POST", "/local/api/exports/xlsx", 256 * 1024)]
+        [InlineData("POST", "/local/api/dropzone/files", 128 * 1024)]
+        [InlineData("POST", "/local/api/orders/batch-draft", 128 * 1024)]
+        [InlineData("POST", "/local/api/orders/batch/duplicate", 128 * 1024)]
+        [InlineData("POST", "/local/api/orders/batch/complete", 64 * 1024)]
+        [InlineData("GET", "/local/api/exports/xlsx", 0)]
+        public void Each_route_has_its_own_body_limit(string method, string path, int limit) =>
+            Assert.Equal(limit, LocalWebHost.BodyLimitFor(method, path));
+
         [Theory]
         [InlineData("cross-site")]
         [InlineData("same-site")]
@@ -264,16 +308,52 @@ namespace PrintWork.Core.Tests
         }
 
         [Fact]
-        public void Listener_and_accepted_sockets_are_not_inherited_by_child_processes()
+        public async Task Listener_and_accepted_sockets_are_not_inherited_by_child_processes()
         {
             Assert.True(GetHandleInformation(_host.ListenerSocket.Handle, out uint listenerFlags));
             Assert.Equal(0u, listenerFlags & 1);
-            using var socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
-            Assert.True(GetHandleInformation(socket.Handle, out uint before));
-            Assert.Equal(1u, before & 1);
-            Assert.True(LocalWebHost.MakeNonInheritable(socket));
-            Assert.True(GetHandleInformation(socket.Handle, out uint after));
-            Assert.Equal(0u, after & 1);
+            using var client = new TcpClient("127.0.0.1", _host.Port);
+            for (int i = 0; i < 100 && _host.AcceptedClients.Count == 0; i++)
+            {
+                await Task.Delay(20);
+            }
+            TcpClient accepted = Assert.Single(_host.AcceptedClients);
+            Assert.True(GetHandleInformation(accepted.Client.Handle, out uint acceptedFlags));
+            Assert.Equal(0u, acceptedFlags & 1);
+        }
+
+        [Fact]
+        public async Task Broadcasts_while_streams_open_never_get_ahead_of_the_response_head()
+        {
+            Session s = await LoadPageAsync();
+            byte[] req = Encoding.ASCII.GetBytes("GET " + LocalWebHost.LifecycleStreamPath + "?window=" + s.Window + "&document=" + s.Document +
+                " HTTP/1.1\r\nHost: " + HostHeader + "\r\n" + s.CookieHeader + "\r\nSec-Fetch-Site: same-origin\r\n\r\n");
+            using var stop = new System.Threading.CancellationTokenSource();
+            Task broadcaster = Task.Run(() =>
+            {
+                while (!stop.IsCancellationRequested)
+                {
+                    _host.Broadcast("local.refresh", new Dictionary<string, string> { ["scope"] = "orders" });
+                }
+            });
+            try
+            {
+                for (int i = 0; i < 40; i++)
+                {
+                    using var client = new TcpClient("127.0.0.1", _host.Port);
+                    NetworkStream stream = client.GetStream();
+                    await stream.WriteAsync(req, 0, req.Length);
+                    string text = await ReadUntilAsync(stream, "event: local.refresh");
+                    Assert.StartsWith("HTTP/1.1 200", text);
+                    Assert.True(text.IndexOf("\"state\":\"open\"", StringComparison.Ordinal) is int open and > 0 &&
+                        open < text.IndexOf("event: local.refresh", StringComparison.Ordinal));
+                }
+            }
+            finally
+            {
+                stop.Cancel();
+                await broadcaster;
+            }
         }
 
         [Fact]

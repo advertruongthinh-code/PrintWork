@@ -100,8 +100,8 @@ namespace PrintWork.Core.Tests
                 return journal;
             }
 
-            public IReadOnlyList<PortableSwapJournal>? Startup(bool otherSessionAlive = false)
-                => PortableUpdateHandoff.RecoverAtStartup(Root, new PortableSwapService(Store), otherSessionAlive);
+            public IReadOnlyList<PortableSwapJournal>? Startup(bool otherSessionAlive = false, string? appDir = null)
+                => PortableUpdateHandoff.RecoverAtStartup(Root, new PortableSwapService(Store, appDir), otherSessionAlive);
 
             public void AddVersionFolder(string name)
             {
@@ -426,6 +426,67 @@ namespace PrintWork.Core.Tests
             Assert.Equal(PortableSwapPhase.RolledBack, junctioned.Apply(fx.Begin(junctioned, manifest), package, manifest, fx.PublicKey));
             Assert.Equal("v1.0.0", fx.ActiveExeText());
             Directory.Delete(link);
+        }
+
+        [Theory]
+        [InlineData(PortableSwapPhase.None)]
+        [InlineData(PortableSwapPhase.Done)]
+        public void StartupFromARecoveryFolderKeepsEveryFileOfItsOwnRun(PortableSwapPhase running)
+        {
+            using var fx = new Fixture();
+            var swap = new PortableSwapService(fx.Store);
+            var (package, manifest) = fx.Package("1.1.0");
+            var runs = new Dictionary<PortableSwapPhase, PortableSwapJournal>
+            {
+                [PortableSwapPhase.Done] = fx.Begin(swap, manifest),
+                [PortableSwapPhase.None] = fx.Begin(swap, manifest),
+            };
+            foreach (PortableSwapJournal run in runs.Values)
+            {
+                Assert.NotNull(swap.PrepareRecoveryCopy(run, Path.Combine(fx.Root, "app-1.0.0")));
+            }
+            Assert.Equal(PortableSwapPhase.Done, swap.Apply(runs[PortableSwapPhase.Done], package, manifest, fx.PublicKey));
+            string own = runs[running].RunId;
+            string[] before = Directory.GetFiles(swap.RunDirectory(own), "*", SearchOption.AllDirectories);
+
+            Assert.Empty(fx.Startup(appDir: swap.RecoveryDirectory(own))!);
+
+            Assert.All(before, file => Assert.True(File.Exists(file), file));
+            Assert.Equal(fx.Root, new PortableSwapService(fx.Store).LoadRecoveryJournal(swap.RecoveryDirectory(own))!.TargetDir);
+            Assert.Equal(swap.RunDirectory(own), Assert.Single(Directory.GetDirectories(fx.Store.UpdatesDirectory)));
+        }
+
+        [Fact]
+        public void RecoveryCopyServesOnlyTheRootInItsVerifiedJournal()
+        {
+            using var fx = new Fixture();
+            var swap = new PortableSwapService(fx.Store);
+            var (_, manifest) = fx.Package("1.1.0");
+            PortableSwapJournal journal = fx.Begin(swap, manifest);
+            string recovery = swap.PrepareRecoveryCopy(journal, Path.Combine(fx.Root, "app-1.0.0"))!;
+            var fromRecovery = new PortableSwapService(fx.Store, recovery);
+
+            Assert.Equal(journal.RunId, swap.LoadRecoveryJournal(recovery + "\\")!.RunId);
+            Assert.Equal(fx.Root, swap.InstallRootOf(recovery));
+            Assert.Null(swap.LoadRecoveryJournal(swap.RunDirectory(journal.RunId)));
+            Assert.Null(swap.LoadRecoveryJournal(Path.Combine(fx.Temp, journal.RunId, "recovery")));
+            Assert.Null(swap.LoadRecoveryJournal(Path.Combine(fx.Root, "app-1.0.0")));
+
+            // The install lost its pointer and Desktop: only this recovery copy may still update it.
+            File.Delete(Path.Combine(fx.Root, PortableLayout.CurrentFileName));
+            string stranger = Path.Combine(fx.Temp, "documents");
+            Directory.CreateDirectory(stranger);
+            Assert.True(fromRecovery.IsSafeTarget(fx.Root));
+            Assert.False(fromRecovery.IsSafeTarget(stranger));
+            Assert.False(fromRecovery.IsSafeTarget(recovery));
+            Assert.False(swap.IsSafeTarget(fx.Root));
+
+            string path = Path.Combine(swap.RunDirectory(journal.RunId), "journal.json");
+            string escaped = fx.Root.Replace("\\", "\\\\");
+            File.WriteAllText(path, File.ReadAllText(path).Replace(escaped, stranger.Replace("\\", "\\\\")));
+            File.Delete(path + ".bak");
+            Assert.Null(swap.LoadRecoveryJournal(recovery));
+            Assert.False(fromRecovery.IsSafeTarget(stranger));
         }
 
         [Fact]

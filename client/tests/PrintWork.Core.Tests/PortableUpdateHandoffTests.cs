@@ -1,10 +1,19 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
+using System.IO.Compression;
 using System.IO.Pipes;
+using System.Linq;
+using System.Net;
+using System.Net.Http;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using PrintWork.Core.Contracts;
 using PrintWork.Core.Services;
+using PrintWork.Desktop.Resources;
 using PrintWork.Desktop.Services;
 using PrintWork.Launcher;
 using Xunit;
@@ -157,7 +166,7 @@ namespace PrintWork.Core.Tests
             Assert.True(StartupOptions.TryParse(new[] { "--apply-portable-update", "--run-id", RunId, "--pipe-in", "1", "--pipe-out", "2" },
                 out StartupOptions options, out _));
             bool swapped = false;
-            int code = PortableUpdateHandoff.RunChild(options, (_, _) => null, (_, _) =>
+            int code = PortableUpdateHandoff.RunChild(options, dir => dir, (_, _) => null, (_, _) =>
             {
                 swapped = true;
                 return PortableSwapPhase.Done;
@@ -233,6 +242,182 @@ namespace PrintWork.Core.Tests
         }
 
         [Theory]
+        [InlineData("1.2.0", "app-1.1.0", true)]
+        [InlineData("1.1.0", "app-1.1.0", false)]
+        [InlineData("1.0.0", "app-1.1.0", false)]
+        [InlineData("1.1.0", "app-1.1.0-rc.2", true)]
+        [InlineData("1.1.0-rc.10", "app-1.1.0-rc.9", true)]
+        [InlineData("1.1.0-rc.1", "app-1.1.0", false)]
+        [InlineData("1.10.0+build.7", "app-1.9.0", true)]
+        [InlineData("not-a-version", "app-1.1.0", false)]
+        public void A_flat_desktop_wins_only_when_strictly_newer_than_current_and_never_loops(string flatVersion, string current, bool flatWins)
+        {
+            using var tmp = new TempDirScope();
+            string root = Path.Combine(tmp.Path, "PrintWork");
+            string app = Path.Combine(root, current);
+            string flatExe = Path.Combine(root, LauncherTarget.DesktopExe);
+            string appExe = Path.Combine(app, LauncherTarget.DesktopExe);
+            Directory.CreateDirectory(app);
+            File.WriteAllText(appExe, string.Empty);
+            TestExe.Build(flatExe, flatVersion);
+            WritePointer(root, "{\"format_version\":1,\"current\":\"" + current + "\",\"previous\":null}");
+
+            Assert.Equal(flatWins ? flatExe : appExe, LauncherTarget.Resolve(root, tmp.Path));
+            Assert.Equal(flatWins ? root : app, PortableLayout.ResolveAppDirectory(root));
+            // The loser hands over to the winner and the winner stays: no restart loop.
+            Assert.Equal(flatWins ? null : appExe, PortableUpdateHandoff.ActiveVersionElsewhere(root, root));
+            Assert.Equal(flatWins ? flatExe : null, PortableUpdateHandoff.ActiveVersionElsewhere(root, app));
+        }
+
+        [Fact]
+        public void Intervention_text_names_the_pointer_files_to_delete_for_a_same_version_repair()
+        {
+            string text = DesktopLocalizationProvider.Instance.Format(LocalizationKeys.UpdateNeedsIntervention, @"C:\PrintWork");
+            Assert.Contains(@"C:\PrintWork", text);
+            Assert.Contains("current.json ", text);
+            Assert.Contains("current.json.bak", text);
+        }
+
+        [Fact]
+        public async Task Com_error_while_closing_reaches_HandoffFailed_once_and_rolls_the_run_back()
+        {
+            using var fx = new StartFixture(TestExe.ReadyThenCommit);
+            var result = await fx.StartAsync(() => throw new COMException("WebView2"));
+            fx.AssertFailedOnce(result);
+            Assert.Equal(PortableSwapPhase.RolledBack, fx.Run().CompletedPhase);
+            Assert.False(fx.ReplacerStarted);
+        }
+
+        [Fact]
+        public async Task Failing_rollback_still_reaches_HandoffFailed_once()
+        {
+            using var fx = new StartFixture(TestExe.ReadyThenCommit);
+            FileStream? held = null;
+            try
+            {
+                var result = await fx.StartAsync(() =>
+                {
+                    held = new FileStream(Path.Combine(fx.RunDirectory, "journal.json"), FileMode.Open, FileAccess.Read, FileShare.None);
+                    throw new COMException("WebView2");
+                });
+                fx.AssertFailedOnce(result);
+            }
+            finally
+            {
+                held?.Dispose();
+            }
+        }
+
+        [Fact]
+        public async Task Browser_that_never_exits_cancels_the_run_without_starting_the_replacer()
+        {
+            using var fx = new StartFixture(TestExe.ReadyThenCommit);
+            using var host = new LocalWebHost((_, _) => Task.FromResult(LocalResponse.NoContent()), new Dictionary<string, byte[]>(), string.Empty);
+            using var windows = new HostWindowManager(host, fx.Store, devTools: false);
+            windows.TrackBrowser(Task.CompletedTask);
+            Assert.True(windows.CloseForHandoff().IsCompleted);
+            windows.TrackBrowser(new TaskCompletionSource<bool>().Task);
+
+            var result = await fx.StartAsync(windows.CloseForHandoff, TimeSpan.FromMilliseconds(300));
+
+            fx.AssertFailedOnce(result);
+            Assert.Equal(PortableSwapPhase.RolledBack, fx.Run().CompletedPhase);
+            Assert.False(fx.ReplacerStarted);
+        }
+
+        [Fact]
+        public async Task Replacer_that_exits_without_ready_reaches_HandoffFailed_once()
+        {
+            using var fx = new StartFixture(string.Empty);
+            fx.AssertFailedOnce(await fx.StartAsync(() => Task.CompletedTask));
+            Assert.Equal(PortableSwapPhase.RolledBack, fx.Run().CompletedPhase);
+        }
+
+        [Fact]
+        public async Task Committed_handoff_closes_first_then_exits_without_a_failure()
+        {
+            using var fx = new StartFixture(TestExe.ReadyThenCommit);
+            bool startedBeforeClose = true;
+            var result = await fx.StartAsync(() =>
+            {
+                startedBeforeClose = fx.ReplacerStarted;
+                return Task.CompletedTask;
+            });
+            Assert.Equal((true, (string?)null), result);
+            Assert.False(startedBeforeClose);
+            Assert.Equal(1, fx.Exits);
+            Assert.Empty(fx.Failures);
+            Assert.Equal(PortableSwapPhase.None, fx.Run().CompletedPhase);
+            string commit = Path.Combine(fx.RunDirectory, "commit.txt");
+            for (int i = 0; i < 100 && !(File.Exists(commit) && new FileInfo(commit).Length != 0); i++)
+            {
+                await Task.Delay(50);
+            }
+            Assert.Contains("\"type\":\"commit\"", File.ReadAllText(commit));
+        }
+
+        [Fact]
+        public async Task Update_from_a_recovery_copy_targets_the_root_in_its_journal()
+        {
+            using var fx = new StartFixture(string.Empty);
+            var swap = new PortableSwapService(fx.Store);
+            PortableSwapJournal old = swap.BeginRun(fx.Root, new PortablePackageInfo { Version = "0.9.0" }, new PortablePackageInfo { Version = "1.0.0" });
+            fx.Updates.AppDirectory = swap.PrepareRecoveryCopy(old, fx.Root)!;
+            File.Delete(Path.Combine(fx.Root, PortableLayout.AppExeName));
+
+            var (prepared, error) = await fx.Updates.PreparePortableUpdateAsync(fx.Manifest);
+
+            Assert.Null(error);
+            Assert.Equal(fx.Root, prepared!.InstallRoot);
+            Assert.NotEqual(old.RunId, prepared.RunId);
+            Assert.True(File.Exists(Path.Combine(prepared.RecoveryDirectory, PortableLayout.AppExeName)));
+        }
+
+        [Fact]
+        public void Gate_opened_after_a_failed_optional_update_shows_the_reason()
+        {
+            using var tmp = new TempDirScope();
+            var store = new LocalConfigStore(tmp.Path);
+            using var api = new ApiClient(store, "1.0.0", new StubHttpHandler((_, _) => new HttpResponseMessage(HttpStatusCode.NotFound)));
+            string? shown = null;
+            Exception? error = null;
+            var ui = new Thread(() =>
+            {
+                try
+                {
+                    // Built but never shown: no window opens and Loaded never runs.
+                    PrintWork.Desktop.App.CreateForInteractiveAudit();
+                    var gate = new PrintWork.Desktop.Views.UpdateGateWindow(api, new UpdateService(api, store), store, null, () => { },
+                        failureKey: LocalizationKeys.UpdateHandoffFailed);
+                    shown = ((System.Windows.Controls.TextBlock)gate.FindName("StatusText")).Text;
+                }
+                catch (Exception ex)
+                {
+                    error = ex;
+                }
+            });
+            ui.SetApartmentState(ApartmentState.STA);
+            ui.Start();
+            ui.Join();
+            Assert.Null(error);
+            Assert.Equal(DesktopLocalizationProvider.Instance.Get(LocalizationKeys.UpdateHandoffFailed), shown);
+
+            string appCs = File.ReadAllText(Path.Combine(DesktopSource(), "App.xaml.cs"));
+            Assert.Contains("HandoffFailed = failureKey => Dispatcher.BeginInvoke(new Action(() => OpenUpdateGate(null, failureKey)))", appCs);
+            Assert.Contains("ExitForUpdateInstaller, failureKey: failureKey)", appCs);
+        }
+
+        private static string DesktopSource()
+        {
+            string dir = AppDomain.CurrentDomain.BaseDirectory;
+            while (!Directory.Exists(Path.Combine(dir, "client", "src", "PrintWork.Desktop")))
+            {
+                dir = Path.GetDirectoryName(dir)!;
+            }
+            return Path.Combine(dir, "client", "src", "PrintWork.Desktop");
+        }
+
+        [Theory]
         [InlineData("app-1.4.0", true)]
         [InlineData("app-0.9.12-rc.3", true)]
         [InlineData("app-1.4.0+build.7", true)]
@@ -259,6 +444,81 @@ namespace PrintWork.Core.Tests
 
         private static void WritePointer(string root, string json) =>
             File.WriteAllText(Path.Combine(root, LauncherTarget.PointerFile), json, new UTF8Encoding(false));
+
+        /// <summary>A flat install, a signed package served by a stub and a compiled stand-in for the replacer.</summary>
+        private sealed class StartFixture : IDisposable
+        {
+            private readonly TempDirScope _tmp = new();
+            private readonly ApiClient _api;
+
+            public StartFixture(string replacerBody)
+            {
+                Store = new LocalConfigStore(Path.Combine(_tmp.Path, "data"));
+                Root = Path.Combine(_tmp.Path, "PrintWork");
+                TestExe.Build(Path.Combine(Root, PortableLayout.AppExeName), "1.0.0", replacerBody);
+                using var ms = new MemoryStream();
+                using (var archive = new ZipArchive(ms, ZipArchiveMode.Create, leaveOpen: true))
+                {
+                    using var writer = new StreamWriter(archive.CreateEntry(PortableLayout.AppExeName).Open());
+                    writer.Write("v1.1.0");
+                }
+                byte[] zip = ms.ToArray();
+                ms.Position = 0;
+                string sha = UpdateService.ComputeStreamSha256Hex(ms);
+                using var rsa = new RSACryptoServiceProvider(3072, new CspParameters(24)) { PersistKeyInCsp = false };
+                Manifest = new ReleaseManifestResponse
+                {
+                    LatestVersion = "1.1.0",
+                    MinSupportedVersion = "1.0.0",
+                    Filename = "PrintWork-Portable-1.1.0-x64.zip",
+                    DownloadUrl = "/api/updates/PrintWork-Portable-1.1.0-x64.zip",
+                    Sha256 = sha,
+                    Signature = Convert.ToBase64String(rsa.SignData(Encoding.UTF8.GetBytes("1.1.0:" + sha), CryptoConfig.MapNameToOID("SHA256")!)),
+                };
+                _api = new ApiClient(Store, "1.0.0",
+                    new StubHttpHandler((_, _) => new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(zip) }));
+                Updates = new UpdateService(_api, Store) { AppDirectory = Root, PublicKeyXmlOverride = rsa.ToXmlString(false) };
+            }
+
+            public LocalConfigStore Store { get; }
+            public string Root { get; }
+            public ReleaseManifestResponse Manifest { get; }
+            public UpdateService Updates { get; }
+            public List<string> Failures { get; } = new();
+            public int Exits { get; private set; }
+            public string RunDirectory => Directory.GetDirectories(Store.UpdatesDirectory).Single();
+            public bool ReplacerStarted => File.Exists(Path.Combine(RunDirectory, "started.txt"));
+
+            public PortableSwapJournal Run() => new PortableSwapService(Store).FindRuns(Root).Single();
+
+            public async Task<(bool Success, string? ErrorKey)> StartAsync(Func<Task> beforeHandoff, TimeSpan? limit = null)
+            {
+                PortableUpdateHandoff.BeforeHandoff = beforeHandoff;
+                PortableUpdateHandoff.HandoffFailed = Failures.Add;
+                try
+                {
+                    return await PortableUpdateHandoff.StartAsync(Updates, Store, Manifest, () => Exits++, null, CancellationToken.None, limit);
+                }
+                finally
+                {
+                    PortableUpdateHandoff.BeforeHandoff = null;
+                    PortableUpdateHandoff.HandoffFailed = null;
+                }
+            }
+
+            public void AssertFailedOnce((bool Success, string? ErrorKey) result)
+            {
+                Assert.Equal((false, LocalizationKeys.UpdateHandoffFailed), result);
+                Assert.Equal(LocalizationKeys.UpdateHandoffFailed, Assert.Single(Failures));
+                Assert.Equal(0, Exits);
+            }
+
+            public void Dispose()
+            {
+                _api.Dispose();
+                _tmp.Dispose();
+            }
+        }
 
         /// <summary>Two in-process anonymous pipes, the same transport RunParentAsync hands to the replacer.</summary>
         private sealed class Channel : IDisposable

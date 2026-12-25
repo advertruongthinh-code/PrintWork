@@ -1,12 +1,18 @@
 // Pure ES2020 GitHub-style filter engine for PrintWork Client v2.
 // Compatible with Chrome 109 and Node >= 20. Zero DOM dependencies.
+//
+// Row contract (WebOrderRow of PrintWork.Core; projectOrders() builds the same row from API orders): display text under
+// each column key, with raw values in area_sort (mm2), due_sort (epoch s), doneAt_sort and seenAt_sort (epoch ms),
+// received_sort (YYYY-MM-DD), version_sort and qty. status is a filter group, finishes a string array, and @me reads
+// performer_username / assignee_username. Free text searches the display text. A row's normalized text is cached until
+// its cell value is replaced, so assign a new finishes array instead of mutating it.
 
 const NON_SPACING_MARK_RE = /^\p{Mn}$/u;
 const DATE_ISO_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
 const TODAY_CONST_RE = /^@today(?:([+-])(\d+))?$/i;
 const QTY_RE = /^\d+$/;
 const AREA_RE = /^\d+(?:\.(\d{1,6}))?$/;
-const VERSION_RE = /^v?(\d+)$/i;
+const VERSION_RE = /^v?0*(\d+)$/i;
 const FIELD_NAME_RE = /^[a-z0-9_]+$/i;
 const VN_OFFSET_MS = 7 * 60 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -46,7 +52,7 @@ export function normalizeVietnamese(input) {
   let out = '';
   for (let i = 0; i < decomposed.length; i++) {
     const ch = decomposed[i];
-    if (NON_SPACING_MARK_RE.test(ch)) continue;
+    if (ch > '\u007f' && NON_SPACING_MARK_RE.test(ch)) continue;
     if (ch === '\u0111' || ch === '\u0110') {
       out += 'd';
     } else {
@@ -60,27 +66,21 @@ function makeError(code, offset) {
   return { ok: false, code, offset };
 }
 
+// Fail closed: a list that is present but not an Array or Set allows nothing.
+function listAllows(options, name, colKey) {
+  if (!(name in options)) return true;
+  const list = options[name];
+  return Array.isArray(list) ? list.includes(colKey) : list instanceof Set && list.has(colKey);
+}
+
 function isFieldAllowed(field, options) {
-  const role = options && options.actor ? options.actor.role : '';
+  const role = options.actor ? options.actor.role : '';
   if (field.managerOnly && role !== 'manager') return false;
-  if (options && Array.isArray(options.allowedFields)) {
-    return options.allowedFields.indexOf(field.colKey) >= 0;
-  }
-  if (options && options.allowedFields instanceof Set) {
-    return options.allowedFields.has(field.colKey);
-  }
-  return true;
+  return listAllows(options, 'allowedFields', field.colKey);
 }
 
 function isFieldVisible(field, options) {
-  if (!isFieldAllowed(field, options)) return false;
-  if (options && Array.isArray(options.visibleFields)) {
-    return options.visibleFields.indexOf(field.colKey) >= 0;
-  }
-  if (options && options.visibleFields instanceof Set) {
-    return options.visibleFields.has(field.colKey);
-  }
-  return true;
+  return isFieldAllowed(field, options) && listAllows(options, 'visibleFields', field.colKey);
 }
 
 function pad2(n) {
@@ -156,111 +156,124 @@ function formatVnDateTime(ms) {
   );
 }
 
-function deriveStatusGroup(row) {
-  if (row.filter_status) return String(row.filter_status);
-  const st = row.status;
-  if (st === 'done') return 'done';
-  if (st === 'cancelled') return 'cancelled';
-  if (st === 'pending') {
-    if (row.published_at === null || row.published_at === undefined) return 'draft';
-    if (row.ds918_synced === true || row.ds918_status === 'synced') return 'ready';
-    return 'sync';
-  }
-  return st === null || st === undefined ? '' : String(st);
+function statusGroup(order) {
+  if (order.status !== 'pending') return order.status;
+  if (order.published_at === null) return 'draft';
+  return order.nas_status.ds918 === 'ready' ? 'ready' : 'sync';
 }
 
-function extractRawFieldValue(row, colKey) {
-  if (!row) return null;
+function textOrNull(value) {
+  return value === null || value === undefined || value.trim() === '' ? null : value;
+}
+
+function formatVnDay(iso) {
+  return iso.slice(8) + '/' + iso.slice(5, 7) + '/' + iso.slice(0, 4);
+}
+
+// The only place that reads API field names: items of GET /api/orders plus catalogs.post_processes -> filter rows.
+export function projectOrders(orders, catalogs) {
+  const finishNames = new Map(catalogs.post_processes.map((p) => [p.id, p.name]));
+  return orders.map((o) => {
+    const draft = o.published_at === null || o.file_version < 1;
+    const received = parseIsoDayMs(o.received_date) === null ? null : o.received_date;
+    return {
+      id: o.id,
+      revision: o.revision,
+      code: o.code,
+      version: draft ? null : 'V' + String(o.file_version),
+      version_sort: draft ? 0 : o.file_version,
+      customer: textOrNull(o.customer_name),
+      status: statusGroup(o),
+      printer: textOrNull(o.printer_name) || textOrNull(o.printer_code),
+      material: textOrNull(o.material_name),
+      performer: textOrNull(o.performer_display_name) || textOrNull(o.performer_username),
+      performer_username: o.performer_username,
+      assignee: textOrNull(o.assignee_display_name) || textOrNull(o.assignee_username),
+      assignee_username: o.assignee_username,
+      area: o.area_mm2 === null ? null : (Math.round(o.area_mm2 / 10000) / 100).toFixed(2),
+      area_sort: o.area_mm2,
+      qty: o.quantity,
+      dims: o.width_mm === null || o.height_mm === null
+        ? null
+        : String(o.width_mm) + '\u00d7' + String(o.height_mm) + ' mm',
+      finishes: o.post_process_ids.map((id) => finishNames.get(id) || '#' + String(id)),
+      received: received === null ? null : formatVnDay(received),
+      received_sort: received,
+      due: o.expected_delivery_at === null ? null : formatVnDateTime(o.expected_delivery_at * 1000),
+      due_sort: o.expected_delivery_at,
+      doneAt: o.done_at === null ? null : formatVnDateTime(o.done_at),
+      doneAt_sort: o.done_at,
+      seenAt: o.seen_at === null ? null : formatVnDateTime(o.seen_at),
+      seenAt_sort: o.seen_at,
+      ds923: o.nas_status.ds923,
+      ds918: o.nas_status.ds918,
+      note: textOrNull(o.notes),
+      zone: o.last_network_zone,
+    };
+  });
+}
+
+function vnDayOf(ms) {
+  return Number.isFinite(ms) ? formatUtcDayMs(ms + VN_OFFSET_MS) : null;
+}
+
+// The value a condition compares: raw for numbers, dates and versions, display text for the rest.
+function filterValue(row, colKey) {
   switch (colKey) {
-    case 'code':
-      return row.order_code !== undefined ? row.order_code : (row.code !== undefined ? row.code : null);
     case 'version':
-      return row.file_version !== undefined ? row.file_version : (row.version !== undefined ? row.version : null);
-    case 'customer':
-      return row.customer_name !== undefined ? row.customer_name : (row.customer !== undefined ? row.customer : null);
-    case 'status':
-      return deriveStatusGroup(row);
-    case 'printer':
-      return row.printer_name !== undefined ? row.printer_name : (row.printer !== undefined ? row.printer : null);
-    case 'material':
-      return row.material_name !== undefined ? row.material_name : (row.material !== undefined ? row.material : null);
-    case 'performer':
-      return row.performer_display_name !== undefined
-        ? row.performer_display_name
-        : (row.performer !== undefined ? row.performer : null);
-    case 'assignee':
-      return row.assignee_display_name !== undefined
-        ? row.assignee_display_name
-        : (row.assignee !== undefined ? row.assignee : null);
+      return row.version_sort;
     case 'area':
-      return toSafeBigInt(row.area_mm2);
+      return Number.isInteger(row.area_sort) ? BigInt(row.area_sort) : null;
     case 'qty':
-      return row.quantity !== undefined ? toSafeBigInt(row.quantity) : toSafeBigInt(row.qty);
-    case 'dims':
-      if (row.dims !== undefined && row.dims !== null) return String(row.dims);
-      if (row.length_mm !== undefined && row.length_mm !== null && row.width_mm !== undefined && row.width_mm !== null) {
-        return String(row.length_mm) + 'x' + String(row.width_mm);
-      }
-      return null;
-    case 'finishes':
-      if (Array.isArray(row.post_process_names)) return row.post_process_names;
-      if (Array.isArray(row.finishes)) return row.finishes;
-      return null;
-    case 'received': {
-      const r = row.received_date !== undefined ? row.received_date : row.received;
-      if (r === null || r === undefined || String(r).trim() === '') return null;
-      return parseIsoDayMs(String(r).trim()) !== null ? String(r).trim() : null;
-    }
-    case 'due': {
-      const sec = row.expected_delivery_at !== undefined ? row.expected_delivery_at : row.due;
-      if (sec === null || sec === undefined || sec === '') return null;
-      const n = Number(sec);
-      if (!Number.isFinite(n)) return null;
-      return formatUtcDayMs(n * 1000 + VN_OFFSET_MS);
-    }
-    case 'doneAt': {
-      const ms = row.done_at !== undefined ? row.done_at : row.doneAt;
-      if (ms === null || ms === undefined || ms === '') return null;
-      const n = Number(ms);
-      if (!Number.isFinite(n)) return null;
-      return formatUtcDayMs(n + VN_OFFSET_MS);
-    }
-    case 'seenAt': {
-      const seen = row.seen_at !== undefined ? row.seen_at : row.seenAt;
-      if (seen === null || seen === undefined || seen === '') return null;
-      if (typeof seen === 'number') return formatVnDateTime(seen);
-      return String(seen);
-    }
-    case 'ds923':
-      return row.ds923_status !== undefined ? row.ds923_status : (row.ds923 !== undefined ? row.ds923 : null);
-    case 'ds918':
-      return row.ds918_status !== undefined ? row.ds918_status : (row.ds918 !== undefined ? row.ds918 : null);
-    case 'note':
-      return row.note !== undefined ? row.note : null;
-    case 'zone':
-      return row.last_network_zone !== undefined ? row.last_network_zone : (row.zone !== undefined ? row.zone : null);
+      return Number.isInteger(row.qty) ? BigInt(row.qty) : null;
+    case 'received':
+      return row.received_sort;
+    case 'due':
+      return Number.isFinite(row.due_sort) ? vnDayOf(row.due_sort * 1000) : null;
+    case 'doneAt':
+      return vnDayOf(row.doneAt_sort);
     default:
-      return null;
+      return row[colKey];
   }
 }
 
-function toSafeBigInt(val) {
-  if (val === null || val === undefined) return null;
-  if (typeof val === 'bigint') return val;
-  if (typeof val === 'number') return Number.isInteger(val) ? BigInt(val) : null;
-  if (typeof val === 'string') {
-    const t = val.trim();
-    return /^-?\d+$/.test(t) ? BigInt(t) : null;
-  }
-  return null;
+// Dimensions read "1000\u00d7500 mm" or "1000 x 500 mm"; people type 1000x500.
+function normalizeCell(colKey, text) {
+  const norm = normalizeVietnamese(text);
+  return colKey === 'dims' ? norm.replace(/\s*[x\u00d7]\s*/g, 'x') : norm;
 }
 
-function formatBigIntAreaM2(mm2) {
-  const neg = mm2 < 0n ? '-' : '';
-  const abs = mm2 < 0n ? -mm2 : mm2;
-  const whole = abs / 1000000n;
-  const frac = (abs % 1000000n).toString().padStart(6, '0').replace(/0+$/, '');
-  return frac ? neg + whole.toString() + '.' + frac : neg + whole.toString();
+const CELL_CACHE = new WeakMap();
+
+function cellsOf(row) {
+  let cells = CELL_CACHE.get(row);
+  if (!cells) {
+    cells = {};
+    CELL_CACHE.set(row, cells);
+  }
+  return cells;
+}
+
+function normalizedCells(row, cells, colKey) {
+  const raw = row[colKey];
+  let cell = cells[colKey];
+  if (!cell || cell.raw !== raw) {
+    const list = Array.isArray(raw) ? raw : [raw];
+    cell = {
+      raw,
+      norms: list.filter((v) => v !== null && v !== undefined).map((v) => normalizeCell(colKey, v)),
+    };
+    cells[colKey] = cell;
+  }
+  return cell.norms;
+}
+
+// options.labels = {colKey: {key: label}} -> Map(colKey -> Map(key -> normalized label)).
+function normalizeLabels(labels) {
+  return new Map(Object.entries(labels || {}).map(([colKey, byKey]) => [
+    colKey,
+    new Map(Object.entries(byKey).map(([key, label]) => [key, normalizeVietnamese(label)])),
+  ]));
 }
 
 function isEmptyValue(val) {
@@ -300,8 +313,7 @@ function matchGlobParts(normalizedText, parts) {
   return true;
 }
 
-function matchTextItem(rawCandidate, item) {
-  const norm = normalizeVietnamese(rawCandidate);
+function matchTextItem(norm, item) {
   if (item.mode === 'exact') return norm === item.norm;
   if (item.mode === 'starts') return norm.startsWith(item.norm);
   if (item.mode === 'ends') return norm.endsWith(item.norm);
@@ -370,6 +382,7 @@ function readValueSegments(str, start, stopAtComma) {
       while (i < len) {
         const uc = str[i];
         if (/\s/.test(uc) || uc === '"') break;
+        if (uc === '(' || uc === ')') return makeError('bad_operator', i);
         if (stopAtComma && uc === ',') break;
         if (uc === '\\') {
           if (i + 1 >= len) return makeError('bad_escape', i);
@@ -424,10 +437,7 @@ function compileTextValue(field, segs, valOffset, options) {
     if (hasUnquotedStar) return makeError('invalid_value', valOffset);
     const vm = VERSION_RE.exec(plain.trim());
     if (!vm) return makeError('invalid_value', valOffset);
-    return {
-      ok: true,
-      item: { mode: 'exact', value: String(Number(vm[1])), versionNum: Number(vm[1]) },
-    };
+    return { ok: true, item: { mode: 'exact', value: vm[1] } };
   }
 
   if (plain.toLowerCase() === '@me' && !hasUnquotedStar && !hasUnquotedEqPrefix && segs.every((x) => !x.quoted)) {
@@ -443,14 +453,14 @@ function compileTextValue(field, segs, valOffset, options) {
   }
   if (hasUnquotedEqPrefix) {
     if (plain === '') return makeError('missing_value', valOffset);
-    return { ok: true, item: { mode: 'exact', value: plain, norm: normalizeVietnamese(plain) } };
+    return { ok: true, item: { mode: 'exact', value: plain, norm: normalizeCell(field.colKey, plain) } };
   }
   if (hasUnquotedStar) {
     if (starPieces.length === 2 && starPieces[0] !== '' && starPieces[1] === '') {
-      return { ok: true, item: { mode: 'starts', value: starPieces[0], norm: normalizeVietnamese(starPieces[0]) } };
+      return { ok: true, item: { mode: 'starts', value: starPieces[0], norm: normalizeCell(field.colKey, starPieces[0]) } };
     }
     if (starPieces.length === 2 && starPieces[0] === '' && starPieces[1] !== '') {
-      return { ok: true, item: { mode: 'ends', value: starPieces[1], norm: normalizeVietnamese(starPieces[1]) } };
+      return { ok: true, item: { mode: 'ends', value: starPieces[1], norm: normalizeCell(field.colKey, starPieces[1]) } };
     }
     return {
       ok: true,
@@ -458,12 +468,12 @@ function compileTextValue(field, segs, valOffset, options) {
         mode: 'glob',
         parts: starPieces.slice(),
         value: starPieces.join('*'),
-        normParts: starPieces.map(normalizeVietnamese),
+        normParts: starPieces.map((p) => normalizeCell(field.colKey, p)),
       },
     };
   }
   if (plain === '') return makeError('missing_value', valOffset);
-  return { ok: true, item: { mode: 'contains', value: plain, norm: normalizeVietnamese(plain) } };
+  return { ok: true, item: { mode: 'contains', value: plain, norm: normalizeCell(field.colKey, plain) } };
 }
 
 function compileNumberValue(field, raw, valOffset) {
@@ -542,54 +552,49 @@ function evalDate(rowIso, item) {
   return false;
 }
 
-function evalFieldToken(row, token) {
-  const raw = extractRawFieldValue(row, token.colKey);
-  if (token.mod === 'no') return isEmptyValue(raw);
-  if (token.mod === 'has') return !isEmptyValue(raw);
+function evalFieldToken(row, token, labels) {
+  const value = filterValue(row, token.colKey);
+  if (token.mod === 'no') return isEmptyValue(value);
+  if (token.mod === 'has') return !isEmptyValue(value);
 
   const matched = token.values.some((item) => {
-    if (token.valueType === 'number') return evalNumber(raw, item);
-    if (token.valueType === 'date') return evalDate(raw, item);
-    if (token.colKey === 'version') {
-      if (raw === null || raw === undefined) return false;
-      return Number(raw) === item.versionNum;
-    }
+    if (token.valueType === 'number') return evalNumber(value, item);
+    if (token.valueType === 'date') return evalDate(value, item);
+    if (token.colKey === 'version') return String(value) === item.value;
     if (item.mode === 'me') {
-      const userKey = token.colKey === 'performer' ? 'performer_username' : 'assignee_username';
-      const u = row && row[userKey];
-      if (u === null || u === undefined || u === '') return false;
-      return String(u).toLowerCase() === item.username;
+      const username = token.colKey === 'performer' ? row.performer_username : row.assignee_username;
+      return Boolean(username) && username.toLowerCase() === item.username;
     }
-    if (raw === null || raw === undefined) return false;
-    if (Array.isArray(raw)) {
-      return raw.some((el) => el !== null && el !== undefined && matchTextItem(el, item));
-    }
-    return matchTextItem(raw, item);
+    const byKey = labels.get(token.colKey);
+    const label = byKey && byKey.get(value);
+    return normalizedCells(row, cellsOf(row), token.colKey).some((norm) => matchTextItem(norm, item)) ||
+      (label !== undefined && matchTextItem(label, item));
   });
 
   return token.mod === 'neg' ? !matched : matched;
 }
 
 function evalPlainToken(row, token, searchableFields) {
-  const needle = token.norm;
+  const cells = cellsOf(row);
   for (let i = 0; i < searchableFields.length; i++) {
-    const field = searchableFields[i];
-    const raw = extractRawFieldValue(row, field.colKey);
-    if (raw === null || raw === undefined) continue;
-    if (Array.isArray(raw)) {
-      for (let j = 0; j < raw.length; j++) {
-        if (raw[j] !== null && raw[j] !== undefined && normalizeVietnamese(raw[j]).indexOf(needle) >= 0) {
-          return true;
-        }
-      }
-    } else if (field.colKey === 'area') {
-      const m2 = formatBigIntAreaM2(raw);
-      if (m2.indexOf(needle) >= 0) return true;
-    } else if (normalizeVietnamese(raw).indexOf(needle) >= 0) {
-      return true;
+    const { colKey, byKey } = searchableFields[i];
+    const needle = colKey === 'dims' ? token.dimsNorm : token.norm;
+    // People see the label, not its key: "an" must not find every "cancelled" row.
+    const label = byKey && byKey.get(row[colKey]);
+    if (label !== undefined) {
+      if (label.includes(needle)) return true;
+      continue;
+    }
+    const norms = normalizedCells(row, cells, colKey);
+    for (let j = 0; j < norms.length; j++) {
+      if (norms[j].includes(needle)) return true;
     }
   }
   return false;
+}
+
+function plainToken(value) {
+  return { kind: 'plain', value, norm: normalizeVietnamese(value), dimsNorm: normalizeCell('dims', value) };
 }
 
 function parseTokens(query, options) {
@@ -609,8 +614,7 @@ function parseTokens(query, options) {
     if (str[i] === '"') {
       const quoted = readValueSegments(str, i, false);
       if (!quoted.ok) return quoted;
-      const text = quoted.segs.map((s) => s.text).join('');
-      tokens.push({ kind: 'plain', value: text, norm: normalizeVietnamese(text) });
+      tokens.push(plainToken(quoted.segs.map((s) => s.text).join('')));
       i = quoted.nextIndex;
       continue;
     }
@@ -623,6 +627,8 @@ function parseTokens(query, options) {
     if (firstColon >= 0) {
       const rawPrefix = headChunk.slice(0, firstColon);
       if (rawPrefix === '') return makeError('bad_operator', start);
+      const paren = rawPrefix.search(/[()]/);
+      if (paren >= 0) return makeError('bad_operator', start + paren);
       const isNeg = rawPrefix.startsWith('-');
       const nameRaw = isNeg ? rawPrefix.slice(1) : rawPrefix;
       const nameLower = nameRaw.toLowerCase();
@@ -706,23 +712,16 @@ function parseTokens(query, options) {
     const rawWord = plainRes.segs.map((s) => s.text).join('');
     const upper = rawWord.toUpperCase();
     if (plainRes.segs.length === 1 && !plainRes.segs[0].quoted && (upper === 'AND' || upper === 'OR')) {
+      if (tokens.length === 0 || tokens[tokens.length - 1].kind === 'op') return makeError('bad_operator', start);
       tokens.push({ kind: 'op', op: upper, offset: start });
-    } else if (plainRes.segs.length === 1 && !plainRes.segs[0].quoted && (rawWord === '(' || rawWord === ')')) {
-      return makeError('bad_operator', start);
     } else {
-      tokens.push({ kind: 'plain', value: rawWord, norm: normalizeVietnamese(rawWord) });
+      tokens.push(plainToken(rawWord));
     }
     i = plainRes.nextIndex;
   }
 
-  // Validate operator placement and reject leading/trailing/consecutive operators.
-  for (let t = 0; t < tokens.length; t++) {
-    if (tokens[t].kind === 'op') {
-      if (t === 0 || t === tokens.length - 1 || tokens[t - 1].kind === 'op') {
-        return makeError('bad_operator', tokens[t].offset);
-      }
-    }
-  }
+  const last = tokens[tokens.length - 1];
+  if (last && last.kind === 'op') return makeError('bad_operator', last.offset);
 
   return { ok: true, tokens };
 }
@@ -754,8 +753,11 @@ export function compile(query, options) {
   const parsed = parseTokens(raw, opts);
   if (!parsed.ok) return parsed;
 
-  const searchableFields = ORDER_FILTER_FIELDS.filter((f) => isFieldVisible(f, opts));
   const orGroups = buildDisjunction(parsed.tokens);
+  const labels = normalizeLabels(opts.labels);
+  const searchableFields = ORDER_FILTER_FIELDS
+    .filter((f) => isFieldVisible(f, opts))
+    .map((f) => ({ colKey: f.colKey, byKey: labels.get(f.colKey) }));
 
   const matches = (row) => {
     for (let g = 0; g < orGroups.length; g++) {
@@ -765,7 +767,7 @@ export function compile(query, options) {
         const tk = andTerms[t];
         const ok = tk.kind === 'plain'
           ? evalPlainToken(row, tk, searchableFields)
-          : evalFieldToken(row, tk);
+          : evalFieldToken(row, tk, labels);
         if (!ok) {
           groupOk = false;
           break;
@@ -816,7 +818,7 @@ function serializeValueItem(item, valueType) {
     const segs = Array.isArray(item.parts) ? item.parts : [item.value];
     return segs.map((p) => (p === '' ? '' : (needsQuotes(p) ? escapeQuoted(p) : p))).join('*');
   }
-  return needsQuotes(item.value) ? escapeQuoted(item.value) : item.value;
+  return needsQuotes(item.value) || /^@me$/i.test(item.value) ? escapeQuoted(item.value) : item.value;
 }
 
 export function serialize(tokens) {
