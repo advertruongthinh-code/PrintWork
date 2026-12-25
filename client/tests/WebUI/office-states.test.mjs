@@ -203,3 +203,16 @@ test("a second question waits for the answer to the first", async () => {
   await app.until(() => app.eval("window.qaAnswers.length === 2"), "both answered");
   assert.deepEqual(await app.eval("window.qaAnswers"), [["mot", true], ["hai", false]]);
 });
+
+test("the host can make the Office and the sign-in page load again", async () => {
+  await app.open({ rows: 60 });
+  const reloaded = async (label) => {
+    await app.eval("(window.qaOld = true, true)");
+    await push("local.window", { state: "open" });
+    await push("local.window", { state: "reload" });
+    await app.until(() => app.eval("!window.qaOld && document.readyState === 'complete'"), label);
+  };
+  await reloaded("office page");
+  await app.page.navigate(app.base + "/ui/lan-ok/");
+  await reloaded("sign-in page");
+});

@@ -997,10 +997,8 @@ namespace PrintWork.Core.Contracts
         public const string OfficeReload = "Office_Reload";
         public const string OfficeAlertMore = "Office_AlertMore";
         public const string OfficeNasOffline = "Office_NasOffline";
-        public const string OfficeDupInProgress = "Office_DupInProgress";
         public const string OfficeDupPending = "Office_DupPending";
         public const string OfficeDupRefused = "Office_DupRefused";
-        public const string OfficeDupRepeatConfirm = "Office_DupRepeatConfirm";
         public const string OfficeDupReplayed = "Office_DupReplayed";
         public const string OfficeDropInput = "Office_DropInput";
         public const string OfficeReopenEdit = "Office_ReopenEdit";

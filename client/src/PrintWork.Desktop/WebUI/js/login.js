@@ -834,6 +834,8 @@ function parseJson(text) {
 function openLifecycle() {
   const q = "?window=" + encodeURIComponent(WINDOW_ID) + "&document=" + encodeURIComponent(DOCUMENT_ID);
   const es = new EventSource(API.lifecycleStream + q);
+  // App mode (Win7) cannot be steered by the host: it asks the page to load what belongs here now.
+  es.addEventListener("local.window", (e) => { if ((parseJson(e.data) || {}).state === "reload") location.replace(location.pathname); });
   es.addEventListener("local.update_status", (e) => applyUpdateStatus(parseJson(e.data)));
   es.addEventListener("server.hello", (e) => {
     const v = softUpdateFromHello(state.currentVersion, parseJson(e.data));

@@ -432,8 +432,7 @@ async function boot() {
   const refresh = {
     orders: (d) => { reloadTable("orders", d.generation); views.calendar.refresh(d.generation); },
     "order-statistics": (d) => reloadTable("order-statistics", d.generation),
-    dropzone: () => loadDropzone(),
-    duplicates: () => views.orders.syncDuplicates()
+    dropzone: () => loadDropzone()
   };
   const reloadTable = (scope, generation) => {
     const loaded = $("ordersTableWrap").dataset.loadedScope; // absent while a load runs: read again to be safe
@@ -450,6 +449,7 @@ async function boot() {
       },
       order_deleted: (d) => { removeRows(idsOf(d)); views.inspector.touched(idsOf(d), true); },
       order_urgent_alert: (d) => { status.alert(d.order_id, d.alert_kind); views.inspector.touched([d.order_id]); },
+      "local.window": (d) => { if (d.state === "reload") window.location.replace(window.location.pathname); }, // app mode: Core serves another page here now
       "local.refresh": (d) => { if (refresh[d.scope]) refresh[d.scope](d); },
       duplicates: (d) => views.orders.duplicatesReplayed(d),
       "local.nas_status": status.nas,

@@ -109,8 +109,9 @@ const batchOf = (id, status, ids, last_error) => ({ batch_op_id: id, status, cre
 
 test("duplicate batches without a result show above the table; only an uncertain one can be dropped", async () => {
   await app.open({ rows: 60 });
-  await app.control({ duplicates: [batchOf("op-1", "uncertain", [1, 2], "deployment_mismatch"), batchOf("op-2", "pending", [3])], event: "local.refresh", data: { scope: "duplicates", generation: 5 } });
+  await app.control({ duplicates: [batchOf("op-1", "uncertain", [1, 2], "deployment_mismatch"), batchOf("op-2", "pending", [3])], event: "duplicates", data: { succeeded: [], failed: [], last_error: "server_unreachable" } });
   await app.until(() => app.eval(dup(2)), "banner");
+  assert.equal(await app.eval("Boolean(document.querySelector('[data-notice=dup-result]'))"), false); // still waiting, not refused
   assert.equal(await app.eval("document.querySelectorAll('[data-notice=dup-op-2] button').length"), 0);
   await app.click("[data-notice=dup-op-1] button");
   await confirmDialog();
@@ -166,4 +167,17 @@ test("after a reload the batch bar sends the revisions now on screen", async () 
   const [sent] = await sentBatches(1);
   assert.equal(sent.body.items.find((i) => i.id === one.id).expected_revision, one.revision + 1);
   await app.until(async () => (await selected()) === 0, "all published");
+});
+
+test("an unreadable list of waiting batches is shown and keeps duplicating closed until it reads again", async () => {
+  await app.open({ rows: 60 });
+  await app.control({ faults: { unreadable: true }, event: "duplicates", data: { succeeded: [], failed: [], last_error: "duplicate_pending_unreadable" } });
+  await app.until(() => app.eval("Boolean(document.querySelector('[data-notice=dup-unreadable]'))"), "unreadable");
+  await pick("draft");
+  const closed = async () => { await app.click("#ordBatchStateBtn"); const off = await app.eval("document.querySelector('#sharedPopover [data-batch=duplicate]').disabled"); await app.key("Escape"); return off; };
+  assert.equal(await closed(), true);
+  await app.control({ faults: {} });
+  await app.click("[data-notice=dup-unreadable] button");
+  await app.until(() => app.eval("!document.querySelector('[data-notice=dup-unreadable]')"), "readable");
+  assert.equal(await closed(), false);
 });

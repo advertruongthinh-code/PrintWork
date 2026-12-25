@@ -51,11 +51,13 @@ export function createBatchBar(ctx) {
       const part = items.slice(at, at + step);
       const send = (extra) => call("POST", API.batch(action), Object.assign({ items: part }, reason, o.fields, extra));
       let res = await send();
-      const repeats = res.data.error_code === "duplicate_in_progress";
-      if (repeats && (await requestConfirm({ message: t("Office_DupRepeatConfirm", codesOf(res.data.order_ids || [])), danger: true }))) res = await send({ allow_repeat: true });
+      if (res.data.error_code === "duplicate_in_progress") {
+        const ids = res.data.order_ids || [];
+        if (await requestConfirm({ message: t("Batch_DuplicateRepeatConfirm", ids.length) + " (" + codesOf(ids) + ")", danger: true })) res = await send({ allow_repeat: true });
+      }
       if (res.ok) readOutcome(part, res.data).forEach((v, id) => outcome.set(id, v));
       else {
-        stopText = res.data.error_code === "duplicate_in_progress" ? t("Office_DupInProgress") : errorText(res);
+        stopText = errorText(res);
         // 4xx: refused as a whole. No answer or 5xx: unknown, so the rows stay pending and nothing more is sent.
         if (res.status >= 400 && res.status < 500) part.forEach((i) => outcome.set(i.id, { state: "failed", text: stopText }));
       }
@@ -102,6 +104,7 @@ export function createBatchBar(ctx) {
       if (!list.length) return null;
       const b = popItem(label, { count: list.length, onClick: () => { closePopover(); run(action, label, list, Object.assign({ ask: true }, o)); } });
       b.dataset.batch = action;
+      b.disabled = action === "duplicate" && unreadable;
       if (o.danger) b.classList.add("pw-ico-danger");
       return b;
     };
@@ -177,17 +180,21 @@ export function createBatchBar(ctx) {
 
   // Duplicate batches without a known result (spec item 13). pending: Core sends the same bytes again after the next reconnect.
   // uncertain: Core stopped, the user checks the list and drops the batch.
+  let unreadable = false; // Core cannot read its list, so it refuses to duplicate anything
   async function syncDuplicates() {
     const res = await call("GET", API.duplicatesPending);
-    const batches = (res.ok && res.data.batches) || [];
-    if (res.ok) showDuplicates(batches);
-    return batches;
+    unreadable = res.data.error_code === "duplicate_pending_unreadable";
+    setNotice("dup-unreadable", unreadable ? { tab: "orders", danger: true, text: errorText(res), actions: [[t("Update_Retry"), syncDuplicates]] } : null);
+    if (!res.ok) return null;
+    showDuplicates(res.data.batches);
+    return res.data.batches;
   }
-  // Core sent waiting batches again: {succeeded, failed, last_error}.
+  // Core sent waiting batches again: {succeeded, failed, last_error}. A batch that failed for now stays in the list with its reason.
   async function replayed(d) {
     const [ok, failed] = [d.succeeded || [], d.failed || []];
+    const before = dupKeys.length;
     const left = await syncDuplicates();
-    const refused = !failed.length && d.last_error && !left.some((b) => b.last_error); // the whole batch was dropped with its reason
+    const refused = !failed.length && d.last_error && left && (!left.length || left.length < before); // the whole batch was dropped
     if (failed.length || refused) {
       setNotice("dup-result", {
         tab: "orders", danger: true, text: refused ? t("Office_DupRefused") : t("Office_DupReplayed", ok.length, failed.length),
@@ -211,8 +218,8 @@ export function createBatchBar(ctx) {
         actions: uncertain && [[t("Batch_AcknowledgeUncertainDup"), async () => {
           if (!(await requestConfirm({ message: t("Batch_AcknowledgeUncertainDup") + "?" }))) return;
           const res = await call("POST", API.duplicatesAcknowledge, { batch_op_id: b.batch_op_id });
-          if (res.ok) showDuplicates(res.data.batches || []);
-          else showToast(errorText(res));
+          if (res.ok) showDuplicates(res.data.batches);
+          else { showToast(errorText(res)); syncDuplicates(); }
         }]]
       });
       return "dup-" + b.batch_op_id;

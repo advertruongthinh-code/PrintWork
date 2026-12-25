@@ -222,6 +222,7 @@ async function officeApi(req, res, path, url) {
     announce(items.map((d) => d.order.id), "draft", true);
     return send(res, 201, { items });
   }
+  if (office.faults.unreadable && path.includes("/batch/duplicate")) return send(res, 500, { error_code: "duplicate_pending_unreadable", message: "Err_duplicate_pending_unreadable" });
   if (path.startsWith("/local/api/orders/batch/duplicate/")) {
     if (req.method === "POST") {
       const { batch_op_id: id } = await readBody(req);
