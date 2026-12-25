@@ -1,6 +1,8 @@
 {
   "endpoint": "POST /api/orders/{id}/duplicate",
   "response": {
+    "deliveries": [],
+    "delivery_summary|null": "null",
     "events": [
       {
         "actor_display_name": "string",
@@ -17,6 +19,7 @@
       }
     ],
     "file_versions": [],
+    "my_delivery|null": "null",
     "nas_status": {
       "ds918": "string",
       "ds918_checked_at|null": "null",
@@ -31,6 +34,7 @@
       "created_at": "integer",
       "customer_name|null": "string",
       "deleted_at|null": "null",
+      "delivery_seq": "integer",
       "dim_unit": "string",
       "done_at|null": "null",
       "dropzone_rel_path|null": "null",
@@ -40,6 +44,7 @@
       "file_version": "integer",
       "height_mm|null": "integer",
       "id": "integer",
+      "last_dispatched_at|null": "null",
       "last_network_zone?": "string",
       "material_id|null": "integer",
       "material_name|null": "string",
