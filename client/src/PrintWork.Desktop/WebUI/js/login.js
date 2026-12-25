@@ -59,7 +59,8 @@ function errorText(res) {
   const d = res.data || {};
   if (res.status === 0) return t("Login_LocalHostUnreachable");
   if (d.message && Object.prototype.hasOwnProperty.call(I18N, d.message)) return t(d.message);
-  if (d.error_code && Object.prototype.hasOwnProperty.call(I18N, "Err_" + d.error_code)) return t("Err_" + d.error_code);
+  const codeKey = "Err_" + d.error_code;
+  if (d.error_code && Object.prototype.hasOwnProperty.call(I18N, codeKey)) return t(codeKey);
   return d.message || t("Err_internal_error");
 }
 
