@@ -1,5 +1,6 @@
 //! API contract: the field names and types of every JSON response and event the server sends,
-//! compared with `contracts/api/`. The .NET client tests read the same files.
+//! compared with `contracts/api/`. The .NET client tests read the same files. A field is `|null` or `?` only when
+//! `run_scenario` sees it null or absent, so a response that can be null for a new reason needs a new step there.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -333,7 +334,10 @@ impl Contract {
             .split_once("pub enum ServerEventType {")
             .and_then(|(_, rest)| rest.split_once('}'));
         let (variants, _) = must_some(variants, "ServerEventType in events.rs");
-        let variants = variants.lines().filter(|l| l.trim_end().ends_with(','));
+        let variants = variants
+            .lines()
+            .filter_map(|l| l.split("//").next())
+            .filter(|l| l.trim_end().ends_with(','));
         let seen: Vec<_> = self
             .shapes
             .keys()
@@ -587,6 +591,7 @@ async fn run_scenario() -> Contract {
             .await;
     }
 
+    let source = c.h.sanxuat_dir.join("Khach/min.tif");
     // Whole life of a dropzone order and a manual order; round 2 starts from a reopened order.
     for (who, id, mut rev) in [
         (&boss, full_dropzone, json!(2)),
@@ -611,6 +616,7 @@ async fn run_scenario() -> Contract {
             ("complete", json!({})),
             ("done-at", json!({ "done_at": DONE_AT })),
         ];
+        let mut reopened = false;
         for (action, extra) in steps {
             if action == "seen" {
                 for version in [0, 1] {
@@ -637,12 +643,22 @@ async fn run_scenario() -> Contract {
             if action != "done-at" {
                 body = with(&body, reason.clone());
             }
+            // The second round of the manual order runs without its source file, where the server allows it.
+            if id == min_manual && reopened {
+                if action == "change-printer" {
+                    write(source.clone());
+                } else if source.exists() {
+                    must(std::fs::remove_file(&source), "drop source file");
+                }
+            }
+            reopened |= action == "reopen";
             rev = c.call(who, method, &uri, body).await["order"]["revision"].clone();
             if action == "publish" {
                 c.probe().await;
             }
         }
         c.call(who, "GET", &order, Value::Null).await;
+        write(source.clone());
         c.call(&printer, "GET", &order, Value::Null).await;
     }
 
@@ -683,7 +699,11 @@ async fn run_scenario() -> Contract {
             &reason,
             json!({ "expected_revision": current["order"]["revision"] }),
         );
+        if id == min_manual {
+            must(std::fs::remove_file(&source), "drop source file");
+        }
         let mut last = c.call(who, "POST", &format!("{order}/reopen"), body).await;
+        write(source.clone());
         let mut version = 1;
         if id == full_dropzone {
             let body = json!({
@@ -700,8 +720,28 @@ async fn run_scenario() -> Contract {
                 last = c
                     .call(who, "POST", &format!("{order}/replace-file"), body)
                     .await;
+                if version == 1 {
+                    // The recycler took the first version: later answers still list it.
+                    let old = last["file_versions"].as_array().into_iter().flatten();
+                    let old = old
+                        .filter(|file| file["version_no"] == 1)
+                        .find_map(|file| file["file_rel_path"].as_str());
+                    let old = c.h.sanxuat_dir.join(must_some(old, "first version"));
+                    must(std::fs::remove_file(old), "drop first version");
+                }
                 version += 1;
             }
+            let body = with(
+                &reason,
+                json!({ "expected_revision": last["order"]["revision"], "printer_id": p2 }),
+            );
+            last = c
+                .call(who, "POST", &format!("{order}/change-printer"), body)
+                .await;
+            let current =
+                c.h.sanxuat_dir
+                    .join(must_some(last["order"]["file_rel_path"].as_str(), "file"));
+            must(std::fs::remove_file(current), "drop current file");
         }
         let body = json!({ "expected_file_version": version });
         c.call(&printer, "POST", &format!("{order}/seen"), body)
@@ -917,11 +957,9 @@ fn check_or_update(
             changes.clear();
         }
         changes.retain(|(breaking, _)| *breaking);
-    } else if recorded.is_none() {
-        changes.push((
-            false,
-            "version.json: missing or without `major`".to_string(),
-        ));
+    } else if recorded != Some(major) {
+        // Left behind, the old major would let the next breaking change through.
+        changes.push((false, format!("version.json: `major` is not {major}")));
     }
     if !changes.is_empty() {
         let lines: Vec<String> = changes
@@ -1062,6 +1100,7 @@ fn update_refuses_breaking_changes_until_major_is_raised() {
     assert!(check_or_update(dir.path(), &narrower, 0, true).is_err());
     assert!(check_or_update(dir.path(), &wider, 0, false).is_ok());
     assert!(check_or_update(dir.path(), &BTreeMap::new(), 0, true).is_err());
+    assert!(check_or_update(dir.path(), &wider, 1, false).is_err());
     assert!(check_or_update(dir.path(), &narrower, 1, true).is_ok());
     assert!(check_or_update(dir.path(), &narrower, 1, false).is_ok());
     assert!(check_or_update(dir.path(), &old, 1, true).is_err());

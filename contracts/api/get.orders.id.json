@@ -27,7 +27,7 @@
         "path_source_type": "string",
         "published_at": "integer",
         "published_by_display_name": "string",
-        "thumb_key": "string",
+        "thumb_key|null": "string",
         "version_no": "integer"
       }
     ],

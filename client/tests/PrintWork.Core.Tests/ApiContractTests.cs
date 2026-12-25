@@ -136,7 +136,8 @@ namespace PrintWork.Core.Tests
         [Theory]
         [InlineData("""{"error_code":"string"}""", "message: not sent")]
         [InlineData("""{"error_code":"string","Message":"string"}""", "message: not sent")]
-        [InlineData("""{"error_code":"string","message|null":"string"}""", "message: null")]
+        [InlineData("""{"error_code":"string","message|null":"string"}""", "message: may be null")]
+        [InlineData("""{"error_code":"string","message?":"string"}""", "message: may be null")]
         public void A_removed_renamed_or_nullable_field_is_reported(string shape, string expected)
         {
             var problems = new List<string>();
@@ -232,9 +233,9 @@ namespace PrintWork.Core.Tests
                     continue;
                 }
                 sent?.Add(where);
-                if (MayBeNull(field.Key) && !AcceptsNull(property))
+                if ((MayBeNull(field.Key) || MayBeAbsent(field.Key)) && !AcceptsNull(property))
                 {
-                    problems.Add(where + ": null from the server, but the property is not nullable");
+                    problems.Add(where + ": may be null or absent, but the property is not nullable");
                 }
                 CheckFields(Nullable.GetUnderlyingType(property.PropertyType) ?? property.PropertyType, field.Value!, problems, sent, declared);
             }
