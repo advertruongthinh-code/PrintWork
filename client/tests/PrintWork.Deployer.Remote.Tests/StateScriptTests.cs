@@ -9,6 +9,7 @@ using PrintWork.Deployer.Core.Contracts;
 using PrintWork.Deployer.Core.Services;
 using PrintWork.Deployer.Remote.Commands;
 using PrintWork.Deployer.Remote.Nas;
+using PrintWork.Deployer.Remote.Ssh;
 using Xunit;
 
 namespace PrintWork.Deployer.Remote.Tests
@@ -149,6 +150,32 @@ namespace PrintWork.Deployer.Remote.Tests
 
             File.WriteAllText(Path.Combine(_root, "sync-fails"), string.Empty);
             await Assert.ThrowsAsync<DeployerException>(() => _shell.CopyAsync(home + "/c", home + "/d", "0640", 1026, 100, CancellationToken.None));
+            Assert.Equal(2, Directory.GetFiles(_home).Length);
+        }
+
+        [Fact]
+        public async Task The_p5_config_files_are_synced_before_the_rename_and_a_failing_sync_keeps_the_old_ones()
+        {
+            var files = new SshRemoteFileSystem(_ssh);
+            string compose = Path.Combine(_home, "docker-compose.yml");
+            string environment = _layout.EnvFile;
+            string token = new string('t', 24);
+            await files.WriteAtomicAsync(_layout.ComposeFile, Encoding.UTF8.GetBytes("one\n"), "0644", 1026, 100, CancellationToken.None);
+            await _shell.WriteEnvironmentPreservingTunnelAsync("A=1\nCLOUDFLARE_TUNNEL_TOKEN=\n", 1026, 100, CancellationToken.None);
+            Assert.Equal(4, Synced.Length);
+            Assert.Equal(new[] { _layout.Home, _layout.Home }, new[] { Synced[1], Synced[3] });
+            Assert.All(new[] { Synced[0], Synced[2] }, s => Assert.Contains(".pw-", s, StringComparison.Ordinal));
+
+            // The tunnel token that is already on the NAS survives the next write.
+            await files.WriteAtomicAsync(environment, Encoding.UTF8.GetBytes("A=1\nCLOUDFLARE_TUNNEL_TOKEN=" + token + "\n"), "0600", 1026, 100, CancellationToken.None);
+            await _shell.WriteEnvironmentPreservingTunnelAsync("A=2\nCLOUDFLARE_TUNNEL_TOKEN=\n", 1026, 100, CancellationToken.None);
+            Assert.Equal("A=2\nCLOUDFLARE_TUNNEL_TOKEN=" + token + "\n", await _shell.ReadTextAsync(environment, 4096, CancellationToken.None));
+
+            File.WriteAllText(Path.Combine(_root, "sync-fails"), string.Empty);
+            await Assert.ThrowsAsync<DeployerException>(() => files.WriteAtomicAsync(_layout.ComposeFile, Encoding.UTF8.GetBytes("two\n"), "0644", 1026, 100, CancellationToken.None));
+            await Assert.ThrowsAsync<DeployerException>(() => _shell.WriteEnvironmentPreservingTunnelAsync("A=3\nCLOUDFLARE_TUNNEL_TOKEN=\n", 1026, 100, CancellationToken.None));
+            Assert.Equal("one\n", File.ReadAllText(compose));
+            Assert.StartsWith("A=2\n", await _shell.ReadTextAsync(environment, 4096, CancellationToken.None), StringComparison.Ordinal);
             Assert.Equal(2, Directory.GetFiles(_home).Length);
         }
 

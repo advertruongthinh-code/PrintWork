@@ -102,12 +102,9 @@ namespace PrintWork.Deployer
 
                 string details = LocExtension.Get("RestoreDetails") + (run is null ? string.Empty :
                     Environment.NewLine + LocExtension.Get("RestoreForRun") + Environment.NewLine + string.Join(Environment.NewLine, DescribeRun(run)));
-                var dialog = new DangerConfirmDialog(DangerConfirmViewModel.ForRestore(plan), details) { Owner = _window() };
                 using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
                 deadline.CancelAfter(TimeSpan.FromMinutes(2));
-                using CancellationTokenRegistration close = deadline.Token.Register(() =>
-                    dialog.Dispatcher.BeginInvoke(new Action(() => { if (dialog.IsVisible) dialog.Close(); })));
-                if (dialog.ShowDialog() != true || deadline.IsCancellationRequested)
+                if (!_confirmRestore(plan, details, deadline.Token))
                 {
                     return;
                 }
@@ -233,6 +230,14 @@ namespace PrintWork.Deployer
                 }
             }, ct);
         }, text => DataFeedback = text);
+
+        private bool ConfirmRestore(RestorePlan plan, string details, CancellationToken deadline)
+        {
+            var dialog = new DangerConfirmDialog(DangerConfirmViewModel.ForRestore(plan), details) { Owner = _window() };
+            using CancellationTokenRegistration close = deadline.Register(() =>
+                dialog.Dispatcher.BeginInvoke(new Action(() => { if (dialog.IsVisible) dialog.Close(); })));
+            return dialog.ShowDialog() == true && !deadline.IsCancellationRequested;
+        }
 
         private static async Task PrepareRestoredDatabaseAsync(ISshSession ssh, DockerCommands docker, NasLayout layout,
             EnvSettings env, string image, string nonce, int schema, string deploymentId, CancellationToken ct)

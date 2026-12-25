@@ -80,8 +80,6 @@ namespace PrintWork.Deployer.Remote.Commands
         /// <summary>Starts the existing container again; restart also waits for a stop that is still running on the NAS after its command was cut off.</summary>
         public RemoteCommand RestartContainer() => Docker("restart", Arg.Name(_caps.ContainerName, "container"));
 
-        public RemoteCommand RemoveContainer() => Docker("rm", "-f", Arg.Name(_caps.ContainerName, "container"));
-
         /// <summary>Removes any container of the PrintWork stack by name (server, thumbs, cloudflared); it does not touch volumes or data folders.</summary>
         public RemoteCommand RemoveContainer(string name) => Docker("rm", "-f", Arg.Name(name, "container"));
 

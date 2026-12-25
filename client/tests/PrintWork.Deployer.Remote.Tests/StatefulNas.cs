@@ -356,6 +356,25 @@ namespace PrintWork.Deployer.Remote.Tests
                 return installed;
             }
 
+            if (script.Contains("stat -c '%F|%s|%Y|%n'"))
+            {
+                return FakeSshSession.Ok(string.Concat(Nodes.Where(n => Parent(n.Key) == a[0])
+                    .Select(n => (n.Value.IsFolder ? "directory|" : "regular file|") + n.Value.Bytes.Length + "|1766660000|" + n.Key + "\n")));
+            }
+
+            if (script.Contains("mv -f -- \"$1\" \"$2\""))
+            {
+                Nodes[a[1]] = Nodes[a[0]];
+                Nodes.Remove(a[0]);
+                return FakeSshSession.Ok();
+            }
+
+            if (script.Contains("DEPLOYMENT_ID=\" id"))
+            {
+                Put(a[0], System.Text.RegularExpressions.Regex.Replace(first!.Text, "(?m)^DEPLOYMENT_ID=.*$", "DEPLOYMENT_ID=" + a[1]), first.Mode);
+                return FakeSshSession.Ok();
+            }
+
             if (script.Contains("readlink -f -- \"$2\""))
             {
                 return FakeSshSession.Exit(Nodes.TryGetValue(a[1], out Node? ordinary) && !ordinary.IsLink && ordinary.IsFolder == (a[0] == "-d") ? 0 : 1);
@@ -444,7 +463,7 @@ namespace PrintWork.Deployer.Remote.Tests
                     }
 
                     return !Images.Contains(a[at]) ? FakeSshSession.Exit(125)
-                        : entrypoint == "sqlite3" ? Sql(a[at + 1], a[at + 2])
+                        : entrypoint == "sqlite3" ? Sql(a[a.Count - 2], a[a.Count - 1])
                         : FakeSshSession.Ok("PW_XUATFILE_READ=ok\nPW_SANXUAT_WRITE=ok\nPW_FICLONE=ok\nPW_DATA_WRITE=ok\nPW_DATA_READ=ok\n");
                 default:
                     throw new NotSupportedException("unknown docker command " + a[0]);
@@ -498,7 +517,8 @@ namespace PrintWork.Deployer.Remote.Tests
                 return FakeSshSession.Ok();
             }
 
-            return sql.Contains("user_version") ? FakeSshSession.Ok(db.Schema.ToString(CultureInfo.InvariantCulture) + "\n")
+            return sql.Contains("journal_mode=DELETE") ? FakeSshSession.Ok()
+                : sql.Contains("user_version") ?FakeSshSession.Ok(db.Schema.ToString(CultureInfo.InvariantCulture) + "\n")
                 : sql.Contains("integrity_check") ? FakeSshSession.Ok("ok\n")
                 : sql.Contains("deployment_id") ? FakeSshSession.Ok(db.Id + "\n")
                 : sql.Contains("role_mapping_change") ? (db.Schema < 8 ? FakeSshSession.Exit(1) : FakeSshSession.Ok(db.Pending.ToString(CultureInfo.InvariantCulture) + "\n"))
@@ -544,6 +564,9 @@ namespace PrintWork.Deployer.Remote.Tests
                 case "/api/auth/logout":
                     body = "{}";
                     break;
+                case "/api/version":
+                    // The client download of P9 needs the release key, so it always fails here and the run ends as KeptNewVersion.
+                    return Http(404, "{}");
                 default:
                     throw new NotSupportedException("unknown request " + path);
             }

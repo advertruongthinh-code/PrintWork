@@ -382,6 +382,32 @@ namespace PrintWork.Deployer.Remote.Tests
             Assert.NotNull(w.Unfinished());
         }
 
+        [Theory]
+        [InlineData("writer")]
+        [InlineData("identity")]
+        [InlineData("schema")]
+        [InlineData("rights")]
+        public async Task The_old_configuration_is_not_put_back_when_the_nas_is_no_longer_as_p3_left_it(string change)
+        {
+            World w = NewWorld();
+            string old = w.Nas.Text(StatefulNas.Compose)!;
+            w.Nas.Intercept = (index, after) =>
+            {
+                if (!after && w.Nas.Commands[index].Args.Contains("config"))
+                {
+                    w.Nas.Running = change == "writer";
+                    w.Nas.Db = (change == "identity" ? "22222222-2222-4222-8222-222222222222" : StatefulNas.DeploymentId, change == "schema" ? 8 : 7, 0, "order-1");
+                    w.Nas.Put(StatefulNas.Mapping, StatefulNas.DefaultMapping + (change == "rights" ? " " : string.Empty), "0640");
+                    throw new DeployerException(DeployerErrorCode.ConfigInvalid, "compose says no");
+                }
+            };
+            DeployResult r = await w.DeployAsync();
+            Assert.Equal((DeployOutcome.RollbackFailed, DeployPhase.P5), (r.Outcome, r.LastPhase));
+            Assert.NotEqual(old, w.Nas.Text(StatefulNas.Compose));
+            Assert.DoesNotContain(w.Nas.Commands, c => c.Args.FirstOrDefault() == "restart");
+            Assert.NotNull(w.Unfinished());
+        }
+
         [Fact]
         public async Task The_journal_is_closed_even_when_the_log_line_cannot_be_written()
         {

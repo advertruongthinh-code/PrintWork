@@ -67,6 +67,11 @@ namespace PrintWork.Deployer.Remote.Tests
             {
                 _asked.Add((summary, facts));
                 return _answer;
+            },
+            (_, details, __) =>
+            {
+                _asked.Add((details, Array.Empty<string>()));
+                return _answer;
             });
 
         private static async Task ConnectAsync(DeployerSession session)
@@ -80,6 +85,14 @@ namespace PrintWork.Deployer.Remote.Tests
 
         private async Task DeployAsync(DeployerSession session)
         {
+            await PrepareAsync(session);
+            Assert.True(session.Review.CanDeploy, session.RolesFeedback);
+            await session.Review.DeployCommand.ExecuteAsync(null);
+        }
+
+        // The release and the canary, which a restore needs as well.
+        private async Task PrepareAsync(DeployerSession session)
+        {
             session.PackageFolder = Packages;
             await session.Package.RefreshCommand.ExecuteAsync(null);
             session.Package.SelectedVersion = session.Package.Versions.Single();
@@ -87,8 +100,85 @@ namespace PrintWork.Deployer.Remote.Tests
             session.Roles.CanaryPassword = "canary-not-logged";
             await session.CheckRolesAsync();
             session.PermissionsAcknowledged = true;
-            Assert.True(session.Review.CanDeploy, session.RolesFeedback);
-            await session.Review.DeployCommand.ExecuteAsync(null);
+        }
+
+        private void AllowRestore() => new SettingsStore(Profile).SaveSettings(new DeployerSettings(
+            true, DeployerSettings.DefaultGitHubRepo, DeployerSettings.DefaultSamLdbPath, Array.Empty<string>(), null));
+
+        [Fact]
+        public async Task A_run_whose_new_version_never_started_is_closed_only_by_a_confirmed_restore()
+        {
+            AllowRestore();
+            using (DeployerSession session = Open())
+            {
+                await ConnectAsync(session);
+                bool dead = false;
+                _nas.Intercept = (index, _) =>
+                {
+                    dead |= _nas.Commands[index].Args.Contains("up");
+                    if (dead)
+                    {
+                        throw new DeployerException(DeployerErrorCode.ConnectionFailed, "gone");
+                    }
+                };
+                await DeployAsync(session);
+            }
+
+            _nas.Intercept = null;
+            _nas.Clock = _nas.Clock.AddMinutes(31);
+            Assert.Equal(("1.0.0", false), (_nas.Container, _nas.Running));
+            using DeployerSession next = Open();
+            await ConnectAsync(next);
+            await PrepareAsync(next);
+            string left = _nas.Fingerprint();
+            _answer = true;
+            await next.ResolveRunAsync();
+            Assert.Empty(_asked);
+            Assert.Equal(left, _nas.Fingerprint());
+
+            await next.Data.RefreshCommand.ExecuteAsync(null);
+            BackupEntry backup = Assert.Single(next.Data.Backups);
+            string runId = Assert.Single(_nas.Journals()).RunId;
+            _answer = false;
+            await next.RestoreBackupAsync(backup);
+            Assert.Contains(runId, Assert.Single(_asked).Summary, StringComparison.Ordinal);
+            Assert.Equal(left, _nas.Fingerprint());
+
+            // Snapshot folders and backups are named by the second, and an existing one is refused.
+            await Task.Delay(TimeSpan.FromSeconds(1.1));
+            _answer = true;
+            await next.RestoreBackupAsync(backup);
+            Assert.True(_nas.Journals().Single().IsTerminal, next.DataFeedback);
+            Assert.Equal("restored:" + backup.Name, _nas.Journals().Single().Resolution);
+            Assert.Equal(("1.1.0", true), (_nas.Container, _nas.Running));
+            Assert.Equal((StatefulNas.DeploymentId, 8, 0, "order-1"), _nas.Db);
+            Assert.False(next.HasPendingRun);
+        }
+
+        [Fact]
+        public async Task A_backup_with_an_unfinished_role_mapping_change_is_refused_before_anything_is_asked_or_stopped()
+        {
+            AllowRestore();
+            using (DeployerSession session = Open())
+            {
+                await ConnectAsync(session);
+                await DeployAsync(session);
+                Assert.Equal(DeployOutcome.KeptNewVersion, session.Review.Result!.Outcome);
+            }
+
+            using DeployerSession next = Open();
+            await ConnectAsync(next);
+            await PrepareAsync(next);
+            _nas.Db = (StatefulNas.DeploymentId, 8, 1, "order-1");
+            await next.Data.BackUpNowCommand.ExecuteAsync(null);
+            _nas.Db = (StatefulNas.DeploymentId, 8, 0, "order-1");
+            BackupEntry backup = next.Data.Backups.Single(b => b.Name.Contains("-s8-"));
+            string left = _nas.Fingerprint();
+            _answer = true;
+            await next.RestoreBackupAsync(backup);
+            Assert.Empty(_asked);
+            Assert.Equal(Resources.LocExtension.Status(nameof(DeployerErrorCode.BackupInvalid)), next.DataFeedback);
+            Assert.Equal(left, _nas.Fingerprint());
         }
 
         [Fact]

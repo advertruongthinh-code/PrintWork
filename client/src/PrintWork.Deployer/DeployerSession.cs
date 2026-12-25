@@ -36,6 +36,7 @@ namespace PrintWork.Deployer
         private readonly RolesStep _rolesStep;
         private readonly Func<ConnectionInput, CancellationToken, Task<ISshSession>> _open;
         private readonly Func<string, string, IReadOnlyList<string>, CancellationToken, bool> _confirm;
+        private readonly Func<RestorePlan, string, CancellationToken, bool> _confirmRestore;
         private ISshSession? _ssh;
         private string? _nasUser;
         private string? _installedVersion;
@@ -47,20 +48,22 @@ namespace PrintWork.Deployer
         private readonly string _currentDeployerVersion;
 
         public DeployerSession(string folder, Func<Window?> window)
-            : this(folder, window, null, null, null)
+            : this(folder, window, null, null, null, null)
         {
         }
 
-        /// <summary>For tests: a fake NAS, another signing key and an answer to the confirmation window. null means the real one.</summary>
+        /// <summary>For tests: a fake NAS, another signing key and answers to the confirmation windows. null means the real one.</summary>
         internal DeployerSession(
             string folder,
             Func<Window?> window,
             Func<ConnectionInput, CancellationToken, Task<ISshSession>>? open,
             ManifestVerifier? verifier,
-            Func<string, string, IReadOnlyList<string>, CancellationToken, bool>? confirm)
+            Func<string, string, IReadOnlyList<string>, CancellationToken, bool>? confirm,
+            Func<RestorePlan, string, CancellationToken, bool>? confirmRestore)
         {
             _open = open ?? OpenNasAsync;
             _confirm = confirm ?? ConfirmChange;
+            _confirmRestore = confirmRestore ?? ConfirmRestore;
             _folder = folder;
             _window = window;
             _store = new SettingsStore(folder);
